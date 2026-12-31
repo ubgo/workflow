@@ -28,8 +28,6 @@ func (f *fixture) allLines(past []journal.Stretch, want ...[2]int) {
 	}
 }
 
-func detached(nr *backend.NewRun) { nr.Parent.Detached = true }
-
 // oldgensFailedCall: a child that was let go, and whose start again fails for
 // good, is named by the call that asked: it stays, and the reset the error names
 // starts it.

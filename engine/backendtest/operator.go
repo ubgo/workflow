@@ -23,6 +23,36 @@ func init() {
 // minutes).
 const pastOperatorLease = 6 * time.Minute
 
+// operatorRefusals: AcquireForOperator refuses a running run (ErrLeaseLost),
+// a cancelled one (ErrRunEnded), and a done run whose key another live run
+// holds now (ErrExists); a queued run is acquired.
+func operatorRefusals(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	run := f.one("op")
+	c := f.claimOne("op", run)
+	_, err := f.be.AcquireForOperator(f.ctx, run)
+	f.is("acquire of a running run", err, journal.ErrLeaseLost)
+	f.settle(c, journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
+
+	gone := f.one("op")
+	f.cancel("a queued run", gone, true, nil)
+	_, err = f.be.AcquireForOperator(f.ctx, gone)
+	f.is("acquire of a cancelled run", err, journal.ErrRunEnded)
+
+	old := f.create(newRun("op", "acct-1"))[0]
+	f.settle(f.claimOne("op", old), journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
+	next := f.create(newRun("op", "acct-1"))[0]
+	if next == old {
+		t.Fatalf("the ended run's key was not free: Create returned it again")
+	}
+	_, err = f.be.AcquireForOperator(f.ctx, old)
+	f.is("acquire of a done run whose key another run holds", err, journal.ErrExists)
+
+	if _, err := f.be.AcquireForOperator(f.ctx, next); err != nil {
+		t.Fatalf("acquire of a queued run: %v", err)
+	}
+}
+
 // operatorKey: an operator that took a done run holds its key, so a start of
 // the key finds that run, compared by its input, and the reset leaves one live
 // run of the key.

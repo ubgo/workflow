@@ -73,6 +73,60 @@ func newGroupRig(t *testing.T, h Harness, engines int, defs ...workflow.Definiti
 	return r
 }
 
+// dones counts the group Done signals the parent's journal holds.
+func (r *groupRig) dones(run workflow.RunID) int {
+	r.t.Helper()
+	s, err := r.be.Snapshot(r.ctx, run)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	n := 0
+	for _, rec := range s.Records {
+		if rec.Kind == journal.KindSignal && strings.HasPrefix(rec.ID, "~group/") {
+			n++
+		}
+	}
+	return n
+}
+
+// doneChildren counts the runs of flow that are done.
+func (r *groupRig) doneChildren(flow string) int {
+	n := 0
+	r.runs.Range(func(k, v any) bool {
+		if v != flow {
+			return true
+		}
+		if row, err := r.eng.Get(r.ctx, workflow.RunRef{ID: k.(workflow.RunID)}); err == nil && row.Status == journal.RunDone {
+			n++
+		}
+		return true
+	})
+	return n
+}
+
+// failedChild waits for a run of flow to fail and returns its id.
+func (r *groupRig) failedChild(flow string) workflow.RunID {
+	r.t.Helper()
+	var id workflow.RunID
+	r.until("a child to fail", func() bool {
+		r.seen.Range(func(k, v any) bool {
+			if v == flow {
+				id = k.(workflow.RunID)
+				return false
+			}
+			return true
+		})
+		return id != ""
+	})
+	return id
+}
+
+// until waits up to 20 seconds for cond, which the engines' notices tell of.
+func (r *groupRig) until(what string, cond func() bool) {
+	r.t.Helper()
+	r.news.until(r.t, 20*time.Second, what, cond)
+}
+
 // spawner is a parent that spawns one child per item and returns how the
 // group ended.
 func spawner(name string, child workflow.Flow[item, int], opts ...workflow.SpawnOption) workflow.Flow[int, tally] {
@@ -95,22 +149,6 @@ func spawner(name string, child workflow.Flow[item, int], opts ...workflow.Spawn
 		}
 		return out, nil
 	})
-}
-
-// dones counts the group Done signals the parent's journal holds.
-func (r *groupRig) dones(run workflow.RunID) int {
-	r.t.Helper()
-	s, err := r.be.Snapshot(r.ctx, run)
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	n := 0
-	for _, rec := range s.Records {
-		if rec.Kind == journal.KindSignal && strings.HasPrefix(rec.ID, "~group/") {
-			n++
-		}
-	}
-	return n
 }
 
 // every child's end reaches the group once, whatever the order: Done is sent
@@ -277,42 +315,4 @@ func groupTakeBackClosed(t *testing.T, h Harness) {
 	if !errors.Is(err, workflow.ErrMisuse) {
 		t.Fatalf("reset of a child whose end its group's Done took: %v, want ErrMisuse", err)
 	}
-}
-
-// doneChildren counts the runs of flow that are done.
-func (r *groupRig) doneChildren(flow string) int {
-	n := 0
-	r.runs.Range(func(k, v any) bool {
-		if v != flow {
-			return true
-		}
-		if row, err := r.eng.Get(r.ctx, workflow.RunRef{ID: k.(workflow.RunID)}); err == nil && row.Status == journal.RunDone {
-			n++
-		}
-		return true
-	})
-	return n
-}
-
-// failedChild waits for a run of flow to fail and returns its id.
-func (r *groupRig) failedChild(flow string) workflow.RunID {
-	r.t.Helper()
-	var id workflow.RunID
-	r.until("a child to fail", func() bool {
-		r.seen.Range(func(k, v any) bool {
-			if v == flow {
-				id = k.(workflow.RunID)
-				return false
-			}
-			return true
-		})
-		return id != ""
-	})
-	return id
-}
-
-// until waits up to 20 seconds for cond, which the engines' notices tell of.
-func (r *groupRig) until(what string, cond func() bool) {
-	r.t.Helper()
-	r.news.until(r.t, 20*time.Second, what, cond)
 }

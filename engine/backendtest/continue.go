@@ -13,12 +13,6 @@ func init() {
 	register("continue/moves-only-to-a-body-that-opted-in", continuePin)
 }
 
-// next is the settlement that continues a run as new.
-func next(instance string) journal.Settlement {
-	return journal.Settlement{Status: journal.RunQueued, Continue: &journal.Continue{Input: []byte(`{"page":2}`), Codec: journal.JSONCodec,
-		Writer: "v1 main.Page", Instance: instance}}
-}
-
 // continueNext: a Continue settle ends the generation and starts the next one
 // in one write: due now, with its own input and no records but the signals no
 // wait took. The run's identity, its start input, stays.

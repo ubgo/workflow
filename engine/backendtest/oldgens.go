@@ -31,29 +31,12 @@ func init() {
 	register("child/lost-signals-fail-the-call", oldgensLostSignals)
 }
 
-// history is the run's past stretches; the case is skipped on a backend that
-// shows none.
-func (f *fixture) history(id workflow.RunID) []journal.Stretch {
-	f.t.Helper()
-	v := f.view(id)
-	if v == nil {
-		f.t.Skip("the backend shows no whole run")
-	}
-	return v.Past
-}
-
 // line fails the case unless the stretch is the line of a pruned generation.
 func (f *fixture) line(s journal.Stretch, generation, attempt int, want journal.PrunedStretch) {
 	f.t.Helper()
 	if s.Pruned == nil || *s.Pruned != want || s.Generation != generation || s.Attempt != attempt || len(s.Records)+len(s.Children) != 0 {
 		f.t.Fatalf("the history says %+v (pruned %+v), want the line of generation %d, attempt %d: %+v", s, s.Pruned, generation, attempt, want)
 	}
-}
-
-// goOn ends the generation of the pass by continuing as new.
-func (f *fixture) goOn(c backend.Claimed) {
-	f.t.Helper()
-	f.settle(c, next(journal.NewInstanceID()))
 }
 
 // oldgensLine: what an old generation did shrinks to one line, whether
@@ -313,45 +296,6 @@ func oldgensBound(t *testing.T, h Harness) {
 		}
 		if got != want {
 			t.Fatalf("%d runs have a line, want %d: a call takes 2", got, want)
-		}
-	}
-}
-
-// oldgensLostSignals: a child whose pruned generation took signals cannot start
-// again as it ran: its call fails for good, naming the generation, and the
-// child is as it was. With DropSignals nothing taken is needed.
-func oldgensLostSignals(t *testing.T, h Harness) {
-	for _, drop := range []bool{false, true} {
-		f := newFixture(t, h)
-		f.pruner()
-		fam := f.family(nil)
-		f.no("deliver", only(f.be.Deliver(f.ctx, fam.child, journal.Record{ID: "ev", Output: []byte(`1`)})))
-		kid := f.claimOne("child", fam.child)
-		took := rec("ev#0", journal.StatusDone)
-		took.Kind, took.ID, took.Took = journal.KindWait, "ev", f.signals(fam.child, "ev")[0].Key
-		f.no("put", f.be.Put(f.ctx, fam.child, kid.Lease, took))
-		f.goOn(kid)
-		f.wait(time.Second)
-		f.prune(10)
-		f.done(f.claimOne("child", fam.child))
-		c := f.again(fam)
-		cr, err := f.callAgain(c, func(nr *backend.NewRun) { nr.DropSignals = drop })
-		f.no("the call made again", err)
-		r := f.get(fam.child)
-		if drop {
-			if cr.Unstarted || r.Attempt != 2 || r.Generation != 1 {
-				t.Fatalf("with DropSignals: %+v, the child at attempt %d, generation %d; want it started again", cr, r.Attempt, r.Generation)
-			}
-			continue
-		}
-		if !cr.Unstarted || r.Attempt != 1 || r.Status != journal.RunDone {
-			t.Fatalf("%+v, the child %s at attempt %d; want no start and the child as it was", cr, r.Status, r.Attempt)
-		}
-		if _, err := f.callAgain(c, func(nr *backend.NewRun) { nr.DropSignals = true }); err != nil || f.get(fam.child).Attempt != 1 {
-			t.Fatalf("the call was answered, and asked again it started the child after all (%v)", err)
-		}
-		if e := f.endOf(fam, c); e.Code != "notfound" || e.Definite {
-			t.Fatalf("the call ended %+v, want notfound and not a definite no", e)
 		}
 	}
 }

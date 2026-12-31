@@ -18,6 +18,26 @@ func init() {
 	register("claim/stalled-lease", claimStalled)
 }
 
+func init() {
+	register("claim/holds-key-hash-and-needs-key", claimHolds)
+	register("claim/queue-filter", claimQueue)
+	register("claim/paused-queue-and-flow", claimPaused)
+	register("claim/priority-order", claimPriority)
+	register("claim/max-0-records-the-node", claimMaxZero)
+}
+
+func init() {
+	register("claim/row-holds-the-lease", claimRow)
+	register("claim/begun-says-where-the-run-is", claimBegun)
+	register("claim/job-reclaims", claimReclaimsJob)
+	register("claim/body-that-upgrades", claimUpgrade)
+	register("claim/oldest-due-first", claimOrder)
+}
+
+func init() {
+	register("claim/renew-moves-the-lease-end", claimRenewMoves)
+}
+
 // claimStaleLease: after a pass settles, its lease writes nothing: Put and
 // Settle with it are ErrLeaseLost and the run stays as settled.
 func claimStaleLease(t *testing.T, h Harness) {
@@ -102,33 +122,51 @@ func claimStalled(t *testing.T, h Harness) {
 	f.status(id, journal.RunDone)
 }
 
-func init() {
-	register("claim/holds-key-hash-and-needs-key", claimHolds)
-	register("claim/queue-filter", claimQueue)
-	register("claim/paused-queue-and-flow", claimPaused)
-	register("claim/priority-order", claimPriority)
-	register("claim/max-0-records-the-node", claimMaxZero)
+// claimRow: a claimed run is running, and its row names the node and the
+// lease's end by the backend's clock; both are gone when the pass is over.
+func claimRow(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	id := f.one("cw")
+	before := f.now()
+	c := f.claimOne("cw", id)
+	after := f.now()
+	for _, r := range []backend.RunRow{c.Row, f.get(id)} {
+		f.all("a claimed run's row", r, check{"status", r.Status == journal.RunRunning}, check{"node", r.Node == "n1"},
+			check{"lease end", !r.LeaseEnd.Before(before.Add(f.lease)) && !r.LeaseEnd.After(after.Add(f.lease))})
+	}
+	if c.Body != 1 || c.Lease.Token == "" {
+		t.Fatalf("the claim gave body %d under lease %q, want body 1 and a token", c.Body, c.Lease.Token)
+	}
+	f.done(c)
+	if r := f.get(id); r.Node != "" || !r.LeaseEnd.IsZero() {
+		t.Fatalf("a done run's row still names node %q and lease end %v", r.Node, r.LeaseEnd)
+	}
 }
 
-// claimWith claims up to 10 runs of flow with the request changed by edit.
-func (f *fixture) claimWith(flow string, edit func(*backend.ClaimRequest)) []backend.Claimed {
-	f.t.Helper()
-	req := f.request("n1", 10, flow)
-	edit(&req)
-	cs, _, err := f.be.Claim(f.ctx, req)
-	if err != nil {
-		f.t.Fatalf("claim: %v", err)
+// claimRenewMoves: Renew moves the lease end to Now()+d. Past the first end
+// and before the renewed one, a second claim takes nothing; past the renewed
+// end it takes the run. A Renew that only checks the token lets two workers
+// run one pass at once.
+func claimRenewMoves(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	id := f.one("rn")
+	a := f.claimOne("rn", id)
+	f.wait(f.lease / 2)
+	cancel, err := f.be.Renew(f.ctx, id, a.Lease, f.lease)
+	if err != nil || cancel {
+		t.Fatalf("renew: cancel %v, %v; want false, nil", cancel, err)
 	}
-	return cs
-}
-
-// ids are the claimed run ids.
-func ids(cs []backend.Claimed) []workflow.RunID {
-	out := make([]workflow.RunID, len(cs))
-	for i, c := range cs {
-		out[i] = c.Row.ID
+	f.wait(f.lease/2 + f.lease/4) // past the first end (L), before the renewed one (1.5 L)
+	if cs := f.claim("n2", 10, "rn"); len(cs) != 0 {
+		t.Fatal("a renewed lease was claimed again at its first end: the renewal did not move the lease end")
 	}
-	return out
+	if _, err := f.be.Renew(f.ctx, id, a.Lease, f.lease); err != nil {
+		t.Fatalf("a second renewal inside the renewed lease: %v", err)
+	}
+	f.wait(f.lease + f.lease/4)
+	b := f.claimOne("rn", id)
+	f.lost("Renew", func() error { _, err := f.be.Renew(f.ctx, id, a.Lease, f.lease); return err }())
+	f.settle(b, journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
 }
 
 // claimHolds: a run whose keys use a keyed hash is taken only by a worker
@@ -168,14 +206,6 @@ func claimHolds(t *testing.T, h Harness) {
 			t.Fatalf("of a run keyed under %s a worker took %v, want %s", scheme, ids(cs), id)
 		}
 	}
-}
-
-// queued creates a run of flow in queue q.
-func (f *fixture) queued(flow, q string) workflow.RunID {
-	f.t.Helper()
-	nr := newRun(flow, "")
-	nr.Queue = q
-	return f.create(nr)[0]
 }
 
 // claimQueue: a claim that names queues takes runs of those queues only.
@@ -254,6 +284,26 @@ func claimPriority(t *testing.T, h Harness) {
 	}
 }
 
+// claimOrder: among runs of one priority the one due first is taken first.
+func claimOrder(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	var want, got []workflow.RunID
+	for range 6 {
+		want = append(want, f.one("or"))
+		f.wait(5 * time.Millisecond)
+	}
+	for range want {
+		cs := f.claim("n1", 1, "or")
+		if len(cs) != 1 {
+			t.Fatalf("claim of one took %d runs", len(cs))
+		}
+		got = append(got, cs[0].Row.ID)
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("claim order %v, want the runs as they came due %v", got, want)
+	}
+}
+
 // claimMaxZero: Max 0 takes no run and records the node, so the version it
 // serves counts as served.
 func claimMaxZero(t *testing.T, h Harness) {
@@ -268,50 +318,6 @@ func claimMaxZero(t *testing.T, h Harness) {
 	f.status(id, journal.RunQueued)
 	if v := f.version("mz", 1); !v.Served || v.Runs != 1 {
 		t.Fatalf("after a Max 0 claim the count is %+v, want 1 run, served", v)
-	}
-}
-
-// version is the Versions count of one flow and pin; zero when not listed.
-func (f *fixture) version(flow string, pin int) backend.VersionCount {
-	f.t.Helper()
-	vs, err := f.be.Versions(f.ctx)
-	if err != nil {
-		f.t.Fatalf("versions: %v", err)
-	}
-	for _, v := range vs {
-		if v.Flow == flow && v.Pin == pin {
-			return v
-		}
-	}
-	return backend.VersionCount{}
-}
-
-func init() {
-	register("claim/row-holds-the-lease", claimRow)
-	register("claim/begun-says-where-the-run-is", claimBegun)
-	register("claim/job-reclaims", claimReclaimsJob)
-	register("claim/body-that-upgrades", claimUpgrade)
-	register("claim/oldest-due-first", claimOrder)
-}
-
-// claimRow: a claimed run is running, and its row names the node and the
-// lease's end by the backend's clock; both are gone when the pass is over.
-func claimRow(t *testing.T, h Harness) {
-	f := newFixture(t, h)
-	id := f.one("cw")
-	before := f.now()
-	c := f.claimOne("cw", id)
-	after := f.now()
-	for _, r := range []backend.RunRow{c.Row, f.get(id)} {
-		f.all("a claimed run's row", r, check{"status", r.Status == journal.RunRunning}, check{"node", r.Node == "n1"},
-			check{"lease end", !r.LeaseEnd.Before(before.Add(f.lease)) && !r.LeaseEnd.After(after.Add(f.lease))})
-	}
-	if c.Body != 1 || c.Lease.Token == "" {
-		t.Fatalf("the claim gave body %d under lease %q, want body 1 and a token", c.Body, c.Lease.Token)
-	}
-	f.done(c)
-	if r := f.get(id); r.Node != "" || !r.LeaseEnd.IsZero() {
-		t.Fatalf("a done run's row still names node %q and lease end %v", r.Node, r.LeaseEnd)
 	}
 }
 
@@ -407,25 +413,5 @@ func claimUpgrade(t *testing.T, h Harness) {
 	cs = f.claimAs("n1", "up", 10, backend.ServedVersion{Version: 1}, upgrades)
 	if len(cs) != 1 || cs[0].Body != 1 {
 		t.Fatalf("a worker with bodies 1 and 3 took %+v, want body 1", cs)
-	}
-}
-
-// claimOrder: among runs of one priority the one due first is taken first.
-func claimOrder(t *testing.T, h Harness) {
-	f := newFixture(t, h)
-	var want, got []workflow.RunID
-	for range 6 {
-		want = append(want, f.one("or"))
-		f.wait(5 * time.Millisecond)
-	}
-	for range want {
-		cs := f.claim("n1", 1, "or")
-		if len(cs) != 1 {
-			t.Fatalf("claim of one took %d runs", len(cs))
-		}
-		got = append(got, cs[0].Row.ID)
-	}
-	if !slices.Equal(got, want) {
-		t.Fatalf("claim order %v, want the runs as they came due %v", got, want)
 	}
 }

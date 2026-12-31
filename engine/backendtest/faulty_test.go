@@ -1,8 +1,11 @@
 package backendtest_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -276,3 +279,82 @@ func status(ctx context.Context, b *memory.Backend, id workflow.RunID) workflow.
 func only(_ []journal.Change, err error) error { return err }
 
 func leaseLost(err error) bool { return errors.Is(err, journal.ErrLeaseLost) }
+
+// changes is a fault that alters what every write answers.
+func changes(change func(cs []journal.Change) []journal.Change) func(*memory.Backend) on {
+	return always(on{changes: change})
+}
+
+// served is a fault that changes each body a claim declares.
+func served(change func(*backend.ServedVersion)) func(*memory.Backend) on {
+	return always(on{request: func(r *backend.ClaimRequest) {
+		for _, f := range r.Flows {
+			for i := range f.Versions {
+				change(&f.Versions[i])
+			}
+		}
+	}})
+}
+
+// pauses is a fault that writes only the pauses keep lets through.
+func pauses(keep func(backend.PauseTarget) bool) func(*memory.Backend) on {
+	return func(b *memory.Backend) on {
+		return on{pause: func(ctx context.Context, t backend.PauseTarget, paused bool) error {
+			if !keep(t) {
+				return nil
+			}
+			return b.SetPaused(ctx, t, paused)
+		}}
+	}
+}
+
+// always is a fault that keeps no state.
+func always(o on) func(*memory.Backend) on { return func(*memory.Backend) on { return o } }
+
+// newRun is a fault that changes what Create is given.
+func newRun(change func(*backend.NewRun)) func(*memory.Backend) on { return always(on{newRun: change}) }
+
+// row is a fault that changes every row read.
+func row(change func(*backend.RunRow)) func(*memory.Backend) on { return always(on{row: change}) }
+
+// counter numbers the runs of faults that order them.
+var counter atomic.Int64
+
+// admission is a fault that changes what Admit is given.
+func admission(change func(*backend.Admission)) func(*memory.Backend) on {
+	return always(on{admission: change})
+}
+
+// parks is a fault that says of every key whether a parked run lets it go.
+func parks(release bool) func(*memory.Backend) on {
+	return admission(func(a *backend.Admission) {
+		a.Keys = slices.Clone(a.Keys)
+		for i := range a.Keys {
+			a.Keys[i].ReleaseWhileWaiting = release
+		}
+	})
+}
+
+// query is a fault that changes what Query is given.
+func query(change func(*backend.RunQuery)) func(*memory.Backend) on { return always(on{query: change}) }
+
+// snapshot is a fault that changes what Snapshot answers.
+func snapshot(change func(*journal.Snapshot)) func(*memory.Backend) on {
+	return always(on{snapshot: change})
+}
+
+// ended changes the text of the ends a parent reads.
+func ended(old, text string) func(*memory.Backend) on {
+	return always(on{snapshot: func(s *journal.Snapshot) {
+		for i, r := range s.Records {
+			if r.Kind == journal.KindSignal {
+				s.Records[i].Output = bytes.Replace(r.Output, []byte(old), []byte(text), 1)
+			}
+		}
+	}})
+}
+
+// settled is a fault that changes what Settle is given.
+func settled(change func(*journal.Settlement)) func(*memory.Backend) on {
+	return always(on{settled: change})
+}

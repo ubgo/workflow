@@ -1,9 +1,10 @@
 package backendtest
 
 import (
-	"encoding/json"
+	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
@@ -23,26 +24,6 @@ func init() {
 	register("saved/an-ended-generations-body-and-counts", savedGeneration)
 	register("saved/what-was-given-back-is-owed-again", savedOwed)
 	register("saved/a-claim-answers-every-dead-run", savedDead)
-}
-
-// endOf is the one end the family's call got from its child.
-func (f *fixture) endOf(fam family, c backend.Claimed) journal.ChildEnd {
-	f.t.Helper()
-	ends := f.signals(fam.parent, address(c, "pay#0").EndSignal())
-	if len(ends) != 1 {
-		f.t.Fatalf("the call got %d ends, want 1", len(ends))
-	}
-	var e journal.ChildEnd
-	f.no("the end", json.Unmarshal(ends[0].Output, &e))
-	return e
-}
-
-// told by the end: a definite no, and that nothing stands.
-func (f *fixture) ends(what string, e journal.ChildEnd, definite, noEffect bool) {
-	f.t.Helper()
-	if e.Definite != definite || e.NoEffect != noEffect {
-		f.t.Fatalf("%s: the end says definite %v, no effect %v; want %v, %v", what, e.Definite, e.NoEffect, definite, noEffect)
-	}
 }
 
 var (
@@ -305,5 +286,51 @@ func savedDead(t *testing.T, h Harness) {
 			t.Fatalf("the end of run %s was answered %d times, want %d", id, ended[id], want)
 		}
 		f.status(id, status)
+	}
+}
+
+// savedTimes: a refund of a call speaks for a child that ended before the refund
+// was made, and for none that ended after it: both times are the backend's.
+func savedTimes(t *testing.T, h Harness) {
+	for _, after := range []bool{false, true} {
+		f := newFixture(t, h)
+		fam := family{parent: f.one("parent")}
+		fam.pass = f.claimOne("parent", fam.parent)
+		fam.child = f.callTo(fam.pass, "pay#0", "child", "kid", nil).ID
+		kid := f.claimOne("child", fam.child)
+		end := func() {
+			f.wait(5 * time.Millisecond)
+			f.no("put", f.be.Put(f.ctx, fam.child, kid.Lease, charged(kid)))
+			f.settle(kid, journal.Settlement{Status: journal.RunFailed, Anchor: "charge#0", Err: &journal.SavedError{Msg: "no label"}})
+			f.wait(5 * time.Millisecond)
+		}
+		if !after {
+			end()
+		}
+		r := fam.pass.Row
+		f.no("put", f.be.Put(f.ctx, fam.parent, fam.pass.Lease,
+			journal.Record{Key: "pay#0", ID: "pay", Kind: journal.KindCall, Action: "child", Request: "kid", Child: "kid", Status: journal.StatusFailed, Attempt: r.Attempt},
+			journal.Record{Key: "refund#0", ID: "refund", Kind: journal.KindDo, Action: "refund", Keyed: true, Definite: true, Status: journal.StatusDone, Attempt: r.Attempt,
+				Request: r.Instance + "/refund~h1#0", Compensates: "pay#0"}))
+		if after {
+			end()
+		}
+		f.settle(fam.pass, journal.Settlement{Status: journal.RunFailed, Anchor: "pay#0", Err: &journal.SavedError{Msg: "too late"}})
+		if v, p := f.view(fam.child), f.view(fam.parent); v != nil {
+			for _, x := range p.Records {
+				if x.Key == "refund#0" && (x.Started.IsZero() || v.LastPass.IsZero() || v.LastPass.After(x.Started) != after) {
+					t.Fatalf("the child ended at %v and its refund was made at %v, want it after that: %v", v.LastPass, x.Started, after)
+				}
+			}
+		}
+		err := only(f.be.Reset(f.ctx, fam.parent, f.operator(fam.parent), journal.ResetRequest{From: "pay#0"}))
+		var no *journal.ForwardError
+		if !errors.As(err, &no) {
+			t.Fatalf("a reset over a refund answers %v, want a *journal.ForwardError", err)
+		}
+		want := map[bool]journal.EffectState{false: journal.EffectGivenBack, true: journal.EffectStands}[after]
+		if i := slices.IndexFunc(no.Effects, func(e journal.Effect) bool { return e.Run == fam.child && e.Key == "charge#0" }); i < 0 || no.Effects[i].State != want {
+			t.Fatalf("the child charged after the refund: %v; the list says %v, want the charge %s", after, no.Effects, want)
+		}
 	}
 }

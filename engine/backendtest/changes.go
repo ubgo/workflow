@@ -14,40 +14,10 @@ func init() {
 	register("changes/a-refused-write-answers-none", changesOfRefusals)
 }
 
-// told runs a write and holds its answer to the one rule of design 6.2.2: it
-// names each of the runs whose status the write changed, once, with the status
-// before and after, and no other. What changed is read from the rows, never
-// from the answer. A run the write started a pass of is not named.
-func (f *fixture) told(write func() []journal.Change, runs ...workflow.RunID) {
-	f.t.Helper()
-	was := map[workflow.RunID]workflow.RunStatus{}
-	for _, id := range runs {
-		was[id] = f.get(id).Status
-	}
-	cs := write()
-	changed := 0
-	for _, id := range runs {
-		r := f.get(id)
-		c, ok := journal.ChangeOf(cs, id)
-		want := r.Status != was[id] && r.Status != journal.RunRunning
-		switch {
-		case ok != want:
-			f.t.Errorf("run of flow %s went from %s to %s; the write answered %+v", r.Flow, was[id], r.Status, cs)
-		case !ok:
-		case c.Was != was[id] || c.Status != r.Status || c.Flow != r.Flow || c.Version != r.Pin || c.Instance != r.Instance ||
-			c.Generation != r.Generation || c.Attempt != r.Attempt || c.Next != "":
-			f.t.Errorf("the change %+v is not that of the row %+v", c, r)
-		}
-		if want {
-			changed++
-		}
-	}
-	if changed == 0 {
-		f.t.Errorf("the write changed none of the runs: the case shows nothing")
-	}
-	if len(cs) != changed {
-		f.t.Errorf("%d changes for %d runs: %+v", len(cs), changed, cs)
-	}
+func init() {
+	register("changed/child-stops-the-parent-waiting-on-it", changedStops)
+	register("changed/acts-on-the-child-wake-the-parent", changedWakes)
+	register("changed/parent-not-waiting-on-it-goes-on", changedLeaves)
 }
 
 // changesOfWrites: every write that can change a run's status, with an effect
@@ -197,4 +167,83 @@ func changesOfRefusals(t *testing.T, h Harness) {
 			t.Errorf("%s of a done run: %+v, %v; want an error and no change", what, cs, err)
 		}
 	}
+}
+
+// stoppedBy fails the case unless the run stands changed because of child.
+func (f *fixture) stoppedBy(id, child workflow.RunID) {
+	f.t.Helper()
+	if r := f.get(id); r.Status != journal.RunChanged || r.ChangedBy != child || r.Err == nil {
+		f.t.Fatalf("the parent of a changed child is %s, by %q, error %v; want changed by %s", r.Status, r.ChangedBy, r.Err, child)
+	}
+}
+
+// changedStops: a child that stops as changed stops, in the same write, the
+// parent parked on it; one whose pass runs stops when that pass parks on it.
+func changedStops(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	fam := f.family(nil)
+	f.childChanged("child", fam.child)
+	f.stoppedBy(fam.parent, fam.child)
+
+	p := f.one("parent2")
+	pc := f.claimOne("parent2", p)
+	kid := f.callTo(pc, "pay#0", "child2", "kid2", nil).ID
+	f.childChanged("child2", kid)
+	f.status(p, journal.RunRunning)
+	f.park(pc, "pay#0", "kid2")
+	f.stoppedBy(p, kid)
+}
+
+// changedWakes: a resume, a cancel or a reset of the child alone makes the
+// parent it stopped due in the same write, and every parent further up; a
+// cancelled child's end is there for the call to take.
+func changedWakes(t *testing.T, h Harness) {
+	for name, act := range childActs {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, h)
+			top := f.one("top")
+			tc := f.claimOne("top", top)
+			mid := f.callTo(tc, "pay#0", "mid", "m", nil).ID
+			f.park(tc, "pay#0", "m")
+			mc := f.claimOne("mid", mid)
+			child := f.callTo(mc, "pay#0", "child", "k", nil).ID
+			f.park(mc, "pay#0", "k")
+			f.childChanged("child", child)
+			f.stoppedBy(mid, child)
+			f.stoppedBy(top, mid)
+			act(f, child)
+			for _, id := range []workflow.RunID{mid, top} {
+				if r := f.get(id); r.Status != journal.RunQueued || r.ChangedBy != "" || r.Err != nil {
+					t.Fatalf("after the child's %s a run above it is %s, by %q, error %v; want queued", name, r.Status, r.ChangedBy, r.Err)
+				}
+			}
+			if n := len(f.signals(mid, address(mc, "pay#0").EndSignal())); (n == 1) != (name == "Cancel") {
+				t.Fatalf("after the child's %s its parent holds %d ends", name, n)
+			}
+			mc = f.claimOne("mid", mid)
+			if name != "Cancel" { // the mark is cleared where it landed: the parent waits again
+				f.park(mc, "pay#0", "k")
+				f.status(mid, journal.RunWaiting)
+			}
+		})
+	}
+}
+
+// changedLeaves: a parent parked on something else goes on waiting for it, and
+// one that is done stays done.
+func changedLeaves(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	detach := func(nr *backend.NewRun) { nr.Parent.Detached = true }
+	p := f.one("parent")
+	pc := f.claimOne("parent", p)
+	a := f.callTo(pc, "pay#0", "child", "ka", detach).ID
+	f.settle(pc, journal.Settlement{Status: journal.RunWaiting, Waits: []journal.Waiting{{Kind: journal.KindWait, Key: "ok#0", Signal: "ok"}}})
+	f.childChanged("child", a)
+	f.status(p, journal.RunWaiting)
+	f.no("deliver", only(f.be.Deliver(f.ctx, p, journal.Record{ID: "ok", Output: []byte(`1`)})))
+	pc = f.claimOne("parent", p)
+	b := f.callTo(pc, "pay#1", "child", "kb", detach).ID
+	f.done(pc)
+	f.childChanged("child", b)
+	f.status(p, journal.RunDone)
 }

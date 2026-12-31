@@ -15,20 +15,12 @@ func init() {
 	register("prune/never-a-child-a-live-run-points-at", pruneChild)
 }
 
-func (f *fixture) pruner() backend.Pruner {
-	f.t.Helper()
-	f.need(backend.CapPrune)
-	return f.be.(backend.Pruner)
-}
-
-func (f *fixture) prune(n int) int {
-	f.t.Helper()
-	now, _ := f.be.Now(f.ctx)
-	got, err := f.pruner().Prune(f.ctx, backend.PruneRequest{Before: now, N: n})
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	return got
+func init() {
+	register("prune/kept-key-remembers-its-input", pruneKeptInput)
+	register("prune/a-kept-key-is-forgotten-in-time", pruneForgetsKeys)
+	register("prune/a-tree-goes-from-its-root", pruneTree)
+	register("prune/a-made-runs-key-outlives-its-maker", pruneMadeKey)
+	register("prune/up-to-n-ended-before-the-cut-off", pruneCutOff)
 }
 
 // pruneEnded: Prune deletes final runs that ended before the time, leaves
@@ -85,14 +77,6 @@ func pruneChild(t *testing.T, h Harness) {
 		t.Fatalf("the child a live parent points at was pruned: %+v, %v", r, err)
 	}
 	f.status(p, journal.RunQueued) // the child's end woke it
-}
-
-func init() {
-	register("prune/kept-key-remembers-its-input", pruneKeptInput)
-	register("prune/a-kept-key-is-forgotten-in-time", pruneForgetsKeys)
-	register("prune/a-tree-goes-from-its-root", pruneTree)
-	register("prune/a-made-runs-key-outlives-its-maker", pruneMadeKey)
-	register("prune/up-to-n-ended-before-the-cut-off", pruneCutOff)
 }
 
 // pruneKeptInput: a kept key still knows the start input of its pruned run, so

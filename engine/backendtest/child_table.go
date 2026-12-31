@@ -64,7 +64,8 @@ func (k *kin) callAgain() {
 }
 
 func (k *kin) refuse() { k.nr.Refused = &journal.SavedError{Msg: "not today"} }
-func (k *kin) allow()  { k.nr.Refused = nil }
+
+func (k *kin) allow() { k.nr.Refused = nil }
 
 // oldDone leaves a child that ended done under an attempt a reset undid.
 func (k *kin) oldDone() { k.start(); k.fixture.done(k.work()); k.callAgain() }

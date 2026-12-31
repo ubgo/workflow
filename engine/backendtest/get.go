@@ -1,6 +1,7 @@
 package backendtest
 
 import (
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -16,23 +17,23 @@ func init() {
 	register("query/cancel-matching-counts-what-it-cancels", queryCancel)
 }
 
-// querier is the backend's Querier, or the case is skipped.
-func (f *fixture) querier() backend.Querier {
-	f.t.Helper()
-	f.need(backend.CapQuery)
-	return f.be.(backend.Querier)
+func init() {
+	register("query/ended-before", queryEndedBefore)
+	register("pause/default-queue", pauseDefaultQueue)
 }
 
-// query returns the ids of a page's runs and where the next one starts.
-func (f *fixture) query(q backend.RunQuery) ([]workflow.RunID, workflow.RunID) {
-	f.t.Helper()
-	p, err := f.querier().Query(f.ctx, q)
-	f.no("query", err)
-	out := make([]workflow.RunID, len(p.Runs))
-	for i, r := range p.Runs {
-		out[i] = r.ID
+// getByKey: Get finds a keyed run by its flow and key, and the same key on
+// another flow names nothing.
+func getByKey(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	id := f.create(newRun("gk", "order-7"))[0]
+	r, err := f.be.Get(f.ctx, workflow.RunRef{Flow: "gk", Key: "order-7"})
+	if err != nil || r.ID != id || r.Key != "order-7" || r.Flow != "gk" {
+		t.Fatalf("get by flow and key: %+v, %v; want run %s", r, err, id)
 	}
-	return out, p.Next
+	if _, err := f.be.Get(f.ctx, workflow.RunRef{Flow: "other", Key: "order-7"}); !errors.Is(err, journal.ErrNotFound) {
+		t.Fatalf("get of the key on another flow: %v, want ErrNotFound", err)
+	}
 }
 
 // queryFilters: a query returns the runs that match every filter it sets, a
@@ -131,11 +132,6 @@ func queryCancel(t *testing.T, h Harness) {
 	f.status(other, journal.RunQueued)
 }
 
-func init() {
-	register("query/ended-before", queryEndedBefore)
-	register("pause/default-queue", pauseDefaultQueue)
-}
-
 // queryEndedBefore: EndedBefore keeps only runs whose end time is set and
 // before it; a live run never matches.
 func queryEndedBefore(t *testing.T, h Harness) {
@@ -160,25 +156,4 @@ func queryEndedBefore(t *testing.T, h Harness) {
 	if err != nil || len(p.Runs) != 1 || p.Runs[0].ID != early {
 		t.Fatalf("EndedBefore matched %d runs (%v), want %s alone", len(p.Runs), err, early)
 	}
-}
-
-// pauseDefaultQueue: a pause with neither a queue nor a flow is the default
-// queue's; a named queue goes on.
-func pauseDefaultQueue(t *testing.T, h Harness) {
-	f := newFixture(t, h)
-	f.need(backend.CapPause)
-	f.need(backend.CapQueue)
-	p := f.be.(backend.Pauser)
-	def, named := f.queued("pd", ""), f.queued("pd", "named")
-	if err := p.SetPaused(f.ctx, backend.PauseTarget{}, true); err != nil {
-		t.Fatal(err)
-	}
-	cs := f.claim("n1", 10, "pd")
-	if len(cs) != 1 || cs[0].Row.ID != named {
-		t.Fatalf("with the default queue paused the claim took %v, want %s alone", ids(cs), named)
-	}
-	if err := p.SetPaused(f.ctx, backend.PauseTarget{}, false); err != nil {
-		t.Fatal(err)
-	}
-	f.claimOne("pd", def)
 }

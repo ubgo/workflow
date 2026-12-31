@@ -1,0 +1,47 @@
+package backendtest_test
+
+import (
+	"context"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/memory"
+)
+
+var pruneFaults = []fault{
+	{"a pruned kept key forgets its input", []string{"prune/kept-key-remembers-its-input"}, func(b *memory.Backend) on {
+		return on{newRun: func(r *backend.NewRun) {
+			if was, err := b.Get(context.Background(), workflow.RunRef{Flow: r.Flow, Key: r.Key}); err == nil && was.Instance == "" {
+				r.InputFP = was.InputFP
+			}
+		}}
+	}},
+	{"a kept key is never forgotten", []string{"prune/a-kept-key-is-forgotten-in-time"}, func(b *memory.Backend) on {
+		return on{prune: func(ctx context.Context, r backend.PruneRequest) (int, error) {
+			r.KeysBefore = time.Time{}
+			return b.Prune(ctx, r)
+		}}
+	}},
+	{"a kept key is forgotten at once", []string{"prune/a-kept-key-is-forgotten-in-time"}, func(b *memory.Backend) on {
+		return on{prune: func(ctx context.Context, r backend.PruneRequest) (int, error) {
+			r.KeysBefore = r.Before
+			return b.Prune(ctx, r)
+		}}
+	}},
+	{"a child goes before its parent", []string{"prune/a-tree-goes-from-its-root", "prune/never-a-child-a-live-run-points-at"}, row(func(r *backend.RunRow) {
+		if r.Parent != nil && r.Status.Ended() { // as a kept key reads once its run is gone
+			r.Instance = ""
+		}
+	})},
+	{"a made run's key is forgotten by its own age", []string{"prune/a-made-runs-key-outlives-its-maker"}, newRun(func(nr *backend.NewRun) { nr.MadeBy = "" })},
+	{"Prune has no bound", []string{"prune/up-to-n-ended-before-the-cut-off"}, func(b *memory.Backend) on {
+		return on{prune: func(ctx context.Context, r backend.PruneRequest) (int, error) { r.N = 1000; return b.Prune(ctx, r) }}
+	}},
+	{"Prune ignores the cut-off", []string{"prune/up-to-n-ended-before-the-cut-off"}, func(b *memory.Backend) on {
+		return on{prune: func(ctx context.Context, req backend.PruneRequest) (int, error) {
+			req.Before = time.Now().Add(1e6 * time.Hour)
+			return b.Prune(ctx, req)
+		}}
+	}},
+}

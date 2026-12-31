@@ -4,7 +4,6 @@ import (
 	"reflect"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/ubgo/workflow/engine/backend"
 )
@@ -15,23 +14,13 @@ func init() {
 	register("versions/fleet-follows-the-live-nodes", versionsFleetLive)
 }
 
-// serve records a node that serves the versions, live while it was seen
-// within a second.
-func (f *fixture) serve(node, flow string, max int, vs ...int) []backend.Claimed {
-	f.t.Helper()
-	req := f.request(node, max)
-	req.LiveWithin = liveWithin
-	var sv []backend.ServedVersion
-	for _, v := range vs {
-		sv = append(sv, backend.ServedVersion{Version: v})
-	}
-	req.Flows[flow] = backend.ServedFlow{Versions: sv}
-	cs, _, err := f.be.Claim(f.ctx, req)
-	f.no("claim", err)
-	return cs
+func init() {
+	register("nodes/listed-with-what-they-serve", nodesListed)
+	register("nodes/heartbeat-counts", nodesHeartbeat)
+	register("nodes/heartbeat-leaves-the-flow-row", nodesHeartbeatFlow)
+	register("nodes/one-that-leaves-is-gone", nodesLeave)
+	register("versions/keeps-what-a-body-accepts", versionsAccepts)
 }
-
-const liveWithin = 3 * time.Second
 
 // nodesSilent: a node that neither claimed nor renewed for LiveWithin serves
 // nothing any more.
@@ -65,60 +54,6 @@ func nodesRenewal(t *testing.T, h Harness) {
 	if !f.version("rl", 1).Served {
 		t.Fatal("version 1 is not served, though its node renewed a lease within LiveWithin")
 	}
-}
-
-// versionsFleetLive: a deploy moves the current version once the last old
-// worker is gone, and a rollback lowers it; when the live nodes share no
-// version it stays where it was (design 4.9 point 7).
-func versionsFleetLive(t *testing.T, h Harness) {
-	f := newFixture(t, h)
-	f.versioner()
-	at := func(when string, want int) {
-		t.Helper()
-		if v := f.versions("fl"); v.Mode != "fleet" || v.Current != want {
-			t.Fatalf("%s: mode %q, current %d; want fleet and %d", when, v.Mode, v.Current, want)
-		}
-	}
-	f.serve("old", "fl", 0, 1)
-	at("one node on version 1", 1)
-	f.serve("new", "fl", 0, 2)
-	at("a node on 2 beside one on 1", 1)
-	f.wait(liveWithin + liveWithin/4)
-	f.serve("new", "fl", 0, 2)
-	at("the old node gone", 2)
-	f.wait(liveWithin + liveWithin/4)
-	f.serve("old", "fl", 0, 1)
-	at("rolled back", 1)
-	v := f.versions("fl")
-	if n := len(v.Log); n != 3 || v.Log[n-1].Current != 1 || v.Log[n-1].By != "fleet" || v.Log[n-1].At.IsZero() {
-		t.Fatalf("the version log is %+v, want three changes by the fleet, the last to 1", v.Log)
-	}
-	if len(v.Nodes) != 1 || v.Nodes[0].Node != "old" || len(v.Nodes[0].Versions("fl")) != 1 {
-		t.Fatalf("the live nodes are %+v, want old alone, serving version 1", v.Nodes)
-	}
-}
-
-func init() {
-	register("nodes/listed-with-what-they-serve", nodesListed)
-	register("nodes/heartbeat-counts", nodesHeartbeat)
-	register("nodes/heartbeat-leaves-the-flow-row", nodesHeartbeatFlow)
-	register("nodes/one-that-leaves-is-gone", nodesLeave)
-	register("versions/keeps-what-a-body-accepts", versionsAccepts)
-}
-
-// keeper is the backend's node list; a backend without one skips the case.
-func (f *fixture) keeper() backend.NodeKeeper {
-	f.t.Helper()
-	f.need(backend.CapNodes)
-	return f.be.(backend.NodeKeeper)
-}
-
-// nodes are the nodes seen within LiveWithin.
-func (f *fixture) nodes() []backend.NodeInfo {
-	f.t.Helper()
-	ns, err := f.keeper().Nodes(f.ctx, liveWithin)
-	f.no("nodes", err)
-	return ns
 }
 
 // nodesListed: one entry per node, by its id, over every flow it claimed for,
@@ -225,26 +160,23 @@ func nodesLeave(t *testing.T, h Harness) {
 	}
 }
 
-// versionsAccepts: a flow's version row says which signals each live body
-// accepts, by the node's claim and by its heartbeat. A body that says it accepts
-// none is told apart from one that says nothing, a worker of an older release.
-func versionsAccepts(t *testing.T, h Harness) {
+// pauseDefaultQueue: a pause with neither a queue nor a flow is the default
+// queue's; a named queue goes on.
+func pauseDefaultQueue(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	f.versioner()
-	bodies := []backend.ServedVersion{{Version: 1}, {Version: 2, Accepts: []string{}}, {Version: 3, Accepts: []string{"cancel", "paid"}}}
-	said := func(when string, want []backend.ServedVersion) {
-		t.Helper()
-		ns := f.versions("va").Nodes
-		if len(ns) != 1 || !reflect.DeepEqual(ns[0].Bodies["va"], want) {
-			t.Fatalf("%s the flow's nodes are %#v, want one with the bodies %#v", when, ns, want)
-		}
+	f.need(backend.CapPause)
+	f.need(backend.CapQueue)
+	p := f.be.(backend.Pauser)
+	def, named := f.queued("pd", ""), f.queued("pd", "named")
+	if err := p.SetPaused(f.ctx, backend.PauseTarget{}, true); err != nil {
+		t.Fatal(err)
 	}
-	f.claimAs("n1", "va", 0, bodies...)
-	said("after a claim", bodies)
-	if !backend.Has(f.be, backend.CapNodes) {
-		return
+	cs := f.claim("n1", 10, "pd")
+	if len(cs) != 1 || cs[0].Row.ID != named {
+		t.Fatalf("with the default queue paused the claim took %v, want %s alone", ids(cs), named)
 	}
-	bodies[1].Accepts = nil
-	f.no("heartbeat", f.keeper().Heartbeat(f.ctx, backend.NodeInfo{Node: "n1", Bodies: map[string][]backend.ServedVersion{"va": bodies}}))
-	said("after a heartbeat", bodies)
+	if err := p.SetPaused(f.ctx, backend.PauseTarget{}, false); err != nil {
+		t.Fatal(err)
+	}
+	f.claimOne("pd", def)
 }

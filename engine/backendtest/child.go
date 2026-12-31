@@ -10,8 +10,19 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/engine/history"
 	"github.com/ubgo/workflow/journal"
 )
+
+func init() {
+	register("child/call-gives-up-at-its-timeout", callTimeout)
+}
+
+func init() {
+	register("child/end-wakes-its-parent", childEnd)
+	register("child/cancelled-with-its-parent", childCascade)
+	register("child/end-to-an-old-attempt-is-history", childOldEnd)
+}
 
 func init() {
 	register("child/refused-start-is-a-failed-end", childRefused)
@@ -25,6 +36,73 @@ func init() {
 	register("cancel/ends-a-dead-workers-run", cancelDeadWorker)
 	register("versions/manual-row-keeps-its-version", manualRow)
 	register("versions/defaults-are-the-latest-builds", latestDefaults)
+}
+
+// childEnd: each way a child ends reaches its parent's call in the write that
+// ends it, once, and makes the parked parent due.
+func childEnd(t *testing.T, h Harness) {
+	for _, s := range []journal.Settlement{{Status: journal.RunDone, Output: []byte(`7`), Codec: "json"}, {Status: journal.RunFailed, Err: &journal.SavedError{Msg: "no"}},
+		{Status: journal.RunCancelled}} {
+		f := newFixture(t, h)
+		fam := f.family(nil)
+		f.status(fam.parent, journal.RunWaiting)
+		f.settle(f.claimOne("child", fam.child), s)
+		f.status(fam.parent, journal.RunQueued)
+		ends := f.signals(fam.parent, address(fam.pass, "pay#0").EndSignal())
+		if len(ends) != 1 {
+			t.Fatalf("a %s child sent %d ends, want 1", s.Status, len(ends))
+		}
+		var e journal.ChildEnd
+		f.no("decode the end", json.Unmarshal(ends[0].Output, &e))
+		if e.Status != s.Status || e.Ref.ID != fam.child || string(e.Out) != string(s.Output) || s.Err != nil && e.Err != s.Err.Msg {
+			t.Fatalf("a %s child's end says %+v", s.Status, e)
+		}
+	}
+}
+
+// childCascade: when a parent ends, done or cancelled, each child still live
+// is cancelled in the same write, a running one by a request; a detached child
+// goes on.
+func childCascade(t *testing.T, h Harness) {
+	for _, end := range []workflow.RunStatus{journal.RunCancelled, journal.RunDone} {
+		f := newFixture(t, h)
+		p := f.one("parent")
+		pc := f.claimOne("parent", p)
+		running := f.callTo(pc, "a#0", "child", "ka", nil).ID
+		f.claimOne("child", running)
+		queued := f.callTo(pc, "b#0", "child", "kb", nil).ID
+		detached := f.callTo(pc, "c#0", "child", "kc", func(nr *backend.NewRun) { nr.Parent.Detached = true }).ID
+		if end == journal.RunDone {
+			f.done(pc)
+		} else {
+			f.park(pc, "a#0", "ka")
+			f.cancel("a waiting parent", p, true, nil)
+		}
+		f.status(p, end)
+		f.status(queued, journal.RunCancelled)
+		if r := f.get(running); r.Status != journal.RunRunning || !r.CancelAsked {
+			t.Fatalf("the running child of a %s parent is %s, asked to cancel %v; want running, asked", end, r.Status, r.CancelAsked)
+		}
+		if r := f.get(detached); r.Status != journal.RunQueued || r.CancelAsked {
+			t.Fatalf("the detached child of a %s parent is %s, asked to cancel %v; want queued, not asked", end, r.Status, r.CancelAsked)
+		}
+	}
+}
+
+// childOldEnd: a child that ends after its parent was reset ends into the old
+// attempt's history: the parent's new attempt neither reads it nor wakes.
+func childOldEnd(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	fam := f.family(nil)
+	kid := f.claimOne("child", fam.child)
+	f.reset(fam.parent, journal.ResetRequest{From: "pay#0"})
+	pc := f.claimOne("parent", fam.parent)
+	f.settle(pc, journal.Settlement{Status: journal.RunWaiting, Waits: []journal.Waiting{{Kind: journal.KindWait, Key: "ok#0", Signal: "ok"}}})
+	f.settle(kid, journal.Settlement{Status: journal.RunCancelled})
+	f.status(fam.parent, journal.RunWaiting)
+	if recs := f.records(fam.parent); len(recs) != 0 {
+		t.Fatalf("the new attempt reads the old one's child end: %+v", recs)
+	}
 }
 
 // childRefused: a child with Refused makes no run, and the parent's call gets
@@ -190,79 +268,6 @@ func childVersion(t *testing.T, h Harness) {
 	}
 }
 
-// cancelDeadWorker: a run whose worker is dead ends with the cancel itself:
-// no worker may ever claim its version again. Its old worker writes nothing.
-func cancelDeadWorker(t *testing.T, h Harness) {
-	f := newFixture(t, h)
-	id := f.one("cd")
-	old := f.claimOne("cd", id)
-	f.wait(f.lease + f.lease/4)
-	f.cancel("a run whose worker is dead", id, true, nil)
-	f.status(id, journal.RunCancelled)
-	f.lost("Settle", only(f.be.Settle(f.ctx, old.Lease, journal.Settlement{Run: id, Status: journal.RunDone})))
-	f.lost("Put", f.be.Put(f.ctx, id, old.Lease, rec("late#0", journal.StatusDone)))
-}
-
-// manualRow: a row a claim with Manual creates has its first current version
-// and no later claim moves it; Manual changes no row that exists.
-func manualRow(t *testing.T, h Harness) {
-	f := newFixture(t, h)
-	f.need(backend.CapFlowVersions)
-	claim := func(flow string, v int, manual bool) backend.FlowVersions {
-		req := f.request("n1", 1)
-		req.Flows[flow], req.Manual = backend.ServedFlow{Versions: []backend.ServedVersion{{Version: v}}}, manual
-		_, _, err := f.be.Claim(f.ctx, req)
-		f.no("claim", err)
-		got, err := f.be.(backend.FlowVersioner).FlowVersion(f.ctx, backend.FlowVersionOp{Flow: flow})
-		f.no("read the setting", err)
-		return got
-	}
-	if v := claim("man", 1, true); v.Mode != "set" || v.Current != 1 {
-		t.Errorf("a row made in manual mode: %+v", v)
-	}
-	if v := claim("man", 2, true); v.Current != 1 {
-		t.Errorf("a claim moved a manual row to version %d", v.Current)
-	}
-	if v, err := f.be.(backend.FlowVersioner).FlowVersion(f.ctx, backend.FlowVersionOp{Flow: "read"}); err != nil || v.Mode != "fleet" {
-		t.Errorf("a read of a flow with no row: %+v, %v", v, err)
-	}
-	if v := claim("read", 1, true); v.Mode != "set" {
-		t.Errorf("a read made the row, so Manual came too late: %+v", v)
-	}
-	claim("auto", 1, false)
-	if v := claim("auto", 2, true); v.Mode != "fleet" || v.Current != 2 {
-		t.Errorf("Manual changed a row that exists: %+v", v)
-	}
-}
-
-// latestDefaults: the defaults kept for a version are those of the worker
-// that started last, whichever claims last.
-func latestDefaults(t *testing.T, h Harness) {
-	f := newFixture(t, h)
-	f.need(backend.CapQueue)
-	base := f.now()
-	claim := func(node, queue string, since int) {
-		req := f.request(node, 0)
-		req.Flows["def"] = backend.ServedFlow{Versions: []backend.ServedVersion{{Version: 1, Queue: queue}}, Since: base.Add(time.Duration(since) * time.Second)}
-		_, _, err := f.be.Claim(f.ctx, req)
-		f.no("claim", err)
-	}
-	queue := func() string {
-		nr := newRun("def", "")
-		nr.Version = 0
-		return f.get(f.create(nr)[0]).Queue
-	}
-	claim("n1", "old", 1)
-	claim("n2", "new", 2)
-	if q := queue(); q != "new" {
-		t.Errorf("after a newer worker's claim the default queue is %q", q)
-	}
-	claim("n1", "old", 1)
-	if q := queue(); q != "new" {
-		t.Errorf("an older worker's claim brought back the queue %q", q)
-	}
-}
-
 // childQueue: real flows on two workers, one that serves only the parents' queue
 // and one that serves only "mail", the child flow's own. However a parent names
 // the child, it goes to "mail", unless the call names another queue: else no
@@ -338,14 +343,97 @@ func childQueue(t *testing.T, h Harness) {
 	}
 }
 
-// kids are the runs a run started.
-func (f *fixture) kids(parent workflow.RunID) (out []backend.RunRow) {
-	f.t.Helper()
-	f.need(backend.CapView)
-	v, err := f.be.(backend.Viewer).View(f.ctx, parent)
-	f.no("view", err)
-	for _, l := range v.Children {
-		out = append(out, f.get(l.Run))
+// callTimeout runs real flows on an engine: a parent calls, for a day at most, a
+// child that waits for a signal nobody sends. Both wait until a second before the
+// day is over. At its end the parent is due, its Call says ErrTimeout, and the
+// child is cancelled at once: the parent goes on, so it is not its end that
+// stops the child.
+func callTimeout(t *testing.T, h Harness) {
+	const day = 24 * time.Hour
+	f := newFixture(t, h)
+	f.need(backend.CapView) // the child is found in the parent's history
+	goOn, never := workflow.NewSignal[string]("go-on"), workflow.NewSignal[string]("never")
+	child := workflow.Define("ct-child", func(c workflow.Ctx, _ string) (string, error) {
+		return workflow.Wait(c, "never", never)
+	}, workflow.Accepts(never))
+	parent := workflow.Define("ct-parent", func(c workflow.Ctx, in string) (string, error) {
+		_, err := workflow.Call(c, "child", child, in, workflow.Timeout(day))
+		if !errors.Is(err, workflow.ErrTimeout) {
+			return "", err
+		}
+		return workflow.Wait(c, "go-on", goOn)
+	}, workflow.Accepts(goOn))
+	ctx, cancel := context.WithTimeout(f.ctx, time.Minute)
+	defer cancel()
+	eng := engine.New(f.be, engine.Clock(f.clk), engine.Logger(nil))
+	w := eng.Worker()
+	f.no("register", w.Register(child, parent))
+	ended := make(chan struct{})
+	go func() { defer close(ended); _ = w.Start(ctx) }()
+	defer func() { cancel(); <-ended }()
+	hd, err := parent.Start(ctx, eng, "x")
+	f.no("start", err)
+	f.no("idle", eng.Idle(ctx))
+	v, err := history.Read(ctx, eng.Backend(), hd.Ref())
+	f.no("read the parent", err)
+	if len(v.Children) != 1 {
+		t.Fatalf("the call started %+v, want one child", v.Children)
 	}
-	return out
+	kid := v.Children[0].Run
+	fk := f.clk
+	fk.Advance(day - time.Second)
+	f.no("idle", eng.Idle(ctx))
+	f.status(hd.Ref().ID, workflow.StatusWaiting)
+	f.status(kid, workflow.StatusWaiting)
+	fk.Advance(time.Second)
+	f.no("idle", eng.Idle(ctx))
+	f.status(kid, workflow.StatusCancelled)
+	info, err := hd.Info(ctx)
+	f.no("info", err)
+	if info.Status != workflow.StatusWaiting || info.WaitingFor != "signal go-on" {
+		t.Fatalf("the parent is %s for %q, want it told, and waiting for go-on", info.Status, info.WaitingFor)
+	}
+	f.no("send", workflow.Send(ctx, eng, hd.Ref(), goOn, "gave up"))
+	if out, err := hd.Result(ctx); err != nil || out != "gave up" {
+		t.Fatalf("the parent ended with %q, %v", out, err)
+	}
+}
+
+// oldgensLostSignals: a child whose pruned generation took signals cannot start
+// again as it ran: its call fails for good, naming the generation, and the
+// child is as it was. With DropSignals nothing taken is needed.
+func oldgensLostSignals(t *testing.T, h Harness) {
+	for _, drop := range []bool{false, true} {
+		f := newFixture(t, h)
+		f.pruner()
+		fam := f.family(nil)
+		f.no("deliver", only(f.be.Deliver(f.ctx, fam.child, journal.Record{ID: "ev", Output: []byte(`1`)})))
+		kid := f.claimOne("child", fam.child)
+		took := rec("ev#0", journal.StatusDone)
+		took.Kind, took.ID, took.Took = journal.KindWait, "ev", f.signals(fam.child, "ev")[0].Key
+		f.no("put", f.be.Put(f.ctx, fam.child, kid.Lease, took))
+		f.goOn(kid)
+		f.wait(time.Second)
+		f.prune(10)
+		f.done(f.claimOne("child", fam.child))
+		c := f.again(fam)
+		cr, err := f.callAgain(c, func(nr *backend.NewRun) { nr.DropSignals = drop })
+		f.no("the call made again", err)
+		r := f.get(fam.child)
+		if drop {
+			if cr.Unstarted || r.Attempt != 2 || r.Generation != 1 {
+				t.Fatalf("with DropSignals: %+v, the child at attempt %d, generation %d; want it started again", cr, r.Attempt, r.Generation)
+			}
+			continue
+		}
+		if !cr.Unstarted || r.Attempt != 1 || r.Status != journal.RunDone {
+			t.Fatalf("%+v, the child %s at attempt %d; want no start and the child as it was", cr, r.Status, r.Attempt)
+		}
+		if _, err := f.callAgain(c, func(nr *backend.NewRun) { nr.DropSignals = true }); err != nil || f.get(fam.child).Attempt != 1 {
+			t.Fatalf("the call was answered, and asked again it started the child after all (%v)", err)
+		}
+		if e := f.endOf(fam, c); e.Code != "notfound" || e.Definite {
+			t.Fatalf("the call ended %+v, want notfound and not a definite no", e)
+		}
+	}
 }

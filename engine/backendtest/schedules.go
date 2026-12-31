@@ -20,10 +20,15 @@ func init() {
 	register("schedules/a-due-row-keeps-its-time", schedulesKeepDue)
 }
 
-func (f *fixture) scheduler() backend.Scheduler {
-	f.t.Helper()
-	f.need(backend.CapSchedules)
-	return f.be.(backend.Scheduler)
+func init() {
+	register("schedules/firedue-skips-paused-and-not-due", schedulesFireDue)
+}
+
+func init() {
+	register("schedules/row-keeps-every-field", schedulesRow)
+	register("schedules/advance-records-the-tick", schedulesTick)
+	register("schedules/firedue-up-to-n", schedulesUpTo)
+	register("schedules/delete", schedulesDelete)
 }
 
 func schedRow(rev int, expr, hash string, next time.Time) backend.ScheduleRow {
@@ -31,77 +36,56 @@ func schedRow(rev int, expr, hash string, next time.Time) backend.ScheduleRow {
 	return backend.ScheduleRow{Def: d, Hash: hash, Next: next}
 }
 
-// schedulesAdvance: several callers fire one due tick; exactly one moves
-// its next fire time.
-func schedulesAdvance(t *testing.T, h Harness) {
+// namedSched is a schedule of flow sf called name, next due at next.
+func namedSched(name string, next time.Time) backend.ScheduleRow {
+	d := workflow.ScheduleDef{Flow: "sf", Name: name, Spec: cron.Spec{Expr: "0 * * * *"}, Input: []byte(`{}`), Revision: 1}
+	return backend.ScheduleRow{Def: d, Hash: "h-" + name, Next: next}
+}
+
+// names are the schedule names of rows.
+func names(rows []backend.ScheduleRow) []string {
+	out := make([]string, len(rows))
+	for i, r := range rows {
+		out[i] = r.Def.Name
+	}
+	return out
+}
+
+// schedule reads the one schedule of the backend.
+func (f *fixture) schedule() backend.ScheduleRow {
+	f.t.Helper()
+	rows, err := f.scheduler().ListSchedules(f.ctx)
+	if err != nil || len(rows) != 1 {
+		f.t.Fatalf("list schedules: %d rows, %v; want 1", len(rows), err)
+	}
+	return rows[0]
+}
+
+// schedulesRow: a schedule reads back as it was declared, from the list and
+// from FireDue: a field that is lost changes what every tick does.
+func schedulesRow(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	sc := f.scheduler()
-	now, _ := f.be.Now(f.ctx)
-	next := now.Add(-time.Second).Truncate(time.Second)
-	if err := sc.PutSchedule(f.ctx, schedRow(1, "* * * * *", "h1", next), false); err != nil {
-		t.Fatal(err)
+	next := f.now().Add(-time.Second).Truncate(time.Second)
+	row := namedSched("nightly", next)
+	berlin, err := time.LoadLocation("Europe/Berlin")
+	if err != nil {
+		berlin = time.UTC // a machine with no zone files
 	}
+	d := &row.Def
+	d.Spec.Loc, d.Input, d.Writer = berlin, []byte(`{"n":17}`), "v1 main.Report"
+	d.Misfire, d.Window, d.SkipIfRunning, d.Jitter, d.Revision = workflow.Skip, time.Hour, true, time.Minute, 3
+	f.no("put schedule", sc.PutSchedule(f.ctx, row, false))
 	due, err := sc.FireDue(f.ctx, 10)
 	if err != nil || len(due) != 1 {
 		t.Fatalf("FireDue: %d rows, %v; want 1", len(due), err)
 	}
-	var won atomic.Int32
-	var wg sync.WaitGroup
-	for range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			ok, err := sc.Advance(f.ctx, "sc", "nightly", due[0].Next, next.Add(time.Minute), next, "r_tick")
-			if err != nil {
-				t.Error(err)
-			}
-			if ok {
-				won.Add(1)
-			}
-		}()
-	}
-	wg.Wait()
-	if won.Load() != 1 {
-		t.Fatalf("%d callers moved one tick, want 1", won.Load())
-	}
-	if due, _ := sc.FireDue(f.ctx, 10); len(due) != 0 {
-		t.Fatalf("the moved schedule is still due")
-	}
-}
-
-// schedulesByOperator: an operator's put of an unknown name makes the row,
-// below every declaration, revision 0 too, so code that declares the name later replaces it.
-func schedulesByOperator(t *testing.T, h Harness) {
-	f := newFixture(t, h)
-	sc, next := f.scheduler(), f.now().Add(time.Hour)
-	f.no("an operator's new schedule", sc.PutSchedule(f.ctx, schedRow(7, "0 5 * * *", "op", next), true))
-	if r := f.schedule(); r.Def.Revision != 0 || r.Def.Spec.Expr != "0 5 * * *" {
-		t.Fatalf("the row: revision %d, %q", r.Def.Revision, r.Def.Spec.Expr)
-	}
-	f.no("code declares it", sc.PutSchedule(f.ctx, schedRow(0, "0 2 * * *", "h1", next), false))
-	if r := f.schedule(); r.Def.Revision != 0 || r.Def.Spec.Expr != "0 2 * * *" || r.Hash != "h1" {
-		t.Fatalf("code did not replace the operator's row: %+v", r)
-	}
-}
-
-// schedulesKeepDue: a row that is due when it is replaced keeps its fire
-// time, so the tick a deploy missed is still found; one not due takes the new.
-func schedulesKeepDue(t *testing.T, h Harness) {
-	f := newFixture(t, h)
-	sc, missed, later := f.scheduler(), f.now().Add(-time.Minute).Truncate(time.Second), f.now().Add(time.Hour).Truncate(time.Second)
-	f.no("declare", sc.PutSchedule(f.ctx, schedRow(1, "0 2 * * *", "h1", missed), false))
-	for rev, op := range map[int]bool{0: true, 2: false} {
-		f.no("replace", sc.PutSchedule(f.ctx, schedRow(rev, "0 3 * * *", "h2", later), op))
-		if r := f.schedule(); !r.Next.Equal(missed) || r.Def.Spec.Expr != "0 3 * * *" {
-			t.Fatalf("a due row replaced (operator %v): next %v, %q; want its due time %v and the new spec", op, r.Next, r.Def.Spec.Expr, missed)
-		}
-	}
-	if ok, err := sc.Advance(f.ctx, "sc", "nightly", missed, later, time.Time{}, ""); !ok || err != nil {
-		t.Fatalf("advance: %v, %v", ok, err)
-	}
-	f.no("replace", sc.PutSchedule(f.ctx, schedRow(3, "0 4 * * *", "h3", later.Add(time.Hour)), false))
-	if r := f.schedule(); !r.Next.Equal(later.Add(time.Hour)) {
-		t.Fatalf("a row not due kept its time %v", r.Next)
+	for _, r := range []backend.ScheduleRow{f.schedule(), due[0]} {
+		g := r.Def
+		f.all("the schedule", r, check{"name", g.Flow == d.Flow && g.Name == d.Name}, check{"spec", g.Spec.Expr == d.Spec.Expr && g.Spec.Loc.String() == berlin.String()},
+			check{"input", string(g.Input) == string(d.Input) && g.Writer == d.Writer}, check{"misfire", g.Misfire == d.Misfire && g.Window == d.Window},
+			check{"options", g.SkipIfRunning && g.Jitter == d.Jitter}, check{"revision", g.Revision == 3}, check{"hash", r.Hash == row.Hash},
+			check{"next", r.Next.Equal(next)}, check{"paused", !r.Paused}, check{"last tick", r.LastTick.IsZero() && r.LastRun == ""})
 	}
 }
 
@@ -142,23 +126,100 @@ func schedulesRevision(t *testing.T, h Harness) {
 	}
 }
 
-func init() {
-	register("schedules/firedue-skips-paused-and-not-due", schedulesFireDue)
-}
-
-// namedSched is a schedule of flow sf called name, next due at next.
-func namedSched(name string, next time.Time) backend.ScheduleRow {
-	d := workflow.ScheduleDef{Flow: "sf", Name: name, Spec: cron.Spec{Expr: "0 * * * *"}, Input: []byte(`{}`), Revision: 1}
-	return backend.ScheduleRow{Def: d, Hash: "h-" + name, Next: next}
-}
-
-// names are the schedule names of rows.
-func names(rows []backend.ScheduleRow) []string {
-	out := make([]string, len(rows))
-	for i, r := range rows {
-		out[i] = r.Def.Name
+// schedulesByOperator: an operator's put of an unknown name makes the row,
+// below every declaration, revision 0 too, so code that declares the name later replaces it.
+func schedulesByOperator(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	sc, next := f.scheduler(), f.now().Add(time.Hour)
+	f.no("an operator's new schedule", sc.PutSchedule(f.ctx, schedRow(7, "0 5 * * *", "op", next), true))
+	if r := f.schedule(); r.Def.Revision != 0 || r.Def.Spec.Expr != "0 5 * * *" {
+		t.Fatalf("the row: revision %d, %q", r.Def.Revision, r.Def.Spec.Expr)
 	}
-	return out
+	f.no("code declares it", sc.PutSchedule(f.ctx, schedRow(0, "0 2 * * *", "h1", next), false))
+	if r := f.schedule(); r.Def.Revision != 0 || r.Def.Spec.Expr != "0 2 * * *" || r.Hash != "h1" {
+		t.Fatalf("code did not replace the operator's row: %+v", r)
+	}
+}
+
+// schedulesAdvance: several callers fire one due tick; exactly one moves
+// its next fire time.
+func schedulesAdvance(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	sc := f.scheduler()
+	now, _ := f.be.Now(f.ctx)
+	next := now.Add(-time.Second).Truncate(time.Second)
+	if err := sc.PutSchedule(f.ctx, schedRow(1, "* * * * *", "h1", next), false); err != nil {
+		t.Fatal(err)
+	}
+	due, err := sc.FireDue(f.ctx, 10)
+	if err != nil || len(due) != 1 {
+		t.Fatalf("FireDue: %d rows, %v; want 1", len(due), err)
+	}
+	var won atomic.Int32
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ok, err := sc.Advance(f.ctx, "sc", "nightly", due[0].Next, next.Add(time.Minute), next, "r_tick")
+			if err != nil {
+				t.Error(err)
+			}
+			if ok {
+				won.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if won.Load() != 1 {
+		t.Fatalf("%d callers moved one tick, want 1", won.Load())
+	}
+	if due, _ := sc.FireDue(f.ctx, 10); len(due) != 0 {
+		t.Fatalf("the moved schedule is still due")
+	}
+}
+
+// schedulesTick: Advance records the tick it fired and its run; one that lost
+// the race records nothing.
+func schedulesTick(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	sc := f.scheduler()
+	prev := f.now().Add(-time.Second).Truncate(time.Second)
+	next := prev.Add(time.Hour)
+	f.no("put schedule", sc.PutSchedule(f.ctx, namedSched("hourly", prev), false))
+	for i, run := range []workflow.RunID{"r_first", "r_second"} {
+		ok, err := sc.Advance(f.ctx, "sf", "hourly", prev, next, prev, run)
+		if err != nil || ok != (i == 0) {
+			t.Fatalf("caller %d of one tick: %v, %v", i+1, ok, err)
+		}
+		if r := f.schedule(); !r.Next.Equal(next) || !r.LastTick.Equal(prev) || r.LastRun != "r_first" {
+			t.Fatalf("after the tick the schedule is %+v, want next %v, last tick %v, run r_first", r, next, prev)
+		}
+	}
+	if ok, err := sc.Advance(f.ctx, "sf", "missing", prev, next, prev, "r"); ok || err != nil {
+		t.Fatalf("advance of a schedule that is gone: %v, %v; want false", ok, err)
+	}
+}
+
+// schedulesKeepDue: a row that is due when it is replaced keeps its fire
+// time, so the tick a deploy missed is still found; one not due takes the new.
+func schedulesKeepDue(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	sc, missed, later := f.scheduler(), f.now().Add(-time.Minute).Truncate(time.Second), f.now().Add(time.Hour).Truncate(time.Second)
+	f.no("declare", sc.PutSchedule(f.ctx, schedRow(1, "0 2 * * *", "h1", missed), false))
+	for rev, op := range map[int]bool{0: true, 2: false} {
+		f.no("replace", sc.PutSchedule(f.ctx, schedRow(rev, "0 3 * * *", "h2", later), op))
+		if r := f.schedule(); !r.Next.Equal(missed) || r.Def.Spec.Expr != "0 3 * * *" {
+			t.Fatalf("a due row replaced (operator %v): next %v, %q; want its due time %v and the new spec", op, r.Next, r.Def.Spec.Expr, missed)
+		}
+	}
+	if ok, err := sc.Advance(f.ctx, "sc", "nightly", missed, later, time.Time{}, ""); !ok || err != nil {
+		t.Fatalf("advance: %v, %v", ok, err)
+	}
+	f.no("replace", sc.PutSchedule(f.ctx, schedRow(3, "0 4 * * *", "h3", later.Add(time.Hour)), false))
+	if r := f.schedule(); !r.Next.Equal(later.Add(time.Hour)) {
+		t.Fatalf("a row not due kept its time %v", r.Next)
+	}
 }
 
 // schedulesFireDue: FireDue returns due rows only, never a paused one;
@@ -204,73 +265,6 @@ func schedulesFireDue(t *testing.T, h Harness) {
 	f.wait(time.Hour)
 	if got, err := sc.FireDue(f.ctx, 10); err != nil || len(got) != 2 {
 		t.Fatalf("an hour later FireDue: %v, %v; want both", names(got), err)
-	}
-}
-
-func init() {
-	register("schedules/row-keeps-every-field", schedulesRow)
-	register("schedules/advance-records-the-tick", schedulesTick)
-	register("schedules/firedue-up-to-n", schedulesUpTo)
-	register("schedules/delete", schedulesDelete)
-}
-
-// schedule reads the one schedule of the backend.
-func (f *fixture) schedule() backend.ScheduleRow {
-	f.t.Helper()
-	rows, err := f.scheduler().ListSchedules(f.ctx)
-	if err != nil || len(rows) != 1 {
-		f.t.Fatalf("list schedules: %d rows, %v; want 1", len(rows), err)
-	}
-	return rows[0]
-}
-
-// schedulesRow: a schedule reads back as it was declared, from the list and
-// from FireDue: a field that is lost changes what every tick does.
-func schedulesRow(t *testing.T, h Harness) {
-	f := newFixture(t, h)
-	sc := f.scheduler()
-	next := f.now().Add(-time.Second).Truncate(time.Second)
-	row := namedSched("nightly", next)
-	berlin, err := time.LoadLocation("Europe/Berlin")
-	if err != nil {
-		berlin = time.UTC // a machine with no zone files
-	}
-	d := &row.Def
-	d.Spec.Loc, d.Input, d.Writer = berlin, []byte(`{"n":17}`), "v1 main.Report"
-	d.Misfire, d.Window, d.SkipIfRunning, d.Jitter, d.Revision = workflow.Skip, time.Hour, true, time.Minute, 3
-	f.no("put schedule", sc.PutSchedule(f.ctx, row, false))
-	due, err := sc.FireDue(f.ctx, 10)
-	if err != nil || len(due) != 1 {
-		t.Fatalf("FireDue: %d rows, %v; want 1", len(due), err)
-	}
-	for _, r := range []backend.ScheduleRow{f.schedule(), due[0]} {
-		g := r.Def
-		f.all("the schedule", r, check{"name", g.Flow == d.Flow && g.Name == d.Name}, check{"spec", g.Spec.Expr == d.Spec.Expr && g.Spec.Loc.String() == berlin.String()},
-			check{"input", string(g.Input) == string(d.Input) && g.Writer == d.Writer}, check{"misfire", g.Misfire == d.Misfire && g.Window == d.Window},
-			check{"options", g.SkipIfRunning && g.Jitter == d.Jitter}, check{"revision", g.Revision == 3}, check{"hash", r.Hash == row.Hash},
-			check{"next", r.Next.Equal(next)}, check{"paused", !r.Paused}, check{"last tick", r.LastTick.IsZero() && r.LastRun == ""})
-	}
-}
-
-// schedulesTick: Advance records the tick it fired and its run; one that lost
-// the race records nothing.
-func schedulesTick(t *testing.T, h Harness) {
-	f := newFixture(t, h)
-	sc := f.scheduler()
-	prev := f.now().Add(-time.Second).Truncate(time.Second)
-	next := prev.Add(time.Hour)
-	f.no("put schedule", sc.PutSchedule(f.ctx, namedSched("hourly", prev), false))
-	for i, run := range []workflow.RunID{"r_first", "r_second"} {
-		ok, err := sc.Advance(f.ctx, "sf", "hourly", prev, next, prev, run)
-		if err != nil || ok != (i == 0) {
-			t.Fatalf("caller %d of one tick: %v, %v", i+1, ok, err)
-		}
-		if r := f.schedule(); !r.Next.Equal(next) || !r.LastTick.Equal(prev) || r.LastRun != "r_first" {
-			t.Fatalf("after the tick the schedule is %+v, want next %v, last tick %v, run r_first", r, next, prev)
-		}
-	}
-	if ok, err := sc.Advance(f.ctx, "sf", "missing", prev, next, prev, "r"); ok || err != nil {
-		t.Fatalf("advance of a schedule that is gone: %v, %v; want false", ok, err)
 	}
 }
 

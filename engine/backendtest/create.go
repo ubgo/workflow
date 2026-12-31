@@ -20,31 +20,29 @@ func init() {
 	register("create/one-id-is-one-run", createSameID)
 }
 
-// createSameID: a start sent again with the id of a run that is there, as
-// after an answer that was lost, finds that run and leaves it as it is. With
-// another input it is refused.
-func createSameID(t *testing.T, h Harness) {
-	f := newFixture(t, h)
-	nr := newRun("id", "")
-	f.create(nr)
-	c := f.claimOne("id", nr.ID)
-	cs, err := f.be.Create(f.ctx, nr)
-	if err != nil || len(cs) != 1 || cs[0].ID != nr.ID || !cs[0].Existing || cs[0].Status != journal.RunRunning {
-		t.Fatalf("the start sent again: %+v, %v; want the run %s, existing and running", cs, err, nr.ID)
-	}
-	other := nr
-	other.Input, other.InputFP = []byte(`{"n":2}`), "sha256:other"
-	_, err = f.be.Create(f.ctx, other)
-	f.is("the id with another input", err, journal.ErrKeyConflict)
-	f.settle(c, journal.Settlement{Status: journal.RunDone})
+func init() {
+	register("create/keeps-every-field", createKeepsFields)
+	register("create/delayed-start-waits-for-its-time", createDelayed)
+	register("create/first-signal-is-kept", createSignal)
+	register("create/key-after-the-end", createKeyAfterEnd)
+	register("create/an-old-id-leaves-the-key", createOldIDKey)
 }
 
-// gone fails the case when the backend has the run.
-func (f *fixture) gone(what string, ref workflow.RunRef) {
-	f.t.Helper()
-	if r, err := f.be.Get(f.ctx, ref); !errors.Is(err, journal.ErrNotFound) {
-		f.t.Fatalf("%s: %+v, %v; want ErrNotFound", what, r, err)
-	}
+func init() {
+	register("create/version-0-takes-the-current", createCurrent)
+	register("create/version-0-takes-the-defaults", createDefaults)
+	register("create/a-ref-of-a-version-takes-its-defaults", createRefOfVersion)
+	register("create/version-0-follows-a-ramp", createRamp)
+}
+
+func init() {
+	register("create/existing-or-key-conflict", createExisting)
+	register("create/library-key-holds-its-identity", createLibraryKey)
+	register("cancel/running-is-a-request", cancelRunning)
+	register("cancel/idle-runs-end-at-once", cancelIdle)
+	register("cancel/claim-after-lost-lease-settles-cancelled", cancelAfterLostLease)
+	register("operator/acquire-refusals", operatorRefusals)
+	register("resume/failed-and-changed-only", resumeRules)
 }
 
 // createAllOrNone: a Create of several runs is one transaction. When one of
@@ -140,31 +138,108 @@ func createRace(t *testing.T, h Harness) {
 	}
 }
 
-func init() {
-	register("create/keeps-every-field", createKeepsFields)
-	register("create/delayed-start-waits-for-its-time", createDelayed)
-	register("create/first-signal-is-kept", createSignal)
-	register("create/key-after-the-end", createKeyAfterEnd)
-	register("create/an-old-id-leaves-the-key", createOldIDKey)
+// createSameID: a start sent again with the id of a run that is there, as
+// after an answer that was lost, finds that run and leaves it as it is. With
+// another input it is refused.
+func createSameID(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	nr := newRun("id", "")
+	f.create(nr)
+	c := f.claimOne("id", nr.ID)
+	cs, err := f.be.Create(f.ctx, nr)
+	if err != nil || len(cs) != 1 || cs[0].ID != nr.ID || !cs[0].Existing || cs[0].Status != journal.RunRunning {
+		t.Fatalf("the start sent again: %+v, %v; want the run %s, existing and running", cs, err, nr.ID)
+	}
+	other := nr
+	other.Input, other.InputFP = []byte(`{"n":2}`), "sha256:other"
+	_, err = f.be.Create(f.ctx, other)
+	f.is("the id with another input", err, journal.ErrKeyConflict)
+	f.settle(c, journal.Settlement{Status: journal.RunDone})
 }
 
-// check is one thing a case reads, by name.
-type check struct {
-	what string
-	ok   bool
+// createExisting: an author's key that names a run returns it as Existing
+// when the start input matches, and ErrKeyConflict when it does not.
+func createExisting(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	first := f.create(newRun("k", "order-1"))[0]
+	again := newRun("k", "order-1")
+	c, err := f.createOne(again)
+	if err != nil || !c.Existing || c.ID != first {
+		t.Fatalf("same key, same input: %+v, %v; want run %s, Existing", c, err, first)
+	}
+	other := newRun("k", "order-1")
+	other.Input, other.InputFP = []byte(`{"n":2}`), "sha256:other"
+	_, err = f.createOne(other)
+	f.is("same key, other input", err, journal.ErrKeyConflict)
 }
 
-// all fails the case for each check that is false.
-func (f *fixture) all(in string, got any, checks ...check) {
-	f.t.Helper()
-	for _, c := range checks {
-		if !c.ok {
-			f.t.Errorf("%s: wrong %s in %+v", in, c.what, got)
+// createLibraryKey: a key the library made compares no input, and is kept
+// after its run ends: a repeated Create returns the ended run, never a new
+// one.
+func createLibraryKey(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	lib := func(fp string) backend.NewRun {
+		r := newRun("lk", "tick:1")
+		r.LibraryKey, r.InputFP, r.Input = true, fp, []byte(`{"fp":"`+fp+`"}`)
+		return r
+	}
+	first := f.create(lib("sha256:a"))[0]
+	c, err := f.createOne(lib("sha256:b"))
+	if err != nil || !c.Existing || c.ID != first {
+		t.Fatalf("library key, other input: %+v, %v; want run %s, Existing", c, err, first)
+	}
+	f.settle(f.claimOne("lk", first), journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
+	c, err = f.createOne(lib("sha256:c"))
+	if err != nil || !c.Existing || c.ID != first || c.Status != journal.RunDone {
+		t.Fatalf("library key after its run ended: %+v, %v; want run %s done, Existing", c, err, first)
+	}
+}
+
+// createKeyAfterEnd: once a run is final its author's key is free, and a
+// start makes a new run; under KeepKey the key names the ended run for good.
+// A failed run is not final, and holds its key until it is cancelled.
+func createKeyAfterEnd(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	start := func(keep bool) backend.Created {
+		t.Helper()
+		nr := newRun("ke", "order-1")
+		if keep {
+			nr = newRun("ke", "order-2")
+			nr.KeepKey = true
 		}
+		c, err := f.createOne(nr)
+		f.no("create", err)
+		return c
 	}
-	if f.t.Failed() {
-		f.t.FailNow()
+	for _, end := range []workflow.RunStatus{journal.RunDone, journal.RunCancelled} {
+		first := start(false)
+		c := f.claimOne("ke", first.ID)
+		if end == journal.RunDone {
+			f.done(c)
+		} else {
+			f.settle(c, journal.Settlement{Status: journal.RunFailed})
+			if again := start(false); again.ID != first.ID || again.Status != journal.RunFailed {
+				t.Fatalf("a start of a failed run's key: %+v, want the failed run %s", again, first.ID)
+			}
+			f.cancel("a failed run", first.ID, true, nil)
+		}
+		next := start(false)
+		if next.Existing || next.ID == first.ID {
+			t.Fatalf("a start of a %s run's key: %+v, want a new run", end, next)
+		}
+		f.cancel("a queued run", next.ID, true, nil)
 	}
+	kept := start(true)
+	f.done(f.claimOne("ke", kept.ID))
+	if again := start(true); !again.Existing || again.ID != kept.ID || again.Status != journal.RunDone {
+		t.Fatalf("a start of a kept key: %+v, want the done run %s", again, kept.ID)
+	}
+	f.is("a start of a kept key with another input", func() error {
+		nr := newRun("ke", "order-2")
+		nr.Input, nr.InputFP = []byte(`{"n":2}`), "sha256:other"
+		_, err := f.createOne(nr)
+		return err
+	}(), journal.ErrKeyConflict)
 }
 
 // createKeepsFields: the row and the view of a new run hold every field the
@@ -238,60 +313,6 @@ func createSignal(t *testing.T, h Harness) {
 	}
 }
 
-// createKeyAfterEnd: once a run is final its author's key is free, and a
-// start makes a new run; under KeepKey the key names the ended run for good.
-// A failed run is not final, and holds its key until it is cancelled.
-func createKeyAfterEnd(t *testing.T, h Harness) {
-	f := newFixture(t, h)
-	start := func(keep bool) backend.Created {
-		t.Helper()
-		nr := newRun("ke", "order-1")
-		if keep {
-			nr = newRun("ke", "order-2")
-			nr.KeepKey = true
-		}
-		c, err := f.createOne(nr)
-		f.no("create", err)
-		return c
-	}
-	for _, end := range []workflow.RunStatus{journal.RunDone, journal.RunCancelled} {
-		first := start(false)
-		c := f.claimOne("ke", first.ID)
-		if end == journal.RunDone {
-			f.done(c)
-		} else {
-			f.settle(c, journal.Settlement{Status: journal.RunFailed})
-			if again := start(false); again.ID != first.ID || again.Status != journal.RunFailed {
-				t.Fatalf("a start of a failed run's key: %+v, want the failed run %s", again, first.ID)
-			}
-			f.cancel("a failed run", first.ID, true, nil)
-		}
-		next := start(false)
-		if next.Existing || next.ID == first.ID {
-			t.Fatalf("a start of a %s run's key: %+v, want a new run", end, next)
-		}
-		f.cancel("a queued run", next.ID, true, nil)
-	}
-	kept := start(true)
-	f.done(f.claimOne("ke", kept.ID))
-	if again := start(true); !again.Existing || again.ID != kept.ID || again.Status != journal.RunDone {
-		t.Fatalf("a start of a kept key: %+v, want the done run %s", again, kept.ID)
-	}
-	f.is("a start of a kept key with another input", func() error {
-		nr := newRun("ke", "order-2")
-		nr.Input, nr.InputFP = []byte(`{"n":2}`), "sha256:other"
-		_, err := f.createOne(nr)
-		return err
-	}(), journal.ErrKeyConflict)
-}
-
-func init() {
-	register("create/version-0-takes-the-current", createCurrent)
-	register("create/version-0-takes-the-defaults", createDefaults)
-	register("create/a-ref-of-a-version-takes-its-defaults", createRefOfVersion)
-	register("create/version-0-follows-a-ramp", createRamp)
-}
-
 // ref is a start that names no version: a Ref start, or with tick a
 // schedule's.
 func ref(flow string, tick bool) backend.NewRun {
@@ -301,30 +322,6 @@ func ref(flow string, tick bool) backend.NewRun {
 		nr.Key, nr.LibraryKey, nr.Tick = "tick:"+string(nr.ID), true, start
 	}
 	return nr
-}
-
-// versioner is the backend's FlowVersioner, or the case is skipped.
-func (f *fixture) versioner() backend.FlowVersioner {
-	f.t.Helper()
-	f.need(backend.CapFlowVersions)
-	return f.be.(backend.FlowVersioner)
-}
-
-// versions reads a flow's version row.
-func (f *fixture) versions(flow string) backend.FlowVersions {
-	f.t.Helper()
-	v, err := f.versioner().FlowVersion(f.ctx, backend.FlowVersionOp{Flow: flow})
-	f.no("read flow versions", err)
-	return v
-}
-
-// change writes a flow's version row on its current revision.
-func (f *fixture) change(op backend.FlowVersionOp) backend.FlowVersions {
-	f.t.Helper()
-	op.Change, op.Rev = true, f.versions(op.Flow).Rev
-	v, err := f.versioner().FlowVersion(f.ctx, op)
-	f.no("change flow versions", err)
-	return v
 }
 
 // createCurrent: Version 0 pins the run to the flow row's current version, in
@@ -425,6 +422,70 @@ func createRamp(t *testing.T, h Harness) {
 			t.Fatalf("a ramp of %d%% to version 2 pinned %v of %d runs", tc.pct, on, starts)
 		}
 	}
+}
+
+// createSkipWhenFull: starts that race for the one slot of a SkipWhenFull
+// key make one run, the rest ErrSkipped: Create judges the key in its own
+// write, not after a separate read (design 6.2, 6.8).
+func createSkipWhenFull(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	f.limiter()
+	key := journal.LimitKey{Key: "sk:1", Max: 1, SkipWhenFull: true}
+	const starts = 64
+	var made, skipped int
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for range starts {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			nr := newRun("sk", "")
+			nr.Limits = []journal.LimitKey{key}
+			<-start
+			_, err := f.be.Create(f.ctx, nr)
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case err == nil:
+				made++
+			case errors.Is(err, workflow.ErrSkipped):
+				skipped++
+			default:
+				t.Errorf("create: %v, want nil or ErrSkipped", err)
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	if made != 1 || skipped != starts-1 {
+		t.Fatalf("%d concurrent starts under a SkipWhenFull key of 1: %d runs, %d skipped; want 1 and %d", starts, made, skipped, starts-1)
+	}
+}
+
+// createSkipStored: a start that skips when full is judged by the stored cap,
+// else by its LimitBy maximum, and after its key: a start whose key names a
+// run finds that run, however full the limit is.
+func createSkipStored(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	lim := f.limiter()
+	start := func(key string) (backend.Created, error) {
+		nr := newRun("ss", key)
+		nr.Limits = []journal.LimitKey{{Key: "repo:7", Max: 1, SkipWhenFull: true}}
+		return f.createOne(nr)
+	}
+	first, err := start("a")
+	f.no("the first start", err)
+	_, err = start("b")
+	f.is("a start under a full LimitBy maximum", err, workflow.ErrSkipped)
+	if c, err := start("a"); err != nil || c.ID != first.ID || !c.Existing {
+		t.Fatalf("a start whose key names a run, under a full limit: %+v, %v; want run %s", c, err, first.ID)
+	}
+	f.no("set limit", lim.SetLimit(f.ctx, "repo:7", backend.MaxRuns(2)))
+	_, err = start("b")
+	f.no("a start under a stored cap of 2", err)
+	_, err = start("c")
+	f.is("a start over a stored cap of 2", err, workflow.ErrSkipped)
 }
 
 // An old run created again, by its id, leaves its key with the newest run of

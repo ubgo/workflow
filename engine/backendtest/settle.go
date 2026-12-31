@@ -21,6 +21,14 @@ func init() {
 	register("settle/done-wins-over-a-cancel-request", settleDoneWins)
 }
 
+func init() {
+	register("settle/commit-time", settleCommitTime)
+}
+
+func init() {
+	register("settle/a-snooze-ends-at-the-timeout", snoozeEndsAtTheTimeout)
+}
+
 // settleKeepsFields: the row holds what each settlement gave it.
 func settleKeepsFields(t *testing.T, h Harness) {
 	f := newFixture(t, h)
@@ -118,10 +126,6 @@ func settleDoneWins(t *testing.T, h Harness) {
 	}
 }
 
-func init() {
-	register("settle/commit-time", settleCommitTime)
-}
-
 // settleCommitTime: a settle that commits late carries its commit time, not
 // the engine reading in Settlement.Now (6.2), so a prune by EndedBefore never
 // takes a run whose end committed after the cut-off.
@@ -146,10 +150,6 @@ func settleCommitTime(t *testing.T, h Harness) {
 	if err != nil || len(p.Runs) != 0 {
 		t.Fatalf("EndedBefore %v matched %d runs (%v), want none: the end committed after it", cut, len(p.Runs), err)
 	}
-}
-
-func init() {
-	register("settle/a-snooze-ends-at-the-timeout", snoozeEndsAtTheTimeout)
 }
 
 // snoozeEndsAtTheTimeout runs real flows on an engine: an action snoozes for two

@@ -3,14 +3,29 @@ package backendtest
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
+
+func init() {
+	register("limits/a-cap-says-where-it-came-from", limitsCapSource)
+	register("limits/set-limit-frees-the-waiters", limitsSet)
+	register("create/skip-when-full-reads-the-stored-cap", createSkipStored)
+}
+
+func init() {
+	register("limits/admit-takes-all-or-none", limitsAllOrNone)
+	register("limits/admit-under-a-stale-lease", limitsFenced)
+	register("limits/reserved-keys-come-from-create", limitsReserved)
+	register("limits/moved-run-waits-for-no-old-key", limitsMoved)
+}
 
 func init() {
 	register("limits/at-most-n-under-concurrent-claims", limitsConcurrent)
@@ -19,23 +34,6 @@ func init() {
 	register("limits/a-cancelled-run-holds-nothing", limitsCancelled)
 	register("limits/maxof-typed-answers", limitsMaxOf)
 	register("limits/holding-counts-queued-and-running", limitsHolding)
-}
-
-// limiter is the backend's Limiter, or the case is skipped.
-func (f *fixture) limiter() backend.Limiter {
-	f.t.Helper()
-	f.need(backend.CapLimits)
-	return f.be.(backend.Limiter)
-}
-
-// admit asks for the claimed run's slots under the keys.
-func (f *fixture) admit(c backend.Claimed, max map[string]backend.Limit, keys ...journal.LimitKey) bool {
-	f.t.Helper()
-	ok, _, err := f.limiter().Admit(f.ctx, backend.Admission{Run: c.Row.ID, Lease: c.Lease, Keys: keys, Max: max})
-	if err != nil {
-		f.t.Fatalf("admit %s: %v", c.Row.ID, err)
-	}
-	return ok
 }
 
 // limitsConcurrent: workers claim, admit and finish runs of one key with a
@@ -107,6 +105,183 @@ func limitsConcurrent(t *testing.T, h Harness) {
 	}
 	if done.Load() != runs {
 		t.Fatalf("%d of %d runs finished", done.Load(), runs)
+	}
+}
+
+// limitsAllOrNone: a run refused for one of its keys holds a slot of none of
+// them.
+func limitsAllOrNone(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	f.limiter()
+	a, b := journal.LimitKey{Key: "a", Max: 1}, journal.LimitKey{Key: "b", Max: 1}
+	if !f.admit(f.claimOne("k1", f.one("k1")), nil, b) {
+		t.Fatal("the first run of b was refused")
+	}
+	if f.admit(f.claimOne("k2", f.one("k2")), nil, a, b) {
+		t.Fatal("a run was admitted though b is full")
+	}
+	if !f.admit(f.claimOne("k3", f.one("k3")), nil, a) {
+		t.Fatal("the run refused for b kept a slot of a")
+	}
+}
+
+// limitsFenced: an Admit under a lease that is not the current pass's takes no
+// slot and gives nothing back.
+func limitsFenced(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	lim := f.limiter()
+	key := journal.LimitKey{Key: "a", Max: 1}
+	id := f.one("lf")
+	c := f.claimOne("lf", id)
+	f.settle(c, journal.Settlement{Abandon: true})
+	try := func(l journal.Lease) {
+		t.Helper()
+		ok, _, err := lim.Admit(f.ctx, backend.Admission{Run: id, Lease: l, Keys: []journal.LimitKey{key}})
+		if ok {
+			t.Fatal("a run was admitted under a stale lease")
+		}
+		f.lost("Admit", err)
+	}
+	try(c.Lease)
+	try(journal.Lease{})
+	now := f.claimOne("lf", id)
+	try(c.Lease)
+	if n, _, err := lim.Holding(f.ctx, key.Key); err != nil || n != 0 {
+		t.Fatalf("refused admissions left %d holders (%v), want none", n, err)
+	}
+	if !f.admit(now, nil, key) {
+		t.Fatal("the current pass was refused")
+	}
+	f.done(now)
+}
+
+// limitsFewerKeys: an Admit that names fewer keys than the run holds gives
+// back the others in the same write, so a run whose body no longer limits
+// it (moved to a version without LimitBy) frees the slot a waiter needs.
+func limitsFewerKeys(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	f.limiter()
+	key := journal.LimitKey{Key: "fk:1", Max: 1}
+	holder := f.one("fk")
+	hc := f.claimOne("fk", holder)
+	if !f.admit(hc, nil, key) {
+		t.Fatal("the first run was not admitted under an empty key")
+	}
+	// the holder parks and comes back due, its slot held
+	f.settle(hc, journal.Settlement{Status: journal.RunWaiting, DueAt: f.clk.Now()})
+	waiter := f.one("fk")
+	cs := f.claim("n1", 10, "fk")
+	var hc2 backend.Claimed
+	for _, c := range cs {
+		switch c.Row.ID {
+		case holder:
+			hc2 = c
+		case waiter:
+			if f.admit(c, nil, key) {
+				t.Fatal("a second run was admitted while the first holds the key of 1")
+			}
+			if _, err := f.be.Settle(f.ctx, c.Lease, journal.Settlement{Run: waiter, Abandon: true}); err != nil && !errors.Is(err, journal.ErrLeaseLost) {
+				t.Fatalf("give back: %v", err)
+			}
+		}
+	}
+	if hc2.Row.ID != holder {
+		t.Fatalf("claim took %v, want the holder back", ids(cs))
+	}
+	if !f.admit(hc2, nil) {
+		t.Fatal("the holder was refused with no keys")
+	}
+	wc := f.claimOne("fk", waiter)
+	if !f.admit(wc, nil, key) {
+		t.Fatal("the waiter was refused after the holder named no key: the dropped slot was kept")
+	}
+	f.settle(wc, journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
+	f.settle(hc2, journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
+}
+
+// limitsReserved: the keys the library reserved (they start with "~") are in
+// no Admission: the backend keeps them from NewRun.Limits and judges them at
+// every admission of the run, beside the keys its body names.
+func limitsReserved(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	f.limiter()
+	tick := func(flow string) backend.Claimed {
+		nr := newRun(flow, "")
+		nr.Limits = []journal.LimitKey{{Key: "~sched/nightly", Max: 1}}
+		return f.claimOne(flow, f.create(nr)[0])
+	}
+	first := tick("rt1")
+	if !f.admit(first, nil, journal.LimitKey{Key: "own", Max: 5}) {
+		t.Fatal("the first run of the reserved key was refused")
+	}
+	if f.admit(tick("rt2"), nil) {
+		t.Fatal("a second run was admitted under a reserved key of 1 it was created with")
+	}
+	f.done(first)
+	second := f.claim("n1", 10, "rt2")
+	if len(second) != 1 || !f.admit(second[0], nil) {
+		t.Fatal("the second run was not admitted after the first gave the reserved slot back")
+	}
+}
+
+// limitsMoved: a run refused for a full key is not passed over for it once it
+// is moved to a version whose body may name another key, or none.
+func limitsMoved(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	lim := f.limiter()
+	f.need(backend.CapMove)
+	f.no("set limit", lim.SetLimit(f.ctx, "a", backend.MaxRuns(0)))
+	id := f.one("lm")
+	if f.admit(f.claimOne("lm", id), nil, journal.LimitKey{Key: "a", Max: 1}) {
+		t.Fatal("a run was admitted under MaxRuns(0)")
+	}
+	f.no("move", f.be.(backend.Mover).Move(f.ctx, id, 2))
+	cs := f.claimAs("n1", "lm", 10, backend.ServedVersion{Version: 2})
+	if len(cs) != 1 || cs[0].Row.ID != id {
+		t.Fatalf("claim took %v, want the run moved to version 2, whose body names no limit", ids(cs))
+	}
+	if !f.admit(cs[0], nil) {
+		t.Fatal("the moved run was refused with no key")
+	}
+}
+
+// limitsContinue: a run that continues as new keeps its limit slots into
+// the next generation: another run of the key is refused meanwhile, and the
+// next generation is admitted.
+func limitsContinue(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	lim := f.limiter()
+	key := journal.LimitKey{Key: "feed:1", Max: 1}
+	nr := newRun("ct", "")
+	nr.Limits = []journal.LimitKey{key}
+	a := f.create(nr)[0]
+	ca := f.claimOne("ct", a)
+	if !f.admit(ca, nil, key) {
+		t.Fatal("the first run of an empty key was refused")
+	}
+	f.settle(ca, journal.Settlement{Status: journal.RunQueued, Continue: &journal.Continue{Input: []byte(`{}`), Codec: journal.JSONCodec,
+		Instance: journal.NewInstanceID(), Target: 1}})
+	if n, _, err := lim.Holding(f.ctx, key.Key); err != nil || n != 1 {
+		t.Fatalf("after the continue: Holding %d, %v; want 1", n, err)
+	}
+	nb := newRun("ct", "")
+	nb.Limits = []journal.LimitKey{key}
+	b := f.create(nb)[0]
+	cs := f.claim("n1", 10, "ct")
+	byID := map[workflow.RunID]backend.Claimed{}
+	for _, c := range cs {
+		byID[c.Row.ID] = c
+	}
+	cb, okB := byID[b]
+	ca2, okA := byID[a]
+	if !okA || !okB {
+		t.Fatalf("claim took %v, want both runs", ids(cs))
+	}
+	if f.admit(cb, nil, key) { // first, so a slot given back at the continue is free for it
+		t.Fatal("another run of the key was admitted while the continued run held its slot")
+	}
+	if !f.admit(ca2, nil, key) {
+		t.Fatal("the next generation was refused its own slot")
 	}
 }
 
@@ -237,4 +412,148 @@ func limitsHolding(t *testing.T, h Harness) {
 	if n, l, _ := lim.Holding(f.ctx, "never:used"); n != 0 || l.Valid() {
 		t.Fatalf("a key never admitted: %d holders, cap valid %v; want 0 and no cap", n, l.Valid())
 	}
+}
+
+// limitsCapSource: a LimitBy maximum is the code's, so a later admission's
+// replaces an earlier one's, up or down: a release that changes LimitBy(1) to
+// LimitBy(5) means it. A cap that SetLimit or a MaxOf answer stored is the
+// operator's or the app's, and no LimitBy maximum changes it.
+func limitsCapSource(t *testing.T, h Harness) {
+	type step struct {
+		set    *backend.Limit // SetLimit first
+		max    int            // the LimitBy maximum of this admission
+		answer *backend.Limit // and its MaxOf answer
+		want   bool
+	}
+	one, two := backend.MaxRuns(1), backend.MaxRuns(2)
+	for _, tc := range []struct {
+		name  string
+		steps []step
+	}{
+		{"LimitBy raised", []step{{max: 1, want: true}, {max: 1}, {max: 3, want: true}, {max: 3, want: true}, {max: 3}}},
+		{"LimitBy lowered", []step{{max: 3, want: true}, {max: 3, want: true}, {max: 2}, {max: 3, want: true}}},
+		{"SetLimit stays", []step{{set: &one, max: 5, want: true}, {max: 5}}},
+		{"SetLimit after LimitBy stays", []step{{max: 5, want: true}, {set: &one, max: 5}, {max: 9}}},
+		{"a MaxOf answer stays", []step{{max: 5, answer: &one, want: true}, {max: 5}, {max: 5, answer: &two, want: true}, {max: 9}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t, h)
+			lim := f.limiter()
+			for i, s := range tc.steps {
+				if s.set != nil {
+					f.no("set limit", lim.SetLimit(f.ctx, "k", *s.set))
+				}
+				var answers map[string]backend.Limit
+				if s.answer != nil {
+					answers = map[string]backend.Limit{"k": *s.answer}
+				}
+				// a flow of its own, so the claim takes this run and no waiter
+				flow := "cap" + string(rune('a'+i))
+				c := f.claimOne(flow, f.one(flow))
+				if got := f.admit(c, answers, journal.LimitKey{Key: "k", Max: s.max}); got != s.want {
+					t.Fatalf("admission %d, under LimitBy(%d): %v, want %v", i+1, s.max, got, s.want)
+				}
+			}
+		})
+	}
+}
+
+// limitsSet: SetLimit takes effect at once: MaxRuns(0) admits nothing, and a cap
+// raised lets the claim take the runs that wait for the key.
+func limitsSet(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	lim := f.limiter()
+	key := journal.LimitKey{Key: "tenant:9", Max: 5}
+	f.no("set limit", lim.SetLimit(f.ctx, key.Key, backend.MaxRuns(0)))
+	if _, l, err := lim.Holding(f.ctx, key.Key); err != nil || !l.Valid() || l != backend.MaxRuns(0) {
+		t.Fatalf("the stored cap is %+v (%v), want MaxRuns(0)", l, err)
+	}
+	id := f.one("ls")
+	if f.admit(f.claimOne("ls", id), nil, key) {
+		t.Fatal("a run was admitted under MaxRuns(0)")
+	}
+	if cs := f.claim("n1", 10, "ls"); len(cs) != 0 {
+		t.Fatal("claim took a run that waits for a key at MaxRuns(0)")
+	}
+	for _, l := range []backend.Limit{backend.MaxRuns(1), backend.NoLimit} {
+		f.no("set limit", lim.SetLimit(f.ctx, key.Key, l))
+		if !f.admit(f.claimOne("ls", id), nil, key) {
+			t.Fatalf("a run was refused after its key's cap was set to %+v", l)
+		}
+		id = f.one("ls")
+		if l == backend.MaxRuns(1) && f.admit(f.claimOne("ls", id), nil, key) {
+			t.Fatal("a second run was admitted under MaxRuns(1)")
+		}
+	}
+}
+
+// limitsWho: a run that waits for a full limit says which, the holders of a key
+// can be listed and counted, and each key somebody waits for is found with the
+// first of its waiters, however many there are.
+func limitsWho(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	lim := f.limiter()
+	a, b := journal.LimitKey{Key: "a", Max: 2}, journal.LimitKey{Key: "b", Max: 1}
+	h1, h2, h3 := f.holds("h1", a), f.holds("h2", a), f.holds("h3", b)
+	waiter := func(flow string, k journal.LimitKey) workflow.RunID {
+		id := f.one(flow)
+		if f.admit(f.claimOne(flow, id), nil, k) {
+			t.Fatal("a run was admitted past a full limit")
+		}
+		f.wait(time.Millisecond)
+		return id
+	}
+	first, _, other := waiter("w1", a), waiter("w2", a), waiter("w3", b)
+	if r := f.get(first); r.FullKey != "a" || r.Status != journal.RunQueued {
+		t.Errorf("the waiting run is %s and names %q, want queued and a", r.Status, r.FullKey)
+	}
+	if r := f.get(h1); r.FullKey != "" {
+		t.Errorf("a holder waits for %q", r.FullKey)
+	}
+	two := []workflow.RunID{h1, h2}
+	slices.Sort(two)
+	for _, n := range []int{1, 5} {
+		rows, total, err := lim.Holders(f.ctx, "a", n)
+		if f.no("holders", err); total != 2 || !slices.Equal(rowIDs(rows), two[:min(n, 2)]) {
+			t.Errorf("up to %d holders of a: %v of %d, want %v of 2", n, rowIDs(rows), total, two[:min(n, 2)])
+		}
+	}
+	got := map[string]workflow.RunID{}
+	for after := ""; ; { // a page of one key each
+		rows, err := lim.Waiters(f.ctx, after, 1)
+		f.no("waiters", err)
+		if len(rows) == 0 {
+			break
+		}
+		if after = rows[0].FullKey; len(rows) > 1 || got[after] != "" {
+			t.Fatalf("a page of one key has %v after %v", rowIDs(rows), got)
+		}
+		got[after] = rows[0].ID
+	}
+	if len(got) != 2 || got["a"] != first || got["b"] != other {
+		t.Errorf("the first waiters are %v, want a: %s, b: %s", got, first, other)
+	}
+	c := f.claimOne("h3", h3)
+	if !f.admit(c, nil, b) {
+		t.Fatal("a holder was refused its own slot")
+	}
+	f.done(c)
+	if rows, total, err := lim.Holders(f.ctx, "b", 5); err != nil || total != 0 || len(rows) != 0 {
+		t.Errorf("holders of b after its run ended: %v of %d, %v", rowIDs(rows), total, err)
+	}
+	c = f.claimOne("w3", other)
+	if r := f.get(other); r.FullKey != "" {
+		t.Errorf("a claimed run still names %q", r.FullKey)
+	}
+	if !f.admit(c, nil, b) {
+		t.Fatal("the waiter was refused beside a free slot")
+	}
+}
+
+func rowIDs(rows []backend.RunRow) []workflow.RunID {
+	var out []workflow.RunID
+	for _, r := range rows {
+		out = append(out, r.ID)
+	}
+	return out
 }
