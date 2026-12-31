@@ -47,8 +47,18 @@ type TriggerSpec struct {
 	Flow string
 	// Columns are the fields of the input, a JSON object, under their own
 	// names: the row's new values, or the old ones on a delete. Required, at
-	// most 50 with OpField. On SQLite leave out binary columns: JSON cannot
-	// hold them, and the app's own statement would fail.
+	// most 50 with OpField. Each value is what the database makes of it in
+	// JSON, and nobody checks here that the flow can read it. In Go, take
+	//
+	//	a boolean on SQLite                 as an int, 0 or 1
+	//	a time on SQLite                    as a string, the text that was stored
+	//	a timestamp on Postgres             as a string: it has no zone, which a time.Time needs
+	//	a timestamptz on Postgres           as a time.Time
+	//	a bytea on Postgres                 as a string, such as \x6869
+	//	a column that may be NULL           as a pointer
+	//
+	// On SQLite leave out binary columns: JSON cannot hold them, and the app's
+	// own statement would fail.
 	Columns []string
 	// OpField, when set, is one more field of the input: "insert", "update"
 	// or "delete". No column in Columns may have the same name.
@@ -56,7 +66,9 @@ type TriggerSpec struct {
 	// KeyColumn, when set, makes this column's value the run's key, kept after
 	// the run ends: one run for each row. Use it with OnInsert alone. A later
 	// change of the row has another input, so its start is refused
-	// (workflow.ErrKeyConflict). Empty: a run for each change.
+	// (workflow.ErrKeyConflict). A row where it is NULL or empty text gives a
+	// run without such a key. On Postgres a value of more than 191 characters
+	// fails the app's own statement. KeyColumn empty: a run for each change.
 	KeyColumn string
 	// Priority is the run's priority.
 	Priority int
@@ -69,12 +81,13 @@ type TriggerSpec struct {
 
 // TriggerSQL is the SQL of a trigger, for the app's migrations.
 type TriggerSQL struct {
-	// Create installs the trigger, or replaces it. Run the statements in
+	// Create installs the trigger, or replaces the one of the same Name, also
+	// one that fired on other Ops. Run the statements in
 	// order, after Outbox.Migrate and in one transaction: a change made
 	// between a DROP and its CREATE writes no entry. On SQLite begin with
 	// BEGIN IMMEDIATE, or another connection can make a CREATE fail.
 	Create []string
-	// Drop removes what Create installed.
+	// Drop removes what Create installed, now or for an older spec of this Name.
 	Drop []string
 }
 
@@ -98,6 +111,21 @@ const maxTriggerName = 63
 // entry commits or rolls back with the change, and a relay starts spec.Flow for it.
 // It only writes text, for dialect d and opts (WithTablePrefix, WithSchema).
 // Postgres 13 or later. A spec it cannot use is ErrInvalid.
+//
+// The trigger is part of the statement that changes the row: when it fails, so does
+// that statement. On Postgres it runs with the rights of whoever changes the row, so
+// each role that may change the table needs INSERT on the outbox table, and USAGE on
+// the sequence of its column seq. The outbox table is looked for in the schema of
+// WithSchema, else on the search_path that the session had when it ran Create.
+//
+// Nothing compares the input with what the flow reads, as Outbox.Write does. An entry
+// whose input the flow cannot read is tried again and again, and never starts a run.
+// So change a row in a test and let a relay deliver it (Relay.Flush); see
+// TriggerSpec.Columns for the types.
+//
+// An update that sets a column to the value it has is a change too. Not every change
+// fires a trigger: TRUNCATE on Postgres fires none, and the row that INSERT OR REPLACE
+// takes away on SQLite counts as deleted only under PRAGMA recursive_triggers.
 func ChangeTrigger(d sqlb.Dialect, spec TriggerSpec, opts ...Option) (TriggerSQL, error) {
 	o, err := build(nil, d, opts)
 	if err != nil {
@@ -231,12 +259,12 @@ func (o *Outbox) pgTrigger(spec TriggerSpec) TriggerSQL {
 	table, fn, trg := qual(spec.Table), qual(spec.Name+"_fn"), o.base.Dialect.QuoteIdent(spec.Name)
 	key := "NULL"
 	if spec.KeyColumn != "" {
-		key = "r." + o.base.Dialect.QuoteIdent(spec.KeyColumn) + "::text"
+		key = "NULLIF(r." + o.base.Dialect.QuoteIdent(spec.KeyColumn) + "::text, '')"
 	}
 	input := "convert_to(json_build_object(" + o.jsonPairs(spec, "r", "lower(TG_OP)") + ")::text, 'UTF8')"
 	insert := o.triggerInsert(spec, "'obx_' || replace(gen_random_uuid()::text, '-', '')", input, key,
 		"(extract(epoch from clock_timestamp()) * 1000000000)::bigint")
-	body := "CREATE OR REPLACE FUNCTION " + fn + "() RETURNS trigger LANGUAGE plpgsql AS $ubgo_outbox$\n" +
+	body := "CREATE OR REPLACE FUNCTION " + fn + "() RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $ubgo_outbox$\n" +
 		"DECLARE r record;\nBEGIN\n" +
 		"\tIF TG_OP = 'DELETE' THEN r := OLD; ELSE r := NEW; END IF;\n" +
 		"\t" + insert + ";\n" +
@@ -258,10 +286,16 @@ func (o *Outbox) pgTrigger(spec TriggerSpec) TriggerSQL {
 	}
 }
 
-// sqliteTrigger is the trigger on SQLite: one for each kind of change.
+// sqliteTrigger is the trigger on SQLite: one for each kind of change. The drops name
+// all three kinds, since an older spec may have had another.
 func (o *Outbox) sqliteTrigger(spec TriggerSpec) TriggerSQL {
 	var out TriggerSQL
 	table := o.base.Dialect.QuoteIdent(spec.Table)
+	trigger := func(op ChangeOp) string { return o.base.Dialect.QuoteIdent(spec.Name + op.suffix()) }
+	for _, op := range []ChangeOp{OnInsert, OnUpdate, OnDelete} {
+		out.Drop = append(out.Drop, "DROP TRIGGER IF EXISTS "+trigger(op))
+	}
+	out.Create = append(out.Create, out.Drop...)
 	for _, op := range spec.Ops {
 		row := "NEW"
 		if op == OnDelete {
@@ -269,16 +303,13 @@ func (o *Outbox) sqliteTrigger(spec TriggerSpec) TriggerSQL {
 		}
 		key := "NULL"
 		if spec.KeyColumn != "" {
-			key = "CAST(" + row + "." + o.base.Dialect.QuoteIdent(spec.KeyColumn) + " AS TEXT)"
+			key = "NULLIF(CAST(" + row + "." + o.base.Dialect.QuoteIdent(spec.KeyColumn) + " AS TEXT), '')"
 		}
 		input := "json_object(" + o.jsonPairs(spec, row, "'"+strings.ToLower(string(op))+"'") + ")"
 		insert := o.triggerInsert(spec, "'obx_' || lower(hex(randomblob(16)))", input, key,
 			"CAST((julianday('now') - 2440587.5) * 86400000000000 AS INTEGER)")
-		trg := o.base.Dialect.QuoteIdent(spec.Name + op.suffix())
 		out.Create = append(out.Create,
-			"DROP TRIGGER IF EXISTS "+trg,
-			"CREATE TRIGGER "+trg+" AFTER "+string(op)+" ON "+table+" FOR EACH ROW BEGIN "+insert+"; END")
-		out.Drop = append(out.Drop, "DROP TRIGGER IF EXISTS "+trg)
+			"CREATE TRIGGER "+trigger(op)+" AFTER "+string(op)+" ON "+table+" FOR EACH ROW BEGIN "+insert+"; END")
 	}
 	return out
 }

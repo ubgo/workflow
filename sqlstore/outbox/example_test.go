@@ -102,10 +102,10 @@ func ExampleChangeTrigger() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	fmt.Println(len(trigger.Create), "statements install it, and this one removes it:")
+	fmt.Println(len(trigger.Create), "statements install it, and", len(trigger.Drop), "remove it. The first:")
 	fmt.Println(trigger.Drop[0])
 	// Output:
-	// 2 statements install it, and this one removes it:
+	// 4 statements install it, and 3 remove it. The first:
 	// DROP TRIGGER IF EXISTS "flow_orders_outbox_ins"
 }
 

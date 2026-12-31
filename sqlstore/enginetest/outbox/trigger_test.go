@@ -48,6 +48,12 @@ func TestChangeTriggerLive(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// An older spec of the second one, which also fired on inserts.
+		old, err := outbox.ChangeTrigger(e.Dialect(), outbox.TriggerSpec{Table: tbl, Ops: []outbox.ChangeOp{outbox.OnInsert, outbox.OnUpdate}, Flow: changes.Name(),
+			Columns: []string{"id"}, Name: tbl + "_chg"}, opts...)
+		if err != nil {
+			t.Fatal(err)
+		}
 		begin := "BEGIN"
 		if e.Name == "sqlite" {
 			begin = "BEGIN IMMEDIATE" // else a write of the engine after the DROP refuses the CREATE
@@ -56,7 +62,7 @@ func TestChangeTriggerLive(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, trg := range []outbox.TriggerSQL{ins, upd, ins} { // twice: Create replaces
+		for _, trg := range []outbox.TriggerSQL{ins, old, upd, ins} { // twice each: Create replaces
 			for _, q := range append(append([]string{begin}, trg.Create...), "COMMIT") {
 				if _, err := conn.ExecContext(r.ctx, q); err != nil {
 					t.Fatalf("%v\n%s", err, q)
@@ -91,6 +97,66 @@ func TestChangeTriggerLive(t *testing.T) {
 		out, err := changes.Attach(r.eng, changes.Key("7")).Result(r.ctx)
 		if err != nil || out != "insert:a@example.com" {
 			t.Fatalf("insert run: %q, %v", out, err)
+		}
+	})
+}
+
+// TestATriggerFiresForAnyWriter: a session with another search_path than the one
+// that made the trigger changes a row, and a row whose key is empty text gives a run
+// with a key of its own.
+func TestATriggerFiresForAnyWriter(t *testing.T) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
+		r := newRig(t, e)
+		tbl, path := "members", ""
+		var opts []outbox.Option
+		db := r.st.DB()
+		if e.Name == "postgres" {
+			tbl = r.loc + "members"
+			opts = append(opts, outbox.WithTablePrefix(r.loc))
+			var schema string
+			if err := db.QueryRowContext(r.ctx, "SELECT current_schema()").Scan(&schema); err != nil {
+				t.Fatal(err)
+			}
+			path = `"` + schema + `".`
+		}
+		trg, err := outbox.ChangeTrigger(e.Dialect(), outbox.TriggerSpec{Table: tbl, Ops: []outbox.ChangeOp{outbox.OnInsert}, Flow: changes.Name(),
+			Columns: []string{"id", "email"}, OpField: "op", KeyColumn: "email"}, opts...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tx, err := db.BeginTx(r.ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		todo := append([]string{"CREATE TABLE " + tbl + " (id INTEGER PRIMARY KEY, email TEXT NOT NULL)"}, trg.Create...)
+		if path != "" {
+			todo = append(todo, "SET LOCAL search_path = pg_catalog")
+		}
+		todo = append(todo, "INSERT INTO "+path+tbl+" (id, email) VALUES (1, ''), (2, 'b@example.com')")
+		for _, q := range todo {
+			if _, err := tx.ExecContext(r.ctx, q); err != nil {
+				t.Fatalf("%v\n%s", err, q)
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		if path != "" {
+			t.Cleanup(func() {
+				for _, q := range trg.Drop {
+					if _, err := db.ExecContext(r.ctx, q); err != nil {
+						t.Error(err)
+					}
+				}
+			})
+		}
+		relay, err := r.ob.NewRelay(r.eng, []outbox.Route{outbox.Target(changes)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, err := relay.Flush(r.ctx); err != nil || n != 2 || r.pending(t) != 0 {
+			t.Fatalf("flush: %d, %v, %d entries left; want both rows started", n, err, r.pending(t))
 		}
 	})
 }

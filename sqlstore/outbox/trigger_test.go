@@ -2,6 +2,7 @@ package outbox
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -90,7 +91,7 @@ func TestChangeTriggerShape(t *testing.T) {
 		`INSERT INTO jobs.app_outboxes`,
 		`"app_accounts_outbox_fn"()`,
 		`json_build_object('id', r."id", 'email', r."email", 'op', lower(TG_OP))`,
-		`r."id"::text`,
+		`NULLIF(r."id"::text, '')`,
 		"'account.changed'",
 	} {
 		if !strings.Contains(pg.Create[0], want) {
@@ -107,15 +108,35 @@ func TestChangeTriggerShape(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(lite.Create) != 4 || len(lite.Drop) != 2 {
-		t.Fatalf("sqlite: %d create and %d drop statements, want 4 and 2", len(lite.Create), len(lite.Drop))
+	if len(lite.Create) != 5 || len(lite.Drop) != 3 {
+		t.Fatalf("sqlite: %d create and %d drop statements, want 5 and 3", len(lite.Create), len(lite.Drop))
 	}
-	if !strings.Contains(lite.Create[1], "FOR EACH ROW BEGIN INSERT INTO flow_outboxes") || !strings.HasSuffix(lite.Create[1], "; END") ||
-		!strings.Contains(lite.Create[1], `json_object('id', NEW."id", 'email', NEW."email", 'op', 'insert')`) {
-		t.Errorf("sqlite insert trigger:\n%s", lite.Create[1])
+	if !strings.Contains(lite.Create[3], "FOR EACH ROW BEGIN INSERT INTO flow_outboxes") || !strings.HasSuffix(lite.Create[3], "; END") ||
+		!strings.Contains(lite.Create[3], `json_object('id', NEW."id", 'email', NEW."email", 'op', 'insert')`) {
+		t.Errorf("sqlite insert trigger:\n%s", lite.Create[3])
 	}
-	if !strings.Contains(lite.Create[3], `json_object('id', OLD."id", 'email', OLD."email", 'op', 'delete')`) ||
-		!strings.Contains(lite.Create[3], `CAST(OLD."id" AS TEXT)`) {
-		t.Errorf("sqlite delete trigger does not read the old row:\n%s", lite.Create[3])
+	if !strings.Contains(lite.Create[4], `json_object('id', OLD."id", 'email', OLD."email", 'op', 'delete')`) ||
+		!strings.Contains(lite.Create[4], `NULLIF(CAST(OLD."id" AS TEXT), '')`) {
+		t.Errorf("sqlite delete trigger does not read the old row:\n%s", lite.Create[4])
+	}
+}
+
+// TestCreateDropsWhatAnOlderSpecMade: SQLite has a trigger for each operation, so
+// one that a spec no longer has is dropped by name, by Create and by Drop.
+func TestCreateDropsWhatAnOlderSpecMade(t *testing.T) {
+	spec := validSpec()
+	spec.Ops = []ChangeOp{OnInsert} // it was OnInsert and OnUpdate
+	got, err := ChangeTrigger(sqlb.SQLiteDialect{}, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, suffix := range []string{"_ins", "_upd", "_del"} {
+		drop := `DROP TRIGGER IF EXISTS "flow_accounts_outbox` + suffix + `"`
+		if !slices.Contains(got.Create, drop) {
+			t.Errorf("Create leaves the trigger of an older spec: it lacks %s", drop)
+		}
+		if !slices.Contains(got.Drop, drop) {
+			t.Errorf("Drop leaves the trigger of an older spec: it lacks %s", drop)
+		}
 	}
 }
