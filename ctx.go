@@ -183,8 +183,11 @@ func Info(ctx Ctx) RunInfo {
 		Generation: p.run.Generation, PrevPin: p.run.PrevPin}
 }
 
-// Progress publishes a value for people to see while the run goes on
-// (RunInfo.Progress). It is not a saved call: only the last value is kept.
+// Progress publishes a value for people to see (RunInfo.Progress). It is not a
+// saved call: only the last value is kept, and it is saved when the pass ends:
+// when the run ends, fails or waits. So it shows which step a run waits at. A
+// value set before a long call is not seen until that call is over and the run
+// waits or ends.
 func Progress(ctx Ctx, v any) error {
 	sc, err := scopeOf(ctx)
 	if err != nil {

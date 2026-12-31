@@ -113,7 +113,7 @@ Inside an action, `Ask` makes the id from the call. When the action is tried aga
 
 Use [`Send`](https://pkg.go.dev/github.com/ubgo/workflow#Send) when nobody waits for the answer. It needs one write and no reading.
 
-If you only want to know how the cart is doing, do not ask at all. The flow can call [`Progress`](https://pkg.go.dev/github.com/ubgo/workflow#Progress), and your program reads the run. That works also when no worker is there.
+If you only want to know how the cart is doing, do not ask at all. The flow can call [`Progress`](https://pkg.go.dev/github.com/ubgo/workflow#Progress), and your program reads the run. It sees the last value from before the run began to wait. That works also when no worker is there.
 
 Each question makes two saved calls in the history. A cart that is asked thousands of times should go on in a fresh history now and then, see [Runs that live for months](../concepts/waiting.md#runs-that-live-for-months).
 

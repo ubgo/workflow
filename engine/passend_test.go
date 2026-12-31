@@ -425,3 +425,53 @@ func codecDown(r *rig, l *passLog) passEnd {
 	}
 	return passEnd{left: journal.PassGaveBack}
 }
+
+// A value of Progress is saved with the end of its pass: nobody sees it in the
+// middle of a call, and everybody once the run waits or has ended.
+func TestProgressIsSeenWhenThePassEnds(t *testing.T) {
+	r := newFakeRig(t)
+	inside, on := make(chan struct{}), make(chan struct{})
+	fl := workflow.Define("shown", func(ctx workflow.Ctx, _ in) (string, error) {
+		for i, id := range []string{"a", "b"} {
+			if err := workflow.Progress(ctx, i+1); err != nil {
+				return "", err
+			}
+			if _, err := workflow.Run(ctx, id, func(context.Context) (int, error) {
+				inside <- struct{}{}
+				<-on
+				return 1, nil
+			}); err != nil {
+				return "", err
+			}
+			if err := workflow.Sleep(ctx, "nap-"+id, time.Hour); err != nil {
+				return "", err
+			}
+		}
+		return "", workflow.Progress(ctx, "all")
+	})
+	r.worker(r.eng, defs(fl))
+	h, err := fl.Start(r.ctx, r.eng, in{ID: "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	shows := func(when, want string) {
+		t.Helper()
+		if i, err := h.Info(r.ctx); err != nil || string(i.Progress) != want {
+			t.Errorf("%s people see %q, want %q (%v)", when, i.Progress, want, err)
+		}
+	}
+	<-inside
+	shows("in the first call", "")
+	on <- struct{}{}
+	r.idle(r.eng)
+	shows("while the run sleeps", "1")
+	r.fk.Advance(time.Hour)
+	<-inside
+	shows("in the second call", "1")
+	on <- struct{}{}
+	r.idle(r.eng)
+	shows("in the second sleep", "2")
+	r.advance(time.Hour)
+	r.idle(r.eng)
+	shows("at the end", `"all"`)
+}

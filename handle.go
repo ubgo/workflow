@@ -430,7 +430,7 @@ type RunInfo struct {
 	NextAt     time.Time // its next due time
 	Kept       int       // signals kept and not taken
 	Records    int       // saved records of the current attempt
-	Progress   []byte    // the last value the body published with Progress
+	Progress   []byte    // the last value the body published with Progress, as of the last pass that ended
 	ChangedAt  string    // a changed run: the first difference
 	Created    time.Time
 	Ended      time.Time
