@@ -444,7 +444,7 @@ func (m *wordLife) step(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 				return m.keyUse.found(m, at, s.id)
 			}
 			made := m.madeIn(at, s.id)
-			return slices.DeleteFunc(m.current(path), func(c *charge) bool { return !s.isCall() && c.try != made })
+			return slices.DeleteFunc(m.childPrice.ofChild(at.run, path, m.current(path)), func(c *charge) bool { return !s.isCall() && c.try != made })
 		}
 	}
 	if all := of; s.isCall() { // it takes a refund for made that the child asked for and heard nothing of
@@ -570,6 +570,9 @@ func (m *wordLife) isForgotten(at place, c *charge) bool {
 func (m *wordLife) hears(at place, s wordStep, err error) {
 	path := at.at(s.id)
 	stand := slices.DeleteFunc(m.current(path), func(c *charge) bool { return m.isForgotten(at, c) })
+	if !s.isCall() { // a caller hears of an older child too
+		stand = m.childPrice.ofChild(at.run, path, stand)
+	}
 	switch {
 	case err == nil:
 	case workflow.IsPermanent(err) && len(stand) > 0:

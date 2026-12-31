@@ -189,6 +189,7 @@ type wordLife struct {
 	childPrice *childPrice                                      // of a group whose child has a price, nil in other groups
 	noOf       map[string]bool                                  // the runs whose last pass ended with a permanent error, by path
 	callsBack  map[string]bool                                  // the calls of a child that their caller gave back, by path
+	isBlurred  bool                                             // money went back in a way that the library cannot know
 	tookNewKey bool                                             // an operator gave a call a new key
 	fault      string                                           // the first untrue word
 	how        string
@@ -665,7 +666,7 @@ func (m *wordLife) reset() {
 	}
 	if len(req.NextKey) > 0 {
 		for _, key := range req.NextKey {
-			for _, c := range m.standing(pathOf(key)) {
+			for _, c := range m.childPrice.ofChild("", pathOf(key), m.standing(pathOf(key))) {
 				c.replaced = true
 			}
 		}
@@ -709,6 +710,8 @@ func (m *wordLife) reset() {
 // namedReset is the reset that a group names for itself, if it does. It is asked for once.
 func (m *wordLife) namedReset(v journal.View) (journal.ResetRequest, bool) {
 	switch {
+	case m.childPrice != nil:
+		return m.childPrice.request(v)
 	case m.options != nil:
 		return m.options.request(m, v)
 	case m.again != nil:
@@ -756,6 +759,7 @@ func (m *wordLife) undoInBetween() {
 	m.say("undo: %v, passed %v, %v", res.Undone, res.Passed, err)
 	if err != nil {
 		m.unclear = m.unclear || m.undos // some of it may be back
+		m.isBlurred = m.isBlurred || m.undos
 		return
 	}
 	m.count["undone in between"]++

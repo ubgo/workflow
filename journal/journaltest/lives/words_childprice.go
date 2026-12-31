@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/journal"
 )
 
 const stepChildPriced = "child-with-a-price" // a Call of a child that charges the price it is given
@@ -17,6 +18,8 @@ type childPrice struct {
 	says map[int]int               // by attempt of the order: what the bank says to the charge
 	back map[int]int               // the same for the refund that the child makes itself, noRefund for none
 	ends map[int]string            // the same for how the child ends
+	now  workflow.RunID            // the child that began last
+	keep bool                      // the first reset keeps the child if it is done
 }
 
 const noRefund = -1
@@ -25,11 +28,12 @@ var childPriceStories = []string{
 	"a call with another input", "a child gave its own charge back", "a child with another price, after one that gave all back, is refused",
 }
 
-const childPrices = 2 * 4 * 3 * 3 * 4 * 2 * 2
+const childPrices = 2 * 4 * 3 * 3 * 4 * 2 * 3
 
 // pricedChildren makes the order one call of a child that is called again after a reset. The
 // seed names both prices, what the bank says to both charges, whether each child gives back
-// what it did and how that ends, how the first one ends, and whether the order gives back too.
+// what it did and how that ends, how the first one ends, and whether the order gives back too or
+// the reset keeps a child that is done: over one that gave something back no other reset goes.
 func (m *wordLife) pricedChildren(seed int64) {
 	draw := seedDraw(spread(seed, childPrices))
 	said := []int{answers, madeUnheard, neverMade, declines}
@@ -44,7 +48,8 @@ func (m *wordLife) pricedChildren(seed int64) {
 	c.ends = map[int]string{1: []string{"no", "done", "later"}[draw(3)]}
 	m.isScripted, m.childPrice = true, c
 	s.what, s.backBy, s.backOnce, s.backDone, s.retry = stepChildPriced, "", false, false, false
-	s.back = draw(2) == 1
+	more := draw(3)
+	s.back, c.keep = more == 1, more == 2
 	s.kid = &wordBody{name: "flow-" + s.id, end: "no", steps: []wordStep{{id: "charge", what: stepKeyed}}}
 	m.top.steps, m.top.job, m.top.end = m.top.steps[:1], false, "no"
 	if (seed+seed/childPrices)%2 == 0 {
@@ -72,7 +77,7 @@ func (c *childPrice) begins(at place, input string) string {
 	if c == nil || at.path != c.path {
 		return input
 	}
-	c.at[at.run] = input
+	c.at[at.run], c.now = input, at.run
 	return ""
 }
 
@@ -96,6 +101,24 @@ func (c *childPrice) charges(m *wordLife, ask charge) (string, error) {
 	return id, err
 }
 
+// request is the first reset, when it keeps a child that is done.
+func (c *childPrice) request(v journal.View) (journal.ResetRequest, bool) {
+	keep := c.keep && v.Attempt == 1 && v.Generation == 1
+	return journal.ResetRequest{From: c.path + "#0", KeepDone: true}, keep
+}
+
+// ofChild leaves those of the charges that the run made itself, or with the run of the order the
+// child that it called last: a child with another price is at the same path.
+func (c *childPrice) ofChild(run workflow.RunID, path string, all []*charge) []*charge {
+	if c == nil || path != c.path && !isBelow(path, c.path) {
+		return all
+	}
+	if path == c.path {
+		run = c.now
+	}
+	return slices.DeleteFunc(all, func(o *charge) bool { return o.run != run })
+}
+
 // saysNo notes that the last pass of a run ended with a permanent error, of its own or of one
 // of its calls: whoever hears of it hears a permanent one too, unless something is left.
 func (m *wordLife) saysNo(path string, err error) error {
@@ -108,7 +131,7 @@ func (m *wordLife) saysNo(path string, err error) error {
 // isAllClear reports whether nothing at the path or below it stands, and nothing came there
 // that the library cannot know the end of. Then no word may be careful.
 func (m *wordLife) isAllClear(path string) bool {
-	if m.pruned || m.tookNewKey || m.count["undone in between"] > 0 || len(m.standing(path)) > 0 || m.whyMaybe(path) != "" {
+	if m.isBlurred || m.pruned || m.tookNewKey || m.count["undone in between"] > 0 || len(m.standing(path)) > 0 || m.whyMaybe(path) != "" {
 		return false
 	}
 	for at := range m.doubts {

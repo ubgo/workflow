@@ -198,7 +198,7 @@ func (m *wordLife) holdOptions(v journal.View, req journal.ResetRequest, plan jo
 	says := strings.Join(slices.Concat(plan.Notes, plan.Unknown), "\n")
 	for _, key := range req.NextKey {
 		for _, c := range m.standing(pathOf(key)) {
-			if !c.replaced && !strings.Contains(says, key) {
+			if !c.replaced && !strings.Contains(says, key) && !saysNewKey(plan, key) {
 				m.lie("the plan of a new key does not say that what the old one did stands", "%s; it says %q", key, says)
 			}
 		}
@@ -225,6 +225,14 @@ func (m *wordLife) holdOptions(v journal.View, req journal.ResetRequest, plan jo
 		}
 	}
 	return func() { m.holdAttempt(v, req, done, before) }
+}
+
+// saysNewKey reports whether the plan shows a call that did something, or may have, and that it
+// is made again under a new key.
+func saysNewKey(plan journal.ResetPlan, key string) bool {
+	return slices.ContainsFunc(plan.Again, func(p journal.PlannedCall) bool {
+		return p.Key == key && p.RaisesKey && (p.Status == journal.StatusDone || p.Unknown)
+	})
 }
 
 // holdAttempt holds the attempt after a reset: which of the done children ran again, and what

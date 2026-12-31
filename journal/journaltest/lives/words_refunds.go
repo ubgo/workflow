@@ -267,7 +267,7 @@ func (m *wordLife) refundBySpawn(ctx workflow.Ctx, at place, call string, of fun
 	fl := workflow.Define("give-back-by-id", func(ctx workflow.Ctx, id string) (string, error) {
 		m.refunders.runs[workflow.Info(ctx).Ref.ID] = true
 		return workflow.Do(ctx, "refund", bankAct{name: refundByID, provider: provider{true, func(_ context.Context, id string) (string, error) {
-			m.unclear = true // the order may say that the charge is not given back, and that the refund is not
+			m.unclear, m.isBlurred = true, true // the order may say that the charge is not given back, and that the refund is not
 			return m.giveBack(keyOfID(id), at.at(call), func() []*charge { return m.told(id) })
 		}}}, id)
 	})
@@ -292,7 +292,7 @@ func (m *wordLife) refundOfHalf(ctx workflow.Ctx, at place, s wordStep, of func(
 	for _, id := range ids {
 		if err == nil {
 			_, err = workflow.Do(ctx, s.id+"-half", bankAct{name: refundHalf, provider: provider{true, func(ctx context.Context, id string) (string, error) {
-				m.unclear = true // to the library the half is work that is not given back
+				m.unclear, m.isBlurred = true, true // to the library the half is work that is not given back
 				return m.giveHalf(callKey(ctx), at.at(s.id+"-half"), m.charge(id))
 			}}}, id)
 		}
@@ -330,7 +330,7 @@ func (m *wordLife) refundOfNothing(ctx workflow.Ctx, at place, s wordStep, way s
 		return err
 	}
 	if way == backOnlyDo {
-		m.unclear = true
+		m.unclear, m.isBlurred = true, true
 		return look(ctx)
 	}
 	_, err := workflow.Call(ctx, s.id+"-back", workflow.Define("look", func(ctx workflow.Ctx, _ string) (string, error) { return "", look(ctx) }), "")
