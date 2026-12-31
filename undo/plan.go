@@ -81,7 +81,7 @@ func planFor(ctx context.Context, store journal.InlineStore, target workflow.Run
 	// retired key, a changed type) is refused before anything is undone.
 	for _, e := range effects {
 		if err := byName[e.Action].check(ctx, decoder{store, e}, e.Input, e.Output); err != nil {
-			p.refuse(e.Path, e.Action+": its payloads cannot be opened: "+err.Error())
+			p.refuse(e.Path, e.Action+": its payloads cannot be opened ("+err.Error()+"): "+byHand)
 		}
 	}
 	if len(p.problems) > 0 {
@@ -169,7 +169,7 @@ func (p *planner) walk(v journal.View, prefix string) ([]effect, error) {
 	w := &runPlanner{planner: p, view: v, prefix: prefix, calls: p.records(v)}
 	w.noteNames()
 	for _, name := range p.bodiesOutsideCalls(v) {
-		p.refuse(prefix+name, "the body of run "+string(v.Run)+" did its work, or may have, outside any saved call")
+		p.refuse(prefix+name, "the body of run "+string(v.Run)+" did its work, or may have, outside any saved call: "+byHand)
 	}
 	for _, name := range p.passedRuns(v) {
 		if !p.skip[prefix+name] {
@@ -212,12 +212,12 @@ func (p *planner) refuseMissingGenerations(v journal.View, prefix string) {
 			if a := max(s.Attempt, 1); a < names.newestAttempt[s.Generation] {
 				path += "/a" + strconv.Itoa(a)
 			}
-			p.refuse(path, "generation "+strconv.Itoa(s.Generation)+" of run "+string(v.Run)+" was pruned: its effects cannot be told")
+			p.refuse(path, "generation "+strconv.Itoa(s.Generation)+" of run "+string(v.Run)+" was pruned, so its effects cannot be told: "+byHand)
 		}
 	}
 	for g := 1; g <= names.generations; g++ {
 		if g != v.Generation && !kept[g] {
-			p.refuse(prefix+"g"+strconv.Itoa(g), "generation "+strconv.Itoa(g)+" of run "+string(v.Run)+" is not kept: its effects cannot be told")
+			p.refuse(prefix+"g"+strconv.Itoa(g), "generation "+strconv.Itoa(g)+" of run "+string(v.Run)+" is not kept, so its effects cannot be told: "+byHand)
 		}
 	}
 }

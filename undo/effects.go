@@ -54,7 +54,7 @@ func (w *runPlanner) planRequest(tries []callRecord) {
 func (w *runPlanner) refuseTries(tries []callRecord, why string) {
 	for _, r := range tries {
 		if r.Status == journal.StatusDone || r.Unknown() {
-			w.refuse(w.path(r.name), r.Action+", "+string(r.Status)+": "+why)
+			w.refuse(w.path(r.name), r.Action+", "+string(r.Status)+": "+why+": "+byHand)
 		}
 	}
 }
@@ -143,25 +143,27 @@ func (w *runPlanner) planTry(r callRecord, covered compensation) {
 	case r.Status != journal.StatusDone && !r.Unknown(): // it never happened
 	case covered.state == journal.UndoneDone: // a compensation gave it back
 	case r.Status != journal.StatusDone:
-		w.refuse(path, r.Action+", "+string(r.Status)+": may have happened")
+		out := byHand
+		if r.Keyed && r.oldAttempt == 0 { // without a key, asking again could do it twice
+			out = "reset the run from there, so that it asks again under the same key, or " + byHand
+		}
+		w.refuse(path, r.Action+", "+string(r.Status)+": nobody knows whether it happened: "+out)
 	case covered.state == journal.UndoneUnknown && r.Unsure:
 		w.refuse(path, r.Action+": an earlier try got no answer and may have made an effect too, since the action is not keyed, and "+
-			covered.by+" gave back one of the two, or nobody knows: look at the provider, give back by hand what still stands, "+
-			"and then pass its name to undo.Skip")
+			covered.by+" gave back one of the two, or nobody knows: "+byHand)
 	case covered.state == journal.UndoneUnknown:
-		w.refuse(path, r.Action+": "+covered.by+" may have given it back, or not: look at the provider, "+
-			"give it back by hand if it still stands, and then pass its name to undo.Skip")
+		w.refuse(path, r.Action+": "+covered.by+" may have given it back, or not: "+byHand)
 	case !r.Keyed && (r.Unsure || r.Tries > 1 || len(r.TryErrs) > 0 || r.Reclaims > 0):
 		// A try that failed or whose worker crashed may have made an effect
 		// of its own, and without a key nothing ties it to this success.
-		w.refuse(path, r.Action+": an earlier try failed or its worker crashed, and the action is not keyed, so that try may have made an effect too")
+		w.refuse(path, r.Action+": an earlier try failed or its worker crashed, and the action is not keyed, so that try may have made an effect too: "+byHand)
 	case w.skip[path]:
 	case w.byName[r.Action] == nil:
-		w.refuse(path, r.Action+", finished, no undo given")
+		w.refuse(path, r.Action+", finished: pass its undo action, or give it back by hand and pass its name to undo.Skip")
 	case len(r.Input) == 0 || len(r.Output) == 0:
-		w.refuse(path, r.Action+": its saved input or result is no longer kept")
+		w.refuse(path, r.Action+": its saved input or result is no longer kept: "+byHand)
 	case !w.canOpen(r.Codec) || !w.canOpen(r.OutputCodec()):
-		w.refuse(path, r.Action+": its payloads are sealed by a codec this store does not have")
+		w.refuse(path, r.Action+": its payloads are sealed by a codec this store does not have: give Run the store with it (journal.WithCodec)")
 	default:
 		w.placed = append(w.placed, placedEffects{seq: r.Seq, effects: []effect{w.effectOf(r)}})
 	}

@@ -96,7 +96,7 @@ func (w *runPlanner) planChild(c *childRun) error {
 	}
 	v, err := w.read(run)
 	if errors.Is(err, journal.ErrNotFound) {
-		w.refuse(path, "child run "+string(run)+" is no longer kept")
+		w.refuse(path, "child run "+string(run)+" is no longer kept: "+byHand)
 		return nil
 	}
 	if err != nil {
@@ -106,7 +106,7 @@ func (w *runPlanner) planChild(c *childRun) error {
 		return fmt.Errorf("%w: child run %s (%s) is %s: it may still make effects; undo once it stopped", workflow.ErrMisuse, run, path, v.Status)
 	}
 	if v.Dry {
-		w.refuse(path, "child run "+string(run)+" is a rehearsal")
+		w.refuse(path, "child run "+string(run)+" is a rehearsal, so it left nothing: pass its name to undo.Skip")
 		return nil
 	}
 	w.digests[run] = digestOf(v)

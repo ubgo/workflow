@@ -105,6 +105,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 ### Fixed
 
 - An action that charged, then ran another flow and returned its refusal as it was, looked as if nothing had been done: `IsPermanent` was true in the flow, which could then pay another way. It is false now, unless the action puts `Permanent` around that error itself, only reads or has no effect.
+- `undo.Run` said "pass an undo for each" also of a call whose undo was passed and of which nobody knows whether it happened. Each reason says its own way out now: pass the undo action, reset the run so that a call with a key asks again, or look at the provider and name the call in `undo.Skip`.
 - A plain job that charged under its key and was then refused at the next thing with `Permanent` counted as one that did nothing: `IsPermanent` was true, and a reset sent a new key and charged a second time. The no of a body that read its key more than once, started a run or sent a signal is no clear no any more. The key stays.
 - `undo`, `journal`: an action without a key whose first try got no reply and whose second try worked may have done it twice. When the flow gave back the one that it knew of, the run said that nothing stands, and `undo.Run` passed the call by. The run's error names it now, and `undo` asks a person. The same holds for a plain job (`journal.Stretch.BodyTwice`, `View.BodyTwice`).
 - A `Do` or `Run` made again after a reset, when its `Timeout` was over already, did not say that an earlier attempt had done it.
