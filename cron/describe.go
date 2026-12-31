@@ -55,52 +55,21 @@ func durationWords(d time.Duration) string {
 	return joinList(out)
 }
 
-// citem is one list item of a field, as parseField reads it.
-type citem struct {
-	star   bool
-	lo, hi int
-	step   int  // 1 without a step
-	ranged bool // "a-b" or "a/n" (a through the field's max)
-}
+func (it item) single() bool { return it.form == formValue }
 
-func (it citem) single() bool { return !it.star && !it.ranged }
-
-// readItems splits an already validated field into items.
-func readItems(text string, f field) []citem {
-	var out []citem
-	for _, item := range strings.Split(text, ",") {
-		rng, stepText, hasStep := strings.Cut(item, "/")
-		it := citem{step: 1}
-		if hasStep {
-			it.step, _ = strconv.Atoi(stepText)
+// readItems reads a field that Parse has accepted. Sunday given as 7 reads as 0.
+func readItems(text string, position int) []item {
+	items, _ := parseItems(text, fields[position])
+	for i, it := range items {
+		if it.single() && it.lo == sundayAs7 && position == fieldDOW {
+			items[i].lo, items[i].hi = 0, 0
 		}
-		switch {
-		case rng == "*":
-			it.star = true
-			it.lo, it.hi = f.min, f.max
-		case strings.Contains(rng, "-"):
-			a, b, _ := strings.Cut(rng, "-")
-			it.lo, _ = parseValue(a, f)
-			it.hi, _ = parseValue(b, f)
-			it.ranged = true
-		default:
-			it.lo, _ = parseValue(rng, f)
-			it.hi = it.lo
-			if hasStep {
-				it.hi, it.ranged = f.max, true
-			}
-		}
-		if f.max == 7 && it.single() { // day-of-week: Sunday-as-7 is 0
-			it.lo %= 7
-			it.hi = it.lo
-		}
-		out = append(out, it)
 	}
-	return out
+	return items
 }
 
 // singles returns the values when every item is a plain value.
-func singles(items []citem) ([]int, bool) {
+func singles(items []item) ([]int, bool) {
 	var out []int
 	for _, it := range items {
 		if !it.single() {
@@ -111,16 +80,18 @@ func singles(items []citem) ([]int, bool) {
 	return out, true
 }
 
-func isStar(items []citem) bool { return len(items) == 1 && items[0].star && items[0].step == 1 }
+func isStar(items []item) bool {
+	return len(items) == 1 && items[0].form == formStar && items[0].step == 1
+}
 
 func describeFields(parts []string) string {
-	minute := readItems(parts[0], fields[0])
-	hour := readItems(parts[1], fields[1])
+	minute := readItems(parts[fieldMinute], fieldMinute)
+	hour := readItems(parts[fieldHour], fieldHour)
 	out := describeTime(minute, hour)
-	if day := describeDays(parts[2], parts[4]); day != "" {
+	if day := describeDays(parts[fieldDOM], parts[fieldDOW]); day != "" {
 		out += ", " + day
 	}
-	if month := describeMonths(parts[3]); month != "" {
+	if month := describeMonths(parts[fieldMonth]); month != "" {
 		out += ", " + month
 	}
 	r := []rune(out)
@@ -132,7 +103,7 @@ func describeFields(parts []string) string {
 // before the description switches to field phrases.
 const maxTimes = 8
 
-func describeTime(minute, hour []citem) string {
+func describeTime(minute, hour []item) string {
 	mins, mOK := singles(minute)
 	hours, hOK := singles(hour)
 	if mOK && hOK && len(mins)*len(hours) <= maxTimes {
@@ -148,50 +119,43 @@ func describeTime(minute, hour []citem) string {
 		switch {
 		case isStar(hour):
 			return "every hour"
-		case len(hour) == 1 && hour[0].star:
+		case len(hour) == 1 && hour[0].form == formStar:
 			return "every " + plural(hour[0].step, "hour")
 		}
 	}
-	phrase := unitPhrase(minute, "minute", strconv.Itoa)
+	phrase := minutePhrase(minute)
 	return phrase + hourQualifier(hour, strings.HasPrefix(phrase, "at "))
 }
 
-// unitPhrase describes a minute field.
-func unitPhrase(items []citem, unit string, name func(int) string) string {
-	if vals, ok := singles(items); ok {
-		names := make([]string, len(vals))
-		for i, v := range vals {
-			names[i] = name(v)
-		}
-		if len(vals) == 1 {
-			return "at " + unit + " " + names[0]
-		}
-		return "at " + unit + "s " + joinList(names)
+// minutePhrase describes the minutes when they make no short list of times.
+func minutePhrase(items []item) string {
+	texts := itemTexts(items, strconv.Itoa)
+	if len(items) != 1 {
+		return "at minutes " + joinList(texts)
 	}
-	if len(items) == 1 {
-		it := items[0]
-		switch {
-		case it.star && it.step == 1:
-			return "every " + unit
-		case it.star:
-			return "every " + plural(it.step, unit)
-		case it.step == 1:
-			return "every " + unit + " from " + name(it.lo) + " through " + name(it.hi)
-		default:
-			return "every " + plural(it.step, unit) + " from " + unit + " " + name(it.lo) + " through " + name(it.hi)
-		}
+	it := items[0]
+	switch {
+	case it.single():
+		return "at minute " + texts[0]
+	case it.form == formStar && it.step == 1:
+		return "every minute"
+	case it.form == formStar:
+		return "every " + plural(it.step, "minute")
+	case it.step == 1:
+		return fmt.Sprintf("every minute from %d through %d", it.lo, it.hi)
+	default:
+		return fmt.Sprintf("every %s from minute %d through %d", plural(it.step, "minute"), it.lo, it.hi)
 	}
-	return "at " + unit + "s " + joinList(itemTexts(items, name))
 }
 
 // itemTexts writes each item of a mixed list.
-func itemTexts(items []citem, name func(int) string) []string {
+func itemTexts(items []item, name func(int) string) []string {
 	out := make([]string, len(items))
 	for i, it := range items {
 		switch {
-		case it.star && it.step == 1:
+		case it.form == formStar && it.step == 1:
 			out[i] = "every value"
-		case it.star:
+		case it.form == formStar:
 			out[i] = "every " + ordinal(it.step)
 		case it.single():
 			out[i] = name(it.lo)
@@ -204,7 +168,7 @@ func itemTexts(items []citem, name func(int) string) []string {
 	return out
 }
 
-func hourQualifier(items []citem, minuteAt bool) string {
+func hourQualifier(items []item, minuteAt bool) string {
 	hh := func(h int) string { return fmt.Sprintf("%02d", h) }
 	if isStar(items) {
 		if minuteAt {
@@ -219,9 +183,9 @@ func hourQualifier(items []citem, minuteAt bool) string {
 	if len(items) == 1 {
 		it := items[0]
 		switch {
-		case it.star && minuteAt:
+		case it.form == formStar && minuteAt:
 			return ", every " + plural(it.step, "hour")
-		case it.star:
+		case it.form == formStar:
 			return ", during every " + ordinal(it.step) + " hour"
 		case it.step == 1:
 			return lead + fmt.Sprintf("between %02d:00 and %02d:59", it.lo, it.hi)
@@ -263,8 +227,8 @@ func onlyOn(dow string) string {
 }
 
 func describeDOM(text string) string {
-	items := readItems(text, fields[2])
-	if len(items) == 1 && items[0].star {
+	items := readItems(text, fieldDOM)
+	if len(items) == 1 && items[0].form == formStar {
 		return "every " + ordinal(items[0].step) + " day of the month"
 	}
 	days := itemTexts(items, strconv.Itoa)
@@ -276,11 +240,11 @@ func describeDOM(text string) string {
 
 func describeDOW(text string) string {
 	day := func(v int) string { return time.Weekday(v % 7).String() }
-	items := readItems(text, fields[4])
+	items := readItems(text, fieldDOW)
 	switch {
-	case len(items) == 1 && items[0].star:
+	case len(items) == 1 && items[0].form == formStar:
 		return "every " + ordinal(items[0].step) + " day of the week"
-	case len(items) == 1 && items[0].ranged && items[0].step == 1:
+	case len(items) == 1 && items[0].form == formRange && items[0].step == 1:
 		return day(items[0].lo) + " through " + day(items[0].hi)
 	}
 	return "on " + joinList(itemTexts(items, day))
@@ -290,12 +254,12 @@ func describeMonths(text string) string {
 	if text == "*" {
 		return ""
 	}
-	items := readItems(text, fields[3])
+	items := readItems(text, fieldMonth)
 	month := func(v int) string { return time.Month(v).String() }
 	switch {
-	case len(items) == 1 && items[0].star:
+	case len(items) == 1 && items[0].form == formStar:
 		return "every " + plural(items[0].step, "month")
-	case len(items) == 1 && items[0].ranged && items[0].step == 1:
+	case len(items) == 1 && items[0].form == formRange && items[0].step == 1:
 		return month(items[0].lo) + " through " + month(items[0].hi)
 	}
 	return "only in " + joinList(itemTexts(items, month))

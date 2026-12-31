@@ -37,17 +37,29 @@ type field struct {
 	names    map[string]int // accepted symbolic names, upper case
 }
 
+// The positions of the five fields in an expression.
+const (
+	fieldMinute = iota
+	fieldHour
+	fieldDOM
+	fieldMonth
+	fieldDOW
+)
+
+// sundayAs7 is the other number of Sunday, and so the highest of its field.
+const sundayAs7 = 7
+
 var (
 	monthNames = map[string]int{"JAN": 1, "FEB": 2, "MAR": 3, "APR": 4, "MAY": 5, "JUN": 6, "JUL": 7, "AUG": 8, "SEP": 9, "OCT": 10, "NOV": 11, "DEC": 12}
 	dowNames   = map[string]int{"SUN": 0, "MON": 1, "TUE": 2, "WED": 3, "THU": 4, "FRI": 5, "SAT": 6}
 
 	// Day-of-week allows 7 so "MON-SUN" and "5-7" work; 7 is folded onto 0.
 	fields = [5]field{
-		{name: "minute", min: 0, max: 59},
-		{name: "hour", min: 0, max: 23},
-		{name: "day-of-month", min: 1, max: 31},
-		{name: "month", min: 1, max: 12, names: monthNames},
-		{name: "day-of-week", min: 0, max: 7, names: dowNames},
+		fieldMinute: {name: "minute", min: 0, max: 59},
+		fieldHour:   {name: "hour", min: 0, max: 23},
+		fieldDOM:    {name: "day-of-month", min: 1, max: 31},
+		fieldMonth:  {name: "month", min: 1, max: 12, names: monthNames},
+		fieldDOW:    {name: "day-of-week", min: 0, max: sundayAs7, names: dowNames},
 	}
 
 	macros = map[string]string{
@@ -114,68 +126,99 @@ func parseFields(expr, trimmed, std string) (Schedule, error) {
 		}
 		bits[i] = b
 	}
-	s.minute, s.hour, s.dom, s.month = bits[0], bits[1], bits[2], bits[3]
+	s.minute, s.hour, s.dom, s.month = bits[fieldMinute], bits[fieldHour], bits[fieldDOM], bits[fieldMonth]
 	// Fold Sunday-as-7 onto 0 so matching only checks bits 0-6.
-	s.dow = bits[4] | bits[4]>>7&1
-	s.dow &^= 1 << 7
-	s.domStar = strings.HasPrefix(parts[2], "*")
-	s.dowStar = strings.HasPrefix(parts[4], "*")
+	s.dow = bits[fieldDOW] | bits[fieldDOW]>>sundayAs7&1
+	s.dow &^= 1 << sundayAs7
+	s.domStar = strings.HasPrefix(parts[fieldDOM], "*")
+	s.dowStar = strings.HasPrefix(parts[fieldDOW], "*")
 	return s, nil
 }
 
 // parseField returns the bitset of values the field matches.
 func parseField(text string, f field) (uint64, *ParseError) {
-	fail := func(value, reason string) *ParseError {
-		return &ParseError{Field: f.name, Value: value, Reason: reason}
+	items, err := parseItems(text, f)
+	if err != nil {
+		return 0, err
 	}
 	var bits uint64
-	for _, item := range strings.Split(text, ",") {
-		if item == "" {
-			return 0, fail(text, "empty list item")
-		}
-		rng, stepText, hasStep := strings.Cut(item, "/")
-		step := 1
-		if hasStep {
-			n, err := strconv.Atoi(stepText)
-			if err != nil || n < 1 {
-				return 0, fail(item, "step must be a positive integer")
-			}
-			step = n
-		}
-		var lo, hi int
-		switch {
-		case rng == "*":
-			lo, hi = f.min, f.max
-			if f.max == 7 { // day-of-week: "*" is 0-6, 7 would duplicate Sunday
-				hi = 6
-			}
-		case strings.Contains(rng, "-"):
-			a, b, _ := strings.Cut(rng, "-")
-			var err error
-			if lo, err = parseValue(a, f); err != nil {
-				return 0, fail(item, err.Error())
-			}
-			if hi, err = parseValue(b, f); err != nil {
-				return 0, fail(item, err.Error())
-			}
-			if lo > hi {
-				return 0, fail(item, fmt.Sprintf("range start %d is after end %d", lo, hi))
-			}
-		default:
-			v, err := parseValue(rng, f)
-			if err != nil {
-				return 0, fail(item, err.Error())
-			}
-			lo, hi = v, v
-			if hasStep { // "5/20" means 5-max/20
-				hi = f.max
-			}
-		}
-		for v := lo; v <= hi; v += step {
+	for _, it := range items {
+		for v := it.lo; v <= it.hi; v += it.step {
 			bits |= 1 << uint(v)
 		}
 	}
 	return bits, nil
+}
+
+// item is one part of a field's comma list: the values lo to hi, step apart.
+type item struct {
+	lo, hi, step int
+	form         itemForm
+}
+
+// itemForm is how an item was written. The fire times do not depend on it;
+// Describe does.
+type itemForm int
+
+const (
+	formValue itemForm = iota // "5"
+	formStar                  // "*" or "*/15"
+	formRange                 // "1-10", "1-10/2", or "5/20": 5 to the highest value
+)
+
+// parseItems reads the comma list of a field.
+func parseItems(text string, f field) ([]item, *ParseError) {
+	var items []item
+	for _, part := range strings.Split(text, ",") {
+		if part == "" {
+			return nil, &ParseError{Field: f.name, Value: text, Reason: "empty list item"}
+		}
+		it, err := parseItem(part, f)
+		if err != nil {
+			return nil, &ParseError{Field: f.name, Value: part, Reason: err.Error()}
+		}
+		items = append(items, it)
+	}
+	return items, nil
+}
+
+func parseItem(text string, f field) (item, error) {
+	it := item{step: 1}
+	rng, stepText, hasStep := strings.Cut(text, "/")
+	if hasStep {
+		n, err := strconv.Atoi(stepText)
+		if err != nil || n < 1 {
+			return item{}, errors.New("step must be a positive integer")
+		}
+		it.step = n
+	}
+	if rng == "*" {
+		it.form, it.lo, it.hi = formStar, f.min, f.max
+		if f.max == sundayAs7 { // "*" is 0-6: 7 would be Sunday again
+			it.hi = 6
+		}
+		return it, nil
+	}
+	from, to, isRange := strings.Cut(rng, "-")
+	var err error
+	if it.lo, err = parseValue(from, f); err != nil {
+		return item{}, err
+	}
+	switch {
+	case isRange:
+		it.form = formRange
+		if it.hi, err = parseValue(to, f); err != nil {
+			return item{}, err
+		}
+		if it.lo > it.hi {
+			return item{}, fmt.Errorf("range start %d is after end %d", it.lo, it.hi)
+		}
+	case hasStep:
+		it.form, it.hi = formRange, f.max
+	default:
+		it.hi = it.lo
+	}
+	return it, nil
 }
 
 func parseValue(text string, f field) (int, error) {
