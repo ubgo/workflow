@@ -231,9 +231,9 @@ func (w *Worker) beat(ctx context.Context) {
 // leaveWithin bounds how long a clean stop waits for a backend that is down.
 const leaveWithin = 5 * time.Second
 
-// leave takes a worker that stopped cleanly, its passes ended, off the
-// backend's list, so it holds no flow's version back. When
-// that fails its time leaves the window by itself.
+// leave takes a worker that stopped cleanly, its passes ended, off the backend's
+// list, so it holds no flow's version back. When that fails its time leaves the
+// window by itself.
 func (w *Worker) leave(ctx context.Context) {
 	nk, err := backend.As[backend.NodeKeeper](w.e.be, backend.CapNodes)
 	if err != nil {

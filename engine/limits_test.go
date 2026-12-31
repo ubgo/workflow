@@ -145,8 +145,11 @@ func TestSetLimitStopsAndFrees(t *testing.T) {
 	if g.max() < 2 {
 		t.Fatalf("NoLimit ran %d at once, want them together", g.max())
 	}
-	if err := r.eng.SetLimit(r.ctx, "lim-set:k", backend.MaxRuns(-1)); !errors.Is(err, workflow.ErrMisuse) {
-		t.Fatalf("MaxRuns(-1): %v", err)
+	for name, l := range map[string]backend.Limit{"MaxRuns(-1)": backend.MaxRuns(-1), "the zero Limit": {}} {
+		err := r.eng.SetLimit(r.ctx, "lim-set:k", l)
+		if !errors.Is(err, workflow.ErrMisuse) || !strings.Contains(err.Error(), "MaxRuns") || !strings.Contains(err.Error(), `"lim-set:k"`) {
+			t.Errorf("%s: %v, want ErrMisuse that names the key and what to give", name, err)
+		}
 	}
 }
 

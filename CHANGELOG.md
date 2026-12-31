@@ -96,6 +96,8 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - The engine asks the backend's clock again when it fails for a moment at the end of a pass, as it sends the end itself again. Before, the end of a finished job was not saved, and the job ran a second time.
 - `engine`: `Idle` waits a little before each new look while the backend is down. It asked again without a pause and filled the log. When its ctx ends and the worker was never started, the error says so.
 - `engine`: `Worker.Register` and `Worker.Schedule` take all they are given or nothing. After an error the flows in front of the bad one stayed registered, and the corrected call failed with "registered twice".
+- The log line about stranded runs no longer names a metric `workflow.runs.stranded`, which nothing makes.
+- `Engine.PutSchedule` refuses a schedule that could not tick: one with no flow, no name or an unknown misfire policy, and an input that the flow's body, when it is registered there, cannot read. It was saved, and each tick then failed.
 - `Wait` of a run returns the cause of its ctx also when ctx ends in the middle of a read. It returned the error of the store.
 - `engine`: `Clock(nil)` and `Codec(nil)` keep the default, and a nil function in `Observe`, `InterceptStart`, `MaxOf` or `HeldOutside` is skipped. Before, the first start or the first worker panicked, and with `Observe(nil)` no run ever began.
 - `engine`: the check for runs that wait for a limit their own parent holds looks at every full limit, 100 in a round of five minutes. It never came to those behind the first 100. A round of it takes one lease at most, so a slow store no longer keeps a worker from its runs and schedules for minutes.

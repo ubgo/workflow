@@ -22,8 +22,9 @@ var _ versions.Program = (*Engine)(nil)
 
 // Versions counts the runs that have not ended by flow and version, and says of
 // each version whether something serves it: a body registered with this engine
-// or a worker seen lately. Use it to see when an old version may be deleted from
-// the code: a version with no runs is not in the list.
+// or a worker seen lately. A body counts from Register on, also before its worker
+// starts and on a StartOnly engine. Use it to see when an old version may be
+// deleted from the code: a version with no runs is not in the list.
 func (e *Engine) Versions(ctx context.Context) ([]backend.VersionCount, error) {
 	vs, err := e.be.Versions(ctx)
 	if err != nil {
@@ -58,6 +59,11 @@ func (e *Engine) Stranded(ctx context.Context) ([]backend.VersionCount, error) {
 // with nothing that serves it. Use it for an alert: somebody has to deploy a
 // worker with that version. VersionCount.ForWorkers is how many of its runs wait
 // for a worker, without those that wait for a person.
+//
+// As in Versions, a body registered with this engine serves its version, whether
+// its worker runs or not. A program that registers flows and runs no worker, such
+// as a StartOnly web server that wants its starts checked, therefore hears nothing
+// when all workers are down: ask from an engine that has no bodies.
 func (e *Engine) Unserved(ctx context.Context, after time.Duration) ([]backend.VersionCount, error) {
 	vs, err := e.Versions(ctx)
 	if err != nil {
@@ -92,8 +98,7 @@ func (w *Worker) strandCheck(ctx context.Context) error {
 		}
 	}
 	for _, v := range bad {
-		w.e.logf(slog.LevelWarn, "stranded runs: no body serves their version", "flow", v.Flow, "pin", v.Pin, "runs", v.Runs,
-			"metric", "workflow.runs.stranded")
+		w.e.logf(slog.LevelWarn, "stranded runs: no body serves their version", "flow", v.Flow, "pin", v.Pin, "runs", v.Runs)
 	}
 	if len(bad) > 0 && w.opt.strict {
 		return fmt.Errorf("%w: flow %s has %d live runs pinned to version %d and no body for it", ErrWouldStrand, bad[0].Flow, bad[0].Runs, bad[0].Pin)

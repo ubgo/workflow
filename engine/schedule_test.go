@@ -264,6 +264,64 @@ func TestScheduleRevision(t *testing.T) {
 	}
 }
 
+// PutSchedule refuses at once what would go wrong only at the ticks. An admin page
+// may build a ScheduleDef by hand, which workflow.Schedule never saw.
+func TestPutScheduleRefusesWhatCannotTick(t *testing.T) {
+	r := newFakeRig(t)
+	fl := tickFlow("sch-put")
+	if err := r.eng.Worker().Register(fl); err != nil {
+		t.Fatal(err)
+	}
+	good := workflow.ScheduleDef{Flow: "sch-put", Name: "s", Spec: hourly, Input: []byte(`{"ID":"x"}`)}
+	for name, c := range map[string]struct {
+		change func(d *workflow.ScheduleDef)
+		want   error
+	}{
+		"no flow":                     {func(d *workflow.ScheduleDef) { d.Flow = "" }, workflow.ErrMisuse},
+		"no name":                     {func(d *workflow.ScheduleDef) { d.Name = "" }, workflow.ErrMisuse},
+		"an unknown misfire policy":   {func(d *workflow.ScheduleDef) { d.Misfire = workflow.FireAll + 1 }, workflow.ErrMisuse},
+		"a negative misfire policy":   {func(d *workflow.ScheduleDef) { d.Misfire = -1 }, workflow.ErrMisuse},
+		"no expression":               {func(d *workflow.ScheduleDef) { d.Spec.Expr = "" }, workflow.ErrMisuse},
+		"an input the body can't use": {func(d *workflow.ScheduleDef) { d.Input = []byte(`{"ID":7}`) }, workflow.ErrDecode},
+	} {
+		d := good
+		c.change(&d)
+		if err := r.eng.PutSchedule(r.ctx, d); !errors.Is(err, c.want) {
+			t.Errorf("%s: %v, want %v", name, err, c.want)
+		}
+	}
+	if rows, err := r.eng.Schedules(r.ctx); err != nil || len(rows) != 0 {
+		t.Errorf("a refused schedule was saved: %+v, %v", rows, err)
+	}
+	elsewhere := good
+	elsewhere.Flow, elsewhere.Input = "sch-elsewhere", []byte(`7`) // no body here can tell
+	for _, d := range []workflow.ScheduleDef{good, elsewhere} {
+		if err := r.eng.PutSchedule(r.ctx, d); err != nil {
+			t.Errorf("schedule %s of %s: %v", d.Name, d.Flow, err)
+		}
+	}
+}
+
+// Two triggers of one second are one run, and the second call says so.
+func TestTriggerTwiceInASecond(t *testing.T) {
+	r := newFakeRig(t, engine.NoScheduler())
+	fl := tickFlow("sch-second")
+	r.scheduled(r.eng, fl, workflow.Schedule(fl, "beat", hourly, in{ID: "x"}))
+	r.idle(r.eng)
+	first, err := r.eng.TriggerSchedule(r.ctx, "sch-second", "beat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.advance(999 * time.Millisecond)
+	if again, err := r.eng.TriggerSchedule(r.ctx, "sch-second", "beat"); !errors.Is(err, workflow.ErrExists) || again.ID != first.ID {
+		t.Errorf("in the same second: %+v, %v; want ErrExists and the run %s", again, err, first.ID)
+	}
+	r.advance(time.Millisecond)
+	if again, err := r.eng.TriggerSchedule(r.ctx, "sch-second", "beat"); err != nil || again.ID == first.ID {
+		t.Errorf("in the next second: %+v, %v; want a new run", again, err)
+	}
+}
+
 // TriggerSchedule starts a tick now; NoScheduler fires nothing.
 func TestScheduleTriggerAndNoScheduler(t *testing.T) {
 	r := newFakeRig(t, engine.NoScheduler())

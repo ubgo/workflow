@@ -96,9 +96,9 @@ type versionKey struct {
 	pin  int
 }
 
-// reportUnserved logs the unserved versions on a round
-// of the loop: once when a version crosses UnservedAfter, once when it clears.
-// seen holds what the last round reported and is updated in place.
+// reportUnserved logs the unserved versions on a round of the loop: once when a
+// version crosses UnservedAfter, once when it clears. seen holds what the last
+// round reported and is updated in place.
 func (w *Worker) reportUnserved(ctx context.Context, seen map[versionKey]bool) {
 	un, err := call(ctx, w.e, "Versions", func(ctx context.Context) ([]backend.VersionCount, error) { return w.e.Unserved(ctx, w.opt.unserved) })
 	if err != nil {
@@ -126,8 +126,8 @@ func (w *Worker) reportUnserved(ctx context.Context, seen map[versionKey]bool) {
 	}
 }
 
-// logUnserved writes the line of one unserved version, with the runs the metric
-// it names counts.
+// logUnserved writes the line of one unserved version. The metric it names is one of
+// the module otel, and counts the same runs.
 func (w *Worker) logUnserved(v backend.VersionCount) {
 	w.e.logf(slog.LevelError, "unserved runs: due and no live worker serves their version", "flow", v.Flow, "pin", v.Pin,
 		"runs", v.ForWorkers(), "oldest_due", v.OldestDue, "metric", "workflow.runs.unserved")

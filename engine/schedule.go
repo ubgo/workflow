@@ -90,10 +90,12 @@ func (e *Engine) scheduler() (backend.Scheduler, error) {
 // input and options. The change stays when a worker with the same code starts
 // again, until code with a higher Revision replaces it. A schedule that does not
 // exist is made. It returns the error of a schedule that workflow.Schedule
-// refused, and ErrUnsupported when the backend has no schedules
-// (backend.CapSchedules).
+// refused; ErrMisuse for one with no flow, no name, a misfire policy that does not
+// exist or an expression that does not parse; the error of the flow's body when
+// that is registered here and cannot read the input; and ErrUnsupported when the
+// backend has no schedules (backend.CapSchedules).
 func (e *Engine) PutSchedule(ctx context.Context, d workflow.ScheduleDef) error {
-	if err := d.Err(); err != nil {
+	if err := e.checkSchedule(d); err != nil {
 		return err
 	}
 	sc, err := e.scheduler()
@@ -109,6 +111,24 @@ func (e *Engine) PutSchedule(ctx context.Context, d workflow.ScheduleDef) error 
 		return err
 	}
 	return sc.PutSchedule(ctx, row, true)
+}
+
+// checkSchedule refuses a schedule that would show its mistake only at its ticks:
+// one built by hand never passed workflow.Schedule. The input is checked by the
+// body that checks a start of no version, as a tick is one.
+func (e *Engine) checkSchedule(d workflow.ScheduleDef) error {
+	switch {
+	case d.Err() != nil:
+		return d.Err()
+	case d.Flow == "" || d.Name == "":
+		return fmt.Errorf("%w: a schedule needs a flow and a name, and has %q and %q", workflow.ErrMisuse, d.Flow, d.Name)
+	case d.Misfire != workflow.FireOnce && d.Misfire != workflow.Skip && d.Misfire != workflow.FireAll:
+		return fmt.Errorf("%w: schedule %s: there is no misfire policy %d", workflow.ErrMisuse, d.Name, d.Misfire)
+	}
+	if body, ok := e.bodies.toCheck(d.Flow, 0); ok {
+		return body.CheckInput(d.Input)
+	}
+	return nil
 }
 
 // Schedules lists every schedule with its next time, its last tick and whether
@@ -160,9 +180,12 @@ func (e *Engine) DeleteSchedule(ctx context.Context, flow, name string) error {
 // TriggerSchedule starts a run of a schedule now, also when it is paused, and
 // returns its ref. Its next time stays as it was. It returns ErrNotFound for a
 // schedule that does not exist, ErrSkipped when it has SkipIfRunning and an
-// earlier run has not ended, ErrExists when another call started a run at the
-// same instant, the error of a start interceptor that refused it, and
+// earlier run has not ended, ErrExists when the schedule already started a run in
+// the same second, the error of a start interceptor that refused it, and
 // ErrUnsupported when the backend has no schedules (backend.CapSchedules).
+//
+// A second is the finest instant of a schedule: two calls in one second start one
+// run, and a call in the second of a tick that is due takes that tick's place.
 func (e *Engine) TriggerSchedule(ctx context.Context, flow, name string) (workflow.RunRef, error) {
 	rows, unread := e.Schedules(ctx)
 	if damaged := (*backend.DamagedSchedulesError)(nil); unread != nil && !errors.As(unread, &damaged) {
@@ -183,7 +206,7 @@ func (e *Engine) TriggerSchedule(ctx context.Context, flow, name string) (workfl
 			switch {
 			case err == nil && id == "":
 				err = fmt.Errorf("%w: schedule %s: an earlier tick still runs", workflow.ErrSkipped, name)
-			case err == nil && existing: // a tick at this very instant already started it
+			case err == nil && existing: // a tick of this very second already started it
 				err = fmt.Errorf("%w: schedule %s: run %s already holds the tick at %v", workflow.ErrExists, name, id, now)
 			}
 			return workflow.RunRef{Flow: flow, ID: id}, err

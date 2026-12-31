@@ -18,12 +18,22 @@ import (
 // instead, which encodes the input and calls this one.
 //
 // When the key already names a run, it returns that run's ref with ErrExists,
-// after it sent the signal of the request, if there is one, to that run. When
-// that run was started with another input it returns ErrKeyConflict. It returns
-// ErrSkipped when a limit with SkipWhenFull is full, ErrWouldStrand for a
-// version that is older than the bodies here and that none of them serves,
-// ErrUnsupported for a queue, priority, label or limit on a backend without it,
-// and ErrMisuse for a request that is not complete.
+// after it sent the signal of the request, if there is one, to that run. When that
+// run was started with another input it returns ErrKeyConflict, and when it has
+// ended, keeps its key and cannot take the signal, ErrRunEnded. The other errors:
+//
+//   - ErrSkipped: a limit with SkipWhenFull is full.
+//   - ErrWouldStrand: the version is older than the bodies here and none of them
+//     serves it.
+//   - ErrUnsupported: a queue, priority, label or limit on a backend without it; or
+//     a start through a Ref of a flow that no worker has served yet, when the Ref
+//     names no version, or of a version whose limit has SkipWhenFull, which only
+//     the flow's code can judge.
+//   - ErrMisuse: the request is not complete.
+//   - ErrUnknownSignal: the body here does not accept the signal.
+//   - The error of the flow's body here for an input it cannot read, that of a
+//     start interceptor that refused the start, and those of the codec, of the
+//     flow's LimitBy function and of the backend.
 func (e *Engine) Start(ctx context.Context, req workflow.StartRequest) (workflow.RunRef, error) {
 	return e.intercepted(ctx, req, originOf(ctx, req), e.start)
 }

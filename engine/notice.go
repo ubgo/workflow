@@ -107,8 +107,9 @@ func panicOf(f journal.Observer, o journal.Observed) (v any) {
 }
 
 // hooksOf gives a pass the engine's hooks, wrapped by the core's own wrapper
-// (hostkit.WatchHooks, the one RunInline uses): hooks are watch-only, so a hook's panic is recovered there, logged at Error once and
-// changes nothing. A Before that panicked leaves the ctx as it got it.
+// (hostkit.WatchHooks, the one RunInline uses). Hooks only watch, so a hook's panic
+// is recovered there, logged once as an error, and changes nothing. A Before that
+// panicked leaves the ctx as it got it.
 func (e *Engine) hooksOf() []journal.Hooks {
 	if len(e.opt.hooks) == 0 {
 		return nil
