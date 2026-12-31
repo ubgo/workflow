@@ -1,0 +1,37 @@
+package contracttest
+
+import (
+	"testing"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/journal/journaltest/lives"
+	"github.com/ubgo/workflow/memory"
+)
+
+// Every word that the library says of random orders is true (lives.WordGroup).
+func TestEveryWordOfRandomOrdersIsTrue(t *testing.T) { holdWords(t, 2000, false) }
+
+// So it is when the process that runs an order dies now and then.
+func TestEveryWordIsTrueAfterAProcessDied(t *testing.T) { holdWords(t, 1000, true) }
+
+func holdWords(t *testing.T, n int64, deaths bool) {
+	for _, g := range lives.WordGroups {
+		t.Run(g.Name, func(t *testing.T) {
+			t.Parallel()
+			liveMany(t, n, 1000, lives.WordStories, func(t testing.TB, _ journal.InlineStore, run workflow.RunID, seed int64) lives.Life {
+				db := memory.New()
+				st := lives.WordStore{InlineStore: db.Inline(), Prune: func(before time.Time) error {
+					_, err := db.Prune(bg, backend.PruneRequest{Before: before, N: 1000})
+					return err
+				}}
+				if deaths {
+					st.Forget = st.InlineStore.(interface{ Forget() }).Forget
+				}
+				return g.Words(t, st, run, seed)
+			})
+		})
+	}
+}

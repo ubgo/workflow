@@ -1,9 +1,10 @@
-package contracttest
+package lives
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math/rand"
 	"regexp"
 	"slices"
@@ -40,7 +41,8 @@ type wordBank struct {
 	// it may be careful about. It must still never say that nothing stands when something
 	// does, but "maybe" is an honest answer.
 	unclear bool
-	lost    map[string]bool // the paths that lost a reply
+	doubts  map[string]string // why nobody can know what was done at a path
+	last    string            // the path that asked last
 }
 
 func (b *wordBank) say(format string, a ...any) { b.log = append(b.log, fmt.Sprintf(format, a...)) }
@@ -60,16 +62,36 @@ func (b *wordBank) current(path string) []*charge {
 	return slices.DeleteFunc(b.standing(path), func(c *charge) bool { return c.replaced })
 }
 
+// doubt notes that nobody can know what was done at the path.
+func (b *wordBank) doubt(path, why string) {
+	b.unclear = true
+	if b.doubts[path] == "" {
+		b.doubts[path] = why
+	}
+}
+
 // lose notes that the reply of a request got lost.
 func (b *wordBank) lose(path string) error {
-	b.unclear, b.lost[path] = true, true
+	b.doubt(path, "a lost reply")
 	return errLost
+}
+
+// whyMaybe is why the library may say "maybe" of the path: something nobody can know came
+// at it, above it or below it. "" is no reason.
+func (b *wordBank) whyMaybe(path string) string {
+	for _, at := range slices.Sorted(maps.Keys(b.doubts)) {
+		if at == path || at == "" || path == "" || strings.HasPrefix(at, path+"/") || strings.HasPrefix(path, at+"/") {
+			return b.doubts[at]
+		}
+	}
+	return ""
 }
 
 // ask is a request for a charge: c says who asks. It returns the id of the charge.
 func (b *wordBank) ask(c charge) (string, error) {
 	n := slices.IndexFunc(b.charges, func(o *charge) bool { return c.key != "" && o.key == c.key && o.desk == c.desk })
 	x := b.r.Intn(100)
+	b.last = c.path
 	if b.calm {
 		x = 0
 	}
@@ -103,7 +125,7 @@ func (b *wordBank) giveBack(ctx context.Context, path string, of func() []*charg
 	switch {
 	case x >= 88 && !again:
 		b.say("  refund of %s: refused", path)
-		b.unclear = true
+		b.doubt(path, "a refused refund")
 		return "", errNo
 	case x >= 84 && !again:
 		b.say("  refund of %s: not made, and no answer", path)
@@ -159,19 +181,23 @@ func (u bankUndo) Undo(ctx context.Context, _, id string) error {
 // attemptOrGeneration is the part of a name that says which attempt or generation did it.
 var attemptOrGeneration = regexp.MustCompile(`^[ag][0-9]+$`)
 
+// pathOf is the path that a name of undo or of Standings speaks of.
+func pathOf(name string) string {
+	var path []string
+	for p := range strings.SplitSeq(name, "/") {
+		if !attemptOrGeneration.MatchString(p) && p != journal.FromBody && p != "" {
+			path = append(path, strings.TrimSuffix(p, "#0"))
+		}
+	}
+	return strings.Join(path, "/")
+}
+
 // isNamed reports whether undo names the charge with one of the names: its call or the
 // body of its plain job, of whichever attempt, or a generation that was pruned.
 func (c *charge) isNamed(names []string) bool {
 	return slices.ContainsFunc(names, func(name string) bool {
-		var path []string
-		parts := strings.Split(name, "/")
-		for _, p := range parts {
-			if !attemptOrGeneration.MatchString(p) && p != journal.FromBody {
-				path = append(path, strings.TrimSuffix(p, "#0"))
-			}
-		}
-		at := strings.Join(path, "/")
-		if attemptOrGeneration.MatchString(parts[len(parts)-1]) { // a pruned generation, with all below it
+		at := pathOf(name)
+		if attemptOrGeneration.MatchString(name[strings.LastIndex(name, "/")+1:]) { // a pruned generation, with all below it
 			return at == "" || strings.HasPrefix(c.path, at+"/")
 		}
 		return c.path == at

@@ -1,4 +1,4 @@
-package contracttest
+package lives
 
 import (
 	"context"
@@ -160,6 +160,9 @@ func (m *wordLife) flow(first *wordBody, path string) workflow.Flow[string, stri
 			}
 			ids = append(ids, id)
 		}
+		if b.job && b.end != "done" && len(m.standing(path)) > 0 {
+			m.doubt(path, "a job that failed after it did something")
+		}
 		switch {
 		case b.next != nil:
 			return "", workflow.Ref[string, string](first.name).ContinueAsNew(ctx, generation+"+")
@@ -176,6 +179,14 @@ func (m *wordLife) flow(first *wordBody, path string) workflow.Flow[string, stri
 }
 
 var isReady = workflow.NewSignal[string]("ready")
+
+// bankAct is an action with a name.
+type bankAct struct {
+	name string
+	provider
+}
+
+func (a bankAct) Name() string { return a.name }
 
 // place is where a body runs.
 type place struct {
@@ -199,7 +210,7 @@ func (m *wordLife) whereIs(ctx workflow.Ctx, path string) place {
 
 // refusedRun is a run that a provider refused: a caller may take its no for its own.
 var refusedRun = workflow.Define("receipt", func(ctx workflow.Ctx, _ string) (string, error) {
-	return workflow.Do(ctx, "mail", keyedAct("mail", func(context.Context, string) (string, error) { return "", errNo }), "")
+	return workflow.Do(ctx, "mail", bankAct{"mail", provider{true, func(context.Context, string) (string, error) { return "", errNo }}}, "")
 })
 
 func passOn(ctx context.Context) (string, error) {
@@ -213,17 +224,23 @@ func (m *wordLife) part(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 	if s.what == jobPasses {
 		if s.charges {
 			if id, err := m.ask(c); err != nil {
-				return id, err
+				return id, m.endsJob(at, err)
 			}
 		}
-		m.unclear = true
+		m.doubt(at.path, "a no passed on")
 		return passOn(ctx)
 	}
 	id, err := m.ask(c)
+	return id, m.endsJob(at, err)
+}
+
+// endsJob is the error of one thing of a plain job, which ends the job. Nobody but the job
+// knows what it did before.
+func (m *wordLife) endsJob(at place, err error) error {
 	if err != nil && len(m.standing(at.path)) > 0 {
-		m.unclear = true // it says no after it did something
+		m.doubt(at.path, "a job that failed after it did something")
 	}
-	return id, err
+	return err
 }
 
 // step makes the call of a step, and gives back what it did when the step says so. It
@@ -245,7 +262,7 @@ func (m *wordLife) step(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 		if s.what != stepPasses {
 			return m.ask(c)
 		}
-		m.unclear = true // it never says whether it did something itself
+		m.doubt(path, "a no passed on")
 		if s.charges {
 			if id, err := m.ask(c); err != nil {
 				return id, err
@@ -262,9 +279,12 @@ func (m *wordLife) step(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 		ids, err = workflow.Run(ctx, s.id, do, opts...)
 	default:
 		keyed := s.what != stepUnkeyed
-		ids, err = workflow.Do(ctx, s.id, funcAct[string, string]{s.what, keyed, func(ctx context.Context, _ string) (string, error) { return do(ctx) }}, "", opts...)
+		ids, err = workflow.Do(ctx, s.id, bankAct{s.what, provider{keyed, func(ctx context.Context, _ string) (string, error) { return do(ctx) }}}, "", opts...)
 	}
 	m.hears(path, s, err)
+	if err != nil && s.kid != nil && s.goesOn && len(m.standing(path)) > 0 { // the result of the body may name what the child left, or not
+		m.doubt(path, "a failed child whose caller went on")
+	}
 	if !s.back {
 		return ids, err
 	}
@@ -290,7 +310,7 @@ func (m *wordLife) refund(ctx workflow.Ctx, path string, s wordStep, of func() [
 		return nil
 	}
 	ctx = workflow.Compensating(ctx, call)
-	act := keyedAct("refund", func(ctx context.Context, _ string) (string, error) { return m.giveBack(ctx, path, of) })
+	act := bankAct{"refund", provider{true, func(ctx context.Context, _ string) (string, error) { return m.giveBack(ctx, path, of) }}}
 	if s.backBy == "child" {
 		_, err := workflow.Call(ctx, s.id+"-back", workflow.Define("give-back", func(ctx workflow.Ctx, _ string) (string, error) {
 			return workflow.Do(ctx, "refund", act, "")
@@ -310,7 +330,7 @@ func (m *wordLife) hears(path string, s wordStep, err error) {
 		m.lie("a caller of a "+s.what+" hears a no that is permanent, and a "+stand[0].what+" stands", "%s: %v", path, err)
 	case s.what == stepLate && errors.Is(err, workflow.ErrTimeout) && len(stand) > 0 && !strings.Contains(err.Error(), "an earlier attempt"):
 		m.lie("a call whose time was over does not say that an earlier attempt did it", "%s: %v", path, err)
-	case errors.Is(err, errNo) && s.what == stepKeyed && !m.lost[path] && len(stand) == 0 && !workflow.IsPermanent(err) && !m.unclear:
+	case errors.Is(err, errNo) && s.what == stepKeyed && m.whyMaybe(path) == "" && len(stand) == 0 && !workflow.IsPermanent(err) && !m.unclear:
 		m.lie("a caller hears a plain no that is not permanent", "%s: %v", path, err)
 	}
 }

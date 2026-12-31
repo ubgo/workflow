@@ -1,4 +1,4 @@
-package contracttest
+package lives
 
 import (
 	"context"
@@ -7,74 +7,81 @@ import (
 	"math/rand"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
-	"github.com/ubgo/workflow/journal/journaltest/lives"
-	"github.com/ubgo/workflow/memory"
 	"github.com/ubgo/workflow/undo"
 )
 
-// The random lives of an order hold every word that the library says to a bank that knows
-// the truth: that an error is permanent, "not given back", what Standings yields, what undo
-// names and what the plan of a reset notes. The bodies are random too: plain jobs that do
-// several things, actions with and without a key, actions that pass on the no of another
-// run, and children that leave something. An operator resets the run, prunes its history
-// and undoes it in between. Each group makes stories of its kinds alone, so that a fault
-// of one kind does not hide one of another.
-func TestEveryWordOfRandomOrdersIsTrue(t *testing.T) {
-	for name, c := range map[string]struct {
-		kinds []string
-		jobs  bool
-	}{
-		"plain jobs of several things":      {[]string{stepKeyed, stepChild}, true},
-		"actions without a key":             {[]string{stepUnkeyed, stepRun, stepKeyed}, false},
-		"actions that pass on a no":         {[]string{stepPasses, stepKeyed}, false},
-		"children that leave something":     {[]string{stepKeyed, stepChild, stepChild}, false},
-		"calls whose time is over":          {[]string{stepLate, stepKeyed}, false},
-		"children of actions without a key": {[]string{stepUnkeyed, stepRun, stepChild}, false},
-		"everything beside everything":      {[]string{stepKeyed, stepUnkeyed, stepRun, stepPasses, stepChild, stepLate}, true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			live := func(t testing.TB, _ journal.InlineStore, _ workflow.RunID, seed int64) lives.Life {
-				return wordsOf(t, seed, c.kinds, c.jobs)
-			}
-			liveMany(t, 2000, 1000, wordStories, live)
-		})
-	}
+// WordGroup is one group of the lives that hold every word that the library says to a bank
+// that knows the truth: that an error is permanent, "not given back", what Standings
+// yields, what undo names and what the plan of a reset notes. The bodies are random too:
+// plain jobs that do several things, actions with and without a key, actions that pass on
+// the no of another run, and children that leave something. An operator resets the run,
+// prunes its history and undoes it in between. Each group makes stories of its kinds
+// alone, so that a fault of one kind does not hide one of another.
+type WordGroup struct {
+	Name  string
+	kinds []string
+	jobs  bool // plain jobs too
 }
 
-// wordStories are what some life of each group must have come to.
-var wordStories = []string{
+// WordGroups are all of them.
+var WordGroups = []WordGroup{
+	{"plain jobs of several things", []string{stepKeyed, stepChild}, true},
+	{"actions without a key", []string{stepUnkeyed, stepRun, stepKeyed}, false},
+	{"actions that pass on a no", []string{stepPasses, stepKeyed}, false},
+	{"children that leave something", []string{stepKeyed, stepChild, stepChild}, false},
+	{"calls whose time is over", []string{stepLate, stepKeyed}, false},
+	{"children of actions without a key", []string{stepUnkeyed, stepRun, stepChild}, false},
+	{"everything beside everything", []string{stepKeyed, stepUnkeyed, stepRun, stepPasses, stepChild, stepLate}, true},
+}
+
+// WordStories are what some life of a thousand of each group must have come to.
+var WordStories = []string{
 	"reset", "a pruned generation", "undone in between", "a new generation", "all is clear and nothing stands", "something stands", "undone at the end",
+}
+
+// WordStore is what these lives need of a store.
+type WordStore struct {
+	journal.InlineStore
+	// Prune forgets all that ended before the time. The store holds no other run that
+	// is still needed.
+	Prune func(before time.Time) error
+	// Forget is called when the process that ran the order died, and its holds with it.
+	// nil: no process dies.
+	Forget func()
 }
 
 // wordLife is one life of a random order.
 type wordLife struct {
 	*wordBank
 	testing.TB
-	db     *memory.Backend
-	st     journal.InlineStore
-	top    *wordBody
-	saidNo map[string]bool // the runs whose last pass ended with a no of its own, by path
-	fault  string          // the first untrue word
-	how    string
-	count  map[string]int
+	st      WordStore
+	id      workflow.RunID
+	deaths  *rand.Rand // of the processes; another one, so that a life without them goes the same way
+	top     *wordBody
+	changed string          // what an operator did last, "" for nothing
+	saidNo  map[string]bool // the runs whose last pass ended with a no of its own, by path
+	fault   string          // the first untrue word
+	how     string
+	count   map[string]int
 }
 
-func wordsOf(t testing.TB, seed int64, kinds []string, jobs bool) lives.Life {
+// Words is the life of the group that seed names of the order run. The store must not know
+// run yet.
+func (g WordGroup) Words(t testing.TB, st WordStore, run workflow.RunID, seed int64) Life {
 	r := rand.New(rand.NewSource(seed))
-	w := &wordWriter{r: r, kinds: kinds, jobs: jobs}
-	db := memory.New()
+	w := &wordWriter{r: r, kinds: g.kinds, jobs: g.jobs}
 	m := &wordLife{
-		wordBank: &wordBank{r: r, refunds: map[string]bool{}, lost: map[string]bool{}},
+		wordBank: &wordBank{r: r, refunds: map[string]bool{}, doubts: map[string]string{}},
 		TB:       t,
-		db:       db,
-		st:       db.Inline(),
+		st:       st,
+		id:       run,
+		deaths:   rand.New(rand.NewSource(seed)),
 		top:      w.body(0, 1+r.Intn(2)),
 		saidNo:   map[string]bool{},
 		count:    map[string]int{},
@@ -82,7 +89,7 @@ func wordsOf(t testing.TB, seed int64, kinds []string, jobs bool) lives.Life {
 	m.top.name = "order"
 	m.say("seed %d: %v", seed, m.top)
 	m.live()
-	life := lives.Life{Log: m.log, Count: m.count}
+	life := Life{Log: m.log, Count: m.count}
 	if m.fault != "" {
 		m.count[m.fault]++
 		life.Faults = map[string]string{m.fault: m.how + "\n" + strings.Join(m.log, "\n")}
@@ -99,7 +106,7 @@ func (m *wordLife) lie(kind, format string, a ...any) {
 }
 
 func (m *wordLife) view() journal.View {
-	v, err := m.st.View(bg, "o")
+	v, err := m.st.View(bg, m.id)
 	if err != nil {
 		m.Fatal(err, m.log)
 	}
@@ -108,7 +115,23 @@ func (m *wordLife) view() journal.View {
 
 // play is one attempt of the order.
 func (m *wordLife) play(more ...workflow.InlineOption) error {
-	_, err := workflow.RunInline(bg, m.flow(m.top, ""), "", append(more, workflow.Store(m.st), workflow.RunIDOf("o"), workflow.Answers(m.ready))...)
+	var err error
+	for {
+		var st journal.InlineStore = m.st
+		if m.st.Forget != nil && m.deaths.Intn(3) == 0 {
+			st = &dyingStore{InlineStore: m.st, left: 1 + m.deaths.Intn(12)}
+		}
+		m.last = ""
+		_, err = workflow.RunInline(bg, m.flow(m.top, ""), "", append(more, workflow.Store(st), workflow.RunIDOf(m.id), workflow.Answers(m.ready))...)
+		if !errors.Is(err, errDied) {
+			break
+		}
+		m.say("the process dies: %v", err)
+		m.count["a process died"]++
+		m.doubt(m.last, "a process that died") // nobody asked: a body may have done something all the same
+		m.st.Forget()
+		more = nil // a reset is saved before its attempt begins, or not at all
+	}
 	m.say("the order ends: %v", err)
 	return err
 }
@@ -180,11 +203,12 @@ func (m *wordLife) actions() (out []undo.Action) {
 
 // names are the names of all that undo speaks of.
 func (m *wordLife) names() (names []string, err error) {
-	p, err := undo.Plan(bg, m.st, "o", m.actions())
+	p, err := undo.Plan(bg, m.st, m.id, m.actions())
 	var left *undo.NotCoveredError
 	if errors.As(err, &left) { // it names first what it cannot do, and then the rest
+		m.holdQuestions(left)
 		names = left.Keys
-		p, err = undo.Plan(bg, m.st, "o", m.actions(), undo.Skip(left.Keys...))
+		p, err = undo.Plan(bg, m.st, m.id, m.actions(), undo.Skip(left.Keys...))
 	}
 	for _, e := range p.Effects {
 		if !e.Undone {
@@ -213,7 +237,7 @@ func (m *wordLife) holdHistory() {
 		m.count["a pruned generation"]++
 	}
 	var all []journal.Standing
-	err := journal.Standings(m.read, "o", func(s journal.Standing) error { all = append(all, s); return nil })
+	err := journal.Standings(m.read, m.id, func(s journal.Standing) error { all = append(all, s); return nil })
 	if err != nil {
 		m.Fatal(err, m.log)
 	}
@@ -222,6 +246,7 @@ func (m *wordLife) holdHistory() {
 			m.lie("Standings does not say that a "+c.what+" stands", "charge %d of %s; it says %s", slices.Index(m.charges, c), c.path, wordsOn(all))
 		}
 	}
+	m.holdMaybes(all)
 	names, err := m.names()
 	if err != nil {
 		if s := m.view().Status; s == journal.RunFailed || s == journal.RunDone {
@@ -237,6 +262,37 @@ func (m *wordLife) holdHistory() {
 	if !m.unclear && len(stand) == 0 && len(names) > 0 {
 		m.lie("undo names something, and nothing stands", "%v", names)
 	}
+}
+
+// holdMaybes looks for a "maybe" where the bank knows that nothing was unclear.
+func (m *wordLife) holdMaybes(all []journal.Standing) {
+	for _, s := range all {
+		if s.Pruned {
+			continue
+		}
+		m.count["words of Standings"]++
+		if s.Word == journal.UndoneUnknown || !s.Done && s.Word == "" {
+			m.holdMaybe("Standings says maybe", pathOf(s.Path+"/"+s.Record.Key), wordsOn(all))
+		}
+	}
+}
+
+// holdQuestions does the same for what undo asks a person. A person has to look at what the
+// body of a plain job did, however clear it is, and at a pruned generation.
+func (m *wordLife) holdQuestions(left *undo.NotCoveredError) {
+	for _, name := range left.Keys {
+		if last := name[strings.LastIndex(name, "/")+1:]; last != journal.FromBody && !attemptOrGeneration.MatchString(last) {
+			m.holdMaybe("undo asks a person", pathOf(name), left.Error())
+		}
+	}
+}
+
+func (m *wordLife) holdMaybe(what, path, said string) {
+	why := m.whyMaybe(path)
+	if why == "" {
+		m.lie(strings.TrimSuffix(what+" where all is clear, after "+m.changed, ", after "), "%s; it says %s", path, said)
+	}
+	m.count[what+", after "+why]++
 }
 
 // wordsOn are the names of the standings, each with the word on it.
@@ -277,6 +333,10 @@ func (m *wordLife) reset() {
 		return
 	}
 	m.count["reset"]++
+	m.changed = "a reset"
+	if len(req.NextKey) > 0 {
+		m.changed = "a new key"
+	}
 	if !m.top.isSimple() || len(req.NextKey) > 0 {
 		m.unclear = true // a refund of a child need not speak for its earlier attempts
 	}
@@ -315,8 +375,8 @@ func (b *wordBody) isSimple() bool {
 
 // prune lets the store forget all that is old enough to go.
 func (m *wordLife) prune() {
-	n, err := m.db.Prune(bg, backend.PruneRequest{Before: time.Now().Add(time.Hour), N: 1000})
-	m.say("pruned %d runs, %v", n, err)
+	err := m.st.Prune(time.Now().Add(time.Hour))
+	m.say("pruned, %v", err)
 	if err != nil {
 		m.Fatal(err)
 	}
@@ -324,12 +384,13 @@ func (m *wordLife) prune() {
 
 // undoInBetween undoes the order, which may be reset afterwards.
 func (m *wordLife) undoInBetween() {
-	res, err := undo.Run(bg, m.st, "o", m.actions())
+	res, err := undo.Run(bg, m.st, m.id, m.actions())
 	m.say("undo: %v, passed %v, %v", res.Undone, res.Passed, err)
 	if err != nil {
 		return
 	}
 	m.count["undone in between"]++
+	m.changed = "an undo"
 	m.unclear = true
 	m.holdUndone(res.Passed)
 }
@@ -355,13 +416,13 @@ func (m *wordLife) settle() {
 	}
 	m.calm = true
 	var opts []undo.Option
-	res, err := undo.Run(bg, m.st, "o", m.actions())
+	res, err := undo.Run(bg, m.st, m.id, m.actions())
 	var names []string
 	var left *undo.NotCoveredError
 	if errors.As(err, &left) {
 		names = left.Keys
 		opts = append(opts, undo.Skip(left.Keys...))
-		res, err = undo.Run(bg, m.st, "o", m.actions(), opts...)
+		res, err = undo.Run(bg, m.st, m.id, m.actions(), opts...)
 	}
 	m.say("undo at the end: %v, passed %v, %v, by hand %v", res.Undone, res.Passed, err, names)
 	if err != nil {
@@ -373,7 +434,7 @@ func (m *wordLife) settle() {
 	if m.prune(); s == journal.RunDone { // the order itself is gone
 		return
 	}
-	plan, err := undo.Plan(bg, m.st, "o", m.actions(), opts...)
+	plan, err := undo.Plan(bg, m.st, m.id, m.actions(), opts...)
 	if err != nil {
 		m.lie("undo cannot plan after a prune", "%v", err)
 	}
@@ -382,4 +443,51 @@ func (m *wordLife) settle() {
 			m.lie("after a prune undo does not know what it gave back", "%s", e.Key)
 		}
 	}
+}
+
+var errDied = errors.New("the process died")
+
+// dyingStore is a store whose process dies after some writes: from then on nothing that it
+// does is saved.
+type dyingStore struct {
+	journal.InlineStore
+	mu   sync.Mutex
+	left int
+}
+
+func (d *dyingStore) dead() error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.left--; d.left < 0 {
+		return errDied
+	}
+	return nil
+}
+
+func (d *dyingStore) Begin(ctx context.Context, req journal.BeginRequest) (journal.Begun, error) {
+	if err := d.dead(); err != nil {
+		return journal.Begun{}, err
+	}
+	return d.InlineStore.Begin(ctx, req)
+}
+
+func (d *dyingStore) Put(ctx context.Context, run workflow.RunID, l journal.Lease, recs ...journal.Record) error {
+	if err := d.dead(); err != nil {
+		return err
+	}
+	return d.InlineStore.Put(ctx, run, l, recs...)
+}
+
+func (d *dyingStore) Reset(ctx context.Context, run workflow.RunID, l journal.Lease, req journal.ResetRequest) ([]journal.Change, error) {
+	if err := d.dead(); err != nil {
+		return nil, err
+	}
+	return d.InlineStore.Reset(ctx, run, l, req)
+}
+
+func (d *dyingStore) Settle(ctx context.Context, l journal.Lease, s journal.Settlement) ([]journal.Change, error) {
+	if err := d.dead(); err != nil {
+		return nil, err
+	}
+	return d.InlineStore.Settle(ctx, l, s)
 }
