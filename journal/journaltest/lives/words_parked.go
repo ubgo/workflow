@@ -56,6 +56,12 @@ func (m *wordLife) whereIsChild(ctx workflow.Ctx, path string) place {
 	return place{v.Run, path, v.Attempt, v.Generation}
 }
 
+// ofNewestKey is what stands at the path of a call but for the work of a child that a new key
+// replaced: a refund of the call speaks for the new child alone, and undo gives the rest back.
+func (m *wordLife) ofNewestKey(path string) []*charge {
+	return slices.DeleteFunc(m.standing(path), func(c *charge) bool { return c.replaced || m.leftBehind[c.run] })
+}
+
 // refundParked gives back with a child that goes on later. It asks the bank then what stands,
 // or it asked before it waited, and gives back that.
 func (m *wordLife) refundParked(ctx workflow.Ctx, at place, s wordStep) error {
@@ -66,7 +72,7 @@ func (m *wordLife) refundParked(ctx workflow.Ctx, at place, s wordStep) error {
 			var err error
 			seen, err = workflow.Do(ctx, "look", bankAct{name: "look", promise: promiseReads, provider: provider{false, func(context.Context, string) (string, error) {
 				var ids []string
-				for _, c := range m.standing(path) {
+				for _, c := range m.ofNewestKey(path) {
 					ids = append(ids, strconv.Itoa(slices.Index(m.charges, c)))
 				}
 				return strings.Join(ids, " "), nil
@@ -78,7 +84,7 @@ func (m *wordLife) refundParked(ctx workflow.Ctx, at place, s wordStep) error {
 		return workflow.Do(ctx, "refund", bankAct{name: "refund", provider: provider{true, func(ctx context.Context, _ string) (string, error) {
 			return m.giveBack(s.id+" "+callKey(ctx), path, func() (out []*charge) {
 				if !s.looksFirst {
-					return m.standing(path)
+					return m.ofNewestKey(path)
 				}
 				for _, id := range strings.Fields(seen) {
 					out = append(out, m.charge(id))

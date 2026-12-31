@@ -124,6 +124,7 @@ type wordLife struct {
 	atWork     *flight                                          // the refund that was asked for last
 	undoReset  bool                                             // an operator started an undo run again
 	parks      bool                                             // each parked child goes on when chance has it
+	leftBehind map[workflow.RunID]bool                          // the children that a new key replaced
 	waiting    map[workflow.RunID]workflow.Flow[string, string] // the flows of the children that waited
 	flights    map[string]*flight                               // the refunds that a release may change while they are at work
 	process    *dyingStore                                      // the store of the process that runs the order, nil when it cannot die
@@ -153,25 +154,26 @@ func (g WordGroup) Words(t testing.TB, st WordStore, run workflow.RunID, seed in
 			doubts: map[string]doubt{}, ever: map[string]string{}, replies: map[string]int{},
 			lost: map[string]bool{}, owed: map[string][]*charge{},
 		},
-		TB:       t,
-		st:       st,
-		id:       run,
-		deaths:   rand.New(rand.NewSource(seed)),
-		top:      w.body(0, 1+r.Intn(2)),
-		saidNo:   map[string]bool{},
-		carried:  map[string]string{},
-		released: map[string]bool{},
-		over:     overtime.NewOn(st, cmp.Or(st.Clock, &Clock{})),
-		slow:     map[string]time.Duration{},
-		prunes:   g.prunes,
-		backIn:   map[string]int{},
-		draws:    map[string]drawn{},
-		parks:    g.parks,
-		waiting:  map[workflow.RunID]workflow.Flow[string, string]{},
-		flights:  map[string]*flight{},
-		unkeyed:  map[string]int{},
-		whole:    newWholeStore(st),
-		count:    map[string]int{},
+		TB:         t,
+		st:         st,
+		id:         run,
+		deaths:     rand.New(rand.NewSource(seed)),
+		top:        w.body(0, 1+r.Intn(2)),
+		saidNo:     map[string]bool{},
+		carried:    map[string]string{},
+		released:   map[string]bool{},
+		over:       overtime.NewOn(st, cmp.Or(st.Clock, &Clock{})),
+		slow:       map[string]time.Duration{},
+		prunes:     g.prunes,
+		backIn:     map[string]int{},
+		draws:      map[string]drawn{},
+		parks:      g.parks,
+		waiting:    map[workflow.RunID]workflow.Flow[string, string]{},
+		leftBehind: map[workflow.RunID]bool{},
+		flights:    map[string]*flight{},
+		unkeyed:    map[string]int{},
+		whole:      newWholeStore(st),
+		count:      map[string]int{},
 	}
 	switch {
 	case g.pairs:
@@ -544,6 +546,9 @@ func (m *wordLife) reset() {
 		at := pathOf(req.NextKey[0])
 		for _, c := range m.standing(at) {
 			c.replaced = true
+		}
+		for _, l := range v.Children { // one that waits may still charge
+			m.leftBehind[l.Run] = m.leftBehind[l.Run] || l.Record == req.NextKey[0]
 		}
 	}
 	before, n := m.current(""), len(m.charges)
