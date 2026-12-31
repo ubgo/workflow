@@ -35,7 +35,7 @@ func claimStaleLease(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	id := f.createRun("c")
 	c := f.claimOne("c", id)
-	f.settle(c, journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
+	f.done(c)
 	f.wantLeaseLost("Put", f.be.Put(f.ctx, id, c.Lease, rec("late#0", journal.StatusDone)))
 	f.wantLeaseLost("Settle", errOf(f.be.Settle(f.ctx, c.Lease, journal.Settlement{Run: id, Status: journal.RunFailed})))
 	f.wantStatus(id, journal.RunDone)
@@ -109,7 +109,7 @@ func claimStalled(t *testing.T, h Harness) {
 	if len(s.Records) != 1 || s.Records[0].Status != journal.StatusRunning || s.Records[0].Reclaims != 1 {
 		t.Fatalf("after the reclaim: %+v, want charge#0 running with 1 reclaim", s.Records)
 	}
-	f.settle(b, journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
+	f.done(b)
 	f.wantStatus(id, journal.RunDone)
 }
 
@@ -157,7 +157,7 @@ func claimRenewMoves(t *testing.T, h Harness) {
 	f.wait(f.lease + f.lease/4)
 	b := f.claimOne("rn", id)
 	f.wantLeaseLost("Renew", func() error { _, err := f.be.Renew(f.ctx, id, a.Lease, f.lease); return err }())
-	f.settle(b, journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
+	f.done(b)
 }
 
 // claimHolds: a run whose keys use a keyed hash is taken only by a worker
@@ -217,9 +217,8 @@ func claimQueue(t *testing.T, h Harness) {
 // what is paused, and unpausing makes the runs claimable again.
 func claimPaused(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	f.need(backend.CapPause)
 	f.need(backend.CapQueue)
-	p := f.be.(backend.Pauser)
+	p := f.pauser()
 	set := func(tg backend.PauseTarget, on bool) {
 		t.Helper()
 		if err := p.SetPaused(f.ctx, tg, on); err != nil {
@@ -337,7 +336,8 @@ func claimBegun(t *testing.T, h Harness) {
 	f.noErr("put", f.be.Put(f.ctx, id, c.Lease, rec("a#0", journal.StatusDone)))
 	f.noErr("deliver", errOf(f.be.Deliver(f.ctx, id, journal.Record{ID: "go", Output: []byte(`1`)})))
 	f.settle(c, journal.Settlement{Status: journal.RunWaiting})
-	if c = f.claimOne("bg", id); c.Begun.Count != 2 || c.Row.Records != 2 {
+	c = f.claimOne("bg", id)
+	if c.Begun.Count != 2 || c.Row.Records != 2 {
 		t.Fatalf("after one record and one signal the pass is told %d, the row %d; want 2", c.Begun.Count, c.Row.Records)
 	}
 }
@@ -349,11 +349,13 @@ func claimReclaimsJob(t *testing.T, h Harness) {
 	id := f.createRun("rj")
 	c := f.claimOne("rj", id)
 	f.settle(c, journal.Settlement{Abandon: true})
-	if c = f.claimOne("rj", id); c.Begun.BodyReclaims != 0 {
+	c = f.claimOne("rj", id)
+	if c.Begun.BodyReclaims != 0 {
 		t.Fatalf("a job given back counts %d reclaims, want 0", c.Begun.BodyReclaims)
 	}
 	f.wait(f.lease + f.lease/4)
-	if c = f.claimOne("rj", id); c.Begun.BodyReclaims != 1 {
+	c = f.claimOne("rj", id)
+	if c.Begun.BodyReclaims != 1 {
 		t.Fatalf("a job whose lease ended counts %d reclaims, want 1", c.Begun.BodyReclaims)
 	}
 	// How the last try ended goes with the claim: it is all a late job says of

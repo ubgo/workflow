@@ -372,12 +372,11 @@ func callTimeout(t *testing.T, h Harness) {
 		t.Fatalf("the call started %+v, want one child", v.Children)
 	}
 	kid := v.Children[0].Run
-	fk := f.clk
-	fk.Advance(day - time.Second)
+	f.wait(day - time.Second)
 	f.noErr("idle", eng.Idle(ctx))
 	f.wantStatus(hd.Ref().ID, workflow.StatusWaiting)
 	f.wantStatus(kid, workflow.StatusWaiting)
-	fk.Advance(time.Second)
+	f.wait(time.Second)
 	f.noErr("idle", eng.Idle(ctx))
 	f.wantStatus(kid, workflow.StatusCancelled)
 	info, err := hd.Info(ctx)

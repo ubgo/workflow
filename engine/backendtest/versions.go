@@ -41,7 +41,7 @@ func versionsCount(t *testing.T, h Harness) {
 	}
 	for _, c := range cs {
 		if c.Row.ID == done {
-			f.settle(c, journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
+			f.done(c)
 		} else if c.Row.ID == failed {
 			f.settle(c, journal.Settlement{Status: journal.RunFailed})
 		}
@@ -75,7 +75,7 @@ func versionsLive(t *testing.T, h Harness) {
 	slices.Sort(want)
 	live := func(n int) []workflow.RunID {
 		t.Helper()
-		got, err := f.be.(backend.Lister).Live(f.ctx, "lv", 1, n)
+		got, err := f.lister().Live(f.ctx, "lv", 1, n)
 		f.noErr("live", err)
 		return got
 	}
@@ -109,7 +109,7 @@ func versionsDone(t *testing.T, h Harness) {
 	v2.Version = 2
 	f.create(v2)
 	for n, w := range map[int][]workflow.RunID{0: nil, 2: want[:2], 10: want} {
-		got, err := f.be.(backend.Lister).Done(f.ctx, "dn", 1, n)
+		got, err := f.lister().Done(f.ctx, "dn", 1, n)
 		f.noErr("done", err)
 		if !slices.Equal(got, w) {
 			t.Fatalf("Done of %d lists %v, want %v", n, got, w)
@@ -154,11 +154,7 @@ func versionsChange(t *testing.T, h Harness) {
 // make 1 current, since the first runs no version 2 (design 4.9 point 7).
 func versionsFleet(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	f.need(backend.CapFlowVersions)
-	fv, ok := f.be.(backend.FlowVersioner)
-	if !ok {
-		t.Fatal("CapFlowVersions without FlowVersioner")
-	}
+	fv := f.versioner()
 	serve := func(node string, vs ...int) {
 		f.claimWith("fv", func(r *backend.ClaimRequest) {
 			r.Node = node
@@ -270,7 +266,7 @@ func manualRow(t *testing.T, h Harness) {
 		req.Flows[flow], req.Manual = backend.ServedFlow{Versions: []backend.ServedVersion{{Version: v}}}, manual
 		_, _, err := f.be.Claim(f.ctx, req)
 		f.noErr("claim", err)
-		got, err := f.be.(backend.FlowVersioner).FlowVersion(f.ctx, backend.FlowVersionOp{Flow: flow})
+		got, err := f.versioner().FlowVersion(f.ctx, backend.FlowVersionOp{Flow: flow})
 		f.noErr("read the setting", err)
 		return got
 	}
@@ -280,7 +276,7 @@ func manualRow(t *testing.T, h Harness) {
 	if v := claim("man", 2, true); v.Current != 1 {
 		t.Errorf("a claim moved a manual row to version %d", v.Current)
 	}
-	if v, err := f.be.(backend.FlowVersioner).FlowVersion(f.ctx, backend.FlowVersionOp{Flow: "read"}); err != nil || v.Mode != "fleet" {
+	if v, err := f.versioner().FlowVersion(f.ctx, backend.FlowVersionOp{Flow: "read"}); err != nil || v.Mode != "fleet" {
 		t.Errorf("a read of a flow with no row: %+v, %v", v, err)
 	}
 	if v := claim("read", 1, true); v.Mode != "set" {
@@ -324,8 +320,7 @@ func latestDefaults(t *testing.T, h Harness) {
 // is ErrRunEnded.
 func moveOne(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	f.need(backend.CapMove)
-	mv := f.be.(backend.Mover)
+	mv := f.mover()
 	id := f.createRun("mo")
 	f.noErr("move", mv.Move(f.ctx, id, 2))
 	if r := f.get(id); r.Pin != 2 {
@@ -347,8 +342,7 @@ func moveOne(t *testing.T, h Harness) {
 // not ended, with NoRecords only those that saved nothing, and says how many.
 func moveMatching(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	f.need(backend.CapMoveMatching)
-	bm := f.be.(backend.BulkMover)
+	bm := f.bulkMover()
 	saved := f.createRun("mm")
 	c := f.claimOne("mm", saved)
 	f.noErr("put", f.be.Put(f.ctx, saved, c.Lease, rec("a#0", journal.StatusDone)))

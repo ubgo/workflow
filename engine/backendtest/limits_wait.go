@@ -1,7 +1,6 @@
 package backendtest
 
 import (
-	"errors"
 	"math/rand/v2"
 	"testing"
 	"time"
@@ -41,9 +40,7 @@ func (f *fixture) refuse(c backend.Claimed, key journal.LimitKey, max backend.Li
 	if err != nil || ok {
 		f.t.Fatalf("admit under %+v: %v, %v; want refused", max, ok, err)
 	}
-	if _, err := f.be.Settle(f.ctx, c.Lease, journal.Settlement{Run: c.Row.ID, Abandon: true}); err != nil && !errors.Is(err, journal.ErrLeaseLost) {
-		f.t.Fatalf("give back: %v", err)
-	}
+	f.giveBack(c)
 }
 
 // limitsRefusedWaits: a run whose Admit is refused because its key is full
@@ -63,12 +60,7 @@ func limitsRefusedWaits(t *testing.T, h Harness) {
 	if f.admit(wc, nil, key) {
 		t.Fatal("a second run was admitted under a full key of 1")
 	}
-	// The engine gives a refused run back; a backend whose Admit already
-	// queued it has ended the lease, which is the same end.
-	_, err := f.be.Settle(f.ctx, wc.Lease, journal.Settlement{Run: waiter, Abandon: true})
-	if err != nil && !errors.Is(err, journal.ErrLeaseLost) {
-		t.Fatalf("give back after a refused admit: %v", err)
-	}
+	f.giveBack(wc)
 	r := f.get(waiter)
 	if r.Status != journal.RunQueued || r.Attempt != wc.Row.Attempt || r.BodyTries != wc.Row.BodyTries {
 		t.Fatalf("refused run: %s, attempt %d, tries %d; want queued, no try counted", r.Status, r.Attempt, r.BodyTries)
@@ -78,12 +70,12 @@ func limitsRefusedWaits(t *testing.T, h Harness) {
 			t.Fatalf("claim took the run waiting for a full key")
 		}
 	}
-	f.settle(hc, journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
+	f.done(hc)
 	again := f.claimOne("ra", waiter)
 	if !f.admit(again, map[string]backend.Limit{}, key) {
 		t.Fatal("the waiting run was refused after the slot was given back")
 	}
-	f.settle(again, journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
+	f.done(again)
 }
 
 // limitsOutside: holders counted outside the backend (Admission.Outside, the
@@ -97,18 +89,13 @@ func limitsOutside(t *testing.T, h Harness) {
 	key := journal.LimitKey{Key: "v2:acct", Max: 1}
 	id := f.createRun("lo")
 	c := f.claimOne("lo", id)
-	now, err := f.be.Now(f.ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	now := f.now()
 	ok, _, err := f.limiter().Admit(f.ctx, backend.Admission{Run: id, Lease: c.Lease, Keys: []journal.LimitKey{key},
 		Outside: map[string]int{key.Key: 1}, RecheckAt: now.Add(10 * time.Second)})
 	if err != nil || ok {
 		t.Fatalf("admit under a key one outside holder fills: %v, %v; want refused", ok, err)
 	}
-	if _, err := f.be.Settle(f.ctx, c.Lease, journal.Settlement{Run: id, Abandon: true}); err != nil && !errors.Is(err, journal.ErrLeaseLost) {
-		t.Fatalf("give back: %v", err)
-	}
+	f.giveBack(c)
 	for range 3 {
 		if cs := f.claim("n1", 10, "lo"); len(cs) != 0 {
 			t.Fatal("claim took a run refused for an outside holder before its RecheckAt")
@@ -120,7 +107,7 @@ func limitsOutside(t *testing.T, h Harness) {
 	if err != nil || !ok {
 		t.Fatalf("admit once the outside holder is gone: %v, %v; want admitted", ok, err)
 	}
-	f.settle(again, journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
+	f.done(again)
 }
 
 // limitsRecheckAt: a run refused with no RecheckAt waits for a slot or a
@@ -133,10 +120,7 @@ func limitsRecheckAt(t *testing.T, h Harness) {
 	key := journal.LimitKey{Key: "plan:9", Max: 5}
 	still := f.createRun("rk-still")
 	f.refuse(f.claimOne("rk-still", still), key, backend.MaxRuns(0), time.Time{})
-	now, err := f.be.Now(f.ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	now := f.now()
 	soon := f.createRun("rk-soon")
 	f.refuse(f.claimOne("rk-soon", soon), key, backend.MaxRuns(0), now.Add(10*time.Second))
 	if cs := f.claim("n1", 10, "rk-still", "rk-soon"); len(cs) != 0 {
@@ -150,7 +134,7 @@ func limitsRecheckAt(t *testing.T, h Harness) {
 	if !f.admit(c, map[string]backend.Limit{key.Key: backend.MaxRuns(1)}, key) {
 		t.Fatal("the run was refused after its cap was raised to 1")
 	}
-	f.settle(c, journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
+	f.done(c)
 }
 
 // limitsStopped: a run that stopped as changed because of its child gave its
@@ -439,12 +423,10 @@ func limitsBacklog(t *testing.T, h Harness) {
 		if cs := f.claim("n1", 1, "post"); len(cs) != 0 {
 			t.Fatal("a run of the full key was claimed again before a slot was free")
 		}
-		for c, left := first, backlog; ; {
+		f.done(first)
+		for range backlog - 1 {
+			c, _ := next()
 			f.done(c)
-			if left--; left == 0 {
-				break
-			}
-			c, _ = next()
 		}
 	}
 }
@@ -623,7 +605,7 @@ func limitsMovedAside(t *testing.T, h Harness) {
 			return f.create(r)[0]
 		}
 		refused, moved := start(pin), start(1)
-		f.noErr("move", f.be.(backend.Mover).Move(f.ctx, moved, 2))
+		f.noErr("move", f.mover().Move(f.ctx, moved, 2))
 		cs := f.claimAs("n1", "post", 1, backend.ServedVersion{Version: pin})
 		if len(cs) != 1 || cs[0].Row.ID != refused {
 			t.Fatalf("claim took %v, want the first run", ids(cs))
@@ -690,7 +672,8 @@ func limitsAskedAgain(t *testing.T, h Harness) {
 		f.wait(time.Second) // a slow worker
 		ok, _, err := f.limiter().Admit(f.ctx, backend.Admission{Run: c.Row.ID, Lease: c.Lease, RecheckAt: f.now().Add(2 * time.Second),
 			Keys: []journal.LimitKey{{Key: of[c.Row.ID], Max: 1}}, Max: map[string]backend.Limit{of[c.Row.ID]: backend.MaxRuns(0)}})
-		if f.noErr("admit", err); ok {
+		f.noErr("admit", err)
+		if ok {
 			t.Fatal("a run was admitted under MaxRuns(0)")
 		}
 	}
@@ -729,7 +712,8 @@ func limitsRandom(t *testing.T, h Harness) {
 			if rnd.IntN(2) == 0 && len(open) < 4 {
 				cs := f.claim("n1", 1, "mix")
 				if len(cs) == 0 && len(open) == 0 {
-					if idle++; idle == 5 {
+					idle++
+					if idle == 5 {
 						t.Fatalf("seed %d: %d of %d runs ended, the others wait for each other", seed, ended, runs)
 					}
 				}
@@ -748,7 +732,8 @@ func limitsRandom(t *testing.T, h Harness) {
 			c := open[i]
 			open = append(open[:i], open[i+1:]...)
 			p := plans[c.Row.ID]
-			switch p.stage++; {
+			p.stage++
+			switch {
 			case p.stage == stages:
 				f.done(c)
 				ended++

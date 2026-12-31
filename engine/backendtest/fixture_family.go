@@ -72,8 +72,7 @@ func (f *fixture) park(c backend.Claimed, key, childKey string) {
 // children are the runs a run started.
 func (f *fixture) children(parent workflow.RunID) (out []backend.RunRow) {
 	f.t.Helper()
-	f.need(backend.CapView)
-	v, err := f.be.(backend.Viewer).View(f.ctx, parent)
+	v, err := f.viewer().View(f.ctx, parent)
 	f.noErr("view", err)
 	for _, l := range v.Children {
 		out = append(out, f.get(l.Run))

@@ -38,6 +38,69 @@ func (f *fixture) need(c backend.Capability) {
 	}
 }
 
+// ability is the backend as the interface T, which the ability c names. On a
+// backend without c the case is skipped.
+func ability[T any](f *fixture, c backend.Capability) T {
+	f.t.Helper()
+	f.need(c)
+	return f.be.(T)
+}
+
+func (f *fixture) viewer() backend.Viewer {
+	f.t.Helper()
+	return ability[backend.Viewer](f, backend.CapView)
+}
+
+func (f *fixture) querier() backend.Querier {
+	f.t.Helper()
+	return ability[backend.Querier](f, backend.CapQuery)
+}
+
+func (f *fixture) lister() backend.Lister {
+	f.t.Helper()
+	return ability[backend.Lister](f, backend.CapLive)
+}
+
+func (f *fixture) mover() backend.Mover {
+	f.t.Helper()
+	return ability[backend.Mover](f, backend.CapMove)
+}
+
+func (f *fixture) bulkMover() backend.BulkMover {
+	f.t.Helper()
+	return ability[backend.BulkMover](f, backend.CapMoveMatching)
+}
+
+func (f *fixture) versioner() backend.FlowVersioner {
+	f.t.Helper()
+	return ability[backend.FlowVersioner](f, backend.CapFlowVersions)
+}
+
+func (f *fixture) limiter() backend.Limiter {
+	f.t.Helper()
+	return ability[backend.Limiter](f, backend.CapLimits)
+}
+
+func (f *fixture) pauser() backend.Pauser {
+	f.t.Helper()
+	return ability[backend.Pauser](f, backend.CapPause)
+}
+
+func (f *fixture) pruner() backend.Pruner {
+	f.t.Helper()
+	return ability[backend.Pruner](f, backend.CapPrune)
+}
+
+func (f *fixture) scheduler() backend.Scheduler {
+	f.t.Helper()
+	return ability[backend.Scheduler](f, backend.CapSchedules)
+}
+
+func (f *fixture) keeper() backend.NodeKeeper {
+	f.t.Helper()
+	return ability[backend.NodeKeeper](f, backend.CapNodes)
+}
+
 // now is the backend's clock.
 func (f *fixture) now() time.Time {
 	f.t.Helper()
@@ -101,13 +164,14 @@ func (f *fixture) check(in string, got any, checks ...fact) {
 // names each of the runs whose status the write changed, once, with the status
 // before and after, and no other. What changed is read from the rows, never
 // from the answer. A run the write started a pass of is not named.
-func (f *fixture) changesMatch(write func() []journal.Change, runs ...workflow.RunID) {
+func (f *fixture) changesMatch(write func() ([]journal.Change, error), runs ...workflow.RunID) {
 	f.t.Helper()
 	was := map[workflow.RunID]workflow.RunStatus{}
 	for _, id := range runs {
 		was[id] = f.get(id).Status
 	}
-	cs := write()
+	cs, err := write()
+	f.noErr("the write", err)
 	changed := 0
 	for _, id := range runs {
 		r := f.get(id)

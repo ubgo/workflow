@@ -236,7 +236,7 @@ func childRefusedOverOld(t *testing.T, h Harness) {
 	k.call()
 	k.refuse()
 	var cr backend.Created
-	f.changesMatch(func() []journal.Change { cr = k.start(); return cr.Changes }, "r_0", grand)
+	f.changesMatch(func() ([]journal.Change, error) { cr = k.start(); return cr.Changes, nil }, "r_0", grand)
 	f.wantStatus("r_0", journal.RunFailed)
 	f.wantStatus(grand, journal.RunCancelled)
 	if r := f.get("r_0"); r.Attempt != 2 || r.Records != 0 {

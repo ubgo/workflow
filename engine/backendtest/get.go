@@ -133,19 +133,15 @@ func queryCancel(t *testing.T, h Harness) {
 // before it; a live run never matches.
 func queryEndedBefore(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	f.need(backend.CapQuery)
-	qr := f.be.(backend.Querier)
+	qr := f.querier()
 	done := func() workflow.RunID {
 		id := f.createRun("eb")
-		f.settle(f.claimOne("eb", id), journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
+		f.done(f.claimOne("eb", id))
 		return id
 	}
 	early := done()
 	f.wait(time.Second)
-	cut, err := f.be.Now(f.ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	cut := f.now()
 	f.wait(time.Second)
 	done()
 	f.createRun("eb")

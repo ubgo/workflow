@@ -35,7 +35,7 @@ func resetFromCall(t *testing.T, h Harness) {
 		t.Fatalf("after a reset from b#0 the pass reads %+v, want the signal and a#0", recs)
 	}
 	if backend.Has(f.be, backend.CapView) {
-		v, err := f.be.(backend.Viewer).View(f.ctx, id)
+		v, err := f.viewer().View(f.ctx, id)
 		f.noErr("view", err)
 		if len(v.Past) != 1 || v.Past[0].Attempt != 1 || len(v.Past[0].Records) != 2 || len(v.Attempts) != 1 || v.Attempts[0].Status != journal.RunFailed {
 			t.Fatalf("the history after the reset is %+v, attempts %+v; want attempt 1, failed, with b#0 and go#0", v.Past, v.Attempts)

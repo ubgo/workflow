@@ -224,10 +224,7 @@ func limitsTwoFreed(t *testing.T, h Harness) {
 func limitsMovedOffer(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.limiter()
-	m, ok := f.be.(backend.Mover)
-	if !ok {
-		t.Skip("moves no runs")
-	}
+	m := f.mover()
 	holder, waiters := f.waitersBehind(journal.LimitKey{Key: "acct:7", Max: 1}, "job", "job")
 	f.done(holder)
 	f.claimOne("job", waiters[0])

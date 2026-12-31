@@ -39,7 +39,7 @@ func cancelRunning(t *testing.T, h Harness) {
 	f.wantStatus(id, journal.RunCancelled)
 	f.cancel("a cancelled run", id, false, journal.ErrRunEnded)
 	done := f.createRun("cr")
-	f.settle(f.claimOne("cr", done), journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
+	f.done(f.claimOne("cr", done))
 	f.cancel("a done run", done, false, journal.ErrRunEnded)
 }
 
@@ -107,7 +107,7 @@ func resumeRules(t *testing.T, h Harness) {
 		if s, err := f.be.Snapshot(f.ctx, id); err != nil || len(s.Records) != 1 {
 			t.Fatalf("resumed run: %d records, %v; want its record kept", len(s.Records), err)
 		}
-		f.settle(c, journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
+		f.done(c)
 	}
 	for _, s := range []journal.RunStatus{journal.RunFailed, journal.RunChanged} {
 		job := f.createRun("rs")
@@ -118,6 +118,6 @@ func resumeRules(t *testing.T, h Harness) {
 	queued := f.createRun("rs-queued")
 	f.wantErr("resume of a queued run", errOf(f.be.Resume(f.ctx, queued)), journal.ErrMisuse)
 	done := f.createRun("rs")
-	f.settle(f.claimOne("rs", done), journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
+	f.done(f.claimOne("rs", done))
 	f.wantErr("resume of a done run", errOf(f.be.Resume(f.ctx, done)), journal.ErrRunEnded)
 }

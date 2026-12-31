@@ -176,7 +176,7 @@ func createLibraryKey(t *testing.T, h Harness) {
 	if err != nil || !c.Existing || c.ID != first {
 		t.Fatalf("library key, other input: %+v, %v; want run %s, Existing", c, err, first)
 	}
-	f.settle(f.claimOne("lk", first), journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
+	f.done(f.claimOne("lk", first))
 	c, err = f.tryCreate(lib("sha256:c"))
 	if err != nil || !c.Existing || c.ID != first || c.Status != journal.RunDone {
 		t.Fatalf("library key after its run ended: %+v, %v; want run %s done, Existing", c, err, first)
@@ -259,7 +259,7 @@ func createKeepsFields(t *testing.T, h Harness) {
 	if !backend.Has(f.be, backend.CapView) {
 		return
 	}
-	v, err := f.be.(backend.Viewer).View(f.ctx, id)
+	v, err := f.viewer().View(f.ctx, id)
 	f.noErr("view", err)
 	f.check("the new run's view", v, fact{"start input", string(v.StartInput) == string(nr.Input)}, fact{"start fingerprint", v.StartFP == nr.InputFP},
 		fact{"input", string(v.Input) == string(nr.Input)}, fact{"codec", v.InputCodec == nr.Codec}, fact{"writer", v.Writer == nr.Writer},

@@ -301,7 +301,8 @@ func oldgensStays(t *testing.T, h Harness) {
 		}
 		runs := []workflow.RunID{low, mid}
 		if between == "goes" {
-			if runs = runs[:1]; f.get(mid).Instance != "" {
+			runs = runs[:1]
+			if f.get(mid).Instance != "" {
 				t.Fatal("the run between is still there: the case shows nothing")
 			}
 		}

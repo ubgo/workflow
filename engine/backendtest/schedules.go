@@ -89,7 +89,7 @@ func schedulesRow(t *testing.T, h Harness) {
 func schedulesRevision(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	sc := f.scheduler()
-	now, _ := f.be.Now(f.ctx)
+	now := f.now()
 	put := func(r backend.ScheduleRow, op bool) error { return sc.PutSchedule(f.ctx, r, op) }
 	must := func(err error) {
 		t.Helper()
@@ -140,7 +140,7 @@ func schedulesByOperator(t *testing.T, h Harness) {
 func schedulesAdvance(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	sc := f.scheduler()
-	now, _ := f.be.Now(f.ctx)
+	now := f.now()
 	next := now.Add(-time.Second).Truncate(time.Second)
 	if err := sc.PutSchedule(f.ctx, schedRow(1, "* * * * *", "h1", next), false); err != nil {
 		t.Fatal(err)
@@ -222,7 +222,7 @@ func schedulesKeepDue(t *testing.T, h Harness) {
 func schedulesFireDue(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	sc := f.scheduler()
-	now, _ := f.be.Now(f.ctx)
+	now := f.now()
 	for _, r := range []backend.ScheduleRow{namedSched("due", now.Add(-time.Second)), namedSched("later", now.Add(time.Hour))} {
 		if err := sc.PutSchedule(f.ctx, r, false); err != nil {
 			t.Fatal(err)

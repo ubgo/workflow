@@ -35,7 +35,7 @@ func SignalRace(t *testing.T, h Harness, deliver func(f Driver, run workflow.Run
 	if err != nil || len(s.Records) != 1 || s.Records[0].ID != "ok" {
 		t.Fatalf("the next pass reads %v, %v; want the signal ok", s.Records, err)
 	}
-	f.settle(again, journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
+	f.done(again)
 }
 
 // Driver is what a SignalRace hook gets: the case's backend.

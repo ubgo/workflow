@@ -160,9 +160,8 @@ func nodesLeave(t *testing.T, h Harness) {
 // queue's; a named queue goes on.
 func pauseDefaultQueue(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	f.need(backend.CapPause)
 	f.need(backend.CapQueue)
-	p := f.be.(backend.Pauser)
+	p := f.pauser()
 	def, named := f.createInQueue("pd", ""), f.createInQueue("pd", "named")
 	if err := p.SetPaused(f.ctx, backend.PauseTarget{}, true); err != nil {
 		t.Fatal(err)

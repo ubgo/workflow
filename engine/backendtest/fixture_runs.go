@@ -191,6 +191,16 @@ func nextGeneration(instance string) journal.Settlement {
 		Writer: "v1 main.Page", Instance: instance}}
 }
 
+// giveBack gives back a run whose Admit was refused, as the engine does. A
+// backend whose Admit already queued the run has ended the lease, and answers
+// ErrLeaseLost: that is fine too.
+func (f *fixture) giveBack(c backend.Claimed) {
+	f.t.Helper()
+	if _, err := f.be.Settle(f.ctx, c.Lease, journal.Settlement{Run: c.Row.ID, Abandon: true}); err != nil && !errors.Is(err, journal.ErrLeaseLost) {
+		f.t.Fatalf("give back: %v", err)
+	}
+}
+
 // continueAsNew ends the generation of the pass by continuing as new.
 func (f *fixture) continueAsNew(c backend.Claimed) {
 	f.t.Helper()
@@ -225,11 +235,10 @@ func (f *fixture) signals(id workflow.RunID, name string) []journal.Record {
 // view is the run as an operator sees it, nil when the backend shows none.
 func (f *fixture) view(id workflow.RunID) *journal.View {
 	f.t.Helper()
-	b, ok := f.be.(backend.Viewer)
-	if !ok || !backend.Has(f.be, backend.CapView) {
+	if !backend.Has(f.be, backend.CapView) {
 		return nil
 	}
-	v, err := b.View(f.ctx, id)
+	v, err := f.viewer().View(f.ctx, id)
 	f.noErr("view", err)
 	return &v
 }
@@ -243,13 +252,6 @@ func (f *fixture) history(id workflow.RunID) []journal.Stretch {
 		f.t.Skip("the backend shows no whole run")
 	}
 	return v.Past
-}
-
-// limiter is the backend's Limiter, or the case is skipped.
-func (f *fixture) limiter() backend.Limiter {
-	f.t.Helper()
-	f.need(backend.CapLimits)
-	return f.be.(backend.Limiter)
 }
 
 // admit asks for the claimed run's slots under the keys.
@@ -272,13 +274,6 @@ func (f *fixture) holdAndPark(flow string, keys ...journal.LimitKey) workflow.Ru
 	}
 	f.settle(c, journal.Settlement{Status: journal.RunWaiting, DueAt: f.now()})
 	return id
-}
-
-// versioner is the backend's FlowVersioner, or the case is skipped.
-func (f *fixture) versioner() backend.FlowVersioner {
-	f.t.Helper()
-	f.need(backend.CapFlowVersions)
-	return f.be.(backend.FlowVersioner)
 }
 
 // flowVersions reads a flow's version row.
@@ -313,13 +308,6 @@ func (f *fixture) versionCount(flow string, pin int) backend.VersionCount {
 	return backend.VersionCount{}
 }
 
-// keeper is the backend's node list; a backend without one skips the case.
-func (f *fixture) keeper() backend.NodeKeeper {
-	f.t.Helper()
-	f.need(backend.CapNodes)
-	return f.be.(backend.NodeKeeper)
-}
-
 // nodes are the nodes seen within LiveWithin.
 func (f *fixture) nodes() []backend.NodeInfo {
 	f.t.Helper()
@@ -328,27 +316,14 @@ func (f *fixture) nodes() []backend.NodeInfo {
 	return ns
 }
 
-func (f *fixture) pruner() backend.Pruner {
-	f.t.Helper()
-	f.need(backend.CapPrune)
-	return f.be.(backend.Pruner)
-}
-
 func (f *fixture) prune(n int) int {
 	f.t.Helper()
-	now, _ := f.be.Now(f.ctx)
+	now := f.now()
 	got, err := f.pruner().Prune(f.ctx, backend.PruneRequest{Before: now, N: n})
 	if err != nil {
 		f.t.Fatal(err)
 	}
 	return got
-}
-
-// querier is the backend's Querier, or the case is skipped.
-func (f *fixture) querier() backend.Querier {
-	f.t.Helper()
-	f.need(backend.CapQuery)
-	return f.be.(backend.Querier)
 }
 
 // query returns the ids of a page's runs and where the next one starts.
@@ -361,10 +336,4 @@ func (f *fixture) query(q backend.RunQuery) ([]workflow.RunID, workflow.RunID) {
 		out[i] = r.ID
 	}
 	return out, p.Next
-}
-
-func (f *fixture) scheduler() backend.Scheduler {
-	f.t.Helper()
-	f.need(backend.CapSchedules)
-	return f.be.(backend.Scheduler)
 }

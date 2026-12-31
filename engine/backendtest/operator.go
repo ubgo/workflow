@@ -33,7 +33,7 @@ func operatorRefusals(t *testing.T, h Harness) {
 	c := f.claimOne("op", run)
 	_, err := f.be.AcquireForOperator(f.ctx, run)
 	f.wantErr("acquire of a running run", err, journal.ErrLeaseLost)
-	f.settle(c, journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
+	f.done(c)
 
 	gone := f.createRun("op")
 	f.cancel("a queued run", gone, true, nil)
@@ -41,7 +41,7 @@ func operatorRefusals(t *testing.T, h Harness) {
 	f.wantErr("acquire of a cancelled run", err, journal.ErrRunEnded)
 
 	old := f.create(newRun("op", "acct-1"))[0]
-	f.settle(f.claimOne("op", old), journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
+	f.done(f.claimOne("op", old))
 	next := f.create(newRun("op", "acct-1"))[0]
 	if next == old {
 		t.Fatalf("the ended run's key was not free: Create returned it again")

@@ -160,8 +160,8 @@ func savedGeneration(t *testing.T, h Harness) {
 	f.settle(kid, more)
 	f.settle(f.claimOne("child", fam.child), bodyNo) // page 3 is declined
 	f.wantEnd("page 2 did its work", f.endOf(fam, c), false, false)
-	if v, ok := f.be.(backend.Viewer); ok && backend.Has(f.be, backend.CapView) {
-		got, err := v.View(f.ctx, fam.child)
+	if backend.Has(f.be, backend.CapView) {
+		got, err := f.viewer().View(f.ctx, fam.child)
 		f.noErr("view", err)
 		i := slices.IndexFunc(got.Past, func(s journal.Stretch) bool { return s.Instance == kid.Row.Instance })
 		if i < 0 || got.Past[i].BodyKey != journal.BodyKey(kid.Row.Instance) || got.Past[i].BodyEnd != journal.BodyDone || !got.Past[i].BodyKeyed || got.Past[i].Called {

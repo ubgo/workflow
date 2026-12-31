@@ -130,17 +130,14 @@ func settleCommitTime(t *testing.T, h Harness) {
 	f.lease = 10 * time.Minute
 	id := f.createRun("ct")
 	c := f.claimOne("ct", id)
-	t0, err := f.be.Now(f.ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	t0 := f.now()
 	f.wait(delay) // the write is slow: the backend clock moves on before it commits
 	f.settle(c, journal.Settlement{Status: journal.RunDone, Output: []byte(`1`), Now: t0})
 	if ended := f.get(id).Ended; ended.Before(t0.Add(delay)) {
 		t.Fatalf("the run ended at %v, the engine reading; want the commit time, at or after %v", ended, t0.Add(delay))
 	}
 	cut := t0.Add(delay / 2)
-	p, err := f.be.(backend.Querier).Query(f.ctx, backend.RunQuery{Flow: "ct", EndedBefore: cut})
+	p, err := f.querier().Query(f.ctx, backend.RunQuery{Flow: "ct", EndedBefore: cut})
 	if err != nil || len(p.Runs) != 0 {
 		t.Fatalf("EndedBefore %v matched %d runs (%v), want none: the end committed after it", cut, len(p.Runs), err)
 	}
@@ -195,15 +192,14 @@ func snoozeEndsAtTheTimeout(t *testing.T, h Harness) {
 			if bound == "job" {
 				parked = f.get(child.ID).Status // a job between tries, whatever the store calls it
 			}
-			fk := f.clk
-			fk.Advance(day - time.Second)
+			f.wait(day - time.Second)
 			f.noErr("idle", eng.Idle(ctx))
 			f.wantStatus(child.ID, parked)
-			fk.Advance(time.Second)
+			f.wait(time.Second)
 			f.noErr("idle", eng.Idle(ctx))
 			f.wantStatus(hd.Ref().ID, ends)
 			f.wantStatus(child.ID, workflow.StatusCancelled)
-			fk.Advance(2 * day)
+			f.wait(2 * day)
 			f.noErr("idle", eng.Idle(ctx))
 			if n := tries.Load(); n != 1 {
 				t.Fatalf("the action ran %d times, want once: its snooze ends after the deadline", n)

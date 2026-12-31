@@ -66,22 +66,23 @@ func (f *fixture) answers(id workflow.RunID) []any {
 	f.noErr("snapshot", err)
 	in, _ := f.be.Input(f.ctx, id, "a#0") // before its Put: none
 	out := []any{&row, &snap, &in}
-	if v, ok := f.be.(backend.Viewer); ok && backend.Has(f.be, backend.CapView) {
-		view, err := v.View(f.ctx, id)
+	if backend.Has(f.be, backend.CapView) {
+		view, err := f.viewer().View(f.ctx, id)
 		f.noErr("view", err)
 		out = append(out, &view)
 	}
-	if q, ok := f.be.(backend.Querier); ok && backend.Has(f.be, backend.CapQuery) {
-		p, err := q.Query(f.ctx, backend.RunQuery{Flow: "al"})
+	if backend.Has(f.be, backend.CapQuery) {
+		p, err := f.querier().Query(f.ctx, backend.RunQuery{Flow: "al"})
 		f.noErr("query", err)
 		out = append(out, &p)
 	}
-	if v, ok := f.be.(backend.FlowVersioner); ok && backend.Has(f.be, backend.CapFlowVersions) {
-		vs, err := v.FlowVersion(f.ctx, backend.FlowVersionOp{Flow: "al"})
+	if backend.Has(f.be, backend.CapFlowVersions) {
+		vs, err := f.versioner().FlowVersion(f.ctx, backend.FlowVersionOp{Flow: "al"})
 		f.noErr("flow versions", err)
 		out = append(out, &vs)
 	}
-	if s, ok := f.be.(backend.Scheduler); ok && backend.Has(f.be, backend.CapSchedules) {
+	if backend.Has(f.be, backend.CapSchedules) {
+		s := f.scheduler()
 		all, err := s.ListSchedules(f.ctx)
 		f.noErr("list schedules", err)
 		due, err := s.FireDue(f.ctx, 10)
@@ -135,9 +136,9 @@ func aliasArguments(t *testing.T, h Harness) {
 		}
 	}
 	kept("NewRun", &nr)
-	if s, ok := f.be.(backend.Scheduler); ok && backend.Has(f.be, backend.CapSchedules) {
+	if backend.Has(f.be, backend.CapSchedules) {
 		row := namedSched("al", f.now().Add(-time.Second))
-		f.noErr("put schedule", s.PutSchedule(f.ctx, row, false))
+		f.noErr("put schedule", f.scheduler().PutSchedule(f.ctx, row, false))
 		kept("ScheduleRow", &row)
 	}
 	req := f.request("n1", 10, "al")
@@ -168,8 +169,8 @@ func aliasArguments(t *testing.T, h Harness) {
 func aliasAnswers(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	id := f.create(f.rich())[0]
-	if s, ok := f.be.(backend.Scheduler); ok && backend.Has(f.be, backend.CapSchedules) {
-		f.noErr("put schedule", s.PutSchedule(f.ctx, namedSched("al", f.now().Add(-time.Second)), false))
+	if backend.Has(f.be, backend.CapSchedules) {
+		f.noErr("put schedule", f.scheduler().PutSchedule(f.ctx, namedSched("al", f.now().Add(-time.Second)), false))
 	}
 	kept := func(what string, answers ...any) {
 		t.Helper()

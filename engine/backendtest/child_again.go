@@ -173,10 +173,10 @@ func deadEnds(t *testing.T, h Harness) {
 		if change != nil {
 			change(&req)
 		} else {
-			p, ok := f.be.(backend.Pauser)
-			if !ok {
+			if !backend.Has(f.be, backend.CapPause) {
 				continue
 			}
+			p := f.pauser()
 			f.noErr("pause", p.SetPaused(f.ctx, backend.PauseTarget{Flow: "child"}, true))
 			f.noErr("unpause", p.SetPaused(f.ctx, backend.PauseTarget{Flow: "child"}, false))
 		}
@@ -189,7 +189,7 @@ func deadEnds(t *testing.T, h Harness) {
 		f.park(c, "pay#0", "kid")
 		f.wantStatus(fam.parent, journal.RunWaiting)
 		if change == nil {
-			f.noErr("pause", f.be.(backend.Pauser).SetPaused(f.ctx, backend.PauseTarget{Flow: "child"}, true))
+			f.noErr("pause", f.pauser().SetPaused(f.ctx, backend.PauseTarget{Flow: "child"}, true))
 		}
 		f.wait(f.lease + f.lease/4)
 		cs, changed, err := f.be.Claim(f.ctx, req)

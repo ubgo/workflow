@@ -28,7 +28,7 @@ func pruneEnded(t *testing.T, h Harness) {
 	kept := newRun("pr", "invoice-9")
 	kept.KeepKey = true
 	k := f.create(kept)[0]
-	f.settle(f.claimOne("pr", k), journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
+	f.done(f.claimOne("pr", k))
 	live := f.createRun("pr")
 	f.wait(time.Second)
 	if n := f.prune(10); n != 1 {
@@ -65,7 +65,7 @@ func pruneChild(t *testing.T, h Harness) {
 	child.ParentLease, child.MadeBy = pc.Lease, p
 	c := f.create(child)[0]
 	f.settle(pc, journal.Settlement{Status: journal.RunWaiting, Waits: []journal.Waiting{{Kind: journal.KindCall, Key: "pay#0", Child: "pay-child"}}})
-	f.settle(f.claimOne("child", c), journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
+	f.done(f.claimOne("child", c))
 	f.wait(time.Second)
 	if n := f.prune(10); n != 0 {
 		t.Fatalf("pruned %d runs: the done child a live parent points at must stay", n)

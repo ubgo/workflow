@@ -208,7 +208,7 @@ func limitsFewerKeys(t *testing.T, h Harness) {
 		t.Fatal("the first run was not admitted under an empty key")
 	}
 	// the holder parks and comes back due, its slot held
-	f.settle(hc, journal.Settlement{Status: journal.RunWaiting, DueAt: f.clk.Now()})
+	f.settle(hc, journal.Settlement{Status: journal.RunWaiting, DueAt: f.now()})
 	waiter := f.createRun("fk")
 	cs := f.claim("n1", 10, "fk")
 	var hc2 backend.Claimed
@@ -220,9 +220,7 @@ func limitsFewerKeys(t *testing.T, h Harness) {
 			if f.admit(c, nil, key) {
 				t.Fatal("a second run was admitted while the first holds the key of 1")
 			}
-			if _, err := f.be.Settle(f.ctx, c.Lease, journal.Settlement{Run: waiter, Abandon: true}); err != nil && !errors.Is(err, journal.ErrLeaseLost) {
-				t.Fatalf("give back: %v", err)
-			}
+			f.giveBack(c)
 		}
 	}
 	if hc2.Row.ID != holder {
@@ -235,8 +233,8 @@ func limitsFewerKeys(t *testing.T, h Harness) {
 	if !f.admit(wc, nil, key) {
 		t.Fatal("the waiter was refused after the holder named no key: the dropped slot was kept")
 	}
-	f.settle(wc, journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
-	f.settle(hc2, journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
+	f.done(wc)
+	f.done(hc2)
 }
 
 // limitsReserved: the keys the library reserved (they start with "~") are in
@@ -275,7 +273,7 @@ func limitsMoved(t *testing.T, h Harness) {
 	if f.admit(f.claimOne("lm", id), nil, journal.LimitKey{Key: "a", Max: 1}) {
 		t.Fatal("a run was admitted under MaxRuns(0)")
 	}
-	f.noErr("move", f.be.(backend.Mover).Move(f.ctx, id, 2))
+	f.noErr("move", f.mover().Move(f.ctx, id, 2))
 	cs := f.claimAs("n1", "lm", 10, backend.ServedVersion{Version: 2})
 	if len(cs) != 1 || cs[0].Row.ID != id {
 		t.Fatalf("claim took %v, want the run moved to version 2, whose body names no limit", ids(cs))
@@ -335,7 +333,7 @@ func parkedHolder(t *testing.T, h Harness, release bool) (second bool) {
 	if !f.admit(ca, nil, key) {
 		t.Fatal("the first run of an empty key was refused")
 	}
-	f.settle(ca, journal.Settlement{Status: journal.RunQueued, DueAt: f.clk.Now().Add(time.Hour)})
+	f.settle(ca, journal.Settlement{Status: journal.RunQueued, DueAt: f.now().Add(time.Hour)})
 	b := f.createRun("bo")
 	cb := f.claimOne("bo", b)
 	return f.admit(cb, nil, key)
@@ -369,7 +367,7 @@ func limitsCancelled(t *testing.T, h Harness) {
 				t.Fatal("the first run of an empty key was refused")
 			}
 			if !dead {
-				f.settle(ca, journal.Settlement{Status: journal.RunQueued, DueAt: f.clk.Now().Add(time.Hour)})
+				f.settle(ca, journal.Settlement{Status: journal.RunQueued, DueAt: f.now().Add(time.Hour)})
 			}
 			if _, err := f.be.Cancel(f.ctx, a); err != nil {
 				t.Fatal(err)
@@ -412,7 +410,7 @@ func limitsMaxOf(t *testing.T, h Harness) {
 				}
 				// a refused Admit gave the run back in its own write: the
 				// lease is over, and the claim passes the run over
-				if _, err := f.be.Settle(f.ctx, c.Lease, journal.Settlement{Run: c.Row.ID, Status: journal.RunFailed, Now: f.clk.Now()}); !errors.Is(err, journal.ErrLeaseLost) {
+				if _, err := f.be.Settle(f.ctx, c.Lease, journal.Settlement{Run: c.Row.ID, Status: journal.RunFailed, Now: f.now()}); !errors.Is(err, journal.ErrLeaseLost) {
 					t.Fatalf("settle after a refused Admit: %v, want ErrLeaseLost", err)
 				}
 			}
@@ -554,18 +552,21 @@ func limitsWho(t *testing.T, h Harness) {
 	slices.Sort(two)
 	for _, n := range []int{1, 5} {
 		rows, total, err := lim.Holders(f.ctx, "a", n)
-		if f.noErr("holders", err); total != 2 || !slices.Equal(rowIDs(rows), two[:min(n, 2)]) {
+		f.noErr("holders", err)
+		if total != 2 || !slices.Equal(rowIDs(rows), two[:min(n, 2)]) {
 			t.Errorf("up to %d holders of a: %v of %d, want %v of 2", n, rowIDs(rows), total, two[:min(n, 2)])
 		}
 	}
 	got := map[string]workflow.RunID{}
-	for after := ""; ; { // a page of one key each
+	after := ""
+	for { // a page of one key each
 		rows, err := lim.Waiters(f.ctx, after, 1)
 		f.noErr("waiters", err)
 		if len(rows) == 0 {
 			break
 		}
-		if after = rows[0].FullKey; len(rows) > 1 || got[after] != "" {
+		after = rows[0].FullKey
+		if len(rows) > 1 || got[after] != "" {
 			t.Fatalf("a page of one key has %v after %v", rowIDs(rows), got)
 		}
 		got[after] = rows[0].ID

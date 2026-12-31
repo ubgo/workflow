@@ -131,7 +131,7 @@ func journalDeliverStopped(t *testing.T, h Harness) {
 func journalDeliverEnded(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	id := f.createRun("j")
-	f.settle(f.claimOne("j", id), journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
+	f.done(f.claimOne("j", id))
 	_, err := f.be.Deliver(f.ctx, id, journal.Record{ID: "late", Output: []byte(`1`)})
 	if !errors.Is(err, journal.ErrRunEnded) {
 		t.Fatalf("deliver to a done run: %v, want ErrRunEnded", err)
@@ -143,8 +143,7 @@ func journalDeliverEnded(t *testing.T, h Harness) {
 // started; an unknown run is ErrNotFound.
 func viewWhole(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	f.need(backend.CapView)
-	vw := f.be.(backend.Viewer)
+	vw := f.viewer()
 	id := f.createRun("parent")
 	c := f.claimOne("parent", id)
 	old := rec("old#0", journal.StatusDone)
@@ -180,7 +179,7 @@ func viewLongHistory(t *testing.T, h Harness) {
 		r := rec(fmt.Sprintf("big%d#0", i), journal.StatusDone)
 		r.Output = []byte(`"` + strings.Repeat("x", 1<<20) + `"`)
 		f.noErr("put", f.be.Put(f.ctx, id, c.Lease, r))
-		v, err := f.be.(backend.Viewer).View(f.ctx, id)
+		v, err := f.viewer().View(f.ctx, id)
 		f.noErr("view", err)
 		lines := 0
 		for _, l := range v.Page {
