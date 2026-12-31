@@ -19,42 +19,19 @@ type fixture struct {
 	t     *testing.T
 	ctx   context.Context
 	be    backend.Backend
-	clk   clock.Clock
-	real  bool
+	clk   *clock.Fake   // the backend reads it too
 	lease time.Duration // the lease of every claim
+	news  broadcast     // tells of each notice of the engines a case gave observe
 }
 
 func newFixture(t *testing.T, h Harness) *fixture {
 	t.Helper()
 	be, c := newBackend(t, h)
-	return &fixture{t: t, ctx: context.Background(), be: be, clk: c, real: h.RealClock, lease: 30 * time.Second}
+	return &fixture{t: t, ctx: context.Background(), be: be, clk: c, lease: 30 * time.Second}
 }
 
-// newExpiring is newFixture for a case that waits a lease out: on a real
-// clock its claims get a short one, and every other case keeps a lease no
-// slow machine runs out of.
-func newExpiring(t *testing.T, h Harness) *fixture {
-	t.Helper()
-	f := newFixture(t, h)
-	f.expiring()
-	return f
-}
-
-// expiring gives the claims from here on newExpiring's lease.
-func (f *fixture) expiring() {
-	if f.real {
-		f.lease = 1500 * time.Millisecond
-	}
-}
-
-// fake skips the case on a backend that reads its own clock: it jumps past
-// what nobody waits for in a test.
-func (f *fixture) fake() {
-	f.t.Helper()
-	if f.real {
-		f.t.Skip("needs a fake clock")
-	}
-}
+// observe is the Observer of a case's engines: reach waits for what it tells.
+func (f *fixture) observe(journal.Observed) { f.news.tell() }
 
 // now is the backend's clock.
 func (f *fixture) now() time.Time {
@@ -83,40 +60,7 @@ func (f *fixture) need(c backend.Capability) {
 }
 
 // wait lets d pass on the backend's clock.
-func (f *fixture) wait(d time.Duration) {
-	if fc, ok := f.clk.(*clock.Fake); ok {
-		fc.Advance(d)
-		return
-	}
-	time.Sleep(d) // the backend reads a clock of its own, which only time moves
-}
-
-// poll waits on the wall clock until cond holds: what it waits for is done by
-// an engine's workers.
-func poll(t *testing.T, limit time.Duration, what string, cond func() bool) {
-	t.Helper()
-	if !within(limit, cond) {
-		t.Fatalf("still not so after %s: %s", limit, what)
-	}
-}
-
-// within is poll for a goroutine that may not end the test: it reports whether
-// cond held before limit was over. cond is asked often, so it does little: it
-// reads a counter, or one run, or claims one. For more there is withinEvery.
-func within(limit time.Duration, cond func() bool) bool {
-	return withinEvery(limit, 2*time.Millisecond, cond)
-}
-
-// withinEvery is within with pause between two looks. The pause is what keeps
-// every wait here from spinning.
-func withinEvery(limit, pause time.Duration, cond func() bool) bool {
-	for end := time.Now().Add(limit); !cond(); time.Sleep(pause) {
-		if time.Now().After(end) {
-			return false
-		}
-	}
-	return true
-}
+func (f *fixture) wait(d time.Duration) { f.clk.Advance(d) }
 
 // broadcast tells whoever waits that something changed.
 type broadcast struct {

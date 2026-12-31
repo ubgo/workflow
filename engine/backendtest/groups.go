@@ -40,8 +40,9 @@ type groupRig struct {
 	ctx  context.Context
 	be   backend.Backend
 	eng  *engine.Engine
-	seen sync.Map // run id: the flow, for failed runs an Observer saw
-	runs sync.Map // run id: the flow, for every run an Observer saw
+	news broadcast // tells of each notice
+	seen sync.Map  // run id: the flow, for failed runs an Observer saw
+	runs sync.Map  // run id: the flow, for every run an Observer saw
 }
 
 func newGroupRig(t *testing.T, h Harness, engines int, defs ...workflow.Definition) *groupRig {
@@ -55,6 +56,7 @@ func newGroupRig(t *testing.T, h Harness, engines int, defs ...workflow.Definiti
 		if o.Status == journal.RunFailed {
 			r.seen.Store(o.Run, o.Flow)
 		}
+		r.news.tell()
 	}
 	for i := range engines {
 		e := engine.New(r.be, engine.Poll(5*time.Millisecond), engine.Lease(2*time.Second), engine.Logger(nil), engine.Node("g"+strconv.Itoa(i)), engine.Observe(obs))
@@ -220,6 +222,11 @@ func groupTakeBack(t *testing.T, h Harness) {
 		t.Fatal(err)
 	}
 	failed := r.failedChild("grp-tb-child")
+	waits := func() bool {
+		row, err := r.eng.Get(r.ctx, hd.Ref())
+		return err == nil && row.Status == journal.RunWaiting
+	}
+	r.until("the parent to wait", waits) // its first pass may still run
 	if err := r.eng.Reset(r.ctx, workflow.RunRef{Flow: "grp-tb-child", ID: failed}, journal.ResetRequest{From: journal.FromBody}); err != nil {
 		t.Fatalf("reset of a failed child before Done: %v", err)
 	}
@@ -304,8 +311,8 @@ func (r *groupRig) failedChild(flow string) workflow.RunID {
 	return id
 }
 
-// until polls cond for up to 20 seconds.
+// until waits up to 20 seconds for cond, which the engines' notices tell of.
 func (r *groupRig) until(what string, cond func() bool) {
 	r.t.Helper()
-	poll(r.t, 20*time.Second, what, cond)
+	r.news.until(r.t, 20*time.Second, what, cond)
 }

@@ -129,7 +129,7 @@ func childLate(t *testing.T, h Harness) {
 			f.cancel("a run whose worker is dead", p, true, nil)
 		},
 	} {
-		f := newExpiring(t, h)
+		f := newFixture(t, h)
 		p := f.one("parent")
 		c := f.claimOne("parent", p)
 		f.putCall(c, "pay#0", "child", "kid")
@@ -145,7 +145,7 @@ func childLate(t *testing.T, h Harness) {
 // childDeadWorker: a child whose lease ran out is not waited for: it starts
 // again at once, and its old worker writes nothing any more.
 func childDeadWorker(t *testing.T, h Harness) {
-	f := newExpiring(t, h)
+	f := newFixture(t, h)
 	fam := f.family(nil)
 	old := f.claimOne("child", fam.child)
 	f.wait(f.lease * 3 / 4)
@@ -193,7 +193,7 @@ func childVersion(t *testing.T, h Harness) {
 // cancelDeadWorker: a run whose worker is dead ends with the cancel itself:
 // no worker may ever claim its version again. Its old worker writes nothing.
 func cancelDeadWorker(t *testing.T, h Harness) {
-	f := newExpiring(t, h)
+	f := newFixture(t, h)
 	id := f.one("cd")
 	old := f.claimOne("cd", id)
 	f.wait(f.lease + f.lease/4)

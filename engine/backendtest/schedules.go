@@ -201,11 +201,9 @@ func schedulesFireDue(t *testing.T, h Harness) {
 	if err := sc.SetSchedulePaused(f.ctx, "sf", "missing", true); !errors.Is(err, journal.ErrNotFound) {
 		t.Fatalf("pause of an unknown schedule: %v, want ErrNotFound", err)
 	}
-	if !f.real {
-		f.wait(time.Hour)
-		if got, err := sc.FireDue(f.ctx, 10); err != nil || len(got) != 2 {
-			t.Fatalf("an hour later FireDue: %v, %v; want both", names(got), err)
-		}
+	f.wait(time.Hour)
+	if got, err := sc.FireDue(f.ctx, 10); err != nil || len(got) != 2 {
+		t.Fatalf("an hour later FireDue: %v, %v; want both", names(got), err)
 	}
 }
 

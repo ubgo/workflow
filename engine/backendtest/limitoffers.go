@@ -91,7 +91,6 @@ func limitsMovedOffer(t *testing.T, h Harness) {
 // the end of that lease, as any other it held.
 func limitsHeldWaiter(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	f.fake()
 	f.limiter()
 	key := journal.LimitKey{Key: "acct:7", Max: 1}
 	holder, waiters := f.behind(key, "job")
@@ -145,7 +144,6 @@ func limitsOtherFlow(t *testing.T, h Harness) {
 // the slot is free: nobody was told of the first, so nothing else brings it back.
 func limitsDeadOperator(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	f.fake()
 	f.limiter()
 	key := journal.LimitKey{Key: "acct:7", Max: 1}
 	first := newRun("job", "")
@@ -184,7 +182,6 @@ func limitsDeadOperator(t *testing.T, h Harness) {
 // takes no try by that, so it never fails; the next waiter gets the slot.
 func limitsKiller(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	f.fake()
 	f.limiter()
 	key := journal.LimitKey{Key: "acct:7", Max: 1}
 	holder, waiters := f.behind(key, "job", "job")
@@ -276,9 +273,6 @@ func limitsOffered(t *testing.T, h Harness) {
 		t.Fatal("the run was refused beside a free slot")
 	}
 	offered("one is taken, one run is on the way")
-	if f.real {
-		return // the leases are long, so that a slow machine ends none above
-	}
 	f.wait(f.lease + time.Second) // both workers are dead now
 	offered("the workers died", waiters[2], waiters[3])
 	f.settle(on[waiters[3]], journal.Settlement{Status: journal.RunCancelled})
@@ -289,7 +283,6 @@ func limitsOffered(t *testing.T, h Harness) {
 // so a slot that becomes free while it is on its way is the first waiter's.
 func limitsAsker(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	f.fake()
 	f.limiter()
 	key := journal.LimitKey{Key: "acct:7", Max: 1}
 	holder := f.claimOne("holder", f.one("holder"))

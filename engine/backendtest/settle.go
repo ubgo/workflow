@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/engine/history"
@@ -131,9 +130,6 @@ func settleCommitTime(t *testing.T, h Harness) {
 	f.need(backend.CapQuery)
 	delay := 2 * time.Minute // past the prune margin, inside the lease
 	f.lease = 10 * time.Minute
-	if f.real {
-		delay, f.lease = 300*time.Millisecond, 5*time.Second
-	}
 	id := f.one("ct")
 	c := f.claimOne("ct", id)
 	t0, err := f.be.Now(f.ctx)
@@ -165,7 +161,6 @@ func snoozeEndsAtTheTimeout(t *testing.T, h Harness) {
 	for _, bound := range []string{"run", "job", "call"} {
 		t.Run(bound, func(t *testing.T) {
 			f := newFixture(t, h)
-			f.fake()
 			var tries atomic.Int32
 			quota := func(context.Context) (int, error) { tries.Add(1); return 0, workflow.Snooze(2 * day) }
 			body := func(c workflow.Ctx, _ string) (int, error) { return workflow.Run(c, "quota", quota) }
@@ -206,7 +201,7 @@ func snoozeEndsAtTheTimeout(t *testing.T, h Harness) {
 			if bound == "job" {
 				parked = f.get(child.ID).Status // a job between tries, whatever the store calls it
 			}
-			fk := f.clk.(*clock.Fake)
+			fk := f.clk
 			fk.Advance(day - time.Second)
 			f.no("idle", eng.Idle(ctx))
 			f.status(child.ID, parked)

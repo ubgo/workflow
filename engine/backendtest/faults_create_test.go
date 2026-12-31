@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
-	"github.com/ubgo/workflow/engine/backendtest"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 )
@@ -22,6 +22,24 @@ func newRun(change func(*backend.NewRun)) func(*memory.Backend) on { return alwa
 
 // row is a fault that changes every row read.
 func row(change func(*backend.RunRow)) func(*memory.Backend) on { return always(on{row: change}) }
+
+// meet holds the first of two that wait on it until the second is there.
+type meet struct {
+	once  sync.Once
+	n     atomic.Int32
+	there chan struct{}
+}
+
+func (m *meet) wait() {
+	m.once.Do(func() { m.there = make(chan struct{}) })
+	if m.n.Add(1) == 2 {
+		close(m.there)
+	}
+	select {
+	case <-m.there:
+	case <-time.After(20 * time.Second): // nobody else came: the fault does not show, and the case passes, which fails the table
+	}
+}
 
 var createFaults = []fault{
 	{"a delayed start is due now", []string{"create/delayed-start-waits-for-its-time"}, newRun(func(r *backend.NewRun) { r.DueAt = time.Time{} })},
@@ -78,26 +96,24 @@ var createFaults = []fault{
 		}}
 	}},
 	{"a key is looked up before the write", []string{"create/racing-starts-of-one-key"}, func(b *memory.Backend) on {
-		var looked atomic.Int32
+		var second meet
 		return on{create: func(ctx context.Context, runs []backend.NewRun) ([]backend.Created, error) {
 			for i, r := range runs {
 				if _, err := b.Get(ctx, workflow.RunRef{Flow: r.Flow, Key: r.Key}); errors.Is(err, journal.ErrNotFound) {
-					looked.Add(1)
-					backendtest.Within(20*time.Second, func() bool { return looked.Load() > 1 }) // another start of the race looks before this one writes
-					runs[i].Key = ""                                                             // it saw no run of the key, so it makes one
+					second.wait()    // another start of the race looks before this one writes
+					runs[i].Key = "" // it saw no run of the key, so it makes one
 				}
 			}
 			return b.Create(ctx, runs...)
 		}}
 	}},
 	{"a full limit is looked up before the write", []string{"create/skip-when-full-is-one-write"}, func(b *memory.Backend) on {
-		var looked atomic.Int32
+		var second meet
 		return on{create: func(ctx context.Context, runs []backend.NewRun) ([]backend.Created, error) {
 			if err := fullNow(ctx, b, runs); err != nil {
 				return nil, err
 			}
-			looked.Add(1)
-			backendtest.Within(20*time.Second, func() bool { return looked.Load() > 1 }) // as above
+			second.wait() // as above
 			for i := range runs {
 				for j := range runs[i].Limits {
 					runs[i].Limits[j].SkipWhenFull = false

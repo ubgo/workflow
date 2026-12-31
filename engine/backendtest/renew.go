@@ -15,7 +15,7 @@ func init() {
 // end it takes the run. A Renew that only checks the token lets two workers
 // run one pass at once.
 func claimRenewMoves(t *testing.T, h Harness) {
-	f := newExpiring(t, h)
+	f := newFixture(t, h)
 	id := f.one("rn")
 	a := f.claimOne("rn", id)
 	f.wait(f.lease / 2)

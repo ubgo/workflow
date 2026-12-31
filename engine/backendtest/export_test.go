@@ -1,8 +1,5 @@
 package backendtest
 
-// Within is within, for the faults.
-var Within = within
-
 // InvariantRounds is invariants, for the test of its rounds.
 var InvariantRounds = invariants
 

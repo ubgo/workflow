@@ -262,7 +262,7 @@ func savedOwed(t *testing.T, h Harness) {
 // savedDead: claims answer the end of every dead run that was asked to cancel,
 // each once, however many there are, and leave a run whose lease was renewed.
 func savedDead(t *testing.T, h Harness) {
-	f := newExpiring(t, h)
+	f := newFixture(t, h)
 	var made []backend.NewRun
 	for range 20 { // more than one claim may end (design 6.5)
 		made = append(made, newRun("dead", ""))

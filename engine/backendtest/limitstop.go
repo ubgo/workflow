@@ -195,9 +195,6 @@ func (f *fixture) refuse(c backend.Claimed, key journal.LimitKey, max backend.Li
 func limitsRecheckAt(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.need(backend.CapLimits)
-	if f.real {
-		t.Skip("needs a fake clock")
-	}
 	key := journal.LimitKey{Key: "plan:9", Max: 5}
 	still := f.one("rk-still")
 	f.refuse(f.claimOne("rk-still", still), key, backend.MaxRuns(0), time.Time{})

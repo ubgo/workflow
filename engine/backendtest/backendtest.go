@@ -1,6 +1,7 @@
 package backendtest
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -11,15 +12,13 @@ import (
 // Harness says how the suite makes and drives a backend.
 type Harness struct {
 	// New returns an empty backend whose clock is c: every time it measures is
-	// c's, how long ago it last wrote a node's time included. A backend whose
-	// clock is its database's ignores c; set RealClock then.
+	// c's, how long ago it last wrote a node's time included. The suite moves c
+	// past leases, sleeps and days, so a backend that only knows a clock of its
+	// own, its database's for example, needs a way to be given one in tests. One
+	// that does not read c fails every case at once, and says so.
 	New func(t *testing.T, c clock.Clock) backend.Backend
-	// RealClock says the backend reads its own clock: the suite waits real
-	// time instead of advancing a fake one, and skips the cases that need to
-	// jump hours.
-	RealClock bool
 	// Parallel runs the cases side by side (go test's -parallel bounds how
-	// many): on a real clock most of them only wait. New must then give each
+	// many). New must then give each
 	// case a backend that shares no rows with another.
 	Parallel bool
 	// Skip names cases this backend does not run, with the reason in the
@@ -58,13 +57,17 @@ func register(name string, run func(t *testing.T, h Harness)) {
 	cases = append(cases, testCase{name: name, run: run})
 }
 
-// newBackend makes a backend on a fake clock (or the real one) and returns
-// both.
-func newBackend(t *testing.T, h Harness) (backend.Backend, clock.Clock) {
+// newBackend makes a backend on a fake clock and returns both.
+func newBackend(t *testing.T, h Harness) (backend.Backend, *clock.Fake) {
 	t.Helper()
-	var c clock.Clock = clock.Real{}
-	if !h.RealClock {
-		c = clock.NewFake(start)
+	c := clock.NewFake(start)
+	be := h.New(t, c)
+	now, err := be.Now(context.Background())
+	if err != nil {
+		t.Fatalf("now: %v", err)
 	}
-	return h.New(t, c), c
+	if !now.Equal(start) {
+		t.Fatalf("the backend's clock says %v, and the one Harness.New was given says %v: a backend under test must read the clock it is given", now, start)
+	}
+	return be, c
 }

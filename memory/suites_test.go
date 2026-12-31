@@ -17,11 +17,10 @@ func TestBackendConformance(t *testing.T) {
 	}})
 }
 
-// The suite on the wall clock, as a backend with a clock of its own runs it:
-// no case needs a clock it can move, or it says so.
-func TestBackendConformanceOnTheWallClock(t *testing.T) {
+// A drained worker's step outlasts its lease on the wall clock.
+func TestADrainedStepKeepsItsLease(t *testing.T) {
 	t.Parallel() // it mostly waits
-	backendtest.Suite(t, backendtest.Harness{RealClock: true, Parallel: true, New: func(*testing.T, clock.Clock) backend.Backend { return memory.New() }})
+	backendtest.TakeBack(t, memory.New())
 }
 
 // onMemory runs the suites on the journal store a memory Backend wraps.

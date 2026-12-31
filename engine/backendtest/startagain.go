@@ -165,7 +165,7 @@ func deadEnds(t *testing.T, h Harness) {
 		"serves another version": serves("child", 2, 10), "serves another flow": serves("other", 1, 10),
 		"has no free slot": serves("child", 1, 0), "finds the flow paused": nil,
 	} {
-		f := newExpiring(t, h)
+		f := newFixture(t, h)
 		req := f.request("n2", 10, "child")
 		if change != nil {
 			change(&req)

@@ -78,7 +78,7 @@ func claimRace(t *testing.T, h Harness) {
 // run to the next claim; its Put and Settle are refused, and the record it
 // left running counts a reclaim.
 func claimStalled(t *testing.T, h Harness) {
-	f := newExpiring(t, h)
+	f := newFixture(t, h)
 	id := f.one("s")
 	a := f.claimOne("s", id)
 	if err := f.be.Put(f.ctx, id, a.Lease, rec("charge#0", journal.StatusRunning)); err != nil {
@@ -348,7 +348,7 @@ func claimBegun(t *testing.T, h Harness) {
 // claimReclaimsJob: a plain job whose worker died counts a reclaim of its
 // body; one given back counts none, since nobody died.
 func claimReclaimsJob(t *testing.T, h Harness) {
-	f := newExpiring(t, h)
+	f := newFixture(t, h)
 	id := f.one("rj")
 	c := f.claimOne("rj", id)
 	f.settle(c, journal.Settlement{Abandon: true})

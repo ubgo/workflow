@@ -63,7 +63,6 @@ func operatorCancelled(t *testing.T, h Harness) {
 // take the run, and the late reset makes no second live run of the key.
 func operatorLeaseEnds(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	f.fake()
 	id := f.create(newRun("oe", "order-1"))[0]
 	f.done(f.claimOne("oe", id))
 	late := f.operator(id)
@@ -104,7 +103,6 @@ func operatorLate(t *testing.T, h Harness) {
 	for what, write := range writes {
 		t.Run(what, func(t *testing.T) {
 			f := newFixture(t, h)
-			f.fake()
 			id := f.one("ol")
 			c := f.claimOne("ol", id)
 			f.no("put", f.be.Put(f.ctx, id, c.Lease, rec("a#0", journal.StatusDone)))
@@ -140,9 +138,6 @@ func operatorNotClaimed(t *testing.T, h Harness) {
 	}
 	if cs := f.claim("n1", 10, "on"); len(cs) != 0 {
 		t.Fatalf("claim took %v, which an operator holds", ids(cs))
-	}
-	if f.real {
-		return
 	}
 	f.wait(pastOperatorLease)
 	cs := f.claim("n1", 10, "on")

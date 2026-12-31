@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/engine/history"
@@ -25,7 +24,6 @@ func init() {
 func callTimeout(t *testing.T, h Harness) {
 	const day = 24 * time.Hour
 	f := newFixture(t, h)
-	f.fake()
 	f.need(backend.CapView) // the child is found in the parent's history
 	goOn, never := workflow.NewSignal[string]("go-on"), workflow.NewSignal[string]("never")
 	child := workflow.Define("ct-child", func(c workflow.Ctx, _ string) (string, error) {
@@ -55,7 +53,7 @@ func callTimeout(t *testing.T, h Harness) {
 		t.Fatalf("the call started %+v, want one child", v.Children)
 	}
 	kid := v.Children[0].Run
-	fk := f.clk.(*clock.Fake)
+	fk := f.clk
 	fk.Advance(day - time.Second)
 	f.no("idle", eng.Idle(ctx))
 	f.status(hd.Ref().ID, workflow.StatusWaiting)

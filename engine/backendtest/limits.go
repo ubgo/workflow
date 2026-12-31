@@ -50,6 +50,7 @@ func limitsConcurrent(t *testing.T, h Harness) {
 	}
 	const limit = 20 * time.Second
 	var holding, peak, done, looks atomic.Int64
+	var given, looked broadcast // a run may be there to claim, or none will come any more; and a worker looked for one
 	var wg sync.WaitGroup
 	for i := range workers {
 		wg.Add(1)
@@ -57,9 +58,10 @@ func limitsConcurrent(t *testing.T, h Harness) {
 			defer wg.Done()
 			for {
 				var cs []backend.Claimed
-				if !within(limit, func() bool {
+				if !given.within(f.ctx, limit, func() bool {
 					cs, _, _ = f.be.Claim(f.ctx, f.request(fmt.Sprintf("w%d", i), 1, "lim"))
 					looks.Add(1)
+					looked.tell()
 					return len(cs) > 0 || done.Load() >= runs
 				}) || len(cs) == 0 {
 					return
@@ -72,21 +74,30 @@ func limitsConcurrent(t *testing.T, h Harness) {
 				}
 				if !ok { // given back, as the engine does, no try counted
 					_, _ = f.be.Settle(f.ctx, c.Lease, journal.Settlement{Run: c.Row.ID, Abandon: true})
+					given.tell()
 					continue
 				}
 				n := holding.Add(1)
+				looked.tell()
 				for p := peak.Load(); n > p && !peak.CompareAndSwap(p, n); p = peak.Load() {
 				}
 				// long enough for one too many to come, however busy the machine: the
-				// workers with no run looked for one
+				// workers with no run looked for one, again and again
 				from := looks.Load()
-				within(limit, func() bool { return holding.Load() > capN || looks.Load() >= from+workers })
+				looked.within(f.ctx, limit, func() bool {
+					if holding.Load() > capN || looks.Load() >= from+workers {
+						return true
+					}
+					given.tell()
+					return false
+				})
 				holding.Add(-1) // before the settle gives the slot back
 				if _, err := f.be.Settle(f.ctx, c.Lease, journal.Settlement{Run: c.Row.ID, Status: journal.RunDone, Output: []byte(`1`)}); err != nil {
 					t.Error(err)
 					return
 				}
 				done.Add(1)
+				given.tell()
 			}
 		}()
 	}

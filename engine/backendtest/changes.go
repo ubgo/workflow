@@ -96,7 +96,6 @@ func changesOfWrites(t *testing.T, h Harness) {
 			f.told(settle(f, f.claimOne("child", fam.child), journal.Settlement{Abandon: true}), fam.child)
 		},
 		"a claim that ends a run whose worker died": func(f *fixture, fam family) {
-			f.expiring()
 			f.claimOne("child", fam.child)
 			f.cancel("the running child", fam.child, false, nil)
 			f.wait(f.lease + f.lease/4)

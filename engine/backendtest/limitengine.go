@@ -54,15 +54,12 @@ func limitsWoken(t *testing.T, h Harness) {
 // swapIn says what a run of limitsSwap holds now and what it goes on with.
 type swapIn struct{ Machine, Operator, NextMachine, NextOperator string }
 
-// reach waits until each run, driven by an engine, has the status.
+// reach waits until each run has the status. An engine that f.observe hears
+// drives them.
 func (f *fixture) reach(want workflow.RunStatus, refs ...workflow.RunRef) {
 	f.t.Helper()
-	limit := 10 * time.Second
-	if f.real {
-		limit = time.Minute
-	}
 	for _, ref := range refs {
-		poll(f.t, limit, "run "+ref.Flow+" is "+string(want)+" (runs wait for each other)", func() bool {
+		f.news.until(f.t, 20*time.Second, "run "+ref.Flow+" is "+string(want)+" (runs wait for each other)", func() bool {
 			row, err := f.be.Get(f.ctx, ref)
 			f.no("get", err)
 			return row.Status == want
@@ -103,7 +100,7 @@ func limitsSwap(t *testing.T, h Harness) {
 			v2 := workflow.Define("swap", body, workflow.Accepts(sig), workflow.Version(2)).
 				LimitBy(1, func(v swapIn) string { return "machine:" + v.NextMachine }).
 				LimitBy(1, func(v swapIn) string { return "operator:" + v.NextOperator })
-			eng := engine.New(f.be, engine.Poll(5*time.Millisecond))
+			eng := engine.New(f.be, engine.Poll(5*time.Millisecond), engine.Observe(f.observe))
 			w := eng.Worker(engine.ManualVersions())
 			f.no("register", w.Register(v1, v2))
 			ended := make(chan struct{})
@@ -153,7 +150,7 @@ func limitsParent(t *testing.T, h Harness) {
 		_, err := workflow.Wait(c, "w", sig)
 		return 1, err
 	}, workflow.Accepts(sig)).LimitBy(1, talk).LimitBy(1, account, workflow.ReleaseWhileWaiting())
-	eng := engine.New(f.be, engine.Poll(5*time.Millisecond))
+	eng := engine.New(f.be, engine.Poll(5*time.Millisecond), engine.Observe(f.observe))
 	w := eng.Worker()
 	f.no("register", w.Register(child, parent, answer))
 	ended := make(chan struct{})
@@ -236,7 +233,6 @@ func limitsContinuedAside(t *testing.T, h Harness) {
 func limitsAskedAgain(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.limiter()
-	f.fake()
 	of := map[workflow.RunID]string{}
 	for _, k := range []string{"a", "b", "c"} {
 		of[f.one("job")] = k

@@ -27,9 +27,6 @@ func init() {
 func limitsOutside(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.need(backend.CapLimits)
-	if f.real {
-		t.Skip("needs a fake clock")
-	}
 	key := journal.LimitKey{Key: "v2:acct", Max: 1}
 	id := f.one("lo")
 	c := f.claimOne("lo", id)

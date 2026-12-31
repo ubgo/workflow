@@ -2,6 +2,7 @@ package backendtest
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -9,29 +10,82 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
 func init() {
-	register("worker/stops-claiming-and-is-taken-back", TakeBack)
+	register("worker/stops-claiming-and-is-taken-back", func(t *testing.T, h Harness) {
+		be, _ := newBackend(t, h) // the engines run on the real clock beside it
+		takeBack(t, be, func(workflow.RunRef) {})
+	})
 }
 
-// TakeBack is a deploy that is called off. It is a case of Suite, and exported for
-// a backend whose suite runs on a fake clock: on the real one the step also
-// outlasts its lease. The old process stops claiming with
+// TakeBack is the case worker/stops-claiming-and-is-taken-back for a backend on
+// the clock it runs on in production: there the step that runs on also outlasts
+// its lease, by that clock. Call it beside Suite, whose clock stands still.
+func TakeBack(t *testing.T, be backend.Backend) {
+	r := &renewals{Backend: be, lease: takenBackLease, late: make(chan struct{})}
+	takeBack(t, r, func(ref workflow.RunRef) {
+		t.Helper()
+		select {
+		case <-r.late:
+		case <-time.After(time.Minute):
+			t.Fatal("no renewal of the running step's lease after its first one would have ended")
+		}
+	}, engine.Lease(takenBackLease))
+}
+
+const takenBackLease = 1500 * time.Millisecond
+
+// renewals is a backend that says when a lease was renewed later than the length
+// of a lease after the first renewal.
+type renewals struct {
+	backend.Backend
+	lease time.Duration
+	mu    sync.Mutex
+	first time.Time
+	once  sync.Once
+	late  chan struct{}
+}
+
+func (r *renewals) Renew(ctx context.Context, run workflow.RunID, l journal.Lease, d time.Duration) (bool, error) {
+	cancel, err := r.Backend.Renew(ctx, run, l, d)
+	if err != nil {
+		return cancel, err
+	}
+	now, err := r.Backend.Now(ctx)
+	if err != nil {
+		return cancel, nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.first.IsZero() {
+		r.first = now
+	}
+	if now.Sub(r.first) > r.lease {
+		r.once.Do(func() { close(r.late) })
+	}
+	return cancel, nil
+}
+
+// takeBack is a deploy that is called off. The old process stops claiming with
 // no deadline (Drain): its running step ends where it runs, once, under a lease
 // it renews all the while, and new work waits. Another process on the same
 // backend goes on as before. The old one then claims again through a second
 // worker of its engine, which was made earlier and claims nothing until its
-// Start: so a process may also begin in the stopped state.
-func TakeBack(t *testing.T, h Harness) {
-	f := newFixture(t, h)
-	ctx, cancel := context.WithTimeout(f.ctx, time.Minute)
+// Start: so a process may also begin in the stopped state. outlast is called
+// while the step runs in the stopped worker, and the step ends after it.
+func takeBack(t *testing.T, be backend.Backend, outlast func(workflow.RunRef), opts ...engine.Option) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	opts := []engine.Option{engine.Poll(5 * time.Millisecond)}
-	step := time.Duration(0)
-	if f.real { // the step lasts longer than its lease
-		opts, step = append(opts, engine.Lease(1500*time.Millisecond)), 2500*time.Millisecond
+	var news broadcast
+	opts = append([]engine.Option{engine.Poll(5 * time.Millisecond), engine.Observe(func(journal.Observed) { news.tell() })}, opts...)
+	no := func(what string, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
 	}
 	var calls atomic.Int32
 	entered, release := make(chan struct{}), make(chan struct{})
@@ -52,36 +106,35 @@ func TakeBack(t *testing.T, h Harness) {
 		return workflow.Define(name, func(workflow.Ctx, int) (int, error) { return 1, nil })
 	}
 	mine, theirs := quick("mine"), quick("theirs")
-	eng, other := engine.New(f.be, append(opts, engine.Node("old"))...), engine.New(f.be, append(opts, engine.Node("other"))...)
+	eng, other := engine.New(be, append(slices.Clone(opts), engine.Node("old"))...), engine.New(be, append(slices.Clone(opts), engine.Node("other"))...)
 	run := func(w *engine.Worker) chan error {
 		ended := make(chan error, 1)
 		go func() { ended <- w.Start(ctx) }()
 		return ended
 	}
 	first, second, peer := eng.Worker(), eng.Worker(), other.Worker()
-	f.no("register", first.Register(slow, mine))
-	f.no("register", second.Register(slow, mine))
-	f.no("register", peer.Register(theirs))
+	no("register", first.Register(slow, mine))
+	no("register", second.Register(slow, mine))
+	no("register", peer.Register(theirs))
 	firstEnd, peerEnd := run(first), run(peer)
 	start := func(fl workflow.Flow[int, int], on *engine.Engine) workflow.RunRef {
 		t.Helper()
 		hd, err := fl.Start(ctx, on, 1)
-		f.no("start", err)
+		no("start", err)
 		return hd.Ref()
 	}
 	status := func(ref workflow.RunRef) workflow.RunStatus {
 		t.Helper()
-		row, err := f.be.Get(ctx, ref)
-		f.no("get", err)
+		row, err := be.Get(ctx, ref)
+		no("get", err)
 		return row.Status
 	}
 	done := func(what string, ref workflow.RunRef) {
 		t.Helper()
-		poll(t, 20*time.Second, what+" is done", func() bool { return status(ref) == journal.RunDone })
+		news.until(t, 20*time.Second, what+" is done", func() bool { return status(ref) == journal.RunDone })
 	}
 	long := start(slow, eng)
 	<-entered
-	over := time.Now().Add(step)
 	drained := make(chan error, 1)
 	noEnd := &askedCtx{Context: context.Background(), asked: make(chan struct{})}
 	go func() { drained <- first.Drain(noEnd) }()
@@ -92,10 +145,10 @@ func TakeBack(t *testing.T, h Harness) {
 	if s := status(long); s != journal.RunRunning {
 		t.Errorf("the running step's run is %s while its worker drains, want running", s)
 	}
-	<-time.After(time.Until(over)) // outlast the lease
+	outlast(long)
 	close(release)
-	f.no("drain", <-drained)
-	f.no("the drained worker", <-firstEnd)
+	no("drain", <-drained)
+	no("the drained worker", <-firstEnd)
 	if s, n := status(long), calls.Load(); s != journal.RunDone || n != 1 {
 		t.Errorf("the run of the long step is %s after %d calls, want done after 1", s, n)
 	}
@@ -104,10 +157,10 @@ func TakeBack(t *testing.T, h Harness) {
 	}
 	secondEnd := run(second) // the deploy is called off
 	done("the run that waited", next)
-	f.no("drain", second.Drain(ctx))
-	f.no("drain", peer.Drain(ctx))
-	f.no("the second worker", <-secondEnd)
-	f.no("the other process's worker", <-peerEnd)
+	no("drain", second.Drain(ctx))
+	no("drain", peer.Drain(ctx))
+	no("the second worker", <-secondEnd)
+	no("the other process's worker", <-peerEnd)
 }
 
 // askedCtx never ends, and says when it is first asked whether it did: Drain

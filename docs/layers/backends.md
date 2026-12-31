@@ -211,10 +211,9 @@ func TestTimedIsABackend(t *testing.T) {
 }
 ```
 
-[`Suite`](https://pkg.go.dev/github.com/ubgo/workflow/engine/backendtest#Suite) checks the rules every backend must keep, and the abilities yours says it has. Here it runs on the wrapper from above. Three fields matter for a real one:
+[`Suite`](https://pkg.go.dev/github.com/ubgo/workflow/engine/backendtest#Suite) checks the rules every backend must keep, and the abilities yours says it has. Here it runs on the wrapper from above. Two fields matter for a real one:
 
-- `New` gives a fresh, empty backend for each test. It must use the clock it is handed.
-- `RealClock` is for a backend whose time comes from a server, so that no test can move it.
+- `New` gives a fresh, empty backend for each test. It must read the clock it is handed, since the suite moves that clock past leases and days. A backend whose time comes from a server needs an option to take a clock in tests. One that ignores the clock fails at once.
 - `Skip` leaves cases out, by name. Write a reason next to each. A backend with a skipped case does not keep that promise.
 
 A pass of the suite is needed and not enough. It runs in one process. Also start two processes on your backend, kill one in the middle of a call, and count what happened. The tests of `sqlstore` do this on real databases.
