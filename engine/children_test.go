@@ -1,6 +1,7 @@
 package engine_test
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -202,28 +203,26 @@ func (r *rig) childCount(flow string) int {
 }
 
 // cutEnds is a backend whose settles fail with err while cut is set. From the first
-// of them on it takes perGet to read a run.
+// of them on until cut is taken back it reads that many runs, and then no more
+// before the caller gives up.
 type cutEnds struct {
 	*Backend
-	cut, slow atomic.Bool
-	err       error
-	perGet    time.Duration
+	cut, failed atomic.Bool
+	err         error
+	reads       atomic.Int64 // left
 }
 
 func (b *cutEnds) Get(ctx context.Context, ref workflow.RunRef) (backend.RunRow, error) {
-	if b.slow.Load() {
-		select {
-		case <-time.After(b.perGet):
-		case <-ctx.Done():
-			return backend.RunRow{}, ctx.Err()
-		}
+	if b.cut.Load() && b.failed.Load() && b.reads.Add(-1) < 0 {
+		<-ctx.Done()
+		return backend.RunRow{}, ctx.Err()
 	}
 	return b.Backend.Get(ctx, ref)
 }
 
 func (b *cutEnds) Settle(ctx context.Context, l journal.Lease, s journal.Settlement) ([]journal.Change, error) {
 	if b.cut.Load() {
-		b.slow.Store(true)
+		b.failed.Store(true)
 		return nil, b.err
 	}
 	return b.Backend.Settle(ctx, l, s)
@@ -239,22 +238,25 @@ func TestTheLogNamesOnlyChildrenAtWork(t *testing.T) {
 		ended, left int
 		err         error
 		opt         workflow.SpawnOption
-		perGet      time.Duration // 0: a millisecond
+		lease       time.Duration // 0: ten minutes. The engine looks at the children for a tenth of it
+		reads       int64         // how many runs the store reads in that time
 		line        string        // what it says of the children at work; "": no line
 	}{
-		"all at work":         {left: 150, err: late, line: "100 or more"},
-		"many ended before":   {ended: 1500, left: 120, err: late, line: "100 or more"},
-		"too slow to count":   {left: 150, err: late, perGet: 50 * time.Millisecond, line: "not counted in time"},
-		"all ended":           {ended: 150, err: late},
-		"few left":            {ended: 60, left: 90, err: late},
+		"all at work":         {left: 150, reads: 150, err: late, line: "100 or more"},
+		"many ended before":   {ended: 1500, left: 120, reads: 150, err: late, line: "100 or more"},
+		"too slow to count":   {left: 150, reads: 20, err: late, lease: 35 * time.Second, line: "not counted in time"},
+		"all ended":           {ended: 150, reads: 150, err: late},
+		"few left":            {ended: 60, left: 90, reads: 150, err: late},
 		"detached":            {left: 150, err: late, opt: workflow.Detach()},
 		"another store error": {left: 150, err: errors.New("the disk is full")},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			r := newRig(t)
-			be := &cutEnds{Backend: r.be, err: c.err, perGet: max(c.perGet, time.Millisecond)}
-			eng := engine.New(be, engine.Poll(10*time.Millisecond), logTo(r.log), engine.Lease(5*time.Second))
+			r := newFakeRig(t)
+			lease := cmp.Or(c.lease, 10*time.Minute)
+			be := &cutEnds{Backend: r.be, err: c.err}
+			be.reads.Store(c.reads)
+			eng := engine.New(be, engine.Clock(r.fk), engine.Poll(time.Hour), logTo(r.log), engine.Lease(lease))
 			quick := workflow.Define("quick", func(_ workflow.Ctx, i int) (int, error) { return i, nil })
 			stay := workflow.Define("stay", func(_ workflow.Ctx, i int) (int, error) { return i, nil }) // no worker has it
 			parent := workflow.Define("fan", func(ctx workflow.Ctx, _ int) (int, error) {
@@ -283,23 +285,25 @@ func TestTheLogNamesOnlyChildrenAtWork(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !within(r.ctx, 25*time.Second, func() bool { return strings.Contains(r.log.String(), `"msg":"settle failed"`) }) {
+			// the one worker's poll, and the wait before the settle's second try
+			r.eventually("the first settle to fail", func() bool { return be.failed.Load() && r.fk.Pending() == 2 })
+			r.fk.Advance(lease - time.Second) // no time for a second try, and nobody else's run yet
+			r.idle(eng)                       // the pass is over, and its look at the children with it
+			if !strings.Contains(r.log.String(), `"msg":"settle failed"`) {
 				t.Fatalf("no settle was cut off; log:\n%s", r.log)
 			}
-			be.cut.Store(false)
-			if got, err := h.Result(r.ctx); err != nil || got != 7 {
-				t.Fatalf("the parent answered %d, %v", got, err)
-			}
-			look := time.Second // the engine looks for a tenth of the lease, beside the next pass
-			if c.line != "" {
-				look = 10 * time.Second
-			}
-			said := within(r.ctx, look, func() bool { return strings.Contains(r.log.String(), "the run may not be able to end") })
+			said := strings.Contains(r.log.String(), "the run may not be able to end")
 			if said != (c.line != "") {
 				t.Errorf("the line was there: %v, want %q; log:\n%s", said, c.line, r.log)
 			}
 			if said && !strings.Contains(r.log.String(), `"at_work":"`+c.line+`","child_flows":["stay"]`) {
 				t.Errorf("the line does not name the children at work; log:\n%s", r.log)
+			}
+			be.cut.Store(false)
+			r.fk.Advance(time.Second) // the store lets the run go
+			eng.Wake()
+			if got, err := h.Result(r.ctx); err != nil || got != 7 {
+				t.Fatalf("the parent answered %d, %v", got, err)
 			}
 		})
 	}
