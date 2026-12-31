@@ -157,6 +157,18 @@ func TestSnapshotCallNamedIn(t *testing.T) {
 	}
 }
 
+// TestSnapshotScheduleNamedIn: the key of a schedule with this name ends as the
+// key of a version's input does, and is not one.
+func TestSnapshotScheduleNamedIn(t *testing.T) {
+	const s = `
+var F = workflow.Define("f", func(workflow.Ctx, int) (int, error) { return 0, nil })
+var Nightly = workflow.Schedule(F, "in", cron.Spec{Expr: "0 2 * * *"}, 1)
+`
+	if got := rvPair(t, s, s); got != "" {
+		t.Fatalf("nothing changed: %s", got)
+	}
+}
+
 func TestSnapshotMethodBody(t *testing.T) {
 	s := `
 type P struct { ID int64 }

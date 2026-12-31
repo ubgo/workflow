@@ -79,9 +79,6 @@ func (c *typeCheck) gone() {
 	}
 	for _, key := range sortedKeys(c.old) {
 		ended := key == key.owner.inputKey() && !alive[key.owner] && !c.takesOver(key.owner)
-		if key == (payloadKey{owner: key.owner, role: roleSchedule, id: "in"}) { // a schedule of this name counts as a version that is gone
-			ended = true
-		}
 		if ended && !key.acceptedIn(c.acceptedKeys) {
 			c.broken = true
 			c.fail(c.files[0].Package, fmt.Sprintf("%s: this version is gone, and its runs with it: keep the body until none is live, or accept it", key))
