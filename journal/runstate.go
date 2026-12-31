@@ -25,7 +25,10 @@ func (st *RunState) dueAgain(now time.Time) {
 // startPass marks the run as held by a pass, not an operator: a signal of an
 // earlier pass and a give-back until later are used up.
 func (st *RunState) startPass() {
-	st.Status, st.Operator, st.Wake, st.Held = RunRunning, false, false, false
+	st.Status = RunRunning
+	st.Operator = false
+	st.Wake = false
+	st.Held = false
 }
 
 // park leaves the run waiting for waits, and due at the given time at the
@@ -45,7 +48,10 @@ func (st *RunState) stopFailed(err *SavedError, anchor string) {
 // stopChanged leaves the run changed with err. by is the child that stopped it,
 // "" when its own code did.
 func (st *RunState) stopChanged(now time.Time, by RunID, err *SavedError) {
-	st.Status, st.ChangedAt, st.ChangedBy, st.Err = RunChanged, now, by, err
+	st.Status = RunChanged
+	st.ChangedAt = now
+	st.ChangedBy = by
+	st.Err = err
 	st.DueAt, st.Waits = time.Time{}, nil
 }
 
@@ -64,7 +70,10 @@ func (st *RunState) close(status RunStatus, now time.Time) {
 func (st *RunState) startFresh(now time.Time) {
 	st.restartClocks(now)
 	st.due(now)
-	st.Output, st.Ended, st.NeedsKey, st.Refused = nil, time.Time{}, nil, false
+	st.Output = nil
+	st.Ended = time.Time{}
+	st.NeedsKey = nil
+	st.Refused = false
 	st.bodyState = bodyState{}
 }
 

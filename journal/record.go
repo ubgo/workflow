@@ -32,10 +32,12 @@ type Record struct {
 	// Unsure: an earlier try of a call that sends no key may have acted. No
 	// later answer settles that, so until the call is done it is unknown,
 	// whatever Definite says, and a done one may have acted twice.
-	Unsure      bool         `json:"unsure,omitempty"`
-	ReadOnly    bool         `json:"readOnly,omitempty"`    // the call only reads
-	Keyed       bool         `json:"keyed,omitempty"`       // a Do whose action sends its CallKey to its provider
-	NoEffect    bool         `json:"noEffect,omitempty"`    // a Do whose action changes nothing outside the run, or a Call whose child told that nothing of it stands: nothing to undo or repeat
+	Unsure   bool `json:"unsure,omitempty"`
+	ReadOnly bool `json:"readOnly,omitempty"` // the call only reads
+	Keyed    bool `json:"keyed,omitempty"`    // a Do whose action sends its CallKey to its provider
+	// NoEffect: a Do whose action changes nothing outside the run, or a Call whose
+	// child told that nothing of it stands. There is nothing to undo or repeat.
+	NoEffect    bool         `json:"noEffect,omitempty"`
 	Detached    bool         `json:"detached,omitempty"`    // a Call or Spawn whose children outlive the parent
 	Compensates string       `json:"compensates,omitempty"` // the key of the call this one undoes
 	Reclaims    int          `json:"reclaims,omitempty"`    // how often a claim found it running after a lost lease

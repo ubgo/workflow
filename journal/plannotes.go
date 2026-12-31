@@ -164,9 +164,8 @@ func (v View) notesOnNoKey(at string) (notes []string) {
 		for _, r := range g.Records {
 			key := callName(v.Generation, g.Generation, r.Key)
 			if !r.isEffectWithoutKey() {
-				if r.hasInputKey() && (g.Generation > 1 || slices.ContainsFunc(g.Records, func(o Record) bool {
-					return o.Seq < r.Seq && o.RunsOrWaits() && o.Kind != KindSleep
-				})) {
+				follows := slices.ContainsFunc(g.Records, func(o Record) bool { return o.Seq < r.Seq && o.hasAnswer() })
+				if r.hasInputKey() && (g.Generation > 1 || follows) {
 					holds = append(holds, key)
 				}
 				continue
@@ -179,7 +178,8 @@ func (v View) notesOnNoKey(at string) (notes []string) {
 		}
 	}
 	if len(holds) > 0 {
-		note("a call before %s runs again and may answer otherwise: with another input that is another request, made beside what stands", strings.Join(holds, ", "))
+		note("a call before %s runs again and may answer otherwise: with another input that is another request, made beside what stands",
+			strings.Join(holds, ", "))
 	}
 	return notes
 }
@@ -232,7 +232,8 @@ func (s Standing) madeAgain(told map[string]bool) string {
 	case s.Gone:
 		return fmt.Sprintf("its run %s is gone, so what it made may be made again under a new key", s.Run)
 	case s.Live:
-		return fmt.Sprintf("its run %s may still act and is asked to stop. Your yes does not cover what it does until then: the call waits for it, and asks again if more stands", s.Run)
+		return fmt.Sprintf("its run %s may still act and is asked to stop. "+
+			"Your yes does not cover what it does until then: the call waits for it, and asks again if more stands", s.Run)
 	case s.Pruned:
 		return fmt.Sprintf("its generation %d was pruned, and what it did is made again under a new key", s.Generation)
 	case s.Word == UndoneDone, told[id]:

@@ -91,7 +91,10 @@ func (w *watchTx) changes() []Change {
 			c.Err = st.Err
 		}
 		if continued {
-			c.Version, c.Instance, c.Generation, c.Next = b.pin, b.instance, b.generation, st.Instance
+			c.Version = b.pin
+			c.Instance = b.instance
+			c.Generation = b.generation
+			c.Next = st.Instance
 		}
 		out = append(out, c)
 	}

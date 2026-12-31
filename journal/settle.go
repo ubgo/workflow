@@ -51,7 +51,11 @@ func (s *Store) Settle(ctx context.Context, lease Lease, set Settlement) ([]Chan
 		if st.CancelAsked && status != RunDone {
 			status = RunCancelled
 		}
-		st.Err, st.Output, st.Anchor, st.Waits, st.DueAt = set.Err, nil, "", nil, time.Time{}
+		st.Err = set.Err
+		st.Output = nil
+		st.Anchor = ""
+		st.Waits = nil
+		st.DueAt = time.Time{}
 		return st.leave(tx, status, set)
 	})
 }

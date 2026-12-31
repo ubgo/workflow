@@ -174,7 +174,8 @@ func (p *planner) run(out *ResetPlan) (resetSteps, error) {
 	for _, k := range p.req.NextKey {
 		key, _, _ := strings.Cut(k, "/")
 		if r, ok := p.call(key); ok && !p.runsAgain(r) {
-			return steps, fmt.Errorf("%w: NextKey names %s, which is before the reset point %s and does not run again: reset from it or earlier", ErrMisuse, k, p.req.From)
+			return steps, fmt.Errorf("%w: NextKey names %s, which is before the reset point %s and does not run again: reset from it or earlier",
+				ErrMisuse, k, p.req.From)
 		}
 	}
 	for _, r := range p.calls {
@@ -206,20 +207,23 @@ func (v View) newKeys(byKey map[string]Record, req ResetRequest) (map[string]boo
 	out, back := map[string]bool{}, v.ofGeneration(v.Instance)
 	undoes := v.Parent.isUndoing()
 	for _, k := range req.NextKey {
-		if r := byKey[strings.Split(k, "/")[0]]; undoes && (r.isStandingEffect() || k == FromBody && v.BodyEnd != "" && v.BodyEnd != BodyNo) {
-			return nil, fmt.Errorf("%w: NextKey names %s, which is done or may be, in a run that gives something back: a new key would give it back a second time", ErrMisuse, k)
+		key, item, one := strings.Cut(k, "/")
+		if undoes && (byKey[key].isStandingEffect() || k == FromBody && v.BodyEnd != "" && v.BodyEnd != BodyNo) {
+			return nil, fmt.Errorf("%w: NextKey names %s, which is done or may be, in a run that gives something back: a new key would give it back a second time",
+				ErrMisuse, k)
 		}
 		if k == FromBody && req.From == FromBody {
 			out[BodyKey(v.Instance)] = true
 			continue
 		}
-		key, item, one := strings.Cut(k, "/")
 		r, ok := byKey[key]
 		if !ok || one && r.Kind != KindSpawn {
 			return nil, fmt.Errorf("%w: NextKey names %q, which the run's current attempt has not made", ErrNotFound, k)
 		}
-		if i := slices.IndexFunc(back, func(u compensation) bool { return u.Key == r.Key }); i >= 0 {
-			return nil, fmt.Errorf("%w: NextKey names %s, which %s %s: a new key would give it back a second time", ErrMisuse, k, back[i].verb(), back[i].Compensates)
+		i := slices.IndexFunc(back, func(u compensation) bool { return u.Key == r.Key })
+		if i >= 0 {
+			return nil, fmt.Errorf("%w: NextKey names %s, which %s %s: a new key would give it back a second time",
+				ErrMisuse, k, back[i].verb(), back[i].Compensates)
 		}
 		switch {
 		case r.Kind == KindSpawn:

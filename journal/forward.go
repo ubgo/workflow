@@ -243,13 +243,16 @@ func findGivenBack(read ReadRun, run RunID, at string) (Blocker, error) {
 		if err != nil {
 			return Blocker{}, err
 		}
-		if all := x.compensations(func(Record, Stretch) bool { return true }); len(all) > 0 {
+		all := x.compensations(func(Record, Stretch) bool { return true })
+		if len(all) > 0 {
 			u := all[len(all)-1]
-			return Blocker{Text: fmt.Sprintf("%s/%s (run %s) %s %s", x.Path, callName(x.Generation, u.where, u.Key), x.Run, u.verb(), u.Compensates), Runs: []RunID{x.Run}}, nil
+			text := fmt.Sprintf("%s/%s (run %s) %s %s", x.Path, callName(x.Generation, u.where, u.Key), x.Run, u.verb(), u.Compensates)
+			return Blocker{Text: text, Runs: []RunID{x.Run}}, nil
 		}
 		for _, s := range x.Past {
 			if s.Pruned != nil && s.Pruned.GaveBack {
-				return Blocker{Text: fmt.Sprintf("generation %d of %s (run %s), which was pruned, gave something back, or may have", s.Generation, x.Path, x.Run), Runs: []RunID{x.Run}}, nil
+				text := fmt.Sprintf("generation %d of %s (run %s), which was pruned, gave something back, or may have", s.Generation, x.Path, x.Run)
+				return Blocker{Text: text, Runs: []RunID{x.Run}}, nil
 			}
 		}
 	}
@@ -269,7 +272,8 @@ func effectBelowWithoutKey(read ReadRun, run RunID, at string) (Blocker, error) 
 			return Blocker{Text: fmt.Sprintf("%s (run %s) is gone", x.Path, x.Run), Runs: []RunID{x.Run}}, nil
 		}
 		for _, s := range x.stretches() {
-			switch why := x.effectWithoutKey(s); {
+			why := x.effectWithoutKey(s)
+			switch {
 			case s.Pruned != nil && s.Pruned.Stood:
 				return Blocker{Text: fmt.Sprintf("generation %d of %s was pruned", s.Generation, x.Path)}, nil
 			case why != "":
@@ -459,9 +463,11 @@ func (b goingBack) childBlockers() (why []Blocker, err error) {
 // second time with nothing to match it by. Its Text is "" when there is
 // nothing: of its own work first, then of the runs below it.
 func (b goingBack) couldUndoTwice() (bare Blocker, err error) {
-	if again := slices.DeleteFunc(slices.Clone(b.calls), func(r Record) bool { return r.Seq < b.from.Seq }); len(again) > 0 || len(b.calls) == 0 {
+	again := slices.DeleteFunc(slices.Clone(b.calls), func(r Record) bool { return r.Seq < b.from.Seq })
+	if len(again) > 0 || len(b.calls) == 0 {
 		now := b.v.stretches()[0]
-		if now.Records = again; len(b.calls) > 0 {
+		now.Records = again
+		if len(b.calls) > 0 {
 			now.BodyKey, now.BodyEnd = "", ""
 		}
 		if bare.Text = b.v.effectWithoutKey(now); bare.Text != "" {
@@ -495,7 +501,8 @@ func (c forwardCheck) blockersAbove() (blocked, error) {
 	part, below := v.Parent.isUndoing(), v.Run
 	for v.Parent != nil {
 		if v.LetGo { // what came of it is one line above, which nothing below may change any more
-			return blocked{}, fmt.Errorf("%w: run %s is part of a generation of run %s that was pruned, and no longer starts again on its own: start a new run", ErrMisuse, below, v.Parent.Run)
+			return blocked{}, fmt.Errorf("%w: run %s is part of a generation of run %s that was pruned, and no longer starts again on its own: start a new run",
+				ErrMisuse, below, v.Parent.Run)
 		}
 		at, named := ParseAddress(v.Parent.Address)
 		if read == nil {
@@ -503,7 +510,8 @@ func (c forwardCheck) blockersAbove() (blocked, error) {
 		}
 		up, err := read(v.Parent.Run)
 		if errors.Is(err, ErrNotFound) {
-			out.notes = append(out.notes, fmt.Sprintf("run %s, which called %s, is gone: nobody can say whether it gave back what this run did", v.Parent.Run, v.Run))
+			note := fmt.Sprintf("run %s, which called %s, is gone: nobody can say whether it gave back what this run did", v.Parent.Run, v.Run)
+			out.notes = append(out.notes, note)
 			return out, nil
 		}
 		if err != nil {
@@ -525,7 +533,8 @@ func (c forwardCheck) blockersAbove() (blocked, error) {
 				}
 				for _, u := range up.ofGeneration(s.Instance) {
 					before := u.first.Before(call.Started) && !u.first.IsZero() || u.Seq != 0 && u.Seq < call.Seq
-					if !before && !slices.ContainsFunc(own, func(o compensation) bool { return o.Key == u.Key && o.requestName() == u.requestName() }) {
+					said := slices.ContainsFunc(own, func(o compensation) bool { return o.Key == u.Key && o.requestName() == u.requestName() })
+					if !before && !said {
 						text := fmt.Sprintf("%s of run %s, above this one, %s %s after it made %s, which leads here", u.Key, up.Run, u.verb(), u.Compensates, l.Record)
 						out.why = append(out.why, Blocker{Text: text, Runs: []RunID{up.Run}})
 					}
@@ -540,7 +549,13 @@ func (c forwardCheck) blockersAbove() (blocked, error) {
 // checkForwardOnly refuses the reset when a compensation is in its way. What the
 // family of the run did goes into the plan when the run gave something back.
 func (p *planner) checkForwardOnly(out *ResetPlan) error {
-	b := goingBack{forwardCheck: forwardCheck{v: p.view, read: p.read, inline: p.req.Inline}, calls: p.calls, from: p.from, next: p.next, keepDone: p.req.KeepDone}
+	b := goingBack{
+		forwardCheck: forwardCheck{v: p.view, read: p.read, inline: p.req.Inline},
+		calls:        p.calls,
+		from:         p.from,
+		next:         p.next,
+		keepDone:     p.req.KeepDone,
+	}
 	found, err := b.blockers()
 	out.Notes = found.notes
 	if err != nil {
@@ -604,7 +619,12 @@ func (c *childStart) checkForwardOnly() error {
 	if err != nil {
 		return err
 	}
-	b := goingBack{forwardCheck: forwardCheck{v: v, read: read, inline: c.req.Inline}, calls: v.calls(), from: v.stretches()[0].record(c.at.Key), keepDone: c.parent.KeepDone}
+	b := goingBack{
+		forwardCheck: forwardCheck{v: v, read: read, inline: c.req.Inline},
+		calls:        v.calls(),
+		from:         v.stretches()[0].record(c.at.Key),
+		keepDone:     c.parent.KeepDone,
+	}
 	ways, err := b.waysForward(f)
 	if err != nil {
 		return err
@@ -653,9 +673,10 @@ func (st *RunState) owed() []OwedCall {
 		return out
 	}
 	add := func(o OwedCall) {
-		if !slices.ContainsFunc(out, func(x OwedCall) bool {
+		known := slices.ContainsFunc(out, func(x OwedCall) bool {
 			return x.Effect == "" && x.Request == o.Request && (o.Request != "" || x.Key == o.Key)
-		}) {
+		})
+		if !known {
 			out = append(out, o)
 		}
 	}

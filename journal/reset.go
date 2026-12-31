@@ -183,7 +183,10 @@ func (st *RunState) moveFrom(o archiveOptions, now time.Time) {
 		if o.Continues {
 			end = BodyDone
 		}
-		p.BodyKey, p.BodyEnd, p.BodyKeyed, p.Called = key, end, st.BodyKeyed && !st.BodyUnsure, called
+		p.BodyKey = key
+		p.BodyEnd = end
+		p.BodyKeyed = st.BodyKeyed && !st.BodyUnsure
+		p.Called = called
 		if len(moved)+len(o.Children) == 0 { // the body is all there is to keep
 			st.Past = append(st.Past, p)
 		}

@@ -225,7 +225,8 @@ func (w standingWalk) own(id RunID, v View, at string, above compensationClaim) 
 			continue
 		}
 		x := Standing{Stand: s, Run: id, Path: at, Generations: v.Generation}
-		switch c := v.claimBelow(r, v.stretchOf(s.Generation, s.Attempt), at, above); {
+		c := v.claimBelow(r, v.stretchOf(s.Generation, s.Attempt), at, above)
+		switch {
 		case c.uncertain:
 			x.Word, x.By = UndoneUnknown, c.by
 		case c.made:
@@ -308,6 +309,10 @@ func (v View) stretches() []Stretch {
 // atStretch is the run with the calls and children of its stretch s as the
 // current ones.
 func (v View) atStretch(s Stretch) View {
-	v.Instance, v.Generation, v.Attempt, v.Records, v.Children = s.Instance, s.Generation, s.Attempt, s.Records, s.Children
+	v.Instance = s.Instance
+	v.Generation = s.Generation
+	v.Attempt = s.Attempt
+	v.Records = s.Records
+	v.Children = s.Children
 	return v
 }

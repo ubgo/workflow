@@ -103,10 +103,16 @@ func (c *childStart) startAgain() error {
 	st.Attempt++
 	st.Token++
 	st.Operator = false
-	st.Generation, st.Instance, st.Input, st.Writer = 1, st.FirstInstance, st.StartInput, st.StartWriter
+	st.Generation = 1
+	st.Instance = st.FirstInstance
+	st.Input = st.StartInput
+	st.Writer = st.StartWriter
 	st.InputCodec = st.StartCodec
 	st.Pin, st.Version, st.PrevPin = version, version, 0
-	st.KeepDone, st.DropSignals, st.CancelAsked, st.TimeoutFrom = req.KeepDone, drop, false, now
+	st.KeepDone = req.KeepDone
+	st.DropSignals = drop
+	st.CancelAsked = false
+	st.TimeoutFrom = now
 	st.startFresh(now)
 	return nil
 }
@@ -219,11 +225,18 @@ func (st *RunState) childEnd() ChildEnd {
 		e.NoEffect = len(st.view().Stands()) == 0
 	}
 	if st.Status == RunDone {
-		e.Out, e.RunKey, e.Labels, e.Codec, e.Writer = st.Output, st.Key, st.Labels, st.OutputCodec, st.OutputWriter
+		e.Out = st.Output
+		e.RunKey = st.Key
+		e.Labels = st.Labels
+		e.Codec = st.OutputCodec
+		e.Writer = st.OutputWriter
 		return e
 	}
 	if st.Err != nil {
-		e.Err, e.Code, e.Type, e.Call = st.Err.Msg, st.Err.Code, st.Err.Type, st.Err.Call
+		e.Err = st.Err.Msg
+		e.Code = st.Err.Code
+		e.Type = st.Err.Type
+		e.Call = st.Err.Call
 	}
 	if st.stub != nil {
 		e.Definite = st.stub.definite
@@ -242,7 +255,8 @@ func (st *RunState) childEnd() ChildEnd {
 // done.
 func (st *RunState) isDefiniteNo(nothing bool) bool {
 	no := st.Refused || st.BodyStarted.IsZero()
-	switch c := st.Calls[st.Anchor]; {
+	c := st.Calls[st.Anchor]
+	switch {
 	case no:
 	case st.Status != RunFailed:
 		return false

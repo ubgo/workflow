@@ -233,7 +233,15 @@ func (st *RunState) note(now time.Time, msg string) { st.noteLine(now, EventLine
 // noteLine is note for a line that a program reads too.
 func (st *RunState) noteLine(now time.Time, line EventLine) {
 	st.Seq++
-	st.Page = append(st.Page, Record{Key: "~page#" + strconv.Itoa(len(st.Page)), Kind: KindEvent, Status: StatusDone, Attempt: st.Attempt, Output: mustJSON(line), Seq: st.Seq, Ended: now})
+	st.Page = append(st.Page, Record{
+		Key:     "~page#" + strconv.Itoa(len(st.Page)),
+		Kind:    KindEvent,
+		Status:  StatusDone,
+		Attempt: st.Attempt,
+		Output:  mustJSON(line),
+		Seq:     st.Seq,
+		Ended:   now,
+	})
 }
 
 // declinesOf are the decline counts, above 0, of the requests among recs.

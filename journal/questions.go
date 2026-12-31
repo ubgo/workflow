@@ -101,7 +101,8 @@ func (req ResetRequest) answerRequest(asks []question, run RunID) string {
 	say := func(k questionKind) string { return strings.Join(what[k], ", and ") }
 	var out []string
 	if len(what[askLeft]) > 0 {
-		out = append(out, say(askLeft)+", which stands or may, and nothing says it was given back: no later attempt reached it, and a new child would make it again under a new key: check the provider")
+		out = append(out, say(askLeft)+", which stands or may, and nothing says it was given back: "+
+			"no later attempt reached it, and a new child would make it again under a new key: check the provider")
 	}
 	if len(what[askLive]) > 0 {
 		out = append(out, say(askLive)+" may still act, and what it does then no compensation gave back: cancel it or wait until it ends")
@@ -151,8 +152,11 @@ func (v View) childCalls(s Stretch) []Record {
 			continue
 		}
 		for _, r := range x.Records {
-			if (r.Kind == KindCall || r.Kind == KindSpawn) && (x.Attempt == s.Attempt || !slices.ContainsFunc(s.Records, func(o Record) bool { return o.Key == r.Key }) &&
-				!slices.ContainsFunc(out, func(o Record) bool { return o.Key == r.Key })) {
+			if r.Kind != KindCall && r.Kind != KindSpawn {
+				continue
+			}
+			same := func(o Record) bool { return o.Key == r.Key }
+			if x.Attempt == s.Attempt || !slices.ContainsFunc(s.Records, same) && !slices.ContainsFunc(out, same) {
 				out = append(out, r)
 			}
 		}
@@ -227,8 +231,10 @@ func (w childWalk) visit(run RunID, at string) (questions, error) {
 	if err != nil || w.keepDone && v.Status == RunDone { // kept: nothing of it runs again
 		return questions{}, err
 	}
-	if i := slices.IndexFunc(v.Past, func(s Stretch) bool { return s.Continued && s.Pruned != nil && s.Pruned.Took }); i >= 0 && !w.dropSignals {
-		note := fmt.Sprintf("child %s: generation %d (%s) was pruned: the signals it took cannot be offered again; the call will fail, or reset with DropSignals", at, v.Past[i].Generation, run)
+	lost := slices.IndexFunc(v.Past, func(s Stretch) bool { return s.Continued && s.Pruned != nil && s.Pruned.Took })
+	if lost >= 0 && !w.dropSignals {
+		note := fmt.Sprintf("child %s: generation %d (%s) was pruned: the signals it took cannot be offered again; the call will fail, or reset with DropSignals",
+			at, v.Past[lost].Generation, run)
 		return questions{failing: []string{note}}, nil // so nothing of it runs again
 	}
 	found := questions{notes: v.notesOnNoKey(at)}
@@ -329,7 +335,8 @@ func standsNow(read ReadRun, run RunID) (string, error) {
 	h, live := sha256.New(), false
 	err := Standings(read, run, func(s Standing) error {
 		live = live || s.Live
-		_, err := fmt.Fprintf(h, "%s %v %d %d %q %q %v %v %v %v\n", s.Run, s.Gone, s.Generation, s.Attempt, s.Record.Key, s.Record.Request, s.Done, s.GivenBack, s.Reached, s.Pruned)
+		_, err := fmt.Fprintf(h, "%s %v %d %d %q %q %v %v %v %v\n",
+			s.Run, s.Gone, s.Generation, s.Attempt, s.Record.Key, s.Record.Request, s.Done, s.GivenBack, s.Reached, s.Pruned)
 		return err
 	})
 	if err != nil || live {

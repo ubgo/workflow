@@ -112,7 +112,8 @@ func (st *RunState) replacementAdvice(tx Tx, child RunID) (string, error) {
 	case err != nil:
 		return "", err
 	}
-	return fmt.Sprintf("; or reset run %s from %s with %s, which makes a new child that does everything in this one again under new keys", st.Run, req.From, req.requestOptions(nil)), nil
+	return fmt.Sprintf("; or reset run %s from %s with %s, which makes a new child that does everything in this one again under new keys",
+		st.Run, req.From, req.requestOptions(nil)), nil
 }
 
 // noteOtherInput writes on both pages that the call was made with another input
@@ -128,8 +129,10 @@ func (c *childStart) noteOtherInput(now time.Time) error {
 		return err
 	}
 	old := left.kids[0]
-	c.st.note(now, fmt.Sprintf("made with another input than in attempt %d of run %s, whose child %s stays as it is: %s", left.attempt, c.parent.Run, old.run, old.left))
-	c.parent.note(now, fmt.Sprintf("%s was made with another input than in attempt %d, whose child %s stays as it is: %s", c.at.Key, left.attempt, old.run, old.left))
+	c.st.note(now, fmt.Sprintf("made with another input than in attempt %d of run %s, whose child %s stays as it is: %s",
+		left.attempt, c.parent.Run, old.run, old.left))
+	c.parent.note(now, fmt.Sprintf("%s was made with another input than in attempt %d, whose child %s stays as it is: %s",
+		c.at.Key, left.attempt, old.run, old.left))
 	return nil
 }
 
@@ -158,7 +161,8 @@ func (c *childStart) noteDroppedItems(now time.Time) error {
 	if err != nil || len(left.kids) == 0 {
 		return err
 	}
-	c.parent.note(now, fmt.Sprintf("%s was made with another list than in attempt %d, and what only that one had stays as it is: %s", c.at.Key, left.attempt, left.items()))
+	c.parent.note(now, fmt.Sprintf("%s was made with another list than in attempt %d, and what only that one had stays as it is: %s",
+		c.at.Key, left.attempt, left.items()))
 	return nil
 }
 

@@ -148,7 +148,9 @@ func (s *Store) Put(ctx context.Context, run RunID, lease Lease, recs ...Record)
 				st.Seq++
 				r.Seq = st.Seq
 			}
-			if s.opt.stamps && (r.Compensates != "" || r.Kind == KindCall || r.Kind == KindSpawn) { // compared with each other and with when runs ended, so all are read from one clock, not from the host's
+			// These starts are compared with each other and with when runs ended, so all are
+			// read from one clock, not from the host's.
+			if s.opt.stamps && (r.Compensates != "" || r.Kind == KindCall || r.Kind == KindSpawn) {
 				switch {
 				case r.Status == StatusRetry && r.Started.IsZero() && r.Tries == 0 && r.Snoozes == 0:
 					// put back by a pass whose action never ran: its start does
@@ -162,7 +164,10 @@ func (s *Store) Put(ctx context.Context, run RunID, lease Lease, recs ...Record)
 			st.Calls[r.Key] = st.stored(r, input)
 		}
 		if is := st.size(); is.isLong() && !was.isLong() {
-			st.note(s.opt.Now(), fmt.Sprintf("the history is getting long: %d records, %d bytes of results. Every pass reads all of it, and a run stops at its limit (%d records or %d bytes, unless the host set another). Run the work in child runs, or continue as new", is.records, is.bytes, DefaultMaxRecords, DefaultMaxBytes))
+			st.note(s.opt.Now(), fmt.Sprintf("the history is getting long: %d records, %d bytes of results. "+
+				"Every pass reads all of it, and a run stops at its limit (%d records or %d bytes, unless the host set another). "+
+				"Run the work in child runs, or continue as new",
+				is.records, is.bytes, DefaultMaxRecords, DefaultMaxBytes))
 		}
 		return nil
 	})
@@ -230,13 +235,52 @@ func (s *Store) View(ctx context.Context, run RunID) (View, error) {
 }
 
 func (st *RunState) view() View {
-	v := View{Run: st.Run, Flow: st.Flow, Key: st.Key, Label: st.Label, Labels: copyMap(st.Labels), Dry: st.Dry, Status: st.Status, Pin: st.Pin,
-		Version: st.Version, PrevPin: st.PrevPin, Instance: st.Instance, FirstInstance: st.FirstInstance, Generation: st.Generation,
-		Attempt: st.Attempt, Attempts: slices.Clone(st.Attempts), KeyHash: st.KeyHash, StartInput: st.StartInput, StartFP: st.StartFP, Input: st.Input, InputCodec: st.InputCodec, OutputCodec: st.OutputCodec,
-		Writer: st.Writer, Output: st.Output, Err: st.Err, Anchor: st.Anchor, DueAt: st.DueAt, NeedsKey: slices.Clone(st.NeedsKey), Waits: slices.Clone(st.Waits),
-		Progress: st.Progress, Created: st.Created, Ended: st.Ended, LastPass: st.LastPass, CancelAsked: st.CancelAsked, Accepted: maps.Clone(st.Accepted), TimeoutFrom: st.TimeoutFrom, BodyTries: st.BodyTries, BodyDefinite: st.BodyDefinite, BodyErrs: slices.Clone(st.BodyErrs),
-		Declines: copyMap(st.Declines), Children: slices.Clone(st.Children), Records: st.records(), Inputs: map[string][]byte{},
-		Page: slices.Clone(st.Page), LetGo: st.LetGo}
+	v := View{
+		Run:           st.Run,
+		Flow:          st.Flow,
+		Key:           st.Key,
+		Label:         st.Label,
+		Labels:        copyMap(st.Labels),
+		Dry:           st.Dry,
+		Status:        st.Status,
+		Pin:           st.Pin,
+		Version:       st.Version,
+		PrevPin:       st.PrevPin,
+		Instance:      st.Instance,
+		FirstInstance: st.FirstInstance,
+		Generation:    st.Generation,
+		Attempt:       st.Attempt,
+		Attempts:      slices.Clone(st.Attempts),
+		KeyHash:       st.KeyHash,
+		StartInput:    st.StartInput,
+		StartFP:       st.StartFP,
+		Input:         st.Input,
+		InputCodec:    st.InputCodec,
+		OutputCodec:   st.OutputCodec,
+		Writer:        st.Writer,
+		Output:        st.Output,
+		Err:           st.Err,
+		Anchor:        st.Anchor,
+		DueAt:         st.DueAt,
+		NeedsKey:      slices.Clone(st.NeedsKey),
+		Waits:         slices.Clone(st.Waits),
+		Progress:      st.Progress,
+		Created:       st.Created,
+		Ended:         st.Ended,
+		LastPass:      st.LastPass,
+		CancelAsked:   st.CancelAsked,
+		Accepted:      maps.Clone(st.Accepted),
+		TimeoutFrom:   st.TimeoutFrom,
+		BodyTries:     st.BodyTries,
+		BodyDefinite:  st.BodyDefinite,
+		BodyErrs:      slices.Clone(st.BodyErrs),
+		Declines:      copyMap(st.Declines),
+		Children:      slices.Clone(st.Children),
+		Records:       st.records(),
+		Inputs:        map[string][]byte{},
+		Page:          slices.Clone(st.Page),
+		LetGo:         st.LetGo,
+	}
 	if st.Parent != nil {
 		p := *st.Parent
 		v.Parent = &p
@@ -350,7 +394,9 @@ func (s *Store) takeForOperator(st *RunState, req BeginRequest) (Begun, error) {
 // worker never saw comes before its status is looked at, and its version before a
 // resume.
 func (s *Store) takeForPass(tx Tx, st *RunState, req BeginRequest) (Begun, error) {
-	if st.Status == RunRunning && req.Inline && req.Parent == nil && s.isHeld(st.Run) { // a live pass of this process has it: a second pass would run its calls beside the first
+	// A live pass of this process has it: a second pass would run its calls beside
+	// the first.
+	if st.Status == RunRunning && req.Inline && req.Parent == nil && s.isHeld(st.Run) {
 		return Begun{}, fmt.Errorf("%w: run %s is running in this process: wait for its pass to end", ErrLeaseLost, st.Run)
 	}
 	if st.Status == RunRunning && st.CancelAsked { // its worker died before it saw the request
@@ -373,7 +419,8 @@ func (s *Store) takeForPass(tx Tx, st *RunState, req BeginRequest) (Begun, error
 			return Begun{}, err
 		}
 	}
-	if st.Status == RunQueued && (st.Held || st.BodyTries+st.BodySnoozes > 0) && st.DueAt.After(req.Now) && !req.Overdue { // a job between tries, or a run given back for later
+	notYet := st.Held || st.BodyTries+st.BodySnoozes > 0 // given back for later, or a job between tries
+	if st.Status == RunQueued && notYet && st.DueAt.After(req.Now) && !req.Overdue {
 		return st.begun(), nil
 	}
 	st.reclaim(again, req.Now)
@@ -395,10 +442,33 @@ func pinnedError(st *RunState, req BeginRequest) error {
 // newRun is the run of a request, pinned to its version.
 func newRun(req BeginRequest) *RunState {
 	first := NewInstanceID()
-	return &RunState{Schema: SchemaVersion, Run: req.Run, Flow: req.Flow, Key: req.Key, Label: req.Label, Labels: copyMap(req.Labels), Dry: req.Dry,
-		StartInput: req.Input, StartFP: req.InputFP, StartWriter: req.Writer, StartCodec: req.Codec, InputCodec: req.Codec, Input: req.Input, Writer: req.Writer, KeyHash: req.KeyHash,
-		FirstInstance: first, Instance: first, Generation: 1, Attempt: 1, Pin: req.Version, Version: req.Version, Status: RunQueued,
-		Created: req.Now, TimeoutFrom: req.Now, Parent: req.Parent}
+	return &RunState{
+		Schema:        SchemaVersion,
+		Run:           req.Run,
+		Flow:          req.Flow,
+		Key:           req.Key,
+		Label:         req.Label,
+		Labels:        copyMap(req.Labels),
+		Dry:           req.Dry,
+		StartInput:    req.Input,
+		StartFP:       req.InputFP,
+		StartWriter:   req.Writer,
+		StartCodec:    req.Codec,
+		InputCodec:    req.Codec,
+		Input:         req.Input,
+		Writer:        req.Writer,
+		KeyHash:       req.KeyHash,
+		FirstInstance: first,
+		Instance:      first,
+		Generation:    1,
+		Attempt:       1,
+		Pin:           req.Version,
+		Version:       req.Version,
+		Status:        RunQueued,
+		Created:       req.Now,
+		TimeoutFrom:   req.Now,
+		Parent:        req.Parent,
+	}
 }
 
 // checkSame refuses a request that names this run but is not it.
@@ -432,11 +502,39 @@ func (st *RunState) begun() Begun {
 		e := st.BodyErrs[n-1]
 		last = &e
 	}
-	return Begun{Owed: st.owed(), BodyErr: last, BodyCut: st.BodyCut, Status: st.Status, DueAt: st.DueAt, Count: len(st.Calls) + len(st.Signals), Declines: copyMap(st.Declines), Instance: st.Instance,
-		FirstInstance: st.FirstInstance, Generation: st.Generation, Attempt: st.Attempt, Pin: st.Pin, Version: st.Version, PrevPin: st.PrevPin,
-		KeyHash: st.KeyHash, Input: st.Input, Codec: st.InputCodec, Writer: st.Writer, OutputCodec: st.OutputCodec, Dry: st.Dry, Labels: copyMap(st.Labels), BodyTries: st.BodyTries,
-		BodySnoozes: st.BodySnoozes, BodyReclaims: st.BodyReclaims, BodyStarted: st.BodyStarted, TimeoutFrom: st.TimeoutFrom,
-		Key: st.Key, KeepDone: st.KeepDone, DropSignals: st.DropSignals, Output: st.Output, Err: st.Err}
+	return Begun{
+		Owed:          st.owed(),
+		BodyErr:       last,
+		BodyCut:       st.BodyCut,
+		Status:        st.Status,
+		DueAt:         st.DueAt,
+		Count:         len(st.Calls) + len(st.Signals),
+		Declines:      copyMap(st.Declines),
+		Instance:      st.Instance,
+		FirstInstance: st.FirstInstance,
+		Generation:    st.Generation,
+		Attempt:       st.Attempt,
+		Pin:           st.Pin,
+		Version:       st.Version,
+		PrevPin:       st.PrevPin,
+		KeyHash:       st.KeyHash,
+		Input:         st.Input,
+		Codec:         st.InputCodec,
+		Writer:        st.Writer,
+		OutputCodec:   st.OutputCodec,
+		Dry:           st.Dry,
+		Labels:        copyMap(st.Labels),
+		BodyTries:     st.BodyTries,
+		BodySnoozes:   st.BodySnoozes,
+		BodyReclaims:  st.BodyReclaims,
+		BodyStarted:   st.BodyStarted,
+		TimeoutFrom:   st.TimeoutFrom,
+		Key:           st.Key,
+		KeepDone:      st.KeepDone,
+		DropSignals:   st.DropSignals,
+		Output:        st.Output,
+		Err:           st.Err,
+	}
 }
 
 // reclaim counts what a dead holder left running, and clears the events of a
@@ -505,7 +603,11 @@ func (st *RunState) deliver(sig Record) error {
 	n := st.SignalCount[sig.ID]
 	st.SignalCount[sig.ID]++
 	st.Seq++
-	sig.Key, sig.Kind, sig.Status, sig.Seq, sig.Attempt = SignalKey(sig.ID, n), KindSignal, StatusDone, st.Seq, st.Attempt
+	sig.Key = SignalKey(sig.ID, n)
+	sig.Kind = KindSignal
+	sig.Status = StatusDone
+	sig.Seq = st.Seq
+	sig.Attempt = st.Attempt
 	kept := st.stored(sig, nil)
 	if internal && (st.Status == RunCancelled || st.openCall(addr) == nil) { // a done run may be reset, and its open group read again
 		if g := st.generationOf(addr.Instance); g > 0 { // else that generation is pruned: nothing reads what reaches it now
