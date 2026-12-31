@@ -206,7 +206,7 @@ These stay readable, because the store has to find and show runs by them:
 - error text and registered error values
 - the names of flows, actions, signals, queues, schedules and Go types, and call ids
 - run ids and run keys
-- the keys of [`LimitBy`](https://pkg.go.dev/github.com/ubgo/workflow#Flow.LimitBy) and of a rate limit. Those of `LimitBy` stay until the last run that names them is deleted; those of a rate limit, and of a limit that a person or [`MaxOf`](https://pkg.go.dev/github.com/ubgo/workflow/engine#MaxOf) set, stay for good
+- the keys of [`LimitBy`](https://pkg.go.dev/github.com/ubgo/workflow#Flow.LimitBy) and of a rate limit. Those of `LimitBy` stay until the last run that names them is deleted, and those of a limit that a person or [`MaxOf`](https://pkg.go.dev/github.com/ubgo/workflow/engine#MaxOf) set stay for good. Those of a rate limit stay until a prune after the bucket has drained, up to an hour later. With no [`Retention`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Retention) all of them stay
 - the [`DeliveryID`](https://pkg.go.dev/github.com/ubgo/workflow#DeliveryID) of a signal, as long as the run remembers it
 - labels, who started a run (its `Source`), times, statuses and the number of tries
 - the ids of the workers, and who changed the version of a flow and the reason they gave

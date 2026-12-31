@@ -26,7 +26,7 @@
 //   - labels, who started a run (its Source), times and statuses
 //   - the ids of the workers, and who changed the version of a flow and why
 //
-// The key of a limit is still there when its runs are deleted. Never build a run key,
+// The key of a limit can still be there when its runs are deleted. Never build a run key,
 // the key of a limit or a delivery id from an email address, and keep personal data out
 // of errors.
 //

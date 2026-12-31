@@ -43,6 +43,7 @@
 // store so that several workers draw from one bucket. sqlstore.Buckets is one,
 // on the app's database, behind a small adapter the app writes: its methods
 // take plain numbers, since sqlstore does not import this package. It
-// saves the key of a bucket as readable text and never deletes it: use an id, never
-// an email address.
+// saves the key of a bucket as readable text. The key stays until a prune after the
+// bucket has drained, up to an hour later, and for ever with no Retention: use an id,
+// never an email address.
 package ratelimit
