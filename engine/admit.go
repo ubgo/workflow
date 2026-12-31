@@ -32,32 +32,6 @@ func (e *Engine) SetLimit(ctx context.Context, key string, l backend.Limit) erro
 	return nil
 }
 
-// limitStart puts a start's limit keys on it. The backend's Create judges
-// the SkipWhenFull ones in its own write, after the start's key: a key that
-// names a run finds that run, however full its limit is.
-func (e *Engine) limitStart(nr *backend.NewRun, keys []journal.LimitKey) error {
-	if len(keys) == 0 {
-		return nil
-	}
-	if err := e.need(backend.CapLimits); err != nil {
-		return err
-	}
-	nr.Limits = keys
-	return nil
-}
-
-// startKeys are the limit keys of a start: the request's, else a body's
-// here.
-func (e *Engine) startKeys(req workflow.StartRequest) ([]journal.LimitKey, error) {
-	if req.Limits != nil {
-		return req.Limits, nil
-	}
-	if d, ok := e.bodies.toCheck(req.Flow, req.Version); ok {
-		return d.LimitKeys(req.Input)
-	}
-	return nil, nil
-}
-
 // admit wins the run's limit slots under its lease, before its pass. On a
 // backend with the limits ability every run is admitted through Admit, one
 // that names no key too, so a run whose body now names fewer keys gives
