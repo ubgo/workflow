@@ -268,7 +268,7 @@ func continueAs(tx Tx, st *RunState, c Continue, now time.Time) error {
 	if err := cancelAttached(tx, st, EventLine{Msg: "cancelled with its generation", Code: LineCancelledWithGeneration}, now); err != nil {
 		return err
 	}
-	raises := st.declined(0)
+	raises := st.declined(false)
 	st.moveFrom(archiveOptions{DropSignals: true, Continues: true, Children: st.Children}, now)
 	raise(st, raises)
 	st.Children = nil

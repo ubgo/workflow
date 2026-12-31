@@ -137,6 +137,8 @@ courier: key courier~h5e06#0, done: courier-1
 
 An error that is not marked `Permanent` means "nobody knows": the reply may have been lost after the money was taken. The key then stays the same, which is what protects Alice. So mark only what the provider really refused.
 
+One refusal does not move the key: when an older attempt of the run did the work under this very key. The provider took the charge on Friday, forgot the key by Monday, and then said no. A new key could charge a second time, so the key stays, and the preview says "charge#0 was done in attempt 1 and refused in attempt 2". Ask the provider which holds. If Friday's charge is not there, `NextKey` gives the call a new key.
+
 ## A plain job
 
 A flow with no saved calls has nothing to go on from. Running it again returns the failure it had, and does no work. `"~body"` runs the whole function again:

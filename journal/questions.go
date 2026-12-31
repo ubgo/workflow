@@ -298,7 +298,7 @@ func (v View) isAccepted(read ReadRun, run RunID) (bool, error) {
 // askAbout asks about a child, at the path at, that would become a new one
 // while something it did stands or may and no compensation covers it: the new
 // child would make that a second time under a key of its own. A Run does not
-// count, since every attempt makes it again, nor what a later attempt reached.
+// count, since every attempt makes it again, nor what a later attempt settled (Stand.Reached).
 // A run that was asked to stop is waited for: a plan asks the child to stop
 // before the call is made again.
 func (w childWalk) askAbout(run RunID, at string, above compensationClaim) (questions, error) {

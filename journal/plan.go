@@ -22,11 +22,13 @@ type ResetPlan struct {
 	Effects []Effect
 	// Notes are what else an operator should know: the effects inside the
 	// children that start again that are sent again with nothing to dedupe
-	// them, and those that get a new key.
+	// them, and those that get a new key. A call that was refused under a key
+	// that did its work in an older attempt keeps the key, and a note says so.
 	Notes []string
 	// Unknown are the effects of older attempts whose outcome nobody knows and
-	// that no later attempt asked for again, "charge#0 of attempt 1": the same
-	// call with another input is another request. Ask the provider about them.
+	// that no later attempt asked for again under the same key, "charge#0 of
+	// attempt 1". The same call with another input or a new key, or one that sends
+	// no key, is another request. Ask the provider about them.
 	Unknown []string
 	// Raises are the identities whose decline count the reset raises.
 	Raises []string
@@ -113,7 +115,8 @@ type planner struct {
 	from  Record            // the call at the reset point; the zero Record: the start
 	named map[string]Record // what NextKey can name, by key: see callsByKey
 	next  map[string]bool   // the identities that NextKey gives a new key
-	raise map[string]bool   // the identities whose decline count goes up: next, and what was declined
+	raise map[string]bool   // the identities whose decline count goes up: next, and what was declined and is not held
+	held  []heldKey         // the declined keys that stay as they are, of what runs again
 }
 
 // newPlanner checks the reset point and NextKey, and works out which keys change.
@@ -129,12 +132,20 @@ func newPlanner(v View, req ResetRequest, read ReadRun) (*planner, error) {
 		return nil, err
 	}
 	p.raise = maps.Clone(p.next)
+	held := v.heldIn(v.stretches()[0])
+	declined := func(id string) {
+		if h := held[id]; h.done == 0 {
+			p.raise[id] = true
+		} else if !p.next[id] {
+			p.held = append(p.held, h)
+		}
+	}
 	if job && v.BodyEnd == BodyNo { // as a start again by a parent judges it
-		p.raise[BodyKey(v.Instance)] = true
+		declined(BodyKey(v.Instance))
 	}
 	for _, r := range p.calls {
 		if r.raisesFrom(p.from.Seq) {
-			p.raise[r.Request] = true
+			declined(r.Request)
 		}
 	}
 	return p, nil
@@ -226,6 +237,9 @@ func (p *planner) run(out *ResetPlan) (resetSteps, error) {
 		return steps, err
 	}
 	out.Raises = slices.Sorted(maps.Keys(p.raise))
+	for _, h := range p.held {
+		out.Notes = append(out.Notes, h.says("")+". NextKey with "+h.call+" sends a new one, which does it a second time if it stands")
+	}
 	left, err := p.notesOnLeft()
 	if out.Notes = append(out.Notes, left...); err != nil {
 		return steps, err

@@ -31,6 +31,7 @@ var resetCases = slices.Concat(
 		{"a reset keeps what came before and sends the old keys again", resetSendsTheOldKeysAgain},
 		{"keys stay the same over many resets, from any point", keysStayTheSameOverResets},
 		{"a definite decline moves the key on, an unknown outcome does not", definiteDeclineMovesTheKeyOn},
+		{"a decline under a key that did its work before leaves the key as it is", declineAfterTheWorkKeepsTheKey},
 		{"a decline of one input never moves another input's key", declineMovesNoOtherInputsKey},
 		{"a shifted list moves no other item's key", shiftedListMovesNoKey},
 		{"a Run's key is new at each reset, and its record keeps its own", runCallsKeyIsNewAtEachReset},
@@ -87,6 +88,40 @@ func definiteDeclineMovesTheKeyOn(s *suite) {
 	k := s.world.keysOf("charge 42")
 	s.equal("after the decline", k[1], k[0]+"~d1")
 	s.equal("after the unknown outcome", k[2], k[1])
+}
+
+// declineAfterTheWorkKeepsTheKey: the provider did the charge, forgot the key, and
+// then refused it. For the run's own call and for a child that starts again.
+func declineAfterTheWorkKeepsTheKey(s *suite) {
+	child := s.payFlow()
+	fl := workflow.Define("twice", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Call(ctx, "pay", child, "kid"); err != nil {
+			return "", err
+		}
+		if _, err := do(ctx, "charge", s.keyed("charge"), in); err != nil {
+			return "", err
+		}
+		return do(ctx, "ship", s.keyed("ship"), in)
+	})
+	no := workflow.Permanent(errBoom)
+	s.world.failNext("ship", errBoom)
+	stops(s, fl, "o", "42", workflow.StatusFailed)
+	s.world.failNext("charge", no)
+	s.mustReset("o", journal.ResetRequest{From: "charge#0"})
+	stops(s, fl, "o", "42", workflow.StatusFailed)
+	s.mustReset("o", journal.ResetRequest{From: "charge#0"})
+	s.world.failNext("ship", errBoom)
+	stops(s, fl, "o", "42", workflow.StatusFailed)
+	k := s.world.keysOf("charge 42")
+	s.equal("the same key after the refusal", fmt.Sprint(len(k), k[1] == k[0], k[2] == k[0]), "3 true true")
+
+	s.world.failNext("charge", no)
+	s.mustReset("o", journal.ResetRequest{From: "pay#0"})
+	stops(s, fl, "o", "42", workflow.StatusFailed)
+	s.mustReset("o", journal.ResetRequest{From: "pay#0"})
+	done(s, fl, "o", "42")
+	k = s.world.keysOf("charge kid")
+	s.equal("the same key in the child", fmt.Sprint(len(k), k[1] == k[0], k[2] == k[0]), "3 true true")
 }
 
 func declineMovesNoOtherInputsKey(s *suite) {

@@ -3,7 +3,9 @@ package journal
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -113,22 +115,96 @@ func raise(st *RunState, identities []string) {
 }
 
 // raisesFrom reports whether a reset that makes the calls from seq on again gives
-// this one a new key: its last outcome was a definite no.
+// this one a new key, unless it is held (heldIn): its last outcome was a definite no.
 func (r Record) raisesFrom(seq int64) bool {
 	return r.Seq >= seq && r.Kind == KindDo && r.Declined() && r.Request != ""
 }
 
-// declined are the identities of the current requests created at or after seq
-// whose last outcome was a definite no.
-func (st *RunState) declined(seq int64) []string {
+// declined are the identities that get a new key when the run's calls, and with body
+// the body of a plain job, are made again: their last outcome was a definite no, and
+// they are not held.
+func (st *RunState) declined(body bool) []string {
 	var out []string
 	for _, c := range st.Calls {
-		if c.Record.raisesFrom(seq) {
+		if c.Record.raisesFrom(0) {
 			out = append(out, c.Record.Request)
 		}
 	}
+	if body {
+		out = append(out, BodyKey(st.Instance))
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	v := st.view()
+	held := v.heldIn(v.stretches()[0])
+	out = slices.DeleteFunc(out, func(id string) bool { return held[id].done != 0 })
 	slices.Sort(out)
 	return out
+}
+
+// heldKey is a key that did its work in one attempt and got a definite no in a later
+// one: the provider had forgotten it. A new key could do the work a second time, so
+// only NextKey gives one, for who has asked the provider.
+type heldKey struct {
+	id            string // the identity
+	call          string // the call that got the no; FromBody: the body
+	key           string // as it was sent
+	done, refused int    // the attempts
+}
+
+// heldIn are the held keys among the definite answers of a stretch, by identity.
+// What was given back does not stand, so it holds no key.
+func (v View) heldIn(g Stretch) map[string]heldKey {
+	refused := map[string]string{} // the identity of each key
+	calls := map[string]string{}
+	for _, r := range g.Records {
+		if r.Kind == KindDo && r.Declined() && r.hasMatchedKey() {
+			refused[g.SentKey(r)], calls[r.Request] = r.Request, r.Key
+		}
+	}
+	if g.BodyEnd == BodyNo {
+		id := BodyKey(g.Instance)
+		refused[g.BodyKey], calls[id] = id, FromBody
+	}
+	if len(refused) == 0 {
+		return nil
+	}
+	out := map[string]heldKey{}
+	note := func(key string, attempt int) {
+		if id := refused[key]; id != "" && out[id].done == 0 {
+			out[id] = heldKey{id: id, call: calls[id], key: key, done: attempt, refused: g.Attempt}
+		}
+	}
+	for _, s := range v.stretches() {
+		if s.Instance != g.Instance || s.Attempt >= g.Attempt {
+			continue
+		}
+		for _, r := range s.Records {
+			if r.Status == StatusDone && r.isStandingEffect() && r.hasMatchedKey() && !v.isGivenBack(r, s) {
+				note(s.SentKey(r), s.Attempt)
+			}
+		}
+		if s.BodyEnd == BodyDone && s.BodyKeyed {
+			note(s.BodyKey, s.Attempt)
+		}
+	}
+	return out
+}
+
+// says is a line of a plan about a held key. of tells the generation, or is "".
+func (h heldKey) says(of string) string {
+	what := h.call
+	if what == FromBody {
+		what = "the body"
+	}
+	return fmt.Sprintf("%s%s was done in attempt %d and refused in attempt %d under one key, so it keeps that key: ask the provider which of the two holds",
+		what, of, h.done, h.refused)
+}
+
+// sortedHeld are held keys in the order of their calls' names.
+func sortedHeld(held map[string]heldKey) []heldKey {
+	return slices.SortedFunc(maps.Values(held), func(a, b heldKey) int { return strings.Compare(a.call, b.call) })
 }
 
 // archiveOptions say what moveFrom moves to the history, and why.

@@ -130,3 +130,117 @@ func TestWaysKeepDropSignals(t *testing.T) {
 		t.Errorf("the ways are %+v", f.Ways)
 	}
 }
+
+// older is an attempt of the runs that view makes.
+func older(n int, recs ...Record) Stretch {
+	return Stretch{Instance: "i", Generation: 1, Attempt: n, Called: true, Records: recs}
+}
+
+// A call was done under a key, and a later attempt was refused under it: the provider
+// had forgotten the key. A new key could do it a second time, so the reset keeps the
+// key and the plan says why. NextKey still gives a new one.
+func TestARefusalAfterTheWorkWasDoneKeepsTheKey(t *testing.T) {
+	const id = "i/charge~h0#0"
+	refused := rec(3, "charge#0", StatusFailed, keyed, definite, attempt(3))
+	given := rec(2, "refund#0", StatusDone, keyed, undoes("charge#0"))
+	for name, c := range map[string]struct {
+		past   []Stretch
+		req    ResetRequest
+		newKey string
+		says   bool
+	}{
+		"done before":                   {[]Stretch{older(1, rec(1, "charge#0", StatusDone, keyed)), older(2)}, ResetRequest{}, id, true},
+		"done before, with NextKey":     {[]Stretch{older(1, rec(1, "charge#0", StatusDone, keyed))}, ResetRequest{NextKey: []string{"charge#0"}}, id + "~d1", false},
+		"never done":                    {[]Stretch{older(1, rec(1, "charge#0", StatusFailed, keyed))}, ResetRequest{}, id + "~d1", false},
+		"done under another key":        {[]Stretch{{Instance: "i", Generation: 1, Attempt: 1, Called: true, Declines: map[string]int{id: 4}, Records: []Record{rec(1, "charge#0", StatusDone, keyed)}}}, ResetRequest{}, id + "~d1", false},
+		"done in another generation":    {[]Stretch{{Instance: "j", Generation: 1, Attempt: 1, Called: true, Records: []Record{rec(1, "charge#0", StatusDone, keyed)}}}, ResetRequest{}, id + "~d1", false},
+		"done before and given back":    {[]Stretch{older(1, rec(1, "charge#0", StatusDone, keyed), given)}, ResetRequest{}, id + "~d1", false},
+		"done before, with no such key": {[]Stretch{older(1, rec(1, "charge#0", StatusDone))}, ResetRequest{}, id + "~d1", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			v := view(refused)
+			v.Attempt, v.Past = 3, c.past
+			p, err := newPlanner(v, ResetRequest{From: "charge#0", NextKey: c.req.NextKey}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := p.plannedCalls()[0].NewKey; got != c.newKey {
+				t.Errorf("the key is %s, want %s", got, c.newKey)
+			}
+			if says := len(p.held) == 1; says != c.says {
+				t.Errorf("a line about the key: %v, want %v", says, c.says)
+			}
+		})
+	}
+	v := view(refused)
+	v.Attempt, v.Past = 3, []Stretch{older(1, rec(1, "charge#0", StatusDone, keyed)), older(2)}
+	p, err := PlanReset(v, ResetRequest{From: "charge#0"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if notes := strings.Join(p.Notes, "\n"); !strings.Contains(notes, "charge#0 was done in attempt 1 and refused in attempt 3") || len(p.Raises) != 0 {
+		t.Errorf("the plan raises %v and says %q", p.Raises, notes)
+	}
+}
+
+// The body of a plain job that was done with its key, and then refused under it.
+func TestARefusedBodyKeepsTheKeyItWorkedUnder(t *testing.T) {
+	for name, c := range map[string]struct {
+		keyed  bool
+		raises int
+	}{"it read its key": {true, 0}, "it never read its key": {false, 1}} {
+		v := View{Run: "r", Status: RunFailed, Instance: "i", Generation: 1, Attempt: 2, BodyKey: "i/~body", BodyEnd: BodyNo, BodyKeyed: true,
+			Past: []Stretch{{Instance: "i", Generation: 1, Attempt: 1, BodyKey: "i/~body", BodyEnd: BodyDone, BodyKeyed: c.keyed}}}
+		p, err := PlanReset(v, ResetRequest{From: FromBody}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if said := strings.Contains(strings.Join(p.Notes, "\n"), "the body was done in attempt 1"); len(p.Raises) != c.raises || said != (c.raises == 0) {
+			t.Errorf("%s: raises %v, notes %q", name, p.Raises, p.Notes)
+		}
+	}
+}
+
+// What a child did in an older attempt stands beside a later no that does not speak for
+// it: one under another key, one with no key at all, or one of a provider that had
+// forgotten the key. A reset that may give the call another input says that it stays.
+func TestAPlanSaysWhatAChildLeavesBehindAfterANo(t *testing.T) {
+	for name, c := range map[string]struct {
+		change   []func(*Record)
+		declines map[string]int
+	}{
+		"under another key": {[]func(*Record){keyed}, map[string]int{"i/pay~h0#0": 1}},
+		"without a key":     {nil, nil},
+		"under one key":     {[]func(*Record){keyed}, nil},
+	} {
+		kid := View{Run: "kid", Key: "id", Status: RunFailed, Instance: "i", Generation: 1, Attempt: 2, Declines: c.declines,
+			Records: []Record{rec(2, "pay#0", StatusFailed, append(c.change, definite, attempt(2))...)}, Past: []Stretch{older(1, rec(1, "pay#0", StatusDone, c.change...))}}
+		top := view(rec(1, "price#0", StatusDone, keyed), rec(2, "k#0", StatusFailed, func(r *Record) { r.Kind, r.Request = KindCall, "id" }))
+		top.Children = []ChildLink{{Run: "kid", Record: "k#0", Identity: "id"}}
+		p, err := PlanReset(top, ResetRequest{From: "price#0"}, func(RunID) (View, error) { return kid, nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		notes := strings.Join(p.Notes, "\n")
+		if !strings.Contains(notes, "k#0 with another input leaves child kid as it is: pay#0 stands") {
+			t.Errorf("%s: attempt 1 of the child paid, and the plan does not say that this stays: %q", name, notes)
+		}
+		if said := strings.Contains(notes, "child k#0: pay#0 was done in attempt 1 and refused in attempt 2"); said != (name == "under one key") {
+			t.Errorf("%s: the plan says of the child's key: %q", name, notes)
+		}
+	}
+}
+
+// A try under the old key is not settled by one under a new key.
+func TestPlanUnknownUnderTheOldKey(t *testing.T) {
+	v := view(rec(2, "charge#0", StatusDone, keyed, attempt(2)), rec(3, "ship#0", StatusFailed, keyed, attempt(2)))
+	v.Declines = map[string]int{"i/charge~h0#0": 1}
+	v.Attempt, v.Past = 2, []Stretch{older(1, rec(1, "charge#0", StatusFailed, keyed))}
+	p, err := PlanReset(v, ResetRequest{From: "ship#0"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(p.Unknown, []string{"charge#0 of attempt 1"}) {
+		t.Errorf("nobody knows what charge#0 of attempt 1 did under its own key; the plan lists %q", p.Unknown)
+	}
+}

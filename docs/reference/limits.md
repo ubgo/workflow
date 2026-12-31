@@ -19,7 +19,7 @@ What the library does not do, and the numbers at which it stops. Read it once be
 | How long a kept key is kept, when runs are pruned | 90 days | [`KeptKeys`](https://pkg.go.dev/github.com/ubgo/workflow/engine#KeptKeys) |
 | Payloads encrypted with one key | 2^32 | change the key before |
 
-A run that reaches the size of its history fails, and says so. There is no warning before. A flow that lives for months should go on in a fresh history now and then, see [Runs that live for months](../concepts/waiting.md#runs-that-live-for-months).
+A run that reaches the size of its history fails, and says so. Long before, at 2,000 records or 4 MiB, a line on the run's page warns of it. A flow that lives for months should go on in a fresh history now and then, see [Runs that live for months](../concepts/waiting.md#runs-that-live-for-months).
 
 ## A call can happen twice
 

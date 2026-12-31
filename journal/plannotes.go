@@ -137,7 +137,7 @@ func (p *planner) equalTo(r Record) []string {
 }
 
 // unknownBefore names what the generation's older attempts did whose outcome
-// nobody knows, and that no later attempt asked for again.
+// nobody knows, and that no later attempt asked for again under the same key.
 func (p *planner) unknownBefore() []string {
 	var out []string
 	for _, s := range p.view.Stands() {
@@ -174,11 +174,16 @@ func (v View) notesOnNoKey(at string) (notes []string) {
 	note := func(what string, a ...any) { notes = append(notes, "child "+at+": "+fmt.Sprintf(what, a...)) }
 	var holds []string
 	for _, g := range v.generations() {
-		if end := g.Trace(); end != "" && end != BodyNo && !g.BodyKeyed {
-			of := ""
-			if v.Generation > 1 {
-				of = " of generation " + strconv.Itoa(g.Generation)
+		of := ""
+		if v.Generation > 1 {
+			of = " of generation " + strconv.Itoa(g.Generation)
+		}
+		for _, h := range sortedHeld(v.heldIn(g)) {
+			if h.key == WithDecline(h.id, v.Declines[h.id]) { // else a later attempt has a new one already
+				note("%s", h.says(of))
 			}
+		}
+		if end := g.Trace(); end != "" && end != BodyNo && !g.BodyKeyed {
 			note("the body%s ran, saved no call and never read its key: what it did is done again", of)
 		} else if g.Generation > 1 && (end == BodyDone || end == BodyUnknown) {
 			holds = append(holds, "the body of generation "+strconv.Itoa(g.Generation))
@@ -366,6 +371,7 @@ func (b leftBehind) items() string {
 // else.
 func whatStands(read ReadRun, l ChildLink, above compensationClaim) (string, error) {
 	var live, out []string
+	named := map[string]bool{}
 	err := standingWalk{read, func(s Standing) error {
 		who := cmp.Or(s.Path, "it")
 		switch {
@@ -391,6 +397,10 @@ func whatStands(read ReadRun, l ChildLink, above compensationClaim) (string, err
 		case s.Body():
 			name = "the work of its body"
 		}
+		if named[name] { // a later attempt, told first, did it too
+			name += fmt.Sprintf(" in attempt %d", s.Attempt)
+		}
+		named[name] = true
 		how := " stands"
 		if !s.Done {
 			how = " may stand"

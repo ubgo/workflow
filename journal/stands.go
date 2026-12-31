@@ -25,8 +25,9 @@ type Stand struct {
 	Done bool
 	// GivenBack: it was compensated, and every compensation of it is known done.
 	GivenBack bool
-	// Reached: a later attempt made the same request again, or ran the same
-	// body to where it had its effect.
+	// Reached: a later attempt sent the same request again under the same key, and
+	// did it or may have, so it speaks for this one, or it ran the same body to where it had its
+	// effect. A try without a key is never settled by a later one.
 	Reached bool
 	// Pruned: its generation was pruned, so nobody can say what of it stands,
 	// only that something does or may.
@@ -44,7 +45,7 @@ func (s Stand) Body() bool { return s.Record.Key == "" && !s.Pruned }
 func (v View) Stands() []Stand {
 	var out []Stand
 	no := declinedKeys{}
-	later := map[string]bool{} // the requests a newer stretch made
+	later := map[string]bool{} // the keys of what newer stretches did, or may have: a no settles nothing that was done
 	bodies := reachedBodies{}
 	for _, s := range v.stretches() {
 		at := Stand{Generation: s.Generation, Attempt: s.Attempt}
@@ -56,15 +57,17 @@ func (v View) Stands() []Stand {
 			continue
 		}
 		no.add(s)
+		var sent []string
 		for _, r := range s.Records {
 			if !r.isStandingEffect() || r.Status != StatusDone && no.answers(r, s) {
 				continue
 			}
 			x := at
 			x.Record, x.Done, x.GivenBack = r, r.Status == StatusDone, v.isGivenBack(r, s)
-			x.Reached = r.Request != "" && later[r.Request]
 			if r.hasMatchedKey() {
 				x.sent = s.SentKey(r)
+				x.Reached = later[x.sent]
+				sent = append(sent, x.sent)
 			}
 			out = append(out, x)
 		}
@@ -76,13 +79,13 @@ func (v View) Stands() []Stand {
 			}
 			out = append(out, x)
 		}
-		for _, r := range s.Records {
-			later[r.Request] = true
+		for _, key := range sent {
+			later[key] = true
 		}
 		if s.BodyEnd == BodyNo { // the answer of the whole job, also when it never read its key (owed asks more)
 			no[s.BodyKey] = true
 		}
-		bodies.add(s.BodyKey, s.BodyEnd, s.Called)
+		bodies.add(s)
 	}
 	return out
 }
@@ -134,20 +137,20 @@ func sentKey(r Record, declines map[string]int) string {
 // needs to count as made again.
 type reachedBodies map[string]struct{ done, called bool }
 
-func (b reachedBodies) add(key string, end BodyEnd, called bool) {
-	if key == "" {
+func (b reachedBodies) add(s Stretch) {
+	if s.BodyKey == "" {
 		return
 	}
-	r := b[key]
-	r.done, r.called = r.done || end == BodyDone, r.called || called
-	b[key] = r
+	r := b[s.BodyKey]
+	r.done, r.called = r.done || s.BodyEnd == BodyDone && s.BodyKeyed, r.called || s.Called
+	b[s.BodyKey] = r
 }
 
 // hasMissed reports whether no later attempt reached the work of a stretch's
 // body: a body that began and failed before it sent anything reaches nothing.
 func (b reachedBodies) hasMissed(s Stretch) bool {
 	later := b[s.BodyKey]
-	return !later.done && (s.Trace() == BodyDone || !later.called)
+	return !(later.done && s.BodyKeyed) && (s.Trace() == BodyDone || !later.called)
 }
 
 // isLive reports whether a run may still act.
