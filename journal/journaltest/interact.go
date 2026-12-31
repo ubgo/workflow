@@ -107,6 +107,7 @@ var interactStories = []string{
 	"timed out call", "resets in a row", "refund by order", "spawned refund",
 	"charge closed after the work", "refund closed after the work", "job closed after the work",
 	"paid another way", "given back and paid another way", "believed a no",
+	"charge of a later generation",
 	"key forgotten", "refused after done", "left with another input",
 }
 

@@ -172,6 +172,9 @@ func (s *story) untold(v journal.View, req journal.ResetRequest) string {
 			if missing := s.refusedBelow(s.view(string(l.Run)), req.KeepDone, says); missing != "" && !named(c.Key) {
 				return missing + ", and " + plan
 			}
+			if missing := s.laterGenerationOf(s.view(string(l.Run)), req.KeepDone, says); missing != "" && !named(c.Key) {
+				return missing + ", and " + plan
+			}
 		}
 	}
 	return ""
@@ -188,6 +191,33 @@ func (s *story) leftBelow(children []journal.ChildLink) string {
 						return key
 					}
 				}
+			}
+		}
+	}
+	return ""
+}
+
+// laterGenerationOf says which charge of a later generation of a child that starts again
+// the plan does not name, "" for none: that generation may come with another input, and
+// then the charge stays beside a new one (the bank is locked).
+func (s *story) laterGenerationOf(v journal.View, keepDone bool, says func(...string) bool) string {
+	if v.Run == "" || !v.Status.Stopped() || keepDone && v.Status == journal.RunDone {
+		return ""
+	}
+	seen := map[string]bool{}
+	for _, g := range newestFirst(v) {
+		if seen[g.Instance] || g.Generation == 1 {
+			continue
+		}
+		seen[g.Instance] = true
+		for _, r := range g.Records {
+			key := sentAs(g, r)
+			if r.Kind != journal.KindDo || r.Compensates != "" || len(s.bank.standing(key)) == 0 || !knownOf(v, g.Instance, key).stand() {
+				continue
+			}
+			s.count["charge of a later generation"]++
+			if !says(fmt.Sprintf("g%d/%s", g.Generation, r.Key)) && !says(r.Key, fmt.Sprintf("generation %d", g.Generation)) {
+				return fmt.Sprintf("%s of generation %d of child %s stands under %s", r.Key, g.Generation, v.Run, key)
 			}
 		}
 	}
