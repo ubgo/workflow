@@ -74,13 +74,20 @@ func (a *Admin) Schedule(ctx context.Context, flow, name string) (Schedule, erro
 	return Schedule{}, fmt.Errorf("%w: schedule %s of flow %s", workflow.ErrNotFound, name, flow)
 }
 
-// PauseSchedule stops (paused true) or restarts a schedule's ticks.
-func (a *Admin) PauseSchedule(ctx context.Context, flow, name string, paused bool) error {
+// PauseSchedule stops a schedule's ticks until ResumeSchedule. Pausing twice is
+// no error; a schedule that does not exist is workflow.ErrNotFound.
+func (a *Admin) PauseSchedule(ctx context.Context, flow, name string) error {
 	if _, err := a.Schedule(ctx, flow, name); err != nil {
 		return err
 	}
-	if paused {
-		return a.eng.PauseSchedule(ctx, flow, name)
+	return a.eng.PauseSchedule(ctx, flow, name)
+}
+
+// ResumeSchedule lets a paused schedule tick again. Its misfire policy says
+// what becomes of the ticks it missed. Its errors are those of PauseSchedule.
+func (a *Admin) ResumeSchedule(ctx context.Context, flow, name string) error {
+	if _, err := a.Schedule(ctx, flow, name); err != nil {
+		return err
 	}
 	return a.eng.ResumeSchedule(ctx, flow, name)
 }

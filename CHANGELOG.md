@@ -39,6 +39,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - The log line about unserved runs counts the runs that the metric `workflow.runs.unserved` counts: failed and changed runs are left out.
 - `recorder`, `admin`: an option says With, as in the packages beside them: `recorder.WithClock`, `WithBuffer`, `WithOutputs`, `WithInputs`, `WithEvents`, `WithRedactor` (was `Redact`), `WithOnError`, and of the reconciler `WithEvery`, `WithPageSize`, `WithPages`, `WithOnlyFlow`, `WithRetention` (was `Retain`); `admin.WithQueueScan` and `WithNodesWithin`.
 - `admin`: the type `Pausing` is `PauseState`, and `SetVersion` is `VersionChangeRequest`. The JSON is the same.
+- `admin`: `Admin.PauseSchedule` only pauses, and the new `Admin.ResumeSchedule` lets the schedule go on. One method did both, with a `bool` that said which.
 - `lib/ratelimit`: the function `Take` that a flow calls is `Hold`, and the method `Limit.Wait`, which never waited, is `Limit.TryTake`. A run under way goes on: the ids of its saved calls are the same. `Option` is a `func(*Limit)`.
 - `cron`: the readers that a schedule never used moved to `x/cronext`, a new module of experiments: `ParseExtended`, `ParseSeconds`, `ParseYear`, `Hash`, `Fields`, `FieldsOf`, `DescribeSeconds` and `Parser`. `Extended` is `cronext.ParseExtended`. `cron.Describe` reads what `cron.Parse` reads; `cronext.Describe` also reads L, W and #.
 - `undo`: `UndoPlan` is `Preview`.

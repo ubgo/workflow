@@ -49,7 +49,7 @@ func changesIn(t *testing.T) (a *admin.Admin, changed workflow.RunID, changes []
 			wd.idle()
 		}
 	}
-	err := errors.Join(wd.eng.PauseSchedule(ctx, "order", "paused"), a.Pause(ctx, backend.PauseTarget{Queue: "held"}))
+	err := errors.Join(a.PauseSchedule(ctx, "order", "paused"), a.Pause(ctx, backend.PauseTarget{Queue: "held"}))
 	if err != nil {
 		t.Fatal(err)
 	}

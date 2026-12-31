@@ -1,6 +1,9 @@
 package admin
 
-import "net/http"
+import (
+	"context"
+	"net/http"
+)
 
 func (h *handler[P]) schedules(r *http.Request) (map[string]any, error) {
 	s, err := h.a.Schedules(r.Context())
@@ -11,7 +14,8 @@ func (h *handler[P]) schedule(r *http.Request) (Schedule, error) {
 	return h.a.Schedule(r.Context(), r.PathValue("flow"), r.PathValue("name"))
 }
 
-func (h *handler[P]) pauseSchedule(action Action, paused bool) http.HandlerFunc {
+// scheduleOp serves a schedule's change that takes no options.
+func (h *handler[P]) scheduleOp(action Action, op func(ctx context.Context, flow, name string) error) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		flow, name := r.PathValue("flow"), r.PathValue("name")
 		if !h.authorize(w, r, action, scheduleResource(r)) {
@@ -21,7 +25,7 @@ func (h *handler[P]) pauseSchedule(action Action, paused bool) http.HandlerFunc 
 		if !readJSON(w, r, &empty) {
 			return
 		}
-		if err := h.a.PauseSchedule(r.Context(), flow, name, paused); err != nil {
+		if err := op(r.Context(), flow, name); err != nil {
 			h.fail(w, r, err)
 			return
 		}
