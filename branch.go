@@ -13,9 +13,6 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// GoOption is an option of Go. It has no member yet.
-type GoOption interface{ goOpt() }
-
 // Future is a branch started with Go.
 type Future[T any] struct {
 	p       *pass
@@ -33,7 +30,7 @@ type Future[T any] struct {
 // work that waits is a child run. A retry backoff unwinds its own branch only.
 // An id used inside a branch is unique in the generation. Go saves no record
 // of its own: the calls inside it are the history.
-func Go[T any](ctx Ctx, fn func(ctx Ctx) (T, error), opts ...GoOption) *Future[T] {
+func Go[T any](ctx Ctx, fn func(ctx Ctx) (T, error)) *Future[T] {
 	u := &Future[T]{done: make(chan struct{})}
 	fail := func(err error) *Future[T] {
 		u.err, u.ended = err, true

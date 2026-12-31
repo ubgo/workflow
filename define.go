@@ -257,9 +257,6 @@ func (fl Flow[In, Out]) CheckSignal(name string, payload []byte) error {
 	return fmt.Errorf("%w: flow %s, signal %s", ErrUnknownSignal, fl.Name(), name)
 }
 
-// ContinueOption is an option of ContinueAsNew. It has no member yet.
-type ContinueOption interface{ continueOpt() }
-
 // ContinueAsNew ends this generation of the run and starts the next one with
 // this input: the same run, ref and key, an empty history, and every kept
 // signal no wait took. It acts like a return: it never comes back to the body,
@@ -270,7 +267,7 @@ type ContinueOption interface{ continueOpt() }
 //
 // It returns an error only for misuse: a call in a Go branch, another flow, an
 // input that does not encode.
-func (fl Flow[In, Out]) ContinueAsNew(ctx Ctx, in In, opts ...ContinueOption) error {
+func (fl Flow[In, Out]) ContinueAsNew(ctx Ctx, in In) error {
 	sc, err := scopeOf(ctx)
 	if err != nil {
 		return err

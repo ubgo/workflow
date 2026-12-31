@@ -835,12 +835,9 @@ func savedResult[T any](p *pass, r journal.Record) (T, error) {
 	return v, nil
 }
 
-// SleepOption is an option of Sleep. It has no member yet.
-type SleepOption interface{ sleepOpt() }
-
 // Sleep parks the run until d after the moment the call is first reached, by
 // the host's clock. No worker is held meanwhile.
-func Sleep(ctx Ctx, id string, d time.Duration, opts ...SleepOption) error {
+func Sleep(ctx Ctx, id string, d time.Duration) error {
 	m, err := begin(ctx, call{id: id, kind: journal.KindSleep})
 	if err != nil {
 		return err

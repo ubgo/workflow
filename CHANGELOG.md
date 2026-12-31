@@ -14,6 +14,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 - Docs: `Progress` says when its value is seen: when the run waits or ends, not in the middle of a call. The code did this before too.
 - `sqlstore`: a job of a plain flow takes about 15 statements in its transactions in place of 26. No table changes.
+- `Go`, `Sleep` and `ContinueAsNew` take no options any more: `GoOption`, `SleepOption` and `ContinueOption` had no member and are gone. No call changes.
 - A `Start` that fails with `ErrKeyConflict` returns the handle of the run that has the key, as it does with `ErrExists`.
 - A `Start` with `WithSignal` whose key's run ends before the signal reaches it starts a new run with the signal, unless the key is kept. It returned `ErrRunEnded`.
 - The log line about unserved runs counts the runs that the metric `workflow.runs.unserved` counts: failed and changed runs are left out.
