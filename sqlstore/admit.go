@@ -16,14 +16,8 @@ import (
 // same transaction: its lease ends and no try is counted, and it ends there
 // when it was asked to cancel.
 func (b *Backend) Admit(ctx context.Context, a backend.Admission) (ok bool, cs []journal.Change, err error) {
-	relock := false // set when a first try found it must end the run
 	err = b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
 		ok, cs = false, nil
-		if relock { // it ends here, so its subtree comes first (design 6.5)
-			if _, err := x.lockTree(a.Run); err != nil {
-				return err
-			}
-		}
 		st, err := x.Run(a.Run)
 		if err != nil {
 			return err
@@ -36,7 +30,7 @@ func (b *Backend) Admit(ctx context.Context, a backend.Admission) (ok bool, cs [
 		if ok, err = x.admit(a); err != nil || ok {
 			return err
 		}
-		cs, err = b.settle(ctx, x, a.Lease, journal.Settlement{Run: a.Run, Abandon: true, Unbegun: true}, &relock)
+		cs, err = b.settle(ctx, x, a.Lease, journal.Settlement{Run: a.Run, Abandon: true, Unbegun: true})
 		return err
 	})
 	cs, err = committed(cs, err)

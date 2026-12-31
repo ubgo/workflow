@@ -9,29 +9,26 @@ import (
 
 // Settle implements backend.Backend.
 func (b *Backend) Settle(ctx context.Context, lease journal.Lease, s journal.Settlement) (cs []journal.Change, err error) {
-	relock := false // set when a first try found the subtree must be locked first
 	err = b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
 		x.peekDown()
-		cs, err = b.settle(ctx, x, lease, s, &relock)
+		cs, err = b.settle(ctx, x, lease, s)
 		return err
 	})
 	return committed(cs, err)
 }
 
-// settle is Settle inside a transaction: the journal's rule, then the
-// slots a parked run lets go (a run that stopped gives back every slot
-// when the transaction saves).
+// settle is Settle inside a transaction: the journal's rule, then the slots a
+// parked run lets go. A run that stopped gives back every slot when the
+// transaction saves.
 //
-// A settle that goes down the tree locks the run's live subtree first (the
-// lock order, design 6.5). Most runs have no child, and nobody can start one
-// without the run's lock, so the first try locks the run and looks: with none it
-// goes on, else it stops before it writes, and the next try locks in order.
-// relock is nil in the app's own transaction, which cannot be run again: it
-// locks the subtree first when the settlement says it goes down, and for a
-// cancel asked since, the journal locks the children after the run; Postgres
-// breaks the rare cycle that makes.
-func (b *Backend) settle(ctx context.Context, x *sqlTx, lease journal.Lease, s journal.Settlement, relock *bool) ([]journal.Change, error) {
-	if relock == nil && goesDown(s, false) || relock != nil && *relock {
+// A settle that ends the run also cancels its children, so it must lock the live
+// runs below it first (lockorder.go). Most runs have no child, and nobody can
+// start one without the run's lock. So the first try locks the run alone and
+// looks: with children it stops before it writes, and runs again with them
+// locked first. The app's own transaction cannot run again: there the children
+// are locked first whenever the settlement ends the run.
+func (b *Backend) settle(ctx context.Context, x *sqlTx, lease journal.Lease, s journal.Settlement) ([]journal.Change, error) {
+	if x.oneTry && goesDown(s, false) {
 		if _, err := x.lockTree(s.Run); err != nil {
 			return nil, err
 		}
@@ -43,9 +40,10 @@ func (b *Backend) settle(ctx context.Context, x *sqlTx, lease journal.Lease, s j
 	if st == nil {
 		return nil, notFound(s.Run)
 	}
-	if relock != nil && !*relock && goesDown(s, st.CancelAsked) && len(st.Children) > 0 && x.s.pg() {
-		*relock = true
-		return nil, errRelock
+	// In the app's transaction a cancel asked since the settlement was built
+	// locks the children after the run. Postgres ends the rare deadlock of that.
+	if !x.oneTry && x.s.pg() && goesDown(s, st.CancelAsked) && len(st.Children) > 0 && !x.locks.hasTree(s.Run) {
+		return nil, &relockError{ids: []journal.RunID{s.Run}}
 	}
 	if err := b.operatorLeaseEnded(x, st); err != nil {
 		return nil, err

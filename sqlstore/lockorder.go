@@ -31,14 +31,10 @@ import (
 // A prune never waits for a run (presence) or its group rows (groupsFree). SQLite runs one writer at a
 // time and locks nothing here.
 
-// errRelock says a settle found, after its run's lock, that it goes down the
-// tree and has children, without the subtree locked first. The transaction runs
-// again and locks it in order this time.
-var errRelock = errors.New("sqlstore: the run's subtree must be locked first")
-
-// relockError says a write changed runs it had read without a lock
-// (sqlTx.peeks), or that others did since (moved). It runs again and locks them
-// first: the ones it changes with what is live below them, the others alone.
+// relockError ends a try of a write whose locks were not enough. The next try
+// locks the runs it names first (Store.again): ids with what is live below them,
+// for the write changes them; moved alone, for another write changed them after
+// this one had read them without a lock.
 type relockError struct{ ids, moved []journal.RunID }
 
 func (e *relockError) Error() string {
@@ -190,6 +186,7 @@ func (x *sqlTx) lockFirst(trees, alone []journal.RunID) error {
 	if !x.s.pg() || len(trees)+len(alone) == 0 {
 		return nil
 	}
+	x.locks.trees = slices.Clone(trees)
 	depth, err := x.depths(slices.Concat(trees, alone))
 	if err != nil {
 		return err

@@ -1,6 +1,10 @@
 package sqlstore
 
-import "github.com/ubgo/workflow/journal"
+import (
+	"slices"
+
+	"github.com/ubgo/workflow/journal"
+)
 
 // lockSet is what one transaction knows of the locks on run rows.
 //
@@ -28,6 +32,9 @@ func newLockSet() lockSet {
 func (l *lockSet) unlocked(id journal.RunID) bool {
 	return l.peeks && l.below[id] && !l.locked[id]
 }
+
+// hasTree reports whether the run was locked with the live runs below it.
+func (l *lockSet) hasTree(id journal.RunID) bool { return slices.Contains(l.trees, id) }
 
 // follow notes which runs a run that was just read leads to.
 func (l *lockSet) follow(id journal.RunID, st *journal.RunState) {

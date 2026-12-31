@@ -170,3 +170,32 @@ func TestAnEndThatGoesDownLocksTheChildrenFirst(t *testing.T) {
 		wg.Wait()
 	}
 }
+
+// TestAnEndInTheAppsTransactionLocksTheChildrenFirst (Postgres): a settlement in
+// the app's own transaction cannot be run again, so it locks the live children
+// of the run before the run itself, whether or not another write holds one.
+func TestAnEndInTheAppsTransactionLocksTheChildrenFirst(t *testing.T) {
+	e := pgOnly(t)
+	r := newDeadRig(t, e)
+	top := r.running(nil)
+	kid := r.spawn(top, "m#0", 1, nil)[0]
+	release := holdRow(t, e.Open(t, r.loc).DB(), r.loc+"runs", kid)
+	tx, err := r.s.DB().BeginTx(r.ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		if _, err := r.s.Backend().SettleTx(r.ctx, tx, top.Lease, journal.Settlement{Run: top.Row.ID, Status: journal.RunDone}); err != nil {
+			t.Errorf("the end: %v", err)
+		}
+	})
+	r.blocked(1)
+	r.free("the end", top.Row.ID)
+	release()
+	wg.Wait()
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+}

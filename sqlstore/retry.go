@@ -18,7 +18,7 @@ const maxTxAttempts = 8
 // package imports none of them.
 func retryable(err error) bool {
 	var re *relockError
-	if errors.Is(err, errRelock) || errors.As(err, &re) {
+	if errors.As(err, &re) {
 		return true
 	}
 	var st interface{ SQLState() string }

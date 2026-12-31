@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/ubgo/workflow/journal"
@@ -26,6 +27,8 @@ type sqlTx struct {
 	// readOnly: a read (Snapshot, Input, View) in a transaction of its own
 	// that locks nothing, writes nothing and is rolled back.
 	readOnly bool
+	// oneTry: the app's own transaction (onTx), which cannot be run again.
+	oneTry bool
 	// skip are runs this transaction read as ended, or asked to cancel: a cancel
 	// that goes over all children of a run neither loads nor locks them.
 	skip map[journal.RunID]bool
@@ -145,7 +148,7 @@ func (s *Store) again(ctx context.Context, l lane, may func(error) bool, fn func
 		})
 		var re *relockError
 		if errors.As(err, &re) {
-			trees = append(append(trees, re.ids...), try.locks.trees...)
+			trees = append(slices.Clone(try.locks.trees), re.ids...)
 			alone = append(append(alone, re.moved...), try.locks.held...)
 		}
 		return err
