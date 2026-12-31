@@ -128,7 +128,7 @@ func TestAKilledPruneLeavesTheRunOnOneSide(t *testing.T) {
 			r.oneSide(t, want, true)
 			r.allMoved(t, want.ID, len(want.Calls))
 		}
-	})
+	}, journals...)
 }
 
 // What is written after a prune died, or while it works, voids the parts that
@@ -182,7 +182,7 @@ func TestAWriteVoidsTheCopiedParts(t *testing.T) {
 					}
 					r.oneSide(t, want, true)
 					r.allMoved(t, "a", len(want.Calls))
-				})
+				}, journals...)
 			})
 		}
 	}
@@ -227,7 +227,7 @@ func TestACallBehindTheCopiedPartsIsKept(t *testing.T) {
 		}
 		r.oneSide(t, want, true)
 		r.allMoved(t, "a", len(want.Calls))
-	})
+	}, journals...)
 }
 
 // Two prunes at one big run archive it once, whole.
@@ -251,7 +251,7 @@ func TestTwoPrunesMoveARunOnce(t *testing.T) {
 		}
 		r.oneSide(t, want, true)
 		r.allMoved(t, "a", len(want.Calls))
-	})
+	}, journals...)
 }
 
 // A run whose row came back before its archived calls were deleted keeps them,
@@ -276,7 +276,7 @@ func TestARunThatCameBackIsMerged(t *testing.T) {
 		}
 		r.oneSide(t, want, true)
 		r.allMoved(t, "a", 2*len(want.Calls)) // two copies, which a reader sees as one
-	})
+	}, journals...)
 }
 
 // A retention's Archive is handed a big run whole, and the table gets it too.
@@ -295,7 +295,7 @@ func TestABigRunGoesToBothArchives(t *testing.T) {
 		}
 		r.oneSide(t, want, true)
 		r.allMoved(t, "a", len(want.Calls))
-	})
+	}, journals...)
 }
 
 // A run with more calls than a part holds, of instances that a database sorts
@@ -322,7 +322,7 @@ func TestARunOfManyCallsIsArchived(t *testing.T) {
 		}
 		r.oneSide(t, want, true)
 		r.allMoved(t, "a", len(want.Calls))
-	})
+	}, journals...)
 }
 
 // A call that just fits in one packet of the server is archived too: its body
@@ -373,5 +373,5 @@ func TestAnEarlierArchiveRowIsRead(t *testing.T) {
 		if len(got.Calls) != len(keys) {
 			t.Fatalf("%d calls, want %v", len(got.Calls), keys)
 		}
-	})
+	}, journals...)
 }
