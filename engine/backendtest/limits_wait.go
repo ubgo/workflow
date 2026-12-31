@@ -53,12 +53,12 @@ func limitsRefusedWaits(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.limiter()
 	key := journal.LimitKey{Key: "acct:7", Max: 1}
-	holder := f.one("ra")
+	holder := f.createRun("ra")
 	hc := f.claimOne("ra", holder)
 	if !f.admit(hc, nil, key) {
 		t.Fatal("the first run was not admitted under an empty key")
 	}
-	waiter := f.one("ra")
+	waiter := f.createRun("ra")
 	wc := f.claimOne("ra", waiter)
 	if f.admit(wc, nil, key) {
 		t.Fatal("a second run was admitted under a full key of 1")
@@ -95,7 +95,7 @@ func limitsOutside(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.need(backend.CapLimits)
 	key := journal.LimitKey{Key: "v2:acct", Max: 1}
-	id := f.one("lo")
+	id := f.createRun("lo")
 	c := f.claimOne("lo", id)
 	now, err := f.be.Now(f.ctx)
 	if err != nil {
@@ -131,13 +131,13 @@ func limitsRecheckAt(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.need(backend.CapLimits)
 	key := journal.LimitKey{Key: "plan:9", Max: 5}
-	still := f.one("rk-still")
+	still := f.createRun("rk-still")
 	f.refuse(f.claimOne("rk-still", still), key, backend.MaxRuns(0), time.Time{})
 	now, err := f.be.Now(f.ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	soon := f.one("rk-soon")
+	soon := f.createRun("rk-soon")
 	f.refuse(f.claimOne("rk-soon", soon), key, backend.MaxRuns(0), now.Add(10*time.Second))
 	if cs := f.claim("n1", 10, "rk-still", "rk-soon"); len(cs) != 0 {
 		t.Fatalf("claim took %d runs refused under MaxRuns(0) before RecheckAt", len(cs))
@@ -172,7 +172,7 @@ func limitsStopped(t *testing.T, h Harness) {
 						t.Fatal("the first run of the key was refused")
 					}
 				}
-				claim("top", f.one("top"))
+				claim("top", f.createRun("top"))
 				mid := f.callTo(pass["top"], "pay#0", "mid", "m", nil).ID
 				f.park(pass["top"], "pay#0", "m")
 				claim("mid", mid)
@@ -180,7 +180,7 @@ func limitsStopped(t *testing.T, h Harness) {
 				f.park(pass["mid"], "pay#0", "k")
 				f.childChanged("child", child)
 
-				other := f.claimOne("other", f.one("other"))
+				other := f.claimOne("other", f.createRun("other"))
 				if !f.admit(other, nil, key) {
 					t.Fatalf("a run of the key was refused while its holder stands changed")
 				}
@@ -209,20 +209,20 @@ func limitsResumed(t *testing.T, h Harness) {
 	lim := f.limiter()
 	for _, s := range []workflow.RunStatus{journal.RunFailed, journal.RunChanged} {
 		key := journal.LimitKey{Key: "acct:" + string(s), Max: 1}
-		c := f.claimOne("lr", f.one("lr"))
+		c := f.claimOne("lr", f.createRun("lr"))
 		if !f.admit(c, nil, key) {
 			t.Fatal("the first run of the key was refused")
 		}
-		f.no("put", f.be.Put(f.ctx, c.Row.ID, c.Lease, rec("a#0", journal.StatusDone)))
+		f.noErr("put", f.be.Put(f.ctx, c.Row.ID, c.Lease, rec("a#0", journal.StatusDone)))
 		f.settle(c, journal.Settlement{Status: s})
 		if n, _, err := lim.Holding(f.ctx, key.Key); err != nil || n != 0 {
 			t.Fatalf("a %s run holds %d slots (%v), want none", s, n, err)
 		}
-		other := f.claimOne("lr", f.one("lr"))
+		other := f.claimOne("lr", f.createRun("lr"))
 		if !f.admit(other, nil, key) {
 			t.Fatalf("a %s run still holds its slot", s)
 		}
-		f.no("resume", only(f.be.Resume(f.ctx, c.Row.ID)))
+		f.noErr("resume", errOf(f.be.Resume(f.ctx, c.Row.ID)))
 		if f.admit(f.claimOne("lr", c.Row.ID), nil, key) {
 			t.Fatalf("a resumed %s run was admitted beside the holder of a key of 1", s)
 		}
@@ -257,12 +257,12 @@ func limitsParked(t *testing.T, h Harness) {
 		}
 		skip := newRun("lp", "")
 		skip.Limits = []journal.LimitKey{{Key: key.Key, Max: 1, SkipWhenFull: true}}
-		_, err := f.createOne(skip)
+		_, err := f.tryCreate(skip)
 		if release {
-			f.no("a start beside a waiting run that released its slot", err)
+			f.noErr("a start beside a waiting run that released its slot", err)
 			continue
 		}
-		f.is("a start beside a waiting holder", err, workflow.ErrSkipped)
+		f.wantErr("a start beside a waiting holder", err, workflow.ErrSkipped)
 	}
 }
 
@@ -274,19 +274,19 @@ func limitsTwoKeys(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	a, b := journal.LimitKey{Key: "acct:1", Max: 1}, journal.LimitKey{Key: "bank:1", Max: 1}
 	holds := func(flow string, k journal.LimitKey) backend.Claimed {
-		c := f.claimOne(flow, f.one(flow))
+		c := f.claimOne(flow, f.createRun(flow))
 		if !f.admit(c, nil, k) {
 			t.Fatalf("the first run of %s was refused", k.Key)
 		}
 		return c
 	}
 	inA, inB := holds("tka", a), holds("tkb", b)
-	both := f.one("tkboth")
+	both := f.createRun("tkboth")
 	if f.admit(f.claimOne("tkboth", both), nil, a, b) {
 		t.Fatal("a full key admitted a run")
 	}
 	f.wait(10 * time.Millisecond)
-	only := f.one("tkonly")
+	only := f.createRun("tkonly")
 	if f.admit(f.claimOne("tkonly", only), nil, a) {
 		t.Fatal("a full key admitted a run")
 	}
@@ -322,7 +322,7 @@ func limitsCircle(t *testing.T, h Harness) {
 			key := func(i int) journal.LimitKey { return journal.LimitKey{Key: string(rune('a' + i%c.n)), Max: c.max} }
 			if c.lower {
 				for i := range c.n {
-					f.no("SetLimit", lim.SetLimit(f.ctx, key(i).Key, backend.MaxRuns(2)))
+					f.noErr("SetLimit", lim.SetLimit(f.ctx, key(i).Key, backend.MaxRuns(2)))
 				}
 			}
 			names := make([]string, c.n)
@@ -330,17 +330,17 @@ func limitsCircle(t *testing.T, h Harness) {
 				names[i] = "circle" + string(rune('0'+i))
 				if c.max == 2 { // another holder, which sleeps on
 					o := "sleeper" + string(rune('0'+i))
-					s := f.claimOne(o, f.one(o))
+					s := f.claimOne(o, f.createRun(o))
 					if !f.admit(s, nil, key(i)) {
 						t.Fatal("the sleeper was refused")
 					}
 					f.settle(s, journal.Settlement{Status: journal.RunWaiting})
 				}
-				f.holds(names[i], key(i))
+				f.holdAndPark(names[i], key(i))
 			}
 			if c.lower {
 				for i := range c.n {
-					f.no("SetLimit", lim.SetLimit(f.ctx, key(i).Key, backend.MaxRuns(1)))
+					f.noErr("SetLimit", lim.SetLimit(f.ctx, key(i).Key, backend.MaxRuns(1)))
 				}
 			}
 			ended := 0
@@ -368,15 +368,15 @@ func limitsKept(t *testing.T, h Harness) {
 	f.limiter()
 	talk := journal.LimitKey{Key: "conversation", Max: 1}
 	account := journal.LimitKey{Key: "account", Max: 1, ReleaseWhileWaiting: true}
-	id := f.holds("stream", talk, account)
-	other := f.claimOne("other", f.one("other"))
+	id := f.holdAndPark("stream", talk, account)
+	other := f.claimOne("other", f.createRun("other"))
 	if !f.admit(other, nil, account) {
 		t.Fatal("a sleeping run kept a slot it gives back while it waits")
 	}
 	if f.admit(f.claimOne("stream", id), nil, talk, account) {
 		t.Fatal("a run was admitted past a full limit")
 	}
-	if f.admit(f.claimOne("second", f.one("second")), nil, talk) {
+	if f.admit(f.claimOne("second", f.createRun("second")), nil, talk) {
 		t.Fatal("another run of the conversation started in the middle of the first")
 	}
 	f.done(other)
@@ -419,7 +419,7 @@ func limitsBacklog(t *testing.T, h Harness) {
 				}
 				ok, _, err := f.limiter().Admit(f.ctx, backend.Admission{Run: cs[0].Row.ID, Lease: cs[0].Lease, RecheckAt: at,
 					Keys: []journal.LimitKey{{Key: of[cs[0].Row.ID], Max: 1}}})
-				f.no("admit", err)
+				f.noErr("admit", err)
 				if ok {
 					return cs[0], refused
 				}
@@ -460,7 +460,7 @@ func limitsSnoozers(t *testing.T, h Harness) {
 	const runs, turns = 7, 4
 	had := map[workflow.RunID]int{}
 	for range runs {
-		had[f.one("poller")] = 0
+		had[f.createRun("poller")] = 0
 		f.wait(time.Millisecond)
 	}
 	for left := runs * turns; left > 0; {
@@ -525,7 +525,7 @@ func limitsAsideOnly(t *testing.T, h Harness) {
 			t.Fatal("the first run was refused")
 		}
 		f.settle(c, journal.Settlement{Status: journal.RunQueued, DueAt: f.now()})
-		other := f.holds("holder", m)
+		other := f.holdAndPark("holder", m)
 		if f.admit(f.claimOne("holder", other), nil, m, o) { // it waits with the machine's slot
 			t.Fatal("a run was admitted past a full limit")
 		}
@@ -584,9 +584,9 @@ func limitsWoken(t *testing.T, h Harness) {
 	f.limiter()
 	kept, lent := journal.LimitKey{Key: "kept", Max: 1}, journal.LimitKey{Key: "lent", Max: 1}
 	lent.ReleaseWhileWaiting = true
-	sleeper := f.holds("sleeper", kept, lent)
+	sleeper := f.holdAndPark("sleeper", kept, lent)
 	lent.ReleaseWhileWaiting = false
-	taker := f.holds("taker", lent)
+	taker := f.holdAndPark("taker", lent)
 	if f.admit(f.claimOne("taker", taker), nil, lent, kept) {
 		t.Fatal("a run was admitted under a key a sleeping run holds")
 	}
@@ -615,7 +615,7 @@ func limitsMovedAside(t *testing.T, h Harness) {
 		lim := f.limiter()
 		f.need(backend.CapMove)
 		key := journal.LimitKey{Key: "account", Max: 1}
-		f.no("set limit", lim.SetLimit(f.ctx, key.Key, backend.MaxRuns(0)))
+		f.noErr("set limit", lim.SetLimit(f.ctx, key.Key, backend.MaxRuns(0)))
 		start := func(pin int) workflow.RunID {
 			r := newRun("post", "")
 			r.Version, r.Limits = pin, []journal.LimitKey{key}
@@ -623,7 +623,7 @@ func limitsMovedAside(t *testing.T, h Harness) {
 			return f.create(r)[0]
 		}
 		refused, moved := start(pin), start(1)
-		f.no("move", f.be.(backend.Mover).Move(f.ctx, moved, 2))
+		f.noErr("move", f.be.(backend.Mover).Move(f.ctx, moved, 2))
 		cs := f.claimAs("n1", "post", 1, backend.ServedVersion{Version: pin})
 		if len(cs) != 1 || cs[0].Row.ID != refused {
 			t.Fatalf("claim took %v, want the first run", ids(cs))
@@ -647,13 +647,13 @@ func limitsContinuedAside(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	lim := f.limiter()
 	key := journal.LimitKey{Key: "account", Max: 1, ReleaseWhileWaiting: true}
-	refused := f.claimOne("post", f.one("post"))
-	on := f.claimOne("post", f.one("post"))
+	refused := f.claimOne("post", f.createRun("post"))
+	on := f.claimOne("post", f.createRun("post"))
 	if !f.admit(on, nil, key) {
 		t.Fatal("the first run of the key was refused")
 	}
-	f.settle(on, next("i_second"))
-	f.no("set limit", lim.SetLimit(f.ctx, key.Key, backend.MaxRuns(0)))
+	f.settle(on, nextGeneration("i_second"))
+	f.noErr("set limit", lim.SetLimit(f.ctx, key.Key, backend.MaxRuns(0)))
 	if f.admit(refused, nil, key) {
 		t.Fatal("a run was admitted under MaxRuns(0)")
 	}
@@ -674,10 +674,10 @@ func limitsAskedAgain(t *testing.T, h Harness) {
 	f.limiter()
 	of := map[workflow.RunID]string{}
 	for _, k := range []string{"a", "b", "c"} {
-		of[f.one("job")] = k
+		of[f.createRun("job")] = k
 		f.wait(time.Millisecond)
 	}
-	free := f.one("job")
+	free := f.createRun("job")
 	for range 5 {
 		cs := f.claim("n1", 1, "job")
 		if len(cs) == 0 {
@@ -690,7 +690,7 @@ func limitsAskedAgain(t *testing.T, h Harness) {
 		f.wait(time.Second) // a slow worker
 		ok, _, err := f.limiter().Admit(f.ctx, backend.Admission{Run: c.Row.ID, Lease: c.Lease, RecheckAt: f.now().Add(2 * time.Second),
 			Keys: []journal.LimitKey{{Key: of[c.Row.ID], Max: 1}}, Max: map[string]backend.Limit{of[c.Row.ID]: backend.MaxRuns(0)}})
-		if f.no("admit", err); ok {
+		if f.noErr("admit", err); ok {
 			t.Fatal("a run was admitted under MaxRuns(0)")
 		}
 	}
@@ -722,7 +722,7 @@ func limitsRandom(t *testing.T, h Harness) {
 					p.keys[s] = append(p.keys[s], journal.LimitKey{Key: string(rune('a' + k)), Max: 1 + k/3, ReleaseWhileWaiting: rnd.IntN(3) == 0})
 				}
 			}
-			plans[f.one("mix")] = p
+			plans[f.createRun("mix")] = p
 		}
 		var open []backend.Claimed
 		for ended, idle := 0, 0; ended < runs; {
@@ -753,7 +753,7 @@ func limitsRandom(t *testing.T, h Harness) {
 				f.done(c)
 				ended++
 			case rnd.IntN(2) == 0:
-				f.settle(c, next("g"+string(rune('0'+p.stage))+string(c.Row.ID)))
+				f.settle(c, nextGeneration("g"+string(rune('0'+p.stage))+string(c.Row.ID)))
 			default:
 				f.settle(c, journal.Settlement{Status: journal.RunWaiting, DueAt: f.now()})
 			}

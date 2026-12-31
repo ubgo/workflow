@@ -49,11 +49,11 @@ func lateOperator(b *memory.Backend) on {
 			return again(ctx, id, write(l), write)
 		},
 		reset: func(ctx context.Context, id workflow.RunID, l journal.Lease, req journal.ResetRequest) ([]journal.Change, error) {
-			write := func(l journal.Lease) error { return only(b.Reset(ctx, id, l, req)) }
+			write := func(l journal.Lease) error { return errOf(b.Reset(ctx, id, l, req)) }
 			return nil, again(ctx, id, write(l), write)
 		},
 		settle: func(ctx context.Context, l journal.Lease, s journal.Settlement) ([]journal.Change, error) {
-			write := func(l journal.Lease) error { return only(b.Settle(ctx, l, s)) }
+			write := func(l journal.Lease) error { return errOf(b.Settle(ctx, l, s)) }
 			return nil, again(ctx, s.Run, write(l), write)
 		},
 	}

@@ -23,11 +23,11 @@ var limitOfferCases = []testCase{
 	{"limits/a-run-that-asks-again-takes-no-offer", limitsAsker},
 }
 
-// behind makes a holder of the key's one slot and one waiter for it per flow
+// waitersBehind makes a holder of the key's one slot and one waiter for it per flow
 // named, in that order.
-func (f *fixture) behind(key journal.LimitKey, flows ...string) (holder backend.Claimed, waiters []workflow.RunID) {
+func (f *fixture) waitersBehind(key journal.LimitKey, flows ...string) (holder backend.Claimed, waiters []workflow.RunID) {
 	f.t.Helper()
-	holder = f.claimOne("holder", f.one("holder"))
+	holder = f.claimOne("holder", f.createRun("holder"))
 	if !f.admit(holder, nil, key) {
 		f.t.Fatal("the first run was refused")
 	}
@@ -58,13 +58,13 @@ func limitsOffered(t *testing.T, h Harness) {
 	key := journal.LimitKey{Key: "acct:7", Max: 2}
 	var holders []backend.Claimed
 	for range 2 {
-		c := f.claimOne("holder", f.one("holder"))
+		c := f.claimOne("holder", f.createRun("holder"))
 		if !f.admit(c, nil, key) {
 			t.Fatal("a run was refused beside a free slot")
 		}
 		holders = append(holders, c)
 	}
-	late := f.claimOne("late", f.one("late")) // its admission comes when a slot is offered to a waiter
+	late := f.claimOne("late", f.createRun("late")) // its admission comes when a slot is offered to a waiter
 	var waiters []workflow.RunID
 	on := map[workflow.RunID]backend.Claimed{} // the latest claim of each
 	for range 5 {
@@ -134,8 +134,8 @@ func limitsLifted(t *testing.T, h Harness) {
 	for i := range flows {
 		flows[i] = "job"
 	}
-	f.behind(key, flows...)
-	f.no("lift the limit", lim.SetLimit(f.ctx, key.Key, backend.NoLimit))
+	f.waitersBehind(key, flows...)
+	f.noErr("lift the limit", lim.SetLimit(f.ctx, key.Key, backend.NoLimit))
 	started := 0
 	for cs := f.claim("n1", 100, "job"); len(cs) > 0; cs = f.claim("n1", 100, "job") {
 		for _, c := range cs {
@@ -156,7 +156,7 @@ func limitsRaised(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.limiter()
 	key := journal.LimitKey{Key: "acct:7", Max: 1}
-	holder := f.claimOne("holder", f.one("holder"))
+	holder := f.claimOne("holder", f.createRun("holder"))
 	if !f.admit(holder, nil, key) {
 		t.Fatal("the first run was refused")
 	}
@@ -190,7 +190,7 @@ func limitsTwoFreed(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.limiter()
 	key := journal.LimitKey{Key: "acct:7", Max: 2}
-	parent := f.claimOne("parent", f.one("parent"))
+	parent := f.claimOne("parent", f.createRun("parent"))
 	if !f.admit(parent, nil, key) {
 		t.Fatal("the parent was refused")
 	}
@@ -201,12 +201,12 @@ func limitsTwoFreed(t *testing.T, h Harness) {
 	f.park(parent, "pay#0", "kid")
 	f.settle(child, journal.Settlement{Status: journal.RunWaiting, Waits: []journal.Waiting{{Kind: journal.KindSignal, Key: "go"}}})
 	for range 3 {
-		if f.admit(f.claimOne("job", f.one("job")), nil, key) {
+		if f.admit(f.claimOne("job", f.createRun("job")), nil, key) {
 			t.Fatal("a run was admitted beside two that keep their slots while they wait")
 		}
 	}
 	f.cancel("the parent", parent.Row.ID, true, nil)
-	f.status(child.Row.ID, journal.RunCancelled)
+	f.wantStatus(child.Row.ID, journal.RunCancelled)
 	cs := f.claim("n1", 10, "job")
 	if len(cs) != 2 {
 		t.Fatalf("a claim took %d waiters, want 2: one write freed two slots", len(cs))
@@ -228,10 +228,10 @@ func limitsMovedOffer(t *testing.T, h Harness) {
 	if !ok {
 		t.Skip("moves no runs")
 	}
-	holder, waiters := f.behind(journal.LimitKey{Key: "acct:7", Max: 1}, "job", "job")
+	holder, waiters := f.waitersBehind(journal.LimitKey{Key: "acct:7", Max: 1}, "job", "job")
 	f.done(holder)
 	f.claimOne("job", waiters[0])
-	f.no("move", m.Move(f.ctx, waiters[0], 2))
+	f.noErr("move", m.Move(f.ctx, waiters[0], 2))
 	f.claimOne("job", waiters[1])
 }
 
@@ -242,14 +242,14 @@ func limitsHeldWaiter(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.limiter()
 	key := journal.LimitKey{Key: "acct:7", Max: 1}
-	holder, waiters := f.behind(key, "job")
+	holder, waiters := f.waitersBehind(key, "job")
 	urgent := newRun("job", "")
 	urgent.Priority, urgent.Limits = 5, []journal.LimitKey{key}
 	first := f.create(urgent)[0]
 	if f.admit(f.claimOne("job", first), nil, key) {
 		t.Fatal("a run was admitted past a full limit")
 	}
-	f.operator(first)
+	f.operatorLease(first)
 	f.done(holder)
 	next := f.claimOne("job", waiters[0])
 	if !f.admit(next, nil, key) {
@@ -277,9 +277,9 @@ func limitsDeadOperator(t *testing.T, h Harness) {
 	second := newRun("job", "")
 	second.Limits = []journal.LimitKey{key}
 	opened := f.create(second)[0]
-	f.operator(opened)
+	f.operatorLease(opened)
 	f.wait(time.Hour)
-	holder := f.claimOne("holder", f.one("holder"))
+	holder := f.claimOne("holder", f.createRun("holder"))
 	if !f.admit(holder, nil, key) {
 		t.Fatal("the first run was refused")
 	}
@@ -308,7 +308,7 @@ func limitsKiller(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.limiter()
 	key := journal.LimitKey{Key: "acct:7", Max: 1}
-	holder, waiters := f.behind(key, "job", "job")
+	holder, waiters := f.waitersBehind(key, "job", "job")
 	f.done(holder)
 	f.claimOne("job", waiters[0])
 	f.wait(f.lease + time.Second)
@@ -326,7 +326,7 @@ func limitsOtherFlow(t *testing.T, h Harness) {
 	f.limiter()
 	key := journal.LimitKey{Key: "acct:7", Max: 1}
 	flows := []string{"job-a", "job-b", "job-c"}
-	holder, waiters := f.behind(key, flows...)
+	holder, waiters := f.waitersBehind(key, flows...)
 	f.done(holder)
 	cs := f.claim("n1", 1, flows...)
 	if len(cs) != 1 || cs[0].Row.ID != waiters[0] {
@@ -350,13 +350,13 @@ func limitsAsker(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.limiter()
 	key := journal.LimitKey{Key: "acct:7", Max: 1}
-	holder := f.claimOne("holder", f.one("holder"))
+	holder := f.claimOne("holder", f.createRun("holder"))
 	if !f.admit(holder, nil, key) {
 		t.Fatal("the first run was refused")
 	}
-	first := f.claimOne("job", f.one("job"))
+	first := f.claimOne("job", f.createRun("job"))
 	f.wait(time.Millisecond)
-	second := f.claimOne("job", f.one("job"))
+	second := f.claimOne("job", f.createRun("job"))
 	if f.admit(first, nil, key) {
 		t.Fatal("a run was admitted past a full limit")
 	}

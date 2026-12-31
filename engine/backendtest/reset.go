@@ -19,24 +19,24 @@ var resetCases = []testCase{
 // that made them, the signals they took are offered again, and the run is due.
 func resetFromCall(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	id := f.one("rc")
-	f.no("deliver", only(f.be.Deliver(f.ctx, id, journal.Record{ID: "go", Output: []byte(`1`)})))
+	id := f.createRun("rc")
+	f.noErr("deliver", errOf(f.be.Deliver(f.ctx, id, journal.Record{ID: "go", Output: []byte(`1`)})))
 	c := f.claimOne("rc", id)
 	took := rec("go#0", journal.StatusDone)
 	took.Kind, took.ID, took.Took = journal.KindWait, "go", f.signals(id, "go")[0].Key
-	f.no("put", f.be.Put(f.ctx, id, c.Lease, rec("a#0", journal.StatusDone), rec("b#0", journal.StatusDone), took))
+	f.noErr("put", f.be.Put(f.ctx, id, c.Lease, rec("a#0", journal.StatusDone), rec("b#0", journal.StatusDone), took))
 	f.settle(c, journal.Settlement{Status: journal.RunFailed, Err: &journal.SavedError{Msg: "no"}})
 	f.reset(id, journal.ResetRequest{From: "b#0"})
 	r := f.get(id)
-	f.all("the reset run", r, check{"status", r.Status == journal.RunQueued}, check{"attempt", r.Attempt == 2}, check{"generation", r.Generation == 1},
-		check{"instance", r.Instance == c.Row.Instance}, check{"error", r.Err == nil})
+	f.check("the reset run", r, fact{"status", r.Status == journal.RunQueued}, fact{"attempt", r.Attempt == 2}, fact{"generation", r.Generation == 1},
+		fact{"instance", r.Instance == c.Row.Instance}, fact{"error", r.Err == nil})
 	recs := f.records(id)
 	if len(recs) != 2 || recs[0].Kind != journal.KindSignal || recs[1].Key != "a#0" {
 		t.Fatalf("after a reset from b#0 the pass reads %+v, want the signal and a#0", recs)
 	}
 	if backend.Has(f.be, backend.CapView) {
 		v, err := f.be.(backend.Viewer).View(f.ctx, id)
-		f.no("view", err)
+		f.noErr("view", err)
 		if len(v.Past) != 1 || v.Past[0].Attempt != 1 || len(v.Past[0].Records) != 2 || len(v.Attempts) != 1 || v.Attempts[0].Status != journal.RunFailed {
 			t.Fatalf("the history after the reset is %+v, attempts %+v; want attempt 1, failed, with b#0 and go#0", v.Past, v.Attempts)
 		}
@@ -49,7 +49,7 @@ func resetFromCall(t *testing.T, h Harness) {
 // the next try sends another key.
 func resetDeclines(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	id := f.one("rd")
+	id := f.createRun("rd")
 	c := f.claimOne("rd", id)
 	f.settle(c, journal.Settlement{Status: journal.RunFailed, BodyTries: 1, BodyDefinite: true, BodyErr: &journal.SavedError{Msg: "card declined"}})
 	if r := f.get(id); !r.BodyDefinite || r.BodyTries != 1 {
@@ -58,7 +58,7 @@ func resetDeclines(t *testing.T, h Harness) {
 	f.reset(id, journal.ResetRequest{From: journal.FromBody})
 	key := journal.BodyKey(c.Row.Instance)
 	s, err := f.be.Snapshot(f.ctx, id)
-	f.no("snapshot", err)
+	f.noErr("snapshot", err)
 	r := f.get(id)
 	if r.Declines[key] != 1 || s.Declines[key] != 1 || r.BodyTries != 0 || r.BodyDefinite {
 		t.Fatalf("after the reset the row counts %v, the snapshot %v, %d tries; want 1 under %s and no try", r.Declines, s.Declines, r.BodyTries, key)
@@ -73,15 +73,15 @@ func resetDeclines(t *testing.T, h Harness) {
 // changes nothing.
 func resetFenced(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	id := f.one("rf")
+	id := f.createRun("rf")
 	f.done(f.claimOne("rf", id))
 	req := journal.ResetRequest{From: journal.FromBody}
-	f.lost("Reset", only(f.be.Reset(f.ctx, id, journal.Lease{}, req)))
-	lease := f.operator(id)
-	f.lost("Reset", only(f.be.Reset(f.ctx, id, journal.Lease{Token: lease.Token + "x"}, req)))
-	f.status(id, journal.RunDone)
-	f.no("reset", only(f.be.Reset(f.ctx, id, lease, req)))
-	f.lost("Reset", only(f.be.Reset(f.ctx, id, lease, req)))
+	f.wantLeaseLost("Reset", errOf(f.be.Reset(f.ctx, id, journal.Lease{}, req)))
+	lease := f.operatorLease(id)
+	f.wantLeaseLost("Reset", errOf(f.be.Reset(f.ctx, id, journal.Lease{Token: lease.Token + "x"}, req)))
+	f.wantStatus(id, journal.RunDone)
+	f.noErr("reset", errOf(f.be.Reset(f.ctx, id, lease, req)))
+	f.wantLeaseLost("Reset", errOf(f.be.Reset(f.ctx, id, lease, req)))
 	if r := f.get(id); r.Status != journal.RunQueued || r.Attempt != 2 {
 		t.Fatalf("after one reset and three refused ones the run is %s at attempt %d, want queued at 2", r.Status, r.Attempt)
 	}
@@ -93,12 +93,12 @@ func resetFenced(t *testing.T, h Harness) {
 // once the parent's Call took the end both are refused and change nothing.
 func resetChildAlone(t *testing.T, h Harness) {
 	acts := map[string]func(f *fixture, child backend.Claimed) error{
-		"Resume": func(f *fixture, c backend.Claimed) error { return only(f.be.Resume(f.ctx, c.Row.ID)) },
+		"Resume": func(f *fixture, c backend.Claimed) error { return errOf(f.be.Resume(f.ctx, c.Row.ID)) },
 		"Reset": func(f *fixture, c backend.Claimed) error {
-			lease := f.operator(c.Row.ID)
+			lease := f.operatorLease(c.Row.ID)
 			_, err := f.be.Reset(f.ctx, c.Row.ID, lease, journal.ResetRequest{From: journal.FromStart})
 			if err != nil {
-				f.no("give back", only(f.be.Settle(f.ctx, lease, journal.Settlement{Run: c.Row.ID, Abandon: true})))
+				f.noErr("give back", errOf(f.be.Settle(f.ctx, lease, journal.Settlement{Run: c.Row.ID, Abandon: true})))
 			}
 			return err
 		},
@@ -106,28 +106,28 @@ func resetChildAlone(t *testing.T, h Harness) {
 	for name, act := range acts {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t, h)
-			p := f.one("parent")
+			p := f.createRun("parent")
 			pc := f.claimOne("parent", p)
 			child := f.callTo(pc, "pay#0", "child", "kid", nil).ID
 			end := address(pc, "pay#0").EndSignal()
 			fail := func() backend.Claimed {
 				c := f.claimOne("child", child)
-				f.no("put", f.be.Put(f.ctx, child, c.Lease, rec("step#0", journal.StatusDone)))
+				f.noErr("put", f.be.Put(f.ctx, child, c.Lease, rec("step#0", journal.StatusDone)))
 				f.settle(c, journal.Settlement{Status: journal.RunFailed, Err: &journal.SavedError{Msg: "no"}})
 				if n := len(f.signals(p, end)); n != 1 {
 					t.Fatalf("the parent holds %d ends of its failed child, want 1", n)
 				}
 				return c
 			}
-			f.no(name+" before the parent took the end", act(f, fail()))
+			f.noErr(name+" before the parent took the end", act(f, fail()))
 			if n := len(f.signals(p, end)); n != 0 {
 				t.Fatalf("%s left %d ends of the child at the parent, want none", name, n)
 			}
 			c := fail()
-			f.no("take the end", f.be.Put(f.ctx, p, pc.Lease, journal.Record{Key: "pay#0", ID: "pay", Kind: journal.KindCall, Action: "child",
+			f.noErr("take the end", f.be.Put(f.ctx, p, pc.Lease, journal.Record{Key: "pay#0", ID: "pay", Kind: journal.KindCall, Action: "child",
 				Child: "kid", Status: journal.StatusFailed, Attempt: 1, Took: f.signals(p, end)[0].Key}))
 			was := f.get(child)
-			f.is(name+" after the parent took the end", act(f, c), journal.ErrMisuse)
+			f.wantErr(name+" after the parent took the end", act(f, c), journal.ErrMisuse)
 			if r := f.get(child); r.Status != journal.RunFailed || r.Attempt != was.Attempt {
 				t.Fatalf("the refused %s left the child %s at attempt %d, want failed at %d", name, r.Status, r.Attempt, was.Attempt)
 			}

@@ -27,81 +27,81 @@ func changesOfWrites(t *testing.T, h Harness) {
 		s.Run = c.Row.ID
 		return func() []journal.Change {
 			cs, err := f.be.Settle(f.ctx, c.Lease, s)
-			f.no("settle", err)
+			f.noErr("settle", err)
 			return cs
 		}
 	}
-	answer := func(f *fixture, cs []journal.Change, err error) []journal.Change { f.no("the write", err); return cs }
+	answer := func(f *fixture, cs []journal.Change, err error) []journal.Change { f.noErr("the write", err); return cs }
 	cases := map[string]func(f *fixture, fam family){
 		"a cancel ends the child too": func(f *fixture, fam family) {
-			f.told(func() []journal.Change { cs, err := f.be.Cancel(f.ctx, fam.parent); return answer(f, cs, err) }, fam.parent, fam.child)
+			f.changesMatch(func() []journal.Change { cs, err := f.be.Cancel(f.ctx, fam.parent); return answer(f, cs, err) }, fam.parent, fam.child)
 		},
 		"a child done wakes its parent": func(f *fixture, fam family) {
 			c := f.claimOne("child", fam.child)
-			f.told(settle(f, c, journal.Settlement{Status: journal.RunDone, Output: []byte(`1`), Codec: journal.JSONCodec}), fam.parent, fam.child)
+			f.changesMatch(settle(f, c, journal.Settlement{Status: journal.RunDone, Output: []byte(`1`), Codec: journal.JSONCodec}), fam.parent, fam.child)
 		},
 		"a child failed wakes its parent": func(f *fixture, fam family) {
-			f.told(settle(f, f.claimOne("child", fam.child), stop(journal.RunFailed)), fam.parent, fam.child)
+			f.changesMatch(settle(f, f.claimOne("child", fam.child), stop(journal.RunFailed)), fam.parent, fam.child)
 		},
 		"a changed child stops its parent, and each act that ends it wakes the parent": func(f *fixture, fam family) {
 			c := f.claimOne("child", fam.child)
-			f.no("put", f.be.Put(f.ctx, fam.child, c.Lease, rec("step#0", journal.StatusDone)))
-			f.told(settle(f, c, stop(journal.RunChanged)), fam.parent, fam.child)
-			f.told(func() []journal.Change { cs, err := f.be.Resume(f.ctx, fam.child); return answer(f, cs, err) }, fam.parent, fam.child)
+			f.noErr("put", f.be.Put(f.ctx, fam.child, c.Lease, rec("step#0", journal.StatusDone)))
+			f.changesMatch(settle(f, c, stop(journal.RunChanged)), fam.parent, fam.child)
+			f.changesMatch(func() []journal.Change { cs, err := f.be.Resume(f.ctx, fam.child); return answer(f, cs, err) }, fam.parent, fam.child)
 		},
 		"a settle of a run asked to cancel": func(f *fixture, fam family) {
 			c := f.claimOne("child", fam.child)
 			f.cancel("the running child", fam.child, false, nil)
-			f.told(settle(f, c, journal.Settlement{Status: journal.RunWaiting}), fam.parent, fam.child)
+			f.changesMatch(settle(f, c, journal.Settlement{Status: journal.RunWaiting}), fam.parent, fam.child)
 		},
 		"a give-back of a run asked to cancel": func(f *fixture, fam family) {
 			c := f.claimOne("child", fam.child)
 			f.cancel("the running child", fam.child, false, nil)
-			f.told(settle(f, c, journal.Settlement{Abandon: true}), fam.parent, fam.child)
+			f.changesMatch(settle(f, c, journal.Settlement{Abandon: true}), fam.parent, fam.child)
 		},
 		"a give-back": func(f *fixture, fam family) {
-			f.told(settle(f, f.claimOne("child", fam.child), journal.Settlement{Abandon: true}), fam.child)
+			f.changesMatch(settle(f, f.claimOne("child", fam.child), journal.Settlement{Abandon: true}), fam.child)
 		},
 		"a claim that ends a run whose worker died": func(f *fixture, fam family) {
 			f.claimOne("child", fam.child)
 			f.cancel("the running child", fam.child, false, nil)
 			f.wait(f.lease + f.lease/4)
-			f.told(func() []journal.Change {
+			f.changesMatch(func() []journal.Change {
 				_, cs, err := f.be.Claim(f.ctx, f.request("n2", 10, "child"))
 				return answer(f, cs, err)
 			}, fam.parent, fam.child)
 		},
 		"a signal wakes a waiting run": func(f *fixture, fam family) {
-			f.told(func() []journal.Change {
+			f.changesMatch(func() []journal.Change {
 				cs, err := f.be.Deliver(f.ctx, fam.parent, journal.Record{ID: "go", Output: []byte(`1`), DeliveryID: "d1"})
 				return answer(f, cs, err)
 			}, fam.parent, fam.child)
 		},
 		"a reset cancels the child of the call that runs again": func(f *fixture, fam family) {
-			l := f.operator(fam.parent)
-			f.told(func() []journal.Change {
+			l := f.operatorLease(fam.parent)
+			f.changesMatch(func() []journal.Change {
 				cs, err := f.be.Reset(f.ctx, fam.parent, l, journal.ResetRequest{From: "pay#0"})
 				return answer(f, cs, err)
 			}, fam.parent, fam.child)
 		},
 		"a child started again": func(f *fixture, fam family) {
 			f.settle(f.claimOne("child", fam.child), stop(journal.RunFailed))
-			c := f.again(fam)
-			f.told(func() []journal.Change {
-				cr, err := f.createOne(f.child(c, "pay#0", "child", "kid", nil))
+			c := f.resetToCall(fam)
+			f.changesMatch(func() []journal.Change {
+				cr, err := f.tryCreate(f.child(c, "pay#0", "child", "kid", nil))
 				return answer(f, cr.Changes, err)
 			}, fam.child)
 		},
 		"an admission that ends a run asked to cancel": func(f *fixture, fam family) {
 			f.need(backend.CapLimits)
 			key := journal.LimitKey{Key: "one", Max: 1}
-			held := f.claimOne("held", f.one("held"))
+			held := f.claimOne("held", f.createRun("held"))
 			if ok, _, err := f.limiter().Admit(f.ctx, backend.Admission{Run: held.Row.ID, Lease: held.Lease, Keys: []journal.LimitKey{key}}); !ok || err != nil {
 				f.t.Fatalf("the holder: %v, %v", ok, err)
 			}
 			c := f.claimOne("child", fam.child)
 			f.cancel("the running child", fam.child, false, nil)
-			f.told(func() []journal.Change {
+			f.changesMatch(func() []journal.Change {
 				ok, cs, err := f.limiter().Admit(f.ctx, backend.Admission{Run: fam.child, Lease: c.Lease, Keys: []journal.LimitKey{key}})
 				if ok {
 					f.t.Errorf("a full key admitted a run")
@@ -111,7 +111,7 @@ func changesOfWrites(t *testing.T, h Harness) {
 		},
 		"a cancel of every match": func(f *fixture, fam family) {
 			f.need(backend.CapQuery)
-			f.told(func() []journal.Change {
+			f.changesMatch(func() []journal.Change {
 				_, cs, err := f.be.(backend.Querier).CancelMatching(f.ctx, backend.RunQuery{Flow: "parent", Limit: 10})
 				return answer(f, cs, err)
 			}, fam.parent, fam.child)
@@ -126,11 +126,11 @@ func changesOfWrites(t *testing.T, h Harness) {
 // the instance of the next.
 func changesOfContinue(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	id := f.one("cont")
+	id := f.createRun("cont")
 	c := f.claimOne("cont", id)
 	cs, err := f.be.Settle(f.ctx, c.Lease, journal.Settlement{Run: id, Status: journal.RunQueued,
 		Continue: &journal.Continue{Input: []byte(`{"n":2}`), Codec: journal.JSONCodec, Instance: "i_next"}})
-	f.no("continue", err)
+	f.noErr("continue", err)
 	got, ok := journal.ChangeOf(cs, id)
 	if !ok || len(cs) != 1 || got.Next != "i_next" || got.Instance != c.Row.Instance || got.Generation != 1 || got.Status != journal.RunQueued || got.Was != journal.RunRunning {
 		t.Fatalf("a continue answered %+v", cs)
@@ -141,7 +141,7 @@ func changesOfContinue(t *testing.T, h Harness) {
 // answers no change.
 func changesOfRefusals(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	id := f.one("ref")
+	id := f.createRun("ref")
 	old := f.claimOne("ref", id)
 	if cs, err := f.be.Cancel(f.ctx, id); err != nil || len(cs) != 0 {
 		t.Errorf("a cancel request: %+v, %v", cs, err)
@@ -182,11 +182,11 @@ func changedStops(t *testing.T, h Harness) {
 	f.childChanged("child", fam.child)
 	f.stoppedBy(fam.parent, fam.child)
 
-	p := f.one("parent2")
+	p := f.createRun("parent2")
 	pc := f.claimOne("parent2", p)
 	kid := f.callTo(pc, "pay#0", "child2", "kid2", nil).ID
 	f.childChanged("child2", kid)
-	f.status(p, journal.RunRunning)
+	f.wantStatus(p, journal.RunRunning)
 	f.park(pc, "pay#0", "kid2")
 	f.stoppedBy(p, kid)
 }
@@ -198,7 +198,7 @@ func changedWakes(t *testing.T, h Harness) {
 	for name, act := range childActs {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t, h)
-			top := f.one("top")
+			top := f.createRun("top")
 			tc := f.claimOne("top", top)
 			mid := f.callTo(tc, "pay#0", "mid", "m", nil).ID
 			f.park(tc, "pay#0", "m")
@@ -220,7 +220,7 @@ func changedWakes(t *testing.T, h Harness) {
 			mc = f.claimOne("mid", mid)
 			if name != "Cancel" { // the mark is cleared where it landed: the parent waits again
 				f.park(mc, "pay#0", "k")
-				f.status(mid, journal.RunWaiting)
+				f.wantStatus(mid, journal.RunWaiting)
 			}
 		})
 	}
@@ -231,16 +231,16 @@ func changedWakes(t *testing.T, h Harness) {
 func changedLeaves(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	detach := func(nr *backend.NewRun) { nr.Parent.Detached = true }
-	p := f.one("parent")
+	p := f.createRun("parent")
 	pc := f.claimOne("parent", p)
 	a := f.callTo(pc, "pay#0", "child", "ka", detach).ID
 	f.settle(pc, journal.Settlement{Status: journal.RunWaiting, Waits: []journal.Waiting{{Kind: journal.KindWait, Key: "ok#0", Signal: "ok"}}})
 	f.childChanged("child", a)
-	f.status(p, journal.RunWaiting)
-	f.no("deliver", only(f.be.Deliver(f.ctx, p, journal.Record{ID: "ok", Output: []byte(`1`)})))
+	f.wantStatus(p, journal.RunWaiting)
+	f.noErr("deliver", errOf(f.be.Deliver(f.ctx, p, journal.Record{ID: "ok", Output: []byte(`1`)})))
 	pc = f.claimOne("parent", p)
 	b := f.callTo(pc, "pay#1", "child", "kb", detach).ID
 	f.done(pc)
 	f.childChanged("child", b)
-	f.status(p, journal.RunDone)
+	f.wantStatus(p, journal.RunDone)
 }

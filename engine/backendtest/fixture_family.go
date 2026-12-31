@@ -17,7 +17,7 @@ type family struct {
 // family makes one: flows parent and child, the child under the key "kid".
 func (f *fixture) family(edit func(*backend.NewRun)) family {
 	f.t.Helper()
-	fam := family{parent: f.one("parent")}
+	fam := family{parent: f.createRun("parent")}
 	fam.pass = f.claimOne("parent", fam.parent)
 	fam.child = f.callTo(fam.pass, "pay#0", "child", "kid", edit).ID
 	f.park(fam.pass, "pay#0", "kid")
@@ -39,7 +39,7 @@ func (f *fixture) child(c backend.Claimed, key, flow, childKey string, edit func
 // putCall saves the record of a Call that waits for its child.
 func (f *fixture) putCall(c backend.Claimed, key, flow, childKey string) {
 	f.t.Helper()
-	f.no("put the call", f.be.Put(f.ctx, c.Row.ID, c.Lease, journal.Record{Key: key, ID: journal.SignalName(key), Kind: journal.KindCall,
+	f.noErr("put the call", f.be.Put(f.ctx, c.Row.ID, c.Lease, journal.Record{Key: key, ID: journal.SignalName(key), Kind: journal.KindCall,
 		Action: flow, Request: childKey, Child: childKey, Status: journal.StatusWaiting, Attempt: c.Row.Attempt}))
 }
 
@@ -49,8 +49,8 @@ func (f *fixture) putCall(c backend.Claimed, key, flow, childKey string) {
 func (f *fixture) callTo(c backend.Claimed, key, flow, childKey string, edit func(*backend.NewRun)) backend.Created {
 	f.t.Helper()
 	f.putCall(c, key, flow, childKey)
-	cr, err := f.createOne(f.child(c, key, flow, childKey, edit))
-	f.no("create the child of "+key, err)
+	cr, err := f.tryCreate(f.child(c, key, flow, childKey, edit))
+	f.noErr("create the child of "+key, err)
 	return cr
 }
 
@@ -69,12 +69,12 @@ func (f *fixture) park(c backend.Claimed, key, childKey string) {
 	f.settle(c, waitsOn(key, childKey))
 }
 
-// kids are the runs a run started.
-func (f *fixture) kids(parent workflow.RunID) (out []backend.RunRow) {
+// children are the runs a run started.
+func (f *fixture) children(parent workflow.RunID) (out []backend.RunRow) {
 	f.t.Helper()
 	f.need(backend.CapView)
 	v, err := f.be.(backend.Viewer).View(f.ctx, parent)
-	f.no("view", err)
+	f.noErr("view", err)
 	for _, l := range v.Children {
 		out = append(out, f.get(l.Run))
 	}
@@ -83,23 +83,23 @@ func (f *fixture) kids(parent workflow.RunID) (out []backend.RunRow) {
 
 func detached(nr *backend.NewRun) { nr.Parent.Detached = true }
 
-// operator takes an operator's lease on the run.
-func (f *fixture) operator(id workflow.RunID) journal.Lease {
+// operatorLease takes an operatorLease's lease on the run.
+func (f *fixture) operatorLease(id workflow.RunID) journal.Lease {
 	f.t.Helper()
 	l, err := f.be.AcquireForOperator(f.ctx, id)
-	f.no("acquire for an operator", err)
+	f.noErr("acquire for an operator", err)
 	return l
 }
 
 // reset resets the run under an operator's lease.
 func (f *fixture) reset(id workflow.RunID, req journal.ResetRequest) {
 	f.t.Helper()
-	f.no("reset from "+req.From, only(f.be.Reset(f.ctx, id, f.operator(id), req)))
+	f.noErr("reset from "+req.From, errOf(f.be.Reset(f.ctx, id, f.operatorLease(id), req)))
 }
 
-// again resets the parent from its call, as an operator does, and claims the
-// pass that makes the call again; its record is saved, the child not created.
-func (f *fixture) again(fam family) backend.Claimed {
+// resetToCall resets the parent from its call, as an operator does, and claims the
+// pass that makes the call resetToCall; its record is saved, the child not created.
+func (f *fixture) resetToCall(fam family) backend.Claimed {
 	f.t.Helper()
 	f.reset(fam.parent, journal.ResetRequest{From: "pay#0"})
 	c := f.claimOne("parent", fam.parent)
@@ -109,20 +109,20 @@ func (f *fixture) again(fam family) backend.Claimed {
 
 // callAgain makes the family's call again in the pass c.
 func (f *fixture) callAgain(c backend.Claimed, edit func(*backend.NewRun)) (backend.Created, error) {
-	return f.createOne(f.child(c, "pay#0", "child", "kid", edit))
+	return f.tryCreate(f.child(c, "pay#0", "child", "kid", edit))
 }
 
 // childChanged settles the queued child of flow as changed.
 func (f *fixture) childChanged(flow string, id workflow.RunID) {
 	f.t.Helper()
 	c := f.claimOne(flow, id)
-	f.no("put", f.be.Put(f.ctx, id, c.Lease, rec("step#0", journal.StatusDone))) // a plain job is not resumed
+	f.noErr("put", f.be.Put(f.ctx, id, c.Lease, rec("step#0", journal.StatusDone))) // a plain job is not resumed
 	f.settle(c, journal.Settlement{Status: journal.RunChanged, Err: &journal.SavedError{Msg: "charge#0 is gone", Code: "changed"}})
 }
 
 // childActs are the acts that end a changed child's mark, by name.
 var childActs = map[string]func(f *fixture, child workflow.RunID){
-	"Resume": func(f *fixture, id workflow.RunID) { f.t.Helper(); f.no("resume", only(f.be.Resume(f.ctx, id))) },
+	"Resume": func(f *fixture, id workflow.RunID) { f.t.Helper(); f.noErr("resume", errOf(f.be.Resume(f.ctx, id))) },
 	"Cancel": func(f *fixture, id workflow.RunID) { f.t.Helper(); f.cancel("a changed child", id, true, nil) },
 	"Reset": func(f *fixture, id workflow.RunID) {
 		f.t.Helper()
@@ -138,20 +138,21 @@ func (f *fixture) endOf(fam family, c backend.Claimed) journal.ChildEnd {
 		f.t.Fatalf("the call got %d ends, want 1", len(ends))
 	}
 	var e journal.ChildEnd
-	f.no("the end", json.Unmarshal(ends[0].Output, &e))
+	f.noErr("the end", json.Unmarshal(ends[0].Output, &e))
 	return e
 }
 
-// told by the end: a definite no, and that nothing stands.
-func (f *fixture) ends(what string, e journal.ChildEnd, definite, noEffect bool) {
+// wantEnd fails the case unless the end says so: a definite no, and that nothing
+// stands.
+func (f *fixture) wantEnd(what string, e journal.ChildEnd, definite, noEffect bool) {
 	f.t.Helper()
 	if e.Definite != definite || e.NoEffect != noEffect {
 		f.t.Fatalf("%s: the end says definite %v, no effect %v; want %v, %v", what, e.Definite, e.NoEffect, definite, noEffect)
 	}
 }
 
-// charged is a call of the claimed child that took money.
-func charged(kid backend.Claimed) journal.Record {
+// chargeRecord is a call of the claimed child that took money.
+func chargeRecord(kid backend.Claimed) journal.Record {
 	return journal.Record{Key: "charge#0", ID: "charge", Kind: journal.KindDo, Action: "charge", Status: journal.StatusDone, Definite: true, Attempt: kid.Row.Attempt, Keyed: true,
 		Request: kid.Row.Instance + "/charge~h1#0"}
 }

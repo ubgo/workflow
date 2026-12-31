@@ -275,8 +275,8 @@ func status(ctx context.Context, b *memory.Backend, id workflow.RunID) workflow.
 	return r.Status
 }
 
-// only drops the status changes a write answered.
-func only(_ []journal.Change, err error) error { return err }
+// errOf drops the status changes a write answered.
+func errOf(_ []journal.Change, err error) error { return err }
 
 func leaseLost(err error) bool { return errors.Is(err, journal.ErrLeaseLost) }
 

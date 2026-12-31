@@ -42,13 +42,13 @@ func createAllOrNone(t *testing.T, h Harness) {
 	other.Input, other.InputFP = []byte(`{"n":2}`), "sha256:other"
 	last := newRun("am", "last")
 	cs, err := f.be.Create(f.ctx, first, other, last)
-	f.is("a create whose second run is refused", err, journal.ErrKeyConflict)
+	f.wantErr("a create whose second run is refused", err, journal.ErrKeyConflict)
 	if len(cs) != 0 {
 		t.Fatalf("a refused create answered %+v, want nothing", cs)
 	}
-	f.gone("the run before the refused one", workflow.RunRef{ID: first.ID})
-	f.gone("its key", workflow.RunRef{Flow: "am", Key: "first"})
-	f.gone("the run after the refused one", workflow.RunRef{ID: last.ID})
+	f.wantGone("the run before the refused one", workflow.RunRef{ID: first.ID})
+	f.wantGone("its key", workflow.RunRef{Flow: "am", Key: "first"})
+	f.wantGone("the run after the refused one", workflow.RunRef{ID: last.ID})
 	cs, err = f.be.Create(f.ctx, first, last)
 	if err != nil || len(cs) != 2 || cs[0].ID != first.ID || cs[0].Existing || cs[1].ID != last.ID || cs[1].Existing {
 		t.Fatalf("the create made again without the refused run: %+v, %v; want both runs, new", cs, err)
@@ -61,9 +61,9 @@ func createAllOrNone(t *testing.T, h Harness) {
 func createGroupAllOrNone(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.limiter()
-	p := f.one("parent")
+	p := f.createRun("parent")
 	pc := f.claimOne("parent", p)
-	f.no("put the spawn", f.be.Put(f.ctx, p, pc.Lease, journal.Record{Key: "kids#0", ID: "kids", Kind: journal.KindSpawn, Action: "child",
+	f.noErr("put the spawn", f.be.Put(f.ctx, p, pc.Lease, journal.Record{Key: "kids#0", ID: "kids", Kind: journal.KindSpawn, Action: "child",
 		Status: journal.StatusWaiting, Attempt: 1}))
 	full := journal.LimitKey{Key: "am:full", Max: 0, SkipWhenFull: true}
 	kid := func(i int, key string, limits ...journal.LimitKey) backend.NewRun {
@@ -72,8 +72,8 @@ func createGroupAllOrNone(t *testing.T, h Harness) {
 		})
 	}
 	_, err := f.be.Create(f.ctx, kid(0, "k0"), kid(1, "k1", full))
-	f.is("a group whose second child is refused", err, workflow.ErrSkipped)
-	f.gone("the first child", workflow.RunRef{Flow: "child", Key: "k0"})
+	f.wantErr("a group whose second child is refused", err, workflow.ErrSkipped)
+	f.wantGone("the first child", workflow.RunRef{Flow: "child", Key: "k0"})
 	cs, err := f.be.Create(f.ctx, kid(0, "k0"), kid(1, "k1"))
 	if err != nil || len(cs) != 2 || cs[0].Existing || cs[1].Existing {
 		t.Fatalf("the group made again: %+v, %v; want two new children", cs, err)
@@ -84,9 +84,9 @@ func createGroupAllOrNone(t *testing.T, h Harness) {
 		t.Fatalf("claim took %d children, want 2", len(kids))
 	}
 	f.done(kids[0])
-	f.status(p, journal.RunWaiting)
+	f.wantStatus(p, journal.RunWaiting)
 	f.done(kids[1])
-	f.status(p, journal.RunQueued)
+	f.wantStatus(p, journal.RunQueued)
 	if n := len(f.signals(p, address(pc, "kids#0").GroupSignal())); n != 1 {
 		t.Fatalf("the parent holds %d Done signals, want 1", n)
 	}
@@ -106,7 +106,7 @@ func createRace(t *testing.T, h Harness) {
 		go func() {
 			defer wg.Done()
 			<-start
-			c, err := f.createOne(newRun("rk", "order-1"))
+			c, err := f.tryCreate(newRun("rk", "order-1"))
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
@@ -141,7 +141,7 @@ func createSameID(t *testing.T, h Harness) {
 	other := nr
 	other.Input, other.InputFP = []byte(`{"n":2}`), "sha256:other"
 	_, err = f.be.Create(f.ctx, other)
-	f.is("the id with another input", err, journal.ErrKeyConflict)
+	f.wantErr("the id with another input", err, journal.ErrKeyConflict)
 	f.settle(c, journal.Settlement{Status: journal.RunDone})
 }
 
@@ -151,14 +151,14 @@ func createExisting(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	first := f.create(newRun("k", "order-1"))[0]
 	again := newRun("k", "order-1")
-	c, err := f.createOne(again)
+	c, err := f.tryCreate(again)
 	if err != nil || !c.Existing || c.ID != first {
 		t.Fatalf("same key, same input: %+v, %v; want run %s, Existing", c, err, first)
 	}
 	other := newRun("k", "order-1")
 	other.Input, other.InputFP = []byte(`{"n":2}`), "sha256:other"
-	_, err = f.createOne(other)
-	f.is("same key, other input", err, journal.ErrKeyConflict)
+	_, err = f.tryCreate(other)
+	f.wantErr("same key, other input", err, journal.ErrKeyConflict)
 }
 
 // createLibraryKey: a key the library made compares no input, and is kept
@@ -172,12 +172,12 @@ func createLibraryKey(t *testing.T, h Harness) {
 		return r
 	}
 	first := f.create(lib("sha256:a"))[0]
-	c, err := f.createOne(lib("sha256:b"))
+	c, err := f.tryCreate(lib("sha256:b"))
 	if err != nil || !c.Existing || c.ID != first {
 		t.Fatalf("library key, other input: %+v, %v; want run %s, Existing", c, err, first)
 	}
 	f.settle(f.claimOne("lk", first), journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
-	c, err = f.createOne(lib("sha256:c"))
+	c, err = f.tryCreate(lib("sha256:c"))
 	if err != nil || !c.Existing || c.ID != first || c.Status != journal.RunDone {
 		t.Fatalf("library key after its run ended: %+v, %v; want run %s done, Existing", c, err, first)
 	}
@@ -195,8 +195,8 @@ func createKeyAfterEnd(t *testing.T, h Harness) {
 			nr = newRun("ke", "order-2")
 			nr.KeepKey = true
 		}
-		c, err := f.createOne(nr)
-		f.no("create", err)
+		c, err := f.tryCreate(nr)
+		f.noErr("create", err)
 		return c
 	}
 	for _, end := range []workflow.RunStatus{journal.RunDone, journal.RunCancelled} {
@@ -222,10 +222,10 @@ func createKeyAfterEnd(t *testing.T, h Harness) {
 	if again := start(true); !again.Existing || again.ID != kept.ID || again.Status != journal.RunDone {
 		t.Fatalf("a start of a kept key: %+v, want the done run %s", again, kept.ID)
 	}
-	f.is("a start of a kept key with another input", func() error {
+	f.wantErr("a start of a kept key with another input", func() error {
 		nr := newRun("ke", "order-2")
 		nr.Input, nr.InputFP = []byte(`{"n":2}`), "sha256:other"
-		_, err := f.createOne(nr)
+		_, err := f.tryCreate(nr)
 		return err
 	}(), journal.ErrKeyConflict)
 }
@@ -248,22 +248,22 @@ func createKeepsFields(t *testing.T, h Harness) {
 	}
 	id := f.create(nr)[0]
 	r := f.get(id)
-	f.all("the new run's row", r,
-		check{"id", r.ID == nr.ID && id == nr.ID}, check{"flow", r.Flow == "kf"}, check{"key", r.Key == "order-1"},
-		check{"KeepKey", r.KeepKey}, check{"LibraryKey", !r.LibraryKey}, check{"status", r.Status == journal.RunQueued},
-		check{"pin", r.Pin == 1 && r.Version == 1}, check{"InputFP", r.InputFP == nr.InputFP}, check{"KeyHash", r.KeyHash == nr.KeyHash},
-		check{"instance", r.Instance == nr.Instance && r.FirstInstance == nr.Instance}, check{"generation", r.Generation == 1}, check{"attempt", r.Attempt == 1},
-		check{"Dry", r.Dry}, check{"Labels", maps.Equal(r.Labels, nr.Labels)}, check{"Tick", r.Tick.Equal(nr.Tick)},
-		check{"Source", r.Source == nr.Source}, check{"Queue", r.Queue == nr.Queue}, check{"Priority", r.Priority == nr.Priority},
-		check{"Created", !r.Created.IsZero()}, check{"Ended", r.Ended.IsZero()}, check{"Parent", r.Parent == nil})
+	f.check("the new run's row", r,
+		fact{"id", r.ID == nr.ID && id == nr.ID}, fact{"flow", r.Flow == "kf"}, fact{"key", r.Key == "order-1"},
+		fact{"KeepKey", r.KeepKey}, fact{"LibraryKey", !r.LibraryKey}, fact{"status", r.Status == journal.RunQueued},
+		fact{"pin", r.Pin == 1 && r.Version == 1}, fact{"InputFP", r.InputFP == nr.InputFP}, fact{"KeyHash", r.KeyHash == nr.KeyHash},
+		fact{"instance", r.Instance == nr.Instance && r.FirstInstance == nr.Instance}, fact{"generation", r.Generation == 1}, fact{"attempt", r.Attempt == 1},
+		fact{"Dry", r.Dry}, fact{"Labels", maps.Equal(r.Labels, nr.Labels)}, fact{"Tick", r.Tick.Equal(nr.Tick)},
+		fact{"Source", r.Source == nr.Source}, fact{"Queue", r.Queue == nr.Queue}, fact{"Priority", r.Priority == nr.Priority},
+		fact{"Created", !r.Created.IsZero()}, fact{"Ended", r.Ended.IsZero()}, fact{"Parent", r.Parent == nil})
 	if !backend.Has(f.be, backend.CapView) {
 		return
 	}
 	v, err := f.be.(backend.Viewer).View(f.ctx, id)
-	f.no("view", err)
-	f.all("the new run's view", v, check{"start input", string(v.StartInput) == string(nr.Input)}, check{"start fingerprint", v.StartFP == nr.InputFP},
-		check{"input", string(v.Input) == string(nr.Input)}, check{"codec", v.InputCodec == nr.Codec}, check{"writer", v.Writer == nr.Writer},
-		check{"label", v.Label == nr.Label}, check{"Dry", v.Dry})
+	f.noErr("view", err)
+	f.check("the new run's view", v, fact{"start input", string(v.StartInput) == string(nr.Input)}, fact{"start fingerprint", v.StartFP == nr.InputFP},
+		fact{"input", string(v.Input) == string(nr.Input)}, fact{"codec", v.InputCodec == nr.Codec}, fact{"writer", v.Writer == nr.Writer},
+		fact{"label", v.Label == nr.Label}, fact{"Dry", v.Dry})
 }
 
 // createDelayed: a run with a due time ahead is queued, and no claim takes it
@@ -295,7 +295,7 @@ func createSignal(t *testing.T, h Harness) {
 	if got := f.signals(id, "approve"); len(got) != 1 || string(got[0].Output) != "true" || got[0].Status != journal.StatusDone {
 		t.Fatalf("the first pass reads the signals %+v, want approve", got)
 	}
-	f.no("deliver", only(f.be.Deliver(f.ctx, id, *nr.Signal)))
+	f.noErr("deliver", errOf(f.be.Deliver(f.ctx, id, *nr.Signal)))
 	if got := f.signals(id, "approve"); len(got) != 1 {
 		t.Fatalf("a second delivery of the start's own signal was kept: %+v", got)
 	}
@@ -318,8 +318,8 @@ func ref(flow string, tick bool) backend.NewRun {
 func createCurrent(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	for _, tick := range []bool{false, true} {
-		_, err := f.createOne(ref("cv", tick))
-		f.is(fmt.Sprintf("a start with no version (tick %v) of a flow nobody serves", tick), err, journal.ErrUnsupported)
+		_, err := f.tryCreate(ref("cv", tick))
+		f.wantErr(fmt.Sprintf("a start with no version (tick %v) of a flow nobody serves", tick), err, journal.ErrUnsupported)
 	}
 	f.claimAs("n1", "cv", 0, backend.ServedVersion{Version: 2}, backend.ServedVersion{Version: 3})
 	for _, tick := range []bool{false, true} {
@@ -348,9 +348,9 @@ func createDefaults(t *testing.T, h Harness) {
 		t.Fatalf("a start that names queue fast and priority 9 got %q and %d", r.Queue, r.Priority)
 	}
 	f.claimAs("n1", "dg", 0, backend.ServedVersion{Version: 1, SkipWhenFull: true})
-	_, err := f.createOne(ref("dg", false))
-	f.is("a Ref start of a version that skips when full", err, journal.ErrUnsupported)
-	if _, err := f.createOne(ref("dg", true)); err != nil {
+	_, err := f.tryCreate(ref("dg", false))
+	f.wantErr("a Ref start of a version that skips when full", err, journal.ErrUnsupported)
+	if _, err := f.tryCreate(ref("dg", true)); err != nil {
 		t.Fatalf("a tick of a version that skips when full: %v, want a queued run", err)
 	}
 }
@@ -367,7 +367,7 @@ func createRefOfVersion(t *testing.T, h Harness) {
 		nr := newRun(flow, "")
 		nr.Version, nr.FlowDefaults = version, true
 		edit(&nr)
-		return f.createOne(nr)
+		return f.tryCreate(nr)
 	}
 	for _, c := range []struct {
 		what, flow string
@@ -383,14 +383,14 @@ func createRefOfVersion(t *testing.T, h Harness) {
 		{"of a flow nobody serves", "dv-none", 7, func(*backend.NewRun) {}, "", 0},
 	} {
 		cr, err := start(c.flow, c.version, c.edit)
-		f.no("a start "+c.what, err)
+		f.noErr("a start "+c.what, err)
 		if r := f.get(cr.ID); r.Queue != c.queue || r.Priority != c.priority || r.Pin != c.version {
 			t.Errorf("a start %s: queue %q, priority %d, version %d; want %q, %d and %d", c.what, r.Queue, r.Priority, r.Pin, c.queue, c.priority, c.version)
 		}
 	}
 	f.claimAs("n1", "dw", 0, backend.ServedVersion{Version: 1, SkipWhenFull: true})
 	_, err := start("dw", 1, func(*backend.NewRun) {})
-	f.is("a start of a version that skips when full", err, journal.ErrUnsupported)
+	f.wantErr("a start of a version that skips when full", err, journal.ErrUnsupported)
 }
 
 // createRamp: a ramp gives its share of the Version 0 runs the ramp version,
@@ -401,7 +401,7 @@ func createRamp(t *testing.T, h Harness) {
 	f.claimAs("n1", "rp", 0, backend.ServedVersion{Version: 1}, backend.ServedVersion{Version: 2})
 	const starts = 200
 	for _, tc := range []struct{ pct, min, max int }{{0, 0, 0}, {100, starts, starts}, {50, starts / 4, 3 * starts / 4}} {
-		f.change(backend.FlowVersionOp{Flow: "rp", Mode: "set", Current: 1, Ramp: 2, RampPct: tc.pct, By: "alice"})
+		f.changeVersions(backend.FlowVersionOp{Flow: "rp", Mode: "set", Current: 1, Ramp: 2, RampPct: tc.pct, By: "alice"})
 		on := map[int]int{}
 		for range starts {
 			on[f.get(f.create(ref("rp", false))[0]).Pin]++
@@ -460,20 +460,20 @@ func createSkipStored(t *testing.T, h Harness) {
 	start := func(key string) (backend.Created, error) {
 		nr := newRun("ss", key)
 		nr.Limits = []journal.LimitKey{{Key: "repo:7", Max: 1, SkipWhenFull: true}}
-		return f.createOne(nr)
+		return f.tryCreate(nr)
 	}
 	first, err := start("a")
-	f.no("the first start", err)
+	f.noErr("the first start", err)
 	_, err = start("b")
-	f.is("a start under a full LimitBy maximum", err, workflow.ErrSkipped)
+	f.wantErr("a start under a full LimitBy maximum", err, workflow.ErrSkipped)
 	if c, err := start("a"); err != nil || c.ID != first.ID || !c.Existing {
 		t.Fatalf("a start whose key names a run, under a full limit: %+v, %v; want run %s", c, err, first.ID)
 	}
-	f.no("set limit", lim.SetLimit(f.ctx, "repo:7", backend.MaxRuns(2)))
+	f.noErr("set limit", lim.SetLimit(f.ctx, "repo:7", backend.MaxRuns(2)))
 	_, err = start("b")
-	f.no("a start under a stored cap of 2", err)
+	f.noErr("a start under a stored cap of 2", err)
 	_, err = start("c")
-	f.is("a start over a stored cap of 2", err, workflow.ErrSkipped)
+	f.wantErr("a start over a stored cap of 2", err, workflow.ErrSkipped)
 }
 
 // An old run created again, by its id, leaves its key with the newest run of

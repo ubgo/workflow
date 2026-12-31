@@ -25,13 +25,13 @@ var journalCases = []testCase{
 // one under no lease or another token saves nothing.
 func journalPutFenced(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	id := f.one("j")
+	id := f.createRun("j")
 	c := f.claimOne("j", id)
 	if err := f.be.Put(f.ctx, id, c.Lease, rec("a#0", journal.StatusDone)); err != nil {
 		t.Fatal(err)
 	}
-	f.lost("Put", f.be.Put(f.ctx, id, journal.Lease{Token: c.Lease.Token + "x"}, rec("b#0", journal.StatusDone)))
-	f.lost("Put", f.be.Put(f.ctx, id, journal.Lease{}, rec("c#0", journal.StatusDone)))
+	f.wantLeaseLost("Put", f.be.Put(f.ctx, id, journal.Lease{Token: c.Lease.Token + "x"}, rec("b#0", journal.StatusDone)))
+	f.wantLeaseLost("Put", f.be.Put(f.ctx, id, journal.Lease{}, rec("c#0", journal.StatusDone)))
 	s, err := f.be.Snapshot(f.ctx, id)
 	if err != nil {
 		t.Fatal(err)
@@ -46,11 +46,11 @@ func journalPutFenced(t *testing.T, h Harness) {
 // resume) refuses them all.
 func journalPutAll(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	id := f.one("pa")
+	id := f.createRun("pa")
 	c := f.claimOne("pa", id)
 	took := rec("ok#0", journal.StatusDone)
 	took.Kind, took.Took = journal.KindWait, journal.SignalKey("ok", 0)
-	f.lost("Put", f.be.Put(f.ctx, id, c.Lease, rec("a#0", journal.StatusDone), took))
+	f.wantLeaseLost("Put", f.be.Put(f.ctx, id, c.Lease, rec("a#0", journal.StatusDone), took))
 	if recs := f.records(id); len(recs) != 0 {
 		t.Fatalf("a refused Put saved %+v", recs)
 	}
@@ -61,15 +61,15 @@ func journalPutAll(t *testing.T, h Harness) {
 // without their inputs; Input reads one record's.
 func journalRecords(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	id := f.one("jr")
+	id := f.createRun("jr")
 	c := f.claimOne("jr", id)
 	b := rec("b#0", journal.StatusRunning)
 	b.Input = []byte(`{"n":1}`)
-	f.no("put", f.be.Put(f.ctx, id, c.Lease, b))
-	f.no("deliver", only(f.be.Deliver(f.ctx, id, journal.Record{ID: "go", Output: []byte(`1`)})))
-	f.no("put", f.be.Put(f.ctx, id, c.Lease, rec("a#0", journal.StatusDone)))
+	f.noErr("put", f.be.Put(f.ctx, id, c.Lease, b))
+	f.noErr("deliver", errOf(f.be.Deliver(f.ctx, id, journal.Record{ID: "go", Output: []byte(`1`)})))
+	f.noErr("put", f.be.Put(f.ctx, id, c.Lease, rec("a#0", journal.StatusDone)))
 	b.Status, b.Input, b.Output, b.Tries = journal.StatusDone, nil, []byte(`2`), 1
-	f.no("put", f.be.Put(f.ctx, id, c.Lease, b))
+	f.noErr("put", f.be.Put(f.ctx, id, c.Lease, b))
 	recs := f.records(id)
 	if len(recs) != 3 || recs[0].Key != "b#0" || recs[1].ID != "go" || recs[2].Key != "a#0" {
 		t.Fatalf("the records read %+v, want b#0, the signal, a#0", recs)
@@ -84,14 +84,14 @@ func journalRecords(t *testing.T, h Harness) {
 		t.Fatalf("the input of b#0 is %s, %v; want what its first save gave", in, err)
 	}
 	_, err := f.be.Input(f.ctx, id, "missing#0")
-	f.is("the input of an unknown record", err, journal.ErrNotFound)
+	f.wantErr("the input of an unknown record", err, journal.ErrNotFound)
 }
 
 // journalDeliverRepeat: a delivery id the run has keeps nothing the second
 // time.
 func journalDeliverRepeat(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	id := f.one("j")
+	id := f.createRun("j")
 	sig := journal.Record{ID: "approve", Output: []byte(`true`), DeliveryID: "d-1"}
 	for range 3 {
 		if _, err := f.be.Deliver(f.ctx, id, sig); err != nil {
@@ -112,13 +112,13 @@ func journalDeliverRepeat(t *testing.T, h Harness) {
 func journalDeliverStopped(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	for _, s := range []journal.RunStatus{journal.RunFailed, journal.RunChanged} {
-		id := f.one("ds")
+		id := f.createRun("ds")
 		c := f.claimOne("ds", id)
-		f.no("put", f.be.Put(f.ctx, id, c.Lease, rec("a#0", journal.StatusDone)))
+		f.noErr("put", f.be.Put(f.ctx, id, c.Lease, rec("a#0", journal.StatusDone)))
 		f.settle(c, journal.Settlement{Status: s})
-		f.no("deliver", only(f.be.Deliver(f.ctx, id, journal.Record{ID: "ok", Output: []byte(`1`)})))
-		f.status(id, s)
-		f.no("resume", only(f.be.Resume(f.ctx, id)))
+		f.noErr("deliver", errOf(f.be.Deliver(f.ctx, id, journal.Record{ID: "ok", Output: []byte(`1`)})))
+		f.wantStatus(id, s)
+		f.noErr("resume", errOf(f.be.Resume(f.ctx, id)))
 		c = f.claimOne("ds", id)
 		if len(f.signals(id, "ok")) != 1 {
 			t.Fatalf("a %s run lost the signal sent to it", s)
@@ -130,7 +130,7 @@ func journalDeliverStopped(t *testing.T, h Harness) {
 // journalDeliverEnded: a signal to a run that ended is refused.
 func journalDeliverEnded(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	id := f.one("j")
+	id := f.createRun("j")
 	f.settle(f.claimOne("j", id), journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
 	_, err := f.be.Deliver(f.ctx, id, journal.Record{ID: "late", Output: []byte(`1`)})
 	if !errors.Is(err, journal.ErrRunEnded) {
@@ -145,27 +145,27 @@ func viewWhole(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.need(backend.CapView)
 	vw := f.be.(backend.Viewer)
-	id := f.one("parent")
+	id := f.createRun("parent")
 	c := f.claimOne("parent", id)
 	old := rec("old#0", journal.StatusDone)
 	old.Input = []byte(`{"n":1}`)
-	f.no("put", f.be.Put(f.ctx, id, c.Lease, old))
+	f.noErr("put", f.be.Put(f.ctx, id, c.Lease, old))
 	inst := journal.NewInstanceID()
-	f.settle(c, next(inst))
+	f.settle(c, nextGeneration(inst))
 	c = f.claimOne("parent", id)
 	cur := rec("cur#0", journal.StatusDone)
 	cur.Input = []byte(`{"n":2}`)
-	f.no("put", f.be.Put(f.ctx, id, c.Lease, cur))
+	f.noErr("put", f.be.Put(f.ctx, id, c.Lease, cur))
 	child := f.callTo(c, "pay#0", "child", "kid", nil).ID
 	v, err := vw.View(f.ctx, id)
-	f.no("view", err)
-	f.all("the view", v, check{"run", v.Run == id && v.Flow == "parent"}, check{"generation", v.Generation == 2 && v.Instance == inst},
-		check{"records", len(v.Records) == 2 && v.Records[0].Key == "cur#0"}, check{"inputs", string(v.Inputs["cur#0"]) == `{"n":2}`},
-		check{"children", len(v.Children) == 1 && v.Children[0].Run == child && v.Children[0].Record == "pay#0"},
-		check{"history", len(v.Past) == 1 && v.Past[0].Generation == 1 && v.Past[0].Continued && len(v.Past[0].Records) == 1 &&
+	f.noErr("view", err)
+	f.check("the view", v, fact{"run", v.Run == id && v.Flow == "parent"}, fact{"generation", v.Generation == 2 && v.Instance == inst},
+		fact{"records", len(v.Records) == 2 && v.Records[0].Key == "cur#0"}, fact{"inputs", string(v.Inputs["cur#0"]) == `{"n":2}`},
+		fact{"children", len(v.Children) == 1 && v.Children[0].Run == child && v.Children[0].Record == "pay#0"},
+		fact{"history", len(v.Past) == 1 && v.Past[0].Generation == 1 && v.Past[0].Continued && len(v.Past[0].Records) == 1 &&
 			v.Past[0].Records[0].Key == "old#0" && string(v.Past[0].Records[0].Input) == `{"n":1}`})
 	_, err = vw.View(f.ctx, "r_missing")
-	f.is("view of an unknown run", err, journal.ErrNotFound)
+	f.wantErr("view of an unknown run", err, journal.ErrNotFound)
 }
 
 // viewLongHistory: the write with which a run's history grows long, here by the
@@ -174,14 +174,14 @@ func viewWhole(t *testing.T, h Harness) {
 func viewLongHistory(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.need(backend.CapView)
-	id := f.one("lh")
+	id := f.createRun("lh")
 	c := f.claimOne("lh", id)
 	for i, want := range []int{0, 0, 0, 1, 1} { // it is long at 4 MB
 		r := rec(fmt.Sprintf("big%d#0", i), journal.StatusDone)
 		r.Output = []byte(`"` + strings.Repeat("x", 1<<20) + `"`)
-		f.no("put", f.be.Put(f.ctx, id, c.Lease, r))
+		f.noErr("put", f.be.Put(f.ctx, id, c.Lease, r))
 		v, err := f.be.(backend.Viewer).View(f.ctx, id)
-		f.no("view", err)
+		f.noErr("view", err)
 		lines := 0
 		for _, l := range v.Page {
 			if strings.Contains(string(l.Output), "the history is getting long") {

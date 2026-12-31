@@ -29,12 +29,12 @@ func pruneEnded(t *testing.T, h Harness) {
 	kept.KeepKey = true
 	k := f.create(kept)[0]
 	f.settle(f.claimOne("pr", k), journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
-	live := f.one("pr")
+	live := f.createRun("pr")
 	f.wait(time.Second)
 	if n := f.prune(10); n != 1 {
 		t.Fatalf("pruned %d runs, want the done one", n)
 	}
-	f.status(live, journal.RunQueued)
+	f.wantStatus(live, journal.RunQueued)
 	again := newRun("pr", "invoice-9")
 	cs, err := f.be.Create(f.ctx, again)
 	if err != nil {
@@ -52,7 +52,7 @@ func pruneEnded(t *testing.T, h Harness) {
 func pruneChild(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.pruner()
-	p := f.one("parent")
+	p := f.createRun("parent")
 	pc := f.claimOne("parent", p)
 	call := journal.Record{Key: "pay#0", ID: "pay", Kind: journal.KindCall, Action: "child", Status: journal.StatusRunning, Attempt: pc.Row.Attempt}
 	if err := f.be.Put(f.ctx, p, pc.Lease, call); err != nil {
@@ -73,7 +73,7 @@ func pruneChild(t *testing.T, h Harness) {
 	if r, err := f.be.Get(f.ctx, workflow.RunRef{ID: c}); err != nil || r.Instance == "" {
 		t.Fatalf("the child a live parent points at was pruned: %+v, %v", r, err)
 	}
-	f.status(p, journal.RunQueued) // the child's end woke it
+	f.wantStatus(p, journal.RunQueued) // the child's end woke it
 }
 
 // pruneKeptInput: a kept key still knows the start input of its pruned run, so
@@ -93,16 +93,16 @@ func pruneKeptInput(t *testing.T, h Harness) {
 	}
 	other := newRun("pk", "invoice-9")
 	other.Input, other.InputFP = []byte(`{"n":2}`), "sha256:other"
-	_, err := f.createOne(other)
-	f.is("a start of a pruned kept key with another input", err, journal.ErrKeyConflict)
-	if c, err := f.createOne(newRun("pk", "invoice-9")); err != nil || c.ID != id || !c.Existing || !c.Pruned {
+	_, err := f.tryCreate(other)
+	f.wantErr("a start of a pruned kept key with another input", err, journal.ErrKeyConflict)
+	if c, err := f.tryCreate(newRun("pk", "invoice-9")); err != nil || c.ID != id || !c.Existing || !c.Pruned {
 		t.Fatalf("a repeat of the pruned run's start: %+v, %v; want run %s, pruned", c, err, id)
 	}
 	for _, by := range []workflow.RunRef{{ID: id}, {Flow: "pk", Key: "invoice-9"}} {
 		r, err := f.be.Get(f.ctx, by)
-		f.no("get a pruned run", err)
-		f.all("the pruned run's row", r, check{"id", r.ID == id}, check{"flow", r.Flow == "pk"}, check{"key", r.Key == "invoice-9"},
-			check{"input fingerprint", r.InputFP == nr.InputFP}, check{"status", r.Status == journal.RunDone}, check{"instance", r.Instance == ""})
+		f.noErr("get a pruned run", err)
+		f.check("the pruned run's row", r, fact{"id", r.ID == id}, fact{"flow", r.Flow == "pk"}, fact{"key", r.Key == "invoice-9"},
+			fact{"input fingerprint", r.InputFP == nr.InputFP}, fact{"status", r.Status == journal.RunDone}, fact{"instance", r.Instance == ""})
 	}
 }
 
@@ -120,14 +120,14 @@ func pruneForgetsKeys(t *testing.T, h Harness) {
 	f.wait(10 * time.Millisecond)
 	for _, keys := range []time.Time{{}, before} {
 		_, err := p.Prune(f.ctx, backend.PruneRequest{Before: f.now(), KeysBefore: keys, N: 10})
-		f.no("prune", err)
-		if c, err := f.createOne(newRun("pf", "invoice-9")); err != nil || c.ID != id || !c.Pruned {
+		f.noErr("prune", err)
+		if c, err := f.tryCreate(newRun("pf", "invoice-9")); err != nil || c.ID != id || !c.Pruned {
 			t.Fatalf("with KeysBefore %v the key names %+v, %v; want run %s, pruned", keys, c, err, id)
 		}
 	}
 	_, err := p.Prune(f.ctx, backend.PruneRequest{Before: f.now(), KeysBefore: f.now(), N: 10})
-	f.no("prune", err)
-	if c, err := f.createOne(newRun("pf", "invoice-9")); err != nil || c.Existing {
+	f.noErr("prune", err)
+	if c, err := f.tryCreate(newRun("pf", "invoice-9")); err != nil || c.Existing {
 		t.Fatalf("a start of a forgotten key: %+v, %v; want a new run", c, err)
 	}
 }
@@ -168,7 +168,7 @@ func pruneTree(t *testing.T, h Harness) {
 func pruneMadeKey(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	p := f.pruner()
-	maker := f.one("maker")
+	maker := f.createRun("maker")
 	c := f.claimOne("maker", maker)
 	made := newRun("made", "start-1")
 	made.LibraryKey, made.MadeBy = true, maker
@@ -178,13 +178,13 @@ func pruneMadeKey(t *testing.T, h Harness) {
 	prune := func(keys time.Time) {
 		t.Helper()
 		_, err := p.Prune(f.ctx, backend.PruneRequest{Before: f.now(), KeysBefore: keys, N: 10})
-		f.no("prune", err)
+		f.noErr("prune", err)
 	}
 	names := func(when string, want bool) {
 		t.Helper()
 		again := newRun("made", "start-1")
 		again.LibraryKey, again.MadeBy = true, maker
-		if got, err := f.createOne(again); err != nil || (got.ID == id) != want {
+		if got, err := f.tryCreate(again); err != nil || (got.ID == id) != want {
 			t.Fatalf("%s the key names %+v, %v; still the pruned run: want %v", when, got, err, want)
 		}
 	}
@@ -207,7 +207,7 @@ func pruneCutOff(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	p := f.pruner()
 	end := func(s workflow.RunStatus) workflow.RunID {
-		id := f.one("pc")
+		id := f.createRun("pc")
 		f.settle(f.claimOne("pc", id), journal.Settlement{Status: s})
 		return id
 	}

@@ -22,14 +22,14 @@ var signalCases = []testCase{
 // another connection or process.
 func SignalRace(t *testing.T, h Harness, deliver func(f Driver, run workflow.RunID)) {
 	f := newFixture(t, h)
-	id := f.one("sig")
+	id := f.createRun("sig")
 	c := f.claimOne("sig", id)
 	if s, err := f.be.Snapshot(f.ctx, id); err != nil || len(s.Records) != 0 { // the pass's last read
 		t.Fatalf("snapshot: %v %v", s.Records, err)
 	}
 	deliver(Driver{f}, id) // lands between the read and the settle
 	f.settle(c, journal.Settlement{Status: journal.RunWaiting, Waits: []journal.Waiting{{Kind: journal.KindWait, Key: "ok#0", Signal: "ok"}}})
-	f.status(id, journal.RunQueued)
+	f.wantStatus(id, journal.RunQueued)
 	again := f.claimOne("sig", id)
 	s, err := f.be.Snapshot(f.ctx, id)
 	if err != nil || len(s.Records) != 1 || s.Records[0].ID != "ok" {
@@ -43,7 +43,7 @@ type Driver struct{ f *fixture }
 
 // Deliver delivers a signal to the run through the case's backend.
 func (d Driver) Deliver(run workflow.RunID, name string) error {
-	return only(d.f.be.Deliver(d.f.ctx, run, journal.Record{ID: name, Output: []byte(`true`), DeliveryID: "race-" + name}))
+	return errOf(d.f.be.Deliver(d.f.ctx, run, journal.Record{ID: name, Output: []byte(`true`), DeliveryID: "race-" + name}))
 }
 
 func signalRace(t *testing.T, h Harness) {
@@ -58,10 +58,10 @@ func signalRace(t *testing.T, h Harness) {
 // claim takes it, so signalRace's due run is the wake flag's doing.
 func signalQuiet(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	id := f.one("sig")
+	id := f.createRun("sig")
 	c := f.claimOne("sig", id)
 	f.settle(c, journal.Settlement{Status: journal.RunWaiting, Waits: []journal.Waiting{{Kind: journal.KindWait, Key: "ok#0", Signal: "ok"}}})
-	f.status(id, journal.RunWaiting)
+	f.wantStatus(id, journal.RunWaiting)
 	if cs := f.claim("n1", 10, "sig"); len(cs) != 0 {
 		t.Fatalf("a run waiting on a signal was claimed")
 	}
@@ -75,10 +75,10 @@ func signalQuiet(t *testing.T, h Harness) {
 // keeps it, by the backend's clock (design 6.5).
 func signalStamped(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	id := f.one("ss")
+	id := f.createRun("ss")
 	before := f.now()
 	f.wait(10 * time.Millisecond)
-	f.no("deliver", only(f.be.Deliver(f.ctx, id, journal.Record{ID: "go", Output: []byte(`1`), DeliveryID: "d1"})))
+	f.noErr("deliver", errOf(f.be.Deliver(f.ctx, id, journal.Record{ID: "go", Output: []byte(`1`), DeliveryID: "d1"})))
 	got := f.signals(id, "go")
 	if len(got) != 1 || !got[0].At.After(before) || got[0].At.After(f.now()) {
 		t.Fatalf("the kept signals %+v; want one, stamped between %v and now", got, before)

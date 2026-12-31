@@ -51,41 +51,41 @@ func (f *fixture) now() time.Time {
 // wait lets d pass on the backend's clock.
 func (f *fixture) wait(d time.Duration) { f.clk.Advance(d) }
 
-// no fails the case on an error.
-func (f *fixture) no(what string, err error) {
+// noErr fails the case on an error.
+func (f *fixture) noErr(what string, err error) {
 	f.t.Helper()
 	if err != nil {
 		f.t.Fatalf("%s: %v", what, err)
 	}
 }
 
-// is fails the case unless err matches want.
-func (f *fixture) is(what string, err, want error) {
+// wantErr fails the case unless err matches want.
+func (f *fixture) wantErr(what string, err, want error) {
 	f.t.Helper()
 	if !errors.Is(err, want) {
 		f.t.Fatalf("%s: %v, want %v", what, err, want)
 	}
 }
 
-// only drops the status changes a write answered.
-func only(_ []journal.Change, err error) error { return err }
+// errOf drops the status changes a write answered.
+func errOf(_ []journal.Change, err error) error { return err }
 
-// lost fails the case unless err is ErrLeaseLost.
-func (f *fixture) lost(what string, err error) {
+// wantLeaseLost fails the case unless err is ErrLeaseLost.
+func (f *fixture) wantLeaseLost(what string, err error) {
 	f.t.Helper()
 	if !errors.Is(err, journal.ErrLeaseLost) {
 		f.t.Fatalf("%s under a stale lease: %v, want ErrLeaseLost", what, err)
 	}
 }
 
-// check is one thing a case reads, by name.
-type check struct {
+// fact is one thing a case reads, by name.
+type fact struct {
 	what string
 	ok   bool
 }
 
-// all fails the case for each check that is false.
-func (f *fixture) all(in string, got any, checks ...check) {
+// check fails the case for each check that is false.
+func (f *fixture) check(in string, got any, checks ...fact) {
 	f.t.Helper()
 	for _, c := range checks {
 		if !c.ok {
@@ -97,11 +97,11 @@ func (f *fixture) all(in string, got any, checks ...check) {
 	}
 }
 
-// told runs a write and holds its answer to the one rule of design 6.2.2: it
+// changesMatch runs a write and holds its answer to the one rule of design 6.2.2: it
 // names each of the runs whose status the write changed, once, with the status
 // before and after, and no other. What changed is read from the rows, never
 // from the answer. A run the write started a pass of is not named.
-func (f *fixture) told(write func() []journal.Change, runs ...workflow.RunID) {
+func (f *fixture) changesMatch(write func() []journal.Change, runs ...workflow.RunID) {
 	f.t.Helper()
 	was := map[workflow.RunID]workflow.RunStatus{}
 	for _, id := range runs {
@@ -143,7 +143,7 @@ func (f *fixture) reach(want workflow.RunStatus, refs ...workflow.RunRef) {
 	for _, ref := range refs {
 		f.news.until(f.t, 20*time.Second, "run "+ref.Flow+" is "+string(want)+" (runs wait for each other)", func() bool {
 			row, err := f.be.Get(f.ctx, ref)
-			f.no("get", err)
+			f.noErr("get", err)
 			return row.Status == want
 		})
 	}

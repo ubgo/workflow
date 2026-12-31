@@ -54,7 +54,7 @@ func limitsSwap(t *testing.T, h Harness) {
 				LimitBy(1, func(v swapIn) string { return "operator:" + v.NextOperator })
 			eng := engine.New(f.be, engine.Poll(5*time.Millisecond), engine.Observe(f.observe))
 			w := eng.Worker(engine.ManualVersions())
-			f.no("register", w.Register(v1, v2))
+			f.noErr("register", w.Register(v1, v2))
 			ended := make(chan struct{})
 			go func() { defer close(ended); _ = w.Start(ctx) }()
 			defer func() { cancel(); <-ended }()
@@ -64,18 +64,18 @@ func limitsSwap(t *testing.T, h Harness) {
 				{Machine: "m2", Operator: "bob", NextMachine: "m1", NextOperator: "bob"},
 			} {
 				hd, err := v1.Start(ctx, eng, in)
-				f.no("start", err)
+				f.noErr("start", err)
 				refs = append(refs, hd.Ref())
 			}
 			until := func(want workflow.RunStatus) { t.Helper(); f.reach(want, refs...) }
 			until(journal.RunWaiting)
 			if how == "Move" {
 				for _, ref := range refs {
-					f.no("move", eng.Move(ctx, ref, 2))
+					f.noErr("move", eng.Move(ctx, ref, 2))
 				}
 			}
 			for _, ref := range refs {
-				f.no("send", workflow.Send(ctx, eng, ref, sig, "x"))
+				f.noErr("send", workflow.Send(ctx, eng, ref, sig, "x"))
 			}
 			until(journal.RunDone)
 		})
@@ -104,16 +104,16 @@ func limitsParent(t *testing.T, h Harness) {
 	}, workflow.Accepts(sig)).LimitBy(1, talk).LimitBy(1, account, workflow.ReleaseWhileWaiting())
 	eng := engine.New(f.be, engine.Poll(5*time.Millisecond), engine.Observe(f.observe))
 	w := eng.Worker()
-	f.no("register", w.Register(child, parent, answer))
+	f.noErr("register", w.Register(child, parent, answer))
 	ended := make(chan struct{})
 	go func() { defer close(ended); _ = w.Start(ctx) }()
 	defer func() { cancel(); <-ended }()
 	q, err := answer.Start(ctx, eng, 1)
-	f.no("start", err)
+	f.noErr("start", err)
 	f.reach(journal.RunWaiting, q.Ref())
 	p, err := parent.Start(ctx, eng, 1)
-	f.no("start", err)
+	f.noErr("start", err)
 	f.reach(journal.RunWaiting, p.Ref())
-	f.no("send", workflow.Send(ctx, eng, q.Ref(), sig, "x"))
+	f.noErr("send", workflow.Send(ctx, eng, q.Ref(), sig, "x"))
 	f.reach(journal.RunDone, q.Ref(), p.Ref())
 }

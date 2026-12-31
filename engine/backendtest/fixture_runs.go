@@ -29,14 +29,14 @@ func (f *fixture) create(runs ...backend.NewRun) []workflow.RunID {
 	return ids
 }
 
-// one creates one run of flow and returns its id.
-func (f *fixture) one(flow string) workflow.RunID {
+// createRun creates createRun run of flow and returns its id.
+func (f *fixture) createRun(flow string) workflow.RunID {
 	f.t.Helper()
 	return f.create(newRun(flow, ""))[0]
 }
 
-// createOne creates one run and returns what Create says of it.
-func (f *fixture) createOne(r backend.NewRun) (backend.Created, error) {
+// tryCreate creates one run and returns what Create says of it.
+func (f *fixture) tryCreate(r backend.NewRun) (backend.Created, error) {
 	cs, err := f.be.Create(f.ctx, r)
 	if err != nil {
 		return backend.Created{}, err
@@ -54,16 +54,16 @@ func (f *fixture) get(id workflow.RunID) backend.RunRow {
 	return r
 }
 
-// status fails the case unless the run is in want.
-func (f *fixture) status(id workflow.RunID, want workflow.RunStatus) {
+// wantStatus fails the case unless the run is in want.
+func (f *fixture) wantStatus(id workflow.RunID, want workflow.RunStatus) {
 	f.t.Helper()
 	if got := f.get(id).Status; got != want {
 		f.t.Fatalf("run %s is %s, want %s", id, got, want)
 	}
 }
 
-// gone fails the case when the backend has the run.
-func (f *fixture) gone(what string, ref workflow.RunRef) {
+// wantGone fails the case when the backend has the run.
+func (f *fixture) wantGone(what string, ref workflow.RunRef) {
 	f.t.Helper()
 	if r, err := f.be.Get(f.ctx, ref); !errors.Is(err, journal.ErrNotFound) {
 		f.t.Fatalf("%s: %+v, %v; want ErrNotFound", what, r, err)
@@ -121,7 +121,7 @@ func (f *fixture) claimAs(node, flow string, max int, vs ...backend.ServedVersio
 	req := f.request(node, max)
 	req.Flows[flow] = backend.ServedFlow{Versions: vs}
 	cs, _, err := f.be.Claim(f.ctx, req)
-	f.no("claim", err)
+	f.noErr("claim", err)
 	return cs
 }
 
@@ -139,7 +139,7 @@ func (f *fixture) serve(node, flow string, max int, vs ...int) []backend.Claimed
 	}
 	req.Flows[flow] = backend.ServedFlow{Versions: sv}
 	cs, _, err := f.be.Claim(f.ctx, req)
-	f.no("claim", err)
+	f.noErr("claim", err)
 	return cs
 }
 
@@ -153,8 +153,8 @@ func (f *fixture) claimOne(flow string, id workflow.RunID) backend.Claimed {
 	return cs[0]
 }
 
-// queued creates a run of flow in queue q.
-func (f *fixture) queued(flow, q string) workflow.RunID {
+// createInQueue creates a run of flow in queue q.
+func (f *fixture) createInQueue(flow, q string) workflow.RunID {
 	f.t.Helper()
 	nr := newRun(flow, "")
 	nr.Queue = q
@@ -185,16 +185,16 @@ func (f *fixture) done(c backend.Claimed) {
 	f.settle(c, journal.Settlement{Status: journal.RunDone, Output: []byte(`1`), Codec: journal.JSONCodec})
 }
 
-// next is the settlement that continues a run as new.
-func next(instance string) journal.Settlement {
+// nextGeneration is the settlement that continues a run as new.
+func nextGeneration(instance string) journal.Settlement {
 	return journal.Settlement{Status: journal.RunQueued, Continue: &journal.Continue{Input: []byte(`{"page":2}`), Codec: journal.JSONCodec,
 		Writer: "v1 main.Page", Instance: instance}}
 }
 
-// goOn ends the generation of the pass by continuing as new.
-func (f *fixture) goOn(c backend.Claimed) {
+// continueAsNew ends the generation of the pass by continuing as new.
+func (f *fixture) continueAsNew(c backend.Claimed) {
 	f.t.Helper()
-	f.settle(c, next(journal.NewInstanceID()))
+	f.settle(c, nextGeneration(journal.NewInstanceID()))
 }
 
 // rec is a record of a Run call at key.
@@ -206,7 +206,7 @@ func rec(key string, s journal.Status) journal.Record {
 func (f *fixture) records(id workflow.RunID) []journal.Record {
 	f.t.Helper()
 	s, err := f.be.Snapshot(f.ctx, id)
-	f.no("snapshot", err)
+	f.noErr("snapshot", err)
 	return s.Records
 }
 
@@ -230,7 +230,7 @@ func (f *fixture) view(id workflow.RunID) *journal.View {
 		return nil
 	}
 	v, err := b.View(f.ctx, id)
-	f.no("view", err)
+	f.noErr("view", err)
 	return &v
 }
 
@@ -262,10 +262,10 @@ func (f *fixture) admit(c backend.Claimed, max map[string]backend.Limit, keys ..
 	return ok
 }
 
-// holds admits a new run of the flow under the keys and parks it, due at once.
-func (f *fixture) holds(flow string, keys ...journal.LimitKey) workflow.RunID {
+// holdAndPark admits a new run of the flow under the keys and parks it, due at once.
+func (f *fixture) holdAndPark(flow string, keys ...journal.LimitKey) workflow.RunID {
 	f.t.Helper()
-	id := f.one(flow)
+	id := f.createRun(flow)
 	c := f.claimOne(flow, id)
 	if !f.admit(c, nil, keys...) {
 		f.t.Fatalf("the first run under %v was refused", keys)
@@ -281,25 +281,25 @@ func (f *fixture) versioner() backend.FlowVersioner {
 	return f.be.(backend.FlowVersioner)
 }
 
-// versions reads a flow's version row.
-func (f *fixture) versions(flow string) backend.FlowVersions {
+// flowVersions reads a flow's version row.
+func (f *fixture) flowVersions(flow string) backend.FlowVersions {
 	f.t.Helper()
 	v, err := f.versioner().FlowVersion(f.ctx, backend.FlowVersionOp{Flow: flow})
-	f.no("read flow versions", err)
+	f.noErr("read flow versions", err)
 	return v
 }
 
-// change writes a flow's version row on its current revision.
-func (f *fixture) change(op backend.FlowVersionOp) backend.FlowVersions {
+// changeVersions writes a flow's version row on its current revision.
+func (f *fixture) changeVersions(op backend.FlowVersionOp) backend.FlowVersions {
 	f.t.Helper()
-	op.Change, op.Rev = true, f.versions(op.Flow).Rev
+	op.Change, op.Rev = true, f.flowVersions(op.Flow).Rev
 	v, err := f.versioner().FlowVersion(f.ctx, op)
-	f.no("change flow versions", err)
+	f.noErr("change flow versions", err)
 	return v
 }
 
-// version is the Versions count of one flow and pin; zero when not listed.
-func (f *fixture) version(flow string, pin int) backend.VersionCount {
+// versionCount is the Versions count of one flow and pin; zero when not listed.
+func (f *fixture) versionCount(flow string, pin int) backend.VersionCount {
 	f.t.Helper()
 	vs, err := f.be.Versions(f.ctx)
 	if err != nil {
@@ -324,7 +324,7 @@ func (f *fixture) keeper() backend.NodeKeeper {
 func (f *fixture) nodes() []backend.NodeInfo {
 	f.t.Helper()
 	ns, err := f.keeper().Nodes(f.ctx, liveWithin)
-	f.no("nodes", err)
+	f.noErr("nodes", err)
 	return ns
 }
 
@@ -355,7 +355,7 @@ func (f *fixture) querier() backend.Querier {
 func (f *fixture) query(q backend.RunQuery) ([]workflow.RunID, workflow.RunID) {
 	f.t.Helper()
 	p, err := f.querier().Query(f.ctx, q)
-	f.no("query", err)
+	f.noErr("query", err)
 	out := make([]workflow.RunID, len(p.Runs))
 	for i, r := range p.Runs {
 		out[i] = r.ID

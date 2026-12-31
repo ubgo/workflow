@@ -39,29 +39,29 @@ func againStarts(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	fam := f.family(nil)
 	first := f.claimOne("child", fam.child)
-	f.no("put", f.be.Put(f.ctx, fam.child, first.Lease, rec("step#0", journal.StatusDone)))
-	f.settle(first, next(journal.NewInstanceID()))
+	f.noErr("put", f.be.Put(f.ctx, fam.child, first.Lease, rec("step#0", journal.StatusDone)))
+	f.settle(first, nextGeneration(journal.NewInstanceID()))
 	f.done(f.claimOne("child", fam.child))
-	c := f.again(fam)
+	c := f.resetToCall(fam)
 	for range 2 {
 		cr, err := f.callAgain(c, func(nr *backend.NewRun) { nr.Version = 2 })
 		if err != nil || cr.ID != fam.child || !cr.Existing || cr.Status != journal.RunQueued {
 			t.Fatalf("the call made again: %+v, %v; want child %s, existing, queued", cr, err, fam.child)
 		}
 		r := f.get(fam.child)
-		f.all("the child started again", r, check{"attempt", r.Attempt == 2}, check{"generation", r.Generation == 1},
-			check{"instance", r.Instance == first.Row.Instance}, check{"records", r.Records == 0},
-			check{"pin", r.Pin == 2 && r.Version == 2},
-			check{"parent", r.Parent != nil && r.Parent.Run == fam.parent && r.Parent.Address == address(c, "pay#0").String()})
+		f.check("the child started again", r, fact{"attempt", r.Attempt == 2}, fact{"generation", r.Generation == 1},
+			fact{"instance", r.Instance == first.Row.Instance}, fact{"records", r.Records == 0},
+			fact{"pin", r.Pin == 2 && r.Version == 2},
+			fact{"parent", r.Parent != nil && r.Parent.Run == fam.parent && r.Parent.Address == address(c, "pay#0").String()})
 	}
 	f.park(c, "pay#0", "kid")
-	f.status(fam.parent, journal.RunWaiting)
+	f.wantStatus(fam.parent, journal.RunWaiting)
 	kids := f.claimAs("n1", "child", 10, backend.ServedVersion{Version: 2})
 	if len(kids) != 1 || string(kids[0].Begun.Input) != "{}" {
 		t.Fatalf("claim took %+v, want the child on its start input", kids)
 	}
 	f.done(kids[0])
-	f.status(fam.parent, journal.RunQueued)
+	f.wantStatus(fam.parent, journal.RunQueued)
 	if n := len(f.signals(fam.parent, address(c, "pay#0").EndSignal())); n != 1 {
 		t.Fatalf("the call made again got %d ends, want 1", n)
 	}
@@ -73,7 +73,7 @@ func againKeepDone(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	fam := f.family(nil)
 	f.done(f.claimOne("child", fam.child))
-	c := f.again(fam)
+	c := f.resetToCall(fam)
 	cr, err := f.callAgain(c, func(nr *backend.NewRun) { nr.KeepDone = true })
 	if err != nil || cr.ID != fam.child || cr.Status != journal.RunDone {
 		t.Fatalf("the call made again with KeepDone: %+v, %v; want the done child", cr, err)
@@ -85,7 +85,7 @@ func againKeepDone(t *testing.T, h Harness) {
 		t.Fatalf("the new call got %d ends of the kept child, want 1", n)
 	}
 	f.park(c, "pay#0", "kid")
-	f.status(fam.parent, journal.RunQueued) // the end came during the pass
+	f.wantStatus(fam.parent, journal.RunQueued) // the end came during the pass
 }
 
 // againRunning: a child whose pass still runs is returned as running and left
@@ -94,7 +94,7 @@ func againRunning(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	fam := f.family(nil)
 	kid := f.claimOne("child", fam.child)
-	c := f.again(fam)
+	c := f.resetToCall(fam)
 	cr, err := f.callAgain(c, nil)
 	if err != nil || cr.ID != fam.child || !cr.Existing || cr.Status != journal.RunRunning {
 		t.Fatalf("the call made again while its child runs: %+v, %v; want the child, running", cr, err)
@@ -114,14 +114,14 @@ func againSignals(t *testing.T, h Harness) {
 		f := newFixture(t, h)
 		fam := f.family(nil)
 		for _, s := range []string{"took", "left"} {
-			f.no("deliver", only(f.be.Deliver(f.ctx, fam.child, journal.Record{ID: s, Output: []byte(`1`)})))
+			f.noErr("deliver", errOf(f.be.Deliver(f.ctx, fam.child, journal.Record{ID: s, Output: []byte(`1`)})))
 		}
 		kid := f.claimOne("child", fam.child)
 		wait := journal.Record{Key: "took#0", ID: "took", Kind: journal.KindWait, Action: "took", Status: journal.StatusDone, Attempt: 1,
 			Took: f.signals(fam.child, "took")[0].Key}
-		f.no("put the wait", f.be.Put(f.ctx, fam.child, kid.Lease, wait))
+		f.noErr("put the wait", f.be.Put(f.ctx, fam.child, kid.Lease, wait))
 		f.done(kid)
-		if _, err := f.callAgain(f.again(fam), func(nr *backend.NewRun) { nr.DropSignals = drop }); err != nil {
+		if _, err := f.callAgain(f.resetToCall(fam), func(nr *backend.NewRun) { nr.DropSignals = drop }); err != nil {
 			t.Fatalf("the call made again: %v", err)
 		}
 		took, left := len(f.signals(fam.child, "took")), len(f.signals(fam.child, "left"))
@@ -138,12 +138,12 @@ func againRamp(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.versioner()
 	f.claimAs("n1", "child", 0, backend.ServedVersion{Version: 1}, backend.ServedVersion{Version: 2})
-	f.change(backend.FlowVersionOp{Flow: "child", Mode: "set", Current: 1, Ramp: 2, RampPct: 50, By: "alice"})
+	f.changeVersions(backend.FlowVersionOp{Flow: "child", Mode: "set", Current: 1, Ramp: 2, RampPct: 50, By: "alice"})
 	current := func(nr *backend.NewRun) { nr.Version = 0 }
 	fam := f.family(current)
 	first := f.get(fam.child).Pin
 	for n := range 12 { // by chance only one time in 4096
-		c := f.again(fam)
+		c := f.resetToCall(fam)
 		if _, err := f.callAgain(c, current); err != nil {
 			t.Fatalf("the call made again: %v", err)
 		}
@@ -177,31 +177,31 @@ func deadEnds(t *testing.T, h Harness) {
 			if !ok {
 				continue
 			}
-			f.no("pause", p.SetPaused(f.ctx, backend.PauseTarget{Flow: "child"}, true))
-			f.no("unpause", p.SetPaused(f.ctx, backend.PauseTarget{Flow: "child"}, false))
+			f.noErr("pause", p.SetPaused(f.ctx, backend.PauseTarget{Flow: "child"}, true))
+			f.noErr("unpause", p.SetPaused(f.ctx, backend.PauseTarget{Flow: "child"}, false))
 		}
 		fam := f.family(nil)
 		old := f.claimOne("child", fam.child)
-		c := f.again(fam)
+		c := f.resetToCall(fam)
 		if cr, err := f.callAgain(c, nil); err != nil || !cr.Stopping {
 			t.Fatalf("%s: the call made again while its child runs: %+v, %v; want it stopping", name, cr, err)
 		}
 		f.park(c, "pay#0", "kid")
-		f.status(fam.parent, journal.RunWaiting)
+		f.wantStatus(fam.parent, journal.RunWaiting)
 		if change == nil {
-			f.no("pause", f.be.(backend.Pauser).SetPaused(f.ctx, backend.PauseTarget{Flow: "child"}, true))
+			f.noErr("pause", f.be.(backend.Pauser).SetPaused(f.ctx, backend.PauseTarget{Flow: "child"}, true))
 		}
 		f.wait(f.lease + f.lease/4)
 		cs, changed, err := f.be.Claim(f.ctx, req)
 		if err != nil || len(cs) != 0 {
 			t.Fatalf("a claim that %s: %v, %v; want no run", name, ids(cs), err)
 		}
-		f.status(fam.child, journal.RunCancelled)
-		f.status(fam.parent, journal.RunQueued) // it asks again now
+		f.wantStatus(fam.child, journal.RunCancelled)
+		f.wantStatus(fam.parent, journal.RunQueued) // it asks again now
 		if got, ok := journal.ChangeOf(changed, fam.child); !ok || got.Status != journal.RunCancelled {
 			t.Fatalf("a claim that %s answered %+v, want the child cancelled", name, changed)
 		}
-		f.lost("Settle", only(f.be.Settle(f.ctx, old.Lease, journal.Settlement{Run: fam.child, Status: journal.RunDone})))
+		f.wantLeaseLost("Settle", errOf(f.be.Settle(f.ctx, old.Lease, journal.Settlement{Run: fam.child, Status: journal.RunDone})))
 	}
 }
 
@@ -223,9 +223,9 @@ func againForward(t *testing.T, h Harness) {
 			Request: kid.Row.Instance + "/charge~h1#0"}
 		refund.Key, refund.ID, refund.Kind, refund.Action, refund.Attempt, refund.Keyed = "refund#0", "refund", journal.KindDo, "refund", 1, true
 		refund.Request, refund.Compensates = kid.Row.Instance+"/refund~h1#0", "charge#0"
-		f.no("put", f.be.Put(f.ctx, fam.child, kid.Lease, charge))
-		c := f.again(fam)
-		f.no("put", f.be.Put(f.ctx, fam.child, kid.Lease, refund))
+		f.noErr("put", f.be.Put(f.ctx, fam.child, kid.Lease, charge))
+		c := f.resetToCall(fam)
+		f.noErr("put", f.be.Put(f.ctx, fam.child, kid.Lease, refund))
 		f.settle(kid, journal.Settlement{Status: journal.RunFailed, Err: &journal.SavedError{Msg: "no courier"}})
 		cr, err := f.callAgain(c, nil)
 		if name == "declined" {
@@ -234,15 +234,15 @@ func againForward(t *testing.T, h Harness) {
 			}
 			continue
 		}
-		f.is("the call made again over a refund that is "+name, err, journal.ErrUnsettled)
+		f.wantErr("the call made again over a refund that is "+name, err, journal.ErrUnsettled)
 		if r := f.get(fam.child); r.Attempt != 1 {
 			t.Fatalf("the refused start left the child at attempt %d, want 1", r.Attempt)
 		}
 		f.settle(c, journal.Settlement{Status: journal.RunChanged, Err: &journal.SavedError{Msg: "unsettled"}})
 		for _, req := range []journal.ResetRequest{{From: "pay#0"}, {From: "pay#0", NextKey: []string{"pay#0"}}, {From: journal.FromStart}} {
-			l := f.operator(fam.parent)
-			f.is(fmt.Sprintf("the reset %+v of the parent, over a refund that is %s", req, name), only(f.be.Reset(f.ctx, fam.parent, l, req)), journal.ErrMisuse)
-			f.no("give the parent back", only(f.be.Settle(f.ctx, l, journal.Settlement{Run: fam.parent, Abandon: true})))
+			l := f.operatorLease(fam.parent)
+			f.wantErr(fmt.Sprintf("the reset %+v of the parent, over a refund that is %s", req, name), errOf(f.be.Reset(f.ctx, fam.parent, l, req)), journal.ErrMisuse)
+			f.noErr("give the parent back", errOf(f.be.Settle(f.ctx, l, journal.Settlement{Run: fam.parent, Abandon: true})))
 		}
 	}
 }
@@ -257,25 +257,25 @@ func resumeForward(t *testing.T, h Harness) {
 		"unknown": {Status: journal.StatusFailed},
 	} {
 		f := newFixture(t, h)
-		p := f.claimOne("parent", f.one("parent"))
+		p := f.claimOne("parent", f.createRun("parent"))
 		child := f.callTo(p, "pay#0", "child", "kid", nil).ID
 		kid := f.claimOne("child", child)
-		f.no("put", f.be.Put(f.ctx, child, kid.Lease, journal.Record{Key: "charge#0", ID: "charge", Kind: journal.KindDo, Action: "charge", Status: journal.StatusDone, Definite: true, Attempt: 1, Keyed: true,
+		f.noErr("put", f.be.Put(f.ctx, child, kid.Lease, journal.Record{Key: "charge#0", ID: "charge", Kind: journal.KindDo, Action: "charge", Status: journal.StatusDone, Definite: true, Attempt: 1, Keyed: true,
 			Request: kid.Row.Instance + "/charge~h1#0"}))
 		if void != nil {
 			void.Key, void.ID, void.Kind, void.Action, void.Attempt, void.Keyed = "void#0", "void", journal.KindDo, "void", 1, true
 			void.Request, void.Compensates = p.Row.Instance+"/void~h1#0", "pay#0"
-			f.no("put", f.be.Put(f.ctx, p.Row.ID, p.Lease, *void))
+			f.noErr("put", f.be.Put(f.ctx, p.Row.ID, p.Lease, *void))
 		}
 		f.settle(kid, journal.Settlement{Status: journal.RunChanged, Err: &journal.SavedError{Msg: "other code"}})
 		_, err := f.be.Resume(f.ctx, child)
 		if void == nil {
-			f.no("resume a changed child", err)
-			f.status(child, workflow.StatusQueued)
+			f.noErr("resume a changed child", err)
+			f.wantStatus(child, workflow.StatusQueued)
 			continue
 		}
-		f.is("resume a child whose call was given back: "+name, err, journal.ErrMisuse)
-		f.status(child, workflow.StatusChanged)
+		f.wantErr("resume a child whose call was given back: "+name, err, journal.ErrMisuse)
+		f.wantStatus(child, workflow.StatusChanged)
 	}
 }
 
@@ -292,7 +292,7 @@ func againPruned(t *testing.T, h Harness) {
 	if n := f.prune(10); n != 1 {
 		t.Fatalf("pruned %d runs, want the done child", n)
 	}
-	p := f.one("parent")
+	p := f.createRun("parent")
 	c := f.claimOne("parent", p)
 	f.putCall(c, "pay#0", "child", "kid")
 	cr, err := f.callAgain(c, nil)
@@ -316,7 +316,7 @@ func childKeptBelow(t *testing.T, h Harness) {
 		return journal.Record{Key: key, ID: journal.SignalName(key), Kind: journal.KindDo, Action: "act", Request: "req-" + key, Keyed: true, Attempt: attempt, Status: journal.StatusDone}
 	}
 	down := journal.Settlement{Status: journal.RunFailed, Err: &journal.SavedError{Msg: "down"}}
-	top := f.one("top")
+	top := f.createRun("top")
 	c := f.claimOne("top", top)
 	mid := f.callTo(c, "kid#0", "mid", "kid", nil).ID
 	f.park(c, "kid#0", "kid")
@@ -329,22 +329,22 @@ func childKeptBelow(t *testing.T, h Harness) {
 	f.settle(l, down)
 	f.reset(low, journal.ResetRequest{From: "deep#0", NextKey: []string{"deep#0"}}) // deep is replaced
 	l = f.claimOne("low", low)
-	f.no("put", f.be.Put(f.ctx, deep, d.Lease, do("charge#0", 1))) // and charged since
+	f.noErr("put", f.be.Put(f.ctx, deep, d.Lease, do("charge#0", 1))) // and charged since
 	f.settle(d, journal.Settlement{Status: journal.RunCancelled})
-	f.no("put", f.be.Put(f.ctx, low, l.Lease, do("other#0", 2)))
+	f.noErr("put", f.be.Put(f.ctx, low, l.Lease, do("other#0", 2)))
 	f.done(l) // another way
 	f.settle(f.claimOne("mid", mid), down)
 	f.settle(f.claimOne("top", top), down)
 	f.reset(top, journal.ResetRequest{From: "kid#0", KeepDone: true})
 	c = f.claimOne("top", top)
 	f.putCall(c, "kid#0", "mid", "kid")
-	_, err := f.createOne(f.child(c, "kid#0", "mid", "kid", func(nr *backend.NewRun) { nr.KeepDone = true }))
-	f.no("the start that the plan and the reset took", err)
+	_, err := f.tryCreate(f.child(c, "kid#0", "mid", "kid", func(nr *backend.NewRun) { nr.KeepDone = true }))
+	f.noErr("the start that the plan and the reset took", err)
 }
 
-// anew is the call made again when its child is to be a new one.
-func (f *fixture) anew(c backend.Claimed) (backend.Created, error) {
-	return f.createOne(f.child(c, "pay#0", "child", journal.WithDecline("kid", 1), func(nr *backend.NewRun) { nr.Parent.Identity = "kid" }))
+// callForNewChild is the call made again when its child is to be a new one.
+func (f *fixture) callForNewChild(c backend.Claimed) (backend.Created, error) {
+	return f.tryCreate(f.child(c, "pay#0", "child", journal.WithDecline("kid", 1), func(nr *backend.NewRun) { nr.Parent.Identity = "kid" }))
 }
 
 // newWaitsForOld: NextKey asks a child that still acts to stop and makes a new
@@ -359,18 +359,18 @@ func newWaitsForOld(t *testing.T, h Harness) {
 	c := f.claimOne("parent", fam.parent)
 	f.putCall(c, "pay#0", "child", "kid")
 	for range 2 {
-		cr, err := f.anew(c)
+		cr, err := f.callForNewChild(c)
 		if err != nil || !cr.Stopping || cr.ID != "" || cr.Existing || cr.Unstarted {
 			t.Fatalf("a new child while the old one acts: %+v, %v; want no run, still stopping", cr, err)
 		}
 	}
 	f.park(c, "pay#0", "kid")
-	f.status(fam.parent, journal.RunWaiting)
-	f.no("put", f.be.Put(f.ctx, fam.child, old.Lease, charged(old)))
+	f.wantStatus(fam.parent, journal.RunWaiting)
+	f.noErr("put", f.be.Put(f.ctx, fam.child, old.Lease, chargeRecord(old)))
 	f.settle(old, journal.Settlement{Status: journal.RunFailed, Anchor: "charge#0", Err: &journal.SavedError{Msg: "stopped"}})
-	f.status(fam.parent, journal.RunQueued) // it asks again now
+	f.wantStatus(fam.parent, journal.RunQueued) // it asks again now
 	c = f.claimOne("parent", fam.parent)
-	if _, err := f.anew(c); !errors.Is(err, journal.ErrUnsettled) {
+	if _, err := f.callForNewChild(c); !errors.Is(err, journal.ErrUnsettled) {
 		t.Fatalf("a new child over a charge nobody was asked about: %v, want ErrUnsettled", err)
 	}
 	if cs := f.claim("n1", 10, "child"); len(cs) != 0 {
@@ -380,7 +380,7 @@ func newWaitsForOld(t *testing.T, h Harness) {
 	f.reset(fam.parent, next) // said once more, now that it ended
 	c = f.claimOne("parent", fam.parent)
 	f.putCall(c, "pay#0", "child", "kid")
-	if cr, err := f.anew(c); err != nil || cr.ID == "" || cr.ID == fam.child || cr.Existing || cr.Stopping {
+	if cr, err := f.callForNewChild(c); err != nil || cr.ID == "" || cr.ID == fam.child || cr.Existing || cr.Stopping {
 		t.Fatalf("a new child after a yes: %+v, %v", cr, err)
 	}
 }
@@ -391,7 +391,7 @@ func newAsksOfOld(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	fam := f.family(nil)
 	old := f.claimOne("child", fam.child)
-	f.no("put", f.be.Put(f.ctx, fam.child, old.Lease, charged(old)))
+	f.noErr("put", f.be.Put(f.ctx, fam.child, old.Lease, chargeRecord(old)))
 	f.settle(old, journal.Settlement{Status: journal.RunFailed, Anchor: "charge#0", Err: &journal.SavedError{Msg: "no label"}})
 	f.reset(fam.parent, journal.ResetRequest{From: "pay#0", NextKey: []string{"pay#0"}})
 	if v := f.view(fam.parent); v != nil && (len(v.Accepted) != 1 || v.Accepted[fam.child] == "") {
@@ -400,7 +400,7 @@ func newAsksOfOld(t *testing.T, h Harness) {
 	f.reset(fam.parent, journal.ResetRequest{From: journal.FromBody})
 	c := f.claimOne("parent", fam.parent)
 	f.putCall(c, "pay#0", "child", "kid")
-	cr, err := f.anew(c)
+	cr, err := f.callForNewChild(c)
 	if err != nil || cr.ID == "" || cr.ID == fam.child {
 		t.Fatalf("a new child after a yes and a second reset: %+v, %v", cr, err)
 	}

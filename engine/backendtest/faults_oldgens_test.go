@@ -31,11 +31,11 @@ func oldPrune(ask func(*backend.PruneRequest), answer func(int) int) func(*memor
 	}
 }
 
-func as(n int) int { return n }
+func fixed(n int) int { return n }
 
 var oldgenFaults = []fault{
 	{"no old generation is pruned", []string{"oldgens/a-live-run-keeps-a-line", "oldgens/a-line-for-each-attempt", "oldgens/a-running-pass-notices-nothing", "oldgens/lets-its-children-go"},
-		oldPrune(func(r *backend.PruneRequest) { r.Before = time.Time{} }, as)},
+		oldPrune(func(r *backend.PruneRequest) { r.Before = time.Time{} }, fixed)},
 	{"a line does not say what stood", []string{"oldgens/a-live-run-keeps-a-line", "oldgens/a-line-for-each-attempt", "oldgens/not-while-a-run-below-is-not-final"}, eachStretch(func(_ *journal.View, s *journal.Stretch) {
 		if s.Pruned != nil {
 			s.Pruned.Stood = false
@@ -62,7 +62,7 @@ var oldgenFaults = []fault{
 				return b.Put(ctx, id, l, recs...)
 			}}
 	}},
-	{"a generation goes before the cut-off", []string{"oldgens/not-before-the-cut-off"}, oldPrune(func(r *backend.PruneRequest) { r.Before = r.Before.Add(time.Hour) }, as)},
+	{"a generation goes before the cut-off", []string{"oldgens/not-before-the-cut-off"}, oldPrune(func(r *backend.PruneRequest) { r.Before = r.Before.Add(time.Hour) }, fixed)},
 	{"a stopped run loses its generations", []string{"oldgens/not-of-a-run-that-stopped"}, eachStretch(func(v *journal.View, s *journal.Stretch) {
 		if v.Status == journal.RunFailed || v.Status == journal.RunChanged {
 			s.Records, s.Pruned = nil, &journal.PrunedStretch{}
@@ -78,6 +78,6 @@ var oldgenFaults = []fault{
 			r.Attempt = 0
 		}
 	})},
-	{"a prune of old generations has no bound", []string{"oldgens/up-to-n-runs-and-not-counted"}, oldPrune(func(r *backend.PruneRequest) { r.N = 1000 }, as)},
+	{"a prune of old generations has no bound", []string{"oldgens/up-to-n-runs-and-not-counted"}, oldPrune(func(r *backend.PruneRequest) { r.N = 1000 }, fixed)},
 	{"a prune counts generations", []string{"oldgens/up-to-n-runs-and-not-counted"}, oldPrune(func(*backend.PruneRequest) {}, func(n int) int { return n + 1 })},
 }

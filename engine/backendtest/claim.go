@@ -33,12 +33,12 @@ var claimCases = []testCase{
 // Settle with it are ErrLeaseLost and the run stays as settled.
 func claimStaleLease(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	id := f.one("c")
+	id := f.createRun("c")
 	c := f.claimOne("c", id)
 	f.settle(c, journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
-	f.lost("Put", f.be.Put(f.ctx, id, c.Lease, rec("late#0", journal.StatusDone)))
-	f.lost("Settle", only(f.be.Settle(f.ctx, c.Lease, journal.Settlement{Run: id, Status: journal.RunFailed})))
-	f.status(id, journal.RunDone)
+	f.wantLeaseLost("Put", f.be.Put(f.ctx, id, c.Lease, rec("late#0", journal.StatusDone)))
+	f.wantLeaseLost("Settle", errOf(f.be.Settle(f.ctx, c.Lease, journal.Settlement{Run: id, Status: journal.RunFailed})))
+	f.wantStatus(id, journal.RunDone)
 	if s, err := f.be.Snapshot(f.ctx, id); err != nil || len(s.Records) != 0 {
 		t.Fatalf("snapshot after stale writes: %d records, %v", len(s.Records), err)
 	}
@@ -49,7 +49,7 @@ func claimRace(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	const runs, claimers = 40, 8
 	for range runs {
-		f.one("race")
+		f.createRun("race")
 	}
 	var mu sync.Mutex
 	seen := map[workflow.RunID]string{}
@@ -90,7 +90,7 @@ func claimRace(t *testing.T, h Harness) {
 // left running counts a reclaim.
 func claimStalled(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	id := f.one("s")
+	id := f.createRun("s")
 	a := f.claimOne("s", id)
 	if err := f.be.Put(f.ctx, id, a.Lease, rec("charge#0", journal.StatusRunning)); err != nil {
 		t.Fatal(err)
@@ -100,8 +100,8 @@ func claimStalled(t *testing.T, h Harness) {
 	}
 	f.wait(f.lease + f.lease/4)
 	b := f.claimOne("s", id)
-	f.lost("Put", f.be.Put(f.ctx, id, a.Lease, rec("charge#0", journal.StatusDone)))
-	f.lost("Settle", only(f.be.Settle(f.ctx, a.Lease, journal.Settlement{Run: id, Status: journal.RunDone})))
+	f.wantLeaseLost("Put", f.be.Put(f.ctx, id, a.Lease, rec("charge#0", journal.StatusDone)))
+	f.wantLeaseLost("Settle", errOf(f.be.Settle(f.ctx, a.Lease, journal.Settlement{Run: id, Status: journal.RunDone})))
 	s, err := f.be.Snapshot(f.ctx, id)
 	if err != nil {
 		t.Fatal(err)
@@ -110,20 +110,20 @@ func claimStalled(t *testing.T, h Harness) {
 		t.Fatalf("after the reclaim: %+v, want charge#0 running with 1 reclaim", s.Records)
 	}
 	f.settle(b, journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
-	f.status(id, journal.RunDone)
+	f.wantStatus(id, journal.RunDone)
 }
 
 // claimRow: a claimed run is running, and its row names the node and the
 // lease's end by the backend's clock; both are gone when the pass is over.
 func claimRow(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	id := f.one("cw")
+	id := f.createRun("cw")
 	before := f.now()
 	c := f.claimOne("cw", id)
 	after := f.now()
 	for _, r := range []backend.RunRow{c.Row, f.get(id)} {
-		f.all("a claimed run's row", r, check{"status", r.Status == journal.RunRunning}, check{"node", r.Node == "n1"},
-			check{"lease end", !r.LeaseEnd.Before(before.Add(f.lease)) && !r.LeaseEnd.After(after.Add(f.lease))})
+		f.check("a claimed run's row", r, fact{"status", r.Status == journal.RunRunning}, fact{"node", r.Node == "n1"},
+			fact{"lease end", !r.LeaseEnd.Before(before.Add(f.lease)) && !r.LeaseEnd.After(after.Add(f.lease))})
 	}
 	if c.Body != 1 || c.Lease.Token == "" {
 		t.Fatalf("the claim gave body %d under lease %q, want body 1 and a token", c.Body, c.Lease.Token)
@@ -140,7 +140,7 @@ func claimRow(t *testing.T, h Harness) {
 // run one pass at once.
 func claimRenewMoves(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	id := f.one("rn")
+	id := f.createRun("rn")
 	a := f.claimOne("rn", id)
 	f.wait(f.lease / 2)
 	cancel, err := f.be.Renew(f.ctx, id, a.Lease, f.lease)
@@ -156,7 +156,7 @@ func claimRenewMoves(t *testing.T, h Harness) {
 	}
 	f.wait(f.lease + f.lease/4)
 	b := f.claimOne("rn", id)
-	f.lost("Renew", func() error { _, err := f.be.Renew(f.ctx, id, a.Lease, f.lease); return err }())
+	f.wantLeaseLost("Renew", func() error { _, err := f.be.Renew(f.ctx, id, a.Lease, f.lease); return err }())
 	f.settle(b, journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
 }
 
@@ -203,7 +203,7 @@ func claimHolds(t *testing.T, h Harness) {
 func claimQueue(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.need(backend.CapQueue)
-	a, _ := f.queued("qf", "a"), f.queued("qf", "b")
+	a, _ := f.createInQueue("qf", "a"), f.createInQueue("qf", "b")
 	cs := f.claimWith("qf", func(r *backend.ClaimRequest) { r.Queues = []string{"a"} })
 	if len(cs) != 1 || cs[0].Row.ID != a {
 		t.Fatalf("a claim of queue a took %v, want %s alone", ids(cs), a)
@@ -226,7 +226,7 @@ func claimPaused(t *testing.T, h Harness) {
 			t.Fatal(err)
 		}
 	}
-	slow, fast := f.queued("pz", "slow"), f.queued("pz", "fast")
+	slow, fast := f.createInQueue("pz", "slow"), f.createInQueue("pz", "fast")
 	set(backend.PauseTarget{Flow: "pz"}, true)
 	if cs := f.claim("n1", 10, "pz"); len(cs) != 0 {
 		t.Fatalf("a paused flow's runs were claimed: %v", ids(cs))
@@ -280,7 +280,7 @@ func claimOrder(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	var want, got []workflow.RunID
 	for range 6 {
-		want = append(want, f.one("or"))
+		want = append(want, f.createRun("or"))
 		f.wait(5 * time.Millisecond)
 	}
 	for range want {
@@ -299,15 +299,15 @@ func claimOrder(t *testing.T, h Harness) {
 // serves counts as served.
 func claimMaxZero(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	id := f.one("mz")
-	if v := f.version("mz", 1); v.Served {
+	id := f.createRun("mz")
+	if v := f.versionCount("mz", 1); v.Served {
 		t.Fatal("version 1 is served before any node claimed")
 	}
 	if cs := f.claim("n1", 0, "mz"); len(cs) != 0 {
 		t.Fatalf("Max 0 took %d runs", len(cs))
 	}
-	f.status(id, journal.RunQueued)
-	if v := f.version("mz", 1); !v.Served || v.Runs != 1 {
+	f.wantStatus(id, journal.RunQueued)
+	if v := f.versionCount("mz", 1); !v.Served || v.Runs != 1 {
 		t.Fatalf("after a Max 0 claim the count is %+v, want 1 run, served", v)
 	}
 }
@@ -325,17 +325,17 @@ func claimBegun(t *testing.T, h Harness) {
 	id := f.create(nr)[0]
 	c := f.claimOne("bg", id)
 	b := c.Begun
-	f.all("the first pass", b, check{"count", b.Count == 0}, check{"instance", b.Instance == nr.Instance && b.FirstInstance == nr.Instance},
-		check{"generation", b.Generation == 1 && b.Attempt == 1}, check{"pin", b.Pin == 1 && b.Version == 1}, check{"key hash", b.KeyHash == nr.KeyHash},
-		check{"input", string(b.Input) == string(nr.Input) && b.Codec == nr.Codec && b.Writer == nr.Writer}, check{"key", b.Key == nr.Key},
-		check{"labels", b.Labels["tenant"] == nr.Labels["tenant"]}, check{"timeout start", !b.TimeoutFrom.IsZero()}, check{"tries", b.BodyTries == 0})
+	f.check("the first pass", b, fact{"count", b.Count == 0}, fact{"instance", b.Instance == nr.Instance && b.FirstInstance == nr.Instance},
+		fact{"generation", b.Generation == 1 && b.Attempt == 1}, fact{"pin", b.Pin == 1 && b.Version == 1}, fact{"key hash", b.KeyHash == nr.KeyHash},
+		fact{"input", string(b.Input) == string(nr.Input) && b.Codec == nr.Codec && b.Writer == nr.Writer}, fact{"key", b.Key == nr.Key},
+		fact{"labels", b.Labels["tenant"] == nr.Labels["tenant"]}, fact{"timeout start", !b.TimeoutFrom.IsZero()}, fact{"tries", b.BodyTries == 0})
 	f.settle(c, journal.Settlement{Status: journal.RunQueued, DueAt: f.now(), BodyTries: 1, BodyErr: &journal.SavedError{Msg: "no"}})
 	c = f.claimOne("bg", id)
 	if c.Begun.BodyTries != 1 {
 		t.Fatalf("a job's second try is told %d tries ended, want 1", c.Begun.BodyTries)
 	}
-	f.no("put", f.be.Put(f.ctx, id, c.Lease, rec("a#0", journal.StatusDone)))
-	f.no("deliver", only(f.be.Deliver(f.ctx, id, journal.Record{ID: "go", Output: []byte(`1`)})))
+	f.noErr("put", f.be.Put(f.ctx, id, c.Lease, rec("a#0", journal.StatusDone)))
+	f.noErr("deliver", errOf(f.be.Deliver(f.ctx, id, journal.Record{ID: "go", Output: []byte(`1`)})))
 	f.settle(c, journal.Settlement{Status: journal.RunWaiting})
 	if c = f.claimOne("bg", id); c.Begun.Count != 2 || c.Row.Records != 2 {
 		t.Fatalf("after one record and one signal the pass is told %d, the row %d; want 2", c.Begun.Count, c.Row.Records)
@@ -346,7 +346,7 @@ func claimBegun(t *testing.T, h Harness) {
 // body; one given back counts none, since nobody died.
 func claimReclaimsJob(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	id := f.one("rj")
+	id := f.createRun("rj")
 	c := f.claimOne("rj", id)
 	f.settle(c, journal.Settlement{Abandon: true})
 	if c = f.claimOne("rj", id); c.Begun.BodyReclaims != 0 {
@@ -388,7 +388,7 @@ func claimReclaimsJob(t *testing.T, h Harness) {
 // that upgrades from it; the claim names the body and never moves the pin.
 func claimUpgrade(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	id := f.one("up")
+	id := f.createRun("up")
 	if cs := f.claimAs("n1", "up", 10, backend.ServedVersion{Version: 2}); len(cs) != 0 {
 		t.Fatal("a worker with version 2 alone took a run pinned to 1")
 	}
@@ -398,7 +398,7 @@ func claimUpgrade(t *testing.T, h Harness) {
 		t.Fatalf("a worker whose version 3 upgrades from 1 took %+v, want run %s with body 3, pinned to 1", cs, id)
 	}
 	f.settle(cs[0], journal.Settlement{Abandon: true})
-	if !f.version("up", 1).Served {
+	if !f.versionCount("up", 1).Served {
 		t.Fatal("version 1 is not served, though a live node has a body that upgrades from it")
 	}
 	cs = f.claimAs("n1", "up", 10, backend.ServedVersion{Version: 1}, upgrades)

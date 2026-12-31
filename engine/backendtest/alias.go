@@ -54,7 +54,7 @@ func scribble(v reflect.Value, inside bool) {
 func (f *fixture) everything(id workflow.RunID) string {
 	f.t.Helper()
 	b, err := json.Marshal(f.answers(id))
-	f.no("marshal", err)
+	f.noErr("marshal", err)
 	return string(b)
 }
 
@@ -63,29 +63,29 @@ func (f *fixture) answers(id workflow.RunID) []any {
 	f.t.Helper()
 	row := f.get(id)
 	snap, err := f.be.Snapshot(f.ctx, id)
-	f.no("snapshot", err)
+	f.noErr("snapshot", err)
 	in, _ := f.be.Input(f.ctx, id, "a#0") // before its Put: none
 	out := []any{&row, &snap, &in}
 	if v, ok := f.be.(backend.Viewer); ok && backend.Has(f.be, backend.CapView) {
 		view, err := v.View(f.ctx, id)
-		f.no("view", err)
+		f.noErr("view", err)
 		out = append(out, &view)
 	}
 	if q, ok := f.be.(backend.Querier); ok && backend.Has(f.be, backend.CapQuery) {
 		p, err := q.Query(f.ctx, backend.RunQuery{Flow: "al"})
-		f.no("query", err)
+		f.noErr("query", err)
 		out = append(out, &p)
 	}
 	if v, ok := f.be.(backend.FlowVersioner); ok && backend.Has(f.be, backend.CapFlowVersions) {
 		vs, err := v.FlowVersion(f.ctx, backend.FlowVersionOp{Flow: "al"})
-		f.no("flow versions", err)
+		f.noErr("flow versions", err)
 		out = append(out, &vs)
 	}
 	if s, ok := f.be.(backend.Scheduler); ok && backend.Has(f.be, backend.CapSchedules) {
 		all, err := s.ListSchedules(f.ctx)
-		f.no("list schedules", err)
+		f.noErr("list schedules", err)
 		due, err := s.FireDue(f.ctx, 10)
-		f.no("fire due", err)
+		f.noErr("fire due", err)
 		out = append(out, &all, &due)
 	}
 	return out
@@ -137,7 +137,7 @@ func aliasArguments(t *testing.T, h Harness) {
 	kept("NewRun", &nr)
 	if s, ok := f.be.(backend.Scheduler); ok && backend.Has(f.be, backend.CapSchedules) {
 		row := namedSched("al", f.now().Add(-time.Second))
-		f.no("put schedule", s.PutSchedule(f.ctx, row, false))
+		f.noErr("put schedule", s.PutSchedule(f.ctx, row, false))
 		kept("ScheduleRow", &row)
 	}
 	req := f.request("n1", 10, "al")
@@ -148,18 +148,18 @@ func aliasArguments(t *testing.T, h Harness) {
 	served := req.Flows["al"]
 	kept("ServedFlow", &served)
 	recs := []journal.Record{richRecord()}
-	f.no("put", f.be.Put(f.ctx, id, cs[0].Lease, recs...))
+	f.noErr("put", f.be.Put(f.ctx, id, cs[0].Lease, recs...))
 	kept("Records", &recs)
 	sig := journal.Record{ID: "more", Output: []byte(`"again"`)}
-	f.no("deliver", only(f.be.Deliver(f.ctx, id, sig)))
+	f.noErr("deliver", errOf(f.be.Deliver(f.ctx, id, sig)))
 	kept("signal", &sig)
 	set := journal.Settlement{Run: id, Status: journal.RunFailed, Err: &journal.SavedError{Msg: "no", Type: []byte(`{}`)}, Progress: []byte(`"half"`)}
-	f.no("settle", only(f.be.Settle(f.ctx, cs[0].Lease, set)))
+	f.noErr("settle", errOf(f.be.Settle(f.ctx, cs[0].Lease, set)))
 	kept("failed Settlement", &set)
-	f.no("resume", only(f.be.Resume(f.ctx, id)))
+	f.noErr("resume", errOf(f.be.Resume(f.ctx, id)))
 	set = parked(f.now().Add(time.Hour))
 	set.Run = id
-	f.no("settle", only(f.be.Settle(f.ctx, f.claimOne("al", id).Lease, set)))
+	f.noErr("settle", errOf(f.be.Settle(f.ctx, f.claimOne("al", id).Lease, set)))
 	kept("waiting Settlement", &set)
 }
 
@@ -169,7 +169,7 @@ func aliasAnswers(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	id := f.create(f.rich())[0]
 	if s, ok := f.be.(backend.Scheduler); ok && backend.Has(f.be, backend.CapSchedules) {
-		f.no("put schedule", s.PutSchedule(f.ctx, namedSched("al", f.now().Add(-time.Second)), false))
+		f.noErr("put schedule", s.PutSchedule(f.ctx, namedSched("al", f.now().Add(-time.Second)), false))
 	}
 	kept := func(what string, answers ...any) {
 		t.Helper()
@@ -183,16 +183,16 @@ func aliasAnswers(t *testing.T, h Harness) {
 	}
 	c := f.claimOne("al", id)
 	lease := c.Lease
-	f.no("put", f.be.Put(f.ctx, id, lease, richRecord()))
+	f.noErr("put", f.be.Put(f.ctx, id, lease, richRecord()))
 	kept("Claim", &c)
 	kept("the reads of a running run", f.answers(id)...)
 	set := parked(f.now().Add(time.Hour))
 	set.Run = id
-	f.no("settle", only(f.be.Settle(f.ctx, lease, set)))
+	f.noErr("settle", errOf(f.be.Settle(f.ctx, lease, set)))
 	kept("the reads of a waiting run", f.answers(id)...)
 	f.reset(id, journal.ResetRequest{From: journal.FromStart})
 	c = f.claimOne("al", id)
 	set = journal.Settlement{Run: id, Status: journal.RunFailed, Err: &journal.SavedError{Msg: "no", Type: []byte(`{}`)}}
-	f.no("settle", only(f.be.Settle(f.ctx, c.Lease, set)))
+	f.noErr("settle", errOf(f.be.Settle(f.ctx, c.Lease, set)))
 	kept("the reads of a failed run", f.answers(id)...)
 }

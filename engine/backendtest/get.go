@@ -77,7 +77,7 @@ func queryPages(t *testing.T, h Harness) {
 	f.querier()
 	var want, got []workflow.RunID
 	for range 5 {
-		want = append(want, f.one("qp"))
+		want = append(want, f.createRun("qp"))
 	}
 	q := backend.RunQuery{Flow: "qp", Limit: 2}
 	for page := 1; ; page++ {
@@ -105,15 +105,15 @@ func queryCancel(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	qr := f.querier()
 	for range 5 {
-		f.done(f.claimOne("qc", f.one("qc")))
+		f.done(f.claimOne("qc", f.createRun("qc")))
 	}
-	running := f.one("qc")
+	running := f.createRun("qc")
 	f.claimOne("qc", running)
 	var queued []workflow.RunID
 	for range 3 {
-		queued = append(queued, f.one("qc"))
+		queued = append(queued, f.createRun("qc"))
 	}
-	other := f.one("qd")
+	other := f.createRun("qd")
 	q := backend.RunQuery{Flow: "qc", Limit: 3}
 	for _, want := range []int{3, 1, 0} {
 		if n, _, err := qr.CancelMatching(f.ctx, q); err != nil || n != want {
@@ -121,12 +121,12 @@ func queryCancel(t *testing.T, h Harness) {
 		}
 	}
 	for _, id := range queued {
-		f.status(id, journal.RunCancelled)
+		f.wantStatus(id, journal.RunCancelled)
 	}
 	if r := f.get(running); r.Status != journal.RunRunning || !r.CancelAsked {
 		t.Fatalf("the running run is %s, asked %v; want running, asked", r.Status, r.CancelAsked)
 	}
-	f.status(other, journal.RunQueued)
+	f.wantStatus(other, journal.RunQueued)
 }
 
 // queryEndedBefore: EndedBefore keeps only runs whose end time is set and
@@ -136,7 +136,7 @@ func queryEndedBefore(t *testing.T, h Harness) {
 	f.need(backend.CapQuery)
 	qr := f.be.(backend.Querier)
 	done := func() workflow.RunID {
-		id := f.one("eb")
+		id := f.createRun("eb")
 		f.settle(f.claimOne("eb", id), journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
 		return id
 	}
@@ -148,7 +148,7 @@ func queryEndedBefore(t *testing.T, h Harness) {
 	}
 	f.wait(time.Second)
 	done()
-	f.one("eb")
+	f.createRun("eb")
 	p, err := qr.Query(f.ctx, backend.RunQuery{Flow: "eb", EndedBefore: cut})
 	if err != nil || len(p.Runs) != 1 || p.Runs[0].ID != early {
 		t.Fatalf("EndedBefore matched %d runs (%v), want %s alone", len(p.Runs), err, early)

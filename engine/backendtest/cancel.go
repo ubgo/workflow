@@ -36,9 +36,9 @@ func cancelRunning(t *testing.T, h Harness) {
 	}
 	f.cancel("a running run that has the request", id, false, nil)
 	f.settle(c, journal.Settlement{Status: journal.RunWaiting})
-	f.status(id, journal.RunCancelled)
+	f.wantStatus(id, journal.RunCancelled)
 	f.cancel("a cancelled run", id, false, journal.ErrRunEnded)
-	done := f.one("cr")
+	done := f.createRun("cr")
 	f.settle(f.claimOne("cr", done), journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
 	f.cancel("a done run", done, false, journal.ErrRunEnded)
 }
@@ -47,15 +47,15 @@ func cancelRunning(t *testing.T, h Harness) {
 // once, by the cancel's own write.
 func cancelIdle(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	queued := f.one("cf")
+	queued := f.createRun("cf")
 	f.cancel("a queued run", queued, true, nil)
-	f.status(queued, journal.RunCancelled)
+	f.wantStatus(queued, journal.RunCancelled)
 	for _, s := range []journal.RunStatus{journal.RunWaiting, journal.RunFailed, journal.RunChanged} {
-		id := f.one("cf")
+		id := f.createRun("cf")
 		f.settle(f.claimOne("cf", id), journal.Settlement{Status: s})
-		f.status(id, s)
+		f.wantStatus(id, s)
 		f.cancel("a "+string(s)+" run", id, true, nil)
-		f.status(id, journal.RunCancelled)
+		f.wantStatus(id, journal.RunCancelled)
 	}
 }
 
@@ -64,27 +64,27 @@ func cancelIdle(t *testing.T, h Harness) {
 // return it.
 func cancelAfterLostLease(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	id := f.one("cl")
+	id := f.createRun("cl")
 	f.claimOne("cl", id)
 	f.cancel("a running run", id, false, nil)
 	f.wait(f.lease + f.lease/4)
 	if cs := f.claim("n2", 10, "cl"); len(cs) != 0 {
 		t.Fatalf("the claim returned %d runs, want none: the cancelled run must not run", len(cs))
 	}
-	f.status(id, journal.RunCancelled)
+	f.wantStatus(id, journal.RunCancelled)
 }
 
 // cancelDeadWorker: a run whose worker is dead ends with the cancel itself:
 // no worker may ever claim its version again. Its old worker writes nothing.
 func cancelDeadWorker(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	id := f.one("cd")
+	id := f.createRun("cd")
 	old := f.claimOne("cd", id)
 	f.wait(f.lease + f.lease/4)
 	f.cancel("a run whose worker is dead", id, true, nil)
-	f.status(id, journal.RunCancelled)
-	f.lost("Settle", only(f.be.Settle(f.ctx, old.Lease, journal.Settlement{Run: id, Status: journal.RunDone})))
-	f.lost("Put", f.be.Put(f.ctx, id, old.Lease, rec("late#0", journal.StatusDone)))
+	f.wantStatus(id, journal.RunCancelled)
+	f.wantLeaseLost("Settle", errOf(f.be.Settle(f.ctx, old.Lease, journal.Settlement{Run: id, Status: journal.RunDone})))
+	f.wantLeaseLost("Put", f.be.Put(f.ctx, id, old.Lease, rec("late#0", journal.StatusDone)))
 }
 
 // resumeRules: a failed flow run and a changed run are due again as they
@@ -93,7 +93,7 @@ func cancelDeadWorker(t *testing.T, h Harness) {
 func resumeRules(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	for _, s := range []journal.RunStatus{journal.RunFailed, journal.RunChanged} {
-		id := f.one("rs")
+		id := f.createRun("rs")
 		c := f.claimOne("rs", id)
 		if err := f.be.Put(f.ctx, id, c.Lease, rec("step#0", journal.StatusDone)); err != nil {
 			t.Fatal(err)
@@ -102,7 +102,7 @@ func resumeRules(t *testing.T, h Harness) {
 		if _, err := f.be.Resume(f.ctx, id); err != nil {
 			t.Fatalf("resume of a %s run: %v", s, err)
 		}
-		f.status(id, journal.RunQueued)
+		f.wantStatus(id, journal.RunQueued)
 		c = f.claimOne("rs", id)
 		if s, err := f.be.Snapshot(f.ctx, id); err != nil || len(s.Records) != 1 {
 			t.Fatalf("resumed run: %d records, %v; want its record kept", len(s.Records), err)
@@ -110,14 +110,14 @@ func resumeRules(t *testing.T, h Harness) {
 		f.settle(c, journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
 	}
 	for _, s := range []journal.RunStatus{journal.RunFailed, journal.RunChanged} {
-		job := f.one("rs")
+		job := f.createRun("rs")
 		f.settle(f.claimOne("rs", job), journal.Settlement{Status: s})
-		f.is("resume of a "+string(s)+" plain job", only(f.be.Resume(f.ctx, job)), journal.ErrMisuse)
-		f.status(job, s)
+		f.wantErr("resume of a "+string(s)+" plain job", errOf(f.be.Resume(f.ctx, job)), journal.ErrMisuse)
+		f.wantStatus(job, s)
 	}
-	queued := f.one("rs-queued")
-	f.is("resume of a queued run", only(f.be.Resume(f.ctx, queued)), journal.ErrMisuse)
-	done := f.one("rs")
+	queued := f.createRun("rs-queued")
+	f.wantErr("resume of a queued run", errOf(f.be.Resume(f.ctx, queued)), journal.ErrMisuse)
+	done := f.createRun("rs")
 	f.settle(f.claimOne("rs", done), journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
-	f.is("resume of a done run", only(f.be.Resume(f.ctx, done)), journal.ErrRunEnded)
+	f.wantErr("resume of a done run", errOf(f.be.Resume(f.ctx, done)), journal.ErrRunEnded)
 }

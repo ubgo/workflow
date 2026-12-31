@@ -29,16 +29,16 @@ const pastOperatorLease = 6 * time.Minute
 // holds now (ErrExists); a queued run is acquired.
 func operatorRefusals(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	run := f.one("op")
+	run := f.createRun("op")
 	c := f.claimOne("op", run)
 	_, err := f.be.AcquireForOperator(f.ctx, run)
-	f.is("acquire of a running run", err, journal.ErrLeaseLost)
+	f.wantErr("acquire of a running run", err, journal.ErrLeaseLost)
 	f.settle(c, journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
 
-	gone := f.one("op")
+	gone := f.createRun("op")
 	f.cancel("a queued run", gone, true, nil)
 	_, err = f.be.AcquireForOperator(f.ctx, gone)
-	f.is("acquire of a cancelled run", err, journal.ErrRunEnded)
+	f.wantErr("acquire of a cancelled run", err, journal.ErrRunEnded)
 
 	old := f.create(newRun("op", "acct-1"))[0]
 	f.settle(f.claimOne("op", old), journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
@@ -47,7 +47,7 @@ func operatorRefusals(t *testing.T, h Harness) {
 		t.Fatalf("the ended run's key was not free: Create returned it again")
 	}
 	_, err = f.be.AcquireForOperator(f.ctx, old)
-	f.is("acquire of a done run whose key another run holds", err, journal.ErrExists)
+	f.wantErr("acquire of a done run whose key another run holds", err, journal.ErrExists)
 
 	if _, err := f.be.AcquireForOperator(f.ctx, next); err != nil {
 		t.Fatalf("acquire of a queued run: %v", err)
@@ -61,17 +61,17 @@ func operatorKey(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	id := f.create(newRun("ok", "order-1"))[0]
 	f.done(f.claimOne("ok", id))
-	lease := f.operator(id)
-	c, err := f.createOne(newRun("ok", "order-1"))
+	lease := f.operatorLease(id)
+	c, err := f.tryCreate(newRun("ok", "order-1"))
 	if err != nil || !c.Existing || c.ID != id {
 		t.Fatalf("a start of a key an operator holds: %+v, %v; want the held run %s", c, err, id)
 	}
 	other := newRun("ok", "order-1")
 	other.Input, other.InputFP = []byte(`{"n":2}`), "sha256:other"
-	_, err = f.createOne(other)
-	f.is("a start of a held key with another input", err, journal.ErrKeyConflict)
-	f.no("reset", only(f.be.Reset(f.ctx, id, lease, journal.ResetRequest{From: journal.FromBody})))
-	if c, err := f.createOne(newRun("ok", "order-1")); err != nil || c.ID != id || c.Status != journal.RunQueued {
+	_, err = f.tryCreate(other)
+	f.wantErr("a start of a held key with another input", err, journal.ErrKeyConflict)
+	f.noErr("reset", errOf(f.be.Reset(f.ctx, id, lease, journal.ResetRequest{From: journal.FromBody})))
+	if c, err := f.tryCreate(newRun("ok", "order-1")); err != nil || c.ID != id || c.Status != journal.RunQueued {
 		t.Fatalf("a start of the key after the reset: %+v, %v; want run %s, queued", c, err, id)
 	}
 	f.claimOne("ok", id)
@@ -82,9 +82,9 @@ func operatorKey(t *testing.T, h Harness) {
 func operatorCancelled(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	id := f.create(newRun("oc", "order-1"))[0]
-	f.operator(id)
+	f.operatorLease(id)
 	f.cancel("a run an operator holds", id, true, nil)
-	if c, err := f.createOne(newRun("oc", "order-1")); err != nil || c.Existing || c.ID == id {
+	if c, err := f.tryCreate(newRun("oc", "order-1")); err != nil || c.Existing || c.ID == id {
 		t.Fatalf("a start of the cancelled run's key: %+v, %v; want a new run", c, err)
 	}
 }
@@ -96,22 +96,22 @@ func operatorLeaseEnds(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	id := f.create(newRun("oe", "order-1"))[0]
 	f.done(f.claimOne("oe", id))
-	late := f.operator(id)
+	late := f.operatorLease(id)
 	_, err := f.be.AcquireForOperator(f.ctx, id)
-	f.is("a second operator while the first holds the run", err, journal.ErrLeaseLost)
+	f.wantErr("a second operator while the first holds the run", err, journal.ErrLeaseLost)
 	f.wait(pastOperatorLease)
-	next, err := f.createOne(newRun("oe", "order-1"))
+	next, err := f.tryCreate(newRun("oe", "order-1"))
 	if err != nil || next.Existing || next.ID == id {
 		t.Fatalf("a start of the key after the operator's lease ended: %+v, %v; want a new run", next, err)
 	}
-	f.lost("Reset", only(f.be.Reset(f.ctx, id, late, journal.ResetRequest{From: journal.FromBody})))
-	f.status(id, journal.RunDone)
+	f.wantLeaseLost("Reset", errOf(f.be.Reset(f.ctx, id, late, journal.ResetRequest{From: journal.FromBody})))
+	f.wantStatus(id, journal.RunDone)
 	f.claimOne("oe", next.ID)
 
-	other := f.one("oe2")
-	f.operator(other)
+	other := f.createRun("oe2")
+	f.operatorLease(other)
 	f.wait(pastOperatorLease)
-	f.operator(other)
+	f.operatorLease(other)
 }
 
 // operatorLate: every write under an operator lease that has ended is refused
@@ -122,25 +122,25 @@ func operatorLate(t *testing.T, h Harness) {
 			return f.be.Put(f.ctx, id, l, rec("late#0", journal.StatusDone))
 		},
 		"Reset": func(f *fixture, id workflow.RunID, l journal.Lease) error {
-			return only(f.be.Reset(f.ctx, id, l, journal.ResetRequest{From: journal.FromStart}))
+			return errOf(f.be.Reset(f.ctx, id, l, journal.ResetRequest{From: journal.FromStart}))
 		},
 		"Settle cancelled": func(f *fixture, id workflow.RunID, l journal.Lease) error {
-			return only(f.be.Settle(f.ctx, l, journal.Settlement{Run: id, Status: journal.RunCancelled}))
+			return errOf(f.be.Settle(f.ctx, l, journal.Settlement{Run: id, Status: journal.RunCancelled}))
 		},
 		"a give-back": func(f *fixture, id workflow.RunID, l journal.Lease) error {
-			return only(f.be.Settle(f.ctx, l, journal.Settlement{Run: id, Abandon: true}))
+			return errOf(f.be.Settle(f.ctx, l, journal.Settlement{Run: id, Abandon: true}))
 		},
 	}
 	for what, write := range writes {
 		t.Run(what, func(t *testing.T) {
 			f := newFixture(t, h)
-			id := f.one("ol")
+			id := f.createRun("ol")
 			c := f.claimOne("ol", id)
-			f.no("put", f.be.Put(f.ctx, id, c.Lease, rec("a#0", journal.StatusDone)))
+			f.noErr("put", f.be.Put(f.ctx, id, c.Lease, rec("a#0", journal.StatusDone)))
 			f.settle(c, journal.Settlement{Status: journal.RunFailed})
-			lease := f.operator(id)
+			lease := f.operatorLease(id)
 			f.wait(pastOperatorLease)
-			f.lost(what, write(f, id, lease))
+			f.wantLeaseLost(what, write(f, id, lease))
 			if r := f.get(id); r.Status != journal.RunFailed || r.Attempt != 1 || r.Records != 1 {
 				t.Fatalf("%s under an ended operator lease left the run %s at attempt %d with %d records, want failed at 1 with 1", what, r.Status, r.Attempt, r.Records)
 			}
@@ -153,7 +153,7 @@ func operatorLate(t *testing.T, h Harness) {
 // one is claimed, and one due tomorrow is not.
 func operatorNotClaimed(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	queued, waiting := f.one("on"), f.one("on")
+	queued, waiting := f.createRun("on"), f.createRun("on")
 	delayed := newRun("on", "")
 	delayed.DueAt = f.now().Add(24 * time.Hour)
 	f.create(delayed)
@@ -165,7 +165,7 @@ func operatorNotClaimed(t *testing.T, h Harness) {
 		}
 	}
 	for _, id := range []workflow.RunID{queued, waiting, delayed.ID} {
-		f.operator(id)
+		f.operatorLease(id)
 	}
 	if cs := f.claim("n1", 10, "on"); len(cs) != 0 {
 		t.Fatalf("claim took %v, which an operator holds", ids(cs))
@@ -189,22 +189,22 @@ func operatorGiveBack(t *testing.T, h Harness) {
 	due := f.now().Add(time.Hour).Truncate(time.Microsecond)
 	for _, s := range []journal.Settlement{{Status: journal.RunWaiting, DueAt: due}, {Status: journal.RunQueued, DueAt: due, BodyTries: 1},
 		{Status: journal.RunFailed}, {Status: journal.RunChanged}, {Status: journal.RunDone, Output: []byte(`1`)}} {
-		id := f.one("gb")
+		id := f.createRun("gb")
 		f.settle(f.claimOne("gb", id), s)
 		was := f.get(id)
-		lease := f.operator(id)
-		f.no("give back", only(f.be.Settle(f.ctx, lease, journal.Settlement{Run: id, Abandon: true})))
+		lease := f.operatorLease(id)
+		f.noErr("give back", errOf(f.be.Settle(f.ctx, lease, journal.Settlement{Run: id, Abandon: true})))
 		is := f.get(id)
 		if is.Status != was.Status || !is.DueAt.Equal(was.DueAt) || is.Attempt != was.Attempt || !is.Ended.Equal(was.Ended) {
 			t.Fatalf("a %s run given back by an operator: %+v, was %+v", s.Status, is, was)
 		}
-		f.lost("Reset", only(f.be.Reset(f.ctx, id, lease, journal.ResetRequest{From: journal.FromBody})))
+		f.wantLeaseLost("Reset", errOf(f.be.Reset(f.ctx, id, lease, journal.ResetRequest{From: journal.FromBody})))
 		if cs := f.claim("n1", 10, "gb"); len(cs) != 0 {
 			t.Fatalf("a %s run given back by an operator was claimed", s.Status)
 		}
 	}
-	id := f.one("gb")
-	f.no("give back", only(f.be.Settle(f.ctx, f.operator(id), journal.Settlement{Run: id, Abandon: true})))
+	id := f.createRun("gb")
+	f.noErr("give back", errOf(f.be.Settle(f.ctx, f.operatorLease(id), journal.Settlement{Run: id, Abandon: true})))
 	f.claimOne("gb", id)
 }
 
@@ -224,7 +224,7 @@ func operatorOlder(t *testing.T, h Harness) {
 	if old == later {
 		t.Fatal("the ended run's key was not free")
 	}
-	f.no("reset of the older run", only(f.be.Reset(f.ctx, old, f.operator(old), journal.ResetRequest{From: journal.FromBody})))
+	f.noErr("reset of the older run", errOf(f.be.Reset(f.ctx, old, f.operatorLease(old), journal.ResetRequest{From: journal.FromBody})))
 	if r, err := f.be.Get(f.ctx, workflow.RunRef{Flow: "oo", Key: "order-1"}); err != nil || r.ID != old {
 		t.Fatalf("the key names run %s (%v), want the reset run %s", r.ID, err, old)
 	}

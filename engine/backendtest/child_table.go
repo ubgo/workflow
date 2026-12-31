@@ -40,7 +40,7 @@ func (k *kin) call() {
 	if k.size > 0 {
 		kind = journal.KindSpawn
 	}
-	k.no("put the call", k.be.Put(k.ctx, k.parent, k.pass.Lease, journal.Record{Key: "pay#0", ID: "pay", Kind: kind, Action: "child",
+	k.noErr("put the call", k.be.Put(k.ctx, k.parent, k.pass.Lease, journal.Record{Key: "pay#0", ID: "pay", Kind: kind, Action: "child",
 		Status: journal.StatusRunning, Attempt: k.pass.Row.Attempt}))
 	k.nr = k.child(k.pass, "pay#0", "child", "kid", func(nr *backend.NewRun) { nr.ID, nr.Parent.Size, nr.Parent.Each = "r_0", k.size, k.each })
 }
@@ -48,8 +48,8 @@ func (k *kin) call() {
 // start makes the start and returns its answer.
 func (k *kin) start() backend.Created {
 	k.t.Helper()
-	c, err := k.createOne(k.nr)
-	k.no("start the child", err)
+	c, err := k.tryCreate(k.nr)
+	k.noErr("start the child", err)
 	return c
 }
 
@@ -151,7 +151,7 @@ func childPairs(t *testing.T, h Harness) {
 				if strings.Contains(state, "gone") {
 					k.need(backend.CapPrune)
 				}
-				k.parent = k.one("parent")
+				k.parent = k.createRun("parent")
 				k.call()
 				childStates[state](&k)
 				refused := k.nr.Refused != nil
@@ -171,11 +171,11 @@ func (k *kin) ends() (out []journal.ChildEnd) {
 		switch {
 		case r.ID == at.EndSignal() || r.ID == at.EndedSignal():
 			var e journal.ChildEnd
-			k.no("read an end", json.Unmarshal(r.Output, &e))
+			k.noErr("read an end", json.Unmarshal(r.Output, &e))
 			out = append(out, e)
 		case r.ID == at.GroupSignal() && !k.each:
 			var g journal.GroupEnd
-			k.no("read a group's end", json.Unmarshal(r.Output, &g))
+			k.noErr("read a group's end", json.Unmarshal(r.Output, &g))
 			out = append(out, g.Children...)
 		}
 	}
@@ -223,12 +223,12 @@ func (k *kin) answers(row string, refused bool, c backend.Created) {
 // not forgotten: the end is no definite no.
 func childRefusedOverOld(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	k := kin{fixture: f, parent: f.one("parent")}
+	k := kin{fixture: f, parent: f.createRun("parent")}
 	k.call()
 	k.nr.Parent.Detached = true
 	k.start()
 	c := k.work()
-	f.no("put an effect", f.be.Put(f.ctx, "r_0", c.Lease, rec("charge#0", journal.StatusDone)))
+	f.noErr("put an effect", f.be.Put(f.ctx, "r_0", c.Lease, rec("charge#0", journal.StatusDone)))
 	grand := f.callTo(c, "g#0", "grand", "gkid", nil).ID
 	f.park(c, "g#0", "gkid")
 	// the call moves to the next generation: a continue leaves a detached child alone
@@ -236,9 +236,9 @@ func childRefusedOverOld(t *testing.T, h Harness) {
 	k.call()
 	k.refuse()
 	var cr backend.Created
-	f.told(func() []journal.Change { cr = k.start(); return cr.Changes }, "r_0", grand)
-	f.status("r_0", journal.RunFailed)
-	f.status(grand, journal.RunCancelled)
+	f.changesMatch(func() []journal.Change { cr = k.start(); return cr.Changes }, "r_0", grand)
+	f.wantStatus("r_0", journal.RunFailed)
+	f.wantStatus(grand, journal.RunCancelled)
 	if r := f.get("r_0"); r.Attempt != 2 || r.Records != 0 {
 		t.Fatalf("the refused child is at attempt %d with %d records, want 2 with none", r.Attempt, r.Records)
 	}

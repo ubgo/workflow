@@ -23,9 +23,9 @@ var oldgenAttemptCases = []testCase{
 // The harder histories of oldgens.go: resets, late ends and starts again
 // between the generations.
 
-// allLines fails the case unless the history is one line per wanted attempt,
+// wantLines fails the case unless the history is one line per wanted attempt,
 // each given as generation and attempt.
-func (f *fixture) allLines(past []journal.Stretch, want ...[2]int) {
+func (f *fixture) wantLines(past []journal.Stretch, want ...[2]int) {
 	f.t.Helper()
 	said, ok := "", len(past) == len(want)
 	for i, s := range past {
@@ -43,19 +43,19 @@ func (f *fixture) allLines(past []journal.Stretch, want ...[2]int) {
 func oldgensFailedCall(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	p := f.pruner()
-	top := f.one("top")
+	top := f.createRun("top")
 	g := f.claimOne("top", top)
 	par := f.callTo(g, "pay#0", "parent", "par", nil).ID
 	f.park(g, "pay#0", "par")
 	c := f.claimOne("parent", par)
 	kid := f.callTo(c, "pay#0", "child", "kid", detached).ID
-	f.no("deliver", only(f.be.Deliver(f.ctx, kid, journal.Record{ID: "ev", Output: []byte(`1`)})))
+	f.noErr("deliver", errOf(f.be.Deliver(f.ctx, kid, journal.Record{ID: "ev", Output: []byte(`1`)})))
 	k := f.claimOne("child", kid)
 	took := rec("ev#0", journal.StatusDone)
 	took.Kind, took.ID, took.Took = journal.KindWait, "ev", f.signals(kid, "ev")[0].Key
-	f.no("put", f.be.Put(f.ctx, kid, k.Lease, took))
-	f.goOn(k)
-	f.goOn(c)
+	f.noErr("put", f.be.Put(f.ctx, kid, k.Lease, took))
+	f.continueAsNew(k)
+	f.continueAsNew(c)
 	f.wait(time.Second)
 	f.prune(10) // the child's first generation; the parent's stays: its child runs
 	f.wait(time.Second)
@@ -63,7 +63,7 @@ func oldgensFailedCall(t *testing.T, h Harness) {
 	f.wait(time.Second)
 	f.done(f.claimOne("child", kid))
 	_, err := p.Prune(f.ctx, backend.PruneRequest{Before: cut, N: 10})
-	f.no("prune", err)
+	f.noErr("prune", err)
 	if past := f.history(par); len(past) != 1 || past[0].Pruned == nil {
 		t.Fatalf("the parent's history is %+v; want its first generation pruned, which lets the child go", past)
 	}
@@ -95,27 +95,27 @@ func oldgensBetween(t *testing.T, h Harness) {
 	for _, live := range []bool{false, true} {
 		f := newFixture(t, h)
 		f.pruner()
-		id := f.one("parent")
+		id := f.createRun("parent")
 		c := f.claimOne("parent", id)
 		kid := f.callTo(c, "pay#0", "child", "kid", detached).ID
-		f.goOn(c)
+		f.continueAsNew(c)
 		c = f.claimOne("parent", id)
 		if live {
 			slow := f.callTo(c, "pay#0", "slow", "slow", nil).ID
 			f.park(c, "pay#0", "slow")
 			f.claimOne("slow", slow) // it runs on, whatever the reset asks
 		} else {
-			f.no("put", f.be.Put(f.ctx, id, c.Lease, rec("a#0", journal.StatusDone)))
+			f.noErr("put", f.be.Put(f.ctx, id, c.Lease, rec("a#0", journal.StatusDone)))
 			f.settle(c, journal.Settlement{Status: journal.RunFailed, Err: &journal.SavedError{Msg: "down"}})
 		}
 		f.reset(id, journal.ResetRequest{From: journal.FromStart})
 		f.done(f.claimOne("child", kid)) // its end lands between the attempts of generation 2
-		f.goOn(f.claimOne("parent", id))
+		f.continueAsNew(f.claimOne("parent", id))
 		f.wait(time.Second)
 		f.prune(10)
 		past := f.history(id)
 		if !live {
-			f.allLines(past, [2]int{1, 1}, [2]int{2, 1}, [2]int{2, 2})
+			f.wantLines(past, [2]int{1, 1}, [2]int{2, 1}, [2]int{2, 2})
 			continue
 		}
 		if past[0].Pruned == nil || past[len(past)-1].Pruned != nil {
@@ -138,13 +138,13 @@ func oldgensLateEnd(t *testing.T, h Harness) {
 		if inside {
 			f.settle(k, journal.Settlement{Status: journal.RunCancelled})
 		}
-		f.goOn(f.claimOne("parent", fam.parent))
+		f.continueAsNew(f.claimOne("parent", fam.parent))
 		if !inside {
 			f.settle(k, journal.Settlement{Status: journal.RunCancelled})
 		}
 		f.wait(time.Second)
 		f.prune(10)
-		f.allLines(f.history(fam.parent), [2]int{1, 1}, [2]int{1, 2})
+		f.wantLines(f.history(fam.parent), [2]int{1, 1}, [2]int{1, 2})
 	}
 }
 
@@ -158,19 +158,19 @@ func oldgensSettled(t *testing.T, h Harness) {
 	k := f.claimOne("child", fam.child)
 	charge := rec("charge#0", journal.StatusFailed)
 	charge.Kind, charge.Request, charge.Keyed = journal.KindDo, "charge", true
-	f.no("put", f.be.Put(f.ctx, fam.child, k.Lease, charge)) // nobody knows
-	f.goOn(k)
+	f.noErr("put", f.be.Put(f.ctx, fam.child, k.Lease, charge)) // nobody knows
+	f.continueAsNew(k)
 	k = f.claimOne("child", fam.child)
 	read := rec("r#0", journal.StatusDone)
 	read.ReadOnly = true
-	f.no("put", f.be.Put(f.ctx, fam.child, k.Lease, read))
+	f.noErr("put", f.be.Put(f.ctx, fam.child, k.Lease, read))
 	f.done(k)
-	_, err := f.callAgain(f.again(fam), nil)
-	f.no("the call made again", err)
+	_, err := f.callAgain(f.resetToCall(fam), nil)
+	f.noErr("the call made again", err)
 	k = f.claimOne("child", fam.child)
 	charge.Attempt, charge.Definite = 2, true
-	f.no("put", f.be.Put(f.ctx, fam.child, k.Lease, charge)) // the same key: a definite no
-	f.goOn(k)
+	f.noErr("put", f.be.Put(f.ctx, fam.child, k.Lease, charge)) // the same key: a definite no
+	f.continueAsNew(k)
 	if v := f.view(fam.child); v == nil {
 		t.Skip("the backend shows no whole run")
 	} else if s := v.Stands(); len(s) != 0 {
@@ -209,20 +209,20 @@ func oldgensGaveBack(t *testing.T, h Harness) {
 	} {
 		for depth := range 4 { // 3: the run below is two down, and its own generation was pruned before
 			flow := func(d int) string { return fmt.Sprintf("flow-%d-%d-%d", i, depth, d) } // of its own: the runs before still wait
-			id := f.one(flow(0))
-			f.goOn(f.claimOne(flow(0), id)) // a generation that did nothing
+			id := f.createRun(flow(0))
+			f.continueAsNew(f.claimOne(flow(0), id)) // a generation that did nothing
 			passes := []backend.Claimed{f.claimOne(flow(0), id)}
 			for d := range min(depth, 2) {
 				kid := f.callTo(passes[d], "kid#0", flow(d+1), "kid", nil).ID
 				passes = append(passes, f.claimOne(flow(d+1), kid))
 			}
 			last := passes[len(passes)-1]
-			f.no("put", f.be.Put(f.ctx, last.Row.ID, last.Lease, pay, tc.refund))
+			f.noErr("put", f.be.Put(f.ctx, last.Row.ID, last.Lease, pay, tc.refund))
 			if depth == 3 {
-				f.goOn(last)
+				f.continueAsNew(last)
 				f.wait(time.Second)
 				_, err := p.Prune(f.ctx, backend.PruneRequest{Before: f.now(), N: 10})
-				f.no("prune", err)
+				f.noErr("prune", err)
 				if past := f.history(last.Row.ID); len(past) != 1 || past[0].Pruned == nil {
 					t.Fatalf("%s, %d down: the history is %+v, want a line", tc.name, depth, past)
 				}
@@ -231,7 +231,7 @@ func oldgensGaveBack(t *testing.T, h Harness) {
 			for i := len(passes) - 1; i > 0; i-- {
 				f.done(passes[i])
 			}
-			f.goOn(passes[0])
+			f.continueAsNew(passes[0])
 			f.wait(time.Second)
 			f.prune(10)
 			past := f.history(id)
@@ -245,19 +245,19 @@ func oldgensGaveBack(t *testing.T, h Harness) {
 	}
 	fam := f.family(nil)
 	k := f.claimOne("child", fam.child)
-	f.no("put", f.be.Put(f.ctx, fam.child, k.Lease, pay, call("refund#0", "pay#0", 1, journal.StatusDone, false)))
-	f.goOn(k)
+	f.noErr("put", f.be.Put(f.ctx, fam.child, k.Lease, pay, call("refund#0", "pay#0", 1, journal.StatusDone, false)))
+	f.continueAsNew(k)
 	f.wait(time.Second)
 	f.prune(10)
 	f.done(f.claimOne("child", fam.child))
 	refused := func(id workflow.RunID, from, why string) {
 		t.Helper()
-		l := f.operator(id)
+		l := f.operatorLease(id)
 		var no *journal.ForwardError
 		if _, err := f.be.Reset(f.ctx, id, l, journal.ResetRequest{From: from}); !errors.As(err, &no) {
 			t.Fatalf("%s: %v; want the reset refused", why, err)
 		}
-		f.no("give the run back", only(f.be.Settle(f.ctx, l, journal.Settlement{Run: id, Abandon: true})))
+		f.noErr("give the run back", errOf(f.be.Settle(f.ctx, l, journal.Settlement{Run: id, Abandon: true})))
 	}
 	refused(fam.parent, "pay#0", "a child whose pruned generation gave something back")
 }
@@ -268,12 +268,12 @@ func oldgensGaveBack(t *testing.T, h Harness) {
 func oldgensStays(t *testing.T, h Harness) {
 	for _, between := range []string{"stays", "goes"} {
 		f := newFixture(t, h)
-		id := f.one("above")
+		id := f.createRun("above")
 		c := f.claimOne("above", id)
 		mid := f.callTo(c, "kid#0", "between", "kid", detached).ID
 		k := f.claimOne("between", mid)
 		low := f.callTo(k, "sub#0", "below", "sub", detached).ID
-		f.goOn(c)
+		f.continueAsNew(c)
 		var cut time.Time
 		if between == "goes" {
 			f.done(k)
@@ -284,15 +284,15 @@ func oldgensStays(t *testing.T, h Harness) {
 		}
 		f.done(f.claimOne("below", low))
 		again := func(run workflow.RunID) error {
-			l := f.operator(run)
+			l := f.operatorLease(run)
 			_, err := f.be.Reset(f.ctx, run, l, journal.ResetRequest{From: journal.FromBody})
 			if err != nil {
-				f.no("give the run back", only(f.be.Settle(f.ctx, l, journal.Settlement{Run: run, Abandon: true})))
+				f.noErr("give the run back", errOf(f.be.Settle(f.ctx, l, journal.Settlement{Run: run, Abandon: true})))
 			}
 			return err
 		}
 		if between == "stays" { // nothing is pruned yet
-			f.no("the reset of a run whose caller is whole", again(low))
+			f.noErr("the reset of a run whose caller is whole", again(low))
 			f.done(f.claimOne("below", low))
 		}
 		f.pruneTo(cut)
@@ -327,5 +327,5 @@ func (f *fixture) pastNow() time.Time {
 func (f *fixture) pruneTo(before time.Time) {
 	f.t.Helper()
 	_, err := f.pruner().Prune(f.ctx, backend.PruneRequest{Before: before, N: 10})
-	f.no("prune", err)
+	f.noErr("prune", err)
 }
