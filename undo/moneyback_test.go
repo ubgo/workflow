@@ -1,0 +1,460 @@
+package undo_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/undo"
+)
+
+// The table of who charged, what came after it and who gave it back: every combination
+// is played on real runs against a till that counts, and then undone. A story is a list
+// of picks. Playing one shows which picks there are, and the next story changes the last
+// one that has an option left, so none is left out and none is played twice.
+
+// story is one combination.
+type story struct {
+	want  []int // the picks to make, by their order; past the end the first option
+	made  []int
+	sizes []int
+	log   []string
+
+	payer   string // who charges: "order", its child "parcel", or "card", a child of that
+	how     string // "keyed", "unkeyed" or "run"
+	resets  int
+	small   bool // without lost answers
+	unclear bool // something happened that a person may have to judge
+
+	attempt  int   // of the order
+	calledIn []int // by child of the order (NextKey makes another): the attempt that called it last
+	tries    []int // by child: how often the payer below it was started
+	payments []*payment
+	asked    []*payment // what the payer asked for in its last attempt, and stands or may
+	told     []*payment // what it told its caller that it did, when it ended done
+	refunds  map[string][]*payment
+}
+
+// payment is one charge as the till has it.
+type payment struct {
+	card     string
+	key      string
+	kid      int   // the child of the order that made it
+	tries    []int // the attempts of the payer that asked for it
+	answered bool  // the payer heard that it was made
+	back     int   // how often it was given back
+}
+
+func (st *story) pick(what string, options ...string) string {
+	i, n := len(st.made), 0
+	if i < len(st.want) {
+		n = st.want[i]
+	}
+	st.made, st.sizes = append(st.made, n), append(st.sizes, len(options))
+	st.log = append(st.log, what+": "+options[n])
+	return options[n]
+}
+
+// next is the story after this one, nil after the last.
+func (st *story) next() []int {
+	for i, n := range slices.Backward(st.made) {
+		if n+1 < st.sizes[i] {
+			return append(slices.Clone(st.made[:i]), n+1)
+		}
+	}
+	return nil
+}
+
+func (st *story) kid() int { return len(st.tries) - 1 }
+
+var errLostAnswer = errors.New("no answer")
+
+// charge is the till's side of a charge.
+func (st *story) charge(ctx context.Context, card string) (string, error) {
+	try := st.tries[st.kid()]
+	who := fmt.Sprintf("charge %s, attempt %d", card, try)
+	if card == "cardA" && try > 1 && st.how == "keyed" && st.pick(who, "asks", "a no before its key") != "asks" {
+		return "", workflow.Permanent(errors.New("closed"))
+	}
+	key := ""
+	if st.how == "keyed" {
+		key, _ = workflow.CallKey(ctx)
+	}
+	var known *payment
+	for _, p := range st.payments {
+		if key != "" && p.key == key {
+			known = p
+		}
+	}
+	options := []string{"made"}
+	switch {
+	case card == "cardB":
+	case st.small:
+		options = append(options, "no")
+	case known != nil && !known.answered: // a no would be a lie: it was made, and nobody was told
+		options = append(options, "lost")
+	default:
+		options = append(options, "lost", "lost and not made", "no")
+	}
+	answer := st.pick(who, options...)
+	if answer == "no" {
+		if known != nil {
+			known.tries = append(known.tries, try)
+			st.asked = append(st.asked, known)
+		}
+		return "", workflow.Permanent(errors.New("declined"))
+	}
+	if known == nil && answer != "lost and not made" {
+		known = &payment{card: card, key: key, kid: st.kid()}
+		st.payments = append(st.payments, known)
+	}
+	if known != nil {
+		known.tries = append(known.tries, try)
+		st.asked = append(st.asked, known)
+	}
+	if answer != "made" {
+		st.unclear = true
+		return "", errLostAnswer
+	}
+	known.answered = true
+	return fmt.Sprint(slices.Index(st.payments, known)), nil
+}
+
+// giveBack is the till's side of a refund of what the list names when it is asked.
+func (st *story) giveBack(who string, of func() []*payment) backAct {
+	return backAct{func(ctx context.Context) error {
+		key, _ := workflow.CallKey(ctx)
+		before, again := st.refunds[key]
+		options := []string{"made", "no"}
+		if again {
+			options = []string{"made"}
+		}
+		if !st.small {
+			options = append(options, "lost", "lost and not made")
+		}
+		answer := st.pick(who+" gives back", options...)
+		if answer != "made" {
+			st.unclear = true
+		}
+		if answer == "made" || answer == "lost" {
+			if !again {
+				before = st.standing(of())
+				st.refunds[key] = before
+				for _, p := range before {
+					p.back++
+				}
+			}
+		}
+		switch answer {
+		case "made":
+			return nil
+		case "no":
+			return workflow.Permanent(errors.New("no refund"))
+		}
+		return errLostAnswer
+	}}
+}
+
+func (st *story) standing(of []*payment) (out []*payment) {
+	for _, p := range of {
+		if p.back == 0 && !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// backAct is a refund; undo is never given it.
+type backAct struct{ run func(context.Context) error }
+
+func (backAct) Name() string { return "refund" }
+func (backAct) Keyed() bool  { return true }
+func (a backAct) Run(ctx context.Context, _ string) (string, error) {
+	return "back", a.run(ctx)
+}
+
+// chargeAct is a charge that undo can give back.
+type chargeAct struct{ st *story }
+
+func (chargeAct) Name() string    { return "charge" }
+func (a chargeAct) Keyed() bool   { return a.st.how == "keyed" }
+func (a chargeAct) CanUndo() bool { return true }
+func (a chargeAct) Run(ctx context.Context, card string) (string, error) {
+	return a.st.charge(ctx, card)
+}
+func (a chargeAct) Undo(_ context.Context, _, id string) error {
+	var n int
+	if _, err := fmt.Sscan(id, &n); err != nil {
+		return err
+	}
+	a.st.payments[n].back++
+	return nil
+}
+
+// compensate gives back, for the call just made, what the list names.
+func (st *story) compensate(ctx workflow.Ctx, who, id string, of func() []*payment) error {
+	call, _ := workflow.LastCall(ctx)
+	_, err := workflow.Do(workflow.Compensating(ctx, call), id, st.giveBack(who, of), "")
+	return err
+}
+
+// pay is the body of whoever charges.
+func (st *story) pay(ctx workflow.Ctx) error {
+	k := st.kid()
+	st.tries[k]++
+	st.asked, st.told = nil, nil
+	who := fmt.Sprintf("payer, attempt %d", st.tries[k])
+	if st.tries[k] > 1 && st.pick(who, "in stock", "sold out") == "sold out" {
+		return workflow.Permanent(errors.New("sold out"))
+	}
+	ask := func(card string) error {
+		if st.how == "run" {
+			_, err := workflow.Run(ctx, card, func(ctx context.Context) (string, error) { return st.charge(ctx, card) })
+			return err
+		}
+		_, err := workflow.Do(ctx, card, chargeAct{st}, card)
+		return err
+	}
+	err := ask("cardA")
+	first := slices.Clone(st.asked)
+	if err != nil && strings.Contains(err.Error(), "but an earlier attempt") { // it is told of what stands from before
+		for _, p := range st.payments {
+			if p.kid == k && p.card == "cardA" && (len(first) == 0 || p.key == "") {
+				first = append(first, p)
+			}
+		}
+	}
+	if err == nil {
+		st.told = first
+	}
+	switch st.pick(who+" goes on", "ends", "gives back", "pays with cardB") {
+	case "gives back":
+		st.told = nil // its result says nothing of the first card any more
+		if berr := st.compensate(ctx, who, "own-refund", func() []*payment { return first }); berr != nil {
+			err = errors.Join(err, berr)
+		}
+		if st.pick(who+" ends", "failed", "done") == "done" {
+			return nil
+		}
+		return errors.Join(err, workflow.Permanent(errors.New("given up")))
+	case "pays with cardB":
+		if err := ask("cardB"); err != nil {
+			return err
+		}
+		st.told = append(slices.Clone(st.told), st.payments[len(st.payments)-1])
+		if st.pick(who+" ends", "failed", "done") == "done" {
+			return nil
+		}
+		return workflow.Permanent(errors.New("given up"))
+	}
+	return err
+}
+
+// after is what a caller does once the call below it ended: it may give back what it was
+// told of, all that is left there or only what the last attempt did.
+func (st *story) after(ctx workflow.Ctx, who string, err error) error {
+	k := st.kid()
+	last := func() []*payment { return st.asked }
+	all := func() (out []*payment) {
+		for _, p := range st.payments {
+			if p.kid == k {
+				out = append(out, p)
+			}
+		}
+		return out
+	}
+	of := all
+	switch {
+	case err == nil:
+		of = func() []*payment { return st.told }
+		if st.pick(who, "leaves it", "gives it back") == "leaves it" {
+			return nil
+		}
+	case workflow.IsPermanent(err): // nothing is left
+		return err
+	default:
+		how := st.pick(who, "leaves it", "gives all back", "gives back what the last attempt did")
+		if how == "leaves it" {
+			return err
+		}
+		if how != "gives all back" {
+			of = last
+		}
+	}
+	return errors.Join(err, st.compensate(ctx, who, "refund", of), workflow.Permanent(errors.New("given up")))
+}
+
+// play runs the order, resets it as often as the story says, and undoes it. It returns
+// what is wrong, "" for nothing.
+func (st *story) play() string {
+	ctx, store := context.Background(), newStore()
+	card := workflow.Define("card", func(ctx workflow.Ctx, _ string) (string, error) { return "", st.pay(ctx) })
+	parcel := workflow.Define("parcel", func(ctx workflow.Ctx, _ string) (string, error) {
+		if st.payer == "parcel" {
+			return "", st.pay(ctx)
+		}
+		_, err := workflow.Call(ctx, "card", card, "")
+		return "", st.after(ctx, "parcel", err)
+	})
+	order := workflow.Define("order", func(ctx workflow.Ctx, _ string) (string, error) {
+		st.attempt++
+		st.calledIn[st.kid()] = st.attempt
+		if st.payer == "order" {
+			if err := st.pay(ctx); err != nil {
+				return "", err
+			}
+		} else {
+			_, err := workflow.Call(ctx, "parcel", parcel, "")
+			if err := st.after(ctx, fmt.Sprintf("order, attempt %d", st.attempt), err); err != nil {
+				return "", err
+			}
+		}
+		return "", workflow.Permanent(errors.New("no courier"))
+	})
+	run := func(more ...workflow.InlineOption) error {
+		_, err := workflow.RunInline(ctx, order, "", append(more, workflow.Store(store), workflow.RunIDOf("o"))...)
+		return err
+	}
+	newKid := func() { st.tries, st.calledIn = append(st.tries, 0), append(st.calledIn, 0) }
+	newKid()
+	_ = run()
+	first := map[string]string{"order": "cardA#0"}[st.payer]
+	if first == "" {
+		first = "parcel#0"
+	}
+	for range st.resets {
+		how, before := st.pick("operator", "leaves it", "resets", "resets with a new key"), st.attempt
+		if how == "leaves it" {
+			break
+		}
+		st.unclear = true
+		opts := []workflow.InlineOption{workflow.ResetFrom(first)}
+		if how != "resets" {
+			opts = append(opts, workflow.NextKey(first))
+			if st.payer != "order" {
+				newKid()
+			}
+		}
+		err := run(opts...)
+		if st.attempt == before { // refused, and nothing changed
+			st.log = append(st.log, fmt.Sprintf("refused: %.200s", err))
+			if how != "resets" && st.payer != "order" {
+				st.tries, st.calledIn = st.tries[:len(st.tries)-1], st.calledIn[:len(st.calledIn)-1]
+			}
+			break
+		}
+	}
+	return st.settle(ctx, store)
+}
+
+// settle undoes the order. A person gives back by hand what undo refuses or passes over,
+// and undo goes on with the rest. In the end each payment was given back once.
+func (st *story) settle(ctx context.Context, store testStore) string {
+	charges, ok := undo.Undoable[string, string](chargeAct{st})
+	if !ok {
+		return "the charge has no undo"
+	}
+	acts := []undo.Action{charges}
+	byHand := func(names []string) {
+		for _, p := range st.payments {
+			if p.back == 0 && slices.ContainsFunc(st.names(p), func(n string) bool { return slices.Contains(names, n) }) {
+				p.back++
+			}
+		}
+	}
+	plan, perr := undo.Plan(ctx, store, "o", acts)
+	res, err := undo.Run(ctx, store, "o", acts)
+	st.log = append(st.log, fmt.Sprintf("undone %v, passed %v, %v", res.Undone, res.Passed, err))
+	if (perr == nil) != (err == nil) || err == nil && !slices.Equal(plan.Passed, res.Passed) {
+		return fmt.Sprintf("the plan says %v, %v, and the undo does otherwise", plan, perr)
+	}
+	var left *undo.NotCoveredError
+	if errors.As(err, &left) {
+		if !st.unclear && st.how == "keyed" {
+			return "undo asks a person where all is clear"
+		}
+		byHand(left.Keys)
+		res, err = undo.Run(ctx, store, "o", acts, undo.Skip(left.Keys...))
+	}
+	if err != nil {
+		return "undo does not go through: " + err.Error()
+	}
+	byHand(res.Passed)
+	for i, p := range st.payments {
+		switch {
+		case p.back == 0:
+			return fmt.Sprintf("payment %d by %s stands, and nobody names it", i, p.card)
+		case p.back > 1:
+			return fmt.Sprintf("payment %d by %s was given back %d times", i, p.card, p.back)
+		}
+	}
+	return ""
+}
+
+// names are what undo may call a payment: a call of any attempt that asked for it.
+func (st *story) names(p *payment) (out []string) {
+	prefix := ""
+	if st.payer != "order" {
+		prefix = "parcel#0/"
+		if in := st.calledIn[p.kid]; in < st.attempt {
+			prefix = fmt.Sprintf("a%d/", in) + prefix
+		}
+	}
+	if st.payer == "card" {
+		prefix += "card#0/"
+	}
+	for _, try := range p.tries {
+		older := ""
+		if try < st.tries[p.kid] {
+			older = fmt.Sprintf("a%d/", try)
+		}
+		out = append(out, prefix+older+p.card+"#0")
+	}
+	return out
+}
+
+// Whoever charged, whatever came after it and whoever gave it back: undo never gives back
+// what was given back, and names what it does not give back.
+func TestMoneyIsGivenBackOnce(t *testing.T) {
+	for _, c := range []struct {
+		payer  string
+		resets int
+		small  bool
+		least  int // so many stories at least, or the table lost some
+	}{
+		{"order", 1, false, 300},
+		{"order", 2, true, 300},
+		{"parcel", 1, false, 3000},
+		{"parcel", 2, true, 3000},
+		{"card", 1, true, 1000},
+	} {
+		for _, how := range []string{"keyed", "unkeyed", "run"} {
+			t.Run(fmt.Sprintf("%s/%s/%d", c.payer, how, c.resets), func(t *testing.T) {
+				t.Parallel()
+				played, wrong := 0, map[string]int{}
+				shortest := map[string][]string{}
+				for want := []int{}; want != nil; played++ {
+					st := &story{want: want, payer: c.payer, how: how, resets: c.resets, small: c.small, refunds: map[string][]*payment{}}
+					if w := st.play(); w != "" {
+						if wrong[w]++; shortest[w] == nil || len(st.log) < len(shortest[w]) {
+							shortest[w] = st.log
+						}
+					}
+					want = st.next()
+				}
+				t.Logf("%d stories", played)
+				if played < c.least {
+					t.Errorf("%d stories, want at least %d", played, c.least)
+				}
+				for _, w := range slices.Sorted(maps.Keys(wrong)) {
+					t.Errorf("%d stories: %s; the shortest:\n  %s", wrong[w], w, strings.Join(shortest[w], "\n  "))
+				}
+			})
+		}
+	}
+}

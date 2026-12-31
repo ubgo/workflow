@@ -328,15 +328,12 @@ func (v View) claimBelow(r Record, s Stretch, at string, above compensationClaim
 // isOfLastAttempt reports whether a compensation of the call that started the run
 // speaks for call r of stretch s: the last attempt did it, or holds the same work
 // (sameWork). It is not sure when nobody can say which try that is, or when the run
-// ended done though its last attempt was refused this: the caller was told of what
-// that attempt did, not of what it left.
+// ended done though its last attempt got a no here, or no answer: its caller was told of
+// what the run did, not of what it left.
 func (v View) isOfLastAttempt(r Record, s Stretch) (last, sure bool) {
-	if s.Attempt == v.Attempt || s.Continued { // a generation before the one it is in
-		return true, true
-	}
 	for _, t := range v.sameWork(r, s) {
-		if t.in.Attempt == v.Attempt || t.in.Continued {
-			return true, t.sure && (v.Status != RunDone || t.mayStand())
+		if t.in.Attempt == v.Attempt || t.in.Continued { // or a generation before the one it is in
+			return true, t.sure && (v.Status != RunDone || t.isDone())
 		}
 	}
 	return false, false

@@ -106,6 +106,14 @@ func TestUndoFollowsWhatAWordSpeaksFor(t *testing.T) {
 			refund: "done",
 			set:    func(x *tree) { x.pay.Records = append(x.pay.Records, did("pay", "charge", "?", 1)) },
 		},
+		"a charge that may have happened, of a child that ended done all the same": {
+			refund: "done",
+			set: func(x *tree) {
+				x.pay.Records = append(x.pay.Records, did("pay", "charge", "?", 1))
+				x.pay.Status = journal.RunDone
+			},
+			keys: []string{"pay#0/charge#0"},
+		},
 		"an earlier attempt of the grandchild": {
 			refund: "done",
 			set: func(x *tree) {

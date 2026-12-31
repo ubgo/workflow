@@ -181,13 +181,9 @@ func (w workTries) isUndoneBy(c Record, x Stretch) (speaks, sure bool) {
 	return false, false
 }
 
-// mayStand reports whether the try did its work, or may have.
-func (t tryOf) mayStand() bool {
-	if t.call.Key == "" {
-		end := t.in.Trace()
-		return end == BodyDone || end == BodyUnknown
-	}
-	return t.call.mayStand()
+// isDone reports whether the try is known to have done its work.
+func (t tryOf) isDone() bool {
+	return t.call.Status == StatusDone || t.call.Key == "" && t.in.Trace() == BodyDone
 }
 
 // compensationClaim is what the compensations of a call say of what the call
