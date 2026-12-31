@@ -73,23 +73,20 @@ func (c *Conn) Expect(ctx context.Context, size int) error {
 	if size < bigWrite || c.big || long <= silence {
 		return nil
 	}
-	c.big = true
-	return c.quiet(ctx, long)
+	err := c.quiet(ctx, long)
+	c.big = err == nil
+	return err
 }
 
 // quiet sets how long the database waits for the client in this transaction.
 func (c *Conn) quiet(ctx context.Context, d time.Duration) error {
-	var q string
 	switch c.set.Dialect {
 	case Postgres:
-		q = fmt.Sprintf("SET LOCAL idle_in_transaction_session_timeout = %d", d.Milliseconds())
+		return c.all(ctx, fmt.Sprintf("SET LOCAL idle_in_transaction_session_timeout = %d", d.Milliseconds()))
 	case MySQL: // restore gives both back
-		q = fmt.Sprintf("SET SESSION wait_timeout = %[1]d, SESSION net_read_timeout = %[1]d", seconds(d))
-	default:
-		return nil
+		return c.all(ctx, fmt.Sprintf("SET SESSION wait_timeout = %[1]d, SESSION net_read_timeout = %[1]d", seconds(d)))
 	}
-	_, err := c.c.ExecContext(ctx, q)
-	return err
+	return nil
 }
 
 // all runs statements that take no argument.
