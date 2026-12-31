@@ -398,10 +398,15 @@ func (m *wordLife) refund(ctx workflow.Ctx, at place, s wordStep, of func() []*c
 		}
 	}
 	act := bankAct{name: name, provider: provider{keyed, func(ctx context.Context, _ string) (string, error) {
-		key := ""
+		key, sent := "", fmt.Sprintf("%s %s %d", at.run, at.at(s.id), at.attempt)
 		if keyed {
 			key = desk + " " + callKey(ctx)
+		} else if m.unkeyed[sent] { // the process died in it: the next one sends it again, as the docs say of a call without a key
+			m.say("  refund of %s: sent again after a crash, without a key", at.at(s.id))
+			m.count["a refund without a key sent again after a crash"]++
+			delete(m.owed, at.at(s.id))
 		}
+		m.unkeyed[sent] = !keyed
 		return m.giveBack(key, at.at(s.id), of)
 	}}}
 	if s.backBy == "child" {

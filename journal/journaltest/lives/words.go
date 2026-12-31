@@ -84,6 +84,7 @@ type wordLife struct {
 	prunes   bool                     // the first failure is followed by a prune, and children wait in their later generations
 	released map[string]bool          // the paths whose action runs the new release
 	whole    *wholeStore              // what the history would be had nothing been pruned
+	unkeyed  map[string]bool          // the attempts that sent a refund without a key
 	draws    map[string]drawn         // what each attempt has behind a call
 	backIn   map[string]int           // the attempt that first gave the path back
 	fault    string                   // the first untrue word
@@ -115,6 +116,7 @@ func (g WordGroup) Words(t testing.TB, st WordStore, run workflow.RunID, seed in
 		prunes:   g.prunes,
 		backIn:   map[string]int{},
 		draws:    map[string]drawn{},
+		unkeyed:  map[string]bool{},
 		whole:    newWholeStore(st),
 		count:    map[string]int{},
 	}
