@@ -13,10 +13,10 @@ const JSONCodec = "json"
 type Payload string
 
 const (
-	PayloadInput  Payload = "input"
-	PayloadOutput Payload = "output"
-	PayloadSignal Payload = "signal"
-	PayloadError  Payload = "error"
+	PayloadInput  Payload = "input"  // the input of a run or a call
+	PayloadOutput Payload = "output" // the result of a run or a call, and a run's progress
+	PayloadSignal Payload = "signal" // what a signal carries
+	PayloadError  Payload = "error"  // no host asks for it: an error is saved as plain text (SavedError)
 )
 
 // CodecInfo says which payload a Codec handles. It grows by fields. Run
@@ -24,20 +24,31 @@ const (
 // ciphertext to one of them; Key is not, since a signal has none and a record
 // may move.
 type CodecInfo struct {
-	Run     RunID
-	RunKey  string // the key the run was created with; "" when it has none
-	Flow    string
-	Key     string // the record's key; "" for a signal, and for a run's own input or output
-	Payload Payload
-	Labels  map[string]string
+	Run     RunID             // the run the payload belongs to: for a child's input or result, the child
+	RunKey  string            // the key the run was created with; "" when it has none
+	Flow    string            // the run's flow
+	Key     string            // the record's key; "" for a signal, and for a run's own input, output or progress
+	Payload Payload           // which payload of it
+	Labels  map[string]string // the run's labels
 }
 
 // Codec turns values into saved bytes and back. JSON is the default; an
 // encrypting codec wraps another. The ctx carries the call's deadline, so a
-// codec that asks a key service is bounded.
+// codec that asks a key service is bounded. Passes that run side by side use
+// one Codec, so it must be safe for that.
+//
+// An error that is Temporary, or a MissingKeyError, says that a later try or
+// another host may do it. Any other error is final.
 type Codec interface {
+	// Name is saved beside each payload, and says later who can read it: a
+	// host opens a payload only with its own codec of that name, or as JSON.
+	// So a codec keeps its name for as long as its payloads are kept.
 	Name() string
+	// Marshal encodes v, which the library passes as JSON that is ready
+	// (json.RawMessage).
 	Marshal(ctx context.Context, info CodecInfo, v any) ([]byte, error)
+	// Unmarshal decodes into the pointer v what Marshal made. info names the
+	// run that the payload was made for.
 	Unmarshal(ctx context.Context, info CodecInfo, b []byte, v any) error
 }
 
@@ -62,10 +73,12 @@ type KeyHolder interface {
 }
 
 // MissingKeyError is what a host lacks to read or match a run: another host may
-// have it, so the run is given back and not stopped. Need is "codec:<name>",
-// "seal:<key id>" or "hash:<key id>".
-type MissingKeyError struct{ Need string }
+// have it, so the run is given back and not stopped.
+type MissingKeyError struct {
+	Need string // "codec:<name>", "seal:<key id>" or "hash:<key id>"
+}
 
+// Error names what is missing.
 func (e *MissingKeyError) Error() string {
 	return "workflow: this host does not hold " + e.Need
 }

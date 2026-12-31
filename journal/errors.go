@@ -24,12 +24,20 @@ var (
 	// that attempt makes the parent due, and its pass asks again.
 	ErrStopping = errors.New("workflow: a child still runs its old attempt")
 
-	ErrNotFound    = errors.New("workflow: not found")
-	ErrRunEnded    = errors.New("workflow: run already ended")
-	ErrMisuse      = errors.New("workflow: misuse")
-	ErrDecode      = errors.New("workflow: saved bytes do not decode into this type")
+	// ErrNotFound: the store has no such run or record.
+	ErrNotFound = errors.New("workflow: not found")
+	// ErrRunEnded: the run is done or cancelled, and takes no change.
+	ErrRunEnded = errors.New("workflow: run already ended")
+	// ErrMisuse: the request can never be right as it is; the message says why.
+	ErrMisuse = errors.New("workflow: misuse")
+	// ErrDecode: saved bytes do not fit the type that reads them.
+	ErrDecode = errors.New("workflow: saved bytes do not decode into this type")
+	// ErrUnsupported: the backend lacks what the request needs.
 	ErrUnsupported = errors.New("workflow: the backend does not support this")
-	ErrExists      = errors.New("workflow: a run with this key exists")
+	// ErrExists: another run holds the key.
+	ErrExists = errors.New("workflow: a run with this key exists")
+	// ErrKeyConflict: the run with this key or id has another start input. It
+	// matches ErrExists too.
 	ErrKeyConflict = fmt.Errorf("%w, started with another input", ErrExists)
 )
 
@@ -40,9 +48,10 @@ const CodeUnsettled = "unsettled"
 // codeDecode is the code ErrDecode is saved under.
 const codeDecode = "decode"
 
-// SavedError is an error as the journal keeps it.
+// SavedError is an error as the journal keeps it. No codec seals it, and it
+// reaches logs, traces and admin pages.
 type SavedError struct {
-	Msg  string    `json:"msg"`
+	Msg  string    `json:"msg"`            // the error's text
 	Code string    `json:"code,omitempty"` // the error's codes, joined with "+"
 	Type []byte    `json:"type,omitempty"` // a registered error type, encoded as JSON with the code it was saved under
 	Call string    `json:"call,omitempty"` // the key of the failed call the error came from, "" for none

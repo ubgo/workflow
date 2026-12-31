@@ -26,6 +26,7 @@ type Features []Feature
 // Has reports whether the host has a feature.
 func (f Features) Has(x Feature) bool { return slices.Contains(f, x) }
 
+// String is the names of the features, with commas between them.
 func (f Features) String() string {
 	names := make([]string, len(f))
 	for i, x := range f {
