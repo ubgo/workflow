@@ -27,31 +27,32 @@ import (
 // prunes its history and undoes it in between. Each group makes stories of its kinds
 // alone, so that a fault of one kind does not hide one of another.
 type WordGroup struct {
-	Name    string
-	Stories []string // what some of its lives must have come to, besides WordStories
-	kinds   []string
-	jobs    bool // plain jobs too
-	late    bool // children end late, and the bank forgets
-	drops   bool // most steps are given back, and many a refund that was made gets no answer
-	prunes  bool // children have generations, and the first failure is followed by a prune
-	strict  bool // the bank answers all, and refuses many refunds: each maybe needs its reason there
-	parks   bool // children wait, and go on when their call may be over
-	items   bool // the first seeds name what two items of a Spawn come to, and how it is started again
-	undos   bool // the order is undone more often, by processes that die or are slow
-	pairs   bool // the seed names what the first two attempts of one call have behind it, and what they hear
-	keyUse  bool // the seed names which tries of one call read their key
-	acts    bool // the seed names what an operator does after the first failure
-	priced  bool // the seed names the input of the first three attempts of one call, and what they hear
-	lateBy  bool // the seed names a child whose Call comes too late in the second attempt
-	hard    bool // the seed names how the tries of the first two attempts of one call end
-	tries   bool // the seed names what three tries of one call come to
-	jobs3   bool // the seed names how three tries of a plain job go
-	lays    bool // the seed names which calls of one id the first two attempts make
-	flies   bool // the seed names how a release changes a charge at work
-	whoBack bool // the seed names who gives one charge back in the first two attempts
-	isBack  bool // the seed names what the refund of one charge gives back in them
-	mixes   bool // the seed names a reset with all its options, over two charges and a wait
-	backs2  bool // the seed names a refund that failed and is started again
+	Name      string
+	Stories   []string // what some of its lives must have come to, besides WordStories
+	kinds     []string
+	jobs      bool // plain jobs too
+	late      bool // children end late, and the bank forgets
+	drops     bool // most steps are given back, and many a refund that was made gets no answer
+	prunes    bool // children have generations, and the first failure is followed by a prune
+	strict    bool // the bank answers all, and refuses many refunds: each maybe needs its reason there
+	parks     bool // children wait, and go on when their call may be over
+	items     bool // the first seeds name what two items of a Spawn come to, and how it is started again
+	undos     bool // the order is undone more often, by processes that die or are slow
+	pairs     bool // the seed names what the first two attempts of one call have behind it, and what they hear
+	keyUse    bool // the seed names which tries of one call read their key
+	acts      bool // the seed names what an operator does after the first failure
+	priced    bool // the seed names the input of the first three attempts of one call, and what they hear
+	kidPrices bool // the seed names the price that each attempt gives to a child, and how that one ends
+	lateBy    bool // the seed names a child whose Call comes too late in the second attempt
+	hard      bool // the seed names how the tries of the first two attempts of one call end
+	tries     bool // the seed names what three tries of one call come to
+	jobs3     bool // the seed names how three tries of a plain job go
+	lays      bool // the seed names which calls of one id the first two attempts make
+	flies     bool // the seed names how a release changes a charge at work
+	whoBack   bool // the seed names who gives one charge back in the first two attempts
+	isBack    bool // the seed names what the refund of one charge gives back in them
+	mixes     bool // the seed names a reset with all its options, over two charges and a wait
+	backs2    bool // the seed names a refund that failed and is started again
 }
 
 // WordGroups are all of them.
@@ -93,6 +94,7 @@ var WordGroups = []WordGroup{
 	{Name: "what a refund gives back", kinds: []string{stepRefunds}, isBack: true, Stories: storiesOf(allGivenBack)},
 	{Name: "a reset with all its options", kinds: []string{stepKeyed}, mixes: true, Stories: optionStories},
 	{Name: "a refund that is started again", kinds: []string{stepKeyed}, backs2: true, Stories: againStories},
+	{Name: "a child that is called with another price", kinds: []string{stepKeyed}, kidPrices: true, Stories: childPriceStories},
 	{Name: "a release while a refund is at work", kinds: []string{stepReleased, stepKeyed}},
 	{Name: "children that go on after their call", kinds: []string{stepParked, stepParked, stepKeyed}, parks: true},
 	{Name: "a Spawn whose items pay", kinds: []string{stepSpawn, stepSpawn, stepKeyed}, items: true},
@@ -184,6 +186,10 @@ type wordLife struct {
 	refunders  *refunders                                       // how each attempt gives back, nil in other groups
 	options    *resetOptions                                    // the reset with all its options, nil in other groups
 	again      *refundAgain                                     // the refund that is started again, nil in other groups
+	childPrice *childPrice                                      // of a group whose child has a price, nil in other groups
+	noOf       map[string]bool                                  // the runs whose last pass ended with a permanent error, by path
+	callsBack  map[string]bool                                  // the calls of a child that their caller gave back, by path
+	tookNewKey bool                                             // an operator gave a call a new key
 	fault      string                                           // the first untrue word
 	how        string
 	count      map[string]int
@@ -214,6 +220,8 @@ func (g WordGroup) Words(t testing.TB, st WordStore, run workflow.RunID, seed in
 		deaths:     rand.New(rand.NewSource(seed)),
 		top:        w.body(0, 1+r.Intn(2)),
 		saidNo:     map[string]bool{},
+		noOf:       map[string]bool{},
+		callsBack:  map[string]bool{},
 		carried:    map[string]string{},
 		released:   map[string]bool{},
 		over:       overtime.NewOn(st, cmp.Or(st.Clock, &Clock{})),
@@ -260,6 +268,8 @@ func (g WordGroup) Words(t testing.TB, st WordStore, run workflow.RunID, seed in
 		m.refundOf(seed)
 	case g.mixes:
 		m.resetWithOptions(seed)
+	case g.kidPrices:
+		m.pricedChildren(seed)
 	case g.backs2:
 		m.refundTwoTimes(seed)
 	}
@@ -450,6 +460,8 @@ func (m *wordLife) holdError(err error) {
 		m.lie("the order says that nothing is left, and a "+stand[0].what+" stands", "%v", err)
 	case m.saidNo[""] && len(stand) > 0 && !left:
 		m.lie("the order does not say what is not given back", "%v", err)
+	case m.noOf[""] && !workflow.IsPermanent(err) && m.isAllClear(""):
+		m.lie("the order fails for good where all is clear, and its error is not permanent", "%v", err)
 	case m.unclear || len(stand) > 0 || !m.saidNo[""]: // the error may be that of a child, whose words are of the child
 	case left && strings.Contains(own, "history was deleted"):
 		m.lie("the order says that a pruned generation left something, and it gave all back", "%v", err)
@@ -646,7 +658,7 @@ func (m *wordLife) reset() {
 	m.count["reset"]++
 	m.changed = "a reset"
 	if len(req.NextKey) > 0 {
-		m.changed = "a new key"
+		m.changed, m.tookNewKey = "a new key", true
 	}
 	if !m.top.isSimple() || len(req.NextKey) > 0 {
 		m.unclear = true // a refund of a child need not speak for its earlier attempts

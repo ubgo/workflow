@@ -209,16 +209,17 @@ func (m *wordLife) flow(first *wordBody, path string) workflow.Flow[string, stri
 		opts = append(opts, workflow.UpgradeFrom(1), workflow.ContinueFrom(1))
 	}
 	return workflow.Define(first.name, func(ctx workflow.Ctx, generation string) (string, error) {
+		at := m.whereIs(ctx, path)
+		generation = m.childPrice.begins(at, generation)
 		b := first
 		for range len(generation) {
 			b = b.next
 		}
-		at := m.whereIs(ctx, path)
 		if callTime, isSlow := m.slow[path]; isSlow {
 			m.over.KeepBack(ctx, callTime)
 		}
 		if b.sold && at.attempt > 1 {
-			return "", workflow.Permanent(errors.New("sold out"))
+			return "", m.saysNo(path, workflow.Permanent(errors.New("sold out")))
 		}
 		if (path == "" || m.prunes) && at.gen > 1 { // the history of a run that waits may be pruned
 			if _, err := workflow.Wait(ctx, "ready", isReady); err != nil {
@@ -245,7 +246,7 @@ func (m *wordLife) flow(first *wordBody, path string) workflow.Flow[string, stri
 			}
 			id, err := m.step(ctx, at, s)
 			if err != nil && !s.goesOn {
-				return "", err
+				return "", m.saysNo(path, err)
 			}
 			ids = append(ids, id)
 		}
@@ -267,7 +268,7 @@ func (m *wordLife) flow(first *wordBody, path string) workflow.Flow[string, stri
 			return "", errors.New("no courier")
 		}
 		m.saidNo[path] = true
-		return "", workflow.Permanent(errors.New("no courier"))
+		return "", m.saysNo(path, workflow.Permanent(errors.New("no courier")))
 	}, opts...)
 }
 
@@ -300,7 +301,9 @@ func (m *wordLife) whereIs(ctx workflow.Ctx, path string) place {
 	}
 	if path == "" { // what the run says of itself is about this pass
 		clear(m.saidNo)
+		clear(m.noOf)
 	}
+	delete(m.noOf, path)
 	m.began = path
 	return place{v.Run, path, v.Attempt, v.Generation}
 }
@@ -357,6 +360,9 @@ func (m *wordLife) step(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 		if s.what == stepKeyed || s.what == stepLate || s.what == stepPasses || s.what == stepReleased || s.what == stepRefunds || s.changes() {
 			c.key = callKey(ctx)
 		}
+		if m.childPrice != nil && at.path == m.childPrice.path {
+			return m.childPrice.charges(m, c)
+		}
 		if s.what != stepPasses {
 			return m.ask(c)
 		}
@@ -395,6 +401,9 @@ func (m *wordLife) step(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 		ids, err = m.scriptedCall(ctx, at, s)
 	case stepChild, stepOvertime:
 		ids, err = workflow.Call(ctx, s.id, m.flow(s.kid, path), "", m.callOvertime(at, s)...)
+	case stepChildPriced:
+		price, kid := m.childPrice.call(m, at, s)
+		ids, err = workflow.Call(ctx, s.id, m.flow(kid, path), price)
 	case stepLateCall:
 		ids, err = workflow.Call(ctx, s.id, m.flow(s.kid, path), "", m.timeOfCall(at)...)
 	case stepOption:
@@ -485,6 +494,12 @@ func (m *wordLife) refund(ctx workflow.Ctx, at place, s wordStep, of func() []*c
 	if s.what == stepReleased {
 		return m.refundInFlight(ctx, at, s, call, of)
 	}
+	if s.isCall() {
+		m.callsBack[at.at(s.id)] = true
+	}
+	if m.childPrice != nil && at.path == m.childPrice.path {
+		m.count["a child gave its own charge back"]++
+	}
 	ctx = workflow.Compensating(ctx, call)
 	if s.what == stepParked && s.backBy != "" {
 		return m.refundParked(ctx, at, s)
@@ -563,6 +578,8 @@ func (m *wordLife) hears(at place, s wordStep, err error) {
 		m.lie("a call whose time was over does not say that an earlier attempt did it", "%s: %v", path, err)
 	case errors.Is(err, errNo) && s.what == stepKeyed && m.whyMaybe(path) == "" && len(stand) == 0 && !workflow.IsPermanent(err) && !m.unclear:
 		m.lie("a caller hears a plain no that is not permanent", "%s: %v", path, err)
+	case (s.what == stepChild || s.what == stepChildPriced) && m.noOf[path] && !workflow.IsPermanent(err) && m.isAllClear(path):
+		m.lie("a caller hears that a child left something, and all is clear", "%s: %v", path, err)
 	}
 }
 
