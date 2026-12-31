@@ -5,10 +5,14 @@ import (
 	"errors"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/ubgo/sqlb/pg"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
@@ -319,4 +323,122 @@ func TestClaimPassesOverARunWithABadRelative(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestAClaimReadsNoOtherRunsRecords (Postgres): beside a few runs with long
+// histories, the planner takes any list of runs for most of the table of records.
+// A claim still reads the records of its own runs alone.
+func TestAClaimReadsNoOtherRunsRecords(t *testing.T) {
+	e := pgOnly(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	loc := e.Loc(t)
+	s := e.Open(t, loc)
+	be, db := s.Backend(), s.DB()
+	db.SetMaxOpenConns(1) // the counts below are this connection's
+	do := func(q string) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	records := loc + "records"
+	do("INSERT INTO " + records + " (run, rev, data) SELECT 'long-' || r, v, '{}' FROM generate_series(1, 150) r, generate_series(1, 4000) v")
+	const claims, each = 3, 100
+	for range claims * each {
+		nr := planRun()
+		nr.Signal = &journal.Record{ID: "s", DeliveryID: "d", Output: []byte(`1`), Codec: "json"}
+		if _, err := be.Create(ctx, nr); err != nil {
+			t.Fatal(err)
+		}
+	}
+	do("ANALYZE " + records)
+	wholeReads := func() (n int64) {
+		t.Helper()
+		do("SELECT pg_stat_force_next_flush()")
+		do("SELECT pg_stat_clear_snapshot()")
+		if err := db.QueryRowContext(ctx, "SELECT seq_scan FROM pg_stat_user_tables WHERE relname = $1", records).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	before := wholeReads()
+	for range claims {
+		cs, _, err := be.Claim(ctx, planClaim(each))
+		if err != nil || len(cs) != each {
+			t.Fatalf("claimed %d runs, %v; want %d", len(cs), err, each)
+		}
+		for _, c := range cs {
+			if c.Row.Records != 1 {
+				t.Fatalf("run %s was claimed with %d records, want its signal", c.Row.ID, c.Row.Records)
+			}
+		}
+	}
+	if n := wholeReads() - before; n != 0 {
+		t.Errorf("%d claims read the whole table of records %d times", claims, n)
+	}
+}
+
+// rowWrites notes the bytes of the arguments of each write of run rows.
+type rowWrites struct {
+	table string
+	mu    sync.Mutex
+	sizes []int
+}
+
+func (w *rowWrites) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
+	if strings.HasPrefix(d.SQL, "UPDATE "+w.table) {
+		n := 0
+		for _, a := range d.Args {
+			if b, ok := a.([]byte); ok {
+				n += len(b)
+			}
+		}
+		w.mu.Lock()
+		w.sizes = append(w.sizes, n)
+		w.mu.Unlock()
+	}
+	return ctx
+}
+
+func (*rowWrites) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// TestAClaimWritesLargeRunsInParts (Postgres): a claim writes its rows together,
+// but not many large inputs in one statement, which the driver would copy whole.
+func TestAClaimWritesLargeRunsInParts(t *testing.T) {
+	e := pgOnly(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	loc := e.Loc(t)
+	made := e.Open(t, loc)
+	w := &rowWrites{table: loc + "runs"}
+	s, err := sqlstore.Open(tracedDB(t, w), pg.Dialect{}, sqlstore.WithTablePrefix(loc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const mb = 1 << 20
+	claim := func(runs, size int) []int {
+		t.Helper()
+		for range runs {
+			nr := planRun()
+			nr.Input = []byte(`"` + strings.Repeat("a", size) + `"`)
+			if _, err := made.Backend().Create(ctx, nr); err != nil {
+				t.Fatal(err)
+			}
+		}
+		w.sizes = nil
+		if cs, _, err := s.Backend().Claim(ctx, planClaim(runs)); err != nil || len(cs) != runs {
+			t.Fatalf("claimed %d runs, %v; want %d", len(cs), err, runs)
+		}
+		return w.sizes
+	}
+	if sizes := claim(16, 10); len(sizes) != 1 {
+		t.Errorf("a claim of 16 small runs wrote its rows in %d statements, want 1", len(sizes))
+	}
+	if sizes := claim(12, mb); slices.Max(sizes) > 5*mb { // a state holds its input in base64
+		t.Errorf("a claim of 12 runs of 1 MB wrote %v bytes in its statements, want about 4 MB at most", sizes)
+	}
+	if sizes := claim(2, 6*mb); len(sizes) != 2 {
+		t.Errorf("a claim of 2 runs of 6 MB wrote %v bytes in its statements, want one for each run", sizes)
+	}
 }

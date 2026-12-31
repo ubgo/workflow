@@ -31,9 +31,9 @@ import (
 // A prune never waits for a run (presence) or its group rows (groupsFree). SQLite runs one writer at a
 // time and locks nothing here.
 
-// errRelock says a settle found, after its run's lock, that it goes down
-// the tree (a cancel was asked after it looked) without the subtree locked
-// first. The transaction runs again and locks it in order this time.
+// errRelock says a settle found, after its run's lock, that it goes down the
+// tree and has children, without the subtree locked first. The transaction runs
+// again and locks it in order this time.
 var errRelock = errors.New("sqlstore: the run's subtree must be locked first")
 
 // relockError says a write changed runs it had read without a lock

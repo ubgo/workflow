@@ -83,6 +83,7 @@ type sqlTx struct {
 	ahead    map[journal.RunID]*aheadRow
 	together bool
 	rowsLeft []rowVals
+	sizeLeft int // bytes of state in rowsLeft
 	// at is the database's time for this transaction, read once by now.
 	at time.Time
 	// pausesHeld: it has the pause lock, shared. start is what openStart read.
@@ -574,9 +575,11 @@ func (x *sqlTx) Run(id journal.RunID) (*journal.RunState, error) {
 			return nil, err
 		}
 		x.held, m = append(x.held, id), meta
-		c, err := decode(blob)
-		if err != nil {
-			return nil, &unreadableError{run: id, err: err}
+		c := x.ahead[id].decoded()
+		if c == nil {
+			if c, err = decode(blob); err != nil {
+				return nil, &unreadableError{run: id, err: err}
+			}
 		}
 		recs, err := x.loadRecords(id, m, c.saved())
 		if err != nil {
@@ -585,6 +588,7 @@ func (x *sqlTx) Run(id journal.RunID) (*journal.RunState, error) {
 		if st, err = c.join(recs); err != nil {
 			return nil, &unreadableError{run: id, err: err}
 		}
+		delete(x.ahead, id) // read, and maybe large
 	}
 	st.LetGo = m.letGo
 	m.pin, m.generation = st.Pin, st.Generation
@@ -939,7 +943,9 @@ func (x *sqlTx) writeRow(st *journal.RunState, m *rowMeta, blob []byte) error {
 		q = row.update(x.s.name(tblRuns))
 	}
 	if x.together && !m.created {
-		x.rowsLeft = append(x.rowsLeft, row)
+		if err := x.keepRow(row, len(blob)); err != nil {
+			return err
+		}
 	} else if _, err := x.tx.ExecContext(x.ctx, x.s.sql(q), row.vals...); err != nil {
 		return fmt.Errorf("sqlstore: write run %s: %w", st.Run, err)
 	}
@@ -1009,6 +1015,7 @@ const runRowCols = 40
 type rowVals struct {
 	names [runRowCols]string
 	vals  []any
+	size  int // bytes of its state (keepRow)
 }
 
 func (r *rowVals) add(name string, val any) {
