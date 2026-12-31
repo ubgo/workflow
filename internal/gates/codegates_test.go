@@ -27,16 +27,20 @@ const (
 // bodies registered with the engine and its log too.
 var maxMethods = map[string]int{"Engine": 39, "Worker": 5}
 
-// maxFuncLines is the longest function of a library package. A longer one is
-// in longFuncs with the reason it is one piece.
-const maxFuncLines = 80
+// maxStatements is the longest function of a library package, in statements: a
+// long literal or a call with one argument per line costs nothing. A longer one
+// is in longFuncs with the reason it is one piece.
+const maxStatements = 60
 
 type long struct {
-	lines int // its ceiling: it may shrink, not grow
-	why   string
+	statements int // its ceiling: it may shrink, not grow
+	why        string
 }
 
-var longFuncs = map[string]long{}
+var longFuncs = map[string]long{
+	"journal.planReset": {62, "being split"},
+	"sqlstore.endPart":  {61, "being split"},
+}
 
 // sleepsInTests is how many time.Sleep calls the tests of a directory may hold.
 // A sleep makes a test slow and, on a loaded machine, wrong: wait for the thing
@@ -98,6 +102,20 @@ func library(name string) bool {
 	}
 	l, ok := layerOf(dir)
 	return ok && l != repository && l != experiments && !strings.HasSuffix(name, "_test.go")
+}
+
+// statements counts the statements of a declaration, those of the functions
+// inside it too. A block is not one.
+func statements(d ast.Decl) (count int) {
+	ast.Inspect(d, func(n ast.Node) bool {
+		switch n.(type) {
+		case *ast.BlockStmt:
+		case ast.Stmt:
+			count++
+		}
+		return true
+	})
+	return count
 }
 
 func isFunc(d ast.Decl) bool { _, ok := d.(*ast.FuncDecl); return ok }
@@ -214,12 +232,12 @@ func TestCodeStaysReadable(t *testing.T) {
 		}
 		for _, d := range f.Decls {
 			id := dir + "." + declName(d)
-			if n := fset.Position(d.End()).Line - fset.Position(d.Pos()).Line + 1; isFunc(d) && n > maxFuncLines {
+			if n := statements(d); isFunc(d) && n > maxStatements {
 				seenLong[id] = true
 				if l, ok := longFuncs[id]; !ok {
-					t.Errorf("%s has %d lines, the limit is %d: split it, or list it in longFuncs with the reason", id, n, maxFuncLines)
-				} else if n > l.lines || l.why == "" {
-					t.Errorf("%s has %d lines, its limit is %d, and it needs a reason", id, n, l.lines)
+					t.Errorf("%s has %d statements, the limit is %d: split it, or list it in longFuncs with the reason", id, n, maxStatements)
+				} else if n > l.statements || l.why == "" {
+					t.Errorf("%s has %d statements, its limit is %d, and it needs a reason", id, n, l.statements)
 				}
 			}
 			if !suite && calls(d, "context", "Background", "TODO") > 0 {
