@@ -27,19 +27,22 @@ import (
 // prunes its history and undoes it in between. Each group makes stories of its kinds
 // alone, so that a fault of one kind does not hide one of another.
 type WordGroup struct {
-	Name   string
-	kinds  []string
-	jobs   bool // plain jobs too
-	late   bool // children end late, and the bank forgets
-	drops  bool // most steps are given back, and many a refund that was made gets no answer
-	prunes bool // children have generations, and the first failure is followed by a prune
-	strict bool // the bank answers all, and refuses many refunds: each maybe needs its reason there
-	parks  bool // children wait, and go on when their call may be over
-	items  bool // the first seeds name what two items of a Spawn come to, and how it is started again
-	undos  bool // the order is undone more often, by processes that die or are slow
-	pairs  bool // the seed names what the first two attempts of one call have behind it, and what they hear
-	keyUse bool // the seed names which tries of one call read their key
-	acts   bool // the seed names what an operator does after the first failure
+	Name    string
+	Stories []string // what some of its lives must have come to, besides WordStories
+	kinds   []string
+	jobs    bool // plain jobs too
+	late    bool // children end late, and the bank forgets
+	drops   bool // most steps are given back, and many a refund that was made gets no answer
+	prunes  bool // children have generations, and the first failure is followed by a prune
+	strict  bool // the bank answers all, and refuses many refunds: each maybe needs its reason there
+	parks   bool // children wait, and go on when their call may be over
+	items   bool // the first seeds name what two items of a Spawn come to, and how it is started again
+	undos   bool // the order is undone more often, by processes that die or are slow
+	pairs   bool // the seed names what the first two attempts of one call have behind it, and what they hear
+	keyUse  bool // the seed names which tries of one call read their key
+	acts    bool // the seed names what an operator does after the first failure
+	priced  bool // the seed names the input of the first three attempts of one call, and what they hear
+	hard    bool // the seed names how the tries of the first two attempts of one call end
 }
 
 // WordGroups are all of them.
@@ -60,6 +63,8 @@ var WordGroups = []WordGroup{
 	{Name: "each attempt beside the one before", kinds: []string{stepDrawn}, pairs: true},
 	{Name: "tries that do not read their key", kinds: []string{stepKeyUse}, keyUse: true},
 	{Name: "an operator between two attempts", kinds: []string{stepKeyed}, acts: true},
+	{Name: "each attempt with an input of its own", kinds: []string{stepPriced}, priced: true, Stories: []string{"a call with another input"}},
+	{Name: "answers that cannot be kept or come too late", kinds: []string{stepScripted}, hard: true, Stories: scriptStories},
 	{Name: "a release while a refund is at work", kinds: []string{stepReleased, stepKeyed}},
 	{Name: "children that go on after their call", kinds: []string{stepParked, stepParked, stepKeyed}, parks: true},
 	{Name: "a Spawn whose items pay", kinds: []string{stepSpawn, stepSpawn, stepKeyed}, items: true},
@@ -124,6 +129,9 @@ type wordLife struct {
 	backIn     map[string]int                                   // the attempt that first gave the path back
 	keyUse     *keyUse                                          // which tries read their key, nil in other groups
 	operated   *operated                                        // what an operator does, nil in other groups
+	named      int                                              // with isScripted: how many attempts that is, when it is more than two
+	prices     *prices                                          // of a group whose calls have a price
+	scripts    *scripts                                         // of a group whose tries end as a script says
 	fault      string                                           // the first untrue word
 	how        string
 	count      map[string]int
@@ -171,6 +179,10 @@ func (g WordGroup) Words(t testing.TB, st WordStore, run workflow.RunID, seed in
 		m.useKey(seed)
 	case g.acts:
 		m.operate(seed)
+	case g.priced:
+		m.pricedAttempts(seed)
+	case g.hard:
+		m.scriptedAttempts(seed)
 	}
 	m.top.name = "order"
 	m.say("seed %d: %v", seed, m.top)
@@ -242,6 +254,7 @@ func (m *wordLife) play(more ...workflow.InlineOption) error {
 	}
 	m.say("the order ends: %v", err)
 	m.stop()
+	m.landLate()
 	for i, c := range m.charges {
 		if c.back > 1 {
 			m.lie("the order gave a "+c.what+" back twice", "charge %d of %s", i, c.path)
@@ -282,7 +295,7 @@ func (m *wordLife) live() {
 			break
 		}
 		x := m.r.Intn(10)
-		if m.isScripted && m.view().Attempt == 1 {
+		if m.isScripted && m.view().Attempt < max(m.named, 2) {
 			x = 0
 		}
 		switch {
@@ -338,6 +351,7 @@ func (m *wordLife) actions() (out []undo.Action) {
 	names := []string{
 		stepKeyed, stepUnkeyed, stepLate, stepChanged, stepReleased, stepParked, stepSpawn, stepKeyUse,
 		stepReplaced, stepReplaced + newAction, stepRenamed, stepRenamed + newAction, stepDrawn, stepDrawn + newAction, stepDrawn + movedAction,
+		stepPriced, stepScripted,
 	}
 	for _, name := range names {
 		a, ok := undo.Undoable[string, string](bankUndo{name, m.wordBank})
@@ -490,7 +504,7 @@ func (m *wordLife) reset() {
 	v := m.view()
 	calls := namesOfCalls(v)
 	req := journal.ResetRequest{From: calls[m.r.Intn(len(calls))]}
-	if first := m.top.steps[0].id + "#0"; m.isScripted && v.Attempt == 1 && slices.Contains(calls, first) {
+	if first := m.firstCall(); m.isScripted && v.Attempt < max(m.named, 2) && slices.Contains(calls, first) {
 		req.From = first
 	} else if m.r.Intn(6) == 0 && (m.keyUse == nil || !m.keyUse.byNumber) { // a new key changes nothing for an action that sends a number
 		req.NextKey = []string{req.From}

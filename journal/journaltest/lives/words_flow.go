@@ -32,6 +32,8 @@ const (
 	stepReleased = "refund-released"               // a keyed Do whose refund changes with a release while it is at work
 	stepParked   = "charge-of-a-child-that-waited" // a Call with a Timeout of a child that waits before it charges
 	stepSpawn    = "charge-of-an-item"             // a Spawn of two children that pay, and a wait for both
+	stepPriced   = "priced-charge"                 // a keyed Do whose input is another one in some attempts
+	stepScripted = "scripted-charge"               // a Do whose tries end with no answer that the flow can have
 	partOfJob    = "part-of-a-job"                 // one of the things a plain job does under its one key
 	jobPasses    = "job-passes-on-no"              // a plain job that ends with the no of a run it started
 )
@@ -146,6 +148,8 @@ func (w *wordWriter) body(depth, generations int) *wordBody {
 			}
 		case s.what == stepSpawn: // a refund cannot be linked to it
 			s.back = false
+		case s.what == stepPriced, s.what == stepScripted:
+			s.backBy, s.backOnce, s.backDone = "", false, false
 		case s.what == stepReleased:
 			s.back, s.backBy = true, ""
 		case s.changes():
@@ -342,6 +346,10 @@ func (m *wordLife) step(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 		ids, err = workflow.Do(ctx, s.id, m.drawnAct(at, s), "", opts...)
 	case stepKeyUse:
 		ids, err = workflow.Do(ctx, s.id, m.keyUseAct(at, s), "", opts...)
+	case stepPriced:
+		ids, err = m.pricedCall(ctx, at, s)
+	case stepScripted:
+		ids, err = m.scriptedCall(ctx, at, s)
 	case stepChild, stepOvertime:
 		ids, err = workflow.Call(ctx, s.id, m.flow(s.kid, path), "", m.callOvertime(at, s)...)
 	case stepParked:
@@ -352,6 +360,9 @@ func (m *wordLife) step(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 		keyed := s.what != stepUnkeyed
 		act := bankAct{name: name, provider: provider{keyed, func(ctx context.Context, _ string) (string, error) { return do(ctx) }}}
 		ids, err = workflow.Do(ctx, s.id, act, "", opts...)
+	}
+	if priced, back := m.isPriced(at, s); priced {
+		s.back = back
 	}
 	m.hears(at, s, err)
 	if err != nil && s.isCall() && s.goesOn && len(m.standing(path)) > 0 { // the result of the body may name what the child left, or not
