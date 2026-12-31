@@ -155,7 +155,8 @@ func (p *planner) unknownBefore() []string {
 // key, the newest that is done is named, also when only an older one is known to be done.
 func (p *planner) notesOnDone() (notes []string) {
 	v, body := p.view, BodyKey(p.view.Instance)
-	told := map[string]bool{} // the keys, requests and places that somebody told already
+	told := map[string]bool{}     // the keys, requests and places that somebody told already
+	newest := map[string]string{} // by request the newest key that it stands under, which notesOnEarlier tells of
 	for _, h := range p.held {
 		told[h.key] = true
 	}
@@ -165,6 +166,9 @@ func (p *planner) notesOnDone() (notes []string) {
 			request = body
 		}
 		id := cmp.Or(s.sent, request, r.Key)
+		if _, has := newest[request]; !has && s.Generation == v.Generation && !s.GivenBack && s.happened() {
+			newest[request] = s.sent
+		}
 		switch {
 		case s.Generation != v.Generation || s.Pruned || s.GivenBack || !s.happened() || told[id]:
 			continue
@@ -177,7 +181,7 @@ func (p *planner) notesOnDone() (notes []string) {
 			continue
 		}
 		_, current := p.call(r.Key)
-		if told[id] = true; p.next[request] && !current && !s.Body() { // see notesOnEarlier
+		if told[id] = true; p.next[request] && !current && !s.Body() && s.sent == newest[request] {
 			continue
 		}
 		n := v.Declines[request]
@@ -197,7 +201,9 @@ func (p *planner) notesOnDone() (notes []string) {
 }
 
 // notesOnEarlier say of each Do that NextKey names and the current attempt has
-// not made which attempt made it: the new key belongs to the input it had there.
+// not made which attempt made it: the new key belongs to the input it had there. It is
+// the attempt that is known to have done it, when there is one. What stands under an
+// older key has its line in notesOnDone.
 func (p *planner) notesOnEarlier() (notes []string) {
 	for _, k := range p.req.NextKey {
 		if _, current := p.call(k); current {
@@ -205,8 +211,9 @@ func (p *planner) notesOnEarlier() (notes []string) {
 		}
 		for _, s := range p.view.Past {
 			if r := s.record(k); s.Instance == p.view.Instance && r.Kind == KindDo && r.Request == p.named[k].Request {
-				note := fmt.Sprintf("NextKey gives %s of attempt %d a new key: it is sent when the call is made again with the input it had there", k, r.Attempt)
-				if slices.ContainsFunc(p.view.Stands(), func(x Stand) bool { return x.happened() && x.isAskedFor(s.Generation, k, r) }) {
+				at, done := p.view.doneUnder(s.Generation, k, r)
+				note := fmt.Sprintf("NextKey gives %s of attempt %d a new key: it is sent when the call is made again with the input it had there", k, at)
+				if done {
 					note += ", and the call is done already, so that makes a second one"
 				}
 				notes = append(notes, note)
@@ -215,6 +222,21 @@ func (p *planner) notesOnEarlier() (notes []string) {
 		}
 	}
 	return notes
+}
+
+// doneUnder is the attempt that is known to have done what call r of a generation asks
+// for, under the newest key that it stands under. Not done: the attempt that made r.
+func (v View) doneUnder(generation int, call string, r Record) (attempt int, done bool) {
+	attempt, sent := r.Attempt, ""
+	for _, s := range v.Stands() {
+		if s.GivenBack || !s.happened() || !s.isAskedFor(generation, call, r) || done && s.sent != sent {
+			continue
+		}
+		if done, sent = true, s.sent; s.Done {
+			return s.Record.Attempt, true
+		}
+	}
+	return attempt, done
 }
 
 // notesOnNoKey say what a child that starts again does once more with nothing

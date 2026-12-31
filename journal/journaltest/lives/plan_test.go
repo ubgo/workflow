@@ -769,8 +769,9 @@ func (st *planStory) isCurrent(parent, v journal.View) bool {
 }
 
 // Without WF_STORIES=all a big table plays some stories, picked at random and the same each
-// time. With it every story is played, but for two resets of a charge below a child or an
-// item of the order: there are too many of those, so they stay a random sample.
+// time. With it every story is played, but for two kinds of table that stay a random sample,
+// since they have too many: two resets of a charge in an item, or below a child or an item
+// of the order, and two generations of a charge in an item of a child or in its child.
 const (
 	someStories = 200
 	manyStories = 3000
@@ -792,10 +793,11 @@ func TestAPlanNamesEachChargeThatIsMadeAgain(t *testing.T) {
 				var some *rand.Rand
 				all, most := os.Getenv("WF_STORIES") == "all", someStories
 				deep := place == inGrand || place == inGrandItem || place == inItemsKid
+				tooMany := (deep || place == inItem) && c.resets > 1 || (place == inGrandItem || place == inItemsKid) && c.gens > 1
 				if all {
 					most = manyStories
 				}
-				if !all && (c.resets > 1 || c.gens > 1) || deep && c.resets > 1 {
+				if !all && (c.resets > 1 || c.gens > 1) || tooMany {
 					some = rand.New(rand.NewSource(1))
 				}
 				played, wrong, count := 0, map[string]int{}, map[string]int{}

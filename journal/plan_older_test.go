@@ -379,6 +379,33 @@ func TestAPlanNamesAChargeThatALaterAttemptAskedForAgain(t *testing.T) {
 	}
 }
 
+// NextKey of a charge that the newest attempt never came to: the note names the attempt
+// that did it, not one that got a no, and a charge under an older key has its own line.
+func TestNextKeyNamesTheAttemptThatDidIt(t *testing.T) {
+	for name, c := range map[string]struct {
+		first Record
+		want  []string
+	}{
+		"a no, then done": {rec(1, "charge#0", StatusFailed, keyed, definite), []string{"NextKey gives charge#0 of attempt 2 a new key"}},
+		"done under two keys": {rec(1, "charge#0", StatusDone, keyed), []string{"NextKey gives charge#0 of attempt 2 a new key",
+			"charge#0 of attempt 1 is done and stands: made again, it goes out under another key"}},
+	} {
+		v := view(rec(3, "a#0", StatusFailed, keyed, attempt(3)))
+		again := older(2, rec(2, "charge#0", StatusDone, keyed, attempt(2)))
+		again.Declines = map[string]int{c.first.Request: 1}
+		v.Attempt, v.Declines, v.Past = 3, again.Declines, []Stretch{older(1, c.first), again}
+		p, err := PlanReset(v, ResetRequest{From: "a#0", NextKey: []string{"charge#0"}}, nil)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		for _, want := range c.want {
+			if len(p.Notes) != len(c.want) || strings.Count(strings.Join(p.Notes, "\n"), want) != 1 {
+				t.Errorf("%s: notes %q, want %q", name, p.Notes, c.want)
+			}
+		}
+	}
+}
+
 // A charge that is known done is told so, also when the newest try under its key got no
 // answer, or was sent under another key.
 func TestAReplacedChildsKnownChargeIsToldAsDone(t *testing.T) {
