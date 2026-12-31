@@ -219,14 +219,17 @@ type (
 // callState is what a running call's ctx carries: its key, and how many equal
 // runs and signals it made, for the keys derived from it.
 type callState struct {
-	key    string
-	run    RunID       // the run the call is of
-	read   atomic.Bool // CallKey was asked: the provider can match a repeat
-	used   atomic.Bool // something was asked for under the key in this try, or may have been
-	dry    bool
-	hash   func(context.Context, []byte) (string, error)
-	mu     sync.Mutex
-	counts map[string]int
+	key  string
+	run  RunID       // the run the call is of
+	read atomic.Bool // CallKey was asked: the provider can match a repeat
+	used atomic.Bool // something was asked for under the key in this try, or may have been
+	// several is for the body of a plain job: it asked for more than one thing, or it
+	// started a run or sent a signal, so a no at its end does not speak for all it did.
+	several atomic.Bool
+	dry     bool
+	hash    func(context.Context, []byte) (string, error)
+	mu      sync.Mutex
+	counts  map[string]int
 }
 
 // derive is the key of the next start or send of this call that carries
@@ -276,9 +279,14 @@ func (c callCtx) Value(key any) any {
 //
 // The key is about 60 bytes, more with a longer id, and the first half is the
 // same for every call of the run: never cut it, send a hash of all of it to a
-// provider that takes less. In a Run, which has no input, it is new at each reset. In a plain job's
-// body, outside any call, it is the job's one key; a body that reads it may
-// not make a saved call that runs or waits after. ok is false outside a flow.
+// provider that takes less. In a Run, which has no input, it is new at each reset.
+// ok is false outside a flow.
+//
+// In a plain job's body, outside any call, it is the job's one key, so it is for one
+// request: a provider that gets two under one key takes the second for a repeat. Make
+// each a Do, so each has a key and an answer of its own. After a body read the key twice,
+// a [Permanent] at its end is no clear no: nobody knows which of the two it speaks for.
+// A body that reads the key may not make a saved call that runs or waits after.
 func CallKey(ctx context.Context) (string, bool) {
 	if cs, ok := ctx.Value(callStateKey{}).(*callState); ok {
 		cs.read.Store(true)
@@ -286,15 +294,17 @@ func CallKey(ctx context.Context) (string, bool) {
 		return cs.key, true
 	}
 	if sc, ok := ctx.Value(journal.FlowMarker{}).(*scope); ok {
-		cs, err := sc.p.asJob("CallKey")
+		cs, err := sc.p.asJob(keyRead)
 		if err != nil {
 			return "", false
 		}
-		cs.read.Store(true)
 		return cs.key, true
 	}
 	return "", false
 }
+
+// keyRead is what a body did that read its key.
+const keyRead = "CallKey"
 
 // asJob lets a body act as one call, under the body key: only while it is a
 // plain job, and once it did, it stays one. Which pass it is never decides,
@@ -322,6 +332,9 @@ func (p *pass) asJob(what string) (*callState, error) {
 	}
 	if p.body.dry { // a plain job's body has no dry form: a rehearsal never runs it for real
 		return nil, p.halt(Permanent(fmt.Errorf("%w: %s in the body of a plain job: its body is its one call, which has no dry form", ErrNoDryRun, what)))
+	}
+	if what != keyRead || p.body.read.Swap(true) {
+		p.body.several.Store(true)
 	}
 	return p.body, nil
 }

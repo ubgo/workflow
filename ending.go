@@ -246,7 +246,7 @@ func (e *ending) jobVerdict(out journal.PassResult, err error, policy RetryPolic
 		out.End, out.WakeAt = journal.PassAgain, at
 		return out
 	}
-	out.End, out.BodyDefinite = journal.PassFailed, isDefinite(err)
+	out.End, out.BodyDefinite = journal.PassFailed, isDefinite(err) && !p.body.several.Load()
 	return out
 }
 

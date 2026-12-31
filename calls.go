@@ -384,7 +384,11 @@ func (p *pass) failUnsent(r journal.Record, late time.Duration, first bool) erro
 		r.Started = now
 	}
 	r.KeyUse = keyUseAfter(r, false)
-	return p.failSaved(r, p.save(fmt.Errorf("%w: the time for it was over %v before it was reached", ErrTimeout, late)), first)
+	saved := p.save(fmt.Errorf("%w: the time for it was over %v before it was reached", ErrTimeout, late))
+	if first {
+		saved = p.besideOlderWork(r, saved)
+	}
+	return p.failSaved(r, saved, first)
 }
 
 // EventOption is an option of Event.

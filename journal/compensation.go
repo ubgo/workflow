@@ -125,9 +125,17 @@ type workTries []tryOf
 // no key matches them and the later one ended on a definite no, since the flow was then
 // told of the older one; or when the later one, at the same place, ended before it had a
 // request, since its input could not be sealed. If the flow could mean another try as
-// well, or other work, it is not sure.
-func (v View) sameWork(e Record, s Stretch) workTries {
-	out := workTries{{call: e, in: s, sure: true, same: true}}
+// well, or other work, it is not sure. Nor is anything about work that is done after an
+// earlier try without a key was left in doubt: that try may have done it too.
+func (v View) sameWork(e Record, s Stretch) (out workTries) {
+	out = workTries{{call: e, in: s, sure: true, same: true}}
+	if e.Status == StatusDone && e.Unsure || e.Key == "" && s.BodyUnsure { // it may have been done twice, and the flow was told of one
+		defer func() {
+			for i := range out {
+				out[i].sure = false
+			}
+		}()
+	}
 	for _, x := range v.stretches() {
 		if x.Instance != s.Instance || x.Attempt <= s.Attempt || x.Pruned != nil {
 			continue

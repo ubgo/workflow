@@ -110,9 +110,15 @@ func (p RetryPolicy) delay(tries int, err error) time.Duration {
 // such as "the customer is closed", is no answer to a charge that an earlier try sent.
 // Return it before the action reads [CallKey]: then it counts for that try alone, the
 // call may have happened, and it keeps its key. An action that read the key first asks
-// the provider before it says no. It is the same in the body of a plain job. An action
-// that does not declare [Keyed] gets the same answer whenever an earlier try may have
-// acted.
+// the provider before it says no. An action that does not declare [Keyed] gets the same
+// answer whenever an earlier try may have acted.
+//
+// It speaks for all that the action did, or the body of a plain job: use it only when you
+// know that nothing was done. When a charge went through and the parcel after it is
+// refused, the no of the parcel is not the no of both, and a reset with a new key would
+// charge again. Make each of them a Do. Only a plain job that read its key more than
+// once, started a run or sent a signal is taken for one that may have done something,
+// whatever it returns.
 //
 // It does not change what a failed run said of itself. Around the error of a run that
 // left work which was not given back, or around [ErrUnsaved], the mark counts for

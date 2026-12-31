@@ -144,6 +144,10 @@ func (w *runPlanner) planTry(r callRecord, covered compensation) {
 	case covered.state == journal.UndoneDone: // a compensation gave it back
 	case r.Status != journal.StatusDone:
 		w.refuse(path, r.Action+", "+string(r.Status)+": may have happened")
+	case covered.state == journal.UndoneUnknown && r.Unsure:
+		w.refuse(path, r.Action+": an earlier try got no answer and may have made an effect too, since the action is not keyed, and "+
+			covered.by+" gave back one of the two, or nobody knows: look at the provider, give back by hand what still stands, "+
+			"and then pass its name to undo.Skip")
 	case covered.state == journal.UndoneUnknown:
 		w.refuse(path, r.Action+": "+covered.by+" may have given it back, or not: look at the provider, "+
 			"give it back by hand if it still stands, and then pass its name to undo.Skip")

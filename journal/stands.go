@@ -386,7 +386,7 @@ func (v View) stretchOf(generation, attempt int) Stretch {
 // stretches are every part of the run's history, the newest first.
 func (v View) stretches() []Stretch {
 	out := []Stretch{{Instance: v.Instance, Generation: v.Generation, Attempt: v.Attempt, Records: v.Records, Children: v.Children, Declines: v.Declines,
-		BodyKey: v.BodyKey, BodyEnd: v.BodyEnd, BodyKeyed: v.BodyKeyed, Called: slices.ContainsFunc(v.Records, Record.RunsOrWaits)}}
+		BodyKey: v.BodyKey, BodyEnd: v.BodyEnd, BodyKeyed: v.BodyKeyed, BodyUnsure: v.BodyUnsure, Called: slices.ContainsFunc(v.Records, Record.RunsOrWaits)}}
 	for _, s := range slices.Backward(v.Past) {
 		out = append(out, s)
 	}
