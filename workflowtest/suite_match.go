@@ -2,6 +2,7 @@ package workflowtest
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -242,8 +243,9 @@ func matchCases(t *testing.T, h Harness) {
 		stops(s, first, "r", "", workflow.StatusWaiting)
 		s.mustSend("r", "approve", `"yes"`)
 		lost := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
-			b := workflow.Go(ctx, func(workflow.Ctx) (string, error) { time.Sleep(20 * time.Millisecond); return "", nil })
-			if _, err := do(ctx, "new", s.plain("new"), "x"); err != nil {
+			asked := make(chan struct{})
+			b := workflow.Go(ctx, func(workflow.Ctx) (string, error) { <-asked; return "", nil })
+			if _, err := workflow.Do(ctx, "new", takesTold{s.plain("new")}, told{"x", asked}); err != nil {
 				return "", err
 			}
 			return b.Get(ctx)
@@ -251,15 +253,16 @@ func matchCases(t *testing.T, h Harness) {
 		stops(s, lost, "r", "", workflow.StatusChanged)
 		s.equal("the new call", s.world.asked("new x"), 0)
 		late := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
+			asked := make(chan struct{})
 			b := workflow.Go(ctx, func(ctx workflow.Ctx) (string, error) {
-				time.Sleep(20 * time.Millisecond)
+				<-asked
 				return do(ctx, "side", s.plain("side"), "x")
 			})
 			w, err := workflow.Wait(ctx, "ok", approve)
 			if err != nil {
 				return "", err
 			}
-			if _, err := do(ctx, "after", s.plain("after"), "x"); err != nil { // new: waits for the branch's saved call
+			if _, err := workflow.Do(ctx, "after", takesTold{s.plain("after")}, told{"x", asked}); err != nil { // new: waits for the branch's saved call
 				return "", err
 			}
 			_, err = b.Get(ctx)
@@ -332,3 +335,27 @@ type anyAction struct{}
 
 func (anyAction) Name() string                          { return "send" }
 func (anyAction) Run(context.Context, any) (int, error) { return 0, nil }
+
+// told is an input that closes asked when a call with it is made: it is read
+// just before the call looks for its place in the history, and nothing outside
+// the library is nearer to a new call that waits there.
+type told struct {
+	In    string
+	asked chan struct{}
+}
+
+func (v told) MarshalJSON() ([]byte, error) {
+	select {
+	case <-v.asked:
+	default:
+		close(v.asked)
+	}
+	return json.Marshal(v.In)
+}
+
+func (v *told) UnmarshalJSON(b []byte) error { return json.Unmarshal(b, &v.In) }
+
+// takesTold is an action that takes a told.
+type takesTold struct{ action }
+
+func (a takesTold) Run(ctx context.Context, in told) (string, error) { return a.action.Run(ctx, in.In) }

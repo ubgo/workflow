@@ -20,9 +20,23 @@ import (
 type host struct {
 	store testStore
 	ch    chan []byte
+	saved chan struct{} // holds a token when the run saved something since it was read
 	// moved makes Deliver return only once the run has left its generation,
 	// so Ask meets a run that continued as new.
 	moved bool
+}
+
+func newHost() *host {
+	return &host{store: newStore(), ch: make(chan []byte), saved: make(chan struct{}, 1)}
+}
+
+func movingHost() *host { h := newHost(); h.moved = true; return h }
+
+func (h *host) observe(workflow.Observed) {
+	select {
+	case h.saved <- struct{}{}:
+	default:
+	}
 }
 
 func (*host) Sealed(seal.Token) {}
@@ -54,7 +68,7 @@ func (h *host) Deliver(ctx context.Context, ref workflow.RunRef, d workflow.Deli
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(time.Millisecond):
+		case <-h.saved:
 		}
 	}
 	return nil
@@ -150,7 +164,7 @@ func start[In any](t *testing.T, h *host, fl workflow.Flow[In, int], in In, id w
 		return h.answers(ctx, w)
 	}
 	go func() {
-		_, err := workflow.RunInline(context.Background(), fl, in, workflow.Store(h.store), workflow.RunIDOf(id), workflow.Answers(answers))
+		_, err := workflow.RunInline(context.Background(), fl, in, workflow.Store(h.store), workflow.RunIDOf(id), workflow.Answers(answers), workflow.Observe(h.observe))
 		done <- err
 	}()
 	select {
@@ -166,7 +180,7 @@ func start[In any](t *testing.T, h *host, fl workflow.Flow[In, int], in In, id w
 func TestAskGetsTheReply(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	h := &host{store: newStore(), ch: make(chan []byte)}
+	h := newHost()
 	done := start(t, h, cart, 2, "cart-1")
 	ref := workflow.RunRef{Flow: "cart", ID: "cart-1"}
 	for _, c := range []struct{ add, want int }{{3, 3}, {4, 7}} {
@@ -190,7 +204,7 @@ func TestAskGetsTheReply(t *testing.T) {
 func TestAskFollowsContinueAsNew(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	h := &host{store: newStore(), ch: make(chan []byte), moved: true}
+	h := movingHost()
 	done := start(t, h, ticket, 2, "ticket-1")
 	ref := workflow.RunRef{Flow: "ticket", ID: "ticket-1"}
 	got, err := update.Ask[int, int](ctx, allHost{h}, ref, add, 5, update.Poll(time.Millisecond))
@@ -211,7 +225,7 @@ func TestAskFollowsContinueAsNew(t *testing.T) {
 func TestAskStopsWhereItCannotFollow(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	h := &host{store: newStore(), ch: make(chan []byte), moved: true}
+	h := movingHost()
 	done := start(t, h, ticket, 2, "ticket-2")
 	ref := workflow.RunRef{Flow: "ticket", ID: "ticket-2"}
 	if _, err := update.Ask[int, int](ctx, h, ref, add, 5, update.Poll(time.Millisecond)); !errors.Is(err, update.ErrNoReply) {
@@ -246,7 +260,7 @@ var grumpy = workflow.Define("grumpy", func(ctx workflow.Ctx, _ int) (int, error
 func TestAskReportsAFailedReplyAndAStoppedRun(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	h := &host{store: newStore(), ch: make(chan []byte)}
+	h := newHost()
 	done := start(t, h, grumpy, 0, "grumpy-1")
 	_, err := update.Ask[int, int](ctx, h, workflow.RunRef{Flow: "grumpy", ID: "grumpy-1"}, add, -1, update.Poll(time.Millisecond))
 	if !errors.Is(err, update.ErrReplyFailed) {
@@ -291,7 +305,7 @@ func (h resettingHost) Export(ctx context.Context, ref workflow.RunRef) (journal
 		select {
 		case <-ctx.Done():
 			return v, ctx.Err()
-		case <-time.After(time.Millisecond):
+		case <-h.saved:
 		}
 		if v, err = h.store.View(ctx, ref.ID); err != nil {
 			return v, err
@@ -312,7 +326,7 @@ func (h resettingHost) Export(ctx context.Context, ref workflow.RunRef) (journal
 func TestAskStopsAtAReplyAResetEnded(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	h := &host{store: newStore(), ch: make(chan []byte)}
+	h := newHost()
 	done := start(t, h, cart, 1, "cart-1")
 	rh := resettingHost{h, new(int)}
 	_, err := update.Ask[int, int](ctx, rh, workflow.RunRef{Flow: "cart", ID: "cart-1"}, add, 3, update.Poll(time.Millisecond))
@@ -356,7 +370,7 @@ func (a askTwice) Run(ctx context.Context, q int) ([]int, error) {
 func TestAskInACallAsksOnce(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	h := &host{store: newStore(), ch: make(chan []byte)}
+	h := newHost()
 	done := start(t, h, cart, 1, "cart-1")
 	ended := func() error { return <-done } // asked for once, between the two tries
 	ref := workflow.RunRef{Flow: "cart", ID: "cart-1"}
@@ -415,7 +429,7 @@ func (a askAgain) Run(ctx context.Context, q int) ([]int, error) {
 func TestAskInACallFindsAReplyInAnEndedGeneration(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	h := &host{store: newStore(), ch: make(chan []byte), moved: true}
+	h := movingHost()
 	done := start(t, h, ticket, 3, "ticket-3")
 	ref := workflow.RunRef{Flow: "ticket", ID: "ticket-3"}
 	caller := workflow.Define("caller", func(ctx workflow.Ctx, q int) ([]int, error) {
@@ -438,7 +452,7 @@ func TestAskInACallFindsAReplyInAnEndedGeneration(t *testing.T) {
 func TestAskInACallStopsWhereItCannotSeeEndedGenerations(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	h := &host{store: newStore(), ch: make(chan []byte), moved: true}
+	h := movingHost()
 	done := start(t, h, ticket, 2, "ticket-4")
 	ref := workflow.RunRef{Flow: "ticket", ID: "ticket-4"}
 	if got, err := update.Ask[int, int](ctx, allHost{h}, ref, add, 5, update.Poll(time.Millisecond)); err != nil || got != 50 {

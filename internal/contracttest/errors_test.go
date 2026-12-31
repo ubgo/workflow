@@ -550,8 +550,9 @@ func (slowIs) Error() string { return "slow" }
 func (s slowIs) Is(target error) bool {
 	if strings.HasPrefix(target.Error(), "mine") {
 		s.once.Do(func() {
-			go func() { _ = s.codes.Register("a/late", errors.New("late")) }()
-			time.Sleep(100 * time.Millisecond)
+			registered := make(chan struct{})
+			go func() { defer close(registered); _ = s.codes.Register("a/late", errors.New("late")) }()
+			<-registered // which it never is while the reader holds the lock
 		})
 	}
 	return false

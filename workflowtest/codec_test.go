@@ -62,7 +62,7 @@ func (h *hookedCodec) Marshal(ctx context.Context, i workflow.CodecInfo, v any) 
 // slow the codec is: nobody makes it again.
 func TestAFinishedCallIsSavedBeforeAGiveBack(t *testing.T) {
 	onMemory(t, func(s *suite) {
-		sealing := make(chan struct{})
+		sealing, refused := make(chan struct{}), make(chan struct{})
 		out := true
 		c := &hookedCodec{Codec: testCodec(t, "k1")}
 		c.seal = func(i workflow.CodecInfo) error {
@@ -70,7 +70,8 @@ func TestAFinishedCallIsSavedBeforeAGiveBack(t *testing.T) {
 			case !out:
 			case i.Key == "sms#0" && i.Payload == journal.PayloadOutput:
 				close(sealing)
-				time.Sleep(600 * time.Millisecond) // a slow key service, longer than the grace
+				<-refused
+				outlast() // a slow key service, longer than the grace
 			case i.Key == "x#0":
 				return keysDown{}
 			}
@@ -78,6 +79,9 @@ func TestAFinishedCallIsSavedBeforeAGiveBack(t *testing.T) {
 		}
 		s.store = journal.WithCodec(s.store, c)
 		fl := workflow.Define("f", func(ctx workflow.Ctx, in string) (string, error) {
+			if out {
+				defer close(refused)
+			}
 			b := workflow.Go(ctx, func(ctx workflow.Ctx) (string, error) { return do(ctx, "sms", s.plain("sms"), "hello") })
 			<-sealing
 			if _, err := do(ctx, "x", s.keyed("x"), "1"); err != nil {
@@ -275,22 +279,38 @@ func TestSecretInAnErrorType(t *testing.T) {
 	})
 }
 
+// outlast returns once two passes with the suite's grace, stopped now, have
+// waited it out and given their branch up: a pass stopped before has had its
+// whole grace by then too.
+func outlast() {
+	never := make(chan struct{})
+	defer close(never)
+	for range 2 {
+		ctx, stop := context.WithCancel(context.Background())
+		_, _ = workflow.RunInline(ctx, workflow.Define("reference", func(ctx workflow.Ctx, _ int) (int, error) {
+			workflow.Go(ctx, func(workflow.Ctx) (int, error) { <-never; return 0, nil })
+			stop()
+			return 0, nil
+		}), 0, workflow.Grace(grace))
+	}
+}
+
 // slowSMS is a text message that takes longer than the pass's grace.
 type slowSMS struct{ s *suite }
 
 func (slowSMS) Name() string { return "sms" }
 func (a slowSMS) Run(ctx context.Context, in string) (string, error) {
 	out, err := a.s.world.call(ctx, "sms", in, false)
-	time.Sleep(500 * time.Millisecond) // longer than the grace
+	outlast() // longer than the grace
 	return out, err
 }
 
 // startsLate is a call whose input is still being sealed when the pass ends.
 func startsLate(t *testing.T, stop bool) {
 	onMemory(t, func(s *suite) {
-		out, reached := true, make(chan struct{})
+		out, reached, ended := true, make(chan struct{}), make(chan struct{})
 		c := &hookedCodec{Codec: testCodec(t, "k1")}
-		slow := func() { close(reached); time.Sleep(50 * time.Millisecond) }
+		slow := func() { close(reached); <-ended }
 		c.seal = func(i workflow.CodecInfo) error {
 			switch {
 			case !out:
@@ -304,6 +324,9 @@ func startsLate(t *testing.T, stop bool) {
 		s.store = journal.WithCodec(s.store, c)
 		ctx, cancel := context.WithCancel(context.Background())
 		fl := workflow.Define("f", func(ctx workflow.Ctx, in string) (string, error) {
+			if out {
+				defer close(ended) // the body has unwound: the pass is over for every new call
+			}
 			b := workflow.Go(ctx, func(ctx workflow.Ctx) (string, error) { return workflow.Do(ctx, "sms", slowSMS{s}, "hello") })
 			<-reached
 			if stop && out {

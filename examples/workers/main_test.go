@@ -128,11 +128,17 @@ func TestACleanStopFinishesTheCall(t *testing.T) {
 	ended := make(chan error, 1)
 	go func() { ended <- serve(ctx, w) }()
 	<-s.began
+	quick := workflow.Define("quick", func(_ workflow.Ctx, in string) (string, error) { return in, nil })
+	other, free := worker(t, memory.New(), quick)
+	idle := make(chan error, 1)
+	go func() { idle <- serve(ctx, free) }()
+	must[string](t)(must[workflow.Handle[string]](t)(quick.Start(t.Context(), other, "x")).Result(t.Context()))
 	stop()
+	<-idle // a worker with nothing to do has made the whole of the same stop
 	select {
 	case err := <-ended:
 		t.Fatal("it did not wait for the call:", err)
-	case <-time.After(50 * time.Millisecond):
+	default:
 	}
 	close(s.free)
 	if err := <-ended; err != nil {
@@ -255,7 +261,8 @@ func TestTwoWorkersOnOneFile(t *testing.T) {
 			return in, nil
 		})
 	})
-	tick := workflow.Define("tick", func(ctx workflow.Ctx, in string) (string, error) { return "", nil })
+	ticked := make(chan struct{}, 100)
+	tick := workflow.Define("tick", func(ctx workflow.Ctx, in string) (string, error) { ticked <- struct{}{}; return "", nil })
 	var eng *engine.Engine
 	for range 2 {
 		var w *engine.Worker
@@ -270,7 +277,15 @@ func TestTwoWorkersOnOneFile(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	time.Sleep(2500 * time.Millisecond)
+	for n, late := 0, time.After(time.Minute); n < 3; n++ {
+		select {
+		case <-ticked:
+		case <-late:
+			t.Fatalf("%d ticks in a minute", n)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
 	for in, n := range did {
 		if n != 1 {
 			t.Errorf("run %s was done %d times", in, n)

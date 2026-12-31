@@ -46,8 +46,11 @@ func (h Harness) run(t *testing.T, name string, fn func(s *suite)) {
 	})
 }
 
+// grace is how long a pass of a case waits for a branch that is not in a call.
+const grace = 200 * time.Millisecond
+
 func (s *suite) options(run string, opts []workflow.InlineOption) []workflow.InlineOption {
-	return append([]workflow.InlineOption{workflow.Store(s.store), workflow.Clock(s.clock), workflow.RunIDOf(workflow.RunID(run)), workflow.Grace(200 * time.Millisecond)}, opts...)
+	return append([]workflow.InlineOption{workflow.Store(s.store), workflow.Clock(s.clock), workflow.RunIDOf(workflow.RunID(run)), workflow.Grace(grace)}, opts...)
 }
 
 func inline[In, Out any](s *suite, fl workflow.Flow[In, Out], run string, in In, opts ...workflow.InlineOption) (Out, error) {

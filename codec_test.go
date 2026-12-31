@@ -539,12 +539,28 @@ func TestCodecCannotRead(t *testing.T) {
 // A pass that gives its run back waits for the calls it has in flight.
 func TestGiveBackWaitsForCalls(t *testing.T) {
 	st, c := journal.NewMemoryJournal(), &xorCodec{key: 3, hash: "k"}
-	started, ended := make(chan struct{}), false
+	started, stopped, ended := make(chan struct{}), make(chan struct{}), false
+	// Two passes with the same grace, stopped after this one: when they have
+	// given their branch up, this one has had its grace too.
+	outlast := func() {
+		never := make(chan struct{})
+		defer close(never)
+		for range 2 {
+			ctx, stop := context.WithCancel(context.Background())
+			_, _ = RunInline(ctx, Define("reference", func(ctx Ctx, _ int) (int, error) {
+				Go(ctx, func(Ctx) (int, error) { <-never; return 0, nil })
+				stop()
+				return 0, nil
+			}), 0, Grace(time.Millisecond))
+		}
+	}
 	fl := Define("f", func(ctx Ctx, _ int) (int, error) {
+		defer close(stopped)
 		slow := Go(ctx, func(ctx Ctx) (int, error) {
 			return Run(ctx, "slow", func(context.Context) (int, error) {
 				close(started)
-				time.Sleep(100 * time.Millisecond) // longer than the grace, and deaf to its ctx
+				<-stopped
+				outlast() // longer than the grace, and deaf to its ctx
 				ended = true
 				return 1, nil
 			})

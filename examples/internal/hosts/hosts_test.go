@@ -52,6 +52,19 @@ type host interface {
 	reset(t *testing.T, fl flow, run string)
 	// view is everything the store shows of a run.
 	view(t *testing.T, fl flow, run string) journal.View
+	// watch shows fn what the next drives save; nil ends that.
+	watch(fn workflow.Observer)
+}
+
+// watched is the watch of a host. It changes between two drives only.
+type watched struct{ fn workflow.Observer }
+
+func (w *watched) watch(fn workflow.Observer) { w.fn = fn }
+
+func (w *watched) observe(o workflow.Observed) {
+	if w.fn != nil {
+		w.fn(o)
+	}
 }
 
 // end is where a drive left the run.
@@ -66,12 +79,12 @@ func eachHost(t *testing.T, fn func(t *testing.T, h host)) {
 	t.Run("inline", func(t *testing.T) {
 		t.Parallel()
 		st := journal.NewMemoryJournal()
-		fn(t, &inline{clock.NewFake(monday), func() journal.InlineStore { return st }})
+		fn(t, &inline{clk: clock.NewFake(monday), open: func() journal.InlineStore { return st }})
 	})
 	t.Run("files", func(t *testing.T) {
 		t.Parallel()
 		dir := t.TempDir()
-		fn(t, &inline{clock.NewFake(monday), func() journal.InlineStore { return filestore.Dir(dir) }})
+		fn(t, &inline{clk: clock.NewFake(monday), open: func() journal.InlineStore { return filestore.Dir(dir) }})
 	})
 	eachEngine(t, func(t *testing.T, h *engines) { fn(t, h) })
 }
@@ -95,6 +108,7 @@ func eachEngine(t *testing.T, fn func(t *testing.T, h *engines)) {
 
 // inline runs flows with RunInline.
 type inline struct {
+	watched
 	clk  *clock.Fake
 	open func() journal.InlineStore
 }
@@ -106,7 +120,7 @@ func (h *inline) drive(t *testing.T, fl flow, run string) end {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	out, err := workflow.RunInline(ctx, fl, "", workflow.Store(h.open()), workflow.RunIDOf(id(fl, run)), workflow.Clock(h.clk),
-		workflow.WithErrors(codes), workflow.Grace(50*time.Millisecond))
+		workflow.WithErrors(codes), workflow.Grace(50*time.Millisecond), workflow.Observe(h.observe))
 	var re *workflow.RunError
 	switch {
 	case err == nil:
@@ -151,13 +165,14 @@ func (h *inline) view(t *testing.T, fl flow, run string) journal.View {
 // engines runs flows on workers over one backend. Every drive is a new process:
 // it opens the backend again, and its engine and its worker end with it.
 type engines struct {
+	watched
 	clk  *clock.Fake
 	open func(t *testing.T) backend.Backend
 	last *engine.Engine // of the newest drive, for what is asked between two
 }
 
 func (h *engines) engine(t *testing.T) *engine.Engine {
-	return engine.New(h.open(t), engine.Clock(h.clk), engine.Errors(codes), engine.Grace(50*time.Millisecond))
+	return engine.New(h.open(t), engine.Clock(h.clk), engine.Errors(codes), engine.Grace(50*time.Millisecond), engine.Observe(h.observe))
 }
 
 // work starts a worker with these bodies and returns what stops it.

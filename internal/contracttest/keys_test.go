@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/journal"
@@ -38,6 +37,44 @@ func TestKeysOfARunInsideACall(t *testing.T) {
 	}
 }
 
+// turns lets the calls of n branches end one at a time, in an order drawn anew
+// at each: no call ends until every branch is in one or has ended.
+type turns struct {
+	mu   sync.Mutex
+	left int             // branches that have not ended
+	in   []chan struct{} // the calls that wait, one per branch
+}
+
+func newTurns(n int) *turns { return &turns{left: n} }
+
+// wait returns when it is this call's turn; ended runs before the next one's.
+func (t *turns) wait(ended func()) {
+	mine := make(chan struct{})
+	t.mu.Lock()
+	t.in = append(t.in, mine)
+	t.next()
+	t.mu.Unlock()
+	<-mine
+	ended()
+}
+
+func (t *turns) leave() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.left--
+	t.next()
+}
+
+// next (t.mu held) ends one call when no branch is on its way to one.
+func (t *turns) next() {
+	if t.left == 0 || len(t.in) < t.left {
+		return
+	}
+	i := rand.IntN(len(t.in))
+	close(t.in[i])
+	t.in = slices.Delete(t.in, i, i+1)
+}
+
 // Branches finish in another order each time, and no key follows that order. Two
 // of them fail: the run names the failed call that was saved first, whichever it
 // is, so a reset from there runs both again.
@@ -49,14 +86,15 @@ func TestKeysDoNotFollowTheFinishOrder(t *testing.T) {
 		finished, given := make(chan string, 24), &sync.Map{}
 		fl := workflow.Define("fan", func(ctx workflow.Ctx, _ int) (int, error) {
 			var fs []*workflow.Future[int]
+			turn := newTurns(4)
 			for b := range 4 {
 				fs = append(fs, workflow.Go(ctx, func(ctx workflow.Ctx) (int, error) {
+					defer turn.leave()
 					for s := range 3 {
 						id := fmt.Sprintf("b%d-s%d", b, s)
 						if _, err := workflow.Run(ctx, id, func(ctx context.Context) (string, error) {
 							_, _ = teller{given}.Run(ctx, id)
-							time.Sleep(time.Duration(rand.IntN(200)) * time.Microsecond)
-							finished <- id
+							turn.wait(func() { finished <- id })
 							if down && s == 2 && b%2 == 1 {
 								return "", errors.New("down")
 							}

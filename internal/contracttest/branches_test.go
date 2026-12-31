@@ -16,9 +16,9 @@ import (
 func TestActionThatEndsItsGoroutineAfterACancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(bg)
 	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
-		return workflow.Run(ctx, "a", func(context.Context) (string, error) {
+		return workflow.Run(ctx, "a", func(c context.Context) (string, error) {
 			cancel()
-			time.Sleep(20 * time.Millisecond)
+			<-c.Done() // the cancel has reached the pass
 			runtime.Goexit()
 			return "", nil
 		}, workflow.Timeout(time.Hour))
@@ -37,8 +37,9 @@ func TestActionThatEndsItsGoroutineAfterACancel(t *testing.T) {
 
 func TestBranchThatEndsItsGoroutine(t *testing.T) {
 	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
-		workflow.Go(ctx, func(ctx workflow.Ctx) (string, error) { runtime.Goexit(); return "", nil })
-		time.Sleep(20 * time.Millisecond)
+		gone := make(chan struct{})
+		workflow.Go(ctx, func(ctx workflow.Ctx) (string, error) { defer close(gone); runtime.Goexit(); return "", nil })
+		<-gone
 		return "done", nil
 	})
 	_, err := workflow.RunInline(bg, fl, "x")

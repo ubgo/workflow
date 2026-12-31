@@ -425,6 +425,9 @@ func (c *workedCase) moveOn(ctx context.Context, f *fleet, w workflowtest.Work) 
 	if rows[0].Status != workflow.StatusQueued {
 		return false, nil
 	}
+	if w.Waits != nil {
+		w.Waits()
+	}
 	t := c.clock.NewTimer(next.Sub(now)) // RunInline stays for a job's next try, however long
 	defer t.Stop()
 	select {

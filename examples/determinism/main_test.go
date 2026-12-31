@@ -77,10 +77,14 @@ func TestChangedMessages(t *testing.T) {
 
 // Plain Go that computes longer than the grace in a branch stops the run.
 func TestLongComputationInABranch(t *testing.T) {
-	booked, van := make(chan struct{}), Send{io.Discard, "van"}
+	booked, computed, van := make(chan struct{}), make(chan struct{}), Send{io.Discard, "van"}
+	passes := 0
 	flow := workflow.Define("ship", func(ctx workflow.Ctx, _ string) (string, error) {
+		passes++
 		label := workflow.Go(ctx, func(ctx workflow.Ctx) (string, error) {
-			time.Sleep(200 * time.Millisecond) // the long computation
+			if passes > 1 {
+				<-computed // the long computation: it takes longer than the pass waits
+			}
 			return workflow.Run(ctx, "label", func(context.Context) (string, error) {
 				close(booked)
 				return "l", nil
@@ -101,6 +105,7 @@ func TestLongComputationInABranch(t *testing.T) {
 		return label.Get(ctx)
 	})
 	_, err := workflow.RunInline(context.Background(), flow, "", workflow.Clock(clock.NewFake(time.Unix(0, 0))), workflow.Grace(20*time.Millisecond))
+	close(computed)
 	if !errors.Is(err, workflow.ErrChanged) || !strings.Contains(err.Error(), "waited 20ms while no call ran") {
 		t.Fatal(err)
 	}

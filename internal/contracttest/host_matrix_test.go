@@ -128,6 +128,11 @@ type hmFault struct {
 	derived            atomic.Int64 // tries that ran with the ctx a Before derived
 }
 
+// hmGrace is the grace of every run here, and slow host code takes longer.
+const hmGrace = 5 * time.Millisecond
+
+func slower() { outlast(hmGrace) }
+
 func (f *hmFault) take(match bool) bool {
 	return match && f.fired.CompareAndSwap(false, true)
 }
@@ -184,7 +189,7 @@ func (c hmClock) Now() time.Time {
 		if c.f.mis == "panic" {
 			panic("clock bug")
 		}
-		time.Sleep(5 * time.Millisecond)
+		slower()
 	}
 	return c.Fake.Now()
 }
@@ -207,7 +212,7 @@ func (s hmStore) misbehave(match bool, again func() error) error {
 	case "twice":
 		_ = again()
 	case "slow":
-		time.Sleep(5 * time.Millisecond)
+		slower()
 	}
 	return nil
 }
@@ -297,7 +302,7 @@ func hmDrive(f *hmFault) hmResult {
 		case "reenter":
 			reenter()
 		case "slow":
-			time.Sleep(5 * time.Millisecond)
+			slower()
 		}
 		return next()
 	}
@@ -306,7 +311,7 @@ func hmDrive(f *hmFault) hmResult {
 		Before: func(ctx context.Context, _ workflow.CallInfo) context.Context { befores.Add(1); return ctx },
 		After:  func(context.Context, workflow.CallInfo, workflow.CallResult) { afters.Add(1) },
 	}
-	opts := []workflow.InlineOption{workflow.Store(st), workflow.RunIDOf("r"), workflow.Clock(ck), workflow.Hook(count)}
+	opts := []workflow.InlineOption{workflow.Store(st), workflow.RunIDOf("r"), workflow.Clock(ck), workflow.Hook(count), workflow.Grace(hmGrace)}
 	if f.point == "before" || f.point == "after" {
 		match := func(c workflow.CallInfo) bool {
 			switch f.target {

@@ -15,10 +15,24 @@ import (
 )
 
 // still is a fake clock RunInline does not move: a run that sleeps parks.
-type still struct{ clock.Clock }
+type still struct {
+	clock.Clock
+	waits func()
+}
 
-func (s *suite) still() workflow.InlineOption {
-	return hostOption{workflow.Clock(still{s.clock}), func(w *Work) { w.Still = true }}
+func (s still) NewTimer(d time.Duration) clock.Timer {
+	if s.waits != nil {
+		s.waits()
+	}
+	return s.Clock.NewTimer(d)
+}
+
+func (s *suite) still() workflow.InlineOption { return s.stillAnd(nil) }
+
+// stillAnd is still, and calls waits when a job has nothing to do but wait for
+// its next try, which is saved by then.
+func (s *suite) stillAnd(waits func()) workflow.InlineOption {
+	return hostOption{workflow.Clock(still{s.clock, waits}), func(w *Work) { w.Still, w.Waits = true, waits }}
 }
 
 // stopping is an action during which the worker is asked to stop.
@@ -182,17 +196,12 @@ func stoppedCases(t *testing.T, h Harness) {
 			s.world.failNext(c.run, c.err)
 			for range 3 { // a process that ends during the wait, three times
 				ctx, stop := context.WithCancel(context.Background())
-				go func() { // not before the wait is saved: a try that is cut short says nothing
-					for ctx.Err() == nil {
-						v, err := s.store.View(ctx, journal.RunID(c.run))
-						if err == nil && v.DueAt.After(s.clock.Now()) {
-							time.Sleep(5 * time.Millisecond)
-							stop()
-						}
-						time.Sleep(time.Millisecond)
+				_, err := inlineUntil(ctx, s, fl, c.run, "x", s.stillAnd(func() { // not before the wait is saved: a try that is cut short says nothing
+					if v, err := s.store.View(ctx, journal.RunID(c.run)); err != nil || !v.DueAt.After(s.clock.Now()) {
+						s.Errorf("%s: it waits, and no next try is saved: %v", c.run, err)
 					}
-				}()
-				_, err := inlineUntil(ctx, s, fl, c.run, "x", s.still())
+					stop()
+				}))
 				stop()
 				if !errors.Is(err, context.Canceled) {
 					s.Fatalf("%s: %v", c.run, err)

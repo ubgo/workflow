@@ -68,10 +68,13 @@ func TestWakeCheckedStop(t *testing.T) {
 		t.Fatal("Stop of a pending timer reported false")
 	}
 	fake.Advance(2 * time.Hour)
+	// A timer made after it, for longer, has fired: the stopped one had its time.
+	later := clock.WakeChecked(fake, time.Minute).NewTimer(0)
+	<-later.C()
 	select {
 	case <-tm.C():
 		t.Fatal("a stopped timer fired")
-	case <-time.After(20 * time.Millisecond):
+	default:
 	}
 }
 

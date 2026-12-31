@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"runtime"
-	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -569,6 +567,13 @@ func olderCode(t *testing.T, h host, name string) {
 // did is not done again when the branch comes back.
 func parentContinues(t *testing.T, h host, name string) {
 	w, tries, passes := newWorld(), 0, 0
+	backsOff := make(chan struct{}) // the branch waits for its next try
+	h.watch(func(o workflow.Observed) {
+		if o.Record.Status == journal.StatusRetry {
+			close(backsOff)
+		}
+	})
+	defer h.watch(nil)
 	beside := false
 	var fl flow
 	fl = define(name, func(ctx workflow.Ctx, _ string) (string, error) {
@@ -581,8 +586,8 @@ func parentContinues(t *testing.T, h host, name string) {
 				return "in", nil
 			}, twice)
 		})
-		for passes == 1 && !slices.ContainsFunc(h.view(t, fl, "r").Records, func(r journal.Record) bool { return r.Status == journal.StatusRetry }) {
-			runtime.Gosched() // until the branch waits for its next try
+		if passes == 1 {
+			<-backsOff
 		}
 		if err := w.do(ctx, "prep", "prep", ""); err != nil {
 			return "", err

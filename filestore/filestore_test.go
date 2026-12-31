@@ -3,8 +3,11 @@
 package filestore
 
 import (
+	"bufio"
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -33,7 +36,10 @@ func must[T any](t *testing.T) func(T, error) T {
 	}
 }
 
-const holdEnv = "FILESTORE_TEST_HOLD"
+const (
+	holdEnv  = "FILESTORE_TEST_HOLD"
+	holdsRun = "holds the run"
+)
 
 // holding keeps the holder's store reachable: a store the garbage collector
 // takes closes its lock files with it, and the run is free again.
@@ -46,29 +52,30 @@ func TestOneProcessPerRun(t *testing.T) {
 		holding = Dir(dir)
 		must[journal.Begun](t)(holding.Begin(ctx, begin("r")))
 		runtime.GC() // the store above stays reachable, so its lock stays held
-		if err := os.WriteFile(filepath.Join(dir, "holding"), nil, 0o644); err != nil {
-			t.Fatal(err)
-		}
-		for { // until it is killed: a bare select {} would end the process as a deadlock, and drop the lock
-			time.Sleep(time.Hour)
-		}
+		fmt.Println(holdsRun)
+		_, _ = io.Copy(io.Discard, os.Stdin) // until it is killed, or its parent is gone
+		return
 	}
 	dir := t.TempDir()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestOneProcessPerRun$")
 	cmd.Env = append(os.Environ(), holdEnv+"="+dir)
+	in := must[io.WriteCloser](t)(cmd.StdinPipe()) // open for as long as the other process shall live
+	defer func() { _ = in.Close() }()
+	out := must[io.ReadCloser](t)(cmd.StdoutPipe())
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = cmd.Process.Kill() }()
-	for i := 0; ; i++ {
-		if _, err := os.Stat(filepath.Join(dir, "holding")); err == nil {
-			break
-		}
-		if i > 1000 {
+	late := time.AfterFunc(time.Minute, func() { _ = cmd.Process.Kill() }) // which ends what is read below
+	for said := bufio.NewScanner(out); ; {
+		if !said.Scan() {
 			t.Fatal("the other process never took the run")
 		}
-		time.Sleep(10 * time.Millisecond)
+		if said.Text() == holdsRun {
+			break
+		}
 	}
+	late.Stop()
 	s := Dir(dir)
 	if _, err := s.Begin(ctx, begin("r")); !errors.Is(err, journal.ErrLeaseLost) || !strings.Contains(err.Error(), "another process") {
 		t.Fatalf("a run another process holds: %v", err)

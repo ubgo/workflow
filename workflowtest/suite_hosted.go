@@ -42,6 +42,9 @@ type Work struct {
 	Flow  workflow.Definition
 	Start func(ctx context.Context, h workflow.Host, opts ...workflow.StartOption) error
 	Still bool // time stands still: a run that sleeps parks
+	// Waits, when set, is called each time only time can move the run on, with
+	// that saved, and Work goes on waiting for the clock.
+	Waits func()
 	// The options of RunInline that a case gave.
 	ResetFrom string
 	Codes     *workflow.ErrorCodes

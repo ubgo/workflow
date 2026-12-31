@@ -50,6 +50,7 @@ func TestBeforeGivesValues(t *testing.T) {
 // A Before's deadline, cancel or cause never reaches the try: its timeout is
 // the call's own, and the pass's stop is the only cancel.
 func TestBeforeCannotChangeDeadlineOrCancel(t *testing.T) {
+	var hook context.Context // what the Before answered
 	for name, before := range map[string]func(context.Context, workflow.CallInfo) context.Context{
 		"deadline": func(ctx context.Context, _ workflow.CallInfo) context.Context {
 			c, cancel := context.WithTimeout(ctx, time.Millisecond) // the hook's own deadline, which must not reach the try
@@ -71,13 +72,16 @@ func TestBeforeCannotChangeDeadlineOrCancel(t *testing.T) {
 			var seen string
 			fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
 				return workflow.Do(ctx, "charge", funcAct{"charge", func(c context.Context, in string) (string, error) {
-					time.Sleep(20 * time.Millisecond)
+					<-hook.Done()
 					dl, _ := c.Deadline()
 					seen = fmt.Sprintf("err=%v cause=%v deadline>%v", c.Err(), context.Cause(c), time.Until(dl) > time.Second)
 					return in, c.Err()
 				}}, "x", workflow.Timeout(time.Hour))
 			})
-			out, err := workflow.RunInline(bg, fl, "x", workflow.Hook(workflow.Hooks{Before: before}))
+			out, err := workflow.RunInline(bg, fl, "x", workflow.Hook(workflow.Hooks{Before: func(ctx context.Context, i workflow.CallInfo) context.Context {
+				hook = before(ctx, i)
+				return hook
+			}}))
 			if out != "x" || err != nil || seen != "err=<nil> cause=<nil> deadline>true" {
 				t.Fatalf("%q %v, the action saw %s", out, err, seen)
 			}
@@ -120,6 +124,12 @@ func TestBeforeCannotChangeTheCause(t *testing.T) {
 // prompt (design 4.2, 10.3): the call's Timeout and its retry window start
 // only once the Befores returned.
 func TestBlockingBeforeCountsAgainstNoClock(t *testing.T) {
+	const timeout = 40 * time.Millisecond
+	// A call with the same Timeout, begun inside the Before: once it is cut, the
+	// Before has taken longer than that on the wall.
+	cut := workflow.Define("reference", func(ctx workflow.Ctx, _ string) (string, error) {
+		return workflow.Run(ctx, "a", func(c context.Context) (string, error) { <-c.Done(); return "", c.Err() }, workflow.Timeout(timeout))
+	})
 	ck := clock.NewFake(startOf2026)
 	n := 0
 	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
@@ -128,12 +138,14 @@ func TestBlockingBeforeCountsAgainstNoClock(t *testing.T) {
 				return "", errors.New("gateway timeout")
 			}
 			return in, nil
-		}}, "x", workflow.Timeout(40*time.Millisecond), workflow.Retry(workflow.RetryPolicy{Attempts: 3, Initial: time.Second, Until: 30 * time.Minute}))
+		}}, "x", workflow.Timeout(timeout), workflow.Retry(workflow.RetryPolicy{Attempts: 3, Initial: time.Second, Until: 30 * time.Minute}))
 	})
 	h := workflow.Hooks{Before: func(ctx context.Context, c workflow.CallInfo) context.Context {
 		if c.Try == 0 {
-			ck.Advance(time.Hour)             // the person took an hour on the host's clock
-			time.Sleep(60 * time.Millisecond) // and longer than the call's Timeout on the wall
+			ck.Advance(time.Hour) // the person took an hour on the host's clock
+			if _, err := workflow.RunInline(bg, cut, "x"); err == nil {
+				t.Error("the reference call was not cut")
+			}
 		}
 		return ctx
 	}}
@@ -298,7 +310,7 @@ func TestBeforeThatBlocksWhileThePassStops(t *testing.T) {
 	}()
 	<-entered
 	cancel()
-	time.Sleep(50 * time.Millisecond) // past the grace: the stopped pass still waits for the Before
+	outlast(10 * time.Millisecond) // the stopped pass still waits for the Before
 	close(release)
 	if err := <-first; err == nil || charged != 0 || len(afters) != 1 || afters[0] == nil {
 		t.Fatalf("the stopped pass: %v, charged %d times, Afters %v", err, charged, afters)

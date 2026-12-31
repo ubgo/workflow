@@ -297,12 +297,13 @@ func TestParkedBodyLeavesABlockedBranch(t *testing.T) {
 func TestParkedBodyLeavesASlowBranch(t *testing.T) {
 	sig := workflow.NewSignal[string]("s")
 	var passes atomic.Int32
+	parked := make(chan struct{})
 	st := journal.NewMemoryJournal()
 	fl := workflow.Define("slow", func(ctx workflow.Ctx, _ int) (int, error) {
 		n := passes.Add(1)
 		b := workflow.Go(ctx, func(ctx workflow.Ctx) (int, error) {
 			if n == 2 {
-				time.Sleep(300 * time.Millisecond)
+				<-parked // busy for longer than its pass waits
 			}
 			return workflow.Run(ctx, "side", one)
 		})
@@ -317,6 +318,7 @@ func TestParkedBodyLeavesASlowBranch(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	close(parked)
 	if _, err := st.Deliver(bg, "r", journal.Record{ID: "s", Output: []byte(`"x"`)}); err != nil {
 		t.Fatal(err)
 	}
