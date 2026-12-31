@@ -79,7 +79,7 @@ func SinceReached() WaitOption { return sinceReached{} }
 func Wait[T any](ctx Ctx, id string, s Signal[T], opts ...WaitOption) (T, error) {
 	var zero T
 	var set waitSettings
-	for _, o := range opts {
+	for o := range given(opts) {
 		o.waitOpt(&set)
 	}
 	src := sourceOf(s)
@@ -391,7 +391,7 @@ func delivery[T any](s Signal[T], v T, opts []SendOption) (Delivery, error) {
 	if d.Payload, err = canonical(v); err != nil {
 		return d, fmt.Errorf("signal %s: %w", s.name, err)
 	}
-	for _, o := range opts {
+	for o := range given(opts) {
 		if err := o.sendOpt(&d); err != nil {
 			return d, err
 		}

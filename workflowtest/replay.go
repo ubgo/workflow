@@ -106,7 +106,9 @@ func (s replaySettings) open(ctx context.Context, h History, codec string, what 
 func Replay(ctx context.Context, defs []workflow.Definition, histories []History, opts ...ReplayOption) []Divergence {
 	var set replaySettings
 	for _, o := range opts {
-		o.replayOpt(&set)
+		if o != nil {
+			o.replayOpt(&set)
+		}
 	}
 	var out []Divergence
 	for _, h := range histories {

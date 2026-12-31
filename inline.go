@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/journal"
@@ -25,9 +26,15 @@ func (f inlineFunc) inlineOpt(r *inlineRun) { f(r) }
 // memory and gone when RunInline returns.
 //
 // Payloads go through the store's codec: JSON, or the one journal.WithCodec
-// gave it.
+// gave it. A nil store is ErrMisuse: the run would be gone, and look kept.
 func Store(s journal.InlineStore) InlineOption {
-	return inlineFunc(func(r *inlineRun) { r.store, r.durable, r.codec = s, true, codecOr(journal.CodecOf(s)) })
+	return inlineFunc(func(r *inlineRun) {
+		if s == nil {
+			r.bad = fmt.Errorf("%w: Store with no store: leave it out to keep the run in memory", ErrMisuse)
+			return
+		}
+		r.store, r.durable, r.codec = s, true, codecOr(journal.CodecOf(s))
+	})
 }
 
 // DryRun rehearses the flow: Do runs the action's own DryRun, or the action
@@ -38,19 +45,30 @@ func DryRun() InlineOption { return inlineFunc(func(r *inlineRun) { r.dry = true
 
 // Answers is asked what a parked run waits for: a prompt in a terminal, a
 // fixed answer in a test. It returns the signal's payload as JSON, or
-// ErrWaiting for "no answer now".
+// ErrWaiting for "no answer now". A nil function answers nothing.
 func Answers(fn func(ctx context.Context, w Waiting) ([]byte, error)) InlineOption {
 	return inlineFunc(func(r *inlineRun) { r.answers = fn })
 }
 
 // Clock sets the clock every timer counts from, but for the Timeout of a Do or
 // Run, which is real time. A clock.Setter, as clock.Fake
-// is, is moved forward instead of slept on.
-func Clock(c clock.Clock) InlineOption { return inlineFunc(func(r *inlineRun) { r.clock = c }) }
+// is, is moved forward instead of slept on. nil keeps the clock there is.
+func Clock(c clock.Clock) InlineOption {
+	return inlineFunc(func(r *inlineRun) {
+		if c != nil {
+			r.clock = c
+		}
+	})
+}
 
-// Observe shows every record and every change of status, as it is saved.
+// Observe shows every record and every change of status, as it is saved. A nil
+// function is skipped.
 func Observe(o Observer) InlineOption {
-	return inlineFunc(func(r *inlineRun) { r.observers = append(r.observers, o) })
+	return inlineFunc(func(r *inlineRun) {
+		if o != nil {
+			r.observers = append(r.observers, o)
+		}
+	})
 }
 
 // Hook runs h before and after every real try of a call (Do, Run); the first
@@ -59,7 +77,7 @@ func Hook(h Hooks) InlineOption {
 	return inlineFunc(func(r *inlineRun) { r.hooks = append(r.hooks, h) })
 }
 
-// WithErrors gives the run the host's error codes.
+// WithErrors gives the run the host's error codes. nil is no table.
 func WithErrors(t *ErrorCodes) InlineOption { return inlineFunc(func(r *inlineRun) { r.codes = t }) }
 
 // Grace is how long a stopped pass waits for its goroutines, five seconds by
@@ -99,6 +117,7 @@ func NextKey(calls ...string) InlineOption {
 
 // inlineRun is RunInline's host: one process, children one after another.
 type inlineRun struct {
+	bad       error // an option that cannot be meant
 	store     journal.InlineStore
 	codec     Codec
 	durable   bool
@@ -134,11 +153,16 @@ func inTest() bool { return flag.Lookup("test.v") != nil }
 // When ctx ends, the pass stops, and the run still saves where it stands: that write
 // does not end with ctx. So on a store that does not answer RunInline does not return
 // either; a database driver with a time limit of its own ends it.
+//
+// A nil option is skipped, here and in every other call of this package.
 func RunInline[In, Out any](ctx context.Context, fl Flow[In, Out], in In, opts ...InlineOption) (Out, error) {
 	var zero Out
 	r := &inlineRun{clock: clock.Real{}, codec: jsonCodec{}}
-	for _, o := range opts {
+	for o := range given(opts) {
 		o.inlineOpt(r)
+	}
+	if r.bad != nil {
+		return zero, r.bad
 	}
 	if ctx.Value(journal.FlowMarker{}) != nil {
 		return zero, fmt.Errorf("%w: RunInline with a flow's Ctx: call the flow with Call", ErrMisuse)
@@ -430,6 +454,9 @@ func (r *inlineRun) answer(ctx context.Context, d Definition, v journal.View) (b
 		}
 		if err != nil {
 			return false, err
+		}
+		if !utf8.Valid(b) { // decoding would put U+FFFD in its place, and Send refuses it
+			return false, fmt.Errorf("%w: the answer to %s is not valid UTF-8", ErrDecode, w.Key)
 		}
 		if b, err = canonicalJSON(b); err != nil {
 			return false, fmt.Errorf("%w: the answer to %s is not JSON: %w", ErrDecode, w.Key, err)

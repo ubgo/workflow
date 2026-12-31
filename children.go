@@ -88,7 +88,7 @@ func (s childSettings) identity(flow string) string {
 func Call[In, Out any](ctx Ctx, id string, child Flow[In, Out], in In, opts ...ChildOption) (Out, error) {
 	var zero Out
 	var set childSettings
-	for _, o := range opts {
+	for o := range given(opts) {
 		o.childOpt(&set)
 	}
 	if err := cmp.Or(child.Err(), hostkit.CheckQueue(set.queue)); err != nil {
@@ -453,7 +453,7 @@ func childResult[Out any](p *pass, e journal.ChildEnd) (ChildResult[Out], error)
 // failed is cancelled then too: see [Group.Done].
 func Spawn[In, Out any](ctx Ctx, id string, child Flow[In, Out], ins []In, opts ...SpawnOption) (Group[Out], error) {
 	var set childSettings
-	for _, o := range opts {
+	for o := range given(opts) {
 		o.spawnOpt(&set)
 	}
 	none := Group[Out]{}

@@ -188,7 +188,8 @@ func Info(ctx Ctx) RunInfo {
 // when the run ends, fails or waits. So it shows which step a run waits at. The pause
 // before a call is tried again is such a wait: a flow that says "paying" and then charges
 // shows it while the bank is down. A value set before a long call is not seen until that
-// call is over, or its try failed, and the run waits or ends.
+// call is over, or its try failed, and the run waits or ends. A value that does not
+// encode, or holds a string that is not valid UTF-8, is an error and is not shown.
 func Progress(ctx Ctx, v any) error {
 	sc, err := scopeOf(ctx)
 	if err != nil {

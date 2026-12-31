@@ -122,7 +122,9 @@ func Check[In, Out any](t TB, fl workflow.Flow[In, Out], in In, opts ...CheckOpt
 	t.Helper()
 	set := checkSettings{answers: map[string][]json.RawMessage{}}
 	for _, o := range opts {
-		o.checkOpt(&set)
+		if o != nil {
+			o.checkOpt(&set)
+		}
 	}
 	var zero Out
 	if set.bad != nil {

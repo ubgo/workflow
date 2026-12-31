@@ -95,6 +95,10 @@ type Named interface {
 func Accepts(signals ...Named) DefineOption {
 	return defineFunc(func(s *flowSettings) {
 		for _, sig := range signals {
+			if sig == nil {
+				s.refuse(fmt.Errorf("%w: flow %s: Accepts of a nil signal", ErrMisuse, s.name))
+				continue
+			}
 			info := SignalInfo{Name: sig.Name(), Type: sig.payloadType()}
 			if err := validID("signal name", info.Name); err != nil {
 				s.refuse(err)
@@ -151,7 +155,7 @@ func Define[In, Out any](name string, fn func(ctx Ctx, in In) (Out, error), opts
 // the Ref.
 func Ref[In, Out any](name string, opts ...DefineOption) Flow[In, Out] {
 	d := &definition[In, Out]{flowSettings: flowSettings{name: name}}
-	for _, o := range opts {
+	for o := range given(opts) {
 		o.defineOpt(&d.flowSettings)
 	}
 	d.check()
@@ -455,7 +459,7 @@ func SkipWhenFull() LimitOption { return limitFunc(func(s *limitSettings) { s.sk
 // example LimitedAndGivenBack of package engine has all of it.
 func (fl Flow[In, Out]) LimitBy(max int, key func(In) string, opts ...LimitOption) Flow[In, Out] {
 	l := limit[In]{max: max, key: key}
-	for _, o := range opts {
+	for o := range given(opts) {
 		o.limitOpt(&l.limitSettings)
 	}
 	if fl.d == nil {
@@ -628,7 +632,7 @@ func Revision(n int) ScheduleOption {
 // worker would read alike: time.Local, and a zone without a name.
 func Schedule[In, Out any](fl Flow[In, Out], name string, spec cron.Spec, in In, opts ...ScheduleOption) ScheduleDef {
 	d := ScheduleDef{Flow: fl.Name(), Name: name, Spec: spec, Writer: writerOf[In](fl.Name(), fl.Version())}
-	for _, o := range opts {
+	for o := range given(opts) {
 		o.scheduleOpt(&d)
 	}
 	d.bad = fl.Err()

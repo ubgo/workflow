@@ -140,8 +140,9 @@ func (t *ErrorCodes) MustRegister(code string, sentinel error) *ErrorCodes {
 }
 
 // RegisterErrorType keeps errors of type E as JSON under a code, so errors.As
-// finds them on every pass. What E does not encode is lost, and of a value that
-// holds a secret (ErrSecret) only the code is kept.
+// finds them on every pass. What E does not encode is lost, a byte that is not UTF-8
+// becomes U+FFFD, as in the text of every saved error, and of a value that holds a
+// secret (ErrSecret) only the code is kept.
 func RegisterErrorType[E error](t *ErrorCodes, code string) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()

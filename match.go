@@ -313,7 +313,7 @@ func canonical(v any) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: a %T does not encode as an input: %w", ErrMisuse, v, err)
 	}
-	if !utf8.Valid(b) || hasBadUTF8(v, b) { // raw JSON passes through Marshal as it is
+	if hasBadUTF8(v, b) {
 		return nil, fmt.Errorf("%w: a string in the input is not valid UTF-8 (put binary in a []byte)", ErrMisuse)
 	}
 	return canonicalJSON(b)
@@ -332,9 +332,13 @@ func canonicalJSON(b []byte) ([]byte, error) {
 	return marshal(x)
 }
 
-// hasBadUTF8 reports a string that is not valid UTF-8 anywhere in v. The walk
-// runs only when the encoded form holds the replacement character.
+// hasBadUTF8 reports a string that is not valid UTF-8 anywhere in v, or in the
+// raw JSON it holds, which passes into enc as it is. The walk runs only when the
+// encoded form holds the replacement character.
 func hasBadUTF8(v any, enc []byte) bool {
+	if !utf8.Valid(enc) {
+		return true
+	}
 	if !bytes.Contains(enc, []byte("\uFFFD")) && !bytes.Contains(enc, []byte(`\ufffd`)) {
 		return false
 	}
@@ -380,7 +384,9 @@ func badUTF8(v reflect.Value, way walkPath) bool {
 	return false
 }
 
-// encodeResult is a result as it is saved: plain JSON, no secret in it.
+// encodeResult is a result as it is saved: plain JSON, no secret in it, and no
+// string that JSON would change without a word, such as an id with a byte that is
+// not UTF-8.
 func encodeResult(v any) ([]byte, error) {
 	if err := refuseSecret(v); err != nil {
 		return nil, err
@@ -388,6 +394,9 @@ func encodeResult(v any) ([]byte, error) {
 	b, err := marshal(v)
 	if err != nil {
 		return nil, fmt.Errorf("a %T does not encode: %w", v, err)
+	}
+	if hasBadUTF8(v, b) {
+		return nil, fmt.Errorf("a %T holds text that is not valid UTF-8 (put binary in a []byte)", v)
 	}
 	return b, nil
 }

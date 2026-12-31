@@ -185,7 +185,7 @@ func isUnsent(err error) bool {
 	return errors.As(err, &u)
 }
 
-// unsavedError is a result that no try can save: it does not encode. The work
+// unsavedError is a result that no try can save: JSON would lose it. The work
 // ran, so no retry follows, and its effect may stand, so nobody said no, also when
 // the error inside is marked permanent. It has no Unwrap, which would show that mark.
 type unsavedError struct{ err error }

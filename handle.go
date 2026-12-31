@@ -221,7 +221,7 @@ func (fl Flow[In, Out]) Start(ctx context.Context, h Host, in In, opts ...StartO
 	if req.Limits, err = fl.LimitKeys(canon); err != nil {
 		return Handle[Out]{}, err
 	}
-	for _, o := range opts {
+	for o := range given(opts) {
 		if err := o.startOpt(&req); err != nil {
 			return Handle[Out]{}, err
 		}

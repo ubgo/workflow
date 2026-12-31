@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
+	"strings"
 	"time"
 
 	"github.com/ubgo/workflow/internal/seal"
@@ -178,7 +179,7 @@ type work[T any] struct {
 // settings puts the options on the call. An error is a policy that cannot be meant.
 func (w *work[T]) settings(ctx Ctx, opts []CallOption) error {
 	var s callSettings
-	for _, o := range opts {
+	for o := range given(opts) {
 		o.callOpt(&s)
 	}
 	w.timeout, w.readOnly = s.timeout, w.readOnly || s.readOnly
@@ -203,6 +204,10 @@ func (w *work[T]) settings(ctx Ctx, opts []CallOption) error {
 // the input, decoded from its JSON on every try: what it changes stays in it. A
 // worker that dies in the middle leaves the call to run again, so an action
 // whose effect must not repeat sends CallKey to its provider.
+//
+// The result is saved as JSON. One that JSON would lose, a value that does not encode
+// or a string that is not valid UTF-8, fails the call with ErrUnsaved, though the work
+// was done: put binary in a []byte.
 //
 // To try again, give it Retry. In a loop of your own each Do is another request, with
 // another key: after a lost reply it can charge a second time.
@@ -266,7 +271,8 @@ func copyInput[In any](id string, canon []byte, live In, probe *seal.Probe) (In,
 // again, and so is a call that a reset goes back over, so fn may run more than once. It
 // has no input to compare, so give each Run of a generation an id of its own: in a loop
 // over things the name of the thing, in one that only counts the number of the round. An
-// effect that must not happen twice belongs in a Do.
+// effect that must not happen twice belongs in a Do. A result that cannot be saved is
+// ErrUnsaved, as in a Do.
 func Run[T any](ctx Ctx, id string, fn func(ctx context.Context) (T, error), opts ...CallOption) (T, error) {
 	if err := callTypes(id, reflect.TypeFor[T]()); err != nil {
 		var zero T
@@ -444,17 +450,19 @@ type eventFunc func(*eventSettings)
 func (f eventFunc) eventOpt(s *eventSettings) { f(s) }
 
 // Attrs adds attributes to an Event. An error and a duration are saved as their
-// text, any other value as JSON.
+// text, any other value as JSON. In the text of an error, a byte that is not UTF-8
+// becomes U+FFFD.
 func Attrs(attrs ...slog.Attr) EventOption {
 	return eventFunc(func(s *eventSettings) { s.attrs = append(s.attrs, attrs...) })
 }
 
 // Event saves a line in the run's history once: "spend refused: budget used
 // up". Before a Wait it says what a person is asked. The id may repeat in a loop,
-// but not in a Go branch.
+// but not in a Go branch. A message or an attribute that is not valid UTF-8 is
+// ErrMisuse: give the error of a provider to Attrs, which takes any text.
 func Event(ctx Ctx, id, msg string, opts ...EventOption) error {
 	var s eventSettings
-	for _, o := range opts {
+	for o := range given(opts) {
 		o.eventOpt(&s)
 	}
 	line := journal.EventLine{Msg: msg, Attrs: attrMap(s.attrs)}
@@ -518,7 +526,7 @@ func attrValue(v slog.Value) any {
 		return t.String()
 	case error:
 		if refuseSecret(t) == nil {
-			return fmt.Sprint(t) // survives an error whose own method panics
+			return strings.ToValidUTF8(fmt.Sprint(t), "\uFFFD") // Sprint survives an error whose own method panics
 		}
 	}
 	return x

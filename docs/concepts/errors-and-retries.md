@@ -80,7 +80,7 @@ It speaks for the whole action, and in a plain job for the whole body. After the
 
 The library never says `Permanent` for you. When an action starts another run, waits for it and returns its error as it is, `IsPermanent` is false in the flow, also when that run was refused and did nothing: the action may have charged before. When you know that the action did nothing itself, put `Permanent` around the error, but only when `IsPermanent` is true for it: a run that timed out may have done its work.
 
-When an action did its work and its result cannot be saved, for example a number that is `NaN`, the call fails with [`ErrUnsaved`](https://pkg.go.dev/github.com/ubgo/workflow#pkg-variables) and `IsPermanent` is false: the money was taken.
+When an action did its work and its result cannot be saved, for example a number that is `NaN` or text that is not valid UTF-8, the call fails with [`ErrUnsaved`](https://pkg.go.dev/github.com/ubgo/workflow#pkg-variables) and `IsPermanent` is false: the money was taken.
 
 A no speaks for its own call, not for the whole run. When a run was refused after it did other work that stands, `IsPermanent` is false for the error that `Call`, `Result` or `RunInline` gives, and the text says what was not given back. [Children](children.md#a-child-that-did-part-of-its-work) shows what a parent does then.
 

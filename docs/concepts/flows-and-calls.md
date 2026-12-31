@@ -192,7 +192,7 @@ Look at the second start. The function ran **again from the top**. One such run 
 A pass also ends when the flow waits: a sleep, a signal, the delay before a retry. The next pass starts at the top too. Two things follow:
 
 - Code between calls runs on every pass. Keep it to decisions on the input and on call results. [Determinism](determinism.md) explains this rule.
-- A result must survive JSON. The flow always gets the value read back from its saved form, on the first pass too. An unexported field is lost, every time and not only after a restart.
+- A result must survive JSON. The flow always gets the value read back from its saved form, on the first pass too. An unexported field is lost, every time and not only after a restart. Text that is not valid UTF-8 is refused: the call fails with `ErrUnsaved`, though its work was done. Put binary in a `[]byte`.
 
 ## CallKey: why a call can run twice
 

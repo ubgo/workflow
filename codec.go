@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"iter"
 	"reflect"
 	"slices"
 	"strings"
@@ -60,6 +61,18 @@ func unmarshal(b []byte, v any) (err error) {
 		}
 	}()
 	return safeError(json.Unmarshal(b, v), "in a decoder's error")
+}
+
+// given are the options that are not nil: an app may keep one in a variable and set
+// it only when it needs it.
+func given[O any](opts []O) iter.Seq[O] {
+	return func(yield func(O) bool) {
+		for _, o := range opts {
+			if any(o) != nil && !yield(o) {
+				return
+			}
+		}
+	}
 }
 
 func codecOr(c Codec) Codec {

@@ -2,6 +2,7 @@ package contracttest
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"math"
 	"testing"
@@ -52,6 +53,9 @@ func TestAResultThatCannotBeSavedIsNoRefusal(t *testing.T) {
 		"a NaN":                              math.NaN(),
 		"a marshaler with a permanent error": receipt{Err: marked},
 		"a marshaler that says it of itself": receipt{Err: selfPermanent{}},
+		"an id that is not UTF-8":            "ch_caf\xe9",
+		"such an id deep inside":             []any{map[string]string{"id": "ch_caf\xe9"}},
+		"raw JSON that is not UTF-8":         json.RawMessage("\"\xe9\""),
 	} {
 		ends["a call with "+name] = func(o ...workflow.InlineOption) error {
 			_, err := workflow.RunInline(bg, charge(v), 0, o...)
