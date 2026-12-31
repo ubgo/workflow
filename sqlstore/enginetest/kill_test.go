@@ -25,30 +25,38 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// The kill test: a reference flow with ten calls of every kind
+// The kill test: a reference flow with a call of every kind, under a limit,
 // runs in a child process, which kills itself with SIGKILL at one point: before
-// or after any write it sends the backend (a Put of a running or done record,
-// a Settle, a Create, a Deliver, an Admit, a Claim that took runs), inside an
-// action's work, or inside a lease renewal. A fresh process then finishes the
-// run. Each point is one case.
+// or after any write it sends the backend (killPoints), inside an action's work,
+// or inside a lease renewal. A fresh process then finishes the run. Each point is
+// one case, named by its kind and its number among that kind: before-Put-3.
 const (
 	envKill      = "WFTEST_ENGINE_KILL"       // the case folder: set in a child process only
-	envKillAt    = "WFTEST_ENGINE_KILL_AT"    // the write point to die at; 0: none; -1: count them
+	envKillAt    = "WFTEST_ENGINE_KILL_AT"    // the write point to die at; empty: none; countPoints: count them
 	envKillWork  = "WFTEST_ENGINE_KILL_WORK"  // the action to die inside, counted from 1
 	envKillRenew = "WFTEST_ENGINE_KILL_RENEW" // "before" or "after": die in the first renewal
 	envKillRun   = "WFTEST_ENGINE_KILL_RUN"   // the run id
 	envKillLoc   = "WFTEST_ENGINE_KILL_LOC"   // the store: a SQLite file or a Postgres prefix
 	envKillDB    = "WFTEST_ENGINE_KILL_DB"    // "sqlite" or "postgres"
 
+	countPoints = "count"
+
 	killLease = 1500 * time.Millisecond // crashLease: a dead holder's run is taken over soon
 )
+
+// killPoints are the kinds of write points. The reference flow meets each: Put
+// saves a running or a done record, Create makes children, Deliver is the end of
+// the empty group, Admit wins the slot of a limit, and Claim took runs.
+var killPoints = []string{
+	"before-Put", "after-Put", "before-Settle", "after-Settle", "before-Create", "after-Create",
+	"before-Deliver", "after-Deliver", "before-Admit", "after-Admit", "after-Claim",
+}
 
 // The files a case folder holds.
 const (
 	fileEffects = "effects" // one line per action run: its id
 	fileDone    = "done"    // one line per done record the killed process saved (its id)
-	filePoints  = "points"  // the write points of a clean run
-	fileWorks   = "works"   // the actions of a clean run
+	filePoints  = "points"  // the write points of a clean run: one line per point, its kind
 	fileResult  = "result"  // the run's output, written by the process that saw it end
 )
 
@@ -72,10 +80,10 @@ var killChild = workflow.Define("kill-child", func(ctx workflow.Ctx, in string) 
 
 var killKid = workflow.Define("kill-kid", func(ctx workflow.Ctx, in string) (string, error) {
 	return workflow.Run(ctx, "kr-"+in, effect("kr-"+in, "k"+in))
-})
+}).LimitBy(1, func(string) string { return "kill-kid" }) // the second waits for the slot of the first, also of a dead one
 
 // killRef is the reference flow: Do, Run, a Go with three branches, Sleep,
-// Wait, Call, Spawn and a Wait for the group.
+// Wait, Call, a Spawn of no children, a Spawn of two, and a Wait for each group.
 var killRef = workflow.Define("kill-ref", func(ctx workflow.Ctx, in string) (string, error) {
 	a, err := workflow.Do(ctx, "a1", killAction{}, in)
 	if err != nil {
@@ -108,6 +116,14 @@ var killRef = workflow.Define("kill-ref", func(ctx workflow.Ctx, in string) (str
 	if err != nil {
 		return "", err
 	}
+	none, err := workflow.Spawn(ctx, "sp0", killKid, []string{})
+	if err != nil {
+		return "", err
+	}
+	empty, err := workflow.Wait(ctx, "w0", none.Done())
+	if err != nil {
+		return "", err
+	}
 	g, err := workflow.Spawn(ctx, "sp1", killKid, []string{"1", "2"})
 	if err != nil {
 		return "", err
@@ -116,12 +132,12 @@ var killRef = workflow.Define("kill-ref", func(ctx workflow.Ctx, in string) (str
 	if err != nil {
 		return "", err
 	}
-	kids := ""
+	kids := strconv.Itoa(len(empty.Children))
 	for _, ch := range res.Children {
 		kids += ch.Out
 	}
 	return strings.Join([]string{a, r, gs, w, c, kids}, "|"), nil
-}, workflow.Accepts(killGo))
+}, workflow.Accepts(killGo)).LimitBy(1, func(string) string { return "kill-ref" })
 
 // The child process's own state.
 var (
@@ -168,24 +184,31 @@ func appendLine(path, line string) {
 	}
 }
 
-// mortal is the backend of a child process: it counts the write points and
-// dies at the case's one.
+// mortal is the backend of a child process: it counts the write points of each
+// kind and dies at the case's one.
 type mortal struct {
 	*sqlstore.Backend
-	at    int64
-	n     atomic.Int64
+	at    string // a kind and a number: before-Put-3
+	mu    sync.Mutex
+	n     map[string]int
 	renew string
 	log   bool // note the done records: the killed process only
 }
 
-func (m *mortal) point() {
-	if n := m.n.Add(1); n == m.at {
+func (m *mortal) point(kind string) {
+	m.mu.Lock()
+	m.n[kind]++
+	at := pointName(kind, m.n[kind])
+	m.mu.Unlock()
+	if at == m.at {
 		die()
 	}
 }
 
+func pointName(kind string, n int) string { return kind + "-" + strconv.Itoa(n) }
+
 func (m *mortal) Put(ctx context.Context, run journal.RunID, l journal.Lease, recs ...journal.Record) error {
-	m.point()
+	m.point("before-Put")
 	if err := m.Backend.Put(ctx, run, l, recs...); err != nil {
 		return err
 	}
@@ -194,35 +217,35 @@ func (m *mortal) Put(ctx context.Context, run journal.RunID, l journal.Lease, re
 			appendLine(filepath.Join(killDir, fileDone), r.ID)
 		}
 	}
-	m.point()
+	m.point("after-Put")
 	return nil
 }
 
 func (m *mortal) Settle(ctx context.Context, l journal.Lease, s journal.Settlement) ([]journal.Change, error) {
-	m.point()
+	m.point("before-Settle")
 	cs, err := m.Backend.Settle(ctx, l, s)
-	m.point()
+	m.point("after-Settle")
 	return cs, err
 }
 
 func (m *mortal) Create(ctx context.Context, runs ...backend.NewRun) ([]backend.Created, error) {
-	m.point()
+	m.point("before-Create")
 	out, err := m.Backend.Create(ctx, runs...)
-	m.point()
+	m.point("after-Create")
 	return out, err
 }
 
 func (m *mortal) Deliver(ctx context.Context, run journal.RunID, sig journal.Record) ([]journal.Change, error) {
-	m.point()
+	m.point("before-Deliver")
 	cs, err := m.Backend.Deliver(ctx, run, sig)
-	m.point()
+	m.point("after-Deliver")
 	return cs, err
 }
 
 func (m *mortal) Admit(ctx context.Context, a backend.Admission) (bool, []journal.Change, error) {
-	m.point()
+	m.point("before-Admit")
 	ok, cs, err := m.Backend.Admit(ctx, a)
-	m.point()
+	m.point("after-Admit")
 	return ok, cs, err
 }
 
@@ -231,7 +254,7 @@ func (m *mortal) Admit(ctx context.Context, a backend.Admission) (bool, []journa
 func (m *mortal) Claim(ctx context.Context, req backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
 	out, cs, err := m.Backend.Claim(ctx, req)
 	if len(out) > 0 {
-		m.point()
+		m.point("after-Claim")
 	}
 	return out, cs, err
 }
@@ -271,9 +294,10 @@ func killStore(t testing.TB, db, loc string) *sqlstore.Store {
 // dies on the way when the case says so.
 func killedProcess(t *testing.T) {
 	killDir = os.Getenv(envKill)
-	at, _ := strconv.ParseInt(os.Getenv(envKillAt), 10, 64)
+	at := os.Getenv(envKillAt)
 	killWork, _ = strconv.ParseInt(os.Getenv(envKillWork), 10, 64)
-	m := &mortal{at: at, renew: os.Getenv(envKillRenew), log: at > 0 || killWork > 0 || os.Getenv(envKillRenew) != ""}
+	m := &mortal{at: at, n: map[string]int{}, renew: os.Getenv(envKillRenew)}
+	m.log = at != "" && at != countPoints || killWork > 0 || m.renew != ""
 	killSlow = m.renew != ""
 	s := killStore(t, os.Getenv(envKillDB), os.Getenv(envKillLoc))
 	defer s.DB().Close()
@@ -291,27 +315,34 @@ func killedProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	appendLine(filepath.Join(killDir, fileResult), out)
-	if at < 0 {
-		appendLine(filepath.Join(killDir, filePoints), strconv.FormatInt(m.n.Load(), 10))
-		appendLine(filepath.Join(killDir, fileWorks), strconv.FormatInt(killWorks.Load(), 10))
-	}
-	if err := stop(); err != nil {
+	if err := stop(); err != nil { // and no pass is on its way: the counts are whole
 		t.Fatal(err)
+	}
+	if at == countPoints {
+		for kind, n := range m.n {
+			for range n {
+				appendLine(filepath.Join(killDir, filePoints), kind)
+			}
+		}
 	}
 }
 
 // killCase is one point of one engine.
 type killCase struct {
-	name     string
-	at, work int64
-	renew    string
+	name  string
+	at    string // the write point, else empty
+	kind  string // of the write point
+	work  int64
+	renew string
 }
 
 // TestEngineKill kills the worker process at every write point of the
 // reference flow, inside every action and inside a renewal, on SQLite and
 // Postgres. After each kill a fresh process finishes the run. Every call the
 // killed process saved as done ran once, any other at most twice, and the
-// output is the output of a run with no kill.
+// output is the output of a run with no kill. Each kind of write point is there and
+// kills at least once. Each kill inside an action or a renewal comes; of the write
+// points one in ten may not, since two runs of the flow may differ by a few writes.
 func TestEngineKill(t *testing.T) {
 	if os.Getenv(envKill) != "" {
 		killedProcess(t)
@@ -322,20 +353,31 @@ func TestEngineKill(t *testing.T) {
 	}
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		db := e.Name
-		clean := runKillCase(t, e, db, killCase{name: "clean", at: -1})
-		points, works := atoi(t, readLines(t, clean.dir, filePoints)[0]), atoi(t, readLines(t, clean.dir, fileWorks)[0])
-		want := clean.result
-		t.Logf("%s: a clean run has %d write points and %d actions; output %q", db, points, works, want)
-		var cases []killCase
-		for i := int64(1); i <= points; i++ {
-			cases = append(cases, killCase{name: "write-" + strconv.FormatInt(i, 10), at: i})
+		clean := runKillCase(t, e, db, killCase{name: "clean", at: countPoints})
+		points := map[string]int{}
+		for _, kind := range readLines(t, clean.dir, filePoints) {
+			points[kind]++
 		}
-		for i := int64(1); i <= works; i++ {
-			cases = append(cases, killCase{name: "work-" + strconv.FormatInt(i, 10), work: i})
+		want := clean.result
+		t.Logf("%s: a clean run has the write points %v; output %q", db, points, want)
+		var cases []killCase
+		for _, kind := range killPoints {
+			if points[kind] == 0 {
+				t.Errorf("the reference flow has no write point %s", kind)
+			}
+			for i := 1; i <= points[kind]; i++ {
+				at := pointName(kind, i)
+				cases = append(cases, killCase{name: at, at: at, kind: kind})
+			}
+		}
+		writes := len(cases)
+		for i := range len(killActions) { // each runs once at least, so each count is reached
+			cases = append(cases, killCase{name: pointName("work", i+1), work: int64(i + 1)})
 		}
 		cases = append(cases, killCase{name: "renew-before", renew: "before"}, killCase{name: "renew-after", renew: "after"})
 		sem := make(chan struct{}, 4)
-		var reached atomic.Int64
+		var mu sync.Mutex
+		reached, missed := map[string]int{}, []string{}
 		t.Run("cases", func(t *testing.T) {
 			for _, c := range cases {
 				t.Run(c.name, func(t *testing.T) {
@@ -343,8 +385,17 @@ func TestEngineKill(t *testing.T) {
 					sem <- struct{}{}
 					defer func() { <-sem }()
 					got := runKillCase(t, e, db, c)
-					if got.killed {
-						reached.Add(1)
+					switch {
+					case c.at == "" && !got.killed:
+						t.Error("the process was not killed")
+					case c.at != "":
+						mu.Lock()
+						if got.killed {
+							reached[c.kind]++
+						} else {
+							missed = append(missed, c.name)
+						}
+						mu.Unlock()
 					}
 					if got.result != want {
 						t.Fatalf("output %q, want %q", got.result, want)
@@ -371,8 +422,14 @@ func TestEngineKill(t *testing.T) {
 				})
 			}
 		})
-		if n := reached.Load(); n < int64(len(cases))*9/10 {
-			t.Errorf("only %d of %d cases reached their kill point", n, len(cases))
+		t.Logf("%s: kills at write points %v; not reached %v", db, reached, missed)
+		for _, kind := range killPoints {
+			if reached[kind] == 0 {
+				t.Errorf("no process was killed at a write point %s", kind)
+			}
+		}
+		if n := writes - len(missed); n < writes*9/10 {
+			t.Errorf("only %d of %d write points were reached", n, writes)
 		}
 	})
 }
@@ -397,8 +454,8 @@ func runKillCase(t *testing.T, e enginetest.Engine, db string, c killCase) killR
 		t.Fatal(err)
 	}
 	run := h.Ref().ID
-	env := func(at, work int64, renew string) []string {
-		return append(os.Environ(), envKill+"="+dir, envKillAt+"="+strconv.FormatInt(at, 10), envKillWork+"="+strconv.FormatInt(work, 10),
+	env := func(at string, work int64, renew string) []string {
+		return append(os.Environ(), envKill+"="+dir, envKillAt+"="+at, envKillWork+"="+strconv.FormatInt(work, 10),
 			envKillRenew+"="+renew, envKillRun+"="+string(run), envKillLoc+"="+loc, envKillDB+"="+db)
 	}
 	child := func(env []string) (killed bool) {
@@ -417,14 +474,14 @@ func runKillCase(t *testing.T, e enginetest.Engine, db string, c killCase) killR
 		return false
 	}
 	res := killResult{dir: dir}
-	if c.at < 0 {
-		child(env(-1, 0, ""))
+	if c.at == countPoints {
+		child(env(countPoints, 0, ""))
 	} else {
 		res.killed = child(env(c.at, c.work, c.renew))
 		if res.killed {
 			_ = os.Remove(filepath.Join(dir, fileResult))
 		}
-		child(env(0, 0, ""))
+		child(env("", 0, ""))
 	}
 	lines := readLines(t, dir, fileResult)
 	if len(lines) == 0 {
@@ -449,12 +506,4 @@ func readLines(t testing.TB, dir, name string) []string {
 		out = append(out, sc.Text())
 	}
 	return out
-}
-
-func atoi(t testing.TB, s string) int64 {
-	n, err := strconv.ParseInt(s, 10, 64)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return n
 }

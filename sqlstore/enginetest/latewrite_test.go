@@ -57,15 +57,19 @@ func TestALateWriteOnARunACallerCancelled(t *testing.T) {
 	})
 }
 
-// TestALateWriteOnARunItsClaimCancelled: more runs than one claim ends as dead
-// are asked to stop while their worker stalls, so the claim meets the rest as
-// runs to take, and ends them there. Their late writes are refused too.
-func TestALateWriteOnARunItsClaimCancelled(t *testing.T) {
-	const runs = 24
+// TestALateWriteOnRunsThatManyClaimsCancel: more runs than one claim ends as dead
+// are asked to stop while their worker stalls. In memory the same claim meets the
+// rest as runs to take, and ends them there. In SQL no claim takes such a run: the
+// next claims end them. The late write on each is refused, whichever way it ended.
+func TestALateWriteOnRunsThatManyClaimsCancel(t *testing.T) {
+	const (
+		runs = 24
+		dead = 16 // deadMax of sqlstore: how many one claim ends
+	)
 	check := func(t *testing.T, b interface {
 		backend.Backend
 		View(context.Context, journal.RunID) (journal.View, error)
-	}, clk *clock.Fake) {
+	}, clk *clock.Fake, first int) {
 		ctx := context.Background()
 		req := planClaim(runs)
 		req.Lease = time.Second
@@ -84,31 +88,40 @@ func TestALateWriteOnARunItsClaimCancelled(t *testing.T) {
 			}
 		}
 		clk.Advance(time.Minute)
-		if _, _, err := b.Claim(ctx, req); err != nil {
-			t.Fatal(err)
-		}
-		ended := 0
-		for _, c := range got {
-			v, err := b.View(ctx, c.Row.ID)
-			if err != nil {
-				t.Fatal(err)
+		ended := map[journal.RunID]bool{}
+		for claims := 1; len(ended) < runs; claims++ {
+			before, begun := len(ended), time.Now()
+			if taken, _, err := b.Claim(ctx, req); err != nil || len(taken) != 0 {
+				t.Fatalf("claim %d took %d cancelled runs, %v", claims, len(taken), err)
 			}
-			if v.Status == journal.RunCancelled {
-				ended++
-				late(t, b.Put(ctx, c.Row.ID, c.Lease, lateRecord()))
+			took := time.Since(begun)
+			for _, c := range got {
+				v, err := b.View(ctx, c.Row.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if v.Status == journal.RunCancelled && !ended[c.Row.ID] {
+					ended[c.Row.ID] = true
+					late(t, b.Put(ctx, c.Row.ID, c.Lease, lateRecord()))
+				}
 			}
-		}
-		if ended == 0 {
-			t.Error("the claim ended no run")
+			t.Logf("claim %d ended %d runs", claims, len(ended)-before)
+			// A claim of the store that worked for a second (deadBudget) may leave the rest to the next.
+			if claims == 1 && len(ended) != first && (len(ended) > first || took < time.Second) {
+				t.Errorf("the first claim ended %d runs in %v, want %d", len(ended), took, first)
+			}
+			if len(ended) == before {
+				t.Fatalf("claim %d ended no run; %d of %d are ended", claims, before, runs)
+			}
 		}
 	}
 	t.Run("memory", func(t *testing.T) {
 		clk := clock.NewFake(time.Date(2027, 1, 4, 9, 0, 0, 0, time.UTC))
-		check(t, memory.New(memory.WithClock(clk)), clk)
+		check(t, memory.New(memory.WithClock(clk)), clk, runs)
 	})
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		clk := clock.NewFake(time.Date(2027, 1, 4, 9, 0, 0, 0, time.UTC))
-		check(t, e.Open(t, e.Loc(t), sqlstore.WithClock(clk)).Backend(), clk)
+		check(t, e.Open(t, e.Loc(t), sqlstore.WithClock(clk)).Backend(), clk, dead)
 	})
 }
 
