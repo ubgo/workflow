@@ -15,9 +15,9 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// slowForKids is a store whose line is too slow from the first start of a child on. The
-// call that starts it is saved by then: that write holds the input twice, so on a line
-// that was always this slow it would be the one that fails.
+// slowForKids is a store whose line stalls in the middle of a child's start. The rest
+// gets through: the call that starts the child is saved before, with the same input, and
+// a claim writes it once more.
 type slowForKids struct {
 	*sqlstore.Backend
 	p *proxy
@@ -25,7 +25,8 @@ type slowForKids struct {
 
 func (s slowForKids) Create(ctx context.Context, runs ...backend.NewRun) ([]backend.Created, error) {
 	if runs[0].Parent != nil {
-		s.p.atMost(2 << 20)
+		_, goOn := s.p.stopAfter(2 << 20)
+		defer goOn()
 	}
 	return s.Backend.Create(ctx, runs...)
 }
