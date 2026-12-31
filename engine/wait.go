@@ -119,6 +119,9 @@ func (e *Engine) Wait(ctx context.Context, ref workflow.RunRef) (workflow.Outcom
 	for {
 		wake, looked := e.wake.changed(), time.Now()
 		row, err := e.target(ctx, ref, "wait for the result")
+		if err != nil && ctx.Err() != nil { // the read was cut off: err may be the driver's own
+			return workflow.Outcome{}, context.Cause(ctx)
+		}
 		if err != nil {
 			return workflow.Outcome{}, err
 		}

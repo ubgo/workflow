@@ -23,7 +23,8 @@ import (
 //
 // Schedule returns ErrMisuse after Start and for one declared twice,
 // ErrUnsupported when the backend has no schedules (backend.CapSchedules), and
-// the error of a schedule that workflow.Schedule refused.
+// the error of a schedule that workflow.Schedule refused. With an error none of
+// defs is added.
 func (w *Worker) Schedule(defs ...workflow.ScheduleDef) error {
 	if err := w.e.need(backend.CapSchedules); err != nil {
 		return err
@@ -33,15 +34,17 @@ func (w *Worker) Schedule(defs ...workflow.ScheduleDef) error {
 	if w.state.started {
 		return fmt.Errorf("%w: Schedule after Start", workflow.ErrMisuse)
 	}
+	all := slices.Clone(w.scheds)
 	for _, d := range defs {
 		if err := d.Err(); err != nil {
 			return err
 		}
-		if slices.ContainsFunc(w.scheds, func(o workflow.ScheduleDef) bool { return o.Flow == d.Flow && o.Name == d.Name }) {
+		if slices.ContainsFunc(all, func(o workflow.ScheduleDef) bool { return o.Flow == d.Flow && o.Name == d.Name }) {
 			return fmt.Errorf("%w: schedule %s of flow %s is declared twice", workflow.ErrMisuse, d.Name, d.Flow)
 		}
-		w.scheds = append(w.scheds, d)
+		all = append(all, d)
 	}
+	w.scheds = all
 	return nil
 }
 

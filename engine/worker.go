@@ -75,7 +75,8 @@ func (e *Engine) Worker(opts ...WorkerOption) *Worker {
 //
 // It returns ErrMisuse after Start, for a version registered twice and for a
 // Ref, which has no code to run; ErrUnsupported when the backend lacks something
-// the worker needs (Needs); and the error of a flow that Define refused.
+// the worker needs (Needs); and the error of a flow that Define refused. With an
+// error none of defs is registered, so the call may be made again without the bad one.
 func (w *Worker) Register(defs ...workflow.Definition) error {
 	if err := w.needs(); err != nil {
 		return err
@@ -85,6 +86,7 @@ func (w *Worker) Register(defs ...workflow.Definition) error {
 	if w.state.started {
 		return fmt.Errorf("%w: Register after Start", workflow.ErrMisuse)
 	}
+	given := map[versionKey]bool{}
 	for _, d := range defs {
 		if err := d.Err(); err != nil {
 			return err
@@ -92,10 +94,13 @@ func (w *Worker) Register(defs ...workflow.Definition) error {
 		if !hostkit.SettingsOf(d).Body {
 			return fmt.Errorf("%w: %s is a Ref: a worker runs only flows defined in this program", workflow.ErrMisuse, d.Name())
 		}
-		v := versionOf(d)
-		if _, twice := w.bodies.exact(d.Name(), v); twice {
-			return fmt.Errorf("%w: flow %s version %d is registered twice", workflow.ErrMisuse, d.Name(), v)
+		k := versionKey{d.Name(), versionOf(d)}
+		if _, twice := w.bodies.exact(k.flow, k.pin); twice || given[k] {
+			return fmt.Errorf("%w: flow %s version %d is registered twice", workflow.ErrMisuse, k.flow, k.pin)
 		}
+		given[k] = true
+	}
+	for _, d := range defs {
 		w.bodies.add(d)
 		w.e.bodies.add(d)
 	}

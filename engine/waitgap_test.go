@@ -197,3 +197,18 @@ func TestAWaitMissesNoNotice(t *testing.T) {
 		t.Errorf("the wait ended with %v, want the run's end", err)
 	}
 }
+
+// A Wait whose ctx ends during a read answers why ctx ended, not what the store
+// says of a read that was cut off.
+func TestAWaitCutOffInAReadSaysWhy(t *testing.T) {
+	r := newRig(t)
+	why, cut := errors.New("the caller left"), errors.New("driver: bad connection")
+	ctx, leave := context.WithCancelCause(r.ctx)
+	eng := r.engineOn(&hooked{Backend: r.be, get: func(context.Context, workflow.RunRef) (backend.RunRow, error) {
+		leave(why)
+		return backend.RunRow{}, cut
+	}})
+	if _, err := eng.Wait(ctx, workflow.RunRef{ID: "any"}); !errors.Is(err, why) {
+		t.Errorf("Wait said %v, want %v", err, why)
+	}
+}

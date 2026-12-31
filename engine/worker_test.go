@@ -49,6 +49,32 @@ func TestObserverPanicGivesBack(t *testing.T) {
 	}
 }
 
+// Register and Schedule take all they are given or nothing, so a program that
+// leaves out the bad one may call them again with the rest.
+func TestARefusedCallRegistersNothing(t *testing.T) {
+	r := newFakeRig(t)
+	good, other, ref := tickFlow("all-good"), tickFlow("all-other"), workflow.Ref[in, out]("all-ref")
+	w := r.eng.Worker()
+	for name, bad := range map[string][]workflow.Definition{"a Ref": {good, ref}, "the same flow twice": {good, good}} {
+		if err := w.Register(bad...); !errors.Is(err, workflow.ErrMisuse) {
+			t.Errorf("%s: %v, want ErrMisuse", name, err)
+		}
+		if r.eng.Serves("all-good", 1) {
+			t.Errorf("%s: the refused call registered the flow in front of it", name)
+		}
+	}
+	if err := w.Register(good, other); err != nil {
+		t.Errorf("the corrected call: %v", err)
+	}
+	s, late := workflow.Schedule(good, "a", everyMinute, in{}), workflow.Schedule(good, "b", everyMinute, in{})
+	if err := w.Schedule(s, late, late); !errors.Is(err, workflow.ErrMisuse) {
+		t.Errorf("a schedule given twice: %v, want ErrMisuse", err)
+	}
+	if err := w.Schedule(s, late); err != nil {
+		t.Errorf("the corrected call: %v", err)
+	}
+}
+
 // A start-only engine starts runs but refuses to run a worker.
 func TestStartOnly(t *testing.T) {
 	r := newRig(t, engine.StartOnly())
