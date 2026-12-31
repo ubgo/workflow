@@ -45,7 +45,8 @@ func (e *unreadableFlowError) Unwrap() error { return e.err }
 // worker that gave them started.
 type keptVersion struct {
 	backend.ServedVersion
-	Since time.Time
+	Since  time.Time
+	Schema journal.SavedFormat // of the whole row, which has no other place for it
 }
 
 // lockFlow reads and locks a flow's row; in a read (Store.read) it locks nothing.

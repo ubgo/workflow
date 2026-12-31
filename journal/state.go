@@ -25,7 +25,7 @@ type RunState struct {
 
 // StateIdentity is what a run is created with. Nothing changes it.
 type StateIdentity struct {
-	Schema        int               `json:"schema"`                // the SchemaVersion it was created under: recorded, never compared
+	Schema        SavedFormat       `json:"schema"`                // the format of all that is saved of the run
 	Run           RunID             `json:"run"`                   // the run's id
 	Flow          string            `json:"flow"`                  // the name of its flow
 	Key           string            `json:"key,omitempty"`         // the run's key, "" when it has none

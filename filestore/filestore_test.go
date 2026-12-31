@@ -176,6 +176,43 @@ func TestDamageIsNamed(t *testing.T) {
 	}
 }
 
+// A run that a newer release saved is named, and not written.
+func TestARunOfANewerReleaseStaysAsItIs(t *testing.T) {
+	dir := t.TempDir()
+	b := must[journal.Begun](t)(Dir(dir).Begin(ctx, begin("r")))
+	if _, err := Dir(dir).Settle(ctx, b.Lease, journal.Settlement{Run: "r", Status: journal.RunFailed}); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "r", indexFile)
+	was, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newer := strings.Replace(string(was), `"schema":1`, `"schema":2,"later":"x"`, 1)
+	if newer == string(was) {
+		t.Fatalf("setting: the file has no format: %s", was)
+	}
+	if err := os.WriteFile(file, []byte(newer), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for what, do := range map[string]func(s *Store) error{
+		"View":  func(s *Store) error { _, err := s.View(ctx, "r"); return err },
+		"Begin": func(s *Store) error { _, err := s.Begin(ctx, begin("r")); return err },
+		"Operator": func(s *Store) error {
+			_, err := s.Begin(ctx, journal.BeginRequest{Run: "r", Operator: true})
+			return err
+		},
+		"Runs": func(s *Store) error { _, err := s.Runs(ctx); return err },
+	} {
+		if err := do(Dir(dir)); err == nil || !strings.Contains(err.Error(), "format 2") {
+			t.Errorf("%s: %v, want that a newer release saved it", what, err)
+		}
+	}
+	if now, err := os.ReadFile(file); err != nil || string(now) != newer {
+		t.Errorf("the file was written: %s, %v", now, err)
+	}
+}
+
 // What a run saves is for the user of the program alone.
 func TestOnlyTheUserReadsARun(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "runs")

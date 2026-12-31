@@ -45,6 +45,27 @@ func TestASavedStateIsRead(t *testing.T) {
 	}
 }
 
+// A state of a newer release is not read, so nobody writes it back without what that release
+// added. One with no number is from before the number was there.
+func TestAStateOfANewerReleaseIsNotRead(t *testing.T) {
+	for saved, isRead := range map[string]bool{`{"run":"r"}`: true, `{"schema":0,"run":"r"}`: true, `{"schema":1,"run":"r"}`: true, `{"schema":2,"run":"r","later":true}`: false} {
+		var st RunState
+		err := json.Unmarshal([]byte(saved), &st)
+		if (err == nil) != isRead {
+			t.Errorf("%s: %v, want it read: %v", saved, err, isRead)
+		}
+		if err != nil {
+			if !strings.Contains(err.Error(), "format 2") {
+				t.Errorf("%s: the error does not name the format: %v", saved, err)
+			}
+			continue
+		}
+		if b, err := json.Marshal(st); err != nil || !strings.Contains(string(b), `"schema":1,`) {
+			t.Errorf("%s is written back as %s, %v; want the format of this program", saved, b, err)
+		}
+	}
+}
+
 // numberOf is the number that the file has for a field.
 func numberOf(name string) int64 {
 	return int64(crc32.ChecksumIEEE([]byte(name))%1_000_000) + 1
@@ -89,6 +110,10 @@ func wantSaved(t *testing.T, at, name string, file any, v reflect.Value) {
 	case reflect.Struct:
 		if when, ok := v.Interface().(time.Time); ok {
 			got, want = when.Unix(), numberOf(name)
+			break
+		}
+		if _, ok := v.Interface().(SavedFormat); ok { // it is read or refused, and keeps no number
+			got, want = file, float64(1)
 			break
 		}
 		wantSavedFields(t, at, file.(map[string]any), v)

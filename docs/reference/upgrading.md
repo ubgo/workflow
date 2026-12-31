@@ -60,6 +60,8 @@ It is first marked `// Deprecated:`, with its replacement, for at least one mino
 
 A program that is older than the tables refuses to migrate them and returns [`ErrSchemaTooNew`](https://pkg.go.dev/github.com/ubgo/workflow/sqlstore#ErrSchemaTooNew). That happens after a rollback. Whether the old program may still work on the new tables is in the note.
 
+What is saved of a run, a schedule and a flow has the number of its format too. A program that meets a higher number than its own cannot know all that is in there, so it changes nothing: it passes over the row, names it in the log, and leaves it to the workers of the newer release. After a rollback such runs wait until the newer release is back.
+
 ## Do not mix two changes
 
 Take the library's release in one deploy, and the change to your flows in another. If a run then stops as `changed`, you know which of the two did it.

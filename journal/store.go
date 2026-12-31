@@ -451,7 +451,6 @@ func newRun(req BeginRequest) *RunState {
 	first := NewInstanceID()
 	return &RunState{
 		StateIdentity: StateIdentity{
-			Schema:        SchemaVersion,
 			Run:           req.Run,
 			Flow:          req.Flow,
 			Key:           req.Key,

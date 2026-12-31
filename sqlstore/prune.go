@@ -438,7 +438,11 @@ func (x *sqlTx) keptState(id string) ([]byte, error) {
 	if err := x.queryRow("SELECT state FROM {runs} WHERE id = ?", id).Scan(&blob); err != nil {
 		return nil, err
 	}
-	var c core
+	var c struct { // no more of it, so the row of a newer release gives it too
+		State struct {
+			StartFP string `json:"startFP"`
+		} `json:"state"`
+	}
 	if err := json.Unmarshal(blob, &c); err != nil {
 		// A row nobody can read does not stop the prune. Its key keeps no
 		// fingerprint: a repeat of its start is ErrKeyConflict, not a new run.

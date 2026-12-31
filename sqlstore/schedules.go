@@ -18,6 +18,7 @@ import (
 // schedDef is a ScheduleDef as its row holds it. Zone, Fixed and Offset are a
 // backend.Zone.
 type schedDef struct {
+	Schema        journal.SavedFormat    `json:"schema"`
 	Flow          string                 `json:"flow"`
 	Name          string                 `json:"name"`
 	Expr          string                 `json:"expr"`

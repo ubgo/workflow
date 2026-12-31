@@ -2,13 +2,38 @@ package journal
 
 import (
 	"cmp"
+	"encoding/json"
+	"fmt"
+	"strconv"
 	"time"
 )
 
-// SchemaVersion is the version of the saved format this package writes. A run
-// keeps the version it was created under (RunState.Schema). The number is only
-// recorded: nothing compares it when a run is read.
+// SchemaVersion is the version of the saved format this package writes, and the highest
+// that it reads (SavedFormat). A release that adds a field raises it when an older program
+// must not write the run back without that field.
 const SchemaVersion = 1
+
+// SavedFormat is the number of the format, saved beside the state it speaks of. It is always
+// written as SchemaVersion, the one of the program that wrote last. A state with a higher
+// number is not read: this program does not know all that is in it, and would lose that when
+// it writes the state back. A store takes that as it takes a damaged state, so workers of an
+// older release leave the run to those of the newer one.
+type SavedFormat struct{}
+
+// MarshalJSON implements json.Marshaler.
+func (SavedFormat) MarshalJSON() ([]byte, error) { return []byte(strconv.Itoa(SchemaVersion)), nil }
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (*SavedFormat) UnmarshalJSON(b []byte) error {
+	var n int
+	if err := json.Unmarshal(b, &n); err != nil {
+		return err
+	}
+	if n > SchemaVersion {
+		return fmt.Errorf("journal: a newer release saved this, in format %d, and this one reads up to %d: update the program", n, SchemaVersion)
+	}
+	return nil
+}
 
 // Record is one saved call, or one kept signal. A pass finds it by Key; it
 // is saved as running before its work starts, so after a crash a running
@@ -59,7 +84,7 @@ type Record struct {
 	Snoozes     int          `json:"snoozes,omitempty"`     // how often it asked to be tried later; Tries does not count these
 	WakeAt      time.Time    `json:"wake,omitzero"`         // a sleep's end, a backoff's end, a wait's deadline
 	Reached     time.Time    `json:"reached,omitzero"`      // when a wait was first reached (SinceReached)
-	OnChildren  bool         `json:"onChildren,omitempty"`  // a wait or select that waits for the children of a Spawn too: its deadline stands still while the run stands changed
+	OnChildren  bool         `json:"onChildren,omitempty"`  // a wait or select for the children of a Spawn too: its deadline stands still while the run is changed
 	Took        string       `json:"took,omitempty"`        // the key of the signal record a wait, select or call took
 	DeliveryID  string       `json:"delivery,omitempty"`    // a kept signal: the id it was sent with; a second one with it is dropped
 	Writer      string       `json:"writer,omitempty"`      // who built Output, named when it does not decode: a version and Go type, or a signal's sender

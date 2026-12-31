@@ -96,6 +96,92 @@ func TestAnUnreadableScheduleStopsNoOther(t *testing.T) {
 	})
 }
 
+// TestRowsOfANewerReleaseStayAsTheyAre: a run, a schedule and a flow were saved in a higher
+// format, with something in it that this release does not know. It leaves each as it is, also
+// where all the rest can be read, and works them once the format is its own.
+func TestRowsOfANewerReleaseStayAsTheyAre(t *testing.T) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
+		var log bytes.Buffer
+		r := newRig(t, limited(t, time.Minute), e, clock.NewFake(time.Date(2026, 12, 31, 9, 0, 0, 0, time.UTC)), logged(&log))
+		r.claim(0, "new", "plan") // makes the rows of both flows
+		inNewFlow, newRun, other := r.create("new"), r.create("plan"), r.create("plan")
+		sched := backend.ScheduleRow{Hash: "h", Next: r.clk.Now().Add(-time.Minute),
+			Def: workflow.ScheduleDef{Flow: "plan", Name: "newer", Spec: cron.Spec{Expr: "0 * * * *"}, Input: []byte(`{}`), Revision: 1}}
+		if err := r.be.PutSchedule(r.ctx, sched, false); err != nil {
+			t.Fatal(err)
+		}
+		cells := []struct{ table, col, where, key string }{
+			{"runs", "state", "id", string(newRun)},
+			{"schedules", "def", "name", "newer"},
+			{"flows", "defaults", "name", "new"},
+		}
+		read := func(i int) (saved []byte) {
+			c := cells[i]
+			q := "SELECT " + c.col + " FROM " + e.Table(r.loc, c.table) + " WHERE " + c.where + " = " + ph(e, 1)
+			if err := r.s.DB().QueryRowContext(r.ctx, q, c.key).Scan(&saved); err != nil {
+				t.Fatal(err)
+			}
+			return saved
+		}
+		format := func(i int, from, to string) []byte {
+			c, was := cells[i], read(i)
+			now := bytes.Replace(bytes.Replace(was, []byte(`"schema":`+from), []byte(`"schema":`+to), 1), []byte(`"Schema":`+from), []byte(`"Schema":`+to), 1)
+			if bytes.Equal(was, now) {
+				t.Fatalf("setting: %s has no format %s: %s", c.table, from, was)
+			}
+			var arg any = now
+			if c.table != "runs" { // text, not bytes
+				arg = string(now)
+			}
+			q := "UPDATE " + e.Table(r.loc, c.table) + " SET " + c.col + " = " + ph(e, 1) + " WHERE " + c.where + " = " + ph(e, 2)
+			if _, err := r.s.DB().ExecContext(r.ctx, q, arg, c.key); err != nil {
+				t.Fatal(err)
+			}
+			return now
+		}
+		var newer [][]byte
+		for i := range cells {
+			newer = append(newer, format(i, "1", "2"))
+		}
+
+		cs, _, err := r.be.Claim(r.ctx, claimBy("n", time.Minute, 5, "new", "plan"))
+		if err != nil || len(cs) != 1 || cs[0].Row.ID != other {
+			t.Fatalf("claimed %d runs, %v; want the one that this release saved", len(cs), err)
+		}
+		r.finish(cs[0])
+		if rows, err := r.be.FireDue(r.ctx, 10); err != nil || len(rows) != 0 {
+			t.Errorf("due are %v, %v; want none", schedNames(rows), err)
+		}
+		if _, err := r.be.AcquireForOperator(r.ctx, newRun); err == nil || !strings.Contains(err.Error(), "format 2") {
+			t.Errorf("an operator takes the run: %v, want that it cannot be read", err)
+		}
+		for i, c := range cells {
+			if got := read(i); !bytes.Equal(got, newer[i]) {
+				t.Errorf("the row of %s was written: %s, want %s", c.table, got, newer[i])
+			}
+		}
+		if got := log.String(); !strings.Contains(got, string(newRun)) || !strings.Contains(got, "schedule=newer") || !strings.Contains(got, "flow=new") {
+			t.Errorf("the log does not name all three: %s", got)
+		}
+
+		for i := range cells {
+			format(i, "2", "1")
+		}
+		r.clk.Advance(2 * time.Minute) // a run that was passed over is looked at again a minute later
+		cs, _, err = r.be.Claim(r.ctx, claimBy("n2", time.Minute, 5, "new", "plan"))
+		got := []workflow.RunID{}
+		for _, c := range cs {
+			got = append(got, c.Row.ID)
+		}
+		if err != nil || !slices.Contains(got, inNewFlow) || !slices.Contains(got, newRun) {
+			t.Errorf("in its own format it claims %v, %v; want %s and %s", got, err, inNewFlow, newRun)
+		}
+		if rows, err := r.be.FireDue(r.ctx, 10); err != nil || len(rows) != 1 {
+			t.Errorf("in its own format due are %v, %v; want the schedule", schedNames(rows), err)
+		}
+	})
+}
+
 func schedNames(rows []backend.ScheduleRow) (out []string) {
 	for _, r := range rows {
 		out = append(out, r.Def.Name)
