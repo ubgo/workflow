@@ -94,7 +94,8 @@ func (v View) compensations(count func(Record, Stretch) bool) []compensation {
 			if !r.MayHaveGivenBack() || !count(r, s) || r.Status != StatusDone && !r.canHaveHappened(s, no) {
 				continue
 			}
-			u := compensation{Record: r, state: UndoneUnknown, first: r.Started, last: v.lastAtWork(r), firstSeq: r.Seq, where: s.Generation, try: max(s.Attempt, 1), open: !r.isKnownToBeOver()}
+			u := compensation{Record: r, state: UndoneUnknown, first: r.Started, last: v.lastAtWork(r), firstSeq: r.Seq, where: s.Generation,
+				try: max(s.Attempt, 1), open: !r.isKnownToBeOver()}
 			if r.Status == StatusDone {
 				u.state = UndoneDone
 			}
