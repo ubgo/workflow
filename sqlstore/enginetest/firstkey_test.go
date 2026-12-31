@@ -16,8 +16,8 @@ import (
 // TestFirstAdmissionsOfAKey: runs claimed by several processes ask for a
 // slot of a key no run has used yet, all at the same moment. Each makes the
 // key's row if it finds none; the losers of that race must lock the
-// winner's row, never fail on its primary key (seen by the benchmark: the
-// engine gave each loser back for 30 s).
+// winner's row, never fail on its primary key: the engine would give each loser
+// back for 30 s.
 func TestFirstAdmissionsOfAKey(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		const procs, keys = 8, 20
@@ -28,6 +28,7 @@ func TestFirstAdmissionsOfAKey(t *testing.T) {
 		for range procs {
 			bes = append(bes, e.Open(t, loc).Backend())
 		}
+		watch, met := e.Open(t, loc).DB(), 0
 		req := claimOf("first", 1)
 		for k := range keys {
 			for range procs {
@@ -58,8 +59,15 @@ func TestFirstAdmissionsOfAKey(t *testing.T) {
 					errs <- err
 				})
 			}
+			waited := func() bool { return true }
+			if e.Name == "postgres" { // SQLite has one writer at a time, and nobody to look at
+				waited = watchWaits(ctx, watch, loc)
+			}
 			close(start)
 			wg.Wait()
+			if waited() {
+				met++
+			}
 			close(errs)
 			for err := range errs {
 				if err != nil {
@@ -71,6 +79,9 @@ func TestFirstAdmissionsOfAKey(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+		}
+		if met == 0 {
+			t.Errorf("no admission waited for another's row under %d new keys: the race did not happen", keys)
 		}
 	})
 }

@@ -2,7 +2,6 @@ package enginetest_test
 
 import (
 	"context"
-	"strings"
 	"testing"
 	"time"
 
@@ -123,10 +122,15 @@ func TestClaimEndsAFamilyOfTheDead(t *testing.T) {
 			t.Fatal(err)
 		}
 		clk.Advance(20 * time.Millisecond)
-		answers := make(chan []journal.Change, 4)
-		for range cap(answers) {
-			w := e.Open(t, loc, sqlstore.WithClock(clk)).Backend()
+		var workers [4]*sqlstore.Backend
+		for i := range workers {
+			workers[i] = e.Open(t, loc, sqlstore.WithClock(clk)).Backend()
+		}
+		answers := make(chan []journal.Change, len(workers))
+		start := make(chan struct{})
+		for _, w := range workers {
 			go func() {
+				<-start
 				_, cs, err := w.Claim(ctx, backend.ClaimRequest{Node: "x", Max: 1, Lease: time.Minute, LiveWithin: time.Minute,
 					Flows: map[string]backend.ServedFlow{"else": {Versions: []backend.ServedVersion{{Version: 1}}}}})
 				if err != nil {
@@ -135,8 +139,9 @@ func TestClaimEndsAFamilyOfTheDead(t *testing.T) {
 				answers <- cs
 			}()
 		}
+		close(start)
 		var all []journal.Change
-		for range cap(answers) {
+		for range workers {
 			all = append(all, <-answers...)
 		}
 		k, okK := journal.ChangeOf(all, kid.Row.ID)
@@ -338,8 +343,8 @@ func TestAHeldChildStopsNoClaim(t *testing.T) {
 }
 
 // TestABadGroupEndStopsNoClaim: a dead cancelled run is the last open child of a
-// group whose saved ends do not decode. Its end is tried again later; the claims
-// go on.
+// group whose saved ends do not decode. The claims go on, and its end is tried again
+// later: it comes once the ends can be read.
 func TestABadGroupEndStopsNoClaim(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newDeadRig(t, e)
@@ -353,9 +358,18 @@ func TestABadGroupEndStopsNoClaim(t *testing.T) {
 		if _, err := r.be.Cancel(r.ctx, b.ID); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := r.s.DB().Exec("UPDATE "+strings.TrimSuffix(e.Table(r.loc, "runs"), "runs")+"group_ends SET data = "+ph(e, 1), []byte("not json")); err != nil {
+		ends := e.Table(r.loc, "group_ends")
+		var saved []byte
+		if err := r.s.DB().QueryRowContext(r.ctx, "SELECT data FROM "+ends).Scan(&saved); err != nil {
 			t.Fatal(err)
 		}
+		write := func(data []byte) {
+			t.Helper()
+			if _, err := r.s.DB().ExecContext(r.ctx, "UPDATE "+ends+" SET data = "+ph(e, 1), data); err != nil {
+				t.Fatal(err)
+			}
+		}
+		write([]byte("not json"))
 		r.clk.Advance(2 * time.Minute)
 		due := planRun()
 		r.add(due)
@@ -368,6 +382,14 @@ func TestABadGroupEndStopsNoClaim(t *testing.T) {
 		}
 		if got := r.status(due.ID); got != journal.RunRunning {
 			t.Errorf("the healthy due run is %s after 3 claims", got)
+		}
+		if got := r.status(b.ID); got != journal.RunRunning {
+			t.Errorf("the dead run is %s though its group cannot be read, want running", got)
+		}
+		write(saved)
+		r.other(0)
+		if got := r.status(b.ID); got != journal.RunCancelled {
+			t.Errorf("the dead run is %s once its group can be read, want cancelled", got)
 		}
 	})
 }

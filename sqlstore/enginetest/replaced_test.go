@@ -84,8 +84,10 @@ func TestANewChildAsksToBeWoken(t *testing.T) {
 // write is aborted for a deadlock, and the start asked again has its answer.
 func TestNewChildrenTakeOneLockOrder(t *testing.T) {
 	r := newDeadRig(t, enginetest.PostgresOnly(t))
+	const rounds = 16
+	watch, met := r.e.Open(t, r.loc).DB(), 0
 	before := enginetest.Deadlocks()
-	for round := range 16 {
+	for round := range rounds {
 		var kids []backend.Claimed
 		x := r.replace(func(old backend.Claimed) { kids = r.take(r.spawn(old, "m#0", 8, nil)...) })
 		start := make(chan struct{})
@@ -106,8 +108,12 @@ func TestNewChildrenTakeOneLockOrder(t *testing.T) {
 				t.Errorf("round %d: the start: %v", round, err)
 			}
 		})
+		waited := watchWaits(r.ctx, watch, r.loc)
 		close(start)
 		wg.Wait()
+		if waited() {
+			met++
+		}
 		if c, err := x.anew(); !errors.Is(err, journal.ErrUnsettled) { // they ended after the operator's yes, done
 			t.Fatalf("round %d: the start asked again: %+v, %v; want the question what became of the old runs", round, c, err)
 		}
@@ -117,6 +123,9 @@ func TestNewChildrenTakeOneLockOrder(t *testing.T) {
 	}
 	if n := enginetest.Deadlocks() - before; n != 0 {
 		t.Fatalf("%d deadlocks: the writes do not take one lock order", n)
+	}
+	if met == 0 {
+		t.Errorf("no write waited for another in %d rounds: the race did not happen", rounds)
 	}
 }
 

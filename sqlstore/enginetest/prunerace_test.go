@@ -16,9 +16,9 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// TestPrunesAtOnce (Postgres): every worker prunes, so four
-// do at once, over parents with children and makers with kept runs. None waits
-// for another, none fails, and nothing is left but the kept keys.
+// TestPrunesAtOnce (Postgres): every worker prunes, so four do at once, over
+// parents with children and makers with kept runs. None fails, and nothing is left
+// but the kept keys. That a prune waits for nobody is TestPruneBesideHeldRuns.
 func TestPrunesAtOnce(t *testing.T) {
 	e := enginetest.PostgresOnly(t)
 	r := newPruneRig(t, e)
@@ -39,11 +39,16 @@ func TestPrunesAtOnce(t *testing.T) {
 	q("UPDATE "+runs+" SET made_by = 'c' || (substr(id, 2)::int - 2 * $1), keep_key = 1, key_hash = 'h' || id, key_ref = 'h' || id WHERE id LIKE 'c%' AND substr(id, 2)::int > 2 * $1", n)
 	q("UPDATE " + runs + " SET ended_at = ended_at + (hashtext(id) % 1000)")
 	r.clk.Advance(time.Hour)
+	var bes [4]*sqlstore.Backend
+	for i := range bes {
+		bes[i] = e.Open(t, r.loc, sqlstore.WithClock(r.clk)).Backend()
+	}
 	before := enginetest.Deadlocks()
+	start := make(chan struct{})
 	var wg sync.WaitGroup
-	for range 4 {
-		be := e.Open(t, r.loc, sqlstore.WithClock(r.clk)).Backend()
+	for _, be := range bes {
 		wg.Go(func() {
+			<-start
 			for range 3 {
 				if _, err := be.Prune(r.ctx, backend.PruneRequest{Before: r.clk.Now(), N: 500}); err != nil {
 					t.Errorf("prune: %v", err)
@@ -51,6 +56,7 @@ func TestPrunesAtOnce(t *testing.T) {
 			}
 		})
 	}
+	close(start)
 	wg.Wait()
 	for range 20 {
 		if r.countRuns("pruned = 0") == 0 {

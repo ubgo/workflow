@@ -2,6 +2,7 @@ package enginetest_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strconv"
 	"sync"
@@ -70,11 +71,28 @@ func newOldTree(r *rig) oldTree {
 	return o
 }
 
-// TestChildStartsTakeOneLockOrder (Postgres): a parent asks for a child again while the runs its old attempt
-// left below it end. The start, refused or not, cancels them, so it locks
-// them bottom-up before the parent, as each end below goes up, and no write is
-// aborted for a deadlock. Every start
-// comes to its answer.
+// watchWaits looks for statements on the tables of loc that wait for a lock, on
+// Postgres. The answer ends the watch, and says whether there was one: writes that
+// never met prove nothing about the order of their locks.
+func watchWaits(ctx context.Context, db *sql.DB, loc string) (met func() bool) {
+	ctx, stop := context.WithCancel(ctx)
+	saw := make(chan bool, 1)
+	go func() {
+		for ctx.Err() == nil { // the question is a round trip: nothing else lies between two
+			if n, err := lockWaits(ctx, db, loc); err == nil && n > 0 {
+				saw <- true
+				return
+			}
+		}
+		saw <- false
+	}()
+	return func() bool { stop(); return <-saw }
+}
+
+// TestChildStartsTakeOneLockOrder (Postgres): a parent asks for a child again while
+// the runs its old attempt left below it end. The start, refused or not, cancels
+// them, so it locks them bottom-up before the parent, as each end below goes up, and
+// no write is aborted for a deadlock. Every start comes to its answer.
 func TestChildStartsTakeOneLockOrder(t *testing.T) {
 	dsn := enginetest.PostgresDSN(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
@@ -83,6 +101,7 @@ func TestChildStartsTakeOneLockOrder(t *testing.T) {
 	store := newRig(t, ctx, e, nil)
 	be := store.be
 	const rounds = 24
+	watch, met := e.Open(t, store.loc).DB(), 0
 	before := enginetest.Deadlocks()
 	for r := range rounds {
 		refused := r%2 == 0
@@ -113,8 +132,12 @@ func TestChildStartsTakeOneLockOrder(t *testing.T) {
 			})
 		}
 		wg.Go(func() { <-start; ask() })
+		waited := watchWaits(ctx, watch, store.loc)
 		close(start)
 		wg.Wait()
+		if waited() {
+			met++
+		}
 		if t.Failed() {
 			return
 		}
@@ -138,6 +161,9 @@ func TestChildStartsTakeOneLockOrder(t *testing.T) {
 	if got := enginetest.Deadlocks() - before; got != 0 {
 		t.Fatalf("%d deadlocks in %d rounds of a child start racing the ends below the child: the writes do not take one lock order", got, rounds)
 	}
+	if met == 0 {
+		t.Errorf("no write waited for another in %d rounds: the race did not happen", rounds)
+	}
 }
 
 // TestResetTakesOneLockOrder (Postgres): an operator resets a
@@ -153,6 +179,7 @@ func TestResetTakesOneLockOrder(t *testing.T) {
 	store := newRig(t, ctx, e, nil)
 	be := store.be
 	const rounds, kids = 16, 20
+	watch, met := e.Open(t, store.loc).DB(), 0
 	before := enginetest.Deadlocks()
 	for r := range rounds {
 		p := planRun()
@@ -199,8 +226,12 @@ func TestResetTakesOneLockOrder(t *testing.T) {
 				}
 			})
 		}
+		waited := watchWaits(ctx, watch, store.loc)
 		close(start)
 		wg.Wait()
+		if waited() {
+			met++
+		}
 		if _, _, err := be.CancelMatching(ctx, backend.RunQuery{Flow: "plan"}); err != nil {
 			t.Fatal(err)
 		}

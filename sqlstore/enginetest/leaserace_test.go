@@ -17,7 +17,7 @@ import (
 // Claims, renewals that come too late, settles, give-backs, cancels, operators
 // and lost claim replies race on few runs from four stores. Every run ends, one
 // end alone is taken, and no lease writes once a later one was handed out before
-// the write began.
+// the write began. A write that is refused is refused for its lease.
 func TestLeasesRaceAndEachRunEndsOnce(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Second)
@@ -37,6 +37,7 @@ func TestLeasesRaceAndEachRunEndsOnce(t *testing.T) {
 			}
 		}
 		var mu sync.Mutex
+		var claims, stale int
 		newest, ends := map[workflow.RunID]string{}, map[workflow.RunID]int{}
 		later := func(a, b string) bool { return len(a) > len(b) || len(a) == len(b) && a > b }
 		note := func(id workflow.RunID, tok string) {
@@ -61,8 +62,18 @@ func TestLeasesRaceAndEachRunEndsOnce(t *testing.T) {
 				}
 			}
 		}
+		// lost notes a write that was not taken.
+		lost := func(what string, err error) {
+			switch {
+			case errors.Is(err, journal.ErrLeaseLost):
+				mu.Lock()
+				stale++
+				mu.Unlock()
+			case ctx.Err() == nil:
+				t.Errorf("a %s: %v", what, err)
+			}
+		}
 		open := func() bool { mu.Lock(); defer mu.Unlock(); return len(ends) < runs && ctx.Err() == nil }
-		var claims, stale int
 		var wg sync.WaitGroup
 		for w := range 8 {
 			be := bes[w%stores]
@@ -95,6 +106,8 @@ func TestLeasesRaceAndEachRunEndsOnce(t *testing.T) {
 						err := be.Put(ctx, id, c.Lease, journal.Record{Key: "a#0", ID: "a", Kind: journal.KindRun, Status: journal.StatusDone, Attempt: 1})
 						if err == nil {
 							took(id, tok, before, "record")
+						} else {
+							lost("record", err)
 						}
 						set := journal.Settlement{Run: id, Status: journal.RunDone}
 						if rand.IntN(3) > 0 {
@@ -106,9 +119,7 @@ func TestLeasesRaceAndEachRunEndsOnce(t *testing.T) {
 							took(id, tok, before, "settle")
 							count(ch)
 						} else {
-							mu.Lock()
-							stale++
-							mu.Unlock()
+							lost("settle", err)
 						}
 					}
 				}
@@ -137,6 +148,9 @@ func TestLeasesRaceAndEachRunEndsOnce(t *testing.T) {
 				t.Errorf("run %s ended %d times: %s, %v", id, ends[id], row.Status, err)
 			}
 		}
-		t.Logf("%d claims, %d stale settles refused", claims, stale)
+		t.Logf("%d claims, %d late writes refused", claims, stale)
+		if stale == 0 {
+			t.Error("no write came after its lease was over: the race did not happen")
+		}
 	})
 }

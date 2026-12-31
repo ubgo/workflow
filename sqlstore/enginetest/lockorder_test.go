@@ -87,9 +87,11 @@ func TestCancelAndChildEndsTakeOneLockOrder(t *testing.T) {
 	}
 	runWorker(t, ctx, w)
 
+	watch, met := e.Open(t, loc).DB(), 0
 	before := enginetest.Deadlocks()
 	for r := range rounds {
 		h, letGo := f.start(t, ctx, eng, kids, slots-2) // most slots run a child; the rest of the children are queued
+		waited := watchWaits(ctx, watch, loc)
 		var wg sync.WaitGroup
 		wg.Go(letGo)
 		wg.Go(func() {
@@ -102,6 +104,9 @@ func TestCancelAndChildEndsTakeOneLockOrder(t *testing.T) {
 			info, err := h.Info(ctx)
 			return err == nil && (info.Status == workflow.StatusCancelled || info.Status == workflow.StatusDone)
 		})
+		if waited() {
+			met++
+		}
 	}
 	liveKids := "SELECT COUNT(*) FROM " + e.Table(loc, "runs") + " WHERE flow = 'lo-kid' AND status NOT IN ('done', 'cancelled')"
 	until(t, ctx, "every child to end: cancelled, or done when its end came first", func() bool {
@@ -111,6 +116,9 @@ func TestCancelAndChildEndsTakeOneLockOrder(t *testing.T) {
 	})
 	if got := enginetest.Deadlocks() - before; got != 0 {
 		t.Fatalf("%d deadlocks in %d rounds of a cancel racing %d child ends: the writes do not take one lock order", got, rounds, kids)
+	}
+	if met == 0 {
+		t.Errorf("no write waited for another in %d rounds: the race did not happen", rounds)
 	}
 }
 
@@ -186,8 +194,10 @@ func TestAdmitLocksTheSubtreeFirst(t *testing.T) {
 	}
 	release := holdRow(t, r.s.DB(), r.loc+"runs", kid.ID)
 	done := make(chan error, 1)
+	admitted := false
 	go func() {
-		_, _, err := r.be.Admit(r.ctx, backend.Admission{Run: p.Row.ID, Lease: p.Lease, Keys: []journal.LimitKey{{Key: "lim", Max: 1}}})
+		ok, _, err := r.be.Admit(r.ctx, backend.Admission{Run: p.Row.ID, Lease: p.Lease, Keys: []journal.LimitKey{{Key: "lim", Max: 1}}})
+		admitted = ok
 		done <- err
 	}()
 	r.blocked(1)
@@ -198,6 +208,9 @@ func TestAdmitLocksTheSubtreeFirst(t *testing.T) {
 	}
 	if root {
 		t.Errorf("Admit waits for the child with the run locked")
+	}
+	if up, below := r.status(p.Row.ID), r.status(kid.ID); admitted || up != journal.RunCancelled || below != journal.RunCancelled {
+		t.Errorf("admitted %v, the run is %s and its child %s; want a refusal that cancels both", admitted, up, below)
 	}
 }
 
@@ -241,7 +254,8 @@ func TestReadsWithoutALockAreOneMoment(t *testing.T) {
 			}
 		}
 		again(d, journal.FromBody)
-		reset := func() { again(g, "d#0") }
+		resets := 0
+		reset := func() { resets++; again(g, "d#0") }
 		tr := &before{part: "UNION ALL", arg: string(d)}
 		if when == "between" {
 			tr.fn = reset
@@ -259,6 +273,9 @@ func TestReadsWithoutALockAreOneMoment(t *testing.T) {
 		}
 		if !errors.Is(err, journal.ErrUnsettled) {
 			t.Errorf("reset %s: %+v, %v; want the question what became of the old runs", when, c, err)
+		}
+		if (when != "never") != (resets == 1) {
+			t.Errorf("reset %s: it ran %d times: the start no longer reads D in the statement this test waits for", when, resets)
 		}
 	}
 }

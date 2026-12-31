@@ -192,7 +192,8 @@ func TestADeadEndPassesOverARestartedChild(t *testing.T) {
 // parent: a claim may take it.
 func TestARunStartedAgainIsNotHeldDown(t *testing.T) {
 	e := enginetest.PostgresOnly(t)
-	for range 3 { // a machine that is slow here lets the hold give up its wait, which proves nothing
+	met := 0
+	for round := 0; met < 3 && round < 9; round++ { // a machine that is slow here lets the hold give up its wait, which proves nothing
 		r := newDeadRig(t, e)
 		top, mid, _ := r.between(250)
 		var state []byte
@@ -213,6 +214,9 @@ func TestARunStartedAgainIsNotHeldDown(t *testing.T) {
 			_, _, err := r.be.Claim(r.ctx, claimBy("n2", time.Minute, 0, "else"))
 			return err
 		})
+		if r.waiting() > 0 {
+			met++
+		}
 		if err := tx.Commit(); err != nil {
 			t.Fatal(err)
 		}
@@ -223,6 +227,9 @@ func TestARunStartedAgainIsNotHeldDown(t *testing.T) {
 		if s, left := r.status(top.Row.ID), r.countRuns("id = '"+string(mid)+"' AND status = 'waiting' AND dead_at IS NULL"); s != journal.RunCancelled || left != 1 {
 			t.Fatalf("the dead run is %s, the one started again is free: %v; want cancelled, and true", s, left == 1)
 		}
+	}
+	if met == 0 {
+		t.Error("no claim waited for the run that was started again: this test shows nothing")
 	}
 }
 
@@ -383,9 +390,10 @@ func TestLiveAndMoveReadOnePin(t *testing.T) {
 	}
 }
 
-// TestAWideDeadFamilyEnds: a dead cancelled run has more children
-// than one claim can end in its time. Each claim keeps what it did and still
-// hands out the worker's own run, and every end is answered once.
+// TestAWideDeadFamilyEnds: a dead cancelled run has 2,000 children, more than one
+// claim ends in its time on most machines (the log says how many claims it took).
+// Each claim keeps what it did and still hands out the worker's own run, and every
+// end is answered once.
 func TestAWideDeadFamilyEnds(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newDeadRig(t, e)
@@ -405,7 +413,9 @@ func TestAWideDeadFamilyEnds(t *testing.T) {
 		}
 		r.clk.Advance(2 * time.Minute)
 		ended := map[workflow.RunID]int{}
+		claims := 0
 		for i := 0; r.status(p.Row.ID) == journal.RunRunning; i++ {
+			claims++
 			due := planRun()
 			r.add(due)
 			ctx, cancel := context.WithTimeout(r.ctx, 6*time.Second)
@@ -421,6 +431,7 @@ func TestAWideDeadFamilyEnds(t *testing.T) {
 				ended[c.Run]++
 			}
 		}
+		t.Logf("the family ended in %d claims", claims)
 		for id, k := range ended {
 			if k != 1 {
 				t.Fatalf("the end of %s was answered %d times", id, k)

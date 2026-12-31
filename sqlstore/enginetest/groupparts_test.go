@@ -278,6 +278,9 @@ func TestGroupsCloseOnceUnderRaces(t *testing.T) {
 			}
 		}
 		t.Logf("%d of %d resumes came before the group closed", resumed, parents*bad)
+		if resumed == 0 && e.Name == "postgres" {
+			t.Error("no resume came before its group closed: only one of the two orders was tried")
+		}
 	})
 }
 
@@ -445,6 +448,9 @@ func TestPartsFillAtTheSameMoment(t *testing.T) {
 					}
 				}()
 				close(start)
+				if p == 1 { // here the reset comes first for sure
+					both.Wait()
+				}
 				close(g.open)
 				both.Wait()
 			}()
@@ -476,6 +482,9 @@ func TestPartsFillAtTheSameMoment(t *testing.T) {
 			}
 		}
 		t.Logf("%d of %d resets came before the group closed", accepted, groups/2)
+		if !gates[1].resetOK {
+			t.Error("a reset beside an open group was refused")
+		}
 	})
 }
 
