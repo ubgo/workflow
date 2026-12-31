@@ -28,6 +28,7 @@ type bank struct {
 func newBank() *bank                 { return &bank{charges: map[string]bool{}, voids: map[string]bool{}} }
 func (b *bank) l(s string, a ...any) { b.log = append(b.log, fmt.Sprintf(s, a...)) }
 func (b *bank) charge(k string) {
+	defer changed() // after the unlock
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if stands, ok := b.charges[k]; ok {
@@ -179,7 +180,7 @@ func TestForwardChargeBetweenTwoCompensations(t *testing.T) {
 				k, _ := workflow.CallKey(ctx)
 				b.void(k)
 				close(release)
-				if !within(waitMax, func() bool { return b.standing() == 1 && r.runsOf("rb-tip")[0].Status == journal.RunDone }) {
+				if !within(ctx, waitMax, func() bool { return b.standing() == 1 && r.runsOf("rb-tip")[0].Status == journal.RunDone }) {
 					t.Error("the tip was not charged")
 				}
 				return out{}, nil

@@ -12,7 +12,6 @@ import (
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
-	"github.com/ubgo/workflow/memory"
 )
 
 // misbehaviour is what a faulty Backend method does on its first call.
@@ -29,7 +28,7 @@ func (m misbehaviour) String() string { return [...]string{"fails", "panics", "h
 
 // faulty wraps memory; the method it names misbehaves on its first call.
 type faulty struct {
-	*memory.Backend
+	*Backend
 	method string
 	how    misbehaviour
 	hit    atomic.Bool
@@ -299,7 +298,7 @@ func scheduleMisbehaves(t *testing.T, method string, how misbehaviour) {
 // childFaulty wraps memory; the child-start call it names (Create of a
 // child, Deliver, Cancel) misbehaves once, the first time a pass makes it.
 type childFaulty struct {
-	*memory.Backend
+	*Backend
 	method string
 	how    misbehaviour
 	hit    atomic.Bool

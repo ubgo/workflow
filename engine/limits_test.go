@@ -15,7 +15,6 @@ import (
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/engine/limits"
 	"github.com/ubgo/workflow/journal"
-	"github.com/ubgo/workflow/memory"
 )
 
 // gauge counts the bodies inside a section at once and the most seen.
@@ -25,6 +24,7 @@ type gauge struct {
 }
 
 func (g *gauge) in() {
+	defer changed() // after the unlock
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.now++
@@ -49,7 +49,7 @@ func (g *gauge) sit(ctx context.Context, b *looks) {
 	g.in()
 	defer g.out()
 	from := b.of("n")
-	within(waitMax, func() bool { return g.max() > 1 || b.of("n") >= from+3 || ctx.Err() != nil })
+	within(ctx, waitMax, func() bool { return g.max() > 1 || b.of("n") >= from+3 })
 }
 
 // busy is a flow whose one call sits in the gauge.
@@ -493,7 +493,7 @@ func TestAWaitForOnesOwnParentIsForEver(t *testing.T) {
 // worker that asked for it, and counts the admissions. asks makes every claim
 // leave NoLimits unsaid, so the worker asks for an admission as it always may.
 type afterClaim struct {
-	*memory.Backend
+	*Backend
 	asks   bool
 	once   sync.Once
 	then   func(backend.Claimed)

@@ -103,7 +103,7 @@ func TestNoWorkerStartsATryPastUntil(t *testing.T) {
 func TestAWaitForASlotIsNoLateTry(t *testing.T) {
 	r := newFakeRig(t, engine.Lease(100*time.Hour)) // a keeps the slot over the jump
 	free, began := make(chan struct{}), make(chan string, 3)
-	var tries atomic.Int32
+	var tries toldCount
 	fl := workflow.Define("slot", func(_ workflow.Ctx, in string) (string, error) {
 		began <- in
 		if in == "a" {

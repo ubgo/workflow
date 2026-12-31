@@ -22,7 +22,7 @@ import (
 // (another child was still stopping) and the interceptor would now say yes.
 func TestRefusalIsFinal(t *testing.T) {
 	var after atomic.Bool
-	var refusals atomic.Int32
+	var refusals toldCount
 	icp := func(ctx context.Context, q workflow.StartRequest, next startNext) (workflow.RunRef, error) {
 		if q.Flow == "rr-kid" && strings.Contains(string(q.Input), `"b"`) && after.Load() && refusals.Add(1) == 1 {
 			return workflow.RunRef{}, errBlocked
@@ -31,7 +31,8 @@ func TestRefusalIsFinal(t *testing.T) {
 	}
 	r := newRig(t, engine.InterceptStart(icp), engine.Lease(5*time.Second))
 	entered, release := make(chan struct{}, 9), make(chan struct{})
-	var aTries, bAfter, took atomic.Int32
+	var aTries, bAfter atomic.Int32
+	var took toldCount
 	kid := workflow.Define("rr-kid", func(ctx workflow.Ctx, v in) (out, error) {
 		return workflow.Run(ctx, "work", func(ctx context.Context) (out, error) {
 			if v.ID == "a" && aTries.Add(1) == 1 {

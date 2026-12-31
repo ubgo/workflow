@@ -25,10 +25,10 @@ import (
 type rig struct {
 	t   *testing.T
 	ctx context.Context
-	be  *memory.Backend
+	be  *Backend
 	eng *engine.Engine
 	log *syncBuf
-	fk  *clock.Fake // nil: the real clock
+	fk  *fakeClock // nil: the real clock
 }
 
 type syncBuf struct {
@@ -37,6 +37,7 @@ type syncBuf struct {
 }
 
 func (s *syncBuf) Write(p []byte) (int, error) {
+	defer changed() // after the unlock
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.b.Write(p)
@@ -56,7 +57,7 @@ func newRig(t *testing.T, opts ...engine.Option) *rig {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)
-	r := &rig{t: t, ctx: ctx, be: memory.New(), log: &syncBuf{}}
+	r := &rig{t: t, ctx: ctx, be: newBackend(), log: &syncBuf{}}
 	r.eng = engine.New(r.be, append([]engine.Option{engine.Poll(10 * time.Millisecond), logTo(r.log)}, opts...)...)
 	return r
 }
@@ -69,8 +70,8 @@ func newFakeRig(t *testing.T, opts ...engine.Option) *rig {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)
-	fk := clock.NewFake(epoch)
-	r := &rig{t: t, ctx: ctx, be: memory.New(memory.WithClock(fk)), log: &syncBuf{}, fk: fk}
+	fk := &fakeClock{clock.NewFake(epoch)}
+	r := &rig{t: t, ctx: ctx, be: newBackend(memory.WithClock(fk)), log: &syncBuf{}, fk: fk}
 	r.eng = r.engine(opts...)
 	return r
 }
@@ -172,33 +173,173 @@ func (r *rig) status(ref workflow.RunRef) workflow.RunStatus {
 	return row.Status
 }
 
-// eventually polls cond for up to 10 seconds.
+// eventually waits up to 10 seconds until cond holds: see within.
 func (r *rig) eventually(what string, cond func() bool) {
 	r.t.Helper()
-	if !within(10*time.Second, cond) {
-		r.t.Fatalf("timed out waiting for %s", what)
+	if !within(r.ctx, 10*time.Second, cond) {
+		r.t.Fatalf("timed out waiting for %s (it holds now: %v)", what, cond())
 	}
 }
 
-// within polls cond until it holds, and reports whether it did before limit was
-// over. A step, a backend or an observer calls it, which may not end the test
-// as eventually does. Its pause is what keeps every wait here from spinning.
-func within(limit time.Duration, cond func() bool) bool {
-	for end := time.Now().Add(limit); !cond(); time.Sleep(2 * time.Millisecond) {
-		if time.Now().After(end) {
+// within waits until cond holds, and reports whether it did before limit was
+// over or ctx ended. It asks cond again at each change something here told of, and at no
+// other time: what cond reads must tell (changed, a toldCount, a toldFlag, a Backend, a
+// syncBuf, an observer of notices), or the wait ends at its limit. A step, a
+// backend or an observer calls it, which may not end the test as eventually
+// does.
+func within(ctx context.Context, limit time.Duration, cond func() bool) bool {
+	over := time.After(limit)
+	for {
+		next := news.next() // before cond looks: a change after its look is not missed
+		if cond() {
+			return true
+		}
+		select {
+		case <-next:
+		case <-ctx.Done():
+			return false
+		case <-over:
 			return false
 		}
 	}
-	return true
+}
+
+// news is where everything a test waits on tells of its changes.
+var news broadcast
+
+// changed tells every wait to look again.
+func changed() { news.tell() }
+
+// broadcast wakes all who wait for the next change.
+type broadcast struct {
+	mu sync.Mutex
+	ch chan struct{} // nil: nobody waits
+}
+
+// next returns a channel that is closed at the next tell.
+func (b *broadcast) next() <-chan struct{} {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.ch == nil {
+		b.ch = make(chan struct{})
+	}
+	return b.ch
+}
+
+func (b *broadcast) tell() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.ch != nil {
+		close(b.ch)
+		b.ch = nil
+	}
+}
+
+// toldCount is a counter that tells when it grows.
+type toldCount struct{ n atomic.Int64 }
+
+func (c *toldCount) Load() int64 { return c.n.Load() }
+func (c *toldCount) Add(d int64) int64 {
+	defer changed()
+	return c.n.Add(d)
+}
+
+// toldFlag is a bool that tells when it is set.
+type toldFlag struct{ v atomic.Bool }
+
+func (f *toldFlag) Load() bool { return f.v.Load() }
+func (f *toldFlag) Store(v bool) {
+	f.v.Store(v)
+	changed()
+}
+
+// fakeClock is a clock.Fake that tells when a timer is set or stopped: who
+// waits for the clock is ready to be moved on.
+type fakeClock struct{ *clock.Fake }
+
+func (c *fakeClock) NewTimer(d time.Duration) clock.Timer {
+	defer changed()
+	return fakeTimer{c.Fake.NewTimer(d)}
+}
+
+type fakeTimer struct{ clock.Timer }
+
+func (t fakeTimer) Stop() bool {
+	defer changed()
+	return t.Timer.Stop()
+}
+
+// Backend is the memory backend, which tells of each write. A claim that found
+// nothing changed nothing, and is not told: see looks.
+type Backend struct{ *memory.Backend }
+
+func newBackend(opts ...memory.Option) *Backend { return &Backend{memory.New(opts...)} }
+
+func (b *Backend) Create(ctx context.Context, runs ...backend.NewRun) ([]backend.Created, error) {
+	defer changed()
+	return b.Backend.Create(ctx, runs...)
+}
+
+func (b *Backend) Claim(ctx context.Context, q backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
+	got, cs, err := b.Backend.Claim(ctx, q)
+	if len(got)+len(cs) > 0 {
+		changed()
+	}
+	return got, cs, err
+}
+
+func (b *Backend) Settle(ctx context.Context, l journal.Lease, s journal.Settlement) ([]journal.Change, error) {
+	defer changed()
+	return b.Backend.Settle(ctx, l, s)
+}
+
+func (b *Backend) Put(ctx context.Context, run workflow.RunID, l journal.Lease, recs ...journal.Record) error {
+	defer changed()
+	return b.Backend.Put(ctx, run, l, recs...)
+}
+
+func (b *Backend) Admit(ctx context.Context, a backend.Admission) (bool, []journal.Change, error) {
+	defer changed()
+	return b.Backend.Admit(ctx, a)
+}
+
+func (b *Backend) Reset(ctx context.Context, run workflow.RunID, l journal.Lease, req journal.ResetRequest) ([]journal.Change, error) {
+	defer changed()
+	return b.Backend.Reset(ctx, run, l, req)
+}
+
+func (b *Backend) Deliver(ctx context.Context, run workflow.RunID, sig journal.Record) ([]journal.Change, error) {
+	defer changed()
+	return b.Backend.Deliver(ctx, run, sig)
+}
+
+func (b *Backend) Resume(ctx context.Context, run workflow.RunID) ([]journal.Change, error) {
+	defer changed()
+	return b.Backend.Resume(ctx, run)
+}
+
+func (b *Backend) Cancel(ctx context.Context, run workflow.RunID) ([]journal.Change, error) {
+	defer changed()
+	return b.Backend.Cancel(ctx, run)
+}
+
+func (b *Backend) CancelMatching(ctx context.Context, q backend.RunQuery) (int, []journal.Change, error) {
+	defer changed()
+	return b.Backend.CancelMatching(ctx, q)
+}
+
+func (b *Backend) Advance(ctx context.Context, flow, name string, prev, next, tick time.Time, run workflow.RunID) (bool, error) {
+	defer changed()
+	return b.Backend.Advance(ctx, flow, name, prev, next, tick, run)
 }
 
 // looks is a backend that counts the claims that begin: a worker's looks for
 // work. A test that says a worker does not do a thing waits for a few of its
 // looks, however long they take, and not for a time.
 type looks struct {
-	*memory.Backend
-	begun atomic.Int64
-	full  atomic.Int64 // looks with no room to claim into: every slot taken, or a drain
+	*Backend
+	begun toldCount
+	full  toldCount // looks with no room to claim into: every slot taken, or a drain
 	mu    sync.Mutex
 	by    map[string]int // begun, by node
 }
@@ -214,6 +355,7 @@ func (b *looks) Claim(ctx context.Context, q backend.ClaimRequest) ([]backend.Cl
 	}
 	b.by[q.Node]++
 	b.mu.Unlock()
+	changed()
 	return b.Backend.Claim(ctx, q)
 }
 
@@ -228,7 +370,7 @@ func (b *looks) of(node string) int {
 func (b *looks) more(ctx context.Context, n int, nodes ...string) bool {
 	for _, node := range nodes {
 		from := b.of(node)
-		if !within(waitMax, func() bool { return b.of(node) >= from+n || ctx.Err() != nil }) || ctx.Err() != nil {
+		if !within(ctx, waitMax, func() bool { return b.of(node) >= from+n }) {
 			return false
 		}
 	}

@@ -8,7 +8,6 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/journal"
-	"github.com/ubgo/workflow/memory"
 )
 
 type traceKey struct{}
@@ -16,7 +15,7 @@ type traceKey struct{}
 // failingReset is a backend whose Reset fails, after it ran before, and that
 // keeps the ctx each give-back came with.
 type failingReset struct {
-	*memory.Backend
+	*Backend
 	before   func()
 	giveBack []gaveBack
 }

@@ -105,7 +105,7 @@ var shFlow = workflow.Define("sh", func(workflow.Ctx, in) (out, error) { return 
 // endsFirst is a store in which the run a signal goes to ends just before the
 // signal comes.
 type endsFirst struct {
-	*memory.Backend
+	*Backend
 	came  []workflow.RunID     // where a signal went
 	after func(journal.Record) // then, before the signal's own write
 }
@@ -240,7 +240,7 @@ func TestKeyConflictNamesTheRun(t *testing.T) {
 
 // endsAtConflict ends the run that holds a key right after a start was refused
 // for it.
-type endsAtConflict struct{ *memory.Backend }
+type endsAtConflict struct{ *Backend }
 
 func (b *endsAtConflict) Create(ctx context.Context, runs ...backend.NewRun) ([]backend.Created, error) {
 	cs, err := b.Backend.Create(ctx, runs...)
@@ -260,7 +260,7 @@ var (
 // cutClock is a store whose first read of the clock is cut off by the stop and
 // answers as a driver may: with a timeout of its own, not with the ctx's error.
 type cutClock struct {
-	*memory.Backend
+	*Backend
 	stop context.CancelCauseFunc
 }
 
@@ -275,7 +275,7 @@ func (b *cutClock) Now(ctx context.Context) (time.Time, error) {
 func TestAStopDuringTheStartNamesItsCause(t *testing.T) {
 	ctx, stop := context.WithCancelCause(t.Context())
 	defer stop(nil)
-	w := engine.New(&cutClock{memory.New(), stop}).Worker()
+	w := engine.New(&cutClock{newBackend(), stop}).Worker()
 	if err := w.Register(workflow.Define("stopped", func(workflow.Ctx, in) (int, error) { return 1, nil })); err != nil {
 		t.Fatal(err)
 	}

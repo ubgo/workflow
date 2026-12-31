@@ -12,7 +12,6 @@ import (
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
-	"github.com/ubgo/workflow/memory"
 )
 
 // statuses are the statuses a run's notices named, in order.
@@ -176,7 +175,7 @@ func TestContinueIsTold(t *testing.T) {
 // cutOff is a backend its worker cannot renew or settle through, as after a
 // network cut.
 type cutOff struct {
-	*memory.Backend
+	*Backend
 	cut atomic.Bool
 }
 
@@ -251,10 +250,11 @@ func TestOneWriteTellsEveryRun(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			var ns notices
-			r := newRig(t, engine.Observe(func(o journal.Observed) {
+			var r *rig
+			r = newRig(t, engine.Observe(func(o journal.Observed) {
 				if o.Status == journal.RunQueued {
 					// whoever woke the run tells it late: after the pass it woke
-					within(waitMax, func() bool { return ns.count(o.Run, journal.RunRunning) >= 2 })
+					within(r.ctx, waitMax, func() bool { return ns.count(o.Run, journal.RunRunning) >= 2 })
 				}
 				ns.observe(o)
 			}))

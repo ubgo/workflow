@@ -13,12 +13,11 @@ import (
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
-	"github.com/ubgo/workflow/memory"
 )
 
 // renewer wraps memory and answers the first pass's renewals with fn.
 type renewer struct {
-	*memory.Backend
+	*Backend
 	first atomic.Bool // set while the first pass runs
 	calls atomic.Int32
 	fn    func(ctx context.Context) error
@@ -128,7 +127,7 @@ func TestObserverPanicAfterSettle(t *testing.T) {
 
 // beats is a memory backend that counts heartbeats and may refuse them.
 type beats struct {
-	*memory.Backend
+	*Backend
 	n, left atomic.Int64
 	fail    bool
 	last    atomic.Pointer[backend.NodeInfo]
@@ -262,7 +261,8 @@ func TestLeaseFenceWhileRenewIgnoresItsCtx(t *testing.T) {
 	r := newRig(t)
 	be := &renewer{Backend: r.be, fn: func(context.Context) error { <-stuck; return context.DeadlineExceeded }}
 	be.first.Store(true)
-	var running, most, entered atomic.Int32
+	var running, entered toldCount
+	var most atomic.Int64
 	fl := workflow.Define("deaf", func(ctx workflow.Ctx, v in) (out, error) {
 		return workflow.Run(ctx, "pay", func(c context.Context) (out, error) {
 			entered.Add(1)
@@ -298,7 +298,7 @@ func TestLeaseFenceWhileRenewIgnoresItsCtx(t *testing.T) {
 
 // zombie freezes one process inside the Get of a Call's timeout.
 type zombie struct {
-	*memory.Backend
+	*Backend
 	frozen chan struct{}
 	thaw   chan struct{}
 	did    chan error
@@ -399,8 +399,8 @@ func TestALatePassLeavesTheNextAttemptsChild(t *testing.T) {
 // renews is a backend that counts the renewals it answered, and refuses one
 // whose ctx is over, as a database does.
 type renews struct {
-	*memory.Backend
-	n atomic.Int64
+	*Backend
+	n toldCount
 }
 
 func (b *renews) Renew(ctx context.Context, run workflow.RunID, l journal.Lease, d time.Duration) (bool, error) {

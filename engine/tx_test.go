@@ -51,7 +51,7 @@ func nopTxFor(t *testing.T) *sql.Tx {
 // txMemory is memory with TxBackend: StartTx records the tx it was given and
 // writes through Create.
 type txMemory struct {
-	*memory.Backend
+	*Backend
 	mu  sync.Mutex
 	txs []*sql.Tx
 }
@@ -125,8 +125,8 @@ func TestStartTx(t *testing.T) {
 // listening is memory with Notifier: Listen hands out its wake function and
 // fails its first call, so the worker must listen again.
 type listening struct {
-	*memory.Backend
-	calls atomic.Int32
+	*Backend
+	calls toldCount
 	wake  atomic.Pointer[func()]
 }
 
@@ -135,6 +135,7 @@ func (l *listening) Listen(ctx context.Context, wake func()) error {
 		return errors.New("listen: connection dropped")
 	}
 	l.wake.Store(&wake)
+	changed()
 	<-ctx.Done()
 	return ctx.Err()
 }
@@ -206,7 +207,7 @@ func (u *usedUp) Deliver(context.Context, journal.RunID, journal.Record) ([]jour
 // A start in the app's transaction, of any kind, reads and writes through
 // that transaction alone, so a pool of one connection is enough.
 func TestStartTxUsesOneConnection(t *testing.T) {
-	tm := &txMemory{Backend: memory.New()} // GetTx and StartTx go to it
+	tm := &txMemory{Backend: newBackend()} // GetTx and StartTx go to it
 	eng := engine.New(&usedUp{txMemory: tm, t: t}, engine.InterceptStart(func(ctx context.Context, q workflow.StartRequest, next func(context.Context, workflow.StartRequest) (workflow.RunRef, error)) (workflow.RunRef, error) {
 		return next(ctx, q)
 	}))

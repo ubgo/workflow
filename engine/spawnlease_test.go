@@ -15,14 +15,13 @@ import (
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
-	"github.com/ubgo/workflow/memory"
 )
 
 // slowCreate is a backend that takes perChild for each child, and as a store with
 // row locks does, lets no renewal through while it writes. before, when not nil, is called
 // at each Create of children, from 1, and refuses it with an error.
 type slowCreate struct {
-	*memory.Backend
+	*Backend
 	row      sync.Mutex // the parent's
 	perChild time.Duration
 	creates  atomic.Int64

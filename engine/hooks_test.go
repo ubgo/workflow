@@ -115,6 +115,7 @@ func TestObservedFailureFields(t *testing.T) {
 			mu.Lock()
 			failed = append(failed, o)
 			mu.Unlock()
+			changed()
 		}
 	}
 	r := newRig(t, engine.Observe(obs))

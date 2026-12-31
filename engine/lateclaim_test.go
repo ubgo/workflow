@@ -16,7 +16,6 @@ import (
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/engine/history"
 	"github.com/ubgo/workflow/journal"
-	"github.com/ubgo/workflow/memory"
 )
 
 // lateLease is a lease whose holder stops five seconds before its end.
@@ -26,7 +25,7 @@ const lateLease = 30 * time.Second
 // that waits for it did not get its turn yet, as on a machine that was suspended
 // or has too much to do. The time itself is right.
 type unheard struct {
-	*clock.Fake
+	*fakeClock
 	from time.Duration
 }
 
@@ -34,7 +33,7 @@ func (c unheard) NewTimer(d time.Duration) clock.Timer {
 	if d >= c.from {
 		return silentTimer{}
 	}
-	return c.Fake.NewTimer(d)
+	return c.fakeClock.NewTimer(d)
 }
 
 type silentTimer struct{}
@@ -46,7 +45,7 @@ func (silentTimer) Stop() bool          { return true }
 // and its answer, during the first pass that took a run. Until that pass gave
 // the run back or settled it, no other claim here finds it.
 type lateAnswers struct {
-	*memory.Backend
+	*Backend
 	claimed, admitted, now func() // nil: at once
 
 	took     atomic.Int32 // claims that took a run
@@ -56,7 +55,7 @@ type lateAnswers struct {
 	mu       sync.Mutex
 }
 
-func newLateAnswers(be *memory.Backend) *lateAnswers {
+func newLateAnswers(be *Backend) *lateAnswers {
 	return &lateAnswers{Backend: be, settled: make(chan error, 2)}
 }
 
@@ -137,6 +136,7 @@ type passNotices struct {
 }
 
 func (n *passNotices) observe(o journal.Observed) {
+	defer changed() // after the unlock
 	if o.Pass == "" || o.Status != journal.RunRunning && o.Left == "" {
 		return
 	}
@@ -192,7 +192,7 @@ func TestALateClaimBeginsNoBody(t *testing.T) {
 			n.running = func() { b.mu.Lock(); b.now = late; b.mu.Unlock() }
 		}, begun},
 	} {
-		run := func(t *testing.T, clk func(*clock.Fake) clock.Clock) {
+		run := func(t *testing.T, clk func(*fakeClock) clock.Clock) {
 			r := newFakeRig(t)
 			be, told := newLateAnswers(r.be), &passNotices{}
 			c.set(be, told, func() { r.fk.Advance(c.after) })
@@ -229,8 +229,8 @@ func TestALateClaimBeginsNoBody(t *testing.T) {
 				t.Errorf("the passes told %v, want %v", got, c.told)
 			}
 		}
-		t.Run(c.name, func(t *testing.T) { run(t, func(fk *clock.Fake) clock.Clock { return unheard{fk, 0} }) })
-		t.Run(c.name+", beside the keeper", func(t *testing.T) { run(t, func(fk *clock.Fake) clock.Clock { return fk }) })
+		t.Run(c.name, func(t *testing.T) { run(t, func(fk *fakeClock) clock.Clock { return unheard{fk, 0} }) })
+		t.Run(c.name+", beside the keeper", func(t *testing.T) { run(t, func(fk *fakeClock) clock.Clock { return fk }) })
 	}
 }
 
@@ -322,7 +322,7 @@ func TestALateClaimLeavesTheRunToItsNextHolder(t *testing.T) {
 
 // lateRenewal answers the first renewal well, but at a time after the fence.
 type lateRenewal struct {
-	*memory.Backend
+	*Backend
 	late  func()
 	calls atomic.Int32
 	again chan struct{} // the pass went on: it renews once more

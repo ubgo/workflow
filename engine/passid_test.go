@@ -12,12 +12,11 @@ import (
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
-	"github.com/ubgo/workflow/memory"
 )
 
 // tokens wraps memory and keeps the token of every lease it hands out.
 type tokens struct {
-	*memory.Backend
+	*Backend
 	mu   sync.Mutex
 	seen []string
 }

@@ -23,6 +23,7 @@ type notices struct {
 }
 
 func (n *notices) observe(o journal.Observed) {
+	defer changed() // after the unlock
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.got = append(n.got, o)

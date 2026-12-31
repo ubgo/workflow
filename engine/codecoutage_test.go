@@ -12,7 +12,6 @@ import (
 	"github.com/ubgo/workflow/codec"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/journal"
-	"github.com/ubgo/workflow/memory"
 )
 
 // away is the error of a key service that is down for a while.
@@ -44,7 +43,7 @@ func (c *awayCodec) Unmarshal(ctx context.Context, i journal.CodecInfo, b []byte
 
 // settles passes on what the engine settles.
 type settles struct {
-	*memory.Backend
+	*Backend
 	sent chan journal.Settlement
 }
 

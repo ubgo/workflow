@@ -14,7 +14,6 @@ import (
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/engine/history"
 	"github.com/ubgo/workflow/journal"
-	"github.com/ubgo/workflow/memory"
 )
 
 // A child that fails is resumed by the operator before its parent took the
@@ -205,7 +204,7 @@ func (r *rig) childCount(flow string) int {
 // cutEnds is a backend whose settles fail with err while cut is set. From the first
 // of them on it takes perGet to read a run.
 type cutEnds struct {
-	*memory.Backend
+	*Backend
 	cut, slow atomic.Bool
 	err       error
 	perGet    time.Duration
@@ -284,7 +283,7 @@ func TestTheLogNamesOnlyChildrenAtWork(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !within(25*time.Second, func() bool { return strings.Contains(r.log.String(), `"msg":"settle failed"`) }) {
+			if !within(r.ctx, 25*time.Second, func() bool { return strings.Contains(r.log.String(), `"msg":"settle failed"`) }) {
 				t.Fatalf("no settle was cut off; log:\n%s", r.log)
 			}
 			be.cut.Store(false)
@@ -295,7 +294,7 @@ func TestTheLogNamesOnlyChildrenAtWork(t *testing.T) {
 			if c.line != "" {
 				look = 10 * time.Second
 			}
-			said := within(look, func() bool { return strings.Contains(r.log.String(), "the run may not be able to end") })
+			said := within(r.ctx, look, func() bool { return strings.Contains(r.log.String(), "the run may not be able to end") })
 			if said != (c.line != "") {
 				t.Errorf("the line was there: %v, want %q; log:\n%s", said, c.line, r.log)
 			}

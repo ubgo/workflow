@@ -10,14 +10,13 @@ import (
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
-	"github.com/ubgo/workflow/memory"
 )
 
 // raced puts a worker's work inside one Engine.Cancel: between runs after the
 // Cancel's read of the run and before its write, and when settled is set the
 // write returns only once the run is cancelled.
 type raced struct {
-	*memory.Backend
+	*Backend
 	armed   atomic.Bool
 	between func()
 	settled bool
@@ -34,9 +33,9 @@ func (b *raced) Get(ctx context.Context, ref workflow.RunRef) (backend.RunRow, e
 func (b *raced) Cancel(ctx context.Context, id workflow.RunID) ([]journal.Change, error) {
 	cs, err := b.Backend.Cancel(ctx, id)
 	if b.settled && err == nil {
-		within(waitMax, func() bool {
+		within(ctx, waitMax, func() bool {
 			row, gerr := b.Backend.Get(ctx, workflow.RunRef{ID: id})
-			return gerr != nil || row.Status == journal.RunCancelled || ctx.Err() != nil
+			return gerr != nil || row.Status == journal.RunCancelled
 		})
 	}
 	return cs, err
@@ -54,7 +53,7 @@ func TestCancelNoticesOnce(t *testing.T) {
 
 func cancelNotices(t *testing.T, byPass, claimInside bool) {
 	var ns notices
-	be := &raced{Backend: memory.New(), settled: byPass}
+	be := &raced{Backend: newBackend(), settled: byPass}
 	r := newRig(t)
 	r.eng = engine.New(be, engine.Poll(10*time.Millisecond), engine.Lease(time.Second), logTo(r.log), engine.Observe(ns.observe))
 	entered := make(chan struct{})

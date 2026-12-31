@@ -18,7 +18,6 @@ import (
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/engine/versions"
 	"github.com/ubgo/workflow/journal"
-	"github.com/ubgo/workflow/memory"
 )
 
 // startNext is what a StartInterceptor is handed.
@@ -52,7 +51,7 @@ func labelTenant(flow string) workflow.StartInterceptor {
 }
 
 type hasPanics struct {
-	*memory.Backend
+	*Backend
 	n atomic.Int32
 }
 

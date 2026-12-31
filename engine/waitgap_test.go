@@ -10,14 +10,13 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
-	"github.com/ubgo/workflow/memory"
 )
 
 // getCount counts the reads of one run.
 type getCount struct {
-	*memory.Backend
+	*Backend
 	id   atomic.Value // workflow.RunID
-	gets atomic.Int64
+	gets toldCount
 	read func() // called after each of them
 }
 

@@ -13,7 +13,6 @@ import (
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
-	"github.com/ubgo/workflow/memory"
 )
 
 // passLog keeps every notice an Observer got, per run, in order, and every
@@ -28,6 +27,7 @@ type passLog struct {
 func newPassLog() *passLog { return &passLog{by: map[workflow.RunID][]journal.Observed{}} }
 
 func (l *passLog) observe(o journal.Observed) {
+	defer changed()
 	l.mu.Lock()
 	l.by[o.Run] = append(l.by[o.Run], o)
 	bad := l.bad
@@ -154,7 +154,7 @@ func (l *passLog) saw(r *rig, want passEnd) {
 // settleFault wraps memory: its first Settle is refused with err and changes
 // nothing.
 type settleFault struct {
-	*memory.Backend
+	*Backend
 	err error
 	hit atomic.Bool // the error came once: later settles go through, unless down
 	// down: every settle of the first lease fails

@@ -13,7 +13,6 @@ import (
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
-	"github.com/ubgo/workflow/memory"
 )
 
 // Idle on a fake clock never misses the loop's step: the step that ends
@@ -38,10 +37,11 @@ func TestIdleNoLostWakeup(t *testing.T) {
 func TestIdleOverSeveralWorkers(t *testing.T) {
 	for _, servesNextFirst := range []bool{true, false} {
 		r, b := newLooksRig(t)
-		var done, asked atomic.Bool
+		var done atomic.Bool
+		var asked toldFlag
 		// Idle was asked, and each worker looked a few times since: an Idle that
 		// does not see the work under way has returned, or taken a worker for quiet.
-		looked := func(c context.Context) { within(waitMax, asked.Load); b.more(c, 3, "n", "n/2") }
+		looked := func(c context.Context) { within(r.ctx, waitMax, asked.Load); b.more(c, 3, "n", "n/2") }
 		next := workflow.Define("next", func(ctx workflow.Ctx, _ string) (string, error) {
 			return workflow.Run(ctx, "s", func(c context.Context) (string, error) {
 				looked(c)
@@ -77,7 +77,7 @@ func TestIdleOverSeveralWorkers(t *testing.T) {
 // failing is a backend whose first claims, or first looks for due schedules,
 // fail.
 type failing struct {
-	*memory.Backend
+	*Backend
 	claims, fires, advances atomic.Int64
 }
 
@@ -115,7 +115,7 @@ func TestIdleWaitsOutAFailedLook(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
-			f := &failing{Backend: memory.New()}
+			f := &failing{Backend: newBackend()}
 			e := engine.New(f, engine.Poll(10*time.Millisecond), logTo(newRig(t).log))
 			var ran atomic.Bool
 			fl := workflow.Define("f", func(workflow.Ctx, string) (string, error) { ran.Store(true); return "", nil })
@@ -210,12 +210,13 @@ func TestIdleAfterAPassThatWasRunning(t *testing.T) {
 	b := &slowFor{looks: &looks{Backend: r.be}}
 	r.eng = engine.New(b, engine.Poll(5*time.Millisecond), logTo(r.log), engine.Node("n"))
 	entered := make(chan struct{})
-	var done, asked atomic.Bool
+	var done atomic.Bool
+	var asked toldFlag
 	next := workflow.Define("next", func(workflow.Ctx, string) (string, error) { done.Store(true); return "", nil })
 	first := workflow.Define("first", func(ctx workflow.Ctx, _ string) (string, error) {
 		return workflow.Run(ctx, "s", func(c context.Context) (string, error) {
 			close(entered)
-			within(waitMax, asked.Load)
+			within(r.ctx, waitMax, asked.Load)
 			b.more(c, 3, "n", "n/2") // Idle was asked, and has found next's worker quiet
 			b.slow.Store(true)
 			_, err := next.Start(c, r.eng, "x")
