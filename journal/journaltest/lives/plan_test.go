@@ -557,9 +557,12 @@ func (st *planStory) names(v journal.View, p journal.ResetPlan, c *charged) bool
 // its line. Without one a run has a line for its newest try, and one more for an older try
 // that is done when nobody knows what the newest did.
 func (st *planStory) linesOf(like *charged, lines []string) (n int) {
-	tries := map[journal.RunID][]*charged{}
+	tries, at := map[journal.RunID][]*charged{}, st.path("o", like.run)
 	for _, c := range st.till {
-		if c.item != like.item || c.generation != like.generation || c.run == "o" || (st.generationsOf(c.run) > 1) != (st.generationsOf(like.run) > 1) {
+		if c.generation != like.generation || c.run == "o" || (st.generationsOf(c.run) > 1) != (st.generationsOf(like.run) > 1) {
+			continue
+		}
+		if !slices.Equal(st.path("o", c.run), at) { // an item with another input is another item, with its own lines
 			continue
 		}
 		behind, _ := st.above(c.run)
