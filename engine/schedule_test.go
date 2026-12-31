@@ -292,8 +292,9 @@ func TestScheduleTriggerAndNoScheduler(t *testing.T) {
 // records that run, and the tick starts nothing more.
 func TestRefiredSkipTickKeepsItsRun(t *testing.T) {
 	r := newFakeRig(t)
-	be := &faulty{Backend: r.be, method: "Advance", how: fails}
-	r.eng = engine.New(be, engine.Poll(10*time.Millisecond), logTo(r.log), engine.Clock(r.fk), engine.GiveBackDelay(time.Millisecond))
+	f := once(fails)
+	f.armed.Store(false) // until the worker has started
+	r.eng = r.engineOn(&hooked{Backend: r.be, before: f.in("Advance")}, engine.GiveBackDelay(time.Millisecond))
 	approve := workflow.NewSignal[string]("approve")
 	fl := workflow.Define("sch-refire", func(ctx workflow.Ctx, v in) (out, error) {
 		_, err := workflow.Wait(ctx, "ok", approve)
@@ -301,10 +302,10 @@ func TestRefiredSkipTickKeepsItsRun(t *testing.T) {
 	}, workflow.Accepts(approve))
 	r.scheduled(r.eng, fl, workflow.Schedule(fl, "beat", everyMinute, in{ID: "x"}, workflow.SkipIfRunning()))
 	r.idle(r.eng)
-	be.armed.Store(true)
+	f.armed.Store(true)
 	r.advance(time.Minute)
 	r.idle(r.eng)
-	if !be.hit.Load() {
+	if !f.hit.Load() {
 		t.Fatal("Advance never failed")
 	}
 	runs := r.runsOf("sch-refire")

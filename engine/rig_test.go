@@ -58,7 +58,7 @@ func newRig(t *testing.T, opts ...engine.Option) *rig {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)
 	r := &rig{t: t, ctx: ctx, be: newBackend(), log: &syncBuf{}}
-	r.eng = engine.New(r.be, append([]engine.Option{engine.Poll(10 * time.Millisecond), logTo(r.log)}, opts...)...)
+	r.eng = r.engine(opts...)
 	return r
 }
 
@@ -77,12 +77,16 @@ func newFakeRig(t *testing.T, opts ...engine.Option) *rig {
 }
 
 // engine makes another engine on the rig's backend and clock.
-func (r *rig) engine(opts ...engine.Option) *engine.Engine {
+func (r *rig) engine(opts ...engine.Option) *engine.Engine { return r.engineOn(r.be, opts...) }
+
+// engineOn makes an engine as engine does, on another backend: a wrapper of the
+// rig's, as a rule.
+func (r *rig) engineOn(be backend.Backend, opts ...engine.Option) *engine.Engine {
 	base := []engine.Option{engine.Poll(10 * time.Millisecond), logTo(r.log)}
 	if r.fk != nil {
 		base = append(base, engine.Clock(r.fk))
 	}
-	return engine.New(r.be, append(base, opts...)...)
+	return engine.New(be, append(base, opts...)...)
 }
 
 // worker registers defs on a new worker of eng and starts it.
@@ -147,7 +151,7 @@ func newLooksRig(t *testing.T) (*rig, *looks) {
 	t.Helper()
 	r := newRig(t)
 	b := &looks{Backend: r.be}
-	r.eng = engine.New(b, engine.Poll(10*time.Millisecond), logTo(r.log), engine.Node("n"))
+	r.eng = r.engineOn(b, engine.Node("n"))
 	return r, b
 }
 

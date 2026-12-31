@@ -43,17 +43,39 @@ func TestBackendMisbehaves(t *testing.T) {
 func misbehave(t *testing.T, method string, how misbehaviour) {
 	const lease = 1500 * time.Millisecond
 	r := newRig(t)
-	be := &faulty{Backend: r.be, method: method, how: how}
-	r.eng = engine.New(be, engine.Poll(10*time.Millisecond), logTo(r.log), engine.Lease(lease), engine.GiveBackDelay(20*time.Millisecond))
+	f := once(how)
+	f.armed.Store(false)   // until the worker has started
+	var renewals toldCount // asked for
+	be := &hooked{Backend: r.be, before: func(ctx context.Context, m string) error {
+		if m == "Renew" {
+			renewals.Add(1)
+		}
+		if m != method || how == twice {
+			return nil
+		}
+		return f.strike(ctx, m)
+	}}
+	if how == twice {
+		be.settle = func(ctx context.Context, l journal.Lease, s journal.Settlement) ([]journal.Change, error) {
+			cs, err := r.be.Settle(ctx, l, s)
+			if f.first() {
+				if _, again := r.be.Settle(ctx, l, s); !errors.Is(again, journal.ErrLeaseLost) {
+					return nil, fmt.Errorf("a second settle under one lease was taken: %v", again)
+				}
+			}
+			return cs, err
+		}
+	}
+	r.eng = r.engineOn(be, engine.Lease(lease), engine.GiveBackDelay(20*time.Millisecond))
 	var effects atomic.Int32
 	fl := workflow.Define("guard", func(ctx workflow.Ctx, v in) (out, error) {
 		return workflow.Run(ctx, "charge", func(c context.Context) (out, error) {
 			if method == "Renew" { // the body lasts until its lease is renewed, and after a renewal that failed until the next one
-				from, more := be.renews.Load(), int64(1)
-				if !be.hit.Load() && how != hangs {
+				from, more := renewals.Load(), int64(1)
+				if !f.hit.Load() && how != hangs {
 					more = 2
 				}
-				if !within(c, waitMax, func() bool { return be.renews.Load() >= from+more }) {
+				if !within(c, waitMax, func() bool { return renewals.Load() >= from+more }) {
 					return out{}, errors.Join(errors.New("no renewal came"), c.Err())
 				}
 			}
@@ -62,7 +84,7 @@ func misbehave(t *testing.T, method string, how misbehaviour) {
 	}).LimitBy(1, func(v in) string { return "guard:" + v.ID })
 	r.worker(r.eng, defs(fl))
 	r.idle(r.eng)
-	be.armed.Store(true)
+	f.armed.Store(true)
 	for i, id := range []string{"a", "b"} {
 		h, err := fl.Start(r.ctx, r.eng, in{ID: id})
 		if err != nil {
@@ -76,7 +98,7 @@ func misbehave(t *testing.T, method string, how misbehaviour) {
 	if n := effects.Load(); n != 2 {
 		t.Fatalf("%d effects for two runs", n)
 	}
-	if how != twice && !be.hit.Load() {
+	if how != twice && !f.hit.Load() {
 		t.Fatalf("%s was never called", method)
 	}
 }
@@ -159,12 +181,13 @@ func TestSchedulerMisbehaves(t *testing.T) {
 
 func scheduleMisbehaves(t *testing.T, method string, how misbehaviour) {
 	r := newFakeRig(t)
-	be := &faulty{Backend: r.be, method: method, how: how}
-	r.eng = engine.New(be, engine.Poll(10*time.Millisecond), logTo(r.log), engine.Clock(r.fk), engine.Lease(1500*time.Millisecond), engine.GiveBackDelay(time.Millisecond))
+	f := once(how)
+	f.armed.Store(false) // until the worker has started
+	r.eng = r.engineOn(&hooked{Backend: r.be, before: f.in(method)}, engine.Lease(1500*time.Millisecond), engine.GiveBackDelay(time.Millisecond))
 	fl := tickFlow("sch-guard")
 	r.scheduled(r.eng, fl, workflow.Schedule(fl, "beat", everyMinute, in{ID: "x"}))
 	r.idle(r.eng)
-	be.armed.Store(true)
+	f.armed.Store(true)
 	for range 5 {
 		r.advance(time.Minute)
 	}
@@ -179,55 +202,9 @@ func scheduleMisbehaves(t *testing.T, method string, how misbehaviour) {
 	if len(ticks) != 5 {
 		t.Fatalf("%d ticks fired of 5", len(ticks))
 	}
-	if !be.hit.Load() {
+	if !f.hit.Load() {
 		t.Fatalf("%s was never called", method)
 	}
-}
-
-// childFaulty wraps memory; the child-start call it names (Create of a
-// child, Deliver, Cancel) misbehaves once, the first time a pass makes it.
-type childFaulty struct {
-	*Backend
-	method string
-	how    misbehaviour
-	hit    atomic.Bool
-}
-
-func (f *childFaulty) fault(ctx context.Context, method string) error {
-	if method != f.method || !f.hit.CompareAndSwap(false, true) {
-		return nil
-	}
-	switch f.how {
-	case panics:
-		panic("backend broke in " + method)
-	case hangs:
-		<-ctx.Done()
-		return ctx.Err()
-	}
-	return fmt.Errorf("%s: store unreachable", method)
-}
-
-func (f *childFaulty) Create(ctx context.Context, nr ...backend.NewRun) ([]backend.Created, error) {
-	if len(nr) > 0 && nr[0].Parent != nil {
-		if err := f.fault(ctx, "Create"); err != nil {
-			return nil, err
-		}
-	}
-	return f.Backend.Create(ctx, nr...)
-}
-
-func (f *childFaulty) Deliver(ctx context.Context, run journal.RunID, sig journal.Record) ([]journal.Change, error) {
-	if err := f.fault(ctx, "Deliver"); err != nil {
-		return nil, err
-	}
-	return f.Backend.Deliver(ctx, run, sig)
-}
-
-func (f *childFaulty) Cancel(ctx context.Context, run journal.RunID) ([]journal.Change, error) {
-	if err := f.fault(ctx, "Cancel"); err != nil {
-		return nil, err
-	}
-	return f.Backend.Cancel(ctx, run)
 }
 
 // The backend calls a pass makes to start, signal and stop children follow
@@ -246,8 +223,20 @@ func TestChildCallsMisbehave(t *testing.T) {
 
 func childMisbehaves(t *testing.T, method string, how misbehaviour) {
 	r := newRig(t)
-	be := &childFaulty{Backend: r.be, method: method, how: how}
-	r.eng = engine.New(be, engine.Poll(10*time.Millisecond), logTo(r.log), engine.Lease(1500*time.Millisecond), engine.GiveBackDelay(20*time.Millisecond))
+	f, be := once(how), &hooked{Backend: r.be}
+	if method == "Create" { // of a child
+		be.create = func(ctx context.Context, runs ...backend.NewRun) ([]backend.Created, error) {
+			if len(runs) > 0 && runs[0].Parent != nil {
+				if err := f.strike(ctx, method); err != nil {
+					return nil, err
+				}
+			}
+			return r.be.Create(ctx, runs...)
+		}
+	} else {
+		be.before = f.in(method)
+	}
+	r.eng = r.engineOn(be, engine.Lease(1500*time.Millisecond), engine.GiveBackDelay(20*time.Millisecond))
 	var effects atomic.Int32
 	name := "gc-" + method + "-" + how.String()
 	child := plain(name+"-child", &effects)
@@ -288,7 +277,7 @@ func childMisbehaves(t *testing.T, method string, how misbehaviour) {
 	if method == "Create" && effects.Load() != 1 {
 		t.Fatalf("%d child effects, want 1", effects.Load())
 	}
-	if !be.hit.Load() {
+	if !f.hit.Load() {
 		t.Fatalf("%s was never called by a pass", method)
 	}
 }
@@ -304,8 +293,7 @@ func TestStartReentryAfterPanic(t *testing.T) {
 		return next(ctx, req)
 	}
 	r := newRig(t)
-	be := &faulty{Backend: r.be, method: "Create", how: panics}
-	be.armed.Store(true)
+	be := &hooked{Backend: r.be, before: once(panics).in("Create")}
 	r.eng = engine.New(be, engine.InterceptStart(retry))
 	var n atomic.Int32
 	fl := plain("reentry-panic", &n)
