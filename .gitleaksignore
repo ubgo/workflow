@@ -8,3 +8,5 @@
 # The hatchet-pause example's expected output line about a rejected bad API token, since reworded.
 305ec482e276990f7ef6e0d05030156788e8058d:examples/hatchet-pause/README.md:generic-api-key:16
 305ec482e276990f7ef6e0d05030156788e8058d:examples/hatchet-pause/main_test.go:generic-api-key:14
+# A row of docsync's generated index: a block's id beside the word "api", not a key. The index is gone from the tree.
+f9d58faf9aef9708efce39357499ae64aa545cb4:.ds/ledger.tsv:generic-api-key:1497
