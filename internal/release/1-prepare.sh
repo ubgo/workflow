@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# For a real release it is run by the maintainer of the release (rehearse.sh runs it
+# against a copy).
 # 1-prepare.sh VERSION FROM DIR: make branch release/VERSION in a new worktree
 # DIR: ONE commit on top of origin/main with the tree of FROM (v03 for rc.1,
 # origin/main after it) and every module requiring VERSION. Pushes nothing.

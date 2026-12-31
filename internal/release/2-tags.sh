@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# With "push" it is run by the maintainer of the release, and by nobody else: a tag that
+# is out never moves. rehearse.sh runs it against a copy.
 # 2-tags.sh VERSION COMMIT [push]: check COMMIT and make the 12 tags; only with
 # "push" they go out, all in one push that lands whole or not at all.
 source "$(dirname "$0")/lib.sh"
