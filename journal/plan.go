@@ -253,10 +253,9 @@ func (v View) newKeys(byKey map[string]Record, req ResetRequest) (map[string]boo
 	return out, nil
 }
 
-// childrenOf are all runs ever made for a Call or Spawn: those
-// linked to it, and those a call of the same id in an earlier attempt of this
-// generation started for an item or an input the current one has not. The next
-// attempt may ask for any of them again.
+// childrenOf are the children the next attempt may ask for again at a Call or
+// Spawn: those linked to it, and those that earlier attempts of this generation
+// started for it, of a Spawn also for items the current list lacks.
 func (v View) childrenOf(r Record) []ChildLink {
 	var out []ChildLink
 	linked := map[string]bool{}

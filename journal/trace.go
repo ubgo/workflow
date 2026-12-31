@@ -3,8 +3,8 @@ package journal
 import "time"
 
 // A body that did its work outside any saved call leaves a trace in the
-// history: the key it ran under and how it
-// ended, kept with the stretch its attempt or generation became.
+// history: the key it ran under and how it ended, kept with the stretch its
+// attempt or generation became.
 
 // BodyEnd is how a body that ran ended.
 type BodyEnd string

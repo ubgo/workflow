@@ -11,13 +11,13 @@ import (
 // the other fields. When Reset, Resume and NewRun are all unset, the run is still
 // going: the way is to let it go on.
 type Way struct {
-	// Reset is a reset of the run that is allowed (ForwardError.Run); nil: the
-	// way is none.
+	// Reset is a reset of the refused run (ForwardError.Run) that is allowed;
+	// nil: the way is no reset.
 	Reset  *ResetRequest
 	Resume bool // resume the run, on code whose path makes the lost compensation again
 	NewRun bool // start a new run in the place of the refused one
-	// Unless closes the way when this run already took the end of the refused
-	// one; "": nothing closes it.
+	// Unless is the run above: once it took the end of the refused run, the way
+	// is closed. "": nothing closes it.
 	Unless RunID
 	// Runs are the runs that Text names by their ids. A host that hides runs
 	// shows Text only to somebody who may see every one of them.
@@ -234,10 +234,9 @@ func (b goingBack) resetAfterLast() (*ResetRequest, error) {
 }
 
 // resetFrom is a reset from call r, nil when it is not allowed, or is the one
-// that was refused. A KeepDone that the refused request had is part of the look
-// and of the answer: whoever reset without it would be refused where a child
-// that gave something back is in the way, and would start a done child again
-// where none is.
+// that was refused. When the refused request had KeepDone, the answer has it
+// too: without it the reset would start done children again, and would be
+// refused for one that gave something back.
 func (b goingBack) resetFrom(r Record) (*ResetRequest, error) {
 	if r.Key == b.from.Key && r.Seq == b.from.Seq {
 		return nil, nil

@@ -173,9 +173,9 @@ func (s *Store) Put(ctx context.Context, run RunID, lease Lease, recs ...Record)
 	})
 }
 
-// A history of this size gets a line on the run's page: one call of
-// it costs about 40 ms on Postgres, and the run's time grows with the square of
-// its length.
+// A history of this size gets a line on the run's page: one more call costs
+// about 40 ms on Postgres, and the run's time grows with the square of its
+// length.
 const (
 	longRecords = 2_000
 	longBytes   = 4 << 20

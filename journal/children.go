@@ -247,10 +247,9 @@ func (st *RunState) childEnd() ChildEnd {
 }
 
 // isDefiniteNo reports whether a child that ended without a result is a
-// definite no: its last attempt ended on one, was refused before
-// it began, or was cancelled before its worker began a pass, and nothing any
-// attempt or generation of it did stands or may (View.Stands). A run below it
-// is judged by the record of the call that started it: a Call's answer was
+// definite no. Its last attempt ended on one, was refused before it began, or
+// was cancelled before its worker began a pass; and nothing any attempt or
+// generation of it did stands or may (View.Stands). A run below it is judged by the record of the call that started it: a Call's answer was
 // judged the same way when it came, and a Spawn that started children counts as
 // done.
 func (st *RunState) isDefiniteNo(nothing bool) bool {
