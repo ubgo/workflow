@@ -249,7 +249,7 @@ func TestAnUnknownTryThenANo(t *testing.T) {
 func TestADeadChildNobodyServes(t *testing.T) {
 	r := newFakeRig(t)
 	claim := func(flow string, v int) []backend.Claimed {
-		cs, _, err := r.be.Claim(r.ctx, backend.ClaimRequest{Node: "n", Max: 5, Lease: time.Minute, LiveWithin: time.Hour, Holds: []string{"codec:json"},
+		cs, _, err := r.be.Claim(r.ctx, backend.ClaimRequest{Node: "n", Max: 5, Lease: time.Minute, LiveWithin: time.Hour,
 			Flows: map[string]backend.ServedFlow{flow: {Versions: []backend.ServedVersion{{Version: v}}}}})
 		if err != nil {
 			t.Fatal(err)

@@ -21,6 +21,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Changed
 
+- `engine/backend`: `ClaimRequest.Holds` is a `func(need string) bool`, and no longer a list; `Opens` takes it. In a backend of your own, ask it for each of the `Needs` of a run.
 - `sqlstore`: `Store` no longer has the field `Store.Store` and the methods `Create`, `Cancel` and `Resume` of `journal.Store`, which skipped the lock order and the limits. Use the same methods of `Store.Backend()`.
 - `sqlstore`: `Buckets.Take`, `Reserve` and `Observe` take no time any more. They never used it: a bucket leaks by the database's clock.
 - `sqlstore`, `sqlstore/outbox`: an option with a value that cannot be used (a nil clock or logger, a poll interval of zero, a negative number of attempts) is `ErrInvalid` from `Open`, `New` or `NewRelay`. Some were ignored. `outbox.RelayOption` is now a `func(*Relay) error`.
@@ -104,6 +105,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `engine`: `Clock(nil)` and `Codec(nil)` keep the default, and a nil function in `Observe`, `InterceptStart`, `MaxOf` or `HeldOutside` is skipped. Before, the first start or the first worker panicked, and with `Observe(nil)` no run ever began.
 - `engine`: the check for runs that wait for a limit their own parent holds looks at every full limit, 100 in a round of five minutes. It never came to those behind the first 100. A round of it takes one lease at most, so a slow store no longer keeps a worker from its runs and schedules for minutes.
 - A start interceptor that panicked at a tick of a schedule, before it called `next`, lost that tick: it counted as refused. The tick is tried again now, and the log says so. A refusal, by an error or by not calling `next`, still starts nothing.
+- A worker claims the runs under every key its codec has. Before, it claimed those under the hash key now in use alone: after a change of the hash key, as the docs describe it, no worker took the runs that were queued or waiting, and a run that was given back for a missing key was never taken again. A codec of your own that has more than one key must implement `journal.KeyHolder`.
 - A tick of a schedule whose codec or backend panicked, on an engine with a start interceptor, was taken as fired: no run, and nothing in the log. It is tried again now, as without an interceptor.
 - After a reset, a `Spawn` whose last input alone could not be read by its flow had already started the other children before the parent stopped as `changed`. Now none starts, as without a reset.
 - A pass that starts a big group and finds that another worker has its run says so in the log. It did so only when its own lease ran out.

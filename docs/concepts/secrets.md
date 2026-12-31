@@ -186,7 +186,7 @@ deploy 2: "printed for maria" <nil>
 old key dropped: "" the output of run letter-1: workflow: the codec cannot work now: workflow: this host does not hold seal:seal-1
 ```
 
-The run is not damaged: put the key back and it works again. The same steps hold for a `Hash` key. Drop an old key only when no saved run that used it will be read again; the library cannot know when that is. Never use an id again for another secret.
+The run is not damaged: put the key back and it works again. The same steps hold for a `Hash` key. In a fleet of workers, one without the key leaves the run to a worker that has it. A codec of your own says which keys it has in [`KeyHolder`](https://pkg.go.dev/github.com/ubgo/workflow/journal#KeyHolder); without it, no worker takes the runs under a retired key. Drop an old key only when no saved run that used it will be read again; the library cannot know when that is. Never use an id again for another secret.
 
 ### What encryption does not cover
 

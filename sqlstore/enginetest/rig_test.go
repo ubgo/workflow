@@ -265,7 +265,7 @@ func (r *deadRig) running(edit func(*backend.NewRun)) backend.Claimed {
 	}
 	r.add(nr)
 	req := planClaim(1)
-	req.Holds = append(req.Holds, "hash:k1")
+	req.Holds = func(need string) bool { return need == "hash:k1" }
 	cs, _, err := r.be.Claim(r.ctx, req)
 	if err != nil || len(cs) != 1 {
 		r.t.Fatalf("claim: %d runs, %v", len(cs), err)

@@ -45,7 +45,7 @@ func oneAtATime() backend.NewRun {
 
 // claimBy asks for up to n runs of the flows on version 1, for a worker of node.
 func claimBy(node string, lease time.Duration, n int, flows ...string) backend.ClaimRequest {
-	req := backend.ClaimRequest{Node: node, Max: n, Lease: lease, Holds: []string{"codec:json"}, LiveWithin: time.Minute,
+	req := backend.ClaimRequest{Node: node, Max: n, Lease: lease, LiveWithin: time.Minute,
 		Flows: map[string]backend.ServedFlow{}}
 	for _, f := range flows {
 		req.Flows[f] = backend.ServedFlow{Versions: []backend.ServedVersion{{Version: 1}}}

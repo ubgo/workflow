@@ -75,7 +75,7 @@ func TestAResetOfAnUnsureJobStartsTwice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cs, _, err := r.be.Claim(r.ctx, backend.ClaimRequest{Node: "dies", Max: 5, Lease: time.Minute, LiveWithin: time.Hour, Holds: []string{"codec:json"},
+	cs, _, err := r.be.Claim(r.ctx, backend.ClaimRequest{Node: "dies", Max: 5, Lease: time.Minute, LiveWithin: time.Hour,
 		Flows: map[string]backend.ServedFlow{"rv-job": {Versions: []backend.ServedVersion{{Version: 1}}}}})
 	if err != nil || len(cs) != 1 {
 		t.Fatalf("%v %v", cs, err)
@@ -157,7 +157,7 @@ func TestARunRefusedByALimitThenCancelled(t *testing.T) {
 	if _, err := r.be.Create(r.ctx, nr, other); err != nil {
 		t.Fatal(err)
 	}
-	cs, _, err := r.be.Claim(r.ctx, backend.ClaimRequest{Node: "n", Max: 5, Lease: time.Minute, LiveWithin: time.Hour, Holds: []string{"codec:json"},
+	cs, _, err := r.be.Claim(r.ctx, backend.ClaimRequest{Node: "n", Max: 5, Lease: time.Minute, LiveWithin: time.Hour,
 		Flows: map[string]backend.ServedFlow{"f": {Versions: []backend.ServedVersion{{Version: 1}}}}})
 	if err != nil || len(cs) != 2 {
 		t.Fatal(cs, err)
@@ -200,7 +200,7 @@ func TestAClaimLeavesAnInlineRunAlone(t *testing.T) {
 	}
 	for _, flow := range []string{"other", "f"} {
 		r.fk.Advance(time.Hour)
-		cs, ch, err := r.be.Claim(r.ctx, backend.ClaimRequest{Node: "n", Max: 5, Lease: time.Minute, LiveWithin: time.Hour, Holds: []string{"codec:json"},
+		cs, ch, err := r.be.Claim(r.ctx, backend.ClaimRequest{Node: "n", Max: 5, Lease: time.Minute, LiveWithin: time.Hour,
 			Flows: map[string]backend.ServedFlow{flow: {Versions: []backend.ServedVersion{{Version: 1}}}}})
 		if err != nil {
 			t.Fatal(err)

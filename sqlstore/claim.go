@@ -141,10 +141,13 @@ func (x *sqlTx) lockDue(ids []workflow.RunID, now time.Time, n int) ([]workflow.
 	return x.readAhead(rows)
 }
 
-// holdsNeeds reports whether a worker holding have opens runs whose needs
-// column is needs (needsOf).
-func holdsNeeds(have []string, needs string) bool {
-	return needs == "" || backend.Opens(have, strings.Split(needs, "\n"))
+// holdsNeeds reports whether a worker opens runs whose needs column is needs
+// (needsOf): it has what each line names. This is the one rule for the needs a
+// claim reads runs of (eachPart) and for a run it locked (leaseRun). With two, a
+// run that passed the first and not the second would be locked at every claim and
+// never taken.
+func holdsNeeds(holds func(need string) bool, needs string) bool {
+	return needs == "" || backend.Opens(holds, strings.Split(needs, "\n"))
 }
 
 // leaseRun leases a run this transaction locked to the claiming worker, by the
@@ -157,7 +160,7 @@ func (b *Backend) leaseRun(x *sqlTx, id workflow.RunID, req backend.ClaimRequest
 	if errors.As(err, &bad) {
 		return backend.Claimed{}, false, b.passOver(x, bad, now)
 	}
-	if err != nil || st == nil || !backend.Opens(req.Holds, backend.Needs(st.KeyHash, st.NeedsKey)) {
+	if err != nil || st == nil || !holdsNeeds(req.Holds, needsOf(st)) {
 		return backend.Claimed{}, false, err
 	}
 	f := req.Flows[st.Flow]

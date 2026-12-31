@@ -2,6 +2,7 @@ package backendtest
 
 import (
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -91,7 +92,7 @@ func (f *fixture) request(node string, max int, flows ...string) backend.ClaimRe
 	for _, name := range flows {
 		fl[name] = backend.ServedFlow{Versions: []backend.ServedVersion{{Version: 1}}}
 	}
-	return backend.ClaimRequest{Node: node, Flows: fl, Max: max, Lease: f.lease, Holds: []string{"codec:json"}, LiveWithin: time.Minute}
+	return backend.ClaimRequest{Node: node, Flows: fl, Max: max, Lease: f.lease, LiveWithin: time.Minute}
 }
 
 // claim claims up to max runs of the flows.
@@ -102,6 +103,11 @@ func (f *fixture) claim(node string, max int, flows ...string) []backend.Claimed
 		f.t.Fatalf("claim: %v", err)
 	}
 	return cs
+}
+
+// holding makes a claim one of a worker that has what needs name, and no more.
+func holding(needs ...string) func(*backend.ClaimRequest) {
+	return func(r *backend.ClaimRequest) { r.Holds = func(n string) bool { return slices.Contains(needs, n) } }
 }
 
 // claimWith claims up to 10 runs of flow with the request changed by edit.

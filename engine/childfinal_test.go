@@ -384,7 +384,7 @@ func TestKeyAfterALapsedOperator(t *testing.T) {
 		if _, err := r.be.Create(r.ctx, nr); err != nil {
 			t.Fatal(err)
 		}
-		cs, _, err := r.be.Claim(r.ctx, backend.ClaimRequest{Node: "n", Max: 1, Lease: time.Minute, Holds: []string{"codec:json"}, Flows: map[string]backend.ServedFlow{"f": {Versions: []backend.ServedVersion{{Version: 1}}}}})
+		cs, _, err := r.be.Claim(r.ctx, backend.ClaimRequest{Node: "n", Max: 1, Lease: time.Minute, Flows: map[string]backend.ServedFlow{"f": {Versions: []backend.ServedVersion{{Version: 1}}}}})
 		if err != nil || len(cs) != 1 {
 			t.Fatal(cs, err)
 		}

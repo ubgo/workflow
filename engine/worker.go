@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"sync"
 	"time"
@@ -150,14 +151,38 @@ func accepted(d workflow.Definition) []string {
 	return out
 }
 
-// holds are the keys this worker's codec has, as a claim names them.
-func (w *Worker) holds() []string {
-	c := w.e.opt.codec
-	out := []string{journal.NeedCodec(c.Name())}
-	if id, ok := journal.HashKeyID(hostkit.KeyHashScheme(c)); ok {
-		out = append(out, journal.NeedHash(id))
+// holds answers one claim what this worker's codec has (ClaimRequest.Holds). The
+// codec is the host's code, and the backend may ask from inside a transaction, so
+// the codec is asked once for each need, and one that panics has nothing.
+func (w *Worker) holds() func(need string) bool {
+	var mu sync.Mutex
+	told := map[string]bool{}
+	return func(need string) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		has, asked := told[need]
+		if asked {
+			return has
+		}
+		if err := guard("the codec, asked for a key", func() error { has = codecHas(w.e.opt.codec, need); return nil }); err != nil {
+			w.e.logf(slog.LevelError, "the codec did not say whether it has a key: runs that need it are not claimed here", "need", need, "err", err)
+		}
+		told[need] = has
+		return has
 	}
-	return append(out, w.opt.holdsExtras...)
+}
+
+// codecHas reports whether a host with codec c has what need names. Every host
+// reads JSON.
+func codecHas(c journal.Codec, need string) bool {
+	if need == journal.NeedCodec(c.Name()) || need == journal.NeedCodec(journal.JSONCodec) {
+		return true
+	}
+	if k, ok := c.(journal.KeyHolder); ok {
+		return k.Holds(need)
+	}
+	k, ok := c.(journal.KeyHasher)
+	return ok && need == journal.NeedHash(k.KeyHashID())
 }
 
 // errDrained stops a worker that drained.

@@ -16,9 +16,16 @@ type ClaimRequest struct {
 	Flows  map[string]ServedFlow // what the worker serves, by the name of the flow
 	Max    int                   // how many runs at most; 0: none, only save the worker
 	Lease  time.Duration         // how long the new leases last
-	// Holds are the codec and the keys the worker has, as journal.NeedCodec,
-	// NeedSeal and NeedHash write them. See Needs.
-	Holds []string
+	// Holds says whether the worker has one thing that a run needs: a codec or a
+	// key, as journal.NeedCodec, NeedSeal and NeedHash write them. Claim takes only
+	// runs whose every need it has (Needs, Opens). nil: it has none, so only a run
+	// that needs nothing is taken.
+	//
+	// A backend may ask it under a lock or inside a transaction, again when it
+	// repeats that, and from several goroutines, but not after Claim returned. So
+	// whoever sets it answers fast, without the database or the network, never
+	// calls the backend, and gives one answer for a need in one claim.
+	Holds func(need string) bool
 	// LiveWithin is how old the last sign of life of a worker may be for it to
 	// count when a flow's current version is chosen (engine.LiveWithin).
 	LiveWithin time.Duration

@@ -125,6 +125,7 @@ func TestNeedsAndOpens(t *testing.T) {
 		"a hash key":                {"hmac-sha256/k1", nil, []string{"hash:k1"}},
 		"in one order":              {"hmac-sha256/k1", []string{"seal:s1", "codec:x"}, []string{"codec:x", "hash:k1", "seal:s1"}},
 		"each once":                 {"hmac-sha256/k1", []string{"hash:k1"}, []string{"hash:k1"}},
+		"an empty text is no need":  {"sha256", []string{""}, []string{}},
 	} {
 		if got := backend.Needs(c.hash, c.keys); !slices.Equal(got, c.needs) {
 			t.Errorf("%s: %q, want %q", name, got, c.needs)
@@ -135,15 +136,17 @@ func TestNeedsAndOpens(t *testing.T) {
 	if keys[0] != "seal:s1" {
 		t.Error("the run's own list was sorted")
 	}
-	holds := []string{"codec:json", "hash:k1", "seal:s1"}
+	has := []string{"codec:json", "hash:k1", "seal:s1"}
+	holds := func(need string) bool { return slices.Contains(has, need) }
 	for want, needs := range map[bool][]string{true: {"hash:k1", "seal:s1"}, false: {"hash:k1", "seal:s2"}} {
 		if backend.Opens(holds, needs) != want {
-			t.Errorf("a worker that holds %q opens %q: %v", holds, needs, !want)
+			t.Errorf("a worker that holds %q opens %q: %v", has, needs, !want)
 		}
 	}
-	if !backend.Opens(nil, nil) {
-		t.Error("a run that needs nothing is open to everybody")
+	if !backend.Opens(nil, nil) || backend.Opens(nil, []string{"hash:k1"}) {
+		t.Error("a worker that holds nothing opens the runs that need nothing, and no other")
 	}
+	backend.Opens(func(need string) bool { t.Errorf("asked for %q of a run that needs nothing", need); return true }, nil)
 }
 
 func TestReservedLimit(t *testing.T) {

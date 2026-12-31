@@ -133,7 +133,7 @@ func TestCancelWaitOfADeadWorker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	claimed, _, err := wd.be.Claim(wd.ctx, backend.ClaimRequest{Node: "node-a", Max: 1, Lease: time.Minute, LiveWithin: time.Minute, Holds: []string{"codec:json"},
+	claimed, _, err := wd.be.Claim(wd.ctx, backend.ClaimRequest{Node: "node-a", Max: 1, Lease: time.Minute, LiveWithin: time.Minute,
 		Flows: map[string]backend.ServedFlow{"deaf": {Versions: []backend.ServedVersion{{Version: 1}}}}})
 	if err != nil || len(claimed) != 1 {
 		t.Fatal(claimed, err)

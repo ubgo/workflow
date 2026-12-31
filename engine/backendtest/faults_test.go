@@ -35,6 +35,7 @@ var faults = slices.Concat(
 	createFaults,
 	getFaults,
 	claimFaults,
+	keyFaults,
 	settleFaults,
 	cancelFaults,
 	resetFaults,

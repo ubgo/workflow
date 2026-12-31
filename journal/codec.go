@@ -55,6 +55,10 @@ type Codec interface {
 // hash that could reveal an input (the input fingerprints and the hashes
 // inside keys) is keyed, so a copy of the store cannot be used to test
 // guesses.
+//
+// A codec that ever changes its hash key implements KeyHolder too. A worker whose
+// codec is only a KeyHasher claims the runs under the key now in use (KeyHashID)
+// and leaves those under a retired one waiting.
 type KeyHasher interface {
 	// KeyHashID names the hash key new runs use.
 	KeyHashID() string
@@ -64,15 +68,27 @@ type KeyHasher interface {
 }
 
 // KeyHolder is an optional interface of a Codec whose payloads and hashes name
-// the key they were made with. A host asks it which runs it can work on.
+// the key they were made with. A worker asks it which runs it can work on. A codec
+// with more than one key needs it, and so does one that returns a
+// MissingKeyError: without it a run under a retired key, or one that was given
+// back for a key, is claimed by no worker, also when the key is there.
 type KeyHolder interface {
 	// Holds reports whether the codec has a key, in use or retired: need is
-	// "seal:<key id>" or "hash:<key id>", as in a MissingKeyError.
+	// "seal:<key id>" or "hash:<key id>" (NeedSeal, NeedHash), or whatever Need
+	// the codec puts in a MissingKeyError. It must say yes to the hash key that
+	// KeyHashID names, or no run started here is claimed here.
+	//
+	// It is asked in the middle of a claim, maybe inside a transaction and by
+	// several goroutines at once. So it answers from memory: no key service, no
+	// database. A key that comes later is found by the next claim.
 	Holds(need string) bool
 }
 
 // MissingKeyError is what a host lacks to read or match a run: another host may
-// have it, so the run is given back and not stopped.
+// have it, so the run is given back and not stopped. When the key was lacked to
+// read or to hash, only a worker whose codec has Need claims the run from then
+// on: a codec that returns this error for a key says in KeyHolder.Holds which
+// keys it has.
 type MissingKeyError struct {
 	Need string // "codec:<name>", "seal:<key id>" or "hash:<key id>"
 }

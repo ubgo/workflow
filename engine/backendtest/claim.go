@@ -19,6 +19,7 @@ var claimCases = []testCase{
 	{"claim/row-holds-the-lease", claimRow},
 	{"claim/renew-moves-the-lease-end", claimRenewMoves},
 	{"claim/holds-key-hash-and-needs-key", claimHolds},
+	{"claim/a-need-nobody-has-hides-no-run", claimBehind},
 	{"claim/queue-filter", claimQueue},
 	{"claim/paused-queue-and-flow", claimPaused},
 	{"claim/priority-order", claimPriority},
@@ -160,9 +161,10 @@ func claimRenewMoves(t *testing.T, h Harness) {
 	f.done(b)
 }
 
-// claimHolds: a run whose keys use a keyed hash is taken only by a worker
-// holding "hash:<id>", and a run given back with NeedsKey only by one
-// holding every named value.
+// claimHolds: a run whose keys use a keyed hash is taken only by a worker whose
+// Holds says yes to "hash:<id>", and a run given back with NeedsKey only by one
+// that says yes to every named value. A worker with several keys takes the runs
+// of each. A run that needs nothing asks nothing.
 func claimHolds(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	nr := newRun("hk", "")
@@ -171,7 +173,7 @@ func claimHolds(t *testing.T, h Harness) {
 	if cs := f.claim("n1", 10, "hk"); len(cs) != 0 {
 		t.Fatal("a worker without hash:k1 took a run keyed under hmac-sha256/k1")
 	}
-	cs := f.claimWith("hk", func(r *backend.ClaimRequest) { r.Holds = append(r.Holds, "hash:k1") })
+	cs := f.claimWith("hk", holding("hash:k1"))
 	if len(cs) != 1 || cs[0].Row.ID != id {
 		t.Fatalf("a worker holding hash:k1 took %v, want %s", ids(cs), id)
 	}
@@ -181,21 +183,56 @@ func claimHolds(t *testing.T, h Harness) {
 	if got := f.get(id).NeedsKey; !slices.Contains(got, "seal:s1") {
 		t.Fatalf("the row's NeedsKey is %v, want it to name seal:s1", got)
 	}
-	if cs := f.claimWith("hk", func(r *backend.ClaimRequest) { r.Holds = append(r.Holds, "hash:k1") }); len(cs) != 0 {
+	if cs := f.claimWith("hk", holding("hash:k1")); len(cs) != 0 {
 		t.Fatal("a worker without seal:s1 took a run given back for it")
 	}
-	cs = f.claimWith("hk", func(r *backend.ClaimRequest) { r.Holds = append(r.Holds, "hash:k1", "seal:s1") })
+	cs = f.claimWith("hk", holding("hash:k1", "seal:s1"))
 	if len(cs) != 1 || cs[0].Row.ID != id {
 		t.Fatalf("a worker holding seal:s1 took %v, want %s", ids(cs), id)
+	}
+	var keyed []workflow.RunID
+	for _, key := range []string{"k1", "k2"} { // before and after the hash key was changed
+		nr := newRun("rot", "")
+		nr.KeyHash = "hmac-sha256/" + key
+		keyed = append(keyed, f.create(nr)...)
+	}
+	if cs := f.claimWith("rot", holding("hash:k2")); len(cs) != 1 || cs[0].Row.ID != keyed[1] {
+		t.Fatalf("a worker holding hash:k2 alone took %v, want %s", ids(cs), keyed[1])
+	}
+	if cs := f.claimWith("rot", holding("hash:k2", "hash:k1")); len(cs) != 1 || cs[0].Row.ID != keyed[0] {
+		t.Fatalf("a worker holding the retired key hash:k1 too took %v, want %s", ids(cs), keyed[0])
 	}
 	// a scheme that is none of the two names no key; its worker finds out
 	for _, scheme := range []string{"md5", "hmac-sha512/k1"} {
 		nr := newRun("other", "")
 		nr.KeyHash = scheme
 		id := f.create(nr)[0]
-		if cs := f.claim("n1", 1, "other"); len(cs) != 1 || cs[0].Row.ID != id {
+		ask := func(need string) bool {
+			t.Errorf("a run keyed under %s needs nothing: asked for %q", scheme, need)
+			return false
+		}
+		if cs := f.claimWith("other", func(r *backend.ClaimRequest) { r.Holds = ask }); len(cs) != 1 || cs[0].Row.ID != id {
 			t.Fatalf("of a run keyed under %s a worker took %v, want %s", scheme, ids(cs), id)
 		}
+	}
+}
+
+// claimBehind: many older runs need a key the worker does not have, each of
+// several. A claim of one run still finds the one behind them that it can open.
+func claimBehind(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	for i := range 60 {
+		nr := newRun("hb", "")
+		nr.KeyHash = fmt.Sprintf("hmac-sha256/gone-%d", i%3)
+		f.create(nr)
+	}
+	f.wait(time.Second)
+	nr := newRun("hb", "")
+	nr.KeyHash = "hmac-sha256/k1"
+	id := f.create(nr)[0]
+	cs := f.claimWith("hb", func(r *backend.ClaimRequest) { r.Max = 1; holding("hash:k1")(r) })
+	if len(cs) != 1 || cs[0].Row.ID != id {
+		t.Fatalf("behind 60 runs it cannot open the worker took %v, want %s", ids(cs), id)
 	}
 }
 

@@ -35,7 +35,7 @@ func TestAClaimEndsSixteenDeadRuns(t *testing.T) {
 	fk := clock.NewFake(time.Date(2027, 3, 1, 9, 0, 0, 0, time.UTC))
 	be := memory.New(memory.WithClock(fk))
 	claim := func(max int, flow string) ([]backend.Claimed, []journal.Change) {
-		cs, ch, err := be.Claim(ctx, backend.ClaimRequest{Node: "n", Max: max, Lease: time.Minute, LiveWithin: time.Hour, Holds: []string{"codec:json"},
+		cs, ch, err := be.Claim(ctx, backend.ClaimRequest{Node: "n", Max: max, Lease: time.Minute, LiveWithin: time.Hour,
 			Flows: map[string]backend.ServedFlow{flow: {Versions: []backend.ServedVersion{{Version: 1}}}}})
 		if err != nil {
 			t.Fatal(err)
@@ -89,7 +89,7 @@ func TestAClaimTakesTheOldestFirst(t *testing.T) {
 		return ids
 	}
 	claim := func(max int) (ids []workflow.RunID) {
-		cs, _, err := be.Claim(ctx, backend.ClaimRequest{Node: "n", Max: max, Lease: time.Minute, LiveWithin: time.Hour, Holds: []string{"codec:json"},
+		cs, _, err := be.Claim(ctx, backend.ClaimRequest{Node: "n", Max: max, Lease: time.Minute, LiveWithin: time.Hour,
 			Flows: map[string]backend.ServedFlow{"f": {Versions: []backend.ServedVersion{{Version: 1}}}}})
 		if err != nil {
 			t.Fatal(err)

@@ -74,6 +74,7 @@ var cases = slices.Concat(
 	createCases,
 	getCases,
 	claimCases,
+	keyCases,
 	settleCases,
 	cancelCases,
 	resetCases,

@@ -99,9 +99,9 @@ func LogVersion(log []VersionChange, c VersionChange) []VersionChange {
 // ClaimRequest.Holds: the key that hashes its keys, and everything a worker
 // lacked before. keyHash and needsKey are RunRow.KeyHash and RunRow.NeedsKey.
 // The list is sorted and has each need once, so runs with equal lists can be
-// claimed by the same workers.
+// claimed by the same workers. An empty text is no need.
 func Needs(keyHash string, needsKey []string) []string {
-	needs := slices.Clone(needsKey)
+	needs := slices.DeleteFunc(slices.Clone(needsKey), func(n string) bool { return n == "" })
 	if id, ok := journal.HashKeyID(keyHash); ok {
 		needs = append(needs, journal.NeedHash(id))
 	}
@@ -109,10 +109,11 @@ func Needs(keyHash string, needsKey []string) []string {
 	return slices.Compact(needs)
 }
 
-// Opens reports whether a worker that holds these values may claim a run with
-// these Needs.
-func Opens(holds, needs []string) bool {
-	return !slices.ContainsFunc(needs, func(n string) bool { return !slices.Contains(holds, n) })
+// Opens reports whether a worker may claim a run with these Needs: holds, its
+// ClaimRequest.Holds, says yes to each. It asks nothing about a run that needs
+// nothing, and a nil holds has nothing.
+func Opens(holds func(need string) bool, needs []string) bool {
+	return !slices.ContainsFunc(needs, func(n string) bool { return holds == nil || !holds(n) })
 }
 
 // ReservedLimit reports whether a limit key belongs to the library, such as the

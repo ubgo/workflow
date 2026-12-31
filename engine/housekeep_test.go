@@ -104,7 +104,7 @@ func TestUnservedLineLeavesOutFailedRuns(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	cs, _, err := r.be.Claim(r.ctx, backend.ClaimRequest{Node: "n", Max: 1, Lease: time.Minute, LiveWithin: time.Second, Holds: []string{"codec:json"},
+	cs, _, err := r.be.Claim(r.ctx, backend.ClaimRequest{Node: "n", Max: 1, Lease: time.Minute, LiveWithin: time.Second,
 		Flows: map[string]backend.ServedFlow{"ghost": {Versions: []backend.ServedVersion{{Version: 1}}}}})
 	if err != nil || len(cs) != 1 {
 		t.Fatalf("claimed %d: %v", len(cs), err)

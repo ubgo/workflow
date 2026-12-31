@@ -231,16 +231,15 @@ func orDefault[N ~int | ~int64](n *N, def N) {
 }
 
 type workerOptions struct {
-	queues      []string
-	slots       int
-	needs       []backend.Capability
-	maxOf       []maxOf
-	outside     func(ctx context.Context, key string) (int, error)
-	liveWithin  time.Duration
-	strict      bool
-	manual      bool
-	unserved    time.Duration
-	holdsExtras []string
+	queues     []string
+	slots      int
+	needs      []backend.Capability
+	maxOf      []maxOf
+	outside    func(ctx context.Context, key string) (int, error)
+	liveWithin time.Duration
+	strict     bool
+	manual     bool
+	unserved   time.Duration
 }
 
 type maxOf struct {

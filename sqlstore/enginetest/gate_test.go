@@ -47,7 +47,7 @@ func TestRenewalTakesTheNextWrite(t *testing.T) {
 		return r
 	}
 	create(ctx)
-	got, _, err := be.Claim(ctx, backend.ClaimRequest{Node: "n1", Max: 1, Lease: time.Hour, Holds: []string{"codec:json"}, LiveWithin: time.Hour,
+	got, _, err := be.Claim(ctx, backend.ClaimRequest{Node: "n1", Max: 1, Lease: time.Hour, LiveWithin: time.Hour,
 		Flows: map[string]backend.ServedFlow{"wq": {Versions: []backend.ServedVersion{{Version: 1}}}}})
 	if err != nil || len(got) != 1 {
 		t.Fatalf("claim: %d runs, %v", len(got), err)

@@ -95,7 +95,7 @@ func TestClaimSkipsRunsItCannotOpen(t *testing.T) {
 			t.Fatalf("claimed %d runs, want the one run this worker can open", len(cs))
 		}
 		withKey := claimOf("needs", 100)
-		withKey.Holds = append(withKey.Holds, "hash:other")
+		withKey.Holds = func(need string) bool { return need == "hash:other" }
 		cs, _, err = be.Claim(ctx, withKey)
 		if err != nil || len(cs) != 40 {
 			t.Fatalf("a worker holding the key claimed %d of 40, %v", len(cs), err)

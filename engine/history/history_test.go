@@ -42,7 +42,7 @@ func create(t *testing.T, be backend.Backend, version int, tick time.Time) workf
 func finish(t *testing.T, be backend.Backend, version int) {
 	t.Helper()
 	cs, _, err := be.Claim(t.Context(), backend.ClaimRequest{Node: "n", Max: 1, Lease: time.Minute, LiveWithin: time.Minute,
-		Holds: []string{"codec:" + journal.JSONCodec}, Flows: map[string]backend.ServedFlow{"f": {Versions: []backend.ServedVersion{{Version: version}}}}})
+		Flows: map[string]backend.ServedFlow{"f": {Versions: []backend.ServedVersion{{Version: version}}}}})
 	if err != nil || len(cs) != 1 {
 		t.Fatalf("claimed %d, %v", len(cs), err)
 	}

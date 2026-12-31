@@ -43,7 +43,22 @@ var claimFaults = []fault{
 		return false, nil
 	}})},
 	{"a run's key hash is not asked for", []string{"claim/holds-key-hash-and-needs-key"}, newRun(func(r *backend.NewRun) { r.KeyHash = "sha256" })},
-	{"a run given back for a key is claimed without it", []string{"claim/holds-key-hash-and-needs-key"}, always(on{settled: func(s *journal.Settlement) { s.NeedsKey = nil }})},
+	{"a run given back for a key is claimed without it", []string{"claim/holds-key-hash-and-needs-key", "keys/a-run-given-back-waits-for-its-key"}, always(on{settled: func(s *journal.Settlement) { s.NeedsKey = nil }})},
+	{"a claim looks only at the oldest runs", []string{"claim/a-need-nobody-has-hides-no-run"}, func(b *memory.Backend) on {
+		return on{claim: func(ctx context.Context, r backend.ClaimRequest) (out []backend.Claimed, _ []journal.Change, _ error) {
+			has := r.Holds
+			r.Holds = func(string) bool { return true }
+			cs, ended, err := b.Claim(ctx, r)
+			for _, c := range cs {
+				if backend.Opens(has, backend.Needs(c.Row.KeyHash, c.Row.NeedsKey)) {
+					out = append(out, c)
+				} else {
+					_, _ = b.Settle(ctx, c.Lease, journal.Settlement{Run: c.Row.ID, Abandon: true})
+				}
+			}
+			return out, ended, err
+		}}
+	}},
 	{"a claim takes from every queue", []string{"claim/queue-filter"}, always(on{request: func(r *backend.ClaimRequest) { r.Queues = nil }})},
 	{"a flow's pause is ignored", []string{"claim/paused-queue-and-flow"}, pauses(func(t backend.PauseTarget) bool { return t.Flow == "" })},
 	{"priority is ignored", []string{"claim/priority-order"}, newRun(func(r *backend.NewRun) { r.Priority = 0 })},
