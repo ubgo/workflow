@@ -19,6 +19,7 @@ const (
 	backBySpawn = "a child of a Spawn, without a link"
 	backByTwo   = "two, one after the other"
 	backByChild = "a child"
+	backByLate  = "a child that waits first, maybe longer than its call"
 )
 
 // What a refund gives back.
@@ -37,7 +38,7 @@ const (
 // back, so the life would be that of backByDo, and the money that stands is the flow's fault.
 
 var (
-	allWhoGiveBack = []string{backByDo, backByRun, backBySpawn, backByTwo, backByChild}
+	allWhoGiveBack = []string{backByDo, backByRun, backBySpawn, backByTwo, backByChild, backByLate}
 	allGivenBack   = []string{backByDo, backHalf, backRest, backLooked, backOnlyDo, backLater}
 )
 
@@ -80,21 +81,21 @@ func seedDraw(seed int64) func(of int) int {
 }
 
 // refundBy makes the order one call that is given back. Every pair of who does it in the first
-// two attempts is met by every answer to the first refund, by each depth that the charge is
-// made at, and by what an operator does between the two. That makes 1800 orders.
+// two attempts is met by every answer to the first refund, by a charge of the order and one of a
+// grandchild, and by what an operator does between the two. That makes 1728 orders.
 func (m *wordLife) refundBy(seed int64) {
 	draw := seedDraw(seed)
 	b := m.scriptRefunds(allWhoGiveBack, draw)
-	depth := draw(3)
+	isBelow := draw(2) == 1
 	ops := [][]string{{opReset}, {opRefund, opReset}, {opUndo, opReset}}[draw(3)]
 	m.operated = &operated{ops: slices.Clone(ops)}
 	m.next = map[int]int{1: []int{answers, madeUnheard}[draw(2)]}
-	if depth == 0 {
+	if !isBelow {
 		return
 	}
 	// The child calls a grandchild that pays, and says no after it or not.
 	pays := &wordBody{name: "flow-below", steps: []wordStep{{id: "charge", what: stepRefunds}}, end: "done"}
-	calls := &wordBody{name: "flow-between", steps: []wordStep{{id: "below", what: stepChild, kid: pays}}, end: []string{"done", "no"}[depth-1]}
+	calls := &wordBody{name: "flow-between", steps: []wordStep{{id: "below", what: stepChild, kid: pays}}, end: pick(m.r, "done", "no")}
 	b.steps[0].what, b.steps[0].kid = stepChild, calls
 }
 
@@ -185,6 +186,8 @@ func (m *wordLife) refundAs(ctx workflow.Ctx, at place, s wordStep, call workflo
 			return "", m.refundDo(ctx, at, s, "refund", s.id, of)
 		})
 		_, err = workflow.Call(linked, id, fl, "")
+	case backByLate:
+		err = m.refundParked(linked, at, s)
 	case backHalf:
 		err = m.refundOfHalf(ctx, at, s, of)
 	case backRest:
@@ -354,16 +357,22 @@ func (m *wordLife) refundActions() (out []undo.Action) {
 // try to undo it, and to start it again, with a new key or without.
 func (m *wordLife) refundsAlone() {
 	for _, l := range m.view().Children {
-		fl, ok := m.refunders.flows[l.Run]
-		if !ok {
+		fl, isHeard := m.refunders.flows[l.Run]
+		if late, ok := m.waiting[l.Run]; ok {
+			fl = late
+		} else if !isHeard {
 			continue
 		}
 		v, err := m.read(l.Run)
+		if err == nil && v.Status == journal.RunWaiting { // its call is over, and it goes on now
+			m.goOn(v)
+			v, err = m.read(l.Run)
+		}
 		if err != nil {
 			m.Fatal(err, m.log)
 		}
 		m.undoRefund(v)
-		m.resetRefund(v, fl)
+		m.resetRefund(v, fl, isHeard)
 	}
 }
 
@@ -372,7 +381,7 @@ func (m *wordLife) undoRefund(v journal.View) {
 	res, err := undo.Run(bg, m.st, v.Run, m.actions())
 	m.count["a refund was to be undone by itself"]++
 	m.say("undo of the refund alone: %v, %v", res.Undone, err)
-	if isLinked := v.Flow == "give-back"; isLinked && !errors.Is(err, workflow.ErrMisuse) {
+	if isLinked := v.Flow != "give-back-by-id"; isLinked && !errors.Is(err, workflow.ErrMisuse) {
 		m.lie("undo takes the run of a refund", "%v", err)
 	}
 	if len(m.log) != before+1 {
@@ -380,11 +389,14 @@ func (m *wordLife) undoRefund(v journal.View) {
 	}
 }
 
-func (m *wordLife) resetRefund(v journal.View, fl workflow.Flow[string, string]) {
-	if len(v.Records) == 0 || !v.Status.Stopped() {
+// resetRefund starts it again from the call that failed. When the order has the end of the refund
+// (isHeard), the library must refuse: the order would never hear of the other end.
+func (m *wordLife) resetRefund(v journal.View, fl workflow.Flow[string, string], isHeard bool) {
+	failed := slices.IndexFunc(v.Records, func(r journal.Record) bool { return r.Status == journal.StatusFailed })
+	if failed < 0 || !v.Status.Stopped() {
 		return
 	}
-	req := journal.ResetRequest{From: v.Records[0].Key, Now: m.over.Now()}
+	req := journal.ResetRequest{From: v.Records[failed].Key, Now: m.over.Now()}
 	if m.deaths.Intn(2) == 0 {
 		req.NextKey = []string{req.From}
 	}
@@ -400,6 +412,9 @@ func (m *wordLife) resetRefund(v journal.View, fl workflow.Flow[string, string])
 			m.Fatal(err, m.log)
 		}
 		return
+	}
+	if isHeard {
+		m.lie("a refund whose end the order has was reset by itself", "%s", v.Run)
 	}
 	m.count["a refund was reset by itself"]++
 	m.changed = "a reset of the refund alone"
