@@ -521,7 +521,7 @@ func (st *planStory) names(v journal.View, p journal.ResetPlan, c *charged) bool
 		return slices.ContainsFunc(lines, func(l string) bool { return st.speaksOf(l, c, 0) || st.saysNoKey(l, c) })
 	}
 	behind, top := st.above(c.run)
-	replaced, below := 0, 0
+	replaced := 0
 	for _, l := range lines {
 		if len(behind) == 0 && st.mayMove(l, c.run) {
 			return true
@@ -549,29 +549,35 @@ func (st *planStory) names(v journal.View, p journal.ResetPlan, c *charged) bool
 			}
 		}
 	}
-	runs := map[journal.RunID]bool{}
-	for _, o := range st.till {
-		if o.item != c.item || o.generation != c.generation || o.run == "o" || (st.generationsOf(o.run) > 1) != (st.generationsOf(c.run) > 1) {
-			continue
-		}
-		if st.keyed || !runs[o.run] && (o.answered || !c.answered) { // without a key one line tells of all that a run did
-			runs[o.run] = true
-			below++
-		}
-	}
-	return replaced > 0 && replaced >= below-st.namedByRun(lines, c)
+	return replaced > 0 && replaced >= st.linesOf(c, lines)
 }
 
-// namedByRun counts the charges like this one that lines about runs left behind tell of.
-func (st *planStory) namedByRun(lines []string, like *charged) (n int) {
+// linesOf is how many lines "becomes a new one" have to tell of the charges like this one,
+// without the runs that a line about a child left behind names. With a key each charge has
+// its line. Without one a run has a line for its newest try, and one more for an older try
+// that is done when nobody knows what the newest did.
+func (st *planStory) linesOf(like *charged, lines []string) (n int) {
+	tries := map[journal.RunID][]*charged{}
 	for _, c := range st.till {
-		if c.item != like.item || c.generation != like.generation || (st.generationsOf(c.run) > 1) != (st.generationsOf(like.run) > 1) {
+		if c.item != like.item || c.generation != like.generation || c.run == "o" || (st.generationsOf(c.run) > 1) != (st.generationsOf(like.run) > 1) {
 			continue
 		}
 		behind, _ := st.above(c.run)
-		if slices.ContainsFunc(lines, func(l string) bool {
+		if !slices.ContainsFunc(lines, func(l string) bool {
 			return slices.ContainsFunc(behind, func(r journal.RunID) bool { return strings.Contains(l, string(r)) })
 		}) {
+			tries[c.run] = append(tries[c.run], c)
+		}
+	}
+	for _, of := range tries {
+		done := slices.ContainsFunc(of, func(c *charged) bool { return c.answered })
+		switch {
+		case st.keyed:
+			n += len(of)
+		case like.answered && !done: // only lines about what is done count
+		case !like.answered && done && !of[len(of)-1].answered:
+			n += 2
+		default:
 			n++
 		}
 	}
