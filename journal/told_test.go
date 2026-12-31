@@ -56,19 +56,21 @@ func TestCallsInAChildThatMayBeOther(t *testing.T) {
 	for name, c := range map[string]struct {
 		recs []Record
 		past []Stretch
+		body BodyEnd // how the body of the last generation ended, which saved no call but read its key
 		want string
 	}{
-		"after a read":          {recs: []Record{first, card()}, want: "card#0"},
-		"first":                 {recs: []Record{card()}},
-		"after a sleep":         {recs: []Record{does("nap#0", "", func(r *Record) { r.Kind, r.Seq = KindSleep, 1 }), card()}},
-		"unknown":               {recs: []Record{first, card(func(r *Record) { r.Status, r.Definite = StatusFailed, false })}, want: "card#0"},
-		"declined":              {recs: []Record{first, card(func(r *Record) { r.Status = StatusFailed })}},
-		"with no effect":        {recs: []Record{first, card(noEffect)}},
-		"given back by a no":    {recs: []Record{first, card(), does("back#0", "kid/back", keyed, undoes("card#0"), definite, func(r *Record) { r.Status, r.Seq = StatusFailed, 3 })}, want: "card#0"},
-		"without a key":         {recs: []Record{first, card(func(r *Record) { r.Keyed = false })}},
-		"in a later generation": {recs: []Record{card()}, past: []Stretch{{Instance: "kid1", Generation: 1, Attempt: 1, Continued: true}}, want: "g2/card#0"},
+		"after a read":                      {recs: []Record{first, card()}, want: "card#0"},
+		"first":                             {recs: []Record{card()}},
+		"after a sleep":                     {recs: []Record{does("nap#0", "", func(r *Record) { r.Kind, r.Seq = KindSleep, 1 }), card()}},
+		"unknown":                           {recs: []Record{first, card(func(r *Record) { r.Status, r.Definite = StatusFailed, false })}, want: "card#0"},
+		"declined":                          {recs: []Record{first, card(func(r *Record) { r.Status = StatusFailed })}},
+		"with no effect":                    {recs: []Record{first, card(noEffect)}},
+		"given back by a no":                {recs: []Record{first, card(), does("back#0", "kid/back", keyed, undoes("card#0"), definite, func(r *Record) { r.Status, r.Seq = StatusFailed, 3 })}, want: "card#0"},
+		"without a key":                     {recs: []Record{first, card(func(r *Record) { r.Keyed = false })}},
+		"in a later generation":             {recs: []Record{card()}, past: []Stretch{{Instance: "kid1", Generation: 1, Attempt: 1, Continued: true}}, want: "g2/card#0"},
+		"in the body of a later generation": {past: []Stretch{{Instance: "kid1", Generation: 1, Attempt: 1, Continued: true, Called: true, Records: []Record{first}}}, body: BodyUnknown, want: "the body of generation 2"},
 	} {
-		kid := View{Run: "kid", Instance: "kid", Status: RunFailed, Attempt: 1, Generation: 1 + len(c.past), Records: c.recs, Past: c.past}
+		kid := View{Run: "kid", Instance: "kid", Status: RunFailed, Attempt: 1, Generation: 1 + len(c.past), Records: c.recs, Past: c.past, BodyEnd: c.body, BodyKeyed: c.body != ""}
 		p, read := paidBy(kid, 0)
 		plan, err := PlanReset(p, ResetRequest{From: "pay#0"}, read)
 		if err != nil {
