@@ -158,7 +158,10 @@ func TestAWaitingClaimLeavesARenewalItsConnection(t *testing.T) {
 	for range 3 {
 		wg.Go(func() { _, _ = be.Deliver(bctx, cs[1].Row.ID, journal.Record{ID: "go"}) })
 	}
-	until(t, ctx, "work", func() bool { return s.DB().Stats().InUse == 2 })
+	waits := func(n int) func() bool {
+		return func() bool { got, err := lockWaits(ctx, other, loc); return err == nil && got == n }
+	}
+	until(t, ctx, "work to wait for the row", waits(2)) // on all the connections it may hold
 	renew := func() (time.Duration, error) {
 		rctx, rstop := context.WithTimeout(ctx, 5*time.Second)
 		defer rstop()
@@ -169,7 +172,7 @@ func TestAWaitingClaimLeavesARenewalItsConnection(t *testing.T) {
 	d, err := renew()
 	t.Logf("beside work alone: %v after %v", err, d)
 	wg.Go(func() { r := planClaim(1); r.Node = "n2"; _, _, _ = be.Claim(bctx, r) })
-	until(t, ctx, "the claim", func() bool { return s.DB().Stats().InUse == 3 })
+	until(t, ctx, "the claim to wait too", waits(3))
 	d, err = renew()
 	stop()
 	wg.Wait()

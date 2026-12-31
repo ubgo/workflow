@@ -108,11 +108,11 @@ func TestFreedSlotPassesOverPausedWaiters(t *testing.T) {
 		s := e.Open(t, loc)
 		table := runsTable(e, loc)
 		release := make(chan struct{})
-		var inHold atomic.Int64
+		inHold := make(chan struct{}, 1)
 		key := func(int) string { return "paused:k" }
 		hold := workflow.Define("pw-hold", func(ctx workflow.Ctx, i int) (int, error) {
 			return workflow.Run(ctx, "hold", func(ctx context.Context) (int, error) {
-				inHold.Add(1)
+				inHold <- struct{}{}
 				select {
 				case <-release:
 					return i, nil
@@ -129,7 +129,7 @@ func TestFreedSlotPassesOverPausedWaiters(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		until(t, ctx, "the holder to run", func() bool { return inHold.Load() > 0 })
+		arrives(t, ctx, inHold, "the holder to run")
 		waiter := engine.New(s.Backend(), engine.Poll(20*time.Millisecond), engine.Node("waiter"))
 		stopWaiter := startWorker(t, ctx, waiter, pa, pb)
 		for i := range ahead {

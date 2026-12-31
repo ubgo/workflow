@@ -25,6 +25,7 @@ import (
 type timed struct {
 	*sqlstore.Backend
 	gate  *atomic.Bool // set once every child runs: only settles after it count
+	told  *bell        // of each settle
 	mu    sync.Mutex
 	took  []time.Duration
 	times map[workflow.RunID]int // the counted settles by run
@@ -36,6 +37,7 @@ type timed struct {
 func (b *timed) Settle(ctx context.Context, l journal.Lease, s journal.Settlement) ([]journal.Change, error) {
 	start := time.Now()
 	cs, err := b.Backend.Settle(ctx, l, s)
+	defer b.told.ring()
 	if b.gate.Load() {
 		end := time.Now()
 		b.mu.Lock()
@@ -137,6 +139,7 @@ func TestFanOutSettles(t *testing.T) {
 		return len(seen), nil
 	})
 
+	var told bell
 	var backs []*timed
 	var stores []*sqlstore.Store
 	var first *engine.Engine
@@ -144,7 +147,7 @@ func TestFanOutSettles(t *testing.T) {
 		s := e.Open(t, loc)
 		s.DB().SetMaxOpenConns(20) // four workers stay under Postgres' default of 100 connections
 		s.DB().SetMaxIdleConns(20)
-		b := &timed{Backend: s.Backend(), gate: &gate}
+		b := &timed{Backend: s.Backend(), gate: &gate, told: &told}
 		backs = append(backs, b)
 		stores = append(stores, s)
 		eng := engine.New(b, engine.Lease(lease), engine.Poll(20*time.Millisecond), engine.Node("fan"+strconv.Itoa(i)))
@@ -184,7 +187,7 @@ func TestFanOutSettles(t *testing.T) {
 			}()
 		}
 		wg.Wait()
-		until(t, ctx, "every run to settle", func() bool { return settleCount(backs) >= n })
+		told.until(t, ctx, "every run to settle", func() bool { return settleCount(backs) >= n })
 		reportSettles(t, n, "runs of their own", began, backs)
 		return
 	}

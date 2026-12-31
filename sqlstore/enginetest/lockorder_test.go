@@ -51,9 +51,11 @@ func TestCancelAndChildEndsTakeOneLockOrder(t *testing.T) {
 	var (
 		gate    atomic.Pointer[chan struct{}]
 		started atomic.Int64
+		told    bell
 	)
 	kid := workflow.Define("lo-kid", func(ctx workflow.Ctx, i int) (int, error) {
 		started.Add(1)
+		told.ring()
 		<-*gate.Load()
 		return i, nil
 	})
@@ -89,7 +91,7 @@ func TestCancelAndChildEndsTakeOneLockOrder(t *testing.T) {
 			t.Fatal(err)
 		}
 		// most slots run a child; the rest of the children are queued
-		until(t, ctx, "the children to start", func() bool { return started.Load() >= slots-2 })
+		told.until(t, ctx, "the children to start", func() bool { return started.Load() >= slots-2 })
 		var wg sync.WaitGroup
 		wg.Add(2)
 		go func() { defer wg.Done(); close(g) }()

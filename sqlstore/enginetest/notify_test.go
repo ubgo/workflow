@@ -318,7 +318,10 @@ func TestReserveBesideAListener(t *testing.T) {
 		})
 		<-queued.waits
 	}
-	until(t, ctx, "the signals to hold what work may hold", func() bool { return s.DB().Stats().InUse >= 2 }) // beside the listener's
+	until(t, ctx, "a signal to wait on the one connection work may hold", func() bool {
+		n, err := lockWaits(ctx, other, loc)
+		return err == nil && n > 0
+	})
 	quick, stopQuick := context.WithTimeout(ctx, 5*time.Second)
 	defer stopQuick()
 	if _, err := be.Renew(quick, held.ID, got[0].Lease, time.Minute); err != nil {

@@ -98,6 +98,7 @@ func backHolds(t *testing.T, e enginetest.Engine) {
 		slept  atomic.Int32
 		calls  [short][2]atomic.Int32
 		inHold = make(chan struct{}, 2)
+		told   bell
 	)
 	hold := workflow.Define("back-hold", func(ctx workflow.Ctx, in string) (string, error) {
 		return workflow.Run(ctx, "hold", func(ctx context.Context) (string, error) {
@@ -116,6 +117,7 @@ func backHolds(t *testing.T, e enginetest.Engine) {
 			_, err := workflow.Run(ctx, "count-"+strconv.Itoa(call), func(context.Context) (int, error) {
 				if call == 0 {
 					slept.Add(1)
+					told.ring()
 				}
 				return int(calls[i][call].Add(1)), nil
 			})
@@ -143,7 +145,7 @@ func backHolds(t *testing.T, e enginetest.Engine) {
 			t.Fatal(err)
 		}
 	}
-	until(t, ctx, "every short run to go to sleep", func() bool { return slept.Load() >= short })
+	told.until(t, ctx, "every short run to go to sleep", func() bool { return slept.Load() >= short })
 	c.stepBack(t)
 	for i, n := range naps {
 		if out, err := n.Result(ctx); err != nil || out != i {
@@ -174,6 +176,7 @@ func backFence(t *testing.T, e enginetest.Engine) {
 		runs   atomic.Int32
 		mu     sync.Mutex
 		fenced time.Time
+		told   bell
 	)
 	inHold := make(chan struct{})
 	hold := workflow.Define("back-fence", func(ctx workflow.Ctx, in string) (string, error) {
@@ -187,6 +190,7 @@ func backFence(t *testing.T, e enginetest.Engine) {
 				mu.Lock()
 				fenced = time.Now()
 				mu.Unlock()
+				told.ring()
 				return "", ctx.Err()
 			case <-time.After(5 * backLease):
 				return "", errors.New("the holder was never fenced")
@@ -196,6 +200,7 @@ func backFence(t *testing.T, e enginetest.Engine) {
 	fencedAt := func() time.Time { mu.Lock(); defer mu.Unlock(); return fenced }
 	loc := e.Loc(t)
 	a, b, c := backWorkers(t, e, loc, hold)
+	a.be.told, b.be.told = &told, &told
 	a.start(t, ctx)
 	h, err := hold.Start(ctx, a.eng, "x")
 	if err != nil {
@@ -204,10 +209,10 @@ func backFence(t *testing.T, e enginetest.Engine) {
 	run := h.Ref().ID
 	<-inHold
 	b.start(t, ctx)
-	until(t, ctx, "a renewal", func() bool { return a.be.renewals().good > 0 })
+	told.until(t, ctx, "a renewal", func() bool { return a.be.renewals().good > 0 })
 	a.be.noRenew.Store(true)
 	c.stepBack(t) // after the last good renewal: a fence kept as a wall time is now an hour away
-	until(t, ctx, "A to stop its pass", func() bool { return !fencedAt().IsZero() || b.be.took() })
+	told.until(t, ctx, "A to stop its pass", func() bool { return !fencedAt().IsZero() || b.be.took() })
 	at := fencedAt()
 	if at.IsZero() {
 		t.Fatal("B took the run while A's pass was still going on")

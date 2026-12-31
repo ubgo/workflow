@@ -101,14 +101,13 @@ func startWorker(t *testing.T, ctx context.Context, eng *engine.Engine, flows ..
 	return stop
 }
 
-// until polls cond every 20 ms until it holds or ctx ends.
+// until asks cond until it holds or ctx ends. cond must ask the database: that
+// round trip is all that lies between two tries. What the test's own process
+// knows is waited for by a bell.
 func until(t *testing.T, ctx context.Context, what string, cond func() bool) {
 	t.Helper()
-	for !cond() {
-		if ctx.Err() != nil {
-			t.Fatalf("waiting for %s: %v", what, ctx.Err())
-		}
-		time.Sleep(20 * time.Millisecond)
+	if err := asked(ctx, cond); err != nil {
+		t.Fatalf("waiting for %s: %v", what, err)
 	}
 }
 
