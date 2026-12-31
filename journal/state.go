@@ -64,8 +64,8 @@ type StateAttempt struct {
 	TimeoutFrom time.Time `json:"timeoutFrom,omitzero"`  // what a whole-run timeout counts from; a resume moves it too
 }
 
-// StateStanding is where the run stands and who holds it. Only the methods of
-// runstate.go change the status, each with all that belongs to it.
+// StateStanding is where the run stands and who holds it. Only the methods
+// of RunState change the status, each with all that belongs to it.
 type StateStanding struct {
 	Status RunStatus `json:"status"` // where the run is
 	// Token is what a lease must match to write. It goes up whenever the run is
@@ -127,7 +127,7 @@ type StateRecords struct {
 	Calls       map[string]*Stored `json:"calls,omitempty"`       // the current records, by key
 	Signals     []*Stored          `json:"signals,omitempty"`     // the kept signals, those that a current call took too
 	SignalCount map[string]int     `json:"signalCount,omitempty"` // by signal name, how many were kept: it numbers the next
-	Delivered   map[string]bool    `json:"delivered,omitempty"`   // the delivery ids of the current generation (delivered.go)
+	Delivered   map[string]bool    `json:"delivered,omitempty"`   // the delivery ids of the current generation; those of older ones are in Past
 	Seq         int64              `json:"seq"`                   // the last Record.Seq that was given
 	Rev         int64              `json:"rev"`                   // the last Stored.Rev that was given
 }

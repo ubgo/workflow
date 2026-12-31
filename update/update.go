@@ -97,9 +97,10 @@ func replyID(request string) string { return "reply-" + request }
 // Inside a call, a try that runs again asks the same request and gets its reply,
 // in whichever generation answered it. Two equal questions to one run in one call
 // are one request. A run past its first generation, on a host that cannot read
-// ended generations, gives ErrNoReply without a send. When retention pruned the
-// generation that answered, the reply cannot be found: the request is dropped as
-// already delivered, and Ask waits until ctx ends, so give such a call a Timeout.
+// ended generations, gives ErrNoReply without a send. When the generation that
+// answered was pruned (engine.Retention), the run remembers neither the reply nor
+// the request, so a try that comes after that asks anew and the run may act twice.
+// That needs a call that was cut off and goes on later than the retention.
 func Ask[Q, A any](ctx context.Context, h Asker, to workflow.RunRef, sig workflow.Signal[Request[Q]], q Q, opts ...AskOption) (A, error) {
 	var zero A
 	id, send, err := requestID(ctx, to, sig.Name(), q)
@@ -150,9 +151,9 @@ type pendingRequest[A any] struct {
 // findEarlierReply looks, before anything is sent, for the reply that an earlier
 // try of the same call got. A derived id makes a reply in any generation this
 // request's: a try that runs again after the run continued as new finds it in
-// the generation that answered. The delivery id outlives generations, so a
-// request sent again would be dropped and never answered; a host that cannot
-// read ended generations cannot rule that out, so Ask refuses.
+// the generation that answered. The run remembers the delivery as long as that
+// generation is kept, so a request sent again would be dropped and never answered;
+// a host that cannot read ended generations cannot rule that out, so Ask refuses.
 func (p pendingRequest[A]) findEarlierReply(ctx context.Context, before journal.View) (A, bool, error) {
 	if a, found, err := findReply[A](before, p.reply); found || err != nil || !p.maybeSent || before.Generation <= 1 {
 		return a, found, err

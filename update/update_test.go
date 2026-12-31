@@ -386,8 +386,8 @@ func TestAskInACallAsksOnce(t *testing.T) {
 	}
 }
 
-// onceHost drops a delivery whose id it has seen, as the journal does for
-// the whole life of a run.
+// onceHost drops a delivery whose id it has seen, as a run does while the
+// generation that took it is kept.
 type onceHost struct {
 	allHost
 	seen map[string]bool

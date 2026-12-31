@@ -172,7 +172,9 @@ func KeptKeys(d time.Duration) Option { return optionFunc(func(o *options) { o.k
 // Retention deletes runs that are done or cancelled when they ended longer ago
 // than d. Set it in production: by default runs are kept for ever and the tables
 // grow. The workers delete in small parts, every few minutes. Failed runs stay,
-// since a person may still continue them. Worker.Start returns ErrUnsupported
+// since a person may still continue them. Of a live run that goes on with
+// ContinueAsNew, the history of the generations that ended longer ago goes too, and
+// with it the ids of the signals they took (workflow.DeliveryID). Worker.Start returns ErrUnsupported
 // when the backend cannot prune (backend.CapPrune).
 func Retention(d time.Duration) Option { return optionFunc(func(o *options) { o.retention = d }) }
 
