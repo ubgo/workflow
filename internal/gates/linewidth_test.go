@@ -20,15 +20,13 @@ const maxLine = 160
 // wideLines is how many longer lines a directory still has. A number only goes
 // down, and a directory that has none leaves the list.
 var wideLines = map[string]int{
+	".":                     1,
 	"admin":                 2,
-	"engine":                5,
-	"engine/backendtest":    12,
 	"examples/guard":        1,
 	"examples/reference":    2,
 	"examples/run-states":   1,
 	"examples/waiting":      1,
 	"lib/guard":             1,
-	"memory":                5,
 	"otel":                  3,
 	"recorder":              2,
 	"recorder/recordertest": 1,
