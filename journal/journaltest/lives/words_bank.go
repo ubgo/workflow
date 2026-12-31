@@ -58,6 +58,7 @@ type wordBank struct {
 	ever    map[string]string // the same, but nothing settles it: what an earlier attempt says stays unclear
 	replies map[string]int    // when a request with a key was last answered, by path
 	last    string            // the path that asked last
+	pruned  bool              // the store was asked to forget what it may
 }
 
 func (b *wordBank) say(format string, a ...any) { b.log = append(b.log, fmt.Sprintf(format, a...)) }
@@ -142,6 +143,9 @@ func (b *wordBank) ask(c charge) (string, error) {
 	n := slices.IndexFunc(b.charges, func(o *charge) bool { return c.key != "" && o.key == c.key && o.desk == c.desk })
 	x := b.r.Intn(100)
 	b.last = c.path
+	for _, o := range b.standing(c.path) { // a prune deleted the run that asked before: the new one knows nothing of it
+		o.replaced = o.replaced || b.pruned && o.path == c.path && o.run != c.run
+	}
 	if b.calm || b.strict {
 		x = 0
 	}

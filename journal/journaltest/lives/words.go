@@ -142,6 +142,9 @@ func (m *wordLife) play(more ...workflow.InlineOption) error {
 		}
 		m.say("the process dies: %v", err)
 		m.count["a process died"]++
+		for _, c := range m.standing(m.last) { // the answer may have died with it
+			c.told = false
+		}
 		m.doubt(m.last, "a process that died") // nobody asked: a body may have done something all the same
 		m.st.Forget()
 		more = nil // a reset is saved before its attempt begins, or not at all
@@ -389,7 +392,7 @@ func (m *wordLife) reset() {
 		for _, was := range before {
 			call := c.path[strings.LastIndex(c.path, "/")+1:]
 			switch {
-			case was.path != c.path || was.desk != c.desk || was.gen != c.gen || was.back > 0:
+			case was.path != c.path || was.desk != c.desk || was.gen != c.gen || was.back > 0 || was.replaced:
 			case was.key != "" && c.key != "":
 				m.lie("a "+c.what+" is charged twice after a reset", "%s: first under %s, then under %s", c.path, was.key, c.key)
 			case !strings.Contains(says, call+"#0"):
@@ -408,6 +411,7 @@ func (b *wordBody) isSimple() bool {
 // prune lets the store forget all that is old enough to go.
 func (m *wordLife) prune() {
 	err := m.st.Prune(time.Now().Add(time.Hour))
+	m.pruned = true
 	m.say("pruned, %v", err)
 	if err != nil {
 		m.Fatal(err)
