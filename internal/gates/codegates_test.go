@@ -44,7 +44,7 @@ var longFuncs = map[string]long{}
 // A sleep makes a test slow and, on a loaded machine, wrong: wait for the thing
 // itself, or use clock.Fake. The numbers only go down.
 var sleepsInTests = map[string]int{
-	"engine": 3, "engine/backendtest": 4, "sqlstore/enginetest": 11,
+	"sqlstore/enginetest": 11,
 }
 
 // ownContexts lists the functions of library packages that make a context of

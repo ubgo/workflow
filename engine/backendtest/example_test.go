@@ -22,17 +22,3 @@ func ExampleSuite() {
 	}
 	_ = testConformance
 }
-
-// A backend whose clock is its server's cannot be handed one: the suite then
-// waits real time, and leaves out the cases that need hours. Parallel makes
-// that shorter. This example only compiles, as the one of Suite.
-func ExampleHarness_realClock() {
-	testConformance := func(t *testing.T) {
-		backendtest.Suite(t, backendtest.Harness{
-			RealClock: true,
-			Parallel:  true,
-			New:       func(*testing.T, clock.Clock) backend.Backend { return memory.New() },
-		})
-	}
-	_ = testConformance
-}
