@@ -15,56 +15,70 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// settle writes how the pass ended and returns the notice that says so. A
-// pass whose lease was lost settles nothing: the run comes back when its
-// lease ends, or now when the pass never began a body.
-func (p *pass) settle(ctx context.Context, k *keeper, res journal.PassResult) journal.Observed {
+// settle writes how the pass ended and answers what is to be told of it. A pass
+// whose lease was lost settles nothing: the run comes back when its lease ends,
+// or now when the pass never began a body.
+func (p *pass) settle(ctx context.Context, k *keeper, res journal.PassResult) passEnd {
 	if k.lost() {
-		if !p.went {
+		if !p.body.began {
 			return p.giveBackLate(ctx)
 		}
-		return journal.Observed{Left: journal.PassLeaseLost}
+		return left(journal.PassLeaseLost)
 	}
 	stopped := ctx.Err() != nil // the host stops the pass: given back due now
 	ctx = context.WithoutCancel(ctx)
 	now, err := p.e.now(ctx)
 	if err != nil {
 		p.e.logf(slog.LevelWarn, "settle: no clock", "run", p.id, "err", err)
-		return journal.Observed{Left: journal.PassSettleFailed}
+		return left(journal.PassSettleFailed)
 	}
 	set := res.Settlement(p.id, now)
-	if set.Abandon && !stopped && set.DueAt.Before(now.Add(p.e.opt.giveBack)) {
-		// a codec that lacks a key, or a store error that may last: try again
-		// after the give-back delay, never at every poll
-		set.DueAt = now.Add(p.e.opt.giveBack)
-	}
+	set.DueAt = p.retryAt(set, stopped)
 	if set.Abandon && !stopped && res.Err != nil {
 		p.e.logf(slog.LevelWarn, "the pass gave the run back", "run", p.id, "flow", p.c.Row.Flow, "due", set.DueAt, "err", p.e.saved(res.Err).Msg)
 	}
 	p.timeoutDue(&set)
 	k.stop()
 	cs, err := p.write(ctx, set, func() bool { return !stopped && !k.past() })
+	if errors.Is(err, journal.ErrLeaseLost) {
+		return left(journal.PassLeaseLost)
+	}
 	if err != nil {
-		if errors.Is(err, journal.ErrLeaseLost) {
-			return journal.Observed{Left: journal.PassLeaseLost}
-		}
 		p.e.logf(slog.LevelWarn, "settle failed", "run", p.id, "err", err)
-		p.after = func() { p.e.tooManyLeft(ctx, p.id, set, err) }
-		return journal.Observed{Left: journal.PassSettleFailed}
+		end := left(journal.PassSettleFailed)
+		end.explains = func() { p.e.tooManyLeft(ctx, p.id, set, err) }
+		return end
 	}
 	p.e.wake.notify()
-	p.then = cs
+	return p.outcome(res, set, cs, stopped)
+}
+
+// left is the end of a pass that wrote no status and changed no run.
+func left(how journal.PassLeft) passEnd { return passEnd{notice: journal.Observed{Left: how}} }
+
+// retryAt is when the settled run is due. One that is given back for a codec that
+// lacks a key, or for a store error that may last, is tried again after the
+// give-back delay at the earliest, never at every poll.
+func (p *pass) retryAt(set journal.Settlement, stopped bool) time.Time {
+	if earliest := set.Now.Add(p.e.opt.giveBack); set.Abandon && !stopped && set.DueAt.Before(earliest) {
+		return earliest
+	}
+	return set.DueAt
+}
+
+// outcome is the end of a pass whose settle was written and changed cs.
+func (p *pass) outcome(res journal.PassResult, set journal.Settlement, cs []journal.Change, stopped bool) passEnd {
 	wrote, ok := journal.ChangeOf(cs, p.id)
 	switch {
 	case set.Abandon && ok && wrote.Status == journal.RunCancelled: // asked to cancel meanwhile: the give-back ended it
 	case set.Abandon && stopped:
-		return journal.Observed{Left: journal.PassStopped}
+		return passEnd{notice: journal.Observed{Left: journal.PassStopped}, changes: cs}
 	case set.Abandon:
-		return journal.Observed{Left: journal.PassGaveBack}
+		return passEnd{notice: journal.Observed{Left: journal.PassGaveBack}, changes: cs}
 	case !ok: // a backend that answers nothing: what the pass asked for
 		wrote = journal.Change{Run: p.id, Status: set.Status, Err: res.Saved}
 	}
-	return p.settled(wrote)
+	return p.settled(wrote, cs)
 }
 
 // timeoutDue makes a parked run due at its whole-run timeout, so a claim
@@ -105,52 +119,58 @@ func (p *pass) sendSettle(ctx context.Context, set journal.Settlement) ([]journa
 	return call(ctx, p.e, "Settle", func(ctx context.Context) ([]journal.Change, error) { return p.e.be.Settle(ctx, p.c.Lease, set) })
 }
 
-// settled is the notice that ends a pass whose settle wrote c: the status the
-// store wrote, which a cancel request, a signal or a changed child may have
-// made another than the pass asked for. A continue sends its own notice
-// first, and the end then names the new generation.
-func (p *pass) settled(c journal.Change) journal.Observed {
-	end := journal.Observed{Left: journal.PassSettled, Status: c.Status}
+// settled is the end of a pass whose write wrote c, one of the changes cs: the
+// status the store wrote, which a cancel request, a signal or a changed child may
+// have made another than the pass asked for. A continue is told by a notice of its
+// own first, and the end then names the new generation.
+func (p *pass) settled(c journal.Change, cs []journal.Change) passEnd {
+	o := journal.Observed{Left: journal.PassSettled, Status: c.Status}
 	if c.Next != "" {
-		p.emit(journal.Observed{Status: journal.RunContinued, Next: c.Next})
-		end.Instance, end.Generation = c.Next, c.Generation+1
+		o.Instance, o.Generation = c.Next, c.Generation+1
 	}
 	// the saved form, never res.Err: under a sealing codec the save leaves
 	// out a decoder's text, which may quote the payload
-	end.Err = hostkit.Shown(p.e.opt.codes, c.Status, c.Err)
-	end.Call, end.Code = hostkit.Failure(p.e.opt.codes, end.Err)
-	return end
+	o.Err = hostkit.Shown(p.e.opt.codes, c.Status, c.Err)
+	o.Call, o.Code = hostkit.Failure(p.e.opt.codes, o.Err)
+	return passEnd{notice: o, next: c.Next, changes: cs}
 }
 
 // giveBack hands the run back unsettled, due after d.
-func (p *pass) giveBack(ctx context.Context, d time.Duration, needs []string) {
+func (p *pass) giveBack(ctx context.Context, d time.Duration, needs []string) passEnd {
 	cs, _ := p.writeGiveBack(ctx, d, needs)
-	p.tellGiveBack(cs)
+	return p.gaveBack(cs)
+}
+
+// gaveBack is the end of a run that a write changing cs gave back. The run being
+// due again is no news: the pass's end says so, or no pass had started. That it
+// ended cancelled instead is, and is told as any other change.
+func (p *pass) gaveBack(cs []journal.Change) passEnd {
+	c, ok := journal.ChangeOf(cs, p.id)
+	return passEnd{notice: journal.Observed{Left: journal.PassGaveBack}, changes: cs, ownToo: ok && c.Status == journal.RunCancelled}
 }
 
 // giveBackLate gives back, due now, a run whose lease ran out before its body
 // began. Left alone it would count as a job whose worker died (MaxReclaims),
 // though nothing ran. When another worker has the run by now, the give-back is
 // refused by its token and changes nothing.
-func (p *pass) giveBackLate(ctx context.Context) journal.Observed {
+func (p *pass) giveBackLate(ctx context.Context) passEnd {
 	p.e.logf(slog.LevelWarn, "the lease ran out before the body began: the run goes back", "run", p.id, "flow", p.c.Row.Flow)
 	cs, err := p.writeGiveBack(ctx, 0, nil)
 	if err == nil {
 		p.e.wake.notify()
 	}
-	p.then = cs
 	c, ok := journal.ChangeOf(cs, p.id)
 	switch {
 	case errors.Is(err, journal.ErrLeaseLost):
-		return journal.Observed{Left: journal.PassLeaseLost}
+		return left(journal.PassLeaseLost)
 	case err != nil: // logged
-		return journal.Observed{Left: journal.PassSettleFailed}
+		return left(journal.PassSettleFailed)
 	case ok && c.Status == journal.RunCancelled: // asked to cancel meanwhile: the give-back ended it
-		return p.settled(c)
+		return p.settled(c, cs)
 	case ctx.Err() != nil:
-		return journal.Observed{Left: journal.PassStopped}
+		return passEnd{notice: journal.Observed{Left: journal.PassStopped}, changes: cs}
 	}
-	return journal.Observed{Left: journal.PassGaveBack}
+	return passEnd{notice: journal.Observed{Left: journal.PassGaveBack}, changes: cs}
 }
 
 // writeGiveBack is giveBack's write: it answers what it changed and tells nobody.
@@ -162,7 +182,7 @@ func (p *pass) writeGiveBack(ctx context.Context, d time.Duration, needs []strin
 		p.e.logf(slog.LevelWarn, "give back failed: no clock", "run", p.id, "err", err)
 		return nil, err
 	}
-	set := journal.Settlement{Run: p.id, Abandon: true, Now: now, NeedsKey: needs, BodyUnsure: p.ran, BodyKeyed: p.read, Unbegun: !p.went}
+	set := journal.Settlement{Run: p.id, Abandon: true, Now: now, NeedsKey: needs, BodyUnsure: p.body.unsure, BodyKeyed: p.body.keyed, Unbegun: !p.body.began}
 	if d > 0 {
 		set.DueAt = now.Add(d)
 	}
@@ -179,14 +199,15 @@ func (p *pass) writeGiveBack(ctx context.Context, d time.Duration, needs []strin
 // holding runs fn while the run is leased and before the pass. When fn
 // panics (a host's Observer), the run is given back first, after the
 // give-back delay so a broken observer does not run it in circles, and the
-// panic is logged: the worker lives on.
-func (p *pass) holding(ctx context.Context, fn func()) (ok bool) {
+// panic is logged: the worker lives on. What the give-back changed is put into
+// end, and not returned: an fn that ends its goroutine returns nothing.
+func (p *pass) holding(ctx context.Context, end *passEnd, fn func()) (ok bool) {
 	defer func() {
 		if ok {
 			return
 		}
 		r := recover()
-		p.then, _ = p.writeGiveBack(ctx, p.e.opt.giveBack, nil) // told after the pass's end
+		end.changes, _ = p.writeGiveBack(ctx, p.e.opt.giveBack, nil)
 		p.e.logf(slog.LevelError, "an observer panicked before the pass; the run was given back", "run", p.id, "panic", r)
 	}()
 	fn()

@@ -118,37 +118,39 @@ func (e *Engine) hooksOf() []journal.Hooks {
 	})
 }
 
-// tellBeforePass tells the observers of a status settled before any pass started (a
-// timeout found first, a refused admission): a status change, not a pass end.
-func (p *pass) tellBeforePass(o journal.Observed) {
-	if o.Left == journal.PassSettled {
-		o = p.fill(o)
+// tell tells of the end of a pass whose running notice was sent: that the run
+// continued, how the pass ended, and then the rest (tellOthers).
+func (p *pass) tell(end passEnd) {
+	if end.next != "" {
+		p.emit(journal.Observed{Status: journal.RunContinued, Next: end.next})
+	}
+	p.emit(end.notice)
+	p.tellOthers(end)
+}
+
+// tellBeforePass tells of a run that left before any pass started. A status that
+// was settled (a timeout found first, a refused admission) is a status change, not
+// a pass end; that the run goes back is no news.
+func (p *pass) tellBeforePass(end passEnd) {
+	if end.notice.Left == journal.PassSettled {
+		o := p.fill(end.notice)
 		o.Left, o.Pass = "", "" // no pass ran: the notice is from none
 		p.e.notice(o)
 	}
-	p.tellOthers()
+	p.tellOthers(end)
 }
 
-// tellOthers tells the observers of the other runs the pass's settle changed, and
-// then the log what the settle left to say (after).
-func (p *pass) tellOthers() {
-	p.e.noticeChanges(p.then, p.id)
-	p.then = nil
-	if p.after != nil {
-		p.after()
-		p.after = nil
-	}
-}
-
-// tellGiveBack tells what a write that gave the run back changed. The run itself
-// being due again is no news: the pass's end says so, or no pass had started.
-// That it ended cancelled instead is.
-func (p *pass) tellGiveBack(cs []journal.Change) {
+// tellOthers tells the observers of the other runs the end changed, and then the
+// log what is left to say.
+func (p *pass) tellOthers(end passEnd) {
 	own := p.id
-	if c, ok := journal.ChangeOf(cs, p.id); ok && c.Status == journal.RunCancelled {
+	if end.ownToo {
 		own = ""
 	}
-	p.e.noticeChanges(cs, own)
+	p.e.noticeChanges(end.changes, own)
+	if end.explains != nil {
+		end.explains()
+	}
 }
 
 // emit tells the observers about the run. A panic in an observer is logged

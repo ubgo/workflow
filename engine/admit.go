@@ -42,59 +42,53 @@ func (e *Engine) SetLimit(ctx context.Context, key string, l backend.Limit) erro
 // and only before its first renewal is due: after a slower claim the admission
 // is the first to hear that the run was taken away. A run that does not get a
 // slot is given back with no try counted; the backend's claim passes over it
-// until the full key has room or its RecheckAt passes.
-func (p *pass) admit(k *keeper) bool {
+// until the full key has room or its RecheckAt passes. ok is false for a run that
+// is not admitted, and end is then what is to be told of it.
+func (p *pass) admit(k *keeper) (end passEnd, ok bool) {
 	keys, err := p.limitKeys(k.ctx)
 	if err != nil {
-		p.refuse(k, err)
-		return false
+		return p.refuse(k, err), false
 	}
 	lim, err := backend.As[backend.Limiter](p.e.be, backend.CapLimits)
 	if err != nil {
 		if len(keys) == 0 && p.c.Row.Tick.IsZero() {
-			return true
+			return passEnd{}, true
 		}
 		p.e.logf(slog.LevelError, "a run with limits on a backend without the limits ability", "run", p.id)
-		p.giveBack(k.ctx, p.e.opt.giveBack, nil)
-		return false
+		return p.giveBack(k.ctx, p.e.opt.giveBack, nil), false
 	}
 	if len(keys) == 0 && p.c.NoLimits && p.e.opt.clock.Now().Before(p.sent.Add(p.e.opt.lease/3)) {
-		return true // no slot to win, and no renewal due that could tell more
+		return passEnd{}, true // no slot to win, and no renewal due that could tell more
 	}
 	a := backend.Admission{Run: p.id, Lease: p.c.Lease, Keys: keys, Max: p.w.caps(k.ctx, keys)}
 	if a.Outside, err = p.w.outside(k.ctx, keys); err != nil {
-		p.notAdmitted(k, "HeldOutside failed: nothing admitted under the key", err)
-		return false
+		return p.notAdmitted(k, "HeldOutside failed: nothing admitted under the key", err), false
 	}
 	if a.RecheckAt, err = p.recheckAt(k.ctx, keys, a.Outside); err != nil {
-		p.notAdmitted(k, "admission: no clock", err)
-		return false
+		return p.notAdmitted(k, "admission: no clock", err), false
 	}
 	var admitted bool
 	var cs []journal.Change
 	err = p.e.backend(k.ctx, "Admit", func(ctx context.Context) (err error) { admitted, cs, err = lim.Admit(ctx, a); return err })
 	switch {
 	case errors.Is(err, journal.ErrLeaseLost):
-		return false
+		return passEnd{}, false
 	case err != nil:
-		p.notAdmitted(k, "admission failed", err)
-		return false
+		return p.notAdmitted(k, "admission failed", err), false
 	case !admitted: // Admit gave the run back itself, in its one write
-		p.tellGiveBack(cs)
-		return false
+		return p.gaveBack(cs), false
 	}
-	return true
+	return passEnd{}, true
 }
 
 // notAdmitted gives back a run whose admission failed: due now when the host
 // stops the pass, else after the give-back delay, since the error may last.
-func (p *pass) notAdmitted(k *keeper, what string, err error) {
+func (p *pass) notAdmitted(k *keeper, what string, err error) passEnd {
 	if k.ctx.Err() != nil {
-		p.giveBack(k.ctx, 0, nil)
-		return
+		return p.giveBack(k.ctx, 0, nil)
 	}
 	p.e.logf(slog.LevelWarn, what, "run", p.id, "err", err)
-	p.giveBack(k.ctx, p.e.opt.giveBack, nil)
+	return p.giveBack(k.ctx, p.e.opt.giveBack, nil)
 }
 
 // recheckAt is when the claim looks again at a run refused for a full key
@@ -153,21 +147,20 @@ func limitKeysOf(def workflow.Definition, plain []byte) (keys []journal.LimitKey
 // now is given back for another host; an input that does not open or
 // decode under the body of the pin is a mismatch of code and history and
 // settles the run changed; a key the flow may not use fails the run.
-func (p *pass) refuse(k *keeper, err error) {
+func (p *pass) refuse(k *keeper, err error) passEnd {
 	var missing *journal.MissingKeyError
 	switch {
 	case k.ctx.Err() != nil:
-		p.giveBack(k.ctx, 0, nil)
+		return p.giveBack(k.ctx, 0, nil)
 	case errors.As(err, &missing):
-		p.giveBack(k.ctx, p.e.opt.giveBack, []string{missing.Need})
+		return p.giveBack(k.ctx, p.e.opt.giveBack, []string{missing.Need})
 	case hostkit.GaveBack(err):
-		p.giveBack(k.ctx, p.e.opt.giveBack, nil)
+		return p.giveBack(k.ctx, p.e.opt.giveBack, nil)
 	case errors.As(err, new(unopened)), errors.Is(err, workflow.ErrDecode):
 		err = fmt.Errorf("%w: %w", workflow.ErrChanged, err)
-		p.tellBeforePass(p.settle(k.ctx, k, journal.PassResult{End: journal.PassChanged, Err: err, Saved: p.e.saved(err)}))
-	default:
-		p.tellBeforePass(p.settle(k.ctx, k, journal.PassResult{End: journal.PassFailed, Err: err, Saved: p.e.saved(err)}))
+		return p.settle(k.ctx, k, journal.PassResult{End: journal.PassChanged, Err: err, Saved: p.e.saved(err)})
 	}
+	return p.settle(k.ctx, k, journal.PassResult{End: journal.PassFailed, Err: err, Saved: p.e.saved(err)})
 }
 
 // unopened is saved input bytes the codec did not open.

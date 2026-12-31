@@ -13,18 +13,31 @@ import (
 
 // pass is one claimed run on its way through one pass.
 type pass struct {
-	w     *Worker
-	e     *Engine
-	c     backend.Claimed
-	def   workflow.Definition
-	id    workflow.RunID
-	then  []journal.Change // what its settle changed of other runs: told after its own end
-	after func()           // nil, or what the log says of its settle, once its end was told
-	pid   string           // this pass's own id, fresh per claim, on every notice it sends
-	sent  time.Time        // when the claim that leased it was sent
-	ran   bool             // a body began that no later answer speaks for (Settlement.BodyUnsure)
-	went  bool             // a body began (Settlement.Unbegun)
-	read  bool             // it is a plain job's and read its key (Settlement.BodyKeyed)
+	w    *Worker
+	e    *Engine
+	c    backend.Claimed
+	def  workflow.Definition
+	id   workflow.RunID
+	pid  string    // this pass's own id, fresh per claim, on every notice it sends
+	sent time.Time // when the claim that leased it was sent
+	body bodyState
+}
+
+// bodyState is what a give-back says of the body, in the words of Settlement.
+type bodyState struct {
+	began  bool // it began (Unbegun)
+	unsure bool // it began, and no later answer speaks for it (BodyUnsure)
+	keyed  bool // it is a plain job's and read its key (BodyKeyed)
+}
+
+// passEnd is how a run leaves its worker: what the observers and the log are told
+// once the write that ends the pass is over (tell, tellBeforePass).
+type passEnd struct {
+	notice   journal.Observed // of the run itself
+	next     string           // the instance of its next generation, when it continued
+	changes  []journal.Change // what the write changed, the run itself among them
+	ownToo   bool             // the run's own change is told with the others: notice does not say it
+	explains func()           // nil, or what the log says last of a settle that failed
 }
 
 // runPass runs the pass of one claimed run, and frees its slot.
@@ -33,15 +46,15 @@ func (w *Worker) runPass(ctx context.Context, c backend.Claimed, sent time.Time)
 	p := &pass{w: w, e: w.e, c: c, id: c.Row.ID, pid: journal.NewPassID(), sent: sent}
 	// a panic that escapes the pass (a Backend method, a host hook the
 	// contract does not catch): give the run back, log it, live on
-	defer w.e.recovered("pass", func() { p.giveBack(ctx, w.e.opt.giveBack, nil) })
+	defer w.e.recovered("pass", func() { p.tellOthers(p.giveBack(ctx, w.e.opt.giveBack, nil)) })
 	def, ok := w.bodies.exact(c.Row.Flow, c.Body)
 	if !ok { // the claim named a body this worker did not declare: give it back
-		p.giveBack(ctx, 0, nil)
+		p.tellBeforePass(p.giveBack(ctx, 0, nil))
 		return
 	}
 	// the stop came while the claim was in flight: nothing starts here any more
 	if ctx.Err() != nil {
-		p.giveBack(ctx, 0, nil)
+		p.tellBeforePass(p.giveBack(ctx, 0, nil))
 		return
 	}
 	p.def = def
@@ -49,7 +62,7 @@ func (w *Worker) runPass(ctx context.Context, c backend.Claimed, sent time.Time)
 }
 
 // run admits the run under its limits, keeps its lease, runs the pass and
-// settles it.
+// settles it. What is told of the end is told here.
 func (p *pass) run(ctx context.Context) {
 	k := p.e.keep(ctx, p.id, p.c.Lease, p.sent)
 	defer k.stop()
@@ -62,27 +75,28 @@ func (p *pass) run(ctx context.Context) {
 		p.tellBeforePass(p.settle(ctx, k, res))
 		return
 	}
-	if !p.admit(k) {
+	if end, ok := p.admit(k); !ok {
+		p.tellBeforePass(end)
 		return
 	}
 	if k.late() { // the admission took too long; nobody was told of this pass yet
 		p.tellBeforePass(p.giveBackLate(ctx))
 		return
 	}
-	// the one notice that ends the pass, sent once whatever way it ends; a
-	// panic below gives the run back (runPass), and so does an Observer that
-	// panics on the running notice, which some observers may have seen
-	end := journal.Observed{Left: journal.PassGaveBack}
-	defer func() { p.emit(end); p.tellOthers() }()
-	if !p.holding(ctx, func() { p.notify(journal.Observed{Status: journal.RunRunning}) }) {
-		if c, ok := journal.ChangeOf(p.then, p.id); ok && c.Status == journal.RunCancelled {
-			end = p.settled(c) // asked to cancel meanwhile: the give-back ended it, as in settle
+	// told once whatever way the pass ends; a panic below gives the run back
+	// (runPass), and so does an Observer that panics on the running notice, which
+	// some observers may have seen
+	end := passEnd{notice: journal.Observed{Left: journal.PassGaveBack}}
+	defer func() { p.tell(end) }()
+	if !p.holding(ctx, &end, func() { p.notify(journal.Observed{Status: journal.RunRunning}) }) {
+		if c, ok := journal.ChangeOf(end.changes, p.id); ok && c.Status == journal.RunCancelled {
+			end = p.settled(c, end.changes) // asked to cancel meanwhile: the give-back ended it, as in settle
 		}
 		return
 	}
-	p.ran, p.went = true, true // until the pass says otherwise
+	p.body = bodyState{began: true, unsure: true} // until the pass says otherwise
 	res := p.once(k)
-	p.ran, p.went, p.read = res.BodyUnsure, res.Began, res.BodyKeyed
+	p.body = bodyState{began: res.Began, unsure: res.BodyUnsure, keyed: res.BodyKeyed}
 	end = p.settle(ctx, k, res)
 }
 
