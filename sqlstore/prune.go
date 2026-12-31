@@ -211,11 +211,11 @@ func (p *pruning) maker(v victim) (presence, error) {
 
 // childrenLetGo is letGoBelow for v: false when another write holds a child.
 func (p *pruning) childrenLetGo(v victim) (bool, error) {
-	p.below[v.id] = true
 	err := p.x.letGoBelow(v.id)
 	if errors.Is(err, errHeld) {
-		return false, nil
+		return false, nil // v stays, so its other children wait for it as before
 	}
+	p.below[v.id] = err == nil
 	return err == nil, err
 }
 

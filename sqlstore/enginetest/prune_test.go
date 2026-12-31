@@ -472,3 +472,42 @@ func (l *poolListener) Listen(ctx context.Context, _ string, _ func()) error {
 	<-ctx.Done()
 	return nil
 }
+
+// TestPruneKeepsTheOtherChildrenOfARunThatStays (Postgres): a run its parent has
+// forgotten stays, as another write holds one of its children. Its other child stays
+// with it, and all go once that write is over.
+func TestPruneKeepsTheOtherChildrenOfARunThatStays(t *testing.T) {
+	e := enginetest.PostgresOnly(t)
+	r := newDeadRig(t, e)
+	top := r.running(nil)
+	kids := r.spawn(top, "m#0", 2, nil)
+	for _, id := range kids {
+		if _, err := r.be.Cancel(r.ctx, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := r.be.Settle(r.ctx, top.Lease, journal.Settlement{Run: top.Row.ID, Status: journal.RunDone, Output: []byte(`1`), Codec: journal.JSONCodec}); err != nil {
+		t.Fatal(err)
+	}
+	// Forgotten by a parent of its own, and the first one the prune comes to.
+	if _, err := r.s.DB().ExecContext(r.ctx, "UPDATE "+r.loc+"runs SET let_go = 1, ended_at = 1 WHERE id = $1", string(top.Row.ID)); err != nil {
+		t.Fatal(err)
+	}
+	r.clk.Advance(time.Hour)
+	prune := func() int {
+		n, err := r.be.Prune(r.ctx, backend.PruneRequest{Before: r.clk.Now(), N: 10})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	release := holdRow(t, e.Open(t, r.loc).DB(), r.loc+"runs", kids[0])
+	defer release()
+	if n, left := prune(), r.countRuns("1 = 1"); n != 0 || left != 3 {
+		t.Fatalf("beside a write that holds one child %d runs were pruned and %d are left, want 0 and 3", n, left)
+	}
+	release()
+	if n, left := prune(), r.countRuns("1 = 1"); n != 3 || left != 0 {
+		t.Fatalf("after that write %d runs were pruned and %d are left, want 3 and 0", n, left)
+	}
+}
