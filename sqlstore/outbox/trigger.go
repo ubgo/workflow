@@ -216,13 +216,13 @@ func (o *Outbox) checkTrigger(spec *TriggerSpec) error {
 
 // insertColumns is the column list every trigger writes, in the order
 // triggerInsert renders its values.
-const insertColumns = "id, flow, version, input, run_key, run_at, queue, priority, labels, status, attempts, due, lease_until, created_at"
+const insertColumns = "id, flow, version, input, run_key, keep_key, run_at, queue, priority, labels, status, attempts, due, lease_until, created_at"
 
 // triggerInsert is the INSERT a trigger runs: id and now are the engine's
 // expressions for a new entry ID and the current Unix nanoseconds, input and
 // key the row's input and key (NULL: none).
 func (o *Outbox) triggerInsert(spec TriggerSpec, id, input, key, now string) string {
-	return "INSERT INTO " + o.table() + " (" + insertColumns + ") VALUES (" + id + ", '" + spec.Flow + "', 0, " + input + ", " + key + ", 0, '', " +
+	return "INSERT INTO " + o.table() + " (" + insertColumns + ") VALUES (" + id + ", '" + spec.Flow + "', 0, " + input + ", " + key + ", 1, 0, '', " +
 		strconv.Itoa(spec.Priority) + ", '{}', '" + statusPending + "', 0, 0, 0, " + now + ")"
 }
 

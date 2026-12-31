@@ -16,15 +16,19 @@
 //	_ = relay.Start(ctx)
 //	relay.Notify() // after a commit: relay now, not at the next poll
 //
-// Delivery is at least once and every start keeps its key: the entry's own
-// key when Write was given one (outbox.Key), else the entry's ID. A relay
-// that dies after the host started the run, or whose delete fails, sends the
-// entry again; the host answers ErrExists, which counts as delivered, so the
-// flow runs once. A start the flow's own limit refuses (LimitBy with
-// SkipWhenFull, workflow.ErrSkipped) is done too, not retried: the app
-// calling Start would get the same answer, and a retry would start a run
-// the flow said to skip. A key conflict (the key held by a run with another
-// input) is a failure, retried with backoff.
+// Delivery is at least once, and an entry makes at most one run: the run's id
+// is made from the entry's ID. A relay that dies after the host started the
+// run, or whose delete fails, sends the entry again, and the relay finds that
+// run, also when it has ended. Only a run that was pruned meanwhile is not
+// found, unless its key is kept.
+//
+// A key means the same as for Start. outbox.Key is free again when the run has
+// ended, outbox.KeepKey keeps it, and without a key the entry's ID is one that
+// is kept. An entry starts no run when another run with the same input holds
+// its key, or when the flow's own limit refuses it (LimitBy with
+// SkipWhenFull): Start would answer the same. The entry is done then, and the
+// relay tells WithOnDropped, or logs a warning. A key conflict (the key held
+// by a run with another input) is a failure, retried with backoff.
 //
 // With modernc.org/sqlite use v1.46.1 or later. Before it, a COMMIT refused
 // because a reader outlasted busy_timeout (in any journal mode but WAL)

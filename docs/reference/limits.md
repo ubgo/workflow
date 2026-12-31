@@ -61,7 +61,7 @@ A run that reaches the size of its history fails, and says so. There is no warni
 - **A start in your own transaction can meet a deadlock**, as any two transactions on a database can. The library repeats its own transactions. It cannot repeat yours, so run it again.
 - **Keep the transaction you start a run in much shorter than the workers' lease** (30 seconds by default). A start with [`SkipWhenFull`](https://pkg.go.dev/github.com/ubgo/workflow#SkipWhenFull) locks its limit until you commit, and a run that has a place there cannot renew its lease or end meanwhile. On Postgres a start that makes no run locks nothing. On SQLite every start, also one that makes no run, holds up every worker until you commit.
 - **On Postgres that transaction must be read committed**, the default. With repeatable read or serializable the start is refused: it would read the limit as it was before.
-- **The outbox may deliver a start twice.** The key makes one run of it, for as long as the run or its kept key is there.
+- **The outbox may deliver a start twice.** One run comes of it, for as long as that run or its kept key is there.
 - **Without retention nothing is deleted.** Set [`Retention`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Retention).
 
 ## Security

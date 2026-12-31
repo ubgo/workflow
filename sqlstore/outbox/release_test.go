@@ -60,10 +60,10 @@ func TestReleaseOutlivesTheRelaysCtx(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.WithValue(context.Background(), ctxKey{}, "the caller's"))
 			defer cancel()
 			starts := 0
-			r := &Relay{o: o, timeout: time.Second, routes: map[string]Route{"f": {start: func(context.Context, workflow.Host, []byte, []workflow.StartOption) error {
+			r := &Relay{o: o, timeout: time.Second, routes: map[string]Route{"f": {start: func(context.Context, workflow.Host, []byte, []workflow.StartOption) (workflow.RunRef, error) {
 				starts++
 				cancel()
-				return startErr
+				return workflow.RunRef{}, startErr
 			}}}}
 			batch := []*entry{{id: "a", flow: "f", labels: "{}"}, {id: "b", flow: "f", labels: "{}"}}
 			if _, err := r.deliver(ctx, batch, "token", time.Now().Add(time.Hour)); err != nil {

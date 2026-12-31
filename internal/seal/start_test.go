@@ -28,3 +28,15 @@ func TestTakeStart(t *testing.T) {
 		t.Fatalf("a second take got the library origin")
 	}
 }
+
+// The id for a run goes to one start: the next one made with the same ctx, by
+// an interceptor or a hook, makes a run of its own.
+func TestTakeRun(t *testing.T) {
+	ctx := WithRun(context.Background(), "r_1")
+	if a, b := TakeRun(ctx), TakeRun(ctx); a != "r_1" || b != "" {
+		t.Errorf("took %q, then %q; want the id once", a, b)
+	}
+	if id := TakeRun(context.Background()); id != "" {
+		t.Errorf("a ctx without an id gave %q", id)
+	}
+}

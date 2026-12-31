@@ -26,7 +26,7 @@ func InterceptStart(fns ...workflow.StartInterceptor) Option {
 // its mark for this very flow, key and input (a start made inside a call).
 // It is taken once, at entry.
 func originOf(ctx context.Context, req workflow.StartRequest) seal.Origin {
-	return seal.TakeStart(ctx, req.Flow, req.Key, req.Input)
+	return seal.TakeStart(ctx, req.Flow, req.Key, req.Input).As(seal.TakeRun(ctx))
 }
 
 // intercepted runs req through the start interceptors, then last. origin is

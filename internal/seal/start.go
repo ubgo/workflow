@@ -35,3 +35,25 @@ func TakeStart(ctx context.Context, flow, key string, input []byte) Origin {
 	}
 	return m.origin
 }
+
+type runKey struct{}
+
+// runMark is the id for one start. It is taken once.
+type runMark struct {
+	id    string
+	taken atomic.Bool
+}
+
+// WithRun gives the run of the next start made with ctx its id (Origin.As).
+func WithRun(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, runKey{}, &runMark{id: id})
+}
+
+// TakeRun is the id ctx has for a start, once; "" for none.
+func TakeRun(ctx context.Context) string {
+	m, _ := ctx.Value(runKey{}).(*runMark)
+	if m == nil || !m.taken.CompareAndSwap(false, true) {
+		return ""
+	}
+	return m.id
+}

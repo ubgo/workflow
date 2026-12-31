@@ -19,6 +19,7 @@ type DeadEntry struct {
 	Version  int    // the version Write was given; 0 from a trigger
 	Input    []byte // the plain JSON of the input
 	Key      string // the key Write was given; empty: the entry's ID
+	KeepKey  bool   // the run keeps Key after its end
 	At       time.Time
 	Queue    string
 	Priority int

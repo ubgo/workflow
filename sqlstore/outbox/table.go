@@ -24,6 +24,8 @@ func table() decl.Table {
 			decl.Col("input", decl.Blob),
 			// run_key is the key Write was given; NULL: the entry's ID.
 			decl.Null("run_key", decl.Name),
+			// keep_key is 1 when the run keeps run_key after its end.
+			decl.Col("keep_key", decl.Int),
 			// run_at is the start's due time (0: now).
 			decl.Col("run_at", decl.Int),
 			decl.Col("queue", decl.Name),

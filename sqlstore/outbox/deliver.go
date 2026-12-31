@@ -8,6 +8,7 @@ import (
 
 	"github.com/ubgo/sqlb"
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/internal/seal"
 )
 
 // claimSQL leases up to ? due pending entries of one flow whose lease is
@@ -67,20 +68,40 @@ func (r *Relay) claim(ctx context.Context) ([]*entry, string, error) {
 	return out, token, nil
 }
 
-// delivered reports whether a start's error means the entry is done: nil,
-// or ErrExists for the entry's own key (a second delivery), or ErrSkipped.
-// ErrSkipped is the flow's own answer (a LimitBy with SkipWhenFull was full
-// when the start was judged): the app calling Start would get the same
-// answer and no run, so the entry has been relayed exactly as written, and
-// trying it again later would start a run the flow said to skip. A key
-// conflict (the key held by a run with another input) is not delivered.
-func delivered(err error) bool {
-	return err == nil || errors.Is(err, workflow.ErrSkipped) ||
-		errors.Is(err, workflow.ErrExists) && !errors.Is(err, workflow.ErrKeyConflict)
+// start starts e's run. dropped is why the entry is done without one: another
+// run holds its key (ErrExists), or its flow's limit was full and says to skip
+// then (ErrSkipped). The app calling Start would get the same answer and no
+// run, and trying again later would start a run nobody expects by then. err is
+// a failure: the entry is tried again. A key held by a run with another input
+// (ErrKeyConflict) is one.
+//
+// An entry whose run is there was delivered before, by a relay that died or
+// could not delete it, whatever the start answers now.
+func (r *Relay) start(ctx context.Context, e *entry) (dropped, err error) {
+	opts, lerr := e.startOptions()
+	if lerr != nil {
+		r.o.log.Error("outbox: entry relayed without labels", "entry", e.id, "error", lerr)
+	}
+	ref, err := r.routes[e.flow].start(seal.WithRun(ctx, string(e.run())), r.host, e.input, opts)
+	if !errors.Is(err, workflow.ErrExists) && !errors.Is(err, workflow.ErrSkipped) {
+		return nil, err
+	}
+	if ref.ID == e.run() {
+		return nil, nil
+	}
+	switch _, ierr := r.host.Info(ctx, workflow.RunRef{Flow: e.flow, ID: e.run()}); {
+	case ierr == nil:
+		return nil, nil
+	case !errors.Is(ierr, workflow.ErrNotFound):
+		return nil, ierr
+	case errors.Is(err, workflow.ErrKeyConflict):
+		return nil, err
+	}
+	return err, nil
 }
 
 // deliver starts each claimed entry in order and returns how many are done
-// (started, found started, or skipped by the flow's SkipWhenFull). It stops early, releasing the rest of the batch, when ctx ends or
+// (started, found started, or dropped). It stops early, releasing the rest of the batch, when ctx ends or
 // when the lease could run out during the next start.
 //
 // leaseEnd is the batch's lease end on the relay's own clock, counted from
@@ -93,34 +114,39 @@ func (r *Relay) deliver(ctx context.Context, batch []*entry, token string, lease
 		if ctx.Err() != nil || o.clk.Now().Add(r.timeout).After(leaseEnd) {
 			return sent, r.release(ctx, batch[i:], token)
 		}
-		opts, lerr := e.startOptions()
-		if lerr != nil {
-			o.log.Error("outbox: entry relayed without labels", "entry", e.id, "error", lerr)
-		}
 		sctx, cancel := context.WithTimeout(ctx, r.timeout)
-		err := r.routes[e.flow].start(sctx, r.host, e.input, opts)
+		dropped, err := r.start(sctx, e)
 		cancel()
-		if !delivered(err) && ctx.Err() != nil {
+		if err != nil && ctx.Err() != nil {
 			// Stopping: the failure is the relay's, not the entry's.
 			return sent, r.release(ctx, batch[i:], token)
 		}
-		if !delivered(err) {
+		if err != nil {
 			if ferr := r.fail(ctx, e, token, err); ferr != nil {
 				return sent, ferr
 			}
 			continue
 		}
-		if errors.Is(err, workflow.ErrSkipped) {
-			o.log.Info("outbox: start skipped by the flow's limit", "entry", e.id, "flow", e.flow, "error", err)
-		}
 		if _, err := o.db.ExecContext(context.WithoutCancel(ctx), o.sql("DELETE FROM {t} WHERE id = ? AND lease_token = ?"), e.id, token); err != nil {
 			// The host has the run; the entry is sent again after the lease
-			// and finds it by its kept key.
+			// and finds it by its id.
 			return sent, fmt.Errorf("outbox: mark entry %s sent: %w", e.id, err)
 		}
 		sent++
+		if dropped != nil {
+			r.drop(ctx, e, dropped)
+		}
 	}
 	return sent, nil
+}
+
+// drop says that e is done and started no run.
+func (r *Relay) drop(ctx context.Context, e *entry, cause error) {
+	if r.onDropped != nil {
+		r.onDropped(context.WithoutCancel(ctx), e.dead(e.attempts, ""), cause)
+		return
+	}
+	r.o.log.Warn("outbox: entry started no run", "entry", e.id, "flow", e.flow, "error", cause)
 }
 
 // fail records a failed start of e: due again after the backoff, or dead

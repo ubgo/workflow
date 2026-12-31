@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -146,6 +148,24 @@ func (r *rig) q(s string) string {
 	return out
 }
 
+// keep reads an entry as written and returns what puts it back after its
+// delivery, as if the relay had died before it could delete it.
+func (r *rig) keep(t *testing.T, id string) (again func()) {
+	cols := "id, flow, version, input, run_key, keep_key, run_at, queue, priority, labels, status, attempts, due, lease_until, created_at"
+	row, ptrs := make([]any, 15), make([]any, 15)
+	for i := range row {
+		ptrs[i] = &row[i]
+	}
+	if err := r.st.DB().QueryRowContext(r.ctx, r.q("SELECT "+cols+" FROM "+r.table()+" WHERE id = ?"), id).Scan(ptrs...); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		if _, err := r.st.DB().ExecContext(r.ctx, r.q("INSERT INTO "+r.table()+" ("+cols+") VALUES (?"+strings.Repeat(", ?", 14)+")"), row...); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func (r *rig) pending(t *testing.T) int {
 	var n int
 	if err := r.st.DB().QueryRowContext(r.ctx, "SELECT COUNT(*) FROM "+r.table()).Scan(&n); err != nil {
@@ -174,16 +194,7 @@ func TestRelayStartsOnce(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// Keep the row as written, to put it back after the delivery.
-		cols := "id, flow, version, input, run_key, run_at, queue, priority, labels, status, attempts, due, lease_until, created_at"
-		row := make([]any, 14)
-		ptrs := make([]any, 14)
-		for i := range row {
-			ptrs[i] = &row[i]
-		}
-		if err := r.st.DB().QueryRowContext(r.ctx, r.q("SELECT "+cols+" FROM "+r.table()+" WHERE id = ?"), id).Scan(ptrs...); err != nil {
-			t.Fatal(err)
-		}
+		again := r.keep(t, id)
 		if n, err := relay.Flush(r.ctx); err != nil || n != 1 {
 			t.Fatalf("flush: %d, %v; want 1", n, err)
 		}
@@ -194,9 +205,7 @@ func TestRelayStartsOnce(t *testing.T) {
 		if r.pending(t) != 0 {
 			t.Fatal("a delivered entry is still in the table")
 		}
-		if _, err := r.st.DB().ExecContext(r.ctx, r.q("INSERT INTO "+r.table()+" ("+cols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"), row...); err != nil {
-			t.Fatal(err)
-		}
+		again()
 		if n, err := relay.Flush(r.ctx); err != nil || n != 1 {
 			t.Fatalf("second delivery: %d, %v; want 1 (taken as delivered)", n, err)
 		}
@@ -246,6 +255,74 @@ func TestRelayOwnKey(t *testing.T) {
 		}
 		if n := ran(test + "/k"); n != 1 {
 			t.Fatalf("the flow ran %d times, want once", n)
+		}
+	})
+}
+
+// TestRelayKeyIsFreeAgain: a key means the same in an entry as in a Start. It is
+// free once its run has ended, and KeepKey keeps it. An entry that starts no run
+// is told, and one delivered twice never makes a second run, whoever has its key.
+func TestRelayKeyIsFreeAgain(t *testing.T) {
+	each(t, func(t *testing.T, e enginetest.Engine) {
+		r := newRig(t, e)
+		test := t.Name()
+		in := order{Test: test, ID: "k"}
+		var dropped []string
+		relay, err := r.ob.NewRelay(r.eng, []outbox.Route{outbox.Target(ship), outbox.Target(limited)},
+			outbox.WithOnDropped(func(_ context.Context, d outbox.DeadEntry, cause error) {
+				if !errors.Is(cause, workflow.ErrExists) || errors.Is(cause, workflow.ErrKeyConflict) {
+					t.Errorf("entry %s was dropped for %v, want ErrExists", d.ID, cause)
+				}
+				dropped = append(dropped, d.ID)
+			}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		flush := func() {
+			t.Helper()
+			if n, err := relay.Flush(r.ctx); err != nil || n != 1 {
+				t.Fatalf("flush: %d, %v; want 1", n, err)
+			}
+		}
+		done := func(key string, want int64) {
+			t.Helper()
+			if _, err := ship.Attach(r.eng, ship.Key(key)).Result(r.ctx); err != nil {
+				t.Fatal(err)
+			}
+			if n := ran(test + "/k"); n != want {
+				t.Fatalf("the flow ran %d times, want %d", n, want)
+			}
+		}
+		again := r.keep(t, r.write(t, true, ship, in, outbox.Key("nightly")))
+		flush()
+		done("nightly", 1)
+		again() // its run has ended and the key is free: still the same entry
+		flush()
+		done("nightly", 1)
+		r.write(t, true, ship, in, outbox.Key("nightly"))
+		flush()
+		done("nightly", 2)
+		again() // the key is another run's now
+		flush()
+		done("nightly", 2)
+		if len(dropped) != 0 {
+			t.Fatalf("dropped %v, want nothing yet", dropped)
+		}
+		r.write(t, true, ship, in, outbox.Key("once"), outbox.KeepKey())
+		flush()
+		done("once", 3)
+		late := r.write(t, true, ship, in, outbox.Key("once"), outbox.KeepKey())
+		flush()
+		done("once", 3)
+
+		held := order{Test: test, ID: "held"}
+		r.write(t, true, limited, held, outbox.Key("busy"))
+		flush()
+		beside := r.write(t, true, limited, held, outbox.Key("busy")) // its run is at work
+		flush()
+		close(holdFor(test))
+		if want := []string{late, beside}; !slices.Equal(dropped, want) {
+			t.Errorf("dropped %v, want %v", dropped, want)
 		}
 	})
 }

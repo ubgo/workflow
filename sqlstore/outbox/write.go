@@ -16,17 +16,22 @@ type WriteOption func(*start)
 // start is what one entry starts.
 type start struct {
 	key      string
+	keepKey  bool
 	at       time.Time
 	queue    string
 	priority int
 	labels   map[string]string
 }
 
-// Key is the run's key. The relayed start always keeps it
-// (workflow.KeepKey), so a second delivery of the entry finds the run
-// instead of starting another one, even after the first has ended. Without
-// Key the entry's ID is the key.
+// Key is the run's key (workflow.Key), free again when the run has ended. An
+// entry whose key another run holds when it is relayed starts nothing, as
+// Start would: the relay logs it and tells WithOnDropped. Without Key the
+// entry's ID is the key.
 func Key(k string) WriteOption { return func(s *start) { s.key = k } }
+
+// KeepKey keeps the run's key taken after the run has ended (workflow.KeepKey):
+// a later entry with the same key and input starts nothing.
+func KeepKey() WriteOption { return func(s *start) { s.keepKey = true } }
 
 // At is when the run is due (workflow.At). Zero: when relayed.
 func At(t time.Time) WriteOption { return func(s *start) { s.at = t } }
@@ -84,11 +89,18 @@ func Write[In, Out any](ctx context.Context, o *Outbox, tx *sql.Tx, fl workflow.
 	}
 	// Due now and written now, by the database's clock (or WithClock's).
 	nowSQL, nowArgs := o.nowSQL()
-	args := append([]any{id, fl.Name(), fl.Version(), input, key, runAt, s.queue, s.priority, string(labels), statusPending}, nowArgs...)
-	_, err = tx.ExecContext(ctx, o.sql(`INSERT INTO {t} (id, flow, version, input, run_key, run_at, queue, priority, labels, status,
-		attempts, due, lease_until, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, `+nowSQL+`, 0, `+nowSQL+`)`), append(args, nowArgs...)...)
+	args := append([]any{id, fl.Name(), fl.Version(), input, key, boolInt(s.keepKey), runAt, s.queue, s.priority, string(labels), statusPending}, nowArgs...)
+	_, err = tx.ExecContext(ctx, o.sql(`INSERT INTO {t} (id, flow, version, input, run_key, keep_key, run_at, queue, priority, labels, status,
+		attempts, due, lease_until, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, `+nowSQL+`, 0, `+nowSQL+`)`), append(args, nowArgs...)...)
 	if err != nil {
 		return "", fmt.Errorf("outbox: write: %w", err)
 	}
 	return id, nil
+}
+
+func boolInt(b bool) int64 {
+	if b {
+		return 1
+	}
+	return 0
 }

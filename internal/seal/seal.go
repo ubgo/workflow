@@ -18,6 +18,7 @@ type Token struct{}
 type Origin struct {
 	library, dry bool
 	by           string // the run whose call or body makes the start
+	run          string // the id the run gets, "" for a new one
 }
 
 // Library marks a start whose key the library made (a child run, a start
@@ -29,6 +30,13 @@ func (o Origin) By(run string) Origin { o.by = run; return o }
 
 // MadeBy is that run, "" for none.
 func (o Origin) MadeBy() string { return o.by }
+
+// As is o with the id of the run the start makes. A start made again with the
+// same id finds that run, whatever its key names by then.
+func (o Origin) As(run string) Origin { o.run = run; return o }
+
+// Run is that id, "" for a new one.
+func (o Origin) Run() string { return o.run }
 
 // FromLibrary reports whether the library made the start's key.
 func (o Origin) FromLibrary() bool { return o.library }

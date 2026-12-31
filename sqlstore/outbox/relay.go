@@ -98,6 +98,23 @@ func WithMaxAttempts(n int) RelayOption {
 // goroutine, so slow work belongs elsewhere. ctx is not cancelled by Stop.
 type DeadFunc func(ctx context.Context, e DeadEntry, cause error)
 
+// DropFunc is told about an entry that is done and started no run. cause is
+// what Start answered: workflow.ErrExists when another run holds the entry's
+// key, workflow.ErrSkipped when the flow's limit was full and says to skip
+// then. It runs on the relay's goroutine once the entry is deleted, so a relay
+// that dies in between tells nobody. ctx is not cancelled by Stop.
+type DropFunc func(ctx context.Context, e DeadEntry, cause error)
+
+// WithOnDropped sets the hook told about each entry that started no run.
+// Without one, such entries are logged as warnings.
+func WithOnDropped(fn DropFunc) RelayOption {
+	return func(r *Relay) {
+		if fn != nil {
+			r.onDropped = fn
+		}
+	}
+}
+
 // WithOnDead sets the hook told about each entry that goes dead; ListDead
 // and Requeue are the read and replay side. Without one, dead entries are
 // logged.
@@ -125,6 +142,7 @@ type Relay struct {
 	max         time.Duration
 	maxAttempts int
 	onDead      DeadFunc
+	onDropped   DropFunc
 	turn        atomic.Uint64 // counts claims: each begins with the next flow
 
 	mu      sync.Mutex
