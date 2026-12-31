@@ -216,7 +216,12 @@ type Standing struct {
 // below it, the run's own first. A compensation of a call covers what the last
 // attempt of its child did, in every generation, and what the last attempt of
 // each run that attempt called did: only in runs that ended before it was made,
-// and never an effect that its own run tried to give back.
+// and never an effect that its own run gave back, or may have.
+//
+// The error of a run that failed names all that it left: what its earlier attempts did,
+// and what it could not give back itself. The caller may have given that back, so the
+// Word is UndoneUnknown there. For a run that ended done such a compensation says
+// nothing of either, since its caller was not told.
 //
 // A compensating call, and what is below it, is judged with the effect it undid:
 // it is never yielded.
@@ -298,21 +303,22 @@ func (w standingWalk) own(id RunID, v View, at string, above compensationClaim) 
 // call, or else what the one above says of it.
 func (v View) claimBelow(r Record, s Stretch, at string, above compensationClaim) compensationClaim {
 	last, sure := v.isOfLastAttempt(r, s)
+	tried := v.hasTriedToUndo(r, s)
+	own := v.claimOn(r, s)
 	switch {
 	case last && above.inherited:
 		return above
-	case v.hasTriedToUndo(r, s):
-		c := v.claimOn(r, s)
-		if c.made && at != "" {
-			c.by, c.lastBy = at+"/"+c.by, at+"/"+c.lastBy
+	case own.made:
+		if at != "" {
+			own.by, own.lastBy = at+"/"+own.by, at+"/"+own.lastBy
 		}
-		return c
+		return own
 	case !above.made || above.inherited:
 		return compensationClaim{}
-	case last:
+	case last && !tried:
 		above.uncertain = above.uncertain || !sure
 		return above
-	case v.Status != RunDone: // its error told the caller of older work too, which it may have given back
+	case v.Status != RunDone: // its error told the caller of this too, which it may have given back
 		above.uncertain = true
 		return above
 	}
@@ -358,8 +364,8 @@ func (s Stretch) record(key string) Record {
 }
 
 // hasTriedToUndo reports whether the run itself made a compensation of effect
-// r, a record of its stretch s, whatever became of it. What it counted as given
-// back its caller did not hear of, so no claim of the caller covers it.
+// r, a record of its stretch s, whatever became of it. The caller of a run that ended
+// done does not hear of one that failed, so no claim of the caller covers it.
 func (v View) hasTriedToUndo(r Record, s Stretch) bool {
 	work := v.sameWork(r, s)
 	return slices.ContainsFunc(v.stretches(), func(x Stretch) bool {

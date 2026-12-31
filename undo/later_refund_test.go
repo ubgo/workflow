@@ -126,3 +126,39 @@ func TestUndoAsksAPersonWhenAFailedChildLeftOlderWork(t *testing.T) {
 		t.Errorf("with the charge settled by hand: undone %v, %v, book %v; want nothing", res.Undone, err, b.list())
 	}
 }
+
+// The parcel charges, its courier says no, and so does the refund it then tries. The order
+// hears that the charge is not given back, and refunds it another way. Undo refuses, and
+// does not give the money back once more.
+func TestUndoAsksAPersonWhenAFailedChildCouldNotGiveBack(t *testing.T) {
+	ctx, b := context.Background(), &book{}
+	no := func(string) error { return workflow.Permanent(errors.New("no")) }
+	charge, refund, byHand := act{name: "charge", keyed: true, book: b}, act{name: "refund", keyed: true, fail: no}, act{name: "transfer", keyed: true}
+	parcel := workflow.Define("parcel", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Do(ctx, "charge", charge, in); err != nil {
+			return "", err
+		}
+		paid, _ := workflow.LastCall(ctx)
+		_, err := workflow.Do(workflow.Compensating(ctx, paid), "refund", refund, in)
+		return "", err
+	})
+	var heard error
+	fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+		_, heard = workflow.Call(ctx, "parcel", parcel, in)
+		paid, _ := workflow.LastCall(ctx)
+		_, err := workflow.Do(workflow.Compensating(ctx, paid), "transfer", byHand, in)
+		return "", errors.Join(heard, err)
+	})
+	store := newStore()
+	_, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1"))
+	if err == nil || heard == nil || !strings.Contains(heard.Error(), "not given back: charge#0") {
+		t.Fatalf("setting: %v, the order heard %v", err, heard)
+	}
+	_, err = undo.Run(ctx, store, "order-1", actions(t, charge))
+	if got := b.list(); len(got) != 0 {
+		t.Errorf("given back a second time: %v", got)
+	}
+	if !errors.Is(err, undo.ErrNotCovered) || !strings.Contains(err.Error(), "parcel#0/charge#0 (charge: transfer#0 may have given it back, or not") {
+		t.Errorf("undo says %v, want a refusal that names the charge and the transfer", err)
+	}
+}

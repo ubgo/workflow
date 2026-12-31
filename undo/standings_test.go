@@ -232,10 +232,24 @@ func TestUndoFollowsWhatAWordSpeaksFor(t *testing.T) {
 			},
 			undone: []string{"pay#0/charge#0"},
 		},
-		"the child tried to give it back itself and could not": {
+		"a child that ended done, and could not give one of two back itself": {
 			refund: "done",
 			set: func(x *tree) {
 				x.pay.Records = append(x.pay.Records, did("pay", "cardA", "done", 1), giveBack("pay", "cardA", "no", 2), did("pay", "cardB", "done", 3))
+				x.pay.Status = journal.RunDone
+			},
+			undone: []string{"pay#0/cardA#0"},
+		},
+		"a child that failed, and could not give one of two back itself": { // its error named that one
+			refund: "done",
+			set: func(x *tree) {
+				x.pay.Records = append(x.pay.Records, did("pay", "cardA", "done", 1), giveBack("pay", "cardA", "no", 2), did("pay", "cardB", "done", 3))
+			},
+			keys: []string{"pay#0/cardA#0"},
+		},
+		"a child that failed and could not give it back itself, and nobody else did": {
+			set: func(x *tree) {
+				x.pay.Records = append(x.pay.Records, did("pay", "cardA", "done", 1), giveBack("pay", "cardA", "no", 2))
 			},
 			undone: []string{"pay#0/cardA#0"},
 		},
