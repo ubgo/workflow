@@ -65,12 +65,12 @@ func (t *table) Update(ctx context.Context, fn func(journal.Tx) error) error {
 		if err := fn(x); err != nil {
 			return err
 		}
-		if host, ok := ctx.Value(hostKey{}).(time.Time); ok {
+		if ctx.Value(passesKey{}) != nil {
 			now, err := x.now()
 			if err != nil {
 				return err
 			}
-			x.passEnds(host, now)
+			x.passEnds(now)
 		}
 		return nil
 	})

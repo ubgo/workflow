@@ -160,6 +160,7 @@ func (x *sqlTx) loadRecords(id journal.RunID, m *rowMeta, saved bool) (map[int64
 }
 
 func (x *sqlTx) track(id journal.RunID, st *journal.RunState, m *rowMeta) {
+	m.lastPass = st.LastPass
 	x.runs[id], x.rows[id] = st, m
 	x.order = append(x.order, id)
 	x.locks.follow(id, st)

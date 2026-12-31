@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
@@ -50,9 +51,10 @@ type rowRead struct {
 type rowMeta struct {
 	runCols
 
-	read    *rowRead         // nil once something was written, and for a run made here
-	recs    map[int64][]byte // the record rows as read, by rev
-	claimAt int64            // the claim_at column as read; 0 none
+	read     *rowRead         // nil once something was written, and for a run made here
+	recs     map[int64][]byte // the record rows as read, by rev
+	claimAt  int64            // the claim_at column as read; 0 none
+	lastPass time.Time        // when its last pass had ended, as read (passEnds)
 
 	// As last read or written.
 	ended      bool   // the run had stopped (ended, failed, changed)

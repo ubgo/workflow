@@ -77,37 +77,42 @@ func (s *Store) Settle(ctx context.Context, lease journal.Lease, set journal.Set
 		if cs, err = s.rules.Settle(x.ctx, lease, set); err != nil {
 			return err
 		}
-		x.passEnds(set.Now, now)
+		x.passEnds(now)
 		return nil
 	})
 	return committed(cs, err)
 }
 
-// passEnds times the passes this transaction ended, by the host's clock, as its
-// own time does.
-func (x *sqlTx) passEnds(host, now time.Time) {
-	for _, st := range x.runs {
-		if !st.LastPass.IsZero() && st.LastPass.Equal(host) {
+// passEnds gives the passes that this transaction ended its own time, now, in
+// place of the host's: those whose end is not the one that was read.
+func (x *sqlTx) passEnds(now time.Time) {
+	for id, st := range x.runs {
+		if !st.LastPass.Equal(x.rows[id].lastPass) {
 			st.LastPass = now
 		}
 	}
 }
 
-// hostKey is the ctx key of the time a host gave a write: table.Update times by
-// it the passes the write ended (passEnds). Not in a transaction around the
+// passesKey marks the ctx of a write that may end passes by the host's clock:
+// table.Update times them (passEnds). Not in a transaction around the
 // journal's: Begin keeps in this process that it holds the run, and takes that
 // back only when its own write fails.
-type hostKey struct{}
+type passesKey struct{}
+
+// endingPasses is ctx for such a write.
+func endingPasses(ctx context.Context) context.Context {
+	return context.WithValue(ctx, passesKey{}, true)
+}
 
 // Begin is journal.Store's Begin. It may find the run's last pass dead, whose
 // end is timed as in Settle.
 func (s *Store) Begin(ctx context.Context, req journal.BeginRequest) (journal.Begun, error) {
-	return s.rules.Begin(context.WithValue(ctx, hostKey{}, req.Now), req)
+	return s.rules.Begin(endingPasses(ctx), req)
 }
 
 // Reset is journal.Store's Reset, timed as Begin.
 func (s *Store) Reset(ctx context.Context, run workflow.RunID, lease journal.Lease, req journal.ResetRequest) ([]journal.Change, error) {
-	return s.rules.Reset(context.WithValue(ctx, hostKey{}, req.Now), run, lease, req)
+	return s.rules.Reset(endingPasses(ctx), run, lease, req)
 }
 
 // Deliver is journal.Store's Deliver with the signal's arrival time read
