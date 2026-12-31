@@ -14,6 +14,20 @@ import (
 	"github.com/ubgo/workflow/memory"
 )
 
+// A list of no runs is empty, as on SQL, also when the count asked for is below 0.
+func TestLiveOfNoRoomIsEmpty(t *testing.T) {
+	be := memory.New()
+	nr := backend.NewRun{ID: journal.NewRunID(), Flow: "f", Version: 1, Instance: journal.NewInstanceID(), Input: []byte(`{}`)}
+	if _, err := be.Create(t.Context(), nr); err != nil {
+		t.Fatal(err)
+	}
+	for n, want := range map[int]int{-1: 0, 0: 0, 1: 1, 2: 1} {
+		if ids, err := be.Live(t.Context(), "f", 1, n); err != nil || len(ids) != want {
+			t.Errorf("Live of %d: %v, %v; want %d", n, ids, err, want)
+		}
+	}
+}
+
 // One claim ends at most 16 dead workers' cancelled runs, those whose lease ran
 // out first, as the SQL backend does, so the two answer alike.
 func TestAClaimEndsSixteenDeadRuns(t *testing.T) {

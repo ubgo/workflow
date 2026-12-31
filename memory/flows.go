@@ -258,10 +258,7 @@ func (b *Backend) Live(_ context.Context, flow string, pin, n int) ([]workflow.R
 		}
 	}
 	slices.Sort(out)
-	if len(out) > n {
-		out = out[:n]
-	}
-	return out, nil
+	return out[:min(max(n, 0), len(out))], nil
 }
 
 // Done implements backend.Lister: up to n done runs of a flow's version, the
