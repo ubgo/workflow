@@ -196,10 +196,9 @@ func TestACancelledStartTxLeavesNoRun(t *testing.T) {
 	}
 }
 
-// TestACancelledWriteSaysSo (Postgres): the caller's ctx ends between two
-// statements of a write, so the second is never sent. database/sql rolls the
-// transaction back, and the error is the ctx's, not only that the transaction is
-// over.
+// TestACancelledWriteSaysSo (Postgres): the ctx of the caller ends between two
+// statements of a write, and database/sql rolls the transaction back. The error is
+// that of the ctx, not only that the transaction is over.
 func TestACancelledWriteSaysSo(t *testing.T) {
 	r := newDeadRig(t, enginetest.PostgresOnly(t))
 	top := r.running(nil)

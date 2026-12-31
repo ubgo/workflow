@@ -24,10 +24,10 @@ const (
 	// the margin is at most a third of the lease.
 	linkLease = 15 * time.Second
 	// slowLease leaves room for a margin of twice a slow round trip.
-	slowLease = 24 * time.Second
-	// slowTrip is how long a slow renewal is held on its way: twice that is more
-	// than five seconds, and less than a third of slowLease.
-	slowTrip = 2750 * time.Millisecond
+	slowLease = 30 * time.Second
+	// slowTrip is how long a slow renewal is held on its way: twice that is less than
+	// a third of slowLease, and more than five seconds by more than fenceSlack.
+	slowTrip = 3800 * time.Millisecond
 	// renewStatement is in the statement of a renewal alone.
 	renewStatement = "RETURNING cancel_asked, flow, holder"
 	// fenceSlack is how late a loaded machine may see the fence. It is less
@@ -115,7 +115,7 @@ func slowRenewal(t *testing.T, ctx context.Context, link *proxy, leases shortLea
 }
 
 func lostLink(t *testing.T, dsn string, lease time.Duration, how linkState, trip time.Duration) {
-	ctx, cancel := context.WithTimeout(context.Background(), 70*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Second)
 	defer cancel()
 	direct := enginetest.Postgres(dsn)
 	loc := direct.Loc(t)
