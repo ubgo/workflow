@@ -189,7 +189,8 @@ func (s *story) untold(v journal.View, req journal.ResetRequest) string {
 	return ""
 }
 
-// olderChild is a child of a run, and the newest attempt that had it.
+// olderChild is a child of a run, and the newest attempt that asked for it, whether or not
+// it came to start it: a plan names a call once, by that one.
 type olderChild struct {
 	journal.ChildLink
 	attempt int
@@ -213,7 +214,13 @@ func (s *story) startedAgain(v journal.View, p journal.ResetPlan) []olderChild {
 				left = left || strings.Contains(l.Identity, "~call/") && slices.ContainsFunc(v.Children, func(now journal.ChildLink) bool {
 					return now.Record == l.Record && now.Identity != l.Identity
 				})
-				out = append(out, olderChild{l, g.Attempt, left})
+				asked := g.Attempt
+				for _, o := range newestFirst(v) {
+					if slices.ContainsFunc(o.Records, func(r journal.Record) bool { return r.Key == l.Record && sentAs(o, r) == kid.Key }) {
+						asked = max(asked, o.Attempt)
+					}
+				}
+				out = append(out, olderChild{l, asked, left})
 			}
 		}
 	}
