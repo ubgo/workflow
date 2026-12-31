@@ -41,7 +41,7 @@ func TestUndoRunsAgainForOtherOptionsOrNewEffects(t *testing.T) {
 	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1"), workflow.ResetFrom(journal.FromStart)); err == nil {
 		t.Fatal("ship did not fail again")
 	}
-	if res, err := undo.Run(ctx, store, "order-1", actions(t, charge)); err != nil || len(res.Undone) == 0 || len(b.list()) < 2 {
+	if res, err := undo.Run(ctx, store, "order-1", actions(t, charge)); err != nil || len(res.Undone) != 2 || len(b.list()) != 2 { // the first charge is not undone again
 		t.Fatalf("after a reset: %v %v, book %v", res, err, b.list())
 	}
 }

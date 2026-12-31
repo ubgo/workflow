@@ -33,8 +33,11 @@ func TestUndoRefusesAnUnknownOutcome(t *testing.T) {
 	if !errors.Is(err, undo.ErrNotCovered) || !strings.Contains(err.Error(), "label#0") || !strings.Contains(err.Error(), "nobody knows whether it happened") {
 		t.Fatalf("unknown label: %v", err)
 	}
-	if _, err := undo.Run(ctx, store, "order-1", actions(t, charge, label), undo.Skip("label#0")); err != nil {
-		t.Fatal(err)
+	if len(b.list()) != 0 {
+		t.Fatalf("undid %v after a refusal", b.list())
+	}
+	if res, err := undo.Run(ctx, store, "order-1", actions(t, charge, label), undo.Skip("label#0")); err != nil || !slices.Equal(res.Undone, []string{"charge#0"}) {
+		t.Fatalf("with the label skipped: %v %v", res, err)
 	}
 
 	// A definite no did not happen: nothing to refuse over.

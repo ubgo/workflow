@@ -76,7 +76,7 @@ func TestUndoRefusesAnUnknownCompensation(t *testing.T) {
 }
 
 // A child whose Call a done compensation undid in an old attempt is not
-// undone again; the child a later attempt's Call started is.
+// undone again; what the order did after its reset is.
 func TestUndoKeepsAChildsCompensationAcrossAttempts(t *testing.T) {
 	ctx := context.Background()
 	b := &book{}

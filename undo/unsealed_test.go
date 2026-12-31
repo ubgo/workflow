@@ -79,8 +79,8 @@ func TestAnInputThatCannotBeSealedLeavesTheOlderPayment(t *testing.T) {
 				}
 				closed = nil
 				_, err := undo.Run(ctx, store, "order-1", actions(t, charge))
-				if len(b.list()) != 0 || !errors.Is(err, undo.ErrNotCovered) && err != nil {
-					t.Errorf("undo gave back %v once more (%v)", b.list(), err)
+				if len(b.list()) != 0 || !errors.Is(err, undo.ErrNotCovered) {
+					t.Errorf("undo gave back %v once more (%v), want it to ask a person", b.list(), err)
 				}
 			})
 		}

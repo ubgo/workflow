@@ -102,7 +102,7 @@ func TestSkipByTheNameOfAnOlderTryOfTheSameCharge(t *testing.T) {
 			}
 
 			res, err := undo.Run(ctx, store, "order-1", actions(t, charge), undo.Skip(skip))
-			if got := b.list(); len(got) != 0 {
+			if got := b.list(); err != nil || len(got) != 0 || len(res.Undone) != 0 {
 				t.Errorf("Skip(%q): given back a second time: %v (undone %v, %v)", skip, got, res.Undone, err)
 			}
 		})
