@@ -440,8 +440,7 @@ func (c *childStart) tellItems(now time.Time) error {
 	if c.req.Parent.Size == 0 || c.b.Stopping || !c.madeBefore(a) {
 		return nil
 	}
-	v := c.parent.view()
-	list := v.Children
+	list := c.parent.Children // the view is built once, for a whole list: it holds every child
 	listed := 0
 	for _, l := range list {
 		if l.Record == a.Key {
@@ -451,6 +450,7 @@ func (c *childStart) tellItems(now time.Time) error {
 	if g := c.parent.Groups[a.Key]; g == nil || listed+g.Unmade < c.req.Parent.Size {
 		return nil // an item that waits for its old run to stop is not there yet
 	}
+	v := c.parent.view()
 	v.Children = nil
 	attempt, kids, more, err := v.leaves(readerOf(c.tx), a.Key, func(l ChildLink) bool {
 		return !slices.ContainsFunc(list, func(n ChildLink) bool { return n.Record == a.Key && n.Identity == l.Identity })
