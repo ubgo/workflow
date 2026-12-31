@@ -10,7 +10,10 @@ import (
 	"github.com/ubgo/workflow/engine/internal/lookup"
 )
 
-// Query reads a page of runs.
+// Query lists runs by flow, status, labels and end time, one page at a time.
+// Give the Next of a page as After of the next query; it is empty on the last
+// page. It returns ErrUnsupported when the backend cannot query
+// (backend.CapQuery).
 func (e *Engine) Query(ctx context.Context, q backend.RunQuery) (backend.RunPage, error) {
 	qr, err := backend.As[backend.Querier](e.be, backend.CapQuery)
 	if err != nil {
@@ -22,8 +25,11 @@ func (e *Engine) Query(ctx context.Context, q backend.RunQuery) (backend.RunPage
 // cancelChunk is how many runs one CancelMatching of the backend cancels.
 const cancelChunk = 500
 
-// CancelMatching cancels up to q.Limit matching runs (0: every one), each as
-// Cancel does, chunk by chunk, and tells the observers after each chunk.
+// CancelMatching cancels the runs that match q, up to q.Limit of them, or all
+// when it is 0, and returns how many it cancelled or asked to stop. Each one
+// ends as with Cancel. It works in parts of 500, so when it returns an error,
+// the runs counted so far are cancelled and calling it again continues. It
+// returns ErrUnsupported when the backend cannot query (backend.CapQuery).
 func (e *Engine) CancelMatching(ctx context.Context, q backend.RunQuery) (int, error) {
 	qr, err := backend.As[backend.Querier](e.be, backend.CapQuery)
 	if err != nil {
@@ -47,12 +53,18 @@ func (e *Engine) CancelMatching(ctx context.Context, q backend.RunQuery) (int, e
 	return total, nil
 }
 
-// Pause stops claims of a queue or a flow; Unpause lets them go on.
+// Pause keeps workers from taking runs of a queue or a flow until Unpause. Use
+// it when a service those runs need is down. Runs can still be started, and
+// passes that run already finish. It holds for every process and stays after a
+// restart. Pausing twice is no error. It returns ErrMisuse for a target that
+// names both a queue and a flow, and ErrUnsupported when the backend cannot
+// pause (backend.CapPause).
 func (e *Engine) Pause(ctx context.Context, t backend.PauseTarget) error {
 	return e.setPaused(ctx, t, true)
 }
 
-// Unpause lets claims of a paused queue or flow go on.
+// Unpause lets workers take the runs of a paused queue or flow again. A target
+// that is not paused is no error. Its errors are those of Pause.
 func (e *Engine) Unpause(ctx context.Context, t backend.PauseTarget) error {
 	return e.setPaused(ctx, t, false)
 }
@@ -73,7 +85,8 @@ func (e *Engine) setPaused(ctx context.Context, t backend.PauseTarget, paused bo
 	return nil
 }
 
-// Paused lists the paused queues and flows.
+// Paused lists the paused queues and flows. It returns ErrUnsupported when the
+// backend cannot pause (backend.CapPause).
 func (e *Engine) Paused(ctx context.Context) ([]backend.PauseTarget, error) {
 	p, err := backend.As[backend.Pauser](e.be, backend.CapPause)
 	if err != nil {
@@ -82,7 +95,12 @@ func (e *Engine) Paused(ctx context.Context) ([]backend.PauseTarget, error) {
 	return p.Paused(ctx)
 }
 
-// Prune deletes up to n final runs that ended before the time.
+// Prune deletes up to n runs that are done or cancelled and ended before the
+// given time, with their histories, and returns how many. Most programs set
+// Retention instead, and the workers do it. A child stays while its parent
+// exists, so call it until it returns 0 to delete everything that may go. The
+// key of a run started with KeepKey stays for KeptKeys. It returns
+// ErrUnsupported when the backend cannot prune (backend.CapPrune).
 func (e *Engine) Prune(ctx context.Context, before time.Time, n int) (int, error) {
 	p, err := backend.As[backend.Pruner](e.be, backend.CapPrune)
 	if err != nil {
@@ -100,7 +118,9 @@ func (e *Engine) keysBefore(now time.Time) time.Time {
 	return now.Add(-e.opt.keptKeys)
 }
 
-// Nodes lists the worker processes seen within the window.
+// Nodes lists the workers that gave a sign of life within the given time, with
+// the flow versions each one runs. A worker that stopped cleanly is not in it.
+// It returns ErrUnsupported when the backend keeps no list (backend.CapNodes).
 func (e *Engine) Nodes(ctx context.Context, within time.Duration) ([]backend.NodeInfo, error) {
 	nk, err := backend.As[backend.NodeKeeper](e.be, backend.CapNodes)
 	if err != nil {
@@ -109,9 +129,15 @@ func (e *Engine) Nodes(ctx context.Context, within time.Duration) ([]backend.Nod
 	return nk.Nodes(ctx, within)
 }
 
-// Move pins a run that has not ended to another version: that version's
-// body runs its next pass. It refuses a version no body of this engine, and
-// no node live within the last minute, serves (ErrMisuse).
+// Move pins a run that has not ended to another version of its flow: the body of
+// that version runs its next pass. Use it for a run whose old code has a bug or
+// is gone. The new code must fit the history of the run, else the run stops as
+// changed; replay the history first (workflowtest.Replay).
+//
+// It returns ErrMisuse for a version that no body here and no worker seen in the
+// last minute serves, ErrRunEnded for a run that has ended, ErrNotFound when
+// there is none, and ErrUnsupported when the backend cannot move runs
+// (backend.CapMove).
 func (e *Engine) Move(ctx context.Context, ref workflow.RunRef, version int) error {
 	mv, err := backend.As[backend.Mover](e.be, backend.CapMove)
 	if err != nil {
@@ -131,8 +157,11 @@ func (e *Engine) Move(ctx context.Context, ref workflow.RunRef, version int) err
 	return nil
 }
 
-// MoveMatching moves up to n runs of a flow pinned to one version, as Move
-// does each.
+// MoveMatching moves up to n runs of one flow and version, each as Move does,
+// and returns how many. Call it until it returns 0. With MoveFilter.NoRecords it
+// moves only runs that saved nothing yet, which fit every version. It returns
+// ErrMisuse for a version nobody serves, and ErrUnsupported when the backend
+// cannot do it (backend.CapMoveMatching).
 func (e *Engine) MoveMatching(ctx context.Context, f backend.MoveFilter, version, n int) (int, error) {
 	mv, err := backend.As[backend.BulkMover](e.be, backend.CapMoveMatching)
 	if err != nil {

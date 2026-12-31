@@ -10,7 +10,15 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// Deliver implements workflow.Host.
+// Deliver sends a signal to a run. Most programs call Send of the signal
+// instead. The run keeps the signal until a wait takes it, so it may come before
+// the wait. A second delivery with the same id to the same run changes nothing
+// and is no error.
+//
+// It returns ErrNotFound when there is no such run, ErrRunEnded when it has
+// ended, ErrUnknownSignal when the body registered here for the run does not
+// accept the signal, and ErrMisuse for a name of the library's own or a ref by a
+// key that is not kept.
 func (e *Engine) Deliver(ctx context.Context, to workflow.RunRef, d workflow.Delivery) error {
 	row, err := e.target(ctx, to, "send")
 	if err != nil {

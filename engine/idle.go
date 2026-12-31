@@ -6,17 +6,16 @@ import (
 	"slices"
 )
 
-// Idle returns once the worker has looked for work after Idle was called,
-// found nothing to claim and nothing to fire, with no error and no pass
-// running, and waits for the next change or poll: everything due by the
-// backend's clock that it serves has run, and no look of its loop is under
-// way. So a test may move a fake clock after it; a clock that jumps past a
-// claim under way takes the lease of the run it claims with it. It is the
-// barrier tests wait on instead of a quiet window. A look that failed says
-// nothing about what is due, so Idle waits for the next; when ctx ends first,
-// its error names what failed. A run no worker serves and a tick of a flow
-// with no version yet wait for a deploy, and Idle does not wait for them.
-// With several workers, use Engine.Idle.
+// Idle is for tests: it returns when the worker has done everything that is due
+// now and waits for something new. Use it in place of a sleep: start a run, call
+// Idle, and look at the result, or move the fake clock and call it again.
+//
+// It looks for work once more after the call, so what was started before it is
+// included. It does not wait for a run that no worker serves, nor for a schedule
+// of a flow that has no version yet. When the worker cannot reach the backend it
+// keeps waiting; when ctx ends, its error names what failed. Do not move the
+// clock during the call: a jump past the lease of a run just claimed takes that
+// lease away. With several workers use Engine.Idle.
 func (w *Worker) Idle(ctx context.Context) error {
 	w.e.wake.notify()
 	_, err := w.idle(ctx)
@@ -55,10 +54,9 @@ func (w *Worker) idle(ctx context.Context) (saw uint64, err error) {
 	}
 }
 
-// Idle returns once every worker of the engine is idle (Worker.Idle) at the
-// same moment: one whole round found each of them so while none of them
-// claimed, fired or ended anything and nothing woke them. A pass of one
-// worker may give work to another that was already asked.
+// Idle is Worker.Idle for all workers of the engine: it returns when every one
+// of them has nothing to do at the same moment, so work that one worker makes
+// for another is included.
 func (e *Engine) Idle(ctx context.Context) error {
 	for {
 		before := e.moves.Load()

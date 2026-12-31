@@ -108,7 +108,7 @@ func (r *tickRefusal) Unwrap() error { return r.err }
 // interceptors read the library's origin, and what they may change is the
 // run's labels, source, queue and priority, as for a child. A refusal, or an
 // interceptor that returns without calling next, is a *tickRefusal; once
-// next is entered the tick's own result stands, whatever the interceptor
+// next is entered the tick's own result counts, whatever the interceptor
 // returns after it.
 func (e *Engine) startTick(ctx context.Context, d workflow.ScheduleDef, t time.Time) (id workflow.RunID, existing bool, err error) {
 	nr, err := e.tickRun(ctx, d, t)

@@ -14,15 +14,14 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// startChunk is how many children one Create makes. Each such call has a lease of
-// time (bounded), and the pass renews its lease between them: a store may hold the
-// parent's row while it writes them, and a renewal waits for it. So the size of a
-// group sets no limit, and a pass that crashed goes on from the children that are
-// there. What has to fit is one Create: into a third of a lease, so that a renewal
-// that waited for it still comes in time. It is 100, whatever a store itself puts
-// into one transaction, since a slow store needs some milliseconds for a child, and
-// more for inputs of megabytes. When 100 children take longer than the lease, the
-// start begins again in each pass; the log says so (cutOff).
+// startChunk is how many children one Create makes. Each Create has to end
+// within a third of a lease: a store may lock the row of the parent while it
+// writes them, and the renewal of the pass waits for that lock. Between two
+// Creates the pass renews its lease, so a group of any size can be started, and
+// a pass that crashed continues from the children that are saved. A store needs
+// a few milliseconds for a child, more for inputs of megabytes. When 100
+// children take longer than the lease, every pass begins the start again; the
+// log says so (cutOff).
 const startChunk = 100
 
 // starter starts the children of one pass's Call or Spawn as runs of their
@@ -92,9 +91,9 @@ func unfitFirst(runs []backend.NewRun) {
 	})
 }
 
-// cutOff says in the log that a pass lost its lease while it started a group: the
-// next one goes on from the children that are there, and when a part never fits
-// into the lease, nothing else tells.
+// cutOff writes to the log that a pass lost its lease while it started a group.
+// The next pass continues from the children that are saved, but when one part
+// never fits into the lease, only this line shows it.
 func (s *starter) cutOff(ctx context.Context, err error, made, all int) {
 	cause := context.Cause(ctx) // a renewal found it, and err says only that the pass was stopped
 	if errors.Is(cause, errLeaseFenced) || errors.Is(cause, journal.ErrLeaseLost) || errors.Is(err, journal.ErrLeaseLost) {

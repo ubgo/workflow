@@ -11,8 +11,15 @@ import (
 	"github.com/ubgo/workflow/engine/internal/ticks"
 )
 
-// Schedule adds schedules declared in code; Start writes each to the backend
-// under its Revision.
+// Schedule gives the worker schedules made with workflow.Schedule. Call it
+// before Start, which saves them. After you change a schedule in code, raise its
+// Revision: a higher one replaces what is saved, a lower one changes nothing, so
+// an old deploy cannot undo a new one. Start returns ErrMisuse for a changed
+// schedule under the same Revision.
+//
+// Schedule returns ErrMisuse after Start and for one declared twice,
+// ErrUnsupported when the backend has no schedules (backend.CapSchedules), and
+// the error of a schedule that workflow.Schedule refused.
 func (w *Worker) Schedule(defs ...workflow.ScheduleDef) error {
 	if err := w.e.need(backend.CapSchedules); err != nil {
 		return err
@@ -72,9 +79,12 @@ func (e *Engine) scheduler() (backend.Scheduler, error) {
 	return boundedScheduler{e: e, sc: sc}, nil
 }
 
-// PutSchedule is an operator's change of a schedule's spec, input or
-// options; it never changes the revision or the hash code wrote, so a worker
-// restarted with the same build keeps the operator's values.
+// PutSchedule changes a schedule by hand, such as from an admin page: its times,
+// input and options. The change stays when a worker with the same code starts
+// again, until code with a higher Revision replaces it. A schedule that does not
+// exist is made. It returns the error of a schedule that workflow.Schedule
+// refused, and ErrUnsupported when the backend has no schedules
+// (backend.CapSchedules).
 func (e *Engine) PutSchedule(ctx context.Context, d workflow.ScheduleDef) error {
 	if err := d.Err(); err != nil {
 		return err
@@ -94,7 +104,9 @@ func (e *Engine) PutSchedule(ctx context.Context, d workflow.ScheduleDef) error 
 	return sc.PutSchedule(ctx, row, true)
 }
 
-// Schedules lists every schedule.
+// Schedules lists every schedule with its next time, its last tick and whether
+// it is paused. It returns ErrUnsupported when the backend has no schedules
+// (backend.CapSchedules).
 func (e *Engine) Schedules(ctx context.Context) ([]backend.ScheduleRow, error) {
 	sc, err := e.scheduler()
 	if err != nil {
@@ -103,13 +115,17 @@ func (e *Engine) Schedules(ctx context.Context) ([]backend.ScheduleRow, error) {
 	return sc.ListSchedules(ctx)
 }
 
-// PauseSchedule stops a schedule's ticks until ResumeSchedule.
+// PauseSchedule stops a schedule until ResumeSchedule. Runs it started continue.
+// It stays paused when the workers start again. Pausing twice is no error. It
+// returns ErrNotFound for a schedule that does not exist, and ErrUnsupported
+// when the backend has no schedules (backend.CapSchedules).
 func (e *Engine) PauseSchedule(ctx context.Context, flow, name string) error {
 	return e.setSchedulePaused(ctx, flow, name, true)
 }
 
-// ResumeSchedule lets a paused schedule fire again. The ticks missed while it
-// was paused follow its misfire policy.
+// ResumeSchedule lets a paused schedule start runs again. Its misfire policy
+// says what becomes of the times it missed while it was paused. Its errors are
+// those of PauseSchedule.
 func (e *Engine) ResumeSchedule(ctx context.Context, flow, name string) error {
 	return e.setSchedulePaused(ctx, flow, name, false)
 }
@@ -122,7 +138,9 @@ func (e *Engine) setSchedulePaused(ctx context.Context, flow, name string, pause
 	return sc.SetSchedulePaused(ctx, flow, name, paused)
 }
 
-// DeleteSchedule removes a schedule; runs it started are left alone.
+// DeleteSchedule removes a schedule. Runs it started continue. A worker whose
+// code still declares it makes it again at its next start, so take it out of the
+// code too. Its errors are those of PauseSchedule.
 func (e *Engine) DeleteSchedule(ctx context.Context, flow, name string) error {
 	sc, err := e.scheduler()
 	if err != nil {
@@ -131,8 +149,12 @@ func (e *Engine) DeleteSchedule(ctx context.Context, flow, name string) error {
 	return sc.DeleteSchedule(ctx, flow, name)
 }
 
-// TriggerSchedule starts a tick of a schedule now, outside its spec, under
-// the key of the backend's current time: its next fire time does not move.
+// TriggerSchedule starts a run of a schedule now, also when it is paused, and
+// returns its ref. Its next time stays as it was. It returns ErrNotFound for a
+// schedule that does not exist, ErrSkipped when it has SkipIfRunning and an
+// earlier run has not ended, ErrExists when another call started a run at the
+// same instant, the error of a start interceptor that refused it, and
+// ErrUnsupported when the backend has no schedules (backend.CapSchedules).
 func (e *Engine) TriggerSchedule(ctx context.Context, flow, name string) (workflow.RunRef, error) {
 	rows, err := e.Schedules(ctx)
 	if err != nil {

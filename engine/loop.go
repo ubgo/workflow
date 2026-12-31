@@ -11,17 +11,24 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// Start runs the worker until ctx ends or Drain returns: it writes its
-// schedules, then claims and runs passes. A failed claim is logged and tried
-// again at the next poll; it never ends the loop. Stopped by ctx it answers
-// ctx's cause, also when the stop cuts off the calls it begins with.
+// Start runs the worker. It blocks until ctx ends, and then returns the cause of
+// ctx, or until Drain has finished, and then returns nil. First it writes the
+// schedules and checks the versions of the runs that wait. When ctx ends,
+// running passes are stopped and their runs are given back at once for another
+// worker; use Drain to let them finish. An error of the backend while it works
+// is logged and tried again.
+//
+// It refuses to begin with ErrMisuse on a StartOnly engine or when it was
+// started before, ErrUnsupported when the backend lacks something it needs,
+// ErrWouldStrand under StrictStrand, and with the backend's error when that
+// cannot be reached. After such a refusal it may be called again.
 func (w *Worker) Start(ctx context.Context) error {
 	if err := w.begin(ctx); err != nil {
 		refused := errors.Is(err, workflow.ErrMisuse) || errors.Is(err, workflow.ErrUnsupported) || errors.Is(err, ErrWouldStrand)
 		if cause := context.Cause(ctx); cause != nil && !refused && !errors.Is(err, cause) {
 			return fmt.Errorf("%w: %w", cause, err) // a driver may name its own timeout, not the ctx
 		}
-		return err // a refusal stands alone: a host that passes over a stop still reads it
+		return err // a refusal without the cause: a host that ignores a stop still sees it
 	}
 	ctx, stop := context.WithCancelCause(ctx)
 	w.mu.Lock()
@@ -152,7 +159,7 @@ func (w *Worker) step(ctx context.Context) (found bool) {
 
 // claim takes due runs for the free slots and starts a pass for each. ended
 // says that the claim changed runs it did not hand out: one asked to cancel
-// ends there, which may wake its parent. A worker that was told to stop claims
+// ends there, which may wake its parent. A worker that was asked to stop claims
 // nothing: a backend need not look at ctx, and the run could be the very one that
 // the stop gave back.
 func (w *Worker) claim(ctx context.Context) (n int, ended bool, err error) {

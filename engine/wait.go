@@ -11,20 +11,26 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// maxLookGap is the longest Wait puts off a look after a notice.
+// maxLookGap is the longest time Wait lets pass between a notice and its next
+// read.
 const maxLookGap = 50 * time.Millisecond
 
-// lookGap is how long after its last look a Wait that began waited ago looks
-// again when it hears a notice: at once at first, so a short run's result is not
-// late, then an eighth of that time. A notice names no run, so on a busy database
-// each one would make every waiting caller read its run.
+// lookGap is how long after its last read a Wait that has waited so long reads
+// again when it gets a notice: at once at first, so that the result of a short
+// run is not late, then an eighth of that time. A notice does not name a run, so
+// on a busy database every waiting caller would read its run at each one.
 func lookGap(waited time.Duration) time.Duration { return min(waited/8, maxLookGap) }
 
-// Wait implements workflow.Host: it returns once the run is done, cancelled,
-// failed or changed. A notice wakes it, of a change in this process or, with a
-// backend that notifies and a worker here that listens, in another; without one
-// it looks at every poll. A key that is not kept is refused
-// (target): between two polls another run may take it.
+// Wait returns when the run has stopped: done, cancelled, failed or changed. The
+// last two are not the end of a run, since a person can still continue it. Most
+// programs call Wait of the flow, which decodes the result. When ctx ends first,
+// it returns the cause of ctx, and the run goes on.
+//
+// It hears of an end at once when a worker of this process made it, or one of
+// another process on a backend that notifies; else it looks at every Poll. It
+// returns ErrNotFound when there is no such run, ErrRunEnded when only the run's
+// kept key is left, and ErrMisuse for a ref by a key that is not kept: a later
+// run may hold it.
 func (e *Engine) Wait(ctx context.Context, ref workflow.RunRef) (workflow.Outcome, error) {
 	// real time, as lookGap: it paces reads, and a test's clock may stand still
 	began := time.Now()
@@ -56,12 +62,12 @@ func (e *Engine) Wait(ctx context.Context, ref workflow.RunRef) (workflow.Outcom
 	}
 }
 
-// lastLook is how long before its ctx ends a Wait looks at once again: what a
-// notice told of is not lost to the pause after it.
+// lastLook is how long before its ctx ends a Wait reads once more, so that a
+// change it already has notice of is not lost to the pause.
 const lastLook = 10 * time.Millisecond
 
-// pause waits d of real time, but not past the poll nor the last look before ctx
-// ends, or answers why ctx ended.
+// pause waits d of real time, but not past the poll nor the last read before ctx
+// ends. It returns why ctx ended, if it did.
 func pause(ctx context.Context, d time.Duration, poll <-chan time.Time) error {
 	if end, ok := ctx.Deadline(); ok {
 		d = min(d, time.Until(end)-lastLook)

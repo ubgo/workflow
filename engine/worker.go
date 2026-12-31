@@ -13,7 +13,9 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// Worker claims runs of the flows registered with it and runs their passes.
+// Worker takes runs that are due from the backend and runs them, in this
+// process. Make it with Engine.Worker, give it the flows with Register and the
+// schedules with Schedule, then call Start.
 type Worker struct {
 	e      *Engine
 	since  time.Time // when Start began, by the backend's clock
@@ -42,7 +44,8 @@ type workerState struct {
 	sawWake, sawFreed uint64 // the changes there were when the last step began
 }
 
-// Worker makes a worker on the engine. A nil option is passed over.
+// Worker makes a worker. It does nothing before Start. An engine may have
+// several, such as one for each queue. A nil option is skipped.
 func (e *Engine) Worker(opts ...WorkerOption) *Worker {
 	var o workerOptions
 	for _, op := range opts {
@@ -65,8 +68,13 @@ func (e *Engine) Worker(opts ...WorkerOption) *Worker {
 	return w
 }
 
-// Register adds flow bodies. A flow may have several versions; each version
-// once. A Ref has no body and is refused.
+// Register gives the worker the flows it runs. Call it before Start. A flow may
+// be registered in several versions, so that runs started on an old one can
+// finish.
+//
+// It returns ErrMisuse after Start, for a version registered twice and for a
+// Ref, which has no code to run; ErrUnsupported when the backend lacks something
+// the worker needs (Needs); and the error of a flow that Define refused.
 func (w *Worker) Register(defs ...workflow.Definition) error {
 	if err := w.needs(); err != nil {
 		return err

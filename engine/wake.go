@@ -8,9 +8,9 @@ import (
 	"github.com/ubgo/workflow/engine/backend"
 )
 
-// waker tells everyone who waits that something changed: a run was started,
-// signalled, settled or cancelled in this process. Wakes are coalesced: a
-// change while nobody has looked yet is one wake.
+// waker wakes everyone who waits for a change: a run was started, signalled,
+// settled or cancelled in this process. A change while nobody has looked yet is
+// one wake.
 type waker struct {
 	mu sync.Mutex
 	ch chan struct{}
@@ -47,9 +47,9 @@ func (w *waker) notify() {
 	w.ch = make(chan struct{})
 }
 
-// Wake wakes this process's workers and Idle waiters at once, as a local
-// start does: for an app that started a run in its own transaction
-// (StartTx) and has committed it.
+// Wake makes this process's workers look for work now and not at the next poll.
+// Call it after the commit of a transaction that started a run (StartTx, Tx).
+// Calling it too often costs one look at the backend each.
 func (e *Engine) Wake() { e.wake.notify() }
 
 // listen runs the backend's notifier until ctx ends. A failure, a panic

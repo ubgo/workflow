@@ -14,9 +14,12 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// SetLimit sets a limit key's cap: backend.MaxRuns(n) admits n runs at once,
-// MaxRuns(0) none, backend.NoLimit every run. It is data: every worker reads it at
-// admission.
+// SetLimit stores how many runs may hold a limit key at once:
+// backend.MaxRuns(n), MaxRuns(0) for none, or backend.NoLimit. It holds for
+// every process, from the next run that is let in, and it stays: from now on the
+// maximum in LimitBy does not count for this key, only another SetLimit or a
+// MaxOf changes it. It returns ErrMisuse for a negative number and
+// ErrUnsupported when the backend has no limits (backend.CapLimits).
 func (e *Engine) SetLimit(ctx context.Context, key string, l backend.Limit) error {
 	lim, err := backend.As[backend.Limiter](e.be, backend.CapLimits)
 	if err != nil {

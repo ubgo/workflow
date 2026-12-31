@@ -16,8 +16,10 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// Engine starts runs and runs their passes over a Backend. It is a
-// workflow.Host. One Engine serves any number of workers in its process.
+// Engine starts runs and, with a Worker, runs them, over a Backend that stores
+// them. It is a workflow.Host, so every start and signal of a flow takes it. One
+// Engine serves any number of workers, and all its methods may be called from
+// several goroutines. Make it with New.
 type Engine struct {
 	be     backend.Backend
 	opt    options
@@ -31,7 +33,9 @@ type Engine struct {
 	workers []*Worker
 }
 
-// New makes an engine over a backend. A nil option is passed over.
+// New makes an engine over a backend, such as one of package memory or of the
+// module sqlstore. It starts nothing: no goroutine runs before Worker.Start. A
+// nil option is skipped.
 func New(be backend.Backend, opts ...Option) *Engine {
 	o := options{clock: clock.Real{}, codec: hostkit.JSON, log: slog.New(slog.NewJSONHandler(os.Stderr, nil))}
 	for _, op := range opts {
@@ -46,21 +50,27 @@ func New(be backend.Backend, opts ...Option) *Engine {
 	return &Engine{be: be, opt: o, wake: newWaker()}
 }
 
-// Sealed implements workflow.Host.
+// Sealed keeps types outside this module from being a workflow.Host. An app
+// never calls it.
 func (e *Engine) Sealed(seal.Token) {}
 
-// Backend is the backend the engine runs on.
+// Backend returns the backend given to New, for the functions of packages
+// engine/history, engine/limits and engine/versions.
 func (e *Engine) Backend() backend.Backend { return e.be }
 
-// Has reports whether the backend has an ability.
+// Has reports whether the backend has an optional ability. Ask it before an
+// operation that needs one, such as a button on an admin page; the operation
+// itself returns ErrUnsupported when the ability is missing.
 func (e *Engine) Has(c backend.Capability) bool { return backend.Has(e.be, c) }
 
-// Features is what the engine's backend offers the author of a flow
-// (backend.Features).
+// Features lists what this engine's backend offers to the author of a flow, such
+// as schedules. Give it to workflowtest.Requires, which says whether your flows
+// need more than that.
 func (e *Engine) Features() journal.Features { return backend.Features(e.be) }
 
-// Serves reports whether a body registered with this engine runs a run of the
-// flow pinned to pin: one of that version, or one that upgrades from it.
+// Serves reports whether a body registered with this engine can run a run of the
+// flow that is pinned to version pin: a body of that version, or one that
+// upgrades from it. It knows nothing of other processes; Versions does.
 func (e *Engine) Serves(flow string, pin int) bool {
 	_, ok := e.bodies.serving(flow, pin)
 	return ok

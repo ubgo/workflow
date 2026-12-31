@@ -58,26 +58,25 @@ func call[T any](ctx context.Context, e *Engine, what string, fn func(context.Co
 	return out, err
 }
 
-// wrote wakes this process and tells the observers what a committed write
-// changed.
+// wrote wakes this process and gives the observers what a saved write changed.
 func (e *Engine) wrote(cs []journal.Change) {
 	e.wake.notify()
 	e.noticeChanges(cs, "")
 }
 
-// write is call for a call that may change statuses: it tells the
-// observers of each change once the call has returned.
+// write is call for a call that may change statuses: it gives the observers each
+// change once the call has returned.
 func (e *Engine) write(ctx context.Context, what string, fn func(context.Context) ([]journal.Change, error)) ([]journal.Change, error) {
 	cs, err := call(ctx, e, what, fn)
 	if err != nil {
-		return nil, err // a commit nobody can be sure of tells nothing
+		return nil, err // nobody knows whether it was saved, so no notice
 	}
 	e.noticeChanges(cs, "")
 	return cs, nil
 }
 
 // recovered ends a worker goroutine that panicked: it logs the panic, runs
-// then (a give-back, a fence) and lets the worker live on.
+// then (a give-back, a fence), and the worker continues.
 func (e *Engine) recovered(what string, then func()) {
 	r := recover()
 	if r == nil {

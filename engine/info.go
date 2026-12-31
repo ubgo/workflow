@@ -12,12 +12,18 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// Get reads a run's row.
+// Get reads the row of a run: its status, version, limits, timing and result,
+// but not its history (engine/history reads that). A ref with an id names the
+// run; one with a flow and a key names the run that holds the key now. It
+// returns ErrNotFound when there is none, and ErrMisuse for a ref with neither.
 func (e *Engine) Get(ctx context.Context, ref workflow.RunRef) (backend.RunRow, error) {
 	return lookup.Run(ctx, e.be, ref)
 }
 
-// Info implements workflow.Host.
+// Info reads what the app may want to show of a run: its status, what it waits
+// for and until when, its progress and its times. It returns ErrNotFound when
+// there is no such run. limits.WaitOf says who holds a limit that the run waits
+// for.
 func (e *Engine) Info(ctx context.Context, ref workflow.RunRef) (workflow.RunInfo, error) {
 	row, err := lookup.Run(ctx, e.be, ref)
 	if err != nil {

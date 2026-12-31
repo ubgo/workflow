@@ -24,7 +24,7 @@ const minMargin = 5 * time.Second
 type keeper struct {
 	// ctx is the pass's: cancelled by a cancel request, a lost lease or the fence.
 	ctx context.Context
-	// base is the renewals': never cancelled, so they go on until the pass returns.
+	// base is the renewals': never cancelled, so they continue until the pass returns.
 	base     context.Context
 	cancel   context.CancelCauseFunc
 	quit     chan struct{}

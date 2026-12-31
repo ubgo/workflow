@@ -12,18 +12,19 @@ import (
 	"github.com/ubgo/workflow/engine/versions"
 )
 
-// CheckSends is for the start of a program that has only a Ref of a flow, such
-// as a web server: it asks whether the live workers take the signals the Ref
-// lists in Accepts. ErrUnknownSignal names each signal that no version they
-// serve accepts: sent now, it would be kept with the run and never taken. One
-// version that accepts it is enough, and so is a body registered with this
-// engine; the versions beside it that do not are a line in the log, since their
-// runs lose the signal. It compares names, not payload types.
+// CheckSends asks at the start of a program whether the running workers accept
+// the signals it sends. It is for a program that knows a flow only by a Ref,
+// such as a web server: a signal that no version accepts would be kept with the
+// run and never be read. Give it the Refs, each with the signals it sends in
+// Accepts.
 //
-// What it cannot know it does not refuse, and logs: a flow no live worker
-// serves, and a worker of an older release, which does not say what it accepts.
-// So deploy the workers first, or take the error as a warning. It needs
-// backend.CapFlowVersions, and no worker.
+// It returns ErrUnknownSignal, once for each signal that no version accepts. One
+// version that accepts it is enough; the others are named in the log, since
+// their runs would lose the signal. A flow that no worker serves right now
+// cannot be checked, nor a worker of an older release that does not say what it
+// accepts: both are logged and are no error. So deploy the workers first. It
+// compares names and not payload types. It returns ErrUnsupported when the
+// backend keeps no versions (backend.CapFlowVersions).
 func (e *Engine) CheckSends(ctx context.Context, refs ...workflow.Definition) error {
 	if err := e.need(backend.CapFlowVersions); err != nil {
 		return err

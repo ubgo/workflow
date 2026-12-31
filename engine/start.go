@@ -12,8 +12,16 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// Start implements workflow.Host: it creates the run, or finds the run its
-// key names (ErrExists, with that run's ref).
+// Start creates a run and returns its ref. Most programs call Start of the flow
+// instead, which encodes the input and calls this one.
+//
+// When the key already names a run, it returns that run's ref with ErrExists,
+// after it sent the signal of the request, if there is one, to that run. When
+// that run was started with another input it returns ErrKeyConflict. It returns
+// ErrSkipped when a limit with SkipWhenFull is full, ErrWouldStrand for a
+// version that is older than the bodies here and that none of them serves,
+// ErrUnsupported for a queue, priority, label or limit on a backend without it,
+// and ErrMisuse for a request that is not complete.
 func (e *Engine) Start(ctx context.Context, req workflow.StartRequest) (workflow.RunRef, error) {
 	return e.intercepted(ctx, req, originOf(ctx, req), e.start)
 }
@@ -148,7 +156,7 @@ func (e *Engine) reserved(req workflow.StartRequest) error {
 // keyHolder is the run that holds the key of a start refused with
 // ErrKeyConflict, read after the refusal: who holds it now, which is a newer run
 // than the refusal speaks of when the key changed hands in between. It is ""
-// when nobody holds the key any more, or it cannot be read: the refusal stands,
+// when nobody holds the key any more, or it cannot be read: the start stays refused,
 // and names no run.
 func keyHolder(ctx context.Context, get getRun, req workflow.StartRequest) workflow.RunID {
 	row, err := get(ctx, workflow.RunRef{Flow: req.Flow, Key: req.Key})
@@ -162,13 +170,15 @@ func keyHolder(ctx context.Context, get getRun, req workflow.StartRequest) workf
 // errSignalTx refuses a start with a signal in the app's transaction.
 var errSignalTx = fmt.Errorf("%w: a start with a signal cannot be written in the app's transaction; start it with Start", workflow.ErrMisuse)
 
-// StartTx starts a run inside the app's own transaction (backend.CapTx): the
-// run is built as Start builds it, passes the same start interceptors, and is
-// written with the backend's StartTx, so it exists only if tx commits. A
-// start that carries a signal is refused (ErrMisuse): its delivery to a run
-// the key already names would be written outside tx. This engine's workers
-// are woken at once; call Wake after the commit to have the run picked up
-// before the next poll.
+// StartTx creates a run inside the app's own transaction, so the run exists only
+// if tx commits. Use it when a row of the app and the run that works on it must
+// both be saved or neither. Most programs use Tx instead.
+//
+// The workers cannot see the run before the commit. Call Wake after it, or the
+// run waits for the next poll. The errors are those of Start, and also
+// ErrUnsupported when the backend has no transactions of the app
+// (backend.CapTx), and ErrMisuse for a nil tx or a start with a signal, which
+// may have to go to another run, outside tx.
 func (e *Engine) StartTx(ctx context.Context, tx *sql.Tx, req workflow.StartRequest) (workflow.RunRef, error) {
 	ref := workflow.RunRef{Flow: req.Flow}
 	txb, err := backend.As[backend.TxBackend](e.be, backend.CapTx)
@@ -192,11 +202,12 @@ func (e *Engine) StartTx(ctx context.Context, tx *sql.Tx, req workflow.StartRequ
 	})
 }
 
-// Tx is this engine as a workflow.Host whose starts are written in the app's
-// transaction tx (StartTx), so a typed start works as usual:
-// fl.Start(ctx, eng.Tx(tx), in). Every other method is the engine's own and
-// works outside tx. A start on it fails with ErrUnsupported when the backend
-// has no backend.CapTx.
+// Tx is this engine for one transaction of the app: a start on it is written in
+// tx (StartTx).
+//
+//	ref, err := orderFlow.Start(ctx, eng.Tx(tx), in)
+//
+// Every other method works outside tx. Do not keep it after tx ends.
 func (e *Engine) Tx(tx *sql.Tx) workflow.Host { return txHost{Engine: e, tx: tx} }
 
 // txHost is an Engine whose Start is StartTx.

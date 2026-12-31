@@ -8,9 +8,12 @@ import (
 // errDrained stops a worker that drained.
 var errDrained = errors.New("engine: the worker drained")
 
-// Drain stops claiming, lets the running passes finish or park, and returns
-// once they have; Start then returns nil. A pass that ctx interrupts is given
-// back with no try counted.
+// Drain stops the worker gently: it takes no new run, lets the running ones
+// finish or come to a wait, and returns when none is left. Start then returns
+// nil. Call it at a deploy, with a ctx that ends a little before the platform
+// kills the process. When ctx ends first, the passes still running are stopped,
+// their runs are given back for another worker with no try counted, and Drain
+// returns the error of ctx.
 func (w *Worker) Drain(ctx context.Context) error {
 	w.mu.Lock()
 	w.state.draining = true

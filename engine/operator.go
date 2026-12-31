@@ -12,11 +12,18 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// ErrMovedOn refuses a ResetAt whose run is no longer at the attempt and
-// generation the caller read: the plan it previewed may not hold.
+// ErrMovedOn is returned by ResetAt when the run is no longer at the attempt and
+// generation the caller read, so the plan it showed may no longer be right.
+// Nothing was changed: read the run again, plan again, and ask again.
 var ErrMovedOn = errors.New("engine: the run moved on since it was read")
 
-// Cancel implements workflow.Host. A key that is not kept is refused (target).
+// Cancel stops a run for good. A run that waits, is queued, failed or changed
+// ends at once. One that runs gets a request: its pass is stopped and the run
+// ends as cancelled soon after, unless it finished in the meantime. Its children
+// that are not detached are cancelled too. Asking twice is no error.
+//
+// It returns ErrRunEnded when the run is done or cancelled already, ErrNotFound
+// when there is no such run, and ErrMisuse for a ref by a key that is not kept.
 func (e *Engine) Cancel(ctx context.Context, ref workflow.RunRef) error {
 	row, err := e.target(ctx, ref, "cancel")
 	if err != nil {
@@ -30,7 +37,13 @@ func (e *Engine) Cancel(ctx context.Context, ref workflow.RunRef) error {
 	return nil
 }
 
-// Resume makes a changed or failed run due again as it stands. A plain job that failed is refused (ErrMisuse): start it again.
+// Resume lets a failed or changed run continue from where it stopped, with
+// everything it saved kept. Use it after you fixed what made it stop: an outage,
+// or a deploy whose code did not fit. To do a part of it again, use Reset.
+//
+// It returns ErrMisuse for a plain job, which has no place to continue from
+// (start it again), and for a child whose parent already used its failure;
+// ErrRunEnded for a run that has ended; and ErrNotFound when there is none.
 func (e *Engine) Resume(ctx context.Context, ref workflow.RunRef) error {
 	row, err := e.target(ctx, ref, "resume")
 	if err != nil {
@@ -44,23 +57,31 @@ func (e *Engine) Resume(ctx context.Context, ref workflow.RunRef) error {
 	return nil
 }
 
-// Reset starts the run's next attempt from one call, under an operator
-// lease that the reset's own write ends.
+// Reset runs a part of a run again: it keeps the results saved before the call
+// that req.From names, and that call and all after it are made again. Look at
+// PlanReset first: calls that already paid or sent something are made a second
+// time, and only their keys keep the other side from doing it twice.
+//
+// It returns ErrLeaseLost while a worker or another operator holds the run
+// (cancel it, or wait), ErrRunEnded for a cancelled run, ErrExists when another
+// run holds the key by now, and ErrMisuse for a request that does not fit the
+// run, with a text that says what would.
 func (e *Engine) Reset(ctx context.Context, ref workflow.RunRef, req journal.ResetRequest) error {
 	return e.reset(ctx, ref, req, nil)
 }
 
-// RunAt is the attempt and generation a run was at when a caller read it;
-// a zero field is not checked.
+// RunAt is the attempt and generation a run was at when the caller read it
+// (RunRow.Attempt, RunRow.Generation). A field that is 0 is not checked.
 type RunAt struct {
 	Attempt    int
 	Generation int
 }
 
-// ResetAt is Reset of a run that must still be at the attempt and generation
-// the caller read (a preview's PlanReset): otherwise ErrMovedOn and nothing
-// changes. The check is made under the operator lease, so no claim, pass or
-// other reset moves the run between the check and the reset's write.
+// ResetAt is Reset for a run that a person looked at first: it returns
+// ErrMovedOn, and changes nothing, when the run is no longer at the attempt and
+// generation in at. Use it when a page shows a plan and a button carries it out.
+// Nothing can move the run between the check and the reset. Its other errors are
+// those of Reset.
 func (e *Engine) ResetAt(ctx context.Context, ref workflow.RunRef, req journal.ResetRequest, at RunAt) error {
 	return e.reset(ctx, ref, req, &at)
 }
@@ -118,11 +139,13 @@ func (e *Engine) giveBackOperator(ctx context.Context, run workflow.RunID, lease
 	_, _ = e.be.Settle(ctx, lease, journal.Settlement{Run: run, Abandon: true})
 }
 
-// PlanReset previews a reset without changing anything: what runs again and
-// which effects have no key. Where Reset would refuse, it returns the same error:
-// a running run (journal.ErrLeaseLost), a cancelled one (ErrRunEnded), a done one
-// whose key another run has now (ErrExists), a child whose parent took its end
-// (ErrMisuse).
+// PlanReset says what a Reset with the same request would do, and changes
+// nothing: which calls run again, and which of them have an effect outside that
+// has no key. Show it to the person who decides. It needs a backend that can
+// show histories (ErrUnsupported, backend.CapView). Where Reset would refuse, it
+// returns the same error: for a running run (journal.ErrLeaseLost), a cancelled
+// one (ErrRunEnded), a done one whose key another run has now (ErrExists), and a
+// child whose parent took its end (ErrMisuse).
 func (e *Engine) PlanReset(ctx context.Context, ref workflow.RunRef, req journal.ResetRequest) (journal.ResetPlan, error) {
 	vw, err := backend.As[backend.Viewer](e.be, backend.CapView)
 	if err != nil {

@@ -11,17 +11,19 @@ import (
 	"github.com/ubgo/workflow/engine/versions"
 )
 
-// ErrWouldStrand refuses a worker under StrictStrand while live runs of one
-// of its flows are pinned to an older version it has no body for.
+// ErrWouldStrand is returned by Worker.Start under StrictStrand when runs that
+// have not ended need a version of a flow that no program serves any more, and
+// by a start that asks for such a version. Register the old body again, or move
+// the runs (Engine.Move).
 var ErrWouldStrand = errors.New("engine: live runs are pinned to a version no body here serves")
 
 // The engine is the program whose bodies count when a version is set.
 var _ versions.Program = (*Engine)(nil)
 
-// Versions counts the live runs per flow and pinned version: Served is true
-// when a body registered with this engine runs that pin, or a node live within
-// the backend's window serves it. A version with 0 runs is not listed: its
-// body can be deleted.
+// Versions counts the runs that have not ended by flow and version, and says of
+// each version whether something serves it: a body registered with this engine
+// or a worker seen lately. Use it to see when an old version may be deleted from
+// the code: a version with no runs is not in the list.
 func (e *Engine) Versions(ctx context.Context) ([]backend.VersionCount, error) {
 	vs, err := e.be.Versions(ctx)
 	if err != nil {
@@ -33,9 +35,10 @@ func (e *Engine) Versions(ctx context.Context) ([]backend.VersionCount, error) {
 	return vs, nil
 }
 
-// Stranded are the live runs of a flow this engine has bodies for, pinned to
-// an older version than its newest body here, that no body here and no live
-// node serves: a body was deleted too early. Each flow is judged on its own.
+// Stranded lists the versions with runs that have not ended and that nothing
+// serves any more, though this engine has a newer body of the flow: their code
+// was deleted too early. It looks only at flows that this engine has a body for.
+// Put the old body back, or move the runs (Engine.Move).
 func (e *Engine) Stranded(ctx context.Context) ([]backend.VersionCount, error) {
 	vs, err := e.Versions(ctx)
 	if err != nil {
@@ -51,9 +54,10 @@ func (e *Engine) Stranded(ctx context.Context) ([]backend.VersionCount, error) {
 	return out, nil
 }
 
-// Unserved are the version counts whose oldest due run has waited longer
-// than after with no body here and no live node serving it: page someone.
-// VersionCount.ForWorkers is how many of its runs a worker has to go on with.
+// Unserved lists the versions whose oldest due run has waited longer than after
+// with nothing that serves it. Use it for an alert: somebody has to deploy a
+// worker with that version. VersionCount.ForWorkers is how many of its runs wait
+// for a worker, without those that wait for a person.
 func (e *Engine) Unserved(ctx context.Context, after time.Duration) ([]backend.VersionCount, error) {
 	vs, err := e.Versions(ctx)
 	if err != nil {

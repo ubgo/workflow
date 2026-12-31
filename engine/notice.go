@@ -30,9 +30,9 @@ func (e *Engine) saved(err error) *journal.SavedError {
 	return hostkit.Save(e.opt.codes, err)
 }
 
-// noticeCreated tells the observers about each run a Create wrote; a run
-// the key already named was not created, and gets none. Version 0 is the
-// flow's current version, as the write read it.
+// noticeCreated sends a notice for each run that a Create made. A run that the
+// key already named was not made and gets none. Version 0 is the flow's current
+// version, as the write read it.
 func (e *Engine) noticeCreated(runs []backend.NewRun, cs []backend.Created) {
 	if e.observer() == nil || len(cs) != len(runs) {
 		return
@@ -64,9 +64,9 @@ func (e *Engine) changeNotice(c journal.Change) journal.Observed {
 	return o
 }
 
-// noticeChanges tells the observers of each status change a committed write
-// answered, but own's: the run whose pass made the write,
-// which tells it itself. It is called after the write returned.
+// noticeChanges sends a notice for each status change that a write returned,
+// after that write was saved. It leaves out own, the run whose pass made the
+// write, since the pass sends that one itself.
 func (e *Engine) noticeChanges(cs []journal.Change, own workflow.RunID) {
 	if e.observer() == nil {
 		return
@@ -78,8 +78,9 @@ func (e *Engine) noticeChanges(cs []journal.Change, own workflow.RunID) {
 	}
 }
 
-// observer is the engine's observers as one, or nil. Each gets every notice:
-// one that panics is passed over, and its panic raised after the last.
+// observer is all observers of the engine as one, or nil. Each gets every
+// notice. When one panics the others are still called, and then the panic is
+// raised.
 func (e *Engine) observer() journal.Observer {
 	obs := e.opt.observers
 	if len(obs) == 0 {

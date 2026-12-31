@@ -8,10 +8,10 @@ import (
 	"github.com/ubgo/workflow/engine/backend"
 )
 
-// beat tells a backend that lists nodes (CapNodes) that this worker lives and
-// what it serves, after a claim of the loop and at most once per quarter of
-// LiveWithin. A failure is logged and tried again when the next is due: it
-// never stops a worker, and is no failed step (Idle).
+// beat records in a backend that lists nodes (CapNodes) that this worker runs
+// and what it serves, after a claim of the loop and at most once per quarter of
+// LiveWithin. A failure is logged and tried again when the next is due. It never
+// stops a worker, and Idle does not count it as a failed step.
 func (w *Worker) beat(ctx context.Context) {
 	nk, err := backend.As[backend.NodeKeeper](w.e.be, backend.CapNodes)
 	if err != nil {
