@@ -497,6 +497,9 @@ func (m *wordLife) refund(ctx workflow.Ctx, at place, s wordStep, of func() []*c
 	if !ok {
 		return nil
 	}
+	if m.linkLater != nil && at.at(s.id) == m.linkLater.path {
+		return m.refundLinked(ctx, at, s, call, of)
+	}
 	if m.refunders != nil && at.path == "" {
 		return m.refundAs(ctx, at, s, call, of)
 	}

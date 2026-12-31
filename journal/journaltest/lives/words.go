@@ -54,6 +54,7 @@ type WordGroup struct {
 	mixes     bool // the seed names a reset with all its options, over two charges and a wait
 	backs2    bool // the seed names a refund that failed and is started again
 	codes     bool // the seed names what the codec cannot do in them
+	links     bool // the seed names a refund that is sent without its link, and later with it
 	joins     bool // the seed names how the errors of two calls are joined
 }
 
@@ -99,6 +100,7 @@ var WordGroups = []WordGroup{
 	{Name: "a child that is called with another price", kinds: []string{stepKeyed}, kidPrices: true, Stories: childPriceStories},
 	{Name: "a codec that fails or changes its keys", kinds: []string{stepKeyed}, codes: true, Stories: codecStories},
 	{Name: "errors that are joined or have a code of the host", kinds: []string{stepJoined}, joins: true, Stories: joinStories},
+	{Name: "a refund that has its link only after a reset", kinds: []string{stepKeyed}, links: true, Stories: []string{linkedNow, linkRefuses}},
 	{Name: "a release while a refund is at work", kinds: []string{stepReleased, stepKeyed}},
 	{Name: "children that go on after their call", kinds: []string{stepParked, stepParked, stepKeyed}, parks: true},
 	{Name: "a Spawn whose items pay", kinds: []string{stepSpawn, stepSpawn, stepKeyed}, items: true},
@@ -116,10 +118,10 @@ const allClear = "all is clear and nothing stands"
 // Needs are the stories that some life of a thousand of the group must have come to. deaths
 // says that processes die. A release that changes a charge at work then always ends the
 // process that made it, and the bank holds nothing for clear after a process that died: none
-// of those lives can come to allClear.
+// of those lives can come to allClear. Nor can one with a refund that the library took for work.
 func (g WordGroup) Needs(deaths bool) []string {
 	all := slices.Concat(WordStories, g.Stories)
-	if deaths && g.flies {
+	if deaths && g.flies || g.links {
 		all = slices.DeleteFunc(all, func(story string) bool { return story == allClear })
 	}
 	return all
@@ -196,6 +198,7 @@ type wordLife struct {
 	isBlurred  bool                                             // money went back in a way that the library cannot know
 	tookNewKey bool                                             // an operator gave a call a new key
 	codecs     *codecs                                          // the codec of the store, nil in other groups
+	linkLater  *linkLater                                       // the refund whose link comes later, nil in other groups
 	joined     *joined                                          // how errors are joined, nil in other groups
 	fault      string                                           // the first untrue word
 	how        string
@@ -282,6 +285,8 @@ func (g WordGroup) Words(t testing.TB, st WordStore, run workflow.RunID, seed in
 		m.refundTwoTimes(seed)
 	case g.codes:
 		m.codecTroubles(seed)
+	case g.links:
+		m.linkRefundLater(seed)
 	case g.joins:
 		m.joinErrors(seed)
 	}
@@ -518,6 +523,9 @@ func (m *wordLife) actions() (out []undo.Action) {
 		}
 		out = append(out, a)
 	}
+	if m.linkLater != nil {
+		return append(out, m.linkActions()...)
+	}
 	return append(out, m.refundActions()...)
 }
 
@@ -598,6 +606,7 @@ func (m *wordLife) holdAnswers() {
 		m.lie("undo names something, and nothing stands", "%v", names)
 	}
 	m.holdUnread(stand)
+	m.holdLinked(all, names)
 }
 
 // holdMaybes looks for a "maybe" where the bank knows that nothing was unclear.
@@ -749,6 +758,8 @@ func (m *wordLife) reset() {
 // namedReset is the reset that a group names for itself, if it does. It is asked for once.
 func (m *wordLife) namedReset(v journal.View) (journal.ResetRequest, bool) {
 	switch {
+	case m.linkLater != nil:
+		return m.linkLater.request(v)
 	case m.childPrice != nil:
 		return m.childPrice.request(v)
 	case m.options != nil:
