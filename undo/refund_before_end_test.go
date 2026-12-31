@@ -87,6 +87,7 @@ func TestAPruneSettlesNoDoubtForUndo(t *testing.T) {
 		"pruned":                                {line(journal.PrunedStretch{GaveBack: true, Doubt: true}), 1, 1},
 		"pruned, by a line without a doubt":     {line(journal.PrunedStretch{GaveBack: true}), 1, 1},
 		"kept, and nothing is in doubt":         {charged, 0, 0},
+		"pruned, and its own refund was sure":   {line(journal.PrunedStretch{GaveBack: true, SureIfDone: true}), 0, 0},
 		"pruned, and nothing was in doubt":      {line(journal.PrunedStretch{SureIfDone: true}), 0, 0},
 		"pruned, by a line that leaves it open": {line(journal.PrunedStretch{}), 0, 1},
 	} {

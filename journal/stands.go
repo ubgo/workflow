@@ -425,7 +425,7 @@ func (v View) claimBelow(r Record, s Stretch, at string, above compensationClaim
 // pruned generation says whether that holds for it (PrunedStretch.SureIfDone). Nor when the run
 // could not give it back itself, after the last time that it did it.
 func (v View) isOfLastAttempt(r Record, s Stretch) (last, sure bool) {
-	if p := s.Pruned; p != nil && (p.Doubt || p.GaveBack && !p.NothingLeft) {
+	if p := s.Pruned; p != nil && (p.Doubt || p.GaveBack && !p.NothingLeft && !p.SureIfDone) {
 		return s.Attempt == v.Attempt || s.Continued, false // what it could not give back for sure
 	}
 	for _, t := range v.sameWork(r, s) {
