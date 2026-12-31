@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/journal"
@@ -92,7 +91,7 @@ func (w *runPlanner) planChild(c *childRun) error {
 		r := w.calls[c.newest]
 		seq = r.Seq
 		if r.Kind == journal.KindSpawn {
-			path += "/" + spawnItem(c.link.Identity)
+			path += "/" + journal.ItemName(c.link.Identity)
 		}
 	}
 	v, err := w.read(run)
@@ -118,6 +117,3 @@ func (w *runPlanner) planChild(c *childRun) error {
 	w.placed = append(w.placed, placedEffects{seq: seq, effects: effects})
 	return nil
 }
-
-// spawnItem is a Spawn child's item key, "<hash>#<n>", from its identity.
-func spawnItem(identity string) string { return identity[strings.LastIndexByte(identity, '/')+1:] }

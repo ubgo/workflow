@@ -6,6 +6,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Added
 
+- `journal`: `CallName` and `ItemName` make the names of a call and of a Spawn's item as a refused reset and package `undo` write them.
 - `journal`: `Stretch.SentKey` and `View.SentKey` give the key that a call was sent under, in an earlier attempt and in the current one.
 - `ReadOnlyAction`, `NoEffectAction` and `Secret` name the methods `ReadOnly`, `NoEffect` and `WorkflowSecret`, which the package already looked for. The package doc has a list of what a type can say of itself.
 - `journal.LeaseJudge`: what a `Journal` is too on a host whose leases end. The pass asks it before each action. It was a private interface, and a wrong method turned the check off in silence.
