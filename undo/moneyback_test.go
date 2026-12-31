@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/internal/overtime"
 	"github.com/ubgo/workflow/journal"
-	"github.com/ubgo/workflow/journal/journaltest/lives"
 	"github.com/ubgo/workflow/undo"
 )
 
@@ -40,7 +40,7 @@ type story struct {
 	retry   bool   // a charge without an answer is tried once more in the same attempt
 	late    bool   // the Call of the parcel times out, and the parcel stops after what the order did then
 	moves   bool   // later attempts charge at another provider, by another action
-	over    *lives.Overtime
+	over    *overtime.Store
 	resets  int
 	base    testStore // the store without a codec
 	small   bool      // without lost answers
@@ -460,8 +460,8 @@ func (st *story) play() string {
 	runs := []workflow.InlineOption{workflow.RunIDOf("o")}
 	var slow []workflow.ChildOption
 	if st.late {
-		st.over = lives.NewOvertime(store)
-		store, slow, runs = st.over, []workflow.ChildOption{workflow.Timeout(lives.CallTime)}, append(runs, workflow.Clock(st.over))
+		st.over = overtime.New(store)
+		store, slow, runs = st.over, []workflow.ChildOption{workflow.Timeout(time.Hour)}, append(runs, workflow.Clock(st.over))
 	}
 	card := workflow.Define("card", func(ctx workflow.Ctx, _ string) (string, error) {
 		kid := st.kids[st.kid()]
@@ -473,7 +473,7 @@ func (st *story) play() string {
 		kid.attempt = st.attemptOf(ctx)
 		kid.calledIn = st.attempt
 		if st.late {
-			st.over.KeepBack(ctx, lives.CallTime)
+			st.over.KeepBack(ctx, time.Hour)
 		}
 		switch st.payer {
 		case "parcel":

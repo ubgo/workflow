@@ -326,7 +326,7 @@ func (m *wordLife) step(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 		act := bankAct{name: name, provider: provider{keyed, func(ctx context.Context, _ string) (string, error) { return do(ctx) }}}
 		ids, err = workflow.Do(ctx, s.id, act, "", opts...)
 	}
-	m.hears(path, s, err)
+	m.hears(at, s, err)
 	if err != nil && s.kid != nil && s.goesOn && len(m.standing(path)) > 0 { // the result of the body may name what the child left, or not
 		m.doubt(path, "a failed child whose caller went on")
 	}
@@ -349,6 +349,9 @@ func (m *wordLife) step(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 	}
 	if berr := m.refund(ctx, at, s, of); berr != nil {
 		return ids, errors.Join(err, berr)
+	}
+	if s.kid != nil && at.attempt > 1 && len(m.standing(path)) > 0 {
+		m.doubt(path, "a refund that may speak for an earlier attempt")
 	}
 	return "", err
 }
@@ -392,9 +395,24 @@ func (m *wordLife) refund(ctx workflow.Ctx, at place, s wordStep, of func() []*c
 	return err
 }
 
+// isForgotten reports whether both sides forgot a charge of an earlier attempt: the bank, which
+// says no to it now, and the run, whose generation of then was pruned. The call cannot know
+// better then; undo still names the generation.
+func (m *wordLife) isForgotten(at place, c *charge) bool {
+	if !m.forgets || !m.pruned || c.run != at.run || c.try >= at.attempt {
+		return false
+	}
+	v, err := m.read(at.run)
+	if err != nil {
+		m.Fatal(err, m.log)
+	}
+	return slices.ContainsFunc(v.Past, func(s journal.Stretch) bool { return s.Pruned != nil && s.Generation == c.gen && s.Attempt == c.try })
+}
+
 // hears holds the error of a call to the bank: a permanent one says that nothing was done.
-func (m *wordLife) hears(path string, s wordStep, err error) {
-	stand := m.current(path)
+func (m *wordLife) hears(at place, s wordStep, err error) {
+	path := at.at(s.id)
+	stand := slices.DeleteFunc(m.current(path), func(c *charge) bool { return m.isForgotten(at, c) })
 	switch {
 	case err == nil:
 	case workflow.IsPermanent(err) && len(stand) > 0:

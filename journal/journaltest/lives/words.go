@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/internal/overtime"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/undo"
 )
@@ -76,7 +77,7 @@ type wordLife struct {
 	changed  string                   // what an operator did last, "" for nothing
 	saidNo   map[string]bool          // the runs whose last pass ended with a no of its own, by path
 	carried  map[string]string        // what the generations before did, as the body carries it on, by path
-	over     *Overtime                // the store of a pass, which keeps back the end of a slow child
+	over     *overtime.Store          // the store of a pass, which keeps back the end of a slow child
 	slow     map[string]time.Duration // the paths whose child is slow in this attempt, and the time of the call
 	prunes   bool                     // the first failure is followed by a prune, and children wait in their later generations
 	released map[string]bool          // the paths whose action runs the new release
@@ -104,7 +105,7 @@ func (g WordGroup) Words(t testing.TB, st WordStore, run workflow.RunID, seed in
 		saidNo:   map[string]bool{},
 		carried:  map[string]string{},
 		released: map[string]bool{},
-		over:     NewOvertime(st),
+		over:     overtime.New(st),
 		slow:     map[string]time.Duration{},
 		prunes:   g.prunes,
 		backIn:   map[string]int{},
@@ -158,7 +159,7 @@ func (m *wordLife) play(more ...workflow.InlineOption) error {
 		}
 		m.doubt(m.last, "a process that died") // nobody asked: a body may have done something all the same
 		m.st.Forget()
-		m.over.forget() // a child that was still at work died too
+		m.over.Forget() // a child that was still at work died too
 		more = nil      // a reset is saved before its attempt begins, or not at all
 	}
 	m.say("the order ends: %v", err)
@@ -331,10 +332,11 @@ func (m *wordLife) holdMaybes(all []journal.Standing) {
 }
 
 // holdQuestions does the same for what undo asks a person. A person has to look at what the
-// body of a plain job did, however clear it is, and at a pruned generation.
+// body of a plain job did, however clear it is, and at a pruned generation or child.
 func (m *wordLife) holdQuestions(left *undo.NotCoveredError) {
 	for _, name := range left.Keys {
-		if last := name[strings.LastIndex(name, "/")+1:]; last != journal.FromBody && !attemptOrGeneration.MatchString(last) {
+		last := name[strings.LastIndex(name, "/")+1:]
+		if gone := strings.Contains(left.Error(), name+" (child run "); !gone && last != journal.FromBody && !attemptOrGeneration.MatchString(last) {
 			m.holdMaybe("undo asks a person", pathOf(name), left.Error(), m.whyMaybe)
 		}
 	}
