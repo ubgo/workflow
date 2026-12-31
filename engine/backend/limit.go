@@ -42,7 +42,7 @@ type Admission struct {
 	// Keys are the keys LimitBy names for the run now. A key the library keeps
 	// for itself (ReservedLimit), such as the slot of a schedule with
 	// SkipIfRunning, is not in it: the backend knows it from NewRun.Limits and
-	// adds it to every Admission of the run.
+	// adds it to every Admission of the run. No key is in it twice.
 	Keys []journal.LimitKey
 	// Max has the answers of engine.MaxOf, by key. They are saved before the
 	// backend looks for room. For a key that is not in it, the maximum that
@@ -83,6 +83,9 @@ type Admission struct {
 //     refused and waits itself: then it gives back all, so no circle of waiters closes.
 //  7. An admission for a version that the run has left takes no slot and lets the run
 //     wait for no key.
+//  8. A start with SkipWhenFull is judged by the maximum saved for the key. When there
+//     is none it is judged by its own, which is saved with the run and counts for the
+//     next starts too, until an admission brings another.
 
 // Limiter is the interface of CapLimits: how many runs may use a key at once.
 type Limiter interface {

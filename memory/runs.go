@@ -119,7 +119,8 @@ func (b *Backend) move(id workflow.RunID, version int) error {
 	}
 	st.Pin = version
 	b.meta[id].namedGen = 0
-	b.meta[id].unblock() // the body of the new version may name other keys, or none
+	b.meta[id].offered = "" // a waiter of the version it leaves has the slot now
+	b.meta[id].unblock()    // the body of the new version may name other keys, or none
 	return nil
 }
 

@@ -64,6 +64,7 @@ type undoLog struct {
 	meta   map[workflow.RunID]*meta
 	keys   map[string]workflow.RunID // "": the key named no run
 	groups map[groupID]*groupRow
+	limits map[string]*limitRow // nil: the key had none
 }
 
 // allOrNone runs fn, which creates n runs, and leaves nothing of it when it
@@ -77,6 +78,7 @@ func (b *Backend) allOrNone(n int, fn func() error) error {
 		meta:   map[workflow.RunID]*meta{},
 		keys:   map[string]workflow.RunID{},
 		groups: map[groupID]*groupRow{},
+		limits: map[string]*limitRow{},
 	}
 	defer func() { b.undo = nil }()
 	err := fn()
@@ -106,6 +108,13 @@ func (u *undoLog) key(b *Backend, k string) {
 	}
 }
 
+// limit keeps a key's maximum before the first change of it.
+func (u *undoLog) limit(b *Backend, key string) {
+	if _, ok := u.limits[key]; !ok {
+		u.limits[key] = b.limits[key]
+	}
+}
+
 // group keeps a group's ends, for a group kept apart from its parent.
 func (u *undoLog) group(b *Backend, id groupID) {
 	if _, ok := u.groups[id]; ok {
@@ -123,6 +132,7 @@ func (u *undoLog) restore(b *Backend) {
 	putBack(b.meta, u.meta, func(m *meta) bool { return m == nil })
 	putBack(b.keys, u.keys, func(id workflow.RunID) bool { return id == "" })
 	putBack(b.groups, u.groups, func(g *groupRow) bool { return g == nil })
+	putBack(b.limits, u.limits, func(l *limitRow) bool { return l == nil })
 }
 
 // putBack writes the values was holds over m; one that was not there goes.

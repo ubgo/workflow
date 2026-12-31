@@ -137,13 +137,11 @@ func (b *Backend) FlowVersion(_ context.Context, op backend.FlowVersionOp) (back
 	if row == nil && !op.Change { // a read stores nothing: the first claim makes the row, in the mode it asks for
 		return backend.FlowVersions{Flow: op.Flow, Mode: backend.ModeFleet}, nil
 	}
-	if row == nil {
-		row = b.makeFlow(op.Flow, backend.ModeFleet)
-	}
 	if op.Change {
-		if op.Rev != row.rev {
+		if row == nil && op.Rev != 0 || row != nil && op.Rev != row.rev { // refused before the row is made
 			return backend.FlowVersions{}, fmt.Errorf("%w: flow %s changed since revision %d", journal.ErrLeaseLost, op.Flow, op.Rev)
 		}
+		row = b.makeFlow(op.Flow, backend.ModeFleet)
 		row.mode, row.ramp, row.rampPct = op.Mode, op.Ramp, op.RampPct
 		if op.Mode != backend.ModeFleet {
 			row.current = op.Current

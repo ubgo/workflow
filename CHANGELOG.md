@@ -98,6 +98,9 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Fixed
 
+- Two `LimitBy` of one flow whose keys come out the same are one limit now, with the smaller maximum. `memory` counted such a run twice, and with `sqlstore` a worker could take a run and refuse it again and again until another run ended.
+- `memory`: a query for a label with an empty value also found the runs without that label, and `CancelMatching` cancelled them. `sqlstore` was right.
+- `memory`: a run that was moved to another version between its claim and its admission kept a free slot from the runs of that version. A change of a flow's version that was refused made the flow, in fleet mode. The first start with `SkipWhenFull` saved no maximum, as `sqlstore` does.
 - `undo.Run` paid money back twice after this: a child charged, a reset started it again, it was refused before it came to the charge, and the parent refunded because the error said "not given back: charge#0". Undo refuses now, with `ErrNotCovered`, and a person decides. The same after a child whose own refund was refused. It also refuses when a child was refused its old charge, charged another card and ended done, and the parent then refunded: undo took both for given back. And it refuses over a charge that a run left below a child that failed, also when that run ended done, and over the charge of an older attempt when the last one was refused without asking for it: the refund of the caller may have been for these, or not.
 - The plan of a reset names a `Call` that an earlier attempt did, when `NextKey` has replaced its child since. The plan told of the new child only, and said nothing of what the first one did, which stands.
 - `cron.Describe` called a step that does not divide its field a period: `*/45 * * * *` was "Every 45 minutes", and it fires at minutes 0 and 45. It lists the values now, for minutes, hours and months, and a step wider than its range is the one value it fires at.

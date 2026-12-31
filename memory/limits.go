@@ -233,3 +233,17 @@ func (b *Backend) skipWhenFull(keys []journal.LimitKey) error {
 	}
 	return nil
 }
+
+// saveSkipMax saves the maximum a SkipWhenFull start was judged by, when its key has
+// none yet: the next start is judged by the same one, until a run is admitted.
+func (b *Backend) saveSkipMax(keys []journal.LimitKey) {
+	for _, k := range keys {
+		if row := b.limits[k.Key]; !k.SkipWhenFull || row != nil && row.set {
+			continue
+		}
+		if b.undo != nil {
+			b.undo.limit(b, k.Key)
+		}
+		b.limits[k.Key] = &limitRow{max: backend.MaxRuns(k.Max), set: true, byCode: true}
+	}
+}

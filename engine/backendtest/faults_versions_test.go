@@ -53,6 +53,13 @@ var versionFaults = []fault{
 			op.Rev = v.Rev
 		}}
 	}},
+	{"a refused version change makes the flow", []string{"versions/a-refused-change-makes-no-flow"}, func(b *memory.Backend) on {
+		return on{op: func(op *backend.FlowVersionOp) {
+			if op.Change && op.Rev != 0 {
+				_, _ = b.FlowVersion(context.Background(), backend.FlowVersionOp{Flow: op.Flow, Change: true, Mode: backend.ModeFleet})
+			}
+		}}
+	}},
 	{"a version change is not logged", []string{"versions/change-is-compare-and-set"}, always(on{versions: func(v *backend.FlowVersions) { v.Log = nil }})},
 	{"a claim raises the current version to its own", []string{"versions/fleet-version-every-node-runs", "versions/fleet-follows-the-live-nodes"}, func(*memory.Backend) on {
 		newest := 0

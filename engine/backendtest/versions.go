@@ -16,6 +16,7 @@ var versionCases = []testCase{
 	{"versions/live-lists-the-counted-runs", versionsLive},
 	{"versions/done-lists-the-last-ended-first", versionsDone},
 	{"versions/change-is-compare-and-set", versionsChange},
+	{"versions/a-refused-change-makes-no-flow", versionsRefusedChange},
 	{"versions/fleet-version-every-node-runs", versionsFleet},
 	{"versions/fleet-follows-the-live-nodes", versionsFleetLive},
 	{"versions/fleet-with-no-live-node-keeps-the-current", versionsFleetEmpty},
@@ -24,6 +25,23 @@ var versionCases = []testCase{
 	{"versions/defaults-are-the-latest-builds", latestDefaults},
 	{"move/pins-a-live-run", moveOne},
 	{"move/matching-runs-up-to-n", moveMatching},
+}
+
+// versionsRefusedChange: a change of a flow nobody served yet, on a revision it is not
+// at, is refused and saves nothing: the first claim still makes the flow, in the mode
+// it asks for.
+func versionsRefusedChange(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	vs := f.versioner()
+	_, err := vs.FlowVersion(f.ctx, backend.FlowVersionOp{Flow: "rc", Change: true, Rev: 7, Mode: backend.ModeSet, Current: 3})
+	f.wantErr("a change on another revision", err, journal.ErrLeaseLost)
+	req := f.request("n1", 0, "rc")
+	req.Manual = true
+	_, _, err = f.be.Claim(f.ctx, req)
+	f.noErr("claim", err)
+	if v := f.flowVersions("rc"); v.Mode != backend.ModeSet || v.Current != 1 {
+		t.Fatalf("the flow made by a Manual claim: mode %q, current %d; want %q and 1", v.Mode, v.Current, backend.ModeSet)
+	}
 }
 
 // versionsCount: Versions counts live runs per flow and pin: a done run is

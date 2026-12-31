@@ -80,6 +80,7 @@ func (b *Backend) create(ctx context.Context, nr backend.NewRun) (backend.Create
 		if err := b.insert(ctx, pinned, now); err != nil {
 			return backend.Created{}, err
 		}
+		b.saveSkipMax(nr.Limits)
 		b.nameRun(nr) // an old run made again leaves the key with the newest
 	}
 	return backend.Created{ID: nr.ID, Existing: existed, Status: bg.Status, Changes: clone(bg.Changes)}, nil

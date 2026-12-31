@@ -14,9 +14,31 @@ import (
 var getCases = []testCase{
 	{"get/by-flow-and-key", getByKey},
 	{"query/filters", queryFilters},
+	{"query/an-empty-label-is-a-label", queryEmptyLabel},
 	{"query/pages", queryPages},
 	{"query/cancel-matching-counts-what-it-cancels", queryCancel},
 	{"query/ended-before", queryEndedBefore},
+}
+
+// queryEmptyLabel: a query for a label with the value "" finds the runs that have it
+// so, and not those without the label. A cancel by that query cancels no other.
+func queryEmptyLabel(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	qr := f.querier()
+	f.need(backend.CapLabels)
+	with := newRun("el", "")
+	with.Labels = map[string]string{"tenant": ""}
+	has, plain := f.create(with)[0], f.createRun("el")
+	q := backend.RunQuery{Flow: "el", Labels: map[string]string{"tenant": ""}}
+	if got, _ := f.query(q); len(got) != 1 || got[0] != has {
+		t.Errorf("a query for the label tenant with no value: %v, want run %s alone", got, has)
+	}
+	n, _, err := qr.CancelMatching(f.ctx, q)
+	f.noErr("cancel matching", err)
+	if n != 1 {
+		t.Errorf("it cancelled %d runs, want 1", n)
+	}
+	f.wantStatus(plain, journal.RunQueued)
 }
 
 // getByKey: Get finds a keyed run by its flow and key, and the same key on

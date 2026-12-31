@@ -1,6 +1,7 @@
 package backendtest
 
 import (
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -16,6 +17,8 @@ var limitOfferCases = []testCase{
 	{"limits/a-cap-raised-at-admission-frees-the-others", limitsRaised},
 	{"limits/one-write-frees-two-slots", limitsTwoFreed},
 	{"limits/a-moved-run-leaves-its-offer", limitsMovedOffer},
+	{"limits/a-moved-run-takes-no-offer-of-its-new-version", limitsMovedInto},
+	{"limits/a-start-saves-the-maximum-it-was-judged-by", limitsStartMax},
 	{"limits/a-run-an-operator-holds-is-offered-nothing", limitsHeldWaiter},
 	{"limits/a-run-whose-operator-died-comes-back", limitsDeadOperator},
 	{"limits/a-run-that-kills-each-worker-lets-others-pass", limitsKiller},
@@ -45,6 +48,70 @@ func (f *fixture) waitersBehind(key journal.LimitKey, flows ...string) (holder b
 		}
 	}
 	return holder, waiters
+}
+
+// limitsMovedInto: a claim took a run of version 1 for the free slot, and the run is
+// moved to version 2 before its admission. Its offer ends there, so a run of version 2
+// that waits for the key keeps the one it has.
+func limitsMovedInto(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	f.limiter()
+	m := f.mover()
+	key := journal.LimitKey{Key: "acct:7", Max: 1}
+	holder, waiters := f.waitersBehind(key, "job")
+	v2 := backend.ServedVersion{Version: 2}
+	nr := newRun("job", "")
+	nr.Version = 2
+	next := f.create(nr)[0]
+	cs := f.claimAs("n2", "job", 10, v2)
+	if len(cs) != 1 || f.admit(cs[0], nil, key) {
+		t.Fatalf("a claim took %d runs of version 2, want one, refused", len(cs))
+	}
+	f.done(holder)
+	f.claimOne("job", waiters[0])
+	f.noErr("move", m.Move(f.ctx, waiters[0], 2))
+	cs = f.claimAs("n2", "job", 10, v2)
+	if len(cs) != 1 || cs[0].Row.ID != next {
+		t.Fatalf("beside a free slot a claim took %v, want the waiter of version 2, %s", ids(cs), next)
+	}
+	if !f.admit(cs[0], nil, key) {
+		t.Fatal("the waiter was refused beside a free slot")
+	}
+}
+
+// limitsStartMax: a start with SkipWhenFull on a key without a saved maximum saves its
+// own, which judges the next start. One that is refused saves none, nor does a call
+// with it. The first admission brings the maximum of its code.
+func limitsStartMax(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	lim := f.limiter()
+	with := func(max int) backend.NewRun {
+		nr := newRun("sm", "")
+		nr.Limits = []journal.LimitKey{{Key: "acct:7", Max: max, SkipWhenFull: true}}
+		return nr
+	}
+	saved := func(when string, want backend.Limit) {
+		t.Helper()
+		if _, l, err := lim.Holding(f.ctx, "acct:7"); err != nil || l != want {
+			t.Errorf("%s the saved maximum is %+v, %v; want %+v", when, l, err, want)
+		}
+	}
+	if _, err := f.be.Create(f.ctx, with(1), with(1)); !errors.Is(err, workflow.ErrSkipped) {
+		t.Fatalf("two starts in one call under a maximum of 1: %v, want ErrSkipped", err)
+	}
+	saved("after a refused call", backend.Limit{})
+	first := f.create(with(1))[0]
+	saved("after a start", backend.MaxRuns(1))
+	if _, err := f.tryCreate(with(5)); !errors.Is(err, workflow.ErrSkipped) {
+		t.Errorf("a start under 5 beside one run, with 1 saved: %v, want ErrSkipped", err)
+	}
+	if !f.admit(f.claimOne("sm", first), nil, with(5).Limits...) {
+		t.Fatal("the first run was refused")
+	}
+	saved("after an admission", backend.MaxRuns(5))
+	if _, err := f.tryCreate(with(5)); err != nil {
+		t.Errorf("a start under the raised maximum: %v", err)
+	}
 }
 
 // limitsOffered: a claim takes only as many of the waiting runs of a key as it

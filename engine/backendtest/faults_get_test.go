@@ -2,6 +2,7 @@ package backendtest_test
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"time"
 
@@ -31,6 +32,10 @@ func cancelsNo(s workflow.RunStatus) func(*memory.Backend) on {
 var getFaults = []fault{
 	{"a row does not say its key", []string{"get/by-flow-and-key"}, row(func(r *backend.RunRow) { r.Key = "" })},
 	{"a query ignores its labels", []string{"query/filters"}, query(func(q *backend.RunQuery) { q.Labels = nil })},
+	{"a query for a label without a value finds every run", []string{"query/an-empty-label-is-a-label"}, query(func(q *backend.RunQuery) {
+		q.Labels = maps.Clone(q.Labels)
+		maps.DeleteFunc(q.Labels, func(_, v string) bool { return v == "" })
+	})},
 	{"a query ignores its statuses", []string{"query/filters"}, query(func(q *backend.RunQuery) { q.Statuses = nil })},
 	{"a query ignores its limit", []string{"query/pages"}, query(func(q *backend.RunQuery) { q.Limit = 0 })},
 	{"a page says it is the last", []string{"query/pages"}, always(on{page: func(p *backend.RunPage) { p.Next = "" }})},

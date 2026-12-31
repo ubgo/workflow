@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -180,6 +181,13 @@ func TestLimits(t *testing.T) {
 	got, err := limited.LimitKeys([]byte(`"7"`))
 	if err != nil || len(got) != 2 || got[0].Key != "acct:7" || got[0].Max != 1 || got[0].SkipWhenFull || got[1].Key != "all" || !got[1].ReleaseWhileWaiting || !got[1].SkipWhenFull {
 		t.Fatalf("%+v %v", got, err)
+	}
+	// Two limits with one key are one: a run takes one slot of it, under both promises.
+	acct := func(in string) string { return "acct:" + in }
+	twice := fl.LimitBy(3, acct, ReleaseWhileWaiting()).LimitBy(9, func(string) string { return "all" }).LimitBy(2, acct, SkipWhenFull()).LimitBy(5, acct, ReleaseWhileWaiting())
+	want := []journal.LimitKey{{Key: "acct:7", Max: 2, SkipWhenFull: true}, {Key: "all", Max: 9}}
+	if got, err := twice.LimitKeys([]byte(`"7"`)); err != nil || !slices.Equal(got, want) {
+		t.Fatalf("a key named three times: %+v %v, want %+v", got, err, want)
 	}
 	if own, _ := fl.LimitKeys([]byte(`"7"`)); own != nil || fl.Err() != nil {
 		t.Fatal("LimitBy changed the flow it was called on")

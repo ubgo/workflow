@@ -419,7 +419,8 @@ func ReleaseWhileWaiting() LimitOption {
 func SkipWhenFull() LimitOption { return limitFunc(func(s *limitSettings) { s.skip = true }) }
 
 // LimitBy returns a copy of the flow with a concurrency limit: at most max
-// runs hold the slot named by key(in). Limits may be chained. A key is shared
+// runs hold the slot named by key(in). Limits may be chained; two with one key are
+// one limit, with the smaller maximum. A key is shared
 // by every flow that computes the same string; a fixed one is a function that
 // returns a constant. A flow that Calls itself under its own limit needs
 // ReleaseWhileWaiting, or the child waits for its parent's slot for ever.
@@ -486,9 +487,23 @@ func (fl Flow[In, Out]) LimitKeys(input []byte) ([]journal.LimitKey, error) {
 		if err := hostkit.CheckText("a limit key", k); err != nil {
 			return nil, fmt.Errorf("flow %s: %w", fl.Name(), err)
 		}
-		out = append(out, journal.LimitKey{Key: k, Max: l.max, ReleaseWhileWaiting: l.release, SkipWhenFull: l.skip})
+		out = addLimit(out, journal.LimitKey{Key: k, Max: l.max, ReleaseWhileWaiting: l.release, SkipWhenFull: l.skip})
 	}
 	return out, nil
+}
+
+// addLimit adds a limit to those of a run. Two with one key are one limit that keeps
+// what both promise: a run takes one slot of a key, and a store saves one maximum.
+func addLimit(to []journal.LimitKey, l journal.LimitKey) []journal.LimitKey {
+	i := slices.IndexFunc(to, func(k journal.LimitKey) bool { return k.Key == l.Key })
+	if i < 0 {
+		return append(to, l)
+	}
+	k := &to[i]
+	k.Max = min(k.Max, l.Max)
+	k.ReleaseWhileWaiting = k.ReleaseWhileWaiting && l.ReleaseWhileWaiting
+	k.SkipWhenFull = k.SkipWhenFull || l.SkipWhenFull
+	return to
 }
 
 // keyOf runs the author's key function, whose panic refuses the start.

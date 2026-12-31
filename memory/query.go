@@ -49,7 +49,7 @@ func matches(st *journal.RunState, q backend.RunQuery) bool {
 		return false
 	}
 	for k, v := range q.Labels {
-		if st.Labels[k] != v {
+		if got, ok := st.Labels[k]; !ok || got != v {
 			return false
 		}
 	}

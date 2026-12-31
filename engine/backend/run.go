@@ -73,7 +73,7 @@ type NewRun struct {
 	// Set only for a backend with CapQueue, CapPriority and CapLimits.
 	Queue    string
 	Priority int                // a higher one is claimed first
-	Limits   []journal.LimitKey // the keys the start knows; the engine names those of the run's code at the claim (Admission)
+	Limits   []journal.LimitKey // the keys the start knows, each once; the engine names those of the run's code at the claim (Admission)
 }
 
 // Created says what Create did for one NewRun.

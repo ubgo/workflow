@@ -47,6 +47,37 @@ var limitOfferFaults = []fault{
 		}
 	}},
 	{"a move that says yes moves nothing", []string{"limits/a-moved-run-leaves-its-offer"}, always(on{move: func(context.Context, workflow.RunID, int) error { return nil }})},
+	{"a moved run takes the offer of a waiter of its new version", []string{"limits/a-moved-run-takes-no-offer-of-its-new-version"}, func(b *memory.Backend) on {
+		moved := false
+		return on{
+			move: func(ctx context.Context, id workflow.RunID, version int) error {
+				moved = true
+				return b.Move(ctx, id, version)
+			},
+			claim: func(ctx context.Context, r backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
+				if moved {
+					return nil, nil, nil
+				}
+				return b.Claim(ctx, r)
+			},
+		}
+	}},
+	{"a start saves no maximum", []string{"limits/a-start-saves-the-maximum-it-was-judged-by"}, func(b *memory.Backend) on {
+		admitted := false
+		return on{
+			admit: func(ctx context.Context, a backend.Admission) (bool, []journal.Change, error) {
+				admitted = true
+				return b.Admit(ctx, a)
+			},
+			holding: func(ctx context.Context, key string) (int, backend.Limit, error) {
+				n, l, err := b.Holding(ctx, key)
+				if !admitted {
+					l = backend.Limit{}
+				}
+				return n, l, err
+			},
+		}
+	}},
 	{"a claim takes a run an operator holds", []string{"limits/a-run-an-operator-holds-is-offered-nothing", "operator/held-run-is-not-claimed"}, func(b *memory.Backend) on {
 		h := holds{}
 		return on{acquire: h.acquire(b), claim: func(ctx context.Context, r backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
