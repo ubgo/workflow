@@ -24,6 +24,7 @@ type proxy struct {
 	inside, before string        // swallowInside: when to go silent
 	told           bell          // of a new state
 	stop           string        // stopAt: the packet with this text waits
+	most           int           // atMost: what one connection may send, 0: no bound
 	left           int           // stopAfter: how many bytes still go by
 	stopped        chan struct{} // closed when a packet waits
 	goOn           chan struct{} // until this is closed
@@ -132,8 +133,14 @@ func (s *silence) is() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.on }
 func (p *proxy) copy(to, from net.Conn, lost *silence, up bool) {
 	buf := make([]byte, 64<<10)
 	seen := false // up: a packet with p.inside went by
+	sent := 0
 	for {
 		n, err := from.Read(buf)
+		if sent += n; up && p.isTooMuch(sent) {
+			drain(from)
+			_, _ = to.Close(), from.Close()
+			return
+		}
 		if n > 0 && up {
 			seen = p.watch(buf[:n], seen, lost)
 		}
@@ -229,6 +236,20 @@ func (p *proxy) stopAfter(size int) (stopped <-chan struct{}, goOn func()) {
 	defer p.mu.Unlock()
 	p.left = size
 	return stopped, goOn
+}
+
+// atMost makes the line too slow for a big statement: a connection that has sent size
+// bytes to the database gets no more through, until its client gives up. Others work.
+func (p *proxy) atMost(size int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.most = size
+}
+
+func (p *proxy) isTooMuch(sent int) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.most > 0 && sent > p.most
 }
 
 // swallowInside makes the link silent in the middle of a transaction: on the
