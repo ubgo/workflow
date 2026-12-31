@@ -63,7 +63,8 @@ func Clock(c clock.Clock) Option {
 // it they are saved as JSON. Every process that runs or reads these runs needs
 // the same codec: a run whose codec or key a worker does not have waits for a
 // worker that has it. Each call of the codec has the time of one Lease at most, which
-// its ctx tells it; then the run is given back and tried again. nil keeps JSON.
+// its ctx tells it; then the run is given back and tried again, but a call whose result
+// could not be sealed has failed with ErrUnsaved, and its Retry decides. nil keeps JSON.
 func Codec(c workflow.Codec) Option {
 	return optionFunc(func(o *options) {
 		if c != nil {

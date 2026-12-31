@@ -103,12 +103,7 @@ func TestATickOutOfTimeIsTriedAgain(t *testing.T) {
 	fl := tickFlow("ot-tick")
 	r.scheduled(r.eng, fl, workflow.Schedule(fl, "beat", everyMinute, in{ID: "x"}))
 	r.idle(r.eng)
-	r.fk.Advance(time.Minute)
-	r.eventually("the run of the tick", func() bool {
-		r.fk.Advance(time.Millisecond)
-		return len(r.runsOf("ot-tick")) > 0
-	})
-	r.idle(r.eng)
+	r.advance(time.Minute) // a worker with a tick that fails is not idle
 	runs := r.runsOf("ot-tick")
 	if len(runs) != 1 || !runs[0].Tick.Equal(epoch.Add(time.Minute)) || s.asked.Load() != 2 {
 		t.Errorf("after %d tries without an answer: %+v", s.asked.Load(), runs)
@@ -135,7 +130,14 @@ func TestAChildOutOfTimeIsNotRefused(t *testing.T) {
 // of them at most.
 func TestAScheduleThatFailsTakesItsTurnBehindTheOthers(t *testing.T) {
 	s := &silent{}
-	r := newFakeRig(t, engine.Lease(hangLease), asksFor("fb-bad", s, always))
+	var fired []int32 // how many had hung when the good one fired
+	goodFires := engine.InterceptStart(func(ctx context.Context, q workflow.StartRequest, next startNext) (workflow.RunRef, error) {
+		if q.Flow == "fb-good" {
+			fired = append(fired, s.asked.Load())
+		}
+		return next(ctx, q)
+	})
+	r := newFakeRig(t, engine.Lease(hangLease), goodFires, asksFor("fb-bad", s, always))
 	bad, good := tickFlow("fb-bad"), tickFlow("fb-good")
 	w := r.eng.Worker()
 	if err := w.Register(bad, good); err != nil {
@@ -158,7 +160,7 @@ func TestAScheduleThatFailsTakesItsTurnBehindTheOthers(t *testing.T) {
 			r.fk.Advance(10 * time.Millisecond)
 			return len(r.runsOf("fb-good")) > minute
 		})
-		if n := s.asked.Load() - before; minute > 0 && n > 1 { // in the first minute none has failed yet
+		if n := fired[minute] - before; minute > 0 && n > 1 { // in the first minute none has failed yet
 			t.Errorf("minute %d: the good schedule waited for %d others, each a lease", minute, n)
 		}
 	}
@@ -248,8 +250,8 @@ func stays(t *testing.T, ch <-chan error, d time.Duration, what string) {
 	}
 }
 
-// The codec goes silent in the middle of a pass, on the result of a call, of the run or
-// of a ContinueAsNew: the run is given back after one lease, and ends as it would have.
+// The codec goes silent in the middle of a pass: after one lease the run is given back, or
+// the call whose result it was is tried again, and the run ends as it would have.
 func TestACodecThatHangsInAPassLetsTheRunGo(t *testing.T) {
 	calls := map[string]func(journal.CodecInfo) bool{
 		"the result of the run":  func(i journal.CodecInfo) bool { return i.Payload == journal.PayloadOutput && i.Key == "" },
@@ -257,6 +259,7 @@ func TestACodecThatHangsInAPassLetsTheRunGo(t *testing.T) {
 		"the next generation":    func(i journal.CodecInfo) bool { return i.Payload == journal.PayloadInput && i.RunKey == "goes-on" },
 		"the input of its child": func(i journal.CodecInfo) bool { return i.Payload == journal.PayloadInput && i.Flow == "ch-kid" },
 	}
+	twice := workflow.Retry(workflow.RetryPolicy{Attempts: 2, Initial: time.Millisecond}) // a result that could not be sealed is a failed try
 	for name, hangs := range calls {
 		t.Run(name, func(t *testing.T) {
 			s := &silent{}
@@ -265,7 +268,7 @@ func TestACodecThatHangsInAPassLetsTheRunGo(t *testing.T) {
 			r := newRig(t, engine.Lease(hangLease), engine.GiveBackDelay(20*time.Millisecond), engine.Codec(c))
 			kid := tickFlow("ch-kid")
 			fl := workflow.Define("ch-job", func(ctx workflow.Ctx, v in) (out, error) {
-				if _, err := workflow.Run(ctx, "work", func(context.Context) (out, error) { return out{N: 1}, nil }); err != nil {
+				if _, err := workflow.Run(ctx, "work", func(context.Context) (out, error) { return out{N: 1}, nil }, twice); err != nil {
 					return out{}, err
 				}
 				if v.ID == "first" {
@@ -290,7 +293,7 @@ func TestACodecThatHangsInAPassLetsTheRunGo(t *testing.T) {
 // A worker whose codec is silent for good can still be drained.
 func TestDrainEndsWhileTheCodecHangs(t *testing.T) {
 	s := &silent{}
-	c := hangingCodec{codec.JSON(), s, func(i journal.CodecInfo) bool { return i.Payload == journal.PayloadOutput }}
+	c := hangingCodec{codec.JSON(), s, func(i journal.CodecInfo) bool { return i.Payload == journal.PayloadOutput && i.Key == "" }}
 	r := newRig(t, engine.Lease(hangLease), engine.Codec(c))
 	fl := tickFlow("dc-job")
 	w := r.eng.Worker()
