@@ -36,7 +36,7 @@ var limited = workflow.Define("outbox-limited", func(ctx workflow.Ctx, in order)
 // not a failure: the entry is removed, nothing is retried, and the skipped
 // run never starts, also after the slot is free again.
 func TestRelaySkipped(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newRig(t, e)
 		test := t.Name()
 		first := r.write(t, true, limited, order{Test: test, ID: "a"})

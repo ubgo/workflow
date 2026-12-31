@@ -19,12 +19,12 @@ import (
 // last-seen time at most once per quarter of LiveWithin, as a claim does,
 // not once a second (once, a worker with many passes wrote its node row every second whatever LiveWithin was).
 func TestRenewWritesTheNodeAQuarterOfLiveWithin(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx := context.Background()
 		loc := e.Loc(t)
 		clk := clock.NewFake(time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC))
 		be := e.Open(t, loc, sqlstore.WithClock(clk)).Backend()
-		nodes := strings.TrimSuffix(runsTable(e, loc), "runs") + "flow_nodes"
+		nodes := strings.TrimSuffix(e.Table(loc, "runs"), "runs") + "flow_nodes"
 		if _, err := be.Create(ctx, backend.NewRun{ID: journal.NewRunID(), Flow: "rn", Instance: journal.NewInstanceID(), Input: []byte(`{}`),
 			InputFP: "sha256:rn", Codec: "json", KeyHash: "sha256", Version: 1}); err != nil {
 			t.Fatal(err)

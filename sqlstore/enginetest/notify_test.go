@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"os"
 	"strconv"
 	"sync"
 	"testing"
@@ -25,10 +24,7 @@ import (
 // sent a notification. Without a Listener the backend does not claim
 // CapNotify.
 func TestNotifyWakesOtherProcesses(t *testing.T) {
-	dsn := os.Getenv(enginetest.EnvPostgres)
-	if dsn == "" {
-		t.Skip("needs Postgres (" + enginetest.EnvPostgres + ")")
-	}
+	dsn := enginetest.PostgresDSN(t)
 	e := enginetest.Postgres(dsn)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
@@ -104,7 +100,7 @@ func TestNotifyWakesOtherProcesses(t *testing.T) {
 // exists only if the transaction commits; Wake after the commit has it
 // picked up at once; a start that carries a signal is refused.
 func TestStartTx(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		fl := workflow.Define("start-tx", func(ctx workflow.Ctx, in string) (string, error) { return "did " + in, nil })
@@ -209,10 +205,7 @@ func TestListenerOptions(t *testing.T) {
 // gets a connection, and so does the first claim of a new node, which records
 // the node before it claims.
 func TestReserveBesideAListener(t *testing.T) {
-	dsn := os.Getenv(enginetest.EnvPostgres)
-	if dsn == "" {
-		t.Skip("needs Postgres (" + enginetest.EnvPostgres + ")")
-	}
+	dsn := enginetest.PostgresDSN(t)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	e := enginetest.Postgres(dsn)
@@ -243,7 +236,7 @@ func TestReserveBesideAListener(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, "SELECT id FROM "+runsTable(e, loc)+" WHERE id = $1 FOR UPDATE", string(stuck.ID)); err != nil {
+	if _, err := tx.ExecContext(ctx, "SELECT id FROM "+e.Table(loc, "runs")+" WHERE id = $1 FOR UPDATE", string(stuck.ID)); err != nil {
 		t.Fatal(err)
 	}
 	var wg sync.WaitGroup

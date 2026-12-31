@@ -31,7 +31,7 @@ func TestMeasureLongHistory(t *testing.T) {
 	if os.Getenv(envMeasure) == "" {
 		t.Skip(envMeasure + " is not set")
 	}
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		loc := e.Loc(t)
 		s := e.Open(t, loc)
 		for _, size := range historySizes.output {
@@ -43,7 +43,7 @@ func TestMeasureLongHistory(t *testing.T) {
 			for _, n := range historySizes.records {
 				seeded := beginLong(t, s, size)
 				seeded.call()
-				seeded.seed(runsTable(e, loc), n-5)
+				seeded.seed(e.Table(loc, "runs"), n-5)
 				seeded.measure(e.Name)
 			}
 		}

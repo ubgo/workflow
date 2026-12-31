@@ -141,7 +141,7 @@ func TestClockSkew(t *testing.T) {
 	if testing.Short() {
 		t.Skip("waits out real leases; not in -short")
 	}
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		t.Run("a renewed lease holds", func(t *testing.T) { skewHolds(t, e) })
 		t.Run("a lost holder fences itself first", func(t *testing.T) { skewFence(t, e) })
 		t.Run("ticks fire once", func(t *testing.T) { skewTicks(t, e) })
@@ -269,12 +269,12 @@ func skewTicks(t *testing.T, e enginetest.Engine) {
 	s := e.Open(t, loc)
 	until(t, ctx, "five ticks to fire", func() bool {
 		var n int
-		err := s.DB().QueryRowContext(ctx, "SELECT COUNT(DISTINCT tick) FROM "+tableName(e, loc, "runs")+" WHERE flow = 'skew-tick'").Scan(&n)
+		err := s.DB().QueryRowContext(ctx, "SELECT COUNT(DISTINCT tick) FROM "+e.Table(loc, "runs")+" WHERE flow = 'skew-tick'").Scan(&n)
 		return err == nil && n >= 5
 	})
 	ended := time.Now()
 	cancel()
-	rows, err := s.DB().QueryContext(context.Background(), "SELECT tick, COUNT(*) FROM "+tableName(e, loc, "runs")+" WHERE flow = 'skew-tick' GROUP BY tick")
+	rows, err := s.DB().QueryContext(context.Background(), "SELECT tick, COUNT(*) FROM "+e.Table(loc, "runs")+" WHERE flow = 'skew-tick' GROUP BY tick")
 	if err != nil {
 		t.Fatal(err)
 	}

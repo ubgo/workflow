@@ -87,7 +87,7 @@ func compareLives(t *testing.T, n int64, stories []string, prefix string, live f
 		stories = nil
 	}
 	from, _ := strconv.ParseInt(os.Getenv("WF_LIVES_FROM"), 10, 64)
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		s := e.Open(t, e.Loc(t))
 		st := throughBackend{s, s.Backend(), &sync.Map{}}
 		var (

@@ -323,7 +323,7 @@ func TestEngineKill(t *testing.T) {
 	if testing.Short() {
 		t.Skip("kills processes; not in -short")
 	}
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		db := e.Name
 		clean := runKillCase(t, e, db, killCase{name: "clean", at: -1})
 		points, works := atoi(t, readLines(t, clean.dir, filePoints)[0]), atoi(t, readLines(t, clean.dir, fileWorks)[0])

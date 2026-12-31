@@ -123,14 +123,14 @@ func TestRelayDatabaseClock(t *testing.T) {
 // TestWriteInjectedClock: WithClock still wins over the database's clock,
 // for tests that move time by hand.
 func TestWriteInjectedClock(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newRig(t, e)
 		at := time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)
 		var opts []outbox.Option
 		if e.Name == "postgres" {
 			opts = append(opts, outbox.WithTablePrefix(r.loc))
 		}
-		ob, err := outbox.New(r.st.DB(), dialect(e), append(opts, outbox.WithClock(clock.NewFake(at)))...)
+		ob, err := outbox.New(r.st.DB(), e.Dialect(), append(opts, outbox.WithClock(clock.NewFake(at)))...)
 		if err != nil {
 			t.Fatal(err)
 		}

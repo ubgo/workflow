@@ -20,7 +20,7 @@ import (
 // do at once, over parents with children and makers with kept runs. None waits
 // for another, none fails, and nothing is left but the kept keys.
 func TestPrunesAtOnce(t *testing.T) {
-	e := pgOnly(t)
+	e := enginetest.PostgresOnly(t)
 	r := newPruneRig(t, e)
 	const n = 600
 	tmpl := r.done("", false)
@@ -72,7 +72,7 @@ func TestPrunesAtOnce(t *testing.T) {
 // holds while a prune passes, the prune does not wait, and a later one, once
 // the run is free, does what was left.
 func TestPruneBesideHeldRuns(t *testing.T) {
-	e := pgOnly(t)
+	e := enginetest.PostgresOnly(t)
 	quick := func(t *testing.T, r *pruneRig, req backend.PruneRequest) int {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(r.ctx, 5*time.Second)
@@ -153,7 +153,7 @@ func TestPruneBesideHeldRuns(t *testing.T) {
 // for a parent that is gone. A trigger stops the mark until the other is over or
 // waits.
 func TestMarkRacesTheParentsPrune(t *testing.T) {
-	r := newPruneRig(t, pgOnly(t))
+	r := newPruneRig(t, enginetest.PostgresOnly(t))
 	kid := r.done("", false)
 	r.clk.Advance(time.Hour)
 	at := r.clk.Now()
@@ -188,7 +188,7 @@ func TestMarkRacesTheParentsPrune(t *testing.T) {
 // prune of runs that made nothing reads about as many rows as it prunes, not
 // the table once for each of them.
 func TestPruneReadsNoWholeTable(t *testing.T) {
-	e := pgOnly(t)
+	e := enginetest.PostgresOnly(t)
 	r := newPruneRig(t, e)
 	db := r.s.DB()
 	db.SetMaxOpenConns(1) // one connection, whose counters the test flushes itself
@@ -262,7 +262,7 @@ func (panicky) Handle(context.Context, slog.Record) error { panic("a broken hand
 // caller, and leaves neither its transaction nor its place at the gate taken:
 // the next write goes on, with a pool of one.
 func TestPanicInAWriteLetsGo(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		loc := e.Loc(t)
@@ -273,7 +273,7 @@ func TestPanicInAWriteLetsGo(t *testing.T) {
 		if _, err := be.Create(ctx, nr); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.DB().ExecContext(ctx, "UPDATE "+runsTable(e, loc)+" SET state = "+ph(e, 1), []byte("not json")); err != nil {
+		if _, err := s.DB().ExecContext(ctx, "UPDATE "+e.Table(loc, "runs")+" SET state = "+ph(e, 1), []byte("not json")); err != nil {
 			t.Fatal(err)
 		}
 		got := make(chan any, 1)
@@ -300,7 +300,7 @@ func TestPanicInAWriteLetsGo(t *testing.T) {
 // started, by id and by key, with every connection of the pool in use; Get does
 // not see it. A keyed start through the engine needs no other connection.
 func TestGetTxReadsInTheTransaction(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		loc := e.Loc(t)

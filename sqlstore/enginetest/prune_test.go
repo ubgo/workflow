@@ -18,7 +18,7 @@ import (
 // for the kept-keys window only (design 4.5, D9); after that Prune deletes
 // its row and the key starts a new run (once, the rows of kept keys were kept for ever).
 func TestPruneForgetsKeptKeysAfterTheWindow(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newPruneRig(t, e)
 		old := r.done("acct-1", true)
 		r.clk.Advance(time.Hour)
@@ -45,7 +45,7 @@ func TestPruneForgetsKeptKeysAfterTheWindow(t *testing.T) {
 // TestPruneBoundsRunsAndKeysApart: N bounds the runs of one prune and, by
 // itself, the kept keys it forgets; its answer counts the runs.
 func TestPruneBoundsRunsAndKeysApart(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newPruneRig(t, e)
 		for _, k := range []string{"a", "b", "c"} {
 			r.done(k, true)
@@ -62,7 +62,7 @@ func TestPruneBoundsRunsAndKeysApart(t *testing.T) {
 		for i, want := range []struct{ runs, rows int }{{2, 2}, {1, 0}, {0, 0}} { // rows: what is left of 3 runs and 3 keys
 			got := r.prune(2)
 			var rows int
-			if err := r.s.DB().QueryRowContext(r.ctx, "SELECT COUNT(*) FROM "+runsTable(e, r.loc)).Scan(&rows); err != nil {
+			if err := r.s.DB().QueryRowContext(r.ctx, "SELECT COUNT(*) FROM "+e.Table(r.loc, "runs")).Scan(&rows); err != nil {
 				t.Fatal(err)
 			}
 			if got != want.runs || rows != want.rows {
@@ -79,9 +79,9 @@ func TestMeasurePruneWalksNoKeptRows(t *testing.T) {
 	if os.Getenv(envMeasure) == "" {
 		t.Skip(envMeasure + " is not set")
 	}
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newPruneRig(t, e)
-		table := runsTable(e, r.loc)
+		table := e.Table(r.loc, "runs")
 		tmpl := r.done("tmpl", true)
 		r.clk.Advance(time.Hour)
 		if got := r.prune(10); got != 1 {
@@ -117,10 +117,10 @@ func TestMeasurePruneWalksNoKeptRows(t *testing.T) {
 // safe, a row whose end is unknown stays). An end of 0 sorts before every
 // cut-off, so without the guard it would be the first row taken.
 func TestPruneKeepsARunWithNoEndTime(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newPruneRig(t, e)
 		id := r.done("", false)
-		if _, err := r.s.DB().ExecContext(r.ctx, "UPDATE "+runsTable(e, r.loc)+" SET ended_at = 0 WHERE id = '"+string(id)+"'"); err != nil {
+		if _, err := r.s.DB().ExecContext(r.ctx, "UPDATE "+e.Table(r.loc, "runs")+" SET ended_at = 0 WHERE id = '"+string(id)+"'"); err != nil {
 			t.Fatal(err)
 		}
 		r.clk.Advance(1000 * time.Hour)
@@ -138,7 +138,7 @@ func TestPruneKeepsARunWithNoEndTime(t *testing.T) {
 // however often Prune runs, and go once the cut-off passes the parent's end.
 // Beside them a run with no parent is taken at once and counted once.
 func TestPruneKeepsAChildUntilItsParentMayGo(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newPruneRig(t, e)
 		free := r.done("", false)
 		r.clk.Advance(time.Second)
@@ -170,7 +170,7 @@ func TestPruneKeepsAChildUntilItsParentMayGo(t *testing.T) {
 // TestPruneCountsEachRunOnce: a prune of n runs that passes over children of
 // a live parent on its way still takes n runs, each once.
 func TestPruneCountsEachRunOnce(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newPruneRig(t, e)
 		a := r.done("", false)
 		r.clk.Advance(time.Second)
@@ -200,7 +200,7 @@ func TestPruneCountsEachRunOnce(t *testing.T) {
 // marks of all are made and answered in whatever step reads them, so none is
 // left behind.
 func TestPruneGoesFromTheRoot(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newPruneRig(t, e)
 		var ids []workflow.RunID // the grandchild first
 		for range 3 {
@@ -228,7 +228,7 @@ func TestPruneGoesFromTheRoot(t *testing.T) {
 // maker's end is before KeysBefore, whichever of the two is pruned first and
 // though the maker was pruned before the key's run ended.
 func TestMadeKeyOutlivesItsMaker(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		for _, makerFirst := range []bool{false, true} {
 			r := newPruneRig(t, e)
 			live := planRun()
@@ -297,13 +297,13 @@ var pwParent = workflow.Define("pw-parent", func(ctx workflow.Ctx, i int) (int, 
 // otherwise every prune reads every such child again. With
 // WFTEST_MEASURE set, a prune beside 100,000 marked children is timed.
 func TestPruneMarksChildrenOfLiveParentsOnce(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
 		loc := e.Loc(t)
 		s := e.Open(t, loc)
 		be := s.Backend()
-		table := runsTable(e, loc)
+		table := e.Table(loc, "runs")
 		eng := engine.New(be, engine.Poll(20*time.Millisecond), engine.Node("pw"))
 		startWorker(t, ctx, eng, pwParent, pwKid)
 		p, err := pwParent.Start(ctx, eng, 5)
@@ -370,10 +370,10 @@ func TestPruneMarksChildrenOfLiveParentsOnce(t *testing.T) {
 // held for long. The parent goes first, and a prune cut off right after it is
 // finished by the next, which takes the children.
 func TestPruneBesideManyChildrenMakesProgress(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		const n = 2600
 		r := newPruneRig(t, e)
-		table := runsTable(e, r.loc)
+		table := e.Table(r.loc, "runs")
 		kid := r.done("", false)
 		parent := planRun()
 		if _, err := r.be.Create(r.ctx, parent); err != nil {
@@ -411,7 +411,7 @@ func TestPruneBesideManyChildrenMakesProgress(t *testing.T) {
 			t.Fatal("a child went before its parent")
 		}
 		left := func() (gone int) {
-			if err := r.s.DB().QueryRowContext(r.ctx, "SELECT COUNT(*) FROM "+tableName(e, r.loc, "gone")).Scan(&gone); err != nil {
+			if err := r.s.DB().QueryRowContext(r.ctx, "SELECT COUNT(*) FROM "+e.Table(r.loc, "gone")).Scan(&gone); err != nil {
 				t.Fatal(err)
 			}
 			return gone
@@ -432,13 +432,13 @@ func TestPruneBesideManyChildrenMakesProgress(t *testing.T) {
 // ended runs costs a prune of them, and a Get by the key, no more than runs
 // with no such history.
 func TestPruneOfAnOldKeyIsBounded(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		prune := func(key string) time.Duration {
 			r := newPruneRig(t, e)
 			tmpl := r.done(key, false)
-			cloneRun(t, r.s, runsTable(e, r.loc), string(tmpl), 20000)
+			cloneRun(t, r.s, e.Table(r.loc, "runs"), string(tmpl), 20000)
 			if key != "" { // cloneRun copies no key
-				table := runsTable(e, r.loc)
+				table := e.Table(r.loc, "runs")
 				if _, err := r.s.DB().ExecContext(r.ctx, "UPDATE "+table+" SET key_ref = (SELECT key_ref FROM "+table+" WHERE id = "+ph(e, 1)+")", string(tmpl)); err != nil {
 					t.Fatal(err)
 				}

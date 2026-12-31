@@ -15,7 +15,7 @@ import (
 // A worker of a release that did not save what its bodies accept leaves a row
 // without that field. It reads as "not known", so nobody is refused for it.
 func TestCheckSendsOnARowOfAnOlderRelease(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		loc := e.Loc(t)
 		s := e.Open(t, loc)
 		if _, _, err := s.Backend().Claim(t.Context(), backend.ClaimRequest{Node: "n", Lease: time.Minute, LiveWithin: time.Hour,
@@ -28,14 +28,14 @@ func TestCheckSendsOnARowOfAnOlderRelease(t *testing.T) {
 			t.Fatalf("a body that accepts nothing: %v, want ErrUnknownSignal", err)
 		}
 		served := ""
-		if err := s.DB().QueryRow("SELECT served FROM " + nodesTable(e, loc)).Scan(&served); err != nil {
+		if err := s.DB().QueryRow("SELECT served FROM " + e.Table(loc, "flow_nodes")).Scan(&served); err != nil {
 			t.Fatal(err)
 		}
 		old := strings.Replace(served, `,"Accepts":[]`, "", 1)
 		if old == served {
 			t.Fatalf("the row is %s, want the accepted signals in it", served)
 		}
-		if _, err := s.DB().Exec("UPDATE " + nodesTable(e, loc) + " SET served = '" + old + "'"); err != nil {
+		if _, err := s.DB().Exec("UPDATE " + e.Table(loc, "flow_nodes") + " SET served = '" + old + "'"); err != nil {
 			t.Fatal(err)
 		}
 		if err := web.CheckSends(t.Context(), ref); err != nil {

@@ -18,12 +18,12 @@ import (
 // so its cost does not grow with the flow's history (6.9), and a stopped run that a reset makes live again during the pause
 // reads the pause afresh: it waits until the unpause, then runs.
 func TestPauseWritesLiveRunsOnly(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		loc := e.Loc(t)
 		s := e.Open(t, loc)
-		table := runsTable(e, loc)
+		table := e.Table(loc, "runs")
 		var fail atomic.Bool
 		var ran atomic.Int64
 		pl := workflow.Define("pl", func(ctx workflow.Ctx, i int) (int, error) {
@@ -88,7 +88,7 @@ func TestPauseWritesLiveRunsOnly(t *testing.T) {
 // in a paused queue.
 // Also on a server, role or database whose default isolation is repeatable read.
 func TestPauseRacesCreate(t *testing.T) {
-	dsn := enginetestDSN(t)
+	dsn := enginetest.PostgresDSN(t)
 	t.Run("read committed", func(t *testing.T) { pauseRacesCreate(t, enginetest.Postgres(dsn)) })
 	t.Run("repeatable read by default", func(t *testing.T) { pauseRacesCreate(t, enginetest.Postgres(withDefaultIsolation(t, dsn))) })
 }
@@ -100,13 +100,13 @@ func TestPauseRacesCreate(t *testing.T) {
 // waiters of a paused flow queue ahead of one of another flow on a key of
 // one slot; when the holder ends, the other flow's waiter must run.
 func TestFreedSlotPassesOverPausedWaiters(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		const ahead = 12
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		loc := e.Loc(t)
 		s := e.Open(t, loc)
-		table := runsTable(e, loc)
+		table := e.Table(loc, "runs")
 		release := make(chan struct{})
 		inHold := make(chan struct{}, 1)
 		key := func(int) string { return "paused:k" }

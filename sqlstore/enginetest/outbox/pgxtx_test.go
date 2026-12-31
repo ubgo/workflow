@@ -3,7 +3,6 @@ package outboxtest
 import (
 	"context"
 	"database/sql"
-	"os"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -15,10 +14,7 @@ import (
 // TestWriteOnPgxTx: outbox.Write through pgxtx keeps the start inside the
 // app's pgx transaction: gone on rollback, relayed and run once on commit.
 func TestWriteOnPgxTx(t *testing.T) {
-	dsn := os.Getenv(enginetest.EnvPostgres)
-	if dsn == "" {
-		t.Skip("WFTEST_PG_DSN is not set")
-	}
+	dsn := enginetest.PostgresDSN(t)
 	r := newRig(t, enginetest.Postgres(dsn))
 	test := t.Name()
 	c, err := pgx.Connect(r.ctx, dsn)

@@ -14,9 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ubgo/sqlb"
-	"github.com/ubgo/sqlb/pg"
-	"github.com/ubgo/sqlb/sqlite"
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/sqlstore"
@@ -71,13 +68,6 @@ type rig struct {
 	ctx context.Context
 }
 
-func dialect(e enginetest.Engine) sqlb.Dialect {
-	if e.Name == "postgres" {
-		return pg.Dialect{}
-	}
-	return sqlite.Dialect{}
-}
-
 // newRig opens a store, starts a worker on an engine over it and migrates
 // the outbox beside it, under the store's prefix.
 func newRig(t *testing.T, e enginetest.Engine) *rig {
@@ -103,7 +93,7 @@ func newRig(t *testing.T, e enginetest.Engine) *rig {
 	if e.Name == "postgres" {
 		opts = append(opts, outbox.WithTablePrefix(loc))
 	}
-	ob, err := outbox.New(st.DB(), dialect(e), opts...)
+	ob, err := outbox.New(st.DB(), e.Dialect(), opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,18 +176,12 @@ func (r *rig) pending(t *testing.T) int {
 	return n
 }
 
-func each(t *testing.T, fn func(t *testing.T, e enginetest.Engine)) {
-	for _, e := range enginetest.Engines() {
-		t.Run(e.Name, func(t *testing.T) { fn(t, e) })
-	}
-}
-
 // TestRelayStartsOnce: a committed start runs once, a rolled-back one
 // never, and an entry delivered again after the run started (a relay that
 // died before its delete) finds the run by its kept key instead of
 // starting another, even after the run has ended.
 func TestRelayStartsOnce(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newRig(t, e)
 		test := t.Name()
 		id := r.write(t, true, ship, order{Test: test, ID: "a"})
@@ -241,7 +225,7 @@ func TestRelayStartsOnce(t *testing.T) {
 // TestRelayOwnKey: a start written with its own key is relayed under that
 // key, so two entries with one key and one input make one run.
 func TestRelayOwnKey(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newRig(t, e)
 		test := t.Name()
 		in := order{Test: test, ID: "k"}
@@ -275,7 +259,7 @@ func TestRelayOwnKey(t *testing.T) {
 // free once its run has ended, and KeepKey keeps it. An entry that starts no run
 // is told, and one delivered twice never makes a second run, whoever has its key.
 func TestRelayKeyIsFreeAgain(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newRig(t, e)
 		test := t.Name()
 		in := order{Test: test, ID: "k"}
@@ -342,7 +326,7 @@ func TestRelayKeyIsFreeAgain(t *testing.T) {
 // TestRelayRoutes: a relay claims only the flows it routes; the rest stay
 // for the relays that route them.
 func TestRelayRoutes(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newRig(t, e)
 		test := t.Name()
 		r.write(t, true, other, order{Test: test, ID: "o"})
@@ -373,7 +357,7 @@ func TestRelayRoutes(t *testing.T) {
 // another input) is retried, goes dead after WithMaxAttempts, is told to
 // the hook and listed, and Requeue makes it pending again.
 func TestRelayDead(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newRig(t, e)
 		test := t.Name()
 		r.write(t, true, ship, order{Test: test, ID: "first"}, outbox.Key("shared"))
@@ -431,7 +415,7 @@ func (*strict) UnmarshalJSON([]byte) error { return errors.New("no order is take
 // An entry delivered again after a deploy that refuses its input does not go
 // dead: its run is there.
 func TestRelayFindsTheRunWhateverTheStartAnswers(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newRig(t, e)
 		in := order{Test: t.Name(), ID: "k"}
 		opt := outbox.WithMaxAttempts(1)
@@ -464,7 +448,7 @@ func TestRelayFindsTheRunWhateverTheStartAnswers(t *testing.T) {
 // TestRelaysShare: several relays flushing one table at once start every
 // entry exactly once.
 func TestRelaysShare(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newRig(t, e)
 		test := t.Name()
 		const entries, relays = 60, 4
@@ -524,7 +508,7 @@ func waitRan(ctx context.Context, key string) (int64, error) {
 // TestRelayLoop: Start relays without a Flush, Notify wakes it, and Stop
 // ends it.
 func TestRelayLoop(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newRig(t, e)
 		test := t.Name()
 		relay, err := r.ob.NewRelay(r.eng, []outbox.Route{outbox.Target(ship)}, outbox.WithPollInterval(time.Hour))
@@ -551,7 +535,7 @@ func TestRelayLoop(t *testing.T) {
 // TestMigrateBeside: the outbox migrates into the store's own ledger under
 // the store's lock, beside the store's rows, and again without change.
 func TestMigrateBeside(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newRig(t, e)
 		sc, oc := r.st.MigrateConfig(), r.ob.MigrateConfig()
 		if sc.Ledger.Table != oc.Ledger.Table || sc.Ledger.Schema != oc.Ledger.Schema || sc.Ledger.Lock != oc.Ledger.Lock {

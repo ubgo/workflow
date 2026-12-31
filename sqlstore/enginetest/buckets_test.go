@@ -26,7 +26,7 @@ var bucketT0 = time.Date(2026, 3, 29, 1, 30, 0, 0, time.UTC)
 // the same takes, observes and waits, to the nanosecond, by the store's own
 // clock (here a fake one through WithClock).
 func TestBucketsLeak(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx := context.Background()
 		fk := clock.NewFake(bucketT0)
 		m := e.Open(t, e.Loc(t), sqlstore.WithClock(fk)).Buckets()
@@ -76,7 +76,7 @@ func TestBucketsLeak(t *testing.T) {
 // TestBucketsReserve is MemoryBuckets' Reserve case: every reservation is
 // added, past the capacity too, and gets the next slot.
 func TestBucketsReserve(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx := context.Background()
 		fk := clock.NewFake(bucketT0)
 		m := e.Open(t, e.Loc(t), sqlstore.WithClock(fk)).Buckets()
@@ -118,7 +118,7 @@ func TestBucketsReserveAcrossProcesses(t *testing.T) {
 		reserveChild(t)
 		return
 	}
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		loc := e.Loc(t)
@@ -213,7 +213,7 @@ func reserveChild(t *testing.T) {
 // TestBucketsShared: 200 takes at once from four stores on one database
 // fit a bucket of 50 exactly 50 times.
 func TestBucketsShared(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx := context.Background()
 		loc := e.Loc(t)
 		fixed := sqlstore.WithClock(clock.NewFake(bucketT0)) // nothing leaks while they race
@@ -261,7 +261,7 @@ func (s sqlBuckets) Observe(ctx context.Context, key string, spec ratelimit.Buck
 // the same random takes, reservations, readings and steps of the clock get
 // the same waits from both.
 func TestBucketStoresAgree(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx := context.Background()
 		fk := clock.NewFake(bucketT0)
 		var mem, db ratelimit.BucketStore = &ratelimit.MemoryBuckets{}, sqlBuckets{e.Open(t, e.Loc(t), sqlstore.WithClock(fk)).Buckets()}

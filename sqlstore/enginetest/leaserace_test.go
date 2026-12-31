@@ -19,7 +19,7 @@ import (
 // end alone is taken, and no lease writes once a later one was handed out before
 // the write began.
 func TestLeasesRaceAndEachRunEndsOnce(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Second)
 		defer cancel()
 		loc := e.Loc(t)

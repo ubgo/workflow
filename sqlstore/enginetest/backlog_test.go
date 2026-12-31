@@ -53,7 +53,7 @@ func TestABacklogHidesNoOtherKey(t *testing.T) {
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			each(t, func(t *testing.T, e enginetest.Engine) {
+			enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 				defer cancel()
 				be := e.Open(t, e.Loc(t)).Backend()
@@ -118,7 +118,7 @@ func TestABacklogHidesNoOtherKey(t *testing.T) {
 // is refused second gives back what it holds, so one of them runs, and then
 // the other.
 func TestTwoRefusalsAtOnceMakeNoCircle(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx, loc := t.Context(), e.Loc(t)
 		bes := []*sqlstore.Backend{e.Open(t, loc).Backend(), e.Open(t, loc).Backend()}
 		key := func(k string) journal.LimitKey { return journal.LimitKey{Key: k, Max: 1} }

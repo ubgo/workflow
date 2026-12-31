@@ -50,6 +50,49 @@ func Engines() []Engine {
 	return out
 }
 
+// Each runs fn on every engine of Engines, in a subtest of the engine's name.
+func Each(t *testing.T, fn func(t *testing.T, e Engine)) {
+	t.Helper()
+	for _, e := range Engines() {
+		t.Run(e.Name, func(t *testing.T) { fn(t, e) })
+	}
+}
+
+// PostgresOnly is the Postgres of EnvPostgres, for a test of what SQLite has
+// not. It skips the test when there is none.
+func PostgresOnly(t testing.TB) Engine {
+	t.Helper()
+	return Postgres(PostgresDSN(t))
+}
+
+// PostgresDSN is the value of EnvPostgres. It skips the test when that is unset.
+func PostgresDSN(t testing.TB) string {
+	t.Helper()
+	dsn := os.Getenv(EnvPostgres)
+	if dsn == "" {
+		t.Skip("needs Postgres (" + EnvPostgres + ")")
+	}
+	return dsn
+}
+
+// Table is the name of a store's table for a raw statement: its stem ("runs") at
+// loc, where the store was opened.
+func (e Engine) Table(loc, stem string) string {
+	if e.Name == "postgres" {
+		return loc + stem
+	}
+	return sqlstore.DefaultTablePrefix + stem
+}
+
+// Dialect is the engine's dialect, for a sqlstore.Open or an outbox.New of the
+// test's own.
+func (e Engine) Dialect() sqlb.Dialect {
+	if e.Name == "postgres" {
+		return pg.Dialect{}
+	}
+	return sqlite.Dialect{}
+}
+
 // SQLite opens stores in files.
 func SQLite() Engine {
 	return Engine{

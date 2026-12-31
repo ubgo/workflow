@@ -28,7 +28,7 @@ var smokeParent = workflow.Define("smoke-parent", func(ctx workflow.Ctx, in orde
 // TestEngineSmoke runs a parent that sleeps and calls a child through the
 // engine on the SQL backend.
 func TestEngineSmoke(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		be := e.Open(t, e.Loc(t)).Backend()

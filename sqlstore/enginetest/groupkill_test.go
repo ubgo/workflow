@@ -66,7 +66,7 @@ func (d *diesAt) Create(ctx context.Context, runs ...backend.NewRun) ([]backend.
 // kidsIn counts the runs of the children.
 func kidsIn(t *testing.T, e enginetest.Engine, s *sqlstore.Store, loc string) (all, done int) {
 	t.Helper()
-	q := "SELECT count(*), coalesce(sum(CASE WHEN status = 'done' THEN 1 ELSE 0 END), 0) FROM " + runsTable(e, loc) + " WHERE flow = 'kid'"
+	q := "SELECT count(*), coalesce(sum(CASE WHEN status = 'done' THEN 1 ELSE 0 END), 0) FROM " + e.Table(loc, "runs") + " WHERE flow = 'kid'"
 	if err := s.DB().QueryRowContext(t.Context(), q).Scan(&all, &done); err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestAGroupGoesOnAfterAKillBetweenItsParts(t *testing.T) {
 	if testing.Short() {
 		t.Skip("kills processes; not in -short")
 	}
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		var ran atomic.Int64
 		parent, child := groupOf(n, -1, &ran)
 		loc := e.Loc(t)
@@ -137,7 +137,7 @@ func TestAGroupGoesOnAfterAKillBetweenItsParts(t *testing.T) {
 // An input the child's code cannot read, in the second part of a group, stops the
 // parent before any child is there.
 func TestAGroupWithAnUnreadableInputHasNoChild(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		var ran atomic.Int64
 		parent, child := groupOf(250, 150, &ran)
 		loc := e.Loc(t)

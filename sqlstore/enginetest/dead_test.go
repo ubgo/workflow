@@ -2,7 +2,6 @@ package enginetest_test
 
 import (
 	"context"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -22,7 +21,7 @@ import (
 // with no cancel asked, no claim touches it; a renewal after the request moves
 // the time.
 func TestAnyClaimEndsACancelledDeadRun(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		for name, tc := range map[string]struct {
 			edit  func(*backend.NewRun)
 			pause []backend.PauseTarget
@@ -76,7 +75,7 @@ func TestAnyClaimEndsACancelledDeadRun(t *testing.T) {
 // TestADeadRunThatCannotBeReadStopsNoClaim: a cancelled run of a dead worker
 // whose row does not decode is put off; the claim still takes its own work.
 func TestADeadRunThatCannotBeReadStopsNoClaim(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newDeadRig(t, e)
 		bad, good := r.running(nil), r.running(nil)
 		for _, c := range []backend.Claimed{bad, good} {
@@ -84,7 +83,7 @@ func TestADeadRunThatCannotBeReadStopsNoClaim(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if _, err := r.s.DB().ExecContext(r.ctx, "UPDATE "+runsTable(e, r.loc)+" SET state = "+ph(e, 1)+" WHERE id = "+ph(e, 2), []byte("not json"), string(bad.Row.ID)); err != nil {
+		if _, err := r.s.DB().ExecContext(r.ctx, "UPDATE "+e.Table(r.loc, "runs")+" SET state = "+ph(e, 1)+" WHERE id = "+ph(e, 2), []byte("not json"), string(bad.Row.ID)); err != nil {
 			t.Fatal(err)
 		}
 		r.clk.Advance(2 * time.Minute)
@@ -112,7 +111,7 @@ func TestADeadRunThatCannotBeReadStopsNoClaim(t *testing.T) {
 // and wakes its parent, and the claim answers each change, once however many
 // workers claim at that moment.
 func TestClaimEndsAFamilyOfTheDead(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		loc := e.Loc(t)
@@ -154,14 +153,10 @@ func TestClaimEndsAFamilyOfTheDead(t *testing.T) {
 // and ended runs, analyzed, a claim that serves none of them reads no more of
 // the runs than a few index entries, with one dead run to end and with none.
 func TestLookingForTheDeadReadsNoTable(t *testing.T) {
-	dsn := os.Getenv(enginetest.EnvPostgres)
-	if dsn == "" {
-		t.Skip("needs Postgres (" + enginetest.EnvPostgres + ")")
-	}
-	e := enginetest.Postgres(dsn)
+	e := enginetest.PostgresOnly(t)
 	r := newDeadRig(t, e)
 	c := r.running(nil)
-	table := runsTable(e, r.loc)
+	table := e.Table(r.loc, "runs")
 	db := r.s.DB()
 	db.SetMaxOpenConns(1) // one connection, whose counters the test flushes itself
 	exec := func(q string, args ...any) {
@@ -201,11 +196,7 @@ func TestLookingForTheDeadReadsNoTable(t *testing.T) {
 // by a trigger, the second's worker, slow and not dead, renews. The claim
 // judges each run again under its lock, so the second keeps running.
 func TestALateRenewalKeepsARunFromItsEnd(t *testing.T) {
-	dsn := os.Getenv(enginetest.EnvPostgres)
-	if dsn == "" {
-		t.Skip("needs Postgres (" + enginetest.EnvPostgres + ")")
-	}
-	r := newDeadRig(t, enginetest.Postgres(dsn))
+	r := newDeadRig(t, enginetest.PostgresOnly(t))
 	first := r.running(nil)
 	r.clk.Advance(time.Second) // so its lease ends first
 	second := r.running(nil)
@@ -241,7 +232,7 @@ func TestALateRenewalKeepsARunFromItsEnd(t *testing.T) {
 // after the cancel, of a flow the claiming worker serves. Each end is answered
 // exactly once, and none of the runs is handed out.
 func TestManyDeadRunsAreAllAnswered(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newDeadRig(t, e)
 		const n = 40
 		for range n {
@@ -282,7 +273,7 @@ func TestManyDeadRunsAreAllAnswered(t *testing.T) {
 // claim takes on, and a healthy one that died after them. The next claim ends
 // that one.
 func TestBadDeadRunsHideNoOther(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newDeadRig(t, e)
 		dead := func() workflow.RunID {
 			c := r.running(nil)
@@ -294,7 +285,7 @@ func TestBadDeadRunsHideNoOther(t *testing.T) {
 		for range 16 {
 			dead()
 		}
-		if _, err := r.s.DB().ExecContext(r.ctx, "UPDATE "+runsTable(e, r.loc)+" SET state = "+ph(e, 1), []byte("not json")); err != nil {
+		if _, err := r.s.DB().ExecContext(r.ctx, "UPDATE "+e.Table(r.loc, "runs")+" SET state = "+ph(e, 1), []byte("not json")); err != nil {
 			t.Fatal(err)
 		}
 		r.clk.Advance(time.Second)
@@ -311,7 +302,7 @@ func TestBadDeadRunsHideNoOther(t *testing.T) {
 // cancelled run is in the hands of another transaction. Every worker still gets
 // its own work, and the run ends once the child is free.
 func TestAHeldChildStopsNoClaim(t *testing.T) {
-	e := pgOnly(t)
+	e := enginetest.PostgresOnly(t)
 	r := newDeadRig(t, e)
 	p := r.running(nil)
 	putChildCall(t, r.ctx, r.be, p, "c#0", journal.KindCall)
@@ -356,7 +347,7 @@ func TestAHeldChildStopsNoClaim(t *testing.T) {
 // group whose saved ends do not decode. Its end is tried again later; the claims
 // go on.
 func TestABadGroupEndStopsNoClaim(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newDeadRig(t, e)
 		p := r.running(nil)
 		putChildCall(t, r.ctx, r.be, p, "m#0", journal.KindSpawn)
@@ -376,7 +367,7 @@ func TestABadGroupEndStopsNoClaim(t *testing.T) {
 		if _, err := r.be.Cancel(r.ctx, b.ID); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := r.s.DB().Exec("UPDATE "+strings.TrimSuffix(runsTable(e, r.loc), "runs")+"group_ends SET data = "+ph(e, 1), []byte("not json")); err != nil {
+		if _, err := r.s.DB().Exec("UPDATE "+strings.TrimSuffix(e.Table(r.loc, "runs"), "runs")+"group_ends SET data = "+ph(e, 1), []byte("not json")); err != nil {
 			t.Fatal(err)
 		}
 		r.clk.Advance(2 * time.Minute)
@@ -400,7 +391,7 @@ func TestABadGroupEndStopsNoClaim(t *testing.T) {
 // TestADeadInlinePassIsTimedAsEndsAre: a host's Begin finds the last pass dead. Its
 // end is by the database's clock, as the refund before it, not by the host's.
 func TestADeadInlinePassIsTimedAsEndsAre(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx := context.Background()
 		s := e.Open(t, e.Loc(t))
 		be := s.Backend()

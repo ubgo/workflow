@@ -17,13 +17,13 @@ import (
 // free slots become claimable, not all n: a slot's cost
 // does not grow with the waiters.
 func TestFreedSlotWakesFewWaiters(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		n := scaleN()
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
 		loc := e.Loc(t)
 		s := e.Open(t, loc)
-		table := runsTable(e, loc)
+		table := e.Table(loc, "runs")
 		release := make(chan struct{})
 		inHold := make(chan struct{}, 1)
 		key := func(int) string { return "scale:k" }
@@ -80,13 +80,13 @@ func TestFreedSlotWakesFewWaiters(t *testing.T) {
 // slot that are cancelled before a claim takes them pass the wake to the
 // next waiters, so every waiter left still runs.
 func TestWokenWaitersThatLeaveWakeTheNext(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		const n = 30
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
 		loc := e.Loc(t)
 		s := e.Open(t, loc)
-		table := runsTable(e, loc)
+		table := e.Table(loc, "runs")
 		release := make(chan struct{})
 		inHold := make(chan struct{}, 1)
 		key := func(int) string { return "leave:k" }
@@ -171,12 +171,12 @@ func TestWokenWaitersThatLeaveWakeTheNext(t *testing.T) {
 // that does not decode, as a newer release's might) is passed over; the
 // runs after it are claimed and run, and the bad row is left as it is.
 func TestClaimPassesOverABadRow(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		loc := e.Loc(t)
 		s := e.Open(t, loc)
-		table := runsTable(e, loc)
+		table := e.Table(loc, "runs")
 		fl := workflow.Define("bad-row", func(ctx workflow.Ctx, i int) (int, error) { return i, nil })
 		starter := engine.New(s.Backend(), engine.StartOnly())
 		var bad []string
@@ -221,13 +221,13 @@ func TestMeasureClaimPassesOverUnservedPins(t *testing.T) {
 	if os.Getenv(envMeasure) == "" {
 		t.Skip(envMeasure + " is not set")
 	}
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		n := scaleN()
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 		defer cancel()
 		loc := e.Loc(t)
 		s := e.Open(t, loc)
-		table := runsTable(e, loc)
+		table := e.Table(loc, "runs")
 		v1 := workflow.Define("pins", func(ctx workflow.Ctx, i int) (int, error) { return i, nil }, workflow.Version(1))
 		starter := engine.New(s.Backend(), engine.StartOnly())
 		tmpl, err := v1.Start(ctx, starter, 0)

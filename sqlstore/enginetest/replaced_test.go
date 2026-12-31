@@ -37,7 +37,7 @@ func (r replacing) anew() (backend.Created, error) {
 // stands of the one it replaces and of all below that one, whose rows are in
 // other hands. They ended, so it only reads them, and waits for none.
 func TestANewChildLocksNoneItReplaces(t *testing.T) {
-	e := pgOnly(t)
+	e := enginetest.PostgresOnly(t)
 	r := newDeadRig(t, e)
 	var below workflow.RunID
 	x := r.replace(func(old backend.Claimed) {
@@ -61,7 +61,7 @@ func TestANewChildLocksNoneItReplaces(t *testing.T) {
 // alone, so nobody told it who waits. The start that waits for it writes that
 // into it, though it had read it without a lock, and its end makes the parent due.
 func TestANewChildAsksToBeWoken(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newDeadRig(t, e)
 		x := r.replace(func(backend.Claimed) {})
 		if c, err := x.anew(); err != nil || !c.Stopping || c.ID != "" || c.Existing {
@@ -85,7 +85,7 @@ func TestANewChildAsksToBeWoken(t *testing.T) {
 // for at the moment the one it replaces ends, and the runs below that one. No
 // write is aborted for a deadlock, and the start asked again has its answer.
 func TestNewChildrenTakeOneLockOrder(t *testing.T) {
-	r := newDeadRig(t, pgOnly(t))
+	r := newDeadRig(t, enginetest.PostgresOnly(t))
 	before := enginetest.Deadlocks()
 	for round := range 16 {
 		var kids []backend.Claimed
@@ -126,7 +126,7 @@ func TestNewChildrenTakeOneLockOrder(t *testing.T) {
 // database's own clock, is never saved as made before that end. The other way it
 // is not saved as made after it.
 func TestARefundIsTimedAsEndsAre(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		be := e.Open(t, e.Loc(t)).Backend()
@@ -175,7 +175,7 @@ func TestARefundIsTimedAsEndsAre(t *testing.T) {
 // with a question, its parent waits for it, and the parent's own answer looks at
 // a sibling, whose row is in other hands. The child's settle waits for none.
 func TestAStoppedChildAsksBesideItsSiblings(t *testing.T) {
-	e := pgOnly(t)
+	e := enginetest.PostgresOnly(t)
 	r := newDeadRig(t, e)
 	p := r.running(nil)
 	var kids []backend.Claimed
@@ -217,7 +217,7 @@ func TestAStoppedChildAsksBesideItsSiblings(t *testing.T) {
 // family, and so does the parent's own reset, which is allowed: none waits for a
 // sibling whose row is in other hands.
 func TestAFamilyIsReadWithoutLocks(t *testing.T) {
-	r := newDeadRig(t, pgOnly(t))
+	r := newDeadRig(t, enginetest.PostgresOnly(t))
 	p := r.running(nil)
 	var kids []backend.Claimed
 	for _, call := range []string{"a#0", "b#0"} {
@@ -281,7 +281,7 @@ func TestAFamilyIsReadWithoutLocks(t *testing.T) {
 // whole Spawn anew while its children still run. Every start writes into the
 // child it waits for, and all are answered at once, however many they are.
 func TestASpawnReplacesManyRunningChildren(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		for _, n := range []int{1, 20} {
 			r := newDeadRig(t, e)
 			p := r.running(nil)

@@ -18,7 +18,7 @@ func (deafListener) Listen(context.Context, string, func()) error { return nil }
 // TestFeatures: an engine on the store has every feature design 8.2 gives
 // sqlstore, an instant wake only with a listener.
 func TestFeatures(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		all := journal.Features{journal.Durable, journal.MultiNode, journal.Schedules, journal.ScheduleZones, journal.TxStart, journal.RunHistory}
 		opts := map[bool][]sqlstore.Option{false: nil}
 		if e.Name == "postgres" {

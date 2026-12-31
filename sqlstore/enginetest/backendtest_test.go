@@ -16,7 +16,7 @@ import (
 // with WFTEST_PG_DSN set, on Postgres. The store reads the suite's clock
 // (sqlstore.WithClock), so the cases that move time run on a fake clock.
 func TestBackendConformance(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		// The cases run side by side, each on tables of its own; at most 10 at
 		// once, so they stay under Postgres' default of 100 connections.
 		slots := caseSlots{room: make(chan struct{}, 10), stores: map[string]int{}}
@@ -61,7 +61,7 @@ func (s *caseSlots) take(t *testing.T) {
 // cap changes and worker stops; no key over its cap, no run lost, no saved
 // result changed. WF_INVARIANT_FOR runs it longer.
 func TestInvariants(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		backendtest.Invariants(t, backendtest.Harness{New: func(t *testing.T, c clock.Clock) backend.Backend {
 			return e.Open(t, e.Loc(t), sqlstore.WithClock(c)).Backend()
 		}})

@@ -13,6 +13,7 @@ import (
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore"
+	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
 // frozen is the real clock of a process that stops dead (a suspended machine, a
@@ -45,7 +46,7 @@ func frozenClaim(node string, n int, lease time.Duration) backend.ClaimRequest {
 // hides the run from every claim whatever the lease says. The store has Postgres
 // end such a session, so the run goes on without it.
 func TestAFrozenWriteLosesItsRun(t *testing.T) {
-	e := pgOnly(t)
+	e := enginetest.PostgresOnly(t)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	loc := e.Loc(t)
@@ -86,7 +87,7 @@ func TestAFrozenWriteLosesItsRun(t *testing.T) {
 // of the other workers that serve the flow wait for it, and go on once the
 // silent session was ended.
 func TestAFrozenClaimHoldsUpTheFleetForShort(t *testing.T) {
-	e := pgOnly(t)
+	e := enginetest.PostgresOnly(t)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	loc := e.Loc(t)
@@ -128,7 +129,7 @@ func TestAFrozenClaimHoldsUpTheFleetForShort(t *testing.T) {
 // A claim that waits for a row, beside work that waits for others, leaves a
 // renewal its connection.
 func TestAWaitingClaimLeavesARenewalItsConnection(t *testing.T) {
-	e := pgOnly(t)
+	e := enginetest.PostgresOnly(t)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	loc := e.Loc(t)
@@ -188,7 +189,7 @@ func TestAWaitingClaimLeavesARenewalItsConnection(t *testing.T) {
 // worker while the first still holds its lease. The second lease's token is
 // another one, so the first is fenced as after any takeover.
 func TestALostCommitGivesNoTokenTwice(t *testing.T) {
-	e := pgOnly(t)
+	e := enginetest.PostgresOnly(t)
 	for _, lost := range []bool{false, true} { // false: the control, a lease taken over the usual way
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()

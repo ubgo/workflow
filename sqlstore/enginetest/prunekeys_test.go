@@ -30,7 +30,7 @@ func heldRow(t *testing.T, db *sql.DB, table string, id workflow.RunID) bool {
 // older run of a key. A prune takes neither run of the key and does not wait;
 // the next takes both.
 func TestPruneLeavesAKeyInOtherHands(t *testing.T) {
-	e := pgOnly(t)
+	e := enginetest.PostgresOnly(t)
 	r := newPruneRig(t, e)
 	old := r.done("k", false)
 	r.clk.Advance(time.Second)
@@ -51,7 +51,7 @@ func TestPruneLeavesAKeyInOtherHands(t *testing.T) {
 
 // TestForgetLeavesARowInOtherHands (Postgres): the same for the row of a kept key.
 func TestForgetLeavesARowInOtherHands(t *testing.T) {
-	e := pgOnly(t)
+	e := enginetest.PostgresOnly(t)
 	r := newPruneRig(t, e)
 	old := r.done("k", true)
 	r.clk.Advance(time.Hour)
@@ -77,7 +77,7 @@ func TestForgetLeavesARowInOtherHands(t *testing.T) {
 // each used ten times and ended in mixed order. None waits for another, and
 // nothing is left in the end.
 func TestPrunesOfReusedKeys(t *testing.T) {
-	e := pgOnly(t)
+	e := enginetest.PostgresOnly(t)
 	r := newPruneRig(t, e)
 	tmpl := r.done("", false)
 	runs := r.loc + "runs"
@@ -125,7 +125,7 @@ var claimPr = backend.ClaimRequest{Node: "n1", Max: 1, Lease: 30 * time.Second, 
 // the first is reset and ends after the second. The second, the key's latest,
 // is pruned first, and takes the key's side of the first with it.
 func TestPruneAfterAResetOfAnOlderRun(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newPruneRig(t, e)
 		a := r.done("k", false)
 		r.clk.Advance(time.Second)

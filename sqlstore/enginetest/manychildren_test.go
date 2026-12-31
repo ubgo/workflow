@@ -129,7 +129,7 @@ func (b *slowCancels) before(q string) {
 // leftMany starts a parent that begins manyLeft children no worker takes and then
 // runs last, on slowCancels from the return of ready on. word is what log tells of.
 func leftMany(t *testing.T, word string, last func(ready func()) func(context.Context) (int, error)) (context.Context, *engine.Engine, workflow.Handle[int], *cutLog) {
-	e := pgOnly(t) // on SQLite a write that has begun is never cut short
+	e := enginetest.PostgresOnly(t) // on SQLite a write that has begun is never cut short
 	loc := e.Loc(t)
 	healthy := e.Open(t, loc)
 	be := &slowCancels{t: t, leases: newShortLeases(t, e)}

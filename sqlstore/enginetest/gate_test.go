@@ -2,7 +2,6 @@ package enginetest_test
 
 import (
 	"context"
-	"os"
 	"strconv"
 	"sync"
 	"testing"
@@ -97,10 +96,7 @@ func TestRenewalTakesTheNextWrite(t *testing.T) {
 // than the pool has connections. A renewal and a claim of other runs still
 // get a connection at once: work never holds the whole pool.
 func TestRenewalPassesAFullPool(t *testing.T) {
-	dsn := os.Getenv(enginetest.EnvPostgres)
-	if dsn == "" {
-		t.Skip("needs Postgres (" + enginetest.EnvPostgres + ")")
-	}
+	dsn := enginetest.PostgresDSN(t)
 	const pool, signals = 4, 40
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
@@ -128,7 +124,7 @@ func TestRenewalPassesAFullPool(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, "SELECT id FROM "+runsTable(e, loc)+" WHERE id = $1 FOR UPDATE", string(stuck)); err != nil {
+	if _, err := tx.ExecContext(ctx, "SELECT id FROM "+e.Table(loc, "runs")+" WHERE id = $1 FOR UPDATE", string(stuck)); err != nil {
 		t.Fatal(err)
 	}
 	var wg sync.WaitGroup
@@ -142,7 +138,7 @@ func TestRenewalPassesAFullPool(t *testing.T) {
 	}
 	until(t, ctx, "the signals that got a connection to wait on the row", func() bool {
 		var n int
-		err := other.QueryRowContext(ctx, "SELECT COUNT(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%"+runsTable(e, loc)+"%'").Scan(&n)
+		err := other.QueryRowContext(ctx, "SELECT COUNT(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%"+e.Table(loc, "runs")+"%'").Scan(&n)
 		return err == nil && n >= pool-2 // all that work may hold
 	})
 	quick, stop := context.WithTimeout(ctx, 10*time.Second)

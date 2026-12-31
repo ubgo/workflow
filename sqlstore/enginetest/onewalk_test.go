@@ -7,13 +7,14 @@ import (
 
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
 // TestCancelMatchingLocksItsPageInOneWalk (Postgres; design 6.5): the runs of one
 // page are of any depth, in the order of their ids. While the deepest is in
 // other hands, the cancel holds none above it, whichever comes first.
 func TestCancelMatchingLocksItsPageInOneWalk(t *testing.T) {
-	e := pgOnly(t)
+	e := enginetest.PostgresOnly(t)
 	r := newDeadRig(t, e)
 	top := r.running(nil)
 	ids := r.spawn(top, "m#0", 2, nil)
@@ -38,7 +39,7 @@ func TestCancelMatchingLocksItsPageInOneWalk(t *testing.T) {
 // have parents of any depth, which it does not end. While the deeper parent is in
 // other hands, the cancel does not hold the other.
 func TestCancelMatchingLocksParentsInTheWalk(t *testing.T) {
-	e := pgOnly(t)
+	e := enginetest.PostgresOnly(t)
 	r := newDeadRig(t, e)
 	top := r.running(nil)
 	r.called(top, "c#0", "mid")
@@ -66,7 +67,7 @@ func TestCancelMatchingLocksParentsInTheWalk(t *testing.T) {
 // names a child with a run below it, deeper than the old one: while that run is
 // in other hands, the second try holds neither.
 func TestARetryLocksInOneWalk(t *testing.T) {
-	e := pgOnly(t)
+	e := enginetest.PostgresOnly(t)
 	r := newDeadRig(t, e)
 	x := r.replace(func(backend.Claimed) {})
 	key := x.key + "2"
@@ -116,7 +117,7 @@ func TestARetryLocksInOneWalk(t *testing.T) {
 // lets go of it before it locks them. While a child is in other hands, the end
 // does not hold the run.
 func TestAnEndThatGoesDownLocksTheChildrenFirst(t *testing.T) {
-	e := pgOnly(t)
+	e := enginetest.PostgresOnly(t)
 	for _, status := range []journal.RunStatus{journal.RunDone, journal.RunCancelled} {
 		r := newDeadRig(t, e)
 		top := r.running(nil)
@@ -139,7 +140,7 @@ func TestAnEndThatGoesDownLocksTheChildrenFirst(t *testing.T) {
 // the app's own transaction cannot be run again, so it locks the live children
 // of the run before the run itself, whether or not another write holds one.
 func TestAnEndInTheAppsTransactionLocksTheChildrenFirst(t *testing.T) {
-	e := pgOnly(t)
+	e := enginetest.PostgresOnly(t)
 	r := newDeadRig(t, e)
 	top := r.running(nil)
 	kid := r.spawn(top, "m#0", 1, nil)[0]

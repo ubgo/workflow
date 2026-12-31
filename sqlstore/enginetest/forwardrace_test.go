@@ -29,7 +29,7 @@ func TestForwardRace(t *testing.T) {
 	if n, err := strconv.Atoi(os.Getenv("WFTEST_RACE_ROUNDS")); err == nil {
 		rounds = n
 	}
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 		defer cancel()
 		loc := e.Loc(t)

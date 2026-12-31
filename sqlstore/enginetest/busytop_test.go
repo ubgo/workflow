@@ -24,7 +24,7 @@ type busyFamily struct {
 // while a run two below is reset. The reset runs again with the top locked, and
 // still waits for none of the top's other children.
 func TestABusyTopIsLockedAlone(t *testing.T) {
-	r := newDeadRig(t, pgOnly(t))
+	r := newDeadRig(t, enginetest.PostgresOnly(t))
 	f := r.busyFamily()
 	defer holdRow(t, r.s.DB(), r.loc+"runs", f.side)()
 	ctx, cancel := context.WithTimeout(r.ctx, 15*time.Second)
@@ -41,7 +41,7 @@ func TestABusyTopIsLockedAlone(t *testing.T) {
 // the reset runs again the other item ends, or the parent's pass does: that try
 // too takes the parent's group rows, then the parent, then the top.
 func TestTheSecondTryTakesOneLockOrder(t *testing.T) {
-	e := pgOnly(t)
+	e := enginetest.PostgresOnly(t)
 	before := enginetest.Deadlocks()
 	for _, who := range []string{"the item", "the parent"} {
 		r := newDeadRig(t, e)

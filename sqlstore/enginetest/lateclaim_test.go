@@ -69,7 +69,7 @@ func (b *heldAnswer) Admit(ctx context.Context, a backend.Admission) (bool, []jo
 // admission, only when its lease is over and the second one runs the run, and the
 // goroutine that keeps its lease had no turn meanwhile. The first begins no body, and the run ends once, by the second.
 func TestALateClaimBeginsNoBodyBesideTheNextHolder(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		for _, admission := range []bool{false, true} {
 			name := "claim"
 			if admission {
@@ -186,7 +186,7 @@ func (b *heldSave) Put(ctx context.Context, run journal.RunID, l journal.Lease, 
 // start, the save is taken back under the token nobody has moved yet, and the next
 // claim runs the action once, with no dead worker and no doubt on the record.
 func TestALateSaveIsTakenBack(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		const poll, lease = 20 * time.Millisecond, time.Second

@@ -35,15 +35,15 @@ func harness(e enginetest.Engine) journaltest.Harness {
 }
 
 func TestJournal(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) { journaltest.JournalSuite(t, harness(e)) })
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) { journaltest.JournalSuite(t, harness(e)) })
 }
 
 func TestFlows(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) { journaltest.FlowSuite(t, harness(e)) })
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) { journaltest.FlowSuite(t, harness(e)) })
 }
 
 func TestInteract(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) { journaltest.InteractSuite(t, harness(e)) })
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) { journaltest.InteractSuite(t, harness(e)) })
 }
 
 // TestKillSQLite kills a process at every write and inside every call, on a
@@ -63,10 +63,7 @@ const killPrefix = "WFTEST_KILL_PREFIX"
 
 // TestKillPostgres is the same on Postgres, a table prefix per folder.
 func TestKillPostgres(t *testing.T) {
-	dsn := os.Getenv(enginetest.EnvPostgres)
-	if dsn == "" {
-		t.Skip(enginetest.EnvPostgres + " is not set")
-	}
+	dsn := enginetest.PostgresDSN(t)
 	run := os.Getenv(killPrefix)
 	if run == "" { // the test itself, not a process it kills
 		run = "k" + enginetest.NewPrefix()[1:7]

@@ -84,7 +84,7 @@ func (b *slowStarts) before(q string) {
 // pass renews between two writes, and starts every child without losing its lease.
 func TestAGroupStartsLongerThanALease(t *testing.T) {
 	const lease, n = 6 * time.Second, 2500
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		loc := e.Loc(t)
 		healthy := e.Open(t, loc)
 		dsn := loc + "?_pragma=busy_timeout(20000)&_pragma=journal_mode(WAL)"
@@ -147,7 +147,7 @@ func TestAGroupStartsLongerThanALease(t *testing.T) {
 			t.Errorf("the start was held for %d renewals, want %d: this test shows nothing", be.stops, slowStops)
 		}
 		var kids int
-		if err := healthy.DB().QueryRowContext(ctx, "SELECT count(*) FROM "+runsTable(e, loc)+" WHERE flow = 'kid'").Scan(&kids); err != nil || kids != n {
+		if err := healthy.DB().QueryRowContext(ctx, "SELECT count(*) FROM "+e.Table(loc, "runs")+" WHERE flow = 'kid'").Scan(&kids); err != nil || kids != n {
 			t.Errorf("the group has %d of %d children, %v", kids, n, err)
 		}
 		mu.Lock()

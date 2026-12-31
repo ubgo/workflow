@@ -14,10 +14,10 @@ import (
 // TestAnOldGenerationLeavesNoRows: what a pruned generation kept in rows of its
 // own is deleted, its records and its groups, and no prune reads the run again.
 func TestAnOldGenerationLeavesNoRows(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newPruneRig(t, e)
 		id, _ := r.thinnable("og")
-		runs := runsTable(e, r.loc)
+		runs := e.Table(r.loc, "runs")
 		rows := func(table, where string) int {
 			return r.count("SELECT COUNT(*) FROM " + strings.TrimSuffix(runs, "runs") + table + " WHERE " + where + " = '" + string(id) + "'")
 		}
@@ -43,7 +43,7 @@ func TestAnOldGenerationLeavesNoRows(t *testing.T) {
 // go, that another write holds is left whole for the next prune, and the others
 // are pruned.
 func TestAPruneOfOldGenerationsWaitsForNoRow(t *testing.T) {
-	r := newPruneRig(t, pgOnly(t))
+	r := newPruneRig(t, enginetest.PostgresOnly(t))
 	a, _ := r.thinnable("oga")
 	b, kid := r.thinnable("ogb")
 	c, _ := r.thinnable("ogc")
@@ -82,20 +82,20 @@ func TestAPruneOfOldGenerationsWaitsForNoRow(t *testing.T) {
 // TestOneBadRunStopsNoPrune: a run whose old generation cannot be pruned is
 // passed over: the others are pruned, and so are whole runs.
 func TestOneBadRunStopsNoPrune(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newPruneRig(t, e)
 		bad, _ := r.thinnable("oga")
 		good, _ := r.thinnable("ogb")
 		r.clk.Advance(time.Hour)
 		ended := r.done("", false)
-		if _, err := r.s.DB().ExecContext(r.ctx, "UPDATE "+runsTable(e, r.loc)+" SET state = '{' WHERE id = '"+string(bad)+"'"); err != nil {
+		if _, err := r.s.DB().ExecContext(r.ctx, "UPDATE "+e.Table(r.loc, "runs")+" SET state = '{' WHERE id = '"+string(bad)+"'"); err != nil {
 			t.Fatal(err)
 		}
 		r.clk.Advance(time.Hour)
 		if n := r.prune(10); n != 2 || r.lines(good) != 1 {
 			t.Fatalf("beside a run nobody can read the prune took %d runs and left %d lines, want the let-go child and %s, and 1", n, r.lines(good), ended)
 		}
-		if n := r.count("SELECT COUNT(*) FROM " + runsTable(e, r.loc) + " WHERE id = '" + string(bad) + "' AND old_gen > " + strconv.FormatInt(r.clk.Now().UnixNano(), 10)); n != 1 {
+		if n := r.count("SELECT COUNT(*) FROM " + e.Table(r.loc, "runs") + " WHERE id = '" + string(bad) + "' AND old_gen > " + strconv.FormatInt(r.clk.Now().UnixNano(), 10)); n != 1 {
 			t.Fatal("the next prune tries that run first again")
 		}
 	})
@@ -104,18 +104,18 @@ func TestOneBadRunStopsNoPrune(t *testing.T) {
 // TestARunThatMustStayIsNotReadByEveryPrune: a run whose old generation has a
 // child nobody ended is off the prune's index for a while, and back on it later.
 func TestARunThatMustStayIsNotReadByEveryPrune(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newPruneRig(t, e)
 		id, kid := r.thinnable("og")
 		set := func(status string) {
 			t.Helper()
-			if _, err := r.s.DB().ExecContext(r.ctx, "UPDATE "+runsTable(e, r.loc)+" SET status = '"+status+"' WHERE id = '"+string(kid)+"'"); err != nil {
+			if _, err := r.s.DB().ExecContext(r.ctx, "UPDATE "+e.Table(r.loc, "runs")+" SET status = '"+status+"' WHERE id = '"+string(kid)+"'"); err != nil {
 				t.Fatal(err)
 			}
 		}
 		due := func() int {
 			t.Helper()
-			return r.count("SELECT COUNT(*) FROM " + runsTable(e, r.loc) + " WHERE old_gen < " + strconv.FormatInt(r.clk.Now().UnixNano(), 10))
+			return r.count("SELECT COUNT(*) FROM " + e.Table(r.loc, "runs") + " WHERE old_gen < " + strconv.FormatInt(r.clk.Now().UnixNano(), 10))
 		}
 		set("failed")
 		r.clk.Advance(8 * time.Hour)

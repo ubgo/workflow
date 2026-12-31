@@ -17,21 +17,6 @@ import (
 	"github.com/ubgo/workflow/sqlstore/pgnotify"
 )
 
-func each(t *testing.T, fn func(t *testing.T, e enginetest.Engine)) {
-	for _, e := range enginetest.Engines() {
-		t.Run(e.Name, func(t *testing.T) { fn(t, e) })
-	}
-}
-
-func pgOnly(t *testing.T) enginetest.Engine {
-	t.Helper()
-	dsn := os.Getenv(enginetest.EnvPostgres)
-	if dsn == "" {
-		t.Skip("needs Postgres (" + enginetest.EnvPostgres + ")")
-	}
-	return enginetest.Postgres(dsn)
-}
-
 // until asks cond until it holds or ctx ends. cond must ask the database: that
 // round trip is all that lies between two tries. What the test's own process
 // knows is waited for by a bell.
@@ -136,22 +121,6 @@ func ph(e enginetest.Engine, n int) string {
 		return "$" + strconv.Itoa(n)
 	}
 	return "?"
-}
-
-// runsTable is the runs table of a store each opened at loc.
-func runsTable(e enginetest.Engine, loc string) string {
-	if e.Name == "postgres" {
-		return loc + "runs"
-	}
-	return sqlstore.DefaultTablePrefix + "runs"
-}
-
-// tableName is a store table's name for a raw read.
-func tableName(e enginetest.Engine, loc, table string) string {
-	if e.Name == "postgres" {
-		return loc + table
-	}
-	return sqlstore.DefaultTablePrefix + table
 }
 
 // arrives waits for ch.

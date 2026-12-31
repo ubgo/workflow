@@ -19,7 +19,7 @@ import (
 // winner's row, never fail on its primary key (seen by the benchmark: the
 // engine gave each loser back for 30 s).
 func TestFirstAdmissionsOfAKey(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		const procs, keys = 8, 20
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()

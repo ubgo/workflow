@@ -260,7 +260,7 @@ func (r *deadRig) status(id workflow.RunID) workflow.RunStatus {
 // count reads how many runs are so.
 func (r *deadRig) count(e enginetest.Engine, where string) (n int) {
 	r.t.Helper()
-	if err := r.s.DB().QueryRowContext(r.ctx, "SELECT COUNT(*) FROM "+runsTable(e, r.loc)+" WHERE "+where).Scan(&n); err != nil {
+	if err := r.s.DB().QueryRowContext(r.ctx, "SELECT COUNT(*) FROM "+e.Table(r.loc, "runs")+" WHERE "+where).Scan(&n); err != nil {
 		r.t.Fatal(err)
 	}
 	return n
@@ -450,7 +450,7 @@ func (r *pruneRig) holdGroup(table string, run workflow.RunID) (release func()) 
 // childOf makes a run the child of another: Prune reads the parent column.
 func (r *pruneRig) childOf(e enginetest.Engine, parent, child workflow.RunID) {
 	r.t.Helper()
-	q := "UPDATE " + runsTable(e, r.loc) + " SET parent = " + ph(e, 1) + " WHERE id = " + ph(e, 2)
+	q := "UPDATE " + e.Table(r.loc, "runs") + " SET parent = " + ph(e, 1) + " WHERE id = " + ph(e, 2)
 	if _, err := r.s.DB().ExecContext(r.ctx, q, string(parent), string(child)); err != nil {
 		r.t.Fatal(err)
 	}

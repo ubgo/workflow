@@ -213,7 +213,7 @@ func TestAWriteWithABrokenStatement(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			each(t, func(t *testing.T, e enginetest.Engine) {
+			enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 				loc := e.Loc(t)
 				healthy := e.Open(t, loc)
 				good := healthy.Backend()

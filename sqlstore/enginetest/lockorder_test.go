@@ -3,7 +3,6 @@ package enginetest_test
 import (
 	"context"
 	"errors"
-	"os"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -26,10 +25,7 @@ import (
 // aborting one, and the write ran again. The test counts the database's
 // deadlocks across rounds of a cancel racing twenty child ends.
 func TestCancelAndChildEndsTakeOneLockOrder(t *testing.T) {
-	dsn := os.Getenv(enginetest.EnvPostgres)
-	if dsn == "" {
-		t.Skip("needs Postgres (" + enginetest.EnvPostgres + ")")
-	}
+	dsn := enginetest.PostgresDSN(t)
 	const (
 		rounds = 12
 		kids   = 40
@@ -103,7 +99,7 @@ func TestCancelAndChildEndsTakeOneLockOrder(t *testing.T) {
 	}
 	until(t, ctx, "every child to end: cancelled, or done when its end came first", func() bool {
 		var live int
-		err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+runsTable(e, loc)+" WHERE flow = 'lo-kid' AND status NOT IN ('done', 'cancelled')").Scan(&live)
+		err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+e.Table(loc, "runs")+" WHERE flow = 'lo-kid' AND status NOT IN ('done', 'cancelled')").Scan(&live)
 		return err == nil && live == 0
 	})
 	if got := enginetest.Deadlocks() - before; got != 0 {
@@ -115,7 +111,7 @@ func TestCancelAndChildEndsTakeOneLockOrder(t *testing.T) {
 // locked before the run being reset. An ended run below it is only read, so the
 // reset does not wait for the write that holds it.
 func TestResetLocksBelowARunningChild(t *testing.T) {
-	e := pgOnly(t)
+	e := enginetest.PostgresOnly(t)
 	r := newDeadRig(t, e)
 	p := r.running(nil)
 	putChildCall(t, r.ctx, r.be, p, "c#0", journal.KindCall)
@@ -166,7 +162,7 @@ func TestResetLocksBelowARunningChild(t *testing.T) {
 // TestAdmitLocksTheSubtreeFirst (Postgres; design 6.5): a refused admission of a
 // run asked to cancel ends it, and its children are locked before it.
 func TestAdmitLocksTheSubtreeFirst(t *testing.T) {
-	e := pgOnly(t)
+	e := enginetest.PostgresOnly(t)
 	r := newDeadRig(t, e)
 	if err := r.be.SetLimit(r.ctx, "lim", backend.MaxRuns(0)); err != nil {
 		t.Fatal(err)
@@ -203,7 +199,7 @@ func TestAdmitLocksTheSubtreeFirst(t *testing.T) {
 // start's reads of G and D. The start has a question each time; from G as it was
 // and D as it is it would see none.
 func TestReadsWithoutALockAreOneMoment(t *testing.T) {
-	e := pgOnly(t)
+	e := enginetest.PostgresOnly(t)
 	for _, when := range []string{"never", "before", "between", "after"} {
 		r := newDeadRig(t, e)
 		var g, d workflow.RunID
@@ -263,7 +259,7 @@ func TestReadsWithoutALockAreOneMoment(t *testing.T) {
 // while a move looks for the runs of its pin. The move finds it: an operator goes
 // on until the answer is 0.
 func TestAMoveSeesARunThatChangesStatus(t *testing.T) {
-	e := pgOnly(t)
+	e := enginetest.PostgresOnly(t)
 	r := newDeadRig(t, e)
 	c := r.running(nil)
 	id := c.Row.ID
@@ -288,7 +284,7 @@ func TestAMoveSeesARunThatChangesStatus(t *testing.T) {
 // in the next try, so it gets through after all of them, more than the tries a
 // deadlock is given.
 func TestAStartGetsThroughBesideChanges(t *testing.T) {
-	e := pgOnly(t)
+	e := enginetest.PostgresOnly(t)
 	r := newDeadRig(t, e)
 	var below []workflow.RunID
 	x := r.replace(func(old backend.Claimed) {
@@ -317,25 +313,21 @@ func TestAStartGetsThroughBesideChanges(t *testing.T) {
 // the run's row stores an end after the wait, so a prune with a cut-off before
 // the end committed never takes the run.
 func TestEndIsReadAfterTheLock(t *testing.T) {
-	dsn := os.Getenv(enginetest.EnvPostgres)
-	if dsn == "" {
-		t.Skip("needs Postgres (" + enginetest.EnvPostgres + ")")
-	}
-	r := newWakeRig(t, enginetest.Postgres(dsn))
+	r := newWakeRig(t, enginetest.PostgresOnly(t))
 	id := r.create("plan")
 	tx, err := r.s.DB().BeginTx(r.ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(r.ctx, "SELECT id FROM "+runsTable(r.e, r.loc)+" WHERE id = $1 FOR UPDATE", string(id)); err != nil {
+	if _, err := tx.ExecContext(r.ctx, "SELECT id FROM "+r.e.Table(r.loc, "runs")+" WHERE id = $1 FOR UPDATE", string(id)); err != nil {
 		t.Fatal(err)
 	}
 	cancelled := make(chan error, 1)
 	go func() { _, err := r.be.Cancel(r.ctx, id); cancelled <- err }()
 	until(t, r.ctx, "the cancel to wait", func() bool {
 		var n int
-		err := r.s.DB().QueryRowContext(r.ctx, "SELECT COUNT(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%"+runsTable(r.e, r.loc)+"%'").Scan(&n)
+		err := r.s.DB().QueryRowContext(r.ctx, "SELECT COUNT(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%"+r.e.Table(r.loc, "runs")+"%'").Scan(&n)
 		return err == nil && n > 0
 	})
 	waits, err := r.be.Now(r.ctx)

@@ -3,7 +3,6 @@ package enginetest_test
 import (
 	"context"
 	"database/sql"
-	"os"
 	"testing"
 	"time"
 
@@ -19,10 +18,7 @@ import (
 // so it sends the wake notification; a listening worker picks the run up
 // well before its poll.
 func TestUnpauseWakesOtherProcesses(t *testing.T) {
-	dsn := os.Getenv(enginetest.EnvPostgres)
-	if dsn == "" {
-		t.Skip("needs Postgres (" + enginetest.EnvPostgres + ")")
-	}
+	dsn := enginetest.PostgresDSN(t)
 	e := enginetest.Postgres(dsn)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()

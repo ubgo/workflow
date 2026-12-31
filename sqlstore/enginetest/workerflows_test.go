@@ -51,7 +51,7 @@ func TestFlowsThroughAWorker(t *testing.T) {
 			return workedStore{InlineStore: c.memory.Inline(), be: namedMemory{c.memory}, close: func() error { return nil }}
 		}))
 	})
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		flowsThroughAWorker(t, workerHarness(func(t *testing.T, c *workedCase) workedStore {
 			if c.loc == "" {
 				c.loc = e.Loc(t)

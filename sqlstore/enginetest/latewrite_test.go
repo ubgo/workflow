@@ -51,7 +51,7 @@ func TestALateWriteOnARunACallerCancelled(t *testing.T) {
 		clk := clock.NewFake(time.Date(2027, 1, 4, 9, 0, 0, 0, time.UTC))
 		check(t, memory.New(memory.WithClock(clk)), clk)
 	})
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		clk := clock.NewFake(time.Date(2027, 1, 4, 9, 0, 0, 0, time.UTC))
 		check(t, e.Open(t, e.Loc(t), sqlstore.WithClock(clk)).Backend(), clk)
 	})
@@ -106,7 +106,7 @@ func TestALateWriteOnARunItsClaimCancelled(t *testing.T) {
 		clk := clock.NewFake(time.Date(2027, 1, 4, 9, 0, 0, 0, time.UTC))
 		check(t, memory.New(memory.WithClock(clk)), clk)
 	})
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		clk := clock.NewFake(time.Date(2027, 1, 4, 9, 0, 0, 0, time.UTC))
 		check(t, e.Open(t, e.Loc(t), sqlstore.WithClock(clk)).Backend(), clk)
 	})
@@ -115,7 +115,7 @@ func TestALateWriteOnARunItsClaimCancelled(t *testing.T) {
 // TestALateWriteOnAnInlineRunThatWasCancelled is the same with RunInline's calls:
 // the next process ends the run, and the first one goes on.
 func TestALateWriteOnAnInlineRunThatWasCancelled(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx, loc := context.Background(), e.Loc(t)
 		first, next := e.Open(t, loc), e.Open(t, loc)
 		req := journal.BeginRequest{Run: "o", Flow: "order", Version: 1, Input: []byte(`1`), InputFP: "f", Now: time.Now(), Inline: true}

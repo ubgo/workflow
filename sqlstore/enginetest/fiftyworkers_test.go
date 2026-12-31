@@ -132,7 +132,7 @@ func TestFiftyWorkers(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs thousands of runs; not in -short")
 	}
-	each(t, fifty)
+	enginetest.Each(t, fifty)
 }
 
 func fifty(t *testing.T, e enginetest.Engine) {
@@ -271,7 +271,7 @@ func sampleSlots(t *testing.T, ctx context.Context, db *sql.DB, e enginetest.Eng
 	t.Helper()
 	q := fmt.Sprintf("SELECT l.lkey, l.held, COUNT(r.id), COALESCE(SUM(CASE WHEN r.status <> 'running' THEN 1 ELSE 0 END), 0)"+
 		" FROM %s l LEFT JOIN %s k ON k.key_hash = l.key_hash AND k.held = 1 LEFT JOIN %s r ON r.id = k.run GROUP BY l.lkey, l.held",
-		tableName(e, loc, "limits"), tableName(e, loc, "run_limits"), runsTable(e, loc))
+		e.Table(loc, "limits"), e.Table(loc, "run_limits"), e.Table(loc, "runs"))
 	rows, err := db.QueryContext(ctx, q)
 	if err != nil {
 		t.Fatal(err)
@@ -304,11 +304,11 @@ func sampleSlots(t *testing.T, ctx context.Context, db *sql.DB, e enginetest.Eng
 
 // liveRuns counts the runs that are not done.
 func liveRuns(t *testing.T, ctx context.Context, db *sql.DB, e enginetest.Engine, loc string) int {
-	return countOf(t, ctx, db, "SELECT COUNT(*) FROM "+runsTable(e, loc)+" WHERE status <> 'done'")
+	return countOf(t, ctx, db, "SELECT COUNT(*) FROM "+e.Table(loc, "runs")+" WHERE status <> 'done'")
 }
 
 func heldSlots(t *testing.T, ctx context.Context, db *sql.DB, e enginetest.Engine, loc string) int {
-	return countOf(t, ctx, db, "SELECT COALESCE(SUM(held), 0) FROM "+tableName(e, loc, "limits"))
+	return countOf(t, ctx, db, "SELECT COALESCE(SUM(held), 0) FROM "+e.Table(loc, "limits"))
 }
 
 func countOf(t *testing.T, ctx context.Context, db *sql.DB, q string) (n int) {

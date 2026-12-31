@@ -30,7 +30,7 @@ func createRuns(t *testing.T, be *sqlstore.Backend, runs ...backend.NewRun) {
 // TestCancelMatchingInChunks: CancelMatching cancels every matching run
 // across its chunks, and no more than Limit when one is given (once, it cancelled every match in one transaction).
 func TestCancelMatchingInChunks(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx := context.Background()
 		be := e.Open(t, e.Loc(t)).Backend()
 		var runs []backend.NewRun
@@ -61,7 +61,7 @@ func TestMeasureQueryByLabelReadsTheIndex(t *testing.T) {
 	if os.Getenv(envMeasure) == "" {
 		t.Skip(envMeasure + " is not set")
 	}
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 		defer cancel()
 		loc := e.Loc(t)
@@ -87,9 +87,9 @@ func TestMeasureQueryByLabelReadsTheIndex(t *testing.T) {
 		}
 		base := measure()
 		n := scaleN()
-		cloneRun(t, s, runsTable(e, loc), string(tmpl.ID), n)
+		cloneRun(t, s, e.Table(loc, "runs"), string(tmpl.ID), n)
 		if e.Name == "postgres" { // what autovacuum does soon after: until then a connection keeps the plan it made for a tiny table
-			if _, err := s.DB().ExecContext(ctx, "ANALYZE "+runsTable(e, loc)); err != nil {
+			if _, err := s.DB().ExecContext(ctx, "ANALYZE "+e.Table(loc, "runs")); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -128,7 +128,7 @@ func TestQueryTakesNoWriteLock(t *testing.T) {
 // TestReadsDoNotWrite: reading a run (its snapshot, input and view) takes
 // no write lock and writes nothing, so readers never queue behind workers.
 func TestReadsDoNotWrite(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx := context.Background()
 		loc := e.Loc(t)
 		s := e.Open(t, loc)

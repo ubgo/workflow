@@ -18,7 +18,7 @@ import (
 // many goroutines; afterwards a write must still go through at once. A
 // write cut short by its caller's ctx must never leave the database locked.
 func TestCancelledWritesFreeTheStore(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		be := e.Open(t, e.Loc(t)).Backend()
 		var wg sync.WaitGroup
 		for g := range 8 {

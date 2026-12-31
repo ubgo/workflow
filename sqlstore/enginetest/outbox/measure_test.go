@@ -65,7 +65,7 @@ func TestMeasureClaim(t *testing.T) {
 	if os.Getenv(envMeasure) == "" {
 		t.Skip(envMeasure + " is not set")
 	}
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newRig(t, e)
 		r.backlog(t, ship.Name(), "routed-", 100000)
 		relay, err := r.ob.NewRelay(r.eng, []outbox.Route{outbox.Target(ship)}, outbox.WithBatchSize(10), outbox.WithBackoff(0, 0))
@@ -74,7 +74,7 @@ func TestMeasureClaim(t *testing.T) {
 		}
 		t.Logf("100,000 routed due entries: one flush of 10 takes %s", r.flushTime(t, relay))
 	})
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newRig(t, e)
 		r.backlog(t, other.Name(), "unrouted-", 100000)
 		r.backlog(t, ship.Name(), "routed-", 50)

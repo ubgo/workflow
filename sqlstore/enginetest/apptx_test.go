@@ -61,13 +61,13 @@ func startFamily(t *testing.T, ctx context.Context, be *sqlstore.Backend) (paren
 // with the app's own row; a lease that is no longer the run's changes
 // nothing.
 func TestSettleTx(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		loc := e.Loc(t)
 		s := e.Open(t, loc)
 		be, db := s.Backend(), s.DB()
-		app := tableName(e, loc, "app_orders") // under the test's prefix, so it is dropped with it
+		app := e.Table(loc, "app_orders") // under the test's prefix, so it is dropped with it
 		if _, err := db.ExecContext(ctx, "CREATE TABLE "+app+" (id INTEGER)"); err != nil {
 			t.Fatal(err)
 		}
@@ -158,7 +158,7 @@ func (b *claimsUnderWay) beside(t *testing.T, ctx context.Context, e enginetest.
 // transaction is open: on Postgres it finds nothing, on SQLite it waits for the
 // file's one write lock.
 func TestStartTxAnnouncesNothing(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		var (
@@ -236,7 +236,7 @@ func TestStartTxAnnouncesNothing(t *testing.T) {
 
 // TestAbilitiesOfTheStore: the store claims each ability it has.
 func TestAbilitiesOfTheStore(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		be := e.Open(t, e.Loc(t)).Backend()
 		for _, c := range []backend.Capability{backend.CapTx, backend.CapLimits, backend.CapQuery, backend.CapPrune, backend.CapPause, backend.CapSchedules, backend.CapNodes} {
 			if !be.Has(c) {
@@ -250,7 +250,7 @@ func TestAbilitiesOfTheStore(t *testing.T) {
 // that holds the key, also one the same transaction made, and the transaction
 // goes on.
 func TestKeyConflictInTheAppsTransaction(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		s := e.Open(t, e.Loc(t))
 		eng := engine.New(s.Backend(), engine.Logger(nil))
 		fl := workflow.Define("kc", func(_ workflow.Ctx, in string) (string, error) { return in, nil })
@@ -286,7 +286,7 @@ func TestKeyConflictInTheAppsTransaction(t *testing.T) {
 // every connection of the pool start runs in them, though the store has never
 // read the database's clock: nothing of StartTx uses a second connection.
 func TestStartTxNeedsOneConnection(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		conns := 1
 		if e.Name == "postgres" {
 			conns = 3

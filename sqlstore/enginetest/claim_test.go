@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/url"
-	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -26,7 +25,7 @@ import (
 // the same moment, and nine runs are due. Each gets one: a claim locks no more
 // runs than it takes, and looks past the ones the others have.
 func TestIdleClaimsShareTheDueRuns(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		const workers, rounds = 9, 12
 		ctx, loc := t.Context(), e.Loc(t)
 		var bes []backend.Backend
@@ -73,7 +72,7 @@ func TestIdleClaimsShareTheDueRuns(t *testing.T) {
 // does not hold. A claim must still find the one run it can open behind
 // them, never read a fixed number of the oldest rows and come back empty.
 func TestClaimSkipsRunsItCannotOpen(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		clk := clock.NewFake(time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC))
@@ -157,19 +156,11 @@ func pauseRacesCreate(t *testing.T, e enginetest.Engine) {
 	}
 }
 
-func enginetestDSN(t *testing.T) string {
-	dsn := os.Getenv(enginetest.EnvPostgres)
-	if dsn == "" {
-		t.Skip(enginetest.EnvPostgres + " is not set")
-	}
-	return dsn
-}
-
 // TestCreatedRunIsDueAtOnce: a run created due now is claimable by the very
 // next claim, which reads the database's clock. The store's own estimate of
 // that clock must never put the run a little in the future.
 func TestCreatedRunIsDueAtOnce(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx := context.Background()
 		be := e.Open(t, e.Loc(t)).Backend()
 		for i := range 200 {
@@ -193,7 +184,7 @@ func TestCreatedRunIsDueAtOnce(t *testing.T) {
 // limits its starts with SkipWhenFull refuses such a start, since judging
 // it needs the body, unless the library made the start.
 func TestVersionZeroStartTakesDefaults(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx := context.Background()
 		be := e.Open(t, e.Loc(t)).Backend()
 		req := claimOf("plain", 1)
@@ -245,7 +236,7 @@ func TestVersionZeroStartTakesDefaults(t *testing.T) {
 // request settles the run cancelled and keeps its token. The old lease must
 // not admit it any more, nor bring it back queued.
 func TestAdmitNeedsARunningRun(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx := context.Background()
 		clk := clock.NewFake(time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC))
 		be := e.Open(t, e.Loc(t), sqlstore.WithClock(clk)).Backend()
@@ -283,7 +274,7 @@ func TestAdmitNeedsARunningRun(t *testing.T) {
 // parent, whose row does not decode. The claim passes over the run and takes
 // the healthy one behind it, at once and at every later claim.
 func TestClaimPassesOverARunWithABadRelative(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		loc := e.Loc(t)
@@ -297,7 +288,7 @@ func TestClaimPassesOverARunWithABadRelative(t *testing.T) {
 		if _, err := be.Cancel(ctx, kid.Row.ID); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.DB().ExecContext(ctx, "UPDATE "+runsTable(e, loc)+" SET state = "+ph(e, 1)+" WHERE id = "+ph(e, 2), []byte("not json"), string(parent)); err != nil {
+		if _, err := s.DB().ExecContext(ctx, "UPDATE "+e.Table(loc, "runs")+" SET state = "+ph(e, 1)+" WHERE id = "+ph(e, 2), []byte("not json"), string(parent)); err != nil {
 			t.Fatal(err)
 		}
 		for i := range 2 {
@@ -318,7 +309,7 @@ func TestClaimPassesOverARunWithABadRelative(t *testing.T) {
 // histories, the planner takes any list of runs for most of the table of records.
 // A claim still reads the records of its own runs alone.
 func TestAClaimReadsNoOtherRunsRecords(t *testing.T) {
-	e := pgOnly(t)
+	e := enginetest.PostgresOnly(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	loc := e.Loc(t)
@@ -395,7 +386,7 @@ func (*rowWrites) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndDat
 // TestAClaimWritesLargeRunsInParts (Postgres): a claim writes its rows together,
 // but not many large inputs in one statement, which the driver would copy whole.
 func TestAClaimWritesLargeRunsInParts(t *testing.T) {
-	e := pgOnly(t)
+	e := enginetest.PostgresOnly(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	loc := e.Loc(t)

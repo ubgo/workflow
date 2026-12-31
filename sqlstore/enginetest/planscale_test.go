@@ -3,7 +3,6 @@ package enginetest_test
 import (
 	"context"
 	"database/sql"
-	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -22,11 +21,7 @@ import (
 // every end, but only once autovacuum had analyzed it, so a large fan-out was
 // fast in one run and ran past its leases in the next.
 func TestSettleReadsNoWholeTable(t *testing.T) {
-	dsn := os.Getenv(enginetest.EnvPostgres)
-	if dsn == "" {
-		t.Skip("needs Postgres (" + enginetest.EnvPostgres + ")")
-	}
-	e := enginetest.Postgres(dsn)
+	e := enginetest.PostgresOnly(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	loc := e.Loc(t)
@@ -53,7 +48,7 @@ func TestSettleReadsNoWholeTable(t *testing.T) {
 		t.Fatalf("claim: %d runs, %v", len(first), err)
 	}
 	settle(first)
-	runs := runsTable(e, loc)
+	runs := e.Table(loc, "runs")
 	// 5,000 ended children of the run that ended, copies of it.
 	if _, err := db.ExecContext(ctx, "INSERT INTO "+runs+" SELECT (jsonb_populate_record(r, jsonb_build_object('id', 'kid-' || g, 'parent', '"+string(first[0].Row.ID)+"'))).* FROM "+
 		runs+" r, generate_series(1, 5000) g WHERE r.id = $1", string(first[0].Row.ID)); err != nil {
@@ -89,7 +84,7 @@ func TestSettleReadsNoWholeTable(t *testing.T) {
 // transaction can lease well inside a lease takes a part of them, and the
 // next claims take the rest, each run once.
 func TestClaimIsBounded(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		be := e.Open(t, e.Loc(t)).Backend()
@@ -132,10 +127,10 @@ func TestClaimIsBounded(t *testing.T) {
 // moment, with fresh statistics. The claim's and the prune's query take their
 // few from the index, sorted by it, and scan nothing.
 func TestClaimAndPruneReadNoBacklog(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newPruneRig(t, e)
 		tmpl := r.done("", false)
-		runs := runsTable(e, r.loc)
+		runs := e.Table(r.loc, "runs")
 		cloneRun(t, r.s, runs, string(tmpl), 30000)
 		db := r.s.DB()
 		exec := func(q string) {

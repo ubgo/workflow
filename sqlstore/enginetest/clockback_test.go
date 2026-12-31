@@ -65,7 +65,7 @@ func TestClockGoesBack(t *testing.T) {
 	if testing.Short() {
 		t.Skip("waits out real leases; not in -short")
 	}
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		t.Run("a renewed lease holds", func(t *testing.T) { t.Parallel(); backHolds(t, e) })
 		t.Run("the fence comes in time", func(t *testing.T) { t.Parallel(); backFence(t, e) })
 		t.Run("ticks fire once", func(t *testing.T) { t.Parallel(); backTicks(t, e) })
@@ -250,7 +250,7 @@ func backTicks(t *testing.T, e enginetest.Engine) {
 	}
 	s := e.Open(t, loc)
 	runs := func() (ticks, made []time.Time) {
-		rows, err := s.DB().QueryContext(ctx, "SELECT tick, created_at FROM "+runsTable(e, loc)+" WHERE flow = 'back-tick' ORDER BY tick")
+		rows, err := s.DB().QueryContext(ctx, "SELECT tick, created_at FROM "+e.Table(loc, "runs")+" WHERE flow = 'back-tick' ORDER BY tick")
 		if err != nil {
 			t.Fatal(err)
 		}

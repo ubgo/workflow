@@ -19,7 +19,7 @@ import (
 // TestADeepDeadFamilyEnds (design 6.5): a dead run whose one child waits for
 // 450 of its own. All end, and each end is answered once.
 func TestADeepDeadFamilyEnds(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newDeadRig(t, e)
 		top, _, _ := r.between(450)
 		r.die(top.Row.ID)
@@ -47,7 +47,7 @@ func TestADeepDeadFamilyEnds(t *testing.T) {
 // stops. What it did stays, and the run between, all but due, is handed to no
 // worker, resumed or not, until the dead run ends and it with it.
 func TestARunBetweenIsNotTaken(t *testing.T) {
-	e := pgOnly(t)
+	e := enginetest.PostgresOnly(t)
 	r := newDeadRig(t, e)
 	top, mid, kids := r.between(450)
 	r.die(top.Row.ID)
@@ -92,7 +92,7 @@ func TestARunBetweenIsNotTaken(t *testing.T) {
 // TestADeadRunStaysTaken: the children of Calls write their parent when they
 // end. The claim that works on the dead run has it to itself all the same.
 func TestADeadRunStaysTaken(t *testing.T) {
-	e := pgOnly(t)
+	e := enginetest.PostgresOnly(t)
 	r := newDeadRig(t, e)
 	top := r.running(nil)
 	var kids []backend.NewRun
@@ -123,7 +123,7 @@ func TestADeadRunStaysTaken(t *testing.T) {
 // or are detached, are in other hands. The dead run ends beside them at once,
 // a small family and a large one.
 func TestADeadEndTouchesNoOtherChild(t *testing.T) {
-	e := pgOnly(t)
+	e := enginetest.PostgresOnly(t)
 	for _, n := range []int{3, 250} {
 		r := newDeadRig(t, e)
 		top := r.running(nil)
@@ -150,12 +150,12 @@ func TestADeadEndTouchesNoOtherChild(t *testing.T) {
 // TestADeadEndPassesOverARestartedChild: live children that another call of
 // the parent started since are not the dead run's to cancel, few or many.
 func TestADeadEndPassesOverARestartedChild(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		for _, n := range []int{3, 250} {
 			r := newDeadRig(t, e)
 			top := r.running(nil)
 			r.spawn(top, "m#0", n, nil)
-			runs := runsTable(e, r.loc)
+			runs := e.Table(r.loc, "runs")
 			rows, err := r.s.DB().QueryContext(r.ctx, "SELECT id, state FROM "+runs+" WHERE flow = 'kids'")
 			if err != nil {
 				t.Fatal(err)
@@ -191,7 +191,7 @@ func TestADeadEndPassesOverARestartedChild(t *testing.T) {
 // TestADeadEndNeedsNoRoomForWork (Postgres; design 6.5): work fills its part
 // of the pool. The end of a large family uses the claims' reserve throughout.
 func TestADeadEndNeedsNoRoomForWork(t *testing.T) {
-	e := pgOnly(t)
+	e := enginetest.PostgresOnly(t)
 	r := newDeadRig(t, e)
 	top := r.running(nil)
 	r.spawn(top, "m#0", 250, nil)
@@ -230,7 +230,7 @@ func TestADeadEndNeedsNoRoomForWork(t *testing.T) {
 // run ends in the app's transaction, still open. A prune takes the other
 // finished run at once, and that one once the child's end is in.
 func TestPruneLeavesAGroupInOtherHands(t *testing.T) {
-	r := newDeadRig(t, pgOnly(t))
+	r := newDeadRig(t, enginetest.PostgresOnly(t))
 	a, _ := r.ending()
 	r.finish(r.running(nil))
 	r.clk.Advance(time.Hour)
@@ -269,7 +269,7 @@ func TestPruneLeavesAGroupInOtherHands(t *testing.T) {
 // stopped by a trigger, has its group when a detached child ends, the group's
 // last one or not. The child's end is kept, and nothing of the group is left.
 func TestAChildEndsBesideItsParentsPrune(t *testing.T) {
-	e := pgOnly(t)
+	e := enginetest.PostgresOnly(t)
 	for _, last := range []bool{false, true} {
 		t.Run("last="+strconv.FormatBool(last), func(t *testing.T) {
 			r := newDeadRig(t, e)
@@ -311,7 +311,7 @@ func TestAChildEndsBesideItsParentsPrune(t *testing.T) {
 // and as many live ones of another flow, analyzed. Asking for the pin's live
 // runs, and moving them, reads neither.
 func TestLiveAndMoveReadOnePin(t *testing.T) {
-	r := newPruneRig(t, pgOnly(t))
+	r := newPruneRig(t, enginetest.PostgresOnly(t))
 	done := r.done("", false)
 	runs, db := r.loc+"runs", r.s.DB()
 	db.SetMaxOpenConns(1)
@@ -349,7 +349,7 @@ func TestLiveAndMoveReadOnePin(t *testing.T) {
 // than one claim can end in its time. Each claim keeps what it did and still
 // hands out the worker's own run, and every end is answered once.
 func TestAWideDeadFamilyEnds(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newDeadRig(t, e)
 		const n = 2000
 		p := r.running(nil)

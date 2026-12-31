@@ -20,7 +20,7 @@ import (
 // operator's reset and give-back are refused with ErrLeaseLost and change
 // nothing.
 func TestOperatorLeaseEndFreesTheKey(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx := context.Background()
 		clk := clock.NewFake(time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC))
 		be := e.Open(t, e.Loc(t), sqlstore.WithClock(clk)).Backend()
@@ -101,7 +101,7 @@ func TestOperatorLeaseEndFreesTheKey(t *testing.T) {
 // it like a worker's would: its due time passing under that lease does not
 // let a worker claim it until the lease ends.
 func TestOperatorHoldsAWaitingRun(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx := context.Background()
 		clk := clock.NewFake(time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC))
 		be := e.Open(t, e.Loc(t), sqlstore.WithClock(clk)).Backend()
@@ -138,7 +138,7 @@ func TestOperatorHoldsAWaitingRun(t *testing.T) {
 // saved no call neither moves nor waits for one that did (on Postgres another
 // client holds its row).
 func TestMoveMatchingLeavesOthersAlone(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newWakeRig(t, e)
 		saved := r.create("plan")
 		cs := r.claim(1, "plan")
@@ -156,7 +156,7 @@ func TestMoveMatchingLeavesOthersAlone(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer tx.Rollback()
-			if _, err := tx.ExecContext(r.ctx, "SELECT id FROM "+runsTable(e, r.loc)+" WHERE id = $1 FOR UPDATE", string(saved)); err != nil {
+			if _, err := tx.ExecContext(r.ctx, "SELECT id FROM "+e.Table(r.loc, "runs")+" WHERE id = $1 FOR UPDATE", string(saved)); err != nil {
 				t.Fatal(err)
 			}
 		}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"math"
-	"os"
 	"slices"
 	"strconv"
 	"sync"
@@ -56,7 +55,7 @@ func TestRefusedWaiterPassesTheWakeOn(t *testing.T) {
 			r.settle(c, journal.Settlement{Status: journal.RunFailed, Err: &journal.SavedError{Msg: "no"}})
 		},
 	}
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		for name, leave := range leaves {
 			t.Run(name, func(t *testing.T) {
 				r := newWakeRig(t, e)
@@ -100,7 +99,7 @@ func TestRefusedWaiterPassesTheWakeOn(t *testing.T) {
 // stand first in line for a key; a freed slot still reaches the waiter behind
 // them that a worker does serve.
 func TestUnservedWaitersHideNoOther(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newWakeRig(t, e)
 		h := r.holder("plan", append(times(20, "front"), "behind")...)
 		r.settle(h, doneSettle)
@@ -116,11 +115,7 @@ func TestUnservedWaitersHideNoOther(t *testing.T) {
 // ends. Whichever commits first, a waiter is claimable after both. A trigger
 // stops the unpause's judging statement until the end is over or waits.
 func TestUnpauseRacesTheEndOfAHolder(t *testing.T) {
-	dsn := os.Getenv(enginetest.EnvPostgres)
-	if dsn == "" {
-		t.Skip("needs Postgres (" + enginetest.EnvPostgres + ")")
-	}
-	r := newWakeRig(t, enginetest.Postgres(dsn))
+	r := newWakeRig(t, enginetest.PostgresOnly(t))
 	h := r.holder("other", "plan", "plan")
 	if err := r.be.SetPaused(r.ctx, backend.PauseTarget{Flow: "plan"}, true); err != nil {
 		t.Fatal(err)
@@ -148,7 +143,7 @@ func TestUnpauseRacesTheEndOfAHolder(t *testing.T) {
 // TestSameKeyTwiceIsOneSlot: a start that names one limit key twice is made,
 // and its admission takes one slot.
 func TestSameKeyTwiceIsOneSlot(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newWakeRig(t, e)
 		nr := planRun()
 		nr.Limits = []journal.LimitKey{{Key: "ws", Max: 1}, {Key: "ws", Max: 1}}
@@ -170,10 +165,7 @@ func TestSameKeyTwiceIsOneSlot(t *testing.T) {
 // the key are cancelled all at once, and more are signalled and cancelled one
 // by one. No write is aborted for a deadlock, and every cancel is done.
 func TestWaitersWritesTakeOneLockOrder(t *testing.T) {
-	dsn := os.Getenv(enginetest.EnvPostgres)
-	if dsn == "" {
-		t.Skip("needs Postgres (" + enginetest.EnvPostgres + ")")
-	}
+	dsn := enginetest.PostgresDSN(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 80*time.Second)
 	defer cancel()
 	r := newWakeRig(t, enginetest.Postgres(dsn))
@@ -234,18 +226,14 @@ func TestWaitersWritesTakeOneLockOrder(t *testing.T) {
 // back, so it never wakes the key itself. The holder's end does not wait for
 // it, and a later claim takes the waiter.
 func TestPassedOverWaiterIsWokenLater(t *testing.T) {
-	dsn := os.Getenv(enginetest.EnvPostgres)
-	if dsn == "" {
-		t.Skip("needs Postgres (" + enginetest.EnvPostgres + ")")
-	}
-	r := newWakeRig(t, enginetest.Postgres(dsn))
+	r := newWakeRig(t, enginetest.PostgresOnly(t))
 	h := r.holder("other", "plan")
 	tx, err := r.s.DB().BeginTx(r.ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(r.ctx, "SELECT id FROM "+runsTable(r.e, r.loc)+" WHERE flow = 'plan' FOR UPDATE"); err != nil {
+	if _, err := tx.ExecContext(r.ctx, "SELECT id FROM "+r.e.Table(r.loc, "runs")+" WHERE flow = 'plan' FOR UPDATE"); err != nil {
 		t.Fatal(err)
 	}
 	began := time.Now()
@@ -273,10 +261,10 @@ func TestPassedOverWaiterIsWokenLater(t *testing.T) {
 // TestUnreadableWaitersHideNoOther (design 6.4, 6.8): the first twelve waiters
 // of a key cannot be read; the healthy one behind them gets the freed slot.
 func TestUnreadableWaitersHideNoOther(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newWakeRig(t, e)
 		h := r.holder("other", append(times(12, "plan"), "plan")...)
-		table := runsTable(e, r.loc)
+		table := e.Table(r.loc, "runs")
 		q := "UPDATE " + table + " SET state = " + ph(e, 1) + " WHERE flow = 'plan' AND wake_at < (SELECT MAX(wake_at) FROM " + table + " WHERE flow = 'plan')"
 		if _, err := r.s.DB().ExecContext(r.ctx, q, []byte("not json")); err != nil {
 			t.Fatal(err)
@@ -298,7 +286,7 @@ func TestUnreadableWaitersHideNoOther(t *testing.T) {
 // saves it in a form this release cannot read, and dies. The claim that passes
 // over the run after its lease gives the slot to the next waiter.
 func TestAnUnreadableRunLeavesItsOffer(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		clk := clock.NewFake(time.Date(2027, 1, 4, 9, 0, 0, 0, time.UTC))
 		r := newWakeRig(t, e, sqlstore.WithClock(clk))
 		h := r.holder("other", "plan", "plan")
@@ -307,7 +295,7 @@ func TestAnUnreadableRunLeavesItsOffer(t *testing.T) {
 		if len(dead) != 1 {
 			t.Fatalf("a claim took %d waiters for one slot", len(dead))
 		}
-		q := "UPDATE " + runsTable(e, r.loc) + " SET state = " + ph(e, 1) + " WHERE id = " + ph(e, 2)
+		q := "UPDATE " + e.Table(r.loc, "runs") + " SET state = " + ph(e, 1) + " WHERE id = " + ph(e, 2)
 		if _, err := r.s.DB().ExecContext(r.ctx, q, []byte("not json"), string(dead[0].Row.ID)); err != nil {
 			t.Fatal(err)
 		}
@@ -323,13 +311,9 @@ func TestAnUnreadableRunLeavesItsOffer(t *testing.T) {
 // held by another write while a slot is offered, so the second waiter gets the
 // offer, and that write rolls back before the offers too many are taken back.
 func TestAWaiterLetGoInBetweenLosesNoOffer(t *testing.T) {
-	dsn := os.Getenv(enginetest.EnvPostgres)
-	if dsn == "" {
-		t.Skip("needs Postgres (" + enginetest.EnvPostgres + ")")
-	}
-	r := newWakeRig(t, enginetest.Postgres(dsn))
+	r := newWakeRig(t, enginetest.PostgresOnly(t))
 	r.holder("other", "plan", "plan")
-	table := runsTable(r.e, r.loc)
+	table := r.e.Table(r.loc, "runs")
 	offered, goOn := stopWrites(t, r.ctx, r.s.DB(), r.loc, "BEFORE UPDATE OF claim_at", "WHEN (NEW.flow = 'plan' AND OLD.claim_at IS NULL AND NEW.blocked IS NOT NULL)")
 	tx, err := r.s.DB().BeginTx(r.ctx, nil)
 	if err != nil {
@@ -357,7 +341,7 @@ func TestAWaiterLetGoInBetweenLosesNoOffer(t *testing.T) {
 // TestACancelledUnreadableRunLeavesItsOffer: as above, but a cancel was asked of
 // the run, so no claim takes it, and its end fails while nobody can read it.
 func TestACancelledUnreadableRunLeavesItsOffer(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		clk := clock.NewFake(time.Date(2027, 1, 4, 9, 0, 0, 0, time.UTC))
 		r := newWakeRig(t, e, sqlstore.WithClock(clk))
 		h := r.holder("other", "plan", "plan")
@@ -369,7 +353,7 @@ func TestACancelledUnreadableRunLeavesItsOffer(t *testing.T) {
 		if _, err := r.be.Cancel(r.ctx, dead[0].Row.ID); err != nil {
 			t.Fatal(err)
 		}
-		q := "UPDATE " + runsTable(e, r.loc) + " SET state = " + ph(e, 1) + " WHERE id = " + ph(e, 2)
+		q := "UPDATE " + e.Table(r.loc, "runs") + " SET state = " + ph(e, 1) + " WHERE id = " + ph(e, 2)
 		if _, err := r.s.DB().ExecContext(r.ctx, q, []byte("not json"), string(dead[0].Row.ID)); err != nil {
 			t.Fatal(err)
 		}
@@ -384,11 +368,7 @@ func TestACancelledUnreadableRunLeavesItsOffer(t *testing.T) {
 // them): with 400 runs waiting for a key whose cap was lifted, an admission
 // makes the next one due and writes to no other.
 func TestALiftedCapWritesEachWaiterOnce(t *testing.T) {
-	dsn := os.Getenv(enginetest.EnvPostgres)
-	if dsn == "" {
-		t.Skip("needs Postgres (" + enginetest.EnvPostgres + ")")
-	}
-	r := newWakeRig(t, enginetest.Postgres(dsn))
+	r := newWakeRig(t, enginetest.PostgresOnly(t))
 	r.holder("other", times(400, "plan")...)
 	if err := r.be.SetLimit(r.ctx, "ws", backend.NoLimit); err != nil {
 		t.Fatal(err)
@@ -398,7 +378,7 @@ func TestALiftedCapWritesEachWaiterOnce(t *testing.T) {
 		t.Fatalf("a claim took %d waiters, want 1, admitted under no limit", len(cs))
 	}
 	var n int
-	q := "SELECT COUNT(*) FROM " + runsTable(r.e, r.loc) + " WHERE blocked IS NOT NULL AND xmin = (SELECT xmin FROM " + runsTable(r.e, r.loc) + " WHERE id = $1)"
+	q := "SELECT COUNT(*) FROM " + r.e.Table(r.loc, "runs") + " WHERE blocked IS NOT NULL AND xmin = (SELECT xmin FROM " + r.e.Table(r.loc, "runs") + " WHERE id = $1)"
 	if err := r.s.DB().QueryRowContext(r.ctx, q, string(cs[0].Row.ID)).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
@@ -411,7 +391,7 @@ func TestALiftedCapWritesEachWaiterOnce(t *testing.T) {
 // the runs below it wait for a slot of a key, and stay held down, since one below
 // them cannot be read. The freed slot goes to the run of another tree.
 func TestHeldDownRunsTakeNoWake(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		for _, broken := range []bool{false, true} {
 			r := newDeadRig(t, e)
 			claim := func(n int, flow string) []backend.Claimed {
@@ -468,7 +448,7 @@ func TestHeldDownRunsTakeNoWake(t *testing.T) {
 			}
 			r.die(top.Row.ID)
 			if broken {
-				if _, err := r.s.DB().Exec("UPDATE "+runsTable(e, r.loc)+" SET state = "+ph(e, 1)+" WHERE id = "+ph(e, 2), []byte("{"), string(slices.Max(kids))); err != nil {
+				if _, err := r.s.DB().Exec("UPDATE "+e.Table(r.loc, "runs")+" SET state = "+ph(e, 1)+" WHERE id = "+ph(e, 2), []byte("{"), string(slices.Max(kids))); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -501,7 +481,7 @@ func TestHeldDownRunsTakeNoWake(t *testing.T) {
 // TestHeldDownOnce (Postgres; design 6.9): a claim that finds a dead family again
 // does not write the runs it holds down already.
 func TestHeldDownOnce(t *testing.T) {
-	e := pgOnly(t)
+	e := enginetest.PostgresOnly(t)
 	r := newDeadRig(t, e)
 	top, mid, kids := r.between(450)
 	r.die(top.Row.ID)

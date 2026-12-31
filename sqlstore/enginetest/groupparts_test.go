@@ -3,7 +3,6 @@ package enginetest_test
 import (
 	"context"
 	"errors"
-	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -26,7 +25,7 @@ const partsKids = 130
 // close when the other part fills, and it closes once, with the ends of
 // their second try, when they end again.
 func TestTakeBackFromAFullPart(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		loc := e.Loc(t)
@@ -73,10 +72,10 @@ func TestTakeBackFromAFullPart(t *testing.T) {
 		type counts struct{ part0, part1, filled, closed int }
 		read := func() (c counts) {
 			t.Helper()
-			p := tableName(e, loc, "group_parts")
+			p := e.Table(loc, "group_parts")
 			id := string(h.Ref().ID)
 			q := "SELECT COALESCE((SELECT ended FROM " + p + " WHERE parent = '" + id + "' AND part = 0), 0), COALESCE((SELECT ended FROM " + p + " WHERE parent = '" + id +
-				"' AND part = 1), 0), COALESCE(MAX(filled), 0), COALESCE(MAX(closed), 0) FROM " + tableName(e, loc, "groups") + " WHERE parent = '" + id + "'"
+				"' AND part = 1), 0), COALESCE(MAX(filled), 0), COALESCE(MAX(closed), 0) FROM " + e.Table(loc, "groups") + " WHERE parent = '" + id + "'"
 			if err := db.QueryRowContext(ctx, q).Scan(&c.part0, &c.part1, &c.filled, &c.closed); err != nil {
 				t.Fatal(err)
 			}
@@ -94,7 +93,7 @@ func TestTakeBackFromAFullPart(t *testing.T) {
 		}
 		reach("part 0 full", counts{65, 0, 1, 0})
 		var failed []workflow.RunID
-		rows, err := db.QueryContext(ctx, "SELECT id FROM "+runsTable(e, loc)+" WHERE flow = 'part-kid' AND status = 'failed'")
+		rows, err := db.QueryContext(ctx, "SELECT id FROM "+e.Table(loc, "runs")+" WHERE flow = 'part-kid' AND status = 'failed'")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -135,7 +134,7 @@ func TestTakeBackFromAFullPart(t *testing.T) {
 // close, every parent gets one Done with an end for every child, and a
 // child's end in it is the resumed one exactly when the resume was accepted.
 func TestGroupsCloseOnceUnderRaces(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		const bad = 4
 		parents := 6
 		if e.Name == "sqlite" {
@@ -324,7 +323,7 @@ func countingParent(name string, kid workflow.Flow[int, int]) workflow.Flow[int,
 // closes exactly once, with every child's end; a reset that was accepted
 // shows the end of the child's second try, and each part's count is right.
 func TestPartsFillAtTheSameMoment(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		const size = 128 // two parts of 64
 		groups := 24
 		if e.Name == "sqlite" {
@@ -418,7 +417,7 @@ func TestPartsFillAtTheSameMoment(t *testing.T) {
 				where := " WHERE parent = '" + string(hs[p].Ref().ID) + "'"
 				for { // every end but the last of each part is counted
 					var parts, ended int
-					if err := db.QueryRowContext(ctx, "SELECT COUNT(*), COALESCE(SUM(ended), 0) FROM "+tableName(e, loc, "group_parts")+where).Scan(&parts, &ended); err != nil {
+					if err := db.QueryRowContext(ctx, "SELECT COUNT(*), COALESCE(SUM(ended), 0) FROM "+e.Table(loc, "group_parts")+where).Scan(&parts, &ended); err != nil {
 						t.Error(err)
 						return
 					}
@@ -466,10 +465,10 @@ func TestPartsFillAtTheSameMoment(t *testing.T) {
 			}
 			var parts, short, filled, closed int
 			where := " WHERE parent = '" + string(h.Ref().ID) + "'"
-			if err := db.QueryRowContext(ctx, "SELECT COUNT(*), COALESCE(SUM(CASE WHEN ended = size THEN 0 ELSE 1 END), 0) FROM "+tableName(e, loc, "group_parts")+where).Scan(&parts, &short); err != nil {
+			if err := db.QueryRowContext(ctx, "SELECT COUNT(*), COALESCE(SUM(CASE WHEN ended = size THEN 0 ELSE 1 END), 0) FROM "+e.Table(loc, "group_parts")+where).Scan(&parts, &short); err != nil {
 				t.Fatal(err)
 			}
-			if err := db.QueryRowContext(ctx, "SELECT filled, closed FROM "+tableName(e, loc, "groups")+where).Scan(&filled, &closed); err != nil {
+			if err := db.QueryRowContext(ctx, "SELECT filled, closed FROM "+e.Table(loc, "groups")+where).Scan(&filled, &closed); err != nil {
 				t.Fatal(err)
 			}
 			if parts != 2 || short != 0 || filled != 2 || closed != 1 {
@@ -486,11 +485,7 @@ func TestPartsFillAtTheSameMoment(t *testing.T) {
 // the group row when it fills the part, so a reset that took the group row
 // first would wait for that end while the end waits for it.
 func TestTakeBackWaitsAtThePartFirst(t *testing.T) {
-	dsn := os.Getenv(enginetest.EnvPostgres)
-	if dsn == "" {
-		t.Skip("needs Postgres (" + enginetest.EnvPostgres + ")")
-	}
-	e := enginetest.Postgres(dsn)
+	e := enginetest.PostgresOnly(t)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	loc := e.Loc(t)
@@ -523,7 +518,7 @@ func TestTakeBackWaitsAtThePartFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	where := " WHERE parent = '" + string(h.Ref().ID) + "'"
-	groups, parts := tableName(e, loc, "groups"), tableName(e, loc, "group_parts")
+	groups, parts := e.Table(loc, "groups"), e.Table(loc, "group_parts")
 	some := func(what, q string) {
 		t.Helper()
 		until(t, ctx, what, func() bool {
@@ -536,7 +531,7 @@ func TestTakeBackWaitsAtThePartFirst(t *testing.T) {
 	}
 	some("the failed child's end", "SELECT COUNT(*) FROM "+parts+where+" AND ended = 1")
 	var bad string
-	if err := db.QueryRowContext(ctx, "SELECT id FROM "+runsTable(e, loc)+where+" AND status = 'failed'").Scan(&bad); err != nil {
+	if err := db.QueryRowContext(ctx, "SELECT id FROM "+e.Table(loc, "runs")+where+" AND status = 'failed'").Scan(&bad); err != nil {
 		t.Fatal(err)
 	}
 	end, err := db.BeginTx(ctx, nil) // an end that counted itself and has not committed

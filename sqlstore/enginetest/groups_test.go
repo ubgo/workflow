@@ -17,7 +17,7 @@ import (
 // the group row counts every part full and is closed, one end row per child,
 // the parent got Done once; and a prune of the parent removes its groups.
 func TestGroupEndsKeptApart(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		const (
 			n     = 200
 			parts = 3 // one per 64 children
@@ -64,19 +64,19 @@ func TestGroupEndsKeptApart(t *testing.T) {
 		}
 		db := s.DB()
 		var size, filled, closed, rows, ends, partRows, partSize, partEnded int
-		if err := db.QueryRowContext(ctx, "SELECT COUNT(*), MAX(size), MAX(filled), MAX(closed) FROM "+tableName(e, loc, "groups")+" WHERE parent = '"+string(h.Ref().ID)+"'").
+		if err := db.QueryRowContext(ctx, "SELECT COUNT(*), MAX(size), MAX(filled), MAX(closed) FROM "+e.Table(loc, "groups")+" WHERE parent = '"+string(h.Ref().ID)+"'").
 			Scan(&rows, &size, &filled, &closed); err != nil {
 			t.Fatal(err)
 		}
 		countParts := func() {
 			t.Helper()
-			if err := db.QueryRowContext(ctx, "SELECT COUNT(*), COALESCE(SUM(size), 0), COALESCE(SUM(ended), 0) FROM "+tableName(e, loc, "group_parts")+" WHERE parent = '"+string(h.Ref().ID)+"'").
+			if err := db.QueryRowContext(ctx, "SELECT COUNT(*), COALESCE(SUM(size), 0), COALESCE(SUM(ended), 0) FROM "+e.Table(loc, "group_parts")+" WHERE parent = '"+string(h.Ref().ID)+"'").
 				Scan(&partRows, &partSize, &partEnded); err != nil {
 				t.Fatal(err)
 			}
 		}
 		countParts()
-		if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+tableName(e, loc, "group_ends")+" WHERE parent = '"+string(h.Ref().ID)+"'").Scan(&ends); err != nil {
+		if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+e.Table(loc, "group_ends")+" WHERE parent = '"+string(h.Ref().ID)+"'").Scan(&ends); err != nil {
 			t.Fatal(err)
 		}
 		if rows != 1 || size != n || filled != parts || closed != 1 || ends != n {
@@ -88,10 +88,10 @@ func TestGroupEndsKeptApart(t *testing.T) {
 		if _, err := s.Backend().Prune(ctx, backend.PruneRequest{Before: time.Now().Add(time.Hour), N: 1000}); err != nil {
 			t.Fatal(err)
 		}
-		if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+tableName(e, loc, "groups")+" WHERE parent = '"+string(h.Ref().ID)+"'").Scan(&rows); err != nil {
+		if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+e.Table(loc, "groups")+" WHERE parent = '"+string(h.Ref().ID)+"'").Scan(&rows); err != nil {
 			t.Fatal(err)
 		}
-		if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+tableName(e, loc, "group_ends")+" WHERE parent = '"+string(h.Ref().ID)+"'").Scan(&ends); err != nil {
+		if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+e.Table(loc, "group_ends")+" WHERE parent = '"+string(h.Ref().ID)+"'").Scan(&ends); err != nil {
 			t.Fatal(err)
 		}
 		countParts()

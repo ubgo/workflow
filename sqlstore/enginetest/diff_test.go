@@ -34,7 +34,7 @@ import (
 // WFTEST_DIFF_STEPS calls (default 300).
 func TestDifferential(t *testing.T) {
 	seeds, steps := envInt("WFTEST_DIFF_SEEDS", 30), envInt("WFTEST_DIFF_STEPS", 300)
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		n := seeds
 		if e.Name != "sqlite" {
 			n = max(seeds/3, 1)

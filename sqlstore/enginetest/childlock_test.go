@@ -3,7 +3,6 @@ package enginetest_test
 import (
 	"context"
 	"errors"
-	"os"
 	"strconv"
 	"sync"
 	"testing"
@@ -82,10 +81,7 @@ func newOldTree(t *testing.T, ctx context.Context, be *sqlstore.Backend) oldTree
 // aborted for a deadlock. Every start
 // comes to its answer.
 func TestChildStartsTakeOneLockOrder(t *testing.T) {
-	dsn := os.Getenv(enginetest.EnvPostgres)
-	if dsn == "" {
-		t.Skip("needs Postgres (" + enginetest.EnvPostgres + ")")
-	}
+	dsn := enginetest.PostgresDSN(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
 	e := enginetest.Postgres(dsn)
@@ -155,10 +151,7 @@ func TestChildStartsTakeOneLockOrder(t *testing.T) {
 // children it asks about before the parent, as they lock, and no write is
 // aborted for a deadlock.
 func TestResetTakesOneLockOrder(t *testing.T) {
-	dsn := os.Getenv(enginetest.EnvPostgres)
-	if dsn == "" {
-		t.Skip("needs Postgres (" + enginetest.EnvPostgres + ")")
-	}
+	dsn := enginetest.PostgresDSN(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
 	e := enginetest.Postgres(dsn)
@@ -240,7 +233,7 @@ func TestResetTakesOneLockOrder(t *testing.T) {
 // orders. Postgres aborts one, and enginetest.Deadlocks, which every test of the
 // lock order reads, says so as soon as both are over.
 func TestADeadlockIsCounted(t *testing.T) {
-	r := newDeadRig(t, pgOnly(t))
+	r := newDeadRig(t, enginetest.PostgresOnly(t))
 	ids := [2]workflow.RunID{r.running(nil).Row.ID, r.running(nil).Row.ID}
 	before := enginetest.Deadlocks()
 	var held, over sync.WaitGroup

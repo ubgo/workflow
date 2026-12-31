@@ -18,7 +18,7 @@ import (
 // entry was written with, and the entry the id its generator made, which is
 // the run's key when Write had none. A refused start is told to the logger.
 func TestWriteOptions(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newRig(t, e)
 		var log bytes.Buffer
 		n := 0
@@ -27,7 +27,7 @@ func TestWriteOptions(t *testing.T) {
 		if e.Name == "postgres" {
 			opts = append(opts, outbox.WithTablePrefix(r.loc))
 		}
-		ob, err := outbox.New(r.st.DB(), dialect(e), opts...)
+		ob, err := outbox.New(r.st.DB(), e.Dialect(), opts...)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -68,14 +68,14 @@ func TestWriteOptions(t *testing.T) {
 // TestInstallScript: the script a team runs through its own pipeline makes
 // the table Migrate expects, and Migrate after it only records it.
 func TestInstallScript(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		loc := e.Loc(t)
 		st := e.Open(t, loc)
 		var opts []outbox.Option
 		if e.Name == "postgres" {
 			opts = append(opts, outbox.WithTablePrefix(loc))
 		}
-		script, err := outbox.InstallScript(dialect(e), opts...)
+		script, err := outbox.InstallScript(e.Dialect(), opts...)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -84,7 +84,7 @@ func TestInstallScript(t *testing.T) {
 				t.Fatalf("%v\n%s", err, q)
 			}
 		}
-		ob, err := outbox.New(st.DB(), dialect(e), opts...)
+		ob, err := outbox.New(st.DB(), e.Dialect(), opts...)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -101,12 +101,12 @@ func TestInstallScript(t *testing.T) {
 
 // TestOptionsRefuseWhatTheyCannotUse: no option drops a bad value in silence.
 func TestOptionsRefuseWhatTheyCannotUse(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newRig(t, e)
 		for name, opt := range map[string]outbox.Option{
 			"a nil clock": outbox.WithClock(nil), "a nil logger": outbox.WithLogger(nil), "a nil generator": outbox.WithIDGenerator(nil),
 		} {
-			if _, err := outbox.New(r.st.DB(), dialect(e), opt); !errors.Is(err, outbox.ErrInvalid) {
+			if _, err := outbox.New(r.st.DB(), e.Dialect(), opt); !errors.Is(err, outbox.ErrInvalid) {
 				t.Errorf("New with %s: %v, want ErrInvalid", name, err)
 			}
 		}

@@ -12,6 +12,7 @@ import (
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore"
+	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
 const parallelPlans = "max_parallel_workers_per_gather"
@@ -42,7 +43,7 @@ func (*planWatch) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndDat
 // it then refuses an admission. No transaction of the store uses one, a read or a
 // write, and the connection has the server's setting again after each.
 func TestTransactionsUseNoParallelPlan(t *testing.T) {
-	r := newWakeRig(t, pgOnly(t))
+	r := newWakeRig(t, enginetest.PostgresOnly(t))
 	w := &planWatch{prefix: r.loc}
 	db := tracedDB(t, w)
 	db.SetMaxOpenConns(1)

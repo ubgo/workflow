@@ -91,7 +91,7 @@ func (b *till) act(what string) provider {
 // one key and given back under one, whatever happens, and nothing an operator asks
 // for after the refund was called brings a parcel or the charge back (design 4.7).
 func TestARefundByAChildInARace(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		orders := 16
 		if e.Name == "sqlite" { // one writer at a time for the whole file, and slow under the race detector
 			orders = 5

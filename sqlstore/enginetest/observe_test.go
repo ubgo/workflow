@@ -17,7 +17,7 @@ import (
 // queue: it is due at 5.5s, after them. Nor does it once the queue is below
 // capacity: only the leak lowers a level.
 func TestBucketsObserveKeepsPendingReservations(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx := context.Background()
 		fk := clock.NewFake(bucketT0)
 		m := e.Open(t, e.Loc(t), sqlstore.WithClock(fk)).Buckets()
@@ -65,7 +65,7 @@ func TestBucketsObserveKeepsPendingReservations(t *testing.T) {
 // level, so no reading lowers a level: the waits rise by
 // exactly 0.5s each, with no slot handed out twice and none skipped.
 func TestBucketsObserveRacesReserve(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx := context.Background()
 		fk := clock.NewFake(bucketT0)
 		loc := e.Loc(t)

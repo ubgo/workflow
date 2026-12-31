@@ -29,7 +29,7 @@ import (
 // WFTEST_FWD_SEEDS (default 16) and WFTEST_FWD_STEPS (default 250) set its size.
 func TestForwardDifferential(t *testing.T) {
 	seeds, steps, first := envInt("WFTEST_FWD_SEEDS", 16), envInt("WFTEST_FWD_STEPS", 250), envInt("WFTEST_FWD_FIRST", 0)
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		n := seeds
 		if e.Name != "sqlite" {
 			n = max(seeds/3, 1)

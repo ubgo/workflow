@@ -64,10 +64,7 @@ func endsWhenTold(hold func()) workflow.Flow[string, string] {
 // the result as soon as another process ends the run. Without a listener the
 // same wait takes its whole poll.
 func TestResultWokenByTheNotice(t *testing.T) {
-	dsn := os.Getenv(enginetest.EnvPostgres)
-	if dsn == "" {
-		t.Skip("needs Postgres (" + enginetest.EnvPostgres + ")")
-	}
+	dsn := enginetest.PostgresDSN(t)
 	if prefix := os.Getenv(envResultPrefix); prefix != "" {
 		endOneRun(t, enginetest.Postgres(dsn), prefix)
 		return

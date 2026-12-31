@@ -85,7 +85,7 @@ func TestARefundIsJudgedAlikeWhateverTheHostsClock(t *testing.T) {
 	}
 	for _, off := range []time.Duration{0, 2 * time.Minute} {
 		t.Run("memory/"+off.String(), func(t *testing.T) { check(t, journal.NewMemoryJournal(), off) })
-		each(t, func(t *testing.T, e enginetest.Engine) {
+		enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 			t.Run(off.String(), func(t *testing.T) { check(t, e.Open(t, e.Loc(t)), off) })
 		})
 	}
@@ -101,7 +101,7 @@ func childErr(ctx context.Context, st journal.InlineStore, id journal.RunID) str
 // from the engine's reading in ResetRequest.Now, which is
 // earlier (6.5).
 func TestResetCarriesItsCommitTime(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newPruneRig(t, e)
 		id := r.done("", false)
 		r.clk.Advance(time.Hour)

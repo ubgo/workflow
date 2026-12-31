@@ -79,10 +79,7 @@ func TestMeasureFanOutSettles(t *testing.T) {
 	if os.Getenv(envMeasure) == "" {
 		t.Skip(envMeasure + " is not set")
 	}
-	dsn := os.Getenv(enginetest.EnvPostgres)
-	if dsn == "" {
-		t.Skip(enginetest.EnvPostgres + " is not set")
-	}
+	dsn := enginetest.PostgresDSN(t)
 	n := 10000
 	if v, err := strconv.Atoi(os.Getenv("WFTEST_FANOUT_N")); err == nil {
 		n = v
@@ -307,7 +304,7 @@ func reportWaits(t *testing.T, e enginetest.Engine, loc string, backs []*timed, 
 		renew = []time.Duration{0}
 	}
 	var scans int64
-	if err := stores[0].DB().QueryRow("SELECT COALESCE(SUM(seq_scan), 0) FROM pg_stat_user_tables WHERE relname = '" + runsTable(e, loc) + "'").Scan(&scans); err != nil {
+	if err := stores[0].DB().QueryRow("SELECT COALESCE(SUM(seq_scan), 0) FROM pg_stat_user_tables WHERE relname = '" + e.Table(loc, "runs") + "'").Scan(&scans); err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("%d renewals p50 %s, slowest %s; %d waits for a connection, %s together; %d reads of the whole runs table",

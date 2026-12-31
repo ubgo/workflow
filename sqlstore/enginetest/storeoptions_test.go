@@ -3,7 +3,6 @@ package enginetest_test
 import (
 	"context"
 	"database/sql"
-	"os"
 	"testing"
 	"time"
 
@@ -40,10 +39,7 @@ func noticeOn(t *testing.T, ctx context.Context, dsn, channel string) (sender fu
 // TestWithoutNotify: a store that sends no notification wakes nobody, so a
 // worker with a far poll takes its start only when another write wakes it.
 func TestWithoutNotify(t *testing.T) {
-	dsn := os.Getenv(enginetest.EnvPostgres)
-	if dsn == "" {
-		t.Skip("needs Postgres (" + enginetest.EnvPostgres + ")")
-	}
+	dsn := enginetest.PostgresDSN(t)
 	e := enginetest.Postgres(dsn)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
@@ -114,10 +110,7 @@ func TestWithoutNotify(t *testing.T) {
 // TestWithSchema: the tables stand in the schema the store is told, and a
 // flow runs there.
 func TestWithSchema(t *testing.T) {
-	dsn := os.Getenv(enginetest.EnvPostgres)
-	if dsn == "" {
-		t.Skip("needs Postgres (" + enginetest.EnvPostgres + ")")
-	}
+	dsn := enginetest.PostgresDSN(t)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	db, err := sql.Open("pgx", dsn)

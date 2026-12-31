@@ -3,7 +3,6 @@ package enginetest_test
 import (
 	"context"
 	"errors"
-	"os"
 	"reflect"
 	"sync"
 	"sync/atomic"
@@ -44,10 +43,7 @@ func TestLostLink(t *testing.T) {
 	if testing.Short() {
 		t.Skip("waits out real leases; not in -short")
 	}
-	dsn := os.Getenv(enginetest.EnvPostgres)
-	if dsn == "" {
-		t.Skip("needs Postgres (" + enginetest.EnvPostgres + ")")
-	}
+	dsn := enginetest.PostgresDSN(t)
 	t.Run("cut", func(t *testing.T) { t.Parallel(); lostLink(t, dsn, linkLease, linkCut, 0) })
 	t.Run("silent", func(t *testing.T) { t.Parallel(); lostLink(t, dsn, linkLease, linkSilent, 0) })
 	t.Run("cut after a slow renewal", func(t *testing.T) { t.Parallel(); lostLink(t, dsn, slowLease, linkCut, slowTrip) })
@@ -203,7 +199,7 @@ func lostLink(t *testing.T, dsn string, lease time.Duration, how linkState, trip
 func leaseEnd(t *testing.T, ctx context.Context, e enginetest.Engine, loc string, run journal.RunID) time.Time {
 	t.Helper()
 	var ns int64
-	if err := e.Open(t, loc).DB().QueryRowContext(ctx, "SELECT lease_until FROM "+runsTable(e, loc)+" WHERE id = "+ph(e, 1), string(run)).Scan(&ns); err != nil {
+	if err := e.Open(t, loc).DB().QueryRowContext(ctx, "SELECT lease_until FROM "+e.Table(loc, "runs")+" WHERE id = "+ph(e, 1), string(run)).Scan(&ns); err != nil {
 		t.Fatal(err)
 	}
 	if ns == 0 {
@@ -250,9 +246,6 @@ func TestLostLinkInsideARenewal(t *testing.T) {
 	if testing.Short() {
 		t.Skip("waits out real leases; not in -short")
 	}
-	dsn := os.Getenv(enginetest.EnvPostgres)
-	if dsn == "" {
-		t.Skip("needs Postgres (" + enginetest.EnvPostgres + ")")
-	}
+	dsn := enginetest.PostgresDSN(t)
 	lostLink(t, dsn, linkLease, linkInside, 0)
 }

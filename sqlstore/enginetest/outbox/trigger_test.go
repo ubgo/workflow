@@ -26,7 +26,7 @@ var changes = workflow.Define("outbox-account-changed", func(ctx workflow.Ctx, i
 // each change of a row, made by plain SQL, writes an entry in the same
 // statement, and the relay starts a run whose input is the row.
 func TestChangeTriggerLive(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newRig(t, e)
 		tbl := "accounts"
 		var opts []outbox.Option
@@ -38,12 +38,12 @@ func TestChangeTriggerLive(t *testing.T) {
 		if _, err := db.ExecContext(r.ctx, "CREATE TABLE "+tbl+" (id INTEGER PRIMARY KEY, email TEXT NOT NULL)"); err != nil {
 			t.Fatal(err)
 		}
-		ins, err := outbox.ChangeTrigger(dialect(e), outbox.TriggerSpec{Table: tbl, Ops: []outbox.ChangeOp{outbox.OnInsert}, Flow: changes.Name(),
+		ins, err := outbox.ChangeTrigger(e.Dialect(), outbox.TriggerSpec{Table: tbl, Ops: []outbox.ChangeOp{outbox.OnInsert}, Flow: changes.Name(),
 			Columns: []string{"id", "email"}, OpField: "op", KeyColumn: "id", Name: tbl + "_ins"}, opts...)
 		if err != nil {
 			t.Fatal(err)
 		}
-		upd, err := outbox.ChangeTrigger(dialect(e), outbox.TriggerSpec{Table: tbl, Ops: []outbox.ChangeOp{outbox.OnUpdate, outbox.OnDelete}, Flow: changes.Name(),
+		upd, err := outbox.ChangeTrigger(e.Dialect(), outbox.TriggerSpec{Table: tbl, Ops: []outbox.ChangeOp{outbox.OnUpdate, outbox.OnDelete}, Flow: changes.Name(),
 			Columns: []string{"id", "email"}, OpField: "op", Name: tbl + "_chg"}, opts...)
 		if err != nil {
 			t.Fatal(err)

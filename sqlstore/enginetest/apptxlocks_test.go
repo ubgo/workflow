@@ -13,6 +13,7 @@ import (
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore"
+	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
 // oneAtATime is a run under a key that takes one run and refuses the next.
@@ -27,7 +28,7 @@ func oneAtATime() backend.NewRun {
 // Nothing of the call is left in it: the running job renews its lease and
 // ends, a call of several runs made none of them, and the transaction goes on.
 func TestAStartThatMakesNothingLocksNothing(t *testing.T) {
-	e := pgOnly(t) // a SQLite file has one writer: there the open transaction holds up everybody
+	e := enginetest.PostgresOnly(t) // a SQLite file has one writer: there the open transaction holds up everybody
 	for _, c := range []struct {
 		name string
 		want error
@@ -104,7 +105,7 @@ func TestAStartThatMakesNothingLocksNothing(t *testing.T) {
 // snapshot would count a limit's runs, and read the pauses, as they were before
 // it took their locks. It is refused, and nothing is started.
 func TestStartTxWantsReadCommitted(t *testing.T) {
-	e := pgOnly(t)
+	e := enginetest.PostgresOnly(t)
 	for name, c := range map[string]struct {
 		level sql.IsolationLevel
 		want  error
@@ -161,7 +162,7 @@ func (*nth) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 // each of its statements in turn, and the app's transaction, which has a ctx of
 // its own, commits. A run exists only when the call said so.
 func TestACancelledStartTxLeavesNoRun(t *testing.T) {
-	e := pgOnly(t)
+	e := enginetest.PostgresOnly(t)
 	loc := e.Loc(t)
 	e.Open(t, loc)
 	tr := &nth{}
@@ -207,7 +208,7 @@ func TestACancelledStartTxLeavesNoRun(t *testing.T) {
 // transaction back, and the error is the ctx's, not only that the transaction is
 // over.
 func TestACancelledWriteSaysSo(t *testing.T) {
-	r := newDeadRig(t, pgOnly(t))
+	r := newDeadRig(t, enginetest.PostgresOnly(t))
 	top := r.running(nil)
 	ctx, cancel := context.WithCancel(r.ctx)
 	defer cancel()
