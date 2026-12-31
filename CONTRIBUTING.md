@@ -24,6 +24,7 @@ It must be green before you propose a change. It formats, vets and tests every m
 | `task fmt` | after editing Go code: it uses the gofmt of the pinned release |
 | `task build`, `task vet` | after changing an exported name, to see who uses it |
 | `task gomin` | after using a newer feature of Go |
+| `task deps:check` | after a new import or require in a module that is released |
 | `task docs:snippets:sync` | after changing an example: it copies the marked regions into the guides again |
 | `task docs:links`, `task docs:wrap` | after editing a guide |
 | `task --list` | shows everything else |

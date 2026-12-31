@@ -129,8 +129,14 @@ tasks:
           [ $rc -eq 0 ] || exit 1
         done
 
+  # The modules a release tags. Those for tests, the examples and the tools are
+  # never released and may require what they like.
+  deps:check:
+    desc: Fail when a released module's go.mod is not tidy without go.work, requires what none of its library packages import, or uses more than internal/tools/depcheck allows it
+    cmds: ['go run ./internal/tools/depcheck . lib x sqlstore sqlstore/pgnotify sqlstore/pgxtx workflowvet admin cli otel sentry recorder recorder/sqlrecorder']
+
   check:
-    desc: The gate - gofmt, no compiled program in the tree, vet, workflowvet over the examples, staticcheck and dead code, race tests, the Go minimum per module, the API and the tables against the last tag, the checks of the docs
+    desc: The gate - gofmt, no compiled program in the tree, vet, workflowvet over the examples, staticcheck and dead code, race tests, the Go minimum per module, what each module makes an app download, the API and the tables against the last tag, the checks of the docs
     cmds:
       - task: fmt:check
       - task: bin:check
@@ -141,6 +147,7 @@ tasks:
       - cmd: '[ "${WF_LIVES:-}" = apart ] || task test:lives' # apart: a CI job of their own
       - task: bench:check
       - task: gomin
+      - task: deps:check
       - task: api:compare
       - task: migrations:compare
       - task: docs:wrap

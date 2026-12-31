@@ -5,7 +5,10 @@
 // in goosList. A require that only tests use belongs in a never-released
 // test module beside it (see sqlstore/enginetest).
 //
-// Usage: depcheck <module dir>...
+// A module with a line in allowed is also held to the requires and the
+// imports of that line.
+//
+// Usage: go run ./internal/tools/depcheck <module dir>...
 package main
 
 import (
@@ -15,7 +18,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -41,23 +44,31 @@ func main() {
 		bad += len(problems)
 	}
 	if bad > 0 {
-		fmt.Fprintf(os.Stderr, "depcheck: %d problem(s); move what only tests need into a never-released test module\n", bad)
+		fmt.Fprintf(os.Stderr, "depcheck: %d problem(s)\n", bad)
 		os.Exit(1)
 	}
 }
 
 // check returns one line per problem in the module at dir.
 func check(dir string) ([]string, error) {
+	mod, err := readMod(dir)
+	if err != nil {
+		return nil, err
+	}
+	a, held := allowed[mod.Module.Path]
+	if held {
+		// First, and alone: an import without its require would stop the go
+		// command below before it could say which one.
+		if problems, err := a.problems(dir, mod.Require); err != nil || len(problems) > 0 {
+			return problems, err
+		}
+	}
 	var problems []string
 	if diff, err := goCmd(dir, "", "mod", "tidy", "-diff"); err != nil {
 		if diff == "" {
 			return nil, err
 		}
 		problems = append(problems, "go.mod is not tidy on its own (GOWORK=off go mod tidy -diff):\n"+diff)
-	}
-	requires, err := requiresOf(dir)
-	if err != nil {
-		return nil, err
 	}
 	used := map[string]bool{}
 	for _, goos := range goosList {
@@ -69,30 +80,38 @@ func check(dir string) ([]string, error) {
 			used[m] = true
 		}
 	}
-	for _, r := range requires {
-		if !used[r] {
-			problems = append(problems, "requires "+r+", which no library package imports")
+	for _, r := range mod.Require {
+		if !used[r.Path] && !(r.Indirect && slices.Contains(a.tests, r.Path)) {
+			problems = append(problems, "requires "+r.Path+", which no library package imports: move what only tests need into a never-released test module")
 		}
 	}
 	return problems, nil
 }
 
-// requiresOf lists every module dir's go.mod requires.
-func requiresOf(dir string) ([]string, error) {
+// modFile is what depcheck reads of a go.mod.
+type modFile struct {
+	Module  struct{ Path string }
+	Require []require
+}
+
+// require is a module that a go.mod requires.
+type require struct {
+	Path     string
+	Indirect bool
+}
+
+// readMod reads dir's go.mod; its requires come sorted by path.
+func readMod(dir string) (modFile, error) {
+	var mod modFile
 	out, err := goCmd(dir, "", "mod", "edit", "-json")
 	if err != nil {
-		return nil, err
+		return mod, err
 	}
-	var mod struct{ Require []struct{ Path string } }
 	if err := json.Unmarshal([]byte(out), &mod); err != nil {
-		return nil, err
+		return mod, err
 	}
-	paths := make([]string, 0, len(mod.Require))
-	for _, r := range mod.Require {
-		paths = append(paths, r.Path)
-	}
-	sort.Strings(paths)
-	return paths, nil
+	slices.SortFunc(mod.Require, func(a, b require) int { return strings.Compare(a.Path, b.Path) })
+	return mod, nil
 }
 
 // goCmd runs the go command in dir with no workspace, so each module is
