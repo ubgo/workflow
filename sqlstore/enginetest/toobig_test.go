@@ -13,13 +13,15 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// A run whose value never reaches Postgres within a lease ends, and its error says how
-// big the value was and what to do. It was tried for ever. Each pass really loses its
-// lease here: the big write holds the run's row, and the renewal waits for it.
+// A run whose value, or whose child's input, never reaches Postgres within a lease
+// ends, and its error says how big it was and what to do. It was tried for ever. Each
+// pass really loses its lease here: the big write holds the run's row, and the renewal
+// waits for it.
 func TestARunThatCannotSaveItsResultEnds(t *testing.T) {
 	enginetest.PostgresOnly(t)
 	small := func(context.Context) (string, error) { return "x", nil }
 	big := func(context.Context) (string, error) { return string(bigValue()), nil }
+	kid := workflow.Define("toobigkid", func(workflow.Ctx, string) (string, error) { return "", nil })
 	for name, body := range map[string]func(workflow.Ctx, string) (string, error){
 		"result of a call": func(ctx workflow.Ctx, _ string) (string, error) {
 			if _, err := workflow.Run(ctx, "read", big); err != nil {
@@ -33,6 +35,9 @@ func TestARunThatCannotSaveItsResultEnds(t *testing.T) {
 			}
 			return string(bigValue()), nil
 		},
+		"input of a child": func(ctx workflow.Ctx, _ string) (string, error) {
+			return workflow.Call(ctx, "kid", kid, string(bigValue()))
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -45,7 +50,7 @@ func TestARunThatCannotSaveItsResultEnds(t *testing.T) {
 			eng := engine.New(be, engine.Lease(3*time.Second), engine.Poll(50*time.Millisecond), engine.GiveBackDelay(50*time.Millisecond),
 				engine.MaxReclaims(2), engine.Grace(time.Second), engine.Logger(nil))
 			w := eng.Worker(engine.Slots(1))
-			if err := w.Register(fl); err != nil {
+			if err := w.Register(fl, kid); err != nil {
 				t.Fatal(err)
 			}
 			stop := launch(ctx, w)
