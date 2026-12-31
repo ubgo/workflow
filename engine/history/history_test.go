@@ -82,13 +82,14 @@ func TestAll(t *testing.T) {
 	cut := func(gen, attempt int, continued bool) journal.Stretch {
 		return journal.Stretch{Generation: gen, Attempt: attempt, Continued: continued, Instance: string(rune('a' + gen))}
 	}
+	line := journal.Stretch{Generation: 2, Attempt: 1, Continued: true, Pruned: &journal.PrunedStretch{Stood: true}} // as PruneOld leaves it
 	cur := journal.View{Run: id, Generation: 4, Attempt: 2, Input: []byte("now"), Past: []journal.Stretch{
-		cut(1, 1, false), cut(1, 2, true), cut(3, 1, true), cut(4, 1, false)}}
+		cut(1, 1, false), cut(1, 2, true), line, cut(3, 1, true), cut(4, 1, false)}}
 	vs, err := history.All(t.Context(), kept{be, cur}, workflow.RunRef{ID: id})
 	if err != nil || len(vs) != 3 {
 		t.Fatalf("%d views, %v; want generations 4, 3 and 1", len(vs), err)
 	}
-	if vs[0].Generation != 4 || len(vs[0].Past) != 4 {
+	if vs[0].Generation != 4 || len(vs[0].Past) != 5 {
 		t.Errorf("the first is not what Read returns: %+v", vs[0])
 	}
 	if g := vs[1]; g.Generation != 3 || g.Instance != "d" || len(g.Past) != 0 || g.Status != journal.RunContinued || g.Input != nil {

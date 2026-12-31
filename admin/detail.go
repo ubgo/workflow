@@ -143,7 +143,8 @@ func (a *Admin) history(d *RunDetail, v journal.View, page CallPage) {
 	// DefaultLimit calls.
 	d.PastTotal = len(v.Past)
 	for _, s := range v.Past[max(0, len(v.Past)-MaxPast):] {
-		p := Past{Attempt: s.Attempt, Generation: s.Generation, Continued: s.Continued, Calls: []Call{}, CallsTotal: len(s.Records)}
+		p := Past{Attempt: s.Attempt, Generation: s.Generation, Continued: s.Continued, Pruned: s.Pruned != nil,
+			Calls: []Call{}, CallsTotal: len(s.Records)}
 		for _, r := range s.Records[:min(len(s.Records), DefaultLimit)] {
 			p.Calls = append(p.Calls, a.callOf(r, nil))
 		}

@@ -113,6 +113,9 @@ type Past struct {
 	Calls      []Call `json:"calls"`               // the first DefaultLimit
 	CallsTotal int    `json:"callsTotal"`          // how many calls it saved
 	Continued  bool   `json:"continued,omitempty"` // it ended by going on as new, not by a reset
+	// Pruned: the retention deleted its calls, so an empty list does not say that
+	// it did nothing.
+	Pruned bool `json:"pruned,omitempty"`
 }
 
 // RunDetail is a run with its history and what to do about it.

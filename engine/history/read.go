@@ -46,7 +46,8 @@ func All(ctx context.Context, be backend.Backend, ref workflow.RunRef) ([]journa
 }
 
 // generations splits a run's View into one View per kept generation, newest
-// first. Only generations before the current one are split out: stretches of
+// first. Of a pruned generation the View has a line that says so, and no calls:
+// it is left out, or it would look like one that did nothing. Only generations before the current one are split out: stretches of
 // the current generation are its reset attempts, and stretches of a later
 // generation were left by a run that started again from its first.
 func generations(cur journal.View) []journal.View {
@@ -54,12 +55,12 @@ func generations(cur journal.View) []journal.View {
 	for g := cur.Generation - 1; g >= 1; g-- {
 		var mine []journal.Stretch
 		for _, s := range cur.Past {
-			if s.Generation == g {
+			if s.Generation == g && s.Pruned == nil {
 				mine = append(mine, s)
 			}
 		}
 		if len(mine) == 0 {
-			continue // pruned
+			continue
 		}
 		out = append(out, ended(cur, g, mine))
 	}

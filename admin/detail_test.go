@@ -8,9 +8,11 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/admin"
+	"github.com/ubgo/workflow/engine/history"
 )
 
 // parent calls orderV1 as a child and waits for it.
@@ -171,5 +173,57 @@ func TestRequestLimits(t *testing.T) {
 		if rec := do(t, deny, "POST", p, `{"not":"read"}`); rec.Code != want {
 			t.Errorf("%s with a bad body and no right answered %d", p, rec.Code)
 		}
+	}
+}
+
+// A generation the retention deleted is shown as pruned, and history.All leaves it
+// out: without its calls it would look like one that did nothing.
+func TestAPrunedGenerationIsNoEmptyOne(t *testing.T) {
+	next := workflow.NewSignal[int]("next")
+	var pages workflow.Flow[int, int]
+	pages = workflow.Define("pages", func(ctx workflow.Ctx, page int) (int, error) {
+		if _, err := workflow.Run(ctx, "work", func(context.Context) (int, error) { return page, nil }); err != nil {
+			return 0, err
+		}
+		if page < 3 {
+			if _, err := workflow.Wait(ctx, "go", next); err != nil {
+				return 0, err
+			}
+			return 0, pages.ContinueAsNew(ctx, page+1)
+		}
+		_, err := workflow.Wait(ctx, "end", next)
+		return page, err
+	})
+	wd := newWorld(t)
+	eng := wd.serve(pages)
+	h, err := pages.Start(wd.ctx, eng, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var first time.Time // between the ends of the generations 1 and 2
+	for range 2 {
+		wd.idle()
+		wd.clock.Advance(time.Hour)
+		if err := workflow.Send(wd.ctx, eng, h.Ref(), next, 1); err != nil {
+			t.Fatal(err)
+		}
+		wd.idle()
+		if first.IsZero() {
+			first = wd.clock.Now().Add(time.Minute)
+		}
+	}
+	if _, err := eng.Prune(wd.ctx, first, 10); err != nil {
+		t.Fatal(err)
+	}
+	d, err := admin.New(eng).Run(wd.ctx, h.Ref().ID)
+	if err != nil || len(d.Past) != 2 {
+		t.Fatalf("history %+v, %v; want generations 1 and 2", d.Past, err)
+	}
+	if one, two := d.Past[0], d.Past[1]; !one.Pruned || one.Generation != 1 || len(one.Calls) != 0 || two.Pruned || len(two.Calls) == 0 {
+		t.Errorf("history %+v, want generation 1 pruned and 2 with its calls", d.Past)
+	}
+	all, err := history.All(wd.ctx, wd.be, h.Ref())
+	if err != nil || len(all) != 2 || all[0].Generation != 3 || all[1].Generation != 2 {
+		t.Errorf("All has %d generations, %v; want 3 and 2", len(all), err)
 	}
 }
