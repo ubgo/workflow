@@ -43,6 +43,8 @@ func TestAPromiseCountsOnlyWhenEveryTryMadeIt(t *testing.T) {
 		"reads no more, sends its key": {was: says{reads: true, keyed: true}, is: says{keyed: true}, saved: says{keyed: true}, no: true},
 		"sends its key now":            {is: says{keyed: true}, unsure: true},
 		"only reads now":               {is: says{reads: true}, unsure: true},
+		"sent its key, only reads now": {was: says{keyed: true}, is: says{reads: true, keyed: true}, unsure: true},
+		"sent its key, no effect now":  {was: says{keyed: true}, is: says{noEffect: true, keyed: true}, unsure: true},
 		"no effect, and now it reads":  {was: says{noEffect: true}, is: says{reads: true}, saved: says{noEffect: true}, no: true},
 		"as it was, with a key":        {was: says{keyed: true}, is: says{keyed: true}, saved: says{keyed: true}, no: true},
 		"as it was, it reads":          {was: says{reads: true}, is: says{reads: true}, saved: says{reads: true}, no: true},

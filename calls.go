@@ -414,9 +414,11 @@ func isUnsentSoFar(r journal.Record) bool {
 // promisedStill is the record of a call that gets another try, with what its action
 // promises of itself. The code may have changed since the try before, so a promise counts
 // only when both make it: the record speaks for every try. One that is taken back was
-// perhaps never true, so the tries before it may have acted.
+// perhaps never true, so the tries before it may have acted. A try that only looks now is no
+// answer to the key of one that acted, though it may send the same: what it hears says
+// nothing of what that one did.
 func (w work[T]) promisedStill(r journal.Record) journal.Record {
-	if w.canon != nil && r.Canon == nil { // no try got as far as the action, so none made a promise
+	if w.canon != nil && r.Canon == nil || isUnsentSoFar(r) { // no try got as far as the action, so none made a promise
 		r.Keyed, r.ReadOnly, r.NoEffect = w.keyed, w.readOnly, w.noEffect
 		return r
 	}
@@ -425,7 +427,8 @@ func (w work[T]) promisedStill(r journal.Record) journal.Record {
 		r.ReadOnly, r.NoEffect = false, false
 		open = open || r.Status == journal.StatusRunning || r.Tries+r.Snoozes > 0
 	}
-	if r.Keyed = r.Keyed && w.keyed; !r.Keyed {
+	onlyLooksNow := (w.readOnly || w.noEffect) && !r.OnlyLooks()
+	if r.Keyed = r.Keyed && w.keyed && !onlyLooksNow; !r.Keyed {
 		r.KeyUse = ""
 		r.Unsure = r.Unsure || open // no answer to a later try settles it
 	} else if open {
