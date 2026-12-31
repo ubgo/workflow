@@ -41,14 +41,32 @@
 //     "~body" is work that a flow did outside any saved call.
 //   - workflow.ErrMisuse: the run has not stopped, it was a dry run, two actions
 //     have one name, a name in [Skip] is none that the run has, or a run moved while
-//     it was undone. It is also the answer for
-//     a run that a compensation made, or that is under one: what gives back is
-//     never undone. And for a child run of which a run above it may have given
-//     something back: undo the topmost run.
+//     it was undone. It is also the answer for a run that a compensation made, or that
+//     is under one: what gives back is never undone. And for a child run of which a
+//     run above it may have given something back: undo the topmost run.
 //   - Any other error is from the store, or the error of an Undo that failed.
 //     Result.Undone lists what was undone before it.
 //
-// Undo does not change the run itself: it is still done or failed, and a later
-// reset takes its saved calls as made. Cancel a failed run before you undo it, so
-// that nobody resumes it.
+// # Before you undo
+//
+// First let the run learn what happened, then cancel it if it could go on, then undo:
+//
+//   - It has not stopped: let it finish, or end it by a signal that the flow waits for.
+//     Cancel it only when you cannot wait. A paying call that is between two tries is
+//     then never asked again, so nobody knows whether it paid, and Run refuses it until
+//     you have asked the provider and named it in [Skip].
+//   - It failed or changed: when nobody knows what became of a call, reset the run from
+//     that call, so that it asks again under its old key. A resume does not ask: a
+//     failure is saved like a result. If the calls after it must not be made, do not
+//     reset: ask the provider, and name the call in [Skip]. Then cancel the run, unless
+//     it is done by now. Undo does not change it, and a run that somebody continues
+//     after the undo takes what was given back as still done.
+//
+// # Encrypted payloads and limits
+//
+// Run gets a store, not an engine, so it does not know the engine's codec. Give it
+// journal.WithCodec(store, c), with the c of engine.Codec.
+//
+// The undos run in the call of Run and take no place of a limit (Flow.LimitBy). To count
+// them, call Run in an action of a flow that has the limit.
 package undo

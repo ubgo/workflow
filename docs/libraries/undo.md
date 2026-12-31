@@ -45,6 +45,18 @@ func (Card) Undo(ctx context.Context, t Trip, receipt string) error {
 
 Both may run twice, after a crash. So both send [`workflow.CallKey`](https://pkg.go.dev/github.com/ubgo/workflow#CallKey) to the bank, and an undo has a key of its own. (`request` prints in place of a real request.)
 
+## Before you undo
+
+First let the run learn what happened, then cancel it if it could go on, then undo.
+
+| The run | Do this first | Why |
+|---|---|---|
+| is still working, or waits | let it finish, or end it by a signal that the flow waits for. Cancel it only when you cannot wait | after a cancel, a paying call that is between two tries is never asked again. Nobody knows whether it paid, and `undo` refuses it until you have asked the provider and named it in `Skip` |
+| failed or changed | clear up each call of which nobody knows what became, see below. Then cancel the run, unless it is done by now | a run that is not cancelled can be continued after the undo, and it takes the refunded charge as paid |
+| done or cancelled | nothing | it cannot go on. Never reset a done run after its undo |
+
+**A failed call of which nobody knows what became.** [Reset the run](../concepts/recovery.md#what-a-reset-does) from that call: it asks again under its old key, and you learn the answer. A resume does not ask, it returns the saved failure. But a reset also makes the calls after it. If those must not happen, because they would send the goods, do not reset. Ask the provider, take care of it by hand, and name the call in `Skip`.
+
 ## Look first
 
 Undo runs in your program, without a worker. So you pass the actions it may use:
@@ -134,10 +146,10 @@ The original run does not change. It is still done, and its history still shows 
 | not covered, and the call failed or crashed | nobody knows if it happened | ask the other side, then `Skip` it |
 | misuse, `Skip names …` | no effect of the run has that name | take the name from the list in the error, or from `Plan` |
 | not covered, `~body` | the flow worked outside any saved call, as a plain job does | take care of it by hand, then `Skip("~body")` |
-| `ErrMisuse`, not stopped | the run is still working | cancel it, wait until it has stopped, then undo |
+| `ErrMisuse`, not stopped | the run is still working | let it end, or cancel it and wait until it has stopped. Then undo. [What to do first](#before-you-undo) says which |
 | `ErrMisuse`, a child | its parent may have given back the same thing | undo the topmost run |
 
-A call in a child has a longer name, such as `pay#0/charge#0`: the parent's call first. Take names from the refusal, not from memory. A reset can change them.
+A call in a child has a longer name, such as `pay#0/charge#0`: the parent's call first. A child of a `Spawn` has its item in between, and a run that used `ContinueAsNew` has the generation in front: `g3/month#0/<hash>#0/charge#0`. Take names from the refusal, not from memory. A reset can change them.
 
 ## Many runs
 
@@ -150,8 +162,9 @@ A second round needs the undo runs of the first: they are all that says what was
 - **A give-back without the link.** A refund that the flow made without `Compensating` is a call like any other for `undo`, so it refuses and names it. Name both in `Skip`, the refund and its charge. With the refund alone, `undo` pays the money back a second time. A refund made in a `workflow.Run` is worse: `undo` passes over it and pays again without a question. For the work of children started with `Spawn` there is no link, so this is always yours to do.
 - **Skipping to make the error go away.** `Skip` means "I took care of it". A charge you skip stays charged, and nothing reminds you.
 - **An undo that needs today's data.** It gets what was saved then. If the price list changed since, that must not matter.
-- **Undo, then reset or resume.** Never do that. The run does not know that something was given back: a charge that `undo` refunded still counts as done. A reset from a later call keeps it and ships the goods, for money that is no longer there. So cancel a failed or changed run *before* you undo it: `undo` works on a cancelled run, and a cancelled run cannot go on. A run that is done cannot be cancelled, so write down that you undid it. If the work should be done after all, start a new run. Mind the key: a cancel frees it, unless the run was started with [`KeepKey`](https://pkg.go.dev/github.com/ubgo/workflow#KeepKey). Then a second click or a repeated webhook starts the order again and charges again, so stop those first.
-- **Another codec.** On a store with encrypted payloads, `undo` must be able to read them, or it refuses. Pass a store with the same codec.
+- **Undo, then reset or resume.** Never do that. The run does not know that something was given back: a charge that `undo` refunded still counts as done. A reset from a later call keeps it and ships the goods, for money that is no longer there. So cancel a failed or changed run [before you undo it](#before-you-undo): `undo` works on a cancelled run, and a cancelled run cannot go on. A run that is done cannot be cancelled, so write down that you undid it. If the work should be done after all, start a new run. Mind the key: a cancel frees it, unless the run was started with [`KeepKey`](https://pkg.go.dev/github.com/ubgo/workflow#KeepKey). Then a second click or a repeated webhook starts the order again and charges again, so stop those first.
+- **Another codec.** On a store with encrypted payloads, `undo` must be able to read them, or it refuses. Pass [`journal.WithCodec`](https://pkg.go.dev/github.com/ubgo/workflow/journal#WithCodec)`(store, c)`, with the `c` of your [`engine.Codec`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Codec).
+- **An undo that floods the provider.** Its calls take no place of a [limit](../concepts/schedules-and-limits.md). To count them, call `undo.Run` in an action of a flow that has the limit.
 
 ## Next
 
