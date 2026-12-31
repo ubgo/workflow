@@ -120,7 +120,9 @@ func Ask[Q, A any](ctx context.Context, h Asker, to workflow.RunRef, sig workflo
 	if before.Status.Stopped() {
 		return zero, fmt.Errorf("%w: run %s is %s", ErrNoReply, before.Run, before.Status)
 	}
-	if err := workflow.Send(ctx, h, to, sig, Request[Q]{ID: id, Body: q}, send...); err != nil {
+	if err := workflow.Send(ctx, h, to, sig, Request[Q]{ID: id, Body: q}, send...); errors.Is(err, workflow.ErrRunEnded) { // since the look above
+		return zero, fmt.Errorf("%w: %w", ErrNoReply, err)
+	} else if err != nil {
 		return zero, err
 	}
 	poll := settingsOf(opts).poll

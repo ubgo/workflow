@@ -60,62 +60,21 @@ func (w *runPlanner) refuseTries(tries []callRecord, why string) {
 }
 
 // planKeyed plans a keyed action's effects, one for each key its tries were
-// sent under.
+// sent under: a definite no and an operator's NextKey each lead to a new key.
 func (w *runPlanner) planKeyed(tries []callRecord) {
-	keys, declines := splitByKey(tries)
-	done, unknown := 0, false
+	placeOf := map[string]int{}
+	var keys [][]callRecord
 	for _, r := range tries {
-		if r.Status == journal.StatusDone {
-			done++
-		} else if r.Unknown() {
-			unknown = true
+		n, ok := placeOf[r.sentKey]
+		if !ok {
+			n = len(keys)
+			placeOf[r.sentKey] = n
+			keys = append(keys, nil)
 		}
-	}
-	// The count does not match (an operator's NextKey leaves no trace): a
-	// success covers another try only when both are known to share a key.
-	if declines != w.view.Declines[tries[0].Request] && (done > 1 || done > 0 && unknown) {
-		w.planUnknownKeys(tries, done)
-		return
+		keys[n] = append(keys[n], r)
 	}
 	for _, sent := range keys {
 		w.planKey(tries[0], sent)
-	}
-}
-
-// splitByKey splits a keyed request's tries by the key each was sent under, and
-// counts the declines they show: a reset that moves a definite no to history
-// raises that count, and the count makes the next key.
-func splitByKey(tries []callRecord) (keys [][]callRecord, declines int) {
-	for _, r := range tries {
-		if declines == len(keys) {
-			keys = append(keys, nil)
-		}
-		keys[declines] = append(keys[declines], r)
-		if r.inHistory && r.Declined() {
-			declines++
-		}
-	}
-	return keys, declines
-}
-
-// planUnknownKeys plans tries of which done succeeded, when the key that each was
-// sent under cannot be told. One success stands as its own effect once the caller
-// dealt by hand with every try that may have happened, which is how a reset
-// with NextKey is recovered. With two successes, a Skip of one may name the
-// other's effect too, so they stay refused.
-func (w *runPlanner) planUnknownKeys(tries []callRecord, done int) {
-	inDoubt := func(r callRecord) bool { return r.Unknown() && !w.skip[w.path(r.name)] }
-	if done != 1 || slices.ContainsFunc(tries, inDoubt) {
-		w.refuseTries(tries, "the keys its tries were sent under cannot be told (a reset gave it a new key)")
-		return
-	}
-	for _, r := range tries {
-		if r.Status == journal.StatusDone {
-			// Named as the plan before the reset named it, so an effect
-			// undone then is not undone again.
-			r.keyedID = keyedEffectID(tries[0], r.Seq)
-			w.planTry(r, r.compensation)
-		}
 	}
 }
 
@@ -147,8 +106,8 @@ func (w *runPlanner) planKey(first callRecord, sent []callRecord) {
 
 // keyedEffectID names one keyed effect from what never changes once it is
 // saved: its request and the order of the first success under its key. A
-// reset that runs the call again under the same key, or a NextKey after
-// which the key index cannot be told, reaches the same undo run.
+// reset that runs the call again under the same key reaches the same undo run,
+// and a success under a new key gets one of its own.
 func keyedEffectID(first callRecord, seq int64) string {
 	return cmp.Or(first.Request, first.instance+"/"+first.Key) + "\x00@" + strconv.FormatInt(seq, 10)
 }

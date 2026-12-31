@@ -113,7 +113,8 @@ const FlowName = "workflow.undo"
 //
 // Effects are counted by key: for an action that declares workflow.Keyed,
 // every success under one key is one effect, undone once with its newest
-// result; for any other action each success is its own effect. An effect
+// result; for any other action each success is its own effect. So a charge that a
+// reset made again under a new key (ResetRequest.NextKey) is a second effect. An effect
 // that a done compensation gave back (workflow.Compensating) is not undone again. The
 // compensation of a Call gave back what the last attempt of its child did, so
 // what the child's earlier attempts did is undone. A dry run is refused with
@@ -129,6 +130,12 @@ const FlowName = "workflow.undo"
 // workflow.ErrMisuse, and so is one that a reset or resume moves while Run
 // undoes it, checked before each effect and once more at the end: call Run
 // again.
+//
+// An undo run of one effect that stopped as changed or was cancelled is not taken
+// up by a second Run, which returns its error again. One stops as changed when
+// this package saves other calls than the version that began it: finish it with that
+// version. For a cancelled one, give the effect back by hand and name it in Skip,
+// and Run goes on with the others.
 func Run(ctx context.Context, store journal.InlineStore, target workflow.RunID, actions []Action, opts ...Option) (Result, error) {
 	p, byName, err := prepare(ctx, store, target, actions, opts)
 	if err != nil {

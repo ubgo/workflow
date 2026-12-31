@@ -98,6 +98,9 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `sqlstore/outbox`: on SQLite the `Create` of a trigger whose `Ops` lost an operation left the old trigger of that operation, which went on starting runs, and `Drop` left it too. Both name all three now, so run the new `Create` once. A `KeyColumn` with empty text gives a run without that key; its entry failed for ever. On Postgres the trigger finds the outbox table on the `search_path` of the session that ran `Create`, whatever the writer's is.
 - `sqlstore/pgxtx`: when the context of `Run` ended between two statements, a failed start could not be taken back, and the app's commit started a run it had been told it had not.
 - A schedule with `FireOnce` that found more than 32 ticks on time made a run for each 32. It makes one, as it says. The docs of `MisfirePolicy` say that `FireOnce` folds ticks on time too.
+- `undo`: a call that a reset made again under a new key (`NextKey`) is a second effect, and `Run` gives back both. It refused both before, though the history says which key each was sent under.
+- `update`: `Ask` returns `ErrNoReply` for a run that ends just before the request reaches it. It returned `ErrRunEnded` alone.
+- `cron`: `Describe` reads `*/1` in a day or month field as `*`. It said "every 1st day of the month".
 - Docs: what `RunInfo.Tick` is for a run of `FireOnce` (the newest tick) and of `TriggerSchedule` (the moment of the call), and that the runs of `FireAll` go on side by side, in no order.
 - `RunInfo.WaitingFor` of a call whose policy has only `Until` says `retry 2` and no longer `retry 2 of 0`.
 - Docs: a signal that comes after the timeout of its `Wait` is kept and `Send` returns nil, but no wait reads it. `Wait`, `Send` and the page on waiting show the way: a second `Wait` with `Timeout(-1)` before you pay back. The texts of the statuses, `RunError`, `KeepKey`, `LimitBy`, `Ref`, `Start` and `Detach` say what they left out.

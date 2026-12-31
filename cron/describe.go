@@ -203,10 +203,10 @@ func describeDays(domText, dowText string) string {
 	domStar := strings.HasPrefix(domText, "*")
 	dowStar := strings.HasPrefix(dowText, "*")
 	dom, dow := "", ""
-	if domText != "*" {
+	if !isStar(readItems(domText, fieldDOM)) {
 		dom = describeDOM(domText)
 	}
-	if dowText != "*" {
+	if !isStar(readItems(dowText, fieldDOW)) {
 		dow = describeDOW(dowText)
 	}
 	switch {
@@ -251,10 +251,10 @@ func describeDOW(text string) string {
 }
 
 func describeMonths(text string) string {
-	if text == "*" {
+	items := readItems(text, fieldMonth)
+	if isStar(items) {
 		return ""
 	}
-	items := readItems(text, fieldMonth)
 	month := func(v int) string { return time.Month(v).String() }
 	switch {
 	case len(items) == 1 && items[0].form == formStar:

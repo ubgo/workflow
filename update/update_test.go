@@ -535,3 +535,24 @@ func TestARequestInACallKeepsItsID(t *testing.T) {
 		t.Errorf("no reply-%s in %+v", id, v.Records)
 	}
 }
+
+// endsMeanwhile is a host whose run ends between the look of Ask and its send.
+type endsMeanwhile struct{ update.Asker }
+
+func (endsMeanwhile) Export(context.Context, workflow.RunRef) (journal.View, error) {
+	return journal.View{Run: "r", Status: journal.RunWaiting, Generation: 1}, nil
+}
+
+func (endsMeanwhile) Deliver(context.Context, workflow.RunRef, workflow.Delivery) error {
+	return fmt.Errorf("%w: run r", workflow.ErrRunEnded)
+}
+
+// A run that ends just before the request reaches it gives no reply, like one that
+// ended a moment earlier or later.
+func TestAskOfARunThatEndsBeforeTheSend(t *testing.T) {
+	sig := workflow.NewSignal[update.Request[int]]("add")
+	_, err := update.Ask[int, int](t.Context(), endsMeanwhile{}, workflow.RunRef{ID: "r"}, sig, 1)
+	if !errors.Is(err, update.ErrNoReply) || !errors.Is(err, workflow.ErrRunEnded) {
+		t.Fatalf("%v, want ErrNoReply", err)
+	}
+}

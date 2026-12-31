@@ -133,10 +133,10 @@ func (p *planner) refuse(path, why string) {
 type callRecord struct {
 	journal.Record
 	instance     string
-	inHistory    bool           // in an old attempt's or ended generation's history
 	oldAttempt   int            // the attempt it was made in, 0 for the current one
 	compensation journal.Undone // what became of the compensation of this call, its own or one above; "" for none
 	name         string         // its place as the run page names it: "charge#0", "g2/charge#0"
+	sentKey      string         // the idempotency key it was sent under, when it is Keyed
 	keyedID      string         // of an effect with an idempotency key (keyedEffectID); "" when each success counts
 }
 
@@ -219,13 +219,13 @@ func (p *planner) refuseMissingGenerations(v journal.View, prefix string) {
 func (p *planner) records(v journal.View) []callRecord {
 	var out []callRecord
 	names := namerFor(v)
-	keep := func(r journal.Record, instance string, oldAttempt, generation, attempt int) {
+	keep := func(r journal.Record, instance, sentKey string, oldAttempt, generation, attempt int) {
 		if r.Kind != journal.KindSignal && r.Kind != journal.KindEvent {
 			out = append(out, callRecord{
 				Record:       r,
 				instance:     instance,
-				inHistory:    oldAttempt > 0,
 				oldAttempt:   oldAttempt,
+				sentKey:      sentKey,
 				name:         names.name(generation, oldAttempt, r.Key),
 				compensation: p.compensations.of(v.Run, generation, attempt, r.Key),
 			})
@@ -233,14 +233,14 @@ func (p *planner) records(v journal.View) []callRecord {
 	}
 	for _, s := range v.Past {
 		for _, r := range s.Records {
-			keep(r, s.Instance, max(s.Attempt, 1), s.Generation, s.Attempt)
+			keep(r, s.Instance, s.SentKey(r), max(s.Attempt, 1), s.Generation, s.Attempt)
 		}
 	}
 	for _, r := range v.Records {
 		if r.Input == nil {
 			r.Input = v.Inputs[r.Key]
 		}
-		keep(r, v.Instance, 0, v.Generation, v.Attempt)
+		keep(r, v.Instance, v.SentKey(r), 0, v.Generation, v.Attempt)
 	}
 	slices.SortStableFunc(out, func(a, b callRecord) int { return cmp.Compare(a.Seq, b.Seq) })
 	return out

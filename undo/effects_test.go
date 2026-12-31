@@ -137,9 +137,8 @@ func TestUndoNeedsNoUndoForANoEffectCall(t *testing.T) {
 	}
 }
 
-// An operator's NextKey leaves no trace in the records: a success and an
-// unknown try of one request can then sit under two keys, so undo refuses
-// rather than let the success cover the try.
+// The success and the unknown try sit under two keys, since an operator's NextKey
+// came between: the success does not cover the try, so undo refuses the try.
 func TestUndoRefusesATryANextKeyMayHaveHidden(t *testing.T) {
 	ctx := context.Background()
 	b := &book{}
@@ -174,7 +173,7 @@ func TestUndoRefusesATryANextKeyMayHaveHidden(t *testing.T) {
 	}
 	_, err = undo.Run(ctx, store, "order-1", actions(t, charge))
 	if !errors.Is(err, undo.ErrNotCovered) || !strings.Contains(err.Error(), "charge#0") {
-		t.Fatalf("a try under a key nobody can tell: %v", err)
+		t.Fatalf("an unknown try under another key than the success: %v", err)
 	}
 	if len(b.list()) != 0 {
 		t.Fatalf("undid %v", b.list())
@@ -216,34 +215,41 @@ func TestUndoRefusesAnActionWhoseKeyingChanged(t *testing.T) {
 	}
 }
 
-// Two successes whose keys cannot be told are refused each by its own name:
-// a Skip of one leaves the other refused, never passed over.
-func TestUndoRefusesEachTryWhoseKeyCannotBeTold(t *testing.T) {
-	ctx := context.Background()
-	b := &book{}
-	charge := act{name: "charge", keyed: true, book: b}
-	ship := act{name: "ship", fail: func(string) error { return workflow.Permanent(errors.New("no carrier")) }}
-	fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
-		if _, err := workflow.Do(ctx, "charge", charge, in); err != nil {
-			return "", err
+// A charge made again under a new key is a second charge: undo gives back both,
+// each once, also when the first was given back before the reset.
+func TestUndoGivesBackEachChargeOfANextKeyReset(t *testing.T) {
+	for _, early := range []bool{false, true} {
+		ctx := context.Background()
+		b := &book{}
+		charge := act{name: "charge", keyed: true, book: b}
+		ship := act{name: "ship", fail: func(string) error { return workflow.Permanent(errors.New("no carrier")) }}
+		fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+			if _, err := workflow.Do(ctx, "charge", charge, in); err != nil {
+				return "", err
+			}
+			return workflow.Do(ctx, "ship", ship, in)
+		})
+		store := newStore()
+		run := func() {
+			t.Helper()
+			if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err == nil {
+				t.Fatal("ship did not fail")
+			}
 		}
-		return workflow.Do(ctx, "ship", ship, in)
-	})
-	store := newStore()
-	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err == nil {
-		t.Fatal("ship did not fail")
-	}
-	operatorReset(t, store, "order-1", journal.ResetRequest{From: "charge#0", NextKey: []string{"charge#0"}})
-	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err == nil {
-		t.Fatal("ship did not fail again")
-	}
-	_, err := undo.Run(ctx, store, "order-1", actions(t, charge))
-	if !errors.Is(err, undo.ErrNotCovered) || !strings.Contains(err.Error(), "a1/charge#0 (") || !strings.Contains(err.Error(), " charge#0 (") {
-		t.Fatalf("both charges: %v", err)
-	}
-	res, err := undo.Run(ctx, store, "order-1", actions(t, charge), undo.Skip("a1/charge#0"))
-	if !errors.Is(err, undo.ErrNotCovered) || strings.Contains(err.Error(), "a1/charge#0") || !strings.Contains(err.Error(), "charge#0") || len(b.list()) != 0 {
-		t.Fatalf("one skipped: %v %v, book %v", res, err, b.list())
+		run()
+		if early {
+			if _, err := undo.Run(ctx, store, "order-1", actions(t, charge)); err != nil || len(b.list()) != 1 {
+				t.Fatalf("before the reset: %v, book %v", err, b.list())
+			}
+		}
+		operatorReset(t, store, "order-1", journal.ResetRequest{From: "charge#0", NextKey: []string{"charge#0"}})
+		run()
+		for range 2 { // the second Run finds both given back
+			res, err := undo.Run(ctx, store, "order-1", actions(t, charge))
+			if err != nil || !slices.Equal(res.Undone, []string{"charge#0", "a1/charge#0"}) || len(b.list()) != 2 {
+				t.Fatalf("early %v: %v %v, book %v: want both charges, each once", early, res.Undone, err, b.list())
+			}
+		}
 	}
 }
 
