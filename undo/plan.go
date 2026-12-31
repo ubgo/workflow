@@ -11,9 +11,9 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// step is one effect the undo run undoes: saved by the plan call, so an undo
+// effect is one effect the undo run undoes: saved by the plan call, so an undo
 // that resumes undoes the same list.
-type step struct {
+type effect struct {
 	ID       string            `json:"id"`   // "undo-" and a hash of the effect: its undo run's name
 	Path     string            `json:"path"` // "charge#0", "pay#0/charge#0", "g2/charge#0"
 	Action   string            `json:"action"`
@@ -28,24 +28,24 @@ type step struct {
 	Output   []byte            `json:"out,omitempty"`
 }
 
-// plan is what one undo of a target does: its steps newest first, the Runs it
+// plan is what one undo of a target does: its effects newest first, the Runs it
 // passes over, and a digest of every run it read.
 type plan struct {
-	steps  []step
-	passed []string
-	at     stamps
+	effects []effect
+	passed  []string
+	digests runDigests
 }
 
 // planFor lists target's effects newest first, or refuses with ErrNotCovered
 // naming every effect it cannot cover.
 func planFor(ctx context.Context, store journal.InlineStore, target workflow.RunID, byName map[string]Action, skip map[string]bool) (plan, error) {
-	read := cached(ctx, store)
+	read := readOnce(ctx, store)
 	v, err := read(target)
 	if err != nil {
 		return plan{}, err
 	}
-	at := stamps{target: stampOf(v)}
-	top, err := parentAllows(read, v, at)
+	digests := runDigests{target: digestOf(v)}
+	top, err := checkParents(read, v, digests)
 	if err != nil {
 		return plan{}, err
 	}
@@ -55,34 +55,34 @@ func planFor(ctx context.Context, store journal.InlineStore, target workflow.Run
 	if !v.Status.Stopped() {
 		return plan{}, fmt.Errorf("%w: run %s is %s: it may still make effects; cancel it, then undo it", workflow.ErrMisuse, target, v.Status)
 	}
-	w, err := wordsOf(read, target)
+	compensations, err := readCompensations(read, target)
 	if err != nil {
 		return plan{}, err
 	}
-	if err := w.spokenAbove(read, v.Run, top); err != nil {
+	if err := compensations.checkAncestors(read, v.Run, top); err != nil {
 		return plan{}, err
 	}
-	p := &planner{read: read, words: w, store: store, byName: byName, skip: skip, problems: map[string]string{}, seen: map[journal.RunID]bool{target: true}, at: at}
-	steps, err := p.walk(v, "")
+	p := &planner{read: read, compensations: compensations, store: store, byName: byName, skip: skip, problems: map[string]string{}, planned: map[journal.RunID]bool{target: true}, digests: digests}
+	effects, err := p.walk(v, "")
 	if err != nil {
 		return plan{}, err
 	}
 	// Every payload is opened now, so one a codec can no longer read (a
 	// retired key, a changed type) is refused before anything is undone.
-	for _, s := range steps {
-		if err := byName[s.Action].check(ctx, decoder{store, s}, s.Input, s.Output); err != nil {
-			p.refuse(s.Path, s.Action+": its payloads cannot be opened: "+err.Error())
+	for _, e := range effects {
+		if err := byName[e.Action].check(ctx, decoder{store, e}, e.Input, e.Output); err != nil {
+			p.refuse(e.Path, e.Action+": its payloads cannot be opened: "+err.Error())
 		}
 	}
 	if len(p.problems) > 0 {
 		return plan{}, notCovered(p.problems)
 	}
-	return plan{steps: steps, passed: p.passed, at: at}, nil
+	return plan{effects: effects, passed: p.passed, digests: digests}, nil
 }
 
-// cached reads each run of a plan once, so the walk that judges its effects
+// readOnce reads each run of a plan once, so the walk that judges its effects
 // and the one that lists them see the same run.
-func cached(ctx context.Context, store journal.InlineStore) journal.ReadRun {
+func readOnce(ctx context.Context, store journal.InlineStore) journal.ReadRun {
 	seen := map[journal.RunID]journal.View{}
 	return func(run journal.RunID) (journal.View, error) {
 		if v, ok := seen[run]; ok {
@@ -96,18 +96,22 @@ func cached(ctx context.Context, store journal.InlineStore) journal.ReadRun {
 	}
 }
 
+// planner holds what the plan of one undo knows and finds, in the target and in
+// every run below it.
 type planner struct {
-	read     journal.ReadRun
-	words    words
-	store    journal.InlineStore
-	byName   map[string]Action
-	skip     map[string]bool
-	seen     map[journal.RunID]bool
-	at       stamps
-	problems map[string]string // why each effect is not covered, by its name
-	passed   []string          // the Runs passed over
+	read          journal.ReadRun
+	compensations compensations
+	store         journal.InlineStore
+	byName        map[string]Action
+	skip          map[string]bool
+	planned       map[journal.RunID]bool // the target and each child reached so far
+	digests       runDigests
+	problems      map[string]string // why each effect is not covered, by its name
+	passed        []string          // the Runs passed over
 }
 
+// refuse notes why the effect at path is not covered, unless Skip names it. The
+// first reason stays.
 func (p *planner) refuse(path, why string) {
 	if !p.skip[path] {
 		if _, ok := p.problems[path]; !ok {
@@ -116,38 +120,39 @@ func (p *planner) refuse(path, why string) {
 	}
 }
 
-// rec is one record of a run with the stretch it sits in.
-type rec struct {
+// callRecord is one saved call of a run, with its attempt and generation.
+type callRecord struct {
 	journal.Record
-	instance string
-	moved    bool           // in an old attempt's or ended generation's history
-	stretch  int            // the attempt of the stretch it sits in; 0 when current
-	word     journal.Undone // what became of the compensation that speaks for it
-	name     string         // its place as the run page names it: "charge#0", "g2/charge#0"
-	effect   string         // a keyed effect's request and key index; "" for one success
+	instance     string
+	inHistory    bool           // in an old attempt's or ended generation's history
+	oldAttempt   int            // the attempt it was made in, 0 for the current one
+	compensation journal.Undone // what became of the compensation of this call, its own or one above; "" for none
+	name         string         // its place as the run page names it: "charge#0", "g2/charge#0"
+	keyedID      string         // of an effect with an idempotency key (keyedEffectID); "" when each success counts
 }
 
-// block is a run of steps that sits at one place in the run's order.
-type block struct {
-	seq   int64
-	steps []step
+// placedEffects are effects that stand at one place in the order of a run: one of
+// its own, or all of one child.
+type placedEffects struct {
+	seq     int64
+	effects []effect
 }
 
-// runWalk plans one run: its calls and what the plan found in it so far.
-type runWalk struct {
+// runPlanner plans one run: its calls and what the plan found in it so far.
+type runPlanner struct {
 	*planner
-	v      journal.View
+	view   journal.View
 	prefix string // before the name of each of its effects: "" in the target, "pay#0/" in a child
-	recs   []rec
-	blocks []block
+	calls  []callRecord
+	placed []placedEffects
 }
 
 // walk plans one run: its own Do effects and, at the place of the Call or
 // Spawn that started them, its children's.
-func (p *planner) walk(v journal.View, prefix string) ([]step, error) {
-	p.gaps(v, prefix)
-	w := &runWalk{planner: p, v: v, prefix: prefix, recs: p.records(v)}
-	for _, name := range p.bodies(v) {
+func (p *planner) walk(v journal.View, prefix string) ([]effect, error) {
+	p.refuseMissingGenerations(v, prefix)
+	w := &runPlanner{planner: p, view: v, prefix: prefix, calls: p.records(v)}
+	for _, name := range p.bodiesOutsideCalls(v) {
 		p.refuse(prefix+name, "the body of run "+string(v.Run)+" did its work, or may have, outside any saved call")
 	}
 	for _, name := range p.passedRuns(v) {
@@ -155,44 +160,45 @@ func (p *planner) walk(v journal.View, prefix string) ([]step, error) {
 			p.passed = append(p.passed, prefix+name)
 		}
 	}
-	for _, tries := range requests(w.recs) {
-		w.doEffects(tries)
+	for _, tries := range groupByRequest(w.calls) {
+		w.planRequest(tries)
 	}
-	if err := w.children(); err != nil {
+	if err := w.planChildren(); err != nil {
 		return nil, err
 	}
-	slices.SortStableFunc(w.blocks, func(a, b block) int { return cmp.Compare(b.seq, a.seq) })
-	var out []step
-	for _, b := range w.blocks {
-		out = append(out, b.steps...)
+	slices.SortStableFunc(w.placed, func(a, b placedEffects) int { return cmp.Compare(b.seq, a.seq) })
+	var out []effect
+	for _, b := range w.placed {
+		out = append(out, b.effects...)
 	}
 	return out, nil
 }
 
 // path names an effect or a child of the run in the whole plan.
-func (w *runWalk) path(name string) string { return w.prefix + name }
+func (w *runPlanner) path(name string) string { return w.prefix + name }
 
-// gaps refuses every ended generation whose effects cannot be told (design
-// 4.7, 4.18): one retention pruned that did something or started a child, by
-// the line it left, and one the view does not hold at all. Undo fails closed
-// until Skip names it ("g<n>", or "g<n>/a<m>" in an older attempt). A
-// generation that did nothing is covered, and so is one that a done
-// compensation of a Call above speaks for, unless it had started a child, whose
-// own effects cannot be told.
-func (p *planner) gaps(v journal.View, prefix string) {
-	n := namerOf(v)
+// refuseMissingGenerations refuses every ended generation whose effects cannot
+// be told: one that retention pruned and whose line, all that is left of it, says
+// that it did something or started a child, and one the view does not hold at
+// all. Skip names such a generation "g<n>", or "g<n>/a<m>" for an older attempt.
+//
+// A generation that did nothing is covered. So is one that a done compensation of
+// a Call above gave back, unless it had started a child: what that child did
+// cannot be told.
+func (p *planner) refuseMissingGenerations(v journal.View, prefix string) {
+	names := namerFor(v)
 	kept := map[int]bool{}
 	for _, s := range v.Past {
 		kept[s.Generation] = true
-		if l := s.Pruned; l != nil && (l.Children > 0 || l.Stood && p.words.of(v.Run, s.Generation, s.Attempt, "") != journal.UndoneDone) {
+		if left := s.Pruned; left != nil && (left.Children > 0 || left.Stood && p.compensations.of(v.Run, s.Generation, s.Attempt, "") != journal.UndoneDone) {
 			path := prefix + "g" + strconv.Itoa(s.Generation)
-			if a := max(s.Attempt, 1); a < n.last[s.Generation] {
+			if a := max(s.Attempt, 1); a < names.newestAttempt[s.Generation] {
 				path += "/a" + strconv.Itoa(a)
 			}
 			p.refuse(path, "generation "+strconv.Itoa(s.Generation)+" of run "+string(v.Run)+" was pruned: its effects cannot be told")
 		}
 	}
-	for g := 1; g <= n.gens; g++ {
+	for g := 1; g <= names.generations; g++ {
 		if g != v.Generation && !kept[g] {
 			p.refuse(prefix+"g"+strconv.Itoa(g), "generation "+strconv.Itoa(g)+" of run "+string(v.Run)+" is not kept: its effects cannot be told")
 		}
@@ -201,12 +207,12 @@ func (p *planner) gaps(v journal.View, prefix string) {
 
 // records lists the run's calls in every kept attempt and generation, in the
 // order the store created them.
-func (p *planner) records(v journal.View) []rec {
-	var out []rec
-	n := namerOf(v)
-	keep := func(r journal.Record, instance string, stretch, gen, attempt int) {
+func (p *planner) records(v journal.View) []callRecord {
+	var out []callRecord
+	names := namerFor(v)
+	keep := func(r journal.Record, instance string, oldAttempt, generation, attempt int) {
 		if r.Kind != journal.KindSignal && r.Kind != journal.KindEvent {
-			out = append(out, rec{Record: r, instance: instance, moved: stretch > 0, stretch: stretch, name: n.name(gen, stretch, r.Key), word: p.words.of(v.Run, gen, attempt, r.Key)})
+			out = append(out, callRecord{Record: r, instance: instance, inHistory: oldAttempt > 0, oldAttempt: oldAttempt, name: names.name(generation, oldAttempt, r.Key), compensation: p.compensations.of(v.Run, generation, attempt, r.Key)})
 		}
 	}
 	for _, s := range v.Past {
@@ -220,6 +226,6 @@ func (p *planner) records(v journal.View) []rec {
 		}
 		keep(r, v.Instance, 0, v.Generation, v.Attempt)
 	}
-	slices.SortStableFunc(out, func(a, b rec) int { return cmp.Compare(a.Seq, b.Seq) })
+	slices.SortStableFunc(out, func(a, b callRecord) int { return cmp.Compare(a.Seq, b.Seq) })
 	return out
 }

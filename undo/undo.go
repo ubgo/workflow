@@ -46,43 +46,43 @@ type Action interface {
 }
 
 type undoable[In, Out any] struct {
-	name string
-	u    Undoer[In, Out]
+	name   string
+	undoer Undoer[In, Out]
 }
 
-func (x undoable[In, Out]) Name() string { return x.name }
+func (a undoable[In, Out]) Name() string { return a.name }
 
-func (x undoable[In, Out]) undo(ctx context.Context, d decoder, in, out []byte) error {
-	i, o, err := x.open(ctx, d, in, out)
+func (a undoable[In, Out]) undo(ctx context.Context, d decoder, in, out []byte) error {
+	input, output, err := a.decode(ctx, d, in, out)
 	if err != nil {
 		return err
 	}
-	return x.u.Undo(ctx, i, o)
+	return a.undoer.Undo(ctx, input, output)
 }
 
-func (x undoable[In, Out]) check(ctx context.Context, d decoder, in, out []byte) error {
-	_, _, err := x.open(ctx, d, in, out)
+func (a undoable[In, Out]) check(ctx context.Context, d decoder, in, out []byte) error {
+	_, _, err := a.decode(ctx, d, in, out)
 	return err
 }
 
-func (x undoable[In, Out]) open(ctx context.Context, d decoder, in, out []byte) (In, Out, error) {
-	var i In
-	var o Out
-	if err := d.input(ctx, in, &i); err != nil {
-		return i, o, err
+func (a undoable[In, Out]) decode(ctx context.Context, d decoder, in, out []byte) (In, Out, error) {
+	var input In
+	var output Out
+	if err := d.input(ctx, in, &input); err != nil {
+		return input, output, err
 	}
-	err := d.output(ctx, out, &o)
-	return i, o, err
+	err := d.output(ctx, out, &output)
+	return input, output, err
 }
 
 // Undoable makes the undo Action of a, by a's name. It returns false when a
 // has no undo (no Undoer, or CanUndo false).
 func Undoable[In, Out any](a workflow.Action[In, Out]) (Action, bool) {
-	u, ok := any(a).(Undoer[In, Out])
-	if !ok || !u.CanUndo() {
+	undoer, ok := any(a).(Undoer[In, Out])
+	if !ok || !undoer.CanUndo() {
 		return nil, false
 	}
-	return undoable[In, Out]{name: a.Name(), u: u}, true
+	return undoable[In, Out]{name: a.Name(), undoer: undoer}, true
 }
 
 // Option is an option of Run. It is sealed: only this package makes one.
@@ -149,17 +149,17 @@ func Run(ctx context.Context, store journal.InlineStore, target workflow.RunID, 
 		return Result{}, err
 	}
 	res := Result{Passed: p.passed}
-	for _, s := range p.steps {
-		if err := still(ctx, store, p.at); err != nil {
+	for _, e := range p.effects {
+		if err := checkUnchanged(ctx, store, p.digests); err != nil {
 			return res, err
 		}
-		if err := undoStep(ctx, store, byName[s.Action], s); err != nil {
+		if err := undoEffect(ctx, store, byName[e.Action], e); err != nil {
 			return res, err
 		}
-		res.Undone, res.Runs = append(res.Undone, s.Path), append(res.Runs, s.undoRun())
+		res.Undone, res.Runs = append(res.Undone, e.Path), append(res.Runs, e.undoRun())
 	}
 	// An effect made while the last one was undone is not covered.
-	if err := still(ctx, store, p.at); err != nil {
+	if err := checkUnchanged(ctx, store, p.digests); err != nil {
 		return res, err
 	}
 	return res, nil

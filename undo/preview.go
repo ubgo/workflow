@@ -27,9 +27,9 @@ func Plan(ctx context.Context, store journal.InlineStore, target workflow.RunID,
 	if err != nil {
 		return Preview{}, err
 	}
-	out := Preview{Effects: make([]PlannedEffect, 0, len(p.steps)), Passed: p.passed}
-	for _, s := range p.steps {
-		out.Effects = append(out.Effects, PlannedEffect{Key: s.Path, Action: s.Action, Undo: s.undoRun()})
+	out := Preview{Effects: make([]PlannedEffect, 0, len(p.effects)), Passed: p.passed}
+	for _, e := range p.effects {
+		out.Effects = append(out.Effects, PlannedEffect{Key: e.Path, Action: e.Action, Undo: e.undoRun()})
 	}
 	return out, nil
 }

@@ -10,89 +10,89 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// child is a run that a Call or Spawn of another run started.
-type child struct {
-	link journal.ChildLink
-	at   int    // index in recs of the newest Call or Spawn, -1 when gone
-	all  []int  // every Call or Spawn record that reached the run, in any attempt
-	name string // the newest link's place: "pay#0", "g2/pay#0"
+// childRun is a run that a Call or Spawn of another run started.
+type childRun struct {
+	link     journal.ChildLink
+	newest   int    // index in calls of the newest Call or Spawn that started it, -1 when gone
+	starters []int  // the index of every Call or Spawn that reached it, in any attempt
+	name     string // the name of the newest: "pay#0", "g2/pay#0"
 }
 
-// children plans each child run a Call or Spawn of this run started, once,
+// planChildren plans each child run a Call or Spawn of this run started, once,
 // at the place of the newest record that started it.
-func (w *runWalk) children() error {
-	for _, c := range w.started() {
-		if w.seen[c.link.Run] {
+func (w *runPlanner) planChildren() error {
+	for _, c := range w.childRuns() {
+		if w.planned[c.link.Run] {
 			continue
 		}
-		w.seen[c.link.Run] = true
-		// A child a compensating Call or Spawn started is the compensation
-		// itself: never undone (design 4.7). Any other is read, also one whose
-		// Call was compensated: what that covers is judged effect by effect.
-		if len(c.all) > 0 && !slices.ContainsFunc(c.all, func(i int) bool { return w.recs[i].Compensates == "" }) {
+		w.planned[c.link.Run] = true
+		// A child that a compensating Call or Spawn started gave something back:
+		// undoing it would make the effect a second time. Any other is read, also
+		// one whose Call was compensated: that is judged effect by effect.
+		if len(c.starters) > 0 && !slices.ContainsFunc(c.starters, func(i int) bool { return w.calls[i].Compensates == "" }) {
 			continue
 		}
-		if err := w.child(c); err != nil {
+		if err := w.planChild(c); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// started lists the run's children in the order their links were saved, the
+// childRuns lists the run's children in the order their links were saved, the
 // links of old attempts and ended generations first.
-func (w *runWalk) started() []*child {
-	var out []*child
-	byRun := map[journal.RunID]*child{}
-	names := namerOf(w.v)
-	look := func(links []journal.ChildLink, instance string, stretch, gen int) {
+func (w *runPlanner) childRuns() []*childRun {
+	var out []*childRun
+	byRun := map[journal.RunID]*childRun{}
+	names := namerFor(w.view)
+	add := func(links []journal.ChildLink, instance string, oldAttempt, generation int) {
 		for _, l := range links {
-			at := w.starter(l.Record, instance, stretch)
+			at := w.starterOf(l.Record, instance, oldAttempt)
 			c, known := byRun[l.Run]
 			if !known {
-				c = &child{}
+				c = &childRun{}
 				byRun[l.Run] = c
 				out = append(out, c)
 			}
-			if !known || at >= 0 && (c.at < 0 || w.recs[at].Seq > w.recs[c.at].Seq) {
-				c.link, c.at, c.name = l, at, names.name(gen, stretch, l.Record)
+			if !known || at >= 0 && (c.newest < 0 || w.calls[at].Seq > w.calls[c.newest].Seq) {
+				c.link, c.newest, c.name = l, at, names.name(generation, oldAttempt, l.Record)
 			}
 			if at >= 0 {
-				c.all = append(c.all, at)
+				c.starters = append(c.starters, at)
 			}
 		}
 	}
-	for _, s := range w.v.Past {
-		look(s.Children, s.Instance, max(s.Attempt, 1), s.Generation)
+	for _, s := range w.view.Past {
+		add(s.Children, s.Instance, max(s.Attempt, 1), s.Generation)
 	}
-	look(w.v.Children, w.v.Instance, 0, w.v.Generation)
+	add(w.view.Children, w.view.Instance, 0, w.view.Generation)
 	return out
 }
 
-// starter is the index in recs of a link's Call or Spawn in the stretch that
-// holds the link: same instance and attempt (stretch 0 is the current one). It
+// starterOf is the index in calls of the Call or Spawn with this key, made in the
+// instance and attempt that hold the link (oldAttempt is 0 for the current one). It
 // is -1 when the record is gone.
-func (w *runWalk) starter(key, instance string, stretch int) int {
+func (w *runPlanner) starterOf(key, instance string, oldAttempt int) int {
 	at := -1
-	for i, r := range w.recs {
-		if r.Key == key && r.instance == instance && r.stretch == stretch && (r.Kind == journal.KindCall || r.Kind == journal.KindSpawn) {
+	for i, r := range w.calls {
+		if r.Key == key && r.instance == instance && r.oldAttempt == oldAttempt && (r.Kind == journal.KindCall || r.Kind == journal.KindSpawn) {
 			at = i
 		}
 	}
 	return at
 }
 
-// child reads one child and plans it at the place of its newest record. It
-// refuses one whose effects cannot be told, and fails on one that may still
-// make more.
-func (w *runWalk) child(c *child) error {
+// planChild reads one child and plans it at the place of the newest call that
+// started it. It refuses one whose effects cannot be told, and fails on one that
+// may still make more.
+func (w *runPlanner) planChild(c *childRun) error {
 	run, path := c.link.Run, w.path(c.name)
 	var seq int64
-	if c.at >= 0 {
-		r := w.recs[c.at]
+	if c.newest >= 0 {
+		r := w.calls[c.newest]
 		seq = r.Seq
 		if r.Kind == journal.KindSpawn {
-			path += "/" + itemOf(c.link.Identity)
+			path += "/" + spawnItem(c.link.Identity)
 		}
 	}
 	v, err := w.read(run)
@@ -110,14 +110,14 @@ func (w *runWalk) child(c *child) error {
 		w.refuse(path, "child run "+string(run)+" is a rehearsal")
 		return nil
 	}
-	w.at[run] = stampOf(v)
-	steps, err := w.walk(v, path+"/")
+	w.digests[run] = digestOf(v)
+	effects, err := w.walk(v, path+"/")
 	if err != nil {
 		return err
 	}
-	w.blocks = append(w.blocks, block{seq: seq, steps: steps})
+	w.placed = append(w.placed, placedEffects{seq: seq, effects: effects})
 	return nil
 }
 
-// itemOf is a Spawn child's item key, "<hash>#<n>", from its identity.
-func itemOf(identity string) string { return identity[strings.LastIndexByte(identity, '/')+1:] }
+// spawnItem is a Spawn child's item key, "<hash>#<n>", from its identity.
+func spawnItem(identity string) string { return identity[strings.LastIndexByte(identity, '/')+1:] }

@@ -8,49 +8,51 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// What of a run stands or may, and which compensation speaks for it, is
-// journal.Standings's to say (design 4.7, "What may stand" and "What a word
-// speaks for"). Undo keeps no rule of its own: it undoes what no word speaks
-// for, passes over what was given back and refuses what nobody knows.
+// journal.Standings says what a run did or may have done, and which compensation
+// covers each effect. Undo keeps no rule of its own for that: it undoes what no
+// compensation covers, passes over what was given back, and refuses where nobody
+// knows.
 
-// spot is where one effect sits: a call of an attempt, or with no key its
-// body, or the pruned generation it was in.
-type spot struct {
+// effectPlace is where one effect was made: a call of an attempt or, with no key,
+// the body of the attempt or a generation that was pruned.
+type effectPlace struct {
 	run                 journal.RunID
 	generation, attempt int
 	key                 string
 }
 
-// words say, of everything that stands or may in a run and below it, what became
-// of the compensation that speaks for it, its own or one of a Call above; ""
-// when none does.
-type words map[spot]journal.Undone
+// compensations say, for every effect that a run and the runs below it made or may
+// have made, what became of the compensation that covers it, its own or that of a
+// Call above; "" when none covers it.
+type compensations map[effectPlace]journal.Undone
 
-func (w words) of(run journal.RunID, generation, attempt int, key string) journal.Undone {
-	return w[spot{run, generation, attempt, key}]
+// of is what became of the compensation of the effect at that place.
+func (c compensations) of(run journal.RunID, generation, attempt int, key string) journal.Undone {
+	return c[effectPlace{run, generation, attempt, key}]
 }
 
-func wordsOf(read journal.ReadRun, run journal.RunID) (words, error) {
-	w := words{}
+// readCompensations reads run and every run below it.
+func readCompensations(read journal.ReadRun, run journal.RunID) (compensations, error) {
+	c := compensations{}
 	err := journal.Standings(read, run, func(s journal.Standing) error {
 		if !s.Live && !s.Gone {
-			w[spot{s.Run, s.Generation, s.Attempt, s.Record.Key}] = s.Word
+			c[effectPlace{s.Run, s.Generation, s.Attempt, s.Record.Key}] = s.Word
 		}
 		return nil
 	})
-	return w, err
+	return c, err
 }
 
-// spokenAbove refuses target, whose words are w, when a compensation above it
-// speaks for an effect in it or below it: undone here, that effect would be
-// undone twice. Undo of top, the topmost run, knows what each word covers.
-func (w words) spokenAbove(read journal.ReadRun, target, top journal.RunID) error {
+// checkAncestors refuses target, whose own compensations are c, when one above it
+// covers an effect in it or below it: undone here, that effect would be undone
+// twice. An undo of top, the topmost run, sees every compensation.
+func (c compensations) checkAncestors(read journal.ReadRun, target, top journal.RunID) error {
 	if top == target {
 		return nil
 	}
 	return journal.Standings(read, top, func(s journal.Standing) error {
-		at := spot{s.Run, s.Generation, s.Attempt, s.Record.Key}
-		if below, ok := w[at]; !ok || s.Live || s.Gone || s.Word == below {
+		at := effectPlace{s.Run, s.Generation, s.Attempt, s.Record.Key}
+		if below, ok := c[at]; !ok || s.Live || s.Gone || s.Word == below {
 			return nil
 		}
 		what := "is done"
@@ -61,29 +63,29 @@ func (w words) spokenAbove(read journal.ReadRun, target, top journal.RunID) erro
 	})
 }
 
-// standsWhere names what stands or may stand in v, in any kept attempt and
-// generation, that is wanted and was not given back, as the run page names it:
-// key is a stand's call, or its body.
-func (p *planner) standsWhere(v journal.View, wanted func(journal.Stand) bool, key func(journal.Stand) string) (names []string) {
-	n := namerOf(v)
+// namesOfStanding names, as the run page does, what v did or may have done in any
+// kept attempt and generation, that is wanted and was not given back. key is the
+// call or the body it was done in.
+func (p *planner) namesOfStanding(v journal.View, wanted func(journal.Stand) bool, key func(journal.Stand) string) (names []string) {
+	callNames := namerFor(v)
 	for _, s := range v.Stands() {
-		if wanted(s) && p.words.of(v.Run, s.Generation, s.Attempt, s.Record.Key) != journal.UndoneDone {
-			names = append(names, n.name(s.Generation, max(s.Attempt, 1), key(s)))
+		if wanted(s) && p.compensations.of(v.Run, s.Generation, s.Attempt, s.Record.Key) != journal.UndoneDone {
+			names = append(names, callNames.name(s.Generation, max(s.Attempt, 1), key(s)))
 		}
 	}
 	return names
 }
 
-// bodies names every body whose work is in no saved call: a plain job, or a
-// flow that worked in its body.
-func (p *planner) bodies(v journal.View) []string {
-	return p.standsWhere(v, journal.Stand.Body, func(journal.Stand) string { return journal.FromBody })
+// bodiesOutsideCalls names every body that worked in no saved call: a plain job,
+// or a flow that worked in its body.
+func (p *planner) bodiesOutsideCalls(v journal.View) []string {
+	return p.namesOfStanding(v, journal.Stand.Body, func(journal.Stand) string { return journal.FromBody })
 }
 
 // passedRuns names the Runs: a Run has no undo by its definition, so undo
 // passes over it and says so. One that is a compensation is not named.
 func (p *planner) passedRuns(v journal.View) []string {
-	return p.standsWhere(v, func(s journal.Stand) bool {
+	return p.namesOfStanding(v, func(s journal.Stand) bool {
 		return s.Record.Kind == journal.KindRun && s.Record.Compensates == ""
 	}, func(s journal.Stand) string { return s.Record.Key })
 }
