@@ -67,8 +67,13 @@ type TriggerSpec struct {
 	// the run ends: one run for each row. Use it with OnInsert alone. A later
 	// change of the row has another input, so its start is refused
 	// (workflow.ErrKeyConflict). A row where it is NULL or empty text gives a
-	// run without such a key. On Postgres a value of more than 255 characters
-	// fails the app's own statement. KeyColumn empty: a run for each change.
+	// run without such a key. Any other value must be a key as workflow.Key
+	// takes it: 1 to 255 bytes of letters, digits, "/" and ". _ - : @ + =". No run
+	// ever starts for a row with another text, such as one with a space: its entry
+	// is dead at once, and WithOnDead hears of it. So take an id or a number, and
+	// not a name that a person typed. On Postgres a value of more than 255
+	// characters fails the app's own statement. KeyColumn empty: a run for each
+	// change.
 	KeyColumn string
 	// Priority is the run's priority.
 	Priority int

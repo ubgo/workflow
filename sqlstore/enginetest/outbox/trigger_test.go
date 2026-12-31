@@ -2,8 +2,10 @@ package outboxtest
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ubgo/workflow"
@@ -248,6 +250,76 @@ func TestATriggersEntryWaitsItsTurn(t *testing.T) {
 		}
 		if n, err := relay.Flush(r.ctx); err != nil || n != len(want) || !slices.Equal(host.inputs, want) {
 			t.Errorf("relayed %d, %v, in the order\n%v, want\n%v", n, err, host.inputs, want)
+		}
+	})
+}
+
+// The column of a trigger's key holds what somebody typed. A text that no run may have as
+// its key starts none, however often it is tried: the entry is dead at once and the app
+// hears of it, without WithMaxAttempts too. The rows beside it start their runs.
+func TestAKeyColumnThatIsNoKeyIsDeadAtOnce(t *testing.T) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
+		r := newRig(t, e)
+		db, tbl := r.st.DB(), "guests"
+		var opts []outbox.Option
+		if e.Name == "postgres" {
+			tbl = r.loc + "guests"
+			opts = append(opts, outbox.WithTablePrefix(r.loc))
+		}
+		trg, err := outbox.ChangeTrigger(e.Dialect(), outbox.TriggerSpec{Table: tbl, Ops: []outbox.ChangeOp{outbox.OnInsert}, Flow: changes.Name(),
+			Columns: []string{"id", "email"}, OpField: "op", KeyColumn: "email"}, opts...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tx, err := db.BeginTx(r.ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		todo := append([]string{"CREATE TABLE " + tbl + " (id INTEGER PRIMARY KEY, email TEXT NOT NULL)"}, trg.Create...)
+		for i, email := range []string{"one@example.com", "Ann Example", "caf\u00e9", "r_" + strings.Repeat("0", 32), "two@example.com"} {
+			todo = append(todo, fmt.Sprintf("INSERT INTO %s (id, email) VALUES (%d, '%s')", tbl, i, email))
+		}
+		for _, q := range todo {
+			if _, err := tx.ExecContext(r.ctx, q); err != nil {
+				t.Fatalf("%v\n%s", err, q)
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		if e.Name == "postgres" {
+			t.Cleanup(func() {
+				for _, q := range trg.Drop {
+					if _, err := db.ExecContext(r.ctx, q); err != nil {
+						t.Error(err)
+					}
+				}
+			})
+		}
+		told := map[string]string{} // by key: the entry
+		relay, err := r.ob.NewRelay(r.eng, []outbox.Route{outbox.Target(changes)}, outbox.WithOnDead(func(_ context.Context, d outbox.DeadEntry, cause error) {
+			if !errors.Is(cause, workflow.ErrMisuse) || strings.Contains(cause.Error(), d.Key) || !strings.Contains(cause.Error(), d.ID) {
+				t.Errorf("the cause is %q, want an ErrMisuse that names the entry %s and not the text of its key", cause, d.ID)
+			}
+			told[d.Key] = d.ID
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, err := relay.Flush(r.ctx); err != nil || n != 2 {
+			t.Fatalf("flush: %d, %v; want the two rows with a good key", n, err)
+		}
+		dead, err := r.ob.ListDead(r.ctx, outbox.DeadQuery{})
+		if err != nil || len(dead) != 3 || len(told) != 3 {
+			t.Fatalf("dead: %+v, %v; the app heard of %v; want the three rows whose text is no key", dead, err, told)
+		}
+		if err := r.ob.Requeue(r.ctx, told["Ann Example"]); err != nil {
+			t.Fatal(err)
+		}
+		delete(told, "Ann Example")
+		if n, err := relay.Flush(r.ctx); err != nil || n != 0 || told["Ann Example"] == "" {
+			t.Fatalf("flush after a requeue: %d, %v; want the entry dead again, and told: %v", n, err, told)
 		}
 	})
 }

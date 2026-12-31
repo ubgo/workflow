@@ -157,22 +157,33 @@ func (r *Relay) deliver(ctx context.Context, batch []*entry, token string, lease
 		if ctx.Err() != nil || o.clk.Now().Add(2*r.timeout).After(leaseEnd) {
 			return sent, r.release(ctx, batch[i:], token)
 		}
+		if err := e.checkKey(); err != nil {
+			if ferr := r.fail(ctx, e, token, err, true); ferr != nil {
+				return sent, errors.Join(ferr, r.giveBack(ctx, token))
+			}
+			continue
+		}
 		dropped, err := r.start(ctx, e)
 		if err != nil && ctx.Err() != nil {
 			// The relay stops: this is no failure of the entry.
 			return sent, r.release(ctx, batch[i:], token)
 		}
 		if err != nil {
-			if ferr := r.fail(ctx, e, token, err); ferr != nil {
+			if ferr := r.fail(ctx, e, token, err, false); ferr != nil {
 				return sent, errors.Join(ferr, r.giveBack(ctx, token))
 			}
 			continue
 		}
-		if err := r.write(ctx, "DELETE FROM {outboxes} WHERE id = ? AND lease_token = ?", e.id, token); err != nil {
+		n, err := r.write(ctx, "DELETE FROM {outboxes} WHERE id = ? AND lease_token = ?", e.id, token)
+		if err != nil {
 			// The run is there. The entry is relayed again and finds it. It goes back
 			// with the rest, or they would wait for the end of the lease.
 			err = fmt.Errorf("outbox: mark entry %s sent: %w", e.id, err)
 			return sent, errors.Join(err, r.giveBack(ctx, token))
+		}
+		if n == 0 {
+			r.lost(e)
+			continue
 		}
 		sent++
 		if dropped != nil {
@@ -180,6 +191,12 @@ func (r *Relay) deliver(ctx context.Context, batch []*entry, token string, lease
 		}
 	}
 	return sent, nil
+}
+
+// lost notes that e went to another relay, since the lease ended before this one was
+// through. That relay finds what became of the start, and it alone tells the app.
+func (r *Relay) lost(e *entry) {
+	r.o.log.Warn("outbox: the lease ended before the entry was done; another relay has it", "entry", e.id, "flow", e.flow)
 }
 
 // drop tells the app that e is done and started no run.
@@ -204,24 +221,21 @@ func (r *Relay) tell(ctx context.Context, name string, fn func(context.Context, 
 const unsavedText = "the start failed; the database refused the text of the error, which is in the log"
 
 // fail writes down that e's start failed: it is due again after the backoff, or dead
-// when it has failed WithMaxAttempts times. The failure counts whatever its text is: an
+// when it has failed WithMaxAttempts times, or when no later start can go better (forGood).
+// Nobody hears of it before it is saved, and nobody when another relay has the entry by
+// then. The failure counts whatever its text is: an
 // entry whose failure is not saved would come first again at each poll, and the entries
 // behind it would never start.
-func (r *Relay) fail(ctx context.Context, e *entry, token string, cause error) error {
+func (r *Relay) fail(ctx context.Context, e *entry, token string, cause error, forGood bool) error {
 	o := r.o
 	attempts := e.attempts + 1
 	status := statusPending
-	dead := r.maxAttempts > 0 && attempts >= int64(r.maxAttempts)
+	dead := forGood || r.maxAttempts > 0 && attempts >= int64(r.maxAttempts)
 	if dead {
 		status = statusDead
-		if r.onDead == nil {
-			o.log.Error("outbox: entry is dead", "entry", e.id, "flow", e.flow, "attempts", attempts, "error", cause)
-		}
-	} else {
-		o.log.Warn("outbox: start failed; will retry", "entry", e.id, "flow", e.flow, "attempts", attempts, "error", cause)
 	}
 	now, nowArgs := o.nowSQL()
-	save := func(text string) error {
+	save := func(text string) (int64, error) {
 		args := slices.Concat([]any{status, attempts}, nowArgs, []any{int64(r.backoff(attempts)), text, e.id, token})
 		return r.write(ctx, `
 			UPDATE {outboxes}
@@ -229,18 +243,27 @@ func (r *Relay) fail(ctx context.Context, e *entry, token string, cause error) e
 			WHERE id = ? AND lease_token = ?`, args...)
 	}
 	text := storable.Text(cause.Error())
-	err := save(text)
+	n, err := save(text)
 	if err != nil && !errors.Is(err, context.DeadlineExceeded) { // it answers, so it may be the text
 		text = unsavedText
-		if save(text) == nil {
+		again, aerr := save(text)
+		if aerr == nil {
 			o.log.Warn("outbox: the text of a failed start was refused", "entry", e.id, "error", err)
-			err = nil
+			n, err = again, nil
 		}
 	}
 	if err != nil {
+		o.log.Warn("outbox: start failed, and that could not be saved", "entry", e.id, "flow", e.flow, "attempts", attempts, "error", cause)
 		return fmt.Errorf("outbox: record failed entry %s: %w", e.id, err)
 	}
-	if dead && r.onDead != nil {
+	switch {
+	case n == 0:
+		r.lost(e)
+	case !dead:
+		o.log.Warn("outbox: start failed; will retry", "entry", e.id, "flow", e.flow, "attempts", attempts, "error", cause)
+	case r.onDead == nil:
+		o.log.Error("outbox: entry is dead", "entry", e.id, "flow", e.flow, "attempts", attempts, "error", cause)
+	default:
 		r.tell(ctx, "OnDead", r.onDead, e.dead(attempts, text), cause)
 	}
 	return nil
@@ -257,20 +280,24 @@ func (r *Relay) release(ctx context.Context, rest []*entry, token string) error 
 // giveBack ends the lease of every entry that has the token, so that any relay takes
 // them at once.
 func (r *Relay) giveBack(ctx context.Context, token string) error {
-	if err := r.write(ctx, "UPDATE {outboxes} SET lease_token = NULL, lease_until = 0 WHERE lease_token = ?", token); err != nil {
+	if _, err := r.write(ctx, "UPDATE {outboxes} SET lease_token = NULL, lease_until = 0 WHERE lease_token = ?", token); err != nil {
 		return fmt.Errorf("outbox: release claimed entries: %w", err)
 	}
 	return nil
 }
 
-// write sends a statement about entries this relay has. It is also sent when ctx has
+// write sends a statement about entries this relay has, and returns how many it changed:
+// none when the lease ended and another relay took them. It is also sent when ctx has
 // ended, because the relay stops, and has a time limit of its own: a database that does
 // not answer must not hold up Stop.
-func (r *Relay) write(ctx context.Context, q string, args ...any) error {
+func (r *Relay) write(ctx context.Context, q string, args ...any) (int64, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), writeTimeout)
 	defer cancel()
-	_, err := r.o.db.ExecContext(r.o.base.Whole(ctx), r.o.base.SQL(q), args...)
-	return err
+	res, err := r.o.db.ExecContext(r.o.base.Whole(ctx), r.o.base.SQL(q), args...)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 // writeTimeout bounds each write of a relay about the entries it has.

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/internal/hostkit"
 	"github.com/ubgo/workflow/sqlstore/internal/dbx"
 )
 
@@ -75,6 +76,17 @@ func (e *entry) dead(attempts int64, lastErr string) DeadEntry {
 func (e *entry) run() workflow.RunID {
 	sum := sha256.Sum256([]byte("outbox\x00" + e.flow + "\x00" + e.id))
 	return workflow.RunID("r_" + hex.EncodeToString(sum[:16]))
+}
+
+// checkKey refuses a key that Start refuses each time: Write takes none, and the
+// KeyColumn of a trigger takes any text. It is the one thing of an entry that no deploy
+// can mend, and that nobody checked when the entry was written. The text of the key is not
+// in the error, which goes to the log.
+func (e *entry) checkKey() error {
+	if e.key.Valid && hostkit.CheckRunKey(e.key.String) != nil {
+		return fmt.Errorf("%w: the key of outbox entry %s is none that a run may have (see workflow.Key)", workflow.ErrMisuse, e.id)
+	}
+	return nil
 }
 
 // startOptions are the options e's run starts with. Without a key of the app's, the

@@ -92,7 +92,8 @@ func WithBackoff(initial, max time.Duration) RelayOption {
 }
 
 // WithMaxAttempts makes an entry dead after n failed starts: no relay tries it again
-// until Requeue. Zero, the default, tries for ever, so no entry is ever dead.
+// until Requeue. Zero, the default, tries for ever. An entry whose key no run may have
+// (TriggerSpec.KeyColumn) is dead at its first start, whatever n is.
 func WithMaxAttempts(n int) RelayOption {
 	return func(r *Relay) error {
 		if n < 0 {
@@ -104,6 +105,8 @@ func WithMaxAttempts(n int) RelayOption {
 }
 
 // DeadFunc hears of an entry that has just become dead, and why its last start failed.
+// It hears once of each: a relay whose lease ended before it was through says nothing, and
+// the relay that has the entry then does.
 // It runs on the relay's goroutine: hand slow work to another. Stop does not cancel
 // ctx. A relay that dies just before the call tells nobody; ListDead has the entry. A
 // panic in it is logged.

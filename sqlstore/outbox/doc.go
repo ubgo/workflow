@@ -64,6 +64,10 @@
 // of it, [Outbox.ListDead] lists such entries, and [Outbox.Requeue] sends one again when
 // the cause is gone. Each failure is a warning in the log ([WithLogger]).
 //
+// An entry whose key no run may have is dead at its first start, with or without
+// WithMaxAttempts, since no later start goes better. [Write] refuses such a key; a trigger
+// takes what the row has (TriggerSpec.KeyColumn).
+//
 // # Errors
 //
 //   - [ErrInvalid]: a call or an option that cannot be used. The text says why.

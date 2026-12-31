@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +20,7 @@ type ctxDriver struct {
 	driver.Conn
 	releases, others []seenCtx
 	fails            string // the first word of the statements that fail, but for a give-back
+	gone             bool   // another relay has the entries: only a give-back changes a row
 }
 
 type seenCtx struct {
@@ -45,6 +47,9 @@ func (d *ctxDriver) ExecContext(ctx context.Context, q string, _ []driver.NamedV
 	d.others = append(d.others, s)
 	if d.fails != "" && strings.HasPrefix(strings.TrimSpace(q), d.fails) {
 		return nil, errWrite
+	}
+	if d.gone {
+		return driver.RowsAffected(0), nil
 	}
 	return driver.RowsAffected(1), nil
 }
@@ -128,6 +133,56 @@ func TestAFailedWriteGivesTheRestBack(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The lease of a relay ended during a start, and another relay has the entry. That one
+// finds what became of the start, so this one tells the app nothing and counts nothing.
+func TestARelayWithoutTheLeaseTellsNobody(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		startErr error
+		key      string
+	}{
+		{"the start failed for the last time", errors.New("no"), "k"},
+		{"another run holds the key", workflow.ErrExists, "k"},
+		{"no run may have the key", nil, "a b"},
+		{"the start went through", nil, "k"},
+	} {
+		for _, gone := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/gone=%v", c.name, gone), func(t *testing.T) {
+				d := &ctxDriver{gone: gone}
+				db := sql.OpenDB(d)
+				defer db.Close()
+				o, err := New(db, sqlb.PostgresDialect{}, WithLogger(nil))
+				if err != nil {
+					t.Fatal(err)
+				}
+				start := func(context.Context, workflow.Host, []byte, []workflow.StartOption) (workflow.RunRef, error) {
+					return workflow.RunRef{}, c.startErr
+				}
+				told := 0
+				hear := func(context.Context, DeadEntry, error) { told++ }
+				r := &Relay{o: o, timeout: time.Second, host: noRuns{}, maxAttempts: 1, onDead: hear, onDropped: hear, routes: map[string]Route{"f": {start: start}}}
+				batch := []*entry{{id: "a", flow: "f", labels: "{}", key: sql.NullString{String: c.key, Valid: true}}}
+				done, err := r.deliver(t.Context(), batch, "token", time.Now().Add(time.Hour))
+				if err != nil {
+					t.Fatal(err)
+				}
+				wantTold, wantDone := 1, 0
+				if errors.Is(c.startErr, workflow.ErrExists) {
+					wantDone = 1
+				} else if c.startErr == nil && c.key == "k" {
+					wantTold, wantDone = 0, 1
+				}
+				if gone {
+					wantTold, wantDone = 0, 0
+				}
+				if told != wantTold || done != wantDone {
+					t.Errorf("the app was told %d times and %d entries are done, want %d and %d", told, done, wantTold, wantDone)
+				}
+			})
+		}
 	}
 }
 
