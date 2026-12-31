@@ -503,11 +503,12 @@ func TestPruneKeepsTheOtherChildrenOfARunThatStays(t *testing.T) {
 	}
 	release := holdRow(t, e.Open(t, r.loc).DB(), r.loc+"runs", kids[0])
 	defer release()
-	if n, left := prune(), r.countRuns("1 = 1"); n != 0 || left != 3 {
+	// A pruned child leaves a row that keeps its key, which is no run.
+	if n, left := prune(), r.countRuns("pruned = 0"); n != 0 || left != 3 {
 		t.Fatalf("beside a write that holds one child %d runs were pruned and %d are left, want 0 and 3", n, left)
 	}
 	release()
-	if n, left := prune(), r.countRuns("1 = 1"); n != 3 || left != 0 {
+	if n, left := prune(), r.countRuns("pruned = 0"); n != 3 || left != 0 {
 		t.Fatalf("after that write %d runs were pruned and %d are left, want 3 and 0", n, left)
 	}
 }
