@@ -56,7 +56,7 @@ func (p *pass) host(what string, fn func() error) (err error) {
 		}
 	}()
 	if err = fn(); err != nil {
-		read(err)
+		probeError(err)
 	}
 	return err
 }
@@ -132,8 +132,8 @@ func (p *pass) before(ctx context.Context, info CallInfo) context.Context {
 // form and no slice the journal keeps. A panic
 // is recovered here and changes nothing; the host reports it.
 func (p *pass) after(ctx context.Context, info CallInfo, saved *journal.SavedError) {
-	res := CallResult{Err: shown(p.codes, StatusFailed, saved)} // the try's error as it is saved, never the live one (4.2)
-	res.Snoozed = snoozeCode(saved)                             // read from the saved code, so it is what the rebuilt error says
+	res := CallResult{Err: errorFromSaved(p.codes, StatusFailed, saved)} // the try's error as it is saved, never the live one (4.2)
+	res.Snoozed = snoozeCode(saved)                                      // read from the saved code, so it is what the rebuilt error says
 	for i := len(p.req.Hooks) - 1; i >= 0; i-- {
 		a := p.req.Hooks[i].After
 		if a == nil {
@@ -159,13 +159,13 @@ func watchHooks(hooks []Hooks, report func(what string, c CallInfo, v any)) []Ho
 	for i, h := range hs {
 		if b := h.Before; b != nil {
 			hs[i].Before = func(ctx context.Context, c CallInfo) (next context.Context) {
-				defer recovered(report, "Before", c)
+				defer reportPanic(report, "Before", c)
 				return b(ctx, c)
 			}
 		}
 		if a := h.After; a != nil {
 			hs[i].After = func(ctx context.Context, c CallInfo, res CallResult) {
-				defer recovered(report, "After", c)
+				defer reportPanic(report, "After", c)
 				a(ctx, c, res)
 			}
 		}
@@ -173,8 +173,8 @@ func watchHooks(hooks []Hooks, report func(what string, c CallInfo, v any)) []Ho
 	return hs
 }
 
-// recovered hands a hook's panic, if any, to report.
-func recovered(report func(what string, c CallInfo, v any), what string, c CallInfo) {
+// reportPanic hands a hook's panic, if any, to report.
+func reportPanic(report func(what string, c CallInfo, v any), what string, c CallInfo) {
 	if v := recover(); v != nil {
 		report(what, c, v)
 	}

@@ -175,7 +175,7 @@ func RunInline[In, Out any](ctx context.Context, fl Flow[In, Out], in In, opts .
 	if end.Err != nil {
 		o.Error, o.Code, o.Type, o.Call = end.Err.Msg, end.Err.Code, end.Err.Type, end.Err.Call
 	}
-	return outcome[Out](ref, o)
+	return decodeOutcome[Out](ref, o)
 }
 
 // resumes reports whether a failed or changed run goes on over what it saved. A
@@ -250,7 +250,7 @@ func (r *inlineRun) resetRun(ctx context.Context, req journal.BeginRequest) erro
 		return err
 	}
 	told := b.Changes
-	err = r.leased(ctx, req.Run, b.Lease, nil, nil, func() error {
+	err = r.underLease(ctx, req.Run, b.Lease, nil, nil, func() error {
 		changes, err := r.store.Reset(ctx, req.Run, b.Lease, journal.ResetRequest{From: r.reset, NextKey: r.nextKey, Now: r.clock.Now(), Inline: true})
 		if err != nil {
 			_, _ = r.store.Settle(context.WithoutCancel(ctx), b.Lease, journal.Settlement{Run: req.Run, Abandon: true}) // gives the run back; the reset's error is the one to report
@@ -259,7 +259,7 @@ func (r *inlineRun) resetRun(ctx context.Context, req journal.BeginRequest) erro
 		told = append(told, changes...)
 		return nil
 	})
-	r.tell(told)
+	r.notifyChanges(told)
 	return err
 }
 
@@ -280,12 +280,12 @@ func (r *inlineRun) drive(ctx context.Context, d Definition, req journal.BeginRe
 			return stopped{}, err
 		}
 		if b.Stopping { // it waits for a run of an old attempt, which the store makes known to the parent
-			r.tell(b.Changes)
+			r.notifyChanges(b.Changes)
 			return stopped{}, fmt.Errorf("%w: run %s", journal.ErrStopping, req.Run)
 		}
 		req.Resume, req.Overdue = false, false
 		if b.Lease == (journal.Lease{}) {
-			r.tell(b.Changes) // the run itself is in it when the Begin ended it: no pass will say so
+			r.notifyChanges(b.Changes) // the run itself is in it when the Begin ended it: no pass will say so
 			if b.Status != StatusQueued {
 				return stopped{Begun: b}, nil
 			}
@@ -330,8 +330,8 @@ type deadline struct {
 
 type deadlineKey struct{}
 
-// sooner is the earlier of two times, where zero is never.
-func sooner(a, b time.Time) time.Time {
+// earlier is the earlier of two times, where zero is never.
+func earlier(a, b time.Time) time.Time {
 	if a.IsZero() || !b.IsZero() && b.Before(a) {
 		return b
 	}
@@ -345,7 +345,7 @@ func (r *inlineRun) pass(ctx context.Context, d Definition, req journal.BeginReq
 		if own := b.TimeoutFrom.Add(limit); by.kill.IsZero() || own.Before(by.kill) {
 			by.kill, cause = own, errRunTimeout
 		}
-		by.wait = sooner(by.wait, by.kill)
+		by.wait = earlier(by.wait, by.kill)
 	}
 	base, cancel := context.WithCancelCause(context.WithValue(ctx, deadlineKey{}, by))
 	defer cancel(nil)
@@ -379,23 +379,23 @@ func (r *inlineRun) hooksOf() []Hooks {
 
 // onePass runs one leased pass. On success b holds the run as the pass left
 // it. Its notices are built in one place from what the store answered, and
-// told once the lease is given back (passTold, below).
+// told once the lease is given back (passNotice, below).
 func (r *inlineRun) onePass(ctx context.Context, d Definition, req journal.BeginRequest, b *journal.Begun, by deadline) (journal.View, error) {
 	run := req.Run
-	t := passTold{d: d, run: run, at: *b, pass: journal.NewPassID(), left: journal.PassGaveBack}
+	t := passNotice{d: d, run: run, at: *b, pass: journal.NewPassID(), left: journal.PassGaveBack}
 	defer func() {
 		if v := recover(); v != nil { // the running notice or host code panicked: the run was given back
-			_ = panicIn(func() { r.tellAll(t.notices(r.codes)) }) // an Observer that panics again: the panic to raise is the first
+			_ = panicIn(func() { r.notifyAll(t.notices(r.codes)) }) // an Observer that panics again: the panic to raise is the first
 			panic(v)
 		}
-		r.tellAll(t.notices(r.codes))
+		r.notifyAll(t.notices(r.codes))
 	}()
 	var res journal.PassResult
 	var ran bodyRan
-	err := r.leased(ctx, run, b.Lease, &ran, &t.changes, func() error {
-		r.tell(b.Changes) // what the Begin changed: under the guard, so a panic in an Observer gives the run back
+	err := r.underLease(ctx, run, b.Lease, &ran, &t.changes, func() error {
+		r.notifyChanges(b.Changes) // what the Begin changed: under the guard, so a panic in an Observer gives the run back
 		t.started = true
-		r.emit(t.of(StatusRunning, nil, r.codes))
+		r.emit(t.withStatus(StatusRunning, nil, r.codes))
 		ran = bodyRan{began: true, unsure: true} // until the pass says otherwise
 		res = r.pass(ctx, d, req, *b, t.pass, by)
 		ran = bodyRan{began: res.Began, unsure: res.BodyUnsure, keyed: res.BodyKeyed}
@@ -413,10 +413,10 @@ func (r *inlineRun) onePass(ctx context.Context, d Definition, req journal.Begin
 		if ctx.Err() != nil {
 			t.left = journal.PassStopped
 		}
-		return journal.View{}, r.lost(ctx, res)
+		return journal.View{}, r.givenBackError(ctx, res)
 	}
 	if err != nil {
-		t.left = leftBy(err)
+		t.left = failedSettleState(err)
 		return journal.View{}, err
 	}
 	v, err := r.store.View(ctx, run)
@@ -427,17 +427,17 @@ func (r *inlineRun) onePass(ctx context.Context, d Definition, req journal.Begin
 	return v, nil
 }
 
-// leftBy is how a pass whose ending write failed ended.
-func leftBy(err error) journal.PassLeft {
+// failedSettleState is how a pass whose ending write failed ended.
+func failedSettleState(err error) journal.PassLeft {
 	if errors.Is(err, journal.ErrLeaseLost) {
 		return journal.PassLeaseLost
 	}
 	return journal.PassSettleFailed
 }
 
-// lost is what a pass that was given back returns: a hook's panic goes on up
+// givenBackError is what a pass that was given back returns: a hook's panic goes on up
 // (the run is given back first), a stopped ctx its cause, else the pass's error.
-func (r *inlineRun) lost(ctx context.Context, res journal.PassResult) error {
+func (r *inlineRun) givenBackError(ctx context.Context, res journal.PassResult) error {
 	if hp, ok := res.Err.(hookPanic); ok {
 		panic(hp.v)
 	}
@@ -452,13 +452,13 @@ func (r *inlineRun) lost(ctx context.Context, res journal.PassResult) error {
 // or that it read its key.
 type bodyRan struct{ began, unsure, keyed bool }
 
-// leased runs fn, which ends with the write that ends lease (a Settle, or a
+// underLease runs fn, which ends with the write that ends lease (a Settle, or a
 // Reset). When fn does not get there (host code panicked: an Observer, the
 // clock, the store) or that write failed, the run is given back first and the
 // panic or error goes on, so host code never leaves a run held (hook.go). gave,
 // when not nil, gets what that give-back changed, and ran says what a body did;
 // nil: the lease is an operator's, which runs none.
-func (r *inlineRun) leased(ctx context.Context, run RunID, lease journal.Lease, ran *bodyRan, gave *[]journal.Change, fn func() error) error {
+func (r *inlineRun) underLease(ctx context.Context, run RunID, lease journal.Lease, ran *bodyRan, gave *[]journal.Change, fn func() error) error {
 	ended := false
 	defer func() {
 		if ended {
@@ -620,7 +620,7 @@ func (r *inlineRun) StartChildren(ctx context.Context, req journal.SpawnRequest)
 		return err
 	}
 	by, _ := ctx.Value(deadlineKey{}).(deadline)
-	by.wait, by.kill = sooner(by.wait, req.Until), sooner(by.kill, req.Until)
+	by.wait, by.kill = earlier(by.wait, req.Until), earlier(by.kill, req.Until)
 	if req.Detached { // no end of its parent stops it
 		by.kill, ctx = time.Time{}, r.caller
 	}
@@ -663,7 +663,7 @@ func (r *inlineRun) CancelChild(ctx context.Context, child journal.ChildRef, cal
 		return err
 	}
 	told := b.Changes
-	err = r.leased(ctx, id, b.Lease, nil, nil, func() error {
+	err = r.underLease(ctx, id, b.Lease, nil, nil, func() error {
 		v, err := r.store.View(ctx, id)
 		if err != nil {
 			return err
@@ -674,7 +674,7 @@ func (r *inlineRun) CancelChild(ctx context.Context, child journal.ChildRef, cal
 		told = append(told, changes...)
 		return err
 	})
-	r.tell(told)
+	r.notifyChanges(told)
 	return err
 }
 
@@ -689,13 +689,13 @@ func (r *inlineRun) observe() Observer {
 	if len(r.observers) == 0 {
 		return nil
 	}
-	return func(o Observed) { r.tellAll([]Observed{o}) }
+	return func(o Observed) { r.notifyAll([]Observed{o}) }
 }
 
-func (r *inlineRun) emit(o Observed) { r.tellAll([]Observed{o}) }
+func (r *inlineRun) emit(o Observed) { r.notifyAll([]Observed{o}) }
 
-// tellAll hands each notice to each Observer, then raises the first panic.
-func (r *inlineRun) tellAll(ns []Observed) {
+// notifyAll hands each notice to each Observer, then raises the first panic.
+func (r *inlineRun) notifyAll(ns []Observed) {
 	var first any
 	for _, o := range ns {
 		for _, f := range r.observers { // each its own copy, so one cannot change what the next sees
@@ -718,8 +718,10 @@ func panicIn(fn func()) (v any) {
 	return nil
 }
 
-// tell tells of the runs a write changed that no pass speaks for.
-func (r *inlineRun) tell(changes []journal.Change) { r.tellAll(changeNotices(changes, "", r.codes)) }
+// notifyChanges tells of the runs a write changed that no pass speaks for.
+func (r *inlineRun) notifyChanges(changes []journal.Change) {
+	r.notifyAll(changeNotices(changes, "", r.codes))
+}
 
 // changeNotices are one notice for each change but own's.
 func changeNotices(changes []journal.Change, own RunID, codes *ErrorCodes) []Observed {
@@ -735,13 +737,13 @@ func changeNotices(changes []journal.Change, own RunID, codes *ErrorCodes) []Obs
 // withError sets a notice's error in its saved form, which never quotes a
 // payload, with its call and codes.
 func withError(o Observed, saved *journal.SavedError, codes *ErrorCodes) Observed {
-	o.Err = shown(codes, o.Status, saved)
-	o.Call, o.Code = failure(codes, o.Err)
+	o.Err = errorFromSaved(codes, o.Status, saved)
+	o.Call, o.Code = callAndCode(codes, o.Err)
 	return o
 }
 
-// passTold is what the notices of one pass are built from.
-type passTold struct {
+// passNotice is what the notices of one pass are built from.
+type passNotice struct {
 	d       Definition
 	run     RunID
 	at      journal.Begun // as the pass began it
@@ -753,8 +755,8 @@ type passTold struct {
 	saved   *journal.SavedError
 }
 
-// of is a notice of the pass with a status.
-func (t *passTold) of(s RunStatus, saved *journal.SavedError, codes *ErrorCodes) Observed {
+// withStatus is a notice of the pass with a status.
+func (t *passNotice) withStatus(s RunStatus, saved *journal.SavedError, codes *ErrorCodes) Observed {
 	return withError(Observed{Run: t.run, Pass: t.pass, Flow: t.d.Name(), Version: t.d.Version(), Instance: t.at.Instance, Generation: t.at.Generation,
 		Attempt: t.at.Attempt, Status: s}, saved, codes)
 }
@@ -762,15 +764,15 @@ func (t *passTold) of(s RunStatus, saved *journal.SavedError, codes *ErrorCodes)
 // notices are the pass's end, after its continued notice when it continued as
 // new, then every other run its write changed. The end has the status the
 // store wrote; a give-back that ended a run asked to cancel is such an end too.
-func (t *passTold) notices(codes *ErrorCodes) []Observed {
+func (t *passNotice) notices(codes *ErrorCodes) []Observed {
 	var out []Observed
 	c, wrote := journal.Of(t.changes, t.run)
 	switch {
 	case !t.started:
 	case wrote && (t.left == journal.PassSettled || c.Status == StatusCancelled):
-		end := t.of(c.Status, c.Err, codes)
+		end := t.withStatus(c.Status, c.Err, codes)
 		if c.Next != "" {
-			going := t.of(journal.RunContinued, nil, codes)
+			going := t.withStatus(journal.RunContinued, nil, codes)
 			going.Next = c.Next
 			out = append(out, going)
 			end.Instance, end.Generation = c.Next, c.Generation+1
@@ -778,7 +780,7 @@ func (t *passTold) notices(codes *ErrorCodes) []Observed {
 		end.Left = journal.PassSettled
 		out = append(out, end)
 	case t.left == journal.PassSettled:
-		end := t.of(t.asked, t.saved, codes)
+		end := t.withStatus(t.asked, t.saved, codes)
 		end.Left = t.left
 		out = append(out, end)
 	default:

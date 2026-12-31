@@ -44,7 +44,7 @@ func checkRequired(b []byte, t reflect.Type) error {
 	if err := plainTags(t); err != nil { // refused before any work (Define, Do, Run): never guessed at here
 		return err
 	}
-	if path := missing(b, t, ""); path != "" {
+	if path := missingRequired(b, t, ""); path != "" {
 		return requiredError{path}
 	}
 	return nil
@@ -69,9 +69,9 @@ func hasRequired(t reflect.Type) bool {
 	return has
 }
 
-// missing walks the JSON beside the type and returns the path of the first
+// missingRequired walks the JSON beside the type and returns the path of the first
 // required field that is not there.
-func missing(b []byte, t reflect.Type, path string) string {
+func missingRequired(b []byte, t reflect.Type, path string) string {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
@@ -85,7 +85,7 @@ func missing(b []byte, t reflect.Type, path string) string {
 			return ""
 		}
 		for i, it := range items {
-			if p := missing(it, t.Elem(), fmt.Sprintf("%s[%d]", path, i)); p != "" {
+			if p := missingRequired(it, t.Elem(), fmt.Sprintf("%s[%d]", path, i)); p != "" {
 				return p
 			}
 		}
@@ -95,7 +95,7 @@ func missing(b []byte, t reflect.Type, path string) string {
 			return ""
 		}
 		for k, it := range m {
-			if p := missing(it, t.Elem(), path+"["+k+"]"); p != "" {
+			if p := missingRequired(it, t.Elem(), path+"["+k+"]"); p != "" {
 				return p
 			}
 		}
@@ -138,7 +138,7 @@ func missingField(m map[string]json.RawMessage, t reflect.Type, path string) str
 		}
 		first := ""
 		for i, raw := range values {
-			p := missing(raw, f.Type, at)
+			p := missingRequired(raw, f.Type, at)
 			if p == "" {
 				first = ""
 				break
@@ -165,7 +165,7 @@ func (f jsonField) zero(raw json.RawMessage) bool {
 	if !slices.Contains(strings.Split(opts, ","), "string") || !bytes.Equal(raw, []byte(`"null"`)) {
 		return false
 	}
-	switch k := pointed(f.Type).Kind(); k {
+	switch k := derefType(f.Type).Kind(); k {
 	case reflect.Bool, reflect.String:
 		return true
 	default:
@@ -245,9 +245,9 @@ type part struct {
 	index []int
 }
 
-// in is the part's value in v; not valid behind an embedded pointer that is
+// valueIn is the part's value in v; not valid behind an embedded pointer that is
 // nil, of which json writes nothing.
-func (p part) in(v reflect.Value) reflect.Value {
+func (p part) valueIn(v reflect.Value) reflect.Value {
 	for i, n := range p.index {
 		if i > 0 && v.Kind() == reflect.Pointer {
 			if v.IsNil() {
@@ -291,7 +291,7 @@ func structOf(t reflect.Type) jsonStruct {
 		return s.(jsonStruct)
 	}
 	s := jsonStruct{written: writtenBy(t)}
-	s.every(part{typ: t}, nil)
+	s.collectFields(part{typ: t}, nil)
 	jsonStructs.Store(t, s)
 	return s
 }
@@ -299,29 +299,29 @@ func structOf(t reflect.Type) jsonStruct {
 // savedField reports whether encoding/json reads and writes a struct field. An
 // embedded type that is not exported counts only as a struct, for its fields.
 func savedField(f reflect.StructField) bool {
-	return (f.IsExported() || f.Anonymous && pointed(f.Type).Kind() == reflect.Struct) && f.Tag.Get("json") != "-"
+	return (f.IsExported() || f.Anonymous && derefType(f.Type).Kind() == reflect.Struct) && f.Tag.Get("json") != "-"
 }
 
-// pointed is what t points to, or t.
-func pointed(t reflect.Type) reflect.Type {
+// derefType is what t points to, or t.
+func derefType(t reflect.Type) reflect.Type {
 	if t.Kind() == reflect.Pointer {
 		return t.Elem()
 	}
 	return t
 }
 
-// every collects each field below a struct type, on every path. A type is not
+// collectFields collects each field below a struct type, on every path. A type is not
 // entered inside itself: json took its fields at the depth above.
-func (s *jsonStruct) every(at part, around []reflect.Type) {
+func (s *jsonStruct) collectFields(at part, around []reflect.Type) {
 	around = append(slices.Clip(around), at.typ)
 	for i := range at.typ.NumField() {
 		f := at.typ.Field(i)
 		if !savedField(f) {
 			continue
 		}
-		tag, ft := jsonTag(f), pointed(f.Type)
+		tag, ft := jsonTag(f), derefType(f.Type)
 		here := part{typ: f.Type, place: at.place + "." + f.Name, index: append(slices.Clip(at.index), i)}
-		if drop := dropped(f); s.unsure == "" && (!tag.plain || drop) {
+		if drop := isDroppedField(f); s.unsure == "" && (!tag.plain || drop) {
 			s.unsure = strings.TrimPrefix(here.place, ".")
 			s.advice = "give it a json name of letters and digits, or none, and no option but omitempty, omitzero and string"
 			if drop {
@@ -335,7 +335,7 @@ func (s *jsonStruct) every(at part, around []reflect.Type) {
 		here.typ = ft
 		s.inside = append(s.inside, here)
 		if !slices.Contains(around, ft) {
-			s.every(here, around)
+			s.collectFields(here, around)
 		}
 	}
 }
@@ -361,7 +361,7 @@ func writtenBy(t reflect.Type) []jsonField {
 				if !savedField(f) {
 					continue
 				}
-				tag, ft := jsonTag(f), pointed(f.Type)
+				tag, ft := jsonTag(f), derefType(f.Type)
 				if f.Anonymous && tag.name == "" && ft.Kind() == reflect.Struct { // its fields sit in the same object, whatever methods it has
 					if in := next[ft]; in != nil {
 						in.copies++
@@ -385,7 +385,7 @@ func writtenBy(t reflect.Type) []jsonField {
 		}
 		now = order
 	}
-	return visible(all)
+	return visibleFields(all)
 }
 
 // fieldTag is a field's json tag.
@@ -418,11 +418,11 @@ func jsonTag(f reflect.StructField) (t fieldTag) {
 	return t
 }
 
-// dropped reports a field that Go 1.27 leaves out whole and an older Go
+// isDroppedField reports a field that Go 1.27 leaves out whole and an older Go
 // writes: an embedded struct of an unexported type, under a json name, with a
 // method json would call.
-func dropped(f reflect.StructField) bool {
-	t := pointed(f.Type)
+func isDroppedField(f reflect.StructField) bool {
+	t := derefType(f.Type)
 	if f.IsExported() || !f.Anonymous || t.Kind() != reflect.Struct || jsonTag(f).name == "" {
 		return false
 	}
@@ -438,12 +438,12 @@ func dropped(f reflect.StructField) bool {
 	}
 	to, hasTo := p.MethodByName("MarshalJSONTo")
 	from, hasFrom := p.MethodByName("UnmarshalJSONFrom")
-	return hasTo && streams(to) || hasFrom && streams(from)
+	return hasTo && isStreamMethod(to) || hasFrom && isStreamMethod(from)
 }
 
-// streams reports a method of Go 1.27's MarshalerTo or UnmarshalerFrom, whose
+// isStreamMethod reports a method of Go 1.27's MarshalerTo or UnmarshalerFrom, whose
 // argument types the older Go versions do not have.
-func streams(m reflect.Method) bool {
+func isStreamMethod(m reflect.Method) bool {
 	t := m.Type // its first argument is the receiver
 	return t.NumIn() == 2 && t.In(1).Kind() == reflect.Pointer && t.In(1).Elem().PkgPath() == "encoding/json/jsontext" &&
 		t.NumOut() == 1 && t.Out(0) == reflect.TypeFor[error]()
@@ -455,9 +455,9 @@ var (
 	zeroer          = reflect.TypeFor[interface{ IsZero() bool }]()
 )
 
-// visible are the fields encoding/json uses where several share a name: the
+// visibleFields are the fields encoding/json uses where several share a name: the
 // least deep one, then the one named by a tag, and none when two are left.
-func visible(all []jsonField) []jsonField {
+func visibleFields(all []jsonField) []jsonField {
 	var out []jsonField
 	for i, f := range all {
 		hidden := false
@@ -538,9 +538,9 @@ type undecoded struct{ err error }
 
 func (e undecoded) Error() string { return e.err.Error() }
 
-// discreet is what a saved error says of the failure: the types, never the
+// withoutValue is what a saved error says of the failure: the types, never the
 // value.
-func (e undecoded) discreet() string {
+func (e undecoded) withoutValue() string {
 	var mismatch *json.UnmarshalTypeError
 	var syntax *json.SyntaxError
 	var missing requiredError

@@ -103,7 +103,7 @@ func (t *ErrorCodes) Register(code string, sentinel error) error {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if err := t.free(code); err != nil {
+	if err := t.checkFree(code); err != nil {
 		return err
 	}
 	if t.codes == nil {
@@ -113,8 +113,8 @@ func (t *ErrorCodes) Register(code string, sentinel error) error {
 	return nil
 }
 
-// free checks a new code (t.mu held).
-func (t *ErrorCodes) free(code string) error {
+// checkFree checks a new code (t.mu held).
+func (t *ErrorCodes) checkFree(code string) error {
 	ns, name, ok := strings.Cut(code, "/")
 	if !ok || ns == "" || name == "" || strings.Contains(code, "+") {
 		return fmt.Errorf("%w: error code %q: want \"<namespace>/<name>\"", ErrMisuse, code)
@@ -140,7 +140,7 @@ func (t *ErrorCodes) MustRegister(code string, sentinel error) *ErrorCodes {
 func RegisterErrorType[E error](t *ErrorCodes, code string) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if err := t.free(code); err != nil {
+	if err := t.checkFree(code); err != nil {
 		return err
 	}
 	if t.types == nil {
@@ -241,17 +241,17 @@ const maxChain = 64
 // carriedCodes are the saved codes the rebuilt errors in err's chain carry.
 func carriedCodes(err error) []string {
 	var out []string
-	for _, e := range chain(err) {
-		if s, ok := e.(interface{ SavedCode() string }); ok && ours(reflect.TypeOf(e)) {
+	for _, e := range wrappedErrors(err) {
+		if s, ok := e.(interface{ SavedCode() string }); ok && isOwnType(reflect.TypeOf(e)) {
 			out = append(out, strings.Split(s.SavedCode(), "+")...)
 		}
 	}
 	return out
 }
 
-// chain is err and the errors it wraps, in the order errors.As reads them
+// wrappedErrors is err and the errors it wraps, in the order errors.As reads them
 // (depth first), at most maxChain of them.
-func chain(err error) []error {
+func wrappedErrors(err error) []error {
 	var out []error
 	var walk func(e error)
 	walk = func(e error) {
@@ -310,10 +310,10 @@ func callKey(err error) string {
 	return walk(err)
 }
 
-// failure is a failed run's call key and codes, read from its error: the one
+// callAndCode is a failed run's call key and codes, read from its error: the one
 // function RunError, Observed and every host use, so the live error and its
 // rebuilt form give the same answers, through %w wraps and joins (design 4.6).
-func failure(t *ErrorCodes, err error) (call, code string) {
+func callAndCode(t *ErrorCodes, err error) (call, code string) {
 	if err == nil {
 		return "", ""
 	}
@@ -323,7 +323,7 @@ func failure(t *ErrorCodes, err error) (call, code string) {
 // runError is how a run ended, rebuilt from what was saved.
 func runError(t *ErrorCodes, ref RunRef, status RunStatus, msg, code string, typed []byte, call string) *RunError {
 	e := &RunError{Ref: ref, Status: status, Resumable: !status.Ended(), Err: endError(t, status, msg, code, typed, call)}
-	e.Call, e.Code = failure(t, e.Err)
+	e.Call, e.Code = callAndCode(t, e.Err)
 	return e
 }
 
@@ -344,16 +344,16 @@ func (t *ErrorCodes) savedIs(code string, target error) bool {
 			s = t.codes[c]
 			t.mu.RUnlock()
 		}
-		if s != nil && matches(s, target) {
+		if s != nil && safeIs(s, target) {
 			return true
 		}
 	}
 	return false
 }
 
-// matches asks a registered sentinel, which may have an Is of its own: one
+// safeIs asks a registered sentinel, which may have an Is of its own: one
 // that panics is no match (design 4.6).
-func matches(s, target error) (ok bool) {
+func safeIs(s, target error) (ok bool) {
 	defer func() {
 		if recover() != nil {
 			ok = false
@@ -448,7 +448,7 @@ func (e *CallError) As(target any) bool {
 	if e.table.savedAs(e.code, e.typed, target) {
 		return true
 	}
-	if t := reflect.TypeOf(target); e.probe != nil && t != nil && t.Kind() == reflect.Pointer && !e.table.hasType(t.Elem()) && !ours(t.Elem()) {
+	if t := reflect.TypeOf(target); e.probe != nil && t != nil && t.Kind() == reflect.Pointer && !e.table.hasType(t.Elem()) && !isOwnType(t.Elem()) {
 		e.probe.Unregistered(e.call, t.Elem().String())
 	}
 	return false
@@ -477,8 +477,8 @@ func (t *ErrorCodes) hasType(typ reflect.Type) bool {
 	return slices.ContainsFunc(slices.Collect(maps.Values(t.types)), func(r reflect.Type) bool { return r.AssignableTo(typ) })
 }
 
-// ours reports whether an error type is this package's own.
-func ours(t reflect.Type) bool {
+// isOwnType reports whether an error type is this package's own.
+func isOwnType(t reflect.Type) bool {
 	if t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
@@ -532,12 +532,12 @@ func (e *savedError) CallKey() string { return e.call }
 func (e *savedError) Is(target error) bool { return e.table.savedIs(e.code, target) }
 func (e *savedError) As(target any) bool   { return e.table.savedAs(e.code, e.typed, target) }
 
-// shown is the only form of an error a host hands to an Observer or a hook:
+// errorFromSaved is the only form of an error a host hands to an Observer or a hook:
 // the error rebuilt from what was saved (codes kept, so errors.Is and
 // ErrorCodes.Code work), never the live error, whose text or fields may quote
 // a payload that the save leaves out (design 4.2). nil when nothing was saved.
 // The engine reaches it through hostkit.Shown.
-func shown(t *ErrorCodes, status RunStatus, s *journal.SavedError) error {
+func errorFromSaved(t *ErrorCodes, status RunStatus, s *journal.SavedError) error {
 	if s == nil {
 		return nil
 	}

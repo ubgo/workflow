@@ -29,10 +29,10 @@ type RetryPolicy struct {
 	DelayFor func(err error) (time.Duration, bool)
 }
 
-// next reports whether another try follows tries that ended, and when.
+// nextTry reports whether another try follows tries that ended, and when.
 // first is when the first try started. The wake time is saved with the call,
 // so a replay never draws the jitter again.
-func (p RetryPolicy) next(tries int, first, now time.Time, err error) (time.Time, bool) {
+func (p RetryPolicy) nextTry(tries int, first, now time.Time, err error) (time.Time, bool) {
 	if IsPermanent(err) || p.Attempts <= 0 && p.Until <= 0 || p.Attempts > 0 && tries >= p.Attempts {
 		return time.Time{}, false
 	}
@@ -43,9 +43,9 @@ func (p RetryPolicy) next(tries int, first, now time.Time, err error) (time.Time
 	return at, true
 }
 
-// over reports whether a try that starts now would start past Until. first is
+// untilPassed reports whether a try that starts now would start past Until. first is
 // zero before the first try.
-func (p RetryPolicy) over(first, now time.Time) bool {
+func (p RetryPolicy) untilPassed(first, now time.Time) bool {
 	return p.Until > 0 && !first.IsZero() && !now.Before(first.Add(p.Until))
 }
 
@@ -113,11 +113,11 @@ func IsPermanent(err error) bool {
 	return errors.As(err, &p) && p.Permanent()
 }
 
-// definite reports whether a failure is the provider's own no, after which a
+// isDefinite reports whether a failure is the provider's own no, after which a
 // request made again needs a new key. The failure of another run, which an
 // action started and returns, is permanent when that run's was, and it says
 // nothing about what the action itself did: only a mark around it does.
-func definite(err error) bool {
+func isDefinite(err error) bool {
 	switch e := err.(type) {
 	case nil, *CallError, *RunError, unsavedError:
 		return false
@@ -129,10 +129,10 @@ func definite(err error) bool {
 	}
 	switch e := err.(type) {
 	case interface{ Unwrap() error }:
-		return definite(e.Unwrap())
+		return isDefinite(e.Unwrap())
 	case interface{ Unwrap() []error }:
 		var u unsavedError
-		return slices.ContainsFunc(e.Unwrap(), definite) && !errors.As(err, &u)
+		return slices.ContainsFunc(e.Unwrap(), isDefinite) && !errors.As(err, &u)
 	}
 	return false
 }
@@ -144,7 +144,7 @@ type unsentError struct{ err error }
 func (e unsentError) Error() string { return "nothing was sent: " + e.err.Error() }
 func (e unsentError) Unwrap() error { return e.err }
 
-func unsent(err error) bool {
+func isUnsent(err error) bool {
 	var u unsentError
 	return errors.As(err, &u)
 }
@@ -157,11 +157,11 @@ func (e unsavedError) Error() string   { return e.err.Error() }
 func (e unsavedError) Unwrap() error   { return e.err }
 func (e unsavedError) Permanent() bool { return true }
 
-// late is the failure of a call or job whose next try would start past its
+// tooLateError is the failure of a call or job whose next try would start past its
 // policy's Until (design 4.6): its last error, or for a snooze that it ended
 // too late. A try that was cut off is an unknown outcome, whatever failed
 // before it: that error is quoted, and not matched.
-func (t *ErrorCodes) late(what string, cut bool, last *journal.SavedError) *journal.SavedError {
+func (t *ErrorCodes) tooLateError(what string, cut bool, last *journal.SavedError) *journal.SavedError {
 	switch {
 	case cut:
 		err := fmt.Errorf("%w: a try of the %s was cut off, and no other may start past its policy's Until: nobody knows whether it acted", errAbandoned, what)
@@ -197,8 +197,8 @@ func Snooze(d time.Duration) error { return snoozeError{max(d, 0)} }
 
 const maxSnoozes = 100
 
-// snoozed returns the delay err asks for when it is a Snooze.
-func snoozed(err error) (time.Duration, bool) {
+// snoozeDelay returns the delay err asks for when it is a Snooze.
+func snoozeDelay(err error) (time.Duration, bool) {
 	var s snoozeError
 	if errors.As(err, &s) {
 		return s.d, true

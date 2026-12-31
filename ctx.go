@@ -244,7 +244,7 @@ func (c *callState) derive(ctx context.Context, what, name string, canon []byte)
 	slot := what + "/" + name + "/" + h
 	n := c.counts[slot]
 	c.counts[slot]++
-	return derived(c.key, what, name, h, n), nil
+	return derivedKey(c.key, what, name, h, n), nil
 }
 
 // callCtx is the plain context a call's function gets: the flow's values and
@@ -302,7 +302,7 @@ func (p *pass) asJob(what string) (*callState, error) {
 	var owed error
 	if flow == "" {
 		p.jobUse = what
-		owed = p.another(journal.FromBody, "", p.body.key) // a job now, and a flow when it gave something back
+		owed = p.checkOwed(journal.FromBody, "", p.body.key) // a job now, and a flow when it gave something back
 	}
 	p.mu.Unlock()
 	if flow != "" {

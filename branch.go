@@ -38,7 +38,7 @@ func Go[T any](ctx Ctx, fn func(ctx Ctx) (T, error)) *Future[T] {
 		return u
 	}
 	if sc, ok := scopeIn(ctx); ok {
-		sc.tell()
+		sc.reportStrayCall()
 	}
 	sc, err := scopeOf(ctx)
 	if err != nil {
@@ -85,7 +85,7 @@ func (u *Future[T]) run(ctx Ctx, sc *scope, fn func(Ctx) (T, error)) {
 		close(u.done)
 		p.branches.Done()
 	}()
-	sc.owner = p.own()
+	sc.owner = p.registerGoroutine()
 	defer func() {
 		p.mu.Lock()
 		own := !returned && !sc.down
@@ -170,12 +170,12 @@ func (p *pass) runBranches() {
 	}
 }
 
-// gid is the id of the calling goroutine, read from the first line of its
+// goroutineID is the id of the calling goroutine, read from the first line of its
 // stack ("goroutine 7 [running]:"). The format is stable since Go 1.0 and not
 // promised, so nothing is decided on it but misuse: which goroutines the pass
 // may unwind, and, where the host asks for the check, whether a call comes
 // from one the pass started.
-func gid() int64 {
+func goroutineID() int64 {
 	var b [64]byte
 	n := runtime.Stack(b[:], false)
 	f := bytes.Fields(b[:n])
@@ -186,9 +186,9 @@ func gid() int64 {
 	return id
 }
 
-// own records that the pass started the calling goroutine, and returns it.
-func (p *pass) own() int64 {
-	g := gid()
+// registerGoroutine records that the pass started the calling goroutine, and returns it.
+func (p *pass) registerGoroutine() int64 {
+	g := goroutineID()
 	p.mu.Lock()
 	p.owners[g] = true
 	p.mu.Unlock()
@@ -204,7 +204,7 @@ func (p *pass) halt(err error) error {
 	if err != nil {
 		p.setFault(err)
 	}
-	g := gid()
+	g := goroutineID()
 	p.mu.Lock()
 	owned := p.owners[g]
 	p.mu.Unlock()
@@ -223,19 +223,19 @@ func (p *pass) halt(err error) error {
 // checkGoroutine refuses a call from a goroutine that is not the scope's own.
 // It costs microseconds per call, so a host turns it on (tests always do).
 func (sc *scope) checkGoroutine() error {
-	if !sc.p.req.CheckGoroutines || sc.owner == gid() {
+	if !sc.p.req.CheckGoroutines || sc.owner == goroutineID() {
 		return nil
 	}
-	sc.tell()
+	sc.reportStrayCall()
 	return sc.p.halt(errGoroutine)
 }
 
-// tell tells a test's probe of a saved call from a goroutine that is not the
+// reportStrayCall tells a test's probe of a saved call from a goroutine that is not the
 // scope's own, whatever else the call is answered: a stray call may come when
 // the run is parking or over.
-func (sc *scope) tell() {
+func (sc *scope) reportStrayCall() {
 	probe := seal.ProbeOf(sc.p.base)
-	if probe != nil && probe.Goroutine != nil && sc.p.req.CheckGoroutines && sc.owner != gid() {
+	if probe != nil && probe.Goroutine != nil && sc.p.req.CheckGoroutines && sc.owner != goroutineID() {
 		probe.Goroutine()
 	}
 }

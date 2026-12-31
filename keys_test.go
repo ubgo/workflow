@@ -37,15 +37,15 @@ func TestIDRules(t *testing.T) {
 // madeKeys are every key the library makes for one id and one of everything
 // else. No two of them, and none of two different ids, may be equal.
 func madeKeys(id, flow, hash string, n, attempt int) []string {
-	req := request(inst, id, hash, n)
+	req := requestKey(inst, id, hash, n)
 	call := journal.CallChild(req, flow)
-	item := spawnChild(inst, id, hash, n)
+	item := spawnItemKey(inst, id, hash, n)
 	out := []string{runCallKey(inst, id, attempt)}
 	for d := range 3 {
 		out = append(out, journal.WithDecline(req, d), journal.WithDecline(call, d), journal.WithDecline(item, d))
 	}
 	for _, from := range []string{req, runCallKey(inst, id, attempt), journal.BodyKey(inst)} {
-		out = append(out, derived(from, "start", flow, hash, n), derived(from, "send", flow, hash, n))
+		out = append(out, derivedKey(from, "start", flow, hash, n), derivedKey(from, "send", flow, hash, n))
 	}
 	return out
 }
@@ -112,27 +112,27 @@ func TestKeysNeverCollideAtRandom(t *testing.T) {
 
 func TestKeyForms(t *testing.T) {
 	const h = "0123456789abcdef"
-	req := request(inst, "ship", h, 2)
+	req := requestKey(inst, "ship", h, 2)
 	tick := time.Date(2026, 3, 29, 3, 0, 0, 0, time.FixedZone("CEST", 7200))
 	for got, want := range map[string]string{
-		position("page", 3):                "page#3",
+		positionKey("page", 3):             "page#3",
 		req:                                inst + "/ship~h" + h + "#2",
 		journal.WithDecline(req, 1):        inst + "/ship~h" + h + "#2~d1",
 		runCallKey(inst, "sms", 1):         inst + "/sms~a1",
 		journal.CallChild(req, "shipping"): inst + "/ship~h" + h + "#2~call/shipping",
-		journal.WithDecline(journal.CallChild(req, "sh"), 3):   inst + "/ship~h" + h + "#2~d3~call/sh",
-		journal.WithDecline(spawnChild(inst, "kids", h, 0), 1): inst + "/kids/spawn/" + h + "#0~d1",
-		derived(req, "start", "mail", h, 1):                    req + "/start/mail/" + h + "#1",
-		bodyKey(inst, map[string]int{inst + "/~body": 2}):      inst + "/~body~d2",
-		scheduleKey("nightly", tick):                           "~schedule/nightly/2026-03-29T01:00:00Z",
-		scheduleSlot("report", "nightly"):                      "~schedule/report/nightly",
+		journal.WithDecline(journal.CallChild(req, "sh"), 3):     inst + "/ship~h" + h + "#2~d3~call/sh",
+		journal.WithDecline(spawnItemKey(inst, "kids", h, 0), 1): inst + "/kids/spawn/" + h + "#0~d1",
+		derivedKey(req, "start", "mail", h, 1):                   req + "/start/mail/" + h + "#1",
+		bodyKey(inst, map[string]int{inst + "/~body": 2}):        inst + "/~body~d2",
+		scheduleKey("nightly", tick):                             "~schedule/nightly/2026-03-29T01:00:00Z",
+		scheduleSlot("report", "nightly"):                        "~schedule/report/nightly",
 	} {
 		if got != want {
 			t.Errorf("%s, want %s", got, want)
 		}
 	}
 	long := strings.Repeat("x", 128)
-	if n := len(journal.WithDecline(request(inst, long, h, 99999), 999)); n > 192 {
+	if n := len(journal.WithDecline(requestKey(inst, long, h, 99999), 999)); n > 192 {
 		t.Errorf("a CallKey of %d bytes", n)
 	}
 }

@@ -311,7 +311,7 @@ func (h Handle[Out]) Result(ctx context.Context) (Out, error) {
 	if err != nil {
 		return zero, err
 	}
-	return outcome[Out](ref, o)
+	return decodeOutcome[Out](ref, o)
 }
 
 // finalPoll is how often Final asks again about a run that waits for an
@@ -335,9 +335,9 @@ func (h Handle[Out]) Final(ctx context.Context) (Out, error) {
 	}
 }
 
-// outcome decodes how a run ended. A handle reads an output leniently, with
+// decodeOutcome decodes how a run ended. A handle reads an output leniently, with
 // no required fields: a web tier one release behind keeps working.
-func outcome[Out any](ref RunRef, o Outcome) (Out, error) {
+func decodeOutcome[Out any](ref RunRef, o Outcome) (Out, error) {
 	var out Out
 	if o.Status == StatusDone {
 		if err := unmarshal(o.Output, &out); err != nil {

@@ -305,11 +305,11 @@ func (fl Flow[In, Out]) ContinueAsNew(ctx Ctx, in In) error {
 	}
 	h, err := hashUnder(p.store, p.codec, p.run.KeyHash, canon)
 	if err != nil {
-		return p.halt(p.stopOr(err))
+		return p.halt(p.interruptedOr(err))
 	}
 	saved, err := p.seal("", journal.PayloadInput, canon, 0)
 	if err != nil {
-		return p.halt(p.stopOr(err))
+		return p.halt(p.interruptedOr(err))
 	}
 	p.mu.Lock()
 	sc.down = true

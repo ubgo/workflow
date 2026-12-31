@@ -47,7 +47,7 @@ type match struct {
 
 const howToBump = "the history must match the code exactly: raise the flow's Version and keep the old body for waiting runs"
 
-// begin finds a call's record, or decides that the call is new and may run.
+// resolveCall finds a call's record, or decides that the call is new and may run.
 // It returns an error only in a goroutine the pass did not start; in the
 // pass's own, a fault or a park unwinds.
 //
@@ -55,7 +55,7 @@ const howToBump = "the history must match the code exactly: raise the flow's Ver
 // (admit) leaves no trace in what the pass counts; a call is new only once every
 // saved record was reached (place); and an input is hashed under this host's
 // key only for a call that has no record to compare it with.
-func begin(ctx Ctx, c call) (match, error) {
+func resolveCall(ctx Ctx, c call) (match, error) {
 	sc, err := admit(ctx, c)
 	if err != nil {
 		return match{}, err
@@ -83,7 +83,7 @@ func begin(ctx Ctx, c call) (match, error) {
 // the call itself: what is wrong with it then does not decide the run's end.
 func admit(ctx Ctx, c call) (*scope, error) {
 	if sc, ok := scopeIn(ctx); ok {
-		sc.tell() // before any answer that the run is stopping, or over
+		sc.reportStrayCall() // before any answer that the run is stopping, or over
 	}
 	sc, err := scopeOf(ctx)
 	if err != nil {
@@ -137,7 +137,7 @@ func (p *pass) place(ctx Ctx, sc *scope, c call) (match, error) {
 		m.n = p.equal[count]
 		p.equal[count]++
 	}
-	m.key = position(c.id, n)
+	m.key = positionKey(c.id, n)
 	p.moved = time.Now()
 	m.rec, m.found = p.recs[m.key]
 	if m.found {
@@ -205,13 +205,13 @@ func (p *pass) sameCall(m match, c call) error {
 	if fp == r.InputFP {
 		return nil
 	}
-	return fmt.Errorf("%w: %s was saved with another input (%s) (%s)%s", ErrChanged, m.key, p.differs(r, c), howToBump, p.madeTwice(r))
+	return fmt.Errorf("%w: %s was saved with another input (%s) (%s)%s", ErrChanged, m.key, p.changedFields(r, c), howToBump, p.duplicateWarning(r))
 }
 
-// madeTwice warns that another input is another request (design 4.7): made
+// duplicateWarning warns that another input is another request (design 4.7): made
 // again by a reset, the call has a new key, and nothing dedupes it against the
 // one that acted or may have. A replay resets nothing, so it says nothing.
-func (p *pass) madeTwice(r journal.Record) string {
+func (p *pass) duplicateWarning(r journal.Record) string {
 	if p.req.Replay || r.Kind != journal.KindDo || r.ReadOnly || r.NoEffect {
 		return ""
 	}
@@ -225,10 +225,10 @@ func (p *pass) madeTwice(r journal.Record) string {
 	return "; the saved request " + how + ": unless the flow still makes that request at another place, a reset, where one is allowed, sends this one beside it, under a new key: look at the provider first"
 }
 
-// differs names the fields of an input that changed, for the message only. The
+// changedFields names the fields of an input that changed, for the message only. The
 // message is saved in plain, so under a codec only names the type itself has
 // are shown: the keys of a map are data.
-func (p *pass) differs(r journal.Record, c call) string {
+func (p *pass) changedFields(r journal.Record, c call) string {
 	var was json.RawMessage
 	if r.Canon == nil || p.open(r.Codec, r.Key, journal.PayloadInput, r.Canon, &was) != nil {
 		return "the value changed"
@@ -403,10 +403,10 @@ func hasBadUTF8(v any, enc []byte) bool {
 	if !bytes.Contains(enc, []byte("\uFFFD")) && !bytes.Contains(enc, []byte(`\ufffd`)) {
 		return false
 	}
-	return badUTF8(reflect.ValueOf(v), trail{})
+	return badUTF8(reflect.ValueOf(v), walkPath{})
 }
 
-func badUTF8(v reflect.Value, way trail) bool {
+func badUTF8(v reflect.Value, way walkPath) bool {
 	if !v.IsValid() {
 		return false
 	}

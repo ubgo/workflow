@@ -70,7 +70,7 @@ func Wait[T any](ctx Ctx, id string, s Signal[T], opts ...WaitOption) (T, error)
 		o.waitOpt(&set)
 	}
 	src := sourceOf(s)
-	took, err := await(ctx, call{id: id, kind: journal.KindWait, what: src.identity()}, []source{src}, set)
+	took, err := awaitSignal(ctx, call{id: id, kind: journal.KindWait, what: src.identity()}, []source{src}, set)
 	if err != nil {
 		return zero, err
 	}
@@ -129,7 +129,7 @@ func Select[R any](ctx Ctx, id string, cases ...Case[R]) (R, error) {
 	if onTimeout != nil {
 		what = append(what, "timeout")
 	}
-	took, err := await(ctx, call{id: id, kind: journal.KindSelect, what: strings.Join(what, " | ")}, sources, set)
+	took, err := awaitSignal(ctx, call{id: id, kind: journal.KindSelect, what: strings.Join(what, " | ")}, sources, set)
 	switch {
 	case errors.Is(err, errTimedOut):
 		return onTimeout.run(ctx, nil)
@@ -194,7 +194,7 @@ type keptSignal struct {
 	taken bool
 }
 
-type taken struct {
+type takenSignal struct {
 	name  string
 	value any
 }
@@ -202,30 +202,30 @@ type taken struct {
 // errTimedOut tells a Select's own timeout from any other.
 var errTimedOut = fmt.Errorf("%w: no signal came in time", ErrTimeout)
 
-// await is Wait and Select.
-func await(ctx Ctx, c call, sources []source, set waitSettings) (taken, error) {
-	m, err := begin(ctx, c)
+// awaitSignal is Wait and Select.
+func awaitSignal(ctx Ctx, c call, sources []source, set waitSettings) (takenSignal, error) {
+	m, err := resolveCall(ctx, c)
 	if err != nil {
-		return taken{}, err
+		return takenSignal{}, err
 	}
 	p, r := m.sc.p, m.rec
 	for _, s := range sources {
 		if err := s.check(p); err != nil {
-			return taken{}, p.halt(fmt.Errorf("%s: %w", m.key, err))
+			return takenSignal{}, p.halt(fmt.Errorf("%s: %w", m.key, err))
 		}
 	}
 	if m.found && r.Status == journal.StatusDone {
 		if r.Took == "" {
-			return taken{}, fmt.Errorf("%s: %w", m.key, errTimedOut)
+			return takenSignal{}, fmt.Errorf("%s: %w", m.key, errTimedOut)
 		}
 		return p.readSignal(m.key, sources, journal.SignalName(r.Took), r.OutputCodec(), r.Output, r.Writer)
 	}
 	if m.found && p.req.Replay {
-		return taken{}, p.park(m.sc)
+		return takenSignal{}, p.park(m.sc)
 	}
 	now, err := p.clock()
 	if err != nil {
-		return taken{}, err
+		return takenSignal{}, err
 	}
 	if !m.found {
 		r = journal.Record{Key: m.key, ID: c.id, Kind: c.kind, Action: c.what, Status: journal.StatusWaiting, Attempt: p.run.Attempt, Started: now, Reached: now}
@@ -238,12 +238,12 @@ func await(ctx Ctx, c call, sources []source, set waitSettings) (taken, error) {
 		since = r.Reached
 	}
 	due := !r.WakeAt.IsZero() && !now.Before(r.WakeAt)
-	sig, ok := p.take(sources, r.WakeAt, since)
+	sig, ok := p.takeSignal(sources, r.WakeAt, since)
 	if !ok && due { // a signal kept before the deadline, but after this pass read them, still wins
 		if err := p.refreshSignals(); err != nil {
-			return taken{}, p.halt(err)
+			return takenSignal{}, p.halt(err)
 		}
-		sig, ok = p.take(sources, r.WakeAt, since)
+		sig, ok = p.takeSignal(sources, r.WakeAt, since)
 	}
 	switch {
 	case ok:
@@ -251,44 +251,44 @@ func await(ctx Ctx, c call, sources []source, set waitSettings) (taken, error) {
 		// run with the signal still kept, for a fixed deploy to take.
 		t, err := p.readSignal(m.key, sources, sig.ID, sig.OutputCodec(), sig.Output, sig.Writer)
 		if err != nil {
-			return taken{}, err
+			return takenSignal{}, err
 		}
 		r.Status, r.Definite, r.Took, r.Output, r.OutCodec, r.Writer, r.Ended = journal.StatusDone, true, sig.Key, sig.Output, sig.OutputCodec(), sig.Writer, now
 		return t, p.put(r)
 	case due:
 		r.Status, r.Definite, r.Ended = journal.StatusDone, true, now
 		if err := p.put(r); err != nil {
-			return taken{}, err
+			return takenSignal{}, err
 		}
-		return taken{}, fmt.Errorf("%s: %w", m.key, errTimedOut)
+		return takenSignal{}, fmt.Errorf("%s: %w", m.key, errTimedOut)
 	case !m.found:
 		if err := p.put(r); err != nil {
-			return taken{}, err
+			return takenSignal{}, err
 		}
 	}
 	waits := make([]journal.Waiting, len(sources))
 	for i, s := range sources {
 		waits[i] = journal.Waiting{Kind: c.kind, Key: m.key, Signal: s.name, Until: r.WakeAt}
 	}
-	return taken{}, p.park(m.sc, waits...)
+	return takenSignal{}, p.park(m.sc, waits...)
 }
 
 // readSignal decodes a signal's payload for the wait at key.
-func (p *pass) readSignal(key string, sources []source, name, codec string, payload []byte, writer string) (taken, error) {
+func (p *pass) readSignal(key string, sources []source, name, codec string, payload []byte, writer string) (takenSignal, error) {
 	i := slices.IndexFunc(sources, func(s source) bool { return s.name == name })
 	if i < 0 {
-		return taken{}, p.halt(fmt.Errorf("%w: %s took signal %s, which the code no longer waits for there", ErrChanged, key, name))
+		return takenSignal{}, p.halt(fmt.Errorf("%w: %s took signal %s, which the code no longer waits for there", ErrChanged, key, name))
 	}
 	v, err := sources[i].decode(p, codec, payload)
 	if err != nil {
-		return taken{}, p.halt(p.unreadable(err, fmt.Errorf("%s: %w", key, decodeError("signal "+name, writer, sources[i].typ.String(), err))))
+		return takenSignal{}, p.halt(p.unreadable(err, fmt.Errorf("%s: %w", key, decodeError("signal "+name, writer, sources[i].typ.String(), err))))
 	}
-	return taken{name: name, value: v}, nil
+	return takenSignal{name: name, value: v}, nil
 }
 
-// keep adds a kept signal, in the store's order: by when it was kept, then by
+// addSignal adds a kept signal, in the store's order: by when it was kept, then by
 // the store's own order of keeping.
-func (p *pass) keep(r journal.Record, taken bool) {
+func (p *pass) addSignal(r journal.Record, taken bool) {
 	p.signals = append(p.signals, keptSignal{rec: r, taken: taken})
 	slices.SortStableFunc(p.signals, func(a, b keptSignal) int {
 		if c := a.rec.At.Compare(b.rec.At); c != 0 {
@@ -298,9 +298,9 @@ func (p *pass) keep(r journal.Record, taken bool) {
 	})
 }
 
-// take marks and returns the first kept signal of any of the sources, kept
+// takeSignal marks and returns the first kept signal of any of the sources, kept
 // before the deadline and, when since is set, not before the wait was reached.
-func (p *pass) take(sources []source, deadline, since time.Time) (journal.Record, bool) {
+func (p *pass) takeSignal(sources []source, deadline, since time.Time) (journal.Record, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for i := range p.signals {
@@ -330,7 +330,7 @@ func (p *pass) refreshSignals() error {
 	defer p.mu.Unlock()
 	for _, r := range snap.Records {
 		if r.Kind == journal.KindSignal && !slices.ContainsFunc(p.signals, func(s keptSignal) bool { return s.rec.Key == r.Key }) {
-			p.keep(r, false)
+			p.addSignal(r, false)
 		}
 	}
 	return nil

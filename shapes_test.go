@@ -292,19 +292,19 @@ func (s *shapesRequired) verdict(t *testing.T, typ reflect.Type) {
 			for i := range x.NumField() {
 				f := x.Field(i)
 				tag := f.Tag.Get("json")
-				if !f.IsExported() && (!f.Anonymous || pointed(f.Type).Kind() != reflect.Struct) || tag == "-" {
+				if !f.IsExported() && (!f.Anonymous || derefType(f.Type).Kind() != reflect.Struct) || tag == "-" {
 					continue
 				}
 				name, _, _ := strings.Cut(tag, ",")
 				unsure = unsure || strings.ContainsAny(tag, "'🙂") || strings.Contains(tag, "embed") || strings.Contains(tag, "case:") || strings.Contains(tag, "zzz")
 				if f.Anonymous && name != "" && !f.IsExported() {
 					for m, sign := range shapesMethods {
-						x, has := reflect.PointerTo(pointed(f.Type)).MethodByName(m)
+						x, has := reflect.PointerTo(derefType(f.Type)).MethodByName(m)
 						unsure = unsure || has && strings.HasSuffix(x.Type.String(), sign) && (m != "IsZero" || strings.Contains(tag, "omitzero"))
 					}
 				}
-				if f.Anonymous && pointed(f.Type).Kind() == reflect.Struct && (name == "" || strings.ContainsAny(name, "'🙂")) {
-					object(pointed(f.Type))
+				if f.Anonymous && derefType(f.Type).Kind() == reflect.Struct && (name == "" || strings.ContainsAny(name, "'🙂")) {
+					object(derefType(f.Type))
 				}
 			}
 		}
@@ -354,9 +354,9 @@ func shapesInside(t reflect.Type, seen map[reflect.Type]bool, visit func(reflect
 		shapesBelow(t.Elem(), seen, visit)
 	case reflect.Struct:
 		for i := range t.NumField() {
-			if f := t.Field(i); (f.IsExported() || f.Anonymous && pointed(f.Type).Kind() == reflect.Struct) && f.Tag.Get("json") != "-" {
+			if f := t.Field(i); (f.IsExported() || f.Anonymous && derefType(f.Type).Kind() == reflect.Struct) && f.Tag.Get("json") != "-" {
 				name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
-				if in := pointed(f.Type); f.Anonymous && in.Kind() == reflect.Struct && (name == "" || strings.ContainsAny(name, "'🙂")) {
+				if in := derefType(f.Type); f.Anonymous && in.Kind() == reflect.Struct && (name == "" || strings.ContainsAny(name, "'🙂")) {
 					if !seen[in] { // json reads its fields itself, whatever methods it has
 						shapesInside(in, seen, visit)
 					}
@@ -441,7 +441,7 @@ func shapesZeros(typ reflect.Type, b []byte) (n int) {
 					n++
 				}
 				f, x := v.Type().Field(i), v.Field(i)
-				if in := pointed(f.Type); f.Anonymous && in.Kind() == reflect.Struct && jsonTag(f).name == "" { // json reads its fields itself
+				if in := derefType(f.Type); f.Anonymous && in.Kind() == reflect.Struct && jsonTag(f).name == "" { // json reads its fields itself
 					if x.Kind() != reflect.Pointer {
 						inside(x)
 					} else if !x.IsNil() {
@@ -582,7 +582,7 @@ func shapesWhy(v reflect.Value) string {
 			})
 		}
 	}
-	if !shapesWritten(v, trail{}) { // without the fields json hides, nothing is left
+	if !shapesWritten(v, walkPath{}) { // without the fields json hides, nothing is left
 		return "shadowed"
 	}
 	for _, w := range []struct {
@@ -599,7 +599,7 @@ func shapesWhy(v reflect.Value) string {
 				return false
 			}
 			for i := range t.NumField() {
-				if dropped(t.Field(i)) {
+				if isDroppedField(t.Field(i)) {
 					return true
 				}
 			}
@@ -624,11 +624,11 @@ func shapesOdd(t reflect.Type) bool {
 
 // shapesWritten looks for a planted secret in the fields json writes, by its
 // own walk (writtenBy), and never where a type writes itself.
-func shapesWritten(v reflect.Value, way trail) bool {
+func shapesWritten(v reflect.Value, way walkPath) bool {
 	if !v.IsValid() || (v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface) && v.IsNil() {
 		return false
 	}
-	if marked(v.Type()) {
+	if isSecretType(v.Type()) {
 		return true
 	}
 	if writesItself(v.Type(), v.CanAddr()) {
@@ -660,7 +660,7 @@ func shapesWritten(v reflect.Value, way trail) bool {
 			if !slices.ContainsFunc(s.written, func(w jsonField) bool { return w.place == f.place }) { // of one type on two paths, json writes the first
 				continue
 			}
-			if shapesWritten(f.in(v), way) {
+			if shapesWritten(f.valueIn(v), way) {
 				return true
 			}
 		}

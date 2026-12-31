@@ -754,7 +754,7 @@ func TestDefinite(t *testing.T) {
 		"another run's, marked here": {Permanent(other), true},
 		"another run's beside a no":  {errors.Join(other, no), true},
 	} {
-		if got := definite(c.err); got != c.want {
+		if got := isDefinite(c.err); got != c.want {
 			t.Errorf("%s: %v, want %v", name, got, c.want)
 		}
 	}

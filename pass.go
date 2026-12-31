@@ -170,7 +170,7 @@ func saveError(codes *ErrorCodes, err error) *journal.SavedError {
 	slices.SortStableFunc(us, func(a, b undecoded) int { return len(b.Error()) - len(a.Error()) })
 	for _, u := range us {
 		if text := u.Error(); text != "" {
-			s.Msg = strings.ReplaceAll(s.Msg, text, u.discreet())
+			s.Msg = strings.ReplaceAll(s.Msg, text, u.withoutValue())
 		}
 	}
 	return s
@@ -215,8 +215,8 @@ func (p *pass) refused(err error) journal.PassResult {
 // lateJob is the result of a plain job whose next try would start past its
 // policy's Until: it does not start, and the job fails, never as a definite no.
 func (p *pass) lateJob() journal.PassResult {
-	saved := p.codes.late("job", p.run.BodyCut, p.run.BodyErr)
-	return journal.PassResult{End: journal.PassFailed, Err: shown(p.codes, StatusFailed, saved), Saved: saved,
+	saved := p.codes.tooLateError("job", p.run.BodyCut, p.run.BodyErr)
+	return journal.PassResult{End: journal.PassFailed, Err: errorFromSaved(p.codes, StatusFailed, saved), Saved: saved,
 		BodyTries: p.run.BodyTries, BodySnoozes: p.run.BodySnoozes}
 }
 
@@ -264,7 +264,7 @@ func (p *pass) do(body func(Ctx) ([]byte, error)) journal.PassResult {
 		if err != nil {
 			return p.refused(err)
 		}
-		if p.job.over(p.run.BodyStarted, now) {
+		if p.job.untilPassed(p.run.BodyStarted, now) {
 			return p.lateJob()
 		}
 	}
@@ -330,7 +330,7 @@ func (p *pass) root(body func(Ctx) ([]byte, error), res chan<- bodyEnd, done cha
 		}
 	}()
 	sc := newScope(p, p.base, false)
-	sc.owner = p.own()
+	sc.owner = p.registerGoroutine()
 	root := flowCtx{Context: p.base, sc: sc}
 	end.out, end.err = body(root)
 	end.returned = true
@@ -362,7 +362,7 @@ func (p *pass) load(snap journal.Snapshot) {
 	}
 	for _, r := range snap.Records {
 		if r.Kind == journal.KindSignal {
-			p.keep(r, took[r.Key])
+			p.addSignal(r, took[r.Key])
 			continue
 		}
 		p.recs[r.Key] = r
@@ -383,9 +383,9 @@ type interruption struct{ cause error }
 func (e interruption) Error() string { return "workflow: the pass was stopped: " + e.cause.Error() }
 func (e interruption) Unwrap() error { return e.cause }
 
-// stopOr is a codec's failure to write, unless the pass is being stopped: that
+// interruptedOr is a codec's failure to write, unless the pass is being stopped: that
 // then says why.
-func (p *pass) stopOr(err error) error {
+func (p *pass) interruptedOr(err error) error {
 	if ie := p.interrupted(); ie != nil {
 		return ie
 	}
@@ -400,7 +400,9 @@ func (p *pass) interrupted() error {
 }
 
 // causeOf is why ctx ended: the caller's own error, made safe to read.
-func causeOf(ctx context.Context) error { return sound(context.Cause(ctx), "in the cancel's cause") }
+func causeOf(ctx context.Context) error {
+	return safeError(context.Cause(ctx), "in the cancel's cause")
+}
 
 // stopCause is why a try ends without its own answer: the interruption, else
 // the pass's fault, else a park of its goroutine. An After sees it (4.2).
@@ -417,10 +419,10 @@ func (p *pass) stopCause(ie error) error {
 	return errParked
 }
 
-// begin counts a call as in flight, until release, and then asks whether the
+// enterCall counts a call as in flight, until release, and then asks whether the
 // pass still goes on: one that was stopped, or gives its run back, waits for the
 // calls it counts, so a call is counted before anybody hears of it.
-func (p *pass) begin() (release func(), err error) {
+func (p *pass) enterCall() (release func(), err error) {
 	p.inflight.Add(1)
 	release = func() { p.inflight.Add(-1) }
 	if ie := p.interrupted(); ie != nil || p.fault.Load() != nil {
@@ -499,7 +501,7 @@ func (p *pass) put(r journal.Record) error {
 	}
 	p.mu.Lock()
 	if old, made := p.recs[r.Key]; (r.Kind == journal.KindRun && !made || r.Request != "" && old.Request != r.Request) && !r.ReadOnly && !r.NoEffect {
-		if err := p.another(r.Key, r.Compensates, r.Request); err != nil {
+		if err := p.checkOwed(r.Key, r.Compensates, r.Request); err != nil {
 			p.mu.Unlock()
 			return p.halt(fmt.Errorf("%w: %w", ErrChanged, err))
 		}
@@ -646,7 +648,7 @@ func (p *pass) ending(end bodyEnd) journal.PassResult {
 	case len(p.pending) > 0:
 		return p.endedAs(out, journal.PassChanged, p.unreachedError("the flow returned while"))
 	case p.next != nil && !end.panicked:
-		if err := p.forgotten(); err != nil {
+		if err := p.checkAllOwedMade(); err != nil {
 			return p.endedAs(out, journal.PassChanged, err)
 		}
 		out.End, out.Continue = journal.PassContinued, p.next
@@ -668,14 +670,14 @@ func (p *pass) endedAs(out journal.PassResult, as journal.PassEnd, err error) jo
 
 // stoppedAt is the end of a pass that stopped at a fault (p.mu held).
 func (p *pass) stoppedAt(out journal.PassResult, fault error) journal.PassResult {
-	res, _ := contained(fault, "in the run's error", func(err error, _ bool) journal.PassResult {
+	res, _ := readSafely(fault, "in the run's error", func(err error, _ bool) journal.PassResult {
 		res := out
 		res.End = faultEnd(err)
 		if res.End == journal.PassFailed && p.flowCall != "" {
 			res.Anchor = p.anchor(err)
 		}
 		if res.End == journal.PassLost {
-			res.NeedsKey = lacks(err)
+			res.NeedsKey = missingKeys(err)
 		}
 		res.Err, res.Saved = err, p.save(err)
 		return res
@@ -684,9 +686,9 @@ func (p *pass) stoppedAt(out journal.PassResult, fault error) journal.PassResult
 }
 
 // flowFailed is the end of a flow whose body returned an error, which is read
-// only under contained (p.mu held).
+// only under readSafely (p.mu held).
 func (p *pass) flowFailed(out journal.PassResult, err error) journal.PassResult {
-	res, _ := contained(err, "in the flow's error", func(err error, _ bool) journal.PassResult {
+	res, _ := readSafely(err, "in the flow's error", func(err error, _ bool) journal.PassResult {
 		res := out
 		res.Anchor = p.anchor(err)
 		if res.Anchor != "" && !wrapsCall(err, res.Anchor) {
@@ -702,7 +704,7 @@ func (p *pass) flowFailed(out journal.PassResult, err error) journal.PassResult 
 // What is still owed is asked first: a run that forgot it does not end, whatever
 // the codec says of the result.
 func (p *pass) returned(out journal.PassResult, plain []byte) journal.PassResult {
-	if err := p.forgotten(); err != nil {
+	if err := p.checkAllOwedMade(); err != nil {
 		return p.endedAs(out, journal.PassChanged, err)
 	}
 	b, err := p.seal("", journal.PayloadOutput, plain, 0)
@@ -728,20 +730,20 @@ func unsealedError(err error) error {
 	return errors.New("the call ran and its result could not be sealed: " + err.Error())
 }
 
-// forgotten reports what earlier attempts gave back, or may have, on a path that
+// checkAllOwedMade reports what earlier attempts gave back, or may have, on a path that
 // does not give it back again: the run would end as if the effect stood (p.mu
 // held). A run below a compensation makes again all it did before, else it would
 // end as if it had given back what nobody knows about, and its next generation
 // would give it back under another key.
-func (p *pass) forgotten() error {
+func (p *pass) checkAllOwedMade() error {
 	for _, o := range p.run.Owed {
 		if p.isMade(o) {
 			continue
 		}
 		if o.Effect == "" {
-			return owes(o, "the code would now end without it")
+			return owedError(o, "the code would now end without it")
 		}
-		return owes(o, "the code would now end as if "+o.Effect+" stood")
+		return owedError(o, "the code would now end as if "+o.Effect+" stood")
 	}
 	return nil
 }
@@ -757,7 +759,7 @@ func (p *pass) isMade(o journal.OwedCall) bool {
 	return p.items[o.Request] || slices.ContainsFunc(slices.Collect(maps.Values(p.recs)), func(r journal.Record) bool { return r.Request == o.Request })
 }
 
-func owes(o journal.OwedCall, what string) error {
+func owedError(o journal.OwedCall, what string) error {
 	of := "what " + o.Effect + " did"
 	if o.Effect == "" {
 		of = "something for a run above"
@@ -765,10 +767,10 @@ func owes(o journal.OwedCall, what string) error {
 	return fmt.Errorf("%w: %s of attempt %d gave back %s, or may have, and %s: a compensation is made again as it was, or not at all, so fix the code or its input, or start a new run once the provider shows what was given back", journal.ErrUnsettled, o.Key, o.Attempt, of, what)
 }
 
-// another refuses a call that gives something back beside what an earlier attempt
+// checkOwed refuses a call that gives something back beside what an earlier attempt
 // gave back, or may have, while that is not made again yet: a refund of 85 beside
 // one of 90 nobody knows about (p.mu held). asks are the requests it makes.
-func (p *pass) another(key, undoes string, asks ...string) error {
+func (p *pass) checkOwed(key, undoes string, asks ...string) error {
 	mine := func(o journal.OwedCall) bool { return o.Effect == "" || o.Effect == undoes }
 	left := slices.DeleteFunc(slices.Clone(p.run.Owed), func(o journal.OwedCall) bool {
 		return !mine(o) || p.isMade(o) || o.Request != "" && slices.Contains(asks, o.Request)
@@ -779,7 +781,7 @@ func (p *pass) another(key, undoes string, asks ...string) error {
 	for _, a := range asks {
 		if !slices.ContainsFunc(p.run.Owed, func(o journal.OwedCall) bool { return mine(o) && o.Request == a && a != "" }) {
 			p.unmade = true
-			return owes(left[0], key+" now asks for something else")
+			return owedError(left[0], key+" now asks for something else")
 		}
 	}
 	return nil
@@ -788,7 +790,7 @@ func (p *pass) another(key, undoes string, asks ...string) error {
 // givesBack reports whether a pass that stopped at this fault gives its run
 // back, so it waits for its calls in flight. A lost lease does not wait.
 func givesBack(fault error) bool {
-	back, _ := contained(fault, "in the run's error", func(err error, _ bool) bool {
+	back, _ := readSafely(fault, "in the run's error", func(err error, _ bool) bool {
 		return faultEnd(err) == journal.PassLost && !errors.Is(err, journal.ErrLeaseLost)
 	})
 	return back
@@ -813,7 +815,7 @@ func faultEnd(err error) journal.PassEnd {
 }
 
 // jobFailed applies JobRetry to a body that saved nothing that runs or waits.
-// The body's error is read only under contained, after the store's clock.
+// The body's error is read only under readSafely, after the store's clock.
 func (p *pass) jobFailed(out journal.PassResult, err error) journal.PassResult {
 	out.BodyTries, out.BodySnoozes = p.run.BodyTries, p.run.BodySnoozes
 	now, cerr := p.req.Now, error(nil)
@@ -829,7 +831,7 @@ func (p *pass) jobFailed(out journal.PassResult, err error) journal.PassResult {
 	if first.IsZero() {
 		first = p.req.Now
 	}
-	res, _ := contained(err, "in the job's error", func(err error, plain bool) journal.PassResult {
+	res, _ := readSafely(err, "in the job's error", func(err error, plain bool) journal.PassResult {
 		policy := p.job
 		if plain {
 			policy.DelayFor = nil // it may be what panicked
@@ -842,7 +844,7 @@ func (p *pass) jobFailed(out journal.PassResult, err error) journal.PassResult {
 // jobVerdict applies the job's policy to its body's error.
 func (p *pass) jobVerdict(out journal.PassResult, err error, policy RetryPolicy, first, now time.Time) journal.PassResult {
 	out.Err, out.Saved = err, p.save(err)
-	if d, ok := snoozed(err); ok {
+	if d, ok := snoozeDelay(err); ok {
 		at := now.Add(d)
 		if out.BodySnoozes < maxSnoozes && (policy.Until <= 0 || at.Before(first.Add(policy.Until))) {
 			out.BodySnoozes++
@@ -857,11 +859,11 @@ func (p *pass) jobVerdict(out journal.PassResult, err error, policy RetryPolicy,
 		return out
 	}
 	out.BodyTries++
-	if at, ok := policy.next(out.BodyTries, first, now, err); ok {
+	if at, ok := policy.nextTry(out.BodyTries, first, now, err); ok {
 		out.End, out.WakeAt = journal.PassAgain, at
 		return out
 	}
-	out.End, out.BodyDefinite = journal.PassFailed, definite(err)
+	out.End, out.BodyDefinite = journal.PassFailed, isDefinite(err)
 	return out
 }
 

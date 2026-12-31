@@ -103,11 +103,11 @@ func isRunIDForm(k string) bool {
 	return strings.Trim(k[2:], "0123456789abcdef") == ""
 }
 
-// position is a call's key in its run's history.
-func position(id string, n int) string { return id + "#" + strconv.Itoa(n) }
+// positionKey is a call's key in its run's history.
+func positionKey(id string, n int) string { return id + "#" + strconv.Itoa(n) }
 
-// request is the identity of a Do, or of the request a Call makes.
-func request(instance, id, hash string, k int) string {
+// requestKey is the identity of a Do, or of the request a Call makes.
+func requestKey(instance, id, hash string, k int) string {
 	return instance + "/" + id + "~h" + hash + "#" + strconv.Itoa(k)
 }
 
@@ -117,14 +117,14 @@ func runCallKey(instance, id string, attempt int) string {
 	return instance + "/" + id + "~a" + strconv.Itoa(attempt)
 }
 
-// spawnChild is the identity of a Spawn's child for one item.
-func spawnChild(instance, id, itemHash string, k int) string {
+// spawnItemKey is the identity of a Spawn's child for one item.
+func spawnItemKey(instance, id, itemHash string, k int) string {
 	return instance + "/" + id + "/spawn/" + itemHash + "#" + strconv.Itoa(k)
 }
 
-// derived is the key of a start, or the delivery id of a send, made inside a
+// derivedKey is the key of a start, or the delivery id of a send, made inside a
 // call: what is "start" or "send", name the flow or the signal.
-func derived(callKey, what, name, hash string, k int) string {
+func derivedKey(callKey, what, name, hash string, k int) string {
 	return callKey + "/" + what + "/" + name + "/" + hash + "#" + strconv.Itoa(k)
 }
 

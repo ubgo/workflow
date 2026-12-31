@@ -695,7 +695,7 @@ func TestOneJSONDoor(t *testing.T) {
 	}
 }
 
-// lateErr answers until its nth read, then panics: no read outside contained
+// lateErr answers until its nth read, then panics: no read outside readSafely
 // is left, whichever it is.
 type lateErr struct{ left *int }
 

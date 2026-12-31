@@ -91,7 +91,7 @@ func Call[In, Out any](ctx Ctx, id string, child Flow[In, Out], in In, opts ...C
 	if err != nil {
 		return zero, misuse(ctx, err)
 	}
-	m, err := begin(ctx, call{id: id, kind: journal.KindCall, what: set.identity(child.Name()), canon: canon, in: reflect.TypeFor[In]()})
+	m, err := resolveCall(ctx, call{id: id, kind: journal.KindCall, what: set.identity(child.Name()), canon: canon, in: reflect.TypeFor[In]()})
 	if err != nil {
 		return zero, err
 	}
@@ -117,7 +117,7 @@ func Call[In, Out any](ctx Ctx, id string, child Flow[In, Out], in In, opts ...C
 		}
 		err = m.bad
 		if err == nil {
-			r.InputFP, r.Request = m.fp, journal.CallChild(request(p.run.Instance, id, m.hash[:hashDigits], m.n), child.Name())
+			r.InputFP, r.Request = m.fp, journal.CallChild(requestKey(p.run.Instance, id, m.hash[:hashDigits], m.n), child.Name())
 			r.Child = journal.WithDecline(r.Request, p.run.Declines[r.Request])
 			r.Canon, err = p.seal(m.key, journal.PayloadInput, canon, set.timeout)
 		}
@@ -140,7 +140,7 @@ func Call[In, Out any](ctx Ctx, id string, child Flow[In, Out], in In, opts ...C
 // notStarted fails a Call or Spawn whose input the codec could not take:
 // nothing was started, so it is a definite no.
 func (p *pass) notStarted(r journal.Record, err error) error {
-	if err = p.stopOr(err); isGiveBack(err) || p.interrupted() != nil {
+	if err = p.interruptedOr(err); isGiveBack(err) || p.interrupted() != nil {
 		return p.halt(err)
 	}
 	r.InputFP, r.Request, r.Child, r.Tries = "", "", "", 1
@@ -152,7 +152,7 @@ func awaitChild[Out any](sc *scope, r journal.Record, flow string, set childSett
 	var zero Out
 	p := sc.p
 	slot := source{name: p.addressOf(r).EndSignal(), internal: true}
-	sig, ok := p.take([]source{slot}, r.WakeAt, time.Time{})
+	sig, ok := p.takeSignal([]source{slot}, r.WakeAt, time.Time{})
 	now, err := p.clock()
 	if err != nil {
 		return zero, err
@@ -162,7 +162,7 @@ func awaitChild[Out any](sc *scope, r journal.Record, flow string, set childSett
 		if err := p.refreshSignals(); err != nil {
 			return zero, p.halt(err)
 		}
-		sig, ok = p.take([]source{slot}, r.WakeAt, time.Time{})
+		sig, ok = p.takeSignal([]source{slot}, r.WakeAt, time.Time{})
 	}
 	switch {
 	case ok:
@@ -186,7 +186,7 @@ func awaitChild[Out any](sc *scope, r journal.Record, flow string, set childSett
 			}
 			r.Status, r.Definite = journal.StatusDone, true
 			if err := p.sealOutput(&r, plain, 0); err != nil { // the end stays kept, so nothing is done twice for it
-				return zero, p.halt(p.stopOr(err))
+				return zero, p.halt(p.interruptedOr(err))
 			}
 			return v, p.put(r)
 		}
@@ -242,7 +242,7 @@ func (p *pass) startChildren(r *journal.Record, req journal.SpawnRequest) error 
 	if p.req.Starter == nil {
 		return p.halt(fmt.Errorf("%w: %s %s on a host that starts no children", ErrUnsupported, r.Kind, r.ID))
 	}
-	release, err := p.begin()
+	release, err := p.enterCall()
 	if err != nil {
 		return err
 	}
@@ -372,7 +372,7 @@ func Spawn[In, Out any](ctx Ctx, id string, child Flow[In, Out], ins []In, opts 
 		return none, misuse(ctx, err)
 	}
 	c := call{id: id, kind: journal.KindSpawn, what: set.identity(child.Name()), canon: list}
-	m, err := begin(ctx, c)
+	m, err := resolveCall(ctx, c)
 	if err != nil {
 		return none, err
 	}
@@ -381,7 +381,7 @@ func Spawn[In, Out any](ctx Ctx, id string, child Flow[In, Out], ins []In, opts 
 	if err != nil {
 		return none, err
 	}
-	p.madeItems(items)
+	p.noteItems(items)
 	g := Group[Out]{at: p.addressOf(r), each: set.each, refs: make([]RunRef, len(items))}
 	for i, it := range items {
 		g.refs[i] = RunRef{Flow: child.Name(), Key: it.Key}
@@ -403,7 +403,7 @@ func Spawn[In, Out any](ctx Ctx, id string, child Flow[In, Out], ins []In, opts 
 	}
 	r.Status, r.Definite = journal.StatusDone, true
 	if err := p.sealOutput(&r, fmt.Appendf(nil, "%d", len(ins)), 0); err != nil {
-		return none, p.halt(p.stopOr(err))
+		return none, p.halt(p.interruptedOr(err))
 	}
 	return g, p.put(r)
 }
@@ -451,9 +451,9 @@ func (p *pass) saveGroup(m match, c call, detached bool, canons []json.RawMessag
 	case err != nil && !m.found:
 		return r, nil, p.notStarted(r, err)
 	case err != nil:
-		return r, nil, p.halt(p.stopOr(err))
+		return r, nil, p.halt(p.interruptedOr(err))
 	case !m.found:
-		if err := p.anotherList(m.key, items); err != nil {
+		if err := p.checkOwedItems(m.key, items); err != nil {
 			return r, nil, p.halt(err)
 		}
 		if err := p.put(r); err != nil {
@@ -494,30 +494,30 @@ func (p *pass) spawnItems(id string, canons []json.RawMessage) ([]journal.SpawnI
 	defer p.mu.Unlock()
 	for i, c := range canons {
 		slot := "item " + id + " " + hashes[i]
-		who := spawnChild(p.run.Instance, id, hashes[i], p.equal[slot])
+		who := spawnItemKey(p.run.Instance, id, hashes[i], p.equal[slot])
 		p.equal[slot]++
 		items[i] = journal.SpawnItem{Identity: who, Key: journal.WithDecline(who, p.run.Declines[who]), Input: c}
 	}
 	return items, nil
 }
 
-// anotherList refuses a list that lacks what this run, which gives something
+// checkOwedItems refuses a list that lacks what this run, which gives something
 // back, started before.
-func (p *pass) anotherList(key string, items []journal.SpawnItem) error {
+func (p *pass) checkOwedItems(key string, items []journal.SpawnItem) error {
 	ids := make([]string, len(items))
 	for i, it := range items {
 		ids[i] = it.Identity
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if err := p.another(key, "", ids...); err != nil {
+	if err := p.checkOwed(key, "", ids...); err != nil {
 		return fmt.Errorf("%w: %w", ErrChanged, err)
 	}
 	return nil
 }
 
-// madeItems notes the items a Spawn of this attempt has.
-func (p *pass) madeItems(items []journal.SpawnItem) {
+// noteItems notes the items a Spawn of this attempt has.
+func (p *pass) noteItems(items []journal.SpawnItem) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.items == nil {

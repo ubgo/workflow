@@ -43,7 +43,7 @@ func (jsonCodec) Unmarshal(_ context.Context, _ CodecInfo, b []byte, v any) erro
 // marshal and unmarshal are the only callers of json.Marshal and
 // json.Unmarshal in this package (TestOneJSONDoor), since those run the
 // value's own methods: one that panics is one that failed, and the error of
-// one that failed is safe to read from here on (sound; design 4.6).
+// one that failed is safe to read from here on (safeError; design 4.6).
 func marshal(v any) (b []byte, err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -51,7 +51,7 @@ func marshal(v any) (b []byte, err error) {
 		}
 	}()
 	b, err = json.Marshal(v)
-	return b, sound(err, "in an encoder's error")
+	return b, safeError(err, "in an encoder's error")
 }
 
 func unmarshal(b []byte, v any) (err error) {
@@ -60,7 +60,7 @@ func unmarshal(b []byte, v any) (err error) {
 			err = panicError("while a value was decoded", r)
 		}
 	}()
-	return sound(json.Unmarshal(b, v), "in a decoder's error")
+	return safeError(json.Unmarshal(b, v), "in a decoder's error")
 }
 
 func codecOr(c Codec) Codec {
@@ -107,10 +107,10 @@ func isGiveBack(err error) bool {
 	return errors.As(err, &g)
 }
 
-// lacks is what this host lacked to read or match the run, so it waits for a
+// missingKeys is what this host lacked to read or match the run, so it waits for a
 // host that has it. A key for sealing is none of that: each host seals under its
 // own, so one without this key can go on with the run.
-func lacks(err error) []string {
+func missingKeys(err error) []string {
 	var back giveBack
 	var missing *journal.MissingKeyError
 	if errors.As(err, &back) && back.sealing || !errors.As(err, &missing) {
@@ -216,7 +216,7 @@ var secretType = reflect.TypeFor[secret]()
 // place encoding/json would write. It runs before any codec: an encrypted
 // store still keeps a payload for its whole retention.
 func refuseSecret(v any) error {
-	if path, found := findSecret(reflect.ValueOf(v), "", false, trail{}); found {
+	if path, found := findSecret(reflect.ValueOf(v), "", false, walkPath{}); found {
 		where := fmt.Sprintf("a %T holds one in %s", v, strings.TrimLeft(path, ". "))
 		if path == "" {
 			where = fmt.Sprintf("a %T is one", v)
@@ -226,15 +226,15 @@ func refuseSecret(v any) error {
 	return nil
 }
 
-// marked reports whether a type says it is a secret.
-func marked(t reflect.Type) bool {
+// isSecretType reports whether a type says it is a secret.
+func isSecretType(t reflect.Type) bool {
 	return t.Implements(secretType) || t.Kind() != reflect.Interface && reflect.PointerTo(t).Implements(secretType)
 }
 
 // findSecret walks what encoding/json writes of v. odd says that its json tag
 // is one the Go versions read in different ways, so nothing says that json
 // calls its own marshaler: it is walked as if json did not.
-func findSecret(v reflect.Value, path string, odd bool, way trail) (string, bool) {
+func findSecret(v reflect.Value, path string, odd bool, way walkPath) (string, bool) {
 	if !v.IsValid() || !odd && !canHoldSecret(v.Type()) {
 		return "", false
 	}
@@ -244,7 +244,7 @@ func findSecret(v reflect.Value, path string, odd bool, way trail) (string, bool
 			return "", false
 		}
 	}
-	if marked(v.Type()) {
+	if isSecretType(v.Type()) {
 		return path, true
 	}
 	if !odd && writesItself(v.Type(), v.CanAddr()) { // json calls its own method here: it decides what it writes (4.10)
@@ -261,12 +261,12 @@ func findSecret(v reflect.Value, path string, odd bool, way trail) (string, bool
 	case reflect.Struct:
 		s := structOf(v.Type())
 		for _, e := range s.inside { // json writes the fields of an embedded struct, marked or not
-			if x := e.in(v); x.IsValid() && marked(x.Type()) {
+			if x := e.valueIn(v); x.IsValid() && isSecretType(x.Type()) {
 				return path + e.place, true
 			}
 		}
 		for _, f := range s.fields {
-			if p, ok := findSecret(f.in(v), path+f.place, f.odd, way); ok {
+			if p, ok := findSecret(f.valueIn(v), path+f.place, f.odd, way); ok {
 				return p, true
 			}
 		}
@@ -334,7 +334,7 @@ func typeMayHold(t reflect.Type, seen map[reflect.Type]bool) bool {
 		return false
 	}
 	seen[t] = true
-	if t.Kind() == reflect.Interface || marked(t) {
+	if t.Kind() == reflect.Interface || isSecretType(t) {
 		return true
 	}
 	if writesItself(t, false) { // called wherever a value of t is; a pointer-receiver one is left to the value walk
@@ -347,15 +347,15 @@ func typeMayHold(t reflect.Type, seen map[reflect.Type]bool) bool {
 		return typeMayHold(t.Key(), seen) || typeMayHold(t.Elem(), seen)
 	case reflect.Struct:
 		s := structOf(t)
-		return slices.ContainsFunc(s.inside, func(e part) bool { return marked(e.typ) }) ||
+		return slices.ContainsFunc(s.inside, func(e part) bool { return isSecretType(e.typ) }) ||
 			slices.ContainsFunc(s.fields, func(f jsonField) bool { return f.odd || typeMayHold(f.Type, seen) })
 	}
 	return false
 }
 
-// trail is the way a walk through a value came, so a value that holds itself
+// walkPath is the way a walk through a value came, so a value that holds itself
 // ends the walk and a deep one does not.
-type trail map[step]bool
+type walkPath map[step]bool
 
 type step struct {
 	t reflect.Type
@@ -365,7 +365,7 @@ type step struct {
 
 // enter adds a pointer, map or slice to the way, and reports false when it is
 // on it already. leave takes it off.
-func (w trail) enter(v reflect.Value) (leave func(), ok bool) {
+func (w walkPath) enter(v reflect.Value) (leave func(), ok bool) {
 	s := step{t: v.Type()}
 	switch v.Kind() {
 	case reflect.Slice:
@@ -402,11 +402,11 @@ func init() {
 	}
 	hostkit.Shown = func(codes any, status journal.RunStatus, s *journal.SavedError) error {
 		t, _ := codes.(*ErrorCodes)
-		return shown(t, status, s)
+		return errorFromSaved(t, status, s)
 	}
 	hostkit.Failure = func(codes any, err error) (string, string) {
 		t, _ := codes.(*ErrorCodes)
-		return failure(t, err)
+		return callAndCode(t, err)
 	}
 	hostkit.SettingsOf = func(def any) hostkit.Settings {
 		d, ok := def.(Definition)

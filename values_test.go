@@ -14,7 +14,7 @@ func TestRetryPolicy(t *testing.T) {
 	boom := errors.New("boom")
 	exp := RetryPolicy{Attempts: 100, Initial: time.Second, Max: 10 * time.Second}
 	for tries, want := range map[int]time.Duration{1: time.Second, 2: 2 * time.Second, 4: 8 * time.Second, 5: 10 * time.Second, 99: 10 * time.Second} {
-		if at, ok := exp.next(tries, now, now, boom); !ok || at.Sub(now) != want {
+		if at, ok := exp.nextTry(tries, now, now, boom); !ok || at.Sub(now) != want {
 			t.Errorf("after try %d: %v %v, want %v", tries, at.Sub(now), ok, want)
 		}
 	}
@@ -36,7 +36,7 @@ func TestRetryPolicy(t *testing.T) {
 		"until, too late":         {RetryPolicy{Until: time.Minute, Initial: time.Minute}, 1, boom, false},
 		"retry after, past until": {RetryPolicy{Until: time.Minute}, 1, RetryAfter(time.Hour, boom), false},
 	} {
-		if _, ok := c.p.next(c.tries, now, now, c.err); ok != c.want {
+		if _, ok := c.p.nextTry(c.tries, now, now, c.err); ok != c.want {
 			t.Errorf("%s: another try %v, want %v", name, ok, c.want)
 		}
 	}
