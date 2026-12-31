@@ -34,7 +34,7 @@ const DefaultRetries = 3
 const DefaultWriteTimeout = 30 * time.Second
 
 // WithPrefix sets the table and index name prefix: lower-case letters,
-// digits and underscores. For another Postgres schema, open the database with
+// digits and underscores, at most 31. For another Postgres schema, open the database with
 // its search_path.
 func WithPrefix(p string) Option { return func(s *Store) { s.prefix = p } }
 
@@ -74,7 +74,9 @@ func WithWriteTimeout(d time.Duration) Option { return func(s *Store) { s.timeou
 // The next Prune goes on from there.
 func WithArchiveTable() Option { return func(s *Store) { s.archiveTable = true } }
 
-var prefixRE = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
+// prefixRE bounds the prefix too: Postgres cuts a name off after 63 bytes without a word, and
+// two tables whose names are cut to the same would be one.
+var prefixRE = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,30}$`)
 
 // New makes a store over db. It touches nothing until a call: run Migrate
 // once to create the tables.
@@ -87,7 +89,7 @@ func New(db *sql.DB, d Dialect, opts ...Option) (*Store, error) {
 		o(s)
 	}
 	if !prefixRE.MatchString(s.prefix) {
-		return nil, fmt.Errorf("%w: sqlrecorder: table prefix %q", workflow.ErrMisuse, s.prefix)
+		return nil, fmt.Errorf("%w: sqlrecorder: table prefix %q: lower-case letters, digits and _, at most 31", workflow.ErrMisuse, s.prefix)
 	}
 	if s.retries < 0 {
 		return nil, fmt.Errorf("%w: sqlrecorder: retries %d", workflow.ErrMisuse, s.retries)

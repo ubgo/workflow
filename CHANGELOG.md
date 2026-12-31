@@ -125,6 +125,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - The plan of a reset and `NextKey` see what an older attempt did in a call that the newest attempt ended before it sent anything, as when its time was over or its input could not be saved. The plan left out that a child charges again, and `NextKey` was refused.
 - A call whose input could not be saved, and whose next try came after the `Until` of its policy, sent nothing and ends as a definite no. Its record said that it may have happened.
 - `undo`: it no longer asks about a pruned generation of a child that ended done and whose parent gave it back, when nothing of that generation was in doubt. `PrunedStretch.SureIfDone` of `journal` says so on the line that a prune leaves; a line without it is asked about as before.
+- `recorder/sqlrecorder`: `WithPrefix` takes at most 31 letters. Postgres cuts longer names without a word, and two tables could become one.
 - `sqlstore/outbox`: two triggers on one table no longer take each other away. The name that `ChangeTrigger` makes holds the flow now, the function on Postgres holds the table, and `Create` fails when a `Name` is that of a trigger of another flow, outbox or table.
 - `sqlstore`: a table prefix of 23 to 31 letters works on Postgres. The names of its indexes were too long, and `Migrate` failed.
 - `engine`: a new version of a flow, or a new name of the Go type of its input, no longer stops the workers that declare a schedule of it. It was taken for a changed schedule whose `Revision` nobody raised.
