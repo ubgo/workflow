@@ -774,7 +774,7 @@ func (st *planStory) isCurrent(parent, v journal.View) bool {
 // many: two resets of a charge in an item, or below a child or an item of the order, and two
 // generations of a charge in an item of a child or in its child.
 const (
-	someStories = 20
+	someStories = 10
 	manyStories = 3000
 )
 
