@@ -9,8 +9,8 @@ import (
 )
 
 // v0.2 lives on its branch, release/v0.2, and at its tags. A copy of it, or a
-// text that points into one, does not come back here. The changelog tells of
-// the time when there was a copy, and .lore/ keeps the notes of that time.
+// text that points into one, does not come back here. .lore/ keeps the notes of the
+// time when there was a copy.
 func TestNoCopyOfTheOldVersion(t *testing.T) {
 	out, err := exec.Command("git", "ls-files", "-z").Output()
 	if err != nil {
@@ -19,7 +19,7 @@ func TestNoCopyOfTheOldVersion(t *testing.T) {
 	folder := "legacy" + "/"
 	read := 0
 	for _, name := range strings.Split(strings.TrimRight(string(out), "\x00"), "\x00") {
-		if name == "CHANGELOG.md" || strings.HasPrefix(name, ".lore/") {
+		if strings.HasPrefix(name, ".lore/") {
 			continue
 		}
 		if strings.Contains("/"+strings.ToLower(name)+"/", "/"+folder) {
