@@ -11,21 +11,21 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// effect is one effect the undo run undoes: saved by the plan call, so an undo
-// that resumes undoes the same list.
+// effect is one effect to undo, with what its Undo needs. It is made anew by each
+// plan and never saved.
 type effect struct {
-	ID       string            `json:"id"`   // "undo-" and a hash of the effect: its undo run's name
-	Path     string            `json:"path"` // "charge#0", "pay#0/charge#0", "g2/charge#0"
-	Action   string            `json:"action"`
-	Run      workflow.RunID    `json:"run"` // the run that made the effect
-	RunKey   string            `json:"runKey,omitempty"`
-	Flow     string            `json:"flow"`
-	Labels   map[string]string `json:"labels,omitempty"`
-	Key      string            `json:"key"`
-	Codec    string            `json:"codec,omitempty"`
-	OutCodec string            `json:"outCodec,omitempty"`
-	Input    []byte            `json:"in,omitempty"`
-	Output   []byte            `json:"out,omitempty"`
+	ID       string // "undo-" and a hash of the effect: its undo run's name
+	Path     string // "charge#0", "pay#0/charge#0", "g2/charge#0"
+	Action   string
+	Run      workflow.RunID // the run that made the effect
+	RunKey   string
+	Flow     string
+	Labels   map[string]string
+	Key      string
+	Codec    string // of Input
+	OutCodec string // of Output
+	Input    []byte
+	Output   []byte
 }
 
 // plan is what one undo of a target does: its effects newest first, the Runs it
