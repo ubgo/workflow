@@ -281,6 +281,7 @@ func TestPutScheduleRefusesWhatCannotTick(t *testing.T) {
 		"no name":                     {func(d *workflow.ScheduleDef) { d.Name = "" }, workflow.ErrMisuse},
 		"an unknown misfire policy":   {func(d *workflow.ScheduleDef) { d.Misfire = workflow.FireAll + 1 }, workflow.ErrMisuse},
 		"a negative misfire policy":   {func(d *workflow.ScheduleDef) { d.Misfire = -1 }, workflow.ErrMisuse},
+		"the machine's own zone":      {func(d *workflow.ScheduleDef) { d.Spec.Loc = time.Local }, workflow.ErrMisuse},
 		"no expression":               {func(d *workflow.ScheduleDef) { d.Spec.Expr = "" }, workflow.ErrMisuse},
 		"an input the body can't use": {func(d *workflow.ScheduleDef) { d.Input = []byte(`{"ID":7}`) }, workflow.ErrDecode},
 	} {

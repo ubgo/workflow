@@ -50,7 +50,7 @@ func TestAnUnreadableScheduleStopsNoOther(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		for n, want := range map[int][]string{1: {"c"}, 2: {"c", "d"}, 10: {"c", "d"}, -1: {"c", "d"}} {
+		for n, want := range map[int][]string{1: {"c"}, 2: {"c", "d"}, 10: {"c", "d"}, 0: nil, -1: nil} {
 			rows, err := r.be.FireDue(r.ctx, n)
 			if got := schedNames(rows); err != nil || !slices.Equal(got, want) {
 				t.Errorf("FireDue(%d): %v, %v; want %v", n, got, err, want)

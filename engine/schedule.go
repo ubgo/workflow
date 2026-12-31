@@ -91,7 +91,8 @@ func (e *Engine) scheduler() (backend.Scheduler, error) {
 // again, until code with a higher Revision replaces it. A schedule that does not
 // exist is made. It returns the error of a schedule that workflow.Schedule
 // refused; ErrMisuse for one with no flow, no name, a misfire policy that does not
-// exist or an expression that does not parse; the error of the flow's body when
+// exist, an expression that does not parse, or a time zone that is time.Local or
+// that nobody could load by its name; the error of the flow's body when
 // that is registered here and cannot read the input; and ErrUnsupported when the
 // backend has no schedules (backend.CapSchedules).
 func (e *Engine) PutSchedule(ctx context.Context, d workflow.ScheduleDef) error {
@@ -124,6 +125,11 @@ func (e *Engine) checkSchedule(d workflow.ScheduleDef) error {
 		return fmt.Errorf("%w: a schedule needs a flow and a name, and has %q and %q", workflow.ErrMisuse, d.Flow, d.Name)
 	case d.Misfire != workflow.FireOnce && d.Misfire != workflow.Skip && d.Misfire != workflow.FireAll:
 		return fmt.Errorf("%w: schedule %s: there is no misfire policy %d", workflow.ErrMisuse, d.Name, d.Misfire)
+	case d.Spec.Loc == time.Local:
+		return fmt.Errorf("%w: schedule %s: time.Local is another zone on another machine: load one by name with cron.LoadZone", workflow.ErrMisuse, d.Name)
+	}
+	if _, err := backend.ZoneOf(d.Spec.Loc).Location(); err != nil { // it could be saved, and not read again
+		return fmt.Errorf("%w: schedule %s: %w", workflow.ErrMisuse, d.Name, err)
 	}
 	if body, ok := e.bodies.toCheck(d.Flow, 0); ok {
 		return body.CheckInput(d.Input)
