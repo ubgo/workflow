@@ -98,11 +98,13 @@ What happens depends on the state of the saved run:
 
 An id belongs to one input. The same id with another input is refused with [`ErrKeyConflict`](https://pkg.go.dev/github.com/ubgo/workflow#pkg-variables). Without `RunIDOf` every `RunInline` is a new run.
 
+**Inside an action it needs both an id and a store.** An action may be tried again, and then calls `RunInline` once more. Give the inner run the id of the work, such as `invoice-7`, *and* a `Store` that is still there at the next try, on every machine that may run it. With one of them missing each try is a new run with **new** keys, and a card that the first try charged is charged again. A call that failed for good in the inner run stays failed at the next try, so give the calls of the inner flow a `Retry` of their own. Inside a flow, [`Call`](children.md) does all of this for you.
+
 ## Files
 
 [`workflow.Store`](https://pkg.go.dev/github.com/ubgo/workflow#Store) says where the run is kept, and [`filestore.Dir`](https://pkg.go.dev/github.com/ubgo/workflow/filestore#Dir) is a store in a folder. Without a store the run is in memory and gone when `RunInline` returns.
 
-Each run gets a sub-folder named by its id. It holds the input, the result or error of every finished call, the answers, the state of the run and its output, as JSON files. The folder is made at the first write. Three things to know about it:
+Each run gets a sub-folder named by its id. It holds the input, the result or error of every finished call, the answers, the state of the run and its output, as JSON files. The sub-folder is made when the run starts. Three things to know about it:
 
 - **It is not encrypted.** Inputs and results are only written in base64, so whoever can read the folder can read them. [Secrets](secrets.md) says what must not go in there, and how to encrypt it.
 - **One process runs a run at a time.** A second one with the same id gets an error that says the run is in use by another process. The system frees the lock when a process dies, so a kill leaves nothing to clean up. While a run waits for an answer it is free: two terminals can ask the same question. The first answer counts. A later one is not kept, neither for this question nor for the next one, and that terminal asks again if the run still has a question.

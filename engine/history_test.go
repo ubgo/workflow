@@ -48,6 +48,37 @@ func TestHistoryLimit(t *testing.T) {
 	}
 }
 
+// The records that History counts are the calls and the waits: signals do not make a run
+// fail, taken or not.
+func TestTheHistoryLimitCountsNoSignals(t *testing.T) {
+	r := newRig(t, engine.History(3, 1<<20))
+	next := workflow.NewSignal[int]("go")
+	fl := workflow.Define("signalled", func(ctx workflow.Ctx, _ in) (out, error) {
+		n := 0
+		for range 3 {
+			v, err := workflow.Wait(ctx, "next", next)
+			if err != nil {
+				return out{}, err
+			}
+			n += v
+		}
+		return out{N: n}, nil
+	}, workflow.Accepts(next))
+	h, err := fl.Start(r.ctx, r.eng, in{ID: "a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 9 {
+		if err := workflow.Send(r.ctx, r.eng, h.Ref(), next, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.worker(r.eng, defs(fl))
+	if o, err := h.Result(r.ctx); err != nil || o.N != 3 {
+		t.Fatalf("3 waits and 9 signals under a limit of 3: %v, %v", o, err)
+	}
+}
+
 // replyThenContinue replies to one request in each generation (as
 // update.Reply does, a Run record), and continues as new after the first.
 var replyThenContinue = workflow.Define("replycan", func(ctx workflow.Ctx, n int) (int, error) {

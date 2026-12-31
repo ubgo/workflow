@@ -160,7 +160,8 @@ func MaxReclaims(n int) Option { return optionFunc(func(o *options) { o.maxRecla
 // History sets how large the history of a run may grow: how many records it
 // saves, and how many bytes of results. A run that goes beyond one of them
 // fails. A flow that runs for long should use ContinueAsNew instead of a higher
-// bound, since each pass reads the whole history. 0 or less keeps the default of
+// bound, since each pass reads the whole history. The records counted are the calls and
+// the waits, not the signals, which the warning on the run's page does count. 0 or less keeps the default of
 // each: 20,000 records and 32 MB. More than 99,999 records counts as 99,999.
 func History(records int, bytes int64) Option {
 	return optionFunc(func(o *options) { o.history = journal.Limits{Records: records, Bytes: bytes} })
@@ -301,7 +302,8 @@ func Needs(caps ...backend.Capability) WorkerOption {
 // MaxOf lets the app decide how many runs may hold a limit at once, such as from
 // a setting per customer. fn is asked for each limit key that starts with prefix
 // whenever a run is about to be let in, so it must be quick. Its answer replaces
-// the maximum given in LimitBy. When it fails, has no answer within one Lease, or returns
+// the maximum given in LimitBy. The empty key of a LimitBy is a key like any other, and fn is
+// asked for it when prefix is empty too. When it fails, has no answer within one Lease, or returns
 // a Limit that is not valid, the last known maximum stays and the log says so. Of several MaxOf the
 // first one whose prefix fits a key answers for it, alone, so give the longer
 // prefix first. A nil fn is skipped.

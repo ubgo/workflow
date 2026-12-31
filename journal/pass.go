@@ -53,7 +53,7 @@ const (
 // Limits bound one generation's history, which every pass reads. A new call
 // beyond one fails the run. Zero values are the defaults.
 type Limits struct {
-	Records int   // default DefaultMaxRecords, at most 99,999
+	Records int   // the calls and waits, not the signals; default DefaultMaxRecords, at most 99,999
 	Bytes   int64 // of saved outputs; default DefaultMaxBytes
 }
 

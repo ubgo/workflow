@@ -154,7 +154,7 @@ func (s *Store) Put(ctx context.Context, run RunID, lease Lease, recs ...Record)
 		}
 		if is := st.size(); is.isLong() && !was.isLong() {
 			st.note(s.opt.Now(), fmt.Sprintf("the history is getting long: %d records, %d bytes of results. "+
-				"Every pass reads all of it, and a run stops at its limit (%d records or %d bytes, unless the host set another). "+
+				"Every pass reads all of it, and a run stops at its limit (%d records, without the signals, or %d bytes, unless the host set another). "+
 				"Run the work in child runs, or continue as new",
 				is.records, is.bytes, DefaultMaxRecords, DefaultMaxBytes))
 		}

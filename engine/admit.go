@@ -19,8 +19,10 @@ import (
 // every process, from the next run that is let in, and it stays: from now on the
 // maximum in LimitBy does not count for this key, only another SetLimit or a
 // MaxOf changes it. It returns ErrMisuse for a negative number, for the zero
-// Limit, which says nothing, and for a key that no run can have, and ErrUnsupported when the backend has no limits
-// (backend.CapLimits).
+// Limit, which says nothing, and for a key that is not UTF-8 or has a zero byte, and
+// ErrUnsupported when the backend has no limits (backend.CapLimits). It does not know
+// which keys LimitBy gives: a key with a typing error is saved, and limits nothing. The
+// empty key is a key like any other.
 func (e *Engine) SetLimit(ctx context.Context, key string, l backend.Limit) error {
 	if err := hostkit.HostCall(ctx, "SetLimit"); err != nil {
 		return err

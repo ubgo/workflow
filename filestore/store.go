@@ -24,7 +24,8 @@ var _ journal.InlineStore = (*Store)(nil)
 // and nothing fires while no process runs it.
 var Features = journal.Features{journal.Durable, journal.RunHistory}
 
-// Dir returns the store in a folder, which is made at the first write.
+// Dir returns the store in a folder. The folder is made when the store is first used, by
+// a read too: only Runs leaves one that is not there as it is.
 func Dir(dir string) *Store {
 	t := &table{dir: dir, turn: make(chan struct{}, 1), held: map[journal.RunID]*hold{}, cache: map[journal.RunID]*cached{}, rename: os.Rename}
 	return &Store{inner: journal.NewStore(t, journal.StoreOptions{Exclusive: true}), t: t}

@@ -333,3 +333,39 @@ func TestWaitingForARetry(t *testing.T) {
 		}
 	}
 }
+
+// The empty key of a limit is a key like any other: runs that give it share one limit,
+// and SetLimit and MaxOf know it.
+func TestAnEmptyLimitKeyIsAKey(t *testing.T) {
+	r := newFakeRig(t)
+	fl := tickFlow("empty-key").LimitBy(5, func(v in) string { return strings.TrimPrefix(v.ID, "guest") })
+	if err := r.eng.SetLimit(r.ctx, "", backend.MaxRuns(0)); err != nil {
+		t.Fatal(err)
+	}
+	var asked atomic.Bool
+	r.worker(r.eng, defs(fl), engine.MaxOf("", func(_ context.Context, key string) (backend.Limit, error) {
+		if key == "" {
+			asked.Store(true)
+			return backend.MaxRuns(0), nil
+		}
+		return backend.MaxRuns(5), nil
+	}))
+	want := map[string]journal.RunStatus{"guest": journal.RunQueued, "alice": journal.RunDone}
+	refs := map[string]workflow.RunRef{}
+	for id := range want {
+		h, err := fl.Start(r.ctx, r.eng, in{ID: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		refs[id] = h.Ref()
+	}
+	r.idle(r.eng)
+	for id, s := range want {
+		if got := r.status(refs[id]); got != s {
+			t.Errorf("the run of %s is %s, want %s", id, got, s)
+		}
+	}
+	if !asked.Load() {
+		t.Error("MaxOf was not asked for the empty key")
+	}
+}

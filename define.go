@@ -319,7 +319,8 @@ func (fl Flow[In, Out]) CheckSignal(name string, payload []byte) error {
 // Each pass reads the whole history of the generation, so do it after some hundred
 // records: a call, a wait and a signal are one each. Count the rounds of the loop, since
 // the body does not see the number of records. At 2,000 records or 4 MiB the page of the
-// run warns, and at engine.History (20,000 unless you set it) the run fails.
+// run warns. At engine.History (20,000 unless you set it) the run fails: that limit counts
+// the calls and the waits, and not the signals.
 //
 // It returns an error only for misuse: a call in a Go branch, another flow, an
 // input that does not encode.
@@ -443,6 +444,9 @@ func SkipWhenFull() LimitOption { return limitFunc(func(s *limitSettings) { s.sk
 //
 // A store keeps the key as readable text, under an encrypting codec too, and may keep
 // it after its runs are deleted: use an id, never an email address.
+//
+// An empty key is a key too: all runs that give it share one limit. For work that has no
+// key of its own, such as the order of a guest, let key return an id of that work.
 //
 // A run that ended, failed or stopped as changed gives its slot back: the next
 // one goes on, also when the failed run is resumed later, which then waits its

@@ -44,10 +44,10 @@
 // In spring an hour of the wall clock is left out, and in autumn one comes twice.
 // What then happens depends on the hour field:
 //
-//   - When it does not take every hour, as in "30 2 * * *", the schedule fires
-//     once on such a day. A time that is left out fires at the first moment
-//     after the gap, and a time that comes twice fires the first time. So a
-//     daily job runs once each day.
+//   - When it does not take every hour, as in "30 2 * * *" or "0 */2 * * *", each
+//     of its times fires once on such a day. A time that is left out fires at the
+//     first moment after the gap, and a time that comes twice fires the first time.
+//     So a daily job runs once each day.
 //   - When it takes every hour, as in "0 * * * *", the schedule follows real
 //     time: nothing fires in the hour that is left out, and the hour that comes
 //     twice fires twice.

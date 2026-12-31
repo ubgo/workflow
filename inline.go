@@ -94,6 +94,11 @@ func Grace(d time.Duration) InlineOption { return inlineFunc(func(r *inlineRun) 
 // a plain job, answers with that failure. A corrected input is a new run
 // (ErrKeyConflict). The id follows the run key rules, or is one the library
 // made.
+//
+// A RunInline inside an action, which may be tried again, needs an id of the work, such as
+// "invoice-7", and a [Store] that is still there at the next try. With one of them missing
+// each try is a new run whose calls send new keys, and what the first try charged is
+// charged again. A [Call] of the flow needs neither.
 func RunIDOf(id RunID) InlineOption { return inlineFunc(func(r *inlineRun) { r.id = id }) }
 
 // ResetFrom starts the next attempt of the run RunIDOf names from one of its

@@ -315,7 +315,7 @@ Run it once a minute from any one process, also one with `StartOnly`, and send w
 
 ## Limits to know
 
-- **One run's history** holds 20,000 records and 32 MB of outputs. A loop that never ends goes on with [`ContinueAsNew`](../concepts/waiting.md#runs-that-live-for-months), and thousands of items are [children](../concepts/children.md).
+- **One run's history** holds 20,000 calls and waits, and 32 MB of outputs. An endless loop goes on with [`ContinueAsNew`](../concepts/waiting.md#runs-that-live-for-months), and thousands of items are [children](../concepts/children.md).
 - **Large values** go into a file store or a table of your own, and the call returns the name. Every later pass of the run reads its saved values again.
 - **One limit key is one row.** All runs that share a key take turns at it, so a key that everybody shares slows everybody. Put the customer into the key where you can.
 - **Ten slots a worker** is a start, not advice. Work that waits for the network can have 50. Work that uses the processor should not have more than there are cores. Raise the pool together with the slots.

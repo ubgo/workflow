@@ -109,7 +109,7 @@ The engine works without any option. These are the ones to know, with what you g
 | [`Retention`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Retention) | runs stay for ever | always, in production |
 | [`KeptKeys`](https://pkg.go.dev/github.com/ubgo/workflow/engine#KeptKeys) | 90 days | a kept key must block a second start for longer |
 | [`MaxReclaims`](https://pkg.go.dev/github.com/ubgo/workflow/engine#MaxReclaims) | 5 | a call that kills its process should fail sooner |
-| [`History`](https://pkg.go.dev/github.com/ubgo/workflow/engine#History) | 20,000 records, 32 MB | a run needs more, or should stop sooner |
+| [`History`](https://pkg.go.dev/github.com/ubgo/workflow/engine#History) | 20,000 calls and waits, 32 MB | a run needs more, or should stop sooner |
 | [`Codec`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Codec) | plain JSON | payloads must be encrypted, see [Secrets](../concepts/secrets.md) |
 | [`Errors`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Errors) | none | your own error types should survive saving |
 | [`Observe`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Observe), [`Hook`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Hook) | none | you want metrics, traces or a log of your own |
