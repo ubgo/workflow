@@ -14,7 +14,7 @@ import (
 )
 
 func onMemory(t *testing.T, fn func(s *suite)) {
-	Harness{New: func(*testing.T) journal.InlineStore { return journal.NewMemoryJournal() }}.run(t, "memory", fn)
+	Harness{New: func(*testing.T) journal.InlineStore { return journal.NewMemoryJournal() }}.run(t, []suiteCase{{"memory", fn}})
 }
 
 type keysDown struct{}

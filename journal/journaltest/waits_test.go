@@ -39,7 +39,7 @@ func TestRandomWaits(t *testing.T) {
 	for time.Now().Before(end) && !t.Failed() {
 		n++
 		seed := rand.Uint64()
-		h.run(t, fmt.Sprint(seed), func(s *suite) { randomWaits(s, seed, counts) })
+		h.run(t, []suiteCase{{fmt.Sprint(seed), func(s *suite) { randomWaits(s, seed, counts) }}})
 	}
 	t.Log(n, counts)
 }

@@ -40,10 +40,17 @@ type suite struct {
 // epoch is when every case starts.
 var epoch = time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
 
-func (h Harness) run(t *testing.T, name string, fn func(s *suite)) {
-	t.Run(name, func(t *testing.T) {
-		fn(h.newSuite(t, name))
-	})
+// suiteCase is one case of a suite.
+type suiteCase struct {
+	name string // stays as it is: scripts, and hosts that skip a case, know it
+	run  func(s *suite)
+}
+
+// run runs each case in a setting of its own.
+func (h Harness) run(t *testing.T, cases []suiteCase) {
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) { c.run(h.newSuite(t, c.name)) })
+	}
 }
 
 // grace is how long a pass of a case waits for a branch that is not in a call.

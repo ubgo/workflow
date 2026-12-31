@@ -198,14 +198,19 @@ func TestCodeStaysReadable(t *testing.T) {
 	seenLong, seenCtx, sleeps := map[string]bool{}, map[string]bool{}, map[string]int{}
 	source(t, func(name string, fset *token.FileSet, f *ast.File) {
 		dir := path.Dir(name)
-		// A suite is a list of cases, each with a *testing.T of its own.
-		suite := dir == "journal/journaltest" || dir == "engine/backendtest" || dir == "recorder/recordertest"
-		if strings.HasSuffix(name, "_test.go") || suite {
+		// These two suites are one long list of cases, each with a *testing.T of its own.
+		listed := dir == "engine/backendtest" || dir == "recorder/recordertest"
+		if strings.HasSuffix(name, "_test.go") || listed {
 			sleeps[dir] += calls(f, "time", "Sleep")
 			return
 		}
 		if !library(name) {
 			return
+		}
+		// A suite is a test: it has no caller's context to take, and does not sleep.
+		suite := dir == "journal/journaltest"
+		if suite {
+			sleeps[dir] += calls(f, "time", "Sleep")
 		}
 		for _, d := range f.Decls {
 			id := dir + "." + declName(d)
@@ -217,7 +222,7 @@ func TestCodeStaysReadable(t *testing.T) {
 					t.Errorf("%s has %d lines, its limit is %d, and it needs a reason", id, n, l.lines)
 				}
 			}
-			if calls(d, "context", "Background", "TODO") > 0 {
+			if !suite && calls(d, "context", "Background", "TODO") > 0 {
 				seenCtx[id] = true
 				if ownContexts[id] == "" {
 					t.Errorf("%s makes a context of its own: take the caller's, or list it in ownContexts with the reason", id)
