@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/journal"
 )
 
 // What the first try of an attempt may come to besides an answer of the bank.
@@ -123,6 +124,7 @@ func (m *wordLife) scriptedCall(ctx workflow.Ctx, at place, s wordStep) (string,
 	c := charge{path: path, run: at.run, what: s.what, desk: s.id, gen: at.gen, try: at.attempt}
 	var opts []workflow.CallOption
 	late := make(chan string, 1) // the key of the request that is still on its way
+	isOver := m.hasEnded(at, s.id)
 	switch x.first {
 	case askLater:
 		opts = append(opts, workflow.Retry(workflow.RetryPolicy{Attempts: askedInAll, Initial: time.Nanosecond}))
@@ -148,9 +150,13 @@ func (m *wordLife) scriptedCall(ctx workflow.Ctx, at place, s wordStep) (string,
 		m.say("  %s %s: %s", s.what, path, x.first)
 		return m.firstTry(c, x)
 	}}, "", opts...)
-	if errors.Is(err, workflow.ErrTimeout) && len(late) > 0 {
+	if x.first == isLate && !isOver && errors.Is(err, workflow.ErrTimeout) {
 		m.count["a first try: "+isLate]++
-		c.key = <-late
+		select {
+		case c.key = <-late: // the action may begin only after its time is over
+		case <-time.After(time.Minute):
+			m.Fatal("setting: an action whose time was over never began", m.log)
+		}
 		m.say("  %s %s: %s, and the action works on", s.what, path, isLate)
 		m.doubtUntil(path, isLate, c.key)
 		m.lost[path] = true
@@ -165,6 +171,16 @@ func (m *wordLife) scriptedCall(ctx workflow.Ctx, at place, s wordStep) (string,
 		m.lie("a call whose answer cannot be saved does not say so", "%s, with a key %v, in attempt %d: %v", path, x.keyed, attempt, err)
 	}
 	return string(id), err
+}
+
+// hasEnded reports whether a pass before this one saved the end of the call: then its action
+// does not run again.
+func (m *wordLife) hasEnded(at place, call string) bool {
+	v, err := m.read(at.run)
+	if err != nil {
+		m.Fatal(err, m.log)
+	}
+	return slices.ContainsFunc(v.Records, func(r journal.Record) bool { return r.Key == call+"#0" && r.Finished() })
 }
 
 // askScripted asks the bank, which says what it is told to.
