@@ -29,6 +29,16 @@ type charge struct {
 	replaced bool
 }
 
+// doubt is why nobody can know what was done.
+type doubt struct {
+	why string
+	key string // the request that settles it when it is answered; "": none does
+}
+
+// aRefusedRefund is a doubt of the very charge alone: what the run could not give back, it
+// may have told its caller, who then gave it back.
+const aRefusedRefund = "a refused refund"
+
 // wordBank is the provider of a story. It knows what really happened, whatever the
 // library was told.
 type wordBank struct {
@@ -37,12 +47,13 @@ type wordBank struct {
 	refunds map[string]bool // by key: a refund asked for again is not made again
 	log     []string
 	calm    bool // it answers every request
+	strict  bool // it answers every request, and refuses every third refund
 	// unclear: something happened of which the library cannot know how it ended, or that
 	// it may be careful about. It must still never say that nothing stands when something
 	// does, but "maybe" is an honest answer.
 	unclear bool
-	doubts  map[string]string // why nobody can know what was done at a path
-	last    string            // the path that asked last
+	doubts  map[string]doubt // why nobody can know what was done at a path
+	last    string           // the path that asked last
 }
 
 func (b *wordBank) say(format string, a ...any) { b.log = append(b.log, fmt.Sprintf(format, a...)) }
@@ -63,25 +74,44 @@ func (b *wordBank) current(path string) []*charge {
 }
 
 // doubt notes that nobody can know what was done at the path.
-func (b *wordBank) doubt(path, why string) {
+func (b *wordBank) doubt(path, why string) { b.doubtUntil(path, why, "") }
+
+// doubtUntil notes it until the same request, under the key, is answered.
+func (b *wordBank) doubtUntil(path, why, key string) {
 	b.unclear = true
-	if b.doubts[path] == "" {
-		b.doubts[path] = why
+	if _, ok := b.doubts[path]; !ok || key == "" { // one that nothing settles outlasts the others
+		b.doubts[path] = doubt{why, key}
+	}
+}
+
+// answers settles the doubt about a request that is answered now.
+func (b *wordBank) answers(c charge) {
+	if d := b.doubts[c.path]; c.key != "" && d.key == c.key {
+		delete(b.doubts, c.path)
 	}
 }
 
 // lose notes that the reply of a request got lost.
-func (b *wordBank) lose(path string) error {
-	b.doubt(path, "a lost reply")
+func (b *wordBank) lose(path, key string) error {
+	b.doubtUntil(path, "a lost reply", key)
 	return errLost
 }
 
+// askedAs is the key that says which request it was; "" when the key is that of a whole job.
+func (c charge) askedAs() string {
+	if c.what == partOfJob || c.what == jobPasses {
+		return ""
+	}
+	return c.key
+}
+
 // whyMaybe is why the library may say "maybe" of the path: something nobody can know came
-// at it, above it or below it. "" is no reason.
+// at it or above it. "" is no reason.
 func (b *wordBank) whyMaybe(path string) string {
 	for _, at := range slices.Sorted(maps.Keys(b.doubts)) {
-		if at == path || at == "" || path == "" || strings.HasPrefix(at, path+"/") || strings.HasPrefix(path, at+"/") {
-			return b.doubts[at]
+		d := b.doubts[at]
+		if at == path || d.why != aRefusedRefund && (at == "" || strings.HasPrefix(path, at+"/")) {
+			return d.why
 		}
 	}
 	return ""
@@ -92,7 +122,7 @@ func (b *wordBank) ask(c charge) (string, error) {
 	n := slices.IndexFunc(b.charges, func(o *charge) bool { return c.key != "" && o.key == c.key && o.desk == c.desk })
 	x := b.r.Intn(100)
 	b.last = c.path
-	if b.calm {
+	if b.calm || b.strict {
 		x = 0
 	}
 	switch {
@@ -101,7 +131,7 @@ func (b *wordBank) ask(c charge) (string, error) {
 		return "", errNo
 	case x >= 78 && n < 0:
 		b.say("  %s %s at %s: not made, and no answer", c.what, c.path, c.desk)
-		return "", b.lose(c.path)
+		return "", b.lose(c.path, c.askedAs())
 	}
 	if n < 0 {
 		n, b.charges = len(b.charges), append(b.charges, &c)
@@ -109,8 +139,9 @@ func (b *wordBank) ask(c charge) (string, error) {
 	b.charges[n].try = c.try
 	if x >= 66 {
 		b.say("  %s %s at %s: charge %d made, and no answer", c.what, c.path, c.desk, n)
-		return "", b.lose(c.path)
+		return "", b.lose(c.path, c.askedAs())
 	}
+	b.answers(charge{path: c.path, key: c.askedAs()})
 	b.say("  %s %s at %s: charge %d made", c.what, c.path, c.desk, n)
 	return fmt.Sprint(n), nil
 }
@@ -119,17 +150,24 @@ func (b *wordBank) ask(c charge) (string, error) {
 func (b *wordBank) giveBack(ctx context.Context, path string, of func() []*charge) (string, error) {
 	key, x := callKey(ctx), b.r.Intn(100)
 	again := b.refunds[key]
-	if b.calm {
+	switch {
+	case b.calm, b.strict && x < 66:
 		x = 0
+	case b.strict:
+		x = 99
 	}
 	switch {
 	case x >= 88 && !again:
 		b.say("  refund of %s: refused", path)
-		b.doubt(path, "a refused refund")
+		key := ""
+		if now := b.current(path); len(now) == 1 && now[0].path == path {
+			key = now[0].askedAs()
+		}
+		b.doubtUntil(path, aRefusedRefund, key)
 		return "", errNo
 	case x >= 84 && !again:
 		b.say("  refund of %s: not made, and no answer", path)
-		return "", b.lose(path)
+		return "", b.lose(path, "")
 	}
 	if !again {
 		b.refunds[key] = true
@@ -140,7 +178,7 @@ func (b *wordBank) giveBack(ctx context.Context, path string, of func() []*charg
 	}
 	if x >= 78 {
 		b.say("  refund of %s: made, and no answer", path)
-		return "", b.lose(path)
+		return "", b.lose(path, "")
 	}
 	return "back", nil
 }

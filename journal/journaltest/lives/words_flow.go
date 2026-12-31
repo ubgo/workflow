@@ -33,6 +33,8 @@ type wordStep struct {
 	retry    bool      // a try that fails is made once more
 	back     bool      // what it did is given back at once
 	backBy   string    // who does it: a "child", or ""
+	backOnce bool      // it is given back in the first attempt alone
+	backDone bool      // it is given back only when it was done
 	goesOn   bool      // the body goes on when the step or its refund failed
 }
 
@@ -53,7 +55,7 @@ func (b *wordBody) String() string {
 		for _, x := range []struct {
 			word string
 			is   bool
-		}{{" charges", s.charges}, {" retry", s.retry}, {" back", s.back}, {" goes on", s.goesOn}} {
+		}{{" charges", s.charges}, {" retry", s.retry}, {" back", s.back}, {" once", s.backOnce}, {" when done", s.backDone}, {" goes on", s.goesOn}} {
 			if x.is {
 				say += x.word
 			}
@@ -78,10 +80,11 @@ func (b *wordBody) String() string {
 
 // wordWriter makes random bodies of the kinds of steps it is given.
 type wordWriter struct {
-	r     *rand.Rand
-	kinds []string
-	jobs  bool // children, and the run itself, may be plain jobs
-	n     int
+	r      *rand.Rand
+	kinds  []string
+	jobs   bool // children, and the run itself, may be plain jobs
+	strict bool // each step is given back, once or always
+	n      int
 }
 
 func (w *wordWriter) oneIn(n int) bool { return w.r.Intn(n) == 0 }
@@ -100,12 +103,13 @@ func (w *wordWriter) body(depth, generations int) *wordBody {
 			what:    w.kinds[w.r.Intn(len(w.kinds))],
 			charges: w.oneIn(2),
 			retry:   w.oneIn(2),
-			back:    w.oneIn(3),
+			back:    w.oneIn(3) || w.strict,
 			goesOn:  w.oneIn(2),
 		}
 		if w.oneIn(4) {
 			s.backBy = "child"
 		}
+		s.backOnce, s.backDone = w.oneIn(3), w.oneIn(2)
 		switch {
 		case b.job && w.oneIn(4):
 			s.what, s.goesOn = jobPasses, false
@@ -285,7 +289,7 @@ func (m *wordLife) step(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 	if err != nil && s.kid != nil && s.goesOn && len(m.standing(path)) > 0 { // the result of the body may name what the child left, or not
 		m.doubt(path, "a failed child whose caller went on")
 	}
-	if !s.back {
+	if !s.back || s.backOnce && at.attempt > 1 || s.backDone && err != nil {
 		return ids, err
 	}
 	of := func() []*charge { return m.told(ids) }

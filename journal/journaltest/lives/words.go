@@ -24,20 +24,22 @@ import (
 // prunes its history and undoes it in between. Each group makes stories of its kinds
 // alone, so that a fault of one kind does not hide one of another.
 type WordGroup struct {
-	Name  string
-	kinds []string
-	jobs  bool // plain jobs too
+	Name   string
+	kinds  []string
+	jobs   bool // plain jobs too
+	strict bool // the bank answers all, and refuses many refunds: each maybe needs its reason there
 }
 
 // WordGroups are all of them.
 var WordGroups = []WordGroup{
-	{"plain jobs of several things", []string{stepKeyed, stepChild}, true},
-	{"actions without a key", []string{stepUnkeyed, stepRun, stepKeyed}, false},
-	{"actions that pass on a no", []string{stepPasses, stepKeyed}, false},
-	{"children that leave something", []string{stepKeyed, stepChild, stepChild}, false},
-	{"calls whose time is over", []string{stepLate, stepKeyed}, false},
-	{"children of actions without a key", []string{stepUnkeyed, stepRun, stepChild}, false},
-	{"everything beside everything", []string{stepKeyed, stepUnkeyed, stepRun, stepPasses, stepChild, stepLate}, true},
+	{"plain jobs of several things", []string{stepKeyed, stepChild}, true, false},
+	{"actions without a key", []string{stepUnkeyed, stepRun, stepKeyed}, false, false},
+	{"actions that pass on a no", []string{stepPasses, stepKeyed}, false, false},
+	{"children that leave something", []string{stepKeyed, stepChild, stepChild}, false, false},
+	{"calls whose time is over", []string{stepLate, stepKeyed}, false, false},
+	{"children of actions without a key", []string{stepUnkeyed, stepRun, stepChild}, false, false},
+	{"everything beside everything", []string{stepKeyed, stepUnkeyed, stepRun, stepPasses, stepChild, stepLate}, true, false},
+	{"refunds that are refused", []string{stepKeyed, stepChild}, false, true},
 }
 
 // WordStories are what some life of a thousand of each group must have come to.
@@ -75,9 +77,9 @@ type wordLife struct {
 // run yet.
 func (g WordGroup) Words(t testing.TB, st WordStore, run workflow.RunID, seed int64) Life {
 	r := rand.New(rand.NewSource(seed))
-	w := &wordWriter{r: r, kinds: g.kinds, jobs: g.jobs}
+	w := &wordWriter{r: r, kinds: g.kinds, jobs: g.jobs, strict: g.strict}
 	m := &wordLife{
-		wordBank: &wordBank{r: r, refunds: map[string]bool{}, doubts: map[string]string{}},
+		wordBank: &wordBank{r: r, refunds: map[string]bool{}, doubts: map[string]doubt{}, strict: g.strict},
 		TB:       t,
 		st:       st,
 		id:       run,
