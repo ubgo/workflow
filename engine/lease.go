@@ -81,6 +81,8 @@ type leasedJournal struct {
 	k *keeper
 }
 
+var _ journal.LeaseJudge = leasedJournal{}
+
 // JudgeLease answers false, the pass's ctx cancelled, when the fence has come.
 func (j leasedJournal) JudgeLease() (held bool) { return !j.k.late() }
 

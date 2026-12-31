@@ -365,14 +365,25 @@ type (
 // source, or pass the request on. Several run in order.
 type StartInterceptor func(ctx context.Context, req StartRequest, next func(context.Context, StartRequest) (RunRef, error)) (RunRef, error)
 
-// StartOrigin is who built the start a StartInterceptor is handed: its
-// FromLibrary says the library made the start (a child, or a start inside a
-// call), its Dry that the start is a dry run's. The host takes the origin
-// once, when the start enters it, and hands it to every interceptor through
-// ctx; there is no way to set it, and a ctx an interceptor saved or built
-// never changes what the host writes. Outside an interceptor it is the zero
-// origin, an outside caller's.
-func StartOrigin(ctx context.Context) seal.Origin { return seal.OriginOf(ctx) }
+// Origin says who made a start. The zero Origin is that of an outside caller.
+type Origin struct{ of seal.Origin }
+
+// FromLibrary reports whether the library made the start itself: a child of a
+// Call or a Spawn, the tick of a schedule, or a start inside a call.
+func (o Origin) FromLibrary() bool { return o.of.FromLibrary() }
+
+// Dry reports whether the start belongs to a dry run, whose actions are not
+// called.
+func (o Origin) Dry() bool { return o.of.Dry() }
+
+// StartOrigin is the Origin of the start that a StartInterceptor is handed. Use
+// it to treat a start of the library and one of your own code differently.
+//
+// The host takes the origin once, when the start enters it, and gives it to
+// each interceptor through ctx. Nothing can set it, and a ctx that an
+// interceptor saved or built changes nothing of what the host writes. With a
+// ctx from outside an interceptor it is the zero Origin.
+func StartOrigin(ctx context.Context) Origin { return Origin{seal.OriginOf(ctx)} }
 
 // RunID names one run.
 type RunID = journal.RunID

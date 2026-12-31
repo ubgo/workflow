@@ -35,6 +35,16 @@ type Journal interface {
 	Input(ctx context.Context, run RunID, key string) ([]byte, error)
 }
 
+// LeaseJudge is what a Journal may be too, on a host whose leases end. A pass
+// asks it last before the flow's body begins and before each action runs, since
+// what came before (a snapshot, a codec, a save) may have taken long and the
+// host's own timer need not have had its turn yet.
+type LeaseJudge interface {
+	// JudgeLease reports whether the pass still has its lease by the host's
+	// clock. When it does not, JudgeLease cancels the pass's ctx first.
+	JudgeLease() (held bool)
+}
+
 // Snapshot is what a pass reads: the current records and kept signals in
 // Seq order, and the decline counts by request or child identity.
 type Snapshot struct {

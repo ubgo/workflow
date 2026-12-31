@@ -6,6 +6,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Added
 
+- `journal.LeaseJudge`: what a `Journal` is too on a host whose leases end. The pass asks it before each action. It was a private interface, and a wrong method turned the check off in silence.
 - `engine`: `Engine.CheckSends` tells a program that has only a `Ref` of a flow, such as a web server, when it starts, that no living worker accepts a signal it sends. Before, such a signal was saved with the run and never taken, and nothing said so.
 - `engine/backend`: `ServedVersion.Accepts` has the signals a worker's body accepts, and `VersionCount.ForWorkers` counts the runs that wait for a worker. No table changes.
 - `engine/backend`: a backend sets `Claimed.NoLimits` on a run that never named a limit key, and the engine then asks for no `Admit`. One that does not set it is asked for every run, as before.
@@ -14,6 +15,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 - Docs: `Progress` says when its value is seen: when the run waits or ends, not in the middle of a call. The code did this before too.
 - `sqlstore`: a job of a plain flow takes about 15 statements in its transactions in place of 26. No table changes.
+- `StartOrigin` returns the public type `Origin`. It returned a type of an internal package. Its methods `FromLibrary` and `Dry` are the same.
 - `Go`, `Sleep` and `ContinueAsNew` take no options any more: `GoOption`, `SleepOption` and `ContinueOption` had no member and are gone. No call changes.
 - A `Start` that fails with `ErrKeyConflict` returns the handle of the run that has the key, as it does with `ErrExists`.
 - A `Start` with `WithSignal` whose key's run ends before the signal reaches it starts a new run with the signal, unless the key is kept. It returned `ErrRunEnded`.

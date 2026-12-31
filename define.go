@@ -222,19 +222,23 @@ type Definition interface {
 	RetryPolicy() RetryPolicy
 	JobRetry() RetryPolicy
 	Accepts() []SignalInfo
-	// LimitKeys are the limits a run of this input holds, in the order they
-	// were chained. The input is a run's plain canonical input.
+	// LimitKeys is for hosts: the limits a run of this input holds, in the order
+	// they were chained. The input is a run's plain canonical input.
 	LimitKeys(input []byte) ([]journal.LimitKey, error)
-	// CheckInput reports an input this body could not read, and CheckSignal a
-	// signal the flow does not accept or a payload its type could not read.
-	// Both take plain JSON. A host asks before it keeps a payload.
+	// CheckInput is for hosts: it reports an input, in plain JSON, that this
+	// body could not read. A host asks before it keeps the input.
 	CheckInput(input []byte) error
+	// CheckSignal is for hosts: it reports a signal the flow does not accept, or
+	// a payload, in plain JSON, that the signal's type could not read. A host
+	// asks before it keeps the signal.
 	CheckSignal(name string, payload []byte) error
-	// Pass runs one pass over the journal.
+	// Pass is for hosts: it runs one pass of the flow over a journal.
 	Pass(ctx context.Context, p journal.PassRequest) journal.PassResult
 }
 
-// CheckInput implements Definition.
+// CheckInput is for hosts, which ask it before they keep an input: it reports
+// one, in plain JSON, that this body could not read. To run a flow use Start or
+// RunInline.
 func (fl Flow[In, Out]) CheckInput(input []byte) error {
 	var in In
 	if err := decodeSaved(input, &in); err != nil {
@@ -243,7 +247,9 @@ func (fl Flow[In, Out]) CheckInput(input []byte) error {
 	return nil
 }
 
-// CheckSignal implements Definition.
+// CheckSignal is for hosts, which ask it before they keep a signal: it reports
+// one that the flow does not accept (ErrUnknownSignal) or whose payload, in
+// plain JSON, its type could not read. To send a signal use Send.
 func (fl Flow[In, Out]) CheckSignal(name string, payload []byte) error {
 	for _, s := range fl.settings().accepts {
 		if s.Name != name {
@@ -312,7 +318,8 @@ func (fl Flow[In, Out]) ContinueAsNew(ctx Ctx, in In) error {
 	return p.halt(nil)
 }
 
-// Pass runs one pass of the flow over the journal.
+// Pass is for hosts: it runs one pass of the flow over a journal. To run a flow
+// use Start or RunInline.
 func (fl Flow[In, Out]) Pass(ctx context.Context, req journal.PassRequest) journal.PassResult {
 	s := fl.settings()
 	p := newPass(ctx, req, s)
@@ -402,7 +409,7 @@ func (fl Flow[In, Out]) skipsWhenFull() bool {
 	return false
 }
 
-// LimitKeys implements Definition. A key may not start with "~": those are
+// LimitKeys is for hosts: the limits a run of this input holds. A key may not start with "~": those are
 // the library's own slots.
 func (fl Flow[In, Out]) LimitKeys(input []byte) ([]journal.LimitKey, error) {
 	if len(fl.limits) == 0 {

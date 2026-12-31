@@ -133,7 +133,7 @@ func (m *meddler) intercept(ctx context.Context, r workflow.StartRequest, next f
 // seenOrigins records the origin each interceptor layer reads, by key.
 type seenOrigins struct {
 	mu   sync.Mutex
-	seen map[string][]seal.Origin
+	seen map[string][]workflow.Origin
 }
 
 func (s *seenOrigins) intercept(ctx context.Context, r workflow.StartRequest, next func(context.Context, workflow.StartRequest) (workflow.RunRef, error)) (workflow.RunRef, error) {
@@ -157,7 +157,7 @@ func TestInterceptorsCannotChangeTheOrigin(t *testing.T) {
 func originHolds(t *testing.T, at int) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	m, s := &meddler{}, &seenOrigins{seen: map[string][]seal.Origin{}}
+	m, s := &meddler{}, &seenOrigins{seen: map[string][]workflow.Origin{}}
 	chain := []workflow.StartInterceptor{s.intercept, s.intercept}
 	chain = append(chain[:at], append([]workflow.StartInterceptor{m.intercept}, chain[at:]...)...)
 	var o *originRig

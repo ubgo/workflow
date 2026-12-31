@@ -227,17 +227,10 @@ type bodyEnd struct {
 	panicked bool
 }
 
-// leaseJudge is what the Journal of a host whose leases end may be too. The pass
-// asks it last before the body begins, and before each action: when the lease has
-// run out by the host's clock, JudgeLease cancels the pass's ctx and answers
-// false. The time before that (a snapshot, a codec, a save) may have been long,
-// and the host's own timer need not have had its turn yet.
-type leaseJudge interface{ JudgeLease() (held bool) }
-
 // judgeLease is nil while the lease holds, by the host's clock.
 func (p *pass) judgeLease() error {
 	h, _ := p.req.Journal.(hostJournal)
-	j, ok := h.j.(leaseJudge)
+	j, ok := h.j.(journal.LeaseJudge)
 	if !ok {
 		return nil
 	}
