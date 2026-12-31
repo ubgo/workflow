@@ -56,11 +56,13 @@ type wordBank struct {
 	// it may be careful about. It must still never say that nothing stands when something
 	// does, but "maybe" is an honest answer.
 	unclear bool
-	doubts  map[string]doubt  // why nobody can know what was done at a path
-	ever    map[string]string // the same, but nothing settles it: what an earlier attempt says stays unclear
-	replies map[string]int    // when a request with a key was last answered, by path
-	last    string            // the path that asked last
-	pruned  bool              // the store was asked to forget what it may
+	doubts  map[string]doubt     // why nobody can know what was done at a path
+	ever    map[string]string    // the same, but nothing settles it: what an earlier attempt says stays unclear
+	replies map[string]int       // when a request with a key was last answered, by path
+	lost    map[string]bool      // the paths where a reply was ever lost
+	owed    map[string][]*charge // what the refund at a path gave back that got no answer
+	last    string               // the path that asked last
+	pruned  bool                 // the store was asked to forget what it may
 }
 
 func (b *wordBank) say(format string, a ...any) { b.log = append(b.log, fmt.Sprintf(format, a...)) }
@@ -104,6 +106,7 @@ func (b *wordBank) answers(c charge) {
 
 // lose notes that the reply of a request got lost.
 func (b *wordBank) lose(path, key string) error {
+	b.lost[path] = true
 	b.doubtUntil(path, "a lost reply", key)
 	return errLost
 }
@@ -177,9 +180,10 @@ func (b *wordBank) ask(c charge) (string, error) {
 	return fmt.Sprint(n), nil
 }
 
-// giveBack is a request to give back what of names when it is asked.
-func (b *wordBank) giveBack(ctx context.Context, desk, path string, of func() []*charge) (string, error) {
-	key, x := desk+" "+callKey(ctx), b.r.Intn(100)
+// giveBack is a request to give back what of names when it is asked. key is its key at the
+// provider that got it, "" for a request without one: it is always a new one there.
+func (b *wordBank) giveBack(key, path string, of func() []*charge) (string, error) {
+	x := b.r.Intn(100)
 	again := b.refunds[key]
 	switch {
 	case b.calm, b.strict && x < 66:
@@ -190,11 +194,11 @@ func (b *wordBank) giveBack(ctx context.Context, desk, path string, of func() []
 	switch {
 	case x >= 88 && !again:
 		b.say("  refund of %s: refused", path)
-		key := ""
+		settledBy := ""
 		if now := b.current(path); len(now) == 1 && now[0].path == path {
-			key = now[0].askedAs()
+			settledBy = now[0].askedAs()
 		}
-		b.doubtUntil(path, aRefusedRefund, key)
+		b.doubtUntil(path, aRefusedRefund, settledBy)
 		return "", errNo
 	case !again && (x >= 84 || b.mute && x >= 56 && x < 78):
 		b.say("  refund of %s: not made, and no answer", path)
@@ -204,8 +208,13 @@ func (b *wordBank) giveBack(ctx context.Context, desk, path string, of func() []
 		return "", b.lose(path, "")
 	}
 	if !again {
-		b.refunds[key] = true
-		for _, c := range of() {
+		b.refunds[key] = key != ""
+		now := of()
+		if len(now) == 0 { // whoever got no answer before pays the same money once more now
+			now = b.owed[path]
+		}
+		b.owed[path] = now
+		for _, c := range now {
 			c.back++
 			b.say("  refund of %s: charge %d is back", path, slices.Index(b.charges, c))
 		}
@@ -214,6 +223,7 @@ func (b *wordBank) giveBack(ctx context.Context, desk, path string, of func() []
 		b.say("  refund of %s: made, and no answer", path)
 		return "", b.lose(path, "")
 	}
+	delete(b.owed, path)
 	return "back", nil
 }
 
@@ -246,7 +256,7 @@ func (bankUndo) CanUndo() bool                               { return true }
 func (bankUndo) Run(context.Context, string) (string, error) { return "", errors.ErrUnsupported }
 func (u bankUndo) Undo(ctx context.Context, _, id string) error {
 	c := u.bank.charge(id)
-	_, err := u.bank.giveBack(ctx, "", c.path+" by undo", func() []*charge { return []*charge{c} })
+	_, err := u.bank.giveBack(callKey(ctx), c.path+" by undo", func() []*charge { return []*charge{c} })
 	return err
 }
 

@@ -47,6 +47,7 @@ var WordGroups = []WordGroup{
 	{Name: "a release that changes a promise", kinds: []string{stepChanged, stepKeyed}},
 	{Name: "children that stop after a refund", kinds: []string{stepOvertime, stepKeyed}},
 	{Name: "an action that is replaced or renamed", kinds: []string{stepReplaced, stepRenamed, stepKeyed}},
+	{Name: "attempts that each draw their action", kinds: []string{stepDrawn, stepDrawn, stepKeyed}},
 	{Name: "a prune between a refund and the undo", kinds: []string{stepKeyed, stepChild, stepChild}, prunes: true},
 }
 
@@ -81,6 +82,7 @@ type wordLife struct {
 	slow     map[string]time.Duration // the paths whose child is slow in this attempt, and the time of the call
 	prunes   bool                     // the first failure is followed by a prune, and children wait in their later generations
 	released map[string]bool          // the paths whose action runs the new release
+	draws    map[string]drawn         // what each attempt has behind a call
 	backIn   map[string]int           // the attempt that first gave the path back
 	fault    string                   // the first untrue word
 	how      string
@@ -96,6 +98,7 @@ func (g WordGroup) Words(t testing.TB, st WordStore, run workflow.RunID, seed in
 		wordBank: &wordBank{
 			r: r, strict: g.strict, forgets: g.late, mute: g.prunes, refunds: map[string]bool{},
 			doubts: map[string]doubt{}, ever: map[string]string{}, replies: map[string]int{},
+			lost: map[string]bool{}, owed: map[string][]*charge{},
 		},
 		TB:       t,
 		st:       st,
@@ -109,6 +112,7 @@ func (g WordGroup) Words(t testing.TB, st WordStore, run workflow.RunID, seed in
 		slow:     map[string]time.Duration{},
 		prunes:   g.prunes,
 		backIn:   map[string]int{},
+		draws:    map[string]drawn{},
 		count:    map[string]int{},
 	}
 	m.top.name = "order"
@@ -164,6 +168,11 @@ func (m *wordLife) play(more ...workflow.InlineOption) error {
 	}
 	m.say("the order ends: %v", err)
 	m.stop()
+	for i, c := range m.charges {
+		if c.back > 1 {
+			m.lie("the order gave a "+c.what+" back twice", "charge %d of %s", i, c.path)
+		}
+	}
 	return err
 }
 
@@ -233,7 +242,10 @@ func (m *wordLife) holdError(err error) {
 
 // actions are what undo may give back by itself.
 func (m *wordLife) actions() (out []undo.Action) {
-	names := []string{stepKeyed, stepUnkeyed, stepLate, stepChanged, stepReplaced, stepReplaced + newAction, stepRenamed, stepRenamed + newAction}
+	names := []string{
+		stepKeyed, stepUnkeyed, stepLate, stepChanged,
+		stepReplaced, stepReplaced + newAction, stepRenamed, stepRenamed + newAction, stepDrawn, stepDrawn + newAction,
+	}
 	for _, name := range names {
 		a, ok := undo.Undoable[string, string](bankUndo{name, m.wordBank})
 		if !ok {
@@ -472,12 +484,19 @@ func (m *wordLife) settle() {
 	}
 	m.calm = true
 	var opts []undo.Option
-	res, err := undo.Run(bg, m.st, m.id, m.actions())
 	var names []string
+	if name := m.byHand(nil); name != "" {
+		names = []string{name}
+		opts = append(opts, undo.Skip(name))
+	}
+	res, err := undo.Run(bg, m.st, m.id, m.actions(), opts...)
 	var left *undo.NotCoveredError
 	if errors.As(err, &left) {
 		names = left.Keys
-		opts = append(opts, undo.Skip(left.Keys...))
+		if name := m.byHand(names); name != "" {
+			names = append(slices.Clone(names), name)
+		}
+		opts = append(opts, undo.Skip(names...))
 		res, err = undo.Run(bg, m.st, m.id, m.actions(), opts...)
 	}
 	m.say("undo at the end: %v, passed %v, %v, by hand %v", res.Undone, res.Passed, err, names)

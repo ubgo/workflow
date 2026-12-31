@@ -28,6 +28,7 @@ const (
 	stepOvertime = "child-overtime"
 	stepReplaced = "replaced-action"  // a keyed Do whose later attempts ask another provider
 	stepRenamed  = "renamed-action"   // a keyed Do whose action has another name in later attempts
+	stepDrawn    = "drawn-action"     // a Do whose action, promises and answer each attempt draws anew, and its refund too
 	partOfJob    = "part-of-a-job"    // one of the things a plain job does under its one key
 	jobPasses    = "job-passes-on-no" // a plain job that ends with the no of a run it started
 )
@@ -317,6 +318,8 @@ func (m *wordLife) step(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 		return "", m.leaveStraggler(ctx, path, s)
 	case stepChanged:
 		ids, err = workflow.Do(ctx, s.id, m.changedAct(at, s), "", opts...)
+	case stepDrawn:
+		ids, err = workflow.Do(ctx, s.id, m.drawnAct(at, s), "", opts...)
 	case stepChild, stepOvertime:
 		ids, err = workflow.Call(ctx, s.id, m.flow(s.kid, path), "", m.callOvertime(at, s)...)
 	case stepRun:
@@ -329,6 +332,9 @@ func (m *wordLife) step(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 	m.hears(at, s, err)
 	if err != nil && s.kid != nil && s.goesOn && len(m.standing(path)) > 0 { // the result of the body may name what the child left, or not
 		m.doubt(path, "a failed child whose caller went on")
+	}
+	if s.what == stepDrawn && m.draw(at, s, s.id).promise != "" { // a look has nothing to give back
+		return ids, err
 	}
 	if !s.back || s.backOnce && m.wasBack(at, s) || s.backDone && err != nil {
 		return ids, err
@@ -382,8 +388,22 @@ func (m *wordLife) refund(ctx workflow.Ctx, at place, s wordStep, of func() []*c
 	}
 	ctx = workflow.Compensating(ctx, call)
 	name, desk := m.actionNow(at, s, s.id+"-back", "refund")
-	act := bankAct{name: name, provider: provider{true, func(ctx context.Context, _ string) (string, error) {
-		return m.giveBack(ctx, desk, at.at(s.id), of)
+	keyed := true
+	if s.what == stepDrawn {
+		d := m.draw(at, s, s.id+"-back")
+		if keyed = d.keyed; d.isNew {
+			name += newAction
+		}
+		if d.moved {
+			desk += newAction
+		}
+	}
+	act := bankAct{name: name, provider: provider{keyed, func(ctx context.Context, _ string) (string, error) {
+		key := ""
+		if keyed {
+			key = desk + " " + callKey(ctx)
+		}
+		return m.giveBack(key, at.at(s.id), of)
 	}}}
 	if s.backBy == "child" {
 		_, err := workflow.Call(ctx, s.id+"-back", workflow.Define("give-back", func(ctx workflow.Ctx, _ string) (string, error) {
