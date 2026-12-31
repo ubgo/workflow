@@ -48,6 +48,7 @@ var layers = map[string]layer{
 	"engine/limits":                   engines,
 	"engine/versions":                 engines,
 	"memory":                          engines,
+	"journal/journaltest/lives":       repository,
 	"journal/journaltest/sqlitetest":  repository,
 	"sqlstore":                        backends,
 	"sqlstore/internal/decl":          backends,

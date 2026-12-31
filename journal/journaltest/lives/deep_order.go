@@ -1,4 +1,4 @@
-package enginetest_test
+package lives
 
 import (
 	"context"
@@ -16,16 +16,13 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// This is internal/contracttest's file of the same name over a SQL store: the same model,
-// each life compared with the same one on a memory journal (compareLives).
-
-// gen is a random life of an order over three levels: the payment child has a
+// deepLife is a random life of an order over three levels: the payment child has a
 // saga of its own, may continue as new and may spawn; the operator may keep done
 // children and change the cart. Where the order goes no further he knows only what
 // the refusal lists: he gives back what stands by it, and makes a new order, which
 // charges the same labels again.
-type gen struct {
-	t     *testing.T
+type deepLife struct {
+	t     testing.TB
 	r     *rand.Rand
 	st    journal.InlineStore
 	log   []string
@@ -34,9 +31,10 @@ type gen struct {
 	seed  int64
 	dead  bool
 	nets  map[string]string // the answer a key has for good
+	first workflow.RunID    // the order it began with
 	order workflow.RunID    // the order in hand
 	made  int               // how many there were
-	paid  []*gsend
+	paid  []*deepSend
 	run   workflow.RunID // the payment that runs
 	try   int
 	asked error            // what the order stopped with, when the write asked
@@ -44,15 +42,15 @@ type gen struct {
 	conf  struct{ months, saga, void, shape, inSaga, job int }
 }
 
-type gsend struct {
+type deepSend struct {
 	key, label   string
 	run, leaf    workflow.RunID
 	try, leafTry int
 	acted, back  bool
 }
 
-func (g *gen) l(s string, a ...any) { g.log = append(g.log, fmt.Sprintf(s, a...)) }
-func (g *gen) fault(kind, s string, a ...any) {
+func (g *deepLife) l(s string, a ...any) { g.log = append(g.log, fmt.Sprintf(s, a...)) }
+func (g *deepLife) fault(kind, s string, a ...any) {
 	g.n[kind]++
 	if was, ok := g.bad[kind]; !ok || strings.Count(was, "\n") > len(g.log)+3 {
 		g.bad[kind] = fmt.Sprintf("seed %d %+v\n%s\n%s", g.seed, g.conf, fmt.Sprintf(s, a...), strings.Join(g.log, "\n"))
@@ -60,8 +58,8 @@ func (g *gen) fault(kind, s string, a ...any) {
 	g.dead = true
 }
 
-func (g *gen) card(key, label string, leaf workflow.RunID, leafTry int) (string, error) {
-	s := &gsend{key: key, label: label, run: g.run, try: g.try, leaf: leaf, leafTry: leafTry}
+func (g *deepLife) card(key, label string, leaf workflow.RunID, leafTry int) (string, error) {
+	s := &deepSend{key: key, label: label, run: g.run, try: g.try, leaf: leaf, leafTry: leafTry}
 	if a, ok := g.nets[key]; ok {
 		g.paid = append(g.paid, s)
 		g.l("  card %s: stored %s", label, a)
@@ -96,7 +94,7 @@ func (g *gen) card(key, label string, leaf workflow.RunID, leafTry int) (string,
 }
 
 // at are the charges made (or answered from the store) for these sends.
-func (g *gen) at(of func(*gsend) bool) (out []*gsend) {
+func (g *deepLife) at(of func(*deepSend) bool) (out []*deepSend) {
 	for _, s := range g.paid {
 		if !of(s) {
 			continue
@@ -110,9 +108,9 @@ func (g *gen) at(of func(*gsend) bool) (out []*gsend) {
 	return out
 }
 
-func (g *gen) refund(key, by string, kid workflow.RunID) error {
+func (g *deepLife) refund(key, by string, kid workflow.RunID) error {
 	of := g.ofKid(kid)
-	open := slices.ContainsFunc(of, func(s *gsend) bool { return !s.back })
+	open := slices.ContainsFunc(of, func(s *deepSend) bool { return !s.back })
 	if g.nets[key] == "ok" {
 		g.l("  %s: stored answer, open %v", by, open)
 		if open {
@@ -143,7 +141,7 @@ func (g *gen) refund(key, by string, kid workflow.RunID) error {
 	return nil
 }
 
-func (g *gen) chance(ctx workflow.Ctx, id string, n int) error {
+func (g *deepLife) chance(ctx workflow.Ctx, id string, n int) error {
 	_, err := workflow.Run(ctx, id, func(context.Context) (string, error) {
 		if n > 0 && g.r.Intn(n) == 0 {
 			g.l("  %s fails", id)
@@ -154,11 +152,11 @@ func (g *gen) chance(ctx workflow.Ctx, id string, n int) error {
 	return err
 }
 
-func (g *gen) payNow() (workflow.RunID, int) {
-	v, _ := g.st.View(context.Background(), g.order)
+func (g *deepLife) payNow() (workflow.RunID, int) {
+	v, _ := g.st.View(bg, g.order)
 	for _, l := range slices.Backward(linked(v, "pay#0")) {
 		if l.Record == "pay#0" {
-			c, _ := g.st.View(context.Background(), l.Run)
+			c, _ := g.st.View(bg, l.Run)
 			return l.Run, c.Attempt
 		}
 	}
@@ -183,12 +181,12 @@ func linked(v journal.View, call string) []journal.ChildLink {
 }
 
 // ofKid are the charges of the last attempt of a run and of what it called.
-func (g *gen) ofKid(run workflow.RunID) []*gsend {
-	v, err := g.st.View(context.Background(), run)
+func (g *deepLife) ofKid(run workflow.RunID) []*deepSend {
+	v, err := g.st.View(bg, run)
 	if err != nil {
 		return nil
 	}
-	out := g.at(func(s *gsend) bool { return s.leaf == run && s.leafTry == v.Attempt })
+	out := g.at(func(s *deepSend) bool { return s.leaf == run && s.leafTry == v.Attempt })
 	kids := slices.Clone(v.Children)
 	for _, p := range v.Past {
 		if p.Continued {
@@ -206,8 +204,8 @@ func (g *gen) ofKid(run workflow.RunID) []*gsend {
 }
 
 // kid is the run a call of run started.
-func (g *gen) kid(run workflow.RunID, call string) workflow.RunID {
-	v, _ := g.st.View(context.Background(), run)
+func (g *deepLife) kid(run workflow.RunID, call string) workflow.RunID {
+	v, _ := g.st.View(bg, run)
 	for _, l := range slices.Backward(v.Children) {
 		if l.Record == call {
 			return l.Run
@@ -216,16 +214,16 @@ func (g *gen) kid(run workflow.RunID, call string) workflow.RunID {
 	return ""
 }
 
-func (g *gen) ofPay() []*gsend { run, _ := g.payNow(); return g.ofKid(run) }
+func (g *deepLife) ofPay() []*deepSend { run, _ := g.payNow(); return g.ofKid(run) }
 
-func (g *gen) flow() workflow.Flow[string, string] {
+func (g *deepLife) flow() workflow.Flow[string, string] {
 	charge := workflow.Define("charge", func(ctx workflow.Ctx, v string) (string, error) {
 		price, err := workflow.Run(ctx, "quote", func(context.Context) (string, error) { return strconv.Itoa(90 + 10*g.r.Intn(2)), nil }, workflow.ReadOnly())
 		if err != nil {
 			return "", err
 		}
 		leaf := workflow.Info(ctx).Ref.ID
-		lv, _ := g.st.View(context.Background(), leaf)
+		lv, _ := g.st.View(bg, leaf)
 		card := provider{true, func(c context.Context, in string) (string, error) { return g.card(callKey(c), in, leaf, lv.Attempt) }}
 		got, err := workflow.Do(ctx, "card", card, v+"/"+price)
 		ref, _ := workflow.LastCall(ctx)
@@ -243,7 +241,7 @@ func (g *gen) flow() workflow.Flow[string, string] {
 	if g.conf.job == 1 {
 		charge = workflow.Define("chargejob", func(ctx workflow.Ctx, v string) (string, error) {
 			leaf := workflow.Info(ctx).Ref.ID
-			lv, _ := g.st.View(context.Background(), leaf)
+			lv, _ := g.st.View(bg, leaf)
 			return g.card(callKey(ctx), v+"/job", leaf, lv.Attempt)
 		})
 	}
@@ -257,7 +255,7 @@ func (g *gen) flow() workflow.Flow[string, string] {
 	var self workflow.Flow[string, string]
 	pay := workflow.Define("pay", func(ctx workflow.Ctx, v string) (string, error) {
 		run := workflow.Info(ctx).Ref.ID
-		pv, _ := g.st.View(context.Background(), run)
+		pv, _ := g.st.View(bg, run)
 		try := pv.Attempt
 		g.run, g.try = run, try
 		cart, month, _ := strings.Cut(v, "/")
@@ -360,7 +358,7 @@ func (g *gen) flow() workflow.Flow[string, string] {
 				continue
 			}
 			ss := g.ofPay()
-			if !slices.ContainsFunc(ss, func(s *gsend) bool { return s.label == label && !s.back }) {
+			if !slices.ContainsFunc(ss, func(s *deepSend) bool { return s.label == label && !s.back }) {
 				g.fault("shipped unpaid", "shipped %s, given back", label)
 			}
 		}
@@ -369,20 +367,18 @@ func (g *gen) flow() workflow.Flow[string, string] {
 	})
 }
 
-func (g *gen) read(id workflow.RunID) (journal.View, error) {
-	return g.st.View(context.Background(), id)
-}
+func (g *deepLife) read(id workflow.RunID) (journal.View, error) { return g.st.View(bg, id) }
 
-func (g *gen) reset(req journal.ResetRequest) error {
-	b, err := g.st.Begin(context.Background(), journal.BeginRequest{Run: g.order, Operator: true, Now: time.Now()})
+func (g *deepLife) reset(req journal.ResetRequest) error {
+	b, err := g.st.Begin(bg, journal.BeginRequest{Run: g.order, Operator: true, Now: time.Now()})
 	if err != nil {
 		return err
 	}
 	req.Now, req.Inline = time.Now(), true
-	v, _ := g.st.View(context.Background(), g.order)
+	v, _ := g.st.View(bg, g.order)
 	_, perr := journal.PlanReset(v, req, g.read)
-	if _, err = g.st.Reset(context.Background(), g.order, b.Lease, req); err != nil {
-		_, _ = g.st.Settle(context.Background(), b.Lease, journal.Settlement{Run: g.order, Abandon: true, Now: time.Now()})
+	if _, err = g.st.Reset(bg, g.order, b.Lease, req); err != nil {
+		_, _ = g.st.Settle(bg, b.Lease, journal.Settlement{Run: g.order, Abandon: true, Now: time.Now()})
 	}
 	if fmt.Sprint(perr) != fmt.Sprint(err) {
 		g.fault("plan differs", "plan %v, reset %v", perr, err)
@@ -394,11 +390,11 @@ func (g *gen) reset(req journal.ResetRequest) error {
 var asksOf = regexp.MustCompile(`\((r_\w+)\)`)
 
 // leads reports whether a run, or one below it, is one the question names.
-func (g *gen) leads(run workflow.RunID) bool {
+func (g *deepLife) leads(run workflow.RunID) bool {
 	if slices.Contains(g.about, run) {
 		return true
 	}
-	v, err := g.st.View(context.Background(), run)
+	v, err := g.st.View(bg, run)
 	if err != nil {
 		return false
 	}
@@ -410,8 +406,8 @@ func (g *gen) leads(run workflow.RunID) bool {
 }
 
 // asksAbout are the payments the question in hand is about.
-func (g *gen) asksAbout() []workflow.RunID {
-	v, _ := g.st.View(context.Background(), g.order)
+func (g *deepLife) asksAbout() []workflow.RunID {
+	v, _ := g.st.View(bg, g.order)
 	kids := slices.Clone(v.Children)
 	for _, p := range v.Past {
 		kids = append(kids, p.Children...)
@@ -427,7 +423,7 @@ func (g *gen) asksAbout() []workflow.RunID {
 
 // answer does what a question says, word for word: a person gives back what
 // stands of the payments it is about, and they are made again.
-func (g *gen) answer(was journal.ResetRequest, asked error) journal.ResetRequest {
+func (g *deepLife) answer(was journal.ResetRequest, asked error) journal.ResetRequest {
 	g.about = nil
 	for _, m := range asksOf.FindAllStringSubmatch(asked.Error(), -1) {
 		g.about = append(g.about, workflow.RunID(m[1]))
@@ -455,11 +451,11 @@ func (g *gen) answer(was journal.ResetRequest, asked error) journal.ResetRequest
 
 // newOrder gives the order up. What the refusal lists as standing, or perhaps,
 // is given back by hand; a charge it forgot is made twice by the next order.
-func (g *gen) newOrder(no *journal.ForwardError) {
+func (g *deepLife) newOrder(no *journal.ForwardError) {
 	for _, e := range no.Effects {
-		of := g.at(func(s *gsend) bool { return s.leaf == e.Run && s.leafTry == e.Attempt })
+		of := g.at(func(s *deepSend) bool { return s.leaf == e.Run && s.leafTry == e.Attempt })
 		if e.State == journal.EffectGivenBack {
-			if slices.ContainsFunc(of, func(s *gsend) bool { return !s.back }) {
+			if slices.ContainsFunc(of, func(s *deepSend) bool { return !s.back }) {
 				g.fault("list", "it says %s, and the charge stands: %v", e, no)
 			}
 			continue
@@ -469,14 +465,14 @@ func (g *gen) newOrder(no *journal.ForwardError) {
 		}
 	}
 	g.made++
-	g.order = workflow.RunID(fmt.Sprint("t", g.seed, "-", g.made))
+	g.order = workflow.RunID(fmt.Sprint(g.first, "-", g.made))
 	g.n["~new order"]++
 	g.l("(by the list, a person gives back what stands, and makes order %s)", g.order)
 }
 
 // onward does what a refusal over a refund says: one of its resets, which must
 // work, or a new order.
-func (g *gen) onward(no *journal.ForwardError) bool {
+func (g *deepLife) onward(no *journal.ForwardError) bool {
 	for _, w := range no.Ways {
 		from, ok := strings.CutPrefix(w, "reset from ")
 		if !ok || g.r.Intn(2) == 0 {
@@ -495,12 +491,12 @@ func (g *gen) onward(no *journal.ForwardError) bool {
 	return true
 }
 
-func (g *gen) operate() bool {
+func (g *deepLife) operate() bool {
 	var no *journal.ForwardError
 	if errors.As(g.asked, &no) {
 		return g.onward(no)
 	}
-	v, err := g.st.View(context.Background(), g.order)
+	v, err := g.st.View(bg, g.order)
 	if err != nil {
 		g.fault("view", "%v", err)
 		return false
@@ -545,8 +541,8 @@ func (g *gen) operate() bool {
 
 // otherCart reports whether the order's cart changed in its last two attempts
 // that had one: then the plan could not know which child the call asks for.
-func (g *gen) otherCart() bool {
-	v, _ := g.st.View(context.Background(), g.order)
+func (g *deepLife) otherCart() bool {
+	v, _ := g.st.View(bg, g.order)
 	cart, seen := "", map[string]bool{}
 	for _, s := range append(slices.Clone(v.Past), journal.Stretch{Records: v.Records}) {
 		for _, r := range s.Records {
@@ -559,12 +555,13 @@ func (g *gen) otherCart() bool {
 	return len(seen) > 1
 }
 
-func (g *gen) live() {
+// live runs the order, and those made in its place, and operates on them.
+func (g *deepLife) live() {
 	g.conf.months, g.conf.saga, g.conf.void = 1+g.r.Intn(3), g.r.Intn(3), g.r.Intn(5)
 	g.conf.shape, g.conf.inSaga, g.conf.job = g.r.Intn(4), g.r.Intn(2), g.r.Intn(3)
 	fl := g.flow()
 	for range 10 {
-		_, err := workflow.RunInline(context.Background(), fl, "x", workflow.Store(g.st), workflow.RunIDOf(g.order))
+		_, err := workflow.RunInline(bg, fl, "x", workflow.Store(g.st), workflow.RunIDOf(g.order))
 		g.l("order ends: %v", err)
 		g.asked = nil
 		if errors.Is(err, journal.ErrUnsettled) {
@@ -580,21 +577,11 @@ func (g *gen) live() {
 			return
 		}
 		g.asked = nil
-		if v, err := g.st.View(context.Background(), g.order); err != nil || v.Run == "" { // a new order, which did not begin
+		if v, err := g.st.View(bg, g.order); err != nil || v.Run == "" { // a new order, which did not begin
 			continue
 		}
 		if g.r.Intn(4) == 0 && (!g.operate() || g.dead) {
 			return
 		}
 	}
-}
-
-// TestOrdersNeverChargeTwiceOverThreeLevels is TestOrdersNeverChargeTwice for a payment that has a saga,
-// children and generations of its own.
-func TestOrdersNeverChargeTwiceOverThreeLevels(t *testing.T) {
-	compareLives(t, 300, []string{"~new order", "~by its way on"}, func(t *testing.T, st journal.InlineStore, seed int64) life {
-		g := &gen{t: t, r: rand.New(rand.NewSource(seed)), st: st, order: workflow.RunID("t" + strconv.FormatInt(seed, 10)), seed: seed, bad: map[string]string{}, n: map[string]int{}, nets: map[string]string{}}
-		g.live()
-		return life{g.log, g.bad, g.n}
-	})
 }
