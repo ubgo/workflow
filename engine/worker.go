@@ -193,7 +193,10 @@ var errDrained = errors.New("engine: the worker drained")
 
 // Drain stops the worker gently: it takes no new run, lets the running ones
 // finish or come to a wait, and returns when none is left. Start then returns
-// nil. Call it at a deploy, with a ctx that ends a little before the platform
+// nil. Wait for that too before you close the database: Start still takes the
+// worker off the list of the living, and one that could not stays on it for a while.
+//
+// Call it at a deploy, with a ctx that ends a little before the platform
 // kills the process. When ctx ends first, the passes still running are stopped,
 // their runs are given back for another worker with no try counted, and Drain
 // returns the error of ctx.
