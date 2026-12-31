@@ -277,31 +277,23 @@ func TestALateClaimLeavesTheRunToItsNextHolder(t *testing.T) {
 	}
 }
 
-// lateRenewal answers the first renewal well, but at a time after the fence.
-type lateRenewal struct {
-	*Backend
-	late  func()
-	calls atomic.Int32
-	again chan struct{} // the pass went on: it renews once more
-}
-
-func (b *lateRenewal) Renew(ctx context.Context, run workflow.RunID, l journal.Lease, d time.Duration) (bool, error) {
-	cancel, err := b.Backend.Renew(ctx, run, l, d)
-	switch b.calls.Add(1) {
-	case 1:
-		b.late()
-	case 2:
-		close(b.again)
-	}
-	return cancel, err
-}
-
 // A renewal that worked, but whose answer comes past the fence, ends the pass: the
 // answer and the fence are ready together, and which of them the keeper sees first
 // decides nothing. Here it sees the answer.
 func TestALateRenewalStopsThePass(t *testing.T) {
 	r := newFakeRig(t)
-	be := &lateRenewal{Backend: r.be, late: func() { r.fk.Advance(lateLease/2 + time.Second) }, again: make(chan struct{})}
+	again := make(chan struct{}) // the pass went on: it renews once more
+	var calls atomic.Int32
+	be := &hooked{Backend: r.be, renew: func(ctx context.Context, run workflow.RunID, l journal.Lease, d time.Duration) (bool, error) {
+		cancel, err := r.be.Renew(ctx, run, l, d)
+		switch calls.Add(1) {
+		case 1: // it answers well, but at a time after the fence
+			r.fk.Advance(lateLease/2 + time.Second)
+		case 2:
+			close(again)
+		}
+		return cancel, err
+	}}
 	eng := engine.New(be, engine.Clock(unheard{r.fk, lateLease / 2}), logTo(r.log), engine.Lease(lateLease)) // the fence's timer is not heard
 	began, over := make(chan struct{}, 1), make(chan bool, 1)
 	fl := workflow.Define("late-renewal", func(ctx workflow.Ctx, _ in) (int, error) {
@@ -309,7 +301,7 @@ func TestALateRenewalStopsThePass(t *testing.T) {
 		select {
 		case <-ctx.Done():
 			over <- true
-		case <-be.again:
+		case <-again:
 			over <- false
 		}
 		return 1, ctx.Err()

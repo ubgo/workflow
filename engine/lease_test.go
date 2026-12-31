@@ -15,49 +15,42 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// renewer wraps memory and answers the first pass's renewals with fn.
-type renewer struct {
-	*Backend
-	first atomic.Bool // set while the first pass runs
-	calls atomic.Int32
-	fn    func(ctx context.Context) error
-}
-
-func (r *renewer) Renew(ctx context.Context, run workflow.RunID, l journal.Lease, d time.Duration) (bool, error) {
-	if r.first.Load() {
-		r.calls.Add(1)
-		return false, r.fn(ctx)
-	}
-	return r.Backend.Renew(ctx, run, l, d)
-}
-
 // blocking is a flow whose first pass waits for its ctx to end and reports
 // how long it ran; later passes return at once.
-func blocking(name string, be *renewer, ran chan<- time.Duration) workflow.Flow[in, out] {
+func blocking(name string, first *atomic.Bool, ran chan<- time.Duration) workflow.Flow[in, out] {
 	return workflow.Define(name, func(ctx workflow.Ctx, v in) (out, error) {
 		return workflow.Run(ctx, "one", func(c context.Context) (out, error) {
-			if !be.first.Load() {
+			if !first.Load() {
 				return out{N: 1}, nil
 			}
 			t0 := time.Now()
 			<-c.Done()
-			be.first.Store(false)
+			first.Store(false)
 			ran <- time.Since(t0)
 			return out{}, c.Err()
 		})
 	})
 }
 
-func leaseRig(t *testing.T, fn func(context.Context) error, lease time.Duration) (*rig, *renewer, chan time.Duration, workflow.Flow[in, out]) {
+// leaseRig is a rig with a worker for a flow whose first pass lasts as long as it
+// may. fn answers the renewals of that pass, and calls counts them.
+func leaseRig(t *testing.T, fn func(context.Context) error, lease time.Duration) (r *rig, calls *atomic.Int32, ran chan time.Duration, fl workflow.Flow[in, out]) {
 	t.Helper()
-	r := newRig(t, engine.Lease(lease), engine.GiveBackDelay(20*time.Millisecond))
-	be := &renewer{Backend: r.be, fn: fn}
-	be.first.Store(true)
-	r.eng = engine.New(be, engine.Poll(10*time.Millisecond), logTo(r.log), engine.Lease(lease), engine.GiveBackDelay(20*time.Millisecond))
-	ran := make(chan time.Duration, 1)
-	fl := blocking("lease", be, ran)
+	r = newRig(t)
+	var first atomic.Bool // true while the first pass runs
+	first.Store(true)
+	calls = new(atomic.Int32)
+	r.eng = r.engineOn(&hooked{Backend: r.be, renew: func(ctx context.Context, run workflow.RunID, l journal.Lease, d time.Duration) (bool, error) {
+		if first.Load() {
+			calls.Add(1)
+			return false, fn(ctx)
+		}
+		return r.be.Renew(ctx, run, l, d)
+	}}, engine.Lease(lease), engine.GiveBackDelay(20*time.Millisecond))
+	ran = make(chan time.Duration, 1)
+	fl = blocking("lease", &first, ran)
 	r.worker(r.eng, defs(fl))
-	return r, be, ran, fl
+	return r, calls, ran, fl
 }
 
 // A renewal that hangs (a store cut off by the network) does not keep the
@@ -88,7 +81,7 @@ func TestLeaseFenceWhileRenewHangs(t *testing.T) {
 func TestLeaseRenewBacksOff(t *testing.T) {
 	const lease = 1200 * time.Millisecond
 	refuse := func(context.Context) error { return errors.New("connection refused") }
-	r, be, ran, fl := leaseRig(t, refuse, lease)
+	r, calls, ran, fl := leaseRig(t, refuse, lease)
 	if _, err := fl.Start(r.ctx, r.eng, in{ID: "a"}); err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +90,7 @@ func TestLeaseRenewBacksOff(t *testing.T) {
 	case <-time.After(3 * lease):
 		t.Fatal("the pass was not fenced")
 	}
-	if n := be.calls.Load(); n < 2 || n > 10 {
+	if n := calls.Load(); n < 2 || n > 10 {
 		t.Fatalf("%d renewals in the first pass, want a few spaced lease/12 apart", n)
 	}
 }
@@ -125,36 +118,6 @@ func TestObserverPanicAfterSettle(t *testing.T) {
 	r.eventually("the panic logged", func() bool { return strings.Contains(r.log.String(), "observer panicked") })
 }
 
-// beats is a memory backend that counts heartbeats and may refuse them.
-type beats struct {
-	*Backend
-	n, left atomic.Int64
-	fail    bool
-	last    atomic.Pointer[backend.NodeInfo]
-}
-
-func (b *beats) Heartbeat(ctx context.Context, n backend.NodeInfo) error {
-	b.n.Add(1)
-	b.last.Store(&n)
-	if b.fail {
-		return errors.New("no heartbeat today")
-	}
-	return b.Backend.Heartbeat(ctx, n)
-}
-
-func (b *beats) Leave(ctx context.Context, node string) error {
-	b.left.Add(1)
-	if b.fail {
-		return errors.New("no leaving today")
-	}
-	return b.Backend.Leave(ctx, node)
-}
-
-// mute is a backend that says it lists no nodes.
-type mute struct{ *beats }
-
-func (mute) Has(c backend.Capability) bool { return c != backend.CapNodes }
-
 var beatFlow = workflow.Define("beat", func(workflow.Ctx, in) (int, error) { return 1, nil }, workflow.Version(2))
 
 // TestWorkerSendsHeartbeats (design 4.9 point 7, 6.2.1): a worker says it lives
@@ -162,16 +125,19 @@ var beatFlow = workflow.Define("beat", func(workflow.Ctx, in) (int, error) { ret
 // and leaves the list when it stops cleanly.
 func TestWorkerSendsHeartbeats(t *testing.T) {
 	r := newFakeRig(t)
-	be := &beats{Backend: r.be}
-	eng := engine.New(be, engine.Clock(r.fk), engine.Poll(time.Second), logTo(r.log), engine.Node("n"))
+	var sent atomic.Int64
+	var last atomic.Pointer[backend.NodeInfo]
+	be := &hooked{Backend: r.be, heartbeat: func(ctx context.Context, n backend.NodeInfo) error {
+		sent.Add(1)
+		last.Store(&n)
+		return r.be.Heartbeat(ctx, n)
+	}}
+	eng := r.engineOn(be, engine.Poll(time.Second), engine.Node("n"))
 	w := eng.Worker(engine.LiveWithin(40 * time.Second))
 	if err := w.Register(beatFlow); err != nil {
 		t.Fatal(err)
 	}
-	ctx, stop := context.WithCancel(r.ctx)
-	defer stop()
-	done := make(chan error, 1)
-	go func() { done <- w.Start(ctx) }()
+	stop := r.stoppable(w)
 	for range 21 { // 0 s to 20 s: due at 0, 10 and 20
 		if err := w.Idle(r.ctx); err != nil {
 			t.Fatal(err)
@@ -181,10 +147,10 @@ func TestWorkerSendsHeartbeats(t *testing.T) {
 	if err := w.Idle(r.ctx); err != nil {
 		t.Fatal(err)
 	}
-	if n := be.n.Load(); n != 3 {
+	if n := sent.Load(); n != 3 {
 		t.Fatalf("%d heartbeats in 21 seconds, want 3", n)
 	}
-	n := be.last.Load()
+	n := last.Load()
 	if n.Node != "n" || !slices.Equal(n.Versions("beat"), []int{2}) {
 		t.Fatalf("the heartbeat says %+v, want node n with beat version 2", n)
 	}
@@ -192,7 +158,6 @@ func TestWorkerSendsHeartbeats(t *testing.T) {
 		t.Fatalf("the nodes while it runs: %+v, %v", ns, err)
 	}
 	stop()
-	<-done
 	if ns, err := eng.Nodes(r.ctx, time.Minute); err != nil || len(ns) != 0 {
 		t.Fatalf("the nodes after a clean stop: %+v, %v; want none", ns, err)
 	}
@@ -202,8 +167,12 @@ func TestWorkerSendsHeartbeats(t *testing.T) {
 // due and stops as usual.
 func TestAFailedHeartbeatStopsNoWorker(t *testing.T) {
 	r := newRig(t)
-	be := &beats{Backend: r.be, fail: true}
-	eng := engine.New(be, engine.Poll(10*time.Millisecond), logTo(r.log))
+	eng := r.engineOn(&hooked{Backend: r.be, before: func(_ context.Context, method string) error {
+		if method == "Heartbeat" || method == "Leave" {
+			return errors.New("no node list today")
+		}
+		return nil
+	}})
 	w := eng.Worker()
 	if err := w.Register(beatFlow); err != nil {
 		t.Fatal(err)
@@ -234,8 +203,17 @@ func TestAFailedHeartbeatStopsNoWorker(t *testing.T) {
 // sent none, whatever methods it has.
 func TestNoHeartbeatWithoutTheAbility(t *testing.T) {
 	r := newRig(t)
-	be := &beats{Backend: r.be}
-	w := engine.New(mute{be}, engine.Poll(10*time.Millisecond), logTo(r.log)).Worker()
+	var asked atomic.Int64
+	w := r.engineOn(&hooked{
+		Backend: r.be,
+		has:     func(c backend.Capability) bool { return c != backend.CapNodes },
+		before: func(_ context.Context, method string) error {
+			if method == "Heartbeat" || method == "Leave" {
+				asked.Add(1)
+			}
+			return nil
+		},
+	}).Worker()
 	if err := w.Register(beatFlow); err != nil {
 		t.Fatal(err)
 	}
@@ -248,7 +226,7 @@ func TestNoHeartbeatWithoutTheAbility(t *testing.T) {
 		t.Fatal(err)
 	}
 	<-done
-	if n := be.n.Load() + be.left.Load(); n != 0 {
+	if n := asked.Load(); n != 0 {
 		t.Fatalf("%d calls of an ability the backend does not have", n)
 	}
 }
@@ -259,8 +237,11 @@ func TestLeaseFenceWhileRenewIgnoresItsCtx(t *testing.T) {
 	const lease = 30 * time.Second
 	stuck, renewing, finish := make(chan struct{}), make(chan struct{}, 9), make(chan struct{})
 	r := newFakeRig(t)
-	be := &renewer{Backend: r.be, fn: func(context.Context) error { renewing <- struct{}{}; <-stuck; return context.DeadlineExceeded }}
-	be.first.Store(true)
+	be := &hooked{Backend: r.be, renew: func(context.Context, workflow.RunID, journal.Lease, time.Duration) (bool, error) {
+		renewing <- struct{}{}
+		<-stuck
+		return false, context.DeadlineExceeded
+	}}
 	var running, entered toldCount
 	var most atomic.Int64
 	fl := workflow.Define("deaf", func(ctx workflow.Ctx, v in) (out, error) {
@@ -407,22 +388,6 @@ func TestALatePassLeavesTheNextAttemptsChild(t *testing.T) {
 	}
 }
 
-// renews is a backend that counts the renewals it answered, and refuses one
-// whose ctx is over, as a database does.
-type renews struct {
-	*Backend
-	n toldCount
-}
-
-func (b *renews) Renew(ctx context.Context, run workflow.RunID, l journal.Lease, d time.Duration) (bool, error) {
-	if err := ctx.Err(); err != nil {
-		return false, err
-	}
-	cancel, err := b.Backend.Renew(ctx, run, l, d)
-	b.n.Add(1)
-	return cancel, err
-}
-
 // A pass that winds down past its lease after a cancel request (a call that
 // ignores its ctx) keeps renewing until it returns: no other worker claims
 // the run meanwhile, the call runs once, and the pass's own settle ends the
@@ -430,7 +395,15 @@ func (b *renews) Renew(ctx context.Context, run workflow.RunID, l journal.Lease,
 func TestLeaseKeptAfterCancelRequest(t *testing.T) {
 	const lease = 30 * time.Second
 	r := newFakeRig(t)
-	be := &renews{Backend: r.be}
+	var renewed toldCount
+	be := &hooked{Backend: r.be, renew: func(ctx context.Context, run workflow.RunID, l journal.Lease, d time.Duration) (bool, error) {
+		if err := ctx.Err(); err != nil { // as a database does
+			return false, err
+		}
+		cancel, err := r.be.Renew(ctx, run, l, d)
+		renewed.Add(1)
+		return cancel, err
+	}}
 	opts := []engine.Option{engine.Clock(r.fk), logTo(r.log), engine.Lease(lease), engine.GiveBackDelay(20 * time.Millisecond)}
 	r.eng = engine.New(be, opts...)
 	other := engine.New(be, opts...)
@@ -456,7 +429,7 @@ func TestLeaseKeptAfterCancelRequest(t *testing.T) {
 	}
 	for i := range 36 { // three leases in small steps, a renewal in each third of a lease
 		r.fk.Advance(lease / 12)
-		r.eventually("the renewals due by now", func() bool { return be.n.Load() >= int64(i+1)/4 })
+		r.eventually("the renewals due by now", func() bool { return renewed.Load() >= int64(i+1)/4 })
 		r.idle(other) // it looked for work at this time and took none
 	}
 	close(release)

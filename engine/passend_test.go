@@ -14,34 +14,13 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// settleFault wraps memory: its first Settle is refused with err and changes
-// nothing.
-type settleFault struct {
-	*Backend
-	err error
-	hit atomic.Bool // the error came once: later settles go through, unless down
-	// down: every settle of the first lease fails
-	down  bool
-	token atomic.Pointer[string]
-}
-
-func (f *settleFault) Settle(ctx context.Context, l journal.Lease, s journal.Settlement) ([]journal.Change, error) {
-	if f.err != nil && f.hit.CompareAndSwap(false, true) {
-		f.token.Store(&l.Token)
-		return nil, f.err
-	}
-	if first := f.token.Load(); f.down && first != nil && *first == l.Token {
-		return nil, f.err
-	}
-	return f.Backend.Settle(ctx, l, s)
-}
-
 // A settle that fails is sent again while the lease holds: the job is over, and
 // a run whose end is not saved does its work again.
 func TestAFailedSettleIsSentAgain(t *testing.T) {
 	r := newRig(t)
-	be := &settleFault{Backend: r.be, err: errors.New("connection reset by peer")}
-	eng := engine.New(be, engine.Poll(10*time.Millisecond), logTo(r.log), engine.Lease(6*time.Second))
+	f := once(fails)
+	f.err = errors.New("connection reset by peer")
+	eng := r.engineOn(&hooked{Backend: r.be, before: f.in("Settle")}, engine.Lease(6*time.Second))
 	var n atomic.Int32
 	fl := plain("again", &n)
 	r.worker(eng, defs(fl))
@@ -52,8 +31,8 @@ func TestAFailedSettleIsSentAgain(t *testing.T) {
 	if _, err := h.Result(r.ctx); err != nil {
 		t.Fatal(err)
 	}
-	if !be.hit.Load() || n.Load() != 1 {
-		t.Fatalf("a settle failed: %v; the job ran %d times, want once", be.hit.Load(), n.Load())
+	if !f.hit.Load() || n.Load() != 1 {
+		t.Fatalf("a settle failed: %v; the job ran %d times, want once", f.hit.Load(), n.Load())
 	}
 }
 
@@ -75,15 +54,14 @@ func TestEveryPassEndsOnce(t *testing.T) {
 	t.Run("overlapping", overlapping)
 }
 
-// wayFlow starts fl on a worker of an engine over be (r.be when nil) and
+// wayStart starts fl on a worker of an engine over be (r.be when nil) and
 // returns the handle.
 func wayStart[In, Out any](r *rig, l *passLog, be backend.Backend, fl workflow.Flow[In, Out], v In, opts ...engine.Option) workflow.Handle[Out] {
 	r.t.Helper()
 	if be == nil {
 		be = r.be
 	}
-	base := []engine.Option{engine.Poll(10 * time.Millisecond), logTo(r.log), engine.Observe(l.observe), engine.Hook(l.hooks()), engine.GiveBackDelay(20 * time.Millisecond)}
-	r.eng = engine.New(be, append(base, opts...)...)
+	r.eng = r.engineOn(be, append([]engine.Option{engine.Observe(l.observe), engine.Hook(l.hooks()), engine.GiveBackDelay(20 * time.Millisecond)}, opts...)...)
 	r.worker(r.eng, defs(fl))
 	h, err := fl.Start(r.ctx, r.eng, v)
 	if err != nil {
@@ -121,7 +99,7 @@ func settledWays() map[string]func(r *rig, l *passLog) passEnd {
 			type now struct{ Born time.Time }
 			started := workflow.Define("changed", func(ctx workflow.Ctx, v was) (int, error) { return 1, nil })
 			runs := workflow.Define("changed", func(ctx workflow.Ctx, v now) (int, error) { return 1, nil })
-			r.eng = engine.New(r.be, engine.Poll(10*time.Millisecond), logTo(r.log), engine.Observe(l.observe))
+			r.eng = r.engine(engine.Observe(l.observe))
 			r.worker(r.eng, defs(runs))
 			if _, err := started.Start(r.ctx, r.engine(), was{Born: "monday"}); err != nil {
 				r.t.Fatal(err)
@@ -195,26 +173,30 @@ func unsettledWays() map[string]func(r *rig, l *passLog) passEnd {
 			l.saw(r, passEnd{journal.PassSettled, journal.RunDone})
 			return passEnd{left: journal.PassGaveBack}
 		},
-		"codec down": func(r *rig, l *passLog) passEnd {
-			return codecDown(r, l)
-		},
+		"codec down": codecDown,
 		"lease lost": func(r *rig, l *passLog) passEnd {
 			var n atomic.Int32
-			be := &settleFault{Backend: r.be, err: journal.ErrLeaseLost}
-			wayStart(r, l, be, plain("lost", &n), in{}, engine.Lease(1500*time.Millisecond))
+			f := once(fails)
+			f.err = journal.ErrLeaseLost
+			wayStart(r, l, &hooked{Backend: r.be, before: f.in("Settle")}, plain("lost", &n), in{}, engine.Lease(1500*time.Millisecond))
 			l.saw(r, passEnd{journal.PassSettled, journal.RunDone})
 			return passEnd{left: journal.PassLeaseLost}
 		},
 		"settle failed": func(r *rig, l *passLog) passEnd {
 			var n atomic.Int32
-			be := &settleFault{Backend: r.be, err: errors.New("store unreachable"), down: true}
+			var first atomic.Pointer[string] // the token of the first lease, under which every settle fails
+			be := &hooked{Backend: r.be, settle: func(ctx context.Context, l journal.Lease, s journal.Settlement) ([]journal.Change, error) {
+				first.CompareAndSwap(nil, &l.Token)
+				if *first.Load() == l.Token {
+					return nil, errors.New("store unreachable")
+				}
+				return r.be.Settle(ctx, l, s)
+			}}
 			wayStart(r, l, be, plain("unsettled", &n), in{}, engine.Lease(1500*time.Millisecond))
 			l.saw(r, passEnd{journal.PassSettled, journal.RunDone})
 			return passEnd{left: journal.PassSettleFailed}
 		},
-		"host stopped": func(r *rig, l *passLog) passEnd {
-			return hostStopped(r, l)
-		},
+		"host stopped": hostStopped,
 	}
 }
 
@@ -233,20 +215,17 @@ func hostStopped(r *rig, l *passLog) passEnd {
 			return out{N: 1}, nil
 		})
 	})
-	r.eng = engine.New(r.be, engine.Poll(10*time.Millisecond), logTo(r.log), engine.Observe(l.observe), engine.Hook(l.hooks()), engine.Grace(50*time.Millisecond))
+	r.eng = r.engine(engine.Observe(l.observe), engine.Hook(l.hooks()), engine.Grace(50*time.Millisecond))
 	w := r.eng.Worker()
 	if err := w.Register(fl); err != nil {
 		r.t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(r.ctx)
-	done := make(chan error, 1)
-	go func() { done <- w.Start(ctx) }()
+	stop := r.stoppable(w)
 	if _, err := fl.Start(r.ctx, r.eng, in{}); err != nil {
 		r.t.Fatal(err)
 	}
 	recv(r.t, entered, "the step")
-	cancel()
-	_ = stopped(r.t, done)
+	stop()
 	l.saw(r, passEnd{left: journal.PassStopped})
 	r.worker(r.eng, defs(fl))
 	return passEnd{journal.PassSettled, journal.RunDone}

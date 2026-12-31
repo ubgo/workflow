@@ -29,17 +29,6 @@ func verFlow(v int) workflow.Flow[in, out] {
 	}, workflow.Version(v), workflow.Accepts(verOK))
 }
 
-// stoppable starts w and returns a function that stops it and waits.
-func (r *rig) stoppable(w *engine.Worker) func() {
-	ctx, cancel := context.WithCancel(r.ctx)
-	done := make(chan error, 1)
-	go func() { done <- w.Start(ctx) }()
-	return func() {
-		cancel()
-		_ = stopped(r.t, done)
-	}
-}
-
 func (r *rig) pinOf(ref workflow.RunRef) int {
 	r.t.Helper()
 	row, err := r.eng.Get(r.ctx, ref)

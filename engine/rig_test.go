@@ -113,6 +113,17 @@ func (r *rig) run(w *engine.Worker) {
 	})
 }
 
+// stoppable starts w and returns a function that stops it and waits.
+func (r *rig) stoppable(w *engine.Worker) func() {
+	ctx, cancel := context.WithCancel(r.ctx)
+	done := make(chan error, 1)
+	go func() { done <- w.Start(ctx) }()
+	return func() {
+		cancel()
+		_ = stopped(r.t, done)
+	}
+}
+
 // idle waits until every worker of eng has nothing to do.
 func (r *rig) idle(eng *engine.Engine) {
 	r.t.Helper()
