@@ -32,16 +32,15 @@ func (b *Backend) waiters(now time.Time) func(workflow.RunID) (waits bool, asks 
 		if offers[m.blocked][id] {
 			return false, time.Time{}
 		}
-		return m.recheck.IsZero() || now.Before(m.recheck), m.recheck
+		return !m.mayAskAgain(now), m.recheck
 	}
 }
 
-// offers are the runs waiting for a key that its free slots are for: in each part
-// (the runs one worker can claim alike, so waiters no worker serves hide no other)
-// the first ones, by priority and then due time, as many as the key has free
-// slots, less the runs of that part a claim took for one and whose admission has
-// not come yet. One more would be claimed only to be refused (design 6.8). A key
-// without a cap has room for all.
+// offers are the runs waiting for a key that its free slots are for: in each
+// claimGroup (so waiters no worker serves hide no other) the first ones, by
+// priority and then due time, as many as the key has free slots, less the runs
+// of that group a claim took for one and whose admission has not come yet. One
+// more would be claimed only to be refused. A key without a cap has room for all.
 func (b *Backend) offers(key string, now time.Time) map[workflow.RunID]bool {
 	if key == "" {
 		return nil
@@ -51,22 +50,23 @@ func (b *Backend) offers(key string, now time.Time) map[workflow.RunID]bool {
 		n, capped = row.max.N()
 	}
 	held := b.holders(key)
-	waiting, taken := map[string][]*journal.RunState{}, map[string]int{}
+	waiting, taken := map[claimGroup][]*journal.RunState{}, map[claimGroup]int{}
 	for id, m := range b.meta {
 		st := b.runs[id]
 		switch {
 		case st == nil:
 		case st.Status == journal.RunRunning && m.offered == key:
-			taken[b.part(st)]++
-		case m.blocked == key && b.runnable(st, now) && !b.paused[backend.PauseTarget{Flow: st.Flow}] && !b.paused[backend.PauseTarget{Queue: m.queue}]:
-			waiting[b.part(st)] = append(waiting[b.part(st)], st)
+			taken[b.groupOf(st)]++
+		case m.blocked == key && b.claimable(st, now):
+			g := b.groupOf(st)
+			waiting[g] = append(waiting[g], st)
 		}
 	}
 	out := map[workflow.RunID]bool{}
-	for part, sts := range waiting {
+	for g, sts := range waiting {
 		slices.SortFunc(sts, b.claimOrder)
 		for i, st := range sts {
-			if !capped || i < n-held-taken[part] && held+b.meta[st.Run].outside < n {
+			if !capped || i < n-held-taken[g] && held+b.meta[st.Run].outside < n {
 				out[st.Run] = true
 			}
 		}
@@ -74,9 +74,23 @@ func (b *Backend) offers(key string, now time.Time) map[workflow.RunID]bool {
 	return out
 }
 
-// part names the runs one worker can claim alike.
-func (b *Backend) part(st *journal.RunState) string {
-	return fmt.Sprintf("%q %q %q %d", b.meta[st.Run].queue, needsOf(st), st.Flow, st.Pin)
+// claimGroup names the runs one worker can claim alike: a worker that may take
+// one of them may take each. Priority is not in it, since it only orders them.
+type claimGroup struct {
+	flow  string
+	pin   int
+	queue string
+	needs string // what a worker must hold (needsOf), quoted
+}
+
+// groupOf is the claimGroup of a run.
+func (b *Backend) groupOf(st *journal.RunState) claimGroup {
+	return claimGroup{
+		flow:  st.Flow,
+		pin:   st.Pin,
+		queue: b.meta[st.Run].queue,
+		needs: fmt.Sprintf("%q", needsOf(st)),
+	}
 }
 
 // claimOrder compares two runs that wait for one key as the claim takes them:
@@ -111,22 +125,43 @@ func (b *Backend) refusedHolder(key string) bool {
 // its keys were noted: they may be others now.
 func (b *Backend) waitToo(key string, run *journal.RunState, refused *meta, offers map[workflow.RunID]bool) {
 	now := b.clock.Now()
+	group := b.groupOf(run)
 	for id, m := range b.meta {
 		st := b.runs[id]
-		if st.Flow != run.Flow || st.Pin != run.Pin || m.namedPin != st.Pin || m.namedGen != st.Generation || m.queue != refused.queue || m.priority != refused.priority || !slices.Equal(needsOf(st), needsOf(run)) {
+		if m == refused || m.priority != refused.priority || !namesKey(m.limits, key) || !keysStillHold(m, st) {
 			continue
 		}
-		if m == refused || st.Status != journal.RunQueued || len(m.held) > 0 || (m.blocked != "" && m.blocked != key) || !b.runnable(st, now) ||
-			b.paused[backend.PauseTarget{Flow: st.Flow}] || b.paused[backend.PauseTarget{Queue: m.queue}] {
+		if !b.freeToWait(st, key, now) || b.groupOf(st) != group {
 			continue
 		}
-		if slices.ContainsFunc(m.limits, func(l journal.LimitKey) bool { return l.Key == key }) {
-			if m.blocked == key && !offers[id] && (m.recheck.IsZero() || now.Before(m.recheck)) {
-				continue // it waits already
-			}
-			m.blocked, m.recheck, m.outside = key, refused.recheck, refused.outside
+		if m.blocked == key && !offers[id] && !m.mayAskAgain(now) {
+			continue // it waits already
 		}
+		m.blocked, m.recheck, m.outside = key, refused.recheck, refused.outside
 	}
+}
+
+// keysStillHold reports whether the limit keys noted of a run are still those it
+// names: its version and its generation are the ones the keys were worked out for.
+func keysStillHold(m *meta, st *journal.RunState) bool {
+	return m.namedPin == st.Pin && m.namedGen == st.Generation
+}
+
+// freeToWait reports whether a run can be made to wait for the key without an
+// admission of its own: the next claim could take it, it holds no slot, and no
+// other key refused it.
+func (b *Backend) freeToWait(st *journal.RunState, key string, now time.Time) bool {
+	m := b.meta[st.Run]
+	return st.Status == journal.RunQueued &&
+		len(m.held) == 0 &&
+		(m.blocked == "" || m.blocked == key) &&
+		b.claimable(st, now)
+}
+
+// mayAskAgain reports whether the time a refused run may ask for its key again,
+// full or not, has come. A run without such a time waits for a free slot.
+func (m *meta) mayAskAgain(now time.Time) bool {
+	return !m.recheck.IsZero() && !now.Before(m.recheck)
 }
 
 // unblock forgets the full key the run's last admission was refused for: what

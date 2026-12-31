@@ -32,30 +32,18 @@ func (b *Backend) Create(ctx context.Context, runs ...backend.NewRun) ([]backend
 }
 
 // create makes one run, or finds the run its key names. What the start of a
-// child comes to is the journal's decision alone (design 6.2.3).
+// child comes to is the journal's decision alone.
 func (b *Backend) create(ctx context.Context, nr backend.NewRun) (backend.Created, error) {
-	var pruned *journal.PrunedChild
-	if nr.Key != "" {
-		c, done, err := b.byKey(nr)
-		switch {
-		case err != nil || done && nr.Parent == nil:
-			return c, err
-		case done && !c.Pruned:
-			return b.childAgain(ctx, c.ID, nr)
-		case done:
-			pruned = &journal.PrunedChild{Run: c.ID, Status: c.Status}
-		}
+	found, pruned, err := b.existing(ctx, nr)
+	if err != nil {
+		return backend.Created{}, err
 	}
-	pin := func() (version int, err error) { // a child asks for it only when its body will run
-		if version, err = b.pinFor(nr); err == nil && (nr.Version == 0 || nr.FlowDefaults) {
-			nr, err = b.rowDefaults(nr, version)
-		}
-		return version, err
+	if found != nil {
+		return *found, nil
 	}
-	version := nr.Version
-	if nr.Parent == nil || version > 0 { // the pin of a child that names a version is no question
-		var err error
-		if version, err = pin(); err != nil {
+	pinned := nr
+	if nr.Parent == nil || nr.Version > 0 { // the pin of a child that names a version is no question
+		if pinned, err = b.pin(nr); err != nil {
 			return backend.Created{}, err
 		}
 	}
@@ -63,10 +51,13 @@ func (b *Backend) create(ctx context.Context, nr backend.NewRun) (backend.Create
 		return backend.Created{}, err
 	}
 	now := b.clock.Now()
-	req := journal.BeginRequest{Run: nr.ID, Flow: nr.Flow, Key: nr.Key, Version: version, Input: nr.Input, InputFP: nr.InputFP, Codec: nr.Codec,
-		Writer: nr.Writer, KeyHash: nr.KeyHash, Dry: nr.Dry, Label: nr.Label, Labels: nr.Labels, Now: now, Parent: nr.Parent,
-		KeepDone: nr.KeepDone, DropSignals: nr.DropSignals,
-		ParentLease: nr.ParentLease, Refused: nr.Refused, Unfit: nr.Unfit, Pruned: pruned, PinNow: pin}
+	req := beginOf(pinned, now)
+	req.Pruned = pruned
+	req.PinNow = func() (int, error) { // a child asks for it only when its body will run
+		var err error
+		pinned, err = b.pin(nr)
+		return pinned.Version, err
+	}
 	bg, existed, err := b.store.Create(ctx, req)
 	if err != nil {
 		return backend.Created{}, err
@@ -81,31 +72,105 @@ func (b *Backend) create(ctx context.Context, nr backend.NewRun) (backend.Create
 	if bg.Stopping && !existed { // a new child waits for the one it replaces: no run was made
 		return created("", bg), nil
 	}
-	st := b.runs[nr.ID]
 	if !existed {
-		if nr.Instance != "" {
-			st.FirstInstance, st.Instance = nr.Instance, nr.Instance
+		if err := b.insert(ctx, pinned, now); err != nil {
+			return backend.Created{}, err
 		}
-		st.DueAt = now
-		if nr.DueAt.After(now) {
-			st.DueAt, st.TimeoutFrom = nr.DueAt, nr.DueAt // a delayed run's timeout counts from its due time
-		}
-		b.meta[nr.ID] = &meta{seq: b.meta[nr.ID].seq, keepKey: nr.KeepKey, library: nr.LibraryKey, madeBy: nr.MadeBy, source: nr.Source, tick: nr.Tick, queue: nr.Queue,
-			priority: nr.Priority, limits: nr.Limits, namedPin: st.Pin, namedGen: st.Generation, reserved: reservedKeys(nr.Limits)}
-		if nr.Signal != nil {
-			if _, err := b.store.Deliver(ctx, nr.ID, *nr.Signal); err != nil {
-				return backend.Created{}, err
-			}
-		}
-	}
-	if nr.Key != "" && !existed { // an old run made again leaves the key with the newest
-		k := keyOf(nr.Flow, nr.Key)
-		if b.undo != nil {
-			b.undo.key(b, k)
-		}
-		b.keys[k] = nr.ID
+		b.nameRun(nr) // an old run made again leaves the key with the newest
 	}
 	return backend.Created{ID: nr.ID, Existing: existed, Status: bg.Status, Changes: clone(bg.Changes)}, nil
+}
+
+// existing looks for the run a new run's key names. found is the answer of the
+// create when there is one: the run as it is, or a child started again. pruned
+// is a child whose run is gone, which the journal judges. Both are nil when the
+// key is free, and when there is none.
+func (b *Backend) existing(ctx context.Context, nr backend.NewRun) (found *backend.Created, pruned *journal.PrunedChild, err error) {
+	if nr.Key == "" {
+		return nil, nil, nil
+	}
+	c, done, err := b.byKey(nr)
+	switch {
+	case err != nil || !done:
+		return nil, nil, err
+	case nr.Parent == nil:
+		return &c, nil, nil
+	case c.Pruned:
+		return nil, &journal.PrunedChild{Run: c.ID, Status: c.Status}, nil
+	}
+	if c, err = b.childAgain(ctx, c.ID, nr); err != nil {
+		return nil, nil, err
+	}
+	return &c, nil, nil
+}
+
+// beginOf is what the journal is told of a new run.
+func beginOf(nr backend.NewRun, now time.Time) journal.BeginRequest {
+	return journal.BeginRequest{
+		Run:         nr.ID,
+		Flow:        nr.Flow,
+		Key:         nr.Key,
+		Version:     nr.Version,
+		Input:       nr.Input,
+		InputFP:     nr.InputFP,
+		Codec:       nr.Codec,
+		Writer:      nr.Writer,
+		KeyHash:     nr.KeyHash,
+		Dry:         nr.Dry,
+		Label:       nr.Label,
+		Labels:      nr.Labels,
+		Now:         now,
+		Parent:      nr.Parent,
+		KeepDone:    nr.KeepDone,
+		DropSignals: nr.DropSignals,
+		ParentLease: nr.ParentLease,
+		Refused:     nr.Refused,
+		Unfit:       nr.Unfit,
+	}
+}
+
+// insert completes a run the journal has just made: its instance, its due time,
+// the row beside its state and its first signal. nr is pinned (pin).
+func (b *Backend) insert(ctx context.Context, nr backend.NewRun, now time.Time) error {
+	st := b.runs[nr.ID]
+	if nr.Instance != "" {
+		st.FirstInstance, st.Instance = nr.Instance, nr.Instance
+	}
+	st.DueAt = now
+	if nr.DueAt.After(now) {
+		st.DueAt, st.TimeoutFrom = nr.DueAt, nr.DueAt // a delayed run's timeout counts from its due time
+	}
+	b.meta[nr.ID] = &meta{
+		seq:      b.meta[nr.ID].seq,
+		keepKey:  nr.KeepKey,
+		library:  nr.LibraryKey,
+		madeBy:   nr.MadeBy,
+		source:   nr.Source,
+		tick:     nr.Tick,
+		queue:    nr.Queue,
+		priority: nr.Priority,
+		limits:   nr.Limits,
+		namedPin: st.Pin,
+		namedGen: st.Generation,
+		reserved: reservedKeys(nr.Limits),
+	}
+	if nr.Signal == nil {
+		return nil
+	}
+	_, err := b.store.Deliver(ctx, nr.ID, *nr.Signal)
+	return err
+}
+
+// nameRun makes the key of a new run name it, when it has one.
+func (b *Backend) nameRun(nr backend.NewRun) {
+	if nr.Key == "" {
+		return
+	}
+	k := keyOf(nr.Flow, nr.Key)
+	if b.undo != nil {
+		b.undo.key(b, k)
+	}
+	b.keys[k] = nr.ID
 }
 
 // childAgain is the create of a child whose key names the run id.
@@ -133,6 +198,18 @@ func created(id workflow.RunID, bg journal.Begun) backend.Created {
 		id = ""
 	}
 	return backend.Created{ID: id, Existing: id != "" || bg.Unstarted, Status: bg.Status, Stopping: bg.Stopping, Unstarted: bg.Unstarted, Changes: clone(bg.Changes)}
+}
+
+// pin gives a new run its version, and the defaults the flow row keeps for that
+// version when the row chose it or the start asks for them (FlowDefaults). It
+// answers the run so completed and changes nothing.
+func (b *Backend) pin(nr backend.NewRun) (backend.NewRun, error) {
+	version, err := b.pinFor(nr)
+	if err == nil && (nr.Version == 0 || nr.FlowDefaults) {
+		nr, err = b.rowDefaults(nr, version)
+	}
+	nr.Version = version
+	return nr, err
 }
 
 // pinFor is a new run's pin: its own, or the flow row's current version (or

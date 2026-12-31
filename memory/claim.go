@@ -81,11 +81,11 @@ func (b *Backend) due(req backend.ClaimRequest, now time.Time) []*journal.RunSta
 	waits := b.waiters(now)
 	for id, st := range b.runs {
 		f, ok := req.Flows[st.Flow]
-		if !ok || !b.runnable(st, now) || !backend.Opens(req.Holds, needsOf(st)) {
+		if !ok || !b.claimable(st, now) || !backend.Opens(req.Holds, needsOf(st)) {
 			continue
 		}
 		m := b.meta[id]
-		if _, ok := f.Body(st.Pin); !ok || b.paused[backend.PauseTarget{Flow: st.Flow}] || b.paused[backend.PauseTarget{Queue: m.queue}] {
+		if _, ok := f.Body(st.Pin); !ok {
 			continue
 		}
 		if len(req.Queues) > 0 && !slices.Contains(req.Queues, m.queue) {
@@ -117,9 +117,18 @@ func (b *Backend) dueSince(st *journal.RunState) time.Time {
 	return st.DueAt
 }
 
-// runnable reports whether a claim may take the run now: due and not held by
-// an operator, whose lease leaves the due time as it was, or running under a
-// lease that ended.
+// claimable reports whether a claim may take the run now: runnable, and neither
+// its flow nor its queue is paused. Whether the worker that asks serves the run,
+// and whether the run waits for a full limit, are questions of their own.
+func (b *Backend) claimable(st *journal.RunState, now time.Time) bool {
+	return b.runnable(st, now) &&
+		!b.paused[backend.PauseTarget{Flow: st.Flow}] &&
+		!b.paused[backend.PauseTarget{Queue: b.meta[st.Run].queue}]
+}
+
+// runnable reports whether the run has work that nobody does now: it is due and
+// not held by an operator, whose lease leaves the due time as it was, or it is
+// running under a lease that ended.
 func (b *Backend) runnable(st *journal.RunState, now time.Time) bool {
 	switch st.Status {
 	case journal.RunQueued:

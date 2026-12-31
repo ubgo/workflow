@@ -58,7 +58,7 @@ func (b *Backend) Admit(ctx context.Context, a backend.Admission) (bool, []journ
 	keys := append(clone(a.Keys), m.reserved...)
 	m.limits, m.namedPin, m.namedGen = keys, st.Pin, st.Generation
 	for k := range m.held { // a key the run no longer names is given back
-		if !slices.ContainsFunc(keys, func(l journal.LimitKey) bool { return l.Key == k }) {
+		if !namesKey(keys, k) {
 			delete(m.held, k)
 		}
 	}
@@ -95,6 +95,11 @@ func (b *Backend) Admit(ctx context.Context, a backend.Admission) (bool, []journ
 		m.held[k.Key] = true
 	}
 	return true, nil, nil
+}
+
+// namesKey reports whether the key is one of keys.
+func namesKey(keys []journal.LimitKey, key string) bool {
+	return slices.ContainsFunc(keys, func(l journal.LimitKey) bool { return l.Key == key })
 }
 
 // release gives back a run's slots: every one, or with parked only those
