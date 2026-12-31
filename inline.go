@@ -679,13 +679,40 @@ func (r *inlineRun) StartChildren(ctx context.Context, req journal.SpawnRequest)
 		})
 		return err
 	}
+	order, unfit := r.unfitFirst(d, req)
+	return r.driveItems(ctx, d, req, order, unfit)
+}
+
+// unfitFirst is the order the items start in, those whose input the child cannot
+// read before the others, and why it cannot: the store refuses to start one, and
+// then no body of the group may have run. The last item stays last after a reset,
+// when the store tells with it what stands of the attempt before, as on the engine.
+func (r *inlineRun) unfitFirst(d Definition, req journal.SpawnRequest) (order []int, unfit map[int]*journal.SavedError) {
+	unfit = map[int]*journal.SavedError{}
+	var fit []int
+	for i, it := range req.Items {
+		err := d.CheckInput(it.Input)
+		if err != nil {
+			unfit[i] = saveError(r.codes, err)
+		}
+		if err != nil && (i < len(req.Items)-1 || req.Address.Attempt == 1) {
+			order = append(order, i)
+		} else {
+			fit = append(fit, i)
+		}
+	}
+	return append(order, fit...), unfit
+}
+
+// driveItems runs the children of a group, one after another, in this order.
+func (r *inlineRun) driveItems(ctx context.Context, d Definition, req journal.SpawnRequest, order []int, unfit map[int]*journal.SavedError) error {
 	by, _ := ctx.Value(deadlineKey{}).(deadline)
 	by.wait, by.kill = earlier(by.wait, req.Until), earlier(by.kill, req.Until)
 	if req.Detached { // no end of its parent stops it
 		by.kill, ctx = time.Time{}, r.caller
 	}
-	for i, it := range req.Items {
-		size := len(req.Items)
+	for _, i := range order {
+		it, size := req.Items[i], len(req.Items)
 		if req.Call {
 			size = 0
 		}
@@ -697,9 +724,10 @@ func (r *inlineRun) StartChildren(ctx context.Context, req journal.SpawnRequest)
 			Writer:      req.Writer,
 			Labels:      req.ParentTags,
 			ParentLease: req.Lease,
-			LeaseOver:   true,
+			LeaseOver:   true, // its passes end with this process, so one it finds running is dead
 			KeepDone:    req.KeepDone,
 			DropSignals: req.DropSignals,
+			Unfit:       unfit[i],
 			Parent: &journal.Parent{
 				Run:      req.Parent,
 				Address:  req.Address.String(),
@@ -727,7 +755,15 @@ func (r *inlineRun) DriveChildren(ctx context.Context, req journal.SpawnRequest)
 	if len(req.Items) == 0 {
 		return nil
 	}
-	return r.StartChildren(ctx, req)
+	d, ok := req.Child.(Definition)
+	if !ok {
+		return fmt.Errorf("%w: child %s is not a flow", ErrMisuse, req.Child.Name())
+	}
+	order := make([]int, len(req.Items))
+	for i := range order {
+		order[i] = i
+	}
+	return r.driveItems(ctx, d, req, order, nil) // each was started, so none is asked for its input
 }
 
 // CancelChild implements journal.Starter.

@@ -4,9 +4,11 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/ubgo/workflow"
@@ -14,6 +16,103 @@ import (
 	"github.com/ubgo/workflow/filestore"
 	"github.com/ubgo/workflow/journal"
 )
+
+// pickyIn is an input whose code reads all but "bad", until it is mended.
+type pickyIn struct{ Name string }
+
+var pickyMended atomic.Bool
+
+func (p *pickyIn) UnmarshalJSON(b []byte) error {
+	type plain pickyIn
+	if err := json.Unmarshal(b, (*plain)(p)); err != nil {
+		return err
+	}
+	if p.Name == "bad" && !pickyMended.Load() {
+		return errors.New("no such name")
+	}
+	return nil
+}
+
+// An item of a group whose input the child cannot read stops the run as changed
+// before the body of any other item ran, as on the engine. Mended code goes on,
+// and runs each item once. After a reset the last item is the exception: the
+// store tells with it what stands of the attempt before, so it stays last.
+func TestInlineGroupWithAnUnreadableInputStartsNothing(t *testing.T) {
+	for name, c := range map[string]struct {
+		names []string
+		reset bool
+		ran   int // bodies that ran before the group was refused
+	}{
+		"the last":                {[]string{"a", "b", "c", "d", "bad"}, false, 0},
+		"one between":             {[]string{"a", "b", "bad", "d"}, false, 0},
+		"alone":                   {[]string{"bad"}, false, 0},
+		"between, after a reset":  {[]string{"a", "b", "bad", "d"}, true, 0},
+		"the last, after a reset": {[]string{"a", "b", "bad"}, true, 2},
+	} {
+		pickyMended.Store(c.reset)
+		ran := map[string]int{}
+		kid := workflow.Define("kid", func(ctx workflow.Ctx, in pickyIn) (string, error) {
+			ran[in.Name]++
+			return in.Name, nil
+		})
+		top := workflow.Define("top", func(ctx workflow.Ctx, _ string) (int, error) {
+			var ins []pickyIn
+			for _, n := range c.names {
+				ins = append(ins, pickyIn{n})
+			}
+			g, err := workflow.Spawn(ctx, "kids", kid, ins)
+			if err != nil {
+				return 0, err
+			}
+			r, err := workflow.Wait(ctx, "all", g.Done())
+			return r.Succeeded, err
+		})
+		st := journal.NewMemoryJournal()
+		opts := []workflow.InlineOption{workflow.Store(st), workflow.RunIDOf("r")}
+		again := opts
+		if c.reset {
+			if _, err := workflow.RunInline(bg, top, "x", opts...); err != nil {
+				t.Fatal(name, err)
+			}
+			clear(ran)
+			pickyMended.Store(false)
+			again = append(again[:2:2], workflow.ResetFrom("kids#0"))
+		}
+		_, err := workflow.RunInline(bg, top, "x", again...)
+		if !errors.Is(err, workflow.ErrChanged) || !errors.Is(err, workflow.ErrDecode) || len(ran) != c.ran {
+			t.Errorf("%s: %v, and %v ran, want ErrChanged for an input nobody reads and %d bodies", name, err, ran, c.ran)
+		}
+		v, err := st.View(bg, "r")
+		if err != nil || len(v.Children) != c.ran {
+			t.Errorf("%s: %d children were started, want %d (%v)", name, len(v.Children), c.ran, err)
+		}
+		pickyMended.Store(true)
+		n, err := workflow.RunInline(bg, top, "x", opts...)
+		if err != nil || n != len(c.names) || len(ran) != len(c.names) {
+			t.Errorf("%s, mended: %d done and %v ran (%v)", name, n, ran, err)
+		}
+		for who, times := range ran {
+			if times != 1 {
+				t.Errorf("%s: the body of %s ran %d times", name, who, times)
+			}
+		}
+	}
+}
+
+// A Call whose input the child cannot read makes no run for it.
+func TestInlineCallWithAnUnreadableInputStartsNothing(t *testing.T) {
+	pickyMended.Store(false)
+	kid := workflow.Define("kid", func(workflow.Ctx, pickyIn) (string, error) { return "ran", nil })
+	top := workflow.Define("top", func(ctx workflow.Ctx, _ string) (string, error) {
+		return workflow.Call(ctx, "kid", kid, pickyIn{"bad"})
+	})
+	st := journal.NewMemoryJournal()
+	_, err := workflow.RunInline(bg, top, "x", workflow.Store(st), workflow.RunIDOf("r"))
+	v, verr := st.View(bg, "r")
+	if !errors.Is(err, workflow.ErrChanged) || !errors.Is(err, workflow.ErrDecode) || verr != nil || len(v.Children) != 0 {
+		t.Errorf("%v with %d children (%v), want ErrChanged for an input nobody reads and none", err, len(v.Children), verr)
+	}
+}
 
 // A run that stopped on bytes it cannot read matches ErrDecode, and so does
 // every run above it that stopped because of it.
