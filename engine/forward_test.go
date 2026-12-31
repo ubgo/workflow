@@ -365,17 +365,14 @@ func TestForwardRefundWaitsBelowADetachedPayment(t *testing.T) {
 	b := newBank()
 	var phase atomic.Int32
 	sig := workflow.NewSignal[in]("go")
-	act := func(name string, fn func(string)) keyedFn {
-		return keyedFn{name, func(ctx context.Context, v in) (out, error) { k, _ := workflow.CallKey(ctx); fn(k); return out{}, nil }}
-	}
 	back := workflow.Define("re-back", func(ctx workflow.Ctx, v in) (out, error) {
 		if _, err := workflow.Wait(ctx, "bank-open", sig); err != nil {
 			return out{}, err
 		}
-		return workflow.Do(ctx, "back", act("back", b.void), v)
+		return workflow.Do(ctx, "back", bankAct("back", b.void), v)
 	}, workflow.Accepts(sig))
 	pay := workflow.Define("re-pay", func(ctx workflow.Ctx, v in) (out, error) {
-		if _, err := workflow.Do(ctx, "card", act("card", b.charge), v); err != nil {
+		if _, err := workflow.Do(ctx, "card", bankAct("card", b.charge), v); err != nil {
 			return out{}, err
 		}
 		paid, _ := workflow.LastCall(ctx)
