@@ -956,13 +956,11 @@ exit 0
 1|reset from charge#0, attempt 3
 1|to do just this: the same command with --seen m1 instead of --preview
 1|still running: child pay#0 may still act
-1|still running: 1 of its children, which you may not see. What they do with no key until they have stopped may be done a second time, and nobody is asked: ask someone who may see them to cancel them, or wait until they end, and look again
 1|RUNS AGAIN  KIND  WAS     NEW KEY     NOTE
 1|charge#0    do    failed  charge#0/2  depends on a#0,b#0; equal to c#0; another key than before; takes signal go#0; outcome unknown; sent again with no key to dedupe it
 1|mail#0      do    done    -           -
 1|kept: a#0, b#0
 1|note: the child stays
-1|note: 2 more to know before this reset is about runs you may not see: ask someone who may
 1|did: pay#0: given back by refund#0
 1|did: 3 more, in runs you may not see
 1|unknown outcome (older attempts): ship#0
@@ -972,13 +970,15 @@ $ workflow --json reset r_1 --from charge#0 --preview
 exit 0
 1|{"run":{"attempt":2,"generation":5},"mark":"m1","from":"charge#0","attempt":3,
 1|"again":[{"key":"charge#0","kind":"do","status":"failed","newKey":"charge#0/2","raisesKey":true,"dependsOn":["a#0","b#0"],"equalTo":["c#0"],"signal":"go#0","unknown":true,"noKey":true},{"key":"mail#0","kind":"do","status":"done"}],
-1|"kept":["a#0","b#0"],"notes":["child pay#0 may still act","the child stays"],"stillRunning":2,"notesHidden":2,"unknown":["ship#0"],"raises":["charge"],"effects":[{"name":"pay#0","state":"given back","by":"refund#0"}],"effectsHidden":3}
+1|"kept":["a#0","b#0"],"notes":["child pay#0 may still act","the child stays"],"stillRunning":1,"unknown":["ship#0"],"raises":["charge"],"effects":[{"name":"pay#0","state":"given back","by":"refund#0"}],"effectsHidden":3}
 $ workflow reset r_2 --from ~start --dry-run --next-key a#0 --next-key b#0 --keep-done --drop-signals
 > GET /runs/r_2/reset-plan?drop_signals=true&from=~start&keep_done=true&next_key=a%230&next_key=b%230
 exit 0
 1|reset from ~start, attempt 2
 1|to do just this: the same command with --seen m2 instead of --preview
+1|still running: 1 of its children, which you may not see. What they do with no key until they have stopped may be done a second time, and nobody is asked: ask someone who may see them to cancel them, or wait until they end, and look again
 1|RUNS AGAIN  KIND  WAS  NEW KEY  NOTE
+1|note: 2 more to know before this reset is about runs you may not see: ask someone who may
 $ workflow reset r_4 --from ~start --preview
 > GET /runs/r_4/reset-plan?from=~start
 exit 1
