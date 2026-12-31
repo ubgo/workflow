@@ -86,7 +86,7 @@ func (e *Engine) startOnce(ctx context.Context, req workflow.StartRequest, origi
 	if len(cs) != 1 {
 		return ref, false, fmt.Errorf("engine: the backend answered one start with %d runs", len(cs))
 	}
-	e.wake.Notify()
+	e.wake.notify()
 	c := cs[0]
 	ref.ID = c.ID
 	if !c.Existing {

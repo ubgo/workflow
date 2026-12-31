@@ -28,7 +28,7 @@ func (e *Engine) SetLimit(ctx context.Context, key string, l backend.Limit) erro
 	if err := lim.SetLimit(ctx, key, l); err != nil {
 		return err
 	}
-	e.wake.Notify()
+	e.wake.notify()
 	return nil
 }
 

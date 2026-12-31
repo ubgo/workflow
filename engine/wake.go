@@ -19,13 +19,13 @@ type waker struct {
 
 func newWaker() *waker { return &waker{ch: make(chan struct{})} }
 
-// C is closed at the next change.
-func (w *waker) C() <-chan struct{} {
+// changed is closed at the next change.
+func (w *waker) changed() <-chan struct{} {
 	ch, _ := w.next()
 	return ch
 }
 
-// next is C, with how many changes came before the one it waits for.
+// next is changed, with how many changes came before the one it waits for.
 func (w *waker) next() (<-chan struct{}, uint64) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -38,8 +38,8 @@ func (w *waker) count() uint64 {
 	return n
 }
 
-// Notify wakes everyone waiting on C.
-func (w *waker) Notify() {
+// notify wakes everyone waiting on changed.
+func (w *waker) notify() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.n++
@@ -50,7 +50,7 @@ func (w *waker) Notify() {
 // Wake wakes this process's workers and Idle waiters at once, as a local
 // start does: for an app that started a run in its own transaction
 // (StartTx) and has committed it.
-func (e *Engine) Wake() { e.wake.Notify() }
+func (e *Engine) Wake() { e.wake.notify() }
 
 // listen runs the backend's notifier until ctx ends. A failure, a panic
 // included, is logged and Listen is called again after one poll.

@@ -177,7 +177,7 @@ func (e *Engine) setPaused(ctx context.Context, t backend.PauseTarget, paused bo
 	if err := p.SetPaused(ctx, t, paused); err != nil {
 		return err
 	}
-	e.wake.Notify()
+	e.wake.notify()
 	return nil
 }
 
@@ -272,7 +272,7 @@ func (e *Engine) Move(ctx context.Context, ref workflow.RunRef, version int) err
 	if err := mv.Move(ctx, row.ID, version); err != nil {
 		return err
 	}
-	e.wake.Notify()
+	e.wake.notify()
 	return nil
 }
 
@@ -288,7 +288,7 @@ func (e *Engine) MoveMatching(ctx context.Context, f backend.MoveFilter, version
 	}
 	moved, err := mv.MoveMatching(ctx, f, version, n)
 	if moved > 0 {
-		e.wake.Notify()
+		e.wake.notify()
 	}
 	return moved, err
 }

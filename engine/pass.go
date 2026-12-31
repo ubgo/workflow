@@ -251,7 +251,7 @@ func (p *pass) settle(ctx context.Context, k *keeper, res journal.PassResult) jo
 		p.after = func() { p.e.tooManyLeft(ctx, p.id, set, err) }
 		return journal.Observed{Left: journal.PassSettleFailed}
 	}
-	p.e.wake.Notify()
+	p.e.wake.notify()
 	p.then = cs
 	wrote, ok := journal.ChangeOf(cs, p.id)
 	switch {
@@ -335,7 +335,7 @@ func (p *pass) lateBack(ctx context.Context) journal.Observed {
 	p.e.logf(slog.LevelWarn, "the lease ran out before the body began: the run goes back", "run", p.id, "flow", p.c.Row.Flow)
 	cs, err := p.handBack(ctx, 0, nil)
 	if err == nil {
-		p.e.wake.Notify()
+		p.e.wake.notify()
 	}
 	p.then = cs
 	c, ok := journal.ChangeOf(cs, p.id)

@@ -61,7 +61,7 @@ func call[T any](ctx context.Context, e *Engine, what string, fn func(context.Co
 // wrote wakes this process and tells the observers what a committed write
 // changed.
 func (e *Engine) wrote(cs []journal.Change) {
-	e.wake.Notify()
+	e.wake.notify()
 	e.noticeChanges(cs, "")
 }
 

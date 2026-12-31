@@ -263,7 +263,7 @@ func (e *Engine) createTick(ctx context.Context, d workflow.ScheduleDef, t time.
 		return "", false, fmt.Errorf("engine: the backend answered one tick with %d runs", len(cs))
 	}
 	e.noticeCreated([]backend.NewRun{nr}, cs)
-	e.wake.Notify()
+	e.wake.notify()
 	return cs[0].ID, cs[0].Existing, nil
 }
 

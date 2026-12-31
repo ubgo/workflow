@@ -40,7 +40,7 @@ func (w *Worker) Start(ctx context.Context) error {
 		w.mu.Lock()
 		w.state.ended = true
 		w.mu.Unlock()
-		w.looped.Notify() // an Idle waiting on this worker returns
+		w.looped.notify() // an Idle waiting on this worker returns
 	}()
 	hk := housekeeping{next: w.e.opt.clock.Now().Add(housekeepEvery), unserved: map[versionKey]bool{}, blocked: map[string]bool{}}
 	for {
@@ -84,7 +84,7 @@ func (w *Worker) park() {
 	w.mu.Lock()
 	w.state.parked = true
 	w.mu.Unlock()
-	w.looped.Notify()
+	w.looped.notify()
 }
 
 // begin checks the worker and writes its schedules, once.
@@ -117,7 +117,7 @@ func (w *Worker) begin(ctx context.Context) error {
 		w.mu.Lock()
 		w.state.started, w.state.ended = false, true
 		w.mu.Unlock()
-		w.looped.Notify()
+		w.looped.notify()
 	}
 	return err
 }
@@ -217,7 +217,7 @@ func (w *Worker) step(ctx context.Context) (found bool) {
 	w.state.quiet = n == 0 && !ended && fired == 0 && err == nil && idle
 	full := w.state.running >= w.opt.slots
 	w.mu.Unlock()
-	w.looped.Notify()
+	w.looped.notify()
 	return (n > 0 || fired > 0) && !full
 }
 
@@ -282,7 +282,7 @@ func (w *Worker) passEnded() {
 	w.mu.Lock()
 	w.state.running--
 	// under the lock, with the count: Idle never sees one without the other
-	w.freed.Notify()
+	w.freed.notify()
 	w.mu.Unlock()
 	w.passes.Done()
 }
@@ -313,7 +313,7 @@ func (w *Worker) waitPasses(ctx context.Context) {
 	for {
 		w.mu.Lock()
 		idle := w.state.running == 0 && w.state.claiming == 0
-		freed, looped := w.freed.C(), w.looped.C()
+		freed, looped := w.freed.changed(), w.looped.changed()
 		w.mu.Unlock()
 		if idle {
 			return

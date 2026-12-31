@@ -64,7 +64,7 @@ func (s *starter) StartChildren(ctx context.Context, req journal.SpawnRequest) e
 		}
 		made += len(part)
 		s.e.noticeCreated(part, cs)
-		s.e.wake.Notify()
+		s.e.wake.notify()
 		for i, c := range cs {
 			if c.Stopping && stopping == "" {
 				stopping = part[i].Key
@@ -229,6 +229,6 @@ func (s *starter) CancelChild(ctx context.Context, child journal.ChildRef, at jo
 	if err != nil {
 		return fmt.Errorf("cancel child %s: %w", row.ID, err)
 	}
-	s.e.wake.Notify()
+	s.e.wake.notify()
 	return nil
 }

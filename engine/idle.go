@@ -18,7 +18,7 @@ import (
 // with no version yet wait for a deploy, and Idle does not wait for them.
 // With several workers, use Engine.Idle.
 func (w *Worker) Idle(ctx context.Context) error {
-	w.e.wake.Notify()
+	w.e.wake.notify()
 	_, err := w.idle(ctx)
 	return err
 }
@@ -30,7 +30,7 @@ func (w *Worker) Idle(ctx context.Context) error {
 // wake it: a wake too many would leave a look under way when idle returns.
 func (w *Worker) idle(ctx context.Context) (saw uint64, err error) {
 	for {
-		looped := w.looped.C() // before the state is read: no change is missed
+		looped := w.looped.changed() // before the state is read: no change is missed
 		w.mu.Lock()
 		s := w.state
 		wakes := w.e.wake.count()
@@ -42,7 +42,7 @@ func (w *Worker) idle(ctx context.Context) (saw uint64, err error) {
 		case parked && s.quiet:
 			return wakes, nil
 		case parked && s.running == 0: // the look failed, or ended runs itself; on a fake clock no poll comes
-			w.e.wake.Notify()
+			w.e.wake.notify()
 		}
 		select {
 		case <-ctx.Done():
@@ -62,7 +62,7 @@ func (w *Worker) idle(ctx context.Context) (saw uint64, err error) {
 func (e *Engine) Idle(ctx context.Context) error {
 	for {
 		before := e.moves.Load()
-		e.wake.Notify()
+		e.wake.notify()
 		e.mu.Lock()
 		ws := slices.Clone(e.workers)
 		e.mu.Unlock()

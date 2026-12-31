@@ -91,7 +91,7 @@ func (e *Engine) Wait(ctx context.Context, ref workflow.RunRef) (workflow.Outcom
 	// real time, as lookGap: it paces reads, and a test's clock may stand still
 	began := time.Now()
 	for {
-		wake, looked := e.wake.C(), time.Now()
+		wake, looked := e.wake.changed(), time.Now()
 		row, err := e.target(ctx, ref, "wait for the result")
 		if err != nil {
 			return workflow.Outcome{}, err
