@@ -349,7 +349,7 @@ func TestForwardPlanOfAnUndoingRunSkipsEarlierChildren(t *testing.T) {
 		Children: []ChildLink{{Run: "sub", Record: "sub#0", Identity: "s"}}}}
 	sub := View{Run: "sub", Key: "s", Status: RunCancelled, Instance: "x", Generation: 1, Attempt: 1, Records: []Record{rec(1, "back#0", StatusDone)}}
 	_, err := PlanReset(v, ResetRequest{From: "how#0"}, reader(map[RunID]View{"sub": sub}))
-	what, _ := unrepeatable(reader(map[RunID]View{"sub": sub}), "sub", "sub#0")
+	what, _ := effectBelowWithoutKey(reader(map[RunID]View{"sub": sub}), "sub", "sub#0")
 	if err == nil && what != "" {
 		t.Errorf("the plan says yes, and the write that starts sub#0 will stop: %s", what)
 	}

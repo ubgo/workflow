@@ -240,7 +240,7 @@ func (st *RunState) view() View {
 		p := *st.Parent
 		v.Parent = &p
 	}
-	v.BodyKey, v.BodyEnd = st.ran(false)
+	v.BodyKey, v.BodyEnd = st.bodyOutcome(false)
 	v.BodyKeyed = st.BodyKeyed && !st.BodyUnsure
 	for k, c := range st.Calls {
 		if c.Input != nil {
@@ -469,7 +469,7 @@ func (st *RunState) reclaim(again bool, now time.Time) {
 		for _, c := range st.Calls {
 			moved = append(moved, c)
 		}
-		st.past(moved, nil)
+		st.archive(moved, nil)
 		st.Calls = nil
 	}
 }

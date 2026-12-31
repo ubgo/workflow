@@ -75,7 +75,7 @@ func (p *pass) run(ctx context.Context) {
 	end := journal.Observed{Left: journal.PassGaveBack}
 	defer func() { p.emit(end); p.others() }()
 	if !p.holding(ctx, func() { p.notify(journal.Observed{Status: journal.RunRunning}) }) {
-		if c, ok := journal.Of(p.then, p.id); ok && c.Status == journal.RunCancelled {
+		if c, ok := journal.ChangeOf(p.then, p.id); ok && c.Status == journal.RunCancelled {
 			end = p.settled(c) // asked to cancel meanwhile: the give-back ended it, as in settle
 		}
 		return
@@ -113,7 +113,7 @@ func (p *pass) others() {
 // That it ended cancelled instead is.
 func (p *pass) gaveBack(cs []journal.Change) {
 	own := p.id
-	if c, ok := journal.Of(cs, p.id); ok && c.Status == journal.RunCancelled {
+	if c, ok := journal.ChangeOf(cs, p.id); ok && c.Status == journal.RunCancelled {
 		own = ""
 	}
 	p.e.noticeChanges(cs, own)
@@ -224,7 +224,7 @@ func (p *pass) settle(ctx context.Context, k *keeper, res journal.PassResult) jo
 	}
 	p.e.wake.Notify()
 	p.then = cs
-	wrote, ok := journal.Of(cs, p.id)
+	wrote, ok := journal.ChangeOf(cs, p.id)
 	switch {
 	case set.Abandon && ok && wrote.Status == journal.RunCancelled: // asked to cancel meanwhile: the give-back ended it
 	case set.Abandon && stopped:
@@ -305,7 +305,7 @@ func (p *pass) lateBack(ctx context.Context) journal.Observed {
 		p.e.wake.Notify()
 	}
 	p.then = cs
-	c, ok := journal.Of(cs, p.id)
+	c, ok := journal.ChangeOf(cs, p.id)
 	switch {
 	case errors.Is(err, journal.ErrLeaseLost):
 		return journal.Observed{Left: journal.PassLeaseLost}

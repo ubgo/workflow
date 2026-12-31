@@ -71,7 +71,7 @@ func startChild(tx Tx, st *RunState, req BeginRequest) (*childStart, error) {
 		c.b.Stopping = stopping
 	}
 	if !repeat { // it was said
-		if err := c.tellItems(req.Now); err != nil {
+		if err := c.noteDroppedItems(req.Now); err != nil {
 			return nil, err
 		}
 	}
@@ -169,7 +169,7 @@ func (c *childStart) again() error {
 	if err := startAgain(c.tx, c.st, c.req); err != nil {
 		return err
 	}
-	if err := c.tell(c.req.Now); err != nil {
+	if err := c.noteOtherInput(c.req.Now); err != nil {
 		return err
 	}
 	if c.req.Refused == nil {
@@ -193,7 +193,7 @@ func (c *childStart) create() (err error) {
 	if c.st, err = create(c.tx, c.req); err != nil {
 		return err
 	}
-	return c.tell(c.req.Now)
+	return c.noteOtherInput(c.req.Now)
 }
 
 // asked settles what only a start that runs a body asks for: that the input

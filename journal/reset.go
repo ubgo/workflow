@@ -130,7 +130,7 @@ func (st *RunState) declined(seq int64) []string {
 // current stretch, with the signals the library sent it. A signal from
 // outside that a moved wait took goes along when drop is set, and is kept
 // again otherwise, as is a child's end that a moved wait took. The body that
-// ran goes along (trace.go); going says that it continues as new.
+// ran goes along (bodyOutcome); going says that it continues as new.
 func (st *RunState) moveFrom(seq int64, drop, going bool, children []ChildLink, now time.Time) *PastState {
 	called := st.called()
 	var moved []*Stored
@@ -167,9 +167,9 @@ func (st *RunState) moveFrom(seq int64, drop, going bool, children []ChildLink, 
 	if offered {
 		st.sortSignals()
 	}
-	p := st.past(moved, children)
+	p := st.archive(moved, children)
 	p.Declines = st.declinesOf(moved)
-	if key, end := st.ran(going); end != "" {
+	if key, end := st.bodyOutcome(going); end != "" {
 		p.BodyKey, p.BodyEnd, p.BodyKeyed, p.Called = key, end, st.BodyKeyed && !st.BodyUnsure, called
 		if len(moved)+len(children) == 0 { // the body is all there is to keep
 			st.Past = append(st.Past, p)

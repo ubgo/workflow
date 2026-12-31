@@ -9,10 +9,10 @@ import (
 // This file names what a reset, a refusal and a run page speak of: the calls of a
 // generation and the items of a Spawn.
 
-// place is a record's name among those of a child: in one that continued as new
-// each generation numbers its calls from 0, so the name says which, counted
-// from 1 ("g1/charge#0").
-func place(generations, generation int, key string) string {
+// callName is a record's name among those of a child. In a run that continued as
+// new each generation numbers its calls from 0, so the name says which one it is
+// of, counted from 1 ("g1/charge#0").
+func callName(generations, generation int, key string) string {
 	if generations <= 1 {
 		return key
 	}

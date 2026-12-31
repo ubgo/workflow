@@ -28,7 +28,7 @@ func (f *fixture) told(write func() []journal.Change, runs ...workflow.RunID) {
 	changed := 0
 	for _, id := range runs {
 		r := f.get(id)
-		c, ok := journal.Of(cs, id)
+		c, ok := journal.ChangeOf(cs, id)
 		want := r.Status != was[id] && r.Status != journal.RunRunning
 		switch {
 		case ok != want:
@@ -165,7 +165,7 @@ func changesOfContinue(t *testing.T, h Harness) {
 	cs, err := f.be.Settle(f.ctx, c.Lease, journal.Settlement{Run: id, Status: journal.RunQueued,
 		Continue: &journal.Continue{Input: []byte(`{"n":2}`), Codec: journal.JSONCodec, Instance: "i_next"}})
 	f.no("continue", err)
-	got, ok := journal.Of(cs, id)
+	got, ok := journal.ChangeOf(cs, id)
 	if !ok || len(cs) != 1 || got.Next != "i_next" || got.Instance != c.Row.Instance || got.Generation != 1 || got.Status != journal.RunQueued || got.Was != journal.RunRunning {
 		t.Fatalf("a continue answered %+v", cs)
 	}

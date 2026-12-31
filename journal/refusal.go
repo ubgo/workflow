@@ -18,7 +18,7 @@ type question struct {
 type questionKind int
 
 const (
-	askLeft questionKind = iota // something stands or may, and nothing speaks for it
+	askLeft questionKind = iota // something stands or may, and no compensation covers it
 	askLive                     // a run below may still act
 )
 
@@ -44,13 +44,13 @@ func (p *ResetPlan) refusal() error {
 	if len(p.asks) == 0 {
 		return nil
 	}
-	return fmt.Errorf("%w: %s", ErrMisuse, p.wayOn(""))
+	return fmt.Errorf("%w: %s", ErrMisuse, p.answerRequest(""))
 }
 
-// wayOn asks all the questions at once and answers them in one request: followed
-// one by one, each answer would drop the one before. run is the run to reset, ""
+// answerRequest is all the questions in words, and the one request that answers
+// them: followed one by one, each answer would drop the one before. run is the run to reset, ""
 // for the one the reader is resetting.
-func (p *ResetPlan) wayOn(run RunID) string {
+func (p *ResetPlan) answerRequest(run RunID) string {
 	what := map[questionKind][]string{}
 	var next []string
 	for _, q := range p.asks {

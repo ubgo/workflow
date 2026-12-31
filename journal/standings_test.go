@@ -81,7 +81,7 @@ func TestStandingsBelow(t *testing.T) {
 			"kid": {Run: "kid", Status: status, Attempt: 1, Generation: 1, Records: []Record{does("a#0", "i/a")}},
 		}
 		var got []string
-		err := standings(func(id RunID) (View, error) { return runs[id], nil }, "top", "top", word{}, false, func(s Standing) error {
+		err := standings(func(id RunID) (View, error) { return runs[id], nil }, "top", "top", compensationClaim{}, false, func(s Standing) error {
 			if s.Live {
 				got = append(got, fmt.Sprint(s.Run, " live"))
 			} else {

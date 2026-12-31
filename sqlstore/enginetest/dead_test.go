@@ -113,7 +113,7 @@ func TestAnyClaimEndsACancelledDeadRun(t *testing.T) {
 				}
 				r.clk.Advance(21 * time.Second)
 				cs := r.other(tc.max)
-				if ch, ok := journal.Of(cs, c.Row.ID); len(cs) != 1 || !ok || ch.Was != journal.RunRunning || ch.Status != journal.RunCancelled {
+				if ch, ok := journal.ChangeOf(cs, c.Row.ID); len(cs) != 1 || !ok || ch.Was != journal.RunRunning || ch.Status != journal.RunCancelled {
 					t.Fatalf("the claim answers %+v, want the dead run cancelled", cs)
 				}
 				if a, b := r.status(c.Row.ID), r.status(alone.Row.ID); a != journal.RunCancelled || b != journal.RunRunning {
@@ -199,8 +199,8 @@ func TestClaimEndsAFamilyOfTheDead(t *testing.T) {
 		for range cap(answers) {
 			all = append(all, <-answers...)
 		}
-		k, okK := journal.Of(all, kid.Row.ID)
-		p, okP := journal.Of(all, parent)
+		k, okK := journal.ChangeOf(all, kid.Row.ID)
+		p, okP := journal.ChangeOf(all, parent)
 		if len(all) != 2 || !okK || !okP || k.Status != journal.RunCancelled || p.Status != journal.RunQueued {
 			t.Fatalf("four claims answer %+v; want the child cancelled and its parent queued, once", all)
 		}

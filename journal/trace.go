@@ -15,9 +15,9 @@ const (
 	BodyUnknown BodyEnd = "unknown" // it may have done its work
 )
 
-// ran is the body of the run's current stretch: its key and how it ended, ""
-// when no worker began it. going says the generation continues.
-func (st *RunState) ran(going bool) (key string, end BodyEnd) {
+// bodyOutcome is the body of the run's current stretch: its key and how it ended,
+// "" when no worker began it. going says the generation continues.
+func (st *RunState) bodyOutcome(going bool) (key string, end BodyEnd) {
 	if st.BodyStarted.IsZero() {
 		return "", ""
 	}

@@ -205,8 +205,8 @@ func (st *RunState) taker(signal string) *Record {
 	return nil
 }
 
-// past moves records and children to the history of the current stretch.
-func (st *RunState) past(recs []*Stored, children []ChildLink) *PastState {
+// archive moves records and children to the history of the current stretch.
+func (st *RunState) archive(recs []*Stored, children []ChildLink) *PastState {
 	p := &PastState{Instance: st.Instance, Generation: st.Generation, Attempt: st.Attempt, Records: recs, Children: children}
 	if len(recs)+len(children) > 0 {
 		st.Past = append(st.Past, p)

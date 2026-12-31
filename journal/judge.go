@@ -16,21 +16,21 @@ import (
 // of a reset and the write that starts a child ask the same questions here, of
 // the same facts; the write wins, since it comes last.
 
-// madeRun is a run a call had: the call as it was then.
-type madeRun struct {
+// childRun is a run a call had: the call as it was then.
+type childRun struct {
 	run  RunID
 	call Record
 	part Stretch
 }
 
-// made are the runs the run's calls ever had under one child identity, the
-// newest first.
-func (v View) made(identity string) []madeRun {
-	var out []madeRun
+// runsFor are the runs that the calls of this run ever started under one child
+// identity, the newest first.
+func (v View) runsFor(identity string) []childRun {
+	var out []childRun
 	for _, s := range v.stretches() {
 		for _, l := range slices.Backward(s.Children) {
-			if l.Identity == identity && !slices.ContainsFunc(out, func(m madeRun) bool { return m.run == l.Run }) {
-				out = append(out, madeRun{l.Run, s.record(l.Record), s})
+			if l.Identity == identity && !slices.ContainsFunc(out, func(m childRun) bool { return m.run == l.Run }) {
+				out = append(out, childRun{l.Run, s.record(l.Record), s})
 			}
 		}
 	}
@@ -80,12 +80,12 @@ func (v View) asksOf(r Record, identity string) bool {
 // replace asks about every run a call had under an identity, for a new child in
 // their place. A yes given for one holds while nothing of it changed.
 func (w *childWalk) replace(parent View, identity, at string) error {
-	for _, m := range parent.made(identity) {
-		above := parent.word(m.call, m.part)
+	for _, m := range parent.runsFor(identity) {
+		above := parent.claimOn(m.call, m.part)
 		if m.call.Compensates != "" { // what its last attempt did belongs to the effect it undid
-			above = word{said: true, always: true}
+			above = compensationClaim{made: true, inherited: true}
 		}
-		asks, waits, err := leftBehind(w.read, m.run, at, w.call, above, !w.write)
+		asks, waits, err := questionsAbout(w.read, m.run, at, w.call, above, !w.write)
 		if err != nil {
 			return err
 		}
@@ -102,13 +102,13 @@ func (w *childWalk) replace(parent View, identity, at string) error {
 	return nil
 }
 
-// leftBehind asks about a child that would become a new one while something it
-// did stands or may and no word speaks for it: the new child would make that a
-// second time under a key of its own. A Run does not count, since every attempt
+// questionsAbout asks about a child that would become a new one while something
+// it did stands or may and no compensation covers it: the new child would make
+// that a second time under a key of its own. A Run does not count, since every attempt
 // makes it again, nor what a later attempt reached. A run that was asked to stop
 // is waited for. call is what NextKey names; stops says that the child is asked
 // to stop before the call is made again.
-func leftBehind(read ReadRun, run RunID, at, call string, above word, stops bool) (asks []question, waits []RunID, err error) {
+func questionsAbout(read ReadRun, run RunID, at, call string, above compensationClaim, stops bool) (asks []question, waits []RunID, err error) {
 	err = standings(read, run, at, above, stops, func(s Standing) error {
 		where := fmt.Sprintf("child %s (%s)", s.Path, s.Run)
 		q := question{kind: askLeft, next: call}
@@ -127,7 +127,7 @@ func leftBehind(read ReadRun, run RunID, at, call string, above word, stops bool
 		case s.Body():
 			q.what = fmt.Sprintf("the body of %s ran in attempt %d and saved no call", where, s.Attempt)
 		default:
-			q.what = fmt.Sprintf("%s made %s in attempt %d", where, place(s.Generations, s.Generation, s.Record.Key), s.Attempt)
+			q.what = fmt.Sprintf("%s made %s in attempt %d", where, callName(s.Generations, s.Generation, s.Record.Key), s.Attempt)
 		}
 		asks = append(asks, q)
 		return nil
@@ -174,7 +174,7 @@ func (st *RunState) accept(read ReadRun, runs []RunID) error {
 // of, and in the runs below them: the new child makes it a second time, under a
 // key of its own.
 func (p *ResetPlan) repeats(v View, read ReadRun, identity, at string) error {
-	for _, m := range v.made(identity) {
+	for _, m := range v.runsFor(identity) {
 		p.accept = append(p.accept, m.run)
 		if yes := v.Accepted[m.run]; yes != "" {
 			if now, err := standsNow(read, m.run); err != nil {
@@ -184,13 +184,13 @@ func (p *ResetPlan) repeats(v View, read ReadRun, identity, at string) error {
 			}
 		}
 		told := map[string]bool{}
-		if err := standings(read, m.run, at, v.word(m.call, m.part), true, func(s Standing) error {
+		if err := standings(read, m.run, at, v.claimOn(m.call, m.part), true, func(s Standing) error {
 			say := func(what string, a ...any) {
 				p.Notes = append(p.Notes, fmt.Sprintf("child %s becomes a new one: %s", s.Path, fmt.Sprintf(what, a...)))
 			}
 			what := "what its body did"
 			if !s.Body() {
-				what = place(s.Generations, s.Generation, s.Record.Key)
+				what = callName(s.Generations, s.Generation, s.Record.Key)
 			}
 			switch id := string(s.Run) + "/" + cmp.Or(s.Record.Request, what); {
 			case s.Gone:
@@ -227,11 +227,11 @@ type leftChild struct {
 	left string
 }
 
-// leaves are the children the call had in the newest attempt that made it which
-// goes does not hold for, but only those of which something stands or may, or
+// childrenLeftBehind are the children the call had in the newest attempt that made
+// it, those that goes holds for, but only those of which something stands or may, or
 // that may still act: the first few, and whether there are more. Another input is
 // another request, so nobody is asked (owner, 2026-12-26).
-func (v View) leaves(read ReadRun, call string, goes func(ChildLink) bool) (attempt int, out []leftChild, more bool, err error) {
+func (v View) childrenLeftBehind(read ReadRun, call string, goes func(ChildLink) bool) (attempt int, out []leftChild, more bool, err error) {
 	for _, s := range v.stretches() {
 		if s.Instance != v.Instance || !slices.ContainsFunc(s.Children, func(l ChildLink) bool { return l.Record == call }) {
 			continue
@@ -241,7 +241,7 @@ func (v View) leaves(read ReadRun, call string, goes func(ChildLink) bool) (atte
 			if l.Record != call || !goes(l) {
 				continue
 			}
-			left, err := whatStands(read, l, v.word(r, s))
+			left, err := whatStands(read, l, v.claimOn(r, s))
 			if err != nil {
 				return 0, nil, false, err
 			}
@@ -253,7 +253,7 @@ func (v View) leaves(read ReadRun, call string, goes func(ChildLink) bool) (atte
 			}
 			c := leftChild{run: l.Run, left: left}
 			if r.Kind == KindSpawn {
-				c.item = shortItem(v.as(s).links(r), l.Identity)
+				c.item = shortItem(v.atStretch(s).links(r), l.Identity)
 			}
 			out = append(out, c)
 		}
@@ -277,7 +277,7 @@ func itemsLeft(kids []leftChild, more bool) string {
 // whatStands names the first few things that stand of a child and of those below
 // it. A run that may still act comes first: what it does next is told nowhere
 // else.
-func whatStands(read ReadRun, l ChildLink, above word) (string, error) {
+func whatStands(read ReadRun, l ChildLink, above compensationClaim) (string, error) {
 	var live, out []string
 	err := standings(read, l.Run, "", above, !l.Detached, func(s Standing) error {
 		who := cmp.Or(s.Path, "it")
@@ -294,7 +294,7 @@ func whatStands(read ReadRun, l ChildLink, above word) (string, error) {
 		case s.Word == UndoneDone, s.Reached:
 			return nil
 		}
-		name := place(s.Generations, s.Generation, s.Record.Key)
+		name := callName(s.Generations, s.Generation, s.Record.Key)
 		if s.Path != "" {
 			name = s.Path + "/" + name
 		}
@@ -326,7 +326,7 @@ func (c *childStart) judge() (wait bool, err error) {
 	if c.st == nil && c.parent.Declines[id] == 0 { // it replaces nothing
 		return false, nil
 	}
-	if err := c.forward(); err != nil {
+	if err := c.checkForwardOnly(); err != nil {
 		return false, err
 	}
 	a, _ := ParseAddress(c.req.Parent.Address)
@@ -366,7 +366,7 @@ func (c *childStart) judge() (wait bool, err error) {
 	}
 	v := c.parent.view()
 	if c.req.Parent.Size > 0 {
-		call := v.part(v.Generation, v.Attempt).record(a.Key)
+		call := v.stretchOf(v.Generation, v.Attempt).record(a.Key)
 		if p, err = ask(a.Key + "/" + shortItem(v.links(call), id)); err != nil {
 			return false, err
 		}
@@ -384,12 +384,12 @@ func (c *childStart) judge() (wait bool, err error) {
 			all.asks = append(all.asks, q)
 		}
 	}
-	return false, fmt.Errorf("%w: %s", ErrUnsettled, all.wayOn(c.parent.Run))
+	return false, fmt.Errorf("%w: %s", ErrUnsettled, all.answerRequest(c.parent.Run))
 }
 
-// instead is the request that makes a new child in place of one the run waits
-// on: whatever that child asks, its parent can have everything in it made again.
-func (st *RunState) instead(tx Tx, child RunID) (string, error) {
+// replacementAdvice is the request that makes a new child in place of one the run
+// waits on: whatever that child asks, its parent can have everything in it made again.
+func (st *RunState) replacementAdvice(tx Tx, child RunID) (string, error) {
 	v := st.view()
 	i := slices.IndexFunc(v.Children, func(l ChildLink) bool { return l.Run == child })
 	if i < 0 {
@@ -405,7 +405,7 @@ func (st *RunState) instead(tx Tx, child RunID) (string, error) {
 	p, err := PlanReset(v, req, readerOf(tx))
 	switch {
 	case len(p.asks) > 0: // its other calls have questions of their own
-		return "; or, for the parent: " + p.wayOn(st.Run), nil
+		return "; or, for the parent: " + p.answerRequest(st.Run), nil
 	case errors.Is(err, ErrMisuse):
 		return "", nil
 	case err != nil:
@@ -414,16 +414,16 @@ func (st *RunState) instead(tx Tx, child RunID) (string, error) {
 	return fmt.Sprintf("; or reset run %s from %s with %s, which makes a new child that does everything in this one again under new keys", st.Run, p.From, p.naming(nil)), nil
 }
 
-// tell writes on both pages that the call was made with another input than
-// before, when something of the child it had then stands or may.
-func (c *childStart) tell(now time.Time) error {
+// noteOtherInput writes on both pages that the call was made with another input
+// than before, when something of the child it had then stands or may.
+func (c *childStart) noteOtherInput(now time.Time) error {
 	a, _ := ParseAddress(c.req.Parent.Address)
 	if c.req.Parent.Size > 0 || !c.madeBefore(a) {
 		return nil
 	}
 	v := c.parent.view()
 	v.Children = nil // but for this start
-	attempt, kids, _, err := v.leaves(readerOf(c.tx), a.Key, func(l ChildLink) bool { return l.Identity != c.req.Parent.Identity })
+	attempt, kids, _, err := v.childrenLeftBehind(readerOf(c.tx), a.Key, func(l ChildLink) bool { return l.Identity != c.req.Parent.Identity })
 	if err != nil || len(kids) == 0 {
 		return err
 	}
@@ -433,9 +433,10 @@ func (c *childStart) tell(now time.Time) error {
 	return nil
 }
 
-// tellItems writes on the parent's page, with the start that completes a Spawn's
-// list, in whatever order its items start, what stands of the items that only the list of the attempt before had.
-func (c *childStart) tellItems(now time.Time) error {
+// noteDroppedItems writes on the parent's page, with the start that completes a
+// Spawn's list, in whatever order its items start, what stands of the items
+// that only the list of the attempt before had.
+func (c *childStart) noteDroppedItems(now time.Time) error {
 	a, _ := ParseAddress(c.req.Parent.Address)
 	if c.req.Parent.Size == 0 || c.b.Stopping || !c.madeBefore(a) {
 		return nil
@@ -452,7 +453,7 @@ func (c *childStart) tellItems(now time.Time) error {
 	}
 	v := c.parent.view()
 	v.Children = nil
-	attempt, kids, more, err := v.leaves(readerOf(c.tx), a.Key, func(l ChildLink) bool {
+	attempt, kids, more, err := v.childrenLeftBehind(readerOf(c.tx), a.Key, func(l ChildLink) bool {
 		return !slices.ContainsFunc(list, func(n ChildLink) bool { return n.Record == a.Key && n.Identity == l.Identity })
 	})
 	if err != nil || len(kids) == 0 {

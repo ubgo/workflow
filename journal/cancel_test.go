@@ -53,7 +53,7 @@ func TestCancelAnswersForItsCommittedWrite(t *testing.T) {
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			cs, err := journal.NewStore(c.table, journal.StoreOptions{}).Cancel(context.Background(), "r_1", time.Unix(100, 0), false)
-			got, ended := journal.Of(cs, "r_1")
+			got, ended := journal.ChangeOf(cs, "r_1")
 			if ended && (got.Was != journal.RunQueued || got.Status != journal.RunCancelled) || len(cs) > 1 {
 				t.Fatalf("answered %+v", cs)
 			}

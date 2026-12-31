@@ -93,8 +93,8 @@ func (v View) Stands() []Stand {
 // givenBack reports whether an effect of a stretch was: every compensation of
 // it is known done.
 func (v View) givenBack(r Record, s Stretch) bool {
-	w := v.word(r, s)
-	return w.said && !w.unsure
+	w := v.claimOn(r, s)
+	return w.made && !w.uncertain
 }
 
 // matched reports whether the call sent a key that a later answer can be
@@ -126,47 +126,49 @@ func (s RunStatus) live() bool {
 	return s == RunQueued || s == RunRunning || s == RunWaiting || s == RunChanged
 }
 
-// word is a compensation that may speak for what a call did (design 4.7, "What
-// a word speaks for"). The zero word speaks for nothing.
-type word struct {
-	said   bool
-	given  time.Time // when it was first made; of several, the last of them
-	from   time.Time // of several, when the first of them was
-	unsure bool      // nobody knows whether it did its work
-	always bool      // the run is itself one that undid something, so it is judged with that
-	by     string    // the call that says it
-	last   string    // the call that was made at given
+// compensationClaim is what the compensations of a call say of what the call
+// did: that it was given back, or may have been. It covers a run below the call
+// only when that run did nothing after the compensation was made. The zero claim
+// covers nothing.
+type compensationClaim struct {
+	made      bool      // there is such a compensation
+	lastMade  time.Time // when it was first made; of several, the last of them
+	firstMade time.Time // of several, when the first of them was
+	uncertain bool      // nobody knows whether it did its work
+	inherited bool      // the run is itself one that undid something, so it is judged with that
+	by        string    // the call that is the compensation
+	lastBy    string    // the call that was made at lastMade
 }
 
-// word is what the compensations of effect r, a record of stretch s, say.
-func (v View) word(r Record, s Stretch) (w word) {
+// claimOn is what the compensations of effect r, a record of stretch s, say.
+func (v View) claimOn(r Record, s Stretch) (w compensationClaim) {
 	for _, u := range v.undoneBy(r, s) {
-		if !w.said || u.first.After(w.given) {
-			w.given, w.last = u.first, place(v.Generation, u.where, u.Key)
+		if !w.made || u.first.After(w.lastMade) {
+			w.lastMade, w.lastBy = u.first, callName(v.Generation, u.where, u.Key)
 		}
-		if !w.said || u.first.Before(w.from) {
-			w.from = u.first
+		if !w.made || u.first.Before(w.firstMade) {
+			w.firstMade = u.first
 		}
-		if !w.said || u.state == UndoneUnknown && !w.unsure {
-			w.by = place(v.Generation, u.where, u.Key)
+		if !w.made || u.state == UndoneUnknown && !w.uncertain {
+			w.by = callName(v.Generation, u.where, u.Key)
 		}
-		w.said, w.unsure = true, w.unsure || u.state == UndoneUnknown
+		w.made, w.uncertain = true, w.uncertain || u.state == UndoneUnknown
 	}
 	return w
 }
 
-// speaksFor reports whether it may speak for a run: one that ended before the
-// word was given, so nothing of it changed since.
-func (w word) speaksFor(v View) bool {
-	return w.always || w.said && v.Status != RunRunning && !v.LastPass.After(w.given)
+// covers reports whether the claim may hold for a run: for one that ended before
+// the compensation was made, so nothing of it changed since.
+func (w compensationClaim) covers(v View) bool {
+	return w.inherited || w.made && v.Status != RunRunning && !v.LastPass.After(w.lastMade)
 }
 
-// about is the word about what the run itself did, of which it speaks. When the
-// run was at it between two compensations, only the later can have given that
+// forOwnEffects is the claim on what the run itself did, of a run it covers. When
+// the run was at it between two compensations, only the later can have given that
 // back, and nobody can say whether it did.
-func (w word) about(v View) word {
-	if w.said && !w.always && v.LastPass.After(w.from) {
-		w.unsure, w.by = true, w.last
+func (w compensationClaim) forOwnEffects(v View) compensationClaim {
+	if w.made && !w.inherited && v.LastPass.After(w.firstMade) {
+		w.uncertain, w.by = true, w.lastBy
 	}
 	return w
 }
@@ -182,29 +184,28 @@ type Standing struct {
 	Generations int
 	Live, Gone  bool
 	Stopping    bool // Live: it was asked to stop
-	// Word is what the compensation that speaks for it did, its own or one of a
-	// call above: UndoneDone (it was given back), UndoneUnknown (nobody knows),
-	// or "" when none speaks for it.
+	// Word is what the compensation that covers it did, its own or one of a call
+	// above: UndoneDone (it was given back), UndoneUnknown (nobody knows), or ""
+	// when none covers it.
 	Word Undone
 	By   string // the call that is that compensation, by its path; "" without a Word
 }
 
 // Standings calls yield for all that stands or may in the run and in every run
-// below it, the run's own first. A compensation of
-// a call speaks for what the last attempt of its child did, in every generation,
-// and for the last attempt of each run that attempt called too: only of runs that
-// ended before it was made, and never for an effect that its own run tried to
-// give back.
+// below it, the run's own first. A compensation of a call covers what the last
+// attempt of its child did, in every generation, and what the last attempt of each
+// run that attempt called did: only in runs that ended before it was made, and
+// never an effect that its own run tried to give back.
 //
 // A compensating call, and what is below it, is judged with the effect it undid:
 // it is never yielded.
 func Standings(read ReadRun, run RunID, yield func(Standing) error) error {
-	return standings(read, run, "", word{}, false, yield)
+	return standings(read, run, "", compensationClaim{}, false, yield)
 }
 
-// standings is Standings for a run named at, of which the word above it speaks.
+// standings is Standings for a run at the path at, on which above is the claim.
 // stops says that the run is asked to stop with what is above it.
-func standings(read ReadRun, run RunID, at string, above word, stops bool, yield func(Standing) error) error {
+func standings(read ReadRun, run RunID, at string, above compensationClaim, stops bool, yield func(Standing) error) error {
 	v, err := read(run)
 	if errors.Is(err, ErrNotFound) {
 		return yield(Standing{Run: run, Path: at, Gone: true})
@@ -218,24 +219,24 @@ func standings(read ReadRun, run RunID, at string, above word, stops bool, yield
 			return err
 		}
 	}
-	if !above.speaksFor(v) {
-		above = word{}
+	if !above.covers(v) {
+		above = compensationClaim{}
 	}
-	over := func(r Record, s Stretch, above word) word { // what speaks for a call of the run
+	over := func(r Record, s Stretch, above compensationClaim) compensationClaim { // the claim on a call of the run
 		last := s.Attempt == v.Attempt
 		switch {
-		case last && above.always:
+		case last && above.inherited:
 			return above
 		case v.tried(r, s):
-			w := v.word(r, s)
-			if w.said && at != "" {
-				w.by, w.last = at+"/"+w.by, at+"/"+w.last
+			w := v.claimOn(r, s)
+			if w.made && at != "" {
+				w.by, w.lastBy = at+"/"+w.by, at+"/"+w.lastBy
 			}
 			return w
 		case last:
 			return above
 		}
-		return word{}
+		return compensationClaim{}
 	}
 	for _, s := range v.Stands() {
 		r := s.Record
@@ -243,10 +244,10 @@ func standings(read ReadRun, run RunID, at string, above word, stops bool, yield
 			continue
 		}
 		x := Standing{Stand: s, Run: run, Path: at, Generations: v.Generation}
-		switch w := over(r, v.part(s.Generation, s.Attempt), above.about(v)); {
-		case w.unsure:
+		switch w := over(r, v.stretchOf(s.Generation, s.Attempt), above.forOwnEffects(v)); {
+		case w.uncertain:
 			x.Word, x.By = UndoneUnknown, w.by
-		case w.said:
+		case w.made:
 			x.Word, x.By = UndoneDone, w.by
 		}
 		if err := yield(x); err != nil {
@@ -275,9 +276,9 @@ func standings(read ReadRun, run RunID, at string, above word, stops bool, yield
 // pathTo is the path to child l of stretch s, of a run at the path at.
 func (v View) pathTo(at string, s Stretch, l ChildLink) string {
 	r := s.record(l.Record)
-	name := place(v.Generation, s.Generation, r.Key)
+	name := callName(v.Generation, s.Generation, r.Key)
 	if r.Kind == KindSpawn {
-		name += "/" + shortItem(v.as(s).links(r), l.Identity)
+		name += "/" + shortItem(v.atStretch(s).links(r), l.Identity)
 	}
 	if at != "" {
 		name = at + "/" + name
@@ -295,7 +296,7 @@ func (s Stretch) record(key string) Record {
 
 // tried reports whether the run itself made a compensation of effect r, a record
 // of its stretch s, whatever became of it. What it counted as given back its
-// caller did not hear of, so no word of the caller is about it.
+// caller did not hear of, so no claim of the caller covers it.
 func (v View) tried(r Record, s Stretch) bool {
 	return slices.ContainsFunc(v.stretches(), func(x Stretch) bool {
 		return x.Instance == s.Instance && r.Attempt <= x.Attempt && x.Attempt <= s.Attempt &&
@@ -303,8 +304,8 @@ func (v View) tried(r Record, s Stretch) bool {
 	})
 }
 
-// part is the stretch of one attempt in one generation.
-func (v View) part(generation, attempt int) Stretch {
+// stretchOf is the stretch of one attempt in one generation.
+func (v View) stretchOf(generation, attempt int) Stretch {
 	all := v.stretches()
 	return all[slices.IndexFunc(all, func(s Stretch) bool { return s.Generation == generation && s.Attempt == attempt })]
 }
@@ -319,8 +320,9 @@ func (v View) stretches() []Stretch {
 	return out
 }
 
-// as is the run as its stretch s saw its calls and their children.
-func (v View) as(s Stretch) View {
+// atStretch is the run with the calls and children of its stretch s as the current
+// ones.
+func (v View) atStretch(s Stretch) View {
 	v.Instance, v.Generation, v.Attempt, v.Records, v.Children = s.Instance, s.Generation, s.Attempt, s.Records, s.Children
 	return v
 }

@@ -41,6 +41,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `lib/ratelimit`: the function `Take` that a flow calls is `Hold`, and the method `Limit.Wait`, which never waited, is `Limit.TryTake`. A run under way goes on: the ids of its saved calls are the same. `Option` is a `func(*Limit)`.
 - `undo`: `UndoPlan` is `Preview`.
 - Renamed: `journal.SpawnRequest.DropTaken` -> `DropSignals`.
+- Renamed: `journal.SpawnRequest.DropTaken` -> `DropSignals`, `journal.Of` -> `journal.ChangeOf`.
 
 ### Removed
 

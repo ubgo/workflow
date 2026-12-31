@@ -111,7 +111,7 @@ func TestForwardWaysOfARefusedChildStart(t *testing.T) {
 		runs := map[RunID]*RunState{"r": order, "kid": state(kid), "pay": state(pay)}
 		tx := plainTable{runs}
 		start := &childStart{tx: tx, parent: order, st: runs["pay"], req: BeginRequest{Parent: &Parent{Run: "r", Identity: "pid", Address: Address{Instance: "i", Attempt: 2, Key: "pay#0"}.String()}}}
-		err := start.forward()
+		err := start.checkForwardOnly()
 		var no *ForwardError
 		if !errors.As(err, &no) || !errors.Is(err, ErrUnsettled) {
 			t.Fatalf("%s: %v", name, err)

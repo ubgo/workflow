@@ -328,7 +328,7 @@ func (st *RunState) stopFor(tx Tx, child RunID, why string, now time.Time) error
 	if !slices.Contains(codes, CodeUnsettled) {
 		return nil
 	}
-	on, err := st.instead(tx, child)
+	on, err := st.replacementAdvice(tx, child)
 	if err != nil {
 		return err
 	}

@@ -91,7 +91,7 @@ func (st *RunState) answersFor(gen []int) bool {
 // GaveBack reports whether the run holds a compensation that is or may be done,
 // or a pruned generation that did. It says nothing of the runs below it.
 func (st *RunState) GaveBack() bool {
-	return len(st.view().undoings(func(Record, Stretch) bool { return true })) > 0 ||
+	return len(st.view().compensations(func(Record, Stretch) bool { return true })) > 0 ||
 		slices.ContainsFunc(st.Past, func(p *PastState) bool { return p.Pruned != nil && p.Pruned.GaveBack })
 }
 
@@ -190,7 +190,7 @@ func (st *RunState) toLines(i int, gen []int, stood map[[2]int]bool, below func(
 	for attempt, j := range at {
 		p := st.Past[j]
 		runs := runsOf(links[attempt])
-		gave := len(v.undoings(func(_ Record, s Stretch) bool { return s.Generation == p.Generation && s.Attempt == attempt })) > 0
+		gave := len(v.compensations(func(_ Record, s Stretch) bool { return s.Generation == p.Generation && s.Attempt == attempt })) > 0
 		if !gave && len(runs) > 0 {
 			if gave, err = below(runs); err != nil {
 				return 0, err

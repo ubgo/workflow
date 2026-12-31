@@ -195,7 +195,7 @@ func deadEnds(t *testing.T, h Harness) {
 		}
 		f.status(fam.child, journal.RunCancelled)
 		f.status(fam.parent, journal.RunQueued) // it asks again now
-		if got, ok := journal.Of(changed, fam.child); !ok || got.Status != journal.RunCancelled {
+		if got, ok := journal.ChangeOf(changed, fam.child); !ok || got.Status != journal.RunCancelled {
 			t.Fatalf("a claim that %s answered %+v, want the child cancelled", name, changed)
 		}
 		f.lost("Settle", only(f.be.Settle(f.ctx, old.Lease, journal.Settlement{Run: fam.child, Status: journal.RunDone})))

@@ -18,8 +18,8 @@ type Change struct {
 	Next                string      // a continue: the next generation's instance
 }
 
-// Of returns the change of one run, and whether the list has it.
-func Of(cs []Change, run RunID) (Change, bool) {
+// ChangeOf returns the change of one run, and whether the list has it.
+func ChangeOf(cs []Change, run RunID) (Change, bool) {
 	for _, c := range cs {
 		if c.Run == run {
 			return c, true

@@ -108,8 +108,8 @@ func TestSettleTx(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			k, okK := journal.Of(cs, kid.Row.ID)
-			p, okP := journal.Of(cs, parent)
+			k, okK := journal.ChangeOf(cs, kid.Row.ID)
+			p, okP := journal.ChangeOf(cs, parent)
 			if len(cs) != 2 || !okK || !okP || k.Was != journal.RunRunning || k.Status != journal.RunDone || p.Was != journal.RunWaiting || p.Status != journal.RunQueued {
 				t.Fatalf("commit %v: the settle answers %+v; want the child running to done and the parent waiting to queued", commit, cs)
 			}

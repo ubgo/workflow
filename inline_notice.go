@@ -108,7 +108,7 @@ func (t *passNotice) withStatus(s RunStatus, saved *journal.SavedError, codes *E
 // store wrote; a give-back that ended a run asked to cancel is such an end too.
 func (t *passNotice) notices(codes *ErrorCodes) []Observed {
 	var out []Observed
-	c, wrote := journal.Of(t.changes, t.run)
+	c, wrote := journal.ChangeOf(t.changes, t.run)
 	switch {
 	case !t.started:
 	case wrote && (t.left == journal.PassSettled || c.Status == StatusCancelled):

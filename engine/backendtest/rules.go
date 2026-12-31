@@ -110,7 +110,7 @@ func cancelRunning(t *testing.T, h Harness) {
 func (f *fixture) cancel(what string, id workflow.RunID, ended bool, want error) {
 	f.t.Helper()
 	cs, err := f.be.Cancel(f.ctx, id)
-	c, got := journal.Of(cs, id)
+	c, got := journal.ChangeOf(cs, id)
 	if !errors.Is(err, want) {
 		f.t.Fatalf("cancel of %s: %v, want %v", what, err, want)
 	}

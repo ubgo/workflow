@@ -151,7 +151,7 @@ func planReset(v View, req ResetRequest, read ReadRun) (ResetPlan, error) {
 	if err != nil {
 		return p, err
 	}
-	if err := p.forward(v, calls, byKey[req.From], next, read); err != nil {
+	if err := p.checkForwardOnly(v, calls, byKey[req.From], next, read); err != nil {
 		return p, err
 	}
 	for _, k := range req.NextKey {
@@ -205,8 +205,8 @@ func (v View) newKeys(byKey map[string]Record, req ResetRequest) (map[string]boo
 		if !ok || one && r.Kind != KindSpawn {
 			return nil, fmt.Errorf("%w: NextKey names %q, which the run's current attempt has not made", ErrNotFound, k)
 		}
-		if i := slices.IndexFunc(back, func(u undoing) bool { return u.Key == r.Key }); i >= 0 {
-			return nil, fmt.Errorf("%w: NextKey names %s, which %s %s: a new key would give it back a second time", ErrMisuse, k, back[i].said(), back[i].Compensates)
+		if i := slices.IndexFunc(back, func(u compensation) bool { return u.Key == r.Key }); i >= 0 {
+			return nil, fmt.Errorf("%w: NextKey names %s, which %s %s: a new key would give it back a second time", ErrMisuse, k, back[i].verb(), back[i].Compensates)
 		}
 		switch {
 		case r.Kind == KindSpawn:
@@ -351,14 +351,14 @@ func (w *childWalk) visit(parent View, l ChildLink, at string) error {
 		w.p.Notes = slices.Insert(w.p.Notes, 0, fmt.Sprintf("child %s: generation %d (%s) was pruned: the signals it took cannot be offered again; the call will fail, or reset with DropSignals", at, v.Past[i].Generation, l.Run))
 		return nil // so nothing of it runs again
 	}
-	w.p.keyless(v, at)
+	w.p.noteEffectsWithoutKey(v, at)
 	for _, g := range v.generations() {
-		in := v.as(g)
+		in := v.atStretch(g)
 		for _, r := range v.childCalls(g) {
 			links := in.links(r)
 			for _, l := range links {
 				before, waits := len(w.p.asks), len(w.p.waits)
-				if err := w.child(in, r, links, l, at+"/"+place(v.Generation, g.Generation, ""), false); err != nil {
+				if err := w.child(in, r, links, l, at+"/"+callName(v.Generation, g.Generation, ""), false); err != nil {
 					return err
 				}
 				if !in.asksOf(r, l.Identity) {
@@ -370,11 +370,11 @@ func (w *childWalk) visit(parent View, l ChildLink, at string) error {
 	return nil
 }
 
-// keyless notes what a child that starts again does once more with nothing to
-// dedupe it, as PlannedCall.NoKey says of the run's own calls.
+// noteEffectsWithoutKey notes what a child that starts again does once more with
+// nothing to dedupe it, as PlannedCall.NoKey says of the run's own calls.
 // It also names the calls that hold their key only with the input they had, as
 // PlannedCall.DependsOn does for the run's own.
-func (p *ResetPlan) keyless(v View, at string) {
+func (p *ResetPlan) noteEffectsWithoutKey(v View, at string) {
 	note := func(what string, a ...any) { p.Notes = append(p.Notes, "child "+at+": "+fmt.Sprintf(what, a...)) }
 	var holds []string
 	for _, g := range v.generations() {
@@ -386,7 +386,7 @@ func (p *ResetPlan) keyless(v View, at string) {
 			note("the body%s ran, saved no call and never read its key: what it did is done again", of)
 		}
 		for _, r := range g.Records {
-			key := place(v.Generation, g.Generation, r.Key)
+			key := callName(v.Generation, g.Generation, r.Key)
 			if !r.keyless() {
 				if r.keyFollowsInput() && (g.Generation > 1 || slices.ContainsFunc(g.Records, func(o Record) bool {
 					return o.Seq < r.Seq && o.RunsOrWaits() && o.Kind != KindSleep
@@ -469,7 +469,7 @@ func (p *ResetPlan) noteLeft(v View, calls []Record, read ReadRun) error {
 		}) {
 			continue
 		}
-		_, kids, more, err := v.leaves(read, r.Key, func(ChildLink) bool { return true })
+		_, kids, more, err := v.childrenLeftBehind(read, r.Key, func(ChildLink) bool { return true })
 		switch {
 		case err != nil:
 			return err
