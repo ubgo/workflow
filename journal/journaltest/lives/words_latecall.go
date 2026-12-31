@@ -3,6 +3,7 @@ package lives
 import (
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/journal"
@@ -19,6 +20,7 @@ type lateCall struct {
 
 // callTooLate makes the order one call of a child that charges once. The seeds go through each
 // kind of charge, what the child hears, how it ends, and what the operator does: 288 orders.
+// Those after them go on as further generations now and then.
 func (m *wordLife) callTooLate(seed int64) {
 	n := int(seed)
 	draw := func(of int) int {
@@ -33,7 +35,15 @@ func (m *wordLife) callTooLate(seed int64) {
 	id := m.top.steps[0].id
 	kid.name = "flow-" + id
 	m.top.steps = []wordStep{{id: id, what: stepLateCall, kid: kid, back: draw(2) == 1}}
-	m.top.next, m.top.job, m.top.end = nil, false, "no"
+	m.top.job, m.top.end = false, "no"
+	if seed < 288 || kid.end != "done" {
+		m.top.next = nil
+	}
+	for b := m.top.next; b != nil; b = b.next { // only the first generation has a child
+		for i := range b.steps {
+			b.steps[i].what = stepKeyed
+		}
+	}
 	m.isScripted, m.named = true, 3
 }
 
@@ -59,4 +69,12 @@ func (m *wordLife) holdNewKey(call string, err error) {
 	if errors.Is(err, workflow.ErrMisuse) {
 		m.lie("the plan refuses a new key for a call that an earlier attempt made", "%s: %v", call, err)
 	}
+}
+
+// saysAgain reports whether the plan says of the charge that it is made again. That it stands,
+// and that the call goes on with its child, sounds like the opposite.
+func (l *lateCall) saysAgain(plan journal.ResetPlan, call string) bool {
+	return slices.ContainsFunc(slices.Concat(plan.Notes, plan.Unknown, plan.Raises), func(line string) bool {
+		return strings.Contains(line, call+"#0") && strings.Contains(line, "again")
+	})
 }
