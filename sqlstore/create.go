@@ -174,6 +174,7 @@ func beginRequest(nr backend.NewRun) journal.BeginRequest {
 		ParentLease: nr.ParentLease,
 		Refused:     nr.Refused,
 		Unfit:       nr.Unfit,
+		UndoOf:      nr.UndoOf,
 	}
 }
 

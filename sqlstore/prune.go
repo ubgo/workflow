@@ -21,7 +21,7 @@ import (
 //     (prune_generations.go).
 //  2. pruneStep takes final runs, the oldest first, from the root of a tree down.
 //     A child whose parent is still there is marked to wait for it (prune_wait),
-//     and no step reads it again until then.
+//     and no step reads it again until then. So is the undo of a run that is there.
 //  3. A run that others point at leaves a row in the gone table. tell clears the
 //     marks of those runs, and deletes the row last (prune_keys.go).
 //  4. A run whose key is kept leaves its row behind, marked pruned, until
@@ -36,7 +36,8 @@ const pruneRead = 500
 
 // Prune implements backend.Pruner: it deletes up to N final runs that ended before
 // Before, the old generations of up to N live runs, and up to N kept keys that
-// ended before KeysBefore. A child stays while its parent is there. The answer
+// ended before KeysBefore. A child stays while its parent is there, and the undo of a
+// run while that run is there. The answer
 // counts whole runs alone; with an error it is what was pruned until then. With an
 // N of 0 or below it deletes nothing.
 func (b *Backend) Prune(ctx context.Context, req backend.PruneRequest) (int, error) {
@@ -87,7 +88,7 @@ func (b *Backend) Prune(ctx context.Context, req backend.PruneRequest) (int, err
 // victim is a final run Prune may take.
 type victim struct {
 	id     string
-	parent sql.NullString
+	parent sql.NullString // the run it stays with: its parent, or the one it undid an effect of
 	madeBy sql.NullString
 	kept   bool           // its key names it for good
 	letGo  sql.NullInt64  // 1: its parent has forgotten it, so it need not wait for it
@@ -186,7 +187,7 @@ func (p *pruning) tryPrune(v victim) (took bool, err error) {
 	return true, nil
 }
 
-// parentGone reports whether no parent keeps v. When one is there, v is noted to be
+// parentGone reports whether no parent keeps v, nor the run it undid an effect of. When one is there, v is noted to be
 // marked.
 func (p *pruning) parentGone(v victim) (bool, error) {
 	parent, err := p.x.presence(v.parent, p.seen)
@@ -266,7 +267,7 @@ func (x *sqlTx) victims(status journal.RunStatus, before time.Time) ([]victim, e
 		return nil, err
 	}
 	// Only an operator has a lease on a final run: the reset that follows must find it.
-	q := `SELECT id, parent, made_by, keep_key, library, let_go, key_ref, ended_at
+	q := `SELECT id, COALESCE(parent, undo_of), made_by, keep_key, library, let_go, key_ref, ended_at
 		FROM {runs}
 		WHERE pruned = 0 AND status = ? AND prune_wait IS NULL AND ended_at > 0 AND ended_at < ? AND lease_until <= ?
 		ORDER BY prune_wait, ended_at, id
@@ -329,13 +330,18 @@ func (x *sqlTx) presence(id sql.NullString, seen map[string]presence) (presence,
 	return p, nil
 }
 
-// waiting are the two ways a run points at a pruned one: a child that waits for its
-// parent, and a run that does not know yet that its maker ended. Each is one range
+// waiting are the ways a run points at a pruned one: a child that waits for its parent,
+// an undo that waits for the run it undid an effect of, and a run that does not know yet that its maker ended. Each is one range
 // of an index, ordered by that index's own columns: by id alone, Postgres walks the
 // whole table for a run that made nothing.
 var waiting = []pointer{
 	{
 		where: "parent = ? AND prune_wait = 1 ORDER BY prune_wait, id LIMIT ?",
+		set:   "prune_wait = NULL",
+		args:  func(int64) []any { return nil },
+	},
+	{
+		where: "undo_of = ? AND prune_wait = 1 ORDER BY prune_wait, id LIMIT ?",
 		set:   "prune_wait = NULL",
 		args:  func(int64) []any { return nil },
 	},

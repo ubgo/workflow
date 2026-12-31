@@ -103,7 +103,7 @@ func (m *rowMeta) kept() bool { return m.keepKey || m.library }
 func (m *rowMeta) unblock() { m.blocked, m.recheck, m.outside = "", 0, 0 }
 
 // runRowCols is how many columns runRow has.
-const runRowCols = 40
+const runRowCols = 41
 
 // rowVals are the columns of a run's row and their values, in the same order.
 // The names are an array, which costs no allocation in a write of a run.
@@ -174,6 +174,7 @@ func runRow(st *journal.RunState, m *rowMeta, at rowTimes, blob []byte) rowVals 
 	r.add("cancel_asked", boolInt(st.CancelAsked))
 	r.add("dead_at", at.dead)
 	r.add("parent", parent)
+	r.add("undo_of", orNull(string(st.UndoOf)))
 	r.add("source", m.source)
 	r.add("tick", m.tick)
 	r.add("created_at", nanos(st.Created))

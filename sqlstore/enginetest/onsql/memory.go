@@ -10,9 +10,11 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/ubgo/sqlb/pg"
 	"github.com/ubgo/workflow/clock"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
@@ -57,6 +59,12 @@ func New(opts ...Option) *Backend {
 
 // Inline is the store RunInline takes.
 func (b *Backend) Inline() journal.InlineStore { return b.s }
+
+// PruneAll prunes the store of every run that may go, whatever its age.
+func PruneAll(s journal.InlineStore) error {
+	_, err := s.(*sqlstore.Store).Backend().Prune(context.Background(), backend.PruneRequest{Before: time.Now().Add(time.Hour), N: 1000})
+	return err
+}
 
 // CloseStore closes the SQLite file of a store Inline gave. On Postgres it does
 // nothing, for there the stores share one pool.

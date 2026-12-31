@@ -44,6 +44,7 @@ type View struct {
 	Progress      []byte            `json:"progress,omitempty"`      // the last value the flow published for people, through ProgressCodec
 	ProgressCodec string            `json:"progressCodec,omitempty"` // the name of the codec that wrote Progress
 	Created       time.Time         `json:"created,omitzero"`        // when the run was created
+	UndoOf        RunID             `json:"undoOf,omitempty"`        // the run it undid an effect of, "" for any other run
 	Ended         time.Time         `json:"ended,omitzero"`          // when it was done or cancelled
 	LastPass      time.Time         `json:"lastPass,omitzero"`       // when its last pass ended: it did nothing since
 	CancelAsked   bool              `json:"cancelAsked,omitempty"`   // running, and asked to stop

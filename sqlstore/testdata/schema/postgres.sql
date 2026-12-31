@@ -32,7 +32,7 @@ CREATE TABLE "flow_run_limits" ("run" VARCHAR(64) NOT NULL, "key_hash" VARCHAR(6
 
 CREATE INDEX "flowrunlimit_key_hash_live_held" ON "flow_run_limits" ("key_hash", "live", "held");
 
-CREATE TABLE "flow_runs" ("id" VARCHAR(64) NOT NULL, "flow" VARCHAR(191) NOT NULL, "run_key" TEXT NOT NULL, "key_hash" VARCHAR(64), "key_ref" VARCHAR(64), "keep_key" BIGINT NOT NULL, "library" BIGINT NOT NULL, "status" VARCHAR(16) NOT NULL, "pin" BIGINT NOT NULL, "queue" VARCHAR(191) NOT NULL, "rank" BIGINT NOT NULL, "paused" BIGINT NOT NULL, "prune_wait" BIGINT, "old_gen" BIGINT, "let_go" BIGINT, "made_by" VARCHAR(64), "key_until" BIGINT, "blocked" VARCHAR(64), "woken" VARCHAR(64), "part" VARCHAR(64) NOT NULL, "calls" BIGINT NOT NULL, "recheck_at" BIGINT, "outside" BIGINT NOT NULL, "needs" TEXT NOT NULL, "wake_at" BIGINT, "claim_at" BIGINT, "due_at" BIGINT, "lease_until" BIGINT NOT NULL, "token" BIGINT NOT NULL, "holder" VARCHAR(191), "holds" BIGINT NOT NULL, "named" BIGINT NOT NULL, "cancel_asked" BIGINT NOT NULL, "dead_at" BIGINT, "parent" VARCHAR(64), "source" TEXT NOT NULL, "tick" BIGINT NOT NULL, "created_at" BIGINT NOT NULL, "ended_at" BIGINT NOT NULL, "pruned" BIGINT NOT NULL, "state" BYTEA NOT NULL, PRIMARY KEY ("id"), CONSTRAINT "flow_runs_key_hash_key" UNIQUE ("key_hash"));
+CREATE TABLE "flow_runs" ("id" VARCHAR(64) NOT NULL, "flow" VARCHAR(191) NOT NULL, "run_key" TEXT NOT NULL, "key_hash" VARCHAR(64), "key_ref" VARCHAR(64), "keep_key" BIGINT NOT NULL, "library" BIGINT NOT NULL, "status" VARCHAR(16) NOT NULL, "pin" BIGINT NOT NULL, "queue" VARCHAR(191) NOT NULL, "rank" BIGINT NOT NULL, "paused" BIGINT NOT NULL, "prune_wait" BIGINT, "old_gen" BIGINT, "let_go" BIGINT, "made_by" VARCHAR(64), "key_until" BIGINT, "blocked" VARCHAR(64), "woken" VARCHAR(64), "part" VARCHAR(64) NOT NULL, "calls" BIGINT NOT NULL, "recheck_at" BIGINT, "outside" BIGINT NOT NULL, "needs" TEXT NOT NULL, "wake_at" BIGINT, "claim_at" BIGINT, "due_at" BIGINT, "lease_until" BIGINT NOT NULL, "token" BIGINT NOT NULL, "holder" VARCHAR(191), "holds" BIGINT NOT NULL, "named" BIGINT NOT NULL, "cancel_asked" BIGINT NOT NULL, "dead_at" BIGINT, "parent" VARCHAR(64), "undo_of" VARCHAR(64), "source" TEXT NOT NULL, "tick" BIGINT NOT NULL, "created_at" BIGINT NOT NULL, "ended_at" BIGINT NOT NULL, "pruned" BIGINT NOT NULL, "state" BYTEA NOT NULL, PRIMARY KEY ("id"), CONSTRAINT "flow_runs_key_hash_key" UNIQUE ("key_hash"));
 
 CREATE INDEX "flowrun_key_ref_created_at_id" ON "flow_runs" ("key_ref", "created_at", "id");
 
@@ -49,6 +49,8 @@ CREATE INDEX "flowrun_woken_part" ON "flow_runs" ("woken", "part") WHERE "woken"
 CREATE INDEX "flowrun_dead_at_id" ON "flow_runs" ("dead_at", "id");
 
 CREATE INDEX "flowrun_parent_prune_wait_id" ON "flow_runs" ("parent", "prune_wait", "id");
+
+CREATE INDEX "flowrun_undo_of_prune_wait_id" ON "flow_runs" ("undo_of", "prune_wait", "id") WHERE "undo_of" IS NOT NULL;
 
 CREATE INDEX "flowrun_made_by_key_until_id" ON "flow_runs" ("made_by", "key_until", "id");
 

@@ -16,6 +16,7 @@ var pruneCases = []testCase{
 	{"prune/kept-key-remembers-its-input", pruneKeptInput},
 	{"prune/a-kept-key-is-forgotten-in-time", pruneForgetsKeys},
 	{"prune/a-tree-goes-from-its-root", pruneTree},
+	{"prune/an-undo-stays-with-the-run-it-undid", pruneUndo},
 	{"prune/a-made-runs-key-outlives-its-maker", pruneMadeKey},
 	{"prune/up-to-n-ended-before-the-cut-off", pruneCutOff},
 	{"prune/a-run-an-operator-holds-stays", pruneHeld},
@@ -160,6 +161,52 @@ func pruneTree(t *testing.T, h Harness) {
 	if left != 1 {
 		t.Fatalf("then pruned %d runs, want the child", left)
 	}
+}
+
+// pruneUndo: a run that is the undo of another one is the only note that something was
+// given back. It is kept while that other run is there, so for good when that one failed,
+// and goes after it.
+func pruneUndo(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	f.pruner()
+	failed, done := f.createRun("order"), f.createRun("order")
+	f.settle(f.claimOne("order", failed), journal.Settlement{Status: journal.RunFailed})
+	undo := func(id, of workflow.RunID) workflow.RunID {
+		nr := newRun("undo", "")
+		nr.ID, nr.UndoOf = id, of
+		f.create(nr)
+		f.done(f.claimOne("undo", id))
+		return id
+	}
+	stays, goes := undo("r_0", failed), undo("r_1", done)
+	f.wait(10 * time.Millisecond)
+	f.done(f.claimOne("order", done))
+	f.wait(10 * time.Millisecond)
+	there := func(when string, id workflow.RunID, want bool) {
+		t.Helper()
+		r, err := f.be.Get(f.ctx, workflow.RunRef{ID: id})
+		if err != nil && !errors.Is(err, journal.ErrNotFound) {
+			t.Fatal(err)
+		}
+		if got := err == nil && r.Instance != ""; got != want {
+			t.Fatalf("%s: run %s is there: %v, want %v", when, id, got, want)
+		}
+	}
+	if n := f.prune(1); n != 1 {
+		t.Fatalf("pruned %d runs, want 1", n)
+	}
+	there("after the first prune", done, false)
+	there("after the first prune", goes, true)
+	left := 0
+	for range 3 {
+		left += f.prune(10)
+	}
+	if left != 1 {
+		t.Fatalf("then pruned %d runs, want the undo of the run that is gone", left)
+	}
+	there("in the end", goes, false)
+	there("in the end", failed, true)
+	there("in the end", stays, true)
 }
 
 // pruneMadeKey: the kept key of a run that another run made (a child, or a

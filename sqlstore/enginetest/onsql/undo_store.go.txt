@@ -9,4 +9,6 @@ type testStore = journal.InlineStore
 
 func newStore() testStore { return memory.New().Inline() }
 
+func prune(s testStore) error { return memory.PruneAll(s) }
+
 func closeStore(s testStore) { memory.CloseStore(s) }

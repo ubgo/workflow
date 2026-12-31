@@ -23,6 +23,10 @@ type NewRun struct {
 	// whose call used Start; "" for a run started from outside. A kept key of this
 	// run is not forgotten before that run may be (PruneRequest.KeysBefore).
 	MadeBy workflow.RunID
+	// UndoOf is the run that this one undid an effect of, "" for any other run.
+	// A Pruner keeps this one as long as that run is there. Package undo makes its runs
+	// with RunInline, which says it in journal.BeginRequest.UndoOf.
+	UndoOf workflow.RunID
 
 	// LibraryKey says that the library made Key, for a child, a derived start or
 	// a tick of a schedule. Such a key alone says what the run is: Create does not

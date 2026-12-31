@@ -210,7 +210,8 @@ func KeptKeys(d time.Duration) Option { return optionFunc(func(o *options) { o.k
 // than d, of every flow and every program on the database: the shortest Retention
 // among them counts. Set it in production: by default, and with 0 or less, runs are kept
 // for ever and the tables grow. The workers delete in small parts, every few minutes. Failed
-// runs stay, since a person may still continue them. Of a live run that goes on
+// runs stay, since a person may still continue them, and the undo of a run (package
+// undo) stays as long as that run. Of a live run that goes on
 // with ContinueAsNew, the history of the generations that ended longer ago goes
 // too, and with it the ids of the signals they took (workflow.DeliveryID).
 // Worker.Start returns ErrUnsupported when the backend cannot prune (backend.CapPrune).

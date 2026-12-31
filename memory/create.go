@@ -131,6 +131,7 @@ func beginOf(nr backend.NewRun, now time.Time) journal.BeginRequest {
 		ParentLease: nr.ParentLease,
 		Refused:     nr.Refused,
 		Unfit:       nr.Unfit,
+		UndoOf:      nr.UndoOf,
 	}
 }
 

@@ -141,6 +141,11 @@ const FlowName = "workflow.undo"
 // this package saves other calls than the version that began it: finish it with that
 // version. For a cancelled one, give the effect back by hand and name it in Skip,
 // and Run goes on with the others.
+//
+// The undo runs are all that says what was undone. A prune keeps each as long as the
+// run whose effect it undid. When one is gone all the same, because somebody deleted
+// it by hand, Run undoes that effect again, under another workflow.CallKey: Plan says
+// which effects it knows to be undone.
 func Run(ctx context.Context, store journal.InlineStore, target workflow.RunID, actions []Action, opts ...Option) (Result, error) {
 	p, byName, err := prepare(ctx, store, target, actions, opts)
 	if err != nil {

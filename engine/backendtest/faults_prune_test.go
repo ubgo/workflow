@@ -35,6 +35,7 @@ var pruneFaults = []fault{
 		}
 	})},
 	{"a made run's key is forgotten by its own age", []string{"prune/a-made-runs-key-outlives-its-maker"}, newRun(func(nr *backend.NewRun) { nr.MadeBy = "" })},
+	{"an undo goes before the run it undid", []string{"prune/an-undo-stays-with-the-run-it-undid"}, newRun(func(nr *backend.NewRun) { nr.UndoOf = "" })},
 	{"Prune has no bound", []string{"prune/up-to-n-ended-before-the-cut-off"}, func(b *memory.Backend) on {
 		return on{prune: func(ctx context.Context, r backend.PruneRequest) (int, error) { r.N = 1000; return b.Prune(ctx, r) }}
 	}},

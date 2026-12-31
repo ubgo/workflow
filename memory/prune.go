@@ -14,8 +14,9 @@ import (
 // Before, and the old generations of up to N that have not ended; it answers
 // the runs it deleted. A kept key keeps its final status and what tells a
 // repeat of its start from another request, until KeysBefore. A child stays
-// while its parent may ask for it again, so the runs are gone over again as
-// long as a deleted parent has freed its children. The backend prunes nothing
+// while its parent may ask for it again, and the undo of a run while that run is
+// there, so the runs are gone over again as
+// long as a deleted run has freed others. The backend prunes nothing
 // by itself: without a call the runs stay in memory. With an N of 0 or below it
 // deletes nothing, no kept key either.
 func (b *Backend) Prune(_ context.Context, req backend.PruneRequest) (int, error) {
@@ -45,10 +46,11 @@ func (b *Backend) Prune(_ context.Context, req backend.PruneRequest) (int, error
 }
 
 // mayGo reports whether a run ended before the time, no parent is left that may
-// ask for it again, and no operator holds it, who may be about to reset it.
+// ask for it again, the run it is the undo of is gone, and no operator holds it, who may
+// be about to reset it.
 func (b *Backend) mayGo(st *journal.RunState, before time.Time) bool {
 	return st.Status.Ended() && !st.Ended.IsZero() && st.Ended.Before(before) &&
-		(st.Parent == nil || !b.names(st.Parent.Run, st.Run)) && !b.operatorHolds(st)
+		(st.Parent == nil || !b.names(st.Parent.Run, st.Run)) && b.runs[st.UndoOf] == nil && !b.operatorHolds(st)
 }
 
 // names reports whether a run is there and a generation or attempt it still

@@ -268,6 +268,7 @@ func (st *RunState) view() View {
 		Progress:      st.Progress,
 		ProgressCodec: st.ProgressCodec,
 		Created:       st.Created,
+		UndoOf:        st.UndoOf,
 		Ended:         st.Ended,
 		LastPass:      st.LastPass,
 		CancelAsked:   st.CancelAsked,
@@ -449,6 +450,7 @@ func newRun(req BeginRequest) *RunState {
 			KeyHash:       req.KeyHash,
 			FirstInstance: first,
 			Created:       req.Now,
+			UndoOf:        req.UndoOf,
 		},
 		StateGeneration: StateGeneration{
 			Instance:   first,

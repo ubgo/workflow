@@ -148,6 +148,77 @@ func undoOnTheEngine(t *testing.T, cancelled bool) {
 	}
 }
 
+// TestUndoAfterAPrune: a sale failed and stays, and was undone. A prune later takes all
+// that is old and may go, and the sale is undone once more: nothing is given back twice.
+// When the sale is cancelled, the next prune takes it and its undo runs.
+func TestUndoAfterAPrune(t *testing.T) {
+	var l ledger
+	card := service{"card", &l}
+	sell := workflow.Define("undo-old-sale", func(ctx workflow.Ctx, order string) (string, error) {
+		if _, err := workflow.Do(ctx, "charge", card, order); err != nil {
+			return "", err
+		}
+		return "", workflow.Permanent(errors.New("out of stock"))
+	})
+	be, actions := undoBackend(t, card)
+	ctx, eng := undoEngine(t, be, sell)
+	sold, err := sell.Start(ctx, eng, "o1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sold.Result(ctx); err == nil {
+		t.Fatal("the sale did not fail")
+	}
+	undoAgain := func() undo.Result {
+		t.Helper()
+		res, err := undo.Run(ctx, be.Inline(), sold.Ref().ID, actions)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := l.list(); len(got) != 1 {
+			t.Fatalf("given back %v, want the card once", got)
+		}
+		return res
+	}
+	prune := func() (n int) {
+		t.Helper()
+		for range 3 {
+			k, err := eng.Prune(ctx, time.Now().Add(time.Hour), 100)
+			if err != nil {
+				t.Fatal(err)
+			}
+			n += k
+		}
+		return n
+	}
+	planned := func() bool {
+		t.Helper()
+		p, err := undo.Plan(ctx, be.Inline(), sold.Ref().ID, actions)
+		if err != nil || len(p.Effects) != 1 {
+			t.Fatalf("the plan is %+v, %v; want one effect", p, err)
+		}
+		return p.Effects[0].Undone
+	}
+
+	if planned() {
+		t.Fatal("the plan says that the charge is undone before it was")
+	}
+	first := undoAgain()
+	if n := prune(); n != 0 {
+		t.Errorf("pruned %d runs, want none: the failed sale stays, and its undo with it", n)
+	}
+	if second := undoAgain(); !slices.Equal(second.Runs, first.Runs) || !planned() {
+		t.Errorf("undone again by %v, planned as undone: %v; want %v, true", second.Runs, planned(), first.Runs)
+	}
+
+	if err := sold.Cancel(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := prune(); n != 2 {
+		t.Errorf("pruned %d runs, want the cancelled sale and its undo", n)
+	}
+}
+
 // undoBackend is a memory backend, with the undo of each service.
 func undoBackend(t *testing.T, services ...service) (*memory.Backend, []undo.Action) {
 	t.Helper()

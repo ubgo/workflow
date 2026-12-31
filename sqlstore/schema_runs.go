@@ -64,8 +64,8 @@ func runPlaceCols() []decl.Column {
 // runPruneCols: what a prune asks of the run.
 func runPruneCols() []decl.Column {
 	return []decl.Column{
-		// prune_wait is 1 on an ended run whose parent is still there, and on
-		// the row of a kept key while the run that made it is still there.
+		// prune_wait is 1 on an ended run whose parent, or the run it undid
+		// an effect of, is still there, and on the row of a kept key while the run that made it is still there.
 		// Prune passed over it, and reads it again only when that other run is
 		// pruned (goneTable). Any write of the run clears it. Else NULL.
 		decl.Null("prune_wait", decl.Int),
@@ -162,6 +162,9 @@ func runLeaseCols() []decl.Column {
 func runOriginCols() []decl.Column {
 	return []decl.Column{
 		decl.Null("parent", decl.ID),
+		// undo_of is the run this one undid an effect of
+		// (journal.BeginRequest.UndoOf), NULL for any other run.
+		decl.Null("undo_of", decl.ID),
 		decl.Col("source", decl.Text),
 		decl.Col("tick", decl.Int),
 		decl.Col("created_at", decl.Int),
@@ -200,11 +203,13 @@ func runIndexes() []decl.Index {
 		decl.Ix("dead_at", "id"),
 		// The children of a run, and those that wait for it to be pruned.
 		decl.Ix("parent", "prune_wait", "id"),
+		// The undo runs of a run that wait for it to be pruned.
+		decl.Ix("undo_of", "prune_wait", "id").Where("undo_of"),
 		// The runs a pruned run made that have no key_until yet.
 		decl.Ix("made_by", "key_until", "id"),
 		// Prune: ended runs, first ended first, for each status. Left out of
 		// what it reads are the kept keys whose run is pruned already, and the
-		// children that wait for their parent.
+		// runs that wait for another one to go.
 		decl.Ix("pruned", "status", "prune_wait", "ended_at", "id"),
 		// Prune: the live runs with old generations, oldest first.
 		decl.Ix("old_gen", "id"),

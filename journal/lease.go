@@ -39,6 +39,9 @@ type BeginRequest struct {
 	Label       string            // a rehearsal's name
 	Labels      map[string]string // of a new run
 	Now         time.Time         // the host's clock
+	// UndoOf says that a new run is the undo of an effect of that run. A prune
+	// keeps it as long as that run is there, for nothing else knows of the undo.
+	UndoOf RunID
 	// Resume continues a failed or changed run as it stands. A plain job has
 	// nothing to continue over and is refused with ErrMisuse.
 	Resume bool

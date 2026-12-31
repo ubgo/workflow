@@ -39,6 +39,7 @@ type StateIdentity struct {
 	KeyHash       string            `json:"keyHash"`               // the hash scheme of every key and fingerprint the run makes
 	FirstInstance string            `json:"firstInstance"`         // the first generation's instance id
 	Created       time.Time         `json:"created,omitzero"`      // when the run was created
+	UndoOf        RunID             `json:"undoOf,omitempty"`      // the run it undid an effect of, "" for any other run (BeginRequest.UndoOf)
 }
 
 // StateGeneration is the current generation. A ContinueAsNew replaces it, and a

@@ -142,6 +142,8 @@ A call in a child has a longer name, such as `pay#0/charge#0`: the parent's call
 
 For the 400 trips of the wrong import, list them with [`Query`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Query), and call `Plan` for each. Read the plans. Then call `Run` for each, and write down which ones returned an error. Because a second round undoes nothing twice, you can repeat the whole list until it is clean.
 
+A second round needs the undo runs of the first: they are all that says what was given back. [`Retention`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Retention) keeps each as long as the run it belongs to. Never delete one by hand while that run is there: `undo` would give the money back again, and the provider would see a new key. `Plan` says of each effect whether it is `Undone`.
+
 ## Pitfalls
 
 - **A give-back without the link.** A refund that the flow made without `Compensating` is a call like any other for `undo`, so it refuses and names it. Name both in `Skip`, the refund and its charge. With the refund alone, `undo` pays the money back a second time. A refund made in a `workflow.Run` is worse: `undo` passes over it and pays again without a question. For the work of children started with `Spawn` there is no link, so this is always yours to do.

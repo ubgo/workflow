@@ -33,7 +33,7 @@ func undoEffect(ctx context.Context, store journal.InlineStore, action Action, e
 		return workflow.Do(ctx, "undo", undoCall{action: action, store: store, effect: e}, in)
 	})
 	id := undoRunID(e)
-	opts := []workflow.InlineOption{workflow.Store(store), workflow.RunIDOf(id)}
+	opts := []workflow.InlineOption{workflow.Store(undoRuns{store, e.Run}), workflow.RunIDOf(id)}
 	from, err := failedCall(ctx, store, id)
 	if err != nil {
 		return err
@@ -44,6 +44,24 @@ func undoEffect(ctx context.Context, store journal.InlineStore, action Action, e
 	_, err = workflow.RunInline(ctx, fl, in, opts...)
 	return err
 }
+
+// undoRuns is the store as an undo run is given it: it says of the new run whose undo
+// it is, so that no prune takes it while that run is there. The run is the only note
+// that the effect was undone.
+type undoRuns struct {
+	journal.InlineStore
+	of journal.RunID
+}
+
+func (s undoRuns) Begin(ctx context.Context, req journal.BeginRequest) (journal.Begun, error) {
+	if req.Parent == nil { // a child an Undo starts lives with its parent
+		req.UndoOf = s.of
+	}
+	return s.InlineStore.Begin(ctx, req)
+}
+
+// Codec is the one of the store (journal.CodecOf).
+func (s undoRuns) Codec() journal.Codec { return journal.CodecOf(s.InlineStore) }
 
 // undoCall is the one call of an undo run: the undo of its effect. It is keyed, so
 // a reset of the run sends the same workflow.CallKey to the provider, unless the

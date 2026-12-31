@@ -101,6 +101,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Fixed
 
+- `undo` gave money back twice after `Retention` or `Engine.Prune`: a failed run stays for ever, its undo was deleted after the retention, and nothing else knew that the charge was given back. An undo stays now as long as the run it belongs to (`journal.BeginRequest.UndoOf`, `RunState.UndoOf`, `View.UndoOf`, `backend.NewRun.UndoOf`), and `undo.Plan` says of each effect whether it is undone (`PlannedEffect.Undone`). `sqlstore` has a new column `undo_of` with an index; a backend of your own must keep such a run, and `engine/backendtest` has a case for it.
 - Two `LimitBy` of one flow whose keys come out the same are one limit now, with the smaller maximum. `memory` counted such a run twice, and with `sqlstore` a worker could take a run and refuse it again and again until another run ended.
 - `memory`: a query for a label with an empty value also found the runs without that label, and `CancelMatching` cancelled them. `sqlstore` was right.
 - `memory`: a run that was moved to another version between its claim and its admission kept a free slot from the runs of that version. A change of a flow's version that was refused made the flow, in fleet mode. The first start with `SkipWhenFull` saved no maximum, as `sqlstore` does.

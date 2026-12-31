@@ -401,6 +401,37 @@ func (st *story) settle(ctx context.Context, store testStore) string {
 			return fmt.Sprintf("payment %d by %s was given back %d times", i, p.card, p.back)
 		}
 	}
+	var skip []undo.Option
+	if left != nil {
+		skip = append(skip, undo.Skip(left.Keys...))
+	}
+	return st.afterPrune(ctx, store, acts, res.Undone, skip)
+}
+
+// afterPrune prunes the store and undoes the order once more. The failed order stays for
+// ever, so what undid it must be known as long: else everything is given back again.
+func (st *story) afterPrune(ctx context.Context, store testStore, acts []undo.Action, undone []string, skip []undo.Option) string {
+	if err := prune(store); err != nil {
+		return "the prune: " + err.Error()
+	}
+	plan, err := undo.Plan(ctx, store, "o", acts, skip...)
+	if err != nil {
+		return "no plan after a prune: " + err.Error()
+	}
+	for _, e := range plan.Effects {
+		if !e.Undone {
+			return "the plan after a prune does not know that " + e.Key + " is undone"
+		}
+	}
+	res, err := undo.Run(ctx, store, "o", acts, skip...)
+	if err != nil || !slices.Equal(res.Undone, undone) {
+		return fmt.Sprintf("the undo after a prune says %v, %v", res.Undone, err)
+	}
+	for i, p := range st.payments {
+		if p.back != 1 {
+			return fmt.Sprintf("payment %d by %s was given back %d times after a prune", i, p.card, p.back)
+		}
+	}
 	return ""
 }
 

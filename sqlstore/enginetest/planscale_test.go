@@ -170,6 +170,7 @@ func TestClaimAndPruneReadNoBacklog(t *testing.T) {
 		}
 		plan("prune", "WHERE pruned = 0 AND status", string(journal.RunDone), "")
 		plan("prune of old generations", "ORDER BY old_gen, id", nil, "")
+		plan("the undo runs that wait for a run", "undo_of = ", nil, "")
 
 		if _, err := db.Exec("UPDATE " + runs + " SET status = 'queued', needs = 'gone', claim_at = ended_at, wake_at = ended_at WHERE id LIKE 'c%'"); err != nil {
 			t.Fatal(err)
