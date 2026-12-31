@@ -59,7 +59,7 @@ type View struct {
 	BodyKey       string            `json:"bodyKey,omitempty"`       // the body of the current attempt, as in a Stretch
 	BodyEnd       BodyEnd           `json:"bodyEnd,omitempty"`       // how that body ended, or that nobody knows yet
 	BodyKeyed     bool              `json:"bodyKeyed,omitempty"`     // every try of it that may have acted read its key
-	BodyUnsure    bool              `json:"bodyUnsure,omitempty"`    // an earlier try of it may have acted, as in a Stretch
+	BodyTwice     bool              `json:"bodyTwice,omitempty"`     // it is done, and an earlier try may have done the work too, as in a Stretch
 	Parent        *Parent           `json:"parent,omitempty"`        // the call that started the run, nil when none did
 	LetGo         bool              `json:"letGo,omitempty"`         // the generation above that names it was pruned: see RunState
 	Children      []ChildLink       `json:"children,omitempty"`      // the children of the current calls
@@ -95,9 +95,9 @@ type Stretch struct {
 	// BodyKeyed: each try of the body that may have acted read the key, so a
 	// later no under it settles them.
 	BodyKeyed bool `json:"bodyKeyed,omitempty"`
-	// BodyUnsure: a try of the body without an answer may have acted, and nothing
-	// settles it: when the body is done, it may have done its work twice.
-	BodyUnsure bool `json:"bodyUnsure,omitempty"`
+	// BodyTwice: the body is done, and an earlier try of it that got no answer may
+	// have done the work too, since no key ties the two.
+	BodyTwice bool `json:"bodyTwice,omitempty"`
 	// Called: the body saved a call that runs or waits. One that saved none did
 	// its work, if any, in no record (Trace).
 	Called bool `json:"called,omitempty"`

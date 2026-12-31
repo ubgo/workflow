@@ -256,3 +256,51 @@ func TestDeadWorkerOfAJob(t *testing.T) {
 		}
 	}
 }
+
+// TestAJobThatMayHaveWorkedTwice: a job that is done after a try that got no answer may
+// have done its work twice, unless both tries sent the same key. One clean try is no
+// doubt, with a key or without. A ContinueAsNew ends a body as done does.
+func TestAJobThatMayHaveWorkedTwice(t *testing.T) {
+	try := func(set Settlement) func(*world) {
+		return func(w *world) { w.settle("k", w.work("k"), set) }
+	}
+	for name, c := range map[string]struct {
+		before      func(*world)
+		without     bool // the try that is done read no key
+		underTheKey bool // it read its key
+	}{
+		"one try":                          {func(*world) {}, false, false},
+		"the worker died":                  {func(w *world) { w.work("k") }, true, true},
+		"given back, never began":          {try(Settlement{Abandon: true}), false, false},
+		"given back after it began":        {try(Settlement{Abandon: true, BodyUnsure: true}), true, true},
+		"given back after it read its key": {try(Settlement{Abandon: true, BodyKeyed: true}), true, false},
+		"a lost try without a key":         {try(Settlement{Status: RunQueued, BodyTries: 1, BodyUnsure: true}), true, true},
+		"a lost try with its key":          {try(Settlement{Status: RunQueued, BodyTries: 1, BodyKeyed: true}), true, false},
+	} {
+		for keyed, want := range map[bool]bool{false: c.without, true: c.underTheKey} {
+			for _, continues := range []bool{false, true} {
+				w := newWorld(t, shapes[0])
+				w.create(w.req)
+				c.before(w)
+				done := Settlement{Status: RunDone, Output: []byte(`1`), Codec: JSONCodec, BodyKeyed: keyed, BodyUnsure: !keyed}
+				if continues {
+					done.Status, done.Output, done.Codec = RunQueued, nil, ""
+					done.Continue = &Continue{Input: []byte(`2`), Codec: JSONCodec, Instance: "i_2"}
+				}
+				w.settle("k", w.work("k"), done)
+				v, err := w.st.View(bg, "k")
+				w.no(err)
+				got := v.BodyTwice
+				if continues {
+					if len(v.Past) != 1 || v.BodyTwice {
+						t.Fatalf("%s: %d older stretches, and the new body may have worked twice: %v", name, len(v.Past), v.BodyTwice)
+					}
+					got = v.Past[0].BodyTwice
+				}
+				if got != want {
+					t.Errorf("%s, then done, keyed %v, continues %v: may have worked twice %v, want %v", name, keyed, continues, got, want)
+				}
+			}
+		}
+	}
+}

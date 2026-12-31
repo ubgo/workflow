@@ -50,6 +50,9 @@ func (s *Store) Settle(ctx context.Context, lease Lease, set Settlement) ([]Chan
 		if !set.BodyKeyed && st.hasOpenBodyKey() {        // it asked nothing under the key, so its no speaks for this try alone
 			set.BodyDefinite = false
 		}
+		if set.Status == RunDone || set.Continue != nil { // BodyUnsure is still that of the tries before this one
+			st.BodyTwice = st.BodyUnsure || !set.BodyKeyed && st.hasOpenBodyKey()
+		}
 		st.BodyKeyed = st.BodyKeyed || set.BodyKeyed
 		st.BodyUnsure = st.BodyUnsure || set.BodyUnsure && !no
 		if st.CancelAsked && status != RunDone {

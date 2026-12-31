@@ -55,10 +55,10 @@ type PastState struct {
 	BodyKey   string  `json:"bodyKey,omitempty"`
 	BodyEnd   BodyEnd `json:"bodyEnd,omitempty"`   // how that body ended
 	BodyKeyed bool    `json:"bodyKeyed,omitempty"` // every try of it that may have acted read the key
-	// BodyUnsure: a try of it without an answer may have acted, and nothing settles it.
-	BodyUnsure bool      `json:"bodyUnsure,omitempty"`
-	Called     bool      `json:"called,omitempty"` // it saved a call that runs or waits
-	Ended      time.Time `json:"ended,omitzero"`   // when the stretch became history
+	// BodyTwice: it is done, and an earlier try of it may have done the work too.
+	BodyTwice bool      `json:"bodyTwice,omitempty"`
+	Called    bool      `json:"called,omitempty"` // it saved a call that runs or waits
+	Ended     time.Time `json:"ended,omitzero"`   // when the stretch became history
 	// Declines are the counts, above 0, its requests ran under: with them a
 	// request is the key its provider saw.
 	Declines map[string]int `json:"declines,omitempty"`
@@ -181,7 +181,7 @@ func (st *RunState) declinesOf(recs []*Stored) map[string]int {
 // stretch is the history of one attempt's part of a generation as it is read.
 func (p *PastState) stretch() Stretch {
 	x := Stretch{Instance: p.Instance, Generation: p.Generation, Attempt: p.Attempt, Children: slices.Clone(p.Children), Continued: p.Offerable,
-		BodyKey: p.BodyKey, BodyEnd: p.BodyEnd, BodyKeyed: p.BodyKeyed, BodyUnsure: p.BodyUnsure, Called: p.Called, Declines: maps.Clone(p.Declines)}
+		BodyKey: p.BodyKey, BodyEnd: p.BodyEnd, BodyKeyed: p.BodyKeyed, BodyTwice: p.BodyTwice, Called: p.Called, Declines: maps.Clone(p.Declines)}
 	for _, r := range p.Records {
 		rec := r.Record
 		rec.Input = r.Input

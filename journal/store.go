@@ -289,7 +289,7 @@ func (st *RunState) view() View {
 		v.Parent = &p
 	}
 	v.BodyKey, v.BodyEnd = st.bodyOutcome()
-	v.BodyKeyed, v.BodyUnsure = st.BodyKeyed && !st.BodyUnsure, st.BodyUnsure
+	v.BodyKeyed, v.BodyTwice = st.BodyKeyed && !st.BodyUnsure, st.BodyTwice
 	for k, c := range st.Calls {
 		if c.Input != nil {
 			v.Inputs[k] = c.Input

@@ -119,6 +119,9 @@ type StateBody struct {
 	// BodyUnsure: a try of a plain job's body that never read its key may have
 	// acted, and no later answer settles it.
 	BodyUnsure bool `json:"bodyUnsure,omitempty"`
+	// BodyTwice: a plain job's body is done, and an earlier try of it that got no
+	// answer may have done the work too, since no key ties the two.
+	BodyTwice bool `json:"bodyTwice,omitempty"`
 	// BodyCut: a plain job's last try began, or may have, and nobody saved how it
 	// ended.
 	BodyCut bool `json:"bodyCut,omitempty"`

@@ -23,6 +23,7 @@ var notInView = map[string]string{
 	"SlowWrites":   "only the pass that begins next reads it",
 	"BodyStarted":  "BodyEnd shows whether a body began",
 	"BodyNew":      "of the pass that runs now",
+	"BodyUnsure":   "part of BodyKeyed, BodyEnd and BodyTwice",
 	"BodyCut":      "only the pass that begins next reads it",
 	"Refused":      "Err says so",
 	"KeepDone":     "a choice of the reset, for the starts of children",
