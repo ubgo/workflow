@@ -26,9 +26,6 @@ type sqlTx struct {
 	locks  lockSet     // which run rows it locked, and which it read without a lock
 	limits limitLedger // what it did to limit keys, for its save
 	due    bool        // the write made a run claimable now, or ended one: notify at commit
-	// quiet is how long the database lets this transaction be silent, when a big
-	// statement was given more than silentFor (allow).
-	quiet time.Duration
 	// readOnly: a read (Snapshot, Input, View) in a transaction of its own
 	// that locks nothing, writes nothing and is rolled back.
 	readOnly bool
@@ -142,6 +139,7 @@ func (s *Store) inTxKeyedLane(ctx context.Context, l lane, fn func(x *sqlTx) err
 // one walk with all it did lock: any of them may be deeper than another.
 func (s *Store) again(ctx context.Context, l lane, may func(error) bool, fn func(x *sqlTx) error) error {
 	var trees, alone []journal.RunID
+	begun := time.Now()
 	return retry(ctx, may, func() error {
 		var try *sqlTx
 		err := s.once(ctx, l, func(x *sqlTx) error {
@@ -151,7 +149,7 @@ func (s *Store) again(ctx context.Context, l lane, may func(error) bool, fn func
 			}
 			return fn(x)
 		})
-		err = s.judgeSlow(ctx, err)
+		err = s.judgeSlow(ctx, time.Since(begun), err)
 		var re *relockError
 		if errors.As(err, &re) {
 			trees = append(slices.Clone(try.locks.trees), re.ids...)

@@ -3,6 +3,7 @@ package sqlstore
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -116,6 +117,9 @@ func (x *sqlTx) writeRow(st *journal.RunState, m *rowMeta, blob []byte) error {
 			return err
 		}
 	} else if _, err := x.exec(q, row.vals...); err != nil {
+		if big := (*bigWriteError)(nil); m.created && errors.As(err, &big) {
+			big.mayWait = true // for a transaction that starts a run of the same key
+		}
 		return fmt.Errorf("sqlstore: write run %s: %w", st.Run, err)
 	}
 	if m.wasBlocked != "" && !m.taken {

@@ -98,7 +98,8 @@ func TestABigWriteOnASlowLineIsSaved(t *testing.T) {
 
 // A big write that does not get through in the time it has says how big it was, and
 // that it was too big for its time. In an outage it does not say the second: the size is
-// not the reason then, and the engine must not give the run up for it.
+// not the reason then, and the engine must not give the run up for it. Nor does a start,
+// which may have waited for another start of its key.
 func TestABigWriteThatIsTooSlowNamesItsSize(t *testing.T) {
 	enginetest.PostgresOnly(t)
 	for _, outage := range []bool{false, true} {
@@ -122,10 +123,47 @@ func TestABigWriteThatIsTooSlowNamesItsSize(t *testing.T) {
 				if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "MiB failed after") {
 					t.Errorf("got %v, want the end of its time with the size of the write", err)
 				}
-				if errors.Is(err, backend.ErrTooSlow) == outage {
-					t.Errorf("got %v: ErrTooSlow is for a write that was too big, never for an outage", err)
+				if want := !outage && w.name != "start"; errors.Is(err, backend.ErrTooSlow) != want {
+					t.Errorf("got %v, want ErrTooSlow in it: %v", err, want)
 				}
 			})
 		}
+	}
+}
+
+// A big write that used up its time behind a lock is not too big: sent again once the
+// lock is gone, it gets in. The start waits inside its own statement, the result before
+// it, for the row of its run.
+func TestABigWriteBehindALockIsNotTooBig(t *testing.T) {
+	e := enginetest.PostgresOnly(t)
+	for _, w := range bigWrites {
+		t.Run(w.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			loc := e.Loc(t)
+			s := e.Open(t, loc)
+			be := s.Backend()
+			if _, err := be.Create(ctx, planRun()); err != nil {
+				t.Fatal(err)
+			}
+			cs, _, err := be.Claim(ctx, frozenClaim("a", 1, time.Minute))
+			if err != nil || len(cs) != 1 {
+				t.Fatal(len(cs), err)
+			}
+			_, goOn := stopWrites(t, ctx, s.DB(), loc, "BEFORE INSERT", "WHEN (NEW.flow = 'plan')")
+			release := holdRow(t, s.DB(), loc+"runs", cs[0].Row.ID)
+			defer release()
+			short, stop := context.WithTimeout(ctx, 3*time.Second)
+			defer stop()
+			if err := w.do(short, be, cs[0]); !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, backend.ErrTooSlow) {
+				t.Errorf("behind a lock: %v, want the end of its time and no ErrTooSlow", err)
+			}
+			release()
+			goOn()
+			if err := w.do(ctx, be, cs[0]); err != nil {
+				t.Errorf("without the lock: %v", err)
+			}
+		})
 	}
 }

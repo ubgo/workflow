@@ -63,26 +63,28 @@ func silenceFor(size int, left time.Duration) time.Duration {
 	return max(d, silentFor)
 }
 
-// allow gives the rest of the transaction the silence that a statement of size
-// bytes needs. Postgres counts the time in which a statement arrives as silence, so
-// a big result on a slow line was cut, sent again from its start, and cut again.
-func (x *sqlTx) allow(size int) error {
+// allow gives the transaction the silence that the next statement needs, of size
+// bytes; back sets silentFor again once it ran. Postgres counts the time in which a
+// statement arrives as silence, so a big result on a slow line was cut, sent again
+// from its start, and cut again.
+func (x *sqlTx) allow(size int) (back func() error, err error) {
+	set := func(d time.Duration) error {
+		_, err := x.tx.ExecContext(x.ctx, "SELECT "+silenceIs(d))
+		return err
+	}
+	none := func() error { return nil }
 	if size < bigWrite || x.oneTry || !x.s.pg() {
-		return nil
+		return none, nil
 	}
 	var left time.Duration
 	if end, ok := x.ctx.Deadline(); ok {
 		left = max(time.Until(end), 1)
 	}
 	d := silenceFor(size, left)
-	if d <= max(x.quiet, silentFor) {
-		return nil
+	if d == silentFor {
+		return none, nil
 	}
-	if _, err := x.tx.ExecContext(x.ctx, "SELECT "+silenceIs(d)); err != nil {
-		return err
-	}
-	x.quiet = d
-	return nil
+	return func() error { return set(silentFor) }, set(d)
 }
 
 // bigWriteError is that a big statement failed after took.
@@ -90,6 +92,8 @@ type bigWriteError struct {
 	size int
 	took time.Duration
 	err  error
+	// mayWait: it may have arrived and waited for the lock of another transaction.
+	mayWait bool
 }
 
 func (e *bigWriteError) Error() string {
@@ -104,20 +108,38 @@ func failed(size int, took time.Duration, err error) error {
 	if size < bigWrite {
 		return err
 	}
-	return &bigWriteError{size, took.Round(time.Millisecond), err}
+	return &bigWriteError{size: size, took: took.Round(time.Millisecond), err: err}
 }
 
 // answersWithin bounds the question whether the database still answers.
 const answersWithin = 2 * time.Second
 
+// idleCut is the SQLSTATE with which Postgres ends a silent transaction.
+const idleCut = "25P03"
+
+// blamesSize reports whether the size of the statement is the likely reason that a
+// write failed which worked for the time worked, with ended the end of its ctx. It is
+// not when the statement had less than half of that time (the write waited for a lock,
+// or its turn, before it), when it may have waited for a lock itself, or when the
+// database refused it: then it had arrived.
+func (e *bigWriteError) blamesSize(worked time.Duration, ended error) bool {
+	if e.mayWait || errors.Is(ended, context.Canceled) || 2*e.took < worked {
+		return false
+	}
+	var st interface{ SQLState() string }
+	if errors.As(e.err, &st) {
+		return st.SQLState() == idleCut
+	}
+	return e.took >= silentFor || errors.Is(ended, context.DeadlineExceeded)
+}
+
 // judgeSlow marks the error of a transaction with backend.ErrTooSlow, and logs it, when
-// a big statement used up its time though the database answers on another connection.
-// Without an answer it is an outage, and says nothing about the size. The transaction
-// is over, so its connection is free.
-func (s *Store) judgeSlow(ctx context.Context, err error) error {
+// the size of a statement is the reason (blamesSize) and the database answers on another
+// connection. Without an answer it is an outage, and says nothing about the size. The
+// transaction is over, so its connection is free.
+func (s *Store) judgeSlow(ctx context.Context, worked time.Duration, err error) error {
 	var big *bigWriteError
-	if !errors.As(err, &big) || errors.Is(ctx.Err(), context.Canceled) ||
-		big.took < silentFor && !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	if !errors.As(err, &big) || !big.blamesSize(worked, ctx.Err()) {
 		return err
 	}
 	ask, cancel := context.WithTimeout(context.WithoutCancel(ctx), answersWithin)
