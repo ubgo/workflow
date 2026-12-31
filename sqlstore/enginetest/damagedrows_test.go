@@ -460,6 +460,47 @@ func TestADamagedChildStopsNoCancelOfItsSiblings(t *testing.T) {
 	})
 }
 
+// TestManyDamagedRunsHideNoOther: the worker of a cancelled run died, and 250 of the
+// run's children, each with a child of its own, cannot be read. The last child can, and
+// it is cancelled with its own child, though a walk looks at 200 such runs.
+func TestManyDamagedRunsHideNoOther(t *testing.T) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
+		r := newDeadRig(t, e)
+		top := r.running(nil)
+		const good = workflow.RunID("r_last") // SQLite finds it after the others, by its id
+		kids := r.spawn(top, "m#0", 251, func(k *backend.NewRun) {
+			if k.Parent.Index == 250 {
+				k.ID, k.Flow = good, "mid"
+			}
+		})
+		c := r.claim(1, "mid")[0]
+		below := r.spawn(c, "m#0", 1, nil)[0]
+		r.settle(c, journal.Settlement{Status: journal.RunWaiting})
+		update := func(set string, args ...any) {
+			t.Helper()
+			if _, err := r.s.DB().ExecContext(r.ctx, "UPDATE "+e.Table(r.loc, "runs")+" SET "+set, args...); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, id := range kids[:250] {
+			update("parent = "+ph(e, 1)+" WHERE id = "+ph(e, 2), string(id), string(r.create("plan")))
+			r.spoil(id)
+		}
+		update("state = state WHERE id = "+ph(e, 1), string(good)) // and Postgres, as it was written last
+		r.die(top.Row.ID)
+		for range 3 {
+			r.other(0)
+			r.clk.Advance(2 * time.Minute)
+		}
+		if a, b := r.status(good), r.status(below); a != journal.RunCancelled || b != journal.RunCancelled {
+			t.Errorf("the child that can be read is %s and its own %s, want both cancelled", a, b)
+		}
+		if got := r.status(top.Row.ID); got != journal.RunRunning {
+			t.Errorf("the dead run is %s beside children that nobody can read", got)
+		}
+	})
+}
+
 // TestADamagedCallerStopsNoCancelOfOthers: the worker of a cancelled run died, and a run
 // that waits for the end of one of its children cannot be read. That child stays, and
 // the others are cancelled, in a family that takes more than one part.

@@ -22,8 +22,7 @@ import (
 //  5. A run that nobody can read is passed over. The others are cancelled, but not those
 //     above it: they wait, held down, and with them the dead run, until it can be read.
 //     A newer release may have written it, and would run it under a parent that ended.
-//     One hole: a walk looks at deadPart runs of a depth that have children. When that
-//     many of them stay, it finds none of the others of that depth.
+//     A walk knows those that the ones before it met, and looks at others in their place.
 //
 // So runs are cancelled before the ones above them. That shows nowhere: no claim
 // takes the dead run, nor one held down. And it loses nothing: a worker that was only
@@ -70,6 +69,7 @@ func (c deadCall) started(st *journal.RunState) bool {
 // end ends the family; done is false when the time was spent before that.
 func (f *deadFamily) end(ctx context.Context, spent func() bool) (done bool, err error) {
 	for {
+		known := len(f.bad)
 		t, err := f.walk(ctx)
 		if err != nil || t == nil {
 			return err == nil, err
@@ -96,6 +96,9 @@ func (f *deadFamily) end(ctx context.Context, spent func() bool) (done bool, err
 			}
 		}
 		if f.asked+len(f.other) == before {
+			if t.moreBelow && len(f.bad) > known && !spent() {
+				continue // the next walk looks at others in the place of these
+			}
 			if len(f.bad) > 0 {
 				return false, f.bad.err()
 			}
@@ -110,10 +113,15 @@ func (f *deadFamily) unread(err error) bool {
 	if !errors.As(err, &bad) {
 		return false
 	}
-	if !slices.ContainsFunc(f.bad, func(b *unreadableError) bool { return b.run == bad.run }) {
+	if !f.knownBad(bad.run) {
 		f.bad = append(f.bad, bad)
 	}
 	return true
+}
+
+// knownBad reports whether this end met the run before and could not read it.
+func (f *deadFamily) knownBad(id journal.RunID) bool {
+	return slices.ContainsFunc(f.bad, func(b *unreadableError) bool { return b.run == id })
 }
 
 // children are the runs a cancel of st goes on to (live), and the rest of its links
@@ -148,7 +156,8 @@ func (f *deadFamily) children(x *sqlTx, st *journal.RunState) (live, rest []stri
 }
 
 // walk reads the family a level at a time; nil when the dead run ended. It goes on
-// below at most deadPart runs of a level: the rest wait for the next walk.
+// below at most deadPart runs of a level, besides those it knows as unreadable: the
+// rest wait for the next walk.
 func (f *deadFamily) walk(ctx context.Context) (t *deadTree, err error) {
 	err = f.b.s.read(ctx, laneClaim, func(x *sqlTx) error {
 		st, err := x.Run(f.root)
@@ -198,11 +207,17 @@ func (f *deadFamily) walk(ctx context.Context) (t *deadTree, err error) {
 			}
 			down = nil
 			leave := map[string]bool{}
-			for i, id := range deeper {
-				if i >= deadPart {
+			looked := 0
+			for _, id := range deeper {
+				if f.knownBad(journal.RunID(id)) {
+					leave[id] = true
+					continue
+				}
+				if looked == deadPart {
 					leave[id], t.moreBelow = true, true
 					continue
 				}
+				looked++
 				st, err := x.Run(journal.RunID(id))
 				if f.unread(err) { // what is below it stays
 					leave[id] = true
