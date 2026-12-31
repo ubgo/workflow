@@ -11,6 +11,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/internal/hostkit"
 )
 
 // LiveOption changes how many histories WriteLive writes.
@@ -121,7 +122,6 @@ func writeOne(ctx context.Context, be backend.Backend, dir string, id workflow.R
 	if err != nil {
 		return err
 	}
-	name := fmt.Sprintf("%s.v%d.%s.json", h.Flow, h.Pin, h.Instance) // workflowtest.WriteHistory's name
 	// The file has real inputs and results, which are for no other user.
-	return os.WriteFile(filepath.Join(dir, name), append(b, '\n'), 0o600)
+	return os.WriteFile(filepath.Join(dir, hostkit.HistoryFile(h, string(h.Instance))), append(b, '\n'), 0o600)
 }

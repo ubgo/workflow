@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/internal/hostkit"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -439,7 +440,7 @@ func writeHistory(dir, name string, h History, how int) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	file := filepath.Join(dir, fmt.Sprintf("%s.v%d.%s.json", h.Flow, h.Pin, name))
+	file := filepath.Join(dir, hostkit.HistoryFile(h, name))
 	f, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|how, 0o600)
 	if err != nil {
 		return err
