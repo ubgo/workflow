@@ -8,8 +8,11 @@ i=${1%/*} n=${1#*/}
 shift
 long='EngineKill Differential ForwardDifferential Flows FlowsThroughAWorker BackendConformance ClockSkew FiftyWorkers LostLink ClockGoesBack ForwardRace KillPostgres KillSQLite PrunesOfReusedKeys ChildStartsTakeOneLockOrder ResetTakesOneLockOrder PrunesAtOnce TheSecondTryTakesOneLockOrder Journal'
 all=$(go test -list '^Test' . | grep '^Test' | grep -v '^TestOrdersNeverChargeTwice')
+for t in $long; do
+	echo "$all" | grep -q "^Test$t\$" || { echo "part.sh: no test Test$t: a renamed test needs its new name in the list of long ones" >&2; exit 1; }
+done
 names=$({
-	for t in $long; do echo "$all" | grep "^Test$t\$" || true; done
+	for t in $long; do echo "Test$t"; done
 	echo "$all" | grep -vE "^Test($(echo "$long" | tr ' ' '|'))\$"
 } | awk -v i="$i" -v n="$n" 'NR % n == i % n')
 [ -n "$names" ]

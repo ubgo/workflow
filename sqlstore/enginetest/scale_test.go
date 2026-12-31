@@ -390,10 +390,10 @@ func TestClaimPassesOverABadRow(t *testing.T) {
 	})
 }
 
-// TestClaimPassesOverUnservedPins (6.9, measured): a claim for version 2 of
+// TestMeasureClaimPassesOverUnservedPins (6.9, measured): a claim for version 2 of
 // a flow with n due runs pinned to version 1, which no worker serves, costs
 // about what it costs with none.
-func TestClaimPassesOverUnservedPins(t *testing.T) {
+func TestMeasureClaimPassesOverUnservedPins(t *testing.T) {
 	if os.Getenv(envMeasure) == "" {
 		t.Skip(envMeasure + " is not set")
 	}

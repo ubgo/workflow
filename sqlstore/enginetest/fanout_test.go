@@ -68,14 +68,14 @@ func (b *timed) Renew(ctx context.Context, run workflow.RunID, l journal.Lease, 
 	return c, err
 }
 
-// TestFanOutSettles is the fan-out row of design 13.6 against the pass
+// TestMeasureFanOutSettles is the fan-out row of design 13.6 against the pass
 // criterion of 6.13: a parent spawns N children (WFTEST_FANOUT_N, 10,000 by
 // default); every child holds its pass until all N run, then all end at
 // once. Expected: every end reaches the group once, Done is sent exactly
 // once, each child runs and settles once, and no settle runs past its
 // lease; the rate is logged. Postgres only (the criterion is measured
 // there); it runs with WFTEST_MEASURE set.
-func TestFanOutSettles(t *testing.T) {
+func TestMeasureFanOutSettles(t *testing.T) {
 	if os.Getenv(envMeasure) == "" {
 		t.Skip(envMeasure + " is not set")
 	}
