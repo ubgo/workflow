@@ -56,8 +56,8 @@ type RunPage struct {
 // damaged. Such a schedule starts nothing until somebody declares it again with a
 // higher Revision, puts it as an operator or deletes it.
 type DamagedError struct {
-	Names []string
-	Err   error // why, for each of them
+	Names []string // the rows, each once
+	Err   error    // why, for each of them
 }
 
 // Error names the first ten and says why.
