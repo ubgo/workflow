@@ -42,7 +42,7 @@ func TestADeletedRunIsNotServedFromMemory(t *testing.T) {
 	}
 }
 
-// Two processes can hold one run on the file store.
+// Two processes never hold one run of the file store at the same time.
 func TestTwoProcessesNeverHoldOneRun(t *testing.T) {
 	dir := t.TempDir()
 	a, b := filestore.Dir(dir), filestore.Dir(dir)
@@ -67,7 +67,7 @@ func TestTwoProcessesNeverHoldOneRun(t *testing.T) {
 	}
 }
 
-// A failed Settle leaves the run locked until the process ends.
+// A Settle that failed gives the run back: another process can take it at once.
 func TestAFailedSettleGivesTheRunBack(t *testing.T) {
 	dir := t.TempDir()
 	st := filestore.Dir(dir)
@@ -78,7 +78,9 @@ func TestAFailedSettleGivesTheRunBack(t *testing.T) {
 		}
 	}))
 	_ = os.Chmod(filepath.Join(dir, "r"), 0o755)
-	t.Log(err)
+	if err == nil {
+		t.Fatal("setting: the settle did not fail (root may write in every folder)")
+	}
 	if _, err = workflow.RunInline(bg, fl, 1, workflow.Store(filestore.Dir(dir)), workflow.RunIDOf("r")); err != nil {
 		t.Fatal("another process, the disk fine again:", err)
 	}
@@ -102,7 +104,9 @@ func TestARefusedBeginKeepsTheHold(t *testing.T) {
 	}
 }
 
-func TestAParentTakesTheEndAnotherProcessSaved(t *testing.T) {
+// A child failed, and its end waits for the parent. Another process resets the child just
+// as the parent takes that end: the parent does not end by it.
+func TestAParentDoesNotTakeAnEndThatAResetWithdrew(t *testing.T) {
 	ctx, dir := context.Background(), t.TempDir()
 	mine, other := filestore.Dir(dir), filestore.Dir(dir) // two processes on one folder
 	ok, fail := workflow.NewSignal[int]("ok"), true
@@ -136,7 +140,10 @@ func TestAParentTakesTheEndAnotherProcessSaved(t *testing.T) {
 	}}))
 	k, _ := mine.View(ctx, kid)
 	p, _ := mine.View(ctx, "p")
-	if reset == nil && p.Status == journal.RunFailed {
+	if reset != nil {
+		t.Fatal("setting: the reset by the other process: ", reset)
+	}
+	if p.Status == journal.RunFailed {
 		t.Fatalf("the reset withdrew the end, and the parent took it all the same: parent %s (%v), child %s on attempt %d", p.Status, err, k.Status, k.Attempt)
 	}
 }

@@ -570,7 +570,7 @@ func TestNoAppCodePanicEscapes(t *testing.T) {
 					}
 				}
 				// Once the codec works, the same run goes on.
-				if r := runOn(journal.WithCodec(mem, panicErrCodec{"none"}), fl); r.out != "" && r.out != "x" || r.raised != nil {
+				if r := runOn(journal.WithCodec(mem, panicErrCodec{"none"}), fl); r.out != "x" || r.raised != nil {
 					t.Errorf("%s, again: %q %s %v", how, r.out, firstLine(r.err), r.raised)
 				}
 			}
@@ -745,8 +745,8 @@ func TestACauseThatPanicsLate(t *testing.T) {
 	}
 }
 
-// Host code that panics while a job's failure is settled gives the run back,
-// and RunInline raises it: the pass itself says so, not its error.
+// Host code that panics while a job's failure is settled loses the pass, and the
+// pass says whose panic it was.
 func TestAClockThatPanicsAfterAFailedJob(t *testing.T) {
 	st := journal.NewMemoryJournal()
 	b, err := st.Begin(bg, journal.BeginRequest{Run: "r", Flow: "f", Version: 1, Input: []byte(`"x"`), Now: time.Unix(1000, 0)})

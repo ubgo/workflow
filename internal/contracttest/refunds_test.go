@@ -2,7 +2,9 @@ package contracttest
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -258,6 +260,12 @@ func TestTheGuardOverTheSagaOfAGeneration(t *testing.T) {
 			p, perr := z.plan(journal.ResetRequest{From: "pay#0"})
 			err := z.reset(journal.ResetRequest{From: "pay#0"})
 			if err != nil {
+				var no *journal.ForwardError
+				if !errors.As(err, &no) || !slices.ContainsFunc(no.Effects, func(e journal.Effect) bool {
+					return e.Key == "card#0" && e.Attempt == 1 && e.State == journal.EffectStands
+				}) {
+					t.Errorf("the refusal does not name the charge of attempt 1 that stands: %v", err)
+				}
 				return
 			}
 			out, _ := z.run(order)

@@ -387,8 +387,11 @@ func TestCancelledPass(t *testing.T) {
 	}
 	ctx, cancel = context.WithCancel(bg)
 	stuck := workflow.Define("g", func(workflow.Ctx, int) (int, error) { cancel(); select {} })
-	if _, err := workflow.RunInline(ctx, stuck, 0, workflow.Grace(30*time.Millisecond)); !errors.Is(err, context.Canceled) {
+	if _, err := workflow.RunInline(ctx, stuck, 0, workflow.Grace(30*time.Millisecond), workflow.Store(st), workflow.RunIDOf("stuck")); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
+	}
+	if v, err := st.View(bg, "stuck"); err != nil || v.Status != journal.RunQueued {
+		t.Fatalf("the run of the blocked goroutine is %s, %v", v.Status, err)
 	}
 }
 

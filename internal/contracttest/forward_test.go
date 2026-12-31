@@ -383,7 +383,9 @@ func TestForwardListsWhatANewRunSendsAgain(t *testing.T) {
 	}
 	got := map[string]int{}
 	for _, e := range no.Effects {
-		got[string(e.State)]++
+		if got[string(e.State)]++; !strings.Contains(err.Error(), e.Name()) {
+			t.Errorf("the refusal does not name %s: %v", e, err)
+		}
 	}
 	if got["stands"] != 2 || got["given back"] != 1 || !strings.Contains(err.Error(), "a new run sends again what still stands") {
 		t.Errorf("two stand and one is given back: %v", err)

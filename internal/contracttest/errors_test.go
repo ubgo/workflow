@@ -84,13 +84,13 @@ func TestCallErrorIsTheSameOnEveryPass(t *testing.T) {
 			a, errors.Is(a, errDeclined), workflow.IsPermanent(a),
 			b, errors.As(b, &q) && q.Left == 3, errors.Is(b, errDeclined),
 			c, errors.Is(c, unregistered), errors.As(c, &ce) && ce.Code() == ""))
-		if err := workflow.Sleep(ctx, "z", 0); err != nil {
+		if err := workflow.Sleep(ctx, "z", time.Second); err != nil { // the errors are read back in the next pass
 			return 0, err
 		}
 		return 0, a
 	})
-	_, err := workflow.RunInline(bg, fl, 0, workflow.WithErrors(codes))
-	if len(seen) < 1 || seen[len(seen)-1] != seen[0] ||
+	_, err := workflow.RunInline(bg, fl, 0, workflow.WithErrors(codes), workflow.Clock(clock.NewFake(startOf2026)))
+	if len(seen) < 2 || seen[len(seen)-1] != seen[0] ||
 		seen[0] != "a#0: charge: card declined|true true|b#0: call: quota: 3 left true false|c#0: unregistered false|true" {
 		t.Fatalf("%q", seen)
 	}
@@ -146,7 +146,7 @@ func TestErrorThatWrapsNoCall(t *testing.T) {
 	})
 	_, err := workflow.RunInline(bg, fl, 0, workflow.Store(st), workflow.RunIDOf("r"))
 	v, _ := st.View(bg, "r")
-	if v.Anchor != "a#0" || err == nil || err.Error() == "shop: a#0: card declined" {
+	if v.Anchor != "a#0" || err == nil || !strings.Contains(err.Error(), "a reset starts from the last one that failed, a#0") {
 		t.Fatalf("anchor %q, error %v", v.Anchor, err)
 	}
 }
@@ -595,7 +595,7 @@ func TestANoOfAnotherRunIsNoneOfTheAction(t *testing.T) {
 	}
 }
 
-// The reset point of a failure that wraps two calls is random.
+// A failure that wraps two calls has a reset point, and it is the same in every run.
 func TestAFailureOfTwoCallsHasOneResetPoint(t *testing.T) {
 	seen := map[string]int{}
 	for range 60 {
@@ -610,8 +610,8 @@ func TestAFailureOfTwoCallsHasOneResetPoint(t *testing.T) {
 		v, _ := st.View(bg, "r")
 		seen[v.Anchor]++
 	}
-	if len(seen) > 1 {
-		t.Fatalf("one failure, two reset points: %v", seen)
+	if len(seen) != 1 || seen[""] > 0 {
+		t.Fatalf("one failure, want one reset point: %v", seen)
 	}
 }
 
@@ -724,6 +724,20 @@ func TestAnInlineErrorNamesItsRun(t *testing.T) {
 		if !errors.As(err, &re) || re.Status != status || re.Ref.ID != "r" || re.Ref.Flow != "f" {
 			t.Errorf("%s: %#v", status, err)
 		}
+	}
+	id := "before"
+	fl := workflow.Define("f", func(ctx workflow.Ctx, _ int) (int, error) {
+		return workflow.Wait(ctx, id, workflow.NewSignal[int]("n"))
+	}, workflow.Accepts(workflow.NewSignal[int]("n")))
+	st := journal.NewMemoryJournal()
+	if _, err := workflow.RunInline(bg, fl, 0, workflow.Store(st), workflow.RunIDOf("r")); !errors.Is(err, workflow.ErrWaiting) {
+		t.Fatal("setting:", err)
+	}
+	id = "after"
+	_, err := workflow.RunInline(bg, fl, 0, workflow.Store(st), workflow.RunIDOf("r"))
+	var re *workflow.RunError
+	if !errors.As(err, &re) || re.Status != workflow.StatusChanged || re.Ref.ID != "r" || re.Ref.Flow != "f" {
+		t.Errorf("changed: %#v", err)
 	}
 }
 

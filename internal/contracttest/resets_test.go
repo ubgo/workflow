@@ -329,7 +329,7 @@ func TestInlineAnswersARefusal(t *testing.T) {
 	}
 }
 
-// The file store lets an operator reset a run whose pass is running in the same process.
+// The file store refuses a reset of a run whose pass is running in the same process.
 func TestAResetOfARunWhosePassIsRunning(t *testing.T) {
 	st := filestore.Dir(t.TempDir())
 	in, release := make(chan bool), make(chan bool)
@@ -357,7 +357,7 @@ func TestAResetOfARunWhosePassIsRunning(t *testing.T) {
 	}
 }
 
-// The preview of a reset with DropSignals shows signals the reset will not offer.
+// The plan of a reset with DropSignals shows no signal that the reset drops.
 func TestThePlanOfAResetThatDropsSignals(t *testing.T) {
 	st := journal.NewMemoryJournal()
 	ok := workflow.NewSignal[int]("ok")

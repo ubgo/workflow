@@ -469,7 +469,7 @@ func TestAPolicyThatNeverRetriesIsRefused(t *testing.T) {
 		calls := map[string]func(workflow.Ctx) error{
 			"Run": func(ctx workflow.Ctx) error { _, err := workflow.Run(ctx, "a", work, workflow.Retry(p)); return err },
 			"Do": func(ctx workflow.Ctx) error {
-				_, err := workflow.Do(ctx, "a", echoAct[string]("e"), "1", workflow.Retry(p))
+				_, err := workflow.Do(ctx, "a", keyedAct("e", func(ctx context.Context, _ string) (int, error) { return work(ctx) }), "1", workflow.Retry(p))
 				return err
 			},
 		}

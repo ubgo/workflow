@@ -189,8 +189,8 @@ func TestARefusalSpeaksForTheWholeRun(t *testing.T) {
 	}
 }
 
-// A flow that joins the errors of two children, or of two branches, hears that not all
-// of it was refused, on every pass, and so does its caller.
+// A flow that joins the errors of two children hears that not all of it was refused, on
+// every pass, and so does its caller.
 func TestARefusalBesideAChildThatWasPaid(t *testing.T) {
 	lost := workflow.Define("lost", func(ctx workflow.Ctx, _ int) (int, error) { return act(ctx, "charge", errors.New("no reply")) })
 	for name, first := range map[string]workflow.Flow[int, int]{"paid": paidThenRefused, "lost": lost} {

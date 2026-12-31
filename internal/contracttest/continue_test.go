@@ -9,7 +9,7 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// A second ContinueAsNew in a deferred function replaces the first.
+// A second ContinueAsNew in a deferred function does not replace the first.
 func TestASecondContinueInADefer(t *testing.T) {
 	fl := workflow.Define("f", func(ctx workflow.Ctx, n int) (int, error) {
 		if n > 0 {
@@ -24,7 +24,7 @@ func TestASecondContinueInADefer(t *testing.T) {
 	}
 }
 
-// The Observer never sees "continued".
+// The Observer sees "continued".
 func TestAnObserverSeesContinued(t *testing.T) {
 	var got []string
 	fl := workflow.Define("f", func(ctx workflow.Ctx, n int) (int, error) {

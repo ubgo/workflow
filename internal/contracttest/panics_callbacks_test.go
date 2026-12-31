@@ -115,7 +115,9 @@ func TestAPanickingCallbackIsOneFailedTry(t *testing.T) {
 			})
 			h := workflow.Hook(workflow.Hooks{After: func(context.Context, workflow.CallInfo, workflow.CallResult) { afters++ }})
 			noEscape(t, which, func() {
-				_, err := workflow.RunInline(bg, fl, "x", h, workflow.WithErrors(codes))
+				st := journal.NewMemoryJournal()
+				_, err := workflow.RunInline(bg, fl, "x", h, workflow.WithErrors(codes), workflow.Store(st), workflow.RunIDOf("r"))
+				noneRunning(t, st)
 				var re *workflow.RunError
 				if !errors.As(err, &re) || re.Call != "charge#0" || n != 2 || afters != 2 {
 					t.Fatalf("%v: call %q, %d tries, %d Afters", err, callOf(re), n, afters)
@@ -147,7 +149,9 @@ func TestAPanickingCallbackIsOneFailedTry(t *testing.T) {
 				return "", &badErr{which}
 			}, workflow.JobRetry(policyFor(which)))
 			noEscape(t, which, func() {
-				_, err := workflow.RunInline(bg, fl, "x", workflow.WithErrors(codes))
+				st := journal.NewMemoryJournal()
+				_, err := workflow.RunInline(bg, fl, "x", workflow.WithErrors(codes), workflow.Store(st), workflow.RunIDOf("r"))
+				noneRunning(t, st)
 				if err == nil || n != 2 {
 					t.Fatalf("%v: %d tries", err, n)
 				}
@@ -166,13 +170,29 @@ func TestAPanickingCallbackIsOneFailedTry(t *testing.T) {
 				return "", &badErr{which}
 			})
 			noEscape(t, which, func() {
-				_, err := workflow.RunInline(bg, fl, "x", workflow.WithErrors(codes))
+				st := journal.NewMemoryJournal()
+				_, err := workflow.RunInline(bg, fl, "x", workflow.WithErrors(codes), workflow.Store(st), workflow.RunIDOf("r"))
+				noneRunning(t, st)
 				var re *workflow.RunError
 				if !errors.As(err, &re) {
 					t.Fatalf("%v", err)
 				}
 			})
 		})
+	}
+}
+
+// noneRunning fails when run r has ended and a record of it is left running.
+func noneRunning(t *testing.T, st *journal.MemoryJournal) {
+	t.Helper()
+	v, err := st.View(bg, "r")
+	if err != nil || v.Status != journal.RunFailed {
+		t.Errorf("the run is %s, %v", v.Status, err)
+	}
+	for _, rec := range v.Records {
+		if rec.Status == journal.StatusRunning {
+			t.Errorf("%s is left running", rec.Key)
+		}
 	}
 }
 

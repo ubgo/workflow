@@ -59,7 +59,7 @@ func TestCheckAcceptsTheTimeReadInARun(t *testing.T) {
 	}
 }
 
-// The replay gate fails unchanged code over a kept signal nobody waits for.
+// A kept signal nobody waits for does not make the replay gate fail unchanged code.
 func TestReplayWithASignalNobodyWaitsFor(t *testing.T) {
 	st := journal.NewMemoryJournal()
 	ok := workflow.NewSignal[int]("ok")

@@ -70,8 +70,7 @@ func TestALongComputationIsNamed(t *testing.T) {
 
 var startOf2026 = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
-// Under RunInline a Call's Timeout or the run's Timeout does not reach a
-// grandchild (and the run's Timeout races with a sleeping child).
+// Under RunInline a Call's Timeout ends the child it started and what that child started.
 func TestATimeoutReachesAGrandchild(t *testing.T) {
 	charged := false
 	grand := workflow.Define("grand", func(ctx workflow.Ctx, in string) (string, error) {
@@ -89,13 +88,27 @@ func TestATimeoutReachesAGrandchild(t *testing.T) {
 		return "gave up", nil
 	})
 	ck := clock.NewFake(startOf2026)
-	out, err := workflow.RunInline(bg, fl, "x", workflow.Clock(ck))
-	t.Log(out, err, ck.Now().Sub(startOf2026))
+	st := journal.NewMemoryJournal()
+	out, err := workflow.RunInline(bg, fl, "x", workflow.Clock(ck), workflow.Store(st), workflow.RunIDOf("r"))
+	if passed := ck.Now().Sub(startOf2026); out != "gave up" || err != nil || passed != time.Hour {
+		t.Errorf("the run ended %q, %v after %v", out, err, passed)
+	}
+	for id, below := workflow.RunID("r"), 0; below < 2; below++ {
+		v, err := st.View(bg, id)
+		if err != nil || len(v.Children) != 1 {
+			t.Fatalf("run %s has %d children, %v", id, len(v.Children), err)
+		}
+		id = v.Children[0].Run
+		if v, err = st.View(bg, id); err != nil || v.Status != journal.RunCancelled {
+			t.Errorf("%s is %s, %v", v.Flow, v.Status, err)
+		}
+	}
 	if charged {
 		t.Fatalf("the Call timed out after 1h, and its grandchild charged after %v", ck.Now().Sub(startOf2026))
 	}
 }
 
+// The run's own Timeout ends a child that sleeps, every time.
 func TestAParentsTimeoutEndsASleepingChild(t *testing.T) {
 	n := 0
 	for range 50 {
@@ -106,14 +119,23 @@ func TestAParentsTimeoutEndsASleepingChild(t *testing.T) {
 			return workflow.Do(ctx, "charge", keyedAct("charge", func(context.Context, string) (string, error) { n++; return "", nil }), in)
 		})
 		fl := workflow.Define("top", func(ctx workflow.Ctx, in string) (string, error) { return workflow.Call(ctx, "c", child, in) }, workflow.Timeout(time.Hour))
-		_, _ = workflow.RunInline(bg, fl, "x", workflow.Clock(clock.NewFake(startOf2026)))
+		st := journal.NewMemoryJournal()
+		_, err := workflow.RunInline(bg, fl, "x", workflow.Clock(clock.NewFake(startOf2026)), workflow.Store(st), workflow.RunIDOf("r"))
+		if !errors.Is(err, workflow.ErrTimeout) {
+			t.Fatal(err)
+		}
+		v, _ := st.View(bg, "r")
+		if c, err := st.View(bg, v.Children[0].Run); err != nil || c.Status != journal.RunCancelled {
+			t.Fatalf("the child is %s, %v", c.Status, err)
+		}
 	}
 	if n > 0 {
 		t.Fatalf("the run's Timeout is 1h, and its child charged after 24h in %d of 50 runs", n)
 	}
 }
 
-// A call with a Timeout is not waited for when the caller's ctx reaches its deadline.
+// A call in flight is waited for when the caller's ctx reaches its deadline, with a
+// Timeout of its own or without.
 func TestACallIsWaitedForPastTheCallersDeadline(t *testing.T) {
 	const grace = 10 * time.Millisecond
 	for _, d := range []time.Duration{0, time.Hour} {
@@ -143,9 +165,10 @@ func TestATimeoutThatComesBeforeTheNextTry(t *testing.T) {
 			return 0, errors.New("x")
 		}, workflow.Retry(workflow.RetryPolicy{Attempts: 9, Initial: 10 * time.Second}))
 	}, workflow.Timeout(50*time.Millisecond))
+	start := time.Now()
 	_, err := workflow.RunInline(bg, fl, 1, workflow.Store(journal.NewMemoryJournal()), workflow.RunIDOf("r"))
-	if errors.Is(err, workflow.ErrWaiting) {
-		t.Fatalf("a backoff is always waited for, and the run's Timeout is 50ms away: %v", err)
+	if passed := time.Since(start); !errors.Is(err, workflow.ErrTimeout) || passed > 5*time.Second {
+		t.Fatalf("the run's Timeout is 50ms and its next try ten seconds away: %v after %v", err, passed)
 	}
 }
 
@@ -259,15 +282,18 @@ func TestAJobsTimeoutThatComesBeforeItsNextTry(t *testing.T) {
 	}
 }
 
-// A detached job's next try comes after the deadline its parent leaves it.
-func TestADetachedJobsNextTryAfterItsDeadline(t *testing.T) {
+// The next try of a job, detached or not, comes after its parent's deadline: the parent
+// times out and does not wait for it.
+func TestAChildJobsNextTryAfterTheDeadline(t *testing.T) {
 	job := workflow.Define("job", func(workflow.Ctx, int) (int, error) { return 0, errors.New("x") },
 		workflow.JobRetry(workflow.RetryPolicy{Attempts: 5, Initial: 2 * time.Hour}))
-	fl := workflow.Define("p", func(ctx workflow.Ctx, _ int) (int, error) { return workflow.Call(ctx, "c", job, 1) }, workflow.Timeout(time.Hour))
-	ctx, stop := context.WithTimeout(bg, 5*time.Second)
-	defer stop()
-	if _, err := workflow.RunInline(ctx, fl, 1, workflow.Clock(clock.NewFake(startOf2026))); !errors.Is(err, workflow.ErrTimeout) || ctx.Err() != nil {
-		t.Fatalf("a parent's one hour Timeout, its child's next try in two: %v", err)
+	for _, opts := range [][]workflow.ChildOption{nil, {workflow.Detach()}} {
+		fl := workflow.Define("p", func(ctx workflow.Ctx, _ int) (int, error) { return workflow.Call(ctx, "c", job, 1, opts...) }, workflow.Timeout(time.Hour))
+		ctx, stop := context.WithTimeout(bg, 5*time.Second)
+		if _, err := workflow.RunInline(ctx, fl, 1, workflow.Clock(clock.NewFake(startOf2026))); !errors.Is(err, workflow.ErrTimeout) || ctx.Err() != nil {
+			t.Errorf("%d options: a parent's one hour Timeout, its child's next try in two: %v", len(opts), err)
+		}
+		stop()
 	}
 }
 
@@ -284,6 +310,10 @@ func TestALateCallNamesWhatAnEarlierAttemptDid(t *testing.T) {
 		},
 		"Do": func(ctx workflow.Ctx, in string, limit time.Duration) error {
 			_, err := workflow.Do(ctx, "pay", charge, in, workflow.Timeout(limit))
+			return err
+		},
+		"Run": func(ctx workflow.Ctx, _ string, limit time.Duration) error {
+			_, err := workflow.Run(ctx, "pay", func(context.Context) (string, error) { charges++; return "charged", nil }, workflow.Timeout(limit))
 			return err
 		},
 	} {
@@ -336,15 +366,18 @@ func TestATimeoutBelowZeroIsOver(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			called = 0
-			ck := clock.NewFake(startOf2026)
+			ck, st := clock.NewFake(startOf2026), journal.NewMemoryJournal()
 			fl := workflow.Define("f", func(ctx workflow.Ctx, _ int) (string, error) {
 				if _, err := call(ctx); !errors.Is(err, workflow.ErrTimeout) {
 					return "", fmt.Errorf("got %v, want ErrTimeout", err)
 				}
 				return "late", nil
 			}, workflow.Accepts(never))
-			if out, err := workflow.RunInline(bg, fl, 0, workflow.Clock(ck)); out != "late" || err != nil {
+			if out, err := workflow.RunInline(bg, fl, 0, workflow.Clock(ck), workflow.Store(st), workflow.RunIDOf("r")); out != "late" || err != nil {
 				t.Errorf("%q %v", out, err)
+			}
+			if v, err := st.View(bg, "r"); err != nil || len(v.Children) > 0 {
+				t.Errorf("%d children were started, %v", len(v.Children), err)
 			}
 			if called != 0 || !ck.Now().Equal(startOf2026) {
 				t.Errorf("%d calls were made and %v passed, want none", called, ck.Now().Sub(startOf2026))

@@ -445,6 +445,9 @@ func TestHostCodeMatrix(t *testing.T) {
 				t.Fatal("the run blocked")
 			}
 			if !res.fired {
+				if f.n == 0 { // a point with a name, not the nth call of the codec or the clock
+					t.Fatal("this run never reached the point: the case proves nothing")
+				}
 				t.Skip("this run never reached the hook")
 			}
 			checkAfterFault(t, f, res)

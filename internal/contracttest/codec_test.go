@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,20 +19,30 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-type vault struct{ v string }
+type vault struct{ V string }
 
 func (vault) WorkflowSecret() {}
 
 func TestSecretsNeverReachTheJournal(t *testing.T) {
 	ctx := context.Background()
 	ran := 0
+	store := journal.NewMemoryJournal()
+	clean := func(what string, run workflow.RunID) journal.View {
+		t.Helper()
+		v, _ := store.View(ctx, run) // a start that is refused makes no run
+		var open []string
+		if inClear(reflect.ValueOf(v), "view", "hunter2", &open); len(open) > 0 {
+			t.Errorf("%s is saved in %v", what, open)
+		}
+		return v
+	}
 	act := testAction[vault, int]{"use", func(context.Context, vault) (int, error) { ran++; return 0, nil }}
 	input := workflow.Define("in", func(ctx workflow.Ctx, _ int) (int, error) { return workflow.Do(ctx, "x", act, vault{"hunter2"}) })
-	_, err := workflow.RunInline(ctx, input, 0)
+	_, err := workflow.RunInline(ctx, input, 0, workflow.Store(store), workflow.RunIDOf("in"))
 	if !errors.Is(err, workflow.ErrSecret) || ran != 0 {
 		t.Errorf("a secret in an input: %v, ran %d", err, ran)
 	}
-	store := journal.NewMemoryJournal()
+	clean("a secret in an input", "in")
 	output := workflow.Define("out", func(ctx workflow.Ctx, _ int) (int, error) {
 		_, err := workflow.Run(ctx, "x", func(context.Context) (vault, error) { ran++; return vault{"hunter2"}, nil }, workflow.Retry(workflow.RetryPolicy{Attempts: 5}))
 		return 0, err
@@ -39,16 +51,19 @@ func TestSecretsNeverReachTheJournal(t *testing.T) {
 	if !errors.Is(err, workflow.ErrSecret) || ran != 1 {
 		t.Errorf("a secret in a result: %v, ran %d", err, ran)
 	}
-	v, _ := store.View(ctx, "r")
-	if b, _ := json.Marshal(v); strings.Contains(string(b), "hunter2") || !v.Records[0].Unknown() {
-		t.Errorf("the record: %s", b)
+	if v := clean("a secret in a result", "r"); !v.Records[0].Unknown() {
+		t.Errorf("the record: %+v", v.Records[0])
 	}
-	if _, err := workflow.RunInline(ctx, workflow.Define("start", func(workflow.Ctx, vault) (int, error) { return 0, nil }), vault{"x"}); !errors.Is(err, workflow.ErrSecret) {
+	if _, err := workflow.RunInline(ctx, workflow.Define("start", func(workflow.Ctx, vault) (int, error) { return 0, nil }), vault{"hunter2"},
+		workflow.Store(store), workflow.RunIDOf("start")); !errors.Is(err, workflow.ErrSecret) {
 		t.Errorf("a secret start input: %v", err)
 	}
-	if _, err := workflow.RunInline(ctx, workflow.Define("end", func(workflow.Ctx, int) (vault, error) { return vault{"x"}, nil }), 0); !errors.Is(err, workflow.ErrSecret) {
+	clean("a secret start input", "start")
+	if _, err := workflow.RunInline(ctx, workflow.Define("end", func(workflow.Ctx, int) (vault, error) { return vault{"hunter2"}, nil }), 0,
+		workflow.Store(store), workflow.RunIDOf("end")); !errors.Is(err, workflow.ErrSecret) {
 		t.Errorf("a secret run output: %v", err)
 	}
+	clean("a secret run output", "end")
 }
 
 type testAction[In, Out any] struct {
@@ -67,9 +82,11 @@ type xorCodec struct {
 	hash string // the hash key new runs use
 	shut error  // what opening returns
 	seen []workflow.CodecInfo
-	down error // what sealing returns
-	left int   // how often; 0: until down is cleared
-	dumb error // what hashing returns
+	mu   sync.Mutex
+	done []workflow.CodecInfo // what was sealed
+	down error                // what sealing returns
+	left int                  // how often; 0: until down is cleared
+	dumb error                // what hashing returns
 }
 
 func (c *xorCodec) Name() string { return "xor" }
@@ -81,6 +98,9 @@ func (c *xorCodec) Marshal(_ context.Context, i workflow.CodecInfo, v any) ([]by
 		}
 		return nil, err
 	}
+	c.mu.Lock()
+	c.done = append(c.done, i)
+	c.mu.Unlock()
 	b, err := json.Marshal(v)
 	return c.flip(append([]byte(string(i.Run)+"|"), b...)), err
 }
@@ -196,8 +216,9 @@ func TestCodecCoversEveryPayload(t *testing.T) {
 		b = append(b, r.Canon...)
 		b = append(b, r.Output...)
 	}
-	if strings.Contains(string(b), "topsecret") {
-		t.Fatal("a payload is saved in the clear")
+	var open []string
+	if inClear(reflect.ValueOf(v), "view", "topsecret", &open); len(open) > 0 {
+		t.Fatalf("a payload is saved in the clear: %v", open)
 	}
 	plain := sha256.Sum256([]byte(`"topsecret-in"`))
 	if strings.Contains(string(b)+keys[0], fmt.Sprintf("%x", plain[:8])) {
@@ -587,6 +608,7 @@ func TestCodecOfAChild(t *testing.T) {
 	if _, err := st.Settle(ctx, b.Lease, journal.Settlement{Run: "r", Abandon: true}); err != nil {
 		t.Fatal(err)
 	}
+	c.done = nil // the test sealed the first input itself
 	out, err := workflow.RunInline(ctx, fl, 1, workflow.Store(journal.WithCodec(st, c)), workflow.RunIDOf("r"))
 	if err != nil || out != 2+11+11+21 {
 		t.Fatalf("%d %v", out, err)
@@ -602,6 +624,20 @@ func TestCodecOfAChild(t *testing.T) {
 	}
 	if len(kids) != 3 {
 		t.Errorf("the ends of %d children were opened under their keys", len(kids))
+	}
+	sealed := map[string]bool{}
+	for _, i := range c.done {
+		if i.Labels["tenant"] != "acme" || i.RunKey == "" || i.Run == "r" && i.RunKey != "order-1" {
+			t.Errorf("sealed with %+v", i)
+		}
+		if i.Flow == "kid" {
+			sealed[i.RunKey+" "+string(i.Payload)] = true
+		}
+	}
+	for key := range kids {
+		if !sealed[key+" "+string(journal.PayloadInput)] || !sealed[key+" "+string(journal.PayloadOutput)] {
+			t.Errorf("the input and the output of child %s are not both sealed as its own: %v", key, sealed)
+		}
 	}
 }
 
@@ -699,7 +735,7 @@ func spawnAfterARefusal(t *testing.T, bad int) {
 	for range 2 {
 		_, _ = workflow.RunInline(context.Background(), fl, 0, workflow.Store(st), workflow.RunIDOf("r"))
 	}
-	if refs[0] != refs[len(refs)-1] {
+	if len(refs) != 2 || refs[0] != refs[1] {
 		t.Fatalf("the group's child has another name on the second pass: %v", refs)
 	}
 }

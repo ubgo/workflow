@@ -215,9 +215,9 @@ func TestAnotherInputIsToldNotAsked(t *testing.T) {
 	}
 }
 
-// told is what the plan of a reset says, and what the pages of the order and of
-// every run below it say after it.
-func (z *scripted) told(t *testing.T, order workflow.Flow[string, string], from string) (notes, pages string) {
+// told is what the plan of a reset says, and what the page of the order says
+// after it.
+func (z *scripted) told(t *testing.T, order workflow.Flow[string, string], from string) (notes, page string) {
 	t.Helper()
 	req := journal.ResetRequest{From: from}
 	p, err := z.plan(req)
@@ -235,9 +235,9 @@ func (z *scripted) told(t *testing.T, order workflow.Flow[string, string], from 
 		t.Fatal(err)
 	}
 	for _, e := range v.Page {
-		pages += string(e.Output) + "\n"
+		page += string(e.Output) + "\n"
 	}
-	return strings.Join(p.Notes, "\n"), pages
+	return strings.Join(p.Notes, "\n"), page
 }
 
 // The same of the items of a Spawn: what an item did that the new list does not

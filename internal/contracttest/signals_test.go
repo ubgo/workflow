@@ -9,7 +9,7 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// RunInline keeps an answer the flow cannot read, and the run is stuck on it.
+// An answer the flow cannot read is refused and not kept: a right one after it is taken.
 func TestAnAnswerTheFlowCannotRead(t *testing.T) {
 	sig := workflow.NewSignal[int]("n")
 	fl := workflow.Define("f", func(ctx workflow.Ctx, _ int) (int, error) { return workflow.Wait(ctx, "w", sig) }, workflow.Accepts(sig))
@@ -33,7 +33,7 @@ func TestAnAnswerTheFlowCannotRead(t *testing.T) {
 	}
 }
 
-// Signal[any] with a null payload fails the run for good.
+// A null is a value of a Signal[any], for a Wait and in a Select.
 func TestANullForASignalOfAny(t *testing.T) {
 	sig := workflow.NewSignal[any]("n")
 	fl := workflow.Define("f", func(ctx workflow.Ctx, _ int) (any, error) { return workflow.Wait(ctx, "w", sig) }, workflow.Accepts(sig))

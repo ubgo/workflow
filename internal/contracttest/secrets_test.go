@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -202,9 +203,9 @@ func TestRunInlineObserverSeesNoPayloadText(t *testing.T) {
 				t.Errorf("an Observer got the payload in a %s notice: %v", o.Status, o.Err)
 			}
 		}
-		b, _ := json.Marshal(o.Record)
-		if strings.Contains(string(b), plantedSecret) {
-			t.Errorf("an Observer got the payload in a record: %s", b)
+		var open []string
+		if inClear(reflect.ValueOf(o.Record), "record", plantedSecret, &open); len(open) > 0 {
+			t.Errorf("an Observer got the payload in %v", open)
 		}
 	}
 	if withErr == 0 {

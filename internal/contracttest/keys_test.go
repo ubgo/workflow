@@ -14,7 +14,7 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// Two different runs share one CallKey when RunInline is called inside a call.
+// Two runs started by RunInline inside one call have a CallKey each.
 func TestKeysOfARunInsideACall(t *testing.T) {
 	var keys []string
 	job := func(n string) workflow.Flow[int, int] {

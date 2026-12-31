@@ -28,7 +28,7 @@ func (z *scripted) chargeThen(undo func(ctx workflow.Ctx, v string) error) workf
 }
 
 // A refund flow made again continues as new before it makes its refund again.
-// The next generation refunds under a key of its own.
+// The next generation does not refund a second time under a key of its own.
 func TestForwardRefundOfALaterGeneration(t *testing.T) {
 	z := newScripted(t)
 	self := workflow.Ref[string, string]("refund")
@@ -98,7 +98,7 @@ func TestForwardRefundLeftOutThenAnotherOne(t *testing.T) {
 	}
 }
 
-// The same, and the refund never happened: the list says it was given back.
+// The same, and the refund never happened: the list does not say it was given back.
 func TestForwardRefundLeftOutIsNotGivenBack(t *testing.T) {
 	z := newScripted(t)
 	refund := workflow.Define("refund", func(ctx workflow.Ctx, v string) (string, error) {
@@ -217,7 +217,7 @@ func TestForwardResumeSaysWhatItNeeds(t *testing.T) {
 
 // A refund flow of two generations was declined: it gave nothing back. The
 // plan allows a reset over it, as the text says, and the write that makes the
-// refund again stops the order.
+// refund again does not stop the order.
 func TestForwardDeclinedRefundOfTwoGenerations(t *testing.T) {
 	z := newScripted(t)
 	self := workflow.Ref[string, string]("refund")
@@ -321,7 +321,7 @@ func TestForwardRefundJobOfALaterGeneration(t *testing.T) {
 }
 
 // The new shape writes an Event first. It is stopped before it sends anything,
-// and rolled back it can never be made again.
+// and rolled back the refund can be made again.
 func TestForwardStoppedAfterAnEventThenRolledBack(t *testing.T) {
 	for _, jobFirst := range []bool{true, false} {
 		z := newScripted(t)
@@ -357,7 +357,11 @@ func TestForwardStoppedAfterAnEventThenRolledBack(t *testing.T) {
 		if err := z.reset(journal.ResetRequest{From: "refund#0"}); err != nil {
 			t.Fatal(err)
 		}
+		before := strings.Count(z.dump(), "back 1")
 		_, _ = z.run(order)
+		if n := strings.Count(z.dump(), "back 1"); before != 1 || n != before {
+			t.Errorf("job first %v: the bank was asked %d times, then %d, want once\n%s", jobFirst, before, n, z.dump())
+		}
 		refund = was
 		if err := z.reset(journal.ResetRequest{From: "refund#0"}); err != nil {
 			t.Errorf("job first %v: rolled back, and the refund cannot be made again: %v\n%s", jobFirst, err, z.dump())
@@ -410,7 +414,8 @@ func TestForwardWayOnOfAChildTakenInAnOlderAttempt(t *testing.T) {
 	}
 }
 
-// A refund flow that stopped as changed is told to be let end, and never does.
+// A refund flow that stopped as changed never ends by itself: the refusal does not say to
+// let it end, it asks a person to finish it.
 func TestForwardLetThisEndOfARunThatStopped(t *testing.T) {
 	z := newScripted(t)
 	refund := workflow.Define("refund", func(ctx workflow.Ctx, v string) (string, error) {
@@ -430,6 +435,9 @@ func TestForwardLetThisEndOfARunThatStopped(t *testing.T) {
 	z.again(t, order)
 	_, err := z.plan(journal.ResetRequest{From: "courier#0"})
 	v, _ := z.st.View(bg, "o")
+	if len(v.Children) == 0 {
+		t.Fatal("setting: the order has no refund")
+	}
 	for _, l := range v.Children {
 		if k, _ := z.st.View(bg, l.Run); k.Status != journal.RunChanged ||
 			!strings.Contains(err.Error(), "finish by hand, or on code that fits its history, what stopped before it had given something back: refund#0") {

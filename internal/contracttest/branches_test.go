@@ -48,7 +48,7 @@ func TestBranchThatEndsItsGoroutine(t *testing.T) {
 	}
 }
 
-// A panic in a Go branch does not fail the run.
+// A panic in a Go branch fails the run, also when the body ignores the branch's error.
 func TestAPanicInABranchFailsTheRun(t *testing.T) {
 	fl := workflow.Define("f", func(ctx workflow.Ctx, _ int) (string, error) {
 		u := workflow.Go(ctx, func(workflow.Ctx) (int, error) { panic("nil map") })
@@ -61,7 +61,7 @@ func TestAPanicInABranchFailsTheRun(t *testing.T) {
 	}
 }
 
-// Go with an outer Ctx inside a call is accepted, and stops the run at its next pass.
+// Go with the outer Ctx inside a call is refused.
 func TestABranchStartedInsideACall(t *testing.T) {
 	fl := workflow.Define("p", func(ctx workflow.Ctx, _ int) (int, error) {
 		return workflow.Run(ctx, "a", func(context.Context) (int, error) {

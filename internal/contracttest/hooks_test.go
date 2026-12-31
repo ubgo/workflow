@@ -233,6 +233,11 @@ func TestAfterSeesHowATryEnded(t *testing.T) {
 	if got := strings.Join(ends, ","); got != "charge#0 running false,ship#0 running true" {
 		t.Fatalf("the Afters saw %s", got)
 	}
+	order = nil
+	job := workflow.Define("job", func(_ workflow.Ctx, in string) (string, error) { return in, nil })
+	if _, err := workflow.RunInline(bg, job, "x", workflow.Hook(hook("b"))); err != nil || len(order) > 0 {
+		t.Fatalf("a job's body, %v: the hook saw %v", err, order)
+	}
 }
 
 // A Before that panics changes nothing: the try runs once with the ctx the
