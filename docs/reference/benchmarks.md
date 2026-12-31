@@ -10,7 +10,7 @@ How fast v0.3 is on Postgres and SQLite, beside v0.2.8 of this library and besid
 - **An older state was slower.** At commit `fa3db3f7`, whose numbers stood here before, it was 32 statements. Run in turn on one machine, three times each, the older state ran 377 jobs a second and commit `43910521` ran 589.
 - **A long queue costs little speed.** With 1,000,000 other jobs waiting, v0.3 ran as many jobs a second, but a single job took twice as long to start (11.5 ms, not 5.1 ms).
 - **A signal wakes a run in about 5 ms**, but on machines of one type, probably with a disk that stalls at times, 1 in 20 took longer than 100 ms.
-- **Starting 100,000 children takes long**, 11 minutes here. It got slower than in an older state, see [Many children](#many-children).
+- **Starting 100,000 children takes long**, 11 minutes here. A later change halves that, see [Many children](#many-children).
 
 With longer jobs the difference to River shrinks. 16 slots with jobs of 50 ms can run at most 320 a second in any library. v0.3 stays below that, since a slot is also busy while the job is taken and saved. More slots help until the database is full. We did not measure this. If you need thousands of small jobs a second on one database, River is the better choice today.
 
@@ -165,7 +165,9 @@ One run starts many children with `Spawn` and waits for all of them. There are 4
 
 A group whose children all end at the same moment saves about 1,100 ends a second. That is about the most one group can do on this machine, since the children of a group are counted one after the other. In that test the last child waited 9 seconds for its turn, so it ran with a lease of a minute.
 
-The parent starts its children in parts of 100 and renews its lease between two parts. Each part writes the list of all children again, so 100,000 take far longer than 10 times 10,000: the start alone took 687 of the 692 seconds. Parts of 100 are safe on a slow database, but they cost time. We ran three states in turn on one machine, two times each. With parts of 100, as in v0.3.0, 100,000 children were started in 475 and 477 seconds. With parts of 500 it was 217 and 227 seconds, and the older state `fa3db3f7`, which wrote 500 to a transaction, took 259 and 260. With 10,000 children the difference is 2 seconds. This test ran with a lease of 15 minutes; since the lease is renewed meanwhile, a group of this size should not need one so long, but we did not measure that.
+The parent starts its children in parts and renews its lease between two parts. Each part writes the list of all children again, so 100,000 take far longer than 10 times 10,000: the start alone took 687 of the 692 seconds. In this run every part had 100 children, which is safe on a slow database but costs time.
+
+Since then a part grows from 100 to up to 500 children while the database is fast, and goes back to 100 when it is slow. We ran both rules in turn on one machine, two times each, with a lease of 30 seconds. With parts of 100, 100,000 children were started in 654 and 675 seconds, with growing parts in 340 and 364. With 10,000 children it was 28 and 23 seconds, one run each. The table above is older than this change.
 
 ### A long history
 
