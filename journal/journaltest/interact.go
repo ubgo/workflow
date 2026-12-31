@@ -194,6 +194,7 @@ func newStory(t *testing.T, h Harness, seed uint64) *story {
 		made:     map[string][]string{},
 		undone:   map[string]bool{},
 		together: map[string]bool{},
+		last:     map[string]string{},
 		unmade:   map[string]bool{},
 		forgot:   map[string]bool{},
 		acted:    map[string]bool{},

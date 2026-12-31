@@ -28,8 +28,9 @@ type bank struct {
 	// together are the effects that one refund of an order gave back with others of it, or
 	// instead of the one it was for: an operator had given the charge a new key.
 	together map[string]bool
-	unmade   map[string]bool // the effects that package undo gave back
-	nothing  int             // refunds of an order that this run never charged
+	last     map[string]string // the newest key that each request was asked under
+	unmade   map[string]bool   // the effects that package undo gave back
+	nothing  int               // refunds of an order that this run never charged
 	// forgot are the keys that acted and that it no longer knows. Asked again it says
 	// no, or makes the request a second time; the first effect is written off then,
 	// since no library can keep a provider from that.
@@ -153,7 +154,7 @@ func (a bankAction) Run(ctx context.Context, in string) (string, error) {
 	if was, ok := b.asked[key]; ok && was != req {
 		b.broken = fmt.Sprintf("key %s named %q and then %q", key, was, req)
 	}
-	b.asked[key] = req
+	b.asked[key], b.last[req] = req, key
 	if ans, ok := b.answers[key]; ok {
 		if ans == saidNo { // for good: only another key is another question
 			return "", workflow.Permanent(errors.New(saidNo))
@@ -217,7 +218,7 @@ func (b *bank) work(name, key, in string) string {
 				b.nothing++
 				continue
 			}
-			if byOrder && (len(meant) > 1 || b.extra[b.effects[e]] > 0) && !b.undone[e] {
+			if byOrder && (len(meant) > 1 || !slices.Contains(b.made[b.last[b.effects[e]]], e)) && !b.undone[e] {
 				b.together[e] = true
 			}
 			// The first generation of again goes on over a refund nobody knows about,
