@@ -57,12 +57,12 @@ func usagef(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", errUsage, fmt.Sprintf(format, args...))
 }
 
-// env is one invocation's state: the API, the output and the flags every
-// command shares.
-type env struct {
+// invocation is one run of the command: the API, the output and the flags
+// every command shares.
+type invocation struct {
 	opts   Options
-	out    io.Writer
-	errw   io.Writer
+	stdout io.Writer
+	stderr io.Writer
 	api    *api
 	asJSON bool
 }
@@ -99,16 +99,16 @@ func Run(ctx context.Context, args []string, opts Options) int {
 		return ExitUsage
 	default:
 		fprintf(opts.Stderr, "%s: %v\n", opts.Name, err)
-		var ae *APIError
-		if errors.As(err, &ae) && ae.forward != nil {
-			printForward(opts.Stderr, ae.forward)
+		var apiErr *APIError
+		if errors.As(err, &apiErr) && apiErr.forward != nil {
+			printForward(opts.Stderr, apiErr.forward)
 		}
 		return ExitError
 	}
 }
 
 func run(ctx context.Context, args []string, opts Options) error {
-	var g global
+	var g globalFlags
 	top := flag.NewFlagSet(opts.Name, flag.ContinueOnError)
 	top.SetOutput(io.Discard)
 	g.register(top, envDefaults(opts.Getenv))
@@ -143,8 +143,8 @@ func run(ctx context.Context, args []string, opts Options) error {
 	fs := flag.NewFlagSet(opts.Name+" "+cmd.name, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	g.register(fs, g)
-	exec := cmd.flags(fs)
-	pos, err := parseInterleaved(fs, rest[1:])
+	runCommand := cmd.flags(fs)
+	positional, err := parseInterleaved(fs, rest[1:])
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			printCommandUsage(opts.Stdout, opts, *cmd, fs)
@@ -156,11 +156,11 @@ func run(ctx context.Context, args []string, opts Options) error {
 	if err != nil {
 		return err
 	}
-	hc := opts.HTTPClient
-	if hc == nil {
-		hc = &http.Client{Timeout: DefaultTimeout}
+	httpClient := opts.HTTPClient
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: DefaultTimeout}
 	}
-	a, err := newAPI(g.url, headers, noRedirects(hc))
+	api, err := newAPI(g.url, headers, noRedirects(httpClient))
 	if err != nil {
 		return usagef("%v", err)
 	}
@@ -169,8 +169,8 @@ func run(ctx context.Context, args []string, opts Options) error {
 		ctx, cancel = context.WithTimeout(ctx, g.timeout)
 		defer cancel()
 	}
-	e := &env{opts: opts, out: opts.Stdout, errw: opts.Stderr, api: a, asJSON: g.asJSON}
-	return exec(ctx, e, pos)
+	inv := &invocation{opts: opts, stdout: opts.Stdout, stderr: opts.Stderr, api: api, asJSON: g.asJSON}
+	return runCommand(ctx, inv, positional)
 }
 
 // Main is the stand-alone binary's body: Run over the process's

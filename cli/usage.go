@@ -37,7 +37,7 @@ func commandHelp(opts Options, name string) error {
 	for _, c := range commands() {
 		if c.name == name {
 			fs := flag.NewFlagSet(opts.Name+" "+c.name, flag.ContinueOnError)
-			var g global
+			var g globalFlags
 			g.register(fs, envDefaults(opts.Getenv))
 			c.flags(fs)
 			printCommandUsage(opts.Stdout, opts, c, fs)

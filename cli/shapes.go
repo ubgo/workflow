@@ -118,7 +118,7 @@ type detailJSON struct {
 	} `json:"cancelWait"`
 }
 
-type plannedJSON struct {
+type plannedCallJSON struct {
 	Key       string   `json:"key"`
 	Kind      string   `json:"kind"`
 	Action    string   `json:"action"`
@@ -131,24 +131,24 @@ type plannedJSON struct {
 	Signal    string   `json:"signal"`
 }
 
-type planJSON struct {
+type resetPlanJSON struct {
 	Run struct {
 		Attempt    int `json:"attempt"`
 		Generation int `json:"generation"`
 	} `json:"run"`
-	From        string        `json:"from"`
-	Attempt     int           `json:"attempt"`
-	Again       []plannedJSON `json:"again"`
-	Kept        []string      `json:"kept"`
-	Notes       []string      `json:"notes"`
-	NotesHidden int           `json:"notesHidden"`
-	Unknown     []string      `json:"unknown"`
-	Raises      []string      `json:"raises"`
-	Effects     []effectJSON  `json:"effects"`
-	Hidden      int           `json:"effectsHidden"`
+	From        string            `json:"from"`
+	Attempt     int               `json:"attempt"`
+	Again       []plannedCallJSON `json:"again"`
+	Kept        []string          `json:"kept"`
+	Notes       []string          `json:"notes"`
+	NotesHidden int               `json:"notesHidden"`
+	Unknown     []string          `json:"unknown"`
+	Raises      []string          `json:"raises"`
+	Effects     []effectJSON      `json:"effects"`
+	Hidden      int               `json:"effectsHidden"`
 }
 
-type doneJSON struct {
+type changeJSON struct {
 	OK  bool     `json:"ok"`
 	Run *runJSON `json:"run"`
 }

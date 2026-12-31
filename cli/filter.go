@@ -9,16 +9,16 @@ import (
 
 // --- filters ---
 
-// multiFlag collects a repeated flag.
-type multiFlag []string
+// repeatedFlag collects a repeated flag.
+type repeatedFlag []string
 
-func (m *multiFlag) String() string     { return strings.Join(*m, ",") }
-func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }
+func (m *repeatedFlag) String() string     { return strings.Join(*m, ",") }
+func (m *repeatedFlag) Set(v string) error { *m = append(*m, v); return nil }
 
 // filter is the run filter flags shared by list and bulk commands.
 type filter struct {
 	flow             string
-	statuses, labels multiFlag
+	statuses, labels repeatedFlag
 	limit            int
 }
 

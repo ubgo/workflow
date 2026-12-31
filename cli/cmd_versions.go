@@ -8,33 +8,33 @@ import (
 	"strconv"
 )
 
-func versionsCmd(*flag.FlagSet) func(context.Context, *env, []string) error {
-	return func(ctx context.Context, e *env, args []string) error {
+func versionsCmd(*flag.FlagSet) func(context.Context, *invocation, []string) error {
+	return func(ctx context.Context, inv *invocation, args []string) error {
 		if len(args) != 0 {
 			return usagef("versions takes no arguments")
 		}
 		var out struct {
 			Versions []versionCountJSON `json:"versions"`
 		}
-		raw, err := e.api.get(ctx, "versions", &out)
+		raw, err := inv.api.get(ctx, "versions", &out)
 		vs := out.Versions
 		if err != nil {
 			return err
 		}
-		return e.emit(raw, func() error { return printVersions(e, vs) })
+		return inv.printAnswer(raw, func() error { return printVersions(inv, vs) })
 	}
 }
 
-func printVersions(e *env, vs []versionCountJSON) error {
-	t := newTable(e.out, "FLOW", "PIN", "RUNS", "SERVED", "OLDEST DUE")
+func printVersions(inv *invocation, vs []versionCountJSON) error {
+	t := newTable(inv.stdout, "FLOW", "PIN", "RUNS", "SERVED", "OLDEST DUE")
 	for _, v := range vs {
-		t.row(v.Flow, strconv.Itoa(v.Pin), strconv.Itoa(v.Runs), strconv.FormatBool(v.Served), when(v.OldestDue))
+		t.row(v.Flow, strconv.Itoa(v.Pin), strconv.Itoa(v.Runs), strconv.FormatBool(v.Served), formatTime(v.OldestDue))
 	}
 	return t.flush()
 }
 
-func versionCmd(*flag.FlagSet) func(context.Context, *env, []string) error {
-	return func(ctx context.Context, e *env, args []string) error {
+func versionCmd(*flag.FlagSet) func(context.Context, *invocation, []string) error {
+	return func(ctx context.Context, inv *invocation, args []string) error {
 		if len(args) < 2 {
 			return usagef("version takes show, set, ramp or follow, then a flow")
 		}
@@ -79,28 +79,28 @@ func versionCmd(*flag.FlagSet) func(context.Context, *env, []string) error {
 		var raw []byte
 		var err error
 		if op != "show" {
-			if _, err := e.api.do(ctx, http.MethodPost, path, body, nil); err != nil {
+			if _, err := inv.api.do(ctx, http.MethodPost, path, body, nil); err != nil {
 				return err
 			}
 		}
 		// Show the flow's state after a change too. The change is made by
 		// then: a failed read only warns, so a script does not retry it.
-		raw, err = e.api.get(ctx, path, &fv)
+		raw, err = inv.api.get(ctx, path, &fv)
 		if err != nil {
 			if op == "show" {
 				return err
 			}
-			fprintf(e.errw, "version %s: done, but reading the flow back failed: %v\n", op, err)
+			fprintf(inv.stderr, "version %s: done, but reading the flow back failed: %v\n", op, err)
 			return nil
 		}
-		return e.emit(raw, func() error {
-			fprintf(e.out, "%s: new runs start on version %d (%s)", fv.Flow, fv.Current, fv.Mode)
+		return inv.printAnswer(raw, func() error {
+			fprintf(inv.stdout, "%s: new runs start on version %d (%s)", fv.Flow, fv.Current, fv.Mode)
 			if fv.RampPct > 0 {
-				fprintf(e.out, ", %d%% on version %d", fv.RampPct, fv.Ramp)
+				fprintf(inv.stdout, ", %d%% on version %d", fv.RampPct, fv.Ramp)
 			}
-			fprintln(e.out)
+			fprintln(inv.stdout)
 			for _, l := range fv.Log {
-				fprintf(e.out, "  %s %s: current %d ramp %d at %d%%\n", when(l.At), dash(l.By), l.Current, l.Ramp, l.RampPct)
+				fprintf(inv.stdout, "  %s %s: current %d ramp %d at %d%%\n", formatTime(l.At), orDash(l.By), l.Current, l.Ramp, l.RampPct)
 			}
 			return nil
 		})

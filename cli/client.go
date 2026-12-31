@@ -37,14 +37,14 @@ func (e *APIError) Error() string {
 // api is the admin JSON API at one base URL, with the headers that
 // authenticate the caller.
 type api struct {
-	base    string // scheme://host/path, no trailing slash
-	headers http.Header
-	hc      *http.Client
+	base       string // scheme://host/path, no trailing slash
+	headers    http.Header
+	httpClient *http.Client
 }
 
 // newAPI parses base, which is where the app mounted admin.NewHandler
 // (for example https://app.example.com/admin).
-func newAPI(base string, headers http.Header, hc *http.Client) (*api, error) {
+func newAPI(base string, headers http.Header, httpClient *http.Client) (*api, error) {
 	if base == "" {
 		return nil, errors.New("no admin URL: pass --url or set " + EnvURL)
 	}
@@ -58,7 +58,7 @@ func newAPI(base string, headers http.Header, hc *http.Client) (*api, error) {
 	if u.RawQuery != "" || u.Fragment != "" {
 		return nil, fmt.Errorf("admin URL %q: give the mount point without a query or fragment", redact(u))
 	}
-	return &api{base: strings.TrimSuffix(base, "/"), headers: headers, hc: hc}, nil
+	return &api{base: strings.TrimSuffix(base, "/"), headers: headers, httpClient: httpClient}, nil
 }
 
 // call sends one request. path is relative to the base, already
@@ -69,15 +69,15 @@ func (a *api) call(ctx context.Context, method, path string, body any) ([]byte, 
 	if err := checkSegments(path); err != nil {
 		return nil, err
 	}
-	var rd io.Reader
+	var content io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
 			return nil, err
 		}
-		rd = bytes.NewReader(b)
+		content = bytes.NewReader(b)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, a.base+"/"+strings.TrimPrefix(path, "/"), rd)
+	req, err := http.NewRequestWithContext(ctx, method, a.base+"/"+strings.TrimPrefix(path, "/"), content)
 	if err != nil {
 		return nil, err
 	}
@@ -92,17 +92,17 @@ func (a *api) call(ctx context.Context, method, path string, body any) ([]byte, 
 		// guard), so every write sends it, with an empty object when the
 		// route takes no body.
 		req.Header.Set("Content-Type", "application/json")
-		if rd == nil {
+		if content == nil {
 			req.Body = io.NopCloser(strings.NewReader("{}"))
 			req.ContentLength = 2
 		}
 	}
-	res, err := a.hc.Do(req)
+	res, err := a.httpClient.Do(req)
 	if err != nil {
-		var ue *url.Error
-		if errors.As(err, &ue) {
-			if u, perr := url.Parse(ue.URL); perr == nil {
-				ue.URL = redact(u)
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			if u, perr := url.Parse(urlErr.URL); perr == nil {
+				urlErr.URL = redact(u)
 			}
 		}
 		return nil, err
@@ -115,14 +115,14 @@ func (a *api) call(ctx context.Context, method, path string, body any) ([]byte, 
 	}
 	if res.StatusCode/100 != 2 {
 		e := &APIError{Status: res.StatusCode, Message: http.StatusText(res.StatusCode)}
-		var eb struct {
+		var errorBody struct {
 			Error struct {
 				Code, Message string
 				Forward       *forwardJSON
 			} `json:"error"`
 		}
-		if json.Unmarshal(b, &eb) == nil && eb.Error.Code != "" {
-			e.Code, e.Message, e.forward = eb.Error.Code, eb.Error.Message, eb.Error.Forward
+		if json.Unmarshal(b, &errorBody) == nil && errorBody.Error.Code != "" {
+			e.Code, e.Message, e.forward = errorBody.Error.Code, errorBody.Error.Message, errorBody.Error.Forward
 			if e.forward != nil { // its list is printed below it, whole
 				e.Message = "a run only goes forward once something of it was given back"
 			}
@@ -132,17 +132,17 @@ func (a *api) call(ctx context.Context, method, path string, body any) ([]byte, 
 		}
 		return nil, e
 	}
-	if mt, _, err := mime.ParseMediaType(res.Header.Get("Content-Type")); err != nil || mt != "application/json" {
+	if mediaType, _, err := mime.ParseMediaType(res.Header.Get("Content-Type")); err != nil || mediaType != "application/json" {
 		return nil, errors.New("the admin API answered something that is not JSON (is --url the admin mount?)")
 	}
 	return b, nil
 }
 
-// noRedirects is a copy of hc that never follows a redirect: a redirect
+// noRedirects is a copy of httpClient that never follows a redirect: a redirect
 // (to a login page, or to another host that should not get the caller's
 // headers) is answered as an error, never read as a success.
-func noRedirects(hc *http.Client) *http.Client {
-	c := *hc
+func noRedirects(httpClient *http.Client) *http.Client {
+	c := *httpClient
 	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &c
 }

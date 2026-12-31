@@ -20,12 +20,12 @@ func newTable(w io.Writer, header ...string) *table {
 	return t
 }
 
-// row writes one row. Each cell goes through clean, so a tab, newline
+// row writes one row. Each cell goes through escapeText, so a tab, newline
 // or terminal escape inside a cell is shown escaped and cannot break the
 // columns or reach the terminal; the tabs between cells are ours.
 func (t *table) row(cells ...string) {
 	for i, c := range cells {
-		cells[i] = clean(c)
+		cells[i] = escapeText(c)
 	}
 	writeRaw(t.tw, strings.Join(cells, "\t"))
 }
@@ -42,16 +42,16 @@ func sortedKeys[V any](m map[string]V) []string {
 	return out
 }
 
-// when prints a time, or "-" for none.
-func when(t time.Time) string {
+// formatTime prints a time, or "-" for none.
+func formatTime(t time.Time) string {
 	if t.IsZero() {
 		return "-"
 	}
 	return t.UTC().Format(time.RFC3339)
 }
 
-// dash is s, or "-" when empty.
-func dash(s string) string {
+// orDash is s, or "-" when empty.
+func orDash(s string) string {
 	if s == "" {
 		return "-"
 	}

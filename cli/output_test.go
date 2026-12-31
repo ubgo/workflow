@@ -42,9 +42,9 @@ func TestServerTextEscaped(t *testing.T) {
 	}
 }
 
-// clean escapes C0, DEL, C1 and bytes that are not UTF-8, and leaves
+// escapeText escapes C0, DEL, C1 and bytes that are not UTF-8, and leaves
 // other text, non-ASCII letters included, as it is.
-func TestClean(t *testing.T) {
+func TestEscapeText(t *testing.T) {
 	for in, want := range map[string]string{
 		"plain café ✓":  "plain café ✓",
 		"a\tb\nc\rd":    `a\tb\nc\rd`,
@@ -53,8 +53,8 @@ func TestClean(t *testing.T) {
 		"\xff":          `\xff`,
 		"\u00a0x\u0100": "\u00a0x\u0100",
 	} {
-		if got := clean(in); got != want {
-			t.Errorf("clean(%q) = %q, want %q", in, got, want)
+		if got := escapeText(in); got != want {
+			t.Errorf("escapeText(%q) = %q, want %q", in, got, want)
 		}
 	}
 }
@@ -65,19 +65,19 @@ func TestClean(t *testing.T) {
 // raw, none shows, and the override reverses the text after it.
 const hidden = "a\u202eb\u2068c\u2069d\u200be\u200df\u2060g\ufeffh\U000e0001i"
 
-// The escaped form of hidden as clean prints it.
-const hiddenClean = `a\u202eb\u2068c\u2069d\u200be\u200df\u2060g\ufeffh\U000e0001i`
+// The escaped form of hidden as escapeText prints it.
+const hiddenEscaped = `a\u202eb\u2068c\u2069d\u200be\u200df\u2060g\ufeffh\U000e0001i`
 
 // Format characters (bidi, zero-width, the rest of Unicode category Cf)
 // are escaped in free text, in tables and in --json, where the JSON still
 // decodes to the same string.
 func TestFormatCharsEscaped(t *testing.T) {
-	if got := clean(hidden); got != hiddenClean {
-		t.Fatalf("clean(%q) = %q, want %q", hidden, got, hiddenClean)
+	if got := escapeText(hidden); got != hiddenEscaped {
+		t.Fatalf("escapeText(%q) = %q, want %q", hidden, got, hiddenEscaped)
 	}
 	for _, r := range []rune{0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069, 0x200b, 0x200c, 0x200d, 0x200e, 0x200f, 0x2060, 0xfeff} {
-		if got := clean(string(r)); strings.ContainsRune(got, r) {
-			t.Errorf("clean(%U) = %q, still raw", r, got)
+		if got := escapeText(string(r)); strings.ContainsRune(got, r) {
+			t.Errorf("escapeText(%U) = %q, still raw", r, got)
 		}
 	}
 
@@ -92,7 +92,7 @@ func TestFormatCharsEscaped(t *testing.T) {
 		if strings.ContainsAny(out+errw, "\u202e\u2068\u2069\u200b\u200d\u2060\ufeff\U000e0001") {
 			t.Errorf("%q printed a format character raw: %q", args, out+errw)
 		}
-		if !strings.Contains(out, hiddenClean) {
+		if !strings.Contains(out, hiddenEscaped) {
 			t.Errorf("%q does not show the escaped text: %q", args, out)
 		}
 	}
@@ -109,7 +109,7 @@ func TestFormatCharsEscaped(t *testing.T) {
 
 // --json escapes DEL, the C1 controls and bytes that are not UTF-8, and
 // stays the same JSON.
-func TestJSONSafe(t *testing.T) {
+func TestEscapeJSON(t *testing.T) {
 	body := "{\"id\":\"r_1\",\"flow\":\"o\u009b31m\u0085\x7f\xffk\",\"status\":\"changed\",\"history\":false}"
 	_, srv := newFake(t, map[string]answer{"GET /runs/r_1": {body: body}})
 	code, out, errw := runCLI(t, srv, nil, "--json", "inspect", "r_1")

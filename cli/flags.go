@@ -8,8 +8,8 @@ import (
 	"time"
 )
 
-// global holds the flags every command accepts.
-type global struct {
+// globalFlags holds the flags every command accepts.
+type globalFlags struct {
 	url     string
 	token   string
 	headers headerFlags
@@ -26,7 +26,7 @@ func (h *headerFlags) Set(v string) error { *h = append(*h, v); return nil }
 // register adds the global flags to fs with def as their defaults, so
 // they work before or after the command name: the command's flag set is
 // registered with the values the top level parsed, and a later flag wins.
-func (g *global) register(fs *flag.FlagSet, def global) {
+func (g *globalFlags) register(fs *flag.FlagSet, def globalFlags) {
 	fs.StringVar(&g.url, "url", def.url, "admin API mount point, e.g. https://app.example.com/admin (env "+EnvURL+")")
 	fs.StringVar(&g.token, "token", def.token, "bearer token for the Authorization header (env "+EnvToken+"); never printed")
 	fs.Var(&g.headers, "header", "extra request header 'Name: value', repeatable (env "+EnvHeader+" holds one)")
@@ -35,14 +35,14 @@ func (g *global) register(fs *flag.FlagSet, def global) {
 }
 
 // envDefaults is the global flags' defaults from the environment.
-func envDefaults(getenv func(string) string) global {
-	return global{url: getenv(EnvURL), token: getenv(EnvToken)}
+func envDefaults(getenv func(string) string) globalFlags {
+	return globalFlags{url: getenv(EnvURL), token: getenv(EnvToken)}
 }
 
 // buildHeaders turns --token, EnvHeader and --header into request
 // headers. Header values are checked for a colon only; the server decides
 // what it accepts.
-func buildHeaders(g global, getenv func(string) string) (http.Header, error) {
+func buildHeaders(g globalFlags, getenv func(string) string) (http.Header, error) {
 	h := http.Header{}
 	if g.token != "" {
 		h.Set("Authorization", "Bearer "+g.token)
@@ -68,27 +68,27 @@ func buildHeaders(g global, getenv func(string) string) (http.Header, error) {
 // the flags. A negative number or a JSON value in an argument's place
 // ("send r1 offer -5") is an argument, not a flag.
 func parseInterleaved(fs *flag.FlagSet, args []string) ([]string, error) {
-	var pos []string
+	var positional []string
 	for {
-		for len(args) > 0 && isValue(args[0]) {
-			pos, args = append(pos, args[0]), args[1:]
+		for len(args) > 0 && isNegativeNumber(args[0]) {
+			positional, args = append(positional, args[0]), args[1:]
 		}
 		if err := fs.Parse(args); err != nil {
 			return nil, err
 		}
 		args = fs.Args()
 		if len(args) == 0 {
-			return pos, nil
+			return positional, nil
 		}
 		if args[0] == "--" {
-			return append(pos, args[1:]...), nil
+			return append(positional, args[1:]...), nil
 		}
-		pos = append(pos, args[0])
+		positional = append(positional, args[0])
 		args = args[1:]
 	}
 }
 
-// isValue tells a negative number ("-5", "-0.5") from a flag.
-func isValue(a string) bool {
+// isNegativeNumber tells a negative number ("-5", "-0.5") from a flag.
+func isNegativeNumber(a string) bool {
 	return len(a) > 1 && a[0] == '-' && (a[1] >= '0' && a[1] <= '9' || a[1] == '.')
 }
