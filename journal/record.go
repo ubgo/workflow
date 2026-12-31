@@ -8,6 +8,42 @@ import (
 	"time"
 )
 
+// Which question to ask of a record. Several sound alike, and the wrong one in new code can
+// pay twice. "x" is yes. A Run answers as a Do with no key does, but for sends, which is no.
+//
+//	                                  unknown  no  partial  looks  stands  bare  byInput  matched  speaks  sends  gaveBack
+//	Do, Keyed: done                      .     .      .       .      x      .       x        x       x       x       x
+//	  refused                            .     x      .       .      .      .       .        x       x       x       .
+//	  refused, its key not read          .     x      .       .      .      .       .        x       .       x       .
+//	  refused, after a try with no word  x     .      x       .      x      .       x        x       x       x       x
+//	  no answer                          x     .      x       .      x      .       x        x       x       x       x
+//	Do, no key: done                     .     .      .       .      x      x       .        .       .       .       x
+//	  refused                            .     x      .       .      .      .       .        .       .       .       .
+//	  refused, after a try with no word  x     .      x       .      x      x       .        .       .       x       x
+//	  no answer                          x     .      x       .      x      x       .        .       .       .       x
+//	Do, ReadOnly or NoEffect: done       .     .      .       x      .      .       .        .       .       .       .
+//	  refused                            .     x      .       x      .      .       .        .       .       .       .
+//	  no answer                          x     .      .       x      .      .       .        .       .       .       .
+//	Call: done                           .     .      .       .      x      .       x        x       x       x       x
+//	  done, and its child left nothing   .     .      .       .      .      .       .        x       x       x       x
+//	  refused, and nothing is left       .     x      .       .      .      .       .        x       x       x       .
+//	  failed, and something is left      x     .      x       .      x      .       x        x       x       x       x
+//	Spawn: done                          .     .      .       .      x      .       x        .       .       .       x
+//
+//	unknown   Unknown: nobody can say whether it happened
+//	no        Declined: a no to all its tries, so a new try needs a new key
+//	partial   IsPartial: the flow must not take its error for a no to the whole call
+//	looks     OnlyLooks: it was made to change nothing; hasNoEffect asks what came of it, so of a Call too
+//	stands    mayStand: it did something, or may have; isStandingEffect leaves out waits, sleeps and events
+//	bare      isEffectWithoutKey: it stands or may, and sent again it is done twice
+//	byInput   hasInputKey: it stands or may, and another input sends it again under another key
+//	matched   hasMatchedKey: it has a key that an answer can be matched by
+//	speaks    SpeaksForKey: its end is the answer to all that was sent under the key, by older attempts too
+//	sends     maySendKey: a try of it may have sent its key
+//	gaveBack  MayHaveGivenBack: made with Compensating, it undid the other call, or may have
+//
+// Whether what stands was given back is no question to a record: ask View.Stands.
+
 // SchemaVersion is the version of the saved format this package writes, and the highest
 // that it reads (SavedFormat). A release that adds a field raises it when an older program
 // must not write the run back without that field.
