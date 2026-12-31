@@ -204,6 +204,7 @@ func claimHolds(t *testing.T, h Harness) {
 	}
 	// a scheme that is none of the two names no key; its worker finds out
 	for _, scheme := range []string{"md5", "hmac-sha512/k1"} {
+		f := newFixture(t, h) // alone there: a claim may ask what the other runs of the store need
 		nr := newRun("other", "")
 		nr.KeyHash = scheme
 		id := f.create(nr)[0]
