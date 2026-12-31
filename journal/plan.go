@@ -34,13 +34,6 @@ type ResetPlan struct {
 	// that hides runs shows neither to somebody who may not see one of these.
 	// It is for showing, never for deciding.
 	Read []RunID
-
-	fromSeq   int64
-	req       ResetRequest
-	questions []question // what an operator must say of the children first
-	waits     []RunID    // the runs that must stop first (childStart.judge)
-	replaced  []RunID    // the runs that NextKey replaces
-	stop      []RunID    // those below them that no cancel of this reset would reach
 }
 
 // ReadRun reads another run of the store: a child, ErrNotFound when there is
@@ -65,7 +58,7 @@ func PlanReset(v View, req ResetRequest, read ReadRun) (ResetPlan, error) {
 			return c, err
 		}
 	}
-	p, err := planReset(v, req, read)
+	p, _, err := planReset(v, req, read)
 	p.Read = slices.Sorted(maps.Keys(seen))
 	return p, err
 }
@@ -76,80 +69,134 @@ func (v View) hasFamily() bool {
 	return v.Parent != nil || slices.ContainsFunc(v.stretches(), func(s Stretch) bool { return len(s.Children) > 0 })
 }
 
-func planReset(v View, req ResetRequest, read ReadRun) (ResetPlan, error) {
-	p := ResetPlan{From: req.From, Attempt: v.Attempt + 1, req: req}
-	calls := v.calls()
-	byKey := map[string]Record{}
-	job := true
-	for _, r := range calls {
-		byKey[r.Key] = r
-		job = job && !r.RunsOrWaits()
-	}
-	reset := false // the attempt saved no call, and an earlier one did
-	if job {
-		for _, s := range v.Past {
-			reset = reset || slices.ContainsFunc(s.Records, Record.RunsOrWaits)
-		}
-	}
-	switch {
-	case reset && (req.From == FromStart || req.From == FromBody):
-	case job != (req.From == FromBody):
-		if job {
-			return p, fmt.Errorf("%w: run %s is a plain job: reset it from %q", ErrMisuse, v.Run, FromBody)
-		}
-		return p, fmt.Errorf("%w: run %s saved calls: reset it from one of them or from %q", ErrMisuse, v.Run, FromStart)
-	case req.From == FromBody, req.From == FromStart:
-	default:
-		r, ok := byKey[req.From]
-		if !ok {
-			return p, fmt.Errorf("%w: run %s has no call %q in its current attempt", ErrNotFound, v.Run, req.From)
-		}
-		p.fromSeq = r.Seq
-	}
-	children := v.childCalls(v.stretches()[0])
-	every := maps.Clone(byKey) // a call only an earlier attempt made can be named too
-	for _, r := range children {
-		if _, ok := byKey[r.Key]; !ok {
-			every[r.Key] = r
-		}
-	}
-	next, err := v.newKeys(every, req)
+// resetSteps are what a store does for a reset beside the changes a plan shows.
+type resetSteps struct {
+	fromSeq  int64   // the records created at or after it run again
+	replaced []RunID // the runs that NextKey replaces
+	stop     []RunID // those below them that no cancel of the reset would reach
+}
+
+// planReset is PlanReset with the steps of the store. With an error the plan
+// holds what was found before it.
+func planReset(v View, req ResetRequest, read ReadRun) (ResetPlan, resetSteps, error) {
+	out := ResetPlan{From: req.From, Attempt: v.Attempt + 1}
+	p, err := newPlanner(v, req, read)
 	if err != nil {
-		return p, err
+		return out, resetSteps{}, err
 	}
-	if err := p.checkForwardOnly(v, calls, byKey[req.From], next, read); err != nil {
-		return p, err
+	steps, err := p.run(&out)
+	return out, steps, err
+}
+
+// planner is one reset that is asked for: the run, the point it goes back to and
+// the keys it changes.
+type planner struct {
+	view  View
+	read  ReadRun // nil: the run has no other above or below it
+	req   ResetRequest
+	calls []Record        // of the current attempt
+	from  Record          // the call at the reset point; the zero Record: the start
+	next  map[string]bool // the identities that NextKey gives a new key
+	raise map[string]bool // the identities whose decline count goes up: next, and what was declined
+}
+
+// newPlanner checks the reset point and NextKey, and works out which keys change.
+func newPlanner(v View, req ResetRequest, read ReadRun) (*planner, error) {
+	p := &planner{view: v, read: read, req: req, calls: v.calls()}
+	job := !slices.ContainsFunc(p.calls, Record.RunsOrWaits)
+	if err := p.setResetPoint(job); err != nil {
+		return nil, err
 	}
-	for _, k := range req.NextKey {
-		if key, _, _ := strings.Cut(k, "/"); byKey[key].Key != "" && byKey[key].Seq < p.fromSeq {
-			return p, fmt.Errorf("%w: NextKey names %s, which is before the reset point %s and does not run again: reset from it or earlier", ErrMisuse, k, p.From)
-		}
+	named := map[string]Record{}
+	for _, r := range v.childCalls(v.stretches()[0]) { // a call only an earlier attempt made can be named too
+		named[r.Key] = r
 	}
-	raise := map[string]bool{}
+	for _, r := range p.calls {
+		named[r.Key] = r
+	}
+	var err error
+	if p.next, err = v.newKeys(named, req); err != nil {
+		return nil, err
+	}
+	p.raise = maps.Clone(p.next)
 	if job && v.BodyEnd == BodyNo { // as a start again by a parent judges it
-		raise[BodyKey(v.Instance)] = true
+		p.raise[BodyKey(v.Instance)] = true
 	}
-	maps.Copy(raise, next)
-	for _, r := range calls {
-		if r.Seq < p.fromSeq {
-			p.Kept = append(p.Kept, r.Key)
-			continue
-		}
-		if r.Kind == KindDo && r.Declined() && r.Request != "" {
-			raise[r.Request] = true
+	for _, r := range p.calls {
+		if p.runsAgain(r) && r.Kind == KindDo && r.Declined() && r.Request != "" {
+			p.raise[r.Request] = true
 		}
 	}
-	if err := p.lookIntoChildren(v, children, raise, next, read); err != nil {
-		return p, err
+	return p, nil
+}
+
+// setResetPoint finds the call the reset goes back to. job says that the current
+// attempt saved no call that runs or waits.
+func (p *planner) setResetPoint(job bool) error {
+	v, from := p.view, p.req.From
+	hadCalls := job && slices.ContainsFunc(v.Past, func(s Stretch) bool { return slices.ContainsFunc(s.Records, Record.RunsOrWaits) })
+	switch {
+	case hadCalls && (from == FromStart || from == FromBody): // an earlier attempt saved calls, so both words fit
+		return nil
+	case job && from != FromBody:
+		return fmt.Errorf("%w: run %s is a plain job: reset it from %q", ErrMisuse, v.Run, FromBody)
+	case !job && from == FromBody:
+		return fmt.Errorf("%w: run %s saved calls: reset it from one of them or from %q", ErrMisuse, v.Run, FromStart)
+	case from == FromBody, from == FromStart:
+		return nil
 	}
-	if err := p.refuseOpenQuestions(); err != nil {
-		return p, err
+	r, ok := p.call(from)
+	if !ok {
+		return fmt.Errorf("%w: run %s has no call %q in its current attempt", ErrNotFound, v.Run, from)
 	}
-	for id := range raise {
-		p.Raises = append(p.Raises, id)
+	p.from = r
+	return nil
+}
+
+// call is the call of the current attempt with this key.
+func (p *planner) call(key string) (Record, bool) {
+	i := slices.IndexFunc(p.calls, func(r Record) bool { return r.Key == key })
+	if i < 0 {
+		return Record{}, false
 	}
-	slices.Sort(p.Raises)
-	return p, p.describe(v, calls, raise, req.DropSignals, read)
+	return p.calls[i], true
+}
+
+// runsAgain reports whether the reset makes a call of the current attempt again.
+func (p *planner) runsAgain(r Record) bool { return r.Seq >= p.from.Seq }
+
+// run works the plan out into out, or refuses the reset.
+func (p *planner) run(out *ResetPlan) (resetSteps, error) {
+	steps := resetSteps{fromSeq: p.from.Seq}
+	if err := p.checkForwardOnly(out); err != nil {
+		return steps, err
+	}
+	for _, k := range p.req.NextKey {
+		key, _, _ := strings.Cut(k, "/")
+		if r, ok := p.call(key); ok && !p.runsAgain(r) {
+			return steps, fmt.Errorf("%w: NextKey names %s, which is before the reset point %s and does not run again: reset from it or earlier", ErrMisuse, k, p.req.From)
+		}
+	}
+	for _, r := range p.calls {
+		if !p.runsAgain(r) {
+			out.Kept = append(out.Kept, r.Key)
+		}
+	}
+	found, err := p.lookIntoChildren(&steps)
+	out.Notes = slices.Concat(found.failing, out.Notes, found.notes)
+	if err != nil {
+		return steps, err
+	}
+	if err := p.req.refuseQuestions(found.asks); err != nil {
+		return steps, err
+	}
+	out.Raises = slices.Sorted(maps.Keys(p.raise))
+	left, err := p.notesOnLeft()
+	if out.Notes = append(out.Notes, left...); err != nil {
+		return steps, err
+	}
+	out.Again, out.Unknown = p.plannedCalls(), p.unknownBefore()
+	return steps, nil
 }
 
 // newKeys are the identities that NextKey gives a new key. A Run has a new one at
@@ -229,42 +276,44 @@ func (v View) childrenOf(r Record) []ChildLink {
 }
 
 // lookIntoChildren looks into every child that would start again: at what a new
-// one would replace, and at what is sent again.
-func (p *ResetPlan) lookIntoChildren(v View, calls []Record, raise, next map[string]bool, read ReadRun) error {
-	current := map[string]bool{}
-	for _, r := range v.Records {
-		current[r.Key] = true
-	}
-	for _, r := range calls {
-		if current[r.Key] && r.Seq < p.fromSeq {
+// one would replace, and at what is sent again. It adds the runs that NextKey
+// replaces, and those to stop below them, to steps.
+func (p *planner) lookIntoChildren(steps *resetSteps) (questions, error) {
+	v, found := p.view, questions{}
+	for _, r := range v.childCalls(v.stretches()[0]) {
+		if _, current := p.call(r.Key); current && !p.runsAgain(r) {
 			continue
 		}
 		links := v.childrenOf(r)
-		if len(links) > 0 && read == nil {
-			return fmt.Errorf("%w: a plan of a run with children needs a way to read them", ErrMisuse)
+		if len(links) > 0 && p.read == nil {
+			return found, fmt.Errorf("%w: a plan of a run with children needs a way to read them", ErrMisuse)
 		}
 		for _, l := range links {
 			call := r.Key
 			if r.Kind == KindSpawn {
 				call += "/" + shortItem(links, l.Identity)
 			}
-			if next[l.Identity] {
-				if err := p.noteRepeats(v, read, l.Identity, call); err != nil {
-					return err
+			if p.next[l.Identity] {
+				old, err := v.lookIntoReplaced(p.read, l.Identity, call)
+				steps.replaced, steps.stop = append(steps.replaced, old.runs...), append(steps.stop, old.stop...)
+				found.notes = append(found.notes, old.notes...)
+				if err != nil {
+					return found, err
 				}
 				continue
 			}
-			w := childWalk{p: p, read: read, call: call, keepDone: p.req.KeepDone}
-			before := len(p.questions)
-			if err := w.child(v, r, links, l, "", raise[l.Identity]); err != nil {
-				return err
+			w := childWalk{read: p.read, call: call, keepDone: p.req.KeepDone, dropSignals: p.req.DropSignals}
+			more, err := w.child(v, r, links, l, "", p.raise[l.Identity])
+			if err != nil {
+				return found, err
 			}
 			if !v.isAskedAbout(r, l.Identity) {
-				p.questions = p.questions[:before]
+				more = more.onlyNotes()
 			}
+			found.add(more)
 		}
 	}
-	return nil
+	return found, nil
 }
 
 // generations are the current stretch, and then every ended generation the run

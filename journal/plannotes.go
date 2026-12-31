@@ -36,31 +36,38 @@ type PlannedCall struct {
 	Signal string
 }
 
-// describe fills the calls that run again and the unknown ones of the past.
-func (p *ResetPlan) describe(v View, calls []Record, raise map[string]bool, drop bool, read ReadRun) error {
-	if err := p.noteLeft(v, calls, read); err != nil {
-		return err
-	}
-	free := p.freeSignals(v, calls, drop)
+// plannedCalls are the calls that run again.
+func (p *planner) plannedCalls() []PlannedCall {
+	free := p.freeSignals()
+	var out []PlannedCall
 	var before []string
-	for _, r := range calls {
-		if r.Seq < p.fromSeq {
+	for _, r := range p.calls {
+		if !p.runsAgain(r) {
 			continue
 		}
-		c := PlannedCall{Key: r.Key, Kind: r.Kind, Action: r.Action, DependsOn: slices.Clone(before), Status: r.Status, Unknown: r.Unknown(), Ended: r.Ended, EqualTo: p.equalTo(r, calls)}
+		c := PlannedCall{
+			Key:       r.Key,
+			Kind:      r.Kind,
+			Action:    r.Action,
+			DependsOn: slices.Clone(before),
+			Status:    r.Status,
+			Unknown:   r.Unknown(),
+			Ended:     r.Ended,
+			EqualTo:   p.equalTo(r),
+		}
 		switch r.Kind {
 		case KindDo:
-			n := v.Declines[r.Request]
-			if raise[r.Request] {
+			n := p.view.Declines[r.Request]
+			if p.raise[r.Request] {
 				n++
 			}
 			c.NewKey = WithDecline(r.Request, n)
 			c.NoKey = r.isEffectWithoutKey()
 		case KindRun:
-			c.NewKey = v.Instance + "/" + r.ID + "~a" + strconv.Itoa(p.Attempt)
+			c.NewKey = p.view.Instance + "/" + r.ID + "~a" + strconv.Itoa(p.view.Attempt+1)
 			c.NoKey = r.isEffectWithoutKey()
 		case KindCall, KindSpawn:
-			for _, l := range v.Children {
+			for _, l := range p.view.Children {
 				if l.Record == r.Key {
 					c.Children = append(c.Children, l)
 				}
@@ -71,10 +78,9 @@ func (p *ResetPlan) describe(v View, calls []Record, raise map[string]bool, drop
 		if r.hasAnswer() {
 			before = append(before, r.Key)
 		}
-		p.Again = append(p.Again, c)
+		out = append(out, c)
 	}
-	p.unknownBefore(v, calls)
-	return nil
+	return out
 }
 
 // hasAnswer reports whether the call gives the flow something that a later call's
@@ -82,16 +88,17 @@ func (p *ResetPlan) describe(v View, calls []Record, raise map[string]bool, drop
 func (r Record) hasAnswer() bool { return r.RunsOrWaits() && r.Kind != KindSleep }
 
 // freeSignals are the kept signals no call holds after the reset: by name, the
-// key of the oldest. With drop, those the calls that run again took stay taken.
-func (p *ResetPlan) freeSignals(v View, calls []Record, drop bool) map[string]string {
+// key of the oldest. With DropSignals, those the calls that run again took stay
+// taken.
+func (p *planner) freeSignals() map[string]string {
 	took := map[string]bool{}
-	for _, r := range calls {
-		if (r.Seq < p.fromSeq || drop) && r.Took != "" {
+	for _, r := range p.calls {
+		if (!p.runsAgain(r) || p.req.DropSignals) && r.Took != "" {
 			took[r.Took] = true
 		}
 	}
 	free := map[string]string{}
-	for _, r := range v.Records {
+	for _, r := range p.view.Records {
 		if r.Kind == KindSignal && !took[r.Key] && free[r.ID] == "" {
 			free[r.ID] = r.Key
 		}
@@ -112,38 +119,39 @@ func (r Record) wouldTake(free map[string]string) string {
 }
 
 // equalTo are the other calls that run again and ask for the same as r.
-func (p *ResetPlan) equalTo(r Record, calls []Record) []string {
+func (p *planner) equalTo(r Record) []string {
 	var out []string
-	for _, o := range calls {
-		if o.Key != r.Key && o.Kind == r.Kind && o.ID == r.ID && r.InputFP != "" && o.InputFP == r.InputFP && o.Seq >= p.fromSeq {
+	for _, o := range p.calls {
+		if o.Key != r.Key && o.Kind == r.Kind && o.ID == r.ID && r.InputFP != "" && o.InputFP == r.InputFP && p.runsAgain(o) {
 			out = append(out, o.Key)
 		}
 	}
 	return out
 }
 
-// unknownBefore fills the calls of the generation's older attempts whose outcome
+// unknownBefore are the calls of the generation's older attempts whose outcome
 // nobody knows and that the current attempt has not made.
-func (p *ResetPlan) unknownBefore(v View, calls []Record) {
-	made := map[string]bool{}
-	for _, r := range calls {
-		made[r.Key] = true
-	}
-	for _, s := range v.Past {
+func (p *planner) unknownBefore() []string {
+	var out []string
+	for _, s := range p.view.Past {
+		if s.Generation != p.view.Generation {
+			continue
+		}
 		for _, r := range s.Records {
-			if s.Generation == v.Generation && r.Unknown() && !made[r.Key] && !slices.Contains(p.Unknown, r.Key) {
-				p.Unknown = append(p.Unknown, r.Key)
+			if _, made := p.call(r.Key); r.Unknown() && !made && !slices.Contains(out, r.Key) {
+				out = append(out, r.Key)
 			}
 		}
 	}
+	return out
 }
 
-// noteEffectsWithoutKey notes what a child that starts again does once more with
-// nothing to dedupe it, as PlannedCall.NoKey says of the run's own calls.
-// It also names the calls that hold their key only with the input they had, as
-// PlannedCall.DependsOn does for the run's own.
-func (p *ResetPlan) noteEffectsWithoutKey(v View, at string) {
-	note := func(what string, a ...any) { p.Notes = append(p.Notes, "child "+at+": "+fmt.Sprintf(what, a...)) }
+// notesOnNoKey say what a child that starts again does once more with nothing
+// to dedupe it, as PlannedCall.NoKey says of the run's own calls. at is the
+// child's path. They also name the calls that hold their key only with the
+// input they had, as PlannedCall.DependsOn does for the run's own.
+func (v View) notesOnNoKey(at string) (notes []string) {
+	note := func(what string, a ...any) { notes = append(notes, "child "+at+": "+fmt.Sprintf(what, a...)) }
 	var holds []string
 	for _, g := range v.generations() {
 		if end := g.Trace(); end != "" && end != BodyNo && !g.BodyKeyed {
@@ -173,79 +181,98 @@ func (p *ResetPlan) noteEffectsWithoutKey(v View, at string) {
 	if len(holds) > 0 {
 		note("a call before %s runs again and may answer otherwise: with another input that is another request, made beside what stands", strings.Join(holds, ", "))
 	}
+	return notes
 }
 
-// noteRepeats notes what stands or may in the children that NextKey makes a new
-// one of, and in the runs below them: the new child makes it a second time,
-// under a key of its own.
-func (p *ResetPlan) noteRepeats(v View, read ReadRun, identity, at string) error {
+// replacedChild is what a plan does with the runs that NextKey replaces by a new
+// child.
+type replacedChild struct {
+	runs  []RunID
+	stop  []RunID  // those, and those below them, that may still act and that nothing else asks to stop
+	notes []string // what stands or may of all of them: the new child makes it a second time, under a key of its own
+}
+
+// lookIntoReplaced looks at the runs a call had under an identity that NextKey
+// gives a new key. at is the call as people name it.
+func (v View) lookIntoReplaced(read ReadRun, identity, at string) (replacedChild, error) {
+	var out replacedChild
 	for _, m := range v.runsFor(identity) {
-		p.replaced = append(p.replaced, m.run)
-		if yes := v.Accepted[m.run]; yes != "" {
-			if now, err := standsNow(read, m.run); err != nil {
-				return err
-			} else if now == yes { // said before
-				continue
-			}
+		out.runs = append(out.runs, m.run)
+		if said, err := v.isAccepted(read, m.run); err != nil {
+			return out, err
+		} else if said {
+			continue
 		}
 		told := map[string]bool{}
-		tell := standingWalk{read, func(s Standing) error {
-			say := func(what string, a ...any) {
-				p.Notes = append(p.Notes, fmt.Sprintf("child %s becomes a new one: %s", s.Path, fmt.Sprintf(what, a...)))
+		walk := standingWalk{read, func(s Standing) error {
+			if s.Live && !s.Stopping {
+				out.stop = append(out.stop, s.Run)
 			}
-			what := "what its body did"
-			if !s.Body() {
-				what = callName(s.Generations, s.Generation, s.Record.Key)
-			}
-			switch id := string(s.Run) + "/" + cmp.Or(s.Record.Request, what); {
-			case s.Gone:
-				say("its run %s is gone, so what it made may be made again under a new key", s.Run)
-			case s.Live:
-				if !s.Stopping {
-					p.stop = append(p.stop, s.Run)
-				}
-				say("its run %s may still act and is asked to stop. Your yes does not cover what it does until then: the call waits for it, and asks again if more stands", s.Run)
-			case s.Pruned:
-				say("its generation %d was pruned, and what it did is made again under a new key", s.Generation)
-			case s.Word == UndoneDone || told[id]:
-			default:
-				told[id] = true
-				if s.Done {
-					say("%s of it is done, and is made again under a new key", what)
-				} else {
-					say("nobody knows whether %s of it happened, and it is made again under a new key", what)
-				}
+			if text := s.madeAgain(told); text != "" {
+				out.notes = append(out.notes, fmt.Sprintf("child %s becomes a new one: %s", s.Path, text))
 			}
 			return nil
 		}}
-		if err := tell.run(m.run, at, v.claimOn(m.call, m.part), true); err != nil {
-			return err
+		if err := walk.run(m.run, at, v.claimOn(m.call, m.part), true); err != nil {
+			return out, err
 		}
 	}
-	return nil
+	return out, nil
 }
 
-// noteLeft says of each Call and Spawn whose input may change what its children
+// madeAgain says what a new child in the place of this one makes again, "" for
+// nothing. told are the requests a newer attempt said it of; it adds this one.
+func (s Standing) madeAgain(told map[string]bool) string {
+	what := "what its body did"
+	if !s.Body() {
+		what = callName(s.Generations, s.Generation, s.Record.Key)
+	}
+	id := string(s.Run) + "/" + cmp.Or(s.Record.Request, what)
+	switch {
+	case s.Gone:
+		return fmt.Sprintf("its run %s is gone, so what it made may be made again under a new key", s.Run)
+	case s.Live:
+		return fmt.Sprintf("its run %s may still act and is asked to stop. Your yes does not cover what it does until then: the call waits for it, and asks again if more stands", s.Run)
+	case s.Pruned:
+		return fmt.Sprintf("its generation %d was pruned, and what it did is made again under a new key", s.Generation)
+	case s.Word == UndoneDone, told[id]:
+		return ""
+	}
+	told[id] = true
+	if s.Done {
+		return what + " of it is done, and is made again under a new key"
+	}
+	return "nobody knows whether " + what + " of it happened, and it is made again under a new key"
+}
+
+// notesOnLeft say of each Call and Spawn whose input may change what its children
 // leave behind then: with another input it starts others beside them.
-func (p *ResetPlan) noteLeft(v View, calls []Record, read ReadRun) error {
-	for _, r := range calls {
-		if r.Kind != KindCall && r.Kind != KindSpawn || r.Seq < p.fromSeq || read == nil || !slices.ContainsFunc(calls, func(o Record) bool {
-			return p.fromSeq <= o.Seq && o.Seq < r.Seq && o.hasAnswer()
-		}) {
+func (p *planner) notesOnLeft() (notes []string, err error) {
+	if p.read == nil {
+		return nil, nil
+	}
+	for _, r := range p.calls {
+		if r.Kind != KindCall && r.Kind != KindSpawn || !p.runsAgain(r) || !p.hasAnswerBefore(r) {
 			continue
 		}
-		left, err := v.childrenLeftBehind(read, r.Key, func(ChildLink) bool { return true })
+		left, err := p.view.childrenLeftBehind(p.read, r.Key, func(ChildLink) bool { return true })
 		switch {
 		case err != nil:
-			return err
+			return notes, err
 		case len(left.kids) == 0:
 		case r.Kind == KindSpawn:
-			p.Notes = append(p.Notes, fmt.Sprintf("%s with another list leaves the items that are not in it as they are: %s", r.Key, left.items()))
+			notes = append(notes, fmt.Sprintf("%s with another list leaves the items that are not in it as they are: %s", r.Key, left.items()))
 		default:
-			p.Notes = append(p.Notes, fmt.Sprintf("%s with another input leaves child %s as it is: %s", r.Key, left.kids[0].run, left.kids[0].left))
+			notes = append(notes, fmt.Sprintf("%s with another input leaves child %s as it is: %s", r.Key, left.kids[0].run, left.kids[0].left))
 		}
 	}
-	return nil
+	return notes, nil
+}
+
+// hasAnswerBefore reports whether a call before r runs again too and may answer
+// otherwise, so that r may be made with another input.
+func (p *planner) hasAnswerBefore(r Record) bool {
+	return slices.ContainsFunc(p.calls, func(o Record) bool { return p.runsAgain(o) && o.Seq < r.Seq && o.hasAnswer() })
 }
 
 // leftChild is a child that a call made with another input leaves as it is, and

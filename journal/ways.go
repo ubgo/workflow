@@ -151,74 +151,103 @@ func (v View) effects(top RunID, read ReadRun) ([]Effect, error) {
 	return out, nil
 }
 
-// waysForward are the ways on from a refusal, each only where it is true.
-func (p *ResetPlan) waysForward(v View, f family, calls []Record, x Record, read ReadRun) ([]Way, error) {
+// waysForward are the ways on from a refusal, each only where it is true. f is
+// the family of the run.
+func (b goingBack) waysForward(f family) ([]Way, error) {
+	taken, unless, err := b.v.endTaken(b.read)
+	if err != nil {
+		return nil, err
+	}
 	var out []Way
+	for _, u := range b.v.ofGeneration(b.v.Instance) {
+		if u.state == UndoneDone {
+			continue
+		}
+		w, ok, err := b.wayToRepeat(u, taken)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			if w.Reset != nil || w.Resume {
+				w = w.unlessTaken(unless)
+			}
+			out = append(out, w)
+		}
+	}
+	if !taken {
+		after, err := b.resetAfterLast()
+		if err != nil {
+			return nil, err
+		}
+		if after != nil {
+			out = append(out, newResetWay(*after, "was made after the last compensation").unlessTaken(unless))
+		}
+	}
+	return append(uniqueTexts(out), b.newRunAdvice(f)), nil
+}
+
+// wayToRepeat is the way that asks once more for a compensation nobody knows
+// about, false when there is none. taken says that the run above took the run's
+// end.
+func (b goingBack) wayToRepeat(u compensation, taken bool) (Way, bool, error) {
+	v := b.v
+	if i := slices.IndexFunc(b.calls, func(r Record) bool { return r.Key == u.Key && r.requestName() == u.requestName() }); i >= 0 {
+		if taken {
+			return Way{}, false, nil
+		}
+		reset, err := b.resetFrom(b.calls[i])
+		if reset == nil || err != nil {
+			return Way{}, false, err
+		}
+		return newResetWay(*reset, "sends it again under its own key"), true, nil
+	}
+	if v.Status == RunDone || v.Status == RunCancelled || taken {
+		return Way{}, false, nil
+	}
+	if bare, err := v.whyNotRepeatable(b.read, u); bare.Text != "" || err != nil {
+		return Way{}, false, err
+	}
+	if v.Status == RunFailed || v.Status == RunChanged {
+		return Way{Resume: true, Text: fmt.Sprintf("resume the run on code whose path makes %s again", u.Key)}, true, nil
+	}
+	return Way{Text: fmt.Sprintf("let the run go on: it stops unless its path makes %s again", u.Key)}, true, nil
+}
+
+// resetAfterLast is the reset from the first call after the last compensation
+// that allows one, nil when none does.
+func (b goingBack) resetAfterLast() (*ResetRequest, error) {
 	var last int64
-	for _, r := range calls {
+	for _, r := range b.calls {
 		if r.Compensates != "" {
 			last = max(last, r.Seq)
 		}
 	}
-	taken, unless, err := v.endTaken(read)
-	if err != nil {
-		return nil, err
-	}
-	// open is a reset from r, nil when it is not allowed. A KeepDone that the
-	// refused request had is part of the look and of the answer: whoever reset
-	// without it would be refused where a child that gave something back is in
-	// the way, and would start a done child again where none is.
-	open := func(r Record) (*ResetRequest, error) {
-		if taken || r.Key == x.Key && r.Seq == p.fromSeq {
-			return nil, nil
-		}
-		req := ResetRequest{From: r.Key, KeepDone: p.req.KeepDone}
-		q := &ResetPlan{req: req}
-		why, err := q.blockers(v, calls, r.Seq, r, nil, read)
-		if err != nil || len(why) > 0 {
-			return nil, err
-		}
-		return &req, nil
-	}
-	for _, u := range v.ofGeneration(v.Instance) {
-		i := slices.IndexFunc(calls, func(r Record) bool { return r.Key == u.Key && r.requestName() == u.requestName() })
-		switch {
-		case u.state == UndoneDone:
-		case i >= 0:
-			reset, err := open(calls[i])
-			if err != nil {
-				return nil, err
-			}
-			if reset != nil {
-				out = append(out, newResetWay(*reset, "sends it again under its own key").unlessTaken(unless))
-			}
-		case v.Status != RunDone && v.Status != RunCancelled && !taken:
-			if bare, err := v.whyNotRepeatable(read, u); err != nil {
-				return nil, err
-			} else if bare.Text == "" {
-				if v.Status == RunFailed || v.Status == RunChanged {
-					w := Way{Resume: true, Text: fmt.Sprintf("resume the run on code whose path makes %s again", u.Key)}
-					out = append(out, w.unlessTaken(unless))
-				} else {
-					out = append(out, Way{Text: fmt.Sprintf("let the run go on: it stops unless its path makes %s again", u.Key)})
-				}
-			}
-		}
-	}
-	for _, r := range calls {
+	for _, r := range b.calls {
 		if r.Seq <= last || last == 0 || !r.RunsOrWaits() {
 			continue
 		}
-		reset, err := open(r)
-		if err != nil {
-			return nil, err
-		}
-		if reset != nil {
-			out = append(out, newResetWay(*reset, "was made after the last compensation").unlessTaken(unless))
-			break
+		if reset, err := b.resetFrom(r); reset != nil || err != nil {
+			return reset, err
 		}
 	}
-	return append(uniqueTexts(out), p.newRunAdvice(v, f)), nil
+	return nil, nil
+}
+
+// resetFrom is a reset from call r, nil when it is not allowed, or is the one
+// that was refused. A KeepDone that the refused request had is part of the look
+// and of the answer: whoever reset without it would be refused where a child
+// that gave something back is in the way, and would start a done child again
+// where none is.
+func (b goingBack) resetFrom(r Record) (*ResetRequest, error) {
+	if r.Key == b.from.Key && r.Seq == b.from.Seq {
+		return nil, nil
+	}
+	b.from, b.next = r, nil
+	found, err := b.blockers()
+	if err != nil || len(found.why) > 0 {
+		return nil, err
+	}
+	return &ResetRequest{From: r.Key, KeepDone: b.keepDone}, nil
 }
 
 // endTaken reports whether the run above v took v's end, so v is not reset or
@@ -246,7 +275,7 @@ func (v View) endTaken(read ReadRun) (taken bool, unless RunID, err error) {
 }
 
 // newRunAdvice is the way on that is always there, and its price.
-func (p *ResetPlan) newRunAdvice(v View, f family) Way {
+func (c forwardCheck) newRunAdvice(f family) Way {
 	w, top := Way{NewRun: true}, f.top
 	var stands, runs, gives, half, unsure []effectName
 	names := effectNames(f.effects)
@@ -276,12 +305,12 @@ func (p *ResetPlan) newRunAdvice(v View, f family) Way {
 		return joinSome(texts, ", ")
 	}
 	s, one := "start a new run", "this one"
-	if top.Run != v.Run {
+	if top.Run != c.v.Run {
 		w.Runs = append(w.Runs, top.Run)
 		one = "run " + string(top.Run)
 		s += " in the place of " + one
 	}
-	if p.req.Inline {
+	if c.inline {
 		s += ", with a new RunIDOf"
 	}
 	var first []string  // in the order in which they are safe
@@ -295,7 +324,7 @@ func (p *ResetPlan) newRunAdvice(v View, f family) Way {
 		first = append(first, "ask the provider what became of "+list(unsure))
 	}
 	switch {
-	case p.req.Inline:
+	case c.inline:
 	case top.Key != "" && !top.Status.Ended():
 		first = append(first, "cancel "+one+", which holds the key "+top.Key)
 	case top.Status.isLive():

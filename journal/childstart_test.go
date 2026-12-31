@@ -615,8 +615,9 @@ func TestTheGuardSeesAGrandchild(t *testing.T) {
 		k := View{Run: "k", Status: RunDone, Attempt: 2, Generation: 1, Past: []Stretch{{Attempt: 1, Generation: 1,
 			Records:  []Record{{Key: "charge#0", ID: "charge", Kind: KindCall, Request: "r100", Status: StatusDone, Attempt: 1}},
 			Children: []ChildLink{{Record: "charge#0", Run: "g", Identity: "r100"}}}}}
-		if asks, _, err := questionsAbout(reader(map[RunID]View{"k": k, "g": g}), "k", "pay#0", "pay#0", compensationClaim{made: true, inherited: true}, true); len(asks) != 1 || err != nil {
-			t.Errorf("%s: the guard asks %v, %v", name, asks, err)
+		w := childWalk{read: reader(map[RunID]View{"k": k, "g": g}), call: "pay#0"}
+		if found, err := w.askAbout("k", "pay#0", compensationClaim{made: true, inherited: true}); len(found.asks) != 1 || err != nil {
+			t.Errorf("%s: the guard asks %v, %v", name, found.asks, err)
 		}
 	}
 }

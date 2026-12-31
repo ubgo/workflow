@@ -201,8 +201,8 @@ type familyRun struct {
 }
 
 // family yields a run, at the path at, and every run below it, in every attempt
-// and generation, detached ones too, each once and before those below it. An error
-// ends the walk.
+// and generation, detached ones too, each once and before those below it. An
+// error ends the walk.
 func (read ReadRun) family(run RunID, at string) iter.Seq2[familyRun, error] {
 	return func(yield func(familyRun, error) bool) {
 		seen := map[RunID]bool{}
@@ -324,28 +324,33 @@ func (v View) whyNotRepeatable(read ReadRun, u compensation) (Blocker, error) {
 	return Blocker{}, nil
 }
 
-// blockers names every compensation that a reset of v at seq would go back over,
-// and then those of the runs above it. x is the call at the reset point, the zero
-// Record for the start.
-func (p *ResetPlan) blockers(v View, calls []Record, seq int64, x Record, next map[string]bool, read ReadRun) ([]Blocker, error) {
-	b := goingBack{v: v, calls: calls, seq: seq, read: read}
-	own, err := b.ownBlockers(x)
+// blocked is what is in the way of a run that would go back, and notes on what
+// nobody can say about it.
+type blocked struct {
+	why   []Blocker
+	notes []string
+}
+
+// blockers names every compensation that the reset would go back over, and then
+// those of the runs above the run.
+func (b goingBack) blockers() (blocked, error) {
+	own, err := b.ownBlockers()
 	if err != nil {
-		return nil, err
+		return blocked{}, err
 	}
-	below, err := b.childBlockers(next, p.req.KeepDone)
+	below, err := b.childBlockers()
 	if err != nil {
-		return nil, err
+		return blocked{}, err
 	}
-	above, err := p.blockersAbove(v, read)
+	above, err := b.blockersAbove()
 	if err != nil {
-		return nil, err
+		return blocked{}, err
 	}
 	why := append(own, below...)
-	if v.Parent.isUndoing() { // it undoes an effect above, and is not to do that twice
+	if b.v.Parent.isUndoing() { // it undoes an effect above, and is not to do that twice
 		bare, err := b.couldUndoTwice()
 		if err != nil {
-			return nil, err
+			return blocked{}, err
 		}
 		if bare.Text != "" {
 			bare.Text = "this run is part of giving something back, and this reset could do it twice: " + bare.Text + ". Check the provider"
@@ -353,21 +358,31 @@ func (p *ResetPlan) blockers(v View, calls []Record, seq int64, x Record, next m
 		}
 	}
 	slices.Reverse(why)
-	return uniqueTexts(append(why, above...)), nil
+	above.why = uniqueTexts(append(why, above.why...))
+	return above, nil
 }
 
-// goingBack is one reset of a run as the forward rule looks at it: the calls
-// before seq stay, the others are made again.
+// forwardCheck asks whether a run may act again after what it did, or what led to
+// it, was given back. A plan, a start of a child and a resume each ask it.
+type forwardCheck struct {
+	v      View
+	read   ReadRun // nil: the run has no other above or below it
+	inline bool    // the ways on are for a caller of RunInline
+}
+
+// goingBack is the forwardCheck of one reset: the calls before from stay, the
+// others are made again.
 type goingBack struct {
-	v     View
-	calls []Record
-	seq   int64
-	read  ReadRun
+	forwardCheck
+	calls    []Record
+	from     Record          // the call at the reset point; the zero Record: the start
+	next     map[string]bool // the identities that get a new child
+	keepDone bool            // a child that ended done and is asked for again is kept
 }
 
 // hasKept reports whether a call that stays is one that is holds for.
 func (b goingBack) hasKept(is func(Record) bool) bool {
-	return slices.ContainsFunc(b.calls, func(r Record) bool { return r.Seq < b.seq && is(r) })
+	return slices.ContainsFunc(b.calls, func(r Record) bool { return r.Seq < b.from.Seq && is(r) })
 }
 
 // isKept reports whether the call with this key stays.
@@ -375,9 +390,8 @@ func (b goingBack) isKept(key string) bool {
 	return b.hasKept(func(r Record) bool { return r.Key == key })
 }
 
-// ownBlockers names the compensations of the run's own generation in the way. x
-// is the call at the reset point.
-func (b goingBack) ownBlockers(x Record) (why []Blocker, err error) {
+// ownBlockers names the compensations of the run's own generation in the way.
+func (b goingBack) ownBlockers() (why []Blocker, err error) {
 	for _, u := range b.v.ofGeneration(b.v.Instance) {
 		forgets := !b.hasKept(func(r Record) bool { return r.Compensates == u.Compensates && r.requestName() == u.requestName() })
 		say := func(what string, runs ...RunID) {
@@ -393,7 +407,7 @@ func (b goingBack) ownBlockers(x Record) (why []Blocker, err error) {
 		case !forgets:
 		case u.state == UndoneDone:
 			say("give it back a second time or forget that it was")
-		case x.Compensates == "" || x.hasNoEffect():
+		case b.from.Compensates == "" || b.from.hasNoEffect():
 			say("forget that")
 		default:
 			bare, err := b.v.whyNotRepeatable(b.read, u)
@@ -410,8 +424,8 @@ func (b goingBack) ownBlockers(x Record) (why []Blocker, err error) {
 
 // childBlockers names what the runs below gave back whose call is made again:
 // those of every attempt of the generation, but for a child that ended done and
-// is kept so. next are the identities that get a new child.
-func (b goingBack) childBlockers(next map[string]bool, keepDone bool) (why []Blocker, err error) {
+// is kept so.
+func (b goingBack) childBlockers() (why []Blocker, err error) {
 	for _, s := range b.v.stretches() {
 		for _, l := range s.Children {
 			if s.Instance != b.v.Instance || b.isKept(l.Record) {
@@ -420,7 +434,7 @@ func (b goingBack) childBlockers(next map[string]bool, keepDone bool) (why []Blo
 			if b.read == nil {
 				return nil, fmt.Errorf("%w: a plan of a run with children needs a way to read them", ErrMisuse)
 			}
-			if keepDone && !next[l.Identity] {
+			if b.keepDone && !b.next[l.Identity] {
 				c, err := b.read(l.Run)
 				if err != nil && !errors.Is(err, ErrNotFound) {
 					return nil, err
@@ -445,7 +459,7 @@ func (b goingBack) childBlockers(next map[string]bool, keepDone bool) (why []Blo
 // second time with nothing to match it by. Its Text is "" when there is
 // nothing: of its own work first, then of the runs below it.
 func (b goingBack) couldUndoTwice() (bare Blocker, err error) {
-	if again := slices.DeleteFunc(slices.Clone(b.calls), func(r Record) bool { return r.Seq < b.seq }); len(again) > 0 || len(b.calls) == 0 {
+	if again := slices.DeleteFunc(slices.Clone(b.calls), func(r Record) bool { return r.Seq < b.from.Seq }); len(again) > 0 || len(b.calls) == 0 {
 		now := b.v.stretches()[0]
 		if now.Records = again; len(b.calls) > 0 {
 			now.BodyKey, now.BodyEnd = "", ""
@@ -467,31 +481,33 @@ func (b goingBack) couldUndoTwice() (bare Blocker, err error) {
 	return Blocker{}, nil
 }
 
-// blockersAbove names what a run above v gave back, or may have, since it made
-// the call that leads to v: a child started again alone would act for an order
+// blockersAbove names what a run above gave back, or may have, since it made the
+// call that leads to this one: a child started again alone would act for an order
 // that no longer counts, a parcel sent after the card was refunded. What was
 // given back before that call its run knew of. A run that is itself part of a
 // compensation is held to its own call alone: other things given back beside it
 // are no reason to leave it half done. It refuses a run let go by a pruned
 // generation, and one below it: the line above says what they came to, and that
 // must stay so.
-func (p *ResetPlan) blockersAbove(v View, read ReadRun) (why []Blocker, err error) {
+func (c forwardCheck) blockersAbove() (blocked, error) {
+	var out blocked
+	v, read := c.v, c.read
 	part, below := v.Parent.isUndoing(), v.Run
 	for v.Parent != nil {
 		if v.LetGo { // what came of it is one line above, which nothing below may change any more
-			return nil, fmt.Errorf("%w: run %s is part of a generation of run %s that was pruned, and no longer starts again on its own: start a new run", ErrMisuse, below, v.Parent.Run)
+			return blocked{}, fmt.Errorf("%w: run %s is part of a generation of run %s that was pruned, and no longer starts again on its own: start a new run", ErrMisuse, below, v.Parent.Run)
 		}
 		at, named := ParseAddress(v.Parent.Address)
 		if read == nil {
-			return nil, fmt.Errorf("%w: a plan of a child needs a way to read the run above it", ErrMisuse)
+			return blocked{}, fmt.Errorf("%w: a plan of a child needs a way to read the run above it", ErrMisuse)
 		}
 		up, err := read(v.Parent.Run)
 		if errors.Is(err, ErrNotFound) {
-			p.Notes = append(p.Notes, fmt.Sprintf("run %s, which called %s, is gone: nobody can say whether it gave back what this run did", v.Parent.Run, v.Run))
-			return why, nil
+			out.notes = append(out.notes, fmt.Sprintf("run %s, which called %s, is gone: nobody can say whether it gave back what this run did", v.Parent.Run, v.Run))
+			return out, nil
 		}
 		if err != nil {
-			return nil, err
+			return blocked{}, err
 		}
 		for _, s := range up.stretches() {
 			for _, l := range s.Children {
@@ -502,7 +518,7 @@ func (p *ResetPlan) blockersAbove(v View, read ReadRun) (why []Blocker, err erro
 				own := up.compensationsOf(call, s)
 				for _, u := range own {
 					text := fmt.Sprintf("%s of run %s, above this one, %s %s, which leads here", u.Key, up.Run, u.verb(), l.Record)
-					why = append(why, Blocker{Text: text, Runs: []RunID{up.Run}})
+					out.why = append(out.why, Blocker{Text: text, Runs: []RunID{up.Run}})
 				}
 				if part || call.Compensates != "" || named && (at.Key != call.Key || at.Attempt != call.Attempt) {
 					continue
@@ -511,34 +527,37 @@ func (p *ResetPlan) blockersAbove(v View, read ReadRun) (why []Blocker, err erro
 					before := u.first.Before(call.Started) && !u.first.IsZero() || u.Seq != 0 && u.Seq < call.Seq
 					if !before && !slices.ContainsFunc(own, func(o compensation) bool { return o.Key == u.Key && o.requestName() == u.requestName() }) {
 						text := fmt.Sprintf("%s of run %s, above this one, %s %s after it made %s, which leads here", u.Key, up.Run, u.verb(), u.Compensates, l.Record)
-						why = append(why, Blocker{Text: text, Runs: []RunID{up.Run}})
+						out.why = append(out.why, Blocker{Text: text, Runs: []RunID{up.Run}})
 					}
 				}
 			}
 		}
 		v = up
 	}
-	return why, nil
+	return out, nil
 }
 
-// checkForwardOnly refuses the reset when a compensation is in its way.
-func (p *ResetPlan) checkForwardOnly(v View, calls []Record, x Record, next map[string]bool, read ReadRun) error {
-	why, err := p.blockers(v, calls, p.fromSeq, x, next, read)
+// checkForwardOnly refuses the reset when a compensation is in its way. What the
+// family of the run did goes into the plan when the run gave something back.
+func (p *planner) checkForwardOnly(out *ResetPlan) error {
+	b := goingBack{forwardCheck: forwardCheck{v: p.view, read: p.read, inline: p.req.Inline}, calls: p.calls, from: p.from, next: p.next, keepDone: p.req.KeepDone}
+	found, err := b.blockers()
+	out.Notes = found.notes
 	if err != nil {
 		return err
 	}
-	if len(why) == 0 && len(v.ofGeneration(v.Instance)) == 0 {
+	if len(found.why) == 0 && len(p.view.ofGeneration(p.view.Instance)) == 0 {
 		return nil
 	}
-	f, err := v.family(read)
-	if p.Effects = f.effects; err != nil || len(why) == 0 {
+	f, err := p.view.family(p.read)
+	if out.Effects = f.effects; err != nil || len(found.why) == 0 {
 		return err
 	}
-	ways, err := p.waysForward(v, f, calls, x, read)
+	ways, err := b.waysForward(f)
 	if err != nil {
 		return err
 	}
-	return f.refuseForward(v, ErrMisuse, why, ways)
+	return f.refuseForward(p.view, ErrMisuse, found.why, ways)
 }
 
 // refuseForward is the refusal of a reset, a resume or a start that would go back
@@ -585,9 +604,8 @@ func (c *childStart) checkForwardOnly() error {
 	if err != nil {
 		return err
 	}
-	x := v.stretches()[0].record(c.at.Key)
-	p := &ResetPlan{fromSeq: x.Seq, req: ResetRequest{From: c.at.Key, KeepDone: c.parent.KeepDone, Inline: c.req.Inline}}
-	ways, err := p.waysForward(v, f, v.calls(), x, read)
+	b := goingBack{forwardCheck: forwardCheck{v: v, read: read, inline: c.req.Inline}, calls: v.calls(), from: v.stretches()[0].record(c.at.Key), keepDone: c.parent.KeepDone}
+	ways, err := b.waysForward(f)
 	if err != nil {
 		return err
 	}
@@ -597,16 +615,16 @@ func (c *childStart) checkForwardOnly() error {
 // checkResume refuses to let a run go on after a run above it gave back, or may
 // have given back, what it did.
 func (st *RunState) checkResume(read ReadRun) error {
-	v, p := st.view(), &ResetPlan{}
-	why, err := p.blockersAbove(v, read)
-	if err != nil || len(why) == 0 {
+	c := forwardCheck{v: st.view(), read: read}
+	above, err := c.blockersAbove()
+	if err != nil || len(above.why) == 0 {
 		return err
 	}
-	f, err := v.family(read)
+	f, err := c.v.family(read)
 	if err != nil {
 		return err
 	}
-	return f.refuseForward(v, ErrMisuse, why, []Way{p.newRunAdvice(v, f)})
+	return f.refuseForward(c.v, ErrMisuse, above.why, []Way{c.newRunAdvice(f)})
 }
 
 // OwedCall is a call that an earlier attempt made to undo something, done or
@@ -644,9 +662,9 @@ func (st *RunState) owed() []OwedCall {
 	no := declinedKeys{}
 	for _, s := range v.stretches() {
 		no.add(s)
-		// A body that never read its key asked its provider for nothing, so here its no
-		// settles no older request. Stands does count it: there it is the answer of the
-		// whole job.
+		// A body that never read its key asked its provider for nothing, so
+		// here its no settles no older request. Stands does count it: there it
+		// is the answer of the whole job.
 		if s.Trace() == BodyNo && s.BodyKeyed {
 			no[s.BodyKey] = true
 		}

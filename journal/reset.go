@@ -24,7 +24,7 @@ func (s *Store) Reset(ctx context.Context, run RunID, lease Lease, req ResetRequ
 		if st.Status == RunCancelled {
 			return fmt.Errorf("%w: run %s was cancelled: start a new run", ErrRunEnded, run)
 		}
-		plan, err := PlanReset(st.view(), req, readerOf(tx))
+		plan, steps, err := planReset(st.view(), req, readerOf(tx))
 		if err != nil {
 			return err
 		}
@@ -34,7 +34,7 @@ func (s *Store) Reset(ctx context.Context, run RunID, lease Lease, req ResetRequ
 		was := st.Status // a child's end, delivered by its cancel, may change it
 		var again, kept []ChildLink
 		for _, l := range st.Children {
-			if c := st.Calls[l.Record]; c != nil && c.Record.Seq < plan.fromSeq {
+			if c := st.Calls[l.Record]; c != nil && c.Record.Seq < steps.fromSeq {
 				kept = append(kept, l)
 			} else {
 				again = append(again, l)
@@ -48,7 +48,7 @@ func (s *Store) Reset(ctx context.Context, run RunID, lease Lease, req ResetRequ
 				return err
 			}
 		}
-		for _, id := range plan.stop { // a detached run below a child that NextKey replaces
+		for _, id := range steps.stop { // a detached run below a child that NextKey replaces
 			below, err := find(tx, id)
 			if err != nil {
 				return err
@@ -58,11 +58,11 @@ func (s *Store) Reset(ctx context.Context, run RunID, lease Lease, req ResetRequ
 			}
 			st.note(now, fmt.Sprintf("run %s cancelled: the child it belongs to becomes a new one", id))
 		}
-		if err := st.saveAcceptance(readerOf(tx), plan.replaced); err != nil {
+		if err := st.saveAcceptance(readerOf(tx), steps.replaced); err != nil {
 			return err
 		}
 		st.Children = kept
-		st.moveFrom(archiveOptions{From: plan.fromSeq, DropSignals: req.DropSignals, Children: again}, now)
+		st.moveFrom(archiveOptions{From: steps.fromSeq, DropSignals: req.DropSignals, Children: again}, now)
 		raise(st, plan.Raises) // the history says under which counts it ran
 		st.Attempts = append(st.Attempts, AttemptEnd{N: st.Attempt, From: plan.From, Status: was, Ended: now})
 		st.Attempt++

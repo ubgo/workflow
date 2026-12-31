@@ -71,12 +71,12 @@ func TestNextKeyStopsADetachedRunBelow(t *testing.T) {
 			Records:  []Record{does("k#0", "k", func(r *Record) { r.Kind = KindSpawn })},
 			Children: []ChildLink{{Run: "below", Record: "k#0", Identity: "k", Detached: detached}}}
 		p, read := paidBy(kid, 0)
-		plan, err := PlanReset(p, ResetRequest{From: "pay#0", NextKey: []string{"pay#0"}}, read)
+		plan, steps, err := planReset(p, ResetRequest{From: "pay#0", NextKey: []string{"pay#0"}}, read)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if fmt.Sprint(plan.stop) != stops || !strings.Contains(strings.Join(plan.Notes, "\n"), "below may still act and is asked to stop") {
-			t.Errorf("detached %v: it stops %v and says %q", detached, plan.stop, plan.Notes)
+		if fmt.Sprint(steps.stop) != stops || !strings.Contains(strings.Join(plan.Notes, "\n"), "below may still act and is asked to stop") {
+			t.Errorf("detached %v: it stops %v and says %q", detached, steps.stop, plan.Notes)
 		}
 	}
 }

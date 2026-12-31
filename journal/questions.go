@@ -30,39 +30,71 @@ const (
 	askLive                     // a run below may still act
 )
 
+// questions are what a look into the children of a run found: what an operator
+// must say first, and what is good to know.
+type questions struct {
+	asks    []question
+	waits   []RunID  // the runs that must stop first (childStart.judge)
+	failing []string // notes on a call that will fail, the one found last first: they come before all others
+	notes   []string
+}
+
+// add adds what was found after q.
+func (q *questions) add(more questions) {
+	q.asks, q.waits = append(q.asks, more.asks...), union(q.waits, more.waits)
+	q.failing, q.notes = slices.Concat(more.failing, q.failing), append(q.notes, more.notes...)
+}
+
+// onlyNotes is what was found of an item that nobody is asked about.
+func (q questions) onlyNotes() questions { return questions{failing: q.failing, notes: q.notes} }
+
+// openQuestions refuses a reset until an operator answered the questions about
+// its children. It matches ErrMisuse.
+type openQuestions struct {
+	req  ResetRequest
+	asks []question
+}
+
+func (e *openQuestions) Error() string {
+	return ErrMisuse.Error() + ": " + e.req.answerRequest(e.asks, "")
+}
+
+// Unwrap is ErrMisuse.
+func (e *openQuestions) Unwrap() error { return ErrMisuse }
+
+// refuseQuestions is the reset's error for the questions about its children, an
+// openQuestions, or nil when there is none.
+func (req ResetRequest) refuseQuestions(asks []question) error {
+	if len(asks) == 0 {
+		return nil
+	}
+	return &openQuestions{req: req, asks: asks}
+}
+
 // requestOptions are the options of a whole request, in words: next, with those
 // the request gave already, since an answer is not kept from one refused reset to
 // the next.
-func (p *ResetPlan) requestOptions(next []string) string {
+func (req ResetRequest) requestOptions(next []string) string {
 	var out []string
-	if next = union(p.req.NextKey, next); len(next) > 0 {
+	if next = union(req.NextKey, next); len(next) > 0 {
 		out = append(out, "NextKey("+quoteNames(next)+")")
 	}
-	if p.req.KeepDone {
+	if req.KeepDone {
 		out = append(out, "KeepDone")
 	}
-	if p.req.DropSignals {
+	if req.DropSignals {
 		out = append(out, "DropSignals")
 	}
 	return strings.Join(out, " and ")
 }
 
-// refuseOpenQuestions is the reset's error for the questions about its children,
-// nil when there is none.
-func (p *ResetPlan) refuseOpenQuestions() error {
-	if len(p.questions) == 0 {
-		return nil
-	}
-	return fmt.Errorf("%w: %s", ErrMisuse, p.answerRequest(""))
-}
-
-// answerRequest is all the questions in words, and the one request that answers
-// them: followed one by one, each answer would drop the one before. run is the
-// run to reset, "" for the one the reader is resetting.
-func (p *ResetPlan) answerRequest(run RunID) string {
+// answerRequest is all the questions about the reset in words, and the one
+// request that answers them: followed one by one, each answer would drop the
+// one before. run is the run to reset, "" for the one the reader is resetting.
+func (req ResetRequest) answerRequest(asks []question, run RunID) string {
 	what := map[questionKind][]string{}
 	var next []string
-	for _, q := range p.questions {
+	for _, q := range asks {
 		what[q.kind] = union(what[q.kind], []string{q.what})
 		next = union(next, []string{q.next})
 	}
@@ -78,7 +110,7 @@ func (p *ResetPlan) answerRequest(run RunID) string {
 	if run != "" {
 		which = "run " + string(run) + " "
 	}
-	on := fmt.Sprintf("reset %sfrom %s with %s", which, p.From, p.requestOptions(next))
+	on := fmt.Sprintf("reset %sfrom %s with %s", which, req.From, req.requestOptions(next))
 	const does = ", which makes a new child that does everything again"
 	switch {
 	case len(what[askLeft]) > 0:
@@ -152,17 +184,17 @@ func (v View) isAskedAbout(r Record, identity string) bool {
 
 // childWalk reads one child of the run, and the children under it.
 type childWalk struct {
-	p        *ResetPlan
-	read     ReadRun
-	call     string // what NextKey names to make it a new child
-	keepDone bool
-	write    bool // it is asked by the write that starts the child, not by a plan
+	read        ReadRun
+	call        string // what NextKey names to make it a new child
+	keepDone    bool   // of the reset
+	dropSignals bool   // of the reset
+	write       bool   // it is asked by the write that starts the child, not by a plan
 }
 
 // child looks at child l of a call r that parent made: at what a new one would
 // replace, when the call would not start this very run again, else into it. at is
 // the path of the parent, and raised that its identity gets a new key.
-func (w *childWalk) child(parent View, r Record, links []ChildLink, l ChildLink, at string, raised bool) error {
+func (w childWalk) child(parent View, r Record, links []ChildLink, l ChildLink, at string, raised bool) (questions, error) {
 	at += r.Key
 	if r.Kind == KindSpawn {
 		at += "/" + shortItem(links, l.Identity)
@@ -170,10 +202,10 @@ func (w *childWalk) child(parent View, r Record, links []ChildLink, l ChildLink,
 	if !raised {
 		c, err := w.read(l.Run)
 		if err != nil && !errors.Is(err, ErrNotFound) {
-			return err
+			return questions{}, err
 		}
 		if err != nil || c.isStartOf(parent, l) {
-			return w.visit(parent, l, at)
+			return w.visit(l.Run, at)
 		}
 	}
 	return w.replace(parent, l.Identity, at)
@@ -187,78 +219,92 @@ func (v View) isStartOf(parent View, l ChildLink) bool {
 }
 
 // visit looks at one run: at is its path from the run being reset.
-func (w *childWalk) visit(parent View, l ChildLink, at string) error {
-	v, err := w.read(l.Run)
+func (w childWalk) visit(run RunID, at string) (questions, error) {
+	v, err := w.read(run)
 	if errors.Is(err, ErrNotFound) {
-		w.p.Notes = append(w.p.Notes, fmt.Sprintf("child %s (%s) was pruned: the call will fail; NextKey(%q) makes a new one", at, l.Run, w.call))
-		return nil
+		return questions{notes: []string{fmt.Sprintf("child %s (%s) was pruned: the call will fail; NextKey(%q) makes a new one", at, run, w.call)}}, nil
 	}
 	if err != nil || w.keepDone && v.Status == RunDone { // kept: nothing of it runs again
-		return err
+		return questions{}, err
 	}
-	if i := slices.IndexFunc(v.Past, func(s Stretch) bool { return s.Continued && s.Pruned != nil && s.Pruned.Took }); i >= 0 && !w.p.req.DropSignals {
-		w.p.Notes = slices.Insert(w.p.Notes, 0, fmt.Sprintf("child %s: generation %d (%s) was pruned: the signals it took cannot be offered again; the call will fail, or reset with DropSignals", at, v.Past[i].Generation, l.Run))
-		return nil // so nothing of it runs again
+	if i := slices.IndexFunc(v.Past, func(s Stretch) bool { return s.Continued && s.Pruned != nil && s.Pruned.Took }); i >= 0 && !w.dropSignals {
+		note := fmt.Sprintf("child %s: generation %d (%s) was pruned: the signals it took cannot be offered again; the call will fail, or reset with DropSignals", at, v.Past[i].Generation, run)
+		return questions{failing: []string{note}}, nil // so nothing of it runs again
 	}
-	w.p.noteEffectsWithoutKey(v, at)
+	found := questions{notes: v.notesOnNoKey(at)}
 	for _, g := range v.generations() {
 		in := v.atStretch(g)
 		for _, r := range v.childCalls(g) {
 			links := in.childrenOf(r)
 			for _, l := range links {
-				before, waits := len(w.p.questions), len(w.p.waits)
-				if err := w.child(in, r, links, l, at+"/"+callName(v.Generation, g.Generation, ""), false); err != nil {
-					return err
+				more, err := w.child(in, r, links, l, at+"/"+callName(v.Generation, g.Generation, ""), false)
+				if err != nil {
+					return found, err
 				}
 				if !in.isAskedAbout(r, l.Identity) {
-					w.p.questions, w.p.waits = w.p.questions[:before], w.p.waits[:waits]
+					more = more.onlyNotes()
 				}
+				found.add(more)
 			}
 		}
 	}
-	return nil
+	return found, nil
 }
 
 // replace asks about every run a call had under an identity, for a new child in
 // their place. A yes given for one holds while nothing of it changed.
-func (w *childWalk) replace(parent View, identity, at string) error {
+func (w childWalk) replace(parent View, identity, at string) (questions, error) {
+	var found questions
 	for _, m := range parent.runsFor(identity) {
 		above := parent.claimOn(m.call, m.part)
 		if m.call.Compensates != "" { // what its last attempt did belongs to the effect it undid
 			above = compensationClaim{made: true, inherited: true}
 		}
-		asks, waits, err := questionsAbout(w.read, m.run, at, w.call, above, !w.write)
+		more, err := w.askAbout(m.run, at, above)
 		if err != nil {
-			return err
+			return found, err
 		}
-		w.p.waits = union(w.p.waits, waits)
-		if yes := parent.Accepted[m.run]; yes != "" && len(asks) > 0 {
-			if now, err := standsNow(w.read, m.run); err != nil {
-				return err
-			} else if now == yes {
-				continue
+		if len(more.asks) > 0 {
+			said, err := parent.isAccepted(w.read, m.run)
+			if err != nil {
+				return found, err
+			}
+			if said {
+				more.asks = nil
 			}
 		}
-		w.p.questions = append(w.p.questions, asks...)
+		found.add(more)
 	}
-	return nil
+	return found, nil
 }
 
-// questionsAbout asks about a child that would become a new one while something
-// it did stands or may and no compensation covers it: the new child would make
-// that a second time under a key of its own. A Run does not count, since every
-// attempt makes it again, nor what a later attempt reached. A run that was
-// asked to stop is waited for. call is what NextKey names; stops says that the
-// child is asked to stop before the call is made again.
-func questionsAbout(read ReadRun, run RunID, at, call string, above compensationClaim, stops bool) (asks []question, waits []RunID, err error) {
-	err = standingWalk{read, func(s Standing) error {
+// isAccepted reports whether an operator said to make again what stands of a run,
+// and nothing of it changed since.
+func (v View) isAccepted(read ReadRun, run RunID) (bool, error) {
+	yes := v.Accepted[run]
+	if yes == "" {
+		return false, nil
+	}
+	now, err := standsNow(read, run)
+	return err == nil && now == yes, err
+}
+
+// askAbout asks about a child, at the path at, that would become a new one
+// while something it did stands or may and no compensation covers it: the new
+// child would make that a second time under a key of its own. A Run does not
+// count, since every attempt makes it again, nor what a later attempt reached.
+// A run that was asked to stop is waited for: a plan asks the child to stop
+// before the call is made again.
+func (w childWalk) askAbout(run RunID, at string, above compensationClaim) (questions, error) {
+	var found questions
+	err := standingWalk{w.read, func(s Standing) error {
 		where := fmt.Sprintf("child %s (%s)", s.Path, s.Run)
-		q := question{kind: askLeft, next: call}
+		q := question{kind: askLeft, next: w.call}
 		switch {
 		case s.Gone:
 			q.what = where + " is gone, so nobody can say what it made"
 		case s.Live && s.Stopping:
-			waits = append(waits, s.Run)
+			found.waits = append(found.waits, s.Run)
 			return nil
 		case s.Live:
 			q.kind, q.what = askLive, where
@@ -271,10 +317,10 @@ func questionsAbout(read ReadRun, run RunID, at, call string, above compensation
 		default:
 			q.what = fmt.Sprintf("%s made %s in attempt %d", where, callName(s.Generations, s.Generation, s.Record.Key), s.Attempt)
 		}
-		asks = append(asks, q)
+		found.asks = append(found.asks, q)
 		return nil
-	}}.run(run, at, above, stops)
-	return asks, waits, err
+	}}.run(run, at, above, !w.write)
+	return found, err
 }
 
 // standsNow is a digest of all that stands of a run and of those below it, ""

@@ -19,60 +19,71 @@ func (c *childStart) judge() (wait bool, err error) {
 		return false, err
 	}
 	read := readerOf(c.tx)
-	ask := func(name string) (*ResetPlan, error) {
-		p := &ResetPlan{req: ResetRequest{DropSignals: c.req.DropSignals}}
-		w := childWalk{p: p, read: read, call: name, keepDone: c.req.KeepDone, write: true}
+	ask := func(name string) (questions, error) {
+		w := childWalk{read: read, call: name, keepDone: c.req.KeepDone, dropSignals: c.req.DropSignals, write: true}
 		if c.st == nil {
-			return p, w.replace(c.parent.view(), id, name)
+			return w.replace(c.parent.view(), id, name)
 		}
-		return p, w.visit(View{Declines: c.parent.Declines}, ChildLink{Run: c.st.Run, Record: c.at.Key, Identity: id}, name)
+		return w.visit(c.st.Run, name)
 	}
-	p, err := ask(c.at.Key)
+	found, err := ask(c.at.Key)
 	if err != nil {
 		return false, err
 	}
-	for _, run := range p.waits {
-		st, err := find(c.tx, run)
-		if err != nil {
+	for _, run := range found.waits {
+		if err := c.waitFor(run); err != nil {
 			return false, err
 		}
-		if !slices.Contains(st.AskedBy, c.parent.Run) {
-			st.AskedBy = append(st.AskedBy, c.parent.Run)
-		}
-		if c.req.Inline && st.Status == RunRunning { // such a pass ends with its process: its worker is dead, and no other ends the run
-			if err := endCancelled(c.tx, st, c.req.Now); err != nil {
-				return false, err
-			}
-		}
 	}
-	if len(p.waits) > 0 {
+	if len(found.waits) > 0 {
 		c.b.Stopping = true
 		return true, nil
 	}
-	if len(p.questions) == 0 {
+	if len(found.asks) == 0 {
 		return false, nil
 	}
 	v := c.parent.view()
 	if c.req.Parent.Size > 0 {
 		call := v.stretchOf(v.Generation, v.Attempt).record(c.at.Key)
-		if p, err = ask(c.at.Key + "/" + shortItem(v.childrenOf(call), id)); err != nil {
+		if found, err = ask(c.at.Key + "/" + shortItem(v.childrenOf(call), id)); err != nil {
 			return false, err
 		}
 	}
-	all, err := PlanReset(v, ResetRequest{From: c.at.Key, KeepDone: c.parent.KeepDone, DropSignals: c.parent.DropSignals}, read)
-	if f := (*ForwardError)(nil); errors.As(err, &f) { // no name answers it
-		f.is = ErrUnsettled
-		return false, f
+	return false, v.refuseStart(read, ResetRequest{From: c.at.Key, KeepDone: c.parent.KeepDone, DropSignals: c.parent.DropSignals}, found.asks)
+}
+
+// waitFor makes the parent wait for the end of a run that was asked to stop.
+func (c *childStart) waitFor(run RunID) error {
+	st, err := find(c.tx, run)
+	if err != nil {
+		return err
 	}
-	if err != nil && !errors.Is(err, ErrMisuse) {
-		return false, err
+	if !slices.Contains(st.AskedBy, c.parent.Run) {
+		st.AskedBy = append(st.AskedBy, c.parent.Run)
 	}
-	for _, q := range p.questions {
-		if !slices.Contains(all.questions, q) {
-			all.questions = append(all.questions, q)
-		}
+	if c.req.Inline && st.Status == RunRunning { // such a pass ends with its process: its worker is dead, and no other ends the run
+		return endCancelled(c.tx, st, c.req.Now)
 	}
-	return false, fmt.Errorf("%w: %s", ErrUnsettled, all.answerRequest(c.parent.Run))
+	return nil
+}
+
+// refuseStart is the error of a start that must not be made before an operator
+// answered asks. It names the one reset of the run that answers them, with what
+// that reset asks of the run's other children.
+func (v View) refuseStart(read ReadRun, reset ResetRequest, asks []question) error {
+	_, err := PlanReset(v, reset, read)
+	var forward *ForwardError
+	var open *openQuestions
+	switch {
+	case errors.As(err, &forward): // no name answers it
+		forward.is = ErrUnsettled
+		return forward
+	case errors.As(err, &open):
+		asks = union(open.asks, asks)
+	case err != nil && !errors.Is(err, ErrMisuse):
+		return err
+	}
+	return fmt.Errorf("%w: %s", ErrUnsettled, reset.answerRequest(asks, v.Run))
 }
 
 // replacementAdvice is the request that makes a new child in place of one the
@@ -91,16 +102,17 @@ func (st *RunState) replacementAdvice(tx Tx, child RunID) (string, error) {
 		name += "/" + shortItem(v.childrenOf(call), l.Identity)
 	}
 	req := ResetRequest{From: l.Record, NextKey: []string{name}, KeepDone: st.KeepDone, DropSignals: st.DropSignals}
-	p, err := PlanReset(v, req, readerOf(tx))
+	_, err := PlanReset(v, req, readerOf(tx))
+	var open *openQuestions
 	switch {
-	case len(p.questions) > 0: // its other calls have questions of their own
-		return "; or, for the parent: " + p.answerRequest(st.Run), nil
+	case errors.As(err, &open): // its other calls have questions of their own
+		return "; or, for the parent: " + req.answerRequest(open.asks, st.Run), nil
 	case errors.Is(err, ErrMisuse):
 		return "", nil
 	case err != nil:
 		return "", err
 	}
-	return fmt.Sprintf("; or reset run %s from %s with %s, which makes a new child that does everything in this one again under new keys", st.Run, p.From, p.requestOptions(nil)), nil
+	return fmt.Sprintf("; or reset run %s from %s with %s, which makes a new child that does everything in this one again under new keys", st.Run, req.From, req.requestOptions(nil)), nil
 }
 
 // noteOtherInput writes on both pages that the call was made with another input
