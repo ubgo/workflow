@@ -388,23 +388,6 @@ func resume(tx Tx, st *RunState, now time.Time) error {
 	return unmark(tx, st, now)
 }
 
-// restartClocks moves the deadline of each open Call on by the time the run
-// stood changed: nothing could run then, so no timeout ran either.
-func (st *RunState) restartClocks(now time.Time) {
-	since := st.ChangedAt
-	st.ChangedAt = time.Time{}
-	stood := now.Sub(since)
-	if since.IsZero() || stood <= 0 {
-		return
-	}
-	for k, c := range st.Calls {
-		if r := c.Record; r.Kind == KindCall && !r.Finished() && !r.WakeAt.IsZero() {
-			r.WakeAt = r.WakeAt.Add(stood)
-			st.Calls[k] = st.stored(r, c.Input)
-		}
-	}
-}
-
 // takeBack withdraws a child's end from its parent before a reset of the
 // child alone, or refuses when the parent already took it. It returns the
 // parent, nil when nobody will take the end.
