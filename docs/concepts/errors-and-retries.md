@@ -86,6 +86,19 @@ A no speaks for its own call, not for the whole run. When a run was refused afte
 
 The same holds when you join two errors with `errors.Join`. `IsPermanent` is true only when no failed call or run among them did work that stands, or may have. A plain error of your own beside the no changes nothing.
 
+An action that asks two providers has to say which answer is missing. Give the error of a lost reply a method that says so, and mark only the no:
+
+```go
+type noReply struct{ err error }
+
+func (e noReply) Error() string   { return "no reply: " + e.err.Error() }
+func (e noReply) Permanent() bool { return false }
+
+return "", errors.Join(noReply{err}, workflow.Permanent(ErrDeclined))
+```
+
+The whole is then not `IsPermanent`, in whatever order the two stand, and the next try and a reset send the old key again. Without the method the no speaks for both. No other try follows, a reset sends a new key, and the charge that got no reply may be made a second time.
+
 The difference matters when a person later repeats a failed `Do`. After a definite no the call gets a new `CallKey`, so the provider looks at it as a new request. After any other failure it keeps the old key, so work that was done is not done again. [Recovery](recovery.md) shows this.
 
 ## Decide on a failure
