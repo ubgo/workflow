@@ -58,11 +58,7 @@ func Go[T any](ctx Ctx, fn func(ctx Ctx) (T, error)) *Future[T] {
 	}
 	u.p = p
 	child := newScope(p, ctx, true)
-	p.branches.Add(1)
-	p.mu.Lock()
-	p.active++
-	p.mu.Unlock()
-	p.start(func() { u.run(flowCtx{Context: ctx, sc: child}, child, fn) }, u.done)
+	p.crew.start(func() { u.run(flowCtx{Context: ctx, sc: child}, child, fn) }, u.done)
 	return u
 }
 
@@ -73,15 +69,14 @@ func (u *Future[T]) run(ctx Ctx, sc *scope, fn func(Ctx) (T, error)) {
 	defer func() {
 		p.mu.Lock()
 		u.unwound, u.ended = !returned, true
-		p.active += u.getters - 1 // whoever waits in Get goes on; this goroutine ends
+		p.crew.moved = time.Now()
+		p.crew.leave(u.getters) // whoever waits in Get goes on; this goroutine ends
 		u.getters = 0
-		p.moved = time.Now()
-		p.checkIdle()
 		p.mu.Unlock()
 		close(u.done)
-		p.branches.Done()
+		p.crew.branches.Done()
 	}()
-	sc.owner = p.registerGoroutine()
+	sc.owner = p.crew.registerGoroutine()
 	defer func() {
 		p.mu.Lock()
 		own := !returned && !sc.down
@@ -112,12 +107,11 @@ func (u *Future[T]) Get(ctx Ctx) (T, error) {
 		return zero, err
 	}
 	if p := u.p; p != nil {
-		p.runBranches()
+		p.crew.runBranches()
 		p.mu.Lock()
 		if !u.ended { // the caller can reach no record while it waits
 			u.getters++
-			p.active--
-			p.checkIdle()
+			p.crew.leave(0)
 		}
 		p.mu.Unlock()
 	}
@@ -141,11 +135,7 @@ func (p *pass) halt(err error) error {
 	if err != nil {
 		p.setFault(err)
 	}
-	g := goroutineID()
-	p.mu.Lock()
-	owned := p.owners[g]
-	p.mu.Unlock()
-	if owned {
+	if p.crew.isOwn(goroutineID()) {
 		runtime.Goexit()
 	}
 	if err != nil {

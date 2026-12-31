@@ -67,7 +67,7 @@ func (p *pass) ending(end bodyEnd) journal.PassResult {
 		return p.stoppedAt(out, *fault)
 	}
 	switch {
-	case p.parked > 0 && !p.history.isAllReached() && !p.abandoned:
+	case p.parked > 0 && !p.history.isAllReached() && !p.crew.abandoned:
 		return p.endedAs(out, journal.PassChanged, p.history.unreachedError("the flow parked while"))
 	case p.parked > 0 && !end.panicked: // one in a defer, after the park or a ContinueAsNew, fails the run
 		out.End, out.WakeAt, out.Waiting = journal.PassWaiting, p.wakeAt, p.waits

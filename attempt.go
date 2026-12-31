@@ -277,13 +277,8 @@ func runTry[T any](c context.Context, sc *scope, w work[T]) (T, error) {
 	p := sc.p
 	sc.busy.Add(1)
 	defer sc.busy.Add(-1)
-	p.inflight.Add(1)
-	defer func() {
-		p.inflight.Add(-1)
-		p.mu.Lock()
-		p.moved = time.Now()
-		p.mu.Unlock()
-	}()
+	p.crew.inflight.Add(1)
+	defer p.crew.endCall()
 	exec := func(ctx context.Context) (v T, err error) {
 		err = guarded(ctx, func(ctx context.Context) (err error) {
 			v, err = w.run(ctx)

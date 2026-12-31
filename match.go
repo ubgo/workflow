@@ -131,17 +131,17 @@ func (p *pass) place(ctx Ctx, sc *scope, c call) (match, error) {
 		p.mu.Unlock()
 		return m, p.halt(fmt.Errorf("%w: id %s is used twice, and a Run id or an id inside a Go branch is unique in a generation: add the unit's own name to it, never an index into a list", ErrMisuse, c.id))
 	}
-	p.moved = time.Now()
+	p.crew.moved = time.Now()
 	m.rec, m.found = p.history.recs[m.key]
 	if m.found {
 		if p.history.reach(m.key) {
-			p.cond.Broadcast() // the new calls that wait for the last record go on
+			p.crew.cond.Broadcast() // the new calls that wait for the last record go on
 		}
 	} else if !p.history.isAllReached() {
 		p.mu.Unlock()
-		p.runBranches() // where branches are forced to run one at a time, now is their turn
+		p.crew.runBranches() // where branches are forced to run one at a time, now is their turn
 		p.mu.Lock()
-		if !p.awaitRecords(m.key) {
+		if !p.crew.awaitRecords(m.key) {
 			p.mu.Unlock()
 			return m, p.halt(p.interrupted())
 		}

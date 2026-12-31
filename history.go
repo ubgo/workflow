@@ -229,7 +229,7 @@ func (p *pass) put(r journal.Record) error {
 	if err == nil {
 		r.Input = nil
 		p.history.add(r)
-		p.moved = time.Now()
+		p.crew.moved = time.Now()
 	}
 	p.mu.Unlock()
 	if err != nil {

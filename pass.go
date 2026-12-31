@@ -41,32 +41,23 @@ type pass struct {
 	store   context.Context // for the journal: never cancelled
 	body    *callState      // the body as a job's one call
 
-	fault    atomic.Pointer[error]
-	hooked   atomic.Pointer[hookPanic] // host code panicked: nothing more is saved (hook.go)
-	faulted  chan struct{}
-	closed   atomic.Bool
-	inflight atomic.Int32 // calls running now
-	branches sync.WaitGroup
+	fault   atomic.Pointer[error]
+	hooked  atomic.Pointer[hookPanic] // host code panicked: nothing more is saved (hook.go)
+	faulted chan struct{}
+	closed  atomic.Bool
 
-	mu        sync.Mutex
-	cond      *sync.Cond
-	history   history
-	owners    map[int64]bool // goroutines the pass started
-	active    int            // of those, the ones that can still reach a record
-	waiters   int            // new calls waiting for records
-	waitKey   string
-	moved     time.Time // when a goroutine last made or finished a call
-	flowCall  string    // the first call that made the body a flow
-	unmade    bool      // a call was refused, since it is not what an earlier attempt gave back
-	began     bool      // the body was started
-	jobUse    string    // what the body did as a job's one call
-	parked    int
-	abandoned bool // branches were left blocked on plain Go after the body parked
-	waits     []journal.Waiting
-	wakeAt    time.Time
-	next      *journal.Continue
-	progress  []byte
-	queue     []func() // branches held back, when they run one at a time
+	mu       sync.Mutex
+	crew     crew
+	history  history
+	flowCall string // the first call that made the body a flow
+	unmade   bool   // a call was refused, since it is not what an earlier attempt gave back
+	began    bool   // the body was started
+	jobUse   string // what the body did as a job's one call
+	parked   int
+	waits    []journal.Waiting
+	wakeAt   time.Time
+	next     *journal.Continue
+	progress []byte
 }
 
 func newPass(ctx context.Context, req journal.PassRequest, s flowSettings) *pass {
@@ -84,11 +75,8 @@ func newPass(ctx context.Context, req journal.PassRequest, s flowSettings) *pass
 		store:   context.WithoutCancel(ctx),
 		faulted: make(chan struct{}),
 		history: newHistory(req.Limits),
-		owners:  map[int64]bool{},
-		active:  1,
-		moved:   time.Now(),
 	}
-	p.cond = sync.NewCond(&p.mu)
+	p.crew = newCrew(p)
 	p.guardHost()
 	p.codes, _ = req.Codes.(*ErrorCodes)
 	for _, a := range s.accepts {
@@ -233,7 +221,7 @@ func (p *pass) do(body func(Ctx) ([]byte, error)) journal.PassResult {
 	}
 	stop := context.AfterFunc(p.base, func() { // a cancel wakes the calls that wait for records
 		p.mu.Lock()
-		p.cond.Broadcast()
+		p.crew.cond.Broadcast()
 		p.mu.Unlock()
 	})
 	defer stop()
@@ -247,19 +235,19 @@ func (p *pass) do(body func(Ctx) ([]byte, error)) journal.PassResult {
 	}
 	p.began = true
 	go p.root(body, res, done)
-	p.waitOrGrace(done)
+	p.crew.waitOrGrace(done)
 	var end bodyEnd
 	select {
 	case end = <-res:
 	default: // abandoned
 	}
-	p.runBranches()
+	p.crew.runBranches()
 	settled := make(chan struct{})
-	go func() { p.branches.Wait(); close(settled) }()
+	go func() { p.crew.branches.Wait(); close(settled) }()
 	if p.stoppedClean(done) && !end.returned && p.next == nil {
-		p.waitParked(settled)
+		p.crew.waitParked(settled)
 	} else {
-		p.waitOrGrace(settled)
+		p.crew.waitOrGrace(settled)
 	}
 	p.closed.Store(true)
 	return p.finish(end)
@@ -281,8 +269,7 @@ func (p *pass) root(body func(Ctx) ([]byte, error), res chan<- bodyEnd, done cha
 	var end bodyEnd
 	defer func() {
 		p.mu.Lock()
-		p.active--
-		p.checkIdle()
+		p.crew.leave(0)
 		p.mu.Unlock()
 		res <- end
 		close(done)
@@ -293,7 +280,7 @@ func (p *pass) root(body func(Ctx) ([]byte, error), res chan<- bodyEnd, done cha
 		}
 	}()
 	sc := newScope(p, p.base, false)
-	sc.owner = p.registerGoroutine()
+	sc.owner = p.crew.registerGoroutine()
 	root := flowCtx{Context: p.base, sc: sc}
 	end.out, end.err = body(root)
 	end.returned = true
@@ -363,7 +350,7 @@ func (p *pass) setFaultLocked(err error) {
 	if p.fault.CompareAndSwap(nil, &err) {
 		close(p.faulted)
 	}
-	p.cond.Broadcast()
+	p.crew.cond.Broadcast()
 }
 
 // unwinding reports whether this goroutine already parked or continued as
@@ -385,7 +372,7 @@ func (p *pass) park(sc *scope, ws ...journal.Waiting) error {
 			p.wakeAt = w.Until
 		}
 	}
-	p.cond.Broadcast()
+	p.crew.cond.Broadcast()
 	p.mu.Unlock()
 	return p.halt(nil)
 }
