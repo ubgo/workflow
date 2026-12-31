@@ -330,7 +330,7 @@ func (m *orderLife) reset(req journal.ResetRequest) error {
 		return err
 	}
 	plan, _ := journal.PlanReset(m.view(m.id), req, func(id workflow.RunID) (journal.View, error) { return m.st.View(bg, id) })
-	req.Now = time.Now()
+	req.Now, req.Seen = time.Now(), plan.Mark
 	if _, err = m.st.Reset(bg, m.id, b.Lease, req); err != nil {
 		_, _ = m.st.Settle(bg, b.Lease, journal.Settlement{Run: m.id, Abandon: true, Now: time.Now()})
 	}

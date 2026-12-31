@@ -27,5 +27,6 @@ var resetFaults = []fault{
 			return nil, err
 		}}
 	}},
+	{"a reset does not compare the plan that was seen", []string{"reset/does-only-what-was-seen"}, always(on{resetting: func(r *journal.ResetRequest) { r.Seen = "" }})},
 	{"a resume refused for a taken end says nothing", []string{"reset/child-alone-withdraws-its-end", "resume/failed-and-changed-only", "child/is-not-resumed-after-a-refund-above"}, always(on{forgives: "Resume"})},
 }

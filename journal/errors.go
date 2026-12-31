@@ -29,6 +29,11 @@ var (
 	// and the parent stops as changed.
 	ErrUnsettled = errors.New("workflow: a child cannot be made again before an operator said what became of it")
 
+	// ErrPlanChanged: a reset or an undo was asked for with the mark of a plan
+	// (ResetRequest.Seen), and what that plan showed has changed since, as when a child
+	// charged meanwhile. Nothing was done: plan again, look at it, and use the new mark.
+	ErrPlanChanged = errors.New("workflow: what the plan showed has changed since")
+
 	// ErrStopping: a child still runs the attempt its parent's reset ended, so
 	// StartChildren could not start it again yet. The call parks: the end of
 	// that attempt makes the parent due, and its pass asks again.

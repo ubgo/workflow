@@ -30,6 +30,14 @@ func (s *Store) Reset(ctx context.Context, run RunID, lease Lease, req ResetRequ
 		if err != nil {
 			return err
 		}
+		if req.Seen != "" {
+			switch now, err := markOf(st.view(), req, plan, steps, readerOf(tx)); {
+			case err != nil:
+				return err
+			case now != req.Seen:
+				return notSeen(run)
+			}
+		}
 		if _, err := takeBack(tx, st); err != nil {
 			return err
 		}

@@ -107,6 +107,8 @@ would undo charge#0 of card.charge
 
 The order is turned round. The seat was booked last, so it goes first.
 
+When a person looks at the plan and decides later, a colleague may reset the run in between, and the trip is booked after all. Pass `undo.Seen(plan.Mark)` to `Run`: it returns `journal.ErrPlanChanged` and undoes nothing when a run has changed since.
+
 ## Do it
 
 <!-- snippet: examples/undo/main.go#run -->

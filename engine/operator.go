@@ -120,9 +120,8 @@ type RunAt struct {
 // generation in at. Use it when a page shows a plan and a button carries it out.
 // A Resume changes neither. So when somebody resumed the run meanwhile and it failed
 // again at a later call, this is not noticed: compare journal.View.Anchor too.
-// Neither is a child that went on. When it charged meanwhile, the reset makes it charge
-// once more, with NextKey or when its action sends no key, and nobody is asked: plan again
-// once the child has ended.
+// Neither is a child that went on, and may have charged meanwhile. The Mark of the plan
+// notices both: give it in req.Seen, and the reset returns journal.ErrPlanChanged.
 // Nothing can move the run between the check and the reset. Its other errors are
 // those of Reset.
 func (e *Engine) ResetAt(ctx context.Context, ref workflow.RunRef, req journal.ResetRequest, at RunAt) error {

@@ -46,6 +46,10 @@ type ResetPlan struct {
 	// that hides runs shows neither to somebody who may not see one of these.
 	// It is for showing, never for deciding.
 	Read []RunID
+	// Mark stands for all that the plan was worked out from. Give it back in
+	// ResetRequest.Seen, and the reset is refused with ErrPlanChanged when something in it
+	// changed since. It is short text to pass on, not to read.
+	Mark string
 }
 
 // ReadRun reads another run of the store: a child, ErrNotFound when there is
@@ -67,7 +71,8 @@ func PlanReset(v View, req ResetRequest, read ReadRun) (ResetPlan, error) {
 		return ResetPlan{}, fmt.Errorf("%w: the plan of a reset of run %s needs a way to read its children and the run above it", ErrMisuse, v.Run)
 	}
 	seen := map[RunID]bool{}
-	if from := read; from != nil {
+	if read != nil {
+		from := readOnce(read)
 		read = func(id RunID) (View, error) {
 			c, err := from(id)
 			if err == nil && id != v.Run {
@@ -76,9 +81,12 @@ func PlanReset(v View, req ResetRequest, read ReadRun) (ResetPlan, error) {
 			return c, err
 		}
 	}
-	p, _, err := planReset(v, req, read)
+	p, steps, err := planReset(v, req, read)
 	if err == nil {
 		err = v.handedOver(read)
+	}
+	if err == nil {
+		p.Mark, err = markOf(v, req, p, steps, read)
 	}
 	p.Read = slices.Sorted(maps.Keys(seen))
 	return p, err
@@ -98,6 +106,7 @@ func (v View) hasFamily() bool {
 // resetSteps are what a store does for a reset beside the changes a plan shows.
 type resetSteps struct {
 	fromSeq  int64   // the records created at or after it run again
+	looked   []RunID // the children of the calls that run again
 	replaced []RunID // the runs that NextKey replaces
 	stop     []RunID // those below them that no cancel of the reset would reach
 }
@@ -368,6 +377,7 @@ func (p *planner) lookIntoChildren(steps *resetSteps) (questions, error) {
 			return found, fmt.Errorf("%w: a plan of a run with children needs a way to read them", ErrMisuse)
 		}
 		for _, l := range links {
+			steps.looked = append(steps.looked, l.Run)
 			call := r.Key
 			if r.Kind == KindSpawn {
 				call += "/" + shortItem(links, l.Identity)

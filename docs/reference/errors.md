@@ -47,6 +47,7 @@ A failed call returns a `*workflow.CallError`. Your own errors can be compared a
 | `ErrPinned` | the run belongs to another version of the flow, and this body does not serve it | keep the old body, or give the new one `UpgradeFrom` |
 | `engine.ErrWouldStrand` | a worker with `StrictStrand` found live runs of an older version that no worker has a body for. It does not look for a newer one, as after a rollback | deploy with the old body beside the new one |
 | `engine.ErrMovedOn` | the run went on after you looked at it, so your preview may be wrong | look again, then decide |
+| `journal.ErrPlanChanged` | a reset or an undo came with the mark of a plan, and what that plan showed has changed since: a child charged meanwhile, say. Nothing was done | plan again, look at it, and use the new mark |
 | `journal.ErrUnsettled` | a child may have done something, and only a person can say what became of it | see [Recovery](../concepts/recovery.md) |
 | `journal.ErrStopping` | a child still runs an attempt that a reset has ended | wait; the run goes on by itself |
 | `journal.ErrLeaseLost` | from a run: another worker has it now, and nothing was saved. From `versions.SetCurrent`, `Ramp` or `FollowFleet`: somebody changed the setting since you read it, and your change was not made | a run: nothing, that worker goes on with it. A version setting: read it again with `versions.Read`, and repeat your change if it is still right |

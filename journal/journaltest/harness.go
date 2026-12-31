@@ -200,6 +200,9 @@ func (s *suite) reset(run string, req journal.ResetRequest) error {
 		return err
 	}
 	req.Now = s.clock.Now()
+	if p, err := journal.PlanReset(s.view(run), req, s.read); err == nil {
+		req.Seen = p.Mark // nothing happens between the two, so no reset may be refused for it
+	}
 	if _, err := s.store.Reset(ctx, id, b.Lease, req); err != nil {
 		return errors.Join(err, only(s.store.Settle(ctx, b.Lease, journal.Settlement{Run: id, Abandon: true})))
 	}

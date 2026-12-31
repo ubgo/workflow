@@ -208,10 +208,10 @@ func TestANewChildWaitsForTheOldOne(t *testing.T) {
 	}
 }
 
-// A child charges and ends after an operator read the plan, and before the reset. The yes of
-// NextKey is worked out when the reset is made, so it covers the charge, and nobody asks
-// about it: the plan has to say so. A plan that is made then names the charge.
-func TestAPlanSaysWhatAYesCoversOfAChildThatEndsLater(t *testing.T) {
+// A child charges and ends after an operator read the plan, and before the reset. The mark
+// of the plan has the reset refused, and a new plan names the charge. Without a mark the yes
+// of NextKey covers the charge that nobody saw.
+func TestAResetIsRefusedWhenAChildChargedAfterThePlan(t *testing.T) {
 	r := newRig(t)
 	card := &keyedCard{charges: map[string]int{}}
 	entered, release := make(chan struct{}, 8), make(chan struct{})
@@ -234,14 +234,16 @@ func TestAPlanSaysWhatAYesCoversOfAChildThatEndsLater(t *testing.T) {
 	recv(t, entered, "the child")
 	r.eventually("the order waits for its child", func() bool { return r.status(h.Ref()) == workflow.StatusWaiting })
 	req := journal.ResetRequest{From: "pay#0", NextKey: []string{"pay#0"}}
-	notes := func() string {
+	look := func() (journal.ResetRequest, string) {
 		plan, err := r.eng.PlanReset(r.ctx, h.Ref(), req)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return strings.Join(plan.Notes, "\n")
+		seen := req
+		seen.Seen = plan.Mark
+		return seen, strings.Join(plan.Notes, "\n")
 	}
-	early := notes()
+	early, says := look()
 	row, err := r.eng.Get(r.ctx, h.Ref())
 	if err != nil {
 		t.Fatal(err)
@@ -250,8 +252,15 @@ func TestAPlanSaysWhatAYesCoversOfAChildThatEndsLater(t *testing.T) {
 	if _, err := h.Result(r.ctx); err != nil {
 		t.Fatal(err)
 	}
-	late := notes()
-	if err := r.eng.ResetAt(r.ctx, h.Ref(), req, engine.RunAt{Attempt: row.Attempt, Generation: row.Generation}); err != nil {
+	at := engine.RunAt{Attempt: row.Attempt, Generation: row.Generation}
+	if err := r.eng.ResetAt(r.ctx, h.Ref(), early, at); !errors.Is(err, journal.ErrPlanChanged) {
+		t.Fatalf("a reset with the plan from before the charge: %v", err)
+	}
+	if now, err := r.eng.Get(r.ctx, h.Ref()); err != nil || now.Attempt != row.Attempt || card.keys() != 1 {
+		t.Fatalf("the refused reset left attempt %d and %d charges (%v)", now.Attempt, card.keys(), err)
+	}
+	late, names := look()
+	if err := r.eng.ResetAt(r.ctx, h.Ref(), late, at); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.Result(r.ctx); err != nil {
@@ -260,11 +269,11 @@ func TestAPlanSaysWhatAYesCoversOfAChildThatEndsLater(t *testing.T) {
 	if card.keys() != 2 {
 		t.Fatalf("setting: charges %v, want one of each child", card.charges)
 	}
-	if !strings.Contains(early, "When it ends before the reset is made, your yes covers all that it did: plan again once it has ended") {
-		t.Errorf("both charges stand and nobody was asked; the plan said %q", early)
+	if !strings.Contains(says, "When it ends before the reset is made, your yes covers all that it did: plan again once it has ended") {
+		t.Errorf("the plan of a child that still runs says %q", says)
 	}
-	if !strings.Contains(late, "card#0 of it is done, and is made again under a new key") {
-		t.Errorf("the plan made after the charge says %q", late)
+	if !strings.Contains(names, "card#0 of it is done, and is made again under a new key") {
+		t.Errorf("the plan made after the charge says %q", names)
 	}
 }
 

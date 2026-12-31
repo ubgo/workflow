@@ -421,7 +421,8 @@ func (g *deepLife) reset(req journal.ResetRequest) error {
 	}
 	req.Now, req.Inline = time.Now(), true
 	v, _ := g.st.View(bg, g.order)
-	_, perr := journal.PlanReset(v, req, g.read)
+	plan, perr := journal.PlanReset(v, req, g.read)
+	req.Seen = plan.Mark
 	if _, err = g.st.Reset(bg, g.order, b.Lease, req); err != nil {
 		_, _ = g.st.Settle(bg, b.Lease, journal.Settlement{Run: g.order, Abandon: true, Now: time.Now()})
 	}

@@ -12,6 +12,7 @@ var resetCases = []testCase{
 	{"reset/counts-a-declined-body", resetDeclines},
 	{"reset/ends-the-lease-it-ran-under", resetFenced},
 	{"reset/child-alone-withdraws-its-end", resetChildAlone},
+	{"reset/does-only-what-was-seen", resetSeen},
 }
 
 // resetFromCall: a reset starts the run's next attempt: the records before

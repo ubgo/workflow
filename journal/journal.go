@@ -23,7 +23,8 @@ type Journal interface {
 	// Reset starts the next attempt of the run from one call, in one write
 	// that also ends the operator lease it runs under (see ResetRequest). An
 	// error means nothing changed: ErrRunEnded says that the run was cancelled,
-	// which no reset undoes. It answers the status changes it committed.
+	// which no reset undoes, and ErrPlanChanged that a plan made now, in this same write,
+	// has another mark than req.Seen. It answers the status changes it committed.
 	Reset(ctx context.Context, run RunID, lease Lease, req ResetRequest) ([]Change, error)
 
 	// Deliver keeps a signal (Record.ID its name, Output its payload) and, in
@@ -100,8 +101,15 @@ type ResetRequest struct {
 	// "payouts#0/9f3a#2": the hash as the plan prints it, or the whole one.
 	// A no to the new request says nothing of what the replaced key did.
 	// On a Call or Spawn it is a yes to all that the replaced child did until the reset is
-	// made, also what it did after the plan was read: plan again once such a child has ended.
+	// made. With Seen, that is what the plan showed.
 	NextKey []string
+	// Seen is the Mark of the plan that somebody looked at. The reset is made only while a
+	// plan of the same request would still be that one, and otherwise returns
+	// ErrPlanChanged and changes nothing. "" is not checked, for a program that resets with
+	// nobody looking. Then a child may charge between the plan and the reset, and that
+	// charge is made a second time without a question: with NextKey, and when its action
+	// sends no key.
+	Seen string
 	// KeepDone keeps, for every Call or Spawn made again, each unchanged child
 	// that ended done: its result is used again and nothing of it runs. It is for
 	// a group of which some failed: 97 of 100 payouts went out, and the reset is

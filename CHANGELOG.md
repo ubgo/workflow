@@ -6,6 +6,8 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Added
 
+- A reset does only what was seen. `journal.ResetPlan.Mark` stands for all that a plan showed, and `journal.ResetRequest.Seen` takes it back: when the run or one of its children has changed since, the reset returns `journal.ErrPlanChanged` and changes nothing. A child could charge between the plan and the reset, and was charged for again without a question.
+- `undo`: `Preview.Mark` and the option `Seen` do the same for `Run`.
 - `journal`: `OwedCall` has the `Kind`, the `Action` and `Keyed` of the call that has to be made again.
 - `undo`: `Result.GivenBack` and `Preview.GivenBack` name each effect that the flow gave back itself, with the call that did it, both by the names that `Skip` takes. Before, a charge of which a linked refund gave back a part was passed over in silence.
 - `journal`: `Standing.ByCall` says where the call is that `Standing.By` names: its run, generation, attempt and key.
@@ -36,6 +38,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Changed
 
+- `admin`: `POST /runs/{id}/reset` needs `seen`, the `mark` of its preview, and answers 400 without one. The page sends it. `cli`: `reset` needs `--seen`, which `reset --preview` prints. It takes the place of `--attempt` and `--generation`, which looked at the run alone.
 - `engine`: a child of `Call` or `Spawn` has the priority of its parent. It had 0, so the children of an urgent run waited behind all others.
 - `sqlstore/outbox`: each statement of a relay's claim has 30 seconds. On Postgres, a connection that broke and said nothing held the relay for as long as the system kept it, with an empty log, also when the database was back: no entry was relayed meanwhile.
 - `recorder`, `sqlrecorder`, `pgnotify`: the same for the reads of a `Reconciler` (five minutes each), for the searches of a prune (an hour each), and for `Listen`, which asks a connection that was quiet for a minute whether it is still there.
