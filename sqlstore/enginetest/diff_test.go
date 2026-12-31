@@ -58,18 +58,18 @@ func TestDifferential(t *testing.T) {
 }
 
 type diff struct {
-	t      *testing.T
-	ctx    context.Context
-	rnd    *rand.Rand
-	clk    *clock.Fake
-	mem    *memory.Backend
-	sql    *sqlstore.Backend
-	ids    []workflow.RunID
-	leases map[workflow.RunID]journal.Lease
-	inSQL  map[journal.Lease]journal.Lease // a lease of mem: the SQL store's of the same claim
-	ops    map[workflow.RunID]time.Time    // operator leases not given back, and when they end
-	next   int
-	log    []string
+	t          *testing.T
+	ctx        context.Context
+	rnd        *rand.Rand
+	clk        *clock.Fake
+	mem        *memory.Backend
+	sql        *sqlstore.Backend
+	ids        []workflow.RunID
+	leases     map[workflow.RunID]journal.Lease
+	inSQL      map[journal.Lease]journal.Lease // a lease of mem: the SQL store's of the same claim
+	byOperator map[workflow.RunID]time.Time    // operator leases not given back, and when they end
+	next       int
+	log        []string
 }
 
 func newDiff(t *testing.T, e enginetest.Engine, seed uint64) *diff {
@@ -77,7 +77,7 @@ func newDiff(t *testing.T, e enginetest.Engine, seed uint64) *diff {
 	loc := e.Loc(t)
 	t.Cleanup(func() { allNamed(t, e, loc) })
 	return &diff{t: t, ctx: context.Background(), rnd: rand.New(rand.NewPCG(seed, 7)), clk: clk, mem: memory.New(memory.WithClock(clk)),
-		sql: e.Open(t, loc, sqlstore.WithClock(clk)).Backend(), leases: map[workflow.RunID]journal.Lease{}, inSQL: map[journal.Lease]journal.Lease{}, ops: map[workflow.RunID]time.Time{}}
+		sql: e.Open(t, loc, sqlstore.WithClock(clk)).Backend(), leases: map[workflow.RunID]journal.Lease{}, inSQL: map[journal.Lease]journal.Lease{}, byOperator: map[workflow.RunID]time.Time{}}
 }
 
 func (d *diff) pick(xs ...string) string { return xs[d.rnd.IntN(len(xs))] }
@@ -184,296 +184,416 @@ func (d *diff) served() map[string]backend.ServedFlow {
 	return out
 }
 
+// op is one kind of random call and how often it comes, beside the others.
+type op struct {
+	weight int
+	name   string
+	run    func(i int)
+}
+
+// oneOf makes one of the calls, drawn by their weights.
+func oneOf(rnd *rand.Rand, i int, ops []op) {
+	sum := 0
+	for _, o := range ops {
+		sum += o.weight
+	}
+	at := rnd.IntN(sum)
+	for _, o := range ops {
+		if at -= o.weight; at < 0 {
+			o.run(i)
+			return
+		}
+	}
+}
+
 // step makes one random call on both backends and compares.
 func (d *diff) step(i int) {
+	oneOf(d.rnd, i, d.calls())
+	d.rows()
+}
+
+// calls are the calls step makes.
+func (d *diff) calls() []op {
+	plain := func(f func()) func(int) { return func(int) { f() } }
+	return []op{
+		{15, "create", plain(d.create)},
+		{17, "claim", plain(d.claim)},
+		{15, "settle", d.settle},
+		{7, "renew", plain(d.renew)},
+		{8, "admit", plain(d.admit)},
+		{6, "deliver", d.deliver},
+		{3, "cancel", plain(d.cancel)},
+		{2, "resume", plain(d.resume)},
+		{12, "advance", plain(d.advance)},
+		{3, "pause", plain(d.pause)},
+		{2, "setLimit", plain(d.setLimit)},
+		{2, "holding", plain(d.holding)},
+		{2, "versions", plain(d.versions)},
+		{1, "query", plain(d.query)},
+		{1, "pruneAll", plain(d.pruneAll)},
+		{2, "move", plain(d.move)},
+		{4, "cancelMatching", plain(d.cancelMatching)},
+		{3, "schedule", plain(d.schedule)},
+		{1, "flowVersion", plain(d.flowVersion)},
+		{2, "operate", plain(d.operate)},
+	}
+}
+
+// create makes one run or two.
+func (d *diff) create() {
 	ctx := d.ctx
-	switch op := d.rnd.IntN(108); {
-	case op < 15:
-		runs := []backend.NewRun{d.newRun()}
-		if d.rnd.IntN(4) == 0 {
-			runs = append(runs, d.newRun())
-		}
-		d.note("create %+v", runs)
-		a, ea := d.mem.Create(ctx, runs...)
-		b, eb := d.sql.Create(ctx, runs...)
-		if d.same("create", ea, eb) && ea == nil {
-			d.eq("create", a, b)
-			for _, c := range a {
-				if !c.Existing {
-					d.ids = append(d.ids, c.ID)
-				}
-			}
-		} else if ea != nil && eb != nil && len(runs) > 1 {
-			// The SQL store writes a batch in one transaction, all or none;
-			// the memory backend keeps the runs before the one that failed.
-			// Check that SQL made none of them, then give it memory's part.
-			for _, nr := range runs {
-				if _, err := d.sql.Get(ctx, workflow.RunRef{ID: nr.ID}); !errors.Is(err, workflow.ErrNotFound) && !d.known(nr.ID) {
-					d.t.Errorf("create: a failed batch left %s in SQL (%v)", nr.ID, err)
-				}
-			}
-			for i, c := range a {
-				if _, err := d.sql.Create(ctx, runs[i]); err != nil {
-					d.t.Errorf("create: resync %s: %v", runs[i].ID, err)
-				}
-				if !c.Existing {
-					d.ids = append(d.ids, c.ID)
-				}
+	runs := []backend.NewRun{d.newRun()}
+	if d.rnd.IntN(4) == 0 {
+		runs = append(runs, d.newRun())
+	}
+	d.note("create %+v", runs)
+	a, ea := d.mem.Create(ctx, runs...)
+	b, eb := d.sql.Create(ctx, runs...)
+	if d.same("create", ea, eb) && ea == nil {
+		d.eq("create", a, b)
+		for _, c := range a {
+			if !c.Existing {
+				d.ids = append(d.ids, c.ID)
 			}
 		}
-	case op < 32:
-		req := backend.ClaimRequest{Node: d.pick("n1", "n2"), Flows: d.served(), Max: 1 + d.rnd.IntN(3),
-			Lease: time.Duration(1+d.rnd.IntN(4)) * time.Second, Manual: d.rnd.IntN(2) == 0}
-		// LiveWithin 0: every claim writes its node, where sqlstore otherwise
-		// writes one at most each quarter of it and memory at every claim.
-		if d.rnd.IntN(4) == 0 {
-			req.Queues = []string{d.pick("", "q1")}
-		}
-		loose := d.reclaims()
-		if loose {
-			req.Max = 1000
-		}
-		d.note("claim %+v (all: %v)", req, loose)
-		a, ca, ea := d.mem.Claim(ctx, req)
-		b, cb, eb := d.sql.Claim(ctx, req)
-		d.changes("claim", ca, cb)
-		if d.same("claim", ea, eb) && ea == nil {
-			if loose {
-				sortClaims(a)
-				sortClaims(b)
-			}
-			d.eq("claim", claimed(a), claimed(b))
-			d.took(a, b)
-		}
-	case op < 47:
-		id, l, ok := d.anyLease()
-		if !ok {
-			return
-		}
-		s := journal.Settlement{Run: id}
-		switch d.rnd.IntN(7) {
-		case 0:
-			s.Status, s.Output, s.Codec = journal.RunDone, []byte(`"ok"`), "json"
-		case 1:
-			s.Status, s.Err = journal.RunFailed, &journal.SavedError{Msg: "boom"}
-		case 2:
-			s.Status = journal.RunWaiting
-			s.Waits = []journal.Waiting{{Kind: journal.KindWait, Key: "w#1", Signal: "go"}}
-			if d.rnd.IntN(2) == 0 {
-				s.DueAt = d.clk.Now().Add(time.Duration(d.rnd.IntN(4)) * time.Second)
-			}
-		case 3:
-			s.Status, s.DueAt = journal.RunQueued, d.clk.Now().Add(time.Duration(d.rnd.IntN(3))*time.Second)
-		case 4:
-			s.Abandon = true
-		case 5:
-			s.Status, s.Continue = journal.RunQueued, &journal.Continue{Input: []byte(`{"n":9}`), Codec: "json", Instance: fmt.Sprintf("c%d", i)}
-		default:
-			s.Status = journal.RunCancelled
-		}
-		d.note("settle %s token %s %+v", id, l.Token, s)
-		ca, ea := d.mem.Settle(ctx, l, s)
-		cb, eb := d.sql.Settle(ctx, d.sqlLease(l), s)
-		d.changes("settle", ca, cb)
-		d.same("settle", ea, eb)
-		delete(d.leases, id)
-	case op < 54:
-		id, l, ok := d.anyLease()
-		if !ok {
-			return
-		}
-		dur := time.Duration(1+d.rnd.IntN(4)) * time.Second
-		d.note("renew %s %s %v", id, l.Token, dur)
-		a, ea := d.mem.Renew(ctx, id, l, dur)
-		b, eb := d.sql.Renew(ctx, id, d.sqlLease(l), dur)
-		if d.same("renew", ea, eb) && ea == nil {
-			d.eq("renew", a, b)
-		}
-	case op < 62:
-		id, l, ok := d.anyLease()
-		if !ok {
-			return
-		}
-		a := backend.Admission{Run: id, Lease: l, Keys: nil}
-		for _, k := range []string{"L1", "L2"} {
-			if d.rnd.IntN(2) == 0 {
-				a.Keys = append(a.Keys, journal.LimitKey{Key: k, Max: d.rnd.IntN(3), ReleaseWhileWaiting: d.rnd.IntN(2) == 0})
+	} else if ea != nil && eb != nil && len(runs) > 1 {
+		// The SQL store writes a batch in one transaction, all or none;
+		// the memory backend keeps the runs before the one that failed.
+		// Check that SQL made none of them, then give it memory's part.
+		for _, nr := range runs {
+			if _, err := d.sql.Get(ctx, workflow.RunRef{ID: nr.ID}); !errors.Is(err, workflow.ErrNotFound) && !d.known(nr.ID) {
+				d.t.Errorf("create: a failed batch left %s in SQL (%v)", nr.ID, err)
 			}
 		}
-		if d.rnd.IntN(4) == 0 {
-			a.Max = map[string]backend.Limit{"L1": backend.MaxRuns(d.rnd.IntN(3))}
-		}
-		if d.rnd.IntN(6) == 0 {
-			a.Outside = map[string]int{"L2": 1}
-		}
-		d.note("admit %+v", a)
-		// memory admits on the lease token alone, so a run a claim settled
-		// (a cancel left by a dead holder keeps its token) is admitted
-		// there; sqlstore refuses with ErrLeaseLost. The call is not made on such a run.
-		if row, err := d.mem.Get(ctx, workflow.RunRef{ID: id}); err == nil && row.Status != journal.RunRunning {
-			d.note("  skipped: the run is %s", row.Status)
-			return
-		}
-		x, ca, ea := d.mem.Admit(ctx, a)
-		a.Lease = d.sqlLease(l)
-		y, cb, eb := d.sql.Admit(ctx, a)
-		d.changes("admit", ca, cb)
-		if d.same("admit", ea, eb) && ea == nil {
-			d.eq("admit", x, y)
-			if !x {
-				delete(d.leases, id) // given back queued
+		for i, c := range a {
+			if _, err := d.sql.Create(ctx, runs[i]); err != nil {
+				d.t.Errorf("create: resync %s: %v", runs[i].ID, err)
 			}
-		}
-	case op < 68:
-		id := d.anyID()
-		sig := journal.Record{ID: "go", DeliveryID: fmt.Sprintf("s%d", i), Output: []byte(`1`), Codec: "json", At: d.clk.Now()}
-		d.note("deliver %s", id)
-		ca, ea := d.mem.Deliver(ctx, id, sig)
-		cb, eb := d.sql.Deliver(ctx, id, sig)
-		d.same("deliver", ea, eb)
-		d.changes("deliver", ca, cb)
-	case op < 71:
-		id := d.anyID()
-		d.note("cancel %s", id)
-		ca, ea := d.mem.Cancel(ctx, id)
-		cb, eb := d.sql.Cancel(ctx, id)
-		d.same("cancel", ea, eb)
-		d.changes("cancel", ca, cb)
-	case op < 73:
-		id := d.anyID()
-		d.note("resume %s", id)
-		ca, ea := d.mem.Resume(ctx, id)
-		cb, eb := d.sql.Resume(ctx, id)
-		d.same("resume", ea, eb)
-		d.changes("resume", ca, cb)
-	case op < 85:
-		dur := time.Duration(d.rnd.IntN(2500)) * time.Millisecond
-		d.note("advance %v", dur)
-		d.clk.Advance(dur)
-	case op < 88:
-		tg := backend.PauseTarget{}
-		if d.rnd.IntN(2) == 0 {
-			tg.Flow = d.pick("a", "b")
-		} else {
-			tg.Queue = d.pick("", "q1")
-		}
-		p := d.rnd.IntN(2) == 0
-		d.note("pause %+v %v", tg, p)
-		d.same("pause", d.mem.SetPaused(ctx, tg, p), d.sql.SetPaused(ctx, tg, p))
-		a, ea := d.mem.Paused(ctx)
-		b, eb := d.sql.Paused(ctx)
-		if d.same("paused", ea, eb) {
-			d.eq("paused", a, b)
-		}
-	case op < 90:
-		k, l := d.pick("L1", "L2"), backend.MaxRuns(d.rnd.IntN(3))
-		if d.rnd.IntN(4) == 0 {
-			l = backend.NoLimit
-		}
-		d.note("setlimit %s %+v", k, l)
-		d.same("setlimit", d.mem.SetLimit(ctx, k, l), d.sql.SetLimit(ctx, k, l))
-	case op < 92:
-		k := d.pick("L1", "L2", "~sched")
-		a, la, ea := d.mem.Holding(ctx, k)
-		b, lb, eb := d.sql.Holding(ctx, k)
-		if d.same("holding", ea, eb) {
-			d.eq("holding "+k, [2]any{a, fmt.Sprint(la)}, [2]any{b, fmt.Sprint(lb)})
-		}
-	case op < 94:
-		a, ea := d.mem.Versions(ctx)
-		b, eb := d.sql.Versions(ctx)
-		if d.same("versions", ea, eb) {
-			d.eq("versions", a, b)
-		}
-	case op < 95:
-		q := backend.RunQuery{Flow: d.pick("", "a"), Limit: d.rnd.IntN(4)}
-		a, ea := d.mem.Query(ctx, q)
-		b, eb := d.sql.Query(ctx, q)
-		if d.same("query", ea, eb) {
-			d.eq("query", norm(a), norm(b))
-		}
-	case op < 96:
-		before, n := d.clk.Now().Add(-time.Duration(d.rnd.IntN(3))*time.Second), 1+d.rnd.IntN(3)
-		var keys time.Time
-		if d.rnd.IntN(2) == 0 {
-			keys = before.Add(-time.Duration(d.rnd.IntN(4)) * time.Second)
-		}
-		d.note("prune %v %d keys %v", before, n, keys)
-		// Which n runs one call takes is each backend's own order (memory by
-		// id, sqlstore by end time, design 6.9), so the calls run until each
-		// takes fewer than n: then both pruned the same set, and the totals
-		// and every later read agree.
-		total := func(p func(context.Context, backend.PruneRequest) (int, error)) (int, error) {
-			sum := 0
-			for range 10000 {
-				k, err := p(ctx, backend.PruneRequest{Before: before, KeysBefore: keys, N: n})
-				sum += k
-				if err != nil {
-					return sum, err
-				}
-				if k < n {
-					break
-				}
-			}
-			// sqlstore forgets up to n keys a call, memory all of them: a last call with room for all.
-			k, err := p(ctx, backend.PruneRequest{Before: before, KeysBefore: keys, N: 10000})
-			return sum + k, err
-		}
-		a, ea := total(d.mem.Prune)
-		b, eb := total(d.sql.Prune)
-		if d.same("prune", ea, eb) {
-			d.eq("prune", a, b)
-		}
-	case op < 98:
-		id, v := d.anyID(), 1+d.rnd.IntN(2)
-		d.note("move %s %d", id, v)
-		d.same("move", d.mem.Move(ctx, id, v), d.sql.Move(ctx, id, v))
-	case op < 102:
-		q := backend.RunQuery{Flow: d.pick("", "a", "b"), Limit: d.rnd.IntN(3)}
-		d.note("cancel matching %+v", q)
-		a, ca, ea := d.mem.CancelMatching(ctx, q)
-		b, cb, eb := d.sql.CancelMatching(ctx, q)
-		if d.same("cancel matching", ea, eb) {
-			d.eq("cancel matching", a, b)
-			d.changes("cancel matching", ca, cb)
-		}
-	case op < 105:
-		d.schedule()
-	case op < 106:
-		f := d.pick("a", "b")
-		cur, ea := d.mem.FlowVersion(ctx, backend.FlowVersionOp{Flow: f})
-		if ea != nil {
-			d.t.Fatal(ea)
-		}
-		o := backend.FlowVersionOp{Flow: f, Change: d.rnd.IntN(2) == 0, Rev: cur.Rev, Mode: d.pick("fleet", "set"), Current: 1 + d.rnd.IntN(2), By: "ops", Reason: d.pick("", "why")}
-		d.note("flow version %+v", o)
-		a, ea := d.mem.FlowVersion(ctx, o)
-		b, eb := d.sql.FlowVersion(ctx, o)
-		for _, v := range []backend.FlowVersions{a, b} { // a renewal writes the time at most once a second here, always in memory
-			for i := range v.Nodes {
-				v.Nodes[i].Seen = time.Time{}
-			}
-		}
-		if d.same("flow version", ea, eb) {
-			d.eq("flow version", a, b)
-		}
-	default:
-		id := d.anyID()
-		d.note("operator %s", id)
-		a, ea := d.mem.AcquireForOperator(ctx, id)
-		b, eb := d.sql.AcquireForOperator(ctx, id)
-		if d.same("operator", ea, eb) && ea == nil {
-			d.ops[id] = d.clk.Now().Add(5 * time.Minute)
-			if s := (journal.Settlement{Run: id, Abandon: true}); d.rnd.IntN(2) == 0 {
-				ca, ea := d.mem.Settle(ctx, a, s)
-				cb, eb := d.sql.Settle(ctx, b, s)
-				d.same("operator settle", ea, eb)
-				d.changes("operator settle", ca, cb)
-				delete(d.ops, id)
+			if !c.Existing {
+				d.ids = append(d.ids, c.ID)
 			}
 		}
 	}
-	d.rows()
+}
+
+// claim leases some runs, or all that can be taken.
+func (d *diff) claim() {
+	ctx := d.ctx
+	req := backend.ClaimRequest{Node: d.pick("n1", "n2"), Flows: d.served(), Max: 1 + d.rnd.IntN(3),
+		Lease: time.Duration(1+d.rnd.IntN(4)) * time.Second, Manual: d.rnd.IntN(2) == 0}
+	// LiveWithin 0: every claim writes its node, where sqlstore otherwise
+	// writes one at most each quarter of it and memory at every claim.
+	if d.rnd.IntN(4) == 0 {
+		req.Queues = []string{d.pick("", "q1")}
+	}
+	loose := d.reclaims()
+	if loose {
+		req.Max = 1000
+	}
+	d.note("claim %+v (all: %v)", req, loose)
+	a, ca, ea := d.mem.Claim(ctx, req)
+	b, cb, eb := d.sql.Claim(ctx, req)
+	d.changes("claim", ca, cb)
+	if d.same("claim", ea, eb) && ea == nil {
+		if loose {
+			sortClaims(a)
+			sortClaims(b)
+		}
+		d.eq("claim", claimed(a), claimed(b))
+		d.took(a, b)
+	}
+}
+
+// settle ends a pass in one of seven ways.
+func (d *diff) settle(i int) {
+	ctx := d.ctx
+	id, l, ok := d.anyLease()
+	if !ok {
+		return
+	}
+	s := journal.Settlement{Run: id}
+	switch d.rnd.IntN(7) {
+	case 0:
+		s.Status, s.Output, s.Codec = journal.RunDone, []byte(`"ok"`), "json"
+	case 1:
+		s.Status, s.Err = journal.RunFailed, &journal.SavedError{Msg: "boom"}
+	case 2:
+		s.Status = journal.RunWaiting
+		s.Waits = []journal.Waiting{{Kind: journal.KindWait, Key: "w#1", Signal: "go"}}
+		if d.rnd.IntN(2) == 0 {
+			s.DueAt = d.clk.Now().Add(time.Duration(d.rnd.IntN(4)) * time.Second)
+		}
+	case 3:
+		s.Status, s.DueAt = journal.RunQueued, d.clk.Now().Add(time.Duration(d.rnd.IntN(3))*time.Second)
+	case 4:
+		s.Abandon = true
+	case 5:
+		s.Status, s.Continue = journal.RunQueued, &journal.Continue{Input: []byte(`{"n":9}`), Codec: "json", Instance: fmt.Sprintf("c%d", i)}
+	default:
+		s.Status = journal.RunCancelled
+	}
+	d.note("settle %s token %s %+v", id, l.Token, s)
+	ca, ea := d.mem.Settle(ctx, l, s)
+	cb, eb := d.sql.Settle(ctx, d.sqlLease(l), s)
+	d.changes("settle", ca, cb)
+	d.same("settle", ea, eb)
+	delete(d.leases, id)
+}
+
+// renew extends a lease.
+func (d *diff) renew() {
+	ctx := d.ctx
+	id, l, ok := d.anyLease()
+	if !ok {
+		return
+	}
+	dur := time.Duration(1+d.rnd.IntN(4)) * time.Second
+	d.note("renew %s %s %v", id, l.Token, dur)
+	a, ea := d.mem.Renew(ctx, id, l, dur)
+	b, eb := d.sql.Renew(ctx, id, d.sqlLease(l), dur)
+	if d.same("renew", ea, eb) && ea == nil {
+		d.eq("renew", a, b)
+	}
+}
+
+// admit asks for slots of some limits for a leased run.
+func (d *diff) admit() {
+	ctx := d.ctx
+	id, l, ok := d.anyLease()
+	if !ok {
+		return
+	}
+	a := backend.Admission{Run: id, Lease: l, Keys: nil}
+	for _, k := range []string{"L1", "L2"} {
+		if d.rnd.IntN(2) == 0 {
+			a.Keys = append(a.Keys, journal.LimitKey{Key: k, Max: d.rnd.IntN(3), ReleaseWhileWaiting: d.rnd.IntN(2) == 0})
+		}
+	}
+	if d.rnd.IntN(4) == 0 {
+		a.Max = map[string]backend.Limit{"L1": backend.MaxRuns(d.rnd.IntN(3))}
+	}
+	if d.rnd.IntN(6) == 0 {
+		a.Outside = map[string]int{"L2": 1}
+	}
+	d.note("admit %+v", a)
+	// memory admits on the lease token alone, so a run a claim settled
+	// (a cancel left by a dead holder keeps its token) is admitted
+	// there; sqlstore refuses with ErrLeaseLost. The call is not made on such a run.
+	if row, err := d.mem.Get(ctx, workflow.RunRef{ID: id}); err == nil && row.Status != journal.RunRunning {
+		d.note("  skipped: the run is %s", row.Status)
+		return
+	}
+	x, ca, ea := d.mem.Admit(ctx, a)
+	a.Lease = d.sqlLease(l)
+	y, cb, eb := d.sql.Admit(ctx, a)
+	d.changes("admit", ca, cb)
+	if d.same("admit", ea, eb) && ea == nil {
+		d.eq("admit", x, y)
+		if !x {
+			delete(d.leases, id) // given back queued
+		}
+	}
+}
+
+// deliver sends a signal.
+func (d *diff) deliver(i int) {
+	ctx := d.ctx
+	id := d.anyID()
+	sig := journal.Record{ID: "go", DeliveryID: fmt.Sprintf("s%d", i), Output: []byte(`1`), Codec: "json", At: d.clk.Now()}
+	d.note("deliver %s", id)
+	ca, ea := d.mem.Deliver(ctx, id, sig)
+	cb, eb := d.sql.Deliver(ctx, id, sig)
+	d.same("deliver", ea, eb)
+	d.changes("deliver", ca, cb)
+}
+
+// cancel asks a run to stop.
+func (d *diff) cancel() {
+	ctx := d.ctx
+	id := d.anyID()
+	d.note("cancel %s", id)
+	ca, ea := d.mem.Cancel(ctx, id)
+	cb, eb := d.sql.Cancel(ctx, id)
+	d.same("cancel", ea, eb)
+	d.changes("cancel", ca, cb)
+}
+
+// resume starts a stopped run again.
+func (d *diff) resume() {
+	ctx := d.ctx
+	id := d.anyID()
+	d.note("resume %s", id)
+	ca, ea := d.mem.Resume(ctx, id)
+	cb, eb := d.sql.Resume(ctx, id)
+	d.same("resume", ea, eb)
+	d.changes("resume", ca, cb)
+}
+
+// advance moves the clock both backends read.
+func (d *diff) advance() {
+	dur := time.Duration(d.rnd.IntN(2500)) * time.Millisecond
+	d.note("advance %v", dur)
+	d.clk.Advance(dur)
+}
+
+// pause pauses a flow or a queue, or ends its pause.
+func (d *diff) pause() {
+	ctx := d.ctx
+	tg := backend.PauseTarget{}
+	if d.rnd.IntN(2) == 0 {
+		tg.Flow = d.pick("a", "b")
+	} else {
+		tg.Queue = d.pick("", "q1")
+	}
+	p := d.rnd.IntN(2) == 0
+	d.note("pause %+v %v", tg, p)
+	d.same("pause", d.mem.SetPaused(ctx, tg, p), d.sql.SetPaused(ctx, tg, p))
+	a, ea := d.mem.Paused(ctx)
+	b, eb := d.sql.Paused(ctx)
+	if d.same("paused", ea, eb) {
+		d.eq("paused", a, b)
+	}
+}
+
+// setLimit sets or lifts the cap of a limit.
+func (d *diff) setLimit() {
+	ctx := d.ctx
+	k, l := d.pick("L1", "L2"), backend.MaxRuns(d.rnd.IntN(3))
+	if d.rnd.IntN(4) == 0 {
+		l = backend.NoLimit
+	}
+	d.note("setlimit %s %+v", k, l)
+	d.same("setlimit", d.mem.SetLimit(ctx, k, l), d.sql.SetLimit(ctx, k, l))
+}
+
+// holding reads how many slots of a limit are taken.
+func (d *diff) holding() {
+	ctx := d.ctx
+	k := d.pick("L1", "L2", "~sched")
+	a, la, ea := d.mem.Holding(ctx, k)
+	b, lb, eb := d.sql.Holding(ctx, k)
+	if d.same("holding", ea, eb) {
+		d.eq("holding "+k, [2]any{a, fmt.Sprint(la)}, [2]any{b, fmt.Sprint(lb)})
+	}
+}
+
+// versions reads the counts of runs by version.
+func (d *diff) versions() {
+	ctx := d.ctx
+	a, ea := d.mem.Versions(ctx)
+	b, eb := d.sql.Versions(ctx)
+	if d.same("versions", ea, eb) {
+		d.eq("versions", a, b)
+	}
+}
+
+// query lists runs.
+func (d *diff) query() {
+	ctx := d.ctx
+	q := backend.RunQuery{Flow: d.pick("", "a"), Limit: d.rnd.IntN(4)}
+	a, ea := d.mem.Query(ctx, q)
+	b, eb := d.sql.Query(ctx, q)
+	if d.same("query", ea, eb) {
+		d.eq("query", norm(a), norm(b))
+	}
+}
+
+// pruneAll prunes until nothing is left to prune.
+func (d *diff) pruneAll() {
+	ctx := d.ctx
+	before, n := d.clk.Now().Add(-time.Duration(d.rnd.IntN(3))*time.Second), 1+d.rnd.IntN(3)
+	var keys time.Time
+	if d.rnd.IntN(2) == 0 {
+		keys = before.Add(-time.Duration(d.rnd.IntN(4)) * time.Second)
+	}
+	d.note("prune %v %d keys %v", before, n, keys)
+	// Which n runs one call takes is each backend's own order (memory by
+	// id, sqlstore by end time, design 6.9), so the calls run until each
+	// takes fewer than n: then both pruned the same set, and the totals
+	// and every later read agree.
+	total := func(p func(context.Context, backend.PruneRequest) (int, error)) (int, error) {
+		sum := 0
+		for range 10000 {
+			k, err := p(ctx, backend.PruneRequest{Before: before, KeysBefore: keys, N: n})
+			sum += k
+			if err != nil {
+				return sum, err
+			}
+			if k < n {
+				break
+			}
+		}
+		// sqlstore forgets up to n keys a call, memory all of them: a last call with room for all.
+		k, err := p(ctx, backend.PruneRequest{Before: before, KeysBefore: keys, N: 10000})
+		return sum + k, err
+	}
+	a, ea := total(d.mem.Prune)
+	b, eb := total(d.sql.Prune)
+	if d.same("prune", ea, eb) {
+		d.eq("prune", a, b)
+	}
+}
+
+// move takes a run to another version.
+func (d *diff) move() {
+	ctx := d.ctx
+	id, v := d.anyID(), 1+d.rnd.IntN(2)
+	d.note("move %s %d", id, v)
+	d.same("move", d.mem.Move(ctx, id, v), d.sql.Move(ctx, id, v))
+}
+
+// cancelMatching cancels the runs of a query.
+func (d *diff) cancelMatching() {
+	ctx := d.ctx
+	q := backend.RunQuery{Flow: d.pick("", "a", "b"), Limit: d.rnd.IntN(3)}
+	d.note("cancel matching %+v", q)
+	a, ca, ea := d.mem.CancelMatching(ctx, q)
+	b, cb, eb := d.sql.CancelMatching(ctx, q)
+	if d.same("cancel matching", ea, eb) {
+		d.eq("cancel matching", a, b)
+		d.changes("cancel matching", ca, cb)
+	}
+}
+
+// flowVersion reads or changes which version a flow starts.
+func (d *diff) flowVersion() {
+	ctx := d.ctx
+	f := d.pick("a", "b")
+	cur, ea := d.mem.FlowVersion(ctx, backend.FlowVersionOp{Flow: f})
+	if ea != nil {
+		d.t.Fatal(ea)
+	}
+	o := backend.FlowVersionOp{Flow: f, Change: d.rnd.IntN(2) == 0, Rev: cur.Rev, Mode: d.pick("fleet", "set"), Current: 1 + d.rnd.IntN(2), By: "ops", Reason: d.pick("", "why")}
+	d.note("flow version %+v", o)
+	a, ea := d.mem.FlowVersion(ctx, o)
+	b, eb := d.sql.FlowVersion(ctx, o)
+	for _, v := range []backend.FlowVersions{a, b} { // a renewal writes the time at most once a second here, always in memory
+		for i := range v.Nodes {
+			v.Nodes[i].Seen = time.Time{}
+		}
+	}
+	if d.same("flow version", ea, eb) {
+		d.eq("flow version", a, b)
+	}
+}
+
+// operate takes a stopped run for an operator, and may give it back.
+func (d *diff) operate() {
+	ctx := d.ctx
+	id := d.anyID()
+	d.note("operator %s", id)
+	a, ea := d.mem.AcquireForOperator(ctx, id)
+	b, eb := d.sql.AcquireForOperator(ctx, id)
+	if d.same("operator", ea, eb) && ea == nil {
+		d.byOperator[id] = d.clk.Now().Add(5 * time.Minute)
+		if s := (journal.Settlement{Run: id, Abandon: true}); d.rnd.IntN(2) == 0 {
+			ca, ea := d.mem.Settle(ctx, a, s)
+			cb, eb := d.sql.Settle(ctx, b, s)
+			d.same("operator settle", ea, eb)
+			d.changes("operator settle", ca, cb)
+			delete(d.byOperator, id)
+		}
+	}
 }
 
 // schedule makes one random schedule call on both and compares every row.
@@ -515,7 +635,7 @@ func (d *diff) schedule() {
 // candidate and compares the sets.
 func (d *diff) reclaims() bool {
 	now := d.clk.Now()
-	for id, until := range d.ops {
+	for id, until := range d.byOperator {
 		if !until.After(now) {
 			return true
 		}

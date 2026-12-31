@@ -145,104 +145,151 @@ func (d *fdiff) stopped() workflow.RunID {
 
 func (d *fdiff) chance(n int) bool { return d.rnd.IntN(n) == 0 }
 
+// step makes one random call on both backends and compares.
 func (d *fdiff) step(i int) {
-	ctx := d.ctx
-	switch op := d.rnd.IntN(100); {
-	case op < 3 || len(d.ids) == 0:
-		d.next++
-		id := workflow.RunID(fmt.Sprintf("r%03d", d.next))
-		nr := backend.NewRun{ID: id, Instance: "i" + string(id), Flow: "a", Version: 1, Input: []byte(`1`), InputFP: "f", Codec: "json"}
-		if d.chance(2) {
-			nr.Key = "k" + string(id)
-		}
-		d.note("create %s", id)
-		a, ea := d.mem.Create(ctx, nr)
-		b, eb := d.sql.Create(ctx, nr)
-		if d.same("create", ea, eb) {
-			d.eq("create", a, b)
-			d.ids = append(d.ids, id)
-		}
-	case op < 20:
-		lease := time.Hour
-		if d.chance(12) {
-			lease = time.Second
-		}
-		req := backend.ClaimRequest{Node: "n", Max: 1000, Lease: lease, Flows: map[string]backend.ServedFlow{"a": {Versions: []backend.ServedVersion{{Version: 1, ContinueFrom: 1}}}}}
-		d.note("claim")
-		a, ca, ea := d.mem.Claim(ctx, req)
-		b, cb, eb := d.sql.Claim(ctx, req)
-		for range 4 { // SQL ends a dead run that another end just asked to stop at the next claim, memory at this one
-			none := req
-			none.Max = 0
-			_, x, _ := d.mem.Claim(ctx, none)
-			_, y, _ := d.sql.Claim(ctx, none)
-			ca, cb = append(ca, x...), append(cb, y...)
-		}
-		d.changes("claim", ca, cb)
-		if d.same("claim", ea, eb) && ea == nil {
-			sortClaims(a)
-			sortClaims(b)
-			d.eq("claim", claimed(a), claimed(b))
-			d.took(a, b)
-			for _, c := range a {
-				d.begun[c.Row.ID] = c.Begun
-				if len(c.Begun.Owed) > 0 {
-					d.count["owed"]++
-				}
-				d.note("  took %s a%d owed %d", c.Row.ID, c.Begun.Attempt, len(c.Begun.Owed))
+	if len(d.ids) == 0 {
+		d.rnd.IntN(100) // as many draws as any other step
+		d.create()
+		return
+	}
+	// a call of a run a pass of ours holds, when there is one
+	leased := func(f func(workflow.RunID)) func(int) {
+		return func(int) {
+			if id, ok := d.held(); ok {
+				f(id)
 			}
 		}
-	case op < 42:
-		if id, ok := d.held(); ok {
-			d.effect(id)
-		}
-	case op < 58:
-		if id, ok := d.held(); ok {
-			d.child(id)
-		}
-	case op < 72:
-		if id, ok := d.held(); ok {
-			d.settle(id, i)
-		}
-	case op < 86:
-		id := d.anyID()
-		if d.chance(2) {
-			id = d.stopped()
-		}
-		d.reset(id)
-	case op < 92:
-		id := d.stopped()
-		d.note("resume %s", id)
-		ca, ea := d.mem.Resume(ctx, id)
-		cb, eb := d.sql.Resume(ctx, id)
-		d.same("resume", ea, eb)
-		d.changes("resume", ca, cb)
-	case op < 94:
-		id := d.anyID()
-		d.note("cancel %s", id)
-		ca, ea := d.mem.Cancel(ctx, id)
-		cb, eb := d.sql.Cancel(ctx, id)
-		d.same("cancel", ea, eb)
-		d.changes("cancel", ca, cb)
-	case op < 96:
-		id := d.anyID()
-		sig := journal.Record{ID: "go", DeliveryID: fmt.Sprintf("s%d", i), Output: []byte(`1`), Codec: "json"}
-		d.note("deliver %s", id)
-		ca, ea := d.mem.Deliver(ctx, id, sig)
-		cb, eb := d.sql.Deliver(ctx, id, sig)
-		d.same("deliver", ea, eb)
-		d.changes("deliver", ca, cb)
-	case op < 97 && d.chance(3):
-		d.note("prune")
-		req := backend.PruneRequest{Before: d.clk.Now(), N: 1000}
-		a, ea := d.mem.Prune(ctx, req)
-		b, eb := d.sql.Prune(ctx, req)
-		if d.same("prune", ea, eb) {
-			d.eq("prune", a, b)
-		}
-	default:
-		d.clk.Advance(time.Duration(d.rnd.IntN(3)) * time.Second)
 	}
+	plain := func(f func()) func(int) { return func(int) { f() } }
+	oneOf(d.rnd, i, []op{
+		{3, "create", plain(d.create)},
+		{17, "claim", plain(d.claim)},
+		{22, "effect", leased(d.effect)},
+		{16, "child", leased(d.child)},
+		{14, "settle", leased(func(id workflow.RunID) { d.settle(id, i) })},
+		{14, "reset", plain(d.resetOne)},
+		{6, "resume", plain(d.resume)},
+		{2, "cancel", plain(d.cancel)},
+		{2, "deliver", d.deliver},
+		{1, "prune", plain(d.prune)},
+		{3, "advance", plain(d.advance)},
+	})
+}
+
+// create makes one run.
+func (d *fdiff) create() {
+	ctx := d.ctx
+	d.next++
+	id := workflow.RunID(fmt.Sprintf("r%03d", d.next))
+	nr := backend.NewRun{ID: id, Instance: "i" + string(id), Flow: "a", Version: 1, Input: []byte(`1`), InputFP: "f", Codec: "json"}
+	if d.chance(2) {
+		nr.Key = "k" + string(id)
+	}
+	d.note("create %s", id)
+	a, ea := d.mem.Create(ctx, nr)
+	b, eb := d.sql.Create(ctx, nr)
+	if d.same("create", ea, eb) {
+		d.eq("create", a, b)
+		d.ids = append(d.ids, id)
+	}
+}
+
+// claim leases every run that can be taken, and notes what each begins with.
+func (d *fdiff) claim() {
+	ctx := d.ctx
+	lease := time.Hour
+	if d.chance(12) {
+		lease = time.Second
+	}
+	req := backend.ClaimRequest{Node: "n", Max: 1000, Lease: lease, Flows: map[string]backend.ServedFlow{"a": {Versions: []backend.ServedVersion{{Version: 1, ContinueFrom: 1}}}}}
+	d.note("claim")
+	a, ca, ea := d.mem.Claim(ctx, req)
+	b, cb, eb := d.sql.Claim(ctx, req)
+	for range 4 { // SQL ends a dead run that another end just asked to stop at the next claim, memory at this one
+		none := req
+		none.Max = 0
+		_, x, _ := d.mem.Claim(ctx, none)
+		_, y, _ := d.sql.Claim(ctx, none)
+		ca, cb = append(ca, x...), append(cb, y...)
+	}
+	d.changes("claim", ca, cb)
+	if d.same("claim", ea, eb) && ea == nil {
+		sortClaims(a)
+		sortClaims(b)
+		d.eq("claim", claimed(a), claimed(b))
+		d.took(a, b)
+		for _, c := range a {
+			d.begun[c.Row.ID] = c.Begun
+			if len(c.Begun.Owed) > 0 {
+				d.count["owed"]++
+			}
+			d.note("  took %s a%d owed %d", c.Row.ID, c.Begun.Attempt, len(c.Begun.Owed))
+		}
+	}
+}
+
+// resetOne resets a stopped run, or any.
+func (d *fdiff) resetOne() {
+	id := d.anyID()
+	if d.chance(2) {
+		id = d.stopped()
+	}
+	d.reset(id)
+}
+
+// resume starts a stopped run again.
+func (d *fdiff) resume() {
+	ctx := d.ctx
+	id := d.stopped()
+	d.note("resume %s", id)
+	ca, ea := d.mem.Resume(ctx, id)
+	cb, eb := d.sql.Resume(ctx, id)
+	d.same("resume", ea, eb)
+	d.changes("resume", ca, cb)
+}
+
+// cancel asks a run to stop.
+func (d *fdiff) cancel() {
+	ctx := d.ctx
+	id := d.anyID()
+	d.note("cancel %s", id)
+	ca, ea := d.mem.Cancel(ctx, id)
+	cb, eb := d.sql.Cancel(ctx, id)
+	d.same("cancel", ea, eb)
+	d.changes("cancel", ca, cb)
+}
+
+// deliver sends a signal.
+func (d *fdiff) deliver(i int) {
+	ctx := d.ctx
+	id := d.anyID()
+	sig := journal.Record{ID: "go", DeliveryID: fmt.Sprintf("s%d", i), Output: []byte(`1`), Codec: "json"}
+	d.note("deliver %s", id)
+	ca, ea := d.mem.Deliver(ctx, id, sig)
+	cb, eb := d.sql.Deliver(ctx, id, sig)
+	d.same("deliver", ea, eb)
+	d.changes("deliver", ca, cb)
+}
+
+// prune forgets every ended run, now and then.
+func (d *fdiff) prune() {
+	ctx := d.ctx
+	if !d.chance(3) {
+		d.advance()
+		return
+	}
+	d.note("prune")
+	req := backend.PruneRequest{Before: d.clk.Now(), N: 1000}
+	a, ea := d.mem.Prune(ctx, req)
+	b, eb := d.sql.Prune(ctx, req)
+	if d.same("prune", ea, eb) {
+		d.eq("prune", a, b)
+	}
+}
+
+// advance moves the clock both backends read.
+func (d *fdiff) advance() {
+	d.clk.Advance(time.Duration(d.rnd.IntN(3)) * time.Second)
 }
 
 func (d *fdiff) put(id workflow.RunID, r journal.Record) bool {
