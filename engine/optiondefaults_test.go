@@ -4,10 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -90,75 +87,88 @@ type atItsEnd struct{ context.Context }
 
 func (atItsEnd) Deadline() (time.Time, bool) { return time.Now().Add(lastLook), true }
 
-// zeroOptions gives each option that takes a number its zero and a negative
-// value. An app passes its own settings through, and one that is not set is 0.
-var zeroOptions = map[string]func(sign int) Option{
-	"Grace":         func(n int) Option { return Grace(time.Duration(n)) },
-	"GiveBackDelay": func(n int) Option { return GiveBackDelay(time.Duration(n)) },
-	"MaxReclaims":   func(n int) Option { return MaxReclaims(n) },
-	"History":       func(n int) Option { return History(n, int64(n)) },
-	"Poll":          func(n int) Option { return Poll(time.Duration(n)) },
-	"Lease":         func(n int) Option { return Lease(time.Duration(n)) },
-	"KeptKeys":      func(n int) Option { return KeptKeys(time.Duration(n)) },
-	"Retention":     func(n int) Option { return Retention(time.Duration(n)) },
+// numberOptions sets each number of an engine's options, by its field in options.
+// An app passes its own settings through, and one that is not set is 0.
+var numberOptions = map[string]func(n int) Option{
+	"grace":           func(n int) Option { return Grace(time.Duration(n)) },
+	"giveBack":        func(n int) Option { return GiveBackDelay(time.Duration(n)) },
+	"maxReclaims":     func(n int) Option { return MaxReclaims(n) },
+	"history.Records": func(n int) Option { return History(n, int64(n)) },
+	"history.Bytes":   func(n int) Option { return History(n, int64(n)) },
+	"poll":            func(n int) Option { return Poll(time.Duration(n)) },
+	"lease":           func(n int) Option { return Lease(time.Duration(n)) },
+	"keptKeys":        func(n int) Option { return KeptKeys(time.Duration(n)) },
+	"retention":       func(n int) Option { return Retention(time.Duration(n)) },
 }
 
-var zeroWorkerOptions = map[string]func(sign int) WorkerOption{
-	"Slots":         func(n int) WorkerOption { return Slots(n) },
-	"LiveWithin":    func(n int) WorkerOption { return LiveWithin(time.Duration(n)) },
-	"UnservedAfter": func(n int) WorkerOption { return UnservedAfter(time.Duration(n)) },
+// numberWorkerOptions is the same for workerOptions.
+var numberWorkerOptions = map[string]func(n int) WorkerOption{
+	"slots":      func(n int) WorkerOption { return Slots(n) },
+	"liveWithin": func(n int) WorkerOption { return LiveWithin(time.Duration(n)) },
+	"unserved":   func(n int) WorkerOption { return UnservedAfter(time.Duration(n)) },
 }
 
 // An option given 0, or less, is the option not given: the same settings
-// reach the engine. Lease(0) once ran nothing and said nothing.
+// reach the engine.
 func TestZeroIsTheDefaultOfEveryOption(t *testing.T) {
 	plain := New(nil, Node("n"))
-	for name, opt := range zeroOptions {
+	for field, opt := range numberOptions {
 		for _, n := range []int{0, -1} {
 			got := New(nil, Node("n"), opt(n)).opt
 			got.log, got.codec = plain.opt.log, plain.opt.codec
 			if !reflect.DeepEqual(got, plain.opt) {
-				t.Errorf("%s(%d) changes the settings:\n got %+v\nwant %+v", name, n, got, plain.opt)
+				t.Errorf("%d for %s changes the settings:\n got %+v\nwant %+v", n, field, got, plain.opt)
 			}
 		}
 	}
 	want := plain.Worker().opt
-	for name, opt := range zeroWorkerOptions {
+	for field, opt := range numberWorkerOptions {
 		for _, n := range []int{0, -1} {
 			if got := plain.Worker(opt(n)).opt; !reflect.DeepEqual(got, want) {
-				t.Errorf("%s(%d) changes the worker's settings:\n got %+v\nwant %+v", name, n, got, want)
+				t.Errorf("%d for %s changes the worker's settings:\n got %+v\nwant %+v", n, field, got, want)
 			}
 		}
 	}
 }
 
-// numberOption is the head of an exported option that takes a number.
-var numberOption = regexp.MustCompile(`(?m)^func ([A-Z]\w*)\(\w+ (?:time\.Duration|int|int64)\b[^)]*\) (Option|WorkerOption) `)
+// numbers are the fields of a struct that hold a number, by name, those of the
+// structs in it with the name of theirs in front.
+func numbers(v reflect.Value, in string, into map[string]int64) map[string]int64 {
+	for i := range v.NumField() {
+		name, f := in+v.Type().Field(i).Name, v.Field(i)
+		switch {
+		case f.CanInt():
+			into[name] = f.Int()
+		case f.Kind() == reflect.Struct:
+			numbers(f, name+".", into)
+		}
+	}
+	return into
+}
 
-// A new option with a number belongs in the lists above.
+// Every number of the settings has an option in the lists above, and that option
+// sets it: a new number that is in neither list is told here.
 func TestEveryNumberOptionIsChecked(t *testing.T) {
-	files, err := filepath.Glob("*.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	found := 0
-	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") {
-			continue
-		}
-		src, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, m := range numberOption.FindAllStringSubmatch(string(src), -1) {
-			found++
-			if zeroOptions[m[1]] == nil && zeroWorkerOptions[m[1]] == nil {
-				t.Errorf("%s: %s takes a number and is not checked with 0", f, m[1])
-			}
+	const n = 7
+	e := New(nil)
+	fields := numbers(reflect.ValueOf(e.opt), "", map[string]int64{})
+	for field := range fields {
+		if opt := numberOptions[field]; opt == nil {
+			t.Errorf("the option that sets %s is not checked with 0", field)
+		} else if got := numbers(reflect.ValueOf(New(nil, opt(n)).opt), "", map[string]int64{})[field]; got != n {
+			t.Errorf("the option listed for %s sets it to %d, want %d", field, got, n)
 		}
 	}
-	if want := len(zeroOptions) + len(zeroWorkerOptions); found != want {
-		t.Errorf("found %d options that take a number, the lists have %d", found, want)
+	ofWorker := numbers(reflect.ValueOf(e.Worker().opt), "", map[string]int64{})
+	for field := range ofWorker {
+		if opt := numberWorkerOptions[field]; opt == nil {
+			t.Errorf("the worker's option that sets %s is not checked with 0", field)
+		} else if got := numbers(reflect.ValueOf(e.Worker(opt(n)).opt), "", map[string]int64{})[field]; got != n {
+			t.Errorf("the option listed for the worker's %s sets it to %d, want %d", field, got, n)
+		}
+	}
+	if len(fields) != len(numberOptions) || len(ofWorker) != len(numberWorkerOptions) {
+		t.Errorf("found %d and %d numbers in the settings, the lists have %d and %d", len(fields), len(ofWorker), len(numberOptions), len(numberWorkerOptions))
 	}
 }
 

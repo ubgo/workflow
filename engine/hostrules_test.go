@@ -50,18 +50,6 @@ func labelTenant(flow string) workflow.StartInterceptor {
 	}
 }
 
-type hasPanics struct {
-	*Backend
-	n atomic.Int32
-}
-
-func (b *hasPanics) Has(c backend.Capability) bool {
-	if c == backend.CapQueue && b.n.Add(1) == 3 {
-		panic("Has broke")
-	}
-	return backend.Has(b.Backend, c)
-}
-
 // A run a schedule's tick writes sends the created notice every start sends.
 func TestTickSendsCreatedNotice(t *testing.T) {
 	var ns notices
@@ -355,24 +343,44 @@ func TestLimitKeyPanicFailsTheRun(t *testing.T) {
 	}
 }
 
-// Drain returns after a panic inside a claim.
+// Drain returns after a panic inside a claim, be it the store's Claim that panics,
+// which the engine catches at that call, or what the worker asks on its way to it.
 func TestDrainAfterAPanicInClaim(t *testing.T) {
-	r := newRig(t)
-	be := &hasPanics{Backend: r.be}
-	eng := r.engineOn(be)
-	w := r.worker(eng, defs(tickFlow("rv-dp")), engine.Queues("q"))
-	r.eventually("the panic", func() bool { return strings.Contains(r.log.String(), "Has broke") })
-	done := make(chan error, 1)
-	ctx, cancel := context.WithTimeout(r.ctx, 200*time.Millisecond)
-	defer cancel()
-	go func() { done <- w.Drain(ctx) }()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Errorf("drain: %v", err)
-		}
-	case <-time.After(2 * time.Second):
-		t.Error("Drain hangs past its ctx")
+	for _, method := range []string{"Claim", "Has"} {
+		t.Run(method, func(t *testing.T) {
+			r := newRig(t)
+			f := once(panics)
+			be := &hooked{Backend: r.be, before: f.in(method)}
+			if method == "Has" {
+				var claimed atomic.Bool
+				be.before = func(_ context.Context, m string) error {
+					if m == "Claim" {
+						claimed.Store(true)
+					}
+					return nil
+				}
+				be.has = func(c backend.Capability) bool {
+					if c == backend.CapQueue && claimed.Load() { // the worker is past its start: its next claim asks
+						_ = f.strike(r.ctx, "Has")
+					}
+					return r.be.Has(c)
+				}
+			}
+			w := r.worker(r.engineOn(be), defs(tickFlow("rv-dp")), engine.Queues("q"))
+			r.eventually("the panic", func() bool { return strings.Contains(r.log.String(), "backend broke in "+method) })
+			done := make(chan error, 1)
+			ctx, cancel := context.WithTimeout(r.ctx, 200*time.Millisecond)
+			defer cancel()
+			go func() { done <- w.Drain(ctx) }()
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Errorf("drain: %v", err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Error("Drain hangs past its ctx")
+			}
+		})
 	}
 }
 

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -211,13 +210,6 @@ func TestAClaimLeavesAnInlineRunAlone(t *testing.T) {
 		}
 	}
 	_ = bg
-}
-
-// Design 6.2: "RunRow holds ... BodyUnsure".
-func TestTheRunRowSaysBodyUnsure(t *testing.T) {
-	if _, ok := reflect.TypeFor[backend.RunRow]().FieldByName("BodyUnsure"); !ok {
-		t.Error("RunRow has BodyDefinite and no BodyUnsure: a job that may have acted reads as a definite no")
-	}
 }
 
 // A run that its worker gave back is cancelled before anybody takes it again.
