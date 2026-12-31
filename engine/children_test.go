@@ -277,7 +277,9 @@ func TestTheLogNamesOnlyChildrenAtWork(t *testing.T) {
 				t.Fatal(err)
 			}
 			// the one worker's poll, and the wait before the settle's second try
-			r.eventually("the first settle to fail", func() bool { return be.failed.Load() && r.fk.Pending() == 2 })
+			if !within(r.ctx, 25*time.Second, func() bool { return be.failed.Load() && r.fk.Pending() == 2 }) { // 1500 children take a slow machine long
+				t.Fatalf("no settle failed; log:\n%s", r.log)
+			}
 			r.fk.Advance(lease - time.Second) // no time for a second try, and nobody else's run yet
 			r.idle(eng)                       // the pass is over, and its look at the children with it
 			if !strings.Contains(r.log.String(), `"msg":"settle failed"`) {

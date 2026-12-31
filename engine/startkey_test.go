@@ -26,7 +26,7 @@ func TestARunKeyIsCheckedWhoeverSetsIt(t *testing.T) {
 		key  string
 		good bool
 	}{
-		"an app's key":           {"order/42", true},
+		"a path":                 {"order/42", true},
 		"the longest":            {strings.Repeat("k", 255), true},
 		"too long":               {strings.Repeat("k", 256), false},
 		"a zero byte":            {"a\x00b", false},
@@ -39,11 +39,11 @@ func TestARunKeyIsCheckedWhoeverSetsIt(t *testing.T) {
 		key = c.key
 		for who, start := range map[string]func(flow string) error{
 			"an interceptor": func(flow string) error {
-				_, err := set.Start(r.ctx, workflow.StartRequest{Flow: flow, Input: []byte(`{}`)})
+				_, err := set.Start(r.ctx, workflow.StartRequest{Flow: flow, Version: 1, Input: []byte(`{}`)})
 				return err
 			},
 			"the program": func(flow string) error {
-				_, err := plain.Start(r.ctx, workflow.StartRequest{Flow: flow, Input: []byte(`{}`), Key: c.key})
+				_, err := plain.Start(r.ctx, workflow.StartRequest{Flow: flow, Version: 1, Input: []byte(`{}`), Key: c.key})
 				return err
 			},
 		} {
@@ -72,7 +72,7 @@ func TestASignalIsCheckedWhoeverSetsIt(t *testing.T) {
 	}
 	r := newRig(t)
 	plain, set := r.eng, r.engine(engine.InterceptStart(sets))
-	waits, err := plain.Start(r.ctx, workflow.StartRequest{Flow: "ss-waits", Input: []byte(`{}`)})
+	waits, err := plain.Start(r.ctx, workflow.StartRequest{Flow: "ss-waits", Version: 1, Input: []byte(`{}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestASignalIsCheckedWhoeverSetsIt(t *testing.T) {
 		good       bool
 	}{
 		"no id":                      {"paid", "", true},
-		"an app's id":                {"paid", "evt/1", true},
+		"the id of an event":         {"paid", "evt/1", true},
 		"the id of a send in a call": {"paid", "i_1/pay~a1/send/paid/0123456789abcdef#0", true},
 		"no name":                    {"", "", false},
 		"a zero byte in the name":    {"pa\x00id", "", false},
@@ -95,7 +95,7 @@ func TestASignalIsCheckedWhoeverSetsIt(t *testing.T) {
 	} {
 		sig = workflow.Delivery{Signal: c.signal, ID: c.id, Payload: []byte(`1`)}
 		flow := "ss-" + strings.ReplaceAll(name, " ", "-")
-		_, err := set.Start(r.ctx, workflow.StartRequest{Flow: flow, Input: []byte(`{}`)})
+		_, err := set.Start(r.ctx, workflow.StartRequest{Flow: flow, Version: 1, Input: []byte(`{}`)})
 		if runs := len(r.runsOf(flow)); c.good && (err != nil || runs != 1) || !c.good && (!errors.Is(err, workflow.ErrMisuse) || runs != 0) {
 			t.Errorf("%s, set by an interceptor: %v, and %d runs", name, err, runs)
 		}
@@ -112,14 +112,14 @@ func TestASignalIsCheckedWhoeverSetsIt(t *testing.T) {
 func TestAFlowNameIsCheckedInAStart(t *testing.T) {
 	r := newRig(t)
 	for name, flow := range map[string]string{"no name": "", "a zero byte": "or\x00der", "a space": "an order", "a key's sign": "order#1", "too long": strings.Repeat("f", 129)} {
-		if _, err := r.eng.Start(r.ctx, workflow.StartRequest{Flow: flow, Input: []byte(`{}`)}); !errors.Is(err, workflow.ErrMisuse) {
+		if _, err := r.eng.Start(r.ctx, workflow.StartRequest{Flow: flow, Version: 1, Input: []byte(`{}`)}); !errors.Is(err, workflow.ErrMisuse) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
 	if p, err := r.eng.Query(r.ctx, backend.RunQuery{}); err != nil || len(p.Runs) != 0 {
 		t.Errorf("%d runs were made, %v", len(p.Runs), err)
 	}
-	if _, err := r.eng.Start(r.ctx, workflow.StartRequest{Flow: strings.Repeat("f", 128), Input: []byte(`{}`)}); err != nil {
+	if _, err := r.eng.Start(r.ctx, workflow.StartRequest{Flow: strings.Repeat("f", 128), Version: 1, Input: []byte(`{}`)}); err != nil {
 		t.Errorf("the longest name: %v", err)
 	}
 }
