@@ -158,6 +158,7 @@ type callRecord struct {
 	compensation compensation // of this call, its own or one above; zero for none
 	name         string       // its place as the run page names it: "charge#0", "g2/charge#0"
 	compensates  bool         // what it did gave something back: it has a link, or another try of it has
+	gaveBack     bool         // it undid what it has a link to, or may have, after all later answers (journal.View.MayHaveUndone)
 	stands       bool         // it did something, or may have, that no later answer settled (journal.View.Stands)
 	sentKey      string       // the idempotency key it was sent under, when it is Keyed
 	keyedID      string       // of an effect with an idempotency key (keyedEffectID); "" when each success counts
@@ -254,7 +255,7 @@ func (p *planner) refuseMissingGenerations(v journal.View, prefix string) {
 // order the store created them.
 func (p *planner) records(v journal.View) []callRecord {
 	var out []callRecord
-	names, compensating := namerFor(v), v.CompensatingCalls()
+	names, compensating, gaveBack := namerFor(v), v.CompensatingCalls(), v.MayHaveUndone()
 	stands := map[journal.CallPlace]bool{}
 	for _, s := range v.Stands() {
 		stands[journal.CallPlace{Run: v.Run, Generation: s.Generation, Attempt: s.Attempt, Key: s.Record.Key}] = true
@@ -267,6 +268,7 @@ func (p *planner) records(v journal.View) []callRecord {
 				instance:     instance,
 				oldAttempt:   oldAttempt,
 				compensates:  compensating[at],
+				gaveBack:     gaveBack[at],
 				stands:       stands[at],
 				sentKey:      sentKey,
 				name:         names.name(generation, oldAttempt, r.Key),

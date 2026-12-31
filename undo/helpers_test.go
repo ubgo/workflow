@@ -241,7 +241,7 @@ func did(run, id, status string, seq int64) journal.Record {
 		Status: journal.StatusDone, Definite: true, Input: []byte(`"x"`), Output: []byte(`"x"`)}
 	switch status {
 	case "?":
-		r.Status, r.Definite, r.Tries = journal.StatusFailed, false, 1
+		r.Status, r.Definite, r.Tries, r.KeyUse = journal.StatusFailed, false, 1, journal.KeyOpen
 	case "no":
 		r.Status, r.Tries = journal.StatusFailed, 1
 	}

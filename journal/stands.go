@@ -421,6 +421,22 @@ func (v View) Compensating() map[RunID]bool {
 	return out
 }
 
+// MayHaveUndone are the calls with a link (Record.Compensates) that undid what they
+// compensate, or may have, in every attempt and generation, each by its place. One that got
+// no answer is not among them when a later try under the same key got a no.
+func (v View) MayHaveUndone() map[CallPlace]bool {
+	out, no := map[CallPlace]bool{}, declinedKeys{}
+	for _, s := range v.stretches() {
+		no.add(s)
+		for _, r := range s.Records {
+			if r.mayHaveUndone(s, no) {
+				out[CallPlace{v.Run, s.Generation, s.Attempt, r.Key}] = true
+			}
+		}
+	}
+	return out
+}
+
 // CompensatingCalls are the calls of the run whose effect gave something back, in every
 // attempt and generation, each by its place: those with a link (Record.Compensates), and any
 // other try of the same effect. Code that forgot the link may have sent a refund before a

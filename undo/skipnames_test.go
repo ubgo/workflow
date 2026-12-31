@@ -3,10 +3,12 @@ package undo_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/undo"
 )
 
@@ -164,5 +166,25 @@ func TestSkipOfACallThatDidNothing(t *testing.T) {
 	res, err := undo.Run(ctx, store, "o", actions(t, cardA, cardB), undo.Skip("card-a#0"))
 	if got := b.list(); len(got) != 0 || !errors.Is(err, workflow.ErrMisuse) {
 		t.Errorf("Skip(card-a#0) names a call that did nothing: gave back %v, undone %v, %v; want ErrMisuse and nothing given back", got, res.Undone, err)
+	}
+}
+
+// The flow's own refund got no answer in attempt 1, and a clear no under the same key in
+// attempt 2. So nothing went back, and neither name settles the charge: who names a refund
+// is told, and undo does not go on as if that had been meant.
+func TestSkipOfARefundThatALaterNoSettled(t *testing.T) {
+	order := ended("order", did("order", "charge", "done", 1), giveBack("order", "charge", "no", 4))
+	order.Attempt, order.Records[1].Attempt = 2, 2
+	order.Past = []journal.Stretch{{Instance: "order", Generation: 1, Attempt: 1, Called: true,
+		Records: []journal.Record{giveBack("order", "charge", "?", 2)}}}
+	store := views{runs: map[journal.RunID]journal.View{"order": order}}
+	does := actions(t, act{name: "charge", keyed: true, book: &book{}})
+	if p, err := undo.Plan(t.Context(), store, "order", does); err != nil || !slices.Equal(keysOf(p), []string{"charge#0"}) {
+		t.Fatalf("setting: would undo %v, %v; want the charge", keysOf(p), err)
+	}
+	for _, name := range []string{"refund-charge#0", "a1/refund-charge#0"} {
+		if p, err := undo.Plan(t.Context(), store, "order", does, undo.Skip(name)); !errors.Is(err, workflow.ErrMisuse) || !strings.Contains(err.Error(), "which did nothing") {
+			t.Errorf("Skip(%s): would undo %v, %v; want ErrMisuse, since it did nothing", name, keysOf(p), err)
+		}
 	}
 }

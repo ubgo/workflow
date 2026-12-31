@@ -31,7 +31,8 @@ func TestALinkCountsOnlyWhereTheRefundMayHaveWorked(t *testing.T) {
 			[]string{"back#0"}, []string{"back#0/bank#0"}},
 		"paid without the link, then no answer and refused with it": {[]try{{false, "pays"}, {true, "no answer"}, {true, "no"}},
 			[]string{"a1/back#0"}, []string{"charge#0"}},
-		"no answer with the link, then paid without": {[]try{{true, "no answer"}, {false, "pays"}}, []string{"charge#0"}, []string{"charge#0"}},
+		"paid without the link, then refused with it": {[]try{{false, "pays"}, {true, "no"}}, []string{"a1/back#0"}, []string{"charge#0"}},
+		"no answer with the link, then paid without":  {[]try{{true, "no answer"}, {false, "pays"}}, []string{"charge#0"}, []string{"charge#0"}},
 	} {
 		for by, asks := range map[string][]string{"a Do": c.do, "a Call": c.call} {
 			t.Run(name+"/"+by, func(t *testing.T) {

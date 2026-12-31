@@ -107,11 +107,12 @@ func (a *Admin) history(d *RunDetail, v journal.View, page CallPage) {
 	recs := slices.Clone(v.Records)
 	slices.SortStableFunc(recs, func(x, y journal.Record) int { return cmp.Compare(x.Seq, y.Seq) })
 	d.CallsTotal = len(recs)
+	undid := v.MayHaveUndone()
 	for _, r := range recs {
 		if inFlight(r) {
 			d.running = append(d.running, r.Key)
 		}
-		if r.MayHaveGivenBack() {
+		if undid[journal.CallPlace{Run: v.Run, Generation: v.Generation, Attempt: v.Attempt, Key: r.Key}] {
 			d.undos = append(d.undos, r)
 			d.failedLater = false
 		}

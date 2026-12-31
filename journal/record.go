@@ -40,7 +40,7 @@ import (
 //	matched   hasMatchedKey: it has a key that an answer can be matched by
 //	speaks    SpeaksForKey: its end is the answer to all that was sent under the key, by older attempts too
 //	sends     maySendKey: a try of it may have sent its key
-//	gaveBack  MayHaveGivenBack: made with Compensating, it undid the other call, or may have
+//	gaveBack  mayHaveGivenBack: made with Compensating, it undid the other call, or may have
 //
 // Whether what stands was given back is no question to a record: ask View.Stands.
 
@@ -263,11 +263,11 @@ func (r Record) hasNoEffect() bool { return r.ReadOnly || r.NoEffect }
 // made for: a refund by a child that the bank refused changed nothing, and was no look.
 func (r Record) OnlyLooks() bool { return r.Kind != KindCall && r.hasNoEffect() }
 
-// MayHaveGivenBack reports whether the call undid the one it Compensates, or may have, by
-// its own answer. A Call that is done undid it whatever its child did: a child that finds
+// mayHaveGivenBack reports whether the call undid the one it Compensates, or may have, by
+// its own answer; mayHaveUndone knows the later ones too. A Call that is done undid it whatever its child did: a child that finds
 // the money back already changes nothing. A call that only reads, by its own options,
 // undoes nothing: a flow may look first and be refused the refund after it.
-func (r Record) MayHaveGivenBack() bool {
+func (r Record) mayHaveGivenBack() bool {
 	return r.Compensates != "" && (r.Kind == KindCall && r.Status == StatusDone || r.mayStand())
 }
 
@@ -335,7 +335,7 @@ func (r Record) maySendKey() bool {
 // undid nothing when the same key got a no after it. It is the one test of a refund: what this
 // says no to gives nothing back, and its link makes no other call a compensation.
 func (r Record) mayHaveUndone(s Stretch, no declinedKeys) bool {
-	return r.MayHaveGivenBack() && (r.Status == StatusDone || r.canHaveHappened(s, no))
+	return r.mayHaveGivenBack() && (r.Status == StatusDone || r.canHaveHappened(s, no))
 }
 
 // canHaveHappened reports whether the call, a record of stretch s, did its work

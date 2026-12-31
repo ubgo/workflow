@@ -77,7 +77,7 @@ func TestTheTableOfRecordsIsTrue(t *testing.T) {
 		undoes.Compensates = "y#0"
 		for j, yes := range []bool{
 			r.Unknown(), r.Declined(), r.IsPartial(), r.OnlyLooks(), r.mayStand(), r.isEffectWithoutKey(), r.hasInputKey(),
-			r.hasMatchedKey(), r.SpeaksForKey(), r.maySendKey(), undoes.MayHaveGivenBack(),
+			r.hasMatchedKey(), r.SpeaksForKey(), r.maySendKey(), undoes.mayHaveGivenBack(),
 		} {
 			if (said[i][j] == "x") != yes {
 				t.Errorf("row %d (%s, %s), column %d: the table says %q, the code %v", i+1, r.Kind, r.Status, j+1, said[i][j], yes)
