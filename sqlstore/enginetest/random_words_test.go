@@ -61,3 +61,19 @@ func TestEveryWaitHearsWhatItMust(t *testing.T) {
 		all.Report(t, append(lives.WaitStories(), "a process died"))
 	})
 }
+
+// Two branches that charge at the same time are told apart on each engine too, also after a
+// dead process (lives.Branches).
+func TestBranchesAtOneTimeAreToldApart(t *testing.T) {
+	const each = 300
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
+		clk := &lives.Clock{}
+		s := e.Open(t, e.Loc(t), sqlstore.WithClock(clk))
+		st := lives.WordStore{InlineStore: throughBackend{s, s.Backend(), &sync.Map{}}, Forget: s.Forget, Clock: clk}
+		var all lives.Tally
+		for seed := range int64(each) {
+			all.Add(lives.Branches(t, st, workflow.RunID("b"+strconv.FormatInt(seed, 10)), seed))
+		}
+		all.Report(t, []string{"two charges at work at one time", "a process died", "a reset kept the charge of the other branch", "undone at the end"})
+	})
+}

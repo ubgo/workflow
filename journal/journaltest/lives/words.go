@@ -777,12 +777,16 @@ type dyingStore struct {
 	journal.InlineStore
 	mu   sync.Mutex
 	left int
+	died func() // called when it dies, and maybe again; nil: nobody asks
 }
 
 func (d *dyingStore) dead() error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.left--; d.left < 0 {
+		if d.died != nil {
+			d.died()
+		}
 		return errDied
 	}
 	return nil

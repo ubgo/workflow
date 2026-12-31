@@ -63,3 +63,22 @@ func holdWaits(t *testing.T, n int64, deaths bool) {
 		return lives.Waits(t, st, run, seed)
 	})
 }
+
+// Two branches that charge at the same time are told apart, whichever begins, ends, fails or is
+// started again first (lives.Branches).
+func TestBranchesAtOneTimeAreToldApart(t *testing.T) { holdBranches(t, false) }
+
+// So they are when the process that runs them dies now and then.
+func TestBranchesAtOneTimeAreToldApartAfterAProcessDied(t *testing.T) { holdBranches(t, true) }
+
+func holdBranches(t *testing.T, deaths bool) {
+	t.Parallel()
+	liveMany(t, 3888, 1000, lives.BranchStories(), func(t testing.TB, _ journal.InlineStore, run workflow.RunID, seed int64) lives.Life {
+		clk := &lives.Clock{}
+		st := lives.WordStore{InlineStore: memory.New(memory.WithClock(clk)).Inline(), Clock: clk}
+		if deaths {
+			st.Forget = st.InlineStore.(interface{ Forget() }).Forget
+		}
+		return lives.Branches(t, st, run, seed)
+	})
+}
