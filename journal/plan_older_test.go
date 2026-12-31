@@ -622,6 +622,32 @@ func TestAPlanNamesWhatAnOlderAttemptOfAChildDid(t *testing.T) {
 	}
 }
 
+// Without a key each try is an effect of its own: that nobody knows what the newest did
+// does not tell of an older one that is done.
+func TestAPlanNamesADoneTryBeforeOneThatNobodyKnows(t *testing.T) {
+	kid := View{Run: "kid", Key: "id", Status: RunFailed, Instance: "i", Generation: 1, Attempt: 2,
+		Records: []Record{rec(2, "mail#0", StatusFailed, attempt(2))}, Past: []Stretch{older(1, rec(1, "mail#0", StatusDone))}}
+	top := view(rec(1, "k#0", StatusFailed, func(r *Record) { r.Kind, r.Request = KindCall, "id" }))
+	top.Children = []ChildLink{{Run: "kid", Record: "k#0", Identity: "id"}}
+	for name, c := range map[string]struct {
+		next []string
+		want []string
+	}{
+		"the child starts again": {nil, []string{"k#0: mail#0 may have happened", "k#0: mail#0 of attempt 1 is done and stands: it had no key"}},
+		"a new child":            {[]string{"k#0"}, []string{"nobody knows whether mail#0 of it happened", "becomes a new one: mail#0 of it is done"}},
+	} {
+		p, err := PlanReset(top, ResetRequest{From: "k#0", NextKey: c.next}, func(RunID) (View, error) { return kid, nil })
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		for _, want := range c.want {
+			if strings.Count(strings.Join(p.Notes, "\n"), want) != 1 {
+				t.Errorf("%s: the plan says %q, want once %q", name, p.Notes, want)
+			}
+		}
+	}
+}
+
 // Of a generation that was pruned the plan says that something of it stands, when
 // something does.
 func TestAPlanNamesAPrunedGenerationOfAChild(t *testing.T) {

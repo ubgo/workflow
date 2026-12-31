@@ -151,8 +151,8 @@ func (p *planner) unknownBefore() []string {
 
 // notesOnDone name what the generation's older attempts did that stands, and that the
 // calls of the current attempt do not show: made again without a key or under another
-// one, it happens a second time. Of several tries under one key the newest is named,
-// also when only an older one is known to be done.
+// one, it happens a second time. Of several tries under one key, or of one call without a
+// key, the newest that is done is named, also when only an older one is known to be done.
 func (p *planner) notesOnDone() (notes []string) {
 	v, body := p.view, BodyKey(p.view.Instance)
 	told := map[string]bool{} // the keys, requests and places that somebody told already
@@ -225,7 +225,7 @@ func (v View) notesOnNoKey(at string) (notes []string) {
 	note := func(what string, a ...any) { notes = append(notes, "child "+at+": "+fmt.Sprintf(what, a...)) }
 	var holds []string
 	gens, most := v.generations(), v.highestGeneration()
-	told := map[string]bool{} // what notesOnOlder need not say again
+	told := map[string]bool{} // what notesOnOlder need not say again: see isTold
 	for _, g := range gens {
 		of := ""
 		if most > 1 {
@@ -238,7 +238,7 @@ func (v View) notesOnNoKey(at string) (notes []string) {
 			}
 		}
 		if end := g.Trace(); end != "" && end != BodyNo && !g.BodyKeyed {
-			told[g.placeOf("")] = true
+			told[g.placeOf("")] = end == BodyDone
 			note("the body%s ran, saved no call and never read its key: what it did is done again", of)
 		} else if g.Generation > 1 && (end == BodyDone || end == BodyUnknown) {
 			holds = append(holds, "the body of generation "+strconv.Itoa(g.Generation))
@@ -255,7 +255,7 @@ func (v View) notesOnNoKey(at string) (notes []string) {
 			if r.Status != StatusDone {
 				how = "may have happened"
 			}
-			told[g.placeOf(r.Key)] = true
+			told[g.placeOf(r.Key)] = r.Status == StatusDone
 			note("%s %s, and is made again with no key a provider could match", key, how)
 		}
 		for _, r := range v.childCalls(g) { // also those that only an older attempt came to: visit looks into their children
@@ -281,7 +281,7 @@ func (v View) notesOnNoKey(at string) (notes []string) {
 // notesOnOlder say of what earlier attempts did, that stands or may, what becomes of it
 // when the run comes to that place again: the newest attempt did not get that far, so
 // nothing else in a plan shows it. skip passes over what the caller tells itself, and
-// told has the keys and places somebody told already.
+// told has the keys and places somebody told already, true when as done.
 func (v View) notesOnOlder(told map[string]bool, skip func(Stand) bool) (notes []string) {
 	most := v.highestGeneration()
 	for _, s := range v.Stands() {
@@ -299,10 +299,10 @@ func (v View) notesOnOlder(told map[string]bool, skip func(Stand) bool) (notes [
 			name, request = CallName(most, s.Generation, "the body"), BodyKey(g.Instance)
 		}
 		id := cmp.Or(s.sent, g.placeOf(r.Key))
-		if told[id] {
+		if isTold(told, id, s.happened()) {
 			continue
 		}
-		told[id] = true
+		told[id] = s.happened()
 		state, how := "may have happened", "with the input it had it sends the same key, and with another it is made beside this one"
 		if s.happened() {
 			state = "is done and stands"
@@ -318,6 +318,13 @@ func (v View) notesOnOlder(told map[string]bool, skip func(Stand) bool) (notes [
 		notes = append(notes, fmt.Sprintf("%s of attempt %d %s: %s", name, s.Attempt, state, how))
 	}
 	return notes
+}
+
+// isTold reports whether somebody told of the same key or place already: what is done
+// is not told by a line that says nobody knows.
+func isTold(told map[string]bool, id string, done bool) bool {
+	saidDone, said := told[id]
+	return said && (saidDone || !done)
 }
 
 // placeOf names a call of the stretch, or with "" its body, over the attempts of its
@@ -405,7 +412,9 @@ func (v View) lookIntoReplaced(read ReadRun, identity, at string) (replacedChild
 }
 
 // madeAgain says what a new child in the place of this one makes again, "" for
-// nothing. told are the keys and requests a newer attempt said it of; it adds this one.
+// nothing. told are the keys and requests a newer attempt said it of, true when that one
+// is done; it adds this one. Without a key each try is an effect of its own, so one that is
+// done is said also after a newer one of which nobody knows.
 func (s Standing) madeAgain(told map[string]bool) string {
 	what := "what its body did"
 	if !s.Body() {
@@ -420,10 +429,10 @@ func (s Standing) madeAgain(told map[string]bool) string {
 			"Your yes does not cover what it does until then: the call waits for it, and asks again if anything stands", s.Run)
 	case s.Pruned:
 		return fmt.Sprintf("its generation %d was pruned, and what it did is made again under a new key", s.Generation)
-	case s.Word == UndoneDone, told[id]:
+	case s.Word == UndoneDone, isTold(told, id, s.happened()):
 		return ""
 	}
-	told[id] = true
+	told[id] = s.happened()
 	if s.happened() {
 		return what + " of it is done, and is made again under a new key"
 	}

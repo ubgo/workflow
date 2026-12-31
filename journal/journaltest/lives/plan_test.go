@@ -48,7 +48,7 @@ type planStory struct {
 	place placeOfPay
 	keyed bool // the charge sends a key
 	gens  int  // the generations of the flow that charges
-	small bool // without a lost answer to a charge that was not made: its history is that of one that was
+	small bool // without a lost answer to a charge that was not made: no history can tell it from one that was
 
 	table  *runTable
 	till   []*charged
@@ -510,15 +510,15 @@ func (st *planStory) names(v journal.View, p journal.ResetPlan, c *charged) bool
 	lines := slices.Concat(p.Notes, p.Unknown)
 	if c.run == "o" {
 		for _, r := range v.Records {
-			sent := st.keyed && v.SentKey(r) == c.key || !st.keyed && slices.Contains(c.tries, r.Attempt)
+			sent := st.keyed && v.SentKey(r) == c.key || !st.keyed && (r.Status == journal.StatusDone || !c.answered)
 			again := slices.ContainsFunc(p.Again, func(a journal.PlannedCall) bool {
-				return a.Key == r.Key && (a.Status == journal.StatusDone || a.Unknown)
+				return a.Key == r.Key && a.NoKey != st.keyed && (a.Status == journal.StatusDone || a.Unknown)
 			})
 			if r.Key == "card#0" && sent && again {
 				return true
 			}
 		}
-		return slices.ContainsFunc(lines, func(l string) bool { return st.speaksOf(l, c, 0) })
+		return slices.ContainsFunc(lines, func(l string) bool { return st.speaksOf(l, c, 0) || st.saysNoKey(l, c) })
 	}
 	behind, top := st.above(c.run)
 	replaced, below := 0, 0
@@ -530,7 +530,7 @@ func (st *planStory) names(v journal.View, p journal.ResetPlan, c *charged) bool
 			continue
 		}
 		if at, _, ok := strings.Cut(l, " becomes a new one"); ok {
-			if st.isPathOf(at, c.run) {
+			if st.isPathOf(at, c.run) && (st.keyed || !c.answered || strings.Contains(l, "is done")) {
 				replaced++
 			}
 			continue
@@ -538,7 +538,8 @@ func (st *planStory) names(v journal.View, p journal.ResetPlan, c *charged) bool
 		if len(behind) == 0 {
 			v, err := st.view(c.run)
 			at, _, _ := strings.Cut(l, ":")
-			if err == nil && st.isPathOf(at, c.run) && !strings.Contains(l, "left child") && st.speaksOf(l, c, v.Attempt) {
+			if err == nil && st.isPathOf(at, c.run) && !strings.Contains(l, "left child") &&
+				(st.speaksOf(l, c, newestOf(v, c.generation)) || st.saysNoKey(l, c)) {
 				return true
 			}
 		}
@@ -548,8 +549,13 @@ func (st *planStory) names(v journal.View, p journal.ResetPlan, c *charged) bool
 			}
 		}
 	}
+	runs := map[journal.RunID]bool{}
 	for _, o := range st.till {
-		if o.item == c.item && o.generation == c.generation && o.run != "o" {
+		if o.item != c.item || o.generation != c.generation || o.run == "o" || (st.generationsOf(o.run) > 1) != (st.generationsOf(c.run) > 1) {
+			continue
+		}
+		if st.keyed || !runs[o.run] && (o.answered || !c.answered) { // without a key one line tells of all that a run did
+			runs[o.run] = true
 			below++
 		}
 	}
@@ -559,7 +565,7 @@ func (st *planStory) names(v journal.View, p journal.ResetPlan, c *charged) bool
 // namedByRun counts the charges like this one that lines about runs left behind tell of.
 func (st *planStory) namedByRun(lines []string, like *charged) (n int) {
 	for _, c := range st.till {
-		if c.item != like.item || c.generation != like.generation {
+		if c.item != like.item || c.generation != like.generation || (st.generationsOf(c.run) > 1) != (st.generationsOf(like.run) > 1) {
 			continue
 		}
 		behind, _ := st.above(c.run)
@@ -578,15 +584,11 @@ var moreInLine = regexp.MustCompile(`\d more\b`)
 var attemptInLine = regexp.MustCompile(`attempt (\d+)`)
 
 // speaksOf reports whether the line has the call of the charge, and no other attempt than
-// one that asked for it. newest is the last attempt of its run, which a line without an
-// attempt speaks of; 0: any.
+// one that asked for it. newest is the last attempt that came to its generation, which a
+// line without an attempt speaks of; 0: any.
 func (st *planStory) speaksOf(line string, c *charged, newest int) bool {
-	at := regexp.MustCompile(`(^|[^\w-])card#0($|\W)`).FindStringIndex(line)
+	at := st.callIn(line, c)
 	if at == nil {
-		return false
-	}
-	of := regexp.MustCompile(fmt.Sprintf(`g%[1]d/card#0|generation %[1]d\b`, c.generation))
-	if st.generationsOf(c.run) > 1 && !of.MatchString(line) {
 		return false
 	}
 	if c.run != "o" && newest == 0 {
@@ -600,6 +602,32 @@ func (st *planStory) speaksOf(line string, c *charged, newest int) bool {
 		n, _ := strconv.Atoi(m[1])
 		return slices.Contains(c.tries, n)
 	})
+}
+
+// callIn is where the line has the call of the charge, nil when it has not.
+func (st *planStory) callIn(line string, c *charged) []int {
+	of := regexp.MustCompile(fmt.Sprintf(`g%[1]d/card#0|generation %[1]d\b`, c.generation))
+	if st.generationsOf(c.run) > 1 && !of.MatchString(line) {
+		return nil
+	}
+	return regexp.MustCompile(`(^|[^\w-])card#0($|\W)`).FindStringIndex(line)
+}
+
+// saysNoKey reports whether the line says of a call without a key that it happens again.
+// It speaks for every attempt that made the call, but one that says nobody knows does not
+// tell of a charge that is known done.
+func (st *planStory) saysNoKey(line string, c *charged) bool {
+	return !st.keyed && st.callIn(line, c) != nil && strings.Contains(line, " no key") && (!c.answered || strings.Contains(line, "is done"))
+}
+
+// newestOf is the newest attempt that came to the generation.
+func newestOf(v journal.View, generation int) (n int) {
+	for _, s := range append(slices.Clone(v.Past), journal.Stretch{Generation: v.Generation, Attempt: v.Attempt}) {
+		if s.Generation == generation {
+			n = max(n, s.Attempt)
+		}
+	}
+	return n
 }
 
 func (st *planStory) generationsOf(run journal.RunID) int {
