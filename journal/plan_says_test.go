@@ -124,7 +124,8 @@ func TestAPlanDoesNotSayThatARefundWasLeftBehind(t *testing.T) {
 		v.Attempt = 2
 		v.Children = []ChildLink{{Run: "r_back", Record: "back#0", Identity: "i/back"}}
 		was := older(1, back(1))
-		was.Children, v.Past = v.Children, []Stretch{was}
+		was.Children = v.Children
+		v.Past = []Stretch{was}
 		if says { // the second time with another input, so by another child
 			v.Children = nil
 		}
