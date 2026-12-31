@@ -140,8 +140,9 @@ func (b *claimsUnderWay) Claim(ctx context.Context, r backend.ClaimRequest) ([]b
 	return b.Backend.Claim(ctx, r)
 }
 
-// beside waits until the worker of eng has looked for work beside an open
-// transaction: on SQLite its claim waits for the write lock.
+// beside waits until the worker of eng looks for work beside an open transaction.
+// On Postgres it has looked. On SQLite its claim is under way: it gets no write lock
+// until the transaction ends.
 func (b *claimsUnderWay) beside(t *testing.T, ctx context.Context, e enginetest.Engine, eng *engine.Engine) {
 	t.Helper()
 	if e.Name != "postgres" {

@@ -25,7 +25,8 @@ func holdRow(t *testing.T, db *sql.DB, table string, id workflow.RunID) (release
 
 // stopWrites makes the write that when names (the time, event and condition of a
 // row trigger on the runs of loc) wait for a lock, from inside its statement, until
-// open is called. atIt waits for the first such write.
+// open is called, however short the write's own lock_timeout is. atIt waits for the
+// first such write.
 func stopWrites(t *testing.T, ctx context.Context, db *sql.DB, loc, when, cond string) (atIt, open func()) {
 	t.Helper()
 	conn, err := db.Conn(ctx)
@@ -50,7 +51,7 @@ func stopWrites(t *testing.T, ctx context.Context, db *sql.DB, loc, when, cond s
 		open()
 		_, _ = db.ExecContext(context.Background(), "DROP FUNCTION IF EXISTS "+loc+"stop() CASCADE")
 	})
-	exec("CREATE FUNCTION " + loc + "stop() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock_shared(" + lock +
+	exec("CREATE FUNCTION " + loc + "stop() RETURNS trigger LANGUAGE plpgsql SET lock_timeout = 0 AS $$ BEGIN PERFORM pg_advisory_xact_lock_shared(" + lock +
 		"); IF TG_OP = 'DELETE' THEN RETURN OLD; END IF; RETURN NEW; END $$")
 	exec("CREATE TRIGGER stop " + when + " ON " + loc + "runs FOR EACH ROW " + cond + " EXECUTE FUNCTION " + loc + "stop()")
 	atIt = func() {

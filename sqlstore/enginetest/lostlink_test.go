@@ -98,11 +98,10 @@ func (f *linkFlow) fencedAt() time.Time {
 
 // slowRenewal holds the next renewal on link. The answer waits for it, and lets it
 // go on once trip is over by the database's clock. No trip holds nothing.
-func slowRenewal(t *testing.T, ctx context.Context, link *proxy, direct enginetest.Engine, trip time.Duration) (slowed func()) {
+func slowRenewal(t *testing.T, ctx context.Context, link *proxy, leases shortLeases, trip time.Duration) (slowed func()) {
 	if trip == 0 {
 		return func() {}
 	}
-	leases := newShortLeases(t, direct) // before the renewal waits: this takes its own time
 	onItsWay, goOn := link.stopAt(renewStatement)
 	t.Cleanup(goOn)
 	return func() {
@@ -120,6 +119,7 @@ func lostLink(t *testing.T, dsn string, lease time.Duration, how linkState, trip
 	defer cancel()
 	direct := enginetest.Postgres(dsn)
 	loc := direct.Loc(t)
+	leases := newShortLeases(t, direct) // before A starts: opening it may take longer than A's first renewal
 	link, through := newProxy(t, dsn)
 	defer func() {
 		if t.Failed() { // nothing of A hangs on a silent link when the test gives up
@@ -138,7 +138,7 @@ func lostLink(t *testing.T, dsn string, lease time.Duration, how linkState, trip
 	}
 	run := h.Ref().ID
 	<-f.holding
-	slowed := slowRenewal(t, ctx, link, direct, trip)
+	slowed := slowRenewal(t, ctx, link, leases, trip)
 	bctx, stopB := context.WithCancel(ctx)
 	defer stopB()
 	b.start(t, bctx)

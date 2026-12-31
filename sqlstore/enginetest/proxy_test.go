@@ -195,6 +195,7 @@ func (p *proxy) set(s linkState) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.state = s
+	p.told.ring()
 	if s == linkCut {
 		p.closeAll()
 	}

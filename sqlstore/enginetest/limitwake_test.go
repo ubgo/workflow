@@ -226,6 +226,8 @@ func TestWaitersWritesTakeOneLockOrder(t *testing.T) {
 	for i := range loops {
 		wg.Go(func() { busyUnderTheKey(r, "busy"+strconv.Itoa(i), stop, ended) })
 	}
+	end := sync.OnceFunc(func() { close(stop); wg.Wait() })
+	defer end()       // also when the test gives up: a loop fails the test only while it runs
 	for range loops { // each loop has had the slot, and goes on: the cancels meet every step of theirs
 		arrives(t, ctx, ended, "every loop to end a run")
 	}
@@ -241,8 +243,7 @@ func TestWaitersWritesTakeOneLockOrder(t *testing.T) {
 			t.Errorf("cancel: %v", err)
 		}
 	}
-	close(stop)
-	wg.Wait()
+	end()
 	if got := enginetest.Deadlocks() - before; got != 0 {
 		t.Fatalf("%d deadlocks between a freed slot and the writes of its waiters", got)
 	}

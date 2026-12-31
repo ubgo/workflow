@@ -128,6 +128,7 @@ func (b *slowCancels) before(q string) {
 
 // leftMany starts a parent that begins manyLeft children no worker takes and then
 // runs last, on slowCancels from the return of ready on. word is what log tells of.
+// The engine it answers is the operator's: its store is never slow.
 func leftMany(t *testing.T, word string, last func(ready func()) func(context.Context) (int, error)) (context.Context, *engine.Engine, workflow.Handle[int], *cutLog) {
 	e := enginetest.PostgresOnly(t) // on SQLite a write that has begun is never cut short
 	loc := e.Loc(t)
@@ -156,7 +157,7 @@ func leftMany(t *testing.T, word string, last func(ready func()) func(context.Co
 	if err != nil {
 		t.Fatal(err)
 	}
-	return ctx, eng, h, log
+	return ctx, engine.New(healthy.Backend()), h, log
 }
 
 // A running parent is cancelled, and to cancel its children takes longer than a
@@ -196,8 +197,8 @@ func TestACancelLongerThanALeaseEndsInParts(t *testing.T) {
 
 // A parent that returns while its children are at work cancels them in the write
 // that ends it. When that takes longer than a lease, the parent cannot end, and
-// the log says why and what to do: with the children cancelled first, in pieces,
-// it ends with its own result.
+// the log says why and what to do: with the children cancelled first, by
+// CancelMatching, it ends with its own result.
 func TestAParentThatCannotEndSaysWhatToDo(t *testing.T) {
 	t.Parallel()
 	ctx, eng, h, log := leftMany(t, "children_started="+strconv.Itoa(manyLeft), func(ready func()) func(context.Context) (int, error) {
