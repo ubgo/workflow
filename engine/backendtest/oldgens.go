@@ -68,7 +68,7 @@ func oldgensLine(t *testing.T, h Harness) {
 	if len(past) != 2 {
 		t.Fatalf("the history has %d stretches, want 2 lines", len(past))
 	}
-	f.wantLine(past[0], 1, 1, journal.PrunedStretch{Stood: true, Took: true})
+	f.wantLine(past[0], 1, 1, journal.PrunedStretch{Stood: true, Took: true, SureIfDone: true})
 	f.wantLine(past[1], 2, 1, journal.PrunedStretch{})
 	r := f.get(id)
 	f.check("the run after the prune", r, fact{"status", r.Status == journal.RunWaiting}, fact{"generation", r.Generation == 3},

@@ -85,6 +85,10 @@ type PrunedStretch struct {
 	// for all of it, since it could not give something back itself, say, or may have done
 	// something twice.
 	Doubt bool `json:"doubt,omitempty"`
+	// SureIfDone: such a compensation speaks for all of it also when the run ends done,
+	// whose caller hears a result and nothing of a call with an unknown end. A line without
+	// it, as older code wrote, leaves that open.
+	SureIfDone bool `json:"sureIfDone,omitempty"`
 }
 
 // GroupState is what a run keeps about the children of one of its Call or Spawn

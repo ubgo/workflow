@@ -2,6 +2,7 @@ package journal
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 )
@@ -97,8 +98,11 @@ func TestAPrunedGenerationIsNoSurerThanItWas(t *testing.T) {
 				t.Errorf("%s: attempt %d said %q, and its line says %q", name, at.attempt, was, is)
 				continue
 			}
+			if is[0] == UndoneUnknown && !slices.ContainsFunc(was, func(w Undone) bool { return w != UndoneDone }) {
+				t.Errorf("%s: attempt %d said %q before the prune, and nobody knows after it", name, at.attempt, was)
+			}
 			for _, w := range was {
-				seen[fmt.Sprintf("%q, then %q", w, is[0])]++
+				seen[fmt.Sprintf("%s: %q, then %q", status, w, is[0])]++
 				if is[0] == UndoneDone && w != UndoneDone {
 					t.Errorf("%s: attempt %d said %q before the prune, and is given back after it", name, at.attempt, was)
 				}
@@ -121,9 +125,11 @@ func TestAPrunedGenerationIsNoSurerThanItWas(t *testing.T) {
 			}
 		}
 	}
-	for _, want := range []string{`"done", then "done"`, `"unknown", then "unknown"`} {
-		if seen[want] == 0 {
-			t.Errorf("no history of the table was %s: %v", want, seen)
+	for _, status := range []RunStatus{RunFailed, RunDone} {
+		for _, word := range []Undone{UndoneDone, UndoneUnknown} {
+			if want := fmt.Sprintf("%s: %q, then %q", status, word, word); seen[want] == 0 {
+				t.Errorf("no history of the table was %s: %v", want, seen)
+			}
 		}
 	}
 }

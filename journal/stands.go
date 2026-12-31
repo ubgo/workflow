@@ -421,7 +421,8 @@ func (v View) claimBelow(r Record, s Stretch, at string, above compensationClaim
 // (sameWork). It is not sure when the last attempt was refused without asking for that
 // very effect: the caller may have given back only what that attempt did, which is
 // nothing. Nor when the run ended done though its last attempt got a no here, or no
-// answer: its caller was told of what the run did, not of what it left. Nor when the run
+// answer: its caller was told of what the run did, not of what it left. The line of a
+// pruned generation says whether that holds for it (PrunedStretch.SureIfDone). Nor when the run
 // could not give it back itself, after the last time that it did it.
 func (v View) isOfLastAttempt(r Record, s Stretch) (last, sure bool) {
 	if p := s.Pruned; p != nil && (p.Doubt || p.GaveBack && !p.NothingLeft) {
@@ -429,7 +430,7 @@ func (v View) isOfLastAttempt(r Record, s Stretch) (last, sure bool) {
 	}
 	for _, t := range v.sameWork(r, s) {
 		if t.in.Attempt == v.Attempt || t.in.Continued { // or a generation before the one it is in
-			sure = t.sure && t.same && (v.Status != RunDone || t.isDone())
+			sure = t.sure && t.same && (v.Status != RunDone || t.isDone() || s.Pruned != nil && s.Pruned.SureIfDone)
 			if sure && t.isDone() { // it did the work once more, whatever became of a refund before that
 				r, s = t.call, t.in
 			}

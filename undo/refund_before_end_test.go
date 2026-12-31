@@ -69,30 +69,37 @@ func TestARefundAfterATimeoutOfAChildThatStoppedLater(t *testing.T) {
 }
 
 // Generation 1 of pay charged, and nobody knows what became of its own refund. The order
-// gave pay#0 back. Undo asks, also when only the line of a pruned generation is left.
+// gave pay#0 back. Undo asks, also when only the line of a pruned generation is left. Where
+// nothing was in doubt it asks nothing, whether pay failed or ended done, once the line says so.
 func TestAPruneSettlesNoDoubtForUndo(t *testing.T) {
 	line := func(p journal.PrunedStretch) journal.Stretch {
 		p.Stood = true
 		return journal.Stretch{Instance: "pay1", Generation: 1, Attempt: 1, Continued: true, Pruned: &p}
 	}
+	charged := journal.Stretch{Instance: "pay1", Generation: 1, Attempt: 1, Continued: true, Called: true, Records: []journal.Record{did("pay1", "charge", "done", 1)}}
 	for name, c := range map[string]struct {
 		one  journal.Stretch
-		asks int
+		asks int // when pay failed
+		done int // when it ended done
 	}{
 		"kept": {journal.Stretch{Instance: "pay1", Generation: 1, Attempt: 1, Continued: true, Called: true,
-			Records: []journal.Record{did("pay1", "charge", "done", 1), giveBack("pay1", "charge", "?", 2)}}, 1},
-		"pruned":                            {line(journal.PrunedStretch{GaveBack: true, Doubt: true}), 1},
-		"pruned, by a line without a doubt": {line(journal.PrunedStretch{GaveBack: true}), 1},
-		"pruned, and nothing was in doubt":  {line(journal.PrunedStretch{}), 0},
+			Records: []journal.Record{did("pay1", "charge", "done", 1), giveBack("pay1", "charge", "?", 2)}}, 1, 1},
+		"pruned":                                {line(journal.PrunedStretch{GaveBack: true, Doubt: true}), 1, 1},
+		"pruned, by a line without a doubt":     {line(journal.PrunedStretch{GaveBack: true}), 1, 1},
+		"kept, and nothing is in doubt":         {charged, 0, 0},
+		"pruned, and nothing was in doubt":      {line(journal.PrunedStretch{SureIfDone: true}), 0, 0},
+		"pruned, by a line that leaves it open": {line(journal.PrunedStretch{}), 0, 1},
 	} {
-		order, pay := ended("order"), ended("pay")
-		pay.Past, pay.Generation = []journal.Stretch{c.one}, 2
-		calls(&order, "pay", &pay, 1)
-		order.Records = append(order.Records, giveBack("order", "pay", "done", 2))
-		store := views{runs: map[journal.RunID]journal.View{"order": order, "pay": pay}}
-		p, err := undo.Plan(context.Background(), store, "order", actions(t, act{name: "charge", keyed: true, book: &book{}}))
-		if got := asksAbout(t, err); len(got) != c.asks || len(p.Effects) > 0 {
-			t.Errorf("%s: would undo %v and asks about %v, want nothing undone and %d questions", name, keysOf(p), got, c.asks)
+		for status, asks := range map[journal.RunStatus]int{journal.RunFailed: c.asks, journal.RunDone: c.done} {
+			order, pay := ended("order"), ended("pay")
+			pay.Status, pay.Past, pay.Generation = status, []journal.Stretch{c.one}, 2
+			calls(&order, "pay", &pay, 1)
+			order.Records = append(order.Records, giveBack("order", "pay", "done", 2))
+			store := views{runs: map[journal.RunID]journal.View{"order": order, "pay": pay}}
+			p, err := undo.Plan(context.Background(), store, "order", actions(t, act{name: "charge", keyed: true, book: &book{}}))
+			if got := asksAbout(t, err); len(got) != asks || len(p.Effects) > 0 {
+				t.Errorf("%s, pay %s: would undo %v and asks about %v, want nothing undone and %d questions", name, status, keysOf(p), got, asks)
+			}
 		}
 	}
 }

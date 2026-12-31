@@ -208,9 +208,8 @@ func (w *runPlanner) path(name string) string { return w.prefix + name }
 // all. Skip names such a generation "g<n>", or "g<n>/a<m>" for an older attempt.
 //
 // A generation that did nothing is covered, and one of which nothing was left when it was
-// pruned. So is one that a done compensation of
-// a Call above gave back, unless it had started a child: what that child did
-// cannot be told.
+// pruned. So is one that a done compensation of a Call above gave back for sure, unless it
+// had started a child: what that child did cannot be told.
 func (p *planner) refuseMissingGenerations(v journal.View, prefix string) {
 	names := namerFor(v)
 	kept := map[int]bool{}
