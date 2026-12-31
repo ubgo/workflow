@@ -502,13 +502,18 @@ type scheduleFunc func(*ScheduleDef)
 
 func (f scheduleFunc) scheduleOpt(d *ScheduleDef) { f(d) }
 
-// MisfirePolicy says what happens to the ticks nobody fired in time.
+// MisfirePolicy says what happens to ticks that nobody fired at their time, since
+// no worker ran or all were late. A tick at most a minute late, or two polls of the
+// engine when that is longer, is on time: Skip fires it too.
 type MisfirePolicy int
 
 const (
-	FireOnce MisfirePolicy = iota // one run for all of them: the default
-	Skip                          // none
-	FireAll                       // one run each
+	// FireOnce makes one run for all ticks that wait, the one of the newest. It is
+	// the default. A schedule that fires more often than the engine polls, every few
+	// seconds, loses ticks with it, those on time too: use FireAll there.
+	FireOnce MisfirePolicy = iota
+	Skip                   // no run for a tick that was missed
+	FireAll                // one run for each
 )
 
 // Misfire sets what happens to ticks missed within the last window; 0 is no

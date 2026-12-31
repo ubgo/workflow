@@ -192,12 +192,12 @@ func (e *Engine) TriggerSchedule(ctx context.Context, flow, name string) (workfl
 	return workflow.RunRef{}, fmt.Errorf("%w: schedule %s of flow %s", workflow.ErrNotFound, name, flow)
 }
 
-// fireBatch is how many due schedules one loop step reads, and how many
-// missed ticks of one schedule FireAll starts in one step.
+// fireBatch is how many due schedules one loop step reads, and how many ticks of
+// one schedule it starts at most; the rest come at the next step.
 const fireBatch = 32
 
-// misfireGrace is how late a tick may fire and still count as on time: a tick
-// found within it fires under every policy. On an engine that polls less often
+// misfireGrace is how late a tick may fire and still count as on time, so that Skip
+// fires it too. FireOnce makes one run of several, on time or not. On an engine that polls less often
 // than that, it is two polls, since a healthy worker finds a tick that late.
 const misfireGrace = time.Minute
 

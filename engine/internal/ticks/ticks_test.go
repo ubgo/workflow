@@ -70,6 +70,19 @@ func TestDueStopsAtTheLimit(t *testing.T) {
 	}
 }
 
+// FireOnce makes one run of all ticks found, on time or missed, also of more than
+// one call answers under another policy.
+func TestFireOnceFoldsAllTicks(t *testing.T) {
+	for name, late := range map[string]time.Duration{"a few, on time": 25 * time.Second, "many, on time": time.Minute, "many, most of them missed": time.Hour} {
+		row := hourlyFrom(nine, workflow.FireOnce, 0)
+		row.Def.Spec.Expr = "@every 1s"
+		got, next, err := Due(row, nine.Add(late), time.Minute, 32)
+		if err != nil || len(got) != 1 || !got[0].Equal(nine.Add(late)) || !next.Equal(nine.Add(late+time.Second)) {
+			t.Errorf("%s: %v, next %v, %v; want the newest alone", name, got, next, err)
+		}
+	}
+}
+
 func TestRow(t *testing.T) {
 	east := time.FixedZone("east", 5*3600+1800)
 	d := workflow.ScheduleDef{Flow: "f", Name: "s", Spec: cron.Spec{Expr: "0 9 * * *", Loc: east}}

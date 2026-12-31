@@ -68,7 +68,7 @@ Skip: report for 2027-01-12
 
 The second value is a window. With 48 hours, only ticks of the last two days are made up. For `FireAll` always think about it: a schedule that fires each minute missed about 3,700 ticks from Friday to Monday.
 
-A tick up to a minute late still counts as on time, whatever the rule says. So a deploy that takes half a minute loses nothing, not even with `Skip`.
+A tick up to a minute late still counts as on time, whatever the rule says. So a daily job loses nothing in a deploy that takes half a minute, not even with `Skip`. `FireOnce` still makes one run of all ticks it finds. For a schedule that fires every few seconds, where each tick counts, take `FireAll`.
 
 ## The night the clock changes
 
