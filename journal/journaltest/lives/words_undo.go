@@ -11,8 +11,8 @@ import (
 // runUndo undoes the order. In a group of undos its process may die half way, or it may be so
 // slow that another process takes the undo over while the bank has its request.
 func (m *wordLife) runUndo(opts ...undo.Option) (undo.Result, error) {
-	if !m.undos {
-		return undo.Run(bg, m.st, m.id, m.actions(), opts...)
+	if m.codecs.failsInUndo(); !m.undos {
+		return undo.Run(bg, m.coded(m.st), m.id, m.actions(), opts...)
 	}
 	st := m.st.InlineStore
 	if m.st.Forget != nil {
@@ -22,7 +22,7 @@ func (m *wordLife) runUndo(opts ...undo.Option) (undo.Result, error) {
 		if m.deaths.Intn(2) == 0 {
 			m.beside = func() {
 				m.st.Forget() // the lease of the slow one is over
-				res, err := undo.Run(bg, m.st, m.id, m.actions(), opts...)
+				res, err := undo.Run(bg, m.coded(m.st), m.id, m.actions(), opts...)
 				m.count["an undo was taken over by another"]++
 				m.say("another undo, at the same time: %v, passed %v, %v", res.Undone, res.Passed, err)
 			}
@@ -44,6 +44,10 @@ func (m *wordLife) finishUndo(opts ...undo.Option) (undo.Result, error) {
 	old := 0
 	for {
 		res, err := m.runUndo(opts...)
+		if err != nil && m.codecs.cutUndo() {
+			m.say("undo is cut off by the codec: %v", err)
+			continue
+		}
 		if err == nil || !m.undos {
 			return res, err
 		}

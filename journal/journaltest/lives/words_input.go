@@ -59,6 +59,9 @@ func (m *wordLife) pricedAttempts(seed int64) {
 // firstCall is where a reset begins that makes the first call of the order again.
 func (m *wordLife) firstCall() string {
 	id := m.top.steps[0].id
+	if m.codecs != nil && m.codecs.isSecond {
+		id = m.top.steps[1].id
+	}
 	if m.prices != nil && m.prices.asks {
 		id += "-price"
 	}

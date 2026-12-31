@@ -38,6 +38,7 @@ const (
 	stepLaid     = "charge-of-many"                 // some keyed Do calls of one action under one id
 	stepInFlight = "charge-in-flight"               // a Do that a release changes while it is at work
 	stepRefunds  = "charge-given-back-in-many-ways" // a keyed Do, whose refund is made as the seed names
+	stepJoined   = "charge-with-joined-error"       // two keyed Do calls, whose errors are joined
 	partOfJob    = "part-of-a-job"                  // one of the things a plain job does under its one key
 	jobPasses    = "job-passes-on-no"               // a plain job that ends with the no of a run it started
 )
@@ -305,7 +306,9 @@ func (m *wordLife) whereIs(ctx workflow.Ctx, path string) place {
 	}
 	delete(m.noOf, path)
 	m.began = path
-	return place{v.Run, path, v.Attempt, v.Generation}
+	at := place{v.Run, path, v.Attempt, v.Generation}
+	m.codecs.begins(at)
+	return at
 }
 
 // refusedRun is a run that a provider refused: a caller may take its no for its own.
@@ -385,6 +388,8 @@ func (m *wordLife) step(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 		return m.spawnItems(ctx, path, s)
 	case stepLaid:
 		return m.laidCalls(ctx, at, s)
+	case stepJoined:
+		return m.joinedCalls(ctx, at, s)
 	case stepInFlight:
 		if ids, err = m.chargeNow(ctx, at, s, opts); ids == "" { // a look has nothing to give back
 			s.back = false
@@ -425,6 +430,7 @@ func (m *wordLife) step(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 		s.back = back
 	}
 	m.hears(at, s, err)
+	m.joined.hears(m, path, err)
 	if err != nil && s.isCall() && s.goesOn && len(m.standing(path)) > 0 { // the result of the body may name what the child left, or not
 		m.doubt(path, "a failed child whose caller went on")
 	}
@@ -457,6 +463,9 @@ func (m *wordLife) step(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 	}
 	if err != nil && strings.Contains(err.Error(), "with another input") { // the refund may be of that one: a person is asked
 		m.doubt(path, "a refund after a no to another input")
+	}
+	if m.codecs.isOfOlder(err) {
+		m.doubt(path, "a refund of what an older call did")
 	}
 	if s.isCall() && at.attempt > 1 && len(m.standing(path)) > 0 {
 		m.doubt(path, "a refund that may speak for an earlier attempt")

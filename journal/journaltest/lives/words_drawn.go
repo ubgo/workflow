@@ -116,7 +116,7 @@ func (m *wordLife) drawnAct(at place, s wordStep) workflow.Action[string, string
 // charge is taken that is all that was ever done, or may have been, by that call: whatever
 // the name, undo may not give it back again.
 func (m *wordLife) byHand(skip []string) string {
-	plan, err := undo.Plan(bg, m.st, m.id, m.actions(), undo.Skip(skip...))
+	plan, err := undo.Plan(bg, m.coded(m.st), m.id, m.actions(), undo.Skip(skip...))
 	if err != nil {
 		return ""
 	}
@@ -131,7 +131,7 @@ func (m *wordLife) byHand(skip []string) string {
 		return ""
 	}
 	c := mine[m.deaths.Intn(len(mine))]
-	_, err = undo.Plan(bg, m.st, m.id, m.actions(), undo.Skip(append(slices.Clone(skip), "no such name")...))
+	_, err = undo.Plan(bg, m.coded(m.st), m.id, m.actions(), undo.Skip(append(slices.Clone(skip), "no such name")...))
 	if !errors.Is(err, workflow.ErrMisuse) {
 		m.lie("undo takes a name that the run does not have", "%v", err)
 		return ""
@@ -145,7 +145,7 @@ func (m *wordLife) byHand(skip []string) string {
 	c.back++
 	m.count["a person gave a charge back and named it"]++
 	m.say("a person gives charge %d of %s back, and names %s of %v", slices.Index(m.charges, c), c.path, name, names)
-	if _, err = undo.Plan(bg, m.st, m.id, m.actions(), undo.Skip(append(slices.Clone(skip), name)...)); !errors.Is(err, workflow.ErrMisuse) {
+	if _, err = undo.Plan(bg, m.coded(m.st), m.id, m.actions(), undo.Skip(append(slices.Clone(skip), name)...)); !errors.Is(err, workflow.ErrMisuse) {
 		return name
 	}
 	m.count["a name that settles nothing is refused"]++

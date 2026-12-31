@@ -65,14 +65,17 @@ type wordBank struct {
 	// unclear: something happened of which the library cannot know how it ended, or that
 	// it may be careful about. It must still never say that nothing stands when something
 	// does, but "maybe" is an honest answer.
-	unclear bool
-	doubts  map[string]doubt     // why nobody can know what was done at a path
-	ever    map[string]string    // the same, but nothing settles it: what an earlier attempt says stays unclear
-	replies map[string]int       // when a request with a key was last answered, by path
-	lost    map[string]bool      // the paths where a reply was ever lost
-	owed    map[string][]*charge // what the refund at a path gave back that got no answer
-	last    string               // the path that asked last
-	pruned  bool                 // the store was asked to forget what it may
+	unclear  bool
+	doubts   map[string]doubt     // why nobody can know what was done at a path
+	ever     map[string]string    // the same, but nothing settles it: what an earlier attempt says stays unclear
+	replies  map[string]int       // when a request with a key was last answered, by path
+	lost     map[string]bool      // the paths where a reply was ever lost
+	owed     map[string][]*charge // what the refund at a path gave back that got no answer
+	last     string               // the path that asked last
+	answered *charge              // the last one that the bank told of
+	refunded string               // the path of the last refund that it told of
+	paid     []*charge            // and what that one gave back
+	pruned   bool                 // the store was asked to forget what it may
 }
 
 func (b *wordBank) say(format string, a ...any) { b.log = append(b.log, fmt.Sprintf(format, a...)) }
@@ -214,6 +217,7 @@ func (b *wordBank) ask(c charge) (string, error) {
 		return "", b.lose(c.path, c.askedAs())
 	}
 	b.charges[n].told, b.charges[n].mute = true, false
+	b.answered = b.charges[n]
 	b.answers(charge{path: c.path, key: c.askedAs()})
 	b.say("  %s %s at %s: charge %d made", c.what, c.path, c.desk, n)
 	return fmt.Sprint(n), nil
@@ -272,6 +276,7 @@ func (b *wordBank) giveBack(key, path string, of func() []*charge) (string, erro
 		b.say("  refund of %s: made, and no answer", path)
 		return "", b.lose(path, "")
 	}
+	b.refunded, b.paid = path, b.owed[path]
 	delete(b.owed, path)
 	return "back", nil
 }

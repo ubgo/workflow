@@ -145,7 +145,7 @@ func (m *wordLife) goOn(v journal.View) {
 // resetUndo is an operator who starts an undo run again, with a new key or without. The
 // library may refuse; what it takes may not give anything back twice.
 func (m *wordLife) resetUndo() {
-	plan, err := undo.Plan(bg, m.st, m.id, m.actions())
+	plan, err := undo.Plan(bg, m.coded(m.st), m.id, m.actions())
 	if err != nil || len(plan.Effects) == 0 {
 		return
 	}

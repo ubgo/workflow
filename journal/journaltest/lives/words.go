@@ -53,6 +53,8 @@ type WordGroup struct {
 	isBack    bool // the seed names what the refund of one charge gives back in them
 	mixes     bool // the seed names a reset with all its options, over two charges and a wait
 	backs2    bool // the seed names a refund that failed and is started again
+	codes     bool // the seed names what the codec cannot do in them
+	joins     bool // the seed names how the errors of two calls are joined
 }
 
 // WordGroups are all of them.
@@ -95,6 +97,8 @@ var WordGroups = []WordGroup{
 	{Name: "a reset with all its options", kinds: []string{stepKeyed}, mixes: true, Stories: optionStories},
 	{Name: "a refund that is started again", kinds: []string{stepKeyed}, backs2: true, Stories: againStories},
 	{Name: "a child that is called with another price", kinds: []string{stepKeyed}, kidPrices: true, Stories: childPriceStories},
+	{Name: "a codec that fails or changes its keys", kinds: []string{stepKeyed}, codes: true, Stories: codecStories},
+	{Name: "errors that are joined or have a code of the host", kinds: []string{stepJoined}, joins: true, Stories: joinStories},
 	{Name: "a release while a refund is at work", kinds: []string{stepReleased, stepKeyed}},
 	{Name: "children that go on after their call", kinds: []string{stepParked, stepParked, stepKeyed}, parks: true},
 	{Name: "a Spawn whose items pay", kinds: []string{stepSpawn, stepSpawn, stepKeyed}, items: true},
@@ -191,6 +195,8 @@ type wordLife struct {
 	callsBack  map[string]bool                                  // the calls of a child that their caller gave back, by path
 	isBlurred  bool                                             // money went back in a way that the library cannot know
 	tookNewKey bool                                             // an operator gave a call a new key
+	codecs     *codecs                                          // the codec of the store, nil in other groups
+	joined     *joined                                          // how errors are joined, nil in other groups
 	fault      string                                           // the first untrue word
 	how        string
 	count      map[string]int
@@ -273,6 +279,10 @@ func (g WordGroup) Words(t testing.TB, st WordStore, run workflow.RunID, seed in
 		m.pricedChildren(seed)
 	case g.backs2:
 		m.refundTwoTimes(seed)
+	case g.codes:
+		m.codecTroubles(seed)
+	case g.joins:
+		m.joinErrors(seed)
 	}
 	m.top.name = "order"
 	m.say("seed %d: %v", seed, m.top)
@@ -304,6 +314,7 @@ func (m *wordLife) view() journal.View {
 // play is one attempt of the order.
 func (m *wordLife) play(more ...workflow.InlineOption) error {
 	var err error
+	before := m.attempts()
 	for {
 		var st journal.InlineStore = m.over
 		if m.st.Forget != nil && m.deaths.Intn(3) == 0 {
@@ -316,8 +327,12 @@ func (m *wordLife) play(more ...workflow.InlineOption) error {
 		}
 		m.process, _ = st.(*dyingStore)
 		m.last, m.began = "", ""
-		opts := []workflow.InlineOption{workflow.Store(st), workflow.Clock(m.over), workflow.RunIDOf(m.id), workflow.Answers(m.ready)}
+		opts := []workflow.InlineOption{
+			workflow.Store(m.coded(st)), workflow.Clock(m.over), workflow.RunIDOf(m.id), workflow.Answers(m.ready), workflow.WithErrors(m.joined.codes()),
+		}
+		over := m.codecs.playing()
 		_, err = workflow.RunInline(bg, m.flow(m.top, ""), "", append(more, opts...)...)
+		over()
 		if errors.Is(err, workflow.ErrWaiting) && m.passTime() {
 			more = nil
 			continue
@@ -327,6 +342,15 @@ func (m *wordLife) play(more ...workflow.InlineOption) error {
 			continue
 		}
 		if m.waitForHold(err) {
+			continue
+		}
+		if m.codecs != nil && m.process.isDead() && !errors.Is(err, errDied) { // it died as it gave the order back
+			err = errors.Join(err, errDied)
+		}
+		if m.codecs.comesBack(err) || m.codecs.isMended(err) {
+			if m.attempts() > before { // the reset was saved
+				more = nil
+			}
 			continue
 		}
 		if m.began != "" { // the reset was saved
@@ -360,6 +384,12 @@ func (m *wordLife) play(more ...workflow.InlineOption) error {
 		}
 	}
 	return err
+}
+
+// attempts are those of the order so far, 0 before it began.
+func (m *wordLife) attempts() int {
+	v, _ := m.st.View(bg, m.id)
+	return v.Attempt
 }
 
 // ready answers the wait of a later generation, when the ones before may have been pruned.
@@ -478,7 +508,7 @@ func (m *wordLife) actions() (out []undo.Action) {
 	names := []string{
 		stepKeyed, stepUnkeyed, stepLate, stepChanged, stepReleased, stepParked, stepSpawn, stepKeyUse, stepTries, stepCancelled,
 		stepReplaced, stepReplaced + newAction, stepRenamed, stepRenamed + newAction, stepDrawn, stepDrawn + newAction, stepDrawn + movedAction,
-		stepPriced, stepScripted, stepLaid, stepInFlight, stepOption,
+		stepPriced, stepScripted, stepLaid, stepInFlight, stepOption, stepJoined,
 	}
 	for _, name := range names {
 		a, ok := undo.Undoable[string, string](bankUndo{name, m.wordBank})
@@ -495,6 +525,7 @@ func (m *wordLife) names() (names []string, err error) { return m.namesOn(m.st, 
 
 // namesOn are those of a store. asked is told of what undo asks a person there, nil for nobody.
 func (m *wordLife) namesOn(st journal.InlineStore, asked func(*undo.NotCoveredError)) (names []string, err error) {
+	st = m.coded(st)
 	p, err := undo.Plan(bg, st, m.id, m.actions())
 	var left *undo.NotCoveredError
 	if errors.As(err, &left) { // it names first what it cannot do, and then the rest
@@ -560,6 +591,7 @@ func (m *wordLife) holdHistory() {
 	if !m.unclear && len(stand) == 0 && len(names) > 0 {
 		m.lie("undo names something, and nothing stands", "%v", names)
 	}
+	m.holdUnread(stand)
 }
 
 // holdMaybes looks for a "maybe" where the bank knows that nothing was unclear.
@@ -674,6 +706,7 @@ func (m *wordLife) reset() {
 			m.leftBehind[l.Run] = m.leftBehind[l.Run] || slices.Contains(req.NextKey, l.Record)
 		}
 	}
+	m.codecs.changeKeys()
 	before, n := m.current(""), len(m.charges)
 	if req.KeepDone || req.DropSignals {
 		if err = m.startAgain(req); err != nil {
@@ -758,8 +791,8 @@ func (m *wordLife) undoInBetween() {
 	res, err := m.runUndo()
 	m.say("undo: %v, passed %v, %v", res.Undone, res.Passed, err)
 	if err != nil {
-		m.unclear = m.unclear || m.undos // some of it may be back
-		m.isBlurred = m.isBlurred || m.undos
+		isBack := m.undos || m.codecs != nil // some of it may be
+		m.unclear, m.isBlurred = m.unclear || isBack, m.isBlurred || isBack
 		return
 	}
 	m.count["undone in between"]++
@@ -818,7 +851,7 @@ func (m *wordLife) settle() {
 	if m.prune(); s.Ended() { // the order itself is gone
 		return
 	}
-	plan, err := undo.Plan(bg, m.st, m.id, m.actions(), opts...)
+	plan, err := undo.Plan(bg, m.coded(m.st), m.id, m.actions(), opts...)
 	if err != nil {
 		m.lie("undo cannot plan after a prune", "%v", err)
 	}
@@ -850,6 +883,16 @@ func (d *dyingStore) dead() error {
 		return errDied
 	}
 	return nil
+}
+
+// isDead reports whether a write came after the death.
+func (d *dyingStore) isDead() bool {
+	if d == nil {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.left < 0
 }
 
 // kill lets the process die now.

@@ -387,7 +387,7 @@ func (m *wordLife) refundsAlone() {
 
 func (m *wordLife) undoRefund(v journal.View) {
 	before := len(m.log)
-	res, err := undo.Run(bg, m.st, v.Run, m.actions())
+	res, err := undo.Run(bg, m.coded(m.st), v.Run, m.actions())
 	m.count["a refund was to be undone by itself"]++
 	m.say("undo of the refund alone: %v, %v", res.Undone, err)
 	if isLinked := v.Flow != "give-back-by-id"; isLinked && !errors.Is(err, workflow.ErrMisuse) {
