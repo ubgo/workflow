@@ -34,8 +34,8 @@ func (l Limit) Valid() bool { return l.valid }
 // engine makes it after the claim, under the run's lease, since the keys come from
 // the run's code and input.
 type Admission struct {
-	Run   workflow.RunID
-	Lease journal.Lease // of the claim
+	Run   workflow.RunID // the claimed run
+	Lease journal.Lease  // of the claim
 	// Keys are the keys LimitBy names for the run now. A key the library keeps
 	// for itself (ReservedLimit), such as the slot of a schedule with
 	// SkipIfRunning, is not in it: the backend knows it from NewRun.Limits and

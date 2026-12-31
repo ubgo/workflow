@@ -10,7 +10,7 @@ import (
 // VersionCount is how many runs of a flow that have not ended are pinned to one
 // version.
 type VersionCount struct {
-	Flow      string
+	Flow      string    // the name of the flow
 	Pin       int       // the version
 	Runs      int       // all of them, failed and changed ones included
 	Failed    int       // of Runs: failed, waiting for a person
@@ -35,9 +35,9 @@ type Mover interface {
 
 // MoveFilter selects the runs MoveMatching moves.
 type MoveFilter struct {
-	Flow      string
-	Pin       int  // the version they are pinned to now
-	NoRecords bool // only runs that saved nothing yet, which fit every version
+	Flow      string // the name of the flow; it is needed
+	Pin       int    // the version they are pinned to now
+	NoRecords bool   // only runs that saved nothing yet, which fit every version
 }
 
 // BulkMover is the interface of CapMoveMatching: Move for many runs.
@@ -58,7 +58,7 @@ const (
 
 // FlowVersionOp reads the version setting of a flow, or changes it.
 type FlowVersionOp struct {
-	Flow    string
+	Flow    string      // the name of the flow
 	Change  bool        // false: only read, and ignore the fields below
 	Rev     int64       // the FlowVersions.Rev the change is based on
 	Mode    VersionMode // who sets the current version from now on
@@ -71,8 +71,8 @@ type FlowVersionOp struct {
 
 // FlowVersions is the version setting of a flow.
 type FlowVersions struct {
-	Flow    string
-	Mode    VersionMode
+	Flow    string          // the name of the flow
+	Mode    VersionMode     // who sets the current version
 	Current int             // the version of new runs that name none; 0: none yet
 	Ramp    int             // the version some of them get instead; 0: no ramp
 	RampPct int             // the share of new runs that get it, 0 to 100
@@ -83,12 +83,12 @@ type FlowVersions struct {
 
 // VersionChange is one change in the log of a flow's versions.
 type VersionChange struct {
-	At      time.Time
-	By      string // who made it; "fleet": the workers did, under ModeFleet
-	Reason  string
-	Current int // the current version after it
-	Ramp    int
-	RampPct int
+	At      time.Time // by the backend's clock
+	By      string    // who made it; "fleet": the workers did, under ModeFleet
+	Reason  string    // what they gave as the reason; "": nothing
+	Current int       // the current version after it
+	Ramp    int       // the version of the ramp after it; 0: none
+	RampPct int       // its share of new runs after it, 0 to 100
 }
 
 // FlowVersioner is the interface of CapFlowVersions: the version that new runs

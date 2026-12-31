@@ -7,8 +7,8 @@ import (
 // PauseTarget names what to pause: a queue or a flow, never both. The zero value
 // is the default queue "".
 type PauseTarget struct {
-	Queue string
-	Flow  string
+	Queue string // the queue to pause; "" with no Flow: the default queue
+	Flow  string // the flow to pause; "": it is a queue
 }
 
 // Pauser is the interface of CapPause: queues and flows whose runs no worker

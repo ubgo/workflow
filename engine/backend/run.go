@@ -11,10 +11,10 @@ import (
 // is. The engine never sets a field that needs an ability the backend does not
 // have: it refuses the start instead.
 type NewRun struct {
-	ID      workflow.RunID
-	Flow    string
-	Key     string // the app's or the library's name for the run; "": only its id names it
-	KeepKey bool   // the key names this run also after it ended, for good
+	ID      workflow.RunID // made by the engine; a start sent again has the same
+	Flow    string         // the name of its flow
+	Key     string         // the app's or the library's name for the run; "": only its id names it
+	KeepKey bool           // the key names this run also after it ended, for good
 	// Instance is a new id made by the engine. The keys that the run's calls send
 	// to other services begin with it.
 	Instance string
@@ -55,8 +55,8 @@ type NewRun struct {
 	Parent *journal.Parent
 	// KeepDone and DropSignals are choices of the reset that began the parent's
 	// attempt (journal.ResetRequest). They matter when the child exists already.
-	KeepDone    bool
-	DropSignals bool
+	KeepDone    bool // a done child stays done, and its result is used again
+	DropSignals bool // signals the attempt before had taken are not handed out again
 	// ParentLease is the lease of the parent's pass. Create returns ErrLeaseLost
 	// when it is not the current one any more.
 	ParentLease journal.Lease
@@ -67,13 +67,13 @@ type NewRun struct {
 	// journal.Store.Create in the BeginRequest, together with ParentLease,
 	// LeaseOver (the child runs and its lease has ended), Pruned (the run of its
 	// kept key is gone) and PinNow (the version of a child whose call names none).
-	Unfit   *journal.SavedError
-	Refused *journal.SavedError
+	Unfit   *journal.SavedError // nil: the input fits
+	Refused *journal.SavedError // nil: it may start
 
 	// Set only for a backend with CapQueue, CapPriority and CapLimits.
 	Queue    string
-	Priority int // a higher one is claimed first
-	Limits   []journal.LimitKey
+	Priority int                // a higher one is claimed first
+	Limits   []journal.LimitKey // the keys the start knows; the engine names those of the run's code at the claim (Admission)
 }
 
 // Created says what Create did for one NewRun.
@@ -96,26 +96,26 @@ type Created struct {
 
 // RunRow is what a backend knows of a run, without its history.
 type RunRow struct {
-	ID         workflow.RunID
-	Flow       string
-	Key        string // the key it was created with
-	KeepKey    bool   // as in NewRun
-	LibraryKey bool   // as in NewRun
-	Status     workflow.RunStatus
+	ID         workflow.RunID     // it never changes
+	Flow       string             // the name of its flow
+	Key        string             // the key it was created with
+	KeepKey    bool               // as in NewRun
+	LibraryKey bool               // as in NewRun
+	Status     workflow.RunStatus // where it is now
 
 	Pin     int // the version whose code runs it
 	Version int // the version this generation started on
 	PrevPin int // the version the generation before it was pinned to; 0: this is the first
 
-	InputFP       string // as in NewRun
-	KeyHash       string // as in NewRun
-	FirstInstance string // the Instance of its first generation
-	Instance      string // of this generation; "": the run was pruned and only its key is left
-	Generation    int    // from 1; ContinueAsNew begins the next
-	Attempt       int    // from 1; a reset begins the next
-	Dry           bool
-	Labels        map[string]string
-	Tick          time.Time // the tick of the schedule that started it; zero: none
+	InputFP       string            // as in NewRun
+	KeyHash       string            // as in NewRun
+	FirstInstance string            // the Instance of its first generation
+	Instance      string            // of this generation; "": the run was pruned and only its key is left
+	Generation    int               // from 1; ContinueAsNew begins the next
+	Attempt       int               // from 1; a reset begins the next
+	Dry           bool              // a rehearsal
+	Labels        map[string]string // of the app, for queries
+	Tick          time.Time         // the tick of the schedule that started it; zero: none
 
 	// DueAt is when a queued or waiting run is due. Zero: now, for a queued run,
 	// or only when a signal comes, for a waiting one.
@@ -144,11 +144,11 @@ type RunRow struct {
 	Err         *journal.SavedError // why it failed, changed or was cancelled; nil: no error
 	Progress    []byte              // the last value the flow reported, as JSON
 	Records     int                 // how many calls and signals this attempt has saved
-	Created     time.Time
-	Ended       time.Time // zero: it has not ended
-	Queue       string
-	Priority    int
-	Source      string
+	Created     time.Time           // when Create made it, by the backend's clock
+	Ended       time.Time           // zero: it has not ended
+	Queue       string              // as in NewRun, or the default of its version
+	Priority    int                 // as in NewRun, or the default of its version
+	Source      string              // as in NewRun
 	// ChangedBy is the child that made this run changed; "" when its own code did.
 	ChangedBy workflow.RunID
 }

@@ -15,6 +15,7 @@ import (
 // another one must have the methods of the inner one too; the simplest way is to
 // embed its type.
 type Abilities interface {
+	// Has says whether the backend has the ability c.
 	Has(c Capability) bool
 }
 

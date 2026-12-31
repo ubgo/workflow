@@ -73,8 +73,8 @@ func (e *Engine) Reset(ctx context.Context, ref workflow.RunRef, req journal.Res
 // RunAt is the attempt and generation a run was at when the caller read it
 // (RunRow.Attempt, RunRow.Generation). A field that is 0 is not checked.
 type RunAt struct {
-	Attempt    int
-	Generation int
+	Attempt    int // RunRow.Attempt; 0: not checked
+	Generation int // RunRow.Generation; 0: not checked
 }
 
 // ResetAt is Reset for a run that a person looked at first: it returns
@@ -181,7 +181,11 @@ func (e *Engine) resettable(ctx context.Context, row backend.RunRow) error {
 		return nil
 	case err != nil:
 		return err
-	case now.ID == row.ID, now.Status.Ended() && !now.KeepKey && !now.LibraryKey && now.Instance != "": // its last run, which gave the key up; one with no Instance is pruned, and its key is kept
+	case now.ID == row.ID:
+		return nil
+	case now.Status.Ended() && !now.KeepKey && !now.LibraryKey && now.Instance != "":
+		// the last run of the key, which gave it up. One with no Instance is
+		// pruned, and its key is kept
 		return nil
 	}
 	return fmt.Errorf("%w: run %s holds key %q now", workflow.ErrExists, now.ID, row.Key)

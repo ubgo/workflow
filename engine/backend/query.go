@@ -30,7 +30,7 @@ type Viewer interface {
 // RunQuery selects runs: those that match every field that is set. The zero
 // value selects all.
 type RunQuery struct {
-	Flow     string
+	Flow     string               // the name of the flow; "": every flow
 	Statuses []workflow.RunStatus // one of these; none: every status
 	Labels   map[string]string    // all of these labels, with these values
 	After    workflow.RunID       // only runs with a higher id: the Next of the page before
@@ -43,7 +43,7 @@ type RunQuery struct {
 
 // RunPage is one page of a query, by run id.
 type RunPage struct {
-	Runs []RunRow
+	Runs []RunRow       // by run id, the lowest first
 	Next workflow.RunID // the After of the next page; "": this is the last one
 }
 

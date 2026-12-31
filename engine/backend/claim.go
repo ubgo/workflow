@@ -29,7 +29,7 @@ type ClaimRequest struct {
 
 // ServedFlow is what a worker serves of one flow.
 type ServedFlow struct {
-	Versions []ServedVersion
+	Versions []ServedVersion // the versions it has a body for, in no fixed order
 	// Since is when the worker started, by the backend's clock. When two workers
 	// declare the same version with other defaults, those of the one that started
 	// last count.
@@ -40,11 +40,11 @@ type ServedFlow struct {
 // of its definition. The backend saves them with the flow, since a start by a
 // program that has only a Ref does not know them.
 type ServedVersion struct {
-	Version      int
-	UpgradeFrom  int // it also runs runs of the versions from this one on; 0: none
-	ContinueFrom int // the oldest version whose next generation may move to it; 0: none
-	Queue        string
-	Priority     int
+	Version      int           // the version of its own runs
+	UpgradeFrom  int           // it also runs runs of the versions from this one on; 0: none
+	ContinueFrom int           // the oldest version whose next generation may move to it; 0: none
+	Queue        string        // of a run whose start names none
+	Priority     int           // of a run whose start names none
 	Timeout      time.Duration // of the whole run; 0: none
 	SkipWhenFull bool          // one of its limits has SkipWhenFull
 	// Accepts are the names of the signals it accepts, sorted. Empty: none. nil:
@@ -70,8 +70,8 @@ func (f ServedFlow) Body(pin int) (int, bool) {
 
 // Claimed is a run that a worker holds now.
 type Claimed struct {
-	Row   RunRow
-	Lease journal.Lease
+	Row   RunRow        // the run as it is after the claim
+	Lease journal.Lease // what every write of the pass shows
 	Body  int           // the version whose body runs the pass (ServedFlow.Body)
 	Begun journal.Begun // what the pass needs to know of the run
 	// NoLimits: the run names no limit key, the library's own included, and

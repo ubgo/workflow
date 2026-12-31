@@ -19,8 +19,8 @@ type Wait struct {
 
 // Holder is a run that uses a slot of the limit.
 type Holder struct {
-	Ref    workflow.RunRef
-	Status workflow.RunStatus
+	Ref    workflow.RunRef    // the run
+	Status workflow.RunStatus // where it is now
 	// Child is the key of the child it waits for, or of the Spawn whose children
 	// it waits for; "" for none.
 	Child string
