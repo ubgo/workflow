@@ -10,6 +10,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/internal/seal"
+	"github.com/ubgo/workflow/journal"
 )
 
 // host is a Host that keeps what it is asked and runs nothing.
@@ -274,6 +275,76 @@ func TestHandle(t *testing.T) {
 	stop(errDeclined)
 	if _, err := hd.Final(why); !errors.Is(err, errDeclined) {
 		t.Fatalf("Final says %v, and not why its ctx ended, as Result does", err)
+	}
+}
+
+var errCutRead = errors.New("driver: the query was cancelled")
+
+// cutHost and cutStore read as a database does: once ctx has ended, a read fails with an
+// error of its driver, which does not say why.
+type cutHost struct{ *host }
+
+func (h cutHost) Wait(ctx context.Context, ref workflow.RunRef) (workflow.Outcome, error) {
+	if ctx.Err() != nil {
+		return workflow.Outcome{}, errCutRead
+	}
+	return h.host.Wait(ctx, ref)
+}
+
+type cutStore struct {
+	journal.InlineStore
+	settled func() // called when a pass has ended
+}
+
+func (s cutStore) Settle(ctx context.Context, l journal.Lease, set journal.Settlement) ([]journal.Change, error) {
+	changes, err := s.InlineStore.Settle(ctx, l, set)
+	s.settled()
+	return changes, err
+}
+
+func (s cutStore) Begin(ctx context.Context, req journal.BeginRequest) (journal.Begun, error) {
+	if ctx.Err() != nil {
+		return journal.Begun{}, errCutRead
+	}
+	return s.InlineStore.Begin(ctx, req)
+}
+
+func (s cutStore) View(ctx context.Context, run workflow.RunID) (journal.View, error) {
+	if ctx.Err() != nil {
+		return journal.View{}, errCutRead
+	}
+	return s.InlineStore.View(ctx, run)
+}
+
+// A wait whose read the end of its ctx cut off says why the ctx ended, and what the driver said.
+func TestAReadThatWasCutOffSaysWhy(t *testing.T) {
+	named := workflow.RunIDOf("cut")
+	for name, wait := range map[string]func(ctx context.Context, stop func()) error{
+		"Final": func(ctx context.Context, stop func()) error {
+			hd := order.Attach(cutHost{&host{}}, workflow.RunRef{Flow: "order", ID: "r"})
+			stop()
+			_, err := hd.Final(ctx)
+			return err
+		},
+		"RunInline before the run": func(ctx context.Context, stop func()) error {
+			stop()
+			_, err := workflow.RunInline(ctx, order, 1, workflow.Store(cutStore{InlineStore: journal.NewMemoryJournal()}), named)
+			return err
+		},
+		"RunInline without a name": func(ctx context.Context, stop func()) error {
+			stop()
+			_, err := workflow.RunInline(ctx, order, 1, workflow.Store(cutStore{InlineStore: journal.NewMemoryJournal()}))
+			return err
+		},
+		"RunInline after the run": func(ctx context.Context, stop func()) error {
+			_, err := workflow.RunInline(ctx, order, 1, workflow.Store(cutStore{journal.NewMemoryJournal(), stop}), named)
+			return err
+		},
+	} {
+		ctx, stop := context.WithCancelCause(bg)
+		if err := wait(ctx, func() { stop(errDeclined) }); !errors.Is(err, errDeclined) || !errors.Is(err, errCutRead) {
+			t.Errorf("%s says %v, want why its ctx ended and what the driver said", name, err)
+		}
 	}
 }
 

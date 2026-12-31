@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/ubgo/workflow/internal/hostkit"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -312,6 +313,16 @@ func (p *pass) interrupted() error {
 // causeOf is why ctx ended: the caller's own error, made safe to read.
 func causeOf(ctx context.Context) error {
 	return safeError(context.Cause(ctx), "in the cancel's cause")
+}
+
+// cutOff is the error of a call to the store, with why ctx ended when that may have cut
+// the call off. What the store found, or refuses, stays as it is.
+func cutOff(ctx context.Context, err error) error {
+	if err == nil || ctx.Err() == nil {
+		return err
+	}
+	return hostkit.WhyEnded(causeOf(ctx), err, ErrNotFound, ErrKeyConflict, ErrChanged, ErrRunEnded, ErrMisuse, ErrUnsupported,
+		journal.ErrLeaseLost, journal.ErrStopping)
 }
 
 // stopCause is why a try ends without its own answer: the interruption, else

@@ -235,14 +235,32 @@ func (h muteHost) Deliver(context.Context, workflow.RunRef, workflow.Delivery) e
 	return nil
 }
 
+// cutHost reads as a database does: once ctx has ended, a read fails with an error of its
+// driver, which does not say why.
+type cutHost struct{ muteHost }
+
+var errDriver = errors.New("driver: the query was cancelled")
+
+func (h cutHost) Export(ctx context.Context, ref workflow.RunRef) (journal.View, error) {
+	if ctx.Err() != nil {
+		return journal.View{}, errDriver
+	}
+	return h.muteHost.Export(ctx, ref)
+}
+
 func TestAskSaysWhyItsCtxEnded(t *testing.T) {
 	h, closing := newHost(), errors.New("the shop closes")
 	done := start(t, h, cart, 1, "cart-1")
-	ctx, stop := context.WithCancelCause(context.Background())
-	defer stop(nil)
 	ref := workflow.RunRef{Flow: "cart", ID: "cart-1"}
-	if _, err := update.Ask[int, int](ctx, muteHost{h, func() { stop(closing) }}, ref, add, 3); !errors.Is(err, closing) {
-		t.Errorf("Ask says %v, want why its ctx ended", err)
+	for name, host := range map[string]func(muteHost) update.Asker{
+		"between two reads": func(m muteHost) update.Asker { return m },
+		"in a read":         func(m muteHost) update.Asker { return cutHost{m} },
+	} {
+		ctx, stop := context.WithCancelCause(context.Background())
+		_, err := update.Ask[int, int](ctx, host(muteHost{h, func() { stop(closing) }}), ref, add, 3)
+		if !errors.Is(err, closing) || name == "in a read" && !errors.Is(err, errDriver) {
+			t.Errorf("%s: Ask says %v, want why its ctx ended", name, err)
+		}
 	}
 	h.ch <- []byte(`{"id":"x","body":1}`)
 	if err := <-done; err != nil {

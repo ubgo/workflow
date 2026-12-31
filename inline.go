@@ -207,6 +207,7 @@ func (r *inlineRun) resumes(ctx context.Context, d Definition, run RunID) (bool,
 	if errors.Is(err, ErrNotFound) {
 		return false, nil
 	}
+	err = cutOff(ctx, err)
 	failedJob := v.Status == StatusFailed && !slices.ContainsFunc(v.Records, journal.Record.RunsOrWaits)
 	return err == nil && !(failedJob && journal.Takes(v.Pin, max(d.Version(), 1), d.UpgradeFrom())), err
 }
@@ -248,7 +249,7 @@ func (r *inlineRun) complete(ctx context.Context, req *journal.BeginRequest, d D
 	if req.Parent == nil && r.id != "" && !r.dry {
 		v, err := r.store.View(ctx, req.Run)
 		if err != nil && !errors.Is(err, ErrNotFound) {
-			return err
+			return cutOff(ctx, err)
 		}
 		if v.StartFP != "" {
 			scheme = schemeOf(v.StartFP)
@@ -274,7 +275,7 @@ func (r *inlineRun) resetRun(ctx context.Context, req journal.BeginRequest) erro
 	req.Operator = true
 	b, err := r.store.Begin(ctx, req)
 	if err != nil {
-		return err
+		return cutOff(ctx, err)
 	}
 	told := b.Changes
 	err = r.underLease(ctx, req.Run, b.Lease, nil, nil, func() error {
@@ -285,7 +286,7 @@ func (r *inlineRun) resetRun(ctx context.Context, req journal.BeginRequest) erro
 			Inline:  true,
 		})
 		if err != nil {
-			return err // underLease gives the run back
+			return cutOff(ctx, err) // underLease gives the run back
 		}
 		told = append(told, changes...)
 		return nil
@@ -308,7 +309,7 @@ func (r *inlineRun) drive(ctx context.Context, d Definition, req journal.BeginRe
 		req.Now = r.clock.Now()
 		b, err := r.store.Begin(ctx, req)
 		if err != nil {
-			return stopped{}, err
+			return stopped{}, cutOff(ctx, err)
 		}
 		if b.Stopping { // it waits for a run of an old attempt, which the store makes known to the parent
 			r.notifyChanges(b.Changes)

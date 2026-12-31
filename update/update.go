@@ -117,7 +117,17 @@ func replyID(request string) string { return "reply-" + request }
 // answered was pruned (engine.Retention), the run remembers neither the reply nor
 // the request, so a try that comes after that asks anew and the run may act twice.
 // That needs a call that was cut off and goes on later than the retention.
+//
+// When ctx ends first, the error names the cause of ctx, and the run may still act on the
+// request.
 func Ask[Q, A any](ctx context.Context, h Asker, to workflow.RunRef, sig workflow.Signal[Request[Q]], q Q, opts ...AskOption) (A, error) {
+	a, err := ask[Q, A](ctx, h, to, sig, q, settingsOf(opts).poll)
+	return a, hostkit.WhyEnded(context.Cause(ctx), err, ErrNoReply, ErrReplyFailed, workflow.ErrNotFound, workflow.ErrRunEnded,
+		workflow.ErrMisuse, workflow.ErrUnsupported, workflow.ErrDecode)
+}
+
+// ask is Ask, with the error of a read that ctx cut off as the store gave it.
+func ask[Q, A any](ctx context.Context, h Asker, to workflow.RunRef, sig workflow.Signal[Request[Q]], q Q, poll time.Duration) (A, error) {
 	var zero A
 	id, send, err := requestID(ctx, to, sig.Name(), q)
 	if err != nil {
@@ -144,7 +154,6 @@ func Ask[Q, A any](ctx context.Context, h Asker, to workflow.RunRef, sig workflo
 	} else if err != nil {
 		return zero, err
 	}
-	poll := settingsOf(opts).poll
 	t := time.NewTimer(poll)
 	defer t.Stop()
 	for {

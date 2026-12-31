@@ -242,7 +242,7 @@ func (r *inlineRun) onePass(ctx context.Context, d Definition, req journal.Begin
 	}
 	v, err := r.store.View(ctx, run)
 	if err != nil {
-		return journal.View{}, err
+		return journal.View{}, cutOff(ctx, err)
 	}
 	b.Status = v.Status
 	b.Output = v.Output

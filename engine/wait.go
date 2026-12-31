@@ -146,7 +146,8 @@ func (e *Engine) Wait(ctx context.Context, ref workflow.RunRef) (workflow.Outcom
 			return workflow.Outcome{Status: row.Status}, prunedRun(row)
 		}
 		if row.Status.Stopped() {
-			return e.outcomeOf(ctx, row)
+			o, err := e.outcomeOf(ctx, row)
+			return o, hostkit.WhyEnded(context.Cause(ctx), err, workflow.ErrDecode)
 		}
 		t := e.opt.clock.NewTimer(e.opt.poll)
 		select {

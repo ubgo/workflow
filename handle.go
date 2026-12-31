@@ -345,12 +345,12 @@ func (h Handle[Out]) Cancel(ctx context.Context) error {
 func (h Handle[Out]) Result(ctx context.Context) (Out, error) {
 	var zero Out
 	ref, err := h.target(ctx, "Result")
-	if err != nil {
-		return zero, err
+	var o Outcome
+	if err == nil {
+		o, err = h.h.Wait(ctx, ref)
 	}
-	o, err := h.h.Wait(ctx, ref)
 	if err != nil {
-		return zero, err
+		return zero, hostkit.WhyEnded(context.Cause(ctx), err, ErrNotFound, ErrRunEnded, ErrMisuse, ErrUnsupported, ErrDecode)
 	}
 	return decodeOutcome[Out](ref, o)
 }

@@ -27,11 +27,8 @@ import (
 // cannot be reached. After such a refusal it may be called again.
 func (w *Worker) Start(ctx context.Context) error {
 	if err := w.begin(ctx); err != nil {
-		refused := errors.Is(err, workflow.ErrMisuse) || errors.Is(err, workflow.ErrUnsupported) || errors.Is(err, ErrWouldStrand)
-		if cause := context.Cause(ctx); cause != nil && !refused && !errors.Is(err, cause) {
-			return fmt.Errorf("%w: %w", cause, err) // a driver may name its own timeout, not the ctx
-		}
-		return err // a refusal without the cause: a host that ignores a stop still sees it
+		// a refusal without the cause: a host that ignores a stop still sees it
+		return hostkit.WhyEnded(context.Cause(ctx), err, workflow.ErrMisuse, workflow.ErrUnsupported, ErrWouldStrand)
 	}
 	ctx, stop := context.WithCancelCause(ctx)
 	w.mu.Lock()
