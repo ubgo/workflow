@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // One View each: what the matrix of TestWhatStands cannot reach by playing.
@@ -177,6 +178,42 @@ func TestARefundOfAFailedChildMayBeForItsOlderWork(t *testing.T) {
 		all, err := top.effects("top", func(RunID) (View, error) { return kid, nil })
 		if i := slices.IndexFunc(all, func(e Effect) bool { return e.Run == "kid" }); err != nil || i < 0 || all[i].State != want {
 			t.Errorf("a child that ended %s: %+v, %v; want its charge %q", status, all, err, want)
+		}
+	}
+}
+
+// The parcel gave the card's call back, and the order gave the failed parcel back. When the
+// card worked on after the parcel's refund, that one says nothing of it, and the order's
+// may, when it was made later still.
+func TestARefundOfAFailedRunStandsBehindTheOnesBelowIt(t *testing.T) {
+	at := func(minute int) time.Time { return time.Date(2026, 1, 1, 0, minute, 0, 0, time.UTC) }
+	made := func(minute int) func(*Record) { return func(r *Record) { r.Started = at(minute) } }
+	one := func(run RunID, call string) []ChildLink { return []ChildLink{{Run: run, Record: call, Identity: "x"}} }
+	for name, c := range map[string]struct {
+		cardEnds, orderGives int // when; 0: the order gives nothing back
+		want                 Undone
+	}{
+		"the parcel's refund came last":                 {5, 0, UndoneDone},
+		"the card worked on after it":                   {15, 0, ""},
+		"the card worked on, and then the order's came": {15, 20, UndoneUnknown},
+		"the card worked on after both":                 {25, 20, ""},
+	} {
+		order := View{Run: "order", Status: RunFailed, Attempt: 1, Generation: 1, Children: one("parcel", "parcel#0"),
+			Records: []Record{does("parcel#0", "p", kind(KindCall), func(r *Record) { r.Status, r.Definite = StatusFailed, false })}}
+		if c.orderGives > 0 {
+			order.Records = append(order.Records, does("refund#0", "i/r", undoes("parcel#0"), made(c.orderGives)))
+		}
+		runs := map[RunID]View{"order": order,
+			"parcel": {Run: "parcel", Status: RunFailed, Attempt: 1, Generation: 1, LastPass: at(11), Children: one("card", "card#0"),
+				Records: []Record{does("card#0", "c", kind(KindCall)), does("refund#0", "j/r", undoes("card#0"), made(10))}},
+			"card": {Run: "card", Status: RunDone, Attempt: 1, Generation: 1, LastPass: at(c.cardEnds), Records: []Record{does("charge#0", "k/c")}}}
+		var got []Undone
+		err := Standings(func(id RunID) (View, error) { return runs[id], nil }, "order", func(s Standing) error {
+			got = append(got, s.Word)
+			return nil
+		})
+		if err != nil || !slices.Equal(got, []Undone{c.want}) {
+			t.Errorf("%s: %q, %v; want %q", name, got, err, c.want)
 		}
 	}
 }

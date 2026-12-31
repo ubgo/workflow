@@ -255,9 +255,7 @@ func (w standingWalk) run(id RunID, at string, above compensationClaim, stopping
 			return err
 		}
 	}
-	if !above.covers(v) {
-		above = compensationClaim{}
-	}
+	above = above.orBehind(v)
 	if err := w.own(id, v, at, above.forOwnEffects(v)); err != nil {
 		return err
 	}
@@ -306,7 +304,8 @@ func (w standingWalk) own(id RunID, v View, at string, above compensationClaim) 
 
 // claimBelow is the claim on what call r of stretch s did, when above is the
 // claim on the run, which is at the path at: the run's own compensation of the
-// call, or else what the one above says of it.
+// call, or else what the one above says of it. Behind the run's own compensation stands
+// the one above, when that is of a failed run.
 func (v View) claimBelow(r Record, s Stretch, at string, above compensationClaim) compensationClaim {
 	last, sure := false, false
 	if above.made {
@@ -318,6 +317,11 @@ func (v View) claimBelow(r Record, s Stretch, at string, above compensationClaim
 	case last && above.inherited:
 		return above
 	case own.made:
+		own.behind = above.behind
+		if above.made && !above.inherited && above.ofFailed { // whoever made that one heard of a failure too
+			above.uncertain = true
+			own.behind = &above
+		}
 		if at != "" {
 			own.by, own.lastBy = at+"/"+own.by, at+"/"+own.lastBy
 		}
@@ -330,6 +334,8 @@ func (v View) claimBelow(r Record, s Stretch, at string, above compensationClaim
 	case above.ofFailed: // the caller may have given this back too
 		above.uncertain = true
 		return above
+	case above.behind != nil:
+		return *above.behind
 	}
 	return compensationClaim{}
 }

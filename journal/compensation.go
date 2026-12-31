@@ -239,6 +239,20 @@ type compensationClaim struct {
 	ofFailed bool
 	by       string // the call that is the compensation
 	lastBy   string // the call that was made at lastMade
+	// behind is a claim from further above, over a run that failed: whoever made it may have
+	// given back all that this claim does not speak for. It is never sure. nil: none.
+	behind *compensationClaim
+}
+
+// orBehind is the nearest claim that may hold for a run, of this one and those behind it.
+func (w compensationClaim) orBehind(v View) compensationClaim {
+	for !w.covers(v) {
+		if w.behind == nil {
+			return compensationClaim{}
+		}
+		w = *w.behind
+	}
+	return w
 }
 
 // claimOn is what the compensations of effect r, a record of stretch s, say.
