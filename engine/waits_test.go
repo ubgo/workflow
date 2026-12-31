@@ -129,3 +129,18 @@ func (t fakeTimer) Stop() bool {
 	defer changed()
 	return t.Timer.Stop()
 }
+
+// armed is a clock that counts the timers set for d.
+type armed struct {
+	*fakeClock
+	d   time.Duration
+	set toldCount
+}
+
+func (c *armed) NewTimer(d time.Duration) clock.Timer {
+	t := c.fakeClock.NewTimer(d)
+	if d == c.d {
+		c.set.Add(1)
+	}
+	return t
+}

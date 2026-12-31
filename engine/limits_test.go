@@ -284,9 +284,8 @@ func TestMovedWithoutLimitsGivesBackSlots(t *testing.T) {
 		t.Fatal(err)
 	}
 	allDone(r, []workflow.Handle[out]{b})
-	if s := r.status(a.Ref()); s != journal.RunWaiting {
-		t.Fatalf("the moved run is %s, want waiting for its second signal", s)
-	}
+	// the pass that gave the slot back may not be over yet
+	r.eventually("the moved run waiting for its second signal", func() bool { return r.status(a.Ref()) == journal.RunWaiting })
 }
 
 // A run that waits for a full key still ends cancelled at its whole-run

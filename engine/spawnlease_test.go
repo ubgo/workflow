@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
@@ -85,21 +84,6 @@ func fanOut(ran *atomic.Int64) (parent, child workflow.Flow[int, int]) {
 		all, err := workflow.Wait(ctx, "all", g.Done())
 		return all.Succeeded, err
 	}), child
-}
-
-// armed is a clock that counts the timers set for d.
-type armed struct {
-	*fakeClock
-	d   time.Duration
-	set toldCount
-}
-
-func (c *armed) NewTimer(d time.Duration) clock.Timer {
-	t := c.fakeClock.NewTimer(d)
-	if d == c.d {
-		c.set.Add(1)
-	}
-	return t
 }
 
 // The start of a group may take longer than the lease: the pass renews it

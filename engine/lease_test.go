@@ -399,9 +399,10 @@ func TestLeaseKeptAfterCancelRequest(t *testing.T) {
 		renewed.Add(1)
 		return cancel, err
 	}}
-	opts := []engine.Option{engine.Clock(r.fk), logTo(r.log), engine.Lease(lease), engine.GiveBackDelay(20 * time.Millisecond)}
-	r.eng = engine.New(be, opts...)
-	other := engine.New(be, opts...)
+	clk := &armed{fakeClock: r.fk, d: lease / 3} // the holder's keeper, which waits that long for each renewal
+	opts := []engine.Option{logTo(r.log), engine.Lease(lease), engine.GiveBackDelay(20 * time.Millisecond)}
+	r.eng = engine.New(be, append(opts, engine.Clock(clk))...)
+	other := engine.New(be, append(opts, engine.Clock(r.fk))...)
 	var entered atomic.Int32
 	started, release := make(chan struct{}, 4), make(chan struct{})
 	fl := workflow.Define("keep-after-cancel", func(ctx workflow.Ctx, v in) (out, error) {
@@ -422,9 +423,19 @@ func TestLeaseKeptAfterCancelRequest(t *testing.T) {
 	if err := r.eng.Cancel(r.ctx, h.Ref()); err != nil {
 		t.Fatal(err)
 	}
+	// The clock moves on only when the keeper waits for its next renewal: moved
+	// before, the timer would be set late and that renewal come after its time.
+	renewals := func(due int) {
+		t.Helper()
+		r.eventually("the renewals due by now, and the keeper waiting for the next", func() bool {
+			n := renewed.Load()
+			return n >= int64(due) && clk.set.Load() > n
+		})
+	}
+	renewals(0)
 	for i := range 36 { // three leases in small steps, a renewal in each third of a lease
 		r.fk.Advance(lease / 12)
-		r.eventually("the renewals due by now", func() bool { return renewed.Load() >= int64(i+1)/4 })
+		renewals((i + 1) / 4)
 		r.idle(other) // it looked for work at this time and took none
 	}
 	close(release)
