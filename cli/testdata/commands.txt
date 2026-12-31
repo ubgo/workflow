@@ -1,0 +1,1222 @@
+# Command lines and all that is seen of them; read by TestCommands.
+
+# help
+$ workflow
+exit 2
+1|workflow is a client for the workflow admin API.
+1|
+1|Usage:
+1|  workflow [--url URL] [--token T | --header 'K: V'] <command> [flags] [args]
+1|
+1|Commands:
+1|  features                            what the server's backend can do, operation by operation
+1|  runs                                list runs (filters below)
+1|  failures                            list failed runs
+1|  changed                             list runs whose code no longer matches their history
+1|  inspect      RUN                    show one run, its error, what to do, and its calls
+1|  cancel       RUN | --all            cancel a run, or every run a filter matches
+1|  resume       RUN | --all            resume a changed or failed run, or every one a filter matches
+1|  reset        RUN --from KEY         start a run again from a call; --preview shows what would run again
+1|  move         RUN VERSION            pin a run to another served version of its flow
+1|  send         RUN SIGNAL [JSON]      send a signal to a run
+1|  prune        --before TIME          forget ended runs that ended before a time
+1|  pause        --queue Q | --flow F | --default pause a queue, a flow or the default queue
+1|  unpause      --queue Q | --flow F | --default lift the pause on a queue, a flow or the default queue
+1|  pauses                              list the pauses
+1|  queues                              runs per queue and the oldest due
+1|  schedules                           list schedules with their next fire
+1|  schedule     FLOW NAME [pause|resume|delete] show, pause, resume or delete one schedule
+1|  trigger      FLOW NAME              fire a schedule now
+1|  nodes                               the nodes that are online and what they serve
+1|  versions                            live runs per flow and pinned version
+1|  version      show|set|ramp|follow FLOW [V] [PCT] show or set which version new runs of a flow start on
+1|  health                              whether the backend answers; exit 1 when not ok
+1|
+1|Global flags (before or after the command):
+1|  --url URL        admin API mount point (env WORKFLOW_ADMIN_URL)
+1|  --token T        bearer token (env WORKFLOW_ADMIN_TOKEN)
+1|  --header 'K: V'  extra header, repeatable (env WORKFLOW_ADMIN_HEADER holds one)
+1|  --json           print the API's JSON instead of a table
+1|  --timeout D      overall time limit for the command
+1|
+1|Examples:
+1|  workflow changed
+1|  workflow inspect r_01J9Z...
+1|  workflow reset r_01J9Z... --from ~start --preview
+1|  workflow resume --all --flow order --status changed --dry-run
+1|  workflow send r_01J9Z... approve true
+1|  workflow pause --queue mail
+1|  workflow --header 'Cookie: session=...' runs --flow order
+1|
+1|Run 'workflow help <command>' for a command's flags. Exit codes: 0 ok, 1 failed, 2 usage.
+2|workflow: no command
+2|run 'workflow help' for usage
+$ workflow help
+exit 0
+1|workflow is a client for the workflow admin API.
+1|
+1|Usage:
+1|  workflow [--url URL] [--token T | --header 'K: V'] <command> [flags] [args]
+1|
+1|Commands:
+1|  features                            what the server's backend can do, operation by operation
+1|  runs                                list runs (filters below)
+1|  failures                            list failed runs
+1|  changed                             list runs whose code no longer matches their history
+1|  inspect      RUN                    show one run, its error, what to do, and its calls
+1|  cancel       RUN | --all            cancel a run, or every run a filter matches
+1|  resume       RUN | --all            resume a changed or failed run, or every one a filter matches
+1|  reset        RUN --from KEY         start a run again from a call; --preview shows what would run again
+1|  move         RUN VERSION            pin a run to another served version of its flow
+1|  send         RUN SIGNAL [JSON]      send a signal to a run
+1|  prune        --before TIME          forget ended runs that ended before a time
+1|  pause        --queue Q | --flow F | --default pause a queue, a flow or the default queue
+1|  unpause      --queue Q | --flow F | --default lift the pause on a queue, a flow or the default queue
+1|  pauses                              list the pauses
+1|  queues                              runs per queue and the oldest due
+1|  schedules                           list schedules with their next fire
+1|  schedule     FLOW NAME [pause|resume|delete] show, pause, resume or delete one schedule
+1|  trigger      FLOW NAME              fire a schedule now
+1|  nodes                               the nodes that are online and what they serve
+1|  versions                            live runs per flow and pinned version
+1|  version      show|set|ramp|follow FLOW [V] [PCT] show or set which version new runs of a flow start on
+1|  health                              whether the backend answers; exit 1 when not ok
+1|
+1|Global flags (before or after the command):
+1|  --url URL        admin API mount point (env WORKFLOW_ADMIN_URL)
+1|  --token T        bearer token (env WORKFLOW_ADMIN_TOKEN)
+1|  --header 'K: V'  extra header, repeatable (env WORKFLOW_ADMIN_HEADER holds one)
+1|  --json           print the API's JSON instead of a table
+1|  --timeout D      overall time limit for the command
+1|
+1|Examples:
+1|  workflow changed
+1|  workflow inspect r_01J9Z...
+1|  workflow reset r_01J9Z... --from ~start --preview
+1|  workflow resume --all --flow order --status changed --dry-run
+1|  workflow send r_01J9Z... approve true
+1|  workflow pause --queue mail
+1|  workflow --header 'Cookie: session=...' runs --flow order
+1|
+1|Run 'workflow help <command>' for a command's flags. Exit codes: 0 ok, 1 failed, 2 usage.
+$ workflow --help
+exit 0
+1|workflow is a client for the workflow admin API.
+1|
+1|Usage:
+1|  workflow [--url URL] [--token T | --header 'K: V'] <command> [flags] [args]
+1|
+1|Commands:
+1|  features                            what the server's backend can do, operation by operation
+1|  runs                                list runs (filters below)
+1|  failures                            list failed runs
+1|  changed                             list runs whose code no longer matches their history
+1|  inspect      RUN                    show one run, its error, what to do, and its calls
+1|  cancel       RUN | --all            cancel a run, or every run a filter matches
+1|  resume       RUN | --all            resume a changed or failed run, or every one a filter matches
+1|  reset        RUN --from KEY         start a run again from a call; --preview shows what would run again
+1|  move         RUN VERSION            pin a run to another served version of its flow
+1|  send         RUN SIGNAL [JSON]      send a signal to a run
+1|  prune        --before TIME          forget ended runs that ended before a time
+1|  pause        --queue Q | --flow F | --default pause a queue, a flow or the default queue
+1|  unpause      --queue Q | --flow F | --default lift the pause on a queue, a flow or the default queue
+1|  pauses                              list the pauses
+1|  queues                              runs per queue and the oldest due
+1|  schedules                           list schedules with their next fire
+1|  schedule     FLOW NAME [pause|resume|delete] show, pause, resume or delete one schedule
+1|  trigger      FLOW NAME              fire a schedule now
+1|  nodes                               the nodes that are online and what they serve
+1|  versions                            live runs per flow and pinned version
+1|  version      show|set|ramp|follow FLOW [V] [PCT] show or set which version new runs of a flow start on
+1|  health                              whether the backend answers; exit 1 when not ok
+1|
+1|Global flags (before or after the command):
+1|  --url URL        admin API mount point (env WORKFLOW_ADMIN_URL)
+1|  --token T        bearer token (env WORKFLOW_ADMIN_TOKEN)
+1|  --header 'K: V'  extra header, repeatable (env WORKFLOW_ADMIN_HEADER holds one)
+1|  --json           print the API's JSON instead of a table
+1|  --timeout D      overall time limit for the command
+1|
+1|Examples:
+1|  workflow changed
+1|  workflow inspect r_01J9Z...
+1|  workflow reset r_01J9Z... --from ~start --preview
+1|  workflow resume --all --flow order --status changed --dry-run
+1|  workflow send r_01J9Z... approve true
+1|  workflow pause --queue mail
+1|  workflow --header 'Cookie: session=...' runs --flow order
+1|
+1|Run 'workflow help <command>' for a command's flags. Exit codes: 0 ok, 1 failed, 2 usage.
+$ workflow nope
+exit 2
+2|workflow: unknown command "nope"
+2|run 'workflow help' for usage
+$ workflow help nope
+exit 2
+2|workflow: unknown command "nope"
+2|run 'workflow help' for usage
+$ workflow --nope
+exit 2
+2|workflow: flag provided but not defined: -nope
+2|run 'workflow help' for usage
+$ workflow runs --nope
+exit 2
+2|workflow: runs: flag provided but not defined: -nope
+2|run 'workflow help' for usage
+$ workflow help features
+exit 0
+1|Usage: workflow features [flags] 
+1|
+1|what the server's backend can do, operation by operation.
+1|
+1|Flags:
+1|  --header     extra request header 'Name: value', repeatable (env WORKFLOW_ADMIN_HEADER holds one)
+1|  --json       print the API's JSON answer instead of a table
+1|  --timeout    overall time limit for the command (0: none)
+1|  --token      bearer token for the Authorization header (env WORKFLOW_ADMIN_TOKEN); never printed
+1|  --url        admin API mount point, e.g. https://app.example.com/admin (env WORKFLOW_ADMIN_URL) (default http://server/admin)
+$ workflow help runs
+exit 0
+1|Usage: workflow runs [flags] 
+1|
+1|list runs (filters below).
+1|
+1|Flags:
+1|  --after      start the page after this cursor (the previous page's next, as given)
+1|  --flow       only runs of this flow
+1|  --header     extra request header 'Name: value', repeatable (env WORKFLOW_ADMIN_HEADER holds one)
+1|  --json       print the API's JSON answer instead of a table
+1|  --label      only runs with label key=value, repeatable
+1|  --limit      at most this many runs (0: a list's page, or all runs with --all)
+1|  --status     only runs in these statuses, comma-separated or repeated
+1|  --timeout    overall time limit for the command (0: none)
+1|  --token      bearer token for the Authorization header (env WORKFLOW_ADMIN_TOKEN); never printed
+1|  --url        admin API mount point, e.g. https://app.example.com/admin (env WORKFLOW_ADMIN_URL) (default http://server/admin)
+$ workflow help failures
+exit 0
+1|Usage: workflow failures [flags] 
+1|
+1|list failed runs.
+1|
+1|Flags:
+1|  --after      start the page after this cursor (the previous page's next, as given)
+1|  --flow       only runs of this flow
+1|  --header     extra request header 'Name: value', repeatable (env WORKFLOW_ADMIN_HEADER holds one)
+1|  --json       print the API's JSON answer instead of a table
+1|  --label      only runs with label key=value, repeatable
+1|  --limit      at most this many runs (0: a list's page, or all runs with --all)
+1|  --timeout    overall time limit for the command (0: none)
+1|  --token      bearer token for the Authorization header (env WORKFLOW_ADMIN_TOKEN); never printed
+1|  --url        admin API mount point, e.g. https://app.example.com/admin (env WORKFLOW_ADMIN_URL) (default http://server/admin)
+$ workflow help changed
+exit 0
+1|Usage: workflow changed [flags] 
+1|
+1|list runs whose code no longer matches their history.
+1|
+1|Flags:
+1|  --after      start the page after this cursor (the previous page's next, as given)
+1|  --flow       only runs of this flow
+1|  --header     extra request header 'Name: value', repeatable (env WORKFLOW_ADMIN_HEADER holds one)
+1|  --json       print the API's JSON answer instead of a table
+1|  --label      only runs with label key=value, repeatable
+1|  --limit      at most this many runs (0: a list's page, or all runs with --all)
+1|  --timeout    overall time limit for the command (0: none)
+1|  --token      bearer token for the Authorization header (env WORKFLOW_ADMIN_TOKEN); never printed
+1|  --url        admin API mount point, e.g. https://app.example.com/admin (env WORKFLOW_ADMIN_URL) (default http://server/admin)
+$ workflow help inspect
+exit 0
+1|Usage: workflow inspect [flags] RUN
+1|
+1|show one run, its error, what to do, and its calls.
+1|
+1|Flags:
+1|  --calls-from show the calls from this index (the previous page's more: line)
+1|  --calls-limit show at most this many calls (the server caps it)
+1|  --header     extra request header 'Name: value', repeatable (env WORKFLOW_ADMIN_HEADER holds one)
+1|  --json       print the API's JSON answer instead of a table
+1|  --timeout    overall time limit for the command (0: none)
+1|  --token      bearer token for the Authorization header (env WORKFLOW_ADMIN_TOKEN); never printed
+1|  --url        admin API mount point, e.g. https://app.example.com/admin (env WORKFLOW_ADMIN_URL) (default http://server/admin)
+$ workflow help cancel
+exit 0
+1|Usage: workflow cancel [flags] RUN | --all
+1|
+1|cancel a run, or every run a filter matches.
+1|
+1|Flags:
+1|  --all        act on every run the filter matches
+1|  --dry-run    with --all: count the runs, change nothing
+1|  --flow       only runs of this flow
+1|  --header     extra request header 'Name: value', repeatable (env WORKFLOW_ADMIN_HEADER holds one)
+1|  --json       print the API's JSON answer instead of a table
+1|  --label      only runs with label key=value, repeatable
+1|  --limit      at most this many runs (0: a list's page, or all runs with --all)
+1|  --status     only runs in these statuses, comma-separated or repeated
+1|  --timeout    overall time limit for the command (0: none)
+1|  --token      bearer token for the Authorization header (env WORKFLOW_ADMIN_TOKEN); never printed
+1|  --url        admin API mount point, e.g. https://app.example.com/admin (env WORKFLOW_ADMIN_URL) (default http://server/admin)
+$ workflow help resume
+exit 0
+1|Usage: workflow resume [flags] RUN | --all
+1|
+1|resume a changed or failed run, or every one a filter matches.
+1|
+1|Flags:
+1|  --all        act on every run the filter matches
+1|  --dry-run    with --all: count the runs, change nothing
+1|  --flow       only runs of this flow
+1|  --header     extra request header 'Name: value', repeatable (env WORKFLOW_ADMIN_HEADER holds one)
+1|  --json       print the API's JSON answer instead of a table
+1|  --label      only runs with label key=value, repeatable
+1|  --limit      at most this many runs (0: a list's page, or all runs with --all)
+1|  --status     only runs in these statuses, comma-separated or repeated
+1|  --timeout    overall time limit for the command (0: none)
+1|  --token      bearer token for the Authorization header (env WORKFLOW_ADMIN_TOKEN); never printed
+1|  --url        admin API mount point, e.g. https://app.example.com/admin (env WORKFLOW_ADMIN_URL) (default http://server/admin)
+$ workflow help reset
+exit 0
+1|Usage: workflow reset [flags] RUN --from KEY
+1|
+1|start a run again from a call; --preview shows what would run again.
+1|
+1|Flags:
+1|  --attempt    refuse the reset (409) unless the run is still at this attempt, as its preview showed
+1|  --drop-signals leave the signals that waits at or after --from took as taken in the old attempt (without it they are kept again, in their first order)
+1|  --dry-run    the same as --preview
+1|  --from       the call to start again from: a call key such as charge#0, ~start or ~body
+1|  --generation refuse the reset (409) unless the run is still at this generation, as its preview showed
+1|  --header     extra request header 'Name: value', repeatable (env WORKFLOW_ADMIN_HEADER holds one)
+1|  --json       print the API's JSON answer instead of a table
+1|  --keep-done  for each call or spawn made again, keep each unchanged child that ended done
+1|  --next-key   a call that runs again takes a new key, repeatable
+1|  --preview    show what would run again; change nothing
+1|  --timeout    overall time limit for the command (0: none)
+1|  --token      bearer token for the Authorization header (env WORKFLOW_ADMIN_TOKEN); never printed
+1|  --url        admin API mount point, e.g. https://app.example.com/admin (env WORKFLOW_ADMIN_URL) (default http://server/admin)
+$ workflow help move
+exit 0
+1|Usage: workflow move [flags] RUN VERSION
+1|
+1|pin a run to another served version of its flow.
+1|
+1|Flags:
+1|  --header     extra request header 'Name: value', repeatable (env WORKFLOW_ADMIN_HEADER holds one)
+1|  --json       print the API's JSON answer instead of a table
+1|  --timeout    overall time limit for the command (0: none)
+1|  --token      bearer token for the Authorization header (env WORKFLOW_ADMIN_TOKEN); never printed
+1|  --url        admin API mount point, e.g. https://app.example.com/admin (env WORKFLOW_ADMIN_URL) (default http://server/admin)
+$ workflow help send
+exit 0
+1|Usage: workflow send [flags] RUN SIGNAL [JSON]
+1|
+1|send a signal to a run.
+1|
+1|Flags:
+1|  --delivery-id an id that makes a repeated send a no-op
+1|  --header     extra request header 'Name: value', repeatable (env WORKFLOW_ADMIN_HEADER holds one)
+1|  --json       print the API's JSON answer instead of a table
+1|  --timeout    overall time limit for the command (0: none)
+1|  --token      bearer token for the Authorization header (env WORKFLOW_ADMIN_TOKEN); never printed
+1|  --url        admin API mount point, e.g. https://app.example.com/admin (env WORKFLOW_ADMIN_URL) (default http://server/admin)
+$ workflow help prune
+exit 0
+1|Usage: workflow prune [flags] --before TIME
+1|
+1|forget ended runs that ended before a time.
+1|
+1|Flags:
+1|  --before     forget runs that ended before this RFC 3339 time
+1|  --header     extra request header 'Name: value', repeatable (env WORKFLOW_ADMIN_HEADER holds one)
+1|  --json       print the API's JSON answer instead of a table
+1|  --limit      at most this many runs (default 1000)
+1|  --timeout    overall time limit for the command (0: none)
+1|  --token      bearer token for the Authorization header (env WORKFLOW_ADMIN_TOKEN); never printed
+1|  --url        admin API mount point, e.g. https://app.example.com/admin (env WORKFLOW_ADMIN_URL) (default http://server/admin)
+$ workflow help pause
+exit 0
+1|Usage: workflow pause [flags] --queue Q | --flow F | --default
+1|
+1|pause a queue, a flow or the default queue.
+1|
+1|Flags:
+1|  --default    pause the default queue (the queue of runs that name none)
+1|  --flow       pause this flow
+1|  --header     extra request header 'Name: value', repeatable (env WORKFLOW_ADMIN_HEADER holds one)
+1|  --json       print the API's JSON answer instead of a table
+1|  --queue      pause this queue
+1|  --timeout    overall time limit for the command (0: none)
+1|  --token      bearer token for the Authorization header (env WORKFLOW_ADMIN_TOKEN); never printed
+1|  --url        admin API mount point, e.g. https://app.example.com/admin (env WORKFLOW_ADMIN_URL) (default http://server/admin)
+$ workflow help unpause
+exit 0
+1|Usage: workflow unpause [flags] --queue Q | --flow F | --default
+1|
+1|lift the pause on a queue, a flow or the default queue.
+1|
+1|Flags:
+1|  --default    unpause the default queue (the queue of runs that name none)
+1|  --flow       unpause this flow
+1|  --header     extra request header 'Name: value', repeatable (env WORKFLOW_ADMIN_HEADER holds one)
+1|  --json       print the API's JSON answer instead of a table
+1|  --queue      unpause this queue
+1|  --timeout    overall time limit for the command (0: none)
+1|  --token      bearer token for the Authorization header (env WORKFLOW_ADMIN_TOKEN); never printed
+1|  --url        admin API mount point, e.g. https://app.example.com/admin (env WORKFLOW_ADMIN_URL) (default http://server/admin)
+$ workflow help pauses
+exit 0
+1|Usage: workflow pauses [flags] 
+1|
+1|list the pauses.
+1|
+1|Flags:
+1|  --header     extra request header 'Name: value', repeatable (env WORKFLOW_ADMIN_HEADER holds one)
+1|  --json       print the API's JSON answer instead of a table
+1|  --timeout    overall time limit for the command (0: none)
+1|  --token      bearer token for the Authorization header (env WORKFLOW_ADMIN_TOKEN); never printed
+1|  --url        admin API mount point, e.g. https://app.example.com/admin (env WORKFLOW_ADMIN_URL) (default http://server/admin)
+$ workflow help queues
+exit 0
+1|Usage: workflow queues [flags] 
+1|
+1|runs per queue and the oldest due.
+1|
+1|Flags:
+1|  --header     extra request header 'Name: value', repeatable (env WORKFLOW_ADMIN_HEADER holds one)
+1|  --json       print the API's JSON answer instead of a table
+1|  --timeout    overall time limit for the command (0: none)
+1|  --token      bearer token for the Authorization header (env WORKFLOW_ADMIN_TOKEN); never printed
+1|  --url        admin API mount point, e.g. https://app.example.com/admin (env WORKFLOW_ADMIN_URL) (default http://server/admin)
+$ workflow help schedules
+exit 0
+1|Usage: workflow schedules [flags] 
+1|
+1|list schedules with their next fire.
+1|
+1|Flags:
+1|  --header     extra request header 'Name: value', repeatable (env WORKFLOW_ADMIN_HEADER holds one)
+1|  --json       print the API's JSON answer instead of a table
+1|  --timeout    overall time limit for the command (0: none)
+1|  --token      bearer token for the Authorization header (env WORKFLOW_ADMIN_TOKEN); never printed
+1|  --url        admin API mount point, e.g. https://app.example.com/admin (env WORKFLOW_ADMIN_URL) (default http://server/admin)
+$ workflow help schedule
+exit 0
+1|Usage: workflow schedule [flags] FLOW NAME [pause|resume|delete]
+1|
+1|show, pause, resume or delete one schedule.
+1|
+1|Flags:
+1|  --header     extra request header 'Name: value', repeatable (env WORKFLOW_ADMIN_HEADER holds one)
+1|  --json       print the API's JSON answer instead of a table
+1|  --timeout    overall time limit for the command (0: none)
+1|  --token      bearer token for the Authorization header (env WORKFLOW_ADMIN_TOKEN); never printed
+1|  --url        admin API mount point, e.g. https://app.example.com/admin (env WORKFLOW_ADMIN_URL) (default http://server/admin)
+$ workflow help trigger
+exit 0
+1|Usage: workflow trigger [flags] FLOW NAME
+1|
+1|fire a schedule now.
+1|
+1|Flags:
+1|  --header     extra request header 'Name: value', repeatable (env WORKFLOW_ADMIN_HEADER holds one)
+1|  --json       print the API's JSON answer instead of a table
+1|  --timeout    overall time limit for the command (0: none)
+1|  --token      bearer token for the Authorization header (env WORKFLOW_ADMIN_TOKEN); never printed
+1|  --url        admin API mount point, e.g. https://app.example.com/admin (env WORKFLOW_ADMIN_URL) (default http://server/admin)
+$ workflow help nodes
+exit 0
+1|Usage: workflow nodes [flags] 
+1|
+1|the nodes that are online and what they serve.
+1|
+1|Flags:
+1|  --header     extra request header 'Name: value', repeatable (env WORKFLOW_ADMIN_HEADER holds one)
+1|  --json       print the API's JSON answer instead of a table
+1|  --timeout    overall time limit for the command (0: none)
+1|  --token      bearer token for the Authorization header (env WORKFLOW_ADMIN_TOKEN); never printed
+1|  --url        admin API mount point, e.g. https://app.example.com/admin (env WORKFLOW_ADMIN_URL) (default http://server/admin)
+$ workflow help versions
+exit 0
+1|Usage: workflow versions [flags] 
+1|
+1|live runs per flow and pinned version.
+1|
+1|Flags:
+1|  --header     extra request header 'Name: value', repeatable (env WORKFLOW_ADMIN_HEADER holds one)
+1|  --json       print the API's JSON answer instead of a table
+1|  --timeout    overall time limit for the command (0: none)
+1|  --token      bearer token for the Authorization header (env WORKFLOW_ADMIN_TOKEN); never printed
+1|  --url        admin API mount point, e.g. https://app.example.com/admin (env WORKFLOW_ADMIN_URL) (default http://server/admin)
+$ workflow help version
+exit 0
+1|Usage: workflow version [flags] show|set|ramp|follow FLOW [V] [PCT]
+1|
+1|show or set which version new runs of a flow start on.
+1|
+1|Flags:
+1|  --header     extra request header 'Name: value', repeatable (env WORKFLOW_ADMIN_HEADER holds one)
+1|  --json       print the API's JSON answer instead of a table
+1|  --timeout    overall time limit for the command (0: none)
+1|  --token      bearer token for the Authorization header (env WORKFLOW_ADMIN_TOKEN); never printed
+1|  --url        admin API mount point, e.g. https://app.example.com/admin (env WORKFLOW_ADMIN_URL) (default http://server/admin)
+$ workflow help health
+exit 0
+1|Usage: workflow health [flags] 
+1|
+1|whether the backend answers; exit 1 when not ok.
+1|
+1|Flags:
+1|  --header     extra request header 'Name: value', repeatable (env WORKFLOW_ADMIN_HEADER holds one)
+1|  --json       print the API's JSON answer instead of a table
+1|  --timeout    overall time limit for the command (0: none)
+1|  --token      bearer token for the Authorization header (env WORKFLOW_ADMIN_TOKEN); never printed
+1|  --url        admin API mount point, e.g. https://app.example.com/admin (env WORKFLOW_ADMIN_URL) (default http://server/admin)
+
+# plain reads
+$ workflow features
+> GET /features
+exit 0
+1|OPERATION  SUPPORTED  MISSING
+1|nodes      true       -
+1|prune      false      the backend keeps every run
+1|payloads shown: true
+$ workflow --json features
+> GET /features
+exit 0
+1|{"abilities":[{"name":"nodes","has":true}],"operations":[{"operation":"nodes","supported":true},{"operation":"prune","supported":false,"missing":"the backend keeps every run"}],"payloads":true}
+$ workflow features x
+exit 2
+2|workflow: features takes no arguments
+2|run 'workflow help' for usage
+$ workflow --url= features x
+exit 2
+2|workflow: no admin URL: pass --url or set WORKFLOW_ADMIN_URL
+2|run 'workflow help' for usage
+$ workflow runs
+> GET /runs
+exit 0
+1|RUN  FLOW   STATUS   PIN  ATTEMPT  DUE                   ERROR
+1|r_1  order  changed  1    3        2026-12-01T09:00:00Z  boom
+1|r_2  mail   done     0    0        -                     -
+1|more: --after c.1
+$ workflow runs --json
+> GET /runs
+exit 0
+1|{"runs":[{"id":"r_1","flow":"order","status":"changed","pin":1,"version":2,"attempt":3,"node":"a","records":4,"dueAt":"2026-12-01T09:00:00Z","error":{"message":"boom","code":"x","try":2}},
+1|{"id":"r_2","flow":"mail","status":"done"}],"next":"c.1"}
+$ workflow runs --flow order --status changed,failed --status done --label a=b --label c=d --limit 5 --after c.0
+> GET /runs?after=c.0&flow=order&label=a%3Db&label=c%3Dd&limit=5&status=changed%2Cfailed%2Cdone
+exit 0
+1|RUN  FLOW   STATUS   PIN  ATTEMPT  DUE                   ERROR
+1|r_1  order  changed  1    3        2026-12-01T09:00:00Z  boom
+1|r_2  mail   done     0    0        -                     -
+1|more: --after c.1
+$ workflow runs x --limit -1
+exit 2
+2|workflow: runs takes no arguments
+2|run 'workflow help' for usage
+$ workflow runs --limit -1
+exit 2
+2|workflow: --limit is a count
+2|run 'workflow help' for usage
+$ workflow runs --label nokey
+exit 2
+2|workflow: --label "nokey": want key=value
+2|run 'workflow help' for usage
+$ workflow failures
+> GET /failures
+exit 0
+1|RUN  FLOW  STATUS  PIN  ATTEMPT  DUE  ERROR
+$ workflow failures --flow order --after c.0
+> GET /failures?after=c.0&flow=order
+exit 0
+1|RUN  FLOW  STATUS  PIN  ATTEMPT  DUE  ERROR
+$ workflow failures --status done
+exit 2
+2|workflow: failures: flag provided but not defined: -status
+2|run 'workflow help' for usage
+$ workflow failures x
+exit 2
+2|workflow: failures takes no arguments
+2|run 'workflow help' for usage
+$ workflow changed
+> GET /changed
+exit 0
+1|RUN  FLOW   STATUS   PIN  ATTEMPT  DUE  ERROR
+1|r_1  order  changed  1    0        -    -
+$ workflow changed x
+exit 2
+2|workflow: changed takes no arguments
+2|run 'workflow help' for usage
+$ workflow pauses
+> GET /pauses
+exit 0
+1|QUEUE      FLOW
+1|mail       -
+1|-          order
+1|(default)  -
+$ workflow --json pauses
+> GET /pauses
+exit 0
+1|{"paused":[{"queue":"mail"},{"flow":"order"},{"default":true}]}
+$ workflow pauses x
+exit 2
+2|workflow: pauses takes no arguments
+2|run 'workflow help' for usage
+$ workflow queues
+> GET /queues
+exit 0
+1|QUEUE  QUEUED  DELAYED  RUNNING  WAITING  FAILED  CHANGED  OLDEST DUE            PAUSED
+1|mail   1       2        3        4        5       6        2026-12-01T09:00:00Z  true
+1|       7       0        0        0        0       0        -                     false
+1|counted the first 1000 runs only
+$ workflow --json queues
+> GET /queues
+exit 0
+1|{"queues":[{"name":"mail","queued":1,"delayed":2,"running":3,"waiting":4,"failed":5,"changed":6,"oldestDue":"2026-12-01T09:00:00Z","paused":true},{"name":"","queued":7}],"scanned":1000,"truncated":true}
+$ workflow queues x
+exit 2
+2|workflow: queues takes no arguments
+2|run 'workflow help' for usage
+$ workflow schedules
+> GET /schedules
+exit 0
+1|FLOW   NAME     CRON       ZONE          NEXT                  PAUSED  LAST RUN
+1|order  nightly  0 3 * * *  Europe/Paris  2026-12-02T02:00:00Z  true    r_9
+1|mail   hourly   0 * * * *  -             -                     false   -
+$ workflow --json schedules
+> GET /schedules
+exit 0
+1|{"schedules":[{"flow":"order","name":"nightly","expr":"0 3 * * *","zone":"Europe/Paris","misfire":"skip","revision":2,"next":"2026-12-02T02:00:00Z","paused":true,"lastTick":"2026-12-01T02:00:00Z","lastRun":"r_9"},{"flow":"mail","name":"hourly","expr":"0 * * * *"}]}
+$ workflow schedules x
+exit 2
+2|workflow: schedules takes no arguments
+2|run 'workflow help' for usage
+$ workflow nodes
+> GET /nodes
+exit 0
+1|NODE  SEEN                  FLOWS
+1|a     2026-12-01T09:00:00Z  mail[3] order[1 2]
+1|b     -                     -
+$ workflow --json nodes
+> GET /nodes
+exit 0
+1|{"nodes":[{"node":"a","flows":{"order":[1,2],"mail":[3]},"seen":"2026-12-01T09:00:00Z"},{"node":"b"}]}
+$ workflow nodes x
+exit 2
+2|workflow: nodes takes no arguments
+2|run 'workflow help' for usage
+$ workflow versions
+> GET /versions
+exit 0
+1|FLOW   PIN  RUNS  SERVED  OLDEST DUE
+1|order  1    2     true    2026-12-01T09:00:00Z
+1|mail   3    1     false   -
+$ workflow --json versions
+> GET /versions
+exit 0
+1|{"versions":[{"flow":"order","pin":1,"runs":2,"served":true,"oldestDue":"2026-12-01T09:00:00Z"},{"flow":"mail","pin":3,"runs":1}]}
+$ workflow versions x
+exit 2
+2|workflow: versions takes no arguments
+2|run 'workflow help' for usage
+$ workflow health
+> GET /health
+exit 1
+1|ok: false at 2026-12-01T09:00:00Z
+1|runs no node serves:
+1|FLOW   PIN  RUNS  SERVED  OLDEST DUE
+1|order  1    2     false   -
+2|workflow: not healthy
+$ workflow --json health
+> GET /health
+exit 1
+1|{"ok":false,"at":"2026-12-01T09:00:00Z","stranded":[{"flow":"order","pin":1,"runs":2}]}
+2|workflow: not healthy
+$ workflow health x
+exit 2
+2|workflow: health takes no arguments
+2|run 'workflow help' for usage
+$ workflow WELL health
+> GET /well/health
+exit 0
+1|ok: true at 2026-12-01T09:00:00Z
+$ workflow WELL features
+> GET /well/features
+exit 1
+2|workflow: admin API: HTTP 404 not_found: no such thing
+
+# one run
+$ workflow inspect r_1
+> GET /runs/r_1
+exit 0
+1|run          r_1
+1|flow         order
+1|status       waiting
+1|its work     may have happened
+1|pin          1
+1|attempt      2
+1|queue        mail
+1|key          o-7
+1|waiting for  a slot
+1|parent       r_0
+1|changed by   ops
+1|created      2026-12-01T09:00:00Z
+1|ended        2026-12-01T09:00:00Z
+1|label area   north
+1|label team   shop
+1|
+1|error (-): no code
+1|
+1|what to do: Look at the card.
+1|  1. Resume it
+1|     when the card works
+1|  2. Move it (this backend cannot)
+1|     to version 2
+1|
+1|full limit seller:7: 2 of 2 slots are held.
+1|holders you may not see: 1
+1|HELD BY  FLOW    STATUS   WAITS FOR CHILD
+1|r_5      parcel  running  -
+1|r_6      parcel  waiting  part
+1|
+1|asked to cancel: The run ends when charge#0 has returned.
+1|
+1|CALL      KIND   STATUS                      TRIES  ENDED                 ERROR
+1|charge#0  do     failed (may have happened)  2      2026-12-01T09:00:01Z  card refused
+1|nap#0     sleep  waiting                     0      -                     -
+1|calls 3 to 4 of 9
+1|more calls: --calls-from 4
+$ workflow --json inspect r_1
+> GET /runs/r_1
+exit 0
+1|{"id":"r_1","flow":"order","key":"o-7","status":"waiting","pin":1,"attempt":2,"queue":"mail","labels":{"team":"shop","area":"north"},"waitingFor":"a slot","parent":"r_0","changedBy":"ops",
+1|"created":"2026-12-01T09:00:00Z","ended":"2026-12-01T10:00:00+01:00","error":{"message":"no code"},"bodyUnknown":true,"history":true,"untaken":["go"],"attempts":[{"n":1,"from":"~start","status":"failed"}],"children":[{"run":"r_3","record":"part#0"}],
+1|"calls":[{"key":"charge#0","kind":"do","action":"card","status":"failed","tries":2,"unknown":true,"error":{"message":"card refused"},"ended":"2026-12-01T09:00:01Z"},{"key":"nap#0","kind":"sleep","status":"waiting","wakeAt":"2026-12-02T09:00:00Z"}],
+1|"callsTotal":9,"callsFrom":2,"callsNext":4,
+1|"advice":{"summary":"Look at the card.","steps":[{"op":"resume","title":"Resume it","detail":"when the card works","supported":true},{"op":"move","title":"Move it","detail":"to version 2","supported":false}]},
+1|"limit":{"key":"seller:7","hidden":1,"summary":"2 of 2 slots are held.","holders":[{"run":"r_5","flow":"parcel","status":"running"},{"run":"r_6","flow":"parcel","status":"waiting","child":"part"}]},
+1|"cancelWait":{"summary":"The run ends when charge#0 has returned."}}
+$ workflow inspect r_2
+> GET /runs/r_2
+exit 0
+1|run          r_2
+1|flow         mail
+1|status       done
+1|pin          0
+1|attempt      0
+1|queue        -
+1|key          -
+1|waiting for  -
+1|parent       -
+1|created      -
+1|ended        -
+1|
+1|calls: the backend does not show history
+$ workflow inspect r_3 --calls-from 2 --calls-limit 5
+> GET /runs/r_3?calls_from=2&calls_limit=5
+exit 0
+1|run          r_3
+1|flow         mail
+1|status       queued
+1|pin          0
+1|attempt      0
+1|queue        -
+1|key          -
+1|waiting for  -
+1|parent       -
+1|created      -
+1|ended        -
+1|
+1|full limit seller:7: 2 of 2 slots are held.
+1|
+1|CALL  KIND  STATUS  TRIES  ENDED  ERROR
+$ workflow inspect r/4
+> GET /runs/r%2F4
+exit 1
+2|workflow: admin API: HTTP 404 not_found: no such thing
+$ workflow inspect
+exit 2
+2|workflow: inspect takes one run id
+2|run 'workflow help' for usage
+$ workflow --url= inspect
+exit 2
+2|workflow: no admin URL: pass --url or set WORKFLOW_ADMIN_URL
+2|run 'workflow help' for usage
+$ workflow inspect --calls-from -1
+exit 2
+2|workflow: inspect takes one run id
+2|run 'workflow help' for usage
+$ workflow inspect r_1 r_2
+exit 2
+2|workflow: inspect takes one run id
+2|run 'workflow help' for usage
+$ workflow inspect r_1 --calls-from -1
+exit 2
+2|workflow: --calls-from and --calls-limit are counts
+2|run 'workflow help' for usage
+$ workflow inspect r_1 --calls-limit -1
+exit 2
+2|workflow: --calls-from and --calls-limit are counts
+2|run 'workflow help' for usage
+$ workflow inspect ..
+exit 2
+2|workflow: ".." is not a run id, flow or name
+2|run 'workflow help' for usage
+
+# changes to runs
+$ workflow cancel r_1
+> POST /runs/r_1/cancel {}
+exit 0
+1|cancel: r_1 is cancelled
+$ workflow --json cancel r_1
+> POST /runs/r_1/cancel {}
+exit 0
+1|{"ok":true,"run":{"id":"r_1","status":"cancelled"}}
+$ workflow cancel r_4
+> POST /runs/r_4/cancel {}
+exit 1
+2|workflow: admin API: HTTP 404 not_found: no such thing
+$ workflow cancel
+exit 2
+2|workflow: cancel takes one run id, or --all with a filter
+2|run 'workflow help' for usage
+$ workflow cancel r_1 r_2
+exit 2
+2|workflow: cancel takes one run id, or --all with a filter
+2|run 'workflow help' for usage
+$ workflow cancel r_1 --label nokey
+exit 2
+2|workflow: --label "nokey": want key=value
+2|run 'workflow help' for usage
+$ workflow cancel r_1 --flow order
+exit 2
+2|workflow: filters, --limit and --dry-run go with --all
+2|run 'workflow help' for usage
+$ workflow cancel r_1 --limit 2
+exit 2
+2|workflow: filters, --limit and --dry-run go with --all
+2|run 'workflow help' for usage
+$ workflow cancel r_1 --dry-run
+exit 2
+2|workflow: filters, --limit and --dry-run go with --all
+2|run 'workflow help' for usage
+$ workflow cancel --all
+exit 2
+2|workflow: cancel --all needs a filter (--flow, --status or --label)
+2|run 'workflow help' for usage
+$ workflow cancel --all r_1
+exit 2
+2|workflow: cancel --all takes no run id
+2|run 'workflow help' for usage
+$ workflow cancel --all --flow order --limit -1
+exit 2
+2|workflow: --limit is a count
+2|run 'workflow help' for usage
+$ workflow cancel --all --flow order --status failed --label a=b --limit 3
+> POST /runs/cancel {"flow":"order","statuses":["failed"],"labels":{"a":"b"},"limit":3}
+> POST /runs/cancel {"flow":"order","statuses":["failed"],"labels":{"a":"b"},"limit":1,"after":"c.1"}
+exit 1
+1|4 matched, 2 changed, 2 failed
+1|more runs may match: --limit 3 stopped here
+2|workflow: 2 runs could not be changed
+$ workflow --json cancel --all --flow order --limit 2
+> POST /runs/cancel {"flow":"order","limit":2}
+exit 1
+1|{"matched":2,"changed":1,"failed":1,"dryRun":false,"next":"c.1"}
+2|workflow: 1 runs could not be changed
+$ workflow resume r_1
+> POST /runs/r_1/resume {}
+exit 0
+1|resume: ok
+$ workflow resume
+exit 2
+2|workflow: resume takes one run id, or --all with a filter
+2|run 'workflow help' for usage
+$ workflow resume --all
+exit 2
+2|workflow: resume --all needs a filter (--flow, --status or --label)
+2|run 'workflow help' for usage
+$ workflow resume --all --flow order --dry-run
+> POST /runs/resume {"flow":"order","dryRun":true}
+exit 0
+1|dry run: 3 runs match, nothing changed
+$ workflow --json resume --all --flow order --dry-run
+> POST /runs/resume {"flow":"order","dryRun":true}
+exit 0
+1|{"matched":3,"changed":0,"failed":0,"dryRun":true}
+$ workflow move r_1 2
+> POST /runs/r_1/move {"version":2}
+exit 0
+1|move: r_1 is queued
+$ workflow --json move r_1 2
+> POST /runs/r_1/move {"version":2}
+exit 0
+1|{"ok":true,"run":{"id":"r_1","status":"queued"}}
+$ workflow move r_4 2
+> POST /runs/r_4/move {"version":2}
+exit 1
+2|workflow: admin API: HTTP 404 not_found: no such thing
+$ workflow move r_1
+exit 2
+2|workflow: move takes a run id and a version
+2|run 'workflow help' for usage
+$ workflow move r_1 0
+exit 2
+2|workflow: move: version "0" is not a version number
+2|run 'workflow help' for usage
+$ workflow move r_1 two
+exit 2
+2|workflow: move: version "two" is not a version number
+2|run 'workflow help' for usage
+$ workflow move r_1 2 3
+exit 2
+2|workflow: move takes a run id and a version
+2|run 'workflow help' for usage
+$ workflow send r_1 go
+> POST /runs/r_1/send {"signal":"go"}
+exit 0
+1|send: r_1 is waiting
+$ workflow --json send r_1 go
+> POST /runs/r_1/send {"signal":"go"}
+exit 0
+1|{"ok":true,"run":{"id":"r_1","status":"waiting"}}
+$ workflow send r_1 go {"a":[1]} --delivery-id d1
+> POST /runs/r_1/send {"deliveryId":"d1","signal":"go","value":{"a":[1]}}
+exit 0
+1|send: r_1 is waiting
+$ workflow send r_1 go -5
+> POST /runs/r_1/send {"signal":"go","value":-5}
+exit 0
+1|send: r_1 is waiting
+$ workflow send r_1 go text
+exit 2
+2|workflow: send: the value is not JSON (quote a string: '"text"')
+2|run 'workflow help' for usage
+$ workflow send r_1
+exit 2
+2|workflow: send takes a run id, a signal name and an optional JSON value
+2|run 'workflow help' for usage
+$ workflow send r_1 go 1 2
+exit 2
+2|workflow: send takes a run id, a signal name and an optional JSON value
+2|run 'workflow help' for usage
+$ workflow send r_4 go
+> POST /runs/r_4/send {"signal":"go"}
+exit 1
+2|workflow: admin API: HTTP 404 not_found: no such thing
+$ workflow prune --before 2026-11-01T00:00:00Z
+> POST /runs/prune {"before":"2026-11-01T00:00:00Z","limit":1000}
+exit 0
+1|pruned 4 runs
+$ workflow --json prune --before 2026-11-01T00:00:00Z --limit 9
+> POST /runs/prune {"before":"2026-11-01T00:00:00Z","limit":9}
+exit 0
+1|{"pruned":4}
+$ workflow prune
+exit 2
+2|workflow: prune needs --before as an RFC 3339 time such as 2026-10-14T09:00:00Z
+2|run 'workflow help' for usage
+$ workflow prune x
+exit 2
+2|workflow: prune takes no arguments
+2|run 'workflow help' for usage
+$ workflow prune --before yesterday
+exit 2
+2|workflow: prune needs --before as an RFC 3339 time such as 2026-10-14T09:00:00Z
+2|run 'workflow help' for usage
+
+# reset
+$ workflow reset r_1 --from charge#0 --preview
+> GET /runs/r_1/reset-plan?from=charge%230
+exit 0
+1|reset from charge#0, attempt 3
+1|the run is at attempt 2, generation 5: pass --attempt 2 --generation 5 to the reset to refuse it if the run moves on
+1|RUNS AGAIN  KIND  WAS     NEW KEY     NOTE
+1|charge#0    do    failed  charge#0/2  depends on a#0,b#0; equal to c#0; takes signal go#0; outcome unknown; sent again with no key to dedupe it
+1|mail#0      do    done    -           -
+1|kept: a#0, b#0
+1|note: the child stays
+1|note: 2 more to know before this reset is about runs you may not see: ask someone who may
+1|did: pay#0: given back by refund#0
+1|did: 3 more, in runs you may not see
+1|unknown outcome (older attempts): ship#0
+1|decline count raised for: charge
+$ workflow --json reset r_1 --from charge#0 --preview
+> GET /runs/r_1/reset-plan?from=charge%230
+exit 0
+1|{"run":{"attempt":2,"generation":5},"from":"charge#0","attempt":3,
+1|"again":[{"key":"charge#0","kind":"do","status":"failed","newKey":"charge#0/2","dependsOn":["a#0","b#0"],"equalTo":["c#0"],"signal":"go#0","unknown":true,"noKey":true},{"key":"mail#0","kind":"do","status":"done"}],
+1|"kept":["a#0","b#0"],"notes":["the child stays"],"notesHidden":2,"unknown":["ship#0"],"raises":["charge"],"effects":[{"name":"pay#0","state":"given back","by":"refund#0"}],"effectsHidden":3}
+$ workflow reset r_2 --from ~start --dry-run --next-key a#0 --next-key b#0 --keep-done --drop-signals
+> GET /runs/r_2/reset-plan?drop_signals=true&from=~start&keep_done=true&next_key=a%230&next_key=b%230
+exit 0
+1|reset from ~start, attempt 2
+1|the run is at attempt 0, generation 0: pass --attempt 0 --generation 0 to the reset to refuse it if the run moves on
+1|RUNS AGAIN  KIND  WAS  NEW KEY  NOTE
+$ workflow reset r_4 --from ~start --preview
+> GET /runs/r_4/reset-plan?from=~start
+exit 1
+2|workflow: admin API: HTTP 404 not_found: no such thing
+$ workflow reset r_1 --from ~start
+> POST /runs/r_1/reset {"dropSignals":false,"from":"~start","keepDone":false}
+exit 0
+1|reset: r_1 is queued
+$ workflow --json reset r_1 --from ~start
+> POST /runs/r_1/reset {"dropSignals":false,"from":"~start","keepDone":false}
+exit 0
+1|{"ok":true,"run":{"id":"r_1","status":"queued"}}
+$ workflow reset r_1 --from ~start --next-key a#0 --next-key b#0 --keep-done --drop-signals --attempt 2 --generation 5
+> POST /runs/r_1/reset {"attempt":2,"dropSignals":true,"from":"~start","generation":5,"keepDone":true,"nextKey":["a#0","b#0"]}
+exit 0
+1|reset: r_1 is queued
+$ workflow reset r_4 --from ~start
+> POST /runs/r_4/reset {"dropSignals":false,"from":"~start","keepDone":false}
+exit 1
+2|workflow: admin API: HTTP 404 not_found: no such thing
+$ workflow reset
+exit 2
+2|workflow: reset takes one run id
+2|run 'workflow help' for usage
+$ workflow reset r_1
+exit 2
+2|workflow: reset needs --from (a call key, ~start or ~body)
+2|run 'workflow help' for usage
+$ workflow reset r_1 r_2 --from ~start
+exit 2
+2|workflow: reset takes one run id
+2|run 'workflow help' for usage
+
+# pauses
+$ workflow pause --queue mail
+> POST /pause {"queue":"mail"}
+exit 0
+1|pause: queue mail
+$ workflow --json pause --queue mail
+> POST /pause {"queue":"mail"}
+exit 0
+1|{"ok":true}
+$ workflow pause --flow order
+> POST /pause {"flow":"order"}
+exit 0
+1|pause: flow order
+$ workflow pause --default
+> POST /pause {"default":true}
+exit 0
+1|pause: the default queue
+$ workflow pause
+exit 2
+2|workflow: pause takes exactly one of --queue, --flow or --default
+2|run 'workflow help' for usage
+$ workflow pause x --queue mail
+exit 2
+2|workflow: pause takes exactly one of --queue, --flow or --default
+2|run 'workflow help' for usage
+$ workflow pause --queue mail --flow order
+exit 2
+2|workflow: pause takes exactly one of --queue, --flow or --default
+2|run 'workflow help' for usage
+$ workflow unpause --queue mail
+> POST /resume {"queue":"mail"}
+exit 0
+1|unpause: queue mail
+$ workflow --json unpause --queue mail
+> POST /resume {"queue":"mail"}
+exit 0
+1|{"ok":true}
+$ workflow unpause --flow order
+> POST /resume {"flow":"order"}
+exit 0
+1|unpause: flow order
+$ workflow unpause --default
+> POST /resume {"default":true}
+exit 0
+1|unpause: the default queue
+$ workflow unpause
+exit 2
+2|workflow: unpause takes exactly one of --queue, --flow or --default
+2|run 'workflow help' for usage
+$ workflow unpause x --queue mail
+exit 2
+2|workflow: unpause takes exactly one of --queue, --flow or --default
+2|run 'workflow help' for usage
+
+# schedules
+$ workflow schedule order nightly
+> GET /schedules/order/nightly
+exit 0
+1|FLOW   NAME     CRON       ZONE  NEXT  PAUSED  LAST RUN
+1|order  nightly  0 3 * * *  -     -     false   -
+$ workflow --json schedule order nightly
+> GET /schedules/order/nightly
+exit 0
+1|{"flow":"order","name":"nightly","expr":"0 3 * * *"}
+$ workflow schedule order nightly show
+> GET /schedules/order/nightly
+exit 0
+1|FLOW   NAME     CRON       ZONE  NEXT  PAUSED  LAST RUN
+1|order  nightly  0 3 * * *  -     -     false   -
+$ workflow schedule order nightly pause
+> POST /schedules/order/nightly/pause {}
+exit 0
+1|pause: order/nightly
+$ workflow --json schedule order nightly pause
+> POST /schedules/order/nightly/pause {}
+exit 0
+1|{"ok":true}
+$ workflow schedule order nightly resume
+> POST /schedules/order/nightly/resume {}
+exit 0
+1|resume: order/nightly
+$ workflow schedule order nightly delete
+> DELETE /schedules/order/nightly {}
+exit 0
+1|delete: order/nightly
+$ workflow schedule order nightly explode
+exit 2
+2|workflow: schedule: "explode" is not show, pause, resume or delete
+2|run 'workflow help' for usage
+$ workflow schedule order daily
+> GET /schedules/order/daily
+exit 1
+2|workflow: admin API: HTTP 404 not_found: no such thing
+$ workflow schedule order daily pause
+> POST /schedules/order/daily/pause {}
+exit 1
+2|workflow: admin API: HTTP 404 not_found: no such thing
+$ workflow schedule order
+exit 2
+2|workflow: schedule takes a flow, a name and an optional pause, resume or delete
+2|run 'workflow help' for usage
+$ workflow schedule order nightly pause now
+exit 2
+2|workflow: schedule takes a flow, a name and an optional pause, resume or delete
+2|run 'workflow help' for usage
+$ workflow trigger order nightly
+> POST /schedules/order/nightly/trigger {}
+exit 0
+1|started r_9
+$ workflow --json trigger order nightly
+> POST /schedules/order/nightly/trigger {}
+exit 0
+1|{"ok":true,"run":"r_9"}
+$ workflow trigger order daily
+> POST /schedules/order/daily/trigger {}
+exit 1
+2|workflow: admin API: HTTP 404 not_found: no such thing
+$ workflow trigger order
+exit 2
+2|workflow: trigger takes a flow and a schedule name
+2|run 'workflow help' for usage
+$ workflow trigger order nightly now
+exit 2
+2|workflow: trigger takes a flow and a schedule name
+2|run 'workflow help' for usage
+
+# versions
+$ workflow version show order
+> GET /flows/order/version
+exit 0
+1|order: new runs start on version 2 (ramp), 10% on version 3
+1|  2026-12-01T09:00:00Z ops: current 2 ramp 3 at 10%
+1|  2026-11-01T09:00:00Z -: current 2 ramp 0 at 0%
+$ workflow --json version show order
+> GET /flows/order/version
+exit 0
+1|{"flow":"order","mode":"ramp","current":2,"ramp":3,"rampPct":10,"nodes":[{"node":"a"}],
+1|"log":[{"at":"2026-12-01T09:00:00Z","by":"ops","current":2,"ramp":3,"rampPct":10},{"at":"2026-11-01T09:00:00Z","current":2}]}
+$ workflow version show mail
+> GET /flows/mail/version
+exit 0
+1|mail: new runs start on version 1 (follow)
+$ workflow version show late
+> GET /flows/late/version
+exit 1
+2|workflow: admin API: HTTP 404 not_found: no such thing
+$ workflow version show order 1
+exit 2
+2|workflow: version show takes only a flow
+2|run 'workflow help' for usage
+$ workflow version set order 2
+> POST /flows/order/version {"mode":"set","version":2}
+> GET /flows/order/version
+exit 0
+1|order: new runs start on version 2 (ramp), 10% on version 3
+1|  2026-12-01T09:00:00Z ops: current 2 ramp 3 at 10%
+1|  2026-11-01T09:00:00Z -: current 2 ramp 0 at 0%
+$ workflow --json version set order 2
+> POST /flows/order/version {"mode":"set","version":2}
+> GET /flows/order/version
+exit 0
+1|{"flow":"order","mode":"ramp","current":2,"ramp":3,"rampPct":10,"nodes":[{"node":"a"}],
+1|"log":[{"at":"2026-12-01T09:00:00Z","by":"ops","current":2,"ramp":3,"rampPct":10},{"at":"2026-11-01T09:00:00Z","current":2}]}
+$ workflow version set order
+exit 2
+2|workflow: version set takes a flow and a version
+2|run 'workflow help' for usage
+$ workflow version set order 0
+exit 2
+2|workflow: version "0" is not a version number
+2|run 'workflow help' for usage
+$ workflow version set order 1 2 3
+exit 2
+2|workflow: version set takes a flow and a version
+2|run 'workflow help' for usage
+$ workflow version set late 2
+> POST /flows/late/version {"mode":"set","version":2}
+> GET /flows/late/version
+exit 0
+2|version set: done, but reading the flow back failed: admin API: HTTP 404 not_found: no such thing
+$ workflow version set lost 2
+> POST /flows/lost/version {"mode":"set","version":2}
+exit 1
+2|workflow: admin API: HTTP 404 not_found: no such thing
+$ workflow version ramp order 3 10
+> POST /flows/order/version {"mode":"ramp","pct":10,"version":3}
+> GET /flows/order/version
+exit 0
+1|order: new runs start on version 2 (ramp), 10% on version 3
+1|  2026-12-01T09:00:00Z ops: current 2 ramp 3 at 10%
+1|  2026-11-01T09:00:00Z -: current 2 ramp 0 at 0%
+$ workflow version ramp order 3 0
+> POST /flows/order/version {"mode":"ramp","pct":0,"version":3}
+> GET /flows/order/version
+exit 0
+1|order: new runs start on version 2 (ramp), 10% on version 3
+1|  2026-12-01T09:00:00Z ops: current 2 ramp 3 at 10%
+1|  2026-11-01T09:00:00Z -: current 2 ramp 0 at 0%
+$ workflow version ramp order 3
+exit 2
+2|workflow: version ramp takes a flow, a version and a percent
+2|run 'workflow help' for usage
+$ workflow version ramp order three 10
+exit 2
+2|workflow: version "three" is not a version number
+2|run 'workflow help' for usage
+$ workflow version ramp order 3 101
+exit 2
+2|workflow: percent "101" is not 0 to 100
+2|run 'workflow help' for usage
+$ workflow version follow order
+> POST /flows/order/version {"mode":"follow"}
+> GET /flows/order/version
+exit 0
+1|order: new runs start on version 2 (ramp), 10% on version 3
+1|  2026-12-01T09:00:00Z ops: current 2 ramp 3 at 10%
+1|  2026-11-01T09:00:00Z -: current 2 ramp 0 at 0%
+$ workflow version follow order 1
+exit 2
+2|workflow: version follow takes only a flow
+2|run 'workflow help' for usage
+$ workflow version drop order
+exit 2
+2|workflow: version: "drop" is not show, set, ramp or follow
+2|run 'workflow help' for usage
+$ workflow version
+exit 2
+2|workflow: version takes show, set, ramp or follow, then a flow
+2|run 'workflow help' for usage
+$ workflow version show
+exit 2
+2|workflow: version takes show, set, ramp or follow, then a flow
+2|run 'workflow help' for usage
