@@ -5,14 +5,10 @@ import (
 	"time"
 )
 
-// SchemaVersion is the version of the saved format this package knows: every
-// field of Record, ResetRequest, BeginRequest and Settlement. A store that
-// declares an older one (Schemer) is never sent a field it would drop.
+// SchemaVersion is the version of the saved format this package writes. A run
+// keeps the version it was created under (RunState.Schema). The number is only
+// recorded: nothing compares it when a run is read.
 const SchemaVersion = 1
-
-// Schemer is an optional interface of a store: the format version it keeps.
-// A store without it keeps version 1, the set v0.3.0 released.
-type Schemer interface{ Schema() int }
 
 // Record is one saved call, or one kept signal. A pass finds it by Key; it
 // is saved as running before its work starts, so after a crash a running
@@ -42,7 +38,6 @@ type Record struct {
 	NoEffect    bool         `json:"noEffect,omitempty"`    // a Do whose action changes nothing outside the run, or a Call whose child told that nothing of it stands: nothing to undo or repeat
 	Detached    bool         `json:"detached,omitempty"`    // a Call or Spawn whose children outlive the parent
 	Compensates string       `json:"compensates,omitempty"` // the key of the call this one undoes
-	Beat        []byte       `json:"beat,omitempty"`        // reserved for an action's heartbeat
 	Reclaims    int          `json:"reclaims,omitempty"`    // how often a claim found it running after a lost lease
 	Codec       string       `json:"codec,omitempty"`       // the codec of Canon and Input, and of Output unless OutCodec names another
 	OutCodec    string       `json:"outCodec,omitempty"`

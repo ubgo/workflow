@@ -41,6 +41,10 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `lib/ratelimit`: the function `Take` that a flow calls is `Hold`, and the method `Limit.Wait`, which never waited, is `Limit.TryTake`. A run under way goes on: the ids of its saved calls are the same. `Option` is a `func(*Limit)`.
 - `undo`: `UndoPlan` is `Preview`.
 
+### Removed
+
+- `journal.Schemer`, which nothing asked for, and `journal.Record.Beat`, which nothing set.
+
 ### Fixed
 
 - After a reset, a `Spawn` whose last input alone could not be read by its flow had already started the other children before the parent stopped as `changed`. Now none starts, as without a reset.

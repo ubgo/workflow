@@ -187,8 +187,6 @@ type Standing struct {
 	// or "" when none speaks for it.
 	Word Undone
 	By   string // the call that is that compensation, by its path; "" without a Word
-
-	running bool // Live, and a pass has it
 }
 
 // Standings calls yield for all that stands or may in the run and in every run
@@ -216,7 +214,7 @@ func standings(read ReadRun, run RunID, at string, above word, stops bool, yield
 	}
 	stops = stops || v.CancelAsked
 	if v.Status.live() {
-		if err := yield(Standing{Run: run, Path: at, Live: true, Stopping: stops, running: v.Status == RunRunning}); err != nil {
+		if err := yield(Standing{Run: run, Path: at, Live: true, Stopping: stops}); err != nil {
 			return err
 		}
 	}

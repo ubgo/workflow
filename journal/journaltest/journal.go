@@ -186,7 +186,6 @@ func everyRecordFieldComesBack(s storeCase) {
 		NoEffect:    true,
 		Detached:    true,
 		Compensates: "a#0",
-		Beat:        []byte("beat"),
 		Reclaims:    2,
 		Codec:       "json",
 		InputFP:     "sha256:00",

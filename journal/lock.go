@@ -22,7 +22,7 @@ type RunLock interface {
 	Settle(ctx context.Context, lease Lease, s Settlement) ([]Change, error)
 }
 
-// BeginRequest is one Begin. Fields may be added; see Schemer.
+// BeginRequest is one Begin. Fields may be added.
 type BeginRequest struct {
 	Run         RunID
 	Flow        string

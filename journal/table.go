@@ -84,7 +84,7 @@ type GroupState struct {
 
 // RunState is everything a Store keeps about one run.
 type RunState struct {
-	Schema        int                    `json:"schema"`
+	Schema        int                    `json:"schema"` // the SchemaVersion it was created under: recorded, never compared
 	Run           RunID                  `json:"run"`
 	Flow          string                 `json:"flow"`
 	Key           string                 `json:"key,omitempty"`
