@@ -151,22 +151,30 @@ func (b *heard) more(ctx context.Context, counter *int, n int) bool {
 	return b.news.within(ctx, invEndLimit, func() bool { return count() >= from+n }) && ctx.Err() == nil
 }
 
+// invOverlap is how many looks of the workers a stalled call stays after it lost
+// its run, so that the pass that has the run now makes its calls meanwhile: two
+// calls at once are what the test must be able to see.
+const invOverlap = 60
+
 // outlast waits until the lease a call of run began under is surely over: it was
-// renewed six times, a third of a lease apart, or a claim took the run or ended
-// it. A run whose pass was told to stop may be one no claim takes, a cancelled one
-// for example: then until the workers have looked 30 times since. It reports
-// false when none of this came; the end of the round ends it too.
+// renewed six times, a third of a lease apart, or the call lost its run, since a
+// claim took the run or ended it, or its pass was told to stop. After a loss it
+// waits for invOverlap more looks. It reports false when none of this came; the
+// end of the round ends it too.
 func (b *heard) outlast(round, call context.Context, run workflow.RunID) bool {
 	b.mu.Lock()
-	renewed, taken, stopped := b.renewed[run], b.taken[run], -1
+	renewed, taken, lost := b.renewed[run], b.taken[run], -1
 	b.mu.Unlock()
 	return b.news.within(round, invEndLimit, func() bool {
 		b.mu.Lock()
 		defer b.mu.Unlock()
-		if stopped < 0 && call.Err() != nil {
-			stopped = b.claims
+		if lost < 0 && (call.Err() != nil || b.taken[run] > taken) {
+			lost = b.claims
 		}
-		return b.renewed[run] >= renewed+6 || b.taken[run] > taken || stopped >= 0 && b.claims >= stopped+30
+		if lost >= 0 {
+			return b.claims >= lost+invOverlap
+		}
+		return b.renewed[run] >= renewed+6
 	}) || round.Err() != nil
 }
 
