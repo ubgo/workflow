@@ -87,10 +87,12 @@ func (b *till) act(what string) provider {
 // TestARefundByAChildInARace: orders charge a card, call a packer whose parcels
 // fail, and give the card back through a child, which may fail before or after it
 // did. Three workers run them on short leases; some are cut off in the middle and
-// lose their runs to another; and operators reset, resume and cancel the parcels,
-// the refund and the order all the while. For each order the card is charged under
-// one key and given back under one, whatever happens, and nothing an operator asks
-// for after the refund was called brings a parcel or the charge back.
+// lose their runs to another; and operators reset, resume and cancel the parcels
+// and the refund, and reset the order, all the while. Nobody cancels an order: it
+// would never come to its refund. Then each refund is brought to its end, so that
+// for each order the card is charged under one key and given back under one,
+// whatever happened; and nothing an operator asks for after the refund was called
+// brings a parcel or the charge back.
 func TestARefundByAChildInARace(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		orders := 16
@@ -177,12 +179,14 @@ func TestARefundByAChildInARace(t *testing.T) {
 		count := map[string]int{}
 		var wg sync.WaitGroup
 		begun := time.Now()
+		var handles []workflow.Handle[string]
 		for n := range orders {
 			name := fmt.Sprintf("o%d", n)
 			h, err := order.Start(ctx, ops, name)
 			if err != nil {
 				t.Fatal(err)
 			}
+			handles = append(handles, h)
 			for p := range 2 {
 				wg.Add(1)
 				go func() {
@@ -214,13 +218,26 @@ func TestARefundByAChildInARace(t *testing.T) {
 			}
 		}
 		wg.Wait()
+		again := 0
+		for n, h := range handles {
+			tries, err := payBack(ctx, ops, h)
+			if err != nil {
+				t.Errorf("o%d: its refund came to no end: %v", n, err)
+			}
+			again += tries
+		}
 		t.Logf("%v for %d orders", time.Since(begun).Round(time.Millisecond), orders)
 		bank.mu.Lock()
 		defer bank.mu.Unlock()
-		for k, n := range bank.acts {
-			if !strings.HasSuffix(k, "ship") && n != 1 {
-				t.Errorf("%s: acted under %d keys", k, n)
+		for n := range orders {
+			for _, what := range []string{"charge", "void"} { // one that never came has no line in acts
+				k := fmt.Sprintf("o%d %s", n, what)
+				if got := bank.acts[k]; got != 1 {
+					t.Errorf("%s: acted under %d keys, want one", k, got)
+				}
 			}
+		}
+		for k, n := range bank.acts {
 			count["acted: "+k[strings.IndexByte(k, ' ')+1:]] += n
 		}
 		for _, c := range cuts {
@@ -230,15 +247,54 @@ func TestARefundByAChildInARace(t *testing.T) {
 		}
 		reached := []string{"acted: void", "passes cut off", "parcel-reset refused by the rule", "order-reset refused by the rule"}
 		if e.Name == "postgres" { // enough orders for the rest too
-			reached = append(reached, "acted: ship", "parcel-reset let through", "parcel-resume refused by the rule", "refund-reset let through", "order-again let through")
+			reached = append(reached, "acted: ship", "parcel-reset let through", "parcel-resume refused by the rule", "refund-reset let through", "refund-cancel let through", "order-again let through")
 		}
 		for _, k := range reached {
 			if count[k] == 0 {
 				t.Errorf("no %q: the test did not reach what it is for", k)
 			}
 		}
-		t.Logf("%s: %d asked of the bank, %v", e.Name, bank.asks, count)
+		t.Logf("%s: %d asked of the bank, %d refunds asked for again at the end, %v", e.Name, bank.asks, again, count)
 	})
+}
+
+// payBack brings the refund of an order to its end, now that no operator comes any
+// more: while it has not worked, it is asked for again, and tries says how often.
+// The workers are still cut off meanwhile.
+func payBack(ctx context.Context, ops *engine.Engine, h workflow.Handle[string]) (tries int, err error) {
+	const most = 100 // each works with a chance of about four in nine
+	for ; ; tries++ {
+		_, err := h.Result(ctx)
+		var ended *workflow.RunError
+		if !errors.As(err, &ended) {
+			return tries, fmt.Errorf("the order came to %w, want it failed", err)
+		}
+		order, err := history.Read(ctx, ops.Backend(), h.Ref())
+		if err != nil {
+			return tries, err
+		}
+		if order.Status != journal.RunFailed {
+			return tries, fmt.Errorf("the order is %s, want it failed: %w", order.Status, ended)
+		}
+		for _, l := range order.Children {
+			if l.Record != "refund#0" {
+				continue
+			}
+			back, err := history.Read(ctx, ops.Backend(), workflow.RunRef{ID: l.Run})
+			if err != nil {
+				return tries, err
+			}
+			if back.Status == journal.RunDone {
+				return tries, nil
+			}
+		}
+		if tries == most {
+			return tries, fmt.Errorf("asked for %d times: %w", tries, ended)
+		}
+		if err := ops.Reset(ctx, h.Ref(), journal.ResetRequest{From: "refund#0"}); err != nil {
+			return tries, fmt.Errorf("asked for again: %w", err)
+		}
+	}
 }
 
 // operate does one thing an operator may do to a run of the order. after says
@@ -264,7 +320,7 @@ func operate(ctx context.Context, ops *engine.Engine, id workflow.RunID, r *rand
 		return ops.Reset(ctx, workflow.RunRef{ID: v.Run}, journal.ResetRequest{From: from})
 	}
 	pick := func(keys ...string) string { return keys[r.IntN(len(keys))] }
-	switch n := r.IntN(12); {
+	switch n := r.IntN(14); {
 	case n < 5: // a parcel
 		p, ok := child(order, "packers#0")
 		if !ok {
@@ -292,7 +348,25 @@ func operate(ctx context.Context, ops *engine.Engine, id workflow.RunID, r *rand
 			return "", false, nil
 		}
 		return "order-reset of " + string(id), called, reset(order, pick(journal.FromStart, "charge#0", "packers#0"))
-	default:
+	case n < 12:
 		return "order-again of " + string(id), false, reset(order, "refund#0")
+	case n < 13:
+		p, ok := child(order, "packers#0")
+		if !ok {
+			return "", false, nil
+		}
+		k, ok := child(p, "parcels#0")
+		if !ok || r.IntN(4) != 0 { // it is over then, and no reset of it says anything more
+			return "", false, nil
+		}
+		return "parcel-cancel of " + string(k.Run), false, ops.Cancel(ctx, workflow.RunRef{ID: k.Run})
+	default:
+		// One cancelled before it did anything gave nothing back, and the order may
+		// be reset over it: then after says nothing.
+		b, ok := child(order, "refund#0")
+		if !ok || b.Attempt == 1 && len(b.Records) == 0 {
+			return "", false, nil
+		}
+		return "refund-cancel of " + string(b.Run), false, ops.Cancel(ctx, workflow.RunRef{ID: b.Run})
 	}
 }
