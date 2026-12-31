@@ -117,7 +117,9 @@ const FlowName = "workflow.undo"
 // reset made again under a new key (ResetRequest.NextKey) is a second effect. An effect
 // that a done compensation gave back (workflow.Compensating) is not undone again. The
 // compensation of a Call gave back what the last attempt of its child did, so
-// what the child's earlier attempts did is undone. A dry run is refused with
+// what the child's earlier attempts did is undone. A compensation made after a
+// reset also gave back what the call did before it, when the call was asked for
+// again under the same key and refused. A dry run is refused with
 // workflow.ErrMisuse: its effects never happened.
 //
 // Run refuses with ErrNotCovered, before undoing anything, a success of an

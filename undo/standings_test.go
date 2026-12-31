@@ -70,6 +70,7 @@ func TestUndoFollowsWhatAWordSpeaksFor(t *testing.T) {
 		v.Attempt = 2
 		v.Past = append(v.Past, journal.Stretch{Instance: v.Instance, Generation: 1, Attempt: 1, Records: recs, Called: true, BodyKey: "b", BodyEnd: journal.BodyUnknown})
 	}
+	again := func(r journal.Record) journal.Record { r.Attempt = 2; return r }
 	for name, c := range map[string]struct {
 		refund string // what became of the order's compensation of pay; "" for none
 		set    func(x *tree)
@@ -120,6 +121,37 @@ func TestUndoFollowsWhatAWordSpeaksFor(t *testing.T) {
 			set: func(x *tree) {
 				past(&x.pay, did("pay", "charge", "done", 1))
 				x.pay.Records = append(x.pay.Records, did("pay", "charge", "done", 2))
+			},
+		},
+		"a charge that the last attempt was refused under its key": {
+			refund: "done",
+			set: func(x *tree) {
+				past(&x.pay, did("pay", "charge", "done", 1))
+				x.pay.Records = append(x.pay.Records, again(did("pay", "charge", "no", 2)))
+			},
+		},
+		"the same, and nobody knows of the refund": {
+			refund: "?",
+			set: func(x *tree) {
+				past(&x.pay, did("pay", "charge", "done", 1))
+				x.pay.Records = append(x.pay.Records, again(did("pay", "charge", "no", 2)))
+			},
+			keys: []string{"pay#0/a1/charge#0"},
+		},
+		"a charge that the last attempt was refused under another key": {
+			refund: "done",
+			set: func(x *tree) {
+				past(&x.pay, did("pay", "charge", "done", 1))
+				x.pay.Declines = map[string]int{"pay/charge": 1}
+				x.pay.Records = append(x.pay.Records, again(did("pay", "charge", "no", 2)))
+			},
+			undone: []string{"pay#0/a1/charge#0"},
+		},
+		"a job that was refused under its key in its last attempt": {
+			refund: "done",
+			set: func(x *tree) {
+				x.card.Past = []journal.Stretch{{Instance: "card", Generation: 1, Attempt: 1, BodyKey: "b", BodyEnd: journal.BodyDone, BodyKeyed: true}}
+				x.card.Attempt, x.card.BodyKey, x.card.BodyEnd, x.card.BodyKeyed = 2, "b", journal.BodyNo, true
 			},
 		},
 		"the same key twice in an ended generation": {

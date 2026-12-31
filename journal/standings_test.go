@@ -22,6 +22,11 @@ func TestStandsReadsOneRun(t *testing.T) {
 	refund := does("u#0", "i/u", undoes("a#0"))
 	lost := func(r *Record) { r.Status, r.Definite = StatusFailed, false }
 	second := func(r *Record) { r.Attempt = 2 }
+	third := func(r *Record) { r.Attempt = 3 }
+	refused := func(r *Record) { r.Status = StatusFailed }
+	unread := func(r *Record) { r.KeyUse = KeyUnread }
+	open := func(r *Record) { r.KeyUse = KeyOpen }
+	run := kind(KindRun)
 	body := func(end BodyEnd, called bool) Stretch {
 		return Stretch{Instance: "i", Generation: 1, Attempt: 1, BodyKey: "b", BodyEnd: end, Called: called}
 	}
@@ -45,6 +50,32 @@ func TestStandsReadsOneRun(t *testing.T) {
 			Past: []Stretch{{Attempt: 1, Records: []Record{does("a#0", "i/a", keyed, lost)}}}}, ""},
 		"a no answers for an unkeyed try only where it was one key": {View{Attempt: 2, Records: []Record{does("a#0", "i/a", second, func(r *Record) { r.Status = StatusFailed })},
 			Past: []Stretch{{Attempt: 1, Records: []Record{does("a#0", "i/a", lost)}}}}, "a#0 unknown"},
+		"refused under its key, then given back": {View{Attempt: 2, Records: []Record{does("a#0", "i/a", second, keyed, refused), does("u#0", "i/u", undoes("a#0"), second)},
+			Past: []Stretch{{Attempt: 1, Records: []Record{does("a#0", "i/a", keyed)}}}}, "a#0 done given back"},
+		"refused twice under its key, then given back": {View{Attempt: 3, Records: []Record{does("a#0", "i/a", third, keyed, refused), does("u#0", "i/u", undoes("a#0"), third)},
+			Past: []Stretch{{Attempt: 1, Records: []Record{does("a#0", "i/a", keyed)}}, {Attempt: 2, Records: []Record{does("a#0", "i/a", second, keyed, refused)}}}}, "a#0 done given back"},
+		"refused at another place, then given back there": {View{Attempt: 2, Records: []Record{does("a#1", "i/a", second, keyed, refused), does("u#0", "i/u", undoes("a#1"), second)},
+			Past: []Stretch{{Attempt: 1, Records: []Record{does("a#0", "i/a", keyed)}}}}, "a#0 done given back"},
+		"lost, refused before it read the key, then given back": {View{Attempt: 2, Records: []Record{does("a#0", "i/a", second, keyed, refused, unread), does("u#0", "i/u", undoes("a#0"), second)},
+			Past: []Stretch{{Attempt: 1, Records: []Record{does("a#0", "i/a", keyed, lost, open)}}}}, "a#0 unknown given back"},
+		"refused, and nobody knows of the refund": {View{Attempt: 2, Records: []Record{does("a#0", "i/a", second, keyed, refused), does("u#0", "i/u", undoes("a#0"), second, lost)},
+			Past: []Stretch{{Attempt: 1, Records: []Record{does("a#0", "i/a", keyed)}}}}, "a#0 done"},
+		"refused, and the refund was refused": {View{Attempt: 2, Records: []Record{does("a#0", "i/a", second, keyed, refused), does("u#0", "i/u", undoes("a#0"), second, refused)},
+			Past: []Stretch{{Attempt: 1, Records: []Record{does("a#0", "i/a", keyed)}}}}, "a#0 done"},
+		"done again under its key, then given back": {View{Attempt: 2, Records: []Record{does("a#0", "i/a", second, keyed), does("u#0", "i/u", undoes("a#0"), second)},
+			Past: []Stretch{{Attempt: 1, Records: []Record{does("a#0", "i/a", keyed)}}}}, "a#0 done given back, a#0 done given back reached"},
+		"done again under another key, then given back": {View{Attempt: 2, Declines: map[string]int{"i/a": 1}, Records: []Record{does("a#0", "i/a", second, keyed), does("u#0", "i/u", undoes("a#0"), second)},
+			Past: []Stretch{{Attempt: 1, Records: []Record{does("a#0", "i/a", keyed)}}}}, "a#0 done given back, a#0 done"},
+		"refused under another key, then given back": {View{Attempt: 2, Declines: map[string]int{"i/a": 1}, Records: []Record{does("a#0", "i/a", second, keyed, refused), does("u#0", "i/u", undoes("a#0"), second)},
+			Past: []Stretch{{Attempt: 1, Records: []Record{does("a#0", "i/a", keyed)}}}}, "a#0 done"},
+		"refused in another generation, then given back": {View{Attempt: 2, Instance: "j", Records: []Record{does("a#0", "i/a", second, keyed, refused), does("u#0", "i/u", undoes("a#0"), second)},
+			Past: []Stretch{{Attempt: 1, Instance: "i", Records: []Record{does("a#0", "i/a", keyed)}}}}, "a#0 done"},
+		"a Run that was refused after a reset, then given back": {View{Attempt: 2, Records: []Record{does("a#0", "", second, run, refused), does("u#0", "i/u", undoes("a#0"), second)},
+			Past: []Stretch{{Attempt: 1, Records: []Record{does("a#0", "", run)}}}}, "a#0 done given back"},
+		"a Run that was done twice and then refused: nobody knows which was given back": {View{Attempt: 3, Records: []Record{does("a#0", "", third, run, refused), does("u#0", "i/u", undoes("a#0"), third)},
+			Past: []Stretch{{Attempt: 1, Records: []Record{does("a#0", "", run)}}, {Attempt: 2, Records: []Record{does("a#0", "", second, run)}}}}, "a#0 done, a#0 done"},
+		"a Run that was done again after a reset, then given back": {View{Attempt: 2, Records: []Record{does("a#0", "", second, run), does("u#0", "i/u", undoes("a#0"), second)},
+			Past: []Stretch{{Attempt: 1, Records: []Record{does("a#0", "", run)}}}}, "a#0 done given back, a#0 done"},
 		"a body that was done twice with no key":          {View{Attempt: 2, BodyKey: "b", BodyEnd: BodyDone, Past: []Stretch{body(BodyDone, false)}}, "body done, body done"},
 		"a body that was done, then one that only called": {View{Attempt: 2, BodyKey: "b", Records: []Record{does("s#0", "", func(r *Record) { r.Kind = KindSleep })}, Past: []Stretch{body(BodyDone, false)}}, "body done"},
 		"a body that sent its key, unknown, then one that only called": {View{Attempt: 2, BodyKey: "b", Records: []Record{does("s#0", "", func(r *Record) { r.Kind = KindWait })},

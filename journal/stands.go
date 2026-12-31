@@ -295,9 +295,12 @@ func (w standingWalk) own(id RunID, v View, at string, above compensationClaim) 
 
 // claimBelow is the claim on what call r of stretch s did, when above is the
 // claim on the run, which is at the path at: the run's own compensation of the
-// call, or else the one above, which covers the last attempt only.
+// call, or else the one above, which covers what the last attempt did (sameWork).
 func (v View) claimBelow(r Record, s Stretch, at string, above compensationClaim) compensationClaim {
-	last := s.Attempt == v.Attempt
+	last, sure := v.sameWork(r, s).isOfAttempt(v.Attempt)
+	if last && !sure && above.made && !above.inherited {
+		above.uncertain = true
+	}
 	switch {
 	case last && above.inherited:
 		return above
@@ -338,9 +341,12 @@ func (s Stretch) record(key string) Record {
 // r, a record of its stretch s, whatever became of it. What it counted as given
 // back its caller did not hear of, so no claim of the caller covers it.
 func (v View) hasTriedToUndo(r Record, s Stretch) bool {
+	work := v.sameWork(r, s)
 	return slices.ContainsFunc(v.stretches(), func(x Stretch) bool {
-		return x.Instance == s.Instance && r.Attempt <= x.Attempt && x.Attempt <= s.Attempt &&
-			slices.ContainsFunc(x.Records, func(c Record) bool { return c.Compensates == r.Key && r.Key != "" })
+		return slices.ContainsFunc(x.Records, func(c Record) bool {
+			speaks, _ := work.isUndoneBy(c, x)
+			return speaks
+		})
 	})
 }
 

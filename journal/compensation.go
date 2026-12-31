@@ -80,15 +80,115 @@ func (v View) ofGeneration(instance string) []compensation {
 	return v.compensations(func(_ Record, s Stretch) bool { return s.Instance == instance })
 }
 
-// compensationsOf are the compensations of effect e, a record of stretch s: those
-// made from the attempt that made it to the one it ended in.
+// compensationsOf are the compensations that speak for effect e, a record of stretch s
+// (sameWork). Where nobody can say which of several tries one gave back, it is unknown.
 func (v View) compensationsOf(e Record, s Stretch) []compensation {
 	if !e.isEffect() || e.Key == "" {
 		return nil
 	}
-	return v.compensations(func(c Record, x Stretch) bool {
-		return c.Compensates == e.Key && x.Instance == s.Instance && e.Attempt <= x.Attempt && x.Attempt <= s.Attempt
+	work, unsure := v.sameWork(e, s), map[string]bool{}
+	out := v.compensations(func(c Record, x Stretch) bool {
+		speaks, sure := work.isUndoneBy(c, x)
+		if speaks && !sure {
+			unsure[c.requestName()] = true
+		}
+		return speaks
 	})
+	for i, u := range out {
+		if unsure[u.requestName()] {
+			out[i].state = UndoneUnknown
+		}
+	}
+	return out
+}
+
+// tryOf is one try of a piece of work, as an attempt holds it.
+type tryOf struct {
+	call Record // the zero Record for a body
+	in   Stretch
+	sure bool // it is known to be about the very same effect
+}
+
+// workTries are the tries of one piece of work, over the attempts of a generation.
+type workTries []tryOf
+
+// sameWork is what stretch s holds as record e (the zero Record: its body), with the
+// tries of later attempts that stand for the same work: what is said of one of those is
+// said of e too. This is the one test of how far a compensation reaches back over a
+// reset. A later try is one when both had the same key, so they are one effect; or when
+// no key matches them and the later one ended on a definite no, since the flow was then
+// told of the older one. If the flow could mean another try as well, it is not sure.
+func (v View) sameWork(e Record, s Stretch) workTries {
+	out := workTries{{e, s, true}}
+	for _, x := range v.stretches() {
+		if x.Instance != s.Instance || x.Attempt <= s.Attempt || x.Pruned != nil {
+			continue
+		}
+		if e.Key == "" {
+			if s.BodyKey == "" || x.BodyKey != s.BodyKey || x.Called {
+				continue
+			}
+			if keyed := s.BodyKeyed && x.BodyKeyed; keyed || x.BodyEnd == BodyNo {
+				out = append(out, tryOf{in: x, sure: keyed || v.triesBefore(e, x) == 1})
+			}
+			continue
+		}
+		for _, r := range x.Records {
+			if !e.isEffect() || r.Kind != e.Kind || r.Attempt <= e.Attempt || r.StoodName() != e.StoodName() {
+				continue
+			}
+			switch {
+			case r.hasMatchedKey() && e.hasMatchedKey():
+				if x.SentKey(r) == s.SentKey(e) {
+					out = append(out, tryOf{r, x, true})
+				}
+			case r.Status == StatusFailed && r.Definite && (e.Status == StatusDone || !r.Keyed || r.KeyUse == KeyUnread):
+				out = append(out, tryOf{r, x, !r.Unsure && v.triesBefore(r, x) == 1})
+			}
+		}
+	}
+	return out
+}
+
+// triesBefore counts the attempts before that of call r, in stretch x, or of its body,
+// in which the same work was done or may have been.
+func (v View) triesBefore(r Record, x Stretch) int {
+	made := map[int]bool{}
+	for _, s := range v.stretches() {
+		if s.Instance != x.Instance || s.Attempt >= x.Attempt {
+			continue
+		}
+		if end := s.Trace(); r.Key == "" && (end == BodyDone || end == BodyUnknown) {
+			made[s.Attempt] = true
+		}
+		for _, o := range s.Records {
+			if r.Key != "" && o.Kind == r.Kind && o.StoodName() == r.StoodName() && o.isStandingEffect() {
+				made[o.Attempt] = true
+			}
+		}
+	}
+	return len(made)
+}
+
+// isUndoneBy reports whether compensation c of stretch x speaks for the work: it names
+// one of the tries, and was made from the attempt that made that try to the one it ended in.
+func (w workTries) isUndoneBy(c Record, x Stretch) (speaks, sure bool) {
+	for _, t := range w {
+		if t.call.Key != "" && c.Compensates == t.call.Key && x.Instance == t.in.Instance && t.call.Attempt <= x.Attempt && x.Attempt <= t.in.Attempt {
+			return true, t.sure
+		}
+	}
+	return false, false
+}
+
+// isOfAttempt reports whether the attempt holds a try of the work.
+func (w workTries) isOfAttempt(attempt int) (holds, sure bool) {
+	for _, t := range w {
+		if t.in.Attempt == attempt {
+			return true, t.sure
+		}
+	}
+	return false, false
 }
 
 // compensationClaim is what the compensations of a call say of what the call
