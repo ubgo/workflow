@@ -1,7 +1,6 @@
 package workflowvet
 
 import (
-	"fmt"
 	"go/ast"
 	"go/token"
 	"go/types"
@@ -21,8 +20,6 @@ type payload struct {
 	input bool
 	built bool // its call's id is an expression, and the key holds its text
 }
-
-func versioned(d *flowDef) string { return fmt.Sprintf("%s v%d", d.name, d.version) }
 
 // payloads lists every payload type of the package's flows: each version's
 // input and output, the signals it accepts, each call's result, and each
@@ -215,9 +212,4 @@ func (u *unit) feeding(body ast.Node) map[*ast.CallExpr]bool {
 		return true
 	})
 	return out
-}
-
-func basic(t types.Type) bool {
-	_, ok := t.Underlying().(*types.Basic)
-	return ok
 }

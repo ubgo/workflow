@@ -211,3 +211,67 @@ var kid2 = workflow.Define("kid2", func(workflow.Ctx, string) (Res2, error) { re
 		look("after the old body went", r, kid+v2)
 	}
 }
+
+// A version whose body is gone while another one takes over its runs is not
+// gone, and stays in the snapshot: its runs may outlive many releases.
+func TestSnapshotKeepsWhatIsTakenOver(t *testing.T) {
+	flow := func(typ, opts string) string {
+		return `
+type In struct { ` + typ + ` }
+var F = workflow.Define("f", func(workflow.Ctx, In) (int, error) { return 0, nil }` + opts + `)`
+	}
+	r := newRelease(t)
+	r.check(flow("A, B string", ""), Options{Update: true})
+	second := flow("A, B string", `, workflow.Version(2), workflow.UpgradeFrom(1)`)
+	for range 2 { // two releases on
+		if got := r.check(second, Options{Update: true}); got != "" {
+			t.Fatalf("version 2 takes over version 1: %q", got)
+		}
+	}
+	third := flow("A string", `, workflow.Version(3), workflow.UpgradeFrom(1)`)
+	if got := r.check(third, Options{Accept: []string{"f v3 in"}}); got != "" {
+		t.Fatalf("accepted: %q", got)
+	}
+	for _, v := range []string{"version 1", "version 2"} {
+		if got := r.check(third, Options{}); !strings.Contains(got, "takes over the runs of "+v) || strings.Contains(got, "this version is gone") {
+			t.Fatalf("version 3 without field B: %q", got)
+		}
+	}
+	apart := flow("A, B string", `, workflow.Version(3), workflow.UpgradeFrom(2)`)
+	if got := r.check(apart, Options{}); !strings.Contains(got, "f v1 in: this version is gone") || strings.Contains(got, "f v2 in: this version is gone") {
+		t.Fatalf("version 3 takes over version 2 only: %q", got)
+	}
+	if got := r.check(apart, Options{Update: true, Accept: []string{"f v1 in"}}); got != "" {
+		t.Fatalf("the end of version 1, accepted: %q", got)
+	}
+	if got := r.check(apart, Options{}); got != "" {
+		t.Fatalf("after it was accepted: %q", got)
+	}
+}
+
+// A difference accepted against a version that is taken over is accepted once,
+// and the next difference is found again. To accept the end of that version is
+// enough on its own.
+func TestSnapshotRemembersWhatWasAccepted(t *testing.T) {
+	flow := func(typ, opts string) string {
+		return `
+type In struct { ` + typ + ` }
+var F = workflow.Define("f", func(workflow.Ctx, In) (int, error) { return 0, nil }` + opts + `)`
+	}
+	const takes = `, workflow.Version(3), workflow.UpgradeFrom(1)`
+	for _, accept := range []string{"f v3 in", "f v1 in"} {
+		r := newRelease(t)
+		r.check(flow("A, B, C string", ""), Options{Update: true})
+		less := flow("A, B string", takes)
+		if got := r.check(less, Options{Update: true, Accept: []string{accept}}); got != "" {
+			t.Fatalf("accepted as %q: %q", accept, got)
+		}
+		if got := r.check(less, Options{}); got != "" {
+			t.Fatalf("accepted as %q before: %q", accept, got)
+		}
+		got := r.check(flow("A string", takes), Options{})
+		if still := strings.Contains(got, "takes over the runs of version 1"); !strings.Contains(got, "field B") || still != (accept == "f v3 in") {
+			t.Fatalf("accepted as %q, then without field B: %q", accept, got)
+		}
+	}
+}
