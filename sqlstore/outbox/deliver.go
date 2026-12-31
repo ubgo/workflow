@@ -32,11 +32,11 @@ func (o *Outbox) claimSQL() string {
 	return o.base.SQL(`
 		UPDATE {outboxes}
 		SET lease_token = ?, lease_until = ?
-		WHERE id IN (
+		WHERE ` + o.base.IDInFree(`
 			SELECT id FROM {outboxes}
 			WHERE status = ? AND flow = ? AND due <= ? AND lease_until < ?
 			ORDER BY due, seq
-			LIMIT ?` + o.base.SkipLocked() + `)`)
+			LIMIT ?`))
 }
 
 // claim takes up to a batch of due entries for this relay, and returns them with the
@@ -143,15 +143,15 @@ func (r *Relay) deliver(ctx context.Context, batch []*entry, token string, lease
 		}
 		if err != nil {
 			if ferr := r.fail(ctx, e, token, err); ferr != nil {
-				return sent, ferr
+				return sent, errors.Join(ferr, r.giveBack(ctx, token))
 			}
 			continue
 		}
-		q := o.base.SQL("DELETE FROM {outboxes} WHERE id = ? AND lease_token = ?")
-		if _, err := o.db.ExecContext(context.WithoutCancel(ctx), q, e.id, token); err != nil {
-			// The run is there. The entry is relayed again after the lease,
-			// and finds it.
-			return sent, fmt.Errorf("outbox: mark entry %s sent: %w", e.id, err)
+		if err := r.write(ctx, "DELETE FROM {outboxes} WHERE id = ? AND lease_token = ?", e.id, token); err != nil {
+			// The run is there. The entry is relayed again and finds it. It goes back
+			// with the rest, or they would wait for the end of the lease.
+			err = fmt.Errorf("outbox: mark entry %s sent: %w", e.id, err)
+			return sent, errors.Join(err, r.giveBack(ctx, token))
 		}
 		sent++
 		if dropped != nil {
@@ -187,10 +187,10 @@ func (r *Relay) fail(ctx context.Context, e *entry, token string, cause error) e
 	}
 	now, nowArgs := o.nowSQL()
 	args := slices.Concat([]any{status, attempts}, nowArgs, []any{int64(r.backoff(attempts)), cause.Error(), e.id, token})
-	_, err := o.db.ExecContext(context.WithoutCancel(ctx), o.base.SQL(`
+	err := r.write(ctx, `
 		UPDATE {outboxes}
 		SET status = ?, attempts = ?, due = `+now+` + ?, last_err = ?, lease_token = NULL, lease_until = 0
-		WHERE id = ? AND lease_token = ?`), args...)
+		WHERE id = ? AND lease_token = ?`, args...)
 	if err != nil {
 		return fmt.Errorf("outbox: record failed entry %s: %w", e.id, err)
 	}
@@ -209,17 +209,23 @@ func (r *Relay) release(ctx context.Context, rest []*entry, token string) error 
 }
 
 // giveBack ends the lease of every entry that has the token, so that any relay takes
-// them at once. ctx may have ended: the write has a time limit of its own.
+// them at once.
 func (r *Relay) giveBack(ctx context.Context, token string) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseTimeout)
-	defer cancel()
-	o := r.o
-	q := o.base.SQL("UPDATE {outboxes} SET lease_token = NULL, lease_until = 0 WHERE lease_token = ?")
-	if _, err := o.db.ExecContext(o.base.Whole(ctx), q, token); err != nil {
+	if err := r.write(ctx, "UPDATE {outboxes} SET lease_token = NULL, lease_until = 0 WHERE lease_token = ?", token); err != nil {
 		return fmt.Errorf("outbox: release claimed entries: %w", err)
 	}
 	return nil
 }
 
-// releaseTimeout bounds the write that hands claimed entries back.
-const releaseTimeout = 5 * time.Second
+// write sends a statement about entries this relay has. It is also sent when ctx has
+// ended, because the relay stops, and has a time limit of its own: a database that does
+// not answer must not hold up Stop.
+func (r *Relay) write(ctx context.Context, q string, args ...any) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), writeTimeout)
+	defer cancel()
+	_, err := r.o.db.ExecContext(r.o.base.Whole(ctx), r.o.base.SQL(q), args...)
+	return err
+}
+
+// writeTimeout bounds each write of a relay about the entries it has.
+const writeTimeout = 5 * time.Second

@@ -94,7 +94,7 @@ func (x *sqlTx) offer(k string, kind wakeKind) error {
 		// Taken back first, then offered: a waiter whose row another write lets go of
 		// in between has an offer too many then. The other way round it has none.
 		if kind == mayBeFewer {
-			if _, err := x.exec(takeBackSQL+s.skipLocked()+")", k, p.part, takeBackMax, n); err != nil {
+			if _, err := x.exec(takeBackSQL+s.base.IDInFree(waitersSQL+" OFFSET ?"), k, p.part, takeBackMax, n); err != nil {
 				return err
 			}
 		}
@@ -122,10 +122,10 @@ func (x *sqlTx) offer(k string, kind wakeKind) error {
 const takeBackMax = 16
 
 // takeBackSQL takes the offer back from the waiters behind the first ones, whose
-// number is its last argument. The lock of the read and a bracket follow it.
+// number is its last argument. Which they are (IDInFree) follows it.
 const takeBackSQL = `UPDATE {runs}
 	SET claim_at = ` + recheckedSQL + `
-	WHERE claim_at = wake_at AND id IN (` + waitersSQL + ` OFFSET ?`
+	WHERE claim_at = wake_at AND `
 
 // offerFirst makes the first n waiters of a key in a part claimable, and reports
 // whether it passed over one that another write holds.
@@ -148,7 +148,7 @@ func (x *sqlTx) offerNext(k, part string, n int64) (missed bool, err error) {
 // have passed over one. The arguments of first are k, part and n.
 func (x *sqlTx) makeDue(first, k, part string, n int64) (made, there int64, err error) {
 	s := x.s
-	made, err = x.exec("UPDATE {runs} SET claim_at = "+claimSQL+" WHERE id IN ("+first+s.skipLocked()+")", k, part, n)
+	made, err = x.exec("UPDATE {runs} SET claim_at = "+claimSQL+" WHERE "+s.base.IDInFree(first), k, part, n)
 	if err != nil {
 		return 0, 0, err
 	}

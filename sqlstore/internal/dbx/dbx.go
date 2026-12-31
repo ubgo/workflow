@@ -88,6 +88,17 @@ func (db DB) SkipLocked() string {
 	return ""
 }
 
+// IDInFree is the condition, for an UPDATE, that id is one that the query first reads
+// and no other write holds. On Postgres it is an array, which is read once. The planner
+// may read an IN once for each row: with SKIP LOCKED it then passes over the rows the
+// UPDATE has just changed and gives the next ones, so a LIMIT in first held nothing.
+func (db DB) IDInFree(first string) string {
+	if db.PG() {
+		return "id = ANY(ARRAY(" + first + db.SkipLocked() + "))"
+	}
+	return "id IN (" + first + ")"
+}
+
 // nameRE is what a table prefix and a schema may be: they are written into
 // statements, so nothing that needs quoting is accepted.
 var nameRE = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,30}$`)

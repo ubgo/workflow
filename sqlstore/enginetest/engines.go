@@ -151,6 +151,22 @@ func OpenPostgres(dsn, prefix string, opts ...sqlstore.Option) (*sqlstore.Store,
 	return migrated(db, pg.Dialect{}, append(opts, sqlstore.WithTablePrefix(prefix))...)
 }
 
+// PostgresPerRow is a pool of the test database whose plans read a subquery of an
+// UPDATE once for each row, where Postgres has the choice: the other ways are off.
+func PostgresPerRow(t testing.TB) *sql.DB {
+	t.Helper()
+	cfg, err := pgx.ParseConfig(PostgresDSN(t))
+	if err != nil {
+		t.Fatal("the test database's address cannot be read") // the error may hold it
+	}
+	for _, way := range []string{"hashjoin", "mergejoin", "hashagg", "sort", "material"} {
+		cfg.RuntimeParams["enable_"+way] = "off"
+	}
+	db := stdlib.OpenDB(*cfg)
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
 // openPool opens a pool whose deadlocks are counted (Deadlocks). A dsn may also
 // name a config a test registered with the driver (stdlib.RegisterConnConfig), as
 // those that cut the link do: that one is taken as it is, and not counted.

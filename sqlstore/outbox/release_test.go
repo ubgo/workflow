@@ -14,10 +14,11 @@ import (
 )
 
 // ctxDriver is a database without a server: it keeps what the ctx of each
-// give-back was when the statement came.
+// give-back, and of each other write, was when the statement came.
 type ctxDriver struct {
 	driver.Conn
-	releases []seenCtx
+	releases, others []seenCtx
+	fails            string // the first word of the statements that fail, but for a give-back
 }
 
 type seenCtx struct {
@@ -33,15 +34,22 @@ func (d *ctxDriver) Driver() driver.Driver                        { return nil }
 func (d *ctxDriver) Close() error                                 { return nil }
 
 func (d *ctxDriver) ExecContext(ctx context.Context, q string, _ []driver.NamedValue) (driver.Result, error) {
+	s := seenCtx{value: ctx.Value(ctxKey{}), err: ctx.Err()}
+	if end, ok := ctx.Deadline(); ok {
+		s.left = time.Until(end)
+	}
 	if strings.HasPrefix(q, "UPDATE") && strings.Contains(q, "SET lease_token = NULL") {
-		s := seenCtx{value: ctx.Value(ctxKey{}), err: ctx.Err()}
-		if end, ok := ctx.Deadline(); ok {
-			s.left = time.Until(end)
-		}
 		d.releases = append(d.releases, s)
+		return driver.RowsAffected(1), nil
+	}
+	d.others = append(d.others, s)
+	if d.fails != "" && strings.HasPrefix(strings.TrimSpace(q), d.fails) {
+		return nil, errWrite
 	}
 	return driver.RowsAffected(1), nil
 }
+
+var errWrite = errors.New("the connection broke")
 
 // TestReleaseOutlivesTheRelaysCtx ends the relay's ctx in the middle of a
 // batch: the write that hands the rest back reaches Postgres with a live ctx
@@ -73,10 +81,59 @@ func TestReleaseOutlivesTheRelaysCtx(t *testing.T) {
 			if starts != 1 || len(d.releases) != 1 {
 				t.Fatalf("%d starts and %d give-backs reached the database, want 1 and 1", starts, len(d.releases))
 			}
-			if s := d.releases[0]; s.value != "the caller's" || s.err != nil || s.left <= 0 || s.left > releaseTimeout {
+			if s := d.releases[0]; s.value != "the caller's" || s.err != nil || s.left <= 0 || s.left > writeTimeout {
 				t.Errorf("the give-back's ctx: value %v, error %v, %s left; want the caller's value, no error, at most %s",
-					s.value, s.err, s.left, releaseTimeout)
+					s.value, s.err, s.left, writeTimeout)
 			}
 		})
 	}
+}
+
+// TestAFailedWriteGivesTheRestBack: the write after the first start of a batch fails,
+// that of a run that is there or that of a start that failed. The batch goes back at
+// once, or its other entries would wait for the end of the lease, and the error is
+// told. Each write has a time limit, so a database that does not answer holds up no Stop.
+func TestAFailedWriteGivesTheRestBack(t *testing.T) {
+	for _, c := range []struct {
+		name, fails string
+		startErr    error
+	}{
+		{"the start went through", "DELETE", nil},
+		{"the start failed", "UPDATE", errors.New("no")},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			d := &ctxDriver{fails: c.fails}
+			db := sql.OpenDB(d)
+			defer db.Close()
+			o, err := New(db, sqlb.PostgresDialect{}, WithLogger(nil))
+			if err != nil {
+				t.Fatal(err)
+			}
+			starts := 0
+			start := func(context.Context, workflow.Host, []byte, []workflow.StartOption) (workflow.RunRef, error) {
+				starts++
+				return workflow.RunRef{}, c.startErr
+			}
+			r := &Relay{o: o, timeout: time.Second, host: noRuns{}, routes: map[string]Route{"f": {start: start}}}
+			batch := []*entry{{id: "a", flow: "f", labels: "{}"}, {id: "b", flow: "f", labels: "{}"}, {id: "c", flow: "f", labels: "{}"}}
+			if _, err := r.deliver(t.Context(), batch, "token", time.Now().Add(time.Hour)); !errors.Is(err, errWrite) {
+				t.Errorf("deliver: %v, want the error of the write", err)
+			}
+			if starts != 1 || len(d.releases) != 1 {
+				t.Errorf("%d starts and %d give-backs, want 1 and 1", starts, len(d.releases))
+			}
+			for _, s := range append(d.releases, d.others...) {
+				if s.left <= 0 || s.left > writeTimeout {
+					t.Errorf("a write had %s until its deadline, want more than 0 and at most %s", s.left, writeTimeout)
+				}
+			}
+		})
+	}
+}
+
+// noRuns is a host that has no run.
+type noRuns struct{ workflow.Host }
+
+func (noRuns) Info(context.Context, workflow.RunRef) (workflow.RunInfo, error) {
+	return workflow.RunInfo{}, workflow.ErrNotFound
 }

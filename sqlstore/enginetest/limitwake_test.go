@@ -565,3 +565,27 @@ func TestHeldDownOnce(t *testing.T) {
 		t.Fatal("the next claim wrote the run between again")
 	}
 }
+
+// TestOneSlotIsOfferedOnce (Postgres): the end of a holder frees one slot, and one of
+// twenty waiters of its key is offered it, also under a plan that reads the first
+// waiters once for each run.
+func TestOneSlotIsOfferedOnce(t *testing.T) {
+	r := newWakeRig(t, enginetest.PostgresOnly(t))
+	h := r.holder("plan", times(20, "plan")...)
+	s, err := sqlstore.Open(enginetest.PostgresPerRow(t), r.e.Dialect(), sqlstore.WithTablePrefix(r.loc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := doneSettle
+	set.Run = h.Row.ID
+	if _, err := s.Backend().Settle(r.ctx, h.Lease, set); err != nil {
+		t.Fatal(err)
+	}
+	var offered int
+	if err := r.s.DB().QueryRowContext(r.ctx, "SELECT COUNT(*) FROM "+r.e.Table(r.loc, "runs")+" WHERE blocked IS NOT NULL AND claim_at IS NOT NULL").Scan(&offered); err != nil {
+		t.Fatal(err)
+	}
+	if offered != 1 {
+		t.Fatalf("%d waiters were offered the one slot, want 1", offered)
+	}
+}
