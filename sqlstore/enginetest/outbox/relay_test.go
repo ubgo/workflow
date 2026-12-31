@@ -229,8 +229,8 @@ func TestRelayOwnKey(t *testing.T) {
 		r := newRig(t, e)
 		test := t.Name()
 		in := order{Test: test, ID: "k"}
-		r.write(t, true, ship, in, outbox.Key("order-k"), outbox.Labels(map[string]string{"team": "a"}))
-		r.write(t, true, ship, in, outbox.Key("order-k"))
+		r.write(t, true, ship, in, outbox.Key("order-k"), outbox.KeepKey(), outbox.Labels(map[string]string{"team": "a"}))
+		r.write(t, true, ship, in, outbox.Key("order-k"), outbox.KeepKey()) // kept: the first run may have ended by now
 		relay, err := r.ob.NewRelay(r.eng, []outbox.Route{outbox.Target(ship)})
 		if err != nil {
 			t.Fatal(err)
@@ -360,7 +360,7 @@ func TestRelayDead(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newRig(t, e)
 		test := t.Name()
-		r.write(t, true, ship, order{Test: test, ID: "first"}, outbox.Key("shared"))
+		r.write(t, true, ship, order{Test: test, ID: "first"}, outbox.Key("shared"), outbox.KeepKey()) // kept: its run may end between the flushes
 		bad := r.write(t, true, ship, order{Test: test, ID: "second"}, outbox.Key("shared"))
 		var told []outbox.DeadEntry
 		relay, err := r.ob.NewRelay(r.eng, []outbox.Route{outbox.Target(ship)}, outbox.WithMaxAttempts(2), outbox.WithBackoff(0, 0),

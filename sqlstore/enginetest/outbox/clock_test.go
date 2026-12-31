@@ -88,7 +88,7 @@ func TestRelayDatabaseClock(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				id, err := outbox.Write(r.ctx, ob, tx, ship, in, outbox.Key("skew-key"))
+				id, err := outbox.Write(r.ctx, ob, tx, ship, in, outbox.Key("skew-key"), outbox.KeepKey()) // kept: the first run may end before the second start
 				if err != nil {
 					_ = tx.Rollback()
 					t.Fatal(err)

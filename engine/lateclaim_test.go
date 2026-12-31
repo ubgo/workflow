@@ -79,8 +79,11 @@ func (b *lateAnswers) Claim(ctx context.Context, r backend.ClaimRequest) ([]back
 		return nil, nil, nil
 	}
 	cs, ch, err := b.Backend.Claim(ctx, r)
-	for _, c := range cs {
+	for i, c := range cs {
 		b.mu.Lock()
+		if b.admitted != nil {
+			cs[i].NoLimits = false // so that the admission is asked for: the run names no limit
+		}
 		b.reclaims = append(b.reclaims, c.Begun.BodyReclaims)
 		b.mu.Unlock()
 		b.took.Add(1)
