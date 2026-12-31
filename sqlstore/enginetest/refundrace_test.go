@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -154,7 +153,7 @@ func TestARefundByAChildInARace(t *testing.T) {
 		for i := range 3 {
 			c := &cutOff{Backend: e.Open(t, loc).Backend(), r: rand.New(rand.NewPCG(seed, uint64(10+i))), pass: map[string]bool{}}
 			cuts = append(cuts, c)
-			w := engine.New(c, engine.Poll(20*time.Millisecond), engine.Lease(600*time.Millisecond), engine.Grace(50*time.Millisecond), engine.MaxReclaims(100), engine.Node(fmt.Sprint("w", i)), engine.Log(io.Discard)).Worker()
+			w := engine.New(c, engine.Poll(20*time.Millisecond), engine.Lease(600*time.Millisecond), engine.Grace(50*time.Millisecond), engine.MaxReclaims(100), engine.Node(fmt.Sprint("w", i)), engine.Logger(nil)).Worker()
 			if err := w.Register(order, packer, parcel, back); err != nil {
 				t.Fatal(err)
 			}

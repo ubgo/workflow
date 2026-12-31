@@ -29,7 +29,7 @@ type Scheduler interface {
 	// the write keeps it, so a tick missed while a deploy was under way still
 	// follows the misfire policy.
 	PutSchedule(ctx context.Context, row ScheduleRow, byOperator bool) error
-	// DeleteSchedule and PauseSchedule of an unknown schedule are ErrNotFound.
+	// DeleteSchedule removes a schedule; an unknown one is ErrNotFound.
 	DeleteSchedule(ctx context.Context, flow, name string) error
 	ListSchedules(ctx context.Context) ([]ScheduleRow, error)
 	// FireDue returns schedules due at or before the backend's Now, up to n.
@@ -39,5 +39,7 @@ type Scheduler interface {
 	// keeps the last one): false when another caller moved it first, or the
 	// schedule is gone.
 	Advance(ctx context.Context, flow, name string, prev, next time.Time, tick time.Time, run workflow.RunID) (bool, error)
-	PauseSchedule(ctx context.Context, flow, name string, paused bool) error
+	// SetSchedulePaused stops a schedule's ticks (paused true) or lets them go
+	// on; an unknown one is ErrNotFound. The next fire time stays as it is.
+	SetSchedulePaused(ctx context.Context, flow, name string, paused bool) error
 }

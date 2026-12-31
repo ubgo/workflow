@@ -255,7 +255,7 @@ func TestTheLogNamesOnlyChildrenAtWork(t *testing.T) {
 			t.Parallel()
 			r := newRig(t)
 			be := &cutEnds{Backend: r.be, err: c.err, perGet: max(c.perGet, time.Millisecond)}
-			eng := engine.New(be, engine.Poll(10*time.Millisecond), engine.Log(r.log), engine.Lease(5*time.Second))
+			eng := engine.New(be, engine.Poll(10*time.Millisecond), logTo(r.log), engine.Lease(5*time.Second))
 			quick := workflow.Define("quick", func(_ workflow.Ctx, i int) (int, error) { return i, nil })
 			stay := workflow.Define("stay", func(_ workflow.Ctx, i int) (int, error) { return i, nil }) // no worker has it
 			parent := workflow.Define("fan", func(ctx workflow.Ctx, _ int) (int, error) {

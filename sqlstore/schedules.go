@@ -240,8 +240,8 @@ func (b *Backend) Advance(ctx context.Context, flow, name string, prev, next, ti
 	return n == 1, err
 }
 
-// PauseSchedule implements backend.Scheduler.
-func (b *Backend) PauseSchedule(ctx context.Context, flow, name string, paused bool) error {
+// SetSchedulePaused implements backend.Scheduler.
+func (b *Backend) SetSchedulePaused(ctx context.Context, flow, name string, paused bool) error {
 	s := b.s
 	n, err := b.execSched(ctx, "UPDATE "+s.name(tblSchedules)+" SET paused = ? WHERE flow = ? AND name = ?", boolInt(paused), flow, name)
 	if err == nil && n == 0 {

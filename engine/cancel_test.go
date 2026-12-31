@@ -56,7 +56,7 @@ func cancelNotices(t *testing.T, byPass, claimInside bool) {
 	var ns notices
 	be := &raced{Backend: memory.New(), settled: byPass}
 	r := newRig(t)
-	r.eng = engine.New(be, engine.Poll(10*time.Millisecond), engine.Lease(time.Second), engine.Log(r.log), engine.Observe(ns.observe))
+	r.eng = engine.New(be, engine.Poll(10*time.Millisecond), engine.Lease(time.Second), logTo(r.log), engine.Observe(ns.observe))
 	entered := make(chan struct{})
 	fl := workflow.Define("cr-hold", func(ctx workflow.Ctx, v in) (out, error) {
 		return workflow.Run(ctx, "hold", func(ctx context.Context) (out, error) {
@@ -121,7 +121,7 @@ func TestAStoppingWorkerStartsNoWork(t *testing.T) {
 	for range 200 {
 		r := newRig(t)
 		b := &stopInClaim{Backend: r.be}
-		eng := engine.New(b, engine.Log(r.log))
+		eng := engine.New(b, logTo(r.log))
 		var began atomic.Int32
 		job := workflow.Define("stop-job", func(ctx workflow.Ctx, v in) (out, error) { began.Add(1); return out{}, ctx.Err() })
 		h, err := job.Start(r.ctx, eng, in{ID: "o1"})
@@ -154,7 +154,7 @@ func TestAStoppingWorkerLeavesWhatItGaveBack(t *testing.T) {
 	for range 200 {
 		r := newRig(t)
 		b := &stopInClaim{Backend: r.be}
-		eng := engine.New(b, engine.Log(r.log))
+		eng := engine.New(b, logTo(r.log))
 		ctx, stop := context.WithCancel(r.ctx)
 		var began atomic.Int32
 		job := workflow.Define("stop-job", func(ctx workflow.Ctx, v in) (out, error) {

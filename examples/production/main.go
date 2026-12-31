@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"log/slog"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -104,11 +105,11 @@ func openSQLite(path string, opts ...sqlstore.Option) (*sqlstore.Store, error) {
 // snippet:engine
 // newEngine is the one place where the shop sets its engine up, so that all
 // its programs agree. server names the machine in the lists of the admin.
-func newEngine(store *sqlstore.Store, server string, log io.Writer, more ...engine.Option) *engine.Engine {
+func newEngine(store *sqlstore.Store, server string, log *slog.Logger, more ...engine.Option) *engine.Engine {
 	return engine.New(store.Backend(), append([]engine.Option{
 		engine.Node(fmt.Sprintf("%s-%d", server, os.Getpid())), // never the same for two processes
 		engine.Retention(30 * 24 * time.Hour),                  // delete what was done a month ago
-		engine.Log(log),                                        // one JSON object a line
+		engine.Logger(log),                                     // the shop's own log
 	}, more...)...)
 }
 
@@ -121,7 +122,7 @@ var order = workflow.Ref[string, string]("order", workflow.Accepts(Packed))
 
 // openWeb sets up the web server's engine. It fails when workers run and none
 // of them accepts a signal of the order.
-func openWeb(ctx context.Context, store *sqlstore.Store, server string, log io.Writer, more ...engine.Option) (*engine.Engine, error) {
+func openWeb(ctx context.Context, store *sqlstore.Store, server string, log *slog.Logger, more ...engine.Option) (*engine.Engine, error) {
 	eng := newEngine(store, server, log, append(more, engine.StartOnly())...)
 	return eng, eng.CheckSends(ctx, order)
 }

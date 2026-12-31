@@ -65,7 +65,7 @@ func TestUnservedRunsOnTheEngine(t *testing.T) {
 	defer cancel()
 	clk := clock.NewFake(time.Date(2027, 1, 4, 9, 0, 0, 0, time.UTC))
 	be := memory.New(memory.WithClock(clk))
-	web := engine.New(be, engine.Clock(clk), engine.Log(nil), engine.StartOnly())
+	web := engine.New(be, engine.Clock(clk), engine.Logger(nil), engine.StartOnly())
 	r := newRig(t)
 	reg, err := r.inst.WatchUnserved(ask(web))
 	if err != nil {
@@ -88,7 +88,7 @@ func TestUnservedRunsOnTheEngine(t *testing.T) {
 	clk.Advance(6 * time.Minute)
 	expect("after six minutes", waiting)
 
-	eng := engine.New(be, engine.Clock(clk), engine.Log(nil))
+	eng := engine.New(be, engine.Clock(clk), engine.Logger(nil))
 	startWorker(t, ctx, eng, 1, fl)
 	if err := eng.Idle(ctx); err != nil {
 		t.Fatal(err)

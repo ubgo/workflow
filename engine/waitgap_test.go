@@ -38,7 +38,7 @@ func TestAWaitDoesNotLookAtEachNotice(t *testing.T) {
 	r := newRig(t)
 	be := &getCount{Backend: r.be}
 	be.id.Store(workflow.RunID("none"))
-	eng := engine.New(be, engine.Poll(time.Hour), engine.Log(r.log))
+	eng := engine.New(be, engine.Poll(time.Hour), logTo(r.log))
 	long := workflow.Define("long", func(ctx workflow.Ctx, _ int) (int, error) { return 7, nil }) // nobody runs it yet
 	h, err := long.Start(r.ctx, eng, 0)
 	if err != nil {
@@ -107,7 +107,7 @@ func waited(t *testing.T, r *rig, eng *engine.Engine, ctx context.Context) (work
 // whatever the notices before made it put off.
 func TestAWaitLooksOnceMoreBeforeItsDeadline(t *testing.T) {
 	r := newRig(t)
-	eng := engine.New(r.be, engine.Poll(time.Hour), engine.Log(r.log))
+	eng := engine.New(r.be, engine.Poll(time.Hour), logTo(r.log))
 	t.Cleanup(noisy(r, eng)) // after the parallel tests below
 	for range 16 {           // the end falls anywhere in the pause
 		t.Run("", func(t *testing.T) {
@@ -141,7 +141,7 @@ func TestAWaitEndsWithItsContext(t *testing.T) {
 		default:
 		}
 	}
-	eng := engine.New(be, engine.Poll(time.Hour), engine.Log(r.log))
+	eng := engine.New(be, engine.Poll(time.Hour), logTo(r.log))
 	defer noisy(r, eng)()
 	why := errors.New("the caller left")
 	var more int64
@@ -174,7 +174,7 @@ func TestAWaitMissesNoNotice(t *testing.T) {
 	r := newRig(t)
 	be := &getCount{Backend: r.be}
 	be.id.Store(workflow.RunID("none"))
-	eng := engine.New(be, engine.Poll(time.Hour), engine.Log(r.log))
+	eng := engine.New(be, engine.Poll(time.Hour), logTo(r.log))
 	long := workflow.Define("long", func(ctx workflow.Ctx, _ int) (int, error) { return 7, nil })
 	h, err := long.Start(r.ctx, eng, 0)
 	if err != nil {

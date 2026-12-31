@@ -54,7 +54,7 @@ func alerts(t *testing.T, eng *engine.Engine, want ...string) {
 // worker, and is silent about a queue somebody paused.
 func TestCheck(t *testing.T) {
 	ctx, clk := t.Context(), clock.NewFake(monday)
-	eng := engine.New(memory.New(memory.WithClock(clk)), engine.Clock(clk), engine.Log(nil))
+	eng := engine.New(memory.New(memory.WithClock(clk)), engine.Clock(clk), engine.Logger(nil))
 	bad := workflow.Define("bad", func(workflow.Ctx, string) (string, error) { return "", errors.New("no") })
 	alerts(t, eng, "no worker is alive")
 
@@ -102,7 +102,7 @@ func TestCheck(t *testing.T) {
 // all the same, and the check says that it did not see everything.
 func TestCheckWithManyRuns(t *testing.T) {
 	ctx, clk := t.Context(), clock.NewFake(monday)
-	eng := engine.New(memory.New(memory.WithClock(clk)), engine.Clock(clk), engine.Log(nil))
+	eng := engine.New(memory.New(memory.WithClock(clk)), engine.Clock(clk), engine.Logger(nil))
 	bad := workflow.Define("bad", func(workflow.Ctx, int) (int, error) { return 0, errors.New("no") })
 	worker := eng.Worker()
 	if err := worker.Register(bad); err != nil {
@@ -205,7 +205,7 @@ func TestOpenWeb(t *testing.T) {
 		t.Fatal(err)
 	}
 	web := func() error {
-		_, err := openWeb(ctx, store, "web", io.Discard, engine.Clock(s.clk))
+		_, err := openWeb(ctx, store, "web", nil, engine.Clock(s.clk))
 		return err
 	}
 	if err := web(); err != nil {

@@ -40,13 +40,13 @@ func (b *Backend) Heartbeat(_ context.Context, n backend.NodeInfo) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	now := b.clock.Now()
-	for name, f := range servedBy(n) {
+	for name, vs := range n.Bodies {
 		row := b.flows[name]
 		if row == nil {
 			row = newFlowRow("")
 			b.flows[name] = row
 		}
-		row.nodes[n.Node] = &nodeRow{seen: now, flow: clone(f)}
+		row.nodes[n.Node] = &nodeRow{seen: now, flow: backend.ServedFlow{Versions: clone(vs)}}
 	}
 	return nil
 }
@@ -73,12 +73,9 @@ func (b *Backend) Nodes(_ context.Context, within time.Duration) ([]backend.Node
 				continue
 			}
 			if at[id] == nil {
-				at[id] = &backend.NodeInfo{Node: id, Flows: map[string][]int{}, Bodies: map[string][]backend.ServedVersion{}}
+				at[id] = &backend.NodeInfo{Node: id, Bodies: map[string][]backend.ServedVersion{}}
 			}
 			at[id].Bodies[name] = clone(n.flow.Versions)
-			for _, v := range n.flow.Versions {
-				at[id].Flows[name] = append(at[id].Flows[name], v.Version)
-			}
 			if n.seen.After(at[id].Seen) {
 				at[id].Seen = n.seen
 			}
@@ -90,21 +87,4 @@ func (b *Backend) Nodes(_ context.Context, within time.Duration) ([]backend.Node
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Node < out[j].Node })
 	return out, nil
-}
-
-// servedBy is what a node says it serves: the bodies it declares, and of a flow
-// it declares none of the versions alone.
-func servedBy(n backend.NodeInfo) map[string]backend.ServedFlow {
-	out := map[string]backend.ServedFlow{}
-	for name, vs := range n.Flows {
-		var f backend.ServedFlow
-		for _, v := range vs {
-			f.Versions = append(f.Versions, backend.ServedVersion{Version: v})
-		}
-		out[name] = f
-	}
-	for name, vs := range n.Bodies {
-		out[name] = backend.ServedFlow{Versions: vs}
-	}
-	return out
 }

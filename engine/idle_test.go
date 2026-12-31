@@ -116,7 +116,7 @@ func TestIdleWaitsOutAFailedLook(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
 			f := &failing{Backend: memory.New()}
-			e := engine.New(f, engine.Poll(10*time.Millisecond), engine.Log(newRig(t).log))
+			e := engine.New(f, engine.Poll(10*time.Millisecond), logTo(newRig(t).log))
 			var ran atomic.Bool
 			fl := workflow.Define("f", func(workflow.Ctx, string) (string, error) { ran.Store(true); return "", nil })
 			w := e.Worker()
@@ -152,7 +152,7 @@ func TestIdleWaitsOutAFailedLook(t *testing.T) {
 func TestIdleWaitsOutAFailedTick(t *testing.T) {
 	r := newFakeRig(t)
 	f := &failing{Backend: r.be}
-	r.eng = engine.New(f, engine.Clock(r.fk), engine.Log(r.log))
+	r.eng = engine.New(f, engine.Clock(r.fk), logTo(r.log))
 	fl := tickFlow("idle-tick")
 	r.scheduled(r.eng, fl, workflow.Schedule(fl, "beat", everyMinute, in{ID: "x"}))
 	r.idle(r.eng)
@@ -170,7 +170,7 @@ func TestIdleLeavesNoLookUnderWay(t *testing.T) {
 	for _, workers := range []int{1, 3} {
 		r := newFakeRig(t)
 		b := &looks{Backend: r.be}
-		r.eng = engine.New(b, engine.Clock(r.fk), engine.Log(r.log))
+		r.eng = engine.New(b, engine.Clock(r.fk), logTo(r.log))
 		fl := tickFlow("still")
 		for range workers {
 			r.worker(r.eng, defs(fl))
@@ -208,7 +208,7 @@ func (b *slowFor) Claim(ctx context.Context, q backend.ClaimRequest) ([]backend.
 func TestIdleAfterAPassThatWasRunning(t *testing.T) {
 	r := newRig(t)
 	b := &slowFor{looks: &looks{Backend: r.be}}
-	r.eng = engine.New(b, engine.Poll(5*time.Millisecond), engine.Log(r.log), engine.Node("n"))
+	r.eng = engine.New(b, engine.Poll(5*time.Millisecond), logTo(r.log), engine.Node("n"))
 	entered := make(chan struct{})
 	var done, asked atomic.Bool
 	next := workflow.Define("next", func(workflow.Ctx, string) (string, error) { done.Store(true); return "", nil })

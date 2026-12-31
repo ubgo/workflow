@@ -129,7 +129,7 @@ func TestStartWithSignalWhoseRunEndsBetween(t *testing.T) {
 	setup := func(t *testing.T, opts ...workflow.StartOption) (*rig, *endsFirst, workflow.RunID, func() (workflow.RunRef, error)) {
 		r := newFakeRig(t)
 		be := &endsFirst{Backend: r.be}
-		r.eng = engine.New(be, engine.Log(r.log), engine.Clock(r.fk))
+		r.eng = engine.New(be, logTo(r.log), engine.Clock(r.fk))
 		opts = append(opts, workflow.Key("k"))
 		first, err := shFlow.Start(r.ctx, r.eng, in{ID: "x"}, opts...)
 		if err != nil {
@@ -220,7 +220,7 @@ func TestStartWithSignalWhoseRunEndsBetween(t *testing.T) {
 func TestKeyConflictNamesTheRun(t *testing.T) {
 	r := newFakeRig(t)
 	be := &txMemory{Backend: r.be}
-	eng := engine.New(be, engine.Log(r.log), engine.Clock(r.fk))
+	eng := engine.New(be, logTo(r.log), engine.Clock(r.fk))
 	first, err := shFlow.Start(r.ctx, eng, in{ID: "x"}, workflow.Key("k"))
 	if err != nil {
 		t.Fatal(err)
@@ -231,7 +231,7 @@ func TestKeyConflictNamesTheRun(t *testing.T) {
 			t.Errorf("%s: %v, %v; want ErrKeyConflict and %v", name, h.Ref(), err, first.Ref())
 		}
 	}
-	gone := engine.New(&endsAtConflict{Backend: r.be}, engine.Log(r.log), engine.Clock(r.fk))
+	gone := engine.New(&endsAtConflict{Backend: r.be}, logTo(r.log), engine.Clock(r.fk))
 	h, err := shFlow.Start(r.ctx, gone, in{ID: "other"}, workflow.Key("k"))
 	if !errors.Is(err, workflow.ErrKeyConflict) || h.Ref().ID != "" {
 		t.Errorf("the run ended just after: %v, %v; want ErrKeyConflict and no run", h.Ref(), err)

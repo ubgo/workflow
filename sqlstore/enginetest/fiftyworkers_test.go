@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"strconv"
 	"sync"
@@ -170,7 +169,7 @@ func fifty(t *testing.T, e enginetest.Engine) {
 	}
 	var engs []*engine.Engine
 	for i := range fiftyWorkers {
-		engs = append(engs, engine.New(stores[i%len(stores)].Backend(), engine.Poll(load.poll), engine.NoScheduler(), engine.Node("fifty"+strconv.Itoa(i)), engine.Log(io.Discard)))
+		engs = append(engs, engine.New(stores[i%len(stores)].Backend(), engine.Poll(load.poll), engine.NoScheduler(), engine.Node("fifty"+strconv.Itoa(i)), engine.Logger(nil)))
 	}
 	began := time.Now()
 	var wg sync.WaitGroup

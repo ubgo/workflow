@@ -235,11 +235,7 @@ func (b *Backend) versionsOf(flow string, row *flowRow) backend.FlowVersions {
 		if !row.live(n, now) {
 			continue
 		}
-		info := backend.NodeInfo{Node: id, Seen: n.seen, Flows: map[string][]int{}, Bodies: map[string][]backend.ServedVersion{flow: clone(n.flow.Versions)}}
-		for _, v := range n.flow.Versions {
-			info.Flows[flow] = append(info.Flows[flow], v.Version)
-		}
-		out.Nodes = append(out.Nodes, info)
+		out.Nodes = append(out.Nodes, backend.NodeInfo{Node: id, Seen: n.seen, Bodies: map[string][]backend.ServedVersion{flow: clone(n.flow.Versions)}})
 	}
 	sort.Slice(out.Nodes, func(i, j int) bool { return out.Nodes[i].Node < out.Nodes[j].Node })
 	return out

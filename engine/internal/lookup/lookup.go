@@ -34,7 +34,7 @@ func NeedLiveNode(ctx context.Context, be backend.Backend, flow string, version 
 		return err
 	}
 	for _, n := range nodes {
-		if slices.Contains(n.Flows[flow], version) {
+		if slices.Contains(n.Versions(flow), version) {
 			return nil
 		}
 	}

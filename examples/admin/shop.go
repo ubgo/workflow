@@ -110,7 +110,7 @@ func (s *shop) deploy(ctx context.Context, defs ...workflow.Definition) error {
 	}
 	for i := range 2 {
 		r := &running{ended: make(chan error, 1)}
-		r.eng = engine.New(s.be, engine.Clock(s.clk), engine.Node(fmt.Sprintf("worker-%d", i+1)), engine.Log(nil))
+		r.eng = engine.New(s.be, engine.Clock(s.clk), engine.Node(fmt.Sprintf("worker-%d", i+1)), engine.Logger(nil))
 		r.w = r.eng.Worker()
 		nightly := workflow.Schedule(report, "nightly", cron.Spec{Expr: "0 2 * * *"}, "all shops")
 		if err := errors.Join(r.w.Register(defs...), r.w.Schedule(nightly)); err != nil {

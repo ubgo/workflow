@@ -466,11 +466,7 @@ func versionsOf(row *flowRow, nodes []nodeRow, now time.Time) backend.FlowVersio
 		if !row.live(n, now) {
 			continue
 		}
-		info := backend.NodeInfo{Node: n.node, Seen: n.seen, Flows: map[string][]int{}, Bodies: map[string][]backend.ServedVersion{row.name: n.flow.Versions}}
-		for _, v := range n.flow.Versions {
-			info.Flows[row.name] = append(info.Flows[row.name], v.Version)
-		}
-		out.Nodes = append(out.Nodes, info)
+		out.Nodes = append(out.Nodes, backend.NodeInfo{Node: n.node, Seen: n.seen, Bodies: map[string][]backend.ServedVersion{row.name: n.flow.Versions}})
 	}
 	return out
 }

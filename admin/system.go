@@ -29,12 +29,21 @@ func (a *Admin) Nodes(ctx context.Context) ([]Node, error) {
 	}
 	out := make([]Node, 0, len(ns))
 	for _, n := range ns {
-		if n.Flows == nil { // it serves none: a reader of the list needs no check
-			n.Flows = map[string][]int{}
-		}
-		out = append(out, Node{Node: n.Node, Flows: n.Flows, Seen: n.Seen})
+		out = append(out, nodeOf(n))
 	}
 	return out, nil
+}
+
+// nodeOf is a worker process as the admin shows it. Flows is never nil, so a
+// reader of the list needs no check.
+func nodeOf(n backend.NodeInfo) Node {
+	out := Node{Node: n.Node, Flows: map[string][]int{}, Seen: n.Seen}
+	for flow := range n.Bodies {
+		if vs := n.Versions(flow); len(vs) > 0 {
+			out.Flows[flow] = vs
+		}
+	}
+	return out
 }
 
 // VersionCount is how many live runs of a flow are pinned to one version,
@@ -108,7 +117,7 @@ func (a *Admin) FlowVersions(ctx context.Context, flow string) (FlowVersions, er
 	out := FlowVersions{Flow: v.Flow, Mode: v.Mode, Current: v.Current, Ramp: v.Ramp, RampPct: v.RampPct, Rev: v.Rev,
 		Nodes: []Node{}, Log: []VersionChange{}}
 	for _, n := range v.Nodes {
-		out.Nodes = append(out.Nodes, Node{Node: n.Node, Flows: n.Flows, Seen: n.Seen})
+		out.Nodes = append(out.Nodes, nodeOf(n))
 	}
 	for _, c := range v.Log {
 		out.Log = append(out.Log, VersionChange{At: c.At, By: c.By, Current: c.Current, Ramp: c.Ramp, RampPct: c.RampPct})

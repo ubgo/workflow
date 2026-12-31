@@ -81,7 +81,7 @@ var txFlow = workflow.Define("tx-flow", func(ctx workflow.Ctx, v in) (out, error
 func TestStartTx(t *testing.T) {
 	r := newRig(t)
 	be := &txMemory{Backend: r.be}
-	r.eng = engine.New(be, engine.Poll(10*time.Millisecond), engine.Log(r.log))
+	r.eng = engine.New(be, engine.Poll(10*time.Millisecond), logTo(r.log))
 	r.worker(r.eng, defs(txFlow))
 	tx := nopTxFor(t)
 	h, err := txFlow.Start(r.ctx, r.eng.Tx(tx), in{ID: "abc"}, workflow.Key("k1"), workflow.KeepKey())
@@ -106,7 +106,7 @@ func TestStartTx(t *testing.T) {
 		t.Fatalf("a start with a signal: %v, want ErrMisuse", err)
 	}
 	// Nor may an interceptor add one: it would outlive a rollback of the app's.
-	adds := engine.New(be, engine.Log(r.log), engine.InterceptStart(func(ctx context.Context, req workflow.StartRequest, next func(context.Context, workflow.StartRequest) (workflow.RunRef, error)) (workflow.RunRef, error) {
+	adds := engine.New(be, logTo(r.log), engine.InterceptStart(func(ctx context.Context, req workflow.StartRequest, next func(context.Context, workflow.StartRequest) (workflow.RunRef, error)) (workflow.RunRef, error) {
 		req.Signal = &workflow.Delivery{}
 		return next(ctx, req)
 	}))
@@ -146,7 +146,7 @@ func (l *listening) Listen(ctx context.Context, wake func()) error {
 func TestNotifierWakes(t *testing.T) {
 	r := newFakeRig(t)
 	be := &listening{Backend: r.be}
-	r.eng = engine.New(be, engine.Poll(time.Second), engine.Log(r.log), engine.Clock(r.fk))
+	r.eng = engine.New(be, engine.Poll(time.Second), logTo(r.log), engine.Clock(r.fk))
 	if !r.eng.Has(backend.CapNotify) {
 		t.Fatal("CapNotify not found")
 	}

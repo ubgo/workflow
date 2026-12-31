@@ -57,19 +57,27 @@ type meta struct {
 	outside  int                // the HeldOutside count of the blocked key at its refusal
 }
 
-// Option sets up a Backend.
-type Option func(*Backend)
+// Option is an option of New.
+type Option interface{ memoryOpt(*Backend) }
+
+type optionFunc func(*Backend)
+
+func (f optionFunc) memoryOpt(b *Backend) { f(b) }
 
 // WithClock sets the backend's clock; the default is the wall clock.
-func WithClock(c clock.Clock) Option { return func(b *Backend) { b.clock = c } }
+func WithClock(c clock.Clock) Option {
+	return optionFunc(func(b *Backend) { b.clock = c })
+}
 
-// New returns an empty backend.
+// New returns an empty backend. A nil option is passed over.
 func New(opts ...Option) *Backend {
 	b := &Backend{clock: clock.Real{}, runs: map[workflow.RunID]*journal.RunState{}, meta: map[workflow.RunID]*meta{},
 		keys: map[string]workflow.RunID{}, pruned: map[workflow.RunID]prunedRun{}, lent: map[string]workflow.RunID{}, flows: map[string]*flowRow{},
 		limits: map[string]*limitRow{}, paused: map[backend.PauseTarget]bool{}, sched: map[string]*backend.ScheduleRow{}, touched: map[workflow.RunID]bool{}}
 	for _, o := range opts {
-		o(b)
+		if o != nil {
+			o.memoryOpt(b)
+		}
 	}
 	var t journal.Table = table{b}
 	if b.groups != nil {

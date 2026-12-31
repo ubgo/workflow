@@ -125,11 +125,11 @@ func (w *faulty) DeleteSchedule(ctx context.Context, flow, name string) error {
 	return w.Backend.DeleteSchedule(ctx, flow, name)
 }
 
-func (w *faulty) PauseSchedule(ctx context.Context, flow, name string, paused bool) error {
-	if w.on.nothing == "PauseSchedule" {
+func (w *faulty) SetSchedulePaused(ctx context.Context, flow, name string, paused bool) error {
+	if w.on.nothing == "SetSchedulePaused" {
 		return nil
 	}
-	return w.Backend.PauseSchedule(ctx, flow, name, paused)
+	return w.Backend.SetSchedulePaused(ctx, flow, name, paused)
 }
 
 func (w *faulty) ListSchedules(ctx context.Context) ([]backend.ScheduleRow, error) {

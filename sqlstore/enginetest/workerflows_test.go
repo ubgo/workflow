@@ -99,7 +99,7 @@ func workerHarness(store func(*testing.T, *workedCase) workedStore) journaltest.
 				return open(t, &workedCase{clock: c, bodies: map[string]workflow.Definition{}})
 			},
 			Host: func(s journal.InlineStore, c *clock.Fake) journaltest.Operated {
-				return engine.New(s.(*workedStore).be, engine.Clock(c), engine.Log(nil))
+				return engine.New(s.(*workedStore).be, engine.Clock(c), engine.Logger(nil))
 			},
 			Work: func(ctx context.Context, w journaltest.Work) error { return cases[w.Store].work(ctx, w) },
 		},
@@ -263,7 +263,7 @@ func (s learnerStarter) DriveChildren(_ context.Context, req journal.SpawnReques
 
 // work implements journaltest.Hosted.
 func (c *workedCase) work(ctx context.Context, w journaltest.Work) error {
-	opts := []engine.Option{engine.Clock(c.clock), engine.Grace(200 * time.Millisecond), engine.Log(nil)}
+	opts := []engine.Option{engine.Clock(c.clock), engine.Grace(200 * time.Millisecond), engine.Logger(nil)}
 	if w.Codes != nil {
 		opts = append(opts, engine.Errors(w.Codes))
 	}

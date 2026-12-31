@@ -276,12 +276,9 @@ func (w *Worker) beat(ctx context.Context) {
 		return
 	}
 	w.beaten = now
-	n := backend.NodeInfo{Node: w.node, Flows: map[string][]int{}, Bodies: map[string][]backend.ServedVersion{}}
+	n := backend.NodeInfo{Node: w.node, Bodies: map[string][]backend.ServedVersion{}}
 	for name, f := range w.served() {
 		n.Bodies[name] = f.Versions
-		for _, v := range f.Versions {
-			n.Flows[name] = append(n.Flows[name], v.Version)
-		}
 	}
 	err := w.e.backend(ctx, "Heartbeat", func(ctx context.Context) error { return nk.Heartbeat(ctx, n) })
 	if err != nil && ctx.Err() == nil {

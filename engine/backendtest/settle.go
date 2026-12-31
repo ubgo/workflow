@@ -2,7 +2,6 @@ package backendtest
 
 import (
 	"context"
-	"io"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -188,7 +187,7 @@ func snoozeEndsAtTheTimeout(t *testing.T, h Harness) {
 			}
 			ctx, cancel := context.WithTimeout(f.ctx, time.Minute)
 			defer cancel()
-			eng := engine.New(f.be, engine.Clock(f.clk), engine.Log(io.Discard))
+			eng := engine.New(f.be, engine.Clock(f.clk), engine.Logger(nil))
 			w := eng.Worker()
 			f.no("register", w.Register(snoozer, parent))
 			ended := make(chan struct{})

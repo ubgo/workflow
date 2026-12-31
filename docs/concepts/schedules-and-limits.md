@@ -142,7 +142,7 @@ run, err := eng.TriggerSchedule(ctx, "report", "nightly") // now, once more
 if err != nil {
 	return err
 }
-if err := eng.PauseSchedule(ctx, "report", "nightly", true); err != nil {
+if err := eng.PauseSchedule(ctx, "report", "nightly"); err != nil {
 	return err
 }
 all, err := eng.Schedules(ctx)

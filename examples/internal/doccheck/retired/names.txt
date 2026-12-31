@@ -1157,7 +1157,6 @@ ResolveSecret
 ResultReader
 ResumeDispatches
 ResumeRun
-ResumeSchedule
 RetentionRule
 RetriesNone
 RetryAfterDelay

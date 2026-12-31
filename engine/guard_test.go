@@ -116,7 +116,7 @@ func misbehave(t *testing.T, method string, how misbehaviour) {
 	const lease = 1500 * time.Millisecond
 	r := newRig(t)
 	be := &faulty{Backend: r.be, method: method, how: how}
-	r.eng = engine.New(be, engine.Poll(10*time.Millisecond), engine.Log(r.log), engine.Lease(lease), engine.GiveBackDelay(20*time.Millisecond))
+	r.eng = engine.New(be, engine.Poll(10*time.Millisecond), logTo(r.log), engine.Lease(lease), engine.GiveBackDelay(20*time.Millisecond))
 	var effects atomic.Int32
 	fl := workflow.Define("guard", func(ctx workflow.Ctx, v in) (out, error) {
 		return workflow.Run(ctx, "charge", func(c context.Context) (out, error) {
@@ -272,7 +272,7 @@ func TestSchedulerMisbehaves(t *testing.T) {
 func scheduleMisbehaves(t *testing.T, method string, how misbehaviour) {
 	r := newFakeRig(t)
 	be := &faulty{Backend: r.be, method: method, how: how}
-	r.eng = engine.New(be, engine.Poll(10*time.Millisecond), engine.Log(r.log), engine.Clock(r.fk), engine.Lease(1500*time.Millisecond), engine.GiveBackDelay(time.Millisecond))
+	r.eng = engine.New(be, engine.Poll(10*time.Millisecond), logTo(r.log), engine.Clock(r.fk), engine.Lease(1500*time.Millisecond), engine.GiveBackDelay(time.Millisecond))
 	fl := tickFlow("sch-guard")
 	r.scheduled(r.eng, fl, workflow.Schedule(fl, "beat", everyMinute, in{ID: "x"}))
 	r.idle(r.eng)
@@ -359,7 +359,7 @@ func TestChildCallsMisbehave(t *testing.T) {
 func childMisbehaves(t *testing.T, method string, how misbehaviour) {
 	r := newRig(t)
 	be := &childFaulty{Backend: r.be, method: method, how: how}
-	r.eng = engine.New(be, engine.Poll(10*time.Millisecond), engine.Log(r.log), engine.Lease(1500*time.Millisecond), engine.GiveBackDelay(20*time.Millisecond))
+	r.eng = engine.New(be, engine.Poll(10*time.Millisecond), logTo(r.log), engine.Lease(1500*time.Millisecond), engine.GiveBackDelay(20*time.Millisecond))
 	var effects atomic.Int32
 	name := "gc-" + method + "-" + how.String()
 	child := plain(name+"-child", &effects)

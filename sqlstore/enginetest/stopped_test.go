@@ -217,7 +217,7 @@ func TestALostCommitGivesNoTokenTwice(t *testing.T) {
 			})
 		})
 		start := func(be backend.Backend, node string) *engine.Engine {
-			eng := engine.New(be, engine.Node(node), engine.Lease(3*time.Second), engine.Poll(50*time.Millisecond), engine.Log(nil))
+			eng := engine.New(be, engine.Node(node), engine.Lease(3*time.Second), engine.Poll(50*time.Millisecond), engine.Logger(nil))
 			w := eng.Worker(engine.Slots(1))
 			if err := w.Register(flow); err != nil {
 				t.Fatal(err)

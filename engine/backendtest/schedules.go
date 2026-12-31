@@ -162,7 +162,7 @@ func names(rows []backend.ScheduleRow) []string {
 }
 
 // schedulesFireDue: FireDue returns due rows only, never a paused one;
-// PauseSchedule round-trips through ListSchedules and FireDue, and an
+// SetSchedulePaused round-trips through ListSchedules and FireDue, and an
 // unknown schedule is ErrNotFound.
 func schedulesFireDue(t *testing.T, h Harness) {
 	f := newFixture(t, h)
@@ -181,7 +181,7 @@ func schedulesFireDue(t *testing.T, h Harness) {
 		}
 	}
 	fire("due")
-	if err := sc.PauseSchedule(f.ctx, "sf", "due", true); err != nil {
+	if err := sc.SetSchedulePaused(f.ctx, "sf", "due", true); err != nil {
 		t.Fatal(err)
 	}
 	fire()
@@ -194,11 +194,11 @@ func schedulesFireDue(t *testing.T, h Harness) {
 			t.Fatalf("after pausing due: %s paused %v", r.Def.Name, r.Paused)
 		}
 	}
-	if err := sc.PauseSchedule(f.ctx, "sf", "due", false); err != nil {
+	if err := sc.SetSchedulePaused(f.ctx, "sf", "due", false); err != nil {
 		t.Fatal(err)
 	}
 	fire("due")
-	if err := sc.PauseSchedule(f.ctx, "sf", "missing", true); !errors.Is(err, journal.ErrNotFound) {
+	if err := sc.SetSchedulePaused(f.ctx, "sf", "missing", true); !errors.Is(err, journal.ErrNotFound) {
 		t.Fatalf("pause of an unknown schedule: %v, want ErrNotFound", err)
 	}
 	if !f.real {

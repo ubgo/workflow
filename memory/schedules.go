@@ -99,8 +99,8 @@ func (b *Backend) Advance(_ context.Context, flow, name string, prev, next, tick
 	return true, nil
 }
 
-// PauseSchedule implements backend.Scheduler.
-func (b *Backend) PauseSchedule(_ context.Context, flow, name string, paused bool) error {
+// SetSchedulePaused implements backend.Scheduler.
+func (b *Backend) SetSchedulePaused(_ context.Context, flow, name string, paused bool) error {
 	return b.locked(func() error {
 		r := b.sched[schedKey(flow, name)]
 		if r == nil {

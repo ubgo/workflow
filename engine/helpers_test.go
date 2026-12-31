@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
+	"log/slog"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -46,13 +48,16 @@ func (s *syncBuf) String() string {
 	return s.b.String()
 }
 
+// logTo sends the engine's log to w, one JSON object a line.
+func logTo(w io.Writer) engine.Option { return engine.Logger(slog.New(slog.NewJSONHandler(w, nil))) }
+
 // newRig makes a rig on the real clock, polling fast.
 func newRig(t *testing.T, opts ...engine.Option) *rig {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)
 	r := &rig{t: t, ctx: ctx, be: memory.New(), log: &syncBuf{}}
-	r.eng = engine.New(r.be, append([]engine.Option{engine.Poll(10 * time.Millisecond), engine.Log(r.log)}, opts...)...)
+	r.eng = engine.New(r.be, append([]engine.Option{engine.Poll(10 * time.Millisecond), logTo(r.log)}, opts...)...)
 	return r
 }
 
@@ -72,7 +77,7 @@ func newFakeRig(t *testing.T, opts ...engine.Option) *rig {
 
 // engine makes another engine on the rig's backend and clock.
 func (r *rig) engine(opts ...engine.Option) *engine.Engine {
-	base := []engine.Option{engine.Poll(10 * time.Millisecond), engine.Log(r.log)}
+	base := []engine.Option{engine.Poll(10 * time.Millisecond), logTo(r.log)}
 	if r.fk != nil {
 		base = append(base, engine.Clock(r.fk))
 	}
@@ -235,7 +240,7 @@ func newLooksRig(t *testing.T) (*rig, *looks) {
 	t.Helper()
 	r := newRig(t)
 	b := &looks{Backend: r.be}
-	r.eng = engine.New(b, engine.Poll(10*time.Millisecond), engine.Log(r.log), engine.Node("n"))
+	r.eng = engine.New(b, engine.Poll(10*time.Millisecond), logTo(r.log), engine.Node("n"))
 	return r, b
 }
 

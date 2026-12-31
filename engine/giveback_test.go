@@ -51,7 +51,7 @@ func TestAnOperatorsGiveBackKeepsTheCallersValues(t *testing.T) {
 				cancel()
 			}
 		}}
-		eng := engine.New(b, engine.Log(r.log))
+		eng := engine.New(b, logTo(r.log))
 		fl := workflow.Define("give-back", func(workflow.Ctx, in) (out, error) { return out{}, nil })
 		h, err := fl.Start(r.ctx, eng, in{ID: "a"}) // no worker: the give-back is the only settle
 		if err != nil {

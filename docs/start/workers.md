@@ -242,7 +242,7 @@ mail: the report of acme for 2027-01-08
 
 [`Misfire`](https://pkg.go.dev/github.com/ubgo/workflow#Misfire) changes that to none or to every tick. [`SkipIfRunning`](https://pkg.go.dev/github.com/ubgo/workflow#SkipIfRunning) skips a tick while the run of an earlier one still goes on. When you edit a schedule, raise its [`Revision`](https://pkg.go.dev/github.com/ubgo/workflow#Revision), or the worker refuses to start. The highest revision counts, so an old worker that starts again during a deploy changes nothing.
 
-**A schedule stays when you delete its line of code.** It is a row in the store, and it fires as long as any worker runs. Remove it with [`eng.DeleteSchedule`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.DeleteSchedule)`(ctx, "report", "nightly")`, after the last worker that declares it is gone. [`PauseSchedule`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.PauseSchedule) stops it for a while. [Schedules and limits](../concepts/schedules-and-limits.md) tells the rest: missed ticks, the change of the clock, and who waits for whom.
+**A schedule stays when you delete its line of code.** It is a row in the store, and it fires as long as any worker runs. Remove it with [`eng.DeleteSchedule`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.DeleteSchedule)`(ctx, "report", "nightly")`, after the last worker that declares it is gone. [`PauseSchedule`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.PauseSchedule) stops it until [`ResumeSchedule`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.ResumeSchedule). [Schedules and limits](../concepts/schedules-and-limits.md) tells the rest: missed ticks, the change of the clock, and who waits for whom.
 
 ## Queues and limits
 

@@ -18,14 +18,13 @@ import (
 // writes nothing of a flow: its mode and versions move with the next claim,
 // which counts this node; so a heartbeat is never noted as that claim's write.
 func (b *Backend) Heartbeat(ctx context.Context, n backend.NodeInfo) error {
-	served := servedBy(n)
-	for _, name := range slices.Sorted(maps.Keys(served)) { // each its own write, as in a claim: no node waits for two flows' rows
-		if said, err := b.justSaid(name, n.Node, served[name].Versions); err != nil {
+	for _, name := range slices.Sorted(maps.Keys(n.Bodies)) { // each its own write, as in a claim: no node waits for two flows' rows
+		if said, err := b.justSaid(name, n.Node, n.Bodies[name]); err != nil {
 			return err
 		} else if said {
 			continue
 		}
-		blob, err := json.Marshal(served[name])
+		blob, err := json.Marshal(backend.ServedFlow{Versions: n.Bodies[name]})
 		if err != nil {
 			return err
 		}
@@ -78,23 +77,6 @@ func (b *Backend) Leave(ctx context.Context, node string) error {
 	return nil
 }
 
-// servedBy is what a node says it serves: the bodies it declares, and of a flow
-// it declares none of the versions alone.
-func servedBy(n backend.NodeInfo) map[string]backend.ServedFlow {
-	out := map[string]backend.ServedFlow{}
-	for name, vs := range n.Flows {
-		var f backend.ServedFlow
-		for _, v := range vs {
-			f.Versions = append(f.Versions, backend.ServedVersion{Version: v})
-		}
-		out[name] = f
-	}
-	for name, vs := range n.Bodies {
-		out[name] = backend.ServedFlow{Versions: vs}
-	}
-	return out
-}
-
 // Nodes implements backend.NodeKeeper: one entry per node over its rows of all
 // flows. It reads every node row, which are those of the node-rows window.
 func (b *Backend) Nodes(ctx context.Context, within time.Duration) (out []backend.NodeInfo, err error) {
@@ -117,13 +99,10 @@ func (b *Backend) Nodes(ctx context.Context, within time.Duration) (out []backen
 			return nil // the others are listed
 		}
 		if len(out) == 0 || out[len(out)-1].Node != node {
-			out = append(out, backend.NodeInfo{Node: node, Flows: map[string][]int{}, Bodies: map[string][]backend.ServedVersion{}})
+			out = append(out, backend.NodeInfo{Node: node, Bodies: map[string][]backend.ServedVersion{}})
 		}
 		n := &out[len(out)-1]
 		n.Bodies[flow] = f.Versions
-		for _, v := range f.Versions {
-			n.Flows[flow] = append(n.Flows[flow], v.Version)
-		}
 		if seen := fromNanos(at); seen.After(n.Seen) {
 			n.Seen = seen
 		}

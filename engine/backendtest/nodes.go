@@ -93,7 +93,7 @@ func versionsFleetLive(t *testing.T, h Harness) {
 	if n := len(v.Log); n != 3 || v.Log[n-1].Current != 1 || v.Log[n-1].By != "fleet" || v.Log[n-1].At.IsZero() {
 		t.Fatalf("the version log is %+v, want three changes by the fleet, the last to 1", v.Log)
 	}
-	if len(v.Nodes) != 1 || v.Nodes[0].Node != "old" || len(v.Nodes[0].Flows["fl"]) != 1 {
+	if len(v.Nodes) != 1 || v.Nodes[0].Node != "old" || len(v.Nodes[0].Versions("fl")) != 1 {
 		t.Fatalf("the live nodes are %+v, want old alone, serving version 1", v.Nodes)
 	}
 }
@@ -141,14 +141,14 @@ func nodesListed(t *testing.T, h Harness) {
 		t.Fatalf("the nodes are %+v, want n1 and n2", ns)
 	}
 	n := ns[1]
-	f.all("n2", n, check{"flows", len(n.Flows) == 2 && slices.Equal(n.Flows["la"], []int{3, 1}) && slices.Equal(n.Flows["lb"], []int{1})},
+	f.all("n2", n, check{"flows", slices.Equal(n.Versions("la"), []int{3, 1}) && slices.Equal(n.Versions("lb"), []int{1})},
 		check{"bodies", len(n.Bodies) == 2 && len(n.Bodies["la"]) == 2 && reflect.DeepEqual(n.Bodies["la"][0], body)}, check{"time", !n.Seen.IsZero()})
 	f.wait(3 * liveWithin / 4)
 	_, err = f.be.Renew(f.ctx, id, cs[0].Lease, f.lease)
 	f.no("renew", err)
 	f.wait(liveWithin / 2) // 1.25 of the window after the claims, 0.5 after the renewal
 	ns = f.nodes()
-	if len(ns) != 1 || ns[0].Node != "n2" || !ns[0].Seen.After(n.Seen) || len(ns[0].Flows) != 1 || len(ns[0].Bodies["la"]) != 2 {
+	if len(ns) != 1 || ns[0].Node != "n2" || !ns[0].Seen.After(n.Seen) || len(ns[0].Bodies) != 1 || len(ns[0].Bodies["la"]) != 2 {
 		t.Fatalf("the nodes are %+v, want n2 alone, seen on la since it renewed", ns)
 	}
 }
@@ -161,14 +161,14 @@ func nodesHeartbeat(t *testing.T, h Harness) {
 	f.versioner()
 	f.serve("old", "hb", 0, 1)
 	f.wait(3 * liveWithin / 4)
-	f.no("heartbeat", nk.Heartbeat(f.ctx, backend.NodeInfo{Node: "old", Flows: map[string][]int{"hb": {1}, "hc": {4}}, Bodies: map[string][]backend.ServedVersion{"hb": {{Version: 1, ContinueFrom: 7}}}}))
+	f.no("heartbeat", nk.Heartbeat(f.ctx, backend.NodeInfo{Node: "old", Bodies: map[string][]backend.ServedVersion{"hb": {{Version: 1, ContinueFrom: 7}}, "hc": {{Version: 4}}}}))
 	f.wait(liveWithin / 2)
 	f.serve("new", "hb", 0, 2)
 	if v := f.versions("hb"); v.Current != 1 {
 		t.Fatalf("the current version is %d beside an old node that sends heartbeats, want 1", v.Current)
 	}
 	ns := f.nodes()
-	if len(ns) != 2 || ns[1].Node != "old" || !slices.Equal(ns[1].Flows["hc"], []int{4}) || len(ns[1].Bodies["hb"]) != 1 || ns[1].Bodies["hb"][0].ContinueFrom != 7 {
+	if len(ns) != 2 || ns[1].Node != "old" || !slices.Equal(ns[1].Versions("hc"), []int{4}) || len(ns[1].Bodies["hb"]) != 1 || ns[1].Bodies["hb"][0].ContinueFrom != 7 {
 		t.Fatalf("the nodes are %+v, want new and old, old with what its heartbeat says", ns)
 	}
 	f.wait(3 * liveWithin / 4) // 1.25 of the window after the heartbeat
@@ -185,8 +185,8 @@ func nodesHeartbeatFlow(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	nk := f.keeper()
 	f.versioner()
-	f.no("heartbeat", nk.Heartbeat(f.ctx, backend.NodeInfo{Node: "n1", Flows: map[string][]int{"hf": {1}}}))
-	if ns := f.nodes(); len(ns) != 1 || !slices.Equal(ns[0].Flows["hf"], []int{1}) {
+	f.no("heartbeat", nk.Heartbeat(f.ctx, backend.NodeInfo{Node: "n1", Bodies: map[string][]backend.ServedVersion{"hf": {{Version: 1}}}}))
+	if ns := f.nodes(); len(ns) != 1 || !slices.Equal(ns[0].Versions("hf"), []int{1}) {
 		t.Fatalf("the nodes are %+v, want n1 with hf", ns)
 	}
 	if v := f.versions("hf"); v.Current != 0 || v.Rev != 0 {

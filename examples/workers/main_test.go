@@ -84,7 +84,7 @@ func (s *slow) flow() workflow.Flow[string, string] {
 // worker makes a worker of a new engine, as another process has one.
 func worker(t *testing.T, be backend.Backend, def workflow.Definition, opts ...engine.Option) (*engine.Engine, *engine.Worker) {
 	t.Helper()
-	eng := engine.New(be, append([]engine.Option{engine.Log(nil)}, opts...)...)
+	eng := engine.New(be, append([]engine.Option{engine.Logger(nil)}, opts...)...)
 	w := eng.Worker()
 	if err := w.Register(def); err != nil {
 		t.Fatal(err)

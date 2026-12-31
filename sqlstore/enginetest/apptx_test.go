@@ -252,7 +252,7 @@ func TestAbilitiesOfTheStore(t *testing.T) {
 func TestKeyConflictInTheAppsTransaction(t *testing.T) {
 	each(t, func(t *testing.T, e enginetest.Engine) {
 		s := e.Open(t, e.Loc(t))
-		eng := engine.New(s.Backend(), engine.Log(nil))
+		eng := engine.New(s.Backend(), engine.Logger(nil))
 		fl := workflow.Define("kc", func(_ workflow.Ctx, in string) (string, error) { return in, nil })
 		before, err := fl.Start(t.Context(), eng, "x", workflow.Key("before"))
 		if err != nil {

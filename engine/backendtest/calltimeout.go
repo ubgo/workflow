@@ -3,7 +3,6 @@ package backendtest
 import (
 	"context"
 	"errors"
-	"io"
 	"testing"
 	"time"
 
@@ -41,7 +40,7 @@ func callTimeout(t *testing.T, h Harness) {
 	}, workflow.Accepts(goOn))
 	ctx, cancel := context.WithTimeout(f.ctx, time.Minute)
 	defer cancel()
-	eng := engine.New(f.be, engine.Clock(f.clk), engine.Log(io.Discard))
+	eng := engine.New(f.be, engine.Clock(f.clk), engine.Logger(nil))
 	w := eng.Worker()
 	f.no("register", w.Register(child, parent))
 	ended := make(chan struct{})

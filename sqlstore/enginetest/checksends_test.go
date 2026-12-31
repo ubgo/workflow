@@ -22,7 +22,7 @@ func TestCheckSendsOnARowOfAnOlderRelease(t *testing.T) {
 			Flows: map[string]backend.ServedFlow{"cs": {Versions: []backend.ServedVersion{{Version: 1, Accepts: []string{}}}}}}); err != nil {
 			t.Fatal(err)
 		}
-		web := engine.New(s.Backend(), engine.StartOnly(), engine.Log(nil))
+		web := engine.New(s.Backend(), engine.StartOnly(), engine.Logger(nil))
 		ref := workflow.Ref[string, string]("cs", workflow.Accepts(workflow.NewSignal[string]("stop")))
 		if err := web.CheckSends(t.Context(), ref); !errors.Is(err, workflow.ErrUnknownSignal) {
 			t.Fatalf("a body that accepts nothing: %v, want ErrUnknownSignal", err)

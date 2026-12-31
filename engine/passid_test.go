@@ -43,7 +43,7 @@ func overlapping(t *testing.T) {
 	r := newFakeRig(t)
 	l := newPassLog()
 	be := &tokens{Backend: r.be}
-	r.eng = engine.New(be, engine.Poll(10*time.Millisecond), engine.Log(r.log), engine.Clock(r.fk), engine.Lease(lease),
+	r.eng = engine.New(be, engine.Poll(10*time.Millisecond), logTo(r.log), engine.Clock(r.fk), engine.Lease(lease),
 		engine.Observe(l.observe), engine.Hook(l.hooks()))
 	var tries atomic.Int32
 	entered, release := make(chan struct{}), make(chan struct{})

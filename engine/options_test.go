@@ -198,6 +198,19 @@ func TestMaxOfRaisedAdmitsWithoutSetLimit(t *testing.T) {
 	}
 }
 
+// An app may keep an option in a variable and set it only when it needs it.
+func TestANilOptionIsPassedOver(t *testing.T) {
+	var (
+		clocked memory.Option
+		logged  engine.Option
+		slots   engine.WorkerOption
+	)
+	eng := engine.New(memory.New(clocked), logged, engine.Node("n"))
+	if w := eng.Worker(slots, engine.Slots(1)); w == nil {
+		t.Fatal("no worker")
+	}
+}
+
 // A program whose settings are not set still runs its flows, and a worker of
 // Queues("") takes the runs that name no queue and no others.
 func TestZeroOptionsStillRun(t *testing.T) {

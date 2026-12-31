@@ -178,7 +178,7 @@ func (f *settleFault) Settle(ctx context.Context, l journal.Lease, s journal.Set
 func TestAFailedSettleIsSentAgain(t *testing.T) {
 	r := newRig(t)
 	be := &settleFault{Backend: r.be, err: errors.New("connection reset by peer")}
-	eng := engine.New(be, engine.Poll(10*time.Millisecond), engine.Log(r.log), engine.Lease(6*time.Second))
+	eng := engine.New(be, engine.Poll(10*time.Millisecond), logTo(r.log), engine.Lease(6*time.Second))
 	var n atomic.Int32
 	fl := plain("again", &n)
 	r.worker(eng, defs(fl))
@@ -219,7 +219,7 @@ func wayStart[In, Out any](r *rig, l *passLog, be backend.Backend, fl workflow.F
 	if be == nil {
 		be = r.be
 	}
-	base := []engine.Option{engine.Poll(10 * time.Millisecond), engine.Log(r.log), engine.Observe(l.observe), engine.Hook(l.hooks()), engine.GiveBackDelay(20 * time.Millisecond)}
+	base := []engine.Option{engine.Poll(10 * time.Millisecond), logTo(r.log), engine.Observe(l.observe), engine.Hook(l.hooks()), engine.GiveBackDelay(20 * time.Millisecond)}
 	r.eng = engine.New(be, append(base, opts...)...)
 	r.worker(r.eng, defs(fl))
 	h, err := fl.Start(r.ctx, r.eng, v)
@@ -258,7 +258,7 @@ func settledWays() map[string]func(r *rig, l *passLog) passEnd {
 			type now struct{ Born time.Time }
 			started := workflow.Define("changed", func(ctx workflow.Ctx, v was) (int, error) { return 1, nil })
 			runs := workflow.Define("changed", func(ctx workflow.Ctx, v now) (int, error) { return 1, nil })
-			r.eng = engine.New(r.be, engine.Poll(10*time.Millisecond), engine.Log(r.log), engine.Observe(l.observe))
+			r.eng = engine.New(r.be, engine.Poll(10*time.Millisecond), logTo(r.log), engine.Observe(l.observe))
 			r.worker(r.eng, defs(runs))
 			if _, err := started.Start(r.ctx, r.engine(), was{Born: "monday"}); err != nil {
 				r.t.Fatal(err)
@@ -370,7 +370,7 @@ func hostStopped(r *rig, l *passLog) passEnd {
 			return out{N: 1}, nil
 		})
 	})
-	r.eng = engine.New(r.be, engine.Poll(10*time.Millisecond), engine.Log(r.log), engine.Observe(l.observe), engine.Hook(l.hooks()), engine.Grace(50*time.Millisecond))
+	r.eng = engine.New(r.be, engine.Poll(10*time.Millisecond), logTo(r.log), engine.Observe(l.observe), engine.Hook(l.hooks()), engine.Grace(50*time.Millisecond))
 	w := r.eng.Worker()
 	if err := w.Register(fl); err != nil {
 		r.t.Fatal(err)

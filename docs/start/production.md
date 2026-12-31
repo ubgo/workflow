@@ -22,11 +22,11 @@ All processes set the engine up in one function, so that they agree:
 ```go
 // newEngine is the one place where the shop sets its engine up, so that all
 // its programs agree. server names the machine in the lists of the admin.
-func newEngine(store *sqlstore.Store, server string, log io.Writer, more ...engine.Option) *engine.Engine {
+func newEngine(store *sqlstore.Store, server string, log *slog.Logger, more ...engine.Option) *engine.Engine {
 	return engine.New(store.Backend(), append([]engine.Option{
 		engine.Node(fmt.Sprintf("%s-%d", server, os.Getpid())), // never the same for two processes
 		engine.Retention(30 * 24 * time.Hour),                  // delete what was done a month ago
-		engine.Log(log),                                        // one JSON object a line
+		engine.Logger(log),                                     // the shop's own log
 	}, more...)...)
 }
 ```
@@ -45,7 +45,7 @@ var order = workflow.Ref[string, string]("order", workflow.Accepts(Packed))
 
 // openWeb sets up the web server's engine. It fails when workers run and none
 // of them accepts a signal of the order.
-func openWeb(ctx context.Context, store *sqlstore.Store, server string, log io.Writer, more ...engine.Option) (*engine.Engine, error) {
+func openWeb(ctx context.Context, store *sqlstore.Store, server string, log *slog.Logger, more ...engine.Option) (*engine.Engine, error) {
 	eng := newEngine(store, server, log, append(more, engine.StartOnly())...)
 	return eng, eng.CheckSends(ctx, order)
 }
@@ -268,7 +268,7 @@ Run it once a minute from any one process, also one with `StartOnly`, and send w
 
 `late` also counts runs of a flow you paused, and runs that wait for a place under a limit. If a long line is normal for you, give that work a [queue](workers.md#queues-and-limits) of its own with more patience.
 
-**The log.** The engine writes one JSON object a line to stderr, or to the writer you give [`Log`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Log). If your app has a `slog.Logger`, give it to [`Logger`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Logger) instead. Lines with the level `ERROR` are worth a message to somebody. `lease renewal failed` again and again means that the database is slow or far away.
+**The log.** The engine writes one JSON object a line to stderr. If your app has a `slog.Logger`, give it to [`Logger`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Logger). For a file, give it `slog.New(slog.NewJSONHandler(file, nil))`. Lines with the level `ERROR` are worth a message to somebody. `lease renewal failed` again and again means that the database is slow or far away.
 
 **Numbers and traces.** [`otel`](https://pkg.go.dev/github.com/ubgo/workflow/otel) counts ended runs by status and measures how long calls take, and draws a trace of each run. It sees what happens in its own process. What does *not* happen, only the check above sees. One part of it can be a number as well: [runs without a worker](../guides/observability.md#numbers). [`sentry`](https://pkg.go.dev/github.com/ubgo/workflow/sentry) reports errors with their context.
 

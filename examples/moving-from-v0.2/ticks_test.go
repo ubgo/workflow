@@ -107,7 +107,7 @@ type evening struct {
 
 func newEvening(t *testing.T, at time.Time, opts ...workflow.ScheduleOption) *evening {
 	clk := clock.NewFake(at)
-	e := &evening{t: t, clk: clk, eng: engine.New(memory.New(memory.WithClock(clk)), engine.Clock(clk), engine.Log(nil))}
+	e := &evening{t: t, clk: clk, eng: engine.New(memory.New(memory.WithClock(clk)), engine.Clock(clk), engine.Logger(nil))}
 	e.report = workflow.Define("report", func(ctx workflow.Ctx, tick time.Time) (string, error) {
 		if tick.IsZero() {
 			tick = workflow.Info(ctx).Tick

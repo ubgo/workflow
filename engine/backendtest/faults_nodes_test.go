@@ -43,7 +43,13 @@ var nodeFaults = []fault{
 	}))},
 	{"the nodes are in no order", []string{nodesListedCase, beatCase}, always(on{nodes: func(ns []backend.NodeInfo) []backend.NodeInfo { slices.Reverse(ns); return ns }})},
 	{"a node says no bodies", []string{nodesListedCase, beatCase}, always(eachNode(func(n *backend.NodeInfo) { n.Bodies = nil }))},
-	{"a node says no versions", []string{nodesListedCase, beatFlowCase}, always(eachNode(func(n *backend.NodeInfo) { n.Flows = nil }))},
+	{"a node says no versions", []string{nodesListedCase, beatFlowCase}, always(eachNode(func(n *backend.NodeInfo) {
+		for _, bodies := range n.Bodies {
+			for i := range bodies {
+				bodies[i].Version = 0
+			}
+		}
+	}))},
 	{"a node says no time", []string{nodesListedCase}, always(eachNode(func(n *backend.NodeInfo) { n.Seen = time.Time{} }))},
 	{"a silent node stays listed", []string{nodesListedCase}, func(b *memory.Backend) on {
 		return on{nodes: func([]backend.NodeInfo) []backend.NodeInfo {
@@ -65,7 +71,7 @@ var nodeFaults = []fault{
 	{"a heartbeat makes the flow row", []string{beatFlowCase}, func(b *memory.Backend) on {
 		return on{beat: func(ctx context.Context, n backend.NodeInfo) error {
 			req := backend.ClaimRequest{Node: n.Node, LiveWithin: time.Minute, Flows: map[string]backend.ServedFlow{}}
-			for name := range n.Flows {
+			for name := range n.Bodies {
 				req.Flows[name] = backend.ServedFlow{Versions: []backend.ServedVersion{{Version: 1}}}
 			}
 			_, _, err := b.Claim(ctx, req)

@@ -178,7 +178,7 @@ func TestHandover(t *testing.T) {
 	if err := store.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	eng := engine.New(store.Backend(), engine.Log(nil))
+	eng := engine.New(store.Backend(), engine.Logger(nil))
 	worker := eng.Worker()
 	remind, refund := handoverFlows()
 	if err := worker.Register(remind, refund); err != nil {

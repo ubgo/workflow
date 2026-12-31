@@ -12,7 +12,7 @@ import (
 // workers of another one accept.
 func TestCheckSends(t *testing.T) {
 	eachEngine(t, func(t *testing.T, h *engines) {
-		web := engine.New(h.open(t), engine.Clock(h.clk), engine.StartOnly(), engine.Log(nil))
+		web := engine.New(h.open(t), engine.Clock(h.clk), engine.StartOnly(), engine.Logger(nil))
 		stop := workflow.NewSignal[string]("stop")
 		sendsOK := workflow.Ref[string, string]("sends", workflow.Accepts(ok))
 		sendsStop := workflow.Ref[string, string]("sends", workflow.Accepts(stop))

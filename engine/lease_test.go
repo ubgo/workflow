@@ -3,6 +3,7 @@ package engine_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -53,7 +54,7 @@ func leaseRig(t *testing.T, fn func(context.Context) error, lease time.Duration)
 	r := newRig(t, engine.Lease(lease), engine.GiveBackDelay(20*time.Millisecond))
 	be := &renewer{Backend: r.be, fn: fn}
 	be.first.Store(true)
-	r.eng = engine.New(be, engine.Poll(10*time.Millisecond), engine.Log(r.log), engine.Lease(lease), engine.GiveBackDelay(20*time.Millisecond))
+	r.eng = engine.New(be, engine.Poll(10*time.Millisecond), logTo(r.log), engine.Lease(lease), engine.GiveBackDelay(20*time.Millisecond))
 	ran := make(chan time.Duration, 1)
 	fl := blocking("lease", be, ran)
 	r.worker(r.eng, defs(fl))
@@ -163,7 +164,7 @@ var beatFlow = workflow.Define("beat", func(workflow.Ctx, in) (int, error) { ret
 func TestWorkerSendsHeartbeats(t *testing.T) {
 	r := newFakeRig(t)
 	be := &beats{Backend: r.be}
-	eng := engine.New(be, engine.Clock(r.fk), engine.Poll(time.Second), engine.Log(r.log), engine.Node("n"))
+	eng := engine.New(be, engine.Clock(r.fk), engine.Poll(time.Second), logTo(r.log), engine.Node("n"))
 	w := eng.Worker(engine.LiveWithin(40 * time.Second))
 	if err := w.Register(beatFlow); err != nil {
 		t.Fatal(err)
@@ -185,7 +186,7 @@ func TestWorkerSendsHeartbeats(t *testing.T) {
 		t.Fatalf("%d heartbeats in 21 seconds, want 3", n)
 	}
 	n := be.last.Load()
-	if n.Node != "n" || len(n.Flows["beat"]) != 1 || n.Flows["beat"][0] != 2 || len(n.Bodies["beat"]) != 1 {
+	if n.Node != "n" || !slices.Equal(n.Versions("beat"), []int{2}) {
 		t.Fatalf("the heartbeat says %+v, want node n with beat version 2", n)
 	}
 	if ns, err := eng.Nodes(r.ctx, time.Minute); err != nil || len(ns) != 1 {
@@ -203,7 +204,7 @@ func TestWorkerSendsHeartbeats(t *testing.T) {
 func TestAFailedHeartbeatStopsNoWorker(t *testing.T) {
 	r := newRig(t)
 	be := &beats{Backend: r.be, fail: true}
-	eng := engine.New(be, engine.Poll(10*time.Millisecond), engine.Log(r.log))
+	eng := engine.New(be, engine.Poll(10*time.Millisecond), logTo(r.log))
 	w := eng.Worker()
 	if err := w.Register(beatFlow); err != nil {
 		t.Fatal(err)
@@ -235,7 +236,7 @@ func TestAFailedHeartbeatStopsNoWorker(t *testing.T) {
 func TestNoHeartbeatWithoutTheAbility(t *testing.T) {
 	r := newRig(t)
 	be := &beats{Backend: r.be}
-	w := engine.New(mute{be}, engine.Poll(10*time.Millisecond), engine.Log(r.log)).Worker()
+	w := engine.New(mute{be}, engine.Poll(10*time.Millisecond), logTo(r.log)).Worker()
 	if err := w.Register(beatFlow); err != nil {
 		t.Fatal(err)
 	}
@@ -278,14 +279,14 @@ func TestLeaseFenceWhileRenewIgnoresItsCtx(t *testing.T) {
 			}
 		})
 	})
-	e1 := engine.New(be, engine.Poll(10*time.Millisecond), engine.Log(r.log), engine.Lease(lease))
+	e1 := engine.New(be, engine.Poll(10*time.Millisecond), logTo(r.log), engine.Lease(lease))
 	r.worker(e1, defs(fl), engine.Slots(1))
 	h, err := fl.Start(r.ctx, e1, in{ID: "a"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	r.eventually("first pass", func() bool { return running.Load() == 1 })
-	r.worker(engine.New(r.be, engine.Poll(10*time.Millisecond), engine.Log(r.log), engine.Lease(lease)), defs(fl))
+	r.worker(engine.New(r.be, engine.Poll(10*time.Millisecond), logTo(r.log), engine.Lease(lease)), defs(fl))
 	r.eventually("another worker's pass", func() bool { return entered.Load() == 2 })
 	n := most.Load()
 	close(stuck)
@@ -355,7 +356,7 @@ func TestALatePassLeavesTheNextAttemptsChild(t *testing.T) {
 	parent := workflow.Define("lateparent", func(ctx workflow.Ctx, v in) (out, error) {
 		return workflow.Call(ctx, "c", child, v, workflow.Timeout(400*time.Millisecond))
 	})
-	opts := []engine.Option{engine.Poll(10 * time.Millisecond), engine.Log(r.log), engine.Lease(lease)}
+	opts := []engine.Option{engine.Poll(10 * time.Millisecond), logTo(r.log), engine.Lease(lease)}
 	e1 := engine.New(z, opts...)
 	r.worker(e1, defs(parent))
 	e2 := engine.New(r.be, opts...)
@@ -419,7 +420,7 @@ func TestLeaseKeptAfterCancelRequest(t *testing.T) {
 	const lease = 30 * time.Second
 	r := newFakeRig(t)
 	be := &renews{Backend: r.be}
-	opts := []engine.Option{engine.Clock(r.fk), engine.Log(r.log), engine.Lease(lease), engine.GiveBackDelay(20 * time.Millisecond)}
+	opts := []engine.Option{engine.Clock(r.fk), logTo(r.log), engine.Lease(lease), engine.GiveBackDelay(20 * time.Millisecond)}
 	r.eng = engine.New(be, opts...)
 	other := engine.New(be, opts...)
 	var entered atomic.Int32

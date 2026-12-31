@@ -43,7 +43,7 @@ func (forgetful) Has(c backend.Capability) bool { return c != backend.CapNodes }
 func TestWorkersList(t *testing.T) {
 	wd := newWorld(t)
 	seen := wd.clock.Now()
-	k := &keeper{Backend: wd.be, nodes: []backend.NodeInfo{{Node: "web-1", Flows: map[string][]int{"order": {1, 2}}, Seen: seen}, {Node: "web-2", Seen: seen.Add(-time.Minute)}}}
+	k := &keeper{Backend: wd.be, nodes: []backend.NodeInfo{{Node: "web-1", Bodies: map[string][]backend.ServedVersion{"order": {{Version: 1}, {Version: 2}}}, Seen: seen}, {Node: "web-2", Seen: seen.Add(-time.Minute)}}}
 	eng := engine.New(k)
 	var got struct{ Nodes []admin.Node }
 	rec := do(t, newHandler(t, admin.New(eng, admin.WithNodesWithin(7*time.Minute)), (&allowAll{}).auth()), "GET", "/nodes", "")

@@ -14,7 +14,7 @@ import (
 // giveUp cancels the old failed run and leaves the new one to a person.
 func TestGiveUp(t *testing.T) {
 	ctx, clk := t.Context(), clock.NewFake(monday)
-	eng := engine.New(memory.New(memory.WithClock(clk)), engine.Clock(clk), engine.Log(nil))
+	eng := engine.New(memory.New(memory.WithClock(clk)), engine.Clock(clk), engine.Logger(nil))
 	bad := workflow.Define("bad", func(workflow.Ctx, string) (string, error) { return "", errors.New("no") })
 	worker := eng.Worker()
 	if err := worker.Register(bad); err != nil {

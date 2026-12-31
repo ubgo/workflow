@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -528,7 +529,7 @@ func TestNoAdmissionChangesNoOutcome(t *testing.T) {
 					t.Error(err)
 				}
 			}}
-			eng := engine.New(b, engine.Log(r.log), engine.Poll(10*time.Millisecond), engine.Lease(3*time.Second))
+			eng := engine.New(b, engine.Logger(slog.New(slog.NewJSONHandler(r.log, nil))), engine.Poll(10*time.Millisecond), engine.Lease(3*time.Second))
 			job := workflow.Define("free", func(ctx workflow.Ctx, v in) (out, error) {
 				<-ctx.Done()
 				return out{}, ctx.Err()
@@ -556,7 +557,7 @@ func TestASlowClaimIsAdmitted(t *testing.T) {
 	}{{0, 0}, {19 * time.Second, 0}, {21 * time.Second, 1}} {
 		r := newFakeRig(t)
 		b := &afterClaim{Backend: r.be, then: func(backend.Claimed) { r.fk.Advance(c.took) }}
-		eng := engine.New(b, engine.Log(r.log), engine.Clock(r.fk), engine.Lease(time.Minute))
+		eng := engine.New(b, engine.Logger(slog.New(slog.NewJSONHandler(r.log, nil))), engine.Clock(r.fk), engine.Lease(time.Minute))
 		job := workflow.Define("slow", func(ctx workflow.Ctx, v in) (out, error) { return out{}, nil })
 		h, err := job.Start(r.ctx, eng, in{ID: "o1"})
 		if err != nil {

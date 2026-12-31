@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
@@ -195,7 +196,7 @@ func (w *wfStore) newEngine(opts ...engine.Option) *engine.Engine {
 func newEngine(be backend.Backend, opts ...engine.Option) *engine.Engine {
 	base := []engine.Option{engine.Node("bench")}
 	if engineLog != nil {
-		base = append(base, engine.Log(engineLog))
+		base = append(base, engine.Logger(slog.New(slog.NewJSONHandler(engineLog, nil))))
 	}
 	return engine.New(be, append(base, opts...)...)
 }

@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
 	"sync"
@@ -106,20 +105,9 @@ func History(records int, bytes int64) Option {
 	return optionFunc(func(o *options) { o.history = journal.Limits{Records: records, Bytes: bytes} })
 }
 
-// Log sends the engine's own log lines (claim errors, stranded runs, a
-// failed renewal) to w as JSON; without it they go to stderr, and nil
-// discards them. An app with a slog.Logger gives it to Logger.
-func Log(w io.Writer) Option {
-	return optionFunc(func(o *options) {
-		if w == nil {
-			w = io.Discard
-		}
-		o.log = slog.New(slog.NewJSONHandler(w, nil))
-	})
-}
-
-// Logger sends the engine's own log lines to l, the app's logger; nil
-// discards them. Log and Logger set the same thing, and the last one counts.
+// Logger sends the engine's own log lines (claim errors, stranded runs, a
+// failed renewal) to l, the app's logger; without it they go to stderr as
+// JSON, and nil discards them.
 func Logger(l *slog.Logger) Option {
 	return optionFunc(func(o *options) {
 		if l == nil {
@@ -178,11 +166,13 @@ func orDefault[N ~int | ~int64](n *N, def N) {
 	}
 }
 
-// New makes an engine over a backend.
+// New makes an engine over a backend. A nil option is passed over.
 func New(be backend.Backend, opts ...Option) *Engine {
 	o := options{clock: clock.Real{}, codec: hostkit.JSON, log: slog.New(slog.NewJSONHandler(os.Stderr, nil))}
 	for _, op := range opts {
-		op.engineOpt(&o)
+		if op != nil {
+			op.engineOpt(&o)
+		}
 	}
 	o.fill()
 	if o.node == "" {

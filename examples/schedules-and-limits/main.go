@@ -60,7 +60,7 @@ type town struct {
 
 func newTown(w io.Writer, at time.Time, opts ...engine.WorkerOption) *town {
 	clk := clock.NewFake(at)
-	eng := engine.New(memory.New(memory.WithClock(clk)), engine.Clock(clk), engine.Log(nil))
+	eng := engine.New(memory.New(memory.WithClock(clk)), engine.Clock(clk), engine.Logger(nil))
 	return &town{w: w, clk: clk, eng: eng, worker: eng.Worker(opts...), paper: &paper{}}
 }
 
@@ -212,7 +212,7 @@ func operate(ctx context.Context, w io.Writer) error {
 		if err != nil {
 			return err
 		}
-		if err := eng.PauseSchedule(ctx, "report", "nightly", true); err != nil {
+		if err := eng.PauseSchedule(ctx, "report", "nightly"); err != nil {
 			return err
 		}
 		all, err := eng.Schedules(ctx)

@@ -46,7 +46,7 @@ func TestAStoppedWorkerSaysWhatBodyItLeft(t *testing.T) {
 			<-ctx.Done()
 			return "", ctx.Err()
 		})
-		eng := engine.New(be, engine.Poll(10*time.Millisecond), engine.Log(r.log), engine.GiveBackDelay(time.Hour), engine.Grace(50*time.Millisecond))
+		eng := engine.New(be, engine.Poll(10*time.Millisecond), logTo(r.log), engine.GiveBackDelay(time.Hour), engine.Grace(50*time.Millisecond))
 		w := eng.Worker()
 		if err := w.Register(job); err != nil {
 			t.Fatal(err)
@@ -245,7 +245,7 @@ func TestAGiveBackSaysWhetherTheBodyBegan(t *testing.T) {
 				<-ctx.Done()
 				return out{}, ctx.Err()
 			})
-			r.eng = engine.New(r.be, engine.Poll(10*time.Millisecond), engine.Log(r.log), engine.GiveBackDelay(time.Hour), engine.Grace(50*time.Millisecond), engine.Observe(func(o journal.Observed) {
+			r.eng = engine.New(r.be, engine.Poll(10*time.Millisecond), logTo(r.log), engine.GiveBackDelay(time.Hour), engine.Grace(50*time.Millisecond), engine.Observe(func(o journal.Observed) {
 				if !began && o.Status == journal.RunRunning {
 					defer once.Do(func() { close(told) })
 					panic("a broken observer")

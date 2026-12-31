@@ -66,7 +66,7 @@ type shop struct {
 }
 
 func open(ctx context.Context, be backend.Backend, fl workflow.Flow[string, string]) (shop, error) {
-	eng := engine.New(be, engine.Log(nil))
+	eng := engine.New(be, engine.Logger(nil))
 	worker := eng.Worker()
 	if err := worker.Register(fl); err != nil {
 		return shop{}, err

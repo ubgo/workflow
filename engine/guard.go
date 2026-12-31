@@ -136,6 +136,6 @@ func (b boundedScheduler) Advance(ctx context.Context, flow, name string, prev, 
 	return ok, err
 }
 
-func (b boundedScheduler) PauseSchedule(ctx context.Context, flow, name string, paused bool) error {
-	return b.e.backend(ctx, "PauseSchedule", func(ctx context.Context) error { return b.sc.PauseSchedule(ctx, flow, name, paused) })
+func (b boundedScheduler) SetSchedulePaused(ctx context.Context, flow, name string, paused bool) error {
+	return b.e.backend(ctx, "SetSchedulePaused", func(ctx context.Context) error { return b.sc.SetSchedulePaused(ctx, flow, name, paused) })
 }

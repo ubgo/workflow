@@ -73,7 +73,7 @@ func TestChangeOver(t *testing.T) {
 	}
 
 	// v0.3 knows nothing of the old run: its key is free here.
-	eng := engine.New(store.Backend(), engine.Log(nil))
+	eng := engine.New(store.Backend(), engine.Logger(nil))
 	worker := eng.Worker()
 	fl := workflow.Define("refund", func(workflow.Ctx, string) (string, error) { return "paid again", nil })
 	if err := worker.Register(fl); err != nil {

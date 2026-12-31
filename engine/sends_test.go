@@ -105,7 +105,7 @@ func TestCheckSendsOfARealWorker(t *testing.T) {
 	if err := web.CheckSends(r.ctx, workflow.Ref[in, out]("bad name", workflow.Accepts(csStop))); !errors.Is(err, workflow.ErrMisuse) {
 		t.Errorf("a Ref with a mistake: %v, want ErrMisuse", err)
 	}
-	bare := engine.New(struct{ backend.Backend }{memory.New()}, engine.Log(nil))
+	bare := engine.New(struct{ backend.Backend }{memory.New()}, engine.Logger(nil))
 	if err := bare.CheckSends(r.ctx, ref); !errors.Is(err, workflow.ErrUnsupported) {
 		t.Errorf("a backend without versions: %v, want ErrUnsupported", err)
 	}

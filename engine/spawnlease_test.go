@@ -92,7 +92,7 @@ func TestAGroupStartsLongerThanALease(t *testing.T) {
 	r := newRig(t, engine.Lease(lease))
 	be := &slowCreate{Backend: r.be, perChild: 2 * lease / n}
 	var left []journal.PassLeft
-	eng := engine.New(be, engine.Poll(10*time.Millisecond), engine.Log(r.log), engine.Lease(lease), engine.GiveBackDelay(time.Millisecond),
+	eng := engine.New(be, engine.Poll(10*time.Millisecond), logTo(r.log), engine.Lease(lease), engine.GiveBackDelay(time.Millisecond),
 		engine.Observe(func(o journal.Observed) {
 			if o.Flow == "fan" && o.Left != "" {
 				left = append(left, o.Left)
@@ -125,7 +125,7 @@ func interrupted(t *testing.T, n int64, giveBack time.Duration, during func() er
 		}
 		return nil
 	}}
-	return r, engine.New(be, engine.Poll(10*time.Millisecond), engine.Log(r.log), engine.GiveBackDelay(giveBack))
+	return r, engine.New(be, engine.Poll(10*time.Millisecond), logTo(r.log), engine.GiveBackDelay(giveBack))
 }
 
 // kidsBy counts the runs of the children by status.
@@ -362,7 +362,7 @@ func TestAStoppedPassStartsNoFurtherPart(t *testing.T) {
 			<-ctx.Done()
 		}
 	}}
-	eng := engine.New(be, engine.Poll(10*time.Millisecond), engine.Log(r.log), engine.Lease(3*time.Second)) // the cancel is seen at a renewal
+	eng := engine.New(be, engine.Poll(10*time.Millisecond), logTo(r.log), engine.Lease(3*time.Second)) // the cancel is seen at a renewal
 	var ran atomic.Int64
 	parent, _ := fanOut(&ran)
 	h, err := parent.Start(r.ctx, eng, 350)
@@ -385,7 +385,7 @@ func TestAPartLongerThanTheLeaseIsLogged(t *testing.T) {
 	const lease = time.Second
 	r := newRig(t)
 	be := &slowCreate{Backend: r.be, perChild: 2 * lease / 100}
-	eng := engine.New(be, engine.Poll(10*time.Millisecond), engine.Log(r.log), engine.Lease(lease))
+	eng := engine.New(be, engine.Poll(10*time.Millisecond), logTo(r.log), engine.Lease(lease))
 	var ran atomic.Int64
 	parent, _ := fanOut(&ran)
 	r.worker(eng, []workflow.Definition{parent})
@@ -406,7 +406,7 @@ func TestAGroupCutOffByAnotherWorkerIsLogged(t *testing.T) {
 			<-ctx.Done()
 		}
 	}
-	eng := engine.New(be, engine.Poll(10*time.Millisecond), engine.Log(r.log), engine.Lease(3*time.Second))
+	eng := engine.New(be, engine.Poll(10*time.Millisecond), logTo(r.log), engine.Lease(3*time.Second))
 	var ran atomic.Int64
 	parent, _ := fanOut(&ran)
 	r.worker(eng, []workflow.Definition{parent})

@@ -92,8 +92,10 @@ func MaxOf(prefix string, fn func(ctx context.Context, key string) (backend.Limi
 	return workerFunc(func(o *workerOptions) { o.maxOf = append(o.maxOf, maxOf{prefix: prefix, fn: fn}) })
 }
 
-// HeldOutside counts the slots of a key held outside this engine (live v0.2
-// runs during a move); an error admits nothing under that key.
+// HeldOutside counts the slots of a limit key that something other than this
+// engine holds, such as a script that calls the same API: fn says how many, and
+// they count against the key's cap at each admission. An error admits nothing
+// under that key. An app that moves from v0.2 counts its live v0.2 runs with it.
 func HeldOutside(fn func(ctx context.Context, key string) (int, error)) WorkerOption {
 	return workerFunc(func(o *workerOptions) { o.outside = fn })
 }
@@ -117,11 +119,13 @@ func UnservedAfter(d time.Duration) WorkerOption {
 	return workerFunc(func(o *workerOptions) { o.unserved = d })
 }
 
-// Worker makes a worker on the engine.
+// Worker makes a worker on the engine. A nil option is passed over.
 func (e *Engine) Worker(opts ...WorkerOption) *Worker {
 	var o workerOptions
 	for _, op := range opts {
-		op.workerOpt(&o)
+		if op != nil {
+			op.workerOpt(&o)
+		}
 	}
 	orDefault(&o.slots, 10)
 	orDefault(&o.liveWithin, time.Minute)

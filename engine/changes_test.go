@@ -201,7 +201,7 @@ func TestCancelCarriedOutByAClaimIsTold(t *testing.T) {
 	r := newRig(t)
 	be := &cutOff{Backend: r.be}
 	be.cut.Store(true)
-	r.eng = engine.New(be, engine.Poll(10*time.Millisecond), engine.Lease(300*time.Millisecond), engine.Observe(ns.observe), engine.Grace(10*time.Millisecond), engine.Log(r.log))
+	r.eng = engine.New(be, engine.Poll(10*time.Millisecond), engine.Lease(300*time.Millisecond), engine.Observe(ns.observe), engine.Grace(10*time.Millisecond), logTo(r.log))
 	entered := make(chan struct{}, 9)
 	fl := workflow.Define("ch-ll", func(ctx workflow.Ctx, v in) (out, error) {
 		return workflow.Run(ctx, "w", func(ctx context.Context) (out, error) {

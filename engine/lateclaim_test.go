@@ -196,7 +196,7 @@ func TestALateClaimBeginsNoBody(t *testing.T) {
 			r := newFakeRig(t)
 			be, told := newLateAnswers(r.be), &passNotices{}
 			c.set(be, told, func() { r.fk.Advance(c.after) })
-			eng := engine.New(be, engine.Clock(clk(r.fk)), engine.Log(r.log), engine.Lease(lateLease), engine.MaxReclaims(1), engine.Observe(told.observe))
+			eng := engine.New(be, engine.Clock(clk(r.fk)), logTo(r.log), engine.Lease(lateLease), engine.MaxReclaims(1), engine.Observe(told.observe))
 			var bodies []int32 // the claim each body began under
 			fl := workflow.Define("late", func(workflow.Ctx, in) (int, error) {
 				if bodies = append(bodies, be.took.Load()); be.took.Load() == 1 {
@@ -240,7 +240,7 @@ func TestALateClaimEndsACancelledRun(t *testing.T) {
 	r := newFakeRig(t)
 	be := newLateAnswers(r.be)
 	var cancelled, bodies atomic.Int32
-	eng := engine.New(be, engine.Clock(unheard{r.fk, 0}), engine.Log(r.log), engine.Lease(lateLease), engine.Observe(func(o journal.Observed) {
+	eng := engine.New(be, engine.Clock(unheard{r.fk, 0}), logTo(r.log), engine.Lease(lateLease), engine.Observe(func(o journal.Observed) {
 		if o.Status == journal.RunCancelled {
 			cancelled.Add(1)
 		}
@@ -284,7 +284,7 @@ func TestALateClaimLeavesTheRunToItsNextHolder(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			r := newFakeRig(t)
 			be := newLateAnswers(r.be)
-			first := engine.New(be, engine.Clock(unheard{r.fk, 0}), engine.Log(r.log), engine.Lease(lateLease))
+			first := engine.New(be, engine.Clock(unheard{r.fk, 0}), logTo(r.log), engine.Lease(lateLease))
 			second := r.engine(engine.Lease(lateLease))
 			var late atomic.Int32
 			began, answered, release := make(chan struct{}, 2), make(chan struct{}), make(chan struct{})
@@ -345,7 +345,7 @@ func (b *lateRenewal) Renew(ctx context.Context, run workflow.RunID, l journal.L
 func TestALateRenewalStopsThePass(t *testing.T) {
 	r := newFakeRig(t)
 	be := &lateRenewal{Backend: r.be, late: func() { r.fk.Advance(lateLease/2 + time.Second) }, again: make(chan struct{})}
-	eng := engine.New(be, engine.Clock(unheard{r.fk, lateLease / 2}), engine.Log(r.log), engine.Lease(lateLease)) // the fence's timer is not heard
+	eng := engine.New(be, engine.Clock(unheard{r.fk, lateLease / 2}), logTo(r.log), engine.Lease(lateLease)) // the fence's timer is not heard
 	began, over := make(chan struct{}, 1), make(chan bool, 1)
 	fl := workflow.Define("late-renewal", func(ctx workflow.Ctx, _ in) (int, error) {
 		began <- struct{}{}
@@ -430,7 +430,7 @@ func TestALateSaveBeginsNoAction(t *testing.T) {
 			} else {
 				be.saved = late
 			}
-			eng := engine.New(be, engine.Clock(unheard{r.fk, 0}), engine.Log(r.log), engine.Lease(lateLease), engine.Hook(hook))
+			eng := engine.New(be, engine.Clock(unheard{r.fk, 0}), logTo(r.log), engine.Lease(lateLease), engine.Hook(hook))
 			var under []int32
 			fl := workflow.Define("late-save", func(ctx workflow.Ctx, _ in) (int, error) {
 				return workflow.Run(ctx, "charge", func(context.Context) (int, error) { under = append(under, be.took.Load()); return 1, nil })
@@ -474,7 +474,7 @@ func TestALateSaveLeavesNoTrace(t *testing.T) {
 			r := newFakeRig(t)
 			be := &lateSave{lateAnswers: newLateAnswers(r.be)}
 			be.lateAt, be.saved = c.late, func() { r.fk.Advance(lateLease + time.Second); be.over.Store(true) }
-			eng := engine.New(be, engine.Clock(unheard{r.fk, 0}), engine.Log(r.log), engine.Lease(lateLease), engine.MaxReclaims(1))
+			eng := engine.New(be, engine.Clock(unheard{r.fk, 0}), logTo(r.log), engine.Lease(lateLease), engine.MaxReclaims(1))
 			ran, fails := 0, c.fails
 			fl := workflow.Define("late-trace", func(ctx workflow.Ctx, _ in) (int, error) {
 				if c.undo {
@@ -527,7 +527,7 @@ func TestAStopAfterTheSaveLetsTheActionRun(t *testing.T) {
 	ctx, stop := context.WithCancel(r.ctx)
 	defer stop()
 	be.saved = stop
-	eng := engine.New(be, engine.Clock(r.fk), engine.Log(r.log), engine.Lease(lateLease))
+	eng := engine.New(be, engine.Clock(r.fk), logTo(r.log), engine.Lease(lateLease))
 	ran := 0
 	fl := workflow.Define("stop-save", func(ctx workflow.Ctx, _ in) (int, error) {
 		return workflow.Run(ctx, "charge", func(context.Context) (int, error) { ran++; return 1, nil })
@@ -558,7 +558,7 @@ func TestALateClaimKeepsItsPlace(t *testing.T) {
 	r := newFakeRig(t)
 	be := &lateSave{lateAnswers: newLateAnswers(r.be)}
 	be.claimed = func() { r.fk.Advance(lateLease + time.Second) }
-	eng := engine.New(be, engine.Clock(unheard{r.fk, 0}), engine.Log(r.log), engine.Lease(lateLease))
+	eng := engine.New(be, engine.Clock(unheard{r.fk, 0}), logTo(r.log), engine.Lease(lateLease))
 	var got []string
 	fl := workflow.Define("late-place", func(_ workflow.Ctx, v string) (int, error) { got = append(got, v); return 1, nil }).
 		LimitBy(1, func(string) string { return "k" })
@@ -588,7 +588,7 @@ func TestALateGiveBackThatFailsIsLogged(t *testing.T) {
 	r := newFakeRig(t)
 	be := &lateSave{lateAnswers: newLateAnswers(r.be)}
 	be.claimed = func() { r.fk.Advance(lateLease + time.Second); be.down = errors.New("the store is down") }
-	eng := engine.New(be, engine.Clock(unheard{r.fk, 0}), engine.Log(r.log), engine.Lease(lateLease))
+	eng := engine.New(be, engine.Clock(unheard{r.fk, 0}), logTo(r.log), engine.Lease(lateLease))
 	fl := workflow.Define("late-down", func(workflow.Ctx, in) (int, error) { return 1, nil })
 	h, err := fl.Start(r.ctx, eng, in{})
 	if err != nil {

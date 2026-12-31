@@ -298,14 +298,23 @@ func (e *Engine) Schedules(ctx context.Context) ([]backend.ScheduleRow, error) {
 	return sc.ListSchedules(ctx)
 }
 
-// PauseSchedule stops or restarts a schedule's ticks. Ticks missed while
-// paused follow the misfire policy when it restarts.
-func (e *Engine) PauseSchedule(ctx context.Context, flow, name string, paused bool) error {
+// PauseSchedule stops a schedule's ticks until ResumeSchedule.
+func (e *Engine) PauseSchedule(ctx context.Context, flow, name string) error {
+	return e.setSchedulePaused(ctx, flow, name, true)
+}
+
+// ResumeSchedule lets a paused schedule fire again. The ticks missed while it
+// was paused follow its misfire policy.
+func (e *Engine) ResumeSchedule(ctx context.Context, flow, name string) error {
+	return e.setSchedulePaused(ctx, flow, name, false)
+}
+
+func (e *Engine) setSchedulePaused(ctx context.Context, flow, name string, paused bool) error {
 	sc, err := e.scheduler()
 	if err != nil {
 		return err
 	}
-	return sc.PauseSchedule(ctx, flow, name, paused)
+	return sc.SetSchedulePaused(ctx, flow, name, paused)
 }
 
 // DeleteSchedule removes a schedule; runs it started are left alone.

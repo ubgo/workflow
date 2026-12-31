@@ -3,7 +3,6 @@ package backendtest
 import (
 	"context"
 	"fmt"
-	"io"
 	"math/rand"
 	"os"
 	"strconv"
@@ -125,7 +124,7 @@ func invRoundRun(t *testing.T, h Harness, seed int64, d time.Duration) (int, []s
 	defer cancel()
 	for i := 0; i < invWorkers; i++ {
 		iw.engs = append(iw.engs, engine.New(iw.be, engine.Poll(10*time.Millisecond), engine.Lease(invLease),
-			engine.Log(io.Discard), engine.Node("n"+strconv.Itoa(i)), engine.Observe(iw.observe)))
+			engine.Logger(nil), engine.Node("n"+strconv.Itoa(i)), engine.Observe(iw.observe)))
 		iw.workers = append(iw.workers, iw.startWorker(ctx, i))
 	}
 	n := iw.chaos(ctx, d)

@@ -211,7 +211,7 @@ func run(ctx context.Context, w io.Writer) (err error) {
 	if err != nil {
 		return err
 	}
-	eng := engine.New(memory.New(memory.WithClock(clk)), append(watch.options(), engine.Clock(clk), engine.Log(nil))...)
+	eng := engine.New(memory.New(memory.WithClock(clk)), append(watch.options(), engine.Clock(clk), engine.Logger(nil))...)
 	if err := watch.unserved(eng); err != nil {
 		return err
 	}

@@ -79,7 +79,10 @@ func (a *Admin) PauseSchedule(ctx context.Context, flow, name string, paused boo
 	if _, err := a.Schedule(ctx, flow, name); err != nil {
 		return err
 	}
-	return a.eng.PauseSchedule(ctx, flow, name, paused)
+	if paused {
+		return a.eng.PauseSchedule(ctx, flow, name)
+	}
+	return a.eng.ResumeSchedule(ctx, flow, name)
 }
 
 // TriggerSchedule starts a tick of a schedule now; its next fire time does

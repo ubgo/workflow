@@ -80,7 +80,7 @@ Release the app once more on v0.2, with these five changes:
 
    A run may stay on the list as `running` for ever although its work is done. We saw one, the child of a run from the update. If your own tables say that the work is done, `Cancel` takes it off the list.
 4. **Stop everything old:** the worker, each web process, each consumer, the relay. An old web process that stays up and does not obey the row starts work on Hatchet that nobody does. Then look at `Schedules` once more: a worker that restarted late may have put one back.
-5. **Take the schedules over,** right before step 6. For a paused one call `PutSchedule` and then `PauseSchedule`: no tick of it is made up now. When you restart it one day, the pause counts as missed ticks; if you do not want them, give it `Misfire(Skip, 0)`. For each other one call the function below. `since` is the latest of three times: an hour before the closing, because a tick may have been lost then; when the schedule was made; and from when on every old worker wrote the table of ticks. Ticks from before that table would be done twice:
+5. **Take the schedules over,** right before step 6. For a paused one call `PutSchedule` and then `PauseSchedule`: no tick of it is made up now. When you let it go on one day with `ResumeSchedule`, the pause counts as missed ticks; if you do not want them, give it `Misfire(Skip, 0)`. For each other one call the function below. `since` is the latest of three times: an hour before the closing, because a tick may have been lost then; when the schedule was made; and from when on every old worker wrote the table of ticks. Ticks from before that table would be done twice:
 
 <!-- snippet: examples/moving-from-v0.2/ticks_test.go#missed -->
 ```go

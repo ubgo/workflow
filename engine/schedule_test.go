@@ -172,14 +172,14 @@ func TestSchedulePause(t *testing.T) {
 	fl := tickFlow("sch-pause")
 	r.scheduled(r.eng, fl, workflow.Schedule(fl, "beat", everyMinute, in{ID: "x"}))
 	r.idle(r.eng)
-	if err := r.eng.PauseSchedule(r.ctx, "sch-pause", "beat", true); err != nil {
+	if err := r.eng.PauseSchedule(r.ctx, "sch-pause", "beat"); err != nil {
 		t.Fatal(err)
 	}
 	r.advance(3 * time.Minute)
 	if n := len(r.runsOf("sch-pause")); n != 0 {
 		t.Fatalf("a paused schedule fired %d runs", n)
 	}
-	if err := r.eng.PauseSchedule(r.ctx, "sch-pause", "beat", false); err != nil {
+	if err := r.eng.ResumeSchedule(r.ctx, "sch-pause", "beat"); err != nil {
 		t.Fatal(err)
 	}
 	r.idle(r.eng)
@@ -328,7 +328,7 @@ func TestScheduleTriggerAndNoScheduler(t *testing.T) {
 func TestRefiredSkipTickKeepsItsRun(t *testing.T) {
 	r := newFakeRig(t)
 	be := &faulty{Backend: r.be, method: "Advance", how: fails}
-	r.eng = engine.New(be, engine.Poll(10*time.Millisecond), engine.Log(r.log), engine.Clock(r.fk), engine.GiveBackDelay(time.Millisecond))
+	r.eng = engine.New(be, engine.Poll(10*time.Millisecond), logTo(r.log), engine.Clock(r.fk), engine.GiveBackDelay(time.Millisecond))
 	approve := workflow.NewSignal[string]("approve")
 	fl := workflow.Define("sch-refire", func(ctx workflow.Ctx, v in) (out, error) {
 		_, err := workflow.Wait(ctx, "ok", approve)

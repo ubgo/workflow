@@ -71,7 +71,7 @@ var readFaults = []fault{
 		}}
 	}},
 	{"every deploy replaces a schedule", []string{"schedules/revision-rules"}, always(on{schedule: func(r *backend.ScheduleRow) { r.Def.Revision += int(counter.Add(100)) }})},
-	{"PauseSchedule writes nothing", []string{"schedules/firedue-skips-paused-and-not-due"}, always(on{nothing: "PauseSchedule"})},
+	{"SetSchedulePaused writes nothing", []string{"schedules/firedue-skips-paused-and-not-due"}, always(on{nothing: "SetSchedulePaused"})},
 	{"DeleteSchedule writes nothing", []string{"schedules/delete"}, always(on{nothing: "DeleteSchedule"})},
 	{"FireDue has no bound", []string{"schedules/firedue-up-to-n"}, func(b *memory.Backend) on {
 		return on{fire: func(ctx context.Context, _ int) ([]backend.ScheduleRow, error) { return b.FireDue(ctx, 1000) }}

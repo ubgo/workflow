@@ -173,7 +173,7 @@ func (s *shop) deploy(ctx context.Context, defs ...workflow.Definition) error {
 			return err
 		}
 	}
-	s.eng = engine.New(s.be, engine.Clock(s.clk), engine.Node("desk-1"), engine.Log(nil))
+	s.eng = engine.New(s.be, engine.Clock(s.clk), engine.Node("desk-1"), engine.Logger(nil))
 	worker := s.eng.Worker()
 	if err := worker.Register(defs...); err != nil {
 		return err

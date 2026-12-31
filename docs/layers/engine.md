@@ -113,7 +113,7 @@ The engine works without any option. These are the ones to know, with what you g
 | [`Codec`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Codec) | plain JSON | payloads must be encrypted, see [Secrets](../concepts/secrets.md) |
 | [`Errors`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Errors) | none | your own error types should survive saving |
 | [`Observe`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Observe), [`Hook`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Hook) | none | you want metrics, traces or a log of your own |
-| [`Logger`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Logger), [`Log`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Log) | JSON on stderr | your app has a `slog.Logger`, or a file for the lines |
+| [`Logger`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Logger) | JSON on stderr | the lines belong in the log of your app, or in a file |
 | [`InterceptStart`](https://pkg.go.dev/github.com/ubgo/workflow/engine#InterceptStart) | none | every start must pass a check, see [guard](../libraries/guard.md) |
 | [`CheckGoroutines`](https://pkg.go.dev/github.com/ubgo/workflow/engine#CheckGoroutines) | on in tests only | you want the check for calls in a wrong goroutine elsewhere too |
 
@@ -139,6 +139,7 @@ An engine with [`StartOnly`](https://pkg.go.dev/github.com/ubgo/workflow/engine#
 | run it again from a call | [`PlanReset`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.PlanReset), then [`ResetAt`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.ResetAt) |
 | hold a queue or a flow back | [`Pause`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Pause), [`Unpause`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Unpause) |
 | change how many runs one key may have | [`SetLimit`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.SetLimit) |
+| hold a schedule back | [`PauseSchedule`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.PauseSchedule), [`ResumeSchedule`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.ResumeSchedule) |
 | fire a schedule now | [`TriggerSchedule`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.TriggerSchedule) |
 | know if old code can go | [`Versions`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Versions), [`Stranded`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Stranded) |
 | see which workers live | [`Nodes`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Nodes) |

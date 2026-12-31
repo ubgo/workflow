@@ -133,7 +133,7 @@ func lostLink(t *testing.T, dsn string, lease time.Duration, how linkState, trip
 	f := &linkFlow{holding: make(chan struct{}), told: &bell{}}
 	fl := f.def()
 	b := newClockWorker(t, direct.Open(t, loc), []workflow.Definition{fl}, engine.Lease(lease), engine.Node("b"))
-	a := newClockWorker(t, through.Open(t, loc), []workflow.Definition{fl}, engine.Lease(lease), engine.Node("a"), engine.Log(nil)) // its log is a line for every poll with no link
+	a := newClockWorker(t, through.Open(t, loc), []workflow.Definition{fl}, engine.Lease(lease), engine.Node("a"), engine.Logger(nil)) // its log is a line for every poll with no link
 	a.be.told, b.be.told = f.told, f.told
 	a.start(t, ctx)
 	h, err := fl.Start(ctx, b.eng, "x")

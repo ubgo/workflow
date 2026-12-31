@@ -53,7 +53,7 @@ func TestRenewWritesTheNodeAQuarterOfLiveWithin(t *testing.T) {
 		}
 		beat := func(version int) {
 			t.Helper()
-			if err := be.Heartbeat(ctx, backend.NodeInfo{Node: "n1", Flows: map[string][]int{"rn": {version}}}); err != nil {
+			if err := be.Heartbeat(ctx, backend.NodeInfo{Node: "n1", Bodies: map[string][]backend.ServedVersion{"rn": {{Version: version}}}}); err != nil {
 				t.Fatalf("heartbeat: %v", err)
 			}
 		}
