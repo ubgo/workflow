@@ -53,7 +53,10 @@ type wordBank struct {
 	strict  bool        // it answers every request, and refuses every third refund
 	drops   bool        // many a refund that was made gets no answer
 	next    map[int]int // by attempt: what the bank says to the first request of it, nil for whatever comes
-	mute    bool        // many a refund is not made and gets no answer
+	undos   bool        // a key that it refused once it refuses for good, as two may ask with it at one time
+	refused map[string]bool
+	beside  func() // what another process does while the bank has the next request of an undo
+	mute    bool   // many a refund is not made and gets no answer
 	// unclear: something happened of which the library cannot know how it ended, or that
 	// it may be careful about. It must still never say that nothing stands when something
 	// does, but "maybe" is an honest answer.
@@ -191,6 +194,10 @@ func (b *wordBank) ask(c charge) (string, error) {
 func (b *wordBank) giveBack(key, path string, of func() []*charge) (string, error) {
 	x := b.r.Intn(100)
 	again := b.refunds[key]
+	if b.refused[key] {
+		b.say("  refund of %s: refused, as before", path)
+		return "", errNo
+	}
 	switch {
 	case b.calm, b.strict && x < 66:
 		x = 0
@@ -200,6 +207,7 @@ func (b *wordBank) giveBack(key, path string, of func() []*charge) (string, erro
 	switch {
 	case x >= 88 && !again:
 		b.say("  refund of %s: refused", path)
+		b.refused[key] = b.undos && key != ""
 		settledBy := ""
 		if now := b.current(path); len(now) == 1 && now[0].path == path {
 			settledBy = now[0].askedAs()
@@ -262,6 +270,10 @@ func (bankUndo) CanUndo() bool                               { return true }
 func (bankUndo) Run(context.Context, string) (string, error) { return "", errors.ErrUnsupported }
 func (u bankUndo) Undo(ctx context.Context, _, id string) error {
 	c := u.bank.charge(id)
+	if other := u.bank.beside; other != nil {
+		u.bank.beside = nil
+		other()
+	}
 	_, err := u.bank.giveBack(callKey(ctx), c.path+" by undo", func() []*charge { return []*charge{c} })
 	return err
 }

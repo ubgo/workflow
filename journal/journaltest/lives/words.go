@@ -35,6 +35,7 @@ type WordGroup struct {
 	strict bool // the bank answers all, and refuses many refunds: each maybe needs its reason there
 	parks  bool // children wait, and go on when their call may be over
 	items  bool // the first seeds name what two items of a Spawn come to, and how it is started again
+	undos  bool // the order is undone more often, by processes that die or are slow
 	pairs  bool // the seed names what the first two attempts of one call have behind it, and what they hear
 }
 
@@ -57,6 +58,7 @@ var WordGroups = []WordGroup{
 	{Name: "a release while a refund is at work", kinds: []string{stepReleased, stepKeyed}},
 	{Name: "children that go on after their call", kinds: []string{stepParked, stepParked, stepKeyed}, parks: true},
 	{Name: "a Spawn whose items pay", kinds: []string{stepSpawn, stepSpawn, stepKeyed}, items: true},
+	{Name: "an undo that is cut off or taken over", kinds: []string{stepKeyed, stepKeyed, stepUnkeyed, stepChild}, undos: true},
 	{Name: "a prune between a refund and the undo", kinds: []string{stepKeyed, stepChild, stepChild}, prunes: true},
 }
 
@@ -115,7 +117,7 @@ func (g WordGroup) Words(t testing.TB, st WordStore, run workflow.RunID, seed in
 	w := &wordWriter{r: r, kinds: g.kinds, jobs: g.jobs, strict: g.strict, late: g.late || g.prunes, backs: g.prunes || g.drops}
 	m := &wordLife{
 		wordBank: &wordBank{
-			r: r, strict: g.strict, forgets: g.late, mute: g.prunes, drops: g.drops, refunds: map[string]bool{},
+			r: r, strict: g.strict, forgets: g.late, mute: g.prunes, drops: g.drops, refunds: map[string]bool{}, undos: g.undos, refused: map[string]bool{},
 			doubts: map[string]doubt{}, ever: map[string]string{}, replies: map[string]int{},
 			lost: map[string]bool{}, owed: map[string][]*charge{},
 		},
@@ -253,11 +255,11 @@ func (m *wordLife) live() {
 			x = 0
 		}
 		switch {
-		case x < 6:
+		case x < 6 && (!m.undos || x < 3):
 			m.reset()
 		case x < 8:
 			m.pruneHeld()
-		case x < 9:
+		case x < 9 || m.undos:
 			m.undoInBetween()
 			if m.parks || m.deaths.Intn(3) == 0 {
 				m.resetUndo()
@@ -534,9 +536,10 @@ func (m *wordLife) prune() {
 
 // undoInBetween undoes the order, which may be reset afterwards.
 func (m *wordLife) undoInBetween() {
-	res, err := undo.Run(bg, m.st, m.id, m.actions())
+	res, err := m.runUndo()
 	m.say("undo: %v, passed %v, %v", res.Undone, res.Passed, err)
 	if err != nil {
+		m.unclear = m.unclear || m.undos // some of it may be back
 		return
 	}
 	m.count["undone in between"]++
@@ -575,7 +578,7 @@ func (m *wordLife) settle() {
 		names = []string{name}
 		opts = append(opts, undo.Skip(name))
 	}
-	res, err := undo.Run(bg, m.st, m.id, m.actions(), opts...)
+	res, err := m.finishUndo(opts...)
 	var left *undo.NotCoveredError
 	if errors.As(err, &left) {
 		names = left.Keys
@@ -583,7 +586,7 @@ func (m *wordLife) settle() {
 			names = append(slices.Clone(names), name)
 		}
 		opts = append(opts, undo.Skip(names...))
-		res, err = undo.Run(bg, m.st, m.id, m.actions(), opts...)
+		res, err = m.finishUndo(opts...)
 	}
 	m.say("undo at the end: %v, passed %v, %v, by hand %v", res.Undone, res.Passed, err, names)
 	if err != nil {
