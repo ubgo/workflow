@@ -358,8 +358,8 @@ func (b goingBack) blockers() (blocked, error) {
 	if err != nil {
 		return blocked{}, err
 	}
-	why := append(own, below...)
-	if b.v.Parent.isUndoing() { // it undoes an effect above, and is not to do that twice
+	why := append(append(own, below...), b.undoneAgain()...)
+	if b.v.givesBack() { // it undoes an effect above, and is not to do that twice
 		bare, err := b.couldUndoTwice()
 		if err != nil {
 			return blocked{}, err
@@ -436,6 +436,20 @@ func (b goingBack) ownBlockers() (why []Blocker, err error) {
 	return why, nil
 }
 
+// undoneAgain names what an undo run gave back that the reset would make again. A refund in
+// a flow has the effect that it undid beside it (ownBlockers), and an undo run only its name.
+func (b goingBack) undoneAgain() (why []Blocker) {
+	if b.v.UndoOf == "" {
+		return nil
+	}
+	for _, r := range b.calls {
+		if r.Seq >= b.from.Seq && r.Status == StatusDone && r.isStandingEffect() {
+			why = append(why, Blocker{Text: fmt.Sprintf("%s gave back what run %s did, and this reset would give it back a second time", r.Key, b.v.UndoOf)})
+		}
+	}
+	return why
+}
+
 // childBlockers names what the runs below gave back whose call is made again:
 // those of every attempt of the generation, but for a child that ended done and
 // is kept so.
@@ -508,7 +522,7 @@ func (b goingBack) couldUndoTwice() (bare Blocker, err error) {
 func (c forwardCheck) blockersAbove() (blocked, error) {
 	var out blocked
 	v, read := c.v, c.read
-	part, below := v.Parent.isUndoing(), v.Run
+	part, below := v.givesBack(), v.Run
 	for v.Parent != nil {
 		if v.LetGo { // what came of it is one line above, which nothing below may change any more
 			return blocked{}, fmt.Errorf("%w: run %s is part of a generation of run %s that was pruned, and no longer starts again on its own: start a new run",
@@ -684,7 +698,7 @@ func owedCall(r Record, attempt int) OwedCall {
 // owed are the compensations that the history of this generation holds. They are
 // read from it when a pass begins, and saved nowhere.
 func (st *RunState) owed() []OwedCall {
-	all := st.Parent.isUndoing()
+	all := st.givesBack()
 	if !st.hasOlderAttempt() {
 		return nil
 	}

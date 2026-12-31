@@ -228,7 +228,7 @@ func (st *RunState) childEnd() ChildEnd {
 		stands := v.Stands()
 		e.NoEffect = len(stands) == 0
 		e.NothingLeft = len(v.left(stands)) == 0
-		if names := namesOf(v.untold(stands), v.highestGeneration()); len(names) > 0 {
+		if names, _ := namesOf(v.untold(stands), v.highestGeneration()); len(names) > 0 {
 			e.Untold = names[:min(len(names), mostLeft)] // each level adds its own name, and none more of them
 		}
 	case st.stub.run != "": // what it did before stays, and nobody can say what that was

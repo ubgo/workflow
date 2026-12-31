@@ -128,3 +128,27 @@ func TestChildrenThatGoOnCountAsLeft(t *testing.T) {
 		t.Errorf("%+v", got)
 	}
 }
+
+// A Spawn was made again in the next attempt, and its children are left in both. The error
+// says its name once, so that it hides nothing else, and counts what it does not name.
+func TestAnErrorNamesEachThingOnce(t *testing.T) {
+	spawn := func(attempt int, seq int64) *Stored {
+		return &Stored{Record: does("ship#0", "", kind(KindSpawn), func(r *Record) { r.Attempt, r.Seq = attempt, seq })}
+	}
+	for _, others := range [][]string{{"charge"}, {"charge", "mail", "print"}} {
+		st := &RunState{}
+		st.Run, st.Status, st.Attempt, st.Instance, st.Generation = "r", RunFailed, 2, "i", 1
+		st.Calls = map[string]*Stored{"ship#0": spawn(2, 9)}
+		st.Past = []*PastState{{Instance: "i", Generation: 1, Attempt: 1, Records: []*Stored{spawn(1, 1)}}}
+		for i, id := range others {
+			st.Calls[id+"#0"] = &Stored{Record: does(id+"#0", "i/"+id, keyed, func(r *Record) { r.Attempt, r.Seq = 2, int64(10+i) })}
+		}
+		msg := refused(st).Msg
+		names := strings.Split(strings.TrimSuffix(msg[strings.LastIndex(msg, ": ")+2:], " and 1 more"), ", ")
+		slices.Sort(names)
+		if len(slices.Compact(slices.Clone(names))) != len(names) || len(names) != min(1+len(others), mostLeft) || !slices.Contains(names, "ship#0") && len(others) == 1 ||
+			strings.HasSuffix(msg, " and 1 more") != (len(others) == 3) {
+			t.Errorf("%q, want each of ship#0 and %v once", msg, others)
+		}
+	}
+}

@@ -14,7 +14,7 @@ import (
 var requestReaders = map[string]string{
 	"match.go isMadeBy":                   "compares the action too, and whether the key is sent",
 	"match.go whyNotMade":                 "says that the action is another one",
-	"history.go put":                      "one record before and after a write",
+	"history.go asksAnew":                 "one record before and after a write",
 	"journal/forward.go owed":             "compares the action too",
 	"journal/plan.go newKeys":             "refuses NextKey for what any action gave back, or may have",
 	"journal/plan.go childrenOf":          "a child, whose flow is in its request",

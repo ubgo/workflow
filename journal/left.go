@@ -3,6 +3,7 @@ package journal
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -108,8 +109,7 @@ type toldBelow struct {
 func (v View) toldBelow(r Record, s Stretch) toldBelow {
 	switch r.Kind {
 	case KindCall:
-		heard := r.Status == StatusDone || r.Err != nil && r.Err.End != nil // else its Timeout passed: the child may have gone on since
-		return toldBelow{all: heard, nothing: r.NothingLeft, but: r.Untold}
+		return toldBelow{all: r.heardEnd(), nothing: r.NothingLeft, but: r.Untold}
 	case KindSpawn:
 		g, ok := v.leftByGroup(Address{Instance: s.Instance, Attempt: r.Attempt, Key: r.Key})
 		return toldBelow{all: ok, nothing: g.NothingLeft, but: g.Untold}
@@ -150,10 +150,10 @@ func (st *RunState) sayWhatIsLeft() {
 	if len(left) == 0 {
 		return
 	}
-	names := namesOf(left, v.highestGeneration())
+	names, more := namesOf(left, v.highestGeneration())
 	said := strings.Join(names, ", ")
-	if n := len(left) - min(len(left), mostLeft); n > 0 {
-		said += fmt.Sprintf(" and %d more", n)
+	if more > 0 {
+		said += fmt.Sprintf(" and %d more", more)
 	}
 	err := *st.Err // the caller's own stays as it is
 	err.Code = AsPartial(err.Code)
@@ -161,18 +161,32 @@ func (st *RunState) sayWhatIsLeft() {
 	st.Err = &err
 }
 
-// namesOf name the first few.
-func namesOf(left []remains, generations int) []string {
-	var out []string
-	for _, x := range left[:min(len(left), mostLeft)] {
+// namesOf name the first few things, and count the others. Two attempts may have left the
+// same by name, as a Spawn that was made again does: that is said once.
+func namesOf(left []remains, generations int) (names []string, more int) {
+	said, things := map[string]bool{}, 0
+	for _, x := range left {
+		var of []string
 		if len(x.below) == 0 {
-			out = append(out, x.words(generations))
+			of = append(of, x.words(generations))
 		}
 		for _, name := range x.below {
-			out = append(out, CallName(generations, x.Generation, x.Record.Key)+"/"+name)
+			of = append(of, CallName(generations, x.Generation, x.Record.Key)+"/"+name)
+		}
+		of = slices.DeleteFunc(of, func(name string) bool { return said[name] })
+		for _, name := range of {
+			said[name] = true
+		}
+		switch {
+		case len(of) == 0:
+		case things == mostLeft:
+			more++
+		default:
+			things++
+			names = append(names, of...)
 		}
 	}
-	return out
+	return names, more
 }
 
 // words name the thing for a person who reads that it was not given back.

@@ -56,6 +56,7 @@ type compensation struct {
 	// run only go up, over its attempts too.
 	firstSeq int64
 	ofFailed bool // it names a call that had failed for the flow: see compensationClaim.ofFailed
+	open     bool // it may be at work still: see compensationClaim.open
 }
 
 // verb is what it did to its effect, for the list of a refusal.
@@ -93,7 +94,7 @@ func (v View) compensations(count func(Record, Stretch) bool) []compensation {
 			if !r.MayHaveGivenBack() || !count(r, s) || r.Status != StatusDone && !r.canHaveHappened(s, no) {
 				continue
 			}
-			u := compensation{Record: r, state: UndoneUnknown, first: r.Started, last: v.lastAtWork(r), firstSeq: r.Seq, where: s.Generation, try: max(s.Attempt, 1)}
+			u := compensation{Record: r, state: UndoneUnknown, first: r.Started, last: v.lastAtWork(r), firstSeq: r.Seq, where: s.Generation, try: max(s.Attempt, 1), open: !r.isKnownToBeOver()}
 			if r.Status == StatusDone {
 				u.state = UndoneDone
 			}
@@ -110,6 +111,7 @@ func (v View) compensations(count func(Record, Stretch) bool) []compensation {
 				u.first, u.firstSeq, out[i] = out[i].first, out[i].firstSeq, u
 			}
 			out[i].last = last
+			out[i].open = out[i].state != UndoneDone && (out[i].open || u.open)
 			out[i].firstSeq = min(out[i].firstSeq, r.Seq)
 			if !r.Started.IsZero() && r.Started.Before(out[i].first) {
 				out[i].first = r.Started
@@ -119,8 +121,30 @@ func (v View) compensations(count func(Record, Stretch) bool) []compensation {
 	return out
 }
 
-// lastAtWork is the latest that a try of call r of the run can have been at work. One that
-// nobody saw end may have been until the last pass of the run did.
+// isKnownToBeOver reports whether the work of a call ended when the call did, or with the
+// last pass of its run. It may go on after that when nobody waits for it any more: the
+// child of a Call whose Timeout passed, or an action that ran out of its time and ignores
+// its context. Record.Ended says then when the wait was over.
+func (r Record) isKnownToBeOver() bool {
+	switch {
+	case r.Status == StatusDone:
+		return true
+	case r.Kind == KindCall:
+		return r.heardEnd()
+	}
+	late := func(e SavedError) bool { return hasCode(e.Code, codeTimeout) }
+	return (r.Err == nil || !late(*r.Err)) && !slices.ContainsFunc(r.TryErrs, late)
+}
+
+// heardEnd reports whether a Call got the end of its child. One whose Timeout passed did
+// not, and the child may have gone on since.
+func (r Record) heardEnd() bool {
+	return r.Status == StatusDone || r.Err != nil && r.Err.End != nil
+}
+
+// lastAtWork is the latest that a try of call r of the run can have been at work, when it is
+// known to be over (isKnownToBeOver). One that nobody saw end may have been until the last
+// pass of the run did.
 func (v View) lastAtWork(r Record) time.Time {
 	last := latest(r.Started, r.Ended)
 	if !r.Finished() || r.Ended.IsZero() && r.Status != StatusDone {
@@ -301,6 +325,7 @@ type compensationClaim struct {
 	lastMade  time.Time // when it was first made; of several, the last of them
 	firstMade time.Time // of several, when the first of them was
 	over      time.Time // the latest that one of them can have been at work: what began later is outside of all
+	open      bool      // one of them may be at work still, so nothing is known to have begun after it, whatever over says
 	uncertain bool      // nobody knows whether it did its work
 	inherited bool      // the run is itself one that undid something, so it is judged with that
 	// ofFailed: a run between the compensation and this one failed, or the call did for the
@@ -358,11 +383,11 @@ func (w compensationClaim) isShortOf(v View) bool {
 }
 
 // since is the nearest claim that may hold for what run v did from began on, zero when
-// nobody knows since when: one that was not over by then. It is uncertain where the run
+// nobody knows since when: one that was not known to be over by then. It is uncertain where the run
 // worked on after it.
 func (w compensationClaim) since(v View, began time.Time) compensationClaim {
 	for w.isShortOf(v) {
-		if w.over.IsZero() || began.IsZero() || !began.After(w.over) {
+		if w.open || w.over.IsZero() || began.IsZero() || !began.After(w.over) {
 			w.uncertain = true
 			return w
 		}
@@ -411,7 +436,7 @@ func (v View) claimOn(r Record, s Stretch) (w compensationClaim) {
 		if !w.made || u.first.Before(w.firstMade) {
 			w.firstMade = u.first
 		}
-		w.over = latest(w.over, u.last)
+		w.over, w.open = latest(w.over, u.last), w.open || u.open
 		if !w.made || u.state == UndoneUnknown && !w.uncertain {
 			w.by = v.callOf(u)
 		}

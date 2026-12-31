@@ -37,9 +37,14 @@ func groupByRequest(calls []callRecord) [][]callRecord {
 // order. A keyed action's successes under one key are one effect; any other
 // action's are one each.
 func (w *runPlanner) planRequest(tries []callRecord) {
-	keyed := slices.ContainsFunc(tries, func(r callRecord) bool { return r.Keyed })
+	var keyed, unkeyed bool // of the tries that did something, or may have
+	for _, r := range tries {
+		if r.Status == journal.StatusDone || r.Unknown() {
+			keyed, unkeyed = keyed || r.Keyed, unkeyed || !r.Keyed
+		}
+	}
 	switch {
-	case keyed && slices.ContainsFunc(tries, func(r callRecord) bool { return !r.Keyed }):
+	case keyed && unkeyed:
 		w.refuseTries(tries, "keyed in some tries and not in others, so its effects cannot be counted")
 	case keyed:
 		w.planKeyed(tries)
@@ -52,10 +57,15 @@ func (w *runPlanner) planRequest(tries []callRecord) {
 }
 
 // refuseTries refuses every try that may be an effect, each by its own name,
-// so a Skip of one never passes over another.
+// so a Skip of one never passes over another. One that has a done compensation of its own is
+// settled by that.
 func (w *runPlanner) refuseTries(tries []callRecord, why string) {
 	for _, r := range tries {
-		if r.Status == journal.StatusDone || r.Unknown() {
+		switch {
+		case r.Status != journal.StatusDone && !r.Unknown():
+		case r.compensation.state == journal.UndoneDone:
+			w.noteGivenBack(w.path(r.name), r.Action, r.compensation)
+		default:
 			w.refuse(w.path(r.name), r.Action+", "+string(r.Status)+": "+why+": "+byHand)
 		}
 	}
@@ -214,7 +224,7 @@ func (w *runPlanner) planTry(r callRecord, covered compensation) {
 			covered.by+" gave back one of the two, or nobody knows: "+byHand)
 	case covered.state == journal.UndoneUnknown:
 		w.refuse(path, r.Action+": "+w.refusedOf(r)+covered.by+" may have given it back, or not: "+byHand)
-	case !r.Keyed && (r.Unsure || r.Tries > 1 || len(r.TryErrs) > 0 || r.Reclaims > 0):
+	case !r.Keyed && r.Unsure:
 		// A try that failed or whose worker crashed may have made an effect
 		// of its own, and without a key nothing ties it to this success.
 		w.refuse(path, r.Action+": an earlier try failed or its worker crashed, and the action is not keyed, so that try may have made an effect too: "+byHand)

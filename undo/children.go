@@ -3,6 +3,7 @@ package undo
 import (
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/journal"
@@ -25,13 +26,45 @@ func (w *runPlanner) planChildren() error {
 		}
 		w.planned[c.link.Run] = true
 		// A child that a compensating Call or Spawn started gave something back:
-		// undoing it would make the effect a second time. Any other is read, also
-		// one whose Call was compensated: that is judged effect by effect.
+		// undoing it would make the effect a second time, and so it would while the
+		// child is still at it. Any other is read, also one whose Call was
+		// compensated: that is judged effect by effect.
 		if compensating[c.link.Run] {
+			if err := w.checkGivenBack(c.link.Run, w.path(c.name)); err != nil {
+				return err
+			}
 			continue
 		}
 		if err := w.planChild(c); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// checkGivenBack fails while a run that gives something back, or one below it, has not
+// stopped. One that is gone does nothing any more.
+func (w *runPlanner) checkGivenBack(run journal.RunID, path string) error {
+	v, err := w.read(run)
+	if errors.Is(err, journal.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !v.Status.Stopped() {
+		return fmt.Errorf("%w: child run %s (%s) is %s: it may still give something back; undo once it stopped", workflow.ErrMisuse, run, path, v.Status)
+	}
+	w.digests[run] = digestOf(v) // one that goes on while Run undoes gives back what Run does
+	for _, s := range append(slices.Clone(v.Past), journal.Stretch{Children: v.Children}) {
+		for _, l := range s.Children {
+			if w.planned[l.Run] {
+				continue
+			}
+			w.planned[l.Run] = true
+			if err := w.checkGivenBack(l.Run, path+"/"+l.Record); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

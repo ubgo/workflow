@@ -237,7 +237,7 @@ func (p *planner) run(out *ResetPlan) (resetSteps, error) {
 	out.Raises = slices.Sorted(maps.Keys(p.raise))
 	for _, h := range p.held {
 		note := h.says("")
-		if !p.view.Parent.isUndoing() { // there NextKey is refused for it
+		if !p.view.givesBack() { // there NextKey is refused for it
 			note += ". NextKey with " + h.call + " sends a new one, which does it a second time if it stands"
 		}
 		out.Notes = append(out.Notes, note)
@@ -266,7 +266,7 @@ func (p *planner) run(out *ResetPlan) (resetSteps, error) {
 func (v View) newKeys(byKey map[string]Record, req ResetRequest, job bool) (map[string]bool, error) {
 	out, back := map[string]bool{}, v.ofGeneration(v.Instance)
 	var stand []Stand // what of a run that gives something back is done, or may be
-	if v.Parent.isUndoing() {
+	if v.givesBack() {
 		stand = v.Stands()
 	}
 	for _, k := range req.NextKey {

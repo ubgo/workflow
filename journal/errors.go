@@ -59,6 +59,10 @@ const CodeUnsettled = "unsettled"
 // refused, and nothing was done.
 const codePermanent = "permanent"
 
+// codeTimeout is the code of an error that says that a time was over: of a try, or of the
+// wait for a child.
+const codeTimeout = "timeout"
+
 // CodePartial takes the place of the code "permanent" in the error of a failed run
 // that did other work which stands, or may, and was not given back: the last call of
 // it was refused, and the whole of it was not.

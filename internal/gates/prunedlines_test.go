@@ -57,6 +57,7 @@ var historyReaders = map[string]string{
 	"journal/plan.go lookIntoChildren":         "looks into children, and a line stands for those it lost",
 	"journal/stands.go startedRuns":            "yields children, and a line stands for those it lost",
 	"journal/plan.go childrenOf":               "links of children, and a line stands for those it lost",
+	"undo/children.go checkGivenBack":          "asks whether children stopped, and those of a line had all ended",
 	"undo/children.go childRuns":               "refuseMissingGenerations refuses a line that had children",
 	"undo/plan.go records":                     "refuseMissingGenerations refuses a line that did something",
 	"journal/plan.go hasFamily":                "asks for a way to read children, and those of a line are not read",
@@ -108,6 +109,14 @@ var historyReaders = map[string]string{
 // TestEveryReaderOfHistoryKnowsWhatAPruneLeaves: a new reader of a run's attempts needs a
 // look at what it makes of one that was pruned, and a line in the table.
 func TestEveryReaderOfHistoryKnowsWhatAPruneLeaves(t *testing.T) {
+	checkReaders(t, historyReaders, []string{"Past", "stretches()", "Stands()"}, "the attempts of a run", "what it makes of a pruned one")
+}
+
+// checkReaders holds a table of the functions of packages journal and undo that read a
+// field or call a method with one of the names against the code. A method has "()" after its
+// name.
+func checkReaders(t *testing.T, table map[string]string, names []string, reads, unknown string) {
+	t.Helper()
 	found := map[string]bool{}
 	source(t, func(name string, fset *token.FileSet, f *ast.File) {
 		in := strings.HasPrefix(name, "journal/") && strings.Count(name, "/") == 1 || strings.HasPrefix(name, "undo/")
@@ -119,23 +128,34 @@ func TestEveryReaderOfHistoryKnowsWhatAPruneLeaves(t *testing.T) {
 			if !ok {
 				continue
 			}
+			called := map[ast.Expr]bool{}
 			ast.Inspect(fn, func(n ast.Node) bool {
+				if c, ok := n.(*ast.CallExpr); ok {
+					called[c.Fun] = true
+				}
 				s, ok := n.(*ast.SelectorExpr)
-				if !ok || !slices.Contains([]string{"Past", "stretches", "Stands"}, s.Sel.Name) {
+				if !ok {
+					return true
+				}
+				what := s.Sel.Name
+				if called[s] {
+					what += "()"
+				}
+				if !slices.Contains(names, what) {
 					return true
 				}
 				at := name + " " + fn.Name.Name
-				if !found[at] && historyReaders[at] == "" {
-					t.Errorf("%s: %s reads the attempts of a run, and the table of this test does not know what it makes of a pruned one", fset.Position(n.Pos()), fn.Name.Name)
+				if !found[at] && table[at] == "" {
+					t.Errorf("%s: %s reads %s, and the table of this test does not know %s", fset.Position(n.Pos()), fn.Name.Name, reads, unknown)
 				}
 				found[at] = true
 				return true
 			})
 		}
 	})
-	for at := range historyReaders {
+	for at := range table {
 		if !found[at] {
-			t.Errorf("%s reads no attempts any more: take it out of the table", at)
+			t.Errorf("%s does not read %s any more: take it out of the table", at, reads)
 		}
 	}
 }
