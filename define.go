@@ -171,10 +171,11 @@ func (s *flowSettings) check() {
 		s.refuse(fmt.Errorf("%w: flow %s: Version(%d): a version is 1 or more", ErrMisuse, s.name, s.version))
 		return
 	}
-	for what, p := range map[string]RetryPolicy{"Retry": s.retry, "JobRetry": s.jobRetry} {
-		if err := p.check(); err != nil {
-			s.refuse(fmt.Errorf("flow %s: %s: %w", s.name, what, err))
-		}
+	if err := s.retry.check(); err != nil {
+		s.refuse(fmt.Errorf("flow %s: Retry: %w", s.name, err))
+	}
+	if err := s.jobRetry.check(); err != nil {
+		s.refuse(fmt.Errorf("flow %s: JobRetry: %w", s.name, err))
 	}
 	if s.timeout < 0 {
 		s.refuse(fmt.Errorf("%w: flow %s: Timeout(%v): every run would be over before it began; 0 is no limit", ErrMisuse, s.name, s.timeout))
