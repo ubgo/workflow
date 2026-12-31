@@ -4,14 +4,14 @@ package journal
 type Kind string
 
 const (
-	KindDo     Kind = "do"
-	KindRun    Kind = "run"
-	KindCall   Kind = "call"
-	KindSpawn  Kind = "spawn"
-	KindSleep  Kind = "sleep"
-	KindWait   Kind = "wait"
-	KindSelect Kind = "select"
-	KindEvent  Kind = "event"
+	KindDo     Kind = "do"     // an action
+	KindRun    Kind = "run"    // a function of the flow, with no action
+	KindCall   Kind = "call"   // one child run and its result
+	KindSpawn  Kind = "spawn"  // a group of child runs; done once they are started
+	KindSleep  Kind = "sleep"  // a time to wait until
+	KindWait   Kind = "wait"   // one signal
+	KindSelect Kind = "select" // the first of several signals, or a timeout
+	KindEvent  Kind = "event"  // a line in the history: it runs nothing
 	KindSignal Kind = "signal" // a kept signal
 	KindBody   Kind = "body"   // never saved: a job's whole body, as one try
 )
@@ -25,8 +25,8 @@ const (
 	StatusRetry   Status = "retry"   // a try failed, or was taken back before it began; the next one is due at WakeAt
 	StatusSnooze  Status = "snooze"  // the call asked to be tried again at WakeAt
 	StatusWaiting Status = "waiting" // a sleep, a wait or a child that is not over
-	StatusDone    Status = "done"
-	StatusFailed  Status = "failed" // for good: only a reset runs the call again
+	StatusDone    Status = "done"    // it has its answer, the timeout of a Wait included
+	StatusFailed  Status = "failed"  // for good: only a reset runs the call again
 )
 
 // RunStatus is where a run is. The root package names it RunStatus too.

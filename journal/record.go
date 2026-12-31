@@ -14,14 +14,14 @@ const SchemaVersion = 1
 // is saved as running before its work starts, so after a crash a running
 // record says "this may or may not have happened".
 type Record struct {
-	Key  string `json:"key"` // the position, "page#3": id and count, unique among the current records; never sent outside
-	ID   string `json:"id"`  // the author's id, or a kept signal's name
-	Kind Kind   `json:"kind"`
+	Key  string `json:"key"`  // the position, "page#3": id and count, unique among the current records; never sent outside
+	ID   string `json:"id"`   // the author's id, or a kept signal's name
+	Kind Kind   `json:"kind"` // which kind of call it is, or signal
 	// Action is what the call is, part of the match: the action's name for a
 	// Do, the signal for a Wait, the cases for a Select, the child flow for a
 	// Call or Spawn; "" for Run, Sleep and Event.
 	Action  string `json:"action,omitempty"`
-	Status  Status `json:"status"`
+	Status  Status `json:"status"`  // where the call is; a kept signal is done
 	Attempt int    `json:"attempt"` // the run's attempt that made it
 	// Request is the identity the call's decline count is kept under: a Do's
 	// "<instance>/<id>~h<h>#<k>", or a Call child's key without its own
@@ -41,26 +41,26 @@ type Record struct {
 	Detached    bool         `json:"detached,omitempty"`    // a Call or Spawn whose children outlive the parent
 	Compensates string       `json:"compensates,omitempty"` // the key of the call this one undoes
 	Reclaims    int          `json:"reclaims,omitempty"`    // how often a claim found it running after a lost lease
-	Codec       string       `json:"codec,omitempty"`       // the codec of Canon and Input, and of Output unless OutCodec names another
-	OutCodec    string       `json:"outCodec,omitempty"`
-	InputFP     string       `json:"fp,omitempty"`    // "<scheme>:<hex>" of the plain canonical input
-	Canon       []byte       `json:"canon,omitempty"` // the canonical input, through the codec
-	Input       []byte       `json:"-"`               // the input for the run page and undo: kept apart, never read by a pass
-	Output      []byte       `json:"out,omitempty"`
-	Err         *SavedError  `json:"err,omitempty"`
-	Tries       int          `json:"tries,omitempty"`   // tries that ended
-	TryErrs     []SavedError `json:"tryErrs,omitempty"` // each failed try's error, the newest MaxTryErrs
-	Snoozes     int          `json:"snoozes,omitempty"`
-	WakeAt      time.Time    `json:"wake,omitzero"`    // a sleep's end, a backoff's end, a wait's deadline
-	Reached     time.Time    `json:"reached,omitzero"` // when a wait was first reached (SinceReached)
-	Took        string       `json:"took,omitempty"`   // the key of the signal record a wait, select or call took
-	DeliveryID  string       `json:"delivery,omitempty"`
-	Writer      string       `json:"writer,omitempty"`  // a kept signal's sender type; a result's writer: named when a decode fails
-	Offered     bool         `json:"offered,omitempty"` // a kept signal a reset made kept again: it passes every SinceReached
-	At          time.Time    `json:"at,omitzero"`       // a kept signal: when the store kept it, by the store's clock
-	Seq         int64        `json:"seq"`               // the store's order of creation: what a reset splits by; never for matching
-	Started     time.Time    `json:"started,omitzero"`  // the first try's start
-	Ended       time.Time    `json:"ended,omitzero"`
+	Codec       string       `json:"codec,omitempty"`       // the name of the codec of Canon and Input, and of Output unless OutCodec names another
+	OutCodec    string       `json:"outCodec,omitempty"`    // the name of the codec of Output (OutputCodec)
+	InputFP     string       `json:"fp,omitempty"`          // "<scheme>:<hex>" of the plain canonical input
+	Canon       []byte       `json:"canon,omitempty"`       // the canonical input, through the codec
+	Input       []byte       `json:"-"`                     // the input for the run page and undo: kept apart, never read by a pass
+	Output      []byte       `json:"out,omitempty"`         // the result, a signal's payload or an event's line, through the codec
+	Err         *SavedError  `json:"err,omitempty"`         // why the last try that failed did; nil once the call is done
+	Tries       int          `json:"tries,omitempty"`       // tries that ended
+	TryErrs     []SavedError `json:"tryErrs,omitempty"`     // each failed try's error, the newest MaxTryErrs
+	Snoozes     int          `json:"snoozes,omitempty"`     // how often it asked to be tried later; Tries does not count these
+	WakeAt      time.Time    `json:"wake,omitzero"`         // a sleep's end, a backoff's end, a wait's deadline
+	Reached     time.Time    `json:"reached,omitzero"`      // when a wait was first reached (SinceReached)
+	Took        string       `json:"took,omitempty"`        // the key of the signal record a wait, select or call took
+	DeliveryID  string       `json:"delivery,omitempty"`    // a kept signal: the id it was sent with; a second one with it is dropped
+	Writer      string       `json:"writer,omitempty"`      // who built Output, named when it does not decode: a version and Go type, or a signal's sender
+	Offered     bool         `json:"offered,omitempty"`     // a kept signal a reset made kept again: it passes every SinceReached
+	At          time.Time    `json:"at,omitzero"`           // a kept signal: when it was kept, by the store's clock unless its sender gave the time
+	Seq         int64        `json:"seq"`                   // the store's order of creation: what a reset splits by; never for matching
+	Started     time.Time    `json:"started,omitzero"`      // when its first try began; for a call that has none, when it was reached
+	Ended       time.Time    `json:"ended,omitzero"`        // when it was done, or failed for good
 }
 
 // MaxTryErrs is how many failed tries' errors a record keeps.
@@ -93,8 +93,8 @@ func (r Record) Declined() bool { return r.Status == StatusFailed && r.Definite 
 // EventLine is an Event's saved line, and the form of the lines the library
 // writes on a run's page.
 type EventLine struct {
-	Msg   string         `json:"msg"`
-	Attrs map[string]any `json:"attrs,omitempty"`
+	Msg   string         `json:"msg"`             // the words, for people
+	Attrs map[string]any `json:"attrs,omitempty"` // a flow's Event: its Attrs, by name
 	// Code says what a line of the library's own is about, for a program that
 	// must not depend on the words of Msg. "": a flow's Event, or a line that
 	// only people read.
@@ -105,9 +105,9 @@ type EventLine struct {
 type LineCode string
 
 const (
-	// LineCancelledWithParent: a live child was cancelled since the run ended.
+	// LineCancelledWithParent: a live child was cancelled because the run ended.
 	LineCancelledWithParent LineCode = "cancelled-with-parent"
-	// LineCancelledWithGeneration: a live child was cancelled since the run
+	// LineCancelledWithGeneration: a live child was cancelled because the run
 	// continued as new.
 	LineCancelledWithGeneration LineCode = "cancelled-with-generation"
 )
