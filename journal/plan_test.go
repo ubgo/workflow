@@ -34,7 +34,8 @@ func TestPlanReset(t *testing.T) {
 	v := view(rec(1, "a#0", StatusDone, keyed), rec(2, "b#0", StatusFailed, definite, keyed), rec(3, "c#0", StatusDone), rec(4, "d#0", StatusDone, kind(KindRun)), rec(5, "e#0", StatusDone, kind(KindRun), readOnly),
 		rec(6, "w#0", StatusDone, kind(KindWait), func(r *Record) { r.Action, r.Took = "ok T", "~in/ok#0" }), Record{Key: "~in/ok#0", ID: "ok", Kind: KindSignal, Seq: 7}, rec(8, "f#0", StatusRetry, keyed), rec(9, "h#0", StatusDone, noEffect))
 	v.Attempt = 2
-	// Nobody knows what b#0 of attempt 1 did: it had no key, so the refusal of attempt 2 says nothing about it.
+	// Nobody knows what b#0 of attempt 1 did: it had no key, so the refusal of
+	// attempt 2 says nothing about it.
 	v.Past = []Stretch{{Instance: "i", Generation: 1, Attempt: 1, Records: []Record{rec(1, "lost#0", StatusFailed), rec(2, "b#0", StatusFailed)}}}
 	p, err := PlanReset(v, ResetRequest{From: "b#0"}, nil)
 	if err != nil {

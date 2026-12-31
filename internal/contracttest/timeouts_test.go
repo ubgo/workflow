@@ -70,7 +70,8 @@ func TestALongComputationIsNamed(t *testing.T) {
 
 var startOf2026 = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
-// Under RunInline a Call's Timeout or the run's Timeout does not reach a grandchild (and the run's Timeout races with a sleeping child).
+// Under RunInline a Call's Timeout or the run's Timeout does not reach a
+// grandchild (and the run's Timeout races with a sleeping child).
 func TestATimeoutReachesAGrandchild(t *testing.T) {
 	charged := false
 	grand := workflow.Define("grand", func(ctx workflow.Ctx, in string) (string, error) {

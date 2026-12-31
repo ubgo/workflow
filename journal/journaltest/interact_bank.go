@@ -186,7 +186,8 @@ func (b *bank) work(name, key, in string) string {
 		}
 		in = b.meant(in)
 		for _, e := range strings.Split(in, "+") {
-			// The first generation of again goes on over a refund nobody knows about, and whoever undoes it undoes that too.
+			// The first generation of again goes on over a refund nobody knows about,
+			// and whoever undoes it undoes that too.
 			if b.undone[e] && !strings.HasSuffix(b.effects[e], " first") {
 				b.twice = e + ", " + b.effects[e]
 			}

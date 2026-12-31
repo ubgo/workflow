@@ -21,10 +21,11 @@
 //     batch, though, Prune goes on deleting it for at most one write timeout;
 //     what is left then is handed over again by the next prune.
 //   - PutRun, PutCalls, and each transaction of a Prune, end within
-//     WithWriteTimeout (30 s by default) and 3 seconds, whatever holds them
-//     up. A Prune works on a run in one transaction, in one more before it
-//     to read the run for Retention.Archive, and in one for each 5000 calls
-//     it drops, or part of a big run it moves to the archive table. Migrate, and a call that only reads, have the ctx alone.
+//     WithWriteTimeout (30 s by default) and 3 seconds, whatever holds them up.
+//     A Prune works on a run in one transaction, in one more before it to read
+//     the run for Retention.Archive, and in one for each 5000 calls it drops,
+//     or part of a big run it moves to the archive table. Migrate, and a call
+//     that only reads, have the ctx alone.
 //   - Once a call returned, no session of the store waits for a lock, or
 //     holds one while it does nothing, for longer than 3 seconds, while the
 //     network lives. MySQL finishes a statement that was at work, not

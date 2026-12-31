@@ -254,8 +254,9 @@ func (l *runLinks) limit(w *LimitWait) {
 	w.Summary = w.summary()
 }
 
-// detail drops hidden children and hidden holders of a limit, and replaces an advice step about a hidden
-// child with one that names none; redactLinks blanks the other links.
+// detail drops hidden children and hidden holders of a limit, and replaces an
+// advice step about a hidden child with one that names none; redactLinks blanks
+// the other links.
 func (l *runLinks) detail(d *RunDetail) {
 	d.Children = l.children(d.Children)
 	l.limit(d.Limit)
@@ -289,9 +290,10 @@ func (l *runLinks) plan(p *ResetPlan) {
 	p.Notes = notes
 }
 
-// effects drops what runs did that the caller may not see, and counts it.
-// When it hides one, or open is false (a run on the way to one is hidden), the names say no more than what each run
-// did itself: the way to it may name a hidden run's calls.
+// effects drops what runs did that the caller may not see, and counts it. When
+// it hides one, or open is false (a run on the way to one is hidden), the names
+// say no more than what each run did itself: the way to it may name a hidden
+// run's calls.
 func (l *runLinks) effects(es []Effect, open bool) (kept []Effect, hidden int) {
 	for _, e := range es {
 		if l.canSee(e.Run) {

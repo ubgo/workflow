@@ -67,7 +67,8 @@ func (b *heldAnswer) Admit(ctx context.Context, a backend.Admission) (bool, []jo
 
 // Two machines on one database: the first gets an answer, of its claim or of the
 // admission, only when its lease is over and the second one runs the run, and the
-// goroutine that keeps its lease had no turn meanwhile. The first begins no body, and the run ends once, by the second.
+// goroutine that keeps its lease had no turn meanwhile. The first begins no body,
+// and the run ends once, by the second.
 func TestALateClaimBeginsNoBodyBesideTheNextHolder(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		for _, admission := range []bool{false, true} {

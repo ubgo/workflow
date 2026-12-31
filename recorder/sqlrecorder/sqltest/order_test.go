@@ -15,9 +15,10 @@ import (
 )
 
 // Every write that locks calls of a run without holding its row locks them in
-// one order, by their keys' bytes, whatever order the caller or the table has them in and however the
-// database's language sorts them, so two never wait for each other. A write
-// that waits for the first call ("B#0") does not hold the next ("a#0").
+// one order, by their keys' bytes, whatever order the caller or the table has
+// them in and however the database's language sorts them, so two never wait for
+// each other. A write that waits for the first call ("B#0") does not hold the
+// next ("a#0").
 func TestCallsLockInOneOrder(t *testing.T) {
 	t.Parallel()
 	calls := []recorder.Call{{Instance: "i", Attempt: 1, Key: "a#0", Status: journal.StatusDone, At: at},

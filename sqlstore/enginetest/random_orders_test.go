@@ -66,8 +66,8 @@ func TestOrdersNeverChargeTwice(t *testing.T) {
 	compareLives(t, 200, lives.OrderStories, "o", lives.Order)
 }
 
-// TestOrdersNeverChargeTwiceOverThreeLevels is TestOrdersNeverChargeTwice for a payment that has a saga,
-// children and generations of its own.
+// TestOrdersNeverChargeTwiceOverThreeLevels is TestOrdersNeverChargeTwice for a
+// payment that has a saga, children and generations of its own.
 func TestOrdersNeverChargeTwiceOverThreeLevels(t *testing.T) {
 	compareLives(t, 300, lives.DeepOrderStories, "t", lives.DeepOrder)
 }

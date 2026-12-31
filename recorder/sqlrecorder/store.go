@@ -62,10 +62,10 @@ func WithRetries(n int) Option { return func(s *Store) { s.retries = n } }
 func WithWriteTimeout(d time.Duration) Option { return func(s *Store) { s.timeout = d } }
 
 // WithArchiveTable moves each run a retention deletes, with its calls, to
-// tables of the same database: archive and archive_calls. Archived reads it back. A run whose late notice made
-// a new row after that is merged with its archived copy when it is pruned
-// again, so a full copy stays full. A Retention.Archive set
-// beside it is still called first, at least once.
+// tables of the same database: archive and archive_calls. Archived reads it
+// back. A run whose late notice made a new row after that is merged with its
+// archived copy when it is pruned again, so a full copy stays full. A
+// Retention.Archive set beside it is still called first, at least once.
 //
 // A big run is copied in parts of about 1 MiB or 5000 calls, each a transaction
 // with a write timeout of its own. The last one takes the run out of the history

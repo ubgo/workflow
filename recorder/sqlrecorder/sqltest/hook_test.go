@@ -8,7 +8,8 @@ import (
 )
 
 // hookConnector opens connections of a driver that hand every statement, in
-// lower case, to hook, and each row it reads as "row": it runs it with do, or not, and answers for it.
+// lower case, to hook, and each row it reads as "row": it runs it with do, or
+// not, and answers for it.
 type hookConnector struct {
 	drv  driver.Driver
 	dsn  string

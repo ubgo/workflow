@@ -12,17 +12,17 @@ import (
 )
 
 // Prune implements recorder.Store: first what is left of the runs an earlier
-// one archived (WithArchiveTable); then the calls of runs the store holds
-// no row for, once older than the retention's OrphanAge; then the runs past
-// their run age are deleted (after the archive took them); then the calls of
-// the runs past their call age are dropped. Each of them goes over its
-// runs once. Each run is locked, checked again and pruned in a transaction of
-// its own, or one for each part of a big run, so a run no longer due is kept, one that changed since the
-// retention's Archive took it is left for the next Prune to hand over again,
-// no lock is held for longer than one run takes, and two prunes never prune
-// one run twice. A run that fails is kept, and its error returned once the
-// others are pruned. A run whose commit landed though its answer was lost is
-// pruned but not counted.
+// one archived (WithArchiveTable); then the calls of runs the store holds no
+// row for, once older than the retention's OrphanAge; then the runs past their
+// run age are deleted (after the archive took them); then the calls of the runs
+// past their call age are dropped. Each of them goes over its runs once. Each
+// run is locked, checked again and pruned in a transaction of its own, or one
+// for each part of a big run, so a run no longer due is kept, one that changed
+// since the retention's Archive took it is left for the next Prune to hand over
+// again, no lock is held for longer than one run takes, and two prunes never
+// prune one run twice. A run that fails is kept, and its error returned once
+// the others are pruned. A run whose commit landed though its answer was lost
+// is pruned but not counted.
 func (s *Store) Prune(ctx context.Context, now time.Time, ret recorder.Retention) (recorder.PruneResult, error) {
 	batch, err := ret.BatchSize()
 	if err != nil {

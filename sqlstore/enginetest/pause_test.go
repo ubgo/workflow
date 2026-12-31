@@ -15,9 +15,10 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// TestPauseWritesLiveRunsOnly: a pause writes only the live runs it covers,
-// so its cost does not grow with the flow's history, and a stopped run that a reset makes live again during the pause
-// reads the pause afresh: it waits until the unpause, then runs.
+// TestPauseWritesLiveRunsOnly: a pause writes only the live runs it covers, so
+// its cost does not grow with the flow's history, and a stopped run that a
+// reset makes live again during the pause reads the pause afresh: it waits
+// until the unpause, then runs.
 func TestPauseWritesLiveRunsOnly(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)

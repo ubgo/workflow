@@ -270,7 +270,8 @@ func TestSendDeliveryIDSwallowsGroupEnd(t *testing.T) {
 	}
 }
 
-// The library's own decode error quotes a saved input's value, and the admin shows it without WithPayloads.
+// The library's own decode error quotes a saved input's value, and the admin
+// shows it without WithPayloads.
 func TestDecodeErrorShowsPayload(t *testing.T) {
 	wd := newWorld(t)
 	type oldIn struct {

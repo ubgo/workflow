@@ -140,9 +140,10 @@ func storageNeedsNoEngine(to string, a, b layer) string {
 	return ""
 }
 
-// violations is every import of p that breaks the rule, one line each. Test files are held to the same rule as the
-// package they test, so a rule a test breaks is found, not trusted. Imports
-// from outside this repository are deps_test.go's concern.
+// violations is every import of p that breaks the rule, one line each. Test
+// files are held to the same rule as the package they test, so a rule a test
+// breaks is found, not trusted. Imports from outside this repository are
+// deps_test.go's concern.
 func violations(from string, a layer, p goPackage) (bad []string) {
 	for _, l := range []struct {
 		kind  string

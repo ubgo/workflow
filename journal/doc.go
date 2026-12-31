@@ -37,14 +37,17 @@
 //
 // The words its names and comments use:
 //
-//   - generation: the part of a run between two ContinueAsNew, from 1, with an instance id of its own.
+//   - generation: the part of a run between two ContinueAsNew, from 1, with an
+//     instance id of its own.
 //   - attempt: the part of a run between two resets, from 1. It counts on over the generations.
 //   - stretch: what one attempt did in one generation.
 //   - effect: what a call changed outside the run, or may have changed.
 //   - compensation: a call that undoes the effect of an earlier call.
 //   - decline: a definite no to a request. Made again, the request gets a new key.
-//   - identity: the key of a request or a child without the count of its declines, the same in every attempt.
+//   - identity: the key of a request or a child without the count of its
+//     declines, the same in every attempt.
 //   - request: what a call asks for with one id and one input. Record.Request is its identity.
 //   - item: one child of a Spawn, named by the hash of its input and a count.
-//   - standing: an effect that is done or may be, with what is known of it: given back, or reached again since.
+//   - standing: an effect that is done or may be, with what is known of it:
+//     given back, or reached again since.
 package journal

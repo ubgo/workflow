@@ -12,8 +12,9 @@ import (
 )
 
 // TestMeasureVersionsWalksNoEndedRuns: Versions counts the runs not ended through
-// the index (status, flow, pin), so ended runs, however many, add nothing to
-// its cost: a negated status would walk every row. Measured at 100,000 rows with WFTEST_MEASURE set.
+// the index (status, flow, pin), so ended runs, however many, add nothing to its
+// cost: a negated status would walk every row. Measured at 100,000 rows with
+// WFTEST_MEASURE set.
 func TestMeasureVersionsWalksNoEndedRuns(t *testing.T) {
 	if os.Getenv(envMeasure) == "" {
 		t.Skip(envMeasure + " is not set")

@@ -140,9 +140,9 @@ func onceRunning(f func()) func(journal.Observed) {
 }
 
 // Whatever answers late, and whether or not the goroutine that keeps the lease had
-// its turn, the pass itself finds its lease over before the body begins, gives
-// the run back, and the run ends once under the next claim. No worker died, so none is counted, however
-// few MaxReclaims allows.
+// its turn, the pass itself finds its lease over before the body begins, gives the
+// run back, and the run ends once under the next claim. No worker died, so none is
+// counted, however few MaxReclaims allows.
 func TestALateClaimBeginsNoBody(t *testing.T) {
 	const pastLease, pastFence = lateLease + time.Second, lateLease - 4*time.Second
 	ran := []string{"running", "settled"}

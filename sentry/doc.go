@@ -74,21 +74,20 @@
 //
 // # It never blocks
 //
-// The observer runs inside a pass and must not block, while sentry-go can:
-// a transport may send on the caller's goroutine, and the client runs event
-// processors and BeforeSend there. So the observer only puts the failure on
-// a fixed queue of 256 and returns; when the queue is full the failure is
-// dropped and counted (Dropped). Start runs the goroutine that builds and
-// sends the events until its ctx ends. Flush sends what is queued when it is
-// called, until its ctx ends, then flushes the client: shutdown is ending
-// Start's ctx, waiting for Start to return, then Flush with the caller's
-// ctx. A label read is bounded only by WithLabelTimeout, and a send left
-// running keeps its read. There is no
-// shutdown timeout of this package's own. Each send runs on a goroutine of
-// its own, so a transport or BeforeSend that blocks is left running when
-// Start's or Flush's ctx ends, and never holds them past it. Flush waits for
-// sends in flight, one Start left running included, until its ctx ends. A hub with no client counts its
-// failures in Dropped.
+// The observer runs inside a pass and must not block, while sentry-go can: a
+// transport may send on the caller's goroutine, and the client runs event
+// processors and BeforeSend there. So the observer only puts the failure on a
+// fixed queue of 256 and returns; when the queue is full the failure is dropped
+// and counted (Dropped). Start runs the goroutine that builds and sends the
+// events until its ctx ends. Flush sends what is queued when it is called,
+// until its ctx ends, then flushes the client: shutdown is ending Start's ctx,
+// waiting for Start to return, then Flush with the caller's ctx. A label read
+// is bounded only by WithLabelTimeout, and a send left running keeps its read.
+// There is no shutdown timeout of this package's own. Each send runs on a
+// goroutine of its own, so a transport or BeforeSend that blocks is left
+// running when Start's or Flush's ctx ends, and never holds them past it. Flush
+// waits for sends in flight, one Start left running included, until its ctx
+// ends. A hub with no client counts its failures in Dropped.
 //
 // # Hub
 //

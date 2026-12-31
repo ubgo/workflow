@@ -61,12 +61,12 @@ func insertSQL(now string) string {
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ` + now + `, 0, ` + now + `)`
 }
 
-// Write keeps a start of fl with input in, in the app's transaction tx, and returns
-// the entry's ID. tx must be open on the database of the outbox; when it does not
-// commit, there is no entry and no run. What could never start is refused here: an input
-// the flow could not read, a key, a queue or a label no start may have (workflow.ErrMisuse). What only the
-// host knows, such as whether it has queues, shows when the entry is relayed. After any
-// error of the database, roll tx back.
+// Write keeps a start of fl with input in, in the app's transaction tx, and returns the
+// entry's ID. tx must be open on the database of the outbox; when it does not commit,
+// there is no entry and no run. What could never start is refused here: an input the
+// flow could not read, a key, a queue or a label no start may have (workflow.ErrMisuse).
+// What only the host knows, such as whether it has queues, shows when the entry is
+// relayed. After any error of the database, roll tx back.
 func Write[In, Out any](ctx context.Context, o *Outbox, tx *sql.Tx, fl workflow.Flow[In, Out], in In, opts ...WriteOption) (string, error) {
 	if o == nil || tx == nil {
 		return "", fmt.Errorf("%w: outbox.Write needs an outbox and a transaction", ErrInvalid)

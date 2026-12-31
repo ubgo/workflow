@@ -121,9 +121,10 @@ type Call struct {
 	Kind     journal.Kind   // a Do, a Sleep, a signal, ...
 	Action   string         // the action's name for a Do, the signal for a Wait, the flow for a Call or Spawn; "" for the others
 	Status   journal.Status // running, retry, done or failed, ...
-	// Unknown: it failed, and its effect may have happened all the same: no
-	// try got a definite answer, or one did that does not speak for an earlier
-	// try (Unsure, or the action said no before it read its key). A failed call without it is a plain no.
+	// Unknown: it failed, and its effect may have happened all the same: no try
+	// got a definite answer, or one did that does not speak for an earlier try
+	// (Unsure, or the action said no before it read its key). A failed call
+	// without it is a plain no.
 	Unknown bool
 	// Unsure: an earlier try of a call that sends no key may have acted, so one
 	// that is done may have acted twice.

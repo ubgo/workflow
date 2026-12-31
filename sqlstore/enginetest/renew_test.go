@@ -15,8 +15,9 @@ import (
 )
 
 // TestRenewWritesTheNodeAQuarterOfLiveWithin: a renewal writes its node's
-// last-seen time at most once per quarter of LiveWithin, as a claim does,
-// not once a second (once, a worker with many passes wrote its node row every second whatever LiveWithin was).
+// last-seen time at most once per quarter of LiveWithin, as a claim does, not
+// once a second (once, a worker with many passes wrote its node row every
+// second whatever LiveWithin was).
 func TestRenewWritesTheNodeAQuarterOfLiveWithin(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx := context.Background()

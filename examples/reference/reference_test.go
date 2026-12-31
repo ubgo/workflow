@@ -326,7 +326,8 @@ func TestReplayGate(t *testing.T) {
 	}
 }
 
-// The courier refuses, the stock service is down for the release: the customer must still get the money back.
+// The courier refuses, the stock service is down for the release: the customer
+// must still get the money back.
 func TestAFailedReleaseStillRefunds(t *testing.T) {
 	s := reference.NewShop()
 	s.Refuse["courier.book"] = workflow.Permanent(reference.ErrNoCourier)

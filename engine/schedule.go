@@ -234,8 +234,9 @@ func (e *Engine) TriggerSchedule(ctx context.Context, flow, name string) (workfl
 const fireBatch = 32
 
 // misfireGrace is how late a tick may fire and still count as on time, so that Skip
-// fires it too. FireOnce makes one run of several, on time or not. On an engine that polls less often
-// than that, it is two polls, since a healthy worker finds a tick that late.
+// fires it too. FireOnce makes one run of several, on time or not. On an engine
+// that polls less often than that, it is two polls, since a healthy worker finds a
+// tick that late.
 const misfireGrace = time.Minute
 
 func (e *Engine) misfireGrace() time.Duration { return max(misfireGrace, 2*e.opt.poll) }

@@ -16,12 +16,12 @@ import (
 	"github.com/ubgo/workflow/engine/backend"
 )
 
-// The files invariant*.go hold the randomised test Invariants. invariant.go has
-// the test and its flows, invariant_world.go what one round knows,
-// invariant_ops.go the random operations, invariant_operator.go those of an operator,
-// and invariant_checks.go what is checked. A round takes its pace from its workers: what they ask of the
-// backend are the events that calls, stalls and operations wait for, a random
-// number of them each time. Nothing waits for a length of time.
+// The files invariant*.go hold the randomised test Invariants. invariant.go has the
+// test and its flows, invariant_world.go what one round knows, invariant_ops.go the
+// random operations, invariant_operator.go those of an operator, and
+// invariant_checks.go what is checked. A round takes its pace from its workers: what
+// they ask of the backend are the events that calls, stalls and operations wait for,
+// a random number of them each time. Nothing waits for a length of time.
 
 const (
 	invRound    = 20 * time.Second

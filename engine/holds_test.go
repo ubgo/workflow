@@ -34,9 +34,9 @@ type keeps struct {
 func (k keeps) Holds(need string) bool { k.asked.Add(1); return k.has(need) }
 
 // What a worker answers a claim that asks what it has: the codec by its name, JSON
-// always, the key it hashes with, and for any other key what the codec says. The codec is asked once for a need in
-// one claim, however often the backend asks. A codec that panics has nothing, and
-// the worker goes on.
+// always, the key it hashes with, and for any other key what the codec says. The
+// codec is asked once for a need in one claim, however often the backend asks. A
+// codec that panics has nothing, and the worker goes on.
 func TestWhatAWorkerHolds(t *testing.T) {
 	needs := []string{"codec:json", "codec:other", "hash:h1", "hash:h2", "seal:s1"} // the codecs below hash with h2
 	var asked atomic.Int32

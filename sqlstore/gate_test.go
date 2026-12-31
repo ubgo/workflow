@@ -174,7 +174,8 @@ func TestGateTurnIsNeverLost(t *testing.T) {
 }
 
 // TestPoolBounds: a quarter of the pool, two connections at least, is kept for
-// claims and renewals; a pool of two keeps one, and a pool of one or without a limit has no reserve.
+// claims and renewals; a pool of two keeps one, and a pool of one or without a
+// limit has no reserve.
 func TestPoolBounds(t *testing.T) {
 	for open, want := range map[int]int{1: 1, 2: 1, 3: 1, 4: 2, 8: 6, 16: 12, 20: 15} {
 		if work, all := poolBounds(open, 0); work != want || all != open {

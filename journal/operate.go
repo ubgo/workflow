@@ -8,7 +8,8 @@ import (
 
 // Create makes a run without taking it, for an engine's backend: a new run
 // queued as Begin would create it, or what the start of a child comes to:
-// Begun.Stopping, Begun.Unstarted, or the child, new, started again or as it was. The Begun has no lease. existed says the run was there.
+// Begun.Stopping, Begun.Unstarted, or the child, new, started again or as it
+// was. The Begun has no lease. existed says the run was there.
 func (s *Store) Create(ctx context.Context, req BeginRequest) (b Begun, existed bool, err error) {
 	changes, err := s.change(ctx, func(tx Tx) error {
 		st, err := tx.Run(req.Run)

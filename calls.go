@@ -115,13 +115,13 @@ type TimeoutOption struct{ d time.Duration }
 // once with ErrTimeout, with no retry, and nothing is called or started. A Wait then
 // takes a signal that is there already, and fails only without one.
 //
-// On Do and Run it bounds each try: at d the try fails with ErrTimeout even when
-// the action ignores its context, and then a retry may run beside it. A result that
+// On Do and Run it bounds each try: at d the try fails with ErrTimeout even when the
+// action ignores its context, and then a retry may run beside it. A result that
 // comes at the same moment as d may be lost to it: the try then counts as timed out,
 // though it was done. That bound is real time, also in a test with a clock of its
-// own: a fake clock cannot stop an outside call. On Call it ends the call and cancels the child, unless the
-// child is detached. On Wait it ends the wait; a signal kept before then still
-// decides it.
+// own: a fake clock cannot stop an outside call. On Call it ends the call and
+// cancels the child, unless the child is detached. On Wait it ends the wait; a
+// signal kept before then still decides it.
 //
 // On Define it bounds the whole run, every generation of it, and ends it cancelled;
 // there a time below 0 is refused with ErrMisuse. That time starts with the run, or
@@ -173,13 +173,14 @@ func (w *work[T]) settings(ctx Ctx, opts []CallOption) error {
 	return nil
 }
 
-// Do runs an action once per run. The id names the call site and may repeat in
-// a loop; the item goes in the input, which is saved and compared on every
-// pass. It is tried once, unless Retry says otherwise, here or on Define: then a
-// failed try is made again inside the call with the same CallKey, and the body sees the result or the final failure, a
-// *CallError. The action gets a copy of the input, decoded from its JSON on
-// every try: what it changes stays in it. A worker that dies in the middle leaves the call to run again,
-// so an action whose effect must not repeat sends CallKey to its provider.
+// Do runs an action once per run. The id names the call site and may repeat in a
+// loop; the item goes in the input, which is saved and compared on every pass.
+// It is tried once, unless Retry says otherwise, here or on Define: then a
+// failed try is made again inside the call with the same CallKey, and the body
+// sees the result or the final failure, a *CallError. The action gets a copy of
+// the input, decoded from its JSON on every try: what it changes stays in it. A
+// worker that dies in the middle leaves the call to run again, so an action
+// whose effect must not repeat sends CallKey to its provider.
 func Do[In, Out any](ctx Ctx, id string, a Action[In, Out], in In, opts ...CallOption) (Out, error) {
 	var zero Out
 	if err := callTypes(id, reflect.TypeFor[In](), reflect.TypeFor[Out]()); err != nil {

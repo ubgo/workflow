@@ -21,15 +21,14 @@ type Retention struct {
 	Rule
 	PerFlow map[string]Rule // overrides Rule for the named flows
 
-	// Archive, when set, is handed each batch of runs, with the calls they
-	// still have, before they are deleted. An error stops the prune and
-	// deletes nothing of that batch. Delivery is at least once (a crash
-	// between the archive and the delete hands the batch over again), so key
-	// what it writes by run id. A run written while Archive ran is handed over
-	// again, by this prune or the next, before it is deleted, so the later copy replaces the earlier. A
-	// late notice of a run already pruned makes a bare row (Synced "", no
-	// calls, no output), which comes here too: do not let it replace the
-	// full copy.
+	// Archive, when set, is handed each batch of runs, with the calls they still
+	// have, before they are deleted. An error stops the prune and deletes nothing
+	// of that batch. Delivery is at least once (a crash between the archive and
+	// the delete hands the batch over again), so key what it writes by run id. A
+	// run written while Archive ran is handed over again, by this prune or the
+	// next, before it is deleted, so the later copy replaces the earlier. A late
+	// notice of a run already pruned makes a bare row (Synced "", no calls, no
+	// output), which comes here too: do not let it replace the full copy.
 	Archive func(ctx context.Context, runs []Run) error
 
 	// Batch is how many runs one step of a prune handles; 0: DefaultBatch.

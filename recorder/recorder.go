@@ -77,10 +77,11 @@ func (r *Recorder) tellDrops() {
 }
 
 // Run writes buffered notices until ctx ends, then writes what is still
-// buffered, for at most 10 seconds, and returns nil. What is left after that
-// is dropped, counted and told to WithOnError, and the Reconciler fills the gap.
+// buffered, for at most 10 seconds, and returns nil. What is left after that is
+// dropped, counted and told to WithOnError, and the Reconciler fills the gap.
 // The end of ctx cancels no write under way: that one may take the store's own
-// bound on top of the 10 seconds, so a store must have one. One Run at a time: a second returns ErrMisuse.
+// bound on top of the 10 seconds, so a store must have one. One Run at a time: a
+// second returns ErrMisuse.
 func (r *Recorder) Run(ctx context.Context) error {
 	if !r.running.CompareAndSwap(false, true) {
 		return fmt.Errorf("%w: recorder: Run is already running", workflow.ErrMisuse)

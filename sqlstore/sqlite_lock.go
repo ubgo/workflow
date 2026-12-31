@@ -11,9 +11,10 @@ import (
 )
 
 // begin begins a write transaction. On SQLite the caller's ctx bounds the wait
-// for a connection, which the app may share, and nothing after it. release gives its connection back once it
-// has ended; on SQLite, when it failed, only after nothing of it is left open:
-// a refused COMMIT keeps the transaction (sqliteconn).
+// for a connection, which the app may share, and nothing after it. release
+// gives its connection back once it has ended; on SQLite, when it failed, only
+// after nothing of it is left open: a refused COMMIT keeps the transaction
+// (sqliteconn).
 func (s *Store) begin(ctx context.Context) (tx *sql.Tx, release func(failed bool), err error) {
 	if s.pg() {
 		// Whatever the server's default is: a statement that waited for a lock
