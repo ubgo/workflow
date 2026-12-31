@@ -225,3 +225,42 @@ func TestZeroOptionsStillRun(t *testing.T) {
 		t.Errorf("the run of another queue is %s, %v", in.Status, err)
 	}
 }
+
+// A Ref that names a version takes the flow's queue and its SkipWhenFull from
+// the flow row too, as one that names none does: it knows neither.
+func TestRefOfAVersionTakesTheDefaults(t *testing.T) {
+	r := newFakeRig(t)
+	fl := tickFlow("def-ref-v", workflow.Queue("emails"))
+	skips := tickFlow("def-skip-v").LimitBy(1, func(in) string { return "def-skip-v:k" }, workflow.SkipWhenFull())
+	r.worker(r.eng, defs(fl), engine.Queues("emails"))
+	r.worker(r.eng, defs(skips))
+	r.idle(r.eng)
+	ref := workflow.Ref[in, out]("def-ref-v", workflow.Version(1))
+	h, err := ref.Start(r.ctx, r.eng, in{ID: "a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row, err := r.eng.Get(r.ctx, h.Ref()); err != nil || row.Queue != "emails" {
+		t.Errorf("queue %q, %v; want emails, the only queue its worker serves", row.Queue, err)
+	}
+	h, err = ref.Start(r.ctx, r.eng, in{ID: "b"}, workflow.Queue("other"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row, err := r.eng.Get(r.ctx, h.Ref()); err != nil || row.Queue != "other" {
+		t.Errorf("with a queue of its own: %q, %v", row.Queue, err)
+	}
+	if _, err := workflow.Ref[in, out]("def-skip-v", workflow.Version(1)).Start(r.ctx, r.eng, in{ID: "a"}); !errors.Is(err, workflow.ErrUnsupported) {
+		t.Errorf("a flow with SkipWhenFull: %v, want ErrUnsupported, since nobody can judge it here", err)
+	}
+	// a version no worker has served has no defaults, and is no error: the run waits for its worker
+	for _, flow := range []string{"def-ref-v", "def-none-v"} {
+		h, err := workflow.Ref[in, out](flow, workflow.Version(7)).Start(r.ctx, r.eng, in{ID: "c"})
+		if err != nil {
+			t.Fatalf("%s, a version nobody serves: %v", flow, err)
+		}
+		if row, err := r.eng.Get(r.ctx, h.Ref()); err != nil || row.Queue != "" || row.Pin != 7 {
+			t.Errorf("%s, a version nobody serves: queue %q, version %d, %v", flow, row.Queue, row.Pin, err)
+		}
+	}
+}

@@ -18,6 +18,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 ### Fixed
 
 - A child started with `Call` or `Spawn` through its flow value goes to the flow's own queue (`Queue` on `Define`), as a `Start` does and as a child named by a `Ref` did. It went to the default queue `""`, where a worker that serves only the flow's queue never took it, so the parent waited for ever. After the upgrade a worker must serve the flow's queue. Children that are saved already keep the queue they have.
+- A run started, called or spawned through a `Ref` that names a `Version` goes to the queue that version declares, and is refused with `ErrUnsupported` when a limit of that version has `SkipWhenFull`, both as with a `Ref` that names none. The queue was lost, and `SkipWhenFull` was ignored. For a backend of your own: `backend.NewRun.FlowDefaults` asks for it, and the suite case `create/a-ref-of-a-version-takes-its-defaults` checks it.
 - A refused reset that had `KeepDone` offered "reset from X" without it. Followed as it read, that was refused again, or it started a done child a second time. The offer now says "reset from X with KeepDone".
 - `journal.PlanReset` without a way to read other runs returns `ErrMisuse` for a run that has a parent or ever had a child. It panicked when an older attempt had children.
 

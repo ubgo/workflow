@@ -58,6 +58,10 @@ type StartRequest struct {
 	// Limits are the limit keys of the input, from the Flow value's LimitBy;
 	// a host that has no body of the flow admits and skips by them.
 	Limits []journal.LimitKey
+	// FlowDefaults: the start comes from a Ref, which knows neither the queue of
+	// its flow nor whether a limit has SkipWhenFull: the host takes both from the
+	// flow row, for the version the run is pinned to. Version 0 does so anyway.
+	FlowDefaults bool
 }
 
 // Outcome is how a run ended, in bytes.
@@ -162,7 +166,7 @@ func (fl Flow[In, Out]) Start(ctx context.Context, h Host, in In, opts ...StartO
 	if err != nil {
 		return Handle[Out]{}, err
 	}
-	req := StartRequest{Flow: fl.Name(), Version: fl.Version(), Input: canon, Writer: writerOf[In](fl.Name(), fl.Version()), Queue: fl.settings().queue}
+	req := StartRequest{Flow: fl.Name(), Version: fl.Version(), Input: canon, Writer: writerOf[In](fl.Name(), fl.Version()), Queue: fl.settings().queue, FlowDefaults: !fl.hasBody()}
 	if req.Limits, err = fl.LimitKeys(canon); err != nil {
 		return Handle[Out]{}, err
 	}

@@ -38,6 +38,7 @@ var createFaults = []fault{
 	{"a library key's input is compared", []string{"create/library-key-holds-its-identity"}, newRun(func(r *backend.NewRun) { r.LibraryKey, r.KeepKey = false, true })},
 	{"version 0 is version 1", []string{"create/version-0-takes-the-current"}, newRun(func(r *backend.NewRun) { r.Version = max(r.Version, 1) })},
 	{"a ramp is ignored", []string{"create/version-0-follows-a-ramp"}, always(on{op: func(op *backend.FlowVersionOp) { op.Ramp = 0 }})},
+	{"a Ref of a version gets no defaults", []string{"create/a-ref-of-a-version-takes-its-defaults", "child/goes-to-the-queue-of-its-flow"}, newRun(func(r *backend.NewRun) { r.FlowDefaults = false })},
 	{"a version's defaults are not kept", []string{"create/version-0-takes-the-defaults"}, always(on{request: func(r *backend.ClaimRequest) {
 		for _, f := range r.Flows {
 			for i := range f.Versions {

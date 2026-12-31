@@ -32,12 +32,17 @@ type NewRun struct {
 	Writer  string // the flow version and Go type that built Input
 	KeyHash string // the hash scheme of every key of the run, fixed here
 	Version int    // the pin; 0: the flow row's current version, read in the write
-	Dry     bool   // a rehearsal
-	Label   string // a rehearsal's name
-	Labels  map[string]string
-	Source  string    // who started it
-	DueAt   time.Time // a delayed start; zero: due now
-	Tick    time.Time // the schedule tick that starts it
+	// FlowDefaults: a Ref with a version makes this run. Create gives it the
+	// queue and the priority the flow row keeps for that version, where it names
+	// none, and refuses it when that version has SkipWhenFull, all as for Version
+	// 0. A version the row does not know has none. Create sets it for no other run.
+	FlowDefaults bool
+	Dry          bool   // a rehearsal
+	Label        string // a rehearsal's name
+	Labels       map[string]string
+	Source       string    // who started it
+	DueAt        time.Time // a delayed start; zero: due now
+	Tick         time.Time // the schedule tick that starts it
 
 	// Signal is a first signal, kept in the same write (WithSignal).
 	Signal *journal.Record

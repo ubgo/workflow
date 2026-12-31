@@ -273,7 +273,7 @@ func childQueue(t *testing.T, h Harness) {
 	ctx, cancel := context.WithCancel(f.ctx)
 	defer cancel()
 	child := workflow.Define("child", func(workflow.Ctx, int) (int, error) { return 1, nil }, workflow.Queue("mail"))
-	plain := workflow.Ref[int, int]("child")
+	plain, pinned := workflow.Ref[int, int]("child"), workflow.Ref[int, int]("child", workflow.Version(1))
 	call := func(fl workflow.Flow[int, int], opts ...workflow.ChildOption) func(workflow.Ctx) error {
 		return func(c workflow.Ctx) error {
 			_, err := workflow.Call(c, "child", fl, 1, opts...)
@@ -297,10 +297,12 @@ func childQueue(t *testing.T, h Harness) {
 	}{
 		{"call-flow", call(child), "mail"},
 		{"call-ref", call(plain), "mail"},
+		{"call-ref-of-a-version", call(pinned), "mail"},
 		{"call-own-queue", call(child, workflow.Queue("fast")), "fast"},
 		{"call-ref-own-queue", call(plain, workflow.Queue("fast")), "fast"},
 		{"spawn-flow", spawn(child), "mail"},
 		{"spawn-ref", spawn(plain), "mail"},
+		{"spawn-ref-of-a-version", spawn(pinned), "mail"},
 		{"spawn-own-queue", spawn(child, workflow.Queue("fast")), "fast"},
 	}
 	eng := engine.New(f.be, engine.Poll(5*time.Millisecond))

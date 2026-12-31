@@ -98,7 +98,7 @@ func (b *Backend) create(ctx context.Context, x *sqlTx, nr backend.NewRun) (back
 		version, nr, err = b.pinFor(x, nr)
 		return version, err
 	}
-	if nr.Parent == nil {
+	if nr.Parent == nil || version > 0 { // the pin of a child that names a version is no question
 		if _, err := pin(); err != nil {
 			return backend.Created{}, err
 		}
@@ -245,14 +245,15 @@ func created(id workflow.RunID, bg journal.Begun) backend.Created {
 
 // pinFor is a new run's pin: its own, or the flow row's current version (or
 // the ramp's, for the share of runs a ramp takes), read in the same write. A
-// run the row pins (Version 0: a Ref start or a schedule tick) also takes
+// run the row pins (Version 0: a Ref start or a schedule tick), and one a Ref
+// that names a version makes (FlowDefaults), also takes
 // the defaults the row keeps for that version: the queue and priority when
 // the start names none. A start that is not the library's own (not a tick)
 // of a version whose limits SkipWhenFull is refused, since only a host with
 // the body can judge it, and so is any Version 0 start of a flow with no
 // current version (ErrUnsupported; the memory backend's rule).
 func (b *Backend) pinFor(x *sqlTx, nr backend.NewRun) (int, backend.NewRun, error) {
-	if nr.Version > 0 {
+	if nr.Version > 0 && !nr.FlowDefaults {
 		return nr.Version, nr, nil
 	}
 	s := x.s
@@ -265,11 +266,14 @@ func (b *Backend) pinFor(x *sqlTx, nr backend.NewRun) (int, backend.NewRun, erro
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return 0, nr, err
 	}
-	if cur == 0 {
+	if cur == 0 && nr.Version == 0 {
 		return 0, nr, fmt.Errorf("%w: flow %s has no current version yet: start a worker that serves it, or start the run with its Flow value", journal.ErrUnsupported, nr.Flow)
 	}
 	version := cur
-	if ramp > 0 && rampShare(nr.ID) < pct {
+	switch {
+	case nr.Version > 0:
+		version = nr.Version
+	case ramp > 0 && rampShare(nr.ID) < pct:
 		version = ramp
 	}
 	var ds map[int]keptVersion

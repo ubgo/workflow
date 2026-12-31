@@ -48,13 +48,13 @@ func (b *Backend) create(ctx context.Context, nr backend.NewRun) (backend.Create
 		}
 	}
 	pin := func() (version int, err error) { // a child asks for it only when its body will run
-		if version, err = b.pinFor(nr); err == nil && nr.Version == 0 {
+		if version, err = b.pinFor(nr); err == nil && (nr.Version == 0 || nr.FlowDefaults) {
 			nr, err = b.rowDefaults(nr, version)
 		}
 		return version, err
 	}
 	version := nr.Version
-	if nr.Parent == nil {
+	if nr.Parent == nil || version > 0 { // the pin of a child that names a version is no question
 		var err error
 		if version, err = pin(); err != nil {
 			return backend.Created{}, err
@@ -153,13 +153,17 @@ func (b *Backend) pinFor(nr backend.NewRun) (int, error) {
 }
 
 // rowDefaults gives a run pinned by the flow row (Version 0: a Ref start or
-// a schedule tick) the defaults the row keeps for the version it is pinned
+// a schedule tick), or by a Ref that names a version, the defaults the row keeps for the version it is pinned
 // to: the default queue and priority when the start names none. A Ref start
 // of a version whose limits SkipWhenFull is refused, since only a host with
 // the body can judge it; a library start (a tick) queues and is admitted at
 // its first claim.
 func (b *Backend) rowDefaults(nr backend.NewRun, version int) (backend.NewRun, error) {
-	d := b.flows[nr.Flow].defaults[version]
+	f := b.flows[nr.Flow]
+	if f == nil { // no worker has served the flow: a Ref may name a version all the same
+		return nr, nil
+	}
+	d := f.defaults[version]
 	if d.SkipWhenFull && !nr.LibraryKey {
 		return nr, fmt.Errorf("%w: flow %s limits its starts with SkipWhenFull, which a start without its body cannot judge: start it with its Flow value", journal.ErrUnsupported, nr.Flow)
 	}

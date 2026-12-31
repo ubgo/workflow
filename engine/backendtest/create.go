@@ -287,6 +287,7 @@ func createKeyAfterEnd(t *testing.T, h Harness) {
 func init() {
 	register("create/version-0-takes-the-current", createCurrent)
 	register("create/version-0-takes-the-defaults", createDefaults)
+	register("create/a-ref-of-a-version-takes-its-defaults", createRefOfVersion)
 	register("create/version-0-follows-a-ramp", createRamp)
 }
 
@@ -366,6 +367,44 @@ func createDefaults(t *testing.T, h Harness) {
 	if _, err := f.createOne(ref("dg", true)); err != nil {
 		t.Fatalf("a tick of a version that skips when full: %v, want a queued run", err)
 	}
+}
+
+// createRefOfVersion: a run with FlowDefaults takes those of the version it
+// names, not of the current one; one whose program knows the flow takes none, and
+// a version nobody has served has none.
+func createRefOfVersion(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	f.need(backend.CapQueue)
+	f.need(backend.CapPriority)
+	f.claimAs("n1", "dv", 0, backend.ServedVersion{Version: 1, Queue: "slow", Priority: 4}, backend.ServedVersion{Version: 2, Queue: "new", Priority: 5})
+	start := func(flow string, version int, edit func(*backend.NewRun)) (backend.Created, error) {
+		nr := newRun(flow, "")
+		nr.Version, nr.FlowDefaults = version, true
+		edit(&nr)
+		return f.createOne(nr)
+	}
+	for _, c := range []struct {
+		what, flow string
+		version    int
+		edit       func(*backend.NewRun)
+		queue      string
+		priority   int
+	}{
+		{"of version 1", "dv", 1, func(*backend.NewRun) {}, "slow", 4},
+		{"that names its own", "dv", 1, func(nr *backend.NewRun) { nr.Queue, nr.Priority = "fast", 9 }, "fast", 9},
+		{"of a program that knows the flow", "dv", 1, func(nr *backend.NewRun) { nr.FlowDefaults = false }, "", 0},
+		{"of a version nobody serves", "dv", 7, func(*backend.NewRun) {}, "", 0},
+		{"of a flow nobody serves", "dv-none", 7, func(*backend.NewRun) {}, "", 0},
+	} {
+		cr, err := start(c.flow, c.version, c.edit)
+		f.no("a start "+c.what, err)
+		if r := f.get(cr.ID); r.Queue != c.queue || r.Priority != c.priority || r.Pin != c.version {
+			t.Errorf("a start %s: queue %q, priority %d, version %d; want %q, %d and %d", c.what, r.Queue, r.Priority, r.Pin, c.queue, c.priority, c.version)
+		}
+	}
+	f.claimAs("n1", "dw", 0, backend.ServedVersion{Version: 1, SkipWhenFull: true})
+	_, err := start("dw", 1, func(*backend.NewRun) {})
+	f.is("a start of a version that skips when full", err, journal.ErrUnsupported)
 }
 
 // createRamp: a ramp gives its share of the Version 0 runs the ramp version,
