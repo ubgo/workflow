@@ -232,7 +232,6 @@ var spoofing = workflow.Define("spoofing", func(ctx workflow.Ctx, in card) (stri
 	return "", errors.New("invoice#4411: overdue for " + in.Number)
 })
 
-// wrappingCall wraps its failed call's error in its own text.
 var errLost = errors.New("card lost")
 
 // lostAction fails with another registered code.
@@ -267,6 +266,7 @@ var joining32 = workflow.Define("joining32", func(ctx workflow.Ctx, in card) (st
 	return "", errors.Join(errs...)
 })
 
+// wrappingCall wraps its failed call's error in its own text.
 var wrappingCall = workflow.Define("wrappingCall", func(ctx workflow.Ctx, in card) (string, error) {
 	_, err := workflow.Do(ctx, "charge", codedAction{}, in, workflow.Retry(workflow.RetryPolicy{Attempts: 1}))
 	return "", fmt.Errorf("charging: %w", err)
