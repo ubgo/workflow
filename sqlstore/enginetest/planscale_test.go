@@ -168,7 +168,8 @@ func TestClaimAndPruneReadNoBacklog(t *testing.T) {
 		if n, err := be.Prune(r.ctx, backend.PruneRequest{Before: soon, KeysBefore: r.clk.Now().Add(-48 * time.Hour), N: 1}); err != nil || n == 0 {
 			t.Fatalf("pruned %d runs, %v; want one at least", n, err)
 		}
-		plan("prune", "WHERE pruned = 0 AND status", string(journal.RunDone), "")
+		plan("prune", "AND prune_wait IS NULL AND ended_at", string(journal.RunDone), "")
+		plan("the runs that were put off", "AND prune_wait > ", string(journal.RunDone), "")
 		plan("prune of old generations", "ORDER BY old_gen, id", nil, "")
 		plan("the undo runs that wait for a run", "undo_of = ", nil, "")
 

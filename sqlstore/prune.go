@@ -20,7 +20,8 @@ import (
 //
 //  1. pruneOld takes the old generations of runs that are still live
 //     (prune_generations.go).
-//  2. pruneStep takes final runs, the oldest first, from the root of a tree down.
+//  2. pruneWhole takes final runs, the oldest first, from the root of a tree down, in steps
+//     that are bounded by their time (prune_steps.go).
 //     A child whose parent is still there is marked to wait for it (prune_wait),
 //     and no step reads it again until then. So is the undo of a run that is there.
 //  3. A run that others point at leaves a row in the gone table. tell clears the
@@ -28,11 +29,12 @@ import (
 //  4. A run whose key is kept leaves its row behind, marked pruned, until
 //     forgetKeptKeys takes it.
 //
-// Every step is a short transaction that keeps what it did, so a prune that is cut
-// off loses nothing. None waits for a row another write holds: two prunes hold runs
+// Every step is a transaction of its own, bounded by its time or by a number of rows, so a
+// prune that is cut off keeps all but its last step. None waits for a row another write holds: two prunes hold runs
 // the other asks after. What is held stays for the next prune.
 
-// pruneRead is how many final runs one transaction of a Prune reads.
+// pruneRead is how many rows one transaction reads that tells runs of a pruned one, or
+// forgets kept keys: a few statements by id, whatever their number.
 const pruneRead = 500
 
 // Prune implements backend.Pruner: it deletes up to N final runs that ended before
@@ -48,24 +50,9 @@ func (b *Backend) Prune(ctx context.Context, req backend.PruneRequest) (int, err
 	if err := b.pruneOld(ctx, req); err != nil {
 		return 0, err
 	}
-	pruned := 0
-	for more := true; more && pruned < req.N; {
-		freed, err := b.tellAll(ctx) // the children of pruned parents are free to go
-		if err != nil {
-			return pruned, err
-		}
-		n := 0
-		err = b.s.inTx(ctx, func(x *sqlTx) (err error) {
-			n, more, err = x.pruneStep(req.Before, min(req.N-pruned, pruneRead))
-			return err
-		})
-		if err != nil {
-			return pruned, err
-		}
-		pruned, more = pruned+n, more || freed
-	}
-	if req.KeysBefore.IsZero() {
-		return pruned, nil
+	pruned, err := b.pruneWhole(ctx, req)
+	if err != nil || req.KeysBefore.IsZero() {
+		return pruned, err
 	}
 	if _, err := b.tellAll(ctx); err != nil {
 		return pruned, err
@@ -97,41 +84,45 @@ type victim struct {
 	ended  int64
 }
 
-// pruneStep reads the oldest final runs that wait for no parent, prunes up to n of
-// them, and marks the ones whose parent is there. progress reports whether it
-// pruned or marked any: then another step may find more.
-func (x *sqlTx) pruneStep(before time.Time, n int) (pruned int, progress bool, err error) {
-	vs, err := x.oldestVictims(before)
+// pruneRuns reads the oldest final runs that wait for no parent, prunes as many of them as
+// step s has room and time for, one at least, and marks the ones whose parent is there.
+func (x *sqlTx) pruneRuns(s *pruneStep) error {
+	s.first, s.at, s.pruned, s.marked = "", "", 0, false // the transaction may run again
+	began := time.Now()
+	vs, err := x.oldestVictims(s.before, s.alone)
 	if err != nil {
-		return 0, false, err
+		return err
 	}
 	p := pruning{x: x, seen: map[string]presence{}, waitFor: map[string]bool{}, below: map[string]bool{}, forgot: map[string]bool{}, limits: map[string]bool{}}
 	for _, v := range vs {
-		if pruned == n {
+		did := s.pruned > 0 || len(p.waitFor) > 0
+		if s.pruned == s.n || did && time.Since(began) > s.within.step {
 			break
+		}
+		if s.at = v.id; s.first == "" {
+			s.first = v.id
 		}
 		took, err := p.tryPrune(v)
 		if err != nil {
-			return 0, false, err
+			return err
 		}
 		if took {
-			pruned++
+			s.pruned++
 		}
 	}
 	if err := p.markWaiting(); err != nil {
-		return 0, false, err
+		return err
 	}
-	if err := x.forgetLimits(slices.Sorted(maps.Keys(p.limits))); err != nil {
-		return 0, false, err
-	}
-	return pruned, pruned > 0 || len(p.waitFor) > 0, nil
+	s.marked = len(p.waitFor) > 0
+	return x.forgetLimits(slices.Sorted(maps.Keys(p.limits)))
 }
 
-// oldestVictims are the runs of a step, done and cancelled, the oldest first.
-func (x *sqlTx) oldestVictims(before time.Time) ([]victim, error) {
+// oldestVictims are the runs of a step, done and cancelled, the oldest first, or the one
+// run alone, unless it is "".
+func (x *sqlTx) oldestVictims(before time.Time, alone string) ([]victim, error) {
 	var vs []victim
 	for _, status := range []journal.RunStatus{journal.RunDone, journal.RunCancelled} {
-		got, err := x.victims(status, before)
+		got, err := x.victims(status, before, alone)
 		if err != nil {
 			return nil, err
 		}
@@ -254,7 +245,7 @@ func (p *pruning) markWaiting() error {
 
 // letGoBelow marks the children of a run its parent has forgotten as forgotten
 // too, before the run is deleted: nothing else says it of them. errHeld when
-// another write holds one.
+// another write holds one. However many they are, they go with their run (stepRuns).
 func (x *sqlTx) letGoBelow(id string) error {
 	if err := x.lockOrHeld(tblRuns, "id", "parent = ? AND pruned = 0", id); err != nil {
 		return err
@@ -273,18 +264,22 @@ func (x *sqlTx) mark(ids []string) error {
 
 // victims reads and locks the oldest runs of a final status that ended before the
 // time and wait for no parent. One that another write holds is passed over.
-func (x *sqlTx) victims(status journal.RunStatus, before time.Time) ([]victim, error) {
+func (x *sqlTx) victims(status journal.RunStatus, before time.Time, alone string) ([]victim, error) {
 	now, err := x.now()
 	if err != nil {
 		return nil, err
 	}
 	// Only an operator has a lease on a final run: the reset that follows must find it.
+	only, args := "", []any{string(status), nanos(before), nanos(now)}
+	if alone != "" {
+		only, args = " AND id = ?", append(args, alone)
+	}
 	q := `SELECT id, COALESCE(parent, undo_of), made_by, keep_key, library, let_go, key_ref, ended_at
 		FROM {runs}
-		WHERE pruned = 0 AND status = ? AND prune_wait IS NULL AND ended_at > 0 AND ended_at < ? AND lease_until <= ?
+		WHERE pruned = 0 AND status = ? AND prune_wait IS NULL AND ended_at > 0 AND ended_at < ? AND lease_until <= ?` + only + `
 		ORDER BY prune_wait, ended_at, id
 		LIMIT ?` + x.s.skipLocked()
-	return queryAll(x, scanVictim, q, string(status), nanos(before), nanos(now), pruneRead)
+	return queryAll(x, scanVictim, q, append(args, stepRead)...)
 }
 
 // scanVictim reads a row of victims.
