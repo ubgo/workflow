@@ -152,16 +152,9 @@ func (s *story) undoRun(v journal.View) bool {
 		st = journal.WithCodec(st, s.vault)
 	}
 	refused, err := s.h.Undo(context.Background(), st, v.Run, func(action, effect string) error {
-		s.bank.mu.Lock()
-		defer s.bank.mu.Unlock()
-		if action != "charge" {
-			return nil
+		if action == "charge" {
+			s.bank.undo(effect, string(v.Run))
 		}
-		if s.bank.undone[effect] {
-			s.bank.twice = effect + ", " + s.bank.effects[effect] + ", by the undo of " + string(v.Run)
-		}
-		s.bank.undone[effect] = true
-		s.bank.did = append(s.bank.did, "undone: "+effect)
 		return nil
 	})
 	switch {

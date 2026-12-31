@@ -193,6 +193,7 @@ func newStory(t *testing.T, h Harness, seed uint64) *story {
 		effects:  map[string]string{},
 		made:     map[string][]string{},
 		undone:   map[string]bool{},
+		together: map[string]bool{},
 		forgot:   map[string]bool{},
 		acted:    map[string]bool{},
 		closed:   map[string]int{},

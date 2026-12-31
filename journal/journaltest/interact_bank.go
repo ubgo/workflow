@@ -25,6 +25,8 @@ type bank struct {
 	effects map[string]string   // effect id: its request
 	made    map[string][]string // by key: the ids of the effects made under it
 	undone  map[string]bool
+	// together are the effects that one refund of an order gave back with others of it.
+	together map[string]bool
 	// forgot are the keys that acted and that it no longer knows. Asked again it says
 	// no, or makes the request a second time; the first effect is written off then,
 	// since no library can keep a provider from that.
@@ -206,10 +208,12 @@ func (b *bank) work(name, key, in string) string {
 			b.byOrder++
 		}
 		in = b.meant(in)
-		for _, e := range strings.Split(in, "+") {
-			if e == "" { // the order was never charged: nothing to give back
+		meant := strings.Split(in, "+")
+		for _, e := range meant {
+			if e == "" || byOrder && b.undone[e] && b.isOfOlderRun(e, key) { // this run never charged the order: nothing to give back
 				continue
 			}
+			b.together[e] = byOrder && len(meant) > 1
 			// The first generation of again goes on over a refund nobody knows about,
 			// and whoever undoes it undoes that too.
 			if b.undone[e] && !strings.HasSuffix(b.effects[e], " first") {
@@ -228,6 +232,35 @@ func (b *bank) work(name, key, in string) string {
 	}
 	b.did = append(b.did, fmt.Sprintf("%s: %s %s under %s", id, name, in, key))
 	return id
+}
+
+// isOfOlderRun reports whether the effect of a step "unsure", whose run gives its own
+// charge back itself, was made by another run than the one that sent this key: by one the
+// operator gave up (the bank is locked).
+func (b *bank) isOfOlderRun(id, key string) bool {
+	if !strings.HasPrefix(b.effects[id], "charge unsure ") {
+		return false
+	}
+	instance, _, _ := strings.Cut(key, "/")
+	for made, ids := range b.made {
+		if strings.HasPrefix(made, instance+"/") && slices.Contains(ids, id) {
+			return false
+		}
+	}
+	return true
+}
+
+// undo gives an effect back for package undo. The bank did it before when a refund named
+// an order that was charged under two keys, which gave back both, or when a parent gave
+// back a first generation of again whose own refund had failed: no history says so.
+func (b *bank) undo(id string, run string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.undone[id] && !b.together[id] && !strings.HasSuffix(b.effects[id], " first") {
+		b.twice = fmt.Sprintf("%s, %s, by the undo of %s", id, b.effects[id], run)
+	}
+	b.undone[id] = true
+	b.did = append(b.did, "undone: "+id)
 }
 
 // errClosed is the no of an action that asked its provider for nothing.
