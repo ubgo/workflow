@@ -2,8 +2,11 @@ package update_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -488,4 +491,47 @@ func (a askOnce) Run(ctx context.Context, q int) (int, error) {
 	c, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	return update.Ask[int, int](c, a.h, a.ref, add, q, update.Poll(time.Millisecond))
+}
+
+// askNoted asks once and keeps the key of its call.
+type askNoted struct {
+	h   update.Asker
+	ref workflow.RunRef
+	key *string
+}
+
+func (askNoted) Name() string { return "ask" }
+func (a askNoted) Run(ctx context.Context, q int) (int, error) {
+	*a.key, _ = workflow.CallKey(ctx)
+	return update.Ask[int, int](ctx, a.h, a.ref, add, q, update.Poll(time.Millisecond))
+}
+
+// A try may run again on a later release: it finds the reply only when the
+// request inside a call has the same id there.
+func TestARequestInACallKeepsItsID(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	h := newHost()
+	done := start(t, h, cart, 1, "cart-1")
+	seen, key := map[string]bool{}, ""
+	ask := askNoted{&onceHost{allHost{h}, seen}, workflow.RunRef{Flow: "cart", ID: "cart-1"}, &key}
+	caller := workflow.Define("caller", func(ctx workflow.Ctx, q int) (int, error) { return workflow.Do(ctx, "ask", ask, q) })
+	if _, err := workflow.RunInline(ctx, caller, 3, workflow.Store(newStore()), workflow.RunIDOf("caller-1")); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte(key + "\x00cart\x00cart-1\x00add\x003\x00"))
+	id := hex.EncodeToString(sum[:16])
+	if len(seen) != 1 || !seen["update-"+id] {
+		t.Errorf("delivered as %v, want update-%s", seen, id)
+	}
+	v, err := h.store.View(ctx, "cart-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(v.Records, func(r journal.Record) bool { return r.Kind == journal.KindRun && r.ID == "reply-"+id }) {
+		t.Errorf("no reply-%s in %+v", id, v.Records)
+	}
 }

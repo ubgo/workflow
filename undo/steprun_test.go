@@ -2,8 +2,11 @@ package undo_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -133,5 +136,67 @@ func TestUndoNeverUndoesTwiceAcrossCalls(t *testing.T) {
 	}
 	if len(keys) < 2 || slices.ContainsFunc(keys, func(k string) bool { return k != keys[0] }) {
 		t.Fatalf("charge undo keys %v: want one key for every try", keys)
+	}
+}
+
+// The id of an undo run is made from the effect alone, and says that the effect
+// was undone: with other ids, what an earlier release undid would be undone a
+// second time.
+func TestUndoRunsKeepTheirIDs(t *testing.T) {
+	long := strings.Repeat("o", 240)
+	mail := did("order", "mail", "done", 2)
+	mail.Action, mail.Keyed = "mail", false
+	store := views{runs: map[journal.RunID]journal.View{
+		"order":             ended("order", did("order", "charge", "done", 1), mail),
+		journal.RunID(long): ended(long, did(long, "charge", "done", 1)),
+	}}
+	b := &book{}
+	as := actions(t, act{name: "charge", keyed: true, book: b}, act{name: "mail", book: b})
+	for run, want := range map[workflow.RunID][]workflow.RunID{
+		"order":              {"order/undo-81805af544034c48", "order/undo-a69003ed07ac5a83"},
+		workflow.RunID(long): {"undo-5bd6a40cfcd0cd5b41a903b86e6685f7"},
+	} {
+		p, err := undo.Plan(context.Background(), store, run, as)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []workflow.RunID
+		for _, e := range p.Effects {
+			got = append(got, e.Undo.ID)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("the undo runs of %.10s are %q, want %q", run, got, want)
+		}
+	}
+}
+
+// What an undo run saves is read again by the next Run, maybe of a later
+// release.
+func TestWhatAnUndoRunSaves(t *testing.T) {
+	ctx := context.Background()
+	charge := act{name: "charge", keyed: true, book: &book{}}
+	fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) { return workflow.Do(ctx, "charge", charge, in) })
+	store := newStore()
+	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err != nil {
+		t.Fatal(err)
+	}
+	res, err := undo.Run(ctx, store, "order-1", actions(t, charge))
+	if err != nil || len(res.Runs) != 1 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	v, err := store.View(ctx, res.Runs[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Flow != "workflow.undo" || len(v.Records) != 1 || v.Records[0].Key != "undo#0" || v.Records[0].Action != "undo:charge" || !strings.HasSuffix(v.Writer, "(undo.stepInput)") {
+		t.Fatalf("the undo run is of %s, by %q, with the calls %+v", v.Flow, v.Writer, v.Records)
+	}
+	var in map[string]string
+	if err := json.Unmarshal(v.Input, &in); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"action": "charge", "run": "order-1", "effect": strings.TrimPrefix(string(res.Runs[0].ID), "order-1/")}
+	if !maps.Equal(in, want) {
+		t.Fatalf("its input is %v, want %v", in, want)
 	}
 }

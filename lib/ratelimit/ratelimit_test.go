@@ -736,3 +736,33 @@ func TestHoldCostAboveCapacityIsSaved(t *testing.T) {
 		}
 	}
 }
+
+// A run that waits in a Hold goes on with a later release, which reads what
+// this one saved.
+func TestWhatAHoldSaves(t *testing.T) {
+	ctx := context.Background()
+	clk, store := clock.NewFake(t0), newStore()
+	l, _ := ratelimit.New(nil, ratelimit.BucketSpec{Capacity: 5, LeakPerSecond: 1}, ratelimit.WithClock(clk))
+	fl := workflow.Define("crm.saved", func(ctx workflow.Ctx, _ int) (int, error) { return 1, ratelimit.Hold(ctx, "limit", l, "crm", 2) })
+	if _, err := workflow.RunInline(ctx, fl, 0, workflow.Store(store), workflow.RunIDOf("r"), workflow.Clock(clk)); err != nil {
+		t.Fatal(err)
+	}
+	v, err := store.View(ctx, "r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, r := range v.Records {
+		in := r.Input
+		if in == nil {
+			in = v.Inputs[r.Key]
+		}
+		got = append(got, r.Key+" "+r.Action+" "+strings.ReplaceAll(string(in), " ", ""))
+	}
+	if want := []string{
+		`limit#0 ratelimit.take {"cost":2,"key":"crm"}`,
+		`limit.wait#0 ratelimit.wait {"due":"2026-03-29T01:30:00Z"}`,
+	}; !slices.Equal(got, want) {
+		t.Fatalf("saved %q, want %q", got, want)
+	}
+}
