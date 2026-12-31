@@ -421,21 +421,33 @@ func TestPruneBesideManyChildrenMakesProgress(t *testing.T) {
 
 // TestPruneOfAnOldKeyIsBounded: a key that named thousands of
 // ended runs costs a prune of them, and a Get by the key, no more than runs
-// with no such history.
+// with no such history. On Postgres the rows read say so. When the prune takes the
+// latest run of the key, the others lose the key, and are read for that once.
 func TestPruneOfAnOldKeyIsBounded(t *testing.T) {
+	const old = 20000
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
-		prune := func(key string) time.Duration {
+		prune := func(key string) (took time.Duration, rows, last int64) {
 			r := newPruneRig(t, e)
 			tmpl := r.done(key, false)
-			cloneRun(t, r.s, e.Table(r.loc, "runs"), string(tmpl), 20000)
-			if key != "" { // cloneRun copies no key
-				table := e.Table(r.loc, "runs")
-				if _, err := r.s.DB().ExecContext(r.ctx, "UPDATE "+table+" SET key_ref = (SELECT key_ref FROM "+table+" WHERE id = "+ph(e, 1)+")", string(tmpl)); err != nil {
+			table := e.Table(r.loc, "runs")
+			exec := func(q string, args ...any) {
+				t.Helper()
+				if _, err := r.s.DB().ExecContext(r.ctx, q, args...); err != nil {
 					t.Fatal(err)
 				}
 			}
+			cloneRun(t, r.s, table, string(tmpl), old)
+			if key != "" { // cloneRun copies no key
+				exec("UPDATE "+table+" SET key_ref = (SELECT key_ref FROM "+table+" WHERE id = "+ph(e, 1)+")", string(tmpl))
+			}
+			read := func() int64 { return 0 }
+			if e.Name == "postgres" {
+				r.s.DB().SetMaxOpenConns(1) // one connection, whose counters rowsRead flushes
+				exec("VACUUM ANALYZE " + table)
+				read = r.rowsRead
+			}
 			r.clk.Advance(time.Hour)
-			began := time.Now()
+			before, began := read(), time.Now()
 			if got := r.prune(100); got != 100 {
 				t.Fatalf("prune took %d runs, want 100", got)
 			}
@@ -444,12 +456,40 @@ func TestPruneOfAnOldKeyIsBounded(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			return time.Since(began)
+			took, rows = time.Since(began), read()-before
+
+			exec("UPDATE " + table + " SET ended_at = 1 WHERE id = 'c9999'") // the latest by its id goes first
+			before = read()
+			if got := r.prune(100); got != 100 {
+				t.Fatalf("the prune of the latest run took %d runs, want 100", got)
+			}
+			last = read() - before
+			if key != "" {
+				var left int
+				if err := r.s.DB().QueryRowContext(r.ctx, "SELECT COUNT(*) FROM "+table+" WHERE key_ref IS NOT NULL").Scan(&left); err != nil || left != 0 {
+					t.Fatalf("%d runs are still found by the key whose latest run is pruned, %v", left, err)
+				}
+			}
+			return took, rows, last
 		}
-		plain, keyed := prune(""), prune("sync:tenant-7")
-		t.Logf("100 runs pruned and 20 reads: %s with no key, %s of one key's 20,001 runs", plain.Round(time.Millisecond), keyed.Round(time.Millisecond))
+		plain, plainRows, plainLast := prune("")
+		keyed, keyedRows, keyedLast := prune("sync:tenant-7")
+		t.Logf("100 runs pruned and 20 reads: %s and %d rows with no key, %s and %d rows of one key's %d runs; with the latest of the key %d rows, against %d",
+			plain.Round(time.Millisecond), plainRows, keyed.Round(time.Millisecond), keyedRows, old+1, keyedLast, plainLast)
 		if keyed > 5*plain+time.Second {
-			t.Fatalf("pruning 100 runs of one old key took %s, against %s", keyed, plain)
+			t.Errorf("pruning 100 runs of one old key took %s, against %s", keyed, plain)
+		}
+		if e.Name != "postgres" {
+			return
+		}
+		if plainRows < 100 {
+			t.Fatalf("a prune of 100 runs read %d rows: the counter stands still", plainRows)
+		}
+		if keyedRows > plainRows+2000 { // a few for each run and each Get, and never the key's runs
+			t.Errorf("pruning 100 runs of one old key read %d rows, against %d", keyedRows, plainRows)
+		}
+		if keyedLast > plainLast+5*old {
+			t.Errorf("pruning the latest run of an old key read %d rows, against %d: more than once over its %d runs", keyedLast, plainLast, old)
 		}
 	})
 }

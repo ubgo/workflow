@@ -295,8 +295,12 @@ func TestUnreadableWaitersHideNoOther(t *testing.T) {
 		table := e.Table(r.loc, "runs")
 		q := "UPDATE " + table + " SET state = " + ph(e, 1) + " WHERE flow = 'plan'" +
 			" AND wake_at < (SELECT MAX(wake_at) FROM " + table + " WHERE flow = 'plan')"
-		if _, err := r.s.DB().ExecContext(r.ctx, q, []byte("not json")); err != nil {
+		res, err := r.s.DB().ExecContext(r.ctx, q, []byte("not json"))
+		if err != nil {
 			t.Fatal(err)
+		}
+		if n, err := res.RowsAffected(); err != nil || n != 12 {
+			t.Fatalf("%d waiters were damaged, %v; want 12", n, err)
 		}
 		r.settle(h, doneSettle)
 		for range 13 { // each claim passes over one, and the slot is the next one's
@@ -462,7 +466,15 @@ func (r slotTrees) holder() backend.Claimed {
 func (r slotTrees) refusedMids(top backend.Claimed) (mids, kids []workflow.RunID) {
 	r.t.Helper()
 	mids = r.spawn(top, "m#0", 12, func(k *backend.NewRun) { k.Flow = "mid" })
-	for _, c := range r.claimMid(100) {
+	claimAll := func() []backend.Claimed {
+		r.t.Helper()
+		cs := r.claimMid(100)
+		if len(cs) != len(mids) {
+			r.t.Fatalf("a claim took %d of the %d runs below", len(cs), len(mids))
+		}
+		return cs
+	}
+	for _, c := range claimAll() {
 		kids = append(kids, r.spawn(c, "k#0", 20, nil)...)
 		if _, err := r.be.Settle(r.ctx, c.Lease, journal.Settlement{Run: c.Row.ID, Status: journal.RunWaiting}); err != nil {
 			r.t.Fatal(err)
@@ -473,7 +485,7 @@ func (r slotTrees) refusedMids(top backend.Claimed) (mids, kids []workflow.RunID
 			r.t.Fatal(err)
 		}
 	}
-	for _, c := range r.claimMid(100) {
+	for _, c := range claimAll() {
 		if r.admit(c) {
 			r.t.Fatal("admitted")
 		}

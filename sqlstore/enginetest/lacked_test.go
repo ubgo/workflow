@@ -38,7 +38,7 @@ func (r *deadRig) under(key string) workflow.RunID {
 
 // rowsRead is how many rows and index entries of the runs this store's one
 // connection has read (Postgres).
-func (r *deadRig) rowsRead() (n int64) {
+func (r *rig) rowsRead() (n int64) {
 	r.t.Helper()
 	db, table := r.s.DB(), r.e.Table(r.loc, "runs")
 	for _, q := range []string{"SELECT pg_stat_force_next_flush()", "SELECT pg_stat_clear_snapshot()"} {
