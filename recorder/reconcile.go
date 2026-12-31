@@ -98,7 +98,9 @@ func (r *Recorder) Reconciler(src Source, opts ...ReconcileOption) (*Reconciler,
 	}
 	rc := &Reconciler{rec: r, src: src}
 	for _, o := range opts {
-		o(rc)
+		if o != nil {
+			o(rc)
+		}
 	}
 	if rc.every <= 0 {
 		rc.every = DefaultEvery

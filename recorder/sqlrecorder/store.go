@@ -86,7 +86,9 @@ func New(db *sql.DB, d Dialect, opts ...Option) (*Store, error) {
 	}
 	s := &Store{d: d, prefix: DefaultPrefix, retries: DefaultRetries, timeout: DefaultWriteTimeout}
 	for _, o := range opts {
-		o(s)
+		if o != nil {
+			o(s)
+		}
 	}
 	if !prefixRE.MatchString(s.prefix) {
 		return nil, fmt.Errorf("%w: sqlrecorder: table prefix %q: lower-case letters, digits and _, at most 31", workflow.ErrMisuse, s.prefix)

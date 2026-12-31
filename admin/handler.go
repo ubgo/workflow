@@ -105,7 +105,9 @@ type handler[P any] struct {
 func NewHandler[P any](a *Admin, auth Auth[P], opts ...HandlerOption) (http.Handler, error) {
 	cfg := handlerConfig{maxBody: DefaultMaxBody, clock: clock.Real{}, log: slog.Default()}
 	for _, o := range opts {
-		o(&cfg)
+		if o != nil {
+			o(&cfg)
+		}
 	}
 	if cfg.maxBody <= 0 {
 		cfg.maxBody = DefaultMaxBody

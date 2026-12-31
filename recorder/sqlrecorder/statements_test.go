@@ -289,3 +289,12 @@ func TestTablesHaveTheColumns(t *testing.T) {
 		}
 	}
 }
+
+// TestANilOptionIsPassedOver: an app may give the nil it has for an option it does not use.
+func TestANilOptionIsPassedOver(t *testing.T) {
+	db := sql.OpenDB(&scripted{})
+	defer db.Close()
+	if _, err := New(db, Postgres, nil); err != nil {
+		t.Fatal(err)
+	}
+}

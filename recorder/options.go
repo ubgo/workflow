@@ -77,7 +77,9 @@ var ErrDropped = errors.New("recorder: the buffer was full or the shutdown ran o
 func newOptions(opts []Option) options {
 	o := options{clock: clock.Real{}, buffer: DefaultBuffer, events: DefaultEvents, onError: logFailure}
 	for _, f := range opts {
-		f(&o)
+		if f != nil {
+			f(&o)
+		}
 	}
 	if o.buffer <= 0 {
 		o.buffer = DefaultBuffer

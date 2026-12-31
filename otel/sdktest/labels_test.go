@@ -59,3 +59,10 @@ func TestLabels(t *testing.T) {
 		})
 	}
 }
+
+// TestANilOptionIsPassedOver: an app may give the nil it has for an option it does not use.
+func TestANilOptionIsPassedOver(t *testing.T) {
+	if _, err := wfotel.New(nil, wfotel.WithAllLabels()); err != nil {
+		t.Fatal(err)
+	}
+}

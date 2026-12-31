@@ -202,6 +202,9 @@ func (o *Outbox) NewRelay(host workflow.Host, routes []Route, opts ...RelayOptio
 		r.flows = append(r.flows, rt.flow)
 	}
 	for _, opt := range opts {
+		if opt == nil {
+			continue
+		}
 		if err := opt(r); err != nil {
 			return nil, err
 		}

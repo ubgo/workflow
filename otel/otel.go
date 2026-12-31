@@ -33,7 +33,9 @@ type Instrumentation struct {
 func New(opts ...Option) (*Instrumentation, error) {
 	c := config{spanName: SpanName, runSpanName: RunSpanName, clock: clock.Real{}}
 	for _, o := range opts {
-		o(&c)
+		if o != nil {
+			o(&c)
+		}
 	}
 	if c.mp == nil {
 		c.mp = metricnoop.NewMeterProvider()

@@ -70,3 +70,10 @@ func TestLabelTimeoutZero(t *testing.T) {
 		t.Fatalf("events %d, labels missing", len(ev))
 	}
 }
+
+// TestANilOptionIsPassedOver: an app may give the nil it has for an option it does not use.
+func TestANilOptionIsPassedOver(t *testing.T) {
+	if _, err := sentry.New(newHub(t, &transport{}), nil, sentry.WithTries()); err != nil {
+		t.Fatal(err)
+	}
+}

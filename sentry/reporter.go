@@ -42,7 +42,9 @@ func New(hub *sentrygo.Hub, opts ...Option) (*Reporter, error) {
 	}
 	cfg := defaults()
 	for _, o := range opts {
-		o(&cfg)
+		if o != nil {
+			o(&cfg)
+		}
 	}
 	for k := range cfg.keys {
 		if !tagKey(k) {

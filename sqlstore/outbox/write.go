@@ -86,7 +86,9 @@ func Write[In, Out any](ctx context.Context, o *Outbox, tx *sql.Tx, fl workflow.
 	}
 	var s start
 	for _, opt := range opts {
-		opt(&s)
+		if opt != nil {
+			opt(&s)
+		}
 	}
 	if s.labels == nil {
 		s.labels = map[string]string{}

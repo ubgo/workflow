@@ -979,3 +979,18 @@ func TestJSONPathsKeepsNumbers(t *testing.T) {
 		t.Fatalf("got %s\nwant %s", got, want)
 	}
 }
+
+// TestANilOptionIsPassedOver: an app may give the nil it has for an option it does not use.
+func TestANilOptionIsPassedOver(t *testing.T) {
+	rec, err := recorder.New(recorder.NewMemoryStore(), nil, recorder.WithEvents(100))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := recorder.FromEngine(newRig(t, rigOpts{}).eng)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rec.Reconciler(src, nil, recorder.WithPages(1)); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -96,3 +96,26 @@ func TestWriteRefusesWhatStartRefuses(t *testing.T) {
 		})
 	}
 }
+
+// TestANilOptionIsPassedOver: an app may give the nil it has for an option it does not use.
+func TestANilOptionIsPassedOver(t *testing.T) {
+	fl := workflow.Define("write-nil", func(workflow.Ctx, anyInput) (string, error) { return "", nil })
+	d := &keepDriver{}
+	db := sql.OpenDB(d)
+	defer db.Close()
+	o, err := outbox.New(db, sqlite.Dialect{}, nil, outbox.WithTablePrefix("app_"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.NewRelay(takingHost{}, []outbox.Route{outbox.Target(fl)}, nil, outbox.WithBatchSize(1)); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := outbox.Write(t.Context(), o, tx, fl, anyInput{Name: "alice"}, nil, outbox.Key("k")); err != nil || len(d.inserts) != 1 {
+		t.Errorf("Write with a nil option: %v, %d inserts", err, len(d.inserts))
+	}
+}

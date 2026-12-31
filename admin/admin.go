@@ -47,7 +47,9 @@ func WithNodesWithin(d time.Duration) Option { return func(o *options) { o.nodes
 func New(eng *engine.Engine, opts ...Option) *Admin {
 	o := options{queueScan: 10000, nodesWithin: time.Minute}
 	for _, op := range opts {
-		op(&o)
+		if op != nil {
+			op(&o)
+		}
 	}
 	if o.queueScan <= 0 {
 		o.queueScan = 10000

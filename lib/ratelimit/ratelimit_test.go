@@ -787,3 +787,10 @@ func TestAKeyThatIsNoTextIsRefused(t *testing.T) {
 		}
 	}
 }
+
+// TestANilOptionIsPassedOver: an app may give the nil it has for an option it does not use.
+func TestANilOptionIsPassedOver(t *testing.T) {
+	if _, err := ratelimit.New(new(ratelimit.MemoryBuckets), ratelimit.BucketSpec{Capacity: 1, LeakPerSecond: 1}, nil); err != nil {
+		t.Fatal(err)
+	}
+}

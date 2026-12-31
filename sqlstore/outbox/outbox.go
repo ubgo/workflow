@@ -138,6 +138,9 @@ func build(db *sql.DB, d sqlb.Dialect, opts []Option) (*Outbox, error) {
 		log:  slog.Default(),
 	}
 	for _, opt := range opts {
+		if opt == nil {
+			continue
+		}
 		if err := opt(o); err != nil {
 			return nil, err
 		}

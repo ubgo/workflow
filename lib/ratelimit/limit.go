@@ -60,7 +60,9 @@ func New(store BucketStore, spec BucketSpec, opts ...Option) (*Limit, error) {
 	}
 	l := &Limit{store: store, spec: spec, clock: clock.Real{}, drawRetry: DefaultDrawRetry}
 	for _, o := range opts {
-		o(l)
+		if o != nil {
+			o(l)
+		}
 	}
 	return l, nil
 }

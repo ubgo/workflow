@@ -28,3 +28,12 @@ func TestLogsUnlessTold(t *testing.T) {
 		t.Errorf("WithLogger(nil) does not discard: %v", err)
 	}
 }
+
+// TestANilOptionIsPassedOver: an app may give the nil it has for an option it does not use.
+func TestANilOptionIsPassedOver(t *testing.T) {
+	db := sql.OpenDB(noServer{})
+	defer db.Close()
+	if s, err := Open(db, sqlb.PostgresDialect{}, nil, WithLogger(nil)); err != nil || s.log == slog.Default() {
+		t.Errorf("the option after a nil one is not in use: %v", err)
+	}
+}

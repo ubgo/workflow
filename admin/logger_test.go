@@ -36,3 +36,12 @@ func TestLogsUnlessTold(t *testing.T) {
 		}
 	}
 }
+
+// TestANilOptionIsPassedOver: an app may give the nil it has for an option it does not use.
+func TestANilOptionIsPassedOver(t *testing.T) {
+	wd := newWorld(t)
+	a := admin.New(wd.eng, nil, admin.WithNodesWithin(0))
+	if _, err := admin.NewHandler(a, admin.Auth[string]{}, nil, admin.WithLogger(nil)); err != nil {
+		t.Fatal(err)
+	}
+}

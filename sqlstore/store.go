@@ -66,6 +66,9 @@ func Open(db *sql.DB, d sqlb.Dialect, opts ...Option) (*Store, error) {
 	}
 	c := config{prefix: DefaultTablePrefix, nodeRows: defaultNodeRows, log: slog.Default()}
 	for _, o := range opts {
+		if o == nil {
+			continue
+		}
 		if err := o(&c); err != nil {
 			return nil, err
 		}
