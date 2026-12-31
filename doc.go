@@ -21,8 +21,8 @@
 // The rule for authors: decide only on the input and on call results. The
 // time, a random number, a database read and an HTTP request go inside a Do or
 // a Run. What charges, sends or books goes inside a Do, and its action sends
-// CallKey to the provider, since a call can run twice. When the code no longer fits a waiting run's history, the run stops
-// as changed instead of guessing.
+// CallKey to the provider, since a call can run twice. When the code no longer
+// fits a waiting run's history, the run stops as changed instead of guessing.
 //
 // The same flow runs with nothing saved (RunInline), on a folder of files
 // (package filestore) and on an engine over a database; only the host
