@@ -51,6 +51,8 @@ const InteractSeedEnv = "WORKFLOWTEST_INTERACT_SEED"
 //   - a plan that is allowed names each effect that stands and that the reset asks for
 //     under another key, or may leave behind in a child, and each of an older attempt
 //     that nobody knows about;
+//   - a later generation that comes with another input charges its order a second time only
+//     when the plan of the reset had named the first charge;
 //   - a finished run, and a finished child, holds no effect that was undone;
 //   - every signal is taken once, in the order it was sent, or still kept;
 //   - no payload of an encrypted run is saved in the clear;
@@ -114,6 +116,7 @@ var interactStories = []string{
 	"charge closed after the work", "refund closed after the work", "job closed after the work",
 	"paid another way", "given back and paid another way", "believed a no",
 	"charge of a later generation", "unclear charge given back", "given back after a no to an older charge",
+	"charged again by a later generation",
 	"key forgotten", "refused after done", "left with another input",
 }
 
@@ -167,6 +170,8 @@ type story struct {
 	// forgetful: the bank forgets the key of a charge now and then, long after the
 	// charge was saved as done. The seed decides, as for swaps, and draws of its own.
 	forgetful *rand.Rand // nil: it forgets none
+	// mayRenew are the renewals that stand and that the plan just made names.
+	mayRenew []string
 }
 
 func newStory(t *testing.T, h Harness, seed uint64) *story {
@@ -193,6 +198,7 @@ func newStory(t *testing.T, h Harness, seed uint64) *story {
 		closed:   map[string]int{},
 		writeOff: map[string]bool{},
 		extra:    map[string]int{},
+		told:     map[string]bool{},
 		chaos:    true,
 		price:    100,
 		hasty:    s.r.IntN(2) == 0,
@@ -209,6 +215,9 @@ func newStory(t *testing.T, h Harness, seed uint64) *story {
 	}
 	if seed%13 < 8 { // a step more: payUnsurely
 		s.bank.unclear = rand.New(rand.NewPCG(seed, 7))
+	}
+	if n := seed % 17; n > 4 && n < 13 { // and one more: renewFlow
+		s.bank.renewing = rand.New(rand.NewPCG(seed, 8))
 	}
 	if s.r.IntN(2) == 0 {
 		s.vault = newVault(rand.New(rand.NewPCG(seed, 3)))
@@ -231,6 +240,9 @@ func (s *story) program() program {
 	}
 	if s.bank.unclear != nil {
 		p.steps = append([]step{{"unsure", "u"}}, p.steps...)
+	}
+	if s.bank.renewing != nil {
+		p.steps = append([]step{{"renew", "n"}}, p.steps...)
 	}
 	return p
 }

@@ -1,6 +1,7 @@
 package journaltest
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -16,7 +17,7 @@ var (
 
 // bankFlows are the children a program starts.
 type bankFlows struct {
-	child, deep, wide, again, cards, swap, job, parcel, stoppable, unbook workflow.Flow[string, string]
+	child, deep, wide, again, cards, swap, job, parcel, stoppable, renew, unbook workflow.Flow[string, string]
 }
 
 func (b *bank) flows() bankFlows {
@@ -31,6 +32,7 @@ func (b *bank) flows() bankFlows {
 		job:       b.jobFlow(),
 		parcel:    b.parcelFlow(),
 		stoppable: b.stoppableFlow(),
+		renew:     b.renewFlow(),
 		unbook:    b.unbookFlow(),
 	}
 }
@@ -192,6 +194,43 @@ func (b *bank) parcelFlow() workflow.Flow[string, string] {
 		return "", no
 	})
 }
+
+// renewFlow charges in its second generation, for one order whatever the first handed over:
+// the day it read, which is another one when the first runs again.
+func (b *bank) renewFlow() workflow.Flow[string, string] {
+	self := workflow.Ref[string, string]("interact-renew")
+	return workflow.Define("interact-renew", func(ctx workflow.Ctx, in string) (string, error) {
+		order, _, second := strings.Cut(in, "|")
+		look := func(id string, days int) (int, error) {
+			return workflow.Run(ctx, id, func(context.Context) (int, error) {
+				b.mu.Lock()
+				defer b.mu.Unlock()
+				if !b.chaos {
+					return days - 1, nil
+				}
+				return b.renewing.IntN(days), nil
+			}, workflow.ReadOnly())
+		}
+		if !second {
+			day, err := look("day", 3)
+			if err != nil {
+				return "", err
+			}
+			return "", self.ContinueAsNew(ctx, fmt.Sprintf("%s|%d", order, day))
+		}
+		out, err := b.pay(ctx, "renewal", order+renewal)
+		if err != nil {
+			return "", err
+		}
+		if letter, err := look("letter", 2); err != nil || letter == 0 { // nothing is given back
+			return "", errors.Join(err, workflow.Permanent(errors.New("the letter is lost")))
+		}
+		return out, nil
+	})
+}
+
+// renewal ends the order that a renewal is charged for.
+const renewal = " renewal"
 
 // stoppableFlow waits, and tidies up when it is asked to stop.
 func (b *bank) stoppableFlow() workflow.Flow[string, string] {

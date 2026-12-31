@@ -338,6 +338,7 @@ func (s *story) reset(v journal.View, req journal.ResetRequest) bool {
 	}
 	before := fmt.Sprint(v.Attempt, v.Status, len(v.Records))
 	req.Now, req.Inline = s.clock.Now(), true
+	s.mayRenew = nil
 	untold := s.untold(v, req)
 	_, err := s.store.Reset(ctx, v.Run, b.Lease, req)
 	if err != nil {
@@ -363,6 +364,7 @@ func (s *story) reset(v journal.View, req journal.ResetRequest) bool {
 	if untold != "" {
 		s.die("%s", untold)
 	}
+	s.bank.renewAgain(s.mayRenew)
 	if req.DropSignals {
 		s.dropped = true
 	}

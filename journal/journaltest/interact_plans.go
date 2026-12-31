@@ -219,6 +219,11 @@ func (s *story) laterGenerationOf(v journal.View, keepDone bool, says func(...st
 			if !says(fmt.Sprintf("g%d/%s", g.Generation, r.Key)) && !says(r.Key, fmt.Sprintf("generation %d", g.Generation)) {
 				return fmt.Sprintf("%s of generation %d of child %s stands under %s", r.Key, g.Generation, v.Run, key)
 			}
+			for _, id := range s.bank.standing(key) {
+				if strings.HasSuffix(s.bank.effects[id], renewal) {
+					s.mayRenew = append(s.mayRenew, id)
+				}
+			}
 		}
 	}
 	return ""

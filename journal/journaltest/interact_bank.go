@@ -36,19 +36,21 @@ type bank struct {
 	// its own before it reads its key: true of itself, and no answer to the first try.
 	acted     map[string]bool
 	closing   *rand.Rand
-	paying    *rand.Rand     // nil: no program has the step "other"; its draws say which parcel is refused
-	otherWay  int            // times a flow paid another way since its child had done nothing
-	backFirst int            // and since it had given back what the child did
-	believed  int            // times a flow was told that nothing of a request stands
-	closed    map[string]int // times an action said that no, by its name; a plain job's body is "job"
-	said      int            // times it answered that a refund was made already
-	flaky     bool           // it is worse than chaos: one call in three gets nothing done, and the printer is out of paper for the first card
-	hasty     bool           // refunds are tried once
-	unclear   *rand.Rand     // nil: no program has the step "unsure"; its draws say when the slip after it is lost
-	mayBe     int            // refunds of a charge that got no plain answer
-	refused   int            // those of them whose charge was refused, and an older attempt had made it
-	byOrder   int            // refunds that named the order
-	twice     string         // an effect that a second refund gave back once more
+	paying    *rand.Rand      // nil: no program has the step "other"; its draws say which parcel is refused
+	otherWay  int             // times a flow paid another way since its child had done nothing
+	backFirst int             // and since it had given back what the child did
+	believed  int             // times a flow was told that nothing of a request stands
+	closed    map[string]int  // times an action said that no, by its name; a plain job's body is "job"
+	said      int             // times it answered that a refund was made already
+	flaky     bool            // it is worse than chaos: one call in three gets nothing done, and the printer is out of paper for the first card
+	hasty     bool            // refunds are tried once
+	renewing  *rand.Rand      // nil: no program has the step "renew"; its draws are the day of the renewal, and say when its letter is lost
+	told      map[string]bool // the renewals that a plan named and a reset was made over: their orders may be charged again
+	unclear   *rand.Rand      // nil: no program has the step "unsure"; its draws say when the slip after it is lost
+	mayBe     int             // refunds of a charge that got no plain answer
+	refused   int             // those of them whose charge was refused, and an older attempt had made it
+	byOrder   int             // refunds that named the order
+	twice     string          // an effect that a second refund gave back once more
 	broken    string
 	did       []string // the work it did, for the story of a failure
 	stop      func(childKey, delivery string) error
@@ -363,6 +365,19 @@ func (b *bank) allow(prefix string) {
 			continue
 		}
 		for _, id := range b.standing(key) {
+			b.extra[b.effects[id]]++
+		}
+	}
+}
+
+// renewAgain notes the renewals that an operator was told of and made a reset over: the
+// order of each may be charged once more, by a generation with another input.
+func (b *bank) renewAgain(ids []string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, id := range ids {
+		if !b.told[id] {
+			b.told[id] = true
 			b.extra[b.effects[id]]++
 		}
 	}

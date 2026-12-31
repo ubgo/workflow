@@ -43,6 +43,9 @@ func (s *story) check() {
 		}
 	}
 	for req, n := range live {
+		if n > 1 && strings.HasSuffix(req, renewal) {
+			s.count["charged again by a later generation"]++
+		}
 		if n > 1+s.bank.extra[req] && !strings.HasPrefix(req, "hold ") { // a Run that runs again is another effect
 			s.die("%q has %d live effects, and an operator gave it a new key %d times", req, n, s.bank.extra[req])
 		}
