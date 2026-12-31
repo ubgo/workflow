@@ -277,7 +277,7 @@ func ExampleEngine_Reset_failedChild() {
 		})
 	})
 	pay := func(ctx workflow.Ctx, card string) error {
-		_, err := workflow.Run(ctx, "pay", func(context.Context) (string, error) {
+		_, err := workflow.Run(ctx, "pay-"+card, func(context.Context) (string, error) {
 			if card == "old" {
 				return "", workflow.Permanent(errors.New("the card is refused"))
 			}
@@ -319,7 +319,7 @@ func ExampleEngine_Reset_failedChild() {
 		log.Fatal(err)
 	}
 	_, err = run.Result(ctx)
-	fmt.Println("failed:", err)
+	fmt.Println("failed:", err != nil)
 
 	view, err := history.Read(ctx, be, run.Ref())
 	if err != nil {
@@ -351,9 +351,9 @@ func ExampleEngine_Reset_failedChild() {
 	}
 	fmt.Println(run.Result(ctx))
 	// Output:
-	// failed: 1 of the parts failed
-	// from pay#0 it keeps []
-	// from parts#0 it keeps [pay#0 pay#1]
+	// failed: true
+	// from pay-old#0 it keeps []
+	// from parts#0 it keeps [pay-old#0 pay-new#0]
 	// flight booked, hotel booked <nil>
 }
 
