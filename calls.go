@@ -44,7 +44,9 @@ type DryRunner[In, Out any] interface {
 // such as one that writes a row under an id from its input: made twice, it leaves
 // the same one row. When it does not read CallKey, a [Permanent] of a later try does
 // not answer for an earlier one that got no answer: the row may be there, so the call
-// may have happened, and IsPermanent is false.
+// may have happened, and IsPermanent is false. Do not name its call in [NextKey]: with the
+// same id from the input it leaves the same one row, and undo would then give that back once
+// for each attempt.
 //
 // A key counts at one provider only. When the app can change its provider, choose it in a
 // Run with ReadOnly before the Do, and put its name in the input. Then a retry goes where
