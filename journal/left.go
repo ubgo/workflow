@@ -33,6 +33,7 @@ func (v View) untold(stands []Stand) []remains {
 // leftUnder is what is left under the claim of a call above (claimBelow).
 func (v View) leftUnder(stands []Stand, above compensationClaim) []remains {
 	v = v.withUndoing()
+	emptied := v.emptiedCalls()
 	var out []remains
 	for _, s := range stands {
 		r := s.Record
@@ -41,7 +42,7 @@ func (v View) leftUnder(stands []Stand, above compensationClaim) []remains {
 		}
 		in := v.stretchOf(s.Generation, s.Attempt)
 		told := v.toldBelow(r, in)
-		if told.nothing {
+		if told.nothing || emptied[callAt{s.Generation, s.Attempt, r.Key}] {
 			continue
 		}
 		back := s.GivenBack
@@ -54,6 +55,39 @@ func (v View) leftUnder(stands []Stand, above compensationClaim) []remains {
 			out = append(out, remains{Stand: s})
 		case !told.all || len(told.but) > 0 || s.Pruned && !s.GivenBack && in.Pruned.Children > 0: // a line does not say what the children told
 			out = append(out, remains{Stand: s, below: told.but})
+		}
+	}
+	return out
+}
+
+// callAt is the place of a call in the history of a run.
+type callAt struct {
+	generation, attempt int
+	key                 string
+}
+
+// emptiedCalls are the calls of which nothing is left, by what later calls of the same
+// children told: a child tells at each end of all its attempts, so its last word stands.
+func (v View) emptiedCalls() map[callAt]bool {
+	if len(v.Past) == 0 {
+		return nil
+	}
+	last := map[RunID]bool{} // whether the newest call of the run heard that nothing is left
+	out := map[callAt]bool{}
+	for _, s := range v.stretches() {
+		nothing := map[string]bool{}
+		for _, r := range s.Records {
+			if r.Kind == KindCall || r.Kind == KindSpawn {
+				nothing[r.Key] = v.toldBelow(r, s).nothing
+			}
+		}
+		for _, l := range s.Children {
+			if _, newer := last[l.Run]; !newer {
+				last[l.Run] = nothing[l.Record]
+			}
+			at := callAt{s.Generation, s.Attempt, l.Record}
+			empty, more := out[at]
+			out[at] = last[l.Run] && (empty || !more)
 		}
 	}
 	return out

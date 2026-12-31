@@ -207,7 +207,11 @@ func (p *planner) refuseMissingGenerations(v journal.View, prefix string) {
 	kept := map[int]bool{}
 	for _, s := range v.Past {
 		kept[s.Generation] = true
-		if left := s.Pruned; left != nil && !left.NothingLeft && (left.Children > 0 || left.Stood && p.compensations.of(v.Run, s.Generation, s.Attempt, "").state != journal.UndoneDone) {
+		left := s.Pruned
+		if left == nil || left.NothingLeft {
+			continue
+		}
+		if left.Children > 0 || left.Stood && p.compensations.of(v.Run, s.Generation, s.Attempt, "").state != journal.UndoneDone {
 			path := prefix + "g" + strconv.Itoa(s.Generation)
 			if a := max(s.Attempt, 1); a < names.newestAttempt[s.Generation] {
 				path += "/a" + strconv.Itoa(a)

@@ -78,7 +78,8 @@ type View struct {
 // each call whether it was given back asks this first: a run may have thousands.
 func (v View) withUndoing() View {
 	undoes := func(r Record) bool { return r.Compensates != "" }
-	v.undoesNothing = !slices.ContainsFunc(v.Records, undoes) && !slices.ContainsFunc(v.Past, func(s Stretch) bool { return slices.ContainsFunc(s.Records, undoes) })
+	v.undoesNothing = !slices.ContainsFunc(v.Records, undoes) &&
+		!slices.ContainsFunc(v.Past, func(s Stretch) bool { return slices.ContainsFunc(s.Records, undoes) })
 	return v
 }
 

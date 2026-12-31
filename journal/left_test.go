@@ -101,3 +101,20 @@ func TestAChildThatCannotStartAgainTellsWhatItLeft(t *testing.T) {
 		})
 	}
 }
+
+// The call of attempt 1 heard that its child may have left something. The child ran again
+// for attempt 2 and told that nothing is left, in any attempt of it: the last word stands.
+func TestTheLastWordOfAChildSpeaksForItsOlderCalls(t *testing.T) {
+	for name, nothing := range map[string]bool{"nothing left": true, "something left": false} {
+		link := []ChildLink{{Run: "k", Record: "pay#0"}}
+		old := does("pay#0", "kid", kind(KindCall))
+		last := does("pay#0", "kid", kind(KindCall), func(r *Record) { r.Attempt, r.NothingLeft = 2, nothing })
+		st := &RunState{}
+		st.Run, st.Status, st.Attempt, st.Instance, st.Generation = "r", RunFailed, 2, "i", 1
+		st.Calls, st.Children = map[string]*Stored{"pay#0": {Record: last}}, link
+		st.Past = []*PastState{{Instance: "i", Generation: 1, Attempt: 1, Records: []*Stored{{Record: old}}, Children: link}}
+		if got := refused(st); (got.Code == codePermanent) != nothing {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+}
