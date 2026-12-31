@@ -36,6 +36,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Changed
 
+- `engine`: a child of `Call` or `Spawn` has the priority of its parent. It had 0, so the children of an urgent run waited behind all others.
 - `sqlstore/outbox`: each statement of a relay's claim has 30 seconds. On Postgres, a connection that broke and said nothing held the relay for as long as the system kept it, with an empty log, also when the database was back: no entry was relayed meanwhile.
 - `recorder`, `sqlrecorder`, `pgnotify`: the same for the reads of a `Reconciler` (five minutes each), for the searches of a prune (an hour each), and for `Listen`, which asks a connection that was quiet for a minute whether it is still there.
 - `Priority(math.MinInt)` is `ErrMisuse` at `Start`, on every backend alike, and in `outbox.Write`; in a `TriggerSpec` it is `ErrInvalid`. On `sqlstore` such a run was claimed before all others, since the number has no negation. The lowest priority is `math.MinInt+1`.

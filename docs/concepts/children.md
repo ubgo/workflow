@@ -144,6 +144,19 @@ Two rules follow:
 - Two different items need two different inputs. Put the item's own id in.
 - The place in the list does not matter. Sort the list another way, or add a photo at its front, and each photo keeps its child.
 
+## What a child gets from its parent
+
+| Setting | A child has |
+|---|---|
+| Labels | those of its parent |
+| [`Priority`](https://pkg.go.dev/github.com/ubgo/workflow#Priority) | that of its parent, so the children of an urgent album are urgent too |
+| Dry run | as its parent |
+| Queue | the one you give with [`Queue`](https://pkg.go.dev/github.com/ubgo/workflow#Queue) at `Spawn` or `Call`, else that of its own flow |
+| Limits and `Timeout` | those of its own flow. A `Timeout` at `Call` counts beside them |
+| Source | none |
+
+An engine can change the labels, the source, the queue and the priority of a child with [`InterceptStart`](https://pkg.go.dev/github.com/ubgo/workflow/engine#InterceptStart).
+
 ## When a child failed
 
 Maria uploads the lost file. The album's run is over, with one photo missing. Start it again from the call that made the group, with [`ResetFrom`](https://pkg.go.dev/github.com/ubgo/workflow#ResetFrom):

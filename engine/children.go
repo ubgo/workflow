@@ -204,6 +204,7 @@ func (s *starter) child(ctx context.Context, req journal.SpawnRequest, i int, it
 		Dry:          req.DryRun,
 		Labels:       maps.Clone(req.ParentTags),
 		Queue:        queue,
+		Priority:     s.parent.Priority, // a parent that waits for a child of a lower one waits behind all others
 		KeepDone:     req.KeepDone,
 		DropSignals:  req.DropSignals,
 		Parent: &journal.Parent{

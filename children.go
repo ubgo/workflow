@@ -85,6 +85,11 @@ func (s childSettings) identity(flow string) string {
 // child's *RunError. A child that stops as changed stops the parent as
 // changed too, until the child is fixed. A Call does not retry: the child's
 // own calls do.
+//
+// A child gets from its parent the labels, the priority, and whether it is a dry run. It has
+// these of its own: the queue, from the option [Queue] or else its flow's; the limits and the
+// Timeout of its flow, beside the Timeout of the call; and no source. An engine can change
+// its labels, source, queue and priority with engine.InterceptStart.
 func Call[In, Out any](ctx Ctx, id string, child Flow[In, Out], in In, opts ...ChildOption) (Out, error) {
 	var zero Out
 	var set childSettings
@@ -450,7 +455,8 @@ func childResult[Out any](p *pass, e journal.ChildEnd) (ChildResult[Out], error)
 // Children still at work when the parent ends, or goes on with ContinueAsNew, are
 // cancelled, unless Detach is given:
 // a flow that starts a job and does not wait for it needs Detach. A child that
-// failed is cancelled then too: see [Group.Done].
+// failed is cancelled then too: see [Group.Done]. What a child gets from its parent is
+// said at [Call].
 func Spawn[In, Out any](ctx Ctx, id string, child Flow[In, Out], ins []In, opts ...SpawnOption) (Group[Out], error) {
 	var set childSettings
 	for o := range given(opts) {
