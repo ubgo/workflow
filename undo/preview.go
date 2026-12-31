@@ -23,8 +23,9 @@ type PlannedEffect struct {
 	Undone bool            `json:"undone"` // it was undone by an earlier Run, and this one would pass it by
 }
 
-// Plan makes the plan Run makes for the same arguments and undoes nothing. It
-// returns the refusal Run would return.
+// Plan makes the plan Run makes for the same arguments and undoes nothing. It returns the
+// refusal Run would return, so ErrNotStopped for a run that waits: what such a run
+// and those below it did so far is in journal.Standings.
 func Plan(ctx context.Context, store journal.InlineStore, target workflow.RunID, actions []Action, opts ...Option) (Preview, error) {
 	p, _, err := prepare(ctx, store, target, actions, opts)
 	if err != nil {

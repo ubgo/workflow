@@ -139,9 +139,10 @@ A child has no name that you give it. It is known by the id of the call that sta
 
 It also means that **another input is another child**. So pass an id, and let the child load the data. Look at `PhotoID` above: it names the album and the photo, and nothing else. If the photo's caption were in there and somebody corrected a typo in it, the next attempt would start a new child for the same photo, and leave the old one behind. With the id alone it is the same child, and it reads the corrected caption.
 
-Two rules follow:
+Three rules follow:
 
 - Two different items need two different inputs. Put the item's own id in.
+- A second `Call` or `Spawn` in the same run is new work, also with the same id and the same input. A loop that pays again the next day, because the bank refused today, gets a new child each time.
 - The place in the list does not matter. Sort the list another way, or add a photo at its front, and each photo keeps its child.
 
 ## What a child gets from its parent

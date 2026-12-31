@@ -15,14 +15,14 @@ import (
 // now and waits for something new. Use it in place of a sleep: start a run, call
 // Idle, and look at the result, or move the fake clock and call it again.
 //
-// It looks for work once more after the call, so what was started before it is
-// included. It does not wait for a run that no worker serves, nor for a schedule
-// of a flow that has no version yet. When the worker cannot reach the backend it
-// keeps waiting, with a short pause before each new try; when ctx ends, its error
-// names what failed. A worker that was not started yet is waited for too, so give
-// a ctx that ends: the error then says that nobody started it. Do not move the
-// clock during the call: a jump past the lease of a run just claimed takes that
-// lease away. With several workers use Engine.Idle.
+// It looks for work once more after the call, so what was started before it is included.
+// It does not wait for a run that no worker serves, nor for a schedule of a flow that has
+// no version yet, nor for a run that is paused or waits for a limit. When the worker
+// cannot reach the backend it keeps waiting, with a short pause before each new try; when
+// ctx ends, its error names what failed. A worker that was not started yet is waited for
+// too, so give a ctx that ends: the error then says that nobody started it. Do not move
+// the clock during the call: a jump past the lease of a run just claimed takes that lease
+// away. With several workers use Engine.Idle.
 func (w *Worker) Idle(ctx context.Context) error {
 	w.e.wake.notify()
 	_, err := w.idle(ctx)

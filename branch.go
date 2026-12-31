@@ -28,12 +28,12 @@ type Future[T any] struct {
 	err     error
 }
 
-// Go runs fn beside the rest of the flow, in a goroutine the pass starts, with
-// a Ctx of its own. A branch runs actions only: Do, Run and Event. A call that
-// waits is refused there with ErrMisuse, so a branch never holds its siblings;
-// work that waits is a child run. A retry backoff unwinds its own branch only.
-// An id used inside a branch is unique in the generation. Go saves no record
-// of its own: the calls inside it are the history.
+// Go runs fn beside the rest of the flow, in a goroutine the pass starts, with a Ctx of
+// its own. A branch runs actions only: Do, Run and Event. A call that waits is refused
+// there with ErrMisuse, so a branch never holds its siblings; work that waits is a child
+// run. A retry backoff unwinds its own branch only. An id used inside a branch is unique
+// in the generation: a second call with it fails the run with ErrMisuse. Go saves no
+// record of its own: the calls inside it are the history.
 //
 // Call Get on every Future. The run waits for its branches, but an error that no
 // Get returned changes nothing: the run ends as the body says, done for example,

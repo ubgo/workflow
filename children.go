@@ -80,12 +80,13 @@ func (s childSettings) identity(flow string) string {
 	return flow
 }
 
-// Call starts a child run and waits for its result; no worker is held
-// meanwhile. The child is named by the call's id and its input, so a crash
-// never starts a second one, a reset of the parent from here starts the same
-// child again from its start (a new one for a call that it names in NextKey), and another
-// input makes another child: pass ids, and load the data inside the child, when that data
-// may be corrected.
+// Call starts a child run and waits for its result; no worker is held meanwhile. The child
+// is named by the call's id, its input and how many equal calls came before, so a crash
+// never starts a second one, a reset of the parent from here starts the same child again
+// from its start (a new one for a call that it names in NextKey), and another input makes
+// another child: pass ids, and load the data inside the child, when that data may be
+// corrected. The id may repeat in a loop: a second Call with an equal input starts a
+// second child, which does the work once more.
 //
 // A child that failed or was cancelled gives a *CallError that wraps the
 // child's *RunError. A child that stops as changed stops the parent as
@@ -460,12 +461,12 @@ func childResult[Out any](p *pass, e journal.ChildEnd) (ChildResult[Out], error)
 	return r, nil
 }
 
-// Spawn starts one child run per input and does not wait: it is one saved call
-// whatever their number, and Group.Done tells when all have ended. Each child
-// is named by its own item, never by its place, so a list that grew or shrank
-// before a reset keeps every other item's child. Two different items need
-// different inputs: put the item's id in it. With no inputs nothing starts, and
-// Done comes at once. The id may repeat in a loop.
+// Spawn starts one child run per input and does not wait: it is one saved call whatever
+// their number, and Group.Done tells when all have ended. Each child is named by its own
+// item, never by its place, so a list that grew or shrank before a reset keeps every other
+// item's child. Two different items need different inputs: put the item's id in it. With
+// no inputs nothing starts, and Done comes at once. The id may repeat in a loop: a second
+// Spawn starts children of its own, also for equal inputs.
 //
 // Children still at work when the parent ends, or goes on with ContinueAsNew, are
 // cancelled, unless Detach is given:

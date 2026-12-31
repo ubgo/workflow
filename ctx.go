@@ -404,68 +404,67 @@ func LastCall(ctx Ctx) (CallRef, bool) {
 	return *sc.last, true
 }
 
-// Compensating returns a Ctx of the same scope whose saved calls are recorded
-// as undoing the call c names. A reset reads the link: once a compensation is
-// done, or may be, no reset makes the effect again, and none forgets that it was
-// given back. It changes nothing about how calls run. A call that is still at work when new
-// code gives it another link, or none, stops the run as changed; one that is over keeps the
-// link it was saved with.
+// Compensating returns a Ctx of the same scope whose saved calls are recorded as giving
+// back all that the call c names did. A reset reads the link: once a compensation is done,
+// or may be, no reset makes the effect again, and none forgets that it was given back. It
+// changes nothing about how calls run.
 //
-// When nobody knows what became of a compensation, only the same one may be sent again:
-// the same input, the same action by name, and still Keyed. Another provider never saw the
-// key and would pay a second time, so the run stops as changed before anything is sent. An
-// action that only got a new name keeps the old one until such runs are over.
+// A refund of a part, such as half of the rent for a late cancel, is not a compensation:
+// make it an ordinary Do. The link means all of it: one linked call that is done speaks
+// for the whole effect, also when another one for it was refused. So with the link,
+// undo.Run takes the whole charge for given back, and the other half stays with you.
+// Without it, let the Undo of the charge give back what is left of it, and let the Undo of
+// the refund return nil: the program in examples/undo does. A refund of all in several
+// parts belongs in one action, which returns an error until all of it is back.
 //
-// A Call on it counts once its child ends done, also when the child found the work
-// undone already and changed nothing: a child that could not give back must return an
-// error. A Do or Run that is ReadOnly or NoEffect, and a wait, gives nothing back and
-// does not count, so a flow may look first and refund after it. A flow that finds by
-// such a look that the work is undone already must still say so: with a Call of a child
-// that looks and ends done, or a Do that is not ReadOnly. With the look alone a run that
-// ends on a permanent error says "not given back", and undo.Run undoes the work once more.
+// Never change a compensation of which nobody knows what became: only the same one may be
+// sent again, with the same input, the same action by name, and still Keyed. Another
+// provider never saw the key and would pay a second time, so the run stops as changed
+// before anything is sent. An action that only got a new name keeps the old one until such
+// runs are over. A call that is still at work when new code gives it another link, or
+// none, stops the run as changed too; one that is over keeps the link it was saved with.
 //
-// The link means all of it: one linked call that is done speaks for the whole effect, also
-// when another one for it was refused. So a refund of a part, such as half of the rent for
-// a late cancel, is not a compensation. With the link, undo.Run takes the whole charge for
-// given back, and the other half stays with you. Make it an ordinary Do, let the Undo of
-// the charge give back what is left of it, and let the Undo of the refund return nil: the
-// program in examples/undo does. A refund of all in several parts belongs in one action,
-// which returns an error until all of it is back.
+// A child that could not give back must return an error: a Call on it counts once its
+// child ends done, also when the child found the work undone already and changed nothing.
+// A Do or Run that is ReadOnly or NoEffect, and a wait, gives nothing back and does not
+// count, so a flow may look first and refund after it. A flow that finds by such a look
+// that the work is undone already must still say so: with a Call of a child that looks and
+// ends done, or a Do that is not ReadOnly. With the look alone a run that ends on a
+// permanent error says "not given back", and undo.Run undoes the work once more.
 //
 // A flow that gives several things back decides what a failure among them does:
 //
 //   - It stops there and returns the error. A reset from the failed call then makes
 //     that one and those after it. When nobody knows what became of the failed one, a
-//     reset makes it again only if its action is Keyed. Until then nothing more is given
-//     back.
+//     reset makes it again only if its action is Keyed. Until then nothing more is
+//     given back.
 //   - It goes on with the others and joins the errors, so that one provider that is
 //     down does not keep the rest. When a later one is done, no reset can repair the
 //     run, since it would give that one back twice. Cancel the run and call undo.Run
 //     (package undo): it gives back what is left, and passes over what a linked call
-//     gave back. While nobody knows what became of the failed one, it refuses: ask
-//     the provider, and name the effect in undo.Skip when it is back.
+//     gave back. While nobody knows what became of the failed one, it refuses: ask the
+//     provider, and name the effect in undo.Skip when it is back.
 //
-// A CallRef of another run, of a call this pass has not made, or of a Spawn, fails
-// the run with ErrMisuse. So does one of a call that was itself made on such a Ctx:
-// an effect and what undid it are a pair, never a chain. To charge again after a
-// refund, make an ordinary call.
+// To charge again after a refund, make an ordinary call: a CallRef of a call that was
+// itself made on such a Ctx fails the run with ErrMisuse, since an effect and what undid
+// it are a pair, never a chain. So does one of another run, of a call this pass has not
+// made, or of a Spawn.
 //
-// The children of a Spawn each undo their own work when they fail. To give back the
-// work of one that is done, make an ordinary Call or Do for it, with a reference of
-// your own in its input. The run does not know what that call is for: its error still
-// says "not given back", and a reset may go back over it. For undo.Run, name in
-// undo.Skip both that call and the work it gave back: with the call alone, the work is
-// given back a second time.
+// The children of a Spawn each undo their own work when they fail. To give back the work
+// of one that is done, make an ordinary Call or Do for it, with a reference of your own in
+// its input. The run does not know what that call is for: its error still says "not given
+// back", and a reset may go back over it. For undo.Run, name in undo.Skip both that call
+// and the work it gave back: with the call alone, the work is given back a second time.
 //
-// A Spawn made on it, or on a Ctx derived from it, fails the run with ErrMisuse
-// before anything starts: it is saved as done once its children exist, which
-// says nothing about what they undid. Make each item a Call.
+// To give back several items, make each a Call. A Spawn made on it, or on a Ctx derived
+// from it, fails the run with ErrMisuse before anything starts: it is saved as done once
+// its children exist, which says nothing about what they undid.
 //
 // A flow that must answer while a charge is tried again needs that Spawn (see package
 // update), and so has no link. Then make the key of the refund from the id of the charge
-// ("refund-ch_1"), not from CallKey, both in the flow and in the Undo of package undo:
-// the provider takes them for one request, whoever gives the money back, for as long as
-// it remembers a key.
+// ("refund-ch_1"), not from CallKey, both in the flow and in the Undo of package undo: the
+// provider takes them for one request, whoever gives the money back, for as long as it
+// remembers a key.
 func Compensating(ctx Ctx, c CallRef) Ctx {
 	sc, err := scopeOf(ctx)
 	if err != nil {

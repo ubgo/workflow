@@ -93,17 +93,17 @@ func With(opts ...workflow.InlineOption) CheckOption {
 // replays is how often Check runs the body again over its own history.
 const replays = 10
 
-// Check runs a flow to its end in memory, with a clock that jumps over every
-// sleep, and returns what it returned. Then it runs the body ten more times
-// over the saved results, with nothing allowed to execute and the Go branches
-// forced to run one at a time, first to last and last to first. The body of a
-// plain job, which makes no saved call, is not run again: its work is in it. It
-// fails the test when
+// Check runs a flow to its end in memory, with a clock that jumps over every sleep, and
+// returns what it returned. Then it runs the body ten more times over the saved results,
+// with nothing allowed to execute and the Go branches forced to run one at a time, first
+// to last and last to first. The body of a plain job, which makes no saved call, is not
+// run again: its work is in it. It fails the test when
 //
 //   - a later pass makes other calls, those it makes after a failure to give
 //     things back included, or the output depends on the order of the branches;
 //   - a call's result, or the input a Do gives its action, is not the same
-//     after it was saved and read back: a field outside the JSON is lost;
+//     after it was saved and read back: a field outside the JSON is lost. A
+//     time.Time is compared as its JSON;
 //   - a call was made from a goroutine the flow did not start, before Check
 //     returned;
 //   - two calls of an action that sends its CallKey have one id and an equal

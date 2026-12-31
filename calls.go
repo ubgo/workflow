@@ -215,8 +215,9 @@ func (w *work[T]) settings(ctx Ctx, opts []CallOption) error {
 // or a string that is not valid UTF-8, fails the call with ErrUnsaved, though the work
 // was done: put binary in a []byte.
 //
-// To try again, give it Retry. In a loop of your own each Do is another request, with
-// another key: after a lost reply it can charge a second time.
+// To try again, give it Retry. In a loop of your own each Do, also one with an equal
+// input, is another request, with another key: after a lost reply it can charge a second
+// time.
 //
 // When the pass ends during the call, since the worker stops, the run is cancelled or
 // the next try comes later, Do does not return: the body ends there, its defers run,
@@ -271,14 +272,14 @@ func copyInput[In any](id string, canon []byte, live In, probe *seal.Probe) (In,
 	return own, nil
 }
 
-// Run runs fn and saves its result: a small piece of work with no action of its own,
-// and the place for the time, a random number or a database read. Once the result is
-// saved, a later pass gets it and does not run fn. A try that a crash cut off is made
-// again, and so is a call that a reset goes back over, so fn may run more than once. It
-// has no input to compare, so give each Run of a generation an id of its own: in a loop
-// over things the name of the thing, in one that only counts the number of the round. An
-// effect that must not happen twice belongs in a Do. A result that cannot be saved is
-// ErrUnsaved, as in a Do.
+// Run runs fn and saves its result: a small piece of work with no action of its own, and
+// the place for the time, a random number or a database read. Once the result is saved, a
+// later pass gets it and does not run fn. A try that a crash cut off is made again, and so
+// is a call that a reset goes back over, so fn may run more than once. It has no input to
+// compare, so give each Run of a generation an id of its own, since a second one with the
+// same id fails the run with ErrMisuse: in a loop over things the name of the thing, in
+// one that only counts the number of the round. An effect that must not happen twice
+// belongs in a Do. A result that cannot be saved is ErrUnsaved, as in a Do.
 func Run[T any](ctx Ctx, id string, fn func(ctx context.Context) (T, error), opts ...CallOption) (T, error) {
 	if err := callTypes(id, reflect.TypeFor[T]()); err != nil {
 		var zero T
@@ -475,9 +476,9 @@ func Attrs(attrs ...slog.Attr) EventOption {
 	return eventFunc(func(s *eventSettings) { s.attrs = append(s.attrs, attrs...) })
 }
 
-// Event saves a line in the run's history once: "spend refused: budget used
-// up". Before a Wait it says what a person is asked. The id may repeat in a loop,
-// but not in a Go branch. A message or an attribute that is not valid UTF-8 is
+// Event saves a line in the run's history once: "spend refused: budget used up". Before a
+// Wait it says what a person is asked. The id may repeat in a loop, and each is a line of
+// its own, but not in a Go branch. A message or an attribute that is not valid UTF-8 is
 // ErrMisuse: give the error of a provider to Attrs, which takes any text.
 func Event(ctx Ctx, id, msg string, opts ...EventOption) error {
 	var s eventSettings

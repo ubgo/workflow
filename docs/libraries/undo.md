@@ -257,7 +257,7 @@ A second round needs the undo runs of the first: they are all that says what was
 - **An undo that needs today's data.** It gets what was saved then. If the price list changed since, that must not matter.
 - **Undo, then reset or resume.** Never do that. The run does not know that something was given back: a charge that `undo` refunded still counts as done. A reset from a later call keeps it and ships the goods, for money that is no longer there. So cancel a failed or changed run [before you undo it](#before-you-undo): `undo` works on a cancelled run, and a cancelled run cannot go on. A run that is done cannot be cancelled, so write down that you undid it. If the work should be done after all, start a new run. Mind the key: a cancel frees it, unless the run was started with [`KeepKey`](https://pkg.go.dev/github.com/ubgo/workflow#KeepKey). Then a second click or a repeated webhook starts the order again and charges again, so stop those first.
 - **Another codec.** On a store with encrypted payloads, `undo` must be able to read them, or it refuses. Pass [`journal.WithCodec`](https://pkg.go.dev/github.com/ubgo/workflow/journal#WithCodec)`(store, c)`, with the `c` of your [`engine.Codec`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Codec).
-- **An undo that floods the provider.** Its calls take no place of a [limit](../concepts/schedules-and-limits.md). To count them, call `undo.Run` in an action of a flow that has the limit.
+- **An undo that floods the provider.** Its calls take no place of a [limit](../concepts/schedules-and-limits.md). To count them, call `undo.Run` in an action of a flow that has the limit. The [package page](https://pkg.go.dev/github.com/ubgo/workflow/undo#hdr-Encrypted_payloads_and_limits) has such an action.
 
 ## Next
 

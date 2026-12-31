@@ -107,37 +107,39 @@ func (p RetryPolicy) delay(tries int, err error) time.Duration {
 	return max(d, 0)
 }
 
-// Permanent marks a definite answer: the provider refused, and no retry will
-// change it. The call fails at once, and a reset that runs it again sends a
-// new key, unless an attempt before did the work under the old one. Mark a declined card
-// with it; leave a timeout unmarked.
+// Permanent marks a definite answer: the provider refused, and no retry will change it.
+// The call fails at once, and a reset that runs it again sends a new key, unless an
+// attempt before did the work under the old one. Mark a declined card with it; leave a
+// timeout unmarked.
 //
-// It speaks for the earlier tries too, which used the same key. A check of your own,
-// such as "the customer is closed", is no answer to a charge that an earlier try sent.
-// Return it before the action reads [CallKey]: then it counts for that try alone, the
-// call may have happened, and it keeps its key. An action that read the key first asks
-// the provider before it says no. An action that does not declare [Keyed] gets the same
-// answer whenever an earlier try may have acted.
+// A check of your own, such as "the customer is closed", returns it before the action
+// reads [CallKey]: then it counts for that try alone, the call may have happened, and it
+// keeps its key. An action that read the key first asks the provider before it says no,
+// since Permanent speaks for the earlier tries too, which used the same key, and a check
+// of your own is no answer to a charge that an earlier try sent. An action that does not
+// declare [Keyed] gets the same answer whenever an earlier try may have acted.
 //
-// It speaks for all that the action did, or the body of a plain job: use it only when you
-// know that nothing was done. When a charge went through and the parcel after it is
+// Use it only when you know that nothing was done: it speaks for all that the action did,
+// or the body of a plain job. When a charge went through and the parcel after it is
 // refused, the no of the parcel is not the no of both, and a reset with a new key would
-// charge again. Make each of them a Do. Only a plain job that read its key more than
-// once, started a run or sent a signal is taken for one that may have done something,
-// whatever it returns, and that is known of its last try alone: when an earlier one
-// started a run, look for that run before you say no. The error of another run, returned as it is, is no such
-// answer: it says nothing of what the action did itself. An action that only runs another
-// flow, and did nothing else, passes on its no, and no other error, like this:
+// charge again. Make each of them a Do. Only a plain job that read its key more than once,
+// started a run or sent a signal is taken for one that may have done something, whatever
+// it returns, and that is known of its last try alone: when an earlier one started a run,
+// look for that run before you say no.
+//
+// The error of another run, returned as it is, is no such answer: it says nothing of what
+// the action did itself. An action that only runs another flow, and did nothing else,
+// passes on its no, and no other error, like this:
 //
 //	if workflow.IsPermanent(err) {
 //		return out, workflow.Permanent(err)
 //	}
 //	return out, err
 //
-// After a reset the call that got a no is sent again under a new key, and may be done
-// this time. When the flow went another way after the no, as to a second card that paid,
-// that charge stands beside the new one. So let the action ask the provider first whether
-// the bill is paid by any card.
+// Where a flow can go another way after the no, as to a second card, let the action ask
+// the provider first whether the bill is paid by any card. After a reset the call that got
+// a no is sent again under a new key, and may be done this time: then that charge stands
+// beside the one of the second card.
 //
 // The mark counts for nothing around [ErrUnsaved], and around the error of a run that was
 // refused and left work which was not given back. Around the error of a run that failed in

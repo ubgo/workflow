@@ -91,5 +91,12 @@
 // journal.WithCodec(store, c), with the c of engine.Codec.
 //
 // The undos run in the call of Run and take no place of a limit (Flow.LimitBy). To count
-// them, call Run in an action of a flow that has the limit.
+// them, call Run in an action of a flow that has the limit. The action is
+// workflow.Keyed, since a second Run undoes nothing twice, and it returns the error as it
+// is, never as Permanent:
+//
+//	func (giveBack) Keyed() bool { return true }
+//	func (g giveBack) Run(ctx context.Context, run workflow.RunID) (undo.Result, error) {
+//		return undo.Run(ctx, g.store, run, g.actions)
+//	}
 package undo

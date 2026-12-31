@@ -117,56 +117,57 @@ func Skip(keys ...string) Option { return skipOption(keys) }
 // hash when that is over 255 characters.
 const FlowName = "workflow.undo"
 
-// Run undoes the effects of target on store, newest first. Each effect is
-// undone by a run of its own, named from the effect alone, so one whose undo is
-// saved as done is not undone again, whatever Run calls reach it. An Undo that was cut off
+// Run undoes the effects of target on store, newest first. Calling it again is safe: after
+// a crash, after an undo that failed, or with other actions or Skip keys it undoes only
+// what is not undone yet. On an error, Result.Undone lists the effects undone before it.
+// The actions are passed because no worker is there to know them by name.
+//
+// The provider has to match two calls of an Undo by workflow.CallKey. Each effect is
+// undone by a run of its own, named from the effect alone, so one whose undo is saved as
+// done is not undone again, whatever Run calls reach it. But an Undo that was cut off
 // before that save, or that two Run calls reach at once, may be called twice, under one
-// workflow.CallKey: the provider has to match the two by it. Calling Run again after a
-// crash, after an undo that failed, or with other actions or Skip keys undoes only what
-// is not undone yet, and an undo that failed runs again under its own key. Every call
-// plans again from the target as it is now, so effects a reset made since are covered
-// too. On an error, Result.Undone lists the effects undone before it. The actions are
-// passed because no worker is there to know them by name.
+// key, and an undo that failed runs again under its own.
 //
-// Effects are counted by key: for an action that declares workflow.Keyed,
-// every success under one key is one effect, undone once with its newest
-// result; for any other action each success is its own effect. So a charge that a
-// reset made again under a new key (ResetRequest.NextKey) is a second effect. An effect
-// that a done compensation gave back (workflow.Compensating) is not undone again: it is in
-// Result.GivenBack, with the call that did it. That call speaks for the whole effect, also
-// when it gave back a part. The
-// compensation of a Call gave back what the last attempt of its child did. What
-// the child's earlier attempts did is undone when the child ended done and the call took
-// its result. When it failed, its error named that work too, and when the call timed out,
-// the flow was told of none of it. Then nobody can say whether the compensation was for
-// that too: Run refuses it, and what the runs below that child left, with ErrNotCovered. So it does with
-// all that a child did which had not stopped when the compensation was made, as after a
-// Timeout, unless it is known to have begun later: then Run undoes it. And so it does with
-// what the child could not give back itself, however it ended: its result may have named
-// that, and the caller may have given it back. A compensation made after a reset also
-// gave back what the call did before it, when the call was asked for again under the same
-// key and refused. A dry run is refused with workflow.ErrMisuse: its effects never happened.
+// Run refuses with ErrNotCovered, before undoing anything, a success of an action that is
+// not keyed after a try that failed or whose worker crashed (that try may have made an
+// effect too), and a payload its action cannot open. It refuses with ErrNotStopped a
+// target that has not stopped, a run below it or above it that has not, and one that a
+// reset or resume moves while Run undoes it, checked before each effect and once more at
+// the end: wait, and call Run again. A child run undone alone is refused with
+// workflow.ErrMisuse when a compensation above it gave back, or may have, something that
+// it or a run below it did: undo the topmost run instead. So is an undo run: what gives
+// something back is never undone. A dry run is refused with workflow.ErrMisuse too: its
+// effects never happened.
 //
-// Run refuses with ErrNotCovered, before undoing anything, a success of an
-// action that is not keyed after a try that failed or whose worker crashed
-// (that try may have made an effect too), and a payload its action cannot
-// open. It refuses with ErrNotStopped a target that has not stopped, a run below it or
-// above it that has not, and one that a reset or resume moves while Run undoes it, checked
-// before each effect and once more at the end: wait, and call Run again. A child run undone
-// alone is refused with workflow.ErrMisuse when a compensation above it gave back, or may
-// have, something that it or a run below it did: undo the topmost run instead. So is an
-// undo run: what gives something back is never undone.
+// Effects are counted by key: for an action that declares workflow.Keyed, every success
+// under one key is one effect, undone once with its newest result; for any other action
+// each success is its own effect. So a charge that a reset made again under a new key
+// (ResetRequest.NextKey) is a second effect. Every call plans again from the target as it
+// is now, so effects a reset made since are covered too.
 //
-// An undo run of one effect that stopped as changed or was cancelled is not taken
-// up by a second Run, which returns its error again. One stops as changed when
-// this package saves other calls than the version that began it: finish it with that
-// version. For a cancelled one, give the effect back by hand and name it in Skip,
-// and Run goes on with the others.
+// An effect that a done compensation gave back (workflow.Compensating) is not undone
+// again, also when it gave back a part: that call speaks for the whole effect. It is in
+// Result.GivenBack, with the call that did it. The compensation of a Call gave back what
+// the last attempt of its child did. What the child's earlier attempts did is undone when
+// the child ended done and the call took its result. When it failed, its error named that
+// work too, and when the call timed out, the flow was told of none of it. Then nobody can
+// say whether the compensation was for that too: Run refuses it, and what the runs below
+// that child left, with ErrNotCovered. So it does with all that a child did which had not
+// stopped when the compensation was made, as after a Timeout, unless it is known to have
+// begun later: then Run undoes it. And so it does with what the child could not give back
+// itself, however it ended: its result may have named that, and the caller may have given
+// it back. A compensation made after a reset also gave back what the call did before it,
+// when the call was asked for again under the same key and refused.
 //
-// The undo runs are all that says what was undone. A prune keeps each as long as the
-// run whose effect it undid. When one is gone all the same, because somebody deleted
-// it by hand, Run undoes that effect again, under another workflow.CallKey: Plan says
-// which effects it knows to be undone.
+// An undo run of one effect that stopped as changed or was cancelled is not taken up by a
+// second Run, which returns its error again. One stops as changed when this package saves
+// other calls than the version that began it: finish it with that version. For a cancelled
+// one, give the effect back by hand and name it in Skip, and Run goes on with the others.
+//
+// Never delete an undo run by hand: the undo runs are all that says what was undone. A
+// prune keeps each as long as the run whose effect it undid. When one is gone all the
+// same, because somebody deleted it, Run undoes that effect again, under another
+// workflow.CallKey: Plan says which effects it knows to be undone.
 func Run(ctx context.Context, store journal.InlineStore, target workflow.RunID, actions []Action, opts ...Option) (Result, error) {
 	if err := hostkit.HostCall(ctx, "undo.Run"); err != nil {
 		return Result{}, err
