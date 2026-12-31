@@ -3,6 +3,7 @@ package outbox_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"log/slog"
@@ -148,7 +149,11 @@ func ExampleOutbox_Requeue() {
 		}
 		for _, e := range page {
 			fmt.Println(e.ID, e.LastErr)
-			if err := ob.Requeue(ctx, e.ID); err != nil {
+			err := ob.Requeue(ctx, e.ID)
+			if errors.Is(err, workflow.ErrNotFound) {
+				continue // somebody else has sent it again
+			}
+			if err != nil {
 				log.Fatal(err)
 			}
 		}
