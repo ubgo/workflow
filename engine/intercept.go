@@ -69,7 +69,7 @@ func (e *Engine) interceptChild(ctx context.Context, nr *backend.NewRun, input [
 		return nil
 	}
 	req := workflow.StartRequest{Flow: nr.Flow, Version: nr.Version, Input: input, Writer: nr.Writer, Key: nr.Key,
-		Queue: nr.Queue, Priority: nr.Priority, Labels: nr.Labels, Source: nr.Source, Parent: parent, Limits: nr.Limits}
+		Queue: nr.Queue, FlowDefaults: nr.FlowDefaults, Priority: nr.Priority, Labels: nr.Labels, Source: nr.Source, Parent: parent, Limits: nr.Limits}
 	passed := false
 	// a panic is the start's error: the pass gives the run back (6.4)
 	err := guard("StartInterceptor", func() error {
