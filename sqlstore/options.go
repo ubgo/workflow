@@ -78,8 +78,9 @@ func WithClock(c clock.Clock) Option {
 	}
 }
 
-// WithLogger sets where the store logs a claimed run that it cannot read and passes over.
-// No call returns that. Nothing is logged by default.
+// WithLogger sets where the store logs what it passes over and no call returns: above
+// all the row of a run, a schedule or a worker that it cannot read. Nothing is logged by
+// default.
 func WithLogger(l *slog.Logger) Option {
 	return func(c *config) error {
 		if l == nil {

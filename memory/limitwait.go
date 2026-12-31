@@ -13,6 +13,10 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
+// Who may have a free slot of a limit key. Package sqlstore has the same rules in
+// offers.go, where they are listed. The group "limits" of engine/backendtest
+// compares the two: change both, and add a case there.
+
 // waiters returns a function that says what the full key a run waits for does
 // to it. waits: the claim passes over the run, since the key offers it no free
 // slot and its time to ask again has not come. asks: since when it may ask

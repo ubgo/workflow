@@ -36,6 +36,9 @@ import (
 //     holds the row wakes the key when it commits; for one that never does,
 //     a later claim wakes it (finishWakes).
 //
+// Package memory has the same rules in limitwait.go. The group "limits" of
+// engine/backendtest compares the two: change both, and add a case there.
+//
 // The waiters are read through an index of their own, so a freed slot costs the
 // same with 100,000 waiters as with ten, and a paused waiter is never read.
 
