@@ -21,7 +21,6 @@ const maxLine = 160
 // down, and a directory that has none leaves the list.
 var wideLines = map[string]int{
 	"admin":                 2,
-	"bench":                 5,
 	"engine":                5,
 	"engine/backendtest":    12,
 	"examples/guard":        1,
@@ -33,8 +32,6 @@ var wideLines = map[string]int{
 	"otel":                  3,
 	"recorder":              2,
 	"recorder/recordertest": 1,
-	"sqlstore":              5,
-	"sqlstore/outbox":       1,
 	"undo":                  2,
 	"workflowvet":           3,
 }

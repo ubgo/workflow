@@ -50,7 +50,9 @@ func (e env) dbCPU(ctx context.Context) (time.Duration, error) {
 
 // measure is the warm-up, the timed jobs and the pickup probes of a
 // system whose worker runs; left reads the backlog that is left.
-func (s *e2e) measure(ctx context.Context, e env, enqueue enqueueFunc, rec *recorder, seeded time.Duration, left func() (string, error)) (res result, err error) {
+func (s *e2e) measure(
+	ctx context.Context, e env, enqueue enqueueFunc, rec *recorder, seeded time.Duration, left func() (string, error),
+) (res result, err error) {
 	l := s.load(enqueue, rec)
 	if err := l.warmup(ctx); err != nil {
 		return res, err
