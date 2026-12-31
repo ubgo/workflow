@@ -70,7 +70,7 @@ func tables(t *testing.T, db *sql.DB) string {
 	_, _ = rand.Read(b)
 	prefix := "t" + hex.EncodeToString(b) + "_"
 	t.Cleanup(func() {
-		for _, tb := range []string{"runs", "calls", "labels", "archive"} {
+		for _, tb := range []string{"runs", "calls", "labels", "archive", "archive_calls", "archive_left"} {
 			_, _ = db.Exec("DROP TABLE IF EXISTS " + prefix + tb)
 		}
 	})

@@ -3,6 +3,7 @@ package sqltest
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"sync"
 	"testing"
@@ -24,7 +25,8 @@ func TestMigrateUpgradesOldTables(t *testing.T) {
 		if err := s.Migrate(ctx); err != nil {
 			t.Fatal(err)
 		}
-		for _, column := range []string{"runs DROP COLUMN copied", "calls DROP COLUMN unknown_outcome", "calls DROP COLUMN unsure"} {
+		for _, column := range []string{"runs DROP COLUMN copied", "calls DROP COLUMN unknown_outcome", "calls DROP COLUMN unsure",
+			"archive DROP COLUMN output", "archive DROP COLUMN input", "archive DROP COLUMN copies"} {
 			if _, err := db.Exec("ALTER TABLE " + prefix + column); err != nil {
 				t.Fatal(err)
 			}
@@ -41,6 +43,9 @@ func TestMigrateUpgradesOldTables(t *testing.T) {
 		}
 		if r, err := s.Run(ctx, "r1"); err != nil || !r.Copied.Equal(at) {
 			t.Fatalf("after the upgrade %+v %v", r, err)
+		}
+		if _, err := s.Archived(ctx, "r1"); !errors.Is(err, workflow.ErrNotFound) {
+			t.Fatalf("after the upgrade the archive answers %v", err)
 		}
 	})
 }

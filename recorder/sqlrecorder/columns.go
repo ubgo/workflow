@@ -136,7 +136,7 @@ func scanRun(sc dbconn.Scanner) (recorder.Run, error) {
 		}
 	}
 	r.ID, r.Status, r.Err = workflow.RunID(id), workflow.RunStatus(status), errOf(msg, code)
-	r.Created, r.Ended, r.At, r.Trimmed = fromNanos(created), fromNanos(ended), fromNanos(seen), trimmed != 0
+	r.Created, r.Ended, r.At, r.Trimmed = fromNanos(created), fromNanos(ended), fromNanos(seen), trimmed&1 != 0 // see marked
 	r.Copied = fromNanos(copied)
 	r.Output, r.Input = nilIfEmpty(r.Output), nilIfEmpty(r.Input)
 	return r, nil

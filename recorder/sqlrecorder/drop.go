@@ -67,41 +67,45 @@ func (p *pruning) hand(ctx context.Context, ids []workflow.RunID) (map[workflow.
 	return handed, nil
 }
 
+// lockDue locks a run that is still due to be dropped; nil: it is not. It
+// waits for a write of calls that found no row of the run, and has not
+// committed: here on Postgres, on MySQL the locking read of the calls does.
+func (p *pruning) lockDue(ctx context.Context, tx *dbconn.Conn, id workflow.RunID) (*recorder.Run, error) {
+	r, err := p.s.lockRun(ctx, tx, id)
+	if err != nil || r == nil {
+		return nil, err
+	}
+	if _, due := p.ret.Due(*r, p.now); !due {
+		return nil, nil // written meanwhile
+	}
+	return r, p.s.lockRunless(ctx, tx, id)
+}
+
 // drop deletes a run still due for it, and as the archive took it, if one
 // did, and counts it.
 func (p *pruning) drop(ctx context.Context, id workflow.RunID, handed *recorder.Run) error {
 	s, dropped := p.s, false
+	if s.archiveTable {
+		return p.move(ctx, id, handed)
+	}
 	err := s.pool.Write(ctx, "prune run "+string(id), func(ctx context.Context, tx *dbconn.Conn) error {
 		dropped = false
-		r, err := s.lockRun(ctx, tx, id)
+		r, err := p.lockDue(ctx, tx, id)
 		if err != nil || r == nil {
 			return err
 		}
-		if _, d := p.ret.Due(*r, p.now); !d {
-			return nil // written meanwhile: no longer due
-		}
-		// a write of calls that found no row of the run, and has not committed,
-		// is waited for: here on Postgres, by the locking read on MySQL
-		if err := s.lockRunless(ctx, tx, id); err != nil {
-			return err
-		}
 		var calls []taken
-		if s.archiveTable || handed != nil {
+		if handed != nil {
 			// the run as it stands under the lock, with its newest calls
 			if r.Calls, err = s.lockedCalls(ctx, tx, id); err != nil {
 				return err
 			}
+			if !reflect.DeepEqual(r, handed) {
+				return nil // written since Archive took it: handed over again
+			}
 			calls = takenOf(r.Calls)
 		} else if calls, err = s.take(ctx, tx, id, 0); err != nil {
 			return err
-		}
-		if handed != nil && !reflect.DeepEqual(r, handed) {
-			return nil // written since Archive took it: handed over again
-		}
-		if s.archiveTable {
-			if err := s.archive(ctx, tx, *r); err != nil {
-				return err
-			}
 		}
 		if err := s.deleteTaken(ctx, tx, id, calls); err != nil {
 			return err
@@ -110,12 +114,17 @@ func (p *pruning) drop(ctx context.Context, id workflow.RunID, handed *recorder.
 			return err
 		}
 		dropped = true
-		return tx.Of(ctx, id, s.deleteOf("labels"), "DELETE FROM "+s.table("runs")+" WHERE id = ?")
+		return s.deleteRun(ctx, tx, id)
 	})
 	if err == nil && dropped {
 		p.res.Deleted++
 	}
 	return tooSlow(ctx, err)
+}
+
+// deleteRun deletes a run's row and labels.
+func (s *Store) deleteRun(ctx context.Context, tx *dbconn.Conn, id workflow.RunID) error {
+	return tx.Of(ctx, id, s.deleteOf("labels"), "DELETE FROM "+s.table("runs")+" WHERE id = ?")
 }
 
 // tooSlow is err, and what to do when the write timeout, not ctx, ended it: the
@@ -177,7 +186,8 @@ func (p *pruning) trimSome(ctx context.Context, tx *dbconn.Conn, id workflow.Run
 		return false, false, err
 	}
 	if len(calls) == trimPart {
-		return false, true, nil
+		// a copy of the run to the archive that a prune left is old now
+		return false, true, tx.Of(ctx, id, "UPDATE "+s.table("runs")+" SET trimmed = 0 WHERE id = ? AND trimmed > 1")
 	}
 	if err := s.noneLeft(ctx, tx, id); err != nil {
 		return false, false, err
@@ -185,7 +195,7 @@ func (p *pruning) trimSome(ctx context.Context, tx *dbconn.Conn, id workflow.Run
 	return true, false, tx.Of(ctx, id, "UPDATE "+s.table("runs")+" SET trimmed = 1 WHERE id = ?")
 }
 
-// deleteOf is the SQL that deletes a run's rows of calls or labels.
+// deleteOf is the SQL that deletes a run's rows of calls, archive_calls or labels.
 func (s *Store) deleteOf(table string) string {
 	if s.d.byRun != "" {
 		return "DELETE t FROM " + s.table(table) + " t" + s.d.byRun + " WHERE run_id = ?"

@@ -66,7 +66,41 @@ CREATE TABLE IF NOT EXISTS recorder_archive (
   id TEXT NOT NULL PRIMARY KEY,
   flow TEXT NOT NULL,
   ended BIGINT NOT NULL,
-  body BYTEA NOT NULL
+  body BYTEA NOT NULL,
+  output BYTEA,
+  input BYTEA,
+  copies BIGINT NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS recorder_archive_calls (
+  run_id TEXT NOT NULL,
+  copy BIGINT NOT NULL,
+  instance TEXT NOT NULL,
+  attempt BIGINT NOT NULL,
+  ckey TEXT NOT NULL,
+  cid TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  action TEXT NOT NULL,
+  status TEXT NOT NULL,
+  child TEXT NOT NULL,
+  tries BIGINT NOT NULL,
+  snoozes BIGINT NOT NULL,
+  output BYTEA,
+  output_size BIGINT NOT NULL,
+  output_codec TEXT NOT NULL,
+  err_msg TEXT,
+  err_code TEXT,
+  started BIGINT NOT NULL,
+  ended BIGINT NOT NULL,
+  seq BIGINT NOT NULL,
+  seen BIGINT NOT NULL,
+  unknown_outcome BIGINT NOT NULL DEFAULT 0,
+  unsure BIGINT NOT NULL DEFAULT 0,
+  PRIMARY KEY (run_id, copy, instance, attempt, ckey)
+);
+
+CREATE TABLE IF NOT EXISTS recorder_archive_left (
+  run_id TEXT NOT NULL PRIMARY KEY
 );
 
 CREATE INDEX IF NOT EXISTS recorder_runs_created ON recorder_runs (created, id);

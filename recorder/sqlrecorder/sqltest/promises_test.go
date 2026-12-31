@@ -26,6 +26,8 @@ var provedBy = map[promise][]func(*testing.T){
 	writesEndInTime: {
 		TestPutCallsHasOneWriteTimeout,
 		TestTrimOfABigRun,
+		TestARunOfManyCallsIsArchived,
+		TestACallAsBigAsAPacketIsArchived,
 		TestPruneIsOneTransactionPerRun,
 		TestLostConnections,
 		TestWritesLeaveOtherRunsAlone,
@@ -66,6 +68,12 @@ var provedBy = map[promise][]func(*testing.T){
 		TestCallWriteWaitsForItsRun,
 		TestPruneGoesOnAfterALostAnswer,
 		TestUnfitRunIsKept,
+		TestAKilledPruneLeavesTheRunOnOneSide,
+		TestAWriteVoidsTheCopiedParts,
+		TestTwoPrunesMoveARunOnce,
+		TestARunThatCameBackIsMerged,
+		TestABigRunGoesToBothArchives,
+		TestAnEarlierArchiveRowIsRead,
 		TestPruneNamesTen,
 	},
 	migrateBesideOthers: {

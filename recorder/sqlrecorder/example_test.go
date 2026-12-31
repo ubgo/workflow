@@ -55,6 +55,8 @@ func ExampleStore_Schema() {
 	// CREATE TABLE IF NOT EXISTS shop_calls
 	// CREATE TABLE IF NOT EXISTS shop_labels
 	// CREATE TABLE IF NOT EXISTS shop_archive
+	// CREATE TABLE IF NOT EXISTS shop_archive_calls
+	// CREATE TABLE IF NOT EXISTS shop_archive_left
 	// CREATE INDEX IF NOT EXISTS shop_runs_created ON shop_runs
 	// CREATE INDEX IF NOT EXISTS shop_runs_ended ON shop_runs
 	// CREATE INDEX IF NOT EXISTS shop_runs_flow ON shop_runs

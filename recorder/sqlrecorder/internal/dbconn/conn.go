@@ -19,7 +19,7 @@ type Conn struct {
 	began bool // it answered a statement
 	done  bool // its transaction is committed
 	doubt bool // or may be
-	big   bool // the next statement is a big one: see Expect
+	big   bool // the next statement is a big one: see expect
 }
 
 // Scanner is a row, to be read once.
@@ -35,7 +35,7 @@ func (c *Conn) Do(ctx context.Context, q string, args ...any) (sql.Result, error
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if err := c.Expect(ctx, sizeOf(args)); err != nil {
+	if err := c.expect(ctx, sizeOf(args)); err != nil {
 		return nil, err
 	}
 	res, err := c.c.ExecContext(c.uncut(ctx), c.set.Bind(q), args...)
@@ -60,12 +60,11 @@ func sizeOf(args []any) (n int) {
 	return n
 }
 
-// Expect tells the database that the client has size bytes to make ready and to
-// send with the next statement. From bigWrite on, the client may keep it waiting
-// for the write timeout until that statement ran, in place of silence: Postgres
-// counts the time a client needs to send one statement as silence, and would cut
-// it at each try. Do asks for what it sends.
-func (c *Conn) Expect(ctx context.Context, size int) error {
+// expect tells the database that the client has size bytes to send with the next
+// statement. From bigWrite on, the client may keep it waiting for the write timeout
+// until that statement ran, in place of silence: Postgres counts the time a client
+// needs to send one statement as silence, and would cut it at each try.
+func (c *Conn) expect(ctx context.Context, size int) error {
 	long := c.set.Timeout
 	if long == 0 {
 		long = longSilence

@@ -50,16 +50,8 @@ func TestUnfitRunIsKept(t *testing.T) {
 		"archived, locked": {toArchive, locked(rig.lockRun), servers},
 		"trimmed, locked":  {trimAfterHour, locked(rig.lockRun), servers},
 		"orphan, locked":   {dropAfterHour, locked(rig.lockCalls), servers},
-		// its archive body is over the server's max_allowed_packet of 64 MiB
-		"dropped, too large": {dropAfterHour, func(t *testing.T, r rig, id string) func() {
-			r.exec(t, "UPDATE "+r.prefix+"calls SET output = REPEAT('x', 50000000) WHERE run_id = '"+id+"'")
-			return func() {}
-		}, []string{"mysql"}},
 	} {
 		for where, unfit := range map[string]string{"head": "r0", "middle": "r3"} {
-			if name == "dropped, too large" && where == "head" {
-				continue // once is enough for so much data
-			}
 			for _, batch := range []int{1, 2, 0} {
 				if !strings.HasSuffix(name, "broken") && batch != 2 {
 					continue
@@ -156,7 +148,7 @@ func TestNothingBeginsAfterTheEnd(t *testing.T) {
 	}{
 		"finding":  {"order by ended", 1, dropAfterHour},
 		"loading":  {"calls where run_id", 1, dropAfterHour},
-		"loaded":   {"rollback", 7, dropAfterHour}, // that of the last run: before it are two finds and four runs
+		"loaded":   {"rollback", 8, dropAfterHour}, // that of the last run: before it are three finds and four runs
 		"deleting": {"delete from", 1, dropAfterHour},
 		"trimming": {"delete from", 1, trimAfterHour},
 	} {

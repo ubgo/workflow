@@ -71,5 +71,39 @@ CREATE TABLE IF NOT EXISTS recorder_archive (
   flow VARBINARY(512) NOT NULL,
   ended BIGINT NOT NULL,
   body LONGBLOB NOT NULL,
+  output LONGBLOB,
+  input LONGBLOB,
+  copies BIGINT NOT NULL DEFAULT 0,
   INDEX recorder_archive_ended (ended)
+) DEFAULT CHARACTER SET utf8mb4;
+
+CREATE TABLE IF NOT EXISTS recorder_archive_calls (
+  run_id VARBINARY(512) NOT NULL,
+  copy BIGINT NOT NULL,
+  instance VARBINARY(512) NOT NULL,
+  attempt BIGINT NOT NULL,
+  ckey VARBINARY(512) NOT NULL,
+  cid LONGTEXT NOT NULL,
+  kind VARBINARY(512) NOT NULL,
+  action LONGTEXT NOT NULL,
+  status VARBINARY(512) NOT NULL,
+  child LONGTEXT NOT NULL,
+  tries BIGINT NOT NULL,
+  snoozes BIGINT NOT NULL,
+  output LONGBLOB,
+  output_size BIGINT NOT NULL,
+  output_codec LONGTEXT NOT NULL,
+  err_msg LONGTEXT,
+  err_code LONGTEXT,
+  started BIGINT NOT NULL,
+  ended BIGINT NOT NULL,
+  seq BIGINT NOT NULL,
+  seen BIGINT NOT NULL,
+  unknown_outcome BIGINT NOT NULL DEFAULT 0,
+  unsure BIGINT NOT NULL DEFAULT 0,
+  PRIMARY KEY (run_id, copy, instance, attempt, ckey)
+) DEFAULT CHARACTER SET utf8mb4;
+
+CREATE TABLE IF NOT EXISTS recorder_archive_left (
+  run_id VARBINARY(512) NOT NULL PRIMARY KEY
 ) DEFAULT CHARACTER SET utf8mb4;

@@ -57,7 +57,7 @@ func (p *pruning) due(ctx context.Context, trim bool, after mark) ([]mark, error
 		strings.Join(ors, " OR ") + ")"
 	args = append([]any{string(workflow.StatusDone), string(workflow.StatusCancelled), after.at, after.at, string(after.id)}, args...)
 	if trim {
-		stmt += " AND trimmed = 0"
+		stmt += " AND trimmed <> 1"
 	}
 	return p.find(ctx, "find runs", stmt+" ORDER BY ended, id", args...)
 }

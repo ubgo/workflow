@@ -6,8 +6,9 @@
 //	err = store.Migrate(ctx) // once; or run store.Schema() in your pipeline
 //	rec, err := recorder.New(store)
 //
-// Four tables, under a prefix (WithPrefix, "recorder_" by default): runs, calls,
-// labels (for label filters) and archive (WithArchiveTable). Every write is
+// Its tables, under a prefix (WithPrefix, "recorder_" by default), are runs, calls and
+// labels (for label filters), and for WithArchiveTable archive, archive_calls and
+// archive_left (runs whose archived calls are still to be deleted from calls). Every write is
 // one transaction that reads the row under a lock, merges it with
 // recorder.MergeRun or recorder.MergeCall and writes it back, and starts again
 // after a failure and a short random pause, so two writers that both create
@@ -23,7 +24,7 @@
 //     WithWriteTimeout (30 s by default) and 3 seconds, whatever holds them
 //     up. A Prune works on a run in one transaction, in one more before it
 //     to read the run for Retention.Archive, and in one for each 5000 calls
-//     it drops. Migrate, and a call that only reads, have the ctx alone.
+//     it drops, or part of a big run it moves to the archive table. Migrate, and a call that only reads, have the ctx alone.
 //   - Once a call returned, no session of the store waits for a lock, or
 //     holds one while it does nothing, for longer than 3 seconds, while the
 //     network lives. MySQL finishes a statement that was at work, not
@@ -33,7 +34,7 @@
 //     Linux over TCP, and MySQL. An older Postgres, one on another system,
 //     and a pooler or proxy that stays connected in the client's place, let
 //     go when their own settings say. A statement of 1 MiB or more may
-//     take longer to send than that: while one is made ready and sent, the
+//     take longer to send than that: while one is sent, the
 //     database waits for the write timeout (one hour without one).
 //   - A connection goes back to the pool with the app's own settings and no
 //     transaction, or is closed. The store asks for no setting of the
@@ -52,9 +53,13 @@
 //     the rest, and the runs behind them are pruned. An error of
 //     Retention.Archive itself ends the prune and deletes nothing of that
 //     batch.
-//   - A run that is too big to be archived and deleted within one write
-//     timeout is not lost, and never pruned either, until WithWriteTimeout
-//     gives more time. The error names the option.
+//   - A run of any size gets into the archive table, in parts
+//     (WithArchiveTable). Whenever the prune dies, a reader finds the run
+//     whole in the history or whole in the archive, and the next prune goes
+//     on with it. Without that table, or with a Retention.Archive, a run
+//     that is too big for one write timeout is not lost, and never pruned
+//     either, until WithWriteTimeout gives more time. The error names the
+//     option.
 //   - Any number of replicas may call Migrate as they start, beside writers.
 //     With nothing missing it locks no table; else they take turns, and a
 //     change waits a second at a time, letting others pass.
@@ -71,7 +76,7 @@
 //
 // Tables an earlier development build of v0.3 wrote still work, but runs it
 // recorded may show a signal twice and keep the bodies of child ends: drop the
-// four tables and Migrate again to have the Reconciler copy what the engine holds.
+// tables and Migrate again to have the Reconciler copy what the engine holds.
 //
 // On SQLite, writers take turns. Give the database a busy timeout for the
 // reads: with modernc.org/sqlite, "?_pragma=busy_timeout(10000)". With

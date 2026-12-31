@@ -37,13 +37,17 @@ func (s *Store) take(ctx context.Context, tx *dbconn.Conn, run workflow.RunID, l
 	if limit > 0 {
 		most = fmt.Sprintf(" LIMIT %d", limit)
 	}
-	var out []taken
-	err := tx.Rows(ctx, func(r dbconn.Scanner) error {
+	return s.takeThose(ctx, tx, "SELECT instance, attempt, ckey, seen FROM "+s.table("calls")+s.d.byRun+" WHERE run_id = ? ORDER BY instance"+o+", attempt, ckey"+o+most+s.d.forUpdate, string(run))
+}
+
+// takeThose reads which calls a query finds.
+func (s *Store) takeThose(ctx context.Context, tx *dbconn.Conn, query string, args ...any) (out []taken, err error) {
+	err = tx.Rows(ctx, func(r dbconn.Scanner) error {
 		var c taken
 		err := r.Scan(&c.instance, &c.attempt, &c.key, &c.seen)
 		out = append(out, c)
 		return err
-	}, "SELECT instance, attempt, ckey, seen FROM "+s.table("calls")+s.d.byRun+" WHERE run_id = ? ORDER BY instance"+o+", attempt, ckey"+o+most+s.d.forUpdate, string(run))
+	}, query, args...)
 	return out, err
 }
 

@@ -69,6 +69,14 @@ func archivedRun(t *testing.T, r rig) {
 	}
 }
 
+// uncleared is an archived run whose prune died before it deleted the calls.
+func uncleared(t *testing.T, r rig) {
+	t.Helper()
+	archivedRun(t, r)
+	orphanCalls("a")(t, r)
+	r.exec(t, "INSERT INTO "+r.prefix+"archive_left (run_id) VALUES ('a')")
+}
+
 // has checks how many rows a table holds of a run.
 func (r rig) has(table, key, id string, want int) error {
 	var n int
@@ -135,7 +143,7 @@ var operations = []operation{
 		check: func(r rig) error {
 			return firstErr(r.has("calls", "run_id", "ghost", 0), r.has("archive", "id", "ghost", 0))
 		}},
-	{name: "prune runs", sites: []string{"find runs", "prune run "}, setup: endedRun, rows: []string{"runs"}, large: true, run: prune(dropAfterHour),
+	{name: "prune runs", sites: []string{"find runs", "prune run "}, setup: endedRun, rows: []string{"runs"}, run: prune(dropAfterHour),
 		check: func(r rig) error {
 			got, err := r.Archived(context.Background(), "a")
 			if err != nil || len(got.Calls) != 2 || len(got.Labels) != 1 {
@@ -160,10 +168,26 @@ var operations = []operation{
 		check: func(r rig) error {
 			return firstErr(r.has("archive", "id", "a", 1), r.has("runs", "id", "a", 0), r.has("calls", "run_id", "a", 0), r.has("labels", "run_id", "a", 0))
 		}},
+	{name: "prune a big run", sites: []string{"prune run ", "clear run "}, setup: func(t *testing.T, r rig) { bigRun(t, r, "a") }, rows: []string{"runs"}, run: prune(dropAfterHour),
+		check: func(r rig) error {
+			got, err := r.Archived(context.Background(), "a")
+			if err != nil || len(got.Calls) != 5 || len(got.Calls[0].Output) != 700<<10 {
+				return fmt.Errorf("archived with %d calls (%v)", len(got.Calls), err)
+			}
+			return firstErr(r.has("archive_calls", "run_id", "a", 5), r.has("runs", "id", "a", 0), r.has("calls", "run_id", "a", 0), r.has("archive_left", "run_id", "a", 0))
+		}},
+	{name: "clear an archived run", sites: []string{"find archived runs", "clear run "}, setup: uncleared, rows: []string{"calls"}, run: prune(recorder.Retention{}),
+		check: func(r rig) error {
+			got, err := r.Archived(context.Background(), "a")
+			if err != nil || len(got.Calls) != 2 {
+				return fmt.Errorf("archived %+v (%v)", got, err)
+			}
+			return firstErr(r.has("archive_calls", "run_id", "a", 2), r.has("calls", "run_id", "a", 0), r.has("archive_left", "run_id", "a", 0))
+		}},
 	{name: "trim runs", sites: []string{"find runs", "trim run "}, setup: endedRun, rows: []string{"runs"}, run: prune(trimAfterHour),
 		check: func(r rig) error { return r.holds("a", 0, func(got recorder.Run) bool { return got.Trimmed }) }},
 	{name: "migrate, fresh", sites: []string{"migrate"}, fresh: true, run: migrate, setup: func(t *testing.T, r rig) {
-		for _, tb := range []string{"runs", "calls", "labels", "archive"} {
+		for _, tb := range []string{"runs", "calls", "labels", "archive", "archive_calls", "archive_left"} {
 			r.exec(t, "DROP TABLE "+r.prefix+tb)
 		}
 	}, check: func(r rig) error { return r.has("runs", "id", "a", 0) }},

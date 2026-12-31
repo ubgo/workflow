@@ -49,26 +49,29 @@ func WithRetries(n int) Option { return func(s *Store) { s.retries = n } }
 // whatever holds it up: a lock somebody keeps, a dead connection, no free
 // connection in the pool; 0: never. The Recorder writes with a ctx that a
 // shutdown does not end, so this is what bounds one write there. One write is
-// a PutRun, a PutCalls, or one run of a Prune. Nothing of a write that ended
+// a PutRun, a PutCalls, or one transaction of a Prune. Nothing of a write that ended
 // waits on in the database for longer than a second or two, or 10 s behind a
 // network that died without closing the connection, and d when it died while 1 MiB
 // or more was sent at once. Reads, a Prune's search for its runs too, and Migrate
 // end with the ctx they are called with.
 //
-// Prune reads, archives and deletes a run in one piece. A run so big that it does
-// not fit in d stays, and each Prune tries it again from its start and names it
-// in its error, until d is raised here. The other runs are pruned.
+// Prune deletes a run in one transaction, and reads it in one for a
+// Retention.Archive. A run too big for that stays, and each Prune tries it again
+// and names it in its error, until d is raised here. The other runs are pruned.
+// With WithArchiveTable, and no Retention.Archive, a run of any size is pruned.
 func WithWriteTimeout(d time.Duration) Option { return func(s *Store) { s.timeout = d } }
 
 // WithArchiveTable moves each run a retention deletes, with its calls, to
-// the archive table in the same transaction that deletes it: exactly once,
-// in the same database. Archived reads it back. A run whose late notice made
+// tables of the same database: archive and archive_calls. Archived reads it back. A run whose late notice made
 // a new row after that is merged with its archived copy when it is pruned
 // again, so a full copy stays full. A Retention.Archive set
 // beside it is still called first, at least once.
 //
-// A run goes there whole, in one write: one that does not fit in the write
-// timeout is never pruned until you raise that with WithWriteTimeout.
+// A big run is copied in parts of about 1 MiB or 5000 calls, each a transaction
+// with a write timeout of its own. The last one takes the run out of the history
+// and shows it in the archive: until then Run gives it whole and Archived does not
+// know it, and after it the other way round, also when the process dies in between.
+// The next Prune goes on from there.
 func WithArchiveTable() Option { return func(s *Store) { s.archiveTable = true } }
 
 var prefixRE = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)

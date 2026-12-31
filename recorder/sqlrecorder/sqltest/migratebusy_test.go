@@ -180,8 +180,8 @@ func TestWritesOpenEveryTableFirst(t *testing.T) {
 				}
 				eventually(10*time.Second, look)
 				look()
-				if n != 4 {
-					t.Errorf("it had %d tables when it waited for its first row, want 4", n)
+				if n != 6 {
+					t.Errorf("it had %d tables when it waited for its first row, want 6", n)
 				}
 				release()
 				if err := <-done; err != nil {

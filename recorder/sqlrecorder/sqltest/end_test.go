@@ -82,7 +82,7 @@ func TestArchivedBatchHasOneWriteTimeoutAfterTheEnd(t *testing.T) {
 
 // With the default write timeout, the row a write holds is free 10 seconds
 // after the server last heard from it, at a statement or while it sends. That
-// the server is told 10 seconds is looked at in what it is sent; the clock
+// the server is told 10 seconds is looked at in what it is sent, at a statement; the clock
 // only shows that it acts on it, with room for a busy machine.
 func TestSilentLineAtTheDefaultTimeout(t *testing.T) {
 	t.Parallel()
@@ -95,15 +95,18 @@ func TestSilentLineAtTheDefaultTimeout(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			atOnce(t, func(t *testing.T, r rig) {
-				f := f
+				f, ret := f, dropAfterHour
 				f.after = told[r.dialect.Name()]
+				if f.flood > 0 { // the calls go over the line for Archive alone, and are locked when they are read again
+					f.after, ret.Archive = regexp.MustCompile(`runs where id = \S+ for update`), archiveNothing
+				}
 				r.body = make([]byte, 24<<20)
 				endedRun(t, r)
 				s, heal := r.probe(t, way{line: func(operation) *fault { return &f },
 					limit: sqlrecorder.DefaultWriteTimeout}, operation{})
 				ctx, cancel := context.WithCancel(context.Background())
 				done := make(chan error, 1)
-				go func() { _, err := s.Prune(ctx, pruneAt, dropAfterHour); done <- err }()
+				go func() { _, err := s.Prune(ctx, pruneAt, ret); done <- err }()
 				defer func() { cancel(); <-done }()
 				select {
 				case <-r.line.broke:

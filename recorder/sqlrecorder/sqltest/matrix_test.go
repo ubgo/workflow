@@ -268,7 +268,7 @@ func cell(t *testing.T, r rig, w way, op operation) {
 // operation ran out of time before the line it was to lose broke.
 func try(t *testing.T, r rig, w way, op operation) bool {
 	limit := w.limit
-	if slices.ContainsFunc(op.sites, func(s string) bool { return strings.HasPrefix(s, "prune ") || strings.HasPrefix(s, "trim ") }) && !w.cancel {
+	if slices.ContainsFunc(op.sites, regexp.MustCompile("^(prune|trim|clear) ").MatchString) && !w.cancel {
 		limit += 2 * time.Second // beside its run: whether the database still answers
 	}
 	s, heal := r.probe(t, w, op)
