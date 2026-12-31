@@ -62,10 +62,16 @@ func (p *pruning) due(ctx context.Context, trim bool, after mark) ([]mark, error
 	return p.find(ctx, "find runs", stmt+" ORDER BY ended, id", args...)
 }
 
+// findWithin bounds a search. That of a large history may take long, but a connection that
+// breaks may say nothing, and the prune would wait for ever.
+const findWithin = time.Hour
+
 // find reads the batch a query finds.
 func (p *pruning) find(ctx context.Context, op, query string, args ...any) (found []mark, err error) {
 	until, cancel := p.s.pool.Limit(ctx)
 	defer cancel()
+	ctx, stop := context.WithTimeout(ctx, findWithin)
+	defer stop()
 	err = p.s.pool.Read(ctx, until, op, func(ctx context.Context, tx *dbconn.Conn) error {
 		found = nil
 		return tx.Rows(ctx, func(r dbconn.Scanner) error {

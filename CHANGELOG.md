@@ -32,9 +32,12 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 - `ErrUnsaved`: the work was done and its result could not be saved. Its code is `unsaved`.
 - `engine/backend`: `DamagedError` names the rows that a call could not read: the runs of `Query` and `CancelMatching`, and the schedules of `ListSchedules`.
+- `engine/backend`: `OperatorLease` is how long an operator holds a run, for a backend of your own.
 
 ### Changed
 
+- `sqlstore/outbox`: each statement of a relay's claim has 30 seconds. On Postgres, a connection that broke and said nothing held the relay for as long as the system kept it, with an empty log, also when the database was back: no entry was relayed meanwhile.
+- `recorder`, `sqlrecorder`, `pgnotify`: the same for the reads of a `Reconciler` (five minutes each), for the searches of a prune (an hour each), and for `Listen`, which asks a connection that was quiet for a minute whether it is still there.
 - `Priority(math.MinInt)` is `ErrMisuse` at `Start`, on every backend alike, and in `outbox.Write`; in a `TriggerSpec` it is `ErrInvalid`. On `sqlstore` such a run was claimed before all others, since the number has no negation. The lowest priority is `math.MinInt+1`.
 - `engine`, `engine/versions`, `undo`, `sqlstore/outbox`: a method that changes something refuses a flow's own Ctx with `ErrMisuse`, as `Start`, `Send` and the methods of a `Handle` did: all such methods of `Engine`, `SetCurrent`, `Ramp`, `FollowFleet`, `undo.Run`, `outbox.Write` and `Requeue`. Every pass made the change again, and an `outbox.Write` without a key was one more run each time. Call them inside a `Run`; the body of a plain job may call them, but for `undo.Run`.
 - `sqlstore/outbox`: `ChangeTrigger` refuses a flow name that `Define` refuses, such as one with a `/` or with more than 128 letters. No relay could take the entries of such a trigger, and they waited for ever.

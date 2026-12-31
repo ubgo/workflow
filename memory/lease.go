@@ -7,12 +7,9 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
-
-// operatorLease is how long an operator holds a run, unless the change it was
-// taken for ends the lease sooner.
-const operatorLease = 5 * time.Minute
 
 // operatorHolds reports whether an operator's lease on the run is live, by the
 // backend's clock: the one answer to who may claim the run, whose key it is
@@ -104,7 +101,7 @@ func (b *Backend) AcquireForOperator(ctx context.Context, run workflow.RunID) (j
 	if err != nil {
 		return journal.Lease{}, err
 	}
-	b.meta[run].leaseEnd = b.clock.Now().Add(operatorLease)
+	b.meta[run].leaseEnd = b.clock.Now().Add(backend.OperatorLease)
 	if st.Key != "" {
 		b.lent[keyOf(st.Flow, st.Key)] = run // held for the reset, which takes the key for good
 	}

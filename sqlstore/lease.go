@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -113,7 +114,7 @@ func (b *Backend) AcquireForOperator(ctx context.Context, run workflow.RunID) (j
 		if err != nil {
 			return err
 		}
-		x.rows[run].leaseUntil = nanos(now.Add(operatorLease))
+		x.rows[run].leaseUntil = nanos(now.Add(backend.OperatorLease))
 		lease = bg.Lease
 		return nil
 	})
@@ -198,9 +199,6 @@ func (b *Backend) operatorLeaseEnded(x *sqlTx, st *journal.RunState) error {
 	}
 	return nil
 }
-
-// operatorLease is how long an operator's lease lasts without a write.
-const operatorLease = 5 * time.Minute
 
 // leased reports whether lease is the run's current one.
 func leased(st *journal.RunState, lease journal.Lease) bool {

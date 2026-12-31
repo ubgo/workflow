@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -27,7 +28,7 @@ func (s inlineStore) Begin(ctx context.Context, req journal.BeginRequest) (journ
 	switch {
 	case err != nil || bg.Lease == journal.Lease{}: // nobody has the run by this
 	case req.Operator:
-		s.meta[req.Run].leaseEnd = s.clock.Now().Add(operatorLease)
+		s.meta[req.Run].leaseEnd = s.clock.Now().Add(backend.OperatorLease)
 	default: // a pass in this process has no lease that ends, whoever held the run before
 		s.meta[req.Run].leaseEnd = time.Time{}
 	}

@@ -2,6 +2,7 @@ package outbox
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"slices"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/ubgo/sqlb"
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/internal/hostkit"
 	"github.com/ubgo/workflow/internal/seal"
 	"github.com/ubgo/workflow/internal/storable"
 )
@@ -47,7 +49,8 @@ func (o *Outbox) claimSQL() string {
 // has taken, or those entries would wait for the end of the lease.
 func (r *Relay) claim(ctx context.Context) (out []*entry, token string, err error) {
 	o := r.o
-	now, err := o.now(ctx)
+	var now int64
+	err = r.ask(ctx, func(ctx context.Context) (err error) { now, err = o.now(ctx); return err })
 	if err != nil {
 		return nil, "", err
 	}
@@ -62,9 +65,13 @@ func (r *Relay) claim(ctx context.Context) (out []*entry, token string, err erro
 	left := int64(r.batch)
 	for i := 0; i < len(r.flows) && left > 0; i++ {
 		flow := r.flows[(first+i)%len(r.flows)]
-		res, err := o.db.ExecContext(o.base.Whole(ctx), o.claimSQL(),
-			taken, until, // SET
-			statusPending, flow, now, now, left)
+		var res sql.Result
+		err := r.ask(ctx, func(ctx context.Context) (err error) {
+			res, err = o.db.ExecContext(o.base.Whole(ctx), o.claimSQL(),
+				taken, until, // SET
+				statusPending, flow, now, now, left)
+			return err
+		})
 		if err != nil {
 			return nil, "", fmt.Errorf("outbox: claim: %w", err)
 		}
@@ -79,16 +86,35 @@ func (r *Relay) claim(ctx context.Context) (out []*entry, token string, err erro
 	}
 	var e entry
 	q := o.base.SQL("SELECT " + entryCols + " FROM {outboxes} WHERE lease_token = ? ORDER BY due, seq")
-	err = sqlb.Each(o.base.Whole(ctx), o.db, sqlb.NewQuery(q, []any{taken}, e.targets()), func() error {
-		row := e
-		out = append(out, &row)
-		return nil
+	err = r.ask(ctx, func(ctx context.Context) error {
+		return sqlb.Each(o.base.Whole(ctx), o.db, sqlb.NewQuery(q, []any{taken}, e.targets()), func() error {
+			row := e
+			out = append(out, &row)
+			return nil
+		})
 	})
 	if err != nil {
 		return nil, "", fmt.Errorf("outbox: read claimed entries: %w", err)
 	}
 	return out, taken, nil
 }
+
+// ask gives one statement of a claim its time limit. The ctx of a relay that runs in the
+// background ends only at Stop, and a connection that breaks may say nothing: without a
+// limit the relay would wait on it for as long as the system keeps it, with nothing in
+// the log, also when the database is back.
+func (r *Relay) ask(ctx context.Context, fn func(context.Context) error) error {
+	ctx, cancel := context.WithTimeoutCause(ctx, claimTimeout, errNoAnswer)
+	defer cancel()
+	err := fn(ctx)
+	return hostkit.WhyEnded(context.Cause(ctx), err)
+}
+
+// claimTimeout bounds each statement of a claim. The last one brings the inputs of a
+// whole batch.
+const claimTimeout = 30 * time.Second
+
+var errNoAnswer = fmt.Errorf("the database did not answer within %s: %w", claimTimeout, context.DeadlineExceeded)
 
 // start starts e's run. With both results nil the run is there. dropped says why the
 // entry is done without a run: Start would have told the app the same, and to try

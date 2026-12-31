@@ -141,7 +141,9 @@ func (rc *Reconciler) Once(ctx context.Context) (Report, error) {
 	var errs []error
 	for range rc.pages {
 		readAt := rc.rec.opt.clock.Now()
-		p, err := rc.src.Query(ctx, backend.RunQuery{Flow: rc.flow, After: rc.cursor, Limit: rc.page})
+		p, err := reading(ctx, func(ctx context.Context) (backend.RunPage, error) {
+			return rc.src.Query(ctx, backend.RunQuery{Flow: rc.flow, After: rc.cursor, Limit: rc.page})
+		})
 		var damaged *backend.DamagedError
 		if errors.As(err, &damaged) {
 			rep.Damaged += len(damaged.Names)
@@ -163,6 +165,23 @@ func (rc *Reconciler) Once(ctx context.Context) (Report, error) {
 		}
 	}
 	return rep, errors.Join(errs...)
+}
+
+// readWithin bounds each read of a pass. The ctx of Run ends only when the app stops, and
+// a connection that breaks may say nothing: without a bound the copies would stop, and
+// nobody would hear of it.
+const readWithin = 5 * time.Minute
+
+// reading runs one read of a pass within readWithin.
+func reading[T any](ctx context.Context, fn func(context.Context) (T, error)) (T, error) {
+	ctx, cancel := context.WithTimeout(ctx, readWithin)
+	defer cancel()
+	return fn(ctx)
+}
+
+// heads reads what the history holds of the runs.
+func (rc *Reconciler) heads(ctx context.Context, ids []workflow.RunID) (map[workflow.RunID]Head, error) {
+	return reading(ctx, func(ctx context.Context) (map[workflow.RunID]Head, error) { return rc.rec.store.Heads(ctx, ids) })
 }
 
 // newlyUnread notes the runs and reports whether one of them is new. A run that can be
@@ -188,7 +207,7 @@ func (rc *Reconciler) handlePage(ctx context.Context, rows []backend.RunRow, rea
 	for i, row := range rows {
 		ids[i] = row.ID
 	}
-	heads, err := rc.rec.store.Heads(ctx, ids)
+	heads, err := rc.heads(ctx, ids)
 	if err != nil {
 		return fmt.Errorf("recorder: heads: %w", err)
 	}
@@ -271,7 +290,7 @@ func (rc *Reconciler) updateLive(ctx context.Context, row backend.RunRow, readAt
 // landed reports whether the run's row holds what want looks for, after a
 // write that a newer copy may have kept out.
 func (rc *Reconciler) landed(ctx context.Context, id workflow.RunID, want func(Head) bool) (bool, error) {
-	hs, err := rc.rec.store.Heads(ctx, []workflow.RunID{id})
+	hs, err := rc.heads(ctx, []workflow.RunID{id})
 	if err != nil {
 		return false, fmt.Errorf("recorder: heads: %w", err)
 	}
@@ -327,7 +346,7 @@ func (rc *Reconciler) rowWrite(row backend.RunRow, readAt time.Time) RunWrite {
 // first, so a run row marked synced always has its calls.
 func (rc *Reconciler) copyRun(ctx context.Context, row backend.RunRow, readAt time.Time) (int, error) {
 	o := &rc.rec.opt
-	v, err := rc.src.View(ctx, row.ID)
+	v, err := reading(ctx, func(ctx context.Context) (journal.View, error) { return rc.src.View(ctx, row.ID) })
 	if err != nil {
 		return 0, err
 	}
