@@ -114,12 +114,12 @@ END`
 // rest: only a run that is due is set aside (setAside).
 const recheckedAtSQL = "CASE WHEN wake_at > ? THEN wake_at ELSE CAST(? AS BIGINT) END"
 
-// claimAfterPauseSQL is the claim_at of a live run whose paused column was just
-// written. A run that is leased is due when its lease ends, whatever its key says.
+// claimAfterPauseSQL is the claim_at of a live run whose paused column the same
+// statement writes (SetPaused), from the pauses that cover it now. A run that is leased is due when its lease ends, whatever its key says.
 // It does not look whether the key a run waits for has a free slot: the save offers
 // those, under each key's lock.
 const claimAfterPauseSQL = `CASE
-	WHEN paused = 1 OR dead_at IS NOT NULL THEN NULL
+	WHEN ` + pauseCovers + ` OR dead_at IS NOT NULL THEN NULL
 	WHEN blocked IS NULL OR lease_until > 0 THEN wake_at
 	ELSE ` + recheckedSQL + `
 END`

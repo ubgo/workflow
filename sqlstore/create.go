@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -65,6 +66,9 @@ func children(runs []backend.NewRun) bool {
 // createIn makes the runs in x. Each is written as it is made, so a later one of
 // the same call finds its key.
 func (b *Backend) createIn(x *sqlTx, runs []backend.NewRun) ([]backend.Created, error) {
+	if err := x.lockStartPauses(runs); err != nil {
+		return nil, err
+	}
 	if err := x.lockChildren(runs); err != nil {
 		return nil, err
 	}
@@ -313,8 +317,28 @@ func created(id workflow.RunID, bg journal.Begun) backend.Created {
 	}
 }
 
+// lockStartPauses takes the pause locks of the runs a write is about to make, for one
+// that locks a row before it makes the first: a parent's, or that of a limit key. For
+// the others openStart takes them, in a statement that also reads the time. A queue
+// that only the flow's row knows is locked later (pausedFor).
+func (x *sqlTx) lockStartPauses(runs []backend.NewRun) error {
+	early := len(runs) > 1
+	var targets []string
+	for _, nr := range runs {
+		early = early || nr.Parent != nil || slices.ContainsFunc(nr.Limits, func(k journal.LimitKey) bool { return k.SkipWhenFull })
+		targets = append(targets, flowPause(nr.Flow))
+		if nr.Queue != "" {
+			targets = append(targets, queuePause(nr.Queue))
+		}
+	}
+	if !early {
+		return nil
+	}
+	return x.lockPausesShared(targets...)
+}
+
 // openStart reads what the start of a root run needs, on Postgres in two
-// statements in place of four: the pause lock with the database's time, then the
+// statements in place of four: the pause locks with the database's time, then the
 // pauses with whether the id is taken. They cannot be one: a statement sees what
 // was committed when it began, so one that waited for the lock would not see the
 // pause it waited for.
@@ -323,17 +347,17 @@ func (x *sqlTx) openStart(nr backend.NewRun) error {
 	if !s.pg() || nr.Parent != nil {
 		return nil
 	}
-	if x.at.IsZero() && s.clock.fixed == nil && !x.pausesHeld {
-		var us int64
-		q := `SELECT o.us
-			FROM (` + s.clock.query + ` AS us) o,
-				(SELECT pg_advisory_xact_lock_shared(hashtext($1))) l`
-		if err := x.queryRow(q, s.name(tblPauses)).Scan(&us); err != nil {
+	flow, queue := flowPause(nr.Flow), queuePause(nr.Queue)
+	if x.at.IsZero() && s.clock.fixed == nil && len(x.pausesHeld) == 0 {
+		var us, n int64
+		q := "SELECT o.us, l.n FROM (" + s.clock.query + " AS us) o, (" + sharedPausesSQL(2) + ") l(n)"
+		if err := x.queryRow(q, x.pauseLock(flow), x.pauseLock(queue)).Scan(&us, &n); err != nil {
 			return fmt.Errorf("sqlstore: read the database clock: %w", err)
 		}
-		x.at, x.pausesHeld = time.UnixMicro(us).UTC(), true
+		x.at = time.UnixMicro(us).UTC()
+		x.holdPauses(flow, queue)
 	}
-	if err := x.lockPausesShared(); err != nil {
+	if err := x.lockPausesShared(flow, queue); err != nil {
 		return err
 	}
 	var paused, taken bool

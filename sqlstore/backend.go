@@ -83,6 +83,9 @@ func (b *Backend) Reset(
 ) (cs []journal.Change, err error) {
 	err = b.s.inTx(ctx, func(x *sqlTx) error {
 		x.peekDown()
+		if err := x.lockPausesOf(run); err != nil {
+			return err
+		}
 		st, err := x.lockDown(run) // what is below it first (lockorder.go)
 		if err != nil {
 			return err

@@ -4,10 +4,12 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"errors"
 	"slices"
 	"strings"
 
 	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/journal"
 )
 
 // SetPaused implements backend.Pauser: it writes the pause and marks every live
@@ -15,7 +17,7 @@ import (
 // is kept, and covers no run.
 func (b *Backend) SetPaused(ctx context.Context, t backend.PauseTarget, paused bool) error {
 	return b.s.inTx(ctx, func(x *sqlTx) error {
-		if err := x.lockPauses(); err != nil {
+		if err := x.lockPauses(t); err != nil {
 			return err
 		}
 		if _, err := x.exec("DELETE FROM {pauses} WHERE queue = ? AND flow = ?", t.Queue, t.Flow); err != nil {
@@ -47,11 +49,7 @@ func (b *Backend) SetPaused(ctx context.Context, t backend.PauseTarget, paused b
 		// flow. No claim takes a stopped run, and one that is resumed or reset
 		// reads the pauses again when it is saved.
 		cover += " AND status IN " + liveStatuses
-		q := "UPDATE {runs} SET paused = CASE WHEN " + pauseCovers + " THEN 1 ELSE 0 END WHERE " + cover
-		if _, err := x.exec(q, arg); err != nil {
-			return err
-		}
-		wrote, err := x.exec("UPDATE {runs} SET claim_at = "+claimAfterPauseSQL+" WHERE "+cover, arg)
+		wrote, err := x.exec("UPDATE {runs} SET paused = CASE WHEN "+pauseCovers+" THEN 1 ELSE 0 END, claim_at = "+claimAfterPauseSQL+" WHERE "+cover, arg)
 		if err != nil {
 			return err
 		}
@@ -102,34 +100,102 @@ const pauseCovers = `EXISTS (
 // arguments are the run's flow and its queue.
 const pausesOf = "(queue = '' AND flow = ?) OR (flow = '' AND queue = ?)"
 
-// lockPauses takes the store's pause lock until the transaction ends, for a
-// write that changes the pauses. On Postgres an UPDATE does not see a row another
-// transaction inserts after it began: without the lock a run created while a
-// pause changed would keep the old pause state for good.
-func (x *sqlTx) lockPauses() error {
+// The pause locks, on Postgres. An UPDATE there does not see a row that another
+// transaction inserts after it began: without a lock a run started while a pause
+// changed would keep the old pause state for good. So a write that makes a run, or
+// makes a stopped one live again, holds the lock of the run's flow and that of its
+// queue shared until it ends, and SetPaused holds the lock of its target alone. Then
+// a pause waits for the starts it covers, and only those wait for it.
+//
+// The locks come before every row in the lock order (lockorder.go), the flows first.
+
+// flowPause and queuePause name the pause lock of a flow and of a queue.
+func flowPause(flow string) string   { return "flow:" + flow }
+func queuePause(queue string) string { return "queue:" + queue }
+
+// lockPauses takes the locks for a change of the pause of t. The second is one for the
+// store: two pauses that cover the same run write its row one after the other, the
+// later one with both pauses in sight. It comes last, so a pause that waits for a start
+// holds up no pause of another target.
+func (x *sqlTx) lockPauses(t backend.PauseTarget) error {
 	if !x.s.pg() {
 		return nil
 	}
-	_, err := x.exec("SELECT pg_advisory_xact_lock(hashtext($1))", x.s.name(tblPauses))
+	const lock = "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))"
+	target := queuePause(t.Queue)
+	if t.Flow != "" {
+		target = flowPause(t.Flow)
+	}
+	if _, err := x.exec(lock, x.pauseLock(target)); err != nil {
+		return err
+	}
+	_, err := x.exec(lock, x.s.name(tblPauses))
 	return err
 }
 
-// lockPausesShared is lockPauses for a write that reads the pauses for a new
-// run: such writes do not wait for each other.
-func (x *sqlTx) lockPausesShared() error {
-	if !x.s.pg() || x.pausesHeld {
+// pauseLock is the whole name of a pause lock: another store of the database has others.
+func (x *sqlTx) pauseLock(target string) string { return x.s.name(tblPauses) + " " + target }
+
+// sharedPausesSQL takes n pause locks shared, in the order of its arguments.
+func sharedPausesSQL(n int) string {
+	return "SELECT COUNT(pg_advisory_xact_lock_shared(hashtextextended(l.name, 0))) FROM (VALUES " +
+		strings.TrimSuffix(strings.Repeat("(CAST(? AS TEXT)), ", n), ", ") + ") l(name)"
+}
+
+// lockPausesShared takes the pause locks of targets that the transaction does not hold.
+func (x *sqlTx) lockPausesShared(targets ...string) error {
+	if !x.s.pg() || x.readOnly {
 		return nil
 	}
-	_, err := x.exec("SELECT pg_advisory_xact_lock_shared(hashtext($1))", x.s.name(tblPauses))
-	x.pausesHeld = err == nil
-	return err
+	slices.Sort(targets) // the flows are before the queues
+	targets = slices.DeleteFunc(slices.Compact(targets), func(t string) bool { return x.pausesHeld[t] })
+	for part := range slices.Chunk(targets, lockChunk) {
+		names := make([]any, len(part))
+		for i, t := range part {
+			names[i] = x.pauseLock(t)
+		}
+		var n int
+		if err := x.queryRow(sharedPausesSQL(len(part)), names...).Scan(&n); err != nil {
+			return err
+		}
+		x.holdPauses(part...)
+	}
+	return nil
+}
+
+// holdPauses notes that the transaction has the pause locks of targets.
+func (x *sqlTx) holdPauses(targets ...string) {
+	if x.pausesHeld == nil {
+		x.pausesHeld = map[string]bool{}
+	}
+	for _, t := range targets {
+		x.pausesHeld[t] = true
+	}
+}
+
+// lockPausesOf takes the pause locks for a write that may make a stopped run live
+// again, before it locks a row. Another write may move the run to another queue: its
+// save then asks for the lock of that one (pausedFor).
+func (x *sqlTx) lockPausesOf(id journal.RunID) error {
+	if !x.s.pg() || x.readOnly {
+		return nil
+	}
+	var flow, queue string
+	err := x.queryRow("SELECT flow, queue FROM {runs} WHERE id = ?", string(id)).Scan(&flow, &queue)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return x.lockPausesShared(flowPause(flow), queuePause(queue))
 }
 
 // pausedFor reports whether a pause covers a run of the flow and queue that this
-// transaction is about to write. It takes the shared pause lock first: a
-// SetPaused waits until the run is committed, and then its UPDATE sees it.
+// transaction is about to write. It holds their pause locks from then on: a SetPaused
+// waits until the run is committed, and then its UPDATE sees it.
 func (x *sqlTx) pausedFor(flow, queue string) (bool, error) {
-	if err := x.lockPausesShared(); err != nil {
+	if err := x.lockPausesShared(flowPause(flow), queuePause(queue)); err != nil {
 		return false, err
 	}
 	var n int

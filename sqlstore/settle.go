@@ -81,6 +81,9 @@ func (b *Backend) settle(x *sqlTx, lease journal.Lease, s journal.Settlement) ([
 func (b *Backend) Resume(ctx context.Context, id workflow.RunID) (cs []journal.Change, err error) {
 	err = b.s.inTx(ctx, func(x *sqlTx) error {
 		x.peekDown()
+		if err := x.lockPausesOf(id); err != nil {
+			return err
+		}
 		st, err := x.lockDown(id) // the lock order
 		if err != nil {
 			return err

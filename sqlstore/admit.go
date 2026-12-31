@@ -3,6 +3,7 @@ package sqlstore
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -68,27 +69,15 @@ func (x *sqlTx) admit(a backend.Admission) (bool, error) {
 		return false, err
 	}
 	keys := withReserved(a.Keys, before)
+	rows, err := x.lockLimits(keys, a.Max, before)
+	if err != nil {
+		return false, err
+	}
 	named, err := x.rename(a.Run, before, keys)
 	if err != nil {
 		return false, err
 	}
 	x.rows[a.Run].stale = false
-	order := make([]int, len(keys))
-	for i := range order {
-		order[i] = i
-	}
-	slices.SortFunc(order, func(i, j int) int { return strings.Compare(hashKey(keys[i].Key), hashKey(keys[j].Key)) })
-	rows := make([]limitRow, len(keys))
-	for _, i := range order {
-		k := keys[i]
-		c := limitCap{max: backend.MaxRuns(k.Max), byCode: true}
-		if l, ok := a.Max[k.Key]; ok && l.Valid() {
-			c = limitCap{max: l}
-		}
-		if rows[i], err = x.lockLimit(k.Key, c); err != nil {
-			return false, err
-		}
-	}
 	m := x.rows[a.Run]
 	for i, k := range keys {
 		if named[rows[i].hash].held || rows[i].room(a.Outside[k.Key]) {
@@ -111,6 +100,51 @@ func (x *sqlTx) admit(a backend.Admission) (bool, error) {
 		return false, x.giveWay(a.Run, rows[i].hash, named)
 	}
 	return true, x.takeSlots(a.Run, rows, named, offered)
+}
+
+// lockLimits locks the rows of an admission in one pass, in the order of the keys'
+// hashes: those of keys, which it returns in their order, and of the keys the run holds
+// a slot of and may not name any more (rename gives those back). In two passes, two runs
+// that each want the key the other gives back would wait for each other.
+func (x *sqlTx) lockLimits(keys []journal.LimitKey, most map[string]backend.Limit, before map[string]*runLimit) ([]limitRow, error) {
+	at := map[string][]int{} // where each key is in keys; nowhere: the run only holds it
+	for h, l := range before {
+		if l.held {
+			at[h] = nil
+		}
+	}
+	for i, k := range keys {
+		h := hashKey(k.Key)
+		at[h] = append(at[h], i)
+	}
+	rows := make([]limitRow, len(keys))
+	for _, h := range slices.Sorted(maps.Keys(at)) {
+		if len(at[h]) == 0 {
+			if err := x.lockHeld(h); err != nil {
+				return nil, err
+			}
+		}
+		for _, i := range at[h] {
+			k := keys[i]
+			c := limitCap{max: backend.MaxRuns(k.Max), byCode: true}
+			if l, ok := most[k.Key]; ok && l.Valid() {
+				c = limitCap{max: l}
+			}
+			var err error
+			if rows[i], err = x.lockLimit(k.Key, c); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return rows, nil
+}
+
+// lockHeld locks the row of a key the run holds a slot of.
+func (x *sqlTx) lockHeld(hash string) error {
+	if !x.s.pg() {
+		return nil // one writer at a time
+	}
+	return x.lockIDs("SELECT key_hash FROM {limits} WHERE key_hash IN (%s)"+x.forUpdate(), []string{hash})
 }
 
 // takeSlots counts the run against each key it holds no slot of yet. The caller has

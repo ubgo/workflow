@@ -23,6 +23,10 @@ import (
 // ends, and a run that holds a slot of it cannot end or renew its lease
 // meanwhile: commit well within the workers' lease. On SQLite this is so for
 // every start and every worker.
+//
+// On Postgres a pause or an unpause of the run's flow, or of its queue, waits for the
+// transaction to end, and other starts of that flow or queue then wait for the pause.
+// Starts of other flows in other queues wait for neither.
 func (b *Backend) StartTx(ctx context.Context, tx *sql.Tx, runs ...backend.NewRun) (out []backend.Created, err error) {
 	if tx == nil {
 		return nil, fmt.Errorf("%w: a nil *sql.Tx", ErrInvalid)

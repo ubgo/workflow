@@ -43,8 +43,8 @@ type sqlTx struct {
 	sizeLeft int // bytes of state in rowsLeft
 	// at is the database's time for this transaction, read once by now.
 	at time.Time
-	// pausesHeld: it has the pause lock, shared. start is what openStart read.
-	pausesHeld bool
+	// pausesHeld are the pause locks it has, shared. start is what openStart read.
+	pausesHeld map[string]bool
 	start      *startRead
 }
 
