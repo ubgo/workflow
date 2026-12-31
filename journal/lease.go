@@ -180,6 +180,8 @@ type Settlement struct {
 	Unbegun  bool
 	BodyErr  *SavedError // queued for a next try: why this one failed, or that it snoozed
 	Progress []byte      // the last value the body published, through the codec; nil: the one before stays
+	// ProgressCodec is the name of the codec that wrote Progress.
+	ProgressCodec string
 	// Continue ends the generation and starts the next one.
 	Continue *Continue
 	// Abandon gives the run back and settles nothing: the pass's host stopped

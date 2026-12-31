@@ -484,7 +484,7 @@ type RunInfo struct {
 	WaitingFor string            // "signal approval", "retry 3 of 5 at 10:42", "child ...", "a slot of limit account:7"
 	NextAt     time.Time         // its next due time
 	Records    int               // saved records of the current attempt
-	Progress   []byte            // the last value the body published with Progress, as of the last pass that ended
+	Progress   []byte            // the JSON of the last value the body published with Progress, as of the last pass that ended; nil also when the codec cannot open it
 	Created    time.Time         // when it was started, also when its first pass came later
 	Ended      time.Time         // zero while it has not ended
 }

@@ -323,9 +323,9 @@ func (rc *Reconciler) copyRun(ctx context.Context, row backend.RunRow, readAt ti
 	w := RunWrite{Kind: FromCopy, Wrote: o.clock.Now(), Run: Run{ID: v.Run, Flow: v.Flow, Key: v.Key, Version: v.Pin,
 		Instance: v.Instance, Generation: v.Generation, Attempt: v.Attempt, Labels: v.Labels, Source: row.Source, Status: v.Status,
 		Created: v.Created, Ended: v.Ended, At: readAt, Copied: readAt, Synced: rc.fingerprint(row),
-		OutputCodec: v.OutputCodec, InputCodec: v.InputCodec}}
+		OutputCodec: v.OutputCodec, InputCodec: v.StartCodec}}
 	w.Output, w.OutputSize = o.body(PayloadInfo{Kind: PayloadOutput, Flow: v.Flow, Codec: v.OutputCodec}, v.Output, o.outputs)
-	w.Input, w.InputSize = o.body(PayloadInfo{Kind: PayloadInput, Flow: v.Flow, Codec: v.InputCodec}, v.StartInput, o.inputs)
+	w.Input, w.InputSize = o.body(PayloadInfo{Kind: PayloadInput, Flow: v.Flow, Codec: v.StartCodec}, v.StartInput, o.inputs)
 	if v.Err != nil {
 		w.Err = o.errText(v.Flow, "", v.Err.Msg, v.Err.Code)
 	}

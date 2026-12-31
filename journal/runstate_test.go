@@ -10,7 +10,6 @@ import (
 var notInView = map[string]string{
 	"Schema":       "of the store's own format",
 	"StartWriter":  "Writer shows who wrote the current input",
-	"StartCodec":   "InputCodec shows the codec of the current input",
 	"OutputWriter": "a parent gets it with the child's end",
 	"LookAgain":    "a note of the prune to itself",
 	"Token":        "a secret of the holder of the lease",

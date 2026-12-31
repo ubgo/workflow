@@ -72,6 +72,7 @@ func (b *Backend) row(st *journal.RunState) backend.RunRow {
 		OutputCodec:   st.OutputCodec,
 		Err:           st.Err,
 		Progress:      st.Progress,
+		ProgressCodec: st.ProgressCodec,
 		Records:       len(st.Calls) + len(st.Signals),
 		Created:       st.Created,
 		Ended:         st.Ended,

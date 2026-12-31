@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -25,15 +26,25 @@ func (e *Engine) Get(ctx context.Context, ref workflow.RunRef) (backend.RunRow, 
 // for and until when, its progress and its times. It returns ErrNotFound when
 // there is no such run. limits.WaitOf says who holds a limit that the run waits
 // for.
+//
+// The progress is opened through the engine's Codec, as a result is. When that does
+// not work, since a key is missing or a key service is away, Progress is nil and the
+// log says why; the rest is there.
 func (e *Engine) Info(ctx context.Context, ref workflow.RunRef) (workflow.RunInfo, error) {
 	row, err := lookup.Run(ctx, e.be, ref)
 	if err != nil {
 		return workflow.RunInfo{}, err
 	}
-	return infoOf(row), nil // who holds a full limit is limits.WaitOf's answer
+	info := infoOf(row) // who holds a full limit is limits.WaitOf's answer
+	if len(row.Progress) > 0 {
+		if info.Progress, err = e.openOutput(ctx, row, row.ProgressCodec, row.Progress); err != nil {
+			e.logf(slog.LevelWarn, "the progress of a run does not open", "run", row.ID, "flow", row.Flow, "err", err)
+		}
+	}
+	return info, nil
 }
 
-// infoOf describes a run from its row.
+// infoOf describes a run from its row, but for the progress, which has to be opened.
 func infoOf(row backend.RunRow) workflow.RunInfo {
 	return workflow.RunInfo{
 		Ref:        workflow.RunRef{Flow: row.Flow, ID: row.ID},
@@ -50,7 +61,6 @@ func infoOf(row backend.RunRow) workflow.RunInfo {
 		WaitingFor: waitsFor(row),
 		NextAt:     row.DueAt,
 		Records:    row.Records,
-		Progress:   row.Progress,
 		Created:    row.Created,
 		Ended:      row.Ended,
 	}
@@ -175,8 +185,7 @@ func pause(ctx context.Context, d time.Duration, poll <-chan time.Time) error {
 func (e *Engine) outcomeOf(ctx context.Context, row backend.RunRow) (workflow.Outcome, error) {
 	o := workflow.Outcome{Status: row.Status, Codes: e.opt.codes}
 	if row.Status == workflow.StatusDone {
-		info := journal.CodecInfo{Run: row.ID, RunKey: row.Key, Flow: row.Flow, Payload: journal.PayloadOutput, Labels: row.Labels}
-		out, err := hostkit.Open(ctx, e.opt.codec, row.OutputCodec, info, row.Output)
+		out, err := e.openOutput(ctx, row, row.OutputCodec, row.Output)
 		if err != nil {
 			return o, fmt.Errorf("the output of run %s: %w", row.ID, err)
 		}
@@ -186,4 +195,11 @@ func (e *Engine) outcomeOf(ctx context.Context, row backend.RunRow) (workflow.Ou
 		o.Error, o.Code, o.Type, o.Call = row.Err.Msg, row.Err.Code, row.Err.Type, row.Err.Call
 	}
 	return o, nil
+}
+
+// openOutput is the plain JSON of b, the output or the progress of a run, which the
+// codec of that name wrote.
+func (e *Engine) openOutput(ctx context.Context, row backend.RunRow, codec string, b []byte) ([]byte, error) {
+	info := journal.CodecInfo{Run: row.ID, RunKey: row.Key, Flow: row.Flow, Payload: journal.PayloadOutput, Labels: row.Labels}
+	return hostkit.Open(ctx, e.opt.codec, codec, info, b)
 }

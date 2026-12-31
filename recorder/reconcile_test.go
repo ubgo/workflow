@@ -1,6 +1,7 @@
 package recorder_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"strings"
@@ -9,6 +10,8 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/codec"
+	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/recorder"
@@ -239,5 +242,44 @@ func TestPageLinesCopied(t *testing.T) {
 	line, ok := call(r.run("r1"), "~page#0")
 	if !ok || line.Instance != "" || string(line.Output) != `{"msg":"child r2 cancelled"}` {
 		t.Fatalf("page line %+v (found %v)", line, ok)
+	}
+}
+
+// The start input is kept with the codec that wrote it, also when a later generation,
+// after a deploy with another codec, wrote its own input.
+func TestACopyNamesTheCodecOfTheStartInput(t *testing.T) {
+	var seen []recorder.PayloadInfo
+	look := recorder.RedactFunc(func(info recorder.PayloadInfo, b []byte) []byte {
+		if info.Kind == recorder.PayloadInput {
+			seen = append(seen, info)
+		}
+		return b
+	})
+	key := func(id string) codec.Key { return codec.Key{ID: id, Secret: bytes.Repeat([]byte("k"), 32)} }
+	sealed, err := codec.Encrypted(codec.JSON(), codec.Keys{Seal: []codec.Key{key("s1")}, Hash: []codec.Key{key("h1")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pages workflow.Flow[int, int]
+	pages = workflow.Define("pages", func(ctx workflow.Ctx, page int) (int, error) {
+		if page < 2 {
+			return 0, pages.ContinueAsNew(ctx, page+1)
+		}
+		return page, nil
+	})
+	r := newRig(t, rigOpts{noWorker: true, rec: []recorder.Option{recorder.WithInputs(100), recorder.WithRedactor(look)}})
+	h, err := pages.Start(r.ctx, r.eng, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.eng = engine.New(r.be, engine.Clock(r.c), engine.Codec(sealed)) // the deploy
+	r.worker(pages)
+	r.settle()
+	r.once(r.reconciler())
+	if run := r.run(h.Ref().ID); run.Generation != 2 || string(run.Input) != "1" || run.InputCodec != journal.JSONCodec {
+		t.Errorf("kept in generation %d: input %q of codec %q, want 1 of json", run.Generation, run.Input, run.InputCodec)
+	}
+	if len(seen) == 0 || seen[0].Codec != journal.JSONCodec {
+		t.Errorf("the Redactor was asked about %+v, want json", seen)
 	}
 }

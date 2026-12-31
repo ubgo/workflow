@@ -14,6 +14,7 @@ var settleFaults = []fault{
 	{"a run's output is lost", []string{"settle/keeps-every-field"}, row(func(r *backend.RunRow) { r.Output = nil })},
 	{"a run's error is lost", []string{"settle/keeps-every-field"}, row(func(r *backend.RunRow) { r.Err = nil })},
 	{"a run's progress is lost", []string{"settle/keeps-every-field"}, settled(func(s *journal.Settlement) { s.Progress = nil })},
+	{"a row does not name the codec of the progress", []string{"settle/keeps-every-field"}, row(func(r *backend.RunRow) { r.ProgressCodec = "" })},
 	{"a row does not say what the run waits for", []string{"settle/keeps-every-field"}, row(func(r *backend.RunRow) { r.Waits = nil })},
 	{"a wait's deadline is lost", []string{"settle/waits-until-its-time", "settle/keeps-every-field", "settle/a-snooze-ends-at-the-timeout", callTimeoutCase}, settled(func(s *journal.Settlement) {
 		if s.Status == journal.RunWaiting && s.Waits != nil {

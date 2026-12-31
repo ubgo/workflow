@@ -43,7 +43,7 @@ func (s *Store) Settle(ctx context.Context, lease Lease, set Settlement) ([]Chan
 		}
 		st.Operator = false
 		if set.Progress != nil {
-			st.Progress = set.Progress
+			st.Progress, st.ProgressCodec = set.Progress, set.ProgressCodec
 		}
 		status := set.Status
 		no := set.Status == RunFailed && set.BodyDefinite // this try did nothing

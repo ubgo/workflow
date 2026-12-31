@@ -101,6 +101,9 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - The plan of a reset, its notes and its questions left out what an older attempt did when a later one made the same call without a key, or under another key, or was refused. Only a later try under the same key speaks for an older one now (`journal.Stand.Reached`).
 - `Wait` with a `Timeout` below 0, and `Select` with an `OnTimeout` of 0 or less, take a signal that was kept in the very moment of the look. They ended as timed out though it was there.
 - Docs: `ContinueAsNew` cancels the children that are still at work, unless they have `Detach`. A failed run does not count for `SkipIfRunning`. The time of a `Timeout` on `Define` starts with the run, so a wait in a queue counts. An old hash key is needed as long as `KeptKeys` keeps the keys of deleted runs.
+- `engine`: under an encrypting codec `Info` gave the sealed bytes of `RunInfo.Progress`. It opens them now, as `Result` does; without the key `Progress` is nil and the log says so.
+- `journal`, `engine/backend`: a run keeps the name of the codec that wrote its progress (`ProgressCodec`), as it does for each other payload, and a `View` also has the one of its start input (`StartCodec`).
+- `recorder`: a copied run named the codec of its newest generation's input beside the start input.
 - `sqlstore`: a run with tens of thousands of children that had all ended could not end itself: it read each of them, and that took longer than a lease. It asks only for the live ones now, and `Cancel` too.
 - `engine`: a schedule of every second that was paused for long made the engine look at each tick it had missed.
 - `memory` and `sqlstore`: `Prune` leaves a run that an operator holds.

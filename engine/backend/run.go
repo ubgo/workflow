@@ -139,16 +139,17 @@ type RunRow struct {
 	Waits  []journal.Waiting
 	Parent *journal.Parent // nil: it is no child
 
-	Output      []byte              // of a done run, as the codec wrote it
-	OutputCodec string              // the codec that wrote Output
-	Err         *journal.SavedError // why it failed, changed or was cancelled; nil: no error
-	Progress    []byte              // the last value the flow reported, as JSON
-	Records     int                 // how many calls and signals this attempt has saved
-	Created     time.Time           // when Create made it, by the backend's clock
-	Ended       time.Time           // zero: it has not ended
-	Queue       string              // as in NewRun, or the default of its version
-	Priority    int                 // as in NewRun
-	Source      string              // as in NewRun
+	Output        []byte              // of a done run, as the codec wrote it
+	OutputCodec   string              // the codec that wrote Output
+	Err           *journal.SavedError // why it failed, changed or was cancelled; nil: no error
+	Progress      []byte              // the last value the flow published, as the codec wrote it
+	ProgressCodec string              // the codec that wrote Progress
+	Records       int                 // how many calls and signals this attempt has saved
+	Created       time.Time           // when Create made it, by the backend's clock
+	Ended         time.Time           // zero: it has not ended
+	Queue         string              // as in NewRun, or the default of its version
+	Priority      int                 // as in NewRun
+	Source        string              // as in NewRun
 	// ChangedBy is the child that made this run changed; "" when its own code did.
 	ChangedBy workflow.RunID
 }

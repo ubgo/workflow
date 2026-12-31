@@ -316,11 +316,11 @@ func timeStoodChangedCountsOnce(s storeCase) {
 
 func labelsAndProgressAreKept(s storeCase) {
 	b := s.start("r", nil)
-	s.settle("r", b, journal.Settlement{Status: journal.RunWaiting, Progress: []byte(`5`)})
+	s.settle("r", b, journal.Settlement{Status: journal.RunWaiting, Progress: []byte(`5`), ProgressCodec: "x"})
 	s.settle("r", s.start("r", nil), journal.Settlement{Status: journal.RunWaiting}) // a pass that said nothing new
 	s.reopen()
 	v := s.view("r")
-	s.equal("kept", fmt.Sprint(v.Labels["team"], v.Writer, string(v.Progress)), "aw15")
+	s.equal("kept", fmt.Sprint(v.Labels["team"], v.Writer, string(v.Progress), v.ProgressCodec), "aw15x")
 }
 
 func slowWritesAreCounted(s storeCase) {

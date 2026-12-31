@@ -23,7 +23,9 @@ type options struct {
 type Option func(*options)
 
 // WithPayloads shows run inputs, outputs, call inputs and outputs and signal
-// values. Without it they are left out of every answer.
+// values, and what a run said with Progress. Without it they are left out of every
+// answer. They are shown as they are saved: of a value that an encrypting codec wrote
+// only the size.
 func WithPayloads() Option { return func(o *options) { o.payloads = true } }
 
 // WithLabels shows run labels. Without it they are left out of every

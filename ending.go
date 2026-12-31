@@ -89,6 +89,9 @@ func (e *ending) decide(end bodyEnd) journal.PassResult {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	out := journal.PassResult{Reached: slices.Clone(p.history.order), Progress: e.progress}
+	if e.progress != nil {
+		out.ProgressCodec = p.codec.Name()
+	}
 	fault := p.fault.Load()
 	if hp := p.hooked.Load(); hp != nil { // host code panicked: the run is given back, whatever the body did
 		var hostErr error = *hp

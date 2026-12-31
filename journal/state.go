@@ -158,9 +158,10 @@ type StateHistory struct {
 	Accepted map[RunID]string `json:"accepted,omitempty"`
 	// BodyErrs are the errors of a plain job's tries that another try followed,
 	// snoozes too: the newest MaxTryErrs, the oldest first.
-	BodyErrs     []SavedError `json:"bodyErrs,omitempty"`
-	Progress     []byte       `json:"progress,omitempty"`     // the last value the flow published for people, through the codec
-	LastPass     time.Time    `json:"lastPass,omitzero"`      // when its last pass ended, or its worker was found dead: it did nothing since
-	OutputCodec  string       `json:"outputCodec,omitempty"`  // the name of the codec that wrote the last Output, also once a reset cleared that
-	OutputWriter string       `json:"outputWriter,omitempty"` // the version and Go type that wrote it
+	BodyErrs      []SavedError `json:"bodyErrs,omitempty"`
+	Progress      []byte       `json:"progress,omitempty"`      // the last value the flow published for people, through ProgressCodec
+	ProgressCodec string       `json:"progressCodec,omitempty"` // the name of the codec that wrote Progress
+	LastPass      time.Time    `json:"lastPass,omitzero"`       // when its last pass ended, or its worker was found dead: it did nothing since
+	OutputCodec   string       `json:"outputCodec,omitempty"`   // the name of the codec that wrote the last Output, also once a reset cleared that
+	OutputWriter  string       `json:"outputWriter,omitempty"`  // the version and Go type that wrote it
 }

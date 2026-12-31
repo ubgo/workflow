@@ -32,9 +32,9 @@ func settleKeepsFields(t *testing.T, h Harness) {
 		f.settle(f.claimOne("sk", id), s)
 		return f.get(id)
 	}
-	r := settled(journal.Settlement{Status: journal.RunDone, Output: []byte(`{"n":1}`), Codec: "json", Progress: []byte(`"all"`)})
+	r := settled(journal.Settlement{Status: journal.RunDone, Output: []byte(`{"n":1}`), Codec: "json", Progress: []byte(`"all"`), ProgressCodec: "x"})
 	f.check("a done run", r, fact{"status", r.Status == journal.RunDone}, fact{"output", string(r.Output) == `{"n":1}` && r.OutputCodec == "json"},
-		fact{"progress", string(r.Progress) == `"all"`}, fact{"end", !r.Ended.IsZero()}, fact{"error", r.Err == nil})
+		fact{"progress", string(r.Progress) == `"all"` && r.ProgressCodec == "x"}, fact{"end", !r.Ended.IsZero()}, fact{"error", r.Err == nil})
 	r = settled(journal.Settlement{Status: journal.RunFailed, Err: &journal.SavedError{Msg: "no", Code: "declined", Call: "charge#0"}})
 	f.check("a failed run", r, fact{"status", r.Status == journal.RunFailed}, fact{"error", r.Err != nil && r.Err.Msg == "no" && r.Err.Code == "declined" && r.Err.Call == "charge#0"},
 		fact{"end", r.Ended.IsZero()})

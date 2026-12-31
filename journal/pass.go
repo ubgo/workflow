@@ -110,20 +110,22 @@ const (
 
 // PassResult is how one pass ended.
 type PassResult struct {
-	End      PassEnd       // how the pass ended
-	Output   []byte        // done: the result, through the codec
-	Codec    string        // the name of the codec that wrote Output
-	Writer   string        // the version and Go type that wrote Output
-	Err      error         // why it ended so; nil when it is done, waits or continues
-	Saved    *SavedError   // Err as it is saved
-	WakeAt   time.Time     // the earliest timer (zero: a signal only)
-	Waiting  []Waiting     // waiting: what it parked on
-	Anchor   string        // failed: the failed call the error wraps, else the last failed one
-	Reached  []string      // the records the pass reached, in order
-	Continue *Continue     // continued: the next generation
-	Progress []byte        // the last value the body published, through the codec; nil: none
-	Unread   []*SavedError // done or continued: errors of Go branches that the body never asked for with Get; the host logs them
-	NeedsKey []string      // with PassLost: the codec or key this host lacks to read or match the run (Settlement)
+	End      PassEnd     // how the pass ended
+	Output   []byte      // done: the result, through the codec
+	Codec    string      // the name of the codec that wrote Output
+	Writer   string      // the version and Go type that wrote Output
+	Err      error       // why it ended so; nil when it is done, waits or continues
+	Saved    *SavedError // Err as it is saved
+	WakeAt   time.Time   // the earliest timer (zero: a signal only)
+	Waiting  []Waiting   // waiting: what it parked on
+	Anchor   string      // failed: the failed call the error wraps, else the last failed one
+	Reached  []string    // the records the pass reached, in order
+	Continue *Continue   // continued: the next generation
+	Progress []byte      // the last value the body published, through the codec; nil: none
+	// ProgressCodec is the name of the codec that wrote Progress.
+	ProgressCodec string
+	Unread        []*SavedError // done or continued: errors of Go branches that the body never asked for with Get; the host logs them
+	NeedsKey      []string      // with PassLost: the codec or key this host lacks to read or match the run (Settlement)
 	// How often the body of a plain job was tried and how often it snoozed, this
 	// pass included.
 	BodyTries, BodySnoozes int
@@ -137,22 +139,23 @@ type PassResult struct {
 // passes settle nothing and give the run back.
 func (r PassResult) Settlement(run RunID, now time.Time) Settlement {
 	s := Settlement{
-		Run:          run,
-		Now:          now,
-		Output:       r.Output,
-		Codec:        r.Codec,
-		Writer:       r.Writer,
-		Err:          r.Saved,
-		DueAt:        r.WakeAt,
-		Waits:        r.Waiting,
-		Anchor:       r.Anchor,
-		BodyTries:    r.BodyTries,
-		BodySnoozes:  r.BodySnoozes,
-		BodyDefinite: r.BodyDefinite,
-		BodyKeyed:    r.BodyKeyed,
-		BodyUnsure:   r.BodyUnsure,
-		Unbegun:      !r.Began,
-		Progress:     r.Progress,
+		Run:           run,
+		Now:           now,
+		Output:        r.Output,
+		Codec:         r.Codec,
+		Writer:        r.Writer,
+		Err:           r.Saved,
+		DueAt:         r.WakeAt,
+		Waits:         r.Waiting,
+		Anchor:        r.Anchor,
+		BodyTries:     r.BodyTries,
+		BodySnoozes:   r.BodySnoozes,
+		BodyDefinite:  r.BodyDefinite,
+		BodyKeyed:     r.BodyKeyed,
+		BodyUnsure:    r.BodyUnsure,
+		Unbegun:       !r.Began,
+		Progress:      r.Progress,
+		ProgressCodec: r.ProgressCodec,
 	}
 	switch r.End {
 	case PassDone:
