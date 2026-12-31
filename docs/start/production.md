@@ -109,7 +109,7 @@ A run that waits or sleeps holds no lease, no slot and no connection. A million 
 A finished run stays for ever, unless you set [`Retention`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Retention). With 30 days, as above, the workers delete what ended more than a month ago, in small portions every few minutes. Of a run that lives on with `ContinueAsNew` they delete the [old generations](../concepts/waiting.md#runs-that-live-for-months).
 
 - Only `done` and `cancelled` runs are deleted. A `failed` or `changed` one waits for a person, however old it is. If nobody will come for the old ones, cancel them once a night, for example with the function below.
-- A child stays as long as its parent, and an [undo](../libraries/undo.md) as long as the run it gave something back for.
+- A child stays as long as its parent. Of a parent that lives on with `ContinueAsNew`, the children of an old generation go with it. And an [undo](../libraries/undo.md) stays as long as the run it gave something back for.
 - A key kept with [`KeepKey`](https://pkg.go.dev/github.com/ubgo/workflow#KeepKey) is remembered for 90 days after the run ended, also when the run is gone. [`KeptKeys`](https://pkg.go.dev/github.com/ubgo/workflow/engine#KeptKeys) changes that. If a payment must never be started twice, not even after a year, keep that fact in your own table. With an encrypting codec, keep an old hash key for as long as well.
 - What people should still see after a month belongs in your own tables too. A flow can write it as its last call.
 

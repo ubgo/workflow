@@ -92,10 +92,14 @@ type Pruner interface {
 	// Prune deletes up to req.N done or cancelled runs that ended before
 	// req.Before, with all that was saved for them, and returns how many. A run
 	// without an end time stays. A child stays while the run of its parent exists,
-	// however old it is, since a reset of the parent may ask for it again; so a
-	// call may delete a parent and return less than N while its children are left
-	// for the next call. A run that an operator holds (AcquireForOperator) stays
-	// until the lease is over: the reset that follows must find it.
+	// however old it is, since a reset of the parent may ask for it again. But when
+	// the generation or attempt that started the child was deleted from the parent's
+	// history, nothing asks for it any more, and it goes by its own age. The undo of a
+	// run (NewRun.UndoOf) stays while that run exists, for it is the only note that
+	// something was given back. So a call may delete a run and return less than N while
+	// those that stayed with it are left for the next call. A run that an operator holds
+	// (AcquireForOperator) stays until the lease is over: the reset that follows must
+	// find it.
 	//
 	// The key of a run started with KeepKey stays, with the run's id, final status
 	// and the fingerprint of its input, until req.KeysBefore allows to forget it.

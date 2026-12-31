@@ -142,7 +142,7 @@ A call in a child has a longer name, such as `pay#0/charge#0`: the parent's call
 
 For the 400 trips of the wrong import, list them with [`Query`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Query), and call `Plan` for each. Read the plans. Then call `Run` for each, and write down which ones returned an error. Because a second round undoes nothing twice, you can repeat the whole list until it is clean.
 
-A second round needs the undo runs of the first: they are all that says what was given back. [`Retention`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Retention) keeps each as long as the run it belongs to. Never delete one by hand while that run is there: `undo` would give the money back again, and the provider would see a new key. `Plan` says of each effect whether it is `Undone`.
+A second round needs the undo runs of the first: they are all that says what was given back. [`Retention`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Retention) keeps each as long as the run it belongs to. Of a run that lives on with `ContinueAsNew`, the retention deletes an old generation with its children and their undos: `undo` then refuses it by its name, such as `g1`, and cannot tell whether something was given back, so look at the provider before you pay. Never delete an undo run by hand while its run is there: `undo` would give the money back again, and the provider would see a new key. `Plan` says of each effect whether it is `Undone`.
 
 ## Pitfalls
 

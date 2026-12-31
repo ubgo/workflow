@@ -335,7 +335,9 @@ func (e *Engine) Paused(ctx context.Context) ([]backend.PauseTarget, error) {
 // Prune deletes up to n runs that are done or cancelled and ended before the
 // given time, with their histories, and returns how many. Most programs set
 // Retention instead, and the workers do it. A child stays while its parent
-// exists, so call it until it returns 0 to delete everything that may go. An n of
+// exists, unless the parent went on with ContinueAsNew and the generation that started
+// the child was deleted; the undo of a run (package undo) stays while that run exists. So
+// call it until it returns 0 to delete everything that may go. An n of
 // 0 or below deletes nothing and returns 0 at once. The key of a run started with
 // KeepKey stays until KeptKeys after the run's end. It returns
 // ErrUnsupported when the backend cannot prune (backend.CapPrune).

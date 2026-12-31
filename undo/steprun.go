@@ -60,7 +60,8 @@ func (s undoRuns) Begin(ctx context.Context, req journal.BeginRequest) (journal.
 	return s.InlineStore.Begin(ctx, req)
 }
 
-// Codec is the one of the store (journal.CodecOf).
+// Codec is the one of the store (journal.CodecOf), the one thing that a store for
+// RunInline may have beside its methods.
 func (s undoRuns) Codec() journal.Codec { return journal.CodecOf(s.InlineStore) }
 
 // undoCall is the one call of an undo run: the undo of its effect. It is keyed, so

@@ -213,7 +213,8 @@ func KeptKeys(d time.Duration) Option { return optionFunc(func(o *options) { o.k
 // runs stay, since a person may still continue them, and the undo of a run (package
 // undo) stays as long as that run. Of a live run that goes on
 // with ContinueAsNew, the history of the generations that ended longer ago goes
-// too, and with it the ids of the signals they took (workflow.DeliveryID).
+// too, and with it the ids of the signals they took (workflow.DeliveryID), the children
+// they started and what undid those. A child stays else as long as its parent.
 // Worker.Start returns ErrUnsupported when the backend cannot prune (backend.CapPrune).
 func Retention(d time.Duration) Option { return optionFunc(func(o *options) { o.retention = d }) }
 

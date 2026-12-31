@@ -15,10 +15,9 @@ import (
 // the runs it deleted. A kept key keeps its final status and what tells a
 // repeat of its start from another request, until KeysBefore. A child stays
 // while its parent may ask for it again, and the undo of a run while that run is
-// there, so the runs are gone over again as
-// long as a deleted run has freed others. The backend prunes nothing
-// by itself: without a call the runs stay in memory. With an N of 0 or below it
-// deletes nothing, no kept key either.
+// there, so the runs are gone over again as long as a deleted run has freed others.
+// The backend prunes nothing by itself: without a call the runs stay in memory. With an
+// N of 0 or below it deletes nothing, no kept key either.
 func (b *Backend) Prune(_ context.Context, req backend.PruneRequest) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
