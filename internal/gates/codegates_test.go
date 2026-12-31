@@ -60,6 +60,7 @@ var ownContexts = map[string]string{
 	"otel.Instrumentation.status":     "as record",
 	"sqlstore/outbox.entry.startable": "asks what Start refuses, and starts nothing: the caller's ctx may be that of a call",
 	"sqlstore/pgxtx.conn.Begin":       "the driver interface gives it no ctx",
+	"workflowtest.Answers":            "an option gets none; it asks how Send encodes a value, and sends nothing",
 	"workflowtest.Check":              "a test gives it none; the run ends with the call",
 	"workflowtest.ReplayDir":          "as Check",
 }
