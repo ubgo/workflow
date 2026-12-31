@@ -15,16 +15,21 @@ import (
 
 // The kinds of steps of a random body.
 const (
-	stepKeyed   = "charge"           // a Do whose action sends its key
-	stepUnkeyed = "charge-unkeyed"   // a Do whose action sends none
-	stepRun     = "run"              // a Run
-	stepPasses  = "passes-on-a-no"   // a Do whose action charges, or not, and then passes on the no of a run it started
-	stepChild   = "child"            // a Call
-	stepLate    = "charge-too-late"  // a keyed Do whose time is over in every attempt after the first
-	stepWaits   = "straggler"        // a Spawn of a child that still runs when the body goes on, and ends some time later
-	stepChanged = "changed-promise"  // a Do whose action says something else of itself since a release that came between its tries
-	partOfJob   = "part-of-a-job"    // one of the things a plain job does under its one key
-	jobPasses   = "job-passes-on-no" // a plain job that ends with the no of a run it started
+	stepKeyed   = "charge"          // a Do whose action sends its key
+	stepUnkeyed = "charge-unkeyed"  // a Do whose action sends none
+	stepRun     = "run"             // a Run
+	stepPasses  = "passes-on-a-no"  // a Do whose action charges, or not, and then passes on the no of a run it started
+	stepChild   = "child"           // a Call
+	stepLate    = "charge-too-late" // a keyed Do whose time is over in every attempt after the first
+	stepWaits   = "straggler"       // a Spawn of a child that still runs when the body goes on, and ends some time later
+	stepChanged = "changed-promise" // a Do whose action says something else of itself since a release that came between its tries
+	// An overtime child is one whose Call times out, and which stops after what its parent
+	// did then.
+	stepOvertime = "child-overtime"
+	stepReplaced = "replaced-action"  // a keyed Do whose later attempts ask another provider
+	stepRenamed  = "renamed-action"   // a keyed Do whose action has another name in later attempts
+	partOfJob    = "part-of-a-job"    // one of the things a plain job does under its one key
+	jobPasses    = "job-passes-on-no" // a plain job that ends with the no of a run it started
 )
 
 // wordStep is one step of a random body. It does the same on every pass.
@@ -38,6 +43,7 @@ type wordStep struct {
 	backOnce bool      // it is given back in the first attempt alone
 	backDone bool      // it is given back only when it was done
 	goesOn   bool      // the body goes on when the step or its refund failed
+	slowOnce bool      // a child stops too late in the first attempt alone
 	promise  string    // what only the old release said of a changed action
 }
 
@@ -58,7 +64,8 @@ func (b *wordBody) String() string {
 		for _, x := range []struct {
 			word string
 			is   bool
-		}{{" charges", s.charges}, {" retry", s.retry}, {" back", s.back}, {" once", s.backOnce}, {" when done", s.backDone}, {" goes on", s.goesOn}} {
+		}{{" charges", s.charges}, {" retry", s.retry}, {" back", s.back}, {" once", s.backOnce}, {" when done", s.backDone},
+			{" goes on", s.goesOn}, {" the first time", s.slowOnce}} {
 			if x.is {
 				say += x.word
 			}
@@ -119,13 +126,18 @@ func (w *wordWriter) body(depth, generations int) *wordBody {
 			s.what, s.goesOn = jobPasses, false
 		case b.job:
 			s.what, s.goesOn = partOfJob, false
-		case s.what == stepChild && depth == 2:
+		case (s.what == stepChild || s.what == stepOvertime) && depth == 2:
 			s.what = stepKeyed
 		case s.what == stepWaits:
 			s.back = false
 		case s.what == stepChanged:
 			s.retry, s.promise = true, pick(w.r, promiseKeyed, promiseReads, promiseNothing)
-		case s.what == stepChild:
+		case s.changes():
+			s.backBy = ""
+		case s.what == stepChild || s.what == stepOvertime:
+			if s.what == stepOvertime {
+				s.back, s.backDone, s.slowOnce = !w.oneIn(4), false, w.oneIn(2)
+			}
 			generations := 1
 			if w.late && w.oneIn(2) {
 				generations = 2
@@ -152,6 +164,9 @@ func (m *wordLife) flow(first *wordBody, path string) workflow.Flow[string, stri
 			b = b.next
 		}
 		at := m.whereIs(ctx, path)
+		if m.slow[path] {
+			m.over.slow[at.run] = true
+		}
 		if b.sold && at.attempt > 1 {
 			return "", workflow.Permanent(errors.New("sold out"))
 		}
@@ -277,9 +292,10 @@ func (m *wordLife) step(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 	if s.what == stepLate && at.attempt > 1 {
 		opts = append(opts, workflow.Timeout(-1))
 	}
+	name, desk := m.actionNow(at, s, s.id, s.what)
 	do := func(ctx context.Context) (string, error) {
-		c := charge{path: path, run: at.run, what: s.what, desk: s.id, gen: at.gen, try: at.attempt}
-		if s.what == stepKeyed || s.what == stepLate || s.what == stepPasses {
+		c := charge{path: path, run: at.run, what: s.what, desk: desk, gen: at.gen, try: at.attempt}
+		if s.what == stepKeyed || s.what == stepLate || s.what == stepPasses || s.changes() {
 			c.key = callKey(ctx)
 		}
 		if s.what != stepPasses {
@@ -300,13 +316,13 @@ func (m *wordLife) step(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 		return "", m.leaveStraggler(ctx, path, s)
 	case stepChanged:
 		ids, err = workflow.Do(ctx, s.id, m.changedAct(at, s), "", opts...)
-	case stepChild:
-		ids, err = workflow.Call(ctx, s.id, m.flow(s.kid, path), "")
+	case stepChild, stepOvertime:
+		ids, err = workflow.Call(ctx, s.id, m.flow(s.kid, path), "", m.callOvertime(at, s)...)
 	case stepRun:
 		ids, err = workflow.Run(ctx, s.id, do, opts...)
 	default:
 		keyed := s.what != stepUnkeyed
-		act := bankAct{name: s.what, provider: provider{keyed, func(ctx context.Context, _ string) (string, error) { return do(ctx) }}}
+		act := bankAct{name: name, provider: provider{keyed, func(ctx context.Context, _ string) (string, error) { return do(ctx) }}}
 		ids, err = workflow.Do(ctx, s.id, act, "", opts...)
 	}
 	m.hears(path, s, err)
@@ -322,10 +338,10 @@ func (m *wordLife) step(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 			if strings.Contains(err.Error(), "an earlier attempt") { // it is told of what stands from before
 				return slices.DeleteFunc(m.standing(path), func(c *charge) bool { return c.replaced && c.key != "" })
 			}
-			return slices.DeleteFunc(m.current(path), func(c *charge) bool { return s.what != stepChild && c.try != at.attempt })
+			return slices.DeleteFunc(m.current(path), func(c *charge) bool { return s.kid == nil && c.try != at.attempt })
 		}
 	}
-	if berr := m.refund(ctx, path, s, of); berr != nil {
+	if berr := m.refund(ctx, at, s, of); berr != nil {
 		return ids, errors.Join(err, berr)
 	}
 	return "", err
@@ -350,13 +366,16 @@ func (m *wordLife) wasBack(at place, s wordStep) bool {
 }
 
 // refund gives back what the call just made did.
-func (m *wordLife) refund(ctx workflow.Ctx, path string, s wordStep, of func() []*charge) error {
+func (m *wordLife) refund(ctx workflow.Ctx, at place, s wordStep, of func() []*charge) error {
 	call, ok := workflow.LastCall(ctx)
 	if !ok {
 		return nil
 	}
 	ctx = workflow.Compensating(ctx, call)
-	act := bankAct{name: "refund", provider: provider{true, func(ctx context.Context, _ string) (string, error) { return m.giveBack(ctx, path, of) }}}
+	name, desk := m.actionNow(at, s, s.id+"-back", "refund")
+	act := bankAct{name: name, provider: provider{true, func(ctx context.Context, _ string) (string, error) {
+		return m.giveBack(ctx, desk, at.at(s.id), of)
+	}}}
 	if s.backBy == "child" {
 		_, err := workflow.Call(ctx, s.id+"-back", workflow.Define("give-back", func(ctx workflow.Ctx, _ string) (string, error) {
 			return workflow.Do(ctx, "refund", act, "")

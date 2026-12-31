@@ -176,8 +176,8 @@ func (b *wordBank) ask(c charge) (string, error) {
 }
 
 // giveBack is a request to give back what of names when it is asked.
-func (b *wordBank) giveBack(ctx context.Context, path string, of func() []*charge) (string, error) {
-	key, x := callKey(ctx), b.r.Intn(100)
+func (b *wordBank) giveBack(ctx context.Context, desk, path string, of func() []*charge) (string, error) {
+	key, x := desk+" "+callKey(ctx), b.r.Intn(100)
 	again := b.refunds[key]
 	switch {
 	case b.calm, b.strict && x < 66:
@@ -241,7 +241,7 @@ func (bankUndo) CanUndo() bool                               { return true }
 func (bankUndo) Run(context.Context, string) (string, error) { return "", errors.ErrUnsupported }
 func (u bankUndo) Undo(ctx context.Context, _, id string) error {
 	c := u.bank.charge(id)
-	_, err := u.bank.giveBack(ctx, c.path+" by undo", func() []*charge { return []*charge{c} })
+	_, err := u.bank.giveBack(ctx, "", c.path+" by undo", func() []*charge { return []*charge{c} })
 	return err
 }
 

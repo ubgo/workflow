@@ -28,6 +28,7 @@ type WordGroup struct {
 	kinds  []string
 	jobs   bool // plain jobs too
 	late   bool // children end late, and the bank forgets
+	prunes bool // children have generations, and the first failure is followed by a prune
 	strict bool // the bank answers all, and refuses many refunds: each maybe needs its reason there
 }
 
@@ -43,6 +44,9 @@ var WordGroups = []WordGroup{
 	{Name: "refunds that are refused", kinds: []string{stepKeyed, stepChild}, strict: true},
 	{Name: "children that end late", kinds: []string{stepKeyed, stepWaits, stepChild}, late: true},
 	{Name: "a release that changes a promise", kinds: []string{stepChanged, stepKeyed}},
+	{Name: "children that stop after a refund", kinds: []string{stepOvertime, stepKeyed}},
+	{Name: "an action that is replaced or renamed", kinds: []string{stepReplaced, stepRenamed, stepKeyed}},
+	{Name: "a prune between a refund and the undo", kinds: []string{stepKeyed, stepChild, stepChild}, prunes: true},
 }
 
 // WordStories are what some life of a thousand of each group must have come to.
@@ -72,6 +76,9 @@ type wordLife struct {
 	changed  string            // what an operator did last, "" for nothing
 	saidNo   map[string]bool   // the runs whose last pass ended with a no of its own, by path
 	carried  map[string]string // what the generations before did, as the body carries it on, by path
+	over     *overtime         // the store of a pass, which keeps back the end of a slow child
+	slow     map[string]bool   // the paths whose child is slow in this attempt
+	prunes   bool              // the first failure is followed by a prune
 	released map[string]bool   // the paths whose action runs the new release
 	backIn   map[string]int    // the attempt that first gave the path back
 	fault    string            // the first untrue word
@@ -83,7 +90,7 @@ type wordLife struct {
 // run yet.
 func (g WordGroup) Words(t testing.TB, st WordStore, run workflow.RunID, seed int64) Life {
 	r := rand.New(rand.NewSource(seed))
-	w := &wordWriter{r: r, kinds: g.kinds, jobs: g.jobs, strict: g.strict, late: g.late}
+	w := &wordWriter{r: r, kinds: g.kinds, jobs: g.jobs, strict: g.strict, late: g.late || g.prunes}
 	m := &wordLife{
 		wordBank: &wordBank{
 			r: r, strict: g.strict, forgets: g.late, refunds: map[string]bool{},
@@ -97,6 +104,9 @@ func (g WordGroup) Words(t testing.TB, st WordStore, run workflow.RunID, seed in
 		saidNo:   map[string]bool{},
 		carried:  map[string]string{},
 		released: map[string]bool{},
+		over:     &overtime{InlineStore: st, slow: map[workflow.RunID]bool{}},
+		slow:     map[string]bool{},
+		prunes:   g.prunes,
 		backIn:   map[string]int{},
 		count:    map[string]int{},
 	}
@@ -131,12 +141,13 @@ func (m *wordLife) view() journal.View {
 func (m *wordLife) play(more ...workflow.InlineOption) error {
 	var err error
 	for {
-		var st journal.InlineStore = m.st
+		var st journal.InlineStore = m.over
 		if m.st.Forget != nil && m.deaths.Intn(3) == 0 {
-			st = &dyingStore{InlineStore: m.st, left: 1 + m.deaths.Intn(12)}
+			st = &dyingStore{InlineStore: m.over, left: 1 + m.deaths.Intn(12)}
 		}
 		m.last = ""
-		_, err = workflow.RunInline(bg, m.flow(m.top, ""), "", append(more, workflow.Store(st), workflow.RunIDOf(m.id), workflow.Answers(m.ready))...)
+		opts := []workflow.InlineOption{workflow.Store(st), workflow.Clock(m.over), workflow.RunIDOf(m.id), workflow.Answers(m.ready)}
+		_, err = workflow.RunInline(bg, m.flow(m.top, ""), "", append(more, opts...)...)
 		if !errors.Is(err, errDied) {
 			break
 		}
@@ -147,9 +158,11 @@ func (m *wordLife) play(more ...workflow.InlineOption) error {
 		}
 		m.doubt(m.last, "a process that died") // nobody asked: a body may have done something all the same
 		m.st.Forget()
-		more = nil // a reset is saved before its attempt begins, or not at all
+		m.over.forget() // a child that was still at work died too
+		more = nil      // a reset is saved before its attempt begins, or not at all
 	}
 	m.say("the order ends: %v", err)
+	m.stop()
 	return err
 }
 
@@ -167,6 +180,10 @@ func (m *wordLife) ready(context.Context, workflow.Waiting) ([]byte, error) {
 func (m *wordLife) live() {
 	m.holdError(m.play())
 	m.holdHistory()
+	if m.prunes && m.fault == "" && m.view().Status == journal.RunFailed {
+		m.pruneHeld()
+		m.holdHistory()
+	}
 	for range 4 {
 		if m.fault != "" || m.view().Status != journal.RunFailed {
 			break
@@ -175,7 +192,7 @@ func (m *wordLife) live() {
 		case x < 6:
 			m.reset()
 		case x < 8:
-			m.prune()
+			m.pruneHeld()
 		case x < 9:
 			m.undoInBetween()
 		}
@@ -215,7 +232,8 @@ func (m *wordLife) holdError(err error) {
 
 // actions are what undo may give back by itself.
 func (m *wordLife) actions() (out []undo.Action) {
-	for _, name := range []string{stepKeyed, stepUnkeyed, stepLate, stepChanged} {
+	names := []string{stepKeyed, stepUnkeyed, stepLate, stepChanged, stepReplaced, stepReplaced + newAction, stepRenamed, stepRenamed + newAction}
+	for _, name := range names {
 		a, ok := undo.Undoable[string, string](bankUndo{name, m.wordBank})
 		if !ok {
 			m.Fatal("the charge has no undo")
