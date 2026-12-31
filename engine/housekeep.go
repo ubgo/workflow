@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"maps"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -28,7 +27,19 @@ const (
 type housekeeping struct {
 	next     time.Time
 	unserved map[versionKey]bool
-	blocked  map[string]bool // limit keys and holders already warned of
+	limits   limitCheck
+}
+
+func newHousekeeping(next time.Time) housekeeping {
+	return housekeeping{next: next, unserved: map[versionKey]bool{}, limits: limitCheck{seen: map[string]bool{}, found: map[string]bool{}}}
+}
+
+// limitCheck is the walk over the full limit keys, fullKeysARound of them a round.
+type limitCheck struct {
+	after string // the last key looked at; "": the walk begins at the first one
+	// seen are the keys and holders the walk before this one found, and found those
+	// of this one: each was warned of
+	seen, found map[string]bool
 }
 
 // housekeep prunes and reports unserved runs when a round is due.
@@ -41,7 +52,7 @@ func (w *Worker) housekeep(ctx context.Context, hk *housekeeping) {
 	defer w.e.recovered("housekeeping", nil) // a panic skips the round: the next comes as usual
 	w.prune(ctx)
 	w.reportUnserved(ctx, hk.unserved)
-	w.reportLimitWaits(ctx, hk.blocked)
+	w.reportLimitWaits(ctx, &hk.limits)
 }
 
 // prune deletes final runs that ended more than the retention ago, by the
@@ -127,57 +138,61 @@ const fullKeysARound = 100
 
 // reportLimitWaits warns of runs that wait for a limit whose holder waits for a
 // child: the child, or a run beside it, may need a slot the waiting run holds, and
-// then all of them wait for ever. Each holder of a key is reported once, until a
-// round does not find it any more. seen has what the last round found, and is
-// updated in place; a round that failed leaves it as it was.
-func (w *Worker) reportLimitWaits(ctx context.Context, seen map[string]bool) {
+// then all of them wait for ever. A round goes on behind the last key of the one
+// before. Each holder of a key is reported once, until a walk over all keys does
+// not find it any more.
+func (w *Worker) reportLimitWaits(ctx context.Context, lc *limitCheck) {
 	lim, err := backend.As[backend.Limiter](w.e.be, backend.CapLimits)
 	if err != nil {
 		return
 	}
-	found, err := w.warnLimitWaits(ctx, lim, seen)
-	if err != nil {
-		if ctx.Err() == nil {
-			w.e.logf(slog.LevelWarn, "the check of full limits failed", "err", err)
-		}
-		return
+	if err := w.warnLimitWaits(ctx, lim, lc); err != nil && ctx.Err() == nil {
+		w.e.logf(slog.LevelWarn, "the check of full limits failed; the next round goes on from there", "after", lc.after, "err", err)
 	}
-	clear(seen)
-	maps.Copy(seen, found)
 }
 
-// warnLimitWaits is one round of reportLimitWaits: it logs each such holder that
-// is not in seen, and returns all of them.
-func (w *Worker) warnLimitWaits(ctx context.Context, lim backend.Limiter, seen map[string]bool) (map[string]bool, error) {
-	rows, err := call(ctx, w.e, "Waiters", func(ctx context.Context) ([]backend.RunRow, error) { return lim.Waiters(ctx, "", fullKeysARound) })
+// warnLimitWaits is one round of reportLimitWaits. The whole round has the time of
+// one lease, as that of prune.
+func (w *Worker) warnLimitWaits(ctx context.Context, lim backend.Limiter, lc *limitCheck) error {
+	ctx, cancel := w.e.bounded(ctx)
+	defer cancel()
+	rows, err := call(ctx, w.e, "Waiters", func(ctx context.Context) ([]backend.RunRow, error) { return lim.Waiters(ctx, lc.after, fullKeysARound) })
 	if err != nil {
-		return nil, err
+		return err
 	}
-	found := map[string]bool{}
-	for _, row := range rows {
+	for i, row := range rows {
 		lw, err := call(ctx, w.e, "LimitWait", func(ctx context.Context) (limits.Wait, error) {
 			return limits.WaitOf(ctx, w.e.be, workflow.RunRef{ID: row.ID})
 		})
-		if errors.Is(err, workflow.ErrNotFound) { // ended and pruned since it was listed
+		failed := err != nil && !errors.Is(err, workflow.ErrNotFound) // not found: ended and pruned since it was listed
+		if !failed || i == 0 {                                        // a first key that fails each time must not stop every round
+			lc.after = row.FullKey
+		}
+		if failed {
+			return err
+		}
+		w.warnHolders(row, lw, lc)
+	}
+	if len(rows) < fullKeysARound { // that was the last key
+		lc.after, lc.seen, lc.found = "", lc.found, map[string]bool{}
+	}
+	return nil
+}
+
+// warnHolders logs each holder of the limit the run waits for that waits for a
+// child, when no warning told of it yet.
+func (w *Worker) warnHolders(row backend.RunRow, lw limits.Wait, lc *limitCheck) {
+	for _, h := range lw.Holders {
+		if h.Child == "" {
 			continue
 		}
-		if err != nil {
-			return nil, err
-		}
-		for _, h := range lw.Holders {
-			if h.Child == "" {
-				continue
-			}
-			id := lw.Key + "\x00" + string(h.Ref.ID)
-			found[id] = true
-			if seen[id] {
-				continue
-			}
+		id := lw.Key + "\x00" + string(h.Ref.ID)
+		if !lc.seen[id] && !lc.found[id] {
 			level, msg := waitWarning(lw)
 			w.e.logf(level, msg, "limit", lw.Key, "run", row.ID, "flow", row.Flow, "holder", h.Ref.ID, "holder_flow", h.Ref.Flow, "child", h.Child)
 		}
+		lc.found[id] = true
 	}
-	return found, nil
 }
 
 // waitWarning is how the log speaks of a wait whose holder waits for a child.

@@ -45,7 +45,7 @@ func (w *Worker) Start(ctx context.Context) error {
 		w.mu.Unlock()
 		w.looped.notify() // an Idle waiting on this worker returns
 	}()
-	hk := housekeeping{next: w.e.opt.clock.Now().Add(housekeepEvery), unserved: map[versionKey]bool{}, blocked: map[string]bool{}}
+	hk := newHousekeeping(w.e.opt.clock.Now().Add(housekeepEvery))
 	for {
 		wake, wakes := w.e.wake.next()
 		freed, frees := w.freed.next()

@@ -488,6 +488,77 @@ func TestAWaitForOnesOwnParentIsForEver(t *testing.T) {
 	}
 }
 
+// manyFull is a backend on which 100 more limits are full, the first ones by the
+// order of the keys, each waited for by a run that is gone when it is looked at.
+type manyFull struct {
+	*Backend
+	mu    sync.Mutex
+	round time.Time   // when the last Waiters had to be over
+	looks []time.Time // when each look at one of those runs since then had to be
+}
+
+func (b *manyFull) Waiters(ctx context.Context, after string, n int) ([]backend.RunRow, error) {
+	end, _ := ctx.Deadline()
+	b.mu.Lock()
+	b.round, b.looks = end, nil
+	b.mu.Unlock()
+	var rows []backend.RunRow
+	for i := range 100 {
+		if key := fmt.Sprintf("a%02d", i); key > after && len(rows) < n {
+			rows = append(rows, backend.RunRow{ID: workflow.RunID("gone-" + key), FullKey: key})
+		}
+	}
+	if len(rows) == n {
+		return rows, nil
+	}
+	more, err := b.Backend.Waiters(ctx, after, n-len(rows))
+	return append(rows, more...), err
+}
+
+func (b *manyFull) Get(ctx context.Context, ref workflow.RunRef) (backend.RunRow, error) {
+	if strings.HasPrefix(string(ref.ID), "gone-") {
+		end, _ := ctx.Deadline()
+		b.mu.Lock()
+		b.looks = append(b.looks, end)
+		b.mu.Unlock()
+	}
+	return b.Backend.Get(ctx, ref)
+}
+
+// The check of full limits looks at 100 keys a round and goes on behind them in the
+// next one, so it comes to every key. All of a round has to be over at one time,
+// however many keys it looks at, since the worker takes no run meanwhile.
+func TestTheCheckOfFullLimitsComesToEveryKey(t *testing.T) {
+	r := newFakeRig(t)
+	be := &manyFull{Backend: r.be}
+	r.eng = r.engineOn(be)
+	key := func(in) string { return "tenant" } // behind the others
+	leaf := workflow.Define("lw-leaf", func(workflow.Ctx, in) (out, error) { return out{}, nil }).LimitBy(1, key)
+	top := workflow.Define("lw-top", func(c workflow.Ctx, v in) (out, error) { return workflow.Call(c, "leaf", leaf, v) }).LimitBy(1, key)
+	r.worker(r.eng, defs(leaf, top))
+	startAll(r, top, "p")
+	r.idle(r.eng)
+	if _, ever := warned(r); ever != 0 {
+		t.Fatalf("the first round warned %d times: it looked at more than 100 keys", ever)
+	}
+	be.mu.Lock()
+	if len(be.looks) != 100 {
+		t.Errorf("the first round looked at %d keys, want 100", len(be.looks))
+	}
+	for i, end := range be.looks {
+		if !end.Equal(be.round) {
+			t.Errorf("look %d has until %v, the round until %v", i, end, be.round)
+			break
+		}
+	}
+	be.mu.Unlock()
+	for round := range 5 { // the second round of each walk finds it, and says so once
+		if _, ever := warned(r); ever != 1 {
+			t.Fatalf("%d warnings in round %d, want 1\n%s", ever, round+2, r.log.String())
+		}
+	}
+}
+
 // afterClaim calls then once between the first claim that takes a run and the
 // worker that asked for it, and counts the admissions. asks makes every claim
 // leave NoLimits unsaid, so the worker asks for an admission as it always may.

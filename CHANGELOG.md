@@ -94,6 +94,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `RunInfo.WaitingFor` of a call whose policy has only `Until` says `retry 2` and no longer `retry 2 of 0`.
 - Docs: `KeptKeys` counts from the end of the run, not from its prune, as the code always did. With a `Retention` that is as long, or longer, a key goes with its run.
 - The engine asks the backend's clock again when it fails for a moment at the end of a pass, as it sends the end itself again. Before, the end of a finished job was not saved, and the job ran a second time.
+- `engine`: the check for runs that wait for a limit their own parent holds looks at every full limit, 100 in a round of five minutes. It never came to those behind the first 100. A round of it takes one lease at most, so a slow store no longer keeps a worker from its runs and schedules for minutes.
 - A start interceptor that panicked at a tick of a schedule, before it called `next`, lost that tick: it counted as refused. The tick is tried again now, and the log says so. A refusal, by an error or by not calling `next`, still starts nothing.
 - A tick of a schedule whose codec or backend panicked, on an engine with a start interceptor, was taken as fired: no run, and nothing in the log. It is tried again now, as without an interceptor.
 - After a reset, a `Spawn` whose last input alone could not be read by its flow had already started the other children before the parent stopped as `changed`. Now none starts, as without a reset.
