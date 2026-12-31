@@ -26,16 +26,17 @@ const (
 	// An overtime child is one whose Call times out, and which stops after what its parent
 	// did then.
 	stepOvertime = "child-overtime"
-	stepReplaced = "replaced-action"               // a keyed Do whose later attempts ask another provider
-	stepRenamed  = "renamed-action"                // a keyed Do whose action has another name in later attempts
-	stepDrawn    = "drawn-action"                  // a Do whose action, promises and answer each attempt draws anew, and its refund too
-	stepReleased = "refund-released"               // a keyed Do whose refund changes with a release while it is at work
-	stepParked   = "charge-of-a-child-that-waited" // a Call with a Timeout of a child that waits before it charges
-	stepSpawn    = "charge-of-an-item"             // a Spawn of two children that pay, and a wait for both
-	stepPriced   = "priced-charge"                 // a keyed Do whose input is another one in some attempts
-	stepScripted = "scripted-charge"               // a Do whose tries end with no answer that the flow can have
-	partOfJob    = "part-of-a-job"                 // one of the things a plain job does under its one key
-	jobPasses    = "job-passes-on-no"              // a plain job that ends with the no of a run it started
+	stepReplaced = "replaced-action"                // a keyed Do whose later attempts ask another provider
+	stepRenamed  = "renamed-action"                 // a keyed Do whose action has another name in later attempts
+	stepDrawn    = "drawn-action"                   // a Do whose action, promises and answer each attempt draws anew, and its refund too
+	stepReleased = "refund-released"                // a keyed Do whose refund changes with a release while it is at work
+	stepParked   = "charge-of-a-child-that-waited"  // a Call with a Timeout of a child that waits before it charges
+	stepSpawn    = "charge-of-an-item"              // a Spawn of two children that pay, and a wait for both
+	stepPriced   = "priced-charge"                  // a keyed Do whose input is another one in some attempts
+	stepScripted = "scripted-charge"                // a Do whose tries end with no answer that the flow can have
+	stepRefunds  = "charge-given-back-in-many-ways" // a keyed Do, whose refund is made as the seed names
+	partOfJob    = "part-of-a-job"                  // one of the things a plain job does under its one key
+	jobPasses    = "job-passes-on-no"               // a plain job that ends with the no of a run it started
 )
 
 // wordStep is one step of a random body. It does the same on every pass.
@@ -149,6 +150,8 @@ func (w *wordWriter) body(depth, generations int) *wordBody {
 		case s.what == stepSpawn: // a refund cannot be linked to it
 			s.back = false
 		case s.what == stepPriced, s.what == stepScripted:
+			s.backBy, s.backOnce, s.backDone = "", false, false
+		case s.what == stepRefunds:
 			s.backBy, s.backOnce, s.backDone = "", false, false
 		case s.what == stepReleased:
 			s.back, s.backBy = true, ""
@@ -319,7 +322,7 @@ func (m *wordLife) step(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 	name, desk := m.actionNow(at, s, s.id, s.what)
 	do := func(ctx context.Context) (string, error) {
 		c := charge{path: path, run: at.run, what: s.what, desk: desk, gen: at.gen, try: at.attempt}
-		if s.what == stepKeyed || s.what == stepLate || s.what == stepPasses || s.what == stepReleased || s.changes() {
+		if s.what == stepKeyed || s.what == stepLate || s.what == stepPasses || s.what == stepReleased || s.what == stepRefunds || s.changes() {
 			c.key = callKey(ctx)
 		}
 		if s.what != stepPasses {
@@ -333,6 +336,8 @@ func (m *wordLife) step(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 		}
 		return passOn(ctx)
 	}
+	m.setWay(at, s)
+	s.back = m.isGivenBack(at, s)
 	var ids string
 	var err error
 	switch s.what {
@@ -423,6 +428,9 @@ func (m *wordLife) refund(ctx workflow.Ctx, at place, s wordStep, of func() []*c
 	call, ok := workflow.LastCall(ctx)
 	if !ok {
 		return nil
+	}
+	if m.refunders != nil && at.path == "" {
+		return m.refundAs(ctx, at, s, call, of)
 	}
 	if s.what == stepReleased {
 		return m.refundInFlight(ctx, at, s, call, of)

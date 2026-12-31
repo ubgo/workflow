@@ -15,6 +15,7 @@ const (
 	opReset  = "reset"
 	opUndo   = "undo"
 	opCancel = "cancel"
+	opRefund = "undo and reset of the refund alone" // in the group of who gives back
 )
 
 // moreStep is the charge that only version 2 makes.
@@ -72,6 +73,8 @@ func (m *wordLife) operates() bool {
 		m.undoInBetween()
 	case opCancel:
 		m.cancel()
+	case opRefund:
+		m.refundsAlone()
 	case opMove:
 		m.moveOn()
 		m.resume()

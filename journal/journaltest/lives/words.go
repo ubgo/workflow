@@ -44,6 +44,8 @@ type WordGroup struct {
 	priced  bool // the seed names the input of the first three attempts of one call, and what they hear
 	lateBy  bool // the seed names a child whose Call comes too late in the second attempt
 	hard    bool // the seed names how the tries of the first two attempts of one call end
+	whoBack bool // the seed names who gives one charge back in the first two attempts
+	isBack  bool // the seed names what the refund of one charge gives back in them
 }
 
 // WordGroups are all of them.
@@ -69,6 +71,8 @@ var WordGroups = []WordGroup{
 	{Name: "children that are called too late", kinds: []string{stepLateCall}, lateBy: true, Stories: []string{
 		"a child was called too late", "a new key for a call that came too late",
 	}},
+	{Name: "who gives a charge back", kinds: []string{stepRefunds}, whoBack: true, Stories: append(storiesOf(allWhoGiveBack), "a refund was reset by itself")},
+	{Name: "what a refund gives back", kinds: []string{stepRefunds}, isBack: true, Stories: storiesOf(allGivenBack)},
 	{Name: "a release while a refund is at work", kinds: []string{stepReleased, stepKeyed}},
 	{Name: "children that go on after their call", kinds: []string{stepParked, stepParked, stepKeyed}, parks: true},
 	{Name: "a Spawn whose items pay", kinds: []string{stepSpawn, stepSpawn, stepKeyed}, items: true},
@@ -138,6 +142,7 @@ type wordLife struct {
 	named      int                                              // with isScripted: how many attempts that is, when it is more than two
 	prices     *prices                                          // of a group whose calls have a price
 	scripts    *scripts                                         // of a group whose tries end as a script says
+	refunders  *refunders                                       // how each attempt gives back, nil in other groups
 	fault      string                                           // the first untrue word
 	how        string
 	count      map[string]int
@@ -192,6 +197,10 @@ func (g WordGroup) Words(t testing.TB, st WordStore, run workflow.RunID, seed in
 		m.pricedAttempts(seed)
 	case g.hard:
 		m.scriptedAttempts(seed)
+	case g.whoBack:
+		m.refundBy(seed)
+	case g.isBack:
+		m.refundOf(seed)
 	}
 	m.top.name = "order"
 	m.say("seed %d: %v", seed, m.top)
@@ -369,7 +378,7 @@ func (m *wordLife) actions() (out []undo.Action) {
 		}
 		out = append(out, a)
 	}
-	return out
+	return append(out, m.refundActions()...)
 }
 
 // names are the names of all that undo speaks of.
