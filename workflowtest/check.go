@@ -67,7 +67,9 @@ func SaveHistory(dir string) CheckOption {
 	return checkFunc(func(s *checkSettings) { s.saveDir = dir })
 }
 
-// With passes options on to workflow.RunInline: a Hook, an Observer.
+// With passes options on to workflow.RunInline: a Hook, an Observer. When your
+// actions read the time, give both one clock, a clock.Fake, with
+// With(workflow.Clock(c)): Check moves it over every sleep.
 func With(opts ...workflow.InlineOption) CheckOption {
 	return checkFunc(func(s *checkSettings) { s.inline = append(s.inline, opts...) })
 }

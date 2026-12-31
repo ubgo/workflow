@@ -62,7 +62,8 @@ func SinceReached() WaitOption { return sinceReached{} }
 // parks the run until one arrives, or until its Timeout passes (ErrTimeout). A
 // signal kept at or after the deadline never decides the wait, however late
 // the pass runs. The flow lists the signal in Accepts. What the wait took, or
-// that it timed out, is saved: every later pass gets the same answer.
+// that it timed out, is saved: every later pass gets the same answer. The id may
+// repeat in a loop.
 //
 // A signal that comes after the deadline is kept, but this wait never reads it.
 // Before you undo something because nobody answered, look once more, with a second
@@ -102,7 +103,7 @@ func On[T, R any](s Signal[T], fn func(ctx Ctx, v T) (R, error)) Case[R] {
 
 // OnTimeout runs fn when none of the signals arrived within d of the moment
 // the Select was first reached. With d of 0 or less it runs at once, unless one
-// of the signals is there already.
+// of the signals is there already. (In a [Timeout], 0 means never.)
 func OnTimeout[R any](d time.Duration, fn func(ctx Ctx) (R, error)) Case[R] {
 	return Case[R]{timeout: d, run: func(ctx Ctx, _ any) (R, error) { return fn(ctx) }}
 }
@@ -114,7 +115,8 @@ const timeoutCase = "~timeout"
 // Select waits for the first of several signals, of different types if need
 // be, and runs its case. It is one saved decision, so every later pass runs
 // the same case; the signals that lost stay kept. Its identity is the list of
-// its signals, in order, and whether it has an OnTimeout.
+// its signals, in order, and whether it has an OnTimeout. The id may repeat in a
+// loop.
 func Select[R any](ctx Ctx, id string, cases ...Case[R]) (R, error) {
 	var zero R
 	var sources []source
@@ -420,7 +422,12 @@ func Send[T any](ctx context.Context, h Host, to RunRef, s Signal[T], v T, opts 
 }
 
 // Sleep parks the run until d after the moment the call is first reached, by
-// the host's clock. No worker is held meanwhile.
+// the host's clock. No worker is held meanwhile. With d of 0 or less it goes on at
+// once. The id may repeat in a loop.
+//
+// To wait until a date, read the time in a Run with ReadOnly just before, and sleep
+// for the difference. Read it again before the next wait: slow work in between, or
+// a time with no worker, would make that one late.
 func Sleep(ctx Ctx, id string, d time.Duration) error {
 	m, err := resolveCall(ctx, call{id: id, kind: journal.KindSleep})
 	if err != nil {

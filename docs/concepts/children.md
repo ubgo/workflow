@@ -90,6 +90,8 @@ The full program is in [examples/children](../../examples/children/main.go).
 
 A failed child does not fail its parent. The [`GroupResult`](https://pkg.go.dev/github.com/ubgo/workflow#GroupResult) counts the ends, and `Children` has them in the order of the inputs. What two out of three means is for your flow to decide.
 
+As a run, a failed child waits for an operator only until its parent ends. Then it is cancelled, with its error kept, unless it is detached. So a list of failed runs does not show it any more. If somebody must look at it, return an error from the parent, or write it into a table of your own. [When a child failed](#when-a-child-failed) shows how to try it again.
+
 `Spawn` is one saved call, whatever the number of children, so a parent of ten thousand children still has a short history. Two options help with big groups:
 
 - [`CountsOnly`](https://pkg.go.dev/github.com/ubgo/workflow#CountsOnly) leaves the results of the children out of `Done`. Use it when the numbers are enough.
@@ -164,7 +166,7 @@ fmt.Fprint(w, out)
   p3: small-dog.jpg
 ```
 
-The same three children start again from their first line, the two good ones too. That is fine for a small copy of a photo. If a child charges a card, read [Recovery](recovery.md) first: it says what a second attempt does with a payment.
+The same three children start again from their first line, the two good ones too. That is fine for a small copy of a photo. On an engine, `KeepDone` in the [`ResetRequest`](https://pkg.go.dev/github.com/ubgo/workflow/journal#ResetRequest) keeps the children that are done, and only the others start again. If a child charges a card, read [Recovery](recovery.md) first: it says what a second attempt does with a payment.
 
 ## One child: Call
 

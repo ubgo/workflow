@@ -57,7 +57,8 @@ func (f defineFunc) defineOpt(s *flowSettings) { f(s) }
 
 // Version is the body's version, 1 when not given. A run is pinned to the
 // version that started it: raise it for any change to the calls a flow makes,
-// and keep the old body registered until its runs are gone.
+// and keep the old body registered until its runs are gone, or let the new body
+// serve them too, with UpgradeFrom.
 func Version(n int) DefineOption {
 	return defineFunc(func(s *flowSettings) { s.version, s.versionSet = n, true })
 }

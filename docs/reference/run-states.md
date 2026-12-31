@@ -66,6 +66,8 @@ A yes in the reset column has one exception. When the flow gave something back, 
 - is never deleted by the retention,
 - waits until somebody resumes, resets or cancels it.
 
+A child is the exception. When its parent ends, a failed or changed child is cancelled, unless it was started with [`Detach`](https://pkg.go.dev/github.com/ubgo/workflow#Detach). See [When a child failed](../concepts/children.md#when-a-child-failed).
+
 So look at the failed runs from time to time, and cancel those nobody wants. In Go, [`Ended`](https://pkg.go.dev/github.com/ubgo/workflow/journal#RunStatus.Ended) is true for the first two, and [`Stopped`](https://pkg.go.dev/github.com/ubgo/workflow/journal#RunStatus.Stopped) for all four.
 
 ## One more word: continued

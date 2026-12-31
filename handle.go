@@ -423,7 +423,8 @@ type RunStatus = journal.RunStatus
 // operator, who has three ways. Reset makes a call again that failed for good, as
 // after an outage. Resume goes on with all that was saved, the failure of a call
 // too: it is for a changed run, or after a fix of the flow's own code. Cancel ends
-// the run.
+// the run. A failed or changed child does not wait that long: when its parent ends,
+// it is cancelled, unless it is detached (see [Group.Done]).
 const (
 	StatusQueued    = journal.RunQueued
 	StatusRunning   = journal.RunRunning

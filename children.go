@@ -354,7 +354,8 @@ type GroupResult[Out any] struct {
 	Children                     []ChildResult[Out] // one for each input; no Out with CountsOnly
 }
 
-// ChildResult is how one child ended.
+// ChildResult is how one child ended, as its parent sees it: see [Group.Done] for
+// what becomes of a child that failed.
 type ChildResult[Out any] struct {
 	Index  int       // of its input in the Spawn's list
 	Ref    RunRef    // the child's run
@@ -370,8 +371,17 @@ func (g Group[Out]) Size() int { return len(g.refs) }
 // through a saved call. Never rebuild it from the key format.
 func (g Group[Out]) Child(i int) RunRef { return g.refs[i] }
 
-// Done is the signal sent once, when every child has ended: done, failed or
-// cancelled. It needs no Accepts.
+// Done is the signal sent once, when every child is done, failed or cancelled. A
+// failed child counts here and holds nothing back, but as a run it has not ended:
+// it waits for an operator, like every failed run. It needs no Accepts.
+//
+// When the parent ends, or goes on with ContinueAsNew, a child that failed is
+// cancelled with it, unless it is detached. It keeps its error, but a query for
+// failed runs no longer finds it: return an error from the parent, or save what
+// failed in a table of your own. To try such children again, reset the parent from
+// the Spawn, with KeepDone, so that those that are done do not run again. What the
+// parent does after the Spawn is made again too. After a ContinueAsNew that is no
+// longer possible: a reset stays inside the current generation.
 func (g Group[Out]) Done() Signal[GroupResult[Out]] {
 	return Signal[GroupResult[Out]]{name: g.at.GroupSignal(), internal: true, decode: func(p *pass, b []byte) (GroupResult[Out], error) {
 		var e journal.GroupEnd
@@ -426,11 +436,13 @@ func childResult[Out any](p *pass, e journal.ChildEnd) (ChildResult[Out], error)
 // whatever their number, and Group.Done tells when all have ended. Each child
 // is named by its own item, never by its place, so a list that grew or shrank
 // before a reset keeps every other item's child. Two different items need
-// different inputs: put the item's id in it.
+// different inputs: put the item's id in it. With no inputs nothing starts, and
+// Done comes at once. The id may repeat in a loop.
 //
 // Children still at work when the parent ends, or goes on with ContinueAsNew, are
 // cancelled, unless Detach is given:
-// a flow that starts a job and does not wait for it needs Detach.
+// a flow that starts a job and does not wait for it needs Detach. A child that
+// failed is cancelled then too: see [Group.Done].
 func Spawn[In, Out any](ctx Ctx, id string, child Flow[In, Out], ins []In, opts ...SpawnOption) (Group[Out], error) {
 	var set childSettings
 	for _, o := range opts {

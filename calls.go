@@ -108,7 +108,7 @@ func (o RetryOption) callOpt(s *callSettings)   { s.retry = &o.p }
 type TimeoutOption struct{ d time.Duration }
 
 // Timeout gives up after d. 0 means never, so for a time you compute, as with
-// time.Until, make sure that it is not exactly 0. Below 0 the time is already over, as
+// time.Until, give -1 when it is exactly 0. Below 0 the time is already over, as
 // for a deadline that passed before a late run reached the call: that fails at
 // once with ErrTimeout, with no retry, and nothing is called or started. A Wait then
 // takes a signal that is there already, and fails only without one.
@@ -384,7 +384,8 @@ func Attrs(attrs ...slog.Attr) EventOption {
 }
 
 // Event saves a line in the run's history once: "spend refused: budget used
-// up". Before a Wait it says what a person is asked.
+// up". Before a Wait it says what a person is asked. The id may repeat in a loop,
+// but not in a Go branch.
 func Event(ctx Ctx, id, msg string, opts ...EventOption) error {
 	var s eventSettings
 	for _, o := range opts {

@@ -225,7 +225,9 @@ func prunedRun(row backend.RunRow) error {
 
 // Query lists runs by flow, status, labels and end time, one page at a time.
 // Give the Next of a page as After of the next query; it is empty on the last
-// page. It returns ErrUnsupported when the backend cannot query
+// page. A child that failed is among the failed runs only until its parent ends:
+// then it is cancelled, with its error kept, unless it is detached (see
+// [workflow.Group.Done]). It returns ErrUnsupported when the backend cannot query
 // (backend.CapQuery).
 func (e *Engine) Query(ctx context.Context, q backend.RunQuery) (backend.RunPage, error) {
 	qr, err := backend.As[backend.Querier](e.be, backend.CapQuery)
