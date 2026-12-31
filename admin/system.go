@@ -114,7 +114,7 @@ func (a *Admin) FlowVersions(ctx context.Context, flow string) (FlowVersions, er
 	if err != nil {
 		return FlowVersions{}, err
 	}
-	out := FlowVersions{Flow: v.Flow, Mode: v.Mode, Current: v.Current, Ramp: v.Ramp, RampPct: v.RampPct, Rev: v.Rev,
+	out := FlowVersions{Flow: v.Flow, Mode: string(v.Mode), Current: v.Current, Ramp: v.Ramp, RampPct: v.RampPct, Rev: v.Rev,
 		Nodes: []Node{}, Log: []VersionChange{}}
 	for _, n := range v.Nodes {
 		out.Nodes = append(out.Nodes, nodeOf(n))

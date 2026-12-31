@@ -78,7 +78,7 @@ func codecNamed(host Codec, name string) (Codec, error) {
 	case "", journal.JSONCodec:
 		return jsonCodec{}, nil
 	}
-	return nil, &journal.MissingKeyError{Need: "codec:" + name}
+	return nil, &journal.MissingKeyError{Need: journal.NeedCodec(name)}
 }
 
 // sealPayload passes plain JSON through a codec.
@@ -129,14 +129,14 @@ func keyHashScheme(c Codec) string {
 
 // hashUnder hashes b under a scheme, in hex.
 func hashUnder(ctx context.Context, c Codec, scheme string, b []byte) (string, error) {
-	id, keyed := strings.CutPrefix(scheme, hashKeyed)
+	id, keyed := journal.HashKeyID(scheme)
 	if !keyed {
 		h := sha256.Sum256(b)
 		return hex.EncodeToString(h[:]), nil
 	}
 	k, ok := c.(KeyHasher)
 	if !ok {
-		return "", codecFailure(&journal.MissingKeyError{Need: "hash:" + id})
+		return "", codecFailure(&journal.MissingKeyError{Need: journal.NeedHash(id)})
 	}
 	h, err := k.KeyHash(ctx, id, b)
 	if err != nil {

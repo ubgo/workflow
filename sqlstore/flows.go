@@ -16,7 +16,7 @@ import (
 // flowRow is a flow's row as a transaction reads and writes it.
 type flowRow struct {
 	name       string
-	mode       string // "fleet" (the default) or "set"
+	mode       backend.VersionMode
 	current    int
 	ramp       int
 	rampPct    int

@@ -66,12 +66,21 @@ type NodeKeeper interface {
 	Leave(ctx context.Context, node string) error
 }
 
+// VersionMode says who moves a flow's current version. It is saved in the flow
+// row, so the values never change.
+type VersionMode string
+
+const (
+	ModeFleet VersionMode = "fleet" // the live nodes: the highest version each of them serves
+	ModeSet   VersionMode = "set"   // an operator
+)
+
 // FlowVersionOp reads a flow row's versions or changes them.
 type FlowVersionOp struct {
 	Flow    string
-	Change  bool   // false: read only
-	Rev     int64  // the revision a change expects (compare-and-set)
-	Mode    string // "fleet" or "set"
+	Change  bool  // false: read only
+	Rev     int64 // the revision a change expects (compare-and-set)
+	Mode    VersionMode
 	Current int
 	Ramp    int // a ramp version; 0: none
 	RampPct int // the share of new runs the ramp takes, 0 to 100
@@ -82,7 +91,7 @@ type FlowVersionOp struct {
 // FlowVersions is a flow row's version setting and its log.
 type FlowVersions struct {
 	Flow    string
-	Mode    string
+	Mode    VersionMode
 	Current int
 	Ramp    int
 	RampPct int
@@ -105,7 +114,7 @@ type VersionChange struct {
 type FlowVersioner interface {
 	// FlowVersion reads a flow's version row or, with Change, writes it when
 	// Rev is its revision (else ErrLeaseLost, nothing written) and logs the
-	// change with By. Mode "set" takes Current as given; "fleet" makes it the
+	// change with By. ModeSet takes Current as given; ModeFleet makes it the
 	// highest version every live node serves, and keeps the current one when
 	// no node is live or the live ones share none.
 	FlowVersion(ctx context.Context, op FlowVersionOp) (FlowVersions, error)

@@ -15,7 +15,7 @@ type ClaimRequest struct {
 	Flows  map[string]ServedFlow // by flow name
 	Max    int                   // 0: only record the node
 	Lease  time.Duration         // the new leases end at Now()+Lease
-	Holds  []string              // "codec:<name>", "seal:<id>", "hash:<id>"
+	Holds  []string              // journal.NeedCodec, NeedSeal and NeedHash values
 	// LiveWithin is how recent a node's claim or renewal must be to count as
 	// live (fleet mode, Versions).
 	LiveWithin time.Duration

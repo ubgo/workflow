@@ -70,7 +70,7 @@ func (s replaySettings) open(ctx context.Context, h History, codec string, what 
 	case codec == "" || codec == journal.JSONCodec:
 		return b, nil
 	case s.codec == nil || s.codec.Name() != codec:
-		return nil, &journal.MissingKeyError{Need: "codec:" + codec}
+		return nil, &journal.MissingKeyError{Need: journal.NeedCodec(codec)}
 	}
 	var plain json.RawMessage
 	err := s.codec.Unmarshal(ctx, workflow.CodecInfo{Run: h.Run, RunKey: h.Key, Flow: h.Flow, Payload: what, Labels: h.Labels}, b, &plain)

@@ -179,7 +179,7 @@ func (c *encrypted) Unmarshal(ctx context.Context, info workflow.CodecInfo, b []
 		}
 		return c.inner.Unmarshal(ctx, info, plain, v)
 	}
-	return &journal.MissingKeyError{Need: "seal:" + id}
+	return &journal.MissingKeyError{Need: journal.NeedSeal(id)}
 }
 
 // KeyHashID implements workflow.KeyHasher.
@@ -194,18 +194,18 @@ func (c *encrypted) KeyHash(_ context.Context, id string, b []byte) ([]byte, err
 			return m.Sum(nil), nil
 		}
 	}
-	return nil, &journal.MissingKeyError{Need: "hash:" + id}
+	return nil, &journal.MissingKeyError{Need: journal.NeedHash(id)}
 }
 
 // Holds implements journal.KeyHolder.
 func (c *encrypted) Holds(need string) bool {
 	for _, k := range c.seal {
-		if "seal:"+k.id == need {
+		if journal.NeedSeal(k.id) == need {
 			return true
 		}
 	}
 	for _, k := range c.hash {
-		if "hash:"+k.ID == need {
+		if journal.NeedHash(k.ID) == need {
 			return true
 		}
 	}

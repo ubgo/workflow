@@ -563,7 +563,7 @@ func (d *diff) flowVersion() {
 	if ea != nil {
 		d.t.Fatal(ea)
 	}
-	o := backend.FlowVersionOp{Flow: f, Change: d.rnd.IntN(2) == 0, Rev: cur.Rev, Mode: d.pick("fleet", "set"), Current: 1 + d.rnd.IntN(2), By: "ops", Reason: d.pick("", "why")}
+	o := backend.FlowVersionOp{Flow: f, Change: d.rnd.IntN(2) == 0, Rev: cur.Rev, Mode: backend.VersionMode(d.pick("fleet", "set")), Current: 1 + d.rnd.IntN(2), By: "ops", Reason: d.pick("", "why")}
 	d.note("flow version %+v", o)
 	a, ea := d.mem.FlowVersion(ctx, o)
 	b, eb := d.sql.FlowVersion(ctx, o)

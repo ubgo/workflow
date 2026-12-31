@@ -43,7 +43,7 @@ func (d decoder) open(ctx context.Context, name string, what journal.Payload, b 
 			return workflow.Permanent(fmt.Errorf("%w: %s of %s: %v", workflow.ErrDecode, what, d.s.Path, err))
 		}
 	default:
-		return workflow.Permanent(&journal.MissingKeyError{Need: "codec:" + name})
+		return workflow.Permanent(&journal.MissingKeyError{Need: journal.NeedCodec(name)})
 	}
 	return nil
 }

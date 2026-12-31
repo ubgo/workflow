@@ -10,6 +10,8 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `engine`: `Engine.CheckSends` tells a program that has only a `Ref` of a flow, such as a web server, when it starts, that no living worker accepts a signal it sends. Before, such a signal was saved with the run and never taken, and nothing said so.
 - `engine/backend`: `ServedVersion.Accepts` has the signals a worker's body accepts, and `VersionCount.ForWorkers` counts the runs that wait for a worker. No table changes.
 - `engine/backend`: a backend sets `Claimed.NoLimits` on a run that never named a limit key, and the engine then asks for no `Admit`. One that does not set it is asked for every run, as before.
+- `engine/backend`: `FlowVersionOp.Mode` and `FlowVersions.Mode` are a `VersionMode`, `ModeFleet` or `ModeSet`, and no longer a string.
+- `journal`: `NeedCodec`, `NeedHash`, `NeedSeal` and `HashKeyID` make and read the names of the keys that a run needs.
 - `engine/backend`: `As[Limiter](be, CapLimits)` gives a backend as the interface of an ability, or `ErrUnsupported` when it does not have it.
 - `engine/backend`: the rules that every backend applies alike are functions now: `LiveNode`, `FleetVersion`, `FlowVersions.VersionFor`, `RampShare`, `ContinueFrom`, `LogVersion`, `Needs`, `Opens` and `ReservedLimit`. `memory` and `sqlstore` call them; a backend of your own need not copy them.
 - `journal.EventLine.Code` says what a line of the library on a run's page is about, and `journal.ChangedCallError` names the call that the code no longer makes as it was saved.

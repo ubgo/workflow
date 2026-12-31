@@ -43,7 +43,7 @@ func Force() Option { return changeFunc(func(c *change) { c.force = true }) }
 // no live worker serves is refused (ErrMisuse) unless Force.
 func SetCurrent(ctx context.Context, p Program, flow string, v int, by string, opts ...Option) error {
 	return set(ctx, p, flow, asked(v), opts, func(backend.FlowVersions) backend.FlowVersionOp {
-		return backend.FlowVersionOp{Mode: "set", Current: v, By: by}
+		return backend.FlowVersionOp{Mode: backend.ModeSet, Current: v, By: by}
 	})
 }
 
@@ -59,14 +59,16 @@ func Ramp(ctx context.Context, p Program, flow string, v, pct int, by string, op
 		served = 0
 	}
 	return set(ctx, p, flow, served, opts, func(cur backend.FlowVersions) backend.FlowVersionOp {
-		return backend.FlowVersionOp{Mode: "set", Current: cur.Current, Ramp: v, RampPct: pct, By: by}
+		return backend.FlowVersionOp{Mode: backend.ModeSet, Current: cur.Current, Ramp: v, RampPct: pct, By: by}
 	})
 }
 
 // FollowFleet makes the current version follow the newest version every
 // live node serves (fleet mode).
 func FollowFleet(ctx context.Context, p Program, flow, by string, opts ...Option) error {
-	return set(ctx, p, flow, 0, opts, func(backend.FlowVersions) backend.FlowVersionOp { return backend.FlowVersionOp{Mode: "fleet", By: by} })
+	return set(ctx, p, flow, 0, opts, func(backend.FlowVersions) backend.FlowVersionOp {
+		return backend.FlowVersionOp{Mode: backend.ModeFleet, By: by}
+	})
 }
 
 // asked is v as a version to check: one below 1 is no version, and -1 says so.

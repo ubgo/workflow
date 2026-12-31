@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/journal"
 )
 
 // The rules every backend applies alike. They read no storage: a backend gives
@@ -95,8 +96,8 @@ func LogVersion(log []VersionChange, c VersionChange) []VersionChange {
 // once. keyHash and needsKey are the run's own (RunRow).
 func Needs(keyHash string, needsKey []string) []string {
 	needs := slices.Clone(needsKey)
-	if id, ok := strings.CutPrefix(keyHash, "hmac-sha256/"); ok {
-		needs = append(needs, "hash:"+id)
+	if id, ok := journal.HashKeyID(keyHash); ok {
+		needs = append(needs, journal.NeedHash(id))
 	}
 	slices.Sort(needs)
 	return slices.Compact(needs)

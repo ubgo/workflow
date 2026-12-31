@@ -4,13 +4,13 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/internal/hostkit"
+	"github.com/ubgo/workflow/journal"
 )
 
 // Worker claims runs of the flows registered with it and runs their passes.
@@ -221,9 +221,9 @@ func (w *Worker) definition(flow string, v int) (workflow.Definition, bool) {
 // holds are the keys this worker's codec has, as a claim names them.
 func (w *Worker) holds() []string {
 	c := w.e.opt.codec
-	out := []string{"codec:" + c.Name()}
-	if scheme := hostkit.KeyHashScheme(c); strings.HasPrefix(scheme, "hmac-sha256/") {
-		out = append(out, "hash:"+strings.TrimPrefix(scheme, "hmac-sha256/"))
+	out := []string{journal.NeedCodec(c.Name())}
+	if id, ok := journal.HashKeyID(hostkit.KeyHashScheme(c)); ok {
+		out = append(out, journal.NeedHash(id))
 	}
 	return append(out, w.opt.holdsExtras...)
 }

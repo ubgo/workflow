@@ -216,7 +216,7 @@ func (b *Backend) FlowVersion(_ context.Context, op backend.FlowVersionOp) (back
 		if op.Rev != row.rev {
 			return backend.FlowVersions{}, fmt.Errorf("%w: flow %s changed since revision %d", journal.ErrLeaseLost, op.Flow, op.Rev)
 		}
-		row.mode, row.ramp, row.rampPct = op.Mode, op.Ramp, op.RampPct
+		row.mode, row.ramp, row.rampPct = string(op.Mode), op.Ramp, op.RampPct
 		if op.Mode != "fleet" {
 			row.current = op.Current
 		} else if v := backend.FleetVersion(row.serving(b.clock.Now())); v != 0 { // no version every live node serves: it stays (4.9 point 7)
@@ -229,7 +229,7 @@ func (b *Backend) FlowVersion(_ context.Context, op backend.FlowVersionOp) (back
 }
 
 func (b *Backend) versionsOf(flow string, row *flowRow) backend.FlowVersions {
-	out := backend.FlowVersions{Flow: flow, Mode: row.mode, Current: row.current, Ramp: row.ramp, RampPct: row.rampPct, Rev: row.rev, Log: slices.Clone(row.log)}
+	out := backend.FlowVersions{Flow: flow, Mode: backend.VersionMode(row.mode), Current: row.current, Ramp: row.ramp, RampPct: row.rampPct, Rev: row.rev, Log: slices.Clone(row.log)}
 	now := b.clock.Now()
 	for id, n := range row.nodes {
 		if !row.live(n, now) {
