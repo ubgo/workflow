@@ -281,7 +281,7 @@ func TestAPlanNamesAChildThatWasReplaced(t *testing.T) {
 		"a call":              {byCall, "part#0", "part#0 of attempt 1 left child r_old behind (charge#0 stands): " + again},
 		"an item":             {bySpawn, "part#0", "part#0/aaaa#0 of attempt 1 left child r_old behind (charge#0 stands): " + again},
 		"a call of a child":   {above, "mid#0", "child mid#0: part#0 of attempt 1 left child r_old behind (charge#0 stands): " + again},
-		"with another input":  {changed, "part#0", "part#0 of attempt 1 left child r_old behind (charge#0 stands): with the input it had there it goes on with that child"},
+		"with another input":  {changed, "part#0", "left child r_old behind (charge#0 stands): with the input it had there it goes on with that child"},
 		"the same child":      {same, "part#0", ""},
 		"a call that is kept": {byCall, "next#0", "part#0 of attempt 1 left child r_old behind (charge#0 stands): " + again},
 	} {

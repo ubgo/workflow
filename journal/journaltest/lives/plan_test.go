@@ -572,17 +572,18 @@ func (st *planStory) speaksOf(line string, c *charged, newest int) bool {
 	if at == nil {
 		return false
 	}
-	if st.generationsOf(c.run) > 1 && !strings.Contains(line, fmt.Sprintf("g%d/card#0", c.generation)) && !strings.Contains(line, fmt.Sprintf("generation %d", c.generation)) {
+	of := regexp.MustCompile(fmt.Sprintf(`g%[1]d/card#0|generation %[1]d\b`, c.generation))
+	if st.generationsOf(c.run) > 1 && !of.MatchString(line) {
 		return false
 	}
 	if c.run != "o" && newest == 0 {
 		return true
 	}
-	of := attemptInLine.FindAllStringSubmatch(line[at[0]:], -1)
-	if len(of) == 0 {
+	tries := attemptInLine.FindAllStringSubmatch(line[at[0]:], -1)
+	if len(tries) == 0 {
 		return slices.Contains(c.tries, newest)
 	}
-	return slices.ContainsFunc(of, func(m []string) bool {
+	return slices.ContainsFunc(tries, func(m []string) bool {
 		n, _ := strconv.Atoi(m[1])
 		return slices.Contains(c.tries, n)
 	})
