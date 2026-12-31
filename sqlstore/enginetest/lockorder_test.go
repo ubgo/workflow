@@ -16,14 +16,57 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// TestCancelAndChildEndsTakeOneLockOrder: a cancel of a parent whose children end at the
-// same moment locks the tree bottom-up, as each child's end does, so on
-// Postgres the two never wait on each other in opposite orders. Before the
-// order, the cancel held the parent and the group row (from a queued
-// child it ended) and waited on a running child, while that child's end
-// held the child and waited on the group row: Postgres broke the cycle by
-// aborting one, and the write ran again. The test counts the database's
-// deadlocks across rounds of a cancel racing twenty child ends.
+// heldKids is a parent whose children, once begun, wait until they are let go.
+type heldKids struct {
+	kid, parent workflow.Flow[int, int]
+	gate        atomic.Pointer[chan struct{}] // closed: the children end
+	started     atomic.Int64
+	told        bell // of each start
+}
+
+func newHeldKids() *heldKids {
+	f := &heldKids{}
+	f.kid = workflow.Define("lo-kid", func(ctx workflow.Ctx, i int) (int, error) {
+		f.started.Add(1)
+		f.told.ring()
+		<-*f.gate.Load()
+		return i, nil
+	})
+	f.parent = workflow.Define("lo-parent", func(ctx workflow.Ctx, n int) (int, error) {
+		g, err := workflow.Spawn(ctx, "kids", f.kid, firstInts(n))
+		if err != nil {
+			return 0, err
+		}
+		if _, err := workflow.Wait(ctx, "all", g.Done()); err != nil {
+			return 0, err
+		}
+		return n, nil
+	})
+	return f
+}
+
+// start starts a parent of kids children, and waits until running of them run.
+// letGo lets them all end.
+func (f *heldKids) start(
+	t *testing.T, ctx context.Context, eng *engine.Engine, kids int, running int64,
+) (h workflow.Handle[int], letGo func()) {
+	t.Helper()
+	gate := make(chan struct{})
+	f.gate.Store(&gate)
+	f.started.Store(0)
+	h, err := f.parent.Start(ctx, eng, kids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.told.until(t, ctx, "the children to start", func() bool { return f.started.Load() >= running })
+	return h, func() { close(gate) }
+}
+
+// TestCancelAndChildEndsTakeOneLockOrder: a cancel of a parent whose children end
+// at the same moment locks the tree bottom-up, as each child's end does. If the
+// cancel held the parent and the group row and then waited on a running child,
+// whose end holds the child and waits on the group row, Postgres would abort one
+// of the two. The test counts the deadlocks across rounds of such races.
 func TestCancelAndChildEndsTakeOneLockOrder(t *testing.T) {
 	dsn := enginetest.PostgresDSN(t)
 	const (
@@ -36,70 +79,34 @@ func TestCancelAndChildEndsTakeOneLockOrder(t *testing.T) {
 	defer cancel()
 	loc := e.Loc(t)
 	s := e.Open(t, loc)
-	db := s.DB()
-
-	var (
-		gate    atomic.Pointer[chan struct{}]
-		started atomic.Int64
-		told    bell
-	)
-	kid := workflow.Define("lo-kid", func(ctx workflow.Ctx, i int) (int, error) {
-		started.Add(1)
-		told.ring()
-		<-*gate.Load()
-		return i, nil
-	})
-	parent := workflow.Define("lo-parent", func(ctx workflow.Ctx, n int) (int, error) {
-		ins := make([]int, n)
-		for i := range ins {
-			ins[i] = i
-		}
-		g, err := workflow.Spawn(ctx, "kids", kid, ins)
-		if err != nil {
-			return 0, err
-		}
-		if _, err := workflow.Wait(ctx, "all", g.Done()); err != nil {
-			return 0, err
-		}
-		return n, nil
-	})
+	f := newHeldKids()
 	eng := engine.New(s.Backend(), engine.Poll(10*time.Millisecond))
 	w := eng.Worker(engine.Slots(slots))
-	if err := w.Register(parent, kid); err != nil {
+	if err := w.Register(f.parent, f.kid); err != nil {
 		t.Fatal(err)
 	}
 	runWorker(t, ctx, w)
 
 	before := enginetest.Deadlocks()
-
-	for r := 0; r < rounds; r++ {
-		g := make(chan struct{})
-		gate.Store(&g)
-		started.Store(0)
-		h, err := parent.Start(ctx, eng, kids)
-		if err != nil {
-			t.Fatal(err)
-		}
-		// most slots run a child; the rest of the children are queued
-		told.until(t, ctx, "the children to start", func() bool { return started.Load() >= slots-2 })
+	for r := range rounds {
+		h, letGo := f.start(t, ctx, eng, kids, slots-2) // most slots run a child; the rest of the children are queued
 		var wg sync.WaitGroup
-		wg.Add(2)
-		go func() { defer wg.Done(); close(g) }()
-		go func() {
-			defer wg.Done()
+		wg.Go(letGo)
+		wg.Go(func() {
 			if err := h.Cancel(ctx); err != nil {
 				t.Errorf("round %d: cancel: %v", r, err)
 			}
-		}()
+		})
 		wg.Wait()
 		until(t, ctx, "the parent to end", func() bool {
 			info, err := h.Info(ctx)
 			return err == nil && (info.Status == workflow.StatusCancelled || info.Status == workflow.StatusDone)
 		})
 	}
+	liveKids := "SELECT COUNT(*) FROM " + e.Table(loc, "runs") + " WHERE flow = 'lo-kid' AND status NOT IN ('done', 'cancelled')"
 	until(t, ctx, "every child to end: cancelled, or done when its end came first", func() bool {
 		var live int
-		err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+e.Table(loc, "runs")+" WHERE flow = 'lo-kid' AND status NOT IN ('done', 'cancelled')").Scan(&live)
+		err := s.DB().QueryRowContext(ctx, liveKids).Scan(&live)
 		return err == nil && live == 0
 	})
 	if got := enginetest.Deadlocks() - before; got != 0 {
@@ -131,7 +138,8 @@ func TestResetLocksBelowARunningChild(t *testing.T) {
 	if _, err := r.be.Settle(r.ctx, l.Lease, s); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.be.Settle(r.ctx, p.Lease, journal.Settlement{Run: p.Row.ID, Status: journal.RunFailed, Err: &journal.SavedError{Msg: "no"}}); err != nil {
+	failed := journal.Settlement{Run: p.Row.ID, Status: journal.RunFailed, Err: &journal.SavedError{Msg: "no"}}
+	if _, err := r.be.Settle(r.ctx, p.Lease, failed); err != nil {
 		t.Fatal(err)
 	}
 	lease, err := r.be.AcquireForOperator(r.ctx, p.Row.ID)
@@ -325,9 +333,10 @@ func TestEndIsReadAfterTheLock(t *testing.T) {
 	}
 	cancelled := make(chan error, 1)
 	go func() { _, err := r.be.Cancel(r.ctx, id); cancelled <- err }()
+	waiting := "SELECT COUNT(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%" + r.e.Table(r.loc, "runs") + "%'"
 	until(t, r.ctx, "the cancel to wait", func() bool {
 		var n int
-		err := r.s.DB().QueryRowContext(r.ctx, "SELECT COUNT(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%"+r.e.Table(r.loc, "runs")+"%'").Scan(&n)
+		err := r.s.DB().QueryRowContext(r.ctx, waiting).Scan(&n)
 		return err == nil && n > 0
 	})
 	waits, err := r.be.Now(r.ctx)
