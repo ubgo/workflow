@@ -95,6 +95,10 @@ type RetryOption struct{ p RetryPolicy }
 // flow's calls. A failed try is retried inside the call, under the same
 // CallKey, and the body sees only the last outcome. Without a policy a call
 // fails at its first failed try.
+//
+// A try that failed may have done its work: the reply was lost, or the codec could not
+// take the result. So give a policy to an action that sends its key, or whose work may
+// be done twice.
 func Retry(p RetryPolicy) RetryOption { return RetryOption{p} }
 
 func (o RetryOption) defineOpt(s *flowSettings) { s.retry = o.p }

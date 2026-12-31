@@ -28,7 +28,9 @@ var (
 	ErrTimeout = errors.New("workflow: timed out")
 	// ErrUnsaved: the work was done, and its result could not be saved. It may not
 	// encode, the codec may refuse it, or it is too big. The effect stands, so do not
-	// do the work again as if it had failed.
+	// do the work again as if it had failed. Only after a refusal of the codec, which
+	// may pass, does a Retry of the call try again first, like after any failed try: an
+	// action that sends no key then does its work twice.
 	ErrUnsaved = errors.New("workflow: the work was done and its result could not be saved")
 	// ErrNoDryRun: a rehearsal reached work that cannot be rehearsed.
 	ErrNoDryRun = errors.New("workflow: call cannot be dry-run")
