@@ -274,8 +274,7 @@ func (e *Engine) newRun(ctx context.Context, req workflow.StartRequest, origin s
 	if nr.InputFP, err = hostkit.Fingerprint(ctx, codec, scheme, req.Input); err != nil {
 		return backend.NewRun{}, err
 	}
-	info := journal.CodecInfo{Run: nr.ID, RunKey: req.Key, Flow: req.Flow, Payload: journal.PayloadInput, Labels: req.Labels}
-	if nr.Input, err = hostkit.Seal(ctx, codec, info, req.Input); err != nil {
+	if err := e.sealInput(ctx, &nr, req.Input); err != nil {
 		return backend.NewRun{}, err
 	}
 	if req.Signal != nil {
@@ -287,6 +286,15 @@ func (e *Engine) newRun(ctx context.Context, req workflow.StartRequest, origin s
 		nr.Signal = &rec
 	}
 	return nr, nil
+}
+
+// sealInput puts input on nr as the codec writes it. It comes after the
+// interceptors, since a codec may pick its key by the labels they settled; the
+// fingerprint needs no label and is made before them.
+func (e *Engine) sealInput(ctx context.Context, nr *backend.NewRun, input []byte) (err error) {
+	info := journal.CodecInfo{Run: nr.ID, RunKey: nr.Key, Flow: nr.Flow, Payload: journal.PayloadInput, Labels: nr.Labels}
+	nr.Input, err = hostkit.Seal(ctx, e.opt.codec, info, input)
+	return err
 }
 
 // schemeFor is the hash scheme an input is compared under: the scheme of the
@@ -351,45 +359,45 @@ func (e *Engine) intercepted(
 	return next(ctx, req)
 }
 
-// interceptChild passes one child start through the interceptors. The child
-// is created with its group, in one write, so an interceptor sees it as a
-// start whose ref is already known; what it may change is the child's
-// labels, source, queue and priority. A refusal fails the call that starts
-// it.
-func (e *Engine) interceptChild(ctx context.Context, nr *backend.NewRun, input []byte, parent workflow.RunRef) error {
-	if len(e.opt.startIntercept) == 0 {
-		return nil
-	}
-	req := workflow.StartRequest{
+// madeRequest is what the interceptors see of a run the library makes, a child
+// or a tick, whose NewRun is there before them.
+func madeRequest(nr *backend.NewRun, input []byte) workflow.StartRequest {
+	return workflow.StartRequest{
 		Flow:         nr.Flow,
 		Version:      nr.Version,
 		Input:        input,
 		Writer:       nr.Writer,
 		Key:          nr.Key,
+		At:           nr.DueAt,
 		Queue:        nr.Queue,
-		FlowDefaults: nr.FlowDefaults,
 		Priority:     nr.Priority,
 		Labels:       nr.Labels,
 		Source:       nr.Source,
-		Parent:       parent,
 		Limits:       nr.Limits,
+		FlowDefaults: nr.FlowDefaults,
 	}
-	passed := false
-	// a panic is the start's error: the pass gives the run back
-	err := guard("StartInterceptor", func() error {
-		// the library made the child key, so a source guard lets it pass
-		_, err := e.intercepted(ctx, req, seal.Library(nr.Dry), func(_ context.Context, r workflow.StartRequest, _ seal.Origin) (workflow.RunRef, error) {
+}
+
+// interceptMade passes such a run through the interceptors as req, puts what
+// they may change on nr, and then calls create, which answers the run's id. A
+// panic is an error that wraps errPanicked. reached says that create was
+// called; err is what the outermost interceptor returned, which need not be
+// what create did.
+func (e *Engine) interceptMade(
+	ctx context.Context, nr *backend.NewRun, req workflow.StartRequest, create func(context.Context) (workflow.RunID, error),
+) (reached bool, err error) {
+	err = guard("StartInterceptor", func() error {
+		// the library made the key, so a source guard lets the run pass
+		_, err := e.intercepted(ctx, req, seal.Library(nr.Dry), func(ctx context.Context, r workflow.StartRequest, _ seal.Origin) (workflow.RunRef, error) {
 			if err := e.reserved(r); err != nil {
 				return workflow.RunRef{}, err
 			}
-			passed = true
+			reached = true
 			nr.Labels, nr.Source, nr.Queue, nr.Priority = r.Labels, r.Source, r.Queue, r.Priority
-			return workflow.RunRef{Flow: nr.Flow, ID: nr.ID}, nil
+			id, err := create(ctx)
+			return workflow.RunRef{Flow: nr.Flow, ID: id}, err
 		})
 		return err
 	})
-	if err == nil && !passed {
-		err = fmt.Errorf("%w: a StartInterceptor returned without calling next for a child of %s", workflow.ErrMisuse, parent.ID)
-	}
-	return err
+	return reached, err
 }

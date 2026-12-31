@@ -12,7 +12,6 @@ import (
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/engine/internal/ticks"
 	"github.com/ubgo/workflow/internal/hostkit"
-	"github.com/ubgo/workflow/internal/seal"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -286,37 +285,18 @@ func (r *tickRefusal) Unwrap() error { return r.err }
 // returns after it.
 func (e *Engine) startTick(ctx context.Context, d workflow.ScheduleDef, t time.Time) (id workflow.RunID, existing bool, err error) {
 	nr, err := e.tickRun(ctx, d, t)
-	if err != nil || len(e.opt.startIntercept) == 0 {
-		if err != nil {
-			return "", false, err
-		}
+	if err != nil {
+		return "", false, err
+	}
+	if len(e.opt.startIntercept) == 0 {
 		return e.createTick(ctx, d, t, nr)
 	}
-	req := workflow.StartRequest{
-		Flow:     nr.Flow,
-		Input:    d.Input,
-		Writer:   nr.Writer,
-		Key:      nr.Key,
-		KeepKey:  true,
-		At:       nr.DueAt,
-		Queue:    nr.Queue,
-		Priority: nr.Priority,
-		Labels:   nr.Labels,
-		Source:   nr.Source,
-	}
-	reached := false
-	var made error // the tick's own result, once next is entered
-	err = guard("StartInterceptor", func() error {
-		_, err := e.intercepted(ctx, req, seal.Library(false), func(ctx context.Context, r workflow.StartRequest, _ seal.Origin) (workflow.RunRef, error) {
-			if err := e.reserved(r); err != nil {
-				return workflow.RunRef{}, err
-			}
-			reached = true
-			nr.Labels, nr.Source, nr.Queue, nr.Priority = r.Labels, r.Source, r.Queue, r.Priority
-			id, existing, made = e.createTick(ctx, d, t, nr)
-			return workflow.RunRef{Flow: nr.Flow, ID: id}, made
-		})
-		return err
+	req := madeRequest(&nr, d.Input)
+	req.KeepKey = true // a tick's key is kept, as every key of the library
+	var made error     // the tick's own result, once next is entered
+	reached, err := e.interceptMade(ctx, &nr, req, func(ctx context.Context) (workflow.RunID, error) {
+		id, existing, made = e.createTick(ctx, d, t, nr)
+		return id, made
 	})
 	switch {
 	case reached:
@@ -355,9 +335,7 @@ func (e *Engine) tickRun(ctx context.Context, d workflow.ScheduleDef, t time.Tim
 // createTick writes the run of one tick. A tick of a SkipIfRunning schedule
 // whose slot is held makes no run.
 func (e *Engine) createTick(ctx context.Context, d workflow.ScheduleDef, t time.Time, nr backend.NewRun) (workflow.RunID, bool, error) {
-	var err error
-	info := journal.CodecInfo{Run: nr.ID, RunKey: nr.Key, Flow: d.Flow, Payload: journal.PayloadInput, Labels: nr.Labels}
-	if nr.Input, err = hostkit.Seal(ctx, e.opt.codec, info, d.Input); err != nil {
+	if err := e.sealInput(ctx, &nr, d.Input); err != nil {
 		return "", false, err
 	}
 	if d.SkipIfRunning {

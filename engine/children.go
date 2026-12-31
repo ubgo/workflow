@@ -101,6 +101,23 @@ func (s *starter) cutOff(ctx context.Context, err error, made, all int) {
 	}
 }
 
+// interceptChild passes one child through the interceptors. The child is
+// created with its group, in one write, after all of them passed, so nothing is
+// made here and next answers the ref the child will have. What the interceptor
+// returns counts, also after next: refuses says when it is a no to the child.
+func (e *Engine) interceptChild(ctx context.Context, nr *backend.NewRun, input []byte, parent workflow.RunRef) error {
+	if len(e.opt.startIntercept) == 0 {
+		return nil
+	}
+	req := madeRequest(nr, input)
+	req.Parent = parent
+	reached, err := e.interceptMade(ctx, nr, req, func(context.Context) (workflow.RunID, error) { return nr.ID, nil })
+	if err == nil && !reached {
+		err = fmt.Errorf("%w: a StartInterceptor returned without calling next for a child of %s", workflow.ErrMisuse, parent.ID)
+	}
+	return err
+}
+
 // refuses reports whether an interceptor's error is its no to a child, which
 // then never starts: a panic, a stopped pass and an interceptor that broke its
 // contract (ErrMisuse) are not.
@@ -184,8 +201,7 @@ func (s *starter) child(ctx context.Context, req journal.SpawnRequest, i int, it
 		return nr, nil
 	}
 	// sealed last: a codec may pick its key by the labels the interceptors settled
-	info := journal.CodecInfo{Run: nr.ID, RunKey: it.Key, Flow: nr.Flow, Payload: journal.PayloadInput, Labels: nr.Labels}
-	if nr.Input, err = hostkit.Seal(ctx, codec, info, it.Input); err != nil {
+	if err := s.e.sealInput(ctx, &nr, it.Input); err != nil {
 		return backend.NewRun{}, err
 	}
 	return nr, nil
