@@ -78,41 +78,46 @@ func (u *unit) flowOf(c *ast.CallExpr) *flowDef {
 		}
 	}
 	for _, o := range opts {
-		oc, ok := astutil.Unparen(o).(*ast.CallExpr)
-		if !ok || u.callee(oc) == "" {
-			u.advise(o.Pos(), "the check cannot read this option, so a version, an upgrade or a signal in it is not checked: write it in the Define")
-			continue
-		}
-		switch u.callee(oc) {
-		case "Version":
-			if n, ok := u.constInt(oc.Args[0]); ok {
-				d.version = n
-			} else {
-				u.advise(oc.Args[0].Pos(), "the check cannot read this version, so it takes the flow for version 1: give Version a constant")
-			}
-		case "UpgradeFrom":
-			if n, ok := u.constInt(oc.Args[0]); ok {
-				d.upgrade = n
-			} else {
-				d.upgrade = 1
-				u.advise(oc.Args[0].Pos(), "the check cannot read this version, so it compares with every older one: give UpgradeFrom a constant")
-			}
-		case "ContinueFrom":
-			d.carries = true
-		case "JobRetry":
-			d.jobRetry = true
-		case "Retry":
-			d.retry = oc
-		case "Accepts":
-			for _, s := range oc.Args {
-				if sd, ok := u.signal(s); ok {
-					d.signals = append(d.signals, sd)
-				}
-			}
-		}
+		u.option(d, o)
 	}
 	u.flows = append(u.flows, d)
 	return d
+}
+
+// option reads one option of a Define or a Ref into its flow.
+func (u *unit) option(d *flowDef, o ast.Expr) {
+	oc, ok := astutil.Unparen(o).(*ast.CallExpr)
+	if !ok || u.callee(oc) == "" {
+		u.advise(o.Pos(), "the check cannot read this option, so a version, an upgrade or a signal in it is not checked: write it in the Define")
+		return
+	}
+	switch u.callee(oc) {
+	case "Version":
+		if n, ok := u.constInt(oc.Args[0]); ok {
+			d.version = n
+		} else {
+			u.advise(oc.Args[0].Pos(), "the check cannot read this version, so it takes the flow for version 1: give Version a constant")
+		}
+	case "UpgradeFrom":
+		if n, ok := u.constInt(oc.Args[0]); ok {
+			d.upgrade = n
+		} else {
+			d.upgrade = 1
+			u.advise(oc.Args[0].Pos(), "the check cannot read this version, so it compares with every older one: give UpgradeFrom a constant")
+		}
+	case "ContinueFrom":
+		d.carries = true
+	case "JobRetry":
+		d.jobRetry = true
+	case "Retry":
+		d.retry = oc
+	case "Accepts":
+		for _, s := range oc.Args {
+			if sd, ok := u.signal(s); ok {
+				d.signals = append(d.signals, sd)
+			}
+		}
+	}
 }
 
 // function finds the body a Define was given: a literal, or a function of the
@@ -155,6 +160,14 @@ func (u *unit) signal(e ast.Expr) (signalDef, bool) {
 		return signalDef{}, false
 	}
 	s := signalDef{name: types.ExprString(e), typ: n.TypeArgs().At(0)}
+	if name, ok := u.signalName(e); ok {
+		s.name = name
+	}
+	return s, true
+}
+
+// signalName is the constant name NewSignal gives a package's variable.
+func (u *unit) signalName(e ast.Expr) (name string, ok bool) {
 	var obj types.Object
 	switch x := astutil.Unparen(e).(type) {
 	case *ast.Ident:
@@ -162,20 +175,23 @@ func (u *unit) signal(e ast.Expr) (signalDef, bool) {
 	case *ast.SelectorExpr:
 		obj = u.info.Uses[x.Sel]
 	}
+	if obj == nil {
+		return "", false
+	}
 	for _, f := range u.files {
 		ast.Inspect(f, func(n ast.Node) bool {
-			v, ok := n.(*ast.ValueSpec)
-			if !ok {
+			v, isVar := n.(*ast.ValueSpec)
+			if !isVar {
 				return true
 			}
-			for i, id := range v.Names {
-				if i >= len(v.Values) || u.info.Defs[id] != obj || obj == nil {
+			for i, value := range v.Values {
+				if i >= len(v.Names) || u.info.Defs[v.Names[i]] != obj {
 					continue
 				}
-				eachCall(v.Values[i], func(c *ast.CallExpr) bool {
+				eachCall(value, func(c *ast.CallExpr) bool {
 					if u.callee(c) == "NewSignal" {
-						if name, ok := u.constString(c.Args[0]); ok {
-							s.name = name
+						if text, constant := u.constString(c.Args[0]); constant {
+							name, ok = text, true
 						}
 					}
 					return true
@@ -184,7 +200,7 @@ func (u *unit) signal(e ast.Expr) (signalDef, bool) {
 			return true
 		})
 	}
-	return s, true
+	return name, ok
 }
 
 // flowNamed resolves the flow a Call, Spawn or Schedule names. A flow of

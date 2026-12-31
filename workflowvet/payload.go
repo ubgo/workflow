@@ -164,21 +164,7 @@ func flowTypes(t types.Type) (in, out types.Type, ok bool) {
 // feeding finds the calls whose result is handed whole to another call's
 // input, where a field added to it changes that call's saved bytes.
 func (u *unit) feeding(body ast.Node) map[*ast.CallExpr]bool {
-	from := map[types.Object]*ast.CallExpr{}
-	ast.Inspect(body, func(n ast.Node) bool {
-		a, ok := n.(*ast.AssignStmt)
-		if !ok || len(a.Rhs) != 1 {
-			return true
-		}
-		c, ok := astutil.Unparen(a.Rhs[0]).(*ast.CallExpr)
-		if !ok || u.saved(c) == "" {
-			return true
-		}
-		if id, ok := a.Lhs[0].(*ast.Ident); ok {
-			from[u.object(id)] = c
-		}
-		return true
-	})
+	from := u.resultVars(body)
 	out := map[*ast.CallExpr]bool{}
 	eachCall(body, func(c *ast.CallExpr) bool {
 		switch u.saved(c) {
@@ -205,4 +191,24 @@ func (u *unit) feeding(body ast.Node) map[*ast.CallExpr]bool {
 		return true
 	})
 	return out
+}
+
+// resultVars are the variables that hold a saved call's result, each with its call.
+func (u *unit) resultVars(body ast.Node) map[types.Object]*ast.CallExpr {
+	from := map[types.Object]*ast.CallExpr{}
+	ast.Inspect(body, func(n ast.Node) bool {
+		a, ok := n.(*ast.AssignStmt)
+		if !ok || len(a.Rhs) != 1 {
+			return true
+		}
+		c, ok := astutil.Unparen(a.Rhs[0]).(*ast.CallExpr)
+		if !ok || u.saved(c) == "" {
+			return true
+		}
+		if id, ok := a.Lhs[0].(*ast.Ident); ok {
+			from[u.object(id)] = c
+		}
+		return true
+	})
+	return from
 }

@@ -25,29 +25,35 @@ func (u *unit) defers(body ast.Node) {
 					around = l.Body
 				}
 			}
-			pauses, onlyFailed := u.makesCall(around), u.afterFailure(n.Call)
-			ast.Inspect(n.Call, func(n ast.Node) bool {
-				if onlyFailed[n] {
-					return false
-				}
-				c, ok := n.(*ast.CallExpr)
-				if !ok {
-					return true
-				}
-				if u.callee(c) != "" {
-					return false // a saved call in a defer runs once
-				}
-				sig, ok := types.Unalias(u.info.TypeOf(c.Fun)).(*types.Signature)
-				if ok && sig.Params().Len() > 0 && isStdContext(sig.Params().At(0).Type()) || pauses && hasEffect(typeutil.StaticCallee(u.info, c)) {
-					u.advise(c.Pos(), "a side effect in a defer runs every time the run pauses: make it a saved call, which runs once")
-				}
-				return true
-			})
+			u.deferred(n.Call, u.makesCall(around))
 			return false
 		case *ast.BlockStmt:
 			u.locks(n.List)
 		case *ast.CaseClause:
 			u.locks(n.Body)
+		}
+		return true
+	})
+}
+
+// deferred finds the side effects in one defer. Where the function around it
+// pauses, those of the standard library that take no context count too.
+func (u *unit) deferred(call *ast.CallExpr, pauses bool) {
+	onlyFailed := u.afterFailure(call)
+	ast.Inspect(call, func(n ast.Node) bool {
+		if onlyFailed[n] {
+			return false
+		}
+		c, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		if u.callee(c) != "" {
+			return false // a saved call in a defer runs once
+		}
+		sig, ok := types.Unalias(u.info.TypeOf(c.Fun)).(*types.Signature)
+		if ok && sig.Params().Len() > 0 && isStdContext(sig.Params().At(0).Type()) || pauses && hasEffect(typeutil.StaticCallee(u.info, c)) {
+			u.advise(c.Pos(), "a side effect in a defer runs every time the run pauses: make it a saved call, which runs once")
 		}
 		return true
 	})

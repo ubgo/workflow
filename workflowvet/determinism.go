@@ -15,42 +15,59 @@ func (u *unit) determinism(body ast.Node) {
 	u.flowCode(body, func(n ast.Node, stack []ast.Node) bool {
 		switch n := n.(type) {
 		case *ast.CallExpr:
-			f, _ := typeutil.Callee(u.info, n).(*types.Func)
-			if what := changes(f); what != "" {
-				u.advise(n.Pos(), "a flow body reads "+what+" ("+f.Pkg().Name()+"."+f.Name()+"), which differs on its next pass: read it inside workflow.Run")
-			} else if what, by := u.changesInside(f, map[*types.Func]bool{}); what != "" {
-				u.advise(n.Pos(), "a flow body reads "+what+" ("+by+", through "+f.Name()+"), which differs on its next pass: read it inside workflow.Run")
-			}
+			u.changingCall(n)
 		case *ast.RangeStmt:
 			if u.unordered(n.X) && u.makesCall(n.Body) {
 				u.advise(n.Pos(), "saved calls made while ranging over a map come in another order on the next pass: sort the keys first")
 			}
 		case *ast.SelectorExpr: // a clock kept as a value, or a field of a package variable
-			if f, ok := u.info.Uses[n.Sel].(*types.Func); ok && !called(n, stack) {
-				if what := changes(f); what != "" {
-					u.advise(n.Pos(), "a flow body uses "+f.Pkg().Name()+"."+f.Name()+" as a value, and "+what+" differs on its next pass: read it inside workflow.Run")
-				}
-				return true
-			}
-			id := rootIdent(n)
-			if f, ok := u.info.Uses[n.Sel].(*types.Var); !ok || !f.IsField() || id == nil || assigned(n, stack) {
-				return true
-			}
-			if v, ok := u.info.Uses[id].(*types.Var); ok && v.Parent() == u.pkg.Scope() && basic(u.info.TypeOf(n)) {
-				u.advise(n.Pos(), "a flow body reads the package variable "+types.ExprString(n)+", which may change while a run waits: read it inside workflow.Run, or make it a constant")
-				return false
-			}
+			return u.changingField(n, stack)
 		case *ast.Ident:
-			v, ok := u.info.Uses[n].(*types.Var)
-			if !ok || v.Pkg() == nil || v.Parent() != v.Pkg().Scope() {
-				return true
-			}
-			if b, ok := v.Type().Underlying().(*types.Basic); ok && b.Kind() != types.Invalid && !assigned(n, stack) {
-				u.advise(n.Pos(), "a flow body reads the package variable "+v.Name()+", which may change while a run waits: read it inside workflow.Run, or make it a constant")
-			}
+			u.changingVar(n, stack)
 		}
 		return true
 	})
+}
+
+// changingCall tells of a call that reads what may differ on the next pass.
+func (u *unit) changingCall(n *ast.CallExpr) {
+	f, _ := typeutil.Callee(u.info, n).(*types.Func)
+	if what := changes(f); what != "" {
+		u.advise(n.Pos(), "a flow body reads "+what+" ("+f.Pkg().Name()+"."+f.Name()+"), which differs on its next pass: read it inside workflow.Run")
+	} else if what, by := u.changesInside(f, map[*types.Func]bool{}); what != "" {
+		u.advise(n.Pos(), "a flow body reads "+what+" ("+by+", through "+f.Name()+"), which differs on its next pass: read it inside workflow.Run")
+	}
+}
+
+// changingField tells of such a function used as a value, and of a field of a
+// package variable. It reports whether to look inside the expression too.
+func (u *unit) changingField(n *ast.SelectorExpr, stack []ast.Node) bool {
+	if f, ok := u.info.Uses[n.Sel].(*types.Func); ok && !called(n, stack) {
+		if what := changes(f); what != "" {
+			u.advise(n.Pos(), "a flow body uses "+f.Pkg().Name()+"."+f.Name()+" as a value, and "+what+" differs on its next pass: read it inside workflow.Run")
+		}
+		return true
+	}
+	id := rootIdent(n)
+	if f, ok := u.info.Uses[n.Sel].(*types.Var); !ok || !f.IsField() || id == nil || assigned(n, stack) {
+		return true
+	}
+	if v, ok := u.info.Uses[id].(*types.Var); ok && v.Parent() == u.pkg.Scope() && basic(u.info.TypeOf(n)) {
+		u.advise(n.Pos(), "a flow body reads the package variable "+types.ExprString(n)+", which may change while a run waits: read it inside workflow.Run, or make it a constant")
+		return false
+	}
+	return true
+}
+
+// changingVar tells of a package variable that is read.
+func (u *unit) changingVar(n *ast.Ident, stack []ast.Node) {
+	v, ok := u.info.Uses[n].(*types.Var)
+	if !ok || v.Pkg() == nil || v.Parent() != v.Pkg().Scope() {
+		return
+	}
+	if b, ok := v.Type().Underlying().(*types.Basic); ok && b.Kind() != types.Invalid && !assigned(n, stack) {
+		u.advise(n.Pos(), "a flow body reads the package variable "+v.Name()+", which may change while a run waits: read it inside workflow.Run, or make it a constant")
+	}
 }
 
 // changing are the functions whose answer differs between two passes.

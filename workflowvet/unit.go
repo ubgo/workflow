@@ -33,18 +33,7 @@ func (u *unit) index() {
 	u.byVar, u.funcs = map[types.Object]*flowDef{}, map[types.Object]*ast.FuncDecl{}
 	u.accept = map[sourceLine]map[string]bool{}
 	for _, f := range u.files {
-		for _, g := range f.Comments {
-			for _, c := range g.List {
-				mark, ok := strings.CutPrefix(c.Text, "//workflowvet:")
-				if !ok {
-					continue
-				}
-				name, _, _ := strings.Cut(mark, " ")
-				p := u.fset.Position(c.Pos())
-				u.mark(p.Filename, p.Line, name)
-				u.mark(p.Filename, p.Line+1, name) // on its own line, it covers the next one
-			}
-		}
+		u.marks(f)
 		for _, d := range f.Decls {
 			if fd, ok := d.(*ast.FuncDecl); ok {
 				u.funcs[u.info.Defs[fd.Name]] = fd
@@ -63,11 +52,7 @@ func (u *unit) index() {
 			case *ast.AssignStmt:
 				for i, v := range n.Rhs {
 					if id, ok := n.Lhs[min(i, len(n.Lhs)-1)].(*ast.Ident); ok && len(n.Lhs) == len(n.Rhs) {
-						obj := u.info.Defs[id]
-						if obj == nil {
-							obj = u.info.Uses[id]
-						}
-						u.define(obj, v)
+						u.define(u.object(id), v)
 					}
 				}
 			case *ast.CallExpr:
@@ -77,13 +62,30 @@ func (u *unit) index() {
 		})
 	}
 	for _, d := range u.flows {
-		if d.body != nil {
-			for _, n := range u.reach(d.body) {
-				eachCall(n, func(c *ast.CallExpr) bool {
-					d.continues = d.continues || u.callee(c) == "ContinueAsNew"
-					return true
-				})
+		if d.body == nil {
+			continue
+		}
+		for _, n := range u.reach(d.body) {
+			eachCall(n, func(c *ast.CallExpr) bool {
+				d.continues = d.continues || u.callee(c) == "ContinueAsNew"
+				return true
+			})
+		}
+	}
+}
+
+// marks reads the //workflowvet: comments of a file.
+func (u *unit) marks(f *ast.File) {
+	for _, g := range f.Comments {
+		for _, c := range g.List {
+			mark, ok := strings.CutPrefix(c.Text, "//workflowvet:")
+			if !ok {
+				continue
 			}
+			name, _, _ := strings.Cut(mark, " ")
+			p := u.fset.Position(c.Pos())
+			u.mark(p.Filename, p.Line, name)
+			u.mark(p.Filename, p.Line+1, name) // on its own line, it covers the next one
 		}
 	}
 }
