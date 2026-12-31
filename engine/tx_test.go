@@ -164,9 +164,9 @@ func TestNotifierWakes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(50 * time.Millisecond) // nothing tells of a claim that does not come: a worker that needs no wake takes the run in this time
-	if st := r.status(h.Ref()); st != workflow.StatusQueued {
-		t.Fatalf("claimed with no wake: %v; calls %d; log %s", st, be.calls.Load(), r.log.String())
+	// its loop waits, for a wake or for its poll on the clock that stands still, and none has come: this run is no news to it
+	if st, n, polls := r.status(h.Ref()), engine.Looking(r.eng), r.fk.Pending(); st != workflow.StatusQueued || n != 0 || polls != 1 {
+		t.Fatalf("claimed with no wake, or about to: %v, %d workers looking, %d polls; calls %d; log %s", st, n, polls, be.calls.Load(), r.log.String())
 	}
 	(*be.wake.Load())()
 	r.eventually("the run done after the notifier's wake", func() bool { return r.status(h.Ref()) == workflow.StatusDone })

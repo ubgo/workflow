@@ -38,10 +38,10 @@ func TestIdleOverSeveralWorkers(t *testing.T) {
 	for _, servesNextFirst := range []bool{true, false} {
 		r, b := newLooksRig(t)
 		var done atomic.Bool
-		var asked toldFlag
+		asked := make(chan struct{})
 		// Idle was asked, and each worker looked a few times since: an Idle that
 		// does not see the work under way has returned, or taken a worker for quiet.
-		looked := func(c context.Context) { within(r.ctx, waitMax, asked.Load); b.more(c, 3, "n", "n/2") }
+		looked := func(c context.Context) { hold(t, asked); b.more(c, 3, "n", "n/2") }
 		next := workflow.Define("next", func(ctx workflow.Ctx, _ string) (string, error) {
 			return workflow.Run(ctx, "s", func(c context.Context) (string, error) {
 				looked(c)
@@ -66,7 +66,7 @@ func TestIdleOverSeveralWorkers(t *testing.T) {
 		if _, err := first.Start(r.ctx, r.eng, "x"); err != nil {
 			t.Fatal(err)
 		}
-		asked.Store(true)
+		close(asked)
 		r.idle(r.eng)
 		if !done.Load() {
 			t.Errorf("next served first %v: Idle returned with work due or executing", servesNextFirst)
@@ -165,12 +165,11 @@ func TestIdleWaitsOutAFailedTick(t *testing.T) {
 
 // Once Idle returned on a fake clock no worker looks for work by itself: a
 // clock moved then never jumps past a claim under way, which would take the
-// lease of the run it claims with it and leave that run running.
+// lease of the run it claims with it and leave that run running. A look that is
+// still to come would not have begun yet, so the workers' own state is read too.
 func TestIdleLeavesNoLookUnderWay(t *testing.T) {
 	for _, workers := range []int{1, 3} {
 		r := newFakeRig(t)
-		b := &looks{Backend: r.be}
-		r.eng = engine.New(b, engine.Clock(r.fk), logTo(r.log))
 		fl := tickFlow("still")
 		for range workers {
 			r.worker(r.eng, defs(fl))
@@ -180,10 +179,8 @@ func TestIdleLeavesNoLookUnderWay(t *testing.T) {
 				t.Fatal(err)
 			}
 			r.idle(r.eng)
-			n := b.begun.Load()
-			time.Sleep(time.Millisecond) // nothing tells of a look that does not come: one left behind begins in this time
-			if more := b.begun.Load() - n; more != 0 {
-				t.Fatalf("%d workers, call %d: %d looks began after Idle returned", workers, i, more)
+			if n, polls := engine.Looking(r.eng), r.fk.Pending(); n != 0 || polls != workers {
+				t.Fatalf("%d workers, call %d: %d of them look, or are about to, after Idle returned, and %d wait for a poll", workers, i, n, polls)
 			}
 		}
 	}
@@ -211,12 +208,12 @@ func TestIdleAfterAPassThatWasRunning(t *testing.T) {
 	r.eng = engine.New(b, engine.Poll(5*time.Millisecond), logTo(r.log), engine.Node("n"))
 	entered := make(chan struct{})
 	var done atomic.Bool
-	var asked toldFlag
+	asked := make(chan struct{})
 	next := workflow.Define("next", func(workflow.Ctx, string) (string, error) { done.Store(true); return "", nil })
 	first := workflow.Define("first", func(ctx workflow.Ctx, _ string) (string, error) {
 		return workflow.Run(ctx, "s", func(c context.Context) (string, error) {
 			close(entered)
-			within(r.ctx, waitMax, asked.Load)
+			hold(t, asked)
 			b.more(c, 3, "n", "n/2") // Idle was asked, and has found next's worker quiet
 			b.slow.Store(true)
 			_, err := next.Start(c, r.eng, "x")
@@ -229,7 +226,7 @@ func TestIdleAfterAPassThatWasRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 	recv(t, entered, "the step")
-	asked.Store(true)
+	close(asked)
 	r.idle(r.eng)
 	if !done.Load() {
 		t.Error("Idle returned while the run the pass started was due")

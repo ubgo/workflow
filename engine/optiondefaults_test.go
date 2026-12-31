@@ -1,15 +1,94 @@
 package engine
 
 import (
+	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 )
+
+// Looking counts the workers of e that look for work, or that will without a new
+// wake, a new slot or a timer: the ones whose loop is not parked, or is parked
+// and was woken since its look began. For a test that says no look comes.
+func Looking(e *Engine) (n int) {
+	e.mu.Lock()
+	ws := slices.Clone(e.workers)
+	e.mu.Unlock()
+	for _, w := range ws {
+		w.mu.Lock()
+		if !w.state.parked || w.state.sawWake != e.wake.count() || w.state.sawFreed != w.freed.count() {
+			n++
+		}
+		w.mu.Unlock()
+	}
+	return n
+}
+
+// closed is a poll that has come.
+func closed() <-chan time.Time {
+	c := make(chan time.Time)
+	close(c)
+	return c
+}
+
+// A caller that waits for a run hears of every change in the process. The longer
+// it waited, the longer it puts off its next look, up to 50 ms.
+func TestAWaitPutsOffItsLooksUpToACap(t *testing.T) {
+	for waited, want := range map[time.Duration]time.Duration{
+		0: 0, 80 * time.Millisecond: 10 * time.Millisecond, 400 * time.Millisecond: 50 * time.Millisecond, time.Hour: 50 * time.Millisecond,
+	} {
+		if got := lookGap(waited); got != want {
+			t.Errorf("after %v: %v, want %v", waited, got, want)
+		}
+	}
+}
+
+// The pause before a look put off ends at the poll, just before the caller's
+// deadline, and with the caller's ctx, whichever comes first.
+func TestThePauseBeforeALookEndsEarly(t *testing.T) {
+	why := errors.New("the caller left")
+	left, leave := context.WithCancelCause(t.Context())
+	leave(why)
+	soon, cancel := context.WithDeadline(t.Context(), time.Now().Add(time.Hour))
+	defer cancel()
+	for name, c := range map[string]struct {
+		ctx  context.Context
+		d    time.Duration
+		poll <-chan time.Time
+		want error
+	}{
+		"at the poll":                        {ctx: t.Context(), d: time.Hour, poll: closed()},
+		"at the last look":                   {ctx: atItsEnd{soon}, d: time.Hour},
+		"with the ctx":                       {ctx: left, d: time.Hour, want: why},
+		"at once, with no time left to wait": {ctx: t.Context()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ended := make(chan error, 1)
+			go func() { ended <- pause(c.ctx, c.d, c.poll) }()
+			select {
+			case err := <-ended:
+				if !errors.Is(err, c.want) {
+					t.Errorf("the pause ended with %v, want %v", err, c.want)
+				}
+			case <-time.After(30 * time.Second):
+				t.Error("the pause did not end")
+			}
+		})
+	}
+}
+
+// atItsEnd is a ctx whose deadline is as near as the last look before it.
+type atItsEnd struct{ context.Context }
+
+func (atItsEnd) Deadline() (time.Time, bool) { return time.Now().Add(lastLook), true }
 
 // zeroOptions gives each option that takes a number its zero and a negative
 // value. An app passes its own settings through, and one that is not set is 0.
