@@ -216,7 +216,7 @@ func TestWhatAnInterceptorChangesOfAMadeRun(t *testing.T) {
 // says what then becomes of a child, and how many runs a tick makes.
 var brokenNext = map[string]struct {
 	does    workflow.StartInterceptor
-	refused bool // the child is refused; else it runs, in the next pass if not in this one
+	refused bool // there is no child, and its parent fails; else it runs, in the next pass if not in this one
 	ticks   int
 }{
 	"does not call next": {func(context.Context, workflow.StartRequest, startNext) (workflow.RunRef, error) {
@@ -261,9 +261,9 @@ func firstOf(flow string, does workflow.StartInterceptor) engine.Option {
 	})
 }
 
-// A child is refused by any error of the interceptor, also one after next; a
-// panic, and an interceptor that forgets next, give the parent back, and the next
-// pass starts the child.
+// A child is refused by any error of the interceptor, also one after next. An
+// interceptor that forgets next stops the parent, and no child exists. A panic gives
+// the parent back, and the next pass starts the child.
 func TestChildOfABrokenInterceptor(t *testing.T) {
 	for name, c := range brokenNext {
 		t.Run(name, func(t *testing.T) {
