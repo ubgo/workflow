@@ -92,11 +92,12 @@ tasks:
 
   # shapes_test.go is the body of a test it generates and runs by itself, onsql's
   # memory.go stands in for the memory package there, and a guide shows openPostgres.
+  # An Example that needs a server has no "// Output:", so nothing runs it.
   lint:
     desc: Fail on what staticcheck finds, and on a function nothing reaches, tests included
     cmds:
       - go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 {{.MODS}}
-      - 'out=$(go run golang.org/x/tools/cmd/deadcode@v0.54.0 -test {{.MODS}}) || exit 1; out=$(echo "$out" | grep -vE "^shapes_test.go:|^sqlstore/enginetest/onsql/memory.go:|: openPostgres$" || true); [ -z "$out" ] || { echo "$out"; exit 1; }'
+      - 'out=$(go run golang.org/x/tools/cmd/deadcode@v0.54.0 -test {{.MODS}}) || exit 1; out=$(echo "$out" | grep -vE "^shapes_test.go:|^sqlstore/enginetest/onsql/memory.go:|: openPostgres$|(^|/)example_test\.go:.*: unreachable func: Example" || true); [ -z "$out" ] || { echo "$out"; exit 1; }'
 
   fmt:
     desc: Format every Go file with the gofmt of the Go release go.work pins
