@@ -120,7 +120,8 @@ func takeBack(t *testing.T, be backend.Backend, outlast func(workflow.RunRef), o
 		return workflow.Define(name, func(workflow.Ctx, int) (int, error) { return 1, nil })
 	}
 	mine, theirs := quick("mine"), quick("theirs")
-	eng, other := engine.New(be, append(slices.Clone(opts), engine.Node("old"))...), engine.New(be, append(slices.Clone(opts), engine.Node("other"))...)
+	claims := &claims{Backend: be, none: make(chan struct{})}
+	eng, other := engine.New(claims, append(slices.Clone(opts), engine.Node("old"))...), engine.New(be, append(slices.Clone(opts), engine.Node("other"))...)
 	run := func(w *engine.Worker) chan error {
 		ended := make(chan error, 1)
 		go func() { ended <- w.Start(ctx) }()
@@ -150,12 +151,14 @@ func takeBack(t *testing.T, be backend.Backend, outlast func(workflow.RunRef), o
 	long := start(slow, eng)
 	<-entered
 	drained := make(chan error, 1)
-	noEnd := &askedCtx{Context: context.Background(), asked: make(chan struct{})}
-	go func() { drained <- first.Drain(noEnd) }()
-	<-noEnd.asked                                         // from here on the worker begins no claim
-	done("the other process's run", start(theirs, other)) // and one it had begun is over
+	go func() { drained <- first.Drain(context.Background()) }()
+	select {
+	case <-claims.none: // the worker asks for no run any more, and the claims before that are over
+	case <-ctx.Done():
+		t.Fatal("a worker that drains still asks for runs")
+	}
 	next := start(mine, eng)
-	done("the other process's second run", start(theirs, other))
+	done("the other process's run", start(theirs, other))
 	if s := status(long); s != journal.RunRunning {
 		t.Errorf("the running step's run is %s while its worker drains, want running", s)
 	}
@@ -177,16 +180,20 @@ func takeBack(t *testing.T, be backend.Backend, outlast func(workflow.RunRef), o
 	no("the other process's worker", <-peerEnd)
 }
 
-// askedCtx never ends, and says when it is first asked whether it did: Drain
-// asks once it has stopped the claims.
-type askedCtx struct {
-	context.Context
-	once  sync.Once
-	asked chan struct{}
+// claims is a backend that says when a claim asks for no run, as those of a worker with
+// free slots do once it drains. Its worker makes one claim after the other, so no
+// earlier one is under way by then. It has no optional ability.
+type claims struct {
+	backend.Backend
+	once sync.Once
+	none chan struct{}
 }
 
-// Done tells that it was asked, and never ends.
-func (c *askedCtx) Done() <-chan struct{} {
-	c.once.Do(func() { close(c.asked) })
-	return nil
+// Claim is the Claim of the backend. It closes none before the first that asks for
+// no run.
+func (c *claims) Claim(ctx context.Context, req backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
+	if req.Max == 0 {
+		c.once.Do(func() { close(c.none) })
+	}
+	return c.Backend.Claim(ctx, req)
 }
