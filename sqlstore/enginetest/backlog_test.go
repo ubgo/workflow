@@ -14,6 +14,94 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
+// accountRuns are runs of accounts under limits, beside which one worker with one
+// free slot takes its turns.
+type accountRuns struct {
+	t    *testing.T
+	ctx  context.Context
+	be   *sqlstore.Backend
+	keys func(account string) []journal.LimitKey
+}
+
+// start makes n runs of an account, and returns the last one's ID.
+func (r *accountRuns) start(account string, n int) (last workflow.RunID) {
+	r.t.Helper()
+	for ; n > 0; n -= 1_000 {
+		runs := make([]backend.NewRun, min(n, 1_000))
+		for i := range runs {
+			runs[i] = queuedRun("backlog", "sha256")
+			runs[i].Limits = r.keys(account)
+			last = runs[i].ID
+		}
+		if _, err := r.be.Create(r.ctx, runs...); err != nil {
+			r.t.Fatal(err)
+		}
+	}
+	return last
+}
+
+// turn is a claim of one run, and its admission. ofB is the run of account b.
+func (r *accountRuns) turn(ofB workflow.RunID) (c backend.Claimed, admitted bool) {
+	r.t.Helper()
+	req := claimOf("backlog", 1)
+	req.Lease = time.Hour // the long line takes minutes to write
+	cs, _, err := r.be.Claim(r.ctx, req)
+	if err != nil || len(cs) != 1 {
+		r.t.Fatalf("claimed %d runs (%v), want 1", len(cs), err)
+	}
+	account := "a"
+	if cs[0].Row.ID == ofB {
+		account = "b"
+	}
+	admitted, _, err = r.be.Admit(r.ctx, backend.Admission{Run: cs[0].Row.ID, Lease: cs[0].Lease, Keys: r.keys(account)})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return cs[0], admitted
+}
+
+// turnsUntil takes turns until ofB is admitted, which must be within most of
+// them and before any other run is.
+func (r *accountRuns) turnsUntil(ofB workflow.RunID, waiting, most int) {
+	r.t.Helper()
+	began := time.Now()
+	for claims := 1; ; claims++ {
+		c, admitted := r.turn(ofB)
+		if c.Row.ID == ofB && admitted {
+			r.t.Logf("%d waiting: b's run began at claim %d, after %s", waiting, claims, time.Since(began).Round(time.Millisecond))
+			return
+		}
+		if claims == most || admitted {
+			r.t.Fatalf("%d waiting: after %d claims b's run has not begun (admitted %v)", waiting, claims, admitted)
+		}
+	}
+}
+
+// retryLater puts the run that holds the slot back for an hour, as a job's retry
+// does. It keeps the slot.
+func (r *accountRuns) retryLater(holder backend.Claimed) {
+	r.t.Helper()
+	again := journal.Settlement{Run: holder.Row.ID, Status: journal.RunQueued, DueAt: time.Now().Add(time.Hour)}
+	if _, err := r.be.Settle(r.ctx, holder.Lease, again); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// pausedQueue makes 50 runs of a queue, and pauses it.
+func (r *accountRuns) pausedQueue(backend.Claimed) {
+	r.t.Helper()
+	for range 50 {
+		nr := queuedRun("backlog", "sha256")
+		nr.Queue = "shut"
+		if _, err := r.be.Create(r.ctx, nr); err != nil {
+			r.t.Fatal(err)
+		}
+	}
+	if err := r.be.SetPaused(r.ctx, backend.PauseTarget{Queue: "shut"}, true); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
 // TestABacklogHidesNoOtherKey: account a has a long line of runs under a limit
 // of one, and account b one run behind them. A worker with one free slot gets
 // to b's run after a few claims, however long the line is: a refusal sets
@@ -24,92 +112,126 @@ func TestABacklogHidesNoOtherKey(t *testing.T) {
 	if os.Getenv(envMeasure) != "" {
 		n = 100_000
 	}
-	accounts := func(a string) []journal.LimitKey { return []journal.LimitKey{{Key: "account:" + a, Max: 1}} }
+	oneKey := func(account string) []journal.LimitKey {
+		return []journal.LimitKey{{Key: "account:" + account, Max: 1}}
+	}
+	twoKeys := func(account string) []journal.LimitKey {
+		return append(oneKey(account), journal.LimitKey{Key: "all", Max: 5})
+	}
 	for _, c := range []struct {
 		name  string
-		keys  func(a string) []journal.LimitKey
-		setUp func(t *testing.T, ctx context.Context, be backend.Backend, first backend.Claimed)
+		keys  func(account string) []journal.LimitKey
+		setUp func(r *accountRuns, holder backend.Claimed)
 	}{
-		{"one key", accounts, nil},
-		{"two keys", func(a string) []journal.LimitKey {
-			return append(accounts(a), journal.LimitKey{Key: "all", Max: 5})
-		}, nil},
-		{"the slot is held between two tries", accounts, func(t *testing.T, ctx context.Context, be backend.Backend, first backend.Claimed) { // a job's retry
-			if _, err := be.Settle(ctx, first.Lease, journal.Settlement{Run: first.Row.ID, Status: journal.RunQueued, DueAt: time.Now().Add(time.Hour)}); err != nil {
-				t.Fatal(err)
-			}
-		}},
-		{"beside a paused queue", accounts, func(t *testing.T, ctx context.Context, be backend.Backend, _ backend.Claimed) {
-			for range 50 {
-				nr := queuedRun("backlog", "sha256")
-				nr.Queue = "shut"
-				if _, err := be.Create(ctx, nr); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if err := be.(backend.Pauser).SetPaused(ctx, backend.PauseTarget{Queue: "shut"}, true); err != nil {
-				t.Fatal(err)
-			}
-		}},
+		{"one key", oneKey, nil},
+		{"two keys", twoKeys, nil},
+		{"the slot is held between two tries", oneKey, (*accountRuns).retryLater},
+		{"beside a paused queue", oneKey, (*accountRuns).pausedQueue},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 				defer cancel()
-				be := e.Open(t, e.Loc(t)).Backend()
-				start := func(a string, n int) (last workflow.RunID) {
-					for ; n > 0; n -= 1_000 {
-						nrs := make([]backend.NewRun, min(n, 1_000))
-						for i := range nrs {
-							nrs[i] = queuedRun("backlog", "sha256")
-							nrs[i].Limits = c.keys(a)
-							last = nrs[i].ID
-						}
-						if _, err := be.Create(ctx, nrs...); err != nil {
-							t.Fatal(err)
-						}
-					}
-					return last
-				}
-				turn := func(b workflow.RunID) (cl backend.Claimed, ok bool) { // a claim of one run, and its admission
-					req := claimOf("backlog", 1)
-					req.Lease = time.Hour // the long line takes minutes to write
-					cs, _, err := be.Claim(ctx, req)
-					if err != nil || len(cs) != 1 {
-						t.Fatalf("claimed %d runs (%v), want 1", len(cs), err)
-					}
-					a := "a"
-					if cs[0].Row.ID == b {
-						a = "b"
-					}
-					if ok, _, err = be.Admit(ctx, backend.Admission{Run: cs[0].Row.ID, Lease: cs[0].Lease, Keys: c.keys(a)}); err != nil {
-						t.Fatal(err)
-					}
-					return cs[0], ok
-				}
-				start("a", 1)
-				first, ok := turn("")
-				if !ok {
+				r := &accountRuns{t: t, ctx: ctx, be: e.Open(t, e.Loc(t)).Backend(), keys: c.keys}
+				r.start("a", 1)
+				holder, admitted := r.turn("")
+				if !admitted {
 					t.Fatal("the first run of a was refused")
 				}
 				if c.setUp != nil {
-					c.setUp(t, ctx, be, first)
+					c.setUp(r, holder)
 				}
-				start("a", n)
-				b := start("b", 1)
-				began, most := time.Now(), n/1_000+2
-				for claims := 1; ; claims++ {
-					cl, ok := turn(b)
-					if cl.Row.ID == b && ok {
-						t.Logf("%d waiting: b's run began at claim %d, after %s", n, claims, time.Since(began).Round(time.Millisecond))
-						return
-					}
-					if claims == most || ok {
-						t.Fatalf("%d waiting: after %d claims b's run has not begun (admitted %v)", n, claims, ok)
-					}
-				}
+				r.start("a", n)
+				ofB := r.start("b", 1)
+				r.turnsUntil(ofB, n, n/1_000+2)
 			})
 		})
+	}
+}
+
+// twoOverTwo are two runs that hold a key each and ask for the other's besides,
+// through two stores of one database.
+type twoOverTwo struct {
+	t      *testing.T
+	ctx    context.Context
+	stores []*sqlstore.Backend
+	both   []journal.LimitKey
+	round  int
+}
+
+func (r *twoOverTwo) claim() []backend.Claimed {
+	r.t.Helper()
+	cs, _, err := r.stores[0].Claim(r.ctx, planClaim(10))
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return cs
+}
+
+// holdOneEach makes the two runs. Each is admitted under its own key, and queued
+// again with it.
+func (r *twoOverTwo) holdOneEach() {
+	r.t.Helper()
+	be := r.stores[0]
+	own := map[workflow.RunID][]journal.LimitKey{}
+	for i := range r.both {
+		nr := planRun()
+		own[nr.ID] = r.both[i : i+1]
+		if _, err := be.Create(r.ctx, nr); err != nil {
+			r.t.Fatal(err)
+		}
+	}
+	for _, c := range r.claim() {
+		ok, _, err := be.Admit(r.ctx, backend.Admission{Run: c.Row.ID, Lease: c.Lease, Keys: own[c.Row.ID]})
+		if err != nil || !ok {
+			r.t.Fatalf("round %d: the first admission: %v, %v", r.round, ok, err)
+		}
+		if _, err := be.Settle(r.ctx, c.Lease, journal.Settlement{Run: c.Row.ID, Status: journal.RunQueued}); err != nil {
+			r.t.Fatal(err)
+		}
+	}
+}
+
+// askAtOnce asks for both keys for each claimed run at the same moment, and
+// returns those that were admitted.
+func (r *twoOverTwo) askAtOnce(cs []backend.Claimed) (admitted []backend.Claimed) {
+	oks := make([]bool, len(cs))
+	var wg sync.WaitGroup
+	gate := make(chan struct{})
+	for i, c := range cs {
+		wg.Go(func() {
+			<-gate
+			var err error
+			oks[i], _, err = r.stores[i%2].Admit(r.ctx, backend.Admission{Run: c.Row.ID, Lease: c.Lease, Keys: r.both})
+			if err != nil {
+				r.t.Error(err)
+			}
+		})
+	}
+	close(gate)
+	wg.Wait()
+	for i, c := range cs {
+		if oks[i] {
+			admitted = append(admitted, c)
+		}
+	}
+	return admitted
+}
+
+// runBoth takes turns until both runs were admitted and ended.
+func (r *twoOverTwo) runBoth() {
+	r.t.Helper()
+	ended := 0
+	for turn := 0; ended < 2; turn++ {
+		if turn == 10 {
+			r.t.Fatalf("round %d: %d of 2 runs ended: they wait for each other", r.round, ended)
+		}
+		for _, c := range r.askAtOnce(r.claim()) {
+			if _, err := r.stores[0].Settle(r.ctx, c.Lease, journal.Settlement{Run: c.Row.ID, Status: journal.RunDone}); err != nil {
+				r.t.Fatal(err)
+			}
+			ended++
+		}
 	}
 }
 
@@ -119,64 +241,16 @@ func TestABacklogHidesNoOtherKey(t *testing.T) {
 // the other.
 func TestTwoRefusalsAtOnceMakeNoCircle(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
-		ctx, loc := t.Context(), e.Loc(t)
-		bes := []*sqlstore.Backend{e.Open(t, loc).Backend(), e.Open(t, loc).Backend()}
-		key := func(k string) journal.LimitKey { return journal.LimitKey{Key: k, Max: 1} }
-		both := []journal.LimitKey{key("machine"), key("operator")}
-		for round := range 30 {
-			claim := func() []backend.Claimed {
-				cs, _, err := bes[0].Claim(ctx, planClaim(10))
-				if err != nil {
-					t.Fatal(err)
-				}
-				return cs
-			}
-			own := map[workflow.RunID][]journal.LimitKey{}
-			for i := range both {
-				nr := planRun()
-				own[nr.ID] = both[i : i+1]
-				if _, err := bes[0].Create(ctx, nr); err != nil {
-					t.Fatal(err)
-				}
-			}
-			for _, c := range claim() {
-				if ok, _, err := bes[0].Admit(ctx, backend.Admission{Run: c.Row.ID, Lease: c.Lease, Keys: own[c.Row.ID]}); err != nil || !ok {
-					t.Fatalf("round %d: the first admission: %v, %v", round, ok, err)
-				}
-				if _, err := bes[0].Settle(ctx, c.Lease, journal.Settlement{Run: c.Row.ID, Status: journal.RunQueued}); err != nil {
-					t.Fatal(err)
-				}
-			}
-			ended := 0
-			for turn := 0; ended < 2; turn++ {
-				if turn == 10 {
-					t.Fatalf("round %d: %d of 2 runs ended: they wait for each other", round, ended)
-				}
-				cs := claim()
-				oks := make([]bool, len(cs))
-				var wg sync.WaitGroup
-				gate := make(chan struct{})
-				for i, c := range cs {
-					wg.Go(func() {
-						<-gate
-						var err error
-						if oks[i], _, err = bes[i%2].Admit(ctx, backend.Admission{Run: c.Row.ID, Lease: c.Lease, Keys: both}); err != nil {
-							t.Error(err)
-						}
-					})
-				}
-				close(gate)
-				wg.Wait()
-				for i, c := range cs {
-					if !oks[i] {
-						continue
-					}
-					if _, err := bes[0].Settle(ctx, c.Lease, journal.Settlement{Run: c.Row.ID, Status: journal.RunDone}); err != nil {
-						t.Fatal(err)
-					}
-					ended++
-				}
-			}
+		loc := e.Loc(t)
+		r := &twoOverTwo{
+			t:      t,
+			ctx:    t.Context(),
+			stores: []*sqlstore.Backend{e.Open(t, loc).Backend(), e.Open(t, loc).Backend()},
+			both:   []journal.LimitKey{{Key: "machine", Max: 1}, {Key: "operator", Max: 1}},
+		}
+		for r.round = range 30 {
+			r.holdOneEach()
+			r.runBoth()
 		}
 	})
 }
