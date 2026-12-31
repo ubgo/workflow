@@ -230,6 +230,9 @@ func (c *childStart) endUnstarted(run RunID, definite bool, why *SavedError) err
 	if err := openGroup(c.tx, c.parent, c.req.Parent); err != nil {
 		return err
 	}
+	if a, _ := ParseAddress(c.req.Parent.Address); run == "" {
+		c.parent.Groups[a.Key].Unmade++
+	}
 	end := &RunState{Run: RunID("~unstarted/" + c.req.Key), Flow: c.req.Flow, Key: c.req.Key, Status: RunFailed, Err: why, Parent: c.req.Parent,
 		stub: &stub{run: run, definite: definite}}
 	if err := deliverEnd(c.tx, end, c.req.Now); err != nil {

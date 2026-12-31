@@ -433,22 +433,27 @@ func (c *childStart) tell(now time.Time) error {
 	return nil
 }
 
-// tellItems writes on the parent's page, with the start of a Spawn's last item,
-// what stands of the items that only the list of the attempt before had.
+// tellItems writes on the parent's page, with the start that completes a Spawn's
+// list, in whatever order its items start, what stands of the items that only the list of the attempt before had.
 func (c *childStart) tellItems(now time.Time) error {
 	a, _ := ParseAddress(c.req.Parent.Address)
-	if c.req.Parent.Size == 0 || c.req.Parent.Index != c.req.Parent.Size-1 || c.b.Stopping || !c.madeBefore(a) {
+	if c.req.Parent.Size == 0 || c.b.Stopping || !c.madeBefore(a) {
 		return nil
 	}
 	v := c.parent.view()
 	list := v.Children
+	listed := 0
+	for _, l := range list {
+		if l.Record == a.Key {
+			listed++
+		}
+	}
+	if g := c.parent.Groups[a.Key]; g == nil || listed+g.Unmade < c.req.Parent.Size {
+		return nil // an item that waits for its old run to stop is not there yet
+	}
 	v.Children = nil
 	attempt, kids, more, err := v.leaves(readerOf(c.tx), a.Key, func(l ChildLink) bool {
-		if slices.ContainsFunc(list, func(n ChildLink) bool { return n.Record == a.Key && n.Identity == l.Identity }) {
-			return false
-		}
-		old, err := c.tx.Run(l.Run) // one that this call waits for is in the list, and starts when it stopped
-		return err != nil || old == nil || !slices.Contains(old.AskedBy, c.parent.Run)
+		return !slices.ContainsFunc(list, func(n ChildLink) bool { return n.Record == a.Key && n.Identity == l.Identity })
 	})
 	if err != nil || len(kids) == 0 {
 		return err

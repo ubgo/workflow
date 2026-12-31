@@ -140,3 +140,42 @@ func TestThePageTellsOfOldItemsOnce(t *testing.T) {
 		}
 	}
 }
+
+// The list may start in any order, and an item may be refused before it has a
+// run: the page tells when the last of them has started, not before.
+func TestThePageTellsWhenTheListIsWhole(t *testing.T) {
+	for name, order := range map[string][]int{"in order": {0, 1, 2}, "the last item first": {2, 0, 1}, "the refused one last": {2, 1, 0}} {
+		w := newWorld(t, shape{"spawn", 3, false, false})
+		item := func(i int, name string) BeginRequest {
+			r, p := w.req, *w.req.Parent
+			p.Index, p.Identity = i, "i/c~h"+name+"000000#0"
+			r.Run, r.Key, r.Parent = RunID(name), p.Identity, &p
+			return r
+		}
+		for i, id := range []string{"aaaa", "bbbb", "cccc"} {
+			w.create(item(i, id))
+			l := w.work(RunID(id))
+			w.no(w.st.Put(bg, RunID(id), l, Record{Key: "card#0", ID: "card", Kind: KindDo, Keyed: true, Request: id + "/card", Status: StatusDone, Definite: true, Attempt: 1}))
+			w.settle(RunID(id), l, Settlement{Status: RunDone, Output: []byte(`1`), Codec: JSONCodec})
+		}
+		w.resetParent()
+		next := []BeginRequest{item(0, "dddd"), item(1, "bbbb"), item(2, "cccc")}
+		next[0].Refused = &SavedError{Msg: "not today"}
+		var told []string
+		for n, i := range slices.Concat(order, order) { // and a pass that makes the call again
+			w.create(next[i])
+			told = nil
+			for _, e := range w.runs["p"].Page {
+				if s := string(e.Output); strings.Contains(s, "another list") {
+					told = append(told, s)
+				}
+			}
+			if want := min(n/2, 1); len(told) != want {
+				t.Fatalf("%s: after %d starts it told %d times, want %d: %q", name, n+1, len(told), want, told)
+			}
+		}
+		if !strings.Contains(told[0], "(child aaaa): card#0 stands") || strings.Contains(told[0], "(child bbbb)") || strings.Contains(told[0], "(child cccc)") {
+			t.Errorf("%s: told %q", name, told)
+		}
+	}
+}

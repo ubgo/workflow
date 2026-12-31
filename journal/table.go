@@ -78,6 +78,7 @@ type GroupState struct {
 	From    map[int]string    `json:"from,omitempty"`    // child index: the delivery id of the end kept in Ends
 	Changed map[string]string `json:"changed,omitempty"` // child run id: its first difference
 	Sealed  bool              `json:"sealed,omitempty"`  // Done was sent: every end is taken
+	Unmade  int               `json:"unmade,omitempty"`  // items refused before any run had their key: they have no link
 	Apart   string            `json:"apart,omitempty"`   // the address its ends are kept under in a GroupTx; "": here
 }
 

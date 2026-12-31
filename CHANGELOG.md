@@ -18,6 +18,8 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Fixed
 
+- After a reset, a `Spawn` whose last input alone could not be read by its flow had already started the other children before the parent stopped as `changed`. Now none starts, as without a reset.
+- A pass that starts a big group and finds that another worker has its run says so in the log. It did so only when its own lease ran out.
 - A child started with `Call` or `Spawn` through its flow value goes to the flow's own queue (`Queue` on `Define`), as a `Start` does and as a child named by a `Ref` did. It went to the default queue `""`, where a worker that serves only the flow's queue never took it, so the parent waited for ever. After the upgrade a worker must serve the flow's queue. Children that are saved already keep the queue they have.
 - A run started, called or spawned through a `Ref` that names a `Version` goes to the queue that version declares, and is refused with `ErrUnsupported` when a limit of that version has `SkipWhenFull`, both as with a `Ref` that names none. The queue was lost, and `SkipWhenFull` was ignored. For a backend of your own: `backend.NewRun.FlowDefaults` asks for it, and the suite case `create/a-ref-of-a-version-takes-its-defaults` checks it.
 - A refused reset that had `KeepDone` offered "reset from X" without it. Followed as it read, that was refused again, or it started a done child a second time. The offer now says "reset from X with KeepDone".

@@ -27,6 +27,7 @@ type slowCreate struct {
 	perChild time.Duration
 	creates  atomic.Int64
 	before   func(nth int64) error
+	taken    atomic.Bool // the renewals find another worker on the run
 	during   func(ctx context.Context, nth int64) // called with the ctx of each such Create, which then goes through
 }
 
@@ -60,6 +61,9 @@ func (b *slowCreate) Create(ctx context.Context, runs ...backend.NewRun) ([]back
 func (b *slowCreate) Renew(ctx context.Context, run workflow.RunID, l journal.Lease, d time.Duration) (bool, error) {
 	b.row.Lock()
 	defer b.row.Unlock()
+	if b.taken.Load() {
+		return false, journal.ErrLeaseLost
+	}
 	return b.Backend.Renew(ctx, run, l, d)
 }
 
@@ -306,6 +310,48 @@ func TestAGroupWithAnUnreadableInputStartsNoChild(t *testing.T) {
 	}
 }
 
+// The same after a reset, when the input that cannot be read is the last one alone:
+// no part before it has started.
+func TestAResetGroupWithAnUnreadableLastInputStartsNoChild(t *testing.T) {
+	r := newRig(t)
+	const n = 250
+	var ran atomic.Int64
+	var last atomic.Int64
+	last.Store(n)
+	child := workflow.Define("kid", func(_ workflow.Ctx, i picky) (int, error) { ran.Add(1); return int(i), nil })
+	parent := workflow.Define("fan", func(ctx workflow.Ctx, _ int) (int, error) {
+		in := make([]picky, n)
+		for i := range in {
+			in[i] = picky(i)
+		}
+		in[n-1] = picky(last.Load())
+		g, err := workflow.Spawn(ctx, "kids", child, in, workflow.CountsOnly())
+		if err != nil {
+			return 0, err
+		}
+		got, err := workflow.Wait(ctx, "all", g.Done())
+		return got.Succeeded, err
+	})
+	r.worker(r.eng, []workflow.Definition{parent, child}, engine.Slots(4))
+	h, err := parent.Start(r.ctx, r.eng, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := h.Result(r.ctx); err != nil || got != n {
+		t.Fatalf("the parent saw %d of %d children done, %v", got, n, err)
+	}
+	last.Store(-1)
+	if err := r.eng.Reset(r.ctx, h.Ref(), journal.ResetRequest{From: "kids#0"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Result(r.ctx); !errors.Is(err, workflow.ErrChanged) {
+		t.Fatalf("the parent: %v, want ErrChanged", err)
+	}
+	if ran.Load() != n {
+		t.Errorf("%d child bodies ran again, want none", ran.Load()-n)
+	}
+}
+
 // A pass that was stopped during one part starts no other.
 func TestAStoppedPassStartsNoFurtherPart(t *testing.T) {
 	r := newRig(t)
@@ -340,6 +386,27 @@ func TestAPartLongerThanTheLeaseIsLogged(t *testing.T) {
 	r := newRig(t)
 	be := &slowCreate{Backend: r.be, perChild: 2 * lease / 100}
 	eng := engine.New(be, engine.Poll(10*time.Millisecond), engine.Log(r.log), engine.Lease(lease))
+	var ran atomic.Int64
+	parent, _ := fanOut(&ran)
+	r.worker(eng, []workflow.Definition{parent})
+	if _, err := parent.Start(r.ctx, eng, 150); err != nil {
+		t.Fatal(err)
+	}
+	r.eventually("a line in the log", func() bool { return strings.Contains(r.log.String(), "lost its lease while it started children") })
+}
+
+// A renewal that finds another worker on the run stops the pass between two parts
+// of a group. The log says so, as when the pass finds its lease run out.
+func TestAGroupCutOffByAnotherWorkerIsLogged(t *testing.T) {
+	r := newRig(t)
+	be := &slowCreate{Backend: r.be}
+	be.during = func(ctx context.Context, nth int64) {
+		if nth == 1 {
+			be.taken.Store(true)
+			<-ctx.Done()
+		}
+	}
+	eng := engine.New(be, engine.Poll(10*time.Millisecond), engine.Log(r.log), engine.Lease(3*time.Second))
 	var ran atomic.Int64
 	parent, _ := fanOut(&ran)
 	r.worker(eng, []workflow.Definition{parent})

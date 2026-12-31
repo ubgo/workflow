@@ -49,7 +49,7 @@ func (s *starter) StartChildren(ctx context.Context, req journal.SpawnRequest) e
 		}
 		runs = append(runs, nr)
 	}
-	s.unfitFirst(runs)
+	unfitFirst(runs)
 	var stopping string
 	made := 0
 	for part := range slices.Chunk(runs, startChunk) {
@@ -79,12 +79,8 @@ func (s *starter) StartChildren(ctx context.Context, req journal.SpawnRequest) e
 
 // unfitFirst puts the children whose input their flow cannot read before the
 // others: the store refuses the write that would start one, and then no child may
-// have started in a part before it. The last item stays last after a reset, when
-// the store tells with it what stands of the attempt before.
-func (s *starter) unfitFirst(runs []backend.NewRun) {
-	if s.parent.Attempt > 1 {
-		runs = runs[:len(runs)-1]
-	}
+// have started in a part before it.
+func unfitFirst(runs []backend.NewRun) {
 	slices.SortStableFunc(runs, func(a, b backend.NewRun) int {
 		switch {
 		case (a.Unfit != nil) == (b.Unfit != nil):
@@ -100,7 +96,8 @@ func (s *starter) unfitFirst(runs []backend.NewRun) {
 // next one goes on from the children that are there, and when a part never fits
 // into the lease, nothing else tells.
 func (s *starter) cutOff(ctx context.Context, err error, made, all int) {
-	if errors.Is(context.Cause(ctx), errLeaseFenced) || errors.Is(err, journal.ErrLeaseLost) {
+	cause := context.Cause(ctx) // a renewal found it, and err says only that the pass was stopped
+	if errors.Is(cause, errLeaseFenced) || errors.Is(cause, journal.ErrLeaseLost) || errors.Is(err, journal.ErrLeaseLost) {
 		s.e.logf(slog.LevelWarn, "the pass lost its lease while it started children; the next one goes on from those that are there. If this comes again and again, use a longer Lease", "run", s.parent.ID, "flow", s.parent.Flow, "started", made, "of", all)
 	}
 }
