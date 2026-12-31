@@ -124,8 +124,9 @@ func (m *wordLife) refundLaid(ctx workflow.Ctx, path string, s wordStep, id stri
 	if !ok {
 		return errors.New("setting: there is no last call")
 	}
-	_, err := workflow.Do(workflow.Compensating(ctx, call), s.id+"-back", bankAct{name: "refund", provider: provider{true, func(ctx context.Context, id string) (string, error) {
+	refund := provider{true, func(ctx context.Context, id string) (string, error) {
 		return m.giveBack(s.id+" "+callKey(ctx), path, func() []*charge { return m.told(id) })
-	}}}, id)
+	}}
+	_, err := workflow.Do(workflow.Compensating(ctx, call), s.id+"-back", bankAct{name: "refund", provider: refund}, id)
 	return err
 }
