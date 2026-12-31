@@ -149,7 +149,7 @@ type Relay struct {
 	o           *Outbox
 	host        workflow.Host
 	routes      map[string]Route
-	flows       []any // the names of the routed flows, as arguments
+	flows       []string // the names of the routed flows
 	poll        time.Duration
 	batch       int
 	lease       time.Duration
@@ -284,13 +284,13 @@ func (r *Relay) Flush(ctx context.Context) (int, error) {
 	total := 0
 	for {
 		mark := r.o.clk.Now() // taken before the claim, so the lease ends no earlier than mark.Add(r.lease)
-		batch, token, err := r.claim(ctx)
-		if err != nil || len(batch) == 0 {
+		c, err := r.claim(ctx)
+		if err != nil {
 			return total, err
 		}
-		n, err := r.deliver(ctx, batch, token, mark.Add(r.lease))
+		n, err := r.deliver(ctx, c.entries, c.token, mark.Add(r.lease))
 		total += n
-		if err != nil || len(batch) < r.batch || n == 0 {
+		if err != nil || c.taken < r.batch || n == 0 && len(c.entries) > 0 {
 			return total, err
 		}
 	}

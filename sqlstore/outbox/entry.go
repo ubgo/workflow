@@ -30,14 +30,26 @@ type entry struct {
 	labels   string
 	attempts int64
 	created  int64
+
+	nums dbx.Numbers
+	bad  error // a number column holds none, which SQLite allows: the entry cannot be read
+	slow bool  // its start, or the question for its run, used up the start timeout
 }
 
 func (e *entry) targets() []any {
+	n := &e.nums
 	return []any{
-		&e.id, &e.flow, &e.version, &e.input,
-		&e.key, &e.keepKey, &e.runAt, &e.queue, &e.priority, &e.labels,
-		&e.attempts, &e.created,
+		&e.id, &e.flow, n.Into("version", &e.version), &e.input,
+		&e.key, n.Into("keep_key", &e.keepKey), n.Into("run_at", &e.runAt), &e.queue, n.Into("priority", &e.priority), &e.labels,
+		n.Into("attempts", &e.attempts), n.Into("created_at", &e.created),
 	}
+}
+
+// row is a copy of the row that was scanned last into the targets.
+func (e *entry) row() *entry {
+	out := *e
+	out.bad, out.nums = e.nums.Take(), dbx.Numbers{}
+	return &out
 }
 
 // labelMap decodes the labels. Write and the triggers always write a JSON object, so

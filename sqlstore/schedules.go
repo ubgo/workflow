@@ -13,6 +13,7 @@ import (
 	"github.com/ubgo/workflow/cron"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/sqlstore/internal/dbx"
 )
 
 // schedDef is a ScheduleDef as its row holds it. Zone, Fixed and Offset are a
@@ -83,19 +84,26 @@ const schedCols = "def, hash, revision, next_at, paused, last_tick, last_run, wr
 
 // scanSched reads a row of schedCols. Of def it sets the flow, the name and the
 // revision, which have columns of their own; the caller decodes the rest, so a def
-// that cannot be read hides nothing else of its row.
+// that cannot be read hides nothing else of its row. A row with a number column that
+// holds none is an unreadSched with its flow and name.
 func scanSched(sc scanner) (r backend.ScheduleRow, def []byte, err error) {
 	var (
-		next, paused, tick int64
-		last               sql.NullString
+		rev, next, paused, tick int64
+		last                    sql.NullString
+		nums                    dbx.Numbers
 	)
-	if err := sc.Scan(&def, &r.Hash, &r.Def.Revision, &next, &paused, &tick, &last, &r.Writes, &r.Def.Flow, &r.Def.Name); err != nil {
+	if err := sc.Scan(&def, &r.Hash, nums.Into("revision", &rev), nums.Into("next_at", &next), nums.Into("paused", &paused),
+		nums.Into("last_tick", &tick), &last, nums.Into("writes", &r.Writes), &r.Def.Flow, &r.Def.Name); err != nil {
 		return r, nil, err
 	}
+	r.Def.Revision = int(rev)
 	r.Next = fromNanos(next)
 	r.Paused = paused == 1
 	r.LastTick = fromNanos(tick)
 	r.LastRun = workflow.RunID(last.String)
+	if err := nums.Take(); err != nil {
+		return r, nil, unreadSched{flow: r.Def.Flow, name: r.Def.Name, err: err}
+	}
 	return r, def, nil
 }
 
@@ -270,11 +278,17 @@ type schedPage struct {
 	lastAt int64                // its next_at
 }
 
-// unreadSched is a schedule whose def cannot be read.
+// unreadSched is a schedule whose def, or a number column of it, cannot be read.
 type unreadSched struct {
 	flow, name string
 	err        error
 }
+
+func (u unreadSched) Error() string {
+	return fmt.Sprintf("sqlstore: schedule %s of flow %s: %v", u.name, u.flow, u.err)
+}
+
+func (u unreadSched) Unwrap() error { return u.err }
 
 // damaged names the schedules that could not be read; nil when there are none.
 func (p schedPage) damaged() error {
@@ -285,7 +299,7 @@ func (p schedPage) damaged() error {
 	var errs []error
 	for _, u := range p.unread {
 		e.Names = append(e.Names, u.flow+"/"+u.name)
-		errs = append(errs, fmt.Errorf("sqlstore: schedule %s of flow %s: %w", u.name, u.flow, u.err))
+		errs = append(errs, u)
 	}
 	e.Err = errors.Join(errs...)
 	return e
@@ -295,10 +309,15 @@ func (p schedPage) damaged() error {
 func (b *Backend) schedules(ctx context.Context, q string, args ...any) (p schedPage, err error) {
 	err = b.s.query(ctx, q, args, func(rows *sql.Rows) error {
 		r, def, err := scanSched(rows)
+		p.last, p.lastAt = r.Def, nanos(r.Next)
+		var bad unreadSched
+		if errors.As(err, &bad) {
+			p.unread = append(p.unread, bad)
+			return nil // the others are read
+		}
 		if err != nil {
 			return err
 		}
-		p.last, p.lastAt = r.Def, nanos(r.Next)
 		if r.Def, err = decodeDef(def); err != nil {
 			p.unread = append(p.unread, unreadSched{flow: p.last.Flow, name: p.last.Name, err: err})
 			return nil // the others are read

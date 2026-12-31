@@ -56,8 +56,8 @@ func TestAFailedClaimKeepsNoEntry(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		r := &Relay{o: o, flows: []any{"a", "b"}, batch: 10, lease: time.Minute}
-		if _, _, err := r.claim(context.Background()); !errors.Is(err, errDown) {
+		r := &Relay{o: o, flows: []string{"a", "b"}, batch: 10, lease: time.Minute}
+		if _, err := r.claim(context.Background()); !errors.Is(err, errDown) {
 			t.Fatalf("%s fails, and the claim answers %v", what, err)
 		}
 		if d.claims != 2 || len(d.held) != 0 {

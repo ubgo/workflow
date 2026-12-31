@@ -12,6 +12,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/sqlstore/internal/dbx"
 )
 
 // runCols are the columns of a run's row that the state does not hold. They
@@ -297,12 +298,16 @@ func scanRow(sc scanner) (backend.RunRow, error) {
 		tick, prio           int64
 		holder, source, full sql.NullString
 		blob                 []byte
+		nums                 dbx.Numbers
 	)
-	if err := sc.Scan(&id, &r.Flow, &r.Key, &keep, &lib, &status, &r.Queue, &prio,
-		&lease, &holder, &source, &tick, &pr, &blob, &full); err != nil {
+	if err := sc.Scan(&id, &r.Flow, &r.Key, nums.Into("keep_key", &keep), nums.Into("library", &lib), &status, &r.Queue, nums.Into("rank", &prio),
+		nums.Into("lease_until", &lease), &holder, &source, nums.Into("tick", &tick), nums.Into("pruned", &pr), &blob, &full); err != nil {
 		return r, err
 	}
 	r.ID, r.Status = workflow.RunID(id), journal.RunStatus(status)
+	if err := nums.Take(); err != nil {
+		return r, &unreadableError{run: r.ID, err: err}
+	}
 	if pr == 1 {
 		var p prunedState
 		if err := json.Unmarshal(blob, &p); err != nil {

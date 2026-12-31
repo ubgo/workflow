@@ -10,6 +10,7 @@ import (
 
 	"github.com/ubgo/sqlb"
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/internal/hostkit"
 )
 
@@ -51,7 +52,9 @@ type DeadQuery struct {
 
 // ListDead returns a page of dead entries, oldest first. When DeadQuery.After names
 // no dead entry (it was requeued meanwhile), the error is workflow.ErrNotFound: begin
-// again without it.
+// again without it. Entries it cannot read, such as one edited by hand, are left out of
+// the page, and the error is then a *backend.DamagedError with their IDs beside it. Each
+// of them takes a place of the page, and may be the After of the next one.
 func (o *Outbox) ListDead(ctx context.Context, q DeadQuery) ([]DeadEntry, error) {
 	limit := q.Limit
 	switch {
@@ -84,12 +87,22 @@ func (o *Outbox) ListDead(ctx context.Context, q DeadQuery) ([]DeadEntry, error)
 	var out []DeadEntry
 	var e entry
 	var lastErr sql.NullString
+	var damaged backend.DamagedError
 	err := sqlb.Each(o.base.Whole(ctx), o.db, sqlb.NewQuery(page, args, append(e.targets(), &lastErr)), func() error {
-		out = append(out, e.dead(e.attempts, lastErr.String))
+		row := e.row()
+		if row.bad != nil {
+			damaged.Names = append(damaged.Names, row.id)
+			damaged.Err = errors.Join(damaged.Err, fmt.Errorf("outbox: entry %s: %w", row.id, row.bad))
+			return nil
+		}
+		out = append(out, row.dead(row.attempts, lastErr.String))
 		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("outbox: list dead entries: %w", err)
+	}
+	if len(damaged.Names) > 0 {
+		return out, &damaged
 	}
 	return out, nil
 }

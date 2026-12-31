@@ -72,13 +72,13 @@ func TestEveryStatementOfAClaimHasAnEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &Relay{o: o, flows: []any{"a"}, batch: 10, lease: time.Minute, timeout: defaultStartTimeout, poll: time.Second}
+	r := &Relay{o: o, flows: []string{"a"}, batch: 10, lease: time.Minute, timeout: defaultStartTimeout, poll: time.Second}
 	if _, ok := o.clk.(clock.Real); !ok {
 		t.Fatalf("setting: the outbox has the clock %T, so it does not ask the database", o.clk)
 	}
 	ctx, cancel := context.WithCancel(context.Background()) // as Start makes it
 	defer cancel()
-	if _, _, err := r.claim(ctx); err != nil {
+	if _, err := r.claim(ctx); err != nil {
 		t.Fatalf("setting: the claim failed: %v", err)
 	}
 	if err := r.giveBack(ctx, "x"); err != nil {

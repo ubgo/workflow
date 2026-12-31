@@ -1,6 +1,7 @@
 package outbox
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -13,14 +14,17 @@ import (
 	"github.com/ubgo/workflow/internal/hostkit"
 	"github.com/ubgo/workflow/internal/seal"
 	"github.com/ubgo/workflow/internal/storable"
+	"github.com/ubgo/workflow/sqlstore/internal/dbx"
 )
 
 // How a relay hands entries on (Flush does it until nothing is due):
 //
 //  1. claim gives due entries a lease: a token, and the time until which no
 //     other relay takes them.
-//  2. deliver starts the run of each, in order. It stops early when the lease
-//     could end before the next start does.
+//  2. deliver starts the run of each: the entries of one flow after those of
+//     another, in the order in which the claim took the flows, first due first within
+//     a flow. When a start uses up its time, the rest of its flow goes last. It stops
+//     early when the lease could end before the next start does.
 //  3. An entry that is done is deleted; one whose start failed waits for its
 //     backoff, or is dead (fail). Each of these writes asks for the token, so a
 //     relay that lost its lease changes nothing.
@@ -42,17 +46,24 @@ func (o *Outbox) claimSQL() string {
 			LIMIT ?`))
 }
 
-// claim takes up to a batch of due entries for this relay, and returns them with the
-// token of their lease. Each claim begins with another flow, so a flow with a long
-// backlog does not keep the others waiting. The time is read once and serves as the
-// end of the wait and the beginning of the lease. After an error it gives back what it
-// has taken, or those entries would wait for the end of the lease.
-func (r *Relay) claim(ctx context.Context) (out []*entry, token string, err error) {
+// claimed is what one claim took.
+type claimed struct {
+	entries []*entry // those to deliver, in this order
+	token   string   // of their lease
+	taken   int      // how many it leased, with those that could not be read
+}
+
+// claim takes up to a batch of due entries for this relay. Each claim begins with
+// another flow, and the entries keep the order of the flows, so a flow with a long
+// backlog or with slow starts does not keep the others waiting. The time is read once
+// and serves as the end of the wait and the beginning of the lease. After an error it
+// gives back what it has taken, or those entries would wait for the end of the lease.
+func (r *Relay) claim(ctx context.Context) (c claimed, err error) {
 	o := r.o
 	var now int64
 	err = r.ask(ctx, func(ctx context.Context) (err error) { now, err = o.now(ctx); return err })
 	if err != nil {
-		return nil, "", err
+		return claimed{}, err
 	}
 	taken := randomID("obx")
 	defer func() {
@@ -63,8 +74,10 @@ func (r *Relay) claim(ctx context.Context) (out []*entry, token string, err erro
 	until := storable.Later(now, r.lease)
 	first := int(r.turn.Add(1) % uint64(len(r.flows)))
 	left := int64(r.batch)
+	place := map[string]int{} // of each flow in this claim
 	for i := 0; i < len(r.flows) && left > 0; i++ {
 		flow := r.flows[(first+i)%len(r.flows)]
+		place[flow] = i
 		var res sql.Result
 		err := r.ask(ctx, func(ctx context.Context) (err error) {
 			res, err = o.db.ExecContext(o.base.Whole(ctx), o.claimSQL(),
@@ -73,30 +86,52 @@ func (r *Relay) claim(ctx context.Context) (out []*entry, token string, err erro
 			return err
 		})
 		if err != nil {
-			return nil, "", fmt.Errorf("outbox: claim: %w", err)
+			return claimed{}, fmt.Errorf("outbox: claim: %w", err)
 		}
 		n, err := res.RowsAffected()
 		if err != nil {
-			return nil, "", fmt.Errorf("outbox: claim: rows affected: %w", err)
+			return claimed{}, fmt.Errorf("outbox: claim: rows affected: %w", err)
 		}
 		left -= n
 	}
 	if left == int64(r.batch) {
-		return nil, taken, nil
+		return claimed{}, nil
 	}
+	c.token = taken
 	var e entry
 	q := o.base.SQL("SELECT " + entryCols + " FROM {outboxes} WHERE lease_token = ? ORDER BY due, seq")
 	err = r.ask(ctx, func(ctx context.Context) error {
 		return sqlb.Each(o.base.Whole(ctx), o.db, sqlb.NewQuery(q, []any{taken}, e.targets()), func() error {
-			row := e
-			out = append(out, &row)
+			c.entries = append(c.entries, e.row())
 			return nil
 		})
 	})
 	if err != nil {
-		return nil, "", fmt.Errorf("outbox: read claimed entries: %w", err)
+		return claimed{}, fmt.Errorf("outbox: read claimed entries: %w", err)
 	}
-	return out, taken, nil
+	c.taken = len(c.entries)
+	if c.entries, err = r.readable(ctx, c.entries, taken); err != nil {
+		return claimed{}, err
+	}
+	slices.SortStableFunc(c.entries, func(a, b *entry) int { return cmp.Compare(place[a.flow], place[b.flow]) })
+	return c, nil
+}
+
+// readable takes out the entries that cannot be read, and names each in the log. They
+// lose the token and keep the end of their lease, so that they take no place from the
+// others until then, whatever is given back. After that a claim looks at them again.
+func (r *Relay) readable(ctx context.Context, all []*entry, token string) (good []*entry, err error) {
+	for _, e := range all {
+		if e.bad == nil {
+			good = append(good, e)
+			continue
+		}
+		r.o.log.Error("outbox: an entry cannot be read and starts nothing", "entry", e.id, "flow", e.flow, "error", e.bad)
+		if _, err := r.write(ctx, "UPDATE {outboxes} SET lease_token = NULL WHERE id = ? AND lease_token = ?", e.id, token); err != nil {
+			return nil, fmt.Errorf("outbox: pass over entry %s: %w", e.id, err)
+		}
+	}
+	return good, nil
 }
 
 // ask gives one statement of a claim its time limit. The ctx of a relay that runs in the
@@ -119,7 +154,8 @@ var errNoAnswer = fmt.Errorf("the database did not answer within %s: %w", claimT
 // start starts e's run. With both results nil the run is there. dropped says why the
 // entry is done without a run: Start would have told the app the same, and to try
 // again later would start a run nobody expects by then. err is a failure, to be tried
-// again; a key that a run with another input holds is one.
+// again; a key that a run with another input holds is one. It notes in e when one of the
+// two calls used up its time.
 func (r *Relay) start(ctx context.Context, e *entry) (dropped, err error) {
 	opts, lerr := e.startOptions()
 	if lerr != nil {
@@ -132,6 +168,7 @@ func (r *Relay) start(ctx context.Context, e *entry) (dropped, err error) {
 		ref, err = r.routes[e.flow].start(seal.WithRun(sctx, string(e.run())), r.host, e.input, opts)
 		return err
 	})
+	e.slow = sctx.Err() != nil
 	if err == nil || ref.ID == e.run() {
 		return nil, nil
 	}
@@ -147,6 +184,7 @@ func (r *Relay) start(ctx context.Context, e *entry) (dropped, err error) {
 		_, err := r.host.Info(ictx, workflow.RunRef{Flow: e.flow, ID: e.run()})
 		return err
 	})
+	e.slow = e.slow || ictx.Err() != nil
 	noRun := errors.Is(err, workflow.ErrExists) && !errors.Is(err, workflow.ErrKeyConflict) || errors.Is(err, workflow.ErrSkipped)
 	switch {
 	case ierr == nil:
@@ -190,6 +228,9 @@ func (r *Relay) deliver(ctx context.Context, batch []*entry, token string, lease
 			continue
 		}
 		dropped, err := r.start(ctx, e)
+		if e.slow {
+			last(batch[i+1:], e.flow)
+		}
 		if err != nil && ctx.Err() != nil {
 			// The relay stops: this is no failure of the entry.
 			return sent, r.release(ctx, batch[i:], token)
@@ -217,6 +258,13 @@ func (r *Relay) deliver(ctx context.Context, batch []*entry, token string, lease
 		}
 	}
 	return sent, nil
+}
+
+// last moves the entries of flow behind the others.
+func last(rest []*entry, flow string) {
+	slices.SortStableFunc(rest, func(a, b *entry) int {
+		return cmp.Compare(dbx.BoolInt(a.flow == flow), dbx.BoolInt(b.flow == flow))
+	})
 }
 
 // lost notes that e went to another relay, since the lease ended before this one was
