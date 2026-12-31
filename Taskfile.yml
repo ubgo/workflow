@@ -90,7 +90,7 @@ tasks:
       - 'go run ./workflowvet/cmd/workflowvet ./examples/...'
       - 'out=$(go run ./workflowvet/cmd/workflowvet ./examples/reference) || { echo "$out"; exit 1; }; [ -z "$out" ] || { echo "$out"; exit 1; }'
 
-  # shapes_test.go is the body of a test it generates and runs by itself, onsql's
+  # shapes_test.go is the body of a test that internal/contracttest generates and runs, onsql's
   # memory.go stands in for the memory package there, and a guide shows openPostgres.
   # An Example that needs a server has no "// Output:", so nothing runs it.
   lint:

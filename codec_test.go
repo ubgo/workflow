@@ -2,16 +2,13 @@ package workflow
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -47,708 +44,46 @@ func TestSecretsAreRefused(t *testing.T) {
 	}
 }
 
-func TestSecretsNeverReachTheJournal(t *testing.T) {
-	ctx := context.Background()
-	ran := 0
-	act := testAction[vault, int]{"use", func(context.Context, vault) (int, error) { ran++; return 0, nil }}
-	input := Define("in", func(ctx Ctx, _ int) (int, error) { return Do(ctx, "x", act, vault{"hunter2"}) })
-	_, err := RunInline(ctx, input, 0)
-	if !errors.Is(err, ErrSecret) || ran != 0 {
-		t.Errorf("a secret in an input: %v, ran %d", err, ran)
-	}
-	store := journal.NewMemoryJournal()
-	output := Define("out", func(ctx Ctx, _ int) (int, error) {
-		_, err := Run(ctx, "x", func(context.Context) (vault, error) { ran++; return vault{"hunter2"}, nil }, Retry(RetryPolicy{Attempts: 5}))
-		return 0, err
-	})
-	_, err = RunInline(ctx, output, 0, Store(store), RunIDOf("r"))
-	if !errors.Is(err, ErrSecret) || ran != 1 {
-		t.Errorf("a secret in a result: %v, ran %d", err, ran)
-	}
-	v, _ := store.View(ctx, "r")
-	if b, _ := json.Marshal(v); strings.Contains(string(b), "hunter2") || !v.Records[0].Unknown() {
-		t.Errorf("the record: %s", b)
-	}
-	if _, err := RunInline(ctx, Define("start", func(Ctx, vault) (int, error) { return 0, nil }), vault{"x"}); !errors.Is(err, ErrSecret) {
-		t.Errorf("a secret start input: %v", err)
-	}
-	if _, err := RunInline(ctx, Define("end", func(Ctx, int) (vault, error) { return vault{"x"}, nil }), 0); !errors.Is(err, ErrSecret) {
-		t.Errorf("a secret run output: %v", err)
-	}
-}
+// act is an action that returns 7.
+type act struct{}
 
-type testAction[In, Out any] struct {
-	name string
-	run  func(context.Context, In) (Out, error)
-}
+func (act) Name() string                          { return "act" }
+func (act) Run(context.Context, int) (int, error) { return 7, nil }
 
-func (a testAction[In, Out]) Name() string                                { return a.name }
-func (a testAction[In, Out]) Run(ctx context.Context, in In) (Out, error) { return a.run(ctx, in) }
+// rehashed is a codec added later, which hashes keys its own way.
+type rehashed struct{ jsonCodec }
 
-// xorCodec stands in for an encrypting codec: it hides every payload, binds it
-// to its run, and hashes under a key.
-type xorCodec struct {
-	key  byte
-	hash string // the hash key new runs use
-	shut error  // what opening returns
-	seen []CodecInfo
-	down error // what sealing returns
-	left int   // how often; 0: until down is cleared
-	dumb error // what hashing returns
-}
-
-func (c *xorCodec) Name() string { return "xor" }
-
-func (c *xorCodec) Marshal(_ context.Context, i CodecInfo, v any) ([]byte, error) {
-	if err := c.down; err != nil {
-		if c.left--; c.left == 0 {
-			c.down = nil
-		}
-		return nil, err
-	}
-	b, err := json.Marshal(v)
-	return c.flip(append([]byte(string(i.Run)+"|"), b...)), err
-}
-
-func (c *xorCodec) Unmarshal(_ context.Context, i CodecInfo, b []byte, v any) error {
-	if c.shut != nil {
-		return c.shut
-	}
-	c.seen = append(c.seen, i)
-	run, plain, ok := strings.Cut(string(c.flip(b)), "|")
-	if !ok || run != string(i.Run) {
-		return fmt.Errorf("a payload of run %q read as run %q", run, i.Run)
-	}
-	return json.Unmarshal([]byte(plain), v)
-}
-
-func (c *xorCodec) flip(b []byte) []byte {
-	out := make([]byte, len(b))
-	for i := range b {
-		out[i] = b[i] ^ c.key
-	}
-	return out
-}
-
-func (c *xorCodec) KeyHashID() string { return c.hash }
-
-func (c *xorCodec) KeyHash(_ context.Context, id string, b []byte) ([]byte, error) {
-	if c.dumb != nil {
-		return nil, c.dumb
-	}
-	m := hmac.New(sha256.New, []byte("secret "+id))
-	m.Write(b)
-	return m.Sum(nil), nil
-}
-
-// passOnce runs one pass as a host with a codec does.
-func passOnce(t *testing.T, st *journal.MemoryJournal, fl Definition, in any, c Codec) journal.PassResult {
-	t.Helper()
-	ctx := context.Background()
-	canon, err := canonical(in)
-	if err != nil {
-		t.Fatal(err)
-	}
-	saved, err := codecOr(c).Marshal(ctx, CodecInfo{Run: "r"}, json.RawMessage(canon))
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := st.Begin(ctx, journal.BeginRequest{
-		Run:     "r",
-		Flow:    fl.Name(),
-		Version: fl.Version(),
-		Input:   saved,
-		Codec:   codecOr(c).Name(),
-		InputFP: "one input",
-		KeyHash: keyHashScheme(codecOr(c)),
-		Resume:  true,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	res := fl.Pass(ctx, journal.PassRequest{Run: "r", Lease: b.Lease, Journal: st, Begun: b, Codec: c})
-	if _, err := st.Settle(ctx, b.Lease, res.Settlement("r", b.TimeoutFrom)); err != nil {
-		t.Fatal(err)
-	}
-	return res
-}
-
-func TestCodecCoversEveryPayload(t *testing.T) {
-	ctx, st := context.Background(), journal.NewMemoryJournal()
-	sig := NewSignal[string]("go")
-	var keys []string
-	act := testAction[string, string]{"act", func(ctx context.Context, in string) (string, error) {
-		k, _ := CallKey(ctx)
-		keys = append(keys, k)
-		return "topsecret-out", nil
-	}}
-	fl := Define("f", func(ctx Ctx, in string) (string, error) {
-		if err := Event(ctx, "e", "topsecret-event"); err != nil {
-			return "", err
-		}
-		if _, err := Do(ctx, "a", act, in); err != nil {
-			return "", err
-		}
-		v, err := Wait(ctx, "w", sig)
-		if err != nil {
-			return "", err
-		}
-		return v + " topsecret-end", Progress(ctx, "topsecret-progress")
-	}, Accepts(sig))
-	c := &xorCodec{key: 0x55, hash: "k1"}
-	if res := passOnce(t, st, fl, "topsecret-in", c); res.End != journal.PassWaiting {
-		t.Fatalf("%s: %v", res.End, res.Err)
-	}
-	pay, _ := c.Marshal(ctx, CodecInfo{Run: "r"}, "topsecret-signal")
-	if _, err := st.Deliver(ctx, "r", journal.Record{ID: "go", Output: pay, Codec: c.Name()}); err != nil {
-		t.Fatal(err)
-	}
-	c.hash = "k2" // the hash key rotates while the run waits: it still matches
-	res := passOnce(t, st, fl, "topsecret-in", c)
-	if res.End != journal.PassDone {
-		t.Fatalf("%s: %v", res.End, res.Err)
-	}
-	if string(c.flip(res.Output)) != `r|"topsecret-signal topsecret-end"` {
-		t.Fatalf("output %q", c.flip(res.Output))
-	}
-	v, _ := st.View(ctx, "r")
-	b, _ := json.Marshal(v)
-	for _, r := range v.Records {
-		b = append(b, r.Canon...)
-		b = append(b, r.Output...)
-	}
-	if strings.Contains(string(b), "topsecret") {
-		t.Fatal("a payload is saved in the clear")
-	}
-	plain := sha256.Sum256([]byte(`"topsecret-in"`))
-	if strings.Contains(string(b)+keys[0], fmt.Sprintf("%x", plain[:8])) {
-		t.Fatal("a key or a fingerprint is a plain hash of the input")
-	}
-	if len(keys) != 1 {
-		t.Fatalf("the action ran %d times", len(keys))
-	}
+func (rehashed) Name() string      { return "xor" }
+func (rehashed) KeyHashID() string { return "k" }
+func (rehashed) KeyHash(_ context.Context, _ string, b []byte) ([]byte, error) {
+	return append([]byte("k"), b...), nil
 }
 
 func TestCodecAddedToAWaitingRun(t *testing.T) {
 	ctx, st := context.Background(), journal.NewMemoryJournal()
 	fl := Define("f", func(ctx Ctx, _ int) (int, error) {
-		if _, err := Do(ctx, "a", testAction[int, int]{"act", func(context.Context, int) (int, error) { return 7, nil }}, 1); err != nil {
+		if _, err := Do(ctx, "a", act{}, 1); err != nil {
 			return 0, err
 		}
 		return 1, Sleep(ctx, "z", 0)
 	})
-	passOnce(t, st, fl, 0, nil)
+	if _, err := RunInline(ctx, fl, 0, Store(st), RunIDOf("r")); err != nil {
+		t.Fatal(err)
+	}
 	v, _ := st.View(ctx, "r")
 	if v.Records[0].InputFP[:7] != "sha256:" {
 		t.Fatal(v.Records[0].InputFP)
 	}
 	// The scheme is on the record, so the match works under the new codec; what
 	// the old codec wrote is the codec's own to read.
-	p := &pass{store: ctx, codec: &xorCodec{key: 1, hash: "k"}}
-	if err := p.sameCall(match{key: "a#0", rec: v.Records[0]}, call{kind: journal.KindDo, what: "act", canon: []byte("1")}); err != nil {
+	p := &pass{store: ctx, codec: rehashed{}}
+	again := call{kind: journal.KindDo, what: "act", canon: []byte("1")}
+	if err := p.sameCall(match{key: "a#0", rec: v.Records[0]}, again); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.sameCall(match{key: "a#0", rec: v.Records[0]}, call{
-		kind:  journal.KindDo,
-		what:  "act",
-		canon: []byte("2"),
-	}); !errors.Is(err, ErrChanged) {
+	again.canon = []byte("2")
+	if err := p.sameCall(match{key: "a#0", rec: v.Records[0]}, again); !errors.Is(err, ErrChanged) {
 		t.Fatalf("another input under another scheme: %v", err)
-	}
-}
-
-// outage is a key service's refusal that passes.
-type outage struct{}
-
-func (outage) Error() string   { return "the key service is down" }
-func (outage) Temporary() bool { return true }
-
-// failingWorld is a flow's codec that fails, and an action that counts.
-type failingWorld struct {
-	c    *xorCodec
-	runs int
-	keys []string
-}
-
-func (w *failingWorld) breaks(down error, left int) testAction[int, int] {
-	return testAction[int, int]{"act", func(ctx context.Context, in int) (int, error) {
-		k, _ := CallKey(ctx)
-		w.runs, w.keys = w.runs+1, append(w.keys, k)
-		if down != nil {
-			w.c.down, w.c.left = down, left
-		}
-		return in, nil
-	}}
-}
-
-// What a codec that fails does to a call, by when it fails and how.
-func TestCodecFails(t *testing.T) {
-	twice := Retry(RetryPolicy{Attempts: 2, Initial: time.Second})
-	unsentCall := func(t *testing.T, v journal.View) {
-		if r := v.Records[0]; !r.Definite || r.Unknown() || r.Tries != 2 || r.Input != nil || r.Request != "" || r.InputFP != "" {
-			t.Errorf("a call that sent nothing: %+v", r)
-		}
-	}
-	nothing := func(t *testing.T, v journal.View) {
-		if len(v.Records) != 0 {
-			t.Errorf("something was saved: %+v", v.Records)
-		}
-	}
-	notSent := func(ctx Ctx, w *failingWorld) (int, error) {
-		_, err := Do(ctx, "x", w.breaks(nil, 0), 1, twice)
-		w.c.down, w.c.dumb = nil, nil
-		if err == nil || !strings.Contains(err.Error(), "nothing was sent") {
-			return 0, fmt.Errorf("the call: %w", err)
-		}
-		return 9, nil
-	}
-	kid := Define("kid", func(_ Ctx, in int) (int, error) { return in, nil })
-	for name, x := range map[string]struct {
-		body func(ctx Ctx, w *failingWorld) (int, error)
-		back bool // the run is given back, and nothing about the call is counted
-		runs int
-		does func(t *testing.T, v journal.View)
-	}{
-		"an input, for now": {func(ctx Ctx, w *failingWorld) (int, error) {
-			w.c.down = outage{}
-			return Do(ctx, "x", w.breaks(nil, 0), 1, twice)
-		}, true, 0, nothing},
-		"an input's hash, for now": {func(ctx Ctx, w *failingWorld) (int, error) {
-			w.c.dumb = outage{}
-			return Do(ctx, "x", w.breaks(nil, 0), 1, twice)
-		}, true, 0, nothing},
-		"an input, for good": {func(ctx Ctx, w *failingWorld) (int, error) {
-			w.c.down = errors.New("not a letter")
-			return notSent(ctx, w)
-		}, false, 0, unsentCall},
-		"an input's hash, for good": {func(ctx Ctx, w *failingWorld) (int, error) {
-			w.c.dumb = errors.New("no such key")
-			return notSent(ctx, w)
-		}, false, 0, unsentCall},
-		"an input, once": {func(ctx Ctx, w *failingWorld) (int, error) {
-			if w.c.hash != "" { // the first pass only
-				w.c.down, w.c.left, w.c.hash = errors.New("not yet"), 1, ""
-			}
-			return Do(ctx, "x", w.breaks(nil, 0), 1, twice)
-		}, false, 1, func(t *testing.T, v journal.View) {
-			if r := v.Records[0]; r.Status != journal.StatusDone || v.Inputs["x#0"] == nil || r.Request == "" || r.Tries != 2 || !r.Definite {
-				t.Errorf("the call: %+v", r)
-			}
-		}},
-		"a result, for now": {func(ctx Ctx, w *failingWorld) (int, error) {
-			down := error(outage{})
-			if w.runs > 0 {
-				down = nil
-			}
-			v, err := Do(ctx, "x", w.breaks(down, 1), 1, twice)
-			if len(w.keys) != 2 || w.keys[0] != w.keys[1] {
-				return v, fmt.Errorf("the keys %q: %w", w.keys, err)
-			}
-			return v, err
-		}, false, 2, nil},
-		"a result, for good": {func(ctx Ctx, w *failingWorld) (int, error) {
-			_, err := Do(ctx, "x", w.breaks(Permanent(errors.New("no")), 1), 1, twice)
-			if err == nil {
-				return 0, errors.New("the call was done")
-			}
-			return 9, nil
-		}, false, 2, func(t *testing.T, v journal.View) {
-			if r := v.Records[0]; !r.Unknown() || r.Definite || r.Tries != 2 {
-				t.Errorf("a call nobody knows the answer of: %+v", r)
-			}
-		}},
-		"the output of a flow, for now": {func(ctx Ctx, w *failingWorld) (int, error) {
-			v, err := Do(ctx, "x", w.breaks(nil, 0), 1, twice)
-			w.c.down = outage{}
-			return v, err
-		}, true, 1, nil},
-		"the output of a job": {func(_ Ctx, w *failingWorld) (int, error) {
-			if w.runs++; w.runs == 1 {
-				w.c.down, w.c.left = outage{}, 1
-			}
-			return 1, nil
-		}, false, 2, nil},
-		"a child's input, for good": {func(ctx Ctx, w *failingWorld) (int, error) {
-			w.c.down = errors.New("not a letter")
-			_, err := Call(ctx, "x", kid, 1)
-			w.c.down = nil
-			if err == nil || !strings.Contains(err.Error(), "nothing was sent") {
-				return 0, fmt.Errorf("the call: %w", err)
-			}
-			return 9, nil
-		}, false, 0, func(t *testing.T, v journal.View) {
-			if r := v.Records[0]; !r.Definite || r.Unknown() || r.Child != "" {
-				t.Errorf("a child nobody started: %+v", r)
-			}
-		}},
-		"a Spawn's hash, for good": {func(ctx Ctx, w *failingWorld) (int, error) {
-			w.c.dumb = errors.New("no such key")
-			_, err := Spawn(ctx, "x", kid, []int{1, 2})
-			w.c.dumb = nil
-			if err == nil || !strings.Contains(err.Error(), "nothing was sent") {
-				return 0, fmt.Errorf("the spawn: %w", err)
-			}
-			return 9, nil
-		}, false, 0, func(t *testing.T, v journal.View) {
-			if r := v.Records[0]; !r.Definite || r.Unknown() || r.Status != journal.StatusFailed {
-				t.Errorf("children nobody started: %+v", r)
-			}
-		}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			st, w := journal.NewMemoryJournal(), &failingWorld{c: &xorCodec{key: 3, hash: "k"}}
-			fl := Define("f", func(ctx Ctx, _ int) (int, error) { return x.body(ctx, w) }, JobRetry(RetryPolicy{Attempts: 2, Initial: time.Second}))
-			run := func() error {
-				_, err := RunInline(context.Background(), fl, 0, Store(journal.WithCodec(st, w.c)), RunIDOf("r"), Clock(clock.NewFake(time.Unix(1_800_000_000, 0))))
-				return err
-			}
-			err := run()
-			v, verr := st.View(context.Background(), "r")
-			if verr != nil {
-				t.Fatal(verr)
-			}
-			want := journal.RunDone
-			if x.back {
-				want = journal.RunQueued
-			}
-			if v.Status != want || (err != nil) != x.back || w.runs != x.runs {
-				t.Fatalf("the run is %s, %d runs (%v)", v.Status, w.runs, err)
-			}
-			if x.does != nil {
-				x.does(t, v)
-			}
-		})
-	}
-}
-
-// cannotSeal is a codec that reads all and cannot write one kind of payload.
-type cannotSeal struct {
-	Codec
-	what journal.Payload
-	key  string
-	why  error
-}
-
-func (c cannotSeal) Marshal(ctx context.Context, i CodecInfo, v any) ([]byte, error) {
-	if i.Payload == c.what && i.Key == c.key {
-		return nil, c.why
-	}
-	return c.Codec.Marshal(ctx, i, v)
-}
-
-// What cannot be sealed gives the run back, and asks for no key: another host
-// seals under its own.
-func TestCodecCannotSeal(t *testing.T) {
-	ctx := context.Background()
-	for name, c := range map[string]cannotSeal{
-		"the result, an outage":          {what: journal.PayloadOutput, why: outage{}},
-		"the result, a key it lacks":     {what: journal.PayloadOutput, why: &journal.MissingKeyError{Need: "seal:k7"}},
-		"a call's input, a key it lacks": {what: journal.PayloadInput, key: "a#0", why: &journal.MissingKeyError{Need: "seal:k7"}},
-	} {
-		c.Codec = &xorCodec{key: 3, hash: "k"}
-		fl := Define("f", func(ctx Ctx, _ int) (int, error) {
-			return Do(ctx, "a", testAction[int, int]{"act", func(context.Context, int) (int, error) { return 1, nil }}, 1)
-		})
-		st := journal.NewMemoryJournal()
-		_, err := RunInline(ctx, fl, 0, Store(journal.WithCodec(st, c)), RunIDOf("r"))
-		v, verr := st.View(ctx, "r")
-		if verr != nil {
-			t.Fatal(verr)
-		}
-		if v.Status != journal.RunQueued || !errors.Is(err, c.why) || len(v.NeedsKey) != 0 {
-			t.Errorf("%s: the run is %s and needs %q (%v), want queued and nothing", name, v.Status, v.NeedsKey, err)
-		}
-	}
-}
-
-// A hash key is another matter: the run's own keys are made with it, so only a
-// host that holds it can go on.
-func TestCodecLacksTheHashKeyOfTheRun(t *testing.T) {
-	c := &xorCodec{key: 3, hash: "k", dumb: &journal.MissingKeyError{Need: "hash:k"}}
-	fl := Define("f", func(ctx Ctx, _ int) (int, error) {
-		return Do(ctx, "a", testAction[int, int]{"act", func(context.Context, int) (int, error) { return 1, nil }}, 1)
-	})
-	st := journal.NewMemoryJournal()
-	res := passOnce(t, st, fl, 0, c)
-	if v, err := st.View(context.Background(), "r"); err != nil || v.Status != journal.RunQueued || strings.Join(v.NeedsKey, " ") != "hash:k" {
-		t.Fatalf("the run is %s and needs %q (%v, %v), want queued and hash:k", v.Status, v.NeedsKey, res.Err, err)
-	}
-}
-
-// Saved bytes that do not open, by why.
-func TestCodecCannotRead(t *testing.T) {
-	ctx := context.Background()
-	for name, x := range map[string]struct {
-		shut error
-		want journal.RunStatus
-		need string
-	}{
-		"an outage":            {outage{}, journal.RunQueued, ""},
-		"a deadline":           {fmt.Errorf("vault: %w", context.DeadlineExceeded), journal.RunQueued, ""},
-		"a key it lacks":       {&journal.MissingKeyError{Need: "seal:k7"}, journal.RunQueued, "seal:k7"},
-		"bytes that were cut":  {errors.New("does not authenticate"), journal.RunChanged, ""},
-		"a codec it has not":   {nil, journal.RunQueued, "codec:xor"},
-		"a stop while it asks": {context.Canceled, journal.RunQueued, ""},
-	} {
-		t.Run(name, func(t *testing.T) {
-			st, c, on := journal.NewMemoryJournal(), &xorCodec{key: 3, hash: "k"}, true
-			sig := NewSignal[string]("go")
-			fl := Define("f", func(ctx Ctx, _ int) (int, error) {
-				if _, err := Run(ctx, "a", func(context.Context) (int, error) { return 1, nil }); err != nil {
-					return 0, err
-				}
-				_, err := Wait(ctx, "w", sig)
-				return 1, err
-			}, Accepts(sig))
-			run := func(ctx context.Context) error {
-				s := journal.InlineStore(st)
-				if on {
-					s = journal.WithCodec(st, c)
-				}
-				_, err := RunInline(ctx, fl, 0, Store(s), RunIDOf("r"))
-				return err
-			}
-			if err := run(ctx); !errors.Is(err, ErrWaiting) {
-				t.Fatal(err)
-			}
-			v, _ := st.View(ctx, "r")
-			b, _ := c.Marshal(ctx, viewInfo(v, "", journal.PayloadSignal), "x")
-			if _, err := st.Deliver(ctx, "r", journal.Record{ID: "go", Output: b, Codec: "xor"}); err != nil {
-				t.Fatal(err)
-			}
-			// The pass itself: RunInline of a host with no hash key stops before it.
-			host, stop := context.WithCancel(ctx)
-			defer stop()
-			var codec Codec = c
-			switch c.shut = x.shut; {
-			case x.shut == nil:
-				codec = nil
-			case errors.Is(x.shut, context.Canceled):
-				stop()
-			}
-			b2, err := st.Begin(ctx, journal.BeginRequest{Run: "r", Flow: "f", Version: 1, InputFP: v.StartFP})
-			if err != nil {
-				t.Fatal(err)
-			}
-			res := fl.Pass(host, journal.PassRequest{Run: "r", Lease: b2.Lease, Journal: st, Begun: b2, Codec: codec})
-			if _, err := st.Settle(ctx, b2.Lease, res.Settlement("r", time.Now())); err != nil {
-				t.Fatal(err)
-			}
-			v, _ = st.View(ctx, "r")
-			if v.Status != x.want || strings.Join(v.NeedsKey, " ") != x.need || (v.Status == journal.RunChanged) != errors.Is(res.Err, ErrDecode) {
-				t.Fatalf("the run is %s and needs %q (%v)", v.Status, v.NeedsKey, res.Err)
-			}
-			c.shut = nil
-			if err := run(ctx); err != nil {
-				t.Fatalf("once it reads again: %v", err)
-			}
-			if v, _ = st.View(ctx, "r"); v.NeedsKey != nil || v.Status != journal.RunDone {
-				t.Fatalf("done and needing nothing: %s %q", v.Status, v.NeedsKey)
-			}
-		})
-	}
-}
-
-// A pass that gives its run back waits for the calls it has in flight.
-func TestGiveBackWaitsForCalls(t *testing.T) {
-	st, c := journal.NewMemoryJournal(), &xorCodec{key: 3, hash: "k"}
-	started, stopped, ended := make(chan struct{}), make(chan struct{}), false
-	// Two passes with the same grace, stopped after this one: when they have
-	// given their branch up, this one has had its grace too.
-	outlast := func() {
-		never := make(chan struct{})
-		defer close(never)
-		for range 2 {
-			ctx, stop := context.WithCancel(context.Background())
-			_, _ = RunInline(ctx, Define("reference", func(ctx Ctx, _ int) (int, error) {
-				Go(ctx, func(Ctx) (int, error) { <-never; return 0, nil })
-				stop()
-				return 0, nil
-			}), 0, Grace(time.Millisecond))
-		}
-	}
-	fl := Define("f", func(ctx Ctx, _ int) (int, error) {
-		defer close(stopped)
-		slow := Go(ctx, func(ctx Ctx) (int, error) {
-			return Run(ctx, "slow", func(context.Context) (int, error) {
-				close(started)
-				<-stopped
-				outlast() // longer than the grace, and deaf to its ctx
-				ended = true
-				return 1, nil
-			})
-		})
-		<-started
-		c.down = outage{}
-		if _, err := Do(ctx, "x", testAction[int, int]{"act", func(context.Context, int) (int, error) { return 1, nil }}, 1); err != nil {
-			return 0, err
-		}
-		return slow.Get(ctx)
-	})
-	_, err := RunInline(context.Background(), fl, 0, Store(journal.WithCodec(st, c)), RunIDOf("r"), Grace(time.Millisecond))
-	if !errors.Is(err, outage{}) || !ended {
-		t.Fatalf("given back with a call in flight: %v, the call ended: %v", err, ended)
-	}
-}
-
-// A child is sealed and opened under its own name and key, with its parent's
-// labels.
-func TestCodecOfAChild(t *testing.T) {
-	ctx, st, c := context.Background(), journal.NewMemoryJournal(), &xorCodec{key: 3, hash: "k"}
-	kid := Define("kid", func(_ Ctx, in int) (int, error) { return in + 1, nil })
-	fl := Define("f", func(ctx Ctx, in int) (int, error) {
-		a, err := Call(ctx, "one", kid, in)
-		if err != nil {
-			return 0, err
-		}
-		g, err := Spawn(ctx, "more", kid, []int{10, 20}, ReportEach())
-		if err != nil {
-			return 0, err
-		}
-		e, err := Wait(ctx, "first", g.Ended())
-		if err != nil {
-			return 0, err
-		}
-		r, err := Wait(ctx, "all", g.Done())
-		if err != nil {
-			return 0, err
-		}
-		return a + e.Out + r.Children[0].Out + r.Children[1].Out, nil
-	})
-	labels := map[string]string{"tenant": "acme"}
-	in, _ := c.Marshal(ctx, CodecInfo{Run: "r"}, 1)
-	fp, _ := fingerprint(ctx, c, keyHashScheme(c), []byte("1"))
-	b, err := st.Begin(ctx, journal.BeginRequest{
-		Run:     "r",
-		Key:     "order-1",
-		Flow:    "f",
-		Version: 1,
-		Input:   in,
-		InputFP: fp,
-		Codec:   "xor",
-		KeyHash: keyHashScheme(c),
-		Labels:  labels,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.Settle(ctx, b.Lease, journal.Settlement{Run: "r", Abandon: true}); err != nil {
-		t.Fatal(err)
-	}
-	out, err := RunInline(ctx, fl, 1, Store(journal.WithCodec(st, c)), RunIDOf("r"))
-	if err != nil || out != 2+11+11+21 {
-		t.Fatalf("%d %v", out, err)
-	}
-	kids := map[string]bool{}
-	for _, i := range c.seen {
-		if i.Labels["tenant"] != "acme" || i.RunKey == "" || i.Run == "r" && i.RunKey != "order-1" {
-			t.Errorf("opened with %+v", i)
-		}
-		if i.Flow == "kid" && i.Payload == journal.PayloadOutput {
-			kids[i.RunKey] = true
-		}
-	}
-	if len(kids) != 3 {
-		t.Errorf("the ends of %d children were opened under their keys", len(kids))
-	}
-}
-
-// A child whose later generation was sealed by another codec starts again from
-// the input its parent gave it, as that was written.
-func TestCodecOfAChildStartedAgain(t *testing.T) {
-	ctx, st, c, fails := context.Background(), journal.NewMemoryJournal(), &xorCodec{key: 3}, true
-	goOn := NewSignal[int]("go")
-	var kid Flow[int, int]
-	kid = Define("kid", func(ctx Ctx, in int) (int, error) {
-		if in > 100 {
-			if fails {
-				return 0, errors.New("boom")
-			}
-			return in, nil
-		}
-		if _, err := Wait(ctx, "go", goOn); err != nil {
-			return 0, err
-		}
-		return 0, kid.ContinueAsNew(ctx, in+100)
-	}, Accepts(goOn))
-	fl := Define("f", func(ctx Ctx, in int) (int, error) { return Call(ctx, "one", kid, in) })
-	if _, err := RunInline(ctx, fl, 1, Store(st), RunIDOf("r")); !errors.Is(err, ErrWaiting) {
-		t.Fatalf("the first host: %v", err)
-	}
-	v, err := st.View(ctx, "r")
-	if err != nil {
-		t.Fatal(err)
-	}
-	child := v.Children[0].Run
-	if _, err := st.Deliver(ctx, child, journal.Record{ID: "go", Output: []byte("1")}); err != nil {
-		t.Fatal(err)
-	}
-	host := Store(journal.WithCodec(st, c))
-	if _, err := RunInline(ctx, fl, 1, host, RunIDOf("r")); err == nil {
-		t.Fatal("the child did not fail")
-	}
-	if v, _ = st.View(ctx, child); v.Generation != 2 || v.InputCodec != "xor" {
-		t.Fatalf("generation %d saved by %q", v.Generation, v.InputCodec)
-	}
-	fails = false
-	b, err := st.Begin(ctx, journal.BeginRequest{Run: "r", Operator: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.Reset(ctx, "r", b.Lease, journal.ResetRequest{From: "one#0"}); err != nil {
-		t.Fatal(err)
-	}
-	if out, err := RunInline(ctx, fl, 1, host, RunIDOf("r")); err != nil || out != 101 {
-		t.Fatalf("started again: %d %v", out, err)
-	}
-}
-
-// oneBadHash refuses one hash for good: the bad-th from now.
-type oneBadHash struct {
-	*xorCodec
-	bad int
-}
-
-func (c *oneBadHash) KeyHash(ctx context.Context, id string, b []byte) ([]byte, error) {
-	if c.bad--; c.bad == 0 {
-		return nil, errors.New("this list is refused")
-	}
-	return c.xorCodec.KeyHash(ctx, id, b)
-}
-
-// TestSpawnNamesAfterARefusedHash: whichever hash is refused, of the list or of
-// an item, the next Spawn names the same children on every pass.
-func TestSpawnNamesAfterARefusedHash(t *testing.T) {
-	for n := 1; n <= 4; n++ {
-		t.Run(fmt.Sprint(n), func(t *testing.T) { spawnAfterARefusal(t, n) })
-	}
-}
-
-func spawnAfterARefusal(t *testing.T, bad int) {
-	c := &oneBadHash{xorCodec: &xorCodec{key: 3, hash: "k"}}
-	kid := Define("kid", func(_ Ctx, in int) (int, error) { return in, nil })
-	sig := NewSignal[int]("go")
-	var refs []RunRef
-	fl := Define("f", func(ctx Ctx, _ int) (int, error) {
-		c.bad, bad = bad, 0
-		_, err := Spawn(ctx, "x", kid, []int{1, 1})
-		if err == nil {
-			t.Error("the first Spawn worked")
-		}
-		g, err := Spawn(ctx, "x", kid, []int{1})
-		if err != nil {
-			return 0, err
-		}
-		refs = append(refs, g.Child(0))
-		_, err = Wait(ctx, "w", sig)
-		return 0, err
-	}, Accepts(sig))
-	st := journal.WithCodec(journal.NewMemoryJournal(), c)
-	for range 2 {
-		_, _ = RunInline(context.Background(), fl, 0, Store(st), RunIDOf("r"))
-	}
-	if refs[0] != refs[len(refs)-1] {
-		t.Fatalf("the group's child has another name on the second pass: %v", refs)
 	}
 }
 
@@ -802,6 +137,334 @@ func TestASavedErrorQuotesNoValue(t *testing.T) {
 		}
 		if !strings.Contains(s.Msg, "read by b: ") || !errors.Is(err, ErrDecode) {
 			t.Errorf("%s: %s", name, s.Msg)
+		}
+	}
+}
+
+const leakMark = "sk_live_MATRIX"
+
+type mxTok string
+
+func (mxTok) WorkflowSecret() {}
+
+// Four holders of a secret, each writing "R" from its own method: {value,
+// pointer receiver} x {MarshalJSON, MarshalText}. Whether json calls the
+// method depends on the receiver, on how the holder sits in its struct and on
+// where json meets the struct.
+type (
+	jv struct{ Tok mxTok }
+	jp struct{ Tok mxTok }
+	tv struct{ Tok mxTok }
+	tp struct{ Tok mxTok }
+	// Two neighbours with a method of their own, so that Go promotes neither.
+	sibJ struct{ City string }
+	sibT struct{ City string }
+	// A marked struct: json writes its field when it is embedded.
+	mkA struct{ V string }
+	mkB struct{ W string }
+)
+
+func (jv) MarshalJSON() ([]byte, error)   { return []byte(`"R"`), nil }
+func (*jp) MarshalJSON() ([]byte, error)  { return []byte(`"R"`), nil }
+func (tv) MarshalText() ([]byte, error)   { return []byte(`R`), nil }
+func (*tp) MarshalText() ([]byte, error)  { return []byte(`R`), nil }
+func (sibJ) MarshalJSON() ([]byte, error) { return []byte(`"S"`), nil }
+func (sibT) MarshalText() ([]byte, error) { return []byte(`S`), nil }
+func (mkA) WorkflowSecret()               {}
+func (mkB) WorkflowSecret()               {}
+
+// How a holder sits in a struct.
+type (
+	jv_named      struct{ F jv }
+	jv_alone      struct{ jv }
+	jv_besideJSON struct {
+		jv
+		sibJ
+	}
+	jv_besideText struct {
+		jv
+		sibT
+	}
+	jv_pointer       struct{ *jv }
+	jv_pointerBeside struct {
+		*jv
+		sibJ
+	}
+	jv_deep     struct{ jv_besideJSON }
+	jv_deepPair struct {
+		jv_alone
+		jv_far
+	}
+	jv_far      struct{ sibJ }
+	jv_shadowed struct {
+		jv
+		sibJ
+		Tok string
+	}
+	jp_named      struct{ F jp }
+	jp_alone      struct{ jp }
+	jp_besideJSON struct {
+		jp
+		sibJ
+	}
+	jp_besideText struct {
+		jp
+		sibT
+	}
+	jp_pointer       struct{ *jp }
+	jp_pointerBeside struct {
+		*jp
+		sibJ
+	}
+	jp_deep     struct{ jp_besideJSON }
+	jp_deepPair struct {
+		jp_alone
+		jp_far
+	}
+	jp_far      struct{ sibJ }
+	jp_shadowed struct {
+		jp
+		sibJ
+		Tok string
+	}
+	tv_named      struct{ F tv }
+	tv_alone      struct{ tv }
+	tv_besideJSON struct {
+		tv
+		sibJ
+	}
+	tv_besideText struct {
+		tv
+		sibT
+	}
+	tv_pointer       struct{ *tv }
+	tv_pointerBeside struct {
+		*tv
+		sibT
+	}
+	tv_deep     struct{ tv_besideText }
+	tv_deepPair struct {
+		tv_alone
+		tv_far
+	}
+	tv_far      struct{ sibT }
+	tv_shadowed struct {
+		tv
+		sibT
+		Tok string
+	}
+	tp_named      struct{ F tp }
+	tp_alone      struct{ tp }
+	tp_besideJSON struct {
+		tp
+		sibJ
+	}
+	tp_besideText struct {
+		tp
+		sibT
+	}
+	tp_pointer       struct{ *tp }
+	tp_pointerBeside struct {
+		*tp
+		sibT
+	}
+	tp_deep     struct{ tp_besideText }
+	tp_deepPair struct {
+		tp_alone
+		tp_far
+	}
+	tp_far      struct{ sibT }
+	tp_shadowed struct {
+		tp
+		sibT
+		Tok string
+	}
+	// Embedded under a json name: a field of its own, of an exported type or not.
+	MxOpen       struct{ Tok mxTok }
+	tagged_quiet struct {
+		jv `json:"x"`
+	}
+	tagged_named struct {
+		MxOpen `json:"x"`
+	}
+	tagged_beside struct {
+		MxOpen `json:"x"`
+		sibJ
+	}
+	// One type embedded along two paths: its own fields hide each other, those
+	// of what it embeds do not.
+	twoBase  struct{ jv_besideJSON }
+	twoLeft  struct{ twoBase }
+	twoRight struct{ twoBase }
+	twoPaths struct {
+		twoLeft
+		twoRight
+	}
+	marked_pair struct {
+		mkA
+		mkB
+	}
+)
+
+// mxPositions put a value where json meets it, addressable or not. The odd
+// tags mean different things to different Go versions.
+var mxPositions = map[string]func(reflect.Value) (reflect.Value, bool){
+	"as is": func(v reflect.Value) (reflect.Value, bool) { return v, true },
+	"pointer": func(v reflect.Value) (reflect.Value, bool) {
+		p := reflect.New(v.Type())
+		p.Elem().Set(v)
+		return p, true
+	},
+	"interface": func(v reflect.Value) (reflect.Value, bool) { return reflect.ValueOf([]any{v.Interface()}), true },
+	"slice": func(v reflect.Value) (reflect.Value, bool) {
+		return reflect.Append(reflect.MakeSlice(reflect.SliceOf(v.Type()), 0, 1), v), true
+	},
+	"array": func(v reflect.Value) (reflect.Value, bool) {
+		a := reflect.New(reflect.ArrayOf(1, v.Type())).Elem()
+		a.Index(0).Set(v)
+		return a, true
+	},
+	"map value": func(v reflect.Value) (reflect.Value, bool) {
+		m := reflect.MakeMap(reflect.MapOf(reflect.TypeFor[string](), v.Type()))
+		m.SetMapIndex(reflect.ValueOf("k"), v)
+		return m, true
+	},
+	"map key": func(v reflect.Value) (reflect.Value, bool) {
+		if !v.Comparable() {
+			return v, false
+		}
+		m := reflect.MakeMap(reflect.MapOf(v.Type(), reflect.TypeFor[int]()))
+		m.SetMapIndex(v, reflect.ValueOf(1))
+		return m, true
+	},
+	"field":      mxField(`json:"f,omitempty"`),
+	"odd option": mxField(`json:"f,embed"`),
+	"odd embed":  mxField(`json:",embed"`),
+	"odd name":   mxField("json:\"a`b\""),
+}
+
+func mxField(tag reflect.StructTag) func(reflect.Value) (reflect.Value, bool) {
+	return func(v reflect.Value) (reflect.Value, bool) {
+		s := reflect.New(reflect.StructOf([]reflect.StructField{{Name: "F", Type: v.Type(), Tag: tag}})).Elem()
+		s.Field(0).Set(v)
+		return s, true
+	}
+}
+
+// Whatever encoding/json really writes decides. Every holder, in every way to
+// sit in a struct, in every position inside every position: when what json
+// writes holds the secret, the core refuses; and it refuses nothing else, but
+// where it is stricter than json on purpose (an odd tag, a shadowed
+// field).
+func TestSecretFollowsWhatJSONWrites(t *testing.T) {
+	values := map[string]any{
+		"jv/named":         jv_named{jv{leakMark}},
+		"jv/alone":         jv_alone{jv{leakMark}},
+		"jv/besideJSON":    jv_besideJSON{jv: jv{leakMark}},
+		"jv/besideText":    jv_besideText{jv: jv{leakMark}},
+		"jv/pointer":       jv_pointer{&jv{leakMark}},
+		"jv/pointerBeside": jv_pointerBeside{jv: &jv{leakMark}},
+		"jv/deep":          jv_deep{jv_besideJSON{jv: jv{leakMark}}},
+		"jv/deepPair":      jv_deepPair{jv_alone: jv_alone{jv{leakMark}}},
+		"jv/shadowed":      jv_shadowed{jv: jv{leakMark}, Tok: "ref"},
+		"jv/itself":        jv{leakMark},
+		"jv/nil pointer":   jv_pointerBeside{},
+		"jp/named":         jp_named{jp{leakMark}},
+		"jp/alone":         jp_alone{jp{leakMark}},
+		"jp/besideJSON":    jp_besideJSON{jp: jp{leakMark}},
+		"jp/besideText":    jp_besideText{jp: jp{leakMark}},
+		"jp/pointer":       jp_pointer{&jp{leakMark}},
+		"jp/pointerBeside": jp_pointerBeside{jp: &jp{leakMark}},
+		"jp/deep":          jp_deep{jp_besideJSON{jp: jp{leakMark}}},
+		"jp/deepPair":      jp_deepPair{jp_alone: jp_alone{jp{leakMark}}},
+		"jp/shadowed":      jp_shadowed{jp: jp{leakMark}, Tok: "ref"},
+		"jp/itself":        jp{leakMark},
+		"jp/nil pointer":   jp_pointerBeside{},
+		"tv/named":         tv_named{tv{leakMark}},
+		"tv/alone":         tv_alone{tv{leakMark}},
+		"tv/besideJSON":    tv_besideJSON{tv: tv{leakMark}},
+		"tv/besideText":    tv_besideText{tv: tv{leakMark}},
+		"tv/pointer":       tv_pointer{&tv{leakMark}},
+		"tv/pointerBeside": tv_pointerBeside{tv: &tv{leakMark}},
+		"tv/deep":          tv_deep{tv_besideText{tv: tv{leakMark}}},
+		"tv/deepPair":      tv_deepPair{tv_alone: tv_alone{tv{leakMark}}},
+		"tv/shadowed":      tv_shadowed{tv: tv{leakMark}, Tok: "ref"},
+		"tv/itself":        tv{leakMark},
+		"tv/nil pointer":   tv_pointerBeside{},
+		"tp/named":         tp_named{tp{leakMark}},
+		"tp/alone":         tp_alone{tp{leakMark}},
+		"tp/besideJSON":    tp_besideJSON{tp: tp{leakMark}},
+		"tp/besideText":    tp_besideText{tp: tp{leakMark}},
+		"tp/pointer":       tp_pointer{&tp{leakMark}},
+		"tp/pointerBeside": tp_pointerBeside{tp: &tp{leakMark}},
+		"tp/deep":          tp_deep{tp_besideText{tp: tp{leakMark}}},
+		"tp/deepPair":      tp_deepPair{tp_alone: tp_alone{tp{leakMark}}},
+		"tp/shadowed":      tp_shadowed{tp: tp{leakMark}, Tok: "ref"},
+		"tp/itself":        tp{leakMark},
+		"tp/nil pointer":   tp_pointerBeside{},
+		"tagged/quiet":     tagged_quiet{jv{leakMark}},
+		"tagged/named":     tagged_named{MxOpen{leakMark}},
+		"tagged/beside":    tagged_beside{MxOpen: MxOpen{leakMark}},
+		"two paths":        twoPaths{twoLeft: twoLeft{twoBase{jv_besideJSON{jv: jv{leakMark}}}}},
+		"marked/pair":      marked_pair{mkA: mkA{leakMark}},
+	}
+	leaks, kept, strict := 0, 0, 0
+	for name, value := range values {
+		for in, inner := range mxPositions {
+			x, ok := inner(reflect.ValueOf(value))
+			if !ok {
+				continue
+			}
+			for out, outer := range mxPositions {
+				y, ok := outer(x)
+				if !ok {
+					continue
+				}
+				at := name + ", " + in + " in " + out
+				v := y.Interface()
+				b, jerr := json.Marshal(v)
+				leak := strings.Contains(string(b), leakMark)
+				_, cerr := canonical(v)
+				_, rerr := encodeResult(v)
+				refused := errors.Is(cerr, ErrSecret)
+				if refused != errors.Is(rerr, ErrSecret) {
+					t.Errorf("%s: as an input %v, as a result %v", at, cerr, rerr)
+				}
+				switch {
+				case leak && !refused:
+					t.Errorf("%s: SAVED %s", at, b)
+				case leak:
+					leaks++
+				case jerr != nil: // json writes nothing at all: refused either way
+					if cerr == nil {
+						t.Errorf("%s: json refuses it (%v), the core does not", at, jerr)
+					}
+				case refused && (strings.Contains(at, "odd") || strings.Contains(name, "shadowed")):
+					strict++
+				case refused:
+					t.Errorf("%s: refused, though json writes %s", at, b)
+				default:
+					kept++
+				}
+			}
+		}
+	}
+	t.Logf("%d hold the secret, %d do not, %d are refused in doubt", leaks, kept, strict)
+	if leaks < 500 || kept < 500 || strict == 0 {
+		t.Fatalf("the matrix proves little: %d leak, %d kept, %d in doubt", leaks, kept, strict)
+	}
+}
+
+// The holder's own unexported field is never written by default, whichever
+// way json goes, so it is never refused.
+func TestSecretInAnUnexportedField(t *testing.T) {
+	type quiet struct {
+		tok mxTok
+		N   int
+	}
+	for _, v := range []any{quiet{leakMark, 1}, &quiet{leakMark, 1}, []quiet{{leakMark, 1}}} {
+		if b, err := encodeResult(v); err != nil || strings.Contains(string(b), leakMark) {
+			t.Errorf("%T: %s %v", v, b, err)
 		}
 	}
 }

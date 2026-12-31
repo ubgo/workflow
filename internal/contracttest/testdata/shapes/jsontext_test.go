@@ -1,5 +1,8 @@
 //go:build go1.27 && goexperiment.jsonv2
 
+// TestGeneratedShapes compiles this file with the root package, on a Go that has
+// encoding/json/jsontext.
+
 package workflow
 
 import (

@@ -11,19 +11,14 @@ import (
 	"testing"
 )
 
-// The root package stays small. Raising either number is a decision, made in
-// the pull request that needs it.
+// The root stays small. The numbers only go down.
 const (
-	maxRootFiles = 30  // one job each
-	maxRootGo    = 37  // with the tests that need unexported names; every other test is in internal/contracttest
+	maxRootFiles = 27  // all .go files, tests included; a test that needs no unexported name is in internal/contracttest
 	maxRootNames = 151 // a name comes in when another goes, or with a reason in the review of its change
 )
 
 func TestRootStaysSmall(t *testing.T) {
-	files, names := exported(t, ".")
-	if files > maxRootFiles {
-		t.Errorf("the root package has %d files, the limit is %d", files, maxRootFiles)
-	}
+	_, names := exported(t, ".")
 	if len(names) > maxRootNames {
 		t.Errorf("the root package exports %d names, the limit is %d", len(names), maxRootNames)
 	}
@@ -31,10 +26,10 @@ func TestRootStaysSmall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(all) > maxRootGo {
-		t.Errorf("the root holds %d .go files with its tests, the limit is %d: a test belongs in internal/contracttest", len(all), maxRootGo)
+	if len(all) > maxRootFiles {
+		t.Errorf("the root holds %d .go files, tests included, and the limit is %d", len(all), maxRootFiles)
 	}
-	t.Logf("%d files, %d with the tests, %d exported names", files, len(all), len(names))
+	t.Logf("%d files, %d exported names", len(all), len(names))
 }
 
 // exported counts a package's non-test files and its exported top-level names;
