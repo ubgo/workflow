@@ -50,6 +50,8 @@ type WordGroup struct {
 	flies   bool // the seed names how a release changes a charge at work
 	whoBack bool // the seed names who gives one charge back in the first two attempts
 	isBack  bool // the seed names what the refund of one charge gives back in them
+	mixes   bool // the seed names a reset with all its options, over two charges and a wait
+	backs2  bool // the seed names a refund that failed and is started again
 }
 
 // WordGroups are all of them.
@@ -89,6 +91,8 @@ var WordGroups = []WordGroup{
 	{Name: "who gives a charge back", kinds: []string{stepRefunds}, whoBack: true, Stories: append(storiesOf(allWhoGiveBack),
 		"a reset of a refund by itself was refused")},
 	{Name: "what a refund gives back", kinds: []string{stepRefunds}, isBack: true, Stories: storiesOf(allGivenBack)},
+	{Name: "a reset with all its options", kinds: []string{stepKeyed}, mixes: true, Stories: optionStories},
+	{Name: "a refund that is started again", kinds: []string{stepKeyed}, backs2: true, Stories: againStories},
 	{Name: "a release while a refund is at work", kinds: []string{stepReleased, stepKeyed}},
 	{Name: "children that go on after their call", kinds: []string{stepParked, stepParked, stepKeyed}, parks: true},
 	{Name: "a Spawn whose items pay", kinds: []string{stepSpawn, stepSpawn, stepKeyed}, items: true},
@@ -178,6 +182,8 @@ type wordLife struct {
 	layout     *layouts                                         // which calls a step makes, nil in other groups
 	charging   *chargeInFlight                                  // the charge that a release changes, nil in other groups
 	refunders  *refunders                                       // how each attempt gives back, nil in other groups
+	options    *resetOptions                                    // the reset with all its options, nil in other groups
+	again      *refundAgain                                     // the refund that is started again, nil in other groups
 	fault      string                                           // the first untrue word
 	how        string
 	count      map[string]int
@@ -252,6 +258,10 @@ func (g WordGroup) Words(t testing.TB, st WordStore, run workflow.RunID, seed in
 		m.refundBy(seed)
 	case g.isBack:
 		m.refundOf(seed)
+	case g.mixes:
+		m.resetWithOptions(seed)
+	case g.backs2:
+		m.refundTwoTimes(seed)
 	}
 	m.top.name = "order"
 	m.say("seed %d: %v", seed, m.top)
@@ -345,6 +355,9 @@ func (m *wordLife) play(more ...workflow.InlineOption) error {
 func (m *wordLife) ready(_ context.Context, w workflow.Waiting) ([]byte, error) {
 	if w.Signal == isOver.Name() {
 		return nil, workflow.ErrWaiting
+	}
+	if w.Signal == isPrice.Name() {
+		return m.options.says(), nil
 	}
 	if m.r.Intn(2) == 0 {
 		m.prune()
@@ -452,7 +465,7 @@ func (m *wordLife) actions() (out []undo.Action) {
 	names := []string{
 		stepKeyed, stepUnkeyed, stepLate, stepChanged, stepReleased, stepParked, stepSpawn, stepKeyUse, stepTries, stepCancelled,
 		stepReplaced, stepReplaced + newAction, stepRenamed, stepRenamed + newAction, stepDrawn, stepDrawn + newAction, stepDrawn + movedAction,
-		stepPriced, stepScripted, stepLaid, stepInFlight,
+		stepPriced, stepScripted, stepLaid, stepInFlight, stepOption,
 	}
 	for _, name := range names {
 		a, ok := undo.Undoable[string, string](bankUndo{name, m.wordBank})
@@ -617,12 +630,16 @@ func (m *wordLife) reset() {
 	if m.isSpawn(v, req.From) {
 		req = m.itemsAgain(v, req.From)
 	}
+	if x, ok := m.namedReset(v); ok {
+		req = x
+	}
 	plan, err := journal.PlanReset(v, req, m.read)
 	m.say("reset from %s, keep done %v, new key %v: notes %q, unknown %q, raises %q, %v",
 		req.From, req.KeepDone, req.NextKey, plan.Notes, plan.Unknown, plan.Raises, err)
 	if asksNewKey {
 		m.holdNewKey(v, req.From, err)
 	}
+	holdAfter := m.holdNamedReset(v, req, plan, err)
 	if err != nil {
 		return
 	}
@@ -635,16 +652,17 @@ func (m *wordLife) reset() {
 		m.unclear = true // a refund of a child need not speak for its earlier attempts
 	}
 	if len(req.NextKey) > 0 {
-		at := pathOf(req.NextKey[0])
-		for _, c := range m.standing(at) {
-			c.replaced = true
+		for _, key := range req.NextKey {
+			for _, c := range m.standing(pathOf(key)) {
+				c.replaced = true
+			}
 		}
 		for _, l := range v.Children { // one that waits may still charge
-			m.leftBehind[l.Run] = m.leftBehind[l.Run] || l.Record == req.NextKey[0]
+			m.leftBehind[l.Run] = m.leftBehind[l.Run] || slices.Contains(req.NextKey, l.Record)
 		}
 	}
 	before, n := m.current(""), len(m.charges)
-	if req.KeepDone {
+	if req.KeepDone || req.DropSignals {
 		if err = m.startAgain(req); err != nil {
 			m.lie("the plan takes a reset that the store refuses", "%v", err)
 			return
@@ -654,6 +672,7 @@ func (m *wordLife) reset() {
 		err = m.play(workflow.ResetFrom(req.From), workflow.NextKey(req.NextKey...))
 	}
 	m.holdError(err)
+	holdAfter()
 	says := fmt.Sprint(plan.Notes, plan.Unknown, plan.Raises)
 	for _, p := range plan.Again {
 		says += " " + p.Key
@@ -673,6 +692,31 @@ func (m *wordLife) reset() {
 			}
 		}
 	}
+}
+
+// namedReset is the reset that a group names for itself, if it does. It is asked for once.
+func (m *wordLife) namedReset(v journal.View) (journal.ResetRequest, bool) {
+	switch {
+	case m.options != nil:
+		return m.options.request(m, v)
+	case m.again != nil:
+		return m.again.request(m, v)
+	}
+	return journal.ResetRequest{}, false
+}
+
+// holdNamedReset holds the plan of such a reset, and returns what holds the attempt after it.
+func (m *wordLife) holdNamedReset(v journal.View, req journal.ResetRequest, plan journal.ResetPlan, err error) (after func()) {
+	switch {
+	case m.options != nil && v.Generation == 1 && slices.Contains(callsOfOptions, pathOf(req.From)):
+		after = m.holdOptions(v, req, plan, err)
+	case m.again != nil && v.Generation == 1 && req.From == m.top.steps[0].id+"-back#0" && m.again.isNow():
+		after = m.again.hold(m, req, err)
+	}
+	if after == nil {
+		return func() {}
+	}
+	return after
 }
 
 // isSimple reports whether each step of the body sends its own key and has nothing below

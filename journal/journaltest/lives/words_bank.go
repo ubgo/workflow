@@ -59,6 +59,7 @@ type wordBank struct {
 	undos      bool        // a key that it refused once it refuses for good, as two may ask with it at one time
 	refused    map[string]bool
 	refundSays *int   // what it says to the next refund, nil for whatever comes
+	refundsSay []int  // the same for the refunds to come, one after the other
 	beside     func() // what another process does while the bank has the next request of an undo
 	mute       bool   // many a refund is not made and gets no answer
 	// unclear: something happened of which the library cannot know how it ended, or that
@@ -221,6 +222,8 @@ func (b *wordBank) giveBack(key, path string, of func() []*charge) (string, erro
 	x := b.r.Intn(100)
 	if b.refundSays != nil {
 		x, b.refundSays = *b.refundSays, nil
+	} else if len(b.refundsSay) > 0 {
+		x, b.refundsSay = b.refundsSay[0], b.refundsSay[1:]
 	}
 	again := b.refunds[key]
 	if b.refused[key] {

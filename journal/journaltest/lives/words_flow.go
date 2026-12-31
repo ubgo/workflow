@@ -55,6 +55,7 @@ type wordStep struct {
 	backDone   bool      // it is given back only when it was done
 	goesOn     bool      // the body goes on when the step or its refund failed
 	slowOnce   bool      // a child stops too late in the first attempt alone
+	byChild    bool      // one of two charges: a child makes it
 	promise    string    // what only the old release said of a changed action
 }
 
@@ -79,7 +80,7 @@ func (b *wordBody) String() string {
 			word string
 			is   bool
 		}{{" charges", s.charges}, {" retry", s.retry}, {" back", s.back}, {" once", s.backOnce}, {" when done", s.backDone},
-			{" by a " + s.backBy, s.backBy != ""}, {" looks first", s.looksFirst}, {" goes on", s.goesOn}, {" the first time", s.slowOnce}} {
+			{" by a " + s.backBy, s.backBy != ""}, {" looks first", s.looksFirst}, {" goes on", s.goesOn}, {" the first time", s.slowOnce}, {" made by a child", s.byChild}} {
 			if x.is {
 				say += x.word
 			}
@@ -192,12 +193,15 @@ func (w *wordWriter) body(depth, generations int) *wordBody {
 
 // isCall reports whether the step is a call of a child.
 func (s wordStep) isCall() bool {
-	return s.kid != nil || s.what == stepParked || s.what == stepCancelled
+	return s.kid != nil || s.what == stepParked || s.what == stepCancelled || s.byChild
 }
 
 // flow is the flow of a body. Its result names the charges its caller is told of.
 func (m *wordLife) flow(first *wordBody, path string) workflow.Flow[string, string] {
 	opts := []workflow.DefineOption{workflow.Accepts(isReady), workflow.Version(max(1, first.version))}
+	if m.options != nil {
+		opts = append(opts, workflow.Accepts(isPrice))
+	}
 	if first.tries {
 		opts = append(opts, workflow.JobRetry(threePolicy))
 	}
@@ -365,7 +369,7 @@ func (m *wordLife) step(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 		return passOn(ctx)
 	}
 	m.setWay(at, s)
-	s.back = m.isGivenBack(at, s)
+	s.back = m.isGivenBack(at, s) && !m.again.waits(m, at, s)
 	var ids string
 	var err error
 	switch s.what {
@@ -393,6 +397,8 @@ func (m *wordLife) step(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 		ids, err = workflow.Call(ctx, s.id, m.flow(s.kid, path), "", m.callOvertime(at, s)...)
 	case stepLateCall:
 		ids, err = workflow.Call(ctx, s.id, m.flow(s.kid, path), "", m.timeOfCall(at)...)
+	case stepOption:
+		ids, err = m.optionCall(ctx, at, s)
 	case stepTries:
 		ids, err = m.callThrice(ctx, at, s)
 	case stepCancelled:
@@ -484,7 +490,7 @@ func (m *wordLife) refund(ctx workflow.Ctx, at place, s wordStep, of func() []*c
 		return m.refundParked(ctx, at, s)
 	}
 	name, desk := m.actionNow(at, s, s.id+"-back", "refund")
-	keyed := true
+	keyed := m.again == nil || m.again.keyed
 	if s.what == stepDrawn {
 		d := m.draw(at, s, s.id+"-back")
 		keyed, name = d.keyed, name+d.name
