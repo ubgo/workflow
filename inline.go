@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ubgo/workflow/clock"
+	"github.com/ubgo/workflow/internal/hostkit"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -167,6 +168,9 @@ func RunInline[In, Out any](ctx context.Context, fl Flow[In, Out], in In, opts .
 	}
 	if r.bad != nil {
 		return zero, r.bad
+	}
+	if err := hostkit.CheckCodec(r.codec); err != nil {
+		return zero, err
 	}
 	if ctx.Value(journal.FlowMarker{}) != nil {
 		return zero, fmt.Errorf("%w: RunInline with a flow's Ctx: call the flow with Call", ErrMisuse)

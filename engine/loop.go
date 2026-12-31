@@ -96,7 +96,7 @@ func (w *Worker) begin(ctx context.Context) error {
 	if w.e.opt.startOnly {
 		return fmt.Errorf("%w: a start-only engine runs no worker", workflow.ErrMisuse)
 	}
-	if err := cmp.Or(hostkit.CheckNode(w.e.opt.node), w.needs()); err != nil {
+	if err := cmp.Or(hostkit.CheckNode(w.e.opt.node), hostkit.CheckCodec(w.e.opt.codec), w.needs()); err != nil {
 		return err
 	}
 	if w.e.opt.retention > 0 && !w.e.Has(backend.CapPrune) {

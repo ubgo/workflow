@@ -213,6 +213,9 @@ func prepare(ctx context.Context, store journal.InlineStore, target workflow.Run
 		if a == nil {
 			continue
 		}
+		if a.Name() == "" { // a Run has no action either, and its effect is not this one's
+			return plan{}, nil, fmt.Errorf("%w: an undo action has no name", workflow.ErrMisuse)
+		}
 		if _, ok := byName[a.Name()]; ok {
 			return plan{}, nil, fmt.Errorf("%w: two undo actions named %q", workflow.ErrMisuse, a.Name())
 		}

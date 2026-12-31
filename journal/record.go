@@ -177,8 +177,10 @@ const MaxTryErrs = 10
 func (r Record) OutputCodec() string { return cmp.Or(r.OutCodec, r.Codec, JSONCodec) }
 
 // isUnasked reports whether the call ended before it had a request: its input could not be
-// saved, or its time was over before it was made. It sent nothing and says nothing of what
-// its place asked for, so where the newest attempt has such a call an older one tells it.
+// saved, or the time of a child was over before it was started. A Do whose time was over
+// before it was reached has its request all the same. An unasked call sent nothing and says
+// nothing of what its place asked for, so where the newest attempt has such a call an older
+// one tells it.
 func (r Record) isUnasked() bool {
 	return (r.Kind == KindDo || r.Kind == KindCall) && r.Request == ""
 }

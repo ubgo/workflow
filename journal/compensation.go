@@ -274,15 +274,17 @@ func (v View) sameWork(e Record, s Stretch) (out workTries) {
 
 // isToldBy reports whether the error of call r of stretch x named work e of the older
 // stretch s to the flow: r asked for something else at the place of e, or is another kind
-// of call there, and was refused. It did not when NextKey had given the request of e a new key, or when a call that x made
-// before r had asked for e again. A flow that heard of e may have given it back, and link
+// of call there, and was refused. It did not when NextKey had given the request of e a new
+// key, or when a call that x made before r had asked for e again and answers for it: under
+// the key of e, by the same action. A flow that heard of e may have given it back, and link
 // that to r, so nobody can say which of the two its refund was for.
 func (x Stretch) isToldBy(r, e Record, s Stretch) bool {
 	if r.Key != e.Key || !r.isRefused() || e.hasMatchedKey() && x.SentKey(e) != s.SentKey(e) {
 		return false
 	}
 	return !slices.ContainsFunc(x.Records, func(o Record) bool {
-		return e.Request != "" && o.Request == e.Request && o.Seq < r.Seq && o.SpeaksForKey()
+		return e.Request != "" && o.Request == e.Request && o.Seq < r.Seq && o.SpeaksForKey() &&
+			(o.Kind != KindDo || o.Action == e.Action && e.hasMatchedKey())
 	})
 }
 

@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ubgo/workflow/internal/hostkit"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -33,7 +35,7 @@ func (s Signal[T]) Name() string { return s.name }
 // TypeName gives the payload type a stable name the author owns. It becomes
 // part of a wait's identity, so changing it stops a waiting run; without one
 // the identity is the signal's name alone, and renaming or moving the Go type
-// changes nothing.
+// changes nothing. It is UTF-8 with no zero byte: a wait of any other is ErrMisuse.
 func (s Signal[T]) TypeName(name string) Signal[T] {
 	s.typeName = name
 	return s
@@ -200,7 +202,7 @@ func (s source) check(p *pass) error {
 	if s.bad != nil || s.internal {
 		return s.bad
 	}
-	if err := validID("signal name", s.name); err != nil {
+	if err := cmp.Or(validID("signal name", s.name), hostkit.CheckText("the type name of a signal", s.typeName)); err != nil {
 		return err
 	}
 	t, ok := p.accepts[s.name]

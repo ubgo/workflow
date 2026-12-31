@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ubgo/workflow/internal/hostkit"
 	"github.com/ubgo/workflow/internal/seal"
 	"github.com/ubgo/workflow/journal"
 )
@@ -17,7 +18,8 @@ import (
 // these two methods is one, so an action package never imports this one. Run
 // gets a plain context, so an action cannot make saved calls.
 type Action[In, Out any] interface {
-	// Name is what the history and the logs call the action. It never changes: a
+	// Name is what the history and the logs call the action: UTF-8, not empty and with no
+	// zero byte, or Do stops the run with ErrMisuse before it acts. It never changes: a
 	// saved call whose action has another name now stops its run as changed.
 	Name() string
 	// Run does the work once. An error is a failed try, and the call's
@@ -228,12 +230,16 @@ func Do[In, Out any](ctx Ctx, id string, a Action[In, Out], in In, opts ...CallO
 	if err := callTypes(id, reflect.TypeFor[In](), reflect.TypeFor[Out]()); err != nil {
 		return zero, misuse(ctx, err)
 	}
+	name := a.Name()
+	if err := hostkit.CheckName("the name of an action", name); err != nil {
+		return zero, misuse(ctx, fmt.Errorf("call %s: %w", id, err))
+	}
 	canon, err := canonical(in)
 	if err != nil {
 		return zero, misuse(ctx, err)
 	}
 	w := work[Out]{
-		call:     call{id: id, kind: journal.KindDo, what: a.Name(), canon: canon, in: reflect.TypeFor[In]()},
+		call:     call{id: id, kind: journal.KindDo, what: name, canon: canon, in: reflect.TypeFor[In]()},
 		input:    canon,
 		keyed:    isKeyed(a),
 		readOnly: isReadOnly(a),
@@ -247,7 +253,7 @@ func Do[In, Out any](ctx Ctx, id string, a Action[In, Out], in In, opts ...CallO
 		if d, ok := a.(DryRunner[In, Out]); ok && d.CanDryRun() {
 			fn = d.DryRun
 		} else if !w.readOnly {
-			fn = func(context.Context, In) (Out, error) { return zero, noDryRun("action " + a.Name()) }
+			fn = func(context.Context, In) (Out, error) { return zero, noDryRun("action " + name) }
 		}
 	}
 	w.bind = func(probe *seal.Probe) (func(context.Context) (Out, error), error) {
@@ -443,7 +449,8 @@ func (w work[T]) promisedStill(r journal.Record) journal.Record {
 }
 
 // failUnsent fails a call for good whose time was over before it was reached,
-// late by that much. never says that no earlier try can have sent it.
+// late by that much. never says that no earlier try can have sent it. The record keeps its
+// request, though this try sent nothing.
 func (p *pass) failUnsent(r journal.Record, late time.Duration, never bool) error {
 	now, err := p.clock()
 	if err != nil {

@@ -277,7 +277,7 @@ func (p *pass) olderWork(r journal.Record, byChild bool) string {
 		switch {
 		case same && (byChild || settles && !s.Done && !s.NoKey && s.Action == r.Action):
 			continue
-		case !same && (s.Key != r.Key || s.Request != "" && p.hasRequested(s.Request)):
+		case !same && (s.Key != r.Key || s.Request != "" && p.isAnswered(s)):
 			continue
 		}
 		if found == nil || s.Done && !found.Done {
@@ -312,13 +312,14 @@ func (p *pass) olderWork(r journal.Record, byChild bool) string {
 	return " sent it" + how + " and got no answer"
 }
 
-// hasRequested reports whether a call of this attempt made the request, at whichever place,
-// and answers for it: one that only looked, or did not read its key, does not.
-func (p *pass) hasRequested(request string) bool {
+// isAnswered reports whether a call of this attempt made the request of s, at whichever place,
+// and answers for s. One that only looked, or did not read its key, does not. Nor does another
+// action, whose provider never saw what s sent, or any answer to a key when s went out with none.
+func (p *pass) isAnswered(s journal.StoodCall) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, r := range p.history.recs {
-		if r.Request == request && r.SpeaksForKey() {
+		if r.Request == s.Request && r.SpeaksForKey() && (r.Kind != journal.KindDo || r.Action == s.Action && !s.NoKey) {
 			return true
 		}
 	}

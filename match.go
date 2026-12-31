@@ -78,7 +78,9 @@ func resolveCall(ctx Ctx, c call) (match, error) {
 	} else if p.req.Replay { // the code needs more than the history holds
 		return m, p.halt(&journal.ReplayEnd{Key: m.key, Kind: c.kind})
 	}
-	if c.canon != nil && m.rec.InputFP == "" && !p.req.Replay { // new, or a call whose input could not be hashed yet
+	// New, or a call that goes on and whose input could not be hashed yet. One that failed
+	// for that is over, and needs no hash.
+	if c.canon != nil && m.rec.InputFP == "" && !m.rec.Finished() && !p.req.Replay {
 		return p.hashInput(m, c)
 	}
 	return m, nil

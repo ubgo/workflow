@@ -63,7 +63,7 @@ func (e *Engine) signalRecord(ctx context.Context, def workflow.Definition, info
 	if a, ok := journal.ParseAddress(d.ID); ok && strings.LastIndexByte(a.Key, '~') > 0 { // an address, "~", and what sent it
 		return journal.Record{}, fmt.Errorf("%w: delivery id %s has the form of the library's own", workflow.ErrMisuse, d.ID)
 	}
-	if err := cmp.Or(hostkit.CheckSignalName(d.Signal), checkDeliveryID(d.ID)); err != nil {
+	if err := cmp.Or(hostkit.CheckSignalName(d.Signal), checkDeliveryID(d.ID), hostkit.CheckCodec(e.opt.codec)); err != nil {
 		return journal.Record{}, err
 	}
 	if def != nil {

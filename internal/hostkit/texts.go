@@ -56,6 +56,27 @@ func CheckNode(name string) error { return checkText("a worker's name", name, ma
 // CheckText refuses a text of any length that Postgres could not keep.
 func CheckText(what, s string) error { return checkText(what, s, len(s)) }
 
+// CheckName is CheckText for a name that is saved and compared later, which cannot be
+// empty either.
+func CheckName(what, s string) error {
+	if s == "" {
+		return fmt.Errorf("%w: %s is empty", journal.ErrMisuse, what)
+	}
+	return CheckText(what, s)
+}
+
+// CheckCodec refuses a codec whose names would come back from a store as another text:
+// nobody could read what it wrote.
+func CheckCodec(c journal.Codec) error {
+	if err := CheckName("the name of the codec", c.Name()); err != nil {
+		return err
+	}
+	if k, ok := c.(journal.KeyHasher); ok {
+		return CheckName("the id of the codec's hash key", k.KeyHashID())
+	}
+	return nil
+}
+
 func checkText(what, s string, most int) error {
 	switch {
 	case len(s) > most:
