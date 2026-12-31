@@ -152,7 +152,7 @@ func (w *runPlanner) planTry(r callRecord, covered compensation) {
 		w.refuse(path, r.Action+": an earlier try got no answer and may have made an effect too, since the action is not keyed, and "+
 			covered.by+" gave back one of the two, or nobody knows: "+byHand)
 	case covered.state == journal.UndoneUnknown:
-		w.refuse(path, r.Action+": "+covered.by+" may have given it back, or not: "+byHand)
+		w.refuse(path, r.Action+": "+w.refusedOf(r)+covered.by+" may have given it back, or not: "+byHand)
 	case !r.Keyed && (r.Unsure || r.Tries > 1 || len(r.TryErrs) > 0 || r.Reclaims > 0):
 		// A try that failed or whose worker crashed may have made an effect
 		// of its own, and without a key nothing ties it to this success.
@@ -167,6 +167,17 @@ func (w *runPlanner) planTry(r callRecord, covered compensation) {
 	default:
 		w.placed = append(w.placed, placedEffects{seq: r.Seq, effects: []effect{w.effectOf(r)}})
 	}
+}
+
+// refusedOf says which compensation in the run's own flow was refused for effect r, ""
+// when none was: who looks at the provider wants to know what was tried.
+func (w *runPlanner) refusedOf(r callRecord) string {
+	for _, c := range slices.Backward(w.calls) {
+		if c.Compensates == r.Key && c.instance == r.instance && c.oldAttempt == r.oldAttempt && c.Declined() {
+			return w.path(c.name) + " was refused, and "
+		}
+	}
+	return ""
 }
 
 // canOpen reports whether the undo can open payloads saved with the codec

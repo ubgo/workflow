@@ -159,8 +159,8 @@ func TestUndoAsksAPersonWhenAFailedChildCouldNotGiveBack(t *testing.T) {
 	if got := b.list(); len(got) != 0 {
 		t.Errorf("given back a second time: %v", got)
 	}
-	if !errors.Is(err, undo.ErrNotCovered) || !strings.Contains(err.Error(), "parcel#0/charge#0 (charge: transfer#0 may have given it back, or not") {
-		t.Errorf("undo says %v, want a refusal that names the charge and the transfer", err)
+	if !errors.Is(err, undo.ErrNotCovered) || !strings.Contains(err.Error(), "parcel#0/charge#0 (charge: parcel#0/refund#0 was refused, and transfer#0 may have given it back, or not") {
+		t.Errorf("undo says %v, want a refusal that names the charge, its own refund and the transfer", err)
 	}
 }
 
