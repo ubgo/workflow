@@ -359,7 +359,8 @@ func (f sendFunc) sendOpt(d *Delivery) error { return f(d) }
 
 // DeliveryID names a delivery: a second one with the same id to the same run
 // is dropped, and Send returns nil. Use the sender's own event id, so a
-// redelivered webhook is kept once. It follows the run key rules.
+// redelivered webhook is kept once. It follows the run key rules, and is saved as
+// readable text, as a run key is.
 //
 // The run remembers the id while it keeps the signal, and then for as long as
 // the history of the generation whose wait took it. Only a run that goes on with

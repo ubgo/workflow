@@ -17,10 +17,18 @@
 // as plain JSON. So has an entry of an outbox (package sqlstore/outbox), until its
 // run is started, and for as long as the entry is dead.
 //
-// Error texts and registered error values are saved as they are. So are the
-// names of flows, actions, signals and calls, run ids and run keys, labels,
-// times and statuses: a store finds runs by them. Never build a run key from an
-// email address, and keep personal data out of errors.
+// Error texts and registered error values are saved as they are. So is what a store
+// finds and orders runs by:
+//
+//   - the names of flows, actions, signals, calls, queues, schedules and Go types
+//   - run ids and run keys, the keys of LimitBy and of a rate limit, and the
+//     DeliveryID of a signal
+//   - labels, who started a run (its Source), times and statuses
+//   - the ids of the workers, and who changed the version of a flow and why
+//
+// The key of a limit is still there when its runs are deleted. Never build a run key,
+// the key of a limit or a delivery id from an email address, and keep personal data out
+// of errors.
 //
 // Encryption is not for passwords and tokens either: give their type a
 // WorkflowSecret method, and the library refuses to save them with any codec.
@@ -32,12 +40,13 @@
 // store can test a guess. The first key of each list is in use, and the others
 // only read what they wrote. Each payload names its key.
 //
-// To change a key, first add the new one in second place on every host. Then
-// move it to the front. Keep the old key for as long as a saved run that used
-// it may be read: the payloads are not encrypted again, and the library cannot
-// know when that is over. An old hash key is needed longer, as long as the engine
-// remembers the keys of deleted runs (its KeptKeys): without it, a start under such a
-// key fails with a *journal.MissingKeyError and not with ErrExists. A seal key is good for 2^32 payloads.
+// To change a key, first add the new one in second place on every host. Then move it
+// to the front. Keep the old key for as long as a saved run that used it may be read:
+// the payloads are not encrypted again, and the library cannot know when that is
+// over. An old hash key is needed longer, as long as the engine remembers the keys of
+// deleted runs (its KeptKeys): without it, a start under such a key fails with a
+// *journal.MissingKeyError and not with ErrExists. A seal key is good for 2^32
+// payloads.
 //
 // # What goes wrong
 //

@@ -38,5 +38,7 @@
 // The levels live in a BucketStore: MemoryBuckets in this process, or a shared
 // store so that several workers draw from one bucket. sqlstore.Buckets is one,
 // on the app's database, behind a small adapter the app writes: its methods
-// take plain numbers, since sqlstore does not import this package.
+// take plain numbers, since sqlstore does not import this package. It
+// saves the key of a bucket as readable text and never deletes it: use an id, never
+// an email address.
 package ratelimit
