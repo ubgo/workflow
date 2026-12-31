@@ -106,6 +106,7 @@ func (b *Backend) Resume(ctx context.Context, id workflow.RunID) (cs []journal.C
 // Cancel implements backend.Backend.
 func (b *Backend) Cancel(ctx context.Context, id workflow.RunID) (cs []journal.Change, err error) {
 	err = b.s.inTx(ctx, func(x *sqlTx) error {
+		x.peekDown()
 		if _, err := x.lockDown(id); err != nil { // the lock order
 			return err
 		}

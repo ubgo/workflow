@@ -56,6 +56,28 @@ func (x *sqlTx) Run(id journal.RunID) (*journal.RunState, error) {
 	return st, nil
 }
 
+var _ journal.LiveTx = (*sqlTx)(nil)
+
+// Live implements journal.LiveTx: those of ids that have not ended, asked for in
+// parts, so a parent of very many ended children reads none of them. It takes no
+// lock; the interface says why none is needed.
+func (x *sqlTx) Live(ids []journal.RunID) (live []journal.RunID, err error) {
+	var ask []journal.RunID
+	for _, id := range ids {
+		if st := x.runs[id]; st == nil && !x.skip[id] {
+			ask = append(ask, id)
+		} else if st != nil && !st.Status.Ended() { // as this write has it
+			live = append(live, id)
+		}
+	}
+	err = inChunks(ask, func(in string, args []any) error {
+		got, err := x.strings("SELECT id FROM {runs} WHERE id IN ("+in+") AND status NOT IN "+endedStatuses+" AND pruned = 0", args...)
+		live = append(live, runIDs(got)...)
+		return err
+	})
+	return live, err
+}
+
 // Create implements journal.Tx.
 func (x *sqlTx) Create(st *journal.RunState) error {
 	if x.readOnly {

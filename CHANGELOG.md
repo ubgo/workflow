@@ -85,6 +85,9 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Fixed
 
+- `sqlstore`: a run with tens of thousands of children that had all ended could not end itself: it read each of them, and that took longer than a lease. It asks only for the live ones now, and `Cancel` too.
+- `engine`: a schedule of every second that was paused for long made the engine look at each tick it had missed.
+- `memory`: `Prune` leaves a run that an operator holds.
 - `engine`: a run whose result is too big to reach the store within a lease was tried for ever. After `MaxReclaims` such passes in a row it fails, and the error names the size, the time and what to do. An outage of the database does not count. A backend says it with the new `journal.ErrTooSlow`.
 - `NextKey` with `~body` is taken whichever of the two words the reset starts from. `NextKey` of a `Spawn` that started no child is refused with `ErrMisuse`; it did nothing, in silence. The plan of a reset no longer gives a signal named `timeout` to a `Select` with an `OnTimeout`: the call saves `~timeout` for it now.
 - `sqlstore`: a value of more than 1 MiB that took longer than 10 seconds to reach Postgres could not be saved, however long the lease was: the write was cut, sent again from its start, and cut again. A big write now has more time, up to what the write may take. One that still fails names its size and how long it took.
