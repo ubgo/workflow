@@ -126,9 +126,11 @@ func Permanent(err error) error {
 // RunInline), but only when nothing the run did stands, or all of it was given back.
 // A child that charged and was then refused a parcel gives false, and its text says
 // "not given back: charge#0". A call counts as work unless its action is ReadOnly or
-// NoEffect. Work that was done and whose result could not be saved is not permanent:
-// that is [ErrUnsaved]. Nor is a call whose last try was refused while an earlier one
-// may have acted.
+// NoEffect.
+//
+// It is false too for a call whose last try was refused while an earlier try, or an
+// attempt before a reset, did the work under the same key or may have, and for work
+// that was done and whose result could not be saved ([ErrUnsaved]).
 func IsPermanent(err error) bool {
 	if errors.Is(err, errPermanent) {
 		return true

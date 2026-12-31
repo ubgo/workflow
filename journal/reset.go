@@ -152,6 +152,7 @@ type heldKey struct {
 	call          string // the call that got the no; FromBody: the body
 	key           string // as it was sent
 	open          bool   // nobody knows whether the first of the two did the work
+	unread        bool   // the no came before the action read the key
 	done, refused int    // the attempts
 }
 
@@ -177,7 +178,7 @@ func (v View) heldIn(g Stretch) map[string]heldKey {
 	out := map[string]heldKey{}
 	note := func(key string, attempt int, open bool) {
 		if id := refused[key]; id != "" && out[id].done == 0 {
-			out[id] = heldKey{id: id, call: calls[id], key: key, open: open, done: attempt, refused: g.Attempt}
+			out[id] = heldKey{id: id, call: calls[id], key: key, open: open, unread: unread[key], done: attempt, refused: g.Attempt}
 		}
 	}
 	for _, s := range v.stretches() {
@@ -207,6 +208,10 @@ func (h heldKey) says(of string) string {
 	}
 	if h.open {
 		return fmt.Sprintf("%s%s got no answer in attempt %d, and the no of attempt %d came before the action read its key, so it keeps that key: ask the provider whether it was done",
+			what, of, h.done, h.refused)
+	}
+	if h.unread {
+		return fmt.Sprintf("%s%s was done in attempt %d, and the no of attempt %d came before the action read its key, so it keeps that key",
 			what, of, h.done, h.refused)
 	}
 	return fmt.Sprintf("%s%s was done in attempt %d and refused in attempt %d under one key, so it keeps that key: ask the provider which of the two holds",

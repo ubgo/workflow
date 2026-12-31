@@ -217,11 +217,32 @@ func (t *attempt) failed(terr error) error {
 	if v.definite && t.used { // a no under the key speaks for every try of it
 		t.r.KeyUse = ""
 	}
+	if v.definite {
+		v.saved = p.besideOlderWork(t.r, v.saved)
+	}
 	t.runAfters(v.saved)
 	if ie := p.interrupted(); ie != nil { // stopped while the After ran: the record stays running, and the call runs again under its key
 		return p.halt(ie)
 	}
 	return p.failedTry(t.sc, t.r, t.policy, v, now)
+}
+
+// besideOlderWork is the error of a call that ended on a definite no. An attempt
+// before a reset may have done the same request under the same key: then the no is not
+// the whole truth, and the flow that hears it must not take the work for undone.
+func (p *pass) besideOlderWork(r journal.Record, no *journal.SavedError) *journal.SavedError {
+	done, stood := p.run.Stood[r.Request]
+	if r.Request == "" || !stood || !done && r.KeyUse != journal.KeyUnread { // a no under the key settles a try that got no answer
+		return no
+	}
+	e := *no
+	e.Code = journal.AsPartial(e.Code)
+	if done {
+		e.Msg += "; but an earlier attempt did it under the same key"
+	} else {
+		e.Msg += "; but an earlier attempt sent it under the same key and got no answer"
+	}
+	return &e
 }
 
 // saveResult saves the call as done with v, the After before the save. A

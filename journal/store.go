@@ -496,6 +496,7 @@ func (st *RunState) begun() Begun {
 	}
 	return Begun{
 		Owed:          st.owed(),
+		Stood:         st.stood(),
 		BodyErr:       last,
 		BodyCut:       st.BodyCut,
 		Status:        st.Status,

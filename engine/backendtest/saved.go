@@ -2,6 +2,7 @@ package backendtest
 
 import (
 	"errors"
+	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -24,6 +25,7 @@ var savedCases = []testCase{
 	{"saved/a-pass-that-never-began-its-body", savedUnbegun},
 	{"saved/an-ended-generations-body-and-counts", savedGeneration},
 	{"saved/what-was-given-back-is-owed-again", savedOwed},
+	{"saved/what-an-older-attempt-did-is-told", savedStood},
 	{"saved/a-claim-answers-every-dead-run", savedDead},
 	{"saved/a-refund-made-while-the-child-still-acted", savedTimes},
 }
@@ -276,6 +278,30 @@ func savedOwed(t *testing.T, h Harness) {
 	f.settle(kid, failed)
 	_, err = f.callAgain(c, nil)
 	f.wantErr("a refund's run started again after it did something without a key", err, journal.ErrUnsettled)
+}
+
+// savedStood: a pass is told which requests an attempt before it did, or may have,
+// under the key they still have. What is known of a call of this attempt is on its
+// record, and a request that the provider refused did nothing.
+func savedStood(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	id := f.createRun("order")
+	c := f.claimOne("order", id)
+	at := func(name string, s journal.Status, definite bool, use journal.KeyUse) journal.Record {
+		return journal.Record{Key: name + "#0", ID: name, Kind: journal.KindDo, Action: name, Keyed: true, Status: s, Definite: definite, KeyUse: use,
+			Attempt: 1, Request: c.Row.Instance + "/" + name + "~h1#0"}
+	}
+	if len(c.Begun.Stood) != 0 {
+		t.Fatalf("the first pass is told of %v", c.Begun.Stood)
+	}
+	paid, lost := at("paid", journal.StatusDone, true, ""), at("lost", journal.StatusFailed, false, journal.KeyOpen)
+	f.noErr("put", f.be.Put(f.ctx, id, c.Lease, paid, lost, at("refused", journal.StatusFailed, true, "")))
+	f.settle(c, journal.Settlement{Status: journal.RunFailed, Err: &journal.SavedError{Msg: "no"}})
+	f.reset(id, journal.ResetRequest{From: "paid#0"})
+	c = f.claimOne("order", id)
+	if want := map[string]bool{paid.Request: true, lost.Request: false}; !maps.Equal(c.Begun.Stood, want) {
+		t.Fatalf("the pass is told that %v stood, want %v", c.Begun.Stood, want)
+	}
 }
 
 // savedDead: every dead run that was asked to cancel is named by the claim that

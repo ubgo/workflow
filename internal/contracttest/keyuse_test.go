@@ -3,6 +3,7 @@ package contracttest
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -83,10 +84,15 @@ func TestANoOfADoBeforeItsKeyIsNoAnswerToTheCharge(t *testing.T) {
 			if n != 2 || err == nil {
 				t.Fatalf("%d tries, %v", n, err)
 			}
-			if c.tries > 1 { // the call that sent the charge is the one that heard the no
-				if last := heard[len(heard)-1]; workflow.IsPermanent(last) {
-					t.Errorf("the charge may stand, and the flow hears a definite no: %v", last)
-				}
+			last := heard[len(heard)-1]
+			if workflow.IsPermanent(last) || !strings.Contains(last.Error(), "the customer is closed") {
+				t.Errorf("the charge may stand, and the flow hears %v", last)
+			}
+			if said := strings.Contains(last.Error(), "an earlier attempt sent it under the same key and got no answer"); said != (c.tries == 1) {
+				t.Errorf("with %d tries a call the flow hears %v", c.tries, last)
+			}
+			if c.under == "child" && workflow.IsPermanent(err) {
+				t.Errorf("the parent hears a definite no: %v", err)
 			}
 			stands := 0
 			err = journal.Standings(func(id journal.RunID) (journal.View, error) { return st.View(bg, id) }, "r", func(s journal.Standing) error {
@@ -141,5 +147,41 @@ func TestANoUnderTheKeySettlesTheTriesBefore(t *testing.T) {
 	}
 	if len(sent) != 3 || sent[0] != sent[1] || sent[1] == sent[2] {
 		t.Errorf("the charges went out under %q, want a new key after the provider's no", sent)
+	}
+}
+
+// A charge was done, and a reset asks for it again under its key. A no now, from a
+// provider that forgot the key, is no news of the money that was taken: the flow must
+// not hear that nothing was done. The next attempt asks under the same key.
+func TestANoAfterAResetDoesNotDenyWhatWasDone(t *testing.T) {
+	st, n := journal.NewMemoryJournal(), 0
+	var sent []string
+	charge := tryAct(true, func(ctx context.Context) (string, error) {
+		sent = append(sent, callKey(ctx))
+		if n++; n == 2 {
+			return "", errNo
+		}
+		return "charged", nil
+	})
+	var heard []error
+	fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Do(ctx, "charge", charge, in); err != nil {
+			heard = append(heard, err)
+			return "", err
+		}
+		return workflow.Run(ctx, "ship", func(context.Context) (string, error) { return "", errLost })
+	})
+	for range 3 {
+		var from []workflow.InlineOption
+		if n > 0 {
+			from = append(from, workflow.ResetFrom("charge#0"))
+		}
+		_, _ = workflow.RunInline(bg, fl, "o", append(from, workflow.Store(st), workflow.RunIDOf("r"))...)
+	}
+	if len(sent) != 3 || sent[0] != sent[1] || sent[1] != sent[2] {
+		t.Errorf("the charge went out under %q, want one key", sent)
+	}
+	if len(heard) != 1 || workflow.IsPermanent(heard[0]) || !strings.Contains(heard[0].Error(), "declined; but an earlier attempt did it under the same key") {
+		t.Errorf("the flow hears %v", heard)
 	}
 }

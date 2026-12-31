@@ -65,7 +65,7 @@ func (s Stand) happened() bool { return s.Done || s.doneBefore }
 func (v View) Stands() []Stand {
 	var out []Stand
 	no := declinedKeys{}
-	later := map[string]bool{} // the keys of what newer stretches did, or may have: a no settles nothing that was done
+	later := map[string]bool{} // the keys of what newer stretches did, or may have: a no settles nothing that was done. True: asked for under the key
 	bodies := reachedBodies{}
 	for _, s := range v.stretches() {
 		at := Stand{Generation: s.Generation, Attempt: s.Attempt}
@@ -77,7 +77,7 @@ func (v View) Stands() []Stand {
 			continue
 		}
 		no.add(s)
-		var sent []string
+		sent := map[string]bool{}
 		for _, r := range s.Records {
 			if !r.isStandingEffect() || r.Status != StatusDone && no.answers(r, s) {
 				continue
@@ -86,8 +86,9 @@ func (v View) Stands() []Stand {
 			x.Record, x.Done, x.GivenBack = r, r.Status == StatusDone, v.isGivenBack(r, s)
 			if r.hasMatchedKey() {
 				x.sent = s.SentKey(r)
-				x.Reached = later[x.sent]
-				sent = append(sent, x.sent)
+				read, again := later[x.sent]
+				x.Reached = again && (read || !r.IsKeyOpen()) // a try that never read the key asked nobody about one that did
+				sent[x.sent] = sent[x.sent] || r.KeyUse != KeyUnread
 			}
 			out = append(out, x)
 		}
@@ -99,8 +100,8 @@ func (v View) Stands() []Stand {
 			}
 			out = append(out, x)
 		}
-		for _, key := range sent {
-			later[key] = true
+		for key, read := range sent {
+			later[key] = later[key] || read
 		}
 		if s.isBodyKeyDeclined() {
 			no[s.BodyKey] = true

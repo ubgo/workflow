@@ -334,8 +334,8 @@ func runError(t *ErrorCodes, ref RunRef, status RunStatus, msg, code string, typ
 
 var errAbandoned = errors.New("workflow: abandoned")
 
-// errPartial is what the error of a run matches whose last call was refused while
-// other work of it stands.
+// errPartial is what an error matches that ends on a definite no while other work
+// stands: of a run whose last call was refused, or of a call whose earlier try acted.
 var errPartial = errors.New("workflow: partly done")
 
 // errSnooze is what every Snooze matches, so its saved form keeps the code.
@@ -434,8 +434,10 @@ func (t *ErrorCodes) save(err error) *journal.SavedError {
 // or one try was cut off, by a crash or a stop, and could not start again before
 // its policy's Until. Nobody knows whether it was done: look at the provider before
 // you repeat it. "permanent": the error was marked with [Permanent], as [IsPermanent]
-// reports. "partial", of a Call: the child ended on such an error, and other work of
-// it stands, or may, and was not given back. The text names it.
+// reports. "partial": the last answer was such an error, and it does not speak for all
+// that was done. Of a Call: other work of the child stands, or may, and was not given
+// back; the text names it. Of another call: an earlier try, or an attempt before a
+// reset, did the work under the same key, or may have.
 type CallError struct {
 	Message  string // the text of the last try's error, as it was saved
 	Attempts int    // the tries the call made

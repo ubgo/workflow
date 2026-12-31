@@ -672,7 +672,7 @@ type OwedCall struct {
 // read from it when a pass begins, and saved nowhere.
 func (st *RunState) owed() []OwedCall {
 	all := st.Parent.isUndoing()
-	if !slices.ContainsFunc(st.Past, func(p *PastState) bool { return p.Instance == st.Instance }) {
+	if !st.hasOlderAttempt() {
 		return nil
 	}
 	v := st.view()
@@ -718,6 +718,35 @@ func (st *RunState) owed() []OwedCall {
 				}
 			}
 		}
+	}
+	return out
+}
+
+// hasOlderAttempt reports whether the history holds calls or a body of an earlier
+// attempt of this generation.
+func (st *RunState) hasOlderAttempt() bool {
+	return slices.ContainsFunc(st.Past, func(p *PastState) bool { return p.Instance == st.Instance })
+}
+
+// stood is Begun.Stood, read from the history as owed is.
+func (st *RunState) stood() map[string]bool {
+	if !st.hasOlderAttempt() {
+		return nil
+	}
+	v := st.view()
+	var out map[string]bool
+	for _, x := range v.Stands() {
+		r := x.Record
+		if x.Generation != v.Generation || x.Attempt == v.Attempt || r.Kind != KindDo || x.GivenBack || x.sent == "" || x.sent != v.SentKey(r) {
+			continue
+		}
+		if !x.Done && !r.IsKeyOpen() { // it sent nothing under the key
+			continue
+		}
+		if out == nil {
+			out = map[string]bool{}
+		}
+		out[r.Request] = out[r.Request] || x.Done
 	}
 	return out
 }

@@ -290,7 +290,7 @@ func TestANoOfADoBeforeItsKeyRaisesNothing(t *testing.T) {
 		"sent, then a no without the key": {[]func(*Record){keyed, use(KeyOpen)}, KeyUnread, "raises [] unknown [charge#0 of attempt 1]"},
 		"sent, then a no under it":        {[]func(*Record){keyed, use(KeyOpen)}, "", "raises [i/charge~h0#0] unknown []"},
 		"never sent, then a no":           {[]func(*Record){keyed, use(KeyUnread)}, KeyUnread, "raises [i/charge~h0#0] unknown []"},
-		"open in the last attempt":        {[]func(*Record){keyed, definite, use(KeyUnread)}, KeyOpen, "raises [] unknown [charge#0]"},
+		"open in the last attempt":        {[]func(*Record){keyed, definite, use(KeyUnread)}, KeyOpen, "raises [] unknown []"},
 	} {
 		v := view(rec(2, "charge#0", StatusFailed, append(no, use(c.last))...))
 		v.Attempt, v.Past = 2, []Stretch{older(1, rec(1, "charge#0", StatusFailed, c.older...))}
@@ -300,6 +300,9 @@ func TestANoOfADoBeforeItsKeyRaisesNothing(t *testing.T) {
 		}
 		if got := fmt.Sprintf("raises %v unknown %v", p.Raises, p.Unknown); got != c.want {
 			t.Errorf("%s: %s, want %s", name, got, c.want)
+		}
+		if again := p.Again[0]; again.Unknown != (c.last == KeyOpen) { // Unknown of the plan is for older attempts
+			t.Errorf("%s: the call of this attempt is unknown %v", name, again.Unknown)
 		}
 		if said := strings.Contains(strings.Join(p.Notes, "\n"), "got no answer in attempt 1, and the no of attempt 2 came before the action read its key"); said != (name == "sent, then a no without the key") {
 			t.Errorf("%s: the plan says %q", name, p.Notes)
