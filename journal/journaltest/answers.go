@@ -124,7 +124,7 @@ func answerAfterTheDeadline(s *suite) {
 // waits there, so it is none. Kept and passed over, it would block every later answer.
 func answerFromAClockBehind(s *suite) {
 	fl := workflow.Define("asks-now", func(ctx workflow.Ctx, _ string) (string, error) {
-		return workflow.Wait(ctx, "ok", approve, workflow.SinceReached(), workflow.Timeout(time.Hour))
+		return workflow.Wait(ctx, "ok", approve, workflow.SinceReached())
 	}, workflow.Accepts(approve))
 	stops(s, fl, "r", "", workflow.StatusWaiting)
 	shown := s.view("r")
