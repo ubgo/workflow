@@ -57,9 +57,12 @@ func SetCurrent(ctx context.Context, p Program, flow string, v int, by string, o
 
 // Ramp gives pct percent of the new runs that name no version to version v, and
 // the rest to the current version. Use it to try new code on a few runs first:
-// raise pct step by step, then call SetCurrent. 0 ends the ramp. It sets the
-// versions by hand, as SetCurrent does, and has the same errors, and ErrMisuse
-// for a pct that is not 0 to 100.
+// raise pct step by step, then call SetCurrent. 0 ends the ramp.
+//
+// Call SetCurrent for the old version before you deploy v. Otherwise the workers
+// make v the current version by themselves once all of them serve it, and every
+// new run gets it. Ramp sets the versions by hand, as SetCurrent does, and has the
+// same errors, and ErrMisuse for a pct that is not 0 to 100.
 func Ramp(ctx context.Context, p Program, flow string, v, pct int, by string, opts ...Option) error {
 	if pct < 0 || pct > 100 {
 		return fmt.Errorf("%w: a ramp share is 0 to 100, not %d", workflow.ErrMisuse, pct)

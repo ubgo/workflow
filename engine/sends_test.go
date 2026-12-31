@@ -20,6 +20,22 @@ var (
 	csStop = workflow.NewSignal[string]("stop")
 )
 
+// signals are the status of a run and the keys of the signals saved for it.
+func (r *rig) signals(ref workflow.RunRef) (workflow.RunStatus, []string) {
+	r.t.Helper()
+	v, err := history.Read(r.ctx, r.be, ref)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	var keys []string
+	for _, rec := range v.Records {
+		if rec.Kind == journal.KindSignal {
+			keys = append(keys, rec.Key)
+		}
+	}
+	return v.Status, keys
+}
+
 // csFlow is a body of flow cs that accepts the signals.
 func csFlow(version int, signals ...workflow.Named) workflow.Definition {
 	return workflow.Define("cs", func(workflow.Ctx, in) (out, error) { return out{}, nil }, workflow.Version(version), workflow.Accepts(signals...))
@@ -149,8 +165,8 @@ func TestALateYesDoesNotApproveTheNextBuild(t *testing.T) {
 		t.Errorf("a yes to build 1: %v", err)
 	}
 	r.idle(r.eng)
-	if info, err := two.Info(r.ctx); err != nil || info.Status != workflow.StatusWaiting || info.Kept != 0 {
-		t.Errorf("build 2 did not stay waiting with nothing sent: %+v, %v", info, err)
+	if status, kept := r.signals(two.Ref()); status != workflow.StatusWaiting || len(kept) != 0 {
+		t.Errorf("build 2 is %s with the signals %v, want it waiting with none", status, kept)
 	}
 	if err := yes(two.Ref()); err != nil {
 		t.Fatal(err)
@@ -276,8 +292,8 @@ func TestTheLibrarysOwnNamesAreRefused(t *testing.T) {
 			}
 		}
 	}
-	if info, err := h.Info(r.ctx); err != nil || info.Status != workflow.StatusWaiting || info.Kept != 0 {
-		t.Errorf("something was kept: %+v, %v", info, err)
+	if status, kept := r.signals(h.Ref()); status != workflow.StatusWaiting || len(kept) != 0 {
+		t.Errorf("the run is %s with the signals %v, want it waiting with none", status, kept)
 	}
 }
 

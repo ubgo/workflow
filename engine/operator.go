@@ -20,7 +20,8 @@ var ErrMovedOn = errors.New("engine: the run moved on since it was read")
 // Cancel stops a run for good. A run that waits, is queued, failed or changed
 // ends at once. One that runs gets a request: its pass is stopped and the run
 // ends as cancelled soon after, unless it finished in the meantime. Its children
-// that are not detached are cancelled too. Asking twice is no error.
+// that are not detached are cancelled too. Asking again while it still runs is no
+// error.
 //
 // It returns ErrRunEnded when the run is done or cancelled already, ErrNotFound
 // when there is no such run, and ErrMisuse for a ref by a key that is not kept.
@@ -38,8 +39,10 @@ func (e *Engine) Cancel(ctx context.Context, ref workflow.RunRef) error {
 }
 
 // Resume lets a failed or changed run continue from where it stopped, with
-// everything it saved kept. Use it after you fixed what made it stop: an outage,
-// or a deploy whose code did not fit. To do a part of it again, use Reset.
+// everything it saved kept, the failure of a call too. Use it after you fixed the
+// code of the flow, or put back a deploy whose code did not fit. A call that failed
+// for good, in an outage for example, fails the run again: to make that call again,
+// use Reset.
 //
 // It returns ErrMisuse for a plain job, which has no place to continue from
 // (start it again), and for a child whose parent already used its failure;

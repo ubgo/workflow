@@ -435,7 +435,9 @@ func (r RunRef) String() string {
 }
 
 // RunInfo describes a run. Info fills only the fields marked body, which are
-// fixed within a generation; Handle.Info fills them all.
+// fixed within a generation; Handle.Info fills them all. The history of a run, with
+// its calls, the signals it has kept and the attempts that resets ended, is
+// engine/history.Read.
 type RunInfo struct {
 	Ref        RunRef            // body
 	Flow       string            // body
@@ -446,25 +448,14 @@ type RunInfo struct {
 	PrevPin    int               // body: the pin of the generation before; 0 in generation 1
 	Instance   string            // the current generation's instance id, the base of its keys
 	Attempt    int               // 1 as created, one more at each reset
-	Attempts   []RunAttempt      // the attempts a reset ended, oldest first
 	Pin        int               // the version the run is pinned to
 	Status     RunStatus         // where the run is
 	WaitingFor string            // "signal approval", "retry 3 of 5 at 10:42", "child ...", "a slot of limit account:7"
 	NextAt     time.Time         // its next due time
-	Kept       int               // signals kept and not taken
 	Records    int               // saved records of the current attempt
 	Progress   []byte            // the last value the body published with Progress, as of the last pass that ended
-	ChangedAt  string            // a changed run: the first difference
 	Created    time.Time         // when it was started, also when its first pass came later
 	Ended      time.Time         // zero while it has not ended
-}
-
-// RunAttempt is an attempt that a reset ended.
-type RunAttempt struct {
-	N      int       // its number, from 1
-	From   string    // the reset point that ended it: "charge#0", "~start", "~body"
-	Status RunStatus // the run's status when it was reset
-	Ended  time.Time // when the reset ended it
 }
 
 // RunError is what Result and RunInline return for a run that did not end
