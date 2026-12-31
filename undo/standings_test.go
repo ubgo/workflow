@@ -195,8 +195,18 @@ func TestUndoFollowsWhatAWordSpeaksFor(t *testing.T) {
 				past(&x.pay, did("pay", "charge", "done", 1))
 				x.pay.Declines = map[string]int{"pay/charge": 1}
 				x.pay.Records = append(x.pay.Records, again(did("pay", "charge", "no", 2)))
+				x.pay.Status = journal.RunDone
 			},
 			undone: []string{"pay#0/a1/charge#0"},
+		},
+		"the same, and the child failed": { // its error named the first charge
+			refund: "done",
+			set: func(x *tree) {
+				past(&x.pay, did("pay", "charge", "done", 1))
+				x.pay.Declines = map[string]int{"pay/charge": 1}
+				x.pay.Records = append(x.pay.Records, again(did("pay", "charge", "no", 2)))
+			},
+			keys: []string{"pay#0/a1/charge#0"},
 		},
 		"a job that was refused under its key in its last attempt": {
 			refund: "done",
