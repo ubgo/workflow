@@ -145,6 +145,9 @@ func TestVersionTools(t *testing.T) {
 	if p := r.pinOf(olds[0]); p != 1 {
 		t.Fatalf("pin %d after the move back", p)
 	}
+	if n, err := eng2.MoveMatching(r.ctx, backend.MoveFilter{Flow: "ver", Pin: 2}, 2, 10); n != 0 || !errors.Is(err, workflow.ErrMisuse) {
+		t.Fatalf("MoveMatching to the version the runs are on: %d, %v; want ErrMisuse, or a loop until 0 never ends", n, err)
+	}
 	n, err := eng2.MoveMatching(r.ctx, backend.MoveFilter{Flow: "ver", Pin: 1}, 2, 10)
 	if err != nil || n != 3 {
 		t.Fatalf("MoveMatching moved %d: %v", n, err)
