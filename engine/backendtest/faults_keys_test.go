@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/journal"
 )
 
 // lackedCase is the case of NeedLister.
@@ -14,6 +15,7 @@ var keyFaults = []fault{
 		has := r.Holds
 		r.Holds = func(need string) bool { return need != "hash:h1" && has(need) }
 	}})},
+	{"a run that goes on forgets the input it was started with", []string{"keys/a-run-that-goes-on-moves-to-the-new-key"}, always(on{view: func(v *journal.View) { v.StartInput = v.Input }})},
 	{"runs nobody opens are not listed", []string{lackedCase}, always(on{lacked: func(p *backend.LackedPage) { p.Runs = nil }})},
 	{"a list of runs nobody opens says it is partial", []string{lackedCase}, always(on{lacked: func(p *backend.LackedPage) { p.Partial = true }})},
 	{"a run is listed as nobody's before its time", []string{lackedCase}, always(on{lacks: func(q *backend.LackedQuery) { q.Before = q.Before.Add(time.Hour) }})},

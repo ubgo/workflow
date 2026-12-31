@@ -21,7 +21,7 @@ const (
 )
 
 // SetPaused implements backend.Pauser. It writes the row of the pause and commits it.
-// From then on no claim takes a run of the target (eachPart), and what is started reads
+// From then on no claim takes a run of the target, and what is started reads
 // the pause itself. Then it marks the live runs there are, a part to a transaction, and
 // holds no run while it waits for another: a running one can renew its lease meanwhile.
 //
