@@ -160,6 +160,8 @@ func (v View) notesOnNoKey(at string) (notes []string) {
 				of = " of generation " + strconv.Itoa(g.Generation)
 			}
 			note("the body%s ran, saved no call and never read its key: what it did is done again", of)
+		} else if g.Generation > 1 && (end == BodyDone || end == BodyUnknown) {
+			holds = append(holds, "the body of generation "+strconv.Itoa(g.Generation))
 		}
 		for _, r := range g.Records {
 			key := callName(v.Generation, g.Generation, r.Key)

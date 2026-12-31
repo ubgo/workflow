@@ -290,9 +290,12 @@ func effectBelowWithoutKey(read ReadRun, run RunID, at string) (Blocker, error) 
 	return Blocker{}, nil
 }
 
-// mayHaveActed reports whether a call of the stretch has an effect that stands or
-// may, or a child whose call is not in it.
+// mayHaveActed reports whether a call of the stretch, or its body, has an effect
+// that stands or may, or there is a child whose call is not in it.
 func (s Stretch) mayHaveActed() bool {
+	if end := s.Trace(); end == BodyDone || end == BodyUnknown {
+		return true
+	}
 	return slices.ContainsFunc(s.Records, Record.isStandingEffect) ||
 		slices.ContainsFunc(s.Children, func(l ChildLink) bool {
 			return !slices.ContainsFunc(s.Records, func(r Record) bool { return r.Key == l.Record })
