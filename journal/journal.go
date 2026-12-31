@@ -98,7 +98,9 @@ type ResetRequest struct {
 	// key, as after a definite decline; on a Call or Spawn, the child becomes a
 	// new one. A call that only an earlier attempt made can be named too, and
 	// means the request that the newest of them made. One item of a Spawn is
-	// "payouts#0/9f3a#2": the hash as the plan prints it, or the whole one.
+	// "payouts#0/9f3a#2": the hash as the plan prints it, or the whole one. A Spawn
+	// takes along the items that earlier attempts gave to others of its id and that no
+	// call of the current one has: the plan names each.
 	// A no to the new request says nothing of what the replaced key did.
 	// On a Call or Spawn it is a yes to all that the replaced child did until the reset is
 	// made. With Seen, that is what the plan showed.
