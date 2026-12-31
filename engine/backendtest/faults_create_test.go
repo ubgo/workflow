@@ -102,6 +102,14 @@ var createFaults = []fault{
 	{"every key is kept for good", []string{"create/key-after-the-end"}, newRun(func(r *backend.NewRun) { r.KeepKey = true })},
 	{"a rehearsal is a real run", []string{"create/keeps-every-field"}, newRun(func(r *backend.NewRun) { r.Dry = false })},
 	{"a run's labels are lost", []string{"create/keeps-every-field", "query/filters"}, newRun(func(r *backend.NewRun) { r.Labels = nil })},
+	{"a long label is cut", []string{"create/keeps-the-longest-names"}, newRun(func(r *backend.NewRun) {
+		cut := map[string]string{}
+		for name, v := range r.Labels {
+			cut[name] = v[:min(len(v), 255)]
+		}
+		r.Labels = cut
+	})},
+	{"a long queue's name is cut", []string{"create/keeps-the-longest-names"}, newRun(func(r *backend.NewRun) { r.Queue = r.Queue[:min(len(r.Queue), 64)] })},
 	{"a run's writer is lost", []string{"create/keeps-every-field", "claim/begun-says-where-the-run-is"}, newRun(func(r *backend.NewRun) { r.Writer = "" })},
 	{"a rehearsal's name is lost", []string{"create/keeps-every-field"}, newRun(func(r *backend.NewRun) { r.Label = "" })},
 	{"a row does not say who started the run", []string{"create/keeps-every-field"}, row(func(r *backend.RunRow) { r.Source = "" })},
