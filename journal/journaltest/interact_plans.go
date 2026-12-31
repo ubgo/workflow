@@ -194,7 +194,7 @@ func (s *story) untold(v journal.View, req journal.ResetRequest) string {
 		}
 		if key := s.leftBelow(c.Children); key != "" && len(c.DependsOn) > 0 {
 			s.count["left with another input"]++
-			if !says(c.Key+" with another ", " leaves ") {
+			if !says(c.Key+": ", "if it is made with another ", " as ") {
 				return fmt.Sprintf("%s may start another child, what %s did would stay, and %s", c.Key, key, plan)
 			}
 		}
