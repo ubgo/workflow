@@ -17,12 +17,14 @@ import (
 // bigValue is larger than what a line that stalls lets through in one go.
 func bigValue() []byte { return []byte(`"` + strings.Repeat("x", 4<<20) + `"`) }
 
-// bigWrites are the writes that carry a value of the user's: the input of a run, the
-// result of a call and the result of a run.
-var bigWrites = []struct {
+type bigWrite struct {
 	name string
 	do   func(ctx context.Context, be backend.Backend, c backend.Claimed) error
-}{
+}
+
+// bigWrites are the writes that carry a value of the user's: the input of a run, the
+// result of a call and the result of a run.
+var bigWrites = []bigWrite{
 	{"start", func(ctx context.Context, be backend.Backend, _ backend.Claimed) error {
 		nr := planRun()
 		nr.Input = bigValue()
@@ -38,6 +40,14 @@ var bigWrites = []struct {
 		return err
 	}},
 }
+
+// bigChild is the start of a child with a big input.
+var bigChild = bigWrite{"start of a child", func(ctx context.Context, be backend.Backend, c backend.Claimed) error {
+	kid := childRun(c, "kid#0", "kid", 0, 0)
+	kid.Input = bigValue()
+	_, err := be.Create(ctx, kid)
+	return err
+}}
 
 // claimedThrough is a store behind a proxy, with one run claimed for two minutes.
 func claimedThrough(t *testing.T, ctx context.Context) (*proxy, backend.Backend, backend.Claimed) {
@@ -97,34 +107,50 @@ func TestABigWriteOnASlowLineIsSaved(t *testing.T) {
 }
 
 // A big write that does not get through in the time it has says how big it was, and
-// that it was too big for its time. In an outage it does not say the second: the size is
-// not the reason then, and the engine must not give the run up for it. Nor does a start,
-// which may have waited for another start of its key.
+// that it was too big for its time. It does so too when the caller stops it because a time
+// of its own is up, as the engine stops a pass that could not renew its lease, but not
+// when it is stopped for another reason. In an outage it does not say the second: the size is
+// not the reason then, and the engine must not give the run up for it. Nor does the start of
+// a run without a parent, which may have waited for another start of its key.
 func TestABigWriteThatIsTooSlowNamesItsSize(t *testing.T) {
 	enginetest.PostgresOnly(t)
-	for _, outage := range []bool{false, true} {
-		for _, w := range bigWrites {
-			t.Run(fmt.Sprintf("%s, outage %v", w.name, outage), func(t *testing.T) {
+	for _, how := range []string{"its time is up", "a time of its caller is up", "stopped", "outage"} {
+		for _, w := range append(bigWrites, bigChild) {
+			t.Run(w.name+", "+how, func(t *testing.T) {
 				t.Parallel()
 				ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 				defer cancel()
 				p, be, c := claimedThrough(t, ctx)
 				stopped, goOn := p.stopAfter(2 << 20)
 				defer goOn()
-				short, stop := context.WithTimeout(ctx, 3*time.Second)
-				defer stop()
+				short, end := ctx, func() {}
+				switch how {
+				case "its time is up", "outage":
+					timed, stop := context.WithTimeout(ctx, 3*time.Second)
+					defer stop()
+					short = timed
+				default:
+					why := errors.New("the worker stops")
+					if how != "stopped" {
+						why = fmt.Errorf("no renewal in time: %w", context.DeadlineExceeded)
+					}
+					caller, stop := context.WithCancelCause(ctx)
+					defer stop(nil)
+					short, end = caller, func() { stop(why) }
+				}
 				done := make(chan error, 1)
 				go func() { done <- w.do(short, be, c) }()
 				arrives(t, ctx, stopped, "the line to stall")
-				if outage {
+				if how == "outage" {
 					p.set(linkSilent)
 					defer p.set(linkUp) // the tables are dropped through it
 				}
+				end()
 				err := <-done
-				if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "MiB failed after") {
-					t.Errorf("got %v, want the end of its time with the size of the write", err)
+				if err == nil || !strings.Contains(err.Error(), "MiB failed after") {
+					t.Errorf("got %v, want the size of the write", err)
 				}
-				if want := !outage && w.name != "start"; errors.Is(err, journal.ErrTooSlow) != want {
+				if want := strings.HasSuffix(how, "is up") && w.name != "start"; errors.Is(err, journal.ErrTooSlow) != want {
 					t.Errorf("got %v, want ErrTooSlow in it: %v", err, want)
 				}
 			})
@@ -166,5 +192,41 @@ func TestABigWriteBehindALockIsNotTooBig(t *testing.T) {
 				t.Errorf("without the lock: %v", err)
 			}
 		})
+	}
+}
+
+// Two starts of one child meet at the row of their parent, before either sends its
+// input, so the time of a child's insert is never a wait for the key. The first is
+// stopped inside its insert here. The second has a big input and gives up: it is not
+// called too big, and sent again it finds the child.
+func TestTheStartOfAChildWaitsBeforeItsInput(t *testing.T) {
+	e := enginetest.PostgresOnly(t)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	loc := e.Loc(t)
+	s := e.Open(t, loc)
+	be := s.Backend()
+	p := planRun()
+	if _, err := be.Create(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	c := claimID(t, ctx, be, p.ID)[p.ID]
+	putChildCall(t, ctx, be, c, "kid#0", journal.KindCall)
+	atIt, goOn := stopWrites(t, ctx, s.DB(), loc, "BEFORE INSERT", "WHEN (NEW.flow = 'plan')")
+	first := make(chan error, 1)
+	go func() { first <- bigChild.do(ctx, be, c) }()
+	atIt()
+	short, stop := context.WithTimeout(ctx, 3*time.Second)
+	defer stop()
+	err := bigChild.do(short, be, c)
+	if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, journal.ErrTooSlow) || strings.Contains(err.Error(), "MiB failed after") {
+		t.Errorf("behind another start: %v, want the end of its time before the input was sent", err)
+	}
+	goOn()
+	if err := <-first; err != nil {
+		t.Fatal(err)
+	}
+	if err := bigChild.do(ctx, be, c); err != nil {
+		t.Errorf("after the other start: %v", err)
 	}
 }

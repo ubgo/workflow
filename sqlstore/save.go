@@ -117,8 +117,10 @@ func (x *sqlTx) writeRow(st *journal.RunState, m *rowMeta, blob []byte) error {
 			return err
 		}
 	} else if _, err := x.exec(q, row.vals...); err != nil {
-		if big := (*bigWriteError)(nil); m.created && errors.As(err, &big) {
-			big.mayWait = true // for a transaction that starts a run of the same key
+		// It may have waited for another start of its key. A child has not: every start of
+		// its key first waits for its parent's row, before this statement.
+		if big := (*bigWriteError)(nil); m.created && st.Parent == nil && errors.As(err, &big) {
+			big.mayWait = true
 		}
 		return fmt.Errorf("sqlstore: write run %s: %w", st.Run, err)
 	}

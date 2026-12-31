@@ -133,6 +133,16 @@ func (e *bigWriteError) blamesSize(worked time.Duration, ended error) bool {
 	return e.took >= silentFor || errors.Is(ended, context.DeadlineExceeded)
 }
 
+// endOf is why ctx ended. One that was cancelled because a time of its caller was up has
+// a context.DeadlineExceeded in its cause: the engine stops a pass so whose lease it
+// could not renew, which is what happens while a big write holds the row of the run.
+func endOf(ctx context.Context) error {
+	if cause := context.Cause(ctx); errors.Is(cause, context.DeadlineExceeded) {
+		return context.DeadlineExceeded
+	}
+	return ctx.Err()
+}
+
 // judgeSlow marks the error of a transaction with journal.ErrTooSlow, and logs it, when
 // the size of a statement is the reason (blamesSize) and the database answers on another
 // connection. Without an answer it is an outage, and says nothing about the size. The
@@ -140,7 +150,7 @@ func (e *bigWriteError) blamesSize(worked time.Duration, ended error) bool {
 // is nothing to judge.
 func (s *Store) judgeSlow(ctx context.Context, worked time.Duration, err error) error {
 	var big *bigWriteError
-	if !s.pg() || !errors.As(err, &big) || !big.blamesSize(worked, ctx.Err()) {
+	if !s.pg() || !errors.As(err, &big) || !big.blamesSize(worked, endOf(ctx)) {
 		return err
 	}
 	ask, cancel := context.WithTimeout(context.WithoutCancel(ctx), answersWithin)

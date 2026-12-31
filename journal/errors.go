@@ -12,9 +12,9 @@ var (
 	// ErrLeaseLost: another worker holds the run; nothing was saved.
 	ErrLeaseLost = errors.New("workflow: lease lost: another worker holds the run")
 
-	// ErrTooSlow is in the error of a Put or a Settle that carried so much that it did
-	// not get through in the time it had, while the store answered others. To send it
-	// again helps only on a faster line or with a longer lease. A store never returns it
+	// ErrTooSlow is in the error of a Put, a Settle or the start of a child that carried
+	// so much that it did not get through in the time it had, while the store answered
+	// others. To send it again helps only on a faster line or with a longer lease. A store never returns it
 	// for an outage: a write that failed because the store did not answer may well get
 	// through later. One that cannot tell the two apart leaves it out, and so does one
 	// whose write may have waited for a lock.
