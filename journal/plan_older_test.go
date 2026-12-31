@@ -257,7 +257,8 @@ func TestAPlanNamesACallWhoseChildWasReplaced(t *testing.T) {
 		was := older(1, call(1, StatusDone))
 		was.Children = link("r_old")
 		v.Past = []Stretch{was}
-		p, err := PlanReset(v, ResetRequest{From: "part#0"}, nil)
+		kids := map[RunID]View{"r_old": {Run: "r_old", Status: RunDone}, "r_new": {Run: "r_new", Status: RunFailed}}
+		p, err := PlanReset(v, ResetRequest{From: "part#0"}, reader(kids))
 		if err != nil {
 			t.Fatal(name, err)
 		}
