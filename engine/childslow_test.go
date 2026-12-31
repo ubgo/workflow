@@ -121,7 +121,8 @@ func TestAStartOfAChildThatOutlivesTheLeaseCounts(t *testing.T) {
 }
 
 // A worker that stops during the start of a child counts nothing, and the next one goes
-// on, though one such pass would be enough to fail the run.
+// on, though one such pass would be enough to fail the run. The store can tell such a
+// stop from a time that is up. One that calls the write too big all the same does no harm.
 func TestAWorkerThatStopsDuringTheStartOfAChildCountsNothing(t *testing.T) {
 	r := newRig(t)
 	starting := make(chan struct{}, 9)
@@ -132,7 +133,10 @@ func TestAWorkerThatStopsDuringTheStartOfAChildCountsNothing(t *testing.T) {
 		}
 		starting <- struct{}{}
 		<-ctx.Done()
-		return nil, judged(ctx)
+		if errors.Is(judged(ctx), journal.ErrTooSlow) {
+			t.Error("a worker that stops looks like a time that is up")
+		}
+		return nil, tooSlow()
 	})
 	var ran atomic.Int32
 	parent, child := asker("halts", &ran)
