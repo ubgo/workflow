@@ -39,8 +39,7 @@ type long struct {
 }
 
 var longFuncs = map[string]long{
-	"journal.planReset": {62, "being split"},
-	"sqlstore.endPart":  {61, "being split"},
+	"sqlstore.endPart": {61, "being split"},
 }
 
 // sleepsInTests is how many time.Sleep calls the tests of a directory may hold.

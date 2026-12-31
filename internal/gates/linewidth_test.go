@@ -28,7 +28,6 @@ var wideLines = map[string]int{
 	"examples/reference":    2,
 	"examples/run-states":   1,
 	"examples/waiting":      1,
-	"journal":               15,
 	"lib/guard":             1,
 	"memory":                5,
 	"otel":                  3,
