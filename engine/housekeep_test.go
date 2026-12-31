@@ -3,6 +3,7 @@ package engine_test
 import (
 	"context"
 	"errors"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -135,7 +136,7 @@ func TestUnservedLineLeavesOutFailedRuns(t *testing.T) {
 // slowPrune is a backend whose Prune takes until it is let go or its ctx ends, as
 // one with a long backlog on a busy database does.
 type slowPrune struct {
-	*Backend
+	*looks
 	entered chan struct{} // gets one value for each Prune
 	release chan struct{}
 	inside  atomic.Int32
@@ -148,21 +149,29 @@ func (s *slowPrune) Prune(ctx context.Context, _ backend.PruneRequest) (int, err
 	s.entered <- struct{}{}
 	select {
 	case <-ctx.Done():
+		letOthersRun() // it ends a little later, as a call to a database does
 		return 0, ctx.Err()
 	case <-s.release:
 		return 0, nil
 	}
 }
 
+// letOthersRun gives who does not wait, and should, the chance to go on.
+func letOthersRun() {
+	for range 10_000 {
+		runtime.Gosched()
+	}
+}
+
 func (s *slowPrune) Leave(ctx context.Context, node string) error {
 	s.left <- s.inside.Load()
-	return s.Backend.Leave(ctx, node)
+	return s.looks.Leave(ctx, node)
 }
 
 // pruning starts a worker whose first round is under way, in its Prune.
 func pruning(t *testing.T, fl workflow.Definition) (*rig, *slowPrune, *engine.Worker) {
 	r := newFakeRig(t)
-	be := &slowPrune{Backend: r.be, entered: make(chan struct{}, 100), release: make(chan struct{}), left: make(chan int32, 1)}
+	be := &slowPrune{looks: &looks{Backend: r.be}, entered: make(chan struct{}, 100), release: make(chan struct{}), left: make(chan int32, 1)}
 	r.eng = r.engineOn(be, engine.Retention(time.Hour))
 	w := r.worker(r.eng, defs(fl))
 	r.idle(r.eng)
@@ -193,21 +202,23 @@ func TestASlowPruneHoldsUpNoClaim(t *testing.T) {
 	if n := be.inside.Load(); n != 1 || len(be.entered) != 0 {
 		t.Errorf("%d prunes at one time and %d more begun, want the first alone", n, len(be.entered))
 	}
-	ended, cancel := context.WithCancel(r.ctx)
-	cancel()
-	if err := r.eng.Idle(ended); err == nil {
-		t.Error("Idle returned while a round was under way")
-	}
+	looks := be.begun.Load()
+	inside := make(chan int32, 1) // the prunes under way when Idle returned
+	go func() {
+		_ = r.eng.Idle(r.ctx) // an error comes with the end of the test, and with a prune under way
+		inside <- be.inside.Load()
+	}()
+	r.eventually("the look that Idle asks for", func() bool { return be.begun.Load() > looks })
+	letOthersRun()
 	close(be.release)
-	r.idle(r.eng)
-	if n := be.inside.Load(); n != 0 {
+	if n := <-inside; n != 0 {
 		t.Errorf("Idle returned with %d prunes under way", n)
 	}
 }
 
 // A worker that is told to stop ends its round before it takes itself off the list
 // of nodes: Start returns with nothing of the worker left behind.
-func TestAStopEndsTheRound(t *testing.T) {
+func TestAStoppedWorkerEndsItsPruneFirst(t *testing.T) {
 	r, be, w := pruning(t, plain("stopped-pruning", new(atomic.Int32)))
 	if err := w.Drain(r.ctx); err != nil {
 		t.Fatal(err)
