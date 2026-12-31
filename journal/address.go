@@ -11,9 +11,9 @@ import (
 // group's Done) carries one, and is taken only while that record is current,
 // so an end of an old attempt is never read by a new one.
 type Address struct {
-	Instance string
-	Attempt  int
-	Key      string
+	Instance string // the instance id of the generation
+	Attempt  int    // the run's attempt that made the record, from 1
+	Key      string // the key of the record, "pay#0"
 }
 
 // String is "<instance>@a<attempt>/<id>#<n>".
@@ -21,7 +21,7 @@ func (a Address) String() string {
 	return a.Instance + "@a" + strconv.Itoa(a.Attempt) + "/" + a.Key
 }
 
-// ParseAddress is String backwards.
+// ParseAddress is String backwards; false for a text that is no address.
 func ParseAddress(s string) (Address, bool) {
 	inst, rest, ok := strings.Cut(s, "@a")
 	if !ok || inst == "" {

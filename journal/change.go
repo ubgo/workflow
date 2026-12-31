@@ -2,19 +2,20 @@ package journal
 
 import "context"
 
-// Change is one run whose status a committed write changed. A
-// write that can change a run's status answers every run it changed: a cancel
-// ends its children, a child's end wakes its parent.
+// Change is one run whose status a committed write changed. A write may change
+// more runs than the one it names: a cancel ends the run's children, a child's
+// end wakes its parent. A run that the write created, or gave to a pass, is not
+// among them.
 type Change struct {
-	Run     RunID
-	Flow    string
-	Version int // its pin
+	Run     RunID  // the run that changed
+	Flow    string // the name of its flow
+	Version int    // the version it is pinned to; for a continue, that of the generation that ended
 	// Instance, Generation and Attempt are the run's as the write left it; for
 	// a continue, those of the generation that ended.
 	Instance            string
-	Generation, Attempt int
+	Generation, Attempt int         // both from 1
 	Was, Status         RunStatus   // before the write and after it, never equal but for a continue
-	Err                 *SavedError // the saved form
+	Err                 *SavedError // why it failed or stopped as changed; a cancelled run may have one too
 	Next                string      // a continue: the next generation's instance
 }
 

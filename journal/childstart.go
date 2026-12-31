@@ -12,7 +12,7 @@ import (
 
 // PrunedChild is what a kept key says of a child whose run was pruned.
 type PrunedChild struct {
-	Run    RunID
+	Run    RunID     // the run that is gone
 	Status RunStatus // its kept final status
 }
 
