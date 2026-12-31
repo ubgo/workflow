@@ -38,6 +38,7 @@ var resetCases = slices.Concat(
 		{"NextKey gives a call a new key, and is refused where it means nothing", nextKeyGivesANewKey},
 		{"a plain job is reset from its body, never resumed", plainJobIsResetFromItsBody},
 		{"a signal taken after the point is offered again, unless dropped", takenSignalIsOfferedAgain},
+		{"a signal that SinceReached passed over is passed over again after a reset", passedOverSignalStaysSo},
 		{"a parallel call made before the point stays, one made after runs again", parallelCallBeforeThePointStays},
 	},
 	resetChildCases,
@@ -277,6 +278,33 @@ func takenSignalIsOfferedAgain(s *suite) {
 	s.mustSend("r", "approve", `"3"`)
 	s.mustSend("r", "approve", `"4"`)
 	s.equal("only new ones", done(s, fl, "r", ""), "34")
+}
+
+func passedOverSignalStaysSo(s *suite) {
+	begin := workflow.NewSignal[string]("begin")
+	fl := workflow.Define("ask", func(ctx workflow.Ctx, _ string) (string, error) {
+		if _, err := workflow.Wait(ctx, "begin", begin); err != nil {
+			return "", err
+		}
+		a, err := workflow.Wait(ctx, "one", approve, workflow.SinceReached())
+		if err != nil {
+			return "", err
+		}
+		b, err := workflow.Wait(ctx, "two", approve)
+		return a + b, err
+	}, workflow.Accepts(approve, begin))
+	stops(s, fl, "r", "", workflow.StatusWaiting)
+	s.mustSend("r", "approve", `"old"`)
+	s.clock.Advance(time.Hour)
+	s.mustSend("r", "begin", `""`)
+	stops(s, fl, "r", "", workflow.StatusWaiting)
+	s.mustSend("r", "approve", `"new"`)
+	s.equal("the first wait passes over the old one", done(s, fl, "r", ""), "newold")
+	for range 2 { // the second time the signals were offered again before
+		s.clock.Advance(time.Hour)
+		s.mustReset("r", journal.ResetRequest{From: "one#0"})
+		s.equal("each wait takes what it took the last time", done(s, fl, "r", ""), "newold")
+	}
 }
 
 func parallelCallBeforeThePointStays(s *suite) {

@@ -302,20 +302,26 @@ type archiveOptions struct {
 	Children  []ChildLink // the children that go along
 }
 
+// isOfferedTo reports whether signal r, which wait took, passes every SinceReached once a
+// reset keeps it again: it came after that wait was reached, or passed already. An older one
+// was taken by a wait that asks for no such thing, perhaps after one with SinceReached had
+// passed over it, and that one must pass over it again.
+func (r Record) isOfferedTo(wait Record) bool { return r.Offered || !r.At.Before(wait.Reached) }
+
 // moveFrom moves records to the history of the current stretch, with the signals
 // the library sent them. The end of a child that a moved wait took is kept again.
 // The body that ran goes along (bodyOutcome).
 func (st *RunState) moveFrom(o archiveOptions, now time.Time) {
 	called := st.hasCalls()
 	var moved []*Stored
-	took := map[string]bool{}
+	took := map[string]Record{} // by signal: the wait that took it
 	for k, c := range st.Calls {
 		if c.Record.Seq < o.From {
 			continue
 		}
 		moved = append(moved, c)
 		if c.Record.Took != "" {
-			took[c.Record.Took] = true
+			took[c.Record.Took] = c.Record
 		}
 		delete(st.Calls, k)
 		delete(st.Groups, k)
@@ -327,11 +333,11 @@ func (st *RunState) moveFrom(o archiveOptions, now time.Time) {
 		switch {
 		case internal && st.openCall(addr) == nil:
 			moved = append(moved, s)
-		case !internal && took[s.Record.Key] && o.DropSignals:
+		case !internal && took[s.Record.Key].Took != "" && o.DropSignals:
 			moved = append(moved, s)
-		case took[s.Record.Key]: // it was taken in time once, so it passes every SinceReached
+		case took[s.Record.Key].Took != "":
 			r := s.Record
-			r.Offered = true
+			r.Offered = r.isOfferedTo(took[r.Key])
 			signals, offered = append(signals, st.stored(r, nil)), true
 		default:
 			signals = append(signals, s)

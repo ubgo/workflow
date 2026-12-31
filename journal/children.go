@@ -128,10 +128,16 @@ func (st *RunState) offerPast(drop bool) {
 			continue
 		}
 		var stay []*Stored
+		took := map[string]Record{}
+		for _, r := range p.Records {
+			if r.Record.Took != "" {
+				took[r.Record.Took] = r.Record
+			}
+		}
 		for _, r := range p.Records {
 			if _, internal := AddressOf(r.Record.ID); r.Record.Kind == KindSignal && !internal {
 				again := r.Record
-				again.Offered = true // a wait took it in time once: it passes every SinceReached
+				again.Offered = again.isOfferedTo(took[again.Key])
 				st.Signals = append(st.Signals, st.stored(again, nil))
 				st.takeDelivery(p, again.DeliveryID)
 				continue
