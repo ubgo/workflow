@@ -2,35 +2,19 @@ package admin
 
 import "net/http"
 
-func (h *handler[P]) schedules(w http.ResponseWriter, r *http.Request) {
-	if !h.authorize(w, r, ActionListSchedules, Resource{}) {
-		return
-	}
+func (h *handler[P]) schedules(r *http.Request) (map[string]any, error) {
 	s, err := h.a.Schedules(r.Context())
-	if err != nil {
-		h.fail(w, r, err)
-		return
-	}
-	h.answer(w, r, http.StatusOK, map[string]any{"schedules": s})
+	return map[string]any{"schedules": s}, err
 }
 
-func (h *handler[P]) schedule(w http.ResponseWriter, r *http.Request) {
-	flow, name := r.PathValue("flow"), r.PathValue("name")
-	if !h.authorize(w, r, ActionShowSchedule, Resource{Flow: flow, Schedule: name}) {
-		return
-	}
-	s, err := h.a.Schedule(r.Context(), flow, name)
-	if err != nil {
-		h.fail(w, r, err)
-		return
-	}
-	h.answer(w, r, http.StatusOK, s)
+func (h *handler[P]) schedule(r *http.Request) (Schedule, error) {
+	return h.a.Schedule(r.Context(), r.PathValue("flow"), r.PathValue("name"))
 }
 
 func (h *handler[P]) pauseSchedule(action Action, paused bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		flow, name := r.PathValue("flow"), r.PathValue("name")
-		if !h.authorize(w, r, action, Resource{Flow: flow, Schedule: name}) {
+		if !h.authorize(w, r, action, scheduleResource(r)) {
 			return
 		}
 		var empty struct{}
@@ -47,7 +31,7 @@ func (h *handler[P]) pauseSchedule(action Action, paused bool) http.HandlerFunc 
 
 func (h *handler[P]) triggerSchedule(w http.ResponseWriter, r *http.Request) {
 	flow, name := r.PathValue("flow"), r.PathValue("name")
-	if !h.authorize(w, r, ActionTriggerSchedule, Resource{Flow: flow, Schedule: name}) {
+	if !h.authorize(w, r, ActionTriggerSchedule, scheduleResource(r)) {
 		return
 	}
 	var empty struct{}
@@ -69,7 +53,7 @@ func (h *handler[P]) triggerSchedule(w http.ResponseWriter, r *http.Request) {
 
 func (h *handler[P]) deleteSchedule(w http.ResponseWriter, r *http.Request) {
 	flow, name := r.PathValue("flow"), r.PathValue("name")
-	if !h.authorize(w, r, ActionDeleteSchedule, Resource{Flow: flow, Schedule: name}) {
+	if !h.authorize(w, r, ActionDeleteSchedule, scheduleResource(r)) {
 		return
 	}
 	if err := h.a.DeleteSchedule(r.Context(), flow, name); err != nil {
