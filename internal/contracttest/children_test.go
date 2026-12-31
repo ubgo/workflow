@@ -6,10 +6,8 @@ import (
 	"crypto/sha256"
 	"errors"
 	"os"
-	"runtime"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/codec"
@@ -17,15 +15,151 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// answerYes answers every wait.
-var answerYes = workflow.Answers(func(context.Context, workflow.Waiting) ([]byte, error) { return []byte(`"y"`), nil })
+// countAct is the action "a" of newer code, whose result is a number.
+type countAct struct{}
+
+func (countAct) Name() string                             { return "a" }
+func (countAct) Keyed() bool                              { return true }
+func (countAct) Run(context.Context, string) (int, error) { return 1, nil }
+
+// A run that stopped on bytes it cannot read matches ErrDecode, and so does
+// every run above it that stopped because of it.
+func TestAChildsDecodeErrorIsItsParents(t *testing.T) {
+	echo := func(_ context.Context, in string) (string, error) { return in, nil }
+	word := workflow.NewSignal[string]("word")
+	for name, c := range map[string]struct {
+		number bool // the new code reads a number where the old one saved a text
+		decode bool
+	}{"a saved result": {true, true}, "another call": {false, false}} {
+		st := journal.NewMemoryJournal()
+		kid := func(old bool) workflow.Flow[string, string] {
+			return workflow.Define("kid", func(ctx workflow.Ctx, in string) (string, error) {
+				switch {
+				case old:
+					_, _ = workflow.Do(ctx, "a", funcAct{"a", echo}, in)
+				case c.number:
+					_, _ = workflow.Do(ctx, "a", countAct{}, in)
+				default:
+					_, _ = workflow.Do(ctx, "b", funcAct{"b", echo}, in)
+				}
+				return workflow.Wait(ctx, "w", word)
+			}, workflow.Accepts(word))
+		}
+		tree := func(old bool) workflow.Flow[string, string] {
+			mid := workflow.Define("mid", func(ctx workflow.Ctx, in string) (string, error) { return workflow.Call(ctx, "kid", kid(old), in) })
+			return workflow.Define("top", func(ctx workflow.Ctx, in string) (string, error) { return workflow.Call(ctx, "mid", mid, in) })
+		}
+		opts := []workflow.InlineOption{workflow.Store(st), workflow.RunIDOf("r")}
+		if _, err := workflow.RunInline(bg, tree(true), "x", opts...); !errors.Is(err, workflow.ErrWaiting) {
+			t.Fatal(name, err)
+		}
+		_, err := workflow.RunInline(bg, tree(false), "x", opts...)
+		if !errors.Is(err, workflow.ErrChanged) || errors.Is(err, workflow.ErrDecode) != c.decode {
+			t.Errorf("%s: %v matches ErrDecode %v, want %v", name, err, errors.Is(err, workflow.ErrDecode), c.decode)
+		}
+	}
+}
+
+// diesIn is a store whose process dies while a run of one flow has a pass.
+type diesIn struct {
+	journal.InlineStore
+	flow string
+	in   map[string]bool // the tokens of its passes
+}
+
+var errDied = errors.New("the process died")
+
+func (d *diesIn) Begin(ctx context.Context, req journal.BeginRequest) (journal.Begun, error) {
+	b, err := d.InlineStore.Begin(ctx, req)
+	if err == nil && req.Flow == d.flow {
+		d.in[b.Lease.Token] = true
+	}
+	return b, err
+}
+
+func (d *diesIn) Settle(ctx context.Context, l journal.Lease, set journal.Settlement) ([]journal.Change, error) {
+	if d.in[l.Token] {
+		return nil, errDied
+	}
+	return d.InlineStore.Settle(ctx, l, set)
+}
+
+// The process of an inline run dies in a run below its payment, and nobody is
+// left to end that run's pass. NextKey asks for a new payment. The reset ends the
+// dead run with its payment, so the yes covers what it did. A detached one the
+// reset only asks to stop: the call must not wait for it for ever, and asks what
+// became of it, once.
+func TestANewChildOfADeadProcess(t *testing.T) {
+	for _, detached := range []bool{false, true} {
+		z := newScripted(t)
+		charge := workflow.Define("charge", func(ctx workflow.Ctx, v string) (string, error) { return z.do(ctx, "card", v) })
+		pay := workflow.Define("pay", func(ctx workflow.Ctx, v string) (string, error) {
+			if detached {
+				return workflow.Call(ctx, "charge", charge, v, workflow.Detach())
+			}
+			return workflow.Call(ctx, "charge", charge, v)
+		})
+		order := workflow.Define("order", func(ctx workflow.Ctx, v string) (string, error) { return workflow.Call(ctx, "pay", pay, v) })
+		dir := t.TempDir()
+		d := &diesIn{filestore.Dir(dir), "charge", map[string]bool{}}
+		run := func(st journal.InlineStore, o ...workflow.InlineOption) error {
+			_, err := workflow.RunInline(bg, order, "1", append(o, workflow.Store(st), workflow.RunIDOf("o"))...)
+			return err
+		}
+		if err := run(d); !errors.Is(err, errDied) {
+			t.Fatal(err)
+		}
+		left := t.TempDir() // the files as the dead process left them, with no lock on them
+		if err := os.CopyFS(left, os.DirFS(dir)); err != nil {
+			t.Fatal(err)
+		}
+		again := func() error {
+			return run(filestore.Dir(left), workflow.ResetFrom("pay#0"), workflow.NextKey("pay#0"))
+		}
+		err := again()
+		if detached {
+			if !errors.Is(err, workflow.ErrChanged) || !errors.Is(err, journal.ErrUnsettled) || !strings.Contains(err.Error(), "made card#0 in attempt 1") {
+				t.Fatalf("the detached charge is not asked about: %v", err)
+			}
+			err = again()
+		}
+		if err != nil {
+			t.Fatalf("detached %v: %v", detached, err)
+		}
+		if n := z.count("card 1"); n != 2 {
+			t.Errorf("detached %v: %d charges, want the lost one and the one said yes to", detached, n)
+		}
+	}
+}
+
+// garbled is a store whose child ends do not decode.
+type garbled struct{ journal.InlineStore }
+
+func (g garbled) Snapshot(ctx context.Context, run journal.RunID) (journal.Snapshot, error) {
+	s, err := g.InlineStore.Snapshot(ctx, run)
+	for i, r := range s.Records {
+		if _, own := journal.AddressOf(r.ID); own && r.Kind == journal.KindSignal {
+			s.Records[i].Output = []byte(`7`)
+		}
+	}
+	return s, err
+}
+
+func TestAGarbledChildEndHasOnePrefix(t *testing.T) {
+	kid := workflow.Define("kid", func(workflow.Ctx, string) (string, error) { return "ok", nil })
+	fl := workflow.Define("f", func(c workflow.Ctx, _ string) (string, error) { return workflow.Call(c, "k", kid, "x") })
+	_, err := workflow.RunInline(bg, fl, "x", workflow.Store(garbled{journal.NewMemoryJournal()}))
+	if !errors.Is(err, workflow.ErrChanged) || !errors.Is(err, workflow.ErrDecode) || strings.Count(err.Error(), "workflow: ") != 1 || !strings.Contains(err.Error(), "the end of child") {
+		t.Fatal(err)
+	}
+}
 
 // A reset after the flow of a Spawn was replaced starts the new flow's children.
 func TestSpawnOfAnotherFlowAfterAReset(t *testing.T) {
 	st := journal.NewMemoryJournal()
 	kid := func(name string) workflow.Flow[string, string] {
 		return workflow.Define(name, func(ctx workflow.Ctx, in string) (string, error) {
-			return workflow.Do(ctx, "a", rvAct{"a", func(_ context.Context, in string) (string, error) { return name + in, nil }}, in)
+			return workflow.Do(ctx, "a", funcAct{"a", func(_ context.Context, in string) (string, error) { return name + in, nil }}, in)
 		})
 	}
 	mk := func(k workflow.Flow[string, string], fail bool) workflow.Flow[string, string] {
@@ -51,92 +185,6 @@ func TestSpawnOfAnotherFlowAfterAReset(t *testing.T) {
 	}
 }
 
-func TestActionThatEndsItsGoroutineAfterACancel(t *testing.T) {
-	ctx, cancel := context.WithCancel(bg)
-	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
-		return workflow.Run(ctx, "a", func(context.Context) (string, error) {
-			cancel()
-			time.Sleep(20 * time.Millisecond)
-			runtime.Goexit()
-			return "", nil
-		}, workflow.Timeout(time.Hour))
-	})
-	done := make(chan error, 1)
-	go func() { _, err := workflow.RunInline(ctx, fl, "x", workflow.Grace(50*time.Millisecond)); done <- err }()
-	select {
-	case err := <-done:
-		if err == nil {
-			t.Fatal("done")
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("RunInline never returns")
-	}
-}
-
-func TestBranchThatEndsItsGoroutine(t *testing.T) {
-	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
-		workflow.Go(ctx, func(ctx workflow.Ctx) (string, error) { runtime.Goexit(); return "", nil })
-		time.Sleep(20 * time.Millisecond)
-		return "done", nil
-	})
-	_, err := workflow.RunInline(bg, fl, "x")
-	if err == nil {
-		t.Fatal("a branch that ended its own goroutine is a done run")
-	}
-}
-
-// The action charges under its key, and then runs another flow whose own call
-// was refused for good: the charge was not.
-func TestPermanentFailureOfAnotherRun(t *testing.T) {
-	receipt := workflow.Define("receipt", func(ctx workflow.Ctx, _ string) (string, error) {
-		return workflow.Do(ctx, "mail", rvAct{"mail", func(context.Context, string) (string, error) {
-			return "", workflow.Permanent(errors.New("bad address"))
-		}}, "x")
-	})
-	charges := map[string]bool{} // the provider dedupes by the key
-	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
-		return workflow.Do(ctx, "pay", rvAct{"pay", func(c context.Context, _ string) (string, error) {
-			k, _ := workflow.CallKey(c)
-			charges[k] = true
-			return workflow.RunInline(c, receipt, "x")
-		}}, "x")
-	})
-	st := journal.NewMemoryJournal()
-	_, _ = workflow.RunInline(bg, fl, "x", workflow.Store(st), workflow.RunIDOf("r"))
-	v, _ := st.View(bg, "r")
-	_, _ = workflow.RunInline(bg, fl, "x", workflow.Store(st), workflow.RunIDOf("r"), workflow.ResetFrom("pay#0"))
-	if v.Records[0].Definite || len(charges) != 1 {
-		t.Fatalf("one order was charged %d times: %v", len(charges), charges)
-	}
-}
-
-// A person deletes a run's folder to start over, while another process keeps
-// the old records in memory.
-func TestADeletedRunIsNotServedFromMemory(t *testing.T) {
-	dir := t.TempDir()
-	sig := workflow.NewSignal[string]("go")
-	price := "old price"
-	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
-		p, err := workflow.Do(ctx, "price", rvAct{"price", func(context.Context, string) (string, error) { return price, nil }}, "x")
-		if err != nil {
-			return "", err
-		}
-		_, err = workflow.Wait(ctx, "ok", sig)
-		return p, err
-	}, workflow.Accepts(sig))
-	server := filestore.Dir(dir)
-	_, _ = workflow.RunInline(bg, fl, "x", workflow.Store(server), workflow.RunIDOf("r"))
-	if err := os.RemoveAll(dir + "/r"); err != nil {
-		t.Fatal(err)
-	}
-	price = "new price"
-	_, _ = workflow.RunInline(bg, fl, "x", workflow.Store(filestore.Dir(dir)), workflow.RunIDOf("r")) // another process
-	out, err := workflow.RunInline(bg, fl, "x", workflow.Store(server), workflow.RunIDOf("r"), answerYes)
-	if err != nil || out != "new price" {
-		t.Fatalf("the run ends with a result of the deleted run: %q %v", out, err)
-	}
-}
-
 // shortHash is a key service that hashes short messages only.
 type shortHash struct {
 	workflow.Codec
@@ -159,7 +207,7 @@ func TestSpawnAfterAFailedSpawn(t *testing.T) {
 	sig := workflow.NewSignal[string]("go")
 	charges := map[string]bool{}
 	kid := workflow.Define("kid", func(ctx workflow.Ctx, in string) (string, error) {
-		if _, err := workflow.Do(ctx, "charge", rvAct{"charge", func(c context.Context, _ string) (string, error) {
+		if _, err := workflow.Do(ctx, "charge", funcAct{"charge", func(c context.Context, _ string) (string, error) {
 			k, _ := workflow.CallKey(c)
 			charges[k] = true
 			return "ok", nil
@@ -185,94 +233,5 @@ func TestSpawnAfterAFailedSpawn(t *testing.T) {
 	}
 	if len(charges) != 1 {
 		t.Fatalf("one card was charged %d times: %v", len(charges), charges)
-	}
-}
-
-// A panic in a deferred function fails the run, also when the body had already
-// handed over to its next generation, or parked.
-func TestPanicInADeferAfterTheBody(t *testing.T) {
-	self := workflow.Ref[int, string]("f")
-	sig := workflow.NewSignal[string]("go")
-	for name, leave := range map[string]func(ctx workflow.Ctx) error{
-		"continued": func(ctx workflow.Ctx) error { return self.ContinueAsNew(ctx, 1) },
-		"parked":    func(ctx workflow.Ctx) error { _, err := workflow.Wait(ctx, "w", sig); return err },
-	} {
-		t.Run(name, func(t *testing.T) {
-			fl := workflow.Define("f", func(ctx workflow.Ctx, n int) (string, error) {
-				if n == 1 {
-					return "second", nil
-				}
-				defer func() { panic("lost") }()
-				return "", leave(ctx)
-			}, workflow.Accepts(sig))
-			out, err := workflow.RunInline(bg, fl, 0)
-			var re *workflow.RunError
-			if !errors.As(err, &re) || re.Status != workflow.StatusFailed || !strings.Contains(err.Error(), "lost") {
-				t.Fatalf("%q %v", out, err)
-			}
-		})
-	}
-}
-
-// A dry run never runs a plain job's body for real: the body has no dry form.
-func TestDryRunOfAPlainJob(t *testing.T) {
-	charged := 0
-	fl := workflow.Define("charge-card", func(ctx workflow.Ctx, in string) (string, error) {
-		if _, ok := workflow.CallKey(ctx); !ok {
-			return "", errors.New("no key")
-		}
-		charged++
-		return "charged", nil
-	})
-	out, err := workflow.RunInline(bg, fl, "x", workflow.DryRun())
-	if charged != 0 || !errors.Is(err, workflow.ErrNoDryRun) {
-		t.Fatalf("a rehearsal charged the card: %q %v, charged %d", out, err, charged)
-	}
-}
-
-// A panicking Observer still gives the run back: the next RunInline of it is
-// not told that a pass of this process holds it.
-func TestObserverThatPanics(t *testing.T) {
-	st := journal.NewMemoryJournal()
-	fl := workflow.Define("f", func(ctx workflow.Ctx, in string) (string, error) { return in, nil })
-	func() {
-		defer func() { _ = recover() }()
-		_, _ = workflow.RunInline(bg, fl, "x", workflow.Store(st), workflow.RunIDOf("order-42"), workflow.Observe(func(o workflow.Observed) {
-			if o.Status == workflow.StatusRunning {
-				panic("observer bug")
-			}
-		}))
-		t.Fatal("the observer's panic was swallowed")
-	}()
-	if out, err := workflow.RunInline(bg, fl, "x", workflow.Store(st), workflow.RunIDOf("order-42")); err != nil || out != "x" {
-		t.Fatalf("the run stays held: %q %v", out, err)
-	}
-}
-
-// A panicking Observer on a saved call never fails the run: the panic goes up
-// to the host, the run is given back, and the next pass finds the call done.
-func TestObserverThatPanicsOnARecord(t *testing.T) {
-	st := journal.NewMemoryJournal()
-	charges := 0
-	fl := workflow.Define("checkout", func(ctx workflow.Ctx, in string) (string, error) {
-		return workflow.Do(ctx, "charge", rvAct{"charge", func(context.Context, string) (string, error) { charges++; return "paid", nil }}, in)
-	})
-	var got any
-	func() {
-		defer func() { got = recover() }()
-		_, _ = workflow.RunInline(bg, fl, "x", workflow.Store(st), workflow.RunIDOf("order-42"), workflow.Observe(func(o workflow.Observed) {
-			if o.Record.Status == journal.StatusDone {
-				panic("observer bug")
-			}
-		}))
-	}()
-	if got != "observer bug" {
-		t.Fatalf("the host never saw its observer's panic: %v", got)
-	}
-	if v, _ := st.View(bg, "order-42"); v.Status == workflow.StatusFailed {
-		t.Fatalf("the observer's panic failed the run: %+v", v.Err)
-	}
-	if out, err := workflow.RunInline(bg, fl, "x", workflow.Store(st), workflow.RunIDOf("order-42")); err != nil || out != "paid" || charges != 1 {
-		t.Fatalf("%q %v, charged %d times", out, err, charges)
 	}
 }

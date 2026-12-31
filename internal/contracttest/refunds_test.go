@@ -142,7 +142,7 @@ func (z *scripted) payment() workflow.Flow[string, string] {
 // A refund's run acts, and then fails: nobody knows whether the money went back.
 // Made again it reads another amount, which would be a second refund beside the
 // first: it stops instead, and only one is ever sent.
-func TestReviewRefundThatAsksForSomethingElse(t *testing.T) {
+func TestARefundThatAsksForAnotherAmount(t *testing.T) {
 	z := newScripted(t)
 	charge := z.payment()
 	refund := workflow.Define("refund", func(ctx workflow.Ctx, v string) (string, error) {
@@ -193,7 +193,7 @@ func TestReviewRefundThatAsksForSomethingElse(t *testing.T) {
 }
 
 // A call without a key inside a child runs again; does anybody say so?
-func TestReviewKeylessInAChildIsTold(t *testing.T) {
+func TestAKeylessCallInAChildIsTold(t *testing.T) {
 	z := newScripted(t)
 	z.keyed = false
 	charge := z.payment()
@@ -218,7 +218,7 @@ func TestReviewKeylessInAChildIsTold(t *testing.T) {
 // and the month then continued as new. What an earlier attempt of the payment
 // charged stands. Starting again from month 1 makes a new payment child: the
 // guard must ask, as it does when the month did not continue.
-func TestReviewGuardOverAGenerationsSaga(t *testing.T) {
+func TestTheGuardOverTheSagaOfAGeneration(t *testing.T) {
 	for _, continues := range []bool{false, true} {
 		t.Run(fmt.Sprint("continues ", continues), func(t *testing.T) {
 			z := newScripted(t)
@@ -272,7 +272,7 @@ func TestReviewGuardOverAGenerationsSaga(t *testing.T) {
 // A call names every run ever made for it, a Call's child for another input
 // too. The order kept its done payment child (KeepDoneChildren), then asked for
 // another amount, then for the first one again.
-func TestReviewCallOfAnEarlierInput(t *testing.T) {
+func TestACallNamesTheChildOfAnEarlierInput(t *testing.T) {
 	for _, detour := range []bool{false, true} {
 		t.Run(fmt.Sprint("by another input ", detour), func(t *testing.T) {
 			z := newScripted(t)
@@ -336,7 +336,7 @@ func TestReviewCallOfAnEarlierInput(t *testing.T) {
 // Two resets in a row before a worker took the run. The first keeps the done
 // payment child, so the guard has nothing to ask; the second does not keep it,
 // and its plan sees no call at all.
-func TestReviewTwoResetsForgetTheGuard(t *testing.T) {
+func TestTwoResetsInARowKeepTheGuard(t *testing.T) {
 	for _, two := range []bool{false, true} {
 		t.Run(fmt.Sprint("two resets ", two), func(t *testing.T) {
 			z := newScripted(t)
@@ -411,7 +411,7 @@ func wayOn(t *testing.T, refusal error) journal.ResetRequest {
 // A refund that was itself undone (the customer is charged again) as a
 // compensation of the refund: such a chain is refused at once, since the new
 // charge would be an effect that nothing ever asks about.
-func TestReviewRefundThatWasUndone(t *testing.T) {
+func TestARefundCannotBeUndone(t *testing.T) {
 	z := newScripted(t)
 	pay := workflow.Define("pay", func(ctx workflow.Ctx, v string) (string, error) {
 		price, err := z.step(ctx, "quote")

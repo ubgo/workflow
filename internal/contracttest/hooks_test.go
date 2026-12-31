@@ -25,7 +25,7 @@ func TestBeforeGivesValues(t *testing.T) {
 	var got any
 	var key string
 	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
-		return workflow.Do(ctx, "charge", rvAct{"charge", func(c context.Context, in string) (string, error) {
+		return workflow.Do(ctx, "charge", funcAct{"charge", func(c context.Context, in string) (string, error) {
 			got = c.Value(hookKey{})
 			key, _ = workflow.CallKey(c)
 			return in, nil
@@ -70,7 +70,7 @@ func TestBeforeCannotChangeDeadlineOrCancel(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var seen string
 			fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
-				return workflow.Do(ctx, "charge", rvAct{"charge", func(c context.Context, in string) (string, error) {
+				return workflow.Do(ctx, "charge", funcAct{"charge", func(c context.Context, in string) (string, error) {
 					time.Sleep(20 * time.Millisecond)
 					dl, _ := c.Deadline()
 					seen = fmt.Sprintf("err=%v cause=%v deadline>%v", c.Err(), context.Cause(c), time.Until(dl) > time.Second)
@@ -91,7 +91,7 @@ func TestBeforeCannotChangeTheCause(t *testing.T) {
 	started := make(chan struct{})
 	var seen error
 	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
-		return workflow.Do(ctx, "charge", rvAct{"charge", func(c context.Context, in string) (string, error) {
+		return workflow.Do(ctx, "charge", funcAct{"charge", func(c context.Context, in string) (string, error) {
 			close(started)
 			<-c.Done()
 			seen = context.Cause(c)
@@ -118,12 +118,12 @@ func TestBeforeCannotChangeTheCause(t *testing.T) {
 
 // A Before may block, as a stepping watcher does while a person answers its
 // prompt (design 4.2, 10.3): the call's Timeout and its retry window start
-// only once the Befores returned (M5 note 13).
+// only once the Befores returned.
 func TestBlockingBeforeCountsAgainstNoClock(t *testing.T) {
-	ck := clock.NewFake(rvT0)
+	ck := clock.NewFake(startOf2026)
 	n := 0
 	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
-		return workflow.Do(ctx, "charge", rvAct{"charge", func(_ context.Context, in string) (string, error) {
+		return workflow.Do(ctx, "charge", funcAct{"charge", func(_ context.Context, in string) (string, error) {
 			if n++; n == 1 {
 				return "", errors.New("gateway timeout")
 			}
@@ -147,7 +147,7 @@ func TestBlockingBeforeCountsAgainstNoClock(t *testing.T) {
 func TestAfterOncePerTry(t *testing.T) {
 	n := 0
 	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
-		return workflow.Do(ctx, "charge", rvAct{"charge", func(_ context.Context, in string) (string, error) {
+		return workflow.Do(ctx, "charge", funcAct{"charge", func(_ context.Context, in string) (string, error) {
 			switch n++; n {
 			case 1:
 				return "", errors.New("gateway timeout")
@@ -165,7 +165,7 @@ func TestAfterOncePerTry(t *testing.T) {
 			afters = append(afters, fmt.Sprintf("%d:%v", c.Try, r.Err != nil))
 		},
 	}
-	out, err := workflow.RunInline(bg, fl, "x", workflow.Hook(h), workflow.Clock(clock.NewFake(rvT0)))
+	out, err := workflow.RunInline(bg, fl, "x", workflow.Hook(h), workflow.Clock(clock.NewFake(startOf2026)))
 	if out != "x" || err != nil || n != 3 || befores != 3 || strings.Join(afters, ",") != "0:true,1:true,1:false" {
 		t.Fatalf("%q %v: %d tries, %d Befores, Afters %v", out, err, n, befores, afters)
 	}
@@ -197,10 +197,10 @@ func TestAfterSeesHowATryEnded(t *testing.T) {
 		}
 	}
 	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
-		if _, err := workflow.Do(ctx, "charge", rvAct{"charge", func(_ context.Context, in string) (string, error) { return in, nil }}, "x"); err != nil {
+		if _, err := workflow.Do(ctx, "charge", funcAct{"charge", func(_ context.Context, in string) (string, error) { return in, nil }}, "x"); err != nil {
 			return "", err
 		}
-		_, err := workflow.Do(ctx, "ship", rvAct{"ship", func(context.Context, string) (string, error) { return "", workflow.Permanent(errors.New("no courier")) }}, "x")
+		_, err := workflow.Do(ctx, "ship", funcAct{"ship", func(context.Context, string) (string, error) { return "", workflow.Permanent(errors.New("no courier")) }}, "x")
 		return "", err
 	})
 	_, err := workflow.RunInline(bg, fl, "x", workflow.Store(st), workflow.RunIDOf("r"), workflow.Hook(hook("a")), workflow.Hook(hook("b")))
@@ -221,7 +221,7 @@ func TestAfterSeesHowATryEnded(t *testing.T) {
 func TestBeforeThatPanics(t *testing.T) {
 	charged := 0
 	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
-		return workflow.Do(ctx, "charge", rvAct{"charge", func(_ context.Context, in string) (string, error) { charged++; return in, nil }}, "x")
+		return workflow.Do(ctx, "charge", funcAct{"charge", func(_ context.Context, in string) (string, error) { charged++; return in, nil }}, "x")
 	})
 	st := journal.NewMemoryJournal()
 	afters := 0
@@ -250,7 +250,7 @@ func TestBeforeThatPanics(t *testing.T) {
 func TestAfterThatPanics(t *testing.T) {
 	charged := 0
 	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
-		return workflow.Do(ctx, "charge", rvAct{"charge", func(_ context.Context, in string) (string, error) { charged++; return in, nil }}, "x")
+		return workflow.Do(ctx, "charge", funcAct{"charge", func(_ context.Context, in string) (string, error) { charged++; return in, nil }}, "x")
 	})
 	st := journal.NewMemoryJournal()
 	h := workflow.Hooks{After: func(context.Context, workflow.CallInfo, workflow.CallResult) { panic("after bug") }}
@@ -277,7 +277,7 @@ func TestAfterThatPanics(t *testing.T) {
 func TestBeforeThatBlocksWhileThePassStops(t *testing.T) {
 	charged := 0
 	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
-		return workflow.Do(ctx, "charge", rvAct{"charge", func(_ context.Context, in string) (string, error) { charged++; return in, nil }}, "x")
+		return workflow.Do(ctx, "charge", funcAct{"charge", func(_ context.Context, in string) (string, error) { charged++; return in, nil }}, "x")
 	})
 	st := journal.NewMemoryJournal()
 	release, entered := make(chan struct{}), make(chan struct{})
@@ -326,7 +326,7 @@ func TestObserverThatChangesWhatItGot(t *testing.T) {
 		}
 	})
 	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
-		return workflow.Do(ctx, "charge", rvAct{"charge", func(_ context.Context, in string) (string, error) { return in + "!", nil }}, "x")
+		return workflow.Do(ctx, "charge", funcAct{"charge", func(_ context.Context, in string) (string, error) { return in + "!", nil }}, "x")
 	})
 	st := journal.NewMemoryJournal()
 	out, err := workflow.RunInline(bg, fl, "x", workflow.Store(st), workflow.RunIDOf("r"), spoil, watch)
@@ -380,7 +380,7 @@ func TestTheCoreCauseReachesTheAction(t *testing.T) {
 				if tc.values {
 					ctx = workflow.WithValues(ctx, context.Background())
 				}
-				return workflow.Do(ctx, "charge", rvAct{"charge", func(c context.Context, in string) (string, error) {
+				return workflow.Do(ctx, "charge", funcAct{"charge", func(c context.Context, in string) (string, error) {
 					<-c.Done()
 					d, cancel := context.WithTimeout(c, time.Hour)
 					defer cancel()
@@ -405,7 +405,7 @@ func TestTheCoreCauseReachesTheAction(t *testing.T) {
 func TestAnUncomparableCtxIsNoPanic(t *testing.T) {
 	ran := 0
 	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
-		return workflow.Do(ctx, "charge", rvAct{"charge", func(_ context.Context, in string) (string, error) { ran++; return in, nil }}, "x")
+		return workflow.Do(ctx, "charge", funcAct{"charge", func(_ context.Context, in string) (string, error) { ran++; return in, nil }}, "x")
 	})
 	first := workflow.Hooks{Before: func(ctx context.Context, _ workflow.CallInfo) context.Context {
 		return mapCtx{Context: ctx, m: map[string]int{"a": 1}}
@@ -420,4 +420,31 @@ func TestAnUncomparableCtxIsNoPanic(t *testing.T) {
 type mapCtx struct {
 	context.Context
 	m map[string]int
+}
+
+// Every hook of a try reads the labels of its run, and a hook that changes them
+// changes its own copy only.
+func TestHooksReadTheLabelsOfTheRun(t *testing.T) {
+	var saw []string
+	hook := func(name string) workflow.Hooks {
+		look := func(when string, c workflow.CallInfo) {
+			saw = append(saw, fmt.Sprintf("%s %s %v", name, when, c.Labels))
+			c.Labels["tenant"] = "other"
+		}
+		return workflow.Hooks{
+			Before: func(ctx context.Context, c workflow.CallInfo) context.Context { look("before", c); return ctx },
+			After:  func(_ context.Context, c workflow.CallInfo, _ workflow.CallResult) { look("after", c) },
+		}
+	}
+	fl := workflow.Define("f", func(ctx workflow.Ctx, in string) (string, error) { return workflow.Do(ctx, "a", echo{"e"}, in) })
+	st := journal.NewMemoryJournal()
+	b, err := st.Begin(bg, journal.BeginRequest{Run: "r", Flow: "f", Version: 1, Input: []byte(`"x"`), InputFP: "sha256:x", KeyHash: "sha256", Labels: map[string]string{"tenant": "acme"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := fl.Pass(bg, journal.PassRequest{Run: "r", Lease: b.Lease, Journal: st, Begun: b, Hooks: []workflow.Hooks{hook("one"), hook("two")}})
+	want := "one before map[tenant:acme], two before map[tenant:acme], two after map[tenant:acme], one after map[tenant:acme]"
+	if got := strings.Join(saw, ", "); res.End != journal.PassDone || got != want {
+		t.Fatalf("%s %v: %s, want %s", res.End, res.Err, got, want)
+	}
 }

@@ -13,6 +13,56 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
+// answerYes answers every wait.
+var answerYes = workflow.Answers(func(context.Context, workflow.Waiting) ([]byte, error) { return []byte(`"y"`), nil })
+
+// A panicking Observer still gives the run back: the next RunInline of it is
+// not told that a pass of this process holds it.
+func TestObserverThatPanics(t *testing.T) {
+	st := journal.NewMemoryJournal()
+	fl := workflow.Define("f", func(ctx workflow.Ctx, in string) (string, error) { return in, nil })
+	func() {
+		defer func() { _ = recover() }()
+		_, _ = workflow.RunInline(bg, fl, "x", workflow.Store(st), workflow.RunIDOf("order-42"), workflow.Observe(func(o workflow.Observed) {
+			if o.Status == workflow.StatusRunning {
+				panic("observer bug")
+			}
+		}))
+		t.Fatal("the observer's panic was swallowed")
+	}()
+	if out, err := workflow.RunInline(bg, fl, "x", workflow.Store(st), workflow.RunIDOf("order-42")); err != nil || out != "x" {
+		t.Fatalf("the run stays held: %q %v", out, err)
+	}
+}
+
+// A panicking Observer on a saved call never fails the run: the panic goes up
+// to the host, the run is given back, and the next pass finds the call done.
+func TestObserverThatPanicsOnARecord(t *testing.T) {
+	st := journal.NewMemoryJournal()
+	charges := 0
+	fl := workflow.Define("checkout", func(ctx workflow.Ctx, in string) (string, error) {
+		return workflow.Do(ctx, "charge", funcAct{"charge", func(context.Context, string) (string, error) { charges++; return "paid", nil }}, in)
+	})
+	var got any
+	func() {
+		defer func() { got = recover() }()
+		_, _ = workflow.RunInline(bg, fl, "x", workflow.Store(st), workflow.RunIDOf("order-42"), workflow.Observe(func(o workflow.Observed) {
+			if o.Record.Status == journal.StatusDone {
+				panic("observer bug")
+			}
+		}))
+	}()
+	if got != "observer bug" {
+		t.Fatalf("the host never saw its observer's panic: %v", got)
+	}
+	if v, _ := st.View(bg, "order-42"); v.Status == workflow.StatusFailed {
+		t.Fatalf("the observer's panic failed the run: %+v", v.Err)
+	}
+	if out, err := workflow.RunInline(bg, fl, "x", workflow.Store(st), workflow.RunIDOf("order-42")); err != nil || out != "paid" || charges != 1 {
+		t.Fatalf("%q %v, charged %d times", out, err, charges)
+	}
+}
+
 // inlineLog keeps every status notice of RunInline, per run, in order.
 type inlineLog struct {
 	mu  sync.Mutex

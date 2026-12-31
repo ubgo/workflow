@@ -112,7 +112,7 @@ func TestNoPayloadInTheClear(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := &watched{InlineStore: journal.NewMemoryJournal(), runs: map[journal.RunID]bool{}}
-	echo := rvAct{"echo", func(_ context.Context, in string) (string, error) { return in + " done", nil }}
+	echo := funcAct{"echo", func(_ context.Context, in string) (string, error) { return in + " done", nil }}
 	child := workflow.Define("seal-child", func(ctx workflow.Ctx, in string) (string, error) {
 		return workflow.Do(ctx, "c", echo, in)
 	})

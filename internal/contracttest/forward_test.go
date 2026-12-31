@@ -48,7 +48,7 @@ func (z *scripted) inline(fl workflow.Flow[string, string], o ...workflow.Inline
 }
 
 // Items of a Spawn that changed: is what they charged told?
-func TestReviewSpawnItemsOfAnotherInput(t *testing.T) {
+func TestForwardSpawnItemsOfAnotherInput(t *testing.T) {
 	z := newScripted(t)
 	pay := workflow.Define("pay", func(ctx workflow.Ctx, v string) (string, error) { return z.do(ctx, "card", v) })
 	order := workflow.Define("order", func(ctx workflow.Ctx, v string) (string, error) {
@@ -84,7 +84,7 @@ func TestReviewSpawnItemsOfAnotherInput(t *testing.T) {
 }
 
 // The payment's own quote changes: same child, its card is charged again.
-func TestReviewDoOfAnotherInputInAChild(t *testing.T) {
+func TestForwardCallOfAnotherInputInAChild(t *testing.T) {
 	z := newScripted(t)
 	charge := z.payment()
 	order := workflow.Define("order", func(ctx workflow.Ctx, v string) (string, error) {
@@ -110,7 +110,7 @@ func TestReviewDoOfAnotherInputInAChild(t *testing.T) {
 }
 
 // An operator of RunInline whose refund flow left a detached run that sleeps.
-func TestReviewInlineRefusalWithADetachedRunBelowTheRefund(t *testing.T) {
+func TestForwardInlineRefusalWithADetachedRunBelowTheRefund(t *testing.T) {
 	z := newScripted(t)
 	mail := workflow.Define("mail", func(ctx workflow.Ctx, v string) (string, error) {
 		return "", workflow.Sleep(ctx, "tomorrow", 24*time.Hour)
@@ -147,7 +147,7 @@ func TestReviewInlineRefusalWithADetachedRunBelowTheRefund(t *testing.T) {
 // The order pays with card A, gives it back, pays with card B and waits for the
 // courier. A reset from the courier goes over none of it: the refund stays, and
 // the order ships on B.
-func TestReviewResetAfterARefundThatStays(t *testing.T) {
+func TestForwardResetAfterARefundThatStays(t *testing.T) {
 	for _, first := range []string{"lost", "made, lost"} {
 		t.Run(first, func(t *testing.T) {
 			z := newScripted(t)

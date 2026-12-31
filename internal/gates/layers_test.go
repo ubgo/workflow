@@ -32,6 +32,8 @@ var layers = map[string]layer{
 	"cron/tzdata":                     primitives,
 	"internal/seal":                   contract,
 	"internal/hostkit":                contract,
+	"internal/contracttest":           repository,
+	"internal/gates":                  repository,
 	"journal":                         contract,
 	"codec":                           contract,
 	"filestore":                       contract,
@@ -113,19 +115,6 @@ func mayImport(from, to string, a, b layer) string {
 	return ""
 }
 
-// testImportAllowed lists, as data, the few imports a package's test files
-// make that its own files may not. Design part 9 states the layer rule for
-// packages and says nothing about their tests, so each line here is a known
-// exception, kept as small as one importing package and one imported package,
-// with the reason. A line no test file needs any more fails TestImportRules,
-// so the list cannot grow stale.
-var testImportAllowed = map[[2]string]string{
-	// regressions_test.go (package workflow_test) checks the contract with
-	// workflowtest.Check and workflowtest.Replay, which sit one layer up
-	// beside the engine (design 9.1, L2).
-	{"", "workflowtest"}: "the root's external tests use workflowtest's Check and Replay",
-}
-
 // importKinds names where an import comes from: the package's own files, its
 // in-package tests or its external tests.
 const (
@@ -144,11 +133,10 @@ func storageNeedsNoEngine(to string, a, b layer) string {
 	return ""
 }
 
-// violations is every import of p that breaks the rule, one line each, and
-// the test allowances it used. Test files are held to the same rule as the
+// violations is every import of p that breaks the rule, one line each. Test files are held to the same rule as the
 // package they test, so a rule a test breaks is found, not trusted. Imports
 // from outside this repository are deps_test.go's concern.
-func violations(from string, a layer, p goPackage) (bad []string, used [][2]string) {
+func violations(from string, a layer, p goPackage) (bad []string) {
 	for _, l := range []struct {
 		kind  string
 		paths []string
@@ -167,17 +155,12 @@ func violations(from string, a layer, p goPackage) (bad []string, used [][2]stri
 			if why == "" && l.kind == ownFiles {
 				why = storageNeedsNoEngine(to, a, b)
 			}
-			if why == "" {
-				continue
+			if why != "" {
+				bad = append(bad, fmt.Sprintf("%q%s imports %q: %s", from, l.kind, to, why))
 			}
-			if pair := [2]string{from, to}; l.kind != ownFiles && testImportAllowed[pair] != "" {
-				used = append(used, pair)
-				continue
-			}
-			bad = append(bad, fmt.Sprintf("%q%s imports %q: %s", from, l.kind, to, why))
 		}
 	}
-	return bad, used
+	return bad
 }
 
 // family is the module a backend's packages share.
@@ -196,7 +179,6 @@ func TestImportRules(t *testing.T) {
 		patterns = append(patterns, m+"/...")
 	}
 	seen := 0
-	needed := map[[2]string]bool{}
 	for _, p := range listPackages(t, true, patterns...) {
 		from := strings.TrimPrefix(strings.TrimPrefix(p.ImportPath, root), "/")
 		a, ok := layerOf(from)
@@ -205,26 +187,16 @@ func TestImportRules(t *testing.T) {
 			continue
 		}
 		seen++
-		bad, used := violations(from, a, p)
-		for _, b := range bad {
+		for _, b := range violations(from, a, p) {
 			t.Error(b)
-		}
-		for _, u := range used {
-			needed[u] = true
 		}
 	}
 	if seen < len(layers) {
 		t.Errorf("checked %d packages, the allow-list has %d: a line names a package that is gone", seen, len(layers))
 	}
-	for pair := range testImportAllowed {
-		if !needed[pair] {
-			t.Errorf("the test allowance %q importing %q is used by no test file: remove it", pair[0], pair[1])
-		}
-	}
 }
 
-// A test file that breaks the rule fails it, and a test allowance covers test
-// files only, never the package's own files.
+// A test file that breaks the rule fails it, as the package's own files do.
 func TestImportRulesCheckTests(t *testing.T) {
 	for _, c := range []struct {
 		name, from string
@@ -236,15 +208,15 @@ func TestImportRulesCheckTests(t *testing.T) {
 		{"external test", "lib/guard", libraries, goPackage{XTestImports: []string{root + "/memory"}}, 1},
 		{"test into x/", "engine", engines, goPackage{XTestImports: []string{root + "/x/graph"}}, 1},
 		{"test into an unknown package", "update", libraries, goPackage{XTestImports: []string{root + "/nowhere"}}, 1},
-		{"allowance on own files", "", contract, goPackage{Imports: []string{root + "/workflowtest"}}, 1},
-		{"allowance on an external test", "", contract, goPackage{XTestImports: []string{root + "/workflowtest"}}, 0},
-		{"allowance is one pair only", "", contract, goPackage{XTestImports: []string{root + "/engine"}}, 1},
+		{"the root into the test tools", "", contract, goPackage{Imports: []string{root + "/workflowtest"}}, 1},
+		{"a test of the root into the test tools", "", contract, goPackage{XTestImports: []string{root + "/workflowtest"}}, 1},
+		{"a test of the root into the engine", "", contract, goPackage{XTestImports: []string{root + "/engine"}}, 1},
 		{"backend into the engine", "sqlstore", backends, goPackage{Imports: []string{root + "/engine/backend", root + "/engine"}}, 1},
 		{"backend into the suite", "sqlstore/outbox", backends, goPackage{Imports: []string{root + "/engine/backendtest"}}, 1},
 		{"a backend's test into the engine", "sqlstore", backends, goPackage{TestImports: []string{root + "/engine"}, XTestImports: []string{root + "/engine/backendtest"}}, 0},
 		{"integration package", "engine/libtest", repository, goPackage{XTestImports: []string{root + "/engine", root + "/memory", root + "/update", root + "/lib/guard"}}, 0},
 	} {
-		if bad, _ := violations(c.from, c.a, c.p); len(bad) != c.bad {
+		if bad := violations(c.from, c.a, c.p); len(bad) != c.bad {
 			t.Errorf("%s: %d violations %q, want %d", c.name, len(bad), bad, c.bad)
 		}
 	}

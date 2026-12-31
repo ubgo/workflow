@@ -3,12 +3,128 @@ package contracttest
 import (
 	"context"
 	"errors"
+	"math"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/journal"
 )
+
+// waits is an action that changes nothing outside the run, yet must not run
+// in a rehearsal: it waits on something only a real run made.
+type waits struct{ real, dry *int }
+
+func (waits) Name() string   { return "waits" }
+func (waits) NoEffect() bool { return true }
+func (w waits) Run(context.Context, string) (string, error) {
+	*w.real++
+	return "up", nil
+}
+func (waits) CanDryRun() bool { return true }
+func (w waits) DryRun(context.Context, string) (string, error) {
+	*w.dry++
+	return "up", nil
+}
+
+// An action with no effect is saved as one, apart from a read-only action: a
+// rehearsal calls its dry run, never the action for real (design 4.2).
+func TestAnActionWithNoEffect(t *testing.T) {
+	var real, dry int
+	act := waits{&real, &dry}
+	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
+		return workflow.Do(ctx, "healthy", act, "app")
+	})
+	st := journal.NewMemoryJournal()
+	if _, err := workflow.RunInline(context.Background(), fl, "", workflow.Store(st), workflow.RunIDOf("r")); err != nil {
+		t.Fatal(err)
+	}
+	v, err := st.View(context.Background(), "r")
+	if err != nil || len(v.Records) != 1 {
+		t.Fatalf("%v, saved %+v", err, v.Records)
+	}
+	if r := v.Records[0]; !r.NoEffect || r.ReadOnly || r.Keyed {
+		t.Fatalf("saved %+v", r)
+	}
+	if _, err := workflow.RunInline(context.Background(), fl, "", workflow.DryRun()); err != nil {
+		t.Fatal(err)
+	}
+	if real != 1 || dry != 1 {
+		t.Fatalf("ran %d for real and %d dry", real, dry)
+	}
+}
+
+func TestJitterStaysBelowMax(t *testing.T) {
+	for range 50 {
+		var at []time.Time
+		ck := clock.NewFake(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+		fl := workflow.Define("job", func(ctx workflow.Ctx, _ int) (int, error) {
+			return workflow.Run(ctx, "a", func(context.Context) (int, error) { at = append(at, ck.Now()); return 0, errors.New("x") },
+				workflow.Retry(workflow.RetryPolicy{Attempts: 2, Initial: time.Hour, Max: time.Hour, Jitter: 0.2}))
+		})
+		_, _ = workflow.RunInline(context.Background(), fl, 1, workflow.Clock(ck))
+		if d := at[1].Sub(at[0]); d > time.Hour {
+			t.Fatalf("Max is 1h, the delay %v", d)
+		}
+	}
+}
+
+// The longest delay there is, with jitter, is still a delay.
+func TestJitterOfTheLongestDelay(t *testing.T) {
+	for range 50 {
+		var at []time.Time
+		ck := clock.NewFake(startOf2026)
+		fl := workflow.Define("f", func(ctx workflow.Ctx, _ int) (int, error) {
+			return workflow.Run(ctx, "a", func(context.Context) (int, error) { at = append(at, ck.Now()); return 0, errors.New("x") },
+				workflow.Retry(workflow.RetryPolicy{Attempts: 2, Initial: math.MaxInt64, Jitter: 0.2}))
+		})
+		_, _ = workflow.RunInline(bg, fl, 1, workflow.Clock(ck))
+		if len(at) != 2 || at[1].Sub(at[0]) < time.Hour {
+			t.Fatalf("no delay: %v", at)
+		}
+	}
+}
+
+// A snooze that does not fit fails the call for good, and its After sees that
+// failure, not a snooze, with the real count.
+func TestASnoozeThatDoesNotFitIsAFailure(t *testing.T) {
+	codes := workflow.NewErrorCodes()
+	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
+		return workflow.Do(ctx, "charge", funcAct{"charge", func(context.Context, string) (string, error) {
+			return "", workflow.Snooze(time.Hour)
+		}}, "x", workflow.Retry(workflow.RetryPolicy{Until: time.Minute}))
+	})
+	var seen []workflow.CallResult
+	_, err := workflow.RunInline(bg, fl, "x", workflow.WithErrors(codes), workflow.Hook(workflow.Hooks{After: func(_ context.Context, _ workflow.CallInfo, r workflow.CallResult) {
+		seen = append(seen, r)
+	}}))
+	if err == nil || !strings.Contains(err.Error(), "past its policy's Until after 0 snoozes") {
+		t.Fatalf("run: %v", err)
+	}
+	if len(seen) != 1 || seen[0].Snoozed || seen[0].Err == nil || codes.Code(seen[0].Err) == "snooze" || !strings.Contains(seen[0].Err.Error(), "past its policy") {
+		t.Fatalf("After %+v", seen)
+	}
+}
+
+// A call that was never sent stays a definite no when its policy's DelayFor
+// panics, as when it does not.
+func TestAnUnsentCallStaysDefinite(t *testing.T) {
+	for _, bad := range []bool{false, true} {
+		p := workflow.RetryPolicy{Until: time.Minute, Initial: time.Hour}
+		if bad {
+			p.DelayFor = func(error) (time.Duration, bool) { boom("DelayFor"); return 0, false }
+		}
+		ran := 0
+		r := pvAgain(journal.WithCodec(journal.NewMemoryJournal(), unsealable{}), pvBody(func(c workflow.Ctx) (string, error) {
+			return workflow.Do(c, "d", funcAct{"a", func(context.Context, string) (string, error) { ran++; return "", nil }}, "x", workflow.Retry(p))
+		}))
+		if rec := r.clean(t).view.Records[0]; rec.Status != journal.StatusFailed || !rec.Definite || ran != 0 || !strings.Contains(rec.Err.Msg, "nothing was sent") {
+			t.Errorf("DelayFor panics %v: ran %d, %s, definite %v, %s", bad, ran, rec.Status, rec.Definite, firstLine(r.err))
+		}
+	}
+}
 
 // tryAct is an action whose tries end as how says.
 type tryAct struct {
@@ -35,7 +151,7 @@ func (d dyingJournal) Put(ctx context.Context, run journal.RunID, l journal.Leas
 
 // Every way up to three tries can end before a last definite no, as a Do and as
 // a plain job's body, with a key and without, against the rule of 4.7 and 4.8.
-func TestReviewEveryWayTriesEnd(t *testing.T) {
+func TestEveryWayThreeTriesEnd(t *testing.T) {
 	ways := []string{"lost", "snooze", "panic", "timeout", "stop", "crash", "crash-late"}
 	var seqs [][]string
 	var grow func(s []string)
@@ -141,7 +257,7 @@ func TestReviewEveryWayTriesEnd(t *testing.T) {
 
 // A Do or a job whose first try sent no key and got no answer, whose second read
 // its key and got none either, and whose third said no: the first may have acted.
-func TestReviewKeyReadFromTheSecondTry(t *testing.T) {
+func TestAKeyReadFromTheSecondTry(t *testing.T) {
 	for _, asJob := range []bool{false, true} {
 		st, try := journal.NewMemoryJournal(), 0
 		act := func(ctx context.Context) (string, error) {
@@ -221,5 +337,60 @@ func TestACallThatOnlyReadsIsNeverUnsure(t *testing.T) {
 	}
 	if look := c.Records[0]; look.Unsure || !look.Declined() {
 		t.Errorf("the lookup is unsure %v, a definite no %v", look.Unsure, look.Declined())
+	}
+}
+
+// A snoozed try is no failed one: its saved error carries the built-in code
+// snooze, live and rebuilt alike, an After sees Snoozed, and an Observer sees
+// the record's status snooze. A failed try has neither (design 4.6, otel port).
+func TestSnoozeIsNoFailure(t *testing.T) {
+	codes := workflow.NewErrorCodes()
+	if got := codes.Code(workflow.Snooze(time.Minute)); got != "snooze" {
+		t.Fatalf("a live Snooze reads %q", got)
+	}
+	n := 0
+	fl := workflow.Define("f", func(ctx workflow.Ctx, in string) (string, error) {
+		return workflow.Do(ctx, "a", funcAct{"a", func(context.Context, string) (string, error) {
+			n++
+			switch n {
+			case 1:
+				return "", workflow.Snooze(time.Minute)
+			case 2:
+				return "", errors.New("down")
+			}
+			return in, nil
+		}}, "x", workflow.Retry(workflow.RetryPolicy{Attempts: 3, Initial: time.Second}))
+	})
+	type seen struct {
+		snoozed bool
+		code    string
+	}
+	var afters []seen
+	var statuses []string
+	h := workflow.Hooks{After: func(_ context.Context, _ workflow.CallInfo, r workflow.CallResult) {
+		afters = append(afters, seen{r.Snoozed, codes.Code(r.Err)})
+		if s, ok := r.Err.(savedForm); ok && s.SavedCode() != codes.Code(r.Err) {
+			t.Errorf("saved %q, rebuilt %q", s.SavedCode(), codes.Code(r.Err))
+		}
+	}}
+	out, err := workflow.RunInline(bg, fl, "x", workflow.Hook(h), workflow.WithErrors(codes), workflow.Clock(clock.NewFake(startOf2026)), workflow.Observe(func(o workflow.Observed) {
+		if o.Record.Key == "a#0" {
+			statuses = append(statuses, string(o.Record.Status))
+		}
+	}))
+	if out != "x" || err != nil {
+		t.Fatalf("%q %v", out, err)
+	}
+	want := []seen{{true, "snooze"}, {false, ""}, {false, ""}}
+	if len(afters) != len(want) {
+		t.Fatalf("Afters %v, want %v", afters, want)
+	}
+	for i := range want {
+		if afters[i] != want[i] {
+			t.Errorf("try %d: %+v, want %+v", i, afters[i], want[i])
+		}
+	}
+	if !strings.Contains(strings.Join(statuses, ","), string(journal.StatusSnooze)) || !strings.Contains(strings.Join(statuses, ","), string(journal.StatusRetry)) {
+		t.Errorf("record statuses %v", statuses)
 	}
 }

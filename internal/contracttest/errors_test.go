@@ -4,9 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -16,9 +21,9 @@ type quotaError struct{ Left int }
 
 func (e *quotaError) Error() string { return fmt.Sprintf("quota: %d left", e.Left) }
 
-// Issue 33: a run that failed on a permanent error is continued once the
+// A run that failed on a permanent error is continued once the
 // cause is fixed, and what succeeded stays.
-func TestIssue33RecoverAPermanentFailure(t *testing.T) {
+func TestAPermanentFailureIsContinuedOnceFixed(t *testing.T) {
 	st := journal.NewMemoryJournal()
 	fixed, envs, builds := false, 0, 0
 	fl := workflow.Define("preview", func(ctx workflow.Ctx, _ int) (string, error) {
@@ -134,5 +139,579 @@ func TestErrorThatWrapsNoCall(t *testing.T) {
 	v, _ := st.View(bg, "r")
 	if v.Anchor != "a#0" || err == nil || err.Error() == "shop: a#0: card declined" {
 		t.Fatalf("anchor %q, error %v", v.Anchor, err)
+	}
+}
+
+// revA and revB read the same JSON, so an error saved as one must never be
+// decoded as the other.
+type revA struct{ N int }
+type revB struct{ N int }
+
+func (revA) Error() string { return "rev a" }
+func (revB) Error() string { return "rev b" }
+
+type savedForm interface {
+	SavedCode() string
+	CallKey() string
+}
+
+// The live error and the error rebuilt from the journal carry the same codes,
+// across joins and wraps (design 4.6).
+func TestLiveAndRebuiltCodesMatch(t *testing.T) {
+	codes := workflow.NewErrorCodes()
+	if err := workflow.RegisterErrorType[revA](codes, "rev/a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := workflow.RegisterErrorType[revB](codes, "rev/b"); err != nil {
+		t.Fatal(err)
+	}
+	fails := func(e error) funcAct {
+		return funcAct{"fails", func(context.Context, string) (string, error) { return "", workflow.Permanent(e) }}
+	}
+	for name, shape := range map[string]func(a, b error) error{
+		"a join":         func(a, b error) error { return errors.Join(a, b) },
+		"a wrapped join": func(a, b error) error { return fmt.Errorf("both: %w", errors.Join(a, b)) },
+		"two wraps":      func(a, b error) error { return fmt.Errorf("%w and %w", a, b) },
+		"a join in a join": func(a, b error) error {
+			return errors.Join(fmt.Errorf("first: %w", a), errors.Join(b))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var live string
+			var seen []error
+			fl := workflow.Define("f", func(ctx workflow.Ctx, _ int) (int, error) {
+				_, a := workflow.Do(ctx, "a", fails(revA{1}), "x")
+				_, b := workflow.Do(ctx, "b", fails(revB{2}), "x")
+				err := shape(a, b)
+				live = codes.Code(err)
+				return 0, err
+			})
+			_, err := workflow.RunInline(context.Background(), fl, 0, workflow.WithErrors(codes), workflow.Observe(func(o workflow.Observed) {
+				if o.Status == workflow.StatusFailed && o.Err != nil {
+					seen = append(seen, o.Err)
+				}
+			}))
+			var re *workflow.RunError
+			if !errors.As(err, &re) {
+				t.Fatal(err)
+			}
+			if want := "permanent+rev/a+rev/b"; live != want {
+				t.Fatalf("live %q, want %q", live, want)
+			}
+			for _, rebuilt := range append(seen, re.Err) {
+				s, ok := rebuilt.(savedForm)
+				if !ok {
+					t.Fatalf("%T has no saved form", rebuilt)
+				}
+				if got := codes.Code(rebuilt); got != live || s.SavedCode() != live {
+					t.Errorf("rebuilt %q, saved %q, live %q", got, s.SavedCode(), live)
+				}
+				if s.CallKey() != "a#0" {
+					t.Errorf("call key %q", s.CallKey())
+				}
+				var a revA
+				var b revB
+				if !errors.As(rebuilt, &a) || a.N != 1 || errors.As(rebuilt, &b) {
+					t.Errorf("as a %v (%d), as b %v", errors.As(rebuilt, &a), a.N, errors.As(rebuilt, &b))
+				}
+				if got := codes.Code(fmt.Errorf("again: %w", rebuilt)); got != live {
+					t.Errorf("a rebuilt error wrapped again reads %q", got)
+				}
+			}
+			if len(seen) == 0 {
+				t.Fatal("no observer saw the failure")
+			}
+		})
+	}
+}
+
+// The table lists every code it reads back.
+func TestErrorCodesList(t *testing.T) {
+	codes := workflow.NewErrorCodes().MustRegister("pay/declined", errors.New("declined"))
+	if err := workflow.RegisterErrorType[revA](codes, "rev/a"); err != nil {
+		t.Fatal(err)
+	}
+	got := codes.Codes()
+	for _, want := range []string{"abandoned", "permanent", "timeout", "cancelled", "pay/declined", "rev/a"} {
+		if !slices.Contains(got, want) {
+			t.Errorf("%v lacks %q", got, want)
+		}
+	}
+	if !slices.IsSorted(got) {
+		t.Errorf("%v is not sorted", got)
+	}
+}
+
+// A saved abandoned code reads back on the rebuilt error, with the call key.
+func TestAbandonedReadsBack(t *testing.T) {
+	h := newHost()
+	codes := workflow.NewErrorCodes()
+	h.outcome = workflow.Outcome{Status: workflow.StatusFailed, Error: "charge#0: abandoned", Code: "abandoned+permanent", Call: "charge#0", Codes: codes}
+	_, err := order.Attach(h, order.Key("k")).Result(bg)
+	var re *workflow.RunError
+	if !errors.As(err, &re) {
+		t.Fatal(err)
+	}
+	s, ok := re.Err.(savedForm)
+	if !ok || s.CallKey() != "charge#0" || s.SavedCode() != "abandoned+permanent" || codes.Code(re.Err) != "abandoned+permanent" {
+		t.Fatalf("%T %v: code %q", re.Err, ok, codes.Code(re.Err))
+	}
+}
+
+// One action error that is of two registered types keeps both codes, and
+// the call's error reads back the same codes.
+func TestOneErrorOfTwoTypes(t *testing.T) {
+	codes := workflow.NewErrorCodes()
+	if err := workflow.RegisterErrorType[revA](codes, "rev/a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := workflow.RegisterErrorType[revB](codes, "rev/b"); err != nil {
+		t.Fatal(err)
+	}
+	var live, rebuilt, saved string
+	fl := workflow.Define("f", func(ctx workflow.Ctx, _ int) (int, error) {
+		_, err := workflow.Do(ctx, "a", funcAct{"both", func(context.Context, string) (string, error) {
+			err := workflow.Permanent(errors.Join(revA{1}, revB{2}))
+			live = codes.Code(err)
+			return "", err
+		}}, "x")
+		var ce *workflow.CallError
+		if errors.As(err, &ce) {
+			rebuilt, saved = codes.Code(err), ce.Code()
+		}
+		return 0, err
+	})
+	if _, err := workflow.RunInline(context.Background(), fl, 0, workflow.WithErrors(codes)); err == nil {
+		t.Fatal("the run did not fail")
+	}
+	if want := "permanent+rev/a+rev/b"; live != want || rebuilt != want || saved != want {
+		t.Fatalf("live %q, rebuilt %q, saved %q, want %q", live, rebuilt, saved, want)
+	}
+}
+
+// claims says it was saved under a code, but it is the app's own error, not
+// one the library rebuilt.
+type claims struct{}
+
+func (claims) Error() string     { return "claims" }
+func (claims) SavedCode() string { return "rev/a" }
+
+// Only an error the library rebuilt hands its saved codes on.
+func TestAClaimedCodeIsNotTaken(t *testing.T) {
+	codes := workflow.NewErrorCodes()
+	if err := workflow.RegisterErrorType[revA](codes, "rev/a"); err != nil {
+		t.Fatal(err)
+	}
+	if got := codes.Code(fmt.Errorf("x: %w", claims{})); got != "" {
+		t.Fatalf("code %q", got)
+	}
+}
+
+// failed is what a reader of a failed run gets: the key of the failed call
+// that ended it, its codes, and whether a call ended it at all.
+type failed struct {
+	call, code string
+	fromCall   bool
+}
+
+func (f failed) String() string {
+	return fmt.Sprintf("call %q code %q from call %v", f.call, f.code, f.fromCall)
+}
+
+// One failure reads the same on the live error, the RunError rebuilt from the
+// journal and the Observer's status notice, through %w wraps, and never from
+// the error's text (design 4.6).
+func TestFailureFieldsMatch(t *testing.T) {
+	codes := workflow.NewErrorCodes()
+	if err := workflow.RegisterErrorType[revA](codes, "rev/a"); err != nil {
+		t.Fatal(err)
+	}
+	fails := funcAct{"fails", func(context.Context, string) (string, error) { return "", workflow.Permanent(revA{1}) }}
+	for name, tc := range map[string]struct {
+		body func(ctx workflow.Ctx) error
+		want failed
+	}{
+		"a failed call": {func(ctx workflow.Ctx) error {
+			_, err := workflow.Do(ctx, "charge", fails, "x")
+			return err
+		}, failed{"charge#0", "permanent+rev/a", true}},
+		"a wrapped call error": {func(ctx workflow.Ctx) error {
+			_, err := workflow.Do(ctx, "charge", fails, "x")
+			return fmt.Errorf("billing: %w", fmt.Errorf("charging: %w", err))
+		}, failed{"charge#0", "permanent+rev/a", true}},
+		"two calls joined": {func(ctx workflow.Ctx) error {
+			_, a := workflow.Do(ctx, "charge", fails, "x")
+			_, b := workflow.Do(ctx, "refund", fails, "x")
+			return errors.Join(a, b)
+		}, failed{"charge#0", "permanent+rev/a", true}},
+		"the flow's own error that reads like a call": {func(workflow.Ctx) error {
+			return errors.New("invoice#4411: declined")
+		}, failed{"", "", false}},
+		"the flow's own error after a call": {func(ctx workflow.Ctx) error {
+			if _, err := workflow.Do(ctx, "charge", fails, "x"); err != nil {
+				return workflow.Permanent(errors.New("charge#0: gave up"))
+			}
+			return nil
+		}, failed{"", "permanent", false}},
+		"a panic": {func(workflow.Ctx) error {
+			panic("invoice#4411: boom")
+		}, failed{"", "", false}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var live failed
+			fl := workflow.Define("f", func(ctx workflow.Ctx, _ int) (int, error) {
+				err := tc.body(ctx)
+				var ce *workflow.CallError
+				live = failed{code: codes.Code(err), fromCall: errors.As(err, &ce)}
+				if live.fromCall {
+					live.call = ce.Call()
+				}
+				return 0, err
+			})
+			var seen []failed
+			_, err := workflow.RunInline(context.Background(), fl, 0, workflow.WithErrors(codes), workflow.Observe(func(o workflow.Observed) {
+				if o.Status == workflow.StatusFailed {
+					seen = append(seen, failed{o.Call, o.Code, o.FromCall()})
+				}
+			}))
+			var re *workflow.RunError
+			if !errors.As(err, &re) {
+				t.Fatalf("%v", err)
+			}
+			if name != "a panic" && live != tc.want {
+				t.Errorf("live: %v, want %v", live, tc.want)
+			}
+			rebuilt := failed{re.Call, re.Code, re.FromCall()}
+			if name == "a panic" { // a panic has a built-in code of its own; it is no call
+				tc.want.code = re.Code
+			}
+			if rebuilt != tc.want {
+				t.Errorf("RunError: %v, want %v", rebuilt, tc.want)
+			}
+			if len(seen) != 1 || seen[0] != rebuilt {
+				t.Errorf("observed %v, RunError %v", seen, rebuilt)
+			}
+			if s, ok := re.Err.(savedForm); !ok || s.CallKey() != re.Call || s.SavedCode() != re.Code {
+				t.Errorf("the rebuilt error says call %q code %q", s.CallKey(), s.SavedCode())
+			}
+			if got := codes.Code(fmt.Errorf("again: %w", re.Err)); got != re.Code {
+				t.Errorf("the rebuilt error wrapped again reads %q", got)
+			}
+		})
+	}
+}
+
+// A child that a failed call ended keeps that key: the child's RunError under
+// the parent's CallError reads the same as the child's own end.
+func TestChildFailureFieldsMatch(t *testing.T) {
+	codes := workflow.NewErrorCodes()
+	if err := workflow.RegisterErrorType[revA](codes, "rev/a"); err != nil {
+		t.Fatal(err)
+	}
+	fails := funcAct{"fails", func(context.Context, string) (string, error) { return "", workflow.Permanent(revA{1}) }}
+	child := workflow.Define("child", func(ctx workflow.Ctx, _ int) (int, error) {
+		_, err := workflow.Do(ctx, "charge", fails, "x")
+		return 0, fmt.Errorf("child: %w", err)
+	})
+	var under *workflow.RunError
+	parent := workflow.Define("parent", func(ctx workflow.Ctx, _ int) (int, error) {
+		_, err := workflow.Call(ctx, "pay", child, 1)
+		errors.As(err, &under)
+		return 0, err
+	})
+	var own []failed
+	_, err := workflow.RunInline(context.Background(), parent, 0, workflow.WithErrors(codes), workflow.Observe(func(o workflow.Observed) {
+		if o.Status == workflow.StatusFailed && o.Flow == "child" {
+			own = append(own, failed{o.Call, o.Code, o.FromCall()})
+		}
+	}))
+	var re *workflow.RunError
+	if !errors.As(err, &re) || re.Call != "pay#0" || !re.FromCall() {
+		t.Fatalf("parent: %v (%+v)", err, re)
+	}
+	if under == nil {
+		t.Fatal("no child RunError under the CallError")
+	}
+	got := failed{under.Call, under.Code, under.FromCall()}
+	if want := (failed{"charge#0", "permanent+rev/a", true}); got != want {
+		t.Errorf("child under the call: %v, want %v", got, want)
+	}
+	if len(own) != 1 || own[0] != got {
+		t.Errorf("child's own ends %v, under the call %v", own, got)
+	}
+}
+
+// An abandoned call's code and key are fields too.
+func TestAbandonedFields(t *testing.T) {
+	h := newHost()
+	h.outcome = workflow.Outcome{Status: workflow.StatusFailed, Error: "charge#0: abandoned", Code: "abandoned+permanent", Call: "charge#0", Codes: workflow.NewErrorCodes()}
+	_, err := order.Attach(h, order.Key("k")).Result(bg)
+	var re *workflow.RunError
+	if !errors.As(err, &re) || re.Call != "charge#0" || re.Code != "abandoned+permanent" || !re.FromCall() {
+		t.Fatalf("%v (%+v)", err, re)
+	}
+}
+
+// An author recognises a run of another version without the seam package.
+func TestErrPinned(t *testing.T) {
+	st := journal.NewMemoryJournal()
+	v := func(n int) workflow.Flow[string, string] {
+		return workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
+			return workflow.Run(ctx, "a", func(context.Context) (string, error) { return "", errors.New("no") })
+		}, workflow.Version(n))
+	}
+	run := func(n int) error {
+		_, err := workflow.RunInline(bg, v(n), "x", workflow.Store(st), workflow.RunIDOf("r"))
+		return err
+	}
+	if err := run(1); err == nil || errors.Is(err, workflow.ErrPinned) {
+		t.Fatal(err)
+	}
+	if err := run(2); !errors.Is(err, workflow.ErrPinned) || !errors.Is(err, journal.ErrPinned) {
+		t.Fatal(err)
+	}
+}
+
+// A run stopped by bytes that do not decode says "workflow: " once, and still
+// matches both errors.
+func TestADecodeErrorHasOnePrefix(t *testing.T) {
+	kid := workflow.Define("kid", func(workflow.Ctx, string) (needsPay, error) { return needsPay{}, nil })
+	for name, body := range map[string]func(workflow.Ctx) error{
+		"a call's result": func(c workflow.Ctx) error {
+			_, err := workflow.Run(c, "a", func(context.Context) (needsPay, error) { return needsPay{}, nil })
+			return err
+		},
+		"a child's result": func(c workflow.Ctx) error { _, err := workflow.Call(c, "k", kid, "x"); return err },
+	} {
+		_, err := workflow.RunInline(bg, workflow.Define("f", func(c workflow.Ctx, _ string) (string, error) { return "", body(c) }), "x")
+		if !errors.Is(err, workflow.ErrChanged) || !errors.Is(err, workflow.ErrDecode) || strings.Count(err.Error(), "workflow: ") != 1 ||
+			!strings.Contains(err.Error(), "history: saved bytes do not decode into this type: the result of ") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// needsPay is written as null, which its required field may not be.
+type needsPay struct {
+	Pay *int `json:"pay" workflow:"required"`
+}
+
+// The action charges under its key, and then runs another flow whose own call
+// was refused for good: the charge was not.
+func TestPermanentFailureOfAnotherRun(t *testing.T) {
+	receipt := workflow.Define("receipt", func(ctx workflow.Ctx, _ string) (string, error) {
+		return workflow.Do(ctx, "mail", funcAct{"mail", func(context.Context, string) (string, error) {
+			return "", workflow.Permanent(errors.New("bad address"))
+		}}, "x")
+	})
+	charges := map[string]bool{} // the provider dedupes by the key
+	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
+		return workflow.Do(ctx, "pay", funcAct{"pay", func(c context.Context, _ string) (string, error) {
+			k, _ := workflow.CallKey(c)
+			charges[k] = true
+			return workflow.RunInline(c, receipt, "x")
+		}}, "x")
+	})
+	st := journal.NewMemoryJournal()
+	_, _ = workflow.RunInline(bg, fl, "x", workflow.Store(st), workflow.RunIDOf("r"))
+	v, _ := st.View(bg, "r")
+	_, _ = workflow.RunInline(bg, fl, "x", workflow.Store(st), workflow.RunIDOf("r"), workflow.ResetFrom("pay#0"))
+	if v.Records[0].Definite || len(charges) != 1 {
+		t.Fatalf("one order was charged %d times: %v", len(charges), charges)
+	}
+}
+
+// The reset point of a failure that wraps two calls is random.
+func TestAFailureOfTwoCallsHasOneResetPoint(t *testing.T) {
+	seen := map[string]int{}
+	for range 60 {
+		st := journal.NewMemoryJournal()
+		boom := func(context.Context) (int, error) { return 0, errors.New("x") }
+		fl := workflow.Define("f", func(ctx workflow.Ctx, _ int) (int, error) {
+			_, e1 := workflow.Run(ctx, "a", boom)
+			_, e2 := workflow.Run(ctx, "b", boom)
+			return 0, errors.Join(e1, e2)
+		})
+		_, _ = workflow.RunInline(bg, fl, 1, workflow.Store(st), workflow.RunIDOf("r"))
+		v, _ := st.View(bg, "r")
+		seen[v.Anchor]++
+	}
+	if len(seen) > 1 {
+		t.Fatalf("one failure, two reset points: %v", seen)
+	}
+}
+
+type slowIs struct {
+	codes *workflow.ErrorCodes
+	once  *sync.Once
+}
+
+func (slowIs) Error() string { return "slow" }
+func (s slowIs) Is(target error) bool {
+	if strings.HasPrefix(target.Error(), "mine") {
+		s.once.Do(func() {
+			go func() { _ = s.codes.Register("a/late", errors.New("late")) }()
+			time.Sleep(100 * time.Millisecond)
+		})
+	}
+	return false
+}
+
+func TestReadingACodeWhileARegisterWaits(t *testing.T) {
+	mine := errors.New("mine")
+	codes := workflow.NewErrorCodes().MustRegister("a/mine", mine)
+	var call error
+	fl := workflow.Define("f", func(ctx workflow.Ctx, _ int) (int, error) {
+		_, call = workflow.Run(ctx, "a", func(context.Context) (int, error) { return 0, mine })
+		return 0, nil
+	})
+	_, _ = workflow.RunInline(bg, fl, 1, workflow.WithErrors(codes))
+	done := make(chan string)
+	go func() { done <- codes.Code(errors.Join(slowIs{codes, &sync.Once{}}, call)) }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("ErrorCodes.Code of a *CallError deadlocks with a Register that waits for the lock")
+	}
+}
+
+type secretErr struct{ Token apiToken }
+
+type apiToken string
+
+func (apiToken) WorkflowSecret() {}
+
+type statusErr struct{ Status int }
+
+func (secretErr) Error() string { return "secret" }
+func (statusErr) Error() string { return "status" }
+
+// When the first registered type that matches cannot keep its value (it
+// holds a secret), the next one keeps its own.
+func TestTheNextTypeKeepsItsValue(t *testing.T) {
+	codes := workflow.NewErrorCodes()
+	if err := workflow.RegisterErrorType[secretErr](codes, "rev/a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := workflow.RegisterErrorType[statusErr](codes, "rev/b"); err != nil {
+		t.Fatal(err)
+	}
+	var inBody statusErr
+	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (int, error) {
+		_, err := workflow.Do(ctx, "charge", funcAct{"charge", func(context.Context, string) (string, error) {
+			return "", workflow.Permanent(errors.Join(secretErr{}, statusErr{402}))
+		}}, "x")
+		errors.As(err, &inBody)
+		return 0, err
+	})
+	_, err := workflow.RunInline(bg, fl, "x", workflow.WithErrors(codes))
+	var got statusErr
+	if inBody.Status != 402 || !errors.As(err, &got) || got.Status != 402 {
+		t.Fatalf("in body %d, result %v %d", inBody.Status, errors.As(err, &got), got.Status)
+	}
+}
+
+// A run that returns another run's end has no failed call of its own: the
+// keys inside a RunError are that run's (design 4.6).
+func TestAnotherRunsCallIsNotThisRunsCall(t *testing.T) {
+	inner := workflow.Define("inner", func(ctx workflow.Ctx, _ string) (string, error) {
+		return workflow.Do(ctx, "charge", funcAct{"charge", func(context.Context, string) (string, error) {
+			return "", workflow.Permanent(errors.New("declined"))
+		}}, "x")
+	})
+	outer := workflow.Define("outer", func(ctx workflow.Ctx, in string) (string, error) {
+		_, err := workflow.RunInline(context.Background(), inner, in)
+		return "", err
+	})
+	_, err := workflow.RunInline(bg, outer, "x")
+	var re *workflow.RunError
+	if !errors.As(err, &re) || re.Call != "" || re.FromCall() {
+		t.Fatalf("%v: call %q", err, re.Call)
+	}
+}
+
+// Whatever stops a run under RunInline, the error names the run, so whoever reads
+// it can go on with that run.
+func TestAnInlineErrorNamesItsRun(t *testing.T) {
+	ok := workflow.NewSignal[string]("ok")
+	for status, body := range map[workflow.RunStatus]func(workflow.Ctx) error{
+		workflow.StatusFailed:    func(workflow.Ctx) error { return errors.New("down") },
+		workflow.StatusWaiting:   func(ctx workflow.Ctx) error { _, err := workflow.Wait(ctx, "w", ok); return err },
+		workflow.StatusCancelled: func(ctx workflow.Ctx) error { return workflow.Sleep(ctx, "z", time.Hour) },
+	} {
+		opts := []workflow.DefineOption{workflow.Accepts(ok)}
+		if status == workflow.StatusCancelled {
+			opts = append(opts, workflow.Timeout(time.Minute))
+		}
+		fl := workflow.Define("f", func(ctx workflow.Ctx, _ int) (int, error) { return 0, body(ctx) }, opts...)
+		_, err := workflow.RunInline(bg, fl, 0, workflow.RunIDOf("r"), workflow.Clock(clock.NewFake(startOf2026)))
+		var re *workflow.RunError
+		if !errors.As(err, &re) || re.Status != status || re.Ref.ID != "r" || re.Ref.Flow != "f" {
+			t.Errorf("%s: %#v", status, err)
+		}
+	}
+}
+
+// A CallError an app builds is the flow's own error: its key and codes are
+// never trusted, on the live error or the rebuilt one, so app text such as an
+// email never reaches RunError.Call, Observed.Call or a child's end (design
+// 4.6).
+func TestACallErrorOfAnAppIsNotTrusted(t *testing.T) {
+	codes := workflow.NewErrorCodes()
+	if err := workflow.RegisterErrorType[revA](codes, "rev/a"); err != nil {
+		t.Fatal(err)
+	}
+	const email = "customer-4411" // app text, as an email would be
+	spoof := func(in string) error {
+		return fmt.Errorf("charging: %w", &workflow.CallError{Message: in + "#0: declined"}) // the most an app can build: no key, no codes
+	}
+	if got := codes.Code(spoof(email)); got != "" {
+		t.Fatalf("the live spoof reads code %q", got)
+	}
+	if errors.Is(spoof(email), workflow.ErrTimeout) {
+		t.Fatal("the live spoof matches a built-in code")
+	}
+	child := workflow.Define("child", func(ctx workflow.Ctx, in string) (int, error) { return 0, spoof(in) })
+	var under *workflow.RunError
+	parent := workflow.Define("parent", func(ctx workflow.Ctx, in string) (int, error) {
+		_, err := workflow.Call(ctx, "pay", child, in)
+		errors.As(err, &under)
+		return 0, err
+	})
+	for _, fl := range []workflow.Flow[string, int]{child, parent} {
+		var seen []failed
+		_, err := workflow.RunInline(bg, fl, email, workflow.WithErrors(codes), workflow.Observe(func(o workflow.Observed) {
+			if o.Status == workflow.StatusFailed && o.Flow == "child" {
+				seen = append(seen, failed{o.Call, o.Code, o.FromCall()})
+			}
+		}))
+		var re *workflow.RunError
+		if !errors.As(err, &re) {
+			t.Fatalf("%s: %v", fl.Name(), err)
+		}
+		own := re
+		if fl.Name() == "parent" {
+			if re.Call != "pay#0" || !re.FromCall() {
+				t.Errorf("parent: call %q", re.Call)
+			}
+			if under == nil {
+				t.Fatal("no child RunError under the parent's call")
+			}
+			own = under
+		}
+		got := failed{own.Call, own.Code, own.FromCall()}
+		if (got != failed{}) {
+			t.Errorf("%s: the child reads %v, want the flow's own error", fl.Name(), got)
+		}
+		if len(seen) != 1 || seen[0] != (failed{}) {
+			t.Errorf("%s: observed %v", fl.Name(), seen)
+		}
+		if s, ok := own.Err.(savedForm); !ok || s.CallKey() != "" || s.SavedCode() != "" {
+			t.Errorf("%s: the rebuilt error carries %v", fl.Name(), own.Err)
+		}
+		var a revA
+		if errors.As(own, &a) || codes.Code(fmt.Errorf("again: %w", own)) != "" {
+			t.Errorf("%s: the rebuilt spoof matches a code", fl.Name())
+		}
 	}
 }

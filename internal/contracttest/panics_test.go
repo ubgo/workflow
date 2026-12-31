@@ -21,6 +21,66 @@ import (
 	"github.com/ubgo/workflow/workflowtest"
 )
 
+// A panic in a deferred function fails the run, also when the body had already
+// handed over to its next generation, or parked.
+func TestPanicInADeferAfterTheBody(t *testing.T) {
+	self := workflow.Ref[int, string]("f")
+	sig := workflow.NewSignal[string]("go")
+	for name, leave := range map[string]func(ctx workflow.Ctx) error{
+		"continued": func(ctx workflow.Ctx) error { return self.ContinueAsNew(ctx, 1) },
+		"parked":    func(ctx workflow.Ctx) error { _, err := workflow.Wait(ctx, "w", sig); return err },
+	} {
+		t.Run(name, func(t *testing.T) {
+			fl := workflow.Define("f", func(ctx workflow.Ctx, n int) (string, error) {
+				if n == 1 {
+					return "second", nil
+				}
+				defer func() { panic("lost") }()
+				return "", leave(ctx)
+			}, workflow.Accepts(sig))
+			out, err := workflow.RunInline(bg, fl, 0)
+			var re *workflow.RunError
+			if !errors.As(err, &re) || re.Status != workflow.StatusFailed || !strings.Contains(err.Error(), "lost") {
+				t.Fatalf("%q %v", out, err)
+			}
+		})
+	}
+}
+
+type apiError struct{ status int }
+
+func (e *apiError) Error() string { return fmt.Sprintf("api %d", e.status) } // panics on a nil pointer
+
+// An error whose Error method panics (a typed nil) is a panic in the action:
+// one failed try, retried under the call's policy, with its After.
+func TestAnErrorThatPanics(t *testing.T) {
+	n, befores, afters := 0, 0, 0
+	var firstErr string
+	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
+		return workflow.Do(ctx, "charge", funcAct{"charge", func(context.Context, string) (string, error) {
+			n++
+			if n == 1 {
+				var e *apiError
+				return "", e
+			}
+			return "paid", nil
+		}}, "x", workflow.Retry(workflow.RetryPolicy{Attempts: 3}))
+	})
+	h := workflow.Hooks{
+		Before: func(ctx context.Context, _ workflow.CallInfo) context.Context { befores++; return ctx },
+		After: func(_ context.Context, _ workflow.CallInfo, r workflow.CallResult) {
+			afters++
+			if afters == 1 && r.Err != nil {
+				firstErr = r.Err.Error()
+			}
+		},
+	}
+	out, err := workflow.RunInline(bg, fl, "x", workflow.Hook(h))
+	if out != "paid" || err != nil || n != 2 || befores != 2 || afters != 2 || !strings.Contains(firstErr, "panic in the call") {
+		t.Fatalf("%q %v: %d tries, %d Befores, %d Afters, first %q", out, err, n, befores, afters, firstErr)
+	}
+}
+
 // pvErr panics in the one method named: the methods the core reads an error by.
 type pvErr struct{ which string }
 
@@ -94,7 +154,7 @@ func pvEcho[T any]() pvAct[T, T] {
 	return pvAct[T, T]{func(_ context.Context, in T) (T, error) { return in, nil }}
 }
 
-func booms13() (n int64) {
+func allBooms() (n int64) {
 	booms.Range(func(k, _ any) bool { n += boomed(k.(string)); return true })
 	return n
 }
@@ -145,7 +205,7 @@ func (r pvRun) settled(t *testing.T) pvRun {
 	}
 	for _, rec := range r.view.Records {
 		if rec.Status == journal.StatusRunning {
-			t.Fatalf("%s is left running (run %s, %v)", rec.Key, r.view.Status, line13(r.err))
+			t.Fatalf("%s is left running (run %s, %v)", rec.Key, r.view.Status, firstLine(r.err))
 		}
 	}
 	if r.before != r.after {
@@ -154,13 +214,13 @@ func (r pvRun) settled(t *testing.T) pvRun {
 	return r
 }
 
-func line13(err error) string { s, _, _ := strings.Cut(fmt.Sprint(err), "\n"); return s }
+func firstLine(err error) string { s, _, _ := strings.Cut(fmt.Sprint(err), "\n"); return s }
 
 func (r pvRun) ends(t *testing.T, want journal.RunStatus, is error) {
 	t.Helper()
 	r.clean(t)
 	if r.view.Status != want || is != nil && !errors.Is(r.err, is) {
-		t.Fatalf("the run ended %s (%s), want %s and %v", r.view.Status, line13(r.err), want, is)
+		t.Fatalf("the run ended %s (%s), want %s and %v", r.view.Status, firstLine(r.err), want, is)
 	}
 }
 
@@ -256,8 +316,8 @@ func TestNoAppCodePanicEscapes(t *testing.T) {
 		return func(t *testing.T) {
 			for _, how := range hows {
 				t.Run(how, func(t *testing.T) {
-					before := booms13()
-					if fn(t, how); !t.Failed() && booms13() == before {
+					before := allBooms()
+					if fn(t, how); !t.Failed() && allBooms() == before {
 						t.Fatal("nothing panicked: the row proves nothing")
 					}
 				})
@@ -288,7 +348,7 @@ func TestNoAppCodePanicEscapes(t *testing.T) {
 				self = workflow.Ref[pvVal, string]("f")
 				r := pvInline(pvBody(body)).clean(t)
 				if r.view.Status != journal.RunFailed || !errors.Is(r.err, workflow.ErrMisuse) {
-					t.Errorf("%s: %s, %s", name, r.view.Status, line13(r.err))
+					t.Errorf("%s: %s, %s", name, r.view.Status, firstLine(r.err))
 				}
 			}
 		}),
@@ -313,7 +373,7 @@ func TestNoAppCodePanicEscapes(t *testing.T) {
 					return "fallback", nil
 				}))
 				if r.clean(t); r.out != "fallback" {
-					t.Errorf("%T: %q %s", v, r.out, line13(r.err))
+					t.Errorf("%T: %q %s", v, r.out, firstLine(r.err))
 				}
 			}
 		},
@@ -348,7 +408,7 @@ func TestNoAppCodePanicEscapes(t *testing.T) {
 				_, err := workflow.RunInline(bg, fl, "x", workflow.Store(st), workflow.RunIDOf("r"))
 				v, _ := st.View(bg, "r")
 				if v.Status != journal.RunFailed || err == nil || n != 1 {
-					t.Errorf("%s: %s after %d tries, %s", name, v.Status, n, line13(err))
+					t.Errorf("%s: %s after %d tries, %s", name, v.Status, n, firstLine(err))
 				}
 			}
 		}),
@@ -408,7 +468,7 @@ func TestNoAppCodePanicEscapes(t *testing.T) {
 			kid := workflow.Define("kid", func(workflow.Ctx, string) (pvVal, error) { return pvVal{In: how}, nil })
 			r := pvInline(pvBody(func(c workflow.Ctx) (string, error) { _, err := workflow.Call(c, "d", kid, "x"); return "", err }))
 			if r.raised != nil || !errors.Is(r.err, workflow.ErrChanged) || r.view.Status != journal.RunChanged || r.view.Records[0].Status != journal.StatusWaiting {
-				t.Fatalf("raised %v, %s, run %s, record %s", r.raised, line13(r.err), r.view.Status, r.view.Records[0].Status)
+				t.Fatalf("raised %v, %s, run %s, record %s", r.raised, firstLine(r.err), r.view.Status, r.view.Records[0].Status)
 			}
 		}),
 		"decode/a signal": each(func(t *testing.T, how string) {
@@ -447,7 +507,7 @@ func TestNoAppCodePanicEscapes(t *testing.T) {
 				ctx, cancel := context.WithCancelCause(bg)
 				st, afters := journal.NewMemoryJournal(), 0
 				fl := pvBody(func(c workflow.Ctx) (string, error) {
-					return workflow.Do(c, "d", rvAct{"a", func(context.Context, string) (string, error) { cancel(pvErr{how}); return "", errors.New("e") }}, "x")
+					return workflow.Do(c, "d", funcAct{"a", func(context.Context, string) (string, error) { cancel(pvErr{how}); return "", errors.New("e") }}, "x")
 				})
 				func() {
 					defer func() {
@@ -467,7 +527,7 @@ func TestNoAppCodePanicEscapes(t *testing.T) {
 				// pass through the Starter.
 				ctx, cancel = context.WithCancelCause(bg)
 				kid := workflow.Define("kid", func(c workflow.Ctx, _ string) (string, error) {
-					return workflow.Do(c, "d", rvAct{"a", func(context.Context, string) (string, error) { cancel(pvErr{how}); return "", errors.New("e") }}, "x")
+					return workflow.Do(c, "d", funcAct{"a", func(context.Context, string) (string, error) { cancel(pvErr{how}); return "", errors.New("e") }}, "x")
 				})
 				family := journal.NewMemoryJournal()
 				func() {
@@ -509,19 +569,19 @@ func TestNoAppCodePanicEscapes(t *testing.T) {
 					// A bug of the host: the run is given back with its call to run
 					// again, and the host sees its panic (4.4).
 					if r.raised == nil || r.view.Status != journal.RunQueued || r.before != r.after {
-						t.Errorf("%s, %s: raised %v, run %s (%s), %d Befores, %d Afters", name, how, r.raised, r.view.Status, line13(r.err), r.before, r.after)
+						t.Errorf("%s, %s: raised %v, run %s (%s), %d Befores, %d Afters", name, how, r.raised, r.view.Status, firstLine(r.err), r.before, r.after)
 					}
 				}
 				// Once the codec works, the same run goes on.
 				if r := pvAgain(journal.WithCodec(mem, pvCodec{"none"}), fl); r.out != "" && r.out != "x" || r.raised != nil {
-					t.Errorf("%s, again: %q %s %v", how, r.out, line13(r.err), r.raised)
+					t.Errorf("%s, again: %q %s %v", how, r.out, firstLine(r.err), r.raised)
 				}
 			}
 		},
 		"text/a panic value that panics": func(t *testing.T) {
 			bad := func() (string, error) { boomQuiet("panic value"); panic(pvPanic{}) }
 			r := pvInline(pvBody(func(c workflow.Ctx) (string, error) {
-				_, err := workflow.Do(c, "d", rvAct{"a", func(context.Context, string) (string, error) { return bad() }}, "x")
+				_, err := workflow.Do(c, "d", funcAct{"a", func(context.Context, string) (string, error) { return bad() }}, "x")
 				if err == nil {
 					return "", errors.New("no error")
 				}
@@ -545,8 +605,8 @@ func TestNoAppCodePanicEscapes(t *testing.T) {
 	}
 	for name, row := range rows {
 		t.Run(name, func(t *testing.T) {
-			before := booms13()
-			if row(t); !t.Failed() && booms13() == before {
+			before := allBooms()
+			if row(t); !t.Failed() && allBooms() == before {
 				t.Fatal("nothing panicked: the row proves nothing")
 			}
 		})
@@ -569,7 +629,7 @@ func pvRebuilt(t *testing.T, codes *workflow.ErrorCodes, bad error) {
 	for name, call := range map[string]func(workflow.Ctx) (string, error){
 		"child": func(c workflow.Ctx) (string, error) { return workflow.Call(c, "d", kid, "x") },
 		"call": func(c workflow.Ctx) (string, error) {
-			return workflow.Do(c, "d", rvAct{"a", func(context.Context, string) (string, error) { return "", bad }}, "x")
+			return workflow.Do(c, "d", funcAct{"a", func(context.Context, string) (string, error) { return "", bad }}, "x")
 		},
 	} {
 		r := pvInline(pvBody(func(c workflow.Ctx) (string, error) {
@@ -579,25 +639,7 @@ func pvRebuilt(t *testing.T, codes *workflow.ErrorCodes, bad error) {
 			return "handled", nil
 		}), workflow.WithErrors(codes))
 		if r.clean(t); r.out != "handled" || r.view.Status != journal.RunDone {
-			t.Errorf("%s: %q, %s, %s", name, r.out, r.view.Status, line13(r.err))
-		}
-	}
-}
-
-// A call that was never sent stays a definite no when its policy's DelayFor
-// panics, as when it does not.
-func TestAnUnsentCallStaysDefinite(t *testing.T) {
-	for _, bad := range []bool{false, true} {
-		p := workflow.RetryPolicy{Until: time.Minute, Initial: time.Hour}
-		if bad {
-			p.DelayFor = func(error) (time.Duration, bool) { boom("DelayFor"); return 0, false }
-		}
-		ran := 0
-		r := pvAgain(journal.WithCodec(journal.NewMemoryJournal(), unsealable{}), pvBody(func(c workflow.Ctx) (string, error) {
-			return workflow.Do(c, "d", rvAct{"a", func(context.Context, string) (string, error) { ran++; return "", nil }}, "x", workflow.Retry(p))
-		}))
-		if rec := r.clean(t).view.Records[0]; rec.Status != journal.StatusFailed || !rec.Definite || ran != 0 || !strings.Contains(rec.Err.Msg, "nothing was sent") {
-			t.Errorf("DelayFor panics %v: ran %d, %s, definite %v, %s", bad, ran, rec.Status, rec.Definite, line13(r.err))
+			t.Errorf("%s: %q, %s, %s", name, r.out, r.view.Status, firstLine(r.err))
 		}
 	}
 }
@@ -674,7 +716,7 @@ func TestACauseThatPanicsLate(t *testing.T) {
 			ctx, cancel := context.WithCancelCause(bg)
 			st := journal.NewMemoryJournal()
 			fl := pvBody(func(c workflow.Ctx) (string, error) {
-				return workflow.Do(c, "d", rvAct{"a", func(context.Context, string) (string, error) {
+				return workflow.Do(c, "d", funcAct{"a", func(context.Context, string) (string, error) {
 					cancel(lateErr{&left})
 					if fails {
 						return "", errors.New("e")

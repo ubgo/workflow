@@ -499,7 +499,7 @@ func (m *money) live() {
 	}
 }
 
-func TestMoneyLives(t *testing.T) {
+func TestOrdersNeverChargeTwice(t *testing.T) {
 	t.Parallel()
 	n := int64(600)
 	if v, err := strconv.ParseInt(os.Getenv("WF_LIVES"), 10, 64); err == nil {

@@ -70,8 +70,8 @@ func (h *hmHost) Deliver(ctx context.Context, to workflow.RunRef, d workflow.Del
 func hmFlow(l *hmLedger) workflow.Flow[string, string] {
 	h := &hmHost{host: newHost(), l: l}
 	retry := workflow.Retry(workflow.RetryPolicy{Attempts: 5})
-	act := func(effect string) rvAct {
-		return rvAct{effect, func(c context.Context, in string) (string, error) {
+	act := func(effect string) funcAct {
+		return funcAct{effect, func(c context.Context, in string) (string, error) {
 			k, _ := workflow.CallKey(c)
 			l.add(effect+" "+in, k)
 			if f, ok := c.Value(hmKey{}).(*hmFault); ok {
@@ -273,7 +273,7 @@ func hmDrive(f *hmFault) hmResult {
 	fl := hmFlow(l)
 	mem := journal.NewMemoryJournal()
 	st := journal.WithCodec(hmStore{mem, f}, hmCodec{codec.JSON(), f}) // the codec outside: a pass reads it from the store it is given
-	ck := hmClock{clock.NewFake(rvT0), f}
+	ck := hmClock{clock.NewFake(startOf2026), f}
 	var res hmResult
 	var reentered atomic.Bool
 	reenter := func() {

@@ -3,10 +3,15 @@ package contracttest
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/filestore"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -16,8 +21,8 @@ type shop struct {
 	refuse map[string]error
 }
 
-func (s *shop) act(name string) rvAct {
-	return rvAct{name, func(_ context.Context, in string) (string, error) {
+func (s *shop) act(name string) funcAct {
+	return funcAct{name, func(_ context.Context, in string) (string, error) {
 		s.asked++
 		return name + " " + in, s.refuse[name]
 	}}
@@ -159,5 +164,170 @@ func TestAChangedJobNamesTheWayOn(t *testing.T) {
 	}
 	if out, err := workflow.RunInline(bg, fixed, mild{N: 1}, append(opts, workflow.ResetFrom("~body"))...); out != "ok" || err != nil || ran != 1 {
 		t.Fatalf("%q %v, ran %d times", out, err, ran)
+	}
+}
+
+// A refused inline reset says how to go on, and each way works there: the refund
+// nobody knows about is sent again under its own key, and a new run ships.
+func TestInlineAnswersARefusal(t *testing.T) {
+	st := journal.NewMemoryJournal()
+	var ships atomic.Int32
+	charges, refunds := map[string]bool{}, map[string]int{}
+	fl := workflow.Define("words", func(ctx workflow.Ctx, _ string) (string, error) {
+		once := workflow.Retry(workflow.RetryPolicy{Attempts: 1})
+		if _, err := workflow.Do(ctx, "charge", tryAct{true, func(ctx context.Context) (string, error) {
+			charges[callKey(ctx)] = true
+			return "ok", nil
+		}}, "x", once); err != nil {
+			return "", err
+		}
+		ref, _ := workflow.LastCall(ctx)
+		if _, err := workflow.Run(ctx, "ship", func(context.Context) (string, error) {
+			if ships.Add(1) == 1 {
+				return "", workflow.Permanent(errors.New("no courier"))
+			}
+			return "ok", nil
+		}, once); err != nil {
+			_, uerr := workflow.Do(workflow.Compensating(ctx, ref), "refund", tryAct{true, func(ctx context.Context) (string, error) {
+				if refunds[callKey(ctx)]++; refunds[callKey(ctx)] == 1 {
+					return "", errors.New("the reply was lost")
+				}
+				return "ok", nil
+			}}, "x", once)
+			return "", errors.Join(err, uerr)
+		}
+		return "shipped", nil
+	})
+	run := func(id workflow.RunID, o ...workflow.InlineOption) (string, error) {
+		return workflow.RunInline(bg, fl, "x", append(o, workflow.Store(st), workflow.RunIDOf(id))...)
+	}
+	refused := func(from, way string) {
+		t.Helper()
+		_, err := run("r", workflow.ResetFrom(from))
+		var no *journal.ForwardError
+		if !errors.Is(err, workflow.ErrMisuse) || !errors.As(err, &no) || !slices.ContainsFunc(no.Ways, func(w string) bool { return strings.HasPrefix(w, way) }) {
+			t.Fatalf("a reset from %s: %v, want the way on %q", from, err, way)
+		}
+	}
+	if _, err := run("r"); err == nil {
+		t.Fatal("it shipped at once")
+	}
+	refused("ship#0", "reset from refund#0, which sends it again under its own key")
+	if _, err := run("r", workflow.ResetFrom("refund#0")); err == nil || strings.Contains(err.Error(), "lost") {
+		t.Fatalf("the refund sent again: %v", err)
+	}
+	refused("refund#0", "start a new run, with a new RunIDOf")
+	if out, err := run("r2"); err != nil || out != "shipped" || len(charges) != 2 || len(refunds) != 1 {
+		t.Errorf("%q, %v, %d charges and %d refunds, want the new run's charge beside the first, and one refund", out, err, len(charges), len(refunds))
+	}
+	none := workflow.Define("none", func(workflow.Ctx, string) (string, error) { return "", nil })
+	if _, err := workflow.RunInline(bg, none, "x", workflow.NextKey("a#0")); !errors.Is(err, workflow.ErrMisuse) || !strings.Contains(err.Error(), "ResetFrom") {
+		t.Errorf("NextKey without a reset: %v", err)
+	}
+}
+
+// The file store lets an operator reset a run whose pass is running in the same process.
+func TestAResetOfARunWhosePassIsRunning(t *testing.T) {
+	st := filestore.Dir(t.TempDir())
+	in, release := make(chan bool), make(chan bool)
+	var n atomic.Int32
+	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
+		return workflow.Do(ctx, "charge", funcAct{"charge", func(context.Context, string) (string, error) {
+			if n.Add(1) == 1 {
+				close(in)
+				<-release
+			}
+			return "ok", nil
+		}}, "x")
+	})
+	errs := make(chan error)
+	go func() {
+		_, err := workflow.RunInline(bg, fl, "x", workflow.Store(st), workflow.RunIDOf("r"))
+		errs <- err
+	}()
+	<-in
+	_, err := workflow.RunInline(bg, fl, "x", workflow.Store(st), workflow.RunIDOf("r"), workflow.ResetFrom("charge#0"))
+	close(release)
+	t.Log("first:", <-errs)
+	if !errors.Is(err, journal.ErrLeaseLost) {
+		t.Fatalf("a reset of a running run was accepted (err %v), the charge ran %d times", err, n.Load())
+	}
+}
+
+// The preview of a reset with DropSignals shows signals the reset will not offer.
+func TestThePlanOfAResetThatDropsSignals(t *testing.T) {
+	st := journal.NewMemoryJournal()
+	ok := workflow.NewSignal[int]("ok")
+	fl := workflow.Define("p", func(ctx workflow.Ctx, _ int) (int, error) { return workflow.Wait(ctx, "w", ok) }, workflow.Accepts(ok))
+	_, _ = workflow.RunInline(bg, fl, 1, workflow.Store(st), workflow.RunIDOf("r"), workflow.Answers(func(context.Context, workflow.Waiting) ([]byte, error) { return []byte("1"), nil }))
+	v, _ := st.View(bg, "r")
+	p, err := journal.PlanReset(v, journal.ResetRequest{From: "w#0", DropSignals: true}, nil)
+	if err != nil || p.Again[0].Signal != "" {
+		t.Fatalf("the plan of a reset that drops taken signals says the wait takes %q (%v)", p.Again[0].Signal, err)
+	}
+}
+
+
+// mailer sends a mail once per key, and counts what it was asked.
+type mailer struct {
+	full  map[string]bool // these mailboxes refuse
+	asked map[string]int
+	done  map[string]bool // by key
+	sent  map[string]int
+}
+
+func (*mailer) Name() string { return "mail" }
+
+func (m *mailer) Run(ctx context.Context, to string) (string, error) {
+	key, _ := workflow.CallKey(ctx)
+	m.asked[to]++
+	if m.full[to] {
+		return "", errors.New("mailbox full")
+	}
+	if !m.done[key] {
+		m.done[key] = true
+		m.sent[to]++
+	}
+	return "sent to " + to, nil
+}
+
+// teller tells the key of each of its calls.
+type teller struct{ keys *sync.Map }
+
+func (teller) Name() string { return "tell" }
+
+func (t teller) Run(ctx context.Context, id string) (string, error) {
+	k, _ := workflow.CallKey(ctx)
+	t.keys.Store(id, k)
+	return "", nil
+}
+
+// Three mails go out in a loop that goes on after a failure. A reset from the one
+// that failed asks for it again, and nobody who has the mail gets a second one.
+func TestAMailLoopAfterAReset(t *testing.T) {
+	m := &mailer{full: map[string]bool{"alice": true}, asked: map[string]int{}, done: map[string]bool{}, sent: map[string]int{}}
+	fl := workflow.Define("news", func(ctx workflow.Ctx, _ int) (int, error) {
+		var errs []error
+		for _, to := range []string{"bob", "alice", "carol"} {
+			_, err := workflow.Do(ctx, "mail", m, to)
+			errs = append(errs, err)
+		}
+		return 0, errors.Join(errs...)
+	})
+	st := journal.NewMemoryJournal()
+	opts := []workflow.InlineOption{workflow.Store(st), workflow.RunIDOf("r")}
+	if _, err := workflow.RunInline(bg, fl, 0, opts...); err == nil {
+		t.Fatal("a full mailbox did not fail the run")
+	}
+	m.full = nil
+	v, err := st.View(bg, "r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := workflow.RunInline(bg, fl, 0, append(opts, workflow.ResetFrom(v.Anchor))...); err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(m.sent, m.asked); got != "map[alice:1 bob:1 carol:1] map[alice:2 bob:1 carol:2]" {
+		t.Fatalf("mails and requests: %s", got)
 	}
 }

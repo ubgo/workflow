@@ -4,161 +4,119 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/rand/v2"
-	"slices"
+	"runtime"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/journal"
 )
 
-// The cases of the design's spikes (design 13.8) that no other test holds.
-
-// mailer sends a mail once per key, and counts what it was asked.
-type mailer struct {
-	full  map[string]bool // these mailboxes refuse
-	asked map[string]int
-	done  map[string]bool // by key
-	sent  map[string]int
-}
-
-func (*mailer) Name() string { return "mail" }
-
-func (m *mailer) Run(ctx context.Context, to string) (string, error) {
-	key, _ := workflow.CallKey(ctx)
-	m.asked[to]++
-	if m.full[to] {
-		return "", errors.New("mailbox full")
-	}
-	if !m.done[key] {
-		m.done[key] = true
-		m.sent[to]++
-	}
-	return "sent to " + to, nil
-}
-
-// teller tells the key of each of its calls.
-type teller struct{ keys *sync.Map }
-
-func (teller) Name() string { return "tell" }
-
-func (t teller) Run(ctx context.Context, id string) (string, error) {
-	k, _ := workflow.CallKey(ctx)
-	t.keys.Store(id, k)
-	return "", nil
-}
-
-// Branches finish in another order each time, and no key follows that order. Two
-// of them fail: the run names the failed call that was saved first, whichever it
-// is, so a reset from there runs both again.
-func TestKeysDoNotFollowTheFinishOrder(t *testing.T) {
-	const runs = 200
-	seen, orders := map[string]bool{}, map[string]bool{}
-	for range runs {
-		down := true
-		finished, given := make(chan string, 24), &sync.Map{}
-		fl := workflow.Define("fan", func(ctx workflow.Ctx, _ int) (int, error) {
-			var fs []*workflow.Future[int]
-			for b := range 4 {
-				fs = append(fs, workflow.Go(ctx, func(ctx workflow.Ctx) (int, error) {
-					for s := range 3 {
-						id := fmt.Sprintf("b%d-s%d", b, s)
-						if _, err := workflow.Run(ctx, id, func(ctx context.Context) (string, error) {
-							_, _ = teller{given}.Run(ctx, id)
-							time.Sleep(time.Duration(rand.IntN(200)) * time.Microsecond)
-							finished <- id
-							if down && s == 2 && b%2 == 1 {
-								return "", errors.New("down")
-							}
-							return "", nil
-						}); err != nil {
-							return 0, err
-						}
-						if _, err := workflow.Do(ctx, id+"-do", teller{given}, id+"-do"); err != nil {
-							return 0, err
-						}
-					}
-					return 0, nil
-				}))
-			}
-			var errs []error
-			for _, f := range fs {
-				_, err := f.Get(ctx)
-				errs = append(errs, err)
-			}
-			return 0, errors.Join(errs...)
-		})
-		st := journal.NewMemoryJournal()
-		if _, err := workflow.RunInline(bg, fl, 0, workflow.Store(st), workflow.RunIDOf("r")); err == nil {
-			t.Fatal("two branches failed and the run did not")
-		}
-		v, err := st.View(bg, "r")
-		if err != nil {
-			t.Fatal(err)
-		}
-		var keys []string
-		given.Range(func(id, key any) bool {
-			k, ok := strings.CutPrefix(key.(string), string(v.Instance)+"/")
-			if !ok {
-				t.Fatalf("%s has the key %s", id, key)
-			}
-			keys = append(keys, id.(string)+" "+k)
-			return true
-		})
-		if len(keys) != 22 { // 12 Runs, and a Do after each that did not fail
-			t.Fatalf("%d calls told a key: %q", len(keys), keys)
-		}
-		slices.Sort(keys)
-		seen[strings.Join(keys, " ")] = true
-		order := ""
-		for len(finished) > 0 {
-			order += <-finished + " "
-		}
-		orders[order] = true
-		down = false
-		if _, err := workflow.RunInline(bg, fl, 0, workflow.Store(st), workflow.RunIDOf("r"), workflow.ResetFrom(v.Anchor)); err != nil {
-			t.Fatalf("a reset from %s leaves a failed call: %v", v.Anchor, err)
-		}
-	}
-	if len(orders) < 2 {
-		t.Fatal("every run finished in one order: the test shows nothing")
-	}
-	if len(seen) != 1 {
-		t.Fatalf("%d runs in %d finish orders gave %d sets of keys", runs, len(orders), len(seen))
-	}
-}
-
-// Three mails go out in a loop that goes on after a failure. A reset from the one
-// that failed asks for it again, and nobody who has the mail gets a second one.
-func TestAMailLoopAfterAReset(t *testing.T) {
-	m := &mailer{full: map[string]bool{"alice": true}, asked: map[string]int{}, done: map[string]bool{}, sent: map[string]int{}}
-	fl := workflow.Define("news", func(ctx workflow.Ctx, _ int) (int, error) {
-		var errs []error
-		for _, to := range []string{"bob", "alice", "carol"} {
-			_, err := workflow.Do(ctx, "mail", m, to)
-			errs = append(errs, err)
-		}
-		return 0, errors.Join(errs...)
+func TestActionThatEndsItsGoroutineAfterACancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(bg)
+	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
+		return workflow.Run(ctx, "a", func(context.Context) (string, error) {
+			cancel()
+			time.Sleep(20 * time.Millisecond)
+			runtime.Goexit()
+			return "", nil
+		}, workflow.Timeout(time.Hour))
 	})
+	done := make(chan error, 1)
+	go func() { _, err := workflow.RunInline(ctx, fl, "x", workflow.Grace(50*time.Millisecond)); done <- err }()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("done")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("RunInline never returns")
+	}
+}
+
+func TestBranchThatEndsItsGoroutine(t *testing.T) {
+	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
+		workflow.Go(ctx, func(ctx workflow.Ctx) (string, error) { runtime.Goexit(); return "", nil })
+		time.Sleep(20 * time.Millisecond)
+		return "done", nil
+	})
+	_, err := workflow.RunInline(bg, fl, "x")
+	if err == nil {
+		t.Fatal("a branch that ended its own goroutine is a done run")
+	}
+}
+
+// A panic in a Go branch does not fail the run.
+func TestAPanicInABranchFailsTheRun(t *testing.T) {
+	fl := workflow.Define("f", func(ctx workflow.Ctx, _ int) (string, error) {
+		u := workflow.Go(ctx, func(workflow.Ctx) (int, error) { panic("nil map") })
+		_, _ = u.Get(ctx)
+		return "ok", nil
+	})
+	out, err := workflow.RunInline(bg, fl, 0)
+	if err == nil {
+		t.Fatalf("the branch panicked and the run is done: %q", out)
+	}
+}
+
+// Go with an outer Ctx inside a call is accepted, and stops the run at its next pass.
+func TestABranchStartedInsideACall(t *testing.T) {
+	fl := workflow.Define("p", func(ctx workflow.Ctx, _ int) (int, error) {
+		return workflow.Run(ctx, "a", func(context.Context) (int, error) {
+			return workflow.Go(ctx, func(c workflow.Ctx) (int, error) { return workflow.Run(c, "b", one) }).Get(ctx)
+		})
+	})
+	if _, err := workflow.RunInline(bg, fl, 1); !errors.Is(err, workflow.ErrMisuse) {
+		t.Errorf("Go with the outer Ctx inside a Run: %v", err)
+	}
+	alone := workflow.Define("p", func(ctx workflow.Ctx, _ int) (int, error) {
+		return workflow.Run(ctx, "a", func(context.Context) (int, error) {
+			workflow.Go(ctx, func(workflow.Ctx) (int, error) { return 1, nil })
+			return 1, nil
+		})
+	})
+	if _, err := workflow.RunInline(bg, alone, 1); !errors.Is(err, workflow.ErrMisuse) {
+		t.Errorf("Go inside a Run, with no Get: %v", err)
+	}
+	get := workflow.Define("p", func(ctx workflow.Ctx, _ int) (int, error) {
+		u := workflow.Go(ctx, func(workflow.Ctx) (int, error) { return 1, nil })
+		return workflow.Run(ctx, "a", func(context.Context) (int, error) { return u.Get(ctx) })
+	})
+	if _, err := workflow.RunInline(bg, get, 1); !errors.Is(err, workflow.ErrMisuse) {
+		t.Errorf("Get inside a Run: %v", err)
+	}
+}
+
+// A panic in a branch says where it happened, and leaves a point to reset from.
+func TestAPanicInABranchHasAResetPoint(t *testing.T) {
 	st := journal.NewMemoryJournal()
-	opts := []workflow.InlineOption{workflow.Store(st), workflow.RunIDOf("r")}
-	if _, err := workflow.RunInline(bg, fl, 0, opts...); err == nil {
-		t.Fatal("a full mailbox did not fail the run")
+	fl := workflow.Define("f", func(ctx workflow.Ctx, _ int) (int, error) {
+		_, _ = workflow.Run(ctx, "a", func(context.Context) (int, error) { return 0, errors.New("x") })
+		return workflow.Go(ctx, func(workflow.Ctx) (int, error) { panic("nil map") }).Get(ctx)
+	})
+	_, err := workflow.RunInline(bg, fl, 0, workflow.Store(st), workflow.RunIDOf("r"))
+	v, _ := st.View(bg, "r")
+	if err == nil || !strings.Contains(err.Error(), "nil map") || !strings.Contains(err.Error(), "branches_test.go") || v.Status != journal.RunFailed || v.Anchor != "a#0" {
+		t.Fatalf("%s, anchor %q: %v", v.Status, v.Anchor, err)
 	}
-	m.full = nil
-	v, err := st.View(bg, "r")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := workflow.RunInline(bg, fl, 0, append(opts, workflow.ResetFrom(v.Anchor))...); err != nil {
-		t.Fatal(err)
-	}
-	if got := fmt.Sprint(m.sent, m.asked); got != "map[alice:1 bob:1 carol:1] map[alice:2 bob:1 carol:2]" {
-		t.Fatalf("mails and requests: %s", got)
+}
+
+// An action that ends its goroutine gives its After that, not a park.
+func TestAnActionThatEndsItsGoroutine(t *testing.T) {
+	var seen []string
+	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
+		return workflow.Do(ctx, "charge", funcAct{"charge", func(context.Context, string) (string, error) {
+			runtime.Goexit()
+			return "", nil
+		}}, "x")
+	})
+	h := workflow.Hooks{After: func(_ context.Context, _ workflow.CallInfo, r workflow.CallResult) {
+		seen = append(seen, fmt.Sprint(r.Err))
+	}}
+	_, _ = workflow.RunInline(bg, fl, "x", workflow.Hook(h))
+	if len(seen) != 1 || !strings.Contains(seen[0], "ended its own goroutine") {
+		t.Fatalf("Afters %v", seen)
 	}
 }
 
@@ -182,48 +140,6 @@ func TestGetOfABranchInBackoffStopsThePass(t *testing.T) {
 	})
 	if out, err := workflow.RunInline(bg, fl, 0); err != nil || out != 7 || passes != 2 || after != 1 {
 		t.Fatalf("%d %v: %d passes, the code after Get ran %d times, want 7, 2 passes and once", out, err, passes, after)
-	}
-}
-
-type note struct {
-	Text string
-	Copy *int
-}
-
-type noter struct{ ran *int }
-
-func (noter) Name() string                                { return "note" }
-func (n noter) Run(context.Context, note) (string, error) { *n.ran++; return "", nil }
-
-// A pointer to zero is not no pointer: a call whose input goes from one to the
-// other while its run waits stops the run, and one with an equal input goes on.
-func TestAPointerToZeroIsAnotherInput(t *testing.T) {
-	zero, one := new(int), 1
-	ok := workflow.NewSignal[string]("ok")
-	for _, c := range []struct {
-		name          string
-		before, after *int
-		stops         bool
-	}{{"no copy stays none", nil, nil, false}, {"another pointer to zero", zero, new(int), false}, {"none becomes a zero", nil, zero, true}, {"a zero becomes none", zero, nil, true}, {"a zero becomes a one", zero, &one, true}} {
-		ran, in := 0, c.before
-		fl := workflow.Define("notes", func(ctx workflow.Ctx, _ int) (string, error) {
-			if _, err := workflow.Do(ctx, "note", noter{&ran}, note{"hi", in}); err != nil {
-				return "", err
-			}
-			return workflow.Wait(ctx, "ok", ok)
-		}, workflow.Accepts(ok))
-		opts := []workflow.InlineOption{workflow.Store(journal.NewMemoryJournal()), workflow.RunIDOf("r")}
-		if _, err := workflow.RunInline(bg, fl, 0, opts...); !errors.Is(err, workflow.ErrWaiting) {
-			t.Fatal(c.name, err)
-		}
-		in = c.after
-		want := workflow.ErrWaiting
-		if c.stops {
-			want = workflow.ErrChanged
-		}
-		if _, err := workflow.RunInline(bg, fl, 0, opts...); !errors.Is(err, want) || ran != 1 {
-			t.Errorf("%s: %v after %d requests, want %v after one", c.name, err, ran, want)
-		}
 	}
 }
 
@@ -270,55 +186,6 @@ func TestARemovedBranchIsKeptByVersion(t *testing.T) {
 		}
 		if texts != 1 {
 			t.Errorf("kept %v: %d texts, want one", keeps, texts)
-		}
-	}
-}
-
-// Every hook of a try reads the labels of its run, and a hook that changes them
-// changes its own copy only.
-func TestHooksReadTheLabelsOfTheRun(t *testing.T) {
-	var saw []string
-	hook := func(name string) workflow.Hooks {
-		look := func(when string, c workflow.CallInfo) {
-			saw = append(saw, fmt.Sprintf("%s %s %v", name, when, c.Labels))
-			c.Labels["tenant"] = "other"
-		}
-		return workflow.Hooks{
-			Before: func(ctx context.Context, c workflow.CallInfo) context.Context { look("before", c); return ctx },
-			After:  func(_ context.Context, c workflow.CallInfo, _ workflow.CallResult) { look("after", c) },
-		}
-	}
-	fl := workflow.Define("f", func(ctx workflow.Ctx, in string) (string, error) { return workflow.Do(ctx, "a", echo{"e"}, in) })
-	st := journal.NewMemoryJournal()
-	b, err := st.Begin(bg, journal.BeginRequest{Run: "r", Flow: "f", Version: 1, Input: []byte(`"x"`), InputFP: "sha256:x", KeyHash: "sha256", Labels: map[string]string{"tenant": "acme"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	res := fl.Pass(bg, journal.PassRequest{Run: "r", Lease: b.Lease, Journal: st, Begun: b, Hooks: []workflow.Hooks{hook("one"), hook("two")}})
-	want := "one before map[tenant:acme], two before map[tenant:acme], two after map[tenant:acme], one after map[tenant:acme]"
-	if got := strings.Join(saw, ", "); res.End != journal.PassDone || got != want {
-		t.Fatalf("%s %v: %s, want %s", res.End, res.Err, got, want)
-	}
-}
-
-// Whatever stops a run under RunInline, the error names the run, so whoever reads
-// it can go on with that run.
-func TestAnInlineErrorNamesItsRun(t *testing.T) {
-	ok := workflow.NewSignal[string]("ok")
-	for status, body := range map[workflow.RunStatus]func(workflow.Ctx) error{
-		workflow.StatusFailed:    func(workflow.Ctx) error { return errors.New("down") },
-		workflow.StatusWaiting:   func(ctx workflow.Ctx) error { _, err := workflow.Wait(ctx, "w", ok); return err },
-		workflow.StatusCancelled: func(ctx workflow.Ctx) error { return workflow.Sleep(ctx, "z", time.Hour) },
-	} {
-		opts := []workflow.DefineOption{workflow.Accepts(ok)}
-		if status == workflow.StatusCancelled {
-			opts = append(opts, workflow.Timeout(time.Minute))
-		}
-		fl := workflow.Define("f", func(ctx workflow.Ctx, _ int) (int, error) { return 0, body(ctx) }, opts...)
-		_, err := workflow.RunInline(bg, fl, 0, workflow.RunIDOf("r"), workflow.Clock(clock.NewFake(rvT0)))
-		var re *workflow.RunError
-		if !errors.As(err, &re) || re.Status != status || re.Ref.ID != "r" || re.Ref.Flow != "f" {
-			t.Errorf("%s: %#v", status, err)
 		}
 	}
 }

@@ -586,7 +586,7 @@ func (g *gen) live() {
 	}
 }
 
-func TestMoneyLivesOverThreeLevels(t *testing.T) {
+func TestOrdersNeverChargeTwiceOverThreeLevels(t *testing.T) {
 	n, _ := strconv.ParseInt(os.Getenv("WF_LIVES"), 10, 64)
 	from, _ := strconv.ParseInt(os.Getenv("WF_LIVES_FROM"), 10, 64)
 	if n == 0 {

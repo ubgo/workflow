@@ -12,7 +12,125 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/workflowtest"
 )
+
+type EmbeddedMoney struct {
+	Amount int `workflow:"required"`
+}
+
+type moneyResult struct {
+	ID string
+	*EmbeddedMoney
+}
+
+type moneyAct struct{}
+
+func (moneyAct) Name() string                                     { return "z" }
+func (moneyAct) Run(context.Context, string) (moneyResult, error) { return moneyResult{ID: "x"}, nil }
+
+func TestARequiredFieldOfAnEmbeddedStruct(t *testing.T) {
+	fl := workflow.Define("f", func(ctx workflow.Ctx, in string) (string, error) {
+		r, err := workflow.Do(ctx, "a", moneyAct{}, in)
+		return r.ID, err
+	})
+	if _, err := workflow.RunInline(context.Background(), fl, "i"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type selfNode struct {
+	ID        string `workflow:"required"`
+	*selfNode        //lint:ignore U1000 a type that embeds itself is the test
+}
+
+type selfNodeAct struct{}
+
+func (selfNodeAct) Name() string                                  { return "n" }
+func (selfNodeAct) Run(context.Context, string) (selfNode, error) { return selfNode{ID: "x"}, nil }
+
+// A struct embedded in itself has no end to walk to.
+func TestAStructEmbeddedInItself(t *testing.T) {
+	fl := workflow.Define("f", func(ctx workflow.Ctx, in string) (string, error) {
+		r, err := workflow.Do(ctx, "a", selfNodeAct{}, in)
+		return r.ID, err
+	})
+	if out, err := workflow.RunInline(bg, fl, "i"); err != nil || out != "x" {
+		t.Fatal(out, err)
+	}
+}
+
+type HiddenBase struct {
+	ID   string
+	Name string `workflow:"required"`
+}
+
+type shadowing struct {
+	*HiddenBase
+	ID string
+}
+
+type TwinA struct {
+	Name string `workflow:"required"`
+}
+
+type TwinB struct {
+	Name string `workflow:"required"`
+}
+
+type twins struct {
+	TwinA
+	TwinB
+	ID string
+}
+
+// A required field is asked for only where encoding/json writes it.
+func TestAHiddenRequiredFieldIsNotAskedFor(t *testing.T) {
+	for name, err := range map[string]error{
+		"a nil embedded struct with a shadowed name": savedValue(shadowing{ID: "x"}),
+		"two embedded structs with one name":         savedValue(twins{ID: "x"}),
+		"a field left out over an embedded tag":      savedValue(shallow{}),
+		"a tag over an embedded field":               savedValue(taggedSecrets{Other: "x"}),
+	} {
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	old := workflow.Define("f", func(ctx workflow.Ctx, _ int) (int, error) {
+		_, err := workflow.Run(ctx, "load", func(context.Context) (map[string]string, error) { return map[string]string{"ID": "x"}, nil })
+		return 0, errors.Join(err, errors.New("stop"))
+	})
+	st := journal.NewMemoryJournal()
+	_, _ = workflow.RunInline(bg, old, 1, workflow.Store(st), workflow.RunIDOf("r"))
+	now := workflow.Define("f", func(ctx workflow.Ctx, _ int) (int, error) {
+		_, err := workflow.Run(ctx, "load", func(context.Context) (struct{ HiddenBase }, error) { return struct{ HiddenBase }{}, nil })
+		return 0, err
+	})
+	v, _ := st.View(bg, "r")
+	if ds := workflowtest.Replay(bg, []workflow.Definition{now}, []workflowtest.History{v}); len(ds) != 1 {
+		t.Errorf("a required field of an embedded struct is missing, and the gate says %v", ds)
+	}
+}
+
+type FoldedPerson struct {
+	Id   string
+	Name string `workflow:"required"`
+}
+
+type FoldedOrder struct {
+	*FoldedPerson
+	ID string
+}
+
+func TestARequiredFieldWithAFoldedName(t *testing.T) {
+	fl := workflow.Define("fold", func(ctx workflow.Ctx, _ int) (string, error) {
+		o, err := workflow.Run(ctx, "read", func(context.Context) (FoldedOrder, error) { return FoldedOrder{ID: "x"}, nil })
+		return o.ID, err
+	})
+	if out, err := workflow.RunInline(context.Background(), fl, 1); err != nil || out != "x" {
+		t.Fatalf("%q, %v", out, err)
+	}
+}
 
 type oddCard struct {
 	ID    string `json:"it's"`

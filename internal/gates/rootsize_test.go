@@ -5,6 +5,7 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -13,7 +14,8 @@ import (
 // The root package stays small. Raising either number is a decision, made in
 // the pull request that needs it.
 const (
-	maxRootFiles = 21  // hook.go is the 21st: the one place host code is called from a pass
+	maxRootFiles = 18
+	maxRootGo    = 25  // with the tests that need unexported names; every other test is in internal/contracttest
 	maxRootNames = 153 // the list of what came and went since the first count is in design 9.3
 )
 
@@ -25,7 +27,14 @@ func TestRootStaysSmall(t *testing.T) {
 	if len(names) > maxRootNames {
 		t.Errorf("the root package exports %d names, the limit is %d", len(names), maxRootNames)
 	}
-	t.Logf("%d files, %d exported names", files, len(names))
+	all, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) > maxRootGo {
+		t.Errorf("the root holds %d .go files with its tests, the limit is %d: a test belongs in internal/contracttest", len(all), maxRootGo)
+	}
+	t.Logf("%d files, %d with the tests, %d exported names", files, len(all), len(names))
 }
 
 // exported counts a package's non-test files and its exported top-level names;

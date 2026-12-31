@@ -37,7 +37,7 @@ func (l *late) flow(job bool) workflow.Flow[string, string] {
 		return workflow.Define("late", func(ctx workflow.Ctx, _ string) (string, error) { return l.work(ctx) }, workflow.JobRetry(anHour))
 	}
 	return workflow.Define("late", func(ctx workflow.Ctx, in string) (string, error) {
-		return workflow.Do(ctx, "pay", rvAct{"pay", func(ctx context.Context, _ string) (string, error) { return l.work(ctx) }}, in)
+		return workflow.Do(ctx, "pay", funcAct{"pay", func(ctx context.Context, _ string) (string, error) { return l.work(ctx) }}, in)
 	}, workflow.Retry(anHour))
 }
 
@@ -336,7 +336,7 @@ func TestUntilTouchesOnlyWhatWouldRun(t *testing.T) {
 	l, st = &late{}, journal.NewMemoryJournal()
 	go_ := workflow.NewSignal[string]("go")
 	fl := workflow.Define("done", func(ctx workflow.Ctx, in string) (string, error) {
-		out, err := workflow.Do(ctx, "pay", rvAct{"pay", func(ctx context.Context, _ string) (string, error) { return l.work(ctx) }}, in)
+		out, err := workflow.Do(ctx, "pay", funcAct{"pay", func(ctx context.Context, _ string) (string, error) { return l.work(ctx) }}, in)
 		if err != nil {
 			return "", err
 		}
