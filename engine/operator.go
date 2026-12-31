@@ -63,7 +63,8 @@ func (e *Engine) Resume(ctx context.Context, ref workflow.RunRef) error {
 // Reset runs a part of a run again: it keeps the results saved before the call
 // that req.From names, and that call and all after it are made again. Look at
 // PlanReset first: calls that already paid or sent something are made a second
-// time, and only their keys keep the other side from doing it twice.
+// time, and only their keys keep the other side from doing it twice. A run that is
+// done can be reset too: from FromStart it does all of its work again.
 //
 // For a failed run, the From to begin with is Anchor in the [journal.View] that
 // Read of package engine/history returns: the failed call that the run's error
