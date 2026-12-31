@@ -35,18 +35,22 @@ const (
 type questions struct {
 	asks    []question
 	waits   []RunID  // the runs that must stop first (childStart.judge)
-	failing []string // notes on a call that will fail, the one found last first: they come before all others
+	live    []string // notes on the runs that may still act: they come before all others
+	failing []string // notes on a call that will fail, the one found last first: they come next
 	notes   []string
 }
 
 // add adds what was found after q.
 func (q *questions) add(more questions) {
 	q.asks, q.waits = append(q.asks, more.asks...), union(q.waits, more.waits)
+	q.live = append(q.live, more.live...)
 	q.failing, q.notes = slices.Concat(more.failing, q.failing), append(q.notes, more.notes...)
 }
 
 // onlyNotes is what was found of an item that nobody is asked about.
-func (q questions) onlyNotes() questions { return questions{failing: q.failing, notes: q.notes} }
+func (q questions) onlyNotes() questions {
+	return questions{live: q.live, failing: q.failing, notes: q.notes}
+}
 
 // openQuestions refuses a reset until an operator answered the questions about
 // its children. It matches ErrMisuse.
@@ -248,12 +252,11 @@ func (w childWalk) visit(run RunID, at string) (questions, error) {
 			at, v.Past[lost].Generation, run)
 		return questions{failing: []string{note}}, nil // so nothing of it runs again
 	}
-	var found questions
+	found := questions{notes: v.notesOnNoKey(at)}
 	if v.Status.isLive() { // it may act after the plan, and after the reset
-		found.notes = append(found.notes, fmt.Sprintf("child %s: its run %s may still act and is asked to stop. What it does with no key until it has "+
+		found.live = append(found.live, fmt.Sprintf("child %s: its run %s may still act and is asked to stop. What it does with no key until it has "+
 			"is made again, and nobody is asked: cancel it, or wait until it ends, and plan again", at, run))
 	}
-	found.notes = append(found.notes, v.notesOnNoKey(at)...)
 	most := v.highestGeneration()
 	for _, g := range v.generations() {
 		in := v.atStretch(g)

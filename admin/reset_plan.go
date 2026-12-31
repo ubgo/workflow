@@ -25,6 +25,10 @@ type ResetPlan struct {
 	Again   []PlannedCall `json:"again"`           // the calls that run again, in the order they were made
 	Kept    []string      `json:"kept"`            // the keys of the calls that stay as they are
 	Notes   []string      `json:"notes,omitempty"` // what else to know, such as an effect that is sent twice
+	// StillRunning is how many children that the reset starts again or replaces still run.
+	// The first notes speak of them. When NotesHidden is set, it still counts them: what they
+	// do until they have stopped, with no key, may be done a second time.
+	StillRunning int `json:"stillRunning,omitempty"`
 	// NotesHidden is how many notes are left out, since the plan read a run the
 	// caller may not see and they may name its calls (set by the API).
 	NotesHidden int      `json:"notesHidden,omitempty"`
@@ -79,7 +83,7 @@ func (a *Admin) PlanReset(ctx context.Context, id workflow.RunID, req journal.Re
 		return ResetPlan{}, err
 	}
 	out := ResetPlan{Run: RunAt{Attempt: row.Attempt, Generation: row.Generation}, From: p.From, Attempt: p.Attempt, Kept: p.Kept,
-		Notes: p.Notes, Unknown: p.Unknown, Raises: p.Raises, Again: []PlannedCall{}, Effects: effectsOf(p.Effects), read: p.Read, Mark: p.Mark}
+		Notes: p.Notes, StillRunning: p.StillRunning, Unknown: p.Unknown, Raises: p.Raises, Again: []PlannedCall{}, Effects: effectsOf(p.Effects), read: p.Read, Mark: p.Mark}
 	if out.Kept == nil {
 		out.Kept = []string{}
 	}

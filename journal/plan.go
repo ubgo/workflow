@@ -28,7 +28,13 @@ type ResetPlan struct {
 	// that did its work in an older attempt keeps the key, and a note says so. When the
 	// body went on after a call that failed, a note names what it did then: if that call
 	// works this time, the body may never come to it, and it stands beside the call.
+	// Those on children that still run come first, StillRunning of them.
 	Notes []string
+	// StillRunning is how many runs below, which the reset starts again or replaces, may
+	// still act: the first StillRunning of Notes name each, with the way out. What such a run
+	// does until it has stopped is in no plan. When it starts again itself, what it did
+	// with no key is made a second time, and nobody is asked.
+	StillRunning int
 	// Unknown are the effects of older attempts whose outcome nobody knows and
 	// that no later attempt asked for again under the same key, "charge#0 of
 	// attempt 1". The same call with another input or a new key, or one that sends
@@ -243,7 +249,8 @@ func (p *planner) run(out *ResetPlan) (resetSteps, error) {
 		}
 	}
 	found, err := p.lookIntoChildren(&steps)
-	out.Notes = slices.Concat(found.failing, out.Notes, found.notes)
+	out.StillRunning = len(found.live)
+	out.Notes = slices.Concat(found.live, found.failing, out.Notes, found.notes)
 	if err != nil {
 		return steps, err
 	}
@@ -385,7 +392,7 @@ func (p *planner) lookIntoChildren(steps *resetSteps) (questions, error) {
 			if p.next[l.Identity] {
 				old, err := v.lookIntoReplaced(p.read, l.Identity, call)
 				steps.replaced, steps.stop = append(steps.replaced, old.runs...), append(steps.stop, old.stop...)
-				found.notes = append(found.notes, old.notes...)
+				found.live, found.notes = append(found.live, old.live...), append(found.notes, old.notes...)
 				for _, run := range old.told {
 					told[run] = true
 				}

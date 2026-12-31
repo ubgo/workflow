@@ -76,6 +76,37 @@ func TestPlanNotesNameHiddenChild(t *testing.T) {
 	}
 }
 
+// Somebody who may not see a child that still runs is told that one does, and not which: the
+// reset may have it do a thing twice.
+func TestAPlanCountsAHiddenChildThatStillRuns(t *testing.T) {
+	wd := newWorld(t)
+	vault := workflow.Define("vault", func(ctx workflow.Ctx, in order) (receipt, error) {
+		ok, err := workflow.Wait(ctx, "secret-boss", approve)
+		return receipt{OK: ok}, err
+	}, workflow.Accepts(approve))
+	top := workflow.Define("top", func(ctx workflow.Ctx, in order) (receipt, error) { return workflow.Call(ctx, "sub", vault, in) })
+	eng := wd.serve(vault, top)
+	h, err := top.Start(wd.ctx, eng, order{ID: "1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wd.idle()
+	kids, err := eng.Query(wd.ctx, backend.RunQuery{Flow: "vault"})
+	if err != nil || len(kids.Runs) != 1 {
+		t.Fatal(kids, err)
+	}
+	kid, path := string(kids.Runs[0].ID), "/runs/"+string(h.Ref().ID)+"/reset-plan?from=~start"
+	for hides, sees := range map[string]bool{"vault": false, "none": true} {
+		body := do(t, hidesFlow(t, admin.New(eng), hides), "GET", path, "").Body.String()
+		if !strings.Contains(body, `"stillRunning":1`) {
+			t.Errorf("hides %s: nothing says that a child still runs:\n%s", hides, body)
+		}
+		if strings.Contains(body, kid) != sees || strings.Contains(body, "may still act") != sees {
+			t.Errorf("hides %s: it names the child, want %v:\n%s", hides, sees, body)
+		}
+	}
+}
+
 // A visible child's preview names the calls of a hidden run above it.
 func TestPlanEffectsNameHiddenParent(t *testing.T) {
 	wd := newWorld(t)

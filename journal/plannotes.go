@@ -492,6 +492,7 @@ type replacedChild struct {
 	runs  []RunID
 	told  []RunID  // those of runs that notes tell of: an operator's yes covers the others
 	stop  []RunID  // those, and those below them, that may still act and that nothing else asks to stop
+	live  []string // one note for each run of them that may still act
 	notes []string // what stands or may of all of them: the new child makes it a second time, under a key of its own
 }
 
@@ -513,7 +514,11 @@ func (v View) lookIntoReplaced(read ReadRun, identity, at string) (replacedChild
 				out.stop = append(out.stop, s.Run)
 			}
 			if text := s.madeAgain(told); text != "" {
-				out.notes = append(out.notes, fmt.Sprintf("child %s becomes a new one: %s", s.Path, text))
+				to := &out.notes
+				if s.Live {
+					to = &out.live
+				}
+				*to = append(*to, fmt.Sprintf("child %s becomes a new one: %s", s.Path, text))
 			}
 			return nil
 		}}

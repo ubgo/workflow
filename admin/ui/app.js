@@ -326,7 +326,12 @@
       // The server refuses the reset (409) when something the preview shows has
       // changed since, in the run or in a child.
       frozen.seen = p.mark;
-      const warn = [];
+      const warn = [], running = p.stillRunning || 0, live = (p.notes || []).slice(0, running);
+      if (running) {
+        warn.push(el('div', { class: 'error-box' }, el('div', { class: 'title' }, 'Still running'), live.map((n) => el('p', {}, n)),
+          running > live.length ? el('p', {}, (running - live.length) + ' of its children, which you may not see. What they do with no key until they have stopped may be done a second time, ' +
+            'and nobody is asked: ask someone who may see them to cancel them, or wait until they end, and look again.') : ''));
+      }
       if (p.unknown && p.unknown.length) {
         warn.push(el('div', { class: 'error-box' }, el('div', { class: 'title' }, 'Calls of older attempts whose outcome nobody knows'),
           el('div', { class: 'mono' }, p.unknown.join(', '))));
@@ -343,7 +348,7 @@
             el('span', { class: 'mono' }, c.signal || ''),
             c.noKey ? el('span', { class: 'err-text' }, 'sent again with nothing to dedupe it') : ''])),
         p.effects || p.effectsHidden ? [el('h3', {}, 'What was done'), effectsTable(p.effects || [], p.effectsHidden)] : [],
-        (p.notes || []).map((n) => el('p', { class: 'muted small' }, n)),
+        (p.notes || []).slice(live.length).map((n) => el('p', { class: 'muted small' }, n)),
         p.notesHidden ? el('p', { class: 'err-text' }, p.notesHidden + ' more to know before this reset is about runs you may not see: ask someone who may') : '',
         el('div', { class: 'row' }, button('Reset now', async () => {
           await refused('The reset did not go through', async () => {

@@ -88,3 +88,26 @@ func TestAPlanGivesAGroupsSignalToItsOwnWaitOnly(t *testing.T) {
 		}
 	}
 }
+
+// A plan tells first of each child that still runs, whether it starts again or becomes a new
+// one, and also when every call it saved had a key: the one under way is not saved. A child
+// that has ended has no such note.
+func TestAPlanTellsFirstOfAChildThatStillRuns(t *testing.T) {
+	const again, anew = "child k#0: its run kid may still act", "child k#0 becomes a new one: its run kid may still act"
+	for _, status := range []RunStatus{RunQueued, RunRunning, RunWaiting, RunChanged, RunFailed, RunDone} {
+		for want, next := range map[string][]string{again: nil, anew: {"k#0"}} {
+			kid := view(rec(1, "charge#0", StatusDone, keyed))
+			kid.Run, kid.Key, kid.Status = "kid", "id", status
+			top := view(rec(1, "mail#0", StatusDone), rec(2, "k#0", StatusFailed, kind(KindCall), request("id")))
+			top.Children = []ChildLink{{Run: "kid", Record: "k#0", Identity: "id"}}
+			p, err := PlanReset(top, ResetRequest{From: FromStart, NextKey: next}, reader(map[RunID]View{"kid": kid}))
+			if err != nil {
+				t.Fatal(status, err)
+			}
+			first := len(p.Notes) > 0 && strings.HasPrefix(p.Notes[0], want)
+			if status.isLive() != first || status.isLive() != (p.StillRunning == 1) {
+				t.Errorf("%s, NextKey %v: %d still run, and the notes are %q", status, next, p.StillRunning, p.Notes)
+			}
+		}
+	}
+}

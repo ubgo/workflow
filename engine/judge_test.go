@@ -429,12 +429,18 @@ func (c *slowCharge) Run(context.Context, in) (out, error) {
 
 // A child charges with no key while its order is reset. Nothing the plan showed has changed,
 // so the reset is made; then the charge is saved, the same child starts again and charges a
-// second time, and nobody is asked. The plan has to say so before the yes, and how to avoid it.
+// second time, and nobody is asked. The plan has to say so first of all, and how to avoid it,
+// though every call that the child has saved had a key: nothing shows the one under way.
 func TestAPlanSaysThatAChildStillActs(t *testing.T) {
 	r := newRig(t)
 	release := make(chan struct{})
 	card := &slowCharge{t: t, entered: make(chan struct{}, 8), release: release}
-	kid := workflow.Define("jd-live", func(ctx workflow.Ctx, v in) (out, error) { return workflow.Do(ctx, "card", card, v) })
+	kid := workflow.Define("jd-live", func(ctx workflow.Ctx, v in) (out, error) {
+		if _, err := workflow.Do(ctx, "deposit", &keyedCard{charges: map[string]int{}}, v); err != nil {
+			return out{}, err
+		}
+		return workflow.Do(ctx, "card", card, v)
+	})
 	top := workflow.Define("jd-order3", func(ctx workflow.Ctx, v in) (out, error) { return workflow.Call(ctx, "pay", kid, v) })
 	r.worker(r.eng, defs(kid, top))
 	h, err := top.Start(r.ctx, r.eng, in{ID: "o1"})
@@ -459,8 +465,11 @@ func TestAPlanSaysThatAChildStillActs(t *testing.T) {
 	if n := card.taken.Load(); n != 2 {
 		t.Fatalf("setting: %d charges, want the one under way and one more", n)
 	}
-	says := strings.Join(plan.Notes, "\n")
-	if !strings.Contains(says, "child pay#0: its run ") || !strings.Contains(says, "What it does with no key until it has is made again, and nobody is asked: cancel it") {
-		t.Errorf("the plan of a child that still charges says %q", says)
+	says := strings.Join(plan.Notes[:min(1, len(plan.Notes))], "")
+	if plan.StillRunning != 1 || !strings.Contains(says, "child pay#0: its run ") || !strings.Contains(says, "What it does with no key until it has is made again, and nobody is asked: cancel it") {
+		t.Errorf("the plan of a child that still charges says %d and first %q", plan.StillRunning, says)
+	}
+	if plan, err = r.eng.PlanReset(r.ctx, h.Ref(), req); err != nil || plan.StillRunning != 0 || strings.Contains(strings.Join(plan.Notes, "\n"), "may still act") {
+		t.Errorf("the child has ended, and a new plan says %d and %q (%v)", plan.StillRunning, plan.Notes, err)
 	}
 }

@@ -117,6 +117,7 @@ type resetPlanJSON struct {
 	Kept        []string          `json:"kept"`
 	Notes       []string          `json:"notes"`
 	NotesHidden int               `json:"notesHidden"`
+	Running     int               `json:"stillRunning"`
 	Unknown     []string          `json:"unknown"`
 	Raises      []string          `json:"raises"`
 	Effects     []effectJSON      `json:"effects"`

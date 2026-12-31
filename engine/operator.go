@@ -99,6 +99,11 @@ func (e *Engine) Resume(ctx context.Context, ref workflow.RunRef) error {
 // A reset stays inside the current generation. What those before a ContinueAsNew did
 // is not done again, also not from FromStart.
 //
+// A child that still runs is asked to stop. A charge that it has under way is saved all
+// the same, and when the child starts again and the action sends no key, that charge is
+// made a second time and nobody is asked. StillRunning of the plan counts such children:
+// cancel them, or wait until they end, and plan again.
+//
 // A run that waits, for a signal or a time, can be reset too. It returns ErrLeaseLost
 // while a worker or another operator holds the run (cancel it, or wait),
 // ErrRunEnded for a cancelled run, ErrExists when another

@@ -52,6 +52,14 @@ func resetCmd(fs *flag.FlagSet) runFunc {
 func printResetPlan(inv *invocation, p resetPlanJSON) error {
 	fprintf(inv.stdout, "reset from %s, attempt %d\n", p.From, p.Attempt)
 	fprintf(inv.stdout, "to do just this: the same command with --seen %s instead of --preview\n", p.Mark)
+	first := min(p.Running, len(p.Notes)) // what still runs is said above the table
+	for _, n := range p.Notes[:first] {
+		fprintf(inv.stdout, "still running: %s\n", n)
+	}
+	if n := p.Running - first; n > 0 {
+		fprintf(inv.stdout, "still running: %d of its children, which you may not see. What they do with no key until they have stopped may be done a second time, "+
+			"and nobody is asked: ask someone who may see them to cancel them, or wait until they end, and look again\n", n)
+	}
 	t := newTable(inv.stdout, "RUNS AGAIN", "KIND", "WAS", "NEW KEY", "NOTE")
 	for _, c := range p.Again {
 		var note []string
@@ -81,7 +89,7 @@ func printResetPlan(inv *invocation, p resetPlanJSON) error {
 	if len(p.Kept) > 0 {
 		fprintf(inv.stdout, "kept: %s\n", strings.Join(p.Kept, ", "))
 	}
-	for _, n := range p.Notes {
+	for _, n := range p.Notes[first:] {
 		fprintf(inv.stdout, "note: %s\n", n)
 	}
 	if p.NotesHidden > 0 {

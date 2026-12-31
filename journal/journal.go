@@ -87,6 +87,12 @@ const (
 // created before the call stays; every record at or after it moves to the
 // history of the attempt that made it, and its call runs again under the key
 // it had, or under a new one after a definite decline.
+//
+// A child that still runs is asked to stop, and what it does until then is in no plan.
+// When it starts again itself, an effect with no key that it made meanwhile is made a
+// second time, and nobody is asked, with a Seen or without. So look at
+// ResetPlan.StillRunning first, also in a program that resets with nobody looking: when it
+// is not 0, cancel those children, or wait until they end, and plan again.
 type ResetRequest struct {
 	// From is the key of the call to start again from ("charge#0"),
 	// FromStart, or FromBody for a plain job. For a failed run, View.Anchor is
