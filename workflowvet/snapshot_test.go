@@ -1,6 +1,8 @@
 package workflowvet
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -397,5 +399,58 @@ func TestDiffSaysEachChangeInOrder(t *testing.T) {
 	}
 	if got := diff(old, now, "", true); !slices.Equal(got, want) {
 		t.Errorf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// everyKey has a payload of each kind of key: a helper and a method no flow
+// reaches, one named like a version and one like a role, an id that is an
+// expression, one named like a role, one in two places, and a version that is
+// taken over.
+const everyKey = `
+type Row struct { Total int64 }
+type svc[K, V any] struct{}
+func one(context.Context) (int, error) { return 1, nil }
+func child(ctx workflow.Ctx) (int, error) { return workflow.Run(ctx, "result", one) }
+func v2(ctx workflow.Ctx) (int, error) { return workflow.Run(ctx, "x", one) }
+func (svc[K, V]) body(ctx workflow.Ctx) (int, error) { return workflow.Run(ctx, "x", one) }
+var paid = workflow.NewSignal[Row]("paid")
+var kid = workflow.Define("kid", func(workflow.Ctx, string) (int, error) { return 0, nil })
+var report = workflow.Define("report", func(ctx workflow.Ctx, in string) (int, error) {
+	_, _ = workflow.Do(ctx, "in", act[string, Row]{}, in)
+	_, _ = workflow.Do(ctx, "a<"+in, act[string, Row]{}, in)
+	_, _ = workflow.Do(ctx, "in", act[string, int]{}, in)
+	_, _ = workflow.Call(ctx, "kid", kid, in)
+	_, err := workflow.Wait(ctx, "paid", paid)
+	return 0, err
+}, workflow.Accepts(paid), workflow.Version(2), workflow.UpgradeFrom(1))
+var nightly = workflow.Schedule(report, "nightly", cron.Spec{Expr: "0 2 * * *"}, "")
+`
+
+// A snapshot that a release committed stays readable, and an update that
+// changes nothing writes it again byte for byte.
+func TestSnapshotFileStaysTheSame(t *testing.T) {
+	committed, err := os.ReadFile("testdata/snapshot/" + SnapshotFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := newRelease(t)
+	r.write(SnapshotFile, string(committed))
+	if got := r.check(everyKey, Options{Update: true}); got != "" {
+		t.Fatalf("nothing changed: %s", got)
+	}
+	after, err := os.ReadFile(filepath.Join(r.dir, SnapshotFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != string(committed) {
+		t.Fatalf("the file was written another way:\n%s", after)
+	}
+	const changed, takes = "Total was int64 and is now string: ", "version 2 takes over the runs of version 1 (UpgradeFrom) and reads what they saved: "
+	var want []string
+	for _, key := range []string{"report v2 signal paid", "report v2 result in", `report v2 result "a<" + in`} {
+		want = append(want, key+": "+changed+fixVersion, key+": "+takes+changed+"read it with the older version's type, or take UpgradeFrom out and keep the old body until its runs end")
+	}
+	if got := r.check(rep(everyKey, "Total int64", "Total string"), Options{}); got != strings.Join(want, "\n") {
+		t.Errorf("got\n%s\nwant\n%s", got, strings.Join(want, "\n"))
 	}
 }

@@ -1,0 +1,132 @@
+{
+  "func child result result": {
+    "kind": "int"
+  },
+  "func svc[K, V].body result x": {
+    "kind": "int"
+  },
+  "func v2 result x": {
+    "kind": "int"
+  },
+  "kid v1 in": {
+    "kind": "string"
+  },
+  "kid v1 out": {
+    "kind": "int"
+  },
+  "report schedule nightly": {
+    "kind": "string"
+  },
+  "report v1 child input kid": {
+    "kind": "string"
+  },
+  "report v1 child result kid": {
+    "kind": "int"
+  },
+  "report v1 in": {
+    "kind": "string"
+  },
+  "report v1 input \"a\u003c\" + in": {
+    "kind": "string",
+    "built": true
+  },
+  "report v1 input in": {
+    "kind": "string"
+  },
+  "report v1 input in#2": {
+    "kind": "string"
+  },
+  "report v1 out": {
+    "kind": "int"
+  },
+  "report v1 result \"a\u003c\" + in": {
+    "kind": "object",
+    "fields": {
+      "Total": {
+        "type": {
+          "kind": "int64"
+        }
+      }
+    },
+    "built": true
+  },
+  "report v1 result in": {
+    "kind": "object",
+    "fields": {
+      "Total": {
+        "type": {
+          "kind": "int64"
+        }
+      }
+    }
+  },
+  "report v1 result in#2": {
+    "kind": "int"
+  },
+  "report v1 signal paid": {
+    "kind": "object",
+    "fields": {
+      "Total": {
+        "type": {
+          "kind": "int64"
+        }
+      }
+    }
+  },
+  "report v2 child input kid": {
+    "kind": "string"
+  },
+  "report v2 child result kid": {
+    "kind": "int"
+  },
+  "report v2 in": {
+    "kind": "string"
+  },
+  "report v2 input \"a\u003c\" + in": {
+    "kind": "string",
+    "built": true
+  },
+  "report v2 input in": {
+    "kind": "string"
+  },
+  "report v2 input in#2": {
+    "kind": "string"
+  },
+  "report v2 out": {
+    "kind": "int"
+  },
+  "report v2 result \"a\u003c\" + in": {
+    "kind": "object",
+    "fields": {
+      "Total": {
+        "type": {
+          "kind": "int64"
+        }
+      }
+    },
+    "built": true
+  },
+  "report v2 result in": {
+    "kind": "object",
+    "fields": {
+      "Total": {
+        "type": {
+          "kind": "int64"
+        }
+      }
+    }
+  },
+  "report v2 result in#2": {
+    "kind": "int"
+  },
+  "report v2 signal paid": {
+    "kind": "object",
+    "fields": {
+      "Total": {
+        "type": {
+          "kind": "int64"
+        }
+      }
+    }
+  }
+}
