@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -160,8 +161,8 @@ func TestCheck(t *testing.T) {
 		"a call after a failure, not at the first pass": {onceMore(), nil, "does not repeat its own calls"},
 		"a flow that fails for its big history": {flow(func(ctx workflow.Ctx, _ string) (string, error) {
 			page := strings.Repeat("x", journal.DefaultMaxBytes/8)
-			for {
-				if _, err := workflow.Run(ctx, "page", func(context.Context) (string, error) { return page, nil }); err != nil {
+			for n := 1; ; n++ {
+				if _, err := workflow.Run(ctx, "page "+strconv.Itoa(n), func(context.Context) (string, error) { return page, nil }); err != nil {
 					return "", err
 				}
 			}

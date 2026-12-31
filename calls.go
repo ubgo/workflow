@@ -311,17 +311,22 @@ func execute[T any](ctx Ctx, w work[T]) (T, error) {
 		r.Input = r.Canon
 	}
 	if w.timeout < 0 {
-		now, err := p.clock()
-		if err != nil {
-			return zero, err
-		}
-		if r.Tries++; r.Started.IsZero() {
-			r.Started = now
-		}
-		late := p.save(fmt.Errorf("%w: the time for it was over %v before it was reached", ErrTimeout, -w.timeout))
-		return zero, p.failSaved(r, late, !m.found) // never sent, unless an earlier pass did
+		return zero, p.failUnsent(r, -w.timeout, !m.found)
 	}
 	return try(ctx, m.sc, r, w)
+}
+
+// failUnsent fails a call for good whose time was over before it was reached,
+// late by that much. first says that no earlier pass can have sent it.
+func (p *pass) failUnsent(r journal.Record, late time.Duration, first bool) error {
+	now, err := p.clock()
+	if err != nil {
+		return err
+	}
+	if r.Tries++; r.Started.IsZero() {
+		r.Started = now
+	}
+	return p.failSaved(r, p.save(fmt.Errorf("%w: the time for it was over %v before it was reached", ErrTimeout, late)), first)
 }
 
 // EventOption is an option of Event.

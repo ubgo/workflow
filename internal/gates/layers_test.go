@@ -242,7 +242,7 @@ func TestEngineImports(t *testing.T) {
 	const backend, lookup = "engine/backend", "engine/internal/lookup"
 	allowed := map[string][]string{
 		"engine":                {"", "clock", "journal", "internal/hostkit", "internal/seal", backend, lookup, "engine/internal/ticks", "engine/limits", "engine/versions"},
-		backend:                 {"", "journal"},
+		backend:                 {"", "cron", "journal"}, // cron for the zones a schedule is saved with
 		"engine/history":        {"", "journal", backend, lookup},
 		"engine/limits":         {"", "journal", backend, lookup},
 		"engine/versions":       {"", "journal", backend, lookup},
