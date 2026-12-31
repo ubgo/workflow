@@ -85,6 +85,36 @@ func TestVersionsReadsNoSleepingRun(t *testing.T) {
 	})
 }
 
+// TestVersionsPlansAnIndexBeforeTheFirstStatistics: a connection to Postgres keeps the
+// plan of a statement it sent often. The one it made of Versions on a small table without
+// statistics reads an index too, so many runs that ended since cost nothing before the
+// first ANALYZE. A plan made with the statistics of a small table may read all of it.
+func TestVersionsPlansAnIndexBeforeTheFirstStatistics(t *testing.T) {
+	e := enginetest.PostgresOnly(t)
+	r := newPruneRig(t, e)
+	db := r.s.DB()
+	db.SetMaxOpenConns(1)
+	tmpl := r.done("", false)
+	for range 10 { // after five, Postgres may keep one plan for any arguments
+		if _, err := r.be.Versions(r.ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cloneRun(t, r.s, e.Table(r.loc, "runs"), string(tmpl), 2_000)
+	var name string
+	var kept int
+	if err := db.QueryRow("SELECT name, generic_plans FROM pg_prepared_statements WHERE statement LIKE 'SELECT flow, pin, COUNT(*)%'").Scan(&name, &kept); err != nil {
+		t.Fatalf("the statement of Versions: %v", err)
+	}
+	if kept == 0 {
+		t.Fatal("Postgres kept no plan of Versions, so this test shows nothing")
+	}
+	q := sentQuery{q: `EXECUTE "` + name + `" ('failed', 'changed', 1)`}
+	if _, plan := badPlan(t, e, db, e.Table(r.loc, "runs"), "", q); strings.Contains(plan, "Seq Scan") {
+		t.Errorf("the plan that is kept reads the whole table:\n%s", plan)
+	}
+}
+
 // sleepers puts n runs into the store that sleep for a hundred years, by any clock,
 // beside one that ended, and gives the planner fresh statistics.
 func sleepers(t *testing.T, e enginetest.Engine, r *pruneRig, n int) {

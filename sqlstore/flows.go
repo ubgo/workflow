@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/ubgo/workflow/engine/backend"
@@ -123,14 +124,27 @@ func (f *flowRow) serving(nodes []nodeRow, now time.Time) []backend.ServedFlow {
 // are the status failed, the status changed and the time now. Each worker asks this
 // every few minutes, so it reads the index of the status alone: a column that is not in
 // that index would cost a read of each run that sleeps. A pruned run has ended.
+//
+// Each status is a read of its own. A connection to Postgres keeps the plan of a
+// statement it has sent a few times, until the table has new statistics. On a small table
+// that had none yet, IN over the statuses gave the plan that reads the whole table, and so
+// it did after many runs had come.
 var versionsSQL = `SELECT flow, pin, COUNT(*),
 		SUM(CASE WHEN status = ? THEN 1 ELSE 0 END),
 		SUM(CASE WHEN status = ? THEN 1 ELSE 0 END),
 		MIN(CASE WHEN wake_at <= ? THEN due_at END)
-	FROM {runs}
-	WHERE status IN ` + unendedStatuses + `
+	FROM (` + unendedReads("status, flow, pin, wake_at, due_at") + `) r
 	GROUP BY flow, pin
 	ORDER BY flow, pin`
+
+// unendedReads reads cols of the runs that have not ended, one status after the other.
+func unendedReads(cols string) string {
+	reads := make([]string, len(unended))
+	for i, status := range unended {
+		reads[i] = "SELECT " + cols + " FROM {runs} WHERE status = '" + status + "'"
+	}
+	return strings.Join(reads, " UNION ALL ")
+}
 
 // Versions implements backend.Backend: how many runs of each version have not
 // ended, and whether a live worker serves it.
