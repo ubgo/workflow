@@ -31,7 +31,7 @@ func WithPayloads() Option { return func(o *options) { o.payloads = true } }
 func WithLabels() Option { return func(o *options) { o.labels = true } }
 
 // WithQueueScan bounds how many live runs Queues reads to count the queues; 0:
-// 10,000. A count that reached the bound says so (Queue.Truncated).
+// 10,000. A count that reached the bound says so (QueueStats.Truncated).
 func WithQueueScan(n int) Option { return func(o *options) { o.queueScan = n } }
 
 // WithNodesWithin is how far back Nodes looks for a worker's last sign of life (1

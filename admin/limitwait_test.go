@@ -37,7 +37,7 @@ func readRun(t *testing.T, h http.Handler, id workflow.RunID) (admin.RunDetail, 
 }
 
 // The run page says which full limit a run waits for, who holds it, and how
-// the wait can end (design 6.8).
+// the wait can end.
 func TestLimitWaitShown(t *testing.T) {
 	wd := newWorld(t)
 	eng := wd.serve(parcel, bundle)

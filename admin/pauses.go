@@ -11,7 +11,7 @@ import (
 // Pause stops claims of a queue or a flow; backend.PauseTarget{} is the
 // default queue. A target naming both is refused by the engine.
 func (a *Admin) Pause(ctx context.Context, t backend.PauseTarget) error {
-	if err := a.pauseTarget(t); err != nil {
+	if err := a.need(OpPause); err != nil {
 		return err
 	}
 	return a.eng.Pause(ctx, t)
@@ -19,15 +19,10 @@ func (a *Admin) Pause(ctx context.Context, t backend.PauseTarget) error {
 
 // Unpause lets claims of a paused queue or flow go on.
 func (a *Admin) Unpause(ctx context.Context, t backend.PauseTarget) error {
-	if err := a.pauseTarget(t); err != nil {
+	if err := a.need(OpPause); err != nil {
 		return err
 	}
 	return a.eng.Unpause(ctx, t)
-}
-
-// pauseTarget checks the pause ability; the engine checks the target.
-func (a *Admin) pauseTarget(backend.PauseTarget) error {
-	return a.need(OpPause)
 }
 
 // PauseState is a paused queue or flow, or the default queue (Default). Over

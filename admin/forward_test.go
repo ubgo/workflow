@@ -27,7 +27,7 @@ func (g giver) Keyed() bool                                     { return g.keyed
 func (g giver) Run(_ context.Context, _ order) (receipt, error) { return receipt{}, g.err }
 
 // A failed run that gave something back is never told to reset from the call
-// that failed, which is refused: it goes only forward (design 4.7).
+// that failed, which is refused: it goes only forward.
 func TestAdviceAfterACompensation(t *testing.T) {
 	lost, no := errors.New("reply lost"), workflow.Permanent(errors.New("no"))
 	for name, c := range map[string]struct {
@@ -85,7 +85,7 @@ func TestAdviceAfterACompensation(t *testing.T) {
 }
 
 // A run that failed because a saved call did is told to reset from that call
-// first: a resume gives its code the same error again (design 4.7). A refund
+// first: a resume gives its code the same error again. A refund
 // made after that call leaves no reset; one made before it does.
 func TestAdviceAfterAFailedCall(t *testing.T) {
 	mail := giver{"mail", true, workflow.Permanent(errors.New("no address"))}

@@ -3,7 +3,6 @@ package admin
 import (
 	"cmp"
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -61,8 +60,8 @@ func (a *Admin) PlanReset(ctx context.Context, id workflow.RunID, req journal.Re
 	if err != nil {
 		return ResetPlan{}, err
 	}
-	if req.From == "" {
-		return ResetPlan{}, fmt.Errorf("%w: a reset needs the call to start from (or %s)", workflow.ErrMisuse, journal.FromStart)
+	if err := checkReset(req); err != nil {
+		return ResetPlan{}, err
 	}
 	row, err := a.eng.Get(ctx, r)
 	if err != nil {

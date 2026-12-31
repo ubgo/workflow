@@ -60,10 +60,18 @@ func (a *Admin) ResetAt(ctx context.Context, id workflow.RunID, req journal.Rese
 	if err != nil {
 		return err
 	}
+	if err := checkReset(req); err != nil {
+		return err
+	}
+	return a.eng.ResetAt(ctx, r, req, engine.RunAt(at))
+}
+
+// checkReset refuses a reset that does not say where it starts.
+func checkReset(req journal.ResetRequest) error {
 	if req.From == "" {
 		return fmt.Errorf("%w: a reset needs the call to start from (or %s)", workflow.ErrMisuse, journal.FromStart)
 	}
-	return a.eng.ResetAt(ctx, r, req, engine.RunAt(at))
+	return nil
 }
 
 // Move pins a run that has not ended to another version.

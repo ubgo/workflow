@@ -19,13 +19,21 @@ func (a *Admin) Prune(ctx context.Context, before time.Time, n int) (int, error)
 	if err := a.need(OpPrune); err != nil {
 		return 0, err
 	}
-	if before.IsZero() || n <= 0 {
-		return 0, fmt.Errorf("%w: prune needs a time and a count", workflow.ErrMisuse)
-	}
-	if n > MaxPrune {
-		return 0, fmt.Errorf("%w: prune deletes at most %d runs a call", workflow.ErrMisuse, MaxPrune)
+	if err := checkPrune(before, n); err != nil {
+		return 0, err
 	}
 	return a.eng.Prune(ctx, before, n)
+}
+
+// checkPrune refuses a prune without a time, or with a count out of bounds.
+func checkPrune(before time.Time, n int) error {
+	if before.IsZero() || n <= 0 {
+		return fmt.Errorf("%w: prune needs a time and a count", workflow.ErrMisuse)
+	}
+	if n > MaxPrune {
+		return fmt.Errorf("%w: prune deletes at most %d runs a call", workflow.ErrMisuse, MaxPrune)
+	}
+	return nil
 }
 
 // MaxPruneCheck is the default bound on the runs a checked prune may find
@@ -63,11 +71,8 @@ func (a *Admin) pruneChecked(ctx context.Context, before time.Time, n int, dryRu
 	if err := a.need(OpPrune); err != nil {
 		return Bulk{}, err
 	}
-	if before.IsZero() || n <= 0 {
-		return Bulk{}, fmt.Errorf("%w: prune needs a time and a count", workflow.ErrMisuse)
-	}
-	if n > MaxPrune {
-		return Bulk{}, fmt.Errorf("%w: prune deletes at most %d runs a call", workflow.ErrMisuse, MaxPrune)
+	if err := checkPrune(before, n); err != nil {
+		return Bulk{}, err
 	}
 	now, err := a.eng.Backend().Now(ctx)
 	if err != nil {
