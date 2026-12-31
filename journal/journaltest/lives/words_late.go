@@ -3,6 +3,7 @@ package lives
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -47,7 +48,7 @@ func (m *wordLife) stragglers() (out []journal.View) {
 		if (v.Flow == straggler.Name() || m.isParked(id)) && v.Status == journal.RunWaiting {
 			out = append(out, v)
 		}
-		links := v.Children
+		links := slices.Clone(v.Children)
 		for _, s := range v.Past {
 			links = append(links, s.Children...)
 		}

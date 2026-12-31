@@ -199,6 +199,7 @@ type wordLife struct {
 	joined     *joined                                          // how errors are joined, nil in other groups
 	fault      string                                           // the first untrue word
 	how        string
+	asked      int // how often the history was held
 	count      map[string]int
 }
 
@@ -545,10 +546,15 @@ func (m *wordLife) namesOn(st journal.InlineStore, asked func(*undo.NotCoveredEr
 
 // holdHistory holds what Standings and the plan of an undo say to the bank.
 func (m *wordLife) holdHistory() {
-	if m.fault != "" {
-		return
+	if m.fault == "" {
+		m.asking(func() {
+			m.holdAnswers()
+			m.holdPruned()
+		})
 	}
-	defer m.holdPruned()
+}
+
+func (m *wordLife) holdAnswers() {
 	stand := m.standing("")
 	if len(stand) > 0 {
 		m.count["something stands"]++
