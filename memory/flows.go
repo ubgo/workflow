@@ -15,11 +15,11 @@ import (
 // flowRow is what the backend keeps about one flow: the nodes that serve it,
 // its version setting and the defaults of each version.
 type flowRow struct {
-	mode    string // "fleet" (the default) or "set"; see newFlowRow
-	current int    // the version of a new run that names none; 0: none yet
-	ramp    int    // the version some of them get instead; 0: none
-	rampPct int    // how many of a hundred
-	rev     int64  // counts the changes of the setting
+	mode    backend.VersionMode // see newFlowRow
+	current int                 // the version of a new run that names none; 0: none yet
+	ramp    int                 // the version some of them get instead; 0: none
+	rampPct int                 // how many of a hundred
+	rev     int64               // counts the changes of the setting
 	log     []backend.VersionChange
 
 	nodes      map[string]*nodeRow
@@ -38,7 +38,7 @@ type nodeRow struct {
 
 // newFlowRow is the row of a flow nobody served yet. Its mode is "" until a
 // claim or an operator makes the flow: a heartbeat only keeps its node there.
-func newFlowRow(mode string) *flowRow {
+func newFlowRow(mode backend.VersionMode) *flowRow {
 	return &flowRow{
 		mode:     mode,
 		nodes:    map[string]*nodeRow{},
@@ -56,7 +56,7 @@ func (b *Backend) flow(name string) *flowRow {
 }
 
 // makeFlow is a flow's row, made in mode when the flow has none.
-func (b *Backend) makeFlow(name, mode string) *flowRow {
+func (b *Backend) makeFlow(name string, mode backend.VersionMode) *flowRow {
 	row := b.flows[name]
 	if row == nil {
 		row = newFlowRow(mode)
@@ -71,9 +71,9 @@ func (b *Backend) makeFlow(name, mode string) *flowRow {
 // serve records a node's claim on a flow's row and, in fleet mode, moves
 // the current version to the highest one every live node serves.
 func (b *Backend) serve(name string, f backend.ServedFlow, req backend.ClaimRequest, now time.Time) {
-	mode := "fleet"
+	mode := backend.ModeFleet
 	if req.Manual {
-		mode = "set"
+		mode = backend.ModeSet
 	}
 	row := b.makeFlow(name, mode)
 	if req.LiveWithin > 0 {
@@ -87,7 +87,7 @@ func (b *Backend) serve(name string, f backend.ServedFlow, req backend.ClaimRequ
 			row.since[v.Version] = f.Since
 		}
 	}
-	if row.mode != "fleet" && row.current != 0 { // a row born in manual mode still gets its first current version
+	if row.mode != backend.ModeFleet && row.current != 0 { // a row born in manual mode still gets its first current version
 		return
 	}
 	if v := backend.FleetVersion(row.serving(now)); v != 0 && v != row.current {
@@ -135,17 +135,17 @@ func (b *Backend) FlowVersion(_ context.Context, op backend.FlowVersionOp) (back
 	defer b.mu.Unlock()
 	row := b.flow(op.Flow)
 	if row == nil && !op.Change { // a read stores nothing: the first claim makes the row, in the mode it asks for
-		return backend.FlowVersions{Flow: op.Flow, Mode: "fleet"}, nil
+		return backend.FlowVersions{Flow: op.Flow, Mode: backend.ModeFleet}, nil
 	}
 	if row == nil {
-		row = b.makeFlow(op.Flow, "fleet")
+		row = b.makeFlow(op.Flow, backend.ModeFleet)
 	}
 	if op.Change {
 		if op.Rev != row.rev {
 			return backend.FlowVersions{}, fmt.Errorf("%w: flow %s changed since revision %d", journal.ErrLeaseLost, op.Flow, op.Rev)
 		}
-		row.mode, row.ramp, row.rampPct = string(op.Mode), op.Ramp, op.RampPct
-		if op.Mode != "fleet" {
+		row.mode, row.ramp, row.rampPct = op.Mode, op.Ramp, op.RampPct
+		if op.Mode != backend.ModeFleet {
 			row.current = op.Current
 		} else if v := backend.FleetVersion(row.serving(b.clock.Now())); v != 0 { // 0: the nodes share none, and it stays
 			row.current = v
@@ -167,7 +167,7 @@ func (b *Backend) FlowVersion(_ context.Context, op backend.FlowVersionOp) (back
 func (b *Backend) versionsOf(flow string, row *flowRow) backend.FlowVersions {
 	out := backend.FlowVersions{
 		Flow:    flow,
-		Mode:    backend.VersionMode(row.mode),
+		Mode:    row.mode,
 		Current: row.current,
 		Ramp:    row.ramp,
 		RampPct: row.rampPct,
