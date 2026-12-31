@@ -139,6 +139,9 @@ func (m *wordLife) setWay(at place, s wordStep) {
 	if m.refunders == nil || at.path != "" {
 		return
 	}
+	if s.id == m.refunders.first || at.gen > 1 { // what a pass that died has left holds the Ctx of that pass
+		m.refunders.held = nil
+	}
 	id := drawID(at, s.id, m.madeIn(at, s.id))
 	if at.gen > 1 {
 		id += " later generation"
@@ -155,6 +158,17 @@ func (m *wordLife) setWay(at place, s wordStep) {
 		}
 	}
 	m.refunders.of[id], m.refunders.now = way, way
+}
+
+// dropHeld counts a refund that waited for another call when the order ended without it. The
+// charge stands then, and holdError and holdHistory ask the order, Standings and undo for it.
+func (m *wordLife) dropHeld() {
+	if m.refunders == nil || m.refunders.held == nil {
+		return
+	}
+	m.refunders.held = nil
+	m.count["a refund waited for a call that never came"]++
+	m.say("the refund that waited is never made")
 }
 
 // isGivenBack reports whether the step is given back by the body that makes it.

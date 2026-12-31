@@ -280,6 +280,7 @@ func (m *wordLife) play(more ...workflow.InlineOption) error {
 		more = nil // a reset is saved before its attempt begins, or not at all
 	}
 	m.say("the order ends: %v", err)
+	m.dropHeld()
 	m.stop()
 	m.landLate()
 	for i, c := range m.charges {
