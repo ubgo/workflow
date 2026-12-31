@@ -205,8 +205,7 @@ func KeptKeys(d time.Duration) Option { return optionFunc(func(o *options) { o.k
 // runs stay, since a person may still continue them. Of a live run that goes on
 // with ContinueAsNew, the history of the generations that ended longer ago goes
 // too, and with it the ids of the signals they took (workflow.DeliveryID).
-// Worker.Start returns ErrUnsupported
-// when the backend cannot prune (backend.CapPrune).
+// Worker.Start returns ErrUnsupported when the backend cannot prune (backend.CapPrune).
 func Retention(d time.Duration) Option { return optionFunc(func(o *options) { o.retention = d }) }
 
 // fill gives each number that is not set, or not above 0, its default. It runs
