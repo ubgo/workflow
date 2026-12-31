@@ -48,9 +48,12 @@ func (st *planStory) besides(count map[string]int) string {
 				continue
 			}
 			count["stands beside the first card"]++
-			if !slices.ContainsFunc(p.Notes, func(l string) bool { return standsInLine.MatchString(l) && otherInLine.MatchString(l) }) {
-				return fmt.Sprintf("no note says that a charge of the second card stands beside one of the first\n    charge %d of %+v\n    from %s: notes %q",
-					i, *old, f, p.Notes)
+			// Unknown is the list of what an older attempt may have done, so it tells of a charge that got no answer.
+			told := slices.ContainsFunc(p.Notes, func(l string) bool { return standsInLine.MatchString(l) && otherInLine.MatchString(l) }) ||
+				!old.answered && slices.ContainsFunc(p.Unknown, otherInLine.MatchString)
+			if !told {
+				return fmt.Sprintf("no note says that a charge of the second card stands beside one of the first\n    charge %d of %+v\n    from %s: notes %q, unknown %q",
+					i, *old, f, p.Notes, p.Unknown)
 			}
 		}
 	}
