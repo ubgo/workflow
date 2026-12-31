@@ -123,7 +123,8 @@ func (p RetryPolicy) delay(tries int, err error) time.Duration {
 // refused, the no of the parcel is not the no of both, and a reset with a new key would
 // charge again. Make each of them a Do. Only a plain job that read its key more than
 // once, started a run or sent a signal is taken for one that may have done something,
-// whatever it returns.
+// whatever it returns. The error of another run, returned as it is, is no such
+// answer: it says nothing of what the action did itself.
 //
 // The mark counts for nothing around [ErrUnsaved], and around the error of a run that was
 // refused and left work which was not given back. Around the error of a run that failed in
