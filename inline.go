@@ -90,6 +90,9 @@ func ResetFrom(key string) InlineOption { return inlineFunc(func(r *inlineRun) {
 // that a new child repeats what stands of the old one. An item of a Spawn is
 // named by the call and the item ("payouts#0/9f3a#0"). Every run below the child
 // that a new one replaces is asked to stop first, one started with Detach too.
+//
+// A no to the new request says nothing of what the replaced key did: the flow may hear
+// IsPermanent while the older charge stands.
 func NextKey(calls ...string) InlineOption {
 	return inlineFunc(func(r *inlineRun) { r.nextKey = append(r.nextKey, calls...) })
 }

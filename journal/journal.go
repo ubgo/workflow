@@ -98,6 +98,7 @@ type ResetRequest struct {
 	// new one. A call that only an earlier attempt made can be named too, and
 	// means the request that the newest of them made. One item of a Spawn is
 	// "payouts#0/9f3a#2": the hash as the plan prints it, or the whole one.
+	// A no to the new request says nothing of what the replaced key did.
 	NextKey []string
 	// KeepDone keeps, for every Call or Spawn made again, each unchanged child
 	// that ended done: its result is used again and nothing of it runs. It is for
