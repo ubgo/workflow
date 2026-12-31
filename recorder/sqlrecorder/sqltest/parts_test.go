@@ -188,6 +188,39 @@ func TestAWriteVoidsTheCopiedParts(t *testing.T) {
 	}
 }
 
+// Whatever locks the writes and a prune hold, a big run is not taken out of
+// the history while a call of it is not in the copy: here one appears behind
+// the prune's back, before those copied already. The next prune starts again.
+func TestACallBehindTheCopiedPartsIsKept(t *testing.T) {
+	eachRig(t, func(t *testing.T, r rig) {
+		ctx := context.Background()
+		bigRun(t, r, "a")
+		n := 0
+		s := r.hooked(t, func(q string, do func() error) error {
+			err := do()
+			if q == "commit" && err == nil {
+				if n++; n == bigParts-1 {
+					_, err = r.db.Exec(r.addCall("a", "a#0", fmt.Sprint(at.UnixNano())))
+				}
+			}
+			return err
+		})
+		if res, err := s.Prune(ctx, pruneAt, dropAfterHour); err != nil || res.Deleted != 0 {
+			t.Fatalf("the prune the call came to: %+v, %v", res, err)
+		}
+		want := r.whole(t, "a")
+		if len(want.Calls) != 6 {
+			t.Fatalf("the run has %d calls, want 6", len(want.Calls))
+		}
+		r.oneSide(t, want, false)
+		if res, err := r.Prune(ctx, pruneAt, dropAfterHour); err != nil || res.Deleted != 1 {
+			t.Fatalf("the next prune: %+v, %v", res, err)
+		}
+		r.oneSide(t, want, true)
+		r.allMoved(t, "a", len(want.Calls))
+	})
+}
+
 // Two prunes at one big run archive it once, whole.
 func TestTwoPrunesMoveARunOnce(t *testing.T) {
 	eachRig(t, func(t *testing.T, r rig) {

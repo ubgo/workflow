@@ -121,6 +121,14 @@ func (m *moving) step(ctx context.Context, tx *dbconn.Conn, fresh int64) (state,
 	if err := s.copyCalls(ctx, tx, m.id, old.copies, last, calls); err != nil {
 		return kept, 0, err
 	}
+	if !more && last != nil {
+		if whole, err := s.allCopied(ctx, tx, m.id, old.copies); err != nil {
+			return kept, 0, err
+		} else if !whole { // the copy is of no use: the next prune makes a new one
+			_, err = tx.Do(ctx, "UPDATE "+s.table("runs")+" SET trimmed = trimmed & 1 WHERE id = ?", string(m.id))
+			return kept, 0, err
+		}
+	}
 	if !more {
 		how, err := m.finish(ctx, tx, *r, old, last != nil, calls)
 		return how, 0, err
@@ -269,9 +277,21 @@ func (s *Store) nextPart(ctx context.Context, tx *dbconn.Conn, id workflow.RunID
 			calls = append(calls, c)
 		}
 		return nil
-	}, "SELECT instance, attempt, ckey, seen, COALESCE(LENGTH(output), 0) + COALESCE(LENGTH(err_msg), 0) FROM "+s.table("calls")+s.d.byRun+
+	}, "SELECT instance, attempt, ckey, seen, "+s.d.callSize+" + COALESCE(LENGTH(err_msg), 0) FROM "+s.table("calls")+s.d.byRun+
 		" WHERE run_id = ?"+where+s.inOrder("", "")+fmt.Sprintf(" LIMIT %d", partCalls+1)+s.d.forUpdate, args...)
 	return calls, more, err
+}
+
+// allCopied reports whether a copy has every call of the run. The parts look
+// only at what follows the last call copied: one that came before it, past
+// the locks, is found here, as noneLeft finds it for a run of one part.
+func (s *Store) allCopied(ctx context.Context, tx *dbconn.Conn, id workflow.RunID, no int) (bool, error) {
+	var live, copied int
+	if err := tx.Row(ctx, "SELECT COUNT(*) FROM "+s.table("calls")+s.d.byRun+" WHERE run_id = ?"+s.d.countLock, string(id)).Scan(&live); err != nil {
+		return false, err
+	}
+	err := tx.Row(ctx, "SELECT COUNT(*) FROM "+s.table("archive_calls")+" WHERE run_id = ? AND copy = ?", string(id), no).Scan(&copied)
+	return live == copied, err
 }
 
 // copyCalls copies calls, which follow last, to the archive, inside the database.
