@@ -33,7 +33,7 @@ func (t *table) recover() error {
 		err = t.finish(c)
 	}
 	if err != nil {
-		return fmt.Errorf("filestore: finishing an earlier write: %w", err)
+		return fmt.Errorf("filestore: finishing an earlier write, which is in %s: %w", filepath.Join(t.dir, commitFile), err)
 	}
 	return nil
 }
@@ -53,11 +53,31 @@ func (t *table) finish(c commit) error {
 	return syncDir(t.dir)
 }
 
+// replace puts each index in place. One that fails does not keep the others
+// back: the error names every folder that failed.
 func (t *table) replace(c commit) error {
+	var errs []error
 	for _, id := range slices.Sorted(maps.Keys(c.Indexes)) {
-		if err := t.writeFile(filepath.Join(t.runDir(id), indexFile), c.Indexes[id]); err != nil {
-			return err
+		dir := t.runDir(id)
+		if deleted(dir) {
+			continue
+		}
+		if err := t.writeFile(filepath.Join(dir, indexFile), c.Indexes[id]); err != nil {
+			errs = append(errs, fmt.Errorf("the folder %s: %w", dir, err))
 		}
 	}
-	return nil
+	return errors.Join(errs...)
+}
+
+// deleted says whether somebody deleted the run of a folder after the commit
+// file was written. The record files are there before it, so a run that is only
+// new has them. The folder alone says nothing: a Begin makes it again for its
+// lock file before it looks for the run.
+func deleted(dir string) bool {
+	for _, name := range []string{indexFile, recordsDir} {
+		if _, err := os.Lstat(filepath.Join(dir, name)); !errors.Is(err, fs.ErrNotExist) {
+			return false
+		}
+	}
+	return true
 }

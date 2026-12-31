@@ -130,7 +130,7 @@ func (t *table) locked(ctx context.Context, fn func() error) error {
 		t.tidied = true
 	}
 	if t.unsynced != "" {
-		if err := syncDir(t.unsynced); err != nil {
+		if err := syncDir(t.unsynced); err != nil && !errors.Is(err, fs.ErrNotExist) { // a deleted run has nothing to sync
 			return fmt.Errorf("filestore: an earlier write is not safely on the disk: %w", err)
 		}
 		t.unsynced = ""

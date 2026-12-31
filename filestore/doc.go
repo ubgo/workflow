@@ -22,7 +22,15 @@
 //
 // A file that a person or a full disk damaged stops its own run only.
 // [Store.Runs] lists the others, and returns a [DamagedError] with the names of
-// the folders it could not read.
+// the folders it could not read. A run whose folder was deleted is a run that never
+// was, also when a crash had cut a write to it short.
+//
+// A write that changes several runs, such as the cancel of a parent and its child,
+// goes through the file .commit. After a crash the next call finishes it. While it
+// cannot, on a full disk or because .commit itself is damaged, every call returns an
+// error that names the file and the folder, since a later write would be undone. Make
+// room and call again. Deleting .commit gives the store free and loses that write, or
+// leaves it done for some of its runs only.
 //
 // A call waits while another process writes in the folder. That takes an instant,
 // unless the process is stopped in the middle, and then the ctx of the call ends
