@@ -42,7 +42,8 @@ func nodeOf(n backend.NodeInfo) Node {
 	return out
 }
 
-// Health is whether the backend answers, and the runs no body serves.
+// Health is whether the backend answers, and the runs of older versions that no body
+// serves.
 type Health struct {
 	OK bool      `json:"ok"` // always true: a backend that does not answer is an error
 	At time.Time `json:"at"` // the backend's clock

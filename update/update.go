@@ -85,7 +85,8 @@ func (p pollOption) askOpt(s *askSettings) { s.poll = time.Duration(p) }
 const DefaultPoll = 10 * time.Millisecond
 
 // Poll sets how often Ask reads the run's history. A longer time is easier on the
-// database, and the answer comes later. Zero or less is DefaultPoll.
+// database, and the answer comes later. Zero or less is DefaultPoll. It is real time,
+// also when the engine has a fake clock.
 func Poll(d time.Duration) AskOption { return pollOption(d) }
 
 // replyID is the id of the Run that answers the request.

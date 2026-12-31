@@ -45,7 +45,7 @@ A failed call returns a `*workflow.CallError`. Your own errors can be compared a
 | Error | When | What to do |
 |---|---|---|
 | `ErrPinned` | the run belongs to another version of the flow, and this body does not serve it | keep the old body, or give the new one `UpgradeFrom` |
-| `engine.ErrWouldStrand` | a worker with `StrictStrand` found live runs of a version it has no body for | deploy with the old body beside the new one |
+| `engine.ErrWouldStrand` | a worker with `StrictStrand` found live runs of an older version that no worker has a body for. It does not look for a newer one, as after a rollback | deploy with the old body beside the new one |
 | `engine.ErrMovedOn` | the run went on after you looked at it, so your preview may be wrong | look again, then decide |
 | `journal.ErrUnsettled` | a child may have done something, and only a person can say what became of it | see [Recovery](../concepts/recovery.md) |
 | `journal.ErrStopping` | a child still runs an attempt that a reset has ended | wait; the run goes on by itself |

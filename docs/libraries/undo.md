@@ -132,6 +132,8 @@ The first round freed the seat and gave back the money. The second one found bot
 
 The original run does not change. It is still done, and its history still shows the charge.
 
+For many runs, do not name each mail. Give the mail action an `Undo` that returns nil and put it in the list. That says once that a mail stays sent. A mail that nobody knows the end of is still refused, and `Skip` is for that one.
+
 ## What is counted
 
 - **Every finished `Do`**, also those of child runs and those from before a reset.

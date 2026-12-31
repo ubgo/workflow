@@ -27,6 +27,9 @@
 // Only a Do has an action, so only a Do can be undone. Run passes over each
 // workflow.Run and names it in Result.Passed. Read that list.
 //
+// Give an action whose effect stays, such as a mail, an Undo that returns nil: it says
+// that you thought of it. Otherwise each of its calls has to be named in [Skip].
+//
 // Run passes over what the flow gave back itself with workflow.Compensating. A
 // give-back without that link, such as one for the work of a Spawn's children, is work
 // like any other to it. Name both with [Skip], the give-back and what it gave back: with

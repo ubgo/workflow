@@ -12,9 +12,10 @@ import (
 )
 
 // ErrWouldStrand is returned by Worker.Start under StrictStrand when runs that
-// have not ended need a version of a flow that no program serves any more, and
-// by a start that asks for such a version. Register the old body again, or move
-// the runs (Engine.Move).
+// have not ended need an older version of a flow than the newest body here and no
+// program serves it any more, and by a start that asks for such a version. Register
+// the old body again, or move the runs (Engine.Move). Runs of a newer version, as
+// after a rollback, are no reason for it: see StrictStrand.
 var ErrWouldStrand = errors.New("engine: live runs are pinned to a version no body here serves")
 
 // The engine is the program whose bodies count when a version is set.
@@ -39,7 +40,8 @@ func (e *Engine) Versions(ctx context.Context) ([]backend.VersionCount, error) {
 // Stranded lists the versions with runs that have not ended and that nothing
 // serves any more, though this engine has a newer body of the flow: their code
 // was deleted too early. It looks only at flows that this engine has a body for.
-// Put the old body back, or move the runs (Engine.Move).
+// Put the old body back, or move the runs (Engine.Move). Runs of a newer version than
+// the bodies here, as after a rollback, are not in it: Versions and Unserved have them.
 func (e *Engine) Stranded(ctx context.Context) ([]backend.VersionCount, error) {
 	vs, err := e.Versions(ctx)
 	if err != nil {

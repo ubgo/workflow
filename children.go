@@ -366,7 +366,8 @@ type ChildResult[Out any] struct {
 	Out    Out       // when done
 	// Err is the text of the child's failure, when failed. It is no error value, so a
 	// parent that must tell a refusal from an outage lets the child return the refusal
-	// as its result, or uses Call, whose error works with errors.Is and IsPermanent.
+	// as its result, or uses Call, whose error works with errors.Is and IsPermanent. It
+	// names the call that failed, so it is for operators and not for customers.
 	Err string
 }
 

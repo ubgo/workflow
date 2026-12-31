@@ -105,6 +105,8 @@ type RunAt struct {
 // ResetAt is Reset for a run that a person looked at first: it returns
 // ErrMovedOn, and changes nothing, when the run is no longer at the attempt and
 // generation in at. Use it when a page shows a plan and a button carries it out.
+// A Resume changes neither. So when somebody resumed the run meanwhile and it failed
+// again at a later call, this is not noticed: compare journal.View.Anchor too.
 // Nothing can move the run between the check and the reset. Its other errors are
 // those of Reset.
 func (e *Engine) ResetAt(ctx context.Context, ref workflow.RunRef, req journal.ResetRequest, at RunAt) error {

@@ -66,8 +66,12 @@ type ReadOnlyAction interface {
 // NoEffectAction is an optional interface of an Action that changes nothing
 // outside the run and yet must not run in a rehearsal, such as one that draws a
 // number. A reset does not warn about it, and there is nothing to give back.
+// Say it too of an action that only fills a cache or a work file, which a second try
+// writes over and nobody has to take back: package undo passes over such a call, also
+// when nobody knows how it ended.
 type NoEffectAction interface {
-	// NoEffect reports whether Run leaves nothing behind outside the run.
+	// NoEffect reports whether Run leaves nothing behind outside the run that
+	// somebody would have to take back.
 	NoEffect() bool
 }
 

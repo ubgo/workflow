@@ -332,6 +332,11 @@ func LiveWithin(d time.Duration) WorkerOption {
 // more. A worker that still runs counts, also one that is about to stop. Without
 // StrictStrand such runs are only logged. Use it to stop a deploy that
 // removed old code too early.
+//
+// It does not guard a rollback: runs of a version newer than the bodies here wait
+// until a worker has that version again, and the worker starts. It logs them once they
+// have been due for UnservedAfter. To know of them at the start, look for entries of
+// Engine.Versions that are not Served.
 func StrictStrand() WorkerOption { return workerFunc(func(o *workerOptions) { o.strict = true }) }
 
 // ManualVersions is for flows whose current version an operator sets
@@ -341,7 +346,8 @@ func StrictStrand() WorkerOption { return workerFunc(func(o *workerOptions) { o.
 func ManualVersions() WorkerOption { return workerFunc(func(o *workerOptions) { o.manual = true }) }
 
 // UnservedAfter is how long a run may be due with no worker that serves its
-// version before this worker logs it as an error, and with a key this worker's codec
+// version before this worker logs it as an error, whether the version is an old one
+// or, after a rollback, a newer one, and with a key this worker's codec
 // lacks before the worker logs a warning. 0 or less is the default, five minutes.
 func UnservedAfter(d time.Duration) WorkerOption {
 	return workerFunc(func(o *workerOptions) { o.unserved = d })

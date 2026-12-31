@@ -98,6 +98,10 @@ func setStart(set func(*StartRequest)) StartOption {
 // its handle names the run that holds the key just after, none when that is
 // free by then. A failed run keeps its key. 1 to 255 bytes of letters, digits, "/" and
 // ". _ - : @ + =".
+//
+// Put only what the caller sent into the input. A price or a time that your handler
+// adds makes the same request another input, and so an ErrKeyConflict: read it in a
+// saved call of the flow.
 func Key(k string) StartOption {
 	return startFunc(func(r *StartRequest) error {
 		r.Key = k

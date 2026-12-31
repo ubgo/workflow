@@ -141,7 +141,10 @@ func (v View) calls() []Record {
 	return out
 }
 
-// Untaken returns the kept signals no current record has taken.
+// Untaken returns the kept signals no current record has taken. A signal in Records
+// whose ID begins with "~" is the library's own, such as the end of a child, and so is
+// a wait whose Action does. Leave them out of a page for people. A flow that waits only
+// for Group.Ended never takes the one that says that the whole group ended.
 func (v View) Untaken() []Record {
 	took := map[string]bool{}
 	for _, r := range v.Records {

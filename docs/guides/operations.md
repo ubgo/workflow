@@ -335,7 +335,7 @@ february waits for account:acme, held by 1 run(s)
   january: waiting, signal approved
 ```
 
-`workflow health` fails with exit code 1 when the database does not answer. When a deploy left runs without their code it still exits with 0. It lists them only if the process with the admin has registered the flow. For a deploy script, read `served` in `workflow versions --json`, or let the worker refuse to start with [`StrictStrand`](../start/production.md#a-deploy-and-taking-it-back). What to watch all day is on the page [Production](../start/production.md#what-to-alert-on).
+`workflow health` fails with exit code 1 when the database does not answer. When a deploy left runs without their code it still exits with 0. It lists them only if the process with the admin has registered the flow, and only those of older versions. For a deploy script, read `served` in `workflow versions --json`, which has the newer ones too, as after a rollback. Or let the worker refuse to start with [`StrictStrand`](../start/production.md#a-deploy-and-taking-it-back), which looks at older versions only. What to watch all day is on the page [Production](../start/production.md#what-to-alert-on).
 
 ## Pitfalls
 
