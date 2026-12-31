@@ -44,7 +44,7 @@ func (db DB) MigrateConfig() migrate.Config {
 // server, so its name holds the database too: without it, two databases of one
 // server would wait for each other's migrations.
 func (db DB) ledgerLock(key string) migrate.LockConfig {
-	if db.Engine == sqlb.DialectMySQL {
+	if db.Engine == sqlb.DialectMySQL { // not supported yet: sqlstore.Open refuses it
 		return migrate.LockConfig{Locker: migrate.MySQLNamedLock{Name: key, PerDatabase: true}}
 	}
 	return migrate.LockConfig{Name: key}

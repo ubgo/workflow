@@ -21,7 +21,7 @@ func Build(db dbx.DB, ts ...Table) []migrate.Table {
 		switch db.Engine {
 		case sqlb.DialectPostgres:
 			out[i] = b.postgres()
-		case sqlb.DialectMySQL:
+		case sqlb.DialectMySQL: // not supported yet: sqlstore.Open refuses it
 			out[i] = b.mysql()
 		default:
 			out[i] = b.sqlite()
@@ -61,6 +61,7 @@ func (b builder) postgres() migrate.Table {
 // "order-1".
 const mysqlTableOptions = "ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin"
 
+// mysql builds the table for MySQL. Nothing calls it yet: sqlstore.Open refuses MySQL.
 func (b builder) mysql() migrate.Table {
 	pk := b.primaryKey()
 	cls := []mysql.TableClause{mysql.PrimaryKey(pk[0], pk[1:]...)}

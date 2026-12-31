@@ -12,6 +12,27 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
+// How a write reads the runs below the one it changes. Locks go up the tree
+// (lockorder.go), so a lock taken on the way down could close a circle, and most of
+// those runs are only asked about.
+//
+//  1. The write says that it can run again: peekDown, before its first read. The app's
+//     own transaction cannot, and neither can a write that forgets it: there each run
+//     is locked as it is read. upTo names the parent it changes, so that the runs above
+//     that one are read without a lock too.
+//  2. Each run it reads leads to others: its children, and those of its old
+//     generations (lockSet.follow, called by track).
+//  3. Run reads such a run with peek: the state and the records in one statement, no
+//     lock. One that was locked before the write began is read as any other.
+//  4. The write's rules work on what was read. When they changed such a run, its save
+//     notes it (lockSet.relock) and writes nothing of it.
+//  5. At the end asOne asks the database for the hashes of all runs read so, in one
+//     statement for each 500. Were some changed by this write, or since by another, the
+//     answer rests on a mix that no moment had: it is a relockError with their ids.
+//  6. again rolls the try back and begins a new one: lockFirst locks those runs, the
+//     deepest first, and the write reads everything afresh. Each try names runs that
+//     were not locked before, so it comes to an end.
+
 // peek reads a run and its records without a lock, in one statement, so they
 // belong together; nil as lockRow. The rest of its row is not read: a write that
 // changes the run does not go on.

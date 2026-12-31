@@ -87,6 +87,7 @@ var (
 		Int:   "BIGINT",
 		Float: "DOUBLE PRECISION",
 	}
+	// Not supported yet: sqlstore.Open refuses MySQL.
 	mysqlTypes = [...]string{
 		ID:    "varchar(64)",
 		Name:  "varchar(191)",
