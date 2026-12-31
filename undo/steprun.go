@@ -23,30 +23,46 @@ type stepInput struct {
 
 // undoEffect undoes one effect as a run of its own, named from the effect
 // alone: a run already done returns its saved result and undoes nothing
-// again, whichever Run call or options reach it; a run that failed is reset
+// again, whichever Run call or options reach it. One that failed after its call was done
+// undid the effect too, and is left as it is. Any other that failed is reset
 // from its call, which a keyed Do runs again under the same key. Two Run
 // calls at once may both reset one failed undo run, so its Undo may run
 // twice under one CallKey: an Undoer must be idempotent by that key.
 func undoEffect(ctx context.Context, store journal.InlineStore, action Action, e effect) error {
 	in := stepInput{Action: e.Action, Run: e.Run, Effect: e.ID}
 	fl := workflow.Define(FlowName, func(ctx workflow.Ctx, in stepInput) (bool, error) {
-		return workflow.Do(ctx, "undo", undoCall{action: action, store: store, effect: e}, in)
+		return workflow.Do(ctx, undoID, undoCall{action: action, store: store, effect: e}, in)
 	})
 	id := undoRunID(e)
+	read := func(run journal.RunID) (journal.View, error) { return store.View(ctx, run) }
 	for {
-		from, attempt, err := failedCall(ctx, store, id)
-		if err != nil {
+		last, err := readUndoRun(read, id)
+		if err != nil || last.failed && last.undone {
 			return err
 		}
-		opts := []workflow.InlineOption{workflow.Store(undoRuns{store, e.Run, id, attempt}), workflow.RunIDOf(id)}
-		if from != "" {
-			opts = append(opts, workflow.ResetFrom(from))
+		opts := []workflow.InlineOption{workflow.Store(undoRuns{store, e.Run, id, last.attempt}), workflow.RunIDOf(id)}
+		if last.from != "" {
+			opts = append(opts, workflow.ResetFrom(last.from))
 		}
-		if _, err = workflow.RunInline(ctx, fl, in, opts...); !errors.Is(err, errOtherAttempt) {
-			return err
+		_, err = workflow.RunInline(ctx, fl, in, opts...)
+		if err == nil {
+			return nil
 		}
+		if errors.Is(err, errOtherAttempt) {
+			continue
+		}
+		if now, readErr := readUndoRun(read, id); readErr == nil && now.failed && now.undone {
+			return nil // it gave the effect back, and only its own end could not be saved
+		}
+		return err
 	}
 }
+
+// undoID is the id of the one call of an undo run, and undoKey its key.
+const (
+	undoID  = "undo"
+	undoKey = undoID + "#0"
+)
 
 // errOtherAttempt says that another Run began the undo run again since this one read that
 // it had failed. It may be done by now, so this one looks again.
@@ -103,23 +119,37 @@ func (c undoCall) Run(ctx context.Context, _ stepInput) (bool, error) {
 	return true, c.action.undo(ctx, decoder{store: c.store, effect: c.effect}, c.effect.Input, c.effect.Output)
 }
 
-// failedCall is the call a failed undo run failed at, to resume it from there, and the
-// attempt that did; "" when the run is new, or did not fail at a call.
-func failedCall(ctx context.Context, store journal.InlineStore, id workflow.RunID) (key string, attempt int, err error) {
-	v, err := store.View(ctx, id)
+// undoRunState is what became of an undo run so far; the zero value: it is not there.
+type undoRunState struct {
+	undone  bool   // the effect was undone: the run is done, or its call is, whatever the run came to after it
+	failed  bool   // the run ended with an error
+	from    string // the call it failed at, to resume it from there; "" when it did not fail at one
+	attempt int    // the attempt that failed
+}
+
+// readUndoRun reads the undo run id. That one is the only note that its effect was undone,
+// so Run and Plan both ask here. The call of it says so, and not the run alone: a run may
+// fail after its call, when a codec refuses its result for good.
+func readUndoRun(read journal.ReadRun, id workflow.RunID) (undoRunState, error) {
+	v, err := read(id)
 	if errors.Is(err, journal.ErrNotFound) {
-		return "", 0, nil
+		return undoRunState{}, nil
 	}
-	if err != nil || v.Status != journal.RunFailed {
-		return "", 0, err
+	if err != nil {
+		return undoRunState{}, err
+	}
+	out := undoRunState{undone: v.Status == journal.RunDone, failed: v.Status == journal.RunFailed}
+	if out.failed {
+		out.attempt = v.Attempt
 	}
 	seq := int64(-1)
 	for _, r := range v.Records {
-		if r.Status == journal.StatusFailed && r.Seq > seq {
-			key, seq = r.Key, r.Seq
+		out.undone = out.undone || r.Key == undoKey && r.Status == journal.StatusDone
+		if out.failed && r.Status == journal.StatusFailed && r.Seq > seq {
+			out.from, seq = r.Key, r.Seq
 		}
 	}
-	return key, v.Attempt, nil
+	return out, nil
 }
 
 // maxRunKey is the longest run id that package workflow takes from an author.

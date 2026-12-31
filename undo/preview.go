@@ -2,7 +2,6 @@ package undo
 
 import (
 	"context"
-	"errors"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/journal"
@@ -33,21 +32,13 @@ func Plan(ctx context.Context, store journal.InlineStore, target workflow.RunID,
 		return Preview{}, err
 	}
 	out := Preview{Effects: make([]PlannedEffect, 0, len(p.effects)), Passed: p.passed, GivenBack: p.givenBack, Mark: p.mark()}
+	read := func(run journal.RunID) (journal.View, error) { return store.View(ctx, run) }
 	for _, e := range p.effects {
-		done, err := isUndone(ctx, store, e)
+		run, err := readUndoRun(read, undoRunID(e))
 		if err != nil {
 			return Preview{}, err
 		}
-		out.Effects = append(out.Effects, PlannedEffect{Key: e.Path, Action: e.Action, Undo: e.undoRun(), Undone: done})
+		out.Effects = append(out.Effects, PlannedEffect{Key: e.Path, Action: e.Action, Undo: e.undoRun(), Undone: run.undone})
 	}
 	return out, nil
-}
-
-// isUndone reports whether the undo run of the effect is there and done.
-func isUndone(ctx context.Context, store journal.InlineStore, e effect) (bool, error) {
-	v, err := store.View(ctx, undoRunID(e))
-	if errors.Is(err, journal.ErrNotFound) {
-		return false, nil
-	}
-	return err == nil && v.Status == journal.RunDone, err
 }

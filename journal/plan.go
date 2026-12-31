@@ -28,6 +28,8 @@ type ResetPlan struct {
 	// that did its work in an older attempt keeps the key, and a note says so. When the
 	// body went on after a call that failed, a note names what it did then: if that call
 	// works this time, the body may never come to it, and it stands beside the call.
+	// What older attempts did and that stands is named too: of the tries of one call that sent
+	// no key the newest has its line, or is in Again, and one more line counts the others.
 	// Those on children that still run come first, StillRunning of them.
 	Notes []string
 	// StillRunning is how many runs below, which the reset starts again or replaces, may

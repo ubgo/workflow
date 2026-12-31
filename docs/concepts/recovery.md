@@ -299,13 +299,13 @@ To see what a reset would do before you do it, and to undo a run that is already
 
 ## Pitfalls
 
-- **Running it again and hoping.** A failed call keeps its failure. Use `ResetFrom` with the name in the message. A child's failure shows two, as in `flight#0: book#0: airline down`: take the first, which is the parent's own call.
+- **Running it again and hoping.** A failed call keeps its failure. Use `ResetFrom` with the name in the message; of two, as in `flight#0: book#0: airline down`, the first.
 - **A decline without `Permanent`.** After the reset the old key goes out, and the provider repeats its old no.
 - **`Permanent` on a lost connection.** The next key is new, and the customer may pay twice.
 - **An undo with no link.** The run does not know that the money went back. A reset from the courier is allowed, and the lamp is free.
-- **A new run while the old one still works.** A child that the old run left behind, with `Detach` or after a time limit, may still charge. Wait until it ends, or cancel it, before you start again.
-- **A reset from the start to be safe.** It runs the most calls again. Start from the call that failed.
-- **An undo after an unknown failure.** A courier whose reply was lost may be on its way, and the refund would make its parcel a present. Where that matters, undo only when [`IsPermanent`](https://pkg.go.dev/github.com/ubgo/workflow#IsPermanent)`(err)` says that nothing was done, and otherwise return the error. [The payment guide](../guides/payment-provider.md#the-refund) shows it.
+- **A new run while the old one still works.** A child that it left behind, with `Detach` or after a time limit, may still charge. Wait until it ends, or cancel it.
+- **A reset from the start to be safe.** Start from the call that failed.
+- **An undo after an unknown failure.** A courier whose reply was lost may be on its way, and the refund would make its parcel a present. A charge can land after its refund too, when its try ran out of time: the refund must also stop it, say by the order's id. So undo only when [`IsPermanent`](https://pkg.go.dev/github.com/ubgo/workflow#IsPermanent)`(err)` says that nothing was done, and otherwise return the error. [The payment guide](../guides/payment-provider.md#the-refund) shows it.
 - **An undo that fails.** The money is still owed. Give refunds a generous `Retry`, and join the errors as above, so the message shows both. [What to do then](#one-refund-fails-and-the-next-one-works) depends on whether another undo worked after it.
 
 ## Next

@@ -219,7 +219,10 @@ type workTries []tryOf
 // earlier try was left in doubt and nothing ties the two: that try may have done it too.
 func (v View) sameWork(e Record, s Stretch) (out workTries) {
 	out = workTries{{call: e, in: s, sure: true, same: true}}
-	if e.Status == StatusDone && e.Unsure || e.Key == "" && s.BodyTwice { // it may have been done twice, and the flow was told of one
+	// It may have been done twice, and the flow was told of one. Not so when it failed with
+	// nobody knowing: the flow was told of none, so its refund means all that the tries may have
+	// made (workflow.Compensating says so).
+	if e.Status == StatusDone && e.Unsure || e.Key == "" && s.BodyTwice {
 		defer func() {
 			for i := range out {
 				out[i].sure = false

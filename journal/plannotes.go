@@ -194,11 +194,13 @@ const ranWithoutKey = "ran, saved no call and never read its key: what it did is
 // notesOnDone name what the generation's older attempts did that stands, and that the
 // calls of the current attempt do not show: made again without a key or under another
 // one, it happens a second time. Of several tries under one key, or of one call without a
-// key, the newest that is done is named, also when only an older one is known to be done.
+// key, the newest that is done is named, also when only an older one is known to be done. The
+// older ones of a call without a key stand beside it, so a line of their own counts them.
 func (p *planner) notesOnDone() (notes []string) {
 	v, body := p.view, BodyKey(p.view.Instance)
 	told := map[string]bool{}     // the keys, requests and places that somebody told already
 	newest := map[string]string{} // by request the newest key that it stands under, which notesOnEarlier tells of
+	var olders olderTries
 	for _, h := range p.held {
 		told[h.effect] = true
 	}
@@ -212,7 +214,12 @@ func (p *planner) notesOnDone() (notes []string) {
 			newest[request] = s.sent
 		}
 		switch {
-		case !s.isOf(v.Instance) || s.GivenBack || !s.happened() || told[id]:
+		case !s.isOf(v.Instance) || s.GivenBack || !s.happened():
+			continue
+		case told[id]:
+			if s.Attempt != v.Attempt {
+				olders.add(id, cmp.Or(r.Key, "the body"), s, v.mayBeGivenBack(s))
+			}
 			continue
 		case s.Attempt == v.Attempt: // PlannedCall shows it, but not what an older try of its effect did
 			told[id] = s.Done
@@ -239,6 +246,47 @@ func (p *planner) notesOnDone() (notes []string) {
 			how = v.laterAction(s)
 		}
 		notes = append(notes, fmt.Sprintf("%s of attempt %d %s: %s", cmp.Or(r.Key, "the body"), s.Attempt, v.stateOf(s), how))
+	}
+	return append(notes, olders.notes()...)
+}
+
+// olderTries are what older attempts did with no key at a place where a newer one did it
+// again: each of them stands, and what a plan says of the newest says nothing of these.
+type olderTries struct {
+	ids      []string // in the order they were found
+	names    map[string]string
+	attempts map[string][]string
+}
+
+// add counts s, which stands, under id, when it had no key. name is what a note calls it, and
+// back says that it may have been given back.
+func (o *olderTries) add(id, name string, s Stand, back bool) {
+	if s.sent != "" || !s.happened() || s.Record.Kind == KindCall || s.Record.Kind == KindSpawn {
+		return
+	}
+	if o.names == nil {
+		o.names, o.attempts = map[string]string{}, map[string][]string{}
+	}
+	if o.names[id] == "" {
+		o.ids, o.names[id] = append(o.ids, id), name
+	}
+	at := strconv.Itoa(s.Attempt)
+	if back {
+		at += " (it may have been given back)"
+	}
+	o.attempts[id] = append(o.attempts[id], at)
+}
+
+// notes has a line for each place, with every older attempt that did it.
+func (o *olderTries) notes() (notes []string) {
+	for _, id := range o.ids {
+		at, attempts := slices.Clone(o.attempts[id]), "attempt "
+		slices.Reverse(at)
+		if len(at) > 1 {
+			attempts = "attempts "
+		}
+		notes = append(notes, fmt.Sprintf("%s was done in %s%s too, with no key: that stands beside the newest one",
+			o.names[id], attempts, strings.Join(at, " and ")))
 	}
 	return notes
 }
@@ -359,6 +407,7 @@ func (v View) notesOnNoKey(at string) (notes []string) {
 // nothing else in a plan shows it. skip passes over what the caller tells itself, and
 // told has the keys and places somebody told already, true when as done.
 func (v View) notesOnOlder(told map[string]bool, skip func(Stand) bool) (notes []string) {
+	var olders olderTries
 	most := v.highestGeneration()
 	for _, s := range v.notEmptied(v.Stands()) {
 		if s.GivenBack || s.Reached || skip(s) {
@@ -380,6 +429,7 @@ func (v View) notesOnOlder(told map[string]bool, skip func(Stand) bool) (notes [
 		}
 		id := cmp.Or(s.effect, g.withoutKey(r))
 		if isTold(told, id, s.happened()) {
+			olders.add(id, name, s, v.mayBeGivenBack(s))
 			continue
 		}
 		told[id] = s.happened()
@@ -396,12 +446,12 @@ func (v View) notesOnOlder(told map[string]bool, skip func(Stand) bool) (notes [
 		}
 		notes = append(notes, fmt.Sprintf("%s of attempt %d %s: %s", name, s.Attempt, v.stateOf(s), how))
 	}
-	return notes
+	return append(notes, olders.notes()...)
 }
 
 // stateOf says in words how much is known of something that is not known to be given back.
 func (v View) stateOf(s Stand) string {
-	back := !s.Body() && v.claimOn(s.Record, *s.in).uncertain
+	back := v.mayBeGivenBack(s)
 	switch {
 	case s.happened() && back:
 		return "is done, and may have been given back"
@@ -411,6 +461,12 @@ func (v View) stateOf(s Stand) string {
 		return "may have happened, and may have been given back"
 	}
 	return "may have happened"
+}
+
+// mayBeGivenBack reports whether a compensation speaks of what stands there, and nobody knows
+// whether it did it.
+func (v View) mayBeGivenBack(s Stand) bool {
+	return !s.Body() && v.claimOn(s.Record, *s.in).uncertain
 }
 
 // laterAction says that a later attempt sent the same key with another action than the one

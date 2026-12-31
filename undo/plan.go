@@ -149,7 +149,7 @@ type callRecord struct {
 	oldAttempt   int          // the attempt it was made in, 0 for the current one
 	compensation compensation // of this call, its own or one above; zero for none
 	name         string       // its place as the run page names it: "charge#0", "g2/charge#0"
-	compensates  bool         // what it did gave something back: it has a link, or a newer try of it has
+	compensates  bool         // what it did gave something back: it has a link, or another try of it has
 	sentKey      string       // the idempotency key it was sent under, when it is Keyed
 	keyedID      string       // of an effect with an idempotency key (keyedEffectID); "" when each success counts
 }
@@ -187,7 +187,9 @@ func (p *planner) walk(v journal.View, prefix string) ([]effect, error) {
 	}
 	p.noteGivenBackByName(v, prefix)
 	for _, tries := range groupByRequest(w.calls) {
-		w.planRequest(tries)
+		if err := w.planRequest(tries); err != nil {
+			return nil, err
+		}
 	}
 	if err := w.planChildren(); err != nil {
 		return nil, err

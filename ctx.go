@@ -417,6 +417,10 @@ func LastCall(ctx Ctx) (CallRef, bool) {
 // the refund return nil: the program in examples/undo does. A refund of all in several
 // parts belongs in one action, which returns an error until all of it is back.
 //
+// After a call that failed with nobody knowing, the refund must give back all that its tries
+// may have made, not one of them; the library takes it at its word. A try that ran out of
+// time may still do its work after the refund, so that refund must also stop what comes later.
+//
 // Never change a compensation of which nobody knows what became: only the same one may be
 // sent again, with the same input, the same action by name, and still Keyed. Another
 // provider never saw the key and would pay a second time, so the run stops as changed

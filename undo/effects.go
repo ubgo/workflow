@@ -37,7 +37,7 @@ func groupByRequest(calls []callRecord) [][]callRecord {
 // planRequest plans the effects of one request, whose tries are in creation
 // order. A keyed action's successes under one key are one effect; any other
 // action's are one each.
-func (w *runPlanner) planRequest(tries []callRecord) {
+func (w *runPlanner) planRequest(tries []callRecord) error {
 	var keyed, unkeyed bool // of the tries that did something, or may have
 	for _, r := range tries {
 		if r.Status == journal.StatusDone || r.Unknown() {
@@ -46,7 +46,7 @@ func (w *runPlanner) planRequest(tries []callRecord) {
 	}
 	switch {
 	case keyed && unkeyed:
-		w.refuseTries(tries, "keyed in some tries and not in others, so its effects cannot be counted")
+		return w.refuseTries(tries)
 	case keyed:
 		w.planKeyed(tries)
 	default:
@@ -55,21 +55,51 @@ func (w *runPlanner) planRequest(tries []callRecord) {
 			w.planTry(r, r.compensation)
 		}
 	}
+	return nil
 }
 
-// refuseTries refuses every try that may be an effect, each by its own name,
-// so a Skip of one never passes over another. One that has a done compensation of its own is
-// settled by that.
-func (w *runPlanner) refuseTries(tries []callRecord, why string) {
+// refuseTries refuses every try that may be an effect, each by its own name, since the action
+// was keyed in some of them and not in others: so a Skip of one never passes over another. One
+// that has a done compensation of its own is settled by that. One that an earlier Run undid,
+// before the action changed, says so: who gives back by hand would do it once more.
+func (w *runPlanner) refuseTries(tries []callRecord) error {
 	for _, r := range tries {
 		switch {
 		case r.Status != journal.StatusDone && !r.Unknown():
 		case r.compensation.state == journal.UndoneDone:
 			w.noteGivenBack(w.path(r.name), r.Action, r.compensation)
 		default:
-			w.refuse(w.path(r.name), r.Action+", "+string(r.Status)+": "+why+": "+byHand)
+			why, out := "keyed in some tries and not in others, so its effects cannot be counted", byHand
+			switch undone, err := w.isUndone(r, tries); {
+			case err != nil:
+				return err
+			case undone:
+				out = "undo gave this one back already, so give back nothing for it, and pass its name to undo.Skip"
+			}
+			w.refuse(w.path(r.name), r.Action+", "+string(r.Status)+": "+why+": "+out)
 		}
 	}
+	return nil
+}
+
+// isUndone reports whether an earlier Run undid what try r did, one of the tries of its
+// request. That Run named the effect by the tries as they are here, as long as those with its
+// key were the only ones.
+func (w *runPlanner) isUndone(r callRecord, tries []callRecord) (bool, error) {
+	if r.Status != journal.StatusDone {
+		return false, nil
+	}
+	if r.Keyed {
+		oldest := r.Seq
+		for _, o := range tries {
+			if o.Keyed && o.Status == journal.StatusDone && o.sentKey == r.sentKey && o.Action == r.Action {
+				oldest = min(oldest, o.Seq)
+			}
+		}
+		r.keyedID = keyedEffectID(tries[0], oldest)
+	}
+	run, err := readUndoRun(w.read, undoRunID(w.effectOf(r)))
+	return run.undone, err
 }
 
 // planKeyed plans a keyed action's effects, one for each key its tries were
