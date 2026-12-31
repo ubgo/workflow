@@ -40,7 +40,7 @@ A guide never holds code of its own. An example marks a region with `// snippet:
 
 **Every backend passes the same suite.** A rule of storage gets a case in `engine/backendtest`, and a rule of flows a case in `journal/journaltest`, so that every backend and every host is held to it.
 
-**Time is given, not read.** Logic takes a `clock.Clock` and never calls `time.Now`. A schedule is worked out in a time zone somebody named, and tested where the clocks change.
+**Time is given, not read.** Logic takes a `clock.Clock` and never calls `time.Now`. One exception: how long a stopped pass waits for its goroutines is measured in real time, since a fake clock would never end that wait. A schedule is worked out in a time zone somebody named, and tested where the clocks change.
 
 **Nothing runs before `Start(ctx)`, and all of it stops with that ctx.** No hidden scheduler, no global registry, no cache files.
 
