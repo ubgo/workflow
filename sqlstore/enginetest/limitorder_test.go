@@ -1,9 +1,11 @@
 package enginetest_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
@@ -99,12 +101,14 @@ func byHash(t *testing.T, r *rig) (first, second string) {
 	return first, second
 }
 
+// skip is a SkipWhenFull key with room.
+func skip(k string) journal.LimitKey { return journal.LimitKey{Key: k, Max: 5, SkipWhenFull: true} }
+
 // TestAStartLocksItsLimitsInOneOrder (Postgres): a start names two SkipWhenFull keys,
 // the one that other writes lock last first. While it waits for one it holds none that
 // they take after it, or the two would wait for each other, and Postgres would abort
 // the app's transaction.
 func TestAStartLocksItsLimitsInOneOrder(t *testing.T) {
-	skip := func(k string) journal.LimitKey { return journal.LimitKey{Key: k, Max: 5, SkipWhenFull: true} }
 	run := func(t *testing.T, start func(r *deadRig, first, second journal.LimitKey) error) {
 		r := newDeadRig(t, enginetest.PostgresOnly(t))
 		first, second := byHash(t, &r.rig)
@@ -154,11 +158,22 @@ func TestAStartLocksItsLimitsInOneOrder(t *testing.T) {
 }
 
 // TestACancelledRunAsksForNoLimit (Postgres): a child that was asked to cancel comes to
-// its admission and ends there. While its end waits for the row of its parent it holds
-// no limit: the parent's own writes lock the parent first and the limits after it.
+// its admission and ends there. While its end waits for the row of its parent, or of
+// another run that waits for that end, it holds no limit: the writes of those lock
+// their own run first and the limits after it.
 func TestACancelledRunAsksForNoLimit(t *testing.T) {
-	r := newDeadRig(t, enginetest.PostgresOnly(t))
-	top := r.running(nil)
+	e := enginetest.PostgresOnly(t)
+	t.Run("before its parent", func(t *testing.T) { cancelledAsksForNoLimit(t, e, false) })
+	t.Run("before a run that waits for its end", func(t *testing.T) { cancelledAsksForNoLimit(t, e, true) })
+}
+
+func cancelledAsksForNoLimit(t *testing.T, e enginetest.Engine, byCaller bool) {
+	r := newDeadRig(t, e)
+	top, caller := r.running(nil), r.running(nil)
+	held := top.Row.ID
+	if byCaller {
+		held = caller.Row.ID
+	}
 	putChildCall(t, r.ctx, r.be, top, "c#0", journal.KindCall)
 	nr := childRun(top, "c#0", "kid", 0, 0)
 	r.add(nr)
@@ -169,7 +184,8 @@ func TestACancelledRunAsksForNoLimit(t *testing.T) {
 	if _, err := r.be.Cancel(r.ctx, nr.ID); err != nil {
 		t.Fatal(err)
 	}
-	release := holdRow(t, r.s.DB(), r.loc+"runs", top.Row.ID)
+	r.askedBy(nr.ID, caller.Row.ID)
+	release := holdRow(t, r.s.DB(), r.loc+"runs", held)
 	defer release()
 	type answer struct {
 		ok  bool
@@ -181,12 +197,174 @@ func TestACancelledRunAsksForNoLimit(t *testing.T) {
 		done <- answer{ok, err}
 	}()
 	r.blocked(1)
-	limitIsFree(t, &r.rig, "ws", "a cancelled child that waits for its parent's row")
+	limitIsFree(t, &r.rig, "ws", "a cancelled child that waits for the row of a run above it")
 	release()
 	if a := <-done; a.err != nil || a.ok {
 		t.Errorf("the admission of a cancelled run: %v, %v; want it refused", a.ok, a.err)
 	}
 	if got := r.status(nr.ID); got != journal.RunCancelled {
 		t.Errorf("the child is %s, want cancelled", got)
+	}
+}
+
+// TestAStartWaitsForARunBeforeItsLimits (Postgres): one start of a call names a run that
+// is there and busy, and another asks for two limits. While the call waits for that run
+// it holds no limit: the run may be about to give a slot of one back.
+func TestAStartWaitsForARunBeforeItsLimits(t *testing.T) {
+	r := newDeadRig(t, enginetest.PostgresOnly(t))
+	first, second := byHash(t, &r.rig)
+	there := planRun()
+	there.Key = "the-same"
+	r.add(there)
+	release := holdRow(t, r.s.DB(), r.loc+"runs", there.ID)
+	again, fresh := there, planRun()
+	again.ID, fresh.Limits = journal.NewRunID(), []journal.LimitKey{skip(first), skip(second)}
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.be.Create(r.ctx, again, fresh)
+		done <- err
+	}()
+	r.blocked(1)
+	limitIsFree(t, &r.rig, first, "a call that waits for a run")
+	release()
+	if err := <-done; err != nil {
+		t.Error(err)
+	}
+}
+
+// TestAKeyTakenBesideAWaitForALimit (Postgres): while a start waits for the second of its
+// limits, another start makes a run under its key. The first lets its limits go before it
+// waits for that run, and answers with it.
+func TestAKeyTakenBesideAWaitForALimit(t *testing.T) {
+	r := newDeadRig(t, enginetest.PostgresOnly(t))
+	first, second := byHash(t, &r.rig)
+	letGo := holdLimit(t, &r.rig, second)
+	winner := planRun()
+	winner.Key = "the-same"
+	late := winner
+	late.ID, late.Limits = journal.NewRunID(), []journal.LimitKey{skip(first), skip(second)}
+	tx, err := r.s.DB().BeginTx(r.ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	type answer struct {
+		made []backend.Created
+		err  error
+	}
+	done := make(chan answer, 1)
+	go func() {
+		made, err := r.be.StartTx(r.ctx, tx, late)
+		done <- answer{made, err}
+	}()
+	r.blocked(1)
+	r.add(winner)
+	release := holdRow(t, r.s.DB(), r.loc+"runs", winner.ID)
+	letGo()
+	// The start goes from its wait for the limit to one for the run: only the second
+	// statement is on the table of runs.
+	r.waitsFor("runs", 1)
+	limitIsFree(t, &r.rig, first, "a start that waits for the run of its key")
+	release()
+	if a := <-done; a.err != nil || len(a.made) != 1 || !a.made[0].Existing || a.made[0].ID != winner.ID {
+		t.Errorf("the start answers %+v, %v; want the run %s", a.made, a.err, winner.ID)
+	}
+}
+
+// waitsFor waits until n statements that name the table wait for a lock.
+func (r *rig) waitsFor(table string, n int) {
+	r.t.Helper()
+	const q = `SELECT COUNT(*) FROM pg_stat_activity
+	WHERE wait_event_type = 'Lock' AND position($1 in query) > 0`
+	for end := time.Now().Add(20 * time.Second); ; { // the question is a round trip: nothing else lies between two
+		var got int
+		if err := r.s.DB().QueryRowContext(r.ctx, q, "FROM "+r.loc+table+" ").Scan(&got); err != nil {
+			r.t.Fatal(err)
+		}
+		if got == n {
+			return
+		}
+		if time.Now().After(end) {
+			r.t.Fatalf("%d statements wait for a row of %s, want %d", got, table, n)
+		}
+	}
+}
+
+// TestAnOfferIsLockedInItsTurn (Postgres): a run was claimed for a slot of a key that its
+// body does not name any more. Its admission locks that key in the one order too.
+func TestAnOfferIsLockedInItsTurn(t *testing.T) {
+	r := newDeadRig(t, enginetest.PostgresOnly(t))
+	first, second := byHash(t, &r.rig)
+	if err := r.be.SetLimit(r.ctx, first, backend.MaxRuns(1)); err != nil {
+		t.Fatal(err)
+	}
+	holder := r.running(nil)
+	if !r.admit(holder, first) {
+		t.Fatal("the holder was not admitted")
+	}
+	waiter := r.running(nil)
+	if r.admit(waiter, first) {
+		t.Fatal("two runs in one slot")
+	}
+	r.finish(holder)
+	waiter = r.take(waiter.Row.ID)[0]
+	release := holdLimit(t, &r.rig, first)
+	done := make(chan bool, 1)
+	go func() {
+		ok, _, err := r.be.Admit(r.ctx, backend.Admission{Run: waiter.Row.ID, Lease: waiter.Lease, Keys: []journal.LimitKey{{Key: second, Max: 5}}})
+		done <- ok && err == nil
+	}()
+	r.blocked(1)
+	limitIsFree(t, &r.rig, second, "an admission that waits for the key it was offered")
+	release()
+	if !<-done {
+		t.Error("the run was not admitted")
+	}
+}
+
+// TestAMoveLocksItsRunsInOneWalk (Postgres): a damaged run takes no place in a move, so
+// the move reads on, and finds a child of a run it has moved. While it waits for the
+// child it does not hold the parent: the end of the child wants that one next.
+func TestAMoveLocksItsRunsInOneWalk(t *testing.T) {
+	r := newDeadRig(t, enginetest.PostgresOnly(t))
+	parent := r.running(func(nr *backend.NewRun) { nr.ID = "r_2" })
+	putChildCall(t, r.ctx, r.be, parent, "c#0", journal.KindCall)
+	kid := childRun(parent, "c#0", "kid", 0, 0)
+	kid.ID = "r_3"
+	damaged := planRun()
+	damaged.ID = "r_1"
+	r.add(damaged, kid)
+	r.spoil(damaged.ID)
+	release := holdRow(t, r.s.DB(), r.loc+"runs", kid.ID)
+	type answer struct {
+		n   int
+		err error
+	}
+	done := make(chan answer, 1)
+	go func() {
+		n, err := r.be.MoveMatching(r.ctx, backend.MoveFilter{Flow: "plan", Pin: 1}, 2, 2)
+		done <- answer{n, err}
+	}()
+	r.blocked(1)
+	r.free("a move", parent.Row.ID)
+	release()
+	a := <-done
+	damagedIs(t, "the move", a.err, damaged.ID)
+	if a.n != 2 {
+		t.Errorf("moved %d runs, want the two good ones", a.n)
+	}
+}
+
+// askedBy makes the saved state of a run say that another waits for its attempt to end.
+func (r *rig) askedBy(id, caller workflow.RunID) {
+	r.t.Helper()
+	table := r.e.Table(r.loc, "runs")
+	var state []byte
+	if err := r.s.DB().QueryRowContext(r.ctx, "SELECT state FROM "+table+" WHERE id = "+ph(r.e, 1), string(id)).Scan(&state); err != nil {
+		r.t.Fatal(err)
+	}
+	with := strings.Replace(string(state), "{", `{"askedBy":["`+string(caller)+`"],`, 1)
+	if _, err := r.s.DB().ExecContext(r.ctx, "UPDATE "+table+" SET state = "+ph(r.e, 1)+" WHERE id = "+ph(r.e, 2), []byte(with), string(id)); err != nil {
+		r.t.Fatal(err)
 	}
 }

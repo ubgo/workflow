@@ -42,6 +42,9 @@ func retryable(err error) bool {
 // transactions created a run for one key at once. Run again, the loser
 // finds the winner's run.
 func uniqueViolation(err error) bool {
+	if errors.Is(err, errKeyCame) {
+		return true
+	}
 	var st interface{ SQLState() string }
 	if errors.As(err, &st) && st.SQLState() == "23505" {
 		return true
@@ -55,6 +58,10 @@ func uniqueViolation(err error) bool {
 	}
 	return false
 }
+
+// errKeyCame ends a try of a start that locked its limits and found then that another
+// start had made a run under its key (lockSkipped). The next one finds that run first.
+var errKeyCame = errors.New("sqlstore: another start took the key meanwhile")
 
 // retry runs fn until it succeeds, fails for another reason, or has been
 // aborted maxTxAttempts times, with a short random pause between runs. A write

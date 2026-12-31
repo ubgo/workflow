@@ -22,6 +22,8 @@ import (
 //  5. A run that nobody can read is passed over. The others are cancelled, but not those
 //     above it: they wait, held down, and with them the dead run, until it can be read.
 //     A newer release may have written it, and would run it under a parent that ended.
+//     One hole: a walk looks at deadPart runs of a depth that have children. When that
+//     many of them stay, it finds none of the others of that depth.
 //
 // So runs are cancelled before the ones above them. That shows nowhere: no claim
 // takes the dead run, nor one held down. And it loses nothing: a worker that was only
@@ -85,7 +87,7 @@ func (f *deadFamily) end(ctx context.Context, spent func() bool) (done bool, err
 		for d := len(t.byDepth) - 1; d >= 1; d-- {
 			for ids := range slices.Chunk(t.byDepth[d], deadPart) {
 				asked := f.asked
-				if dead, err := f.endPart(ctx, t, ids); err != nil || !dead {
+				if dead, err := f.endReadable(ctx, t, ids, spent); err != nil || !dead {
 					return err == nil, err
 				}
 				if spent() && f.asked > asked { // after a part that saved nothing the next claim would begin with it again
@@ -356,6 +358,28 @@ func (f *deadFamily) dead(x *sqlTx) (bool, error) {
 	WHERE id = ? AND status = 'running' AND cancel_asked = 1 AND lease_until > 0 AND lease_until <= ?`
 	ids, err := x.strings(q, string(f.root), nanos(now))
 	return len(ids) == 1, err
+}
+
+// endReadable is endPart that a row nobody can read does not stop: the end of a run
+// writes others too, its parent's group or a run that waits for it. Then each of the
+// runs gets a transaction of its own, as long as the time is not spent, and only those
+// that need that row stay.
+func (f *deadFamily) endReadable(ctx context.Context, t *deadTree, ids []string, spent func() bool) (dead bool, err error) {
+	asked := f.asked
+	dead, err = f.endPart(ctx, t, ids)
+	if !f.unread(err) {
+		return dead, err
+	}
+	for _, id := range ids {
+		dead, err = f.endPart(ctx, t, []string{id})
+		if !f.unread(err) && (err != nil || !dead) {
+			return dead, err
+		}
+		if spent() && f.asked > asked {
+			break // end looks at the time too
+		}
+	}
+	return true, nil
 }
 
 // endPart cancels runs of one depth, in one transaction, but those that have

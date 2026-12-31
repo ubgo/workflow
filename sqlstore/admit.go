@@ -67,16 +67,21 @@ func (b *Backend) Admit(ctx context.Context, a backend.Admission) (ok bool, cs [
 	return ok && err == nil, cs, err
 }
 
-// lockAbove locks the parent of a run that was asked to cancel, with the group rows its
-// end goes to: refused, the run ends here, and limits come after the tree (lockorder.go).
+// lockAbove locks the runs that the end of a run asked to cancel goes to, with the group
+// rows of its parent: refused, the run ends here, and limits come after the tree
+// (lockorder.go).
 func (x *sqlTx) lockAbove(st *journal.RunState) error {
-	if !st.CancelAsked || st.Parent == nil {
+	if !st.CancelAsked {
 		return nil
 	}
 	if err := x.lockParentGroup(st); err != nil {
 		return err
 	}
-	return x.lockRuns([]journal.RunID{st.Parent.Run})
+	above := slices.Clone(st.AskedBy) // their calls wait for this end
+	if st.Parent != nil {
+		above = append(above, st.Parent.Run)
+	}
+	return x.lockRuns(above)
 }
 
 // admit is Admit inside its transaction; false when the run now waits for a key.
@@ -88,7 +93,7 @@ func (x *sqlTx) admit(a backend.Admission) (bool, error) {
 		return false, err
 	}
 	keys := withReserved(a.Keys, before)
-	rows, err := x.lockLimits(keys, a.Max, before)
+	rows, err := x.lockLimits(keys, a.Max, before, offered)
 	if err != nil {
 		return false, err
 	}
@@ -123,10 +128,14 @@ func (x *sqlTx) admit(a backend.Admission) (bool, error) {
 
 // lockLimits locks the rows of an admission in one pass, in the order of the keys'
 // hashes: those of keys, which it returns in their order, and of the keys the run holds
-// a slot of and may not name any more (rename gives those back). In two passes, two runs
-// that each want the key the other gives back would wait for each other.
-func (x *sqlTx) lockLimits(keys []journal.LimitKey, most map[string]backend.Limit, before map[string]*runLimit) ([]limitRow, error) {
-	at := map[string][]int{} // where each key is in keys; nowhere: the run only holds it
+// a slot of, or was offered one of, and may not name any more (rename and the save give
+// those back). In two passes, two runs that each want the key the other gives back would
+// wait for each other.
+func (x *sqlTx) lockLimits(keys []journal.LimitKey, most map[string]backend.Limit, before map[string]*runLimit, offered string) ([]limitRow, error) {
+	at := map[string][]int{} // where each key is in keys; nowhere: the run only holds it, or its offer
+	if offered != "" {
+		at[offered] = nil
+	}
 	for h, l := range before {
 		if l.held {
 			at[h] = nil
@@ -158,7 +167,7 @@ func (x *sqlTx) lockLimits(keys []journal.LimitKey, most map[string]backend.Limi
 	return rows, nil
 }
 
-// lockHeld locks the row of a key the run holds a slot of.
+// lockHeld locks the row of a key the run holds a slot of, or was offered one of.
 func (x *sqlTx) lockHeld(hash string) error {
 	if !x.s.pg() {
 		return nil // one writer at a time
@@ -375,60 +384,77 @@ func (x *sqlTx) rename(run journal.RunID, named map[string]*runLimit, keys []jou
 // lockSkipped locks the rows of the SkipWhenFull keys the runs of one call name, when
 // they are more than one, in the order of the keys' hashes, as every write does:
 // skipWhenFull goes by the order of the code, run by run. A run whose key names one that
-// is there asks for no limit, so its keys are left out. One made meanwhile costs a lock
-// too many, no more.
+// is there asks for no limit, so its keys are left out. The runs that are there are
+// locked first, since limits come last. One may be made while this waits for a limit:
+// then the start begins again, and holds no limit when it waits for that run.
 func (x *sqlTx) lockSkipped(runs []backend.NewRun) error {
-	if !x.s.pg() {
-		return nil // one writer at a time
+	if !x.s.pg() || len(skipKeys(runs, nil)) < 2 {
+		return nil // SQLite has one writer at a time
 	}
-	skips := func(nr backend.NewRun) bool {
-		return slices.ContainsFunc(nr.Limits, func(k journal.LimitKey) bool { return k.SkipWhenFull })
+	there, err := x.runsByKey(runs)
+	if err != nil {
+		return err
 	}
-	keys := func(there map[string]bool) map[string]journal.LimitKey {
-		out := map[string]journal.LimitKey{}
-		for _, nr := range runs {
-			if nr.Key != "" && there[hashKey(nr.Flow, nr.Key)] {
-				continue
-			}
-			for _, k := range nr.Limits {
-				h := hashKey(k.Key)
-				if _, ok := out[h]; k.SkipWhenFull && !ok { // a key's first row has the maximum of the first run that names it
-					out[h] = k
-				}
-			}
-		}
-		return out
-	}
-	if len(keys(nil)) < 2 {
-		return nil
-	}
-	var named []string
-	for _, nr := range runs {
-		if nr.Key != "" && skips(nr) {
-			named = append(named, hashKey(nr.Flow, nr.Key))
-		}
-	}
-	there := map[string]bool{}
-	for part := range slices.Chunk(named, lockChunk) {
-		got, err := x.strings("SELECT key_hash FROM {runs} WHERE key_hash IN ("+marks(len(part))+")", stringArgs(part)...)
-		if err != nil {
-			return err
-		}
-		for _, h := range got {
-			there[h] = true
-		}
+	if err := x.lockRuns(slices.Collect(maps.Values(there))); err != nil {
+		return err
 	}
 	x.skipRows = map[string]limitRow{}
-	want := keys(there)
+	want := skipKeys(runs, there)
 	for _, h := range slices.Sorted(maps.Keys(want)) {
 		k := want[h]
-		r, err := x.lockLimitKeepingCap(k.Key, limitCap{max: backend.MaxRuns(k.Max), byCode: true})
-		if err != nil {
+		if x.skipRows[h], err = x.lockLimitKeepingCap(k.Key, limitCap{max: backend.MaxRuns(k.Max), byCode: true}); err != nil {
 			return err
 		}
-		x.skipRows[h] = r
+	}
+	now, err := x.runsByKey(runs)
+	if err != nil {
+		return err
+	}
+	for h := range now {
+		if _, before := there[h]; !before {
+			return errKeyCame
+		}
 	}
 	return nil
+}
+
+// skipKeys are the SkipWhenFull keys, by hash, of the runs whose own key names none of
+// there. Of several runs with one key the first counts: its maximum is that of a new row.
+func skipKeys(runs []backend.NewRun, there map[string]journal.RunID) map[string]journal.LimitKey {
+	out := map[string]journal.LimitKey{}
+	for _, nr := range runs {
+		if _, ok := there[hashKey(nr.Flow, nr.Key)]; ok && nr.Key != "" {
+			continue
+		}
+		for _, k := range nr.Limits {
+			h := hashKey(k.Key)
+			if _, ok := out[h]; k.SkipWhenFull && !ok {
+				out[h] = k
+			}
+		}
+	}
+	return out
+}
+
+// runsByKey reads which of the keys of runs name a run that is there, by hash.
+func (x *sqlTx) runsByKey(runs []backend.NewRun) (map[string]journal.RunID, error) {
+	var hashes []string
+	for _, nr := range runs {
+		if nr.Key != "" {
+			hashes = append(hashes, hashKey(nr.Flow, nr.Key))
+		}
+	}
+	there := map[string]journal.RunID{}
+	for part := range slices.Chunk(hashes, lockChunk) {
+		got, err := queryAll(x, scanTwo, "SELECT key_hash, id FROM {runs} WHERE key_hash IN ("+marks(len(part))+")", stringArgs(part)...)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range got {
+			there[r[0]] = journal.RunID(r[1])
+		}
+	}
+	return there, nil
 }
 
 // skipWhenFull refuses a new run with ErrSkipped when a SkipWhenFull key it names is

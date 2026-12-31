@@ -371,6 +371,28 @@ func TestADamagedChildStopsNoCancelOfItsSiblings(t *testing.T) {
 	})
 }
 
+// TestADamagedCallerStopsNoCancelOfOthers: the worker of a cancelled run died, and a run
+// that waits for the end of one of its children cannot be read. That child stays, and
+// the others are cancelled, in a family that takes more than one part.
+func TestADamagedCallerStopsNoCancelOfOthers(t *testing.T) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
+		r := newDeadRig(t, e)
+		top := r.running(nil)
+		kids := r.spawn(top, "m#0", 250, nil)
+		caller := r.create("plan")
+		r.askedBy(slices.Min(kids), caller)
+		r.spoil(caller)
+		r.die(top.Row.ID)
+		for range 5 {
+			r.other(0)
+			r.clk.Advance(2 * time.Minute)
+		}
+		if got := r.countRuns("status = 'cancelled'"); got != 249 {
+			t.Errorf("%d of 250 children are cancelled, want all but the one with a damaged caller", got)
+		}
+	})
+}
+
 // spoiled is spoil with the way back.
 func (r *rig) spoiled(id workflow.RunID) (mend func()) {
 	r.t.Helper()

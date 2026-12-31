@@ -263,6 +263,19 @@ func (x *sqlTx) lockRuns(ids []journal.RunID) error {
 	return x.lockIDs("SELECT id FROM {runs} WHERE id IN (%s) ORDER BY id"+x.s.forUpdate(), names)
 }
 
+// notLocked are those of the runs that no walk of this write locked.
+func (x *sqlTx) notLocked(ids []journal.RunID) (late []journal.RunID) {
+	if !x.s.pg() {
+		return nil
+	}
+	for _, id := range ids {
+		if !x.locks.locked[id] {
+			late = append(late, id)
+		}
+	}
+	return late
+}
+
 // lockIDs runs a locking select over ids, sorted, in chunks; q holds one
 // %s for the placeholder list.
 func (x *sqlTx) lockIDs(q string, ids []string) error {

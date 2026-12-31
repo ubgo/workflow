@@ -87,9 +87,15 @@ func (b *Backend) MoveMatching(ctx context.Context, f backend.MoveFilter, versio
 				return nil
 			}
 			// Roots and children of one flow lie at different depths: all are locked in
-			// the lock order first. A second round follows only when runs changed since
-			// they were read, and its locks come after those of the first.
-			if err := x.lockFirst(nil, ids); err != nil {
+			// the lock order first. A second round follows when runs changed since they
+			// were read, or cannot be read. If it finds more, all begins again, and those
+			// of both are locked in one walk.
+			if len(x.locks.locked) == 0 {
+				err = x.lockFirst(nil, ids)
+			} else if late := x.notLocked(ids); len(late) > 0 {
+				err = &relockError{moved: late}
+			}
+			if err != nil {
 				return err
 			}
 			for _, id := range ids {
