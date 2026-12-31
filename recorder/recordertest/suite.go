@@ -542,6 +542,7 @@ func queryFilters(t *testing.T, s recorder.Store) {
 		{recorder.Query{Labels: map[string]string{"tenant": "1", "x": "y"}}, []workflow.RunID{"r3", "r1"}},
 		{recorder.Query{Source: "cron"}, []workflow.RunID{"r5", "r4", "r3"}},
 		{recorder.Query{From: t0.Add(time.Minute), To: t0.Add(3 * time.Minute)}, []workflow.RunID{"r2", "r1"}},
+		{recorder.Query{From: t0.Add(4 * time.Minute), To: time.Date(9999, 12, 31, 0, 0, 0, 0, time.UTC)}, []workflow.RunID{"r5", "r4"}},
 		{recorder.Query{Flow: "b", Source: "api"}, []workflow.RunID{"r1"}},
 	}
 	for i, c := range cases {

@@ -1,6 +1,6 @@
-// Package storable makes a text that somebody else made, such as the text of an app's
-// error, one that every database keeps as it is. Postgres refuses the whole statement
-// for one bad byte. The recorder and the outbox use it.
+// Package storable makes values that an app gives ones that every database keeps: a text,
+// such as that of an app's error, since Postgres refuses the whole statement for one bad
+// byte, and a time. The stores, the recorder and the outbox use it.
 package storable
 
 import "strings"

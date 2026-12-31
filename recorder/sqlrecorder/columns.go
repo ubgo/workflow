@@ -16,12 +16,7 @@ import (
 
 // Times are kept as Unix nanoseconds, 0 for the zero time, so every dialect
 // orders and compares them the same way.
-func nanos(t time.Time) int64 {
-	if t.IsZero() {
-		return 0
-	}
-	return t.UnixNano()
-}
+func nanos(t time.Time) int64 { return storable.Nanos(t) }
 
 func fromNanos(n int64) time.Time {
 	if n == 0 {
