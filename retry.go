@@ -123,7 +123,8 @@ func (p RetryPolicy) delay(tries int, err error) time.Duration {
 // refused, the no of the parcel is not the no of both, and a reset with a new key would
 // charge again. Make each of them a Do. Only a plain job that read its key more than
 // once, started a run or sent a signal is taken for one that may have done something,
-// whatever it returns. The error of another run, returned as it is, is no such
+// whatever it returns, and that is known of its last try alone: when an earlier one
+// started a run, look for that run before you say no. The error of another run, returned as it is, is no such
 // answer: it says nothing of what the action did itself. An action that only runs another
 // flow, and did nothing else, passes on its no, and no other error, like this:
 //

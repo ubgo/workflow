@@ -250,10 +250,12 @@ func (t *attempt) failed(terr error) error {
 
 // besideOlderWork is the error of a call that ended on a definite no. An attempt
 // before a reset may have done the same call: then the no is not the whole truth, and
-// the flow that hears it must not take the work for undone. Only a no under the key of
-// that attempt, with its action, settles what got no answer then.
+// the flow that hears it must not take the work for undone. Only a no under the key that
+// attempt sent, with its action, settles what got no answer then: a request that went out
+// with no key is settled by none.
 func (p *pass) besideOlderWork(r journal.Record, no *journal.SavedError) *journal.SavedError {
 	done, stood := p.run.Stood[r.StoodName()]
+	noKey := p.run.StoodNoKey[r.StoodName()]
 	other := ""
 	if r.Kind == journal.KindDo {
 		for _, a := range p.run.StoodActions[r.StoodName()] {
@@ -263,7 +265,7 @@ func (p *pass) besideOlderWork(r journal.Record, no *journal.SavedError) *journa
 		}
 	}
 	e := *no
-	if !stood || !done && r.Keyed && r.SpeaksForKey() && other == "" {
+	if !stood || !done && r.Keyed && r.SpeaksForKey() && !noKey && other == "" {
 		if !p.run.StoodPruned {
 			return no
 		}
@@ -273,7 +275,10 @@ func (p *pass) besideOlderWork(r journal.Record, no *journal.SavedError) *journa
 	}
 	e.Code = journal.AsPartial(e.Code)
 	how := ""
-	if r.Keyed {
+	switch {
+	case r.Keyed && noKey:
+		how = " with no key"
+	case r.Keyed:
 		how = " under the same key"
 	}
 	if other != "" {

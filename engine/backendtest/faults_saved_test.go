@@ -66,6 +66,7 @@ var savedFaults = []fault{
 	{"a pass is not told what it gave back", []string{"saved/what-was-given-back-is-owed-again"}, always(on{claimed: func(c *backend.Claimed) { c.Begun.Owed = nil }})},
 	{"a pass is not told what an older attempt did", []string{"saved/what-an-older-attempt-did-is-told"}, always(on{claimed: func(c *backend.Claimed) { c.Begun.Stood = nil }})},
 	{"a pass is not told which action an older attempt used", []string{"saved/what-an-older-attempt-did-is-told"}, always(on{claimed: func(c *backend.Claimed) { c.Begun.StoodActions = nil }})},
+	{"a pass is not told that an older attempt sent no key", []string{"saved/what-an-older-attempt-did-is-told"}, always(on{claimed: func(c *backend.Claimed) { c.Begun.StoodNoKey = nil }})},
 	{"a refund loses what it gave back", []string{"saved/what-was-given-back-is-owed-again", "child/goes-no-further-after-a-refund"}, puts(func(r *journal.Record) { r.Compensates = "" })},
 	{"a claim answers the first dead run only", []string{"saved/a-claim-answers-every-dead-run"}, func(b *memory.Backend) on {
 		return on{claim: func(ctx context.Context, r backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {

@@ -295,15 +295,20 @@ func savedStood(t *testing.T, h Harness) {
 		t.Fatalf("the first pass is told of %v", c.Begun.Stood)
 	}
 	paid, lost := at("paid", journal.StatusDone, true, ""), at("lost", journal.StatusFailed, false, journal.KeyOpen)
-	f.noErr("put", f.be.Put(f.ctx, id, c.Lease, paid, lost, at("refused", journal.StatusFailed, true, "")))
+	bare := at("bare", journal.StatusFailed, false, "")
+	bare.Keyed = false
+	f.noErr("put", f.be.Put(f.ctx, id, c.Lease, paid, lost, bare, at("refused", journal.StatusFailed, true, "")))
 	f.settle(c, journal.Settlement{Status: journal.RunFailed, Err: &journal.SavedError{Msg: "no"}})
 	f.reset(id, journal.ResetRequest{From: "paid#0"})
 	c = f.claimOne("order", id)
-	if want := map[string]bool{paid.Request: true, lost.Request: false}; !maps.Equal(c.Begun.Stood, want) {
+	if want := map[string]bool{paid.Request: true, lost.Request: false, bare.Request: false}; !maps.Equal(c.Begun.Stood, want) {
 		t.Fatalf("the pass is told that %v stood, want %v", c.Begun.Stood, want)
 	}
-	if want := map[string][]string{paid.Request: {"paid"}, lost.Request: {"lost"}}; !maps.EqualFunc(c.Begun.StoodActions, want, slices.Equal) {
+	if want := map[string][]string{paid.Request: {"paid"}, lost.Request: {"lost"}, bare.Request: {"bare"}}; !maps.EqualFunc(c.Begun.StoodActions, want, slices.Equal) {
 		t.Fatalf("the pass is told that the actions %v stood, want %v", c.Begun.StoodActions, want)
+	}
+	if want := map[string]bool{bare.Request: true}; !maps.Equal(c.Begun.StoodNoKey, want) {
+		t.Fatalf("the pass is told that %v were sent with no key, want %v", c.Begun.StoodNoKey, want)
 	}
 }
 

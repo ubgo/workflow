@@ -750,10 +750,11 @@ func (st *RunState) mayHaveStoodPruned() bool {
 	})
 }
 
-// stood is Begun.Stood and Begun.StoodActions, read from the history as owed is.
-func (st *RunState) stood() (out map[string]bool, actions map[string][]string) {
+// stood is Begun.Stood, Begun.StoodActions and Begun.StoodNoKey, read from the history
+// as owed is.
+func (st *RunState) stood() (out map[string]bool, actions map[string][]string, noKey map[string]bool) {
 	if !st.hasOlderAttempt() {
-		return nil, nil
+		return nil, nil, nil
 	}
 	v := st.view()
 	for _, x := range v.Stands() {
@@ -765,13 +766,16 @@ func (st *RunState) stood() (out map[string]bool, actions map[string][]string) {
 			continue
 		}
 		if out == nil {
-			out, actions = map[string]bool{}, map[string][]string{}
+			out, actions, noKey = map[string]bool{}, map[string][]string{}, map[string]bool{}
 		}
 		name := r.StoodName()
 		out[name] = out[name] || x.Done
+		if x.sent == "" {
+			noKey[name] = true
+		}
 		if r.Kind == KindDo && !slices.Contains(actions[name], r.Action) {
 			actions[name] = append(actions[name], r.Action)
 		}
 	}
-	return out, actions
+	return out, actions, noKey
 }

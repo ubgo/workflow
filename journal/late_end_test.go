@@ -132,7 +132,7 @@ func TestAPassIsNotToldOfAnotherGenerationWithItsNumber(t *testing.T) {
 		if k := w.runs["k"]; k.Generation != 2 || k.Attempt != 3 {
 			t.Fatalf("setting: the child is in generation %d, attempt %d", k.Generation, k.Attempt)
 		}
-		stood, _ := w.runs["k"].stood()
+		stood, _, _ := w.runs["k"].stood()
 		if _, told := stood[x.StoodName()]; told != same {
 			t.Errorf("the same generation %v: the pass is told of x#0: %v", same, told)
 		}

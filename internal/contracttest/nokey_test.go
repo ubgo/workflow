@@ -127,3 +127,55 @@ func TestANoOfTheKeyThatIsBackIsNoPlainNo(t *testing.T) {
 		t.Errorf("the charge of attempt 1 stands, and in attempt 3 the flow hears a plain no: %v", heard)
 	}
 }
+
+// A charge goes out with no key and gets no answer. The next release makes the action
+// Keyed, and after a reset the bank refuses the charge under a key it never saw. That no
+// says nothing of the first charge: a flow that heard "nothing was done" would pay with
+// another card too. Only when every try before went out under the key does the no settle
+// them.
+func TestANoUnderAKeyIsNoAnswerToAChargeWithoutOne(t *testing.T) {
+	for name, c := range map[string]struct {
+		keyed []bool // of each attempt; the last one is refused, the others get no answer
+		said  string // "": a plain no
+	}{
+		"keyed all along":              {[]bool{true, true}, ""},
+		"no key, then one":             {[]bool{false, true}, "an earlier attempt sent it with no key and got no answer"},
+		"a key, none, and a key again": {[]bool{true, false, true}, "an earlier attempt sent it with no key and got no answer"},
+		"none, then a key twice":       {[]bool{false, true, true}, "an earlier attempt sent it with no key and got no answer"},
+		"never a key":                  {[]bool{false, false}, "an earlier attempt sent it and got no answer"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			st, attempt, sent := journal.NewMemoryJournal(), 0, 0
+			var heard error
+			fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+				keyed, last := c.keyed[attempt], attempt == len(c.keyed)-1
+				_, heard = workflow.Do(ctx, "charge", tryAct(keyed, func(ctx context.Context) (string, error) {
+					sent++
+					if keyed {
+						_ = callKey(ctx)
+					}
+					if last {
+						return "", errNo
+					}
+					return "", errLost
+				}), in)
+				return "", heard
+			})
+			for attempt = range c.keyed {
+				opts := []workflow.InlineOption{workflow.Store(st), workflow.RunIDOf("r")}
+				if attempt > 0 {
+					opts = append(opts, workflow.ResetFrom("charge#0"))
+				}
+				if _, err := workflow.RunInline(bg, fl, "o", opts...); err == nil || sent != attempt+1 {
+					t.Fatalf("setting: attempt %d sends one charge and fails: %v, %d sent", attempt+1, err, sent)
+				}
+			}
+			if plain := workflow.IsPermanent(heard); plain != (c.said == "") {
+				t.Errorf("the flow hears a plain no: %v, want %v: %v", plain, c.said == "", heard)
+			}
+			if !strings.Contains(heard.Error(), c.said) {
+				t.Errorf("the flow hears %q, want %q in it", heard, c.said)
+			}
+		})
+	}
+}
