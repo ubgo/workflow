@@ -178,6 +178,10 @@ func (b *till) takeLong(ctx context.Context, h *hold) (late bool) {
 	return true
 }
 
+// noParcel is the order whose parcel never comes to be done, and which nobody cancels:
+// what an operator asks of it once the refund was called is refused for the refund alone.
+const noParcel = "o0"
+
 func (b *till) act(what string) provider {
 	return provider{true, func(ctx context.Context, order string) (string, error) {
 		k := callKey(ctx)
@@ -206,7 +210,7 @@ func (b *till) act(what string) provider {
 			b.acts[order+" "+what]++
 		}
 		b.mu.Unlock()
-		if b.n(5) == 0 {
+		if b.n(5) == 0 || what == "ship" && order == noParcel {
 			return "", errLost
 		}
 		return "ok", nil
@@ -225,6 +229,7 @@ func (b *till) act(what string) provider {
 //
 // No time places the operators: they come before the refund, which waits for them;
 // among it, since it goes on only after one got an answer; and after the order ended.
+// Then one resumes the parcel that is sure to have failed (noParcel).
 func TestARefundByAChildInARace(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		orders := 16
@@ -340,7 +345,7 @@ func TestARefundByAChildInARace(t *testing.T) {
 				ask := func(when string, n int, answered func()) {
 					for n > 0 {
 						moved := w.next()
-						what, after, err := operate(ctx, ops, h.Ref().ID, r)
+						what, after, err := operate(ctx, ops, h.Ref().ID, r, r.IntN(14))
 						if ctx.Err() != nil {
 							t.Errorf("%s: the operator %s the refund still wants %d answers: %v", name, when, n, ctx.Err())
 							return
@@ -392,6 +397,15 @@ func TestARefundByAChildInARace(t *testing.T) {
 						return
 					}
 					ask("after", 30, func() {})
+					if name == noParcel && p == 0 {
+						if err := resumeRefused(ctx, ops, h, w, r); err != nil {
+							t.Errorf("%s: %v", name, err)
+							return
+						}
+						mu.Lock()
+						count["parcel-resume refused by the rule"]++
+						mu.Unlock()
+					}
 				})
 			}
 		}
@@ -427,10 +441,10 @@ func TestARefundByAChildInARace(t *testing.T) {
 			count["passes cut off"] += c.cut
 			c.mu.Unlock()
 		}
-		reached := []string{"acted: void", "passes cut off", "parcel-reset refused by the rule", "order-reset refused by the rule",
+		reached := []string{"acted: void", "passes cut off", "parcel-reset refused by the rule", "parcel-resume refused by the rule", "order-reset refused by the rule",
 			"answered before the refund", "answered among the refund", "answered after the refund", "calls that outlived a lease", "calls that acted after their lease"}
 		if e.Name == "postgres" { // enough orders for the rest too
-			reached = append(reached, "acted: ship", "parcel-reset let through", "parcel-resume refused by the rule", "refund-reset let through", "refund-cancel let through", "order-again let through")
+			reached = append(reached, "acted: ship", "parcel-reset let through", "refund-reset let through", "refund-cancel let through", "order-again let through")
 		}
 		for _, k := range reached {
 			if count[k] == 0 {
@@ -439,6 +453,28 @@ func TestARefundByAChildInARace(t *testing.T) {
 		}
 		t.Logf("%s: %d asked of the bank, %d refunds asked for again at the end, %v", e.Name, bank.asks, again, count)
 	})
+}
+
+// resumeRefused resumes the parcel of noParcel until it is refused for the refund. A
+// parcel that still runs, or that the other operator holds, is asked about again when
+// something moved.
+func resumeRefused(ctx context.Context, ops *engine.Engine, h workflow.Handle[string], w *watch, r *rand.Rand) error {
+	for {
+		moved := w.next()
+		what, after, err := operate(ctx, ops, h.Ref().ID, r, 0)
+		switch {
+		case errors.As(err, new(*journal.ForwardError)):
+			return nil
+		case what != "" && err == nil && after:
+			return fmt.Errorf("%s was asked for after the refund was called, and was let through", what)
+		}
+		select {
+		case <-moved:
+		case <-ctx.Done():
+			return fmt.Errorf("no resume of its parcel was refused for the refund, the last one: %s, %v%s",
+				what, err, treeOf(context.WithoutCancel(ctx), ops, h.Ref().ID, "\n  "))
+		}
+	}
 }
 
 // failed waits for the order to fail. One that does not is an error that shows the
@@ -510,11 +546,12 @@ func payBack(ctx context.Context, ops *engine.Engine, h workflow.Handle[string])
 	}
 }
 
-// operate does one thing an operator may do to a run of the order; what is "" when
+// operate does one thing an operator may do to a run of the order, by n from 0 to 13: 0
+// resumes the parcel, and the others may do another one than n says. what is "" when
 // the run it chose is not there, or did nothing yet. after says
 // that the refund had been called before it was asked, and that it would bring
 // back what the refund speaks for.
-func operate(ctx context.Context, ops *engine.Engine, id workflow.RunID, r *rand.Rand) (what string, after bool, err error) {
+func operate(ctx context.Context, ops *engine.Engine, id workflow.RunID, r *rand.Rand, n int) (what string, after bool, err error) {
 	order, err := history.Read(ctx, ops.Backend(), workflow.RunRef{ID: id})
 	if err != nil {
 		return "export", false, err
@@ -534,11 +571,11 @@ func operate(ctx context.Context, ops *engine.Engine, id workflow.RunID, r *rand
 		return ops.Reset(ctx, workflow.RunRef{ID: v.Run}, journal.ResetRequest{From: from})
 	}
 	pick := func(keys ...string) string { return keys[r.IntN(len(keys))] }
-	n := r.IntN(14)
+	noCancel := r.IntN(4) != 0 || strings.Contains(string(order.Input), `"`+noParcel+`"`)
 	switch { // else a parcel
 	case n >= 5 && n != 9 && n != 12 && !called, // there is no refund yet
 		n == 9 && !called && r.IntN(12) != 0, // or the order never comes to its refund
-		n == 12 && r.IntN(4) != 0:            // a cancelled parcel is over, and no reset of it says anything more
+		n == 12 && noCancel:                  // a cancelled parcel is over, and no reset of it says anything more
 		n = r.IntN(5)
 	}
 	switch {
