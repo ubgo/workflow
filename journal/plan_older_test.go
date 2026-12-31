@@ -235,6 +235,26 @@ func TestAPlanNamesWhatAnOlderAttemptDid(t *testing.T) {
 	}
 }
 
+// Attempt 1 charged, attempt 2 asked again under the same key and got no answer, and
+// attempt 3 did not get that far. The charge stands, so the plan tells it, once and by
+// the attempt that asked last.
+func TestAPlanNamesAChargeThatALaterAttemptAskedForAgain(t *testing.T) {
+	for want, next := range map[string][]string{
+		"charge#0 of attempt 2 is done and stands: made again as it was, it sends the key it had": nil,
+		"NextKey gives charge#0 of attempt 1 a new key":                                           {"charge#0"}, // where it was made first
+	} {
+		v := view(rec(3, "a#0", StatusFailed, keyed, attempt(3)))
+		v.Attempt, v.Past = 3, []Stretch{older(1, rec(1, "charge#0", StatusDone, keyed)), older(2, rec(2, "charge#0", StatusFailed, keyed, attempt(2)))}
+		p, err := PlanReset(v, ResetRequest{From: "a#0", NextKey: next}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(p.Notes) != 1 || !strings.Contains(p.Notes[0], want) || len(p.Unknown) != 0 {
+			t.Errorf("NextKey %v: notes %q, unknown %v; want one note with %q", next, p.Notes, p.Unknown, want)
+		}
+	}
+}
+
 // A charge that is known done is told so, also when the newest try under its key got no
 // answer, or was sent under another key.
 func TestAReplacedChildsKnownChargeIsToldAsDone(t *testing.T) {

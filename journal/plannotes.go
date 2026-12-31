@@ -151,7 +151,8 @@ func (p *planner) unknownBefore() []string {
 
 // notesOnDone name what the generation's older attempts did that stands, and that the
 // calls of the current attempt do not show: made again without a key or under another
-// one, it happens a second time.
+// one, it happens a second time. Of several tries under one key the newest is named,
+// also when only an older one is known to be done.
 func (p *planner) notesOnDone() (notes []string) {
 	v, body := p.view, BodyKey(p.view.Instance)
 	told := map[string]bool{} // the keys, requests and places that somebody told already
@@ -165,10 +166,10 @@ func (p *planner) notesOnDone() (notes []string) {
 		}
 		id := cmp.Or(s.sent, request, r.Key)
 		switch {
-		case s.Generation != v.Generation || s.Pruned || s.GivenBack || !s.Done || told[id]:
+		case s.Generation != v.Generation || s.Pruned || s.GivenBack || !s.happened() || told[id]:
 			continue
-		case s.Attempt == v.Attempt: // PlannedCall shows it
-			told[id] = true
+		case s.Attempt == v.Attempt: // PlannedCall shows it, but not what an older try under its key did
+			told[id] = s.Done
 			continue
 		case r.Kind == KindSpawn, r.Kind == KindCall && (p.next[request] || v.isLinked(request)): // the notes on the children tell it
 			continue
