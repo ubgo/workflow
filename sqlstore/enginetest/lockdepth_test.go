@@ -60,7 +60,9 @@ func (h heldRun) free(what string, id workflow.RunID) {
 	}
 }
 
-// parentAndKid makes a parent that waits for its one child, which is not due yet.
+// parentAndKid makes a parent that waits for its one child, which waits too. They have
+// one status, and the child was written last, so in every index and in the table the
+// parent comes first.
 func parentAndKid(t *testing.T, r *rig) (parent, kid workflow.RunID) {
 	t.Helper()
 	p := planRun()
@@ -68,9 +70,9 @@ func parentAndKid(t *testing.T, r *rig) (parent, kid workflow.RunID) {
 	c := claimID(t, r.ctx, r.be, p.ID)[p.ID]
 	putChildCall(t, r.ctx, r.be, c, "kid#0", journal.KindCall)
 	k := childRun(c, "kid#0", "kid-"+string(p.ID), 0, 0)
-	k.DueAt = time.Now().Add(time.Hour)
 	r.add(k)
 	r.settle(c, journal.Settlement{Status: journal.RunWaiting})
+	r.settle(claimID(t, r.ctx, r.be, k.ID)[k.ID], journal.Settlement{Status: journal.RunWaiting})
 	return p.ID, k.ID
 }
 
