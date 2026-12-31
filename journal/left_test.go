@@ -70,7 +70,7 @@ func TestAChildThatCannotStartAgainTellsWhatItLeft(t *testing.T) {
 				did    []Record
 				untold []string
 			}{
-				"it only read":              {[]Record{does("look#0", "i/look", func(r *Record) { r.NoEffect = true })}, nil},
+				"it only read": {[]Record{does("look#0", "i/look", func(r *Record) { r.NoEffect = true })}, nil},
 				"it could not give it back": {[]Record{does("ten#0", "i/ten", keyed),
 					does("back#0", "i/back", keyed, undoes("ten#0"), func(r *Record) { r.Status = StatusFailed })}, []string{"g2/ten#0"}},
 			} {
