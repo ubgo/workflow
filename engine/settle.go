@@ -69,8 +69,8 @@ func (p *pass) settleEnd(ctx context.Context, res journal.PassResult, set journa
 	return p.outcome(res, set, cs, stopped)
 }
 
-// slowPut is a Put that was too big for its time.
-type slowPut struct {
+// slowWrite is a Put that was too big for its time.
+type slowWrite struct {
 	err  error
 	call string // the call whose result it had, "" for none: a reset starts from it by default
 }

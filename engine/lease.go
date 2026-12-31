@@ -98,7 +98,7 @@ type leasedJournal struct {
 func (j leasedJournal) Put(ctx context.Context, run journal.RunID, lease journal.Lease, recs ...journal.Record) error {
 	err := j.bounding.Put(ctx, run, lease, recs...)
 	if errors.Is(err, journal.ErrTooSlow) {
-		j.p.slow.Store(&slowPut{err, actionSaved(recs)})
+		j.p.slow.Store(&slowWrite{err, actionSaved(recs)})
 	}
 	return err
 }

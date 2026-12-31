@@ -24,7 +24,7 @@ type pass struct {
 	sent  time.Time // when the claim that leased it was sent
 	lease *keeper   // renews its lease until the pass is over
 	body  bodyState
-	slow  atomic.Pointer[slowPut] // a Put that was too big for its time; nil: none
+	slow  atomic.Pointer[slowWrite] // a Put that was too big for its time; nil: none
 }
 
 // bodyState is what a give-back says of the body, in the words of Settlement.
