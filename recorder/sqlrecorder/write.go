@@ -85,7 +85,7 @@ func (s *Store) lockRunless(ctx context.Context, tx *dbconn.Conn, run workflow.R
 	if s.d.name != Postgres.name {
 		return nil
 	}
-	return s.pool.Advisory(ctx, tx, "calls:"+s.prefix+string(run))
+	return tx.Advisory(ctx, "calls:"+s.prefix+string(run))
 }
 
 // lockRunID locks a run row without reading it, and reports whether there is

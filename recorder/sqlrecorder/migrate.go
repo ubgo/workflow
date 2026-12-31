@@ -16,22 +16,7 @@ import (
 // change waits for the writes and reads under way for a moment at a time,
 // letting others pass in between, until ctx ends.
 func (s *Store) Migrate(ctx context.Context) error {
-	return s.pool.Again(ctx, "migrate", 0, dbconn.LockWait, func() error {
-		var stmts []string
-		look := func(ctx context.Context, c *dbconn.Conn) (err error) {
-			stmts, err = s.missing(ctx, c)
-			return err
-		}
-		if err := s.pool.Transact(ctx, dbconn.Reading, look); err != nil || len(stmts) == 0 {
-			return err
-		}
-		return s.pool.Transact(ctx, dbconn.Changing, func(ctx context.Context, c *dbconn.Conn) error {
-			if err := look(ctx, c); err != nil { // again: the holder before may have made it
-				return err
-			}
-			return c.All(ctx, stmts...)
-		})
-	})
+	return s.pool.Change(ctx, "migrate", s.missing)
 }
 
 // missing is the SQL that makes what the database lacks: tables, then the

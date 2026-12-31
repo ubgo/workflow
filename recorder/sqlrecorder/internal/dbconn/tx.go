@@ -12,12 +12,12 @@ import (
 )
 
 const (
-	// LockWait is the longest the database waits for one lock for this store.
+	// lockWait is the longest the database waits for one lock for this store.
 	// It gives up long before the store does, so a call whose ctx ended, or
 	// whose client is gone, leaves nothing behind that waits, and whoever
 	// queues behind a waiting ALTER TABLE goes on soon. The store then starts
 	// the transaction again, until its own time is over.
-	LockWait = time.Second
+	lockWait = time.Second
 
 	// silence is how long the database keeps a transaction whose client says
 	// nothing: one behind a dead network, which never closes the connection.
@@ -41,36 +41,66 @@ var errStale = errors.New("the connection had died in the pool")
 // Work is what a transaction does, on its connection and nothing else.
 type Work func(ctx context.Context, c *Conn) error
 
-// Purpose is what a transaction is for.
-type Purpose int
+// purpose is what a transaction is for.
+type purpose int
 
 const (
-	Reading  Purpose = iota // nothing is changed
-	Writing                 // rows
-	Changing                // the tables: Migrate, one at a time
+	reading  purpose = iota // nothing is changed
+	writing                 // rows
+	changing                // the tables: Migrate, one at a time
 )
 
 // Write runs fn in a transaction, started again after a failure, until the
 // store's write timeout. op names it in an error.
 func (p *Pool) Write(ctx context.Context, op string, fn Work) error {
-	return p.Bounded(ctx, op, Writing, fn)
+	return p.bounded(ctx, op, writing, fn)
 }
 
-func (p *Pool) Bounded(ctx context.Context, op string, what Purpose, fn Work) error {
+// Load reads within the write timeout: for what a write needs to know first.
+func (p *Pool) Load(ctx context.Context, op string, fn Work) error {
+	return p.bounded(ctx, op, reading, fn)
+}
+
+func (p *Pool) bounded(ctx context.Context, op string, what purpose, fn Work) error {
 	ctx, cancel := p.Limit(ctx)
 	defer cancel()
-	return p.Again(ctx, op, p.set.Retries, pauseMax, func() error { return p.Transact(ctx, what, fn) })
+	return p.again(ctx, op, p.set.Retries, pauseMax, func() error { return p.transact(ctx, what, fn) })
 }
 
-// Read is write for a transaction that changes nothing. None begins once
-// until ended, and one at work ends with ctx alone, since a search of a large
-// history may take long.
+// Read is Write for a transaction that changes nothing, without the write
+// timeout. None begins once until ended, and one at work ends with ctx alone,
+// since a search of a large history may take long.
 func (p *Pool) Read(ctx, until context.Context, op string, fn Work) error {
-	return p.Again(until, op, p.set.Retries, pauseMax, func() error {
-		return p.Transact(until, Reading, func(_ context.Context, c *Conn) error { return fn(ctx, c) })
+	return p.again(until, op, p.set.Retries, pauseMax, func() error {
+		return p.transact(until, reading, func(_ context.Context, c *Conn) error { return fn(ctx, c) })
 	})
 }
 
+// Change runs the statements that lacks says the tables need, one Change at a
+// time under one prefix (on SQLite, in one database). With nothing lacking it
+// only reads, and takes no lock. A change that lost a lock starts again, however
+// often, until ctx ends; any other failure ends it.
+func (p *Pool) Change(ctx context.Context, op string, lacks func(ctx context.Context, c *Conn) ([]string, error)) error {
+	return p.again(ctx, op, 0, lockWait, func() error {
+		var stmts []string
+		look := func(ctx context.Context, c *Conn) (err error) {
+			stmts, err = lacks(ctx, c)
+			return err
+		}
+		if err := p.transact(ctx, reading, look); err != nil || len(stmts) == 0 {
+			return err
+		}
+		return p.transact(ctx, changing, func(ctx context.Context, c *Conn) error {
+			if err := look(ctx, c); err != nil { // again: the holder before may have made it
+				return err
+			}
+			return c.all(ctx, stmts...)
+		})
+	})
+}
+
+// Limit is a ctx that ends the write timeout from now, if not before: for
+// several writes that share one timeout.
 func (p *Pool) Limit(ctx context.Context) (context.Context, context.CancelFunc) {
 	if p.set.Timeout == 0 {
 		return ctx, func() {}
@@ -99,10 +129,10 @@ func (p *Pool) Answers(ctx context.Context) bool {
 	return p.Read(ctx, ctx, "look for the database", func(context.Context, *Conn) error { return nil }) == nil
 }
 
-// Again calls fn until it works or ctx ends, with a random pause up to rest
+// again calls fn until it works or ctx ends, with a random pause up to rest
 // in between. Losing a lock to another writer may happen any number of
 // times; any other failure, retries times.
-func (p *Pool) Again(ctx context.Context, op string, retries int, rest time.Duration, fn func() error) error {
+func (p *Pool) again(ctx context.Context, op string, retries int, rest time.Duration, fn func() error) error {
 	for {
 		err := fn()
 		if err == nil {
@@ -124,12 +154,12 @@ func (p *Pool) Again(ctx context.Context, op string, retries int, rest time.Dura
 	}
 }
 
-// Transact is the one place this package takes a connection. It bounds what
+// transact is the one place this package takes a connection. It bounds what
 // the session may wait for (begin), runs fn between BEGIN and COMMIT, or
 // ROLLBACK when it only reads, puts the session back as the app had it, and
 // closes the connection for good when any of that is in doubt, so none goes
 // back to the pool with a transaction, a lock or a setting of ours.
-func (p *Pool) Transact(ctx context.Context, what Purpose, fn Work) error {
+func (p *Pool) transact(ctx context.Context, what purpose, fn Work) error {
 	sc, err := p.db.Conn(ctx)
 	if err != nil {
 		return err
@@ -140,7 +170,7 @@ func (p *Pool) Transact(ctx context.Context, what Purpose, fn Work) error {
 	if err == nil {
 		err = fn(ctx, c)
 	}
-	if err == nil && what != Reading {
+	if err == nil && what != reading {
 		err = c.commit(ctx)
 	}
 	end, cancel := context.WithTimeout(context.WithoutCancel(ctx), giveBack)

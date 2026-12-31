@@ -41,7 +41,7 @@ func (p *pruning) hand(ctx context.Context, ids []workflow.RunID) (map[workflow.
 	var runs []recorder.Run
 	if err := p.each(ctx, ids, func(ctx context.Context, id workflow.RunID) error {
 		var r recorder.Run
-		err := p.s.pool.Bounded(ctx, "load run "+string(id), dbconn.Reading, func(ctx context.Context, tx *dbconn.Conn) (err error) {
+		err := p.s.pool.Load(ctx, "load run "+string(id), func(ctx context.Context, tx *dbconn.Conn) (err error) {
 			r, err = p.s.run(ctx, tx, id)
 			return err
 		})

@@ -438,7 +438,7 @@ func TestMatrixHasEveryOperation(t *testing.T) {
 		t.Fatal(inner, err)
 	}
 	files = append(files, inner...)
-	re := regexp.MustCompile(`\.(Read|Write|Bounded|Again|find)\((?:(?:ctx|until), )+("([^"]*)"|\w+)`)
+	re := regexp.MustCompile(`\.(Read|Write|Load|Change|find)\((?:(?:ctx|until), )+("([^"]*)"|\w+)`)
 	var found, rows []string
 	for _, f := range files {
 		src, err := os.ReadFile(f)

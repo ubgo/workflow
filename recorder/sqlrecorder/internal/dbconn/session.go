@@ -15,7 +15,7 @@ import (
 var errHeld = errors.New("another Migrate is at work")
 
 // begin starts a transaction whose session waits for a lock no longer than
-// LockWait and for its client no longer than silence, neither longer than
+// lockWait and for its client no longer than silence, neither longer than
 // the write timeout, whatever limits the app gave it. restore puts the
 // session back; it is to be called whatever begin returned.
 //
@@ -23,8 +23,8 @@ var errHeld = errors.New("another Migrate is at work")
 // committed when it starts, so what is read after a lock is never older than
 // the lock, and a locking read that finds no row locks nothing (under MySQL's
 // REPEATABLE READ it locks the gap, and writers of different runs deadlock).
-func (p *Pool) begin(ctx context.Context, c *Conn, what Purpose) (restore func(ctx context.Context) error, err error) {
-	wait, quiet := LockWait, silence
+func (p *Pool) begin(ctx context.Context, c *Conn, what purpose) (restore func(ctx context.Context) error, err error) {
+	wait, quiet := lockWait, silence
 	if p.set.Timeout > 0 {
 		wait, quiet = max(min(wait, p.set.Timeout), time.Millisecond), max(min(quiet, p.set.Timeout), time.Millisecond) // 0 is no bound
 	}
@@ -35,35 +35,35 @@ func (p *Pool) begin(ctx context.Context, c *Conn, what Purpose) (restore func(c
 		return p.beginMySQL(ctx, c, what, wait, quiet)
 	}
 	begin := "BEGIN"
-	if what != Reading {
+	if what != reading {
 		begin = "BEGIN IMMEDIATE" // one transaction writes at a time, from its start
 	}
 	var busy int64
 	if err := c.Row(ctx, "PRAGMA busy_timeout").Scan(&busy); err != nil {
 		return func(context.Context) error { return nil }, err
 	}
-	return func(ctx context.Context) error { return c.All(ctx, fmt.Sprintf("PRAGMA busy_timeout = %d", busy)) },
-		c.All(ctx, fmt.Sprintf("PRAGMA busy_timeout = %d", wait.Milliseconds()), begin)
+	return func(ctx context.Context) error { return c.all(ctx, fmt.Sprintf("PRAGMA busy_timeout = %d", busy)) },
+		c.all(ctx, fmt.Sprintf("PRAGMA busy_timeout = %d", wait.Milliseconds()), begin)
 }
 
 // beginPostgres needs no restore: SET LOCAL ends with the transaction. The
 // settings an older server lacks are left out; tcp_user_timeout ends a
 // session whose client does not take an answer.
-func (p *Pool) beginPostgres(ctx context.Context, c *Conn, what Purpose, wait, quiet time.Duration) error {
+func (p *Pool) beginPostgres(ctx context.Context, c *Conn, what purpose, wait, quiet time.Duration) error {
 	total := int64(0) // none
-	if what == Writing && p.set.Timeout > 0 {
+	if what == writing && p.set.Timeout > 0 {
 		total = max(1, p.set.Timeout.Milliseconds())
 	}
-	err := c.All(ctx, fmt.Sprintf("BEGIN ISOLATION LEVEL READ COMMITTED; SET LOCAL lock_timeout = %d; SET LOCAL statement_timeout = %d; "+
+	err := c.all(ctx, fmt.Sprintf("BEGIN ISOLATION LEVEL READ COMMITTED; SET LOCAL lock_timeout = %d; SET LOCAL statement_timeout = %d; "+
 		"SET LOCAL idle_in_transaction_session_timeout = %d; SELECT set_config(n, v, true) FROM (VALUES ('tcp_user_timeout', '%[3]d'), "+
 		"('transaction_timeout', '0')) s (n, v) WHERE current_setting(n, true) IS NOT NULL", wait.Milliseconds(), total, quiet.Milliseconds()))
-	if err != nil || what != Changing {
+	if err != nil || what != changing {
 		return err
 	}
-	return p.Advisory(ctx, c, "migrate:"+p.set.Prefix)
+	return c.Advisory(ctx, "migrate:"+p.set.Prefix)
 }
 
-func (p *Pool) beginMySQL(ctx context.Context, c *Conn, what Purpose, wait, quiet time.Duration) (restore func(ctx context.Context) error, err error) {
+func (p *Pool) beginMySQL(ctx context.Context, c *Conn, what purpose, wait, quiet time.Duration) (restore func(ctx context.Context) error, err error) {
 	// Named locks belong to the server, not to one of its databases. This
 	// one is the session's: a schema change ends a transaction.
 	lock := "CONCAT('sqlrecorder:', LEFT(SHA2(CONCAT(DATABASE(), '/" + p.set.Prefix + "'), 256), 40))"
@@ -81,20 +81,20 @@ func (p *Pool) beginMySQL(ctx context.Context, c *Conn, what Purpose, wait, quie
 		back += fmt.Sprintf("SESSION %s = @sqlrecorder_%[1]s, ", v.name)
 	}
 	// with autocommit off the app's last read left a transaction open
-	if err := c.All(ctx, "ROLLBACK", keep+set); err != nil {
+	if err := c.all(ctx, "ROLLBACK", keep+set); err != nil {
 		return func(context.Context) error { return err }, err // what is set is unknown: the connection is closed
 	}
 	restore = func(ctx context.Context) error {
-		if err := c.All(ctx, strings.TrimSuffix(back, ", ")); err != nil || what != Changing {
+		if err := c.all(ctx, strings.TrimSuffix(back, ", ")); err != nil || what != changing {
 			return err
 		}
-		return c.All(ctx, "DO RELEASE_LOCK("+lock+")")
+		return c.all(ctx, "DO RELEASE_LOCK("+lock+")")
 	}
-	if err := c.All(ctx, "START TRANSACTION"); err != nil || what == Reading {
+	if err := c.all(ctx, "START TRANSACTION"); err != nil || what == reading {
 		return restore, err
 	}
-	if what == Writing {
-		return restore, c.All(ctx, p.set.OpenTables)
+	if what == writing {
+		return restore, c.all(ctx, p.set.OpenTables)
 	}
 	var got sql.NullInt64 // 1: held, 0: the wait is over, NULL: an error
 	if err := c.Row(ctx, fmt.Sprintf("SELECT GET_LOCK(%s, %d)", lock, seconds(wait))).Scan(&got); err != nil {
@@ -108,7 +108,7 @@ func (p *Pool) beginMySQL(ctx context.Context, c *Conn, what Purpose, wait, quie
 
 // Advisory takes a lock of Postgres that is no row's, until the transaction
 // ends.
-func (p *Pool) Advisory(ctx context.Context, c *Conn, name string) error {
+func (c *Conn) Advisory(ctx context.Context, name string) error {
 	h := sha256.Sum256([]byte("sqlrecorder:" + name))
 	_, err := c.Do(ctx, "SELECT pg_advisory_xact_lock(?)", int64(binary.BigEndian.Uint64(h[:8])))
 	return err

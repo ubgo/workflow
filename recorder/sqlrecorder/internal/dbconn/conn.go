@@ -19,6 +19,7 @@ type Conn struct {
 	doubt bool // or may be
 }
 
+// Scanner is a row, to be read once.
 type Scanner interface{ Scan(dest ...any) error }
 
 // refused is the row of a query that never began.
@@ -26,6 +27,7 @@ type refused struct{ error }
 
 func (r refused) Scan(...any) error { return r.error }
 
+// Do runs a statement that returns no rows.
 func (c *Conn) Do(ctx context.Context, q string, args ...any) (sql.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -35,8 +37,8 @@ func (c *Conn) Do(ctx context.Context, q string, args ...any) (sql.Result, error
 	return res, err
 }
 
-// All runs statements that take no argument.
-func (c *Conn) All(ctx context.Context, stmts ...string) error {
+// all runs statements that take no argument.
+func (c *Conn) all(ctx context.Context, stmts ...string) error {
 	for _, q := range stmts {
 		if _, err := c.Do(ctx, q); err != nil {
 			return err
@@ -100,7 +102,7 @@ func (c *Conn) commit(ctx context.Context) error {
 
 // rollback ends a transaction that failed, or never began.
 func (c *Conn) rollback(ctx context.Context) error {
-	err := c.All(ctx, "ROLLBACK")
+	err := c.all(ctx, "ROLLBACK")
 	if err != nil && strings.Contains(err.Error(), "no transaction is active") {
 		return nil // SQLite's word for it; the others say nothing
 	}
@@ -109,7 +111,7 @@ func (c *Conn) rollback(ctx context.Context) error {
 
 // uncut is the ctx a statement runs with: on SQLite one that does not end.
 // What it would cut short is a short step on a local file, whose waits
-// LockWait bounds, and drivers have left a statement open, or the database
+// lockWait bounds, and drivers have left a statement open, or the database
 // locked, after an interrupt.
 func (c *Conn) uncut(ctx context.Context) context.Context {
 	if c.set.Dialect == SQLite {
