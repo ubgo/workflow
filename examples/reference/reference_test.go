@@ -371,7 +371,7 @@ func TestTheNightsOnAWorker(t *testing.T) {
 			t.Fatal(err)
 		}
 		did := slices.Sorted(slices.Values(s.Done))
-		if want := []string{"reports.summary {2026-03-03 1 0}", "reports.upload 2026-03-02"}; !slices.Equal(did, want) {
+		if want := []string{"reports.summary {2026-03-03 1 0 []}", "reports.upload 2026-03-02"}; !slices.Equal(did, want) {
 			t.Fatalf("the night did %q, want %q", did, want)
 		}
 	})
