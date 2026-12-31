@@ -205,6 +205,10 @@ func (b *Backend) leaseRun(x *sqlTx, id workflow.RunID, req backend.ClaimRequest
 // an app's transaction with a SkipWhenFull start may hold the row for as long as the
 // app likes, and a claim that waited for it would keep the runs of every other key
 // waiting. No key ("") and a key without a row are held by nobody.
+//
+// It takes the rows in the order of the runs, not of the hashes as every other write
+// does. That is safe while a claim notes no limit key it did not ask for here: its save
+// then finds each one locked already, and waits for none.
 func (x *sqlTx) heldElsewhere(hash string) (bool, error) {
 	if hash == "" || !x.s.pg() {
 		return false, nil
