@@ -274,6 +274,21 @@ func refundAloneCases() (cases []suiteCase) {
 	return cases
 }
 
+// wantTakenEnd checks why the refund flow kid cannot be reset, when the plan said
+// planned. The provider knows the key of its refund, so nothing would be given
+// back twice. Only the order's Call, which has the end of this run, is in the way,
+// and the reset says the same.
+func wantTakenEnd(s *suite, kid string, planned error) {
+	refused := s.reset(kid, journal.ResetRequest{From: "send#0"})
+	forward := errors.As(planned, new(*journal.ForwardError))
+	if forward || !errors.Is(planned, workflow.ErrMisuse) || !strings.Contains(planned.Error(), "run o took the end") {
+		s.Fatalf("the plan says %v, want it to say who took the end", planned)
+	}
+	if refused == nil || refused.Error() != planned.Error() {
+		s.Fatalf("the reset says %v, want what the plan says: %v", refused, planned)
+	}
+}
+
 func refundAskedAloneGivesBackOnce(s *suite, keyed bool) {
 	back := workflow.Define("giveback", func(ctx workflow.Ctx, in string) (string, error) {
 		return do(ctx, "send", action{s.world, "refund", keyed}, in)
@@ -289,7 +304,7 @@ func refundAskedAloneGivesBackOnce(s *suite, keyed bool) {
 	s.equal("it is part of a compensation", s.view(kid).Parent.Undoing, true)
 	_, err := journal.PlanReset(s.view(kid), journal.ResetRequest{From: "send#0"}, s.read)
 	if keyed {
-		s.equal("the plan", err, error(nil))
+		wantTakenEnd(s, kid, err)
 	} else if !errors.As(err, new(*journal.ForwardError)) || !strings.Contains(err.Error(), "heck the provider") {
 		s.Fatalf("the plan: %v", err)
 	}
