@@ -35,7 +35,7 @@ func (h *handler[P]) uiRedirect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	loc := "ui/"
-	if c, _ := r.Context().Value(callKey[P]{}).(*call[P]); c != nil && c.bare {
+	if h.callOf(r).bare {
 		loc = bareUILocation(r.RequestURI)
 	}
 	w.Header().Set("Cache-Control", "no-store")

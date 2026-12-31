@@ -98,9 +98,7 @@ func (h *handler[P]) prune(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := h.a.pruneChecked(r.Context(), b.Before, b.Limit, b.DryRun, h.cfg.prune, h.keep(r))
 	if errors.Is(err, errPruneHidden) {
-		if c, _ := r.Context().Value(callKey[P]{}).(*call[P]); c != nil {
-			c.err = err.Error()
-		}
+		h.recordError(r, err)
 		writeError(w, http.StatusForbidden, CodeForbidden, err.Error())
 		return
 	}

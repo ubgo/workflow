@@ -123,7 +123,11 @@ func NewHandler[P any](a *Admin, auth Auth[P], opts ...HandlerOption) (http.Hand
 
 // call is one request's state: who, and what Authorize was asked.
 type call[P any] struct {
-	who     P
+	who P
+	// identified is set once Identify named who. Without it nobody asked:
+	// Authorize is not called, and the audit entry has a nil Who.
+	identified bool
+
 	action  Action
 	res     Resource
 	allowed bool
@@ -132,12 +136,21 @@ type call[P any] struct {
 	// with http.StripPrefix on a prefix without a trailing slash and was
 	// asked for the prefix itself ("/admin").
 	bare bool
-	// anon is set on a write refused before Identify answered: its audit
-	// entry has a nil Who.
-	anon bool
 }
 
 type callKey[P any] struct{}
+
+// callOf is the state of r's call. A request that did not come through
+// ServeHTTP has none, so it gets one that names nobody.
+func (h *handler[P]) callOf(r *http.Request) *call[P] {
+	if c, ok := r.Context().Value(callKey[P]{}).(*call[P]); ok {
+		return c
+	}
+	return &call[P]{}
+}
+
+// recordError keeps an operation's error for the audit.
+func (h *handler[P]) recordError(r *http.Request, err error) { h.callOf(r).err = err.Error() }
 
 // ServeHTTP is the gate: closed without Auth, 401 without an identity, 415
 // for a write that is not JSON; then the routes.
@@ -146,7 +159,7 @@ func (h *handler[P]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if h.auth.Identify == nil || h.auth.Authorize == nil {
 		writeError(w, http.StatusForbidden, CodeForbidden, "the admin API is closed: Auth.Identify and Auth.Authorize are not set")
 		if write {
-			h.audit(r, &call[P]{anon: true, err: "the admin API is closed"}, http.StatusForbidden)
+			h.audit(r, &call[P]{err: "the admin API is closed"}, http.StatusForbidden)
 		}
 		return
 	}
@@ -162,7 +175,7 @@ func (h *handler[P]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusUnauthorized, CodeUnauthorized, "authentication required")
 		if write {
-			h.audit(r, &call[P]{anon: true, err: "no identity: " + err.Error()}, http.StatusUnauthorized)
+			h.audit(r, &call[P]{err: "no identity: " + err.Error()}, http.StatusUnauthorized)
 		}
 		return
 	}
@@ -170,12 +183,12 @@ func (h *handler[P]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if r.Method != http.MethodDelete && (err != nil || mt != "application/json") {
 			writeError(w, http.StatusUnsupportedMediaType, CodeMediaType, "writes need Content-Type: application/json")
-			h.audit(r, &call[P]{who: who, err: "not JSON"}, http.StatusUnsupportedMediaType)
+			h.audit(r, &call[P]{who: who, identified: true, err: "not JSON"}, http.StatusUnsupportedMediaType)
 			return
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, h.cfg.maxBody)
 	}
-	c := &call[P]{who: who}
+	c := &call[P]{who: who, identified: true}
 	if r.URL.Path == "" {
 		// ServeMux would answer an empty path with a redirect to "/", which
 		// leaves the mount; GET / answers it with a redirect to the UI
@@ -204,15 +217,10 @@ func (h *handler[P]) identify(r *http.Request) (who P, err error) {
 
 // authorize asks Authorize; on refusal it answers 403 and returns false.
 func (h *handler[P]) authorize(w http.ResponseWriter, r *http.Request, action Action, res Resource) bool {
-	c, _ := r.Context().Value(callKey[P]{}).(*call[P])
-	if c == nil { // unreachable: the gate sets it
-		writeError(w, http.StatusForbidden, CodeForbidden, "not allowed")
-		return false
-	}
+	c := h.callOf(r)
 	c.action, c.res = action, res
-	err := h.callAuthorize(r, c.who, action, res)
-	if err != nil {
-		c.err = err.Error()
+	if err := h.callAuthorize(r, c, action, res); err != nil {
+		h.recordError(r, err)
 		writeError(w, http.StatusForbidden, CodeForbidden, "not allowed: "+string(action))
 		return false
 	}
@@ -220,39 +228,37 @@ func (h *handler[P]) authorize(w http.ResponseWriter, r *http.Request, action Ac
 	return true
 }
 
-// callAuthorize runs Authorize, a panic counting as a refusal.
-func (h *handler[P]) callAuthorize(r *http.Request, who P, action Action, res Resource) (err error) {
+// callAuthorize runs Authorize, a panic counting as a refusal. A call that
+// names nobody is refused here, without asking.
+func (h *handler[P]) callAuthorize(r *http.Request, c *call[P], action Action, res Resource) (err error) {
+	if !c.identified {
+		return errors.New("admin: the request has no caller")
+	}
 	defer func() {
 		if p := recover(); p != nil {
 			h.cfg.log.Error("admin: Authorize panicked", "action", string(action), "panic", fmt.Sprint(p))
 			err = errors.New("admin: Authorize panicked")
 		}
 	}()
-	return h.auth.Authorize(r.Context(), Request[P]{Who: who, Action: action, Resource: res, HTTP: r})
+	return h.auth.Authorize(r.Context(), Request[P]{Who: c.who, Action: action, Resource: res, HTTP: r})
 }
 
 // isAllowed asks Authorize about a second action of the same call, one that only
 // decides what the answer shows: a refusal is not written or audited.
 func (h *handler[P]) isAllowed(r *http.Request, action Action, res Resource) bool {
-	c, _ := r.Context().Value(callKey[P]{}).(*call[P])
-	if c == nil {
-		return false
-	}
-	return h.callAuthorize(r, c.who, action, res) == nil
+	return h.callAuthorize(r, h.callOf(r), action, res) == nil
 }
 
 // callerName is the caller's name for a version log.
 func (h *handler[P]) callerName(r *http.Request) string {
-	c, _ := r.Context().Value(callKey[P]{}).(*call[P])
-	if c == nil || h.auth.Name == nil {
+	if h.auth.Name == nil {
 		return "admin"
 	}
-	return h.auth.Name(c.who)
+	return h.auth.Name(h.callOf(r).who)
 }
 
 // recordAllowed records, for the audit, an action Authorize allowed through isAllowed.
 func (h *handler[P]) recordAllowed(r *http.Request, action Action, res Resource) {
-	if c, _ := r.Context().Value(callKey[P]{}).(*call[P]); c != nil {
-		c.action, c.res, c.allowed = action, res, true
-	}
+	c := h.callOf(r)
+	c.action, c.res, c.allowed = action, res, true
 }

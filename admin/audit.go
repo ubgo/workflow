@@ -27,9 +27,9 @@ func (h *handler[P]) audit(r *http.Request, c *call[P], status int) {
 	if h.cfg.audit == nil {
 		return
 	}
-	var who any = c.who
-	if c.anon {
-		who = nil
+	var who any
+	if c.identified {
+		who = c.who
 	}
 	h.cfg.audit(r.Context(), AuditEntry{At: h.cfg.clock.Now(), Who: who, Method: r.Method, Path: r.URL.Path,
 		Action: c.action, Resource: c.res, Allowed: c.allowed, Status: status, Err: c.err})

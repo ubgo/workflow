@@ -40,9 +40,7 @@ func (h *handler[P]) fail(w http.ResponseWriter, r *http.Request, err error) {
 // failWith is fail with extra fields in the error body (a bulk action's
 // counts so far).
 func (h *handler[P]) failWith(w http.ResponseWriter, r *http.Request, err error, extra *Bulk) {
-	if c, _ := r.Context().Value(callKey[P]{}).(*call[P]); c != nil {
-		c.err = err.Error()
-	}
+	h.recordError(r, err)
 	status, code := classify(err)
 	msg := "internal error"
 	if status == http.StatusInternalServerError {
@@ -68,9 +66,8 @@ func (h *handler[P]) failWith(w http.ResponseWriter, r *http.Request, err error,
 // notFound answers a run that does not exist or that the caller may not
 // see, alike; why goes to the audit only.
 func (h *handler[P]) notFound(w http.ResponseWriter, r *http.Request, action Action, res Resource, why string) {
-	if c, _ := r.Context().Value(callKey[P]{}).(*call[P]); c != nil {
-		c.action, c.res, c.err = action, res, why
-	}
+	c := h.callOf(r)
+	c.action, c.res, c.err = action, res, why
 	writeError(w, http.StatusNotFound, CodeNotFound, notFoundMessage)
 }
 
