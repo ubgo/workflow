@@ -36,8 +36,9 @@
 //     "~body" is work that a flow did outside any saved call.
 //   - workflow.ErrMisuse: the run has not stopped, it was a dry run, two actions
 //     have one name, or a run moved while it was undone. It is also the answer for
-//     a child run of which a run above it may have given something back: undo the
-//     topmost run.
+//     a run that a compensation made, or that is under one: what gives back is
+//     never undone. And for a child run of which a run above it may have given
+//     something back: undo the topmost run.
 //   - Any other error is from the store, or the error of an Undo that failed.
 //     Result.Undone lists what was undone before it.
 //
