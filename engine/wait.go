@@ -18,6 +18,9 @@ import (
 // but not its history (engine/history reads that). A ref with an id names the
 // run; one with a flow and a key names the run that holds the key now. It
 // returns ErrNotFound when there is none, and ErrMisuse for a ref with neither.
+//
+// Of a run that was pruned and whose key is kept, only that key is left: the row then
+// has the ID, the Flow, the Key, the InputFP and the last Status, and an empty Instance.
 func (e *Engine) Get(ctx context.Context, ref workflow.RunRef) (backend.RunRow, error) {
 	return lookup.Run(ctx, e.be, ref)
 }
@@ -25,7 +28,8 @@ func (e *Engine) Get(ctx context.Context, ref workflow.RunRef) (backend.RunRow, 
 // Info reads what the app may want to show of a run: its status, what it waits
 // for and until when, its progress and its times. It returns ErrNotFound when
 // there is no such run. limits.WaitOf says who holds a limit that the run waits
-// for.
+// for. Of a pruned run whose key is kept it has the Ref, the Flow and the last Status
+// alone, and Instance is empty (Get).
 //
 // The progress is opened through the engine's Codec, as a result is. When that does
 // not work, since a key is missing or a key service is away, Progress is nil and the

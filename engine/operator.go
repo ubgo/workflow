@@ -232,8 +232,12 @@ func prunedRun(row backend.RunRow) error {
 // Give the Next of a page as After of the next query; it is empty on the last
 // page. A child that failed is among the failed runs only until its parent ends:
 // then it is cancelled, with its error kept, unless it is detached (see
-// [workflow.Group.Done]). It returns ErrUnsupported when the backend cannot query
-// (backend.CapQuery).
+// [workflow.Group.Done]). Until then it stands beside its parent, also when the parent
+// has used its failure already. Such a child is repaired through the parent
+// (RunRow.Parent): Resume and Reset of the child alone are refused, and the error names
+// the call to reset the parent from.
+//
+// It returns ErrUnsupported when the backend cannot query (backend.CapQuery).
 func (e *Engine) Query(ctx context.Context, q backend.RunQuery) (backend.RunPage, error) {
 	qr, err := backend.As[backend.Querier](e.be, backend.CapQuery)
 	if err != nil {

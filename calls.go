@@ -181,6 +181,11 @@ func (w *work[T]) settings(ctx Ctx, opts []CallOption) error {
 // the input, decoded from its JSON on every try: what it changes stays in it. A
 // worker that dies in the middle leaves the call to run again, so an action
 // whose effect must not repeat sends CallKey to its provider.
+//
+// When the pass ends during the call, since the worker stops, the run is cancelled or
+// the next try comes later, Do does not return: the body ends there, its defers run,
+// and a later pass, if one comes, calls Do again. So every error that the body gets is
+// the outcome of the call. The other saved calls do the same.
 func Do[In, Out any](ctx Ctx, id string, a Action[In, Out], in In, opts ...CallOption) (Out, error) {
 	var zero Out
 	if err := callTypes(id, reflect.TypeFor[In](), reflect.TypeFor[Out]()); err != nil {

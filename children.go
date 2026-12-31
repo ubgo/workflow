@@ -361,7 +361,10 @@ type ChildResult[Out any] struct {
 	Ref    RunRef    // the child's run
 	Status RunStatus // done, failed or cancelled
 	Out    Out       // when done
-	Err    string    // when failed
+	// Err is the text of the child's failure, when failed. It is no error value, so a
+	// parent that must tell a refusal from an outage lets the child return the refusal
+	// as its result, or uses Call, whose error works with errors.Is and IsPermanent.
+	Err string
 }
 
 // Size is the number of children.
@@ -406,7 +409,7 @@ func (g Group[Out]) Done() Signal[GroupResult[Out]] {
 }
 
 // Ended is the signal sent once per child as it ends, the earliest first, when
-// the Spawn has ReportEach. Without it a wait on Ended is refused.
+// the Spawn has ReportEach. Without it a wait on Ended is refused. It needs no Accepts.
 func (g Group[Out]) Ended() Signal[ChildResult[Out]] {
 	s := Signal[ChildResult[Out]]{name: g.at.EndedSignal(), internal: true, decode: func(p *pass, b []byte) (ChildResult[Out], error) {
 		var e journal.ChildEnd
