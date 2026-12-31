@@ -126,6 +126,10 @@ func inTest() bool { return flag.Lookup("test.v") != nil }
 // A sleep holds the calling goroutine, unless the run has a Store: then it
 // parks, and a later RunInline with its id continues it. A retry's backoff is
 // always waited for.
+//
+// When ctx ends, the pass stops, and the run still saves where it stands: that write
+// does not end with ctx. So on a store that does not answer RunInline does not return
+// either; a database driver with a time limit of its own ends it.
 func RunInline[In, Out any](ctx context.Context, fl Flow[In, Out], in In, opts ...InlineOption) (Out, error) {
 	var zero Out
 	r := &inlineRun{clock: clock.Real{}, codec: jsonCodec{}}
