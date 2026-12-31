@@ -1,8 +1,3 @@
-// Package clock is the time source every scheduling decision reads. Logic
-// in this module never calls time.Now or time.NewTimer: it takes a Clock,
-// so production passes Real and tests pass a Fake that moves only when told
-// to, which makes "sleep three days" run in microseconds and makes every
-// run repeatable.
 package clock
 
 import (
