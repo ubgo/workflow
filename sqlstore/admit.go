@@ -52,14 +52,31 @@ func (b *Backend) Admit(ctx context.Context, a backend.Admission) (ok bool, cs [
 		}
 		if a.Pin != 0 && a.Pin != st.Pin { // moved since its claim: the keys are of the body it left, and stay stale
 			x.passWake(x.rows[a.Run])
-		} else if ok, err = x.admit(a); err != nil || ok {
-			return err
+		} else {
+			if err := x.lockAbove(st); err != nil {
+				return err
+			}
+			if ok, err = x.admit(a); err != nil || ok {
+				return err
+			}
 		}
 		cs, err = b.settle(x, a.Lease, journal.Settlement{Run: a.Run, Abandon: true, Unbegun: true})
 		return err
 	})
 	cs, err = committed(cs, err)
 	return ok && err == nil, cs, err
+}
+
+// lockAbove locks the parent of a run that was asked to cancel, with the group rows its
+// end goes to: refused, the run ends here, and limits come after the tree (lockorder.go).
+func (x *sqlTx) lockAbove(st *journal.RunState) error {
+	if !st.CancelAsked || st.Parent == nil {
+		return nil
+	}
+	if err := x.lockParentGroup(st); err != nil {
+		return err
+	}
+	return x.lockRuns([]journal.RunID{st.Parent.Run})
 }
 
 // admit is Admit inside its transaction; false when the run now waits for a key.
@@ -355,6 +372,65 @@ func (x *sqlTx) rename(run journal.RunID, named map[string]*runLimit, keys []jou
 	return named, nil
 }
 
+// lockSkipped locks the rows of the SkipWhenFull keys the runs of one call name, when
+// they are more than one, in the order of the keys' hashes, as every write does:
+// skipWhenFull goes by the order of the code, run by run. A run whose key names one that
+// is there asks for no limit, so its keys are left out. One made meanwhile costs a lock
+// too many, no more.
+func (x *sqlTx) lockSkipped(runs []backend.NewRun) error {
+	if !x.s.pg() {
+		return nil // one writer at a time
+	}
+	skips := func(nr backend.NewRun) bool {
+		return slices.ContainsFunc(nr.Limits, func(k journal.LimitKey) bool { return k.SkipWhenFull })
+	}
+	keys := func(there map[string]bool) map[string]journal.LimitKey {
+		out := map[string]journal.LimitKey{}
+		for _, nr := range runs {
+			if nr.Key != "" && there[hashKey(nr.Flow, nr.Key)] {
+				continue
+			}
+			for _, k := range nr.Limits {
+				h := hashKey(k.Key)
+				if _, ok := out[h]; k.SkipWhenFull && !ok { // a key's first row has the maximum of the first run that names it
+					out[h] = k
+				}
+			}
+		}
+		return out
+	}
+	if len(keys(nil)) < 2 {
+		return nil
+	}
+	var named []string
+	for _, nr := range runs {
+		if nr.Key != "" && skips(nr) {
+			named = append(named, hashKey(nr.Flow, nr.Key))
+		}
+	}
+	there := map[string]bool{}
+	for part := range slices.Chunk(named, lockChunk) {
+		got, err := x.strings("SELECT key_hash FROM {runs} WHERE key_hash IN ("+marks(len(part))+")", stringArgs(part)...)
+		if err != nil {
+			return err
+		}
+		for _, h := range got {
+			there[h] = true
+		}
+	}
+	x.skipRows = map[string]limitRow{}
+	want := keys(there)
+	for _, h := range slices.Sorted(maps.Keys(want)) {
+		k := want[h]
+		r, err := x.lockLimitKeepingCap(k.Key, limitCap{max: backend.MaxRuns(k.Max), byCode: true})
+		if err != nil {
+			return err
+		}
+		x.skipRows[h] = r
+	}
+	return nil
+}
+
 // skipWhenFull refuses a new run with ErrSkipped when a SkipWhenFull key it names is
 // full: its queued, running and holding runs fill the stored cap, or the key's
 // LimitBy maximum when none is stored. The key's row is locked first, so starts
@@ -364,9 +440,12 @@ func (x *sqlTx) skipWhenFull(keys []journal.LimitKey) error {
 		if !k.SkipWhenFull {
 			continue
 		}
-		r, err := x.lockLimitKeepingCap(k.Key, limitCap{max: backend.MaxRuns(k.Max), byCode: true})
-		if err != nil {
-			return err
+		r, locked := x.skipRows[hashKey(k.Key)]
+		if !locked {
+			var err error
+			if r, err = x.lockLimitKeepingCap(k.Key, limitCap{max: backend.MaxRuns(k.Max), byCode: true}); err != nil {
+				return err
+			}
 		}
 		c, capped := r.max.N()
 		if !capped {

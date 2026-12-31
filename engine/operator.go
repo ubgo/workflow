@@ -400,8 +400,9 @@ func (e *Engine) Move(ctx context.Context, ref workflow.RunRef, version int) err
 // moves only runs that saved nothing yet, which fit every version. It returns
 // ErrMisuse for a version nobody serves, and for the version f names, where the
 // runs are already: they would match again after each call, and it would never
-// return 0. It returns ErrUnsupported when the backend cannot do it
-// (backend.CapMoveMatching).
+// return 0. A *backend.DamagedError beside the number names the runs that cannot be
+// read: they stay where they are, and stop no other. It returns ErrUnsupported when
+// the backend cannot do it (backend.CapMoveMatching).
 func (e *Engine) MoveMatching(ctx context.Context, f backend.MoveFilter, version, n int) (int, error) {
 	mv, err := backend.As[backend.BulkMover](e.be, backend.CapMoveMatching)
 	if err != nil {

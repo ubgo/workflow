@@ -46,6 +46,8 @@ type sqlTx struct {
 	// pausesHeld are the pause locks it has, shared. start is what openStart read.
 	pausesHeld map[string]bool
 	start      *startRead
+	// skipRows are the limit rows lockSkipped locked and read, by the key's hash.
+	skipRows map[string]limitRow
 }
 
 func newTx(ctx context.Context, s *Store, tx *sql.Tx) *sqlTx {

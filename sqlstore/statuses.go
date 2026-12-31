@@ -19,11 +19,6 @@ const (
 	stoppedStatuses = "('" + string(journal.RunDone) + "', '" + string(journal.RunCancelled) + "', '" +
 		string(journal.RunFailed) + "', '" + string(journal.RunChanged) + "')"
 
-	// runningOrEndedStatuses are of a run a hold passes over (holdDown): a worker
-	// has it, or nothing of it is left to run.
-	runningOrEndedStatuses = "('" + string(journal.RunRunning) + "', '" + string(journal.RunDone) + "', '" +
-		string(journal.RunCancelled) + "')"
-
 	// activeStatuses are of a run that is due, or has a worker.
 	activeStatuses = "('" + string(journal.RunQueued) + "', '" + string(journal.RunRunning) + "')"
 

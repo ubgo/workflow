@@ -19,6 +19,10 @@ import (
 //     part committed: a claim that is cut off keeps its progress, and the next goes on
 //     from there. It walks again until what is left is small.
 //
+//  5. A run that nobody can read is passed over. The others are cancelled, but not those
+//     above it: they wait, held down, and with them the dead run, until it can be read.
+//     A newer release may have written it, and would run it under a parent that ended.
+//
 // So runs are cancelled before the ones above them. That shows nowhere: no claim
 // takes the dead run, nor one held down. And it loses nothing: a worker that was only
 // slow, and renews now, can end the run in no way that keeps these.
@@ -30,6 +34,7 @@ type deadFamily struct {
 	other   map[string]bool // linked, but another call started them since: this end does not cancel them
 	changes []journal.Change
 	asked   int // runs a part cancelled, or asked to stop
+	bad     damagedRuns
 }
 
 // deadTree is what a walk without locks found below a dead run: the runs its end
@@ -67,8 +72,11 @@ func (f *deadFamily) end(ctx context.Context, spent func() bool) (done bool, err
 		if err != nil || t == nil {
 			return err == nil, err
 		}
-		if t.total <= deadPart && !t.moreBelow {
-			return f.endAll(ctx, t)
+		if t.total <= deadPart && !t.moreBelow && len(f.bad) == 0 {
+			done, err := f.endAll(ctx, t)
+			if !f.unread(err) {
+				return done, err
+			}
 		}
 		if err := f.holdDown(ctx, t); err != nil {
 			return false, err
@@ -86,9 +94,24 @@ func (f *deadFamily) end(ctx context.Context, spent func() bool) (done bool, err
 			}
 		}
 		if f.asked+len(f.other) == before {
+			if len(f.bad) > 0 {
+				return false, f.bad.err()
+			}
 			return false, errors.New("sqlstore: the runs below it change while they are cancelled")
 		}
 	}
+}
+
+// unread reports whether err is of a run that cannot be read, and notes that run.
+func (f *deadFamily) unread(err error) bool {
+	var bad *unreadableError
+	if !errors.As(err, &bad) {
+		return false
+	}
+	if !slices.ContainsFunc(f.bad, func(b *unreadableError) bool { return b.run == bad.run }) {
+		f.bad = append(f.bad, bad)
+	}
+	return true
 }
 
 // children are the runs a cancel of st goes on to (live), and the rest of its links
@@ -179,6 +202,10 @@ func (f *deadFamily) walk(ctx context.Context) (t *deadTree, err error) {
 					continue
 				}
 				st, err := x.Run(journal.RunID(id))
+				if f.unread(err) { // what is below it stays
+					leave[id] = true
+					continue
+				}
 				if err != nil {
 					return err
 				}
@@ -291,15 +318,7 @@ func (f *deadFamily) holdDown(ctx context.Context, t *deadTree) error {
 				if dead, err := f.dead(x); err != nil || !dead {
 					return err
 				}
-				ours, err := t.stillOurs(x, part)
-				if err != nil || len(ours) == 0 {
-					return err
-				}
-				_, err = x.exec(`UPDATE {runs}
-	SET dead_at = ?, claim_at = NULL, wake_at = NULL
-	WHERE id IN (`+marks(len(ours))+`) AND status NOT IN `+runningOrEndedStatuses+` AND pruned = 0`,
-					append([]any{int64(heldDown)}, stringArgs(ours)...)...)
-				return err
+				return f.hold(x, t, part)
 			})
 			if err != nil {
 				return err
@@ -309,19 +328,22 @@ func (f *deadFamily) holdDown(ctx context.Context, t *deadTree) error {
 	return nil
 }
 
-// stillOurs are those of the locked runs whose current attempt is of the call by
-// which the walk found them.
-func (t *deadTree) stillOurs(x *sqlTx, ids []string) (ours []string, err error) {
+// hold marks those of the locked runs whose current attempt is of the call by which the
+// walk found them. The save writes the mark with the rest of the row.
+func (f *deadFamily) hold(x *sqlTx, t *deadTree, ids []string) error {
 	for _, id := range ids {
 		st, err := x.Run(journal.RunID(id))
-		if err != nil {
-			return nil, err
+		if f.unread(err) {
+			continue
 		}
-		if st != nil && t.startedBy[id].started(st) {
-			ours = append(ours, id)
+		if err != nil {
+			return err
+		}
+		if st != nil && st.Status != journal.RunRunning && !st.Status.Ended() && t.startedBy[id].started(st) {
+			x.rows[st.Run].deadAt = heldDown
 		}
 	}
-	return ours, nil
+	return nil
 }
 
 // dead reports whether the family's run is still one a claim ends.
@@ -417,6 +439,9 @@ func (f *deadFamily) heldDownOf(x *sqlTx, runs []string) ([]string, error) {
 // call has it now, or it has live children. It writes into part what it did.
 func (f *deadFamily) endChild(x *sqlTx, part *partEnd, id string, from deadCall, now time.Time) error {
 	st, err := x.Run(journal.RunID(id))
+	if f.unread(err) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}

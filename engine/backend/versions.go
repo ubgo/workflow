@@ -43,7 +43,8 @@ type MoveFilter struct {
 // BulkMover is the interface of CapMoveMatching: Move for many runs.
 type BulkMover interface {
 	// MoveMatching pins up to n runs that match f and have not ended to another
-	// version, each as Mover.Move does, and returns how many.
+	// version, each as Mover.Move does, and returns how many. A *DamagedError beside
+	// the number names the runs it could not read, which stay as they are.
 	MoveMatching(ctx context.Context, f MoveFilter, version, n int) (int, error)
 }
 

@@ -290,3 +290,120 @@ func TestAnUnreadableRunStopsNoCancelOfOthers(t *testing.T) {
 		}
 	})
 }
+
+// TestADamagedRunStopsNoMoveOfTheOthers: one of three runs of a version cannot be
+// read. MoveMatching moves the two others, and its error names the damaged one.
+func TestADamagedRunStopsNoMoveOfTheOthers(t *testing.T) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
+		r := newRig(t, limited(t, time.Minute), e, clock.NewFake(time.Date(2026, 12, 31, 9, 0, 0, 0, time.UTC)))
+		ids := []workflow.RunID{r.create("plan"), r.create("plan"), r.create("plan")}
+		slices.Sort(ids)
+		r.spoil(ids[0])
+		n, err := r.be.MoveMatching(r.ctx, backend.MoveFilter{Flow: "plan", Pin: 1}, 2, 10)
+		if n != 2 {
+			t.Errorf("moved %d runs, want the 2 that can be read (%v)", n, err)
+		}
+		if err == nil || !strings.Contains(err.Error(), string(ids[0])) {
+			t.Errorf("the error %v does not name the damaged run %s", err, ids[0])
+		}
+		table := e.Table(r.loc, "runs")
+		if got := r.count("SELECT COUNT(*) FROM " + table + " WHERE pin = 2"); got != 2 {
+			t.Errorf("%d runs are pinned to version 2, want 2", got)
+		}
+	})
+}
+
+// TestADamagedWaiterHidesNoOtherKey: the first run that waits for one key cannot be
+// read. Waiters still lists the other key with its waiter.
+func TestADamagedWaiterHidesNoOtherKey(t *testing.T) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
+		r := newWakeRig(t, e)
+		r.holder("other", "plan") // of the key ws
+		r.create("other")
+		h := r.claim(1, "other")
+		if len(h) != 1 || !r.admit(h[0], "second") {
+			t.Fatal("the holder of the second key was not admitted")
+		}
+		bad := r.create("mid")
+		if cs := r.claim(1, "mid"); len(cs) != 1 || r.admit(cs[0], "second") {
+			t.Fatal("the waiter of the second key was not refused")
+		}
+		page, err := r.be.Query(r.ctx, backend.RunQuery{Flow: "plan"})
+		if err != nil || len(page.Runs) != 1 {
+			t.Fatalf("the waiter of ws: %d runs, %v", len(page.Runs), err)
+		}
+		want := page.Runs[0].ID
+		r.spoil(bad) // the keys are listed by hash, and that of "second" is before that of "ws"
+		rows, err := r.be.Waiters(r.ctx, "", 10)
+		if !slices.ContainsFunc(rows, func(w backend.RunRow) bool { return w.ID == want && w.FullKey == "ws" }) {
+			t.Fatalf("Waiters lists %d runs, %v; want the waiter of ws among them", len(rows), err)
+		}
+	})
+}
+
+// TestADamagedChildStopsNoCancelOfItsSiblings: the worker of a cancelled run died, and
+// one of the run's children cannot be read. The others are cancelled all the same, in a
+// small family and in a large one. The run itself ends once that child can be read.
+func TestADamagedChildStopsNoCancelOfItsSiblings(t *testing.T) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
+		for _, n := range []int{3, 250} {
+			r := newDeadRig(t, e)
+			top := r.running(nil)
+			kids := r.spawn(top, "m#0", n, nil)
+			r.die(top.Row.ID)
+			mend := r.spoiled(slices.Min(kids))
+			for range 3 {
+				r.other(0)
+				r.clk.Advance(2 * time.Minute)
+			}
+			if got := r.countRuns("status = 'cancelled'"); got != n-1 {
+				t.Errorf("%d of %d children are cancelled, want all but the damaged one", got, n)
+			}
+			if got := r.status(top.Row.ID); got != journal.RunRunning {
+				t.Errorf("the dead run is %s beside a child that nobody can read", got)
+			}
+			mend()
+			r.other(0)
+			if got := r.countRuns("status = 'cancelled'"); got != n+1 {
+				t.Errorf("%d runs are cancelled once the child can be read, want %d", got, n+1)
+			}
+		}
+	})
+}
+
+// spoiled is spoil with the way back.
+func (r *rig) spoiled(id workflow.RunID) (mend func()) {
+	r.t.Helper()
+	var state []byte
+	table := r.e.Table(r.loc, "runs")
+	if err := r.s.DB().QueryRowContext(r.ctx, "SELECT state FROM "+table+" WHERE id = "+ph(r.e, 1), string(id)).Scan(&state); err != nil {
+		r.t.Fatal(err)
+	}
+	r.spoil(id)
+	return func() {
+		r.t.Helper()
+		if _, err := r.s.DB().ExecContext(r.ctx, "UPDATE "+table+" SET state = "+ph(r.e, 1)+" WHERE id = "+ph(r.e, 2), state, string(id)); err != nil {
+			r.t.Fatal(err)
+		}
+	}
+}
+
+// TestADamagedHolderHidesNoOther: one of two runs with a slot of a key cannot be read.
+// Holders lists the other, and counts both.
+func TestADamagedHolderHidesNoOther(t *testing.T) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
+		r := newDeadRig(t, e)
+		if err := r.be.SetLimit(r.ctx, "ws", backend.MaxRuns(2)); err != nil {
+			t.Fatal(err)
+		}
+		a, b := r.running(nil), r.running(nil)
+		if !r.admit(a, "ws") || !r.admit(b, "ws") {
+			t.Fatal("two runs were not admitted under a limit of two")
+		}
+		r.spoil(a.Row.ID)
+		rows, total, err := r.be.Holders(r.ctx, "ws", 10)
+		if err != nil || total != 2 || len(rows) != 1 || rows[0].ID != b.Row.ID {
+			t.Errorf("Holders answers %d rows of %d, %v; want the good one of 2", len(rows), total, err)
+		}
+	})
+}

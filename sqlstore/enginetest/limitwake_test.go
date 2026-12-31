@@ -2,6 +2,7 @@ package enginetest_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"math"
 	"slices"
@@ -559,10 +560,7 @@ func TestHeldDownOnce(t *testing.T) {
 	r := newDeadRig(t, e)
 	top, mid, kids := r.between(450)
 	r.die(top.Row.ID)
-	first := string(slices.Min(kids)) // in the first part, so the family stays large
-	if _, err := r.s.DB().Exec("UPDATE "+r.loc+"runs SET state = $1 WHERE id = $2", []byte("{"), first); err != nil {
-		t.Fatal(err)
-	}
+	r.spoil(slices.Min(kids)) // so the family does not end
 	version := func() (v string) {
 		r.clk.Advance(2 * time.Minute)
 		r.other(0)
@@ -575,6 +573,28 @@ func TestHeldDownOnce(t *testing.T) {
 	}
 	if first, again := version(), version(); first != again {
 		t.Fatal("the next claim wrote the run between again")
+	}
+}
+
+// TestAHoldLasts (Postgres): the saved state of a run between was written in another
+// form, as an older release may, so the write that reads it writes it whole. The run is
+// held down all the same.
+func TestAHoldLasts(t *testing.T) {
+	r := newDeadRig(t, enginetest.PostgresOnly(t))
+	top, mid, kids := r.between(450)
+	r.die(top.Row.ID)
+	r.spoil(slices.Min(kids)) // so the family does not end
+	const wider = "SET state = convert_to(convert_from(state, 'UTF8') || ' ', 'UTF8') WHERE id = $1"
+	if _, err := r.s.DB().ExecContext(r.ctx, "UPDATE "+r.loc+"runs "+wider, string(mid)); err != nil {
+		t.Fatal(err)
+	}
+	r.other(0)
+	var dead sql.NullInt64
+	if err := r.s.DB().QueryRowContext(r.ctx, "SELECT dead_at FROM "+r.loc+"runs WHERE id = $1", string(mid)).Scan(&dead); err != nil {
+		t.Fatal(err)
+	}
+	if dead.Int64 != math.MaxInt64 {
+		t.Errorf("the run between is not held down: %v", dead)
 	}
 }
 

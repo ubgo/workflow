@@ -2,6 +2,7 @@ package sqlstore
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -61,18 +62,20 @@ func (x *sqlTx) unended(flow string, pin int, cond, after string, n int) ([]jour
 }
 
 // MoveMatching implements backend.BulkMover: up to n runs, by id, in one
-// transaction; none for an n of 0 or below.
+// transaction; none for an n of 0 or below. The runs it cannot read are told beside the
+// number, and stop none of the others.
 func (b *Backend) MoveMatching(ctx context.Context, f backend.MoveFilter, version, n int) (int, error) {
 	if n = backend.UpTo(n); n == 0 {
 		return 0, nil
 	}
 	moved := 0
+	var bad damagedRuns
 	noCalls := ""
 	if f.NoRecords {
 		noCalls = " AND calls = 0"
 	}
 	err := b.s.inTx(ctx, func(x *sqlTx) error {
-		moved = 0
+		moved, bad = 0, nil
 		// A run that changed since it was read is passed over, so read past it.
 		after := ""
 		for moved < n {
@@ -95,6 +98,10 @@ func (b *Backend) MoveMatching(ctx context.Context, f backend.MoveFilter, versio
 					break
 				}
 				st, err := x.Run(id)
+				if unread := (*unreadableError)(nil); errors.As(err, &unread) {
+					bad = append(bad, unread)
+					continue
+				}
 				if err != nil {
 					return err
 				}
@@ -109,5 +116,8 @@ func (b *Backend) MoveMatching(ctx context.Context, f backend.MoveFilter, versio
 		}
 		return nil
 	})
-	return moved, err
+	if err != nil {
+		return 0, err
+	}
+	return moved, bad.err()
 }

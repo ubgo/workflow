@@ -62,16 +62,18 @@ func (b *Backend) finishOthers(ctx context.Context) ([]journal.Change, error) {
 // nobody, its flow or queue paused. None of it may keep a worker from its own claims.
 //
 //  1. It takes the runs by moving their dead_at on, so each has one worker at a time.
-//  2. It ends each as Cancel does (dead_tree.go), for deadBudget in all.
-//  3. One that fails is logged, and found again when its new dead_at comes: its row is
-//     in other hands, nobody can read it, or the time ran out.
-//  4. One it did not get to is set back, for the next claim.
+//     That write waits for no row: not even for that of a limit key.
+//  2. It passes on the slots they were taken for, in a write of its own that may fail.
+//  3. It ends each as Cancel does (dead_tree.go), for deadBudget in all.
+//  4. One that fails is logged, and found again when its new dead_at comes: its row, or
+//     that of a limit key, is in other hands, nobody can read it, or the time ran out.
+//  5. One it did not get to is set back, for the next claim.
 
 // endDead ends runs that were asked to cancel and whose lease is over, and answers
 // the changes. An error is of taking them alone: one that cannot be ended is logged.
 func (b *Backend) endDead(ctx context.Context) ([]journal.Change, error) {
 	s := b.s
-	var ids []string
+	var ids, offered []string
 	err := s.inTxLane(ctx, laneClaim, func(x *sqlTx) error {
 		now, err := x.now()
 		if err != nil {
@@ -81,8 +83,11 @@ func (b *Backend) endDead(ctx context.Context) ([]journal.Change, error) {
 		if ids, err = x.strings(q, nanos(now), deadMax); err != nil {
 			return err
 		}
-		if err := x.leaveOffers(ids); err != nil {
-			return err
+		if len(ids) > 0 {
+			q := "SELECT id FROM {runs} WHERE id IN (" + marks(len(ids)) + ") AND woken IS NOT NULL"
+			if offered, err = x.strings(q, stringArgs(ids)...); err != nil {
+				return err
+			}
 		}
 		return x.lookAgain(ids, now.Add(passOverFor))
 	})
@@ -96,6 +101,7 @@ func (b *Backend) endDead(ctx context.Context) ([]journal.Change, error) {
 		ctx, cancel = context.WithTimeout(ctx, time.Until(end)/2)
 		defer cancel()
 	}
+	b.leaveOffers(ctx, offered)
 	var changes []journal.Change
 	var left []string // not done, and nothing is wrong with them
 	for i, id := range ids {
@@ -129,21 +135,32 @@ func (b *Backend) endDead(ctx context.Context) ([]journal.Change, error) {
 }
 
 // leaveOffers passes on the slots these dead runs were taken for: they are ended,
-// never admitted, and that end may fail for long.
-func (x *sqlTx) leaveOffers(ids []string) error {
+// never admitted, and that end may fail for long. The row of such a key may be held for
+// long too, by an app's own transaction (StartTx, SettleTx). Then it is only logged, and
+// the end of each run passes its slot on.
+func (b *Backend) leaveOffers(ctx context.Context, ids []string) {
 	if len(ids) == 0 {
-		return nil
+		return
 	}
 	in := " WHERE id IN (" + marks(len(ids)) + ") AND woken IS NOT NULL"
-	keys, err := x.strings("SELECT DISTINCT woken FROM {runs}"+in, stringArgs(ids)...)
-	if err != nil || len(keys) == 0 {
+	err := b.s.inTxLane(ctx, laneClaim, func(x *sqlTx) error {
+		if err := x.waitLess(); err != nil {
+			return err
+		}
+		keys, err := x.strings("SELECT DISTINCT woken FROM {runs}"+in, stringArgs(ids)...)
+		if err != nil {
+			return err
+		}
+		for _, k := range keys {
+			x.limits.freed(k)
+		}
+		_, err = x.exec("UPDATE {runs} SET woken = NULL"+in, stringArgs(ids)...)
 		return err
+	})
+	if err != nil {
+		b.s.log.LogAttrs(ctx, slog.LevelWarn, "sqlstore: the limit slots offered to cancelled runs of dead workers are not passed on yet",
+			slog.Int("runs", len(ids)), slog.String("error", err.Error()))
 	}
-	for _, k := range keys {
-		x.limits.freed(k)
-	}
-	_, err = x.exec("UPDATE {runs} SET woken = NULL"+in, stringArgs(ids)...)
-	return err
 }
 
 // lookAgain sets the time from which a claim finds these dead runs.

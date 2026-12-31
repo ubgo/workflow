@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 
@@ -254,7 +255,8 @@ func (b *Backend) Holding(ctx context.Context, key string) (int, backend.Limit, 
 }
 
 // Holders implements backend.Limiter. The slots held are read from a part of the
-// index of their own, so the runs that wait for the key cost nothing.
+// index of their own, so the runs that wait for the key cost nothing. One that cannot
+// be read is counted, and logged in place of its row.
 func (b *Backend) Holders(ctx context.Context, key string, n int) (out []backend.RunRow, total int, err error) {
 	s := b.s
 	n = backend.UpTo(n)
@@ -264,7 +266,7 @@ func (b *Backend) Holders(ctx context.Context, key string, n int) (out []backend
 		if err := x.queryRow("SELECT COUNT(*)"+held, h).Scan(&total); err != nil || total == 0 || n == 0 {
 			return err
 		}
-		out, err = x.runRows("r.id IN (SELECT l.run"+held+") ORDER BY r.id LIMIT ?", h, n)
+		out, err = x.limitRuns(key, "r.id IN (SELECT l.run"+held+") ORDER BY r.id LIMIT ?", h, n)
 		return err
 	})
 	return out, total, err
@@ -272,7 +274,8 @@ func (b *Backend) Holders(ctx context.Context, key string, n int) (out []backend
 
 // Waiters implements backend.Limiter: the keys in the order of their hashes, with
 // the first run that waits for each. A key costs one probe of the waiters' index
-// for each of its parts, however many runs wait.
+// for each of its parts, however many runs wait. A key whose first run cannot be read
+// is left out, and that run is logged.
 func (b *Backend) Waiters(ctx context.Context, after string, n int) (out []backend.RunRow, err error) {
 	s := b.s
 	n = backend.UpTo(n)
@@ -330,10 +333,20 @@ func (x *sqlTx) firstWaiter(hash string) (first []backend.RunRow, err error) {
 	if best.id == "" {
 		return nil, nil
 	}
-	return x.runRows("r.id = ?", best.id)
+	return x.limitRuns(hash, "r.id = ?", best.id)
 }
 
-// runRows reads the rows of the runs that match, without a lock.
-func (x *sqlTx) runRows(cond string, args ...any) ([]backend.RunRow, error) {
-	return queryAll(x, scanRow, "SELECT "+x.s.rowCols()+" FROM {runs} r WHERE "+cond, args...)
+// limitRuns reads the rows of the runs that match, without a lock. It logs those that
+// cannot be read, with the limit key it was asked about or its hash, and goes on.
+func (x *sqlTx) limitRuns(limit, cond string, args ...any) (rows []backend.RunRow, err error) {
+	got, err := queryAll(x, scanFound, "SELECT "+x.s.rowCols()+" FROM {runs} r WHERE "+cond, args...)
+	for _, f := range got {
+		if f.bad == nil {
+			rows = append(rows, f.row)
+			continue
+		}
+		x.s.warnUnread(x.ctx, "sqlstore: a run of a full limit cannot be read", f.bad.err,
+			slog.String("run", string(f.bad.run)), slog.String("limit", limit))
+	}
+	return rows, err
 }

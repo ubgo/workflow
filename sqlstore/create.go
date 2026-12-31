@@ -72,6 +72,9 @@ func (b *Backend) createIn(x *sqlTx, runs []backend.NewRun) ([]backend.Created, 
 	if err := x.lockChildren(runs); err != nil {
 		return nil, err
 	}
+	if err := x.lockSkipped(runs); err != nil {
+		return nil, err
+	}
 	out := make([]backend.Created, 0, len(runs))
 	for _, nr := range runs {
 		x.upTo(nr.Parent)
