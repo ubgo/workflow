@@ -87,21 +87,24 @@ func (e *Engine) Unserved(ctx context.Context, after time.Duration) ([]backend.V
 // entry for each flow and need. Use it for an alert, in a program with the codec
 // of the workers: somebody has to give them the key back, or cancel the runs.
 //
+// When the answer is Partial, a run it does not name may still wait for a key: an
+// alert may trust what it found, and must not take an entry that is gone for solved.
+//
 // A paused run is not in it, nor one that waits for anything but a worker. It
 // returns ErrUnsupported on a backend without backend.CapNeeds.
-func (e *Engine) Lacked(ctx context.Context, after time.Duration) ([]backend.LackedRuns, error) {
+func (e *Engine) Lacked(ctx context.Context, after time.Duration) (backend.LackedPage, error) {
 	l, err := backend.As[backend.NeedLister](e.be, backend.CapNeeds)
 	if err != nil {
-		return nil, err
+		return backend.LackedPage{}, err
 	}
 	return e.lacked(ctx, l, after, nil)
 }
 
 // lacked is Lacked for some flows; none is all.
-func (e *Engine) lacked(ctx context.Context, l backend.NeedLister, after time.Duration, flows []string) ([]backend.LackedRuns, error) {
+func (e *Engine) lacked(ctx context.Context, l backend.NeedLister, after time.Duration, flows []string) (backend.LackedPage, error) {
 	now, err := e.now(ctx)
 	if err != nil {
-		return nil, err
+		return backend.LackedPage{}, err
 	}
 	return l.Lacked(ctx, backend.LackedQuery{Holds: e.holds(), Flows: flows, Before: now.Add(-after)})
 }

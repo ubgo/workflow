@@ -3,6 +3,7 @@ package sqlstore
 import (
 	"cmp"
 	"context"
+	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -12,41 +13,78 @@ import (
 	"github.com/ubgo/workflow/engine/backend"
 )
 
+// lackedRanks is how many priorities of one flow, in one queue and with one needs
+// value, Lacked looks at, the highest first. Most apps have a few, but one may take
+// a time or an amount for it: then each run has a rank of its own, those of ended
+// runs count too, and each costs two statements or more.
+const lackedRanks = 200
+
 // Lacked implements backend.NeedLister: the due runs that need something the
 // caller does not have, by flow and need. It walks the claim index as a claim
 // does (eachPart) and passes over the needs the caller has. Of every other part
 // it reads the first entry, however many runs the part has, due or ended. It
 // takes no lock.
-func (b *Backend) Lacked(ctx context.Context, q backend.LackedQuery) ([]backend.LackedRuns, error) {
+//
+// Its answer is partial when a flow has more than lackedRanks priorities, or when
+// half the time to ctx's deadline is used: the rest is for its caller. On SQLite no
+// statement ends with ctx (Store.whole), so the walk asks ctx before each part.
+func (b *Backend) Lacked(ctx context.Context, q backend.LackedQuery) (backend.LackedPage, error) {
 	type flowNeed struct{ flow, need string }
 	oldest := map[flowNeed]backend.LackedRuns{}
-	err := b.s.read(ctx, laneWork, func(x *sqlTx) error {
-		return x.eachLacked(q, func(p claimPart, lacks []string) error {
-			c, ok, err := x.firstDue(p, q.Before)
-			if err != nil || !ok {
-				return err
-			}
-			for _, n := range lacks {
-				r := backend.LackedRuns{Flow: p.flow.name, Need: n, Run: workflow.RunID(c.id), OldestDue: fromNanos(c.at)}
-				was, seen := oldest[flowNeed{r.Flow, n}]
-				if !seen || cmp.Or(r.OldestDue.Compare(was.OldestDue), cmp.Compare(r.Run, was.Run)) < 0 {
-					oldest[flowNeed{r.Flow, n}] = r
-				}
-			}
-			return nil
-		})
-	})
-	if err != nil {
-		return nil, err
+	w := lackedWalk{q: q, ended: ctx.Err, late: halfUsed(ctx)}
+	w.found = func(flow, need string, c candidate) {
+		r := backend.LackedRuns{Flow: flow, Need: need, Run: workflow.RunID(c.id), OldestDue: fromNanos(c.at)}
+		was, seen := oldest[flowNeed{flow, need}]
+		if !seen || cmp.Or(r.OldestDue.Compare(was.OldestDue), cmp.Compare(r.Run, was.Run)) < 0 {
+			oldest[flowNeed{flow, need}] = r
+		}
 	}
-	return slices.SortedFunc(maps.Values(oldest), func(x, y backend.LackedRuns) int {
+	err := b.s.read(ctx, laneWork, func(x *sqlTx) error { return w.walk(x) })
+	if err != nil && !errors.Is(err, errLate) {
+		return backend.LackedPage{}, err
+	}
+	return backend.LackedPage{Partial: w.partial || err != nil, Runs: slices.SortedFunc(maps.Values(oldest), func(x, y backend.LackedRuns) int {
 		return cmp.Or(cmp.Compare(x.Flow, y.Flow), cmp.Compare(x.Need, y.Need))
-	}), nil
+	})}, nil
 }
 
-// eachLacked calls fn with each queue, needs value, flow and rank whose runs need
-// something the caller lacks, and with what that is.
-func (x *sqlTx) eachLacked(q backend.LackedQuery, fn func(p claimPart, lacks []string) error) error {
+// errLate stops a walk whose caller needs the rest of its time.
+var errLate = errors.New("sqlstore: the walk has used its time")
+
+// halfUsed returns a function that says whether half the time there is now to the
+// deadline of ctx is used; without a deadline it never is.
+func halfUsed(ctx context.Context) func() bool {
+	end, ok := ctx.Deadline()
+	if !ok {
+		return func() bool { return false }
+	}
+	half := time.Now().Add(time.Until(end) / 2)
+	return func() bool { return time.Now().After(half) }
+}
+
+// lackedWalk is one walk of Lacked.
+type lackedWalk struct {
+	q       backend.LackedQuery
+	ended   func() error // the error of the caller's ctx once it has ended
+	late    func() bool
+	found   func(flow, need string, c candidate)
+	partial bool // it passed over some priorities
+}
+
+// goOn is asked before each part: an error ends the walk.
+func (w *lackedWalk) goOn() error {
+	if err := w.ended(); err != nil {
+		return err
+	}
+	if w.late() {
+		return errLate
+	}
+	return nil
+}
+
+// walk looks at each queue and needs value whose runs need something the caller
+// lacks.
+func (w *lackedWalk) walk(x *sqlTx) error {
 	queues, err := x.distinct("queue", "", nil)
 	if err != nil {
 		return err
@@ -57,21 +95,51 @@ func (x *sqlTx) eachLacked(q backend.LackedQuery, fn func(p claimPart, lacks []s
 			return err
 		}
 		for _, nv := range needs {
-			lacks := lackedNeeds(q.Holds, nv)
+			lacks := lackedNeeds(w.q.Holds, nv)
 			if len(lacks) == 0 {
 				continue
 			}
-			flows := slices.Compact(slices.Sorted(slices.Values(q.Flows)))
-			if len(flows) == 0 {
-				if flows, err = x.distinct("flow", "queue = ? AND needs = ?", []any{queue, nv}); err != nil {
-					return err
-				}
+			if err := w.goOn(); err != nil {
+				return err
 			}
-			for _, f := range flows {
-				p := claimPart{queue: queue, needs: nv, flow: servedFlow{name: f}}
-				err := x.eachRank(p, func(p claimPart) (stop bool, err error) { return false, fn(p, lacks) })
-				if err != nil {
-					return err
+			if err := w.eachFlow(x, queue, nv, lacks); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// eachFlow looks at the flows of a queue whose runs have one needs value.
+func (w *lackedWalk) eachFlow(x *sqlTx, queue, needs string, lacks []string) (err error) {
+	flows := slices.Compact(slices.Sorted(slices.Values(w.q.Flows)))
+	if len(flows) == 0 {
+		if flows, err = x.distinct("flow", "queue = ? AND needs = ?", []any{queue, needs}); err != nil {
+			return err
+		}
+	}
+	for _, f := range flows {
+		if err := w.goOn(); err != nil {
+			return err
+		}
+		ranks, err := distinctOf[int64](x, "rank", "queue = ? AND needs = ? AND flow = ?", []any{queue, needs, f}, lackedRanks+1)
+		if err != nil {
+			return err
+		}
+		if len(ranks) > lackedRanks {
+			ranks, w.partial = ranks[:lackedRanks], true
+		}
+		for _, r := range ranks {
+			if err := w.goOn(); err != nil {
+				return err
+			}
+			c, ok, err := x.firstDue(claimPart{queue: queue, needs: needs, flow: servedFlow{name: f}, rank: r}, w.q.Before)
+			if err != nil {
+				return err
+			}
+			for _, n := range lacks {
+				if ok {
+					w.found(f, n, c)
 				}
 			}
 		}

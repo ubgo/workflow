@@ -196,12 +196,12 @@ func keysLacked(t *testing.T, h Harness) {
 		t.Helper()
 		got, err := list.Lacked(f.ctx, q)
 		f.noErr("lacked", err)
-		if !slices.EqualFunc(got, want, func(x, y backend.LackedRuns) bool {
+		if got.Partial || !slices.EqualFunc(got.Runs, want, func(x, y backend.LackedRuns) bool {
 			same := x.OldestDue.Equal(y.OldestDue)
 			x.OldestDue, y.OldestDue = time.Time{}, time.Time{}
 			return same && x == y
 		}) {
-			t.Fatalf("%s lacks\n%+v, want\n%+v", what, got, want)
+			t.Fatalf("%s lacks\n%+v, want, and no part left out,\n%+v", what, got, want)
 		}
 	}
 	here := func(need string) bool { return need == "hash:here" }

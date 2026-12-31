@@ -42,7 +42,7 @@ type on struct {
 	changes  func([]journal.Change) []journal.Change // of every write that answers them
 
 	nodes  func([]backend.NodeInfo) []backend.NodeInfo
-	lacked func([]backend.LackedRuns) []backend.LackedRuns
+	lacked func(*backend.LackedPage)
 	lacks  func(*backend.LackedQuery) // before the call
 
 	// upTo changes the count that Done, Holders and Waiters are given.

@@ -23,6 +23,7 @@ func TestStoredTimesComeFromTheTransaction(t *testing.T) {
 		"lockWriteBy":  "a wait deadline for SQLite's write lock, a duration",
 		"endDead":      "how long this claim has worked on dead runs, a duration",
 		"Claim":        "how long this claim has taken so far, a duration",
+		"halfUsed":     "how much of its caller's time a read has used, a duration",
 		"finishOthers": "the time a read asks by; the write judges by the transaction's",
 		"lastWrite":    "how long ago this process last wrote a node's row, to throttle the next write; a duration",
 		"noteWrite":    "when this process last wrote a node's row, to throttle the next write; kept in memory, never stored",

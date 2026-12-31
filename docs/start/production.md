@@ -268,7 +268,7 @@ Run it once a minute from any one process, also one with `StartOnly`, and send w
 
 `late` also counts runs of a flow you paused, and runs that wait for a place under a limit. If a long line is normal for you, give that work a [queue](workers.md#queues-and-limits) of its own with more patience.
 
-**Keys.** If you encrypt, or hash with a key of your own, ask `eng.Lacked(ctx, patience)` in the same way, in a program with the same codec as the workers. It names the runs that wait for a key the codec does not have; a worker also warns of them in its log, once for each flow and key. [Put the key back](../concepts/secrets.md#change-a-key), and they run.
+**Keys.** If you encrypt, or hash with a key of your own, ask `eng.Lacked(ctx, patience)` in the same way, in a program with the same codec as the workers. It names the runs that wait for a key the codec does not have, and says `Partial` when it did not look at every run; a worker also warns of them in its log, once for each flow and key. [Put the key back](../concepts/secrets.md#change-a-key), and they run.
 
 **The log.** The engine writes one JSON object a line to stderr. If your app has a `slog.Logger`, give it to [`Logger`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Logger). For a file, give it `slog.New(slog.NewJSONHandler(file, nil))`. Lines with the level `ERROR` are worth a message to somebody. `lease renewal failed` again and again means that the database is slow or far away.
 

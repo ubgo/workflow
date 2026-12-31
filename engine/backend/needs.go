@@ -25,6 +25,14 @@ type LackedRuns struct {
 	OldestDue time.Time      // since when
 }
 
+// LackedPage is the answer of NeedLister.Lacked.
+type LackedPage struct {
+	Runs []LackedRuns // one entry for each flow and need, in that order
+	// Partial says that it stopped at a bound, so there may be others, and runs
+	// of an entry that are due longer than its Run.
+	Partial bool
+}
+
 // NeedLister is the interface of CapNeeds: finding runs that wait for a worker
 // with a key.
 type NeedLister interface {
@@ -36,7 +44,9 @@ type NeedLister interface {
 	// A run that sleeps, waits for a signal or for a slot of a limit, is paused
 	// or is held by an operator is not one: no key would start it now.
 	//
-	// Its cost must not grow with the runs that need nothing the caller lacks,
-	// nor with the number of runs that do, and it must not hold up a claim.
-	Lacked(ctx context.Context, q LackedQuery) ([]LackedRuns, error)
+	// Its cost may grow with the number of different needs, flows, priorities and
+	// versions, up to a bound of the backend's own, and never with the number of
+	// runs. At the bound it answers what it found, with Partial. It must not hold up
+	// a claim, and it ends soon after ctx does.
+	Lacked(ctx context.Context, q LackedQuery) (LackedPage, error)
 }

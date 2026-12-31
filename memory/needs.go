@@ -11,8 +11,9 @@ import (
 )
 
 // Lacked implements backend.NeedLister: the due runs that need something the
-// caller does not have, by flow and need. It walks every run, as a claim does.
-func (b *Backend) Lacked(_ context.Context, q backend.LackedQuery) ([]backend.LackedRuns, error) {
+// caller does not have, by flow and need. It walks every run, as a claim does,
+// so its answer is never partial.
+func (b *Backend) Lacked(_ context.Context, q backend.LackedQuery) (backend.LackedPage, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	now := b.clock.Now()
@@ -42,7 +43,7 @@ func (b *Backend) Lacked(_ context.Context, q backend.LackedQuery) ([]backend.La
 			}
 		}
 	}
-	return slices.SortedFunc(maps.Values(oldest), func(x, y backend.LackedRuns) int {
+	return backend.LackedPage{Runs: slices.SortedFunc(maps.Values(oldest), func(x, y backend.LackedRuns) int {
 		return cmp.Or(cmp.Compare(x.Flow, y.Flow), cmp.Compare(x.Need, y.Need))
-	}), nil
+	})}, nil
 }

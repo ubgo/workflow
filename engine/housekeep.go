@@ -28,11 +28,17 @@ type housekeeping struct {
 	next     time.Time
 	unserved map[versionKey]bool
 	limits   limitCheck
-	lacked   map[flowNeed]bool // flows and needs already warned of
+	lacked   lackedCheck
 }
 
 func newHousekeeping(next time.Time) housekeeping {
 	return housekeeping{next: next, unserved: map[versionKey]bool{}, limits: limitCheck{seen: map[string]bool{}, found: map[string]bool{}}}
+}
+
+// lackedCheck is what the rounds told of runs that need a key this worker lacks.
+type lackedCheck struct {
+	told    map[flowNeed]bool // flows and needs warned of, and not over yet
+	partial bool              // that the check did not look at everything
 }
 
 // limitCheck is the walk over the full limit keys, fullKeysARound of them a round.
@@ -53,7 +59,7 @@ func (w *Worker) housekeep(ctx context.Context, hk *housekeeping) {
 	defer w.e.recovered("housekeeping", nil) // a panic skips the round: the next comes as usual
 	w.prune(ctx)
 	w.reportUnserved(ctx, hk.unserved)
-	w.reportLacked(ctx, hk)
+	w.reportLacked(ctx, &hk.lacked)
 	w.reportLimitWaits(ctx, &hk.limits)
 }
 
@@ -140,15 +146,16 @@ type flowNeed struct{ flow, need string }
 
 // reportLacked warns of due runs of this worker's flows that need a key it lacks:
 // once for each flow and need, and once when that is over. A worker beside it may
-// have the key and be busy, so it is no error. hk.lacked has what the last round
-// found; a round that failed leaves it as it was.
-func (w *Worker) reportLacked(ctx context.Context, hk *housekeeping) {
+// have the key and be busy, so it is no error. A round that failed leaves lc as it
+// was. One that was partial says so once, until a full one, and ends nothing: what
+// it did not find may be where it did not look.
+func (w *Worker) reportLacked(ctx context.Context, lc *lackedCheck) {
 	l, err := backend.As[backend.NeedLister](w.e.be, backend.CapNeeds)
 	flows := w.bodies.flows()
 	if err != nil || len(flows) == 0 { // no flow would ask for all
 		return
 	}
-	runs, err := call(ctx, w.e, "Lacked", func(ctx context.Context) ([]backend.LackedRuns, error) {
+	page, err := call(ctx, w.e, "Lacked", func(ctx context.Context) (backend.LackedPage, error) {
 		return w.e.lacked(ctx, l, w.opt.unserved, flows)
 	})
 	if err != nil {
@@ -158,20 +165,25 @@ func (w *Worker) reportLacked(ctx context.Context, hk *housekeeping) {
 		return
 	}
 	now := map[flowNeed]bool{}
-	for _, r := range runs {
+	for _, r := range page.Runs {
 		k := flowNeed{r.Flow, r.Need}
 		now[k] = true
-		if !hk.lacked[k] {
+		if !lc.told[k] {
 			w.e.logf(slog.LevelWarn, "runs are due that this worker cannot open: its codec lacks a key they need", "flow", r.Flow, "need", r.Need,
 				"run", r.Run, "oldest_due", r.OldestDue)
 		}
 	}
-	for k := range hk.lacked {
-		if !now[k] {
+	for k := range lc.told {
+		if page.Partial {
+			now[k] = true
+		} else if !now[k] {
 			w.e.logf(slog.LevelInfo, "no run waits for this key any more", "flow", k.flow, "need", k.need)
 		}
 	}
-	hk.lacked = now
+	if page.Partial && !lc.partial {
+		w.e.logf(slog.LevelWarn, "the check for runs without a key did not look at every run: there may be more of them")
+	}
+	lc.told, lc.partial = now, page.Partial
 }
 
 // fullKeysARound is how many full keys one round looks at.

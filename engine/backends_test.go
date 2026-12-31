@@ -141,6 +141,7 @@ type hooked struct {
 	reset     func(ctx context.Context, run workflow.RunID, l journal.Lease, req journal.ResetRequest) ([]journal.Change, error)
 	cancel    func(ctx context.Context, run workflow.RunID) ([]journal.Change, error)
 	heartbeat func(ctx context.Context, n backend.NodeInfo) error
+	lacked    func(ctx context.Context, q backend.LackedQuery) (backend.LackedPage, error)
 }
 
 func (h *hooked) ask(ctx context.Context, method string) error {
@@ -289,9 +290,12 @@ func (h *hooked) Heartbeat(ctx context.Context, n backend.NodeInfo) error {
 	return h.Backend.Heartbeat(ctx, n)
 }
 
-func (h *hooked) Lacked(ctx context.Context, q backend.LackedQuery) ([]backend.LackedRuns, error) {
+func (h *hooked) Lacked(ctx context.Context, q backend.LackedQuery) (backend.LackedPage, error) {
 	if err := h.ask(ctx, "Lacked"); err != nil {
-		return nil, err
+		return backend.LackedPage{}, err
+	}
+	if h.lacked != nil {
+		return h.lacked(ctx, q)
 	}
 	return h.Backend.Lacked(ctx, q)
 }

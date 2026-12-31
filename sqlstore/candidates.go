@@ -139,30 +139,37 @@ func better(got []candidate, r int64) int {
 // distinct lists the distinct values of the text column col among the run
 // rows that match cond, in order.
 func (x *sqlTx) distinct(col, cond string, args []any) ([]string, error) {
-	return distinctOf[string](x, col, cond, args)
+	return distinctOf[string](x, col, cond, args, 0)
 }
 
 // distinctInt is distinct for an integer column.
 func (x *sqlTx) distinctInt(col, cond string, args []any) ([]int64, error) {
-	return distinctOf[int64](x, col, cond, args)
+	return distinctOf[int64](x, col, cond, args, 0)
 }
 
 // distinctOf walks an index from one value of col to the next: one statement that
-// probes it once for each value, however many rows the value has.
-func distinctOf[T any](x *sqlTx, col, cond string, args []any) ([]T, error) {
+// probes it once for each value, however many rows the value has. It stops at the
+// first most values; 0 is all.
+func distinctOf[T any](x *sqlTx, col, cond string, args []any, most int) ([]T, error) {
 	first, next := "", "WHERE "
 	if cond != "" {
 		first, next = "WHERE "+cond, "WHERE "+cond+" AND "
 	}
-	q := `WITH RECURSIVE d(v) AS (
-		SELECT * FROM (SELECT ` + col + ` FROM {runs} ` + first + ` ORDER BY ` + col + ` LIMIT 1) a
+	args = slices.Concat(args, args)
+	names, one, count, stop := "v", "", "", ""
+	if most > 0 {
+		names, one, count, stop = "v, n", ", 1", ", d.n + 1", " AND d.n < ?"
+		args = append(args, most)
+	}
+	q := `WITH RECURSIVE d(` + names + `) AS (
+		SELECT * FROM (SELECT ` + col + one + ` FROM {runs} ` + first + ` ORDER BY ` + col + ` LIMIT 1) a
 		UNION ALL
-		SELECT (SELECT ` + col + ` FROM {runs} ` + next + col + ` > d.v ORDER BY ` + col + ` LIMIT 1)
+		SELECT (SELECT ` + col + ` FROM {runs} ` + next + col + ` > d.v ORDER BY ` + col + ` LIMIT 1)` + count + `
 		FROM d
-		WHERE d.v IS NOT NULL
+		WHERE d.v IS NOT NULL` + stop + `
 	)
 	SELECT v FROM d WHERE v IS NOT NULL ORDER BY v`
-	return queryAll(x, scanOne[T], q, slices.Concat(args, args)...)
+	return queryAll(x, scanOne[T], q, args...)
 }
 
 // servedFlow is one flow a claim serves, and the pins a body of this worker runs: the

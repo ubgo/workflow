@@ -18,6 +18,7 @@ import (
 const (
 	lackedLine  = "runs are due that this worker cannot open"
 	clearedLine = "no run waits for this key any more"
+	partialLine = "the check for runs without a key did not look at every run"
 	failedLine  = "the check for runs without a key failed"
 )
 
@@ -71,10 +72,10 @@ func TestRunsUnderAKeyNobodyHasAreTold(t *testing.T) {
 	}
 	r.logged("after it", "in-the-input", 0)
 	got, err := r.eng.Lacked(r.ctx, 6*time.Minute)
-	if err != nil || len(got) != 2 || got[0].Flow != "elsewhere" || got[1].Flow != "held" || got[1].Need != "hash:h1" || got[1].Run != "a" {
+	if runs := got.Runs; err != nil || got.Partial || len(runs) != 2 || runs[0].Flow != "elsewhere" || runs[1].Flow != "held" || runs[1].Need != "hash:h1" || runs[1].Run != "a" {
 		t.Errorf("Lacked: %+v, %v; want the key h1 for both flows", got, err)
 	}
-	if got, err := r.eng.Lacked(r.ctx, time.Hour); err != nil || len(got) != 0 {
+	if got, err := r.eng.Lacked(r.ctx, time.Hour); err != nil || len(got.Runs) != 0 {
 		t.Errorf("Lacked for an hour: %+v, %v; want none", got, err)
 	}
 	r.advance(5 * time.Minute)
@@ -188,4 +189,37 @@ func TestLackedCheckFails(t *testing.T) {
 	r.logged("after another failure", failedLine, 2)
 	r.logged("after another failure", lackedLine, 1)
 	r.logged("after another failure", clearedLine, 0)
+}
+
+// A partial answer tells what it found, and nothing as over: a run it does not
+// name may be where it did not look. That it was partial is said once, until a full
+// answer, which also ends what is over.
+func TestAPartialLookEndsNothing(t *testing.T) {
+	r := newFakeRig(t)
+	var answer atomic.Pointer[backend.LackedPage]
+	r.eng = r.engineOn(&hooked{Backend: r.be, lacked: func(context.Context, backend.LackedQuery) (backend.LackedPage, error) {
+		return *answer.Load(), nil
+	}}, engine.Codec(keyed(false)))
+	one, two := backend.LackedRuns{Flow: "held", Need: "hash:h1", Run: "a"}, backend.LackedRuns{Flow: "held", Need: "hash:h0", Run: "b"}
+	answer.Store(&backend.LackedPage{Runs: []backend.LackedRuns{one}})
+	r.worker(r.eng, defs(plain("held", new(atomic.Int32))))
+	r.idle(r.eng)
+	for _, step := range []struct {
+		when                 string
+		page                 backend.LackedPage
+		told, partial, ended int // how often the log says each, from the start
+	}{
+		{"after a full answer", backend.LackedPage{Runs: []backend.LackedRuns{one}}, 1, 0, 0},
+		{"after a partial one without it", backend.LackedPage{Partial: true}, 1, 1, 0},
+		{"after a partial one with another", backend.LackedPage{Runs: []backend.LackedRuns{two}, Partial: true}, 2, 1, 0},
+		{"after a full one with both", backend.LackedPage{Runs: []backend.LackedRuns{two, one}}, 2, 1, 0},
+		{"after a partial one again", backend.LackedPage{Partial: true}, 2, 2, 0},
+		{"after a full one with none", backend.LackedPage{}, 2, 2, 2},
+	} {
+		answer.Store(&step.page)
+		r.advance(5 * time.Minute)
+		r.logged(step.when, lackedLine, step.told)
+		r.logged(step.when, partialLine, step.partial)
+		r.logged(step.when, clearedLine, step.ended)
+	}
 }
