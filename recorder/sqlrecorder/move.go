@@ -257,13 +257,20 @@ func (s *Store) upTo(c taken) (string, []any) {
 		[]any{c.instance, c.instance, c.attempt, c.attempt, c.key}
 }
 
-// nextPart locks the calls after last that fit in a part, and reports
-// whether there are more.
+// nextPart reads the calls after last that fit in a part, under a lock, and
+// reports whether there are more. MySQL would lock the first call of the next
+// run too, or wait for it, when it reads on from a call in the middle: there
+// a later part takes no lock. The lock of the run's row keeps its calls as
+// they are, and before the last part leaves the history, allCopied waits for
+// a write that began when there was no row.
 func (s *Store) nextPart(ctx context.Context, tx *dbconn.Conn, id workflow.RunID, last *taken) (calls []taken, more bool, err error) {
-	where, args := "", []any{string(id)}
+	where, args, lock := "", []any{string(id)}, s.d.forUpdate
 	if last != nil {
 		cond, of := s.after(*last)
 		where, args = cond, append(args, of...)
+		if s.d.name == MySQL.name {
+			lock = ""
+		}
 	}
 	size := 0
 	err = tx.Rows(ctx, func(r dbconn.Scanner) error {
@@ -278,7 +285,7 @@ func (s *Store) nextPart(ctx context.Context, tx *dbconn.Conn, id workflow.RunID
 		}
 		return nil
 	}, "SELECT instance, attempt, ckey, seen, "+s.d.callSize+" + COALESCE(LENGTH(err_msg), 0) FROM "+s.table("calls")+s.d.byRun+
-		" WHERE run_id = ?"+where+s.inOrder("", "")+fmt.Sprintf(" LIMIT %d", partCalls+1)+s.d.forUpdate, args...)
+		" WHERE run_id = ?"+where+s.inOrder("", "")+fmt.Sprintf(" LIMIT %d", partCalls+1)+lock, args...)
 	return calls, more, err
 }
 
