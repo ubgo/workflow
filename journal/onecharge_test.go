@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -107,11 +108,25 @@ func (w *till) settle(id RunID, l Lease, set Settlement) {
 	w.l("%s settles %s -> %s", id, set.Status, w.runs[id].Status)
 }
 
-// sent forgets what a child sent before its current attempt.
+// sent forgets what an older attempt of a child sent. The generations that ended before
+// the one the child was reset in are not started again, so they belong to the new attempt.
 func (w *till) sent(id RunID) {
-	if s := w.runs[id]; s != nil && s.Attempt != w.attempt[id] {
-		w.attempt[id], w.made[id] = s.Attempt, nil
+	s := w.runs[id]
+	if s == nil || s.Attempt == w.attempt[id] {
+		return
 	}
+	w.attempt[id] = s.Attempt
+	w.made[id] = slices.DeleteFunc(w.made[id], func(k string) bool {
+		return !slices.ContainsFunc(earlierMonths(s.Generation), func(m string) bool { return strings.HasSuffix(k, m) })
+	})
+}
+
+// earlierMonths are the ends of the keys sent in the generations before this one.
+func earlierMonths(generation int) (out []string) {
+	for month := 1; month < generation; month++ {
+		out = append(out, fmt.Sprintf("@month %d", month))
+	}
+	return out
 }
 
 func (w *till) child(id RunID) {

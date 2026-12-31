@@ -179,7 +179,7 @@ func TestUndoFollowsWhatAWordSpeaksFor(t *testing.T) {
 			refund: "done",
 			set: func(x *tree) {
 				past(&x.pay, did("pay", "charge", "done", 1))
-				x.pay.Records = append(x.pay.Records, did("pay", "charge", "done", 2))
+				x.pay.Records = append(x.pay.Records, again(did("pay", "charge", "done", 2)))
 			},
 		},
 		"a charge that the last attempt was refused under its key": {
@@ -226,7 +226,7 @@ func TestUndoFollowsWhatAWordSpeaksFor(t *testing.T) {
 		"the same key twice in an ended generation": {
 			refund: "done",
 			set: func(x *tree) {
-				two := journal.Stretch{Instance: "pay", Generation: 1, Attempt: 2, Records: []journal.Record{did("pay", "charge", "done", 2)}, Continued: true, Called: true}
+				two := journal.Stretch{Instance: "pay", Generation: 1, Attempt: 2, Records: []journal.Record{again(did("pay", "charge", "done", 2))}, Continued: true, Called: true}
 				past(&x.pay, did("pay", "charge", "done", 1))
 				x.pay.Past = append(x.pay.Past, two)
 				x.pay.Generation, x.pay.Attempt, x.pay.Instance = 2, 2, "pay2"
@@ -287,6 +287,15 @@ func TestUndoFollowsWhatAWordSpeaksFor(t *testing.T) {
 				x.card.Generation = 2
 				x.card.Past = []journal.Stretch{{Instance: "card1", Generation: 1, Attempt: 1, Pruned: &journal.PrunedStretch{Stood: true}}}
 			},
+		},
+		"a pruned generation of a child that ended done, which a refund may speak for": { // nobody can say whether all it did was answered
+			refund: "done",
+			set: func(x *tree) {
+				x.card.Status = journal.RunDone
+				x.card.Generation = 2
+				x.card.Past = []journal.Stretch{{Instance: "card1", Generation: 1, Attempt: 1, Pruned: &journal.PrunedStretch{Stood: true}}}
+			},
+			keys: []string{"pay#0/card#0/g1"},
 		},
 		"a pruned generation no word speaks for": {
 			set: func(x *tree) {
