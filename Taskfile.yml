@@ -44,9 +44,10 @@ tasks:
     cmds: ['WFTEST_MEASURE=1 {{.LOCK}} go test -count=1 -v -timeout 60m -p 1 -run "^Test(Measure|FiftyWorkers$)" . ./outbox | grep -vE "^=== "']
 
   test:lives:
-    desc: Run the random lives of an order that pays through children over SQL stores, with the race detector, the two models at once
+    desc: Run the random lives of an order that pays through children over SQL stores, with the race detector, the two models at once, after the full number of the lives in memory that hold every word, without it
     dir: sqlstore/enginetest
     cmds:
+      - '{{.LOCK}} go test -v -timeout 60m -run "^TestEveryWord" github.com/ubgo/workflow/internal/contracttest'
       - |
         {{.LOCK}} sh -c 'go test -race -timeout 60m -run "^TestOrdersNeverChargeTwice$" . & a=$!
         go test -race -timeout 60m -run "^TestOrdersNeverChargeTwiceOverThreeLevels$" .; b=$?

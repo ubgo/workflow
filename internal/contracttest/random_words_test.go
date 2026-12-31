@@ -1,6 +1,7 @@
 package contracttest
 
 import (
+	"os"
 	"testing"
 	"time"
 
@@ -17,11 +18,17 @@ func TestEveryWordOfRandomOrdersIsTrue(t *testing.T) { holdWords(t, 2000, false)
 // So it is when the process that runs an order dies now and then.
 func TestEveryWordIsTrueAfterAProcessDied(t *testing.T) { holdWords(t, 1000, true) }
 
+// holdWords plays n lives of each group. Every group must have come to each of its stories, also
+// when the full number is played apart (task test:lives) and this is the run with the race
+// detector, which plays half of them.
 func holdWords(t *testing.T, n int64, deaths bool) {
+	if os.Getenv("WF_LIVES") == "apart" {
+		n /= 2
+	}
 	for _, g := range lives.WordGroups {
 		t.Run(g.Name, func(t *testing.T) {
 			t.Parallel()
-			liveMany(t, n, 1000, g.Needs(deaths), func(t testing.TB, _ journal.InlineStore, run workflow.RunID, seed int64) lives.Life {
+			liveMany(t, n, min(n, 1000), g.Needs(deaths), func(t testing.TB, _ journal.InlineStore, run workflow.RunID, seed int64) lives.Life {
 				clk := &lives.Clock{}
 				db := memory.New(memory.WithClock(clk))
 				st := lives.WordStore{InlineStore: db.Inline(), Clock: clk, Prune: func(before time.Time) error {
