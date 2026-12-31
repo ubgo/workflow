@@ -10,6 +10,54 @@ import (
 	"github.com/ubgo/workflow/update"
 )
 
+// A page asks a running flow and shows its answer. The flow waits for a request and
+// answers it with Reply; the page calls Ask, which returns that answer.
+func Example() {
+	type seat struct{ Row, Number int }
+	reserve := workflow.NewSignal[update.Request[seat]]("reserve")
+
+	// The flow: one run is one evening of a theatre.
+	evening := workflow.Define("evening", func(ctx workflow.Ctx, show string) (int, error) {
+		sold := map[seat]bool{}
+		for range 3 {
+			req, err := workflow.Wait(ctx, "next", reserve)
+			if err != nil {
+				return 0, err
+			}
+			free, err := update.Reply(ctx, req, func(_ context.Context, s seat) (bool, error) { return !sold[s], nil })
+			if err != nil {
+				return 0, err
+			}
+			fmt.Println(show, req.Body, "free:", free)
+			sold[req.Body] = true
+		}
+		return len(sold), nil
+	}, workflow.Accepts(reserve))
+
+	// The page, on an engine: update.Ask waits for the answer. host is
+	// history.Of(eng), of package engine/history.
+	_ = func(ctx context.Context, host update.Asker, tonight workflow.RunRef, s seat) (bool, error) {
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		return update.Ask[seat, bool](ctx, host, tonight, reserve, s)
+	}
+
+	// Without an engine the requests are given by hand.
+	requests := []string{`{"id":"1","body":{"Row":4,"Number":7}}`, `{"id":"2","body":{"Row":4,"Number":8}}`, `{"id":"3","body":{"Row":4,"Number":7}}`}
+	next := func(context.Context, workflow.Waiting) ([]byte, error) {
+		r := requests[0]
+		requests = requests[1:]
+		return []byte(r), nil
+	}
+	sold, err := workflow.RunInline(context.Background(), evening, "Hamlet", workflow.Answers(next))
+	fmt.Println("sold", sold, err)
+	// Output:
+	// Hamlet {4 7} free: true
+	// Hamlet {4 8} free: true
+	// Hamlet {4 7} free: false
+	// sold 2 <nil>
+}
+
 // price is a question to a running basket: put this in, what is the total now?
 var price = workflow.NewSignal[update.Request[int]]("price")
 
