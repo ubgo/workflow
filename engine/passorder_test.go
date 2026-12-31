@@ -39,6 +39,7 @@ type onePass struct {
 	opts      []engine.Option
 	workOpts  []engine.WorkerOption
 	later     time.Duration                  // how long the run waits for its worker
+	starts    func(eng *engine.Engine)       // called with the worker's engine before the worker starts
 	ready     func()                         // called when the run exists, before its worker starts
 	onClaim   func(cs []backend.Claimed)     // between the claim and its answer
 	onCall    func(method string) error      // asked first by every method of the backend
@@ -168,6 +169,9 @@ func (p *onePass) run(t *testing.T, kid workflow.Flow[in, out]) {
 	w := eng.Worker(append([]engine.WorkerOption{engine.Slots(1)}, p.workOpts...)...)
 	if err := w.Register(kid); err != nil {
 		t.Fatal(err)
+	}
+	if p.starts != nil {
+		p.starts(eng)
 	}
 	ctx, stop := context.WithCancel(r.ctx)
 	defer stop()
@@ -437,6 +441,35 @@ func TestAGiveBackAfterAPanicKnowsTheBody(t *testing.T) {
 			}))
 			if s := last(t, p, 2); s.BodyKeyed != keyed || s.BodyUnsure == keyed || s.Unbegun {
 				t.Errorf("the give-back: %+v, want one of a body that began, its key read %v", s, keyed)
+			}
+		})
+	}
+}
+
+// Who waits for a run hears at once that its pass ended it, by a settle or by the
+// give-back of a late pass: the clock stands still, so no poll finds it.
+func TestTheEndOfAPassWakesWhoWaits(t *testing.T) {
+	for name, way := range map[string]passOrder{
+		"a settle": inThePass()["settled"], "a late give-back": beforeThePass()["the claim is late"],
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newOnePass(t, true)
+			kid := way.set(p)
+			ended := make(chan workflow.RunStatus, 1)
+			p.starts = func(eng *engine.Engine) {
+				set := p.r.fk.Pending()
+				go func() {
+					o, err := eng.Wait(p.r.ctx, workflow.RunRef{ID: p.kid})
+					if err != nil {
+						t.Error(err)
+					}
+					ended <- o.Status
+				}()
+				p.r.eventually("the wait's poll set", func() bool { return p.r.fk.Pending() > set })
+			}
+			p.run(t, kid)
+			if s := recv(t, ended, "the end of the run"); s != journal.RunDone && s != journal.RunCancelled {
+				t.Errorf("the run is %q, want it ended", s)
 			}
 		})
 	}
