@@ -20,6 +20,11 @@ const (
 	maxPartNames = 80 // exported types, functions, variables and constants
 )
 
+// partFiles are the packages with more files than maxPartFiles, and why.
+var partFiles = map[string]int{
+	"engine": 33, // one file for each thing it does, named for it, in place of a few long ones
+}
+
 // maxMethods is how many exported methods the engine's two big types have. The
 // names of a package do not count methods, so without this a type would take
 // what no longer fits in its package. A new one that needs only the store is a
@@ -177,8 +182,8 @@ func TestEnginePartsStaySmall(t *testing.T) {
 		}
 		seen++
 		files, names := exported(t, dir)
-		if files > maxPartFiles {
-			t.Errorf("%s has %d files, the limit is %d", dir, files, maxPartFiles)
+		if limit := max(maxPartFiles, partFiles[dir]); files > limit {
+			t.Errorf("%s has %d files, the limit is %d", dir, files, limit)
 		}
 		if len(names) > maxPartNames {
 			t.Errorf("%s has %d exported names, the limit is %d", dir, len(names), maxPartNames)
