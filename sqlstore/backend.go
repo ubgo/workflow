@@ -2,11 +2,7 @@ package sqlstore
 
 import (
 	"context"
-	"database/sql"
-	"encoding/json"
-	"errors"
 	"fmt"
-	"strconv"
 	"sync"
 	"time"
 
@@ -14,9 +10,6 @@ import (
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
-
-// operatorLease is how long an operator's lease lasts without a write.
-const operatorLease = 5 * time.Minute
 
 // Backend is the Store as a backend.Backend: the journal's
 // rules are journal.Store's over the run tables, written once; this file
@@ -28,13 +21,6 @@ type Backend struct {
 
 	mu   sync.Mutex
 	seen map[string]seenNode // flow and node: when this process last recorded the node
-}
-
-// seenNode is what this process last wrote of a node on a flow row.
-type seenNode struct {
-	at     time.Time
-	served string
-	within time.Duration // the LiveWithin of the claim that wrote it
 }
 
 // Backend returns the store as a backend.Backend.
@@ -152,117 +138,8 @@ func (b *Backend) View(ctx context.Context, run workflow.RunID) (journal.View, e
 	return b.s.rules.View(reading(ctx), run)
 }
 
-// leased reports whether lease is the run's current one.
-func leased(st *journal.RunState, lease journal.Lease) bool {
-	return lease.Token != "" && strconv.FormatInt(st.Token, 10) == lease.Token
-}
-
 // notFound is the error for a run that is not there.
 func notFound(ref any) error { return fmt.Errorf("%w: run %v", journal.ErrNotFound, ref) }
-
-// rowCols are the columns a read of the runs table as r takes to build a RunRow
-// (scanRow). The last is the text of the key the run waits for.
-func (s *Store) rowCols() string {
-	return "r.id, r.flow, r.run_key, r.keep_key, r.library, r.status, r.queue, r.rank, r.lease_until, r.holder, r.source, r.tick, r.pruned, r.state," +
-		" (SELECT k.lkey FROM " + s.name(tblLimits) + " k WHERE k.key_hash = r.blocked)"
-}
-
-// scanRow reads one row of rowCols into a RunRow, from the state blob
-// without its records.
-func scanRow(sc interface{ Scan(...any) error }) (backend.RunRow, error) {
-	r, _, err := scanRowP(sc)
-	return r, err
-}
-
-// scanRowP is scanRow that also says whether the row is a pruned kept key.
-func scanRowP(sc interface{ Scan(...any) error }) (backend.RunRow, bool, error) {
-	var (
-		r                    backend.RunRow
-		id, status           string
-		keep, lib, pr, lease int64
-		tick, prio           int64
-		holder, source, full sql.NullString
-		blob                 []byte
-	)
-	if err := sc.Scan(&id, &r.Flow, &r.Key, &keep, &lib, &status, &r.Queue, &prio, &lease, &holder, &source, &tick, &pr, &blob, &full); err != nil {
-		return r, false, err
-	}
-	r.ID, r.Status = workflow.RunID(id), journal.RunStatus(status)
-	if pr == 1 {
-		var p prunedState
-		if err := json.Unmarshal(blob, &p); err != nil {
-			return r, false, fmt.Errorf("sqlstore: pruned run %s: %w", id, err)
-		}
-		return backend.RunRow{ID: r.ID, Flow: r.Flow, Key: r.Key, InputFP: p.InputFP, Status: r.Status}, true, nil
-	}
-	var c core
-	if err := json.Unmarshal(blob, &c); err != nil {
-		return r, false, fmt.Errorf("sqlstore: run %s: %w", id, err)
-	}
-	st := &c.State
-	queue := r.Queue
-	r = stateRow(st, len(c.Calls)+len(c.Signals))
-	r.Queue, r.Priority, r.KeepKey, r.LibraryKey, r.Source, r.Tick = queue, int(-prio), keep == 1, lib == 1, source.String, fromNanos(tick)
-	if st.Status == journal.RunRunning {
-		r.LeaseEnd, r.Node = fromNanos(lease), holder.String
-	}
-	if st.Status == journal.RunQueued {
-		r.FullKey = full.String
-	}
-	return r, false, nil
-}
-
-// Get implements backend.Backend.
-func (b *Backend) Get(ctx context.Context, ref workflow.RunRef) (r backend.RunRow, err error) {
-	s := b.s
-	err = s.single(ctx, laneWork, func(ctx context.Context, q pooled) error {
-		r, err = b.get(ctx, q, ref)
-		return err
-	})
-	return r, err
-}
-
-// GetTx implements backend.TxBackend: Get on the app's connection alone.
-func (b *Backend) GetTx(ctx context.Context, tx *sql.Tx, ref workflow.RunRef) (backend.RunRow, error) {
-	if tx == nil {
-		return backend.RunRow{}, fmt.Errorf("%w: a nil *sql.Tx", ErrInvalid)
-	}
-	return b.get(b.s.whole(ctx), tx, ref)
-}
-
-// get reads a run row with statements of q alone, a pool or a transaction.
-func (b *Backend) get(ctx context.Context, q rowReader, ref workflow.RunRef) (backend.RunRow, error) {
-	s := b.s
-	one := func(cond string, args ...any) (backend.RunRow, error) {
-		r, _, err := scanRowP(q.QueryRowContext(ctx, s.sql("SELECT "+s.rowCols()+" FROM "+s.name(tblRuns)+" r WHERE "+cond), args...))
-		return r, err
-	}
-	var (
-		r   backend.RunRow
-		err error
-	)
-	if ref.ID != "" {
-		r, err = one("id = ?", string(ref.ID))
-	} else { // the run that holds the key now, else the latest run it named
-		h := hashKey(ref.Flow, ref.Key)
-		r, err = one("key_hash = ?", h)
-		if err == nil && r.Status == journal.RunDone && !r.KeepKey && !r.LibraryKey && r.Instance != "" {
-			// An operator holds the done run and its key, while the lease lasts.
-			var now time.Time
-			if now, err = s.timeOn(ctx, q); err != nil {
-				return backend.RunRow{}, err
-			}
-			r, err = one("lease_until > ? AND key_hash = ?", nanos(now), h)
-		}
-		if errors.Is(err, sql.ErrNoRows) {
-			r, err = one("key_ref = ? ORDER BY created_at DESC, id DESC LIMIT 1", h)
-		}
-	}
-	if errors.Is(err, sql.ErrNoRows) || err == nil && ref.Flow != "" && r.Flow != ref.Flow {
-		return backend.RunRow{}, notFound(ref)
-	}
-	return r, err
-}
 
 var (
 	_ backend.Backend       = (*Backend)(nil)

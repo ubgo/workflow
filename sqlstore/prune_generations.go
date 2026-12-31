@@ -247,11 +247,3 @@ func (x *sqlTx) gaveBack(ids []journal.RunID) (bool, error) {
 	}
 	return false, nil
 }
-
-func runArgs(ids []journal.RunID) []any {
-	out := make([]any, len(ids))
-	for i, id := range ids {
-		out[i] = string(id)
-	}
-	return out
-}

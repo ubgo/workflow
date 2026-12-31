@@ -250,51 +250,39 @@ func created(id workflow.RunID, bg journal.Begun) backend.Created {
 	return backend.Created{ID: id, Existing: id != "" || bg.Unstarted, Status: bg.Status, Stopping: bg.Stopping, Unstarted: bg.Unstarted, Changes: bg.Changes}
 }
 
-// pinFor is a new run's pin: its own, or the flow row's current version (or
-// the ramp's, for the share of runs a ramp takes), read in the same write. A
-// run the row pins (Version 0: a Ref start or a schedule tick), and one a Ref
-// that names a version makes (FlowDefaults), also takes
-// the defaults the row keeps for that version: the queue and priority when
-// the start names none. A start that is not the library's own (not a tick)
-// of a version whose limits SkipWhenFull is refused, since only a host with
-// the body can judge it, and so is any Version 0 start of a flow with no
-// current version (ErrUnsupported).
-func (b *Backend) pinFor(x *sqlTx, nr backend.NewRun) (int, backend.NewRun, error) {
-	if nr.Version > 0 && !nr.FlowDefaults {
-		return nr.Version, nr, nil
-	}
+// openStart reads what the start of a root run needs before it is made, on
+// Postgres in two statements in place of four: the pause lock with the
+// database's time, then the pauses that cover the run with whether its id is
+// taken. The second is a statement of its own because a statement sees what
+// was committed when it began: one that waited for the lock would not see the
+// pause it waited for.
+func (x *sqlTx) openStart(nr backend.NewRun) error {
 	s := x.s
-	var (
-		set      backend.FlowVersions
-		defaults sql.NullString
-	)
-	q := s.sql("SELECT current_v, ramp, ramp_pct, defaults FROM " + s.name(tblFlows) + " WHERE name = ?")
-	err := x.tx.QueryRowContext(x.ctx, q, nr.Flow).Scan(&set.Current, &set.Ramp, &set.RampPct, &defaults)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return 0, nr, err
+	if !s.pg() || nr.Parent != nil {
+		return nil
 	}
-	if set.Current == 0 && nr.Version == 0 {
-		return 0, nr, fmt.Errorf("%w: flow %s has no current version yet: start a worker that serves it, or start the run with its Flow value", journal.ErrUnsupported, nr.Flow)
-	}
-	version := nr.Version
-	if version <= 0 {
-		version = set.VersionFor(nr.ID)
-	}
-	var ds map[int]keptVersion
-	if defaults.Valid && defaults.String != "" {
-		if err := json.Unmarshal([]byte(defaults.String), &ds); err != nil {
-			return 0, nr, fmt.Errorf("sqlstore: flow %s defaults: %w", nr.Flow, err)
+	if x.at.IsZero() && s.clock.fixed == nil && !x.pausesHeld {
+		var us int64
+		q := "SELECT o.us FROM (" + s.clock.query + " AS us) o, (SELECT pg_advisory_xact_lock_shared(hashtext($1))) l"
+		if err := x.tx.QueryRowContext(x.ctx, q, s.name(tblPauses)).Scan(&us); err != nil {
+			return fmt.Errorf("sqlstore: read the database clock: %w", err)
 		}
+		x.at, x.pausesHeld = time.UnixMicro(us).UTC(), true
 	}
-	d := ds[version]
-	if d.SkipWhenFull && !nr.LibraryKey {
-		return 0, nr, fmt.Errorf("%w: flow %s limits its starts with SkipWhenFull, which a start without its body cannot judge: start it with its Flow value", journal.ErrUnsupported, nr.Flow)
+	if err := x.pauseLock(true); err != nil {
+		return err
 	}
-	if nr.Queue == "" {
-		nr.Queue = d.Queue
+	var paused, taken bool
+	q := s.sql("SELECT EXISTS (SELECT 1 FROM " + s.name(tblPauses) + " WHERE (queue = '' AND flow = ?) OR (flow = '' AND queue = ?)), EXISTS (SELECT 1 FROM " + s.name(tblRuns) + " WHERE id = ?)")
+	if err := x.tx.QueryRowContext(x.ctx, q, nr.Flow, nr.Queue, string(nr.ID)).Scan(&paused, &taken); err != nil {
+		return err
 	}
-	if nr.Priority == 0 {
-		nr.Priority = d.Priority
-	}
-	return version, nr, nil
+	x.start = &startRead{run: nr.ID, paused: paused, free: !taken}
+	return nil
+}
+
+// startRead is what openStart read for the run a start is about to make.
+type startRead struct {
+	run          journal.RunID
+	paused, free bool
 }

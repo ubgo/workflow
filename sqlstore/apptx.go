@@ -65,3 +65,48 @@ func (b *Backend) SettleTx(ctx context.Context, tx *sql.Tx, lease journal.Lease,
 	err = b.s.onTx(ctx, tx, func(ctx context.Context, x *sqlTx) error { cs, err = b.settle(ctx, x, lease, s, nil); return err })
 	return committed(cs, err)
 }
+
+// onTx runs fn in the caller's own transaction (TxBackend) and saves
+// every run it read or created there; the caller commits or rolls back.
+func (s *Store) onTx(ctx context.Context, tx *sql.Tx, fn func(ctx context.Context, x *sqlTx) error) error {
+	if tx == nil {
+		return fmt.Errorf("%w: a nil *sql.Tx", ErrInvalid)
+	}
+	ctx = s.whole(ctx)
+	if err := s.needsReadCommitted(ctx, tx); err != nil {
+		return err
+	}
+	if err := s.lockWrite(ctx, tx); err != nil {
+		return err
+	}
+	// On the app's connection: it may hold the pool's only one.
+	if err := s.syncClockOn(ctx, tx); err != nil {
+		return err
+	}
+	x := newTx(ctx, s, tx)
+	if err := fn(context.WithValue(ctx, txKey{s}, x), x); err != nil {
+		return err
+	}
+	if err := x.save(); err != nil {
+		return err
+	}
+	return x.notifyDue()
+}
+
+// needsReadCommitted refuses an app's transaction on Postgres that reads from a
+// snapshot (repeatable read, serializable). It would lock a limit's row or the
+// pauses, and then read them as they were before the lock: a run would start
+// past a full limit, or in a paused flow.
+func (s *Store) needsReadCommitted(ctx context.Context, tx *sql.Tx) error {
+	if !s.pg() {
+		return nil
+	}
+	var level string
+	if err := tx.QueryRowContext(ctx, "SELECT current_setting('transaction_isolation')").Scan(&level); err != nil {
+		return err
+	}
+	if level != "read committed" && level != "read uncommitted" { // the same on Postgres
+		return fmt.Errorf("%w: the transaction is %s, and a run can only start or settle in one that is read committed: begin it with sql.LevelReadCommitted", ErrInvalid, level)
+	}
+	return nil
+}

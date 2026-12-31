@@ -273,14 +273,6 @@ func (x *sqlTx) lockRuns(ids []journal.RunID) error {
 	return x.lockIDs("SELECT id FROM "+x.s.name(tblRuns)+" WHERE id IN (%s) ORDER BY id"+x.s.forUpdate(), names)
 }
 
-func runIDs(ids []string) []journal.RunID {
-	out := make([]journal.RunID, len(ids))
-	for i, id := range ids {
-		out[i] = journal.RunID(id)
-	}
-	return out
-}
-
 // lockIDs runs a locking select over ids, sorted, in chunks; q holds one
 // %s for the placeholder list.
 func (x *sqlTx) lockIDs(q string, ids []string) error {

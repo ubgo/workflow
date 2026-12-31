@@ -2,7 +2,6 @@ package sqlstore
 
 import (
 	"context"
-	"database/sql"
 	"math"
 	"slices"
 	"sync"
@@ -104,50 +103,6 @@ func (g *gate) enter(ctx context.Context, l lane) error {
 	}
 	g.admit()
 	return ctx.Err()
-}
-
-// pooled is the pool, or one connection of it.
-type pooled interface {
-	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-}
-
-// single runs one statement on the pool through the gate, in lane l, with the
-// ctx it hands to fn. On SQLite only writes wait at the gate, and none of them
-// is a single statement; the wait for a connection ends with the caller's ctx
-// there, the statement does not (whole).
-func (s *Store) single(ctx context.Context, l lane, fn func(ctx context.Context, q pooled) error) error {
-	if !s.pg() {
-		conn, err := s.db.Conn(ctx)
-		if err != nil {
-			return err
-		}
-		defer conn.Close()
-		return fn(s.whole(ctx), conn)
-	}
-	if err := s.gate.enter(ctx, l); err != nil {
-		return err
-	}
-	defer s.gate.leave()
-	return fn(ctx, s.db)
-}
-
-// query runs a read of many rows on the pool through the gate; scan reads one
-// row.
-func (s *Store) query(ctx context.Context, q string, args []any, scan func(*sql.Rows) error) error {
-	return s.single(ctx, laneWork, func(ctx context.Context, p pooled) error {
-		rows, err := p.QueryContext(ctx, s.sql(q), args...)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			if err := scan(rows); err != nil {
-				return err
-			}
-		}
-		return rows.Err()
-	})
 }
 
 // leave ends a transaction's stay and lets the next in.

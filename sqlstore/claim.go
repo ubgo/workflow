@@ -1,12 +1,11 @@
 package sqlstore
 
 import (
-	"cmp"
 	"context"
+	"database/sql"
 	"errors"
 	"log/slog"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -131,206 +130,11 @@ func (x *sqlTx) lockDue(ids []workflow.RunID, now time.Time, n int) ([]workflow.
 	return x.readAhead(rows)
 }
 
-// candidates reads up to n due runs a claim may take, by priority, then
-// due time, from the claim index (queue, needs, flow, rank, pin, claim_at):
-// claim_at is NULL for every run that is not due by its state, is paused or
-// waits for a limit slot (C5). The claim walks the index one part at a
-// time: the queues it serves (all of them, one probe each, when it names
-// none), in each the needs values the worker holds (one probe each; a value
-// it does not hold is never read), in each the flows it serves (a flow it
-// does not serve is never read), in each the ranks (one probe each), in
-// each the pins a body here runs (servedPins), and reads one range of due
-// rows per part. A row that is not due (running
-// under a lease, delayed, ended), or due for a flow this worker does not
-// run, is never scanned, so a claim costs the same with a million of them
-// as with none (6.9); a due run at a pin no body here runs is never read
-// either. The parts' rows are merged by rank, due time and id.
-func (b *Backend) candidates(x *sqlTx, req backend.ClaimRequest, now time.Time, n int) ([]workflow.RunID, error) {
-	s := b.s
-	queues := slices.Clone(req.Queues)
-	if len(queues) == 0 {
-		var err error
-		if queues, err = x.distinct("queue", "", nil); err != nil {
-			return nil, err
-		}
-	}
-	slices.Sort(queues)
-	queues = slices.Compact(queues)
-	flows := servedFlows(req)
-	rng := s.sql("SELECT id, claim_at FROM " + s.name(tblRuns) + " WHERE queue = ? AND needs = ? AND flow = ? AND rank = ? AND pin = ? AND claim_at <= ?" +
-		" ORDER BY claim_at, id LIMIT ?")
-	var got []candidate
-	for _, q := range queues {
-		needs, err := x.distinct("needs", "queue = ?", []any{q})
-		if err != nil {
-			return nil, err
-		}
-		for _, nv := range needs {
-			if !holdsNeeds(req.Holds, nv) {
-				continue
-			}
-			for _, f := range flows {
-				ranks, err := x.distinctInt("rank", "queue = ? AND needs = ? AND flow = ?", []any{q, nv, f.name})
-				if err != nil {
-					return nil, err
-				}
-				for _, r := range ranks {
-					if better(got, r) >= n { // every later rank of this part comes after n runs already read
-						break
-					}
-					pins, err := x.servedPins(q, nv, f, r)
-					if err != nil {
-						return nil, err
-					}
-					for _, p := range pins {
-						rows, err := x.tx.QueryContext(x.ctx, rng, q, nv, f.name, r, p, nanos(now), n)
-						if err != nil {
-							return nil, err
-						}
-						for rows.Next() {
-							c := candidate{rank: r}
-							if err := rows.Scan(&c.id, &c.at); err != nil {
-								_ = rows.Close()
-								return nil, err
-							}
-							got = append(got, c)
-						}
-						if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-							return nil, err
-						}
-					}
-				}
-			}
-		}
-	}
-	slices.SortFunc(got, candidate.compare)
-	out := make([]workflow.RunID, 0, min(n, len(got)))
-	for _, c := range got[:min(n, len(got))] {
-		out = append(out, workflow.RunID(c.id))
-	}
-	return out, nil
-}
-
-// candidate is one due row a part of the claim index gave.
-type candidate struct {
-	id   string
-	rank int64
-	at   int64
-}
-
-// compare is the order runs are claimed in.
-func (c candidate) compare(d candidate) int {
-	return cmp.Or(cmp.Compare(c.rank, d.rank), cmp.Compare(c.at, d.at), strings.Compare(c.id, d.id))
-}
-
-// better counts the rows already read whose rank comes before r.
-func better(got []candidate, r int64) int {
-	n := 0
-	for _, c := range got {
-		if c.rank < r {
-			n++
-		}
-	}
-	return n
-}
-
 // holdsNeeds reports whether a worker holding have opens runs whose needs
 // column is needs (needsOf).
 func holdsNeeds(have []string, needs string) bool {
 	return needs == "" || backend.Opens(have, strings.Split(needs, "\n"))
 }
-
-// distinct lists the distinct values of the text column col among the run
-// rows that match cond, in order.
-func (x *sqlTx) distinct(col, cond string, args []any) ([]string, error) {
-	return distinctOf[string](x, col, cond, args)
-}
-
-// distinctInt is distinct for an integer column.
-func (x *sqlTx) distinctInt(col, cond string, args []any) ([]int64, error) {
-	return distinctOf[int64](x, col, cond, args)
-}
-
-// distinctOf walks an index from one value of col to the next: one statement
-// that probes it once per value (a loose index scan), however many rows each
-// value has.
-func distinctOf[T any](x *sqlTx, col, cond string, args []any) ([]T, error) {
-	s := x.s
-	from := " FROM " + s.name(tblRuns) + " WHERE "
-	if cond != "" {
-		from += cond + " AND "
-	}
-	first := strings.TrimSuffix(strings.TrimSuffix(from, " AND "), " WHERE ")
-	q := s.sql("WITH RECURSIVE d(v) AS (SELECT * FROM (SELECT " + col + first + " ORDER BY " + col + " LIMIT 1) a UNION ALL SELECT (SELECT " + col + from + col + " > d.v ORDER BY " + col +
-		" LIMIT 1) FROM d WHERE d.v IS NOT NULL) SELECT v FROM d WHERE v IS NOT NULL ORDER BY v")
-	rows, err := x.tx.QueryContext(x.ctx, q, slices.Concat(args, args)...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []T
-	for rows.Next() {
-		var v T
-		if err := rows.Scan(&v); err != nil {
-			return nil, err
-		}
-		out = append(out, v)
-	}
-	return out, rows.Err()
-}
-
-// servedFlow is one flow a claim serves and the condition "a body of this
-// worker runs the run's pin" for it (backend.ServedFlow.Body, journal.Takes).
-type servedFlow struct {
-	name   string
-	exact  []int64    // pins a body runs as they are
-	ranges [][2]int64 // [from, to): pins a body upgrades (UpgradeFrom)
-}
-
-// servedPins lists the pins of one part of the claim index (queue, needs
-// value, flow, rank) that a body of this worker runs: each exact pin, and
-// the pins present in each upgrade range, one probe each. A pin no body
-// here runs is never read, so due runs of a version this worker does not
-// serve cost nothing however many there are (6.9).
-func (x *sqlTx) servedPins(q, needs string, f servedFlow, rank int64) ([]int64, error) {
-	pins := slices.Clone(f.exact)
-	for _, r := range f.ranges {
-		in, err := x.distinctInt("pin", "queue = ? AND needs = ? AND flow = ? AND rank = ? AND pin >= ? AND pin < ?", []any{q, needs, f.name, rank, r[0], r[1]})
-		if err != nil {
-			return nil, err
-		}
-		pins = append(pins, in...)
-	}
-	slices.Sort(pins)
-	return slices.Compact(pins), nil
-}
-
-// servedFlows lists the flows a claim serves, by name, with the pins each
-// runs; a flow with no version is left out.
-func servedFlows(req backend.ClaimRequest) []servedFlow {
-	names := make([]string, 0, len(req.Flows))
-	for name := range req.Flows {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	var out []servedFlow
-	for _, name := range names {
-		f := servedFlow{name: name}
-		for _, v := range req.Flows[name].Versions {
-			f.exact = append(f.exact, int64(v.Version))
-			if v.UpgradeFrom > 0 && v.UpgradeFrom < v.Version {
-				f.ranges = append(f.ranges, [2]int64{int64(v.UpgradeFrom), int64(v.Version)})
-			}
-		}
-		if len(f.exact) > 0 {
-			out = append(out, f)
-		}
-	}
-	return out
-}
-
-// marks is n placeholders.
-func marks(n int) string { return strings.TrimSuffix(strings.Repeat("?, ", n), ", ") }
 
 // take leases one candidate to the claiming worker, under the journal's
 // Begin rule. A run whose dead worker left a cancel request is never a
@@ -372,23 +176,48 @@ func (b *Backend) take(ctx context.Context, x *sqlTx, id workflow.RunID, req bac
 	return backend.Claimed{Row: rowOf(st, m), Lease: bg.Lease, Body: body, Begun: bg, NoLimits: !m.named}, true, nil
 }
 
-// stateRow is the part of a RunRow its journal state holds: the one list
-// of those fields, shared by every read (TestStateRowCarriesEveryField).
-func stateRow(st *journal.RunState, records int) backend.RunRow {
-	return backend.RunRow{ID: st.Run, Flow: st.Flow, Key: st.Key, Status: st.Status, Pin: st.Pin, Version: st.Version, PrevPin: st.PrevPin,
-		InputFP: st.StartFP, KeyHash: st.KeyHash, FirstInstance: st.FirstInstance, Instance: st.Instance, Generation: st.Generation,
-		Attempt: st.Attempt, Dry: st.Dry, Labels: st.Labels, DueAt: st.DueAt, CancelAsked: st.CancelAsked, BodyTries: st.BodyTries,
-		BodyDefinite: st.BodyDefinite, BodyUnsure: st.BodyUnsure, Declines: st.Declines, NeedsKey: st.NeedsKey, Waits: st.Waits, Parent: st.Parent,
-		Output: st.Output, OutputCodec: st.OutputCodec, Err: st.Err, Progress: st.Progress, Records: records,
-		Created: st.Created, Ended: st.Ended, ChangedBy: st.ChangedBy}
+// passOverFor is how far a claim moves the claim time of a row it cannot
+// read: long enough that the row leaves the head of the queue, short
+// enough that a release which reads it claims it soon after it is deployed.
+const passOverFor = time.Minute
+
+// unreadableError is a run row whose saved state or records do not decode:
+// written by a newer release, or damaged. It is not a driver error, so a
+// claim passes over the row instead of failing (design 6.4).
+type unreadableError struct {
+	run journal.RunID
+	err error
 }
 
-// rowOf is a run's RunRow from its loaded state.
-func rowOf(st *journal.RunState, m *rowMeta) backend.RunRow {
-	r := stateRow(st, len(st.Calls)+len(st.Signals))
-	r.KeepKey, r.LibraryKey, r.Tick, r.Queue, r.Priority, r.Source = m.keepKey, m.library, fromNanos(m.tick), m.queue, int(m.priority), m.source
-	if st.Status == journal.RunRunning {
-		r.LeaseEnd, r.Node = fromNanos(m.leaseUntil), m.holder
+func (e *unreadableError) Error() string {
+	return "sqlstore: run " + string(e.run) + " cannot be read: " + e.err.Error()
+}
+
+func (e *unreadableError) Unwrap() error { return e.err }
+
+// passOver moves an unreadable row's claim time passOverFor past now and
+// logs it, so the claims after it are not starved by it. The row stays on
+// the queue (its claim time is never cleared); of a run that waited for a
+// limit key, or was taken for a slot of one, it also clears that, and nothing else of it is written, since
+// nothing else of it was read. The row is not tracked in x,
+// so the claim's own save never touches it.
+func (b *Backend) passOver(x *sqlTx, bad *unreadableError, now time.Time) error {
+	s := b.s
+	var key, woken sql.NullString
+	if err := x.tx.QueryRowContext(x.ctx, s.sql("SELECT blocked, woken FROM "+s.name(tblRuns)+" WHERE id = ?"), string(bad.run)).Scan(&key, &woken); err != nil {
+		return err
 	}
-	return r
+	if key.Valid { // woken for a slot it will not take: it leaves the key's line, and the next is woken
+		x.wake[key.String] = true
+	}
+	if woken.Valid { // or a worker that died had taken it for one
+		x.wake[woken.String] = true
+	}
+	q := s.sql("UPDATE " + s.name(tblRuns) + " SET claim_at = ?, blocked = NULL, woken = NULL, recheck_at = NULL WHERE id = ? AND claim_at IS NOT NULL")
+	if _, err := x.tx.ExecContext(x.ctx, q, nanos(now.Add(passOverFor)), string(bad.run)); err != nil {
+		return err
+	}
+	s.log.LogAttrs(x.ctx, slog.LevelWarn, "sqlstore: a claim passed over a run it cannot read",
+		slog.String("run", string(bad.run)), slog.String("error", bad.err.Error()))
+	return nil
 }

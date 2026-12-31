@@ -16,7 +16,7 @@ import (
 // rule themselves. Store.single hands its statement a connection and whole's ctx,
 // so that one is not read here.
 func TestNoStatementIsCancelledOnSQLite(t *testing.T) {
-	begins := map[string]bool{"table.go:read": true, "table.go:begin": true}
+	begins := map[string]bool{"read": true, "begin": true}
 	seen := 0
 	for _, dir := range []string{".", "outbox"} {
 		files, err := filepath.Glob(filepath.Join(dir, "*.go"))
@@ -44,7 +44,7 @@ func TestNoStatementIsCancelledOnSQLite(t *testing.T) {
 					}
 					seen++
 					name := call.Fun.(*ast.SelectorExpr).Sel.Name
-					if name == "BeginTx" && begins[filepath.Base(fset.Position(call.Pos()).Filename)+":"+fn.Name.Name] || wholeCtx(call.Args[0]) {
+					if name == "BeginTx" && begins[fn.Name.Name] || wholeCtx(call.Args[0]) {
 						return true
 					}
 					t.Errorf("%s: %s in %s may be cancelled: give it whole(ctx)", fset.Position(call.Pos()), name, fn.Name.Name)
