@@ -62,15 +62,14 @@ func (s *caseSlots) take(t *testing.T) {
 // result changed. WF_INVARIANT_FOR runs it longer.
 //
 // No two writes wait for each other in a circle meanwhile. Nothing else shows one that
-// does, since a write runs again after it. Tests that run beside this one meet none
-// either.
+// does, since a write runs again after it.
 func TestInvariants(t *testing.T) {
 	before := enginetest.Deadlocks()
-	defer func() {
+	t.Cleanup(func() {
 		if n := enginetest.Deadlocks() - before; n != 0 {
 			t.Errorf("%d deadlocks: the writes do not take one lock order", n)
 		}
-	}()
+	})
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		backendtest.Invariants(t, backendtest.Harness{New: func(t *testing.T, c clock.Clock) backend.Backend {
 			return e.Open(t, e.Loc(t), sqlstore.WithClock(c)).Backend()

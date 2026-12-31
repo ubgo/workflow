@@ -334,3 +334,51 @@ func TestAPauseOfManyRunsMeetsNoDeadlock(t *testing.T) {
 		t.Fatalf("%d deadlocks: a pause does not lock its runs in the lock order", n)
 	}
 }
+
+// TestAMoveAndAPauseMeetNoDeadlock (Postgres): MoveMatching moves runs of a flow that
+// are roots and children, and a pause of the flow writes the same runs meanwhile. A move
+// that took them by id alone would lock a root before the child of another tree.
+func TestAMoveAndAPauseMeetNoDeadlock(t *testing.T) {
+	e := enginetest.PostgresOnly(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	defer cancel()
+	r := newRig(t, ctx, e, nil)
+	const pairs = 60
+	for i := range pairs { // the ids grow, so those of roots and children are mixed
+		p := planRun()
+		r.add(p)
+		c := claimID(t, ctx, r.be, p.ID)[p.ID]
+		putChildCall(t, ctx, r.be, c, "kid#0", journal.KindCall)
+		kid := childRun(c, "kid#0", "kid-"+strconv.Itoa(i), 0, 0)
+		kid.DueAt = time.Now().Add(time.Hour)
+		r.add(kid)
+		r.settle(c, journal.Settlement{Status: journal.RunWaiting})
+	}
+	before := enginetest.Deadlocks()
+	over := make(chan struct{})
+	var pauses sync.WaitGroup
+	pauses.Go(func() {
+		for on := true; ; on = !on {
+			if err := r.be.SetPaused(ctx, backend.PauseTarget{Flow: "plan"}, on); err != nil {
+				t.Errorf("pause %v: %v", on, err)
+				return
+			}
+			select {
+			case <-over:
+				return
+			default:
+			}
+		}
+	})
+	for pin := 1; pin <= 40; pin++ {
+		if n, err := r.be.MoveMatching(ctx, backend.MoveFilter{Flow: "plan", Pin: pin}, pin+1, 2*pairs); err != nil || n != 2*pairs {
+			t.Errorf("move from version %d: %d runs, %v; want %d", pin, n, err, 2*pairs)
+			break
+		}
+	}
+	close(over)
+	pauses.Wait()
+	if n := enginetest.Deadlocks() - before; n != 0 {
+		t.Fatalf("%d deadlocks: a move does not lock its runs in the lock order", n)
+	}
+}
