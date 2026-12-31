@@ -53,7 +53,7 @@ func (e *Engine) startKeys(req workflow.StartRequest) ([]journal.LimitKey, error
 	if req.Limits != nil {
 		return req.Limits, nil
 	}
-	if d, ok := e.bodyOrAny(req.Flow, req.Version); ok {
+	if d, ok := e.bodies.toCheck(req.Flow, req.Version); ok {
 		return d.LimitKeys(req.Input)
 	}
 	return nil, nil

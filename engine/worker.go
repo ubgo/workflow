@@ -20,7 +20,7 @@ type Worker struct {
 	node   string    // the engine's node; of its second worker "<node>/2", and so on
 	opt    workerOptions
 	mu     sync.Mutex
-	defs   map[string]map[int]workflow.Definition
+	bodies bodies // the ones Register got
 	scheds []workflow.ScheduleDef
 	state  workerState
 	passes sync.WaitGroup
@@ -130,7 +130,7 @@ func (e *Engine) Worker(opts ...WorkerOption) *Worker {
 	orDefault(&o.slots, 10)
 	orDefault(&o.liveWithin, time.Minute)
 	orDefault(&o.unserved, 5*time.Minute)
-	w := &Worker{e: e, opt: o, defs: map[string]map[int]workflow.Definition{}, freed: newWaker(), looped: newWaker()}
+	w := &Worker{e: e, opt: o, freed: newWaker(), looped: newWaker()}
 	e.mu.Lock()
 	w.node = e.opt.node
 	// a node declares one list of flows, so a second worker is a node of its own
@@ -160,15 +160,12 @@ func (w *Worker) Register(defs ...workflow.Definition) error {
 		if !hostkit.SettingsOf(d).Body {
 			return fmt.Errorf("%w: %s is a Ref: a worker runs only flows defined in this program", workflow.ErrMisuse, d.Name())
 		}
-		v := max(d.Version(), 1)
-		if _, ok := w.defs[d.Name()][v]; ok {
+		v := versionOf(d)
+		if _, twice := w.bodies.exact(d.Name(), v); twice {
 			return fmt.Errorf("%w: flow %s version %d is registered twice", workflow.ErrMisuse, d.Name(), v)
 		}
-		if w.defs[d.Name()] == nil {
-			w.defs[d.Name()] = map[int]workflow.Definition{}
-		}
-		w.defs[d.Name()][v] = d
-		w.e.define(d)
+		w.bodies.add(d)
+		w.e.bodies.add(d)
 	}
 	return nil
 }
@@ -185,12 +182,10 @@ func (w *Worker) needs() error {
 
 // served is what this worker declares with each claim.
 func (w *Worker) served() map[string]backend.ServedFlow {
-	w.mu.Lock()
-	defer w.mu.Unlock()
 	out := map[string]backend.ServedFlow{}
-	for name, vs := range w.defs {
+	for _, name := range w.bodies.flows() {
 		f := backend.ServedFlow{Since: w.since}
-		for v, d := range vs {
+		for v, d := range w.bodies.versions(name) {
 			s := hostkit.SettingsOf(d)
 			f.Versions = append(f.Versions, backend.ServedVersion{
 				Version:      v,
@@ -216,14 +211,6 @@ func accepted(d workflow.Definition) []string {
 	}
 	slices.Sort(out)
 	return out
-}
-
-// definition is the body of a version this worker registered.
-func (w *Worker) definition(flow string, v int) (workflow.Definition, bool) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	d, ok := w.defs[flow][v]
-	return d, ok
 }
 
 // holds are the keys this worker's codec has, as a claim names them.

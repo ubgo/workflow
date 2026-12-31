@@ -296,10 +296,7 @@ func (e *Engine) MoveMatching(ctx context.Context, f backend.MoveFilter, version
 // servedSomewhere refuses a version that neither a body here nor a live node
 // serves exactly, so a typo never strands a run.
 func (e *Engine) servedSomewhere(ctx context.Context, flow string, version int) error {
-	e.mu.Lock()
-	_, here := e.defs[flow][version]
-	e.mu.Unlock()
-	if here {
+	if _, here := e.bodies.exact(flow, version); here {
 		return nil
 	}
 	return e.backend(ctx, "Nodes", func(ctx context.Context) error { return lookup.NeedLiveNode(ctx, e.be, flow, version) })

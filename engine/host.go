@@ -135,7 +135,7 @@ func (e *Engine) newRun(ctx context.Context, req workflow.StartRequest, origin s
 	if err := e.startStrands(req.Flow, req.Version); err != nil {
 		return backend.NewRun{}, err
 	}
-	if d, ok := e.bodyOrAny(req.Flow, req.Version); ok {
+	if d, ok := e.bodies.toCheck(req.Flow, req.Version); ok {
 		if err := d.CheckInput(req.Input); err != nil {
 			return backend.NewRun{}, err
 		}
@@ -177,7 +177,7 @@ func (e *Engine) newRun(ctx context.Context, req workflow.StartRequest, origin s
 		return backend.NewRun{}, err
 	}
 	if req.Signal != nil {
-		def, _ := e.bodyOrAny(req.Flow, req.Version)
+		def, _ := e.bodies.toCheck(req.Flow, req.Version)
 		rec, err := e.signalRecord(ctx, def, journal.CodecInfo{Run: nr.ID, RunKey: req.Key, Flow: req.Flow, Labels: req.Labels}, *req.Signal)
 		if err != nil {
 			return backend.NewRun{}, err
@@ -218,16 +218,6 @@ func schemeFor(ctx context.Context, get getRun, flow, key, own string) (string, 
 	return own, nil
 }
 
-// bodyOrAny is the body a version names, else any registered body.
-func (e *Engine) bodyOrAny(flow string, version int) (workflow.Definition, bool) {
-	if version > 0 {
-		if d, ok := e.body(flow, version); ok {
-			return d, true
-		}
-	}
-	return e.anyBody(flow)
-}
-
 // signalRecord is a delivery as the journal keeps it: checked against def, the
 // body the run is for (nil: none is registered here), then sealed. It has no time: the
 // signal arrives when the backend keeps it, so the backend stamps it in that
@@ -262,7 +252,7 @@ func (e *Engine) Deliver(ctx context.Context, to workflow.RunRef, d workflow.Del
 	if err != nil {
 		return err
 	}
-	def, _ := e.body(row.Flow, row.Pin) // never the newest: a kept run takes the names its own body knows
+	def, _ := e.bodies.serving(row.Flow, row.Pin) // never the newest: a kept run takes the names its own body knows
 	rec, err := e.signalRecord(ctx, def, journal.CodecInfo{Run: row.ID, RunKey: row.Key, Flow: row.Flow, Labels: row.Labels}, d)
 	if err != nil {
 		return err

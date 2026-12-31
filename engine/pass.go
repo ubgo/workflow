@@ -36,7 +36,7 @@ func (w *Worker) runPass(ctx context.Context, c backend.Claimed, sent time.Time)
 	// a panic that escapes the pass (a Backend method, a host hook the
 	// contract does not catch): give the run back, log it, live on
 	defer w.e.recovered("pass", func() { p.giveBack(ctx, w.e.opt.giveBack, nil) })
-	def, ok := w.definition(c.Row.Flow, c.Body)
+	def, ok := w.bodies.exact(c.Row.Flow, c.Body)
 	if !ok { // the claim named a body this worker did not declare: give it back
 		p.giveBack(ctx, 0, nil)
 		return

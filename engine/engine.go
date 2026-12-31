@@ -20,15 +20,15 @@ import (
 // Engine starts runs and runs their passes over a Backend. It is a
 // workflow.Host. One Engine serves any number of workers in its process.
 type Engine struct {
-	be   backend.Backend
-	opt  options
-	mu   sync.Mutex
-	defs map[string]map[int]workflow.Definition // every body a worker of this engine registered
-	wake *waker
+	be     backend.Backend
+	opt    options
+	bodies bodies // every body a worker of this engine registered
+	wake   *waker
 	// moves counts what may make work due: a claim or a tick that found some,
 	// and each pass that ended (Idle).
 	moves atomic.Uint64
-	// workers are the engine's workers, for Idle.
+	mu    sync.Mutex
+	// workers are the engine's workers, for Idle; mu guards them.
 	workers []*Worker
 }
 
@@ -178,7 +178,7 @@ func New(be backend.Backend, opts ...Option) *Engine {
 	if o.node == "" {
 		o.node = "node-" + journal.NewInstanceID()
 	}
-	return &Engine{be: be, opt: o, defs: map[string]map[int]workflow.Definition{}, wake: newWaker()}
+	return &Engine{be: be, opt: o, wake: newWaker()}
 }
 
 // Sealed implements workflow.Host.
@@ -202,53 +202,11 @@ func (e *Engine) need(c backend.Capability) error {
 	return backend.Unsupported(c)
 }
 
-// define records a worker's bodies, for the checks Start and Send make.
-func (e *Engine) define(d workflow.Definition) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.defs[d.Name()] == nil {
-		e.defs[d.Name()] = map[int]workflow.Definition{}
-	}
-	e.defs[d.Name()][max(d.Version(), 1)] = d
-}
-
-// body is the registered body that runs a run pinned to pin: its own
-// version, else the lowest version that upgrades from it.
-func (e *Engine) body(flow string, pin int) (workflow.Definition, bool) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	vs := e.defs[flow]
-	if d, ok := vs[pin]; ok {
-		return d, true
-	}
-	var best workflow.Definition
-	for v, d := range vs {
-		if journal.Takes(pin, v, d.UpgradeFrom()) && (best == nil || v < max(best.Version(), 1)) {
-			best = d
-		}
-	}
-	return best, best != nil
-}
-
 // Serves reports whether a body registered with this engine runs a run of the
 // flow pinned to pin: one of that version, or one that upgrades from it.
 func (e *Engine) Serves(flow string, pin int) bool {
-	_, ok := e.body(flow, pin)
+	_, ok := e.bodies.serving(flow, pin)
 	return ok
-}
-
-// anyBody is a registered body of the flow, the newest, for the checks of
-// payloads made outside a pass.
-func (e *Engine) anyBody(flow string) (workflow.Definition, bool) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	var best workflow.Definition
-	for _, d := range e.defs[flow] {
-		if best == nil || d.Version() > best.Version() {
-			best = d
-		}
-	}
-	return best, best != nil
 }
 
 // now is the backend's clock.

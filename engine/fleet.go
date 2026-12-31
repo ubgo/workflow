@@ -45,7 +45,7 @@ func (e *Engine) Stranded(ctx context.Context) ([]backend.VersionCount, error) {
 	}
 	var out []backend.VersionCount
 	for _, v := range vs {
-		newest := e.newest(v.Flow)
+		_, newest := e.bodies.newest(v.Flow)
 		if newest > 0 && v.Pin < newest && v.Runs > 0 && !v.Served {
 			out = append(out, v)
 		}
@@ -191,23 +191,10 @@ func (e *Engine) bodiesOf(ctx context.Context, flow string) ([]backend.ServedVer
 	for _, n := range fv.Nodes {
 		out = append(out, n.Bodies[flow]...)
 	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	for v, d := range e.defs[flow] {
+	for v, d := range e.bodies.versions(flow) {
 		out = append(out, backend.ServedVersion{Version: v, Accepts: accepted(d)})
 	}
 	return out, nil
-}
-
-// newest is the highest version registered here for a flow; 0: none.
-func (e *Engine) newest(flow string) int {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	n := 0
-	for v := range e.defs[flow] {
-		n = max(n, v)
-	}
-	return n
 }
 
 // strandCheck warns about stranded runs of the worker's flows and, under
@@ -246,7 +233,7 @@ func (w *Worker) strandCheck(ctx context.Context) error {
 // than the flow's newest body here: a lagging web tier would make stranded
 // runs. An engine with no body of the flow judges nothing.
 func (e *Engine) startStrands(flow string, version int) error {
-	newest := e.newest(flow)
+	_, newest := e.bodies.newest(flow)
 	if version <= 0 || newest == 0 || version >= newest {
 		return nil
 	}
