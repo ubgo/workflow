@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -35,12 +36,19 @@ func TestANoOfADoBeforeItsKeyIsNoAnswerToTheCharge(t *testing.T) {
 			st, n := journal.NewMemoryJournal(), 0
 			var sent []string
 			var heard []error
+			var mu sync.Mutex // the action of a try that ran out of its time may still run beside the next one
 			act := tryAct(true, func(ctx context.Context) (string, error) {
-				if n++; n == 2 {
-					return "", workflow.Permanent(errors.New("the customer is closed"))
+				mu.Lock()
+				n++
+				try := n
+				if try != 2 {
+					sent = append(sent, callKey(ctx))
 				}
-				sent = append(sent, callKey(ctx))
-				if n > 1 {
+				mu.Unlock()
+				switch {
+				case try == 2:
+					return "", workflow.Permanent(errors.New("the customer is closed"))
+				case try > 1:
 					return "charged", nil
 				}
 				if c.lose != nil {
