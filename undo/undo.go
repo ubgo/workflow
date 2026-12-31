@@ -163,10 +163,13 @@ const FlowName = "workflow.undo"
 // it back. A compensation made after a reset also gave back what the call did before it,
 // when the call was asked for again under the same key and refused.
 //
-// An undo run of one effect that stopped as changed or was cancelled is not taken up by a
-// second Run, which returns its error again. One stops as changed when this package saves
+// An undo run counts by its call: once that gave the effect back, the effect is undone, also
+// when the run failed or was cancelled after it. One that stopped as changed or was cancelled
+// before it gave its effect back is not taken up by a second Run, which returns its error
+// again. One stops as changed when this package saves
 // other calls than the version that began it: finish it with that version. For a cancelled
-// one, give the effect back by hand and name it in Skip, and Run goes on with the others.
+// one, look at the provider, since its call may have been cut off. Give back by hand what still
+// stands and name it in Skip, and Run goes on with the others.
 //
 // Never delete an undo run by hand: the undo runs are all that says what was undone. A
 // prune keeps each as long as the run whose effect it undid. When one is gone all the

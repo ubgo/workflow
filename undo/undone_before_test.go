@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/journal"
@@ -49,6 +50,42 @@ func TestAnUndoWhoseRunFailedAfterItIsDone(t *testing.T) {
 	plan, err := undo.Plan(ctx, store, "o", actions(t, charge))
 	if err != nil || len(plan.Effects) != 1 || !plan.Effects[0].Undone {
 		t.Errorf("the plan has %+v (%v), want one effect that is undone", plan.Effects, err)
+	}
+}
+
+// The money is back, the undo run failed after that, and somebody cancelled it to clean up.
+// Run says that the charge is undone, as Plan does: who reads that a cancelled undo has to be
+// made good by hand would pay it back a second time.
+func TestAnUndoRunCancelledAfterItsWorkIsDone(t *testing.T) {
+	ctx, b := context.Background(), &book{}
+	charge := act{name: "charge", keyed: true, book: b}
+	fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) { return workflow.Do(ctx, "charge", charge, in) })
+	plain := newStore()
+	store := journal.WithCodec(plain, noEnd{})
+	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("o")); err != nil {
+		t.Fatalf("setting: %v", err)
+	}
+	res, err := undo.Run(ctx, store, "o", actions(t, charge))
+	if err != nil || len(res.Runs) != 1 {
+		t.Fatalf("setting: %+v, %v", res, err)
+	}
+	id := res.Runs[0].ID
+	if _, err := plain.Cancel(ctx, id, time.Now(), false); err != nil {
+		t.Fatalf("setting: %v", err)
+	}
+	if v, err := store.View(ctx, id); err != nil || v.Status != journal.RunCancelled || len(b.list()) != 1 {
+		t.Fatalf("setting: the undo run is %s (%v), given back %q", v.Status, err, b.list())
+	}
+	plan, err := undo.Plan(ctx, store, "o", actions(t, charge))
+	if err != nil || len(plan.Effects) != 1 || !plan.Effects[0].Undone {
+		t.Errorf("the plan has %+v (%v), want one effect that is undone", plan.Effects, err)
+	}
+	res, err = undo.Run(ctx, store, "o", actions(t, charge))
+	if err != nil || !slices.Equal(res.Undone, []string{"charge#0"}) {
+		t.Errorf("Run says undone %v and %v; want charge#0, as Plan says", res.Undone, err)
+	}
+	if got := b.list(); len(got) != 1 {
+		t.Errorf("gave back %q, want it once", got)
 	}
 }
 

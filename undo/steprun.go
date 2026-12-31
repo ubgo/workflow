@@ -23,8 +23,8 @@ type stepInput struct {
 
 // undoEffect undoes one effect as a run of its own, named from the effect
 // alone: a run already done returns its saved result and undoes nothing
-// again, whichever Run call or options reach it. One that failed after its call was done
-// undid the effect too, and is left as it is. Any other that failed is reset
+// again, whichever Run call or options reach it. One that stopped in any other way after its
+// call was done undid the effect too, and is left as it is. Any other that failed is reset
 // from its call, which a keyed Do runs again under the same key. Two Run
 // calls at once may both reset one failed undo run, so its Undo may run
 // twice under one CallKey: an Undoer must be idempotent by that key.
@@ -37,7 +37,7 @@ func undoEffect(ctx context.Context, store journal.InlineStore, action Action, e
 	read := func(run journal.RunID) (journal.View, error) { return store.View(ctx, run) }
 	for {
 		last, err := readUndoRun(read, id)
-		if err != nil || last.failed && last.undone {
+		if err != nil || last.undone && last.stopped {
 			return err
 		}
 		opts := []workflow.InlineOption{workflow.Store(undoRuns{store, e.Run, id, last.attempt}), workflow.RunIDOf(id)}
@@ -51,8 +51,8 @@ func undoEffect(ctx context.Context, store journal.InlineStore, action Action, e
 		if errors.Is(err, errOtherAttempt) {
 			continue
 		}
-		if now, readErr := readUndoRun(read, id); readErr == nil && now.failed && now.undone {
-			return nil // it gave the effect back, and only its own end could not be saved
+		if now, readErr := readUndoRun(read, id); readErr == nil && now.undone {
+			return nil // it gave the effect back, whatever became of the run after that
 		}
 		return err
 	}
@@ -122,14 +122,14 @@ func (c undoCall) Run(ctx context.Context, _ stepInput) (bool, error) {
 // undoRunState is what became of an undo run so far; the zero value: it is not there.
 type undoRunState struct {
 	undone  bool   // the effect was undone: the run is done, or its call is, whatever the run came to after it
-	failed  bool   // the run ended with an error
+	stopped bool   // no pass runs it any more
 	from    string // the call it failed at, to resume it from there; "" when it did not fail at one
 	attempt int    // the attempt that failed
 }
 
 // readUndoRun reads the undo run id. That one is the only note that its effect was undone,
 // so Run and Plan both ask here. The call of it says so, and not the run alone: a run may
-// fail after its call, when a codec refuses its result for good.
+// fail after its call, when a codec refuses its result for good, or be cancelled after it.
 func readUndoRun(read journal.ReadRun, id workflow.RunID) (undoRunState, error) {
 	v, err := read(id)
 	if errors.Is(err, journal.ErrNotFound) {
@@ -138,14 +138,15 @@ func readUndoRun(read journal.ReadRun, id workflow.RunID) (undoRunState, error) 
 	if err != nil {
 		return undoRunState{}, err
 	}
-	out := undoRunState{undone: v.Status == journal.RunDone, failed: v.Status == journal.RunFailed}
-	if out.failed {
+	failed := v.Status == journal.RunFailed
+	out := undoRunState{undone: v.Status == journal.RunDone, stopped: v.Status.Stopped()}
+	if failed {
 		out.attempt = v.Attempt
 	}
 	seq := int64(-1)
 	for _, r := range v.Records {
 		out.undone = out.undone || r.Key == undoKey && r.Status == journal.StatusDone
-		if out.failed && r.Status == journal.StatusFailed && r.Seq > seq {
+		if failed && r.Status == journal.StatusFailed && r.Seq > seq {
 			out.from, seq = r.Key, r.Seq
 		}
 	}
