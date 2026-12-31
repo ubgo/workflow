@@ -38,6 +38,8 @@ type WordGroup struct {
 	items  bool // the first seeds name what two items of a Spawn come to, and how it is started again
 	undos  bool // the order is undone more often, by processes that die or are slow
 	pairs  bool // the seed names what the first two attempts of one call have behind it, and what they hear
+	keyUse bool // the seed names which tries of one call read their key
+	acts   bool // the seed names what an operator does after the first failure
 }
 
 // WordGroups are all of them.
@@ -56,6 +58,8 @@ var WordGroups = []WordGroup{
 	{Name: "an action that is replaced or renamed", kinds: []string{stepReplaced, stepRenamed, stepKeyed}, drops: true},
 	{Name: "attempts that each draw their action", kinds: []string{stepDrawn, stepDrawn, stepKeyed}, drops: true},
 	{Name: "each attempt beside the one before", kinds: []string{stepDrawn}, pairs: true},
+	{Name: "tries that do not read their key", kinds: []string{stepKeyUse}, keyUse: true},
+	{Name: "an operator between two attempts", kinds: []string{stepKeyed}, acts: true},
 	{Name: "a release while a refund is at work", kinds: []string{stepReleased, stepKeyed}},
 	{Name: "children that go on after their call", kinds: []string{stepParked, stepParked, stepKeyed}, parks: true},
 	{Name: "a Spawn whose items pay", kinds: []string{stepSpawn, stepSpawn, stepKeyed}, items: true},
@@ -83,6 +87,9 @@ type WordStore struct {
 	// Clock is the one that the store reads, nil when it reads the real one. No time may pass
 	// there: the group whose children go on later needs it.
 	Clock *Clock
+	// Move pins a run that has not ended to another version of its flow. nil: the store has
+	// no such call.
+	Move func(run workflow.RunID, version int) error
 }
 
 // wordLife is one life of a random order.
@@ -114,6 +121,8 @@ type wordLife struct {
 	draws      map[string]drawn                                 // what each attempt has behind a call
 	behind     map[int]drawn                                    // by attempt: what it has, when the seed names it
 	backIn     map[string]int                                   // the attempt that first gave the path back
+	keyUse     *keyUse                                          // which tries read their key, nil in other groups
+	operated   *operated                                        // what an operator does, nil in other groups
 	fault      string                                           // the first untrue word
 	how        string
 	count      map[string]int
@@ -157,6 +166,10 @@ func (g WordGroup) Words(t testing.TB, st WordStore, run workflow.RunID, seed in
 		m.lateScript(seed)
 	case g.items && seed < 400: // so many there are
 		m.spawnScript(seed)
+	case g.keyUse:
+		m.useKey(seed)
+	case g.acts:
+		m.operate(seed)
 	}
 	m.top.name = "order"
 	m.say("seed %d: %v", seed, m.top)
@@ -269,6 +282,7 @@ func (m *wordLife) live() {
 			x = 0
 		}
 		switch {
+		case m.operates():
 		case x < 6 && (!m.undos || x < 3):
 			m.reset()
 		case x < 8:
@@ -318,7 +332,7 @@ func (m *wordLife) holdError(err error) {
 // actions are what undo may give back by itself.
 func (m *wordLife) actions() (out []undo.Action) {
 	names := []string{
-		stepKeyed, stepUnkeyed, stepLate, stepChanged, stepReleased, stepParked, stepSpawn,
+		stepKeyed, stepUnkeyed, stepLate, stepChanged, stepReleased, stepParked, stepSpawn, stepKeyUse,
 		stepReplaced, stepReplaced + newAction, stepRenamed, stepRenamed + newAction, stepDrawn, stepDrawn + newAction, stepDrawn + movedAction,
 	}
 	for _, name := range names {
@@ -388,7 +402,7 @@ func (m *wordLife) holdHistory() {
 	}
 	names, err := m.names()
 	if err != nil {
-		if s := m.view().Status; s == journal.RunFailed || s == journal.RunDone {
+		if s := m.view().Status; s == journal.RunFailed || s.Ended() {
 			m.lie("undo cannot plan", "%v", err)
 		}
 		return
@@ -581,7 +595,7 @@ func (m *wordLife) holdUndone(names []string) {
 // settle undoes the order for good: a person gives back what undo cannot, and names it.
 func (m *wordLife) settle() {
 	s := m.view().Status
-	if s != journal.RunFailed && s != journal.RunDone {
+	if s != journal.RunFailed && !s.Ended() {
 		m.count["ended "+string(s)]++
 		return
 	}
@@ -609,7 +623,7 @@ func (m *wordLife) settle() {
 	}
 	m.count["undone at the end"]++
 	m.holdUndone(append(names, res.Passed...))
-	if m.prune(); s == journal.RunDone { // the order itself is gone
+	if m.prune(); s.Ended() { // the order itself is gone
 		return
 	}
 	plan, err := undo.Plan(bg, m.st, m.id, m.actions(), opts...)

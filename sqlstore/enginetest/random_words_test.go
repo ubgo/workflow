@@ -28,6 +28,9 @@ func TestEveryWordOfRandomOrdersIsTrue(t *testing.T) {
 					InlineStore: throughBackend{s, s.Backend(), &sync.Map{}},
 					Forget:      s.Forget,
 					Clock:       clk,
+					Move: func(run workflow.RunID, version int) error {
+						return s.Backend().Move(context.Background(), run, version)
+					},
 					Prune: func(before time.Time) error {
 						_, err := s.Backend().Prune(context.Background(), backend.PruneRequest{Before: before, N: 1000})
 						return err

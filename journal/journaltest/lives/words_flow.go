@@ -54,12 +54,13 @@ type wordStep struct {
 
 // wordBody is the body of a random run.
 type wordBody struct {
-	name  string
-	job   bool // a plain job: the steps are all done under the one key of the body
-	steps []wordStep
-	end   string    // "done", "no" or "later"
-	sold  bool      // in every attempt after the first it says no before its first step
-	next  *wordBody // the generation after this one
+	name    string
+	version int  // 0 is version 1
+	job     bool // a plain job: the steps are all done under the one key of the body
+	steps   []wordStep
+	end     string    // "done", "no" or "later"
+	sold    bool      // in every attempt after the first it says no before its first step
+	next    *wordBody // the generation after this one
 }
 
 func (b *wordBody) String() string {
@@ -228,7 +229,7 @@ func (m *wordLife) flow(first *wordBody, path string) workflow.Flow[string, stri
 		}
 		m.saidNo[path] = true
 		return "", workflow.Permanent(errors.New("no courier"))
-	}, workflow.Accepts(isReady))
+	}, workflow.Accepts(isReady), workflow.Version(max(1, first.version)))
 }
 
 var isReady = workflow.NewSignal[string]("ready")
@@ -338,6 +339,8 @@ func (m *wordLife) step(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 		ids, err = workflow.Do(ctx, s.id, m.changedAct(at, s), "", opts...)
 	case stepDrawn:
 		ids, err = workflow.Do(ctx, s.id, m.drawnAct(at, s), "", opts...)
+	case stepKeyUse:
+		ids, err = workflow.Do(ctx, s.id, m.keyUseAct(at, s), "", opts...)
 	case stepChild, stepOvertime:
 		ids, err = workflow.Call(ctx, s.id, m.flow(s.kid, path), "", m.callOvertime(at, s)...)
 	case stepParked:
