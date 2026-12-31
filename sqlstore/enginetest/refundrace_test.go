@@ -13,22 +13,74 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/engine/history"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
+// watch is what the workers' stores tell each other and the test: who holds a run,
+// and that something moved.
+type watch struct {
+	mu    sync.Mutex
+	holds map[string]*hold // by the run's instance: the last claim of it
+	moved chan struct{}    // closed and replaced when a run was claimed, settled or let go
+}
+
+// hold is one lease of a run.
+type hold struct {
+	run      workflow.RunID
+	renewals int
+	long     chan struct{} // closed when the call that began under it outlived a whole lease, renewed
+}
+
+func (w *watch) of(callKey string) *hold {
+	instance, _, _ := strings.Cut(callKey, "/")
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.holds[instance]
+}
+
+// next is closed at the next move. Take it before you look.
+func (w *watch) next() <-chan struct{} { w.mu.Lock(); defer w.mu.Unlock(); return w.moved }
+
+func (w *watch) move() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	close(w.moved)
+	w.moved = make(chan struct{})
+}
+
 // cutOff is a store whose renewals fail for some passes for good, as for a
 // worker the network cut off: another worker takes the run over while the first
-// one may still be in the middle of a call. The first pass it renews is one of them, so
-// that a short race has one too.
+// one may still be in the middle of a call. The first pass it renews is one of them
+// and the second is not, so that a short race has both.
 type cutOff struct {
 	*sqlstore.Backend
+	w    *watch
 	mu   sync.Mutex
 	r    *rand.Rand
 	pass map[string]bool // run and lease: it is cut off
 	cut  int
+}
+
+func (c *cutOff) Claim(ctx context.Context, req backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
+	got, cs, err := c.Backend.Claim(ctx, req)
+	c.w.mu.Lock()
+	for _, x := range got {
+		c.w.holds[x.Begun.Instance] = &hold{run: x.Row.ID, long: make(chan struct{})}
+	}
+	c.w.mu.Unlock()
+	if len(got)+len(cs) > 0 {
+		c.w.move()
+	}
+	return got, cs, err
+}
+
+func (c *cutOff) Settle(ctx context.Context, l journal.Lease, s journal.Settlement) ([]journal.Change, error) {
+	defer c.w.move()
+	return c.Backend.Settle(ctx, l, s)
 }
 
 func (c *cutOff) Renew(ctx context.Context, run workflow.RunID, l journal.Lease, d time.Duration) (bool, error) {
@@ -36,7 +88,7 @@ func (c *cutOff) Renew(ctx context.Context, run workflow.RunID, l journal.Lease,
 	k := string(run) + "/" + l.Token
 	off, met := c.pass[k]
 	if !met {
-		off = c.r.IntN(3) == 0 || len(c.pass) == 0
+		off = len(c.pass) == 0 || len(c.pass) > 1 && c.r.IntN(3) == 0
 		c.pass[k] = off
 		if off {
 			c.cut++
@@ -46,28 +98,98 @@ func (c *cutOff) Renew(ctx context.Context, run workflow.RunID, l journal.Lease,
 	if off {
 		return false, errDatabase
 	}
-	return c.Backend.Renew(ctx, run, l, d)
+	asked, err := c.Backend.Renew(ctx, run, l, d)
+	if err != nil {
+		return asked, err
+	}
+	c.w.mu.Lock()
+	defer c.w.mu.Unlock()
+	for _, h := range c.w.holds {
+		if h.run == run {
+			if h.renewals++; h.renewals == 3 { // three to a lease
+				close(h.long)
+			}
+		}
+	}
+	return asked, nil
 }
 
 // till is a provider that acts once per key and may act late, after the worker
 // that asked has lost its run.
 type till struct {
-	mu   sync.Mutex
-	r    *rand.Rand
-	acts map[string]int // by order and what: under how many keys it acted
-	keys map[string]bool
-	asks int
+	w          *watch
+	be         *sqlstore.Backend
+	ctx        context.Context // of the test
+	mu         sync.Mutex
+	r          *rand.Rand
+	acts       map[string]int // by order and what: under how many keys it acted
+	keys       map[string]bool
+	asks       int
+	held, late int                    // the long calls that outlived a lease, and those that acted after it was over
+	lost       []string               // the calls whose lease it did not find
+	calls      map[string]*orderBells // by order
+}
+
+// orderBells is what the operators of one order and its calls tell each other.
+type orderBells struct {
+	shipped, refunding, among gate // a parcel was asked for; the refund is asked for; an operator got an answer since
 }
 
 func (b *till) n(n int) int { b.mu.Lock(); defer b.mu.Unlock(); return b.r.IntN(n) }
 
+// isLong says whether this call takes long: each does until one outlived a lease
+// that was renewed and one acted after its lease was over, and then some.
+func (b *till) isLong() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.held == 0 || b.late == 0 || b.r.IntN(4) == 0
+}
+
+// takeLong lasts until the pass has been renewed for a whole lease, or, in a pass
+// that is cut off or told to stop, until its lease is over: it does not end with
+// its ctx. late says that the run is another's by then, or nobody's.
+func (b *till) takeLong(ctx context.Context, h *hold) (late bool) {
+	select {
+	case <-h.long:
+		b.mu.Lock()
+		b.held++
+		b.mu.Unlock()
+		return false
+	case <-ctx.Done():
+	}
+	key := callKey(ctx)
+	err := asked(b.ctx, func() bool {
+		row, err := b.be.Get(b.ctx, workflow.RunRef{ID: h.run})
+		return err == nil && (row.Status != journal.RunRunning || b.w.of(key) != h)
+	})
+	if err != nil { // the test is over
+		return false
+	}
+	b.mu.Lock()
+	b.late++
+	b.mu.Unlock()
+	return true
+}
+
 func (b *till) act(what string) provider {
 	return provider{true, func(ctx context.Context, order string) (string, error) {
 		k := callKey(ctx)
-		if b.n(4) == 0 {
-			time.Sleep(time.Duration(b.n(900)) * time.Millisecond) // it does not look at its ctx
+		h := b.w.of(k)
+		if h == nil {
+			b.mu.Lock()
+			b.lost = append(b.lost, k)
+			b.mu.Unlock()
+			return "", errors.New("whose call is this?")
 		}
-		if b.n(6) == 0 {
+		switch m := b.calls[order]; what {
+		case "ship":
+			m.shipped.open()
+		case "void":
+			m.refunding.open()
+			m.among.wait(ctx) // an operator comes while it is on its way
+		}
+		late := b.isLong() && b.takeLong(ctx, h)
+		if !late && b.n(6) == 0 {
 			return "", errors.New("no connection") // and nobody knows whether it acted
 		}
 		b.mu.Lock()
@@ -93,6 +215,9 @@ func (b *till) act(what string) provider {
 // for each order the card is charged under one key and given back under one,
 // whatever happened; and nothing an operator asks for after the refund was called
 // brings a parcel or the charge back.
+//
+// No time places the operators: they come before the refund, which waits for them;
+// among it, since it goes on only after one got an answer; and after the order ended.
 func TestARefundByAChildInARace(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		orders := 16
@@ -105,8 +230,13 @@ func TestARefundByAChildInARace(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 		defer cancel()
 		loc := e.Loc(t)
-		bank := &till{r: rand.New(rand.NewPCG(seed, 1)), acts: map[string]int{}, keys: map[string]bool{}}
+		w := &watch{holds: map[string]*hold{}, moved: make(chan struct{})}
+		bank := &till{w: w, be: e.Open(t, loc).Backend(), ctx: ctx, r: rand.New(rand.NewPCG(seed, 1)), acts: map[string]int{}, keys: map[string]bool{}, calls: map[string]*orderBells{}}
+		for n := range orders {
+			bank.calls[fmt.Sprintf("o%d", n)] = &orderBells{}
+		}
 		closed := workflow.NewSignal[string]("closed")
+		payBackNow := workflow.NewSignal[string]("pay back")
 		once := workflow.Retry(workflow.RetryPolicy{Attempts: 1})
 
 		parcel := workflow.Define("parcel", func(ctx workflow.Ctx, in string) (string, error) {
@@ -142,27 +272,27 @@ func TestARefundByAChildInARace(t *testing.T) {
 			if _, err := workflow.Spawn(ctx, "packers", packer, []string{in, "open/" + in}, workflow.Detach()); err != nil {
 				return "", err
 			}
-			if err := workflow.Sleep(ctx, "nap", 1200*time.Millisecond); err != nil {
+			if _, err := workflow.Wait(ctx, "until told", payBackNow); err != nil {
 				return "", err
 			}
 			if _, err := workflow.Call(workflow.Compensating(ctx, paid), "refund", back, in); err != nil {
 				return "", err
 			}
 			return "", errors.New("given back")
-		})
+		}, workflow.Accepts(payBackNow))
 
 		var cuts []*cutOff
 		var ops *engine.Engine
 		for i := range 3 {
-			c := &cutOff{Backend: e.Open(t, loc).Backend(), r: rand.New(rand.NewPCG(seed, uint64(10+i))), pass: map[string]bool{}}
+			c := &cutOff{Backend: e.Open(t, loc).Backend(), w: w, r: rand.New(rand.NewPCG(seed, uint64(10+i))), pass: map[string]bool{}}
 			cuts = append(cuts, c)
-			w := engine.New(c, engine.Poll(20*time.Millisecond), engine.Lease(600*time.Millisecond), engine.Grace(50*time.Millisecond), engine.MaxReclaims(100), engine.Node(fmt.Sprint("w", i)), engine.Logger(nil)).Worker()
-			if err := w.Register(order, packer, parcel, back); err != nil {
+			worker := engine.New(c, engine.Poll(20*time.Millisecond), engine.Lease(600*time.Millisecond), engine.Grace(50*time.Millisecond), engine.MaxReclaims(100), engine.Node(fmt.Sprint("w", i)), engine.Logger(nil)).Worker(engine.Slots(20))
+			if err := worker.Register(order, packer, parcel, back); err != nil {
 				t.Fatal(err)
 			}
 			done := make(chan error, 1)
 			wctx, stop := context.WithCancel(ctx)
-			go func() { done <- w.Start(wctx) }()
+			go func() { done <- worker.Start(wctx) }()
 			t.Cleanup(func() { stop(); <-done })
 		}
 		ops = engine.New(e.Open(t, loc).Backend(), engine.StartOnly())
@@ -187,34 +317,74 @@ func TestARefundByAChildInARace(t *testing.T) {
 				t.Fatal(err)
 			}
 			handles = append(handles, h)
+			m := bank.calls[name]
+			var ready sync.WaitGroup // both operators had their turn before the refund
+			ready.Add(2)
+			wg.Go(func() {
+				ready.Wait()
+				if err := workflow.Send(ctx, ops, h.Ref(), payBackNow, ""); err != nil {
+					t.Errorf("%s is not told to pay back: %v", name, err)
+				}
+			})
 			for p := range 2 {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					r := rand.New(rand.NewPCG(seed, uint64(1000+10*n+p)))
-					for range 60 {
-						time.Sleep(time.Duration(r.IntN(120)) * time.Millisecond) // the operators come at any moment of the order
+				r := rand.New(rand.NewPCG(seed, uint64(1000+10*n+p)))
+				// ask gets n answers. A run that a worker or another operator holds gives
+				// none, nor does one that is not there yet: then something has to move first.
+				ask := func(when string, n int, answered func()) {
+					for n > 0 {
+						moved := w.next()
 						what, after, err := operate(ctx, ops, h.Ref().ID, r)
-						switch {
-						case what == "":
-							continue
-						case err == nil && after:
-							t.Errorf("%s: %s was asked for after the refund was called, and was let through", name, what)
-							err = errors.New("wrong")
-						case err != nil && !errors.Is(err, journal.ErrMisuse) && !errors.Is(err, journal.ErrLeaseLost) && !errors.Is(err, workflow.ErrRunEnded) && !errors.Is(err, journal.ErrNotFound):
-							t.Errorf("%s: %s: %v", name, what, err)
+						if ctx.Err() != nil {
+							t.Errorf("%s: the operator %s the refund still wants %d answers: %v", name, when, n, ctx.Err())
+							return
 						}
 						how := "let through"
-						if errors.As(err, new(*journal.ForwardError)) {
+						switch {
+						case what == "":
+							how = ""
+						case err == nil && after:
+							t.Errorf("%s: %s was asked for after the refund was called, and was let through", name, what)
+						case err == nil:
+						case errors.As(err, new(*journal.ForwardError)):
 							how = "refused by the rule"
-						} else if err != nil {
+						case errors.Is(err, journal.ErrLeaseLost):
+							how = "held"
+						case errors.Is(err, journal.ErrMisuse), errors.Is(err, workflow.ErrRunEnded), errors.Is(err, journal.ErrNotFound):
 							how = "refused"
+						default:
+							t.Errorf("%s: %s: %v", name, what, err)
 						}
-						mu.Lock()
-						count[what[:strings.IndexByte(what+" of", ' ')]+" "+how]++
-						mu.Unlock()
+						if how != "" {
+							mu.Lock()
+							count[what[:strings.IndexByte(what+" of", ' ')]+" "+how]++
+							if how != "held" {
+								count["answered "+when+" the refund"]++
+							}
+							mu.Unlock()
+						}
+						if how == "" || how == "held" {
+							select {
+							case <-moved:
+							case <-ctx.Done():
+							}
+							continue
+						}
+						w.move() // it may have held a run that another operator wants
+						answered()
+						n--
 					}
-				}()
+				}
+				wg.Go(func() {
+					m.shipped.wait(ctx)
+					ask("before", 15, func() {})
+					ready.Done()
+					m.refunding.wait(ctx)
+					ask("among", 15, m.among.open)
+					if _, err := h.Result(ctx); err == nil {
+						t.Errorf("%s is done, want it failed", name)
+					}
+					ask("after", 30, func() {})
+				})
 			}
 		}
 		wg.Wait()
@@ -240,12 +410,17 @@ func TestARefundByAChildInARace(t *testing.T) {
 		for k, n := range bank.acts {
 			count["acted: "+k[strings.IndexByte(k, ' ')+1:]] += n
 		}
+		count["calls that outlived a lease"], count["calls that acted after their lease"] = bank.held, bank.late
+		if len(bank.lost) > 0 {
+			t.Errorf("no lease is known of the calls %q", bank.lost)
+		}
 		for _, c := range cuts {
 			c.mu.Lock()
 			count["passes cut off"] += c.cut
 			c.mu.Unlock()
 		}
-		reached := []string{"acted: void", "passes cut off", "parcel-reset refused by the rule", "order-reset refused by the rule"}
+		reached := []string{"acted: void", "passes cut off", "parcel-reset refused by the rule", "order-reset refused by the rule",
+			"answered before the refund", "answered among the refund", "answered after the refund", "calls that outlived a lease", "calls that acted after their lease"}
 		if e.Name == "postgres" { // enough orders for the rest too
 			reached = append(reached, "acted: ship", "parcel-reset let through", "parcel-resume refused by the rule", "refund-reset let through", "refund-cancel let through", "order-again let through")
 		}
@@ -297,7 +472,8 @@ func payBack(ctx context.Context, ops *engine.Engine, h workflow.Handle[string])
 	}
 }
 
-// operate does one thing an operator may do to a run of the order. after says
+// operate does one thing an operator may do to a run of the order; what is "" when
+// the run it chose is not there, or did nothing yet. after says
 // that the refund had been called before it was asked, and that it would bring
 // back what the refund speaks for.
 func operate(ctx context.Context, ops *engine.Engine, id workflow.RunID, r *rand.Rand) (what string, after bool, err error) {
@@ -320,7 +496,14 @@ func operate(ctx context.Context, ops *engine.Engine, id workflow.RunID, r *rand
 		return ops.Reset(ctx, workflow.RunRef{ID: v.Run}, journal.ResetRequest{From: from})
 	}
 	pick := func(keys ...string) string { return keys[r.IntN(len(keys))] }
-	switch n := r.IntN(14); {
+	n := r.IntN(14)
+	switch { // else a parcel
+	case n >= 5 && n != 9 && n != 12 && !called, // there is no refund yet
+		n == 9 && !called && r.IntN(12) != 0, // or the order never comes to its refund
+		n == 12 && r.IntN(4) != 0:            // a cancelled parcel is over, and no reset of it says anything more
+		n = r.IntN(5)
+	}
+	switch {
 	case n < 5: // a parcel
 		p, ok := child(order, "packers#0")
 		if !ok {
@@ -344,9 +527,6 @@ func operate(ctx context.Context, ops *engine.Engine, id workflow.RunID, r *rand
 		}
 		return "refund-reset of " + string(b.Run), false, reset(b, pick(journal.FromStart, "void#0", "receipt#0"))
 	case n < 10:
-		if !called && r.IntN(12) != 0 { // or the order never comes to its refund
-			return "", false, nil
-		}
 		return "order-reset of " + string(id), called, reset(order, pick(journal.FromStart, "charge#0", "packers#0"))
 	case n < 12:
 		return "order-again of " + string(id), false, reset(order, "refund#0")
@@ -356,7 +536,7 @@ func operate(ctx context.Context, ops *engine.Engine, id workflow.RunID, r *rand
 			return "", false, nil
 		}
 		k, ok := child(p, "parcels#0")
-		if !ok || r.IntN(4) != 0 { // it is over then, and no reset of it says anything more
+		if !ok {
 			return "", false, nil
 		}
 		return "parcel-cancel of " + string(k.Run), false, ops.Cancel(ctx, workflow.RunRef{ID: k.Run})

@@ -32,7 +32,7 @@ import (
 func TestForwardRace(t *testing.T) {
 	rounds := 40
 	if n, err := strconv.Atoi(os.Getenv("WFTEST_RACE_ROUNDS")); err == nil {
-		rounds = max(n, 4) // one of each kind
+		rounds = max(n, 16) // one of each kind
 	}
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
@@ -69,6 +69,7 @@ func TestForwardRace(t *testing.T) {
 			"parcel-resume let through", "parcel-resume asked after a refund", "parcel-resume refused by the rule",
 			"packer-reset let through", "packer-reset asked after a refund", "packer-reset refused by the rule",
 			"start has to wait", "start asked after a refund", "start refused by the rule",
+			"refund before the resets", "refund while an operator holds the parcel", "refund among the resets", "refund after a reset",
 			"new parcel made after a refund", "cancel let through", "renewed",
 		} {
 			if count.n[k] == 0 {
@@ -87,8 +88,7 @@ type raceCount struct {
 func (c *raceCount) add(what string) { c.mu.Lock(); defer c.mu.Unlock(); c.n[what]++ }
 
 // forwardRace is one round. Its kind says what the refund waits for, never for a
-// time: in every second round for a parcel reset and one resumed, in every fourth
-// for a reset of the packer, and in the others for some answers, from none on.
+// time (place).
 type forwardRace struct {
 	t     *testing.T
 	ctx   context.Context
@@ -101,6 +101,7 @@ type forwardRace struct {
 	reset, resumed, repacked atomic.Bool // one was let through
 	answers                  atomic.Int64
 	pays                     gate          // open: the refund may come
+	saved                    gate          // open: the order's refund is saved
 	due                      chan struct{} // a run may be due
 }
 
@@ -123,6 +124,28 @@ func (g *gate) wait(ctx context.Context) {
 
 func (r *forwardRace) id(s string) workflow.RunID {
 	return workflow.RunID(fmt.Sprintf("%s%04d", s, r.round))
+}
+
+// place is where the refund comes in a round.
+type place string
+
+const (
+	beforeResets place = "before the resets"                  // nobody asks until it is saved
+	whileHeld    place = "while an operator holds the parcel" // who holds it for a reset asks once it is saved
+	amongResets  place = "among the resets"                   // after some answers, and the others go on
+	afterReset   place = "after a reset"                      // after one was let through
+)
+
+func (r *forwardRace) place() place {
+	switch {
+	case r.round%4 != 1:
+		return afterReset // of a parcel, with one resumed, or in every fourth round of the packer
+	case r.round%16 == 1:
+		return beforeResets
+	case r.round%16 == 5:
+		return whileHeld
+	}
+	return amongResets
 }
 
 // givesPaperBack says that this is a round whose packer gives its paper back, and
@@ -268,7 +291,7 @@ func (r *forwardRace) answered() {
 	n := r.answers.Add(1)
 	switch {
 	case r.givesPaperBack() && r.reset.Load() && r.resumed.Load(),
-		r.round%4 == 1 && n >= int64(r.round/4%5*2),
+		r.place() == amongResets && n >= int64(r.round/4%5*2),
 		r.round%4 == 3 && r.repacked.Load():
 		r.pays.open()
 	}
@@ -285,6 +308,9 @@ func (r *forwardRace) mayBeDue() {
 // resetUntilLate resets the run, again and again, until it asked twice while it
 // held the run and the refund was saved. A run that was cancelled is over.
 func (r *forwardRace) resetUntilLate(b *sqlstore.Backend, what string, id workflow.RunID, through *atomic.Bool) {
+	if r.place() == beforeResets || r.place() == whileHeld && what == "packer-reset" { // a reset of the packer cancels the parcel
+		r.saved.wait(r.ctx)
+	}
 	for late := 0; late < 2 && r.ctx.Err() == nil; r.answered() {
 		l, err := b.AcquireForOperator(r.ctx, id)
 		if err != nil {
@@ -293,6 +319,10 @@ func (r *forwardRace) resetUntilLate(b *sqlstore.Backend, what string, id workfl
 				return
 			}
 			continue
+		}
+		if r.place() == whileHeld && what == "parcel-reset" {
+			r.pays.open()
+			r.saved.wait(r.ctx)
 		}
 		before := r.given.Load()
 		if before {
@@ -309,6 +339,9 @@ func (r *forwardRace) resetUntilLate(b *sqlstore.Backend, what string, id workfl
 }
 
 func (r *forwardRace) resumeUntilLate(b *sqlstore.Backend) {
+	if r.place() == beforeResets {
+		r.saved.wait(r.ctx)
+	}
 	for late := 0; late < 2 && r.ctx.Err() == nil; r.answered() {
 		before := r.given.Load()
 		if before {
@@ -333,6 +366,8 @@ func (r *forwardRace) payBack(b *sqlstore.Backend) {
 	r.pays.wait(r.ctx)
 	r.want("the refund", b.Put(r.ctx, o, r.lease[o], r.call(o, 1, journal.Record{ID: "refund", Kind: journal.KindDo, Compensates: "charge#0"})))
 	r.given.Store(true)
+	r.saved.open()
+	r.count.add("refund " + string(r.place()))
 	renew()
 	r.want("the order's end", r.fail(b, o, r.lease[o]))
 }
@@ -433,8 +468,8 @@ func (r *forwardRace) race() {
 	var wg sync.WaitGroup
 	var starts gate
 	var ended atomic.Bool
-	if r.round%4 == 1 && r.round/4%5 == 0 {
-		r.pays.open() // the refund is as early as any
+	if r.place() == beforeResets {
+		r.pays.open()
 	}
 	bs := r.bs
 	wg.Go(func() { r.payBack(bs[0]) })
