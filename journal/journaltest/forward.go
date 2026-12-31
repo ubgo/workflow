@@ -604,9 +604,8 @@ func secondAmountIsNeverSent(s *suite, how string) {
 			s.equal("still changed", errors.Is(err, workflow.ErrChanged), true)
 		}
 	}
-	if s.view("o").Status == journal.RunFailed {
-		s.equal("90 is given back once", s.keys("refund 90"), "1 effects, one key")
-	}
+	s.equal("the run goes on, to the end that its order had", s.view("o").Status, journal.RunFailed)
+	s.equal("90 is given back once", s.keys("refund 90"), "1 effects, one key")
 }
 
 // spawnCompensatesCases Spawn on a ctx that compensates.
