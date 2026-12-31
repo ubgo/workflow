@@ -24,10 +24,10 @@ type History = journal.View
 
 // Divergence is one history the current code no longer replays the same way.
 type Divergence struct {
-	Flow   string
-	Run    workflow.RunID
-	Pin    int    // the version the run is pinned to
-	Reason string // the first difference
+	Flow   string         // the flow's name
+	Run    workflow.RunID // the run whose history it is
+	Pin    int            // the version the run is pinned to
+	Reason string         // the first difference
 }
 
 // String names the flow, the version and the difference.

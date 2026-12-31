@@ -337,14 +337,14 @@ type Group[Out any] struct {
 
 // GroupResult is how a group's children ended, in the order of the inputs.
 type GroupResult[Out any] struct {
-	Succeeded, Failed, Cancelled int
-	Children                     []ChildResult[Out] // no Out with CountsOnly
+	Succeeded, Failed, Cancelled int                // how many children ended each way
+	Children                     []ChildResult[Out] // one for each input; no Out with CountsOnly
 }
 
 // ChildResult is how one child ended.
 type ChildResult[Out any] struct {
-	Index  int
-	Ref    RunRef
+	Index  int       // of its input in the Spawn's list
+	Ref    RunRef    // the child's run
 	Status RunStatus // done, failed or cancelled
 	Out    Out       // when done
 	Err    string    // when failed

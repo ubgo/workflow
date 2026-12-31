@@ -408,8 +408,8 @@ func (t *ErrorCodes) save(err error) *journal.SavedError {
 // and on every later one. errors.Is works for the built-in codes and the ones
 // the host registered; the live error's type is seen only inside the action.
 type CallError struct {
-	Message  string
-	Attempts int // the tries the call made
+	Message  string // the text of the last try's error, as it was saved
+	Attempts int    // the tries the call made
 
 	// call and code are set only where the library builds the error, so an
 	// app can neither build nor edit a trusted one.

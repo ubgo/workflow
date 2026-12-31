@@ -40,8 +40,8 @@ type flowSettings struct {
 
 // SignalInfo is one signal a flow accepts.
 type SignalInfo struct {
-	Name string
-	Type reflect.Type
+	Name string       // as NewSignal was given it
+	Type reflect.Type // of the signal's value
 }
 
 // DefineOption is an option of Define and Ref.
@@ -214,13 +214,23 @@ func (fl Flow[In, Out]) Key(key string) RunRef { return RunRef{Flow: fl.Name(), 
 // is sealed: only Define makes one.
 type Definition interface {
 	definition() flowSettings
+	// Name is the flow's name, which its runs are saved under.
 	Name() string
+	// Err is what is wrong with the definition, nil when nothing is. A host
+	// refuses the flow with it.
 	Err() error
+	// Version is the version new runs start on, 0 for a Ref that names none.
 	Version() int
+	// UpgradeFrom is the oldest older version whose runs this body takes; 0: none.
 	UpgradeFrom() int
+	// ContinueFrom is the oldest older version whose next generations may start
+	// on this body; 0: none.
 	ContinueFrom() int
+	// RetryPolicy is how a failed call is tried again when it says nothing itself.
 	RetryPolicy() RetryPolicy
+	// JobRetry is how a plain job, a body with no saved call, is tried again.
 	JobRetry() RetryPolicy
+	// Accepts lists the signals the flow may be sent.
 	Accepts() []SignalInfo
 	// LimitKeys is for hosts: the limits a run of this input holds, in the order
 	// they were chained. The input is a run's plain canonical input.

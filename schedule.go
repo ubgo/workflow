@@ -11,17 +11,17 @@ import (
 // row holds all of it and any worker in any process fires it with the same
 // input. Register it with a worker, or put it at run time through an engine.
 type ScheduleDef struct {
-	Flow   string
-	Name   string // unique per flow
-	Spec   cron.Spec
-	Input  []byte // the canonical JSON of every tick's input
-	Writer string // the flow version and Go type that built Input
+	Flow   string    // the name of the flow it starts
+	Name   string    // unique per flow
+	Spec   cron.Spec // when it ticks, and in which time zone
+	Input  []byte    // the canonical JSON of every tick's input
+	Writer string    // the flow version and Go type that built Input
 
-	Misfire       MisfirePolicy
+	Misfire       MisfirePolicy // what happens to the ticks nobody fired in time
 	Window        time.Duration // how old a missed tick may be; 0: any age
-	SkipIfRunning bool
-	Jitter        time.Duration
-	Revision      int
+	SkipIfRunning bool          // no run while that of an earlier tick has not ended
+	Jitter        time.Duration // a tick's run starts up to this much later
+	Revision      int           // a worker writes the schedule only over a lower one
 
 	bad error
 }

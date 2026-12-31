@@ -18,6 +18,9 @@ import (
 type Host interface {
 	// Sealed keeps every type outside this module from being a Host.
 	Sealed(seal.Token)
+	// Start creates a run. With the key of a run that has not ended it returns
+	// that run's ref with ErrExists, or with ErrKeyConflict when the input is
+	// another one.
 	Start(ctx context.Context, req StartRequest) (RunRef, error)
 	// Deliver keeps a signal. A second delivery with the same ID to the same
 	// run is dropped, and returns nil too.
@@ -26,6 +29,7 @@ type Host interface {
 	Deliver(ctx context.Context, to RunRef, d Delivery) error
 	// Wait returns once the run is done, cancelled, failed or changed.
 	Wait(ctx context.Context, ref RunRef) (Outcome, error)
+	// Info says how a run stands now. A run nobody knows is ErrNotFound.
 	Info(ctx context.Context, ref RunRef) (RunInfo, error)
 	// Cancel ends a run. A ref with a Key and no ID names whichever run holds
 	// the key now, so it is refused with ErrMisuse unless the key is kept.
@@ -34,7 +38,7 @@ type Host interface {
 
 // Delivery is one signal on its way to a run, in bytes.
 type Delivery struct {
-	Signal  string
+	Signal  string // the signal's name
 	Payload []byte // the canonical JSON of the value
 	Writer  string // the Go type that built Payload
 	ID      string // the delivery id; "": never dropped as a repeat
@@ -42,19 +46,19 @@ type Delivery struct {
 
 // StartRequest is one run to create, in bytes. Flow and Input are required.
 type StartRequest struct {
-	Flow     string
-	Version  int    // 0: the host pins the run to the flow's current version
-	Input    []byte // the canonical JSON of the input
-	Writer   string // the flow version and Go type that built Input
-	Key      string // "": the run is keyed by its own id
-	KeepKey  bool
-	At       time.Time // zero: now
-	Queue    string
-	Priority int
-	Labels   map[string]string
-	Source   string    // who started it ("webhook", "cli")
-	Signal   *Delivery // the first signal, kept in the same write
-	Parent   RunRef    // the parent of a child run; taken only from a library start
+	Flow     string            // the flow's name
+	Version  int               // 0: the host pins the run to the flow's current version
+	Input    []byte            // the canonical JSON of the input
+	Writer   string            // the flow version and Go type that built Input
+	Key      string            // "": the run is keyed by its own id
+	KeepKey  bool              // the key stays taken after the run ended
+	At       time.Time         // zero: now
+	Queue    string            // "": the flow's own queue
+	Priority int               // a higher one is claimed first
+	Labels   map[string]string // kept on the run, for search
+	Source   string            // who started it ("webhook", "cli")
+	Signal   *Delivery         // the first signal, kept in the same write
+	Parent   RunRef            // the parent of a child run; taken only from a library start
 	// Limits are the limit keys of the input, from the Flow value's LimitBy;
 	// a host that has no body of the flow admits and skips by them.
 	Limits []journal.LimitKey
@@ -66,13 +70,13 @@ type StartRequest struct {
 
 // Outcome is how a run ended, in bytes.
 type Outcome struct {
-	Status RunStatus
-	Output []byte // when done: the plain JSON of the output
-	Error  string // when failed, changed or cancelled
-	Code   string // the error's codes, joined with "+"
-	Type   []byte // a registered error type, as JSON
-	Call   string // the key of the failed call the error came from, "" for none
-	Codes  *ErrorCodes
+	Status RunStatus   // done, cancelled, failed or changed
+	Output []byte      // when done: the plain JSON of the output
+	Error  string      // when failed, changed or cancelled
+	Code   string      // the error's codes, joined with "+"
+	Type   []byte      // a registered error type, as JSON
+	Call   string      // the key of the failed call the error came from, "" for none
+	Codes  *ErrorCodes // the host's, to rebuild the error with; nil: the built-in ones alone
 }
 
 // StartOption is an option of Start.
@@ -413,9 +417,9 @@ const (
 
 // RunRef addresses a run by id, or by flow name and key.
 type RunRef struct {
-	Flow string `json:"flow,omitempty"`
-	ID   RunID  `json:"id,omitempty"`
-	Key  string `json:"key,omitempty"`
+	Flow string `json:"flow,omitempty"` // needed with a Key
+	ID   RunID  `json:"id,omitempty"`   // names the run whatever Flow and Key say
+	Key  string `json:"key,omitempty"`  // names the run that holds it now
 }
 
 // String is the run's id, or its flow and key.
@@ -443,29 +447,29 @@ type RunInfo struct {
 	Attempt    int               // 1 as created, one more at each reset
 	Attempts   []RunAttempt      // the attempts a reset ended, oldest first
 	Pin        int               // the version the run is pinned to
-	Status     RunStatus
-	WaitingFor string    // "signal approval", "retry 3 of 5 at 10:42", "child ...", "a slot of limit account:7"
-	NextAt     time.Time // its next due time
-	Kept       int       // signals kept and not taken
-	Records    int       // saved records of the current attempt
-	Progress   []byte    // the last value the body published with Progress, as of the last pass that ended
-	ChangedAt  string    // a changed run: the first difference
-	Created    time.Time
-	Ended      time.Time
+	Status     RunStatus         // where the run is
+	WaitingFor string            // "signal approval", "retry 3 of 5 at 10:42", "child ...", "a slot of limit account:7"
+	NextAt     time.Time         // its next due time
+	Kept       int               // signals kept and not taken
+	Records    int               // saved records of the current attempt
+	Progress   []byte            // the last value the body published with Progress, as of the last pass that ended
+	ChangedAt  string            // a changed run: the first difference
+	Created    time.Time         // when it was started, also when its first pass came later
+	Ended      time.Time         // zero while it has not ended
 }
 
 // RunAttempt is an attempt that a reset ended.
 type RunAttempt struct {
-	N      int
+	N      int       // its number, from 1
 	From   string    // the reset point that ended it: "charge#0", "~start", "~body"
 	Status RunStatus // the run's status when it was reset
-	Ended  time.Time
+	Ended  time.Time // when the reset ended it
 }
 
 // RunError is what Result and RunInline return for a run that did not end
 // done.
 type RunError struct {
-	Ref    RunRef
+	Ref    RunRef    // the run
 	Status RunStatus // failed, changed, cancelled, or waiting (RunInline only)
 	// Resumable is true for a failed or changed run: it has not ended, and waits
 	// for an operator to resume or reset it. A waiting run (RunInline only) has
@@ -475,9 +479,10 @@ type RunError struct {
 	// ErrCancelled, and ErrTimeout too when its whole-run Timeout ended it.
 	Err error
 	// Call is the key of the failed call that ended the run ("charge#0"), ""
-	// when the flow's own error or a panic did; Code is Err's codes, joined
-	// with "+". Both are read from the saved error, never from its text.
+	// when the flow's own error or a panic did. It is read from the saved error,
+	// never from its text.
 	Call string
+	// Code is Err's codes, joined with "+".
 	Code string
 }
 
@@ -497,7 +502,7 @@ func (e *RunError) Unwrap() error { return e.Err }
 
 // Waiting is what a parked run waits for, as RunInline's Answers sees it.
 type Waiting struct {
-	Run    RunRef
+	Run    RunRef    // the run that waits
 	Key    string    // the wait's key, "approval#0"
 	Signal string    // the signal it waits for
 	Event  string    // the latest Event's message: what to show a person

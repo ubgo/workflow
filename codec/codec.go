@@ -28,8 +28,8 @@ type Keys struct {
 // unique in its list. It is written in front of each payload, so an ID is never
 // used again for another secret.
 type Key struct {
-	ID     string
-	Secret []byte
+	ID     string // its public name
+	Secret []byte // the key itself; it is copied, and never printed
 }
 
 // String leaves the secret out, so that a key printed by mistake shows none.

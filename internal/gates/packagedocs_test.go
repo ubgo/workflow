@@ -21,12 +21,11 @@ type docs struct {
 // docsOpen lists the packages that are not there yet. A line only shrinks, and
 // goes when it is empty; a new package is never put in.
 var docsOpen = map[string]docs{
-	".":                            {unsaid: 49, history: 37},
+	".":                            {unsaid: 1, history: 36},
 	"admin":                        {noExample: true, unsaid: 173, history: 6},
 	"bench":                        {history: 5},
 	"cli":                          {noExample: true, unsaid: 4},
 	"clock":                        {history: 1},
-	"codec":                        {unsaid: 2},
 	"cron":                         {unsaid: 2},
 	"cron/tzdata":                  {noFile: true, noExample: true},
 	"engine":                       {unsaid: 2, history: 30},
@@ -35,7 +34,6 @@ var docsOpen = map[string]docs{
 	"engine/limits":                {unsaid: 3},
 	"examples/internal/hosts":      {history: 3},
 	"examples/reference":           {history: 5},
-	"filestore":                    {unsaid: 2},
 	"internal/gates":               {history: 1},
 	"journal":                      {unsaid: 298, history: 19},
 	"lib/guard":                    {noFile: true, noExample: true},
@@ -53,7 +51,6 @@ var docsOpen = map[string]docs{
 	"sqlstore/pgxtx":               {unsaid: 2},
 	"undo":                         {noFile: true, unsaid: 5, history: 6},
 	"update":                       {noFile: true, noExample: true, unsaid: 2},
-	"workflowtest":                 {unsaid: 6},
 	"workflowvet":                  {noExample: true, unsaid: 3},
 }
 

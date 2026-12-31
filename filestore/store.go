@@ -136,8 +136,10 @@ type DamagedError struct {
 	Err     error    // why each could not be read
 }
 
+// Error counts and names the folders and says why each could not be read.
 func (e *DamagedError) Error() string {
 	return fmt.Sprintf("filestore: %d run folders cannot be read (%s): %v", len(e.Folders), strings.Join(e.Folders, ", "), e.Err)
 }
 
+// Unwrap returns Err.
 func (e *DamagedError) Unwrap() error { return e.Err }

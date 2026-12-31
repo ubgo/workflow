@@ -14,13 +14,21 @@ import (
 // these two methods is one, so an action package never imports this one. Run
 // gets a plain context, so an action cannot make saved calls.
 type Action[In, Out any] interface {
+	// Name is what the history and the logs call the action. It never changes: a
+	// saved call whose action has another name now stops its run as changed.
 	Name() string
+	// Run does the work once. An error is a failed try, and the call's
+	// RetryPolicy decides whether there is another; Permanent ends it at once.
 	Run(ctx context.Context, in In) (Out, error)
 }
 
 // DryRunner is an optional interface of an Action that can rehearse itself.
 type DryRunner[In, Out any] interface {
+	// CanDryRun reports whether DryRun may be used. Without it a rehearsal that
+	// reaches the action fails with ErrNoDryRun.
 	CanDryRun() bool
+	// DryRun is called in place of Run in a rehearsal: it changes nothing outside
+	// and returns what Run would, as far as it can tell.
 	DryRun(ctx context.Context, in In) (Out, error)
 }
 
@@ -28,7 +36,10 @@ type DryRunner[In, Out any] interface {
 // provider as an idempotency key. It is the author's promise: a reset warns
 // about every finished effect whose action does not make it. An action that
 // only reads says so with a method ReadOnly() bool.
-type Keyed interface{ Keyed() bool }
+type Keyed interface {
+	// Keyed reports whether Run sends CallKey to the provider.
+	Keyed() bool
+}
 
 func isKeyed(a any) bool {
 	k, ok := a.(Keyed)
@@ -36,7 +47,7 @@ func isKeyed(a any) bool {
 }
 
 // An action that changes nothing outside the run, yet must not run in a
-// rehearsal, says so with a method NoEffect() bool (design 4.2): undo and the
+// rehearsal, says so with a method NoEffect() bool: undo and the
 // reset preview count no effect for it.
 func isNoEffect(a any) bool {
 	n, ok := a.(interface{ NoEffect() bool })

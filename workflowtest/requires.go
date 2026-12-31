@@ -9,9 +9,13 @@ import (
 
 // TB is the part of *testing.T these helpers use.
 type TB interface {
+	// Helper marks the caller as a helper, whose line a failure does not name.
 	Helper()
+	// Logf writes a line that is shown when the test fails.
 	Logf(format string, args ...any)
+	// Errorf fails the test and goes on.
 	Errorf(format string, args ...any)
+	// Fatalf fails the test and ends it.
 	Fatalf(format string, args ...any)
 }
 
