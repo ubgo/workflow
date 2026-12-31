@@ -186,7 +186,7 @@ func (b *Backend) serveAll(ctx context.Context, req backend.ClaimRequest) error 
 	return nil
 }
 
-// nodeWriteDue reports whether a node's record on a flow is nodeWriteDue for a write.
+// nodeWriteDue reports whether it is time to write the node's record on the flow.
 func (b *Backend) nodeWriteDue(flow, node, served string, within time.Duration) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()

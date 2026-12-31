@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -17,22 +18,23 @@ import (
 // sqlTx.now (txNow). Each place allowed below says why it stores no time.
 func TestStoredTimesComeFromTheTransaction(t *testing.T) {
 	allowed := map[string]string{
-		"Open":         "the journal's own clock, read only by journal Deliver and Reset when given no time; Store.Deliver and Backend.Reset always give the transaction's",
-		"writeRow":     "clock.dueBy: whether to notify at commit, never stored",
-		"lockWriteBy":  "a wait deadline for SQLite's write lock, a duration",
-		"endDead":      "how long this claim has worked on dead runs, a duration",
-		"Claim":        "how long this claim has taken so far, a duration",
-		"finishOthers": "the time a read asks by; the write judges by the transaction's",
-		"mark":         "when this process last wrote a node's time, to throttle the next write; kept in memory, never stored",
-		"due":          "when this process last wrote a node's time, to throttle the next write; kept in memory, never stored",
-		"renewed":      "when this process last wrote a node's time, to throttle the next write; kept in memory, never stored",
-		"renewedAt":    "when this process last wrote a node's time, to throttle the next write; kept in memory, never stored",
+		"Open":          "the journal's own clock, read only by journal Deliver and Reset when given no time; Store.Deliver and Backend.Reset always give the transaction's",
+		"writeRow":      "clock.dueBy: whether to notify at commit, never stored",
+		"lockWriteBy":   "a wait deadline for SQLite's write lock, a duration",
+		"endDead":       "how long this claim has worked on dead runs, a duration",
+		"Claim":         "how long this claim has taken so far, a duration",
+		"finishOthers":  "the time a read asks by; the write judges by the transaction's",
+		"noteNodeWrite": "when this process last wrote a node's time, to throttle the next write; kept in memory, never stored",
+		"nodeWriteDue":  "when this process last wrote a node's time, to throttle the next write; kept in memory, never stored",
+		"renewed":       "when this process last wrote a node's time, to throttle the next write; kept in memory, never stored",
+		"renewedAt":     "when this process last wrote a node's time, to throttle the next write; kept in memory, never stored",
 	}
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
 	}
 	fset := token.NewFileSet()
+	gone := maps.Clone(allowed)
 	for _, name := range files {
 		if strings.HasSuffix(name, "_test.go") || name == "clock.go" { // clock.go is the clock itself
 			continue
@@ -47,6 +49,7 @@ func TestStoredTimesComeFromTheTransaction(t *testing.T) {
 				continue
 			}
 			where := fn.Name.Name
+			delete(gone, where)
 			if allowed[where] != "" {
 				continue
 			}
@@ -59,6 +62,9 @@ func TestStoredTimesComeFromTheTransaction(t *testing.T) {
 				return true
 			})
 		}
+	}
+	for where := range gone {
+		t.Errorf("%s is allowed to read a clock, and no function has that name: take it out of the list or give its new name", where)
 	}
 }
 
