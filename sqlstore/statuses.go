@@ -1,6 +1,7 @@
 package sqlstore
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/ubgo/workflow/journal"
@@ -37,6 +38,9 @@ var unended = []string{
 	string(journal.RunFailed),
 	string(journal.RunChanged),
 }
+
+// unendedIdle is unended without the runs that a worker has.
+var unendedIdle = slices.DeleteFunc(slices.Clone(unended), func(s string) bool { return s == string(journal.RunRunning) })
 
 // unendedStatuses is unended as a set.
 var unendedStatuses = "('" + strings.Join(unended, "', '") + "')"

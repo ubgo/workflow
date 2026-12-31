@@ -29,25 +29,31 @@ import (
 //  4. A run whose key is kept leaves its row behind, marked pruned, until
 //     forgetKeptKeys takes it.
 //
+// Beside the runs, pruneBuckets deletes the rows of rate limit buckets that have drained.
+//
 // Every step is a transaction of its own, bounded by its time or by a number of rows, so a
-// prune that is cut off keeps all but its last step. None waits for a row another write holds: two prunes hold runs
-// the other asks after. What is held stays for the next prune.
+// prune that is cut off keeps all but its last step. None waits for a row that another
+// write holds: two prunes hold runs the other asks after. What is held stays for the next
+// prune.
 
 // pruneRead is how many rows one transaction reads that tells runs of a pruned one, or
 // forgets kept keys: a few statements by id, whatever their number.
 const pruneRead = 500
 
 // Prune implements backend.Pruner: it deletes up to N final runs that ended before
-// Before, the old generations of up to N live runs, and up to N kept keys that
-// ended before KeysBefore. A child stays while its parent is there, and the undo of a
-// run while that run is there. The answer
-// counts whole runs alone; with an error it is what was pruned until then. With an
-// N of 0 or below it deletes nothing.
+// Before, the old generations of up to N live runs, up to N rate limit buckets that have
+// drained, and up to N kept keys that ended before KeysBefore. A child stays while its
+// parent is there, and the undo of a run while that run is there. The answer counts whole
+// runs alone; with an error it is what was pruned until then. With an N of 0 or below it
+// deletes nothing.
 func (b *Backend) Prune(ctx context.Context, req backend.PruneRequest) (int, error) {
 	if req.N = backend.UpTo(req.N); req.N == 0 {
 		return 0, nil
 	}
 	if err := b.pruneOld(ctx, req); err != nil {
+		return 0, err
+	}
+	if err := b.pruneBuckets(ctx, req.N); err != nil {
 		return 0, err
 	}
 	pruned, err := b.pruneWhole(ctx, req)
@@ -190,8 +196,8 @@ func (p *pruning) tryPrune(v victim) (took bool, err error) {
 	return true, nil
 }
 
-// parentGone reports whether no parent keeps v, nor the run it undid an effect of. When one is there, v is noted to be
-// marked.
+// parentGone reports whether no parent keeps v, nor the run it undid an effect of. When one
+// is there, v is noted to be marked.
 func (p *pruning) parentGone(v victim) (bool, error) {
 	parent, err := p.x.presence(v.parent, p.seen)
 	if err != nil {
@@ -337,10 +343,10 @@ func (x *sqlTx) presence(id sql.NullString, seen map[string]presence) (presence,
 	return p, nil
 }
 
-// waiting are the ways a run points at a pruned one: a child that waits for its parent,
-// an undo that waits for the run it undid an effect of, and a run that does not know yet that its maker ended. Each is one range
-// of an index, ordered by that index's own columns: by id alone, Postgres walks the
-// whole table for a run that made nothing.
+// waiting are the ways a run points at a pruned one: a child that waits for its parent, an
+// undo that waits for the run it undid an effect of, and a run that does not know yet that
+// its maker ended. Each is one range of an index, ordered by that index's own columns: by
+// id alone, Postgres walks the whole table for a run that made nothing.
 var waiting = []pointer{
 	{
 		where: "parent = ? AND prune_wait = 1 ORDER BY prune_wait, id LIMIT ?",
@@ -390,8 +396,9 @@ func (x *sqlTx) forgetLimits(keys []string) error {
 	})
 }
 
-// deleteRun deletes a run and all rows of it but its limit keys, which tryPrune deletes. The row of a kept key stays, marked
-// pruned, and marked to wait too while the run that made it is there.
+// deleteRun deletes a run and all rows of it but its limit keys, which tryPrune deletes. The
+// row of a kept key stays, marked pruned, and marked to wait too while the run that made it
+// is there.
 func (x *sqlTx) deleteRun(v victim, maker presence) error {
 	if err := x.leaveGone(v); err != nil {
 		return err

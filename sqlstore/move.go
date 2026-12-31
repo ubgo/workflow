@@ -38,14 +38,14 @@ func (x *sqlTx) move(id workflow.RunID, version int) error {
 	return nil
 }
 
-// unended are the first n runs of a pin after an id that did not end, by id. cond
-// is one more condition. Each status is a range of an index of its own: asked for
+// ofPin are the first n runs of a pin in the statuses after an id, by id. cond is one
+// more condition. Each status is a range of an index of its own: asked for
 // together, or with status = ?, Postgres may walk the primary key past the runs
 // of every flow. It is one statement, so no run that changes its status is missed.
-func (x *sqlTx) unended(flow string, pin int, cond, after string, n int) ([]journal.RunID, error) {
+func (x *sqlTx) ofPin(statuses []string, flow string, pin int, cond, after string, n int) ([]journal.RunID, error) {
 	var parts []string
 	var args []any
-	for i, st := range unended {
+	for i, st := range statuses {
 		parts = append(parts, `SELECT id FROM (
 			SELECT id
 			FROM {runs}
@@ -71,9 +71,9 @@ func (b *Backend) MoveMatching(ctx context.Context, f backend.MoveFilter, versio
 	}
 	moved, begun := 0, false
 	var bad damagedRuns
-	noCalls := ""
-	if f.NoRecords {
-		noCalls = " AND calls = 0"
+	statuses, noCalls := unended, ""
+	if f.NoRecords { // MoveFilter.Fits looks at the rest, once the run is locked
+		statuses, noCalls = unendedIdle, " AND calls = 0"
 	}
 	err := b.s.inTx(ctx, func(x *sqlTx) error {
 		moved, bad = 0, nil
@@ -81,7 +81,7 @@ func (b *Backend) MoveMatching(ctx context.Context, f backend.MoveFilter, versio
 		after := ""
 		var passed []journal.RunID
 		for moved < n {
-			ids, err := x.unended(f.Flow, f.Pin, noCalls, after, n-moved)
+			ids, err := x.ofPin(statuses, f.Flow, f.Pin, noCalls, after, n-moved)
 			if err != nil {
 				return err
 			}
@@ -122,7 +122,7 @@ func (b *Backend) MoveMatching(ctx context.Context, f backend.MoveFilter, versio
 				if err != nil {
 					return err
 				}
-				if st == nil || st.Pin != f.Pin || st.Status.Ended() || f.NoRecords && len(st.Calls) > 0 {
+				if st == nil || !f.Fits(st) {
 					continue
 				}
 				if err := x.move(st.Run, version); err != nil {

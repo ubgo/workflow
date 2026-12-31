@@ -179,3 +179,34 @@ func TestNamedMarksRunsWithLimits(t *testing.T) {
 		}
 	})
 }
+
+// TestReadingAFlowsVersionsWaitsForNobody: another client holds the row of the flow, on
+// SQLite the write lock of the file. Its version setting can be read all the same.
+func TestReadingAFlowsVersionsWaitsForNobody(t *testing.T) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
+		r := newRig(t, limited(t, time.Minute), e, nil)
+		if _, _, err := r.be.Claim(r.ctx, claimOf("plan", 1)); err != nil { // it makes the row
+			t.Fatal(err)
+		}
+		conn, err := r.s.DB().Conn(r.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		hold := []string{"BEGIN IMMEDIATE"}
+		if e.Name == "postgres" {
+			hold = []string{"BEGIN", "SELECT 1 FROM " + e.Table(r.loc, "flows") + " WHERE name = 'plan' FOR UPDATE"}
+		}
+		for _, q := range hold {
+			if _, err := conn.ExecContext(r.ctx, q); err != nil {
+				t.Fatal(err)
+			}
+		}
+		defer func() { _, _ = conn.ExecContext(context.WithoutCancel(r.ctx), "ROLLBACK") }()
+		ctx, cancel := context.WithTimeout(r.ctx, 5*time.Second)
+		defer cancel()
+		if got, err := r.be.FlowVersion(ctx, backend.FlowVersionOp{Flow: "plan"}); err != nil || got.Current != 1 {
+			t.Fatalf("read version %d, %v; want 1", got.Current, err)
+		}
+	})
+}

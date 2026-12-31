@@ -188,3 +188,14 @@ func TestAFlowsCtxChangesNoVersion(t *testing.T) {
 		t.Errorf("the setting is at revision %d, %v; want %d still", got.Rev, err, before.Rev)
 	}
 }
+
+// A forced change makes the row of a flow that has none, so the name is one that every
+// backend can keep.
+func TestAChangeOfAFlowOfNoNameIsRefused(t *testing.T) {
+	h := program{be: fleet(t)}
+	for _, flow := range []string{"", "f\x00", "f\xff"} {
+		if err := versions.SetCurrent(t.Context(), h, flow, 1, "op", versions.Force()); !errors.Is(err, workflow.ErrMisuse) {
+			t.Errorf("flow %q: %v, want ErrMisuse", flow, err)
+		}
+	}
+}

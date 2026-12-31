@@ -195,7 +195,7 @@ FLOW   PIN  RUNS  SERVED  OLDEST DUE
 order  2    1     true    2027-01-04T11:00:00Z
 ```
 
-A run that has saved nothing fits every version. Once it has saved calls, the other version must make the same calls in the same way. Otherwise the run stops as changed. Then move it back and resume it. The version must have a living worker, or the move is refused. For all runs of a flow that did nothing yet there is [`MoveMatching`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.MoveMatching) with `NoRecords`, in Go.
+A run that has saved nothing fits every version. Once it has saved calls, the other version must make the same calls in the same way. Otherwise the run stops as changed. Then move it back and resume it. The version must have a living worker, or the move is refused. For all runs of a flow that did nothing yet there is [`MoveMatching`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.MoveMatching) with `NoRecords`, in Go. It leaves a run that a worker has just then, since that pass is about to save the calls of the old version.
 
 Then she lifts the pause:
 

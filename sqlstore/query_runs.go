@@ -219,7 +219,7 @@ func (b *Backend) Live(ctx context.Context, flow string, pin, n int) (out []work
 		return nil, nil
 	}
 	err = b.s.read(ctx, laneWork, func(x *sqlTx) error {
-		out, err = x.unended(flow, pin, "", "", n)
+		out, err = x.ofPin(unended, flow, pin, "", "", n)
 		return err
 	})
 	return out, err

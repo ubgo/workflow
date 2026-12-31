@@ -1,6 +1,8 @@
 -- ubgo/workflow/sqlstore/v3 on postgres, generation 1
 
-CREATE TABLE "flow_buckets" ("key_hash" VARCHAR(64) NOT NULL, "bkey" TEXT NOT NULL, "level" DOUBLE PRECISION NOT NULL, "at" BIGINT NOT NULL, PRIMARY KEY ("key_hash"));
+CREATE TABLE "flow_buckets" ("key_hash" VARCHAR(64) NOT NULL, "bkey" TEXT NOT NULL, "level" DOUBLE PRECISION NOT NULL, "at" BIGINT NOT NULL, "empty_by" BIGINT NOT NULL, PRIMARY KEY ("key_hash"));
+
+CREATE INDEX "flowbucket_empty_by" ON "flow_buckets" ("empty_by");
 
 CREATE TABLE "flow_flow_nodes" ("flow" VARCHAR(191) NOT NULL, "node" VARCHAR(191) NOT NULL, "seen" BIGINT NOT NULL, "served" TEXT NOT NULL, PRIMARY KEY ("flow", "node"));
 

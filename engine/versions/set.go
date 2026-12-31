@@ -104,6 +104,9 @@ func set(ctx context.Context, p Program, flow string, served int, opts []Option,
 	if err := hostkit.HostCall(ctx, "a change of a flow's versions"); err != nil {
 		return err
 	}
+	if err := hostkit.CheckFlowName(flow); err != nil { // the change makes the row of a flow that has none
+		return err
+	}
 	var c change
 	for _, o := range opts {
 		if o != nil {

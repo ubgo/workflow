@@ -134,7 +134,7 @@ func (b *Backend) MoveMatching(_ context.Context, f backend.MoveFilter, version,
 	moved := 0
 	for _, id := range b.sortedIDs() {
 		st := b.runs[id]
-		if moved == n || st.Flow != f.Flow || st.Pin != f.Pin || st.Status.Ended() || f.NoRecords && len(st.Calls) > 0 {
+		if moved == n || !f.Fits(st) {
 			continue
 		}
 		if err := b.move(id, version); err != nil {

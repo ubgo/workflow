@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ubgo/workflow"
 )
@@ -34,7 +36,8 @@ func (s BucketSpec) validate() error {
 // A store applies the leak itself, from the now it is given, and is safe
 // for concurrent use. Take checks and adds in one atomic step. Take and Reserve
 // refuse a cost that is below zero, infinite or not a number, and add nothing: such a
-// cost would free units that others have taken, or fill the bucket for ever.
+// cost would free units that others have taken, or fill the bucket for ever. Limit and
+// Hold refuse a key that is not UTF-8 or has a zero byte, which Postgres does not keep.
 type BucketStore interface {
 	// Take adds cost to key's level and returns zero when it fits;
 	// otherwise it adds nothing and returns how long until it would fit. A
@@ -62,6 +65,15 @@ type BucketStore interface {
 	// A store never moves a bucket's time backwards: a now older than the
 	// last one it saw (clocks of two workers apart) leaks nothing.
 	Observe(ctx context.Context, key string, spec BucketSpec, level float64, now time.Time) error
+}
+
+// checkKey refuses a key that a store in a database could not keep, so that a program which
+// works with MemoryBuckets works there too.
+func checkKey(key string) error {
+	if !utf8.ValidString(key) || strings.IndexByte(key, 0) >= 0 {
+		return workflow.Permanent(fmt.Errorf("%w: ratelimit: the key %q is not UTF-8 or has a zero byte", workflow.ErrMisuse, key))
+	}
+	return nil
 }
 
 // WaitFor is how long spec takes to drain over units, rounded up to the

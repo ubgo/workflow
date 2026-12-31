@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/journal"
 )
 
 // VersionCount is how many runs of a flow that have not ended are pinned to one
@@ -35,16 +36,27 @@ type Mover interface {
 
 // MoveFilter selects the runs MoveMatching moves.
 type MoveFilter struct {
-	Flow      string // the name of the flow; it is needed
-	Pin       int    // the version they are pinned to now
-	NoRecords bool   // only runs that saved nothing yet, which fit every version
+	Flow string // the name of the flow; it is needed
+	Pin  int    // the version they are pinned to now
+	// NoRecords: only runs that fit every version (Fits).
+	NoRecords bool
+}
+
+// Fits reports whether the filter takes run st, which must not have ended. With NoRecords
+// it takes only a run that never saved a call, in an earlier attempt or generation either,
+// and that no worker has: a pass that is under way will save the calls of its own version.
+func (f MoveFilter) Fits(st *journal.RunState) bool {
+	return st.Flow == f.Flow && st.Pin == f.Pin && !st.Status.Ended() &&
+		!(f.NoRecords && (st.Status == journal.RunRunning || len(st.Calls) > 0 || len(st.Past) > 0))
 }
 
 // BulkMover is the interface of CapMoveMatching: Move for many runs.
 type BulkMover interface {
 	// MoveMatching pins up to n runs that match f and have not ended to another
 	// version, each as Mover.Move does, and returns how many. A *DamagedError beside
-	// the number names the runs it could not read, which stay as they are.
+	// the number names the runs it could not read, which stay as they are. With
+	// f.NoRecords an answer of 0 says that no run fits now: one that was running may
+	// park with nothing saved.
 	MoveMatching(ctx context.Context, f MoveFilter, version, n int) (int, error)
 }
 

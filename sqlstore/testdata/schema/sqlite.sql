@@ -1,6 +1,8 @@
 -- ubgo/workflow/sqlstore/v3 on sqlite, generation 1
 
-CREATE TABLE "flow_buckets" ("key_hash" TEXT NOT NULL, "bkey" TEXT NOT NULL, "level" REAL NOT NULL, "at" INTEGER NOT NULL, PRIMARY KEY ("key_hash"));
+CREATE TABLE "flow_buckets" ("key_hash" TEXT NOT NULL, "bkey" TEXT NOT NULL, "level" REAL NOT NULL, "at" INTEGER NOT NULL, "empty_by" INTEGER NOT NULL, PRIMARY KEY ("key_hash"));
+
+CREATE INDEX "flowbucket_empty_by" ON "flow_buckets" ("empty_by");
 
 CREATE TABLE "flow_flow_nodes" ("flow" TEXT NOT NULL, "node" TEXT NOT NULL, "seen" INTEGER NOT NULL, "served" TEXT NOT NULL, PRIMARY KEY ("flow", "node"));
 

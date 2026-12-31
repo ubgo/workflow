@@ -9,6 +9,7 @@ import (
 
 	"github.com/ubgo/sqlb"
 	"github.com/ubgo/workflow/clock"
+	"github.com/ubgo/workflow/internal/hostkit"
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/internal/dbx"
 )
@@ -156,6 +157,9 @@ func (o *Outbox) newID() (string, error) {
 	}
 	if id == "" || len(id) > maxIDLen {
 		return "", fmt.Errorf("%w: the id generator returned %q; an entry id is 1 to %d bytes", ErrInvalid, id, maxIDLen)
+	}
+	if err := hostkit.CheckText("an entry id", id); err != nil {
+		return "", fmt.Errorf("%w: the id generator: %w", ErrInvalid, err)
 	}
 	return id, nil
 }

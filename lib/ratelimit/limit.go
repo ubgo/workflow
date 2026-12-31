@@ -1,6 +1,7 @@
 package ratelimit
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -68,9 +69,9 @@ func New(store BucketStore, spec BucketSpec, opts ...Option) (*Limit, error) {
 // nothing and returns how long until cost fits. It never waits, and a call made
 // although the answer was not zero is over the limit. A cost outside
 // 0..Capacity can never fit: it is a Permanent error wrapping
-// workflow.ErrMisuse.
+// workflow.ErrMisuse. So is a key that is not UTF-8 or has a zero byte.
 func (l *Limit) TryTake(ctx context.Context, key string, cost float64) (time.Duration, error) {
-	if err := l.checkCost(cost); err != nil {
+	if err := cmp.Or(checkKey(key), l.checkCost(cost)); err != nil {
 		return 0, err
 	}
 	return l.store.Take(ctx, key, l.spec, cost, l.clock.Now())
@@ -113,6 +114,9 @@ func (l *Limit) Take(ctx context.Context, key string, cost float64) error {
 // A level that is not a number (a header that did not parse) is refused
 // with workflow.ErrMisuse and changes nothing.
 func (l *Limit) Observe(ctx context.Context, key string, level float64) error {
+	if err := checkKey(key); err != nil {
+		return err
+	}
 	if math.IsNaN(level) {
 		return fmt.Errorf("%w: ratelimit: observed level %v for key %q", workflow.ErrMisuse, level, key)
 	}

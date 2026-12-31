@@ -130,6 +130,8 @@ func (s shared) Observe(ctx context.Context, key string, spec ratelimit.BucketSp
 limit, err := ratelimit.New(shared{store.Buckets()}, ratelimit.BucketSpec{Capacity: 2, LeakPerSecond: 0.001})
 ```
 
+A row in the table is one bucket. Once the bucket has been empty for up to an hour, the next prune deletes its row ([Retention](../start/production.md#retention)), so a key for each customer costs nothing for ever.
+
 The example opens one file twice, as two processes would, and asks for three places in a bucket for two:
 
 <!-- snippet: examples/ratelimit/output.txt#shared -->

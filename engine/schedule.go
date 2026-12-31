@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -122,11 +123,14 @@ func (e *Engine) PutSchedule(ctx context.Context, d workflow.ScheduleDef) error 
 // one built by hand never passed workflow.Schedule. The input is checked by the
 // body that checks a start of no version, as a tick is one.
 func (e *Engine) checkSchedule(d workflow.ScheduleDef) error {
+	names := cmp.Or(hostkit.CheckFlowName(d.Flow), hostkit.CheckScheduleName(d.Name))
 	switch {
 	case d.Err() != nil:
 		return d.Err()
 	case d.Flow == "" || d.Name == "":
 		return fmt.Errorf("%w: a schedule needs a flow and a name, and has %q and %q", workflow.ErrMisuse, d.Flow, d.Name)
+	case names != nil:
+		return names
 	case d.Misfire != workflow.FireOnce && d.Misfire != workflow.Skip && d.Misfire != workflow.FireAll:
 		return fmt.Errorf("%w: schedule %s: there is no misfire policy %d", workflow.ErrMisuse, d.Name, d.Misfire)
 	case d.Window < 0 || d.Jitter < 0:

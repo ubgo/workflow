@@ -180,8 +180,9 @@ func schedulesTable() decl.Table {
 	}
 }
 
-// bucketsTable: one row is the leaky bucket of one rate limit: its level, and the time
-// up to which it has drained. key_hash lets a key of any length be the primary key.
+// bucketsTable: one row is the leaky bucket of one rate limit: its level, the time
+// up to which it has drained, and a time by which it is empty, for the prune (emptyBy).
+// key_hash lets a key of any length be the primary key.
 func bucketsTable() decl.Table {
 	return decl.Table{
 		Stem: tblBuckets,
@@ -191,8 +192,10 @@ func bucketsTable() decl.Table {
 			decl.Col("bkey", decl.Text),
 			decl.Col("level", decl.Float),
 			decl.Col("at", decl.Int),
+			decl.Col("empty_by", decl.Int),
 		},
-		Key: decl.Keys("key_hash"),
+		Key:     decl.Keys("key_hash"),
+		Indexes: []decl.Index{decl.Ix("empty_by")},
 	}
 }
 

@@ -78,3 +78,29 @@ func TestWriteRefusesABadID(t *testing.T) {
 		}
 	})
 }
+
+// TestWriteRefusesAnIDThatIsNoText: Postgres could not keep it, so SQLite does not either.
+func TestWriteRefusesAnIDThatIsNoText(t *testing.T) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
+		r := newRig(t, e)
+		for _, id := range []string{"entry\x001", "entry\xff"} {
+			opts := []outbox.Option{outbox.WithIDGenerator(func() (string, error) { return id, nil })}
+			if e.Name == "postgres" {
+				opts = append(opts, outbox.WithTablePrefix(r.loc))
+			}
+			ob, err := outbox.New(r.st.DB(), e.Dialect(), opts...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tx, err := r.st.DB().BeginTx(r.ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = outbox.Write(r.ctx, ob, tx, ship, order{Test: t.Name(), ID: "x"}, outbox.Key("order-1"))
+			_ = tx.Rollback()
+			if !errors.Is(err, outbox.ErrInvalid) {
+				t.Errorf("the ID %q: %v, want ErrInvalid", id, err)
+			}
+		}
+	})
+}

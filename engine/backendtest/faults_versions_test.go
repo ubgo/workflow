@@ -103,7 +103,7 @@ var versionFaults = []fault{
 			return b.MoveMatching(ctx, f, version, 1000)
 		}}
 	}},
-	{"MoveMatching moves runs with records too", []string{"move/matching-runs-up-to-n"}, func(b *memory.Backend) on {
+	{"MoveMatching moves runs with records too", []string{"move/matching-runs-up-to-n", "move/no-records-leaves-what-is-bound-to-its-version"}, func(b *memory.Backend) on {
 		return on{moveAll: func(ctx context.Context, f backend.MoveFilter, version, n int) (int, error) {
 			f.NoRecords = false
 			return b.MoveMatching(ctx, f, version, n)

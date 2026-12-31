@@ -99,7 +99,8 @@ func (waitAction) DryRun(context.Context, waitInput) (struct{}, error) { return 
 // neither the flow's default nor its Until cuts a wait short.
 //
 // It returns a Permanent error wrapping workflow.ErrMisuse, before any call, for
-// a cost that is below 0, NaN or infinite, for an id that ends in ".wait", and
+// a cost that is below 0, NaN or infinite, for a key that is not UTF-8 or has a zero
+// byte, for an id that ends in ".wait", and
 // for one longer than 123 bytes. A cost above Capacity never fits: the draw
 // fails with such an error, which is saved, and takes nothing. The body must
 // return what Hold returns.
@@ -108,6 +109,9 @@ func (waitAction) DryRun(context.Context, waitInput) (struct{}, error) { return 
 func Hold(ctx workflow.Ctx, id string, l *Limit, key string, cost float64) error {
 	if !(cost >= 0) || math.IsInf(cost, 0) { // never valid, whatever the bucket: safe on replay too
 		return workflow.Permanent(fmt.Errorf("%w: ratelimit: cost %v is not a finite number from 0", workflow.ErrMisuse, cost))
+	}
+	if err := checkKey(key); err != nil {
+		return err
 	}
 	if strings.HasSuffix(id, waitSuffix) {
 		return workflow.Permanent(fmt.Errorf("%w: ratelimit: id %.20q... ends in %q, which Hold keeps for its wait", workflow.ErrMisuse, id, waitSuffix))

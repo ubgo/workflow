@@ -766,3 +766,24 @@ func TestWhatAHoldSaves(t *testing.T) {
 		t.Fatalf("saved %q, want %q", got, want)
 	}
 }
+
+// A key that a store in a database could not keep is refused before any store sees it, and
+// by Hold before any call is saved.
+func TestAKeyThatIsNoTextIsRefused(t *testing.T) {
+	l, err := ratelimit.New(nil, ratelimit.BucketSpec{Capacity: 1, LeakPerSecond: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"tenant\x00eu", "tenant\xff"} {
+		_, try := l.TryTake(t.Context(), key, 1)
+		fl := workflow.Define("hold-key", func(ctx workflow.Ctx, _ int) (int, error) {
+			return 0, ratelimit.Hold(ctx, "limit", l, key, 1)
+		})
+		_, hold := workflow.RunInline(t.Context(), fl, 1)
+		for what, err := range map[string]error{"TryTake": try, "Take": l.Take(t.Context(), key, 1), "Observe": l.Observe(t.Context(), key, 1), "Hold": hold} {
+			if !errors.Is(err, workflow.ErrMisuse) {
+				t.Errorf("%s with key %q: %v, want ErrMisuse", what, key, err)
+			}
+		}
+	}
+}

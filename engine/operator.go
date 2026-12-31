@@ -446,7 +446,8 @@ func (e *Engine) Move(ctx context.Context, ref workflow.RunRef, version int) err
 // MoveMatching moves up to n runs of one flow and version, each as Move does,
 // and returns how many. Call it until it returns 0; an n of 0 or below moves none
 // and returns 0 at once. With MoveFilter.NoRecords it
-// moves only runs that saved nothing yet, which fit every version. It returns
+// moves only runs that fit every version: they never saved a call, and no worker has them.
+// A run that a worker has is left, so 0 says that none fits now. It returns
 // ErrMisuse for a version nobody serves, and for the version f names, where the
 // runs are already: they would match again after each call, and it would never
 // return 0. A *backend.DamagedError beside the number names the runs that cannot be

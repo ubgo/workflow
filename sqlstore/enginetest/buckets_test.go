@@ -3,6 +3,7 @@ package enginetest_test
 import (
 	"bufio"
 	"context"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"io"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/lib/ratelimit"
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
@@ -375,6 +377,100 @@ func TestBucketStoresAgree(t *testing.T) {
 			}
 			if a != b {
 				t.Fatalf("seed %d, step %d, %s of %v on %s: the memory store says %v, the SQL store %v", seed, i, op, n, key, a, b)
+			}
+		}
+	})
+}
+
+// TestPruneDeletesEmptyBuckets: a prune deletes the rows of buckets that have drained, by
+// the store's clock, however many, and up to its number. One that still holds something
+// stays, and so does its wait. A key whose row is gone begins anew.
+func TestPruneDeletesEmptyBuckets(t *testing.T) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
+		fk := clock.NewFake(bucketT0)
+		r := newRig(t, limited(t, 2*time.Minute), e, fk)
+		b, table := r.s.Buckets(), e.Table(r.loc, "buckets")
+		for i := range 5 {
+			if _, err := b.Take(r.ctx, fmt.Sprintf("shop %d", i), 2, 1, 1); err != nil {
+				t.Fatal(err)
+			}
+		}
+		full := func() {
+			t.Helper()
+			if w, err := b.Take(r.ctx, "slow", 1, 0.0001, 1); err != nil || w < time.Hour/2 { // 10,000 s to drain
+				t.Fatalf("the slow bucket waits %v, %v; want most of the time it drains in", w, err)
+			}
+		}
+		if _, err := b.Take(r.ctx, "slow", 1, 0.0001, 1); err != nil {
+			t.Fatal(err)
+		}
+		prune := func(n, left int) {
+			t.Helper()
+			if got, err := r.be.Prune(r.ctx, backend.PruneRequest{Before: fk.Now(), N: n}); err != nil || got != 0 {
+				t.Fatalf("the prune answers %d runs, %v; want 0, there are none", got, err)
+			}
+			if got := r.count("SELECT COUNT(*) FROM " + table); got != left {
+				t.Fatalf("%d buckets are left, want %d", got, left)
+			}
+		}
+		prune(10, 6)
+		fk.Advance(time.Hour)
+		prune(2, 4)
+		prune(10, 1)
+		full()
+		if w, err := b.Take(r.ctx, "shop 1", 2, 1, 2); err != nil || w != 0 {
+			t.Fatalf("a key whose row is gone waits %v, %v; want an empty bucket", w, err)
+		}
+		fk.Advance(4 * time.Hour)
+		prune(10, 0)
+
+		// The read takes its few from the index, however many buckets are in use.
+		q := "INSERT INTO " + table + " (key_hash, bkey, level, at, empty_by) WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5000) " +
+			"SELECT 'k' || i, 'k', 1, 1, " + fmt.Sprint(fk.Now().Add(time.Hour).UnixNano()) + " + i FROM n"
+		for _, q := range []string{q, "ANALYZE " + table} {
+			if _, err := r.s.DB().ExecContext(r.ctx, q); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var sent []sentQuery
+		be := watchedStore(t, e, r.s, r.loc, &faults{seen: func(q string, args []driver.NamedValue) {
+			if strings.HasPrefix(q, "SELECT key_hash FROM") && strings.Contains(q, "empty_by") {
+				vals := make([]any, len(args))
+				for i, a := range args {
+					vals[i] = a.Value
+				}
+				sent = append(sent, sentQuery{strings.TrimSuffix(q, " FOR UPDATE SKIP LOCKED"), vals})
+			}
+		}})
+		if _, err := be.Prune(r.ctx, backend.PruneRequest{Before: fk.Now(), N: 10}); err != nil || len(sent) != 1 {
+			t.Fatalf("setting: %d reads of empty buckets, %v; want 1", len(sent), err)
+		}
+		if bad, all := badPlan(t, e, r.s.DB(), table, "", sent[0]); bad != "" {
+			t.Errorf("%q in the plan of\n%s\n%s", bad, sent[0].q, all)
+		}
+	})
+}
+
+// TestBucketsRefuseAKeyThatIsNoText: Postgres keeps neither a zero byte nor bytes that are
+// not UTF-8, so every store refuses such a key.
+func TestBucketsRefuseAKeyThatIsNoText(t *testing.T) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
+		ctx := t.Context()
+		sql := sqlBuckets{e.Open(t, e.Loc(t)).Buckets()}
+		spec := ratelimit.BucketSpec{Capacity: 2, LeakPerSecond: 1}
+		for _, key := range []string{"tenant\x00eu", "tenant\xff"} {
+			for _, s := range []struct {
+				name  string
+				store ratelimit.BucketStore
+				want  error
+			}{{"memory", &ratelimit.MemoryBuckets{}, workflow.ErrMisuse}, {"sql", sql, sqlstore.ErrInvalid}} {
+				_, take := s.store.Take(ctx, key, spec, 1, bucketT0)
+				_, reserve := s.store.Reserve(ctx, key, spec, 1, bucketT0)
+				for what, err := range map[string]error{"Take": take, "Reserve": reserve, "Observe": s.store.Observe(ctx, key, spec, 1, bucketT0)} {
+					if !errors.Is(err, s.want) {
+						t.Errorf("%s: %s with key %q: %v, want %v", s.name, what, key, err, s.want)
+					}
+				}
 			}
 		}
 	})

@@ -279,6 +279,8 @@ func TestPutScheduleRefusesWhatCannotTick(t *testing.T) {
 	}{
 		"no flow":                     {func(d *workflow.ScheduleDef) { d.Flow = "" }, workflow.ErrMisuse},
 		"no name":                     {func(d *workflow.ScheduleDef) { d.Name = "" }, workflow.ErrMisuse},
+		"a flow with a zero byte":     {func(d *workflow.ScheduleDef) { d.Flow = "sch\x00put" }, workflow.ErrMisuse},
+		"a name that is not UTF-8":    {func(d *workflow.ScheduleDef) { d.Name = "s\xff" }, workflow.ErrMisuse},
 		"an unknown misfire policy":   {func(d *workflow.ScheduleDef) { d.Misfire = workflow.FireAll + 1 }, workflow.ErrMisuse},
 		"a negative misfire policy":   {func(d *workflow.ScheduleDef) { d.Misfire = -1 }, workflow.ErrMisuse},
 		"the machine's own zone":      {func(d *workflow.ScheduleDef) { d.Spec.Loc = time.Local }, workflow.ErrMisuse},

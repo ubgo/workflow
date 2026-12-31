@@ -48,8 +48,8 @@ type keptVersion struct {
 	Since time.Time
 }
 
-// lockFlow reads and locks a flow's row. When there is none it answers a new one
-// (created), which saveFlow inserts.
+// lockFlow reads and locks a flow's row; in a read (Store.read) it locks nothing.
+// When there is none it answers a new one (created), which saveFlow inserts.
 func (x *sqlTx) lockFlow(name string) (*flowRow, error) {
 	f := &flowRow{name: name}
 	var (
@@ -191,7 +191,11 @@ func (b *Backend) Versions(ctx context.Context) ([]backend.VersionCount, error) 
 // change came after the revision op.Rev.
 func (b *Backend) FlowVersion(ctx context.Context, op backend.FlowVersionOp) (backend.FlowVersions, error) {
 	var out backend.FlowVersions
-	err := b.s.inTxKeyed(ctx, func(x *sqlTx) error {
+	in := b.s.inTxKeyed
+	if !op.Change { // a read takes no lock and waits for none
+		in = func(ctx context.Context, fn func(x *sqlTx) error) error { return b.s.read(ctx, laneWork, fn) }
+	}
+	err := in(ctx, func(x *sqlTx) error {
 		row, err := x.lockFlow(op.Flow)
 		if err != nil {
 			return err

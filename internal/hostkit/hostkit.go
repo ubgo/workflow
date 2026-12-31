@@ -38,6 +38,8 @@ var (
 	HostCall func(ctx context.Context, what string) error
 	// CheckFlowName refuses a name that workflow.Define refuses.
 	CheckFlowName func(name string) error
+	// CheckScheduleName refuses a name that workflow.Schedule refuses.
+	CheckScheduleName func(name string) error
 	// CheckRunKey refuses a run key that the option workflow.Key refuses.
 	CheckRunKey func(key string) error
 	// CheckSignalName refuses a name that a send by workflow.Signal refuses.

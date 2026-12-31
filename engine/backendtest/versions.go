@@ -25,6 +25,7 @@ var versionCases = []testCase{
 	{"versions/defaults-are-the-latest-builds", latestDefaults},
 	{"move/pins-a-live-run", moveOne},
 	{"move/matching-runs-up-to-n", moveMatching},
+	{"move/no-records-leaves-what-is-bound-to-its-version", moveNoRecords},
 }
 
 // versionsRefusedChange: a change of a flow nobody served yet, on a revision it is not
@@ -401,6 +402,41 @@ func moveMatching(t *testing.T, h Harness) {
 	for id, pin := range map[workflow.RunID]int{saved: 2, ended: 1, other.ID: 5} {
 		if r := f.get(id); r.Pin != pin {
 			t.Fatalf("a %s run is pinned to %d, want %d", r.Status, r.Pin, pin)
+		}
+	}
+}
+
+// moveNoRecords: with NoRecords a run stays that a worker has, though it saved nothing: its
+// pass will save the calls of its version. Once it is parked with nothing saved it is
+// moved. One that saved calls in an earlier attempt or generation stays too.
+func moveNoRecords(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	bm := f.bulkMover()
+	move := func(what string, want int) {
+		t.Helper()
+		if got, err := bm.MoveMatching(f.ctx, backend.MoveFilter{Flow: "mb", Pin: 1, NoRecords: true}, 2, 10); err != nil || got != want {
+			t.Fatalf("%s: moved %d runs, %v; want %d", what, got, err, want)
+		}
+	}
+	again := f.createRun("mb")
+	c := f.claimOne("mb", again)
+	f.noErr("put", f.be.Put(f.ctx, again, c.Lease, rec("a#0", journal.StatusDone)))
+	f.settle(c, journal.Settlement{Status: journal.RunFailed, Err: &journal.SavedError{Msg: "no"}})
+	f.reset(again, journal.ResetRequest{From: "a#0"})
+	move("a run that was reset", 0)
+	f.done(f.claimOne("mb", again))
+	next := f.createRun("mb")
+	f.continueAsNew(f.claimOne("mb", next))
+	move("a run in its second generation", 0)
+	f.done(f.claimOne("mb", next))
+	atWork := f.createRun("mb")
+	c = f.claimOne("mb", atWork)
+	move("a run that a worker has", 0)
+	f.settle(c, journal.Settlement{Status: journal.RunWaiting})
+	move("the same run, parked", 1)
+	for id, pin := range map[workflow.RunID]int{again: 1, next: 1, atWork: 2} {
+		if r := f.get(id); r.Pin != pin {
+			t.Errorf("run %s is pinned to %d, want %d", id, r.Pin, pin)
 		}
 	}
 }
