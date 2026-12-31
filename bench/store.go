@@ -50,6 +50,7 @@ type storeOpts struct {
 	// hears them (LISTEN/NOTIFY). Neither: they are sent, none is heard, the
 	// store's own default.
 	quiet, notify bool
+	tracer        pgx.QueryTracer // sees every statement on Postgres, when set
 }
 
 // open makes a database and a store on it. What it made is gone when it fails.
@@ -100,6 +101,7 @@ func (w *wfStore) connect() (*sqlstore.Store, error) {
 		if err != nil {
 			return nil, errors.New("the Postgres DSN does not parse")
 		}
+		cfg.Tracer = w.opts.tracer
 		dial := cfg.DialFunc
 		cfg.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
 			c, err := dial(ctx, network, addr)
