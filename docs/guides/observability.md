@@ -32,7 +32,7 @@ func newWatchers(tp trace.TracerProvider, mp metric.MeterProvider, hub *sentrygo
 	if w.sentry, err = sentry.New(hub, sentry.WithChanged()); err != nil {
 		return w, err
 	}
-	w.history, err = recorder.New(history, recorder.Clock(clk))
+	w.history, err = recorder.New(history, recorder.WithClock(clk))
 	return w, err
 }
 
@@ -59,7 +59,7 @@ func (w watchers) run(ctx context.Context, eng *engine.Engine, fail func(error))
 		return nil, err
 	}
 	month := 30 * 24 * time.Hour
-	fill, err := w.history.Reconciler(src, recorder.Retain(recorder.Retention{
+	fill, err := w.history.Reconciler(src, recorder.WithRetention(recorder.Retention{
 		Rule: recorder.Rule{Calls: 6 * month, Runs: 24 * month},
 	}))
 	if err != nil {

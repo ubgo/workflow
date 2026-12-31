@@ -30,16 +30,16 @@ func WithPayloads() Option { return func(o *options) { o.payloads = true } }
 // answer; a label filter still works, since the caller names the label.
 func WithLabels() Option { return func(o *options) { o.labels = true } }
 
-// QueueScan bounds how many live runs Queues reads to count the queues; 0:
+// WithQueueScan bounds how many live runs Queues reads to count the queues; 0:
 // 10,000. A count that reached the bound says so (Queue.Truncated).
-func QueueScan(n int) Option { return func(o *options) { o.queueScan = n } }
+func WithQueueScan(n int) Option { return func(o *options) { o.queueScan = n } }
 
-// NodesWithin is how far back Nodes looks for a worker's last sign of life (1
+// WithNodesWithin is how far back Nodes looks for a worker's last sign of life (1
 // minute by default). A worker writes one at most once per quarter of its
 // engine.LiveWithin, so with a LiveWithin over 4 minutes set this to the same
 // time, or a healthy worker drops out of the list. One that crashed stays
 // listed until its last sign is older than this.
-func NodesWithin(d time.Duration) Option { return func(o *options) { o.nodesWithin = d } }
+func WithNodesWithin(d time.Duration) Option { return func(o *options) { o.nodesWithin = d } }
 
 // New makes the operator surface of an engine.
 func New(eng *engine.Engine, opts ...Option) *Admin {

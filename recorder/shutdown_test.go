@@ -23,7 +23,7 @@ func TestShutdownBoundedOnDeadStore(t *testing.T) {
 	const notices = 100
 	for range 20 { // the loop picks at random between the ended ctx and the buffer
 		var told error
-		r, err := New(deadStore{NewMemoryStore()}, OnError(func(op WriteOp, err error) {
+		r, err := New(deadStore{NewMemoryStore()}, WithOnError(func(op WriteOp, err error) {
 			if op == OpDrop {
 				told = err
 			}

@@ -86,7 +86,7 @@ type Resource struct {
 	Pause      *backend.PauseTarget  // ActionPause, ActionUnpause; nil when the body is bad (the request then gets 400). An empty target is the default queue, which every tenant shares, so decide on it explicitly.
 	Flow       string                // a run's flow on a run's actions, a schedule's flow, or the flow of a version action
 	Schedule   string                // a schedule's name
-	SetVersion *SetVersion           // ActionSetFlowVersion
+	SetVersion *VersionChangeRequest // ActionSetFlowVersion
 	Before     time.Time             // ActionPruneRuns: runs that ended before it
 	Limit      int                   // ActionPruneRuns: at most this many
 	File       string                // ActionUI

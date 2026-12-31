@@ -98,7 +98,7 @@ func TestSyncedHashesRedactedError(t *testing.T) {
 	mask := recorder.RedactFunc(func(_ recorder.PayloadInfo, b []byte) []byte {
 		return []byte(strings.ReplaceAll(string(b), "4242", "****"))
 	})
-	r := newRig(t, rigOpts{noWorker: true, rec: []recorder.Option{recorder.Redact(mask)}})
+	r := newRig(t, rigOpts{noWorker: true, rec: []recorder.Option{recorder.WithRedactor(mask)}})
 	pass(t, r.rec, &viewSource{row: row, view: journal.View{Run: "r1", Flow: "f", Status: row.Status, Err: row.Err}})
 	got := r.run("r1").Synced
 	shown := row
@@ -232,7 +232,7 @@ func notices(rec *recorder.Recorder, ids ...workflow.RunID) {
 
 // A line the library wrote on the run's page is copied, with no instance.
 func TestPageLinesCopied(t *testing.T) {
-	r := newRig(t, rigOpts{noWorker: true, rec: []recorder.Option{recorder.Events(1 << 10)}})
+	r := newRig(t, rigOpts{noWorker: true, rec: []recorder.Option{recorder.WithEvents(1 << 10)}})
 	row := backend.RunRow{ID: "r1", Flow: "f", Instance: "i1", Status: workflow.StatusDone, Ended: t0}
 	pass(t, r.rec, &viewSource{row: row, view: journal.View{Run: "r1", Flow: "f", Instance: "i1", Status: row.Status, Ended: t0,
 		Page: []journal.Record{{Key: "~page#0", Kind: journal.KindEvent, Status: journal.StatusDone, Attempt: 1, Output: []byte(`{"msg":"child r2 cancelled"}`)}}}})

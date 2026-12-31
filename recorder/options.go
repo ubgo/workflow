@@ -25,38 +25,38 @@ type options struct {
 	onError func(op WriteOp, err error)
 }
 
-// Clock sets the clock that stamps what the recorder sees; the default is
+// WithClock sets the clock that stamps what the recorder sees; the default is
 // the wall clock.
-func Clock(c clock.Clock) Option { return func(o *options) { o.clock = c } }
+func WithClock(c clock.Clock) Option { return func(o *options) { o.clock = c } }
 
-// Buffer is how many notices may wait for the writer; a notice that finds it
+// WithBuffer is how many notices may wait for the writer; a notice that finds it
 // full is dropped and the Reconciler fills the gap. 0 or less: DefaultBuffer.
-func Buffer(n int) Option { return func(o *options) { o.buffer = n } }
+func WithBuffer(n int) Option { return func(o *options) { o.buffer = n } }
 
-// Outputs keeps run results, call results and signals sent to the run up to
+// WithOutputs keeps run results, call results and signals sent to the run up to
 // max bytes each, after redaction. By default none is kept: only its size.
 // The end of a child or a group is never kept (Redactor).
-func Outputs(max int) Option { return func(o *options) { o.outputs = max } }
+func WithOutputs(max int) Option { return func(o *options) { o.outputs = max } }
 
-// Inputs keeps each run's start input up to max bytes, after redaction. By
+// WithInputs keeps each run's start input up to max bytes, after redaction. By
 // default none is kept. Only the Reconciler reads inputs (from the engine's
 // view of the run); an Observer never sees one.
-func Inputs(max int) Option { return func(o *options) { o.inputs = max } }
+func WithInputs(max int) Option { return func(o *options) { o.inputs = max } }
 
-// Events keeps event lines up to max bytes each, after redaction; 0 keeps
+// WithEvents keeps event lines up to max bytes each, after redaction; 0 keeps
 // none. The default is DefaultEvents: none, since an event's attributes are
 // the app's data and the history is closed by default.
-func Events(max int) Option { return func(o *options) { o.events = max } }
+func WithEvents(max int) Option { return func(o *options) { o.events = max } }
 
-// Redact sets the Redactor every kept body and error message passes first.
-func Redact(r Redactor) Option { return func(o *options) { o.redact = r } }
+// WithRedactor sets the Redactor every kept body and error message passes first.
+func WithRedactor(r Redactor) Option { return func(o *options) { o.redact = r } }
 
-// OnError is told of every write that failed and of notices dropped (as one
+// WithOnError is told of every write that failed and of notices dropped (as one
 // call per burst, with how many). A failed write never fails a run. It runs
 // on Recorder.Run's or Reconciler.Run's goroutine, never on the engine's, and
 // holds up that writer while it runs, so it should return soon. The default
 // ignores them; Recorder.Stats counts them either way.
-func OnError(f func(op WriteOp, err error)) Option { return func(o *options) { o.onError = f } }
+func WithOnError(f func(op WriteOp, err error)) Option { return func(o *options) { o.onError = f } }
 
 // WriteOp is what failed.
 type WriteOp string
@@ -70,7 +70,7 @@ const (
 	OpPrune     WriteOp = "prune"     // a retention pass
 )
 
-// ErrDropped is the error OnError gets with OpDrop.
+// ErrDropped is the error WithOnError gets with OpDrop.
 var ErrDropped = errors.New("recorder: the buffer was full or the shutdown ran out of time; notices were dropped")
 
 func newOptions(opts []Option) options {

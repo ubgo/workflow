@@ -37,7 +37,7 @@ const (
 //     version in the history differs takes the engine's;
 //   - anything else is left alone.
 //
-// With Retain, a run the history does not hold, or holds as ended (a row a
+// A Reconciler with WithRetention: a run the history does not hold, or holds as ended (a row a
 // late notice made after a prune), whose end is already past the
 // retention's age is not copied, so a pruned run is never copied back while
 // the engine still keeps it; the next prune drops such a row. A row not
@@ -74,21 +74,21 @@ type Reconciler struct {
 // ReconcileOption sets up a Reconciler.
 type ReconcileOption func(*Reconciler)
 
-// Every is the pause between two passes of Run; 0 or less: DefaultEvery.
-func Every(d time.Duration) ReconcileOption { return func(r *Reconciler) { r.every = d } }
+// WithEvery is the pause between two passes of Run; 0 or less: DefaultEvery.
+func WithEvery(d time.Duration) ReconcileOption { return func(r *Reconciler) { r.every = d } }
 
-// PageSize is how many runs one read takes; 0 or less: DefaultPage.
-func PageSize(n int) ReconcileOption { return func(r *Reconciler) { r.page = n } }
+// WithPageSize is how many runs one read takes; 0 or less: DefaultPage.
+func WithPageSize(n int) ReconcileOption { return func(r *Reconciler) { r.page = n } }
 
-// Pages bounds the pages one pass reads; 0 or less: DefaultPages.
-func Pages(n int) ReconcileOption { return func(r *Reconciler) { r.pages = n } }
+// WithPages bounds the pages one pass reads; 0 or less: DefaultPages.
+func WithPages(n int) ReconcileOption { return func(r *Reconciler) { r.pages = n } }
 
-// OnlyFlow scopes the reconciler to one flow's runs, for an engine other
+// WithOnlyFlow scopes the reconciler to one flow's runs, for an engine other
 // apps share.
-func OnlyFlow(name string) ReconcileOption { return func(r *Reconciler) { r.flow = name } }
+func WithOnlyFlow(name string) ReconcileOption { return func(r *Reconciler) { r.flow = name } }
 
-// Retain prunes the store with this retention after each pass of Run.
-func Retain(ret Retention) ReconcileOption { return func(r *Reconciler) { r.retain = &ret } }
+// WithRetention prunes the store with this retention after each pass of Run.
+func WithRetention(ret Retention) ReconcileOption { return func(r *Reconciler) { r.retain = &ret } }
 
 // Reconciler makes a reconciler that fills this recorder's store from src.
 func (r *Recorder) Reconciler(src Source, opts ...ReconcileOption) (*Reconciler, error) {
@@ -316,7 +316,7 @@ func (rc *Reconciler) copyRun(ctx context.Context, row backend.RunRow, readAt ti
 
 // Run runs a pass at once and then every interval, on the recorder's clock,
 // until ctx ends; then it returns nil. A failed pass or prune goes to the
-// recorder's OnError and the next pass tries again. One Run at a time: a
+// recorder's WithOnError and the next pass tries again. One Run at a time: a
 // second returns ErrMisuse.
 func (rc *Reconciler) Run(ctx context.Context) error {
 	if !rc.running.CompareAndSwap(false, true) {

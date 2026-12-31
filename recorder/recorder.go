@@ -18,7 +18,7 @@ type Recorder struct {
 	queue   chan item
 	running atomic.Bool
 	dropped atomic.Int64
-	unsaid  atomic.Int64 // drops not yet told to OnError
+	unsaid  atomic.Int64 // drops not yet told to WithOnError
 	failed  atomic.Int64
 	written atomic.Int64
 	drain   time.Duration // shutdownDrain; tests shorten it
@@ -51,7 +51,7 @@ func (r *Recorder) Store() Store { return r.store }
 // Observer is the recorder as a workflow.Observer: engine.Observe(rec.Observer())
 // or workflow.Observe for RunInline. It stamps the notice with the
 // recorder's clock and hands it to the writer; when the buffer is full the
-// notice is dropped and counted, and the writer tells OnError later, so no
+// notice is dropped and counted, and the writer tells WithOnError later, so no
 // app code runs on the engine's goroutine. A notice with neither a record nor
 // a status (a pass that ended without settling: Left set, Status "") has
 // nothing to write and is skipped before the buffer.
@@ -69,7 +69,7 @@ func (r *Recorder) Observer() workflow.Observer {
 	}
 }
 
-// tellDrops tells OnError of the notices dropped since it last did.
+// tellDrops tells WithOnError of the notices dropped since it last did.
 func (r *Recorder) tellDrops() {
 	if n := r.unsaid.Swap(0); n > 0 {
 		r.opt.fail(OpDrop, fmt.Errorf("%w (%d notices)", ErrDropped, n))
@@ -78,7 +78,7 @@ func (r *Recorder) tellDrops() {
 
 // Run writes buffered notices until ctx ends, then writes what is still
 // buffered, for at most 10 seconds, and returns nil. What is left after that
-// is dropped, counted and told to OnError, and the Reconciler fills the gap.
+// is dropped, counted and told to WithOnError, and the Reconciler fills the gap.
 // The end of ctx cancels no write under way: that one may take the store's own
 // bound on top of the 10 seconds, so a store must have one. One Run at a time: a second returns ErrMisuse.
 func (r *Recorder) Run(ctx context.Context) error {

@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	workflow "github.com/ubgo/workflow"
+	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/undo"
 )

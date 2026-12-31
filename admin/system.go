@@ -18,7 +18,7 @@ type Node struct {
 	Seen  time.Time        `json:"seen"`
 }
 
-// Nodes lists the worker processes seen within NodesWithin.
+// Nodes lists the worker processes seen within WithNodesWithin.
 func (a *Admin) Nodes(ctx context.Context) ([]Node, error) {
 	if err := a.need(OpNodes); err != nil {
 		return nil, err
@@ -116,8 +116,8 @@ func (a *Admin) FlowVersions(ctx context.Context, flow string) (FlowVersions, er
 	return out, nil
 }
 
-// SetVersion is a change of a flow's current version.
-type SetVersion struct {
+// VersionChangeRequest is a change of a flow's current version.
+type VersionChangeRequest struct {
 	// Mode is "set" (make Version current, manual mode), "ramp" (send Pct
 	// percent of new store-pinned runs to Version) or "follow" (fleet mode).
 	Mode    string `json:"mode"`
@@ -126,7 +126,7 @@ type SetVersion struct {
 }
 
 // SetVersion changes a flow's current version; by names who, for the log.
-func (a *Admin) SetVersion(ctx context.Context, flow string, s SetVersion, by string) error {
+func (a *Admin) SetVersion(ctx context.Context, flow string, s VersionChangeRequest, by string) error {
 	if err := a.need(OpFlowVersions); err != nil {
 		return err
 	}

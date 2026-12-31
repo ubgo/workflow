@@ -29,7 +29,7 @@ func TestNewRefusesNoStore(t *testing.T) {
 }
 
 // The observer copies each status change and each saved record; by default
-// no output or event line is kept, only its size; Events keeps event lines.
+// no output or event line is kept, only its size; WithEvents keeps event lines.
 func TestObserverRecordsRun(t *testing.T) {
 	r := newRig(t, rigOpts{observe: true}, greet)
 	h, err := greet.Start(r.ctx, r.eng, order{ID: "o1", Secret: "pw"})
@@ -57,7 +57,7 @@ func TestObserverRecordsRun(t *testing.T) {
 		t.Fatalf("stats %+v", st)
 	}
 
-	ev := newRig(t, rigOpts{observe: true, rec: []recorder.Option{recorder.Events(1 << 10)}}, greet)
+	ev := newRig(t, rigOpts{observe: true, rec: []recorder.Option{recorder.WithEvents(1 << 10)}}, greet)
 	h, err = greet.Start(ev.ctx, ev.eng, order{ID: "o2"})
 	if err != nil {
 		t.Fatal(err)
@@ -76,7 +76,7 @@ func TestRedactAndBound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := newRig(t, rigOpts{observe: true, rec: []recorder.Option{recorder.Outputs(1 << 10), recorder.Events(1 << 10), recorder.Redact(red)}}, greet)
+	r := newRig(t, rigOpts{observe: true, rec: []recorder.Option{recorder.WithOutputs(1 << 10), recorder.WithEvents(1 << 10), recorder.WithRedactor(red)}}, greet)
 	h, err := greet.Start(r.ctx, r.eng, order{ID: "o1"})
 	if err != nil {
 		t.Fatal(err)
@@ -92,7 +92,7 @@ func TestRedactAndBound(t *testing.T) {
 		t.Fatalf("event line %s", note.Output)
 	}
 
-	small := newRig(t, rigOpts{observe: true, rec: []recorder.Option{recorder.Outputs(5), recorder.Events(0)}}, greet)
+	small := newRig(t, rigOpts{observe: true, rec: []recorder.Option{recorder.WithOutputs(5), recorder.WithEvents(0)}}, greet)
 	h, err = greet.Start(small.ctx, small.eng, order{ID: "o2"})
 	if err != nil {
 		t.Fatal(err)
@@ -135,7 +135,7 @@ func TestJSONPathsShapes(t *testing.T) {
 // A notice that finds the buffer full is dropped, never blocking the pass;
 // the reconciler then copies the run in full from the engine.
 func TestObserverNeverBlocksAndReconcileFills(t *testing.T) {
-	r := newRig(t, rigOpts{observe: true, noRun: true, rec: []recorder.Option{recorder.Buffer(1)}}, greet)
+	r := newRig(t, rigOpts{observe: true, noRun: true, rec: []recorder.Option{recorder.WithBuffer(1)}}, greet)
 	h, err := greet.Start(r.ctx, r.eng, order{ID: "o1"})
 	if err != nil {
 		t.Fatal(err)
@@ -150,7 +150,7 @@ func TestObserverNeverBlocksAndReconcileFills(t *testing.T) {
 	if _, err := r.store.Run(r.ctx, h.Ref().ID); !errors.Is(err, workflow.ErrNotFound) {
 		t.Fatalf("the run is in the history before any write: %v", err)
 	}
-	// the writer tells OnError of the burst, once
+	// the writer tells WithOnError of the burst, once
 	wctx, wstop := context.WithCancel(r.ctx)
 	wdone := make(chan struct{})
 	go func() { _ = r.rec.Run(wctx); close(wdone) }()
@@ -233,7 +233,7 @@ func TestReconcileFailedAndReset(t *testing.T) {
 		}
 		return []byte(strings.ReplaceAll(string(b), "4242", "****"))
 	})
-	r := newRig(t, rigOpts{observe: true, rec: []recorder.Option{recorder.Redact(mask)}}, flaky)
+	r := newRig(t, rigOpts{observe: true, rec: []recorder.Option{recorder.WithRedactor(mask)}}, flaky)
 	h, err := flaky.Start(r.ctx, r.eng, order{ID: "o1"})
 	if err != nil {
 		t.Fatal(err)
@@ -276,7 +276,7 @@ func TestReconcileFailedAndReset(t *testing.T) {
 
 	// a history that saw no notice at all gets both attempts from the journal
 	fresh := recorder.NewMemoryStore()
-	rec, err := recorder.New(fresh, recorder.Clock(r.c))
+	rec, err := recorder.New(fresh, recorder.WithClock(r.c))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -311,7 +311,7 @@ func TestInputsOptIn(t *testing.T) {
 	for _, keep := range []bool{false, true} {
 		var opts []recorder.Option
 		if keep {
-			opts = append(opts, recorder.Inputs(1<<10), recorder.Outputs(1<<10))
+			opts = append(opts, recorder.WithInputs(1<<10), recorder.WithOutputs(1<<10))
 		}
 		r := newRig(t, rigOpts{observe: true, rec: opts}, greet)
 		h, err := greet.Start(r.ctx, r.eng, order{ID: "o1", Secret: "pw"})
@@ -341,7 +341,7 @@ func TestReconcilePaging(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	rc := r.reconciler(recorder.PageSize(2), recorder.Pages(2))
+	rc := r.reconciler(recorder.WithPageSize(2), recorder.WithPages(2))
 	if rep := r.once(rc); rep.Runs != 4 || rep.Updated != 4 || rep.Wrapped {
 		t.Fatalf("first %+v", rep)
 	}
@@ -371,7 +371,7 @@ func TestReconcileRetriesFailedWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	failing := &failingStore{Store: r.store, fail: true}
-	rec, err := recorder.New(failing, recorder.Clock(r.c))
+	rec, err := recorder.New(failing, recorder.WithClock(r.c))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -435,7 +435,7 @@ func TestReconcilerRunAndRetain(t *testing.T) {
 	r.settle()
 	stopWorker() // the run is done; a stopped worker holds no timer that could move the count below
 	archived := make(chan []recorder.Run, 1)
-	rc := r.reconciler(recorder.Every(time.Minute), recorder.Retain(recorder.Retention{
+	rc := r.reconciler(recorder.WithEvery(time.Minute), recorder.WithRetention(recorder.Retention{
 		Rule: recorder.Rule{Calls: 10 * time.Minute, Runs: time.Hour},
 		Archive: func(_ context.Context, runs []recorder.Run) error {
 			archived <- runs
@@ -625,7 +625,7 @@ func TestInline(t *testing.T) {
 	}
 }
 
-// With Retain, a run the history holds live that ended with no notice
+// With a retention, a run the history holds live that ended with no notice
 // written (the cancel's notice is lost: the recorder's writer does not run
 // here) is copied once it is past the age, so the prune drops it, and it is
 // not copied back.
@@ -636,7 +636,7 @@ func TestRetainCopiesRunEndedWithoutNotice(t *testing.T) {
 		t.Fatal(err)
 	}
 	ret := recorder.Retention{Rule: recorder.Rule{Runs: 24 * time.Hour}}
-	rc := r.reconciler(recorder.Retain(ret))
+	rc := r.reconciler(recorder.WithRetention(ret))
 	if rep := r.once(rc); rep.Updated != 1 {
 		t.Fatalf("first pass %+v", rep)
 	}
@@ -684,7 +684,7 @@ func TestReconcileCountsOnlyLanded(t *testing.T) {
 	if _, err := flaky.Start(r.ctx, r.eng, order{ID: "o2"}); err != nil { // no worker runs flaky: it stays queued
 		t.Fatal(err)
 	}
-	rec, err := recorder.New(keepOut{recorder.NewMemoryStore()}, recorder.Clock(r.c))
+	rec, err := recorder.New(keepOut{recorder.NewMemoryStore()}, recorder.WithClock(r.c))
 	if err != nil {
 		t.Fatal(err)
 	}

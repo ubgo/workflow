@@ -30,7 +30,7 @@
 // converges to the engine rather than freezing on a wrong state.
 //
 // Payloads are closed by default: no input or output is kept unless the app
-// asks (Outputs, Inputs), every kept body passes the Redactor first, and a
+// asks (WithOutputs, WithInputs), every kept body passes the Redactor first, and a
 // body over the bound is dropped with its size kept. The end of a child or a
 // group, which the engine keeps as a signal of its own, wraps other runs'
 // outputs and errors where a Redactor would not find them: its body is never

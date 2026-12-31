@@ -383,9 +383,9 @@ func TestEveryPayloadPassesTheRedactor(t *testing.T) {
 						r.Err, r.TryErrs = v.savedErr(recorder.PayloadError), []journal.SavedError{*v.savedErr(never)}
 						v.fillBytes(r)
 					}
-					opts := []recorder.Option{recorder.Clock(clock.NewFake(t0))}
+					opts := []recorder.Option{recorder.WithClock(clock.NewFake(t0))}
 					if keep {
-						opts = append(opts, recorder.Redact(v), recorder.Outputs(1<<20), recorder.Inputs(1<<20), recorder.Events(1<<20))
+						opts = append(opts, recorder.WithRedactor(v), recorder.WithOutputs(1<<20), recorder.WithInputs(1<<20), recorder.WithEvents(1<<20))
 					}
 					st := &captured{MemoryStore: recorder.NewMemoryStore()}
 					rec, err := recorder.New(st, opts...)
@@ -483,7 +483,7 @@ func TestChildEndsAreNotKept(t *testing.T) {
 	red := recorder.RedactFunc(func(_ recorder.PayloadInfo, b []byte) []byte {
 		return []byte(strings.ReplaceAll(string(b), secret, "***"))
 	})
-	r := newRig(t, rigOpts{observe: true, rec: []recorder.Option{recorder.Outputs(1 << 20), recorder.Events(1 << 20), recorder.Redact(red)}}, family, kid)
+	r := newRig(t, rigOpts{observe: true, rec: []recorder.Option{recorder.WithOutputs(1 << 20), recorder.WithEvents(1 << 20), recorder.WithRedactor(red)}}, family, kid)
 	h, err := family.Start(r.ctx, r.eng, order{ID: "p", Secret: secret})
 	if err != nil {
 		t.Fatal(err)

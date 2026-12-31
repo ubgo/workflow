@@ -236,7 +236,7 @@ func check(ctx context.Context, eng *engine.Engine) (alerts []string, err error)
 			alerts = append(alerts, fmt.Sprintf("queue %q: the oldest run is %s late", q.Name, late))
 		}
 	}
-	if stats.Truncated { // it reads 10,000 runs, see admin.QueueScan
+	if stats.Truncated { // it reads 10,000 runs, see admin.WithQueueScan
 		alerts = append(alerts, fmt.Sprintf("only %d runs were looked at: others may be late", stats.Scanned))
 	}
 	unserved, err := eng.Unserved(ctx, patience)
@@ -260,7 +260,7 @@ Run it once a minute from any one process, also one with `StartOnly`, and send w
 |---|---|---|
 | failed | a run stopped with an error and waits for a person | [look at the run](../guides/operations.md#a-failed-run) |
 | changed | the code no longer fits a run | [bring the old body back](../guides/operations.md#a-changed-run) |
-| only 10000 runs were looked at | more are alive, so a queue that is late may be missing here | raise [`QueueScan`](https://pkg.go.dev/github.com/ubgo/workflow/admin#QueueScan), which makes the check slower |
+| only 10000 runs were looked at | more are alive, so a queue that is late may be missing here | raise [`WithQueueScan`](https://pkg.go.dev/github.com/ubgo/workflow/admin#WithQueueScan), which makes the check slower |
 | the oldest run is late | too few slots, a limit that is full, or workers that hang | look at the queues, then at the calls without a `Timeout` |
 | no worker has this version | a deploy or a way back left runs behind | deploy a worker that has it |
 | no worker is alive | nothing runs at all | start one |

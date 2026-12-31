@@ -14,7 +14,7 @@ Look at this list before you plan. Each line has a way out.
 | A cron fires while no worker is up, and the run waits in Hatchet | Nothing fires without a worker. When one is back, the [misfire rule](../concepts/schedules-and-limits.md) decides which ticks are made up |
 | A batch that cancels the rest after a failure | A `Spawn` with [`ReportEach`](https://pkg.go.dev/github.com/ubgo/workflow#ReportEach), and `Wait` on `Ended`. Return a result that says "stopped", and no error: only a parent that is done cancels its children |
 | A key of your own on a spawned child | The library makes the key. Put your own name for the work into the child's input |
-| `UpstreamLimit.Wait` in a loop | [`lib/ratelimit`](https://pkg.go.dev/github.com/ubgo/workflow/lib/ratelimit): `Take` before the call, or `TakeOrSnooze` inside it, which gives up after 100 waits |
+| `UpstreamLimit.Wait` in a loop | [`lib/ratelimit`](https://pkg.go.dev/github.com/ubgo/workflow/lib/ratelimit): `Hold` before the call, or `TakeOrSnooze` inside it, which gives up after 100 waits |
 | `ConcurrencyQueueNewest` | `LimitBy` lets every reply run, one after the other. As before, the run looks whether a newer message is there, and ends |
 | Hatchet's own dashboard | The [admin page](admin.md) |
 

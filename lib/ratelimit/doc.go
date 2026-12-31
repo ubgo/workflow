@@ -1,0 +1,35 @@
+// Package ratelimit limits calls to an outside API with a leaky bucket per
+// key, counted by cost the way the upstream counts them.
+//
+// # In the flow or in the action
+//
+// Hold is flow code before the limited call. It reserves the next slot of the
+// bucket in a saved call and holds the run until that slot is due: a burst of
+// runs queues in slot order, each waits once, and no worker is held meanwhile.
+// It pays for one request. The limited call's own retries, and a reset from
+// that call or from anything after the Hold, ask the bucket nothing again: a
+// mass reset after an outage would reach the upstream unthrottled.
+//
+// A call that is retried or may be reset asks inside its action, where every
+// try passes, with one of three methods of Limit. They differ in what happens
+// when the bucket is full: TakeOrSnooze puts the call off without spending a
+// try, Take fails the try with ErrThrottled, and TryTake only says how long it
+// would take. The action is also the place for a cost that only it knows, such
+// as the price of a query.
+//
+// # What the bucket may get wrong
+//
+// It counts too much, never too little. A worker that dies after the draw and
+// before its result is saved draws again when the run is taken back, a run
+// cancelled while it waits keeps its slot, and a reset to before the Hold draws
+// again. Give the Limit the clock of the engine (WithClock): with another one a
+// run may wake early and be put off again, and a call may be put off only 100
+// times.
+//
+// # Where the levels are
+//
+// The levels live in a BucketStore: MemoryBuckets in this process, or a shared
+// store so that several workers draw from one bucket. sqlstore.Buckets is one,
+// on the app's database, behind a small adapter the app writes: its methods
+// take plain numbers, since sqlstore does not import this package.
+package ratelimit

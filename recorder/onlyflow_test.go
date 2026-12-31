@@ -7,7 +7,7 @@ import (
 	"github.com/ubgo/workflow/recorder"
 )
 
-// A reconciler with OnlyFlow leaves the runs of other flows alone.
+// A reconciler with WithOnlyFlow leaves the runs of other flows alone.
 func TestReconcileOnlyFlow(t *testing.T) {
 	other := workflow.Define("other", func(workflow.Ctx, order) (receipt, error) { return receipt{}, nil })
 	r := newRig(t, rigOpts{noWorker: true}, greet, other)
@@ -16,7 +16,7 @@ func TestReconcileOnlyFlow(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if rep := r.once(r.reconciler(recorder.OnlyFlow("greet"))); rep.Runs != 1 || rep.Updated != 1 {
+	if rep := r.once(r.reconciler(recorder.WithOnlyFlow("greet"))); rep.Runs != 1 || rep.Updated != 1 {
 		t.Fatalf("read %d runs and copied %d, want the one run of greet", rep.Runs, rep.Updated)
 	}
 	p, err := r.rec.Store().Runs(r.ctx, recorder.Query{})

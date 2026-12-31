@@ -163,7 +163,7 @@ func TestRecorderOnSQLite(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	c := clock.NewFake(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
-	rec, err := recorder.New(s, recorder.Clock(c), recorder.Outputs(1<<10))
+	rec, err := recorder.New(s, recorder.WithClock(c), recorder.WithOutputs(1<<10))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +292,7 @@ func TestLongestKeys(t *testing.T) {
 		return n, workflow.Event(ctx, long("e", 128), "said")
 	})
 	c := clock.NewFake(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
-	rec, err := recorder.New(s, recorder.Clock(c))
+	rec, err := recorder.New(s, recorder.WithClock(c))
 	if err != nil {
 		t.Fatal(err)
 	}

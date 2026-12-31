@@ -180,7 +180,7 @@ func TestAnySourceAndSignalNameIsRecorded(t *testing.T) {
 	if err := eng.Cancel(ctx, ref); err != nil {
 		t.Fatal(err)
 	}
-	rec, err := recorder.New(s, recorder.Clock(c))
+	rec, err := recorder.New(s, recorder.WithClock(c))
 	if err != nil {
 		t.Fatal(err)
 	}

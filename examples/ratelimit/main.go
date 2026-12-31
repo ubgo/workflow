@@ -73,7 +73,7 @@ func inFlow(ctx context.Context, w io.Writer) error {
 	// snippet:take
 	push := workflow.Define("products.push", func(ctx workflow.Ctx, shop string) (int, error) {
 		for _, p := range products {
-			if err := ratelimit.Take(ctx, "room", limit, shop, 1); err != nil {
+			if err := ratelimit.Hold(ctx, "room", limit, shop, 1); err != nil {
 				return 0, err
 			}
 			if _, err := workflow.Do(ctx, "push", upstream, p); err != nil {
@@ -150,7 +150,7 @@ func twoProcesses(ctx context.Context, w io.Writer) error {
 		limits = append(limits, limit)
 	}
 	for i, l := range []*ratelimit.Limit{limits[0], limits[1], limits[0]} {
-		wait, err := l.Wait(ctx, "acme", 1)
+		wait, err := l.TryTake(ctx, "acme", 1)
 		if err != nil {
 			return err
 		}

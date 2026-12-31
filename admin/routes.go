@@ -520,7 +520,7 @@ func (h *handler[P]) pauses(w http.ResponseWriter, r *http.Request) {
 
 func (h *handler[P]) pause(action Action, op func(ctx context.Context, t backend.PauseTarget) error) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		var b Pausing
+		var b PauseState
 		if !readJSON(w, r, &b) {
 			return
 		}
@@ -675,7 +675,7 @@ func (h *handler[P]) flowVersion(w http.ResponseWriter, r *http.Request) {
 
 func (h *handler[P]) setFlowVersion(w http.ResponseWriter, r *http.Request) {
 	flow := r.PathValue("flow")
-	var b SetVersion
+	var b VersionChangeRequest
 	if !readJSON(w, r, &b) {
 		return
 	}

@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	workflow "github.com/ubgo/workflow"
+	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -60,8 +60,8 @@ type Result struct {
 	Passed []string `json:"passed,omitempty"`
 }
 
-// UndoPlan is what Run would do.
-type UndoPlan struct {
+// Preview is what Run would do.
+type Preview struct {
 	Effects []PlannedEffect `json:"effects"`          // in the order they would be undone
 	Passed  []string        `json:"passed,omitempty"` // as Result.Passed
 }
@@ -75,12 +75,12 @@ type PlannedEffect struct {
 
 // Plan makes the plan Run makes for the same arguments and undoes nothing. It
 // returns the refusal Run would return.
-func Plan(ctx context.Context, store journal.InlineStore, target workflow.RunID, actions []Action, opts ...Option) (UndoPlan, error) {
+func Plan(ctx context.Context, store journal.InlineStore, target workflow.RunID, actions []Action, opts ...Option) (Preview, error) {
 	p, _, err := prepare(ctx, store, target, actions, opts)
 	if err != nil {
-		return UndoPlan{}, err
+		return Preview{}, err
 	}
-	out := UndoPlan{Effects: make([]PlannedEffect, 0, len(p.steps)), Passed: p.passed}
+	out := Preview{Effects: make([]PlannedEffect, 0, len(p.steps)), Passed: p.passed}
 	for _, s := range p.steps {
 		out.Effects = append(out.Effects, PlannedEffect{Key: s.Path, Action: s.Action, Undo: s.undoRun()})
 	}

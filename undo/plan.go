@@ -11,7 +11,7 @@ import (
 	"slices"
 	"strconv"
 
-	workflow "github.com/ubgo/workflow"
+	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/journal"
 )
 

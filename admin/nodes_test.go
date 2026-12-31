@@ -39,14 +39,14 @@ type forgetful struct{ *memory.Backend }
 func (forgetful) Has(c backend.Capability) bool { return c != backend.CapNodes }
 
 // The workers list shows what a backend with NodeKeeper answers, over the time
-// NodesWithin sets, and names the missing ability on one without it.
+// WithNodesWithin sets, and names the missing ability on one without it.
 func TestWorkersList(t *testing.T) {
 	wd := newWorld(t)
 	seen := wd.clock.Now()
 	k := &keeper{Backend: wd.be, nodes: []backend.NodeInfo{{Node: "web-1", Flows: map[string][]int{"order": {1, 2}}, Seen: seen}, {Node: "web-2", Seen: seen.Add(-time.Minute)}}}
 	eng := engine.New(k)
 	var got struct{ Nodes []admin.Node }
-	rec := do(t, newHandler(t, admin.New(eng, admin.NodesWithin(7*time.Minute)), (&allowAll{}).auth()), "GET", "/nodes", "")
+	rec := do(t, newHandler(t, admin.New(eng, admin.WithNodesWithin(7*time.Minute)), (&allowAll{}).auth()), "GET", "/nodes", "")
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != http.StatusOK {
 		t.Fatalf("%d %s %v", rec.Code, rec.Body, err)
 	}

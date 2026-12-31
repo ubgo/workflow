@@ -14,7 +14,7 @@ import (
 	"github.com/ubgo/workflow/engine/backend"
 )
 
-// Queues reads at most QueueScan runs, and says when it stopped there.
+// Queues reads at most WithQueueScan runs, and says when it stopped there.
 func TestQueueScan(t *testing.T) {
 	wd := newWorld(t)
 	eng := wd.serve(orderV1)
@@ -25,9 +25,9 @@ func TestQueueScan(t *testing.T) {
 	}
 	wd.idle()
 	for limit, want := range map[int]admin.QueueStats{3: {Scanned: 3, Truncated: true}, 0: {Scanned: 5}} {
-		st, err := admin.New(eng, admin.QueueScan(limit)).Queues(wd.ctx)
+		st, err := admin.New(eng, admin.WithQueueScan(limit)).Queues(wd.ctx)
 		if err != nil || st.Scanned != want.Scanned || st.Truncated != want.Truncated || len(st.Queues) != 1 || st.Queues[0].Waiting != want.Scanned {
-			t.Errorf("QueueScan(%d): %+v, %v; want %d runs read, stopped %v", limit, st, err, want.Scanned, want.Truncated)
+			t.Errorf("WithQueueScan(%d): %+v, %v; want %d runs read, stopped %v", limit, st, err, want.Scanned, want.Truncated)
 		}
 	}
 }

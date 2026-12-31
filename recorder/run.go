@@ -27,13 +27,13 @@ type Run struct {
 	Err        *Error // why it failed, changed or was cancelled
 
 	// Output is the run's result after redaction, nil when not kept
-	// (Outputs); OutputSize is its size before that.
+	// (WithOutputs); OutputSize is its size before that.
 	Output      []byte
 	OutputSize  int
 	OutputCodec string
 
 	// Input is the run's start input after redaction, nil when not kept
-	// (Inputs); InputSize is its size before that. Only the Reconciler
+	// (WithInputs); InputSize is its size before that. Only the Reconciler
 	// writes it: an Observer never sees an input.
 	Input      []byte
 	InputSize  int

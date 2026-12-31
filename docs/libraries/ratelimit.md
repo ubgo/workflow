@@ -29,7 +29,7 @@ One limit holds many buckets, one for each **key**. If the partner counts for ea
 ```go
 push := workflow.Define("products.push", func(ctx workflow.Ctx, shop string) (int, error) {
 	for _, p := range products {
-		if err := ratelimit.Take(ctx, "room", limit, shop, 1); err != nil {
+		if err := ratelimit.Hold(ctx, "room", limit, shop, 1); err != nil {
 			return 0, err
 		}
 		if _, err := workflow.Do(ctx, "push", upstream, p); err != nil {
@@ -40,7 +40,7 @@ push := workflow.Define("products.push", func(ctx workflow.Ctx, shop string) (in
 })
 ```
 
-[`Take`](https://pkg.go.dev/github.com/ubgo/workflow/lib/ratelimit#Take) stands before the call that needs room. Its arguments are the id of the call, the limit, the key, and the cost of this request.
+[`Hold`](https://pkg.go.dev/github.com/ubgo/workflow/lib/ratelimit#Hold) stands before the call that needs room. Its arguments are the id of the call, the limit, the key, and the cost of this request.
 
 The example prints when each request came:
 
@@ -55,11 +55,11 @@ The example prints when each request came:
 
 Two went at once, and then one each second.
 
-`Take` is a saved call. It reserves the next free place in the bucket, and if that place is later, the run waits for it like in a `Sleep`. No worker is held, and the program may stop meanwhile. If a thousand runs want the same bucket, each gets its own place in the row, waits once, and goes. On the next pass the place is read from the history, so nothing is taken twice.
+`Hold` is a saved call. It reserves the next free place in the bucket, and if that place is later, the run waits for it like in a `Sleep`. No worker is held, and the program may stop meanwhile. If a thousand runs want the same bucket, each gets its own place in the row, waits once, and goes. On the next pass the place is read from the history, so nothing is taken twice.
 
 ## Take room inside an action
 
-`Take` has a limit of its own: it pays for **one** request. If the call after it fails and has a retry, the second try goes out without asking the bucket. The same is true after a reset from that call.
+`Hold` has a limit of its own: it pays for **one** request. If the call after it fails and has a retry, the second try goes out without asking the bucket. The same is true after a reset from that call.
 
 A call with retries should ask inside the action, where every try passes:
 
@@ -89,13 +89,13 @@ A call may be put off like this 100 times. After that it fails.
 
 Which one to use:
 
-| | `ratelimit.Take` in the flow | `TakeOrSnooze` in the action |
+| | `ratelimit.Hold` in the flow | `TakeOrSnooze` in the action |
 |---|---|---|
 | Counts | the first try | every try |
 | A long row of runs | each waits once | each comes back and asks again |
 | The cost is known | before the call | only by the action, such as the price of a query |
 
-Two more methods fit inside an action. [`Take`](https://pkg.go.dev/github.com/ubgo/workflow/lib/ratelimit#Limit.Take) returns `ErrThrottled` at once when there is no room, and spends a try. [`Wait`](https://pkg.go.dev/github.com/ubgo/workflow/lib/ratelimit#Limit.Wait) tells you how long to wait and leaves the waiting to you.
+Two more methods fit inside an action. [`Take`](https://pkg.go.dev/github.com/ubgo/workflow/lib/ratelimit#Limit.Take) returns `ErrThrottled` at once when there is no room, and spends a try. [`TryTake`](https://pkg.go.dev/github.com/ubgo/workflow/lib/ratelimit#Limit.TryTake) takes nothing then, and tells you how long until there is room.
 
 ## One bucket for all workers
 
@@ -148,7 +148,7 @@ So keep the numbers a little below what the other side allows. A service that co
 ## Pitfalls
 
 - **A cost larger than the bucket.** It can never fit. The call fails at once with `ErrMisuse`, and waiting would not help.
-- **An id that ends in `.wait`.** `Take` saves its wait as a second call, named like your id with `.wait` at the end. Such an id is refused, and so is one of more than 123 characters.
+- **An id that ends in `.wait`.** `Hold` saves its wait as a second call, named like your id with `.wait` at the end. Such an id is refused, and so is one of more than 123 characters.
 - **Another clock.** With a fake clock in the engine or in `RunInline`, give the limit the same one, or the waits do not fit.
 - **This is not the limit on runs.** "At most three runs for each customer at a time" is [`LimitBy`](../start/workers.md#queues-and-limits) on the flow. It counts runs, not requests per second.
 

@@ -20,7 +20,7 @@ import (
 	"fmt"
 	"time"
 
-	workflow "github.com/ubgo/workflow"
+	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/journal"
 )
 

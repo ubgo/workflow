@@ -32,10 +32,10 @@ func (a *Admin) pauseTarget(backend.PauseTarget) error {
 	return a.need(OpPause)
 }
 
-// Pausing is a paused queue or flow, or the default queue (Default). Over
+// PauseState is a paused queue or flow, or the default queue (Default). Over
 // HTTP a pause body names exactly one of them, so an empty body pauses
 // nothing.
-type Pausing struct {
+type PauseState struct {
 	Queue   string `json:"queue,omitempty"`
 	Flow    string `json:"flow,omitempty"`
 	Default bool   `json:"default,omitempty"`
@@ -43,7 +43,7 @@ type Pausing struct {
 
 // target is the engine's pause target p names, or an error when it names
 // none or more than one.
-func (p Pausing) target() (backend.PauseTarget, error) {
+func (p PauseState) target() (backend.PauseTarget, error) {
 	n := 0
 	for _, set := range []bool{p.Queue != "", p.Flow != "", p.Default} {
 		if set {
@@ -57,12 +57,12 @@ func (p Pausing) target() (backend.PauseTarget, error) {
 }
 
 // pausingOf is how a pause target is shown.
-func pausingOf(t backend.PauseTarget) Pausing {
-	return Pausing{Queue: t.Queue, Flow: t.Flow, Default: t == backend.PauseTarget{}}
+func pausingOf(t backend.PauseTarget) PauseState {
+	return PauseState{Queue: t.Queue, Flow: t.Flow, Default: t == backend.PauseTarget{}}
 }
 
 // Paused lists the paused queues and flows.
-func (a *Admin) Paused(ctx context.Context) ([]Pausing, error) {
+func (a *Admin) Paused(ctx context.Context) ([]PauseState, error) {
 	if err := a.need(OpPause); err != nil {
 		return nil, err
 	}
@@ -70,7 +70,7 @@ func (a *Admin) Paused(ctx context.Context) ([]Pausing, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := make([]Pausing, 0, len(ts))
+	out := make([]PauseState, 0, len(ts))
 	for _, t := range ts {
 		out = append(out, pausingOf(t))
 	}
@@ -91,14 +91,14 @@ type Queue struct {
 	Paused    bool      `json:"paused,omitempty"`
 }
 
-// QueueStats are the queues, and whether the count stopped at QueueScan.
+// QueueStats are the queues, and whether the count stopped at WithQueueScan.
 type QueueStats struct {
 	Queues    []Queue `json:"queues"`
 	Scanned   int     `json:"scanned"`
 	Truncated bool    `json:"truncated,omitempty"`
 }
 
-// Queues counts the live runs of every queue, reading at most QueueScan runs.
+// Queues counts the live runs of every queue, reading at most WithQueueScan runs.
 func (a *Admin) Queues(ctx context.Context) (QueueStats, error) {
 	if err := a.need(OpQueues); err != nil {
 		return QueueStats{}, err

@@ -204,7 +204,7 @@ func check(ctx context.Context, eng *engine.Engine) (alerts []string, err error)
 			alerts = append(alerts, fmt.Sprintf("queue %q: the oldest run is %s late", q.Name, late))
 		}
 	}
-	if stats.Truncated { // it reads 10,000 runs, see admin.QueueScan
+	if stats.Truncated { // it reads 10,000 runs, see admin.WithQueueScan
 		alerts = append(alerts, fmt.Sprintf("only %d runs were looked at: others may be late", stats.Scanned))
 	}
 	unserved, err := eng.Unserved(ctx, patience)

@@ -66,7 +66,7 @@ type rig struct {
 	w     *engine.Worker // the worker r.worker started last; nil: the engine's
 }
 
-// opErrors collects what OnError was told.
+// opErrors collects what WithOnError was told.
 type opErrors struct {
 	mu  sync.Mutex
 	ops map[recorder.WriteOp]int
@@ -96,7 +96,7 @@ func newRig(t *testing.T, o rigOpts, defs ...workflow.Definition) *rig {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	r := &rig{t: t, ctx: ctx, c: clock.NewFake(t0), store: recorder.NewMemoryStore(), errs: &opErrors{ops: map[recorder.WriteOp]int{}}}
 	r.be = memory.New(memory.WithClock(r.c))
-	opts := append([]recorder.Option{recorder.Clock(r.c), recorder.OnError(r.errs.add)}, o.rec...)
+	opts := append([]recorder.Option{recorder.WithClock(r.c), recorder.WithOnError(r.errs.add)}, o.rec...)
 	rec, err := recorder.New(r.store, opts...)
 	if err != nil {
 		t.Fatal(err)

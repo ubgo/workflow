@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	workflow "github.com/ubgo/workflow"
+	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/journal"
 )
 

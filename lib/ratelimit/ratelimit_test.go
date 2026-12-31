@@ -117,7 +117,7 @@ func TestNewAndWaitRefuseWhatCanNeverFit(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range []float64{-1, 3, math.NaN()} {
-		if _, err := l.Wait(context.Background(), "k", c); !errors.Is(err, workflow.ErrMisuse) || !workflow.IsPermanent(err) {
+		if _, err := l.TryTake(context.Background(), "k", c); !errors.Is(err, workflow.ErrMisuse) || !workflow.IsPermanent(err) {
 			t.Fatalf("cost %v: err %v, want a permanent ErrMisuse", c, err)
 		}
 	}
@@ -142,7 +142,7 @@ func TestTakeAndTakeOrSnooze(t *testing.T) {
 	}
 }
 
-// counting is a BucketStore that counts the draws that reach it: Take's
+// counting is a BucketStore that counts the draws that reach it: Hold's
 // reservations in draws, an action's Limit.Take and TakeOrSnooze in takes.
 type counting struct {
 	ratelimit.MemoryBuckets
@@ -160,13 +160,13 @@ func (c *counting) Reserve(ctx context.Context, key string, spec ratelimit.Bucke
 	return c.MemoryBuckets.Reserve(ctx, key, spec, cost, now)
 }
 
-// takes keeps what one run's Take calls saved: each draw's due time and each
+// takes keeps what one run's Hold calls saved: each draw's due time and each
 // wait's snoozes, by call key.
 type takes struct {
 	mu      sync.Mutex
 	due     map[string]time.Time
 	snoozes map[string]int
-	effect  int // done Take records saved without NoEffect
+	effect  int // done Hold records saved without NoEffect
 }
 
 func (k *takes) observe() workflow.InlineOption {
@@ -203,10 +203,10 @@ func (k *takes) maxSnoozes() int {
 	return n
 }
 
-// TestTakeHoldsCalls runs three calls behind a Take on a bucket that holds
+// TestHoldWaitsForItsSlot runs three calls behind a Hold on a bucket that holds
 // one: each waits once for its slot, none spends a try of the limited call
-// (its policy allows one), and the calls without a Take never wait.
-func TestTakeHoldsCalls(t *testing.T) {
+// (its policy allows one), and the calls without a Hold never wait.
+func TestHoldWaitsForItsSlot(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	clk := clock.NewFake(t0)
@@ -224,7 +224,7 @@ func TestTakeHoldsCalls(t *testing.T) {
 	fl := workflow.Define("crm.sync", func(ctx workflow.Ctx, pages int) (int, error) {
 		n := 0
 		for p := range pages {
-			if err := ratelimit.Take(ctx, "page.limit", l, "crm", 1); err != nil {
+			if err := ratelimit.Hold(ctx, "page.limit", l, "crm", 1); err != nil {
 				return 0, err
 			}
 			v, err := workflow.Do(ctx, "page", page, p, workflow.Retry(workflow.RetryPolicy{Attempts: 1}))
@@ -256,11 +256,11 @@ func TestTakeHoldsCalls(t *testing.T) {
 	}
 }
 
-// TestTakeBurst: 200 runs take from a bucket of one that leaks 50 a second,
+// TestHoldBurst: 200 runs take from a bucket of one that leaks 50 a second,
 // all at once. Each draw reserves its own slot, so every run succeeds, waits
 // once, and its limited call runs no earlier than its slot; the slots are
 // 1/50 s apart, one per run, in the order the runs drew.
-func TestTakeBurst(t *testing.T) {
+func TestHoldBurst(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	const n = 200
@@ -276,7 +276,7 @@ func TestTakeBurst(t *testing.T) {
 		return i, nil
 	})
 	fl := workflow.Define("crm.burst", func(ctx workflow.Ctx, i int) (int, error) {
-		if err := ratelimit.Take(ctx, "call.limit", l, "crm", 1); err != nil {
+		if err := ratelimit.Hold(ctx, "call.limit", l, "crm", 1); err != nil {
 			return 0, err
 		}
 		return workflow.Do(ctx, "call", call, i)
@@ -325,9 +325,9 @@ func TestTakeBurst(t *testing.T) {
 	}
 }
 
-// TestTakeInBranches: two workflow.Go branches each take, under their own
+// TestHoldInBranches: two workflow.Go branches each take, under their own
 // ids, then make their call; the second waits for its slot.
-func TestTakeInBranches(t *testing.T) {
+func TestHoldInBranches(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	clk := clock.NewFake(t0)
@@ -335,7 +335,7 @@ func TestTakeInBranches(t *testing.T) {
 	page := act("crm.page", func(_ context.Context, p int) (int, error) { return p, nil })
 	branch := func(name string, p int) func(workflow.Ctx) (int, error) {
 		return func(ctx workflow.Ctx) (int, error) {
-			if err := ratelimit.Take(ctx, name+".limit", l, "crm", 1); err != nil {
+			if err := ratelimit.Hold(ctx, name+".limit", l, "crm", 1); err != nil {
 				return 0, err
 			}
 			return workflow.Do(ctx, name, page, p)
@@ -377,17 +377,17 @@ func (f *flaky) Reserve(ctx context.Context, key string, spec ratelimit.BucketSp
 	return f.MemoryBuckets.Reserve(ctx, key, spec, cost, now)
 }
 
-// TestTakeOwnPolicies: a flow whose default policy has an Until shorter than
+// TestHoldOwnPolicies: a flow whose default policy has an Until shorter than
 // the wait still waits its slot out, and a store error is retried under the
 // Limit's draw policy, not the flow's (which here retries nothing).
-func TestTakeOwnPolicies(t *testing.T) {
+func TestHoldOwnPolicies(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	clk := clock.NewFake(t0)
 	l, _ := ratelimit.New(nil, ratelimit.BucketSpec{Capacity: 1, LeakPerSecond: 0.1}, ratelimit.WithClock(clk))
 	fl := workflow.Define("crm.until", func(ctx workflow.Ctx, _ int) (int, error) {
 		for _, id := range []string{"first", "second"} {
-			if err := ratelimit.Take(ctx, id, l, "crm", 1); err != nil {
+			if err := ratelimit.Hold(ctx, id, l, "crm", 1); err != nil {
 				return 0, err
 			}
 		}
@@ -405,7 +405,7 @@ func TestTakeOwnPolicies(t *testing.T) {
 		store.fails.Store(1)
 		l, _ := ratelimit.New(store, ratelimit.BucketSpec{Capacity: 1, LeakPerSecond: 1}, append(opts, ratelimit.WithClock(clk))...)
 		fl := workflow.Define("crm.flaky", func(ctx workflow.Ctx, _ int) (int, error) {
-			return 1, ratelimit.Take(ctx, "limit", l, "crm", 1)
+			return 1, ratelimit.Hold(ctx, "limit", l, "crm", 1)
 		})
 		_, err := workflow.RunInline(ctx, fl, 0, workflow.Store(newStore()), workflow.Clock(clk))
 		return err
@@ -414,11 +414,11 @@ func TestTakeOwnPolicies(t *testing.T) {
 		t.Fatalf("one store error under the default draw policy: %v", err)
 	}
 	if err := once(ratelimit.WithDrawRetry(workflow.RetryPolicy{Attempts: 1})); err == nil {
-		t.Fatal("one store error under a draw policy of one try: the Take passed")
+		t.Fatal("one store error under a draw policy of one try: the Hold passed")
 	}
 }
 
-// TestWaitIDLimitIsTheCore: Take refuses, before any draw, an id whose wait
+// TestWaitIDLimitIsTheCore: Hold refuses, before any draw, an id whose wait
 // id would pass the workflow package's limit, and that limit is the core's;
 // and an id that ends in the reserved ".wait".
 func TestWaitIDLimitIsTheCore(t *testing.T) {
@@ -429,7 +429,7 @@ func TestWaitIDLimitIsTheCore(t *testing.T) {
 	take := func(id string) error {
 		var got error
 		fl := workflow.Define("crm.ids", func(ctx workflow.Ctx, _ int) (int, error) {
-			got = ratelimit.Take(ctx, id, l, "crm", 0)
+			got = ratelimit.Hold(ctx, id, l, "crm", 0)
 			return 0, nil
 		})
 		if _, err := workflow.RunInline(ctx, fl, 0, workflow.Store(newStore())); err != nil {
@@ -443,7 +443,7 @@ func TestWaitIDLimitIsTheCore(t *testing.T) {
 	if err := take(strings.Repeat("a", 129-len(".wait"))); !errors.Is(err, workflow.ErrMisuse) || !workflow.IsPermanent(err) || store.draws.Load() != 1 {
 		t.Fatalf("an id one byte too long: %v, %d draws; want a permanent ErrMisuse and no draw", err, store.draws.Load())
 	}
-	// The reserved suffix: "a.wait" would meet the wait of a Take named "a".
+	// The reserved suffix: "a.wait" would meet the wait of a Hold named "a".
 	if err := take("a.wait"); !errors.Is(err, workflow.ErrMisuse) || !workflow.IsPermanent(err) || store.draws.Load() != 1 {
 		t.Fatalf("an id ending in .wait: %v, %d draws; want a permanent ErrMisuse and no draw", err, store.draws.Load())
 	}
@@ -454,14 +454,14 @@ func TestWaitIDLimitIsTheCore(t *testing.T) {
 			return workflow.Do(ctx, strings.Repeat("a", n), noop, 1)
 		})
 		if _, err := workflow.RunInline(ctx, fl, 0, workflow.Store(newStore())); (err == nil) != ok {
-			t.Fatalf("a core call id of %d bytes: %v; the limit Take checks is no longer the core's", n, err)
+			t.Fatalf("a core call id of %d bytes: %v; the limit Hold checks is no longer the core's", n, err)
 		}
 	}
 }
 
-// TestTakeIsSaved: a pass that replays a Take draws nothing from the bucket,
+// TestHoldIsSaved: a pass that replays a Hold draws nothing from the bucket,
 // and both its records say they have no effect to undo.
-func TestTakeIsSaved(t *testing.T) {
+func TestHoldIsSaved(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	clk := clock.NewFake(t0)
@@ -470,7 +470,7 @@ func TestTakeIsSaved(t *testing.T) {
 	var passes atomic.Int32
 	fl := workflow.Define("crm.saved", func(ctx workflow.Ctx, _ int) (int, error) {
 		passes.Add(1)
-		if err := ratelimit.Take(ctx, "limit", l, "crm", 1); err != nil {
+		if err := ratelimit.Hold(ctx, "limit", l, "crm", 1); err != nil {
 			return 0, err
 		}
 		if err := workflow.Sleep(ctx, "nap", time.Minute); err != nil {
@@ -490,9 +490,9 @@ func TestTakeIsSaved(t *testing.T) {
 	}
 }
 
-// TestTakeReplayAfterALoweredCapacity: a run that drew a cost the bucket held
+// TestHoldReplayAfterALoweredCapacity: a run that drew a cost the bucket held
 // replays its saved draw after the Capacity is lowered below that cost.
-func TestTakeReplayAfterALoweredCapacity(t *testing.T) {
+func TestHoldReplayAfterALoweredCapacity(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	clk := clock.NewFake(t0)
@@ -501,7 +501,7 @@ func TestTakeReplayAfterALoweredCapacity(t *testing.T) {
 	var cur atomic.Pointer[ratelimit.Limit]
 	cur.Store(big)
 	fl := workflow.Define("crm.lowered", func(ctx workflow.Ctx, _ int) (int, error) {
-		if err := ratelimit.Take(ctx, "limit", cur.Load(), "crm", 5); err != nil {
+		if err := ratelimit.Hold(ctx, "limit", cur.Load(), "crm", 5); err != nil {
 			return 0, err
 		}
 		cur.Store(small) // the app redeploys with a lower Capacity
@@ -515,9 +515,9 @@ func TestTakeReplayAfterALoweredCapacity(t *testing.T) {
 	}
 }
 
-// TestTakeInARehearsal: a dry run passes a Take without drawing from the
+// TestHoldInARehearsal: a dry run passes a Hold without drawing from the
 // bucket or waiting, even on a full one.
-func TestTakeInARehearsal(t *testing.T) {
+func TestHoldInARehearsal(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	clk := clock.NewFake(t0)
@@ -527,7 +527,7 @@ func TestTakeInARehearsal(t *testing.T) {
 		t.Fatal(err)
 	}
 	fl := workflow.Define("crm.dry", func(ctx workflow.Ctx, _ int) (int, error) {
-		return 1, ratelimit.Take(ctx, "limit", l, "crm", 1)
+		return 1, ratelimit.Hold(ctx, "limit", l, "crm", 1)
 	})
 	if _, err := workflow.RunInline(ctx, fl, 0, workflow.DryRun(), workflow.Clock(clk)); err != nil {
 		t.Fatalf("a rehearsal: %v", err)
@@ -537,9 +537,9 @@ func TestTakeInARehearsal(t *testing.T) {
 	}
 }
 
-// TestTakeRefusesWhatCanNeverFit: a cost that is never valid fails before any
+// TestHoldRefusesWhatCanNeverFit: a cost that is never valid fails before any
 // call; one above Capacity fails the draw at once, drawing nothing.
-func TestTakeRefusesWhatCanNeverFit(t *testing.T) {
+func TestHoldRefusesWhatCanNeverFit(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	store := &counting{}
@@ -551,7 +551,7 @@ func TestTakeRefusesWhatCanNeverFit(t *testing.T) {
 		var got error
 		saved := 0
 		fl := workflow.Define("crm.big", func(ctx workflow.Ctx, _ int) (int, error) {
-			got = ratelimit.Take(ctx, "limit", l, "crm", c.cost)
+			got = ratelimit.Hold(ctx, "limit", l, "crm", c.cost)
 			return 0, nil
 		})
 		watch := workflow.Observe(func(o workflow.Observed) {
@@ -639,10 +639,10 @@ func TestObserveKeepsPendingReservations(t *testing.T) {
 	}
 }
 
-// TestTakeCoversOnePass: a reset from the limited call keeps Take's saved draw
+// TestHoldCoversOnePass: a reset from the limited call keeps Hold's saved draw
 // and draws nothing again, while TakeOrSnooze inside the action draws on each
 // try, the reset's included.
-func TestTakeCoversOnePass(t *testing.T) {
+func TestHoldCoversOnePass(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	for _, inside := range []bool{false, true} {
@@ -660,7 +660,7 @@ func TestTakeCoversOnePass(t *testing.T) {
 		})
 		fl := workflow.Define("crm.pass", func(ctx workflow.Ctx, _ int) (int, error) {
 			if !inside {
-				if err := ratelimit.Take(ctx, "limit", l, "crm", 1); err != nil {
+				if err := ratelimit.Hold(ctx, "limit", l, "crm", 1); err != nil {
 					return 0, err
 				}
 			}
@@ -673,7 +673,7 @@ func TestTakeCoversOnePass(t *testing.T) {
 		if _, err := workflow.RunInline(ctx, fl, 0, workflow.Store(st), workflow.RunIDOf("r"), workflow.ResetFrom("get#0")); err != nil {
 			t.Fatalf("the reset: %v", err)
 		}
-		want := int32(1) // Take: the reset keeps the saved draw
+		want := int32(1) // Hold: the reset keeps the saved draw
 		if inside {
 			want = 2 // TakeOrSnooze: every try draws
 		}
@@ -686,10 +686,10 @@ func TestTakeCoversOnePass(t *testing.T) {
 // countTakes is how many TakeOrSnooze draws reached the store.
 func countTakes(c *counting) int32 { return c.takes.Load() }
 
-// TestTakeCostAboveCapacityIsSaved: a cost the bucket can never hold fails the
+// TestHoldCostAboveCapacityIsSaved: a cost the bucket can never hold fails the
 // draw once, drawing nothing, and the replay returns the same saved failure;
 // a draw saved earlier replays its result after Capacity is lowered.
-func TestTakeCostAboveCapacityIsSaved(t *testing.T) {
+func TestHoldCostAboveCapacityIsSaved(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	clk := clock.NewFake(t0)
@@ -701,11 +701,11 @@ func TestTakeCostAboveCapacityIsSaved(t *testing.T) {
 	var mu sync.Mutex
 	var got []string
 	fl := workflow.Define("crm.over", func(ctx workflow.Ctx, _ int) (int, error) {
-		if err := ratelimit.Take(ctx, "early", cur.Load(), "crm", 4); err != nil {
+		if err := ratelimit.Hold(ctx, "early", cur.Load(), "crm", 4); err != nil {
 			return 0, err // the earlier draw, made under Capacity 5
 		}
 		cur.Store(small)
-		err := ratelimit.Take(ctx, "over", cur.Load(), "crm", 3)
+		err := ratelimit.Hold(ctx, "over", cur.Load(), "crm", 3)
 		if !errors.Is(err, workflow.ErrMisuse) || !workflow.IsPermanent(err) {
 			return 0, fmt.Errorf("cost 3 on Capacity 2: %v, want a permanent ErrMisuse", err)
 		}

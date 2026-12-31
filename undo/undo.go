@@ -24,7 +24,7 @@ import (
 	"errors"
 	"fmt"
 
-	workflow "github.com/ubgo/workflow"
+	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/journal"
 )
 
