@@ -22,6 +22,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 ### Changed
 
 - The suites for who writes a store moved from `workflowtest` to the new package `journal/journaltest`: `workflowtest.FlowSuite` -> `journaltest.FlowSuite`, and in the same way `JournalSuite`, `InteractSuite`, `KillSuite`, `Harness`, `Hosted`, `Operated`, `Work`, `InteractEnv` and `InteractSeedEnv`. `workflowtest` keeps what tests a flow.
+- `workflowtest.Requires` takes a `journal.Features`. Its second names for features are gone: `workflowtest.Feature` -> `journal.Feature`, `workflowtest.Features` -> `journal.Features`, and in the same way `Durable`, `MultiNode`, `Schedules`, `ScheduleZones`, `InstantWake`, `TxStart` and `RunHistory`.
 - `filestore.Store` has the methods of `journal.InlineStore`, `Close` and `Runs`, and no more. `Create`, `Cancel`, `Resume` and `Forget` came with a store it wraps and went past the lock file of a run. To cancel a run, take it with `Begin` as an operator and end it with `Settle`.
 - A `Start` that fails with `ErrKeyConflict` returns the handle of the run that has the key, as it does with `ErrExists`.
 - A `Start` with `WithSignal` whose key's run ends before the signal reaches it starts a new run with the signal, unless the key is kept. It returned `ErrRunEnded`.

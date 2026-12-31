@@ -15,24 +15,6 @@ type TB interface {
 	Fatalf(format string, args ...any)
 }
 
-// Feature and Features are what a host has; a backend package exports its own
-// set as a value.
-type (
-	Feature  = journal.Feature
-	Features = journal.Features
-)
-
-// The features.
-const (
-	Durable       = journal.Durable
-	MultiNode     = journal.MultiNode
-	Schedules     = journal.Schedules
-	ScheduleZones = journal.ScheduleZones
-	InstantWake   = journal.InstantWake
-	TxStart       = journal.TxStart
-	RunHistory    = journal.RunHistory
-)
-
 // Requires fails a test when a flow or schedule needs something the
 // production host lacks, so the mismatch shows in CI and not at a deploy:
 //
@@ -41,7 +23,7 @@ const (
 // Each def is a workflow.Definition or a workflow.ScheduleDef. A flow needs
 // nothing beyond the contract, which every host has whole; one that Define
 // refused fails here too.
-func Requires(t TB, host Features, defs ...any) {
+func Requires(t TB, host journal.Features, defs ...any) {
 	t.Helper()
 	for _, d := range defs {
 		switch d := d.(type) {
@@ -50,11 +32,11 @@ func Requires(t TB, host Features, defs ...any) {
 			if err := d.Err(); err != nil {
 				t.Errorf("%s: %v", name, err)
 			}
-			if !host.Has(Schedules) {
-				t.Errorf("%s needs %q, and the host has only: %s", name, Schedules, host)
+			if !host.Has(journal.Schedules) {
+				t.Errorf("%s needs %q, and the host has only: %s", name, journal.Schedules, host)
 			}
-			if d.Spec.Loc != nil && d.Spec.Loc != time.UTC && !host.Has(ScheduleZones) {
-				t.Errorf("%s is in %s and needs %q, and the host has only: %s", name, d.Spec.Loc, ScheduleZones, host)
+			if d.Spec.Loc != nil && d.Spec.Loc != time.UTC && !host.Has(journal.ScheduleZones) {
+				t.Errorf("%s is in %s and needs %q, and the host has only: %s", name, d.Spec.Loc, journal.ScheduleZones, host)
 			}
 		case workflow.Definition:
 			if err := d.Err(); err != nil {

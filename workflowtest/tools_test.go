@@ -365,16 +365,16 @@ func TestRequires(t *testing.T) {
 	utc := workflow.Schedule(fl, "utc", cron.Spec{Expr: "0 2 * * *"}, "")
 	zoned := workflow.Schedule(fl, "zoned", at, "")
 	for name, c := range map[string]struct {
-		host workflowtest.Features
+		host journal.Features
 		defs []any
 		want int
 	}{
 		"a flow needs nothing":        {filestore.Features, []any{fl}, 0},
 		"a schedule on files":         {filestore.Features, []any{fl, utc}, 1},
 		"a zoned one on files":        {filestore.Features, []any{zoned}, 2},
-		"a zoned one on UTC cron":     {workflowtest.Features{workflowtest.Schedules}, []any{utc, zoned}, 1},
-		"a host that has both":        {workflowtest.Features{workflowtest.Schedules, workflowtest.ScheduleZones}, []any{utc, zoned}, 0},
-		"a schedule Schedule refused": {workflowtest.Features{workflowtest.Schedules}, []any{workflow.Schedule(fl, "a b", cron.Spec{Expr: "0 2 * * *"}, "")}, 1},
+		"a zoned one on UTC cron":     {journal.Features{journal.Schedules}, []any{utc, zoned}, 1},
+		"a host that has both":        {journal.Features{journal.Schedules, journal.ScheduleZones}, []any{utc, zoned}, 0},
+		"a schedule Schedule refused": {journal.Features{journal.Schedules}, []any{workflow.Schedule(fl, "a b", cron.Spec{Expr: "0 2 * * *"}, "")}, 1},
 		"something else":              {nil, []any{7}, 1},
 	} {
 		rec := &tb{}
