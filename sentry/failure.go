@@ -20,15 +20,16 @@ const (
 // Failure is one thing this package reports, as the options and WithEvent
 // see it. It holds no input, output or payload.
 type Failure struct {
-	What     What
-	Run      workflow.RunID
-	Flow     string
-	Version  int
-	Instance string
-	// Generation and Attempt are the run's, from 1; 0 when the host does
-	// not say.
+	What     What           // a run or a try
+	Run      workflow.RunID // the run's id, also for a try
+	Flow     string         // the flow's name
+	Version  int            // the version of the flow that the run has
+	Instance string         // the run's instance; "" when the host does not say
+	// Generation is the run's, from 1: one more after each ContinueAsNew. 0
+	// when the host does not say.
 	Generation int
-	Attempt    int
+	// Attempt is the run's, from 1. 0 when the host does not say.
+	Attempt int
 	// Status is a run's status (failed, changed) or a try's record status
 	// (retry: another try comes; failed: it was the call's last).
 	Status string

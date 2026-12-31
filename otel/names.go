@@ -61,7 +61,7 @@ const (
 type Outcome string
 
 const (
-	OutcomeOK        Outcome = "ok"
+	OutcomeOK        Outcome = "ok"        // the try returned no error
 	OutcomeError     Outcome = "error"     // a failed try; the call's retry policy decides what follows
 	OutcomePermanent Outcome = "permanent" // a failure marked workflow.Permanent
 	OutcomeSnooze    Outcome = "snooze"    // workflow.Snooze: tried again later, not an error

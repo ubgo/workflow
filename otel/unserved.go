@@ -12,9 +12,9 @@ import (
 // UnservedRuns are the runs of one version of a flow that wait although no
 // living worker has the code of that version.
 type UnservedRuns struct {
-	Flow    string
-	Version int
-	Runs    int // without the failed and changed ones: those wait for a person
+	Flow    string // the flow's name
+	Version int    // the version that no living worker has
+	Runs    int    // without the failed and changed ones: those wait for a person
 }
 
 // WatchUnserved measures MetricRunsUnserved: at each collection of the meter

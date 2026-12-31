@@ -15,6 +15,8 @@ import (
 // LabelSource reads a run's labels when its event is sent. *engine.Engine is
 // one.
 type LabelSource interface {
+	// Info returns the run ref names, with its labels. An error, or a ctx that
+	// ends first, sends the event without labels.
 	Info(ctx context.Context, ref workflow.RunRef) (workflow.RunInfo, error)
 }
 
