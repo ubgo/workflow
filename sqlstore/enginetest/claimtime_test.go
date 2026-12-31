@@ -248,6 +248,9 @@ func TestClaimTimeFormsAgree(t *testing.T) {
 			r.holdBack(c)
 		}
 
+		// A pause writes only a run whose mark is wrong, so each has the wrong one first.
+		_, err := r.s.DB().ExecContext(r.ctx, "UPDATE "+r.runs+" SET paused = 1 - paused")
+		r.must("turn the marks", err)
 		r.must("unpause", r.be.SetPaused(r.ctx, backend.PauseTarget{Flow: "open"}, false))
 		r.must("pause", r.be.SetPaused(r.ctx, backend.PauseTarget{Flow: "paused"}, true))
 		for _, c := range all {

@@ -85,9 +85,10 @@ func TestPauseWritesLiveRunsOnly(t *testing.T) {
 	})
 }
 
-// TestPauseRacesCreate: on Postgres a run created while its queue is being
-// paused must end paused or be created before the pause, never claimable
-// in a paused queue. One start meets the pause for sure; the others race it.
+// TestPauseRacesCreate (Postgres): a run started while a pause of its queue begins is
+// marked when the pause has returned, whichever of the two came first, and a run started
+// while a pause ends keeps no mark of it. Three starts meet a pause for sure, the others
+// race it.
 // Also on a server, role or database whose default isolation is repeatable read.
 func TestPauseRacesCreate(t *testing.T) {
 	dsn := enginetest.PostgresDSN(t)

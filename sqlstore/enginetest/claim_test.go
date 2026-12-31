@@ -2,7 +2,9 @@ package enginetest_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
 	"net/url"
 	"slices"
 	"strings"
@@ -132,82 +134,135 @@ func withDefaultIsolation(t *testing.T, dsn string) string {
 	return u.String()
 }
 
+// inPauseRace is a run of flow "pause" in a queue.
+func inPauseRace(queue string) backend.NewRun {
+	nr := queuedRun("pause", "sha256")
+	nr.Queue = queue
+	return nr
+}
+
 // claimsOnceUnpaused fails the test unless the n runs of flow "pause" in a paused queue
-// are kept from a claim, and the same claim takes them all after the pause.
-func claimsOnceUnpaused(t *testing.T, ctx context.Context, be *sqlstore.Backend, queue string, n int) {
+// are all marked and kept from a claim, and the same claim takes them all after the pause.
+// The marks are looked at on their own: a claim reads the pauses too, so it would also
+// leave a run that has no mark.
+func claimsOnceUnpaused(t *testing.T, r *rig, queue string, n int) {
 	t.Helper()
+	if got := r.countRuns("paused = 1 AND queue = '" + queue + "'"); got != n {
+		t.Fatalf("%d runs of the paused queue %s are marked, want %d", got, queue, n)
+	}
 	req := claimOf("pause", 10)
 	req.Queues = []string{queue}
-	if cs, _, err := be.Claim(ctx, req); err != nil || len(cs) != 0 {
+	if cs, _, err := r.be.Claim(r.ctx, req); err != nil || len(cs) != 0 {
 		t.Fatalf("%d runs were claimed from the paused queue %s, %v", len(cs), queue, err)
 	}
-	if err := be.SetPaused(ctx, backend.PauseTarget{Queue: queue}, false); err != nil {
+	if err := r.be.SetPaused(r.ctx, backend.PauseTarget{Queue: queue}, false); err != nil {
 		t.Fatal(err)
 	}
-	if cs, _, err := be.Claim(ctx, req); err != nil || len(cs) != n {
+	if cs, _, err := r.be.Claim(r.ctx, req); err != nil || len(cs) != n {
 		t.Fatalf("%d runs were claimed from the queue %s after its pause, %v; want %d", len(cs), queue, err, n)
 	}
 }
 
-// startWaitsForPause starts a run while the pause of its queue is at work for sure: the
-// pause waits for the row of an older run, and the start for the pause.
-func startWaitsForPause(t *testing.T, e enginetest.Engine) {
-	r := newRig(t, limited(t, time.Minute), e, nil)
-	inQueue := func() backend.NewRun {
-		nr := queuedRun("pause", "sha256")
-		nr.Queue = "slow"
-		return nr
-	}
-	old := inQueue()
+// startWhileMarking starts a run while the pause of its queue marks the runs there are:
+// it waits for the row of an older run, and the start waits for nobody.
+func startWhileMarking(t *testing.T, r *rig) {
+	slow := backend.PauseTarget{Queue: "slow"}
+	old := inPauseRace("slow")
 	r.add(old)
-	held := holdRun(t, &r, old.ID)
-	paused, started := make(chan error, 1), make(chan error, 1)
-	go func() { paused <- r.be.SetPaused(r.ctx, backend.PauseTarget{Queue: "slow"}, true) }()
-	pause := held.waiter("the pause to wait for the held row", held.pid)
+	held := holdRun(t, r, old.ID)
+	paused := make(chan error, 1)
+	go func() { paused <- r.be.SetPaused(r.ctx, slow, true) }()
+	held.waiter("the pause to wait for the held row", held.pid)
+	r.add(inPauseRace("slow"))
+	select {
+	case err := <-paused:
+		t.Fatalf("setting: the pause ended while a run of its queue was held, %v", err)
+	default:
+	}
+	if err := errors.Join(held.tx.Rollback(), <-paused); err != nil {
+		t.Fatal(err)
+	}
+	claimsOnceUnpaused(t, r, "slow", 2)
+}
+
+// startBeforePause pauses a queue while the app's transaction has started a run in it and
+// is open: the pause waits for it, and marks the run.
+func startBeforePause(t *testing.T, r *rig) {
+	tx, err := r.s.DB().BeginTx(r.ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := heldRun{t: t, r: r, tx: tx}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := r.be.StartTx(r.ctx, tx, inPauseRace("early")); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.QueryRowContext(r.ctx, "SELECT pg_backend_pid()").Scan(&started.pid); err != nil {
+		t.Fatal(err)
+	}
+	paused := make(chan error, 1)
+	go func() { paused <- r.be.SetPaused(r.ctx, backend.PauseTarget{Queue: "early"}, true) }()
+	started.waiter("the pause to wait for the start", started.pid)
+	if err := errors.Join(tx.Commit(), <-paused); err != nil {
+		t.Fatal(err)
+	}
+	claimsOnceUnpaused(t, r, "early", 1)
+}
+
+// startWaitsForUnpause starts a run while the pause of its queue ends: the unpause has the
+// lock of the pause and waits for its row, and the start for the unpause. It must not keep
+// the mark of a pause that is over: nothing would take it off again.
+func startWaitsForUnpause(t *testing.T, r *rig) {
+	late := backend.PauseTarget{Queue: "late"}
+	if err := r.be.SetPaused(r.ctx, late, true); err != nil {
+		t.Fatal(err)
+	}
+	held := holdWhere(t, r, "pauses", "queue", late.Queue)
+	unpaused, started := make(chan error, 1), make(chan error, 1)
+	go func() { unpaused <- r.be.SetPaused(r.ctx, late, false) }()
+	unpause := held.waiter("the unpause to wait for the held row", held.pid)
 	go func() {
-		_, err := r.be.Create(r.ctx, inQueue())
+		_, err := r.be.Create(r.ctx, inPauseRace("late"))
 		started <- err
 	}()
-	held.waiter("the start to wait for the pause", pause)
-	if err := held.tx.Rollback(); err != nil {
+	held.waiter("the start to wait for the unpause", unpause)
+	if err := errors.Join(held.tx.Rollback(), <-unpaused, <-started); err != nil {
 		t.Fatal(err)
 	}
-	if err := errors.Join(<-paused, <-started); err != nil {
-		t.Fatal(err)
+	req := claimOf("pause", 10)
+	req.Queues = []string{late.Queue}
+	if cs, _, err := r.be.Claim(r.ctx, req); err != nil || len(cs) != 1 {
+		t.Fatalf("a claim took %d runs of a queue whose pause is over, %v; want the one started beside its end", len(cs), err)
 	}
-	claimsOnceUnpaused(t, r.ctx, r.be, "slow", 2)
 }
 
 func pauseRacesCreate(t *testing.T, e enginetest.Engine) {
-	startWaitsForPause(t, e)
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-	defer cancel()
-	loc := e.Loc(t)
-	a := e.Open(t, loc).Backend()
-	b := e.Open(t, loc).Backend()
+	r := newRig(t, limited(t, 3*time.Minute), e, nil)
+	startWhileMarking(t, &r)
+	startBeforePause(t, &r)
+	startWaitsForUnpause(t, &r)
+	b := e.Open(t, r.loc).Backend()
 	for round := range 40 {
-		q := "q" + string(rune('a'+round%26)) + time.Now().Format("150405.000000")
+		q := fmt.Sprintf("q%d", round)
 		var wg sync.WaitGroup
 		start := make(chan struct{})
 		for range 4 {
 			wg.Go(func() {
 				<-start
-				nr := queuedRun("pause", "sha256")
-				nr.Queue = q
-				if _, err := a.Create(ctx, nr); err != nil {
+				if _, err := r.be.Create(r.ctx, inPauseRace(q)); err != nil {
 					t.Error(err)
 				}
 			})
 		}
 		wg.Go(func() {
 			<-start
-			if err := b.SetPaused(ctx, backend.PauseTarget{Queue: q}, true); err != nil {
+			if err := b.SetPaused(r.ctx, backend.PauseTarget{Queue: q}, true); err != nil {
 				t.Error(err)
 			}
 		})
 		close(start)
 		wg.Wait()
-		claimsOnceUnpaused(t, ctx, a, q, 4)
+		claimsOnceUnpaused(t, &r, q, 4)
 	}
 }
 

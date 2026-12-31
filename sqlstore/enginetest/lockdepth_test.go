@@ -22,13 +22,19 @@ type heldRun struct {
 
 func holdRun(t *testing.T, r *rig, id workflow.RunID) heldRun {
 	t.Helper()
+	return holdWhere(t, r, "runs", "id", string(id))
+}
+
+// holdWhere locks the rows of a table whose column has the value, in a transaction of its own.
+func holdWhere(t *testing.T, r *rig, table, column, value string) heldRun {
+	t.Helper()
 	tx, err := r.s.DB().BeginTx(r.ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = tx.Rollback() })
 	h := heldRun{t: t, r: r, tx: tx}
-	if _, err := tx.ExecContext(r.ctx, "SELECT 1 FROM "+r.e.Table(r.loc, "runs")+" WHERE id = $1 FOR UPDATE", string(id)); err != nil {
+	if _, err := tx.ExecContext(r.ctx, "SELECT 1 FROM "+r.e.Table(r.loc, table)+" WHERE "+column+" = $1 FOR UPDATE", value); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.QueryRowContext(r.ctx, "SELECT pg_backend_pid()").Scan(&h.pid); err != nil {
