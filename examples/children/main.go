@@ -189,25 +189,67 @@ var codes = workflow.NewErrorCodes().MustRegister("shop/no-courier", ErrNoCourie
 type Shop struct {
 	Couriers map[string]bool // the towns they go to
 	Till     []string        // what came in and went out
+	seen     map[string]bool // the keys of the requests
 }
 
-func (s *Shop) take(what string) func(context.Context) (bool, error) {
-	return func(context.Context) (bool, error) { s.Till = append(s.Till, what); return true, nil }
+// isNew stands for the other side of a request, which does the work of a key once.
+func (s *Shop) isNew(ctx context.Context) (bool, error) {
+	key, ok := workflow.CallKey(ctx)
+	if !ok {
+		return false, errors.New("called outside a flow, so there is no key")
+	}
+	if s.seen == nil {
+		s.seen = map[string]bool{}
+	}
+	first := !s.seen[key]
+	s.seen[key] = true
+	return first, nil
 }
+
+// Pay is an action: it takes the money for a parcel ("charge"), or gives it back ("refund").
+type Pay struct {
+	shop *Shop
+	what string
+}
+
+func (p Pay) Name() string { return "bank." + p.what }
+func (Pay) Keyed() bool    { return true }
+
+// Run implements workflow.Action.
+func (p Pay) Run(ctx context.Context, town string) (bool, error) {
+	first, err := p.shop.isNew(ctx)
+	if first {
+		p.shop.Till = append(p.shop.Till, p.what)
+	}
+	return true, err
+}
+
+// Ship is an action: it hands a parcel to the courier.
+type Ship struct{ shop *Shop }
+
+func (Ship) Name() string { return "courier.ship" }
+func (Ship) Keyed() bool  { return true }
+
+// Run implements workflow.Action.
+func (a Ship) Run(ctx context.Context, town string) (string, error) {
+	if !a.shop.Couriers[town] {
+		return "", workflow.Permanent(fmt.Errorf("%s: %w", town, ErrNoCourier))
+	}
+	_, err := a.shop.isNew(ctx)
+	return "on its way to " + town, err
+}
+
+// owed is for a refund: the money is owed until it is back.
+var owed = workflow.Retry(workflow.RetryPolicy{Attempts: 10, Initial: time.Second, Max: time.Minute})
 
 // snippet:parcel
 // Parcel is paid first and sent then.
 func Parcel(s *Shop) workflow.Flow[string, string] {
 	return workflow.Define("parcel.send", func(ctx workflow.Ctx, town string) (string, error) {
-		if _, err := workflow.Run(ctx, "charge", s.take("charge")); err != nil {
+		if _, err := workflow.Do(ctx, "charge", Pay{s, "charge"}, town); err != nil {
 			return "", err
 		}
-		return workflow.Run(ctx, "ship", func(context.Context) (string, error) {
-			if !s.Couriers[town] {
-				return "", workflow.Permanent(fmt.Errorf("%s: %w", town, ErrNoCourier))
-			}
-			return "on its way to " + town, nil
-		})
+		return workflow.Do(ctx, "ship", Ship{s}, town) // with no courier there: Permanent(ErrNoCourier)
 	})
 }
 
@@ -222,7 +264,7 @@ func Order(s *Shop, parcel workflow.Flow[string, string]) workflow.Flow[string, 
 		case workflow.IsPermanent(err): // the child did nothing, or gave all of it back
 		case errors.Is(err, ErrNoCourier): // a clear no, but the child was paid: first the money
 			paid, _ := workflow.LastCall(ctx)
-			if _, rerr := workflow.Run(workflow.Compensating(ctx, paid), "refund", s.take("refund")); rerr != nil {
+			if _, rerr := workflow.Do(workflow.Compensating(ctx, paid), "refund", Pay{s, "refund"}, town, owed); rerr != nil {
 				return "", errors.Join(err, rerr)
 			}
 		default: // nobody knows

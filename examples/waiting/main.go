@@ -123,7 +123,7 @@ var Hold = workflow.Define("order.hold", func(ctx workflow.Ctx, order string) (s
 		workflow.On(Cancelled, func(ctx workflow.Ctx, reason string) (string, error) {
 			return "drop " + order + ": " + reason, nil
 		}),
-		workflow.OnTimeout(72*time.Hour, func(ctx workflow.Ctx) (string, error) {
+		workflow.OnTimeout(72*time.Hour, func(ctx workflow.Ctx) (string, error) { // a payment may come a little late: see "Before you pay back"
 			return "drop " + order + ": not paid in three days", nil
 		}),
 	)
@@ -192,7 +192,8 @@ func Deliver(charge, refund workflow.Action[string, string]) workflow.Flow[strin
 		}
 		switch {
 		case errors.Is(err, workflow.ErrTimeout):
-			_, err = workflow.Do(workflow.Compensating(ctx, charged), "refund", refund, payment)
+			_, err = workflow.Do(workflow.Compensating(ctx, charged), "refund", refund, payment,
+				workflow.Retry(workflow.RetryPolicy{Attempts: 10, Initial: time.Second, Max: 5 * time.Minute}))
 			return "not shipped, paid back", err
 		case err != nil:
 			return "", err

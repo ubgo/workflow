@@ -190,7 +190,7 @@ func PlaceOrUndo(charge, courier, refund workflow.Action[Order, string]) workflo
 		})
 
 		label, err := workflow.Do(ctx, "courier", courier, o)
-		if err != nil {
+		if err != nil { // a real flow asks workflow.IsPermanent first: the courier may have been booked
 			for i := len(undo) - 1; i >= 0; i-- {
 				err = errors.Join(err, undo[i]())
 			}

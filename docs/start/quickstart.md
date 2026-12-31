@@ -185,7 +185,7 @@ Run the same command a third time. The run is done, so you get its saved result,
 shipped: {Charge:ch_42 Label:label_42}
 ```
 
-To play it again from the start, remove the folder `quickstart-runs` in your system's temporary folder, or change the run id.
+To play it again from the start, remove the folder `quickstart-runs` in your system's temporary folder, or change the run id. That is a new run, and its calls send new keys: with a real provider the card would be charged again.
 
 ## What was saved
 

@@ -67,7 +67,7 @@ var order = workflow.Define("order", func(ctx workflow.Ctx, o Order) (string, er
 	parcel, err := workflow.Do(ctx, "courier", courier{}, o)
 	if workflow.IsPermanent(err) {
 		if _, rerr := workflow.Do(workflow.Compensating(ctx, charged), "refund", bank{"bank.refund"}, o); rerr != nil {
-			return "", rerr
+			return "", errors.Join(err, rerr)
 		}
 	}
 	return parcel, err
@@ -133,6 +133,8 @@ func (s *shop) deploy(ctx context.Context, defs ...workflow.Definition) error {
 
 // close stops the workers.
 func (s *shop) close(ctx context.Context) (err error) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
 	for _, r := range s.workers {
 		err = errors.Join(err, r.w.Drain(ctx), <-r.ended)
 	}

@@ -106,7 +106,7 @@ Each run gets a sub-folder named by its id. It holds the input, the result or er
 
 - **It is not encrypted.** Inputs and results are only written in base64, so whoever can read the folder can read them. [Secrets](secrets.md) says what must not go in there, and how to encrypt it.
 - **One process runs a run at a time.** A second one with the same id gets an error that says the run is in use by another process. The system frees the lock when a process dies, so a kill leaves nothing to clean up. While a run waits for an answer it is free: two terminals can ask the same question. The first answer counts, and the later one is dropped without a word.
-- **Nothing is deleted for you.** To forget a finished run, remove its sub-folder while no program uses it.
+- **Nothing is deleted for you.** To forget a finished run, remove its sub-folder while no program uses it. The same id then begins a new run, and its calls send **new** keys: a charge is made a second time. So remove only what nobody will start again.
 
 The file store needs the file locks of Linux, macOS or another Unix. On Windows it returns an error at the first use.
 

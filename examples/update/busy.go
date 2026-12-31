@@ -120,7 +120,7 @@ func gym(b *bank) (member, month workflow.Flow[Month, string]) {
 				workflow.On(fee.Done(), func(_ workflow.Ctx, g workflow.GroupResult[string]) (string, error) {
 					one := g.Children[0]
 					if one.Status != workflow.StatusDone {
-						return "", fmt.Errorf("the fee was not paid: %s", one.Err)
+						return "", fmt.Errorf("the charge failed, and it may have been made: %s", one.Err)
 					}
 					charge = one.Out
 					return charge, nil

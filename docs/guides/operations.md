@@ -116,7 +116,7 @@ What a reset keeps, which keys go out, and when it is refused, is on the page [R
 
 - **When to resume.** After you fixed an error in the flow's own code *after* its last call, and for a changed run. A resume never repeats a finished call.
 - **A plain job**, which has no saved calls, has nothing to resume. Reset it with `--from ~body`, and it runs again from its first line.
-- **Many at once.** When the bank was down for an hour, forty runs failed at the same call. `resume --all` is for runs that a resume can help. For a reset, list them with `workflow failures --flow order --json` and reset them one by one in a script, after you looked at the preview of the first.
+- **Many at once.** When the bank was down for an hour, forty runs failed at the same call. `resume --all` is for runs that a resume can help. For a reset, list them with `workflow failures --flow order --json` and reset them one by one in a script. Ask for the preview of **each**, and leave out every run whose preview has a note or an unknown outcome: one of the forty may have paid before it failed. [The engine](../layers/engine.md#repair-a-failed-run) has such a loop in Go.
 
 ## A changed run
 

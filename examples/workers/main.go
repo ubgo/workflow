@@ -52,6 +52,9 @@ type Bank struct {
 
 func (b *Bank) Name() string { return "bank.charge" }
 
+// Keyed implements workflow.Keyed: Run sends its CallKey.
+func (b *Bank) Keyed() bool { return true }
+
 // Run implements workflow.Action.
 func (b *Bank) Run(ctx context.Context, o Order) (string, error) {
 	key, ok := workflow.CallKey(ctx)

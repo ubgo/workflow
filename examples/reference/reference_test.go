@@ -326,6 +326,17 @@ func TestReplayGate(t *testing.T) {
 	}
 }
 
+// Nobody knows whether the courier was booked, so nothing is given back: the parcel may
+// be on its way.
+func TestNoUndoAfterAnUnknownFailure(t *testing.T) {
+	s := reference.NewShop()
+	s.Refuse["courier.book"] = errors.New("the connection broke")
+	_, err := workflow.RunInline(t.Context(), reference.PlaceOrder(s), reference.Order{ID: "42", Cents: 500}, workflow.Clock(clock.NewFake(time.Date(2030, 1, 1, 9, 0, 0, 0, time.UTC))))
+	if err == nil || !slices.Equal(s.Done, []string{"payments.charge {42 500}", "stock.reserve {42}"}) {
+		t.Fatalf("the shop did %q, and the run says %v; want the charge and the stock kept", s.Done, err)
+	}
+}
+
 // The courier refuses, the stock service is down for the release: the customer
 // must still get the money back.
 func TestAFailedReleaseStillRefunds(t *testing.T) {
@@ -565,6 +576,7 @@ func TestADeliveryThatFails(t *testing.T) {
 		says  string
 	}{
 		"gone":          {many(1, reference.Answer{Status: 410}), 1, "refused the event: 410"},
+		"still at it":   {append(many(2, reference.Answer{Status: 409}), reference.Answer{Status: 200}), 3, ""},
 		"moved":         {many(8, reference.Answer{Status: 301}), 8, "answered 301"},
 		"stays down":    {many(8, reference.Answer{Status: 500}), 8, "answered 500"},
 		"busy, no":      {append(many(20, reference.Answer{Status: 429}), reference.Answer{Status: 400}), 21, "refused the event: 400"},

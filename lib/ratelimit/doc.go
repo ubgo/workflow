@@ -26,7 +26,11 @@
 //
 // # What the bucket may get wrong
 //
-// It counts too much, never too little. A worker that dies after the draw and
+// It counts too much, never too little: no slot is given twice. But a slot of Hold is a
+// time, and it passes while no worker runs. After an hour's stop all runs whose slots
+// fell into it send at once. A call for which that is too much asks inside its action.
+//
+// A worker that dies after the draw and
 // before its result is saved draws again when the run is taken back, a run
 // cancelled while it waits keeps its slot, and a reset to before the Hold draws
 // again. Give the Limit the clock of the engine (WithClock): with another one a

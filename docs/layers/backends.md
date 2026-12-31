@@ -22,7 +22,7 @@ Other databases are refused when you open them. That includes MySQL.
 
 - **Tables.** Call [`Migrate`](https://pkg.go.dev/github.com/ubgo/workflow/sqlstore#Store.Migrate) at each deploy, before the workers start. It makes about fifteen tables whose names begin with `flow_`, and keeps its own list of migrations. When the database is newer than the program, it returns [`ErrSchemaTooNew`](https://pkg.go.dev/github.com/ubgo/workflow/sqlstore#ErrSchemaTooNew) and changes nothing. [`WithTablePrefix`](https://pkg.go.dev/github.com/ubgo/workflow/sqlstore#WithTablePrefix) and, on Postgres, [`WithSchema`](https://pkg.go.dev/github.com/ubgo/workflow/sqlstore#WithSchema) move the tables elsewhere.
 - **Driver.** You choose it, the library brings none. With `modernc.org/sqlite` take v1.46.1 or later: before it, a failed commit could leave the file locked. On Postgres, `github.com/jackc/pgx/v5/stdlib` is the tested one.
-- **SQLite.** Open the file with a busy timeout and in WAL mode, and keep it on a local disk. All processes must be on one machine.
+- **SQLite.** Open the file with a busy timeout and in WAL mode, and keep it on a local disk. All processes must be on one machine. Leave `synchronous` at `FULL`, which `modernc.org/sqlite` uses; with another driver, set it. With `NORMAL` in WAL mode a power cut can take back the last writes. A run that was just started is then gone, and whoever starts it again gets new keys.
 - **Pool.** The store keeps a quarter of the connections for taking runs and renewing leases. Set as many idle connections as open ones. `database/sql` keeps only two idle, and then a busy worker logs in all the time.
 - **Clock.** The database's clock decides what is due. The clocks of your machines need not agree.
 - **Waking.** A worker looks for new work once a second. [`WithListener`](https://pkg.go.dev/github.com/ubgo/workflow/sqlstore#WithListener) with `pgnotify` wakes it at once on Postgres. It needs the pgx driver and one connection of its own, and it does not work behind a pooler in transaction mode. When it breaks, the look once a second goes on.
@@ -139,7 +139,7 @@ func (tx oneFileTx) Create(st *journal.RunState) error {
 }
 ```
 
-`Update` is one transaction. It runs `fn`, and then saves every run that `fn` got or created, all of them or none. If `fn` returns an error, nothing is saved. That is the whole contract, and everything rests on it.
+`Update` is one transaction. It runs `fn`, and then saves every run that `fn` got or created, all of them or none. If `fn` returns an error, nothing is saved. When `Update` returns nil, the runs must be safe, since a call that was saved is not made again, and one that was lost is. This example is safe when the program is killed. Against a power cut it would also have to call `Sync` on the file and on its folder. That is the whole contract, and everything rests on it.
 
 <!-- snippet: examples/backends/onefile.go#table-use -->
 ```go

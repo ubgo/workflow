@@ -166,12 +166,22 @@ if damaged := (*backend.DamagedError)(nil); errors.As(err, &damaged) {
 left := 0
 for _, row := range page.Runs {
 	if row.Err.Call == "" {
-		continue // no call failed: the flow's own code did, and a reset does not mend that
+		continue // no call of its own failed: the flow's code did, or a child of a Spawn
 	}
-	run, from := workflow.RunRef{ID: row.ID}, journal.ResetRequest{From: row.Err.Call}
-	plan, err := eng.PlanReset(ctx, run, from)
+	run := workflow.RunRef{ID: row.ID}
+	view, err := history.Read(ctx, eng.Backend(), run)
+	from := journal.ResetRequest{From: view.Anchor} // of two failed branches, the first
+	var plan journal.ResetPlan
 	if err == nil {
-		fmt.Fprintf(w, "%s failed at %s: %s\n", row.Key, row.Err.Call, row.Err.Msg)
+		plan, err = eng.PlanReset(ctx, run, from)
+	}
+	if err == nil && needsAPerson(plan) {
+		fmt.Fprintf(w, "%s is left alone: look at its plan\n", row.Key)
+		left++
+		continue
+	}
+	if err == nil {
+		fmt.Fprintf(w, "%s failed at %s: %s\n", row.Key, from.From, row.Err.Msg)
 		fmt.Fprintf(w, "a reset keeps %v and makes %d call again\n", plan.Kept, len(plan.Again))
 		// Only if nobody touched the run since we read it.
 		seen := engine.RunAt{Attempt: row.Attempt, Generation: row.Generation}
@@ -204,6 +214,18 @@ a reset keeps [charge#0 packed#0] and makes 1 call again
 
 The charge stays. Only the mail is made again.
 
+The loop starts from the run's `Anchor`, the failed call to begin with. It also reads the plan before it acts. A call that sends no key, or an older try of which nobody knows what became, could be done twice. Such a run is for a person:
+
+<!-- snippet: examples/engine/main.go#person -->
+```go
+// needsAPerson says that a reset may do something twice, or that the plan has more to
+// say than which calls run again.
+func needsAPerson(p journal.ResetPlan) bool {
+	noKey := func(c journal.PlannedCall) bool { return c.NoKey }
+	return slices.ContainsFunc(p.Again, noKey) || len(p.Unknown) > 0 || len(p.Notes) > 0
+}
+```
+
 `ResetAt` takes the state in which Bob saw the run. If a colleague reset the same run a moment before, the call returns `engine.ErrMovedOn`, and the run is not reset twice. Such an error is about one run, so the loop goes on to the next one:
 
 <!-- snippet: examples/engine/main.go#alone -->
@@ -223,7 +245,7 @@ func leaveAlone(err error) bool {
 
 Every other error stops the loop, for example when the database does not answer. The page [Recovering a failed run](../concepts/recovery.md) explains how to choose the call to start from.
 
-A run can also fail with no failed call: the flow's own code returned an error. A reset then gives the same answer again, unless you deploy other code first. So the loop leaves such a run alone.
+A run can also fail with no failed call: the flow's own code returned an error. A reset then gives the same answer again, unless you deploy other code first. So the loop leaves such a run alone. It also leaves a run whose `Spawn` had a child that failed: begin that one [from the `Spawn`](../concepts/recovery.md#what-a-reset-does).
 
 ## What happens by itself
 

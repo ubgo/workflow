@@ -163,7 +163,8 @@ func serve(ctx context.Context, worker *engine.Worker) error {
 
 // snippet:giveup
 // giveUp cancels the failed runs that were started before t and that nobody
-// has repaired. Retention deletes them later, like every cancelled run. A run that
+// has repaired. t says nothing of when a run failed: leave out a flow that lives for
+// months, whose run may have failed only tonight. Retention deletes them later, like every cancelled run. A run that
 // cannot be read stops no other: the error names it at the end. It leaves a failed undo
 // alone: call undo again for it, for a cancelled one is never made again.
 func giveUp(ctx context.Context, eng *engine.Engine, t time.Time) (n int, err error) {
@@ -180,7 +181,14 @@ func giveUp(ctx context.Context, eng *engine.Engine, t time.Time) (n int, err er
 			if !r.Created.Before(t) || r.Flow == undo.FlowName {
 				continue
 			}
-			err := eng.Cancel(ctx, workflow.RunRef{ID: r.ID})
+			ref := workflow.RunRef{ID: r.ID}
+			now, err := eng.Get(ctx, ref)
+			if err == nil && (now.Status != workflow.StatusFailed || now.Attempt != r.Attempt) {
+				continue // somebody repairs it, or tried to
+			}
+			if err == nil {
+				err = eng.Cancel(ctx, ref)
+			}
 			if errors.Is(err, workflow.ErrRunEnded) || errors.Is(err, workflow.ErrNotFound) {
 				continue // it ended or was deleted since we read it
 			}

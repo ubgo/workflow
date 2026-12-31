@@ -182,6 +182,8 @@ func main() {
 		}
 		return
 	}
+	// A tool of your own keeps its runs where nobody cleans up: with the folder a finished
+	// release is forgotten, and done again.
 	t := tool{dir: filepath.Join(os.TempDir(), "inline-runs"), out: os.Stdout,
 		flow: Release(Step{name: "build", out: os.Stdout}, Step{name: "switch", out: os.Stdout})}
 	if err := t.main(ctx, os.Stdin, os.Args[1:]...); err != nil {

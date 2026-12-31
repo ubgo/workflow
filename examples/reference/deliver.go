@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -33,6 +34,8 @@ type Answer struct {
 //     it, a minute later at the earliest, and no try is spent. A job may do that
 //     100 times. An endpoint that is busy for longer than those fails the run,
 //     and an operator can reset it.
+//   - A 408, a 409 and a 425 are no answer to the event: the endpoint may still be
+//     at work on the try before. They are tried again like a 5xx.
 //   - Any other 4xx is a no. The run fails at once.
 //
 // One endpoint gets four deliveries at a time, so a slow one does not hold the
@@ -52,7 +55,7 @@ func Deliver(post func(ctx context.Context, d Delivery, key string) (Answer, err
 			return 0, err
 		case a.Status == http.StatusTooManyRequests:
 			return 0, workflow.Snooze(max(a.RetryAfter, time.Minute)) // an endpoint may forget the header
-		case a.Status >= 400 && a.Status < 500:
+		case a.Status >= 400 && a.Status < 500 && !slices.Contains(notANo, a.Status):
 			return 0, workflow.Permanent(fmt.Errorf("%s refused the event: %d", d.Endpoint, a.Status))
 		case a.Status < 200 || a.Status >= 300:
 			return 0, fmt.Errorf("%s answered %d", d.Endpoint, a.Status)
@@ -61,6 +64,9 @@ func Deliver(post func(ctx context.Context, d Delivery, key string) (Answer, err
 	}, workflow.JobRetry(workflow.RetryPolicy{Attempts: 8, Initial: 10 * time.Second, Max: time.Hour, Jitter: 0.2})).
 		LimitBy(4, func(d Delivery) string { return "endpoint:" + d.Endpoint }, workflow.ReleaseWhileWaiting())
 }
+
+// notANo are the 4xx after which the event may have been taken all the same.
+var notANo = []int{http.StatusRequestTimeout, http.StatusConflict, http.StatusTooEarly}
 
 // StartDelivery starts it once per event and endpoint. The key is kept after
 // the run ended, so an event that is published again next week gives

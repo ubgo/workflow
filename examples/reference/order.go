@@ -34,6 +34,10 @@ type (
 // PlaceOrder charges, reserves the stock and books a courier. When a step
 // fails, what was done is undone, newest first, and each undo names the call
 // it undoes: a reset then never keeps a charge whose refund it forgets.
+//
+// Only a clear no is undone. When nobody knows whether the courier was booked, the
+// parcel may be on its way: the run fails, and a person asks, or resets it from that
+// call, which then sends its old key.
 func PlaceOrder(s *Shop) workflow.Flow[Order, Receipt] {
 	id := func(prefix string) func(chargeInput, int) string {
 		return func(_ chargeInput, n int) string { return fmt.Sprintf("%s_%d", prefix, n) }
@@ -51,23 +55,26 @@ func PlaceOrder(s *Shop) workflow.Flow[Order, Receipt] {
 			return Receipt{}, err // nothing to undo yet
 		}
 		undo.add(ctx, func(ctx workflow.Ctx) error {
-			_, err := workflow.Do(ctx, "refund", refund, chargeInput{Order: o.ID, Charge: ch}, inTime)
+			_, err := workflow.Do(ctx, "refund", refund, chargeInput{Order: o.ID, Charge: ch}, inTime, owed)
 			return err
 		})
 		if _, err := workflow.Do(ctx, "reserve", reserve, reserveInput{Order: o.ID}, inTime); err != nil {
-			return Receipt{}, undo.run(ctx, err)
+			return Receipt{}, undo.after(ctx, err)
 		}
 		undo.add(ctx, func(ctx workflow.Ctx) error {
-			_, err := workflow.Do(ctx, "release", release, reserveInput{Order: o.ID}, inTime)
+			_, err := workflow.Do(ctx, "release", release, reserveInput{Order: o.ID}, inTime, owed)
 			return err
 		})
 		label, err := workflow.Do(ctx, "courier", book, reserveInput{Order: o.ID}, inTime, workflow.Retry(workflow.RetryPolicy{Attempts: 5, Initial: time.Second}))
 		if err != nil {
-			return Receipt{}, undo.run(ctx, err)
+			return Receipt{}, undo.after(ctx, err)
 		}
 		return Receipt{Charge: ch, Label: label}, nil
 	})
 }
+
+// owed is for what gives something back: it is owed until it is done.
+var owed = workflow.Retry(workflow.RetryPolicy{Attempts: 10, Initial: time.Second, Max: 5 * time.Minute})
 
 // undoStack is a small saga: what to do, newest first, when a later step
 // fails.
@@ -80,6 +87,14 @@ type undoStack struct {
 func (u *undoStack) add(ctx workflow.Ctx, step func(workflow.Ctx) error) {
 	call, _ := workflow.LastCall(ctx)
 	u.steps, u.calls = append(u.steps, step), append(u.calls, call)
+}
+
+// after is run for a clear no. Any other failure is returned as it is.
+func (u *undoStack) after(ctx workflow.Ctx, cause error) error {
+	if !workflow.IsPermanent(cause) {
+		return cause
+	}
+	return u.run(ctx, cause)
 }
 
 // run undoes everything and returns the failure that started it, joined with

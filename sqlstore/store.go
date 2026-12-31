@@ -54,7 +54,9 @@ type Store struct {
 // busy worker would log in again for most statements.
 //
 // Open a SQLite file with a busy timeout and in WAL mode (modernc.org/sqlite:
-// "?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)"). Which versions of that
+// "?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)"), and with synchronous at
+// FULL, the default of that driver: with NORMAL a power cut may take back the last
+// writes, and a run started again gets new keys. Which versions of that
 // driver are safe is in the package documentation, under "Drivers".
 func Open(db *sql.DB, d sqlb.Dialect, opts ...Option) (*Store, error) {
 	if db == nil || d == nil {

@@ -10,7 +10,9 @@ import (
 
 // Table keeps whole runs for a Store: a map, files, or one row per run. Update
 // runs fn under the table's lock (or in its transaction) and saves every run
-// fn touched when it returns nil; an error saves nothing.
+// fn touched when it returns nil; an error saves nothing. Once Update returned nil the
+// runs are safe, as far as the Store promises: what is lost after that, as in a power
+// cut, is done a second time.
 type Table interface {
 	// Update may run fn more than once, as a database that retries a
 	// transaction does: only the one that is saved counts. The Store calls it to

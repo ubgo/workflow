@@ -17,6 +17,7 @@ import (
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/engine/history"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 )
@@ -153,12 +154,22 @@ func repair(ctx context.Context, w io.Writer, eng *engine.Engine) error {
 	left := 0
 	for _, row := range page.Runs {
 		if row.Err.Call == "" {
-			continue // no call failed: the flow's own code did, and a reset does not mend that
+			continue // no call of its own failed: the flow's code did, or a child of a Spawn
 		}
-		run, from := workflow.RunRef{ID: row.ID}, journal.ResetRequest{From: row.Err.Call}
-		plan, err := eng.PlanReset(ctx, run, from)
+		run := workflow.RunRef{ID: row.ID}
+		view, err := history.Read(ctx, eng.Backend(), run)
+		from := journal.ResetRequest{From: view.Anchor} // of two failed branches, the first
+		var plan journal.ResetPlan
 		if err == nil {
-			fmt.Fprintf(w, "%s failed at %s: %s\n", row.Key, row.Err.Call, row.Err.Msg)
+			plan, err = eng.PlanReset(ctx, run, from)
+		}
+		if err == nil && needsAPerson(plan) {
+			fmt.Fprintf(w, "%s is left alone: look at its plan\n", row.Key)
+			left++
+			continue
+		}
+		if err == nil {
+			fmt.Fprintf(w, "%s failed at %s: %s\n", row.Key, from.From, row.Err.Msg)
 			fmt.Fprintf(w, "a reset keeps %v and makes %d call again\n", plan.Kept, len(plan.Again))
 			// Only if nobody touched the run since we read it.
 			seen := engine.RunAt{Attempt: row.Attempt, Generation: row.Generation}
@@ -179,6 +190,16 @@ func repair(ctx context.Context, w io.Writer, eng *engine.Engine) error {
 	// snippet:end
 	return nil
 }
+
+// snippet:person
+// needsAPerson says that a reset may do something twice, or that the plan has more to
+// say than which calls run again.
+func needsAPerson(p journal.ResetPlan) bool {
+	noKey := func(c journal.PlannedCall) bool { return c.NoKey }
+	return slices.ContainsFunc(p.Again, noKey) || len(p.Unknown) > 0 || len(p.Notes) > 0
+}
+
+// snippet:end
 
 // snippet:alone
 // leaveAlone says that err is about this one run: somebody reset it, continued it,

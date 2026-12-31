@@ -105,6 +105,8 @@ Do not write `"van-1"`, `"van-2"` from the loop's index. The position already co
 
 `p-2` was in the list twice, and two vans were booked. Two calls with one id and an equal input are two requests: each runs once, and each has its own key (`#0` and `#1` above). If they are really two different items, put the item's own id in the input so that you can tell them apart.
 
+The same is true for a `Do` that you call again because it failed: it is a second request with a new key, and after a lost reply it charges twice. Use [`Retry`](errors-and-retries.md#a-call-retries-not-the-flow), which keeps the key.
+
 ## When the code no longer fits
 
 Then the run stops with [ErrChanged](https://pkg.go.dev/github.com/ubgo/workflow#pkg-variables), and its status is `changed`. The message names the first difference:
@@ -204,7 +206,7 @@ Two tools help you, and neither is a proof.
 | a feature flag or a setting that changes next week | no | an environment or package variable |
 | a long computation in a branch | no | no |
 
-What neither finds is caught when it happens: the run stops as changed, and nothing is done twice.
+A decision that neither finds is caught when it happens: the next pass makes another call than the saved one, the run stops as changed, and nothing is done twice. A side effect in a `defer`, or anywhere else between the calls, is caught by nobody: it happens again on every pass.
 
 ## Pitfalls
 

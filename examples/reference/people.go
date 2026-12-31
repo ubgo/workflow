@@ -76,7 +76,7 @@ func Expense(s *Shop) workflow.Flow[Report, string] {
 		if err != nil { // nobody answered in 72 hours
 			no = "expired"
 		}
-		_, err = workflow.Do(workflow.Compensating(ctx, holding), "release", release, held, inTime)
+		_, err = workflow.Do(workflow.Compensating(ctx, holding), "release", release, held, inTime, owed)
 		return no, err
 	}, workflow.Accepts(Approval))
 }
@@ -132,7 +132,7 @@ func BuildFeature(agent workflow.Action[Prompt, Turn]) workflow.Flow[string, str
 			if err := workflow.Event(ctx, "asked", turn.Question); err != nil { // what the run page shows
 				return "", err
 			}
-			answer, err := workflow.Wait(ctx, "answer", Reply)
+			answer, err := workflow.Wait(ctx, "answer", Reply, workflow.SinceReached()) // no second answer to the question before
 			if err != nil {
 				return "", err
 			}

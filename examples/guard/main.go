@@ -49,7 +49,7 @@ func run(ctx context.Context, w io.Writer) error {
 		engine.InterceptStart(sourceFromCtx, guard.RequireSource("web", "support")))
 	// snippet:end
 	// snippet:starts
-	_, err := refund.Start(From(ctx, "support"), eng, "order-1")
+	_, err := refund.Start(From(ctx, "support"), eng, "order-1", workflow.Key("refund-order-1"), workflow.KeepKey()) // once for each order
 	fmt.Fprintln(w, "support:", err)
 
 	_, err = refund.Start(ctx, eng, "order-2")

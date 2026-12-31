@@ -97,6 +97,7 @@ Which one to use:
 |---|---|---|
 | Counts | the first try | every try |
 | A long row of runs | each waits once | each comes back and asks again |
+| After an hour with no worker | all whose time has passed go at once | the bucket still counts |
 | The cost is known | before the call | only by the action, such as the price of a query |
 
 Two more methods fit inside an action. [`Take`](https://pkg.go.dev/github.com/ubgo/workflow/lib/ratelimit#Limit.Take) returns `ErrThrottled` at once when there is no room, and spends a try. [`TryTake`](https://pkg.go.dev/github.com/ubgo/workflow/lib/ratelimit#Limit.TryTake) takes nothing then, and tells you how long until there is room.
@@ -146,7 +147,9 @@ Some services say in each answer how much you have used. Your bucket cannot know
 
 ## What to expect
 
-The bucket may count too much, never too little. If a worker dies after it took a place and before the request went out, that place is lost, and the next request comes a moment later than it could.
+The bucket may count too much, never too little: it never gives one place twice. If a worker dies after it took a place and before the request went out, that place is lost, and the next request comes a moment later than it could.
+
+**After a stop, `Hold` lets a burst through.** It gives each run a time, and the time passes also while no worker runs. If the workers are down for an hour, the runs whose times fell into that hour all send at once when they are back. Where the other side punishes that, ask [inside the action](#take-room-inside-an-action), which looks at the bucket at the moment of the request.
 
 So keep the numbers a little below what the other side allows. A service that counts in fixed minutes, or with a clock of its own, may be stricter than your bucket at some moments. Keep a retry on the call, for that one answer that says "too many".
 

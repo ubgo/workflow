@@ -219,15 +219,10 @@ A refusal speaks for one call. The run that made it may have done other work bef
 // Parcel is paid first and sent then.
 func Parcel(s *Shop) workflow.Flow[string, string] {
 	return workflow.Define("parcel.send", func(ctx workflow.Ctx, town string) (string, error) {
-		if _, err := workflow.Run(ctx, "charge", s.take("charge")); err != nil {
+		if _, err := workflow.Do(ctx, "charge", Pay{s, "charge"}, town); err != nil {
 			return "", err
 		}
-		return workflow.Run(ctx, "ship", func(context.Context) (string, error) {
-			if !s.Couriers[town] {
-				return "", workflow.Permanent(fmt.Errorf("%s: %w", town, ErrNoCourier))
-			}
-			return "on its way to " + town, nil
-		})
+		return workflow.Do(ctx, "ship", Ship{s}, town) // with no courier there: Permanent(ErrNoCourier)
 	})
 }
 
@@ -242,7 +237,7 @@ func Order(s *Shop, parcel workflow.Flow[string, string]) workflow.Flow[string, 
 		case workflow.IsPermanent(err): // the child did nothing, or gave all of it back
 		case errors.Is(err, ErrNoCourier): // a clear no, but the child was paid: first the money
 			paid, _ := workflow.LastCall(ctx)
-			if _, rerr := workflow.Run(workflow.Compensating(ctx, paid), "refund", s.take("refund")); rerr != nil {
+			if _, rerr := workflow.Do(workflow.Compensating(ctx, paid), "refund", Pay{s, "refund"}, town, owed); rerr != nil {
 				return "", errors.Join(err, rerr)
 			}
 		default: // nobody knows

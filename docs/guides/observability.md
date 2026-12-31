@@ -87,10 +87,11 @@ When the program ends, stop in this order: drain the worker, end the ctx of thes
 // stop sends what is left. Call it after the worker has drained and run's
 // parts have ended, and before the providers of otel are shut down.
 func (w watchers) stop(ctx context.Context) error {
+	var err error
 	if !w.sentry.Flush(ctx) {
-		return errors.New("some failures were not sent to sentry")
+		err = errors.New("some failures were not sent to sentry")
 	}
-	return w.otel.Shutdown(ctx)
+	return errors.Join(err, w.otel.Shutdown(ctx))
 }
 ```
 

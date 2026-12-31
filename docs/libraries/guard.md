@@ -42,7 +42,7 @@ The order matters. The first interceptor writes the source, and [`RequireSource`
 
 <!-- snippet: examples/guard/main.go#starts -->
 ```go
-_, err := refund.Start(From(ctx, "support"), eng, "order-1")
+_, err := refund.Start(From(ctx, "support"), eng, "order-1", workflow.Key("refund-order-1"), workflow.KeepKey()) // once for each order
 fmt.Fprintln(w, "support:", err)
 
 _, err = refund.Start(ctx, eng, "order-2")
@@ -110,6 +110,7 @@ It runs in the program that starts, before anything is saved. It is not called a
 ## Pitfalls
 
 - **Every engine needs it.** The interceptor belongs to the engine in one process. A program that makes its engine without it starts what it likes. Make the engine in one shared function.
+- **The [outbox](https://pkg.go.dev/github.com/ubgo/workflow/sqlstore/outbox).** Its relay starts the run later, with the ctx you gave to `Relay.Start`, and not with that of the program that wrote the entry. Put a source into that ctx, such as `From(ctx, "outbox")`. Without one the guard refuses every entry, and the relay tries it again and again.
 - **An empty name in the list.** `RequireSource("web", "")` does not allow starts without a source. It refuses every start, so that a missing setting is seen at once.
 - **`RunInline` has no interceptor.** The person who runs the command is the source.
 

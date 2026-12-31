@@ -154,7 +154,7 @@ Nobody was asked twice. If the machine loses power between Alice's mail and Bob'
 Each run has a folder of its own, with one file for each thing it saved. They are JSON, so you can read them with any tool. Keep these things in mind:
 
 - **The files hold the inputs and results in plain text.** The store makes them readable for your user only. To encrypt them, wrap the store in [`WithCodec`](https://pkg.go.dev/github.com/ubgo/workflow/journal#WithCodec), see [Secrets](../concepts/secrets.md#encrypt-the-payloads).
-- **They stay.** There is no retention here. Delete the folder of a run that is done when you no longer need it. When you do, its name is free again, and a start with that name does all the work again.
+- **They stay.** There is no retention here. Delete the folder of a run that is done when you no longer need it. When you do, its name is free again, and a start with that name does all the work again, under new keys that no provider has seen.
 - **Never edit one.** To run something again, reset the run, see below.
 
 ## When a run failed
