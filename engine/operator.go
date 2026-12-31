@@ -148,7 +148,8 @@ func (e *Engine) giveBackOperator(ctx context.Context, run workflow.RunID, lease
 // show histories (ErrUnsupported, backend.CapView). Where Reset would refuse, it
 // returns the same error: for a running run (journal.ErrLeaseLost), a cancelled
 // one (ErrRunEnded), a done one whose key another run has now (ErrExists), and a
-// child whose parent took its end (ErrMisuse).
+// child whose parent took its end (ErrMisuse). One refusal it cannot foresee: Reset
+// also returns journal.ErrLeaseLost while another operator changes the run.
 func (e *Engine) PlanReset(ctx context.Context, ref workflow.RunRef, req journal.ResetRequest) (journal.ResetPlan, error) {
 	vw, err := backend.As[backend.Viewer](e.be, backend.CapView)
 	if err != nil {

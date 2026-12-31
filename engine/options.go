@@ -125,26 +125,28 @@ func InterceptStart(fns ...workflow.StartInterceptor) Option {
 
 // Grace is how long a pass that was asked to stop waits for its running calls
 // before it leaves them. Raise it when your calls need more time to finish at a
-// deploy. The default is five seconds.
+// deploy. 0 or less is the default, five seconds.
 func Grace(d time.Duration) Option { return optionFunc(func(o *options) { o.grace = d }) }
 
 // GiveBackDelay is how long a run waits before the next try when a worker had to
 // give it back: its codec could not work, a function of the app that sets a
 // limit failed, or the store refused. It keeps an outage from trying the same
-// run without a pause. The default is thirty seconds.
+// run without a pause. 0 or less is the default, thirty seconds.
 func GiveBackDelay(d time.Duration) Option { return optionFunc(func(o *options) { o.giveBack = d }) }
 
 // MaxReclaims is how many crashes of a worker one call may live through. A call
 // that was running at that many crashes is not tried again: it fails for good
-// with the code "abandoned", since it is likely to be what kills the worker. The
-// default is five.
+// with the code "abandoned", since it is likely to be what kills the worker. A
+// worker that lost its lease, such as in an outage of the database, counts as
+// crashed. One that was stopped and gave its runs back, as at a deploy, does not.
+// 0 or less is the default, five: there is no value for "never tried again".
 func MaxReclaims(n int) Option { return optionFunc(func(o *options) { o.maxReclaims = n }) }
 
 // History sets how large the history of a run may grow: how many records it
 // saves, and how many bytes of results. A run that goes beyond one of them
 // fails. A flow that runs for long should use ContinueAsNew instead of a higher
-// bound, since each pass reads the whole history. Zero keeps the default: 20,000
-// records and 32 MB.
+// bound, since each pass reads the whole history. 0 or less keeps the default of
+// each: 20,000 records and 32 MB.
 func History(records int, bytes int64) Option {
 	return optionFunc(func(o *options) { o.history = journal.Limits{Records: records, Bytes: bytes} })
 }
@@ -163,8 +165,8 @@ func Logger(l *slog.Logger) Option {
 
 // Poll is how often an idle worker looks for work. Work that this process starts
 // is picked up at once, and so is work of other processes on a backend that
-// notifies (backend.CapNotify); the poll finds the rest. The default is one
-// second. A lower value asks the backend more often. An idle worker shows only at
+// notifies (backend.CapNotify); the poll finds the rest. 0 or less is the default,
+// one second. A lower value asks the backend more often. An idle worker shows only at
 // its polls that it runs, so with a poll of more than 20 seconds a worker that
 // crashed counts as running for longer than LiveWithin says: for three polls.
 func Poll(d time.Duration) Option { return optionFunc(func(o *options) { o.poll = d }) }
@@ -172,8 +174,8 @@ func Poll(d time.Duration) Option { return optionFunc(func(o *options) { o.poll 
 // Lease is how long a claim holds a run before another worker may take it. It is
 // renewed about three times in that time, so a call may run much longer. A
 // shorter lease means a faster takeover after a crash and more writes. A worker
-// that cannot reach the backend stops its passes before the lease ends. The
-// default is thirty seconds.
+// that cannot reach the backend stops its passes before the lease ends. 0 or less
+// is the default, thirty seconds.
 func Lease(d time.Duration) Option { return optionFunc(func(o *options) { o.lease = d }) }
 
 // Node names this process in the list of workers (Engine.Nodes) and on the runs
@@ -193,15 +195,15 @@ func NoScheduler() Option { return optionFunc(func(o *options) { o.noScheduler =
 
 // KeptKeys is how long after its end a run started with KeepKey is still named by
 // its key, also when the run itself was pruned. After that a start with the key
-// makes a new run. The default is 90 days. The key stays as long as the run is
+// makes a new run. 0 or less is the default, 90 days. The key stays as long as the run is
 // there, so KeptKeys matters only where runs are pruned (Retention, Engine.Prune),
 // and only when it is longer than Retention.
 func KeptKeys(d time.Duration) Option { return optionFunc(func(o *options) { o.keptKeys = d }) }
 
 // Retention deletes runs that are done or cancelled when they ended longer ago
 // than d, of every flow and every program on the database: the shortest Retention
-// among them counts. Set it in production: by default runs are kept for ever and
-// the tables grow. The workers delete in small parts, every few minutes. Failed
+// among them counts. Set it in production: by default, and with 0 or less, runs are kept
+// for ever and the tables grow. The workers delete in small parts, every few minutes. Failed
 // runs stay, since a person may still continue them. Of a live run that goes on
 // with ContinueAsNew, the history of the generations that ended longer ago goes
 // too, and with it the ids of the signals they took (workflow.DeliveryID).
@@ -263,7 +265,7 @@ func Queues(names ...string) WorkerOption {
 }
 
 // Slots is how many runs the worker works on at the same time. A run that waits
-// takes no slot. The default is ten.
+// takes no slot. 0 or less is the default, ten.
 func Slots(n int) WorkerOption { return workerFunc(func(o *workerOptions) { o.slots = n }) }
 
 // Needs names abilities the backend must have for this worker. Register and
@@ -303,8 +305,8 @@ func HeldOutside(fn func(ctx context.Context, key string) (int, error)) WorkerOp
 }
 
 // LiveWithin is how long a worker still counts as running after its last sign of
-// life, when the backend decides which versions of a flow new runs may use. The
-// default is one minute. Raise it when workers often lose the database for
+// life, when the backend decides which versions of a flow new runs may use. 0 or
+// less is the default, one minute. Raise it when workers often lose the database for
 // longer than that. It is never less than three times Poll, whatever is given
 // here, or a healthy worker with nothing to do would count as gone. Give the
 // workers of a flow the same LiveWithin and Poll: the last one that asked for work
@@ -328,7 +330,7 @@ func ManualVersions() WorkerOption { return workerFunc(func(o *workerOptions) { 
 
 // UnservedAfter is how long a run may be due with no worker that serves its
 // version before this worker logs it as an error, and with a key this worker's codec
-// lacks before the worker logs a warning. The default is five minutes.
+// lacks before the worker logs a warning. 0 or less is the default, five minutes.
 func UnservedAfter(d time.Duration) WorkerOption {
 	return workerFunc(func(o *workerOptions) { o.unserved = d })
 }
