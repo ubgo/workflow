@@ -503,7 +503,7 @@ func (st *story) play() string {
 		_, err := workflow.RunInline(ctx, order, "", slices.Concat(more, runs, []workflow.InlineOption{workflow.Store(store)})...)
 		if st.late {
 			st.unclear = true
-			if _, serr := st.over.Stop(); serr != nil {
+			if _, serr := st.over.Stop(ctx); serr != nil {
 				panic(serr)
 			}
 		}

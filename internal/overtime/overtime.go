@@ -98,13 +98,13 @@ func (o *Store) Put(ctx context.Context, run workflow.RunID, l journal.Lease, re
 // Stop lets the children stop now, and returns how each ended: one that was asked to stop is
 // cancelled unless it was done. It is called when the pass of the parent is over, or when its
 // process died, which a child on another worker outlives.
-func (o *Store) Stop() (ended []journal.RunStatus, err error) {
+func (o *Store) Stop(ctx context.Context) (ended []journal.RunStatus, err error) {
 	for _, k := range o.kept {
 		if k.asked && k.set.Status != journal.RunDone {
 			k.set.Status = journal.RunCancelled
 		}
 		k.set.Now = time.Now()
-		if _, err := o.InlineStore.Settle(context.Background(), k.lease, k.set); err != nil {
+		if _, err := o.InlineStore.Settle(ctx, k.lease, k.set); err != nil {
 			return nil, err
 		}
 		ended = append(ended, k.set.Status)

@@ -18,7 +18,7 @@ const (
 
 // stop lets the slow children of the pass that is over stop.
 func (m *wordLife) stop() {
-	ended, err := m.over.Stop()
+	ended, err := m.over.Stop(bg)
 	if err != nil {
 		m.Fatal(err, m.log)
 	}
