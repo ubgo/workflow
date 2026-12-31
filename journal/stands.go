@@ -308,7 +308,7 @@ func (w standingWalk) own(id RunID, v View, at string, above compensationClaim) 
 // claimBelow is the claim on what call r of stretch s did, when above is the
 // claim on the run, which is at the path at: the run's own compensation of the
 // call, or else what the one above says of it. Behind the run's own compensation stands
-// the one above, when that is of a failed run.
+// the one above, when whoever made that may have been told of what this one left.
 func (v View) claimBelow(r Record, s Stretch, at string, above compensationClaim) compensationClaim {
 	last, sure := false, false
 	if above.made {
