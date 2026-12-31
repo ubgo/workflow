@@ -426,7 +426,7 @@ func (st *RunState) giveLease(operator bool) Begun {
 	st.Token += 1 + rand.Int64N(1<<32)
 	st.Operator = operator
 	if !operator {
-		st.Status, st.Wake, st.Held = RunRunning, false, false
+		st.startPass()
 	}
 	b := st.begun()
 	b.Lease = Lease{Token: strconv.FormatInt(st.Token, 10)}
@@ -523,7 +523,7 @@ func (st *RunState) deliver(sig Record) error {
 	st.Signals = append(st.Signals, kept)
 	switch st.Status {
 	case RunWaiting:
-		st.Status, st.DueAt, st.Waits = RunQueued, sig.At, nil
+		st.due(sig.At)
 	case RunRunning:
 		st.Wake = true
 	}

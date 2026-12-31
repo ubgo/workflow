@@ -176,7 +176,8 @@ func (c *childStart) again() error {
 	if c.req.Refused == nil {
 		return nil
 	}
-	c.st.Status, c.st.DueAt, c.st.Err, c.st.Refused = RunFailed, time.Time{}, c.req.Refused, true
+	c.st.stopFailed(c.req.Refused, "")
+	c.st.Refused = true
 	return deliverEnd(c.tx, c.st, c.req.Now)
 }
 
@@ -258,7 +259,7 @@ func wakeWaitingParents(tx Tx, st *RunState, now time.Time) error {
 		switch {
 		case parent == nil:
 		case parent.Status == RunWaiting:
-			parent.Status, parent.DueAt, parent.Waits = RunQueued, now, nil
+			parent.due(now)
 		case parent.Status == RunRunning:
 			parent.Wake = true
 		}

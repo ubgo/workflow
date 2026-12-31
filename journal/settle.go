@@ -69,37 +69,38 @@ func (st *RunState) leave(tx Tx, status RunStatus, set Settlement) error {
 		}
 		return end(tx, st, RunCancelled, set.Now)
 	case RunFailed:
-		st.Status, st.Anchor = RunFailed, set.Anchor
+		st.stopFailed(set.Err, set.Anchor)
 		st.saveBodyTry(set)
 		return deliverEnd(tx, st, set.Now)
 	case RunChanged:
-		st.Status, st.ChangedAt = RunChanged, set.Now
+		st.stopChanged(set.Now, "", set.Err)
 		return markParent(tx, st, set.Now)
 	case RunWaiting:
-		return st.park(tx, set)
+		return st.leaveWaiting(tx, set)
 	case RunQueued:
 		if set.Continue != nil {
 			return continueAs(tx, st, *set.Continue, set.Now)
 		}
 		st.saveBodyTry(set)
-		st.Status, st.DueAt = RunQueued, set.DueAt
+		st.due(set.DueAt)
 	}
 	return nil
 }
 
-// park leaves the run waiting, unless what it waits for cannot come (a child
+// leaveWaiting parks the run, unless what it waits for cannot come (a child
 // stopped as changed, and so does this run) or came during the pass.
-func (st *RunState) park(tx Tx, set Settlement) error {
+func (st *RunState) leaveWaiting(tx Tx, set Settlement) error {
 	if child, why := st.changedChild(set.Waits); child != "" {
 		if err := st.stopFor(tx, child, why, set.Now); err != nil {
 			return err
 		}
 		return markParent(tx, st, set.Now)
 	}
-	st.Status, st.DueAt, st.Waits = RunWaiting, set.DueAt, set.Waits
 	if st.Wake {
-		st.Status, st.DueAt, st.Waits = RunQueued, set.Now, nil
+		st.due(set.Now)
+		return nil
 	}
+	st.park(set.DueAt, set.Waits)
 	return nil
 }
 
@@ -131,7 +132,7 @@ func (st *RunState) giveBack(tx Tx, set Settlement) error {
 	if set.Unbegun && !st.DueAt.IsZero() && st.DueAt.Before(due) {
 		due = st.DueAt // it did nothing with its turn, so it keeps its place in the queue
 	}
-	st.Status, st.DueAt, st.Held, st.Wake, st.Waits = RunQueued, due, false, false, nil
+	st.due(due)
 	if set.DueAt.After(set.Now) {
 		st.DueAt, st.Held = set.DueAt, true
 	}
@@ -154,10 +155,7 @@ func (st *RunState) saveBodyTry(set Settlement) {
 // and each child still live gets a cancel request unless it is detached.
 func end(tx Tx, st *RunState, status RunStatus, now time.Time) error {
 	was := st.Status
-	st.Status, st.Ended, st.CancelAsked, st.Waits, st.DueAt = status, now, false, nil, time.Time{}
-	if status == RunCancelled {
-		st.Anchor = ""
-	}
+	st.close(status, now)
 	why := EventLine{Msg: "cancelled with its parent", Code: LineCancelledWithParent}
 	if err := cancelChildren(tx, st, st.Instance, st.Children, false, why, now); err != nil {
 		return err
@@ -247,7 +245,6 @@ func continueAs(tx Tx, st *RunState, c Continue, now time.Time) error {
 	st.PrevPin = st.Pin
 	st.Pin = NextPin(st.Pin, c.Target, c.ContinueFrom)
 	st.Version = st.Pin
-	st.Err = nil
 	st.startFresh(now)
 	return nil
 }

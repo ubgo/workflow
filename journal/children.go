@@ -316,8 +316,7 @@ func (st *RunState) changedChild(waits []Waiting) (RunID, string) {
 // child has a question only an operator answers, this run has an answer of its
 // own: a new child in that one's place.
 func (st *RunState) stopFor(tx Tx, child RunID, why string, now time.Time) error {
-	st.Status, st.ChangedAt, st.ChangedBy, st.Waits, st.DueAt = RunChanged, now, child, nil, time.Time{}
-	st.Err = &SavedError{Msg: "child " + string(child) + " stopped as changed: " + why, Code: "changed"}
+	st.stopChanged(now, child, &SavedError{Msg: "child " + string(child) + " stopped as changed: " + why, Code: "changed"})
 	c, err := tx.Run(child)
 	if err != nil || c == nil || c.Err == nil {
 		return err
@@ -354,8 +353,7 @@ func unmark(tx Tx, st *RunState, now time.Time) error {
 		}
 	}
 	if parent.Status == RunChanged && parent.ChangedBy == st.Run {
-		parent.Status, parent.DueAt, parent.Err, parent.ChangedBy, parent.TimeoutFrom = RunQueued, now, nil, "", now
-		parent.restartClocks(now)
+		parent.dueAgain(now)
 		return unmark(tx, parent, now) // the parent may have stopped its own parent
 	}
 	return nil
@@ -383,8 +381,7 @@ func resume(tx Tx, st *RunState, now time.Time) error {
 			}
 		}
 	}
-	st.Status, st.DueAt, st.Err, st.Anchor, st.ChangedBy, st.TimeoutFrom = RunQueued, now, nil, "", "", now
-	st.restartClocks(now)
+	st.dueAgain(now)
 	return unmark(tx, st, now)
 }
 

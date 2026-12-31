@@ -83,7 +83,7 @@ func fill(v reflect.Value) {
 		v.Set(m)
 	case reflect.Struct:
 		for i := 0; i < v.NumField(); i++ {
-			if v.Type().Field(i).IsExported() {
+			if f := v.Type().Field(i); f.IsExported() || f.Anonymous { // the fields of an embedded struct are the outer one's
 				fill(v.Field(i))
 			}
 		}
