@@ -3,6 +3,7 @@ package lives
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -55,6 +56,9 @@ func ChargeOfAPrunedChild(t testing.TB, st journal.InlineStore, prune func(befor
 		t.Fatalf("the order ends with %v after the charges %v, want one charge and no courier", err, keys)
 	}
 	err := run(workflow.ResetFrom("parcel#0"))
+	if err == nil || !strings.Contains(err.Error(), "was pruned") || !strings.Contains(err.Error(), `NextKey("card#0")`) {
+		t.Errorf("the error has to say that the child was pruned, and the way out: %v", err)
+	}
 	for _, key := range keys[1:] {
 		if key != keys[0] {
 			t.Errorf("after a reset the pruned child charged again under %s, first it was %s; the order ends with %v", key, keys[0], err)
