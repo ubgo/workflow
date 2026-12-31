@@ -12,7 +12,9 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/cron"
+	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
@@ -123,6 +125,158 @@ func TestAnUnreadableWorkerStopsNoClaim(t *testing.T) {
 		}
 		if !strings.Contains(log.String(), "newer") {
 			t.Errorf("the log does not name the worker: %s", log.String())
+		}
+	})
+}
+
+// spoil makes the saved state of a run something that is no JSON.
+func (r *rig) spoil(id workflow.RunID) {
+	r.t.Helper()
+	q := "UPDATE " + r.e.Table(r.loc, "runs") + " SET state = " + ph(r.e, 1) + " WHERE id = " + ph(r.e, 2)
+	if _, err := r.s.DB().ExecContext(r.ctx, q, []byte("{"), string(id)); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// damagedIs fails the test unless err names exactly these runs as damaged.
+func damagedIs(t *testing.T, what string, err error, want ...workflow.RunID) {
+	t.Helper()
+	var damaged *backend.DamagedRunsError
+	if !errors.As(err, &damaged) || !slices.Equal(damaged.IDs, want) {
+		t.Errorf("%s answers %v, want the damaged runs %v", what, err, want)
+	}
+}
+
+// TestAnUnreadableFlowStopsNoOther: the row of one flow cannot be read. A worker that
+// serves it and another flow claims the runs of the other, and those of the first once
+// its row is mended.
+func TestAnUnreadableFlowStopsNoOther(t *testing.T) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
+		var log bytes.Buffer
+		r := newRig(t, limited(t, time.Minute), e, clock.NewFake(time.Date(2026, 12, 31, 9, 0, 0, 0, time.UTC)), logged(&log))
+		r.claim(0, "bad", "plan") // makes both rows
+		id, stuck := r.create("plan"), r.create("bad")
+		for _, col := range []string{"defaults", "vlog"} {
+			var was string
+			table := e.Table(r.loc, "flows")
+			if err := r.s.DB().QueryRowContext(r.ctx, "SELECT "+col+" FROM "+table+" WHERE name = 'bad'").Scan(&was); err != nil {
+				t.Fatal(err)
+			}
+			set := func(to string) {
+				if _, err := r.s.DB().ExecContext(r.ctx, "UPDATE "+table+" SET "+col+" = "+ph(e, 1)+" WHERE name = 'bad'", to); err != nil {
+					t.Fatal(err)
+				}
+			}
+			set("[")
+			req := claimBy("n-"+col, time.Minute, 5, "bad", "plan")
+			cs, _, err := r.be.Claim(r.ctx, req)
+			if err != nil || len(cs) != 1 || cs[0].Row.ID != id {
+				t.Fatalf("%s: claimed %d runs, %v; want the one of the other flow", col, len(cs), err)
+			}
+			if len(req.Flows) != 2 {
+				t.Errorf("%s: the claim changed the flows of the caller: %v", col, req.Flows)
+			}
+			r.finish(cs[0])
+			id = r.create("plan")
+			set(was)
+		}
+		if n := strings.Count(log.String(), "flow=bad"); n != 1 {
+			t.Errorf("the log names the flow %d times, want once: %s", n, log.String())
+		}
+		cs, _, err := r.be.Claim(r.ctx, claimBy("n-vlog", time.Minute, 5, "bad", "plan"))
+		if err != nil || !slices.ContainsFunc(cs, func(c backend.Claimed) bool { return c.Row.ID == stuck }) {
+			t.Errorf("the row is mended: claimed %d runs, %v; want the flow's own too", len(cs), err)
+		}
+	})
+}
+
+// TestAnUnreadableRunStopsNoList: a list goes past the runs it cannot read, names each
+// once, and gives the others in full pages.
+func TestAnUnreadableRunStopsNoList(t *testing.T) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
+		r := newRig(t, limited(t, time.Minute), e, clock.NewFake(time.Date(2026, 12, 31, 9, 0, 0, 0, time.UTC)))
+		var ids []workflow.RunID
+		for range 7 {
+			nr := queryRun(map[string]string{"team": "a"})
+			r.add(nr)
+			ids = append(ids, nr.ID)
+		}
+		slices.Sort(ids)
+		bad, good := []workflow.RunID{ids[0], ids[3], ids[6]}, []workflow.RunID{ids[1], ids[2], ids[4], ids[5]}
+		for _, id := range bad {
+			r.spoil(id)
+		}
+		for _, q := range []backend.RunQuery{{Flow: "q"}, {Labels: map[string]string{"team": "a"}}} {
+			page, err := r.be.Query(r.ctx, q)
+			damagedIs(t, "the list", err, bad...)
+			if got := rowIDs(page.Runs); !slices.Equal(got, good) || page.Next != "" {
+				t.Errorf("the list has %v, next %q; want %v", got, page.Next, good)
+			}
+			for limit := 1; limit <= 5; limit++ {
+				q.Limit, q.After = limit, ""
+				var runs, named []workflow.RunID
+				for {
+					page, err := r.be.Query(r.ctx, q)
+					var damaged *backend.DamagedRunsError
+					if errors.As(err, &damaged) {
+						named = append(named, damaged.IDs...)
+					} else if err != nil {
+						t.Fatal(err)
+					}
+					runs = append(runs, rowIDs(page.Runs)...)
+					if page.Next == "" {
+						break
+					}
+					q.After = page.Next
+				}
+				if !slices.Equal(runs, good) || !slices.Equal(named, bad) {
+					t.Errorf("pages of %d: the runs %v and damaged %v; want %v and %v", limit, runs, named, good, bad)
+				}
+			}
+			q.Limit, q.After = 0, ""
+		}
+	})
+}
+
+func rowIDs(rows []backend.RunRow) (ids []workflow.RunID) {
+	for _, r := range rows {
+		ids = append(ids, r.ID)
+	}
+	return ids
+}
+
+// TestAnUnreadableRunStopsNoCancelOfOthers: a cancel of every match ends all the runs
+// that can be read, and names those that cannot, also a good run whose parent is one.
+func TestAnUnreadableRunStopsNoCancelOfOthers(t *testing.T) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
+		r := newDeadRig(t, e)
+		parent := r.running(nil)
+		putChildCall(t, r.ctx, r.be, parent, "c#0", journal.KindCall)
+		child := childRun(parent, "c#0", "of-the-bad-one", 0, 0)
+		child.Flow = "kids"
+		r.add(child)
+		damaged := r.create("kids")
+		r.spoil(parent.Row.ID)
+		r.spoil(damaged)
+		want := []workflow.RunID{child.ID, damaged}
+		slices.Sort(want)
+
+		for range 3 {
+			r.create("kids")
+		}
+		n, cs, err := r.be.CancelMatching(r.ctx, backend.RunQuery{Flow: "kids"})
+		damagedIs(t, "the backend's cancel", err, want...)
+		if n != 3 || len(cs) != 3 || r.countRuns("status = 'cancelled'") != 3 {
+			t.Errorf("cancelled %d runs with %d changes, want the 3 good ones", n, len(cs))
+		}
+
+		for range 3 {
+			r.create("kids")
+		}
+		n, err = engine.New(r.be, engine.Logger(nil)).CancelMatching(r.ctx, backend.RunQuery{Flow: "kids"})
+		damagedIs(t, "the engine's cancel", err, want...)
+		if n != 3 || r.countRuns("status = 'cancelled'") != 6 {
+			t.Errorf("the engine cancelled %d runs, want the 3 good ones", n)
 		}
 	})
 }

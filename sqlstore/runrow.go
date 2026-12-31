@@ -305,13 +305,13 @@ func scanRow(sc scanner) (backend.RunRow, error) {
 	if pr == 1 {
 		var p prunedState
 		if err := json.Unmarshal(blob, &p); err != nil {
-			return r, fmt.Errorf("sqlstore: pruned run %s: %w", id, err)
+			return r, &unreadableError{run: r.ID, err: fmt.Errorf("pruned: %w", err)}
 		}
 		return backend.RunRow{ID: r.ID, Flow: r.Flow, Key: r.Key, InputFP: p.InputFP, Status: r.Status}, nil
 	}
 	var c core
 	if err := json.Unmarshal(blob, &c); err != nil {
-		return r, fmt.Errorf("sqlstore: run %s: %w", id, err)
+		return r, &unreadableError{run: r.ID, err: err}
 	}
 	st := &c.State
 	queue := r.Queue

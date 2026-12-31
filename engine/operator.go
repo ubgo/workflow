@@ -237,7 +237,9 @@ func prunedRun(row backend.RunRow) error {
 // (RunRow.Parent): Resume and Reset of the child alone are refused, and the error names
 // the call to reset the parent from.
 //
-// It returns ErrUnsupported when the backend cannot query (backend.CapQuery).
+// When some runs of the page cannot be read it returns the others, and a
+// *backend.DamagedRunsError that names them. It returns ErrUnsupported when the backend
+// cannot query (backend.CapQuery).
 func (e *Engine) Query(ctx context.Context, q backend.RunQuery) (backend.RunPage, error) {
 	qr, err := backend.As[backend.Querier](e.be, backend.CapQuery)
 	if err != nil {
@@ -252,7 +254,9 @@ const cancelChunk = 500
 // CancelMatching cancels the runs that match q, up to q.Limit of them, or all
 // when it is 0, and returns how many it cancelled or asked to stop. Each one
 // ends as with Cancel. It works in parts of 500, so when it returns an error,
-// the runs counted so far are cancelled and calling it again continues. It
+// the runs counted so far are cancelled and calling it again continues. Runs that
+// cannot be read stop no other: it cancels the rest, and returns the count and a
+// *backend.DamagedRunsError that names them. It
 // returns ErrMisuse for a Limit below 0, and ErrUnsupported when the backend
 // cannot query (backend.CapQuery).
 func (e *Engine) CancelMatching(ctx context.Context, q backend.RunQuery) (int, error) {
@@ -264,6 +268,7 @@ func (e *Engine) CancelMatching(ctx context.Context, q backend.RunQuery) (int, e
 		return 0, fmt.Errorf("%w: CancelMatching with a Limit of %d: 0 is all that match", workflow.ErrMisuse, q.Limit)
 	}
 	total, limit := 0, q.Limit
+	var damaged *backend.DamagedRunsError
 	for limit == 0 || total < limit {
 		q.Limit = cancelChunk
 		if limit > 0 {
@@ -274,9 +279,13 @@ func (e *Engine) CancelMatching(ctx context.Context, q backend.RunQuery) (int, e
 		if n > 0 {
 			e.wrote(cs)
 		}
-		if err != nil || n == 0 {
+		damaged = nil // each part looks from the first run on, so its answer is the full one
+		if err != nil && !errors.As(err, &damaged) || n == 0 {
 			return total, err
 		}
+	}
+	if damaged != nil {
+		return total, damaged
 	}
 	return total, nil
 }

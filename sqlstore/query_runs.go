@@ -2,6 +2,7 @@ package sqlstore
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -12,24 +13,47 @@ import (
 )
 
 // Query implements backend.Querier: a page of runs by id, from one snapshot of
-// the database. It locks nothing, so it holds up no write.
+// the database. It locks nothing, so it holds up no write. The runs it cannot read are
+// in a *backend.DamagedRunsError beside the page.
 func (b *Backend) Query(ctx context.Context, q backend.RunQuery) (backend.RunPage, error) {
 	var page backend.RunPage
 	if q.Limit < 0 {
 		return page, nil
 	}
+	var bad damagedRuns
 	err := b.s.read(ctx, laneWork, func(x *sqlTx) error {
 		var err error
-		page, err = x.query(q)
+		page, bad, err = x.query(q)
 		return err
 	})
+	if err == nil {
+		err = bad.err()
+	}
 	return page, err
 }
 
-// query reads a page of matching runs in chunks, without a lock. only are more
-// conditions on the run row, which take no arguments.
-func (x *sqlTx) query(q backend.RunQuery, only ...string) (backend.RunPage, error) {
-	var page backend.RunPage
+// damagedRuns are the runs that a call could not read, as it met them.
+type damagedRuns []*unreadableError
+
+// err is the error that names them; nil when there are none.
+func (d damagedRuns) err() error {
+	if len(d) == 0 {
+		return nil
+	}
+	slices.SortFunc(d, func(a, b *unreadableError) int { return strings.Compare(string(a.run), string(b.run)) })
+	e := &backend.DamagedRunsError{}
+	why := make([]error, len(d))
+	for i, bad := range d {
+		e.IDs, why[i] = append(e.IDs, bad.run), bad
+	}
+	e.Err = errors.Join(why...)
+	return e
+}
+
+// query reads a page of matching runs in chunks, without a lock, and the runs among
+// them it cannot read, which do not count for the limit. only are more conditions on
+// the run row, which take no arguments.
+func (x *sqlTx) query(q backend.RunQuery, only ...string) (page backend.RunPage, bad damagedRuns, err error) {
 	f := x.s.matching(q, only)
 	chunk := 200
 	if q.Limit > 0 {
@@ -39,21 +63,25 @@ func (x *sqlTx) query(q backend.RunQuery, only ...string) (backend.RunPage, erro
 	for {
 		got, err := x.readFiltered(f, after, chunk)
 		if err != nil {
-			return page, err
+			return page, nil, err
 		}
 		for _, r := range got {
-			after = string(r.ID)
-			if !labelsMatch(r.Labels, q.Labels) {
+			after = string(r.row.ID)
+			if r.bad == nil && !labelsMatch(r.row.Labels, q.Labels) {
 				continue
 			}
-			if q.Limit > 0 && len(page.Runs) == q.Limit {
+			if q.Limit > 0 && len(page.Runs) == q.Limit { // the next page begins with r, read or not
 				page.Next = page.Runs[len(page.Runs)-1].ID
-				return page, nil
+				return page, bad, nil
 			}
-			page.Runs = append(page.Runs, r)
+			if r.bad != nil {
+				bad = append(bad, r.bad)
+				continue
+			}
+			page.Runs = append(page.Runs, r.row)
 		}
 		if len(got) < chunk {
-			return page, nil
+			return page, bad, nil
 		}
 	}
 }
@@ -107,15 +135,30 @@ func (s *Store) byLabels(f *runFilter, labels map[string]string) {
 	}
 }
 
+// foundRun is a run that a query found: its row, or only its ID and why the rest
+// cannot be read.
+type foundRun struct {
+	row backend.RunRow
+	bad *unreadableError
+}
+
+func scanFound(sc scanner) (f foundRun, err error) {
+	f.row, err = scanRow(sc)
+	if errors.As(err, &f.bad) {
+		err = nil
+	}
+	return f, err
+}
+
 // readFiltered reads the first n runs of f after the id, in the order of their ids.
-func (x *sqlTx) readFiltered(f *runFilter, after string, n int) ([]backend.RunRow, error) {
+func (x *sqlTx) readFiltered(f *runFilter, after string, n int) ([]foundRun, error) {
 	where := append([]string{"pruned = 0", f.id + " > ?"}, f.where...)
 	q := "SELECT " + x.s.rowCols() + `
 		FROM ` + f.from + `
 		WHERE ` + strings.Join(where, " AND ") + `
 		ORDER BY ` + f.id + `
 		LIMIT ?`
-	return queryAll(x, scanRow, q, slices.Concat([]any{after}, f.args, []any{n})...)
+	return queryAll(x, scanFound, q, slices.Concat([]any{after}, f.args, []any{n})...)
 }
 
 // labelsMatch reports whether have has every label of want.

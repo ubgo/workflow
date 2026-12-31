@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"maps"
 	"reflect"
@@ -176,13 +177,16 @@ func (s *Store) readServed(ctx context.Context, flow, node, served string) (f ba
 
 // serveAll is the first step of a claim: it writes what the node serves of each
 // flow, where that is due (nodeWriteDue). Each flow is a write of its own, so no
-// node waits for the rows of two flows.
-func (b *Backend) serveAll(ctx context.Context, req backend.ClaimRequest) error {
+// node waits for the rows of two flows. It returns the flows the claim goes on with:
+// all but those whose row it cannot read, which are logged and tried again by the next
+// claim.
+func (b *Backend) serveAll(ctx context.Context, req backend.ClaimRequest) (map[string]backend.ServedFlow, error) {
+	flows := req.Flows
 	for _, name := range slices.Sorted(maps.Keys(req.Flows)) {
 		k, f := nodeKey{name, req.Node}, req.Flows[name]
 		served, err := json.Marshal(f)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if !b.nodeWriteDue(k, string(served), req.LiveWithin) {
 			continue
@@ -190,12 +194,21 @@ func (b *Backend) serveAll(ctx context.Context, req backend.ClaimRequest) error 
 		err = b.s.inTxKeyedLane(ctx, laneClaim, func(x *sqlTx) error {
 			return x.serve(name, f, string(served), req)
 		})
+		if bad := (*unreadableFlowError)(nil); errors.As(err, &bad) {
+			b.s.warnUnread(ctx, "sqlstore: a flow's row could not be read; no run of the flow is claimed", bad.err,
+				slog.String("flow", name), slog.String("row", "flow"))
+			if len(flows) == len(req.Flows) { // the engine's own map stays as it is
+				flows = maps.Clone(flows)
+			}
+			delete(flows, name)
+			continue
+		}
 		if err != nil {
-			return err
+			return nil, err
 		}
 		b.noteWrite(k, string(served), req.LiveWithin)
 	}
-	return nil
+	return flows, nil
 }
 
 // nodeWriteDue reports whether a claim has to write its node's row: it serves

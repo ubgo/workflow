@@ -48,9 +48,11 @@ const claimMax = 100
 // most, until the database's now plus the lease. Two claims never
 // wait for each other. Changes are the runs of dead workers it ended.
 func (b *Backend) Claim(ctx context.Context, req backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
-	if err := b.serveAll(ctx, req); err != nil {
+	flows, err := b.serveAll(ctx, req)
+	if err != nil {
 		return nil, nil, err
 	}
+	req.Flows = flows
 	begun := time.Now()
 	ended, err := b.finishOthers(ctx)
 	if err != nil {

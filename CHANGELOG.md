@@ -27,9 +27,15 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `journal`: `LiveTx` is an optional ability of a `Tx`: it tells which of many runs have not ended. A run that ends then reads only the children it has to cancel. Without it each child is read, as before.
 
 - `ErrUnsaved`: the work was done and its result could not be saved. Its code is `unsaved`.
+- `engine/backend`: `DamagedRunsError` names the runs that `Query` could not read and that `CancelMatching` could not cancel.
 
 ### Changed
 
+- `sqlstore`: one run that cannot be read, such as one of a newer release, ended every list and every bulk cancel that came to it. `Engine.Query` returns the others with a `*backend.DamagedRunsError`, and `Engine.CancelMatching` cancels the others and returns it with the count.
+- `sqlstore`: the row of one flow that cannot be read stopped every claim of a worker, for its other flows too. That flow is logged and left out, and claimed again once its row can be read.
+- `sqlstore/outbox`: `Write` refuses an input with a marked secret inside an interface (`ErrSecret`) or with text that is not UTF-8 (`ErrMisuse`), as `Start` does. It wrote the secret into the table in plain JSON, and other text than it was given.
+- `sqlstore/outbox`: the entries of a trigger wait their turn beside those of `Write`. They went before all of them. Create the triggers again to get it.
+- `sqlstore`, `lib/ratelimit`: `Take` of a bucket store refuses a cost above the capacity, with `sqlstore.ErrInvalid` or `ErrMisuse`. It answered a wait after which there was no room either. `ratelimit.Limit` refused such a cost before.
 - A call, a job or a flow whose result does not encode is not permanent any more: `IsPermanent` is false and `errors.Is(err, ErrUnsaved)` is true. A flow that read it as a refusal could give money back for work that was done. The same error comes for a result that the codec refuses, and for one that was too big to reach the store. No other try follows, as before; after a refusal of the codec the policy still decides.
 - `Labels` with a name over 128 bytes or a value over 1,000, `Queue` with a name over 128 bytes, and either one or a limit key with text that is not UTF-8 or has a zero byte: `ErrMisuse`, on every backend. Such a start worked in memory and on SQLite, and failed on Postgres with an error of the database.
 - A `RetryPolicy` with a delay and neither `Attempts` nor `Until` is refused with `ErrMisuse`, by `Define` and by the call that has it, and so is a field below 0. It meant one try, in silence. The zero policy is no retry, as before. `Schedule` refuses a `Jitter` below 0 and a `MisfirePolicy` that does not exist.

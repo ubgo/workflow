@@ -2,6 +2,7 @@ package sqlstore
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"slices"
 	"strconv"
@@ -19,38 +20,47 @@ const cancelChunk = 500
 // CancelMatching implements backend.Querier: it cancels up to q.Limit matching
 // runs, every one when 0 and none below 0, a page to a transaction. It answers how many; 0 means
 // that none is left to cancel. An error after a page that committed is not told:
-// the answer is what was cancelled, and the next call meets the error again.
+// the answer is what was cancelled, and the next call meets the error again. The runs it
+// cannot read are told, beside the number: they stop none of the others.
 func (b *Backend) CancelMatching(ctx context.Context, q backend.RunQuery) (int, []journal.Change, error) {
 	if q.Limit < 0 {
 		return 0, nil, nil
 	}
 	total, limit := 0, q.Limit
 	var changes []journal.Change
+	var bad damagedRuns
 	for {
 		q.Limit = cancelChunk
 		if limit > 0 {
 			q.Limit = min(cancelChunk, limit-total)
 		}
-		n, next, cs, err := b.cancelPage(ctx, q)
+		p, err := b.cancelPage(ctx, q)
+		total, changes, bad = total+p.n, append(changes, p.changes...), append(bad, p.bad...)
 		if err != nil {
 			if total > 0 {
-				err = nil
+				err = bad.err()
 			}
 			return total, changes, err
 		}
-		total, changes = total+n, append(changes, cs...)
-		if next == "" || limit > 0 && total >= limit {
-			return total, changes, nil
+		if p.next == "" || limit > 0 && total >= limit {
+			return total, changes, bad.err()
 		}
-		q.After = next
+		q.After = p.next
 	}
 }
 
-// cancelPage cancels one page of matching runs and returns the id the next page
-// starts after, "" after the last. The page is found by a read of its own. A run
-// that ended since is left alone; flow and labels never change, so the others
-// still match.
-func (b *Backend) cancelPage(ctx context.Context, q backend.RunQuery) (n int, next workflow.RunID, changes []journal.Change, err error) {
+// cancelled is what cancelPage did.
+type cancelled struct {
+	n       int            // the runs it cancelled or asked to stop
+	next    workflow.RunID // the next page starts after it; "" after the last
+	changes []journal.Change
+	bad     damagedRuns // the runs it could not read, or whose parent
+}
+
+// cancelPage cancels one page of matching runs, all in one transaction. The page is
+// found by a read of its own. When a row it needs cannot be read, a parent's say, each
+// run gets a transaction of its own, and only the runs that need that row stay.
+func (b *Backend) cancelPage(ctx context.Context, q backend.RunQuery) (out cancelled, err error) {
 	var page backend.RunPage
 	err = b.s.read(ctx, laneWork, func(x *sqlTx) error { // the scan, outside the write
 		now, err := x.now()
@@ -59,20 +69,43 @@ func (b *Backend) cancelPage(ctx context.Context, q backend.RunQuery) (n int, ne
 		}
 		at := strconv.FormatInt(nanos(now), 10)
 		notAsked := "NOT (status = 'running' AND cancel_asked = 1 AND (lease_until = 0 OR lease_until > " + at + "))"
-		page, err = x.query(q, "status IN "+unendedStatuses, notAsked)
+		page, out.bad, err = x.query(q, "status IN "+unendedStatuses, notAsked)
 		return err
 	})
 	if err != nil {
-		return 0, "", nil, err
+		return out, err
 	}
+	out.next = page.Next
+	ids := make([]journal.RunID, len(page.Runs))
+	for i, r := range page.Runs {
+		ids[i] = r.ID
+	}
+	n, changes, err := b.cancelRuns(ctx, ids)
+	if unread := (*unreadableError)(nil); !errors.As(err, &unread) {
+		out.n, out.changes = n, changes
+		return out, err
+	}
+	for _, id := range ids {
+		n, changes, err := b.cancelRuns(ctx, []journal.RunID{id})
+		if unread := (*unreadableError)(nil); errors.As(err, &unread) {
+			out.bad = append(out.bad, &unreadableError{run: id, err: unread})
+			continue
+		}
+		if err != nil {
+			return out, err
+		}
+		out.n, out.changes = out.n+n, append(out.changes, changes...)
+	}
+	return out, nil
+}
+
+// cancelRuns cancels runs in one transaction. A run that ended since it was found is
+// left alone; flow and labels never change, so the others still match.
+func (b *Backend) cancelRuns(ctx context.Context, ids []journal.RunID) (n int, changes []journal.Change, err error) {
 	err = b.s.inTx(ctx, func(x *sqlTx) error {
 		n, changes = 0, nil
 		// The page has runs of any depth, in the order of their ids: it is locked in
 		// one walk with the parents its ends go to, or two writes could deadlock.
-		ids := make([]journal.RunID, len(page.Runs))
-		for i, r := range page.Runs {
-			ids[i] = r.ID
-		}
 		up, err := x.byParent(ids)
 		if err != nil {
 			return err
@@ -80,8 +113,8 @@ func (b *Backend) cancelPage(ctx context.Context, q backend.RunQuery) (n int, ne
 		if err := x.lockFirst(ids, runIDs(slices.Collect(maps.Keys(up)))); err != nil {
 			return err
 		}
-		for _, r := range page.Runs {
-			st, err := x.Run(r.ID) // as it is now, under its row's lock
+		for _, id := range ids {
+			st, err := x.Run(id) // as it is now, under its row's lock
 			if err != nil {
 				return err
 			}
@@ -90,11 +123,11 @@ func (b *Backend) cancelPage(ctx context.Context, q backend.RunQuery) (n int, ne
 			if err != nil {
 				return err
 			}
-			over := x.leaseOver(r.ID, now)
+			over := x.leaseOver(id, now)
 			if st == nil || st.Status.Ended() || st.Status == journal.RunRunning && st.CancelAsked && !over {
 				continue
 			}
-			cs, err := b.s.rules.Cancel(x.ctx, r.ID, now, over)
+			cs, err := b.s.rules.Cancel(x.ctx, id, now, over)
 			if err != nil {
 				return err
 			}
@@ -102,5 +135,8 @@ func (b *Backend) cancelPage(ctx context.Context, q backend.RunQuery) (n int, ne
 		}
 		return nil
 	})
-	return n, page.Next, changes, err
+	if err != nil {
+		return 0, nil, err
+	}
+	return n, changes, nil
 }

@@ -27,6 +27,19 @@ type flowRow struct {
 	created    bool
 }
 
+// unreadableFlowError is a flow's row whose JSON does not decode, as unreadableError is
+// for a run. A claim leaves the flow out; a call about the flow fails with it.
+type unreadableFlowError struct {
+	flow string
+	err  error
+}
+
+func (e *unreadableFlowError) Error() string {
+	return "sqlstore: flow " + e.flow + " cannot be read: " + e.err.Error()
+}
+
+func (e *unreadableFlowError) Unwrap() error { return e.err }
+
 // keptVersion is a version's defaults as the flow row keeps them, and when the
 // worker that gave them started.
 type keptVersion struct {
@@ -55,10 +68,10 @@ func (x *sqlTx) lockFlow(name string) (*flowRow, error) {
 	}
 	f.liveWithin = time.Duration(within)
 	if err := json.Unmarshal([]byte(defaults), &f.defaults); err != nil {
-		return nil, fmt.Errorf("sqlstore: flow %s defaults: %w", name, err)
+		return nil, &unreadableFlowError{flow: name, err: fmt.Errorf("defaults: %w", err)}
 	}
 	if err := json.Unmarshal([]byte(vlog), &f.log); err != nil {
-		return nil, fmt.Errorf("sqlstore: flow %s version log: %w", name, err)
+		return nil, &unreadableFlowError{flow: name, err: fmt.Errorf("version log: %w", err)}
 	}
 	if f.defaults == nil {
 		f.defaults = map[int]keptVersion{}
