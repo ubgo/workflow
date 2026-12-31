@@ -89,12 +89,12 @@ func TestAPanickingCallbackIsOneFailedTry(t *testing.T) {
 		t.Run("action/retried/"+which, func(t *testing.T) {
 			n, afters := 0, 0
 			fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
-				return workflow.Do(ctx, "charge", funcAct{"charge", func(context.Context, string) (string, error) {
+				return workflow.Do(ctx, "charge", keyedAct("charge", func(context.Context, string) (string, error) {
 					if n++; n == 1 {
 						return "", &badErr{which}
 					}
 					return "paid", nil
-				}}, "x", workflow.Retry(policyFor(which)))
+				}), "x", workflow.Retry(policyFor(which)))
 			})
 			h := workflow.Hook(workflow.Hooks{After: func(context.Context, workflow.CallInfo, workflow.CallResult) { afters++ }})
 			noEscape(t, which, func() {
@@ -108,10 +108,10 @@ func TestAPanickingCallbackIsOneFailedTry(t *testing.T) {
 		t.Run("action/failed/"+which, func(t *testing.T) {
 			n, afters := 0, 0
 			fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
-				return workflow.Do(ctx, "charge", funcAct{"charge", func(context.Context, string) (string, error) {
+				return workflow.Do(ctx, "charge", keyedAct("charge", func(context.Context, string) (string, error) {
 					n++
 					return "", &badErr{which}
-				}}, "x", workflow.Retry(policyFor(which)))
+				}), "x", workflow.Retry(policyFor(which)))
 			})
 			h := workflow.Hook(workflow.Hooks{After: func(context.Context, workflow.CallInfo, workflow.CallResult) { afters++ }})
 			noEscape(t, which, func() {
@@ -126,12 +126,12 @@ func TestAPanickingCallbackIsOneFailedTry(t *testing.T) {
 		t.Run("workflowtest/"+which, func(t *testing.T) {
 			n := 0
 			fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
-				return workflow.Do(ctx, "charge", funcAct{"charge", func(context.Context, string) (string, error) {
+				return workflow.Do(ctx, "charge", keyedAct("charge", func(context.Context, string) (string, error) {
 					if n++; n == 1 {
 						return "", &badErr{which}
 					}
 					return "paid", nil
-				}}, "x", workflow.Retry(policyFor(which)))
+				}), "x", workflow.Retry(policyFor(which)))
 			})
 			noEscape(t, which, func() {
 				if out, err := workflowtest.Check(t, fl, "x", workflowtest.Errors(codes)); out != "paid" || err != nil {
@@ -160,7 +160,7 @@ func TestAPanickingCallbackIsOneFailedTry(t *testing.T) {
 				t.Skip("a flow's body has no retry policy")
 			}
 			fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
-				if _, err := workflow.Do(ctx, "echo", funcAct{"echo", func(_ context.Context, in string) (string, error) { return in, nil }}, "x"); err != nil {
+				if _, err := workflow.Do(ctx, "echo", keyedAct("echo", func(_ context.Context, in string) (string, error) { return in, nil }), "x"); err != nil {
 					return "", err
 				}
 				return "", &badErr{which}
@@ -191,12 +191,12 @@ func TestACancelledRunEndsCancelledWhenTheClockFails(t *testing.T) {
 		ctx, cancel := context.WithCancelCause(context.Background())
 		down := false
 		fl := workflow.Define("f", func(c workflow.Ctx, in string) (string, error) {
-			return workflow.Do(c, "d", funcAct{"a", func(context.Context, string) (string, error) {
+			return workflow.Do(c, "d", keyedAct("a", func(context.Context, string) (string, error) {
 				if down = true; stop {
 					cancel(workflow.ErrCancelled)
 				}
 				return "", errors.New("card declined")
-			}}, in)
+			}), in)
 		})
 		b, err := st.Begin(ctx, journal.BeginRequest{Run: "r", Flow: "f", Version: 1, Input: []byte(`"x"`), Now: time.Unix(1000, 0)})
 		if err != nil {

@@ -29,15 +29,15 @@ import (
 // under one key, the run ended as it would have without the fault (or as the
 // design says that fault ends it), and the run was never left held.
 
-var hmSig = workflow.NewSignal[string]("approve")
+var approveSignal = workflow.NewSignal[string]("approve")
 
-// hmLedger keeps the keys each effect was made under.
-type hmLedger struct {
+// effectKeys keeps the keys each effect was made under.
+type effectKeys struct {
 	mu   sync.Mutex
 	keys map[string]map[string]bool
 }
 
-func (l *hmLedger) add(effect, key string) {
+func (l *effectKeys) add(effect, key string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.keys[effect] == nil {
@@ -46,44 +46,44 @@ func (l *hmLedger) add(effect, key string) {
 	l.keys[effect][key] = true
 }
 
-// hmHost is a Host whose starts and sends land in the ledger.
-type hmHost struct {
+// ledgerHost is a Host whose starts and sends land in the ledger.
+type ledgerHost struct {
 	*host
 	mu sync.Mutex
-	l  *hmLedger
+	l  *effectKeys
 }
 
-func (h *hmHost) Start(ctx context.Context, r workflow.StartRequest) (workflow.RunRef, error) {
+func (h *ledgerHost) Start(ctx context.Context, r workflow.StartRequest) (workflow.RunRef, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.l.add("start", r.Key)
 	return h.host.Start(ctx, r)
 }
 
-func (h *hmHost) Deliver(ctx context.Context, to workflow.RunRef, d workflow.Delivery) error {
+func (h *ledgerHost) Deliver(ctx context.Context, to workflow.RunRef, d workflow.Delivery) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.l.add("send", d.ID)
 	return h.host.Deliver(ctx, to, d)
 }
 
-func hmFlow(l *hmLedger) workflow.Flow[string, string] {
-	h := &hmHost{host: newHost(), l: l}
+func everyCallFlow(l *effectKeys) workflow.Flow[string, string] {
+	h := &ledgerHost{host: newHost(), l: l}
 	retry := workflow.Retry(workflow.RetryPolicy{Attempts: 5})
-	act := func(effect string) funcAct {
-		return funcAct{effect, func(c context.Context, in string) (string, error) {
+	act := func(effect string) funcAct[string, string] {
+		return keyedAct(effect, func(c context.Context, in string) (string, error) {
 			k, _ := workflow.CallKey(c)
 			l.add(effect+" "+in, k)
-			if f, ok := c.Value(hmKey{}).(*hmFault); ok {
+			if f, ok := c.Value(faultKey{}).(*hostFault); ok {
 				f.derived.Add(1)
 			}
 			return in, nil
-		}}
+		})
 	}
-	kid := workflow.Define("hmkid", func(ctx workflow.Ctx, in string) (string, error) {
+	kid := workflow.Define("kid", func(ctx workflow.Ctx, in string) (string, error) {
 		return workflow.Do(ctx, "ship", act("ship"), in, retry)
 	})
-	return workflow.Define("hmcheckout", func(ctx workflow.Ctx, in string) (string, error) {
+	return workflow.Define("checkout", func(ctx workflow.Ctx, in string) (string, error) {
 		if _, err := workflow.Do(ctx, "charge", act("charge"), in, retry); err != nil {
 			return "", err
 		}
@@ -91,7 +91,7 @@ func hmFlow(l *hmLedger) workflow.Flow[string, string] {
 			if _, err := order.Start(c, h, 1); err != nil {
 				return 0, err
 			}
-			return 0, workflow.Send(c, h, order.Key("k"), hmSig, "a")
+			return 0, workflow.Send(c, h, order.Key("k"), approveSignal, "a")
 		}, retry); err != nil {
 			return "", err
 		}
@@ -105,22 +105,22 @@ func hmFlow(l *hmLedger) workflow.Flow[string, string] {
 		if _, err := workflow.Wait(ctx, "many-done", g.Done()); err != nil {
 			return "", err
 		}
-		if _, err := workflow.Wait(ctx, "approval", hmSig); err != nil {
+		if _, err := workflow.Wait(ctx, "approval", approveSignal); err != nil {
 			return "", err
 		}
 		if err := workflow.Sleep(ctx, "cool", time.Hour); err != nil {
 			return "", err
 		}
 		return "done", nil
-	}, workflow.Accepts(hmSig))
+	}, workflow.Accepts(approveSignal))
 }
 
-// hmEffects are the effects a finished run made, each once.
-var hmEffects = []string{"charge x", "start", "send", "ship a", "ship b", "ship c"}
+// everyEffect are the effects a finished run made, each once.
+var everyEffect = []string{"charge x", "start", "send", "ship a", "ship b", "ship c"}
 
-// hmFault is one misbehaviour of one hook point, fired once, at the first
+// hostFault is one misbehaviour of one hook point, fired once, at the first
 // host call that matches it.
-type hmFault struct {
+type hostFault struct {
 	point, target, mis string
 	n                  int64 // for the codec and the clock: fire at the n-th call
 	fired              atomic.Bool
@@ -128,34 +128,34 @@ type hmFault struct {
 	derived            atomic.Int64 // tries that ran with the ctx a Before derived
 }
 
-// hmGrace is the grace of every run here, and slow host code takes longer.
-const hmGrace = 5 * time.Millisecond
+// faultGrace is the grace of every run here, and slow host code takes longer.
+const faultGrace = 5 * time.Millisecond
 
-func slower() { outlast(hmGrace) }
+func slower() { outlast(faultGrace) }
 
-func (f *hmFault) take(match bool) bool {
+func (f *hostFault) take(match bool) bool {
 	return match && f.fired.CompareAndSwap(false, true)
 }
 
-type hmKey struct{}
+type faultKey struct{}
 
-func (f *hmFault) nth() bool {
+func (f *hostFault) nth() bool {
 	return f.calls.Add(1) == f.n && f.fired.CompareAndSwap(false, true)
 }
 
-var hmStack atomic.Value
+var hitStack atomic.Value
 
 var errHostFault = errors.New("host fault")
 
-// hmCodec is the store's codec, misbehaving once.
-type hmCodec struct {
+// faultCodec is the store's codec, misbehaving once.
+type faultCodec struct {
 	workflow.Codec
-	f *hmFault
+	f *hostFault
 }
 
-func (c hmCodec) hit() error {
+func (c faultCodec) hit() error {
 	if c.f.point == "codec" && c.f.nth() {
-		hmStack.Store(string(debug.Stack()))
+		hitStack.Store(string(debug.Stack()))
 		if c.f.mis == "panic" {
 			panic("codec bug")
 		}
@@ -164,27 +164,27 @@ func (c hmCodec) hit() error {
 	return nil
 }
 
-func (c hmCodec) Marshal(ctx context.Context, info workflow.CodecInfo, v any) ([]byte, error) {
+func (c faultCodec) Marshal(ctx context.Context, info workflow.CodecInfo, v any) ([]byte, error) {
 	if err := c.hit(); err != nil {
 		return nil, err
 	}
 	return c.Codec.Marshal(ctx, info, v)
 }
 
-func (c hmCodec) Unmarshal(ctx context.Context, info workflow.CodecInfo, b []byte, v any) error {
+func (c faultCodec) Unmarshal(ctx context.Context, info workflow.CodecInfo, b []byte, v any) error {
 	if err := c.hit(); err != nil {
 		return err
 	}
 	return c.Codec.Unmarshal(ctx, info, b, v)
 }
 
-// hmClock is the run's clock, panicking or slow once.
-type hmClock struct {
+// faultClock is the run's clock, panicking or slow once.
+type faultClock struct {
 	*clock.Fake
-	f *hmFault
+	f *hostFault
 }
 
-func (c hmClock) Now() time.Time {
+func (c faultClock) Now() time.Time {
 	if c.f.point == "clock" && c.f.nth() {
 		if c.f.mis == "panic" {
 			panic("clock bug")
@@ -194,13 +194,13 @@ func (c hmClock) Now() time.Time {
 	return c.Fake.Now()
 }
 
-// hmStore is the run's store, misbehaving once.
-type hmStore struct {
+// faultStore is the run's store, misbehaving once.
+type faultStore struct {
 	journal.InlineStore
-	f *hmFault
+	f *hostFault
 }
 
-func (s hmStore) misbehave(match bool, again func() error) error {
+func (s faultStore) misbehave(match bool, again func() error) error {
 	if s.f.point != "store" || !s.f.take(match) {
 		return nil
 	}
@@ -217,7 +217,7 @@ func (s hmStore) misbehave(match bool, again func() error) error {
 	return nil
 }
 
-func (s hmStore) Put(ctx context.Context, run journal.RunID, lease journal.Lease, recs ...journal.Record) error {
+func (s faultStore) Put(ctx context.Context, run journal.RunID, lease journal.Lease, recs ...journal.Record) error {
 	match := false
 	for _, r := range recs {
 		match = match || string(r.Kind) == s.f.target
@@ -228,14 +228,14 @@ func (s hmStore) Put(ctx context.Context, run journal.RunID, lease journal.Lease
 	return s.InlineStore.Put(ctx, run, lease, recs...)
 }
 
-func (s hmStore) Snapshot(ctx context.Context, run journal.RunID) (journal.Snapshot, error) {
+func (s faultStore) Snapshot(ctx context.Context, run journal.RunID) (journal.Snapshot, error) {
 	if err := s.misbehave(s.f.target == "snapshot", func() error { _, err := s.InlineStore.Snapshot(ctx, run); return err }); err != nil {
 		return journal.Snapshot{}, err
 	}
 	return s.InlineStore.Snapshot(ctx, run)
 }
 
-func (s hmStore) Begin(ctx context.Context, req journal.BeginRequest) (journal.Begun, error) {
+func (s faultStore) Begin(ctx context.Context, req journal.BeginRequest) (journal.Begun, error) {
 	if req.Run == "r" { // the store fails or panics before it takes the run
 		if err := s.misbehave(s.f.target == "begin", func() error { return nil }); err != nil {
 			return journal.Begun{}, err
@@ -244,7 +244,7 @@ func (s hmStore) Begin(ctx context.Context, req journal.BeginRequest) (journal.B
 	return s.InlineStore.Begin(ctx, req)
 }
 
-func (s hmStore) Settle(ctx context.Context, lease journal.Lease, set journal.Settlement) ([]journal.Change, error) {
+func (s faultStore) Settle(ctx context.Context, lease journal.Lease, set journal.Settlement) ([]journal.Change, error) {
 	if set.Run == "r" && !set.Abandon {
 		if err := s.misbehave(s.f.target == "settle", func() error { return nil }); err != nil {
 			return nil, err
@@ -253,11 +253,11 @@ func (s hmStore) Settle(ctx context.Context, lease journal.Lease, set journal.Se
 	return s.InlineStore.Settle(ctx, lease, set)
 }
 
-func (s hmStore) View(ctx context.Context, run journal.RunID) (journal.View, error) {
+func (s faultStore) View(ctx context.Context, run journal.RunID) (journal.View, error) {
 	return s.InlineStore.View(ctx, run)
 }
 
-type hmResult struct {
+type faultResult struct {
 	out     string
 	status  workflow.RunStatus
 	err     error
@@ -271,15 +271,15 @@ type hmResult struct {
 	hooks   [2]int64 // Befores and Afters of the counting hook, which must match: After runs once per try (4.2)
 }
 
-// hmDrive runs the flow to its end under fault f, one RunInline per pass as a
+// runWithFault runs the flow to its end under fault f, one RunInline per pass as a
 // host would after a crash or an error, at most 30 passes.
-func hmDrive(f *hmFault) hmResult {
-	l := &hmLedger{keys: map[string]map[string]bool{}}
-	fl := hmFlow(l)
+func runWithFault(f *hostFault) faultResult {
+	l := &effectKeys{keys: map[string]map[string]bool{}}
+	fl := everyCallFlow(l)
 	mem := journal.NewMemoryJournal()
-	st := journal.WithCodec(hmStore{mem, f}, hmCodec{codec.JSON(), f}) // the codec outside: a pass reads it from the store it is given
-	ck := hmClock{clock.NewFake(startOf2026), f}
-	var res hmResult
+	st := journal.WithCodec(faultStore{mem, f}, faultCodec{codec.JSON(), f}) // the codec outside: a pass reads it from the store it is given
+	ck := faultClock{clock.NewFake(startOf2026), f}
+	var res faultResult
 	var reentered atomic.Bool
 	reenter := func() {
 		if reentered.CompareAndSwap(false, true) {
@@ -311,7 +311,7 @@ func hmDrive(f *hmFault) hmResult {
 		Before: func(ctx context.Context, _ workflow.CallInfo) context.Context { befores.Add(1); return ctx },
 		After:  func(context.Context, workflow.CallInfo, workflow.CallResult) { afters.Add(1) },
 	}
-	opts := []workflow.InlineOption{workflow.Store(st), workflow.RunIDOf("r"), workflow.Clock(ck), workflow.Hook(count), workflow.Grace(hmGrace)}
+	opts := []workflow.InlineOption{workflow.Store(st), workflow.RunIDOf("r"), workflow.Clock(ck), workflow.Hook(count), workflow.Grace(faultGrace)}
 	if f.point == "before" || f.point == "after" {
 		match := func(c workflow.CallInfo) bool {
 			switch f.target {
@@ -328,7 +328,7 @@ func hmDrive(f *hmFault) hmResult {
 		if f.point == "before" { // every try runs with a derived ctx, the action checks it got it
 			h.Before = func(ctx context.Context, c workflow.CallInfo) context.Context {
 				_ = misbehave(match(c), func() error { return nil })
-				return context.WithValue(ctx, hmKey{}, f)
+				return context.WithValue(ctx, faultKey{}, f)
 			}
 		} else {
 			h.After = func(ctx context.Context, c workflow.CallInfo, r workflow.CallResult) {
@@ -382,43 +382,43 @@ func hmDrive(f *hmFault) hmResult {
 	return res
 }
 
-// hmCount is how many host calls a point makes in a run without faults.
-func hmCount(point string) int64 {
-	f := &hmFault{point: point, mis: "count", n: -1}
-	hmDrive(f)
+// countCalls is how many host calls a point makes in a run without faults.
+func countCalls(point string) int64 {
+	f := &hostFault{point: point, mis: "count", n: -1}
+	runWithFault(f)
 	return f.calls.Load()
 }
 
 func TestHostCodeMatrix(t *testing.T) {
-	var cases []*hmFault
+	var cases []*hostFault
 	for _, target := range []string{"do", "run", "child do"} { // a job's body has no hook
 		for _, mis := range []string{"panic", "reenter", "slow"} { // a hook has no error to give
-			cases = append(cases, &hmFault{point: "before", target: target, mis: mis})
+			cases = append(cases, &hostFault{point: "before", target: target, mis: mis})
 		}
 		for _, mis := range []string{"panic", "reenter", "slow"} {
-			cases = append(cases, &hmFault{point: "after", target: target, mis: mis})
+			cases = append(cases, &hostFault{point: "after", target: target, mis: mis})
 		}
 	}
 	for _, target := range []string{"do", "run", "call", "spawn", "wait", "sleep", "status"} {
 		for _, mis := range []string{"panic", "reenter", "slow"} {
-			cases = append(cases, &hmFault{point: "observer", target: target, mis: mis})
+			cases = append(cases, &hostFault{point: "observer", target: target, mis: mis})
 		}
 	}
 	for _, mis := range []string{"panic", "error", "slow"} { // Answers runs between passes, while the run is not held: driving it is an ordinary second caller (TestAnswersThatDrivesTheRun)
-		cases = append(cases, &hmFault{point: "answers", target: "wait", mis: mis})
+		cases = append(cases, &hostFault{point: "answers", target: "wait", mis: mis})
 	}
 	for _, target := range []string{"do", "run", "call", "spawn", "wait", "sleep", "snapshot"} {
 		for _, mis := range []string{"panic", "error", "twice", "slow"} {
-			cases = append(cases, &hmFault{point: "store", target: target, mis: mis})
+			cases = append(cases, &hostFault{point: "store", target: target, mis: mis})
 		}
 	}
 	for _, target := range []string{"begin", "settle"} {
 		for _, mis := range []string{"panic", "error", "slow"} {
-			cases = append(cases, &hmFault{point: "store", target: target, mis: mis})
+			cases = append(cases, &hostFault{point: "store", target: target, mis: mis})
 		}
 	}
 	for _, point := range []string{"codec", "clock"} {
-		n := hmCount(point)
+		n := countCalls(point)
 		if n == 0 {
 			t.Fatalf("the run never called the %s", point)
 		}
@@ -428,15 +428,15 @@ func TestHostCodeMatrix(t *testing.T) {
 				mis = []string{"panic", "slow"}
 			}
 			for _, m := range mis {
-				cases = append(cases, &hmFault{point: point, target: fmt.Sprintf("call %d of %d", i, n), mis: m, n: i})
+				cases = append(cases, &hostFault{point: point, target: fmt.Sprintf("call %d of %d", i, n), mis: m, n: i})
 			}
 		}
 	}
 	for _, f := range cases {
 		t.Run(f.point+"/"+f.target+"/"+f.mis, func(t *testing.T) {
-			done := make(chan hmResult, 1)
-			go func() { done <- hmDrive(f) }()
-			var res hmResult
+			done := make(chan faultResult, 1)
+			go func() { done <- runWithFault(f) }()
+			var res faultResult
 			select {
 			case res = <-done:
 			case <-time.After(30 * time.Second):
@@ -445,12 +445,12 @@ func TestHostCodeMatrix(t *testing.T) {
 			if !res.fired {
 				t.Skip("this run never reached the hook")
 			}
-			hmCheck(t, f, res)
+			checkAfterFault(t, f, res)
 		})
 	}
 }
 
-func hmCheck(t *testing.T, f *hmFault, res hmResult) {
+func checkAfterFault(t *testing.T, f *hostFault, res faultResult) {
 	t.Helper()
 	for effect, keys := range res.ledger {
 		if len(keys) > 1 {
@@ -481,10 +481,10 @@ func hmCheck(t *testing.T, f *hmFault, res hmResult) {
 		return
 	}
 	if res.status != workflow.StatusDone || res.out != "done" || res.err != nil {
-		st, _ := hmStack.Load().(string)
+		st, _ := hitStack.Load().(string)
 		t.Fatalf("the run ended %s with %q, %v (panics %v, %d passes, errors %q)\n%s", res.status, res.out, res.err, res.panics, res.passes, res.errs, st)
 	}
-	for _, e := range hmEffects {
+	for _, e := range everyEffect {
 		if len(res.ledger[e]) != 1 {
 			t.Errorf("%s was made under %d keys", e, len(res.ledger[e]))
 		}

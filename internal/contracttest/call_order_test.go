@@ -227,7 +227,7 @@ func TestTheOrderOfACall(t *testing.T) {
 	kid := workflow.Define("kid", func(workflow.Ctx, string) (string, error) { return "", nil })
 	do := func(s *steps) func(workflow.Ctx) error {
 		return func(ctx workflow.Ctx) error {
-			_, err := workflow.Do(ctx, "pay", funcAct{"pay", func(context.Context, string) (string, error) { return "ok", s.step("action", "") }}, "x",
+			_, err := workflow.Do(ctx, "pay", keyedAct("pay", func(context.Context, string) (string, error) { return "ok", s.step("action", "") }), "x",
 				workflow.Retry(workflow.RetryPolicy{Attempts: 2, Initial: time.Hour}))
 			return err
 		}

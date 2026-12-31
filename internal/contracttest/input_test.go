@@ -28,11 +28,11 @@ func TestAnotherInputWarnsOfASecondRequest(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			var keys []string
-			pay := funcAct{"pay", func(ctx context.Context, _ string) (string, error) {
+			pay := keyedAct("pay", func(ctx context.Context, _ string) (string, error) {
 				key, _ := workflow.CallKey(ctx)
 				keys = append(keys, key)
 				return "", c.err
-			}}
+			})
 			flow := func(text string) workflow.Flow[string, string] {
 				return workflow.Define("pay", func(ctx workflow.Ctx, in string) (string, error) {
 					_, _ = workflow.Do(ctx, "pay", pay, in+text)
@@ -138,18 +138,14 @@ type writeOnly struct{ N int }
 
 func (writeOnly) MarshalJSON() ([]byte, error) { return []byte(`"n"`), nil }
 
-type reads[T any] struct{ ran *int }
-
-func (reads[T]) Name() string                                 { return "reads" }
-func (r reads[T]) Run(_ context.Context, _ T) (string, error) { *r.ran++; return "", nil }
-
 // An input the action could never be given stops the run before anything is
 // saved or sent.
 func TestAnInputThatDoesNotDecode(t *testing.T) {
 	ran := 0
 	st := journal.NewMemoryJournal()
+	read := plainAct("reads", func(context.Context, writeOnly) (string, error) { ran++; return "", nil })
 	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
-		return workflow.Do(ctx, "a", reads[writeOnly]{&ran}, writeOnly{1}, workflow.Retry(workflow.RetryPolicy{Attempts: 3}))
+		return workflow.Do(ctx, "a", read, writeOnly{1}, workflow.Retry(workflow.RetryPolicy{Attempts: 3}))
 	})
 	_, err := workflow.RunInline(context.Background(), fl, "", workflow.Store(st), workflow.RunIDOf("r"))
 	if !errors.Is(err, workflow.ErrMisuse) || !strings.Contains(err.Error(), "writeOnly") || ran != 0 {
@@ -332,18 +328,11 @@ func TestACallInAChildMayHaveAnotherInput(t *testing.T) {
 	}
 }
 
-type rawAct struct{ n *int }
-
-func (rawAct) Name() string { return "raw" }
-func (a rawAct) Run(_ context.Context, in json.RawMessage) (int, error) {
-	*a.n++
-	return *a.n, nil
-}
-
 func TestAnInputThatIsNotUTF8(t *testing.T) {
 	n := 0
+	raw := plainAct("raw", func(context.Context, json.RawMessage) (int, error) { n++; return n, nil })
 	fl := workflow.Define("f", func(ctx workflow.Ctx, _ int) (int, error) {
-		return workflow.Do(ctx, "d", rawAct{&n}, json.RawMessage("\"\xff\""))
+		return workflow.Do(ctx, "d", raw, json.RawMessage("\"\xff\""))
 	})
 	if _, err := workflow.RunInline(bg, fl, 1); !errors.Is(err, workflow.ErrMisuse) {
 		t.Fatalf("an input with bytes that are not UTF-8 was accepted: %v", err)
@@ -354,11 +343,6 @@ type note struct {
 	Text string
 	Copy *int
 }
-
-type noter struct{ ran *int }
-
-func (noter) Name() string                                { return "note" }
-func (n noter) Run(context.Context, note) (string, error) { *n.ran++; return "", nil }
 
 // A pointer to zero is not no pointer: a call whose input goes from one to the
 // other while its run waits stops the run, and one with an equal input goes on.
@@ -371,8 +355,9 @@ func TestAPointerToZeroIsAnotherInput(t *testing.T) {
 		stops         bool
 	}{{"no copy stays none", nil, nil, false}, {"another pointer to zero", zero, new(int), false}, {"none becomes a zero", nil, zero, true}, {"a zero becomes none", zero, nil, true}, {"a zero becomes a one", zero, &one, true}} {
 		ran, in := 0, c.before
+		noted := plainAct("note", func(context.Context, note) (string, error) { ran++; return "", nil })
 		fl := workflow.Define("notes", func(ctx workflow.Ctx, _ int) (string, error) {
-			if _, err := workflow.Do(ctx, "note", noter{&ran}, note{"hi", in}); err != nil {
+			if _, err := workflow.Do(ctx, "note", noted, note{"hi", in}); err != nil {
 				return "", err
 			}
 			return workflow.Wait(ctx, "ok", ok)

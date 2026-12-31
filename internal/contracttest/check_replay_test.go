@@ -3,7 +3,6 @@ package contracttest
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -13,17 +12,10 @@ import (
 	"github.com/ubgo/workflow/workflowtest"
 )
 
-type errorsOnlyTB struct{ errs []string }
-
-func (*errorsOnlyTB) Helper()                     {}
-func (*errorsOnlyTB) Logf(string, ...any)         {}
-func (b *errorsOnlyTB) Errorf(f string, a ...any) { b.errs = append(b.errs, fmt.Sprintf(f, a...)) }
-func (b *errorsOnlyTB) Fatalf(f string, a ...any) { b.Errorf(f, a...) }
-
 func divergedHistory(t *testing.T) (workflowtest.History, []workflow.Definition) {
 	mk := func(id string) workflow.Flow[string, string] {
 		return workflow.Define("f", func(ctx workflow.Ctx, in string) (string, error) {
-			return workflow.Do(ctx, id, echo{"e"}, in)
+			return workflow.Do(ctx, id, echoAct[string]("e"), in)
 		})
 	}
 	st := journal.NewMemoryJournal()
@@ -60,7 +52,7 @@ func TestCheckAcceptsTheTimeReadInARun(t *testing.T) {
 	fl := workflow.Define("f", func(ctx workflow.Ctx, _ int) (time.Time, error) {
 		return workflow.Run(ctx, "now", func(context.Context) (time.Time, error) { return time.Now(), nil })
 	})
-	b := &errorsOnlyTB{}
+	b := &recordingT{}
 	_, _ = workflowtest.Check(b, fl, 0)
 	if len(b.errs) > 0 {
 		t.Fatal(b.errs)
@@ -84,13 +76,6 @@ func TestReplayWithASignalNobodyWaitsFor(t *testing.T) {
 	}
 }
 
-type logTB struct{ all []string }
-
-func (*logTB) Helper()                     {}
-func (b *logTB) Logf(f string, a ...any)   { b.all = append(b.all, fmt.Sprintf(f, a...)) }
-func (b *logTB) Errorf(f string, a ...any) { b.Logf(f, a...) }
-func (b *logTB) Fatalf(f string, a ...any) { b.Logf(f, a...) }
-
 func TestCheckNamesEqualCalls(t *testing.T) {
 	child := workflow.Define("pay", func(workflow.Ctx, string) (string, error) { return "", nil })
 	fl := workflow.Define("f", func(ctx workflow.Ctx, _ int) (int, error) {
@@ -98,7 +83,7 @@ func TestCheckNamesEqualCalls(t *testing.T) {
 		_, err := workflow.Call(ctx, "pay", child, "a")
 		return 0, err
 	})
-	b := &logTB{}
+	b := &recordingT{}
 	_, _ = workflowtest.Check(b, fl, 0)
 	if !strings.Contains(strings.Join(b.all, " "), "equal") {
 		t.Fatalf("Check says nothing about two equal Calls: %q", b.all)
@@ -125,7 +110,7 @@ func TestCheckListsUnregisteredErrors(t *testing.T) {
 		}
 		return 1, nil
 	})
-	b := &logTB{}
+	b := &recordingT{}
 	if _, err := workflowtest.Check(b, fl, 0, workflowtest.Errors(codes)); err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +136,7 @@ func TestCheckNamesEqualItems(t *testing.T) {
 		_, err = workflow.Wait(ctx, "w", g.Done())
 		return 0, err
 	})
-	b, meant := &logTB{}, &logTB{}
+	b, meant := &recordingT{}, &recordingT{}
 	_, _ = workflowtest.Check(b, fl, 0)
 	_, _ = workflowtest.Check(meant, fl, 0, workflowtest.AllowEqual("pay"))
 	if !strings.Contains(strings.Join(b.all, " "), "1 item(s) equal") || len(meant.all) > 0 {

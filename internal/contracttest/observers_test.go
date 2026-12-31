@@ -41,7 +41,7 @@ func TestObserverThatPanicsOnARecord(t *testing.T) {
 	st := journal.NewMemoryJournal()
 	charges := 0
 	fl := workflow.Define("checkout", func(ctx workflow.Ctx, in string) (string, error) {
-		return workflow.Do(ctx, "charge", funcAct{"charge", func(context.Context, string) (string, error) { charges++; return "paid", nil }}, in)
+		return workflow.Do(ctx, "charge", keyedAct("charge", func(context.Context, string) (string, error) { charges++; return "paid", nil }), in)
 	})
 	var got any
 	func() {

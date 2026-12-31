@@ -57,14 +57,14 @@ func TestAnErrorThatPanics(t *testing.T) {
 	n, befores, afters := 0, 0, 0
 	var firstErr string
 	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
-		return workflow.Do(ctx, "charge", funcAct{"charge", func(context.Context, string) (string, error) {
+		return workflow.Do(ctx, "charge", keyedAct("charge", func(context.Context, string) (string, error) {
 			n++
 			if n == 1 {
 				var e *apiError
 				return "", e
 			}
 			return "paid", nil
-		}}, "x", workflow.Retry(workflow.RetryPolicy{Attempts: 3}))
+		}), "x", workflow.Retry(workflow.RetryPolicy{Attempts: 3}))
 	})
 	h := workflow.Hooks{
 		Before: func(ctx context.Context, _ workflow.CallInfo) context.Context { befores++; return ctx },
@@ -81,38 +81,38 @@ func TestAnErrorThatPanics(t *testing.T) {
 	}
 }
 
-// pvErr panics in the one method named: the methods the core reads an error by.
-type pvErr struct{ which string }
+// panicErr panics in the one method named: the methods the core reads an error by.
+type panicErr struct{ which string }
 
-func (e pvErr) at(m string) {
+func (e panicErr) at(m string) {
 	if e.which == m {
 		boom("err " + m)
 	}
 }
-func (e pvErr) Error() string   { e.at("Error"); return "bad" }
-func (e pvErr) Unwrap() error   { e.at("Unwrap"); return nil }
-func (e pvErr) Is(error) bool   { e.at("Is"); return false }
-func (e pvErr) As(any) bool     { e.at("As"); return false }
-func (e pvErr) Permanent() bool { e.at("Permanent"); return false }
-func (e pvErr) Temporary() bool { e.at("Temporary"); return false }
+func (e panicErr) Error() string   { e.at("Error"); return "bad" }
+func (e panicErr) Unwrap() error   { e.at("Unwrap"); return nil }
+func (e panicErr) Is(error) bool   { e.at("Is"); return false }
+func (e panicErr) As(any) bool     { e.at("As"); return false }
+func (e panicErr) Permanent() bool { e.at("Permanent"); return false }
+func (e panicErr) Temporary() bool { e.at("Temporary"); return false }
 
-var pvMethods = []string{"Error", "Unwrap", "Is", "As", "Permanent"}
+var errMethods = []string{"Error", "Unwrap", "Is", "As", "Permanent"}
 
-// pvVal misbehaves in its own JSON methods: How is "panic", or the method of
+// panicJSON misbehaves in its own JSON methods: How is "panic", or the method of
 // the error it returns that panics. Out is for encoding, In for decoding.
-type pvVal struct{ Out, In string }
+type panicJSON struct{ Out, In string }
 
-func (v pvVal) MarshalJSON() ([]byte, error) {
+func (v panicJSON) MarshalJSON() ([]byte, error) {
 	switch v.Out {
 	case "":
 		return json.Marshal(map[string]string{"In": v.In})
 	case "panic":
 		boom("MarshalJSON")
 	}
-	return nil, pvErr{v.Out}
+	return nil, panicErr{v.Out}
 }
 
-func (v *pvVal) UnmarshalJSON(b []byte) error {
+func (v *panicJSON) UnmarshalJSON(b []byte) error {
 	var m map[string]string
 	if err := json.Unmarshal(b, &m); err != nil {
 		return err
@@ -123,44 +123,33 @@ func (v *pvVal) UnmarshalJSON(b []byte) error {
 	case "panic":
 		boom("UnmarshalJSON")
 	}
-	return pvErr{v.In}
+	return panicErr{v.In}
 }
 
-type pvText struct{}
+type panicText struct{}
 
-func (pvText) MarshalText() ([]byte, error) { boom("MarshalText"); return nil, nil }
+func (panicText) MarshalText() ([]byte, error) { boom("MarshalText"); return nil, nil }
 
-type pvZeroer struct{ N int }
+type panicZeroer struct{ N int }
 
-func (pvZeroer) IsZero() bool { boom("IsZero"); return false }
+func (panicZeroer) IsZero() bool { boom("IsZero"); return false }
 
-type pvZero struct {
-	Z pvZeroer `json:",omitzero"`
+type panicZero struct {
+	Z panicZeroer `json:",omitzero"`
 }
 
-// pvPanic is a panic value whose own Error method panics with itself.
-type pvPanic struct{}
+// selfPanic is a panic value whose own Error method panics with itself.
+type selfPanic struct{}
 
-func (p pvPanic) Error() string { panic(p) }
-
-type pvAct[In, Out any] struct {
-	fn func(context.Context, In) (Out, error)
-}
-
-func (pvAct[In, Out]) Name() string                                { return "act" }
-func (a pvAct[In, Out]) Run(c context.Context, in In) (Out, error) { return a.fn(c, in) }
-
-func pvEcho[T any]() pvAct[T, T] {
-	return pvAct[T, T]{func(_ context.Context, in T) (T, error) { return in, nil }}
-}
+func (p selfPanic) Error() string { panic(p) }
 
 func allBooms() (n int64) {
 	booms.Range(func(k, _ any) bool { n += boomed(k.(string)); return true })
 	return n
 }
 
-// pvRun is one run of a row: what came back, and what the store kept.
-type pvRun struct {
+// flowEnd is one run of a row: what came back, and what the store kept.
+type flowEnd struct {
 	out           string
 	err           error
 	raised        any
@@ -169,12 +158,12 @@ type pvRun struct {
 	st            journal.InlineStore
 }
 
-func pvInline(fl workflow.Flow[string, string], opts ...workflow.InlineOption) (r pvRun) {
+func runOnce(fl workflow.Flow[string, string], opts ...workflow.InlineOption) (r flowEnd) {
 	r.st = journal.NewMemoryJournal()
-	return pvAgain(r.st, fl, opts...)
+	return runOn(r.st, fl, opts...)
 }
 
-func pvAgain(st journal.InlineStore, fl workflow.Flow[string, string], opts ...workflow.InlineOption) (r pvRun) {
+func runOn(st journal.InlineStore, fl workflow.Flow[string, string], opts ...workflow.InlineOption) (r flowEnd) {
 	r.st = st
 	h := workflow.Hook(workflow.Hooks{
 		Before: func(c context.Context, _ workflow.CallInfo) context.Context { r.before++; return c },
@@ -190,7 +179,7 @@ func pvAgain(st journal.InlineStore, fl workflow.Flow[string, string], opts ...w
 
 // clean fails when a panic reached the caller, a record or the run is left
 // running, or a try did not get its one After.
-func (r pvRun) clean(t *testing.T) pvRun {
+func (r flowEnd) clean(t *testing.T) flowEnd {
 	t.Helper()
 	if r.raised != nil {
 		t.Fatalf("a panic reached the caller: %v", r.raised)
@@ -198,7 +187,7 @@ func (r pvRun) clean(t *testing.T) pvRun {
 	return r.settled(t)
 }
 
-func (r pvRun) settled(t *testing.T) pvRun {
+func (r flowEnd) settled(t *testing.T) flowEnd {
 	t.Helper()
 	if r.view.Status == journal.RunRunning {
 		t.Fatalf("the run is left running")
@@ -216,7 +205,7 @@ func (r pvRun) settled(t *testing.T) pvRun {
 
 func firstLine(err error) string { s, _, _ := strings.Cut(fmt.Sprint(err), "\n"); return s }
 
-func (r pvRun) ends(t *testing.T, want journal.RunStatus, is error) {
+func (r flowEnd) ends(t *testing.T, want journal.RunStatus, is error) {
 	t.Helper()
 	r.clean(t)
 	if r.view.Status != want || is != nil && !errors.Is(r.err, is) {
@@ -224,7 +213,7 @@ func (r pvRun) ends(t *testing.T, want journal.RunStatus, is error) {
 	}
 }
 
-func pvBody(body func(workflow.Ctx) (string, error), opts ...workflow.DefineOption) workflow.Flow[string, string] {
+func bodyFlow(body func(workflow.Ctx) (string, error), opts ...workflow.DefineOption) workflow.Flow[string, string] {
 	return workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) { return body(ctx) }, opts...)
 }
 
@@ -242,68 +231,68 @@ func refused(t *testing.T, name string, is error, fn func() error) {
 }
 
 type (
-	pvTyped struct{ N int }
-	pvEnc   struct{ N int }
-	pvSent  struct{}
-	pvWrap  struct{}
+	typedErr      struct{ N int }
+	encodeErr     struct{ N int }
+	sentinelErr   struct{}
+	wrapsSentinel struct{}
 )
 
-func (pvTyped) Error() string               { return "typed" }
-func (*pvTyped) UnmarshalJSON([]byte) error { boom("typed UnmarshalJSON"); return nil }
-func (pvEnc) Error() string                 { return "enc" }
-func (pvEnc) MarshalJSON() ([]byte, error)  { boom("enc MarshalJSON"); return nil, nil }
-func (pvSent) Error() string                { return "sentinel" }
-func (pvSent) Is(error) bool                { boom("sentinel Is"); return false }
+func (typedErr) Error() string                 { return "typed" }
+func (*typedErr) UnmarshalJSON([]byte) error   { boom("typed UnmarshalJSON"); return nil }
+func (encodeErr) Error() string                { return "enc" }
+func (encodeErr) MarshalJSON() ([]byte, error) { boom("enc MarshalJSON"); return nil, nil }
+func (sentinelErr) Error() string              { return "sentinel" }
+func (sentinelErr) Is(error) bool              { boom("sentinel Is"); return false }
 
-// pvWrap matches the sentinel by type, without comparing it.
-func (pvWrap) Error() string        { return "wrapped" }
-func (pvWrap) Is(target error) bool { _, ok := target.(pvSent); return ok }
+// wrapsSentinel matches the sentinel by type, without comparing it.
+func (wrapsSentinel) Error() string        { return "wrapped" }
+func (wrapsSentinel) Is(target error) bool { _, ok := target.(sentinelErr); return ok }
 
-// pvHost is host code whose error misbehaves.
-type pvHost struct {
+// panicErrStore is host code whose error misbehaves.
+type panicErrStore struct {
 	journal.InlineStore
 	key   string
 	which string
 }
 
-func (h pvHost) Put(c context.Context, run journal.RunID, l journal.Lease, recs ...journal.Record) error {
+func (h panicErrStore) Put(c context.Context, run journal.RunID, l journal.Lease, recs ...journal.Record) error {
 	if recs[0].Key == h.key && recs[0].Status == journal.StatusDone {
-		return pvErr{h.which}
+		return panicErr{h.which}
 	}
 	return h.InlineStore.Put(c, run, l, recs...)
 }
 
-type pvCodec struct{ which string }
+type panicErrCodec struct{ which string }
 
-func (pvCodec) Name() string { return "pv" }
-func (c pvCodec) Marshal(_ context.Context, i workflow.CodecInfo, v any) ([]byte, error) {
+func (panicErrCodec) Name() string { return "misbehaves" }
+func (c panicErrCodec) Marshal(_ context.Context, i workflow.CodecInfo, v any) ([]byte, error) {
 	if i.Key == "d#0" && i.Payload == journal.PayloadOutput {
-		return nil, pvErr(c)
+		return nil, panicErr(c)
 	}
 	return json.Marshal(v)
 }
-func (pvCodec) Unmarshal(_ context.Context, _ workflow.CodecInfo, b []byte, v any) error {
+func (panicErrCodec) Unmarshal(_ context.Context, _ workflow.CodecInfo, b []byte, v any) error {
 	return json.Unmarshal(b, v)
 }
 
-// pvCancels is a codec during whose work the run's ctx is cancelled.
-type pvCancels struct {
-	pvCodec
+// cancellingCodec is a codec during whose work the run's ctx is cancelled.
+type cancellingCodec struct {
+	panicErrCodec
 	cancel context.CancelCauseFunc
 	how    string
 }
 
-func (c pvCancels) Marshal(ctx context.Context, i workflow.CodecInfo, v any) ([]byte, error) {
+func (c cancellingCodec) Marshal(ctx context.Context, i workflow.CodecInfo, v any) ([]byte, error) {
 	if i.Key == "d#0" {
-		c.cancel(pvErr{c.how})
+		c.cancel(panicErr{c.how})
 		return nil, errors.New("stopped")
 	}
-	return c.pvCodec.Marshal(ctx, i, v)
+	return c.panicErrCodec.Marshal(ctx, i, v)
 }
 
-type pvEqual struct{ N int }
+type panicEqual struct{ N int }
 
-func (pvEqual) Equal(pvEqual) bool { boom("Equal"); return false }
+func (panicEqual) Equal(panicEqual) bool { boom("Equal"); return false }
 
 // One row per place the core runs app or host code on a value or an error
 // (design 4.6). In each, the
@@ -311,7 +300,7 @@ func (pvEqual) Equal(pvEqual) bool { boom("Equal"); return false }
 // reaches the caller, nothing is left running, every try has its one After,
 // and the run ends as the list says.
 func TestNoAppCodePanicEscapes(t *testing.T) {
-	hows := append([]string{"panic"}, pvMethods...)
+	hows := append([]string{"panic"}, errMethods...)
 	each := func(fn func(t *testing.T, how string)) func(*testing.T) {
 		return func(t *testing.T) {
 			for _, how := range hows {
@@ -324,20 +313,20 @@ func TestNoAppCodePanicEscapes(t *testing.T) {
 			}
 		}
 	}
-	echo := workflow.Define("kid", func(_ workflow.Ctx, in pvVal) (string, error) { return "ok", nil })
-	sig := workflow.NewSignal[pvVal]("s")
+	echo := workflow.Define("kid", func(_ workflow.Ctx, in panicJSON) (string, error) { return "ok", nil })
+	sig := workflow.NewSignal[panicJSON]("s")
 	rows := map[string]func(*testing.T){
 		"encode/input of Do, Call, Spawn, ContinueAsNew, Event": each(func(t *testing.T, how string) {
-			bad := pvVal{Out: how}
-			var self workflow.Flow[pvVal, string]
+			bad := panicJSON{Out: how}
+			var self workflow.Flow[panicJSON, string]
 			for name, body := range map[string]func(workflow.Ctx) (string, error){
 				"do": func(c workflow.Ctx) (string, error) {
-					_, err := workflow.Do(c, "d", pvEcho[pvVal](), bad)
+					_, err := workflow.Do(c, "d", echoAct[panicJSON]("act"), bad)
 					return "", err
 				},
 				"call": func(c workflow.Ctx) (string, error) { return workflow.Call(c, "d", echo, bad) },
 				"spawn": func(c workflow.Ctx) (string, error) {
-					_, err := workflow.Spawn(c, "d", echo, []pvVal{bad})
+					_, err := workflow.Spawn(c, "d", echo, []panicJSON{bad})
 					return "", err
 				},
 				"next": func(c workflow.Ctx) (string, error) { return "", self.ContinueAsNew(c, bad) },
@@ -345,18 +334,18 @@ func TestNoAppCodePanicEscapes(t *testing.T) {
 					return "", workflow.Event(c, "e", "m", workflow.Attrs(slog.Any("v", bad)))
 				},
 			} {
-				self = workflow.Ref[pvVal, string]("f")
-				r := pvInline(pvBody(body)).clean(t)
+				self = workflow.Ref[panicJSON, string]("f")
+				r := runOnce(bodyFlow(body)).clean(t)
 				if r.view.Status != journal.RunFailed || !errors.Is(r.err, workflow.ErrMisuse) {
 					t.Errorf("%s: %s, %s", name, r.view.Status, firstLine(r.err))
 				}
 			}
 		}),
 		"encode/input of Start, Send, WithSignal, Schedule, RunInline": each(func(t *testing.T, how string) {
-			bad, h := pvVal{Out: how}, newHost()
+			bad, h := panicJSON{Out: how}, newHost()
 			refused(t, "Start", workflow.ErrMisuse, func() error { _, err := echo.Start(bg, h, bad); return err })
 			refused(t, "Send", workflow.ErrMisuse, func() error { return workflow.Send(bg, h, workflow.RunRef{ID: "r"}, sig, bad) })
-			refused(t, "WithSignal", workflow.ErrMisuse, func() error { _, err := echo.Start(bg, h, pvVal{}, workflow.WithSignal(sig, bad)); return err })
+			refused(t, "WithSignal", workflow.ErrMisuse, func() error { _, err := echo.Start(bg, h, panicJSON{}, workflow.WithSignal(sig, bad)); return err })
 			refused(t, "Schedule", workflow.ErrMisuse, func() error { return workflow.Schedule(echo, "n", cron.Spec{Expr: "* * * * *"}, bad).Err() })
 			refused(t, "RunInline", workflow.ErrMisuse, func() error { _, err := workflow.RunInline(bg, echo, bad); return err })
 			if len(h.starts)+len(h.deliveries) != 0 {
@@ -364,8 +353,8 @@ func TestNoAppCodePanicEscapes(t *testing.T) {
 			}
 		}),
 		"encode/MarshalText and IsZero": func(t *testing.T) {
-			for _, v := range []any{pvText{}, pvZero{}, &pvZero{}} {
-				r := pvInline(pvBody(func(c workflow.Ctx) (string, error) {
+			for _, v := range []any{panicText{}, panicZero{}, &panicZero{}} {
+				r := runOnce(bodyFlow(func(c workflow.Ctx) (string, error) {
 					_, err := workflow.Run(c, "d", func(context.Context) (any, error) { return v, nil })
 					if err == nil {
 						return "", errors.New("saved")
@@ -379,8 +368,8 @@ func TestNoAppCodePanicEscapes(t *testing.T) {
 		},
 		"encode/a call's result": each(func(t *testing.T, how string) {
 			ran := 0
-			r := pvInline(pvBody(func(c workflow.Ctx) (string, error) {
-				_, err := workflow.Do(c, "d", pvAct[string, pvVal]{func(context.Context, string) (pvVal, error) { ran++; return pvVal{Out: how}, nil }}, "x",
+			r := runOnce(bodyFlow(func(c workflow.Ctx) (string, error) {
+				_, err := workflow.Do(c, "d", plainAct("act", func(context.Context, string) (panicJSON, error) { ran++; return panicJSON{Out: how}, nil }), "x",
 					workflow.Retry(workflow.RetryPolicy{Attempts: 3}))
 				var ce *workflow.CallError
 				if !errors.As(err, &ce) || ce.Call() != "d#0" {
@@ -398,12 +387,12 @@ func TestNoAppCodePanicEscapes(t *testing.T) {
 			for name, first := range map[string]func(workflow.Ctx) error{
 				"job": func(workflow.Ctx) error { return nil },
 				"flow": func(c workflow.Ctx) error {
-					_, err := workflow.Do(c, "d", pvEcho[string](), "x")
+					_, err := workflow.Do(c, "d", echoAct[string]("act"), "x")
 					return err
 				},
 			} {
 				n = 0
-				fl := workflow.Define("f", func(c workflow.Ctx, _ string) (pvVal, error) { n++; return pvVal{Out: how}, first(c) }, workflow.JobRetry(workflow.RetryPolicy{Attempts: 3}))
+				fl := workflow.Define("f", func(c workflow.Ctx, _ string) (panicJSON, error) { n++; return panicJSON{Out: how}, first(c) }, workflow.JobRetry(workflow.RetryPolicy{Attempts: 3}))
 				st := journal.NewMemoryJournal()
 				_, err := workflow.RunInline(bg, fl, "x", workflow.Store(st), workflow.RunIDOf("r"))
 				v, _ := st.View(bg, "r")
@@ -414,17 +403,20 @@ func TestNoAppCodePanicEscapes(t *testing.T) {
 		}),
 		"encode/Progress": each(func(t *testing.T, how string) {
 			var perr error
-			r := pvInline(pvBody(func(c workflow.Ctx) (string, error) { perr = workflow.Progress(c, pvVal{Out: how}); return "ok", nil }))
+			r := runOnce(bodyFlow(func(c workflow.Ctx) (string, error) {
+				perr = workflow.Progress(c, panicJSON{Out: how})
+				return "ok", nil
+			}))
 			if r.ends(t, journal.RunDone, nil); perr == nil {
 				t.Fatal("Progress took it")
 			}
 		}),
 		"encode/a registered error type": func(t *testing.T) {
 			codes := workflow.NewErrorCodes()
-			if err := workflow.RegisterErrorType[pvEnc](codes, "rev/e"); err != nil {
+			if err := workflow.RegisterErrorType[encodeErr](codes, "rev/e"); err != nil {
 				t.Fatal(err)
 			}
-			r := pvInline(pvBody(func(workflow.Ctx) (string, error) { return "", pvEnc{1} }), workflow.WithErrors(codes))
+			r := runOnce(bodyFlow(func(workflow.Ctx) (string, error) { return "", encodeErr{1} }), workflow.WithErrors(codes))
 			r.ends(t, journal.RunFailed, nil)
 			var re *workflow.RunError
 			if !errors.As(r.err, &re) || re.Code != "rev/e" {
@@ -432,7 +424,7 @@ func TestNoAppCodePanicEscapes(t *testing.T) {
 			}
 		},
 		"decode/the run's input": each(func(t *testing.T, how string) {
-			in := pvVal{In: how}
+			in := panicJSON{In: how}
 			st := journal.NewMemoryJournal()
 			refused(t, "RunInline", workflow.ErrChanged, func() error {
 				_, err := workflow.RunInline(bg, echo, in, workflow.Store(st), workflow.RunIDOf("r"))
@@ -444,19 +436,19 @@ func TestNoAppCodePanicEscapes(t *testing.T) {
 			b, _ := json.Marshal(in)
 			refused(t, "CheckInput", workflow.ErrDecode, func() error { return echo.CheckInput(b) })
 			refused(t, "LimitKeys", workflow.ErrDecode, func() error {
-				_, err := echo.LimitBy(1, func(pvVal) string { return "k" }).LimitKeys(b)
+				_, err := echo.LimitBy(1, func(panicJSON) string { return "k" }).LimitKeys(b)
 				return err
 			})
 		}),
 		"decode/an action's own input": each(func(t *testing.T, how string) {
-			pvInline(pvBody(func(c workflow.Ctx) (string, error) {
-				_, err := workflow.Do(c, "d", pvEcho[pvVal](), pvVal{In: how})
+			runOnce(bodyFlow(func(c workflow.Ctx) (string, error) {
+				_, err := workflow.Do(c, "d", echoAct[panicJSON]("act"), panicJSON{In: how})
 				return "", err
 			})).ends(t, journal.RunFailed, workflow.ErrMisuse)
 		}),
 		"decode/a saved result": each(func(t *testing.T, how string) {
-			r := pvInline(pvBody(func(c workflow.Ctx) (string, error) {
-				_, err := workflow.Run(c, "d", func(context.Context) (pvVal, error) { return pvVal{In: how}, nil })
+			r := runOnce(bodyFlow(func(c workflow.Ctx) (string, error) {
+				_, err := workflow.Run(c, "d", func(context.Context) (panicJSON, error) { return panicJSON{In: how}, nil })
 				return "", err
 			}))
 			r.ends(t, journal.RunChanged, workflow.ErrChanged)
@@ -465,49 +457,49 @@ func TestNoAppCodePanicEscapes(t *testing.T) {
 			}
 		}),
 		"decode/a child's result": each(func(t *testing.T, how string) {
-			kid := workflow.Define("kid", func(workflow.Ctx, string) (pvVal, error) { return pvVal{In: how}, nil })
-			r := pvInline(pvBody(func(c workflow.Ctx) (string, error) { _, err := workflow.Call(c, "d", kid, "x"); return "", err }))
+			kid := workflow.Define("kid", func(workflow.Ctx, string) (panicJSON, error) { return panicJSON{In: how}, nil })
+			r := runOnce(bodyFlow(func(c workflow.Ctx) (string, error) { _, err := workflow.Call(c, "d", kid, "x"); return "", err }))
 			if r.raised != nil || !errors.Is(r.err, workflow.ErrChanged) || r.view.Status != journal.RunChanged || r.view.Records[0].Status != journal.StatusWaiting {
 				t.Fatalf("raised %v, %s, run %s, record %s", r.raised, firstLine(r.err), r.view.Status, r.view.Records[0].Status)
 			}
 		}),
 		"decode/a signal": each(func(t *testing.T, how string) {
-			fl := pvBody(func(c workflow.Ctx) (string, error) { _, err := workflow.Wait(c, "w", sig); return "ok", err }, workflow.Accepts(sig))
-			b, _ := json.Marshal(pvVal{In: how})
+			fl := bodyFlow(func(c workflow.Ctx) (string, error) { _, err := workflow.Wait(c, "w", sig); return "ok", err }, workflow.Accepts(sig))
+			b, _ := json.Marshal(panicJSON{In: how})
 			refused(t, "CheckSignal", workflow.ErrDecode, func() error { return fl.CheckSignal("s", b) })
-			r := pvInline(fl)
+			r := runOnce(fl)
 			if !errors.Is(r.err, workflow.ErrWaiting) {
 				t.Fatal(r.err)
 			}
 			if _, err := r.st.Deliver(bg, "r", journal.Record{ID: "s", Output: b, Codec: journal.JSONCodec, At: time.Now().Add(-time.Second)}); err != nil {
 				t.Fatal(err)
 			}
-			pvAgain(r.st, fl).ends(t, journal.RunChanged, workflow.ErrChanged)
+			runOn(r.st, fl).ends(t, journal.RunChanged, workflow.ErrChanged)
 		}),
 		"decode/the output for the caller": each(func(t *testing.T, how string) {
-			fl := workflow.Define("f", func(workflow.Ctx, string) (pvVal, error) { return pvVal{In: how}, nil })
+			fl := workflow.Define("f", func(workflow.Ctx, string) (panicJSON, error) { return panicJSON{In: how}, nil })
 			refused(t, "RunInline", workflow.ErrDecode, func() error { _, err := workflow.RunInline(bg, fl, "x"); return err })
 			h := newHost()
-			b, _ := json.Marshal(pvVal{In: how})
+			b, _ := json.Marshal(panicJSON{In: how})
 			h.outcome = workflow.Outcome{Status: workflow.StatusDone, Output: b}
 			refused(t, "Result", workflow.ErrDecode, func() error { _, err := fl.Attach(h, workflow.RunRef{ID: "r"}).Result(bg); return err })
 		}),
 		"decode/a registered error type": func(t *testing.T) {
 			codes := workflow.NewErrorCodes()
-			if err := workflow.RegisterErrorType[pvTyped](codes, "rev/t"); err != nil {
+			if err := workflow.RegisterErrorType[typedErr](codes, "rev/t"); err != nil {
 				t.Fatal(err)
 			}
-			pvRebuilt(t, codes, pvTyped{1})
+			checkRebuilt(t, codes, typedErr{1})
 		},
 		"match/a registered sentinel": func(t *testing.T) {
-			pvRebuilt(t, workflow.NewErrorCodes().MustRegister("rev/s", pvSent{}), pvWrap{})
+			checkRebuilt(t, workflow.NewErrorCodes().MustRegister("rev/s", sentinelErr{}), wrapsSentinel{})
 		},
 		"error/the cancel's cause": func(t *testing.T) {
-			for _, how := range pvMethods {
+			for _, how := range errMethods {
 				ctx, cancel := context.WithCancelCause(bg)
 				st, afters := journal.NewMemoryJournal(), 0
-				fl := pvBody(func(c workflow.Ctx) (string, error) {
-					return workflow.Do(c, "d", funcAct{"a", func(context.Context, string) (string, error) { cancel(pvErr{how}); return "", errors.New("e") }}, "x")
+				fl := bodyFlow(func(c workflow.Ctx) (string, error) {
+					return workflow.Do(c, "d", keyedAct("a", func(context.Context, string) (string, error) { cancel(panicErr{how}); return "", errors.New("e") }), "x")
 				})
 				func() {
 					defer func() {
@@ -527,7 +519,7 @@ func TestNoAppCodePanicEscapes(t *testing.T) {
 				// pass through the Starter.
 				ctx, cancel = context.WithCancelCause(bg)
 				kid := workflow.Define("kid", func(c workflow.Ctx, _ string) (string, error) {
-					return workflow.Do(c, "d", funcAct{"a", func(context.Context, string) (string, error) { cancel(pvErr{how}); return "", errors.New("e") }}, "x")
+					return workflow.Do(c, "d", keyedAct("a", func(context.Context, string) (string, error) { cancel(panicErr{how}); return "", errors.New("e") }), "x")
 				})
 				family := journal.NewMemoryJournal()
 				func() {
@@ -536,7 +528,7 @@ func TestNoAppCodePanicEscapes(t *testing.T) {
 							t.Errorf("%s, in a child: a panic reached the caller: %v", how, v)
 						}
 					}()
-					_, _ = workflow.RunInline(ctx, pvBody(func(c workflow.Ctx) (string, error) { return workflow.Call(c, "k", kid, "x") }), "x", workflow.Store(family), workflow.RunIDOf("r"))
+					_, _ = workflow.RunInline(ctx, bodyFlow(func(c workflow.Ctx) (string, error) { return workflow.Call(c, "k", kid, "x") }), "x", workflow.Store(family), workflow.RunIDOf("r"))
 				}()
 				if v, _ := family.View(bg, "r"); v.Status != journal.RunQueued {
 					t.Errorf("%s, in a child: the parent is %s", how, v.Status)
@@ -544,7 +536,7 @@ func TestNoAppCodePanicEscapes(t *testing.T) {
 				// The same cancel while the codec seals the input: the core reads the
 				// cause on the body's own goroutine.
 				ctx, cancel = context.WithCancelCause(bg)
-				sealing := journal.WithCodec(journal.NewMemoryJournal(), pvCancels{cancel: cancel, how: how})
+				sealing := journal.WithCodec(journal.NewMemoryJournal(), cancellingCodec{cancel: cancel, how: how})
 				func() {
 					defer func() {
 						if v := recover(); v != nil {
@@ -559,13 +551,13 @@ func TestNoAppCodePanicEscapes(t *testing.T) {
 			}
 		},
 		"host/an error of the store or the codec": func(t *testing.T) {
-			for _, how := range append([]string{"Temporary"}, pvMethods...) {
-				fl := pvBody(func(c workflow.Ctx) (string, error) { return workflow.Do(c, "d", pvEcho[string](), "x") })
+			for _, how := range append([]string{"Temporary"}, errMethods...) {
+				fl := bodyFlow(func(c workflow.Ctx) (string, error) { return workflow.Do(c, "d", echoAct[string]("act"), "x") })
 				mem := journal.NewMemoryJournal()
 				for name, st := range map[string]journal.InlineStore{
-					"store": pvHost{journal.NewMemoryJournal(), "d#0", how}, "codec": journal.WithCodec(mem, pvCodec{how}),
+					"store": panicErrStore{journal.NewMemoryJournal(), "d#0", how}, "codec": journal.WithCodec(mem, panicErrCodec{how}),
 				} {
-					r := pvAgain(st, fl)
+					r := runOn(st, fl)
 					// A bug of the host: the run is given back with its call to run
 					// again, and the host sees its panic (4.4).
 					if r.raised == nil || r.view.Status != journal.RunQueued || r.before != r.after {
@@ -573,15 +565,15 @@ func TestNoAppCodePanicEscapes(t *testing.T) {
 					}
 				}
 				// Once the codec works, the same run goes on.
-				if r := pvAgain(journal.WithCodec(mem, pvCodec{"none"}), fl); r.out != "" && r.out != "x" || r.raised != nil {
+				if r := runOn(journal.WithCodec(mem, panicErrCodec{"none"}), fl); r.out != "" && r.out != "x" || r.raised != nil {
 					t.Errorf("%s, again: %q %s %v", how, r.out, firstLine(r.err), r.raised)
 				}
 			}
 		},
 		"text/a panic value that panics": func(t *testing.T) {
-			bad := func() (string, error) { boomQuiet("panic value"); panic(pvPanic{}) }
-			r := pvInline(pvBody(func(c workflow.Ctx) (string, error) {
-				_, err := workflow.Do(c, "d", funcAct{"a", func(context.Context, string) (string, error) { return bad() }}, "x")
+			bad := func() (string, error) { boomQuiet("panic value"); panic(selfPanic{}) }
+			r := runOnce(bodyFlow(func(c workflow.Ctx) (string, error) {
+				_, err := workflow.Do(c, "d", keyedAct("a", func(context.Context, string) (string, error) { return bad() }), "x")
 				if err == nil {
 					return "", errors.New("no error")
 				}
@@ -590,12 +582,12 @@ func TestNoAppCodePanicEscapes(t *testing.T) {
 			r.ends(t, journal.RunFailed, nil)
 		},
 		"limit/a key function": func(t *testing.T) {
-			fl := pvBody(func(workflow.Ctx) (string, error) { return "", nil }).LimitBy(1, func(string) string { boom("key"); return "" })
+			fl := bodyFlow(func(workflow.Ctx) (string, error) { return "", nil }).LimitBy(1, func(string) string { boom("key"); return "" })
 			refused(t, "LimitKeys", workflow.ErrMisuse, func() error { _, err := fl.LimitKeys([]byte(`"x"`)); return err })
 		},
 		"compare/Equal, in tests": func(t *testing.T) {
-			fl := pvBody(func(c workflow.Ctx) (string, error) {
-				v, err := workflow.Do(c, "d", pvEcho[pvEqual](), pvEqual{7})
+			fl := bodyFlow(func(c workflow.Ctx) (string, error) {
+				v, err := workflow.Do(c, "d", echoAct[panicEqual]("act"), panicEqual{7})
 				return fmt.Sprint(v.N), err
 			})
 			if out, err := workflowtest.Check(t, fl, "x"); out != "7" || err != nil {
@@ -619,20 +611,20 @@ func boomQuiet(m string) {
 	boom(m)
 }
 
-// pvRebuilt returns err from a job, a flow's call and a child: each time the
+// checkRebuilt returns err from a job, a flow's call and a child: each time the
 // error is rebuilt from what was saved.
-func pvRebuilt(t *testing.T, codes *workflow.ErrorCodes, bad error) {
+func checkRebuilt(t *testing.T, codes *workflow.ErrorCodes, bad error) {
 	t.Helper()
-	job := pvBody(func(workflow.Ctx) (string, error) { return "", bad })
-	pvInline(job, workflow.WithErrors(codes)).ends(t, journal.RunFailed, nil)
+	job := bodyFlow(func(workflow.Ctx) (string, error) { return "", bad })
+	runOnce(job, workflow.WithErrors(codes)).ends(t, journal.RunFailed, nil)
 	kid := workflow.Define("kid", func(workflow.Ctx, string) (string, error) { return "", bad })
 	for name, call := range map[string]func(workflow.Ctx) (string, error){
 		"child": func(c workflow.Ctx) (string, error) { return workflow.Call(c, "d", kid, "x") },
 		"call": func(c workflow.Ctx) (string, error) {
-			return workflow.Do(c, "d", funcAct{"a", func(context.Context, string) (string, error) { return "", bad }}, "x")
+			return workflow.Do(c, "d", keyedAct("a", func(context.Context, string) (string, error) { return "", bad }), "x")
 		},
 	} {
-		r := pvInline(pvBody(func(c workflow.Ctx) (string, error) {
+		r := runOnce(bodyFlow(func(c workflow.Ctx) (string, error) {
 			if _, err := call(c); err == nil {
 				return "", errors.New("no error")
 			}
@@ -715,14 +707,14 @@ func TestACauseThatPanicsLate(t *testing.T) {
 			left := n
 			ctx, cancel := context.WithCancelCause(bg)
 			st := journal.NewMemoryJournal()
-			fl := pvBody(func(c workflow.Ctx) (string, error) {
-				return workflow.Do(c, "d", funcAct{"a", func(context.Context, string) (string, error) {
+			fl := bodyFlow(func(c workflow.Ctx) (string, error) {
+				return workflow.Do(c, "d", keyedAct("a", func(context.Context, string) (string, error) {
 					cancel(lateErr{&left})
 					if fails {
 						return "", errors.New("e")
 					}
 					return "ok", nil
-				}}, "x")
+				}), "x")
 			})
 			func() {
 				defer func() {
@@ -756,7 +748,7 @@ func TestAClockThatPanicsAfterAFailedJob(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fl := pvBody(func(workflow.Ctx) (string, error) { return "", errors.New("e") })
+	fl := bodyFlow(func(workflow.Ctx) (string, error) { return "", errors.New("e") })
 	res := fl.Pass(bg, journal.PassRequest{Run: "r", Lease: b.Lease, Journal: st, Begun: b, Now: time.Unix(1000, 0),
 		Clock: func(context.Context) (time.Time, error) { panic("clock bug") }})
 	if res.End != journal.PassLost || !strings.HasPrefix(res.Err.Error(), "workflow: host code panicked in the clock: clock bug") {

@@ -107,10 +107,10 @@ func TestAPanicInABranchHasAResetPoint(t *testing.T) {
 func TestAnActionThatEndsItsGoroutine(t *testing.T) {
 	var seen []string
 	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
-		return workflow.Do(ctx, "charge", funcAct{"charge", func(context.Context, string) (string, error) {
+		return workflow.Do(ctx, "charge", keyedAct("charge", func(context.Context, string) (string, error) {
 			runtime.Goexit()
 			return "", nil
-		}}, "x")
+		}), "x")
 	})
 	h := workflow.Hooks{After: func(_ context.Context, _ workflow.CallInfo, r workflow.CallResult) {
 		seen = append(seen, fmt.Sprint(r.Err))

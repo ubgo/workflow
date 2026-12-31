@@ -165,8 +165,8 @@ func TestLiveAndRebuiltCodesMatch(t *testing.T) {
 	if err := workflow.RegisterErrorType[revB](codes, "rev/b"); err != nil {
 		t.Fatal(err)
 	}
-	fails := func(e error) funcAct {
-		return funcAct{"fails", func(context.Context, string) (string, error) { return "", workflow.Permanent(e) }}
+	fails := func(e error) funcAct[string, string] {
+		return keyedAct("fails", func(context.Context, string) (string, error) { return "", workflow.Permanent(e) })
 	}
 	for name, shape := range map[string]func(a, b error) error{
 		"a join":         func(a, b error) error { return errors.Join(a, b) },
@@ -270,11 +270,11 @@ func TestOneErrorOfTwoTypes(t *testing.T) {
 	}
 	var live, rebuilt, saved string
 	fl := workflow.Define("f", func(ctx workflow.Ctx, _ int) (int, error) {
-		_, err := workflow.Do(ctx, "a", funcAct{"both", func(context.Context, string) (string, error) {
+		_, err := workflow.Do(ctx, "a", keyedAct("both", func(context.Context, string) (string, error) {
 			err := workflow.Permanent(errors.Join(revA{1}, revB{2}))
 			live = codes.Code(err)
 			return "", err
-		}}, "x")
+		}), "x")
 		var ce *workflow.CallError
 		if errors.As(err, &ce) {
 			rebuilt, saved = codes.Code(err), ce.Code()
@@ -326,7 +326,7 @@ func TestFailureFieldsMatch(t *testing.T) {
 	if err := workflow.RegisterErrorType[revA](codes, "rev/a"); err != nil {
 		t.Fatal(err)
 	}
-	fails := funcAct{"fails", func(context.Context, string) (string, error) { return "", workflow.Permanent(revA{1}) }}
+	fails := keyedAct("fails", func(context.Context, string) (string, error) { return "", workflow.Permanent(revA{1}) })
 	for name, tc := range map[string]struct {
 		body func(ctx workflow.Ctx) error
 		want failed
@@ -408,7 +408,7 @@ func TestChildFailureFieldsMatch(t *testing.T) {
 	if err := workflow.RegisterErrorType[revA](codes, "rev/a"); err != nil {
 		t.Fatal(err)
 	}
-	fails := funcAct{"fails", func(context.Context, string) (string, error) { return "", workflow.Permanent(revA{1}) }}
+	fails := keyedAct("fails", func(context.Context, string) (string, error) { return "", workflow.Permanent(revA{1}) })
 	child := workflow.Define("child", func(ctx workflow.Ctx, _ int) (int, error) {
 		_, err := workflow.Do(ctx, "charge", fails, "x")
 		return 0, fmt.Errorf("child: %w", err)
@@ -500,17 +500,17 @@ type needsPay struct {
 // was refused for good: the charge was not.
 func TestPermanentFailureOfAnotherRun(t *testing.T) {
 	receipt := workflow.Define("receipt", func(ctx workflow.Ctx, _ string) (string, error) {
-		return workflow.Do(ctx, "mail", funcAct{"mail", func(context.Context, string) (string, error) {
+		return workflow.Do(ctx, "mail", keyedAct("mail", func(context.Context, string) (string, error) {
 			return "", workflow.Permanent(errors.New("bad address"))
-		}}, "x")
+		}), "x")
 	})
 	charges := map[string]bool{} // the provider dedupes by the key
 	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
-		return workflow.Do(ctx, "pay", funcAct{"pay", func(c context.Context, _ string) (string, error) {
+		return workflow.Do(ctx, "pay", keyedAct("pay", func(c context.Context, _ string) (string, error) {
 			k, _ := workflow.CallKey(c)
 			charges[k] = true
 			return workflow.RunInline(c, receipt, "x")
-		}}, "x")
+		}), "x")
 	})
 	st := journal.NewMemoryJournal()
 	_, _ = workflow.RunInline(bg, fl, "x", workflow.Store(st), workflow.RunIDOf("r"))
@@ -599,9 +599,9 @@ func TestTheNextTypeKeepsItsValue(t *testing.T) {
 	}
 	var inBody statusErr
 	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (int, error) {
-		_, err := workflow.Do(ctx, "charge", funcAct{"charge", func(context.Context, string) (string, error) {
+		_, err := workflow.Do(ctx, "charge", keyedAct("charge", func(context.Context, string) (string, error) {
 			return "", workflow.Permanent(errors.Join(secretErr{}, statusErr{402}))
-		}}, "x")
+		}), "x")
 		errors.As(err, &inBody)
 		return 0, err
 	})
@@ -616,9 +616,9 @@ func TestTheNextTypeKeepsItsValue(t *testing.T) {
 // keys inside a RunError are that run's (design 4.6).
 func TestAnotherRunsCallIsNotThisRunsCall(t *testing.T) {
 	inner := workflow.Define("inner", func(ctx workflow.Ctx, _ string) (string, error) {
-		return workflow.Do(ctx, "charge", funcAct{"charge", func(context.Context, string) (string, error) {
+		return workflow.Do(ctx, "charge", keyedAct("charge", func(context.Context, string) (string, error) {
 			return "", workflow.Permanent(errors.New("declined"))
-		}}, "x")
+		}), "x")
 	})
 	outer := workflow.Define("outer", func(ctx workflow.Ctx, in string) (string, error) {
 		_, err := workflow.RunInline(context.Background(), inner, in)

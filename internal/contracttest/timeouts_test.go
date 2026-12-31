@@ -64,15 +64,6 @@ func TestALongComputationIsNamed(t *testing.T) {
 	}
 }
 
-type funcAct struct {
-	name string
-	fn   func(context.Context, string) (string, error)
-}
-
-func (a funcAct) Name() string                                     { return a.name }
-func (a funcAct) Keyed() bool                                      { return true }
-func (a funcAct) Run(c context.Context, in string) (string, error) { return a.fn(c, in) }
-
 var startOf2026 = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
 // Under RunInline a Call's Timeout or the run's Timeout does not reach a grandchild (and the run's Timeout races with a sleeping child).
@@ -82,7 +73,7 @@ func TestATimeoutReachesAGrandchild(t *testing.T) {
 		if err := workflow.Sleep(ctx, "z", 24*time.Hour); err != nil {
 			return "", err
 		}
-		return workflow.Do(ctx, "charge", funcAct{"charge", func(context.Context, string) (string, error) { charged = true; return "", nil }}, in)
+		return workflow.Do(ctx, "charge", keyedAct("charge", func(context.Context, string) (string, error) { charged = true; return "", nil }), in)
 	})
 	child := workflow.Define("child", func(ctx workflow.Ctx, in string) (string, error) { return workflow.Call(ctx, "g", grand, in) })
 	fl := workflow.Define("top", func(ctx workflow.Ctx, in string) (string, error) {
@@ -107,7 +98,7 @@ func TestAParentsTimeoutEndsASleepingChild(t *testing.T) {
 			if err := workflow.Sleep(ctx, "z", 24*time.Hour); err != nil {
 				return "", err
 			}
-			return workflow.Do(ctx, "charge", funcAct{"charge", func(context.Context, string) (string, error) { n++; return "", nil }}, in)
+			return workflow.Do(ctx, "charge", keyedAct("charge", func(context.Context, string) (string, error) { n++; return "", nil }), in)
 		})
 		fl := workflow.Define("top", func(ctx workflow.Ctx, in string) (string, error) { return workflow.Call(ctx, "c", child, in) }, workflow.Timeout(time.Hour))
 		_, _ = workflow.RunInline(bg, fl, "x", workflow.Clock(clock.NewFake(startOf2026)))
@@ -123,13 +114,13 @@ func TestACallIsWaitedForPastTheCallersDeadline(t *testing.T) {
 	for _, d := range []time.Duration{0, time.Hour} {
 		var running atomic.Bool
 		fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
-			return workflow.Do(ctx, "load", funcAct{"load", func(c context.Context, _ string) (string, error) {
+			return workflow.Do(ctx, "load", keyedAct("load", func(c context.Context, _ string) (string, error) {
 				running.Store(true)
 				<-c.Done()
 				outlast(grace) // it goes on for longer than the pass waits for a branch
 				running.Store(false)
 				return "ok", errors.New("x")
-			}}, "x", workflow.Timeout(d))
+			}), "x", workflow.Timeout(d))
 		})
 		ctx, c := context.WithTimeout(bg, 50*time.Millisecond)
 		_, err := workflow.RunInline(ctx, fl, "x", workflow.Store(journal.NewMemoryJournal()), workflow.RunIDOf("r"), workflow.Grace(grace))

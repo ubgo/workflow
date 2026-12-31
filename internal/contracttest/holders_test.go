@@ -22,7 +22,7 @@ func TestADeletedRunIsNotServedFromMemory(t *testing.T) {
 	sig := workflow.NewSignal[string]("go")
 	price := "old price"
 	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
-		p, err := workflow.Do(ctx, "price", funcAct{"price", func(context.Context, string) (string, error) { return price, nil }}, "x")
+		p, err := workflow.Do(ctx, "price", keyedAct("price", func(context.Context, string) (string, error) { return price, nil }), "x")
 		if err != nil {
 			return "", err
 		}

@@ -114,8 +114,8 @@ type openCard struct {
 // accepted; a type json writes field by field is still refused when a field
 // holds a secret (design 4.10).
 func TestACustomMarshalerDecides(t *testing.T) {
-	echo := func(name string) funcAct {
-		return funcAct{name, func(_ context.Context, in string) (string, error) { return in, nil }}
+	echo := func(name string) funcAct[string, string] {
+		return keyedAct(name, func(_ context.Context, in string) (string, error) { return in, nil })
 	}
 	var saved string
 	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
@@ -165,13 +165,14 @@ func TestRunInlineObserverSeesNoPayloadText(t *testing.T) {
 	st := sealingStore(t)
 	sig := workflow.NewSignal[string]("go")
 	was := workflow.Define("sec", func(ctx workflow.Ctx, _ string) (string, error) {
-		if _, err := workflow.Do(ctx, "card", funcAct{"card", func(context.Context, string) (string, error) { return plantedSecret, nil }}, "x"); err != nil {
+		if _, err := workflow.Do(ctx, "card", keyedAct("card", func(context.Context, string) (string, error) { return plantedSecret, nil }), "x"); err != nil {
 			return "", err
 		}
 		return workflow.Wait(ctx, "w", sig)
 	}, workflow.Accepts(sig))
 	now := workflow.Define("sec", func(ctx workflow.Ctx, _ string) (string, error) {
-		if _, err := workflow.Do(ctx, "card", numberAct{}, "x"); err != nil {
+		number := func(context.Context, string) (time.Time, error) { return time.Time{}, nil } // the result has another type now
+		if _, err := workflow.Do(ctx, "card", keyedAct("card", number), "x"); err != nil {
 			return "", err
 		}
 		return workflow.Wait(ctx, "w", sig)
@@ -222,9 +223,9 @@ var errCardDeclined = errors.New("declined")
 func TestAfterSeesTheSavedError(t *testing.T) {
 	codes := workflow.NewErrorCodes().MustRegister("shop/declined", errCardDeclined)
 	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
-		return workflow.Do(ctx, "charge", funcAct{"charge", func(context.Context, string) (string, error) {
+		return workflow.Do(ctx, "charge", keyedAct("charge", func(context.Context, string) (string, error) {
 			return "", workflow.Permanent(fmt.Errorf("%w: %w", errCardDeclined, cardError{Number: plantedSecret}))
-		}}, "x")
+		}), "x")
 	})
 	var got []error
 	h := workflow.Hooks{After: func(_ context.Context, _ workflow.CallInfo, r workflow.CallResult) { got = append(got, r.Err) }}
@@ -242,11 +243,3 @@ func TestAfterSeesTheSavedError(t *testing.T) {
 		t.Fatalf("the saved form lost its code: %v", got[0])
 	}
 }
-
-// numberAct is the card action after its result type changed to a time,
-// whose decoder quotes the value it cannot parse.
-type numberAct struct{}
-
-func (numberAct) Name() string                                   { return "card" }
-func (numberAct) Keyed() bool                                    { return true }
-func (numberAct) Run(context.Context, string) (time.Time, error) { return time.Time{}, nil }

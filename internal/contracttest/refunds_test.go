@@ -70,7 +70,7 @@ func (z *scripted) act(ctx context.Context, id, in string) (string, error) {
 }
 
 func (z *scripted) do(ctx workflow.Ctx, id, in string) (string, error) {
-	return workflow.Do(ctx, id, provider{z.keyed, func(ctx context.Context, in string) (string, error) { return z.act(ctx, id, in) }}, in)
+	return workflow.Do(ctx, id, funcAct[string, string]{"act", z.keyed, func(ctx context.Context, in string) (string, error) { return z.act(ctx, id, in) }}, in)
 }
 
 // step is a read-only step that answers what the script says.

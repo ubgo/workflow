@@ -92,9 +92,9 @@ func TestJitterOfTheLongestDelay(t *testing.T) {
 func TestASnoozeThatDoesNotFitIsAFailure(t *testing.T) {
 	codes := workflow.NewErrorCodes()
 	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
-		return workflow.Do(ctx, "charge", funcAct{"charge", func(context.Context, string) (string, error) {
+		return workflow.Do(ctx, "charge", keyedAct("charge", func(context.Context, string) (string, error) {
 			return "", workflow.Snooze(time.Hour)
-		}}, "x", workflow.Retry(workflow.RetryPolicy{Until: time.Minute}))
+		}), "x", workflow.Retry(workflow.RetryPolicy{Until: time.Minute}))
 	})
 	var seen []workflow.CallResult
 	_, err := workflow.RunInline(bg, fl, "x", workflow.WithErrors(codes), workflow.Hook(workflow.Hooks{After: func(_ context.Context, _ workflow.CallInfo, r workflow.CallResult) {
@@ -117,24 +117,14 @@ func TestAnUnsentCallStaysDefinite(t *testing.T) {
 			p.DelayFor = func(error) (time.Duration, bool) { boom("DelayFor"); return 0, false }
 		}
 		ran := 0
-		r := pvAgain(journal.WithCodec(journal.NewMemoryJournal(), unsealable{}), pvBody(func(c workflow.Ctx) (string, error) {
-			return workflow.Do(c, "d", funcAct{"a", func(context.Context, string) (string, error) { ran++; return "", nil }}, "x", workflow.Retry(p))
+		r := runOn(journal.WithCodec(journal.NewMemoryJournal(), unsealable{}), bodyFlow(func(c workflow.Ctx) (string, error) {
+			return workflow.Do(c, "d", keyedAct("a", func(context.Context, string) (string, error) { ran++; return "", nil }), "x", workflow.Retry(p))
 		}))
 		if rec := r.clean(t).view.Records[0]; rec.Status != journal.StatusFailed || !rec.Definite || ran != 0 || !strings.Contains(rec.Err.Msg, "nothing was sent") {
 			t.Errorf("DelayFor panics %v: ran %d, %s, definite %v, %s", bad, ran, rec.Status, rec.Definite, firstLine(r.err))
 		}
 	}
 }
-
-// tryAct is an action whose tries end as how says.
-type tryAct struct {
-	keyed bool
-	run   func(ctx context.Context) (string, error)
-}
-
-func (tryAct) Name() string                                        { return "try.act" }
-func (a tryAct) Keyed() bool                                       { return a.keyed }
-func (a tryAct) Run(ctx context.Context, _ string) (string, error) { return a.run(ctx) }
 
 // dyingJournal fails every write from when dead is set: the process died.
 type dyingJournal struct {
@@ -205,7 +195,7 @@ func TestEveryWayThreeTriesEnd(t *testing.T) {
 					if asJob {
 						return act(ctx)
 					}
-					return workflow.Do(ctx, "a", tryAct{keyed, act}, in)
+					return workflow.Do(ctx, "a", tryAct(keyed, act), in)
 				}, workflow.Retry(retry), workflow.JobRetry(retry))
 				now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
 				var v journal.View
@@ -275,7 +265,7 @@ func TestAKeyReadFromTheSecondTry(t *testing.T) {
 			if asJob {
 				return act(ctx)
 			}
-			return workflow.Do(ctx, "a", tryAct{false, act}, in)
+			return workflow.Do(ctx, "a", tryAct(false, act), in)
 		}, workflow.Retry(retry), workflow.JobRetry(retry))
 		now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
 		for i := 0; i < 6; i++ {
@@ -304,7 +294,7 @@ func TestAKeyReadFromTheSecondTry(t *testing.T) {
 	}
 }
 
-type readAct struct{ tryAct }
+type readAct struct{ funcAct[string, string] }
 
 func (readAct) ReadOnly() bool { return true }
 
@@ -312,12 +302,12 @@ func (readAct) ReadOnly() bool { return true }
 // whole truth, and a child that only read says so to its parent's record.
 func TestACallThatOnlyReadsIsNeverUnsure(t *testing.T) {
 	st, try := journal.NewMemoryJournal(), 0
-	look := readAct{tryAct{false, func(context.Context) (string, error) {
+	look := readAct{tryAct(false, func(context.Context) (string, error) {
 		if try++; try == 1 {
 			return "", errors.New("lost")
 		}
 		return "", workflow.Permanent(errors.New("no such order"))
-	}}}
+	})}
 	child := workflow.Define("reader", func(ctx workflow.Ctx, in string) (string, error) {
 		return workflow.Do(ctx, "look", look, in, workflow.Retry(workflow.RetryPolicy{Attempts: 3, Initial: time.Nanosecond}))
 	})
@@ -350,7 +340,7 @@ func TestSnoozeIsNoFailure(t *testing.T) {
 	}
 	n := 0
 	fl := workflow.Define("f", func(ctx workflow.Ctx, in string) (string, error) {
-		return workflow.Do(ctx, "a", funcAct{"a", func(context.Context, string) (string, error) {
+		return workflow.Do(ctx, "a", keyedAct("a", func(context.Context, string) (string, error) {
 			n++
 			switch n {
 			case 1:
@@ -359,7 +349,7 @@ func TestSnoozeIsNoFailure(t *testing.T) {
 				return "", errors.New("down")
 			}
 			return in, nil
-		}}, "x", workflow.Retry(workflow.RetryPolicy{Attempts: 3, Initial: time.Second}))
+		}), "x", workflow.Retry(workflow.RetryPolicy{Attempts: 3, Initial: time.Second}))
 	})
 	type seen struct {
 		snoozed bool

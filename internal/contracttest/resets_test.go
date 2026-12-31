@@ -21,11 +21,11 @@ type shop struct {
 	refuse map[string]error
 }
 
-func (s *shop) act(name string) funcAct {
-	return funcAct{name, func(_ context.Context, in string) (string, error) {
+func (s *shop) act(name string) funcAct[string, string] {
+	return keyedAct(name, func(_ context.Context, in string) (string, error) {
 		s.asked++
 		return name + " " + in, s.refuse[name]
-	}}
+	})
 }
 
 // saga charges, books a courier, and gives the money back when none comes.
@@ -175,10 +175,10 @@ func TestInlineAnswersARefusal(t *testing.T) {
 	charges, refunds := map[string]bool{}, map[string]int{}
 	fl := workflow.Define("words", func(ctx workflow.Ctx, _ string) (string, error) {
 		once := workflow.Retry(workflow.RetryPolicy{Attempts: 1})
-		if _, err := workflow.Do(ctx, "charge", tryAct{true, func(ctx context.Context) (string, error) {
+		if _, err := workflow.Do(ctx, "charge", tryAct(true, func(ctx context.Context) (string, error) {
 			charges[callKey(ctx)] = true
 			return "ok", nil
-		}}, "x", once); err != nil {
+		}), "x", once); err != nil {
 			return "", err
 		}
 		ref, _ := workflow.LastCall(ctx)
@@ -188,12 +188,12 @@ func TestInlineAnswersARefusal(t *testing.T) {
 			}
 			return "ok", nil
 		}, once); err != nil {
-			_, uerr := workflow.Do(workflow.Compensating(ctx, ref), "refund", tryAct{true, func(ctx context.Context) (string, error) {
+			_, uerr := workflow.Do(workflow.Compensating(ctx, ref), "refund", tryAct(true, func(ctx context.Context) (string, error) {
 				if refunds[callKey(ctx)]++; refunds[callKey(ctx)] == 1 {
 					return "", errors.New("the reply was lost")
 				}
 				return "ok", nil
-			}}, "x", once)
+			}), "x", once)
 			return "", errors.Join(err, uerr)
 		}
 		return "shipped", nil
@@ -232,13 +232,13 @@ func TestAResetOfARunWhosePassIsRunning(t *testing.T) {
 	in, release := make(chan bool), make(chan bool)
 	var n atomic.Int32
 	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
-		return workflow.Do(ctx, "charge", funcAct{"charge", func(context.Context, string) (string, error) {
+		return workflow.Do(ctx, "charge", keyedAct("charge", func(context.Context, string) (string, error) {
 			if n.Add(1) == 1 {
 				close(in)
 				<-release
 			}
 			return "ok", nil
-		}}, "x")
+		}), "x")
 	})
 	errs := make(chan error)
 	go func() {

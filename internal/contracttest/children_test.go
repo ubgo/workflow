@@ -15,13 +15,6 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// countAct is the action "a" of newer code, whose result is a number.
-type countAct struct{}
-
-func (countAct) Name() string                             { return "a" }
-func (countAct) Keyed() bool                              { return true }
-func (countAct) Run(context.Context, string) (int, error) { return 1, nil }
-
 // A run that stopped on bytes it cannot read matches ErrDecode, and so does
 // every run above it that stopped because of it.
 func TestAChildsDecodeErrorIsItsParents(t *testing.T) {
@@ -36,11 +29,11 @@ func TestAChildsDecodeErrorIsItsParents(t *testing.T) {
 			return workflow.Define("kid", func(ctx workflow.Ctx, in string) (string, error) {
 				switch {
 				case old:
-					_, _ = workflow.Do(ctx, "a", funcAct{"a", echo}, in)
+					_, _ = workflow.Do(ctx, "a", keyedAct("a", echo), in)
 				case c.number:
-					_, _ = workflow.Do(ctx, "a", countAct{}, in)
+					_, _ = workflow.Do(ctx, "a", keyedAct("a", func(context.Context, string) (int, error) { return 1, nil }), in)
 				default:
-					_, _ = workflow.Do(ctx, "b", funcAct{"b", echo}, in)
+					_, _ = workflow.Do(ctx, "b", keyedAct("b", echo), in)
 				}
 				return workflow.Wait(ctx, "w", word)
 			}, workflow.Accepts(word))
@@ -159,7 +152,7 @@ func TestSpawnOfAnotherFlowAfterAReset(t *testing.T) {
 	st := journal.NewMemoryJournal()
 	kid := func(name string) workflow.Flow[string, string] {
 		return workflow.Define(name, func(ctx workflow.Ctx, in string) (string, error) {
-			return workflow.Do(ctx, "a", funcAct{"a", func(_ context.Context, in string) (string, error) { return name + in, nil }}, in)
+			return workflow.Do(ctx, "a", keyedAct("a", func(_ context.Context, in string) (string, error) { return name + in, nil }), in)
 		})
 	}
 	mk := func(k workflow.Flow[string, string], fail bool) workflow.Flow[string, string] {
@@ -207,11 +200,11 @@ func TestSpawnAfterAFailedSpawn(t *testing.T) {
 	sig := workflow.NewSignal[string]("go")
 	charges := map[string]bool{}
 	kid := workflow.Define("kid", func(ctx workflow.Ctx, in string) (string, error) {
-		if _, err := workflow.Do(ctx, "charge", funcAct{"charge", func(c context.Context, _ string) (string, error) {
+		if _, err := workflow.Do(ctx, "charge", keyedAct("charge", func(c context.Context, _ string) (string, error) {
 			k, _ := workflow.CallKey(c)
 			charges[k] = true
 			return "ok", nil
-		}}, in); err != nil {
+		}), in); err != nil {
 			return "", err
 		}
 		return workflow.Wait(ctx, "w", sig)

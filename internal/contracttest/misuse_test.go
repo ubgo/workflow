@@ -24,11 +24,6 @@ type overrides struct{ workflow.Ctx }
 
 func (overrides) Done() <-chan struct{} { return make(chan struct{}) }
 
-type echo struct{ name string }
-
-func (e echo) Name() string                                     { return e.name }
-func (e echo) Run(_ context.Context, in string) (string, error) { return in, nil }
-
 // Every misuse fails the run, whatever the body does with the returned error,
 // and names what went wrong. Each case runs many times: none is a matter of
 // luck.
@@ -60,8 +55,8 @@ func TestMisuseFailsTheRunEveryTime(t *testing.T) {
 			return err
 		}},
 		{"a branch id used twice", "used twice", func(ctx workflow.Ctx) error {
-			a := workflow.Go(ctx, func(c workflow.Ctx) (string, error) { return workflow.Do(c, "x", echo{"e"}, "1") })
-			b := workflow.Go(ctx, func(c workflow.Ctx) (string, error) { return workflow.Do(c, "x", echo{"e"}, "2") })
+			a := workflow.Go(ctx, func(c workflow.Ctx) (string, error) { return workflow.Do(c, "x", echoAct[string]("e"), "1") })
+			b := workflow.Go(ctx, func(c workflow.Ctx) (string, error) { return workflow.Do(c, "x", echoAct[string]("e"), "2") })
 			_, _ = a.Get(ctx)
 			_, err := b.Get(ctx)
 			return err
@@ -90,10 +85,13 @@ func TestMisuseFailsTheRunEveryTime(t *testing.T) {
 			return err
 		}},
 		{"an input that does not encode", "does not encode", func(ctx workflow.Ctx) error {
-			_, err := workflow.Do(ctx, "a", act[chan int]{}, make(chan int))
+			_, err := workflow.Do(ctx, "a", plainAct("act", func(context.Context, chan int) (int, error) { return 0, nil }), make(chan int))
 			return err
 		}},
-		{"a string that is not UTF-8", "not valid UTF-8", func(ctx workflow.Ctx) error { _, err := workflow.Do(ctx, "a", echo{"e"}, "a\xff"); return err }},
+		{"a string that is not UTF-8", "not valid UTF-8", func(ctx workflow.Ctx) error {
+			_, err := workflow.Do(ctx, "a", echoAct[string]("e"), "a\xff")
+			return err
+		}},
 		{"a wrapper that replaces Done", "replaces its Done", func(ctx workflow.Ctx) error { _, err := workflow.Run(overrides{ctx}, "a", one); return err }},
 		{"Start in a flow's body", "not a saved call", func(ctx workflow.Ctx) error {
 			_, _ = workflow.Run(ctx, "a", one)
@@ -173,7 +171,7 @@ func TestMisuseFailsTheRunEveryTime(t *testing.T) {
 			if _, err := workflow.Run(ctx, "a", one); !errors.Is(err, workflow.ErrMisuse) {
 				t.Fatal(err)
 			}
-			if _, err := workflow.Do(ctx, "a", echo{"e"}, ""); !errors.Is(err, workflow.ErrMisuse) {
+			if _, err := workflow.Do(ctx, "a", echoAct[string]("e"), ""); !errors.Is(err, workflow.ErrMisuse) {
 				t.Fatal(err)
 			}
 			if i := workflow.Info(ctx); i.Flow != "" {
@@ -182,11 +180,6 @@ func TestMisuseFailsTheRunEveryTime(t *testing.T) {
 		}
 	})
 }
-
-type act[T any] struct{}
-
-func (act[T]) Name() string                        { return "act" }
-func (act[T]) Run(context.Context, T) (int, error) { return 0, nil }
 
 func inBranch(fn func(workflow.Ctx) error) func(workflow.Ctx) error {
 	return func(ctx workflow.Ctx) error {
@@ -470,7 +463,7 @@ func TestStoreFailureIsNotTheFlows(t *testing.T) {
 func TestHistoryLimit(t *testing.T) {
 	fl := workflow.Define("f", func(ctx workflow.Ctx, _ int) (int, error) {
 		for range 10 {
-			if _, err := workflow.Do(ctx, "a", echo{"e"}, "x"); err != nil {
+			if _, err := workflow.Do(ctx, "a", echoAct[string]("e"), "x"); err != nil {
 				return 0, err
 			}
 		}

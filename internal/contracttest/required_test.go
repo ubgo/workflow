@@ -24,14 +24,9 @@ type moneyResult struct {
 	*EmbeddedMoney
 }
 
-type moneyAct struct{}
-
-func (moneyAct) Name() string                                     { return "z" }
-func (moneyAct) Run(context.Context, string) (moneyResult, error) { return moneyResult{ID: "x"}, nil }
-
 func TestARequiredFieldOfAnEmbeddedStruct(t *testing.T) {
 	fl := workflow.Define("f", func(ctx workflow.Ctx, in string) (string, error) {
-		r, err := workflow.Do(ctx, "a", moneyAct{}, in)
+		r, err := workflow.Do(ctx, "a", plainAct("z", func(context.Context, string) (moneyResult, error) { return moneyResult{ID: "x"}, nil }), in)
 		return r.ID, err
 	})
 	if _, err := workflow.RunInline(context.Background(), fl, "i"); err != nil {
@@ -44,15 +39,10 @@ type selfNode struct {
 	*selfNode        //lint:ignore U1000 a type that embeds itself is the test
 }
 
-type selfNodeAct struct{}
-
-func (selfNodeAct) Name() string                                  { return "n" }
-func (selfNodeAct) Run(context.Context, string) (selfNode, error) { return selfNode{ID: "x"}, nil }
-
 // A struct embedded in itself has no end to walk to.
 func TestAStructEmbeddedInItself(t *testing.T) {
 	fl := workflow.Define("f", func(ctx workflow.Ctx, in string) (string, error) {
-		r, err := workflow.Do(ctx, "a", selfNodeAct{}, in)
+		r, err := workflow.Do(ctx, "a", plainAct("n", func(context.Context, string) (selfNode, error) { return selfNode{ID: "x"}, nil }), in)
 		return r.ID, err
 	})
 	if out, err := workflow.RunInline(bg, fl, "i"); err != nil || out != "x" {
@@ -156,11 +146,11 @@ func TestAnOddTagBesideARequiredField(t *testing.T) {
 	again := workflow.Retry(workflow.RetryPolicy{Attempts: 3})
 	for name, body := range map[string]func(workflow.Ctx) error{
 		"do input": func(c workflow.Ctx) error {
-			_, err := workflow.Do(c, "d", pvAct[oddCard, string]{func(context.Context, oddCard) (string, error) { ran++; return "", nil }}, oddCard{Token: "x"}, again)
+			_, err := workflow.Do(c, "d", plainAct("act", func(context.Context, oddCard) (string, error) { ran++; return "", nil }), oddCard{Token: "x"}, again)
 			return err
 		},
 		"do result": func(c workflow.Ctx) error {
-			_, err := workflow.Do(c, "d", pvAct[string, *oddCard]{func(context.Context, string) (*oddCard, error) { ran++; return nil, nil }}, "x", again)
+			_, err := workflow.Do(c, "d", plainAct("act", func(context.Context, string) (*oddCard, error) { ran++; return nil, nil }), "x", again)
 			return err
 		},
 		"run result": func(c workflow.Ctx) error {
@@ -180,7 +170,7 @@ func TestAnOddTagBesideARequiredField(t *testing.T) {
 		},
 	} {
 		passes := 0
-		r := pvInline(pvBody(func(c workflow.Ctx) (string, error) {
+		r := runOnce(bodyFlow(func(c workflow.Ctx) (string, error) {
 			passes++
 			_ = body(c) // the run fails whatever the body makes of it
 			return "ok", nil
@@ -193,7 +183,7 @@ func TestAnOddTagBesideARequiredField(t *testing.T) {
 	type loose struct {
 		ID string `json:"it's"`
 	}
-	fl := workflow.Define("f", func(c workflow.Ctx, in loose) (loose, error) { return workflow.Do(c, "d", pvEcho[loose](), in) })
+	fl := workflow.Define("f", func(c workflow.Ctx, in loose) (loose, error) { return workflow.Do(c, "d", echoAct[loose]("act"), in) })
 	if out, err := workflow.RunInline(bg, fl, loose{"x"}); err != nil || out.ID != "x" {
 		t.Errorf("%+v %v", out, err)
 	}
@@ -215,17 +205,17 @@ func TestAChangedInputNamesAnOddField(t *testing.T) {
 	}
 	st := journal.WithCodec(journal.NewMemoryJournal(), namedCodec{})
 	region := "eu"
-	fl := pvBody(func(c workflow.Ctx) (string, error) {
-		if _, err := workflow.Do(c, "d", pvAct[in, string]{func(context.Context, in) (string, error) { return "", nil }}, in{Region: region}); err != nil {
+	fl := bodyFlow(func(c workflow.Ctx) (string, error) {
+		if _, err := workflow.Do(c, "d", plainAct("act", func(context.Context, in) (string, error) { return "", nil }), in{Region: region}); err != nil {
 			return "", err
 		}
 		return "", workflow.Sleep(c, "s", time.Hour)
 	})
-	if r := pvAgain(st, fl); !errors.Is(r.err, workflow.ErrWaiting) {
+	if r := runOn(st, fl); !errors.Is(r.err, workflow.ErrWaiting) {
 		t.Fatal(r.err)
 	}
 	region = "us"
-	if r := pvAgain(st, fl); r.err == nil || !strings.Contains(r.err.Error(), "fields région’s") && !strings.Contains(r.err.Error(), "fields Region") {
+	if r := runOn(st, fl); r.err == nil || !strings.Contains(r.err.Error(), "fields région’s") && !strings.Contains(r.err.Error(), "fields Region") {
 		t.Fatalf("%v", r.err)
 	}
 }
