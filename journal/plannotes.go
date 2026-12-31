@@ -163,6 +163,27 @@ func (p *planner) unknownBefore() []string {
 	return out
 }
 
+// noteOnBody says what the newest body of a plain job does once more, which has no
+// PlannedCall: with nothing to dedupe it, or under the new key that NextKey gives it.
+func (p *planner) noteOnBody() []string {
+	now := p.view.stretches()[0]
+	end := now.Trace()
+	switch {
+	case end != BodyDone && end != BodyUnknown:
+		return nil
+	case !now.BodyKeyed:
+		return []string{"the body " + ranWithoutKey}
+	case !p.next[now.BodyKey]:
+		return nil
+	case end == BodyDone:
+		return []string{"the body is done, and NextKey gives it a new key: that does it a second time"}
+	}
+	return []string{"nobody knows whether the body did its work, and NextKey gives it a new key: if it did, that does it a second time"}
+}
+
+// ranWithoutKey is what a plan says of a body that is made again.
+const ranWithoutKey = "ran, saved no call and never read its key: what it did is done again"
+
 // notesOnDone name what the generation's older attempts did that stands, and that the
 // calls of the current attempt do not show: made again without a key or under another
 // one, it happens a second time. Of several tries under one key, or of one call without a
@@ -283,7 +304,7 @@ func (v View) notesOnNoKey(at string) (notes []string) {
 		}
 		if end := g.Trace(); end != "" && end != BodyNo && !g.BodyKeyed {
 			told[g.placeOf("")] = end == BodyDone
-			note("the body%s ran, saved no call and never read its key: what it did is done again", of)
+			note("the body%s "+ranWithoutKey, of)
 		} else if g.Generation > 1 && (end == BodyDone || end == BodyUnknown) {
 			holds = append(holds, "the body of generation "+strconv.Itoa(g.Generation))
 		}

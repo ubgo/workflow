@@ -245,3 +245,58 @@ func TestANoOfAJobSpeaksForOneRequestOnly(t *testing.T) {
 		})
 	}
 }
+
+// A plain job has no saved call, so a plan of its reset lists none. It says all the same
+// that the body charges a second time: without a key, or under the new one that an operator
+// asks for. The bank is what a real one is: it charges once for each key, and every time
+// for no key.
+func TestAPlanSaysThatAJobDoesItsWorkASecondTime(t *testing.T) {
+	const noKey, newKey = "never read its key: what it did is done again", "NextKey gives it a new key"
+	for name, c := range map[string]struct {
+		reads bool     // the body reads its key
+		end   error    // how it ends after the charge
+		next  []string // the NextKey of the operator
+		says  string   // the part of the plan's note, "" for no note
+	}{
+		"done without a key":              {says: noKey},
+		"no answer, without a key":        {end: errLost, says: noKey},
+		"done with a key":                 {reads: true},
+		"no answer, with a key":           {reads: true, end: errLost},
+		"done with a key, a new one":      {reads: true, next: []string{journal.FromBody}, says: newKey},
+		"no answer with a key, a new one": {reads: true, end: errLost, next: []string{journal.FromBody}, says: newKey},
+	} {
+		t.Run(name, func(t *testing.T) {
+			st, charges, byKey := journal.NewMemoryJournal(), 0, map[string]bool{}
+			job := workflow.Define("job", func(ctx workflow.Ctx, _ string) (string, error) {
+				if c.reads {
+					k, _ := workflow.CallKey(ctx)
+					if byKey[k] {
+						return "paid", nil
+					}
+					byKey[k] = true
+				}
+				charges++
+				return "paid", c.end
+			})
+			run := func(more ...workflow.InlineOption) {
+				_, _ = workflow.RunInline(bg, job, "x", append(more, workflow.Store(st), workflow.RunIDOf("j"))...)
+			}
+			run()
+			v, err := st.View(bg, "j")
+			if err != nil {
+				t.Fatal(err)
+			}
+			plan, err := journal.PlanReset(v, journal.ResetRequest{From: journal.FromBody, NextKey: c.next}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			run(workflow.ResetFrom(journal.FromBody), workflow.NextKey(c.next...))
+			if twice := charges == 2; twice != (c.says != "") {
+				t.Fatalf("setting: %d charges", charges)
+			}
+			if said := strings.Join(plan.Notes, "\n"); !strings.Contains(said, c.says) || (c.says == "") != (said == "") {
+				t.Errorf("the reset leaves %d charges, and its plan says %q, want %q", charges, said, c.says)
+			}
+		})
+	}
+}
