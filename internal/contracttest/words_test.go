@@ -1,0 +1,385 @@
+package contracttest
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math/rand"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/journal/journaltest/lives"
+	"github.com/ubgo/workflow/memory"
+	"github.com/ubgo/workflow/undo"
+)
+
+// The random lives of an order hold every word that the library says to a bank that knows
+// the truth: that an error is permanent, "not given back", what Standings yields, what undo
+// names and what the plan of a reset notes. The bodies are random too: plain jobs that do
+// several things, actions with and without a key, actions that pass on the no of another
+// run, and children that leave something. An operator resets the run, prunes its history
+// and undoes it in between. Each group makes stories of its kinds alone, so that a fault
+// of one kind does not hide one of another.
+func TestEveryWordOfRandomOrdersIsTrue(t *testing.T) {
+	for name, c := range map[string]struct {
+		kinds []string
+		jobs  bool
+	}{
+		"plain jobs of several things":      {[]string{stepKeyed, stepChild}, true},
+		"actions without a key":             {[]string{stepUnkeyed, stepRun, stepKeyed}, false},
+		"actions that pass on a no":         {[]string{stepPasses, stepKeyed}, false},
+		"children that leave something":     {[]string{stepKeyed, stepChild, stepChild}, false},
+		"calls whose time is over":          {[]string{stepLate, stepKeyed}, false},
+		"children of actions without a key": {[]string{stepUnkeyed, stepRun, stepChild}, false},
+		"everything beside everything":      {[]string{stepKeyed, stepUnkeyed, stepRun, stepPasses, stepChild, stepLate}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			live := func(t testing.TB, _ journal.InlineStore, _ workflow.RunID, seed int64) lives.Life {
+				return wordsOf(t, seed, c.kinds, c.jobs)
+			}
+			liveMany(t, 2000, 1000, wordStories, live)
+		})
+	}
+}
+
+// wordStories are what some life of each group must have come to.
+var wordStories = []string{
+	"reset", "a pruned generation", "undone in between", "a new generation", "all is clear and nothing stands", "something stands", "undone at the end",
+}
+
+// wordLife is one life of a random order.
+type wordLife struct {
+	*wordBank
+	testing.TB
+	db     *memory.Backend
+	st     journal.InlineStore
+	top    *wordBody
+	saidNo map[string]bool // the runs whose last pass ended with a no of its own, by path
+	fault  string          // the first untrue word
+	how    string
+	count  map[string]int
+}
+
+func wordsOf(t testing.TB, seed int64, kinds []string, jobs bool) lives.Life {
+	r := rand.New(rand.NewSource(seed))
+	w := &wordWriter{r: r, kinds: kinds, jobs: jobs}
+	db := memory.New()
+	m := &wordLife{
+		wordBank: &wordBank{r: r, refunds: map[string]bool{}, lost: map[string]bool{}},
+		TB:       t,
+		db:       db,
+		st:       db.Inline(),
+		top:      w.body(0, 1+r.Intn(2)),
+		saidNo:   map[string]bool{},
+		count:    map[string]int{},
+	}
+	m.top.name = "order"
+	m.say("seed %d: %v", seed, m.top)
+	m.live()
+	life := lives.Life{Log: m.log, Count: m.count}
+	if m.fault != "" {
+		m.count[m.fault]++
+		life.Faults = map[string]string{m.fault: m.how + "\n" + strings.Join(m.log, "\n")}
+	}
+	return life
+}
+
+// lie keeps the first untrue word.
+func (m *wordLife) lie(kind, format string, a ...any) {
+	if m.fault == "" {
+		m.fault, m.how = kind, fmt.Sprintf(format, a...)
+		m.say("UNTRUE: %s: %s", m.fault, m.how)
+	}
+}
+
+func (m *wordLife) view() journal.View {
+	v, err := m.st.View(bg, "o")
+	if err != nil {
+		m.Fatal(err, m.log)
+	}
+	return v
+}
+
+// play is one attempt of the order.
+func (m *wordLife) play(more ...workflow.InlineOption) error {
+	_, err := workflow.RunInline(bg, m.flow(m.top, ""), "", append(more, workflow.Store(m.st), workflow.RunIDOf("o"), workflow.Answers(m.ready))...)
+	m.say("the order ends: %v", err)
+	return err
+}
+
+// ready answers the wait of a later generation, when the ones before may have been pruned.
+func (m *wordLife) ready(context.Context, workflow.Waiting) ([]byte, error) {
+	if m.r.Intn(2) == 0 {
+		m.prune()
+	}
+	return []byte(`"yes"`), nil
+}
+
+func (m *wordLife) live() {
+	m.holdError(m.play())
+	m.holdHistory()
+	for range 4 {
+		if m.fault != "" || m.view().Status != journal.RunFailed {
+			break
+		}
+		switch x := m.r.Intn(10); {
+		case x < 6:
+			m.reset()
+		case x < 8:
+			m.prune()
+		case x < 9:
+			m.undoInBetween()
+		}
+		m.holdHistory()
+	}
+	if m.fault == "" {
+		m.settle()
+	}
+}
+
+// holdError holds what the order says of itself when it fails.
+func (m *wordLife) holdError(err error) {
+	if err == nil {
+		return
+	}
+	stand, own := m.standing(""), err.Error()
+	own = own[strings.LastIndex(own, "\n")+1:] // above it may stand what a child had left, and the order gave back
+	left := strings.Contains(own, "not given back")
+	switch {
+	case workflow.IsPermanent(err) && len(stand) > 0:
+		m.lie("the order says that nothing is left, and a "+stand[0].what+" stands", "%v", err)
+	case m.saidNo[""] && len(stand) > 0 && !left:
+		m.lie("the order does not say what is not given back", "%v", err)
+	case m.unclear || len(stand) > 0 || !m.saidNo[""]: // the error may be that of a child, whose words are of the child
+	case left && strings.Contains(own, "history was deleted"):
+		m.lie("the order says that a pruned generation left something, and it gave all back", "%v", err)
+	case left:
+		m.lie("the order says that something is not given back, and all is", "%v", err)
+	case !workflow.IsPermanent(err):
+		m.lie("the order says no with nothing left, and its error is not permanent", "%v", err)
+	}
+}
+
+// actions are what undo may give back by itself.
+func (m *wordLife) actions() (out []undo.Action) {
+	for _, name := range []string{stepKeyed, stepUnkeyed, stepLate} {
+		a, ok := undo.Undoable[string, string](bankUndo{name, m.wordBank})
+		if !ok {
+			m.Fatal("the charge has no undo")
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+// names are the names of all that undo speaks of.
+func (m *wordLife) names() (names []string, err error) {
+	p, err := undo.Plan(bg, m.st, "o", m.actions())
+	var left *undo.NotCoveredError
+	if errors.As(err, &left) { // it names first what it cannot do, and then the rest
+		names = left.Keys
+		p, err = undo.Plan(bg, m.st, "o", m.actions(), undo.Skip(left.Keys...))
+	}
+	for _, e := range p.Effects {
+		if !e.Undone {
+			names = append(names, e.Key)
+		}
+	}
+	return append(names, p.Passed...), err
+}
+
+// holdHistory holds what Standings and the plan of an undo say to the bank.
+func (m *wordLife) holdHistory() {
+	if m.fault != "" {
+		return
+	}
+	stand := m.standing("")
+	if len(stand) > 0 {
+		m.count["something stands"]++
+	} else if !m.unclear {
+		m.count["all is clear and nothing stands"]++
+	}
+	v := m.view()
+	if v.Generation > 1 {
+		m.count["a new generation"]++
+	}
+	if slices.ContainsFunc(v.Past, func(s journal.Stretch) bool { return s.Pruned != nil }) {
+		m.count["a pruned generation"]++
+	}
+	var all []journal.Standing
+	err := journal.Standings(m.read, "o", func(s journal.Standing) error { all = append(all, s); return nil })
+	if err != nil {
+		m.Fatal(err, m.log)
+	}
+	for _, c := range stand {
+		if !slices.ContainsFunc(all, func(s journal.Standing) bool { return s.Word != journal.UndoneDone && c.isOf(s) }) {
+			m.lie("Standings does not say that a "+c.what+" stands", "charge %d of %s; it says %s", slices.Index(m.charges, c), c.path, wordsOn(all))
+		}
+	}
+	names, err := m.names()
+	if err != nil {
+		if s := m.view().Status; s == journal.RunFailed || s == journal.RunDone {
+			m.lie("undo cannot plan", "%v", err)
+		}
+		return
+	}
+	for _, c := range stand {
+		if !c.isNamed(names) {
+			m.lie("undo does not name a "+c.what+" that stands", "charge %d of %s; it names %v", slices.Index(m.charges, c), c.path, names)
+		}
+	}
+	if !m.unclear && len(stand) == 0 && len(names) > 0 {
+		m.lie("undo names something, and nothing stands", "%v", names)
+	}
+}
+
+// wordsOn are the names of the standings, each with the word on it.
+func wordsOn(all []journal.Standing) string {
+	var out []string
+	for _, s := range all {
+		out = append(out, fmt.Sprintf("%s/g%d/a%d/%s: %q %s", s.Path, s.Generation, s.Attempt, s.Record.Key, s.Word, s.By))
+	}
+	return strings.Join(out, ", ")
+}
+
+func (m *wordLife) read(id workflow.RunID) (journal.View, error) { return m.st.View(bg, id) }
+
+// isOf reports whether the standing may be the charge.
+func (c *charge) isOf(s journal.Standing) bool {
+	if s.Pruned && s.Path == "" { // it speaks for all below it
+		return true
+	}
+	if s.Run != c.run {
+		return s.Pruned && strings.HasPrefix(c.path, strings.ReplaceAll(s.Path, "#0", ""))
+	}
+	call := c.path[strings.LastIndex(c.path, "/")+1:]
+	return s.Pruned || s.Body() || s.Record.Key == call+"#0"
+}
+
+// reset starts the order again from one of its calls. What is charged a second time then
+// has to be in the plan.
+func (m *wordLife) reset() {
+	v := m.view()
+	calls := namesOfCalls(v)
+	req := journal.ResetRequest{From: calls[m.r.Intn(len(calls))]}
+	if m.r.Intn(6) == 0 {
+		req.NextKey = []string{req.From}
+	}
+	plan, err := journal.PlanReset(v, req, m.read)
+	m.say("reset from %s, new key %v: notes %q, unknown %q, raises %q, %v", req.From, req.NextKey, plan.Notes, plan.Unknown, plan.Raises, err)
+	if err != nil {
+		return
+	}
+	m.count["reset"]++
+	if !m.top.isSimple() || len(req.NextKey) > 0 {
+		m.unclear = true // a refund of a child need not speak for its earlier attempts
+	}
+	if len(req.NextKey) > 0 {
+		at := strings.TrimSuffix(strings.TrimPrefix(req.From, journal.FromBody), "#0")
+		for _, c := range m.standing(at) {
+			c.replaced = true
+		}
+	}
+	before, n := m.current(""), len(m.charges)
+	err = m.play(workflow.ResetFrom(req.From), workflow.NextKey(req.NextKey...))
+	m.holdError(err)
+	says := fmt.Sprint(plan.Notes, plan.Unknown, plan.Raises)
+	for _, p := range plan.Again {
+		says += " " + p.Key
+	}
+	for _, c := range m.charges[n:] {
+		for _, was := range before {
+			call := c.path[strings.LastIndex(c.path, "/")+1:]
+			switch {
+			case was.path != c.path || was.desk != c.desk || was.gen != c.gen || was.back > 0:
+			case was.key != "" && c.key != "":
+				m.lie("a "+c.what+" is charged twice after a reset", "%s: first under %s, then under %s", c.path, was.key, c.key)
+			case !strings.Contains(says, call+"#0"):
+				m.lie("the plan does not say that a "+c.what+" is made a second time", "%s; it says %s", c.path, says)
+			}
+		}
+	}
+}
+
+// isSimple reports whether each step of the body sends its own key and has nothing below
+// it: then nothing is unclear after a reset either.
+func (b *wordBody) isSimple() bool {
+	return b == nil || !b.job && b.next.isSimple() && !slices.ContainsFunc(b.steps, func(s wordStep) bool { return s.what != stepKeyed })
+}
+
+// prune lets the store forget all that is old enough to go.
+func (m *wordLife) prune() {
+	n, err := m.db.Prune(bg, backend.PruneRequest{Before: time.Now().Add(time.Hour), N: 1000})
+	m.say("pruned %d runs, %v", n, err)
+	if err != nil {
+		m.Fatal(err)
+	}
+}
+
+// undoInBetween undoes the order, which may be reset afterwards.
+func (m *wordLife) undoInBetween() {
+	res, err := undo.Run(bg, m.st, "o", m.actions())
+	m.say("undo: %v, passed %v, %v", res.Undone, res.Passed, err)
+	if err != nil {
+		return
+	}
+	m.count["undone in between"]++
+	m.unclear = true
+	m.holdUndone(res.Passed)
+}
+
+// holdUndone holds a finished undo to the bank. names are what it leaves to a person.
+func (m *wordLife) holdUndone(names []string) {
+	for i, c := range m.charges {
+		switch {
+		case c.back > 1:
+			m.lie("undo gave a "+c.what+" back twice", "charge %d of %s", i, c.path)
+		case c.back == 0 && !c.isNamed(names):
+			m.lie("undo is through, and a "+c.what+" stands that it does not name", "charge %d of %s", i, c.path)
+		}
+	}
+}
+
+// settle undoes the order for good: a person gives back what undo cannot, and names it.
+func (m *wordLife) settle() {
+	s := m.view().Status
+	if s != journal.RunFailed && s != journal.RunDone {
+		m.count["ended "+string(s)]++
+		return
+	}
+	m.calm = true
+	var opts []undo.Option
+	res, err := undo.Run(bg, m.st, "o", m.actions())
+	var names []string
+	var left *undo.NotCoveredError
+	if errors.As(err, &left) {
+		names = left.Keys
+		opts = append(opts, undo.Skip(left.Keys...))
+		res, err = undo.Run(bg, m.st, "o", m.actions(), opts...)
+	}
+	m.say("undo at the end: %v, passed %v, %v, by hand %v", res.Undone, res.Passed, err, names)
+	if err != nil {
+		m.lie("undo does not go through", "%v", err)
+		return
+	}
+	m.count["undone at the end"]++
+	m.holdUndone(append(names, res.Passed...))
+	if m.prune(); s == journal.RunDone { // the order itself is gone
+		return
+	}
+	plan, err := undo.Plan(bg, m.st, "o", m.actions(), opts...)
+	if err != nil {
+		m.lie("undo cannot plan after a prune", "%v", err)
+	}
+	for _, e := range plan.Effects {
+		if !e.Undone {
+			m.lie("after a prune undo does not know what it gave back", "%s", e.Key)
+		}
+	}
+}

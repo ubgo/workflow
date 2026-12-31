@@ -1,0 +1,329 @@
+package contracttest
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math/rand"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/journal"
+)
+
+// The kinds of steps of a random body.
+const (
+	stepKeyed   = "charge"           // a Do whose action sends its key
+	stepUnkeyed = "charge-unkeyed"   // a Do whose action sends none
+	stepRun     = "run"              // a Run
+	stepPasses  = "passes-on-a-no"   // a Do whose action charges, or not, and then passes on the no of a run it started
+	stepChild   = "child"            // a Call
+	stepLate    = "charge-too-late"  // a keyed Do whose time is over in every attempt after the first
+	partOfJob   = "part-of-a-job"    // one of the things a plain job does under its one key
+	jobPasses   = "job-passes-on-no" // a plain job that ends with the no of a run it started
+)
+
+// wordStep is one step of a random body. It does the same on every pass.
+type wordStep struct {
+	id, what string
+	kid      *wordBody // of a child
+	charges  bool      // of an action that passes on a no: it charges first
+	retry    bool      // a try that fails is made once more
+	back     bool      // what it did is given back at once
+	backBy   string    // who does it: a "child", or ""
+	goesOn   bool      // the body goes on when the step or its refund failed
+}
+
+// wordBody is the body of a random run.
+type wordBody struct {
+	name  string
+	job   bool // a plain job: the steps are all done under the one key of the body
+	steps []wordStep
+	end   string    // "done", "no" or "later"
+	sold  bool      // in every attempt after the first it says no before its first step
+	next  *wordBody // the generation after this one
+}
+
+func (b *wordBody) String() string {
+	var out []string
+	for _, s := range b.steps {
+		say := s.id + " " + s.what
+		for _, x := range []struct {
+			word string
+			is   bool
+		}{{" charges", s.charges}, {" retry", s.retry}, {" back", s.back}, {" goes on", s.goesOn}} {
+			if x.is {
+				say += x.word
+			}
+		}
+		if s.kid != nil {
+			say += " " + s.kid.String()
+		}
+		out = append(out, say)
+	}
+	say := fmt.Sprintf("{%s; ends %s", strings.Join(out, "; "), b.end)
+	if b.job {
+		say = "job " + say
+	}
+	if b.sold {
+		say += "; later attempts are sold out"
+	}
+	if b.next != nil {
+		say += "; goes on as " + b.next.String()
+	}
+	return say + "}"
+}
+
+// wordWriter makes random bodies of the kinds of steps it is given.
+type wordWriter struct {
+	r     *rand.Rand
+	kinds []string
+	jobs  bool // children, and the run itself, may be plain jobs
+	n     int
+}
+
+func (w *wordWriter) oneIn(n int) bool { return w.r.Intn(n) == 0 }
+
+func (w *wordWriter) body(depth, generations int) *wordBody {
+	b := &wordBody{end: []string{"done", "no", "no", "later"}[w.r.Intn(4)]}
+	if depth == 0 && w.oneIn(8) || depth > 0 && w.r.Intn(2) == 0 {
+		b.end = "done"
+	}
+	b.job = w.jobs && w.oneIn(2)
+	b.sold = depth > 0 && w.oneIn(4)
+	for range 1 + w.r.Intn(3) {
+		w.n++
+		s := wordStep{
+			id:      fmt.Sprintf("s%d", w.n),
+			what:    w.kinds[w.r.Intn(len(w.kinds))],
+			charges: w.oneIn(2),
+			retry:   w.oneIn(2),
+			back:    w.oneIn(3),
+			goesOn:  w.oneIn(2),
+		}
+		if w.oneIn(4) {
+			s.backBy = "child"
+		}
+		switch {
+		case b.job && w.oneIn(4):
+			s.what, s.goesOn = jobPasses, false
+		case b.job:
+			s.what, s.goesOn = partOfJob, false
+		case s.what == stepChild && depth == 2:
+			s.what = stepKeyed
+		case s.what == stepChild:
+			s.kid = w.body(depth+1, 1)
+			s.kid.name = "flow-" + s.id
+		}
+		b.steps = append(b.steps, s)
+	}
+	if generations > 1 && !b.job {
+		later := *w
+		later.jobs = false // each generation of it makes calls
+		b.next = later.body(depth, generations-1)
+		w.n = later.n
+	}
+	return b
+}
+
+// flow is the flow of a body. Its result names the charges its caller is told of.
+func (m *wordLife) flow(first *wordBody, path string) workflow.Flow[string, string] {
+	return workflow.Define(first.name, func(ctx workflow.Ctx, generation string) (string, error) {
+		b := first
+		for range len(generation) {
+			b = b.next
+		}
+		at := m.whereIs(ctx, path)
+		if b.sold && at.attempt > 1 {
+			return "", workflow.Permanent(errors.New("sold out"))
+		}
+		if path == "" && at.gen > 1 { // the history of a run that waits may be pruned
+			if _, err := workflow.Wait(ctx, "ready", isReady); err != nil {
+				return "", err
+			}
+		}
+		var ids []string
+		for _, s := range b.steps {
+			if b.job {
+				id, err := m.part(ctx, at, s)
+				if err != nil {
+					return "", err
+				}
+				ids = append(ids, id)
+				continue
+			}
+			id, err := m.step(ctx, at, s)
+			if err != nil && !s.goesOn {
+				return "", err
+			}
+			ids = append(ids, id)
+		}
+		switch {
+		case b.next != nil:
+			return "", workflow.Ref[string, string](first.name).ContinueAsNew(ctx, generation+"+")
+		case b.end == "done":
+			return strings.Join(ids, " "), nil
+		case b.end == "later":
+			return "", errors.New("later")
+		case b.job && len(m.standing(path)) > 0: // it knows of what it did, so it may not say no for all
+			return "", errors.New("no courier")
+		}
+		m.saidNo[path] = true
+		return "", workflow.Permanent(errors.New("no courier"))
+	}, workflow.Accepts(isReady))
+}
+
+var isReady = workflow.NewSignal[string]("ready")
+
+// place is where a body runs.
+type place struct {
+	run          workflow.RunID
+	path         string
+	attempt, gen int
+}
+
+func (p place) at(id string) string { return strings.TrimPrefix(p.path+"/"+id, "/") }
+
+func (m *wordLife) whereIs(ctx workflow.Ctx, path string) place {
+	v, err := m.st.View(ctx, workflow.Info(ctx).Ref.ID)
+	if err != nil {
+		panic(err)
+	}
+	if path == "" { // what the run says of itself is about this pass
+		clear(m.saidNo)
+	}
+	return place{v.Run, path, v.Attempt, v.Generation}
+}
+
+// refusedRun is a run that a provider refused: a caller may take its no for its own.
+var refusedRun = workflow.Define("receipt", func(ctx workflow.Ctx, _ string) (string, error) {
+	return workflow.Do(ctx, "mail", keyedAct("mail", func(context.Context, string) (string, error) { return "", errNo }), "")
+})
+
+func passOn(ctx context.Context) (string, error) {
+	_, err := workflow.RunInline(ctx, refusedRun, "")
+	return "", fmt.Errorf("the receipt: %w", err)
+}
+
+// part is one thing of a plain job.
+func (m *wordLife) part(ctx workflow.Ctx, at place, s wordStep) (string, error) {
+	c := charge{path: at.path, run: at.run, what: s.what, desk: s.id, gen: at.gen, try: at.attempt, key: callKey(ctx)}
+	if s.what == jobPasses {
+		if s.charges {
+			if id, err := m.ask(c); err != nil {
+				return id, err
+			}
+		}
+		m.unclear = true
+		return passOn(ctx)
+	}
+	id, err := m.ask(c)
+	if err != nil && len(m.standing(at.path)) > 0 {
+		m.unclear = true // it says no after it did something
+	}
+	return id, err
+}
+
+// step makes the call of a step, and gives back what it did when the step says so. It
+// returns the charges that the caller of the body is told of.
+func (m *wordLife) step(ctx workflow.Ctx, at place, s wordStep) (string, error) {
+	path := at.at(s.id)
+	var opts []workflow.CallOption
+	if s.retry {
+		opts = append(opts, workflow.Retry(workflow.RetryPolicy{Attempts: 2, Initial: time.Nanosecond}))
+	}
+	if s.what == stepLate && at.attempt > 1 {
+		opts = append(opts, workflow.Timeout(-1))
+	}
+	do := func(ctx context.Context) (string, error) {
+		c := charge{path: path, run: at.run, what: s.what, desk: s.id, gen: at.gen, try: at.attempt}
+		if s.what == stepKeyed || s.what == stepLate || s.what == stepPasses {
+			c.key = callKey(ctx)
+		}
+		if s.what != stepPasses {
+			return m.ask(c)
+		}
+		m.unclear = true // it never says whether it did something itself
+		if s.charges {
+			if id, err := m.ask(c); err != nil {
+				return id, err
+			}
+		}
+		return passOn(ctx)
+	}
+	var ids string
+	var err error
+	switch s.what {
+	case stepChild:
+		ids, err = workflow.Call(ctx, s.id, m.flow(s.kid, path), "")
+	case stepRun:
+		ids, err = workflow.Run(ctx, s.id, do, opts...)
+	default:
+		keyed := s.what != stepUnkeyed
+		ids, err = workflow.Do(ctx, s.id, funcAct[string, string]{s.what, keyed, func(ctx context.Context, _ string) (string, error) { return do(ctx) }}, "", opts...)
+	}
+	m.hears(path, s, err)
+	if !s.back {
+		return ids, err
+	}
+	of := func() []*charge { return m.told(ids) }
+	if err != nil { // it asks the bank for what the call did, and of a child for all that its error may name
+		of = func() []*charge {
+			if strings.Contains(err.Error(), "an earlier attempt") { // it is told of what stands from before
+				return slices.DeleteFunc(m.standing(path), func(c *charge) bool { return c.replaced && c.key != "" })
+			}
+			return slices.DeleteFunc(m.current(path), func(c *charge) bool { return s.what != stepChild && c.try != at.attempt })
+		}
+	}
+	if berr := m.refund(ctx, path, s, of); berr != nil {
+		return ids, errors.Join(err, berr)
+	}
+	return "", err
+}
+
+// refund gives back what the call just made did.
+func (m *wordLife) refund(ctx workflow.Ctx, path string, s wordStep, of func() []*charge) error {
+	call, ok := workflow.LastCall(ctx)
+	if !ok {
+		return nil
+	}
+	ctx = workflow.Compensating(ctx, call)
+	act := keyedAct("refund", func(ctx context.Context, _ string) (string, error) { return m.giveBack(ctx, path, of) })
+	if s.backBy == "child" {
+		_, err := workflow.Call(ctx, s.id+"-back", workflow.Define("give-back", func(ctx workflow.Ctx, _ string) (string, error) {
+			return workflow.Do(ctx, "refund", act, "")
+		}), "")
+		return err
+	}
+	_, err := workflow.Do(ctx, s.id+"-back", act, "")
+	return err
+}
+
+// hears holds the error of a call to the bank: a permanent one says that nothing was done.
+func (m *wordLife) hears(path string, s wordStep, err error) {
+	stand := m.current(path)
+	switch {
+	case err == nil:
+	case workflow.IsPermanent(err) && len(stand) > 0:
+		m.lie("a caller of a "+s.what+" hears a no that is permanent, and a "+stand[0].what+" stands", "%s: %v", path, err)
+	case s.what == stepLate && errors.Is(err, workflow.ErrTimeout) && len(stand) > 0 && !strings.Contains(err.Error(), "an earlier attempt"):
+		m.lie("a call whose time was over does not say that an earlier attempt did it", "%s: %v", path, err)
+	case errors.Is(err, errNo) && s.what == stepKeyed && !m.lost[path] && len(stand) == 0 && !workflow.IsPermanent(err) && !m.unclear:
+		m.lie("a caller hears a plain no that is not permanent", "%s: %v", path, err)
+	}
+}
+
+// namesOfCalls are the calls of the current generation that a reset may begin from.
+func namesOfCalls(v journal.View) (out []string) {
+	for _, r := range v.Records {
+		if r.Compensates == "" && slices.Contains([]journal.Kind{journal.KindDo, journal.KindRun, journal.KindCall}, r.Kind) {
+			out = append(out, r.Key)
+		}
+	}
+	if len(out) == 0 {
+		return []string{journal.FromBody}
+	}
+	return out
+}
