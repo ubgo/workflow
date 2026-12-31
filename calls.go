@@ -146,6 +146,10 @@ type TimeoutOption struct{ d time.Duration }
 // cancels the child, unless the child is detached. On Wait it ends the wait; a
 // signal kept before then still decides it.
 //
+// While a run stands changed, after a deploy that does not fit it, the time of a Call stands
+// still, and so does that of a Wait or Select for the children of a Spawn (Done, Ended). That
+// of a wait for signals from outside alone goes on, since it is often a date.
+//
 // On Define it bounds the whole run, every generation of it, and ends it cancelled;
 // there a time below 0 is refused with ErrMisuse. That time starts with the run, or
 // at its At, so the wait in a queue counts. It starts again at a resume, at a reset,

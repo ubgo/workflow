@@ -264,6 +264,8 @@ func awaitSignal(ctx Ctx, c call, sources []source, set waitSettings) (takenSign
 			Attempt: p.run.Attempt,
 			Started: now,
 			Reached: now,
+
+			OnChildren: slices.ContainsFunc(sources, func(s source) bool { return s.internal }),
 		}
 		if set.timeout != 0 {
 			r.WakeAt = now.Add(max(set.timeout, 0))

@@ -122,6 +122,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 ### Fixed
 
 - A child that gave back all that it had charged leaves nothing that stands. After a reset with `KeepDone`, a refused call with another input at its place was no plain no all the same, and the flow did not take its other way.
+- The time of a `Wait` or `Select` for `Group.Done` or `Group.Ended` went on while the run stood changed after a bad deploy, so once the code was mended the flow heard `ErrTimeout` about children that nobody had let run. It stands still now, like that of a `Call`. The doc of `Timeout` says which times go on.
 - After a reset with another input, a `Call` whose child failed and left something of its own said nothing of the older child in its place. The error names that one too, and `undo` asks a person when a refund that is linked to the call may be of either. `journal.IsPartialCode` reports whether saved codes have `CodePartial`.
 - A charge with a key got no answer, and a release that came before its next try made the action `ReadOnly` or `NoEffect`. What the new action said was taken for the answer to the charge: a no was permanent while the charge stood, and `undo` passed the result of the look to `Undo`. The error is partial now, and `undo` asks a person.
 - After a reset, a `Wait` with `SinceReached` no longer takes an old signal that it had passed over and that a later wait took. A signal that is offered again passes `SinceReached` only when it came after the wait that took it was reached.

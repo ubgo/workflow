@@ -59,6 +59,7 @@ type Record struct {
 	Snoozes     int          `json:"snoozes,omitempty"`     // how often it asked to be tried later; Tries does not count these
 	WakeAt      time.Time    `json:"wake,omitzero"`         // a sleep's end, a backoff's end, a wait's deadline
 	Reached     time.Time    `json:"reached,omitzero"`      // when a wait was first reached (SinceReached)
+	OnChildren  bool         `json:"onChildren,omitempty"`  // a wait or select that waits for the children of a Spawn too: its deadline stands still while the run stands changed
 	Took        string       `json:"took,omitempty"`        // the key of the signal record a wait, select or call took
 	DeliveryID  string       `json:"delivery,omitempty"`    // a kept signal: the id it was sent with; a second one with it is dropped
 	Writer      string       `json:"writer,omitempty"`      // who built Output, named when it does not decode: a version and Go type, or a signal's sender

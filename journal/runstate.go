@@ -14,8 +14,8 @@ func (st *RunState) due(at time.Time) {
 	st.Err, st.Anchor, st.ChangedBy = nil, "", ""
 }
 
-// dueAgain makes a run that stood failed or changed due now as it stands: no
-// timeout counts the time it stood.
+// dueAgain makes a run that stood failed or changed due now as it stands: neither the
+// timeout of the run nor one of its waits for children counts the time it stood changed.
 func (st *RunState) dueAgain(now time.Time) {
 	st.restartClocks(now)
 	st.due(now)
@@ -74,8 +74,10 @@ func (st *RunState) startFresh(now time.Time) {
 	st.StateBody = StateBody{}
 }
 
-// restartClocks moves the deadline of each open Call on by the time the run
-// stood changed: nothing could run then, so no timeout ran either.
+// restartClocks moves the deadline of each open Call, and of each open wait for the
+// children of a Spawn, on by the time the run stood changed: the children could not go on
+// then, or nobody could hear them, so no timeout ran either. A wait for signals from outside
+// alone keeps its deadline, which is often a date: they could be sent all the time.
 func (st *RunState) restartClocks(now time.Time) {
 	since := st.ChangedAt
 	st.ChangedAt = time.Time{}
@@ -84,7 +86,7 @@ func (st *RunState) restartClocks(now time.Time) {
 		return
 	}
 	for k, c := range st.Calls {
-		if r := c.Record; r.Kind == KindCall && !r.Finished() && !r.WakeAt.IsZero() {
+		if r := c.Record; (r.Kind == KindCall || r.OnChildren) && !r.Finished() && !r.WakeAt.IsZero() {
 			r.WakeAt = r.WakeAt.Add(stood)
 			st.Calls[k] = st.stored(r, c.Input)
 		}

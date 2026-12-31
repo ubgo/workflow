@@ -398,7 +398,8 @@ func (g Group[Out]) Child(i int) RunRef { return g.refs[i] }
 
 // Done is the signal sent once, when every child is done, failed or cancelled. A
 // failed child counts here and holds nothing back, but as a run it has not ended:
-// it waits for an operator, like every failed run. It needs no Accepts.
+// it waits for an operator, like every failed run. It needs no Accepts. The [Timeout] of a
+// wait for it stands still while the run stands changed.
 //
 // When the parent ends, or goes on with ContinueAsNew, a child that failed is
 // cancelled with it, unless it is detached. It keeps its error, but a query for

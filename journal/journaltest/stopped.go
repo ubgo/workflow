@@ -394,6 +394,9 @@ func changedTimeoutCases() (cases []suiteCase) {
 	for _, code := range []string{"changed child", "changed itself"} {
 		cases = append(cases, suiteCase{"no timeout runs while a run stands changed: " + code, func(s *suite) { noTimeoutRunsWhileChanged(s, code) }})
 	}
+	for _, c := range timesWhileChanged {
+		cases = append(cases, suiteCase{"a run stands changed during " + c.name, func(s *suite) { c.play(s) }})
+	}
 	return cases
 }
 
@@ -443,6 +446,107 @@ func noTimeoutRunsWhileChanged(s *suite, code string) {
 	s.mustSend(kid, "approve", `"yes"`)
 	if err := go1(good, "p"); err != nil {
 		s.Fatalf("the Call had an hour left: %v", err)
+	}
+}
+
+// timeWhileChanged is one way to have a time of ten hours saved while the run stands
+// changed for days. stops says that this time does not count, and says what the flow
+// comes to when it is over.
+type timeWhileChanged struct {
+	name  string
+	stops bool
+	says  string
+	body  func(s *suite, ctx workflow.Ctx, kid workflow.Flow[string, string]) (string, error)
+}
+
+// timesWhileChanged is every time that a call saves.
+var timesWhileChanged = []timeWhileChanged{
+	{"a Call", true, "gave up", func(_ *suite, ctx workflow.Ctx, kid workflow.Flow[string, string]) (string, error) {
+		return workflow.Call(ctx, "c", kid, "x", workflow.Timeout(10*time.Hour))
+	}},
+	{"a Wait for a group", true, "gave up", func(_ *suite, ctx workflow.Ctx, kid workflow.Flow[string, string]) (string, error) {
+		g, err := workflow.Spawn(ctx, "s", kid, []string{"x"})
+		if err != nil {
+			return "", err
+		}
+		_, err = workflow.Wait(ctx, "all", g.Done(), workflow.Timeout(10*time.Hour))
+		return "", err
+	}},
+	{"a Wait for each child", true, "gave up", func(_ *suite, ctx workflow.Ctx, kid workflow.Flow[string, string]) (string, error) {
+		g, err := workflow.Spawn(ctx, "s", kid, []string{"x"}, workflow.ReportEach())
+		if err != nil {
+			return "", err
+		}
+		_, err = workflow.Wait(ctx, "one", g.Ended(), workflow.Timeout(10*time.Hour))
+		return "", err
+	}},
+	{"a Select for a group or a signal", true, "gave up", func(_ *suite, ctx workflow.Ctx, kid workflow.Flow[string, string]) (string, error) {
+		g, err := workflow.Spawn(ctx, "s", kid, []string{"x"})
+		if err != nil {
+			return "", err
+		}
+		return workflow.Select(ctx, "first",
+			workflow.On(approve, func(workflow.Ctx, string) (string, error) { return "approved", nil }),
+			workflow.On(g.Done(), func(workflow.Ctx, workflow.GroupResult[string]) (string, error) { return "ended", nil }),
+			workflow.OnTimeout(10*time.Hour, func(workflow.Ctx) (string, error) { return "", workflow.ErrTimeout }))
+	}},
+	{"a Wait for a signal", false, "gave up", func(_ *suite, ctx workflow.Ctx, _ workflow.Flow[string, string]) (string, error) {
+		return workflow.Wait(ctx, "ok", approve, workflow.Timeout(10*time.Hour))
+	}},
+	{"a Select for a signal", false, "gave up", func(_ *suite, ctx workflow.Ctx, _ workflow.Flow[string, string]) (string, error) {
+		return workflow.Select(ctx, "first",
+			workflow.On(approve, func(workflow.Ctx, string) (string, error) { return "approved", nil }),
+			workflow.OnTimeout(10*time.Hour, func(workflow.Ctx) (string, error) { return "", workflow.ErrTimeout }))
+	}},
+	{"a Sleep", false, "awake", func(_ *suite, ctx workflow.Ctx, _ workflow.Flow[string, string]) (string, error) {
+		return "awake", workflow.Sleep(ctx, "nap", 10*time.Hour)
+	}},
+	{"the pause before a retry", false, "tried again", func(s *suite, ctx workflow.Ctx, _ workflow.Flow[string, string]) (string, error) {
+		return workflow.Run(ctx, "try", func(context.Context) (string, error) {
+			if s.clock.Now().Before(epoch.Add(10 * time.Hour)) {
+				return "", errBoom
+			}
+			return "tried again", nil
+		}, workflow.Retry(workflow.RetryPolicy{Attempts: 2, Initial: 10 * time.Hour}))
+	}},
+}
+
+func (c timeWhileChanged) play(s *suite) {
+	kid := workflow.Define("child", func(ctx workflow.Ctx, _ string) (string, error) {
+		return workflow.Wait(ctx, "ok", approve)
+	}, workflow.Accepts(approve))
+	parent := func(id string) workflow.Flow[string, string] {
+		return workflow.Define("parent", func(ctx workflow.Ctx, in string) (string, error) {
+			if _, err := do(ctx, id, s.plain("b"), in); err != nil {
+				return "", err
+			}
+			out, err := c.body(s, ctx, kid)
+			if errors.Is(err, workflow.ErrTimeout) {
+				return "gave up", nil
+			}
+			return out, err
+		}, workflow.Accepts(approve))
+	}
+	waits := func(when string) {
+		s.Helper()
+		if out, err := inline(s, parent("b"), "p", "x", s.still()); !errors.Is(err, workflow.ErrWaiting) {
+			s.Fatalf("%s it does not wait, but came to %q, %v", when, out, err)
+		}
+	}
+	waits("setting: at first")
+	s.clock.Advance(4 * time.Hour)
+	if _, err := inline(s, parent("renamed"), "p", "x", s.still()); !errors.Is(err, workflow.ErrChanged) || s.view("p").Status != journal.RunChanged {
+		s.Fatalf("setting: the bad deploy: %v, the run is %s", err, s.view("p").Status)
+	}
+	s.clock.Advance(72 * time.Hour)
+	if c.stops {
+		waits("with six hours left")
+		s.clock.Advance(5 * time.Hour)
+		waits("with one hour left")
+		s.clock.Advance(2 * time.Hour)
+	}
+	if out, err := inline(s, parent("b"), "p", "x", s.still()); err != nil || out != c.says {
+		s.Errorf("the time is over: %q, %v, want %q", out, err, c.says)
 	}
 }
 
