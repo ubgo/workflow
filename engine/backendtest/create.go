@@ -25,6 +25,7 @@ var createCases = []testCase{
 	{"create/keeps-every-field", createKeepsFields},
 	{"create/keeps-the-longest-names", createLongestNames},
 	{"create/delayed-start-waits-for-its-time", createDelayed},
+	{"create/a-far-time-is-not-now", createFar},
 	{"create/first-signal-is-kept", createSignal},
 	{"create/version-0-takes-the-current", createCurrent},
 	{"create/version-0-takes-the-defaults", createDefaults},
@@ -315,6 +316,34 @@ func createDelayed(t *testing.T, h Harness) {
 	}
 	f.wait(wait)
 	f.claimOne("dl", id)
+}
+
+// farAway is later than the last time that 64 bits of nanoseconds hold, in 2262.
+var farAway = time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)
+
+// createFar: a time that somebody gives may be as late as they like. A run that is to
+// start then, and one whose wait ends then, are not due now, and a filter up to then
+// finds what has ended.
+func createFar(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	later := newRun("far", "")
+	later.DueAt = farAway
+	id := f.create(later)[0]
+	if r := f.get(id); r.DueAt.Before(f.now().AddDate(100, 0, 0)) {
+		t.Fatalf("a run that is to start at %v is due %v", farAway, r.DueAt)
+	}
+	waits := f.create(newRun("far-wait", ""))[0]
+	f.settle(f.claimOne("far-wait", waits), journal.Settlement{Status: journal.RunWaiting, DueAt: farAway})
+	if cs := f.claim("n1", 10, "far", "far-wait"); len(cs) != 0 {
+		t.Fatalf("claim took %s, which has nothing to do before %v", cs[0].Row.ID, farAway)
+	}
+	done := f.create(newRun("far-done", ""))[0]
+	f.settle(f.claimOne("far-done", done), journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
+	if backend.Has(f.be, backend.CapQuery) {
+		if ids, _ := f.query(backend.RunQuery{Flow: "far-done", EndedBefore: farAway, Limit: 2}); len(ids) != 1 {
+			t.Fatalf("a query of what ended before %v found %v, want %s", farAway, ids, done)
+		}
+	}
 }
 
 // createSignal: NewRun.Signal is kept in the write that makes the run, so the

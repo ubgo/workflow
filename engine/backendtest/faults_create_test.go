@@ -99,6 +99,11 @@ var createFaults = []fault{
 			}
 		}}
 	}},
+	{"a time of a run is held in 64 bits", []string{"create/a-far-time-is-not-now"}, newRun(func(r *backend.NewRun) {
+		if !r.DueAt.IsZero() {
+			r.DueAt = time.Unix(0, r.DueAt.UnixNano())
+		}
+	})},
 	{"every key is kept for good", []string{"create/key-after-the-end"}, newRun(func(r *backend.NewRun) { r.KeepKey = true })},
 	{"a rehearsal is a real run", []string{"create/keeps-every-field"}, newRun(func(r *backend.NewRun) { r.Dry = false })},
 	{"a run's labels are lost", []string{"create/keeps-every-field", "query/filters"}, newRun(func(r *backend.NewRun) { r.Labels = nil })},

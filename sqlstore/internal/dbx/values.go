@@ -1,6 +1,9 @@
 package dbx
 
-import "time"
+import (
+	"math"
+	"time"
+)
 
 // The time of the database is read in a statement, never taken from the process:
 // the processes that share the tables may have clocks that differ. On Postgres it
@@ -29,10 +32,25 @@ func (db DB) NowNanos() string {
 	return "(CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) * 1000000)"
 }
 
-// Nanos is t as a column holds it: Unix nanoseconds, 0 for the zero time.
+// firstNanos and lastNanos are the first and the last time a column holds, in 1677 and
+// in 2262. The nanosecond after the last is left out: the store has a use of its own for
+// the highest number.
+var (
+	firstNanos = time.Unix(0, math.MinInt64)
+	lastNanos  = time.Unix(0, math.MaxInt64-1)
+)
+
+// Nanos is t as a column holds it: Unix nanoseconds, 0 for the zero time. A time that
+// does not fit is the first or the last one that does, so a run that is to start in the
+// year 9999 does not start now.
 func Nanos(t time.Time) int64 {
-	if t.IsZero() {
+	switch {
+	case t.IsZero():
 		return 0
+	case t.Before(firstNanos):
+		return firstNanos.UnixNano()
+	case t.After(lastNanos):
+		return lastNanos.UnixNano()
 	}
 	return t.UnixNano()
 }

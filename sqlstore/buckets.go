@@ -187,7 +187,7 @@ func (x *sqlTx) lockBucket(key string) (level float64, at time.Time, found bool,
 // writeBucket writes a bucket row. A row two first calls both insert is
 // refused by the key, and the call runs again (inTxKeyed).
 func (x *sqlTx) writeBucket(key string, l bucketLevel) (err error) {
-	level, at, hash := l.level, l.at.UnixNano(), hashKey(key)
+	level, at, hash := l.level, nanos(l.at), hashKey(key)
 	if l.found {
 		_, err = x.exec("UPDATE {buckets} SET level = ?, at = ? WHERE key_hash = ?", level, at, hash)
 	} else {

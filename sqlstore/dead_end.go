@@ -24,7 +24,7 @@ const (
 	// heldDown is the dead_at of a run below a dead one, while the runs below it are
 	// cancelled first: a time that never comes. The end of that run clears it, and so
 	// does a new attempt of it as a child (childAgain).
-	heldDown = math.MaxInt64
+	heldDown = math.MaxInt64 // no time in a column is this high (dbx.Nanos)
 )
 
 // finishOthers does what is left of writes that died, whatever the claiming worker
