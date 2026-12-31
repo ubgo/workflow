@@ -166,8 +166,8 @@ func (m *wordLife) play(more ...workflow.InlineOption) error {
 		}
 		m.doubt(m.last, "a process that died") // nobody asked: a body may have done something all the same
 		m.st.Forget()
-		m.stop() // a slow child, on another worker, outlives it
-		more = nil      // a reset is saved before its attempt begins, or not at all
+		m.stop()   // a slow child, on another worker, outlives it
+		more = nil // a reset is saved before its attempt begins, or not at all
 	}
 	m.say("the order ends: %v", err)
 	m.stop()
