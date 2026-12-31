@@ -113,7 +113,8 @@ func Permanent(err error) error {
 }
 
 // IsPermanent reports whether an error is permanent, on every pass. An error
-// type with its own Permanent() bool method counts too.
+// type with its own Permanent() bool method counts too. So does the error of a
+// Call whose child failed with a permanent one.
 func IsPermanent(err error) bool {
 	if errors.Is(err, errPermanent) {
 		return true

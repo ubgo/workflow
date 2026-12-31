@@ -284,6 +284,12 @@ globex exports
 
 It is asked when a run is about to take its place, so a new plan counts from the next run on. Give it to every worker, and keep it fast. If it fails, the last number stays, and it also stays when you take `MaxOf` out of the code. For a single change by hand of a key that no `MaxOf` answers there is [`SetLimit`](../guides/operations.md#change-a-limit).
 
+## At most three calls to the bank
+
+A limit counts runs, and a run that waits for its place does nothing at all. To limit only the calls to one service, put the [`Do`](https://pkg.go.dev/github.com/ubgo/workflow#Do) in a small flow of its own, give that flow the limit, and [`Call`](https://pkg.go.dev/github.com/ubgo/workflow#Call) it. The rest of the big flow is then not held back.
+
+The action must stop when its context ends. One that goes on after its `Timeout` still talks to the bank, and the limit no longer counts it.
+
 ## A limit is not a rate
 
 "At most 5 at once" is not "at most 5 a second". Five calls that take 10 milliseconds each are 500 a second. When a provider counts requests per second, use [`lib/ratelimit`](https://pkg.go.dev/github.com/ubgo/workflow/lib/ratelimit) inside the flow or the action. It holds the run until there is room, without a slot. Its counters live in memory or, for several workers, in the SQL store.

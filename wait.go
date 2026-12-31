@@ -68,7 +68,9 @@ func SinceReached() WaitOption { return sinceReached{} }
 // Before you undo something because nobody answered, look once more, with a second
 // Wait of the same signal and Timeout(-1): it takes a signal that is there and
 // otherwise returns ErrTimeout at once. ErrTimeout of the first wait says only that
-// nothing came in time.
+// nothing came in time. That is for a fact that stays true when it comes late, such
+// as a payment. Where the deadline itself decides, as for an offer that lapses, do
+// not look again.
 func Wait[T any](ctx Ctx, id string, s Signal[T], opts ...WaitOption) (T, error) {
 	var zero T
 	var set waitSettings

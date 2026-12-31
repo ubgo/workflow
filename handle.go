@@ -458,6 +458,10 @@ func (r RunRef) String() string {
 // It has no text of the error a run failed with: Handle.Result returns that, at
 // once for a run that stopped.
 //
+// WaitingFor is text for operators, not for customers and not to be parsed: a
+// child is named in it by its key. For the child's own RunInfo take its id from the
+// Children of history.Read, and Attach the child's flow to it.
+//
 // Tick is the planned time of the schedule tick the run stands for, also when the
 // run starts late. Of the ticks that [FireOnce] makes one run for, it is the newest.
 // A run that an operator triggered has the moment of the trigger: no planned time,

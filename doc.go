@@ -35,12 +35,27 @@
 // [github.com/ubgo/workflow/engine]. For what a failed call returns to the body,
 // and how to tell one error from another, see [CallError].
 //
+// # Which one do I need
+//
+//   - Start once per order: [Key]. Later or on a timetable: [At], [Schedule].
+//   - Start in the transaction that saves the order: Engine.Tx of package engine.
+//   - Call another service: [Do] with an [Action]. A small step of your own: [Run].
+//   - Try again, or never again: [Retry], [Permanent].
+//   - Wait for a person or a webhook: [Wait]; for the first of several: [Select].
+//   - Ask a running flow and get its reply: package update.
+//   - Side by side in one run: [Go]. As runs of their own: [Call], [Spawn].
+//   - At most n at once: [Flow.LimitBy]. At most n a minute: package lib/ratelimit.
+//   - Give back what was done: [Compensating]; from outside the flow, package undo.
+//   - Go on for years: [Flow.ContinueAsNew]. Change the code of waiting runs: [Version].
+//   - Repair a failed run: Engine.PlanReset, then Engine.Reset.
+//   - Test it: package workflowtest.
+//
 // # What a type can say of itself
 //
 // An action or a value says these with a method or a tag, and none of them needs an
 // import of this package:
 //
-//   - [Keyed]: the action sends its CallKey to the provider.
+//   - [Keyed]: the action may run again with no second effect, since it sends its CallKey.
 //   - [ReadOnlyAction]: it only reads. [NoEffectAction]: it leaves nothing behind.
 //   - [DryRunner]: it can rehearse itself.
 //   - A method Permanent() bool on an error: no retry changes it, see [IsPermanent].

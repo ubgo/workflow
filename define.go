@@ -423,6 +423,10 @@ func SkipWhenFull() LimitOption { return limitFunc(func(s *limitSettings) { s.sk
 // one goes on, also when the failed run is resumed later, which then waits its
 // turn. A start through a Ref obeys the limit too: the worker that takes the run
 // reads it from the flow's code.
+//
+// It counts runs, not calls. To limit the calls to one service, put the Do in a
+// small flow of its own, give that flow the limit, and Call it. The action must
+// then obey its context: one that goes on after its Timeout is counted no more.
 func (fl Flow[In, Out]) LimitBy(max int, key func(In) string, opts ...LimitOption) Flow[In, Out] {
 	l := limit[In]{max: max, key: key}
 	for _, o := range opts {

@@ -38,8 +38,13 @@ type DryRunner[In, Out any] interface {
 // provider as an idempotency key. It is the author's promise: a reset warns
 // about every finished effect whose action does not make it. An action that has
 // no effect to repeat is a ReadOnlyAction or a NoEffectAction.
+//
+// An action that is safe to repeat for another reason may make the promise too,
+// such as one that writes a row under an id from its input: made twice, it leaves
+// the same one row.
 type Keyed interface {
-	// Keyed reports whether Run sends CallKey to the provider.
+	// Keyed reports whether Run sends CallKey to the provider, or is as safe to
+	// repeat without it.
 	Keyed() bool
 }
 
@@ -105,9 +110,8 @@ type TimeoutOption struct{ d time.Duration }
 // On Do and Run it bounds each try: at d the try fails with ErrTimeout even when
 // the action ignores its context, and then a retry may run beside it. A result that
 // comes at the same moment as d may be lost to it: the try then counts as timed out,
-// though it was done. That bound
-// is real time, also in a test with a clock of its own: a fake clock cannot stop
-// an outside call. On Call it ends the call and cancels the child, unless the
+// though it was done. That bound is real time, also in a test with a clock of its
+// own: a fake clock cannot stop an outside call. On Call it ends the call and cancels the child, unless the
 // child is detached. On Wait it ends the wait; a signal kept before then still
 // decides it. On Define it bounds the whole run, every generation of it, and ends
 // it cancelled; there a time below 0 is refused with ErrMisuse.

@@ -426,6 +426,9 @@ func TestChildFailureFieldsMatch(t *testing.T) {
 	parent := workflow.Define("parent", func(ctx workflow.Ctx, _ int) (int, error) {
 		_, err := workflow.Call(ctx, "pay", child, 1)
 		errors.As(err, &under)
+		if !workflow.IsPermanent(err) {
+			t.Errorf("the child's permanent failure is not permanent for its parent: %v", err)
+		}
 		return 0, err
 	})
 	var own []failed
