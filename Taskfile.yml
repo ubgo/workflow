@@ -31,7 +31,7 @@ tasks:
   test:
     desc: Run the tests of every module in go.work with the race detector, two packages at a time, but the money lives over SQL (test:lives) - PART=1/3 is the first of three parts
     vars: # the packages that take minutes come first, so that they are spread over the parts
-      LONG: undo workflowvet journal/journaltest/lives memory workflowtest internal/contracttest journal/journaltest/sqlitetest engine/backendtest recorder/sqlrecorder/sqltest
+      LONG: undo workflowvet internal/contracttest memory journal/journaltest/lives workflowtest journal/journaltest/sqlitetest engine/backendtest recorder/sqlrecorder/sqltest
       PART: '{{.PART | default "1/1"}}'
     cmds: # WF_STORE=apart leaves out the store's own suite: test:store runs it
       - |
