@@ -149,8 +149,8 @@ func (t *table) record(id journal.RunID, rev int64) (*journal.Stored, error) {
 	if err != nil {
 		return nil, fmt.Errorf("filestore: run %s: %w", id, err)
 	}
-	r := &journal.Stored{}
-	if err := json.Unmarshal(b, r); err != nil {
+	r, err := readRecord(b, rev)
+	if err != nil {
 		return nil, fmt.Errorf("filestore: run %s, record file %d: %w", id, rev, err)
 	}
 	c.recs[rev] = r

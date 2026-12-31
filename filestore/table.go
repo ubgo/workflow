@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -82,7 +81,10 @@ func (t *table) runs() ([]journal.RunID, error) {
 			continue
 		}
 		if err == nil {
-			err = json.Unmarshal(b, &x)
+			x, err = readIndex(b)
+		}
+		if err == nil && t.runDir(x.Run) != filepath.Join(t.dir, e.Name()) {
+			err = fmt.Errorf("it holds run %s", x.Run)
 		}
 		if err != nil {
 			damaged = append(damaged, e.Name())

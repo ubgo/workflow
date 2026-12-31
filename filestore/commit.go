@@ -27,7 +27,7 @@ func (t *table) recover() error {
 	}
 	var c commit
 	if err == nil {
-		err = json.Unmarshal(b, &c)
+		c, err = readCommit(b)
 	}
 	if err == nil {
 		err = t.finish(c)

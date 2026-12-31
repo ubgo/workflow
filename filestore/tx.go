@@ -71,8 +71,8 @@ func (x *tx) Run(id journal.RunID) (*journal.RunState, error) {
 	if err != nil {
 		return nil, err
 	}
-	var ix index
-	if err := json.Unmarshal(b, &ix); err != nil {
+	ix, err := readIndex(b)
+	if err != nil {
 		return nil, fmt.Errorf("filestore: run %s: %w", id, err)
 	}
 	if ix.Run != id {
@@ -84,6 +84,9 @@ func (x *tx) Run(id journal.RunID) (*journal.RunState, error) {
 	for k, rev := range ix.CallRevs {
 		if st.Calls[k], err = x.t.record(id, rev); err != nil {
 			return nil, err
+		}
+		if has := st.Calls[k].Record.Key; has != k {
+			return nil, fmt.Errorf("filestore: run %s, record file %d: it holds call %s in the place of %s", id, rev, has, k)
 		}
 	}
 	if st.Signals, err = x.t.records(id, ix.SignalRevs); err != nil {
