@@ -82,7 +82,7 @@ func run(ctx context.Context, w io.Writer) error {
 		case errors.Is(err, update.ErrReplyFailed):
 			fmt.Fprintln(w, it.Name, "was refused")
 		case errors.Is(err, update.ErrNoReply):
-			fmt.Fprintln(w, "the cart is closed")
+			fmt.Fprintln(w, "the cart gave no answer: look at it first")
 		case err != nil:
 			fmt.Fprintln(w, "no answer yet:", err) // it may still be added
 		default:

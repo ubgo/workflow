@@ -109,7 +109,7 @@ func ExampleAsk() {
 		total, err := update.Ask[int, int](ctx, host, ref, price, cents)
 		switch {
 		case errors.Is(err, update.ErrNoReply):
-			return "the basket is closed", nil
+			return "no answer: look at the basket before you ask again", nil
 		case err != nil:
 			return "", err // after a timeout the basket may still take it
 		}

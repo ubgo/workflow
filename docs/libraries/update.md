@@ -67,7 +67,7 @@ ask := func(it Item) {
 	case errors.Is(err, update.ErrReplyFailed):
 		fmt.Fprintln(w, it.Name, "was refused")
 	case errors.Is(err, update.ErrNoReply):
-		fmt.Fprintln(w, "the cart is closed")
+		fmt.Fprintln(w, "the cart gave no answer: look at it first")
 	case err != nil:
 		fmt.Fprintln(w, "no answer yet:", err) // it may still be added
 	default:
@@ -82,7 +82,7 @@ lamp is in, the total is 40.00
 chair is in, the total is 65.50
 gift was refused
 paid 65.50
-the cart is closed
+the cart gave no answer: look at it first
 ```
 
 [`Ask`](https://pkg.go.dev/github.com/ubgo/workflow/update#Ask) sends the question and waits for the answer. It reads the answer in the history of the run, so it takes the engine as [`history.Of(eng)`](https://pkg.go.dev/github.com/ubgo/workflow/engine/history#Of). A worker has to take the run, so it takes a moment. `Ask` looks for the answer every 10 milliseconds. [`Poll`](https://pkg.go.dev/github.com/ubgo/workflow/update#Poll) changes that. Take a longer time when many people ask at once, since each look is a read of the database.
@@ -93,7 +93,7 @@ Four things can come back:
 |---|---|---|
 | a value | the flow answered | show it |
 | [`ErrReplyFailed`](https://pkg.go.dev/github.com/ubgo/workflow/update#ErrReplyFailed) | the flow's function returned an error | show it. The error holds its text |
-| [`ErrNoReply`](https://pkg.go.dev/github.com/ubgo/workflow/update#ErrNoReply) | the run ended before it answered | the cart is closed. Start another one |
+| [`ErrNoReply`](https://pkg.go.dev/github.com/ubgo/workflow/update#ErrNoReply) | the run stopped or moved on and did not answer: it is done, cancelled, failed or changed, or a reset took the answer back | look at the run before you ask again. If it is done or cancelled, the cart is closed: start another one. If not, it may still act on the first question |
 | the error of your ctx | no answer in time | nobody knows yet, see below |
 
 ## No answer in time

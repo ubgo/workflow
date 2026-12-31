@@ -3,5 +3,5 @@ lamp is in, the total is 40.00
 chair is in, the total is 65.50
 gift was refused
 paid 65.50
-the cart is closed
+the cart gave no answer: look at it first
 # snippet:end

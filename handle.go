@@ -350,7 +350,10 @@ func (h Handle[Out]) Result(ctx context.Context) (Out, error) {
 const finalPoll = time.Second
 
 // Final waits until the run has ended, done or cancelled, through any resume
-// or reset; only ctx bounds it. It reads the output as Result does.
+// or reset. It sets no limit of its own, so a run that nobody repairs keeps it until
+// ctx ends. A *RunError says that the run was cancelled. Any other error is returned at
+// once and does not mean that the run ended: after a lost connection to the database,
+// for example, call Final again. It reads the output as Result does.
 func (h Handle[Out]) Final(ctx context.Context) (Out, error) {
 	for {
 		out, err := h.Result(ctx)
