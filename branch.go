@@ -15,7 +15,8 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// Future is a branch started with Go.
+// Future is a branch started with Go. Only Go makes one: Get of a zero Future waits for
+// ever.
 type Future[T any] struct {
 	p       *pass
 	done    chan struct{}

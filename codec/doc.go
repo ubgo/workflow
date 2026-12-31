@@ -77,4 +77,6 @@
 // payload that was changed does not open, and neither does one that was copied
 // into a run of another flow or with another key. Runs of one flow that had the
 // same key, one after the other, do open each other's payloads.
+// So do the payloads of one run: somebody who can write to the store can put one in the
+// place of another. Encryption keeps readers out, not writers.
 package codec

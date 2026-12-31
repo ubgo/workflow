@@ -161,7 +161,7 @@ error: no address for maria
 after the error it holds the name: true
 ```
 
-A payload opens only in the run it was made for, or in a later run with the same run key. One that was changed, or copied into any other run, does not open.
+A payload opens only in the run it was made for, or in a later run with the same run key. One that was changed, or copied into any other run, does not open. But somebody who can write to the database can put one payload of a run in the place of another one of the same run, and it opens. So encryption keeps readers out. It does not make it safe to let others write there.
 
 ### Change a key
 
