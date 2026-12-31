@@ -15,7 +15,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/codec"
 	"github.com/ubgo/workflow/engine"
-	"github.com/ubgo/workflow/engine/backendtest"
+	"github.com/ubgo/workflow/internal/workertest"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 	"github.com/ubgo/workflow/sentry"
@@ -256,7 +256,7 @@ func TestSealedCodecHidesInput(t *testing.T) {
 	if err := w.Register(fl, issuing); err != nil {
 		t.Fatal(err)
 	}
-	stop := backendtest.StartWorker(t, w)
+	stop := workertest.Start(t, w)
 	h, err := fl.Start(ctx, eng, card{Number: secret})
 	if err != nil {
 		t.Fatal(err)

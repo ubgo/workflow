@@ -11,7 +11,7 @@ import (
 	"github.com/ubgo/workflow/admin"
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine"
-	"github.com/ubgo/workflow/engine/backendtest"
+	"github.com/ubgo/workflow/internal/workertest"
 	"github.com/ubgo/workflow/memory"
 )
 
@@ -102,7 +102,7 @@ func (wd *world) serve(defs ...workflow.Definition) *engine.Engine {
 			wd.t.Fatal(err)
 		}
 	}
-	wd.eng, wd.w, wd.stop = eng, w, backendtest.StartWorker(wd.t, w)
+	wd.eng, wd.w, wd.stop = eng, w, workertest.Start(wd.t, w)
 	return eng
 }
 

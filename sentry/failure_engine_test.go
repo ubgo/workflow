@@ -15,7 +15,7 @@ import (
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
-	"github.com/ubgo/workflow/engine/backendtest"
+	"github.com/ubgo/workflow/internal/workertest"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 	"github.com/ubgo/workflow/sentry"
@@ -70,7 +70,7 @@ func TestCancelledWhileRunningIsNoFailure(t *testing.T) {
 			if err := w.Register(fl); err != nil {
 				t.Fatal(err)
 			}
-			backendtest.StartWorker(t, w)
+			workertest.Start(t, w)
 			h, err := fl.Start(ctx, eng, card{})
 			if err != nil {
 				t.Fatal(err)
@@ -123,7 +123,7 @@ func TestEngineResumedFailTwice(t *testing.T) {
 	if err := w.Register(failing); err != nil {
 		t.Fatal(err)
 	}
-	backendtest.StartWorker(t, w)
+	workertest.Start(t, w)
 	idle := func() { // all that is due has run, and its notices are told
 		t.Helper()
 		if err := w.Idle(ctx); err != nil {
@@ -196,7 +196,7 @@ func TestAdmissionFailResumedElsewhere(t *testing.T) {
 	if err := w.Register(admit); err != nil {
 		t.Fatal(err)
 	}
-	backendtest.StartWorker(t, w)
+	workertest.Start(t, w)
 	h, err := admit.Start(ctx, eng, card{Number: secret})
 	if err != nil {
 		t.Fatal(err)
@@ -298,7 +298,7 @@ func TestAbandonedBothForms(t *testing.T) {
 	if err := w.Register(hanging); err != nil {
 		t.Fatal(err)
 	}
-	stop := backendtest.StartWorker(t, w)
+	stop := workertest.Start(t, w)
 	for { // until the dead node's lease has run out and the other found the run
 		row, err := alive.Get(ctx, h.Ref())
 		if err != nil {

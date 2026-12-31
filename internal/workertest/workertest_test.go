@@ -1,4 +1,4 @@
-package backendtest_test
+package workertest_test
 
 import (
 	"fmt"
@@ -7,7 +7,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
-	"github.com/ubgo/workflow/engine/backendtest"
+	"github.com/ubgo/workflow/internal/workertest"
 	"github.com/ubgo/workflow/memory"
 )
 
@@ -25,7 +25,7 @@ func (w *watchedTest) Errorf(format string, args ...any) {
 func (w *watchedTest) Cleanup(fn func()) { w.cleanups = append(w.cleanups, fn) }
 
 // The worker runs what it got until the test ends, and a second stop is nothing.
-func TestStartWorkerDrainsAtTheEnd(t *testing.T) {
+func TestAWorkerDrainsAtTheEnd(t *testing.T) {
 	test := &watchedTest{TB: t}
 	double := workflow.Define("double", func(_ workflow.Ctx, n int) (int, error) { return 2 * n, nil })
 	eng := engine.New(memory.New())
@@ -33,7 +33,7 @@ func TestStartWorkerDrainsAtTheEnd(t *testing.T) {
 	if err := w.Register(double); err != nil {
 		t.Fatal(err)
 	}
-	stop := backendtest.StartWorker(test, w)
+	stop := workertest.Start(test, w)
 	run, err := double.Start(t.Context(), eng, 21)
 	if err != nil {
 		t.Fatal(err)
@@ -51,9 +51,9 @@ func TestStartWorkerDrainsAtTheEnd(t *testing.T) {
 }
 
 // An error of Start is not lost: the engine here runs no worker.
-func TestStartWorkerTellsTheErrorOfStart(t *testing.T) {
+func TestAWorkerTellsTheErrorOfStart(t *testing.T) {
 	test := &watchedTest{TB: t}
-	backendtest.StartWorker(test, engine.New(memory.New(), engine.StartOnly()).Worker())()
+	workertest.Start(test, engine.New(memory.New(), engine.StartOnly()).Worker())()
 	if len(test.failures) != 1 || !strings.Contains(test.failures[0], "the worker's Start: ") {
 		t.Errorf("the failures are %q, want the error of Start", test.failures)
 	}

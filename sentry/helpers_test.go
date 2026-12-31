@@ -12,7 +12,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine"
-	"github.com/ubgo/workflow/engine/backendtest"
+	"github.com/ubgo/workflow/internal/workertest"
 	"github.com/ubgo/workflow/memory"
 	"github.com/ubgo/workflow/sentry"
 )
@@ -178,7 +178,7 @@ func runOnEngine(t *testing.T, opts func(*engine.Engine) []sentry.Option, labels
 	if err := w.Register(job); err != nil {
 		t.Fatal(err)
 	}
-	stop := backendtest.StartWorker(t, w)
+	stop := workertest.Start(t, w)
 	h, err := job.Start(ctx, eng, card{Number: secret}, workflow.Labels(labels))
 	if err != nil {
 		t.Fatal(err)
@@ -203,7 +203,7 @@ func onEngine(t *testing.T, fl workflow.Flow[card, string], in card, obs workflo
 			t.Fatal(err)
 		}
 	}
-	stop := backendtest.StartWorker(t, w)
+	stop := workertest.Start(t, w)
 	h, err := fl.Start(ctx, eng, in)
 	if err != nil {
 		t.Fatal(err)

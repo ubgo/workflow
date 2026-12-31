@@ -10,7 +10,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
-	"github.com/ubgo/workflow/engine/backendtest"
+	"github.com/ubgo/workflow/internal/workertest"
 	"github.com/ubgo/workflow/memory"
 	wfotel "github.com/ubgo/workflow/otel"
 	"go.opentelemetry.io/otel/codes"
@@ -134,7 +134,7 @@ func failOn(t *testing.T, r *rig, host string, fl workflow.Flow[item, item]) err
 	if err := w.Register(fl, textChild); err != nil {
 		t.Fatal(err)
 	}
-	stop := backendtest.StartWorker(t, w)
+	stop := workertest.Start(t, w)
 	h, err := fl.Start(ctx, eng, item{1})
 	if err != nil {
 		t.Fatal(err)

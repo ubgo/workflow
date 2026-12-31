@@ -16,7 +16,7 @@ import (
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/cron"
 	"github.com/ubgo/workflow/engine"
-	"github.com/ubgo/workflow/engine/backendtest"
+	"github.com/ubgo/workflow/internal/workertest"
 	"github.com/ubgo/workflow/memory"
 )
 
@@ -109,7 +109,7 @@ func (s *server) serve(defs ...workflow.Definition) {
 	if err := s.w.Schedule(workflow.Schedule(orderV1, "nightly", cron.Spec{Expr: "0 3 * * *"}, order{ID: "nightly"})); err != nil {
 		s.t.Fatal(err)
 	}
-	s.stop = backendtest.StartWorker(s.t, s.w)
+	s.stop = workertest.Start(s.t, s.w)
 }
 
 func (s *server) idle() {

@@ -1,4 +1,5 @@
-package backendtest
+// Package workertest runs a worker for the length of a test of this repository.
+package workertest
 
 import (
 	"context"
@@ -9,11 +10,11 @@ import (
 	"github.com/ubgo/workflow/engine"
 )
 
-// stopWithin is how long a worker of StartWorker has to finish its runs, and
+// stopWithin is how long a worker of Start has to finish its runs, and
 // then how long the calls it stopped have to return.
 const stopWithin = 20 * time.Second
 
-// StartWorker starts w for the length of a test. Register its flows and
+// Start starts w for the length of a test. Register its flows and
 // schedules first. When the test ends the worker is drained, and the test fails
 // if Drain or Start returned an error.
 //
@@ -23,7 +24,7 @@ const stopWithin = 20 * time.Second
 //
 // The worker does not end with a ctx of the test, so that it can still finish
 // its runs. A call that never returns fails the test, and does not hang it.
-func StartWorker(t testing.TB, w *engine.Worker) (stop func()) {
+func Start(t testing.TB, w *engine.Worker) (stop func()) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
 	ended, drained := make(chan error, 1), make(chan error, 1)
