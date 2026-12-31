@@ -277,21 +277,29 @@ func (r *Relay) loop(ctx context.Context) {
 
 // Flush relays what is due now and returns how many entries are done: their run is
 // started, or was there already, or is not wanted (DropFunc). A start that fails, or
-// panics, is not
-// an error here: the entry is tried again later, and Flush ends when a whole batch
-// fails. An error is one of the database.
+// panics, is not an error here: the entry is tried again later. Flush ends when nothing
+// is due any more, or when no entry got done in as many claims in a row as the relay has
+// flows, so that each flow had the first place once. An error is one of the database.
 func (r *Relay) Flush(ctx context.Context) (int, error) {
-	total := 0
+	total, idle := 0, 0
 	for {
 		mark := r.o.clk.Now() // taken before the claim, so the lease ends no earlier than mark.Add(r.lease)
 		c, err := r.claim(ctx)
 		if err != nil {
 			return total, err
 		}
-		n, err := r.deliver(ctx, c.entries, c.token, mark.Add(r.lease))
+		n, all, err := r.deliver(ctx, c.entries, c.token, mark.Add(r.lease))
 		total += n
-		if err != nil || c.taken < r.batch || n == 0 && len(c.entries) > 0 {
+		if idle++; n > 0 {
+			idle = 0
+		}
+		switch {
+		case err != nil, ctx.Err() != nil:
 			return total, err
+		case c.taken < r.batch && all: // there was no more
+			return total, nil
+		case len(c.entries) > 0 && idle >= len(r.flows):
+			return total, nil
 		}
 	}
 }

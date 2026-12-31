@@ -210,20 +210,19 @@ func guard(what string, call func() error) (err error) {
 	return call()
 }
 
-// deliver starts the run of each entry and returns how many are done. When ctx ends, or
-// the lease could end before one more start and the question for its run, it gives the
-// rest back. leaseEnd is on this process's clock, and no later than the end the
-// database has.
-func (r *Relay) deliver(ctx context.Context, batch []*entry, token string, leaseEnd time.Time) (int, error) {
+// deliver starts the run of each entry and returns how many are done, and whether it
+// came to each of them. When ctx ends, or the lease could end before one more start and
+// the question for its run, it gives the rest back. leaseEnd is on this process's clock,
+// and no later than the end the database has.
+func (r *Relay) deliver(ctx context.Context, batch []*entry, token string, leaseEnd time.Time) (sent int, all bool, err error) {
 	o := r.o
-	sent := 0
 	for i, e := range batch {
 		if ctx.Err() != nil || o.clk.Now().Add(2*r.timeout).After(leaseEnd) {
-			return sent, r.release(ctx, batch[i:], token)
+			return sent, false, r.release(ctx, batch[i:], token)
 		}
 		if err := e.checkKey(); err != nil {
 			if ferr := r.fail(ctx, e, token, err, true); ferr != nil {
-				return sent, errors.Join(ferr, r.giveBack(ctx, token))
+				return sent, false, errors.Join(ferr, r.giveBack(ctx, token))
 			}
 			continue
 		}
@@ -233,11 +232,11 @@ func (r *Relay) deliver(ctx context.Context, batch []*entry, token string, lease
 		}
 		if err != nil && ctx.Err() != nil {
 			// The relay stops: this is no failure of the entry.
-			return sent, r.release(ctx, batch[i:], token)
+			return sent, false, r.release(ctx, batch[i:], token)
 		}
 		if err != nil {
 			if ferr := r.fail(ctx, e, token, err, false); ferr != nil {
-				return sent, errors.Join(ferr, r.giveBack(ctx, token))
+				return sent, false, errors.Join(ferr, r.giveBack(ctx, token))
 			}
 			continue
 		}
@@ -246,7 +245,7 @@ func (r *Relay) deliver(ctx context.Context, batch []*entry, token string, lease
 			// The run is there. The entry is relayed again and finds it. It goes back
 			// with the rest, or they would wait for the end of the lease.
 			err = fmt.Errorf("outbox: mark entry %s sent: %w", e.id, err)
-			return sent, errors.Join(err, r.giveBack(ctx, token))
+			return sent, false, errors.Join(err, r.giveBack(ctx, token))
 		}
 		if n == 0 {
 			r.lost(e)
@@ -257,7 +256,7 @@ func (r *Relay) deliver(ctx context.Context, batch []*entry, token string, lease
 			r.drop(ctx, e, dropped)
 		}
 	}
-	return sent, nil
+	return sent, true, nil
 }
 
 // last moves the entries of flow behind the others.

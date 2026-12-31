@@ -80,7 +80,7 @@ func TestReleaseOutlivesTheRelaysCtx(t *testing.T) {
 			}
 			r := &Relay{o: o, timeout: time.Second, routes: map[string]Route{"f": {start: start}}}
 			batch := []*entry{{id: "a", flow: "f", labels: "{}"}, {id: "b", flow: "f", labels: "{}"}}
-			if _, err := r.deliver(ctx, batch, "token", time.Now().Add(time.Hour)); err != nil {
+			if _, _, err := r.deliver(ctx, batch, "token", time.Now().Add(time.Hour)); err != nil {
 				t.Errorf("deliver: %v", err)
 			}
 			if starts != 1 || len(d.releases) != 1 {
@@ -121,7 +121,7 @@ func TestAFailedWriteGivesTheRestBack(t *testing.T) {
 			}
 			r := &Relay{o: o, timeout: time.Second, host: noRuns{}, routes: map[string]Route{"f": {start: start}}}
 			batch := []*entry{{id: "a", flow: "f", labels: "{}"}, {id: "b", flow: "f", labels: "{}"}, {id: "c", flow: "f", labels: "{}"}}
-			if _, err := r.deliver(t.Context(), batch, "token", time.Now().Add(time.Hour)); !errors.Is(err, errWrite) {
+			if _, _, err := r.deliver(t.Context(), batch, "token", time.Now().Add(time.Hour)); !errors.Is(err, errWrite) {
 				t.Errorf("deliver: %v, want the error of the write", err)
 			}
 			if starts != 1 || len(d.releases) != 1 {
@@ -165,7 +165,7 @@ func TestARelayWithoutTheLeaseTellsNobody(t *testing.T) {
 				hear := func(context.Context, DeadEntry, error) { told++ }
 				r := &Relay{o: o, timeout: time.Second, host: noRuns{}, maxAttempts: 1, onDead: hear, onDropped: hear, routes: map[string]Route{"f": {start: start}}}
 				batch := []*entry{{id: "a", flow: "f", labels: "{}", key: sql.NullString{String: c.key, Valid: true}}}
-				done, err := r.deliver(t.Context(), batch, "token", time.Now().Add(time.Hour))
+				done, _, err := r.deliver(t.Context(), batch, "token", time.Now().Add(time.Hour))
 				if err != nil {
 					t.Fatal(err)
 				}

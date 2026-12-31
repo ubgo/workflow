@@ -2,6 +2,7 @@ package outboxtest
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"testing"
@@ -104,4 +105,57 @@ func TestAFlowOutOfTimeGoesBehind(t *testing.T) {
 			t.Errorf("started %v, want %v", host.flows, want)
 		}
 	})
+}
+
+// TestAFlushGoesOnAfterALease: seven starts of ten seconds are due, and a lease has time
+// for five. One flush does them all, though they are fewer than a batch.
+func TestAFlushGoesOnAfterALease(t *testing.T) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
+		r := newRig(t, e)
+		for i := range 7 {
+			r.write(t, true, ship, order{Test: t.Name(), ID: fmt.Sprint("slow-", i)})
+		}
+		ob, clk := clockedOutbox(t, r)
+		host := &noted{Host: r.eng, flow: ship.Name(), before: func(context.Context) { clk.Advance(10 * time.Second) }}
+		relay, err := ob.NewRelay(host, []outbox.Route{outbox.Target(ship)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, err := relay.Flush(r.ctx); err != nil || n != 7 {
+			t.Errorf("the flush did %d entries, %v; want all 7", n, err)
+		}
+	})
+}
+
+// TestAFailingFlowEndsNoFlush: a whole batch of the flow that has the turn fails. The
+// other flow has its turn in the same flush, also when its relay is new each time.
+func TestAFailingFlowEndsNoFlush(t *testing.T) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
+		r := newRig(t, e)
+		for i := range 3 {
+			r.write(t, true, ship, order{Test: t.Name(), ID: fmt.Sprint("fails-", i)})
+		}
+		r.write(t, true, other, order{Test: t.Name(), ID: "other"})
+		relay, err := r.ob.NewRelay(&downFor{Host: r.eng, flow: ship.Name()}, []outbox.Route{outbox.Target(other), outbox.Target(ship)},
+			outbox.WithBatchSize(1), outbox.WithBackoff(0, 0)) // so the failed ones are due again at once
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, err := relay.Flush(r.ctx); err != nil || n != 1 {
+			t.Errorf("the flush did %d entries, %v; want the one of the other flow", n, err)
+		}
+	})
+}
+
+// downFor is a host whose starts of one flow fail.
+type downFor struct {
+	workflow.Host
+	flow string
+}
+
+func (h *downFor) Start(ctx context.Context, req workflow.StartRequest) (workflow.RunRef, error) {
+	if req.Flow == h.flow {
+		return workflow.RunRef{}, errors.New("the service is down")
+	}
+	return h.Host.Start(ctx, req)
 }
