@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/undo"
 )
 
@@ -69,11 +70,14 @@ func TestARefundAfterARefusedChargeOfAnotherAmountMayBeOfTheOlderOne(t *testing.
 					}
 					return "", err
 				})
+				ran := 0
 				run := func(more ...workflow.InlineOption) {
 					t.Helper()
-					if _, err := workflow.RunInline(ctx, fl, "o1", append(more, workflow.Store(store), workflow.RunIDOf("o"))...); err == nil {
-						t.Fatal("setting: each attempt fails")
+					_, err := workflow.RunInline(ctx, fl, "o1", append(more, workflow.Store(store), workflow.RunIDOf("o"))...)
+					if v, verr := store.View(ctx, "o"); err == nil || verr != nil || v.Attempt != ran+1 {
+						t.Fatalf("setting: attempt %d runs and fails: the run is at attempt %d, %v, %v", ran+1, v.Attempt, err, verr)
 					}
+					ran++
 				}
 				run()
 				again := []workflow.InlineOption{workflow.ResetFrom("charge#0")}
@@ -82,7 +86,14 @@ func TestARefundAfterARefusedChargeOfAnotherAmountMayBeOfTheOlderOne(t *testing.
 				}
 				attempt = 2
 				run(again...)
-				if name == twoResets {
+				asks := asks
+				if name == twoResets && where == childGaveBack { // the second reset would go back over the child's own refund
+					_, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("o"), workflow.ResetFrom("charge#0"))
+					if fe := (*journal.ForwardError)(nil); !errors.As(err, &fe) {
+						t.Fatalf("setting: the second reset is refused: %v", err)
+					}
+					asks = false // so the flow refunded nothing
+				} else if name == twoResets {
 					attempt = 3
 					run(workflow.ResetFrom("charge#0"))
 				}
