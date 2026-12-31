@@ -80,13 +80,13 @@ func (b *Backend) cancelPage(ctx context.Context, q backend.RunQuery) (out cance
 	for i, r := range page.Runs {
 		ids[i] = r.ID
 	}
-	n, changes, err := b.cancelRuns(ctx, ids)
+	n, changes, err := b.cancelRuns(ctx, q, ids)
 	if unread := (*unreadableError)(nil); !errors.As(err, &unread) {
 		out.n, out.changes = n, changes
 		return out, err
 	}
 	for _, id := range ids {
-		n, changes, err := b.cancelRuns(ctx, []journal.RunID{id})
+		n, changes, err := b.cancelRuns(ctx, q, []journal.RunID{id})
 		if unread := (*unreadableError)(nil); errors.As(err, &unread) {
 			out.bad = append(out.bad, &unreadableError{run: id, err: unread})
 			continue
@@ -99,9 +99,11 @@ func (b *Backend) cancelPage(ctx context.Context, q backend.RunQuery) (out cance
 	return out, nil
 }
 
-// cancelRuns cancels runs in one transaction. A run that ended since it was found is
-// left alone; flow and labels never change, so the others still match.
-func (b *Backend) cancelRuns(ctx context.Context, ids []journal.RunID) (n int, changes []journal.Change, err error) {
+// cancelRuns cancels runs that q found, in one transaction. A run that ended since then,
+// or has another status than q asks for, since somebody resumed or reset it, is left
+// alone. The rest of q cannot stop to match: a run's flow and labels never change, and
+// one with an end time has ended.
+func (b *Backend) cancelRuns(ctx context.Context, q backend.RunQuery, ids []journal.RunID) (n int, changes []journal.Change, err error) {
 	err = b.s.inTx(ctx, func(x *sqlTx) error {
 		n, changes = 0, nil
 		// The page has runs of any depth, in the order of their ids: it is locked in
@@ -125,6 +127,9 @@ func (b *Backend) cancelRuns(ctx context.Context, ids []journal.RunID) (n int, c
 			}
 			over := x.leaseOver(id, now)
 			if st == nil || st.Status.Ended() || st.Status == journal.RunRunning && st.CancelAsked && !over {
+				continue
+			}
+			if len(q.Statuses) > 0 && !slices.Contains(q.Statuses, st.Status) {
 				continue
 			}
 			cs, err := b.s.rules.Cancel(x.ctx, id, now, over)

@@ -78,8 +78,10 @@ type Querier interface {
 	// Query returns one page of the runs that match q. When it cannot read some of
 	// them it returns the others, with their Next, and a *DamagedError.
 	Query(ctx context.Context, q RunQuery) (RunPage, error)
-	// CancelMatching cancels up to q.Limit runs that match q, each as Cancel does,
-	// and returns how many it cancelled or asked to stop, and their changes. A run
+	// CancelMatching cancels up to q.Limit runs that match q, each as Cancel does.
+	// A run is judged by all of q at the moment of its cancel, with nothing between:
+	// one that was resumed or reset since it was found stays. It returns
+	// how many it cancelled or asked to stop, and their changes. A run
 	// that has ended, or that was asked already, does not count, so 0 means that
 	// nothing is left to cancel. With a Limit below 0 it cancels none and returns 0.
 	// A run it cannot read, or that has such a parent or child, stays as it is and
