@@ -14,20 +14,6 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// holdRow locks a run's row in a transaction of its own until the answer is
-// called.
-func holdRow(t *testing.T, db *sql.DB, table string, id workflow.RunID) (release func()) {
-	t.Helper()
-	tx, err := db.BeginTx(context.Background(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx.Exec("SELECT id FROM "+table+" WHERE id = $1 FOR UPDATE", string(id)); err != nil {
-		t.Fatal(err)
-	}
-	return func() { _ = tx.Rollback() }
-}
-
 // heldRow reports whether another transaction holds a run's row.
 func heldRow(t *testing.T, db *sql.DB, table string, id workflow.RunID) bool {
 	t.Helper()

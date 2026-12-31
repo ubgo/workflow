@@ -14,15 +14,6 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// called saves a call as a pass does once it named its child.
-func (r *deadRig) called(c backend.Claimed, call, key string) {
-	r.t.Helper()
-	if err := r.be.Put(r.ctx, c.Row.ID, c.Lease, journal.Record{Key: call, ID: journal.SignalName(call), Kind: journal.KindCall, Action: "plan",
-		Request: key, Child: key, Status: journal.StatusWaiting, Attempt: c.Begun.Attempt}); err != nil {
-		r.t.Fatal(err)
-	}
-}
-
 // replacing is a parent whose operator asked for a new child in place of old,
 // with the call made again: anew starts it.
 type replacing struct {
@@ -40,34 +31,6 @@ func (r replacing) anew() (backend.Created, error) {
 		return backend.Created{}, err
 	}
 	return cs[0], nil
-}
-
-// replace makes a parent and a running child of it, lets before work on the
-// child, and resets the parent for a new one.
-func (r *deadRig) replace(before func(old backend.Claimed)) replacing {
-	r.t.Helper()
-	p := r.running(nil)
-	out := replacing{deadRig: r, parent: p, key: string(p.Row.ID) + "/kid"}
-	r.called(p, "pay#0", out.key)
-	nr := childRun(p, "pay#0", out.key, 0, 0)
-	if _, err := r.be.Create(r.ctx, nr); err != nil {
-		r.t.Fatal(err)
-	}
-	out.old = r.take(nr.ID)[0]
-	before(out.old)
-	if _, err := r.be.Settle(r.ctx, p.Lease, journal.Settlement{Run: p.Row.ID, Status: journal.RunFailed, Anchor: "pay#0", Err: &journal.SavedError{Msg: "no"}}); err != nil {
-		r.t.Fatal(err)
-	}
-	lease, err := r.be.AcquireForOperator(r.ctx, p.Row.ID)
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	if _, err := r.be.Reset(r.ctx, p.Row.ID, lease, journal.ResetRequest{From: "pay#0", NextKey: []string{"pay#0"}}); err != nil {
-		r.t.Fatal(err)
-	}
-	out.parent = r.take(p.Row.ID)[0]
-	r.called(out.parent, "pay#0", out.key)
-	return out
 }
 
 // TestANewChildLocksNoneItReplaces (Postgres; design 6.5): a new child asks what

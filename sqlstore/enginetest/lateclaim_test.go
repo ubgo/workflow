@@ -37,7 +37,8 @@ func (c unheard) NewTimer(d time.Duration) clock.Timer {
 type silentTimer struct{}
 
 func (silentTimer) C() <-chan time.Time { return nil }
-func (silentTimer) Stop() bool          { return true }
+
+func (silentTimer) Stop() bool { return true }
 
 // heldAnswer holds the answer of the first claim that took a run, or of the first
 // admission, until held returns. The database has done the work by then.

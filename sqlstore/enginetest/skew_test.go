@@ -25,7 +25,8 @@ import (
 // skewed is the wall clock of a machine set off by d. Its timers are real.
 type skewed struct{ d time.Duration }
 
-func (c skewed) Now() time.Time                       { return time.Now().Add(c.d) }
+func (c skewed) Now() time.Time { return time.Now().Add(c.d) }
+
 func (c skewed) NewTimer(d time.Duration) clock.Timer { return clock.Real{}.NewTimer(d) }
 
 const skewLease = 3 * time.Second
@@ -118,17 +119,6 @@ func (b *watched) claimed(run journal.RunID) ([]time.Time, time.Time) {
 
 func newSkewWorker(t *testing.T, e enginetest.Engine, loc string, off time.Duration, flows ...workflow.Definition) *skewWorker {
 	return newClockWorker(t, e.Open(t, loc), flows, engine.Clock(skewed{off}), engine.Lease(skewLease), engine.Node("skew"+off.String()))
-}
-
-// newClockWorker is a worker on a store whose claims and renewals are recorded.
-func newClockWorker(t *testing.T, s *sqlstore.Store, flows []workflow.Definition, opts ...engine.Option) *skewWorker {
-	be := &watched{Backend: s.Backend(), claims: map[journal.RunID][]time.Time{}, leaseEnd: map[journal.RunID]time.Time{}, told: &bell{}}
-	eng := engine.New(be, append([]engine.Option{engine.Poll(20 * time.Millisecond)}, opts...)...)
-	w := eng.Worker()
-	if err := w.Register(flows...); err != nil {
-		t.Fatal(err)
-	}
-	return &skewWorker{be: be, eng: eng, w: w}
 }
 
 func (s *skewWorker) start(t *testing.T, ctx context.Context) {
@@ -305,12 +295,4 @@ func skewTicks(t *testing.T, e enginetest.Engine) {
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
-}
-
-// tableName is a store table's name for a raw read.
-func tableName(e enginetest.Engine, loc, table string) string {
-	if e.Name == "postgres" {
-		return loc + table
-	}
-	return sqlstore.DefaultTablePrefix + table
 }

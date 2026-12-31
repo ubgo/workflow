@@ -15,63 +15,6 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// deadRig is a store on a fake clock with a running run of a flow.
-type deadRig struct {
-	t   *testing.T
-	ctx context.Context
-	clk *clock.Fake
-	be  *sqlstore.Backend
-	s   *sqlstore.Store
-	loc string
-}
-
-func newDeadRig(t *testing.T, e enginetest.Engine) *deadRig {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	t.Cleanup(cancel)
-	clk := clock.NewFake(time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC))
-	loc := e.Loc(t)
-	s := e.Open(t, loc, sqlstore.WithClock(clk))
-	return &deadRig{t: t, ctx: ctx, clk: clk, be: s.Backend(), s: s, loc: loc}
-}
-
-func (r *deadRig) running(edit func(*backend.NewRun)) backend.Claimed {
-	r.t.Helper()
-	nr := planRun()
-	if edit != nil {
-		edit(&nr)
-	}
-	if _, err := r.be.Create(r.ctx, nr); err != nil {
-		r.t.Fatal(err)
-	}
-	req := planClaim(1)
-	req.Holds = append(req.Holds, "hash:k1")
-	cs, _, err := r.be.Claim(r.ctx, req)
-	if err != nil || len(cs) != 1 {
-		r.t.Fatalf("claim: %d runs, %v", len(cs), err)
-	}
-	return cs[0]
-}
-
-// other is a claim of a worker that serves another flow alone.
-func (r *deadRig) other(max int) []journal.Change {
-	r.t.Helper()
-	cs, changes, err := r.be.Claim(r.ctx, backend.ClaimRequest{Node: "n2", Max: max, Lease: time.Minute, LiveWithin: time.Minute,
-		Flows: map[string]backend.ServedFlow{"else": {Versions: []backend.ServedVersion{{Version: 7}}}}})
-	if err != nil || len(cs) != 0 {
-		r.t.Fatalf("the other worker's claim: %d runs, %v", len(cs), err)
-	}
-	return changes
-}
-
-func (r *deadRig) status(id workflow.RunID) workflow.RunStatus {
-	r.t.Helper()
-	row, err := r.be.Get(r.ctx, workflow.RunRef{ID: id})
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	return row.Status
-}
-
 // TestAnyClaimEndsACancelledDeadRun (design 6.5, 6.8): a run that was asked to
 // cancel and whose lease is over is ended by the next claim, though that
 // worker serves neither its flow nor its version, holds none of its keys, has

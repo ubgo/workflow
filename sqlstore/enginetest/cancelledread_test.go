@@ -165,6 +165,7 @@ type cutConnector struct {
 }
 
 func (c cutConnector) Driver() driver.Driver { return c.d }
+
 func (c cutConnector) Connect(context.Context) (driver.Conn, error) {
 	registerCutHere()
 	conn, err := c.d.Open(c.dsn)
@@ -267,7 +268,8 @@ type cutTx struct {
 	c *cutter
 }
 
-func (t cutTx) Commit() error   { return t.c.around(t.Tx.Commit) }
+func (t cutTx) Commit() error { return t.c.around(t.Tx.Commit) }
+
 func (t cutTx) Rollback() error { return t.c.around(t.Tx.Rollback) }
 
 // cutAtRow are rows that call cut before the first of them is read.

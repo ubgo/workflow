@@ -15,18 +15,6 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// planRun is a run of flow "plan" due now.
-func planRun() backend.NewRun {
-	return backend.NewRun{ID: journal.NewRunID(), Flow: "plan", Instance: journal.NewInstanceID(), Input: []byte(`{}`),
-		InputFP: "sha256:plan", Codec: "json", KeyHash: "sha256", Version: 1}
-}
-
-// planClaim asks for up to n runs of flow "plan".
-func planClaim(n int) backend.ClaimRequest {
-	return backend.ClaimRequest{Node: "n1", Max: n, Lease: time.Minute, Holds: []string{"codec:json"}, LiveWithin: time.Minute,
-		Flows: map[string]backend.ServedFlow{"plan": {Versions: []backend.ServedVersion{{Version: 1}}}}}
-}
-
 // TestSettleReadsNoWholeTable (Postgres; design 6.13): with one parent
 // holding most of the runs, all ended, and the planner's statistics saying
 // so, the end of a run with no children finds that out through the parent

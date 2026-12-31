@@ -16,80 +16,6 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// spawn makes n queued children of a run by one Spawn, the flow "kids".
-func (r *deadRig) spawn(c backend.Claimed, call string, n int, edit func(*backend.NewRun)) []workflow.RunID {
-	r.t.Helper()
-	putChildCall(r.t, r.ctx, r.be, c, call, journal.KindSpawn)
-	var kids []backend.NewRun
-	var ids []workflow.RunID
-	for i := range n {
-		k := childRun(c, call, string(c.Row.ID)+call+strconv.Itoa(i), n, i)
-		k.Flow = "kids"
-		if edit != nil {
-			edit(&k)
-		}
-		kids, ids = append(kids, k), append(ids, k.ID)
-	}
-	if _, err := r.be.Create(r.ctx, kids...); err != nil {
-		r.t.Fatal(err)
-	}
-	return ids
-}
-
-// take claims these children, in their order.
-func (r *deadRig) take(ids ...workflow.RunID) (out []backend.Claimed) {
-	r.t.Helper()
-	req := planClaim(10)
-	req.Flows["mid"], req.Flows["kids"] = req.Flows["plan"], req.Flows["plan"]
-	cs, _, err := r.be.Claim(r.ctx, req)
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	for _, id := range ids {
-		i := slices.IndexFunc(cs, func(c backend.Claimed) bool { return c.Row.ID == id })
-		if i < 0 {
-			r.t.Fatalf("run %s was not claimed", id)
-		}
-		out = append(out, cs[i])
-	}
-	return out
-}
-
-// between makes a running run whose one child waits for n children of its own.
-func (r *deadRig) between(n int) (top backend.Claimed, mid workflow.RunID, kids []workflow.RunID) {
-	r.t.Helper()
-	top = r.running(nil)
-	putChildCall(r.t, r.ctx, r.be, top, "c#0", journal.KindCall)
-	nr := childRun(top, "c#0", "mid", 0, 0)
-	nr.Flow = "mid"
-	if _, err := r.be.Create(r.ctx, nr); err != nil {
-		r.t.Fatal(err)
-	}
-	c := r.take(nr.ID)[0]
-	kids = r.spawn(c, "m#0", n, nil)
-	if _, err := r.be.Settle(r.ctx, c.Lease, journal.Settlement{Run: nr.ID, Status: journal.RunWaiting}); err != nil {
-		r.t.Fatal(err)
-	}
-	return top, nr.ID, kids
-}
-
-func (r *deadRig) die(id workflow.RunID) {
-	r.t.Helper()
-	if _, err := r.be.Cancel(r.ctx, id); err != nil {
-		r.t.Fatal(err)
-	}
-	r.clk.Advance(2 * time.Minute)
-}
-
-// count reads how many runs are so.
-func (r *deadRig) count(e enginetest.Engine, where string) (n int) {
-	r.t.Helper()
-	if err := r.s.DB().QueryRowContext(r.ctx, "SELECT COUNT(*) FROM "+runsTable(e, r.loc)+" WHERE "+where).Scan(&n); err != nil {
-		r.t.Fatal(err)
-	}
-	return n
-}
-
 // TestADeepDeadFamilyEnds (design 6.5): a dead run whose one child waits for
 // 450 of its own. All end, and each end is answered once.
 func TestADeepDeadFamilyEnds(t *testing.T) {
@@ -297,26 +223,6 @@ func TestADeadEndNeedsNoRoomForWork(t *testing.T) {
 	wg.Wait()
 	if s := r.status(top.Row.ID); s != journal.RunCancelled {
 		t.Fatalf("the dead run is %s, want cancelled", s)
-	}
-}
-
-// ending is a finished run with two detached children, both running.
-func (r *deadRig) ending() (a, b backend.Claimed) {
-	r.t.Helper()
-	top := r.running(nil)
-	ids := r.spawn(top, "m#0", 2, func(k *backend.NewRun) { k.Parent.Detached = true })
-	got := r.take(ids...)
-	r.finish(top)
-	r.clk.Advance(time.Hour)
-	return got[0], got[1]
-}
-
-func (r *deadRig) finish(c backend.Claimed) {
-	r.t.Helper()
-	s := doneSettle
-	s.Run = c.Row.ID
-	if _, err := r.be.Settle(r.ctx, c.Lease, s); err != nil {
-		r.t.Fatal(err)
 	}
 }
 

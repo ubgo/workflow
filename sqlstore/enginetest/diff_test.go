@@ -57,13 +57,6 @@ func TestDifferential(t *testing.T) {
 	})
 }
 
-func envInt(name string, def int) int {
-	if v, err := strconv.Atoi(os.Getenv(name)); err == nil && v > 0 {
-		return v
-	}
-	return def
-}
-
 type diff struct {
 	t      *testing.T
 	ctx    context.Context
@@ -627,17 +620,6 @@ func (d *diff) eq(what string, a, b any) {
 		y, _ := json.Marshal(jb)
 		d.t.Errorf("%s differs:\nmemory %s\nsql    %s", what, x, y)
 	}
-}
-
-// claimed is what a claim answers, minus the parts that are the same by
-// construction.
-func claimed(cs []backend.Claimed) []any {
-	out := make([]any, 0, len(cs))
-	for _, c := range cs {
-		c.Begun.Lease = journal.Lease{} // its token is random
-		out = append(out, map[string]any{"row": norm(c.Row), "leased": c.Lease.Token != "", "body": c.Body, "begun": norm(c.Begun)})
-	}
-	return out
 }
 
 // norm is v as JSON values with empty ones dropped, so a nil and an empty

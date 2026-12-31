@@ -20,62 +20,6 @@ type busyFamily struct {
 	side           workflow.RunID
 }
 
-func (r *deadRig) busyFamily() (f busyFamily) {
-	r.t.Helper()
-	f.top = r.running(nil)
-	child := func(call string) workflow.RunID {
-		putChildCall(r.t, r.ctx, r.be, f.top, call, journal.KindCall)
-		nr := childRun(f.top, call, string(f.top.Row.ID)+call, 0, 0)
-		if _, err := r.be.Create(r.ctx, nr); err != nil {
-			r.t.Fatal(err)
-		}
-		return nr.ID
-	}
-	f.mid = r.take(child("mid#0"))[0]
-	got := r.take(r.spawn(f.mid, "many#0", 2, nil)...)
-	f.a, f.b = got[0], got[1]
-	if _, err := r.be.Settle(r.ctx, f.a.Lease, journal.Settlement{Run: f.a.Row.ID, Status: journal.RunFailed, Err: &journal.SavedError{Msg: "down"}}); err != nil {
-		r.t.Fatal(err)
-	}
-	f.side = child("side#0")
-	return f
-}
-
-// resetUnder begins a reset of item a that stops where it takes a's end back, after it
-// read the top; the top saves a call meanwhile, so the reset must run again once
-// it is let go.
-func (r *deadRig) resetUnder(ctx context.Context, f busyFamily) (letGo func(), done chan error) {
-	r.t.Helper()
-	lease, err := r.be.AcquireForOperator(r.ctx, f.a.Row.ID)
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	letGo = r.holdRows("group_ends", f.mid.Row.ID)
-	done = make(chan error, 1)
-	go func() {
-		_, err := r.be.Reset(ctx, f.a.Row.ID, lease, journal.ResetRequest{From: journal.FromBody})
-		done <- err
-	}()
-	r.blocked(1)
-	if err := r.be.Put(r.ctx, f.top.Row.ID, f.top.Lease, journal.Record{Key: "more#0", ID: "more", Kind: journal.KindDo, Action: "x", Status: journal.StatusDone, Attempt: 1}); err != nil {
-		r.t.Fatal(err)
-	}
-	return letGo, done
-}
-
-// holdRows holds a parent's rows in one of the group tables.
-func (r *deadRig) holdRows(table string, parent workflow.RunID) (release func()) {
-	r.t.Helper()
-	tx, err := r.s.DB().BeginTx(context.Background(), nil)
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	if _, err := tx.Exec("SELECT 1 FROM "+r.loc+table+" WHERE parent = $1 FOR UPDATE", string(parent)); err != nil {
-		r.t.Error(err)
-	}
-	return sync.OnceFunc(func() { _ = tx.Rollback() })
-}
-
 // TestABusyTopIsLockedAlone (Postgres; design 6.5): the run at the top changes
 // while a run two below is reset. The reset runs again with the top locked, and
 // still waits for none of the top's other children.

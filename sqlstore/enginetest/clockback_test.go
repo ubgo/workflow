@@ -25,7 +25,8 @@ import (
 // timers are real.
 type steppedClock struct{ back atomic.Int64 } // seconds
 
-func (c *steppedClock) Now() time.Time                       { return wallBack(time.Now(), c.back.Load()) }
+func (c *steppedClock) Now() time.Time { return wallBack(time.Now(), c.back.Load()) }
+
 func (c *steppedClock) NewTimer(d time.Duration) clock.Timer { return clock.Real{}.NewTimer(d) }
 
 // wallBack is what time.Now gives on a machine whose wall clock was set back:

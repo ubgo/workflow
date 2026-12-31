@@ -6,9 +6,14 @@ import (
 	"database/sql/driver"
 	"errors"
 	"io"
+	"os"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/ubgo/sqlb"
 	"github.com/ubgo/sqlb/pg"
 	"github.com/ubgo/sqlb/sqlite"
@@ -105,6 +110,7 @@ type faultConnector struct {
 }
 
 func (c faultConnector) Driver() driver.Driver { return c.d }
+
 func (c faultConnector) Connect(context.Context) (driver.Conn, error) {
 	conn, err := c.d.Open(c.dsn)
 	if err != nil {
@@ -203,4 +209,39 @@ func (r *cutRows) Next(dest []driver.Value) error {
 		return err
 	}
 	return nil
+}
+
+// before runs fn just before the first query that has part in it and arg among
+// its arguments, or before every such query.
+type before struct {
+	part, arg string
+	fn        func()
+	every     bool
+	once      sync.Once
+}
+
+func (b *before) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
+	if b.fn != nil && strings.Contains(d.SQL, b.part) && slices.Contains(d.Args, any(b.arg)) {
+		if b.every {
+			b.fn()
+		} else {
+			b.once.Do(b.fn)
+		}
+	}
+	return ctx
+}
+
+func (*before) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// tracedDB is a pool of the test database whose statements tr sees.
+func tracedDB(t *testing.T, tr pgx.QueryTracer) *sql.DB {
+	t.Helper()
+	cfg, err := pgx.ParseConfig(os.Getenv(enginetest.EnvPostgres))
+	if err != nil {
+		t.Fatal("the test database's address cannot be read") // the error may hold it
+	}
+	cfg.Tracer = tr
+	db := stdlib.OpenDB(*cfg)
+	t.Cleanup(func() { _ = db.Close() })
+	return db
 }

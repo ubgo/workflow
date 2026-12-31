@@ -2,24 +2,18 @@ package enginetest_test
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"os"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/stdlib"
-	"github.com/ubgo/sqlb/pg"
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
-	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
@@ -201,52 +195,6 @@ func TestAdmitLocksTheSubtreeFirst(t *testing.T) {
 	if root {
 		t.Errorf("Admit waits for the child with the run locked")
 	}
-}
-
-// before runs fn just before the first query that has part in it and arg among
-// its arguments, or before every such query.
-type before struct {
-	part, arg string
-	fn        func()
-	every     bool
-	once      sync.Once
-}
-
-func (b *before) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
-	if b.fn != nil && strings.Contains(d.SQL, b.part) && slices.Contains(d.Args, any(b.arg)) {
-		if b.every {
-			b.fn()
-		} else {
-			b.once.Do(b.fn)
-		}
-	}
-	return ctx
-}
-
-func (*before) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
-
-// traced is the rig's store again, on connections of its own that tr watches.
-func (r *deadRig) traced(tr *before) *sqlstore.Backend {
-	r.t.Helper()
-	db := tracedDB(r.t, tr)
-	s, err := sqlstore.Open(db, pg.Dialect{}, sqlstore.WithTablePrefix(r.loc), sqlstore.WithClock(r.clk))
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	return s.Backend()
-}
-
-// tracedDB is a pool of the test database whose statements tr sees.
-func tracedDB(t *testing.T, tr pgx.QueryTracer) *sql.DB {
-	t.Helper()
-	cfg, err := pgx.ParseConfig(os.Getenv(enginetest.EnvPostgres))
-	if err != nil {
-		t.Fatal("the test database's address cannot be read") // the error may hold it
-	}
-	cfg.Tracer = tr
-	db := stdlib.OpenDB(*cfg)
-	t.Cleanup(func() { _ = db.Close() })
-	return db
 }
 
 // TestReadsWithoutALockAreOneMoment (Postgres; design 6.5): the old child ended;

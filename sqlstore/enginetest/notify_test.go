@@ -7,7 +7,6 @@ import (
 	"os"
 	"strconv"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,67 +18,6 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 	"github.com/ubgo/workflow/sqlstore/pgnotify"
 )
-
-// slowPoll is far longer than any wait these tests allow, so a run picked up
-// within quick was picked up by a wake-up, never by a poll.
-const (
-	slowPoll = 30 * time.Second
-	quick    = 5 * time.Second
-)
-
-// runWorker starts w until the test ends.
-func runWorker(t *testing.T, ctx context.Context, w *engine.Worker) {
-	ctx, cancel := context.WithCancel(ctx)
-	done := make(chan error, 1)
-	go func() { done <- w.Start(ctx) }()
-	t.Cleanup(func() {
-		cancel()
-		if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
-			t.Error(err)
-		}
-	})
-}
-
-// within waits for ch at most quick, measured from since.
-func within(t *testing.T, ch <-chan struct{}, since time.Time, what string) {
-	t.Helper()
-	select {
-	case <-ch:
-		t.Logf("%s after %v", what, time.Since(since).Round(time.Millisecond))
-	case <-time.After(quick):
-		t.Fatalf("%s not within %v under a %v poll: no wake-up reached the worker", what, quick, slowPoll)
-	}
-}
-
-// heard is a pgnotify listener that counts its wake-ups, the one of the
-// subscription included.
-type heard struct {
-	*pgnotify.Notifier
-	n    atomic.Int64
-	told bell
-}
-
-func newHeard(db *sql.DB) *heard { return &heard{Notifier: pgnotify.New(db)} }
-
-func (h *heard) Listen(ctx context.Context, channel string, wake func()) error {
-	return h.Notifier.Listen(ctx, channel, func() { wake(); h.n.Add(1); h.told.ring() })
-}
-
-// atLeast waits for the n-th wake-up. The worker was woken by then.
-func (h *heard) atLeast(t *testing.T, ctx context.Context, n int64, what string) {
-	t.Helper()
-	h.told.until(t, ctx, what, func() bool { return h.n.Load() >= n })
-}
-
-// waiting waits until the listener is subscribed and eng's worker, with nothing
-// left to do, waits for a wake-up or its poll.
-func (h *heard) waiting(t *testing.T, ctx context.Context, eng *engine.Engine) {
-	t.Helper()
-	h.atLeast(t, ctx, 1, "the store to listen")
-	if err := eng.Idle(ctx); err != nil {
-		t.Fatal(err)
-	}
-}
 
 // TestNotifyWakesOtherProcesses (design 6.2.1, 6.6): on Postgres with a
 // Listener, a run started and a signal sent by another process reach a

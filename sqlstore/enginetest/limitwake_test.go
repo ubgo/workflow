@@ -19,95 +19,6 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// wakeRig drives claims and admissions of runs that name two limit keys: the
-// shared key "ws" (cap 1) and one of their own.
-type wakeRig struct {
-	t   *testing.T
-	ctx context.Context
-	e   enginetest.Engine
-	loc string
-	s   *sqlstore.Store
-	be  *sqlstore.Backend
-	// ownClock: the test moves the store's clock itself.
-	ownClock bool
-}
-
-func newWakeRig(t *testing.T, e enginetest.Engine, opts ...sqlstore.Option) *wakeRig {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	t.Cleanup(cancel)
-	loc := e.Loc(t)
-	s := e.Open(t, loc, opts...)
-	return &wakeRig{t: t, ctx: ctx, e: e, loc: loc, s: s, be: s.Backend(), ownClock: len(opts) > 0}
-}
-
-func (r *wakeRig) create(flow string) workflow.RunID {
-	r.t.Helper()
-	nr := planRun()
-	nr.Flow = flow
-	if _, err := r.be.Create(r.ctx, nr); err != nil {
-		r.t.Fatal(err)
-	}
-	return nr.ID
-}
-
-// claim claims up to n runs of the flows.
-func (r *wakeRig) claim(n int, flows ...string) []backend.Claimed {
-	r.t.Helper()
-	req := planClaim(n)
-	req.Flows = map[string]backend.ServedFlow{}
-	for _, f := range flows {
-		req.Flows[f] = backend.ServedFlow{Versions: []backend.ServedVersion{{Version: 1}}}
-	}
-	cs, _, err := r.be.Claim(r.ctx, req)
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	return cs
-}
-
-func (r *wakeRig) admit(c backend.Claimed, keys ...string) bool {
-	r.t.Helper()
-	a := backend.Admission{Run: c.Row.ID, Lease: c.Lease}
-	for _, k := range keys {
-		a.Keys = append(a.Keys, journal.LimitKey{Key: k, Max: 1})
-	}
-	ok, _, err := r.be.Admit(r.ctx, a)
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	return ok
-}
-
-func (r *wakeRig) settle(c backend.Claimed, s journal.Settlement) {
-	r.t.Helper()
-	s.Run = c.Row.ID
-	if _, err := r.be.Settle(r.ctx, c.Lease, s); err != nil {
-		r.t.Fatal(err)
-	}
-}
-
-// holder makes a run of flow that holds "ws", then n waiters of flows[i%len]
-// in order, refused for "ws".
-func (r *wakeRig) holder(flow string, waiters ...string) backend.Claimed {
-	r.t.Helper()
-	r.create(flow)
-	h := r.claim(1, flow)
-	if len(h) != 1 || !r.admit(h[0], "ws") {
-		r.t.Fatal("the holder was not admitted")
-	}
-	for _, f := range waiters {
-		r.create(f)
-		if !r.ownClock {
-			later(r.t, r.ctx, r.be) // due in this order
-		}
-		cs := r.claim(1, f)
-		if len(cs) != 1 || r.admit(cs[0], "ws") {
-			r.t.Fatalf("a waiter of %s: %d claimed, or admitted beside the holder", f, len(cs))
-		}
-	}
-	return h[0]
-}
-
 func times(n int, flow string) []string {
 	out := make([]string, n)
 	for i := range out {
@@ -115,8 +26,6 @@ func times(n int, flow string) []string {
 	}
 	return out
 }
-
-var doneSettle = journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)}
 
 // TestRefusedWaiterPassesTheWakeOn (design 6.8): twenty waiters of a key all
 // belong to a tenant whose own limit admits none, and one behind them does

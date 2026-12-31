@@ -8,67 +8,8 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
-	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
-
-// claimed is the next pass of a flow's run.
-func (r *pruneRig) claimed(flow string) backend.Claimed {
-	r.t.Helper()
-	got, _, err := r.be.Claim(r.ctx, backend.ClaimRequest{Node: "n1", Max: 1, Lease: 30 * time.Second, Holds: []string{"codec:json"}, LiveWithin: time.Minute,
-		Flows: map[string]backend.ServedFlow{flow: {Versions: []backend.ServedVersion{{Version: 1}}}}})
-	if err != nil || len(got) != 1 {
-		r.t.Fatalf("claim of %s: %d runs, %v", flow, len(got), err)
-	}
-	return got[0]
-}
-
-func (r *pruneRig) settled(c backend.Claimed, s journal.Settlement) {
-	r.t.Helper()
-	s.Run = c.Row.ID
-	if _, err := r.be.Settle(r.ctx, c.Lease, s); err != nil {
-		r.t.Fatal(err)
-	}
-}
-
-// thinnable is a run of flow whose first generation spawned a child, done, and
-// ended by continuing.
-func (r *pruneRig) thinnable(flow string) (run, child workflow.RunID) {
-	r.t.Helper()
-	cs, err := r.be.Create(r.ctx, backend.NewRun{ID: journal.NewRunID(), Flow: flow, Instance: journal.NewInstanceID(), Input: []byte(`{}`), InputFP: "sha256:" + flow,
-		Codec: "json", KeyHash: "sha256", Version: 1})
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	c := r.claimed(flow)
-	if err := r.be.Put(r.ctx, c.Row.ID, c.Lease, journal.Record{Key: "pay#0", ID: "pay", Kind: journal.KindSpawn, Action: flow + "-kid", Status: journal.StatusWaiting, Attempt: 1}); err != nil {
-		r.t.Fatal(err)
-	}
-	at := journal.Address{Instance: c.Row.Instance, Attempt: 1, Key: "pay#0"}
-	kids, err := r.be.Create(r.ctx, backend.NewRun{ID: journal.NewRunID(), Flow: flow + "-kid", Key: "kid", LibraryKey: true, Instance: journal.NewInstanceID(), Input: []byte(`{}`),
-		InputFP: "sha256:kid", Codec: "json", KeyHash: "sha256", Version: 1, ParentLease: c.Lease, MadeBy: c.Row.ID,
-		Parent: &journal.Parent{Run: c.Row.ID, Address: at.String(), Identity: "kid", Size: 1}})
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	r.settled(r.claimed(flow+"-kid"), journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
-	r.settled(c, journal.Settlement{Status: journal.RunQueued, Continue: &journal.Continue{Input: []byte(`{}`), Codec: journal.JSONCodec, Instance: journal.NewInstanceID()}})
-	return cs[0].ID, kids[0].ID
-}
-
-func (r *pruneRig) lines(id workflow.RunID) (n int) {
-	r.t.Helper()
-	v, err := r.be.View(r.ctx, id)
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	for _, s := range v.Past {
-		if s.Pruned != nil {
-			n++
-		}
-	}
-	return n
-}
 
 // TestAnOldGenerationLeavesNoRows: what a pruned generation kept in rows of its
 // own is deleted, its records and its groups, and no prune reads the run again.
@@ -136,19 +77,6 @@ func TestAPruneOfOldGenerationsWaitsForNoRow(t *testing.T) {
 			t.Errorf("the next prune left run %s %d lines, want 1", id, n)
 		}
 	}
-}
-
-// holdGroup locks a run's rows of a group table, as the end of a child does.
-func (r *pruneRig) holdGroup(table string, run workflow.RunID) (release func()) {
-	r.t.Helper()
-	tx, err := r.s.DB().BeginTx(r.ctx, nil)
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	if _, err := tx.ExecContext(r.ctx, "SELECT 1 FROM "+r.loc+table+" WHERE parent = $1 FOR UPDATE", string(run)); err != nil {
-		r.t.Fatal(err)
-	}
-	return func() { _ = tx.Rollback() }
 }
 
 // TestOneBadRunStopsNoPrune: a run whose old generation cannot be pruned is

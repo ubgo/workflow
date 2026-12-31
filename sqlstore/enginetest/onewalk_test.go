@@ -4,46 +4,10 @@ import (
 	"database/sql"
 	"sync"
 	"testing"
-	"time"
 
-	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
-
-// waiting is how many statements on the rig's tables wait for a lock.
-func (r *deadRig) waiting() (n int) {
-	r.t.Helper()
-	n, err := lockWaits(r.ctx, r.s.DB(), r.loc)
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	return n
-}
-
-// blocked waits until n statements on the rig's tables wait for a lock.
-func (r *deadRig) blocked(n int) {
-	r.t.Helper()
-	for end := time.Now().Add(20 * time.Second); ; { // the question is a round trip: nothing else lies between two
-		got := r.waiting()
-		if got == n {
-			return
-		}
-		if time.Now().After(end) {
-			r.t.Fatalf("%d statements wait for a lock, want %d", got, n)
-		}
-	}
-}
-
-// free fails the test when a transaction holds one of the runs.
-func (r *deadRig) free(what string, ids ...workflow.RunID) {
-	r.t.Helper()
-	for _, id := range ids {
-		if _, err := r.s.DB().ExecContext(r.ctx, "SELECT id FROM "+r.loc+"runs WHERE id = $1 FOR UPDATE NOWAIT", string(id)); err != nil {
-			r.t.Errorf("%s holds run %s while it waits for a deeper one: %v", what, id, err)
-		}
-	}
-}
 
 // TestCancelMatchingLocksItsPageInOneWalk (Postgres; design 6.5): the runs of one
 // page are of any depth, in the order of their ids. While the deepest is in

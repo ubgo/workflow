@@ -34,12 +34,6 @@ func harness(e enginetest.Engine) journaltest.Harness {
 	}
 }
 
-func each(t *testing.T, fn func(t *testing.T, e enginetest.Engine)) {
-	for _, e := range enginetest.Engines() {
-		t.Run(e.Name, func(t *testing.T) { fn(t, e) })
-	}
-}
-
 func TestJournal(t *testing.T) {
 	each(t, func(t *testing.T, e enginetest.Engine) { journaltest.JournalSuite(t, harness(e)) })
 }

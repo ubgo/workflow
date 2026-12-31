@@ -8,59 +8,11 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
-	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
-
-// pruneRig is a backend on a fake clock with a helper that runs one keyed
-// run of flow "pr" to done.
-type pruneRig struct {
-	t   *testing.T
-	ctx context.Context
-	clk *clock.Fake
-	s   *sqlstore.Store
-	be  *sqlstore.Backend
-	loc string // where the store is opened
-}
-
-func newPruneRig(t *testing.T, e enginetest.Engine, opts ...sqlstore.Option) *pruneRig {
-	clk := clock.NewFake(time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC))
-	loc := e.Loc(t)
-	s := e.Open(t, loc, append([]sqlstore.Option{sqlstore.WithClock(clk)}, opts...)...)
-	return &pruneRig{t: t, ctx: context.Background(), clk: clk, s: s, be: s.Backend(), loc: loc}
-}
-
-// done creates a run of key (kept when keep) and settles it done.
-func (r *pruneRig) done(key string, keep bool) workflow.RunID {
-	r.t.Helper()
-	cs, err := r.be.Create(r.ctx, backend.NewRun{ID: journal.NewRunID(), Flow: "pr", Key: key, KeepKey: keep, Instance: journal.NewInstanceID(),
-		Input: []byte(`{}`), InputFP: "sha256:pr/" + key, Codec: "json", KeyHash: "sha256", Version: 1})
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	got, _, err := r.be.Claim(r.ctx, backend.ClaimRequest{Node: "n1", Max: 1, Lease: 30 * time.Second, Holds: []string{"codec:json"}, LiveWithin: time.Minute,
-		Flows: map[string]backend.ServedFlow{"pr": {Versions: []backend.ServedVersion{{Version: 1}}}}})
-	if err != nil || len(got) != 1 || got[0].Row.ID != cs[0].ID {
-		r.t.Fatalf("claim: %d runs, %v", len(got), err)
-	}
-	if _, err := r.be.Settle(r.ctx, got[0].Lease, journal.Settlement{Run: cs[0].ID, Status: journal.RunDone, Output: []byte(`1`)}); err != nil {
-		r.t.Fatal(err)
-	}
-	return cs[0].ID
-}
-
-func (r *pruneRig) prune(n int) int {
-	r.t.Helper()
-	got, err := r.be.Prune(r.ctx, backend.PruneRequest{Before: r.clk.Now(), KeysBefore: r.clk.Now().Add(-48 * time.Hour), N: n})
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	return got
-}
 
 // TestPruneForgetsKeptKeysAfterTheWindow: a pruned run's kept key names it
 // for the kept-keys window only (design 4.5, D9); after that Prune deletes
@@ -179,15 +131,6 @@ func TestPruneKeepsARunWithNoEndTime(t *testing.T) {
 			t.Fatalf("run %s with no end time is gone: %v", id, err)
 		}
 	})
-}
-
-// childOf makes a run the child of another: Prune reads the parent column.
-func (r *pruneRig) childOf(e enginetest.Engine, parent, child workflow.RunID) {
-	r.t.Helper()
-	q := "UPDATE " + runsTable(e, r.loc) + " SET parent = " + ph(e, 1) + " WHERE id = " + ph(e, 2)
-	if _, err := r.s.DB().ExecContext(r.ctx, q, string(parent), string(child)); err != nil {
-		r.t.Fatal(err)
-	}
 }
 
 // TestPruneKeepsAChildUntilItsParentMayGo (design 6.2.1, Pruner): children

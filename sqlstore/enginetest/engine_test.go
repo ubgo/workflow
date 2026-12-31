@@ -11,6 +11,7 @@ import (
 )
 
 type order struct{ ID string }
+
 type receipt struct{ Total int }
 
 var smokeChild = workflow.Define("smoke-child", func(ctx workflow.Ctx, in order) (receipt, error) {

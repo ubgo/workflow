@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"log/slog"
-	"os"
 	"sync"
 	"testing"
 	"time"
@@ -16,46 +15,6 @@ import (
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
-
-func pgOnly(t *testing.T) enginetest.Engine {
-	t.Helper()
-	dsn := os.Getenv(enginetest.EnvPostgres)
-	if dsn == "" {
-		t.Skip("needs Postgres (" + enginetest.EnvPostgres + ")")
-	}
-	return enginetest.Postgres(dsn)
-}
-
-// hold locks runs in a transaction of another client until the returned
-// function ends it.
-func (r *pruneRig) hold(ids ...workflow.RunID) (release func()) {
-	r.t.Helper()
-	tx, err := r.s.DB().BeginTx(r.ctx, nil)
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	for _, id := range ids {
-		if _, err := tx.ExecContext(r.ctx, "SELECT id FROM "+r.loc+"runs WHERE id = $1 FOR UPDATE", string(id)); err != nil {
-			r.t.Fatal(err)
-		}
-	}
-	return func() { _ = tx.Rollback() }
-}
-
-func (r *pruneRig) madeBy(maker, run workflow.RunID) {
-	r.t.Helper()
-	if _, err := r.s.DB().ExecContext(r.ctx, "UPDATE "+r.loc+"runs SET made_by = $1 WHERE id = $2", string(maker), string(run)); err != nil {
-		r.t.Fatal(err)
-	}
-}
-
-func (r *pruneRig) count(q string) (n int) {
-	r.t.Helper()
-	if err := r.s.DB().QueryRowContext(r.ctx, q).Scan(&n); err != nil {
-		r.t.Fatal(err)
-	}
-	return n
-}
 
 // TestPrunesAtOnce (Postgres; design 6.5, 6.9): every worker prunes, so four
 // do at once, over parents with children and makers with kept runs. None waits
@@ -295,7 +254,8 @@ func TestPruneReadsNoWholeTable(t *testing.T) {
 // panicky is a log handler that panics, as code of the app's may.
 type panicky struct{ slog.Handler }
 
-func (panicky) Enabled(context.Context, slog.Level) bool  { return true }
+func (panicky) Enabled(context.Context, slog.Level) bool { return true }
+
 func (panicky) Handle(context.Context, slog.Record) error { panic("a broken handler") }
 
 // TestPanicInAWriteLetsGo: a panic inside a write of the store reaches the

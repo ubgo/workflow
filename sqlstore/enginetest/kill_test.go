@@ -61,6 +61,7 @@ var killActions = map[string]bool{"a1": true, "r1": true, "g1": true, "g2": true
 type killAction struct{}
 
 func (killAction) Name() string { return "kill-a" }
+
 func (killAction) Run(ctx context.Context, in string) (string, error) {
 	return effect("a1", "A"+in)(ctx)
 }

@@ -17,10 +17,6 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// envMeasure runs the measurements, which take minutes and assert nothing
-// but that they finish: WFTEST_MEASURE=1.
-const envMeasure = "WFTEST_MEASURE"
-
 // historySizes are the records and the bytes of an output that design 13.6
 // measures a long history at.
 var historySizes = struct{ records, output []int }{[]int{1000, 2000, 10000, 20000}, []int{200, 2048}}

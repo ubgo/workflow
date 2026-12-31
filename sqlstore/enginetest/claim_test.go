@@ -69,17 +69,6 @@ func TestIdleClaimsShareTheDueRuns(t *testing.T) {
 	})
 }
 
-// queuedRun is a queued run of flow f on version 1.
-func queuedRun(flow, keyHash string) backend.NewRun {
-	return backend.NewRun{ID: journal.NewRunID(), Flow: flow, Instance: journal.NewInstanceID(), Input: []byte(`{}`),
-		InputFP: "sha256:r", Codec: "json", KeyHash: keyHash, Version: 1}
-}
-
-func claimOf(flow string, max int) backend.ClaimRequest {
-	return backend.ClaimRequest{Node: "n", Max: max, Lease: time.Minute, Holds: []string{"codec:json"}, LiveWithin: time.Minute,
-		Flows: map[string]backend.ServedFlow{flow: {Versions: []backend.ServedVersion{{Version: 1}}}}}
-}
-
 // TestClaimSkipsRunsItCannotOpen: many older runs need a key this worker
 // does not hold. A claim must still find the one run it can open behind
 // them, never read a fixed number of the oldest rows and come back empty.
