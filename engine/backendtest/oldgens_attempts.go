@@ -11,6 +11,15 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
+var oldgenAttemptCases = []testCase{
+	{"oldgens/a-failed-call-still-names-its-child", oldgensFailedCall},
+	{"oldgens/every-attempt-whatever-came-between", oldgensBetween},
+	{"oldgens/a-late-end-goes-with-its-generation", oldgensLateEnd},
+	{"oldgens/not-while-an-older-attempt-needs-it", oldgensSettled},
+	{"oldgens/a-line-says-what-was-given-back", oldgensGaveBack},
+	{"oldgens/what-it-called-stays-as-it-is", oldgensStays},
+}
+
 // The harder histories of oldgens.go: resets, late ends and starts again
 // between the generations.
 

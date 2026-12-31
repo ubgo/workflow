@@ -10,18 +10,15 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-func init() {
-	register("journal/put-fenced-by-lease", journalPutFenced)
-	register("journal/deliver-repeat-dropped", journalDeliverRepeat)
-	register("journal/deliver-to-ended-run", journalDeliverEnded)
-}
-
-func init() {
-	register("journal/records-in-order-inputs-apart", journalRecords)
-	register("journal/put-all-or-none", journalPutAll)
-	register("journal/signal-to-a-stopped-run", journalDeliverStopped)
-	register("view/whole-run", viewWhole)
-	register("view/a-long-history-is-said-once", viewLongHistory)
+var journalCases = []testCase{
+	{"journal/put-fenced-by-lease", journalPutFenced},
+	{"journal/put-all-or-none", journalPutAll},
+	{"journal/records-in-order-inputs-apart", journalRecords},
+	{"journal/deliver-repeat-dropped", journalDeliverRepeat},
+	{"journal/signal-to-a-stopped-run", journalDeliverStopped},
+	{"journal/deliver-to-ended-run", journalDeliverEnded},
+	{"view/whole-run", viewWhole},
+	{"view/a-long-history-is-said-once", viewLongHistory},
 }
 
 // journalPutFenced: a Put under the current lease is read back by Snapshot;

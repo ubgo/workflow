@@ -11,45 +11,24 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-func init() {
-	register("limits/outside-holders-wait-for-recheck", limitsOutside)
-	register("limits/admit-with-fewer-keys-gives-back", limitsFewerKeys)
-	register("create/skip-when-full-is-one-write", createSkipWhenFull)
-	register("versions/fleet-version-every-node-runs", versionsFleet)
-}
-
-func init() {
-	register("limits/refused-admit-waits-for-a-slot", limitsRefusedWaits)
-}
-
-func init() {
-	register("limits/runs-that-wait-for-each-other-all-end", limitsCircle)
-	register("limits/a-refused-run-keeps-a-default-limit", limitsKept)
-	register("limits/a-full-key-hides-no-other-key", limitsBacklog)
-	register("limits/a-snoozing-backlog-takes-turns", limitsSnoozers)
-	register("limits/a-refusal-leaves-other-waits-alone", limitsAsideOnly)
-	register("limits/random-keys-all-end", limitsRandom)
-}
-
-func init() {
-	register("limits/a-woken-run-meets-one-that-wants-its-key", limitsWoken)
-	register("limits/two-running-flows-swap-keys", limitsSwap)
-	register("limits/who-waits-and-who-holds", limitsWho)
-	register("limits/a-parent-that-gives-way-blocks-no-child", limitsParent)
-	register("limits/a-refusal-leaves-a-moved-run-alone", limitsMovedAside)
-	register("limits/a-refusal-leaves-a-continued-run-alone", limitsContinuedAside)
-	register("limits/runs-asked-again-let-others-pass", limitsAskedAgain)
-}
-
-func init() {
-	register("limits/run-stopped-by-its-child-wins-its-slot-again", limitsStopped)
-	register("limits/resumed-run-wins-its-slot-again", limitsResumed)
-	register("limits/parked-holder-keeps-its-slot", limitsParked)
-	register("limits/refused-on-another-key-hides-no-waiter", limitsTwoKeys)
-}
-
-func init() {
-	register("limits/refused-admit-rechecks-at", limitsRecheckAt)
+var limitWaitCases = []testCase{
+	{"limits/refused-admit-waits-for-a-slot", limitsRefusedWaits},
+	{"limits/outside-holders-wait-for-recheck", limitsOutside},
+	{"limits/refused-admit-rechecks-at", limitsRecheckAt},
+	{"limits/run-stopped-by-its-child-wins-its-slot-again", limitsStopped},
+	{"limits/resumed-run-wins-its-slot-again", limitsResumed},
+	{"limits/parked-holder-keeps-its-slot", limitsParked},
+	{"limits/refused-on-another-key-hides-no-waiter", limitsTwoKeys},
+	{"limits/runs-that-wait-for-each-other-all-end", limitsCircle},
+	{"limits/a-refused-run-keeps-a-default-limit", limitsKept},
+	{"limits/a-full-key-hides-no-other-key", limitsBacklog},
+	{"limits/a-snoozing-backlog-takes-turns", limitsSnoozers},
+	{"limits/a-refusal-leaves-other-waits-alone", limitsAsideOnly},
+	{"limits/a-woken-run-meets-one-that-wants-its-key", limitsWoken},
+	{"limits/a-refusal-leaves-a-moved-run-alone", limitsMovedAside},
+	{"limits/a-refusal-leaves-a-continued-run-alone", limitsContinuedAside},
+	{"limits/runs-asked-again-let-others-pass", limitsAskedAgain},
+	{"limits/random-keys-all-end", limitsRandom},
 }
 
 // refuse admits the claimed run under key with the cap max and the

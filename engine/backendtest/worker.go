@@ -14,11 +14,14 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-func init() {
-	register("worker/stops-claiming-and-is-taken-back", func(t *testing.T, h Harness) {
-		be, _ := newBackend(t, h) // the engines run on the real clock beside it
-		takeBack(t, be, func(workflow.RunRef) {})
-	})
+var workerCases = []testCase{
+	{"worker/stops-claiming-and-is-taken-back", stopsClaiming},
+}
+
+// stopsClaiming is TakeBack on a fake clock, which the engines do not run on.
+func stopsClaiming(t *testing.T, h Harness) {
+	be, _ := newBackend(t, h) // the engines run on the real clock beside it
+	takeBack(t, be, func(workflow.RunRef) {})
 }
 
 // TakeBack is the case worker/stops-claiming-and-is-taken-back for a backend on

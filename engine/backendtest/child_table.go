@@ -12,9 +12,9 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-func init() {
-	register("child/every-pair-of-the-start-table", childPairs)
-	register("child/refused-over-an-old-run-is-a-failed-attempt", childRefusedOverOld)
+var childTableCases = []testCase{
+	{"child/every-pair-of-the-start-table", childPairs},
+	{"child/refused-over-an-old-run-is-a-failed-attempt", childRefusedOverOld},
 }
 
 // childRows are the rows of the one decision of a child start, in order

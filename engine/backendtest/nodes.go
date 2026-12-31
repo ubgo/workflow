@@ -8,18 +8,14 @@ import (
 	"github.com/ubgo/workflow/engine/backend"
 )
 
-func init() {
-	register("nodes/silent-node-is-not-live", nodesSilent)
-	register("nodes/renewal-keeps-a-node-live", nodesRenewal)
-	register("versions/fleet-follows-the-live-nodes", versionsFleetLive)
-}
-
-func init() {
-	register("nodes/listed-with-what-they-serve", nodesListed)
-	register("nodes/heartbeat-counts", nodesHeartbeat)
-	register("nodes/heartbeat-leaves-the-flow-row", nodesHeartbeatFlow)
-	register("nodes/one-that-leaves-is-gone", nodesLeave)
-	register("versions/keeps-what-a-body-accepts", versionsAccepts)
+var nodeCases = []testCase{
+	{"nodes/silent-node-is-not-live", nodesSilent},
+	{"nodes/renewal-keeps-a-node-live", nodesRenewal},
+	{"nodes/listed-with-what-they-serve", nodesListed},
+	{"nodes/heartbeat-counts", nodesHeartbeat},
+	{"nodes/heartbeat-leaves-the-flow-row", nodesHeartbeatFlow},
+	{"nodes/one-that-leaves-is-gone", nodesLeave},
+	{"pause/default-queue", pauseDefaultQueue},
 }
 
 // nodesSilent: a node that neither claimed nor renewed for LiveWithin serves

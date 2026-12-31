@@ -12,23 +12,17 @@ import (
 
 // The old generations of a run that continued as new are pruned while it lives
 // (design 4.18, "How an ended generation is pruned").
-func init() {
-	register("oldgens/a-live-run-keeps-a-line", oldgensLine)
-	register("oldgens/a-line-for-each-attempt", oldgensAttempts)
-	register("oldgens/a-running-pass-notices-nothing", oldgensRunning)
-	register("oldgens/not-before-the-cut-off", oldgensCutOff)
-	register("oldgens/not-of-a-run-that-stopped", oldgensStopped)
-	register("oldgens/not-while-a-run-below-is-not-final", oldgensBelow)
-	register("oldgens/lets-its-children-go", oldgensLetGo)
-	register("oldgens/a-child-asked-for-again-is-held-again", oldgensHeldAgain)
-	register("oldgens/a-failed-call-still-names-its-child", oldgensFailedCall)
-	register("oldgens/every-attempt-whatever-came-between", oldgensBetween)
-	register("oldgens/a-late-end-goes-with-its-generation", oldgensLateEnd)
-	register("oldgens/not-while-an-older-attempt-needs-it", oldgensSettled)
-	register("oldgens/a-line-says-what-was-given-back", oldgensGaveBack)
-	register("oldgens/what-it-called-stays-as-it-is", oldgensStays)
-	register("oldgens/up-to-n-runs-and-not-counted", oldgensBound)
-	register("child/lost-signals-fail-the-call", oldgensLostSignals)
+
+var oldgenCases = []testCase{
+	{"oldgens/a-live-run-keeps-a-line", oldgensLine},
+	{"oldgens/a-line-for-each-attempt", oldgensAttempts},
+	{"oldgens/a-running-pass-notices-nothing", oldgensRunning},
+	{"oldgens/not-before-the-cut-off", oldgensCutOff},
+	{"oldgens/not-of-a-run-that-stopped", oldgensStopped},
+	{"oldgens/not-while-a-run-below-is-not-final", oldgensBelow},
+	{"oldgens/lets-its-children-go", oldgensLetGo},
+	{"oldgens/a-child-asked-for-again-is-held-again", oldgensHeldAgain},
+	{"oldgens/up-to-n-runs-and-not-counted", oldgensBound},
 }
 
 // line fails the case unless the stretch is the line of a pruned generation.

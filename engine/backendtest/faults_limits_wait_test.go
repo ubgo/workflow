@@ -12,6 +12,7 @@ import (
 )
 
 var limitWaitFaults = []fault{
+	{"every run is claimed as one without limits", []string{"limits/a-run-that-names-a-key-is-never-claimed-as-free"}, always(on{claimed: func(c *backend.Claimed) { c.NoLimits = true }})},
 	{"outside holders are ignored", []string{"limits/outside-holders-wait-for-recheck"}, admission(func(a *backend.Admission) { a.Outside = nil })},
 	{"a run once admitted is let in for good", []string{"limits/run-stopped-by-its-child-wins-its-slot-again", "limits/resumed-run-wins-its-slot-again"}, func(b *memory.Backend) on {
 		in := map[workflow.RunID]bool{}

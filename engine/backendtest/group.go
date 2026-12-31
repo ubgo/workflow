@@ -17,11 +17,11 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-func init() {
-	register("group/racing-ends-done-once", groupRacingEnds)
-	register("group/report-each", groupReportEach)
-	register("group/take-back-before-done", groupTakeBack)
-	register("group/take-back-after-done-refused", groupTakeBackClosed)
+var groupCases = []testCase{
+	{"group/racing-ends-done-once", groupRacingEnds},
+	{"group/report-each", groupReportEach},
+	{"group/take-back-before-done", groupTakeBack},
+	{"group/take-back-after-done-refused", groupTakeBackClosed},
 }
 
 // item is one child's input; its N is its output.

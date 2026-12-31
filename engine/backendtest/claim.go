@@ -12,30 +12,21 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-func init() {
-	register("claim/stale-lease-writes-nothing", claimStaleLease)
-	register("claim/two-claimers-race", claimRace)
-	register("claim/stalled-lease", claimStalled)
-}
-
-func init() {
-	register("claim/holds-key-hash-and-needs-key", claimHolds)
-	register("claim/queue-filter", claimQueue)
-	register("claim/paused-queue-and-flow", claimPaused)
-	register("claim/priority-order", claimPriority)
-	register("claim/max-0-records-the-node", claimMaxZero)
-}
-
-func init() {
-	register("claim/row-holds-the-lease", claimRow)
-	register("claim/begun-says-where-the-run-is", claimBegun)
-	register("claim/job-reclaims", claimReclaimsJob)
-	register("claim/body-that-upgrades", claimUpgrade)
-	register("claim/oldest-due-first", claimOrder)
-}
-
-func init() {
-	register("claim/renew-moves-the-lease-end", claimRenewMoves)
+var claimCases = []testCase{
+	{"claim/stale-lease-writes-nothing", claimStaleLease},
+	{"claim/two-claimers-race", claimRace},
+	{"claim/stalled-lease", claimStalled},
+	{"claim/row-holds-the-lease", claimRow},
+	{"claim/renew-moves-the-lease-end", claimRenewMoves},
+	{"claim/holds-key-hash-and-needs-key", claimHolds},
+	{"claim/queue-filter", claimQueue},
+	{"claim/paused-queue-and-flow", claimPaused},
+	{"claim/priority-order", claimPriority},
+	{"claim/oldest-due-first", claimOrder},
+	{"claim/max-0-records-the-node", claimMaxZero},
+	{"claim/begun-says-where-the-run-is", claimBegun},
+	{"claim/job-reclaims", claimReclaimsJob},
+	{"claim/body-that-upgrades", claimUpgrade},
 }
 
 // claimStaleLease: after a pass settles, its lease writes nothing: Put and

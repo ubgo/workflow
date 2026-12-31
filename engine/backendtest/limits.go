@@ -14,26 +14,23 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-func init() {
-	register("limits/a-cap-says-where-it-came-from", limitsCapSource)
-	register("limits/set-limit-frees-the-waiters", limitsSet)
-	register("create/skip-when-full-reads-the-stored-cap", createSkipStored)
-}
-
-func init() {
-	register("limits/admit-takes-all-or-none", limitsAllOrNone)
-	register("limits/admit-under-a-stale-lease", limitsFenced)
-	register("limits/reserved-keys-come-from-create", limitsReserved)
-	register("limits/moved-run-waits-for-no-old-key", limitsMoved)
-}
-
-func init() {
-	register("limits/at-most-n-under-concurrent-claims", limitsConcurrent)
-	register("limits/backoff-frees-the-slot", limitsBackoffFrees)
-	register("limits/default-holds-through-backoff", limitsDefaultHolds)
-	register("limits/a-cancelled-run-holds-nothing", limitsCancelled)
-	register("limits/maxof-typed-answers", limitsMaxOf)
-	register("limits/holding-counts-queued-and-running", limitsHolding)
+var limitCases = []testCase{
+	{"limits/at-most-n-under-concurrent-claims", limitsConcurrent},
+	{"limits/admit-takes-all-or-none", limitsAllOrNone},
+	{"limits/admit-under-a-stale-lease", limitsFenced},
+	{"limits/admit-with-fewer-keys-gives-back", limitsFewerKeys},
+	{"limits/a-run-that-names-a-key-is-never-claimed-as-free", limitsNoLimits},
+	{"limits/reserved-keys-come-from-create", limitsReserved},
+	{"limits/moved-run-waits-for-no-old-key", limitsMoved},
+	{"limits/continue-keeps-slots", limitsContinue},
+	{"limits/backoff-frees-the-slot", limitsBackoffFrees},
+	{"limits/default-holds-through-backoff", limitsDefaultHolds},
+	{"limits/a-cancelled-run-holds-nothing", limitsCancelled},
+	{"limits/maxof-typed-answers", limitsMaxOf},
+	{"limits/holding-counts-queued-and-running", limitsHolding},
+	{"limits/a-cap-says-where-it-came-from", limitsCapSource},
+	{"limits/set-limit-frees-the-waiters", limitsSet},
+	{"limits/who-waits-and-who-holds", limitsWho},
 }
 
 // limitsConcurrent: workers claim, admit and finish runs of one key with a
@@ -153,6 +150,49 @@ func limitsFenced(t *testing.T, h Harness) {
 		t.Fatal("the current pass was refused")
 	}
 	f.done(now)
+}
+
+// limitsNoLimits: a claim says that a run names no limit key (NoLimits) only
+// when that is so: not of a run created with one, with the library's own
+// alone, or whose admission named one, slot won or not.
+func limitsNoLimits(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	f.limiter()
+	key := journal.LimitKey{Key: "nl:1", Max: 1}
+	with := func(k journal.LimitKey) workflow.RunID {
+		nr := newRun("nl", "")
+		nr.Limits = []journal.LimitKey{k}
+		return f.create(nr)[0]
+	}
+	names := map[workflow.RunID]string{with(key): "created with a key", with(journal.LimitKey{Key: "~nl", Max: 9}): "created with the library's own key"}
+	winner, loser := f.one("nl"), f.one("nl")
+	check := func(cs []backend.Claimed) {
+		t.Helper()
+		for _, c := range cs {
+			if why := names[c.Row.ID]; why != "" && c.NoLimits {
+				t.Errorf("a run %s was claimed as one without limits", why)
+			}
+		}
+	}
+	cs := f.claim("n1", 10, "nl")
+	check(cs)
+	names[winner], names[loser] = "admitted under a key", "refused under a key"
+	other := journal.LimitKey{Key: "nl:2", Max: 1}
+	for _, id := range []workflow.RunID{winner, loser} { // the winner first
+		for _, c := range cs {
+			switch {
+			case c.Row.ID != id:
+			case f.admit(c, nil, other) != (id == winner):
+				t.Fatalf("run %s: the wrong one of two won the key of 1", names[id])
+			case id == winner: // parks with its slot and comes back due
+				f.settle(c, journal.Settlement{Status: journal.RunWaiting, DueAt: f.clk.Now()})
+			}
+		}
+	}
+	back := f.claimOne("nl", winner)
+	check([]backend.Claimed{back})
+	f.settle(back, journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
+	check([]backend.Claimed{f.claimOne("nl", loser)})
 }
 
 // limitsFewerKeys: an Admit that names fewer keys than the run holds gives

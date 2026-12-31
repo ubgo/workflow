@@ -11,28 +11,23 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-func init() { register("child/a-kept-run-below-is-not-asked", childKeptBelow) }
-
 // A new child in place of an older one (design 4.7, "The write that makes a new
 // child judges the child it replaces"): a backend hands the write every run of
 // the tree, and saves what the answers rest on.
 
-func init() {
-	register("child/a-new-one-waits-for-the-old-one", newWaitsForOld)
-	register("child/a-new-one-asks-what-stands-of-the-old-one", newAsksOfOld)
-	register("saved/a-refund-made-while-the-child-still-acted", savedTimes)
-}
-
-func init() {
-	register("child/started-again-by-its-call", againStarts)
-	register("child/kept-done-delivers-its-end", againKeepDone)
-	register("child/still-running-is-not-taken-over", againRunning)
-	register("child/signals-taken-are-offered-again", againSignals)
-	register("child/goes-no-further-after-a-refund", againForward)
-	register("child/is-not-resumed-after-a-refund-above", resumeForward)
-	register("child/pruned-starts-nothing", againPruned)
-	register("child/started-again-keeps-its-side-of-a-ramp", againRamp)
-	register("child/dead-and-cancelled-ends-at-any-claim", deadEnds)
+var childAgainCases = []testCase{
+	{"child/started-again-by-its-call", againStarts},
+	{"child/kept-done-delivers-its-end", againKeepDone},
+	{"child/still-running-is-not-taken-over", againRunning},
+	{"child/signals-taken-are-offered-again", againSignals},
+	{"child/started-again-keeps-its-side-of-a-ramp", againRamp},
+	{"child/dead-and-cancelled-ends-at-any-claim", deadEnds},
+	{"child/goes-no-further-after-a-refund", againForward},
+	{"child/is-not-resumed-after-a-refund-above", resumeForward},
+	{"child/pruned-starts-nothing", againPruned},
+	{"child/a-kept-run-below-is-not-asked", childKeptBelow},
+	{"child/a-new-one-waits-for-the-old-one", newWaitsForOld},
+	{"child/a-new-one-asks-what-stands-of-the-old-one", newAsksOfOld},
 }
 
 // againStarts: a parent's call made again after the parent's reset starts the

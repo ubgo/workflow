@@ -9,14 +9,15 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-func init() {
-	register("operator/holds-the-key-of-a-done-run", operatorKey)
-	register("operator/lease-ends-by-itself", operatorLeaseEnds)
-	register("operator/a-cancelled-run-it-holds-frees-the-key", operatorCancelled)
-	register("operator/late-writes-are-refused", operatorLate)
-	register("operator/held-run-is-not-claimed", operatorNotClaimed)
-	register("operator/give-back-leaves-the-run-as-it-was", operatorGiveBack)
-	register("operator/older-run-of-a-free-key", operatorOlder)
+var operatorCases = []testCase{
+	{"operator/acquire-refusals", operatorRefusals},
+	{"operator/holds-the-key-of-a-done-run", operatorKey},
+	{"operator/a-cancelled-run-it-holds-frees-the-key", operatorCancelled},
+	{"operator/lease-ends-by-itself", operatorLeaseEnds},
+	{"operator/late-writes-are-refused", operatorLate},
+	{"operator/held-run-is-not-claimed", operatorNotClaimed},
+	{"operator/give-back-leaves-the-run-as-it-was", operatorGiveBack},
+	{"operator/older-run-of-a-free-key", operatorOlder},
 }
 
 // pastOperatorLease is longer than any operator lease (design 6.10: five

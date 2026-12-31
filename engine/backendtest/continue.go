@@ -7,10 +7,10 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-func init() {
-	register("continue/starts-the-next-generation", continueNext)
-	register("continue/late-child-end-is-history", continueLateEnd)
-	register("continue/moves-only-to-a-body-that-opted-in", continuePin)
+var continueCases = []testCase{
+	{"continue/starts-the-next-generation", continueNext},
+	{"continue/late-child-end-is-history", continueLateEnd},
+	{"continue/moves-only-to-a-body-that-opted-in", continuePin},
 }
 
 // continueNext: a Continue settle ends the generation and starts the next one

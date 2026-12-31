@@ -2,6 +2,7 @@ package backendtest
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -44,18 +45,45 @@ func Suite(t *testing.T, h Harness) {
 	}
 }
 
-// a case of the suite.
+// testCase is one rule of the suite and the test of it.
 type testCase struct {
 	name string
 	run  func(t *testing.T, h Harness)
 }
 
-// cases are registered by the files of this package, in order.
-var cases []testCase
-
-func register(name string, run func(t *testing.T, h Harness)) {
-	cases = append(cases, testCase{name: name, run: run})
-}
+// cases are the tables of the files beside this one, in the order they run. A
+// table has the name of its file, and most of its cases that name as a prefix.
+var cases = slices.Concat(
+	createCases,
+	getCases,
+	claimCases,
+	settleCases,
+	cancelCases,
+	resetCases,
+	operatorCases,
+	signalCases,
+	journalCases,
+	changeCases,
+	continueCases,
+	groupCases,
+	childCases,
+	childAgainCases,
+	childTableCases,
+	savedCases,
+	oldgenCases,
+	oldgenAttemptCases,
+	pruneCases,
+	limitCases,
+	limitWaitCases,
+	limitOfferCases,
+	limitEngineCases,
+	scheduleCases,
+	versionCases,
+	nodeCases,
+	abilityCases,
+	aliasCases,
+	workerCases,
+)
 
 // newBackend makes a backend on a fake clock and returns both.
 func newBackend(t *testing.T, h Harness) (backend.Backend, *clock.Fake) {

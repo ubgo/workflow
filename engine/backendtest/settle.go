@@ -13,20 +13,14 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-func init() {
-	register("settle/keeps-every-field", settleKeepsFields)
-	register("settle/waits-until-its-time", settleDue)
-	register("settle/give-back-with-a-delay", settleGiveBack)
-	register("settle/retry-waits-for-its-time", settleRetry)
-	register("settle/done-wins-over-a-cancel-request", settleDoneWins)
-}
-
-func init() {
-	register("settle/commit-time", settleCommitTime)
-}
-
-func init() {
-	register("settle/a-snooze-ends-at-the-timeout", snoozeEndsAtTheTimeout)
+var settleCases = []testCase{
+	{"settle/keeps-every-field", settleKeepsFields},
+	{"settle/waits-until-its-time", settleDue},
+	{"settle/give-back-with-a-delay", settleGiveBack},
+	{"settle/retry-waits-for-its-time", settleRetry},
+	{"settle/done-wins-over-a-cancel-request", settleDoneWins},
+	{"settle/commit-time", settleCommitTime},
+	{"settle/a-snooze-ends-at-the-timeout", snoozeEndsAtTheTimeout},
 }
 
 // settleKeepsFields: the row holds what each settlement gave it.

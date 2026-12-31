@@ -8,10 +8,10 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-func init() {
-	register("signal/is-stamped-when-it-is-kept", signalStamped)
-	register("signal/race-sets-the-wake-flag", signalRace)
-	register("signal/no-signal-stays-waiting", signalQuiet)
+var signalCases = []testCase{
+	{"signal/race-sets-the-wake-flag", signalRace},
+	{"signal/no-signal-stays-waiting", signalQuiet},
+	{"signal/is-stamped-when-it-is-kept", signalStamped},
 }
 
 // SignalRace is the interleaving the signal-race cases drive: the pass has

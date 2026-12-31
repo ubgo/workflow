@@ -14,28 +14,20 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-func init() {
-	register("child/call-gives-up-at-its-timeout", callTimeout)
-}
-
-func init() {
-	register("child/end-wakes-its-parent", childEnd)
-	register("child/cancelled-with-its-parent", childCascade)
-	register("child/end-to-an-old-attempt-is-history", childOldEnd)
-}
-
-func init() {
-	register("child/refused-start-is-a-failed-end", childRefused)
-	register("child/refusal-of-a-started-child-is-ignored", childRefusedLate)
-	register("child/still-stopping-wakes-the-parent-to-ask-again", childStopping)
-	register("child/run-is-gone-is-a-failed-end", childGone)
-	register("child/late-start-changes-nothing", childLate)
-	register("child/dead-workers-attempt-is-over", childDeadWorker)
-	register("child/version-is-that-of-a-new-child", childVersion)
-	register("child/goes-to-the-queue-of-its-flow", childQueue)
-	register("cancel/ends-a-dead-workers-run", cancelDeadWorker)
-	register("versions/manual-row-keeps-its-version", manualRow)
-	register("versions/defaults-are-the-latest-builds", latestDefaults)
+var childCases = []testCase{
+	{"child/end-wakes-its-parent", childEnd},
+	{"child/cancelled-with-its-parent", childCascade},
+	{"child/end-to-an-old-attempt-is-history", childOldEnd},
+	{"child/refused-start-is-a-failed-end", childRefused},
+	{"child/refusal-of-a-started-child-is-ignored", childRefusedLate},
+	{"child/still-stopping-wakes-the-parent-to-ask-again", childStopping},
+	{"child/run-is-gone-is-a-failed-end", childGone},
+	{"child/late-start-changes-nothing", childLate},
+	{"child/dead-workers-attempt-is-over", childDeadWorker},
+	{"child/version-is-that-of-a-new-child", childVersion},
+	{"child/goes-to-the-queue-of-its-flow", childQueue},
+	{"child/call-gives-up-at-its-timeout", callTimeout},
+	{"child/lost-signals-fail-the-call", oldgensLostSignals},
 }
 
 // childEnd: each way a child ends reaches its parent's call in the write that

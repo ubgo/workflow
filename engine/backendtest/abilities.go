@@ -6,8 +6,8 @@ import (
 	"github.com/ubgo/workflow/engine/backend"
 )
 
-func init() {
-	register("abilities/a-claimed-ability-has-its-methods", claimedAbilities)
+var abilityCases = []testCase{
+	{"abilities/a-claimed-ability-has-its-methods", claimedAbilities},
 }
 
 // withMethods are the abilities an interface goes with. The others (queue,

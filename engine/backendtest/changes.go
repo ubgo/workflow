@@ -8,16 +8,13 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-func init() {
-	register("changes/a-write-answers-every-run-it-changed", changesOfWrites)
-	register("changes/a-continue-names-both-generations", changesOfContinue)
-	register("changes/a-refused-write-answers-none", changesOfRefusals)
-}
-
-func init() {
-	register("changed/child-stops-the-parent-waiting-on-it", changedStops)
-	register("changed/acts-on-the-child-wake-the-parent", changedWakes)
-	register("changed/parent-not-waiting-on-it-goes-on", changedLeaves)
+var changeCases = []testCase{
+	{"changes/a-write-answers-every-run-it-changed", changesOfWrites},
+	{"changes/a-continue-names-both-generations", changesOfContinue},
+	{"changes/a-refused-write-answers-none", changesOfRefusals},
+	{"changed/child-stops-the-parent-waiting-on-it", changedStops},
+	{"changed/acts-on-the-child-wake-the-parent", changedWakes},
+	{"changed/parent-not-waiting-on-it-goes-on", changedLeaves},
 }
 
 // changesOfWrites: every write that can change a run's status, with an effect

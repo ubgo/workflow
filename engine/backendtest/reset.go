@@ -7,11 +7,11 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-func init() {
-	register("reset/next-attempt-from-a-call", resetFromCall)
-	register("reset/counts-a-declined-body", resetDeclines)
-	register("reset/ends-the-lease-it-ran-under", resetFenced)
-	register("reset/child-alone-withdraws-its-end", resetChildAlone)
+var resetCases = []testCase{
+	{"reset/next-attempt-from-a-call", resetFromCall},
+	{"reset/counts-a-declined-body", resetDeclines},
+	{"reset/ends-the-lease-it-ran-under", resetFenced},
+	{"reset/child-alone-withdraws-its-end", resetChildAlone},
 }
 
 // resetFromCall: a reset starts the run's next attempt: the records before

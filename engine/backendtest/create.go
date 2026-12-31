@@ -13,36 +13,24 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-func init() {
-	register("create/several-runs-all-or-none", createAllOrNone)
-	register("create/a-group-all-or-none", createGroupAllOrNone)
-	register("create/racing-starts-of-one-key", createRace)
-	register("create/one-id-is-one-run", createSameID)
-}
-
-func init() {
-	register("create/keeps-every-field", createKeepsFields)
-	register("create/delayed-start-waits-for-its-time", createDelayed)
-	register("create/first-signal-is-kept", createSignal)
-	register("create/key-after-the-end", createKeyAfterEnd)
-	register("create/an-old-id-leaves-the-key", createOldIDKey)
-}
-
-func init() {
-	register("create/version-0-takes-the-current", createCurrent)
-	register("create/version-0-takes-the-defaults", createDefaults)
-	register("create/a-ref-of-a-version-takes-its-defaults", createRefOfVersion)
-	register("create/version-0-follows-a-ramp", createRamp)
-}
-
-func init() {
-	register("create/existing-or-key-conflict", createExisting)
-	register("create/library-key-holds-its-identity", createLibraryKey)
-	register("cancel/running-is-a-request", cancelRunning)
-	register("cancel/idle-runs-end-at-once", cancelIdle)
-	register("cancel/claim-after-lost-lease-settles-cancelled", cancelAfterLostLease)
-	register("operator/acquire-refusals", operatorRefusals)
-	register("resume/failed-and-changed-only", resumeRules)
+var createCases = []testCase{
+	{"create/several-runs-all-or-none", createAllOrNone},
+	{"create/a-group-all-or-none", createGroupAllOrNone},
+	{"create/racing-starts-of-one-key", createRace},
+	{"create/one-id-is-one-run", createSameID},
+	{"create/existing-or-key-conflict", createExisting},
+	{"create/library-key-holds-its-identity", createLibraryKey},
+	{"create/key-after-the-end", createKeyAfterEnd},
+	{"create/an-old-id-leaves-the-key", createOldIDKey},
+	{"create/keeps-every-field", createKeepsFields},
+	{"create/delayed-start-waits-for-its-time", createDelayed},
+	{"create/first-signal-is-kept", createSignal},
+	{"create/version-0-takes-the-current", createCurrent},
+	{"create/version-0-takes-the-defaults", createDefaults},
+	{"create/a-ref-of-a-version-takes-its-defaults", createRefOfVersion},
+	{"create/version-0-follows-a-ramp", createRamp},
+	{"create/skip-when-full-is-one-write", createSkipWhenFull},
+	{"create/skip-when-full-reads-the-stored-cap", createSkipStored},
 }
 
 // createAllOrNone: a Create of several runs is one transaction. When one of

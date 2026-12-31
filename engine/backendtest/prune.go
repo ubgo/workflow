@@ -10,17 +10,14 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-func init() {
-	register("prune/ended-runs-and-kept-keys", pruneEnded)
-	register("prune/never-a-child-a-live-run-points-at", pruneChild)
-}
-
-func init() {
-	register("prune/kept-key-remembers-its-input", pruneKeptInput)
-	register("prune/a-kept-key-is-forgotten-in-time", pruneForgetsKeys)
-	register("prune/a-tree-goes-from-its-root", pruneTree)
-	register("prune/a-made-runs-key-outlives-its-maker", pruneMadeKey)
-	register("prune/up-to-n-ended-before-the-cut-off", pruneCutOff)
+var pruneCases = []testCase{
+	{"prune/ended-runs-and-kept-keys", pruneEnded},
+	{"prune/never-a-child-a-live-run-points-at", pruneChild},
+	{"prune/kept-key-remembers-its-input", pruneKeptInput},
+	{"prune/a-kept-key-is-forgotten-in-time", pruneForgetsKeys},
+	{"prune/a-tree-goes-from-its-root", pruneTree},
+	{"prune/a-made-runs-key-outlives-its-maker", pruneMadeKey},
+	{"prune/up-to-n-ended-before-the-cut-off", pruneCutOff},
 }
 
 // pruneEnded: Prune deletes final runs that ended before the time, leaves

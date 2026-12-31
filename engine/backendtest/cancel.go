@@ -7,6 +7,14 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
+var cancelCases = []testCase{
+	{"cancel/running-is-a-request", cancelRunning},
+	{"cancel/idle-runs-end-at-once", cancelIdle},
+	{"cancel/claim-after-lost-lease-settles-cancelled", cancelAfterLostLease},
+	{"cancel/ends-a-dead-workers-run", cancelDeadWorker},
+	{"resume/failed-and-changed-only", resumeRules},
+}
+
 // cancelRunning: Cancel of a running run is a request: status, lease and
 // key stay, Renew reports it, a repeat returns nil, and the pass's settle
 // ends it cancelled; an ended run is refused with ErrRunEnded.

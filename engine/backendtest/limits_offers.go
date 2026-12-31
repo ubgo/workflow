@@ -10,20 +10,17 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-func init() {
-	register("limits/a-lifted-cap-frees-every-waiter", limitsLifted)
-	register("limits/a-moved-run-leaves-its-offer", limitsMovedOffer)
-	register("limits/a-run-an-operator-holds-is-offered-nothing", limitsHeldWaiter)
-	register("limits/a-run-whose-operator-died-comes-back", limitsDeadOperator)
-	register("limits/a-run-that-kills-each-worker-lets-others-pass", limitsKiller)
-	register("limits/a-taken-slot-is-offered-to-no-other-flow", limitsOtherFlow)
-}
-
-func init() {
-	register("limits/a-free-slot-is-offered-once", limitsOffered)
-	register("limits/a-run-that-asks-again-takes-no-offer", limitsAsker)
-	register("limits/one-write-frees-two-slots", limitsTwoFreed)
-	register("limits/a-cap-raised-at-admission-frees-the-others", limitsRaised)
+var limitOfferCases = []testCase{
+	{"limits/a-free-slot-is-offered-once", limitsOffered},
+	{"limits/a-lifted-cap-frees-every-waiter", limitsLifted},
+	{"limits/a-cap-raised-at-admission-frees-the-others", limitsRaised},
+	{"limits/one-write-frees-two-slots", limitsTwoFreed},
+	{"limits/a-moved-run-leaves-its-offer", limitsMovedOffer},
+	{"limits/a-run-an-operator-holds-is-offered-nothing", limitsHeldWaiter},
+	{"limits/a-run-whose-operator-died-comes-back", limitsDeadOperator},
+	{"limits/a-run-that-kills-each-worker-lets-others-pass", limitsKiller},
+	{"limits/a-taken-slot-is-offered-to-no-other-flow", limitsOtherFlow},
+	{"limits/a-run-that-asks-again-takes-no-offer", limitsAsker},
 }
 
 // behind makes a holder of the key's one slot and one waiter for it per flow

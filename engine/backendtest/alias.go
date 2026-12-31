@@ -11,9 +11,9 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-func init() {
-	register("memory/arguments-are-copied", aliasArguments)
-	register("memory/answers-are-copies", aliasAnswers)
+var aliasCases = []testCase{
+	{"memory/arguments-are-copied", aliasArguments},
+	{"memory/answers-are-copies", aliasAnswers},
 }
 
 // scribble writes over everything v points at: the bytes, elements and map

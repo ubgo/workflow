@@ -16,14 +16,15 @@ import (
 // that is owed into one already sent. Each case reads its field where it acts:
 // in the end the parent gets, or in the keys the child runs under next.
 
-func init() {
-	register("saved/a-jobs-try-that-may-have-acted", savedUnsureBody)
-	register("saved/a-job-that-read-its-key", savedKeyedBody)
-	register("saved/a-call-that-may-have-acted-or-has-no-effect", savedCalls)
-	register("saved/a-pass-that-never-began-its-body", savedUnbegun)
-	register("saved/an-ended-generations-body-and-counts", savedGeneration)
-	register("saved/what-was-given-back-is-owed-again", savedOwed)
-	register("saved/a-claim-answers-every-dead-run", savedDead)
+var savedCases = []testCase{
+	{"saved/a-jobs-try-that-may-have-acted", savedUnsureBody},
+	{"saved/a-job-that-read-its-key", savedKeyedBody},
+	{"saved/a-call-that-may-have-acted-or-has-no-effect", savedCalls},
+	{"saved/a-pass-that-never-began-its-body", savedUnbegun},
+	{"saved/an-ended-generations-body-and-counts", savedGeneration},
+	{"saved/what-was-given-back-is-owed-again", savedOwed},
+	{"saved/a-claim-answers-every-dead-run", savedDead},
+	{"saved/a-refund-made-while-the-child-still-acted", savedTimes},
 }
 
 var (

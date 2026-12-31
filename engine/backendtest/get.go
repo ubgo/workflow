@@ -11,15 +11,12 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-func init() {
-	register("query/filters", queryFilters)
-	register("query/pages", queryPages)
-	register("query/cancel-matching-counts-what-it-cancels", queryCancel)
-}
-
-func init() {
-	register("query/ended-before", queryEndedBefore)
-	register("pause/default-queue", pauseDefaultQueue)
+var getCases = []testCase{
+	{"get/by-flow-and-key", getByKey},
+	{"query/filters", queryFilters},
+	{"query/pages", queryPages},
+	{"query/cancel-matching-counts-what-it-cancels", queryCancel},
+	{"query/ended-before", queryEndedBefore},
 }
 
 // getByKey: Get finds a keyed run by its flow and key, and the same key on

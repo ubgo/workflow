@@ -13,22 +13,16 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-func init() {
-	register("schedules/advance-is-compare-and-set", schedulesAdvance)
-	register("schedules/revision-rules", schedulesRevision)
-	register("schedules/an-operator-makes-one", schedulesByOperator)
-	register("schedules/a-due-row-keeps-its-time", schedulesKeepDue)
-}
-
-func init() {
-	register("schedules/firedue-skips-paused-and-not-due", schedulesFireDue)
-}
-
-func init() {
-	register("schedules/row-keeps-every-field", schedulesRow)
-	register("schedules/advance-records-the-tick", schedulesTick)
-	register("schedules/firedue-up-to-n", schedulesUpTo)
-	register("schedules/delete", schedulesDelete)
+var scheduleCases = []testCase{
+	{"schedules/row-keeps-every-field", schedulesRow},
+	{"schedules/revision-rules", schedulesRevision},
+	{"schedules/an-operator-makes-one", schedulesByOperator},
+	{"schedules/advance-is-compare-and-set", schedulesAdvance},
+	{"schedules/advance-records-the-tick", schedulesTick},
+	{"schedules/a-due-row-keeps-its-time", schedulesKeepDue},
+	{"schedules/firedue-skips-paused-and-not-due", schedulesFireDue},
+	{"schedules/firedue-up-to-n", schedulesUpTo},
+	{"schedules/delete", schedulesDelete},
 }
 
 func schedRow(rev int, expr, hash string, next time.Time) backend.ScheduleRow {

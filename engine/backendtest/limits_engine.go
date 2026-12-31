@@ -11,6 +11,11 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
+var limitEngineCases = []testCase{
+	{"limits/two-running-flows-swap-keys", limitsSwap},
+	{"limits/a-parent-that-gives-way-blocks-no-child", limitsParent},
+}
+
 // swapIn says what a run of limitsSwap holds now and what it goes on with.
 type swapIn struct{ Machine, Operator, NextMachine, NextOperator string }
 

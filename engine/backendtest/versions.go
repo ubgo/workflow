@@ -11,19 +11,19 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-func init() {
-	register("versions/counts-live-runs", versionsCount)
-	register("get/by-flow-and-key", getByKey)
-	register("limits/continue-keeps-slots", limitsContinue)
-}
-
-func init() {
-	register("versions/change-is-compare-and-set", versionsChange)
-	register("versions/fleet-with-no-live-node-keeps-the-current", versionsFleetEmpty)
-	register("versions/live-lists-the-counted-runs", versionsLive)
-	register("versions/done-lists-the-last-ended-first", versionsDone)
-	register("move/pins-a-live-run", moveOne)
-	register("move/matching-runs-up-to-n", moveMatching)
+var versionCases = []testCase{
+	{"versions/counts-live-runs", versionsCount},
+	{"versions/live-lists-the-counted-runs", versionsLive},
+	{"versions/done-lists-the-last-ended-first", versionsDone},
+	{"versions/change-is-compare-and-set", versionsChange},
+	{"versions/fleet-version-every-node-runs", versionsFleet},
+	{"versions/fleet-follows-the-live-nodes", versionsFleetLive},
+	{"versions/fleet-with-no-live-node-keeps-the-current", versionsFleetEmpty},
+	{"versions/keeps-what-a-body-accepts", versionsAccepts},
+	{"versions/manual-row-keeps-its-version", manualRow},
+	{"versions/defaults-are-the-latest-builds", latestDefaults},
+	{"move/pins-a-live-run", moveOne},
+	{"move/matching-runs-up-to-n", moveMatching},
 }
 
 // versionsCount: Versions counts live runs per flow and pin: a done run is
