@@ -74,6 +74,14 @@ func TestMisuseFailsTheRunEveryTime(t *testing.T) {
 			_, err := workflow.Wait(ctx, "w", other)
 			return err
 		}},
+		{"a Call in a queue with a long name", "the limit is 128", func(ctx workflow.Ctx) error {
+			_, err := workflow.Call(ctx, "c", child, 1, workflow.Queue(strings.Repeat("q", 129)))
+			return err
+		}},
+		{"a Spawn in a queue with a zero byte", "has a zero byte", func(ctx workflow.Ctx) error {
+			_, err := workflow.Spawn(ctx, "c", child, []int{1}, workflow.Queue("a\x00b"))
+			return err
+		}},
 		{"a Select with one signal twice", "two cases on signal s", func(ctx workflow.Ctx) error {
 			on := workflow.On(sig, func(workflow.Ctx, string) (int, error) { return 0, nil })
 			_, err := workflow.Select(ctx, "s", on, on)

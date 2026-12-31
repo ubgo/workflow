@@ -1,0 +1,51 @@
+package hostkit
+
+import (
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/ubgo/workflow/journal"
+)
+
+// The longest texts of an app that a run is searched by. Every backend keeps them in
+// an index, and an index of Postgres holds no more than about 2,700 bytes in one row.
+const (
+	maxLabelName  = 128
+	maxLabelValue = 1000
+	maxQueue      = 128
+)
+
+// CheckLabels refuses labels that some backend could not keep.
+func CheckLabels(m map[string]string) error {
+	for _, name := range slices.Sorted(maps.Keys(m)) { // the same answer each time
+		v := m[name]
+		if err := checkText("a label's name", name, maxLabelName); err != nil {
+			return err
+		}
+		if err := checkText(fmt.Sprintf("the value of label %q", name), v, maxLabelValue); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// CheckQueue refuses the name of a queue that some backend could not keep.
+func CheckQueue(name string) error { return checkText("a queue's name", name, maxQueue) }
+
+// CheckText refuses a text of any length that Postgres could not keep.
+func CheckText(what, s string) error { return checkText(what, s, len(s)) }
+
+func checkText(what, s string, most int) error {
+	switch {
+	case len(s) > most:
+		return fmt.Errorf("%w: %s, %.20q..., is %d bytes, the limit is %d", journal.ErrMisuse, what, s, len(s), most)
+	case !utf8.ValidString(s):
+		return fmt.Errorf("%w: %s, %.20q, is not UTF-8", journal.ErrMisuse, what, s)
+	case strings.IndexByte(s, 0) >= 0:
+		return fmt.Errorf("%w: %s, %.20q, has a zero byte, which Postgres does not keep", journal.ErrMisuse, what, s)
+	}
+	return nil
+}

@@ -23,6 +23,7 @@ var createCases = []testCase{
 	{"create/key-after-the-end", createKeyAfterEnd},
 	{"create/an-old-id-leaves-the-key", createOldIDKey},
 	{"create/keeps-every-field", createKeepsFields},
+	{"create/keeps-the-longest-names", createLongestNames},
 	{"create/delayed-start-waits-for-its-time", createDelayed},
 	{"create/first-signal-is-kept", createSignal},
 	{"create/version-0-takes-the-current", createCurrent},
@@ -267,6 +268,35 @@ func createKeepsFields(t *testing.T, h Harness) {
 	f.check("the new run's view", v, fact{"start input", string(v.StartInput) == string(nr.Input)}, fact{"start fingerprint", v.StartFP == nr.InputFP},
 		fact{"input", string(v.Input) == string(nr.Input)}, fact{"codec", v.InputCodec == nr.Codec}, fact{"writer", v.Writer == nr.Writer},
 		fact{"label", v.Label == nr.Label}, fact{"Dry", v.Dry})
+}
+
+// createLongestNames: the longest labels and queue that workflow.Labels and
+// workflow.Queue let through are kept, and a query finds the run by them. Their text
+// is random, or a database could press it into a small row of its index.
+func createLongestNames(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	text := func(n int) string {
+		var s string
+		for len(s) < n {
+			s += string(journal.NewRunID())
+		}
+		return s[:n]
+	}
+	nr := newRun("ln", "")
+	if backend.Has(f.be, backend.CapLabels) {
+		nr.Labels = map[string]string{text(128): text(1000), "team": "ü"}
+	}
+	if backend.Has(f.be, backend.CapQueue) {
+		nr.Queue = text(128)
+	}
+	id := f.create(nr)[0]
+	r := f.get(id)
+	f.check("the run's row", r, fact{"Labels", maps.Equal(r.Labels, nr.Labels)}, fact{"Queue", r.Queue == nr.Queue})
+	if len(nr.Labels) > 0 && backend.Has(f.be, backend.CapQuery) {
+		if ids, _ := f.query(backend.RunQuery{Flow: "ln", Labels: nr.Labels, Limit: 2}); len(ids) != 1 || ids[0] != id {
+			t.Fatalf("a query by its labels found %v, want %s", ids, id)
+		}
+	}
 }
 
 // createDelayed: a run with a due time ahead is queued, and no claim takes it

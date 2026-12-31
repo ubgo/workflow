@@ -43,7 +43,7 @@ type NewRun struct {
 	FlowDefaults bool
 	Dry          bool              // a rehearsal, whose calls do nothing outside
 	Label        string            // the name of a rehearsal
-	Labels       map[string]string // of the app, for queries
+	Labels       map[string]string // of the app, for queries: names up to 128 bytes, values up to 1,000
 	Source       string            // who started it, such as "webhook"
 	DueAt        time.Time         // when it may start; zero: now
 	Tick         time.Time         // the tick of the schedule that starts it; zero: none

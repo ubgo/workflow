@@ -41,14 +41,15 @@ func KeepKey() WriteOption { return func(s *start) { s.keepKey = true } }
 // At is when the run is due, as workflow.At. The zero time: when it is relayed.
 func At(t time.Time) WriteOption { return func(s *start) { s.at = t } }
 
-// Queue is the run's queue, as workflow.Queue. Empty: the flow's own. On Postgres Write
-// refuses one of more than 191 characters.
+// Queue is the run's queue, as workflow.Queue. Empty: the flow's own. Write refuses the
+// names that workflow.Queue refuses.
 func Queue(name string) WriteOption { return func(s *start) { s.queue = name } }
 
 // Priority is the run's priority, as workflow.Priority: higher first.
 func Priority(p int) WriteOption { return func(s *start) { s.priority = p } }
 
-// Labels are the run's labels, as workflow.Labels.
+// Labels are the run's labels, as workflow.Labels. Write refuses those that
+// workflow.Labels refuses.
 func Labels(m map[string]string) WriteOption { return func(s *start) { s.labels = m } }
 
 // insertSQL writes one entry; now is the SQL of the time it is due and written.
@@ -63,7 +64,7 @@ func insertSQL(now string) string {
 // Write keeps a start of fl with input in, in the app's transaction tx, and returns
 // the entry's ID. tx must be open on the database of the outbox; when it does not
 // commit, there is no entry and no run. What could never start is refused here: an input
-// the flow could not read, a key no start may have (workflow.ErrMisuse). What only the
+// the flow could not read, a key, a queue or a label no start may have (workflow.ErrMisuse). What only the
 // host knows, such as whether it has queues, shows when the entry is relayed. After any
 // error of the database, roll tx back.
 func Write[In, Out any](ctx context.Context, o *Outbox, tx *sql.Tx, fl workflow.Flow[In, Out], in In, opts ...WriteOption) (string, error) {
@@ -115,8 +116,8 @@ func Write[In, Out any](ctx context.Context, o *Outbox, tx *sql.Tx, fl workflow.
 	return id, nil
 }
 
-// maxName is how many characters Postgres takes of a key and of a queue's name.
-const maxName = 191
+// maxKey is how many characters Postgres takes of a key.
+const maxKey = 191
 
 // fits refuses what the table cannot hold. Postgres would refuse it too, and leave the
 // app's transaction unusable.
@@ -124,10 +125,8 @@ func (o *Outbox) fits(s start) error {
 	if !o.base.PG() {
 		return nil
 	}
-	for what, v := range map[string]string{"key": s.key.String, "queue": s.queue} {
-		if n := utf8.RuneCountInString(v); n > maxName {
-			return fmt.Errorf("%w: a %s of %d characters; the outbox on Postgres takes %d", ErrInvalid, what, n, maxName)
-		}
+	if n := utf8.RuneCountInString(s.key.String); n > maxKey {
+		return fmt.Errorf("%w: a key of %d characters; the outbox on Postgres takes %d", ErrInvalid, n, maxKey)
 	}
 	return nil
 }

@@ -39,14 +39,20 @@ func TestWriteRefusesWhatCannotStart(t *testing.T) {
 		// What fits a start and not the table is refused before Postgres sees it, or
 		// the transaction would be lost.
 		long := strings.Repeat("k", 192)
-		for what, opt := range map[string]outbox.WriteOption{"key": outbox.Key(long), "queue": outbox.Queue(long)} {
-			if _, err := outbox.Write(r.ctx, r.ob, tx, ship, in, opt); (e.Name == "postgres") != errors.Is(err, outbox.ErrInvalid) || e.Name != "postgres" && err != nil {
-				t.Errorf("a %s of 192 characters: %v", what, err)
+		if _, err := outbox.Write(r.ctx, r.ob, tx, ship, in, outbox.Key(long)); (e.Name == "postgres") != errors.Is(err, outbox.ErrInvalid) || e.Name != "postgres" && err != nil {
+			t.Errorf("a key of 192 characters: %v", err)
+		}
+		for what, opt := range map[string]outbox.WriteOption{
+			"a long queue": outbox.Queue(long), "a queue with a zero byte": outbox.Queue("a\x00b"),
+			"a long label": outbox.Labels(map[string]string{"url": strings.Repeat("u", 1001)}),
+		} {
+			if _, err := outbox.Write(r.ctx, r.ob, tx, ship, in, opt); !errors.Is(err, workflow.ErrMisuse) {
+				t.Errorf("%s: %v, want ErrMisuse", what, err)
 			}
 		}
 		// Every other option of a start, and the longest key and queue, are taken.
 		if _, err := outbox.Write(r.ctx, r.ob, tx, ship, in, outbox.Key("a/B:9@x+y=z._-"), outbox.Priority(-3),
-			outbox.Labels(map[string]string{"a team": "ü"}), outbox.Queue(long[1:])); err != nil {
+			outbox.Labels(map[string]string{"a team": "ü"}), outbox.Queue(long[:128])); err != nil {
 			t.Error(err)
 		}
 		if _, err := outbox.Write(r.ctx, r.ob, tx, ship, in, outbox.Key(long[1:])); err != nil {

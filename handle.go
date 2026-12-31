@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"sync"
 	"time"
 
+	"github.com/ubgo/workflow/internal/hostkit"
 	"github.com/ubgo/workflow/internal/seal"
 	"github.com/ubgo/workflow/journal"
 )
@@ -117,13 +119,14 @@ func At(t time.Time) StartOption { return setStart(func(r *StartRequest) { r.At 
 // Priority orders due runs within a queue, higher first.
 func Priority(p int) StartOption { return setStart(func(r *StartRequest) { r.Priority = p }) }
 
-// Labels are kept on the run for search, and read by interceptors.
+// Labels are kept on the run for search, and read by interceptors. A name has at most
+// 128 bytes and a value 1,000, both UTF-8 without a zero byte: Start returns ErrMisuse
+// for others, on every backend alike. A longer text goes in the input.
 func Labels(m map[string]string) StartOption {
-	return setStart(func(r *StartRequest) {
+	return startFunc(func(r *StartRequest) error {
 		r.Labels = make(map[string]string, len(m))
-		for k, v := range m {
-			r.Labels[k] = v
-		}
+		maps.Copy(r.Labels, m)
+		return hostkit.CheckLabels(m)
 	})
 }
 
@@ -145,13 +148,14 @@ func WithSignal[T any](s Signal[T], v T, opts ...SendOption) StartOption {
 type QueueOption struct{ name string }
 
 // Queue names which workers may run it: the default on Define, one run on
-// Start and Call, the children on Spawn.
+// Start and Call, the children on Spawn. The name has at most 128 bytes, UTF-8 without
+// a zero byte; any other is ErrMisuse.
 func Queue(name string) QueueOption { return QueueOption{name: name} }
 
 func (o QueueOption) defineOpt(s *flowSettings) { s.queue = o.name }
 func (o QueueOption) startOpt(r *StartRequest) error {
 	r.Queue = o.name
-	return nil
+	return hostkit.CheckQueue(o.name)
 }
 func (o QueueOption) childOpt(s *childSettings) { s.queue = o.name }
 func (o QueueOption) spawnOpt(s *childSettings) { s.queue = o.name }

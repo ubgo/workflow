@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -154,7 +155,8 @@ func (e *Engine) limitStart(nr *backend.NewRun, keys []journal.LimitKey) error {
 	return nil
 }
 
-// reserved refuses a start field the backend would drop.
+// reserved refuses a start field the backend would drop, or could not keep: an
+// interceptor and a caller of Engine.Start set the fields without the options.
 func (e *Engine) reserved(req workflow.StartRequest) error {
 	switch {
 	case req.Queue != "" && !e.Has(backend.CapQueue):
@@ -164,7 +166,7 @@ func (e *Engine) reserved(req workflow.StartRequest) error {
 	case len(req.Labels) > 0 && !e.Has(backend.CapLabels):
 		return backend.Unsupported(backend.CapLabels)
 	}
-	return nil
+	return cmp.Or(hostkit.CheckQueue(req.Queue), hostkit.CheckLabels(req.Labels), hostkit.CheckText("the source", req.Source))
 }
 
 // keyHolder is the run that holds the key of a start refused with

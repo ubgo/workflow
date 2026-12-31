@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow/cron"
+	"github.com/ubgo/workflow/internal/hostkit"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -176,6 +177,9 @@ func (s *flowSettings) check() {
 	}
 	if err := s.jobRetry.check(); err != nil {
 		s.refuse(fmt.Errorf("flow %s: JobRetry: %w", s.name, err))
+	}
+	if err := hostkit.CheckQueue(s.queue); err != nil {
+		s.refuse(fmt.Errorf("flow %s: Queue: %w", s.name, err))
 	}
 	if s.timeout < 0 {
 		s.refuse(fmt.Errorf("%w: flow %s: Timeout(%v): every run would be over before it began; 0 is no limit", ErrMisuse, s.name, s.timeout))
@@ -447,8 +451,9 @@ func (fl Flow[In, Out]) skipsWhenFull() bool {
 	return false
 }
 
-// LimitKeys is for hosts: the limits a run of this input holds. A key may not start with "~": those are
-// the library's own slots.
+// LimitKeys is for hosts: the limits a run of this input holds. A key may not start
+// with "~": those are the library's own slots. Nor may it be anything but UTF-8
+// without a zero byte.
 func (fl Flow[In, Out]) LimitKeys(input []byte) ([]journal.LimitKey, error) {
 	if len(fl.limits) == 0 {
 		return nil, nil
@@ -465,6 +470,9 @@ func (fl Flow[In, Out]) LimitKeys(input []byte) ([]journal.LimitKey, error) {
 		}
 		if strings.HasPrefix(k, "~") {
 			return nil, fmt.Errorf("%w: flow %s: limit key %q starts with \"~\", which is the library's", ErrMisuse, fl.Name(), k)
+		}
+		if err := hostkit.CheckText("a limit key", k); err != nil {
+			return nil, fmt.Errorf("flow %s: %w", fl.Name(), err)
 		}
 		out = append(out, journal.LimitKey{Key: k, Max: l.max, ReleaseWhileWaiting: l.release, SkipWhenFull: l.skip})
 	}

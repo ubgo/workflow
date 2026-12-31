@@ -26,6 +26,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Changed
 
+- `Labels` with a name over 128 bytes or a value over 1,000, `Queue` with a name over 128 bytes, and either one or a limit key with text that is not UTF-8 or has a zero byte: `ErrMisuse`, on every backend. Such a start worked in memory and on SQLite, and failed on Postgres with an error of the database.
 - A `RetryPolicy` with a delay and neither `Attempts` nor `Until` is refused with `ErrMisuse`, by `Define` and by the call that has it, and so is a field below 0. It meant one try, in silence. The zero policy is no retry, as before. `Schedule` refuses a `Jitter` below 0 and a `MisfirePolicy` that does not exist.
 - `sqlrecorder`: a prune whose write timeout ended on a run says in its error that the run stays, and that `WithWriteTimeout` gives more time. The docs say that a run too big to be archived and deleted within the write timeout is not pruned until you raise it.
 - `sqlrecorder`: a write of more than 1 MiB that took longer than 10 seconds to send was cut by Postgres at each try and never got in, whatever `WithWriteTimeout` said. It has the write timeout now.

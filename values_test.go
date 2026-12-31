@@ -184,8 +184,45 @@ func TestLimits(t *testing.T) {
 	if _, err := fl.LimitBy(1, func(string) string { return "~schedule/x" }).LimitKeys([]byte(`""`)); !errors.Is(err, ErrMisuse) {
 		t.Fatal("a reserved key:", err)
 	}
+	for _, k := range []string{"a\x00b", "a\xffb"} {
+		if _, err := fl.LimitBy(1, func(string) string { return k }).LimitKeys([]byte(`""`)); !errors.Is(err, ErrMisuse) {
+			t.Fatalf("the limit key %q: %v", k, err)
+		}
+	}
 	if fl.LimitBy(0, func(string) string { return "" }).Err() == nil || fl.LimitBy(1, nil).Err() == nil || (Flow[int, int]{}).LimitBy(1, nil).Err() == nil {
 		t.Fatal("a limit that limits nothing was accepted")
+	}
+}
+
+// TestTextsAreRefusedAlike: a label or a queue's name that some backend could not
+// keep is refused before any backend sees it, and the longest one is not.
+func TestTextsAreRefusedAlike(t *testing.T) {
+	label := func(name, v string) StartOption { return Labels(map[string]string{"ok": "", name: v}) }
+	s := strings.Repeat
+	for what, c := range map[string]struct {
+		opt  StartOption
+		says string
+	}{
+		"longest label":        {label(s("n", 128), s("v", 1000)), ""},
+		"longest queue":        {Queue(s("q", 128)), ""},
+		"no text":              {Queue(""), ""},
+		"no labels":            {Labels(nil), ""},
+		"letters beyond ASCII": {label("ort", "Köln"), ""},
+		"long name":            {label(s("n", 129), "v"), "is 129 bytes, the limit is 128"},
+		"long value":           {label("url", s("ü", 501)), `the value of label "url"`},
+		"long queue":           {Queue(s("q", 129)), "the limit is 128"},
+		"zero byte":            {label("a", "x\x00"), "zero byte"},
+		"zero byte in a queue": {Queue("x\x00"), "zero byte"},
+		"not UTF-8":            {label("a", "x\xff"), "is not UTF-8"},
+	} {
+		var r StartRequest
+		err := c.opt.startOpt(&r)
+		if c.says == "" && err != nil || c.says != "" && (!errors.Is(err, ErrMisuse) || !strings.Contains(err.Error(), c.says)) {
+			t.Errorf("%s: %v, want %q", what, err, c.says)
+		}
+	}
+	if err := Define("f", func(Ctx, int) (int, error) { return 0, nil }, Queue(s("q", 129))).Err(); !errors.Is(err, ErrMisuse) {
+		t.Error("a flow with a long queue:", err)
 	}
 }
 

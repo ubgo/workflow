@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/ubgo/workflow/internal/hostkit"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -87,7 +89,7 @@ func Call[In, Out any](ctx Ctx, id string, child Flow[In, Out], in In, opts ...C
 	for _, o := range opts {
 		o.childOpt(&set)
 	}
-	if err := child.Err(); err != nil {
+	if err := cmp.Or(child.Err(), hostkit.CheckQueue(set.queue)); err != nil {
 		return zero, misuse(ctx, err)
 	}
 	canon, err := canonical(in)
@@ -433,7 +435,7 @@ func Spawn[In, Out any](ctx Ctx, id string, child Flow[In, Out], ins []In, opts 
 		o.spawnOpt(&set)
 	}
 	none := Group[Out]{}
-	if err := child.Err(); err != nil {
+	if err := cmp.Or(child.Err(), hostkit.CheckQueue(set.queue)); err != nil {
 		return none, misuse(ctx, err)
 	}
 	if undoes := compensates(ctx); undoes != "" { // it would count as done once its children exist, not once they undid anything
