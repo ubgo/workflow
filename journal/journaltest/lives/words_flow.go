@@ -313,7 +313,7 @@ func (m *wordLife) step(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 	if err != nil && s.kid != nil && s.goesOn && len(m.standing(path)) > 0 { // the result of the body may name what the child left, or not
 		m.doubt(path, "a failed child whose caller went on")
 	}
-	if !s.back || s.backOnce && at.attempt > 1 || s.backDone && err != nil {
+	if !s.back || s.backOnce && m.wasBack(at, s) || s.backDone && err != nil {
 		return ids, err
 	}
 	of := func() []*charge { return m.told(ids) }
@@ -329,6 +329,24 @@ func (m *wordLife) step(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 		return ids, errors.Join(err, berr)
 	}
 	return "", err
+}
+
+// wasBack reports whether an earlier attempt gave the step back, and this one does it no
+// more. An attempt that still has the refund in its history has to come by it again.
+func (m *wordLife) wasBack(at place, s wordStep) bool {
+	path := at.at(s.id)
+	first, ok := m.backIn[path]
+	if !ok {
+		m.backIn[path] = at.attempt
+	}
+	if !ok || first == at.attempt {
+		return false
+	}
+	v, err := m.read(at.run)
+	if err != nil {
+		m.Fatal(err, m.log)
+	}
+	return !slices.ContainsFunc(v.Records, func(r journal.Record) bool { return pathOf(r.Key) == s.id+"-back" })
 }
 
 // refund gives back what the call just made did.

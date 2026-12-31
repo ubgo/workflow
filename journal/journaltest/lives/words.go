@@ -73,6 +73,7 @@ type wordLife struct {
 	saidNo   map[string]bool   // the runs whose last pass ended with a no of its own, by path
 	carried  map[string]string // what the generations before did, as the body carries it on, by path
 	released map[string]bool   // the paths whose action runs the new release
+	backIn   map[string]int    // the attempt that first gave the path back
 	fault    string            // the first untrue word
 	how      string
 	count    map[string]int
@@ -84,7 +85,10 @@ func (g WordGroup) Words(t testing.TB, st WordStore, run workflow.RunID, seed in
 	r := rand.New(rand.NewSource(seed))
 	w := &wordWriter{r: r, kinds: g.kinds, jobs: g.jobs, strict: g.strict, late: g.late}
 	m := &wordLife{
-		wordBank: &wordBank{r: r, refunds: map[string]bool{}, doubts: map[string]doubt{}, strict: g.strict, forgets: g.late},
+		wordBank: &wordBank{
+			r: r, strict: g.strict, forgets: g.late, refunds: map[string]bool{},
+			doubts: map[string]doubt{}, ever: map[string]string{}, replies: map[string]int{},
+		},
 		TB:       t,
 		st:       st,
 		id:       run,
@@ -93,6 +97,7 @@ func (g WordGroup) Words(t testing.TB, st WordStore, run workflow.RunID, seed in
 		saidNo:   map[string]bool{},
 		carried:  map[string]string{},
 		released: map[string]bool{},
+		backIn:   map[string]int{},
 		count:    map[string]int{},
 	}
 	m.top.name = "order"
@@ -285,13 +290,21 @@ func (m *wordLife) holdHistory() {
 
 // holdMaybes looks for a "maybe" where the bank knows that nothing was unclear.
 func (m *wordLife) holdMaybes(all []journal.Standing) {
+	last := map[string]int{}
+	for _, s := range all {
+		last[s.Path+"/"+s.Record.Key] = max(s.Attempt, last[s.Path+"/"+s.Record.Key])
+	}
 	for _, s := range all {
 		if s.Pruned || s.Live || s.Gone {
 			continue
 		}
 		m.count["words of Standings"]++
+		why := m.whyMaybe
+		if s.Attempt < last[s.Path+"/"+s.Record.Key] {
+			why = m.whyEver
+		}
 		if s.Word == journal.UndoneUnknown || !s.Done && s.Word == "" {
-			m.holdMaybe("Standings says maybe", pathOf(s.Path+"/"+s.Record.Key), wordsOn(all))
+			m.holdMaybe("Standings says maybe", pathOf(s.Path+"/"+s.Record.Key), wordsOn(all), why)
 		}
 	}
 }
@@ -301,13 +314,13 @@ func (m *wordLife) holdMaybes(all []journal.Standing) {
 func (m *wordLife) holdQuestions(left *undo.NotCoveredError) {
 	for _, name := range left.Keys {
 		if last := name[strings.LastIndex(name, "/")+1:]; last != journal.FromBody && !attemptOrGeneration.MatchString(last) {
-			m.holdMaybe("undo asks a person", pathOf(name), left.Error())
+			m.holdMaybe("undo asks a person", pathOf(name), left.Error(), m.whyMaybe)
 		}
 	}
 }
 
-func (m *wordLife) holdMaybe(what, path, said string) {
-	why := m.whyMaybe(path)
+func (m *wordLife) holdMaybe(what, path, said string, whyOf func(path string) string) {
+	why := whyOf(path)
 	if why == "" {
 		m.lie(strings.TrimSuffix(what+" where all is clear, after "+m.changed, ", after "), "%s; it says %s", path, said)
 	}

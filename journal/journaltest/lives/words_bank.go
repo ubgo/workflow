@@ -34,10 +34,10 @@ type charge struct {
 type doubt struct {
 	why string
 	key string // the request that settles it when it is answered; "": none does
+	at  int    // when it came, as a line of the log
 }
 
-// aRefusedRefund is a doubt of the very charge alone: what the run could not give back, it
-// may have told its caller, who then gave it back.
+// aRefusedRefund says nothing of a charge that the bank answered again after it.
 const aRefusedRefund = "a refused refund"
 
 // wordBank is the provider of a story. It knows what really happened, whatever the
@@ -54,8 +54,10 @@ type wordBank struct {
 	// it may be careful about. It must still never say that nothing stands when something
 	// does, but "maybe" is an honest answer.
 	unclear bool
-	doubts  map[string]doubt // why nobody can know what was done at a path
-	last    string           // the path that asked last
+	doubts  map[string]doubt  // why nobody can know what was done at a path
+	ever    map[string]string // the same, but nothing settles it: what an earlier attempt says stays unclear
+	replies map[string]int    // when a request with a key was last answered, by path
+	last    string            // the path that asked last
 }
 
 func (b *wordBank) say(format string, a ...any) { b.log = append(b.log, fmt.Sprintf(format, a...)) }
@@ -81,13 +83,17 @@ func (b *wordBank) doubt(path, why string) { b.doubtUntil(path, why, "") }
 // doubtUntil notes it until the same request, under the key, is answered.
 func (b *wordBank) doubtUntil(path, why, key string) {
 	b.unclear = true
+	b.ever[path] = why
 	if _, ok := b.doubts[path]; !ok || key == "" { // one that nothing settles outlasts the others
-		b.doubts[path] = doubt{why, key}
+		b.doubts[path] = doubt{why, key, len(b.log)}
 	}
 }
 
 // answers settles the doubt about a request that is answered now.
 func (b *wordBank) answers(c charge) {
+	if c.key != "" {
+		b.replies[c.path] = len(b.log)
+	}
 	if d := b.doubts[c.path]; c.key != "" && d.key == c.key {
 		delete(b.doubts, c.path)
 	}
@@ -112,12 +118,24 @@ func (c charge) askedAs() string {
 func (b *wordBank) whyMaybe(path string) string {
 	for _, at := range slices.Sorted(maps.Keys(b.doubts)) {
 		d := b.doubts[at]
-		if at == path || d.why != aRefusedRefund && (at == "" || strings.HasPrefix(path, at+"/")) {
+		if at == path || isBelow(path, at) && (d.why != aRefusedRefund || b.replies[path] <= d.at) {
 			return d.why
 		}
 	}
 	return ""
 }
+
+// whyEver is the same for what an earlier attempt did: a later one settles nothing there.
+func (b *wordBank) whyEver(path string) string {
+	for _, at := range slices.Sorted(maps.Keys(b.ever)) {
+		if at == path || isBelow(path, at) {
+			return b.ever[at]
+		}
+	}
+	return ""
+}
+
+func isBelow(path, at string) bool { return at == "" || strings.HasPrefix(path, at+"/") }
 
 // ask is a request for a charge: c says who asks. It returns the id of the charge.
 func (b *wordBank) ask(c charge) (string, error) {
