@@ -293,7 +293,8 @@ func (b *Backend) childAgain(x *sqlTx, id workflow.RunID, nr backend.NewRun) (ba
 	if err != nil {
 		return backend.Created{}, err
 	}
-	if st.Attempt != was { // started again: it wins its slots again
+	if st.Attempt != was { // started again: it wins its slots again, and no end of a dead family holds it down
+		x.rows[id].deadAt = 0
 		if err := x.releaseAll(id); err != nil {
 			return backend.Created{}, err
 		}
