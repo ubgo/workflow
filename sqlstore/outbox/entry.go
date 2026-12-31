@@ -1,11 +1,14 @@
 package outbox
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"time"
 
+	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/sqlstore/internal/dbx"
 )
 
@@ -48,4 +51,35 @@ func (e *entry) dead(attempts int64, lastErr string) DeadEntry {
 	d := DeadEntry{ID: e.id, Flow: e.flow, Version: int(e.version), Input: append([]byte(nil), e.input...), Key: e.key.String, KeepKey: e.keepKey == 1,
 		Queue: e.queue, Priority: int(e.priority), Labels: labels, Attempts: int(attempts), LastErr: lastErr, CreatedAt: time.Unix(0, e.created).UTC(), At: dbx.FromNanos(e.runAt)}
 	return d
+}
+
+// run is the id of the run e starts, made from the entry's own ID: an entry
+// delivered again finds its run by it, also when the run has ended and its key
+// is free or another run's.
+func (e *entry) run() workflow.RunID {
+	sum := sha256.Sum256([]byte("outbox\x00" + e.flow + "\x00" + e.id))
+	return workflow.RunID("r_" + hex.EncodeToString(sum[:16]))
+}
+
+// startOptions are the start options of e: its key, kept when Write was asked
+// to or when it is the entry's own ID, and the other fields Write was given.
+func (e *entry) startOptions() ([]workflow.StartOption, error) {
+	opts := []workflow.StartOption{workflow.Key(e.id), workflow.Priority(int(e.priority))}
+	if e.key.Valid {
+		opts[0] = workflow.Key(e.key.String)
+	}
+	if !e.key.Valid || e.keepKey == 1 {
+		opts = append(opts, workflow.KeepKey())
+	}
+	if e.runAt != 0 {
+		opts = append(opts, workflow.At(dbx.FromNanos(e.runAt)))
+	}
+	if e.queue != "" {
+		opts = append(opts, workflow.Queue(e.queue))
+	}
+	labels, err := e.labelMap()
+	if len(labels) > 0 {
+		opts = append(opts, workflow.Labels(labels))
+	}
+	return opts, err
 }
