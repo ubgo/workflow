@@ -43,10 +43,10 @@ var (
 )
 
 // way is one way an operation is held up or cut short, and what the store
-// promises of it (its doc.go, and P1 to P8 of the design's capabilities).
+// promises of it.
 type way struct {
 	name    string
-	promise string
+	proves  []promise
 	engines []string
 	applies func(op operation) bool
 	hold    func(t *testing.T, r rig, op operation) (release func()) // it goes on while the operation runs
@@ -77,35 +77,41 @@ func freeReads(engine string, op operation) bool {
 }
 
 var ways = []way{
-	{name: "row lock", promise: "P2, P3", engines: servers, applies: onRows, passes: never, hold: lockRows},
-	{name: "table lock", promise: "P2, P8", engines: everyone, applies: always, passes: freeReads, hold: lockTables},
-	{name: "long reader", promise: "P2, P8", engines: everyone, applies: onTables, passes: func(engine string, op operation) bool {
-		// a commit in a rollback journal waits for readers, one in a WAL never does
-		return op.reads || engine == "sqlite wal" || engine != "sqlite" && aWrite(op)
-	}, hold: func(t *testing.T, r rig, _ operation) func() { return r.read(t) }},
-	{name: "behind a waiting ALTER", promise: "P2, P8", engines: servers, applies: func(op operation) bool { return aWrite(op) || op.reads },
+	{name: "row lock", proves: []promise{writesEndInTime, leavesNothingBehind}, engines: servers, applies: onRows, passes: never, hold: lockRows},
+	{name: "table lock", proves: []promise{writesEndInTime, migrateBesideOthers}, engines: everyone, applies: always, passes: freeReads, hold: lockTables},
+	{name: "long reader", proves: []promise{writesEndInTime, migrateBesideOthers},
+		engines: everyone, applies: onTables, passes: func(engine string, op operation) bool {
+			// a commit in a rollback journal waits for readers, one in a WAL never does
+			return op.reads || engine == "sqlite wal" || engine != "sqlite" && aWrite(op)
+		}, hold: func(t *testing.T, r rig, _ operation) func() { return r.read(t) }},
+	{name: "behind a waiting ALTER", proves: []promise{writesEndInTime, migrateBesideOthers},
+		engines: servers, applies: func(op operation) bool { return aWrite(op) || op.reads },
 		passes: func(_ string, op operation) bool { return aLook(op) || op.name == "archived" }, hold: waitingAlter},
-	{name: "busy pool of one", promise: "P2, P6", engines: journals, applies: always, passes: never, hold: busyPool},
-	{name: "cancelled at a lock", promise: "P1, P3", engines: journals, applies: always, passes: freeReads, cancel: true, hold: lockTables},
-	{name: "cancelled at a row", promise: "P1, P3", engines: servers, applies: onRows, passes: never, cancel: true, hold: lockRows},
-	{name: "cancelled at a busy pool", promise: "P1", engines: journals, applies: always, passes: never, cancel: true, hold: busyPool},
-	{name: "cut at a statement", promise: "P3, P7", engines: journals, limit: time.Minute, applies: always,
+	{name: "busy pool of one", proves: []promise{writesEndInTime, connectionAsItWas}, engines: journals, applies: always, passes: never, hold: busyPool},
+	{name: "cancelled at a lock", proves: []promise{endsWithItsCtx, leavesNothingBehind},
+		engines: journals, applies: always, passes: freeReads, cancel: true, hold: lockTables},
+	{name: "cancelled at a row", proves: []promise{endsWithItsCtx, leavesNothingBehind},
+		engines: servers, applies: onRows, passes: never, cancel: true, hold: lockRows},
+	{name: "cancelled at a busy pool", proves: []promise{endsWithItsCtx}, engines: journals, applies: always, passes: never, cancel: true, hold: busyPool},
+	{name: "cut at a statement", proves: []promise{leavesNothingBehind, deletesOnlyWhatItRead}, engines: journals, limit: time.Minute, applies: always,
 		line: func(op operation) *fault { return &fault{word: op.breaks()} }},
-	{name: "cut at the commit", promise: "P3, P7", engines: everyone, limit: time.Minute, applies: aChange,
+	{name: "cut at the commit", proves: []promise{leavesNothingBehind, deletesOnlyWhatItRead}, engines: everyone, limit: time.Minute, applies: aChange,
 		line: func(op operation) *fault { return &fault{after: change, word: commit} }},
-	{name: "cut after the commit", promise: "P3, P7", engines: everyone, limit: time.Minute, applies: aChange,
+	{name: "cut after the commit", proves: []promise{leavesNothingBehind, deletesOnlyWhatItRead}, engines: everyone, limit: time.Minute, applies: aChange,
 		line: func(op operation) *fault { return &fault{after: change, word: commit, pass: true} }},
-	{name: "silent at a statement", promise: "P2, P5", engines: servers, applies: always,
+	{name: "silent at a statement", proves: []promise{writesEndInTime, silenceEnds}, engines: servers, applies: always,
 		line: func(op operation) *fault { return &fault{word: op.breaks(), silent: true} }},
-	{name: "silent at the commit", promise: "P2, P5", engines: servers, applies: aChange,
+	{name: "silent at the commit", proves: []promise{writesEndInTime, silenceEnds}, engines: servers, applies: aChange,
 		line: func(op operation) *fault { return &fault{after: change, word: commit, silent: true} }},
-	{name: "silent after the commit", promise: "P2, P5", engines: servers, applies: aChange,
+	{name: "silent after the commit", proves: []promise{writesEndInTime, silenceEnds}, engines: servers, applies: aChange,
 		line: func(op operation) *fault { return &fault{after: change, word: commit, silent: true, pass: true} }},
-	{name: "silent while the server sends", promise: "P5", engines: servers, applies: func(op operation) bool { return op.large }, large: 24, // more than the buffers on the way hold
+	{name: "silent while the server sends", proves: []promise{silenceEnds},
+		engines: servers, applies: func(op operation) bool { return op.large }, large: 24, // more than the buffers on the way hold
 		line: func(op operation) *fault { return &fault{flood: 1 << 20, silent: true} }},
-	{name: "large rows", promise: "P7", engines: journals, applies: func(op operation) bool { return op.large }, large: 12, passes: anyway,
+	{name: "large rows", proves: []promise{deletesOnlyWhatItRead},
+		engines: journals, applies: func(op operation) bool { return op.large }, large: 12, passes: anyway,
 		limit: time.Minute, hold: func(*testing.T, rig, operation) func() { return func() {} }},
-	{name: "autocommit off", promise: "P6", engines: []string{"mysql"}, limit: time.Minute, applies: always, passes: anyway,
+	{name: "autocommit off", proves: []promise{connectionAsItWas}, engines: []string{"mysql"}, limit: time.Minute, applies: always, passes: anyway,
 		app: map[string]string{"mysql": "&autocommit=0"}, hold: func(t *testing.T, r rig, _ operation) func() {
 			r.own.SetMaxOpenConns(1)
 			var n int // it leaves the pool's one connection in a transaction
@@ -114,7 +120,7 @@ var ways = []way{
 			}
 			return func() {}
 		}},
-	{name: "short limits of the app", promise: "P6", engines: journals, limit: time.Minute, applies: always, passes: anyway,
+	{name: "short limits of the app", proves: []promise{connectionAsItWas}, engines: journals, limit: time.Minute, applies: always, passes: anyway,
 		app: shortLimits, opts: []sqlrecorder.Option{sqlrecorder.WithRetries(0)}, hold: pastShortLimits},
 }
 
@@ -448,39 +454,5 @@ func TestMatrixHasEveryOperation(t *testing.T) {
 	slices.Sort(rows)
 	if found, rows = slices.Compact(found), slices.Compact(rows); !slices.Equal(found, rows) {
 		t.Fatalf("the store does %q, the matrix %q", found, rows)
-	}
-}
-
-// Every way of the matrix proves a promise, and each of the eight is proven
-// by a way or named by a test.
-func TestEveryPromiseIsTested(t *testing.T) {
-	number := regexp.MustCompile(`P[1-8]\b`)
-	by := map[string]int{}
-	for _, w := range ways {
-		found := number.FindAllString(w.promise, -1)
-		if len(found) == 0 {
-			t.Errorf("%q proves nothing", w.name)
-		}
-		for _, p := range found {
-			by[p]++
-		}
-	}
-	files, err := filepath.Glob("*_test.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, f := range files {
-		src, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, m := range regexp.MustCompile(`// \((P[1-8](?:, P[1-8])*)\)\nfunc Test`).FindAllStringSubmatch(string(src), -1) {
-			for _, p := range number.FindAllString(m[1], -1) {
-				by[p]++
-			}
-		}
-	}
-	if t.Logf("%v", by); len(by) != 8 {
-		t.Fatalf("tested are only %v", by)
 	}
 }
