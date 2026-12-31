@@ -44,19 +44,20 @@ const aRefusedRefund = "a refused refund"
 // wordBank is the provider of a story. It knows what really happened, whatever the
 // library was told.
 type wordBank struct {
-	r       *rand.Rand
-	charges []*charge
-	refunds map[string]bool // by key: a refund asked for again is not made again
-	log     []string
-	calm    bool        // it answers every request
-	forgets bool        // it may say no to a charge that it made for an earlier attempt
-	strict  bool        // it answers every request, and refuses every third refund
-	drops   bool        // many a refund that was made gets no answer
-	next    map[int]int // by attempt: what the bank says to the first request of it, nil for whatever comes
-	undos   bool        // a key that it refused once it refuses for good, as two may ask with it at one time
-	refused map[string]bool
-	beside  func() // what another process does while the bank has the next request of an undo
-	mute    bool   // many a refund is not made and gets no answer
+	r          *rand.Rand
+	charges    []*charge
+	refunds    map[string]bool // by key: a refund asked for again is not made again
+	log        []string
+	calm       bool        // it answers every request
+	forgets    bool        // it may say no to a charge that it made for an earlier attempt
+	strict     bool        // it answers every request, and refuses every third refund
+	drops      bool        // many a refund that was made gets no answer
+	next       map[int]int // by attempt: what the bank says to the first request of it, nil for whatever comes
+	undos      bool        // a key that it refused once it refuses for good, as two may ask with it at one time
+	refused    map[string]bool
+	refundSays *int   // what it says to the next refund, nil for whatever comes
+	beside     func() // what another process does while the bank has the next request of an undo
+	mute       bool   // many a refund is not made and gets no answer
 	// unclear: something happened of which the library cannot know how it ended, or that
 	// it may be careful about. It must still never say that nothing stands when something
 	// does, but "maybe" is an honest answer.
@@ -193,6 +194,9 @@ func (b *wordBank) ask(c charge) (string, error) {
 // provider that got it, "" for a request without one: it is always a new one there.
 func (b *wordBank) giveBack(key, path string, of func() []*charge) (string, error) {
 	x := b.r.Intn(100)
+	if b.refundSays != nil {
+		x, b.refundSays = *b.refundSays, nil
+	}
 	again := b.refunds[key]
 	if b.refused[key] {
 		b.say("  refund of %s: refused, as before", path)

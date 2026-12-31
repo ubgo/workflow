@@ -63,7 +63,7 @@ func (m *wordLife) stragglers() (out []journal.View) {
 func (m *wordLife) endStragglers() {
 	for _, v := range m.stragglers() {
 		if m.isParked(v.Run) {
-			if m.deaths.Intn(2) == 0 { // or this one waits on
+			if m.late.isNext(m, v) || m.late == nil && m.deaths.Intn(2) == 0 { // or this one waits on
 				m.goOn(v)
 			}
 			continue

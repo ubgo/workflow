@@ -22,8 +22,9 @@ func holdWords(t *testing.T, n int64, deaths bool) {
 		t.Run(g.Name, func(t *testing.T) {
 			t.Parallel()
 			liveMany(t, n, 1000, lives.WordStories, func(t testing.TB, _ journal.InlineStore, run workflow.RunID, seed int64) lives.Life {
-				db := memory.New()
-				st := lives.WordStore{InlineStore: db.Inline(), Prune: func(before time.Time) error {
+				clk := &lives.Clock{}
+				db := memory.New(memory.WithClock(clk))
+				st := lives.WordStore{InlineStore: db.Inline(), Clock: clk, Prune: func(before time.Time) error {
 					_, err := db.Prune(bg, backend.PruneRequest{Before: before, N: 1000})
 					return err
 				}}

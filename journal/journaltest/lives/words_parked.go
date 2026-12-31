@@ -103,7 +103,12 @@ func (m *wordLife) passTime() bool {
 	if len(waiting) == 0 {
 		return false
 	}
-	if m.deaths.Intn(3) == 0 {
+	if m.late != nil && m.view().Attempt == 1 {
+		if v, goes := m.late.goesOn(waiting); goes {
+			m.goOn(v)
+			return true
+		}
+	} else if m.deaths.Intn(3) == 0 {
 		m.goOn(waiting[m.deaths.Intn(len(waiting))])
 		return true
 	}
@@ -172,4 +177,73 @@ func (m *wordLife) resetUndo() {
 	if len(req.NextKey) > 0 {
 		m.count["an undo run got a new key"]++
 	}
+}
+
+// When the child that charges goes on.
+const (
+	payInTime      = iota
+	payAfterCall   // its Call is over, and its refund waits
+	payAfterRefund // the Call of its refund is over too, and the refund did nothing yet
+	payLast        // the refund did all it does before
+	waysToPay
+)
+
+// What the bank says to a refund, as the numbers that giveBack draws.
+const (
+	refundUnheard = 80
+	refundRefused = 90
+)
+
+// lateFacts are the first attempt of an order of one call, whose child charges when it goes
+// on, and whose refund is a child that goes on later too.
+type lateFacts struct {
+	pay          int
+	backInTime   bool
+	isUndoneNext bool // nothing else happens before the undo
+}
+
+const lateScripts = waysToPay * 2 * 2 * 3 * 2 * 2 * 2
+
+// lateScript is the order that the seed names: the seeds go through all there are.
+func (m *wordLife) lateScript(seed int64) {
+	n := int(seed)
+	draw := func(of int) int {
+		x := n % of
+		n /= of
+		return x
+	}
+	m.late = &lateFacts{pay: draw(waysToPay), backInTime: draw(2) == 0}
+	b := m.top
+	b.steps, b.next, b.job = b.steps[:1], nil, false
+	s := &b.steps[0]
+	s.what, s.kid, s.back, s.backBy, s.goesOn, s.looksFirst = stepParked, nil, true, "child", true, draw(2) == 1
+	says := []int{answers, refundUnheard, refundRefused}[draw(3)]
+	m.refundSays = &says
+	m.next = map[int]int{1: []int{answers, madeUnheard}[draw(2)]}
+	b.end = []string{"no", "done"}[draw(2)]
+	m.late.isUndoneNext = draw(2) == 0
+}
+
+func isRefund(v journal.View) bool { return strings.HasPrefix(v.Flow, "give-back-") }
+
+// goesOn is the child that goes on while the order waits for one, if any does.
+func (f *lateFacts) goesOn(waiting []journal.View) (journal.View, bool) {
+	refund := slices.IndexFunc(waiting, isRefund)
+	pay := slices.IndexFunc(waiting, func(v journal.View) bool { return !isRefund(v) })
+	switch {
+	case refund < 0 && pay >= 0 && f.pay == payInTime, refund >= 0 && pay >= 0 && f.pay == payAfterCall:
+		return waiting[pay], true
+	case refund >= 0 && f.backInTime:
+		return waiting[refund], true
+	}
+	return journal.View{}, false
+}
+
+// isNext reports whether the child is the one to go on after the attempt.
+func (f *lateFacts) isNext(m *wordLife, v journal.View) bool {
+	if f == nil {
+		return false
+	}
+	first := isRefund(v) == (f.pay == payLast)
+	return first || !slices.ContainsFunc(m.stragglers(), func(o journal.View) bool { return o.Run != v.Run && m.isParked(o.Run) })
 }

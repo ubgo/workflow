@@ -5,6 +5,7 @@ package overtime
 import (
 	"context"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -17,10 +18,10 @@ import (
 // still runs, and its time is up.
 type Store struct {
 	journal.InlineStore
-	slow  map[workflow.RunID]time.Duration // the children whose end is kept back, and the time of their Call
-	kept  []keptEnd
-	ahead time.Duration // how far Pass moved the clock
-	late  time.Duration // how far the clock of the parent is ahead, past the time of the call
+	slow map[workflow.RunID]time.Duration // the children whose end is kept back, and the time of their Call
+	kept []keptEnd
+	on   *Clock
+	late time.Duration // how far the clock of the parent is ahead, past the time of the call
 }
 
 type keptEnd struct {
@@ -30,9 +31,25 @@ type keptEnd struct {
 }
 
 // New is that store over another one.
-func New(st journal.InlineStore) *Store {
-	return &Store{InlineStore: st, slow: map[workflow.RunID]time.Duration{}}
+func New(st journal.InlineStore) *Store { return NewOn(st, &Clock{}) }
+
+// NewOn is New for a store that reads the clock too: what a store stamps itself and what the
+// pass stamps have to be of one time.
+func NewOn(st journal.InlineStore, on *Clock) *Store {
+	return &Store{InlineStore: st, on: on, slow: map[workflow.RunID]time.Duration{}}
 }
+
+// Clock is the real clock, moved ahead by what was let pass.
+type Clock struct {
+	clock.Real
+	ahead atomic.Int64
+}
+
+// Now is the real time and what was let pass.
+func (c *Clock) Now() time.Time { return time.Now().Add(time.Duration(c.ahead.Load())) }
+
+// Pass lets time go by, for all that follows.
+func (c *Clock) Pass(d time.Duration) { c.ahead.Add(int64(d)) }
 
 // KeepBack is called by the body of a child whose end is to come too late for its Call,
 // which has this time.
@@ -46,10 +63,10 @@ func (o *Store) Now() time.Time {
 	return o.now().Add(o.late)
 }
 
-func (o *Store) now() time.Time { return time.Now().Add(o.ahead) }
+func (o *Store) now() time.Time { return o.on.Now() }
 
 // Pass lets time go by, for all that follows.
-func (o *Store) Pass(d time.Duration) { o.ahead += d }
+func (o *Store) Pass(d time.Duration) { o.on.Pass(d) }
 
 // NewTimer is one of the real clock.
 func (*Store) NewTimer(d time.Duration) clock.Timer { return clock.Real{}.NewTimer(d) }

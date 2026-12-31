@@ -10,6 +10,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal/journaltest/lives"
+	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
@@ -21,10 +22,12 @@ func TestEveryWordOfRandomOrdersIsTrue(t *testing.T) {
 		for _, g := range lives.WordGroups {
 			t.Run(g.Name, func(t *testing.T) {
 				t.Parallel()
-				s := e.Open(t, e.Loc(t)) // of its own: a prune is of the whole store
+				clk := &lives.Clock{}
+				s := e.Open(t, e.Loc(t), sqlstore.WithClock(clk)) // of its own: a prune is of the whole store
 				st := lives.WordStore{
 					InlineStore: throughBackend{s, s.Backend(), &sync.Map{}},
 					Forget:      s.Forget,
+					Clock:       clk,
 					Prune: func(before time.Time) error {
 						_, err := s.Backend().Prune(context.Background(), backend.PruneRequest{Before: before, N: 1000})
 						return err

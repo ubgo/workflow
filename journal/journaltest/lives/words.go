@@ -1,6 +1,7 @@
 package lives
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -67,6 +68,9 @@ var WordStories = []string{
 	"reset", "a pruned generation", "undone in between", "a new generation", "all is clear and nothing stands", "something stands", "undone at the end",
 }
 
+// Clock is the real clock, which a life may move ahead.
+type Clock = overtime.Clock
+
 // WordStore is what these lives need of a store.
 type WordStore struct {
 	journal.InlineStore
@@ -76,6 +80,9 @@ type WordStore struct {
 	// Forget is called when the process that ran the order died, and its holds with it.
 	// nil: no process dies.
 	Forget func()
+	// Clock is the one that the store reads, nil when it reads the real one. No time may pass
+	// there: the group whose children go on later needs it.
+	Clock *Clock
 }
 
 // wordLife is one life of a random order.
@@ -96,6 +103,7 @@ type wordLife struct {
 	whole      *wholeStore                                      // what the history would be had nothing been pruned
 	items      itemScript                                       // what the seed names of a Spawn
 	isScripted bool                                             // the seed names what the first attempts come to
+	late       *lateFacts                                       // when the children of the first attempt go on, when the seed names it
 	atWork     *flight                                          // the refund that was asked for last
 	undoReset  bool                                             // an operator started an undo run again
 	parks      bool                                             // each parked child goes on when chance has it
@@ -130,7 +138,7 @@ func (g WordGroup) Words(t testing.TB, st WordStore, run workflow.RunID, seed in
 		saidNo:   map[string]bool{},
 		carried:  map[string]string{},
 		released: map[string]bool{},
-		over:     overtime.New(st),
+		over:     overtime.NewOn(st, cmp.Or(st.Clock, &Clock{})),
 		slow:     map[string]time.Duration{},
 		prunes:   g.prunes,
 		backIn:   map[string]int{},
@@ -145,6 +153,8 @@ func (g WordGroup) Words(t testing.TB, st WordStore, run workflow.RunID, seed in
 	switch {
 	case g.pairs:
 		m.pair(seed)
+	case g.parks && seed < lateScripts:
+		m.lateScript(seed)
 	case g.items && seed < 400: // so many there are
 		m.spawnScript(seed)
 	}
@@ -248,6 +258,9 @@ func (m *wordLife) live() {
 		m.holdHistory()
 	}
 	for range 4 {
+		if m.late != nil && m.late.isUndoneNext {
+			break
+		}
 		if m.fault != "" || m.view().Status != journal.RunFailed {
 			break
 		}
@@ -527,7 +540,7 @@ func (m *wordLife) prune() {
 	if err := m.whole.keep(m.id); err != nil {
 		m.Fatal(err, m.log)
 	}
-	err := m.st.Prune(time.Now().Add(time.Hour))
+	err := m.st.Prune(m.over.Now().Add(time.Hour))
 	m.pruned = true
 	m.say("pruned, %v", err)
 	if err != nil {
