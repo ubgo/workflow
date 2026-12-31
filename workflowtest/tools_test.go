@@ -162,7 +162,7 @@ func TestCheck(t *testing.T) {
 		"a flow that fails for its big history": {flow(func(ctx workflow.Ctx, _ string) (string, error) {
 			page := strings.Repeat("x", journal.DefaultMaxBytes/8)
 			for n := 1; ; n++ {
-				if _, err := workflow.Run(ctx, "page "+strconv.Itoa(n), func(context.Context) (string, error) { return page, nil }); err != nil {
+				if _, err := workflow.Run(ctx, "page-"+strconv.Itoa(n), func(context.Context) (string, error) { return page, nil }); err != nil {
 					return "", err
 				}
 			}
@@ -189,6 +189,9 @@ func TestCheck(t *testing.T) {
 			_, err := workflowtest.Check(rec, c.fl, "in", c.opts...)
 			if name == "a raw goroutine" && !errors.Is(err, workflow.ErrMisuse) {
 				t.Fatalf("not caught: %v", err)
+			}
+			if name == "a flow that fails for its big history" && (err == nil || !strings.Contains(err.Error(), "past its limit")) {
+				t.Fatalf("it did not fail for its history: %v", err)
 			}
 			if got := strings.Join(rec.errs, "\n"); (c.says == "") != (got == "") || !strings.Contains(got, c.says) ||
 				strings.Count(got, "changes when it is saved") > 1 {
