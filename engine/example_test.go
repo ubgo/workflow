@@ -2,14 +2,18 @@ package engine_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
+	"sync/atomic"
 	"time"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/cron"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 )
 
@@ -86,4 +90,340 @@ func ExampleWorker_Schedule() {
 	// Output:
 	// it is eight
 	// report for sales of 2030-01-01 09:00
+}
+
+// The number of the order is the key of the run. So an order that comes in twice
+// starts one run, and whoever knows the number can read the result: there is no
+// id of a run to keep. Start of a flow calls Engine.Start.
+func ExampleEngine_Start() {
+	confirm := workflow.Define("confirm", func(_ workflow.Ctx, order string) (string, error) {
+		return order + " is confirmed", nil
+	})
+
+	eng := engine.New(memory.New())
+	worker := eng.Worker()
+	if err := worker.Register(confirm); err != nil {
+		log.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	go func() { _ = worker.Start(ctx) }()
+
+	for range 2 { // the shop sends the order twice
+		_, err := confirm.Start(ctx, eng, "order-42", workflow.Key("order-42"), workflow.KeepKey())
+		switch {
+		case err == nil:
+			fmt.Println("started")
+		case errors.Is(err, workflow.ErrExists):
+			fmt.Println("started already")
+		default:
+			log.Fatal(err)
+		}
+	}
+
+	// Elsewhere in the program, with only the number of the order.
+	fmt.Println(confirm.Attach(eng, confirm.Key("order-42")).Result(ctx))
+	// Output:
+	// started
+	// started already
+	// order-42 is confirmed <nil>
+}
+
+// A run waits for a person, and Info says so. The answer comes from a web
+// handler that knows the run by its ref. Send calls Engine.Deliver.
+func ExampleEngine_Deliver() {
+	approved := workflow.NewSignal[string]("approved")
+	trip := workflow.Define("trip", func(ctx workflow.Ctx, city string) (string, error) {
+		by, err := workflow.Wait(ctx, "manager", approved)
+		if err != nil {
+			return "", err
+		}
+		return "trip to " + city + ", approved by " + by, nil
+	}, workflow.Accepts(approved))
+
+	eng := engine.New(memory.New())
+	worker := eng.Worker()
+	if err := worker.Register(trip); err != nil {
+		log.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	go func() { _ = worker.Start(ctx) }()
+
+	run, err := trip.Start(ctx, eng, "Lisbon")
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := worker.Idle(ctx); err != nil { // until the run waits; Send does not need it
+		log.Fatal(err)
+	}
+	info, err := run.Info(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(info.Status, "for", info.WaitingFor)
+
+	if err := workflow.Send(ctx, eng, run.Ref(), approved, "alice"); err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(run.Result(ctx))
+	// Output:
+	// waiting for signal approved
+	// trip to Lisbon, approved by alice <nil>
+}
+
+// The invoice is paid, so the reminder that would go out in a week is not needed
+// any more. A run that waits ends at once.
+func ExampleEngine_Cancel() {
+	remind := workflow.Define("remind", func(ctx workflow.Ctx, invoice string) (string, error) {
+		if err := workflow.Sleep(ctx, "a-week", 7*24*time.Hour); err != nil {
+			return "", err
+		}
+		return "reminded of " + invoice, nil
+	})
+
+	eng := engine.New(memory.New())
+	worker := eng.Worker()
+	if err := worker.Register(remind); err != nil {
+		log.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	go func() { _ = worker.Start(ctx) }()
+
+	run, err := remind.Start(ctx, eng, "invoice-7")
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := worker.Idle(ctx); err != nil { // until the run sleeps
+		log.Fatal(err)
+	}
+
+	if err := eng.Cancel(ctx, run.Ref()); err != nil {
+		log.Fatal(err)
+	}
+	_, err = run.Result(ctx)
+	fmt.Println("cancelled:", errors.Is(err, workflow.ErrCancelled))
+
+	err = eng.Cancel(ctx, run.Ref())
+	fmt.Println("it had ended before:", errors.Is(err, workflow.ErrRunEnded))
+	// Output:
+	// cancelled: true
+	// it had ended before: true
+}
+
+// The last call of a run failed for good. PlanReset shows what a reset from that
+// call keeps and what it makes again. Then Reset does it.
+func ExampleEngine_Reset() {
+	var mailWorks atomic.Bool
+	report := workflow.Define("report", func(ctx workflow.Ctx, team string) (string, error) {
+		sales, err := workflow.Run(ctx, "count", func(context.Context) (int, error) { return 12, nil })
+		if err != nil {
+			return "", err
+		}
+		return workflow.Run(ctx, "mail", func(context.Context) (string, error) {
+			if !mailWorks.Load() {
+				return "", errors.New("the mail server is down")
+			}
+			return fmt.Sprintf("%d sales, mailed to %s", sales, team), nil
+		})
+	})
+	eng := engine.New(memory.New())
+	worker := eng.Worker()
+	if err := worker.Register(report); err != nil {
+		log.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	go func() { _ = worker.Start(ctx) }()
+
+	run, err := report.Start(ctx, eng, "north")
+	if err != nil {
+		log.Fatal(err)
+	}
+	_, err = run.Result(ctx)
+	fmt.Println("failed:", err)
+	from := journal.ResetRequest{From: "mail#0"} // a program reads this key from RunError.Call
+	plan, err := eng.PlanReset(ctx, run.Ref(), from)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println("keeps", plan.Kept, "and makes again", plan.Again[0].Key)
+	mailWorks.Store(true) // somebody repaired it
+	if err := eng.Reset(ctx, run.Ref(), from); err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(run.Result(ctx))
+	// Output:
+	// failed: mail#0: the mail server is down
+	// keeps [count#0] and makes again mail#0
+	// 12 sales, mailed to north <nil>
+}
+
+// There is one video encoder, so one run at a time may use it, and the others are
+// queued. When a second encoder is there, SetLimit lets one more in, with no
+// deploy.
+func ExampleEngine_SetLimit() {
+	encoded := workflow.NewSignal[string]("encoded")
+	encode := workflow.Define("encode", func(ctx workflow.Ctx, video string) (string, error) {
+		return workflow.Wait(ctx, "encoder", encoded) // the encoder says when it is ready
+	}, workflow.Accepts(encoded)).LimitBy(1, func(string) string { return "encoder" })
+
+	eng := engine.New(memory.New())
+	worker := eng.Worker()
+	if err := worker.Register(encode); err != nil {
+		log.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	go func() { _ = worker.Start(ctx) }()
+
+	for _, video := range []string{"cats", "dogs", "birds"} {
+		if _, err := encode.Start(ctx, eng, video); err != nil {
+			log.Fatal(err)
+		}
+	}
+	show := func() {
+		if err := worker.Idle(ctx); err != nil { // the worker has let in all it can
+			log.Fatal(err)
+		}
+		for _, status := range []workflow.RunStatus{workflow.StatusWaiting, workflow.StatusQueued} {
+			page, err := eng.Query(ctx, backend.RunQuery{Flow: "encode", Statuses: []workflow.RunStatus{status}})
+			if err != nil {
+				log.Fatal(err)
+			}
+			fmt.Println(status, len(page.Runs))
+		}
+	}
+	show()
+	if err := eng.SetLimit(ctx, "encoder", backend.MaxRuns(2)); err != nil {
+		log.Fatal(err)
+	}
+	show()
+	// Output:
+	// waiting 1
+	// queued 2
+	// waiting 2
+	// queued 1
+}
+
+// Nobody wants the report of a holiday. The schedule is paused for a day, and
+// with Skip the time it missed is not made up when it goes on.
+func ExampleEngine_PauseSchedule() {
+	report := workflow.Define("report", func(ctx workflow.Ctx, team string) (string, error) {
+		fmt.Println("report for", team, "of", workflow.Info(ctx).Tick.Format("Monday 15:04"))
+		return "", nil
+	})
+
+	clk := clock.NewFake(time.Date(2030, 1, 7, 8, 0, 0, 0, time.UTC)) // a Monday
+	eng := engine.New(memory.New(memory.WithClock(clk)), engine.Clock(clk))
+	worker := eng.Worker()
+	if err := worker.Register(report); err != nil {
+		log.Fatal(err)
+	}
+	daily := workflow.Schedule(report, "daily", cron.Spec{Expr: "0 9 * * *"}, "sales", workflow.Misfire(workflow.Skip, 0))
+	if err := worker.Schedule(daily); err != nil {
+		log.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	go func() { _ = worker.Start(ctx) }()
+
+	idle := func() { // the worker has done what is due
+		if err := worker.Idle(ctx); err != nil {
+			log.Fatal(err)
+		}
+	}
+	idle()
+	if err := eng.PauseSchedule(ctx, "report", "daily"); err != nil {
+		log.Fatal(err)
+	}
+	clk.Advance(24 * time.Hour)
+	idle()
+	fmt.Println("it is", clk.Now().Format("Monday 15:04"))
+
+	if err := eng.ResumeSchedule(ctx, "report", "daily"); err != nil {
+		log.Fatal(err)
+	}
+	idle()
+	clk.Advance(time.Hour)
+	idle()
+	// Output:
+	// it is Tuesday 08:00
+	// report for sales of Tuesday 09:00
+}
+
+// Every start has to name a customer, and gets a source that says where it came
+// from. A child run and the tick of a schedule pass: no caller made those, the
+// library did.
+func ExampleInterceptStart() {
+	type next = func(context.Context, workflow.StartRequest) (workflow.RunRef, error)
+	named := func(ctx context.Context, req workflow.StartRequest, start next) (workflow.RunRef, error) {
+		if workflow.StartOrigin(ctx).FromLibrary() {
+			return start(ctx, req)
+		}
+		if req.Labels["customer"] == "" {
+			return workflow.RunRef{}, errors.New("a start needs the label customer")
+		}
+		req.Source = "web"
+		return start(ctx, req)
+	}
+	invoice := workflow.Define("invoice", func(_ workflow.Ctx, order string) (string, error) { return order, nil })
+	eng := engine.New(memory.New(), engine.InterceptStart(named))
+
+	ctx := context.Background()
+	_, err := invoice.Start(ctx, eng, "order-7")
+	fmt.Println("refused:", err)
+
+	run, err := invoice.Start(ctx, eng, "order-7", workflow.Labels(map[string]string{"customer": "alice"}))
+	if err != nil {
+		log.Fatal(err)
+	}
+	row, err := eng.Get(ctx, run.Ref())
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(row.Status, "from", row.Source)
+	// Output:
+	// refused: a start needs the label customer
+	// queued from web
+}
+
+// An observer hears of each change of a run and of each saved call, after it was
+// saved. Count them for metrics, or write them to a log.
+func ExampleObserve() {
+	ship := workflow.Define("ship", func(ctx workflow.Ctx, order string) (string, error) {
+		return workflow.Run(ctx, "label", func(context.Context) (string, error) { return "label for " + order, nil })
+	})
+	watch := func(o workflow.Observed) {
+		switch {
+		case o.Status != "": // of the run
+			fmt.Println(o.Flow, "is", o.Status)
+		case o.Record.Finished(): // a call has its result
+			fmt.Println("call", o.Record.Key, "is", o.Record.Status)
+		}
+	}
+
+	eng := engine.New(memory.New(), engine.Observe(watch))
+	worker := eng.Worker()
+	if err := worker.Register(ship); err != nil {
+		log.Fatal(err)
+	}
+	ctx := context.Background()
+	run, err := ship.Start(ctx, eng, "order-7") // before the worker, so that the lines come in one order
+	if err != nil {
+		log.Fatal(err)
+	}
+	go func() { _ = worker.Start(ctx) }()
+	if _, err := run.Result(ctx); err != nil {
+		log.Fatal(err)
+	}
+	if err := worker.Drain(ctx); err != nil { // the observer has heard of the end too
+		log.Fatal(err)
+	}
+	// Output:
+	// ship is created
+	// ship is running
+	// call label#0 is done
+	// ship is done
 }

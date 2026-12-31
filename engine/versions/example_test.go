@@ -59,3 +59,39 @@ func ExampleSetCurrent() {
 	// hello, alice <nil>
 	// a version nobody serves is refused: true
 }
+
+// Version 2 is new, and only a tenth of the new runs try it. Set the current
+// version before the workers with the new code start: by default they make the
+// highest version they all have the current one.
+func ExampleRamp() {
+	greet := func(text string) func(workflow.Ctx, string) (string, error) {
+		return func(_ workflow.Ctx, name string) (string, error) { return text + name, nil }
+	}
+	ctx := context.Background()
+	eng := engine.New(memory.New())
+	worker := eng.Worker()
+	if err := worker.Register(
+		workflow.Define("greet", greet("hello, ")),
+		workflow.Define("greet", greet("good day, "), workflow.Version(2)),
+	); err != nil {
+		log.Fatal(err)
+	}
+	if err := versions.SetCurrent(ctx, eng, "greet", 1, "bob"); err != nil {
+		log.Fatal(err)
+	}
+
+	// The worker may start now.
+	if err := versions.Ramp(ctx, eng, "greet", 2, 10, "bob", versions.Reason("a new text")); err != nil {
+		log.Fatal(err)
+	}
+
+	setting, err := versions.Read(ctx, eng.Backend(), "greet")
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println("current version:", setting.Current)
+	fmt.Printf("version %d gets %d%% of the new runs\n", setting.Ramp, setting.RampPct)
+	// Output:
+	// current version: 1
+	// version 2 gets 10% of the new runs
+}
