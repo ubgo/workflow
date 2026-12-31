@@ -1,13 +1,10 @@
 package journal
 
 import (
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
-	"strconv"
 	"strings"
-	"time"
 )
 
 // ResetPlan is what a reset of one run would do, read from its history and
@@ -44,33 +41,6 @@ type ResetPlan struct {
 	waits     []RunID    // the runs that must stop first (childStart.judge)
 	replaced  []RunID    // the runs that NextKey replaces
 	stop      []RunID    // those below them that no cancel of this reset would reach
-}
-
-// PlannedCall is one call a reset runs again.
-type PlannedCall struct {
-	Key    string
-	Kind   Kind
-	Action string
-	// NewKey is the key the call sends if its input is unchanged ("" where it
-	// sends none); a Call's or Spawn's is its children's to show.
-	NewKey string
-	// DependsOn are the calls before it that run again too: NewKey holds only
-	// if its input does not change with them. Empty: the key holds.
-	DependsOn []string
-	Status    Status
-	Unknown   bool // it may have happened
-	Ended     time.Time
-	// NoKey says a finished or unknown effect is sent again with nothing to
-	// dedupe it: an action that does not declare Keyed, or a Run that does
-	// not declare ReadOnly, and has an effect (NoEffect).
-	NoKey bool
-	// EqualTo are the other calls with the same id and input: a reset that
-	// changes how many are made moves a key or a decline between them.
-	EqualTo []string
-	// Children are the children the call starts again.
-	Children []ChildLink
-	// Signal is the kept signal a wait would take now.
-	Signal string
 }
 
 // ReadRun reads another run of the store: a child, ErrNotFound when there is
@@ -297,112 +267,6 @@ func (p *ResetPlan) lookIntoChildren(v View, calls []Record, raise, next map[str
 	return nil
 }
 
-// childWalk reads one child of the run, and the children under it.
-type childWalk struct {
-	p        *ResetPlan
-	read     ReadRun
-	call     string // what NextKey names to make it a new child
-	keepDone bool
-	write    bool // it is asked by the write that starts the child, not by a plan
-}
-
-// child looks at child l of a call r that parent made: at what a new one would
-// replace, when the call would not start this very run again, else into it. at is
-// the path of the parent, and raised that its identity gets a new key.
-func (w *childWalk) child(parent View, r Record, links []ChildLink, l ChildLink, at string, raised bool) error {
-	at += r.Key
-	if r.Kind == KindSpawn {
-		at += "/" + shortItem(links, l.Identity)
-	}
-	if !raised {
-		c, err := w.read(l.Run)
-		if err != nil && !errors.Is(err, ErrNotFound) {
-			return err
-		}
-		if err != nil || c.isStartOf(parent, l) {
-			return w.visit(parent, l, at)
-		}
-	}
-	return w.replace(parent, l.Identity, at)
-}
-
-// isStartOf reports whether the call that parent's child l was made for would
-// start this very run again: the count of the call's identity says under which
-// key it asks, and a child under an older one never starts again.
-func (v View) isStartOf(parent View, l ChildLink) bool {
-	return v.Key == "" || v.Key == WithDecline(l.Identity, parent.Declines[l.Identity])
-}
-
-// visit looks at one run: at is its path from the run being reset.
-func (w *childWalk) visit(parent View, l ChildLink, at string) error {
-	v, err := w.read(l.Run)
-	if errors.Is(err, ErrNotFound) {
-		w.p.Notes = append(w.p.Notes, fmt.Sprintf("child %s (%s) was pruned: the call will fail; NextKey(%q) makes a new one", at, l.Run, w.call))
-		return nil
-	}
-	if err != nil || w.keepDone && v.Status == RunDone { // kept: nothing of it runs again
-		return err
-	}
-	if i := slices.IndexFunc(v.Past, func(s Stretch) bool { return s.Continued && s.Pruned != nil && s.Pruned.Took }); i >= 0 && !w.p.req.DropSignals {
-		w.p.Notes = slices.Insert(w.p.Notes, 0, fmt.Sprintf("child %s: generation %d (%s) was pruned: the signals it took cannot be offered again; the call will fail, or reset with DropSignals", at, v.Past[i].Generation, l.Run))
-		return nil // so nothing of it runs again
-	}
-	w.p.noteEffectsWithoutKey(v, at)
-	for _, g := range v.generations() {
-		in := v.atStretch(g)
-		for _, r := range v.childCalls(g) {
-			links := in.childrenOf(r)
-			for _, l := range links {
-				before, waits := len(w.p.questions), len(w.p.waits)
-				if err := w.child(in, r, links, l, at+"/"+callName(v.Generation, g.Generation, ""), false); err != nil {
-					return err
-				}
-				if !in.isAskedAbout(r, l.Identity) {
-					w.p.questions, w.p.waits = w.p.questions[:before], w.p.waits[:waits]
-				}
-			}
-		}
-	}
-	return nil
-}
-
-// noteEffectsWithoutKey notes what a child that starts again does once more with
-// nothing to dedupe it, as PlannedCall.NoKey says of the run's own calls.
-// It also names the calls that hold their key only with the input they had, as
-// PlannedCall.DependsOn does for the run's own.
-func (p *ResetPlan) noteEffectsWithoutKey(v View, at string) {
-	note := func(what string, a ...any) { p.Notes = append(p.Notes, "child "+at+": "+fmt.Sprintf(what, a...)) }
-	var holds []string
-	for _, g := range v.generations() {
-		if end := g.Trace(); end != "" && end != BodyNo && !g.BodyKeyed {
-			of := ""
-			if v.Generation > 1 {
-				of = " of generation " + strconv.Itoa(g.Generation)
-			}
-			note("the body%s ran, saved no call and never read its key: what it did is done again", of)
-		}
-		for _, r := range g.Records {
-			key := callName(v.Generation, g.Generation, r.Key)
-			if !r.isEffectWithoutKey() {
-				if r.hasInputKey() && (g.Generation > 1 || slices.ContainsFunc(g.Records, func(o Record) bool {
-					return o.Seq < r.Seq && o.RunsOrWaits() && o.Kind != KindSleep
-				})) {
-					holds = append(holds, key)
-				}
-				continue
-			}
-			how := "is done"
-			if r.Status != StatusDone {
-				how = "may have happened"
-			}
-			note("%s %s, and is made again with no key a provider could match", key, how)
-		}
-	}
-	if len(holds) > 0 {
-		note("a call before %s runs again and may answer otherwise: with another input that is another request, made beside what stands", strings.Join(holds, ", "))
-	}
-}
-
 // generations are the current stretch, and then every ended generation the run
 // goes through again when it starts from its first.
 func (v View) generations() []Stretch {
@@ -413,129 +277,4 @@ func (v View) generations() []Stretch {
 		}
 	}
 	return out
-}
-
-// describe fills the calls that run again and the unknown ones of the past.
-func (p *ResetPlan) describe(v View, calls []Record, raise map[string]bool, drop bool, read ReadRun) error {
-	if err := p.noteLeft(v, calls, read); err != nil {
-		return err
-	}
-	free := p.freeSignals(v, calls, drop)
-	var before []string
-	for _, r := range calls {
-		if r.Seq < p.fromSeq {
-			continue
-		}
-		c := PlannedCall{Key: r.Key, Kind: r.Kind, Action: r.Action, DependsOn: slices.Clone(before), Status: r.Status, Unknown: r.Unknown(), Ended: r.Ended, EqualTo: p.equalTo(r, calls)}
-		switch r.Kind {
-		case KindDo:
-			n := v.Declines[r.Request]
-			if raise[r.Request] {
-				n++
-			}
-			c.NewKey = WithDecline(r.Request, n)
-			c.NoKey = r.isEffectWithoutKey()
-		case KindRun:
-			c.NewKey = v.Instance + "/" + r.ID + "~a" + strconv.Itoa(p.Attempt)
-			c.NoKey = r.isEffectWithoutKey()
-		case KindCall, KindSpawn:
-			for _, l := range v.Children {
-				if l.Record == r.Key {
-					c.Children = append(c.Children, l)
-				}
-			}
-		case KindWait, KindSelect:
-			c.Signal = r.wouldTake(free)
-		}
-		if r.hasAnswer() {
-			before = append(before, r.Key)
-		}
-		p.Again = append(p.Again, c)
-	}
-	p.unknownBefore(v, calls)
-	return nil
-}
-
-// noteLeft says of each Call and Spawn whose input may change what its children
-// leave behind then: with another input it starts others beside them.
-func (p *ResetPlan) noteLeft(v View, calls []Record, read ReadRun) error {
-	for _, r := range calls {
-		if r.Kind != KindCall && r.Kind != KindSpawn || r.Seq < p.fromSeq || read == nil || !slices.ContainsFunc(calls, func(o Record) bool {
-			return p.fromSeq <= o.Seq && o.Seq < r.Seq && o.hasAnswer()
-		}) {
-			continue
-		}
-		left, err := v.childrenLeftBehind(read, r.Key, func(ChildLink) bool { return true })
-		switch {
-		case err != nil:
-			return err
-		case len(left.kids) == 0:
-		case r.Kind == KindSpawn:
-			p.Notes = append(p.Notes, fmt.Sprintf("%s with another list leaves the items that are not in it as they are: %s", r.Key, left.items()))
-		default:
-			p.Notes = append(p.Notes, fmt.Sprintf("%s with another input leaves child %s as it is: %s", r.Key, left.kids[0].run, left.kids[0].left))
-		}
-	}
-	return nil
-}
-
-// hasAnswer reports whether the call gives the flow something that a later call's
-// input may depend on.
-func (r Record) hasAnswer() bool { return r.RunsOrWaits() && r.Kind != KindSleep }
-
-// freeSignals are the kept signals no call holds after the reset: by name, the
-// key of the oldest. With drop, those the calls that run again took stay taken.
-func (p *ResetPlan) freeSignals(v View, calls []Record, drop bool) map[string]string {
-	took := map[string]bool{}
-	for _, r := range calls {
-		if (r.Seq < p.fromSeq || drop) && r.Took != "" {
-			took[r.Took] = true
-		}
-	}
-	free := map[string]string{}
-	for _, r := range v.Records {
-		if r.Kind == KindSignal && !took[r.Key] && free[r.ID] == "" {
-			free[r.ID] = r.Key
-		}
-	}
-	return free
-}
-
-// wouldTake is the signal among the free ones that a Wait or a Select takes at
-// once: that of its first case with one, "" when it has to wait.
-func (r Record) wouldTake(free map[string]string) string {
-	for _, name := range strings.Split(r.Action, " | ") {
-		name, _, _ = strings.Cut(name, " ")
-		if k := free[name]; k != "" {
-			return k
-		}
-	}
-	return ""
-}
-
-// equalTo are the other calls that run again and ask for the same as r.
-func (p *ResetPlan) equalTo(r Record, calls []Record) []string {
-	var out []string
-	for _, o := range calls {
-		if o.Key != r.Key && o.Kind == r.Kind && o.ID == r.ID && r.InputFP != "" && o.InputFP == r.InputFP && o.Seq >= p.fromSeq {
-			out = append(out, o.Key)
-		}
-	}
-	return out
-}
-
-// unknownBefore fills the calls of the generation's older attempts whose outcome
-// nobody knows and that the current attempt has not made.
-func (p *ResetPlan) unknownBefore(v View, calls []Record) {
-	made := map[string]bool{}
-	for _, r := range calls {
-		made[r.Key] = true
-	}
-	for _, s := range v.Past {
-		for _, r := range s.Records {
-			if s.Generation == v.Generation && r.Unknown() && !made[r.Key] && !slices.Contains(p.Unknown, r.Key) {
-				p.Unknown = append(p.Unknown, r.Key)
-			}
-		}
-	}
 }

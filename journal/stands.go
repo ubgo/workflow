@@ -3,7 +3,6 @@ package journal
 import (
 	"errors"
 	"slices"
-	"time"
 )
 
 // This file is the one answer to "what of a run stands or may" (design 4.7,
@@ -139,53 +138,6 @@ func (b reachedBodies) hasMissed(s Stretch) bool {
 // isLive reports whether a run may still act.
 func (s RunStatus) isLive() bool {
 	return s == RunQueued || s == RunRunning || s == RunWaiting || s == RunChanged
-}
-
-// compensationClaim is what the compensations of a call say of what the call
-// did: that it was given back, or may have been. It covers a run below the call
-// only when that run did nothing after the compensation was made. The zero claim
-// covers nothing.
-type compensationClaim struct {
-	made      bool      // there is such a compensation
-	lastMade  time.Time // when it was first made; of several, the last of them
-	firstMade time.Time // of several, when the first of them was
-	uncertain bool      // nobody knows whether it did its work
-	inherited bool      // the run is itself one that undid something, so it is judged with that
-	by        string    // the call that is the compensation
-	lastBy    string    // the call that was made at lastMade
-}
-
-// claimOn is what the compensations of effect r, a record of stretch s, say.
-func (v View) claimOn(r Record, s Stretch) (w compensationClaim) {
-	for _, u := range v.compensationsOf(r, s) {
-		if !w.made || u.first.After(w.lastMade) {
-			w.lastMade, w.lastBy = u.first, callName(v.Generation, u.where, u.Key)
-		}
-		if !w.made || u.first.Before(w.firstMade) {
-			w.firstMade = u.first
-		}
-		if !w.made || u.state == UndoneUnknown && !w.uncertain {
-			w.by = callName(v.Generation, u.where, u.Key)
-		}
-		w.made, w.uncertain = true, w.uncertain || u.state == UndoneUnknown
-	}
-	return w
-}
-
-// covers reports whether the claim may hold for a run: for one that ended before
-// the compensation was made, so nothing of it changed since.
-func (w compensationClaim) covers(v View) bool {
-	return w.inherited || w.made && v.Status != RunRunning && !v.LastPass.After(w.lastMade)
-}
-
-// forOwnEffects is the claim on what the run itself did, of a run it covers. When
-// the run was at it between two compensations, only the later can have given that
-// back, and nobody can say whether it did.
-func (w compensationClaim) forOwnEffects(v View) compensationClaim {
-	if w.made && !w.inherited && v.LastPass.After(w.firstMade) {
-		w.uncertain, w.by = true, w.lastBy
-	}
-	return w
 }
 
 // Standing is one Stand of a run or of a run below it, or a run there that may
