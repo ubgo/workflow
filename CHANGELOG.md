@@ -27,11 +27,11 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `journal`: `LiveTx` is an optional ability of a `Tx`: it tells which of many runs have not ended. A run that ends then reads only the children it has to cancel. Without it each child is read, as before.
 
 - `ErrUnsaved`: the work was done and its result could not be saved. Its code is `unsaved`.
-- `engine/backend`: `DamagedRunsError` names the runs that `Query` could not read and that `CancelMatching` could not cancel.
+- `engine/backend`: `DamagedError` names the rows that a call could not read: the runs of `Query` and `CancelMatching`, and the schedules of `ListSchedules`.
 
 ### Changed
 
-- `sqlstore`: one run that cannot be read, such as one of a newer release, ended every list and every bulk cancel that came to it. `Engine.Query` returns the others with a `*backend.DamagedRunsError`, and `Engine.CancelMatching` cancels the others and returns it with the count. `admin`, its page and `cli` show and change the others and say how many cannot be read (`Damaged`), and the log names them. The reconciler of `recorder` copies the others.
+- `sqlstore`: one run that cannot be read, such as one of a newer release, ended every list and every bulk cancel that came to it. `Engine.Query` returns the others with a `*backend.DamagedError`, and `Engine.CancelMatching` cancels the others and returns it with the count. `admin`, its page and `cli` show and change the others and say how many cannot be read (`Damaged`), and the log names them. The reconciler of `recorder` copies the others.
 - `sqlstore`: the row of one flow that cannot be read stopped every claim of a worker, for its other flows too. That flow is logged and left out, and claimed again once its row can be read.
 - `sqlstore/outbox`: `Write` refuses an input with a marked secret inside an interface (`ErrSecret`) or with text that is not UTF-8 (`ErrMisuse`), as `Start` does. It wrote the secret into the table in plain JSON, and other text than it was given.
 - `sqlstore/outbox`: the entries of a trigger wait their turn beside those of `Write`. They went before all of them. Create the triggers again to get it.
@@ -147,7 +147,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `workflowtest.Check` holds a run that failed to its own calls too, up to its end. It passed a flow that gives money back in the order of a Go map, and in production such a run stops as `changed` after a crash, with half of it given back. `Replay` and `ReplayDir` are as before: new code may do something else about a failure.
 - `cron`: a step near the highest `int`, as in `5/9223372036854775807`, wrapped and fired at more minutes than the first.
 - `sqlstore`: a schedule keeps its time zone. `time.FixedZone("CET", 3600)` came back as the zone CET, which has summer time, a zone without a name came back as UTC, and a worker without a zone database read `Europe/Berlin` as one hour east all year. The ticks came at the wrong hour, and nothing said so. `workflow.Schedule` now refuses `time.Local` and a zone without a name with `ErrMisuse`, and a zone a worker does not know is an error of that schedule. For a backend of your own there is `backend.Zone`.
-- `sqlstore`: a schedule whose row cannot be read stops no other. It is logged, and `Engine.Schedules` returns the others with a `*backend.DamagedSchedulesError` that names it; `admin` and `workflow schedules` show both. The row of a worker that cannot be read no longer stops the claims of its flow.
+- `sqlstore`: a schedule whose row cannot be read stops no other. It is logged, and `Engine.Schedules` returns the others with a `*backend.DamagedError` that names it; `admin` and `workflow schedules` show both. The row of a worker that cannot be read no longer stops the claims of its flow.
 - `sqlstore`: two transactions of an app that start a run under one key at once: the second one gets `ErrExists` and the run, as from `Start`, and no longer the duplicate key error of Postgres.
 - `sqlstore`: with a schema and a table prefix that are long together, the name of the wake channel was too long for Postgres, and every start failed. It is cut now.
 - `sqlstore`: when a run that had started many others died, and another call started one of its children again in the same moment, that child could wait for ever.

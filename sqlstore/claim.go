@@ -216,12 +216,12 @@ func (e *unreadableError) Error() string {
 
 func (e *unreadableError) Unwrap() error { return e.err }
 
-// As makes it a *backend.DamagedRunsError for a caller that looks for one, so that a
+// As makes it a *backend.DamagedError for a caller that looks for one, so that a
 // call about one run tells of a bad row as a list does.
 func (e *unreadableError) As(target any) bool {
-	t, ok := target.(**backend.DamagedRunsError)
+	t, ok := target.(**backend.DamagedError)
 	if ok {
-		*t = &backend.DamagedRunsError{IDs: []workflow.RunID{e.run}, Err: e}
+		*t = &backend.DamagedError{Names: []string{string(e.run)}, Err: e}
 	}
 	return ok
 }

@@ -16,7 +16,7 @@ type scheduleList struct {
 
 func (h *handler[P]) schedules(r *http.Request) (scheduleList, error) {
 	s, err := h.a.Schedules(r.Context())
-	var damaged *backend.DamagedSchedulesError
+	var damaged *backend.DamagedError
 	if errors.As(err, &damaged) {
 		h.cfg.log.Error("admin: schedules cannot be read", "err", err)
 		return scheduleList{Schedules: s, Damaged: damaged.Names}, nil

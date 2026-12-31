@@ -278,7 +278,7 @@ func (p schedPage) damaged() error {
 	if len(p.unread) == 0 {
 		return nil
 	}
-	e := &backend.DamagedSchedulesError{}
+	e := &backend.DamagedError{}
 	var errs []error
 	for _, u := range p.unread {
 		e.Names = append(e.Names, u.flow+"/"+u.name)

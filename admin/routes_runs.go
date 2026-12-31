@@ -127,7 +127,7 @@ func (h *handler[P]) page(r *http.Request, q backend.RunQuery) (Page, error) {
 // logDamaged logs the runs that cannot be read, which the answer only counts, and
 // returns nil for them. Any other error it returns.
 func (h *handler[P]) logDamaged(err error) error {
-	if damaged := (*backend.DamagedRunsError)(nil); !errors.As(err, &damaged) {
+	if damaged := (*backend.DamagedError)(nil); !errors.As(err, &damaged) {
 		return err
 	}
 	h.cfg.log.Error("admin: runs cannot be read", "err", err)

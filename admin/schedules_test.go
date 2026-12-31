@@ -62,7 +62,7 @@ func (b halfRead) ListSchedules(ctx context.Context) ([]backend.ScheduleRow, err
 		return nil, err
 	}
 	rows = slices.DeleteFunc(rows, func(r backend.ScheduleRow) bool { return r.Def.Name == "broken" })
-	return rows, &backend.DamagedSchedulesError{Names: []string{"order/broken"}, Err: errors.New("bad row")}
+	return rows, &backend.DamagedError{Names: []string{"order/broken"}, Err: errors.New("bad row")}
 }
 
 // A schedule that cannot be read hides no other: the list has the good ones and
@@ -91,7 +91,7 @@ func TestADamagedScheduleHidesNoOther(t *testing.T) {
 	if s, err := a.Schedule(ctx, "order", "nightly"); err != nil || s.Name != "nightly" {
 		t.Errorf("the good one: %+v, %v", s, err)
 	}
-	var damaged *backend.DamagedSchedulesError
+	var damaged *backend.DamagedError
 	if _, err := a.Schedule(ctx, "order", "broken"); !errors.As(err, &damaged) {
 		t.Errorf("the bad one: %v, want the error that names it", err)
 	}

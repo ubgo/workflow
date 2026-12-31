@@ -143,7 +143,7 @@ func (e *Engine) checkSchedule(d workflow.ScheduleDef) error {
 // Schedules lists every schedule with its next time, its last tick and whether
 // it is paused. It returns ErrUnsupported when the backend has no schedules
 // (backend.CapSchedules). When some cannot be read it returns the others, and a
-// *backend.DamagedSchedulesError that names them.
+// *backend.DamagedError that names them.
 func (e *Engine) Schedules(ctx context.Context) ([]backend.ScheduleRow, error) {
 	sc, err := e.scheduler()
 	if err != nil {
@@ -200,7 +200,7 @@ func (e *Engine) DeleteSchedule(ctx context.Context, flow, name string) error {
 // run, and a call in the second of a tick that is due takes that tick's place.
 func (e *Engine) TriggerSchedule(ctx context.Context, flow, name string) (workflow.RunRef, error) {
 	rows, unread := e.Schedules(ctx)
-	if damaged := (*backend.DamagedSchedulesError)(nil); unread != nil && !errors.As(unread, &damaged) {
+	if damaged := (*backend.DamagedError)(nil); unread != nil && !errors.As(unread, &damaged) {
 		return workflow.RunRef{}, unread
 	}
 	now, err := e.now(ctx)

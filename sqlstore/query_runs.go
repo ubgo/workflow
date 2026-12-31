@@ -14,7 +14,7 @@ import (
 
 // Query implements backend.Querier: a page of runs by id, from one snapshot of
 // the database. It locks nothing, so it holds up no write. The runs it cannot read are
-// in a *backend.DamagedRunsError beside the page.
+// in a *backend.DamagedError beside the page.
 func (b *Backend) Query(ctx context.Context, q backend.RunQuery) (backend.RunPage, error) {
 	var page backend.RunPage
 	if q.Limit < 0 {
@@ -41,10 +41,10 @@ func (d damagedRuns) err() error {
 		return nil
 	}
 	slices.SortFunc(d, func(a, b *unreadableError) int { return strings.Compare(string(a.run), string(b.run)) })
-	e := &backend.DamagedRunsError{}
+	e := &backend.DamagedError{}
 	why := make([]error, len(d))
 	for i, bad := range d {
-		e.IDs, why[i] = append(e.IDs, bad.run), bad
+		e.Names, why[i] = append(e.Names, string(bad.run)), bad
 	}
 	e.Err = errors.Join(why...)
 	return e

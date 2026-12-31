@@ -35,7 +35,7 @@ type Bulk struct {
 // that has ended, since such a run cannot be cancelled and would only take a
 // place in the limit. A dry run counts the same runs the real run would cancel.
 // Runs that cannot be read stop no other: the counts then come with a
-// *backend.DamagedRunsError that names them.
+// *backend.DamagedError that names them.
 func (a *Admin) CancelMatching(ctx context.Context, q backend.RunQuery, dryRun bool) (Bulk, error) {
 	return a.cancelMatching(ctx, q, dryRun, nil)
 }
@@ -158,7 +158,7 @@ func perRun(ctx context.Context, err error) bool {
 	if ctx.Err() != nil {
 		return false
 	}
-	if damaged := (*backend.DamagedRunsError)(nil); errors.As(err, &damaged) {
+	if damaged := (*backend.DamagedError)(nil); errors.As(err, &damaged) {
 		return true
 	}
 	status, _ := classify(err)

@@ -293,14 +293,14 @@ type halfRead struct {
 
 func (s halfRead) Query(ctx context.Context, q backend.RunQuery) (backend.RunPage, error) {
 	page, err := s.Source.Query(ctx, q)
-	damaged := &backend.DamagedRunsError{Err: errors.New("bad row")}
+	damaged := &backend.DamagedError{Err: errors.New("bad row")}
 	page.Runs = slices.DeleteFunc(page.Runs, func(r backend.RunRow) bool {
 		if s.bad[r.ID] {
-			damaged.IDs = append(damaged.IDs, r.ID)
+			damaged.Names = append(damaged.Names, string(r.ID))
 		}
 		return s.bad[r.ID]
 	})
-	if err != nil || len(damaged.IDs) == 0 {
+	if err != nil || len(damaged.Names) == 0 {
 		return page, err
 	}
 	return page, damaged
@@ -334,7 +334,7 @@ func TestADamagedRunStopsNoPass(t *testing.T) {
 	pass := func(what string, told bool, damaged, copied int) {
 		t.Helper()
 		rep, err := rc.Once(r.ctx)
-		var de *backend.DamagedRunsError
+		var de *backend.DamagedError
 		if errors.As(err, &de) != told || !told && err != nil || rep.Damaged != damaged || rep.Copied != copied || !rep.Wrapped {
 			t.Errorf("%s: %+v, %v; want %d damaged (told %v), %d copied and every page read", what, rep, err, damaged, told, copied)
 		}

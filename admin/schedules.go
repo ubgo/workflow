@@ -46,14 +46,14 @@ func scheduleOf(r backend.ScheduleRow) Schedule {
 }
 
 // Schedules lists every schedule. When some cannot be read it returns the others,
-// and a *backend.DamagedSchedulesError that names them. Such a schedule can still be
+// and a *backend.DamagedError that names them. Such a schedule can still be
 // paused and deleted.
 func (a *Admin) Schedules(ctx context.Context) ([]Schedule, error) {
 	if err := a.need(OpSchedules); err != nil {
 		return nil, err
 	}
 	rows, err := a.eng.Schedules(ctx)
-	if damaged := (*backend.DamagedSchedulesError)(nil); err != nil && !errors.As(err, &damaged) {
+	if damaged := (*backend.DamagedError)(nil); err != nil && !errors.As(err, &damaged) {
 		return nil, err
 	}
 	out := make([]Schedule, 0, len(rows))

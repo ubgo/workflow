@@ -49,50 +49,41 @@ type RunPage struct {
 	Next workflow.RunID // the After of the next page; "": this is the last one
 }
 
-// DamagedRunsError names the runs of a page that Query could not read, or that
-// CancelMatching could not cancel for that reason. What it came with holds for all the
-// others. A call about one run that needs such a row fails with it too (errors.As). A
-// newer release wrote such a run, which that release reads, or its row is damaged.
-type DamagedRunsError struct {
-	IDs []workflow.RunID // by run id, the lowest first
-	Err error            // why, for each of them
+// DamagedError names the rows that a call could not read: for Query and CancelMatching
+// the ids of runs, for ListSchedules flow/name of schedules. What it came with holds for
+// all the others. A call about one run that needs such a row fails with it too
+// (errors.As). A newer release wrote the row, which that release reads, or it is
+// damaged. Such a schedule starts nothing until somebody declares it again with a
+// higher Revision, puts it as an operator or deletes it.
+type DamagedError struct {
+	Names []string
+	Err   error // why, for each of them
 }
 
-// Error names the runs and says why.
-func (e *DamagedRunsError) Error() string {
-	return fmt.Sprintf("backend: %d runs cannot be read (%s): %v", len(e.IDs), idList(e.IDs), e.Err)
+// Error names the first ten and says why.
+func (e *DamagedError) Error() string {
+	const most = 10
+	names := strings.Join(e.Names[:min(most, len(e.Names))], ", ")
+	if len(e.Names) > most {
+		names += ", ..."
+	}
+	return fmt.Sprintf("backend: %d rows cannot be read (%s): %v", len(e.Names), names, e.Err)
 }
 
 // Unwrap returns Err.
-func (e *DamagedRunsError) Unwrap() error { return e.Err }
-
-// idList is the ids as text, the first few when they are many.
-func idList(ids []workflow.RunID) string {
-	const most = 10
-	var b strings.Builder
-	for i, id := range ids {
-		if i == most {
-			return b.String() + ", ..."
-		}
-		if i > 0 {
-			b.WriteString(", ")
-		}
-		b.WriteString(string(id))
-	}
-	return b.String()
-}
+func (e *DamagedError) Unwrap() error { return e.Err }
 
 // Querier is the interface of CapQuery: lists of runs, and cancelling by a query.
 type Querier interface {
 	// Query returns one page of the runs that match q. When it cannot read some of
-	// them it returns the others, with their Next, and a *DamagedRunsError.
+	// them it returns the others, with their Next, and a *DamagedError.
 	Query(ctx context.Context, q RunQuery) (RunPage, error)
 	// CancelMatching cancels up to q.Limit runs that match q, each as Cancel does,
 	// and returns how many it cancelled or asked to stop, and their changes. A run
 	// that has ended, or that was asked already, does not count, so 0 means that
 	// nothing is left to cancel. With a Limit below 0 it cancels none and returns 0.
 	// A run it cannot read, or that has such a parent or child, stays as it is and
-	// stops no other: the count and the changes then come with a *DamagedRunsError.
+	// stops no other: the count and the changes then come with a *DamagedError.
 	CancelMatching(ctx context.Context, q RunQuery) (int, []journal.Change, error)
 }
 

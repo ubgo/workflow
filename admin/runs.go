@@ -29,7 +29,7 @@ type Page struct {
 // Runs reads a page of the runs that q matches. To go on, call it again with
 // Page.Next as q.After. A q.Limit of 0 is DefaultLimit, and no page is longer
 // than MaxLimit. When some runs cannot be read it returns the others, and a
-// *backend.DamagedRunsError that names them.
+// *backend.DamagedError that names them.
 func (a *Admin) Runs(ctx context.Context, q backend.RunQuery) (Page, error) {
 	if err := a.need(OpRuns); err != nil {
 		return Page{}, err
@@ -65,11 +65,11 @@ type scanned struct {
 }
 
 // damagedRuns is what several pages of a query said of runs that cannot be read.
-type damagedRuns []*backend.DamagedRunsError
+type damagedRuns []*backend.DamagedError
 
 // take keeps what err says of such runs, and returns err when it is another error.
 func (d *damagedRuns) take(err error) error {
-	var bad *backend.DamagedRunsError
+	var bad *backend.DamagedError
 	if !errors.As(err, &bad) {
 		return err
 	}
@@ -80,7 +80,7 @@ func (d *damagedRuns) take(err error) error {
 // count is how many runs there are.
 func (d damagedRuns) count() (n int) {
 	for _, e := range d {
-		n += len(e.IDs)
+		n += len(e.Names)
 	}
 	return n
 }
@@ -90,9 +90,9 @@ func (d damagedRuns) err() error {
 	if len(d) == 0 {
 		return nil
 	}
-	all, why := &backend.DamagedRunsError{}, make([]error, len(d))
+	all, why := &backend.DamagedError{}, make([]error, len(d))
 	for i, e := range d {
-		all.IDs, why[i] = append(all.IDs, e.IDs...), e.Err
+		all.Names, why[i] = append(all.Names, e.Names...), e.Err
 	}
 	all.Err = errors.Join(why...)
 	return all

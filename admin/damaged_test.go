@@ -27,7 +27,7 @@ type halfReadRuns struct {
 }
 
 func (b halfReadRuns) damaged() error {
-	return &backend.DamagedRunsError{IDs: []workflow.RunID{b.bad}, Err: errors.New("hunter2 is no JSON")}
+	return &backend.DamagedError{Names: []string{string(b.bad)}, Err: errors.New("hunter2 is no JSON")}
 }
 
 func (b halfReadRuns) Query(ctx context.Context, q backend.RunQuery) (backend.RunPage, error) {
@@ -66,8 +66,8 @@ func TestADamagedRunHidesNoOther(t *testing.T) {
 	a := admin.New(engineOver(wd, halfReadRuns{wd.be, bad, child}))
 	named := func(what string, err error) {
 		t.Helper()
-		var damaged *backend.DamagedRunsError
-		if !errors.As(err, &damaged) || !slices.Equal(damaged.IDs, []workflow.RunID{bad}) {
+		var damaged *backend.DamagedError
+		if !errors.As(err, &damaged) || !slices.Equal(damaged.Names, []string{string(bad)}) {
 			t.Errorf("%s: %v, want the error that names the bad run", what, err)
 		}
 	}

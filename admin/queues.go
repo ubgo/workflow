@@ -58,7 +58,7 @@ func (qu *Queue) count(r backend.RunRow, now time.Time) {
 // Queues counts the live runs of every queue, to see where work piles up. It
 // reads the runs one by one, at most WithQueueScan of them: QueueStats.Truncated
 // says when it stopped there. When some runs cannot be read it counts the others, and
-// returns a *backend.DamagedRunsError that names them.
+// returns a *backend.DamagedError that names them.
 func (a *Admin) Queues(ctx context.Context) (QueueStats, error) {
 	if err := a.need(OpQueues); err != nil {
 		return QueueStats{}, err

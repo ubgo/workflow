@@ -68,7 +68,7 @@ type Reconciler struct {
 	retain  *Retention
 	mu      sync.Mutex
 	cursor  workflow.RunID
-	unread  map[workflow.RunID]bool // the runs that could not be read, each told once
+	unread  map[string]bool // the runs that could not be read, each told once
 	running atomic.Bool
 }
 
@@ -132,7 +132,7 @@ type Report struct {
 
 // Once runs one pass. A run whose copy fails is counted and the pass goes
 // on; the error returned joins those failures with any read error. The runs that
-// cannot be read (backend.DamagedRunsError) stop it neither: Report.Damaged counts them
+// cannot be read (backend.DamagedError) stop it neither: Report.Damaged counts them
 // in each pass, and the error names each once.
 func (rc *Reconciler) Once(ctx context.Context) (Report, error) {
 	rc.mu.Lock()
@@ -142,10 +142,10 @@ func (rc *Reconciler) Once(ctx context.Context) (Report, error) {
 	for range rc.pages {
 		readAt := rc.rec.opt.clock.Now()
 		p, err := rc.src.Query(ctx, backend.RunQuery{Flow: rc.flow, After: rc.cursor, Limit: rc.page})
-		var damaged *backend.DamagedRunsError
+		var damaged *backend.DamagedError
 		if errors.As(err, &damaged) {
-			rep.Damaged += len(damaged.IDs)
-			if rc.newlyUnread(damaged.IDs) {
+			rep.Damaged += len(damaged.Names)
+			if rc.newlyUnread(damaged.Names) {
 				errs = append(errs, fmt.Errorf("recorder: query: %w", err))
 			}
 			err = nil
@@ -167,11 +167,11 @@ func (rc *Reconciler) Once(ctx context.Context) (Report, error) {
 
 // newlyUnread notes the runs and reports whether one of them is new. A run that can be
 // read again is forgotten (handlePage), so that it is told when it fails once more.
-func (rc *Reconciler) newlyUnread(ids []workflow.RunID) (news bool) {
+func (rc *Reconciler) newlyUnread(ids []string) (news bool) {
 	for _, id := range ids {
 		if !rc.unread[id] {
 			if rc.unread == nil {
-				rc.unread = map[workflow.RunID]bool{}
+				rc.unread = map[string]bool{}
 			}
 			rc.unread[id], news = true, true
 		}
@@ -195,7 +195,7 @@ func (rc *Reconciler) handlePage(ctx context.Context, rows []backend.RunRow, rea
 	var errs []error
 	for _, row := range rows {
 		rep.Runs++
-		delete(rc.unread, row.ID)
+		delete(rc.unread, string(row.ID))
 		h, known := heads[row.ID]
 		if rc.expired(row, h, known, readAt) {
 			rep.Expired++

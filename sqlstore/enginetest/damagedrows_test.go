@@ -62,7 +62,7 @@ func TestAnUnreadableScheduleStopsNoOther(t *testing.T) {
 			t.Errorf("the log does not name them: %s", log.String())
 		}
 		rows, err := r.be.ListSchedules(r.ctx)
-		var damaged *backend.DamagedSchedulesError
+		var damaged *backend.DamagedError
 		if !errors.As(err, &damaged) || !slices.Equal(damaged.Names, []string{"f/a-newer", "f/b-nowhere"}) || !errors.Is(err, cron.ErrZone) {
 			t.Errorf("the list answers %v, want the names of both", err)
 		}
@@ -141,8 +141,8 @@ func (r *rig) spoil(id workflow.RunID) {
 // damagedIs fails the test unless err names exactly these runs as damaged.
 func damagedIs(t *testing.T, what string, err error, want ...workflow.RunID) {
 	t.Helper()
-	var damaged *backend.DamagedRunsError
-	if !errors.As(err, &damaged) || !slices.Equal(damaged.IDs, want) {
+	var damaged *backend.DamagedError
+	if !errors.As(err, &damaged) || !slices.Equal(damaged.Names, names(want)) {
 		t.Errorf("%s answers %v, want the damaged runs %v", what, err, want)
 	}
 }
@@ -214,12 +214,13 @@ func TestAnUnreadableRunStopsNoList(t *testing.T) {
 			}
 			for limit := 1; limit <= 5; limit++ {
 				q.Limit, q.After = limit, ""
-				var runs, named []workflow.RunID
+				var runs []workflow.RunID
+				var named []string
 				for {
 					page, err := r.be.Query(r.ctx, q)
-					var damaged *backend.DamagedRunsError
+					var damaged *backend.DamagedError
 					if errors.As(err, &damaged) {
-						named = append(named, damaged.IDs...)
+						named = append(named, damaged.Names...)
 					} else if err != nil {
 						t.Fatal(err)
 					}
@@ -229,13 +230,20 @@ func TestAnUnreadableRunStopsNoList(t *testing.T) {
 					}
 					q.After = page.Next
 				}
-				if !slices.Equal(runs, good) || !slices.Equal(named, bad) {
+				if !slices.Equal(runs, good) || !slices.Equal(named, names(bad)) {
 					t.Errorf("pages of %d: the runs %v and damaged %v; want %v and %v", limit, runs, named, good, bad)
 				}
 			}
 			q.Limit, q.After = 0, ""
 		}
 	})
+}
+
+func names(ids []workflow.RunID) (out []string) {
+	for _, id := range ids {
+		out = append(out, string(id))
+	}
+	return out
 }
 
 func rowIDs(rows []backend.RunRow) (ids []workflow.RunID) {
