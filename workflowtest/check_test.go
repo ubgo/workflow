@@ -13,7 +13,7 @@ import (
 )
 
 // The body decides on something outside its calls. Check finds it when the flow
-// ends there, and not when it goes on as a new generation.
+// ends there, and also when it goes on as a new generation.
 func TestCheckReadsEveryGeneration(t *testing.T) {
 	for _, generations := range []int{1, 2} {
 		passes := 0
@@ -42,8 +42,8 @@ func TestCheckReadsEveryGeneration(t *testing.T) {
 	}
 }
 
-// Two charges with one identity: an error in the last generation, nothing in
-// an earlier one.
+// Two charges with one identity are reported in an earlier generation too, not
+// only in the last one.
 func TestCheckEqualRequestsInAnEarlierGeneration(t *testing.T) {
 	self := workflow.Ref[string, string]("f")
 	fl := flow(func(ctx workflow.Ctx, in string) (string, error) {
