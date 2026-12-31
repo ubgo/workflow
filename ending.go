@@ -40,22 +40,12 @@ func (p *pass) finish(end bodyEnd) journal.PassResult {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	out.Began = p.began && !(p.unmade && !p.ranAny()) // stopped at its first call or key: it sent nothing
-	if out.Began && p.flowCall == "" {                // a plain job's: exactly one of the two, however the pass ended
+	out.Began = p.began && !(p.unmade && !p.history.hasWork()) // stopped at its first call or key: it sent nothing
+	if out.Began && p.flowCall == "" {                         // a plain job's: exactly one of the two, however the pass ended
 		out.BodyKeyed = p.body.read.Load()
 		out.BodyUnsure = !out.BodyKeyed
 	}
 	return out
-}
-
-// ranAny reports whether a call that runs or waits is saved (p.mu held).
-func (p *pass) ranAny() bool {
-	for _, r := range p.recs {
-		if r.RunsOrWaits() {
-			return true
-		}
-	}
-	return false
 }
 
 // ending decides how the pass ended (p.mu held throughout). The first that holds
@@ -64,7 +54,7 @@ func (p *pass) ranAny() bool {
 func (p *pass) ending(end bodyEnd) journal.PassResult {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	out := journal.PassResult{Reached: slices.Clone(p.order), Progress: p.progress}
+	out := journal.PassResult{Reached: slices.Clone(p.history.order), Progress: p.progress}
 	fault := p.fault.Load()
 	if hp := p.hooked.Load(); hp != nil { // host code panicked: the run is given back, whatever the body did
 		var e error = *hp
@@ -77,15 +67,15 @@ func (p *pass) ending(end bodyEnd) journal.PassResult {
 		return p.stoppedAt(out, *fault)
 	}
 	switch {
-	case p.parked > 0 && len(p.pending) > 0 && !p.abandoned:
-		return p.endedAs(out, journal.PassChanged, p.unreachedError("the flow parked while"))
+	case p.parked > 0 && !p.history.isAllReached() && !p.abandoned:
+		return p.endedAs(out, journal.PassChanged, p.history.unreachedError("the flow parked while"))
 	case p.parked > 0 && !end.panicked: // one in a defer, after the park or a ContinueAsNew, fails the run
 		out.End, out.WakeAt, out.Waiting = journal.PassWaiting, p.wakeAt, p.waits
 		return out
 	case !end.returned && p.next == nil:
 		return p.endedAs(out, journal.PassFailed, errors.New("workflow: the flow's body ended its own goroutine"))
-	case len(p.pending) > 0:
-		return p.endedAs(out, journal.PassChanged, p.unreachedError("the flow returned while"))
+	case !p.history.isAllReached():
+		return p.endedAs(out, journal.PassChanged, p.history.unreachedError("the flow returned while"))
 	case p.next != nil && !end.panicked:
 		if err := p.checkAllOwedMade(); err != nil {
 			return p.endedAs(out, journal.PassChanged, err)
@@ -228,7 +218,7 @@ func (p *pass) jobVerdict(out journal.PassResult, err error, policy RetryPolicy,
 // (p.mu held).
 func (p *pass) anchor(err error) string {
 	var last, wrapped journal.Record
-	for _, r := range p.recs {
+	for _, r := range p.history.recs {
 		if r.Status != journal.StatusFailed {
 			continue
 		}

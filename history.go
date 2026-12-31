@@ -2,64 +2,206 @@ package workflow
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/ubgo/workflow/journal"
 )
 
-// reach marks a record reached (p.mu held).
-func (p *pass) reach(key string) {
-	if !p.reached[key] {
-		p.reached[key] = true
-		p.order = append(p.order, key)
+// maxMaxRecords is the most records a run may be allowed: a position's count
+// keeps five digits, as the key lengths assume.
+const maxMaxRecords = 99_999
+
+// history is what a pass knows of its run's saved records and kept signals: which
+// of them the body's calls reached so far, and the place each call has among
+// them. It decides nothing about the run and halts nothing.
+//
+// The pass's lock (pass.mu) guards every field but limits, which never change.
+// Each method is called with it held, except load, which runs before the pass
+// has a second goroutine.
+type history struct {
+	limits    journal.Limits
+	recs      map[string]journal.Record
+	pending   map[string]bool // saved records not reached yet
+	reached   map[string]bool
+	order     []string // the reached keys, first to last
+	bytes     int64    // of saved results
+	seq       int64    // of the latest record, as this pass counts them
+	signals   []keptSignal
+	counts    map[string]int  // uses of each id
+	equal     map[string]int  // equal requests per kind, id and input
+	branchIDs map[string]bool // ids used inside a branch
+	items     map[string]bool // the identities of every Spawn item this attempt has
+}
+
+// keptSignal is a kept signal as the pass sees it.
+type keptSignal struct {
+	rec   journal.Record
+	taken bool
+}
+
+// newHistory is an empty history with the host's limits, or the default ones.
+func newHistory(limits journal.Limits) history {
+	if limits.Records <= 0 {
+		limits.Records = journal.DefaultMaxRecords
 	}
-	if p.pending[key] {
-		delete(p.pending, key)
-		if len(p.pending) == 0 {
-			p.cond.Broadcast()
-		}
+	limits.Records = min(limits.Records, maxMaxRecords)
+	if limits.Bytes <= 0 {
+		limits.Bytes = journal.DefaultMaxBytes
+	}
+	return history{
+		limits:    limits,
+		recs:      map[string]journal.Record{},
+		pending:   map[string]bool{},
+		reached:   map[string]bool{},
+		counts:    map[string]int{},
+		equal:     map[string]int{},
+		branchIDs: map[string]bool{},
+		items:     map[string]bool{},
 	}
 }
 
-// unreachedError names the earliest saved record the pass did not reach
-// (p.mu held).
-func (p *pass) unreachedError(what string) error {
+// load takes in what the run saved, and returns the key of the first call that
+// made its body a flow, "" for none.
+func (h *history) load(saved []journal.Record) (flowCall string) {
+	took := map[string]bool{}
+	for _, r := range saved {
+		if r.Took != "" {
+			took[r.Took] = true
+		}
+	}
+	for _, r := range saved {
+		if r.Kind == journal.KindSignal {
+			h.addSignal(r, took[r.Key])
+			continue
+		}
+		h.recs[r.Key] = r
+		h.seq = max(h.seq, r.Seq)
+		h.pending[r.Key] = true
+		h.bytes += int64(len(r.Output))
+		if r.RunsOrWaits() && flowCall == "" {
+			flowCall = r.Key
+		}
+	}
+	return flowCall
+}
+
+// add takes in a record the pass just saved. The store numbers records in the
+// order they are put, and so does this.
+func (h *history) add(r journal.Record) {
+	old := h.recs[r.Key]
+	h.bytes += int64(len(r.Output) - len(old.Output))
+	if r.Seq = old.Seq; r.Seq == 0 {
+		h.seq++
+		r.Seq = h.seq
+	}
+	h.recs[r.Key] = r
+}
+
+// position counts a call and gives it its key: its id, and how often the pass
+// used that before. equal is how many calls with the same content came before
+// it (content names the kind, the id and the input; "" for a call with no
+// input). ok is false, and nothing is counted, for an id that may not repeat: a
+// Run's, or one used inside a Go branch.
+func (h *history) position(c call, branch bool, content string) (key string, equal int, ok bool) {
+	n := h.counts[c.id]
+	if n > 0 && (c.kind == journal.KindRun || branch || h.branchIDs[c.id]) {
+		return "", 0, false
+	}
+	h.counts[c.id]++
+	h.branchIDs[c.id] = h.branchIDs[c.id] || branch
+	if content != "" {
+		equal = h.equal[content]
+		h.equal[content]++
+	}
+	return positionKey(c.id, n), equal, true
+}
+
+// reach marks a record reached, and reports whether it was the last one that
+// was not.
+func (h *history) reach(key string) (last bool) {
+	if !h.reached[key] {
+		h.reached[key] = true
+		h.order = append(h.order, key)
+	}
+	if !h.pending[key] {
+		return false
+	}
+	delete(h.pending, key)
+	return len(h.pending) == 0
+}
+
+// isAllReached reports whether every saved record was reached: only then is a
+// call with no record one the run has not made yet.
+func (h *history) isAllReached() bool { return len(h.pending) == 0 }
+
+// unreachedError names the earliest saved record the pass did not reach.
+func (h *history) unreachedError(what string) error {
 	var first journal.Record
-	for k := range p.pending {
-		if r := p.recs[k]; first.Key == "" || r.Seq < first.Seq {
+	for k := range h.pending {
+		if r := h.recs[k]; first.Key == "" || r.Seq < first.Seq {
 			first = r
 		}
 	}
 	return fmt.Errorf("%w: %s saved call %s was not reached (%s)", ErrChanged, what, first.Key, howToBump)
 }
 
-// full reports whether the history is at its limit (p.mu held).
-func (p *pass) full() bool {
-	return len(p.recs) >= p.limits.Records || p.bytes >= p.limits.Bytes
+// isFull reports whether the history is at its limit.
+func (h *history) isFull() bool {
+	return len(h.recs) >= h.limits.Records || h.bytes >= h.limits.Bytes
 }
 
-// load reads the run's history into the pass.
-func (p *pass) load(snap journal.Snapshot) {
-	p.run.Declines = snap.Declines
-	took := map[string]bool{}
-	for _, r := range snap.Records {
-		if r.Took != "" {
-			took[r.Took] = true
+// hasWork reports whether a call that runs or waits is saved.
+func (h *history) hasWork() bool {
+	for _, r := range h.recs {
+		if r.RunsOrWaits() {
+			return true
 		}
 	}
-	for _, r := range snap.Records {
-		if r.Kind == journal.KindSignal {
-			p.addSignal(r, took[r.Key])
+	return false
+}
+
+// hasRequest reports whether this attempt made a request: as a call of its own, or
+// as an item of a Spawn.
+func (h *history) hasRequest(request string) bool {
+	if h.items[request] {
+		return true
+	}
+	for _, r := range h.recs {
+		if r.Request == request {
+			return true
+		}
+	}
+	return false
+}
+
+// addSignal adds a kept signal, in the store's order: by when it was kept, then by
+// the store's own order of keeping.
+func (h *history) addSignal(r journal.Record, taken bool) {
+	h.signals = append(h.signals, keptSignal{rec: r, taken: taken})
+	slices.SortStableFunc(h.signals, func(a, b keptSignal) int {
+		if c := a.rec.At.Compare(b.rec.At); c != 0 {
+			return c
+		}
+		return int(a.rec.Seq - b.rec.Seq)
+	})
+}
+
+// takeSignal marks and returns the first kept signal of any of the sources, kept
+// before the deadline and, when since is set, not before the wait was reached.
+func (h *history) takeSignal(sources []source, deadline, since time.Time) (journal.Record, bool) {
+	for i := range h.signals {
+		s := &h.signals[i]
+		if s.taken || !slices.ContainsFunc(sources, func(x source) bool { return x.name == s.rec.ID }) {
 			continue
 		}
-		p.recs[r.Key] = r
-		p.seq = max(p.seq, r.Seq)
-		p.pending[r.Key] = true
-		p.bytes += int64(len(r.Output))
-		if r.RunsOrWaits() && p.flowCall == "" {
-			p.flowCall = r.Key
+		if !s.rec.Offered && (!deadline.IsZero() && !s.rec.At.Before(deadline) || s.rec.At.Before(since)) {
+			continue
 		}
+		s.taken = true
+		return s.rec, true
 	}
+	return journal.Record{}, false
 }
 
 // put saves a record under the pass's lease and shows it to the observer.
@@ -77,7 +219,7 @@ func (p *pass) put(r journal.Record) error {
 		r.Codec = p.codec.Name()
 	}
 	p.mu.Lock()
-	if old, made := p.recs[r.Key]; (r.Kind == journal.KindRun && !made || r.Request != "" && old.Request != r.Request) && !r.ReadOnly && !r.NoEffect {
+	if old, made := p.history.recs[r.Key]; (r.Kind == journal.KindRun && !made || r.Request != "" && old.Request != r.Request) && !r.ReadOnly && !r.NoEffect {
 		if err := p.checkOwed(r.Key, r.Compensates, r.Request); err != nil {
 			p.mu.Unlock()
 			return p.halt(fmt.Errorf("%w: %w", ErrChanged, err))
@@ -86,13 +228,7 @@ func (p *pass) put(r journal.Record) error {
 	err := p.req.Journal.Put(p.store, p.req.Run, p.req.Lease, r)
 	if err == nil {
 		r.Input = nil
-		p.bytes += int64(len(r.Output) - len(p.recs[r.Key].Output))
-		mine := r // the store numbers records in the order they are put, as this does
-		if mine.Seq = p.recs[r.Key].Seq; mine.Seq == 0 {
-			p.seq++
-			mine.Seq = p.seq
-		}
-		p.recs[r.Key] = mine
+		p.history.add(r)
 		p.moved = time.Now()
 	}
 	p.mu.Unlock()

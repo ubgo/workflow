@@ -20,7 +20,6 @@ const (
 	// it abandons them, and how long a new call waits while nothing moves.
 	defaultGrace       = 5 * time.Second
 	defaultMaxReclaims = 5
-	maxMaxRecords      = 99_999 // a position's count keeps five digits, as the key lengths assume
 )
 
 // pass is one execution of a flow's body from the top, where finished calls
@@ -38,7 +37,6 @@ type pass struct {
 	codec   Codec
 	codes   *ErrorCodes
 	grace   time.Duration
-	limits  journal.Limits
 	base    context.Context // the body's: the host cancels it
 	store   context.Context // for the journal: never cancelled
 	body    *callState      // the body as a job's one call
@@ -52,22 +50,12 @@ type pass struct {
 
 	mu        sync.Mutex
 	cond      *sync.Cond
-	recs      map[string]journal.Record
-	signals   []keptSignal
-	counts    map[string]int  // uses of each id
-	equal     map[string]int  // equal requests per kind, id and input
-	items     map[string]bool // the identities of every Spawn item this attempt has
-	branchIDs map[string]bool // ids used inside a branch
-	pending   map[string]bool // saved records not reached yet
-	reached   map[string]bool
-	order     []string
+	history   history
 	owners    map[int64]bool // goroutines the pass started
 	active    int            // of those, the ones that can still reach a record
 	waiters   int            // new calls waiting for records
 	waitKey   string
 	moved     time.Time // when a goroutine last made or finished a call
-	bytes     int64     // of saved results
-	seq       int64     // of the latest record, as this pass counts them
 	flowCall  string    // the first call that made the body a flow
 	unmade    bool      // a call was refused, since it is not what an earlier attempt gave back
 	began     bool      // the body was started
@@ -83,28 +71,22 @@ type pass struct {
 
 func newPass(ctx context.Context, req journal.PassRequest, s flowSettings) *pass {
 	p := &pass{
-		req:       req,
-		run:       req.Begun,
-		flow:      s.name,
-		version:   s.version,
-		retry:     s.retry,
-		job:       s.jobRetry,
-		accepts:   map[string]reflect.Type{},
-		codec:     codecOr(req.Codec),
-		grace:     req.Grace,
-		limits:    req.Limits,
-		base:      bodyCtx{ctx},
-		store:     context.WithoutCancel(ctx),
-		faulted:   make(chan struct{}),
-		recs:      map[string]journal.Record{},
-		counts:    map[string]int{},
-		equal:     map[string]int{},
-		branchIDs: map[string]bool{},
-		pending:   map[string]bool{},
-		reached:   map[string]bool{},
-		owners:    map[int64]bool{},
-		active:    1,
-		moved:     time.Now(),
+		req:     req,
+		run:     req.Begun,
+		flow:    s.name,
+		version: s.version,
+		retry:   s.retry,
+		job:     s.jobRetry,
+		accepts: map[string]reflect.Type{},
+		codec:   codecOr(req.Codec),
+		grace:   req.Grace,
+		base:    bodyCtx{ctx},
+		store:   context.WithoutCancel(ctx),
+		faulted: make(chan struct{}),
+		history: newHistory(req.Limits),
+		owners:  map[int64]bool{},
+		active:  1,
+		moved:   time.Now(),
 	}
 	p.cond = sync.NewCond(&p.mu)
 	p.guardHost()
@@ -114,13 +96,6 @@ func newPass(ctx context.Context, req journal.PassRequest, s flowSettings) *pass
 	}
 	if p.grace <= 0 {
 		p.grace = defaultGrace
-	}
-	if p.limits.Records <= 0 {
-		p.limits.Records = journal.DefaultMaxRecords
-	}
-	p.limits.Records = min(p.limits.Records, maxMaxRecords)
-	if p.limits.Bytes <= 0 {
-		p.limits.Bytes = journal.DefaultMaxBytes
 	}
 	if p.req.MaxReclaims <= 0 {
 		p.req.MaxReclaims = defaultMaxReclaims
@@ -241,7 +216,8 @@ func (p *pass) do(body func(Ctx) ([]byte, error)) journal.PassResult {
 		if err != nil {
 			return p.refused(asStoreError(err))
 		}
-		p.load(snap)
+		p.run.Declines = snap.Declines
+		p.flowCall = p.history.load(snap.Records)
 	}
 	if p.flowCall == "" && p.run.BodyReclaims >= p.req.MaxReclaims {
 		return p.refused(fmt.Errorf("%w: %d workers that held the job died or lost it before it ended", errAbandoned, p.run.BodyReclaims))

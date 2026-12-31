@@ -395,7 +395,7 @@ func Compensating(ctx Ctx, c CallRef) Ctx {
 	}
 	p := sc.p
 	p.mu.Lock()
-	made := c.run == p.req.Run && p.reached[c.key]
+	made := c.run == p.req.Run && p.history.reached[c.key]
 	p.mu.Unlock()
 	if !made {
 		_ = p.halt(fmt.Errorf("%w: Compensating names call %q, which this pass of run %s has not made", ErrMisuse, c.key, p.req.Run))

@@ -188,12 +188,6 @@ func (s source) check(p *pass) error {
 	return nil
 }
 
-// keptSignal is a kept signal as the pass sees it.
-type keptSignal struct {
-	rec   journal.Record
-	taken bool
-}
-
 type takenSignal struct {
 	name  string
 	value any
@@ -301,35 +295,11 @@ func (p *pass) readSignal(key string, sources []source, name, codec string, payl
 	return takenSignal{name: name, value: v}, nil
 }
 
-// addSignal adds a kept signal, in the store's order: by when it was kept, then by
-// the store's own order of keeping.
-func (p *pass) addSignal(r journal.Record, taken bool) {
-	p.signals = append(p.signals, keptSignal{rec: r, taken: taken})
-	slices.SortStableFunc(p.signals, func(a, b keptSignal) int {
-		if c := a.rec.At.Compare(b.rec.At); c != 0 {
-			return c
-		}
-		return int(a.rec.Seq - b.rec.Seq)
-	})
-}
-
-// takeSignal marks and returns the first kept signal of any of the sources, kept
-// before the deadline and, when since is set, not before the wait was reached.
+// takeSignal is history.takeSignal under the pass's lock.
 func (p *pass) takeSignal(sources []source, deadline, since time.Time) (journal.Record, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	for i := range p.signals {
-		s := &p.signals[i]
-		if s.taken || !slices.ContainsFunc(sources, func(x source) bool { return x.name == s.rec.ID }) {
-			continue
-		}
-		if !s.rec.Offered && (!deadline.IsZero() && !s.rec.At.Before(deadline) || s.rec.At.Before(since)) {
-			continue
-		}
-		s.taken = true
-		return s.rec, true
-	}
-	return journal.Record{}, false
+	return p.history.takeSignal(sources, deadline, since)
 }
 
 // refreshSignals adds the signals the store kept since the pass read them.
@@ -344,8 +314,8 @@ func (p *pass) refreshSignals() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, r := range snap.Records {
-		if r.Kind == journal.KindSignal && !slices.ContainsFunc(p.signals, func(s keptSignal) bool { return s.rec.Key == r.Key }) {
-			p.addSignal(r, false)
+		if r.Kind == journal.KindSignal && !slices.ContainsFunc(p.history.signals, func(s keptSignal) bool { return s.rec.Key == r.Key }) {
+			p.history.addSignal(r, false)
 		}
 	}
 	return nil

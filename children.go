@@ -553,8 +553,8 @@ func (p *pass) spawnItems(id string, canons []json.RawMessage) ([]journal.SpawnI
 	defer p.mu.Unlock()
 	for i, c := range canons {
 		slot := "item " + id + " " + hashes[i]
-		who := spawnItemKey(p.run.Instance, id, hashes[i], p.equal[slot])
-		p.equal[slot]++
+		who := spawnItemKey(p.run.Instance, id, hashes[i], p.history.equal[slot])
+		p.history.equal[slot]++
 		items[i] = journal.SpawnItem{Identity: who, Key: journal.WithDecline(who, p.run.Declines[who]), Input: c}
 	}
 	return items, nil
@@ -579,11 +579,8 @@ func (p *pass) checkOwedItems(key string, items []journal.SpawnItem) error {
 func (p *pass) noteItems(items []journal.SpawnItem) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.items == nil {
-		p.items = map[string]bool{}
-	}
 	for _, it := range items {
-		p.items[it.Identity] = true
+		p.history.items[it.Identity] = true
 	}
 }
 
@@ -591,5 +588,5 @@ func (p *pass) noteItems(items []journal.SpawnItem) {
 func (p *pass) groupDone(at journal.Address) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return slices.ContainsFunc(p.signals, func(s keptSignal) bool { return s.rec.ID == at.GroupSignal() })
+	return slices.ContainsFunc(p.history.signals, func(s keptSignal) bool { return s.rec.ID == at.GroupSignal() })
 }

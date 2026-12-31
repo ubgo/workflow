@@ -168,7 +168,7 @@ func (t *attempt) start() error {
 // has none a retry that is due and whose last outcome is a definite nothing.
 func (t *attempt) recordBefore() journal.Record {
 	t.p.mu.Lock()
-	was, made := t.p.recs[t.r.Key]
+	was, made := t.p.history.recs[t.r.Key]
 	t.p.mu.Unlock()
 	if made {
 		return was

@@ -121,28 +121,23 @@ func admit(ctx Ctx, c call) (*scope, error) {
 // record, and is refused when the history is full.
 func (p *pass) place(ctx Ctx, sc *scope, c call) (match, error) {
 	m := match{sc: sc}
-	count := ""
+	content := ""
 	if c.canon != nil { // never saved, so this process's own hash does
-		count = fmt.Sprintf("%s %s %x", c.kind, c.id, sha256.Sum256(c.canon))
+		content = fmt.Sprintf("%s %s %x", c.kind, c.id, sha256.Sum256(c.canon))
 	}
 	p.mu.Lock()
-	n := p.counts[c.id]
-	if n > 0 && (c.kind == journal.KindRun || sc.branch || p.branchIDs[c.id]) {
+	var ok bool
+	if m.key, m.n, ok = p.history.position(c, sc.branch, content); !ok {
 		p.mu.Unlock()
 		return m, p.halt(fmt.Errorf("%w: id %s is used twice, and a Run id or an id inside a Go branch is unique in a generation: add the unit's own name to it, never an index into a list", ErrMisuse, c.id))
 	}
-	p.counts[c.id]++
-	p.branchIDs[c.id] = p.branchIDs[c.id] || sc.branch
-	if c.canon != nil {
-		m.n = p.equal[count]
-		p.equal[count]++
-	}
-	m.key = positionKey(c.id, n)
 	p.moved = time.Now()
-	m.rec, m.found = p.recs[m.key]
+	m.rec, m.found = p.history.recs[m.key]
 	if m.found {
-		p.reach(m.key)
-	} else if len(p.pending) > 0 {
+		if p.history.reach(m.key) {
+			p.cond.Broadcast() // the new calls that wait for the last record go on
+		}
+	} else if !p.history.isAllReached() {
 		p.mu.Unlock()
 		p.runBranches() // where branches are forced to run one at a time, now is their turn
 		p.mu.Lock()
@@ -152,7 +147,7 @@ func (p *pass) place(ctx Ctx, sc *scope, c call) (match, error) {
 		}
 	}
 	if !m.found {
-		p.reach(m.key)
+		p.history.reach(m.key) // it has no record, so no call waits for it
 	}
 	if ref := (CallRef{
 		run:     p.req.Run,
@@ -166,11 +161,11 @@ func (p *pass) place(ctx Ctx, sc *scope, c call) (match, error) {
 		}
 		sc.last = &ref
 	}
-	full := !m.found && p.full()
+	full := !m.found && p.history.isFull()
 	p.mu.Unlock()
 
 	if full {
-		return m, p.halt(fmt.Errorf("workflow: call %s would grow the history past its limit (%d records, %d bytes of results), which every pass reads: run the work in child runs (Call, Spawn), or continue as new", m.key, p.limits.Records, p.limits.Bytes))
+		return m, p.halt(fmt.Errorf("workflow: call %s would grow the history past its limit (%d records, %d bytes of results), which every pass reads: run the work in child runs (Call, Spawn), or continue as new", m.key, p.history.limits.Records, p.history.limits.Bytes))
 	}
 	return m, nil
 }

@@ -2,7 +2,6 @@ package workflow
 
 import (
 	"fmt"
-	"maps"
 	"slices"
 
 	"github.com/ubgo/workflow/journal"
@@ -34,7 +33,7 @@ func (p *pass) isMade(o journal.OwedCall) bool {
 	if o.Request == "" {
 		return false
 	}
-	return p.items[o.Request] || slices.ContainsFunc(slices.Collect(maps.Values(p.recs)), func(r journal.Record) bool { return r.Request == o.Request })
+	return p.history.hasRequest(o.Request)
 }
 
 func owedError(o journal.OwedCall, what string) error {
