@@ -96,6 +96,10 @@ const replays = 10
 //
 // It is a help, not a proof: a decision that changes over days, such as a
 // feature flag, does not change within a test.
+//
+// A panic in a Go branch, or a misuse of the library, stops the branches beside it
+// wherever they are. Check may then also say that the run made no call of such a
+// branch: repair the panic or the misuse first.
 func Check[In, Out any](t TB, fl workflow.Flow[In, Out], in In, opts ...CheckOption) (Out, error) {
 	t.Helper()
 	set := checkSettings{answers: map[string][]json.RawMessage{}}
