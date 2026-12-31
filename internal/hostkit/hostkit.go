@@ -27,6 +27,8 @@ var (
 	// Decode reads plain JSON that was saved into v, as the core does: one that lacks a
 	// field tagged as required is an error, and not a zero.
 	Decode func(b []byte, v any) error
+	// CheckFlowName refuses a name that workflow.Define refuses.
+	CheckFlowName func(name string) error
 	// CheckRunKey refuses a run key that the option workflow.Key refuses.
 	CheckRunKey func(key string) error
 	// CheckSignalName refuses a name that a send by workflow.Signal refuses.

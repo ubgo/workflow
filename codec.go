@@ -355,6 +355,7 @@ func init() {
 		return openPayload(ctx, codecOr(host), name, info, b)
 	}
 	hostkit.Decode = decodeSaved
+	hostkit.CheckFlowName = func(name string) error { return validID("flow name", name) }
 	hostkit.CheckRunKey = func(key string) error { return validRunKey("run key", key) }
 	hostkit.CheckSignalName = func(name string) error { return validID("signal name", name) }
 	hostkit.CheckDeliveryID = func(id string) error { return validRunKey("delivery id", id) }

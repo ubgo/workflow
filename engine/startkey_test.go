@@ -8,6 +8,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -104,5 +105,21 @@ func TestASignalIsCheckedWhoeverSetsIt(t *testing.T) {
 		if came := len(after) - len(before); c.good && (err != nil || came != 1) || !c.good && (!errors.Is(err, workflow.ErrMisuse) || came != 0) {
 			t.Errorf("%s, sent by the program: %v, and the run got %d", name, err, came)
 		}
+	}
+}
+
+// The flow's name follows the rules of Define also in a request that no Flow made.
+func TestAFlowNameIsCheckedInAStart(t *testing.T) {
+	r := newRig(t)
+	for name, flow := range map[string]string{"no name": "", "a zero byte": "or\x00der", "a space": "an order", "a key's sign": "order#1", "too long": strings.Repeat("f", 129)} {
+		if _, err := r.eng.Start(r.ctx, workflow.StartRequest{Flow: flow, Input: []byte(`{}`)}); !errors.Is(err, workflow.ErrMisuse) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if p, err := r.eng.Query(r.ctx, backend.RunQuery{}); err != nil || len(p.Runs) != 0 {
+		t.Errorf("%d runs were made, %v", len(p.Runs), err)
+	}
+	if _, err := r.eng.Start(r.ctx, workflow.StartRequest{Flow: strings.Repeat("f", 128), Input: []byte(`{}`)}); err != nil {
+		t.Errorf("the longest name: %v", err)
 	}
 }

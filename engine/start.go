@@ -258,7 +258,7 @@ func (e *Engine) newRun(ctx context.Context, req workflow.StartRequest, origin s
 	if req.Flow == "" || len(req.Input) == 0 {
 		return backend.NewRun{}, fmt.Errorf("%w: a start needs a flow and an input", workflow.ErrMisuse)
 	}
-	if err := cmp.Or(e.reserved(req), checkKey(req.Key, origin)); err != nil {
+	if err := cmp.Or(hostkit.CheckFlowName(req.Flow), e.reserved(req), checkKey(req.Key, origin)); err != nil {
 		return backend.NewRun{}, err
 	}
 	if err := e.startStrands(req.Flow, req.Version); err != nil {

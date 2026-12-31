@@ -16,6 +16,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 	"github.com/ubgo/workflow/recorder"
@@ -203,20 +204,22 @@ func TestWriteTimeout(t *testing.T) {
 	}
 }
 
-// The engine takes a source of any length, and, on a process that holds no body of
-// the flow, any name of a flow: neither keeps the run out of the history, nor does a
-// signal with the longest name there is.
-func TestAnySourceAndFlowNameIsRecorded(t *testing.T) {
+// A source of any length, and names of a flow and a signal that Start refuses, do not
+// keep a run out of the history: the run is written to the backend by hand here, as
+// another program may.
+func TestAnySourceFlowAndSignalNameIsRecorded(t *testing.T) {
 	s, _ := open(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	source := strings.Repeat("s", 2*sqlrecorder.KeyLimit)
 	long := source + "\x00"
 	c := clock.NewFake(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
-	eng := engine.New(memory.New(memory.WithClock(c)), engine.Clock(c))
-	ref, err := eng.Start(ctx, workflow.StartRequest{Flow: long, Version: 1, Input: []byte("1"), Source: source,
-		Signal: &workflow.Delivery{Signal: strings.Repeat("n", 128), Payload: []byte("1"), ID: "d1"}})
-	if err != nil {
+	be := memory.New(memory.WithClock(c))
+	eng := engine.New(be, engine.Clock(c))
+	ref := workflow.RunRef{Flow: long, ID: journal.NewRunID()}
+	if _, err := be.Create(ctx, backend.NewRun{ID: ref.ID, Flow: long, Instance: journal.NewInstanceID(), Version: 1, Source: source,
+		Input: []byte("1"), InputFP: "sha256:1", KeyHash: "sha256", Codec: "json",
+		Signal: &journal.Record{ID: long, Output: []byte("1"), Codec: "json", DeliveryID: "d1"}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := eng.Cancel(ctx, ref); err != nil {
