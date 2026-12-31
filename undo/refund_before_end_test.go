@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -105,28 +106,40 @@ func TestAPruneSettlesNoDoubtForUndo(t *testing.T) {
 	}
 }
 
-// Attempt 1 started the child that gives back without the link to the charge. The code was
-// mended, and attempt 2 started the same child with the link: the newest call says what the
-// child is, for undo of the order and for undo of the child alone.
+// One of two attempts started the child that gives back with the link to the charge, and the
+// other forgot it, before or after. Both asked for the same, so what the child is stands, for
+// undo of the order and for undo of the child alone. A call that asked the child for something
+// else says nothing of what it does now.
 func TestAChildLinkedAfterAResetIsACompensation(t *testing.T) {
-	order, back := ended("order"), ended("back")
-	refund := did("back", "refund", "done", 1)
-	refund.Action = "refund"
-	back.Records = append(back.Records, refund)
-	calls(&order, "back", &back, 2)
-	old, link := order.Records[0], order.Children
-	linked := old
-	linked.Attempt, linked.Seq, linked.Compensates, linked.Started = 2, 3, "charge#0", noon
-	order.Attempt = 2
-	order.Past = []journal.Stretch{{Instance: "order", Generation: 1, Attempt: 1, Called: true, Records: []journal.Record{old}, Children: link}}
-	order.Records = []journal.Record{did("order", "charge", "done", 1), linked}
-	store := views{runs: map[journal.RunID]journal.View{"order": order, "back": back}}
-	does := actions(t, act{name: "charge", keyed: true, book: &book{}}, act{name: "refund", keyed: true, book: &book{}})
-	p, err := undo.Plan(context.Background(), store, "order", does)
-	if got := asksAbout(t, err); len(got) > 0 || len(p.Effects) > 0 {
-		t.Errorf("would undo %v and asks about %v; want neither: the charge was given back", keysOf(p), got)
-	}
-	if p, err := undo.Plan(context.Background(), store, "back", does); !errors.Is(err, workflow.ErrMisuse) {
-		t.Errorf("the child alone: would undo %v (%v), want a refusal: it is a refund", keysOf(p), err)
+	for name, c := range map[string]struct{ older, newer, asked string }{
+		"the newer call has the link":                    {"", "charge#0", "order/back"},
+		"the older call has the link":                    {"charge#0", "", "order/back"},
+		"the older has it, and asked for something else": {"charge#0", "", "order/back-other"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			order, back := ended("order"), ended("back")
+			refund := did("back", "refund", "done", 1)
+			refund.Action = "refund"
+			back.Records = append(back.Records, refund)
+			calls(&order, "back", &back, 2)
+			link := order.Children[0]
+			older, newer, was := order.Records[0], order.Records[0], link
+			older.Compensates, older.Started, older.Request, was.Identity = c.older, noon, c.asked, c.asked
+			newer.Attempt, newer.Seq, newer.Compensates, newer.Started = 2, 3, c.newer, noon
+			order.Attempt = 2
+			order.Past = []journal.Stretch{{Instance: "order", Generation: 1, Attempt: 1, Called: true, Records: []journal.Record{older}, Children: []journal.ChildLink{was}}}
+			order.Records = []journal.Record{did("order", "charge", "done", 1), newer}
+			store := views{runs: map[journal.RunID]journal.View{"order": order, "back": back}}
+			does := actions(t, act{name: "charge", keyed: true, book: &book{}}, act{name: "refund", keyed: true, book: &book{}})
+			same := c.asked == link.Identity
+			p, err := undo.Plan(context.Background(), store, "order", does)
+			listed := slices.ContainsFunc(append(asksAbout(t, err), keysOf(p)...), func(k string) bool { return strings.HasSuffix(k, "refund#0") })
+			if listed == same {
+				t.Errorf("would undo %v and asks about %v; the child is a refund: %v", keysOf(p), err, same)
+			}
+			if _, err := undo.Plan(context.Background(), store, "back", does); errors.Is(err, workflow.ErrMisuse) != same {
+				t.Errorf("the child alone: %v; the child is a refund: %v", err, same)
+			}
+		})
 	}
 }

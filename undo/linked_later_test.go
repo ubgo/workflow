@@ -95,6 +95,62 @@ func TestADoLinkedAfterAResetIsACompensation(t *testing.T) {
 	}
 }
 
+// The mirror image: the refund went out with its link and nobody heard what became of it. An
+// operator resets the run from it, and code that has forgotten the link meanwhile sends it
+// again under the same key. It is the same refund, and done now. undo asks about the charge,
+// since the try that names it had no answer, and never takes the refund for work: undoing it
+// would take the money again.
+func TestADoThatLostItsLinkAfterAResetIsACompensation(t *testing.T) {
+	ctx, linked, sent := context.Background(), true, 0
+	charge, refund := act{name: "charge", keyed: true, book: &book{}}, act{name: "refund", keyed: true, runs: &sent, book: &book{}}
+	refund.fail = func(string) error {
+		if linked {
+			return errors.New("no answer to the refund")
+		}
+		return nil
+	}
+	fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Do(ctx, "charge", charge, in); err != nil {
+			return "", err
+		}
+		if linked {
+			paid, _ := workflow.LastCall(ctx)
+			ctx = workflow.Compensating(ctx, paid)
+		}
+		if _, err := workflow.Do(ctx, "refund", refund, in, workflow.Retry(workflow.RetryPolicy{Attempts: 1})); err != nil {
+			return "", err
+		}
+		return "", workflow.Permanent(errors.New("no courier goes there"))
+	}, workflow.Retry(workflow.RetryPolicy{Attempts: 1}))
+	store := newStore()
+	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("o")); err == nil {
+		t.Fatal("setting: the order did not fail")
+	}
+	operatorReset(t, store, "o", journal.ResetRequest{From: "refund#0"})
+	linked = false
+	_, failed := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("o"))
+	v, err := store.View(ctx, "o")
+	if failed == nil || err != nil || sent != 2 || len(v.Past) != 1 {
+		t.Fatalf("setting: %v, %v, the refund was sent %d times in %d older attempts", failed, err, sent, len(v.Past))
+	}
+	was, is := v.Past[0].Records, v.Records
+	if w, n := was[len(was)-1], is[len(is)-1]; w.Compensates != "charge#0" || !w.Unknown() || n.Compensates != "" || n.Status != journal.StatusDone || w.Request != n.Request {
+		t.Fatalf("setting: the refund was %+v and is %+v", w, n)
+	}
+
+	does := actions(t, charge, refund)
+	plan, err := undo.Plan(ctx, store, "o", does)
+	if got := asksAbout(t, err); !slices.Equal(got, []string{"charge#0"}) || len(plan.Effects) > 0 {
+		t.Errorf("would undo %v and asks about %v; want one question, about the charge", keysOf(plan), got)
+	}
+	if _, err := undo.Run(ctx, store, "o", does, undo.Skip("charge#0")); err != nil {
+		t.Errorf("undo.Run, once somebody looked at the charge: %v", err)
+	}
+	if got := slices.Concat(charge.book.list(), refund.book.list()); len(got) > 0 {
+		t.Errorf("undid %q: undoing the refund takes the money again", got)
+	}
+}
+
 // An older refund without a link is one refund with the newer one that has it only when one
 // action sent both under one key. Any other may be a second refund, and stays in the plan.
 func TestAnOlderCallIsACompensationOnlyByKeyAndAction(t *testing.T) {

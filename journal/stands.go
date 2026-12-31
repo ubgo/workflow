@@ -305,7 +305,7 @@ func (w standingWalk) run(id RunID, at string, above compensationClaim, stopping
 	}
 	for c := range v.startedRuns() {
 		r, l := c.starter, c.ChildLink
-		if r.Compensates != "" {
+		if c.compensates {
 			continue
 		}
 		claim := v.claimBelow(r, c.in, at, above.since(v, began[l.Run]))
@@ -323,20 +323,22 @@ type startedRun struct {
 	starter Record
 	in      Stretch
 	current bool // the call is one of the current attempt
+
+	compensates bool // that call, or an older one that asked for the same, names an effect that the child undoes
 }
 
 // startedRuns are the children of the run in every attempt and generation, each once, the
 // newest first.
 func (v View) startedRuns() iter.Seq[startedRun] {
 	return func(yield func(startedRun) bool) {
-		seen := map[RunID]bool{}
+		seen, linked := map[RunID]bool{}, v.linkedChildren()
 		for i, s := range v.stretches() {
 			for _, l := range slices.Backward(s.Children) {
 				if seen[l.Run] {
 					continue
 				}
 				seen[l.Run] = true
-				if !yield(startedRun{l, s.record(l.Record), s, i == 0}) {
+				if !yield(startedRun{l, s.record(l.Record), s, i == 0, linked[childAsked{l.Run, l.Identity}]}) {
 					return
 				}
 			}
@@ -344,41 +346,59 @@ func (v View) startedRuns() iter.Seq[startedRun] {
 	}
 }
 
-// Compensating says of each child of the run whether what it did is a compensation, by the
-// newest call that started it: an older one may have started it before the code named the
-// effect that it undoes. A child that no kept call started is not there.
+// childAsked is a child, and what a call asked of it (ChildLink.Identity).
+type childAsked struct {
+	run      RunID
+	identity string
+}
+
+// linkedChildren are the children that a call with a link started, by what it asked.
+func (v View) linkedChildren() map[childAsked]bool {
+	out := map[childAsked]bool{}
+	for _, s := range v.stretches() {
+		for _, l := range s.Children {
+			if s.record(l.Record).Compensates != "" {
+				out[childAsked{l.Run, l.Identity}] = true
+			}
+		}
+	}
+	return out
+}
+
+// Compensating says of each child of the run whether what it did is a compensation: the
+// newest call that started it has a link, or an older one that asked for the same. The code
+// of either may have forgotten the link. A child that no kept call started is not there.
 func (v View) Compensating() map[RunID]bool {
 	out := map[RunID]bool{}
 	for c := range v.startedRuns() {
-		out[c.Run] = c.starter.Compensates != ""
+		out[c.Run] = c.compensates
 	}
 	return out
 }
 
 // CompensatingCalls are the calls of the run whose effect gave something back, in every
-// attempt and generation, each by its place: those with a link (Record.Compensates), and an
-// older try of the same effect without one. Code that forgot the link may have sent a refund,
-// and after a reset the mended code sends it again: with one key and one action it is one
-// refund, and the newest try that did it, or may have, says what it is. Compensating says the
-// same of children. A refund under another key, or by another action, may be a second one,
-// and only its own link counts.
+// attempt and generation, each by its place: those with a link (Record.Compensates), and any
+// other try of the same effect. Code that forgot the link may have sent a refund before a
+// reset, or after one: with one key and one action it is one refund, and it is enough that one
+// try that did it, or may have, has the link. Compensating says the same of children. A
+// refund under another key, or by another action, may be a second one, and only its own link
+// counts.
 func (v View) CompensatingCalls() map[CallPlace]bool {
 	if v.undone != nil && len(v.undone) == 0 { // withUndone looked: no call has a link
 		return nil
 	}
-	out, linked := map[CallPlace]bool{}, map[string]bool{} // by effectKey, whether the newest try has a link
+	linked := map[string]bool{} // by effectKey
 	for _, s := range v.stretches() {
 		for _, r := range s.Records {
-			gives := r.Compensates != ""
-			if r.hasMatchedKey() && r.mayStand() {
-				key := s.effectKey(r)
-				if newer, ok := linked[key]; ok {
-					gives = gives || newer
-				} else {
-					linked[key] = gives
-				}
+			if r.Compensates != "" && r.hasMatchedKey() && r.mayStand() {
+				linked[s.effectKey(r)] = true
 			}
-			if gives {
+		}
+	}
+	out := map[CallPlace]bool{}
+	for _, s := range v.stretches() {
+		for _, r := range s.Records {
+			if r.Compensates != "" || r.hasMatchedKey() && r.mayStand() && linked[s.effectKey(r)] {
 				out[CallPlace{v.Run, s.Generation, s.Attempt, r.Key}] = true
 			}
 		}
