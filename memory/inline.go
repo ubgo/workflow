@@ -2,6 +2,7 @@ package memory
 
 import (
 	"context"
+	"time"
 
 	"github.com/ubgo/workflow/journal"
 )
@@ -23,18 +24,25 @@ func (s inlineStore) Begin(ctx context.Context, req journal.BeginRequest) (journ
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	bg, err := s.store.Begin(ctx, clone(req))
-	if err == nil && req.Operator {
+	switch {
+	case err != nil || bg.Lease == journal.Lease{}: // nobody has the run by this
+	case req.Operator:
 		s.meta[req.Run].leaseEnd = s.clock.Now().Add(operatorLease)
+	default: // a pass in this process has no lease that ends, whoever held the run before
+		s.meta[req.Run].leaseEnd = time.Time{}
 	}
 	return clone(bg), err
 }
 
 // Settle implements journal.RunLock: the end of a pass, by the journal's rules
-// alone. Limit slots and leases are an engine's.
+// alone. Limit slots are an engine's. An operator's lease ends with it.
 func (s inlineStore) Settle(ctx context.Context, lease journal.Lease, set journal.Settlement) ([]journal.Change, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	cs, err := s.store.Settle(ctx, lease, clone(set))
+	if err == nil {
+		s.meta[set.Run].leaseEnd = time.Time{}
+	}
 	return clone(cs), err
 }
 

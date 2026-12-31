@@ -111,6 +111,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `memory`: `MoveMatching` and `Waiters` with a count below 0 do nothing. They took every run and every key. `Prune` with 0 or below deletes no old generation and no kept key.
 - `memory`, `sqlstore`: `FireDue` with a count below 0 returns no schedule. It returned all that were due.
 - `history.WriteLive` on a backend that shows no history says so when there is no run too. It returned 0 and no error.
+- `memory`: a pass of `RunInline` on a run that an operator had held could be ended by a `Cancel` while it still ran, five minutes after the operator came. The lease of the operator ends with it now.
 - `versions`: the refusal of a version that nobody serves says that the `LiveWithin` of the workers decided, not "in the last minute", and is made without a second read.
 
 ## [0.3.0, every module] - not released yet

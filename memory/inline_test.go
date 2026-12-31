@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 )
@@ -306,5 +308,57 @@ func TestInlineBeginNoticePanicHoldsNoRun(t *testing.T) {
 	}
 	if v, err := resume(false); v != nil || errors.Is(err, journal.ErrLeaseLost) {
 		t.Errorf("run again: panic %v, %v; the run is held by a pass that is over", v, err)
+	}
+}
+
+// An operator's lease ends with the operator. A later pass of RunInline has none
+// that ends, so a cancel only asks it to stop, however long it runs: it never
+// ends the run under it.
+func TestInlinePassOutlivesAnOperatorsLease(t *testing.T) {
+	for name, after := range map[string]func(t *testing.T, st journal.InlineStore, l journal.Lease){
+		"given back": func(t *testing.T, st journal.InlineStore, l journal.Lease) {
+			if _, err := st.Settle(t.Context(), l, journal.Settlement{Run: "r1", Abandon: true}); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"never came back": func(*testing.T, journal.InlineStore, journal.Lease) {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fk := clock.NewFake(time.Date(2027, 1, 4, 9, 0, 0, 0, time.UTC))
+			be := memory.New(memory.WithClock(fk))
+			st := be.Inline()
+			during := func() {}
+			fl := workflow.Define("fl", func(ctx workflow.Ctx, v int) (int, error) {
+				during()
+				return workflow.Run(ctx, "a", func(context.Context) (int, error) { return 0, workflow.Permanent(errors.New("no")) })
+			})
+			run := func() {
+				_, _ = workflow.RunInline(t.Context(), fl, 1, workflow.Store(st), workflow.RunIDOf("r1"), workflow.Clock(fk))
+			}
+			run()
+			bg, err := st.Begin(t.Context(), journal.BeginRequest{Run: "r1", Operator: true, Now: fk.Now()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			after(t, st, bg.Lease)
+			passes := 0
+			during = func() {
+				passes++
+				fk.Advance(6 * time.Minute) // past the five minutes of an operator
+				if _, err := be.Cancel(t.Context(), "r1"); err != nil {
+					t.Error(err)
+				}
+				if r, err := be.Get(t.Context(), workflow.RunRef{ID: "r1"}); err != nil || r.Status != journal.RunRunning {
+					t.Errorf("a cancel under a live pass: the run is %s, %v; want running until the pass ends", r.Status, err)
+				}
+			}
+			run()
+			if passes != 1 {
+				t.Fatalf("%d passes after the operator, want 1: the case shows nothing", passes)
+			}
+			if r, err := be.Get(t.Context(), workflow.RunRef{ID: "r1"}); err != nil || r.Status != journal.RunCancelled {
+				t.Errorf("after the pass the run is %s, %v; want cancelled", r.Status, err)
+			}
+		})
 	}
 }
