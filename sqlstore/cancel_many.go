@@ -12,17 +12,13 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// cancelChunk is how many matching runs one transaction of CancelMatching
-// reads and cancels: a cancel of 100,000 runs is 200 short writes, each as
-// Cancel does, not one that holds every row (6.9).
+// cancelChunk is how many runs one transaction of CancelMatching cancels: a
+// cancel of 100,000 runs is 200 short writes, not one that holds every row.
 const cancelChunk = 500
 
-// CancelMatching implements backend.Querier: up to q.Limit matching runs
-// (every one when 0), found by a read, then each cancelled as Cancel does, a
-// transaction per cancelChunk that reads only those runs. A run that ended
-// between the two is left alone; flow and labels never change, so a found
-// run still matches. Runs with nothing to cancel are not read, so 0 means
-// none is left. An error after an earlier transaction committed is not told:
+// CancelMatching implements backend.Querier: it cancels up to q.Limit matching
+// runs, every one when 0, a page to a transaction. It answers how many; 0 means
+// that none is left to cancel. An error after a page that committed is not told:
 // the answer is what was cancelled, and the next call meets the error again.
 func (b *Backend) CancelMatching(ctx context.Context, q backend.RunQuery) (int, []journal.Change, error) {
 	total, limit := 0, q.Limit
@@ -47,8 +43,10 @@ func (b *Backend) CancelMatching(ctx context.Context, q backend.RunQuery) (int, 
 	}
 }
 
-// cancelPage cancels one page of matching runs in one transaction and
-// returns the id the next page starts after ("" after the last).
+// cancelPage cancels one page of matching runs and returns the id the next page
+// starts after, "" after the last. The page is found by a read of its own. A run
+// that ended since is left alone; flow and labels never change, so the others
+// still match.
 func (b *Backend) cancelPage(ctx context.Context, q backend.RunQuery) (n int, next workflow.RunID, changes []journal.Change, err error) {
 	var page backend.RunPage
 	err = b.s.read(ctx, laneWork, func(_ context.Context, x *sqlTx) error { // the scan, outside the write
@@ -66,8 +64,8 @@ func (b *Backend) cancelPage(ctx context.Context, q backend.RunQuery) (n int, ne
 	}
 	err = b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
 		n, changes = 0, nil
-		// All of the page in one walk (design 6.5), and the parents its ends go to:
-		// a page has runs of any depth, in the order of their ids.
+		// The page has runs of any depth, in the order of their ids: it is locked in
+		// one walk with the parents its ends go to, or two writes could deadlock.
 		ids := make([]journal.RunID, len(page.Runs))
 		for i, r := range page.Runs {
 			ids[i] = r.ID

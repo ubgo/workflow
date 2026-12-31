@@ -9,8 +9,8 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// leaveGone leaves a goneTable row for a run about to be pruned that others
-// point at.
+// leaveGone leaves a row in the gone table for a run about to be pruned, when
+// another run points at it.
 func (x *sqlTx) leaveGone(v victim) error {
 	for _, p := range waiting {
 		var id string
@@ -27,9 +27,9 @@ func (x *sqlTx) leaveGone(v victim) error {
 	return nil
 }
 
-// tellAll tells the runs that point at pruned ones, a goneTable row at a time,
-// pruneRead runs to a transaction. told reports whether it told any. A row
-// whose last runs another write holds stays for the next prune.
+// tellAll tells the runs that point at pruned ones that these are gone, pruneRead
+// runs to a transaction. told reports whether it told any. A run that another write
+// holds is told by the next prune.
 func (b *Backend) tellAll(ctx context.Context) (told bool, err error) {
 	after := ""
 	for {
@@ -50,10 +50,10 @@ func (b *Backend) tellAll(ctx context.Context) (told bool, err error) {
 	}
 }
 
-// tell takes the first goneTable row after the id and tells up to pruneRead
-// of the runs that point at it: a child may go, and a run it made keeps its
-// key as long after the maker's end as after its own. With none left to tell
-// the row is deleted.
+// tell takes the first pruned run after the id from the gone table, "" when there
+// is none, and tells up to pruneRead runs that point at it: a child may go now, and
+// a run it made keeps its key as long after the maker's end as after its own. When
+// none is left to tell, the row is deleted.
 func (x *sqlTx) tell(after string) (gone string, n int, err error) {
 	s := x.s
 	var ended int64
@@ -92,13 +92,11 @@ func (x *sqlTx) tell(after string) (gone string, n int, err error) {
 	return gone, 0, err
 }
 
-// forgetKeptKeys deletes up to n rows of pruned runs that ended before the
-// time, oldest first: the key is free again and nothing is left of the run,
-// so the rows of kept keys do not grow for ever (4.5, D9). The row of a key
-// another run made waits marked while that run exists, and then has the later
-// of the two ends; while a pruned run has not told the ones it made, none is
-// forgotten, which the statement that deletes reads. A row in other hands is
-// left for the next prune.
+// forgetKeptKeys deletes up to n rows of pruned runs that ended before the time,
+// the oldest first: their keys are free again. The row of a key another run made
+// waits while that run is there, and then counts from the later of the two ends. So
+// none is deleted while a pruned run has yet to tell the ones it made, which the
+// statement itself checks.
 func (x *sqlTx) forgetKeptKeys(before time.Time, n int) (int, error) {
 	q := `SELECT id
 		FROM {runs}
@@ -126,11 +124,9 @@ func (x *sqlTx) forgetKeptKeys(before time.Time, n int) (int, error) {
 	return gone, nil
 }
 
-// forgetKey is the key index's side of pruning a run whose key it does not
-// keep: when the run is the one a Get by its key finds, no run is found by
-// that key any more (the memory backend's rule). It answers false, and changes
-// nothing, when another write holds one of the key's older runs: the run stays,
-// the latest of its key, for the next prune, since a prune never waits.
+// forgetKey makes sure that no older run is found by the key of a run about to be
+// pruned: when that run is the latest of its key, the older ones lose the key too.
+// It answers false, and changes nothing, when another write holds one of them.
 func (x *sqlTx) forgetKey(id, ref string) (free bool, err error) {
 	latest, err := x.strings("SELECT id FROM {runs} WHERE key_hash = ?", ref)
 	if err == nil && len(latest) == 0 {

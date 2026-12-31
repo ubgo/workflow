@@ -11,11 +11,13 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// Move implements backend.Mover.
+// Move implements backend.Mover: ErrRunEnded for a run that has ended.
 func (b *Backend) Move(ctx context.Context, id workflow.RunID, version int) error {
 	return b.s.inTx(ctx, func(_ context.Context, x *sqlTx) error { return x.move(id, version) })
 }
 
+// move pins the run to another version. A run that waits for a full limit can be
+// claimed again: the new version's body may name other keys, or none.
 func (x *sqlTx) move(id workflow.RunID, version int) error {
 	st, err := x.Run(id)
 	switch {
@@ -34,11 +36,10 @@ func (x *sqlTx) move(id workflow.RunID, version int) error {
 	return nil
 }
 
-// unended are the first n runs of a pin that did not end, by id, after one.
-// Each status is one range of an index read in its order. Asked for all at once,
-// or with status = ?, the order is the id's alone, and Postgres may walk the
-// primary key for it, past every run of other flows. All are one statement, so a
-// run that goes from one status to another is in one of them.
+// unended are the first n runs of a pin after an id that did not end, by id. cond
+// is one more condition. Each status is a range of an index of its own: asked for
+// together, or with status = ?, Postgres may walk the primary key past the runs
+// of every flow. It is one statement, so no run that changes its status is missed.
 func (x *sqlTx) unended(flow string, pin int, cond, after string, n int) ([]journal.RunID, error) {
 	var parts []string
 	var args []any

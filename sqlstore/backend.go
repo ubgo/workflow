@@ -11,11 +11,10 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// Backend is the Store as a backend.Backend: the journal's
-// rules are journal.Store's over the run tables, written once; this file
-// and its siblings add what a backend owns: the key index, leases on the
-// database's clock, the claim, the flow rows with their nodes and
-// versions, limits, pauses and schedules.
+// Backend is a Store as a backend.Backend, which an engine works on:
+// engine.New(store.Backend()). It has every optional ability of engine/backend, but
+// for the notifications, which need WithListener. An app calls the engine, not this;
+// its methods are for the engine and for tests.
 type Backend struct {
 	s *Store
 
@@ -23,7 +22,7 @@ type Backend struct {
 	seen map[nodeKey]seenNode // what this process last wrote of a node
 }
 
-// Backend returns the store as a backend.Backend.
+// Backend returns the store as a backend.Backend, for engine.New.
 func (s *Store) Backend() *Backend {
 	return &Backend{s: s, seen: map[nodeKey]seenNode{}}
 }
@@ -31,8 +30,7 @@ func (s *Store) Backend() *Backend {
 // Store is the store the backend runs on.
 func (b *Backend) Store() *Store { return b.s }
 
-// Has implements backend.Abilities: every optional ability this package has,
-// and the reserved fields it keeps.
+// Has implements backend.Abilities.
 func (b *Backend) Has(c backend.Capability) bool {
 	switch c {
 	case backend.CapQueue, backend.CapPriority, backend.CapLabels:
@@ -43,8 +41,8 @@ func (b *Backend) Has(c backend.Capability) bool {
 	return backend.Implements(b, c)
 }
 
-// Listen implements backend.Notifier with the store's Listener (WithListener)
-// on its wake channel; without one it refuses, and Has(CapNotify) is false.
+// Listen implements backend.Notifier: it calls wake for each notification until ctx
+// ends. Without WithListener it is ErrInvalid, and Has(CapNotify) is false.
 func (b *Backend) Listen(ctx context.Context, wake func()) error {
 	if b.s.listener == nil {
 		return fmt.Errorf("%w: no Listener (WithListener)", ErrInvalid)
@@ -56,15 +54,15 @@ func (b *Backend) Listen(ctx context.Context, wake func()) error {
 	return b.s.listener.Listen(ctx, b.s.WakeChannel(), wake)
 }
 
-// Now implements backend.Backend: the database's clock.
+// Now implements backend.Backend: the time on the database's clock.
 func (b *Backend) Now(ctx context.Context) (time.Time, error) { return b.s.Now(ctx) }
 
-// Snapshot implements journal.Journal.
+// Snapshot implements journal.Journal: ErrNotFound for a run that is not there.
 func (b *Backend) Snapshot(ctx context.Context, run workflow.RunID) (journal.Snapshot, error) {
 	return b.s.rules.Snapshot(reading(ctx), run)
 }
 
-// Put implements journal.Journal.
+// Put implements journal.Journal: ErrLeaseLost when lease no longer holds the run.
 func (b *Backend) Put(ctx context.Context, run workflow.RunID, lease journal.Lease, recs ...journal.Record) error {
 	return b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
 		st, err := x.Run(run)
@@ -78,14 +76,14 @@ func (b *Backend) Put(ctx context.Context, run workflow.RunID, lease journal.Lea
 	})
 }
 
-// Reset implements journal.Journal: it ends the operator lease, and the run
-// wins its limit slots again at its next claim.
+// Reset implements journal.Journal: it ends the operator's lease, and the run asks
+// for its limit slots again at its next claim.
 func (b *Backend) Reset(
 	ctx context.Context, run workflow.RunID, lease journal.Lease, req journal.ResetRequest,
 ) (cs []journal.Change, err error) {
 	err = b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
 		x.peekDown()
-		st, err := x.lockDown(run) // the lock order (design 6.5)
+		st, err := x.lockDown(run) // what is below it first (lockorder.go)
 		if err != nil {
 			return err
 		}
@@ -98,9 +96,8 @@ func (b *Backend) Reset(
 		if err := b.operatorLeaseEnded(x, st); err != nil {
 			return err
 		}
-		// The reset carries its commit time (6.5): the attempt's end and the
-		// run's due time are the database's now in this transaction, never
-		// the engine's reading in req.Now.
+		// The end of the attempt and the run's due time are the database's time in
+		// this transaction, not the engine's reading of it before.
 		if req.Now, err = x.now(); err != nil {
 			return err
 		}
@@ -116,8 +113,8 @@ func (b *Backend) Reset(
 	return committed(cs, err)
 }
 
-// committed is a write's answer: the status changes of the try that
-// committed, none with an error (design 6.2.2).
+// committed is a write's answer: the status changes of the try that committed, and
+// none with an error.
 func committed(cs []journal.Change, err error) ([]journal.Change, error) {
 	if err != nil {
 		return nil, err

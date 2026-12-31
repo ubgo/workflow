@@ -6,9 +6,10 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// Features is what every store has, for a test at the desk with
-// workflowtest.Requires. A backend with a listener (WithListener) also has
-// journal.InstantWake: Engine.Features says what a running one has.
+// Features is what every store has, for a test with workflowtest.Requires that a
+// flow's needs are met before it is deployed. A backend with a listener
+// (WithListener) also has journal.InstantWake; Engine.Features says what a running
+// engine has.
 var Features = journal.Features{
 	journal.Durable,
 	journal.MultiNode,

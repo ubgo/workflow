@@ -13,11 +13,12 @@ import (
 	"github.com/ubgo/workflow/engine/backend"
 )
 
-// Heartbeat implements backend.NodeKeeper on the node rows claims write. It
-// writes nothing of a flow: its mode and versions move with the next claim,
-// which counts this node; so a heartbeat is never noted as that claim's write.
+// Heartbeat implements backend.NodeKeeper: it writes the rows a claim of the node
+// would. It leaves a flow's version alone, which moves with the next claim, so it
+// is not noted as a write that spares that claim its own. Each flow is a write of
+// its own, as in serveAll.
 func (b *Backend) Heartbeat(ctx context.Context, n backend.NodeInfo) error {
-	for _, name := range slices.Sorted(maps.Keys(n.Bodies)) { // each its own write, as in a claim: no node waits for two flows' rows
+	for _, name := range slices.Sorted(maps.Keys(n.Bodies)) {
 		if said, err := b.heartbeatNotDue(nodeKey{name, n.Node}, n.Bodies[name]); err != nil {
 			return err
 		} else if said {
@@ -47,7 +48,7 @@ func (b *Backend) Heartbeat(ctx context.Context, n backend.NodeInfo) error {
 }
 
 // heartbeatNotDue reports whether a claim or a renewal of this process wrote the
-// node with these versions less than a quarter of LiveWithin ago.
+// node's row with these versions less than a quarter of LiveWithin ago.
 func (b *Backend) heartbeatNotDue(k nodeKey, versions []backend.ServedVersion) (bool, error) {
 	last, _, _ := b.lastWrite(k)
 	if last.served == "" || b.nodeWriteDue(k, last.served, last.within) {
@@ -59,7 +60,7 @@ func (b *Backend) heartbeatNotDue(k nodeKey, versions []backend.ServedVersion) (
 	return slices.EqualFunc(old.Versions, versions, same), err
 }
 
-// Leave implements backend.NodeKeeper.
+// Leave implements backend.NodeKeeper: it deletes the node's rows of all flows.
 func (b *Backend) Leave(ctx context.Context, node string) error {
 	err := b.s.inTxLane(ctx, laneClaim, func(_ context.Context, x *sqlTx) error {
 		_, err := x.exec("DELETE FROM {flow_nodes} WHERE node = ?", node)
@@ -74,8 +75,9 @@ func (b *Backend) Leave(ctx context.Context, node string) error {
 	return nil
 }
 
-// Nodes implements backend.NodeKeeper: one entry per node over its rows of all
-// flows. It reads every node row, which are those of the node-rows window.
+// Nodes implements backend.NodeKeeper: one entry for each node seen within the
+// time, with what it serves of every flow. A row that does not decode is logged
+// and left out.
 func (b *Backend) Nodes(ctx context.Context, within time.Duration) (out []backend.NodeInfo, err error) {
 	s := b.s
 	now, err := s.Now(ctx)
@@ -148,6 +150,7 @@ func (x *sqlTx) nodes(flow string) ([]nodeRow, error) {
 	return queryAll(x, scanNode, "SELECT node, seen, served FROM {flow_nodes} WHERE flow = ? ORDER BY node", flow)
 }
 
+// scanNode reads a row of node, seen and served.
 func scanNode(sc scanner) (nodeRow, error) {
 	var (
 		n      nodeRow
@@ -161,9 +164,9 @@ func scanNode(sc scanner) (nodeRow, error) {
 	return n, json.Unmarshal([]byte(served), &n.flow)
 }
 
-// serveAll records the claiming node on each flow's row, skipping a flow
-// this process recorded with the same versions within a quarter of
-// LiveWithin.
+// serveAll is the first step of a claim: it writes what the node serves of each
+// flow, where that is due (nodeWriteDue). Each flow is a write of its own, so no
+// node waits for the rows of two flows.
 func (b *Backend) serveAll(ctx context.Context, req backend.ClaimRequest) error {
 	for _, name := range slices.Sorted(maps.Keys(req.Flows)) {
 		k, f := nodeKey{name, req.Node}, req.Flows[name]
@@ -174,7 +177,7 @@ func (b *Backend) serveAll(ctx context.Context, req backend.ClaimRequest) error 
 		if !b.nodeWriteDue(k, string(served), req.LiveWithin) {
 			continue
 		}
-		err = b.s.inTxKeyedLane(ctx, laneClaim, func(_ context.Context, x *sqlTx) error { // the first step of a claim
+		err = b.s.inTxKeyedLane(ctx, laneClaim, func(_ context.Context, x *sqlTx) error {
 			return x.serve(name, f, string(served), req)
 		})
 		if err != nil {
@@ -199,8 +202,9 @@ func (b *Backend) renewalDue(k nodeKey) (last seenNode, due bool) {
 	return last, !ok || ago >= max(time.Second, last.within/4)
 }
 
-// serve writes a node's claim on a flow's row and, in fleet mode, moves
-// the current version to the highest one every live node serves.
+// serve writes a claiming node's row of a flow and keeps the defaults of the
+// versions it serves. In fleet mode it then moves the flow's current version to
+// the highest one that every live node serves.
 func (x *sqlTx) serve(name string, f backend.ServedFlow, served string, req backend.ClaimRequest) error {
 	row, err := x.lockFlow(name)
 	if err != nil {
@@ -243,16 +247,15 @@ func (x *sqlTx) serve(name string, f backend.ServedFlow, served string, req back
 	return x.saveFlow(row)
 }
 
-// upsertNode writes a node's time and versions on a flow.
+// upsertNode writes a node's row of a flow: when it was seen and what it serves.
 func (x *sqlTx) upsertNode(flow, node string, now time.Time, served string, liveWithin time.Duration) error {
 	s := x.s
 	n, err := x.exec("UPDATE {flow_nodes} SET seen = ?, served = ? WHERE flow = ? AND node = ?", nanos(now), served, flow, node)
 	if err != nil || n > 0 {
 		return err
 	}
-	// A new node of the flow: forget the rows of nodes not seen for the
-	// node-rows window, so the rows every claim reads stay the nodes of
-	// that window, not every process that ever served the flow (6.9).
+	// A new node of the flow: forget the ones not seen for long (WithNodeRows).
+	// Claims read these rows, and every start of a worker process adds one.
 	keep := max(s.nodeRows, 4*liveWithin)
 	if _, err := x.exec("DELETE FROM {flow_nodes} WHERE flow = ? AND seen < ?", flow, nanos(now.Add(-keep))); err != nil {
 		return err
@@ -265,8 +268,8 @@ func (x *sqlTx) upsertNode(flow, node string, now time.Time, served string, live
 	return err
 }
 
-// renewed refreshes a node's time on a flow's row inside a renewal's
-// write (Renew's contract), at most once a second per flow and node.
+// renewed writes the node's time in the transaction that renews a lease, when
+// that is due. The caller calls renewedAt after the commit.
 func (b *Backend) renewed(x *sqlTx, now time.Time, flow, node string) error {
 	if node == "" {
 		return nil
@@ -278,8 +281,8 @@ func (b *Backend) renewed(x *sqlTx, now time.Time, flow, node string) error {
 	return err
 }
 
-// renewedAt records, after a renewal committed, that its node's time was
-// written; a node this process has not served yet is marked too, so it
+// renewedAt notes, after the commit, that a renewal wrote its node's time. A node
+// for which this process has not claimed yet is noted too, so it
 // writes no more often than renewalDue says.
 func (b *Backend) renewedAt(flow, node string) {
 	if node == "" {
@@ -291,7 +294,7 @@ func (b *Backend) renewedAt(flow, node string) {
 	}
 }
 
-// servedNodes is what every live node serves, per flow.
+// servedNodes is what every live node serves, by flow.
 func (b *Backend) servedNodes(ctx context.Context, now time.Time) (map[string][]backend.ServedFlow, error) {
 	s := b.s
 	out := map[string][]backend.ServedFlow{}

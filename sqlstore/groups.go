@@ -10,15 +10,14 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// The ends of a Spawn's group kept apart from the parent (journal.GroupTx,
-// design 6.13): a child's end inserts its own row and moves a count, and
-// never loads or rewrites the parent. The count is split into parts, one row
-// each, so the ends of a large fan-out do not queue on one row: an end locks
-// its own part, and only the end that fills a part locks the group row and
-// counts the part full there. The group row's lock orders those ends, so
-// exactly one finds every part full and closes the group; only that settle
-// loads the parent and sends Done. A part that is not full means the group is
-// not closed.
+// How a large Spawn hears that its children ended (journal.GroupTx). The ends are
+// kept apart from the parent, so a child's end never loads or rewrites it:
+//
+//  1. An end inserts a row of its own, and adds one to the count of its part. A
+//     group has up to maxParts parts, so many ends do not queue on one row.
+//  2. The end that fills its part locks the group's row and counts the part full.
+//  3. That lock orders those ends: exactly one finds every part full. It closes
+//     the group, and only that write loads the parent and sends it Done.
 
 const (
 	// partChildren is how many children one part counts, until a group has
@@ -61,10 +60,11 @@ func (g groupRow) gone(err error) error {
 	return err
 }
 
-// lockGroup locks a group's row and reads it again. A caller that also locks
-// a part locks the part first (the lock order, design 6.5).
+// lockGroup locks a group's row and reads it again. A caller that also locks a
+// part locks the part first, as an end does: the other way round they deadlock.
 func (x *sqlTx) lockGroup(g *groupRow) error { return g.gone(x.readGroup(g, x.forUpdate())) }
 
+// readGroup fills g from its row, read with lock; sql.ErrNoRows when it is gone.
 func (x *sqlTx) readGroup(g *groupRow, lock string) error {
 	var closed int64
 	q := `SELECT size, parts, filled, closed
@@ -111,9 +111,10 @@ func (x *sqlTx) OpenGroup(parent journal.RunID, group string, size int) error {
 	return err
 }
 
-// EndChild implements journal.GroupTx. The end's row is written before the
-// part is locked: the child's own row is locked, so no other write has the
-// same index, and the lock is held for less.
+// EndChild implements journal.GroupTx: it reports whether this end closed the
+// group. The caller holds the child's row, so no other write has the same index,
+// and the end is written before the part is locked, which holds that lock for
+// less.
 func (x *sqlTx) EndChild(parent journal.RunID, group string, e journal.GroupChildEnd) (bool, error) {
 	g, err := x.group(parent, group)
 	if err != nil {
@@ -172,11 +173,10 @@ func (x *sqlTx) countPart(g groupRow, index int, step string) (size, ended int, 
 // hash and the child's index.
 const deleteEndSQL = "DELETE FROM {group_ends} WHERE parent = ? AND grp_hash = ? AND idx = ?"
 
-// replaceEnd is an end for an index that holds one: a repeat of the same end
-// changes nothing, and the end of the child's next attempt replaces it unless
-// the group closed. The group row is locked, so the end that closes the group
-// reads either the old end or the new one, never misses the new one after it
-// was kept.
+// replaceEnd is an end for an index that holds one. A repeat of the same end
+// changes nothing; the end of the child's next attempt replaces it, unless the
+// group closed. The group's row is locked first: the parent would else be told
+// Done with the old end after the new one was kept.
 func (x *sqlTx) replaceEnd(g groupRow, e journal.GroupChildEnd, data []byte) error {
 	if err := x.lockGroup(&g); err != nil || g.closed {
 		return err
@@ -188,7 +188,8 @@ func (x *sqlTx) replaceEnd(g groupRow, e journal.GroupChildEnd, data []byte) err
 	return err
 }
 
-// TakeBackEnd implements journal.GroupTx.
+// TakeBackEnd implements journal.GroupTx: the child starts again, so its end is
+// deleted and no longer counted. A closed group stays as it is.
 func (x *sqlTx) TakeBackEnd(parent journal.RunID, group string, index int) error {
 	g, err := x.group(parent, group)
 	if err != nil || g.closed {
@@ -212,7 +213,7 @@ func (x *sqlTx) TakeBackEnd(parent journal.RunID, group string, index int) error
 	return err
 }
 
-// GroupEnds implements journal.GroupTx.
+// GroupEnds implements journal.GroupTx: every end the group keeps, in no order.
 func (x *sqlTx) GroupEnds(parent journal.RunID, group string) ([]journal.ChildEnd, error) {
 	g, err := x.group(parent, group)
 	if err == nil {
@@ -234,8 +235,8 @@ func (x *sqlTx) GroupEnds(parent journal.RunID, group string) ([]journal.ChildEn
 	return queryAll(x, scan, "SELECT data FROM {group_ends} WHERE parent = ? AND grp_hash = ?", string(parent), g.hash)
 }
 
-// groupsFree locks the groups of a run a prune may take, and reports false when
-// another write holds one: a detached child of it is ending. It never waits.
+// groupsFree locks the groups of a run a prune may take, without waiting. It is
+// false when another write holds one: a detached child of the run is ending.
 func (x *sqlTx) groupsFree(run string) (bool, error) {
 	if !x.s.pg() {
 		return true, nil

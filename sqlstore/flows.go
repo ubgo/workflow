@@ -27,14 +27,15 @@ type flowRow struct {
 	created    bool
 }
 
-// keptVersion is a version's defaults as the flow row keeps them, with when
-// the worker they came from started (ServedFlow.Since).
+// keptVersion is a version's defaults as the flow row keeps them, and when the
+// worker that gave them started.
 type keptVersion struct {
 	backend.ServedVersion
 	Since time.Time
 }
 
-// lockFlow reads and locks a flow's row, making it when there is none.
+// lockFlow reads and locks a flow's row. When there is none it answers a new one
+// (created), which saveFlow inserts.
 func (x *sqlTx) lockFlow(name string) (*flowRow, error) {
 	f := &flowRow{name: name}
 	var (
@@ -65,7 +66,7 @@ func (x *sqlTx) lockFlow(name string) (*flowRow, error) {
 	return f, nil
 }
 
-// saveFlow writes a flow's row.
+// saveFlow writes a flow's row, which the caller has from lockFlow.
 func (x *sqlTx) saveFlow(f *flowRow) error {
 	defaults, err := json.Marshal(f.defaults)
 	if err != nil {
@@ -116,8 +117,8 @@ var versionsSQL = `SELECT flow, pin, COUNT(*),
 	GROUP BY flow, pin
 	ORDER BY flow, pin`
 
-// Versions implements backend.Backend: one grouped read of the live runs,
-// and the node rows.
+// Versions implements backend.Backend: how many runs of each version have not
+// ended, and whether a live worker serves it.
 func (b *Backend) Versions(ctx context.Context) ([]backend.VersionCount, error) {
 	s := b.s
 	now, err := s.Now(ctx) // a read: the database's time, in its own statement
@@ -156,7 +157,9 @@ func (b *Backend) Versions(ctx context.Context) ([]backend.VersionCount, error) 
 	return out, nil
 }
 
-// FlowVersion implements backend.FlowVersioner.
+// FlowVersion implements backend.FlowVersioner: it reads a flow's version
+// setting, and changes it when op.Change is set. ErrLeaseLost says that another
+// change came after the revision op.Rev.
 func (b *Backend) FlowVersion(ctx context.Context, op backend.FlowVersionOp) (backend.FlowVersions, error) {
 	var out backend.FlowVersions
 	err := b.s.inTxKeyed(ctx, func(_ context.Context, x *sqlTx) error {
@@ -183,7 +186,7 @@ func (b *Backend) FlowVersion(ctx context.Context, op backend.FlowVersionOp) (ba
 			row.mode, row.ramp, row.rampPct = op.Mode, op.Ramp, op.RampPct
 			if op.Mode != "fleet" {
 				row.current = op.Current
-			} else if v := backend.FleetVersion(row.serving(nodes, now)); v != 0 { // no version every live node serves: it stays (4.9 point 7)
+			} else if v := backend.FleetVersion(row.serving(nodes, now)); v != 0 { // 0: the nodes share no version, and it stays
 				row.current = v
 			}
 			row.rev++
@@ -229,10 +232,10 @@ func versionsOf(row *flowRow, nodes []nodeRow, now time.Time) backend.FlowVersio
 	return out
 }
 
-// continueTarget is the version the flow row gives a new run with the
-// run's id, and the ContinueFrom every live node serving it declares on
-// its body of that version (0 when one declares none, or no live node
-// serves it), read in the settle's write.
+// continueTarget is the version a run that continues as new would get, and from
+// which older version the bodies of that one take over. from is 0 when a live
+// node that serves the target declares none, or no live node serves it; both are
+// 0 when the flow has no row.
 func (x *sqlTx) continueTarget(st *journal.RunState) (target, from int, err error) {
 	var (
 		set    backend.FlowVersions
@@ -266,15 +269,11 @@ type pinned struct {
 	run     backend.NewRun
 }
 
-// pinFor is a new run's pin: its own, or the flow row's current version (or
-// the ramp's, for the share of runs a ramp takes), read in the same write. A
-// run the row pins (Version 0: a Ref start or a schedule tick), and one a Ref
-// that names a version makes (FlowDefaults), also takes
-// the defaults the row keeps for that version: the queue and priority when
-// the start names none. A start that is not the library's own (not a tick)
-// of a version whose limits SkipWhenFull is refused, since only a host with
-// the body can judge it, and so is any Version 0 start of a flow with no
-// current version (ErrUnsupported).
+// pinFor is the version a start gets: its own, or for a start without the flow's
+// body (Version 0) the current one of the flow's row, or the ramp's. Such a start
+// also takes the queue and priority the row keeps for the version, when it names
+// none. ErrUnsupported: the flow has no current version yet, or the version's
+// limits say SkipWhenFull, which only a host with the body can judge.
 func (x *sqlTx) pinFor(nr backend.NewRun) (pinned, error) {
 	if nr.Version > 0 && !nr.FlowDefaults {
 		return pinned{nr.Version, nr}, nil

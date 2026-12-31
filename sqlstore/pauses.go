@@ -10,9 +10,9 @@ import (
 	"github.com/ubgo/workflow/engine/backend"
 )
 
-// SetPaused implements backend.Pauser: the pause row and the paused column
-// of every run it covers, in one write. A target that names both a queue
-// and a flow is kept and covers no run, as in the memory backend.
+// SetPaused implements backend.Pauser: it writes the pause and marks every live
+// run it covers, in one transaction. A target that names both a queue and a flow
+// is kept, and covers no run.
 func (b *Backend) SetPaused(ctx context.Context, t backend.PauseTarget, paused bool) error {
 	return b.s.inTx(ctx, func(_ context.Context, x *sqlTx) error {
 		if err := x.lockPauses(); err != nil {
@@ -43,10 +43,9 @@ func (b *Backend) SetPaused(ctx context.Context, t backend.PauseTarget, paused b
 		default:
 			return nil
 		}
-		// Only live runs are written: a stopped run is never claimed, and one
-		// that a resume or reset makes live again reads its pause afresh
-		// (save), so a pause costs the live runs it covers, not the history
-		// of the queue or flow (6.9).
+		// Only live runs are written, so a pause does not cost the history of the
+		// flow. No claim takes a stopped run, and one that is resumed or reset
+		// reads the pauses again when it is saved.
 		cover += " AND status IN " + liveStatuses
 		q := "UPDATE {runs} SET paused = CASE WHEN " + pauseCovers + " THEN 1 ELSE 0 END WHERE " + cover
 		if _, err := x.exec(q, arg); err != nil {
@@ -66,17 +65,13 @@ func (b *Backend) SetPaused(ctx context.Context, t backend.PauseTarget, paused b
 			for _, k := range keys {
 				x.wake[k] = true
 			}
-		}
-		if !paused {
-			// An unpause can make covered runs claimable now: wake the
-			// listeners, as any other write that makes work due does.
-			x.due = x.due || wrote > 0
+			x.due = x.due || wrote > 0 // work may be due now: wake the listeners
 		}
 		return nil
 	})
 }
 
-// Paused implements backend.Pauser.
+// Paused implements backend.Pauser: every pause, by flow and queue.
 func (b *Backend) Paused(ctx context.Context) ([]backend.PauseTarget, error) {
 	s := b.s
 	var out []backend.PauseTarget
@@ -131,10 +126,9 @@ func (x *sqlTx) lockPausesShared() error {
 	return err
 }
 
-// pausedFor reports whether a pause covers a new run of the flow and queue.
-// On Postgres it first takes the pause lock shared, so a SetPaused never
-// runs between this read and the commit that writes the run: it waits, and
-// its UPDATE then sees the run (SQLite serialises every write anyway).
+// pausedFor reports whether a pause covers a run of the flow and queue that this
+// transaction is about to write. It takes the shared pause lock first: a
+// SetPaused waits until the run is committed, and then its UPDATE sees it.
 func (x *sqlTx) pausedFor(flow, queue string) (bool, error) {
 	if err := x.lockPausesShared(); err != nil {
 		return false, err

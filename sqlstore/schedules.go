@@ -14,9 +14,8 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// schedDef is a ScheduleDef as its row holds it: the time zone by name
-// (and its offset, for a zone made with time.FixedZone that no zone
-// database names).
+// schedDef is a ScheduleDef as its row holds it. The time zone is kept by name,
+// with its offset for one of time.FixedZone, which no zone database names.
 type schedDef struct {
 	Flow          string                 `json:"flow"`
 	Name          string                 `json:"name"`
@@ -32,6 +31,7 @@ type schedDef struct {
 	Revision      int                    `json:"revision,omitempty"`
 }
 
+// encodeDef is a declaration as its row holds it.
 func encodeDef(d workflow.ScheduleDef) ([]byte, error) {
 	sd := schedDef{
 		Flow:          d.Flow,
@@ -52,6 +52,7 @@ func encodeDef(d workflow.ScheduleDef) ([]byte, error) {
 	return json.Marshal(sd)
 }
 
+// decodeDef is the inverse of encodeDef.
 func decodeDef(b []byte) (workflow.ScheduleDef, error) {
 	var sd schedDef
 	if err := json.Unmarshal(b, &sd); err != nil {
@@ -79,8 +80,10 @@ func decodeDef(b []byte) (workflow.ScheduleDef, error) {
 	return d, nil
 }
 
+// schedCols are the columns scanSched reads, in this order.
 const schedCols = "def, hash, revision, next_at, paused, last_tick, last_run"
 
+// scanSched reads a row of schedCols.
 func scanSched(sc scanner) (backend.ScheduleRow, error) {
 	var (
 		r                       backend.ScheduleRow
@@ -164,10 +167,10 @@ func schedArgs(r backend.ScheduleRow) ([]any, error) {
 	}, nil
 }
 
-// PutSchedule implements backend.Scheduler, under the rules of the memory
-// backend: code writes under a higher revision only; an operator changes
-// spec, input and options and keeps revision, hash, pause and last tick, and
-// puts a name nobody declared at revision 0.
+// PutSchedule implements backend.Scheduler. Code changes a schedule under a
+// higher revision only: ErrMisuse when it declares something else under the same
+// one. An operator changes the spec, the input and the options, and leaves the
+// revision, the pause and the last tick; a name nobody declared gets revision 0.
 func (b *Backend) PutSchedule(ctx context.Context, row backend.ScheduleRow, byOperator bool) error {
 	return b.s.inTxKeyed(ctx, func(_ context.Context, x *sqlTx) error {
 		old, err := x.lockSched(row.Def.Flow, row.Def.Name)
@@ -202,7 +205,7 @@ func (b *Backend) PutSchedule(ctx context.Context, row backend.ScheduleRow, byOp
 	})
 }
 
-// DeleteSchedule implements backend.Scheduler.
+// DeleteSchedule implements backend.Scheduler: ErrNotFound when there is none.
 func (b *Backend) DeleteSchedule(ctx context.Context, flow, name string) error {
 	n, err := b.execSched(ctx, "DELETE FROM {schedules} WHERE flow = ? AND name = ?", flow, name)
 	if err == nil && n == 0 {
@@ -211,12 +214,13 @@ func (b *Backend) DeleteSchedule(ctx context.Context, flow, name string) error {
 	return err
 }
 
-// ListSchedules implements backend.Scheduler.
+// ListSchedules implements backend.Scheduler: all of them, by flow and name.
 func (b *Backend) ListSchedules(ctx context.Context) ([]backend.ScheduleRow, error) {
 	return b.schedules(ctx, "SELECT "+schedCols+" FROM {schedules} ORDER BY flow, name")
 }
 
-// FireDue implements backend.Scheduler: by the database's clock.
+// FireDue implements backend.Scheduler: up to n schedules that are due by the
+// database's clock, every one when n is negative. It changes none: Advance does.
 func (b *Backend) FireDue(ctx context.Context, n int) ([]backend.ScheduleRow, error) {
 	if n == 0 {
 		return nil, nil
@@ -238,6 +242,7 @@ func (b *Backend) FireDue(ctx context.Context, n int) ([]backend.ScheduleRow, er
 	return b.schedules(ctx, q, args...)
 }
 
+// schedules runs a read of schedCols.
 func (b *Backend) schedules(ctx context.Context, q string, args ...any) ([]backend.ScheduleRow, error) {
 	s := b.s
 	var out []backend.ScheduleRow
@@ -255,8 +260,8 @@ func (b *Backend) schedules(ctx context.Context, q string, args ...any) ([]backe
 	return out, nil
 }
 
-// execSched writes schedule rows with one statement, in a write like any
-// other (its turn at the gate, its retry), and answers how many it wrote.
+// execSched writes schedule rows with one statement, in a transaction that is run
+// again like any other, and answers how many it wrote.
 func (b *Backend) execSched(ctx context.Context, q string, args ...any) (n int64, err error) {
 	err = b.s.inTx(ctx, func(_ context.Context, x *sqlTx) error {
 		n, err = x.exec(q, args...)
@@ -265,8 +270,9 @@ func (b *Backend) execSched(ctx context.Context, q string, args ...any) (n int64
 	return n, err
 }
 
-// Advance implements backend.Scheduler: one compare-and-set statement on
-// the next fire time.
+// Advance implements backend.Scheduler: it moves the next fire time from prev to
+// next in one statement, and reports whether prev was still the one stored. Of
+// several workers that saw the same tick, one gets true.
 func (b *Backend) Advance(ctx context.Context, flow, name string, prev, next, tick time.Time, run workflow.RunID) (bool, error) {
 	q := "UPDATE {schedules} SET next_at = ? WHERE flow = ? AND name = ? AND next_at = ?"
 	args := []any{nanos(next), flow, name, nanos(prev)}
@@ -280,12 +286,10 @@ func (b *Backend) Advance(ctx context.Context, flow, name string, prev, next, ti
 	return n == 1, err
 }
 
-// SetSchedulePaused implements backend.Scheduler.
+// SetSchedulePaused implements backend.Scheduler: ErrNotFound when there is none.
 func (b *Backend) SetSchedulePaused(ctx context.Context, flow, name string, paused bool) error {
 	n, err := b.execSched(ctx, "UPDATE {schedules} SET paused = ? WHERE flow = ? AND name = ?", boolInt(paused), flow, name)
-	if err == nil && n == 0 {
-		// SQLite counts a row whose value did not change; Postgres too. No
-		// row is a missing schedule.
+	if err == nil && n == 0 { // a row whose value did not change is counted too
 		err = schedNotFound(flow, name)
 	}
 	return err

@@ -17,8 +17,8 @@ type core struct {
 	Past    [][]int64        `json:"past,omitempty"`
 }
 
-// prunedState is the state blob of a pruned run whose key is kept: what tells
-// a repeat of its start from another request under the key (design 4.5).
+// prunedState is the state blob of a pruned run whose key is kept: what tells a
+// repeat of its start from another request under the key.
 type prunedState struct {
 	InputFP string `json:"input_fp,omitempty"`
 }
@@ -94,6 +94,7 @@ func decode(blob []byte) (*core, error) {
 // own, so at rev 0 it has no record row.
 func (c *core) saved() bool { return c.State.Rev > 0 }
 
+// join puts the records in their places. One that is missing is an error.
 func (c *core) join(recs map[int64]*journal.Stored) (*journal.RunState, error) {
 	st := &c.State
 	used := map[int64]bool{}

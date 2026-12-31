@@ -12,15 +12,14 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// errHeld leaves a run's old generations to the next prune: another write holds
-// a row they need.
+// errHeld says that another write holds a row a prune needs. The prune leaves that
+// run to the next one.
 var errHeld = errors.New("sqlstore: held by another write")
 
-// pruneOld prunes the old generations of up to N live runs (design 4.18), the
-// oldest first, each run in a transaction of its own. It takes at most half of
-// the time the call has, and one run at most a quarter: a run that fails, or is
-// too slow, is logged and put off, and never stops the prune of the others, now or
-// at the next call, or of whole runs.
+// pruneOld prunes the old generations of up to N live runs, the oldest first, each
+// run in a transaction of its own. A run that fails or is too slow is logged and put
+// off, and stops nothing else: one run has at most a quarter of the time the call
+// has, and all of them half, so whole runs are pruned too.
 func (b *Backend) pruneOld(ctx context.Context, req backend.PruneRequest) error {
 	s := b.s
 	one, whole := time.Duration(0), ctx
@@ -86,12 +85,11 @@ func (s *Store) withOldGenerations(ctx context.Context, before time.Time, at int
 }
 
 // putOffFor is how long a run whose old generations could not be pruned is left
-// alone: long enough that it costs the prunes nothing, short enough for a cause
-// that goes away.
+// alone.
 const putOffFor = time.Hour
 
-// putOff leaves such a run to the prunes of generations that ended after the
-// time, or to the first one after its next write.
+// putOff leaves such a run alone until a prune reaches generations that ended at
+// until, or until the run's next write.
 func (b *Backend) putOff(ctx context.Context, r oldGeneration, until time.Time) {
 	s := b.s
 	_ = s.inTx(ctx, func(_ context.Context, x *sqlTx) error {
@@ -120,10 +118,10 @@ func (b *Backend) pruneRunGenerations(
 	return took, err
 }
 
-// pruneGenerations prunes a run's old generations, reports whether there were
-// any to prune, and lets go of the children only they named. It waits for no
-// row: the run's lock comes before its children's, against the lock order, so
-// every row it writes is taken with SKIP LOCKED before the first change.
+// pruneGenerations prunes a run's old generations and reports whether it had any.
+// Children that only they named are marked as forgotten. It locks the run before its
+// children, against the lock order (lockorder.go), so it waits for no row, and has
+// them all before the first change: errHeld when another write holds one.
 func (x *sqlTx) pruneGenerations(id journal.RunID, before time.Time) (bool, error) {
 	if err := x.lockOrHeld(tblRuns, "id", "id = ?", string(id)); err != nil {
 		return false, err
@@ -205,7 +203,7 @@ func (x *sqlTx) lockOrHeld(table, col, where string, args ...any) error {
 	return err
 }
 
-// groupsOf are the hashes of the groups a run opened in the generations.
+// groupsOf are the hashes of the groups a run opened in the given generations.
 func (x *sqlTx) groupsOf(run journal.RunID, instances []string) ([]string, error) {
 	groups, err := x.strings("SELECT grp FROM {groups} WHERE parent = ? ORDER BY grp_hash", string(run))
 	if err != nil {
@@ -220,9 +218,9 @@ func (x *sqlTx) groupsOf(run journal.RunID, instances []string) ([]string, error
 	return out, nil
 }
 
-// belowAll is a recursive query of every run at and below n given ones, but the
-// pruned ones. The plus: SQLite reads the children by parent, not every run by
-// pruned.
+// belowAll starts a query that can read "below": every run at and below n given
+// ones that is not pruned. Its arguments are their ids. The plus keeps SQLite from
+// reading every run by the index of pruned, in place of the children by parent.
 func (x *sqlTx) belowAll(n int) string {
 	return `WITH RECURSIVE below (id, status) AS (
 			SELECT id, status
@@ -235,9 +233,9 @@ func (x *sqlTx) belowAll(n int) string {
 			WHERE +c.pruned = 0)`
 }
 
-// allFinal reports whether every one of the runs, and every run below them, is
-// final or gone. It locks none: a done run that an operator resets at the same
-// moment is reset after this prune.
+// allFinal reports whether the runs, and all runs below them, are final or gone. It
+// locks none: a done run that an operator resets at this moment counts as reset
+// after the prune.
 func (x *sqlTx) allFinal(ids []journal.RunID) (bool, error) {
 	for part := range slices.Chunk(ids, lockChunk) {
 		q := x.belowAll(len(part)) + `
@@ -253,9 +251,9 @@ func (x *sqlTx) allFinal(ids []journal.RunID) (bool, error) {
 	return true, nil
 }
 
-// gaveBack reports whether one of the runs, or one below them, gave something
-// back or may have. The database finds the runs that speak of a compensation at
-// all, which are few; the journal judges those. It locks none, as allFinal.
+// gaveBack reports whether one of the runs, or one below them, gave something back
+// or may have. The database finds the runs whose rows speak of a compensation,
+// which are few, and the journal judges those. It locks none.
 func (x *sqlTx) gaveBack(ids []journal.RunID) (bool, error) {
 	has := func(col string) string { // the bytes of the argument are in col
 		if x.s.pg() {

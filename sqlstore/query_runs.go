@@ -11,10 +11,8 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// Query implements backend.Querier: a page by id, read in one snapshot
-// that takes no write lock (on SQLite a write transaction would hold the
-// database's write lock through the whole scan). Labels are read from the
-// label index.
+// Query implements backend.Querier: a page of runs by id, from one snapshot of
+// the database. It locks nothing, so it holds up no write.
 func (b *Backend) Query(ctx context.Context, q backend.RunQuery) (backend.RunPage, error) {
 	var page backend.RunPage
 	err := b.s.read(ctx, laneWork, func(_ context.Context, x *sqlTx) error {
@@ -25,8 +23,8 @@ func (b *Backend) Query(ctx context.Context, q backend.RunQuery) (backend.RunPag
 	return page, err
 }
 
-// query reads a page of matching runs, without a lock and in chunks. only are
-// more conditions on the run row, without arguments.
+// query reads a page of matching runs in chunks, without a lock. only are more
+// conditions on the run row, which take no arguments.
 func (x *sqlTx) query(q backend.RunQuery, only ...string) (backend.RunPage, error) {
 	var page backend.RunPage
 	f := x.s.matching(q, only)
@@ -57,14 +55,15 @@ func (x *sqlTx) query(q backend.RunQuery, only ...string) (backend.RunPage, erro
 	}
 }
 
-// runFilter is what a query reads: the tables, the column of the run's id it
-// goes by, and its conditions with their arguments.
+// runFilter is what a query reads: the tables, the column with the run's id it is
+// ordered by, and the conditions with their arguments.
 type runFilter struct {
 	from, id string
 	where    []string
 	args     []any
 }
 
+// and adds a condition and its arguments.
 func (f *runFilter) and(cond string, args ...any) {
 	f.where, f.args = append(f.where, cond), append(f.args, args...)
 }
@@ -89,10 +88,9 @@ func (s *Store) matching(q backend.RunQuery, only []string) *runFilter {
 	return f
 }
 
-// byLabels adds the labels to f. A query by labels is driven by the label
-// index: the first label's rows, in run order, joined to their runs, so the
-// read never walks the runs that lack it (a plain scan by id did, on SQLite;
-// 6.9). Any other label is one more probe of the index per run found.
+// byLabels adds the labels to f. The read goes by the label index: the rows of
+// the first label, in the order of their runs, so the runs without it cost
+// nothing. Every other label is one more look into the index per run found.
 func (s *Store) byLabels(f *runFilter, labels map[string]string) {
 	for i, k := range slices.Sorted(maps.Keys(labels)) {
 		if i == 0 {
@@ -117,6 +115,7 @@ func (x *sqlTx) readFiltered(f *runFilter, after string, n int) ([]backend.RunRo
 	return queryAll(x, scanRow, q, slices.Concat([]any{after}, f.args, []any{n})...)
 }
 
+// labelsMatch reports whether have has every label of want.
 func labelsMatch(have, want map[string]string) bool {
 	for k, v := range want {
 		if have[k] != v {
@@ -126,7 +125,7 @@ func labelsMatch(have, want map[string]string) bool {
 	return true
 }
 
-// Live implements backend.Lister.
+// Live implements backend.Lister: runs of the version that have not ended, by id.
 func (b *Backend) Live(ctx context.Context, flow string, pin, n int) (out []workflow.RunID, err error) {
 	if n <= 0 {
 		return nil, nil
@@ -138,7 +137,8 @@ func (b *Backend) Live(ctx context.Context, flow string, pin, n int) (out []work
 	return out, err
 }
 
-// Done implements backend.Lister. It sorts every done run of the version.
+// Done implements backend.Lister: the version's done runs, the latest end first.
+// It sorts all of them, so it is for a check before a deploy, not for a page.
 func (b *Backend) Done(ctx context.Context, flow string, pin, n int) (out []workflow.RunID, err error) {
 	if n <= 0 {
 		return nil, nil

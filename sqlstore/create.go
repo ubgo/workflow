@@ -14,14 +14,21 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
+// How a run is created:
+//
+//  1. Its key is looked up. A run that holds the key is the answer of the call,
+//     and for a child the journal decides whether it starts again.
+//  2. The flow's row gives it a version, and the queue and priority it lacks.
+//  3. Its limits are asked when they say SkipWhenFull, and the pauses are read.
+//  4. The journal makes the run, and fill sets what only a backend keeps of it.
+
 // createChunk is how many children of one Spawn one transaction writes.
 const createChunk = 500
 
-// Create implements backend.Backend: every run of the call in one
-// transaction, so a crash leaves all of them or none; except the children of
-// a Spawn (every run has a Parent), which are written createChunk to a
-// transaction, in index order, so a crash between chunks leaves a prefix the
-// repeated Create finds by key and completes.
+// Create implements backend.Backend. A call's runs are written in one
+// transaction, all of them or none. The children of a Spawn are the exception:
+// createChunk to a transaction, in their order, so after a crash in between the
+// repeated call finds the first ones by key and makes the rest.
 func (b *Backend) Create(ctx context.Context, runs ...backend.NewRun) ([]backend.Created, error) {
 	size := len(runs)
 	if size > createChunk && children(runs) {
@@ -55,8 +62,8 @@ func children(runs []backend.NewRun) bool {
 	return true
 }
 
-// createIn writes runs in x: each run as it is made, so a later run of the
-// call finds its key, and no earlier row again until x saves at its end.
+// createIn makes the runs in x. Each is written as it is made, so a later one of
+// the same call finds its key.
 func (b *Backend) createIn(ctx context.Context, x *sqlTx, runs []backend.NewRun) ([]backend.Created, error) {
 	if err := x.lockChildren(runs); err != nil {
 		return nil, err
@@ -77,9 +84,10 @@ func (b *Backend) createIn(ctx context.Context, x *sqlTx, runs []backend.NewRun)
 	return out, nil
 }
 
-// create makes one run, or finds the run its key names. What the start of a
-// child comes to is the journal's decision alone (design 6.2.3): this hands it
-// what it knows, that the start is refused and that the key's run was pruned.
+// create makes one run, or finds the run its key names: ErrKeyConflict when that
+// one has another input. What the start of a child comes to is the journal's
+// decision alone, which hears here that the start is refused or that the key's
+// run was pruned.
 func (b *Backend) create(ctx context.Context, x *sqlTx, nr backend.NewRun) (backend.Created, error) {
 	var pruned *journal.PrunedChild
 	if nr.Key != "" {
@@ -162,9 +170,9 @@ func beginRequest(nr backend.NewRun) journal.BeginRequest {
 	}
 }
 
-// fill sets what a new run keeps beside its journal state: its instance,
-// due time, key kind, source, queue and priority, the pauses that cover
-// it, the limit keys it names, and a first signal.
+// fill sets what a new run keeps beside its journal state: when it is due, what
+// its key means, where it came from, its queue and priority, whether a pause
+// covers it and which limits it names. Then it delivers its first signal.
 func (b *Backend) fill(ctx context.Context, x *sqlTx, nr backend.NewRun, now time.Time) error {
 	st, m := x.runs[nr.ID], x.rows[nr.ID]
 	if nr.Instance != "" {
@@ -200,9 +208,9 @@ func (b *Backend) fill(ctx context.Context, x *sqlTx, nr backend.NewRun, now tim
 	return nil
 }
 
-// byKey finds the run a key names: found is true when the key names one
-// that still holds it (or a pruned kept key), which the create returns.
-// A key no run holds is free: its last run ended and kept nothing.
+// byKey finds and locks the run that holds the start's key. found is false when
+// none does: the last one ended and did not keep it. A pruned run that keeps its
+// key is found too (Pruned). ErrKeyConflict says that the run has another input.
 func (b *Backend) byKey(x *sqlTx, nr backend.NewRun) (backend.Created, bool, error) {
 	var (
 		id, status string
@@ -247,7 +255,8 @@ func (b *Backend) byKey(x *sqlTx, nr backend.NewRun) (backend.Created, bool, err
 	return backend.Created{ID: rid, Existing: true, Status: st.Status}, true, nil
 }
 
-// childAgain is the create of a child whose key names the run id.
+// childAgain is the create of a child whose key names the run id, which is there:
+// the journal starts it again, or answers how it stands.
 func (b *Backend) childAgain(ctx context.Context, x *sqlTx, id workflow.RunID, nr backend.NewRun) (backend.Created, error) {
 	st := x.runs[id]
 	nr.ID = id // its place in a ramp is its own, never that of the id the engine made for a new run
@@ -304,11 +313,10 @@ func created(id workflow.RunID, bg journal.Begun) backend.Created {
 	}
 }
 
-// openStart reads what the start of a root run needs before it is made, on
-// Postgres in two statements in place of four: the pause lock with the
-// database's time, then the pauses that cover the run with whether its id is
-// taken. The second is a statement of its own because a statement sees what
-// was committed when it began: one that waited for the lock would not see the
+// openStart reads what the start of a root run needs, on Postgres in two
+// statements in place of four: the pause lock with the database's time, then the
+// pauses with whether the id is taken. They cannot be one: a statement sees what
+// was committed when it began, so one that waited for the lock would not see the
 // pause it waited for.
 func (x *sqlTx) openStart(nr backend.NewRun) error {
 	s := x.s

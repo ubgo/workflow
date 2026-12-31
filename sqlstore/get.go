@@ -12,7 +12,7 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// Get implements backend.Backend.
+// Get implements backend.Backend: ErrNotFound when no run has the id or the key.
 func (b *Backend) Get(ctx context.Context, ref workflow.RunRef) (r backend.RunRow, err error) {
 	s := b.s
 	err = s.single(ctx, laneWork, func(ctx context.Context, q pooled) error {
@@ -46,7 +46,7 @@ func (b *Backend) get(ctx context.Context, q rowReader, ref workflow.RunRef) (ba
 		h := hashKey(ref.Flow, ref.Key)
 		r, err = one("key_hash = ?", h)
 		if err == nil && r.Status == journal.RunDone && !r.KeepKey && !r.LibraryKey && r.Instance != "" {
-			// An operator holds the done run and its key, while the lease lasts.
+			// A done run has its key only while an operator's lease holds it.
 			var now time.Time
 			if now, err = s.timeOn(ctx, q); err != nil {
 				return backend.RunRow{}, err
