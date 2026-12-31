@@ -7,6 +7,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backendtest"
 	"github.com/ubgo/workflow/memory"
 	wfotel "github.com/ubgo/workflow/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -55,16 +56,8 @@ func onEngine[In, Out any](r *rig, fl workflow.Flow[In, Out], in In, opts ...wor
 	if err := w.Register(fl); err != nil {
 		r.t.Fatal(err)
 	}
-	errc := make(chan error, 1)
-	go func() { errc <- w.Start(ctx) }()
-	defer func() {
-		if err := w.Drain(ctx); err != nil {
-			r.t.Error(err)
-		}
-		if err := <-errc; err != nil {
-			r.t.Error(err)
-		}
-	}()
+	stop := backendtest.StartWorker(r.t, w)
+	defer stop() // the spans and counts are in once it is back
 	h, err := fl.Start(ctx, eng, in, opts...)
 	if err != nil {
 		r.t.Fatal(err)

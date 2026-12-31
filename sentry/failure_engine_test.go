@@ -15,6 +15,7 @@ import (
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/engine/backendtest"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 	"github.com/ubgo/workflow/sentry"
@@ -69,8 +70,7 @@ func TestCancelledWhileRunningIsNoFailure(t *testing.T) {
 			if err := w.Register(fl); err != nil {
 				t.Fatal(err)
 			}
-			done := make(chan error, 1)
-			go func() { done <- w.Start(ctx) }()
+			backendtest.StartWorker(t, w)
 			h, err := fl.Start(ctx, eng, card{})
 			if err != nil {
 				t.Fatal(err)
@@ -94,12 +94,6 @@ func TestCancelledWhileRunningIsNoFailure(t *testing.T) {
 			}
 			if ev := flushed(t, rep, tr); len(ev) != c.events {
 				t.Errorf("%d events, want %d: %v", len(ev), c.events, ev)
-			}
-			if err := w.Drain(ctx); err != nil {
-				t.Fatal(err)
-			}
-			if err := <-done; err != nil {
-				t.Fatal(err)
 			}
 		})
 	}
@@ -129,8 +123,7 @@ func TestEngineResumedFailTwice(t *testing.T) {
 	if err := w.Register(failing); err != nil {
 		t.Fatal(err)
 	}
-	errc := make(chan error, 1)
-	go func() { errc <- w.Start(ctx) }()
+	backendtest.StartWorker(t, w)
 	idle := func() { // all that is due has run, and its notices are told
 		t.Helper()
 		if err := w.Idle(ctx); err != nil {
@@ -160,12 +153,6 @@ func TestEngineResumedFailTwice(t *testing.T) {
 		if e.Tags[sentry.TagStatus] != "failed" {
 			t.Errorf("status tag %q", e.Tags[sentry.TagStatus])
 		}
-	}
-	if err := w.Drain(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := <-errc; err != nil {
-		t.Fatal(err)
 	}
 }
 
@@ -209,8 +196,7 @@ func TestAdmissionFailResumedElsewhere(t *testing.T) {
 	if err := w.Register(admit); err != nil {
 		t.Fatal(err)
 	}
-	errc := make(chan error, 1)
-	go func() { errc <- w.Start(ctx) }()
+	backendtest.StartWorker(t, w)
 	h, err := admit.Start(ctx, eng, card{Number: secret})
 	if err != nil {
 		t.Fatal(err)
@@ -234,12 +220,6 @@ func TestAdmissionFailResumedElsewhere(t *testing.T) {
 	idle(&failed, 2, "failed")
 	if got := len(flushed(t, rep, tr)); got != 2 {
 		t.Fatalf("events %d, want 2: the run failed at admission twice", got)
-	}
-	if err := w.Drain(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := <-errc; err != nil {
-		t.Fatal(err)
 	}
 }
 
@@ -318,8 +298,7 @@ func TestAbandonedBothForms(t *testing.T) {
 	if err := w.Register(hanging); err != nil {
 		t.Fatal(err)
 	}
-	errc := make(chan error, 1)
-	go func() { errc <- w.Start(ctx) }()
+	stop := backendtest.StartWorker(t, w)
 	for { // until the dead node's lease has run out and the other found the run
 		row, err := alive.Get(ctx, h.Ref())
 		if err != nil {
@@ -340,12 +319,7 @@ func TestAbandonedBothForms(t *testing.T) {
 	}
 	// Result returns once the end is saved, and the observer is told after that:
 	// the worker is drained first, so the event is in.
-	if err := w.Drain(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := <-errc; err != nil {
-		t.Fatal(err)
-	}
+	stop()
 	var live *sentrygo.Event
 	for _, e := range flushed(t, rep, tr) {
 		if e.Tags[sentry.TagWhat] == "run" {

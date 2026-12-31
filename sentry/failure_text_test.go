@@ -15,6 +15,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/codec"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backendtest"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 	"github.com/ubgo/workflow/sentry"
@@ -255,8 +256,7 @@ func TestSealedCodecHidesInput(t *testing.T) {
 	if err := w.Register(fl, issuing); err != nil {
 		t.Fatal(err)
 	}
-	errc := make(chan error, 1)
-	go func() { errc <- w.Start(ctx) }()
+	stop := backendtest.StartWorker(t, w)
 	h, err := fl.Start(ctx, eng, card{Number: secret})
 	if err != nil {
 		t.Fatal(err)
@@ -265,12 +265,7 @@ func TestSealedCodecHidesInput(t *testing.T) {
 	if runErr == nil {
 		t.Fatal("the flow did not fail")
 	}
-	if err := w.Drain(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := <-errc; err != nil {
-		t.Fatal(err)
-	}
+	stop()
 	ev := flushed(t, rep, tr)
 	tries := 0
 	for _, e := range ev {

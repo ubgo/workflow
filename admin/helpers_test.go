@@ -11,6 +11,7 @@ import (
 	"github.com/ubgo/workflow/admin"
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backendtest"
 	"github.com/ubgo/workflow/memory"
 )
 
@@ -101,23 +102,7 @@ func (wd *world) serve(defs ...workflow.Definition) *engine.Engine {
 			wd.t.Fatal(err)
 		}
 	}
-	ctx, cancel := context.WithCancel(wd.ctx)
-	done := make(chan error, 1)
-	go func() { done <- w.Start(ctx) }()
-	wd.eng, wd.w = eng, w
-	wd.stop = func() {
-		if err := w.Drain(wd.ctx); err != nil {
-			wd.t.Error(err)
-		}
-		cancel()
-		<-done
-	}
-	wd.t.Cleanup(func() {
-		if wd.stop != nil {
-			wd.stop()
-			wd.stop = nil
-		}
-	})
+	wd.eng, wd.w, wd.stop = eng, w, backendtest.StartWorker(wd.t, w)
 	return eng
 }
 
