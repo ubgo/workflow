@@ -312,12 +312,13 @@ func (p *pass) olderWork(r journal.Record, byChild bool) string {
 	return " sent it" + how + " and got no answer"
 }
 
-// hasRequested reports whether this attempt made the request, at whichever place.
+// hasRequested reports whether a call of this attempt made the request, at whichever place,
+// and answers for it: one that only looked, or did not read its key, does not.
 func (p *pass) hasRequested(request string) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, r := range p.history.recs {
-		if r.Request == request {
+		if r.Request == request && r.SpeaksForKey() {
 			return true
 		}
 	}
@@ -493,6 +494,7 @@ func (p *pass) tooLate(r *journal.Record, policy RetryPolicy, now time.Time) (sa
 		last = p.save(Snooze(0)) // a snooze is not kept in r.Err, which is an earlier try's
 	}
 	if saved = p.codes.tooLateError("call", cut, last); no {
+		r.KeyUse = keyUseAfter(*r, false) // the code may have made it Keyed since the last try
 		saved = p.besideOlderWork(*r, saved)
 	}
 	return saved, no, true

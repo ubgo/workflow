@@ -106,3 +106,49 @@ func TestARefusedChargeOfAnotherAmountIsNoPlainNo(t *testing.T) {
 		}
 	}
 }
+
+// Attempt 1 charges 5 and then 10. In attempt 2 the first call asks for 10, and the second,
+// at the place of the 10, asks for 20 and is refused. When the first call sent the key of
+// the 10 it speaks for them, and the no is a plain one. When it only looked, it says
+// nothing of them.
+func TestACallThatOnlyLooksDoesNotSpeakForTheChargeOfAnotherPlace(t *testing.T) {
+	for name, looks := range map[string]bool{"it charges": false, "it only looks": true} {
+		t.Run(name, func(t *testing.T) {
+			st, amounts := journal.NewMemoryJournal(), []string{"5", "10"}
+			var heard error
+			bank := keyedAct("bank", func(ctx context.Context, amount string) (string, error) {
+				_ = callKey(ctx)
+				if amount == "20" {
+					return "", errNo
+				}
+				return "charged", nil
+			})
+			fl := workflow.Define("order", func(ctx workflow.Ctx, _ string) (string, error) {
+				for i, a := range amounts {
+					var opts []workflow.CallOption
+					if looks && i == 0 && a == "10" {
+						opts = append(opts, workflow.ReadOnly())
+					}
+					if _, heard = workflow.Do(ctx, "charge", bank, a, opts...); heard != nil {
+						return "", heard
+					}
+				}
+				return "", errLost
+			})
+			run := func(more ...workflow.InlineOption) {
+				if _, err := workflow.RunInline(bg, fl, "o", append(more, workflow.Store(st), workflow.RunIDOf("r"))...); err == nil {
+					t.Fatal("setting: each attempt fails")
+				}
+			}
+			run()
+			amounts = []string{"10", "20"}
+			run(workflow.ResetFrom("charge#0"))
+			if heard == nil || !strings.HasPrefix(heard.Error(), "charge#1") {
+				t.Fatalf("setting: the 20 are refused at the place of the 10: %v", heard)
+			}
+			if got := workflow.IsPermanent(heard); got == looks {
+				t.Errorf("the flow hears a plain no: %v: %v", got, heard)
+			}
+		})
+	}
+}

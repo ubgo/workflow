@@ -2,6 +2,7 @@ package contracttest
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -39,5 +40,46 @@ func TestAnUnsentCallThatComesTooLateSentNothing(t *testing.T) {
 	}
 	if got, want := workflow.IsPermanent(lateErr), workflow.IsPermanent(onceErr); got != want {
 		t.Errorf("the run that came too late ends permanent %v, and with one try %v: %v", got, want, lateErr)
+	}
+}
+
+// sealsLater is a codec that cannot take d's input the first time.
+type sealsLater struct {
+	unsealable
+	tried *bool
+}
+
+func (c sealsLater) Marshal(ctx context.Context, i workflow.CodecInfo, v any) ([]byte, error) {
+	if i.Key == "d#0" && i.Payload == journal.PayloadInput && !*c.tried {
+		*c.tried = true
+		return c.unsealable.Marshal(ctx, i, v)
+	}
+	return json.Marshal(v)
+}
+
+// The first try could not be sealed, and a deploy makes the action Keyed. The second try is
+// sealed, and a hook holds it until its policy's Until is over. Nothing was sent, so the
+// record must not speak for the key, which an earlier attempt may have sent.
+func TestAnUnsentCallThatBecameKeyedDoesNotSpeakForItsKey(t *testing.T) {
+	ck, tried, ran := clock.NewFake(startOf2026), false, 0
+	fl := bodyFlow(func(c workflow.Ctx) (string, error) {
+		act := tryAct(tried, func(context.Context) (string, error) { ran++; return "", nil })
+		return workflow.Do(c, "d", act, "x", workflow.Retry(workflow.RetryPolicy{Until: time.Minute, Initial: time.Second}))
+	})
+	hold := workflow.Hook(workflow.Hooks{Before: func(ctx context.Context, _ workflow.CallInfo) context.Context { ck.Advance(time.Hour); return ctx }})
+	r := runOn(journal.WithCodec(journal.NewMemoryJournal(), sealsLater{tried: &tried}), fl, workflow.Clock(ck), hold, workflow.Observe(func(e workflow.Observed) {
+		if e.Record.Status == journal.StatusRetry {
+			ck.Advance(2 * time.Second)
+		}
+	}))
+	if ran != 0 || len(r.view.Records) != 1 || r.view.Records[0].Status != journal.StatusFailed {
+		t.Fatalf("setting: ran %d times, %+v, %v", ran, r.view.Records, r.err)
+	}
+	rec := r.view.Records[0]
+	if !rec.Keyed || rec.Request == "" {
+		t.Fatalf("setting: the second try was sealed, and its action is Keyed: %+v", rec)
+	}
+	if !rec.Definite || rec.SpeaksForKey() {
+		t.Errorf("nothing was sent: definite %v, and it speaks for its key: %v", rec.Definite, rec.SpeaksForKey())
 	}
 }
