@@ -1,6 +1,3 @@
-// Package recordertest proves a recorder.Store: run StoreSuite against a
-// fresh store and every rule the Recorder and the Reconciler rely on is
-// checked.
 package recordertest
 
 import (
@@ -16,7 +13,8 @@ import (
 	"github.com/ubgo/workflow/recorder"
 )
 
-// StoreSuite runs every store case, each on a store newStore makes.
+// StoreSuite runs every case, as a subtest with a name of its own, each on a
+// store newStore makes: an empty one, that no other case writes to.
 func StoreSuite(t *testing.T, newStore func(t *testing.T) recorder.Store) {
 	cases := []struct {
 		name string
