@@ -15,18 +15,22 @@ import (
 // flowRow is what the backend keeps about one flow: the nodes that serve it,
 // its version setting and the defaults of each version.
 type flowRow struct {
-	mode       string // "fleet" (the default) or "set"; see newFlowRow
-	current    int
-	ramp       int
-	rampPct    int
-	rev        int64
+	mode    string // "fleet" (the default) or "set"; see newFlowRow
+	current int    // the version of a new run that names none; 0: none yet
+	ramp    int    // the version some of them get instead; 0: none
+	rampPct int    // how many of a hundred
+	rev     int64  // counts the changes of the setting
+	log     []backend.VersionChange
+
 	nodes      map[string]*nodeRow
-	defaults   map[int]backend.ServedVersion
-	since      map[int]time.Time // when the worker whose defaults a version keeps started
-	liveWithin time.Duration
-	log        []backend.VersionChange
+	liveWithin time.Duration // how long after it was last seen a node counts as live; 0: always
+
+	defaults map[int]backend.ServedVersion // by version
+	since    map[int]time.Time             // when the worker whose defaults a version keeps started
 }
 
+// nodeRow is a node on a flow's row: when it was last seen, by the backend's
+// clock, and what it serves of the flow.
 type nodeRow struct {
 	seen time.Time
 	flow backend.ServedFlow
@@ -104,6 +108,7 @@ func (row *flowRow) serving(now time.Time) []backend.ServedFlow {
 	return out
 }
 
+// live reports whether a node of the row was seen within the flow's window.
 func (row *flowRow) live(n *nodeRow, now time.Time) bool {
 	return backend.LiveNode(n.seen, now, row.liveWithin)
 }
@@ -122,7 +127,9 @@ func (b *Backend) seen(flow, node string) {
 	}
 }
 
-// FlowVersion implements backend.FlowVersioner.
+// FlowVersion implements backend.FlowVersioner: it reads a flow's version
+// setting or, with Change, writes it. A Change under a Rev that is not the
+// row's is ErrLeaseLost: read again, and decide again.
 func (b *Backend) FlowVersion(_ context.Context, op backend.FlowVersionOp) (backend.FlowVersions, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -140,7 +147,7 @@ func (b *Backend) FlowVersion(_ context.Context, op backend.FlowVersionOp) (back
 		row.mode, row.ramp, row.rampPct = string(op.Mode), op.Ramp, op.RampPct
 		if op.Mode != "fleet" {
 			row.current = op.Current
-		} else if v := backend.FleetVersion(row.serving(b.clock.Now())); v != 0 { // no version every live node serves: it stays (4.9 point 7)
+		} else if v := backend.FleetVersion(row.serving(b.clock.Now())); v != 0 { // 0: the nodes share none, and it stays
 			row.current = v
 		}
 		row.rev++
@@ -156,6 +163,7 @@ func (b *Backend) FlowVersion(_ context.Context, op backend.FlowVersionOp) (back
 	return b.versionsOf(op.Flow, row), nil
 }
 
+// versionsOf is the answer of FlowVersion, with the nodes that are live now.
 func (b *Backend) versionsOf(flow string, row *flowRow) backend.FlowVersions {
 	out := backend.FlowVersions{
 		Flow:    flow,
@@ -181,7 +189,9 @@ func (b *Backend) versionsOf(flow string, row *flowRow) backend.FlowVersions {
 	return out
 }
 
-// Versions implements backend.Backend.
+// Versions implements backend.Backend: for each flow and pinned version, in
+// that order, how many runs have not ended, and whether a live node serves the
+// version.
 func (b *Backend) Versions(context.Context) ([]backend.VersionCount, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -236,7 +246,8 @@ func (b *Backend) served(flow string, pin int, now time.Time) bool {
 	return false
 }
 
-// Live implements backend.Lister.
+// Live implements backend.Lister: the first n runs, by run id, of a flow's
+// version that have not ended.
 func (b *Backend) Live(_ context.Context, flow string, pin, n int) ([]workflow.RunID, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -253,7 +264,8 @@ func (b *Backend) Live(_ context.Context, flow string, pin, n int) ([]workflow.R
 	return out, nil
 }
 
-// Done implements backend.Lister.
+// Done implements backend.Lister: up to n done runs of a flow's version, the
+// last ended first.
 func (b *Backend) Done(_ context.Context, flow string, pin, n int) ([]workflow.RunID, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -269,7 +281,8 @@ func (b *Backend) Done(_ context.Context, flow string, pin, n int) ([]workflow.R
 	return out[:min(len(out), max(n, 0))], nil
 }
 
-// Heartbeat implements backend.NodeKeeper.
+// Heartbeat implements backend.NodeKeeper: it notes that the node lives and
+// what it serves. The current version of a flow moves only at the next claim.
 func (b *Backend) Heartbeat(_ context.Context, n backend.NodeInfo) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -285,7 +298,8 @@ func (b *Backend) Heartbeat(_ context.Context, n backend.NodeInfo) error {
 	return nil
 }
 
-// Leave implements backend.NodeKeeper.
+// Leave implements backend.NodeKeeper: it forgets a node, which then holds no
+// flow's version back. An unknown one is no error.
 func (b *Backend) Leave(_ context.Context, node string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -295,7 +309,8 @@ func (b *Backend) Leave(_ context.Context, node string) error {
 	return nil
 }
 
-// Nodes implements backend.NodeKeeper.
+// Nodes implements backend.NodeKeeper: the nodes seen within the window, by
+// name, each with the flows it was seen on.
 func (b *Backend) Nodes(_ context.Context, within time.Duration) ([]backend.NodeInfo, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()

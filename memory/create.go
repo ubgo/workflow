@@ -10,7 +10,11 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// Create implements backend.Backend: every run of the call, or none.
+// Create implements backend.Backend: it makes every run of the call, or, when
+// one is refused, none. A key that a run holds already answers that run
+// (Created.Existing), or ErrKeyConflict when it was started with another
+// input. A run that names no version, of a flow that no worker has served yet,
+// is ErrUnsupported; a full limit with SkipWhenFull is workflow.ErrSkipped.
 func (b *Backend) Create(ctx context.Context, runs ...backend.NewRun) ([]backend.Created, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -247,12 +251,12 @@ func (b *Backend) pinFor(nr backend.NewRun) (int, error) {
 	return f.versionFor(nr.ID), nil
 }
 
-// rowDefaults gives a run pinned by the flow row (Version 0: a Ref start or
-// a schedule tick), or by a Ref that names a version, the defaults the row keeps for the version it is pinned
-// to: the default queue and priority when the start names none. A Ref start
-// of a version whose limits SkipWhenFull is refused, since only a host with
-// the body can judge it; a library start (a tick) queues and is admitted at
-// its first claim.
+// rowDefaults gives a run pinned by the flow row (Version 0: a Ref start or a
+// schedule tick), or by a Ref that names a version, the defaults the row keeps
+// for the version it is pinned to: the queue and the priority, where the start
+// names none. A Ref start of a version whose limits SkipWhenFull is refused,
+// since only a host with the body can judge it; a library start (a tick)
+// queues and is admitted at its first claim.
 func (b *Backend) rowDefaults(nr backend.NewRun, version int) (backend.NewRun, error) {
 	f := b.flows[nr.Flow]
 	if f == nil { // no worker has served the flow: a Ref may name a version all the same

@@ -6,17 +6,19 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// Inline returns a journal.InlineStore over the backend's own runs: the same
-// journal.Store and run map the Backend writes, behind the same lock. Runs
-// begun through it are run by workflow.RunInline, not claimed by a worker;
-// it exists so the flow conformance suites run on this backend's journal.
+// Inline returns the store that workflow.RunInline takes (workflow.Store),
+// over the runs of this backend and behind the same lock: a run made through
+// it can be read with Get, View and Query. RunInline runs it, in the call.
+// Give such a run no worker as well: one that a call left waiting or queued is
+// open to a worker's claims.
 func (b *Backend) Inline() journal.InlineStore { return inlineStore{b} }
 
 // inlineStore takes the Journal and View of the Backend and adds the lock
 // of a pass run inline: Begin and Settle are the journal.Store's own.
 type inlineStore struct{ *Backend }
 
-// Begin implements journal.RunLock.
+// Begin implements journal.RunLock: it takes a run for a pass in this process,
+// or for an operator.
 func (s inlineStore) Begin(ctx context.Context, req journal.BeginRequest) (journal.Begun, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -27,7 +29,8 @@ func (s inlineStore) Begin(ctx context.Context, req journal.BeginRequest) (journ
 	return clone(bg), err
 }
 
-// Settle implements journal.RunLock.
+// Settle implements journal.RunLock: the end of a pass, by the journal's rules
+// alone. Limit slots and leases are an engine's.
 func (s inlineStore) Settle(ctx context.Context, lease journal.Lease, set journal.Settlement) ([]journal.Change, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

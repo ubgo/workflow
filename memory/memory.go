@@ -15,37 +15,53 @@ import (
 type Backend struct {
 	clock clock.Clock
 
-	mu     sync.Mutex
-	runs   map[workflow.RunID]*journal.RunState
-	meta   map[workflow.RunID]*meta
-	keys   map[string]workflow.RunID    // flow and key: the run that holds the key
-	pruned map[workflow.RunID]prunedRun // the kept keys' runs that are gone
-	lent   map[string]workflow.RunID    // by key: a run an operator holds, whose key it has only while that lease lasts
+	mu    sync.Mutex // held by every exported method; the others expect it held
+	store *journal.Store
+	runs  map[workflow.RunID]*journal.RunState
+	meta  map[workflow.RunID]*meta // one for each run of runs
+
+	// keys has, by keyOf, the last run a key named: whether that run still holds
+	// the key is for holder to say.
+	keys map[string]workflow.RunID
+	// pruned has the runs that are gone and whose key is kept.
+	pruned map[workflow.RunID]prunedRun
+	// lent has, by keyOf, a run an operator holds: it has its key back only while
+	// that lease lasts.
+	lent map[string]workflow.RunID
+
 	flows  map[string]*flowRow
 	limits map[string]*limitRow
 	paused map[backend.PauseTarget]bool
-	sched  map[string]*backend.ScheduleRow
-	store  *journal.Store        // over this table; every call holds mu
-	groups map[groupID]*groupRow // WithGroupEnds: the groups kept apart; nil: in the parents
+	sched  map[string]*backend.ScheduleRow // by keyOf
+
+	// groups has the groups kept apart from their parents (WithGroupEnds); nil
+	// when the parents keep them.
+	groups map[groupID]*groupRow
 
 	made    int64                   // the runs made so far
 	touched map[workflow.RunID]bool // the runs the current write of the store reads or changes
-	undo    *undoLog                // a Create of several runs: what it found
+	undo    *undoLog                // what a Create of several runs found; nil outside one
 }
 
-// Option is an option of New.
+// Option is a setting of New: WithClock or WithGroupEnds.
 type Option interface{ memoryOpt(*Backend) }
 
+// optionFunc makes an Option of a function.
 type optionFunc func(*Backend)
 
 func (f optionFunc) memoryOpt(b *Backend) { f(b) }
 
-// WithClock sets the backend's clock; the default is the wall clock.
+// WithClock sets the clock that lease ends, due times and every time the
+// backend writes come from; the default is the wall clock. Give a test a
+// clock.Fake, so a lease or a delay ends when the test says so, and give the
+// engine the same one. It must not be nil.
 func WithClock(c clock.Clock) Option {
 	return optionFunc(func(b *Backend) { b.clock = c })
 }
 
-// New returns an empty backend. A nil option is passed over.
+// New returns an empty backend. Two backends share nothing: a run is known
+// only to the one it was started on, so the engine that starts runs and the
+// one that works on them need the same Backend. A nil option is passed over.
 func New(opts ...Option) *Backend {
 	b := &Backend{
 		clock:   clock.Real{},
@@ -73,10 +89,13 @@ func New(opts ...Option) *Backend {
 	return b
 }
 
-// Now implements backend.Backend.
+// Now implements backend.Backend: the time of the clock New was given. It
+// never fails.
 func (b *Backend) Now(context.Context) (time.Time, error) { return b.clock.Now(), nil }
 
-// Snapshot implements journal.Journal.
+// Snapshot implements journal.Journal: the current records of a run, its kept
+// signals and its decline counts. A run that is not there, or is pruned, is
+// ErrNotFound.
 func (b *Backend) Snapshot(ctx context.Context, run workflow.RunID) (journal.Snapshot, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -84,7 +103,9 @@ func (b *Backend) Snapshot(ctx context.Context, run workflow.RunID) (journal.Sna
 	return clone(s), err
 }
 
-// Put implements journal.Journal.
+// Put implements journal.Journal: it saves the records of a pass, all or none.
+// Under any lease but the run's current one it is ErrLeaseLost and saves
+// nothing.
 func (b *Backend) Put(ctx context.Context, run workflow.RunID, lease journal.Lease, recs ...journal.Record) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -94,8 +115,10 @@ func (b *Backend) Put(ctx context.Context, run workflow.RunID, lease journal.Lea
 	return b.store.Put(ctx, run, lease, clone(recs)...)
 }
 
-// Reset implements journal.Journal: it ends the operator lease, and the run
-// wins its limit slots again at its next claim.
+// Reset implements journal.Journal: it starts the next attempt of a run an
+// operator holds (AcquireForOperator). It ends the operator's lease, and the
+// run wins its limit slots again at its next claim. An error means that
+// nothing changed; ErrLeaseLost: the operator's time was up.
 func (b *Backend) Reset(ctx context.Context, run workflow.RunID, lease journal.Lease, req journal.ResetRequest) ([]journal.Change, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -114,7 +137,9 @@ func (b *Backend) Reset(ctx context.Context, run workflow.RunID, lease journal.L
 	return clone(cs), nil
 }
 
-// Deliver implements journal.Journal.
+// Deliver implements journal.Journal: it keeps a signal and wakes the run. A
+// signal without a time gets the backend's. It needs no lease. A run that has
+// ended takes no signal of a caller (ErrRunEnded).
 func (b *Backend) Deliver(ctx context.Context, run workflow.RunID, sig journal.Record) ([]journal.Change, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -125,7 +150,8 @@ func (b *Backend) Deliver(ctx context.Context, run workflow.RunID, sig journal.R
 	return clone(cs), err
 }
 
-// Input implements journal.Journal.
+// Input implements journal.Journal: the saved input of one record of the run's
+// current attempt; ErrNotFound without the run or the record.
 func (b *Backend) Input(ctx context.Context, run workflow.RunID, key string) ([]byte, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -133,7 +159,8 @@ func (b *Backend) Input(ctx context.Context, run workflow.RunID, key string) ([]
 	return clone(in), err
 }
 
-// View implements backend.Viewer.
+// View implements backend.Viewer: a whole run with its history, to show it or
+// to test what it did. A pruned run is ErrNotFound.
 func (b *Backend) View(ctx context.Context, run workflow.RunID) (journal.View, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -141,8 +168,10 @@ func (b *Backend) View(ctx context.Context, run workflow.RunID) (journal.View, e
 	return clone(v), err
 }
 
-// Has implements backend.Abilities: every optional ability this package has,
-// and the reserved fields it keeps.
+// Has implements backend.Abilities. The backend has every ability whose
+// methods it has, and keeps the fields that have no method: a run's queue,
+// priority and labels. It has neither a transaction (CapTx) nor a notifier
+// (CapNotify).
 func (b *Backend) Has(c backend.Capability) bool {
 	switch c {
 	case backend.CapQueue, backend.CapPriority, backend.CapLabels:
@@ -151,16 +180,26 @@ func (b *Backend) Has(c backend.Capability) bool {
 	return backend.Implements(b, c)
 }
 
+// What the types of this package implement. A method that no longer fits its
+// interface would turn an ability off without a word, so each is named here.
 var (
 	_ backend.Backend       = (*Backend)(nil)
+	_ backend.Abilities     = (*Backend)(nil)
+	_ backend.FeatureLister = (*Backend)(nil)
 	_ backend.Lister        = (*Backend)(nil)
 	_ backend.Mover         = (*Backend)(nil)
-	_ backend.Viewer        = (*Backend)(nil)
-	_ backend.Limiter       = (*Backend)(nil)
-	_ backend.Scheduler     = (*Backend)(nil)
-	_ backend.Pauser        = (*Backend)(nil)
-	_ backend.Querier       = (*Backend)(nil)
-	_ backend.FlowVersioner = (*Backend)(nil)
 	_ backend.BulkMover     = (*Backend)(nil)
+	_ backend.Viewer        = (*Backend)(nil)
+	_ backend.Querier       = (*Backend)(nil)
+	_ backend.NodeKeeper    = (*Backend)(nil)
+	_ backend.FlowVersioner = (*Backend)(nil)
+	_ backend.Limiter       = (*Backend)(nil)
+	_ backend.Pauser        = (*Backend)(nil)
 	_ backend.Pruner        = (*Backend)(nil)
+	_ backend.Scheduler     = (*Backend)(nil)
+
+	_ journal.InlineStore = inlineStore{}
+	_ journal.Table       = table{}
+	_ journal.Tx          = table{}
+	_ journal.GroupTx     = groupTable{}
 )

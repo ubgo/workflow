@@ -35,7 +35,7 @@ func onMemory() journaltest.Harness {
 }
 
 // The suites again with a group's ends kept apart (journal.GroupTx), the
-// path a SQL backend takes (design 6.13).
+// path a SQL backend takes.
 func onGroupEnds() journaltest.Harness {
 	return journaltest.Harness{New: func(*testing.T) journal.InlineStore { return memory.New(memory.WithGroupEnds()).Inline() }}
 }
@@ -49,7 +49,7 @@ func TestJournalWithGroupEnds(t *testing.T)  { journaltest.JournalSuite(t, onGro
 func TestInteractWithGroupEnds(t *testing.T) { journaltest.InteractSuite(t, onGroupEnds()) }
 
 // A story whose pass dies after a reset needs the store to forget the holds
-// of the dead process, as the reference store does (seed found 2026-12-28).
+// of the dead process, as the reference store does. The seed tells such a story.
 func TestInteractForgetsDeadPasses(t *testing.T) {
 	t.Setenv(journaltest.InteractEnv, "") // one story, not a timed search
 	t.Setenv(journaltest.InteractSeedEnv, "13173256687730385024")
@@ -57,15 +57,15 @@ func TestInteractForgetsDeadPasses(t *testing.T) {
 }
 
 // A refusal offered a reset that was refused as well: it was allowed only with
-// the KeepDone of the request before, and did not say so (seed found
-// 2026-12-30, in an hour's search).
+// the KeepDone of the request before, and did not say so. The seed tells such a
+// story.
 func TestInteractWayOnThatNeedsKeepDone(t *testing.T) {
 	t.Setenv(journaltest.InteractEnv, "1ms")
 	t.Setenv(journaltest.InteractSeedEnv, "8869887021806015889")
 	journaltest.InteractSuite(t, onMemory())
 }
 
-// TestInvariants runs the randomised invariant test (C14) on memory; set
+// TestInvariants runs the randomised invariant test on memory; set
 // WF_INVARIANT_FOR to run it longer.
 func TestInvariants(t *testing.T) {
 	backendtest.Invariants(t, backendtest.Harness{New: func(t *testing.T, c clock.Clock) backend.Backend {

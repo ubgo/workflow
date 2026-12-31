@@ -12,7 +12,10 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// PutSchedule implements backend.Scheduler.
+// PutSchedule implements backend.Scheduler: it writes a schedule as code
+// declares it, or as an operator changes it. A lower Revision than the row's
+// writes nothing, and is no error; the same one with another declaration is
+// ErrMisuse: raise the Revision.
 func (b *Backend) PutSchedule(_ context.Context, row backend.ScheduleRow, byOperator bool) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -42,7 +45,8 @@ func (b *Backend) PutSchedule(_ context.Context, row backend.ScheduleRow, byOper
 	return nil
 }
 
-// DeleteSchedule implements backend.Scheduler.
+// DeleteSchedule implements backend.Scheduler; an unknown schedule is
+// ErrNotFound. Code that declares it puts it back when it starts.
 func (b *Backend) DeleteSchedule(_ context.Context, flow, name string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -53,13 +57,16 @@ func (b *Backend) DeleteSchedule(_ context.Context, flow, name string) error {
 	return nil
 }
 
-// ListSchedules implements backend.Scheduler.
+// ListSchedules implements backend.Scheduler: every schedule, by flow and
+// name.
 func (b *Backend) ListSchedules(context.Context) ([]backend.ScheduleRow, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.schedules(func(*backend.ScheduleRow) bool { return true }, -1), nil
 }
 
+// schedules are the first n schedules that keep takes, by flow and name; a
+// negative n: all.
 func (b *Backend) schedules(keep func(*backend.ScheduleRow) bool, n int) []backend.ScheduleRow {
 	var out []backend.ScheduleRow
 	for _, r := range b.sched {
@@ -76,7 +83,8 @@ func (b *Backend) schedules(keep func(*backend.ScheduleRow) bool, n int) []backe
 	return out
 }
 
-// FireDue implements backend.Scheduler.
+// FireDue implements backend.Scheduler: up to n schedules that are due and not
+// paused. It moves none: Advance does.
 func (b *Backend) FireDue(_ context.Context, n int) ([]backend.ScheduleRow, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -85,7 +93,9 @@ func (b *Backend) FireDue(_ context.Context, n int) ([]backend.ScheduleRow, erro
 	return b.schedules(due, n), nil
 }
 
-// Advance implements backend.Scheduler.
+// Advance implements backend.Scheduler: it moves a schedule's next fire time
+// from prev to next. false means that another caller moved it first, or that
+// it is gone.
 func (b *Backend) Advance(_ context.Context, flow, name string, prev, next, tick time.Time, run workflow.RunID) (bool, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -100,7 +110,9 @@ func (b *Backend) Advance(_ context.Context, flow, name string, prev, next, tick
 	return true, nil
 }
 
-// SetSchedulePaused implements backend.Scheduler.
+// SetSchedulePaused implements backend.Scheduler: it stops the ticks of a
+// schedule or lets them go on; an unknown one is ErrNotFound. The next fire
+// time stays, so a schedule let go on after it may be due at once.
 func (b *Backend) SetSchedulePaused(_ context.Context, flow, name string, paused bool) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()

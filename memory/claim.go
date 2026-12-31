@@ -11,7 +11,10 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// Claim implements backend.Backend.
+// Claim implements backend.Backend: it notes what the node serves, ends the
+// cancelled runs of dead workers, and leases up to Max due runs to the node,
+// the highest priority first. Runs answered with an error were leased before
+// it: the caller has them, to run or to give back.
 func (b *Backend) Claim(ctx context.Context, req backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -40,7 +43,7 @@ func (b *Backend) Claim(ctx context.Context, req backend.ClaimRequest) ([]backen
 	return out, clone(changes), nil
 }
 
-// maxDead is how many dead workers' cancelled runs one claim ends (design 6.5).
+// maxDead is how many dead workers' cancelled runs one claim ends.
 const maxDead = 16
 
 // endDead ends every run that was asked to cancel and whose worker died before

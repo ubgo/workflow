@@ -10,26 +10,34 @@ import (
 
 // meta is what the backend keeps about a run beside its journal state.
 type meta struct {
-	seq      int64 // how many runs were made before it, and it
-	leaseEnd time.Time
-	node     string
-	keepKey  bool
-	library  bool
+	seq      int64          // its place among the runs in the order they were made, from 1
+	leaseEnd time.Time      // when the lease of its pass or its operator ends; zero: it has none that ends
+	node     string         // the node of its last claim
+	keepKey  bool           // the author's key names it for good
+	library  bool           // the library made its key, which it keeps for good
 	madeBy   workflow.RunID // whose call or body made it
 	keyUntil time.Time      // the end of that run, once it is pruned: the key lives as long after it
-	source   string
-	tick     time.Time
+	source   string         // who started it
+	tick     time.Time      // the schedule tick that started it
 	queue    string
 	priority int
+
+	// The limit keys it names, and the version and the generation they come from.
+	// namedGen is 0 after a Move: the new version may name others.
 	limits   []journal.LimitKey
-	namedPin int                // the version and the generation limits come from;
-	namedGen int                // 0 after a Move: the new version may name others
+	namedPin int
+	namedGen int
 	reserved []journal.LimitKey // the library's own slots it was created with
-	held     map[string]bool    // the limit keys whose slot the run holds
-	blocked  string             // a full key it waits for
-	offered  string             // the key a claim took it for a free slot of, until its admission
-	recheck  time.Time          // when a blocked run is claimed again anyway (Admission.RecheckAt)
-	outside  int                // the HeldOutside count of the blocked key at its refusal
+	held     map[string]bool    // the limit keys whose slot it holds
+
+	// blocked is the full key it waits for, "" for none. recheck is when it is
+	// claimed again anyway (Admission.RecheckAt; zero: never), and outside the
+	// HeldOutside count of the key at its refusal, which only an admission reads
+	// again.
+	blocked string
+	recheck time.Time
+	outside int
+	offered string // the key a claim took it for a free slot of, until its admission
 }
 
 // row is a run's RunRow, for a caller to keep.

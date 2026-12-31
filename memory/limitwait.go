@@ -13,12 +13,12 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// waiters returns the question what the key a run was refused for does to it:
-// whether the claim passes over it, since the key offers it no free slot and its
-// time to ask again has not come, and, when that time has come, since when it may
-// ask. outside is the HeldOutside count of its refusal, which only its RecheckAt
-// reads again. The offers of a key are worked out once, however many runs wait for
-// it, so the question is good for one call under one lock.
+// waiters returns a function that says what the full key a run waits for does
+// to it. waits: the claim passes over the run, since the key offers it no free
+// slot and its time to ask again has not come. asks: since when it may ask
+// again, once that time has come. The function works out the offers of a key
+// once, however many runs wait for it, so it is good for one call under one
+// lock.
 func (b *Backend) waiters(now time.Time) func(workflow.RunID) (waits bool, asks time.Time) {
 	offers := map[string]map[workflow.RunID]bool{}
 	return func(id workflow.RunID) (bool, time.Time) {
@@ -101,12 +101,12 @@ func (b *Backend) claimOrder(x, y *journal.RunState) int {
 	return cmp.Or(cmp.Compare(my.priority, mx.priority), x.DueAt.Compare(y.DueAt), cmp.Compare(mx.seq, my.seq))
 }
 
-// refusedHolder reports whether any run that holds a slot of the key was itself
-// refused for another key and waits. A run refused for such a key gives back
-// every slot it holds (design 6.8): the last refusal that would close a circle
-// of runs that wait for each other always meets one, so no circle closes. Any
-// holder, not all: with a cap above 1 a circle runs through one of several. A
-// holder that sleeps is not refused; the question comes when it wakes.
+// refusedHolder reports whether any run that holds a slot of the key was
+// itself refused for another key and waits. A run refused for such a key gives
+// back every slot it holds: the last refusal that would close a circle of runs
+// that wait for each other always meets one, so no circle closes. Any holder,
+// not all: with a cap above 1 a circle runs through one of several. A holder
+// that sleeps is not refused; the question comes when it wakes.
 func (b *Backend) refusedHolder(key string) bool {
 	for id, m := range b.meta {
 		if m.held[key] && m.blocked != "" && b.runs[id].Status == journal.RunQueued {
@@ -116,14 +116,14 @@ func (b *Backend) refusedHolder(key string) bool {
 	return false
 }
 
-// waitToo makes every run beside the refused one (the same queue, needs, flow,
-// version and priority: where the next claim looks) that would be refused for
-// the same full key wait for it too, so a long backlog of one key does not go
-// through the claim run by run before a run of another key gets there (design 6.8). A run that
-// holds a slot is left alone: only its own admission says what it gives back.
-// So is one refused for another key, which a free slot of that key may have
-// just made due. And so is one whose version or generation changed since
-// its keys were noted: they may be others now.
+// waitToo makes the runs beside a refused one wait for the same full key too,
+// when they would be refused for it as well: those of its claimGroup and
+// priority, where the next claim looks. So a long backlog of one key does not
+// go through the claim run by run before a run of another key gets there. A
+// run that holds a slot is left alone: only its own admission says what it
+// gives back. So is one refused for another key, which a free slot of that key
+// may have just made due, and one whose noted keys may be others now
+// (keysStillHold).
 func (b *Backend) waitToo(key string, run *journal.RunState, refused *meta, offers map[workflow.RunID]bool) {
 	now := b.clock.Now()
 	group := b.groupOf(run)
@@ -169,7 +169,9 @@ func (m *meta) mayAskAgain(now time.Time) bool {
 // the run names may have changed since, and only an admission can say.
 func (m *meta) unblock() { m.blocked, m.recheck, m.outside = "", time.Time{}, 0 }
 
-// Waiters implements backend.Limiter: the keys in text order.
+// Waiters implements backend.Limiter: the first waiting run of each of up to n
+// full keys. The keys come in text order, from the one after after; "" starts
+// at the first.
 func (b *Backend) Waiters(_ context.Context, after string, n int) ([]backend.RunRow, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()

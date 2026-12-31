@@ -8,9 +8,10 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// WithGroupEnds keeps the ends of a Spawn's group apart from the parent's
-// state, through journal.GroupTx, the way a SQL backend does. It
-// is off by default; tests turn it on to run the journal's GroupTx path.
+// WithGroupEnds keeps the ends of a Spawn's children apart from the parent's
+// state, through journal.GroupTx, as a SQL backend does. A run does the same
+// with and without it. It is off by default, and is for tests of a journal's
+// GroupTx path.
 func WithGroupEnds() Option {
 	return optionFunc(func(b *Backend) { b.groups = map[groupID]*groupRow{} })
 }
@@ -32,11 +33,14 @@ type groupRow struct {
 // groupTable is the run map with the GroupTx ability.
 type groupTable struct{ table }
 
+// Update implements journal.Table. It hands the store the groupTable, not the
+// table in it, so that a write finds the GroupTx methods.
 func (t groupTable) Update(_ context.Context, fn func(journal.Tx) error) error {
 	return t.b.update(t, fn)
 }
 
-// OpenGroup implements journal.GroupTx.
+// OpenGroup implements journal.GroupTx: it makes the row of a group, or leaves
+// the one that is there.
 func (t groupTable) OpenGroup(parent workflow.RunID, group string, size int) error {
 	id := groupID{parent, group}
 	t.touch(id)
@@ -63,7 +67,8 @@ func (t groupTable) row(parent workflow.RunID, group string) (*groupRow, error) 
 	return g, nil
 }
 
-// EndChild implements journal.GroupTx.
+// EndChild implements journal.GroupTx: it keeps one child's end, and reports
+// whether that end closed the group.
 func (t groupTable) EndChild(parent workflow.RunID, group string, e journal.GroupChildEnd) (bool, error) {
 	g, err := t.row(parent, group)
 	if err != nil {
@@ -80,7 +85,8 @@ func (t groupTable) EndChild(parent workflow.RunID, group string, e journal.Grou
 	return g.closed, nil
 }
 
-// TakeBackEnd implements journal.GroupTx.
+// TakeBackEnd implements journal.GroupTx: it forgets a child's end while the
+// group is open.
 func (t groupTable) TakeBackEnd(parent workflow.RunID, group string, index int) error {
 	g, err := t.row(parent, group)
 	if err == nil && !g.closed {
@@ -89,7 +95,7 @@ func (t groupTable) TakeBackEnd(parent workflow.RunID, group string, index int) 
 	return err
 }
 
-// GroupEnds implements journal.GroupTx.
+// GroupEnds implements journal.GroupTx: the ends the group has, in no order.
 func (t groupTable) GroupEnds(parent workflow.RunID, group string) ([]journal.ChildEnd, error) {
 	g, err := t.row(parent, group)
 	if err != nil {

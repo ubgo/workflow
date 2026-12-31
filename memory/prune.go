@@ -10,9 +10,13 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// Prune implements backend.Pruner. A kept key keeps its final status and what
-// tells a repeat of its start from another request, until KeysBefore. It goes
-// over the runs again while a parent it deleted freed its children.
+// Prune implements backend.Pruner: it deletes up to N runs that ended before
+// Before, and the old generations of up to N that have not ended; it answers
+// the runs it deleted. A kept key keeps its final status and what tells a
+// repeat of its start from another request, until KeysBefore. A child stays
+// while its parent may ask for it again, so the runs are gone over again as
+// long as a deleted parent has freed its children. The backend prunes nothing
+// by itself: without a call the runs stay in memory.
 func (b *Backend) Prune(_ context.Context, req backend.PruneRequest) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -133,7 +137,8 @@ func (b *Backend) pruneOld(req backend.PruneRequest) error {
 	return nil
 }
 
-// anyBelow reports whether one of the runs, or one below them, is so.
+// anyBelow reports whether so holds for one of the runs, or for one below
+// them. kids are the runs each run made, and seen the ones already asked.
 func (b *Backend) anyBelow(kids map[workflow.RunID][]workflow.RunID, ids []workflow.RunID, seen map[workflow.RunID]bool, so func(*journal.RunState) bool) bool {
 	for _, id := range ids {
 		st := b.runs[id]

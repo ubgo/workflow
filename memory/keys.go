@@ -10,8 +10,8 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// prunedRun is what a kept key still says of its run once the run is pruned
-// (design 4.5): enough to answer a start of the key as the run itself did.
+// prunedRun is what a kept key still says of its run once the run is pruned:
+// enough to answer a start of the key as the run itself did.
 type prunedRun struct {
 	flow, key string
 	inputFP   string

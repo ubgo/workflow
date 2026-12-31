@@ -20,7 +20,9 @@ type limitRow struct {
 	byCode bool
 }
 
-// SetLimit implements backend.Limiter.
+// SetLimit implements backend.Limiter: it stores a key's cap, which counts
+// from the next admission and stays until another call or a MaxOf answer. A
+// slot that is taken is not taken back. The zero Limit is ErrMisuse.
 func (b *Backend) SetLimit(_ context.Context, key string, l backend.Limit) error {
 	if !l.Valid() {
 		return fmt.Errorf("%w: limit %q: not a valid Limit", journal.ErrMisuse, key)
@@ -31,10 +33,10 @@ func (b *Backend) SetLimit(_ context.Context, key string, l backend.Limit) error
 	return nil
 }
 
-// capFor writes a key's cap before room is checked: the MaxOf answer, else
-// the cap SetLimit or an earlier answer stored, else this admission's LimitBy
+// capFor writes a key's cap before room is checked: the MaxOf answer, else the
+// cap SetLimit or an earlier answer stored, else this admission's LimitBy
 // maximum, also over the one an earlier admission wrote: a release that
-// changes LimitBy(1, ...) to LimitBy(5, ...) means it (design 6.8).
+// changes LimitBy(1, ...) to LimitBy(5, ...) means it.
 func (b *Backend) capFor(k journal.LimitKey, answers map[string]backend.Limit) {
 	if l, ok := answers[k.Key]; ok && l.Valid() {
 		b.limits[k.Key] = &limitRow{max: l, set: true}
@@ -46,7 +48,10 @@ func (b *Backend) capFor(k journal.LimitKey, answers map[string]backend.Limit) {
 	b.limits[k.Key] = &limitRow{max: backend.MaxRuns(k.Max), set: true, byCode: true}
 }
 
-// Admit implements backend.Limiter.
+// Admit implements backend.Limiter: it takes a slot of each key for a claimed
+// run, all or none. false means a key was full: the run is queued again by the
+// same write, waits for that key, and its lease is over, so the caller settles
+// nothing. ErrLeaseLost: the pass no longer has the run.
 func (b *Backend) Admit(ctx context.Context, a backend.Admission) (bool, []journal.Change, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -138,9 +143,10 @@ func (b *Backend) holders(key string) int {
 	return n
 }
 
-// Holding implements backend.Limiter: the runs that name the key and are
-// queued, running or waiting with its slot, for SkipWhenFull. It is the
-// engine's pre-check; Create judges SkipWhenFull again under its lock.
+// Holding implements backend.Limiter: how many runs name the key and are
+// queued, running or waiting with its slot, and the key's stored cap, not
+// Valid when there is none. It is a reading for a person: by the time it is
+// read a run may have come or gone, and Create alone judges a start.
 func (b *Backend) Holding(_ context.Context, key string) (int, backend.Limit, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -173,7 +179,8 @@ func (b *Backend) holding(key string) (int, backend.Limit) {
 	return n, row.max
 }
 
-// Holders implements backend.Limiter.
+// Holders implements backend.Limiter: up to n runs that hold a slot of the
+// key, by run id, and how many there are in all.
 func (b *Backend) Holders(_ context.Context, key string, n int) ([]backend.RunRow, int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()

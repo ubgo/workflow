@@ -12,13 +12,17 @@ import (
 // holds the backend's lock.
 type table struct{ b *Backend }
 
+// Update implements journal.Table.
 func (t table) Update(_ context.Context, fn func(journal.Tx) error) error { return t.b.update(t, fn) }
 
+// Run implements journal.Tx: the state itself, for the store to change; nil
+// when there is none.
 func (t table) Run(id journal.RunID) (*journal.RunState, error) {
 	t.b.touch(id)
 	return t.b.runs[id], nil
 }
 
+// Create implements journal.Tx.
 func (t table) Create(st *journal.RunState) error {
 	t.b.touch(st.Run)
 	t.b.runs[st.Run] = st
@@ -32,8 +36,8 @@ func (t table) Create(st *journal.RunState) error {
 // update runs one write of the journal's store, then takes the limit slots of
 // every run the write left stopped. One write may stop runs the call never
 // named (the parent of a changed child, the children of a cancelled run), and
-// a stopped run holds nothing (design 6.8): when a later write makes it due
-// again, it has to win its slots like any other run.
+// a stopped run holds nothing: when a later write makes it due again, it has
+// to win its slots like any other run.
 func (b *Backend) update(tx journal.Tx, fn func(journal.Tx) error) error {
 	clear(b.touched)
 	err := fn(tx)
@@ -63,8 +67,7 @@ type undoLog struct {
 }
 
 // allOrNone runs fn, which creates n runs, and leaves nothing of it when it
-// fails: a Create is one transaction (design 6.2). One run needs no log, since
-// it is judged before its first change.
+// fails. One run needs no log, since it is judged before its first change.
 func (b *Backend) allOrNone(n int, fn func() error) error {
 	if n < 2 {
 		return fn()
@@ -114,6 +117,7 @@ func (u *undoLog) group(b *Backend, id groupID) {
 	}
 }
 
+// restore puts back everything the log kept.
 func (u *undoLog) restore(b *Backend) {
 	putBack(b.runs, u.runs, func(st *journal.RunState) bool { return st == nil })
 	putBack(b.meta, u.meta, func(m *meta) bool { return m == nil })
