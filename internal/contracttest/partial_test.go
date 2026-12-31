@@ -65,6 +65,40 @@ func TestARefusalSpeaksForTheWholeRun(t *testing.T) {
 	over := func(name string, below workflow.Flow[int, int]) workflow.Flow[int, int] {
 		return workflow.Define(name, func(ctx workflow.Ctx, _ int) (int, error) { return workflow.Call(ctx, "below", below, 0) })
 	}
+	// Each ends done. The caller hears of one charge, and gives that back.
+	changedCard := workflow.Define("changed-card", func(ctx workflow.Ctx, _ int) (int, error) {
+		if _, err := act(ctx, "card-a", nil); err != nil {
+			return 0, err
+		}
+		paid, _ := workflow.LastCall(ctx)
+		_, _ = act(workflow.Compensating(ctx, paid), "refund-a", workflow.Permanent(errors.New("too late")))
+		return act(ctx, "card-b", nil)
+	})
+	paidBack := workflow.Define("paid-back-done", func(ctx workflow.Ctx, _ int) (int, error) {
+		if _, err := act(ctx, "charge", nil); err != nil {
+			return 0, err
+		}
+		paid, _ := workflow.LastCall(ctx)
+		return act(workflow.Compensating(ctx, paid), "refund", nil)
+	})
+	spawning := func(name string, below workflow.Flow[int, int]) workflow.Flow[int, int] {
+		return workflow.Define(name, func(ctx workflow.Ctx, _ int) (int, error) {
+			g, err := workflow.Spawn(ctx, "each", below, []int{1, 2})
+			if err != nil {
+				return 0, err
+			}
+			_, err = workflow.Wait(ctx, "all", g.Done())
+			return 0, err
+		})
+	}
+	refunds := func(name string, below workflow.Flow[int, int]) workflow.Flow[int, int] {
+		return after(name, func(ctx workflow.Ctx) error {
+			_, _ = workflow.Call(ctx, "below", below, 0)
+			paid, _ := workflow.LastCall(ctx)
+			_, err := act(workflow.Compensating(ctx, paid), "refund", nil)
+			return err
+		})
+	}
 	for name, c := range map[string]struct {
 		flow workflow.Flow[int, int]
 		left string // what the text says is left; "": the error is permanent
@@ -104,6 +138,15 @@ func TestARefusalSpeaksForTheWholeRun(t *testing.T) {
 			_, _ = workflow.Call(ctx, "below", paidThenRefused, 0)
 			below, _ := workflow.LastCall(ctx)
 			_, err := act(workflow.Compensating(ctx, below), "refund", nil)
+			return err
+		}), ""},
+		"a done child, given back":                               {refunds("back-done", paidBack), ""},
+		"a done child that left more than it told":               {refunds("back-told", changedCard), "not given back: below#0/card-a#0"},
+		"a child of a done child that left more than it told":    {refunds("back-deep", over("over-changed", changedCard)), "not given back: below#0/below#0/card-a#0"},
+		"children of a done child, given back":                   {refunds("back-each", spawning("each-paid-back", paidBack)), ""},
+		"children of a done child that left more than they told": {refunds("back-each-told", spawning("each-changed", changedCard)), "not given back: below#0/each#0/card-a#0"},
+		"a done child that gave its own work back": {after("nothing-to-do", func(ctx workflow.Ctx) error {
+			_, err := workflow.Call(ctx, "below", paidBack, 0)
 			return err
 		}), ""},
 	} {

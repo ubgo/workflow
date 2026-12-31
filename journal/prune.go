@@ -111,10 +111,7 @@ func PruneOld(st *RunState, before time.Time, runs Below) (PrunedPast, error) {
 	if oldest := st.OldestGeneration(); st.Status.Stopped() || oldest.IsZero() || !oldest.Before(before) {
 		return out, nil
 	}
-	stood := map[[2]int]bool{} // generation, attempt
-	for _, s := range st.view().Stands() {
-		stood[[2]int{s.Generation, s.Attempt}] = true
-	}
+	was := st.whatStood()
 	var links []ChildLink
 	var stays time.Time // when the oldest one that must stay ended
 	st.LookAgain = time.Time{}
@@ -142,7 +139,7 @@ func PruneOld(st *RunState, before time.Time, runs Below) (PrunedPast, error) {
 		}
 		links = append(links, below...)
 		out.Instances = append(out.Instances, end.Instance)
-		gone, err := st.leaveLines(i, gen, stood, runs.GaveBack)
+		gone, err := st.leaveLines(i, gen, was, runs.GaveBack)
 		if err != nil {
 			return out, err
 		}
@@ -168,9 +165,26 @@ func PruneOld(st *RunState, before time.Time, runs Below) (PrunedPast, error) {
 	return out, nil
 }
 
+// stood says what of one attempt of one generation stood: something, and whether
+// something is left of it.
+type stood struct{ any, left map[[2]int]bool }
+
+// whatStood reads it before anything is pruned.
+func (st *RunState) whatStood() stood {
+	v := st.view()
+	out, stands := stood{map[[2]int]bool{}, map[[2]int]bool{}}, v.Stands()
+	for _, s := range stands {
+		out.any[[2]int{s.Generation, s.Attempt}] = true
+	}
+	for _, x := range v.left(stands) {
+		out.left[[2]int{x.Generation, x.Attempt}] = true
+	}
+	return out
+}
+
 // leaveLines leaves one line for each attempt of the generation that the i-th
 // stretch ended, and answers how many stretches before the i-th are gone.
-func (st *RunState) leaveLines(i int, gen []int, stood map[[2]int]bool, below func([]RunID) (bool, error)) (before int, err error) {
+func (st *RunState) leaveLines(i int, gen []int, was stood, below func([]RunID) (bool, error)) (before int, err error) {
 	at := map[int]int{st.Past[i].Attempt: i} // where an attempt's line stands
 	links := map[int][]ChildLink{}
 	gone := map[*PastState]bool{}
@@ -203,8 +217,10 @@ func (st *RunState) leaveLines(i int, gen []int, stood map[[2]int]bool, below fu
 				return 0, err
 			}
 		}
+		made := [2]int{p.Generation, attempt}
 		st.Past[j] = &PastState{Generation: p.Generation, Attempt: attempt, Offerable: p.Offerable, Ended: p.Ended,
-			Pruned: &PrunedStretch{Stood: stood[[2]int{p.Generation, attempt}], Children: len(runs), Took: j == i && took, GaveBack: gave}}
+			Pruned: &PrunedStretch{Stood: was.any[made], Children: len(runs), Took: j == i && took, GaveBack: gave,
+				NothingLeft: (was.any[made] || len(runs) > 0) && !was.left[made]}}
 	}
 	st.Past = slices.DeleteFunc(st.Past, func(p *PastState) bool { return gone[p] })
 	return before, nil

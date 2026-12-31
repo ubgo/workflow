@@ -220,8 +220,12 @@ func (st *RunState) childEnd() ChildEnd {
 	e := ChildEnd{Index: st.Parent.Index, Ref: ChildRef{Flow: st.Flow, ID: st.ref(), Key: st.Key}, Status: st.Status}
 	if st.stub == nil {
 		v := st.view()
-		e.NoEffect = len(v.Stands()) == 0
-		e.NothingLeft = len(v.left()) == 0
+		stands := v.Stands()
+		e.NoEffect = len(stands) == 0
+		e.NothingLeft = len(v.left(stands)) == 0
+		if names := namesOf(v.untold(stands), v.highestGeneration()); len(names) > 0 {
+			e.Untold = names[:min(len(names), mostLeft)] // each level adds its own name, and none more of them
+		}
 	}
 	if st.Status == RunDone {
 		e.Out = st.Output

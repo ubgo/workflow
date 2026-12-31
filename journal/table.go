@@ -76,6 +76,9 @@ type PrunedStretch struct {
 	Children int  `json:"children,omitempty"` // how many children it started
 	Took     bool `json:"took,omitempty"`     // its waits took signals
 	GaveBack bool `json:"gaveBack,omitempty"` // it, or a run below it, held a compensation that is or may be done
+	// NothingLeft: all that it or a run below it did was given back when it was pruned.
+	// Without it, with Stood, something of it stands or may.
+	NothingLeft bool `json:"nothingLeft,omitempty"`
 }
 
 // GroupState is what a run keeps about the children of one of its Call or Spawn

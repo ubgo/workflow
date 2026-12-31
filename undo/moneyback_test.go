@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/journal"
@@ -35,6 +36,7 @@ type story struct {
 	how     string // "keyed", "unkeyed" or "run"
 	by      string // who gives back in a flow: "itself", a "child" of it that looks first, or itself after a "look"
 	codec   bool   // the codec may be down when a call is made again
+	retry   bool   // a charge without an answer is tried once more in the same attempt
 	resets  int
 	base    testStore // the store without a codec
 	small   bool      // without lost answers
@@ -46,6 +48,8 @@ type story struct {
 	asked    []*payment // what the payer asked for in its last attempt, and stands or may
 	told     []*payment // what it told its caller that it did, when it ended done
 	refunds  map[string][]*payment
+	failed   error  // what the last run of the order ended with
+	lie      string // the first untrue word that somebody was told
 }
 
 // child is one child of the order as it ran: a call that was never sent, since the codec was
@@ -283,11 +287,18 @@ func (st *story) pay(ctx workflow.Ctx) error {
 			_, err := workflow.Run(ctx, card, func(ctx context.Context) (string, error) { return st.charge(ctx, card) })
 			return err
 		}
-		_, err := workflow.Do(ctx, card, chargeAct{st}, card)
+		var opts []workflow.CallOption
+		if st.retry {
+			opts = append(opts, workflow.Retry(workflow.RetryPolicy{Attempts: 2, Initial: time.Nanosecond}))
+		}
+		_, err := workflow.Do(ctx, card, chargeAct{st}, card, opts...)
 		return err
 	}
 	err := ask("cardA")
 	first := slices.Clone(st.asked)
+	if err == nil {
+		first = first[len(first)-1:] // it knows the payment that was answered, and none of a try before it
+	}
 	if err != nil && strings.Contains(err.Error(), "but an earlier attempt") { // it is told of what stands from before
 		for _, p := range st.payments {
 			if p.kid == k && p.card == "cardA" && p.key == "" {
@@ -344,6 +355,7 @@ func (st *story) after(ctx workflow.Ctx, who string, err error) error {
 			return nil
 		}
 	case workflow.IsPermanent(err): // nothing is left
+		st.hears(who, all())
 		return err
 	default:
 		how := st.pick(who, "leaves it", "gives all back", "gives back what the last attempt did")
@@ -355,6 +367,13 @@ func (st *story) after(ctx workflow.Ctx, who string, err error) error {
 		}
 	}
 	return errors.Join(err, st.compensate(ctx, who, "refund", of), workflow.Permanent(errors.New("given up")))
+}
+
+// hears notes that somebody was told that nothing of these payments is left.
+func (st *story) hears(who string, of []*payment) {
+	if left := st.standing(of); len(left) > 0 && st.lie == "" {
+		st.lie = fmt.Sprintf("%s hears that nothing is left, and a payment by %s stands", who, left[0].card)
+	}
 }
 
 // play runs the order, resets it as often as the story says, and undoes it. It returns
@@ -396,7 +415,14 @@ func (st *story) play() string {
 		return "", workflow.Permanent(errors.New("no courier"))
 	})
 	run := func(more ...workflow.InlineOption) error {
+		before := st.attempt
 		_, err := workflow.RunInline(ctx, order, "", append(more, workflow.Store(store), workflow.RunIDOf("o"))...)
+		if st.attempt > before {
+			st.failed = err
+			if workflow.IsPermanent(err) {
+				st.hears("whoever ran the order", st.payments)
+			}
+		}
 		return err
 	}
 	st.kids = []*child{{}}
@@ -435,6 +461,9 @@ func (st *story) play() string {
 // and undo goes on with the rest. In the end each payment was given back once.
 func (st *story) settle(ctx context.Context, store journal.InlineStore) string {
 	st.codec = false // it is up again
+	if st.lie != "" {
+		return st.lie
+	}
 	charges, ok := undo.Undoable[string, string](chargeAct{st})
 	if !ok {
 		return "the charge has no undo"
@@ -451,6 +480,9 @@ func (st *story) settle(ctx context.Context, store journal.InlineStore) string {
 		return w
 	}
 	plan, perr := undo.Plan(ctx, store, "o", acts)
+	if w := st.sameWord(plan, perr); w != "" {
+		return w
+	}
 	res, err := undo.Run(ctx, store, "o", acts)
 	st.log = append(st.log, fmt.Sprintf("undone %v, passed %v, %v", res.Undone, res.Passed, err))
 	if (perr == nil) != (err == nil) || err == nil && !slices.Equal(plan.Passed, res.Passed) {
@@ -481,6 +513,21 @@ func (st *story) settle(ctx context.Context, store journal.InlineStore) string {
 		skip = append(skip, undo.Skip(left.Keys...))
 	}
 	return st.afterPrune(ctx, store, acts, res.Undone, skip)
+}
+
+// sameWord holds what the order said when it failed to what the plan of its undo says: both
+// know whether something is left.
+func (st *story) sameWord(plan undo.Preview, err error) string {
+	left := err != nil || len(plan.Effects) > 0 || len(plan.Passed) > 0
+	said := st.failed.Error()
+	own := said[strings.LastIndex(said, "\n")+1:] // the last line: above it may stand what a child had left, and the order gave back
+	switch {
+	case left && workflow.IsPermanent(st.failed):
+		return "the order says that nothing is left, and the plan of its undo says otherwise"
+	case !left && strings.Contains(own, "not given back"):
+		return "the order says that something is not given back, and the plan of its undo has nothing left"
+	}
+	return ""
 }
 
 // afterPrune prunes the store and undoes the order once more. The failed order stays for
@@ -573,6 +620,7 @@ func TestMoneyIsGivenBackOnce(t *testing.T) {
 	type way struct {
 		how, by string
 		codec   bool
+		retry   bool
 	}
 	var ways []way
 	for _, by := range []string{"itself", "child", "look"} {
@@ -580,7 +628,8 @@ func TestMoneyIsGivenBackOnce(t *testing.T) {
 			ways = append(ways, way{how: how, by: by})
 		}
 	}
-	ways = append(ways, way{how: "keyed", by: "itself", codec: true}, way{how: "unkeyed", by: "itself", codec: true}) // a Run has no input to seal
+	ways = append(ways, way{how: "keyed", by: "itself", codec: true}, way{how: "unkeyed", by: "itself", codec: true}, // a Run has no input to seal
+		way{how: "keyed", by: "itself", retry: true}, way{how: "unkeyed", by: "itself", retry: true})
 	for _, c := range []struct {
 		payer  string
 		resets int
@@ -594,12 +643,18 @@ func TestMoneyIsGivenBackOnce(t *testing.T) {
 		{"card", 1, true, 18000},
 	} {
 		for _, w := range ways {
+			if w.retry && c.small { // no answer is lost there
+				continue
+			}
 			if (w.by != "itself" || w.codec) && c.least >= 90000 { // twice as many stories or more, and the smaller tables have every way
 				continue
 			}
 			name := fmt.Sprintf("%s/%s/%d/%s", c.payer, w.how, c.resets, w.by)
 			if w.codec {
 				name += "/codec"
+			}
+			if w.retry {
+				name += "/retry"
 			}
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
@@ -613,7 +668,7 @@ func TestMoneyIsGivenBackOnce(t *testing.T) {
 				played, wrong := 0, map[string]int{}
 				shortest := map[string][]string{}
 				for want := []int{}; want != nil && (some == nil || played < most); played++ {
-					st := &story{want: want, any: some, payer: c.payer, how: w.how, by: w.by, codec: w.codec, resets: c.resets, small: c.small, refunds: map[string][]*payment{}}
+					st := &story{want: want, any: some, payer: c.payer, how: w.how, by: w.by, codec: w.codec, retry: w.retry, resets: c.resets, small: c.small, refunds: map[string][]*payment{}}
 					if w := st.play(); w != "" {
 						if wrong[w]++; shortest[w] == nil || len(st.log) < len(shortest[w]) {
 							shortest[w] = st.log

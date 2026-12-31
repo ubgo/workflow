@@ -42,6 +42,8 @@ type Record struct {
 	// NoEffect: a Do whose action changes nothing outside the run, or a Call whose
 	// child told that nothing of it stands. There is nothing to undo or repeat.
 	NoEffect    bool         `json:"noEffect,omitempty"`
+	NothingLeft bool         `json:"nothingLeft,omitempty"` // a Call whose child told so: ChildEnd.NothingLeft
+	Untold      []string     `json:"untold,omitempty"`      // a Call: what its child told as ChildEnd.Untold
 	Detached    bool         `json:"detached,omitempty"`    // a Call or Spawn whose children outlive the parent
 	Compensates string       `json:"compensates,omitempty"` // the key of the call this one undoes
 	Reclaims    int          `json:"reclaims,omitempty"`    // how often a claim found it running after a lost lease

@@ -198,7 +198,8 @@ func (w *runPlanner) path(name string) string { return w.prefix + name }
 // that it did something or started a child, and one the view does not hold at
 // all. Skip names such a generation "g<n>", or "g<n>/a<m>" for an older attempt.
 //
-// A generation that did nothing is covered. So is one that a done compensation of
+// A generation that did nothing is covered, and one of which nothing was left when it was
+// pruned. So is one that a done compensation of
 // a Call above gave back, unless it had started a child: what that child did
 // cannot be told.
 func (p *planner) refuseMissingGenerations(v journal.View, prefix string) {
@@ -206,7 +207,7 @@ func (p *planner) refuseMissingGenerations(v journal.View, prefix string) {
 	kept := map[int]bool{}
 	for _, s := range v.Past {
 		kept[s.Generation] = true
-		if left := s.Pruned; left != nil && (left.Children > 0 || left.Stood && p.compensations.of(v.Run, s.Generation, s.Attempt, "").state != journal.UndoneDone) {
+		if left := s.Pruned; left != nil && !left.NothingLeft && (left.Children > 0 || left.Stood && p.compensations.of(v.Run, s.Generation, s.Attempt, "").state != journal.UndoneDone) {
 			path := prefix + "g" + strconv.Itoa(s.Generation)
 			if a := max(s.Attempt, 1); a < names.newestAttempt[s.Generation] {
 				path += "/a" + strconv.Itoa(a)

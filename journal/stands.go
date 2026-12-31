@@ -23,7 +23,8 @@ type Stand struct {
 	Record Record
 	// Done: it happened. Else nobody knows whether it did.
 	Done bool
-	// GivenBack: it was compensated, and every compensation of it is known done.
+	// GivenBack: it was compensated, and every compensation of it is known done. Of a
+	// pruned generation: nothing of it was left when it was pruned.
 	GivenBack bool
 	// Reached: a later attempt sent the same request again under the same key, and
 	// did it or may have, so it speaks for this one, or it ran the same body to where it had its
@@ -71,7 +72,7 @@ func (v View) Stands() []Stand {
 		at := Stand{Generation: s.Generation, Attempt: s.Attempt}
 		if s.Pruned != nil {
 			if s.Pruned.Stood {
-				at.Pruned = true
+				at.Pruned, at.GivenBack = true, s.Pruned.NothingLeft
 				out = append(out, at)
 			}
 			continue
@@ -209,7 +210,7 @@ type Standing struct {
 	// above: UndoneDone (it was given back), UndoneUnknown (nobody knows), or ""
 	// when none covers it.
 	Word Undone
-	By   string // the call that is that compensation, by its path; "" without a Word
+	By   string // the call that is that compensation, by its path; "" without a Word, and for a pruned generation of which nothing was left
 }
 
 // Standings calls yield for all that stands or may in the run and in every run
@@ -288,6 +289,8 @@ func (w standingWalk) own(id RunID, v View, at string, above compensationClaim) 
 		x := Standing{Stand: s, Run: id, Path: at, Generations: v.highestGeneration()}
 		c := v.claimBelow(r, v.stretchOf(s.Generation, s.Attempt), at, above)
 		switch {
+		case s.Pruned && s.GivenBack:
+			x.Word = UndoneDone
 		case c.uncertain:
 			x.Word, x.By = UndoneUnknown, c.by
 		case c.made:

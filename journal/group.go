@@ -34,6 +34,10 @@ type ChildEnd struct {
 	// back. A parent believes the code "permanent" in Code only with this, NoEffect or
 	// Definite: without one of them nobody said what the child left.
 	NothingLeft bool `json:"NothingLeft,omitempty"`
+	// Untold names a few of the things that the child, or a run below it, left and that a
+	// compensation of the call does not speak for: a done child tells its result, and not
+	// that it could not give something back. Empty: there is none.
+	Untold []string `json:"Untold,omitempty"`
 	// What Out is opened with: the child's own key, labels and codec.
 	RunKey string            `json:"RunKey,omitempty"`
 	Labels map[string]string `json:"Labels,omitempty"` // left out, like Out, with CountsOnly
@@ -48,6 +52,13 @@ type GroupEnd struct {
 	Failed    int        `json:"Failed"`    // how many failed, or never started
 	Cancelled int        `json:"Cancelled"` // how many were cancelled
 	Children  []ChildEnd `json:"Children"`  // one for each item, by Index
+	leftBelow
+}
+
+// leftBelow is what all the children of a group told together of what they left.
+type leftBelow struct {
+	NothingLeft bool     `json:"NothingLeft,omitempty"` // each of them left nothing
+	Untold      []string `json:"Untold,omitempty"`      // a few names of all their ChildEnd.Untold
 }
 
 // GroupOf counts ends into a group's Done payload; counts leaves the
@@ -55,7 +66,10 @@ type GroupEnd struct {
 func GroupOf(ends []ChildEnd, counts bool) GroupEnd {
 	g := GroupEnd{Children: append([]ChildEnd{}, ends...)}
 	slices.SortFunc(g.Children, func(a, b ChildEnd) int { return cmp.Compare(a.Index, b.Index) })
+	g.NothingLeft = true
 	for i, e := range g.Children {
+		g.NothingLeft = g.NothingLeft && (e.NothingLeft || e.NoEffect || e.Definite)
+		g.Untold = append(g.Untold, e.Untold[:min(len(e.Untold), mostLeft-len(g.Untold))]...)
 		switch e.Status {
 		case RunDone:
 			g.Succeeded++

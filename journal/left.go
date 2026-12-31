@@ -1,6 +1,7 @@
 package journal
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 )
@@ -8,19 +9,87 @@ import (
 // mostLeft is how many things the error of a run names.
 const mostLeft = 3
 
-// left is what of the run stands or may and was not given back. A compensation is
-// none of it, nor is a call of a child that says that it left nothing.
-func (v View) left() []Stand {
-	var out []Stand
-	for _, s := range v.Stands() {
+// remains is one thing that a run left: it stands, or may, and was not given back.
+type remains struct {
+	Stand
+	// below names what is left, when the thing is a call that was given back and its
+	// child had not told of all that it left.
+	below []string
+}
+
+// left is what of the run and of the runs below it stands or may and was not given
+// back. A compensation is none of it, nor is a call whose child left nothing. It is what
+// Standings yields without the word UndoneDone, read from the run alone: each child told
+// at its end what Standings would find in it. What nobody told of counts as left.
+func (v View) left(stands []Stand) []remains { return v.leftUnder(stands, compensationClaim{}) }
+
+// untold is what of it would still be left after the caller gave back, for sure, the call
+// that started the run: what the caller is not told of, or may not take for given back.
+func (v View) untold(stands []Stand) []remains {
+	return v.leftUnder(stands, compensationClaim{made: true, firstMade: v.LastPass, lastMade: v.LastPass})
+}
+
+// leftUnder is what is left under the claim of a call above (claimBelow).
+func (v View) leftUnder(stands []Stand, above compensationClaim) []remains {
+	var out []remains
+	for _, s := range stands {
 		r := s.Record
-		childLeftNothing := r.Kind == KindCall && r.Err != nil && r.Err.End != nil && r.Err.End.NothingLeft
-		if s.GivenBack || s.Reached || r.Compensates != "" || childLeftNothing { // Reached: the attempt that did it again speaks for it
+		if r.Compensates != "" || s.Reached { // Reached: the attempt that did it again speaks for it
 			continue
 		}
-		out = append(out, s)
+		in := v.stretchOf(s.Generation, s.Attempt)
+		told := v.toldBelow(r, in)
+		if told.nothing {
+			continue
+		}
+		back := s.GivenBack
+		if !back && above.made {
+			c := v.claimBelow(r, in, "", above)
+			back = c.made && !c.uncertain
+		}
+		switch {
+		case !back:
+			out = append(out, remains{Stand: s})
+		case !told.all || len(told.but) > 0 || s.Pruned && !s.GivenBack && in.Pruned.Children > 0: // a line does not say what the children told
+			out = append(out, remains{Stand: s, below: told.but})
+		}
 	}
 	return out
+}
+
+// toldBelow is what the runs that a call started told of what they left.
+type toldBelow struct {
+	all     bool     // each of them told
+	nothing bool     // nothing is left in any
+	but     []string // what a compensation of the call does not speak for, a few by name
+}
+
+// toldBelow reads what the children of call r, a record of stretch s, told. Any other
+// call or a body has none below it.
+func (v View) toldBelow(r Record, s Stretch) toldBelow {
+	switch r.Kind {
+	case KindCall:
+		heard := r.Status == StatusDone || r.Err != nil && r.Err.End != nil // else its Timeout passed: the child may have gone on since
+		return toldBelow{all: heard, nothing: r.NothingLeft, but: r.Untold}
+	case KindSpawn:
+		g, ok := v.leftByGroup(Address{Instance: s.Instance, Attempt: r.Attempt, Key: r.Key})
+		return toldBelow{all: ok, nothing: g.NothingLeft, but: g.Untold}
+	}
+	return toldBelow{all: true}
+}
+
+// leftByGroup is what the children of the Spawn at that address left, once all ended.
+func (v View) leftByGroup(at Address) (left leftBelow, ok bool) {
+	name := at.GroupSignal()
+	for _, s := range v.stretches() {
+		for _, r := range s.Records {
+			if r.Kind == KindSignal && r.ID == name {
+				err := json.Unmarshal(r.Output, &left) // and no child: there may be very many
+				return left, err == nil
+			}
+		}
+	}
+	return left, false
 }
 
 // sayWhatIsLeft takes the mark "permanent" from the error of a failed run that left
@@ -31,22 +100,33 @@ func (st *RunState) sayWhatIsLeft() {
 		return
 	}
 	v := st.view()
-	left := v.left()
+	left := v.left(v.Stands())
 	if len(left) == 0 {
 		return
 	}
-	names := make([]string, 0, mostLeft)
-	for _, s := range left[:min(len(left), mostLeft)] {
-		names = append(names, s.words(v.highestGeneration()))
-	}
+	names := namesOf(left, v.highestGeneration())
 	said := strings.Join(names, ", ")
-	if n := len(left) - len(names); n > 0 {
+	if n := len(left) - min(len(left), mostLeft); n > 0 {
 		said += fmt.Sprintf(" and %d more", n)
 	}
 	err := *st.Err // the caller's own stays as it is
 	err.Code = AsPartial(err.Code)
 	err.Msg += "; not given back: " + said
 	st.Err = &err
+}
+
+// namesOf name the first few.
+func namesOf(left []remains, generations int) []string {
+	var out []string
+	for _, x := range left[:min(len(left), mostLeft)] {
+		if len(x.below) == 0 {
+			out = append(out, x.words(generations))
+		}
+		for _, name := range x.below {
+			out = append(out, CallName(generations, x.Generation, x.Record.Key)+"/"+name)
+		}
+	}
+	return out
 }
 
 // words name the thing for a person who reads that it was not given back.
