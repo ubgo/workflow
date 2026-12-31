@@ -129,11 +129,13 @@ func Call[In, Out any](ctx Ctx, id string, child Flow[In, Out], in In, opts ...C
 		if set.timeout > 0 {
 			r.WakeAt = now.Add(set.timeout)
 		}
-		if err = m.bad; err == nil && set.timeout < 0 {
-			err = fmt.Errorf("%w: the time for child %s was over %v before the call was reached", ErrTimeout, child.Name(), -set.timeout)
+		if err = m.bad; err == nil {
+			r.InputFP, r.Request = m.fp, journal.CallChild(requestKey(p.run.Instance, id, m.hash[:hashDigits], m.n), child.Name())
+			if set.timeout < 0 {
+				err = fmt.Errorf("%w: the time for child %s was over %v before the call was reached", ErrTimeout, child.Name(), -set.timeout)
+			}
 		}
 		if err == nil {
-			r.InputFP, r.Request = m.fp, journal.CallChild(requestKey(p.run.Instance, id, m.hash[:hashDigits], m.n), child.Name())
 			r.Child = journal.WithDecline(r.Request, p.run.Declines[r.Request])
 			r.Canon, err = p.seal(m.key, journal.PayloadInput, canon, set.timeout)
 		}
@@ -165,11 +167,12 @@ func (p *pass) notStarted(r journal.Record, err error) error {
 	if err = p.interruptedOr(err); isGiveBack(err) || p.interrupted() != nil {
 		return p.halt(err)
 	}
+	saved, no := p.finalError(r, unsentError{err}) // while r still names its request
 	r.InputFP = ""
 	r.Request = ""
 	r.Child = ""
 	r.Tries = 1
-	return p.fail(r, unsentError{err})
+	return p.failSaved(r, saved, no)
 }
 
 // awaitChild takes the child's end, times out, or parks.

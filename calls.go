@@ -352,12 +352,14 @@ func execute[T any](ctx Ctx, w work[T]) (T, error) {
 			if err = p.interruptedOr(err); isGiveBack(err) || p.interrupted() != nil {
 				return zero, p.halt(err)
 			}
-			r.InputFP, r.Request = "", ""
 			now, cerr := p.clock()
 			if cerr != nil {
 				return zero, cerr
 			}
-			return zero, p.failedTry(m.sc, r, w.retry, p.judge(r, w.retry, now, unsentError{err}), now)
+			r.KeyUse = keyUseAfter(r, false)
+			v := p.judge(r, w.retry, now, unsentError{err}) // while r still names its request
+			r.InputFP, r.Request = "", ""
+			return zero, p.failedTry(m.sc, r, w.retry, v, now)
 		}
 		r.Input = r.Canon
 	}

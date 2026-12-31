@@ -218,10 +218,11 @@ func (t *attempt) failed(terr error) error {
 		t.runAftersFor(terr)
 		return err
 	}
-	v := p.judge(t.r, t.policy, now, terr)
+	r := t.r
+	r.KeyUse = t.unread // "" when it read the key: a no then speaks for every try under it
+	v := p.judge(r, t.policy, now, terr)
 	if v.definite {
-		t.r.KeyUse = t.unread // "" when it read the key: such a no speaks for every try under it
-		v.saved = p.besideOlderWork(t.r, v.saved)
+		t.r.KeyUse = r.KeyUse
 	}
 	t.runAfters(v.saved)
 	if ie := p.interrupted(); ie != nil { // stopped while the After ran: the record stays running, and the call runs again under its key
@@ -448,7 +449,8 @@ type verdict struct {
 	definite bool      // the record's Definite after this try (isDefiniteNo)
 }
 
-// judge reads a failed try's error under readSafely.
+// judge reads a failed try's error under readSafely. r has the request and the KeyUse
+// the call has when the error is a definite no.
 func (p *pass) judge(r journal.Record, policy RetryPolicy, now time.Time, terr error) verdict {
 	v, _ := readSafely(terr, "in the call's error", func(err error, plain bool) verdict {
 		if plain {
@@ -456,6 +458,9 @@ func (p *pass) judge(r journal.Record, policy RetryPolicy, now time.Time, terr e
 		}
 		return p.verdictOf(r, policy, now, err)
 	})
+	if v.definite {
+		v.saved = p.besideOlderWork(r, v.saved)
+	}
 	return v
 }
 
@@ -532,12 +537,20 @@ func isDefiniteNo(terr error, final bool) bool {
 
 // fail saves a call's final failure and returns it as every later pass will.
 func (p *pass) fail(r journal.Record, cause error) error {
-	var no bool
-	saved, _ := readSafely(cause, "in the call's error", func(err error, _ bool) *journal.SavedError {
+	saved, no := p.finalError(r, cause)
+	return p.failSaved(r, saved, no)
+}
+
+// finalError is a call's final failure as it is saved, and whether it is a definite no.
+func (p *pass) finalError(r journal.Record, cause error) (saved *journal.SavedError, no bool) {
+	saved, _ = readSafely(cause, "in the call's error", func(err error, _ bool) *journal.SavedError {
 		no = isDefiniteNo(err, true)
 		return p.save(err)
 	})
-	return p.failSaved(r, saved, no)
+	if no {
+		saved = p.besideOlderWork(r, saved)
+	}
+	return saved, no
 }
 
 // failSaved saves a call's final failure in its saved form.

@@ -118,7 +118,9 @@ type workTries []tryOf
 // said of e too. This is the one test of how far a compensation reaches back over a
 // reset. A later try is one when both had the same key, so they are one effect; or when
 // no key matches them and the later one ended on a definite no, since the flow was then
-// told of the older one. If the flow could mean another try as well, it is not sure.
+// told of the older one; or when the later one, at the same place, ended before it had a
+// request, since its input could not be sealed. If the flow could mean another try as
+// well, or other work, it is not sure.
 func (v View) sameWork(e Record, s Stretch) workTries {
 	out := workTries{{call: e, in: s, sure: true, same: true}}
 	for _, x := range v.stretches() {
@@ -135,7 +137,16 @@ func (v View) sameWork(e Record, s Stretch) workTries {
 			continue
 		}
 		for _, r := range x.Records {
-			if !e.isEffect() || r.Kind != e.Kind || r.Attempt <= e.Attempt || r.StoodName() != e.StoodName() {
+			if !e.isEffect() || r.Kind != e.Kind || r.Attempt <= e.Attempt {
+				continue
+			}
+			if r.Request == "" && e.Request != "" { // it failed before it had one: only its place says what it was
+				if r.Key == e.Key {
+					out = append(out, tryOf{call: r, in: x})
+				}
+				continue
+			}
+			if r.StoodName() != e.StoodName() {
 				continue
 			}
 			switch {
