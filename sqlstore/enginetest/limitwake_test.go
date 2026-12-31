@@ -28,6 +28,8 @@ type wakeRig struct {
 	loc string
 	s   *sqlstore.Store
 	be  *sqlstore.Backend
+	// ownClock: the test moves the store's clock itself.
+	ownClock bool
 }
 
 func newWakeRig(t *testing.T, e enginetest.Engine, opts ...sqlstore.Option) *wakeRig {
@@ -35,7 +37,7 @@ func newWakeRig(t *testing.T, e enginetest.Engine, opts ...sqlstore.Option) *wak
 	t.Cleanup(cancel)
 	loc := e.Loc(t)
 	s := e.Open(t, loc, opts...)
-	return &wakeRig{t: t, ctx: ctx, e: e, loc: loc, s: s, be: s.Backend()}
+	return &wakeRig{t: t, ctx: ctx, e: e, loc: loc, s: s, be: s.Backend(), ownClock: len(opts) > 0}
 }
 
 func (r *wakeRig) create(flow string) workflow.RunID {
@@ -95,7 +97,9 @@ func (r *wakeRig) holder(flow string, waiters ...string) backend.Claimed {
 	}
 	for _, f := range waiters {
 		r.create(f)
-		time.Sleep(time.Millisecond) // due in this order
+		if !r.ownClock {
+			later(r.t, r.ctx, r.be) // due in this order
+		}
 		cs := r.claim(1, f)
 		if len(cs) != 1 || r.admit(cs[0], "ws") {
 			r.t.Fatalf("a waiter of %s: %d claimed, or admitted beside the holder", f, len(cs))
@@ -201,7 +205,7 @@ func TestUnservedWaitersHideNoOther(t *testing.T) {
 // TestUnpauseRacesTheEndOfAHolder (Postgres; design 6.8): an unpause judges
 // the waiters it covers while the run that holds their key, of another flow,
 // ends. Whichever commits first, a waiter is claimable after both. A trigger
-// holds the unpause's judging statement open for a second.
+// stops the unpause's judging statement until the end is over or waits.
 func TestUnpauseRacesTheEndOfAHolder(t *testing.T) {
 	dsn := os.Getenv(enginetest.EnvPostgres)
 	if dsn == "" {
@@ -212,26 +216,18 @@ func TestUnpauseRacesTheEndOfAHolder(t *testing.T) {
 	if err := r.be.SetPaused(r.ctx, backend.PauseTarget{Flow: "plan"}, true); err != nil {
 		t.Fatal(err)
 	}
-	table := runsTable(r.e, r.loc)
-	for _, q := range []string{
-		"CREATE FUNCTION " + r.loc + "slow() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(0.5); RETURN NEW; END $$",
-		"CREATE TRIGGER slow BEFORE UPDATE OF claim_at ON " + table + " FOR EACH ROW WHEN (NEW.flow = 'plan' AND OLD.paused = 0) EXECUTE FUNCTION " + r.loc + "slow()",
-	} {
-		if _, err := r.s.DB().ExecContext(r.ctx, q); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Cleanup(func() {
-		_, _ = r.s.DB().ExecContext(context.Background(), "DROP FUNCTION IF EXISTS "+r.loc+"slow() CASCADE")
-	})
+	judging, goOn := stopWrites(t, r.ctx, r.s.DB(), r.loc, "BEFORE UPDATE OF claim_at", "WHEN (NEW.flow = 'plan' AND OLD.paused = 0)")
 	unpaused := make(chan error, 1)
 	go func() { unpaused <- r.be.SetPaused(r.ctx, backend.PauseTarget{Flow: "plan"}, false) }()
-	until(t, r.ctx, "the unpause to judge its waiters", func() bool {
-		var n int
-		err := r.s.DB().QueryRowContext(r.ctx, "SELECT COUNT(*) FROM pg_stat_activity WHERE wait_event = 'PgSleep' AND query LIKE '%"+table+"%'").Scan(&n)
-		return err == nil && n > 0
+	judging()
+	ended := overOrWaits(t, r.ctx, r.s.DB(), r.loc, func() error {
+		s := doneSettle
+		s.Run = h.Row.ID
+		_, err := r.be.Settle(r.ctx, h.Lease, s)
+		return err
 	})
-	r.settle(h, doneSettle)
+	goOn()
+	ended()
 	if err := <-unpaused; err != nil {
 		t.Fatal(err)
 	}
@@ -281,11 +277,12 @@ func TestWaitersWritesTakeOneLockOrder(t *testing.T) {
 	}
 	before := enginetest.Deadlocks()
 	r.settle(h, doneSettle)
-	stop := make(chan struct{})
+	stop, ended := make(chan struct{}), make(chan struct{}, loops)
 	var wg sync.WaitGroup
 	for i := range loops {
 		flow := "busy" + strconv.Itoa(i)
 		wg.Go(func() {
+			tell := sync.OnceFunc(func() { ended <- struct{}{} })
 			for {
 				select {
 				case <-stop:
@@ -296,12 +293,15 @@ func TestWaitersWritesTakeOneLockOrder(t *testing.T) {
 				for _, c := range r.claim(1, flow) {
 					if r.admit(c, "ws") {
 						r.settle(c, doneSettle)
+						tell()
 					}
 				}
 			}
 		})
 	}
-	time.Sleep(100 * time.Millisecond) // the loops are under way: the cancels meet every step of theirs
+	for range loops { // each loop has had the slot, and goes on: the cancels meet every step of theirs
+		arrives(t, ctx, ended, "every loop to end a run")
+	}
 	if n, _, err := r.be.CancelMatching(ctx, backend.RunQuery{Flow: "bulk"}); err != nil || n != 60 {
 		t.Errorf("cancelled %d of 60 waiters: %v", n, err)
 	}
@@ -421,17 +421,7 @@ func TestAWaiterLetGoInBetweenLosesNoOffer(t *testing.T) {
 	r := newWakeRig(t, enginetest.Postgres(dsn))
 	r.holder("other", "plan", "plan")
 	table := runsTable(r.e, r.loc)
-	for _, q := range []string{ // the offer takes a second
-		"CREATE FUNCTION " + r.loc + "slow() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(1); RETURN NEW; END $$",
-		"CREATE TRIGGER slow BEFORE UPDATE OF claim_at ON " + table + " FOR EACH ROW WHEN (NEW.flow = 'plan' AND OLD.claim_at IS NULL AND NEW.blocked IS NOT NULL) EXECUTE FUNCTION " + r.loc + "slow()",
-	} {
-		if _, err := r.s.DB().ExecContext(r.ctx, q); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Cleanup(func() {
-		_, _ = r.s.DB().ExecContext(context.Background(), "DROP FUNCTION IF EXISTS "+r.loc+"slow() CASCADE")
-	})
+	offered, goOn := stopWrites(t, r.ctx, r.s.DB(), r.loc, "BEFORE UPDATE OF claim_at", "WHEN (NEW.flow = 'plan' AND OLD.claim_at IS NULL AND NEW.blocked IS NOT NULL)")
 	tx, err := r.s.DB().BeginTx(r.ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -442,12 +432,11 @@ func TestAWaiterLetGoInBetweenLosesNoOffer(t *testing.T) {
 	}
 	set := make(chan error, 1)
 	go func() { set <- r.be.SetLimit(r.ctx, "ws", backend.MaxRuns(2)) }()
-	until(t, r.ctx, "the offer", func() bool {
-		var n int
-		err := r.s.DB().QueryRowContext(r.ctx, "SELECT COUNT(*) FROM pg_stat_activity WHERE wait_event = 'PgSleep' AND query LIKE '%"+table+"%'").Scan(&n)
-		return err == nil && n > 0
-	})
-	_ = tx.Rollback()
+	offered()
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	goOn()
 	if err := <-set; err != nil {
 		t.Fatal(err)
 	}

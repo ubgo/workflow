@@ -51,30 +51,31 @@ func within(t *testing.T, ch <-chan struct{}, since time.Time, what string) {
 	}
 }
 
-// heard is a pgnotify listener that says when it is subscribed, and counts its
-// wake-ups, the one of the subscription included.
+// heard is a pgnotify listener that counts its wake-ups, the one of the
+// subscription included.
 type heard struct {
 	*pgnotify.Notifier
 	n    atomic.Int64
-	once sync.Once
-	up   chan struct{}
+	told bell
 }
 
-func newHeard(db *sql.DB) *heard { return &heard{Notifier: pgnotify.New(db), up: make(chan struct{})} }
+func newHeard(db *sql.DB) *heard { return &heard{Notifier: pgnotify.New(db)} }
 
 func (h *heard) Listen(ctx context.Context, channel string, wake func()) error {
-	return h.Notifier.Listen(ctx, channel, func() { wake(); h.n.Add(1); h.once.Do(func() { close(h.up) }) })
+	return h.Notifier.Listen(ctx, channel, func() { wake(); h.n.Add(1); h.told.ring() })
+}
+
+// atLeast waits for the n-th wake-up. The worker was woken by then.
+func (h *heard) atLeast(t *testing.T, ctx context.Context, n int64, what string) {
+	t.Helper()
+	h.told.until(t, ctx, what, func() bool { return h.n.Load() >= n })
 }
 
 // waiting waits until the listener is subscribed and eng's worker, with nothing
 // left to do, waits for a wake-up or its poll.
 func (h *heard) waiting(t *testing.T, ctx context.Context, eng *engine.Engine) {
 	t.Helper()
-	select {
-	case <-h.up:
-	case <-ctx.Done():
-		t.Fatal("the store never listened")
-	}
+	h.atLeast(t, ctx, 1, "the store to listen")
 	if err := eng.Idle(ctx); err != nil {
 		t.Fatal(err)
 	}

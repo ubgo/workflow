@@ -7,12 +7,35 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/ubgo/sqlb/pg"
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
+
+// noticeOn listens on a channel of its own accord; the answer waits for the next
+// notice since, and says which session sent it.
+func noticeOn(t *testing.T, ctx context.Context, dsn, channel string) (sender func() uint32) {
+	t.Helper()
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatal("the test database cannot be reached") // the error may hold its address
+	}
+	t.Cleanup(func() { _ = conn.Close(context.Background()) })
+	if _, err := conn.Exec(ctx, "LISTEN "+pgx.Identifier{channel}.Sanitize()); err != nil {
+		t.Fatal(err)
+	}
+	return func() uint32 {
+		t.Helper()
+		n, err := conn.WaitForNotification(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n.PID
+	}
+}
 
 // TestWithoutNotify: a store that sends no notification wakes nobody, so a
 // worker with a far poll takes its start only when another write wakes it.
@@ -40,7 +63,8 @@ func TestWithoutNotify(t *testing.T) {
 	if err := w.Register(fl); err != nil {
 		t.Fatal(err)
 	}
-	loud := engine.New(e.Open(t, loc).Backend(), engine.Node("loud"))
+	louds := e.Open(t, loc)
+	loud := engine.New(louds.Backend(), engine.Node("loud"))
 	silent := engine.New(e.Open(t, loc, sqlstore.WithoutNotify()).Backend(), engine.Node("silent"))
 	start := func(eng *engine.Engine, in string) {
 		t.Helper()
@@ -62,15 +86,26 @@ func TestWithoutNotify(t *testing.T) {
 	l.waiting(t, ctx, eng)
 	start(loud, "first")
 	next()
-	until(t, ctx, "the notices of the first run's start and end", func() bool { return l.n.Load() >= 3 })
+	l.atLeast(t, ctx, 3, "the notices of the first run's start and end")
 	l.waiting(t, ctx, eng)
+	// Postgres delivers notices in the order of the commits, so the first one from
+	// here on says whether the silent start sent any.
+	sender := noticeOn(t, ctx, dsn, louds.WakeChannel())
 	start(silent, "quiet")
+	louds.DB().SetMaxOpenConns(1) // the loud start is of one session
+	var pid uint32
+	if err := louds.DB().QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
 	select {
 	case in := <-ran:
 		t.Fatalf("%s ran under a %v poll, though its write tells nobody", in, slowPoll)
-	case <-time.After(time.Second):
+	default:
 	}
 	start(loud, "second")
+	if got := sender(); got != pid {
+		t.Fatalf("the first notice after the silent start is of session %d, want the loud one's, %d", got, pid)
+	}
 	if got := map[string]bool{next(): true, next(): true}; !got["quiet"] || !got["second"] {
 		t.Fatalf("after the next wake-up %v ran, want both", got)
 	}

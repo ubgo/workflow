@@ -29,19 +29,31 @@ type order struct {
 	ID   string
 }
 
-// runs counts the runs of each (test, id): the count is taken inside a
+// tally counts the runs of one (test, id): the count is taken inside a
 // saved call, so a pass run again never counts twice.
-var runs sync.Map
-
-func ran(key string) int64 {
-	v, _ := runs.LoadOrStore(key, new(atomic.Int64))
-	return v.(*atomic.Int64).Load()
+type tally struct {
+	n     atomic.Int64
+	first chan struct{} // closed by the first
 }
+
+var runs sync.Map // by test/id
+
+func tallyOf(key string) *tally {
+	v, _ := runs.LoadOrStore(key, &tally{first: make(chan struct{})})
+	return v.(*tally)
+}
+
+func (c *tally) add() {
+	if c.n.Add(1) == 1 {
+		close(c.first)
+	}
+}
+
+func ran(key string) int64 { return tallyOf(key).n.Load() }
 
 var ship = workflow.Define("outbox-ship", func(ctx workflow.Ctx, in order) (string, error) {
 	return workflow.Run(ctx, "count", func(context.Context) (string, error) {
-		v, _ := runs.LoadOrStore(in.Test+"/"+in.ID, new(atomic.Int64))
-		v.(*atomic.Int64).Add(1)
+		tallyOf(in.Test + "/" + in.ID).add()
 		return in.ID, nil
 	})
 })
@@ -501,15 +513,11 @@ func TestRelaysShare(t *testing.T) {
 
 // waitRan waits until key has run at least once.
 func waitRan(ctx context.Context, key string) (int64, error) {
-	for {
-		if n := ran(key); n > 0 {
-			return n, nil
-		}
-		select {
-		case <-ctx.Done():
-			return 0, fmt.Errorf("%s never ran: %w", key, ctx.Err())
-		case <-time.After(10 * time.Millisecond):
-		}
+	select {
+	case <-tallyOf(key).first:
+		return ran(key), nil
+	case <-ctx.Done():
+		return 0, fmt.Errorf("%s never ran: %w", key, ctx.Err())
 	}
 }
 

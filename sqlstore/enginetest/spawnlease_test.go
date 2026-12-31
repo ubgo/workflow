@@ -5,14 +5,79 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
+
+// slowStarts is a store on which the start of a group takes longer than a lease:
+// four times, a hundred children apart or more, the insert of a child stops until
+// the lease is due for another renewal, a third of it each time.
+type slowStarts struct {
+	*sqlstore.Backend
+	asked       chan struct{} // a renewal was sent
+	waits       atomic.Int64  // renewals that have no answer yet
+	mu          sync.Mutex
+	kids, stops int
+	here        int             // stops in the write of children under way
+	create      context.Context // of that write
+}
+
+const slowStops = 4
+
+func (b *slowStarts) Renew(ctx context.Context, run journal.RunID, l journal.Lease, d time.Duration) (bool, error) {
+	b.waits.Add(1)
+	defer b.waits.Add(-1)
+	select {
+	case b.asked <- struct{}{}:
+	default:
+	}
+	return b.Backend.Renew(ctx, run, l, d)
+}
+
+func (b *slowStarts) Create(ctx context.Context, runs ...backend.NewRun) ([]backend.Created, error) {
+	b.mu.Lock()
+	b.create, b.here = ctx, 0
+	b.mu.Unlock()
+	return b.Backend.Create(ctx, runs...)
+}
+
+// before is told of each statement. The renewal it waits for cannot pass the write
+// it stops: on Postgres that holds the parent's row, on SQLite the file.
+func (b *slowStarts) before(q string) {
+	if !strings.HasPrefix(q, "INSERT INTO ") || !strings.Contains(q, "runs ") {
+		return // not a new run
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.kids++; b.kids%100 != 99 || b.stops == slowStops {
+		return
+	}
+	if b.here > 0 { // no renewal passes in between: such a write outlasts the lease
+		<-b.create.Done()
+		return
+	}
+	select { // one that was sent earlier is no news
+	case <-b.asked:
+	default:
+	}
+	if b.waits.Load() > 0 { // it did not pass between the writes before this one: let it pass now
+		return
+	}
+	select {
+	case <-b.asked:
+		b.stops++
+		b.here++
+	case <-b.create.Done(): // the pass has lost its lease
+	}
+}
 
 // On a slow database the start of a group takes longer than the lease. A write of
 // children holds the parent's row on Postgres, and a renewal waits for it: the
@@ -22,24 +87,18 @@ func TestAGroupStartsLongerThanALease(t *testing.T) {
 	each(t, func(t *testing.T, e enginetest.Engine) {
 		loc := e.Loc(t)
 		healthy := e.Open(t, loc)
-		perChild := 2 * time.Millisecond
-		if e.Name != "postgres" { // it is the faster one
-			perChild = 3 * time.Millisecond
-		}
 		dsn := loc + "?_pragma=busy_timeout(20000)&_pragma=journal_mode(WAL)"
 		if e.Name == "postgres" {
 			dsn = os.Getenv(enginetest.EnvPostgres)
 		}
-		slow := faults{every: func(q string) {
-			if strings.HasPrefix(q, "INSERT INTO ") && strings.Contains(q, "runs ") { // a new run
-				<-time.After(perChild)
-			}
-		}}
+		be := &slowStarts{asked: make(chan struct{}, 1), create: t.Context()}
+		slow := faults{every: be.before}
+		be.Backend = openFaulty(t, e, healthy, dsn, loc, &slow).Backend()
 		var mu sync.Mutex
 		var once sync.Once
 		settled := make(chan struct{})
 		var left []journal.PassLeft // how the parent's passes ended
-		eng := engine.New(openFaulty(t, e, healthy, dsn, loc, &slow).Backend(), engine.Lease(lease), engine.Poll(20*time.Millisecond), engine.GiveBackDelay(time.Millisecond),
+		eng := engine.New(be, engine.Lease(lease), engine.Poll(20*time.Millisecond), engine.GiveBackDelay(time.Millisecond),
 			engine.Observe(func(o journal.Observed) {
 				if o.Flow == "fan" && o.Left != "" {
 					mu.Lock()
@@ -83,6 +142,9 @@ func TestAGroupStartsLongerThanALease(t *testing.T) {
 			mu.Lock()
 			defer mu.Unlock()
 			t.Fatalf("no pass of the parent made its group; they ended: %v", left)
+		}
+		if be.stops != slowStops {
+			t.Errorf("the start was held for %d renewals, want %d: this test shows nothing", be.stops, slowStops)
 		}
 		var kids int
 		if err := healthy.DB().QueryRowContext(ctx, "SELECT count(*) FROM "+runsTable(e, loc)+" WHERE flow = 'kid'").Scan(&kids); err != nil || kids != n {

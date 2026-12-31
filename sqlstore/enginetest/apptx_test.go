@@ -6,6 +6,7 @@ import (
 	"errors"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -125,10 +126,37 @@ func TestSettleTx(t *testing.T) {
 	})
 }
 
+// claimsUnderWay counts the claims that have not come back yet.
+type claimsUnderWay struct {
+	*sqlstore.Backend
+	n    atomic.Int64
+	told bell
+}
+
+func (b *claimsUnderWay) Claim(ctx context.Context, r backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
+	b.n.Add(1)
+	b.told.ring()
+	defer b.n.Add(-1)
+	return b.Backend.Claim(ctx, r)
+}
+
+// beside waits until the worker of eng has looked for work beside an open
+// transaction: on SQLite its claim waits for the write lock.
+func (b *claimsUnderWay) beside(t *testing.T, ctx context.Context, e enginetest.Engine, eng *engine.Engine) {
+	t.Helper()
+	if e.Name != "postgres" {
+		b.told.until(t, ctx, "a claim to wait beside the transaction", func() bool { return b.n.Load() > 0 })
+	} else if err := eng.Idle(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestStartTxAnnouncesNothing (design 6.2.2, rule 5): an Observer hears
 // nothing of a run started in the app's transaction before the app commits,
 // and nothing ever of one rolled back; from the commit on it hears the run's
-// own pass, and no created notice.
+// own pass, and no created notice. The worker looks for work while the
+// transaction is open: on Postgres it finds nothing, on SQLite it waits for the
+// file's one write lock.
 func TestStartTxAnnouncesNothing(t *testing.T) {
 	each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -136,6 +164,7 @@ func TestStartTxAnnouncesNothing(t *testing.T) {
 		var (
 			mu    sync.Mutex
 			heard = map[workflow.RunID][]workflow.RunStatus{}
+			told  bell
 		)
 		of := func(id workflow.RunID) []workflow.RunStatus {
 			mu.Lock()
@@ -144,7 +173,9 @@ func TestStartTxAnnouncesNothing(t *testing.T) {
 		}
 		fl := workflow.Define("quiet", func(ctx workflow.Ctx, in string) (string, error) { return in, nil })
 		s := e.Open(t, e.Loc(t))
-		eng := engine.New(s.Backend(), engine.Poll(10*time.Millisecond), engine.Observe(func(o journal.Observed) {
+		be := &claimsUnderWay{Backend: s.Backend()}
+		eng := engine.New(be, engine.Poll(10*time.Millisecond), engine.Observe(func(o journal.Observed) {
+			defer told.ring()
 			mu.Lock()
 			defer mu.Unlock()
 			heard[o.Run] = append(heard[o.Run], o.Status)
@@ -175,7 +206,7 @@ func TestStartTxAnnouncesNothing(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			time.Sleep(200 * time.Millisecond) // nothing may be heard for as long as many polls of the worker
+			be.beside(t, ctx, e, eng)
 			if got := of(h.Ref().ID); len(got) != 0 {
 				t.Errorf("before the app's commit the observer heard %v of the run", got)
 			}
@@ -193,7 +224,7 @@ func TestStartTxAnnouncesNothing(t *testing.T) {
 		if out, err := kept.Result(ctx); err != nil || out != "kept" {
 			t.Fatalf("the committed start: %q, %v", out, err)
 		}
-		until(t, ctx, "the committed run's end to be heard", func() bool { return slices.Contains(of(kept.Ref().ID), journal.RunDone) })
+		told.until(t, ctx, "the committed run's end to be heard", func() bool { return slices.Contains(of(kept.Ref().ID), journal.RunDone) })
 		if got := of(kept.Ref().ID); slices.Contains(got, journal.RunCreated) || !slices.Contains(got, journal.RunRunning) {
 			t.Errorf("the committed run was heard as %v; want its pass from running on, and no created", got)
 		}

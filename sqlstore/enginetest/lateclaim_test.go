@@ -2,6 +2,7 @@ package enginetest_test
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -85,9 +86,11 @@ func lateBesideTheNext(t *testing.T, e enginetest.Engine, admission bool) {
 	var mu sync.Mutex
 	var bodies []string // the node each body began on
 	var ends atomic.Int32
+	var told bell
 	observe := engine.Observe(func(o journal.Observed) {
 		if o.Status == journal.RunDone {
 			ends.Add(1)
+			told.ring()
 		}
 	})
 	began, answered, release := make(chan struct{}, 1), make(chan struct{}), make(chan struct{})
@@ -144,7 +147,7 @@ func lateBesideTheNext(t *testing.T, e enginetest.Engine, admission bool) {
 	if got, err := h.Result(ctx); err != nil || got != 7 {
 		t.Fatalf("the run answers %d, %v", got, err)
 	}
-	until(t, ctx, "the end told", func() bool { return ends.Load() > 0 })
+	told.until(t, ctx, "the end told", func() bool { return ends.Load() > 0 })
 	mu.Lock()
 	defer mu.Unlock()
 	if n := ends.Load(); n != 1 || !slices.Equal(bodies, []string{"second"}) {
@@ -153,18 +156,28 @@ func lateBesideTheNext(t *testing.T, e enginetest.Engine, admission bool) {
 }
 
 // heldSave holds the answer of the first save until the lease it was written under
-// is over.
+// is over, by the database's clock.
 type heldSave struct {
 	*sqlstore.Backend
+	t     *testing.T
 	once  sync.Once
 	saves atomic.Int32
-	lease time.Duration
 }
 
 func (b *heldSave) Put(ctx context.Context, run journal.RunID, l journal.Lease, recs ...journal.Record) error {
 	err := b.Backend.Put(ctx, run, l, recs...)
 	b.saves.Add(1)
-	b.once.Do(func() { <-time.After(b.lease + b.lease/10) })
+	b.once.Do(func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second) // the call's own time is over with the lease
+		defer cancel()
+		if err := asked(ctx, func() bool {
+			row, err := b.Get(ctx, workflow.RunRef{ID: run})
+			now, nerr := b.Now(ctx)
+			return err == nil && nerr == nil && !row.LeaseEnd.IsZero() && now.After(row.LeaseEnd)
+		}); err != nil {
+			b.t.Errorf("waiting for the lease to be over: %v", err)
+		}
+	})
 	return err
 }
 
@@ -176,7 +189,7 @@ func TestALateSaveIsTakenBack(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		const poll, lease = 20 * time.Millisecond, time.Second
-		be := &heldSave{Backend: e.Open(t, e.Loc(t)).Backend(), lease: lease}
+		be := &heldSave{Backend: e.Open(t, e.Loc(t)).Backend(), t: t}
 		eng := engine.New(be, engine.Poll(poll), engine.Lease(lease), engine.Clock(unheard{from: 2 * poll}), engine.MaxReclaims(1))
 		var after []int32 // how many saves each start of the action came after
 		fl := workflow.Define("late-save", func(ctx workflow.Ctx, _ int) (int, error) {
@@ -201,5 +214,33 @@ func TestALateSaveIsTakenBack(t *testing.T) {
 		if r := x.Records[0]; !slices.Equal(after, []int32{3}) || r.Tries != 1 || r.Reclaims != 0 || r.Unsure {
 			t.Errorf("the action started after %v saves; %d tries, %d dead workers, unsure %v; want once, after 3 (saved, taken back, saved), and 1, 0, false", after, r.Tries, r.Reclaims, r.Unsure)
 		}
+	})
+}
+
+// shortLeases waits for as long as a lease lasts by the database's clock: a claim
+// takes a run of its own under one, and another worker's claim gets that run only
+// when it is over.
+type shortLeases struct{ be *sqlstore.Backend }
+
+func newShortLeases(t *testing.T, e enginetest.Engine) shortLeases {
+	return shortLeases{e.Open(t, e.Loc(t)).Backend()}
+}
+
+func (s shortLeases) takenOver(ctx context.Context, lease time.Duration) error {
+	if _, err := s.be.Create(ctx, planRun()); err != nil {
+		return err
+	}
+	req := planClaim(1)
+	req.Lease = lease
+	if cs, _, err := s.be.Claim(ctx, req); err != nil {
+		return err
+	} else if len(cs) != 1 {
+		return fmt.Errorf("a claim took %d runs, want the one made for it", len(cs))
+	}
+	req.Node = "n2"
+	req.Lease = time.Hour // a later call gets a run of its own
+	return asked(ctx, func() bool {
+		cs, _, err := s.be.Claim(ctx, req)
+		return err == nil && len(cs) == 1
 	})
 }

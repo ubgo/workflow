@@ -14,7 +14,8 @@ import (
 // waiting is how many statements on the rig's tables wait for a lock.
 func (r *deadRig) waiting() (n int) {
 	r.t.Helper()
-	if err := r.s.DB().QueryRowContext(r.ctx, "SELECT COUNT(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%' || $1 || '%'", r.loc).Scan(&n); err != nil {
+	n, err := lockWaits(r.ctx, r.s.DB(), r.loc)
+	if err != nil {
 		r.t.Fatal(err)
 	}
 	return n
@@ -23,7 +24,7 @@ func (r *deadRig) waiting() (n int) {
 // blocked waits until n statements on the rig's tables wait for a lock.
 func (r *deadRig) blocked(n int) {
 	r.t.Helper()
-	for end := time.Now().Add(20 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+	for end := time.Now().Add(20 * time.Second); ; { // the question is a round trip: nothing else lies between two
 		got := r.waiting()
 		if got == n {
 			return

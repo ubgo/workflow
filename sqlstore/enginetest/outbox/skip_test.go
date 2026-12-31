@@ -3,7 +3,6 @@ package outboxtest
 import (
 	"context"
 	"sync"
-	"sync/atomic"
 	"testing"
 
 	"github.com/ubgo/workflow"
@@ -23,8 +22,7 @@ func holdFor(test string) chan struct{} {
 // limited allows one run per test at a time and skips a start when full.
 var limited = workflow.Define("outbox-limited", func(ctx workflow.Ctx, in order) (string, error) {
 	return workflow.Run(ctx, "hold", func(c context.Context) (string, error) {
-		v, _ := runs.LoadOrStore(in.Test+"/"+in.ID, new(atomic.Int64))
-		v.(*atomic.Int64).Add(1)
+		tallyOf(in.Test + "/" + in.ID).add()
 		select {
 		case <-holdFor(in.Test):
 		case <-c.Done():

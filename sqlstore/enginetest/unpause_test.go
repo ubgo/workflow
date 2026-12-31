@@ -53,13 +53,19 @@ func TestUnpauseWakesOtherProcesses(t *testing.T) {
 	engB := engine.New(b.Backend(), engine.Poll(slowPoll), engine.Node("writer"))
 	runWorker(t, ctx, wA)
 	l.waiting(t, ctx, engA)
+	before := l.n.Load()
 	if _, err := fl.Start(ctx, engB, "x"); err != nil {
 		t.Fatal(err)
 	}
+	if err := l.Notify(ctx, b.WakeChannel()); err != nil { // after whatever the start told: a paused run is no news
+		t.Fatal(err)
+	}
+	l.atLeast(t, ctx, before+1, "a notice sent after the start")
+	l.waiting(t, ctx, engA) // it has looked since, and claimed nothing
 	select {
 	case <-reached:
 		t.Fatal("a paused run ran")
-	case <-time.After(time.Second): // the start's own wake found nothing claimable
+	default:
 	}
 	since := time.Now()
 	if err := b.Backend().SetPaused(ctx, target, false); err != nil {

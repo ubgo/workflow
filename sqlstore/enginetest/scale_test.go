@@ -6,6 +6,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -111,6 +112,83 @@ func until(t *testing.T, ctx context.Context, what string, cond func() bool) {
 	}
 }
 
+// asked is until for a goroutine that is not the test's. It refuses a cond that
+// answers faster than any database.
+func asked(ctx context.Context, cond func() bool) error {
+	const some = 5_000
+	began := time.Now()
+	for n := 1; !cond(); n++ {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if n == some && time.Since(began) < some*time.Microsecond {
+			return errors.New("the condition does not ask the database: use a bell")
+		}
+	}
+	return nil
+}
+
+// bell is rung after each change of what a test watches in its own process.
+type bell struct {
+	mu   sync.Mutex
+	rung chan struct{}
+}
+
+func (b *bell) next() <-chan struct{} {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.rung == nil {
+		b.rung = make(chan struct{})
+	}
+	return b.rung
+}
+
+func (b *bell) ring() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.rung != nil {
+		close(b.rung)
+		b.rung = nil
+	}
+}
+
+// until looks at cond now and after each ring, until it holds or ctx ends.
+func (b *bell) until(t *testing.T, ctx context.Context, what string, cond func() bool) {
+	t.Helper()
+	for {
+		rung := b.next() // before the look: no change is missed
+		if cond() {
+			return
+		}
+		select {
+		case <-rung:
+		case <-ctx.Done():
+			t.Fatalf("waiting for %s: %v", what, ctx.Err())
+		}
+	}
+}
+
+// arrives waits for ch.
+func arrives(t *testing.T, ctx context.Context, ch <-chan struct{}, what string) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-ctx.Done():
+		t.Fatalf("waiting for %s: %v", what, ctx.Err())
+	}
+}
+
+// later waits until the database's clock has moved on, so that what is written
+// next is due after what was written before: SQLite counts milliseconds.
+func later(t *testing.T, ctx context.Context, be *sqlstore.Backend) {
+	t.Helper()
+	was, err := be.Now(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	until(t, ctx, "the database's clock to move on", func() bool { now, err := be.Now(ctx); return err == nil && now.After(was) })
+}
+
 // TestFreedSlotWakesFewWaiters: a key with a cap of one and n runs
 // waiting for it. When the holder ends, only as many waiters as there are
 // free slots become claimable, not all n: a slot's cost
@@ -124,11 +202,11 @@ func TestFreedSlotWakesFewWaiters(t *testing.T) {
 		s := e.Open(t, loc)
 		table := runsTable(e, loc)
 		release := make(chan struct{})
-		var inHold atomic.Int64
+		inHold := make(chan struct{}, 1)
 		key := func(int) string { return "scale:k" }
 		hold := workflow.Define("scale-hold", func(ctx workflow.Ctx, i int) (int, error) {
 			return workflow.Run(ctx, "hold", func(ctx context.Context) (int, error) {
-				inHold.Add(1)
+				inHold <- struct{}{}
 				select {
 				case <-release:
 					return i, nil
@@ -144,7 +222,7 @@ func TestFreedSlotWakesFewWaiters(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		until(t, ctx, "the holder to run", func() bool { return inHold.Load() > 0 })
+		arrives(t, ctx, inHold, "the holder to run")
 		waiter := engine.New(s.Backend(), engine.Poll(20*time.Millisecond), engine.Node("waiter"))
 		stopWaiter := startWorker(t, ctx, waiter, wait)
 		b, err := wait.Start(ctx, waiter, 1)
@@ -187,11 +265,11 @@ func TestWokenWaitersThatLeaveWakeTheNext(t *testing.T) {
 		s := e.Open(t, loc)
 		table := runsTable(e, loc)
 		release := make(chan struct{})
-		var inHold atomic.Int64
+		inHold := make(chan struct{}, 1)
 		key := func(int) string { return "leave:k" }
 		hold := workflow.Define("leave-hold", func(ctx workflow.Ctx, i int) (int, error) {
 			return workflow.Run(ctx, "hold", func(ctx context.Context) (int, error) {
-				inHold.Add(1)
+				inHold <- struct{}{}
 				select {
 				case <-release:
 					return i, nil
@@ -207,7 +285,7 @@ func TestWokenWaitersThatLeaveWakeTheNext(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		until(t, ctx, "the holder to run", func() bool { return inHold.Load() > 0 })
+		arrives(t, ctx, inHold, "the holder to run")
 		waiter := engine.New(s.Backend(), engine.Poll(20*time.Millisecond), engine.Node("waiter"))
 		stopWaiter := startWorker(t, ctx, waiter, wait)
 		var refs []workflow.RunRef
@@ -291,7 +369,7 @@ func TestClaimPassesOverABadRow(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		time.Sleep(5 * time.Millisecond) // the good run is due after every bad one
+		later(t, ctx, s.Backend()) // the good run is due after every bad one
 		good, err := fl.Start(ctx, starter, 99)
 		if err != nil {
 			t.Fatal(err)

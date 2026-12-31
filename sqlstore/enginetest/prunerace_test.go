@@ -191,7 +191,8 @@ func TestPruneBesideHeldRuns(t *testing.T) {
 // TestMarkRacesTheParentsPrune (Postgres; design 6.9): one prune marks a child
 // to wait for its parent and has not committed when another, whose cut-off is
 // past the parent's end, comes to the parent. The child is not left waiting
-// for a parent that is gone. A trigger holds the mark open for a second.
+// for a parent that is gone. A trigger stops the mark until the other is over or
+// waits.
 func TestMarkRacesTheParentsPrune(t *testing.T) {
 	r := newPruneRig(t, pgOnly(t))
 	kid := r.done("", false)
@@ -200,25 +201,18 @@ func TestMarkRacesTheParentsPrune(t *testing.T) {
 	parent := r.done("", false)
 	r.childOf(enginetest.Postgres(""), parent, kid)
 	r.clk.Advance(time.Hour)
-	for _, q := range []string{
-		"CREATE FUNCTION " + r.loc + "slow() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(1); RETURN NEW; END $$",
-		"CREATE TRIGGER slow BEFORE UPDATE OF prune_wait ON " + r.loc + "runs FOR EACH ROW WHEN (NEW.prune_wait = 1) EXECUTE FUNCTION " + r.loc + "slow()",
-	} {
-		if _, err := r.s.DB().ExecContext(r.ctx, q); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Cleanup(func() {
-		_, _ = r.s.DB().ExecContext(context.Background(), "DROP FUNCTION IF EXISTS "+r.loc+"slow() CASCADE")
-	})
+	ctx, cancel := context.WithTimeout(r.ctx, time.Minute)
+	defer cancel()
+	marking, goOn := stopWrites(t, ctx, r.s.DB(), r.loc, "BEFORE UPDATE OF prune_wait", "WHEN (NEW.prune_wait = 1)")
 	marked := make(chan error, 1)
 	go func() { _, err := r.be.Prune(r.ctx, backend.PruneRequest{Before: at, N: 10}); marked <- err }()
-	until(t, r.ctx, "the mark to be written", func() bool {
-		return r.count("SELECT COUNT(*) FROM pg_stat_activity WHERE wait_event = 'PgSleep' AND query LIKE '%"+r.loc+"runs%'") > 0
+	marking()
+	pruned := overOrWaits(t, ctx, r.s.DB(), r.loc, func() error {
+		_, err := r.be.Prune(r.ctx, backend.PruneRequest{Before: r.clk.Now(), N: 10})
+		return err
 	})
-	if _, err := r.be.Prune(r.ctx, backend.PruneRequest{Before: r.clk.Now(), N: 10}); err != nil {
-		t.Fatal(err)
-	}
+	goOn()
+	pruned()
 	if err := <-marked; err != nil {
 		t.Fatal(err)
 	}

@@ -254,7 +254,7 @@ func TestLookingForTheDeadReadsNoTable(t *testing.T) {
 }
 
 // TestALateRenewalKeepsARunFromItsEnd (Postgres; design 6.5): a claim found
-// two cancelled runs whose lease was over. While it ends the first, held open
+// two cancelled runs whose lease was over. While it ends the first, stopped
 // by a trigger, the second's worker, slow and not dead, renews. The claim
 // judges each run again under its lock, so the second keeps running.
 func TestALateRenewalKeepsARunFromItsEnd(t *testing.T) {
@@ -272,16 +272,7 @@ func TestALateRenewalKeepsARunFromItsEnd(t *testing.T) {
 		}
 	}
 	r.clk.Advance(2 * time.Minute)
-	table, db := runsTable(enginetest.Postgres(dsn), r.loc), r.s.DB()
-	for _, q := range []string{
-		"CREATE FUNCTION " + r.loc + "slow() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(1); RETURN NEW; END $$",
-		"CREATE TRIGGER slow BEFORE UPDATE ON " + table + " FOR EACH ROW WHEN (NEW.status = 'cancelled' AND NEW.id = '" + string(first.Row.ID) + "') EXECUTE FUNCTION " + r.loc + "slow()",
-	} {
-		if _, err := db.ExecContext(r.ctx, q); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Cleanup(func() { _, _ = db.ExecContext(context.Background(), "DROP FUNCTION IF EXISTS "+r.loc+"slow() CASCADE") })
+	ending, goOn := stopWrites(t, r.ctx, r.s.DB(), r.loc, "BEFORE UPDATE", "WHEN (NEW.status = 'cancelled' AND NEW.id = '"+string(first.Row.ID)+"')")
 	answer := make(chan []journal.Change, 1)
 	go func() {
 		_, cs, err := r.be.Claim(r.ctx, backend.ClaimRequest{Node: "n2", Lease: time.Minute, LiveWithin: time.Minute})
@@ -290,14 +281,11 @@ func TestALateRenewalKeepsARunFromItsEnd(t *testing.T) {
 		}
 		answer <- cs
 	}()
-	until(t, r.ctx, "the claim to end the first run", func() bool {
-		var n int
-		err := db.QueryRowContext(r.ctx, "SELECT COUNT(*) FROM pg_stat_activity WHERE wait_event = 'PgSleep' AND query LIKE '%"+table+"%'").Scan(&n)
-		return err == nil && n > 0
-	})
+	ending()
 	if stop, err := r.be.Renew(r.ctx, second.Row.ID, second.Lease, time.Minute); err != nil || !stop {
 		t.Fatalf("the late renewal: %v, %v; want it kept, with the cancel request", stop, err)
 	}
+	goOn()
 	if cs := <-answer; len(cs) != 1 || cs[0].Run != first.Row.ID {
 		t.Fatalf("the claim answers %+v, want the first run alone", cs)
 	}

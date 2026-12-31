@@ -279,7 +279,7 @@ func TestADeadEndNeedsNoRoomForWork(t *testing.T) {
 	for range 6 {
 		wg.Go(func() { _, _ = r.be.Resume(work, busy.Row.ID) })
 	}
-	until(t, r.ctx, "work to fill its part of the pool", func() bool { return r.s.DB().Stats().InUse >= 2 })
+	r.blocked(2) // work fills its part of the pool
 	ctx, cancel := context.WithTimeout(r.ctx, 30*time.Second)
 	defer cancel()
 	cancelled := func() bool {
@@ -360,7 +360,7 @@ func TestPruneLeavesAGroupInOtherHands(t *testing.T) {
 }
 
 // TestAChildEndsBesideItsParentsPrune (Postgres): the prune of a finished run,
-// slowed by a trigger, has its group when a detached child ends, the group's
+// stopped by a trigger, has its group when a detached child ends, the group's
 // last one or not. The child's end is kept, and nothing of the group is left.
 func TestAChildEndsBesideItsParentsPrune(t *testing.T) {
 	e := pgOnly(t)
@@ -372,26 +372,21 @@ func TestAChildEndsBesideItsParentsPrune(t *testing.T) {
 				r.finish(b)
 			}
 			db := r.s.DB()
-			for _, q := range []string{
-				"CREATE FUNCTION " + r.loc + "slow() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(1); RETURN OLD; END $$",
-				"CREATE TRIGGER slow BEFORE DELETE ON " + r.loc + "runs FOR EACH ROW EXECUTE FUNCTION " + r.loc + "slow()",
-			} {
-				if _, err := db.ExecContext(r.ctx, q); err != nil {
-					t.Fatal(err)
-				}
-			}
-			t.Cleanup(func() { _, _ = db.ExecContext(context.Background(), "DROP FUNCTION IF EXISTS "+r.loc+"slow() CASCADE") })
+			deleting, goOn := stopWrites(t, r.ctx, db, r.loc, "BEFORE DELETE", "")
 			pruned := make(chan error, 1)
 			go func() {
 				_, err := r.be.Prune(r.ctx, backend.PruneRequest{Before: r.clk.Now().Add(-time.Minute), N: 10})
 				pruned <- err
 			}()
-			until(t, r.ctx, "the prune to delete the run", func() bool {
-				var n int
-				err := db.QueryRowContext(r.ctx, "SELECT COUNT(*) FROM pg_stat_activity WHERE wait_event = 'PgSleep' AND query LIKE '%"+r.loc+"runs%'").Scan(&n)
-				return err == nil && n > 0
+			deleting()
+			ended := overOrWaits(t, r.ctx, db, r.loc, func() error {
+				s := doneSettle
+				s.Run = a.Row.ID
+				_, err := r.be.Settle(r.ctx, a.Lease, s)
+				return err
 			})
-			r.finish(a)
+			goOn()
+			ended()
 			if err := <-pruned; err != nil {
 				t.Fatal(err)
 			}
