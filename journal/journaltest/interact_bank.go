@@ -247,17 +247,24 @@ func (b *bank) courier(ctx workflow.Ctx) error {
 	return err
 }
 
+// pay makes a charge in a Do.
+func (b *bank) pay(ctx workflow.Ctx, id, item string) (string, error) {
+	out, err := workflow.Do(ctx, id, b.charge(), item, b.policy())
+	b.believe(err, item, false)
+	return out, err
+}
+
 // believe holds an error that a flow reads as "nothing was done" to the bank: no
-// charge for the item, or for a part of it, stands in this moment, unless an operator
-// gave it a new key.
-func (b *bank) believe(err error, item string) {
+// charge for the item stands in this moment, nor with parts one for a part of it,
+// unless an operator gave it a new key.
+func (b *bank) believe(err error, item string, parts bool) {
 	if !workflow.IsPermanent(err) {
 		return
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.believed++
-	if req := b.standingFor(item); req != "" {
+	if req := b.standingFor(item, parts); req != "" {
 		b.broken = fmt.Sprintf("a flow was told that nothing of %q was done, and %q stands: %v", item, req, err)
 	}
 }
@@ -266,16 +273,16 @@ func (b *bank) believe(err error, item string) {
 func (b *bank) isBack(item string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if req := b.standingFor(item); req != "" {
+	if req := b.standingFor(item, true); req != "" {
 		b.broken = fmt.Sprintf("the refund of %q is done, and %q stands", item, req)
 	}
 }
 
-// standingFor is a charge for the item, or for a part of it, that stands and that no
+// standingFor is a charge for the item, or with parts for a part of it, that stands and that no
 // operator gave a new key; "" for none (the bank is locked).
-func (b *bank) standingFor(item string) string {
+func (b *bank) standingFor(item string, parts bool) string {
 	for id, req := range b.effects {
-		if strings.HasPrefix(req+" ", "charge "+item+" ") && b.stands(id) && b.extra[req] == 0 {
+		if (req == "charge "+item || parts && strings.HasPrefix(req, "charge "+item+" ")) && b.stands(id) && b.extra[req] == 0 {
 			return req
 		}
 	}

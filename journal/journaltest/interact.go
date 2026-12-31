@@ -42,7 +42,7 @@ const InteractSeedEnv = "WORKFLOWTEST_INTERACT_SEED"
 //   - a compensation that is done undid the effect it names, in the run and in
 //     every child: no refund is reported and never sent;
 //   - nothing is given back twice;
-//   - a flow that hears a permanent error of a Do or a child finds no charge of it
+//   - a flow that hears a permanent error of a charge in a Do, or of a child it calls, finds no charge of it
 //     standing at the bank, so it may pay another way;
 //   - what a refusal lists is all that stands, so nothing is charged twice by the
 //     new run without a word;

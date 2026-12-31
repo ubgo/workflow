@@ -130,8 +130,7 @@ func (run *bankRun) readPrice(ctx workflow.Ctx, x step, _ string) (failed, err e
 
 // chargeAs makes a charge under id, and notes how it is undone.
 func (run *bankRun) chargeAs(ctx workflow.Ctx, id string, x step, item string, how undoing) error {
-	effect, err := workflow.Do(ctx, id, run.b.charge(), item, run.b.policy())
-	run.b.believe(err, item)
+	effect, err := run.b.pay(ctx, id, item)
 	if err == nil {
 		run.keep(ctx, x, run.b.owed("charge", item, effect), how)
 	}
@@ -165,7 +164,7 @@ func (run *bankRun) hold(ctx workflow.Ctx, x step, item string) (failed, err err
 // callAs calls a child under id, and notes how what it made is undone.
 func (run *bankRun) callAs(ctx workflow.Ctx, id string, child workflow.Flow[string, string], x step, item string, how undoing) error {
 	out, err := workflow.Call(ctx, id, child, item)
-	run.b.believe(err, item)
+	run.b.believe(err, item, true)
 	if err == nil {
 		run.keep(ctx, step{x.kind, id}, out, how)
 	}
@@ -232,7 +231,7 @@ func (run *bankRun) payAnotherWay(ctx workflow.Ctx, x step, item string) (failed
 // goes back to the child then.
 func (run *bankRun) swap(ctx workflow.Ctx, _ step, item string) (failed, err error) {
 	b := run.b
-	id, failed := workflow.Do(ctx, "old", b.charge(), item+" old", b.policy())
+	id, failed := b.pay(ctx, "old", item+" old")
 	if failed != nil {
 		return failed, nil
 	}
@@ -251,7 +250,7 @@ func (run *bankRun) chargeInBranches(ctx workflow.Ctx, x step, item string) (fai
 	var fs []*workflow.Future[string]
 	for _, n := range []string{"a", "b"} {
 		fs = append(fs, workflow.Go(ctx, func(ctx workflow.Ctx) (string, error) {
-			return workflow.Do(ctx, x.id+n, run.b.charge(), item+n, run.b.policy())
+			return run.b.pay(ctx, x.id+n, item+n)
 		}))
 	}
 	for _, f := range fs {

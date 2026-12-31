@@ -47,15 +47,15 @@ func (s *story) check() {
 			s.die("%q has %d live effects, and an operator gave it a new key %d times", req, n, s.bank.extra[req])
 		}
 	}
-	s.count["refund"] += len(s.bank.undone)
-	s.count["refunded already"] += s.bank.said
+	s.count["refund"] = len(s.bank.undone)
+	s.count["refunded already"] = s.bank.said
 	for name, n := range s.bank.closed {
 		s.count[name+" closed after the work"] = n
 	}
 	s.count["believed a no"] = s.bank.believed
 	s.count["paid another way"] = s.bank.otherWay
 	s.count["given back and paid another way"] = s.bank.backFirst
-	s.count["refund by order"] += s.bank.byOrder
+	s.count["refund by order"] = s.bank.byOrder
 	for _, run := range s.given {
 		s.undid(s.view(run), map[string]bool{})
 	}

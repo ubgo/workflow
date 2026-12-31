@@ -38,12 +38,12 @@ func (b *bank) flows() bankFlows {
 // childFlow has two effects, and a saga over the first.
 func (b *bank) childFlow() workflow.Flow[string, string] {
 	return workflow.Define("interact-child", func(ctx workflow.Ctx, in string) (string, error) {
-		out, err := workflow.Do(ctx, "child", b.charge(), in, b.policy())
+		out, err := b.pay(ctx, "child", in)
 		if err != nil {
 			return out, err
 		}
 		call, _ := workflow.LastCall(ctx)
-		ship, err := workflow.Do(ctx, "ship", b.charge(), in+" ship", b.policy())
+		ship, err := b.pay(ctx, "ship", in+" ship")
 		if err != nil {
 			_, uerr := workflow.Do(workflow.Compensating(ctx, call), "undo", b.refund(), b.owed("charge", in, out), b.refunds())
 			return "", errors.Join(err, uerr)
@@ -65,7 +65,7 @@ func (b *bank) deepFlow(child workflow.Flow[string, string]) workflow.Flow[strin
 			return out, err
 		}
 		call, _ := workflow.LastCall(ctx)
-		last, err := workflow.Do(ctx, "last", b.charge(), in+" last", b.policy())
+		last, err := b.pay(ctx, "last", in+" last")
 		if err != nil {
 			_, uerr := workflow.Do(workflow.Compensating(ctx, call), "undo", b.refund(), out, b.refunds())
 			return "", errors.Join(err, uerr)
@@ -102,7 +102,7 @@ func (b *bank) againFlow() workflow.Flow[string, string] {
 		if second { // another start of this generation is another request
 			order = in + " after " + before
 		}
-		out, err := workflow.Do(ctx, "part", b.charge(), order, b.policy())
+		out, err := b.pay(ctx, "part", order)
 		if err != nil {
 			return "", err
 		}
@@ -128,7 +128,7 @@ func (b *bank) againFlow() workflow.Flow[string, string] {
 func (b *bank) cardsFlow() workflow.Flow[string, string] {
 	return workflow.Define("interact-cards", func(ctx workflow.Ctx, in string) (string, error) {
 		for _, card := range []string{"A", "B"} {
-			out, err := workflow.Do(ctx, "card", b.charge(), in+" card "+card, b.policy())
+			out, err := b.pay(ctx, "card", in+" card "+card)
 			if err != nil {
 				return "", err
 			}
@@ -147,7 +147,7 @@ func (b *bank) cardsFlow() workflow.Flow[string, string] {
 // swapFlow gives its first charge back whatever happens, charges again, and ends done.
 func (b *bank) swapFlow() workflow.Flow[string, string] {
 	return workflow.Define("interact-swap", func(ctx workflow.Ctx, in string) (string, error) {
-		out, err := workflow.Do(ctx, "card", b.charge(), in+" card A", b.policy())
+		out, err := b.pay(ctx, "card", in+" card A")
 		if err != nil {
 			return "", err
 		}
@@ -155,7 +155,7 @@ func (b *bank) swapFlow() workflow.Flow[string, string] {
 		if _, err := workflow.Do(workflow.Compensating(ctx, call), "undo", b.refund(), b.owed("charge", in+" card A", out), b.refunds()); err != nil {
 			return "", err
 		}
-		return workflow.Do(ctx, "card", b.charge(), in+" card B", b.policy())
+		return b.pay(ctx, "card", in+" card B")
 	})
 }
 
@@ -177,7 +177,7 @@ func (b *bank) jobFlow() workflow.Flow[string, string] {
 // back itself when no courier goes there.
 func (b *bank) parcelFlow() workflow.Flow[string, string] {
 	return workflow.Define("interact-parcel", func(ctx workflow.Ctx, in string) (string, error) {
-		out, err := workflow.Do(ctx, "card", b.charge(), in+" card", b.policy())
+		out, err := b.pay(ctx, "card", in+" card")
 		if err != nil {
 			return "", err
 		}
@@ -196,7 +196,7 @@ func (b *bank) parcelFlow() workflow.Flow[string, string] {
 // stoppableFlow waits, and tidies up when it is asked to stop.
 func (b *bank) stoppableFlow() workflow.Flow[string, string] {
 	return workflow.Define("interact-stoppable", func(ctx workflow.Ctx, in string) (string, error) {
-		out, err := workflow.Do(ctx, "seat", b.charge(), in, b.policy())
+		out, err := b.pay(ctx, "seat", in)
 		if err != nil {
 			return "", err
 		}
@@ -220,7 +220,7 @@ func (b *bank) unbookFlow() workflow.Flow[string, string] {
 			if b.unlucky() {
 				return "", workflow.Permanent(errors.New("no such mailbox"))
 			}
-			return workflow.Do(ctx, "mail", b.charge(), in+" mail", b.policy())
+			return b.pay(ctx, "mail", in+" mail")
 		}
 		// the mail names what was given back: the refund of another charge of the
 		// same order has a mail of its own
@@ -229,7 +229,7 @@ func (b *bank) unbookFlow() workflow.Flow[string, string] {
 		case err != nil || len(in)%3 == 0:
 			return out, err
 		case len(in)%3 == 1:
-			return workflow.Do(ctx, "mail", b.charge(), out+" mail", b.policy())
+			return b.pay(ctx, "mail", out+" mail")
 		}
 		return "", rest.ContinueAsNew(ctx, out+"|mail")
 	})
