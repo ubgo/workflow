@@ -17,11 +17,11 @@ import (
 )
 
 // deepLife is a random life of an order over three levels: the payment child has a
-// saga of its own, may continue as new and may spawn; a child that gives money
-// back may do so in the body of a second generation; the operator may keep done
-// children and change the cart. Where the order goes no further he knows only what
-// the refusal lists: he gives back what stands by it, and makes a new order, which
-// charges the same labels again.
+// saga of its own, may continue as new and may spawn; a child that charges or
+// gives money back may do so in the body of a second generation; the operator may
+// keep done children and change the cart. Where the order goes no further he knows
+// only what the refusal lists: he gives back what stands by it, and makes a new
+// order, which charges the same labels again.
 type deepLife struct {
 	t     testing.TB
 	r     *rand.Rand
@@ -270,11 +270,18 @@ func (g *deepLife) flow() workflow.Flow[string, string] {
 		}
 		return got, err
 	})
-	if g.conf.job == 1 {
+	switch g.conf.job {
+	case 1:
 		charge = workflow.Define("chargejob", func(ctx workflow.Ctx, v string) (string, error) {
 			leaf := workflow.Info(ctx).Ref.ID
 			lv, _ := g.st.View(bg, leaf)
 			return g.card(callKey(ctx), v+"/job", leaf, lv.Attempt)
+		})
+	case 3:
+		charge = g.late("chargelate", func(ctx workflow.Ctx, v string) (string, error) {
+			leaf := workflow.Info(ctx).Ref.ID
+			lv, _ := g.st.View(bg, leaf)
+			return g.card(callKey(ctx), v, leaf, lv.Attempt)
 		})
 	}
 	back := func(kid workflow.RunID) provider {
@@ -593,7 +600,7 @@ func (g *deepLife) otherCart() bool {
 // live runs the order, and those made in its place, and operates on them.
 func (g *deepLife) live() {
 	g.conf.months, g.conf.saga, g.conf.void = 1+g.r.Intn(3), g.r.Intn(3), g.r.Intn(5)
-	g.conf.shape, g.conf.inSaga, g.conf.job = g.r.Intn(4), g.r.Intn(2), g.r.Intn(3)
+	g.conf.shape, g.conf.inSaga, g.conf.job = g.r.Intn(4), g.r.Intn(2), g.r.Intn(4)
 	g.conf.late = g.r.Intn(2)
 	fl := g.flow()
 	for range 10 {
