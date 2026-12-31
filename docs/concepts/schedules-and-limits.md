@@ -229,9 +229,9 @@ Many waiting runs of one key do not hold up a run of another key. A run that fou
 
 **A key is shared by every flow that makes the same text.** That is useful when two flows call the same bank. It is a surprise when two flows both use the bare number of a customer. Put a word in front, as in `"seller:"`.
 
-Waiting runs of one flow get a free place by [`Priority`](https://pkg.go.dev/github.com/ubgo/workflow#Priority), and then in the order in which they were due. This is not strict. A worker takes several runs at once, ten by default, and they ask for a place side by side. So a run of low priority can get one before an urgent run that was taken with it. There are two ways out:
+Waiting runs of one flow and version get a free place by [`Priority`](https://pkg.go.dev/github.com/ubgo/workflow#Priority), and then in the order in which they were due. This is not strict. A worker takes several runs at once, ten by default, and they ask for a place side by side. So a run of low priority can get one before an urgent run that was taken with it. There are two ways out:
 
-- **Urgent runs first:** give the flow a [`Queue`](https://pkg.go.dev/github.com/ubgo/workflow#Queue) of its own and one worker for it, with no more [`Slots`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Slots) than the limit. Then it takes only runs that have a place.
+- **Urgent runs first:** give the flow a [`Queue`](https://pkg.go.dev/github.com/ubgo/workflow#Queue) of its own and one worker for it, with no more [`Slots`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Slots) than the limit. Then it takes only runs that have a place. This holds while no run sleeps or waits with its place: such a run frees its slot in the worker, but keeps the place. If your runs wait, add [`ReleaseWhileWaiting`](https://pkg.go.dev/github.com/ubgo/workflow#ReleaseWhileWaiting).
 - **A strict order**, such as payouts one after the other: put them into one flow.
 
 ## Skip instead of wait
