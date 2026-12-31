@@ -231,7 +231,7 @@ func (p *planner) notesOnDone() (notes []string) {
 		case v.laterAction(s) != "":
 			how = v.laterAction(s)
 		}
-		notes = append(notes, fmt.Sprintf("%s of attempt %d is done and stands: %s", cmp.Or(r.Key, "the body"), s.Attempt, how))
+		notes = append(notes, fmt.Sprintf("%s of attempt %d %s: %s", cmp.Or(r.Key, "the body"), s.Attempt, v.stateOf(s), how))
 	}
 	return notes
 }
@@ -376,10 +376,7 @@ func (v View) notesOnOlder(told map[string]bool, skip func(Stand) bool) (notes [
 			continue
 		}
 		told[id] = s.happened()
-		state, how := "may have happened", "with the input it had it sends the same key, and with another it is made beside this one"
-		if s.happened() {
-			state = "is done and stands"
-		}
+		how := "with the input it had it sends the same key, and with another it is made beside this one"
 		switch {
 		case r.Kind == KindSpawn:
 			how = "with the list it had it starts the same children, and another item makes another child"
@@ -390,9 +387,23 @@ func (v View) notesOnOlder(told map[string]bool, skip func(Stand) bool) (notes [
 		case v.laterAction(s) != "":
 			how = v.laterAction(s)
 		}
-		notes = append(notes, fmt.Sprintf("%s of attempt %d %s: %s", name, s.Attempt, state, how))
+		notes = append(notes, fmt.Sprintf("%s of attempt %d %s: %s", name, s.Attempt, v.stateOf(s), how))
 	}
 	return notes
+}
+
+// stateOf says in words how much is known of something that is not known to be given back.
+func (v View) stateOf(s Stand) string {
+	back := !s.Body() && v.claimOn(s.Record, *s.in).uncertain
+	switch {
+	case s.happened() && back:
+		return "is done, and may have been given back"
+	case s.happened():
+		return "is done and stands"
+	case back:
+		return "may have happened, and may have been given back"
+	}
+	return "may have happened"
 }
 
 // laterAction says that a later attempt sent the same key with another action than the one
@@ -704,7 +715,10 @@ func whatStands(read ReadRun, l ChildLink, above compensationClaim) (string, err
 		}
 		named[name] = true
 		how := " stands"
-		if !s.happened() {
+		switch {
+		case s.Word == UndoneUnknown:
+			how = " may have been given back"
+		case !s.happened():
 			how = " may stand"
 		}
 		out = append(out, name+how)

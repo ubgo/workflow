@@ -21,7 +21,7 @@ const (
 	EffectStands         EffectState = "stands"                                     // it is done, and nothing gave it back
 	EffectMayStand       EffectState = "may stand"                                  // nobody knows whether it was done, and nothing gave it back
 	EffectGivenBack      EffectState = "given back"                                 // a compensation of it is done
-	EffectMayBeGivenBack EffectState = "may be given back"                          // a compensation of it was made, and nobody knows whether it worked
+	EffectMayBeGivenBack EffectState = "may have been given back"                   // a compensation of it was made, and nobody knows whether it worked
 	EffectRuns           EffectState = "still runs"                                 // a run that may still act
 	EffectGivesBack      EffectState = "still runs, to give something back"         // a run of a compensation that has not ended
 	EffectHalfGivenBack  EffectState = "stopped before it had given something back" // one that stopped as changed: it goes on only on code that fits

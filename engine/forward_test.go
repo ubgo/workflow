@@ -201,7 +201,7 @@ func TestForwardChargeBetweenTwoCompensations(t *testing.T) {
 		t.Fatalf("two compensations are in the way: %v", err)
 	}
 	// The tip was charged after the void, so only the points can have given it back.
-	if s := err.Error(); !strings.Contains(s, "tip#0 may be given back by points#0") || !strings.Contains(s, "card#0 given back by void#0") {
+	if s := err.Error(); !strings.Contains(s, "tip#0 may have been given back by points#0") || !strings.Contains(s, "card#0 given back by void#0") {
 		t.Errorf("the list is wrong: %s\n%s", s, b.text())
 	}
 }

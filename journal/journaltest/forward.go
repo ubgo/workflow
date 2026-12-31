@@ -266,7 +266,7 @@ func unknownRefundIsMadeAgainAlone(s *suite) {
 	stops(s, s.order(), "o", "7", workflow.StatusFailed)
 	for _, from := range []string{"courier#0", "charge#0", journal.FromStart} {
 		e := s.forward("o", journal.ResetRequest{From: from}, "refund#0 may have given back charge#0", "reset from refund#0, which sends it again under its own key")
-		s.equal("the list", s.states(e), "charge#0 may be given back by refund#0, courier#0 may stand")
+		s.equal("the list", s.states(e), "charge#0 may have been given back by refund#0, courier#0 may stand")
 	}
 	s.refuses("o", journal.ResetRequest{From: "refund#0", NextKey: []string{"refund#0"}}, "a second time")
 	plan, err := journal.PlanReset(s.view("o"), journal.ResetRequest{From: "refund#0"}, s.read)
@@ -325,7 +325,7 @@ func unknownRefundOfTwoIsMadeAgainAlone(s *suite) {
 	stops(s, fl, "o", "7", workflow.StatusFailed)
 	s.forward("o", journal.ResetRequest{From: "refundA#0"}, "refundA#0 gave back charge#0", "reset from refundB#0")
 	e := s.forward("o", journal.ResetRequest{From: "courier#0"})
-	s.equal("one nobody knows about is enough", s.states(e), "charge#0 may be given back by refundB#0, courier#0 may stand")
+	s.equal("one nobody knows about is enough", s.states(e), "charge#0 may have been given back by refundB#0, courier#0 may stand")
 	s.mustReset("o", journal.ResetRequest{From: "refundB#0"})
 	stops(s, fl, "o", "7", workflow.StatusFailed)
 	s.equal("refunds", s.keys("refundA 7")+", "+s.keys("refundB 7"), "1 effects, one key, 1 effects, one key")
