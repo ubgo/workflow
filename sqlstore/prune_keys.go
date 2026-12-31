@@ -100,8 +100,11 @@ func (x *sqlTx) tell(after string) (gone string, n int, err error) {
 // forgotten, which the statement that deletes reads. A row in other hands is
 // left for the next prune.
 func (x *sqlTx) forgetKeptKeys(before time.Time, n int) (int, error) {
-	s := x.s
-	q := "SELECT id FROM {runs} WHERE pruned = 1 AND status = ? AND prune_wait IS NULL AND ended_at > 0 AND ended_at < ? ORDER BY prune_wait, ended_at, id LIMIT ?" + s.skipLocked()
+	q := `SELECT id
+		FROM {runs}
+		WHERE pruned = 1 AND status = ? AND prune_wait IS NULL AND ended_at > 0 AND ended_at < ?
+		ORDER BY prune_wait, ended_at, id
+		LIMIT ?` + x.s.skipLocked()
 	gone := 0
 	for _, status := range []journal.RunStatus{journal.RunDone, journal.RunCancelled} {
 		if gone >= n {
@@ -131,7 +134,12 @@ func (x *sqlTx) forgetKeptKeys(before time.Time, n int) (int, error) {
 func (x *sqlTx) forgetKey(id, ref string) (free bool, err error) {
 	latest, err := x.strings("SELECT id FROM {runs} WHERE key_hash = ?", ref)
 	if err == nil && len(latest) == 0 {
-		latest, err = x.strings("SELECT id FROM {runs} WHERE key_ref = ? ORDER BY created_at DESC, id DESC LIMIT 1", ref)
+		q := `SELECT id
+			FROM {runs}
+			WHERE key_ref = ?
+			ORDER BY created_at DESC, id DESC
+			LIMIT 1`
+		latest, err = x.strings(q, ref)
 	}
 	if err != nil || len(latest) == 0 || latest[0] != id { // none: the latest went before, and took the key's side with it
 		return err == nil, err

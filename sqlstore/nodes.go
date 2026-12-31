@@ -82,7 +82,8 @@ func (b *Backend) Nodes(ctx context.Context, within time.Duration) (out []backen
 	if err != nil {
 		return nil, err
 	}
-	err = s.query(ctx, "SELECT flow, node, seen, served FROM {flow_nodes} WHERE seen >= ? ORDER BY node, flow", []any{nanos(now.Add(-within))}, func(rows *sql.Rows) error {
+	q := "SELECT flow, node, seen, served FROM {flow_nodes} WHERE seen >= ? ORDER BY node, flow"
+	err = s.query(ctx, q, []any{nanos(now.Add(-within))}, func(rows *sql.Rows) error {
 		var (
 			flow, node, served string
 			at                 int64
@@ -92,7 +93,8 @@ func (b *Backend) Nodes(ctx context.Context, within time.Duration) (out []backen
 			return err
 		}
 		if err := json.Unmarshal([]byte(served), &f); err != nil {
-			s.log.LogAttrs(ctx, slog.LevelWarn, "sqlstore: a worker's row could not be read", slog.String("node", node), slog.String("flow", flow), slog.String("error", err.Error()))
+			s.log.LogAttrs(ctx, slog.LevelWarn, "sqlstore: a worker's row could not be read",
+				slog.String("node", node), slog.String("flow", flow), slog.String("error", err.Error()))
 			return nil // the others are listed
 		}
 		if len(out) == 0 || out[len(out)-1].Node != node {
@@ -256,7 +258,10 @@ func (x *sqlTx) upsertNode(flow, node string, now time.Time, served string, live
 		return err
 	}
 	// A heartbeat does not hold the flow's row, so the same node may be new twice.
-	_, err = x.exec("INSERT INTO {flow_nodes} (flow, node, seen, served) VALUES (?, ?, ?, ?) ON CONFLICT (flow, node) DO UPDATE SET seen = excluded.seen, served = excluded.served", flow, node, nanos(now), served)
+	q := `INSERT INTO {flow_nodes} (flow, node, seen, served)
+		VALUES (?, ?, ?, ?)
+		ON CONFLICT (flow, node) DO UPDATE SET seen = excluded.seen, served = excluded.served`
+	_, err = x.exec(q, flow, node, nanos(now), served)
 	return err
 }
 
@@ -290,8 +295,10 @@ func (b *Backend) renewedAt(flow, node string) {
 func (b *Backend) servedNodes(ctx context.Context, now time.Time) (map[string][]backend.ServedFlow, error) {
 	s := b.s
 	out := map[string][]backend.ServedFlow{}
-	err := s.query(ctx, "SELECT n.node, n.seen, n.served, n.flow, f.live_within FROM {flow_nodes} n JOIN "+
-		"{flows} f ON f.name = n.flow", nil, func(rows *sql.Rows) error {
+	q := `SELECT n.node, n.seen, n.served, n.flow, f.live_within
+		FROM {flow_nodes} n
+		JOIN {flows} f ON f.name = n.flow`
+	err := s.query(ctx, q, nil, func(rows *sql.Rows) error {
 		var (
 			n            nodeRow
 			seen, within int64

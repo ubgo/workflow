@@ -109,8 +109,12 @@ func (s *Store) byLabels(f *runFilter, labels map[string]string) {
 // readFiltered reads the first n runs of f after the id, in the order of their ids.
 func (x *sqlTx) readFiltered(f *runFilter, after string, n int) ([]backend.RunRow, error) {
 	where := append([]string{"pruned = 0", f.id + " > ?"}, f.where...)
-	return queryAll(x, scanRow, "SELECT "+x.s.rowCols()+" FROM "+f.from+" WHERE "+strings.Join(where, " AND ")+" ORDER BY "+f.id+" LIMIT ?",
-		slices.Concat([]any{after}, f.args, []any{n})...)
+	q := "SELECT " + x.s.rowCols() + `
+		FROM ` + f.from + `
+		WHERE ` + strings.Join(where, " AND ") + `
+		ORDER BY ` + f.id + `
+		LIMIT ?`
+	return queryAll(x, scanRow, q, slices.Concat([]any{after}, f.args, []any{n})...)
 }
 
 func labelsMatch(have, want map[string]string) bool {
@@ -140,8 +144,12 @@ func (b *Backend) Done(ctx context.Context, flow string, pin, n int) (out []work
 		return nil, nil
 	}
 	err = b.s.read(ctx, laneWork, func(_ context.Context, x *sqlTx) error {
-		out, err = queryAll(x, scanOne[journal.RunID], "SELECT id FROM {runs} WHERE status = ? AND flow = ? AND pin = ? AND pruned = 0 ORDER BY ended_at DESC, id LIMIT ?",
-			string(journal.RunDone), flow, pin, n)
+		q := `SELECT id
+			FROM {runs}
+			WHERE status = ? AND flow = ? AND pin = ? AND pruned = 0
+			ORDER BY ended_at DESC, id
+			LIMIT ?`
+		out, err = queryAll(x, scanOne[journal.RunID], q, string(journal.RunDone), flow, pin, n)
 		return err
 	})
 	return out, err

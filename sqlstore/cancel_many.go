@@ -56,8 +56,9 @@ func (b *Backend) cancelPage(ctx context.Context, q backend.RunQuery) (n int, ne
 		if err != nil {
 			return err
 		}
-		asked := "NOT (status = 'running' AND cancel_asked = 1 AND (lease_until = 0 OR lease_until > " + strconv.FormatInt(nanos(now), 10) + "))"
-		page, err = x.query(q, "status IN "+unendedStatuses, asked)
+		at := strconv.FormatInt(nanos(now), 10)
+		notAsked := "NOT (status = 'running' AND cancel_asked = 1 AND (lease_until = 0 OR lease_until > " + at + "))"
+		page, err = x.query(q, "status IN "+unendedStatuses, notAsked)
 		return err
 	})
 	if err != nil {

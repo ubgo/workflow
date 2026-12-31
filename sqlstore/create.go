@@ -209,7 +209,9 @@ func (b *Backend) byKey(x *sqlTx, nr backend.NewRun) (backend.Created, bool, err
 		pruned     int64
 		blob       []byte // of a pruned run only
 	)
-	q := "SELECT id, status, pruned, CASE WHEN pruned = 1 THEN state END FROM {runs} WHERE key_hash = ?" + x.forUpdate()
+	q := `SELECT id, status, pruned, CASE WHEN pruned = 1 THEN state END
+		FROM {runs}
+		WHERE key_hash = ?` + x.forUpdate()
 	err := x.queryRow(q, hashKey(nr.Flow, nr.Key)).Scan(&id, &status, &pruned, &blob)
 	if errors.Is(err, sql.ErrNoRows) {
 		return backend.Created{}, false, nil
@@ -315,7 +317,9 @@ func (x *sqlTx) openStart(nr backend.NewRun) error {
 	}
 	if x.at.IsZero() && s.clock.fixed == nil && !x.pausesHeld {
 		var us int64
-		q := "SELECT o.us FROM (" + s.clock.query + " AS us) o, (SELECT pg_advisory_xact_lock_shared(hashtext($1))) l"
+		q := `SELECT o.us
+			FROM (` + s.clock.query + ` AS us) o,
+				(SELECT pg_advisory_xact_lock_shared(hashtext($1))) l`
 		if err := x.queryRow(q, s.name(tblPauses)).Scan(&us); err != nil {
 			return fmt.Errorf("sqlstore: read the database clock: %w", err)
 		}
@@ -325,7 +329,8 @@ func (x *sqlTx) openStart(nr backend.NewRun) error {
 		return err
 	}
 	var paused, taken bool
-	q := "SELECT EXISTS (SELECT 1 FROM {pauses} WHERE (queue = '' AND flow = ?) OR (flow = '' AND queue = ?)), EXISTS (SELECT 1 FROM {runs} WHERE id = ?)"
+	q := `SELECT EXISTS (SELECT 1 FROM {pauses} WHERE ` + pausesOf + `),
+			EXISTS (SELECT 1 FROM {runs} WHERE id = ?)`
 	if err := x.queryRow(q, nr.Flow, nr.Queue, string(nr.ID)).Scan(&paused, &taken); err != nil {
 		return err
 	}

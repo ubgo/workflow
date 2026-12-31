@@ -41,7 +41,9 @@ func (x *sqlTx) lockFlow(name string) (*flowRow, error) {
 		within         int64
 		defaults, vlog string
 	)
-	q := "SELECT mode, current_v, ramp, ramp_pct, rev, live_within, defaults, vlog FROM {flows} WHERE name = ?" + x.forUpdate()
+	q := `SELECT mode, current_v, ramp, ramp_pct, rev, live_within, defaults, vlog
+		FROM {flows}
+		WHERE name = ?` + x.forUpdate()
 	err := x.queryRow(q, name).Scan(&f.mode, &f.current, &f.ramp, &f.rampPct, &f.rev, &within, &defaults, &vlog)
 	if errors.Is(err, sql.ErrNoRows) {
 		f.mode, f.defaults, f.created = "fleet", map[int]keptVersion{}, true
@@ -73,13 +75,17 @@ func (x *sqlTx) saveFlow(f *flowRow) error {
 	if err != nil {
 		return err
 	}
-	args := []any{f.mode, f.current, f.ramp, f.rampPct, f.rev, int64(f.liveWithin), string(defaults), string(vlog), f.name}
-	q := "UPDATE {flows} SET mode = ?, current_v = ?, ramp = ?, ramp_pct = ?, rev = ?, live_within = ?, defaults = ?, vlog = ? WHERE name = ?"
+	q := `UPDATE {flows}
+		SET mode = ?, current_v = ?, ramp = ?, ramp_pct = ?, rev = ?, live_within = ?, defaults = ?, vlog = ?
+		WHERE name = ?`
 	if f.created {
-		q = "INSERT INTO {flows} (mode, current_v, ramp, ramp_pct, rev, live_within, defaults, vlog, name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+		q = `INSERT INTO {flows} (mode, current_v, ramp, ramp_pct, rev, live_within, defaults, vlog, name)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
 		f.created = false
 	}
-	_, err = x.exec(q, args...)
+	_, err = x.exec(q, // both statements take these, in this order
+		f.mode, f.current, f.ramp, f.rampPct, f.rev, int64(f.liveWithin), string(defaults), string(vlog),
+		f.name)
 	return err
 }
 
@@ -99,6 +105,17 @@ func (f *flowRow) serving(nodes []nodeRow, now time.Time) []backend.ServedFlow {
 	return out
 }
 
+// versionsSQL counts the runs of each version that have not ended. Its arguments
+// are the status failed, the status changed and the time now.
+var versionsSQL = `SELECT flow, pin, COUNT(*),
+		SUM(CASE WHEN status = ? THEN 1 ELSE 0 END),
+		SUM(CASE WHEN status = ? THEN 1 ELSE 0 END),
+		MIN(CASE WHEN wake_at <= ? THEN due_at END)
+	FROM {runs}
+	WHERE status IN ` + unendedStatuses + ` AND pruned = 0
+	GROUP BY flow, pin
+	ORDER BY flow, pin`
+
 // Versions implements backend.Backend: one grouped read of the live runs,
 // and the node rows.
 func (b *Backend) Versions(ctx context.Context) ([]backend.VersionCount, error) {
@@ -108,8 +125,8 @@ func (b *Backend) Versions(ctx context.Context) ([]backend.VersionCount, error) 
 		return nil, err
 	}
 	var out []backend.VersionCount
-	err = s.query(ctx, "SELECT flow, pin, COUNT(*), SUM(CASE WHEN status = ? THEN 1 ELSE 0 END), SUM(CASE WHEN status = ? THEN 1 ELSE 0 END), MIN(CASE WHEN wake_at <= ? THEN due_at END) FROM {runs}"+
-		" WHERE status IN "+unendedStatuses+" AND pruned = 0 GROUP BY flow, pin ORDER BY flow, pin", []any{string(journal.RunFailed), string(journal.RunChanged), nanos(now)}, func(rows *sql.Rows) error {
+	args := []any{string(journal.RunFailed), string(journal.RunChanged), nanos(now)}
+	err = s.query(ctx, versionsSQL, args, func(rows *sql.Rows) error {
 		var (
 			c      backend.VersionCount
 			oldest sql.NullInt64
@@ -272,7 +289,8 @@ func (x *sqlTx) pinFor(nr backend.NewRun) (pinned, error) {
 		return pinned{run: nr}, err
 	}
 	if set.Current == 0 && nr.Version == 0 {
-		return pinned{run: nr}, fmt.Errorf("%w: flow %s has no current version yet: start a worker that serves it, or start the run with its Flow value", journal.ErrUnsupported, nr.Flow)
+		return pinned{run: nr}, fmt.Errorf("%w: flow %s has no current version yet: "+
+			"start a worker that serves it, or start the run with its Flow value", journal.ErrUnsupported, nr.Flow)
 	}
 	version := nr.Version
 	if version <= 0 {
@@ -286,7 +304,8 @@ func (x *sqlTx) pinFor(nr backend.NewRun) (pinned, error) {
 	}
 	d := ds[version]
 	if d.SkipWhenFull && !nr.LibraryKey {
-		return pinned{run: nr}, fmt.Errorf("%w: flow %s limits its starts with SkipWhenFull, which a start without its body cannot judge: start it with its Flow value", journal.ErrUnsupported, nr.Flow)
+		return pinned{run: nr}, fmt.Errorf("%w: flow %s limits its starts with SkipWhenFull, "+
+			"which a start without its body cannot judge: start it with its Flow value", journal.ErrUnsupported, nr.Flow)
 	}
 	if nr.Queue == "" {
 		nr.Queue = d.Queue

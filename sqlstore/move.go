@@ -43,10 +43,20 @@ func (x *sqlTx) unended(flow string, pin int, cond, after string, n int) ([]jour
 	var parts []string
 	var args []any
 	for i, st := range unended {
-		parts = append(parts, "SELECT id FROM (SELECT id FROM {runs} WHERE status >= ? AND status <= ? AND flow = ? AND pin = ? AND pruned = 0"+cond+" AND id > ? ORDER BY status, flow, pin, id LIMIT ?) s"+strconv.Itoa(i))
+		parts = append(parts, `SELECT id FROM (
+			SELECT id
+			FROM {runs}
+			WHERE status >= ? AND status <= ? AND flow = ? AND pin = ? AND pruned = 0`+cond+` AND id > ?
+			ORDER BY status, flow, pin, id
+			LIMIT ?) s`+strconv.Itoa(i))
 		args = append(args, st, st, flow, pin, after, n)
 	}
-	return queryAll(x, scanOne[journal.RunID], strings.Join(parts, " UNION ALL ")+" ORDER BY id LIMIT ?", append(args, n)...)
+	q := strings.Join(parts, `
+		UNION ALL
+		`) + `
+		ORDER BY id
+		LIMIT ?`
+	return queryAll(x, scanOne[journal.RunID], q, append(args, n)...)
 }
 
 // MoveMatching implements backend.BulkMover: up to n runs, by id, in one

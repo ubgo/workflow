@@ -15,7 +15,6 @@ import (
 // and a flow is kept and covers no run, as in the memory backend.
 func (b *Backend) SetPaused(ctx context.Context, t backend.PauseTarget, paused bool) error {
 	return b.s.inTx(ctx, func(_ context.Context, x *sqlTx) error {
-		s := x.s
 		if err := x.lockPauses(); err != nil {
 			return err
 		}
@@ -49,7 +48,7 @@ func (b *Backend) SetPaused(ctx context.Context, t backend.PauseTarget, paused b
 		// (save), so a pause costs the live runs it covers, not the history
 		// of the queue or flow (6.9).
 		cover += " AND status IN " + liveStatuses
-		q := "UPDATE {runs} SET paused = CASE WHEN " + s.pauseCovers("{runs}") + " THEN 1 ELSE 0 END WHERE " + cover
+		q := "UPDATE {runs} SET paused = CASE WHEN " + pauseCovers + " THEN 1 ELSE 0 END WHERE " + cover
 		if _, err := x.exec(q, arg); err != nil {
 			return err
 		}
@@ -98,11 +97,16 @@ func (b *Backend) Paused(ctx context.Context) ([]backend.PauseTarget, error) {
 	return out, nil
 }
 
-// pauseCovers is the condition "a pause row covers the run row r": a
-// flow's pause (queue "") or a queue's (flow "").
-func (s *Store) pauseCovers(r string) string {
-	return "EXISTS (SELECT 1 FROM {pauses} p WHERE (p.queue = '' AND p.flow = " + r + ".flow) OR (p.flow = '' AND p.queue = " + r + ".queue))"
-}
+// pauseCovers is the condition that a pause covers a row of the runs table: its
+// flow's (queue "") or its queue's (flow "").
+const pauseCovers = `EXISTS (
+			SELECT 1
+			FROM {pauses} p
+			WHERE (p.queue = '' AND p.flow = {runs}.flow) OR (p.flow = '' AND p.queue = {runs}.queue))`
+
+// pausesOf is the condition for the pauses that cover a run not written yet. Its
+// arguments are the run's flow and its queue.
+const pausesOf = "(queue = '' AND flow = ?) OR (flow = '' AND queue = ?)"
 
 // lockPauses takes the store's pause lock until the transaction ends, for a
 // write that changes the pauses. On Postgres an UPDATE does not see a row another
@@ -136,7 +140,6 @@ func (x *sqlTx) pausedFor(flow, queue string) (bool, error) {
 		return false, err
 	}
 	var n int
-	q := "SELECT COUNT(*) FROM {pauses} WHERE (queue = '' AND flow = ?) OR (flow = '' AND queue = ?)"
-	err := x.queryRow(q, flow, queue).Scan(&n)
+	err := x.queryRow("SELECT COUNT(*) FROM {pauses} WHERE "+pausesOf, flow, queue).Scan(&n)
 	return n > 0, err
 }

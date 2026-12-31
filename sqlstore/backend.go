@@ -80,7 +80,9 @@ func (b *Backend) Put(ctx context.Context, run workflow.RunID, lease journal.Lea
 
 // Reset implements journal.Journal: it ends the operator lease, and the run
 // wins its limit slots again at its next claim.
-func (b *Backend) Reset(ctx context.Context, run workflow.RunID, lease journal.Lease, req journal.ResetRequest) (cs []journal.Change, err error) {
+func (b *Backend) Reset(
+	ctx context.Context, run workflow.RunID, lease journal.Lease, req journal.ResetRequest,
+) (cs []journal.Change, err error) {
 	err = b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
 		x.peekDown()
 		st, err := x.lockDown(run) // the lock order (design 6.5)

@@ -241,26 +241,19 @@ func (x *sqlTx) mark(ids []string) error {
 // the time and wait for nobody. One another prune or write holds is left to
 // it, or to the next prune.
 func (x *sqlTx) victims(status journal.RunStatus, before time.Time) ([]victim, error) {
-	s := x.s
-	rows, err := x.queryRows("SELECT id, parent, made_by, keep_key, library, let_go, key_ref, ended_at FROM {runs}"+
-		" WHERE pruned = 0 AND status = ? AND prune_wait IS NULL AND ended_at > 0 AND ended_at < ? ORDER BY prune_wait, ended_at, id LIMIT ?"+s.skipLocked(), string(status), nanos(before), pruneRead)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []victim
-	for rows.Next() {
-		var (
-			v         victim
-			keep, lib int64
-		)
-		if err := rows.Scan(&v.id, &v.parent, &v.madeBy, &keep, &lib, &v.letGo, &v.ref, &v.ended); err != nil {
-			return nil, err
-		}
-		v.kept = keep == 1 || lib == 1
-		out = append(out, v)
-	}
-	return out, rows.Err()
+	q := `SELECT id, parent, made_by, keep_key, library, let_go, key_ref, ended_at
+		FROM {runs}
+		WHERE pruned = 0 AND status = ? AND prune_wait IS NULL AND ended_at > 0 AND ended_at < ?
+		ORDER BY prune_wait, ended_at, id
+		LIMIT ?` + x.s.skipLocked()
+	return queryAll(x, scanVictim, q, string(status), nanos(before), pruneRead)
+}
+
+func scanVictim(sc scanner) (v victim, err error) {
+	var keep, lib int64
+	err = sc.Scan(&v.id, &v.parent, &v.madeBy, &keep, &lib, &v.letGo, &v.ref, &v.ended)
+	v.kept = keep == 1 || lib == 1
+	return v, err
 }
 
 // presence is what a prune finds of a run another one points at.
@@ -342,12 +335,11 @@ type pointer struct {
 // deleteRun deletes one run, or all but the row of its kept key, which waits
 // marked while the run that made it is there.
 func (x *sqlTx) deleteRun(v victim, maker presence) error {
-	s := x.s
 	if err := x.leaveGone(v); err != nil {
 		return err
 	}
 	for _, t := range []string{tblRecords, tblRunLimits, tblLabels} {
-		if _, err := x.exec("DELETE FROM "+s.name(t)+" WHERE run = ?", v.id); err != nil {
+		if _, err := x.exec("DELETE FROM "+x.s.name(t)+" WHERE run = ?", v.id); err != nil {
 			return err
 		}
 	}
@@ -363,8 +355,12 @@ func (x *sqlTx) deleteRun(v victim, maker presence) error {
 		if maker == runThere { // it may ask for the key again
 			mark = 1
 		}
-		_, err = x.exec("UPDATE {runs} SET pruned = 1, prune_wait = ?, ended_at = CASE WHEN key_until > ended_at THEN key_until ELSE ended_at END,"+
-			" state = ?, wake_at = NULL, claim_at = NULL WHERE id = ?", mark, blob, v.id)
+		q := `UPDATE {runs}
+			SET pruned = 1, prune_wait = ?,
+				ended_at = CASE WHEN key_until > ended_at THEN key_until ELSE ended_at END,
+				state = ?, wake_at = NULL, claim_at = NULL
+			WHERE id = ?`
+		_, err = x.exec(q, mark, blob, v.id)
 		return err
 	}
 	_, err := x.exec("DELETE FROM {runs} WHERE id = ?", v.id)
@@ -382,7 +378,8 @@ func (x *sqlTx) keptState(id string) ([]byte, error) {
 		// A row nobody can read never stops the prune. Its key keeps no
 		// fingerprint, so a repeat of its start is refused (ErrKeyConflict),
 		// never taken for a new run.
-		x.s.log.LogAttrs(x.ctx, slog.LevelWarn, "sqlstore: a pruned run's start could not be read", slog.String("run", id), slog.String("error", err.Error()))
+		x.s.log.LogAttrs(x.ctx, slog.LevelWarn, "sqlstore: a pruned run's start could not be read",
+			slog.String("run", id), slog.String("error", err.Error()))
 		c.State.StartFP = ""
 	}
 	return json.Marshal(prunedState{InputFP: c.State.StartFP})

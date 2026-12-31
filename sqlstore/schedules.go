@@ -33,8 +33,18 @@ type schedDef struct {
 }
 
 func encodeDef(d workflow.ScheduleDef) ([]byte, error) {
-	sd := schedDef{Flow: d.Flow, Name: d.Name, Expr: d.Spec.Expr, Input: d.Input, Writer: d.Writer, Misfire: d.Misfire, Window: d.Window,
-		SkipIfRunning: d.SkipIfRunning, Jitter: d.Jitter, Revision: d.Revision}
+	sd := schedDef{
+		Flow:          d.Flow,
+		Name:          d.Name,
+		Expr:          d.Spec.Expr,
+		Input:         d.Input,
+		Writer:        d.Writer,
+		Misfire:       d.Misfire,
+		Window:        d.Window,
+		SkipIfRunning: d.SkipIfRunning,
+		Jitter:        d.Jitter,
+		Revision:      d.Revision,
+	}
 	if d.Spec.Loc != nil {
 		sd.Zone = d.Spec.Loc.String()
 		_, sd.Offset = time.Unix(0, 0).In(d.Spec.Loc).Zone()
@@ -47,8 +57,18 @@ func decodeDef(b []byte) (workflow.ScheduleDef, error) {
 	if err := json.Unmarshal(b, &sd); err != nil {
 		return workflow.ScheduleDef{}, err
 	}
-	d := workflow.ScheduleDef{Flow: sd.Flow, Name: sd.Name, Spec: cron.Spec{Expr: sd.Expr}, Input: sd.Input, Writer: sd.Writer, Misfire: sd.Misfire,
-		Window: sd.Window, SkipIfRunning: sd.SkipIfRunning, Jitter: sd.Jitter, Revision: sd.Revision}
+	d := workflow.ScheduleDef{
+		Flow:          sd.Flow,
+		Name:          sd.Name,
+		Spec:          cron.Spec{Expr: sd.Expr},
+		Input:         sd.Input,
+		Writer:        sd.Writer,
+		Misfire:       sd.Misfire,
+		Window:        sd.Window,
+		SkipIfRunning: sd.SkipIfRunning,
+		Jitter:        sd.Jitter,
+		Revision:      sd.Revision,
+	}
 	if sd.Zone != "" {
 		loc, err := time.LoadLocation(sd.Zone)
 		if err != nil {
@@ -106,7 +126,9 @@ func (x *sqlTx) insertSched(r backend.ScheduleRow) error {
 	if err != nil {
 		return err
 	}
-	_, err = x.exec("INSERT INTO {schedules} ("+schedCols+", flow, name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", args...)
+	q := "INSERT INTO {schedules} (" + schedCols + `, flow, name)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+	_, err = x.exec(q, args...)
 	return err
 }
 
@@ -116,7 +138,10 @@ func (x *sqlTx) updateSched(r backend.ScheduleRow) error {
 	if err != nil {
 		return err
 	}
-	_, err = x.exec("UPDATE {schedules} SET def = ?, hash = ?, revision = ?, next_at = ?, paused = ?, last_tick = ?, last_run = ? WHERE flow = ? AND name = ?", args...)
+	q := `UPDATE {schedules}
+		SET def = ?, hash = ?, revision = ?, next_at = ?, paused = ?, last_tick = ?, last_run = ?
+		WHERE flow = ? AND name = ?`
+	_, err = x.exec(q, args...)
 	return err
 }
 
@@ -170,8 +195,8 @@ func (b *Backend) PutSchedule(ctx context.Context, row backend.ScheduleRow, byOp
 			row.Paused, row.LastTick, row.LastRun = old.Paused, old.LastTick, old.LastRun
 			return x.updateSched(row)
 		case row.Def.Revision == old.Def.Revision && row.Hash != old.Hash:
-			return fmt.Errorf("%w: schedule %s of flow %s is declared otherwise under revision %d: raise its Revision", journal.ErrMisuse,
-				row.Def.Name, row.Def.Flow, row.Def.Revision)
+			return fmt.Errorf("%w: schedule %s of flow %s is declared otherwise under revision %d: raise its Revision",
+				journal.ErrMisuse, row.Def.Name, row.Def.Flow, row.Def.Revision)
 		}
 		return nil
 	})
@@ -201,7 +226,10 @@ func (b *Backend) FireDue(ctx context.Context, n int) ([]backend.ScheduleRow, er
 	if err != nil {
 		return nil, err
 	}
-	q := "SELECT " + schedCols + " FROM {schedules} WHERE paused = 0 AND next_at > 0 AND next_at <= ? ORDER BY flow, name"
+	q := "SELECT " + schedCols + `
+		FROM {schedules}
+		WHERE paused = 0 AND next_at > 0 AND next_at <= ?
+		ORDER BY flow, name`
 	args := []any{nanos(now)}
 	if n > 0 {
 		q += " LIMIT ?"
@@ -243,7 +271,9 @@ func (b *Backend) Advance(ctx context.Context, flow, name string, prev, next, ti
 	q := "UPDATE {schedules} SET next_at = ? WHERE flow = ? AND name = ? AND next_at = ?"
 	args := []any{nanos(next), flow, name, nanos(prev)}
 	if !tick.IsZero() {
-		q = "UPDATE {schedules} SET next_at = ?, last_tick = ?, last_run = ? WHERE flow = ? AND name = ? AND next_at = ?"
+		q = `UPDATE {schedules}
+			SET next_at = ?, last_tick = ?, last_run = ?
+			WHERE flow = ? AND name = ? AND next_at = ?`
 		args = []any{nanos(next), nanos(tick), orNull(string(run)), flow, name, nanos(prev)}
 	}
 	n, err := b.execSched(ctx, q, args...)
