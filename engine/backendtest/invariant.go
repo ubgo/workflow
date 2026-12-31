@@ -75,16 +75,17 @@ func Invariants(t *testing.T, h Harness) {
 		}
 		seed = n
 	}
-	invariants(t, h, seed, total, invRound)
+	invariants(t, h, seed, 1, total, invRound)
 }
 
-// invariants runs rounds of at most round each for total. A round is a test of
-// its own, so what h opened for it is closed before the next one. Otherwise a long
-// run would keep the connections of every round open and use them all up.
-func invariants(t *testing.T, h Harness, seed int64, total, round time.Duration) {
+// invariants runs rounds of at most round each for total, and at least atLeast of
+// them. A round is a test of its own, so what h opened for it is closed before the
+// next one. Otherwise a long run would keep the connections of every round open
+// and use them all up.
+func invariants(t *testing.T, h Harness, seed int64, atLeast int, total, round time.Duration) {
 	end := time.Now().Add(total)
 	rounds, runs := 0, 0
-	for i := int64(0); time.Now().Before(end) || rounds == 0; i++ {
+	for i := int64(0); time.Now().Before(end) || rounds < atLeast; i++ {
 		d := max(min(round, time.Until(end)), min(round, time.Second))
 		var errs []string
 		skipped := false

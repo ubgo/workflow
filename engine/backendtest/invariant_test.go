@@ -23,7 +23,7 @@ func TestTheInvariantSearchClosesItsBackends(t *testing.T) {
 		}
 		return memory.New(memory.WithClock(c))
 	}}
-	backendtest.InvariantRounds(t, h, 1, time.Second, 100*time.Millisecond)
+	backendtest.InvariantRounds(t, h, 1, 2, time.Second, 100*time.Millisecond)
 	if made < 2 {
 		t.Fatalf("%d rounds, too few to show anything", made)
 	}
