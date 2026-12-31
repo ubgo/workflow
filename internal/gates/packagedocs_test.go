@@ -32,7 +32,6 @@ var docsOpen = map[string]docs{
 	"sentry":                       {noExample: true, unsaid: 7},
 	"undo":                         {noFile: true, unsaid: 5, history: 6},
 	"update":                       {noFile: true, noExample: true, unsaid: 2},
-	"workflowvet":                  {noExample: true, unsaid: 3},
 }
 
 // pastWords are found in a comment that tells a story of the repository, or

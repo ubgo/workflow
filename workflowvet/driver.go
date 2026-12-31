@@ -14,9 +14,9 @@ import (
 
 // Finding is one thing the check has to say.
 type Finding struct {
-	Pos     token.Position
-	Message string
-	Advice  bool // it fails nothing
+	Pos     token.Position // of the code it is about
+	Message string         // what is wrong and what to write instead
+	Advice  bool           // it fails nothing
 }
 
 // String is the finding as a compiler prints one.
@@ -30,8 +30,8 @@ func (f Finding) String() string {
 
 // Options of a check.
 type Options struct {
-	Dir string // where the patterns are read; "": here
-	Env []string
+	Dir string   // where the patterns are read; "": here
+	Env []string // of the go command that loads the packages; nil: this process's
 	// Update writes each package's snapshot of its payload types, unless a
 	// change breaks one that Accept does not name.
 	Update bool
