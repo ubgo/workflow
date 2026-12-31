@@ -44,10 +44,11 @@ func (b *Backend) Prune(_ context.Context, req backend.PruneRequest) (int, error
 	return pruned, nil
 }
 
-// mayGo reports whether a run ended before the time and no parent is left
-// that may ask for it again.
+// mayGo reports whether a run ended before the time, no parent is left that may
+// ask for it again, and no operator holds it, who may be about to reset it.
 func (b *Backend) mayGo(st *journal.RunState, before time.Time) bool {
-	return st.Status.Ended() && !st.Ended.IsZero() && st.Ended.Before(before) && (st.Parent == nil || !b.names(st.Parent.Run, st.Run))
+	return st.Status.Ended() && !st.Ended.IsZero() && st.Ended.Before(before) &&
+		(st.Parent == nil || !b.names(st.Parent.Run, st.Run)) && !b.operatorHolds(st)
 }
 
 // names reports whether a run is there and a generation or attempt it still

@@ -65,7 +65,8 @@ type Pruner interface {
 	// without an end time stays. A child stays while the run of its parent exists,
 	// however old it is, since a reset of the parent may ask for it again; so a
 	// call may delete a parent and return less than N while its children are left
-	// for the next call.
+	// for the next call. A run that an operator holds (AcquireForOperator) stays
+	// until the lease is over: the reset that follows must find it.
 	//
 	// The key of a run started with KeepKey stays, with the run's id, final status
 	// and the fingerprint of its input, until req.KeysBefore allows to forget it.

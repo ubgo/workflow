@@ -18,6 +18,7 @@ var pruneCases = []testCase{
 	{"prune/a-tree-goes-from-its-root", pruneTree},
 	{"prune/a-made-runs-key-outlives-its-maker", pruneMadeKey},
 	{"prune/up-to-n-ended-before-the-cut-off", pruneCutOff},
+	{"prune/a-run-an-operator-holds-stays", pruneHeld},
 }
 
 // pruneEnded: Prune deletes final runs that ended before the time, leaves
@@ -229,5 +230,23 @@ func pruneCutOff(t *testing.T, h Harness) {
 	}
 	for _, id := range stay {
 		f.get(id)
+	}
+}
+
+// pruneHeld: a done run that an operator took stays until the operator is through with
+// it, however old it is.
+func pruneHeld(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	f.pruner()
+	id := f.createRun("ph")
+	f.done(f.claimOne("ph", id))
+	f.wait(time.Second)
+	held := f.operatorLease(id)
+	if n := f.prune(10); n != 0 {
+		t.Fatalf("pruned %d runs: an operator holds the only one", n)
+	}
+	f.noErr("the operator gives it back", errOf(f.be.Settle(f.ctx, held, journal.Settlement{Run: id, Abandon: true})))
+	if n := f.prune(10); n != 1 {
+		t.Fatalf("pruned %d runs, want the one nobody holds any more", n)
 	}
 }

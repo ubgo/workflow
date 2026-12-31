@@ -38,6 +38,13 @@ var pruneFaults = []fault{
 	{"Prune has no bound", []string{"prune/up-to-n-ended-before-the-cut-off"}, func(b *memory.Backend) on {
 		return on{prune: func(ctx context.Context, r backend.PruneRequest) (int, error) { r.N = 1000; return b.Prune(ctx, r) }}
 	}},
+	{"Prune takes a run an operator holds", []string{"prune/a-run-an-operator-holds-stays"}, func(b *memory.Backend) on {
+		h := holds{}
+		return on{acquire: h.acquire(b), prune: func(ctx context.Context, req backend.PruneRequest) (int, error) {
+			h.giveBack(ctx, b)
+			return b.Prune(ctx, req)
+		}}
+	}},
 	{"Prune ignores the cut-off", []string{"prune/up-to-n-ended-before-the-cut-off"}, func(b *memory.Backend) on {
 		return on{prune: func(ctx context.Context, req backend.PruneRequest) (int, error) {
 			req.Before = time.Now().Add(1e6 * time.Hour)
