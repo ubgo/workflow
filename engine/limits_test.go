@@ -291,6 +291,46 @@ func TestMovedWithoutLimitsGivesBackSlots(t *testing.T) {
 	r.eventually("the moved run waiting for its second signal", func() bool { return r.status(a.Ref()) == journal.RunWaiting })
 }
 
+// movedAtAdmission moves the next run to version 2, once it is told to: after a worker
+// claimed the run and before the worker asks for its slots.
+type movedAtAdmission struct {
+	*Backend
+	next atomic.Bool
+}
+
+func (b *movedAtAdmission) Admit(ctx context.Context, a backend.Admission) (bool, []journal.Change, error) {
+	if b.next.CompareAndSwap(true, false) {
+		if err := b.Backend.Move(ctx, a.Run, 2); err != nil {
+			return false, nil, err
+		}
+	}
+	return b.Backend.Admit(ctx, a)
+}
+
+// A run is moved to a version without LimitBy while a worker of the old version
+// asks for its slot, and the key is full. The run waits for no key: a worker of the
+// new version runs it while the holder still has the slot.
+func TestMovedBeforeItsAdmissionWaitsForNoKey(t *testing.T) {
+	r := newFakeRig(t)
+	sig := workflow.NewSignal[string]("go")
+	v1, v2 := twoWaits(1, sig), twoWaits(2, sig)
+	be := &movedAtAdmission{Backend: r.be}
+	eng := r.engineOn(be)
+	r.worker(eng, defs(v1, v2))
+	holder := startAll(r, v1, "waits")[0]
+	r.idle(eng)
+	r.fk.Advance(time.Second)
+	be.next.Store(true)
+	b := startAll(r, v1, "quick")[0]
+	r.idle(eng)
+	if be.next.Load() {
+		t.Fatal("no worker asked for the slot of the second run: the case shows nothing")
+	}
+	if s, h := r.status(b.Ref()), r.status(holder.Ref()); s != journal.RunDone || h != journal.RunWaiting {
+		t.Fatalf("the moved run is %s and the holder %s, want done and waiting", s, h)
+	}
+}
+
 // A run that waits for a full key still ends cancelled at its whole-run
 // timeout: the claim takes it again no later than the timeout's end, and
 // the timeout is checked before admission.
