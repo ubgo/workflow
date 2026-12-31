@@ -143,9 +143,21 @@ func (c *childStart) deliverKept() error {
 // is gone, so every rule that reads the call's children meets it, and takes it
 // for one whose effects may stand.
 func (c *childStart) endMissing() error {
-	p := c.req.Pruned
-	return c.endUnstarted(stub{run: p.Run}, &SavedError{Code: "notfound",
-		Msg: fmt.Sprintf("%v: child run %s was pruned after it ended %s, so it cannot start again", ErrNotFound, p.Run, p.Status)})
+	return c.endUnstarted(stub{run: c.req.Pruned.Run}, &SavedError{Code: "notfound", Msg: c.missing().Error()})
+}
+
+// missing says that the child was pruned, and what an operator can do.
+func (c *childStart) missing() error {
+	p, call := c.req.Pruned, c.at.Key
+	if id := c.req.Parent.Identity; c.req.Parent.Size > 0 {
+		v := c.parent.view()
+		links := append(v.childrenOf(v.stretches()[0].record(call)), ChildLink{Record: call, Run: p.Run, Identity: id})
+		call += "/" + shortItem(links, id)
+	}
+	return fmt.Errorf("%w: child run %s was pruned after it ended %s, so it cannot start again, and nobody can say here what of it stands. "+
+		"Look at the provider first. Then reset run %s from %s with NextKey(%q), or the run above it from its own call with NextKey, "+
+		"which makes a new child that does everything again under new keys. A reset with KeepDone leaves a child that is done as it is",
+		ErrNotFound, p.Run, p.Status, c.parent.Run, c.at.Key, call)
 }
 
 // lostSignals reports whether a start again would need signals that a pruned

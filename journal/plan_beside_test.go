@@ -88,3 +88,32 @@ func TestAPlanNamesWhatStandsBesideACallOfAChild(t *testing.T) {
 		t.Errorf("no note on the charge of the child's second card: %s", notes)
 	}
 }
+
+// A child that a prune deleted cannot start again. The error of its call tells the operator
+// to look at the provider, and names the reset that makes a new child.
+func TestTheCallOfAPrunedChildSaysWhatToDo(t *testing.T) {
+	const from = `reset run r from `
+	for name, c := range map[string]struct {
+		call string
+		size int
+		want string
+	}{
+		"a Call":              {"pay#0", 0, from + `pay#0 with NextKey("pay#0")`},
+		"one item of a Spawn": {"parts#0", 2, from + `parts#0 with NextKey("parts#0/ab12#0")`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			parent := newRun(BeginRequest{Run: "r"})
+			at := Address{Instance: "i", Attempt: 2, Key: c.call}
+			start := &childStart{parent: parent, at: at, req: BeginRequest{
+				Pruned: &PrunedChild{Run: "gone", Status: RunDone},
+				Parent: &Parent{Run: "r", Identity: "i/parts/ab1234567890abcd#0", Size: c.size},
+			}}
+			text := start.missing().Error()
+			for _, want := range []string{"child run gone was pruned after it ended done", "Look at the provider first", c.want} {
+				if !strings.Contains(text, want) {
+					t.Errorf("the error does not say %q: %s", want, text)
+				}
+			}
+		})
+	}
+}
