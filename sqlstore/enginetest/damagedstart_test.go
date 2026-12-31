@@ -18,7 +18,7 @@ func TestAStartNamesTheDamagedRow(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newRig(t, limited(t, time.Minute), e, clock.NewFake(time.Date(2026, 12, 31, 9, 0, 0, 0, time.UTC)))
 		nr := planRun()
-		nr.KeepKey = true
+		nr.Key, nr.KeepKey = "invoice-9", true
 		r.add(nr)
 		r.finish(r.claim(1, "plan")[0])
 		r.clk.Advance(time.Hour)

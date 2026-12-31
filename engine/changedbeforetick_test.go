@@ -22,21 +22,21 @@ func duringTick(r *rig, n int, do func()) (eng *engine.Engine, starts *int) {
 	})), starts
 }
 
-// TestAChangeHoldsInTheRoundThatRuns: schedules a and b are due in one round. While the
+// TestAScheduleChangedBeforeItsTickStartsNothing: schedules a and b are due in one round. While the
 // tick of a starts, an operator pauses, deletes or changes b on another engine. The old b
 // starts nothing any more.
-func TestAChangeHoldsInTheRoundThatRuns(t *testing.T) {
+func TestAScheduleChangedBeforeItsTickStartsNothing(t *testing.T) {
 	for name, c := range map[string]struct {
 		change func(r *rig, fl workflow.Flow[in, out]) error
 		want   int
 	}{
 		"nothing": {func(*rig, workflow.Flow[in, out]) error { return nil }, 2},
-		"paused":  {func(r *rig, _ workflow.Flow[in, out]) error { return r.eng.PauseSchedule(r.ctx, "sch-round", "b") }, 1},
-		"deleted": {func(r *rig, _ workflow.Flow[in, out]) error { return r.eng.DeleteSchedule(r.ctx, "sch-round", "b") }, 1},
+		"paused":  {func(r *rig, _ workflow.Flow[in, out]) error { return r.eng.PauseSchedule(r.ctx, "sch-changed", "b") }, 1},
+		"deleted": {func(r *rig, _ workflow.Flow[in, out]) error { return r.eng.DeleteSchedule(r.ctx, "sch-changed", "b") }, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newFakeRig(t)
-			fl := tickFlow("sch-round")
+			fl := tickFlow("sch-changed")
 			eng, starts := duringTick(r, 1, func() {
 				if err := c.change(r, fl); err != nil {
 					t.Error(err)
@@ -46,7 +46,7 @@ func TestAChangeHoldsInTheRoundThatRuns(t *testing.T) {
 			r.idle(eng)
 			r.fk.Advance(time.Minute)
 			r.idle(eng)
-			if n := len(r.runsOf("sch-round")); n != c.want || *starts != c.want {
+			if n := len(r.runsOf("sch-changed")); n != c.want || *starts != c.want {
 				t.Errorf("%d runs of %d starts, want %d", n, *starts, c.want)
 			}
 		})

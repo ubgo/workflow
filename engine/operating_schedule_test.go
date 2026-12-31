@@ -11,6 +11,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/cron"
+	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
@@ -118,24 +119,38 @@ func (b *replacedAfterRead) FireDue(ctx context.Context, n int) ([]backend.Sched
 	return rows, err
 }
 
-// A schedule that is due is changed while a worker starts its tick. From then on
-// it ticks as it was changed, and does not first wait for the next time of what it
-// was before.
+// A schedule that is due is changed after a worker read it, before its tick starts or
+// while it starts. The tick has one run either way. From then on the schedule ticks as it
+// was changed, and does not first wait for the next time of what it was before.
 func TestAScheduleReplacedDuringItsTickTicksAsChanged(t *testing.T) {
+	t.Run("before the start", func(t *testing.T) {
+		replacedDuringItsTick(t, func(r *rig, put func()) *engine.Engine {
+			return r.engineOn(&replacedAfterRead{Backend: r.be, put: put})
+		})
+	})
+	t.Run("during the start", func(t *testing.T) {
+		replacedDuringItsTick(t, func(r *rig, put func()) *engine.Engine {
+			eng, _ := duringTick(r, 1, put)
+			return eng
+		})
+	})
+}
+
+// replacedDuringItsTick plays it on the engine that calls put at the moment of the case.
+func replacedDuringItsTick(t *testing.T, engineThat func(r *rig, put func()) *engine.Engine) {
 	r := newFakeRig(t) // it is 9:00
 	fl := tickFlow("sch-replaced")
 	replaced := false
-	be := &replacedAfterRead{Backend: r.be, put: func() {
+	eng := engineThat(r, func() {
 		replaced = true
 		if err := r.eng.PutSchedule(r.ctx, workflow.Schedule(fl, "s", cron.Spec{Expr: "*/5 * * * *"}, in{})); err != nil {
 			t.Error(err)
 		}
-	}}
-	eng := r.engineOn(be)
+	})
 	r.scheduled(eng, fl, workflow.Schedule(fl, "s", cron.Spec{Expr: "0 0 1 4 *"}, in{})) // 1 April: a month from now
-	first := time.Date(2027, 4, 1, 0, 0, 0, 0, time.UTC)
+	april := time.Date(2027, 4, 1, 0, 0, 0, 0, time.UTC)
 	r.idle(eng) // the schedule is saved
-	r.fk.Advance(first.Sub(r.fk.Now()))
+	r.fk.Advance(april.Sub(r.fk.Now()))
 	r.idle(eng)
 	if !replaced {
 		t.Fatal("no worker read the due schedule: the case shows nothing")
@@ -144,13 +159,15 @@ func TestAScheduleReplacedDuringItsTickTicksAsChanged(t *testing.T) {
 	if err != nil || len(rows) != 1 || rows[0].Def.Spec.Expr != "*/5 * * * *" {
 		t.Fatalf("the schedule is %+v, %v; want the changed one", rows, err)
 	}
+	r.fk.Advance(time.Second) // the next look, at the changed row
+	r.idle(eng)
 	if n := len(r.runsOf("sch-replaced")); n != 1 {
 		t.Fatalf("%d runs at the first tick, want 1", n)
 	}
 	r.fk.Advance(5 * time.Minute)
 	r.idle(eng)
 	for _, run := range r.runsOf("sch-replaced") {
-		if run.Tick.Equal(first.Add(5 * time.Minute)) {
+		if run.Tick.Equal(april.Add(5 * time.Minute)) {
 			return
 		}
 	}
