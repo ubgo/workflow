@@ -225,7 +225,8 @@
       out.push(el('h2', {}, 'Earlier attempts'), table(['Attempt', 'Reset from', 'Status then', 'Ended'], r.attempts.map((a) => [String(a.n), a.from, badge(a.status), time(a.ended)])));
     }
     if (r.events && r.events.length) out.push(el('h2', {}, 'Events'), callsTable(r.events));
-    out.push(reset.el, movePanel(r), sendPanel(r));
+    if (r.status !== 'cancelled') out.push(reset.el); // such a run is never reset
+    out.push(movePanel(r), sendPanel(r));
     put(main, ...out);
   }
 

@@ -1,6 +1,7 @@
 package admin_test
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -74,6 +75,75 @@ func TestChangedRunResumedOnOldBody(t *testing.T) {
 	if d.Status != workflow.StatusDone || d.Advice != nil {
 		t.Fatalf("status %s advice %+v", d.Status, d.Advice)
 	}
+}
+
+// The preview refuses what the reset refuses: a run that a worker runs now, a
+// cancelled one, and a done one whose key another run has.
+func TestPreviewRefusesWhatResetRefuses(t *testing.T) {
+	entered, release := make(chan struct{}, 1), make(chan struct{})
+	job := workflow.Define("job", func(ctx workflow.Ctx, in order) (receipt, error) {
+		return workflow.Run(ctx, "work", func(context.Context) (receipt, error) {
+			if in.ID == "blocks" {
+				entered <- struct{}{}
+				<-release
+			}
+			return receipt{OK: true}, nil
+		})
+	})
+	wait := workflow.Define("wait", func(ctx workflow.Ctx, in order) (receipt, error) {
+		if in.ID == "done" {
+			return receipt{}, workflow.Event(ctx, "note", "nothing to wait for")
+		}
+		ok, err := workflow.Wait(ctx, "approval", approve)
+		return receipt{OK: ok}, err
+	}, workflow.Accepts(approve))
+	wd := newWorld(t)
+	eng := wd.serve(job, wait)
+	a := admin.New(eng)
+	refused := func(name string, id workflow.RunID, want error) {
+		t.Helper()
+		from := journal.ResetRequest{From: journal.FromStart}
+		if name == "a done run" {
+			from.From = journal.FromBody
+		}
+		if _, err := a.PlanReset(wd.ctx, id, from); !errors.Is(err, want) {
+			t.Errorf("the preview of %s: %v, want %v", name, err, want)
+		}
+		if err := a.Reset(wd.ctx, id, from); !errors.Is(err, want) {
+			t.Errorf("the reset of %s: %v, want %v", name, err, want)
+		}
+	}
+	start := func(fl workflow.Flow[order, receipt], in string, opts ...workflow.StartOption) workflow.RunID {
+		t.Helper()
+		h, err := fl.Start(wd.ctx, eng, order{ID: in}, opts...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h.Ref().ID
+	}
+
+	first := start(wait, "done", workflow.Key("k"))
+	wd.idle()
+	if _, err := a.PlanReset(wd.ctx, first, journal.ResetRequest{From: journal.FromBody}); err != nil {
+		t.Errorf("the preview of a done run whose key is free: %v", err)
+	}
+	second := start(wait, "waits", workflow.Key("k"))
+	wd.idle()
+	refused("a done run", first, workflow.ErrExists)
+	if err := a.Cancel(wd.ctx, second); err != nil {
+		t.Fatal(err)
+	}
+	refused("a cancelled run", second, workflow.ErrRunEnded)
+
+	running := start(job, "blocks")
+	select {
+	case <-entered:
+		refused("a running run", running, journal.ErrLeaseLost)
+	case <-wd.ctx.Done():
+		t.Error("the job never ran")
+	}
+	close(release)
+	wd.idle()
 }
 
 // A reset of a changed run from its start runs it again under the code

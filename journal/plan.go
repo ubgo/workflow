@@ -42,9 +42,15 @@ type ReadRun func(RunID) (View, error)
 
 // PlanReset works out a reset of the run v shows. It refuses what the reset
 // would refuse, a *ForwardError when a compensation is in its way, and changes
-// nothing. read is asked for the runs below that would start again, and for those
+// nothing: a cancelled run (ErrRunEnded), and a child whose end the run above it
+// took (ErrMisuse). A View does not say whether a running run still has its
+// worker, nor whether another run has the key of a done one: the caller asks its
+// store. read is asked for the runs below that would start again, and for those
 // above; only a run that never had either can be planned without one.
 func PlanReset(v View, req ResetRequest, read ReadRun) (ResetPlan, error) {
+	if v.Status == RunCancelled {
+		return ResetPlan{}, wasCancelled(v.Run)
+	}
 	if read == nil && v.hasFamily() {
 		return ResetPlan{}, fmt.Errorf("%w: the plan of a reset of run %s needs a way to read its children and the run above it", ErrMisuse, v.Run)
 	}
@@ -59,8 +65,16 @@ func PlanReset(v View, req ResetRequest, read ReadRun) (ResetPlan, error) {
 		}
 	}
 	p, _, err := planReset(v, req, read)
+	if err == nil {
+		err = v.handedOver(read)
+	}
 	p.Read = slices.Sorted(maps.Keys(seen))
 	return p, err
+}
+
+// wasCancelled refuses to reset a run that was cancelled.
+func wasCancelled(run RunID) error {
+	return fmt.Errorf("%w: run %s was cancelled: start a new run", ErrRunEnded, run)
 }
 
 // hasFamily reports whether a run called v, or v ever called one, in whichever

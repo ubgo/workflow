@@ -120,6 +120,104 @@ func TestAResetOfARunThatCannotBeReset(t *testing.T) {
 	}
 }
 
+// The plan of a reset refuses what the reset refuses, in the same words: a
+// cancelled run, and a child whose end the run above it took. A child whose end
+// nobody took, or whose parent was cancelled, is reset alone.
+func TestThePlanRefusesWhatTheResetRefuses(t *testing.T) {
+	hold := workflow.NewSignal[string]("hold")
+	kid := workflow.Define("kid", func(ctx workflow.Ctx, in string) (string, error) {
+		if in == "waits" {
+			return workflow.Wait(ctx, "hold", hold)
+		}
+		return workflow.Run(ctx, "work", func(context.Context) (string, error) {
+			if in == "fails" {
+				return "", errNo
+			}
+			return "done", nil
+		}, workflow.ReadOnly())
+	}, workflow.Accepts(hold))
+	group := func(each, all bool) func(workflow.Ctx) error {
+		return func(ctx workflow.Ctx) error {
+			ins, opts := []string{"fails", "waits"}, []workflow.SpawnOption{}
+			if all {
+				ins = ins[:1]
+			}
+			if each {
+				opts = append(opts, workflow.ReportEach())
+			}
+			g, err := workflow.Spawn(ctx, "kids", kid, ins, opts...)
+			if err != nil {
+				return err
+			}
+			if each {
+				_, err = workflow.Wait(ctx, "first", g.Ended())
+			} else {
+				_, err = workflow.Wait(ctx, "all", g.Done())
+			}
+			if err == nil {
+				_, err = workflow.Wait(ctx, "hold", hold)
+			}
+			return err
+		}
+	}
+	call := func(in string) func(workflow.Ctx) error {
+		return func(ctx workflow.Ctx) error {
+			_, _ = workflow.Call(ctx, "kid", kid, in)
+			_, err := workflow.Wait(ctx, "hold", hold)
+			return err
+		}
+	}
+	const took, ended = "took the end of child", "was cancelled"
+	for name, c := range map[string]struct {
+		body   func(workflow.Ctx) error
+		cancel string // whom: the parent or the child
+		want   string // "": the reset is allowed
+	}{
+		"its parent's Call took the end":              {call("fails"), "", took},
+		"the group is over":                           {group(false, true), "", took},
+		"the group still waits for another":           {group(false, false), "", ""},
+		"its end was taken before the group was over": {group(true, false), "", took},
+		"the parent was cancelled":                    {call("works"), "parent", ""}, // a failed child would end with it
+		"the child itself was cancelled":              {group(false, false), "child", ended},
+	} {
+		st := journal.NewMemoryJournal()
+		top := workflow.Define("top", func(ctx workflow.Ctx, _ string) (string, error) { return "", c.body(ctx) }, workflow.Accepts(hold))
+		if _, err := workflow.RunInline(bg, top, "x", workflow.Store(st), workflow.RunIDOf("p")); !errors.Is(err, workflow.ErrWaiting) {
+			t.Fatal(name, err)
+		}
+		read := func(id workflow.RunID) (journal.View, error) { return st.View(bg, id) }
+		up, err := read("p")
+		if err != nil || len(up.Children) == 0 {
+			t.Fatal(name, up.Children, err)
+		}
+		id := up.Children[0].Run // the one that ended
+		if c.cancel != "" {
+			who := map[string]journal.RunID{"parent": "p", "child": id}[c.cancel]
+			b, err := st.Begin(bg, journal.BeginRequest{Run: who, Operator: true})
+			if err != nil {
+				t.Fatal(name, err)
+			}
+			if _, err := st.Settle(bg, b.Lease, journal.Settlement{Run: who, Status: journal.RunCancelled}); err != nil {
+				t.Fatal(name, err)
+			}
+		}
+		v, err := read(id)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		req := journal.ResetRequest{From: journal.FromStart, Inline: true}
+		_, planned := journal.PlanReset(v, req, read)
+		b, err := st.Begin(bg, journal.BeginRequest{Run: id, Operator: true})
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		_, err = st.Reset(bg, id, b.Lease, req)
+		if fmt.Sprint(planned) != fmt.Sprint(err) || (err == nil) != (c.want == "") || !strings.Contains(fmt.Sprint(err), c.want) {
+			t.Errorf("%s: the plan says %v and the reset %v, want %q", name, planned, err, c.want)
+		}
+	}
+}
+
 // A body of another version gets ErrPinned from a failed job, as from a flow.
 func TestAFailedJobOfAnotherVersion(t *testing.T) {
 	st := journal.NewMemoryJournal()

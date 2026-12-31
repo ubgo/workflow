@@ -407,7 +407,7 @@ func takeBack(tx Tx, st *RunState) (*caller, error) {
 	}
 	p, g := st.Parent, up.group
 	refuse := func() error {
-		return fmt.Errorf("%w: run %s took the end of child %s at %s: reset the parent from %s instead", ErrMisuse, up.run.Run, st.Run, up.at.Key, up.at.Key)
+		return tookEnd(up.run.Run, st.Run, up.at.Key)
 	}
 	if handled, closed, err := takeBackApart(tx, g, p); handled {
 		if err != nil {

@@ -113,7 +113,10 @@ func (e *Engine) giveBackOperator(ctx context.Context, run workflow.RunID, lease
 }
 
 // PlanReset previews a reset without changing anything: what runs again and
-// which effects have no key.
+// which effects have no key. Where Reset would refuse, it returns the same error:
+// a running run (journal.ErrLeaseLost), a cancelled one (ErrRunEnded), a done one
+// whose key another run has now (ErrExists), a child whose parent took its end
+// (ErrMisuse).
 func (e *Engine) PlanReset(ctx context.Context, ref workflow.RunRef, req journal.ResetRequest) (journal.ResetPlan, error) {
 	vw, ok := e.be.(backend.Viewer)
 	if !ok || !e.Has(backend.CapView) {
@@ -123,11 +126,36 @@ func (e *Engine) PlanReset(ctx context.Context, ref workflow.RunRef, req journal
 	if err != nil {
 		return journal.ResetPlan{}, err
 	}
+	if err := e.resettable(ctx, row); err != nil {
+		return journal.ResetPlan{}, err
+	}
 	v, err := vw.View(ctx, row.ID)
 	if err != nil {
 		return journal.ResetPlan{}, err
 	}
 	return journal.PlanReset(v, req, func(id workflow.RunID) (journal.View, error) { return vw.View(ctx, id) })
+}
+
+// resettable refuses the runs that a backend gives to no operator, for what the
+// history of a run does not show: a running run, and a done one whose key names
+// another run now.
+func (e *Engine) resettable(ctx context.Context, row backend.RunRow) error {
+	if row.Status == journal.RunRunning {
+		return fmt.Errorf("%w: run %s is running: cancel it, or wait for it to park", journal.ErrLeaseLost, row.ID)
+	}
+	if row.Status != journal.RunDone || row.Key == "" {
+		return nil
+	}
+	now, err := e.be.Get(ctx, workflow.RunRef{Flow: row.Flow, Key: row.Key})
+	switch {
+	case errors.Is(err, workflow.ErrNotFound):
+		return nil
+	case err != nil:
+		return err
+	case now.ID == row.ID, now.Status.Ended() && !now.KeepKey && !now.LibraryKey && now.Instance != "": // its last run, which gave the key up; one with no Instance is pruned, and its key is kept
+		return nil
+	}
+	return fmt.Errorf("%w: run %s holds key %q now", workflow.ErrExists, now.ID, row.Key)
 }
 
 // Pause stops claims of a queue or a flow; Unpause lets them go on.

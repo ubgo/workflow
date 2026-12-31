@@ -22,7 +22,7 @@ func (s *Store) Reset(ctx context.Context, run RunID, lease Lease, req ResetRequ
 			return ErrLeaseLost
 		}
 		if st.Status == RunCancelled {
-			return fmt.Errorf("%w: run %s was cancelled: start a new run", ErrRunEnded, run)
+			return wasCancelled(run)
 		}
 		plan, steps, err := planReset(st.view(), req, readerOf(tx))
 		if err != nil {

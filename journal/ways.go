@@ -273,6 +273,51 @@ func (v View) endTaken(read ReadRun) (taken bool, unless RunID, err error) {
 	return up.stretches()[0].record(a.Key).Finished(), "", nil
 }
 
+// handedOver refuses a reset of a child alone when the run above it took its end,
+// as takeBack does in the write. A group whose every item ended was taken as a
+// whole, since the signal that says so was sent.
+func (v View) handedOver(read ReadRun) error {
+	if v.Parent == nil || read == nil {
+		return nil
+	}
+	up, err := read(v.Parent.Run)
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	a, ok := ParseAddress(v.Parent.Address)
+	call := up.stretches()[0].record(a.Key)
+	if up.Status == RunCancelled || !ok || a.Instance != up.Instance || call.Attempt != a.Attempt {
+		return nil // nobody will take the end
+	}
+	signal, kind := a.EndSignal(), "end"
+	if v.Parent.Size > 0 {
+		signal, kind = a.EndedSignal(), "ended"
+	}
+	from := a.deliveryFrom(kind, v.Run, v.Instance, v.Attempt)
+	taken := v.Parent.Size == 0 && call.Finished()
+	for _, s := range up.Records {
+		switch {
+		case s.Kind != KindSignal:
+		case v.Parent.Size > 0 && s.ID == a.GroupSignal():
+			taken = true
+		case s.ID == signal && s.DeliveryID == from:
+			taken = taken || slices.ContainsFunc(up.Records, func(r Record) bool { return r.Took == s.Key })
+		}
+	}
+	if taken {
+		return tookEnd(up.Run, v.Run, a.Key)
+	}
+	return nil
+}
+
+// tookEnd refuses a change of a child alone whose end its parent has.
+func tookEnd(parent, child RunID, call string) error {
+	return fmt.Errorf("%w: run %s took the end of child %s at %s: reset the parent from %s instead", ErrMisuse, parent, child, call, call)
+}
+
 // newRunAdvice is the way on that is always there, and its price.
 func (c forwardCheck) newRunAdvice(f family) Way {
 	w, top := Way{NewRun: true}, f.top
