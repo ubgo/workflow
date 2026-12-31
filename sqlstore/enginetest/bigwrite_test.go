@@ -11,6 +11,7 @@ import (
 
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
@@ -50,7 +51,7 @@ var bigChild = bigWrite{"start of a child", func(ctx context.Context, be backend
 }}
 
 // claimedThrough is a store behind a proxy, with one run claimed for two minutes.
-func claimedThrough(t *testing.T, ctx context.Context) (*proxy, backend.Backend, backend.Claimed) {
+func claimedThrough(t *testing.T, ctx context.Context) (*proxy, *sqlstore.Backend, backend.Claimed) {
 	t.Helper()
 	p, e := newProxy(t, os.Getenv(enginetest.EnvPostgres))
 	be := e.Open(t, e.Loc(t)).Backend()
@@ -114,6 +115,10 @@ func TestABigWriteOnASlowLineIsSaved(t *testing.T) {
 // a run without a parent, which may have waited for another start of its key.
 func TestABigWriteThatIsTooSlowNamesItsSize(t *testing.T) {
 	enginetest.PostgresOnly(t)
+	stops := map[string]error{ // why the caller stops the write after 3 seconds; none: its own time is up
+		"a time of its caller is up": fmt.Errorf("no renewal in time: %w", context.DeadlineExceeded),
+		"stopped":                    errors.New("the worker stops"),
+	}
 	for _, how := range []string{"its time is up", "a time of its caller is up", "stopped", "outage"} {
 		for _, w := range append(bigWrites, bigChild) {
 			t.Run(w.name+", "+how, func(t *testing.T) {
@@ -121,22 +126,18 @@ func TestABigWriteThatIsTooSlowNamesItsSize(t *testing.T) {
 				ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 				defer cancel()
 				p, be, c := claimedThrough(t, ctx)
+				if w.name == bigChild.name {
+					putChildCall(t, ctx, be, c, "kid#0", journal.KindCall)
+				}
 				stopped, goOn := p.stopAfter(2 << 20)
 				defer goOn()
-				short, end := ctx, func() {}
-				switch how {
-				case "its time is up", "outage":
-					timed, stop := context.WithTimeout(ctx, 3*time.Second)
-					defer stop()
-					short = timed
-				default:
-					why := errors.New("the worker stops")
-					if how != "stopped" {
-						why = fmt.Errorf("no renewal in time: %w", context.DeadlineExceeded)
-					}
-					caller, stop := context.WithCancelCause(ctx)
-					defer stop(nil)
-					short, end = caller, func() { stop(why) }
+				short, stop := context.WithTimeout(ctx, 3*time.Second)
+				defer stop()
+				if why := stops[how]; why != nil {
+					caller, end := context.WithCancelCause(ctx)
+					defer end(nil)
+					context.AfterFunc(short, func() { end(why) })
+					short = caller
 				}
 				done := make(chan error, 1)
 				go func() { done <- w.do(short, be, c) }()
@@ -145,7 +146,6 @@ func TestABigWriteThatIsTooSlowNamesItsSize(t *testing.T) {
 					p.set(linkSilent)
 					defer p.set(linkUp) // the tables are dropped through it
 				}
-				end()
 				err := <-done
 				if err == nil || !strings.Contains(err.Error(), "MiB failed after") {
 					t.Errorf("got %v, want the size of the write", err)
