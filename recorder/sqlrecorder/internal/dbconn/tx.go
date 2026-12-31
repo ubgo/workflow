@@ -31,8 +31,8 @@ const (
 	pauseMax = 50 * time.Millisecond
 )
 
-// errSlow is why a write was ended.
-var errSlow = errors.New("the write timeout is over")
+// ErrSlow is in the error of a write, or of a Load, that its write timeout ended.
+var ErrSlow = errors.New("the write timeout is over")
 
 // errStale is that a connection had died in the pool, before its transaction
 // began.
@@ -105,7 +105,7 @@ func (p *Pool) Limit(ctx context.Context) (context.Context, context.CancelFunc) 
 	if p.set.Timeout == 0 {
 		return ctx, func() {}
 	}
-	return context.WithTimeoutCause(ctx, p.set.Timeout, errSlow)
+	return context.WithTimeoutCause(ctx, p.set.Timeout, ErrSlow)
 }
 
 // Outlive is a ctx that ends the write timeout after ctx did.
@@ -115,7 +115,7 @@ func (p *Pool) Outlive(ctx context.Context) (context.Context, context.CancelFunc
 	if p.set.Timeout > 0 {
 		stop = context.AfterFunc(ctx, func() {
 			if pause(out, p.set.Timeout) {
-				cancel(fmt.Errorf("%w: %w", errSlow, ctx.Err()))
+				cancel(fmt.Errorf("%w: %w", ErrSlow, ctx.Err()))
 			}
 		})
 	}

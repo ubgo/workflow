@@ -119,12 +119,13 @@ func (p *pruning) drop(ctx context.Context, id workflow.RunID, handed *recorder.
 }
 
 // tooSlow is err, and what to do when the write timeout, not ctx, ended it: the
-// next Prune sends the same run again, so one that is too big never goes.
+// next Prune sends the same run again, so one that is too big never goes. Its
+// commit may have landed, so it does not say that the run is still there.
 func tooSlow(ctx context.Context, err error) error {
-	if ctx.Err() != nil || !errors.Is(err, context.DeadlineExceeded) {
+	if ctx.Err() != nil || !errors.Is(err, dbconn.ErrSlow) {
 		return err
 	}
-	return fmt.Errorf("%w (the run stays; if this comes at every prune, it is too big for the write timeout: raise it with WithWriteTimeout)", err)
+	return fmt.Errorf("%w (if this comes at every prune, the run is too big for the write timeout: raise it with WithWriteTimeout)", err)
 }
 
 // calls drops the calls of the runs due for it.

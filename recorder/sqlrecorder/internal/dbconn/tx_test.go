@@ -35,7 +35,7 @@ func TestOutlive(t *testing.T) {
 	if start := time.Now(); pause(out, 50*timeout) || time.Since(start) < timeout {
 		t.Fatalf("it ended after %s, want %s", time.Since(start), timeout)
 	}
-	if cause := context.Cause(out); !errors.Is(cause, errSlow) || !errors.Is(cause, context.Canceled) {
+	if cause := context.Cause(out); !errors.Is(cause, ErrSlow) || !errors.Is(cause, context.Canceled) {
 		t.Fatal(cause)
 	}
 	if never.Err() != nil {
