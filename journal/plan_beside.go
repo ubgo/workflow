@@ -23,7 +23,7 @@ func (v View) besideFailed(s Stretch, from int64, left func(call string) (bool, 
 	known, sure := map[string]bool{}, map[string]bool{} // by call: what stands or may, and what is known to
 	for _, x := range v.Stands() {
 		r, ok := s.has(x.Record.Key)
-		if !ok || x.Generation != s.Generation || x.GivenBack || r.Compensates != "" ||
+		if !ok || !x.isOf(s.Instance) || x.GivenBack || r.Compensates != "" ||
 			x.Attempt != s.Attempt && (x.sent == "" || x.sent != s.SentKey(r)) { // notesOnDone and notesOnOlder tell of another request
 			continue
 		}
