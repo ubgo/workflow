@@ -621,6 +621,10 @@ func (p *planner) notesOnLeft() (notes []string, err error) {
 	if p.read == nil {
 		return nil, nil
 	}
+	keeps := ""
+	if p.req.KeepDone {
+		keeps = "KeepDone keeps what is done and is asked for again under the same key. "
+	}
 	now := p.view.stretches()[0]
 	for _, r := range p.view.childCalls(now) {
 		goes := func(ChildLink) bool { return true }
@@ -644,9 +648,10 @@ func (p *planner) notesOnLeft() (notes []string, err error) {
 			return notes, err
 		case len(left.kids) == 0:
 		case r.Kind == KindSpawn:
-			notes = append(notes, fmt.Sprintf("%s with another list leaves the items that are not in it as they are: %s", r.Key, left.items()))
+			notes = append(notes, fmt.Sprintf("%s: %sif it is made with another list this time, the items that are no longer in it stay as they are: %s",
+				r.Key, keeps, left.items()))
 		default:
-			notes = append(notes, fmt.Sprintf("%s with another input leaves child %s as it is: %s", r.Key, left.kids[0].run, left.kids[0].left))
+			notes = append(notes, fmt.Sprintf("%s: %sif it is made with another input this time, child %s stays as it is: %s", r.Key, keeps, left.kids[0].run, left.kids[0].left))
 		}
 	}
 	return notes, nil

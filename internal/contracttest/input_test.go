@@ -183,7 +183,7 @@ func TestAnotherInputIsToldNotAsked(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if notes := strings.Join(p.Notes, "\n"); !strings.Contains(notes, "pay#0 with another input leaves child r_") || !strings.Contains(notes, "card#0 stands") {
+		if notes := strings.Join(p.Notes, "\n"); !strings.Contains(notes, "pay#0: if it is made with another input this time, child r_") || !strings.Contains(notes, "card#0 stands") {
 			t.Errorf("the plan does not say what may stay: %q", p.Notes)
 		}
 		if err := z.reset(journal.ResetRequest{From: "cart#0"}); err != nil {
@@ -277,8 +277,13 @@ func TestItemsOfAnotherListAreTold(t *testing.T) {
 			if _, err := z.run(order); err == nil {
 				t.Fatal("the order closed at once")
 			}
+			const stays = "if it is made with another list this time, the items that are no longer in it stay as they are: "
+			kept, err := z.plan(journal.ResetRequest{From: "cart#0", KeepDone: true})
+			if err != nil || !strings.Contains(strings.Join(kept.Notes, "\n"), "pays#0: KeepDone keeps what is done and is asked for again under the same key. "+stays) {
+				t.Errorf("the plan with KeepDone does not say what is kept: %v, %q", err, kept.Notes)
+			}
 			notes, pages := z.told(t, order, "cart#0")
-			if !strings.Contains(notes, "pays#0 with another list leaves the items that are not in it as they are: ") || !strings.Contains(notes, "card#0 stands") {
+			if !strings.Contains(notes, "pays#0: "+stays) || !strings.Contains(notes, "card#0 stands") {
 				t.Errorf("the plan does not say what may stay: %q", notes)
 			}
 			if n := strings.Count(pages, "card#0 stands"); n != tc.left {

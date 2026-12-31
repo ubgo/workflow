@@ -35,10 +35,10 @@ func TestTheRunsLeftBehindAreNamed(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		got := slices.DeleteFunc(plan.Notes, func(s string) bool { return !strings.Contains(s, "with another input leaves") })
+		got := slices.DeleteFunc(plan.Notes, func(s string) bool { return !strings.Contains(s, "with another input this time") })
 		want := []string{}
 		if c.want != "" {
-			want = append(want, "pay#0 with another input leaves child kid as it is: "+c.want)
+			want = append(want, "pay#0: if it is made with another input this time, child kid stays as it is: "+c.want)
 		}
 		if !slices.Equal(got, want) {
 			t.Errorf("%s: %q, want %q", name, got, want)

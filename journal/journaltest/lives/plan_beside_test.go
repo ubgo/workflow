@@ -12,7 +12,7 @@ import (
 
 // standsInLine are the words of a line that says that something stands, and not only that a
 // call is made again.
-var standsInLine = regexp.MustCompile(`stands beside it|done and stands|becomes a new one|left child|leaves (child|the items)`)
+var standsInLine = regexp.MustCompile(`stands beside it|done and stands|becomes a new one|left child|stays as it is|stay as they are`)
 
 var otherInLine = regexp.MustCompile(`(^|[^\w-])other#0($|\W)`)
 

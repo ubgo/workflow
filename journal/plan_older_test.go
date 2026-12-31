@@ -353,7 +353,7 @@ func TestAPlanNamesACallThatOnlyAnOlderAttemptCameTo(t *testing.T) {
 			"child mid#0: a call before part#0 runs again and may answer otherwise": above,
 		} {
 			if k == KindCall && of.Run == v.Run && of.Attempt == 2 {
-				want = "part#0 with another input leaves child r_kid as it is: charge#0 stands"
+				want = "part#0: if it is made with another input this time, child r_kid stays as it is: charge#0 stands"
 			}
 			p, err := PlanReset(of, ResetRequest{From: FromStart}, reader(map[RunID]View{"r_kid": kid, "r_mid": mid}))
 			if err != nil || !strings.Contains(strings.Join(p.Notes, "\n"), want) {
@@ -544,7 +544,7 @@ func TestAPlanSaysWhatAChildLeavesBehindAfterANo(t *testing.T) {
 			t.Fatal(err)
 		}
 		notes := strings.Join(p.Notes, "\n")
-		if !strings.Contains(notes, "k#0 with another input leaves child kid as it is: pay#0 stands") {
+		if !strings.Contains(notes, "k#0: if it is made with another input this time, child kid stays as it is: pay#0 stands") {
 			t.Errorf("%s: attempt 1 of the child paid, and the plan does not say that this stays: %q", name, notes)
 		}
 		if said := strings.Contains(notes, "child k#0: pay#0 was done in attempt 1 and refused in attempt 2"); said != (name == "under one key") {
