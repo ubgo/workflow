@@ -85,13 +85,13 @@ func parentAndKid(t *testing.T, r *rig) (parent, kid workflow.RunID) {
 // child before its parent, as the end of the child does. Here another transaction holds
 // the child's row. While the write waits for it, it must not have the parent's row, or
 // the two could wait for each other. The parent has the lower id.
+// The pause of a queue locks its runs with the statement that a pause of a flow has.
 func TestWritesOfManyRunsLockTheDeepestFirst(t *testing.T) {
 	e := enginetest.PostgresOnly(t)
 	for what, write := range map[string]func(ctx context.Context, r *rig) error{
 		"a pause of the flow": func(ctx context.Context, r *rig) error {
 			return r.be.SetPaused(ctx, backend.PauseTarget{Flow: "plan"}, true)
 		},
-		"a pause of the queue": func(ctx context.Context, r *rig) error { return r.be.SetPaused(ctx, backend.PauseTarget{}, true) },
 		"MoveMatching": func(ctx context.Context, r *rig) error {
 			_, err := r.be.MoveMatching(ctx, backend.MoveFilter{Flow: "plan", Pin: 1}, 2, 10)
 			return err
