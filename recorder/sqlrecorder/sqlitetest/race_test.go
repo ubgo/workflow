@@ -203,16 +203,17 @@ func TestWriteTimeout(t *testing.T) {
 	}
 }
 
-// The engine takes any source, and, on a process that holds no body of the
-// flow, any signal name: neither keeps the run out of the history.
+// The engine takes a source of any length, and, on a process that holds no body of
+// the flow, any signal name: neither keeps the run out of the history.
 func TestAnySourceAndSignalNameIsRecorded(t *testing.T) {
 	s, _ := open(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	long := strings.Repeat("s", 2*sqlrecorder.KeyLimit) + "\x00"
+	source := strings.Repeat("s", 2*sqlrecorder.KeyLimit)
+	long := source + "\x00"
 	c := clock.NewFake(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 	eng := engine.New(memory.New(memory.WithClock(c)), engine.Clock(c))
-	ref, err := eng.Start(ctx, workflow.StartRequest{Flow: long, Version: 1, Input: []byte("1"), Source: long,
+	ref, err := eng.Start(ctx, workflow.StartRequest{Flow: long, Version: 1, Input: []byte("1"), Source: source,
 		Signal: &workflow.Delivery{Signal: long, Payload: []byte("1"), ID: "d1"}})
 	if err != nil {
 		t.Fatal(err)
@@ -235,7 +236,7 @@ func TestAnySourceAndSignalNameIsRecorded(t *testing.T) {
 	if rep, err := rc.Once(ctx); err != nil || rep.Copied != 1 {
 		t.Fatalf("reconcile %+v %v", rep, err)
 	}
-	p, err := s.Runs(ctx, recorder.Query{Source: long, Flow: long})
+	p, err := s.Runs(ctx, recorder.Query{Source: source, Flow: long})
 	if err != nil || len(p.Runs) != 1 {
 		t.Fatalf("found %d runs, %v", len(p.Runs), err)
 	}

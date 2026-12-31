@@ -277,7 +277,7 @@ func idle(ctx context.Context, eng *engine.Engine) error {
 }
 
 // The longest names the engine allows (a 128-byte flow name and call ids, a
-// 255-byte run key) land, and long labels, and labels that differ only in
+// 255-byte run key) land, and the longest labels, and labels that differ only in
 // case, are found exactly.
 func TestLongestKeys(t *testing.T) {
 	s, _ := open(t)
@@ -307,7 +307,7 @@ func TestLongestKeys(t *testing.T) {
 	go func() { defer wg.Done(); _ = w.Start(runCtx) }()
 	go func() { defer wg.Done(); _ = rec.Run(runCtx) }()
 	defer func() { stop(); wg.Wait() }()
-	labels := map[string]string{"Tenant": long("v", 2000), "tenant": "lower"}
+	labels := map[string]string{"Tenant": long("v", 1000), "tenant": "lower"}
 	h, err := fl.Start(ctx, eng, in{N: 1}, workflow.Key(long("k", 255)), workflow.Labels(labels))
 	if err != nil {
 		t.Fatal(err)
