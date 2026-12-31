@@ -18,6 +18,7 @@ var endReaders = map[string]string{
 	"journal/prune.go leaveLines":        "copies it",
 	"journal/reset.go moveFrom":          "writes it",
 	"journal/runstate.go close":          "writes it",
+	"journal/seen.go markOf":             "another end is another mark",
 	"journal/settle.go Settle":           "writes it",
 	"journal/settle.go giveBack":         "writes it",
 	"journal/trace.go noteDeadPass":      "writes it: when the worker was found dead",
