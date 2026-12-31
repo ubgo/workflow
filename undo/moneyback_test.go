@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math/rand"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -16,11 +18,14 @@ import (
 // The table of who charged, what came after it and who gave it back: every combination
 // is played on real runs against a till that counts, and then undone. A story is a list
 // of picks. Playing one shows which picks there are, and the next story changes the last
-// one that has an option left, so none is left out and none is played twice.
+// one that has an option left, so none is left out and none is played twice. That is half
+// a million stories: WF_STORIES=all plays them (task test:lives). Without it a big table
+// plays some, picked at random and the same each time.
 
 // story is one combination.
 type story struct {
-	want  []int // the picks to make, by their order; past the end the first option
+	want  []int      // the picks to make, by their order; past the end the first option
+	any   *rand.Rand // picks in the place of want
 	made  []int
 	sizes []int
 	log   []string
@@ -52,7 +57,9 @@ type payment struct {
 
 func (st *story) pick(what string, options ...string) string {
 	i, n := len(st.made), 0
-	if i < len(st.want) {
+	if st.any != nil {
+		n = st.any.Intn(len(options))
+	} else if i < len(st.want) {
 		n = st.want[i]
 	}
 	st.made, st.sizes = append(st.made, n), append(st.sizes, len(options))
@@ -416,6 +423,9 @@ func (st *story) names(p *payment) (out []string) {
 	return out
 }
 
+// someStories is how many stories of a big table are played without WF_STORIES=all.
+const someStories = 2000
+
 // Whoever charged, whatever came after it and whoever gave it back: undo never gives back
 // what was given back, and names what it does not give back.
 func TestMoneyIsGivenBackOnce(t *testing.T) {
@@ -423,30 +433,36 @@ func TestMoneyIsGivenBackOnce(t *testing.T) {
 		payer  string
 		resets int
 		small  bool
-		least  int // so many stories at least, or the table lost some
+		least  int // so many stories there are at least, or the table lost some
 	}{
-		{"order", 1, false, 300},
-		{"order", 2, true, 300},
-		{"parcel", 1, false, 3000},
-		{"parcel", 2, true, 3000},
-		{"card", 1, true, 1000},
+		{"order", 1, false, 1000},
+		{"order", 2, true, 1800},
+		{"parcel", 1, false, 25000},
+		{"parcel", 2, true, 90000},
+		{"card", 1, true, 18000},
 	} {
 		for _, how := range []string{"keyed", "unkeyed", "run"} {
 			t.Run(fmt.Sprintf("%s/%s/%d", c.payer, how, c.resets), func(t *testing.T) {
 				t.Parallel()
+				var some *rand.Rand
+				if os.Getenv("WF_STORIES") != "all" && c.least > someStories {
+					some = rand.New(rand.NewSource(1))
+				}
 				played, wrong := 0, map[string]int{}
 				shortest := map[string][]string{}
-				for want := []int{}; want != nil; played++ {
-					st := &story{want: want, payer: c.payer, how: how, resets: c.resets, small: c.small, refunds: map[string][]*payment{}}
+				for want := []int{}; want != nil && (some == nil || played < someStories); played++ {
+					st := &story{want: want, any: some, payer: c.payer, how: how, resets: c.resets, small: c.small, refunds: map[string][]*payment{}}
 					if w := st.play(); w != "" {
 						if wrong[w]++; shortest[w] == nil || len(st.log) < len(shortest[w]) {
 							shortest[w] = st.log
 						}
 					}
-					want = st.next()
+					if some == nil {
+						want = st.next()
+					}
 				}
 				t.Logf("%d stories", played)
-				if played < c.least {
+				if some == nil && played < c.least {
 					t.Errorf("%d stories, want at least %d", played, c.least)
 				}
 				for _, w := range slices.Sorted(maps.Keys(wrong)) {
