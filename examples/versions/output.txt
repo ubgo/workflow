@@ -21,7 +21,7 @@ wednesday, a new order
   charge acme: 0 euros, 2000 cents
 # snippet:end
 # snippet:decode
-{Number:4242 Max:0 Country:}
+{Token:tok_7 Max:0 Country:}
 # snippet:end
 # snippet:required
 workflow: the code no longer matches this run's history: saved bytes do not decode into this type: the result of card#0, written by pay v1 (main.CardV1), read by pay v1 (main.CardV3): a required field is missing at "max"

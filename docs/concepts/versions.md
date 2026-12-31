@@ -206,33 +206,34 @@ A run saves values as JSON and reads them back, perhaps weeks later, with the ty
 
 <!-- snippet: examples/versions/main.go#decode -->
 ```go
-// CardV1 is what version 1 of the code saved.
+// CardV1 is what version 1 of the code saved. Token stands for the card at the provider:
+// what a run saves is no place for its number.
 type CardV1 struct {
-	Number string `json:"number"`
-	Limit  int    `json:"limit"`
-	Bank   string `json:"bank"`
+	Token string `json:"token"`
+	Limit int    `json:"limit"`
+	Bank  string `json:"bank"`
 }
 
 // CardV2 is what today's code reads: Limit has a new name, Bank is gone, and
 // Country is new.
 type CardV2 struct {
-	Number  string `json:"number"`
+	Token   string `json:"token"`
 	Max     int    `json:"max"`
 	Country string `json:"country"`
 }
 
 // CardV3 says that a limit nobody saved must never be read as zero.
 type CardV3 struct {
-	Number string `json:"number"`
-	Max    int    `json:"max" workflow:"required"`
+	Token string `json:"token"`
+	Max   int    `json:"max" workflow:"required"`
 }
 ```
 
-A run saved a `CardV1` with number 4242 and limit 500. Today's code reads a `CardV2`:
+A run saved a `CardV1` with the token `tok_7` and limit 500. Today's code reads a `CardV2`:
 
 <!-- snippet: examples/versions/output.txt#decode -->
 ```text
-{Number:4242 Max:0 Country:}
+{Token:tok_7 Max:0 Country:}
 ```
 
 - A **new** field reads as its zero value.

@@ -185,17 +185,17 @@ A run that did not end well gives a [`*workflow.RunError`](https://pkg.go.dev/gi
 var stopped *workflow.RunError
 switch {
 case errors.Is(err, workflow.ErrWaiting):
-	fmt.Fprintln(t.out, "\nno answer yet: run the same command again to go on")
-	return nil
+	fmt.Fprintln(t.out) // the question has no line end
+	return errNoAnswer
 case errors.As(err, &stopped) && stopped.FromCall():
-	fmt.Fprintln(t.out, err)
-	fmt.Fprintf(t.out, "to try it again: release -from %s %s\n", stopped.Call, version)
-	return nil
+	return fmt.Errorf("%w\nto try it again: release -from %s %s", err, stopped.Call, version)
 case err != nil:
 	return err
 }
 fmt.Fprintln(t.out, result)
 ```
+
+The tool returns an error for a release that failed and for one that waits for its answer. So its exit code is not 0, and a script does not go on as if production had been switched. A missing answer has a code of its own, 3.
 
 A failed call is a saved answer, so Bob's second try printed the same error and touched nothing. [`workflow.ResetFrom`](https://pkg.go.dev/github.com/ubgo/workflow#ResetFrom) runs the flow again from one of its calls and keeps what came before. It takes the call's full name: `switch#0` is the first call with the id `switch`. [Recovery](recovery.md) says when a reset is safe. For an error that passes by itself, such as a network that is down for a second, give the call a [`workflow.Retry`](https://pkg.go.dev/github.com/ubgo/workflow#Retry) policy. `RunInline` waits between the tries and goes on.
 

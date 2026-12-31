@@ -2,6 +2,8 @@ package reference
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -62,15 +64,22 @@ func Deliver(post func(ctx context.Context, d Delivery, key string) (Answer, err
 		}
 		return a.Status, nil
 	}, workflow.JobRetry(workflow.RetryPolicy{Attempts: 8, Initial: 10 * time.Second, Max: time.Hour, Jitter: 0.2})).
-		LimitBy(4, func(d Delivery) string { return "endpoint:" + d.Endpoint }, workflow.ReleaseWhileWaiting())
+		LimitBy(4, func(d Delivery) string { return "endpoint:" + short(d.Endpoint) }, workflow.ReleaseWhileWaiting())
 }
 
 // notANo are the 4xx after which the event may have been taken all the same.
 var notANo = []int{http.StatusRequestTimeout, http.StatusConflict, http.StatusTooEarly}
 
+// short stands for a URL in a key: a key takes no "?" and no "&", and is shown in lists
+// and errors, where a token in the URL must not be.
+func short(url string) string {
+	sum := sha256.Sum256([]byte(url))
+	return hex.EncodeToString(sum[:16])
+}
+
 // StartDelivery starts it once per event and endpoint. The key is kept after
 // the run ended, so an event that is published again next week gives
 // workflow.ErrExists and the handle of the first delivery.
 func StartDelivery(ctx context.Context, h workflow.Host, fl workflow.Flow[Delivery, int], d Delivery) (workflow.Handle[int], error) {
-	return fl.Start(ctx, h, d, workflow.Key(d.EventID+":"+d.Endpoint), workflow.KeepKey())
+	return fl.Start(ctx, h, d, workflow.Key(d.EventID+":"+short(d.Endpoint)), workflow.KeepKey())
 }

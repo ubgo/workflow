@@ -14,7 +14,7 @@
   "input": "InN1bW1lciI=",
   "inputCodec": "json",
   "writer": "album.resize v1 (string)",
-  "output": "eyJ0aHVtYnMiOjIsImZhaWxlZCI6MX0=",
+  "output": "eyJ0aHVtYnMiOjIsImZhaWxlZCI6MSwiZmFpbGVkX3VybHMiOlsiYnJva2VuIl19",
   "outputCodec": "json",
   "created": "2026-01-01T00:00:00Z",
   "ended": "2026-01-01T00:00:04Z",

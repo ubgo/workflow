@@ -28,6 +28,15 @@
           "kind": "int"
         }
       },
+      "failed_urls": {
+        "type": {
+          "kind": "list",
+          "elem": {
+            "kind": "string"
+          }
+        },
+        "omitZero": true
+      },
       "thumbs": {
         "type": {
           "kind": "int"
@@ -634,6 +643,15 @@
           "kind": "int"
         }
       },
+      "failed_ids": {
+        "type": {
+          "kind": "list",
+          "elem": {
+            "kind": "string"
+          }
+        },
+        "omitZero": true
+      },
       "synced": {
         "type": {
           "kind": "int"
@@ -653,6 +671,15 @@
         "type": {
           "kind": "int"
         }
+      },
+      "failed_ids": {
+        "type": {
+          "kind": "list",
+          "elem": {
+            "kind": "string"
+          }
+        },
+        "omitZero": true
       },
       "synced": {
         "type": {

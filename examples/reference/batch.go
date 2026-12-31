@@ -19,6 +19,8 @@ type Photo struct {
 type Summary struct {
 	Thumbs int `json:"thumbs"`
 	Failed int `json:"failed"`
+	// FailedURLs names the photos that got no thumbnail.
+	FailedURLs []string `json:"failed_urls,omitempty"`
 }
 
 // Resize makes one thumbnail: a plain job, retried as a whole, at most fifty
@@ -44,7 +46,16 @@ func ResizeAlbum(resize workflow.Flow[Photo, string], photos func(ctx context.Co
 			return Summary{}, err
 		}
 		done, err := workflow.Wait(ctx, "resized", group.Done())
-		return Summary{Thumbs: done.Succeeded, Failed: done.Failed}, err
+		if err != nil {
+			return Summary{}, err
+		}
+		sum := Summary{Thumbs: done.Succeeded, Failed: done.Failed}
+		for _, c := range done.Children {
+			if c.Status != workflow.StatusDone {
+				sum.FailedURLs = append(sum.FailedURLs, list[c.Index].URL)
+			}
+		}
+		return sum, nil
 	})
 }
 

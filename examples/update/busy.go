@@ -157,7 +157,7 @@ func busy(ctx context.Context, w io.Writer) error {
 	go func() { defer close(ended); stop(worker.Start(ctx)) }()
 	defer func() { stop(nil); <-ended }()
 
-	bob, err := member.Start(ctx, eng, Month{Member: "bob", Month: "May", Euros: 30})
+	bob, err := member.Start(ctx, eng, Month{Member: "bob", Month: "May", Euros: 30}, workflow.Key("gym-bob"))
 	if err != nil {
 		return err
 	}

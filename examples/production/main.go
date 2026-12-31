@@ -167,6 +167,10 @@ func serve(ctx context.Context, worker *engine.Worker) error {
 // months, whose run may have failed only tonight. Retention deletes them later, like every cancelled run. A run that
 // cannot be read stops no other: the error names it at the end. It leaves a failed undo
 // alone: call undo again for it, for a cancelled one is never made again.
+//
+// Run it when nobody repairs runs: one that is reset between the last look and the
+// cancel is cancelled all the same. That takes no money twice, but it gives none back
+// either: undo such a run first, and only then start its work anew.
 func giveUp(ctx context.Context, eng *engine.Engine, t time.Time) (n int, err error) {
 	var unread error
 	q := backend.RunQuery{Statuses: []workflow.RunStatus{workflow.StatusFailed}, Limit: 200}

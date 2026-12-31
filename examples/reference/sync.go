@@ -23,6 +23,9 @@ type SyncSummary struct {
 	Date   string `json:"date"`
 	Synced int    `json:"synced"`
 	Failed int    `json:"failed"`
+	// FailedIDs names the accounts that were not synced. When the night is over, a list of
+	// failed runs no longer has them.
+	FailedIDs []string `json:"failed_ids,omitempty"`
 }
 
 // SyncAccount syncs one account: a plain job, retried as a whole. A try ends
@@ -41,8 +44,8 @@ func SyncAccount(sync func(ctx context.Context, a Account) (int, error)) workflo
 
 // NightlySync lists the accounts, syncs each in a run of its own and saves a
 // summary. Its history has the same four records for five accounts and
-// for five thousand. An account that fails for good is counted and does not
-// stop the others.
+// for five thousand. An account that fails for good is named there and does
+// not stop the others.
 //
 // The list and the summary are saved calls, so a worker that dies in the night
 // costs neither a second list nor a second summary.
@@ -71,6 +74,11 @@ func NightlySync(
 			return SyncSummary{}, err
 		}
 		sum := SyncSummary{Date: day.Date, Synced: done.Succeeded, Failed: done.Failed}
+		for _, c := range done.Children {
+			if c.Status != workflow.StatusDone {
+				sum.FailedIDs = append(sum.FailedIDs, accounts[c.Index].ID)
+			}
+		}
 		_, err = workflow.Do(ctx, "summary", save, sum, inTime)
 		return sum, err
 	})

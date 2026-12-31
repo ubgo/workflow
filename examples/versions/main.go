@@ -190,25 +190,26 @@ func (b bill) request(_ string, p Plan) (string, error) {
 }
 
 // snippet:decode
-// CardV1 is what version 1 of the code saved.
+// CardV1 is what version 1 of the code saved. Token stands for the card at the provider:
+// what a run saves is no place for its number.
 type CardV1 struct {
-	Number string `json:"number"`
-	Limit  int    `json:"limit"`
-	Bank   string `json:"bank"`
+	Token string `json:"token"`
+	Limit int    `json:"limit"`
+	Bank  string `json:"bank"`
 }
 
 // CardV2 is what today's code reads: Limit has a new name, Bank is gone, and
 // Country is new.
 type CardV2 struct {
-	Number  string `json:"number"`
+	Token   string `json:"token"`
 	Max     int    `json:"max"`
 	Country string `json:"country"`
 }
 
 // CardV3 says that a limit nobody saved must never be read as zero.
 type CardV3 struct {
-	Number string `json:"number"`
-	Max    int    `json:"max" workflow:"required"`
+	Token string `json:"token"`
+	Max   int    `json:"max" workflow:"required"`
 }
 
 // snippet:end
@@ -232,7 +233,7 @@ func runDecode(ctx context.Context, w io.Writer, dir string) error {
 	for _, next := range []workflow.Flow[string, string]{pay(CardV2{}), pay(CardV3{})} {
 		id := workflow.RunIDOf("alice")
 		store := workflow.Store(filestore.Dir(dir))
-		if _, err := workflow.RunInline(ctx, pay(CardV1{Number: "4242", Limit: 500, Bank: "acme"}), "", store, id); !errors.Is(err, workflow.ErrWaiting) {
+		if _, err := workflow.RunInline(ctx, pay(CardV1{Token: "tok_7", Limit: 500, Bank: "acme"}), "", store, id); !errors.Is(err, workflow.ErrWaiting) {
 			return err
 		}
 		out, err := workflow.RunInline(ctx, next, "", store, id, evening)

@@ -14,7 +14,7 @@
   "input": "eyJkYXRlIjoiMjAyNi0wMy0wMSJ9",
   "inputCodec": "json",
   "writer": "sync.nightly v1 (reference.Day)",
-  "output": "eyJkYXRlIjoiMjAyNi0wMy0wMSIsInN5bmNlZCI6MiwiZmFpbGVkIjoxfQ==",
+  "output": "eyJkYXRlIjoiMjAyNi0wMy0wMSIsInN5bmNlZCI6MiwiZmFpbGVkIjoxLCJmYWlsZWRfaWRzIjpbImdvbmUiXX0=",
   "outputCodec": "json",
   "created": "2026-01-01T00:00:00Z",
   "ended": "2026-01-01T00:00:18Z",
@@ -108,13 +108,13 @@
       "action": "reports.summary",
       "status": "done",
       "attempt": 1,
-      "request": "i_b2b5ec1ea2c1cc19bb6602d011ed53ec/summary~hae9a6df44c8a7457#0",
+      "request": "i_b2b5ec1ea2c1cc19bb6602d011ed53ec/summary~hc47c8a16eab7ade1#0",
       "definite": true,
       "keyed": true,
       "codec": "json",
       "outCodec": "json",
-      "fp": "sha256:ae9a6df44c8a7457cfcb50ac5272626f5c42a5c3c2bf0951c14fef08006898cb",
-      "canon": "eyJkYXRlIjoiMjAyNi0wMy0wMSIsImZhaWxlZCI6MSwic3luY2VkIjoyfQ==",
+      "fp": "sha256:c47c8a16eab7ade1b4dc3a2c63c73cbcd2230338ec7794dcb6091067971ffcdc",
+      "canon": "eyJkYXRlIjoiMjAyNi0wMy0wMSIsImZhaWxlZCI6MSwiZmFpbGVkX2lkcyI6WyJnb25lIl0sInN5bmNlZCI6Mn0=",
       "out": "dHJ1ZQ==",
       "tries": 1,
       "writer": "sync.nightly v1 (bool)",
@@ -124,6 +124,6 @@
     }
   ],
   "inputs": {
-    "summary#0": "eyJkYXRlIjoiMjAyNi0wMy0wMSIsImZhaWxlZCI6MSwic3luY2VkIjoyfQ=="
+    "summary#0": "eyJkYXRlIjoiMjAyNi0wMy0wMSIsImZhaWxlZCI6MSwiZmFpbGVkX2lkcyI6WyJnb25lIl0sInN5bmNlZCI6Mn0="
   }
 }

@@ -143,7 +143,7 @@ func booked(ctx context.Context, store *sqlstore.Store) (workflow.RunID, error) 
 	ended := make(chan struct{})
 	go func() { defer close(ended); stop(worker.Start(ctx)) }()
 	defer func() { stop(nil); <-ended }()
-	run, err := book.Start(ctx, eng, Trip{ID: "7", Euros: 120})
+	run, err := book.Start(ctx, eng, Trip{ID: "7", Euros: 120}, workflow.Key("trip-7"))
 	if err != nil {
 		return "", err
 	}

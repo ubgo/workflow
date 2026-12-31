@@ -384,13 +384,15 @@ func (c forwardCheck) newRunAdvice(f family) Way {
 	}
 	switch {
 	case c.inline:
+	case top.Key != "" && top.Status.isLive(): // after a cancel between two tries nobody knows what the call did
+		first = append(first, "let "+one+" end, or cancel it if you cannot wait: it holds the key "+top.Key)
 	case top.Key != "" && !top.Status.Ended():
 		first = append(first, "cancel "+one+", which holds the key "+top.Key)
 	case top.Status.isLive():
-		first = append(first, "cancel "+one+", which has not ended")
+		first = append(first, "let "+one+" end, or cancel it if you cannot wait")
 	}
 	if len(runs) > 0 {
-		first = append(first, "cancel what still runs: "+list(runs))
+		first = append(first, "let end what still runs, or cancel it if you cannot wait: "+list(runs))
 	}
 	if len(first) > 0 {
 		s += ", but first " + strings.Join(first, ", then ")

@@ -259,7 +259,7 @@ func restart(ctx context.Context, w io.Writer, path string) error {
 	clk := clock.NewFake(monday)
 	var ref workflow.RunRef
 	err := process(ctx, path, clk, func(ctx context.Context, eng *engine.Engine) error {
-		run, err := Fulfil.Start(ctx, eng, Order{ID: "43", Buyer: "bob", Euros: 40})
+		run, err := Fulfil.Start(ctx, eng, Order{ID: "43", Buyer: "bob", Euros: 40}, workflow.Key("order-43"))
 		if err != nil {
 			return err
 		}

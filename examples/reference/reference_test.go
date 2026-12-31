@@ -179,7 +179,7 @@ func paths() []path {
 		}), []workflow.Definition{one}
 	}
 	add(walk("one photo", alone(resize), reference.Photo{Album: "summer", URL: "flaky"}, nil, want{out: "flaky.thumb"}))
-	add(walk("three photos", album, "summer", nil, want{out: "{2 1}"}))
+	add(walk("three photos", album, "summer", nil, want{out: "{2 1 [broken]}"}))
 
 	nightly := func(s *reference.Shop) workflow.Flow[reference.Range, string] { return reference.Nightly(s, time.UTC) }
 	add(walk("a day by hand", alone(nightly), reference.Range{Day: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)}, nil,
@@ -202,7 +202,7 @@ func paths() []path {
 	}
 	add(walk("one account", alone(account), reference.Account{ID: "slow"}, nil, want{out: "10"}))
 	add(walk("three accounts", night, reference.Day{Date: "2026-03-01"}, nil,
-		want{out: "{2026-03-01 2 1}", did: []string{"reports.summary {2026-03-01 2 1}"}}))
+		want{out: "{2026-03-01 2 1 [gone]}", did: []string{"reports.summary {2026-03-01 2 1 [gone]}"}}))
 
 	event := reference.Delivery{EventID: "ev-1", Endpoint: "https://example.com/hook", Body: "{}"}
 	endpoint := func(said ...reference.Answer) func(*reference.Shop) workflow.Flow[reference.Delivery, int] {
@@ -439,7 +439,7 @@ func TestTheSyncKeepsItsLimits(t *testing.T) {
 		}
 		h.finish(t, run.Ref(), nil)
 		out, err := run.Result(t.Context())
-		if err != nil || out != (reference.SyncSummary{Date: "2026-03-01", Synced: 80}) || c.most != 20 || c.twice {
+		if err != nil || out.Synced != 80 || out.Failed != 0 || out.FailedIDs != nil || c.most != 20 || c.twice {
 			t.Fatalf("%+v, %v; %d at a time, one account twice at once: %v", out, err, c.most, c.twice)
 		}
 	})
@@ -456,7 +456,7 @@ func TestAnEndpointGetsFourAtATime(t *testing.T) {
 		h := open([]workflow.Definition{fl})
 		var runs []workflow.Handle[int]
 		for i := range 10 {
-			run, err := reference.StartDelivery(t.Context(), h.eng, fl, reference.Delivery{EventID: fmt.Sprint("ev-", i), Endpoint: "https://example.com/hook"})
+			run, err := reference.StartDelivery(t.Context(), h.eng, fl, reference.Delivery{EventID: fmt.Sprint("ev-", i), Endpoint: "https://example.com/hook?shop=7&v=2"})
 			if err != nil {
 				t.Fatal(err)
 			}

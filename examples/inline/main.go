@@ -70,6 +70,10 @@ func Release(build, swap Step) workflow.Flow[string, string] {
 
 // snippet:end
 
+// errNoAnswer ends the command with a code of its own: production is not switched, and
+// nothing failed.
+var errNoAnswer = errors.New("no answer yet: run the same command again to go on")
+
 // tool is the command: release [-n] [-from call] version.
 type tool struct {
 	dir  string
@@ -105,12 +109,10 @@ func (t tool) main(ctx context.Context, in io.Reader, args ...string) error {
 	var stopped *workflow.RunError
 	switch {
 	case errors.Is(err, workflow.ErrWaiting):
-		fmt.Fprintln(t.out, "\nno answer yet: run the same command again to go on")
-		return nil
+		fmt.Fprintln(t.out) // the question has no line end
+		return errNoAnswer
 	case errors.As(err, &stopped) && stopped.FromCall():
-		fmt.Fprintln(t.out, err)
-		fmt.Fprintf(t.out, "to try it again: release -from %s %s\n", stopped.Call, version)
-		return nil
+		return fmt.Errorf("%w\nto try it again: release -from %s %s", err, stopped.Call, version)
 	case err != nil:
 		return err
 	}
@@ -167,7 +169,7 @@ func run(ctx context.Context, w io.Writer) error {
 		fmt.Fprintln(w, "$ release", strings.Join(c.args, " "))
 		in := io.TeeReader(strings.NewReader(c.typed), w)
 		if err := t.main(ctx, in, c.args...); err != nil {
-			return err
+			fmt.Fprintln(w, err) // as main does
 		}
 	}
 	return nil
@@ -188,6 +190,9 @@ func main() {
 		flow: Release(Step{name: "build", out: os.Stdout}, Step{name: "switch", out: os.Stdout})}
 	if err := t.main(ctx, os.Stdin, os.Args[1:]...); err != nil {
 		fmt.Fprintln(os.Stderr, err)
+		if errors.Is(err, errNoAnswer) {
+			os.Exit(3)
+		}
 		os.Exit(1)
 	}
 }
