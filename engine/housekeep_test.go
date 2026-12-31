@@ -3,7 +3,6 @@ package engine_test
 import (
 	"context"
 	"errors"
-	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -140,7 +139,8 @@ type slowPrune struct {
 	entered chan struct{} // gets one value for each Prune
 	release chan struct{}
 	inside  atomic.Int32
-	left    chan int32 // the worker takes itself off the list of nodes: how many Prunes were under way
+	left    chan int32    // the worker takes itself off the list of nodes: how many Prunes were under way
+	gone    chan struct{} // closed then
 }
 
 func (s *slowPrune) Prune(ctx context.Context, _ backend.PruneRequest) (int, error) {
@@ -149,29 +149,29 @@ func (s *slowPrune) Prune(ctx context.Context, _ backend.PruneRequest) (int, err
 	s.entered <- struct{}{}
 	select {
 	case <-ctx.Done():
-		letOthersRun() // it ends a little later, as a call to a database does
+		select { // it ends a little later, as a call to a database does: a worker that does not wait leaves meanwhile
+		case <-s.gone:
+		case <-time.After(tooSoon):
+		}
 		return 0, ctx.Err()
 	case <-s.release:
 		return 0, nil
 	}
 }
 
-// letOthersRun gives who does not wait, and should, the chance to go on.
-func letOthersRun() {
-	for range 10_000 {
-		runtime.Gosched()
-	}
-}
+// tooSoon is how long a test looks for what must not happen yet.
+const tooSoon = 50 * time.Millisecond
 
 func (s *slowPrune) Leave(ctx context.Context, node string) error {
 	s.left <- s.inside.Load()
+	close(s.gone)
 	return s.looks.Leave(ctx, node)
 }
 
 // pruning starts a worker whose first round is under way, in its Prune.
 func pruning(t *testing.T, fl workflow.Definition) (*rig, *slowPrune, *engine.Worker) {
 	r := newFakeRig(t)
-	be := &slowPrune{looks: &looks{Backend: r.be}, entered: make(chan struct{}, 100), release: make(chan struct{}), left: make(chan int32, 1)}
+	be := &slowPrune{looks: &looks{Backend: r.be}, entered: make(chan struct{}, 100), release: make(chan struct{}), left: make(chan int32, 1), gone: make(chan struct{})}
 	r.eng = r.engineOn(be, engine.Retention(time.Hour))
 	w := r.worker(r.eng, defs(fl))
 	r.idle(r.eng)
@@ -209,10 +209,14 @@ func TestASlowPruneHoldsUpNoClaim(t *testing.T) {
 		inside <- be.inside.Load()
 	}()
 	r.eventually("the look that Idle asks for", func() bool { return be.begun.Load() > looks })
-	letOthersRun()
-	close(be.release)
-	if n := <-inside; n != 0 {
+	select {
+	case n := <-inside:
 		t.Errorf("Idle returned with %d prunes under way", n)
+	case <-time.After(tooSoon):
+		close(be.release)
+		if n := <-inside; n != 0 {
+			t.Errorf("Idle returned with %d prunes under way", n)
+		}
 	}
 }
 

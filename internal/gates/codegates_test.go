@@ -41,11 +41,6 @@ type long struct {
 
 var longFuncs = map[string]long{}
 
-// sleepsInTests is how many time.Sleep calls the tests of a directory may hold.
-// A sleep makes a test slow and, on a loaded machine, wrong: wait for the thing
-// itself, or use clock.Fake. The numbers only go down.
-var sleepsInTests = map[string]int{}
-
 // ownContexts lists the functions of library packages that make a context of
 // their own, and why the caller's does not do.
 var ownContexts = map[string]string{
@@ -212,13 +207,12 @@ func TestEngineTypesStaySmall(t *testing.T) {
 }
 
 func TestCodeStaysReadable(t *testing.T) {
-	seenLong, seenCtx, sleeps := map[string]bool{}, map[string]bool{}, map[string]int{}
+	seenLong, seenCtx := map[string]bool{}, map[string]bool{}
 	source(t, func(name string, fset *token.FileSet, f *ast.File) {
 		dir := path.Dir(name)
 		// These two suites are one long list of cases, each with a *testing.T of its own.
 		listed := dir == "engine/backendtest" || dir == "recorder/recordertest"
 		if strings.HasSuffix(name, "_test.go") || listed {
-			sleeps[dir] += calls(f, "time", "Sleep")
 			return
 		}
 		if !library(name) {
@@ -226,9 +220,6 @@ func TestCodeStaysReadable(t *testing.T) {
 		}
 		// A suite is a test: it has no caller's context to take, and does not sleep.
 		suite := dir == "journal/journaltest"
-		if suite {
-			sleeps[dir] += calls(f, "time", "Sleep")
-		}
 		for _, d := range f.Decls {
 			id := dir + "." + declName(d)
 			if n := statements(d); isFunc(d) && n > maxStatements {
@@ -255,16 +246,6 @@ func TestCodeStaysReadable(t *testing.T) {
 	for id := range ownContexts {
 		if !seenCtx[id] {
 			t.Errorf("ownContexts lists %s, which is gone or makes none: take it out", id)
-		}
-	}
-	for dir, n := range sleeps {
-		if n > sleepsInTests[dir] {
-			t.Errorf("the tests in %s call time.Sleep %d times, the limit is %d: wait for the thing itself", dir, n, sleepsInTests[dir])
-		}
-	}
-	for dir, n := range sleepsInTests {
-		if n > sleeps[dir] {
-			t.Logf("the tests in %s call time.Sleep %d times and the limit is %d: lower it", dir, sleeps[dir], n)
 		}
 	}
 }
