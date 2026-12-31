@@ -130,6 +130,32 @@ func TestWriteLive(t *testing.T) {
 	}
 }
 
+// pruned is a backend on which every run but one is gone when it is read.
+type pruned struct {
+	*memory.Backend
+	left workflow.RunID
+}
+
+func (p pruned) View(ctx context.Context, id workflow.RunID) (journal.View, error) {
+	if id != p.left {
+		return journal.View{}, workflow.ErrNotFound
+	}
+	return p.Backend.View(ctx, id)
+}
+
+// A run that was pruned after the look for live ones is not written, and not
+// counted as written.
+func TestWriteLiveCountsWhatItWrote(t *testing.T) {
+	be, dir := memory.New(), t.TempDir()
+	create(t, be, 1, time.Time{})
+	left := create(t, be, 1, time.Time{})
+	n, err := history.WriteLive(t.Context(), pruned{be, left}, dir, []workflow.Definition{})
+	fs, derr := os.ReadDir(dir)
+	if err != nil || derr != nil || n != 1 || len(fs) != 1 {
+		t.Errorf("counted %d, %d files (%v, %v), want 1 and 1", n, len(fs), err, derr)
+	}
+}
+
 // A program that forgets its flows would check less and not know it.
 func TestWriteLiveWithoutFlows(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "histories")

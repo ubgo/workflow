@@ -79,10 +79,13 @@ func WriteLive(ctx context.Context, be backend.Backend, dir string, flows []work
 			return n, err
 		}
 		for _, id := range append(live, done...) {
-			if err := writeOne(ctx, be, dir, id); err != nil {
+			switch err := writeOne(ctx, be, dir, id); {
+			case errors.Is(err, workflow.ErrNotFound): // ended and pruned since the look for it
+			case err != nil:
 				return n, err
+			default:
+				n++
 			}
-			n++
 		}
 	}
 	return n, nil
@@ -102,9 +105,6 @@ func withFlows(vs []backend.VersionCount, flows []workflow.Definition) []backend
 
 func writeOne(ctx context.Context, be backend.Backend, dir string, id workflow.RunID) error {
 	h, err := Read(ctx, be, workflow.RunRef{ID: id})
-	if errors.Is(err, workflow.ErrNotFound) { // ended and pruned since the count
-		return nil
-	}
 	if err != nil {
 		return err
 	}
