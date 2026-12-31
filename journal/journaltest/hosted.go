@@ -31,23 +31,28 @@ type Hosted struct {
 // Operated is a host an operator can act on.
 type Operated interface {
 	workflow.Host
+	// Reset runs the run again from a call, as journal.Store.Reset does. A refusal
+	// is ErrMisuse, ErrNotResettable or a *journal.ForwardError.
 	Reset(ctx context.Context, ref workflow.RunRef, req journal.ResetRequest) error
 }
 
 // Work is what RunInline is asked, for a host with workers.
 type Work struct {
-	Store journal.InlineStore
-	Clock *clock.Fake
-	Run   workflow.RunID // the run to start, or to go on with
-	Flow  workflow.Definition
+	Store journal.InlineStore // where the run is saved
+	Clock *clock.Fake         // the only time there is
+	Run   workflow.RunID      // the run to start, or to go on with
+	Flow  workflow.Definition // the flow the worker registers
+	// Start makes the run on the host the workers belong to. It is called only for
+	// a run that is not there yet.
 	Start func(ctx context.Context, h workflow.Host, opts ...workflow.StartOption) error
 	Still bool // time stands still: a run that sleeps parks
 	// Waits, when set, is called each time only time can move the run on, with
 	// that saved, and Work goes on waiting for the clock.
 	Waits func()
-	// The options of RunInline that a case gave.
+	// ResetFrom is the call to reset the run from first (workflow.ResetFrom); "":
+	// none.
 	ResetFrom string
-	Codes     *workflow.ErrorCodes
+	Codes     *workflow.ErrorCodes // of workflow.Codes; nil: the built-in ones alone
 }
 
 // hostOption is an option of RunInline that says what it is on a host.
