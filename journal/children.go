@@ -78,12 +78,12 @@ func (c *childStart) startAgain() error {
 	version, drop, now := req.Version, req.DropSignals, req.Now
 	was := st.Status // a child's end, delivered here, may change it
 	why := EventLine{Msg: "cancelled: its parent starts again"}
-	if err := cancelChildren(tx, st, st.Instance, st.Children, true, why, now); err != nil {
+	if err := cancelAll(tx, st, st.Instance, st.Children, why, now); err != nil {
 		return err
 	}
 	for _, p := range st.Past { // the attempt's ended generations end with it: they left their detached children alive
 		if p.Offerable {
-			if err := cancelChildren(tx, st, p.Instance, p.Children, true, why, now); err != nil {
+			if err := cancelAll(tx, st, p.Instance, p.Children, why, now); err != nil {
 				return err
 			}
 		}
@@ -95,7 +95,7 @@ func (c *childStart) startAgain() error {
 	if st.isPlainJob() && st.hasBodyDeclined() { // whatever became of the run since: a reset of its parent cancels it first
 		raises = append(raises, BodyKey(st.Instance))
 	}
-	st.moveFrom(0, drop, false, st.Children, now)
+	st.moveFrom(archiveOptions{DropSignals: drop, Children: st.Children}, now)
 	raise(st, raises) // the history says under which counts it ran
 	st.Children = nil
 	st.offerPast(drop)

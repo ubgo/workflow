@@ -156,8 +156,7 @@ func (st *RunState) saveBodyTry(set Settlement) {
 func end(tx Tx, st *RunState, status RunStatus, now time.Time) error {
 	was := st.Status
 	st.close(status, now)
-	why := EventLine{Msg: "cancelled with its parent", Code: LineCancelledWithParent}
-	if err := cancelChildren(tx, st, st.Instance, st.Children, false, why, now); err != nil {
+	if err := cancelAttached(tx, st, EventLine{Msg: "cancelled with its parent", Code: LineCancelledWithParent}, now); err != nil {
 		return err
 	}
 	if was == RunChanged {
@@ -171,16 +170,22 @@ func end(tx Tx, st *RunState, status RunStatus, now time.Time) error {
 	return deliverEnd(tx, st, now)
 }
 
-// cancelRun is a cancel request: a run no pass holds ends at once, a running
-// one stops at its next chance, unless its lease is over (its worker is dead):
-// then it ends too, and its token moves on, so nothing the old worker sends
-// later is taken.
-func cancelRun(tx Tx, st *RunState, now time.Time, over bool) error {
-	switch {
-	case st.Status.Ended():
-		return nil
-	case st.Status == RunRunning && !over:
+// cancelRun is a cancel request: a run no pass holds ends at once, a running one
+// stops at its next chance. One that ended stays as it is.
+func cancelRun(tx Tx, st *RunState, now time.Time) error {
+	if st.Status == RunRunning {
 		st.CancelAsked = true
+		return nil
+	}
+	return endCancelled(tx, st, now)
+}
+
+// endCancelled is cancelRun for a caller who knows that no worker is alive on the
+// run, because its lease is over or its process is gone: a running one ends at
+// once too, and its token moves on, so nothing the old worker sends later is
+// taken.
+func endCancelled(tx Tx, st *RunState, now time.Time) error {
+	if st.Status.Ended() {
 		return nil
 	}
 	if st.Status != RunFailed { // why it failed stays on its page
@@ -193,26 +198,46 @@ func cancelRun(tx Tx, st *RunState, now time.Time, over bool) error {
 	return end(tx, st, RunCancelled, now)
 }
 
-// cancelChildren asks each live child of links, which the generation instance
-// names started, to stop. all includes the
-// detached ones, as a reset does: it runs their call again.
-func cancelChildren(tx Tx, st *RunState, instance string, links []ChildLink, all bool, why EventLine, now time.Time) error {
-	for _, l := range links {
-		if l.Detached && !all {
+// cancelAttached asks each live child of the current generation to stop, but not
+// the detached ones. why is the line on the run's page, after the child's name.
+func cancelAttached(tx Tx, st *RunState, why EventLine, now time.Time) error {
+	for _, l := range st.Children {
+		if l.Detached {
 			continue
 		}
-		child, err := tx.Run(l.Run)
-		if err != nil {
+		if err := cancelChild(tx, st, st.Instance, l, why, now); err != nil {
 			return err
 		}
-		if child == nil || child.Status.Ended() || !child.isStartedBy(st.Run, instance, l.Record) {
-			continue
-		}
-		if err := cancelRun(tx, child, now, false); err != nil {
-			return err
-		}
-		st.noteLine(now, EventLine{Msg: fmt.Sprintf("child %s %s", l.Run, why.Msg), Code: why.Code})
 	}
+	return nil
+}
+
+// cancelAll asks each live child of links to stop, the detached ones too, as a
+// reset does: it runs their call again. instance names the generation that
+// started them.
+func cancelAll(tx Tx, st *RunState, instance string, links []ChildLink, why EventLine, now time.Time) error {
+	for _, l := range links {
+		if err := cancelChild(tx, st, instance, l, why, now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// cancelChild asks a child to stop, and says so on the run's page. A child that
+// ended, or that a later attempt started again, is left alone.
+func cancelChild(tx Tx, st *RunState, instance string, l ChildLink, why EventLine, now time.Time) error {
+	child, err := tx.Run(l.Run)
+	if err != nil {
+		return err
+	}
+	if child == nil || child.Status.Ended() || !child.isStartedBy(st.Run, instance, l.Record) {
+		return nil
+	}
+	if err := cancelRun(tx, child, now); err != nil {
+		return err
+	}
+	st.noteLine(now, EventLine{Msg: fmt.Sprintf("child %s %s", l.Run, why.Msg), Code: why.Code})
 	return nil
 }
 
@@ -231,12 +256,11 @@ func (st *RunState) isStartedBy(parent RunID, instance, record string) bool {
 // and the signals their waits took become history, every signal no wait took
 // moves along, and the run is due now.
 func continueAs(tx Tx, st *RunState, c Continue, now time.Time) error {
-	why := EventLine{Msg: "cancelled with its generation", Code: LineCancelledWithGeneration}
-	if err := cancelChildren(tx, st, st.Instance, st.Children, false, why, now); err != nil {
+	if err := cancelAttached(tx, st, EventLine{Msg: "cancelled with its generation", Code: LineCancelledWithGeneration}, now); err != nil {
 		return err
 	}
 	raises := st.declined(0)
-	st.moveFrom(0, true, true, st.Children, now).Offerable = true
+	st.moveFrom(archiveOptions{DropSignals: true, Continues: true, Children: st.Children}, now)
 	raise(st, raises)
 	st.Children = nil
 	st.Generation++

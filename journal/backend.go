@@ -54,7 +54,10 @@ func (s *Store) Cancel(ctx context.Context, run RunID, now time.Time, leaseOver 
 		if st.Status.Ended() {
 			return fmt.Errorf("%w: run %s is %s", ErrRunEnded, run, st.Status)
 		}
-		return cancelRun(tx, st, now, leaseOver)
+		if leaseOver {
+			return endCancelled(tx, st, now)
+		}
+		return cancelRun(tx, st, now)
 	})
 }
 

@@ -215,59 +215,36 @@ type Standing struct {
 // A compensating call, and what is below it, is judged with the effect it undid:
 // it is never yielded.
 func Standings(read ReadRun, run RunID, yield func(Standing) error) error {
-	return standings(read, run, "", compensationClaim{}, false, yield)
+	return standingWalk{read, yield}.run(run, "", compensationClaim{}, false)
 }
 
-// standings is Standings for a run at the path at, on which above is the claim.
-// stops says that the run is asked to stop with what is above it.
-func standings(read ReadRun, run RunID, at string, above compensationClaim, stops bool, yield func(Standing) error) error {
-	v, err := read(run)
+// standingWalk yields all that stands or may in a run and in the runs below it.
+type standingWalk struct {
+	read  ReadRun
+	yield func(Standing) error
+}
+
+// run walks a run at the path at, on which above is the claim. stopping says that
+// the run is asked to stop with what is above it.
+func (w standingWalk) run(id RunID, at string, above compensationClaim, stopping bool) error {
+	v, err := w.read(id)
 	if errors.Is(err, ErrNotFound) {
-		return yield(Standing{Run: run, Path: at, Gone: true})
+		return w.yield(Standing{Run: id, Path: at, Gone: true})
 	}
 	if err != nil {
 		return err
 	}
-	stops = stops || v.CancelAsked
+	stopping = stopping || v.CancelAsked
 	if v.Status.isLive() {
-		if err := yield(Standing{Run: run, Path: at, Live: true, Stopping: stops}); err != nil {
+		if err := w.yield(Standing{Run: id, Path: at, Live: true, Stopping: stopping}); err != nil {
 			return err
 		}
 	}
 	if !above.covers(v) {
 		above = compensationClaim{}
 	}
-	over := func(r Record, s Stretch, above compensationClaim) compensationClaim { // the claim on a call of the run
-		last := s.Attempt == v.Attempt
-		switch {
-		case last && above.inherited:
-			return above
-		case v.hasTriedToUndo(r, s):
-			w := v.claimOn(r, s)
-			if w.made && at != "" {
-				w.by, w.lastBy = at+"/"+w.by, at+"/"+w.lastBy
-			}
-			return w
-		case last:
-			return above
-		}
-		return compensationClaim{}
-	}
-	for _, s := range v.Stands() {
-		r := s.Record
-		if r.Kind == KindCall || r.Kind == KindSpawn || r.Compensates != "" {
-			continue
-		}
-		x := Standing{Stand: s, Run: run, Path: at, Generations: v.Generation}
-		switch w := over(r, v.stretchOf(s.Generation, s.Attempt), above.forOwnEffects(v)); {
-		case w.uncertain:
-			x.Word, x.By = UndoneUnknown, w.by
-		case w.made:
-			x.Word, x.By = UndoneDone, w.by
-		}
-		if err := yield(x); err != nil {
-			return err
-		}
+	if err := w.own(id, v, at, above.forOwnEffects(v)); err != nil {
+		return err
 	}
 	seen := map[RunID]bool{}
 	for i, s := range v.stretches() { // the newest call of a run is the one its last attempt belongs to
@@ -280,12 +257,53 @@ func standings(read ReadRun, run RunID, at string, above compensationClaim, stop
 			if r.Compensates != "" {
 				continue
 			}
-			if err := standings(read, l.Run, v.pathTo(at, s, l), over(r, s, above), stops && i == 0 && !v.Status.Ended() && !l.Detached, yield); err != nil {
+			if err := w.run(l.Run, v.pathTo(at, s, l), v.claimBelow(r, s, at, above), stopping && i == 0 && !v.Status.Ended() && !l.Detached); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+// own yields what the run itself did. above is the claim on it.
+func (w standingWalk) own(id RunID, v View, at string, above compensationClaim) error {
+	for _, s := range v.Stands() {
+		r := s.Record
+		if r.Kind == KindCall || r.Kind == KindSpawn || r.Compensates != "" {
+			continue
+		}
+		x := Standing{Stand: s, Run: id, Path: at, Generations: v.Generation}
+		switch c := v.claimBelow(r, v.stretchOf(s.Generation, s.Attempt), at, above); {
+		case c.uncertain:
+			x.Word, x.By = UndoneUnknown, c.by
+		case c.made:
+			x.Word, x.By = UndoneDone, c.by
+		}
+		if err := w.yield(x); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// claimBelow is the claim on what call r of stretch s did, when above is the claim
+// on the run, which is at the path at: the run's own compensation of the call, or
+// else the one above, which covers the last attempt only.
+func (v View) claimBelow(r Record, s Stretch, at string, above compensationClaim) compensationClaim {
+	last := s.Attempt == v.Attempt
+	switch {
+	case last && above.inherited:
+		return above
+	case v.hasTriedToUndo(r, s):
+		c := v.claimOn(r, s)
+		if c.made && at != "" {
+			c.by, c.lastBy = at+"/"+c.by, at+"/"+c.lastBy
+		}
+		return c
+	case last:
+		return above
+	}
+	return compensationClaim{}
 }
 
 // pathTo is the path to child l of stretch s, of a run at the path at.

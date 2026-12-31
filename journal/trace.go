@@ -16,14 +16,14 @@ const (
 )
 
 // bodyOutcome is the body of the run's current stretch: its key and how it ended,
-// "" when no worker began it. going says the generation continues.
-func (st *RunState) bodyOutcome(going bool) (key string, end BodyEnd) {
+// "" when no worker began it.
+func (st *RunState) bodyOutcome() (key string, end BodyEnd) {
 	if st.BodyStarted.IsZero() {
 		return "", ""
 	}
 	key = WithDecline(BodyKey(st.Instance), st.Declines[BodyKey(st.Instance)])
 	switch {
-	case going || st.Status == RunDone:
+	case st.Status == RunDone:
 		return key, BodyDone
 	case st.hasBodyDeclined():
 		return key, BodyNo

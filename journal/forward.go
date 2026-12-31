@@ -3,6 +3,7 @@ package journal
 import (
 	"errors"
 	"fmt"
+	"iter"
 	"slices"
 	"strings"
 	"time"
@@ -316,84 +317,102 @@ func (v View) compensationsOf(e Record, s Stretch) []compensation {
 	})
 }
 
-// walkFamily calls yield for a run and every run below it, in every attempt and
-// generation, detached ones too, until it says stop. One that is gone is not
-// yielded; gone tells of it.
-func walkFamily(read ReadRun, run RunID, at string, seen map[RunID]bool, yield func(v View, at string) (stop bool), gone func(run RunID, at string) (stop bool)) (bool, error) {
-	if seen[run] {
-		return false, nil
-	}
-	seen[run] = true
-	v, err := read(run)
-	if errors.Is(err, ErrNotFound) {
-		return gone(run, at), nil
-	}
-	if err != nil {
-		return false, err
-	}
-	if yield(v, at) {
-		return true, nil
-	}
-	for _, s := range v.stretches() {
-		for _, l := range s.Children {
-			if stop, err := walkFamily(read, l.Run, v.pathTo(at, s, l), seen, yield, gone); stop || err != nil {
-				return stop, err
+// familyRun is a run that a walk over a family comes to.
+type familyRun struct {
+	View        // of a run that is Gone only the id
+	Path string // the calls that lead to it
+	Gone bool   // nobody can read it any more
+}
+
+// family yields a run, at the path at, and every run below it, in every attempt
+// and generation, detached ones too, each once and before those below it. An error
+// ends the walk.
+func (read ReadRun) family(run RunID, at string) iter.Seq2[familyRun, error] {
+	return func(yield func(familyRun, error) bool) {
+		seen := map[RunID]bool{}
+		var walk func(run RunID, at string) (goOn bool)
+		walk = func(run RunID, at string) bool {
+			if seen[run] {
+				return true
 			}
+			seen[run] = true
+			v, err := read(run)
+			if errors.Is(err, ErrNotFound) {
+				return yield(familyRun{View: View{Run: run}, Path: at, Gone: true}, nil)
+			}
+			if err != nil {
+				yield(familyRun{}, err)
+				return false
+			}
+			if !yield(familyRun{View: v, Path: at}, nil) {
+				return false
+			}
+			for _, s := range v.stretches() {
+				for _, l := range s.Children {
+					if !walk(l.Run, v.pathTo(at, s, l)) {
+						return false
+					}
+				}
+			}
+			return true
 		}
+		walk(run, at)
 	}
-	return false, nil
 }
 
 // findGivenBack names the first thing that a run, or one below it, gave back or
 // may have. Its Text is "" when there is none.
-func findGivenBack(read ReadRun, run RunID, at string) (what Blocker, err error) {
-	_, err = walkFamily(read, run, at, map[RunID]bool{}, func(v View, at string) bool {
-		if all := v.compensations(func(Record, Stretch) bool { return true }); len(all) > 0 {
-			u := all[len(all)-1]
-			what.Text = fmt.Sprintf("%s/%s (run %s) %s %s", at, callName(v.Generation, u.where, u.Key), v.Run, u.verb(), u.Compensates)
-			what.Runs = []RunID{v.Run}
-			return true
+func findGivenBack(read ReadRun, run RunID, at string) (Blocker, error) {
+	for x, err := range read.family(run, at) {
+		if err != nil {
+			return Blocker{}, err
 		}
-		for _, s := range v.Past {
+		if all := x.compensations(func(Record, Stretch) bool { return true }); len(all) > 0 {
+			u := all[len(all)-1]
+			return Blocker{Text: fmt.Sprintf("%s/%s (run %s) %s %s", x.Path, callName(x.Generation, u.where, u.Key), x.Run, u.verb(), u.Compensates), Runs: []RunID{x.Run}}, nil
+		}
+		for _, s := range x.Past {
 			if s.Pruned != nil && s.Pruned.GaveBack {
-				what.Text = fmt.Sprintf("generation %d of %s (run %s), which was pruned, gave something back, or may have", s.Generation, at, v.Run)
-				what.Runs = []RunID{v.Run}
-				return true
+				return Blocker{Text: fmt.Sprintf("generation %d of %s (run %s), which was pruned, gave something back, or may have", s.Generation, x.Path, x.Run), Runs: []RunID{x.Run}}, nil
 			}
 		}
-		return false
-	}, func(RunID, string) bool { return false })
-	return what, err
+	}
+	return Blocker{}, nil
 }
 
 // effectBelowWithoutKey says what a run, or one below it, did or may have done
 // that cannot be asked for again as the same thing: an effect without a key, or
 // one of a run that continued as new, whose keys hold the generation it was
 // reached in. "" when there is none.
-func effectBelowWithoutKey(read ReadRun, run RunID, at string) (what Blocker, err error) {
-	_, err = walkFamily(read, run, at, map[RunID]bool{}, func(v View, at string) bool {
-		for _, s := range v.stretches() {
-			switch why := v.effectWithoutKey(s); {
-			case s.Pruned != nil && s.Pruned.Stood:
-				what.Text = fmt.Sprintf("generation %d of %s was pruned", s.Generation, at)
-			case why != "":
-				what.Text = at + "/" + why
-			case s.Instance != v.FirstInstance && (slices.ContainsFunc(s.Records, Record.isStandingEffect) ||
-				slices.ContainsFunc(s.Children, func(l ChildLink) bool {
-					return !slices.ContainsFunc(s.Records, func(r Record) bool { return r.Key == l.Record })
-				})):
-				what.Text = at + " continued as new after it did something, and may ask for that in another generation, under another key"
-			default:
-				continue
-			}
-			return true
+func effectBelowWithoutKey(read ReadRun, run RunID, at string) (Blocker, error) {
+	for x, err := range read.family(run, at) {
+		if err != nil {
+			return Blocker{}, err
 		}
-		return false
-	}, func(run RunID, at string) bool {
-		what = Blocker{Text: fmt.Sprintf("%s (run %s) is gone", at, run), Runs: []RunID{run}}
-		return true
-	})
-	return what, err
+		if x.Gone {
+			return Blocker{Text: fmt.Sprintf("%s (run %s) is gone", x.Path, x.Run), Runs: []RunID{x.Run}}, nil
+		}
+		for _, s := range x.stretches() {
+			switch why := x.effectWithoutKey(s); {
+			case s.Pruned != nil && s.Pruned.Stood:
+				return Blocker{Text: fmt.Sprintf("generation %d of %s was pruned", s.Generation, x.Path)}, nil
+			case why != "":
+				return Blocker{Text: x.Path + "/" + why}, nil
+			case s.Instance != x.FirstInstance && s.mayHaveActed():
+				return Blocker{Text: x.Path + " continued as new after it did something, and may ask for that in another generation, under another key"}, nil
+			}
+		}
+	}
+	return Blocker{}, nil
+}
+
+// mayHaveActed reports whether a call of the stretch has an effect that stands or
+// may, or a child whose call is not in it.
+func (s Stretch) mayHaveActed() bool {
+	return slices.ContainsFunc(s.Records, Record.isStandingEffect) ||
+		slices.ContainsFunc(s.Children, func(l ChildLink) bool {
+			return !slices.ContainsFunc(s.Records, func(r Record) bool { return r.Key == l.Record })
+		})
 }
 
 // effectWithoutKey says which effect of a stretch is done, or may be, and has
@@ -901,17 +920,20 @@ func (v View) effects(top RunID, read ReadRun) ([]Effect, error) {
 	}
 	// What a compensation did is told with the effect it undid, but its run may
 	// still be at it.
-	_, err = walkFamily(root, top, "", map[RunID]bool{}, func(x View, at string) bool {
-		if x.Status.isLive() && x.Parent.isUndoing() && x.Run != top {
-			state := EffectGivesBack
-			if x.Status == RunChanged {
-				state = EffectHalfGivenBack
-			}
-			out = append(out, Effect{Run: x.Run, Path: at, Attempt: x.Attempt, State: state})
+	for x, err := range ReadRun(root).family(top, "") {
+		if err != nil {
+			return out, err
 		}
-		return false
-	}, func(RunID, string) bool { return false })
-	return out, err
+		if x.Gone || !x.Status.isLive() || !x.Parent.isUndoing() || x.Run == top {
+			continue
+		}
+		state := EffectGivesBack
+		if x.Status == RunChanged {
+			state = EffectHalfGivenBack
+		}
+		out = append(out, Effect{Run: x.Run, Path: x.Path, Attempt: x.Attempt, State: state})
+	}
+	return out, nil
 }
 
 // checkForwardOnly stops the start of a child that would go back over a

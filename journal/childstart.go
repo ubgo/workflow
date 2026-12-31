@@ -140,7 +140,7 @@ func (c *childStart) deliverKept() error {
 // the call's children meets it, and takes it for one whose effects may stand.
 func (c *childStart) endMissing() error {
 	p := c.req.Pruned
-	return c.endUnstarted(p.Run, false, &SavedError{Code: "notfound",
+	return c.endUnstarted(stub{run: p.Run}, &SavedError{Code: "notfound",
 		Msg: fmt.Sprintf("%v: child run %s was pruned after it ended %s, so it cannot start again", ErrNotFound, p.Run, p.Status)})
 }
 
@@ -163,7 +163,7 @@ func (st *RunState) prunedSignals() *PastState {
 
 // Row 6. The child is not changed: a reset with DropSignals starts it.
 func (c *childStart) endLost() error {
-	return c.endUnstarted(c.st.Run, false, &SavedError{Code: "notfound",
+	return c.endUnstarted(stub{run: c.st.Run}, &SavedError{Code: "notfound",
 		Msg: fmt.Sprintf("%v: generation %d of child run %s was pruned with the signals it took, so it cannot start again as it ran: reset with DropSignals",
 			ErrNotFound, c.st.prunedSignals().Generation, c.st.Run)})
 }
@@ -195,7 +195,7 @@ func (c *childStart) again() error {
 }
 
 // Row 8. Nothing was ever sent under this key: a definite no.
-func (c *childStart) endRefused() error { return c.endUnstarted("", true, c.req.Refused) }
+func (c *childStart) endRefused() error { return c.endUnstarted(stub{definite: true}, c.req.Refused) }
 
 // Row 9.
 func (c *childStart) create() error {
@@ -231,31 +231,30 @@ func (c *childStart) settleVersion() (err error) {
 	return err
 }
 
-// stub makes a RunState the end of a child that no run ends: run is the run
-// the end names, "" for none.
+// stub makes a RunState the end of a child that no run ends.
 type stub struct {
-	run      RunID
-	definite bool
+	run      RunID // that the end names; "": none
+	definite bool  // the end is a definite no
 }
 
 // endUnstarted gives the parent's call a failed end the way every child's end
 // reaches it, and marks the call, so row 2 answers every repeat.
-func (c *childStart) endUnstarted(run RunID, definite bool, why *SavedError) error {
-	if run != "" {
-		c.parent.linkChild(run, c.at, c.req.Parent)
-		if c.st != nil && c.st.Run == run {
+func (c *childStart) endUnstarted(end stub, why *SavedError) error {
+	if end.run != "" {
+		c.parent.linkChild(end.run, c.at, c.req.Parent)
+		if c.st != nil && c.st.Run == end.run {
 			c.st.LetGo = false
 		}
 	}
 	if err := openGroup(c.tx, c.parent, c.at, c.req.Parent); err != nil {
 		return err
 	}
-	if a, _ := ParseAddress(c.req.Parent.Address); run == "" {
-		c.parent.Groups[a.Key].Unmade++
+	if end.run == "" {
+		c.parent.Groups[c.at.Key].Unmade++
 	}
-	end := &RunState{Run: RunID("~unstarted/" + c.req.Key), Flow: c.req.Flow, Key: c.req.Key, Status: RunFailed, Err: why, Parent: c.req.Parent,
-		stub: &stub{run: run, definite: definite}}
-	if err := deliverEnd(c.tx, end, c.req.Now); err != nil {
+	child := &RunState{Run: RunID("~unstarted/" + c.req.Key), Flow: c.req.Flow, Key: c.req.Key, Status: RunFailed, Err: why, Parent: c.req.Parent,
+		stub: &end}
+	if err := deliverEnd(c.tx, child, c.req.Now); err != nil {
 		return err
 	}
 	if c.parent.Delivered == nil {

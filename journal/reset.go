@@ -40,7 +40,7 @@ func (s *Store) Reset(ctx context.Context, run RunID, lease Lease, req ResetRequ
 				again = append(again, l)
 			}
 		}
-		if err := cancelChildren(tx, st, st.Instance, again, true, EventLine{Msg: "cancelled: its call runs again"}, now); err != nil {
+		if err := cancelAll(tx, st, st.Instance, again, EventLine{Msg: "cancelled: its call runs again"}, now); err != nil {
 			return err
 		}
 		if req.Inline {
@@ -53,7 +53,7 @@ func (s *Store) Reset(ctx context.Context, run RunID, lease Lease, req ResetRequ
 			if err != nil {
 				return err
 			}
-			if err := cancelRun(tx, below, now, false); err != nil {
+			if err := cancelRun(tx, below, now); err != nil {
 				return err
 			}
 			st.note(now, fmt.Sprintf("run %s cancelled: the child it belongs to becomes a new one", id))
@@ -62,7 +62,7 @@ func (s *Store) Reset(ctx context.Context, run RunID, lease Lease, req ResetRequ
 			return err
 		}
 		st.Children = kept
-		st.moveFrom(plan.fromSeq, req.DropSignals, false, again, now)
+		st.moveFrom(archiveOptions{From: plan.fromSeq, DropSignals: req.DropSignals, Children: again}, now)
 		raise(st, plan.Raises) // the history says under which counts it ran
 		st.Attempts = append(st.Attempts, AttemptEnd{N: st.Attempt, From: plan.From, Status: was, Ended: now})
 		st.Attempt++
@@ -90,7 +90,7 @@ func (s *Store) endDead(tx Tx, links []ChildLink, now time.Time) error {
 			continue
 		}
 		if st.Status == RunRunning && st.CancelAsked && !s.isHeld(st.Run) {
-			if err := cancelRun(tx, st, now, true); err != nil {
+			if err := endCancelled(tx, st, now); err != nil {
 				return err
 			}
 		}
@@ -126,17 +126,27 @@ func (st *RunState) declined(seq int64) []string {
 	return out
 }
 
-// moveFrom moves every record created at or after seq to the history of the
-// current stretch, with the signals the library sent it. A signal from
-// outside that a moved wait took goes along when drop is set, and is kept
-// again otherwise, as is a child's end that a moved wait took. The body that
-// ran goes along (bodyOutcome); going says that it continues as new.
-func (st *RunState) moveFrom(seq int64, drop, going bool, children []ChildLink, now time.Time) *PastState {
+// archiveOptions say what moveFrom moves to the history, and why.
+type archiveOptions struct {
+	From int64 // the records created at or after it move; 0: all
+	// DropSignals: a signal from outside that a moved wait took goes along. Else
+	// it is kept again.
+	DropSignals bool
+	// Continues: the run continues as new, so its body is done, and a start again
+	// from its first generation offers the signals that went along.
+	Continues bool
+	Children  []ChildLink // the children that go along
+}
+
+// moveFrom moves records to the history of the current stretch, with the signals
+// the library sent them. The end of a child that a moved wait took is kept again.
+// The body that ran goes along (bodyOutcome).
+func (st *RunState) moveFrom(o archiveOptions, now time.Time) {
 	called := st.hasCalls()
 	var moved []*Stored
 	took := map[string]bool{}
 	for k, c := range st.Calls {
-		if c.Record.Seq < seq {
+		if c.Record.Seq < o.From {
 			continue
 		}
 		moved = append(moved, c)
@@ -153,7 +163,7 @@ func (st *RunState) moveFrom(seq int64, drop, going bool, children []ChildLink, 
 		switch {
 		case internal && st.openCall(addr) == nil:
 			moved = append(moved, s)
-		case !internal && took[s.Record.Key] && drop:
+		case !internal && took[s.Record.Key] && o.DropSignals:
 			moved = append(moved, s)
 		case took[s.Record.Key]: // it was taken in time once, so it passes every SinceReached
 			r := s.Record
@@ -167,14 +177,16 @@ func (st *RunState) moveFrom(seq int64, drop, going bool, children []ChildLink, 
 	if offered {
 		st.sortSignals()
 	}
-	p := st.archive(moved, children)
+	p := st.archive(moved, o.Children)
 	p.Declines = st.declinesOf(moved)
-	if key, end := st.bodyOutcome(going); end != "" {
+	if key, end := st.bodyOutcome(); end != "" {
+		if o.Continues {
+			end = BodyDone
+		}
 		p.BodyKey, p.BodyEnd, p.BodyKeyed, p.Called = key, end, st.BodyKeyed && !st.BodyUnsure, called
-		if len(moved)+len(children) == 0 { // the body is all there is to keep
+		if len(moved)+len(o.Children) == 0 { // the body is all there is to keep
 			st.Past = append(st.Past, p)
 		}
 	}
-	p.Ended = now
-	return p
+	p.Ended, p.Offerable = now, o.Continues
 }

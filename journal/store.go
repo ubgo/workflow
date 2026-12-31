@@ -241,7 +241,7 @@ func (st *RunState) view() View {
 		p := *st.Parent
 		v.Parent = &p
 	}
-	v.BodyKey, v.BodyEnd = st.bodyOutcome(false)
+	v.BodyKey, v.BodyEnd = st.bodyOutcome()
 	v.BodyKeyed = st.BodyKeyed && !st.BodyUnsure
 	for k, c := range st.Calls {
 		if c.Input != nil {
@@ -340,7 +340,8 @@ func (s *Store) takeForOperator(st *RunState, req BeginRequest) (Begun, error) {
 	if st.Status == RunRunning { // no pass of this process has it: its worker is dead
 		st.noteDeadPass(req.Now)
 	}
-	return st.giveLease(true), nil
+	st.Operator = true
+	return st.giveLease(), nil
 }
 
 // takeForPass gives a run to a pass, or answers without a lease when it stopped
@@ -379,7 +380,8 @@ func (s *Store) takeForPass(tx Tx, st *RunState, req BeginRequest) (Begun, error
 	if st.BodyNew = st.BodyStarted.IsZero(); st.BodyNew {
 		st.BodyStarted = req.Now
 	}
-	b := st.giveLease(false)
+	st.startPass()
+	b := st.giveLease()
 	if req.Inline {
 		s.hold(req.Run, b.Lease) // in the same write as the check above, so two passes of this process never both take it
 	}
@@ -417,12 +419,8 @@ func (st *RunState) checkSame(req BeginRequest) error {
 // failover to a replica that lagged, a restore) gives the run out again from
 // the token before, and the holder of the lost lease must not hold the new one
 // too.
-func (st *RunState) giveLease(operator bool) Begun {
+func (st *RunState) giveLease() Begun {
 	st.Token += 1 + rand.Int64N(1<<32)
-	st.Operator = operator
-	if !operator {
-		st.startPass()
-	}
 	b := st.begun()
 	b.Lease = Lease{Token: strconv.FormatInt(st.Token, 10)}
 	return b

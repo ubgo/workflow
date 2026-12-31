@@ -465,15 +465,15 @@ func (p *ResetPlan) noteLeft(v View, calls []Record, read ReadRun) error {
 		}) {
 			continue
 		}
-		_, kids, more, err := v.childrenLeftBehind(read, r.Key, func(ChildLink) bool { return true })
+		left, err := v.childrenLeftBehind(read, r.Key, func(ChildLink) bool { return true })
 		switch {
 		case err != nil:
 			return err
-		case len(kids) == 0:
+		case len(left.kids) == 0:
 		case r.Kind == KindSpawn:
-			p.Notes = append(p.Notes, fmt.Sprintf("%s with another list leaves the items that are not in it as they are: %s", r.Key, itemsLeft(kids, more)))
+			p.Notes = append(p.Notes, fmt.Sprintf("%s with another list leaves the items that are not in it as they are: %s", r.Key, left.items()))
 		default:
-			p.Notes = append(p.Notes, fmt.Sprintf("%s with another input leaves child %s as it is: %s", r.Key, kids[0].run, kids[0].left))
+			p.Notes = append(p.Notes, fmt.Sprintf("%s with another input leaves child %s as it is: %s", r.Key, left.kids[0].run, left.kids[0].left))
 		}
 	}
 	return nil

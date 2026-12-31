@@ -22,10 +22,10 @@ func (st *RunState) dueAgain(now time.Time) {
 	st.TimeoutFrom = now
 }
 
-// startPass marks the run as held by a pass: a signal of an earlier pass and a
-// give-back until later are used up.
+// startPass marks the run as held by a pass, not an operator: a signal of an
+// earlier pass and a give-back until later are used up.
 func (st *RunState) startPass() {
-	st.Status, st.Wake, st.Held = RunRunning, false, false
+	st.Status, st.Operator, st.Wake, st.Held = RunRunning, false, false, false
 }
 
 // park leaves the run waiting for waits, and due at the given time at the

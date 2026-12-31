@@ -81,14 +81,14 @@ func TestStandingsBelow(t *testing.T) {
 			"kid": {Run: "kid", Status: status, Attempt: 1, Generation: 1, Records: []Record{does("a#0", "i/a")}},
 		}
 		var got []string
-		err := standings(func(id RunID) (View, error) { return runs[id], nil }, "top", "top", compensationClaim{}, false, func(s Standing) error {
+		err := standingWalk{func(id RunID) (View, error) { return runs[id], nil }, func(s Standing) error {
 			if s.Live {
 				got = append(got, fmt.Sprint(s.Run, " live"))
 			} else {
 				got = append(got, fmt.Sprint(s.Path, " ", s.Record.Key, " spoken ", s.Word == UndoneDone))
 			}
 			return nil
-		})
+		}}.run("top", "top", compensationClaim{}, false)
 		if s, want := strings.Join(got, ", "), live+"top/k#0 a#0 spoken "+fmt.Sprint(status != RunRunning); err != nil || s != want {
 			t.Errorf("below a compensated call, %s: %q, %v; want %q", status, s, err, want)
 		}
