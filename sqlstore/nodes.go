@@ -89,14 +89,12 @@ func (b *Backend) Nodes(ctx context.Context, within time.Duration) (out []backen
 		var (
 			flow, node, served string
 			at                 int64
-			f                  backend.ServedFlow
 		)
 		if err := rows.Scan(&flow, &node, &at, &served); err != nil {
 			return err
 		}
-		if err := json.Unmarshal([]byte(served), &f); err != nil {
-			s.log.LogAttrs(ctx, slog.LevelWarn, "sqlstore: a worker's row could not be read",
-				slog.String("node", node), slog.String("flow", flow), slog.String("error", err.Error()))
+		f, ok := s.readServed(ctx, flow, node, served)
+		if !ok {
 			return nil // the others are listed
 		}
 		if len(out) == 0 || out[len(out)-1].Node != node {
@@ -145,23 +143,36 @@ func (b *Backend) noteWrite(k nodeKey, served string, within time.Duration) {
 	b.seen[k] = seenNode{at: b.s.clock.now(), served: served, within: within}
 }
 
-// nodes reads every node row of a flow.
+// nodes reads the node rows of a flow, but those it cannot read (readServed).
 func (x *sqlTx) nodes(flow string) ([]nodeRow, error) {
-	return queryAll(x, scanNode, "SELECT node, seen, served FROM {flow_nodes} WHERE flow = ? ORDER BY node", flow)
+	type row struct {
+		node, served string
+		seen         int64
+	}
+	scan := func(sc scanner) (r row, err error) { return r, sc.Scan(&r.node, &r.seen, &r.served) }
+	rows, err := queryAll(x, scan, "SELECT node, seen, served FROM {flow_nodes} WHERE flow = ? ORDER BY node", flow)
+	if err != nil {
+		return nil, err
+	}
+	var out []nodeRow
+	for _, r := range rows {
+		if f, ok := x.s.readServed(x.ctx, flow, r.node, r.served); ok {
+			out = append(out, nodeRow{node: r.node, seen: fromNanos(r.seen), flow: f})
+		}
+	}
+	return out, nil
 }
 
-// scanNode reads a row of node, seen and served.
-func scanNode(sc scanner) (nodeRow, error) {
-	var (
-		n      nodeRow
-		seen   int64
-		served string
-	)
-	if err := sc.Scan(&n.node, &seen, &served); err != nil {
-		return n, err
+// readServed decodes what a node's row says it serves of a flow. A row it cannot
+// read, such as one of a newer release, is logged and counts as no worker, so that
+// it does not stop the flow for the others.
+func (s *Store) readServed(ctx context.Context, flow, node, served string) (f backend.ServedFlow, ok bool) {
+	if err := json.Unmarshal([]byte(served), &f); err != nil {
+		s.log.LogAttrs(ctx, slog.LevelWarn, "sqlstore: a worker's row could not be read",
+			slog.String("node", node), slog.String("flow", flow), slog.String("error", err.Error()))
+		return f, false
 	}
-	n.seen = fromNanos(seen)
-	return n, json.Unmarshal([]byte(served), &n.flow)
+	return f, true
 }
 
 // serveAll is the first step of a claim: it writes what the node serves of each
@@ -301,19 +312,17 @@ func (b *Backend) servedNodes(ctx context.Context, now time.Time) (map[string][]
 		JOIN {flows} f ON f.name = n.flow`
 	err := b.s.query(ctx, q, nil, func(rows *sql.Rows) error {
 		var (
-			n            nodeRow
-			seen, within int64
-			served, flow string
+			seen, within       int64
+			node, served, flow string
 		)
-		if err := rows.Scan(&n.node, &seen, &served, &flow, &within); err != nil {
+		if err := rows.Scan(&node, &seen, &served, &flow, &within); err != nil {
 			return err
 		}
-		n.seen = fromNanos(seen)
-		if err := json.Unmarshal([]byte(served), &n.flow); err != nil {
-			return err
+		if !backend.LiveNode(fromNanos(seen), now, time.Duration(within)) {
+			return nil
 		}
-		if backend.LiveNode(n.seen, now, time.Duration(within)) {
-			out[flow] = append(out[flow], n.flow)
+		if f, ok := b.s.readServed(ctx, flow, node, served); ok {
+			out[flow] = append(out[flow], f)
 		}
 		return nil
 	})

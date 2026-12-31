@@ -418,7 +418,7 @@ func TestReplayDir(t *testing.T) {
 
 func TestRequires(t *testing.T) {
 	fl := flow(func(workflow.Ctx, string) (string, error) { return "", nil })
-	at := cron.Spec{Expr: "0 2 * * *", Loc: time.FixedZone("CET", 3600)}
+	at := cron.Spec{Expr: "0 2 * * *", Loc: time.FixedZone("east", 3600)}
 	utc := workflow.Schedule(fl, "utc", cron.Spec{Expr: "0 2 * * *"}, "")
 	zoned := workflow.Schedule(fl, "zoned", at, "")
 	for name, c := range map[string]struct {

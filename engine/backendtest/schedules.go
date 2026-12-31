@@ -15,6 +15,7 @@ import (
 
 var scheduleCases = []testCase{
 	{"schedules/row-keeps-every-field", schedulesRow},
+	{"schedules/a-zone-means-the-same-hours", schedulesZones},
 	{"schedules/revision-rules", schedulesRevision},
 	{"schedules/an-operator-makes-one", schedulesByOperator},
 	{"schedules/advance-is-compare-and-set", schedulesAdvance},
@@ -82,6 +83,54 @@ func schedulesRow(t *testing.T, h Harness) {
 			fact{"input", string(g.Input) == string(d.Input) && g.Writer == d.Writer}, fact{"misfire", g.Misfire == d.Misfire && g.Window == d.Window},
 			fact{"options", g.SkipIfRunning && g.Jitter == d.Jitter}, fact{"revision", g.Revision == 3}, fact{"hash", r.Hash == row.Hash},
 			fact{"next", r.Next.Equal(next)}, fact{"paused", !r.Paused}, fact{"last tick", r.LastTick.IsZero() && r.LastRun == ""})
+	}
+}
+
+// schedulesZones: the zone a schedule was declared in is the one that reads back,
+// so its ticks stay at the same hours on both sides of a change to summer time. A
+// fixed zone has none, also when it is named like one that has.
+func schedulesZones(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	sc := f.scheduler()
+	zones := map[string]*time.Location{
+		"none":     nil,
+		"utc":      time.UTC,
+		"fixed":    time.FixedZone("CET", 3600),
+		"own-name": time.FixedZone("east", 5*3600+1800),
+	}
+	if berlin, err := time.LoadLocation("Europe/Berlin"); err == nil { // else a machine with no zone files
+		zones["summer"] = berlin
+	}
+	nine, err := cron.Parse("0 9 * * *")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, loc := range zones {
+		row := namedSched(name, f.now().Add(-time.Second))
+		row.Def.Spec = cron.Spec{Expr: "0 9 * * *", Loc: loc}
+		f.noErr("put schedule", sc.PutSchedule(f.ctx, row, false))
+	}
+	listed, err := sc.ListSchedules(f.ctx)
+	f.noErr("list schedules", err)
+	due, err := sc.FireDue(f.ctx, 10)
+	f.noErr("due schedules", err)
+	if len(listed) != len(zones) || len(due) != len(zones) {
+		t.Fatalf("%d schedules listed and %d due, want %d", len(listed), len(due), len(zones))
+	}
+	zone := func(loc *time.Location) *time.Location {
+		if loc == nil {
+			return time.UTC
+		}
+		return loc
+	}
+	for _, r := range append(listed, due...) {
+		for _, month := range []time.Month{time.January, time.July} {
+			from := time.Date(2027, month, 1, 12, 0, 0, 0, time.UTC)
+			got, want := nine.Next(from, zone(r.Def.Spec.Loc)), nine.Next(from, zone(zones[r.Def.Name]))
+			if !got.Equal(want) {
+				t.Errorf("schedule %q in the zone %v: the tick after %v is at %v, want %v", r.Def.Name, r.Def.Spec.Loc, from, got.UTC(), want.UTC())
+			}
+		}
 	}
 }
 

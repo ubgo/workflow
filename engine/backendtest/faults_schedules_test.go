@@ -12,7 +12,7 @@ import (
 
 var scheduleFaults = []fault{
 	{"a schedule's input is lost", []string{"schedules/row-keeps-every-field"}, always(on{listed: func(r *backend.ScheduleRow) { r.Def.Input = nil }})},
-	{"a schedule's zone is lost", []string{"schedules/row-keeps-every-field"}, always(on{listed: func(r *backend.ScheduleRow) { r.Def.Spec.Loc = time.UTC }})},
+	{"a schedule's zone is lost", []string{"schedules/row-keeps-every-field", "schedules/a-zone-means-the-same-hours"}, always(on{listed: func(r *backend.ScheduleRow) { r.Def.Spec.Loc = time.UTC }})},
 	{"every deploy replaces a schedule", []string{"schedules/revision-rules"}, always(on{schedule: func(r *backend.ScheduleRow) { r.Def.Revision += int(counter.Add(100)) }})},
 	{"an operator cannot make a schedule", []string{"schedules/an-operator-makes-one"}, func(b *memory.Backend) on {
 		return on{putSchedule: func(ctx context.Context, row backend.ScheduleRow, op bool) error {

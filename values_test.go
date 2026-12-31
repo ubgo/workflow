@@ -153,6 +153,24 @@ func TestSchedule(t *testing.T) {
 	}
 }
 
+// A schedule in a zone that not every worker would read alike is refused.
+func TestScheduleRefusesAZoneThatIsNotTheSameEverywhere(t *testing.T) {
+	report := Define("report", func(Ctx, int) (int, error) { return 0, nil })
+	schedule := func(loc *time.Location) error {
+		return Schedule(report, "nightly", cron.Spec{Expr: "0 2 * * *", Loc: loc}, 1).Err()
+	}
+	for what, loc := range map[string]*time.Location{"the machine's own": time.Local, "one without a name": time.FixedZone("", 5*3600+1800)} {
+		if err := schedule(loc); !errors.Is(err, ErrMisuse) {
+			t.Errorf("%s: %v, want ErrMisuse", what, err)
+		}
+	}
+	for what, loc := range map[string]*time.Location{"none": nil, "UTC": time.UTC, "a fixed one": time.FixedZone("UTC+05:30", 5*3600+1800), "UTC without a name": time.FixedZone("", 0)} {
+		if err := schedule(loc); err != nil {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+}
+
 func TestLimits(t *testing.T) {
 	fl := Define("sync", func(Ctx, string) (int, error) { return 0, nil })
 	limited := fl.LimitBy(1, func(in string) string { return "acct:" + in }).LimitBy(20, func(string) string { return "all" }, ReleaseWhileWaiting(), SkipWhenFull())

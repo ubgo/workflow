@@ -407,7 +407,8 @@
         button('Run now', async () => { await api('POST', path(s) + '/trigger'); toast('Run started'); route(); }, { op: 'schedules' }),
         s.paused ? button('Resume', async () => { await api('POST', path(s) + '/resume'); route(); }, { op: 'schedules' })
           : button('Pause', async () => { await api('POST', path(s) + '/pause'); route(); }, { op: 'schedules', danger: true }))]);
-    put(main, el('h1', {}, 'Schedules'), table(['Flow', 'Name', 'Spec', 'Zone', 'Misfire', 'Next', 'Last tick', 'Last run', 'State', ''], rows));
+    put(main, el('h1', {}, 'Schedules'),
+      (d.damaged || []).length ? el('p', { class: 'muted' }, 'These cannot be read and start nothing, the log says why: ' + d.damaged.join(', ')) : null, table(['Flow', 'Name', 'Spec', 'Zone', 'Misfire', 'Next', 'Last tick', 'Last run', 'State', ''], rows));
   }
 
   async function systemView() {

@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"flag"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -14,7 +15,15 @@ func schedulePath(flow, name string) string {
 }
 
 func printScheduleList(inv *invocation, list schedulesJSON) error {
-	return printSchedules(inv, list.Schedules)
+	if err := printSchedules(inv, list.Schedules); err != nil {
+		return err
+	}
+	for _, name := range list.Damaged {
+		if _, err := fmt.Fprintf(inv.stdout, "%s cannot be read and starts nothing: the server's log says why\n", name); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func printSchedules(inv *invocation, schedules []scheduleJSON) error {

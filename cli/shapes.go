@@ -174,6 +174,7 @@ type scheduleJSON struct {
 
 type schedulesJSON struct {
 	Schedules []scheduleJSON `json:"schedules"`
+	Damaged   []string       `json:"damaged"`
 }
 
 type nodeJSON struct {

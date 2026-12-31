@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -14,13 +15,14 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// schedDef is a ScheduleDef as its row holds it. The time zone is kept by name,
-// with its offset for one of time.FixedZone, which no zone database names.
+// schedDef is a ScheduleDef as its row holds it. Zone, Fixed and Offset are a
+// backend.Zone.
 type schedDef struct {
 	Flow          string                 `json:"flow"`
 	Name          string                 `json:"name"`
 	Expr          string                 `json:"expr"`
 	Zone          string                 `json:"zone,omitempty"`
+	Fixed         bool                   `json:"fixed,omitempty"`
 	Offset        int                    `json:"offset,omitempty"`
 	Input         []byte                 `json:"input,omitempty"`
 	Writer        string                 `json:"writer,omitempty"`
@@ -33,10 +35,14 @@ type schedDef struct {
 
 // encodeDef is a declaration as its row holds it.
 func encodeDef(d workflow.ScheduleDef) ([]byte, error) {
-	sd := schedDef{
+	z := backend.ZoneOf(d.Spec.Loc)
+	return json.Marshal(schedDef{
 		Flow:          d.Flow,
 		Name:          d.Name,
 		Expr:          d.Spec.Expr,
+		Zone:          z.Name,
+		Fixed:         z.Fixed,
+		Offset:        z.Offset,
 		Input:         d.Input,
 		Writer:        d.Writer,
 		Misfire:       d.Misfire,
@@ -44,12 +50,7 @@ func encodeDef(d workflow.ScheduleDef) ([]byte, error) {
 		SkipIfRunning: d.SkipIfRunning,
 		Jitter:        d.Jitter,
 		Revision:      d.Revision,
-	}
-	if d.Spec.Loc != nil {
-		sd.Zone = d.Spec.Loc.String()
-		_, sd.Offset = time.Unix(0, 0).In(d.Spec.Loc).Zone()
-	}
-	return json.Marshal(sd)
+	})
 }
 
 // decodeDef is the inverse of encodeDef.
@@ -58,10 +59,14 @@ func decodeDef(b []byte) (workflow.ScheduleDef, error) {
 	if err := json.Unmarshal(b, &sd); err != nil {
 		return workflow.ScheduleDef{}, err
 	}
-	d := workflow.ScheduleDef{
+	loc, err := backend.Zone{Name: sd.Zone, Fixed: sd.Fixed, Offset: sd.Offset}.Location()
+	if err != nil {
+		return workflow.ScheduleDef{}, err
+	}
+	return workflow.ScheduleDef{
 		Flow:          sd.Flow,
 		Name:          sd.Name,
-		Spec:          cron.Spec{Expr: sd.Expr},
+		Spec:          cron.Spec{Expr: sd.Expr, Loc: loc},
 		Input:         sd.Input,
 		Writer:        sd.Writer,
 		Misfire:       sd.Misfire,
@@ -69,51 +74,40 @@ func decodeDef(b []byte) (workflow.ScheduleDef, error) {
 		SkipIfRunning: sd.SkipIfRunning,
 		Jitter:        sd.Jitter,
 		Revision:      sd.Revision,
-	}
-	if sd.Zone != "" {
-		loc, err := time.LoadLocation(sd.Zone)
-		if err != nil {
-			loc = time.FixedZone(sd.Zone, sd.Offset)
-		}
-		d.Spec.Loc = loc
-	}
-	return d, nil
+	}, nil
 }
 
 // schedCols are the columns scanSched reads, in this order.
-const schedCols = "def, hash, revision, next_at, paused, last_tick, last_run"
+const schedCols = "def, hash, revision, next_at, paused, last_tick, last_run, flow, name"
 
-// scanSched reads a row of schedCols.
-func scanSched(sc scanner) (backend.ScheduleRow, error) {
+// scanSched reads a row of schedCols. Of def it sets the flow, the name and the
+// revision, which have columns of their own; the caller decodes the rest, so a def
+// that cannot be read hides nothing else of its row.
+func scanSched(sc scanner) (r backend.ScheduleRow, def []byte, err error) {
 	var (
-		r                       backend.ScheduleRow
-		def                     []byte
-		rev, next, paused, tick int64
-		last                    sql.NullString
+		next, paused, tick int64
+		last               sql.NullString
 	)
-	if err := sc.Scan(&def, &r.Hash, &rev, &next, &paused, &tick, &last); err != nil {
-		return r, err
+	if err := sc.Scan(&def, &r.Hash, &r.Def.Revision, &next, &paused, &tick, &last, &r.Def.Flow, &r.Def.Name); err != nil {
+		return r, nil, err
 	}
-	d, err := decodeDef(def)
-	if err != nil {
-		return r, fmt.Errorf("sqlstore: schedule row: %w", err)
-	}
-	r.Def = d
 	r.Next = fromNanos(next)
 	r.Paused = paused == 1
 	r.LastTick = fromNanos(tick)
 	r.LastRun = workflow.RunID(last.String)
-	return r, nil
+	return r, def, nil
 }
 
 func schedNotFound(flow, name string) error {
 	return fmt.Errorf("%w: schedule %s of flow %s", journal.ErrNotFound, name, flow)
 }
 
-// lockSched reads and locks one schedule row; nil when there is none.
+// lockSched reads and locks one schedule row; nil when there is none. Its Def has
+// the flow, the name and the revision alone, so a row whose def cannot be read can
+// still be replaced.
 func (x *sqlTx) lockSched(flow, name string) (*backend.ScheduleRow, error) {
 	q := "SELECT " + schedCols + " FROM {schedules} WHERE flow = ? AND name = ?" + x.forUpdate()
-	r, err := scanSched(x.queryRow(q, flow, name))
+	r, _, err := scanSched(x.queryRow(q, flow, name))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -129,7 +123,7 @@ func (x *sqlTx) insertSched(r backend.ScheduleRow) error {
 	if err != nil {
 		return err
 	}
-	q := "INSERT INTO {schedules} (" + schedCols + `, flow, name)
+	q := "INSERT INTO {schedules} (" + schedCols + `)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
 	_, err = x.exec(q, args...)
 	return err
@@ -148,7 +142,7 @@ func (x *sqlTx) updateSched(r backend.ScheduleRow) error {
 	return err
 }
 
-// schedArgs are the values of schedCols, then the flow and the name.
+// schedArgs are the values of schedCols.
 func schedArgs(r backend.ScheduleRow) ([]any, error) {
 	def, err := encodeDef(r.Def)
 	if err != nil {
@@ -216,11 +210,17 @@ func (b *Backend) DeleteSchedule(ctx context.Context, flow, name string) error {
 
 // ListSchedules implements backend.Scheduler: all of them, by flow and name.
 func (b *Backend) ListSchedules(ctx context.Context) ([]backend.ScheduleRow, error) {
-	return b.schedules(ctx, "SELECT "+schedCols+" FROM {schedules} ORDER BY flow, name")
+	p, err := b.schedules(ctx, "SELECT "+schedCols+" FROM {schedules} ORDER BY flow, name")
+	if err != nil {
+		return nil, err
+	}
+	return p.rows, p.damaged()
 }
 
 // FireDue implements backend.Scheduler: up to n schedules that are due by the
-// database's clock, every one when n is negative. It changes none: Advance does.
+// database's clock, every one when n is negative. It changes none: Advance does. A
+// row it cannot read stays as it is and is logged, and the next ones are read in
+// its place.
 func (b *Backend) FireDue(ctx context.Context, n int) ([]backend.ScheduleRow, error) {
 	if n == 0 {
 		return nil, nil
@@ -231,31 +231,80 @@ func (b *Backend) FireDue(ctx context.Context, n int) ([]backend.ScheduleRow, er
 	}
 	q := "SELECT " + schedCols + `
 		FROM {schedules}
-		WHERE paused = 0 AND next_at > 0 AND next_at <= ?
+		WHERE paused = 0 AND next_at > 0 AND next_at <= ? AND (flow, name) > (?, ?)
 		ORDER BY flow, name`
-	args := []any{nanos(now)}
 	if n > 0 {
 		q += " LIMIT ?"
-		args = append(args, n)
 	}
-	return b.schedules(ctx, q, args...)
+	var (
+		out        []backend.ScheduleRow
+		flow, name string // the last row that was read
+	)
+	for {
+		args := []any{nanos(now), flow, name}
+		if n > 0 {
+			args = append(args, n-len(out))
+		}
+		p, err := b.schedules(ctx, q, args...)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, p.rows...)
+		for _, u := range p.unread {
+			b.s.log.LogAttrs(ctx, slog.LevelWarn, "sqlstore: a due schedule could not be read and starts nothing",
+				slog.String("flow", u.flow), slog.String("schedule", u.name), slog.String("error", u.err.Error()))
+		}
+		if len(p.unread) == 0 || n < 0 {
+			return out, nil
+		}
+		flow, name = p.last.Flow, p.last.Name
+	}
+}
+
+// schedPage is what one read of schedCols found.
+type schedPage struct {
+	rows   []backend.ScheduleRow
+	unread []unreadSched
+	last   workflow.ScheduleDef // the last row's flow and name, read or not
+}
+
+// unreadSched is a schedule whose def cannot be read.
+type unreadSched struct {
+	flow, name string
+	err        error
+}
+
+// damaged names the schedules that could not be read; nil when there are none.
+func (p schedPage) damaged() error {
+	if len(p.unread) == 0 {
+		return nil
+	}
+	e := &backend.DamagedSchedulesError{}
+	var errs []error
+	for _, u := range p.unread {
+		e.Names = append(e.Names, u.flow+"/"+u.name)
+		errs = append(errs, fmt.Errorf("sqlstore: schedule %s of flow %s: %w", u.name, u.flow, u.err))
+	}
+	e.Err = errors.Join(errs...)
+	return e
 }
 
 // schedules runs a read of schedCols.
-func (b *Backend) schedules(ctx context.Context, q string, args ...any) ([]backend.ScheduleRow, error) {
-	var out []backend.ScheduleRow
-	err := b.s.query(ctx, q, args, func(rows *sql.Rows) error {
-		r, err := scanSched(rows)
+func (b *Backend) schedules(ctx context.Context, q string, args ...any) (p schedPage, err error) {
+	err = b.s.query(ctx, q, args, func(rows *sql.Rows) error {
+		r, def, err := scanSched(rows)
 		if err != nil {
 			return err
 		}
-		out = append(out, r)
+		p.last = r.Def
+		if r.Def, err = decodeDef(def); err != nil {
+			p.unread = append(p.unread, unreadSched{flow: p.last.Flow, name: p.last.Name, err: err})
+			return nil // the others are read
+		}
+		p.rows = append(p.rows, r)
 		return nil
 	})
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
+	return p, err
 }
 
 // execSched writes schedule rows with one statement, in a transaction that is run

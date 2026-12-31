@@ -69,11 +69,12 @@ func Row(d workflow.ScheduleDef, now time.Time) (backend.ScheduleRow, error) {
 
 // declHash is the hash of everything code declares of a schedule.
 func declHash(d workflow.ScheduleDef) string {
-	loc := ""
-	if d.Spec.Loc != nil {
-		loc = d.Spec.Loc.String()
+	z := backend.ZoneOf(d.Spec.Loc)
+	all := []any{d.Flow, d.Name, d.Spec.Expr, z.Name, d.Input, d.Writer, d.Misfire, d.Window, d.SkipIfRunning, d.Jitter, d.Revision}
+	if z.Fixed { // two fixed zones may have one name
+		all = append(all, z.Offset)
 	}
-	b, _ := json.Marshal([]any{d.Flow, d.Name, d.Spec.Expr, loc, d.Input, d.Writer, d.Misfire, d.Window, d.SkipIfRunning, d.Jitter, d.Revision})
+	b, _ := json.Marshal(all)
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:])
 }

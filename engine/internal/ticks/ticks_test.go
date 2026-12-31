@@ -82,6 +82,10 @@ func TestRow(t *testing.T) {
 	if other, _ := Row(d, nine); same.Hash != r.Hash || other.Hash == r.Hash {
 		t.Error("the hash is of the declaration: the same later, another in another zone")
 	}
+	d.Spec.Loc = time.FixedZone("east", 5*3600)
+	if other, _ := Row(d, nine); other.Hash == r.Hash {
+		t.Error("two offsets under one name have one hash")
+	}
 	d.Spec.Expr = "nine"
 	if _, err := Row(d, nine); !errors.Is(err, workflow.ErrMisuse) {
 		t.Errorf("a bad expression: %v, want ErrMisuse", err)

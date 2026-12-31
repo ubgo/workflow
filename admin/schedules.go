@@ -2,6 +2,7 @@ package admin
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -44,32 +45,34 @@ func scheduleOf(r backend.ScheduleRow) Schedule {
 	return s
 }
 
-// Schedules lists every schedule.
+// Schedules lists every schedule. When some cannot be read it returns the others,
+// and a *backend.DamagedSchedulesError that names them. Such a schedule can still be
+// paused and deleted.
 func (a *Admin) Schedules(ctx context.Context) ([]Schedule, error) {
 	if err := a.need(OpSchedules); err != nil {
 		return nil, err
 	}
 	rows, err := a.eng.Schedules(ctx)
-	if err != nil {
+	if damaged := (*backend.DamagedSchedulesError)(nil); err != nil && !errors.As(err, &damaged) {
 		return nil, err
 	}
 	out := make([]Schedule, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, scheduleOf(r))
 	}
-	return out, nil
+	return out, err
 }
 
 // Schedule reads one schedule.
 func (a *Admin) Schedule(ctx context.Context, flow, name string) (Schedule, error) {
 	all, err := a.Schedules(ctx)
-	if err != nil {
-		return Schedule{}, err
-	}
 	for _, s := range all {
 		if s.Flow == flow && s.Name == name {
 			return s, nil
 		}
+	}
+	if err != nil { // it may be one that cannot be read
+		return Schedule{}, err
 	}
 	return Schedule{}, fmt.Errorf("%w: schedule %s of flow %s", workflow.ErrNotFound, name, flow)
 }
@@ -77,7 +80,7 @@ func (a *Admin) Schedule(ctx context.Context, flow, name string) (Schedule, erro
 // PauseSchedule stops a schedule's ticks until ResumeSchedule. Pausing twice is
 // no error; a schedule that does not exist is workflow.ErrNotFound.
 func (a *Admin) PauseSchedule(ctx context.Context, flow, name string) error {
-	if _, err := a.Schedule(ctx, flow, name); err != nil {
+	if err := a.need(OpSchedules); err != nil {
 		return err
 	}
 	return a.eng.PauseSchedule(ctx, flow, name)
@@ -86,7 +89,7 @@ func (a *Admin) PauseSchedule(ctx context.Context, flow, name string) error {
 // ResumeSchedule lets a paused schedule tick again. Its misfire policy says
 // what becomes of the ticks it missed. Its errors are those of PauseSchedule.
 func (a *Admin) ResumeSchedule(ctx context.Context, flow, name string) error {
-	if _, err := a.Schedule(ctx, flow, name); err != nil {
+	if err := a.need(OpSchedules); err != nil {
 		return err
 	}
 	return a.eng.ResumeSchedule(ctx, flow, name)
@@ -104,7 +107,7 @@ func (a *Admin) TriggerSchedule(ctx context.Context, flow, name string) (workflo
 // DeleteSchedule removes a schedule; the runs it started are left alone. A
 // schedule that code declares is written again when its worker starts.
 func (a *Admin) DeleteSchedule(ctx context.Context, flow, name string) error {
-	if _, err := a.Schedule(ctx, flow, name); err != nil {
+	if err := a.need(OpSchedules); err != nil {
 		return err
 	}
 	return a.eng.DeleteSchedule(ctx, flow, name)

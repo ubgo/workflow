@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -542,6 +543,9 @@ func Revision(n int) ScheduleOption {
 // Schedule starts a run of fl at every tick of spec, with one input. The body
 // reads the tick's planned time from Info(ctx).Tick, never from the clock. It is
 // in UTC: for the day in the schedule's zone, use Tick.In(zone).
+//
+// Load the zone of spec with cron.LoadZone. ErrMisuse is for one that not every
+// worker would read alike: time.Local, and a zone without a name.
 func Schedule[In, Out any](fl Flow[In, Out], name string, spec cron.Spec, in In, opts ...ScheduleOption) ScheduleDef {
 	d := ScheduleDef{Flow: fl.Name(), Name: name, Spec: spec, Writer: writerOf[In](fl.Name(), fl.Version())}
 	for _, o := range opts {
@@ -560,7 +564,36 @@ func Schedule[In, Out any](fl Flow[In, Out], name string, spec cron.Spec, in In,
 		d.bad = fmt.Errorf("%w: schedule %s: Misfire within %v: the window is 0, for no bound, or more", ErrMisuse, name, d.Window)
 	}
 	if d.bad == nil {
+		d.bad = checkZone(name, spec.Loc)
+	}
+	if d.bad == nil {
 		d.Input, d.bad = canonical(in)
 	}
 	return d
+}
+
+// checkZone refuses a zone that would mean other hours on another machine, or
+// could not be saved: the machine's own, one without a name, and one that changes
+// its offset and is not in the zone database.
+func checkZone(schedule string, loc *time.Location) error {
+	if loc == nil || loc == time.UTC {
+		return nil
+	}
+	at := time.Unix(0, 0).In(loc)
+	start, end := at.ZoneBounds()
+	_, offset := at.Zone()
+	fixed := start.IsZero() && end.IsZero()
+	var why error
+	switch name := loc.String(); {
+	case loc == time.Local || name == "Local":
+		why = errors.New("time.Local is another zone on another machine: load one by name with cron.LoadZone")
+	case fixed && name == "" && offset != 0:
+		why = errors.New("its time zone has no name: load one with cron.LoadZone, or give it one with time.FixedZone")
+	case !fixed:
+		_, why = cron.LoadZone(name)
+	}
+	if why == nil {
+		return nil
+	}
+	return fmt.Errorf("%w: schedule %s: %w", ErrMisuse, schedule, why)
 }

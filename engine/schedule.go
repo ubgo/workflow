@@ -110,7 +110,8 @@ func (e *Engine) PutSchedule(ctx context.Context, d workflow.ScheduleDef) error 
 
 // Schedules lists every schedule with its next time, its last tick and whether
 // it is paused. It returns ErrUnsupported when the backend has no schedules
-// (backend.CapSchedules).
+// (backend.CapSchedules). When some cannot be read it returns the others, and a
+// *backend.DamagedSchedulesError that names them.
 func (e *Engine) Schedules(ctx context.Context) ([]backend.ScheduleRow, error) {
 	sc, err := e.scheduler()
 	if err != nil {
@@ -160,9 +161,9 @@ func (e *Engine) DeleteSchedule(ctx context.Context, flow, name string) error {
 // same instant, the error of a start interceptor that refused it, and
 // ErrUnsupported when the backend has no schedules (backend.CapSchedules).
 func (e *Engine) TriggerSchedule(ctx context.Context, flow, name string) (workflow.RunRef, error) {
-	rows, err := e.Schedules(ctx)
-	if err != nil {
-		return workflow.RunRef{}, err
+	rows, unread := e.Schedules(ctx)
+	if damaged := (*backend.DamagedSchedulesError)(nil); unread != nil && !errors.As(unread, &damaged) {
+		return workflow.RunRef{}, unread
 	}
 	now, err := e.now(ctx)
 	if err != nil {
@@ -184,6 +185,9 @@ func (e *Engine) TriggerSchedule(ctx context.Context, flow, name string) (workfl
 			}
 			return workflow.RunRef{Flow: flow, ID: id}, err
 		}
+	}
+	if unread != nil { // it may be one of those
+		return workflow.RunRef{}, unread
 	}
 	return workflow.RunRef{}, fmt.Errorf("%w: schedule %s of flow %s", workflow.ErrNotFound, name, flow)
 }

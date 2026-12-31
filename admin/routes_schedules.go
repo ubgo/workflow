@@ -2,12 +2,26 @@ package admin
 
 import (
 	"context"
+	"errors"
 	"net/http"
+
+	"github.com/ubgo/workflow/engine/backend"
 )
 
-func (h *handler[P]) schedules(r *http.Request) (map[string]any, error) {
+// scheduleList is the answer of GET /schedules.
+type scheduleList struct {
+	Schedules []Schedule `json:"schedules"`
+	Damaged   []string   `json:"damaged,omitempty"` // flow/name of those that cannot be read; the log says why
+}
+
+func (h *handler[P]) schedules(r *http.Request) (scheduleList, error) {
 	s, err := h.a.Schedules(r.Context())
-	return map[string]any{"schedules": s}, err
+	var damaged *backend.DamagedSchedulesError
+	if errors.As(err, &damaged) {
+		h.cfg.log.Error("admin: schedules cannot be read", "err", err)
+		return scheduleList{Schedules: s, Damaged: damaged.Names}, nil
+	}
+	return scheduleList{Schedules: s}, err
 }
 
 func (h *handler[P]) schedule(r *http.Request) (Schedule, error) {
