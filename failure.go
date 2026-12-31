@@ -64,6 +64,8 @@ func codecFailure(err error) error {
 	return err
 }
 
+// isGiveBack reports whether a codec could not work now, so nothing is said of
+// the call or the run.
 func isGiveBack(err error) bool {
 	var g giveBack
 	return errors.As(err, &g)
@@ -89,6 +91,8 @@ type unopened struct{ err error }
 func (e unopened) Error() string { return "the payload does not open: " + e.err.Error() }
 func (e unopened) Unwrap() error { return e.err }
 
+// requiredError is a field marked as required that the saved JSON lacks; path is
+// where, and may hold a map's key.
 type requiredError struct{ path string }
 
 func (e requiredError) Error() string { return "required field " + e.path + " is missing" }
@@ -141,6 +145,7 @@ func undecodedIn(err error, us []undecoded) []undecoded {
 	return us
 }
 
+// changed is ErrChanged and why, with a text of its own (changedBy).
 type changed struct {
 	text string
 	why  error
@@ -156,12 +161,15 @@ func changedBy(why error) error {
 	return changed{text: ErrChanged.Error() + ": " + text, why: why}
 }
 
+// permanentError is what Permanent returns: the definite answer of whoever was
+// asked.
 type permanentError struct{ err error }
 
 func (e permanentError) Error() string        { return e.err.Error() }
 func (e permanentError) Unwrap() error        { return e.err }
 func (e permanentError) Is(target error) bool { return target == errPermanent }
 
+// errPermanent is what every permanentError matches, so its saved form keeps the code.
 var errPermanent = errors.New("workflow: permanent")
 
 // unsentError is a call that failed before anything was sent: its input could
@@ -171,6 +179,7 @@ type unsentError struct{ err error }
 func (e unsentError) Error() string { return "nothing was sent: " + e.err.Error() }
 func (e unsentError) Unwrap() error { return e.err }
 
+// isUnsent reports whether the call failed before anything was sent.
 func isUnsent(err error) bool {
 	var u unsentError
 	return errors.As(err, &u)
@@ -208,6 +217,8 @@ func isDefinite(err error) bool {
 	return false
 }
 
+// snoozeError is what Snooze returns: no failure, the call or job runs again
+// after d.
 type snoozeError struct{ d time.Duration }
 
 func (e snoozeError) Error() string { return "workflow: snooze for " + e.d.String() }
@@ -229,6 +240,7 @@ type snoozeLimit string
 
 func (e snoozeLimit) Error() string { return "workflow: " + string(e) }
 
+// retryAfterError is what RetryAfter returns: a failed try whose next one waits d.
 type retryAfterError struct {
 	d   time.Duration
 	err error
@@ -237,31 +249,40 @@ type retryAfterError struct {
 func (e retryAfterError) Error() string { return e.err.Error() }
 func (e retryAfterError) Unwrap() error { return e.err }
 
-// faultEnd is how a pass that stopped at a fault ends.
-func faultEnd(err error) journal.PassEnd {
+// failure is what an error that stopped a pass means for its run.
+type failure struct {
+	end      journal.PassEnd // how the pass ends
+	waits    bool            // the run is given back and its lease holds, so its calls in flight are waited for
+	needsKey []string        // the keys a host must have to take the run (missingKeys); only of a run given back
+}
+
+// classify is the one place that decides what a fault means. The first that
+// holds wins: the run's own cancel, whatever gives the run back with nothing
+// settled, the end of a replay, code that changed; any other error fails the run.
+// It runs the error's own methods, so an error app code may have made is
+// classified under readSafely (classifyFault).
+func classify(err error) failure {
 	var ie interruption
 	var se storeError
 	var re *journal.ReplayEnd
 	switch {
 	case errors.As(err, &ie) && errors.Is(ie.cause, ErrCancelled):
-		return journal.PassCancelled
+		return failure{end: journal.PassCancelled}
 	case errors.As(err, &ie), errors.As(err, &se), isGiveBack(err), errors.Is(err, journal.ErrLeaseLost), errors.As(err, new(hookPanic)):
-		return journal.PassLost // nothing is settled: the run comes back
+		return failure{end: journal.PassLost, waits: !errors.Is(err, journal.ErrLeaseLost), needsKey: missingKeys(err)}
 	case errors.As(err, &re):
-		return journal.PassReplayed
+		return failure{end: journal.PassReplayed}
 	case errors.Is(err, ErrChanged):
-		return journal.PassChanged
+		return failure{end: journal.PassChanged}
 	}
-	return journal.PassFailed
+	return failure{end: journal.PassFailed}
 }
 
-// givesBack reports whether a pass that stopped at this fault gives its run
-// back, so it waits for its calls in flight. A lost lease does not wait.
-func givesBack(fault error) bool {
-	back, _ := readSafely(fault, "in the run's error", func(err error, _ bool) bool {
-		return faultEnd(err) == journal.PassLost && !errors.Is(err, journal.ErrLeaseLost)
-	})
-	return back
+// classifyFault classifies an error whose own methods may panic: the plain error
+// that then stands in for it decides.
+func classifyFault(err error) failure {
+	f, _ := readSafely(err, "in the run's error", func(err error, _ bool) failure { return classify(err) })
+	return f
 }
 
 // readSafely is the one place the core reads an error app code made, and
@@ -270,7 +291,7 @@ func givesBack(fault error) bool {
 // inside read. When one panics, read runs again with plain set, on a plain
 // error that carries the panic, and that error stands in for err: the try or
 // the body fails once with it under its policy, the After runs once with it,
-// and no record is left running (design 4.6). With plain set, read calls no
+// and no record is left running. With plain set, read calls no
 // app code: the error has no methods of the app's, and a policy's DelayFor is
 // skipped.
 func readSafely[T any](err error, where string, read func(err error, plain bool) T) (out T, used error) {
@@ -316,7 +337,7 @@ func probeError(err error) {
 	_ = undecoded{err}.withoutValue()
 	_ = codecFailure(err)
 	_ = asStoreError(err)
-	_ = faultEnd(err)
+	_ = classify(err)
 	_, _ = snoozeDelay(err)
 	_, _ = isUnsent(err), isDefinite(err)
 	_ = wrapsCall(err, "")

@@ -111,12 +111,10 @@ func (p *pass) endedAs(out journal.PassResult, as journal.PassEnd, err error) jo
 func (p *pass) stoppedAt(out journal.PassResult, fault error) journal.PassResult {
 	res, _ := readSafely(fault, "in the run's error", func(err error, _ bool) journal.PassResult {
 		res := out
-		res.End = faultEnd(err)
+		f := classify(err)
+		res.End, res.NeedsKey = f.end, f.needsKey
 		if res.End == journal.PassFailed && p.flowCall != "" {
 			res.Anchor = p.anchor(err)
-		}
-		if res.End == journal.PassLost {
-			res.NeedsKey = missingKeys(err)
 		}
 		res.Err, res.Saved = err, p.save(err)
 		return res
@@ -150,7 +148,7 @@ func (p *pass) returned(out journal.PassResult, plain []byte) journal.PassResult
 	if err != nil {
 		switch ie := p.interrupted(); {
 		case ie != nil:
-			return p.endedAs(out, faultEnd(ie), ie)
+			return p.endedAs(out, classifyFault(ie).end, ie)
 		case p.flowCall == "": // the job's work is done, and its result is not kept
 			return p.jobFailed(out, unsealedError(err))
 		case isGiveBack(err): // every call is saved: the next pass only returns again

@@ -122,7 +122,7 @@ func (p *pass) waitOrGrace(done <-chan struct{}) {
 	case <-p.base.Done():
 	}
 	f := p.fault.Load()
-	if p.base.Err() != nil || f != nil && givesBack(*f) {
+	if p.base.Err() != nil || f != nil && classifyFault(*f).waits {
 		tick := time.NewTicker(5 * time.Millisecond)
 		defer tick.Stop()
 		for p.inflight.Load() > 0 {
