@@ -21,6 +21,13 @@
 //     [Relay.Start] runs it in the background. Call [Relay.Notify] after a commit, or
 //     the entry waits for the next poll, a second at most by default.
 //
+// The host must keep its runs durably (package sqlstore, not memory): the entry is
+// deleted once the host has accepted the start, and from then on only the host knows
+// of the run.
+//
+// An entry holds its input as plain JSON, also when the host's codec encrypts
+// (package codec), and a dead entry holds it until it is requeued.
+//
 // Any number of relays, in any number of processes, may share one table. Each entry is
 // leased to one relay at a time, by the database's clock and not by theirs. An entry of
 // a flow that no relay has a Target for stays in the table.

@@ -13,6 +13,10 @@
 //
 // # What stays readable
 //
+// The input of a schedule is sealed only in the runs it starts: its own row has it
+// as plain JSON. So has an entry of an outbox (package sqlstore/outbox), until its
+// run is started, and for as long as the entry is dead.
+//
 // Error texts and registered error values are saved as they are. So are the
 // names of flows, actions, signals and calls, run ids and run keys, labels,
 // times and statuses: a store finds runs by them. Never build a run key from an
