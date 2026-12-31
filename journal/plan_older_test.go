@@ -239,6 +239,8 @@ func TestAPlanNamesWhatAnOlderAttemptDid(t *testing.T) {
 // notes on the children that start again look into the new one only: so the plan has a line
 // about the child left behind, also for one item of a Spawn, and for a call of a child.
 func TestAPlanNamesAChildThatWasReplaced(t *testing.T) {
+	const left = " of attempt 1 left child r_old behind (charge#0 stands): "
+	const goesOn = "with the input it had there it goes on with that child"
 	const again = "made again it starts a new child, which does that a second time"
 	old := View{Run: "r_old", Key: "i/part~hA#0", Status: RunFailed, Generation: 1, Attempt: 1, Records: []Record{does("charge#0", "o/charge", keyed)}}
 	now := View{Run: "r_new", Key: "i/part~hA#0~d1", Status: RunFailed, Generation: 1, Attempt: 1}
@@ -284,14 +286,14 @@ func TestAPlanNamesAChildThatWasReplaced(t *testing.T) {
 		from string
 		want string // "": no note
 	}{
-		"a call":                             {byCall, "part#0", "part#0 of attempt 1 left child r_old behind (charge#0 stands): " + again},
-		"an item":                            {bySpawn, "part#0", "part#0/aaaa#0 of attempt 1 left child r_old behind (charge#0 stands): " + again},
-		"a call of a child":                  {above, "mid#0", "child mid#0: part#0 of attempt 1 left child r_old behind (charge#0 stands): " + again},
-		"with another input":                 {changed, "part#0", "left child r_old behind (charge#0 stands): with the input it had there it goes on with that child"},
+		"a call":                             {byCall, "part#0", "part#0" + left + again},
+		"an item":                            {bySpawn, "part#0", "part#0/aaaa#0" + left + again},
+		"a call of a child":                  {above, "mid#0", "child mid#0: part#0" + left + again},
+		"with another input":                 {changed, "part#0", "part#0" + left + goesOn},
 		"the same child":                     {same, "part#0", ""},
-		"a call that is kept":                {byCall, "next#0", "part#0 of attempt 1 left child r_old behind (charge#0 stands): this reset does not make that call again"},
-		"an item that the newest list lacks": {fewer, "part#0", "part#0/aaaa#0 of attempt 1 left child r_old behind (charge#0 stands): with the input it had there"},
-		"such an item in a child":            {aboveFewer, "mid#0", "child mid#0: part#0/aaaa#0 of attempt 1 left child r_old behind (charge#0 stands): with the input it had there"},
+		"a call that is kept":                {byCall, "next#0", "part#0" + left + "this reset does not make that call again"},
+		"an item that the newest list lacks": {fewer, "part#0", "part#0/aaaa#0" + left + goesOn},
+		"such an item in a child":            {aboveFewer, "mid#0", "child mid#0: part#0/aaaa#0" + left + goesOn},
 	} {
 		if c.from == "next#0" {
 			c.v.Records = append(slices.Clone(c.v.Records), rec(3, "next#0", StatusFailed, keyed, attempt(2)))
