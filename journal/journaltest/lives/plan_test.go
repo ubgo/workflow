@@ -731,8 +731,13 @@ func (st *planStory) isCurrent(parent, v journal.View) bool {
 	return false
 }
 
-// someStories is how many stories of a table are played without WF_STORIES=all.
-const someStories = 200
+// Without WF_STORIES=all a big table plays some stories, picked at random and the same each
+// time. With it every story is played, but for two resets of a charge below a child or an
+// item of the order: there are too many of those, so they stay a random sample.
+const (
+	someStories = 200
+	manyStories = 3000
+)
 
 // Whoever charged and whatever came after it: the plan of a reset names each charge that
 // stands and that the reset makes a second time, or puts another beside.
@@ -748,12 +753,17 @@ func TestAPlanNamesEachChargeThatIsMadeAgain(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/keyed=%v/generations=%d/resets=%d", place, c.keyed, c.gens, c.resets), func(t *testing.T) {
 				t.Parallel()
 				var some *rand.Rand
-				if os.Getenv("WF_STORIES") != "all" && (c.resets > 1 || c.gens > 1) {
+				all, most := os.Getenv("WF_STORIES") == "all", someStories
+				deep := place == inGrand || place == inGrandItem || place == inItemsKid
+				if all {
+					most = manyStories
+				}
+				if !all && (c.resets > 1 || c.gens > 1) || deep && c.resets > 1 {
 					some = rand.New(rand.NewSource(1))
 				}
 				played, wrong, count := 0, map[string]int{}, map[string]int{}
 				shortest := map[string]string{}
-				for want := []int{}; want != nil && (some == nil || played < someStories); played++ {
+				for want := []int{}; want != nil && (some == nil || played < most); played++ {
 					st := &planStory{want: want, any: some, place: place, keyed: c.keyed, gens: c.gens, small: c.resets > 1,
 						table: &runTable{runs: map[journal.RunID][]byte{}}, size: map[string]int{}, starts: map[string]int{}}
 					if st.play(c.resets); st.alone {
@@ -771,7 +781,7 @@ func TestAPlanNamesEachChargeThatIsMadeAgain(t *testing.T) {
 					}
 				}
 				t.Logf("%d stories: %v", played, count)
-				if deep := place == inGrand || place == inGrandItem; count["child reset alone"] == 0 && deep {
+				if count["child reset alone"] == 0 && deep && place != inItemsKid {
 					t.Error("no child was reset by itself: the table has no replaced call inside a child")
 				}
 				if count["made again"] == 0 {
