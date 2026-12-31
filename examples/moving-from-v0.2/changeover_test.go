@@ -103,21 +103,10 @@ func TestChangeOver(t *testing.T) {
 // of it.
 func oldShop(t *testing.T, dir, program string) func(args ...string) string {
 	t.Helper()
-	work, err := filepath.Abs("../../legacy/go.work")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(work); err != nil {
-		t.Skip("the v0.2 library is not in this tree")
-	}
-	src, err := filepath.Abs("testdata/" + program + "/main.go")
-	if err != nil {
-		t.Fatal(err)
-	}
 	bin := filepath.Join(dir, program)
-	build := exec.Command("go", "build", "-o", bin, src)
-	build.Dir = filepath.Join(filepath.Dir(work), "examples") // the module that has a SQLite driver
-	build.Env = append(os.Environ(), "GOWORK="+work)
+	build := exec.Command("go", "build", "-o", bin, "./"+program)
+	build.Dir = "testdata" // a module of its own, on the last release of v0.2
+	build.Env = append(os.Environ(), "GOWORK=off")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}

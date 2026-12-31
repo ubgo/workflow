@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -36,15 +35,8 @@ func TestRun(t *testing.T) {
 
 // The app before the move runs on the v0.2 library and prints the same.
 func TestV02PrintsTheSame(t *testing.T) {
-	old, err := filepath.Abs("testdata/v02/main.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command("go", "run", old)
-	cmd.Dir = "../../legacy"
-	if _, err := os.Stat(filepath.Join(cmd.Dir, "go.mod")); err != nil {
-		t.Skip("the v0.2 library is not in this tree")
-	}
+	cmd := exec.Command("go", "run", "./v02")
+	cmd.Dir = "testdata" // a module of its own, on the last release of v0.2
 	cmd.Env = append(os.Environ(), "GOWORK=off")
 	out, err := cmd.CombinedOutput()
 	if err != nil || string(out) != want(t) {
