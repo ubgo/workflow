@@ -1,4 +1,4 @@
-package undo_test
+package lives_test
 
 import (
 	"context"
