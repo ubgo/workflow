@@ -23,14 +23,30 @@ func TestADrainedStepKeepsItsLease(t *testing.T) {
 	backendtest.TakeBack(t, memory.New())
 }
 
+func TestBackendConformanceWithGroupEnds(t *testing.T) {
+	backendtest.Suite(t, backendtest.Harness{New: func(t *testing.T, c clock.Clock) backend.Backend {
+		return memory.New(memory.WithClock(c), memory.WithGroupEnds())
+	}})
+}
+
 // onMemory runs the suites on the journal store a memory Backend wraps.
 func onMemory() journaltest.Harness {
 	return journaltest.Harness{New: func(*testing.T) journal.InlineStore { return memory.New().Inline() }}
 }
 
+// The suites again with a group's ends kept apart (journal.GroupTx), the
+// path a SQL backend takes (design 6.13).
+func onGroupEnds() journaltest.Harness {
+	return journaltest.Harness{New: func(*testing.T) journal.InlineStore { return memory.New(memory.WithGroupEnds()).Inline() }}
+}
+
 func TestFlowsOnBackendStore(t *testing.T)    { journaltest.FlowSuite(t, onMemory()) }
 func TestJournalOnBackendStore(t *testing.T)  { journaltest.JournalSuite(t, onMemory()) }
 func TestInteractOnBackendStore(t *testing.T) { journaltest.InteractSuite(t, onMemory()) }
+
+func TestFlowsWithGroupEnds(t *testing.T)    { journaltest.FlowSuite(t, onGroupEnds()) }
+func TestJournalWithGroupEnds(t *testing.T)  { journaltest.JournalSuite(t, onGroupEnds()) }
+func TestInteractWithGroupEnds(t *testing.T) { journaltest.InteractSuite(t, onGroupEnds()) }
 
 // A story whose pass dies after a reset needs the store to forget the holds
 // of the dead process, as the reference store does (seed found 2026-12-28).
