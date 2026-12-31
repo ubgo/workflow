@@ -78,7 +78,7 @@ func decodeDef(b []byte) (workflow.ScheduleDef, error) {
 }
 
 // schedCols are the columns scanSched reads, in this order.
-const schedCols = "def, hash, revision, next_at, paused, last_tick, last_run, flow, name"
+const schedCols = "def, hash, revision, next_at, paused, last_tick, last_run, writes, flow, name"
 
 // scanSched reads a row of schedCols. Of def it sets the flow, the name and the
 // revision, which have columns of their own; the caller decodes the rest, so a def
@@ -88,7 +88,7 @@ func scanSched(sc scanner) (r backend.ScheduleRow, def []byte, err error) {
 		next, paused, tick int64
 		last               sql.NullString
 	)
-	if err := sc.Scan(&def, &r.Hash, &r.Def.Revision, &next, &paused, &tick, &last, &r.Def.Flow, &r.Def.Name); err != nil {
+	if err := sc.Scan(&def, &r.Hash, &r.Def.Revision, &next, &paused, &tick, &last, &r.Writes, &r.Def.Flow, &r.Def.Name); err != nil {
 		return r, nil, err
 	}
 	r.Next = fromNanos(next)
@@ -124,7 +124,7 @@ func (x *sqlTx) insertSched(r backend.ScheduleRow) error {
 		return err
 	}
 	q := "INSERT INTO {schedules} (" + schedCols + `)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 	_, err = x.exec(q, args...)
 	return err
 }
@@ -136,7 +136,7 @@ func (x *sqlTx) updateSched(r backend.ScheduleRow) error {
 		return err
 	}
 	q := `UPDATE {schedules}
-		SET def = ?, hash = ?, revision = ?, next_at = ?, paused = ?, last_tick = ?, last_run = ?
+		SET def = ?, hash = ?, revision = ?, next_at = ?, paused = ?, last_tick = ?, last_run = ?, writes = ?
 		WHERE flow = ? AND name = ?`
 	_, err = x.exec(q, args...)
 	return err
@@ -156,6 +156,7 @@ func schedArgs(r backend.ScheduleRow) ([]any, error) {
 		boolInt(r.Paused),
 		nanos(r.LastTick),
 		orNull(string(r.LastRun)),
+		r.Writes,
 		r.Def.Flow,
 		r.Def.Name,
 	}, nil
@@ -174,6 +175,10 @@ func (b *Backend) PutSchedule(ctx context.Context, row backend.ScheduleRow, byOp
 		now, err := x.now()
 		if err != nil {
 			return err
+		}
+		row.Writes = 1
+		if old != nil {
+			row.Writes = old.Writes + 1
 		}
 		if old != nil && !old.Next.IsZero() && !old.Next.After(now) {
 			row.Next = old.Next // due: the tick is still to fire, or to be passed over by its misfire policy
@@ -311,17 +316,17 @@ func (b *Backend) execSched(ctx context.Context, q string, args ...any) (n int64
 	return n, err
 }
 
-// Advance implements backend.Scheduler: it moves the next fire time from prev to
-// next in one statement, and reports whether prev was still the one stored. Of
-// several workers that saw the same tick, one gets true.
-func (b *Backend) Advance(ctx context.Context, flow, name string, prev, next, tick time.Time, run workflow.RunID) (bool, error) {
-	q := "UPDATE {schedules} SET next_at = ? WHERE flow = ? AND name = ? AND next_at = ?"
-	args := []any{nanos(next), flow, name, nanos(prev)}
+// Advance implements backend.Scheduler: it moves the next fire time from that of
+// seen to next in one statement, and reports whether the row was still as seen. Of
+// several workers that saw the same tick, one gets true, and none when PutSchedule
+// wrote the row since.
+func (b *Backend) Advance(ctx context.Context, seen backend.ScheduleRow, next, tick time.Time, run workflow.RunID) (bool, error) {
+	const asSeen = " WHERE flow = ? AND name = ? AND next_at = ? AND writes = ?"
+	row := []any{seen.Def.Flow, seen.Def.Name, nanos(seen.Next), seen.Writes}
+	q, args := "UPDATE {schedules} SET next_at = ?"+asSeen, append([]any{nanos(next)}, row...)
 	if !tick.IsZero() {
-		q = `UPDATE {schedules}
-			SET next_at = ?, last_tick = ?, last_run = ?
-			WHERE flow = ? AND name = ? AND next_at = ?`
-		args = []any{nanos(next), nanos(tick), orNull(string(run)), flow, name, nanos(prev)}
+		q = "UPDATE {schedules} SET next_at = ?, last_tick = ?, last_run = ?" + asSeen
+		args = append([]any{nanos(next), nanos(tick), orNull(string(run))}, row...)
 	}
 	n, err := b.execSched(ctx, q, args...)
 	return n == 1, err

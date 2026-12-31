@@ -79,7 +79,7 @@ type on struct {
 	prune       func(ctx context.Context, req backend.PruneRequest) (int, error)
 	putSchedule func(ctx context.Context, row backend.ScheduleRow, byOperator bool) error
 	fire        func(ctx context.Context, n int) ([]backend.ScheduleRow, error)
-	advance     func(ctx context.Context, flow, name string, prev, next, tick time.Time, run workflow.RunID) (bool, error)
+	advance     func(ctx context.Context, seen backend.ScheduleRow, next, tick time.Time, run workflow.RunID) (bool, error)
 }
 
 // faulty is a memory backend with one fault.

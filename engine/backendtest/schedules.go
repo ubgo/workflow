@@ -22,6 +22,7 @@ var scheduleCases = []testCase{
 	{"schedules/advance-is-compare-and-set", schedulesAdvance},
 	{"schedules/advance-records-the-tick", schedulesTick},
 	{"schedules/a-due-row-keeps-its-time", schedulesKeepDue},
+	{"schedules/a-change-during-a-tick-counts", schedulesChangedDuringTick},
 	{"schedules/firedue-skips-paused-and-not-due", schedulesFireDue},
 	{"schedules/firedue-up-to-n", schedulesUpTo},
 	{"schedules/delete", schedulesDelete},
@@ -208,7 +209,7 @@ func schedulesAdvance(t *testing.T, h Harness) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			ok, err := sc.Advance(f.ctx, "sc", "nightly", due[0].Next, next.Add(time.Minute), next, "r_tick")
+			ok, err := sc.Advance(f.ctx, due[0], next.Add(time.Minute), next, "r_tick")
 			if err != nil {
 				t.Error(err)
 			}
@@ -234,8 +235,9 @@ func schedulesTick(t *testing.T, h Harness) {
 	prev := f.now().Add(-time.Second).Truncate(time.Second)
 	next := prev.Add(time.Hour)
 	f.noErr("put schedule", sc.PutSchedule(f.ctx, namedSched("hourly", prev), false))
+	seen := f.schedule()
 	for i, run := range []workflow.RunID{"r_first", "r_second"} {
-		ok, err := sc.Advance(f.ctx, "sf", "hourly", prev, next, prev, run)
+		ok, err := sc.Advance(f.ctx, seen, next, prev, run)
 		if err != nil || ok != (i == 0) {
 			t.Fatalf("caller %d of one tick: %v, %v", i+1, ok, err)
 		}
@@ -243,7 +245,8 @@ func schedulesTick(t *testing.T, h Harness) {
 			t.Fatalf("after the tick the schedule is %+v, want next %v, last tick %v, run r_first", r, next, prev)
 		}
 	}
-	if ok, err := sc.Advance(f.ctx, "sf", "missing", prev, next, prev, "r"); ok || err != nil {
+	seen.Def.Name = "missing"
+	if ok, err := sc.Advance(f.ctx, seen, next, prev, "r"); ok || err != nil {
 		t.Fatalf("advance of a schedule that is gone: %v, %v; want false", ok, err)
 	}
 }
@@ -261,12 +264,41 @@ func schedulesKeepDue(t *testing.T, h Harness) {
 			t.Fatalf("a due row replaced (operator %v): next %v, %q; want its due time %v and the new spec", op, r.Next, r.Def.Spec.Expr, missed)
 		}
 	}
-	if ok, err := sc.Advance(f.ctx, "sc", "nightly", missed, later, time.Time{}, ""); !ok || err != nil {
+	if ok, err := sc.Advance(f.ctx, f.schedule(), later, time.Time{}, ""); !ok || err != nil {
 		t.Fatalf("advance: %v, %v", ok, err)
 	}
 	f.noErr("replace", sc.PutSchedule(f.ctx, schedRow(3, "0 4 * * *", "h3", later.Add(time.Hour)), false))
 	if r := f.schedule(); !r.Next.Equal(later.Add(time.Hour)) {
 		t.Fatalf("a row not due kept its time %v", r.Next)
+	}
+}
+
+// schedulesChangedDuringTick: a worker that read a due schedule before somebody
+// changed it does not move it: its next time comes from the old definition. The
+// schedule stays due, and whoever reads it as it is now moves it.
+func schedulesChangedDuringTick(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	sc, tick, next := f.scheduler(), f.now().Add(-time.Second).Truncate(time.Second), f.now().Add(time.Hour).Truncate(time.Second)
+	f.noErr("declare", sc.PutSchedule(f.ctx, schedRow(1, "0 2 * * *", "h1", tick), false))
+	for rev, op := range map[int]bool{0: true, 2: false} {
+		seen := f.schedule()
+		f.noErr("change", sc.PutSchedule(f.ctx, schedRow(rev, "0 3 * * *", "h2", next), op))
+		if ok, err := sc.Advance(f.ctx, seen, next.Add(time.Minute), tick, "r_tick"); ok || err != nil {
+			t.Fatalf("advance of a schedule changed since it was read (operator %v): %v, %v; want false", op, ok, err)
+		}
+		if r := f.schedule(); !r.Next.Equal(tick) || !r.LastTick.IsZero() || r.LastRun != "" {
+			t.Fatalf("after the refused advance (operator %v) the schedule is %+v; want it as it was, due at %v", op, r, tick)
+		}
+	}
+	due, err := sc.FireDue(f.ctx, 10)
+	if err != nil || len(due) != 1 || due[0].Def.Spec.Expr != "0 3 * * *" {
+		t.Fatalf("FireDue: %+v, %v; want the changed schedule", due, err)
+	}
+	if ok, err := sc.Advance(f.ctx, due[0], next, tick, "r_tick"); !ok || err != nil {
+		t.Fatalf("advance of the changed schedule: %v, %v", ok, err)
+	}
+	if r := f.schedule(); !r.Next.Equal(next) || !r.LastTick.Equal(tick) {
+		t.Fatalf("after its tick the changed schedule is %+v, want next %v", r, next)
 	}
 }
 
@@ -340,7 +372,7 @@ func schedulesUpTo(t *testing.T, h Harness) {
 	left := []string{"a", "b", "c"}
 	for _, r := range first {
 		left = slices.DeleteFunc(left, func(n string) bool { return n == r.Def.Name })
-		if ok, err := sc.Advance(f.ctx, "sf", r.Def.Name, r.Next, f.now().Add(time.Hour), r.Next, "r_tick"); !ok || err != nil {
+		if ok, err := sc.Advance(f.ctx, r, f.now().Add(time.Hour), r.Next, "r_tick"); !ok || err != nil {
 			t.Fatalf("advance %s: %v, %v", r.Def.Name, ok, err)
 		}
 	}

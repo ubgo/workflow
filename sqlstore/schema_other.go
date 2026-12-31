@@ -156,8 +156,8 @@ func pausesTable() decl.Table {
 }
 
 // schedulesTable: one row is one schedule of a flow: its definition as JSON, the hash
-// and the revision of the code that wrote it last, when it fires next, and its last
-// tick.
+// and the revision of the code that wrote it last, when it fires next, its last tick,
+// and how many times its definition was written.
 func schedulesTable() decl.Table {
 	return decl.Table{
 		Stem: tblSchedules,
@@ -172,6 +172,7 @@ func schedulesTable() decl.Table {
 			decl.Col("paused", decl.Int),
 			decl.Col("last_tick", decl.Int),
 			decl.Null("last_run", decl.ID),
+			decl.Col("writes", decl.Int),
 		},
 		Key:     decl.Keys("flow", "name"),
 		Indexes: []decl.Index{decl.Ix("next_at")},

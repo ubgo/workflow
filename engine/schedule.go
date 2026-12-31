@@ -307,7 +307,7 @@ func (e *Engine) fireOne(ctx context.Context, sc backend.Scheduler, r backend.Sc
 		}
 		last, lastRun = t, id
 	}
-	return sc.Advance(ctx, r.Def.Flow, r.Def.Name, r.Next, next, last, lastRun)
+	return sc.Advance(ctx, r, next, last, lastRun)
 }
 
 // tickRefusal is a tick a start interceptor refused: it starts nothing.

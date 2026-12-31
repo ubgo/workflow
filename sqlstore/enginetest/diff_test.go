@@ -615,8 +615,8 @@ func (d *diff) schedule() {
 		if len(rows) == 1 {
 			r := rows[0]
 			d.note("advance schedule %s", r.Def.Name)
-			a, ea := d.mem.Advance(ctx, "a", r.Def.Name, r.Next, now.Add(time.Second), r.Next, "tick")
-			b, eb := d.sql.Advance(ctx, "a", r.Def.Name, r.Next, now.Add(time.Second), r.Next, "tick")
+			a, ea := d.mem.Advance(ctx, r, now.Add(time.Second), r.Next, "tick")
+			b, eb := d.sql.Advance(ctx, r, now.Add(time.Second), r.Next, "tick")
 			if d.same("advance", ea, eb) {
 				d.eq("advance", a, b)
 			}

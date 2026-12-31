@@ -439,7 +439,7 @@ func (d *day) schedules() {
 		return err
 	})
 	d.ask("Advance", func() error {
-		ok, err := be.Advance(ctx, "plan", "live", row.Next, row.Next.Add(2*time.Hour), row.Next, "r_tick")
+		ok, err := be.Advance(ctx, row, row.Next.Add(2*time.Hour), row.Next, "r_tick")
 		if err == nil && !ok {
 			err = errors.New("the schedule moved on without us")
 		}

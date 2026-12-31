@@ -136,9 +136,9 @@ func (b boundedScheduler) FireDue(ctx context.Context, n int) ([]backend.Schedul
 	return call(ctx, b.e, "FireDue", func(ctx context.Context) ([]backend.ScheduleRow, error) { return b.sc.FireDue(ctx, n) })
 }
 
-func (b boundedScheduler) Advance(ctx context.Context, flow, name string, prev, next, tick time.Time, run workflow.RunID) (bool, error) {
+func (b boundedScheduler) Advance(ctx context.Context, seen backend.ScheduleRow, next, tick time.Time, run workflow.RunID) (bool, error) {
 	return call(ctx, b.e, "Advance", func(ctx context.Context) (bool, error) {
-		return b.sc.Advance(ctx, flow, name, prev, next, tick, run)
+		return b.sc.Advance(ctx, seen, next, tick, run)
 	})
 }
 

@@ -160,11 +160,11 @@ func (w *faulty) rows(rows []backend.ScheduleRow, err error) ([]backend.Schedule
 	return rows, err
 }
 
-func (w *faulty) Advance(ctx context.Context, flow, name string, prev, next, tick time.Time, run workflow.RunID) (bool, error) {
+func (w *faulty) Advance(ctx context.Context, seen backend.ScheduleRow, next, tick time.Time, run workflow.RunID) (bool, error) {
 	if w.on.advance != nil {
-		return w.on.advance(ctx, flow, name, prev, next, tick, run)
+		return w.on.advance(ctx, seen, next, tick, run)
 	}
-	return w.Backend.Advance(ctx, flow, name, prev, next, tick, run)
+	return w.Backend.Advance(ctx, seen, next, tick, run)
 }
 
 func (w *faulty) Heartbeat(ctx context.Context, n backend.NodeInfo) error {

@@ -22,6 +22,10 @@ func (b *Backend) PutSchedule(_ context.Context, row backend.ScheduleRow, byOper
 	row = clone(row)
 	k := keyOf(row.Def.Flow, row.Def.Name)
 	old := b.sched[k]
+	row.Writes = 1
+	if old != nil {
+		row.Writes = old.Writes + 1
+	}
 	if old != nil && !old.Next.IsZero() && !old.Next.After(b.clock.Now()) {
 		row.Next = old.Next // due: the tick is still to fire, or to be passed over by its misfire policy
 	}
@@ -93,14 +97,14 @@ func (b *Backend) FireDue(_ context.Context, n int) ([]backend.ScheduleRow, erro
 	return b.schedules(due, backend.UpTo(n)), nil
 }
 
-// Advance implements backend.Scheduler: it moves a schedule's next fire time
-// from prev to next. false means that another caller moved it first, or that
-// it is gone.
-func (b *Backend) Advance(_ context.Context, flow, name string, prev, next, tick time.Time, run workflow.RunID) (bool, error) {
+// Advance implements backend.Scheduler: it moves a schedule's next fire time from
+// that of seen to next. false means that another caller moved it first, that
+// PutSchedule wrote it since, or that it is gone.
+func (b *Backend) Advance(_ context.Context, seen backend.ScheduleRow, next, tick time.Time, run workflow.RunID) (bool, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	r := b.sched[keyOf(flow, name)]
-	if r == nil || !r.Next.Equal(prev) {
+	r := b.sched[keyOf(seen.Def.Flow, seen.Def.Name)]
+	if r == nil || !r.Next.Equal(seen.Next) || r.Writes != seen.Writes {
 		return false, nil
 	}
 	r.Next = next

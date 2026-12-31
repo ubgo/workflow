@@ -56,6 +56,6 @@ CREATE INDEX "flowrun_pruned_status_prune_wait_ended_at_id" ON "flow_runs" ("pru
 
 CREATE INDEX "flowrun_old_gen_id" ON "flow_runs" ("old_gen", "id");
 
-CREATE TABLE "flow_schedules" ("flow" VARCHAR(191) NOT NULL, "name" VARCHAR(191) NOT NULL, "def" TEXT NOT NULL, "hash" TEXT NOT NULL, "revision" BIGINT NOT NULL, "next_at" BIGINT NOT NULL, "paused" BIGINT NOT NULL, "last_tick" BIGINT NOT NULL, "last_run" VARCHAR(64), PRIMARY KEY ("flow", "name"));
+CREATE TABLE "flow_schedules" ("flow" VARCHAR(191) NOT NULL, "name" VARCHAR(191) NOT NULL, "def" TEXT NOT NULL, "hash" TEXT NOT NULL, "revision" BIGINT NOT NULL, "next_at" BIGINT NOT NULL, "paused" BIGINT NOT NULL, "last_tick" BIGINT NOT NULL, "last_run" VARCHAR(64), "writes" BIGINT NOT NULL, PRIMARY KEY ("flow", "name"));
 
 CREATE INDEX "flowschedule_next_at" ON "flow_schedules" ("next_at");

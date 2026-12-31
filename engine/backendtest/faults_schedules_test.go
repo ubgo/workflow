@@ -23,19 +23,30 @@ var scheduleFaults = []fault{
 		}}
 	}},
 	{"every caller moves a schedule on", []string{"schedules/advance-is-compare-and-set", "schedules/advance-records-the-tick"}, func(b *memory.Backend) on {
-		return on{advance: func(ctx context.Context, flow, name string, _, next, tick time.Time, run workflow.RunID) (bool, error) {
+		return on{advance: func(ctx context.Context, seen backend.ScheduleRow, next, tick time.Time, run workflow.RunID) (bool, error) {
 			rows, _ := b.ListSchedules(ctx)
 			for _, r := range rows {
-				if r.Def.Flow == flow && r.Def.Name == name {
-					return b.Advance(ctx, flow, name, r.Next, next, tick, run)
+				if r.Def.Flow == seen.Def.Flow && r.Def.Name == seen.Def.Name {
+					return b.Advance(ctx, r, next, tick, run)
 				}
 			}
 			return false, nil
 		}}
 	}},
 	{"a schedule forgets its last tick", []string{"schedules/advance-records-the-tick"}, func(b *memory.Backend) on {
-		return on{advance: func(ctx context.Context, flow, name string, prev, next, _ time.Time, _ workflow.RunID) (bool, error) {
-			return b.Advance(ctx, flow, name, prev, next, time.Time{}, "")
+		return on{advance: func(ctx context.Context, seen backend.ScheduleRow, next, _ time.Time, _ workflow.RunID) (bool, error) {
+			return b.Advance(ctx, seen, next, time.Time{}, "")
+		}}
+	}},
+	{"a tick moves a schedule that was changed since", []string{"schedules/a-change-during-a-tick-counts"}, func(b *memory.Backend) on {
+		return on{advance: func(ctx context.Context, seen backend.ScheduleRow, next, tick time.Time, run workflow.RunID) (bool, error) {
+			rows, _ := b.ListSchedules(ctx)
+			for _, r := range rows {
+				if r.Def.Flow == seen.Def.Flow && r.Def.Name == seen.Def.Name {
+					seen.Writes = r.Writes
+				}
+			}
+			return b.Advance(ctx, seen, next, tick, run)
 		}}
 	}},
 	{"a replaced schedule forgets the tick it owes", []string{"schedules/a-due-row-keeps-its-time"}, func(b *memory.Backend) on {

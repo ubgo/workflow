@@ -75,9 +75,9 @@ func (b *Backend) CancelMatching(ctx context.Context, q backend.RunQuery) (int, 
 	return b.Backend.CancelMatching(ctx, q)
 }
 
-func (b *Backend) Advance(ctx context.Context, flow, name string, prev, next, tick time.Time, run workflow.RunID) (bool, error) {
+func (b *Backend) Advance(ctx context.Context, seen backend.ScheduleRow, next, tick time.Time, run workflow.RunID) (bool, error) {
 	defer changed()
-	return b.Backend.Advance(ctx, flow, name, prev, next, tick, run)
+	return b.Backend.Advance(ctx, seen, next, tick, run)
 }
 
 // looks is a backend that counts the claims that begin: a worker's looks for
@@ -277,11 +277,11 @@ func (h *hooked) FireDue(ctx context.Context, n int) ([]backend.ScheduleRow, err
 	return h.Backend.FireDue(ctx, n)
 }
 
-func (h *hooked) Advance(ctx context.Context, flow, name string, prev, next, tick time.Time, run workflow.RunID) (bool, error) {
+func (h *hooked) Advance(ctx context.Context, seen backend.ScheduleRow, next, tick time.Time, run workflow.RunID) (bool, error) {
 	if err := h.ask(ctx, "Advance"); err != nil {
 		return false, err
 	}
-	return h.Backend.Advance(ctx, flow, name, prev, next, tick, run)
+	return h.Backend.Advance(ctx, seen, next, tick, run)
 }
 
 func (h *hooked) Heartbeat(ctx context.Context, n backend.NodeInfo) error {

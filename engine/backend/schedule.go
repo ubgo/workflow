@@ -17,6 +17,9 @@ type ScheduleRow struct {
 	Paused   bool                 // it starts nothing for now
 	LastTick time.Time            // the last tick that was due; zero: none yet
 	LastRun  workflow.RunID       // the run of that tick; "": it started none
+	// Writes is how many times PutSchedule wrote the row. The backend counts it and
+	// reads none from its caller.
+	Writes int64
 }
 
 // Scheduler is the interface of CapSchedules: it saves schedules and says which
@@ -33,7 +36,8 @@ type Scheduler interface {
 	// also at 0.
 	//
 	// A schedule that is due at the time of the write keeps its Next, so that a
-	// tick missed during a deploy still follows the misfire policy.
+	// tick missed during a deploy still follows the misfire policy. Each write raises
+	// ScheduleRow.Writes.
 	PutSchedule(ctx context.Context, row ScheduleRow, byOperator bool) error
 	// DeleteSchedule removes a schedule. It returns ErrNotFound when there is none.
 	DeleteSchedule(ctx context.Context, flow, name string) error
@@ -44,11 +48,13 @@ type Scheduler interface {
 	// not paused. It changes nothing: Advance does. One it cannot read is logged
 	// and passed over, and takes the place of no other.
 	FireDue(ctx context.Context, n int) ([]ScheduleRow, error)
-	// Advance moves the Next of a schedule from prev to next and saves the tick
-	// and its run; a zero tick keeps the last one. It returns false and changes
-	// nothing when Next is not prev any more, since another worker was first, or
-	// when the schedule is gone.
-	Advance(ctx context.Context, flow, name string, prev, next time.Time, tick time.Time, run workflow.RunID) (bool, error)
+	// Advance moves the Next of a schedule to next and saves the tick and its run; a
+	// zero tick keeps the last one. seen is the row as FireDue returned it. Advance
+	// returns false and changes nothing when the schedule is gone, when its Next is
+	// not that of seen any more, since another worker was first, or when its Writes is
+	// not: somebody changed the schedule meanwhile, and next was worked out from its
+	// old times. It is still due then, and the next FireDue returns it as changed.
+	Advance(ctx context.Context, seen ScheduleRow, next, tick time.Time, run workflow.RunID) (bool, error)
 	// SetSchedulePaused pauses a schedule (paused true) or ends the pause. Next
 	// stays as it is. It returns ErrNotFound when there is no such schedule.
 	SetSchedulePaused(ctx context.Context, flow, name string, paused bool) error
