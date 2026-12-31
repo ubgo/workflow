@@ -56,6 +56,7 @@ func New(be backend.Backend, opts ...Option) *Engine {
 	if o.node == "" {
 		o.node = "node-" + journal.NewInstanceID()
 	}
+	o.codec = boundCodec(o.codec, o.lease)
 	return &Engine{be: be, opt: o, wake: newWaker(), rest: time.After}
 }
 

@@ -159,18 +159,20 @@ func (e *Engine) interceptChild(ctx context.Context, nr *backend.NewRun, input [
 	}
 	req := madeRequest(nr, input)
 	req.Parent = parent
-	reached, err := e.interceptMade(ctx, nr, req, func(context.Context) (workflow.RunID, error) { return nr.ID, nil })
+	bctx, cancel := e.bounded(ctx)
+	defer cancel()
+	reached, err := e.interceptMade(bctx, nr, req, func(context.Context) (workflow.RunID, error) { return nr.ID, nil })
 	if err == nil && !reached {
 		err = fmt.Errorf("%w: a StartInterceptor returned without calling next for a child of %s", workflow.ErrMisuse, parent.ID)
 	}
-	return err
+	return outOfTime(ctx, bctx, err)
 }
 
 // refuses reports whether an interceptor's error is its no to a child, which
-// then never starts: a panic, a stopped pass and an interceptor that broke its
-// contract (ErrMisuse) are not.
+// then never starts: a panic, a stopped pass, an answer after its time and an
+// interceptor that broke its contract (ErrMisuse) are not.
 func refuses(ctx context.Context, err error) bool {
-	return ctx.Err() == nil && !errors.Is(err, errPanicked) && !errors.Is(err, workflow.ErrMisuse)
+	return ctx.Err() == nil && !errors.Is(err, errPanicked) && !errors.Is(err, errOutOfTime) && !errors.Is(err, workflow.ErrMisuse)
 }
 
 // child is one child as the backend writes it.

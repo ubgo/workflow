@@ -31,9 +31,11 @@ type CodecInfo struct {
 }
 
 // Codec turns values into saved bytes and back. JSON is the default; an
-// encrypting codec wraps another. The ctx carries the call's deadline, so a
-// codec that asks a key service is bounded. Passes that run side by side use
-// one Codec, so it must be safe for that.
+// encrypting codec wraps another. A codec that asks a key service hands on the
+// ctx it is given: in the engine it ends one lease after the call began at the
+// latest (engine.Lease). RunInline has no lease and sets no time, but for the
+// Timeout of the call that is worked on, so there such a codec sets its own. Passes that
+// run side by side use one Codec, so it must be safe for that.
 //
 // An error that is Temporary, or a MissingKeyError, says that a later try or
 // another host may do it. Any other error is final.

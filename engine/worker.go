@@ -28,12 +28,12 @@ type Worker struct {
 	scheds []workflow.ScheduleDef
 	state  workerState
 	passes sync.WaitGroup
-	rounds sync.WaitGroup // of housekeeping, one at a time
+	rounds sync.WaitGroup // of housekeeping and of schedules, one of each at a time
 	freed  *waker         // a pass ended, so a slot is free
 	looped *waker         // a loop step ended, or the loop parked (Idle)
 	stop   context.CancelCauseFunc
-	beaten time.Time // when the loop last sent a heartbeat; its own
-	stuck  int       // schedules whose tick failed in the last step; the loop's own
+	beaten time.Time      // when the loop last sent a heartbeat; its own
+	stuck  []scheduleName // whose tick failed, the one that waits longest first; the schedule round's own
 }
 
 type workerState struct {
@@ -42,9 +42,11 @@ type workerState struct {
 	running           int
 	claiming          int    // claims in flight: their runs are not counted in running yet
 	quiet             bool   // the last step found nothing, with no pass running and no error (Idle)
-	failed            error  // of the last step's claim and schedule ticks
+	failed            error  // of the last step's claim
 	parked            bool   // the loop waits for a wake, a free slot or its poll (Idle)
 	keeping           bool   // a round of housekeeping is under way
+	firing, fireAgain bool   // a round of schedules is under way, and another was asked for
+	unfired           error  // of the last round of schedules
 	sawWake, sawFreed uint64 // the changes there were when the last step began
 }
 
@@ -215,14 +217,14 @@ func (w *Worker) Drain(ctx context.Context) error {
 	return ctx.Err()
 }
 
-// waitPasses returns once no pass runs and no claim is in flight, or when ctx
-// ends. It reads the counts under the lock rather than waiting on passes: a
+// waitPasses returns once no pass runs, no claim is in flight and no schedule
+// fires, or when ctx ends. It reads the counts under the lock rather than waiting on passes: a
 // claim in flight may still add to passes, and a WaitGroup must not gain a
 // pass from zero while someone waits on it.
 func (w *Worker) waitPasses(ctx context.Context) {
 	for {
 		w.mu.Lock()
-		idle := w.state.running == 0 && w.state.claiming == 0
+		idle := w.state.running == 0 && w.state.claiming == 0 && !w.state.firing
 		freed, looped := w.freed.changed(), w.looped.changed()
 		w.mu.Unlock()
 		if idle {

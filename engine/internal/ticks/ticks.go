@@ -76,12 +76,26 @@ func newest(s cron.Schedule, loc *time.Location, tick, now time.Time) time.Time 
 	}
 }
 
+// Check returns ErrMisuse for a schedule whose expression cannot be read.
+func Check(d workflow.ScheduleDef) error {
+	_, err := parse(d)
+	return err
+}
+
+func parse(d workflow.ScheduleDef) (cron.Schedule, error) {
+	s, err := cron.Parse(d.Spec.Expr)
+	if err != nil {
+		return nil, fmt.Errorf("%w: schedule %s: %w", workflow.ErrMisuse, d.Name, err)
+	}
+	return s, nil
+}
+
 // Row is a declaration as the backend keeps it, its next fire time the first
 // tick after now.
 func Row(d workflow.ScheduleDef, now time.Time) (backend.ScheduleRow, error) {
-	s, err := cron.Parse(d.Spec.Expr)
+	s, err := parse(d)
 	if err != nil {
-		return backend.ScheduleRow{}, fmt.Errorf("%w: schedule %s: %w", workflow.ErrMisuse, d.Name, err)
+		return backend.ScheduleRow{}, err
 	}
 	return backend.ScheduleRow{Def: d, Hash: declHash(d), Next: s.Next(now, zone(d.Spec))}, nil
 }

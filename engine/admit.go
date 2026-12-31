@@ -178,6 +178,8 @@ func (u unopened) Unwrap() error { return u.error }
 // caps asks MaxOf for each key with its prefix. An error or an invalid
 // Limit leaves the key out, so its stored cap stays.
 func (w *Worker) caps(ctx context.Context, keys []journal.LimitKey) map[string]backend.Limit {
+	ctx, cancel := w.e.bounded(ctx) // for all keys together
+	defer cancel()
 	out := map[string]backend.Limit{}
 	for _, k := range keys {
 		for _, m := range w.opt.maxOf {
@@ -213,6 +215,8 @@ func (w *Worker) outside(ctx context.Context, keys []journal.LimitKey) (map[stri
 	if w.opt.outside == nil {
 		return nil, nil
 	}
+	ctx, cancel := w.e.bounded(ctx) // for all keys together
+	defer cancel()
 	out := map[string]int{}
 	for _, k := range keys {
 		n, err := w.opt.outside(ctx, k.Key)

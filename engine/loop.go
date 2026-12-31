@@ -126,8 +126,8 @@ func (w *Worker) begin(ctx context.Context) error {
 	return err
 }
 
-// step is one turn of the loop: claim what fits the free slots, fire due
-// schedules. It reports whether it found work, so the loop looks again at
+// step is one turn of the loop: claim what fits the free slots, and ask for a round
+// of the due schedules. It reports whether it found work, so the loop looks again at
 // once.
 func (w *Worker) step(ctx context.Context) (found bool) {
 	defer w.e.recovered("loop step", nil) // a panic finds nothing: the loop waits a poll
@@ -140,22 +140,17 @@ func (w *Worker) step(ctx context.Context) (found bool) {
 	if err == nil {
 		w.beat(ctx)
 	}
-	fired := 0
-	if !w.e.opt.noScheduler {
-		var ferr error
-		fired, ferr = w.fireDue(ctx)
-		err = errors.Join(err, ferr)
-	}
-	if n > 0 || ended || fired > 0 {
+	w.fireSchedules(ctx) // after the claim, which says what this worker serves
+	if n > 0 || ended {
 		w.e.moves.Add(1)
 	}
 	w.mu.Lock()
 	w.state.failed = err
-	w.state.quiet = n == 0 && !ended && fired == 0 && err == nil && idle
+	w.state.quiet = n == 0 && !ended && err == nil && idle
 	full := w.state.running >= w.opt.slots
 	w.mu.Unlock()
 	w.looped.notify()
-	return (n > 0 || ended || fired > 0) && !full
+	return (n > 0 || ended) && !full
 }
 
 // claim takes due runs for the free slots and starts a pass for each. ended

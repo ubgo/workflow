@@ -9,6 +9,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/internal/hostkit"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -19,7 +20,8 @@ import (
 // a panic while a run is held gives the run back after the give-back delay
 // and is logged (a panic in a hook the host called itself, such as a
 // StartInterceptor in Start, is raised to that caller); a call that hangs is
-// bounded by the lease when it honours its ctx; a second entry of an
+// bounded by one lease when it honours its ctx (what has no ctx cannot be, and its
+// docs say so); a second entry of an
 // interceptor's next finds the first's result. Every such call in a worker
 // goroutine goes through guard or bounded, and a loop over runs or schedules guards
 // each of them on its own, so one that panics never stops those behind it.
@@ -145,4 +147,85 @@ func (b boundedScheduler) Advance(ctx context.Context, seen backend.ScheduleRow,
 
 func (b boundedScheduler) SetSchedulePaused(ctx context.Context, flow, name string, paused bool) error {
 	return b.e.backend(ctx, "SetSchedulePaused", func(ctx context.Context) error { return b.sc.SetSchedulePaused(ctx, flow, name, paused) })
+}
+
+// boundCodec is the codec the engine calls: each call has the time of one lease, also
+// where the caller has none, as a pass that seals what already happened. A call whose
+// time ran out is a deadline, whatever the codec says of it, so the run is given back
+// and tried later. The JSON of every host waits for nobody and stays as it is.
+func boundCodec(c journal.Codec, lease time.Duration) journal.Codec {
+	if c == hostkit.JSON {
+		return c
+	}
+	b := boundedCodec{c, lease}
+	hasher, hashes := c.(journal.KeyHasher)
+	holder, holds := c.(journal.KeyHolder)
+	switch h := (boundedHasher{hasher, lease}); {
+	case hashes && holds:
+		return struct {
+			boundedCodec
+			boundedHasher
+			journal.KeyHolder
+		}{b, h, holder}
+	case hashes:
+		return struct {
+			boundedCodec
+			boundedHasher
+		}{b, h}
+	case holds:
+		return struct {
+			boundedCodec
+			journal.KeyHolder
+		}{b, holder}
+	}
+	return b
+}
+
+type boundedCodec struct {
+	c     journal.Codec
+	lease time.Duration
+}
+
+func (b boundedCodec) Name() string { return b.c.Name() }
+
+func (b boundedCodec) Marshal(ctx context.Context, info journal.CodecInfo, v any) (out []byte, err error) {
+	err = within(ctx, b.lease, func(ctx context.Context) (err error) { out, err = b.c.Marshal(ctx, info, v); return err })
+	return out, err
+}
+
+func (b boundedCodec) Unmarshal(ctx context.Context, info journal.CodecInfo, p []byte, v any) error {
+	return within(ctx, b.lease, func(ctx context.Context) error { return b.c.Unmarshal(ctx, info, p, v) })
+}
+
+type boundedHasher struct {
+	h     journal.KeyHasher
+	lease time.Duration
+}
+
+func (b boundedHasher) KeyHashID() string { return b.h.KeyHashID() }
+
+func (b boundedHasher) KeyHash(ctx context.Context, keyID string, p []byte) (out []byte, err error) {
+	err = within(ctx, b.lease, func(ctx context.Context) (err error) { out, err = b.h.KeyHash(ctx, keyID, p); return err })
+	return out, err
+}
+
+// within calls fn, code of the app, with the time d. An error after that time matches
+// errOutOfTime, unless ctx itself had ended.
+func within(ctx context.Context, d time.Duration, fn func(context.Context) error) error {
+	bctx, cancel := context.WithTimeout(ctx, d)
+	defer cancel()
+	return outOfTime(ctx, bctx, fn(bctx))
+}
+
+// errOutOfTime is code of the app that used up its time. It is a deadline, so a pass
+// that hears it is given back.
+var errOutOfTime = fmt.Errorf("engine: code of the app used up its time, which is one lease: %w", context.DeadlineExceeded)
+
+// outOfTime is err of a call that had bctx, marked when the time of the call was over
+// and ctx, which the call was made with, goes on.
+func outOfTime(ctx, bctx context.Context, err error) error {
+	if err == nil || bctx.Err() == nil || ctx.Err() != nil {
+		return err
+	}
+	return fmt.Errorf("%w: %w", errOutOfTime, err)
 }

@@ -62,7 +62,8 @@ func Clock(c clock.Clock) Option {
 // way to the backend and back. Use it to encrypt them (codec.Encrypted). Without
 // it they are saved as JSON. Every process that runs or reads these runs needs
 // the same codec: a run whose codec or key a worker does not have waits for a
-// worker that has it. nil keeps JSON.
+// worker that has it. Each call of the codec has the time of one Lease at most, which
+// its ctx tells it; then the run is given back and tried again. nil keeps JSON.
 func Codec(c workflow.Codec) Option {
 	return optionFunc(func(o *options) {
 		if c != nil {
@@ -86,7 +87,8 @@ func CheckGoroutines() Option { return optionFunc(func(o *options) { o.checkGoro
 // Observe adds a function that is called after each saved record and each change
 // of a run's status. Use it for metrics, logs and live pages. Several observers
 // all get every notice, in the order they were added. It runs in the goroutine
-// that made the change, so it must be quick. A panic in it is logged and changes
+// that made the change, so it must be quick: nothing can end it, and one that blocks
+// stops the worker. A panic in it is logged and changes
 // no run, but one at the notice that a run starts gives that run back, to be
 // tried again after GiveBackDelay. A start in the app's transaction (StartTx, Tx)
 // gives no notice that the run was created, since the transaction may still be
@@ -103,7 +105,8 @@ func Observe(f workflow.Observer) Option {
 // runs (Do and Run), not of one whose result is already saved. Use it for traces
 // and timings: a Before may add values to the ctx of the try. The first Before
 // runs first, and its After last. A hook cannot refuse or change a call. A panic
-// in it is logged and nothing else happens.
+// in it is logged and nothing else happens. Nothing ends a hook that blocks: it holds
+// its run and the slot, so give what it asks for a time of its own.
 func Hook(h ...workflow.Hooks) Option {
 	return optionFunc(func(o *options) { o.hooks = append(o.hooks, h...) })
 }
@@ -113,9 +116,10 @@ func Hook(h ...workflow.Hooks) Option {
 // hold for all starts: refuse some, or add labels or a source. The first one is
 // the outermost. An error it returns refuses the start: a child that is refused
 // fails the call that asked for it, and a tick starts nothing. A panic refuses
-// nothing: a pass that starts a child is given back, and a tick is tried again. It
-// must call next to go ahead, and next creates the run once however often it is
-// called. For a child or a tick it can change only labels, source, queue and
+// nothing: a pass that starts a child is given back, and a tick is tried again. The
+// same happens when the function has no answer within one Lease: its ctx ends then, but
+// for a Start, where it is the caller's. It must call next to go ahead, and next
+// creates the run once however often it is called. For a child or a tick it can change only labels, source, queue and
 // priority. A nil function is skipped.
 func InterceptStart(fns ...workflow.StartInterceptor) Option {
 	return optionFunc(func(o *options) {
@@ -163,7 +167,8 @@ func History(records int, bytes int64) Option {
 
 // Logger sets where the engine writes its own log lines: failed claims and
 // renewals, runs that no worker can run, panics in hooks. Without it they go to
-// [slog.Default], as New finds it. nil discards them.
+// [slog.Default], as New finds it. nil discards them. A line is written in the middle
+// of the work, so a handler that blocks stops the worker.
 func Logger(l *slog.Logger) Option {
 	return optionFunc(func(o *options) {
 		if l == nil {
@@ -295,8 +300,8 @@ func Needs(caps ...backend.Capability) WorkerOption {
 // MaxOf lets the app decide how many runs may hold a limit at once, such as from
 // a setting per customer. fn is asked for each limit key that starts with prefix
 // whenever a run is about to be let in, so it must be quick. Its answer replaces
-// the maximum given in LimitBy. When it fails, or returns a Limit that is not
-// valid, the last known maximum stays and the log says so. Of several MaxOf the
+// the maximum given in LimitBy. When it fails, has no answer within one Lease, or returns
+// a Limit that is not valid, the last known maximum stays and the log says so. Of several MaxOf the
 // first one whose prefix fits a key answers for it, alone, so give the longer
 // prefix first. A nil fn is skipped.
 func MaxOf(prefix string, fn func(ctx context.Context, key string) (backend.Limit, error)) WorkerOption {
@@ -310,7 +315,8 @@ func MaxOf(prefix string, fn func(ctx context.Context, key string) (backend.Limi
 // HeldOutside counts what else uses a limit besides the runs of this engine,
 // such as a script that calls the same API. fn returns how many slots of a limit
 // key are in use outside, and they count as taken each time a run is about to be
-// let in, so it must be quick. When it fails, no run with that key is let in. A
+// let in, so it must be quick. When it fails, or has no answer within one Lease, no run
+// with that key is let in. A
 // worker has one such function: of several HeldOutside the last one counts, so
 // count everything in it. A nil fn is skipped.
 func HeldOutside(fn func(ctx context.Context, key string) (int, error)) WorkerOption {

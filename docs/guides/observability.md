@@ -48,7 +48,7 @@ func (w watchers) options() []engine.Option {
 
 Nothing here is global. You give `otel` your providers and `sentry` your hub, the ones your app has already. Without a provider it makes nothing.
 
-An observer is called while a run is worked on, so it must be quick. `sentry` and `recorder` therefore only note what they hear. The slow part runs beside it, in three loops that you start once:
+An observer is called while a run is worked on, so it must be quick. Nothing can end it, so one that blocks stops the worker. `sentry` and `recorder` therefore only note what they hear. The slow part runs beside it, in three loops that you start once:
 
 <!-- snippet: examples/observability/main.go#run -->
 ```go

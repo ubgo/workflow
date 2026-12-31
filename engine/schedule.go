@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/cron"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/engine/internal/ticks"
 	"github.com/ubgo/workflow/internal/hostkit"
@@ -145,8 +144,8 @@ func (e *Engine) checkSchedule(d workflow.ScheduleDef) error {
 	case d.Spec.Loc == time.Local:
 		return fmt.Errorf("%w: schedule %s: time.Local is another zone on another machine: load one by name with cron.LoadZone", workflow.ErrMisuse, d.Name)
 	}
-	if _, err := cron.Parse(d.Spec.Expr); err != nil {
-		return fmt.Errorf("%w: schedule %s: %w", workflow.ErrMisuse, d.Name, err)
+	if err := ticks.Check(d); err != nil {
+		return err
 	}
 	if _, err := backend.ZoneOf(d.Spec.Loc).Location(); err != nil { // it could be saved, and not read again
 		return fmt.Errorf("%w: schedule %s: %w", workflow.ErrMisuse, d.Name, err)
@@ -256,8 +255,8 @@ func (e *Engine) TriggerSchedule(ctx context.Context, flow, name string) (workfl
 	return workflow.RunRef{}, fmt.Errorf("%w: schedule %s of flow %s", workflow.ErrNotFound, name, flow)
 }
 
-// fireBatch is how many due schedules one loop step reads, and how many ticks of
-// one schedule it starts at most; the rest come at the next step.
+// fireBatch is how many due schedules are read at one time, and how many ticks of
+// one schedule are started then at most; the rest come right after.
 const fireBatch = 32
 
 // misfireGrace is how late a tick may fire and still count as on time, so that Skip
@@ -268,45 +267,104 @@ const misfireGrace = time.Minute
 
 func (e *Engine) misfireGrace() time.Duration { return max(misfireGrace, 2*e.opt.poll) }
 
+// fireSchedules asks for a round that fires the due schedules. A tick calls code of
+// the app and waits for the locks of others, so the round has a goroutine of its own,
+// and claims and heartbeats never wait for it. There is one at a time: a round asked for
+// while one is under way follows it, since that one may have looked before the
+// change that woke the loop.
+func (w *Worker) fireSchedules(ctx context.Context) {
+	if w.e.opt.noScheduler || ctx.Err() != nil {
+		return
+	}
+	sc, err := w.e.scheduler()
+	if err != nil {
+		return // no schedules here
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.state.firing {
+		w.state.fireAgain = true
+		return
+	}
+	w.state.firing = true
+	w.rounds.Add(1)
+	go w.scheduleRounds(ctx, sc)
+}
+
+// scheduleRounds fires what is due until nothing more is found and nobody asked for
+// another look, or ctx ends.
+func (w *Worker) scheduleRounds(ctx context.Context, sc backend.Scheduler) {
+	defer w.rounds.Done()
+	for goesOn := true; goesOn; {
+		var more bool
+		var failed error
+		err := guard("the due schedules", func() error { more, failed = w.fireDue(ctx, sc); return nil })
+		if err != nil {
+			w.e.logf(slog.LevelError, "a call panicked; the worker lives on", "where", "schedules", "err", err)
+			failed = err
+		}
+		if more {
+			w.e.moves.Add(1) // before the round is over: an Idle looks once more
+		}
+		w.mu.Lock()
+		goesOn = (more || w.state.fireAgain) && ctx.Err() == nil
+		w.state.firing, w.state.fireAgain, w.state.unfired = goesOn, false, failed
+		w.looped.notify() // an Idle and a Drain wait for it
+		w.mu.Unlock()
+	}
+}
+
+// scheduleName names one schedule.
+type scheduleName struct{ flow, name string }
+
 // fireDue starts the runs of due schedule ticks: for each tick, its run
 // first, under the tick key, then the compare-and-set on the next fire time.
 // A crash between the two leaves the time where it was; the next caller
 // finds the run made. A schedule whose tick failed, or panicked in the codec, is
-// tried again at the next step, and the others fire all the same. It returns
-// how many schedules it moved, and what failed that the next step may do.
-func (w *Worker) fireDue(ctx context.Context) (n int, failed error) {
-	sc, err := w.e.scheduler()
-	if err != nil {
-		return 0, nil // no schedules here
-	}
+// tried again at the next round, behind all others, and those fire all the same. A
+// tick that used up its time ends the round, so what became due meanwhile
+// waits for one such tick at most. more says that there may be more to do at once: a
+// schedule moved, or the round ended before the turn of one that did not fail
+// before. failed is what a later round may do.
+func (w *Worker) fireDue(ctx context.Context, sc backend.Scheduler) (more bool, failed error) {
 	// a schedule whose tick failed stays due and is listed again: ask for that
 	// many more, so the others still get their turn
-	rows, err := sc.FireDue(ctx, fireBatch+w.stuck)
+	rows, err := sc.FireDue(ctx, fireBatch+len(w.stuck))
 	if err != nil {
 		if ctx.Err() == nil {
 			w.e.logf(slog.LevelWarn, "fire due schedules failed", "err", err)
 		}
-		return 0, err
+		return false, err
 	}
-	w.stuck = 0
-	for _, r := range rows {
+	turn := func(r backend.ScheduleRow) int { return slices.Index(w.stuck, scheduleName{r.Def.Flow, r.Def.Name}) }
+	slices.SortStableFunc(rows, func(a, b backend.ScheduleRow) int { return turn(a) - turn(b) }) // -1: it did not fail
+	var left, again []scheduleName                                                               // failed before and had no turn, and failed now
+	for i, r := range rows {
 		var moved bool
 		err := guard("a schedule tick", func() (err error) { moved, err = w.e.fireOne(ctx, sc, r); return err })
 		if err != nil {
-			w.stuck++
+			again = append(again, scheduleName{r.Def.Flow, r.Def.Name})
 			if !errors.Is(err, workflow.ErrUnsupported) { // that one waits for a deploy, as a run nobody serves does
 				failed = errors.Join(failed, err)
 			}
 			if ctx.Err() == nil {
 				w.e.logf(slog.LevelWarn, "schedule tick failed; it is tried again", "flow", r.Def.Flow, "schedule", r.Def.Name, "err", err)
 			}
-			continue
 		}
-		if moved {
-			n++
+		more = more || moved
+		if errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil { // the rest has its turn in the next round, before this one
+			rest := rows[i+1:]
+			more = more || len(rest) > 0 && turn(rest[0]) < 0
+			for _, r := range rest {
+				if turn(r) >= 0 {
+					left = append(left, scheduleName{r.Def.Flow, r.Def.Name})
+				}
+			}
+			break
 		}
 	}
-	return n, failed
+	w.stuck = append(left, again...)
+	return more, failed
 }
 
 // fireOne fires the ticks of one due schedule its misfire policy picks and
@@ -323,7 +381,7 @@ func (e *Engine) fireOne(ctx context.Context, sc backend.Scheduler, r backend.Sc
 	var last time.Time
 	var lastRun workflow.RunID
 	for _, t := range due {
-		id, _, err := e.startTick(ctx, r.Def, t)
+		id, err := e.fireTick(ctx, r.Def, t)
 		var refused *tickRefusal
 		if errors.As(err, &refused) { // a tick that starts nothing, as a skipped one
 			e.logf(slog.LevelInfo, "schedule tick refused by a start interceptor", "flow", r.Def.Flow, "schedule", r.Def.Name, "tick", t, "err", refused.err)
@@ -335,6 +393,15 @@ func (e *Engine) fireOne(ctx context.Context, sc backend.Scheduler, r backend.Sc
 		last, lastRun = t, id
 	}
 	return sc.Advance(ctx, r, next, last, lastRun)
+}
+
+// fireTick is startTick in the time of one tick: the interceptors, the codec and the
+// writes have one lease together, so none of them holds up the other schedules for long.
+func (e *Engine) fireTick(ctx context.Context, d workflow.ScheduleDef, t time.Time) (workflow.RunID, error) {
+	tctx, cancel := e.bounded(ctx)
+	defer cancel()
+	id, _, err := e.startTick(tctx, d, t)
+	return id, outOfTime(ctx, tctx, err)
 }
 
 // tickRefusal is a tick a start interceptor refused: it starts nothing.
@@ -351,9 +418,9 @@ func (r *tickRefusal) Unwrap() error { return r.err }
 // interceptors read the library's origin, and what they may change is the
 // run's labels, source, queue and priority, as for a child. A refusal, or an
 // interceptor that returns without calling next, is a *tickRefusal. A panic before
-// next, and an error of an interceptor that was stopped with its worker, are none:
-// the tick is tried again. Once next is entered the tick's own result counts,
-// whatever the interceptor returns after it.
+// next is none, and neither is what an interceptor answered after ctx had ended, by its
+// time or with its worker: the tick is tried again. Once next is entered the tick's own
+// result counts, whatever the interceptor returns after it.
 func (e *Engine) startTick(ctx context.Context, d workflow.ScheduleDef, t time.Time) (id workflow.RunID, existing bool, err error) {
 	nr, err := e.tickRun(ctx, d, t)
 	if err != nil {
@@ -374,8 +441,10 @@ func (e *Engine) startTick(ctx context.Context, d workflow.ScheduleDef, t time.T
 		return "", false, err // it says what panicked
 	case reached:
 		return id, existing, made
-	case errors.Is(err, errPanicked), err != nil && ctx.Err() != nil:
+	case errors.Is(err, errPanicked):
 		return "", false, err
+	case ctx.Err() != nil: // no answer in time, whatever it says
+		return "", false, cmp.Or(err, ctx.Err())
 	case err == nil:
 		err = fmt.Errorf("%w: a StartInterceptor returned without calling next for a tick of %s", workflow.ErrMisuse, d.Name)
 	}
@@ -434,7 +503,7 @@ func (e *Engine) createTick(ctx context.Context, d workflow.ScheduleDef, t time.
 }
 
 // skippedTick is a SkipIfRunning tick whose slot is full. The run that holds
-// it may be this tick's own, created before a crash stopped the step ahead of
+// it may be this tick's own, created before a crash stopped the round ahead of
 // Advance: then that run is the tick's, and Advance records it.
 func (e *Engine) skippedTick(ctx context.Context, d workflow.ScheduleDef, t time.Time, key string) (workflow.RunID, bool, error) {
 	row, err := call(ctx, e, "Get", func(ctx context.Context) (backend.RunRow, error) {

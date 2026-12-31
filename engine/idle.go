@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
@@ -42,15 +43,16 @@ func (w *Worker) idle(ctx context.Context) (saw uint64, err error) {
 		looped := w.looped.changed() // with the state, so it closes at the next change and at none before
 		s := w.state
 		wakes := w.e.wake.count()
+		failed := cmp.Or(s.failed, s.unfired)
 		parked := s.parked && s.sawWake == wakes && s.sawFreed == w.freed.count()
 		w.mu.Unlock()
 		switch {
 		case s.ended: // a worker whose Start returned has nothing to wait for
 			return wakes, nil
-		case parked && s.quiet && !s.keeping:
+		case parked && s.quiet && !s.keeping && !s.firing && s.unfired == nil:
 			return wakes, nil
-		case parked && s.quiet: // the end of the round tells
-		case parked && s.running == 0 && s.failed != nil: // on a fake clock no poll comes
+		case parked && (s.firing || s.quiet && s.keeping): // the end of the round tells
+		case parked && s.running == 0 && failed != nil: // on a fake clock no poll comes
 			select {
 			case <-ctx.Done(): // the error is made below
 			case <-looped: // something else woke the loop
@@ -66,8 +68,8 @@ func (w *Worker) idle(ctx context.Context) (saw uint64, err error) {
 			switch {
 			case !s.started:
 				return 0, fmt.Errorf("%w: the worker was not started", context.Cause(ctx))
-			case s.failed != nil:
-				return 0, fmt.Errorf("%w: the worker's last look for work failed: %w", context.Cause(ctx), s.failed)
+			case failed != nil:
+				return 0, fmt.Errorf("%w: the worker's last look for work failed: %w", context.Cause(ctx), failed)
 			}
 			return 0, context.Cause(ctx)
 		case <-looped:
