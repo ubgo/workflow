@@ -125,7 +125,7 @@ func newPlanner(v View, req ResetRequest, read ReadRun) (*planner, error) {
 	}
 	p.named = v.callsByKey()
 	var err error
-	if p.next, err = v.newKeys(p.named, req); err != nil {
+	if p.next, err = v.newKeys(p.named, req, job); err != nil {
 		return nil, err
 	}
 	p.raise = maps.Clone(p.next)
@@ -133,7 +133,7 @@ func newPlanner(v View, req ResetRequest, read ReadRun) (*planner, error) {
 		p.raise[BodyKey(v.Instance)] = true
 	}
 	for _, r := range p.calls {
-		if p.runsAgain(r) && r.Kind == KindDo && r.Declined() && r.Request != "" {
+		if r.raisesFrom(p.from.Seq) {
 			p.raise[r.Request] = true
 		}
 	}
@@ -237,8 +237,9 @@ func (p *planner) run(out *ResetPlan) (resetSteps, error) {
 
 // newKeys are the identities that NextKey gives a new key. A Run has a new one at
 // every reset, and a compensation that is done or may be never gets one: it would
-// be a second refund.
-func (v View) newKeys(byKey map[string]Record, req ResetRequest) (map[string]bool, error) {
+// be a second refund. job says that the reset starts the body of a plain job again,
+// whichever word it starts from.
+func (v View) newKeys(byKey map[string]Record, req ResetRequest, job bool) (map[string]bool, error) {
 	out, back := map[string]bool{}, v.ofGeneration(v.Instance)
 	undoes := v.Parent.isUndoing()
 	for _, k := range req.NextKey {
@@ -247,7 +248,7 @@ func (v View) newKeys(byKey map[string]Record, req ResetRequest) (map[string]boo
 			return nil, fmt.Errorf("%w: NextKey names %s, which is done or may be, in a run that gives something back: a new key would give it back a second time",
 				ErrMisuse, k)
 		}
-		if k == FromBody && req.From == FromBody {
+		if k == FromBody && job {
 			out[BodyKey(v.Instance)] = true
 			continue
 		}
@@ -263,6 +264,9 @@ func (v View) newKeys(byKey map[string]Record, req ResetRequest) (map[string]boo
 		switch {
 		case r.Kind == KindSpawn:
 			links := v.childrenOf(r)
+			if !one && len(links) == 0 {
+				return nil, fmt.Errorf("%w: NextKey names %s, which started no child: there is no key to change", ErrMisuse, k)
+			}
 			if !one {
 				for _, l := range links {
 					out[l.Identity] = true

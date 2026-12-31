@@ -51,6 +51,11 @@ const InteractSeedEnv = "WORKFLOWTEST_INTERACT_SEED"
 //
 // Half of the refunds name the order and not the charge, so a refund of a new
 // charge under the key of the old one would give nothing back.
+//
+// It searches for as long as InteractEnv says, two seconds without it. A search of
+// more than a thousand rounds fails when one kind of story never came up; a shorter
+// one only logs how often each did, so the search that counts for a release is that
+// of an hour.
 func InteractSuite(t *testing.T, h Harness) {
 	d := 2 * time.Second
 	if v := os.Getenv(InteractEnv); v != "" {

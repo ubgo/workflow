@@ -105,10 +105,14 @@ func OnTimeout[R any](d time.Duration, fn func(ctx Ctx) (R, error)) Case[R] {
 	return Case[R]{timeout: d, run: func(ctx Ctx, _ any) (R, error) { return fn(ctx) }}
 }
 
+// timeoutCase stands for an OnTimeout in the identity of a Select. No signal can
+// have the name, since validID refuses a "~".
+const timeoutCase = "~timeout"
+
 // Select waits for the first of several signals, of different types if need
 // be, and runs its case. It is one saved decision, so every later pass runs
 // the same case; the signals that lost stay kept. Its identity is the list of
-// its signals, in order.
+// its signals, in order, and whether it has an OnTimeout.
 func Select[R any](ctx Ctx, id string, cases ...Case[R]) (R, error) {
 	var zero R
 	var sources []source
@@ -137,7 +141,7 @@ func Select[R any](ctx Ctx, id string, cases ...Case[R]) (R, error) {
 		return zero, misuse(ctx, fmt.Errorf("%w: Select %s waits for no signal", ErrMisuse, id))
 	}
 	if onTimeout != nil {
-		what = append(what, "timeout")
+		what = append(what, timeoutCase)
 	}
 	took, err := awaitSignal(ctx, call{id: id, kind: journal.KindSelect, what: strings.Join(what, " | ")}, sources, set)
 	switch {

@@ -251,49 +251,58 @@ func (b goingBack) resetFrom(r Record) (*ResetRequest, error) {
 	return &ResetRequest{From: r.Key, KeepDone: b.keepDone, DropSignals: b.dropSignals}, nil
 }
 
+// startedBy is the call of the run above that waits for this run's end.
+type startedBy struct {
+	run  View
+	call Record
+	at   Address
+}
+
+// callAbove is the call that started v, when it can still take v's end; nil when
+// nobody will: there is no run above, it is gone or cancelled, or it made the call
+// anew since.
+func (v View) callAbove(read ReadRun) (*startedBy, error) {
+	if v.Parent == nil || read == nil {
+		return nil, nil
+	}
+	up, err := read(v.Parent.Run)
+	if errors.Is(err, ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	a, ok := ParseAddress(v.Parent.Address)
+	call := up.stretches()[0].record(a.Key)
+	if up.Status == RunCancelled || !ok || a.Instance != up.Instance || call.Attempt != a.Attempt {
+		return nil, nil
+	}
+	return &startedBy{run: up, call: call, at: a}, nil
+}
+
 // endTaken reports whether the run above v took v's end, so v is not reset or
 // resumed alone. Whether it took the end of an item of a Spawn is known only when
 // that is asked: unless is then the run above.
 func (v View) endTaken(read ReadRun) (taken bool, unless RunID, err error) {
-	if v.Parent == nil || read == nil {
-		return false, "", nil
-	}
-	up, err := read(v.Parent.Run)
-	if errors.Is(err, ErrNotFound) {
-		return false, "", nil
-	}
-	if err != nil {
-		return false, "", err
-	}
-	a, ok := ParseAddress(v.Parent.Address)
+	up, err := v.callAbove(read)
 	switch {
-	case up.Status == RunCancelled || !ok || a.Instance != up.Instance || up.stretches()[0].record(a.Key).Attempt != a.Attempt:
-		return false, "", nil
+	case err != nil || up == nil:
+		return false, "", err
 	case v.Parent.Size > 0:
-		return false, up.Run, nil
+		return false, up.run.Run, nil
 	}
-	return up.stretches()[0].record(a.Key).Finished(), "", nil
+	return up.call.Finished(), "", nil
 }
 
 // handedOver refuses a reset of a child alone when the run above it took its end,
 // as takeBack does in the write. A group whose every item ended was taken as a
 // whole, since the signal that says so was sent.
 func (v View) handedOver(read ReadRun) error {
-	if v.Parent == nil || read == nil {
-		return nil
-	}
-	up, err := read(v.Parent.Run)
-	if errors.Is(err, ErrNotFound) {
-		return nil
-	}
-	if err != nil {
+	above, err := v.callAbove(read)
+	if err != nil || above == nil {
 		return err
 	}
-	a, ok := ParseAddress(v.Parent.Address)
-	call := up.stretches()[0].record(a.Key)
-	if up.Status == RunCancelled || !ok || a.Instance != up.Instance || call.Attempt != a.Attempt {
-		return nil // nobody will take the end
-	}
+	up, call, a := above.run, above.call, above.at
 	signal, kind := a.EndSignal(), "end"
 	if v.Parent.Size > 0 {
 		signal, kind = a.EndedSignal(), "ended"

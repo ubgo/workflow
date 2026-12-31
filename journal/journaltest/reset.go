@@ -451,7 +451,6 @@ func childIsResetAloneBeforeItsEndIsTaken(s *suite) {
 	s.equal("and nothing changed", s.view(failed).Status, journal.RunDone)
 }
 
-// resetSagas are resets of runs whose effects were compensated.
 // placedOrder charges, reserves and asks the courier; when a step fails it undoes
 // the steps before it, newest first.
 func (s *suite) placedOrder() workflow.Flow[string, string] {

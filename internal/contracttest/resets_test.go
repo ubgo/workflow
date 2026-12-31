@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/filestore"
@@ -432,5 +433,128 @@ func TestAMailLoopAfterAReset(t *testing.T) {
 	}
 	if got := fmt.Sprint(m.sent, m.asked); got != "map[alice:1 bob:1 carol:1] map[alice:2 bob:1 carol:2]" {
 		t.Fatalf("mails and requests: %s", got)
+	}
+}
+
+// failsAgain resets the run r of the store from a call, with these new keys, and
+// lets it fail once more.
+func failsAgain(t *testing.T, st journal.InlineStore, fl workflow.Flow[string, string], req journal.ResetRequest) journal.View {
+	t.Helper()
+	req.Now = time.Now()
+	b, err := st.Begin(bg, journal.BeginRequest{Run: "r", Operator: true, Now: req.Now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Reset(bg, "r", b.Lease, req); err != nil {
+		t.Fatal(err)
+	}
+	return failsOnce(t, st, fl)
+}
+
+func failsOnce(t *testing.T, st journal.InlineStore, fl workflow.Flow[string, string]) journal.View {
+	t.Helper()
+	if _, err := workflow.RunInline(bg, fl, "", workflow.Store(st), workflow.RunIDOf("r")); err == nil {
+		t.Fatal("the run did not fail")
+	}
+	v, err := st.View(bg, "r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+func noRun(journal.RunID) (journal.View, error) { return journal.View{}, journal.ErrNotFound }
+
+// An earlier attempt saved calls and the current one saved none, so a reset may
+// start from either word. Both take NextKey "~body".
+func TestNextKeyOfTheBodyFromEitherWord(t *testing.T) {
+	calls := true
+	fl := workflow.Define("job", func(ctx workflow.Ctx, _ string) (string, error) {
+		if calls {
+			if _, err := workflow.Run(ctx, "look", one, workflow.ReadOnly()); err != nil {
+				return "", err
+			}
+		}
+		return "", errors.New("no luck")
+	})
+	st := journal.NewMemoryJournal()
+	failsOnce(t, st, fl)
+	calls = false
+	v := failsAgain(t, st, fl, journal.ResetRequest{From: journal.FromStart})
+	for _, from := range []string{journal.FromBody, journal.FromStart} {
+		req := journal.ResetRequest{From: from, NextKey: []string{journal.FromBody}, Now: time.Now()}
+		plan, err := journal.PlanReset(v, req, nil)
+		if err != nil || len(plan.Raises) != 1 {
+			t.Errorf("from %s: raises %v, %v; want the key of the body", from, plan.Raises, err)
+		}
+	}
+}
+
+// A Spawn of an empty list has no key to change, and NextKey says so.
+func TestNextKeyOfASpawnWithoutChildren(t *testing.T) {
+	kid := workflow.Define("kid", func(workflow.Ctx, string) (string, error) { return "", nil })
+	fl := workflow.Define("parent", func(ctx workflow.Ctx, _ string) (string, error) {
+		if _, err := workflow.Spawn(ctx, "kids", kid, []string{}); err != nil {
+			return "", err
+		}
+		return "", errors.New("no luck")
+	})
+	v := failsOnce(t, journal.NewMemoryJournal(), fl)
+	_, err := journal.PlanReset(v, journal.ResetRequest{From: "kids#0", NextKey: []string{"kids#0"}, Now: time.Now()}, noRun)
+	if !errors.Is(err, workflow.ErrMisuse) || !strings.Contains(err.Error(), "started no child") {
+		t.Fatalf("NextKey of a Spawn with no child: %v, want ErrMisuse", err)
+	}
+}
+
+// A Select with an OnTimeout takes no signal that is named "timeout", and the plan
+// of a reset does not say that it would.
+func TestThePlanOfASelectAndASignalNamedTimeout(t *testing.T) {
+	approve, named := workflow.NewSignal[string]("approve"), workflow.NewSignal[string]("timeout")
+	fl := workflow.Define("order", func(ctx workflow.Ctx, _ string) (string, error) {
+		_, err := workflow.Select(ctx, "decide",
+			workflow.On(approve, func(_ workflow.Ctx, v string) (string, error) { return v, nil }),
+			workflow.OnTimeout(0, func(workflow.Ctx) (string, error) { return "late", nil }))
+		if err != nil {
+			return "", err
+		}
+		if _, err := workflow.Wait(ctx, "after", named, workflow.Timeout(time.Minute)); err != nil {
+			return "", err
+		}
+		return "", errors.New("no luck")
+	}, workflow.Accepts(approve, named))
+	st := journal.NewMemoryJournal()
+	x := workflow.Answers(func(context.Context, workflow.Waiting) ([]byte, error) { return []byte(`"x"`), nil })
+	if _, err := workflow.RunInline(bg, fl, "", workflow.Store(st), workflow.RunIDOf("r"), x); err == nil {
+		t.Fatal("the run did not fail")
+	}
+	v, err := st.View(bg, "r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := journal.PlanReset(v, journal.ResetRequest{From: "decide#0", Now: time.Now()}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Again) != 2 || plan.Again[0].Signal != "" || plan.Again[1].Signal == "" {
+		t.Fatalf("the plan gives the signal to the wrong call: %+v", plan.Again)
+	}
+}
+
+// The history tells under which key each try was sent: the same after a plain
+// reset, another after a NextKey.
+func TestSentKeyOfEachAttempt(t *testing.T) {
+	fl := workflow.Define("order", func(ctx workflow.Ctx, _ string) (string, error) {
+		if _, err := workflow.Do(ctx, "charge", echoAct[string]("card"), "o1"); err != nil {
+			return "", err
+		}
+		return "", errors.New("no luck")
+	})
+	st := journal.NewMemoryJournal()
+	failsOnce(t, st, fl)
+	failsAgain(t, st, fl, journal.ResetRequest{From: "charge#0"})
+	v := failsAgain(t, st, fl, journal.ResetRequest{From: "charge#0", NextKey: []string{"charge#0"}})
+	first, second := v.Past[0].SentKey(v.Past[0].Records[0]), v.Past[1].SentKey(v.Past[1].Records[0])
+	if third := v.SentKey(v.Records[0]); first == "" || first != second || third == second {
+		t.Fatalf("sent under %q, %q after a reset, %q after a NextKey: want one key, then another", first, second, third)
 	}
 }

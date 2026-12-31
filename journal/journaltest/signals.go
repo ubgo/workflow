@@ -75,7 +75,7 @@ func signalKeptBeforeTheWait(s *suite) {
 		}
 		return []byte(`"a"`), nil
 	}))
-	s.equal("output", len(out), 2)
+	s.equal("the one kept first is taken first", out, "ba")
 }
 
 func redeliveredSignalIsKeptOnce(s *suite) {
@@ -255,7 +255,7 @@ func selectTakesTheFirstSignal(s *suite) {
 	s.equal("cases run, one per pass", ran, 2)
 	s.equal("kept", len(s.view("r").Untaken()), 1)
 	s.equal("timeout", done(s, fl, "r2", ""), "late")
-	s.equal("identity", s.record("r2", "decide#0").Action, "approve | reject | timeout")
+	s.equal("identity", s.record("r2", "decide#0").Action, "approve | reject | ~timeout")
 }
 
 func payloadThatDoesNotDecodeStopsTheRun(s *suite) {

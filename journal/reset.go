@@ -112,12 +112,18 @@ func raise(st *RunState, identities []string) {
 	}
 }
 
+// raisesFrom reports whether a reset that makes the calls from seq on again gives
+// this one a new key: its last outcome was a definite no.
+func (r Record) raisesFrom(seq int64) bool {
+	return r.Seq >= seq && r.Kind == KindDo && r.Declined() && r.Request != ""
+}
+
 // declined are the identities of the current requests created at or after seq
 // whose last outcome was a definite no.
 func (st *RunState) declined(seq int64) []string {
 	var out []string
 	for _, c := range st.Calls {
-		if c.Record.Seq >= seq && c.Record.Kind == KindDo && c.Record.Declined() && c.Record.Request != "" {
+		if c.Record.raisesFrom(seq) {
 			out = append(out, c.Record.Request)
 		}
 	}

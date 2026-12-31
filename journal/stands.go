@@ -64,7 +64,7 @@ func (v View) Stands() []Stand {
 			x.Record, x.Done, x.GivenBack = r, r.Status == StatusDone, v.isGivenBack(r, s)
 			x.Reached = r.Request != "" && later[r.Request]
 			if r.hasMatchedKey() {
-				x.sent = s.keyOf(r)
+				x.sent = s.SentKey(r)
 			}
 			out = append(out, x)
 		}
@@ -105,7 +105,7 @@ type declinedKeys map[string]bool
 func (no declinedKeys) add(s Stretch) {
 	for _, r := range s.Records {
 		if r.hasMatchedKey() && r.Declined() {
-			no[s.keyOf(r)] = true
+			no[s.SentKey(r)] = true
 		}
 	}
 }
@@ -113,11 +113,22 @@ func (no declinedKeys) add(s Stretch) {
 // answers reports whether the key that a call of stretch s was sent under got a
 // definite no, in this stretch or later.
 func (no declinedKeys) answers(r Record, s Stretch) bool {
-	return r.hasMatchedKey() && no[s.keyOf(r)]
+	return r.hasMatchedKey() && no[s.SentKey(r)]
 }
 
-// keyOf is the key a call of the stretch was sent under.
-func (s Stretch) keyOf(r Record) string { return WithDecline(r.Request, s.Declines[r.Request]) }
+// SentKey is the idempotency key that a keyed call of the stretch was sent under:
+// its request, and how many definite answers or NextKeys had moved it to a new key by
+// then. Two calls with one key are one effect outside, and two keys are two. It is
+// "" for a call that sent none (Record.Request is empty), and says nothing of a call
+// that is not Keyed.
+func (s Stretch) SentKey(r Record) string { return sentKey(r, s.Declines) }
+
+// SentKey is Stretch.SentKey for a call of the current attempt, one of Records.
+func (v View) SentKey(r Record) string { return sentKey(r, v.Declines) }
+
+func sentKey(r Record, declines map[string]int) string {
+	return WithDecline(r.Request, declines[r.Request])
+}
 
 // reachedBodies are what later attempts did under each body key: what a trace
 // needs to count as made again.

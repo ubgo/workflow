@@ -6,6 +6,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Added
 
+- `journal`: `Stretch.SentKey` and `View.SentKey` give the key that a call was sent under, in an earlier attempt and in the current one.
 - `ReadOnlyAction`, `NoEffectAction` and `Secret` name the methods `ReadOnly`, `NoEffect` and `WorkflowSecret`, which the package already looked for. The package doc has a list of what a type can say of itself.
 - `journal.LeaseJudge`: what a `Journal` is too on a host whose leases end. The pass asks it before each action. It was a private interface, and a wrong method turned the check off in silence.
 - `engine`: a worker warns when runs of its flows are due and need a key its codec lacks, once for each flow and key until that is over, and `Engine.Lacked` lists such runs for an alert. Its answer is `Partial` when it stopped at a bound, as sqlstore does in a flow with more than 200 different priorities. Before, a run under a key no worker had waited for ever, and nothing said so. For a backend it is the ability `CapNeeds` with the interface `NeedLister`; one without it is not asked. No table changes.
@@ -75,6 +76,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Fixed
 
+- `NextKey` with `~body` is taken whichever of the two words the reset starts from. `NextKey` of a `Spawn` that started no child is refused with `ErrMisuse`; it did nothing, in silence. The plan of a reset no longer gives a signal named `timeout` to a `Select` with an `OnTimeout`: the call saves `~timeout` for it now.
 - A reset, and a parent that starts a child again, look at what the body of a child's later generation did. A child that continued as new and gave the money back in its body, without a saved call, could give it back twice after a reset.
 - The preview of a reset names the signal that a wait really takes: the oldest of all its cases, and each signal for one wait only.
 - The preview of a reset lists an effect of an older attempt with an unknown outcome also when a later attempt made the same call with another input, and says the attempt: `charge#0 of attempt 1`. It leaves out what a later attempt settled.
