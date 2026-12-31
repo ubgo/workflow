@@ -193,3 +193,17 @@ func TestACallIsFoundBesideAnEventWithItsKey(t *testing.T) {
 		t.Errorf("found a record of kind %s", r.Kind)
 	}
 }
+
+// The history is in order, the oldest first, also when an older attempt gets its part
+// after a later one, and an attempt that has a part gets no second one.
+func TestAPartOfTheHistoryHasItsPlace(t *testing.T) {
+	st := &RunState{}
+	for _, at := range [][2]int{{1, 1}, {2, 1}, {2, 3}, {1, 4}, {2, 2}, {1, 1}, {2, 3}, {2, 4}, {1, 3}} { // generation, attempt
+		if p := st.stretchFor("i", at[0], at[1]); p.Generation != at[0] || p.Attempt != at[1] {
+			t.Fatalf("asked for %v, got generation %d, attempt %d", at, p.Generation, p.Attempt)
+		}
+	}
+	if two := sameStretch(st); two != "" || len(st.Past) != 7 {
+		t.Errorf("%d parts, want 7: %s", len(st.Past), two)
+	}
+}

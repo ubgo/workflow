@@ -29,8 +29,14 @@ func endForAMovedCallIsHistory(s storeCase) {
 	s.equal("the child", s.view("k").Status, journal.RunCancelled)
 	v := s.view("p")
 	s.equal("kept", len(v.Records), 0)
-	last := v.Past[len(v.Past)-1]
-	s.equal("in the attempt that asked", fmt.Sprintf("%d %s", last.Attempt, last.Records[0].ID), "1 "+at.EndSignal())
+	s.equal("parts of the history", len(v.Past), 1)
+	ends := 0
+	for _, r := range v.Past[0].Records {
+		if r.ID == at.EndSignal() {
+			ends++
+		}
+	}
+	s.equal("in the attempt that asked, beside its call", fmt.Sprintf("attempt %d, %d end", v.Past[0].Attempt, ends), "attempt 1, 1 end")
 }
 
 func jobDeclinedDuringACancelHasANewKey(s storeCase) {
