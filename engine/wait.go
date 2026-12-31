@@ -38,6 +38,9 @@ func (e *Engine) Info(ctx context.Context, ref workflow.RunRef) (workflow.RunInf
 	info := infoOf(row) // who holds a full limit is limits.WaitOf's answer
 	if len(row.Progress) > 0 {
 		if info.Progress, err = e.openOutput(ctx, row, row.ProgressCodec, row.Progress); err != nil {
+			if ctx.Err() != nil {
+				return workflow.RunInfo{}, context.Cause(ctx)
+			}
 			e.logf(slog.LevelWarn, "the progress of a run does not open", "run", row.ID, "flow", row.Flow, "err", err)
 		}
 	}

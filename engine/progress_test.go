@@ -1,10 +1,13 @@
 package engine_test
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/codec"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/journal"
 )
@@ -78,5 +81,36 @@ func TestInfoWithoutTheKeyShowsNoProgress(t *testing.T) {
 	}
 	if s := r.log.String(); !strings.Contains(s, "the progress of a run does not open") || !strings.Contains(s, string(h.Ref().ID)) {
 		t.Errorf("the log says nothing of it:\n%s", s)
+	}
+}
+
+// stoppedOpening is a codec whose key service is still at work when the caller's
+// time is over.
+type stoppedOpening struct {
+	journal.Codec
+	stop context.CancelFunc
+}
+
+func (c stoppedOpening) Unmarshal(ctx context.Context, _ journal.CodecInfo, _ []byte, _ any) error {
+	c.stop()
+	return ctx.Err()
+}
+
+// An Info whose time is over while it opens the progress says so: a run without its
+// progress would look like one that published none.
+func TestInfoStoppedWhileItOpensTheProgress(t *testing.T) {
+	r := newRig(t)
+	goOn := workflow.NewSignal[string]("go")
+	fl := says(goOn)
+	r.worker(r.eng, defs(fl))
+	h, err := fl.Start(r.ctx, r.eng, in{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.eventually("the run to wait", func() bool { return r.status(h.Ref()) == journal.RunWaiting })
+	ctx, stop := context.WithCancel(r.ctx)
+	defer stop()
+	if i, err := r.engine(engine.Codec(stoppedOpening{codec.JSON(), stop})).Info(ctx, h.Ref()); !errors.Is(err, context.Canceled) {
+		t.Errorf("%+v, %v; want the error of the ctx", i, err)
 	}
 }
