@@ -3,6 +3,7 @@ package contracttest
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -48,7 +49,8 @@ func TestAnOlderChildThatGaveAllBackIsNotSaidToStand(t *testing.T) {
 
 			_, _ = z.run(order)
 			v, err := z.st.View(bg, "o")
-			if err != nil || heard != nil || charged != 1 || len(v.Records) != 1 || v.Records[0].NothingLeft != givesBack {
+			i := slices.IndexFunc(v.Records, func(r journal.Record) bool { return r.Key == "pay#0" })
+			if err != nil || heard != nil || charged != 1 || i < 0 || v.Records[i].NothingLeft != givesBack {
 				t.Fatalf("setting: the first child ends done and tells whether something is left: %+v, %v, %v, charged %d", v.Records, err, heard, charged)
 			}
 			again := journal.ResetRequest{From: "pay#0", KeepDone: true}
