@@ -33,6 +33,7 @@ type faulty struct {
 	how    misbehaviour
 	hit    atomic.Bool
 	armed  atomic.Bool // faults begin once the worker has started
+	renews toldCount   // the renewals asked for
 }
 
 // fault reports whether this call misbehaves, and does what fails, panics
@@ -59,6 +60,7 @@ func (f *faulty) Claim(ctx context.Context, req backend.ClaimRequest) ([]backend
 }
 
 func (f *faulty) Renew(ctx context.Context, run workflow.RunID, l journal.Lease, d time.Duration) (bool, error) {
+	f.renews.Add(1)
 	if err := f.fault(ctx, "Renew"); err != nil {
 		return false, err
 	}
@@ -119,11 +121,13 @@ func misbehave(t *testing.T, method string, how misbehaviour) {
 	var effects atomic.Int32
 	fl := workflow.Define("guard", func(ctx workflow.Ctx, v in) (out, error) {
 		return workflow.Run(ctx, "charge", func(c context.Context) (out, error) {
-			if method == "Renew" { // long enough for a renewal at lease/3
-				select {
-				case <-time.After(lease / 2):
-				case <-c.Done():
-					return out{}, c.Err()
+			if method == "Renew" { // the body lasts until its lease is renewed, and after a renewal that failed until the next one
+				from, more := be.renews.Load(), int64(1)
+				if !be.hit.Load() && how != hangs {
+					more = 2
+				}
+				if !within(c, waitMax, func() bool { return be.renews.Load() >= from+more }) {
+					return out{}, errors.Join(errors.New("no renewal came"), c.Err())
 				}
 			}
 			return out{N: int(effects.Add(1))}, nil

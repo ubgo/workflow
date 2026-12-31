@@ -256,10 +256,10 @@ func TestNoHeartbeatWithoutTheAbility(t *testing.T) {
 // A Renew that does not return when its ctx ends (a driver blocked in a socket
 // read or a COMMIT) must not keep the pass alive past the lease.
 func TestLeaseFenceWhileRenewIgnoresItsCtx(t *testing.T) {
-	const lease = 1500 * time.Millisecond
-	stuck := make(chan struct{})
-	r := newRig(t)
-	be := &renewer{Backend: r.be, fn: func(context.Context) error { <-stuck; return context.DeadlineExceeded }}
+	const lease = 30 * time.Second
+	stuck, renewing, finish := make(chan struct{}), make(chan struct{}, 9), make(chan struct{})
+	r := newFakeRig(t)
+	be := &renewer{Backend: r.be, fn: func(context.Context) error { renewing <- struct{}{}; <-stuck; return context.DeadlineExceeded }}
 	be.first.Store(true)
 	var running, entered toldCount
 	var most atomic.Int64
@@ -274,23 +274,31 @@ func TestLeaseFenceWhileRenewIgnoresItsCtx(t *testing.T) {
 			select { // an action that honours its ctx
 			case <-c.Done():
 				return out{}, c.Err()
-			case <-time.After(3 * lease):
+			case <-finish:
 				return out{N: 1}, nil
 			}
 		})
 	})
-	e1 := engine.New(be, engine.Poll(10*time.Millisecond), logTo(r.log), engine.Lease(lease))
+	e1 := engine.New(be, engine.Clock(r.fk), logTo(r.log), engine.Lease(lease))
 	r.worker(e1, defs(fl), engine.Slots(1))
 	h, err := fl.Start(r.ctx, e1, in{ID: "a"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	r.eventually("first pass", func() bool { return running.Load() == 1 })
-	r.worker(engine.New(r.be, engine.Poll(10*time.Millisecond), logTo(r.log), engine.Lease(lease)), defs(fl))
+	r.fk.Advance(lease / 3)
+	recv(t, renewing, "the renewal that hangs")
+	e2 := r.engine(engine.Lease(lease))
+	r.worker(e2, defs(fl))
+	r.fk.Advance(2*lease/3 - time.Millisecond) // just before the store lets another worker take the run
+	r.eventually("the first pass to be fenced", func() bool { return running.Load() == 0 })
+	r.fk.Advance(time.Second)
+	e2.Wake()
 	r.eventually("another worker's pass", func() bool { return entered.Load() == 2 })
 	n := most.Load()
 	close(stuck)
-	_, _ = h.Result(r.ctx)
+	close(finish)
+	r.eventually("the run done", func() bool { return r.status(h.Ref()) == journal.RunDone })
 	if n > 1 {
 		t.Fatalf("%d passes ran the action at once: the first was not fenced at its lease's end while its Renew hung", n)
 	}
@@ -358,7 +366,7 @@ func TestALatePassLeavesTheNextAttemptsChild(t *testing.T) {
 	})
 	opts := []engine.Option{engine.Poll(10 * time.Millisecond), logTo(r.log), engine.Lease(lease)}
 	e1 := engine.New(z, opts...)
-	r.worker(e1, defs(parent))
+	first := r.worker(e1, defs(parent))
 	e2 := engine.New(r.be, opts...)
 	r.worker(e2, defs(child))
 	h, err := parent.Start(r.ctx, e2, in{ID: "a"})
@@ -386,10 +394,13 @@ func TestALatePassLeavesTheNextAttemptsChild(t *testing.T) {
 		return false
 	})
 	close(z.thaw)
+	if err := first.Drain(r.ctx); err != nil { // the late pass is over
+		t.Fatal(err)
+	}
 	select {
 	case err := <-z.did:
 		t.Errorf("the late pass sent a cancel to the next attempt's child: %v", err)
-	case <-time.After(300 * time.Millisecond):
+	default:
 	}
 	if row, err := r.be.Get(r.ctx, workflow.RunRef{ID: kid.ID}); err != nil || row.Status != journal.RunWaiting {
 		t.Errorf("the next attempt's child is %s (%v), want it waiting", row.Status, err)
