@@ -37,7 +37,7 @@ func (p params) measureInsert(ctx context.Context, enqueue enqueueFunc) (res res
 	if _, err := enqueueAll(ctx, enqueue, p.warm, p.producers, p.payload, kindWarm); err != nil {
 		return res, fmt.Errorf("warm-up: %w", err)
 	}
-	l0 := load()
+	l0 := loadAverage()
 	d, err := enqueueAll(ctx, enqueue, p.jobs, p.producers, p.payload, kindTput)
 	if err != nil {
 		return res, err
@@ -51,7 +51,7 @@ func (p params) measureE2E(ctx context.Context, pgs *pgServer, enqueue enqueueFu
 	if err := warmup(ctx, enqueue, rec, p.warm, p.payload, p.timeout); err != nil {
 		return res, fmt.Errorf("warm-up: %w", err)
 	}
-	l0 := load()
+	l0 := loadAverage()
 	cpu0, dbErr := p.dbCPU(ctx, pgs)
 	tp, err := throughput(ctx, enqueue, rec, p.jobs, p.producers, p.payload, p.timeout)
 	if err != nil {
@@ -141,7 +141,7 @@ func (p params) measureLimits(ctx context.Context, enqueue enqueueFunc, rec *rec
 	if err := warmup(ctx, enqueue, rec, p.warm, p.payload, p.timeout); err != nil {
 		return res, fmt.Errorf("warm-up: %w", err)
 	}
-	l0 := load()
+	l0 := loadAverage()
 	tp, err := throughput(ctx, enqueue, rec, p.runs, p.producers, p.payload, p.timeout)
 	if err != nil {
 		return res, fmt.Errorf("throughput: %w", err)

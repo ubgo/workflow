@@ -273,7 +273,7 @@ func v02Wake(ctx context.Context, p params, pgs *pgServer) (res result, err erro
 			return res, fmt.Errorf("%d of %d runs parked within %s", n, p.parked, p.timeout)
 		}
 	}
-	before, l0 := d.woken.load(), load()
+	before, l0 := d.woken.load(), loadAverage()
 	if err := p.sendFromAnother(ctx, d.name, "", ids); err != nil {
 		return res, err
 	}

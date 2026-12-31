@@ -158,7 +158,7 @@ func scenarioHistory(ctx context.Context, p params, pgs *pgServer) (res result, 
 	}
 	saved := 1
 	for _, mark := range p.marks {
-		l0 := load()
+		l0 := loadAverage()
 		if to := mark - p.fresh; p.grow == growFill && to > saved {
 			if err := fill(ctx, w, run.ID, saved, to); err != nil {
 				return res, fmt.Errorf("fill to %d calls: %w", to, err)

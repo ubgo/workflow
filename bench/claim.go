@@ -142,7 +142,7 @@ func scenarioClaim(ctx context.Context, p params, pgs *pgServer) (res result, er
 			return res, err
 		}
 	}
-	l0 := load()
+	l0 := loadAverage()
 	var (
 		took    []time.Duration
 		claimed int
@@ -245,7 +245,7 @@ func scenarioAdmission(ctx context.Context, p params, pgs *pgServer) (res result
 	if err != nil {
 		return res, err
 	}
-	l0 := load()
+	l0 := loadAverage()
 	tp, err := throughput(ctx, starter(lim, eng), rec, p.jobs, p.producers, p.payload, p.timeout)
 	if err != nil {
 		return res, fmt.Errorf("throughput: %w", err)
@@ -276,7 +276,7 @@ func scenarioCalls(ctx context.Context, p params, pgs *pgServer) (res result, er
 	if err != nil {
 		return res, err
 	}
-	l0 := load()
+	l0 := loadAverage()
 	tp, err := throughput(ctx, starter(fl, eng), rec, p.runs, p.producers, p.payload, p.timeout)
 	if err != nil {
 		return res, fmt.Errorf("throughput: %w", err)

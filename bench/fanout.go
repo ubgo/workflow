@@ -107,7 +107,7 @@ func scenarioFanout(ctx context.Context, p params, pgs *pgServer) (res result, e
 	if err != nil {
 		return res, err
 	}
-	l0 := load()
+	l0 := loadAverage()
 	ctx, cancel := context.WithTimeout(ctx, p.timeout)
 	defer cancel()
 	start := time.Now()

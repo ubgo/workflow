@@ -58,7 +58,7 @@ func deepFlow(rec *recorder, calls, frames int, ended func()) workflow.Flow[msg,
 // the noise of a database driver, and postgres what it is beside a write.
 func scenarioGoroutines(ctx context.Context, p params, pgs *pgServer) (res result, err error) {
 	for _, frames := range p.frames {
-		l0 := load()
+		l0 := loadAverage()
 		off, _, err := p.callCPU(ctx, pgs, frames, false)
 		if err != nil {
 			return res, fmt.Errorf("%d frames, check off: %w", frames, err)

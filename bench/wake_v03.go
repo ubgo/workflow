@@ -77,7 +77,7 @@ func scenarioWake(ctx context.Context, p params, pgs *pgServer) (res result, err
 		return res, err
 	}
 	heard := w.woken.Load()
-	l0 := load()
+	l0 := loadAverage()
 	if err := p.sendFromAnother(ctx, w.dbName, w.dir, ids); err != nil {
 		return res, err
 	}

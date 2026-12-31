@@ -85,8 +85,8 @@ func kernel() string {
 	return "kernel " + strings.TrimSpace(string(b))
 }
 
-// load is the 1-minute load average, -1 when it cannot be read.
-func load() float64 {
+// loadAverage is the 1-minute load average, -1 when it cannot be read.
+func loadAverage() float64 {
 	f := strings.Fields(loadLine())
 	if len(f) == 0 {
 		return -1
@@ -111,7 +111,7 @@ func loadLine() string {
 }
 
 // loads is the load at the start of a measurement and now.
-func loads(start float64) cell { return txt(fmt.Sprintf("%.0f / %.0f", start, load())) }
+func loads(start float64) cell { return txt(fmt.Sprintf("%.0f / %.0f", start, loadAverage())) }
 
 // ownCPU is the CPU time this process has used, user and system.
 func ownCPU() (time.Duration, error) {
