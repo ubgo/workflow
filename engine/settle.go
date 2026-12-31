@@ -3,10 +3,14 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/internal/hostkit"
 	"github.com/ubgo/workflow/journal"
 )
@@ -187,4 +191,72 @@ func (p *pass) holding(ctx context.Context, fn func()) (ok bool) {
 	}()
 	fn()
 	return true
+}
+
+// tooManyLeft says why a run may not end: its end, or its next generation, also
+// stops the children still at work, in the same write, and the settle ran into the
+// lease. The next pass tries the same again, so the line has what a person can do.
+// With fewer than startChunk such children it says nothing: they do not take a
+// lease. Nor for a run that was asked to cancel: the claims end that one part by
+// part. The look at the children has a tenth of a lease.
+func (e *Engine) tooManyLeft(ctx context.Context, run workflow.RunID, set journal.Settlement, err error) {
+	if !errors.Is(err, context.DeadlineExceeded) || !set.Status.Ended() && set.Continue == nil {
+		return
+	}
+	vw, err := backend.As[backend.Viewer](e.be, backend.CapView)
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, e.opt.lease/10)
+	defer cancel()
+	v, err := call(ctx, e, "View", func(ctx context.Context) (journal.View, error) { return vw.View(ctx, run) })
+	if err != nil || v.CancelAsked {
+		return // the settle's own error is logged already
+	}
+	n := e.childrenAtWork(ctx, v.Children)
+	if n.live < startChunk && (!n.cutShort || n.started < startChunk) {
+		return
+	}
+	atWork := fmt.Sprintf("%d or more", n.live)
+	if n.cutShort {
+		atWork = "not counted in time"
+	}
+	e.logf(slog.LevelWarn, "the run may not be able to end: its end also stops its children that are still at work, and that may take longer than the lease. Use a longer Lease, or cancel those children first: Engine.CancelMatching does it by flow, and takes the runs of that flow that other parents started too",
+		"run", run, "flow", v.Flow, "children_started", n.started, "at_work", atWork, "child_flows", n.flows)
+}
+
+// childCount is what childrenAtWork found.
+type childCount struct {
+	started  int      // the children the run started, but for detached ones
+	live     int      // of them, those still at work; it stops at startChunk
+	flows    []string // the flows of the live ones, sorted
+	cutShort bool     // a read failed, so live is not all of them
+}
+
+// childrenAtWork counts the children of a run that have not ended. It reads the
+// youngest first, since they are the likeliest to be at work.
+func (e *Engine) childrenAtWork(ctx context.Context, children []journal.ChildLink) (n childCount) {
+	flows := map[string]bool{}
+	for _, l := range slices.Backward(children) {
+		if l.Detached {
+			continue
+		}
+		n.started++
+		if n.live == startChunk || n.cutShort { // enough to know, or no time to
+			continue
+		}
+		row, err := call(ctx, e, "Get", func(ctx context.Context) (backend.RunRow, error) {
+			return e.be.Get(ctx, workflow.RunRef{ID: l.Run}) // the link stays when the child has ended
+		})
+		switch {
+		case errors.Is(err, workflow.ErrNotFound):
+		case err != nil:
+			n.cutShort = true
+		case !row.Status.Ended():
+			n.live++
+			flows[row.Flow] = true
+		}
+	}
+	n.flows = slices.Sorted(maps.Keys(flows))
+	return n
 }

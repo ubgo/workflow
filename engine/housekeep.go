@@ -2,10 +2,14 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"log/slog"
+	"maps"
 	"time"
 
+	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/engine/limits"
 )
 
 // housekeepEvery is how often the loop prunes and looks for unserved runs.
@@ -116,4 +120,70 @@ func (w *Worker) reportUnserved(ctx context.Context, seen map[versionKey]bool) {
 func (w *Worker) logUnserved(v backend.VersionCount) {
 	w.e.logf(slog.LevelError, "unserved runs: due and no live worker serves their version", "flow", v.Flow, "pin", v.Pin,
 		"runs", v.ForWorkers(), "oldest_due", v.OldestDue, "metric", "workflow.runs.unserved")
+}
+
+// fullKeysARound is how many full keys one round looks at.
+const fullKeysARound = 100
+
+// reportLimitWaits warns of runs that wait for a limit whose holder waits for a
+// child: the child, or a run beside it, may need a slot the waiting run holds, and
+// then all of them wait for ever. Each holder of a key is reported once, until a
+// round does not find it any more. seen has what the last round found, and is
+// updated in place; a round that failed leaves it as it was.
+func (w *Worker) reportLimitWaits(ctx context.Context, seen map[string]bool) {
+	lim, err := backend.As[backend.Limiter](w.e.be, backend.CapLimits)
+	if err != nil {
+		return
+	}
+	found, err := w.warnLimitWaits(ctx, lim, seen)
+	if err != nil {
+		if ctx.Err() == nil {
+			w.e.logf(slog.LevelWarn, "the check of full limits failed", "err", err)
+		}
+		return
+	}
+	clear(seen)
+	maps.Copy(seen, found)
+}
+
+// warnLimitWaits is one round of reportLimitWaits: it logs each such holder that
+// is not in seen, and returns all of them.
+func (w *Worker) warnLimitWaits(ctx context.Context, lim backend.Limiter, seen map[string]bool) (map[string]bool, error) {
+	rows, err := call(ctx, w.e, "Waiters", func(ctx context.Context) ([]backend.RunRow, error) { return lim.Waiters(ctx, "", fullKeysARound) })
+	if err != nil {
+		return nil, err
+	}
+	found := map[string]bool{}
+	for _, row := range rows {
+		lw, err := call(ctx, w.e, "LimitWait", func(ctx context.Context) (limits.Wait, error) {
+			return limits.WaitOf(ctx, w.e.be, workflow.RunRef{ID: row.ID})
+		})
+		if errors.Is(err, workflow.ErrNotFound) { // ended and pruned since it was listed
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		for _, h := range lw.Holders {
+			if h.Child == "" {
+				continue
+			}
+			id := lw.Key + "\x00" + string(h.Ref.ID)
+			found[id] = true
+			if seen[id] {
+				continue
+			}
+			level, msg := waitWarning(lw)
+			w.e.logf(level, msg, "limit", lw.Key, "run", row.ID, "flow", row.Flow, "holder", h.Ref.ID, "holder_flow", h.Ref.Flow, "child", h.Child)
+		}
+	}
+	return found, nil
+}
+
+// waitWarning is how the log speaks of a wait whose holder waits for a child.
+func waitWarning(lw limits.Wait) (slog.Level, string) {
+	if lw.Forever() {
+		return slog.LevelError, "a run waits for ever: its own parent holds the limit it needs and waits for it; give that limit ReleaseWhileWaiting"
+	}
+	return slog.LevelWarn, "a run waits for a limit whose holder waits for a child: if that child needs what the run holds, they wait for ever"
 }
