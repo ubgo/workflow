@@ -30,6 +30,9 @@ func (s *story) randomReset() {
 			req.From = r.Compensates
 		}
 	}
+	if s.swaps && s.r.IntN(2) == 0 {
+		req.KeepDone = true
+	}
 	if s.r.IntN(5) == 0 {
 		req.NextKey = []string{points[s.r.IntN(len(points))]}
 		for _, r := range v.Records {
@@ -164,15 +167,19 @@ var offer = regexp.MustCompile(`(?:from (\S+) )?with NextKey\(([^)]*)\)`)
 
 // offers are the resets a refusal offers, whose words name the same reset;
 // again is the one that sends a refund once more. Every one of them must be
-// allowed: a way on is named only where it is true.
+// allowed: a way on is named only where it is true. One that is open unless the
+// run above took the end of this one may be refused for that alone. It is judged
+// and never followed, which would spend a draw and change the stories of the seeds
+// that tests keep.
 func (s *story) offers(v journal.View, no *journal.ForwardError) (again *journal.ResetRequest) {
 	for _, w := range no.Ways {
 		if (w.Reset != nil) != strings.HasPrefix(w.Text, "reset ") {
 			s.die("a way on nobody can read: %s", w)
 		}
-		if w.Reset == nil || w.Unless != "" { // it may no longer be open
+		if w.Reset == nil {
 			continue
 		}
+		unless := w.Unless != "" // it may no longer be open
 		req, words := *w.Reset, "reset from "+w.Reset.From
 		if req.KeepDone {
 			words += " with KeepDone"
@@ -181,12 +188,27 @@ func (s *story) offers(v journal.View, no *journal.ForwardError) (again *journal
 			s.die("a way on whose words name another reset than %+v: %s", req, w)
 		}
 		var forward *journal.ForwardError
-		if _, err := journal.PlanReset(v, req, s.read); errors.As(err, &forward) {
+		_, err := journal.PlanReset(v, req, s.read)
+		taken := err != nil && strings.Contains(err.Error(), " took the end of child ")
+		if errors.As(err, &forward) || taken && !unless {
 			s.die("a way on that is refused too: %q: %v", w, err)
 		}
 		s.count["way on"]++
 		if req.KeepDone {
 			s.count["way on, KeepDone"]++
+			plain := req
+			plain.KeepDone = false
+			if _, err := journal.PlanReset(v, plain, s.read); errors.As(err, &forward) {
+				s.count["way on, KeepDone only"]++
+			}
+		}
+		switch {
+		case taken:
+			s.count["way on, taken"]++
+			continue
+		case unless:
+			s.count["way on, unless"]++
+			continue
 		}
 		refund := slices.ContainsFunc(v.Records, func(r journal.Record) bool { return r.Key == req.From && r.Compensates != "" })
 		if again == nil && refund {

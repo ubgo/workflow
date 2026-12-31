@@ -130,6 +130,11 @@ type story struct {
 	name  string                // of the run: another one once an order is given up
 	given []string              // the runs given up
 	why   *journal.ForwardError // the last reset was refused for good
+
+	// swaps: each program ends with a "swap", so that a reset is often allowed
+	// with KeepDone alone. The seed decides and no draw is spent on it: the
+	// stories of the seeds that tests keep stay as they were.
+	swaps bool
 }
 
 func newStory(t *testing.T, h Harness, seed uint64) *story {
@@ -141,6 +146,7 @@ func newStory(t *testing.T, h Harness, seed uint64) *story {
 		clock: clock.NewFake(epoch),
 		count: map[string]int{},
 		name:  "r",
+		swaps: seed%3 == 1,
 	}
 	s.bank = &bank{
 		r:       rand.New(rand.NewPCG(seed, 2)),
@@ -161,7 +167,17 @@ func newStory(t *testing.T, h Harness, seed uint64) *story {
 	return s
 }
 
+// program is what the next version of the flow does.
 func (s *story) program() program {
+	p := s.steps()
+	if s.swaps {
+		p.steps = append(p.steps, step{"swap", fmt.Sprintf("s%d", len(p.steps))})
+	}
+	return p
+}
+
+// steps draws the steps of a program.
+func (s *story) steps() program {
 	p := program{rounds: 1 + s.r.IntN(3), carries: s.r.IntN(2) == 0, upgrades: s.r.IntN(4) == 0}
 	kinds := []string{
 		"charge", "charge", "branches", "call", "deep", "wide", "again", "cards", "booked", "chit", "hold",

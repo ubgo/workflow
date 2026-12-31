@@ -102,6 +102,7 @@ var bankSteps = map[string]stepFunc{
 	"wide":      (*bankRun).callWide,
 	"again":     (*bankRun).callAgain,
 	"cards":     (*bankRun).callCards,
+	"swap":      (*bankRun).swap,
 	"branches":  (*bankRun).chargeInBranches,
 	"payouts":   (*bankRun).spawnPayouts,
 	"spawn":     (*bankRun).spawnAndWait,
@@ -189,6 +190,25 @@ func (run *bankRun) callAgain(ctx workflow.Ctx, x step, item string) (failed, er
 
 func (run *bankRun) callCards(ctx workflow.Ctx, x step, item string) (failed, err error) {
 	return run.callAs(ctx, "cards", run.kids.cards, x, item, byDo), nil
+}
+
+// swap gives a charge back, calls a child that does the same and ends done, and
+// prints a slip, which may fail with nothing undone: only a reset with KeepDone
+// goes back to the child then.
+func (run *bankRun) swap(ctx workflow.Ctx, _ step, item string) (failed, err error) {
+	b := run.b
+	id, failed := workflow.Do(ctx, "old", b.charge(), item+" old", b.policy())
+	if failed != nil {
+		return failed, nil
+	}
+	ref, _ := workflow.LastCall(ctx)
+	if _, err := workflow.Do(workflow.Compensating(ctx, ref), "old-back", b.refund(), b.owed("charge", item+" old", id), b.refunds()); err != nil {
+		return nil, err
+	}
+	if _, failed := workflow.Call(ctx, "swap", run.kids.swap, item); failed != nil {
+		return failed, nil
+	}
+	return nil, b.print(ctx, "slip")
 }
 
 // chargeInBranches makes two charges beside each other, which nothing undoes.

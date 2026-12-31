@@ -15,7 +15,7 @@ var (
 
 // bankFlows are the children a program starts.
 type bankFlows struct {
-	child, deep, wide, again, cards, stoppable, unbook workflow.Flow[string, string]
+	child, deep, wide, again, cards, swap, stoppable, unbook workflow.Flow[string, string]
 }
 
 func (b *bank) flows() bankFlows {
@@ -26,6 +26,7 @@ func (b *bank) flows() bankFlows {
 		wide:      b.wideFlow(child),
 		again:     b.againFlow(),
 		cards:     b.cardsFlow(),
+		swap:      b.swapFlow(),
 		stoppable: b.stoppableFlow(),
 		unbook:    b.unbookFlow(),
 	}
@@ -137,6 +138,21 @@ func (b *bank) cardsFlow() workflow.Flow[string, string] {
 			}
 		}
 		return "", errors.New("both cards failed")
+	})
+}
+
+// swapFlow gives its first charge back whatever happens, charges again, and ends done.
+func (b *bank) swapFlow() workflow.Flow[string, string] {
+	return workflow.Define("interact-swap", func(ctx workflow.Ctx, in string) (string, error) {
+		out, err := workflow.Do(ctx, "card", b.charge(), in+" card A", b.policy())
+		if err != nil {
+			return "", err
+		}
+		call, _ := workflow.LastCall(ctx)
+		if _, err := workflow.Do(workflow.Compensating(ctx, call), "undo", b.refund(), b.owed("charge", in+" card A", out), b.refunds()); err != nil {
+			return "", err
+		}
+		return workflow.Do(ctx, "card", b.charge(), in+" card B", b.policy())
 	})
 }
 
