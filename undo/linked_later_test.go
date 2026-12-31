@@ -151,6 +151,43 @@ func TestADoThatLostItsLinkAfterAResetIsACompensation(t *testing.T) {
 	}
 }
 
+// The first refund, sent without its link, got no answer. The second one has the link, and got
+// a clear no: under one key and from one action that is the answer for both, so nothing was
+// given back twice and nobody has to look at the first. A no that answers no key, or another
+// action, says nothing of it.
+func TestANoToTheLinkedRefundSettlesTheOlderTry(t *testing.T) {
+	for name, c := range map[string]struct {
+		no   func(r *journal.Record)
+		asks bool
+	}{
+		"one key and one action": {func(*journal.Record) {}, false},
+		"another action":         {func(r *journal.Record) { r.Action = "credit" }, true},
+		"it never read the key":  {func(r *journal.Record) { r.KeyUse = journal.KeyUnread }, true},
+		"no answer either":       {func(r *journal.Record) { r.Definite = false }, false}, // the charge is asked about instead
+	} {
+		order := ended("order", did("order", "charge", "done", 1), giveBack("order", "charge", "no", 4))
+		order.Attempt = 2
+		newer := &order.Records[1]
+		newer.Attempt = 2
+		older := *newer
+		older.Compensates, older.Definite, older.Attempt, older.Seq = "", false, 1, 2
+		c.no(newer)
+		order.Past = []journal.Stretch{{Instance: "order", Generation: 1, Attempt: 1, Called: true, Records: []journal.Record{older}}}
+		store := views{runs: map[journal.RunID]journal.View{"order": order}}
+		p, err := undo.Plan(t.Context(), store, "order", actions(t, act{name: "charge", keyed: true, book: &book{}}))
+		got := asksAbout(t, err)
+		if asked := slices.Contains(got, "a1/refund-charge#0"); asked != c.asks {
+			t.Errorf("%s: undo asks about %v, and about the older refund %v, want %v", name, got, asked, c.asks)
+		}
+		if name == "one key and one action" && !slices.Equal(keysOf(p), []string{"charge#0"}) {
+			t.Errorf("%s: would undo %v, want the charge, which nobody gave back", name, keysOf(p))
+		}
+		if name == "no answer either" && !slices.Contains(got, "charge#0") {
+			t.Errorf("%s: undo asks about %v, want the charge", name, got)
+		}
+	}
+}
+
 // An older refund without a link is one refund with the newer one that has it only when one
 // action sent both under one key. Any other may be a second refund, and stays in the plan.
 func TestAnOlderCallIsACompensationOnlyByKeyAndAction(t *testing.T) {
