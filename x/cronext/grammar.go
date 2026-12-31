@@ -42,7 +42,7 @@ func (f field) value(text string) (int, error) {
 	if i := slices.Index(f.names, strings.ToUpper(text)); i >= 0 {
 		return f.min + i, nil
 	}
-	v, err := strconv.Atoi(text)
+	v, err := number(text)
 	if err != nil {
 		return 0, errors.New("not a number or a known name")
 	}
@@ -77,7 +77,7 @@ func (f field) item(text string) (lo, hi, step int, err error) {
 	span, by, hasStep := strings.Cut(text, "/")
 	step = 1
 	if hasStep {
-		if step, err = strconv.Atoi(by); err != nil || step < 1 {
+		if step, err = number(by); err != nil || step < 1 {
 			return 0, 0, 0, errors.New("step must be a positive integer")
 		}
 	}
@@ -123,4 +123,13 @@ func between(s cron.Schedule, from, to time.Time, loc *time.Location, limit int)
 		out = append(out, t)
 	}
 	return out
+}
+
+// number reads a number of digits only, as package cron does: a sign, which
+// strconv.Atoi takes, is an error.
+func number(text string) (int, error) {
+	if strings.Trim(text, "0123456789") != "" {
+		return 0, errors.New("not a number")
+	}
+	return strconv.Atoi(text)
 }

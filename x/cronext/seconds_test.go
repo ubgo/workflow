@@ -15,6 +15,8 @@ func TestParseSecondsErrors(t *testing.T) {
 		{"* * * * * * *", "expression"},
 		{"60 * * * * *", "second"},
 		{"*/0 * * * * *", "second"},
+		{"+5 * * * * *", "second"},
+		{"*/+5 * * * * *", "second"},
 		{"0 60 * * * *", "minute"},
 		{"0 * * * * 8", "day-of-week"},
 		{"@foo", "macro"},

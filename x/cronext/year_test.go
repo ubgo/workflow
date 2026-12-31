@@ -15,6 +15,7 @@ func TestParseYearErrors(t *testing.T) {
 		{"0 0 9 * * *", "expression"},
 		{"0 0 9 * * * 2026 1", "expression"},
 		{"0 0 9 * * * 1969", "year"},
+		{"0 0 9 * * * +2026", "year"},
 		{"0 0 9 * * * 2200", "year"},
 		{"0 0 9 * * * 2028-2026", "year"},
 		{"0 0 9 * * * */0", "year"},

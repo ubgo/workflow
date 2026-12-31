@@ -105,6 +105,7 @@ func TestHashErrors(t *testing.T) {
 		{"H(5) * * * *", "minute"},
 		{"H(1-5 * * * *", "minute"},
 		{"H/0 * * * *", "minute"},
+		{"H/+5 * * * *", "minute"},
 		{"HX * * * *", "minute"},
 		{"0 H(0-24) * * *", "hour"},
 		{"0 0 H(0-5) * *", "day-of-month"},

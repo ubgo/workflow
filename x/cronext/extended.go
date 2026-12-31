@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -104,13 +103,13 @@ func splitDOM(text string) (string, []domItem, *cron.ParseError) {
 		case up == "LW":
 			special = append(special, domItem{kind: domLastWeekday})
 		case strings.HasPrefix(up, "L-"):
-			n, err := strconv.Atoi(up[2:])
+			n, err := number(up[2:])
 			if err != nil || n < 0 || n > 30 {
 				return "", nil, &cron.ParseError{Field: f.name, Value: item, Reason: "L-n needs n from 0 to 30"}
 			}
 			special = append(special, domItem{kind: domLast, n: n})
 		case strings.HasSuffix(up, "W"):
-			n, err := strconv.Atoi(up[:len(up)-1])
+			n, err := number(up[:len(up)-1])
 			if err != nil || n < 1 || n > 31 {
 				return "", nil, &cron.ParseError{Field: f.name, Value: item, Reason: "nW needs a day from 1 to 31"}
 			}
@@ -138,7 +137,7 @@ func splitDOW(text string) (string, []dowItem, *cron.ParseError) {
 			if err != nil {
 				return "", nil, &cron.ParseError{Field: f.name, Value: item, Reason: err.Error()}
 			}
-			nth, aerr := strconv.Atoi(n)
+			nth, aerr := number(n)
 			if aerr != nil || nth < 1 || nth > 5 {
 				return "", nil, &cron.ParseError{Field: f.name, Value: item, Reason: "d#n needs n from 1 to 5"}
 			}

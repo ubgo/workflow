@@ -114,7 +114,7 @@ func hashField(text string, f field, index int, seed string) (string, *cron.Pars
 		case rest == "":
 			items[n] = strconv.Itoa(a + int(h%uint64(b-a+1)))
 		case strings.HasPrefix(rest, "/"):
-			step, err := strconv.Atoi(rest[1:])
+			step, err := number(rest[1:])
 			if err != nil || step < 1 {
 				return "", fail("step must be a positive integer")
 			}
