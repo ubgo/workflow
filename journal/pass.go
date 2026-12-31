@@ -140,8 +140,8 @@ type Waiting struct {
 // started and starts none twice.
 //
 // An error is the store's: the parent is given back and asks again. A child
-// that will never start is no error but a failed end the parent gets as any
-// child's end (Store.EndUnstarted), and ErrStopping one that cannot start yet.
+// that will never start is no error: the parent gets a failed end for it, as it
+// gets the end of any child. ErrStopping is for one that cannot start yet.
 type Starter interface {
 	StartChildren(ctx context.Context, req SpawnRequest) error
 	// CancelChild asks a child to stop: its Call, the record at call, timed out.
@@ -159,23 +159,23 @@ type Driver interface {
 
 // SpawnRequest is a Call or a Spawn as the host sees it.
 type SpawnRequest struct {
-	Parent     RunID
-	Lease      Lease // of the pass that makes the start
-	Address    Address
-	Child      Child
-	Call       bool // one child whose end goes to the Call's own slot
-	Each       bool // ReportEach
-	Counts     bool // CountsOnly
-	Detached   bool
-	Queue      string
-	Writer     string
-	Items      []SpawnItem
-	Until      time.Time // a Call's deadline
-	DryRun     bool
-	KeepDone   bool // the choices of the reset that began the parent's attempt
-	DropTaken  bool
-	KeyHash    string
-	ParentTags map[string]string // the parent's labels
+	Parent      RunID
+	Lease       Lease // of the pass that makes the start
+	Address     Address
+	Child       Child
+	Call        bool // one child whose end goes to the Call's own slot
+	Each        bool // ReportEach
+	Counts      bool // CountsOnly
+	Detached    bool
+	Queue       string
+	Writer      string
+	Items       []SpawnItem
+	Until       time.Time // a Call's deadline
+	DryRun      bool
+	KeepDone    bool // the choices of the reset that began the parent's attempt
+	DropSignals bool
+	KeyHash     string
+	ParentTags  map[string]string // the parent's labels
 }
 
 // SpawnItem is one child to start.

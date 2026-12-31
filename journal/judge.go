@@ -223,7 +223,7 @@ func (p *ResetPlan) repeats(v View, read ReadRun, identity, at string) error {
 // what of it stands or may.
 type leftChild struct {
 	run  RunID
-	item string // of a Spawn: its short name, as KeepDoneChildren and NextKey take it
+	item string // of a Spawn: its short name, as NextKey takes it
 	left string
 }
 

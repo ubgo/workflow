@@ -269,7 +269,7 @@ func TestTheGuardOverTheSagaOfAGeneration(t *testing.T) {
 }
 
 // A call names every run ever made for it, a Call's child for another input
-// too. The order kept its done payment child (KeepDoneChildren), then asked for
+// too. The order kept its done payment child (KeepDone), then asked for
 // another amount, then for the first one again.
 func TestACallNamesTheChildOfAnEarlierInput(t *testing.T) {
 	for _, detour := range []bool{false, true} {

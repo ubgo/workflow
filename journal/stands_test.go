@@ -46,7 +46,7 @@ func (c standCase) exists() bool {
 	return true
 }
 
-// answers are what the design says.
+// standAnswers are what the design says.
 type standAnswers struct{ definite, left, notes string }
 
 func (c standCase) design() standAnswers {

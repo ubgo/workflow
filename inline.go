@@ -699,7 +699,7 @@ func (r *inlineRun) StartChildren(ctx context.Context, req journal.SpawnRequest)
 			ParentLease: req.Lease,
 			LeaseOver:   true,
 			KeepDone:    req.KeepDone,
-			DropSignals: req.DropTaken,
+			DropSignals: req.DropSignals,
 			Parent: &journal.Parent{
 				Run:      req.Parent,
 				Address:  req.Address.String(),

@@ -160,12 +160,12 @@ type RunState struct {
 	Page          []Record               `json:"page,omitempty"`
 }
 
-// Leased reports whether lease is the run's current one.
+// leased reports whether lease is the run's current one.
 func (st *RunState) leased(l Lease) bool {
 	return l.Token != "" && strconv.FormatInt(st.Token, 10) == l.Token
 }
 
-// store wraps a record in a new version.
+// stored wraps a record in a new version.
 func (st *RunState) stored(r Record, input []byte) *Stored {
 	st.Rev++
 	r.Input = nil

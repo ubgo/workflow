@@ -270,21 +270,21 @@ func (p *pass) addressOf(r journal.Record) journal.Address {
 
 func (p *pass) spawnRequest(r journal.Record, child journal.Child, set childSettings, items []journal.SpawnItem, writer string) journal.SpawnRequest {
 	return journal.SpawnRequest{
-		Parent:     p.req.Run,
-		Lease:      p.req.Lease,
-		Address:    p.addressOf(r),
-		Child:      child,
-		Each:       set.each,
-		Counts:     set.counts,
-		Detached:   set.detach,
-		Queue:      set.queue,
-		Writer:     writer,
-		Items:      items,
-		DryRun:     p.req.DryRun,
-		KeepDone:   p.run.KeepDone,
-		DropTaken:  p.run.DropSignals,
-		KeyHash:    p.run.KeyHash,
-		ParentTags: p.run.Labels,
+		Parent:      p.req.Run,
+		Lease:       p.req.Lease,
+		Address:     p.addressOf(r),
+		Child:       child,
+		Each:        set.each,
+		Counts:      set.counts,
+		Detached:    set.detach,
+		Queue:       set.queue,
+		Writer:      writer,
+		Items:       items,
+		DryRun:      p.req.DryRun,
+		KeepDone:    p.run.KeepDone,
+		DropSignals: p.run.DropSignals,
+		KeyHash:     p.run.KeyHash,
+		ParentTags:  p.run.Labels,
 	}
 }
 

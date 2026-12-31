@@ -464,7 +464,7 @@ func TestChildStartAsksOnlyWhereItRuns(t *testing.T) {
 	}
 }
 
-// record is one effect as a pass saves it.
+// effect is one effect as a pass saves it.
 func effect(st Status, definite, keyed bool) Record {
 	return Record{Key: "x#0", ID: "x", Kind: KindDo, Request: "x~1", Status: st, Definite: definite, Keyed: keyed, Attempt: 1}
 }

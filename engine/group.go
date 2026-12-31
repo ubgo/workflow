@@ -127,7 +127,7 @@ func (s *starter) child(ctx context.Context, req journal.SpawnRequest, i int, it
 	codec := s.e.opt.codec
 	nr := backend.NewRun{ID: journal.NewRunID(), Flow: req.Child.Name(), Key: it.Key, Instance: journal.NewInstanceID(), LibraryKey: true,
 		Codec: codec.Name(), Writer: req.Writer, KeyHash: req.KeyHash, Version: version, FlowDefaults: byRef, Dry: req.DryRun, Labels: maps.Clone(req.ParentTags),
-		Queue: queue, KeepDone: req.KeepDone, DropSignals: req.DropTaken,
+		Queue: queue, KeepDone: req.KeepDone, DropSignals: req.DropSignals,
 		Parent: &journal.Parent{Run: req.Parent, Address: req.Address.String(), Identity: it.Identity, Index: i, Size: size,
 			Each: req.Each, Counts: req.Counts, Detached: req.Detached}, ParentLease: req.Lease, MadeBy: req.Parent}
 	if nr.KeyHash == "" {
