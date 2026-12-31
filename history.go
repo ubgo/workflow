@@ -162,13 +162,13 @@ func (h *history) hasWork() bool {
 }
 
 // hasMade reports whether this attempt made an owed call again: as a call of its own,
-// or as an item of a Spawn.
-func (h *history) hasMade(o journal.OwedCall) bool {
+// or as an item of a Spawn. The call whose key is but does not count.
+func (h *history) hasMade(o journal.OwedCall, but string) bool {
 	if o.Kind == journal.KindSpawn {
 		return h.items[o.Request]
 	}
 	for _, r := range h.recs {
-		if isMadeBy(o, r) {
+		if r.Key != but && isMadeBy(o, r) {
 			return true
 		}
 	}
@@ -204,6 +204,20 @@ func (h *history) takeSignal(sources []source, deadline, since time.Time) (journ
 	return journal.Record{}, false
 }
 
+// asksAnew reports whether saving r asks for an effect that the saved record of the call,
+// old, did not ask for: the call is new, or its request is, or a new release took back what
+// its action promised. It only looked, and has an effect now, or it sent its key, and does
+// not now.
+func asksAnew(old journal.Record, made bool, r journal.Record) bool {
+	switch {
+	case r.ReadOnly || r.NoEffect:
+		return false
+	case !made && r.Kind == journal.KindRun, r.Request != "" && old.Request != r.Request:
+		return true
+	}
+	return made && (old.OnlyLooks() || old.Keyed && !r.Keyed)
+}
+
 // put saves a record under the pass's lease and shows it to the observer.
 func (p *pass) put(r journal.Record) error {
 	if p.closed.Load() {
@@ -219,7 +233,7 @@ func (p *pass) put(r journal.Record) error {
 		r.Codec = p.codec.Name()
 	}
 	p.mu.Lock()
-	if old, made := p.history.recs[r.Key]; (r.Kind == journal.KindRun && !made || r.Request != "" && old.Request != r.Request) && !r.ReadOnly && !r.NoEffect {
+	if old, made := p.history.recs[r.Key]; asksAnew(old, made, r) {
 		if err := p.checkOwed(r.Key, r.Compensates, r); err != nil {
 			p.mu.Unlock()
 			return p.halt(fmt.Errorf("%w: %w", ErrChanged, err))

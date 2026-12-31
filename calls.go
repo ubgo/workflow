@@ -182,6 +182,7 @@ func (w *work[T]) settings(ctx Ctx, opts []CallOption) error {
 		o.callOpt(&s)
 	}
 	w.timeout, w.readOnly = s.timeout, w.readOnly || s.readOnly
+	w.looks = w.readOnly || w.noEffect
 	if s.retry != nil {
 		w.retry = *s.retry
 	} else if sc, ok := scopeIn(ctx); ok {

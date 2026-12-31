@@ -32,6 +32,7 @@ type call struct {
 	what  string       // the identity: an action, signal or child flow; "" where a call has none
 	canon []byte       // the canonical input; nil where a call has none
 	in    reflect.Type // of the input
+	looks bool         // the code says now that it changes nothing outside the run
 }
 
 // match is a call's place in the history.
@@ -70,7 +71,7 @@ func resolveCall(ctx Ctx, c call) (match, error) {
 		if err := p.sameCall(m, c); err != nil {
 			return m, p.halt(err)
 		}
-		if err := sameLink(m.rec, compensates(ctx)); err != nil {
+		if err := sameLink(m.rec, c, compensates(ctx)); err != nil {
 			return m, p.halt(err)
 		}
 	} else if p.req.Replay { // the code needs more than the history holds
@@ -215,10 +216,11 @@ func (p *pass) sameCall(m match, c call) error {
 
 // sameLink refuses a call in flight that the code now says undoes another call than the
 // one it was saved with, or none: it would end with the old link, which undo and every
-// reset read. One that is over keeps its link, whatever the code says.
-func sameLink(r journal.Record, undoes string) error {
+// reset read. One that is over keeps its link, whatever the code says, and the link of one
+// that only looked says nothing as long as it only looks now too.
+func sameLink(r journal.Record, c call, undoes string) error {
 	links := r.Kind == journal.KindDo || r.Kind == journal.KindRun || r.Kind == journal.KindCall
-	if !links || r.Finished() || r.ReadOnly || r.NoEffect || r.Compensates == undoes {
+	if !links || r.Finished() || r.OnlyLooks() && c.looks || r.Compensates == undoes {
 		return nil
 	}
 	return &journal.ChangedCallError{Key: r.Key, Err: fmt.Errorf("%w: %s runs, and was saved as one that gives back %s, the code now says %s (%s)",
@@ -404,7 +406,7 @@ func quoteOr(s, or string) string {
 // would give it back under another key.
 func (p *pass) checkAllOwedMade() error {
 	for _, o := range p.run.Owed {
-		if p.isMade(o) {
+		if p.isMade(o, "") {
 			continue
 		}
 		if o.Effect == "" {
@@ -415,12 +417,13 @@ func (p *pass) checkAllOwedMade() error {
 	return nil
 }
 
-// isMade reports whether this attempt made an owed call again (p.mu held).
-func (p *pass) isMade(o journal.OwedCall) bool {
+// isMade reports whether this attempt made an owed call again, by another call than the one
+// whose key is but (p.mu held).
+func (p *pass) isMade(o journal.OwedCall, but string) bool {
 	if o.Key == journal.FromBody { // the body that did it runs again, unless it is a flow now
 		return p.flowCall == "" && p.body.read.Load()
 	}
-	return p.history.hasMade(o)
+	return p.history.hasMade(o, but)
 }
 
 // isMadeBy reports whether call r makes the owed call o again, so that nothing of it can
@@ -458,11 +461,11 @@ func owedError(o journal.OwedCall, what string) error {
 // checkOwed refuses a call that gives something back beside what an earlier attempt
 // gave back, or may have, while that is not made again yet: a refund of 85 beside
 // one of 90 nobody knows about, or the same one sent by another action (p.mu held). asks
-// are the calls it makes.
+// are the calls it makes, which count as they are now and not as they were saved.
 func (p *pass) checkOwed(key, undoes string, asks ...journal.Record) error {
 	mine := func(o journal.OwedCall) bool { return o.Effect == "" || o.Effect == undoes }
 	left := slices.DeleteFunc(slices.Clone(p.run.Owed), func(o journal.OwedCall) bool {
-		return !mine(o) || p.isMade(o) || slices.ContainsFunc(asks, func(r journal.Record) bool { return isMadeBy(o, r) })
+		return !mine(o) || p.isMade(o, key) || slices.ContainsFunc(asks, func(r journal.Record) bool { return isMadeBy(o, r) })
 	})
 	if len(left) == 0 {
 		return nil
