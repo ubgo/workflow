@@ -20,8 +20,8 @@ var errSettings = errors.New("the settings did not load")
 type callTries struct {
 	keyed bool
 	made  map[string]int // by drawID: how many there were, over the passes of the body
-	first []int // what the tries of the first attempt come to, one after the other
-	next  []int // the same of the second attempt, of which the seed names one try
+	first []int          // what the tries of the first attempt come to, one after the other
+	next  []int          // the same of the second attempt, of which the seed names one try
 }
 
 // allTries are all that one to three tries may come to: one that gets an answer is the last.
