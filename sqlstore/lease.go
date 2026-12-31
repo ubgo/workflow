@@ -13,7 +13,7 @@ import (
 )
 
 // Renew implements backend.Backend: one statement fenced by the lease token
-// sets the lease's end from the database's clock (C1, C2) and reads the
+// sets the lease's end from the database's clock and reads the
 // cancel request, without reading the run's state.
 func (b *Backend) Renew(ctx context.Context, run workflow.RunID, lease journal.Lease, d time.Duration) (bool, error) {
 	token, err := strconv.ParseInt(lease.Token, 10, 64)
@@ -82,7 +82,7 @@ func (b *Backend) AcquireForOperator(ctx context.Context, run workflow.RunID) (j
 		if err != nil {
 			return err
 		}
-		now, err := x.now() // the database's time, not the estimate (C2)
+		now, err := x.now() // the database's time, not the estimate
 		if err != nil {
 			return err
 		}
@@ -127,11 +127,9 @@ func (b *Backend) keyFree(x *sqlTx, st *journal.RunState) error {
 }
 
 // endOperatorHold frees the key of a done run whose operator lease has
-// ended (design 6.10, "An operator lease ends by itself"): an operator
-// holds a done run's key only while it may still reset the run, so a dead
-// operator never holds it for good. The lease ends as the journal ends
-// one: the token moves on, so the late operator's writes are refused, and
-// the run is no operator's; the transaction's save then writes the row
+// ended. An operator holds a done run's key only while it may still reset the
+// run, so an operator that died does not hold it for good. The token moves on,
+// so a late write of the operator is refused, and the save writes the row
 // without the key. free reports whether the key is free now.
 func (b *Backend) endOperatorHold(x *sqlTx, st *journal.RunState) (free bool, err error) {
 	m := x.rows[st.Run]
@@ -152,7 +150,7 @@ func (b *Backend) endOperatorHold(x *sqlTx, st *journal.RunState) (free bool, er
 }
 
 // operatorLeaseEnded refuses a write under an operator lease whose time is
-// up (design 6.10): the key it held may be another run's by now.
+// up: the key it held may be another run's by now.
 func (b *Backend) operatorLeaseEnded(x *sqlTx, st *journal.RunState) error {
 	if st == nil || !st.Operator {
 		return nil

@@ -256,12 +256,6 @@ func (s *Store) rowCols() string {
 // scanRow reads one row of rowCols into a RunRow, from the state blob
 // without its records.
 func scanRow(sc scanner) (backend.RunRow, error) {
-	r, _, err := scanRowP(sc)
-	return r, err
-}
-
-// scanRowP is scanRow that also says whether the row is a pruned kept key.
-func scanRowP(sc scanner) (backend.RunRow, bool, error) {
 	var (
 		r                    backend.RunRow
 		id, status           string
@@ -271,19 +265,19 @@ func scanRowP(sc scanner) (backend.RunRow, bool, error) {
 		blob                 []byte
 	)
 	if err := sc.Scan(&id, &r.Flow, &r.Key, &keep, &lib, &status, &r.Queue, &prio, &lease, &holder, &source, &tick, &pr, &blob, &full); err != nil {
-		return r, false, err
+		return r, err
 	}
 	r.ID, r.Status = workflow.RunID(id), journal.RunStatus(status)
 	if pr == 1 {
 		var p prunedState
 		if err := json.Unmarshal(blob, &p); err != nil {
-			return r, false, fmt.Errorf("sqlstore: pruned run %s: %w", id, err)
+			return r, fmt.Errorf("sqlstore: pruned run %s: %w", id, err)
 		}
-		return backend.RunRow{ID: r.ID, Flow: r.Flow, Key: r.Key, InputFP: p.InputFP, Status: r.Status}, true, nil
+		return backend.RunRow{ID: r.ID, Flow: r.Flow, Key: r.Key, InputFP: p.InputFP, Status: r.Status}, nil
 	}
 	var c core
 	if err := json.Unmarshal(blob, &c); err != nil {
-		return r, false, fmt.Errorf("sqlstore: run %s: %w", id, err)
+		return r, fmt.Errorf("sqlstore: run %s: %w", id, err)
 	}
 	st := &c.State
 	queue := r.Queue
@@ -295,7 +289,7 @@ func scanRowP(sc scanner) (backend.RunRow, bool, error) {
 	if st.Status == journal.RunQueued {
 		r.FullKey = full.String
 	}
-	return r, false, nil
+	return r, nil
 }
 
 // needsOf is the run's needs column: what a worker must hold to open it

@@ -11,25 +11,25 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// The lock order (design 6.5, "One lock order"). A write that touches
-// several runs of one tree locks them bottom-up: a run's live descendants
-// first, the deepest first and by id within a depth; then each run's group
-// rows, after its children and before the run (the parts by group and part,
-// then the group rows); then the run; then its parent's group rows in the
-// same order; then its parent. A child's end already goes that way (the
-// child, its part, the group row when it fills the part, the parent), so only
-// the writes that go down the tree lock ahead: a cancel, a settle that ends
-// the run or continues it as new, a reset and a resume lock the live subtree
-// before the run, so a cancel of a parent and the end of its child never wait
-// on each other in opposite orders. Rows outside the tree (limit rows and the waiters a
-// freed slot wakes, flow and node rows) are written after the tree's rows.
-// A child start that finds the child there locks the child's live subtree and
-// the child before the parent too (lockChildren).
-// A child start, a settle, a reset and a resume also ask about runs they do not
-// change, below one that is locked by then: what an ended child did, a replaced
-// child and all below it, a sibling. Those they read without a lock (sqlTx.peeks).
-// A prune never waits for a run (presence) or its group rows (groupsFree). SQLite runs one writer at a
-// time and locks nothing here.
+// The lock order. A write that touches several runs of one tree locks them from
+// the bottom up:
+//
+//  1. a run's live descendants, the deepest first and by id within a depth;
+//  2. the run's group rows: the parts by group and part, then the groups;
+//  3. the run;
+//  4. its parent's group rows, in the same order;
+//  5. its parent.
+//
+// The end of a child goes that way by itself. A write that goes down the tree locks
+// the live subtree ahead: a cancel, a settle that ends the run or continues it as
+// new, a reset and a resume. A start of a child that is there already locks that
+// child and what lives below it before the parent (lockChildren). So a cancel of a
+// parent and the end of its child never wait for each other.
+//
+// Rows outside the tree come after it: limits and the waiters a free slot wakes,
+// flows and nodes. Runs a write only asks about are read without a lock (lockset.go).
+// A prune never waits for a run or its groups (lockNoWait). SQLite has one writer at
+// a time and locks nothing here.
 
 // relockError ends a try of a write whose locks were not enough. The next try
 // locks the runs it names first (Store.again): ids with what is live below them,

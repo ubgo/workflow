@@ -103,8 +103,5 @@ func (s *Store) lockWriteBy(ctx context.Context, tx *sql.Tx, deadline time.Time)
 // before it begins (once, read). TestNoStatementIsCancelledOnSQLite reads the
 // code for a statement that is given another ctx.
 func (s *Store) whole(ctx context.Context) context.Context {
-	if s.pg() {
-		return ctx
-	}
-	return context.WithoutCancel(ctx)
+	return s.base.Whole(ctx)
 }

@@ -27,6 +27,8 @@ type config struct {
 // Listener hears a Postgres notification channel: Listen calls wake for each
 // notification until ctx ends. pgnotify.Notifier is one.
 type Listener interface {
+	// Listen calls wake for each notification on channel, and returns when ctx ends
+	// or the connection is lost; the store then calls it again.
 	Listen(ctx context.Context, channel string, wake func()) error
 }
 
@@ -35,6 +37,7 @@ type Listener interface {
 // connection, so the ones it keeps for lease renewals stay free.
 type PoolListener interface {
 	Listener
+	// Pool is the pool whose connection it holds.
 	Pool() *sql.DB
 }
 

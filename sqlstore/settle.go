@@ -48,7 +48,7 @@ func (b *Backend) settle(ctx context.Context, x *sqlTx, lease journal.Lease, s j
 	if err := b.operatorLeaseEnded(x, st); err != nil {
 		return nil, err
 	}
-	// The settle carries its commit time (6.2): the end, changed and due times
+	// The settle carries the time of its commit: the end, changed and due times
 	// are the database's now in this transaction; Settlement.Now, the engine's
 	// reading when it built the settlement, never decides them.
 	if s.Now, err = x.now(); err != nil {
@@ -81,7 +81,7 @@ func (b *Backend) settle(ctx context.Context, x *sqlTx, lease journal.Lease, s j
 func (b *Backend) Resume(ctx context.Context, id workflow.RunID) (cs []journal.Change, err error) {
 	err = b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
 		x.peekDown()
-		st, err := x.lockDown(id) // the lock order (design 6.5)
+		st, err := x.lockDown(id) // the lock order
 		if err != nil {
 			return err
 		}
@@ -106,7 +106,7 @@ func (b *Backend) Resume(ctx context.Context, id workflow.RunID) (cs []journal.C
 // Cancel implements backend.Backend.
 func (b *Backend) Cancel(ctx context.Context, id workflow.RunID) (cs []journal.Change, err error) {
 	err = b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
-		if _, err := x.lockDown(id); err != nil { // the lock order (design 6.5)
+		if _, err := x.lockDown(id); err != nil { // the lock order
 			return err
 		}
 		now, err := x.now() // after the locks: the wait for them is not in it

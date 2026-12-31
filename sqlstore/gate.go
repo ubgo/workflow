@@ -25,7 +25,7 @@ const (
 
 // gate lets a store's transactions at the database a bounded number at a
 // time, so that however many passes end at once, a lease renewal is never
-// behind them (design 6.5, "Renewals always get through").
+// behind them.
 //
 // On Postgres the bound is the pool's: work holds at most three quarters of
 // its connections, and the rest is a reserve only claims and renewals take, its last

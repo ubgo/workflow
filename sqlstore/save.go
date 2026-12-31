@@ -88,7 +88,7 @@ func (x *sqlTx) saveRun(st *journal.RunState, m *rowMeta) error {
 			}
 		}
 		m.ended = ended
-		x.due = x.due || ended // who waits for its result looks at once (6.2.1)
+		x.due = x.due || ended // who waits for its result looks at once
 	}
 	return x.writeRecords(st.Run, m, recs)
 }

@@ -44,7 +44,7 @@ func newClaimTimeRig(t *testing.T, e enginetest.Engine) *claimTimeRig {
 	clk := clock.NewFake(time.Date(2026, 12, 31, 9, 0, 0, 0, time.UTC))
 	loc := e.Loc(t)
 	s := e.Open(t, loc, sqlstore.WithClock(clk))
-	return &claimTimeRig{t: t, ctx: ctx, clk: clk, be: s.Backend(), db: s.DB(), runs: runsTable(e, loc), limits: tableName(e, loc, "limits")}
+	return &claimTimeRig{t: t, ctx: ctx, clk: clk, be: s.Backend(), db: s.DB(), runs: e.Table(loc, "runs"), limits: e.Table(loc, "limits")}
 }
 
 func (r *claimTimeRig) must(what string, err error) {
@@ -244,7 +244,7 @@ func (r *claimTimeRig) holdBack(c *timedRun) {
 // TestClaimTimeFormsAgree: a pause, an unpause, a renewal and an offer of a slot
 // write the claim_at that a save of the run writes.
 func TestClaimTimeFormsAgree(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		t.Parallel()
 		r := newClaimTimeRig(t, e)
 		open, paused := timedRuns("open"), timedRuns("paused")
@@ -303,7 +303,7 @@ func (r *claimTimeRig) offers(c *timedRun) {
 // TestClaimTimeOfARunSetAside: a refused admission sets the due run beside it aside
 // with the claim_at that a save of that run writes, for each time to ask again.
 func TestClaimTimeOfARunSetAside(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		t.Parallel()
 		r := newClaimTimeRig(t, e)
 		for i, recheck := range []time.Duration{0, -2 * time.Hour, 3 * time.Hour} { // none, before the runs were due, later

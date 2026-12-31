@@ -51,6 +51,7 @@ var layers = map[string]layer{
 	"journal/journaltest/lives":       repository,
 	"journal/journaltest/sqlitetest":  repository,
 	"sqlstore":                        backends,
+	"sqlstore/internal/dbx":           backends,
 	"sqlstore/internal/decl":          backends,
 	"sqlstore/internal/sqliteconn":    backends,
 	"sqlstore/enginetest":             repository,

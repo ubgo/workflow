@@ -12,7 +12,7 @@ import (
 
 // TestStoredTimesComeFromTheTransaction reads the package's code and fails
 // on any source of a time other than the transaction's database time
-// (sqlTx.now; design 6.5, C2): the process's clock (time.Now), the store's
+// (sqlTx.now): the process's clock (time.Now), the store's
 // estimate of the database's clock (clock.now, clock.latest, clock.dueBy),
 // an injected clock read outside clock.go, or the database's time read past
 // sqlTx.now (txNow). Each place allowed below says why it stores no time.

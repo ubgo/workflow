@@ -15,19 +15,19 @@ import (
 // DeadEntry is an entry as ListDead, a DeadFunc and a DropFunc see it. A dead one
 // failed WithMaxAttempts times and is not relayed any more, until Requeue.
 type DeadEntry struct {
-	ID        string // what Requeue takes
-	Flow      string
-	Version   int       // the flow's version when Write was called; 0 from a trigger
-	Input     []byte    // the plain JSON of the input
-	Key       string    // the key Write was given; empty: the entry's ID is the key
-	KeepKey   bool      // whether KeepKey was given
-	At        time.Time // when the run is due; zero: when it is relayed
-	Queue     string    // empty: the flow's own
-	Priority  int
-	Labels    map[string]string
-	Attempts  int    // how many starts failed
-	LastErr   string // why the last one failed
-	CreatedAt time.Time
+	ID        string            // what Requeue takes
+	Flow      string            // the name of the flow to start
+	Version   int               // the flow's version when Write was called; 0 from a trigger
+	Input     []byte            // the plain JSON of the input
+	Key       string            // the key Write was given; empty: the entry's ID is the key
+	KeepKey   bool              // whether KeepKey was given
+	At        time.Time         // when the run is due; zero: when it is relayed
+	Queue     string            // empty: the flow's own
+	Priority  int               // higher goes first
+	Labels    map[string]string // the labels of the run
+	Attempts  int               // how many starts failed
+	LastErr   string            // why the last one failed
+	CreatedAt time.Time         // when Write was called
 }
 
 // Limits of one ListDead page.
