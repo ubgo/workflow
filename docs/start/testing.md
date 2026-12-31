@@ -156,7 +156,7 @@ To test a real kill with a worker, start your test's own binary as a child proce
 
 ## Check the flow, not only its result
 
-A flow in production does not run once from top to bottom. It stops, and later its function runs again from the top over the saved calls. A mistake that shows only then passes a normal test. [`workflowtest.Check`](https://pkg.go.dev/github.com/ubgo/workflow/workflowtest#Check) runs the flow to its end in memory, with a fake clock of its own. Then it runs the function ten more times over the saved results, without executing any action, and fails the test when the function does something else.
+A flow in production does not run once from top to bottom. It stops, and later its function runs again from the top over the saved calls. A mistake that shows only then passes a normal test. [`workflowtest.Check`](https://pkg.go.dev/github.com/ubgo/workflow/workflowtest#Check) runs the flow to its end in memory, with a fake clock of its own. Then it runs the function ten more times over the saved results, without executing any action, and fails the test when the function does something else. That includes the calls it makes after a failure, such as refunds: check a flow on its failing path too.
 
 <!-- snippet: examples/testing/main_test.go#check -->
 ```go

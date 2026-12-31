@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -153,7 +154,18 @@ func TestCheck(t *testing.T) {
 			_, err := workflow.Spawn(ctx, "kids", waits, []string{"a"}, workflow.Detach())
 			return "", err
 		}), nil, ""},
-		"a child": {flow(func(ctx workflow.Ctx, in string) (string, error) { return workflow.Call(ctx, "c", child, in) }), nil, ""},
+		"a child":                                       {flow(func(ctx workflow.Ctx, in string) (string, error) { return workflow.Call(ctx, "c", child, in) }), nil, ""},
+		"refunds in another order at each pass":         {refunds(true), nil, "does not repeat its own calls"},
+		"refunds in one order":                          {refunds(false), nil, ""},
+		"a call after a failure, not at the first pass": {onceMore(), nil, "does not repeat its own calls"},
+		"a flow that fails for its big history": {flow(func(ctx workflow.Ctx, _ string) (string, error) {
+			page := strings.Repeat("x", journal.DefaultMaxBytes/8)
+			for {
+				if _, err := workflow.Run(ctx, "page", func(context.Context) (string, error) { return page, nil }); err != nil {
+					return "", err
+				}
+			}
+		}), nil, ""},
 		"a raw goroutine that calls once the body parked":   {strayAfterPark(false), saysYes, "a goroutine the flow did not start"},
 		"a branch with its parent's Ctx, the parent parked": {strayAfterPark(true), saysYes, "a goroutine the flow did not start"},
 		"a raw goroutine seen only in a replay": {func() workflow.Flow[string, string] {
@@ -183,6 +195,41 @@ func TestCheck(t *testing.T) {
 			}
 		})
 	}
+}
+
+// refunds gives two charges back after a failure. A range over a map would change
+// their order at random; mixed changes it at every pass.
+func refunds(mixed bool) workflow.Flow[string, string] {
+	passes := 0
+	return flow(func(ctx workflow.Ctx, _ string) (string, error) {
+		passes++
+		_, failed := workflow.Run(ctx, "ship", func(context.Context) (int, error) { return 0, workflow.Permanent(errors.New("no courier")) })
+		charges := []string{"charge-1", "charge-2"}
+		if mixed && passes%2 == 0 {
+			slices.Reverse(charges)
+		}
+		for _, c := range charges {
+			if _, err := send(ctx, "refund", c); err != nil {
+				return "", err
+			}
+		}
+		return "", failed
+	})
+}
+
+// onceMore fails by an error of its own, and makes one more call before it at every
+// pass but the first.
+func onceMore() workflow.Flow[string, string] {
+	passes := 0
+	return flow(func(ctx workflow.Ctx, in string) (string, error) {
+		passes++
+		for _, id := range []string{"first", "second"}[:min(passes, 2)] {
+			if _, err := send(ctx, id, in); err != nil {
+				return "", err
+			}
+		}
+		return "", errors.New("not today")
+	})
 }
 
 // strayAfterPark makes a call from a wrong goroutine after the first pass

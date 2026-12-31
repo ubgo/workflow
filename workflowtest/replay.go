@@ -43,6 +43,10 @@ type replaySettings struct {
 	codec workflow.Codec
 	order journal.BranchOrder
 	note  func(string)
+	// sameCode says that the code which made the history replays it, as Check does. A
+	// failed run is then held to its end too: new code may do something else about a
+	// failure, the same code may not.
+	sameCode bool
 }
 
 // ErrorsOption is what Errors returns: an option of Replay, ReplayDir and
@@ -161,6 +165,10 @@ func replayOne(ctx context.Context, defs []workflow.Definition, h History, set r
 		}
 		return ""
 	}
+	limits := journal.Limits{Records: 99_999, Bytes: 1 << 40}
+	if set.sameCode {
+		limits = journal.Limits{} // those of the run, or one that failed for its many records would now make one more
+	}
 	res := d.Pass(ctx, journal.PassRequest{
 		Run:             h.Run,
 		Lease:           journal.Lease{Token: "replay"},
@@ -172,7 +180,7 @@ func replayOne(ctx context.Context, defs []workflow.Definition, h History, set r
 		Codes:           set.codes,
 		Codec:           set.codec,
 		DryRun:          h.Dry,
-		Limits:          journal.Limits{Records: 99_999, Bytes: 1 << 40},
+		Limits:          limits,
 		Begun: journal.Begun{
 			Key:           h.Key,
 			Codec:         h.InputCodec,
@@ -202,25 +210,32 @@ func compare(ctx context.Context, h History, res journal.PassResult, set replayS
 	if res.End == journal.PassLost { // a check that did not happen must not pass
 		return fmt.Sprintf("the replay could not run: %v", res.Err)
 	}
-	if h.Status == journal.RunFailed && h.Anchor != "" {
+	failed := h.Status == journal.RunFailed
+	if failed && h.Anchor != "" && !set.sameCode {
 		return compareFailed(h, res)
 	}
-	closed := h.Status == journal.RunDone || h.Status == journal.RunContinued // no later pass makes another call
+	word, closed := "done", h.Status == journal.RunDone || h.Status == journal.RunContinued // no later pass makes another call
+	if failed && set.sameCode {
+		word, closed = "failed", true
+	}
 	switch res.End {
 	case journal.PassChanged:
 		return res.Err.Error()
 	case journal.PassReplayed:
 		var end *journal.ReplayEnd
 		if errors.As(res.Err, &end) && closed && end.Kind != journal.KindBody {
-			return fmt.Sprintf("the done run made no call %s (%s), which the code now makes: a change to the calls of a version needs a new version", end.Key, end.Kind)
+			return fmt.Sprintf("the %s run made no call %s (%s), which the code now makes: a change to the calls of a version needs a new version", word, end.Key, end.Kind)
 		}
 		return ""
 	case journal.PassWaiting:
 		if closed {
-			return "the run is done, and the code now waits at " + res.Reached[len(res.Reached)-1]
+			return "the run is " + word + ", and the code now waits at " + res.Reached[len(res.Reached)-1]
 		}
 		return ""
 	case journal.PassFailed:
+		if failed && h.Anchor != "" { // only the same code comes here: it failed so before
+			break
+		}
 		if errors.Is(res.Err, workflow.ErrMisuse) || errors.Is(res.Err, workflow.ErrUnknownSignal) {
 			return res.Err.Error()
 		}
@@ -230,7 +245,7 @@ func compare(ctx context.Context, h History, res journal.PassResult, set replayS
 			res.Output, res.Codec = res.Continue.Input, res.Continue.Codec
 		}
 		if was, now := string(h.Status), string(res.End); was != now {
-			set.note(fmt.Sprintf("%s v%d: done run %s would now end %s: %v", h.Flow, h.Pin, h.Run, now, res.Err))
+			set.note(fmt.Sprintf("%s v%d: %s run %s would now end %s: %v", h.Flow, h.Pin, word, h.Run, now, res.Err))
 		} else if !set.sameJSON(ctx, h, res) {
 			set.note(fmt.Sprintf("%s v%d: done run %s now returns another output", h.Flow, h.Pin, h.Run))
 		}

@@ -82,8 +82,8 @@ const replays = 10
 // plain job, which makes no saved call, is not run again: its work is in it. It
 // fails the test when
 //
-//   - a later pass makes other calls, or the output depends on the order of
-//     the branches;
+//   - a later pass makes other calls, those it makes after a failure to give
+//     things back included, or the output depends on the order of the branches;
 //   - a call's result, or the input a Do gives its action, is not the same
 //     after it was saved and read back: a field outside the JSON is lost;
 //   - a call was made from a goroutine the flow did not start, before Check
@@ -181,7 +181,8 @@ func (s *checkSettings) checkGeneration(ctx context.Context, t TB, fl workflow.D
 			order = journal.BranchesReverse
 		}
 		var notes []string
-		ds := Replay(ctx, []workflow.Definition{fl}, []History{h}, Errors(s.codes), orderOption(order), noteOption(func(s string) { notes = append(notes, s) }))
+		ds := Replay(ctx, []workflow.Definition{fl}, []History{h}, Errors(s.codes), orderOption(order), sameCode{},
+			noteOption(func(s string) { notes = append(notes, s) }))
 		for _, d := range ds {
 			t.Errorf("workflowtest: the flow does not repeat its own calls: %s", d.Reason)
 		}
@@ -235,6 +236,11 @@ func (g *generations) Settle(ctx context.Context, l journal.Lease, set journal.S
 type orderOption journal.BranchOrder
 
 func (o orderOption) replayOpt(s *replaySettings) { s.order = journal.BranchOrder(o) }
+
+// sameCode sets replaySettings.sameCode.
+type sameCode struct{}
+
+func (sameCode) replayOpt(s *replaySettings) { s.sameCode = true }
 
 func (s *checkSettings) answer(_ context.Context, w workflow.Waiting) ([]byte, error) {
 	left := s.answers[w.Signal]

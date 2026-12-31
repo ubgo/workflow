@@ -187,7 +187,8 @@ func TwiceMonthly(first, second int, hhmm string) Builder {
 func Quarterly() Builder { return builderFields("0", "0", "1", quarterDays, wild, true) }
 
 // QuarterlyOn fires on day (1-31) of the first month of each quarter at
-// hhmm.
+// hhmm. April has no day 31 and is skipped, as in cron: QuarterlyOn(31, ...)
+// fires three times a year.
 func QuarterlyOn(day int, hhmm string) Builder {
 	if day < 1 || day > 31 {
 		return failed("QuarterlyOn(%d): day must be 1-31", day)

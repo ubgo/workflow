@@ -143,8 +143,11 @@ func parseField(text string, f field) (uint64, *ParseError) {
 	}
 	var bits uint64
 	for _, it := range items {
-		for v := it.lo; v <= it.hi; v += it.step {
+		for v := it.lo; ; v += it.step {
 			bits |= 1 << uint(v)
+			if it.step > it.hi-v { // asked before the sum, which a huge step would wrap
+				break
+			}
 		}
 	}
 	return bits, nil
