@@ -165,6 +165,7 @@ func (b *bank) jobFlow() workflow.Flow[string, string] {
 		if errors.Is(err, errClosed) {
 			b.mu.Lock()
 			defer b.mu.Unlock()
+			b.closed["charge"]-- // no Do said it
 			b.closed["job"]++
 		}
 		return out, err
