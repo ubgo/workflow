@@ -7,8 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strconv"
-	"strings"
 )
 
 // SnapshotFile is the name of a package's snapshot of its payload types, as
@@ -16,8 +14,10 @@ import (
 const SnapshotFile = "workflow.types.json"
 
 // snapshot is a package's workflow.types.json: each payload's shape, by key.
-type snapshot map[string]*shape
+type snapshot map[payloadKey]*shape
 
+// readSnapshot is nil without a file. A key that names no payload was never
+// written by the check, and is passed over.
 func readSnapshot(dir string) (snapshot, error) {
 	b, err := os.ReadFile(filepath.Join(dir, SnapshotFile))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -26,15 +26,28 @@ func readSnapshot(dir string) (snapshot, error) {
 	if err != nil {
 		return nil, err
 	}
-	var s snapshot
-	if err := json.Unmarshal(b, &s); err != nil {
+	var file map[string]*shape
+	if err := json.Unmarshal(b, &file); err != nil {
 		return nil, fmt.Errorf("%s: %w", filepath.Join(dir, SnapshotFile), err)
+	}
+	if file == nil {
+		return nil, nil
+	}
+	s := snapshot{}
+	for text, saved := range file {
+		if key, err := parseKey(text); err == nil {
+			s[key] = saved
+		}
 	}
 	return s, nil
 }
 
 func (s snapshot) write(dir string) error {
-	b, err := json.MarshalIndent(s, "", "  ")
+	file := map[string]*shape{}
+	for key, saved := range s {
+		file[key.String()] = saved
+	}
+	b, err := json.MarshalIndent(file, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -42,10 +55,10 @@ func (s snapshot) write(dir string) error {
 }
 
 // at lists what a snapshot holds at a key, one shape for each place that wrote it.
-func (s snapshot) at(key string) []*shape {
+func (s snapshot) at(key payloadKey) []*shape {
 	var out []*shape
-	for n := 1; s[numbered(key, n)] != nil; n++ {
-		out = append(out, s[numbered(key, n)])
+	for n := 1; s[key.atPlace(n)] != nil; n++ {
+		out = append(out, s[key.atPlace(n)])
 	}
 	return out
 }
@@ -54,22 +67,9 @@ func (s snapshot) at(key string) []*shape {
 func (s snapshot) versions(flow string) map[int]bool {
 	out := map[int]bool{}
 	for key := range s {
-		rest, ok := strings.CutPrefix(key, flow+" v")
-		if !ok {
-			continue
-		}
-		number, _, _ := strings.Cut(rest, " ")
-		if v, err := strconv.Atoi(number); err == nil {
-			out[v] = true
+		if key.flow == flow && key.version != 0 {
+			out[key.version] = true
 		}
 	}
 	return out
-}
-
-// numbered is the key of the n-th place that writes a payload.
-func numbered(key string, n int) string {
-	if n == 1 {
-		return key
-	}
-	return fmt.Sprintf("%s#%d", key, n)
 }

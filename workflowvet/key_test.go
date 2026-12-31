@@ -17,7 +17,7 @@ func TestKeyRoundTrip(t *testing.T) {
 	check := func(k payloadKey) {
 		t.Helper()
 		for n := range 4 {
-			k := k.at(n)
+			k := k.atPlace(n)
 			text := k.String()
 			if got, err := parseKey(text); err != nil || got != k {
 				t.Errorf("%q is read as %#v, want %#v (%v)", text, got, k, err)

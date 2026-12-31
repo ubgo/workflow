@@ -19,8 +19,8 @@ func (u *unit) across(tell func(payload, string)) {
 	}
 	scheduled := map[string][]payload{}
 	for _, p := range u.payloads() {
-		if strings.Contains(p.key, " schedule ") {
-			scheduled[p.flow] = append(scheduled[p.flow], p)
+		if p.key.role == roleSchedule {
+			scheduled[p.key.flow] = append(scheduled[p.key.flow], p)
 		}
 	}
 	for name, defs := range byName {
@@ -40,7 +40,7 @@ func (u *unit) across(tell func(payload, string)) {
 
 // input is the flow's own input as a payload.
 func (d *flowDef) input() payload {
-	return payload{key: versioned(d) + " in", pos: d.call.Pos(), typ: d.in}
+	return payload{key: d.owner().inputKey(), pos: d.call.Pos(), typ: d.in}
 }
 
 // lacks tells of each field an older version's input has and p does not, or

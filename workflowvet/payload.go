@@ -11,10 +11,9 @@ import (
 
 // payload is one type a flow writes or decodes.
 type payload struct {
-	key  string // "report v1 in", "order v2 result charge"
-	flow string // "report v1"
-	pos  token.Pos
-	typ  types.Type
+	key payloadKey // of the first place that writes it
+	pos token.Pos
+	typ types.Type
 	// input says the type reaches a call's input, whose saved bytes must not
 	// change: a field added to it needs a tag that leaves its zero out.
 	input bool
@@ -43,9 +42,9 @@ type payloadList struct {
 	reached map[ast.Node]bool // the functions some flow of the package calls
 }
 
-func (l *payloadList) add(flow, role string, pos token.Pos, t types.Type, input bool) {
+func (l *payloadList) add(key payloadKey, pos token.Pos, t types.Type, input bool) {
 	if t != nil {
-		l.out = append(l.out, payload{key: flow + " " + role, flow: flow, pos: pos, typ: t, input: input})
+		l.out = append(l.out, payload{key: key, pos: pos, typ: t, input: input})
 	}
 }
 
@@ -60,11 +59,11 @@ func (l *payloadList) flow(d *flowDef) {
 		}
 		return
 	}
-	who := versioned(d)
-	l.add(who, "in", d.call.Pos(), d.in, false)
-	l.add(who, "out", d.call.Pos(), d.out, false)
+	who := d.owner()
+	l.add(who.inputKey(), d.call.Pos(), d.in, false)
+	l.add(payloadKey{owner: who, role: roleOut}, d.call.Pos(), d.out, false)
 	for _, s := range d.signals {
-		l.add(who, "signal "+s.name, d.call.Pos(), s.typ, false)
+		l.add(payloadKey{owner: who, role: roleSignal, id: s.name}, d.call.Pos(), s.typ, false)
 	}
 	if d.body == nil {
 		return
@@ -75,7 +74,7 @@ func (l *payloadList) flow(d *flowDef) {
 }
 
 // calls lists what the calls in one function are given and give back.
-func (l *payloadList) calls(who string, b ast.Node) {
+func (l *payloadList) calls(who owner, b ast.Node) {
 	l.reached[b] = true
 	fed := l.feeding(b)
 	ast.Inspect(b, func(n ast.Node) bool {
@@ -87,15 +86,15 @@ func (l *payloadList) calls(who string, b ast.Node) {
 		switch l.saved(c) {
 		case "Do":
 			id := l.idText(c.Args[1])
-			l.add(who, "input "+id, c.Args[3].Pos(), l.info.TypeOf(c.Args[3]), true)
-			l.add(who, "result "+id, c.Pos(), first(l.info.TypeOf(c)), fed[c])
+			l.add(payloadKey{owner: who, role: roleInput, id: id}, c.Args[3].Pos(), l.info.TypeOf(c.Args[3]), true)
+			l.add(payloadKey{owner: who, role: roleResult, id: id}, c.Pos(), first(l.info.TypeOf(c)), fed[c])
 		case "Run":
-			l.add(who, "result "+l.idText(c.Args[1]), c.Pos(), first(l.info.TypeOf(c)), fed[c])
+			l.add(payloadKey{owner: who, role: roleResult, id: l.idText(c.Args[1])}, c.Pos(), first(l.info.TypeOf(c)), fed[c])
 		case "Call", "Spawn":
 			id := l.idText(c.Args[1])
 			if in, res, ok := flowTypes(l.info.TypeOf(c.Args[2])); ok {
-				l.add(who, "child input "+id, c.Args[2].Pos(), in, true)
-				l.add(who, "child result "+id, c.Args[2].Pos(), res, fed[c])
+				l.add(payloadKey{owner: who, role: roleChildInput, id: id}, c.Args[2].Pos(), in, true)
+				l.add(payloadKey{owner: who, role: roleChildResult, id: id}, c.Args[2].Pos(), res, fed[c])
 			}
 		}
 		_, constant := l.constString(c.Args[1])
@@ -112,7 +111,7 @@ func (l *payloadList) helpers() {
 	for _, f := range l.files {
 		for _, dl := range f.Decls {
 			if fd, ok := dl.(*ast.FuncDecl); ok && fd.Body != nil && l.takesCtx(fd.Type) && !l.reached[fd.Body] {
-				l.calls("func "+funcName(fd), fd.Body)
+				l.calls(parseOwner("func "+funcName(fd)), fd.Body)
 			}
 		}
 	}
@@ -129,7 +128,7 @@ func (l *payloadList) schedules() {
 			_, flow := l.flowNamed(c.Args[0])
 			name, constant := l.constString(c.Args[1])
 			if in, _, ok := flowTypes(l.info.TypeOf(c.Args[0])); ok && constant && flow != "" {
-				l.add(flow, "schedule "+name, c.Pos(), in, false)
+				l.add(payloadKey{owner: owner{flow: flow}, role: roleSchedule, id: name}, c.Pos(), in, false)
 			}
 			return true
 		})

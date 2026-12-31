@@ -2,6 +2,7 @@ package workflowvet
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -33,6 +34,9 @@ func parseOwner(text string) owner {
 	}
 	return owner{flow: text}
 }
+
+// inputKey is the key of what a version is started with.
+func (o owner) inputKey() payloadKey { return payloadKey{owner: o, role: roleIn} }
 
 // role is what a payload is to its owner.
 type role string
@@ -74,14 +78,23 @@ func (k payloadKey) String() string {
 	return text
 }
 
-// at is the key of the n-th place, from 1.
-func (k payloadKey) at(n int) payloadKey {
+// atPlace is the key of the n-th place, from 1.
+func (k payloadKey) atPlace(n int) payloadKey {
 	k.place = 0
 	if n > 1 {
 		k.place = n
 	}
 	return k
 }
+
+// withOwner is the key of the same payload of another owner.
+func (k payloadKey) withOwner(o owner) payloadKey {
+	k.owner = o
+	return k
+}
+
+// acceptedIn reports whether a list of texts, as Options.Accept is, names the key.
+func (k payloadKey) acceptedIn(texts []string) bool { return slices.Contains(texts, k.String()) }
 
 // parseKey reads what String wrote.
 func parseKey(text string) (payloadKey, error) {
@@ -122,4 +135,10 @@ func (k *payloadKey) split(text string, from int) bool {
 		}
 	}
 	return false
+}
+
+// sortedKeys lists the keys of a map in the order of their texts, as the
+// snapshot file has them.
+func sortedKeys[V any](m map[payloadKey]V) []payloadKey {
+	return slices.SortedFunc(maps.Keys(m), func(a, b payloadKey) int { return strings.Compare(a.String(), b.String()) })
 }

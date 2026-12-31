@@ -129,7 +129,7 @@ func only(t *testing.T, r *release, prefix string) {
 	}
 	kept := snapshot{}
 	for k, v := range s {
-		if strings.HasPrefix(k, prefix) {
+		if strings.HasPrefix(k.String(), prefix) {
 			kept[k] = v
 		}
 	}

@@ -2,9 +2,7 @@ package workflowvet
 
 import (
 	"fmt"
-	"maps"
 	"slices"
-	"strings"
 )
 
 // types checks the package's payloads against its snapshot, and its flows'
@@ -13,7 +11,7 @@ import (
 func (u *unit) types(dir string, opt Options) error {
 	list := u.payloads()
 	now := snapshot{}
-	places := map[string][]payload{} // every place that writes a key, in source order: they may differ in type
+	places := map[payloadKey][]payload{} // every place that writes a key, in source order: they may differ in type
 	for _, p := range list {
 		if hasTypeParam(p.typ, nil) {
 			u.advise(p.pos, fmt.Sprintf("%s: the type is a type parameter here, so nothing is checked about it: make the call where its type is known", p.key))
@@ -22,7 +20,7 @@ func (u *unit) types(dir string, opt Options) error {
 		places[p.key] = append(places[p.key], p)
 		s := shapeOf(p.typ, nil)
 		s.Built = p.built
-		now[numbered(p.key, len(places[p.key]))] = s
+		now[p.key.atPlace(len(places[p.key]))] = s
 	}
 	old, err := readSnapshot(dir)
 	if err != nil {
@@ -30,25 +28,25 @@ func (u *unit) types(dir string, opt Options) error {
 	}
 	broken := false
 	tell := func(p payload, what string) {
-		if slices.Contains(opt.Accept, p.key) {
+		if p.key.acceptedIn(opt.Accept) {
 			return
 		}
 		broken = true
 		u.fail(p.pos, fmt.Sprintf("%s: %s", p.key, what))
 	}
-	alive := map[string]payload{}
+	alive := map[owner]bool{}
 	for _, p := range list {
-		if alive[p.flow].key == "" {
-			alive[p.flow] = p
-		}
+		alive[p.key.owner] = true
 	}
-	for _, key := range slices.Sorted(maps.Keys(places)) {
+	for _, key := range sortedKeys(places) {
 		pair(old.at(key), places[key], tell)
 	}
-	for _, key := range slices.Sorted(maps.Keys(old)) { // a version that is gone, while its runs may not be
-		flow, isInput := strings.CutSuffix(key, " in")
-		if isInput && strings.Count(key, " ") == 2 && // "report v1 in", not a call with the id "in"
-			alive[flow].key == "" && !u.takesOver(flow) && !slices.Contains(opt.Accept, key) {
+	for _, key := range sortedKeys(old) { // a version that is gone, while its runs may not be
+		ended := key == key.owner.inputKey() && !alive[key.owner] && !u.takesOver(key.owner)
+		if key == (payloadKey{owner: key.owner, role: roleSchedule, id: "in"}) { // a schedule of this name counts as a version that is gone
+			ended = true
+		}
+		if ended && !key.acceptedIn(opt.Accept) {
 			broken = true
 			u.fail(u.files[0].Package, fmt.Sprintf("%s: this version is gone, and its runs with it: keep the body until none is live, or accept it", key))
 		}
@@ -61,16 +59,16 @@ func (u *unit) types(dir string, opt Options) error {
 	for key, s := range old {
 		// Runs of a version that is taken over may live for many releases, so the
 		// next ones are held to what it saved too, until somebody accepts its end.
-		if flow := versionOf(key); now[key] == nil && u.takesOver(flow) && !slices.Contains(opt.Accept, flow+" in") {
+		if now[key] == nil && u.takesOver(key.owner) && !key.owner.inputKey().acceptedIn(opt.Accept) {
 			now[key] = s
 		}
 	}
 	for older, newer := range settled { // from now on they are held to what was accepted
-		for n := 1; now[numbered(older, n)] != nil; n++ {
-			delete(now, numbered(older, n))
+		for n := 1; now[older.atPlace(n)] != nil; n++ {
+			delete(now, older.atPlace(n))
 		}
 		for i, s := range now.at(newer) {
-			now[numbered(older, i+1)] = s
+			now[older.atPlace(i+1)] = s
 		}
 	}
 	return now.write(dir)

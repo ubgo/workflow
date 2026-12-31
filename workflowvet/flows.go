@@ -1,7 +1,6 @@
 package workflowvet
 
 import (
-	"fmt"
 	"go/ast"
 	"go/types"
 
@@ -208,4 +207,4 @@ func (u *unit) flowNamed(e ast.Expr) (*flowDef, string) {
 	return nil, types.ExprString(e)
 }
 
-func versioned(d *flowDef) string { return fmt.Sprintf("%s v%d", d.name, d.version) }
+func (d *flowDef) owner() owner { return owner{d.name, d.version} }
