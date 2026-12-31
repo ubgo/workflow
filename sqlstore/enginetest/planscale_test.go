@@ -128,8 +128,9 @@ func TestClaimIsBounded(t *testing.T) {
 // TestClaimAndPruneReadNoBacklog: 30,000 runs due, or ended, at one moment, with fresh
 // statistics. The statements the store sends to prune, and to find the parts of the
 // claim index and the run in each that is due longest, take their few from an index,
-// sorted by it, and scan nothing. Claim and Lacked share the latter: Lacked is asked,
-// because it takes no run. The plans are those of the statements it really sent.
+// sorted by it, and scan nothing. The latter use the claim index alone: any other has the
+// runs that ended too. Claim and Lacked share them: Lacked is asked, because it takes no
+// run. The plans are those of the statements it really sent.
 func TestClaimAndPruneReadNoBacklog(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newPruneRig(t, e)
@@ -158,8 +159,8 @@ func TestClaimAndPruneReadNoBacklog(t *testing.T) {
 			sent = append(sent, sentQuery{q, vals})
 		}})
 		// plan judges the plan of the first statement sent that has part in it, and arg,
-		// if any, among its arguments.
-		plan := func(what, part string, arg any) {
+		// if any, among its arguments. It reads the runs by index, if that is not empty.
+		plan := func(what, part string, arg any, index string) {
 			t.Helper()
 			i := slices.IndexFunc(sent, func(s sentQuery) bool {
 				return strings.Contains(s.q, part) && (arg == nil || slices.Contains(s.args, arg))
@@ -168,7 +169,7 @@ func TestClaimAndPruneReadNoBacklog(t *testing.T) {
 				t.Errorf("%s: the store sent no statement with %q", what, part)
 				return
 			}
-			if bad, all := badPlan(t, e, db, runs, sent[i]); bad != "" {
+			if bad, all := badPlan(t, e, db, runs, index, sent[i]); bad != "" {
 				t.Errorf("%s: %q in the plan of\n%s\n%s", what, bad, sent[i].q, all)
 			}
 		}
@@ -178,8 +179,8 @@ func TestClaimAndPruneReadNoBacklog(t *testing.T) {
 		if n, err := be.Prune(r.ctx, backend.PruneRequest{Before: soon, KeysBefore: r.clk.Now().Add(-48 * time.Hour), N: 1}); err != nil || n == 0 {
 			t.Fatalf("pruned %d runs, %v; want one at least", n, err)
 		}
-		plan("prune", "WHERE pruned = 0 AND status", string(journal.RunDone))
-		plan("prune of old generations", "ORDER BY old_gen, id", nil)
+		plan("prune", "WHERE pruned = 0 AND status", string(journal.RunDone), "")
+		plan("prune of old generations", "ORDER BY old_gen, id", nil, "")
 
 		if _, err := db.Exec("UPDATE " + runs + " SET status = 'queued', needs = 'gone', claim_at = ended_at, wake_at = ended_at WHERE id LIKE 'c%'"); err != nil {
 			t.Fatal(err)
@@ -188,10 +189,11 @@ func TestClaimAndPruneReadNoBacklog(t *testing.T) {
 		if got, err := be.Lacked(r.ctx, backend.LackedQuery{Before: soon}); err != nil || len(got.Runs) != 1 || got.Partial {
 			t.Fatalf("lacked: %+v, %v; want one run", got, err)
 		}
+		byDue := claimIndex(t, e, db, runs)
 		for _, col := range []string{"queue", "needs", "flow", "rank", "pin"} {
-			plan("the walk from one "+col+" to the next", "(SELECT "+col+" FROM", nil)
+			plan("the walk from one "+col+" to the next", "(SELECT "+col+" FROM", nil, byDue)
 		}
-		plan("the run due longest", "ORDER BY claim_at, id", nil)
+		plan("the run due longest", "ORDER BY claim_at, id", nil, byDue)
 	})
 }
 
@@ -201,11 +203,26 @@ type sentQuery struct {
 	args []any
 }
 
-// badPlan is what in the plan of s reads more of the table runs than its answer needs: a
-// scan of the table, or of an index where a search is possible, or a sort. The values a
-// walk over an index found may be sorted: they are few. all is the whole plan.
-func badPlan(t *testing.T, e enginetest.Engine, db *sql.DB, runs string, s sentQuery) (bad, all string) {
+// claimIndex is the name of the index of the runs that have a claim time.
+func claimIndex(t *testing.T, e enginetest.Engine, db *sql.DB, runs string) (name string) {
 	t.Helper()
+	q := "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = '" + runs + "' AND sql LIKE '%claim_at% IS NOT NULL%'"
+	if e.Name == "postgres" {
+		q = "SELECT indexname FROM pg_indexes WHERE tablename = '" + runs + "' AND indexdef LIKE '%claim_at IS NOT NULL%'"
+	}
+	if err := db.QueryRow(q).Scan(&name); err != nil {
+		t.Fatalf("the claim index: %v", err)
+	}
+	return name
+}
+
+// badPlan is what in the plan of s reads more of the table runs than its answer needs: a
+// scan of the table, or of an index where a search is possible, a sort, or another index
+// than index, if that is not empty. The values a walk over an index found may be sorted:
+// they are few. all is the whole plan.
+func badPlan(t *testing.T, e enginetest.Engine, db *sql.DB, runs, index string, s sentQuery) (bad, all string) {
+	t.Helper()
+	firstEntry := strings.Contains(s.q, "(SELECT queue FROM") // the first queue is the first entry of the index
 	explain := "EXPLAIN QUERY PLAN "
 	if e.Name == "postgres" {
 		explain = "EXPLAIN "
@@ -233,11 +250,16 @@ func badPlan(t *testing.T, e enginetest.Engine, db *sql.DB, runs string, s sentQ
 			if strings.Contains(line, "Seq Scan") || strings.Contains(line, "->") && strings.Contains(line, "Sort") {
 				bad = line
 			}
-		case strings.HasPrefix(line, "SCAN "+runs): // the first queue is the first entry of the index
-			if !strings.Contains(line, " INDEX ") || !strings.Contains(s.q, "(SELECT queue FROM") {
+		case strings.HasPrefix(line, "SCAN "+runs):
+			if !strings.Contains(line, " INDEX ") || !firstEntry {
 				bad = line
 			}
+			firstEntry = false
 		case strings.Contains(line, "TEMP B-TREE") && (parent != 0 || !walk):
+			bad = line
+		}
+		reads := strings.HasPrefix(line, "SCAN "+runs) || strings.HasPrefix(line, "SEARCH "+runs) || strings.Contains(line, "Scan") && strings.Contains(line, " on "+runs)
+		if index != "" && reads && !strings.Contains(line, index) {
 			bad = line
 		}
 	}
