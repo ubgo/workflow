@@ -200,7 +200,16 @@ func TestACallBehindTheCopiedPartsIsKept(t *testing.T) {
 			err := do()
 			if q == "commit" && err == nil {
 				if n++; n == bigParts-1 {
-					_, err = r.db.Exec(r.addCall("a", "a#0", fmt.Sprint(at.UnixNano())))
+					// a copy of the first call, under a key that comes before it
+					q := r.addCall("a", "a#0", fmt.Sprint(at.UnixNano()))
+					i := strings.LastIndex(q, "'a#0'")
+					res, err := r.db.Exec(q[:i] + "'c#0'" + q[i+len("'a#0'"):])
+					if err != nil {
+						return err
+					}
+					if added, err := res.RowsAffected(); err != nil || added != 1 {
+						return fmt.Errorf("%d calls put behind the prune's back, want 1 (%v)", added, err)
+					}
 				}
 			}
 			return err

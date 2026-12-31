@@ -17,7 +17,7 @@ type Dialect struct {
 	blob      string // bytes
 	forUpdate string // the suffix that locks the rows a read in a write returns
 	countLock string // forUpdate for a COUNT, where the database takes it: it waits for a row that is not committed
-	callSize  string // the bytes of a call's output, or more, found without reading the output
+	callSize  string // about the bytes of a call's output, found without reading the output
 	inlineIdx bool   // indexes go inside CREATE TABLE (no CREATE INDEX IF NOT EXISTS)
 
 	object  string // finds a table or an index, by name: one row when it exists
