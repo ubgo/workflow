@@ -117,10 +117,6 @@ func TestPrunesOfReusedKeys(t *testing.T) {
 	}
 }
 
-// claimPr claims one run of the prune tests' flow.
-var claimPr = backend.ClaimRequest{Node: "n1", Max: 1, Lease: 30 * time.Second, Holds: []string{"codec:json"}, LiveWithin: time.Minute,
-	Flows: map[string]backend.ServedFlow{"pr": {Versions: []backend.ServedVersion{{Version: 1}}}}}
-
 // TestPruneAfterAResetOfAnOlderRun: a run ends, its key is used again, and then
 // the first is reset and ends after the second. The second, the key's latest,
 // is pruned first, and takes the key's side of the first with it.
@@ -138,7 +134,7 @@ func TestPruneAfterAResetOfAnOlderRun(t *testing.T) {
 		if _, err := r.be.Reset(r.ctx, a, lease, journal.ResetRequest{From: journal.FromBody}); err != nil {
 			t.Fatal(err)
 		}
-		got, _, err := r.be.Claim(r.ctx, claimPr)
+		got, _, err := r.be.Claim(r.ctx, claimBy("n1", 30*time.Second, 1, "pr"))
 		if err != nil || len(got) != 1 || got[0].Row.ID != a {
 			t.Fatal(len(got), err)
 		}

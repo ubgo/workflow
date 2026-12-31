@@ -33,12 +33,11 @@ func TestRenewalTakesTheNextWrite(t *testing.T) {
 	c := &stopClock{at: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}
 	be := e.Open(t, e.Loc(t), sqlstore.WithClock(c)).Backend()
 	create := func(ctx context.Context) workflow.RunID {
-		id := journal.NewRunID()
-		if _, err := be.Create(ctx, backend.NewRun{ID: id, Flow: "wq", Instance: journal.NewInstanceID(), Input: []byte(`{}`),
-			InputFP: "sha256:wq", Codec: "json", KeyHash: "sha256", Version: 1}); err != nil {
+		nr := newRun("wq", "wq")
+		if _, err := be.Create(ctx, nr); err != nil {
 			t.Error(err)
 		}
-		return id
+		return nr.ID
 	}
 	row := func(id workflow.RunID) backend.RunRow {
 		r, err := be.Get(ctx, workflow.RunRef{ID: id})

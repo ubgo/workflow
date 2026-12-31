@@ -28,12 +28,10 @@ func TestFirstAdmissionsOfAKey(t *testing.T) {
 		for range procs {
 			bes = append(bes, e.Open(t, loc).Backend())
 		}
-		req := backend.ClaimRequest{Node: "n", Max: 1, Lease: time.Minute, Holds: []string{"codec:json"}, LiveWithin: time.Minute,
-			Flows: map[string]backend.ServedFlow{"first": {Versions: []backend.ServedVersion{{Version: 1}}}}}
+		req := claimOf("first", 1)
 		for k := range keys {
 			for range procs {
-				nr := backend.NewRun{ID: journal.NewRunID(), Flow: "first", Instance: journal.NewInstanceID(), Input: []byte(`{}`),
-					InputFP: "sha256:first", Codec: "json", KeyHash: "sha256", Version: 1}
+				nr := newRun("first", "first")
 				if _, err := bes[0].Create(ctx, nr); err != nil {
 					t.Fatal(err)
 				}

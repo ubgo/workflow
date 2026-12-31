@@ -25,8 +25,9 @@ func TestOperatorLeaseEndFreesTheKey(t *testing.T) {
 		clk := clock.NewFake(time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC))
 		be := e.Open(t, e.Loc(t), sqlstore.WithClock(clk)).Backend()
 		nr := func() backend.NewRun {
-			return backend.NewRun{ID: journal.NewRunID(), Flow: "op-key", Key: "acct-1", Instance: journal.NewInstanceID(), Input: []byte(`{}`),
-				InputFP: "sha256:op-key/acct-1", Codec: "json", KeyHash: "sha256", Version: 1}
+			nr := newRun("op-key", "op-key/acct-1")
+			nr.Key = "acct-1"
+			return nr
 		}
 		create := func() workflow.RunID {
 			t.Helper()
@@ -37,8 +38,7 @@ func TestOperatorLeaseEndFreesTheKey(t *testing.T) {
 			return cs[0].ID
 		}
 		old := create()
-		cs, _, err := be.Claim(ctx, backend.ClaimRequest{Node: "n1", Max: 1, Lease: 30 * time.Second, Holds: []string{"codec:json"}, LiveWithin: time.Minute,
-			Flows: map[string]backend.ServedFlow{"op-key": {Versions: []backend.ServedVersion{{Version: 1}}}}})
+		cs, _, err := be.Claim(ctx, claimBy("n1", 30*time.Second, 1, "op-key"))
 		if err != nil || len(cs) != 1 {
 			t.Fatalf("claim: %d runs, %v", len(cs), err)
 		}
@@ -75,8 +75,7 @@ func TestOperatorLeaseEndFreesTheKey(t *testing.T) {
 
 		// With no start in between, the late reset is refused too: the lease's
 		// time is up even though nothing moved its token on.
-		cs, _, err = be.Claim(ctx, backend.ClaimRequest{Node: "n1", Max: 1, Lease: 30 * time.Second, Holds: []string{"codec:json"}, LiveWithin: time.Minute,
-			Flows: map[string]backend.ServedFlow{"op-key": {Versions: []backend.ServedVersion{{Version: 1}}}}})
+		cs, _, err = be.Claim(ctx, claimBy("n1", 30*time.Second, 1, "op-key"))
 		if err != nil || len(cs) != 1 || cs[0].Row.ID != next {
 			t.Fatalf("claim of the new run: %d runs, %v", len(cs), err)
 		}

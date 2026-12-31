@@ -10,7 +10,6 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine/backend"
-	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
@@ -25,12 +24,10 @@ func TestRenewWritesTheNodeAQuarterOfLiveWithin(t *testing.T) {
 		clk := clock.NewFake(time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC))
 		be := e.Open(t, loc, sqlstore.WithClock(clk)).Backend()
 		nodes := strings.TrimSuffix(e.Table(loc, "runs"), "runs") + "flow_nodes"
-		if _, err := be.Create(ctx, backend.NewRun{ID: journal.NewRunID(), Flow: "rn", Instance: journal.NewInstanceID(), Input: []byte(`{}`),
-			InputFP: "sha256:rn", Codec: "json", KeyHash: "sha256", Version: 1}); err != nil {
+		if _, err := be.Create(ctx, newRun("rn", "rn")); err != nil {
 			t.Fatal(err)
 		}
-		got, _, err := be.Claim(ctx, backend.ClaimRequest{Node: "n1", Max: 1, Lease: time.Minute, Holds: []string{"codec:json"}, LiveWithin: time.Minute,
-			Flows: map[string]backend.ServedFlow{"rn": {Versions: []backend.ServedVersion{{Version: 1}}}}})
+		got, _, err := be.Claim(ctx, claimBy("n1", time.Minute, 1, "rn"))
 		if err != nil || len(got) != 1 {
 			t.Fatalf("claim: %d runs, %v", len(got), err)
 		}

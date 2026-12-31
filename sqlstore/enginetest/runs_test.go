@@ -13,22 +13,27 @@ import (
 	"github.com/ubgo/workflow/sqlstore"
 )
 
-// planRun is a run of flow "plan" due now.
-func planRun() backend.NewRun {
-	return backend.NewRun{ID: journal.NewRunID(), Flow: "plan", Instance: journal.NewInstanceID(), Input: []byte(`{}`),
-		InputFP: "sha256:plan", Codec: "json", KeyHash: "sha256", Version: 1}
-}
-
-// queuedRun is a queued run of flow f on version 1.
-func queuedRun(flow, keyHash string) backend.NewRun {
+// newRun is a queued run of flow on version 1, due now. fp stands for its input.
+func newRun(flow, fp string) backend.NewRun {
 	return backend.NewRun{ID: journal.NewRunID(), Flow: flow, Instance: journal.NewInstanceID(), Input: []byte(`{}`),
-		InputFP: "sha256:r", Codec: "json", KeyHash: keyHash, Version: 1}
+		InputFP: "sha256:" + fp, Codec: "json", KeyHash: "sha256", Version: 1}
 }
 
-// queryRun is a queued run of flow "q", with labels.
+// planRun is a run of flow "plan".
+func planRun() backend.NewRun { return newRun("plan", "plan") }
+
+// queuedRun is a run of flow whose key is hashed by keyHash.
+func queuedRun(flow, keyHash string) backend.NewRun {
+	nr := newRun(flow, "r")
+	nr.KeyHash = keyHash
+	return nr
+}
+
+// queryRun is a run of flow "q", with labels.
 func queryRun(labels map[string]string) backend.NewRun {
-	return backend.NewRun{ID: journal.NewRunID(), Flow: "q", Instance: journal.NewInstanceID(), Input: []byte(`{}`), InputFP: "sha256:q",
-		Codec: "json", KeyHash: "sha256", Version: 1, Labels: labels}
+	nr := newRun("q", "q")
+	nr.Labels = labels
+	return nr
 }
 
 // oneAtATime is a run under a key that takes one run and refuses the next.
@@ -38,21 +43,25 @@ func oneAtATime() backend.NewRun {
 	return nr
 }
 
-// planClaim asks for up to n runs of flow "plan".
-func planClaim(n int) backend.ClaimRequest {
-	return backend.ClaimRequest{Node: "n1", Max: n, Lease: time.Minute, Holds: []string{"codec:json"}, LiveWithin: time.Minute,
-		Flows: map[string]backend.ServedFlow{"plan": {Versions: []backend.ServedVersion{{Version: 1}}}}}
-}
-
-func claimOf(flow string, max int) backend.ClaimRequest {
-	return backend.ClaimRequest{Node: "n", Max: max, Lease: time.Minute, Holds: []string{"codec:json"}, LiveWithin: time.Minute,
-		Flows: map[string]backend.ServedFlow{flow: {Versions: []backend.ServedVersion{{Version: 1}}}}}
-}
-
-func frozenClaim(node string, n int, lease time.Duration) backend.ClaimRequest {
-	req := planClaim(n)
-	req.Node, req.Lease = node, lease
+// claimBy asks for up to n runs of the flows on version 1, for a worker of node.
+func claimBy(node string, lease time.Duration, n int, flows ...string) backend.ClaimRequest {
+	req := backend.ClaimRequest{Node: node, Max: n, Lease: lease, Holds: []string{"codec:json"}, LiveWithin: time.Minute,
+		Flows: map[string]backend.ServedFlow{}}
+	for _, f := range flows {
+		req.Flows[f] = backend.ServedFlow{Versions: []backend.ServedVersion{{Version: 1}}}
+	}
 	return req
+}
+
+// planClaim asks for up to n runs of flow "plan".
+func planClaim(n int) backend.ClaimRequest { return claimBy("n1", time.Minute, n, "plan") }
+
+// claimOf is planClaim for another flow and another node, "n".
+func claimOf(flow string, max int) backend.ClaimRequest { return claimBy("n", time.Minute, max, flow) }
+
+// frozenClaim is planClaim of a node under a lease of its own.
+func frozenClaim(node string, n int, lease time.Duration) backend.ClaimRequest {
+	return claimBy(node, lease, n, "plan")
 }
 
 // cloneRun copies the row of run tmpl n times in one statement, as rows of

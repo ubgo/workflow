@@ -99,9 +99,7 @@ func (r *deadRig) busyFamily() (f busyFamily) {
 // take claims these children, in their order.
 func (r *deadRig) take(ids ...workflow.RunID) (out []backend.Claimed) {
 	r.t.Helper()
-	req := planClaim(10)
-	req.Flows["mid"], req.Flows["kids"] = req.Flows["plan"], req.Flows["plan"]
-	cs, _, err := r.be.Claim(r.ctx, req)
+	cs, _, err := r.be.Claim(r.ctx, claimBy("n1", time.Minute, 10, "plan", "mid", "kids"))
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -327,8 +325,7 @@ func newPruneRig(t *testing.T, e enginetest.Engine, opts ...sqlstore.Option) *pr
 // claimed is the next pass of a flow's run.
 func (r *pruneRig) claimed(flow string) backend.Claimed {
 	r.t.Helper()
-	got, _, err := r.be.Claim(r.ctx, backend.ClaimRequest{Node: "n1", Max: 1, Lease: 30 * time.Second, Holds: []string{"codec:json"}, LiveWithin: time.Minute,
-		Flows: map[string]backend.ServedFlow{flow: {Versions: []backend.ServedVersion{{Version: 1}}}}})
+	got, _, err := r.be.Claim(r.ctx, claimBy("n1", 30*time.Second, 1, flow))
 	if err != nil || len(got) != 1 {
 		r.t.Fatalf("claim of %s: %d runs, %v", flow, len(got), err)
 	}
@@ -363,8 +360,7 @@ func (r *pruneRig) hold(ids ...workflow.RunID) (release func()) {
 // ended by continuing.
 func (r *pruneRig) thinnable(flow string) (run, child workflow.RunID) {
 	r.t.Helper()
-	cs, err := r.be.Create(r.ctx, backend.NewRun{ID: journal.NewRunID(), Flow: flow, Instance: journal.NewInstanceID(), Input: []byte(`{}`), InputFP: "sha256:" + flow,
-		Codec: "json", KeyHash: "sha256", Version: 1})
+	cs, err := r.be.Create(r.ctx, newRun(flow, flow))
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -373,9 +369,10 @@ func (r *pruneRig) thinnable(flow string) (run, child workflow.RunID) {
 		r.t.Fatal(err)
 	}
 	at := journal.Address{Instance: c.Row.Instance, Attempt: 1, Key: "pay#0"}
-	kids, err := r.be.Create(r.ctx, backend.NewRun{ID: journal.NewRunID(), Flow: flow + "-kid", Key: "kid", LibraryKey: true, Instance: journal.NewInstanceID(), Input: []byte(`{}`),
-		InputFP: "sha256:kid", Codec: "json", KeyHash: "sha256", Version: 1, ParentLease: c.Lease, MadeBy: c.Row.ID,
-		Parent: &journal.Parent{Run: c.Row.ID, Address: at.String(), Identity: "kid", Size: 1}})
+	kid := newRun(flow+"-kid", "kid")
+	kid.Key, kid.LibraryKey, kid.ParentLease, kid.MadeBy = "kid", true, c.Lease, c.Row.ID
+	kid.Parent = &journal.Parent{Run: c.Row.ID, Address: at.String(), Identity: "kid", Size: 1}
+	kids, err := r.be.Create(r.ctx, kid)
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -387,13 +384,13 @@ func (r *pruneRig) thinnable(flow string) (run, child workflow.RunID) {
 // done creates a run of key (kept when keep) and settles it done.
 func (r *pruneRig) done(key string, keep bool) workflow.RunID {
 	r.t.Helper()
-	cs, err := r.be.Create(r.ctx, backend.NewRun{ID: journal.NewRunID(), Flow: "pr", Key: key, KeepKey: keep, Instance: journal.NewInstanceID(),
-		Input: []byte(`{}`), InputFP: "sha256:pr/" + key, Codec: "json", KeyHash: "sha256", Version: 1})
+	nr := newRun("pr", "pr/"+key)
+	nr.Key, nr.KeepKey = key, keep
+	cs, err := r.be.Create(r.ctx, nr)
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	got, _, err := r.be.Claim(r.ctx, backend.ClaimRequest{Node: "n1", Max: 1, Lease: 30 * time.Second, Holds: []string{"codec:json"}, LiveWithin: time.Minute,
-		Flows: map[string]backend.ServedFlow{"pr": {Versions: []backend.ServedVersion{{Version: 1}}}}})
+	got, _, err := r.be.Claim(r.ctx, claimBy("n1", 30*time.Second, 1, "pr"))
 	if err != nil || len(got) != 1 || got[0].Row.ID != cs[0].ID {
 		r.t.Fatalf("claim: %d runs, %v", len(got), err)
 	}
@@ -497,12 +494,7 @@ func (r *wakeRig) create(flow string) workflow.RunID {
 // claim claims up to n runs of the flows.
 func (r *wakeRig) claim(n int, flows ...string) []backend.Claimed {
 	r.t.Helper()
-	req := planClaim(n)
-	req.Flows = map[string]backend.ServedFlow{}
-	for _, f := range flows {
-		req.Flows[f] = backend.ServedFlow{Versions: []backend.ServedVersion{{Version: 1}}}
-	}
-	cs, _, err := r.be.Claim(r.ctx, req)
+	cs, _, err := r.be.Claim(r.ctx, claimBy("n1", time.Minute, n, flows...))
 	if err != nil {
 		r.t.Fatal(err)
 	}
