@@ -35,8 +35,9 @@ func Read(ctx context.Context, be backend.Backend, ref workflow.RunRef) (journal
 // All returns every generation of a run that is still kept, the newest first;
 // the first one is what Read returns. Use it to find something that was saved
 // before ContinueAsNew. The input of an older generation is not kept, so only
-// the first one can be replayed: workflowtest.Replay refuses the others. Its
-// errors are those of Read.
+// the first one can be replayed: workflowtest.Replay refuses the others. The version
+// that ran a generation (Pin) is kept for the current one and the one before it; an older
+// one has 0. Its errors are those of Read.
 func All(ctx context.Context, be backend.Backend, ref workflow.RunRef) ([]journal.View, error) {
 	cur, err := Read(ctx, be, ref)
 	if err != nil {
@@ -78,11 +79,14 @@ func ended(cur journal.View, g int, mine []journal.Stretch) journal.View {
 			k = i
 		}
 	}
-	last := mine[k]
+	last, pin := mine[k], 0
+	if g == cur.Generation-1 {
+		pin = cur.PrevPin
+	}
 	past := slices.Delete(slices.Clone(mine), k, k+1)
 	return journal.View{
 		Run: cur.Run, Flow: cur.Flow, Key: cur.Key, Label: cur.Label, Labels: cur.Labels, Dry: cur.Dry,
-		Status: journal.RunContinued, Pin: cur.Pin, FirstInstance: cur.FirstInstance, KeyHash: cur.KeyHash,
+		Status: journal.RunContinued, Pin: pin, FirstInstance: cur.FirstInstance, KeyHash: cur.KeyHash,
 		StartInput: cur.StartInput, StartCodec: cur.StartCodec, StartFP: cur.StartFP, Created: cur.Created, Tick: cur.Tick, Parent: cur.Parent,
 		Instance: last.Instance, Generation: g, Attempt: last.Attempt,
 		Records: slices.Clone(last.Records), Children: slices.Clone(last.Children), Past: past,

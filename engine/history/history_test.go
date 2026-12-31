@@ -84,7 +84,7 @@ func TestAll(t *testing.T) {
 		return journal.Stretch{Generation: gen, Attempt: attempt, Continued: continued, Instance: string(rune('a' + gen))}
 	}
 	line := journal.Stretch{Generation: 2, Attempt: 1, Continued: true, Pruned: &journal.PrunedStretch{Stood: true}} // as PruneOld leaves it
-	cur := journal.View{Run: id, Generation: 4, Attempt: 2, Input: []byte("now"), Past: []journal.Stretch{
+	cur := journal.View{Run: id, Generation: 4, Attempt: 2, Pin: 7, PrevPin: 6, Input: []byte("now"), Past: []journal.Stretch{
 		cut(1, 1, false), cut(1, 2, true), line, cut(3, 1, true), cut(4, 1, false)}}
 	vs, err := history.All(t.Context(), kept{be, cur}, workflow.RunRef{ID: id})
 	if err != nil || len(vs) != 3 {
@@ -93,11 +93,11 @@ func TestAll(t *testing.T) {
 	if vs[0].Generation != 4 || len(vs[0].Past) != 5 {
 		t.Errorf("the first is not what Read returns: %+v", vs[0])
 	}
-	if g := vs[1]; g.Generation != 3 || g.Instance != "d" || len(g.Past) != 0 || g.Status != journal.RunContinued || g.Input != nil {
+	if g := vs[1]; g.Generation != 3 || g.Instance != "d" || len(g.Past) != 0 || g.Status != journal.RunContinued || g.Input != nil || g.Pin != 6 {
 		t.Errorf("generation 3: %+v", g)
 	}
-	if g := vs[2]; g.Generation != 1 || g.Attempt != 2 || len(g.Past) != 1 || g.Past[0].Attempt != 1 {
-		t.Errorf("generation 1: %+v, want its last attempt, the other in Past", g)
+	if g := vs[2]; g.Generation != 1 || g.Attempt != 2 || len(g.Past) != 1 || g.Past[0].Attempt != 1 || g.Pin != 0 {
+		t.Errorf("generation 1: %+v, want its last attempt, the other in Past, and no version", g)
 	}
 }
 
