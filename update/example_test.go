@@ -24,11 +24,13 @@ func Example() {
 			if err != nil {
 				return 0, err
 			}
-			free, err := update.Reply(ctx, req, func(_ context.Context, s seat) (bool, error) { return !sold[s], nil })
+			_, err = update.Reply(ctx, req, func(_ context.Context, s seat) (bool, error) {
+				fmt.Println(show, s, "free:", !sold[s])
+				return !sold[s], nil
+			})
 			if err != nil {
 				return 0, err
 			}
-			fmt.Println(show, req.Body, "free:", free)
 			sold[req.Body] = true
 		}
 		return len(sold), nil
