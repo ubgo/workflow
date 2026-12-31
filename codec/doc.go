@@ -35,7 +35,9 @@
 // To change a key, first add the new one in second place on every host. Then
 // move it to the front. Keep the old key for as long as a saved run that used
 // it may be read: the payloads are not encrypted again, and the library cannot
-// know when that is over. A seal key is good for 2^32 payloads.
+// know when that is over. An old hash key is needed longer, as long as the engine
+// remembers the keys of deleted runs (its KeptKeys): without it, a start under such a
+// key fails with a *journal.MissingKeyError and not with ErrExists. A seal key is good for 2^32 payloads.
 //
 // # What goes wrong
 //

@@ -73,6 +73,7 @@ func (p *pass) settleEnd(ctx context.Context, res journal.PassResult, set journa
 type slowWrite struct {
 	err  error
 	call string // the call whose result or children it had, "" for none: a reset starts from it by default
+	done bool   // it had the result of a call
 }
 
 // actionSaved is the key of the first Run or Do that recs hold a result of, "" for
@@ -103,8 +104,12 @@ func (p *pass) countSlow(set *journal.Settlement, err error) bool {
 		if slow := p.slow.Load(); slow != nil {
 			small.Anchor = slow.call
 		}
-		small.Err = p.e.saved(fmt.Errorf("engine: %d passes in a row could not save what they had, since it was too big for the time: "+
-			"give the engine a longer Lease, or save the value elsewhere and return a reference to it: %w", n, err))
+		err := fmt.Errorf("engine: %d passes in a row could not save what they had, since it was too big for the time: "+
+			"give the engine a longer Lease, or save the value elsewhere and return a reference to it: %w", n, err)
+		if slow := p.slow.Load(); len(set.Output) > 0 || slow != nil && slow.done {
+			err = fmt.Errorf("%w: %w", workflow.ErrUnsaved, err)
+		}
+		small.Err = p.e.saved(err)
 	}
 	*set = small
 	p.e.logf(slog.LevelWarn, "a write of the run was too big for its time", "run", p.id, "flow", p.c.Row.Flow,

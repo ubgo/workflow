@@ -24,8 +24,11 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `journal`: `ErrTooSlow` is in the error of a write that was too big for the time it had while the database answered others. `sqlstore` returns it on Postgres when it saves a result of 1 MiB or more, or starts a child with such an input, never in an outage or after a wait for a lock.
 - `journal`: `LiveTx` is an optional ability of a `Tx`: it tells which of many runs have not ended. A run that ends then reads only the children it has to cancel. Without it each child is read, as before.
 
+- `ErrUnsaved`: the work was done and its result could not be saved. Its code is `unsaved`.
+
 ### Changed
 
+- A call, a job or a flow whose result does not encode is not permanent any more: `IsPermanent` is false and `errors.Is(err, ErrUnsaved)` is true. A flow that read it as a refusal could give money back for work that was done. The same error comes for a result that the codec refuses, and for one that was too big to reach the store. No other try follows, as before; after a refusal of the codec the policy still decides.
 - `Labels` with a name over 128 bytes or a value over 1,000, `Queue` with a name over 128 bytes, and either one or a limit key with text that is not UTF-8 or has a zero byte: `ErrMisuse`, on every backend. Such a start worked in memory and on SQLite, and failed on Postgres with an error of the database.
 - A `RetryPolicy` with a delay and neither `Attempts` nor `Until` is refused with `ErrMisuse`, by `Define` and by the call that has it, and so is a field below 0. It meant one try, in silence. The zero policy is no retry, as before. `Schedule` refuses a `Jitter` below 0 and a `MisfirePolicy` that does not exist.
 - `sqlrecorder`: a run of any size gets into the archive table (`WithArchiveTable`): its calls are copied inside the database, about 1 MiB or 5000 calls a transaction, and the last transaction takes the run out of the history and shows it in the archive. A prune that dies leaves the run whole on one side, and the next one goes on. There are two more tables, `archive_calls` and `archive_left`, and three more columns in `archive`: run `Migrate`, or `Schema` and `Upgrades` in your pipeline, before you prune, and do not prune with the version before beside it. `Archived` still reads the rows it wrote. Without that table, or with a `Retention.Archive`, a run too big for one write timeout is still not pruned.
@@ -85,6 +88,8 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Fixed
 
+- `Wait` with a `Timeout` below 0, and `Select` with an `OnTimeout` of 0 or less, take a signal that was kept in the very moment of the look. They ended as timed out though it was there.
+- Docs: `ContinueAsNew` cancels the children that are still at work, unless they have `Detach`. A failed run does not count for `SkipIfRunning`. The time of a `Timeout` on `Define` starts with the run, so a wait in a queue counts. An old hash key is needed as long as `KeptKeys` keeps the keys of deleted runs.
 - `sqlstore`: a run with tens of thousands of children that had all ended could not end itself: it read each of them, and that took longer than a lease. It asks only for the live ones now, and `Cancel` too.
 - `engine`: a schedule of every second that was paused for long made the engine look at each tick it had missed.
 - `memory` and `sqlstore`: `Prune` leaves a run that an operator holds.

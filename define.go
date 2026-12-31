@@ -297,7 +297,8 @@ func (fl Flow[In, Out]) CheckSignal(name string, payload []byte) error {
 
 // ContinueAsNew ends this generation of the run and starts the next one with
 // this input: the same run, ref and key, an empty history, and every kept
-// signal no wait took. It acts like a return: it never comes back to the body,
+// signal no wait took. Children that this generation started and that are still at
+// work are cancelled, unless they have Detach: wait for them first. It acts like a return: it never comes back to the body,
 // the pass waits for its branches, and a body that calls it before every saved
 // call was reached stops as changed. fl must be a definition of the running
 // flow; its version chooses nothing, since the next generation keeps the
@@ -505,7 +506,7 @@ type ScheduleDef struct {
 
 	Misfire       MisfirePolicy // what happens to the ticks nobody fired in time
 	Window        time.Duration // how old a missed tick may be; 0: any age
-	SkipIfRunning bool          // no run while that of an earlier tick has not ended
+	SkipIfRunning bool          // no run while that of an earlier tick goes on
 	Jitter        time.Duration // a tick's run starts up to this much later
 	Revision      int           // a worker writes the schedule only over a lower one
 
@@ -558,7 +559,8 @@ func Misfire(p MisfirePolicy, window time.Duration) ScheduleOption {
 	return scheduleFunc(func(d *ScheduleDef) { d.Misfire, d.Window = p, window })
 }
 
-// SkipIfRunning skips a tick while the run of an earlier one has not ended.
+// SkipIfRunning skips a tick while the run of an earlier one still works or waits. A
+// run that failed or stopped as changed does not count.
 func SkipIfRunning() ScheduleOption {
 	return scheduleFunc(func(d *ScheduleDef) { d.SkipIfRunning = true })
 }

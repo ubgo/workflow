@@ -40,6 +40,14 @@ func saysTheWayOut(t *testing.T, err error, times int) {
 	}
 }
 
+// saysTheWorkWasDone checks that nobody can take the error for a refusal.
+func saysTheWorkWasDone(t *testing.T, err error) {
+	t.Helper()
+	if !errors.Is(err, workflow.ErrUnsaved) || workflow.IsPermanent(err) {
+		t.Errorf("work whose result was too big to save: ErrUnsaved %v, permanent %v; want true, false (%v)", errors.Is(err, workflow.ErrUnsaved), workflow.IsPermanent(err), err)
+	}
+}
+
 // A run whose end is too big for its time fails after MaxReclaims passes, and says why.
 func TestAnEndTooBigForItsTimeFailsTheRun(t *testing.T) {
 	r, ns := newRig(t), &notices{}
@@ -54,6 +62,7 @@ func TestAnEndTooBigForItsTimeFailsTheRun(t *testing.T) {
 	h := wayStart(r, ns, be, big("end", &ran), in{}, engine.MaxReclaims(3))
 	_, err := h.Result(r.ctx)
 	saysTheWayOut(t, err, 3)
+	saysTheWorkWasDone(t, err)
 	if n := ran.Load(); n != 3 {
 		t.Errorf("the body ran %d times, want 3", n)
 	}
@@ -78,6 +87,7 @@ func TestAResultTooBigForItsTimeFailsTheRun(t *testing.T) {
 	h := wayStart(r, ns, be, big("result", &ran), in{}, engine.MaxReclaims(3))
 	_, err := h.Result(r.ctx)
 	saysTheWayOut(t, err, 3)
+	saysTheWorkWasDone(t, err)
 	if n := ran.Load(); n != 3 {
 		t.Errorf("the body ran %d times, want 3", n)
 	}

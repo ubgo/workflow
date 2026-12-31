@@ -74,6 +74,8 @@ limited := workflow.Permanent(&LimitError{Left: 900})
 
 `Permanent` says two things: a retry will not help, and *you know that nothing was done*. A declined card is one. A timeout is not: the provider may have done the work, so leave it unmarked.
 
+The library never says `Permanent` for you. When an action did its work and its result cannot be saved, for example a number that is `NaN`, the call fails with [`ErrUnsaved`](https://pkg.go.dev/github.com/ubgo/workflow#pkg-variables) and `IsPermanent` is false: the money was taken.
+
 The difference matters when a person later repeats a failed `Do`. After a definite no the call gets a new `CallKey`, so the provider looks at it as a new request. After any other failure it keeps the old key, so work that was done is not done again. [Recovery](recovery.md) shows this.
 
 ## Decide on a failure

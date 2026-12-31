@@ -257,12 +257,16 @@ func awaitSignal(ctx Ctx, c call, sources []source, set waitSettings) (takenSign
 		since = r.Reached
 	}
 	due := !r.WakeAt.IsZero() && !now.Before(r.WakeAt)
-	sig, ok := p.takeSignal(sources, r.WakeAt, since)
-	if !ok && due { // a signal kept before the deadline, but after this pass read them, still wins
+	deadline := r.WakeAt
+	if !m.found && set.timeout < 0 { // a look, which ends here: whatever is there counts, also what came in this very moment
+		deadline = time.Time{}
+	}
+	sig, ok := p.takeSignal(sources, deadline, since)
+	if !ok && due { // a signal kept in time, but after this pass read them, still wins
 		if err := p.refreshSignals(); err != nil {
 			return takenSignal{}, p.halt(err)
 		}
-		sig, ok = p.takeSignal(sources, r.WakeAt, since)
+		sig, ok = p.takeSignal(sources, deadline, since)
 	}
 	switch {
 	case ok:

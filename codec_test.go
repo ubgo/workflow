@@ -98,19 +98,20 @@ func TestDefinite(t *testing.T) {
 		err  error
 		want bool
 	}{
-		"none":                       {nil, false},
-		"unmarked":                   {errors.New("timeout"), false},
-		"marked":                     {no, true},
-		"wrapped":                    {fmt.Errorf("card: %w", no), true},
-		"joined":                     {errors.Join(errors.New("a"), no), true},
-		"nothing was sent":           {unsentError{errors.New("x")}, true},
-		"a result that is not saved": {unsavedError{no}, false},
-		"another run's":              {other, false},
-		"a no beside one not saved":  {errors.Join(no, unsavedError{no}), false},
-		"another job's":              {&RunError{Err: no}, false},
-		"another run's, wrapped":     {fmt.Errorf("receipt: %w", other), false},
-		"another run's, marked here": {Permanent(other), true},
-		"another run's beside a no":  {errors.Join(other, no), true},
+		"none":                        {nil, false},
+		"unmarked":                    {errors.New("timeout"), false},
+		"marked":                      {no, true},
+		"wrapped":                     {fmt.Errorf("card: %w", no), true},
+		"joined":                      {errors.Join(errors.New("a"), no), true},
+		"nothing was sent":            {unsentError{errors.New("x")}, true},
+		"a result that is not saved":  {unsavedError{no}, false},
+		"another run's":               {other, false},
+		"a result that is not sealed": {unsealedError("no key"), false},
+		"a no beside one not saved":   {errors.Join(no, unsavedError{no}), false},
+		"another job's":               {&RunError{Err: no}, false},
+		"another run's, wrapped":      {fmt.Errorf("receipt: %w", other), false},
+		"another run's, marked here":  {Permanent(other), true},
+		"another run's beside a no":   {errors.Join(other, no), true},
 	} {
 		if got := isDefinite(c.err); got != c.want {
 			t.Errorf("%s: %v, want %v", name, got, c.want)

@@ -34,6 +34,7 @@ Compare with `errors.Is`, never with `==` or by the text. The text says which ru
 | `ErrChanged` | the code does not make the calls the run has saved | see [Determinism](../concepts/determinism.md) and [Changing a flow](../concepts/versions.md) |
 | `ErrDecode` | saved bytes do not fit the Go type that reads them | keep the type readable, or raise the version |
 | `ErrSecret` | a value marked as a secret would be saved | pass a reference, see [Secrets](../concepts/secrets.md) |
+| `ErrUnsaved` | the work was done, and its result could not be saved: it does not encode, the codec refused it, or it was too big for the time of the write | do not treat it as a no, and do not do the work again as if nothing happened; correct the result's type or make it smaller, then reset the run |
 | `ErrNoDryRun` | a rehearsal came to work that cannot be rehearsed | give the action `DryRun` or `ReadOnly` |
 | `ErrWaiting` | `RunInline` can do no more now | give it `Answers`, or go on later, see [Waiting](../concepts/waiting.md) |
 

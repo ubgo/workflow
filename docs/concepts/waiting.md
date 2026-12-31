@@ -239,7 +239,7 @@ func Deliver(charge, refund workflow.Action[string, string]) workflow.Flow[strin
 }
 ```
 
-The second wait has a time limit below zero. It takes a signal that is there already, and otherwise ends at once with `ErrTimeout`.
+The second wait has a time limit below zero. It takes any signal that is there already, also one that came in this very moment, and otherwise ends at once with `ErrTimeout`.
 
 <!-- snippet: examples/waiting/output.txt#last-look -->
 ```text
@@ -389,7 +389,7 @@ func Subscription(charge workflow.Action[Plan, string]) workflow.Flow[Plan, stri
 stopped after 26 months: moving abroad (generation 3)
 ```
 
-`ContinueAsNew` acts like a `return`: it ends this **generation** of the run and starts the next one with the input you give it. Everything the next one must know goes into that input.
+`ContinueAsNew` acts like a `return`: it ends this **generation** of the run and starts the next one with the input you give it. Everything the next one must know goes into that input. [Children](children.md) that are still at work are cancelled, as at the end of the run, unless they were started with `Detach`. Wait for them first.
 
 | The next generation keeps | It starts without |
 |---|---|

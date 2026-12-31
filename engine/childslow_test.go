@@ -118,6 +118,9 @@ func TestAStartOfAChildThatOutlivesTheLeaseCounts(t *testing.T) {
 	r.fk.Advance(29 * time.Second) // past the fence; the store gives the run to nobody else yet
 	_, err := h.Result(r.ctx)
 	saysTheWayOut(t, err, 1)
+	if errors.Is(err, workflow.ErrUnsaved) {
+		t.Errorf("a child that never started counts as work that was done: %v", err)
+	}
 }
 
 // A worker that stops during the start of a child counts nothing, and the next one goes

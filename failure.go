@@ -185,13 +185,41 @@ func isUnsent(err error) bool {
 	return errors.As(err, &u)
 }
 
-// unsavedError is a result that cannot be saved: the work ran, so no retry
-// follows, and its effect may stand, so it is not a definite no either.
+// unsavedError is a result that no try can save: it does not encode. The work
+// ran, so no retry follows, and its effect may stand, so nobody said no, also when
+// the error inside is marked permanent. It has no Unwrap, which would show that mark.
 type unsavedError struct{ err error }
 
-func (e unsavedError) Error() string   { return e.err.Error() }
-func (e unsavedError) Unwrap() error   { return e.err }
-func (e unsavedError) Permanent() bool { return true }
+func (e unsavedError) Error() string { return e.err.Error() }
+
+// Is matches ErrUnsaved and what the error inside matches, but for the mark.
+func (e unsavedError) Is(target error) bool {
+	return target == ErrUnsaved || target != errPermanent && errors.Is(e.err, target)
+}
+
+// As finds what the error inside holds, but for one that says it is permanent.
+func (e unsavedError) As(target any) bool {
+	if _, asked := target.(*interface{ Permanent() bool }); asked {
+		return false
+	}
+	return errors.As(e.err, target)
+}
+
+// unsealedError is a result the codec did not take: the work ran, and nobody has its
+// answer. Its policy may try again, since the codec may work later. Of the codec's
+// error it keeps the text alone, so it is neither permanent nor a definite no.
+type unsealedError string
+
+func (e unsealedError) Error() string {
+	return "the work ran and its result could not be sealed: " + string(e)
+}
+func (e unsealedError) Is(target error) bool { return target == ErrUnsaved }
+
+// neverSaved reports whether the work was done and no other try would save its result.
+func neverSaved(err error) bool {
+	var u unsealedError
+	return errors.Is(err, ErrUnsaved) && !errors.As(err, &u)
+}
 
 // isDefinite reports whether a failure is the provider's own no, after which a
 // request made again needs a new key. The failure of another run, which an
@@ -338,7 +366,7 @@ func probeError(err error) {
 	_ = asStoreError(err)
 	_ = classify(err)
 	_, _ = snoozeDelay(err)
-	_, _ = isUnsent(err), isDefinite(err)
+	_, _, _ = isUnsent(err), isDefinite(err), neverSaved(err)
 	_ = wrapsCall(err, "")
 	_, _ = callAndCode(nil, err)
 }

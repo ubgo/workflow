@@ -229,7 +229,7 @@ func saveResult[T any](t *attempt, v T, timeout time.Duration) error {
 		return p.failSaved(t.r, saved, false) // the work ran: no definite no
 	}
 	if err := p.sealOutput(&t.r, b, timeout); err != nil {
-		return t.failed(unsealedError(err))
+		return t.failed(unsealedError(err.Error()))
 	}
 	end, err := p.clock()
 	if err != nil {

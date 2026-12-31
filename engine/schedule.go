@@ -188,7 +188,7 @@ func (e *Engine) DeleteSchedule(ctx context.Context, flow, name string) error {
 // TriggerSchedule starts a run of a schedule now, also when it is paused, and
 // returns its ref. Its next time stays as it was. It returns ErrNotFound for a
 // schedule that does not exist, ErrSkipped when it has SkipIfRunning and an
-// earlier run has not ended, ErrExists when the schedule already started a run in
+// earlier run still works or waits, ErrExists when the schedule already started a run in
 // the same second, the error of a start interceptor that refused it, and
 // ErrUnsupported when the backend has no schedules (backend.CapSchedules).
 //

@@ -76,7 +76,7 @@ func (s *starter) StartChildren(ctx context.Context, req journal.SpawnRequest) e
 		cs, err := call(ctx, s.e, "Create", func(ctx context.Context) ([]backend.Created, error) { return s.e.be.Create(ctx, part...) })
 		if err != nil {
 			if errors.Is(err, journal.ErrTooSlow) { // when the pass loses its lease meanwhile, its end says only that
-				s.slow.Store(&slowWrite{err, req.Address.Key})
+				s.slow.Store(&slowWrite{err: err, call: req.Address.Key})
 			}
 			s.cutOff(ctx, err, made, len(runs))
 			return err

@@ -103,9 +103,11 @@ func (o RetryOption) callOpt(s *callSettings)   { s.retry = &o.p }
 // TimeoutOption is what Timeout returns.
 type TimeoutOption struct{ d time.Duration }
 
-// Timeout gives up after d. 0 means never. Below 0 the time is already over, as
+// Timeout gives up after d. 0 means never, so for a time you compute, as with
+// time.Until, make sure that it is not exactly 0. Below 0 the time is already over, as
 // for a deadline that passed before a late run reached the call: that fails at
-// once with ErrTimeout, with no retry, and nothing is called or started.
+// once with ErrTimeout, with no retry, and nothing is called or started. A Wait then
+// takes a signal that is there already, and fails only without one.
 //
 // On Do and Run it bounds each try: at d the try fails with ErrTimeout even when
 // the action ignores its context, and then a retry may run beside it. A result that
@@ -113,8 +115,12 @@ type TimeoutOption struct{ d time.Duration }
 // though it was done. That bound is real time, also in a test with a clock of its
 // own: a fake clock cannot stop an outside call. On Call it ends the call and cancels the child, unless the
 // child is detached. On Wait it ends the wait; a signal kept before then still
-// decides it. On Define it bounds the whole run, every generation of it, and ends
-// it cancelled; there a time below 0 is refused with ErrMisuse.
+// decides it.
+//
+// On Define it bounds the whole run, every generation of it, and ends it cancelled;
+// there a time below 0 is refused with ErrMisuse. That time starts with the run, or
+// at its At, so the wait in a queue counts. It starts again at a resume, at a reset,
+// and when a parent starts the child again.
 func Timeout(d time.Duration) TimeoutOption { return TimeoutOption{d} }
 
 func (o TimeoutOption) defineOpt(s *flowSettings) { s.timeout = o.d }

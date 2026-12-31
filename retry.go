@@ -24,7 +24,7 @@ type RetryPolicy struct {
 	Attempts int           // tries in all, the first included; 1: no retry
 	Initial  time.Duration // the first delay, doubled up to Max; 0: the next try is due at once
 	Max      time.Duration // the longest delay; 0: no bound
-	Jitter   float64       // 0.2 moves each delay by up to 20% either way
+	Jitter   float64       // 0.2 moves each delay by up to 20% either way, never past Max
 	// No try starts this long after the first one, also when the run was stopped or
 	// waited in a queue meanwhile. Set it well above the worker's poll; 0: no end.
 	// Alone, with Initial 0, the tries follow each other with no pause until then:
@@ -50,7 +50,7 @@ func (p RetryPolicy) check() error {
 // first is when the first try started. The wake time is saved with the call,
 // so a replay never draws the jitter again.
 func (p RetryPolicy) nextTry(tries int, first, now time.Time, err error) (time.Time, bool) {
-	if IsPermanent(err) || p.Attempts <= 0 && p.Until <= 0 || p.Attempts > 0 && tries >= p.Attempts {
+	if IsPermanent(err) || neverSaved(err) || p.Attempts <= 0 && p.Until <= 0 || p.Attempts > 0 && tries >= p.Attempts {
 		return time.Time{}, false
 	}
 	at := now.Add(p.delay(tries, err))
@@ -114,7 +114,8 @@ func Permanent(err error) error {
 
 // IsPermanent reports whether an error is permanent, on every pass. An error
 // type with its own Permanent() bool method counts too. So does the error of a
-// Call whose child failed with a permanent one.
+// Call whose child failed with a permanent one. Work that was done and whose result
+// could not be saved is not permanent: that is [ErrUnsaved].
 func IsPermanent(err error) bool {
 	if errors.Is(err, errPermanent) {
 		return true

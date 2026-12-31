@@ -110,7 +110,7 @@ A finished run stays for ever, unless you set [`Retention`](https://pkg.go.dev/g
 
 - Only `done` and `cancelled` runs are deleted. A `failed` or `changed` one waits for a person, however old it is. If nobody will come for the old ones, cancel them once a night, for example with the function below.
 - A child stays as long as its parent.
-- A key kept with [`KeepKey`](https://pkg.go.dev/github.com/ubgo/workflow#KeepKey) is remembered for 90 days after the run ended, also when the run is gone. [`KeptKeys`](https://pkg.go.dev/github.com/ubgo/workflow/engine#KeptKeys) changes that. If a payment must never be started twice, not even after a year, keep that fact in your own table.
+- A key kept with [`KeepKey`](https://pkg.go.dev/github.com/ubgo/workflow#KeepKey) is remembered for 90 days after the run ended, also when the run is gone. [`KeptKeys`](https://pkg.go.dev/github.com/ubgo/workflow/engine#KeptKeys) changes that. If a payment must never be started twice, not even after a year, keep that fact in your own table. With an encrypting codec, keep an old hash key for as long as well.
 - What people should still see after a month belongs in your own tables too. A flow can write it as its last call.
 
 <!-- snippet: examples/production/main.go#giveup -->

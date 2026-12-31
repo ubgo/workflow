@@ -34,6 +34,8 @@ func TestRetryPolicy(t *testing.T) {
 		"used up":                 {RetryPolicy{Attempts: 3}, 3, boom, false},
 		"due at once":             {RetryPolicy{Attempts: 3}, 2, boom, true},
 		"permanent":               {RetryPolicy{Attempts: 3}, 1, Permanent(boom), false},
+		"does not encode":         {RetryPolicy{Attempts: 3}, 1, unsavedError{boom}, false},
+		"not sealed":              {RetryPolicy{Attempts: 3}, 1, unsealedError("no key"), true},
 		"until, in time":          {RetryPolicy{Until: time.Minute, Initial: 59 * time.Second}, 1, boom, true},
 		"until, too late":         {RetryPolicy{Until: time.Minute, Initial: time.Minute}, 1, boom, false},
 		"retry after, past until": {RetryPolicy{Until: time.Minute}, 1, RetryAfter(time.Hour, boom), false},

@@ -26,6 +26,10 @@ var (
 	ErrCancelled = errors.New("workflow: run cancelled")
 	// ErrTimeout: a try, a wait, a child or the whole run ran out of time.
 	ErrTimeout = errors.New("workflow: timed out")
+	// ErrUnsaved: the work was done, and its result could not be saved. It may not
+	// encode, the codec may refuse it, or it is too big. The effect stands, so do not
+	// do the work again as if it had failed.
+	ErrUnsaved = errors.New("workflow: the work was done and its result could not be saved")
 	// ErrNoDryRun: a rehearsal reached work that cannot be rehearsed.
 	ErrNoDryRun = errors.New("workflow: call cannot be dry-run")
 	// ErrNotFound: there is no such run or record.
@@ -74,7 +78,7 @@ const (
 
 // builtin are the bare codes every table has.
 var builtin = map[string]error{
-	codePermanent: errPermanent, "timeout": ErrTimeout, "exists": ErrExists, "keyconflict": ErrKeyConflict, "nodryrun": ErrNoDryRun,
+	codePermanent: errPermanent, "timeout": ErrTimeout, "exists": ErrExists, "keyconflict": ErrKeyConflict, "nodryrun": ErrNoDryRun, "unsaved": ErrUnsaved,
 	"changed": ErrChanged, "misuse": ErrMisuse, "decode": ErrDecode, "secret": ErrSecret, "notfound": ErrNotFound, "cancelled": ErrCancelled,
 	"runended": ErrRunEnded, "skipped": ErrSkipped, "unknownsignal": ErrUnknownSignal, "unsupported": ErrUnsupported, "waiting": ErrWaiting,
 	"pinned": ErrPinned, codeAbandoned: errAbandoned, codeSnooze: errSnooze, journal.CodeUnsettled: journal.ErrUnsettled,

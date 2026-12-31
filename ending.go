@@ -179,24 +179,17 @@ func (e *ending) returned(out journal.PassResult, plain []byte) journal.PassResu
 		case ie != nil:
 			return e.endedAs(out, classifyFault(ie).end, ie)
 		case p.flowCall == "": // the job's work is done, and its result is not kept
-			return e.jobFailed(out, unsealedError(err))
+			return e.jobFailed(out, unsealedError(err.Error()))
 		case isGiveBack(err): // every call is saved: the next pass only returns again
 			return e.endedAs(out, journal.PassLost, err)
 		}
-		return e.endedAs(out, journal.PassFailed, err)
+		return e.endedAs(out, journal.PassFailed, unsealedError(err.Error()))
 	}
 	out.End, out.Unread = journal.PassDone, p.crew.unread()
 	out.Output = b
 	out.Codec = p.codec.Name()
 	out.Writer = p.writer
 	return out
-}
-
-// unsealedError is a result the codec could not take: the work ran, and nobody
-// has its answer. Whatever the codec said of it, it is neither permanent nor a
-// definite no.
-func unsealedError(err error) error {
-	return errors.New("the call ran and its result could not be sealed: " + err.Error())
 }
 
 // jobFailed applies JobRetry to a body that saved nothing that runs or waits.

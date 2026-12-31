@@ -739,7 +739,7 @@ func TestACallErrorOfAnAppIsNotTrusted(t *testing.T) {
 func TestEveryExportedErrorSurvivesACall(t *testing.T) {
 	exported := map[string]error{
 		"ErrChanged": workflow.ErrChanged, "ErrMisuse": workflow.ErrMisuse, "ErrUnknownSignal": workflow.ErrUnknownSignal, "ErrCancelled": workflow.ErrCancelled,
-		"ErrTimeout": workflow.ErrTimeout, "ErrNoDryRun": workflow.ErrNoDryRun, "ErrNotFound": workflow.ErrNotFound, "ErrRunEnded": workflow.ErrRunEnded,
+		"ErrTimeout": workflow.ErrTimeout, "ErrNoDryRun": workflow.ErrNoDryRun, "ErrUnsaved": workflow.ErrUnsaved, "ErrNotFound": workflow.ErrNotFound, "ErrRunEnded": workflow.ErrRunEnded,
 		"ErrPinned": workflow.ErrPinned, "ErrExists": workflow.ErrExists, "ErrKeyConflict": workflow.ErrKeyConflict, "ErrSkipped": workflow.ErrSkipped,
 		"ErrSecret": workflow.ErrSecret, "ErrDecode": workflow.ErrDecode, "ErrWaiting": workflow.ErrWaiting, "ErrUnsupported": workflow.ErrUnsupported,
 	}

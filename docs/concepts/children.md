@@ -238,7 +238,7 @@ var Poster = workflow.Define("poster.order", func(ctx workflow.Ctx, p PhotoID) (
 your poster takes longer
 ```
 
-`Detach` also matters when the parent ends first. A child still running is cancelled then, because nobody is left to hear from it. With `Detach`, on a `Call` or a `Spawn`, it goes on. `Preview` above uses it: it returns after two photos, and the others still get their small copies.
+`Detach` also matters when the parent ends first, or goes on with `ContinueAsNew`. A child still running is cancelled then, because nobody is left to hear from it. With `Detach`, on a `Call` or a `Spawn`, it goes on. `Preview` above uses it: it returns after two photos, and the others still get their small copies.
 
 ## Two things side by side: Go
 
@@ -298,7 +298,7 @@ If a loop has hundreds of rounds, the run's own history grows with it. Use `Spaw
 ## Pitfalls
 
 - **Data in the child's input.** A name, a price or a caption may be corrected. Pass the id.
-- **A `Spawn` that nobody waits for.** When the parent ends, its children are cancelled. Wait for `Done`, or say `Detach`.
+- **A `Spawn` that nobody waits for.** When the parent ends, or goes on with `ContinueAsNew`, its children are cancelled. Wait for `Done`, or say `Detach`.
 - **A wait on `Ended` without `ReportEach`.** That signal never comes, so the wait is refused.
 - **A saved result with everything in it.** The parent reads the results of all its children each time it wakes. Return a path or an id, or use `CountsOnly`.
 - **An index as an id.** `Go` branches named `read-0`, `read-1` change their meaning when the list changes. For a list use `Spawn`.

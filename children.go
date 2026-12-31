@@ -49,7 +49,8 @@ type detachOption struct{}
 func (detachOption) childOpt(s *childSettings) { s.detach = true }
 func (detachOption) spawnOpt(s *childSettings) { s.detach = true }
 
-// Detach lets the children run on when the parent is cancelled or ends done.
+// Detach lets the children run on when the parent is cancelled, ends done or goes on
+// with ContinueAsNew.
 // Without it each child still live then gets a cancel request. The Timeout of a
 // Call leaves a detached child running too: the call fails, and the child goes on
 // beside whatever the parent does next. A reset of the call that made the child, or NextKey on a
@@ -427,7 +428,8 @@ func childResult[Out any](p *pass, e journal.ChildEnd) (ChildResult[Out], error)
 // before a reset keeps every other item's child. Two different items need
 // different inputs: put the item's id in it.
 //
-// Children still live when the parent ends are cancelled, unless Detach is given:
+// Children still at work when the parent ends, or goes on with ContinueAsNew, are
+// cancelled, unless Detach is given:
 // a flow that starts a job and does not wait for it needs Detach.
 func Spawn[In, Out any](ctx Ctx, id string, child Flow[In, Out], ins []In, opts ...SpawnOption) (Group[Out], error) {
 	var set childSettings
