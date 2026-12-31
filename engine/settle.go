@@ -60,7 +60,11 @@ func (p *pass) settleEnd(ctx context.Context, res journal.PassResult, set journa
 		return left(journal.PassLeaseLost)
 	}
 	if err != nil {
-		p.e.logf(slog.LevelWarn, "settle failed", "run", p.id, "err", err)
+		level := slog.LevelWarn
+		if isDamaged(err) { // it stays so until a person or a newer release comes
+			level = slog.LevelError
+		}
+		p.e.logf(level, "settle failed", "run", p.id, "err", err)
 		end := left(journal.PassSettleFailed)
 		end.explains = func() { p.e.tooManyLeft(ctx, p.id, set, err) }
 		return end
@@ -195,6 +199,10 @@ func (p *pass) timeOfEnd(ctx context.Context, stopped bool) (now time.Time, err 
 	return now, err
 }
 
+// isDamaged reports whether err is of a saved row that cannot be read, such as that of
+// the parent whose child ends.
+func isDamaged(err error) bool { return errors.As(err, new(*backend.DamagedError)) }
+
 // settleAgain is the wait before the second try of whileHeld; each one doubles.
 const settleAgain = 100 * time.Millisecond
 
@@ -210,7 +218,7 @@ func (p *pass) whileHeld(stopped bool, again string, try func() error) error {
 		if err == nil || errors.Is(err, journal.ErrLeaseLost) || errors.Is(err, workflow.ErrMisuse) || errors.Is(err, workflow.ErrNotFound) {
 			return err
 		}
-		if errors.Is(err, journal.ErrTooSlow) { // the lease has less time left than this try had
+		if errors.Is(err, journal.ErrTooSlow) || isDamaged(err) { // the lease has less time left than this try had, or a row it needs does not decode
 			return err
 		}
 		if stopped || p.lease.past() {

@@ -176,6 +176,11 @@ func (b *Backend) leaseRun(x *sqlTx, id workflow.RunID, req backend.ClaimRequest
 	if !ok {
 		return backend.Claimed{}, false, nil
 	}
+	if err := x.parentReads(st); errors.As(err, &bad) {
+		return backend.Claimed{}, false, b.passOver(x, &unreadableError{run: id, err: bad}, now)
+	} else if err != nil {
+		return backend.Claimed{}, false, err
+	}
 	up := 0
 	for _, v := range f.Versions {
 		if v.Version == body {
@@ -198,6 +203,26 @@ func (b *Backend) leaseRun(x *sqlTx, id workflow.RunID, req backend.ClaimRequest
 	m.holder = req.Node
 	m.taken = true // its admission passes the wake on (woken)
 	return backend.Claimed{Row: rowOf(st, m), Lease: bg.Lease, Body: body, Begun: bg, NoLimits: !m.named}, true, nil
+}
+
+// parentReads asks, for a run whose last worker did not save how it ended, whether its
+// parent's row can be read: an unreadableError when not. The end of a child changes its
+// parent, so with such a parent no worker can save it, and each claim would run a
+// finished body once more. A run that is claimed for the first time is not asked about: that
+// would be one more read for every child. The read takes no lock.
+func (x *sqlTx) parentReads(st *journal.RunState) error {
+	if st.Status != journal.RunRunning || st.Parent == nil {
+		return nil
+	}
+	up := st.Parent.Run
+	blob, m, recs, err := x.peek(up)
+	if err != nil || m == nil { // nil: it is gone, and the child ends without it
+		return err
+	}
+	if _, err := join(blob, recs); err != nil {
+		return &unreadableError{run: up, err: err}
+	}
+	return nil
 }
 
 // heldElsewhere locks the row of a limit key, and reports whether another transaction

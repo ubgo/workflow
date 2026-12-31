@@ -39,6 +39,31 @@ func TestAFailedSettleIsSentAgain(t *testing.T) {
 	}
 }
 
+// A row that does not decode reads the same a moment later: the settle that needs one is
+// sent once, and the log names the row.
+func TestASettleThatNeedsADamagedRowIsSentOnce(t *testing.T) {
+	r := newRig(t)
+	var sent atomic.Int32
+	eng := r.engineOn(&hooked{Backend: r.be, before: func(_ context.Context, method string) error {
+		if method != "Settle" {
+			return nil
+		}
+		sent.Add(1)
+		return &backend.DamagedError{Names: []string{"the-parent"}, Err: errors.New("not JSON")}
+	}}, engine.Lease(time.Hour))
+	fl := workflow.Define("kid", func(workflow.Ctx, in) (out, error) { return out{}, nil })
+	r.worker(eng, defs(fl))
+	if _, err := fl.Start(r.ctx, eng, in{}); err != nil {
+		t.Fatal(err)
+	}
+	if !within(r.ctx, waitMax, func() bool { return strings.Contains(r.log.String(), `"settle failed"`) }) {
+		t.Fatalf("the settle was sent %d times, and the pass did not give up", sent.Load())
+	}
+	if log := r.log.String(); sent.Load() != 1 || !strings.Contains(log, `"level":"ERROR"`) || !strings.Contains(log, "the-parent") {
+		t.Errorf("the settle was sent %d times, want once; the log: %s", sent.Load(), log)
+	}
+}
+
 // The write that ends a pass needs the backend's clock. When that fails for a
 // moment it is asked again while the lease holds: a finished job does not run a
 // second time, and a run that is given back does not stay with its worker. The
