@@ -539,6 +539,62 @@ func TestPermanentFailureOfAnotherRun(t *testing.T) {
 	}
 }
 
+// An action that passes on the no of a run it started said nothing of its own work: it may
+// have charged before. The flow hears why it was refused, and not that nothing was done,
+// or it would pay another way. Only Permanent of the action itself says that, or that the
+// action has no effect.
+func TestANoOfAnotherRunIsNoneOfTheAction(t *testing.T) {
+	receipt := workflow.Define("receipt", func(ctx workflow.Ctx, _ string) (string, error) {
+		return workflow.Do(ctx, "mail", keyedAct("mail", func(context.Context, string) (string, error) {
+			return "", workflow.Permanent(errDeclined)
+		}), "x")
+	})
+	for name, c := range map[string]struct {
+		opts []workflow.CallOption
+		says func(error) error
+		perm bool
+	}{
+		"passed on":              {nil, func(err error) error { return err }, false},
+		"passed on with a text":  {nil, func(err error) error { return fmt.Errorf("receipt: %w", err) }, false},
+		"its own no around it":   {nil, workflow.Permanent, true},
+		"a call that only reads": {[]workflow.CallOption{workflow.ReadOnly()}, func(err error) error { return err }, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			codes := workflow.NewErrorCodes()
+			if err := codes.Register("declined", errDeclined); err != nil {
+				t.Fatal(err)
+			}
+			act := keyedAct("pay", func(ctx context.Context, _ string) (string, error) {
+				_, err := workflow.RunInline(ctx, receipt, "x", workflow.WithErrors(codes))
+				if !workflow.IsPermanent(err) {
+					t.Errorf("setting: the receipt ended %v", err)
+				}
+				return "", c.says(err)
+			})
+			var heard []error
+			fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
+				_, err := workflow.Do(ctx, "pay", act, "x", c.opts...)
+				heard = append(heard, err)
+				return workflow.Run(ctx, "ask", func(context.Context) (string, error) { return "", errors.New("later") })
+			})
+			st := journal.NewMemoryJournal()
+			run := func(more ...workflow.InlineOption) {
+				_, _ = workflow.RunInline(bg, fl, "x", append(more, workflow.Store(st), workflow.RunIDOf("r"), workflow.WithErrors(codes))...)
+			}
+			run()
+			run(workflow.ResetFrom("ask#0")) // a later pass reads it from the history
+			if len(heard) != 2 {
+				t.Fatalf("setting: the flow heard %v", heard)
+			}
+			for _, err := range heard {
+				if !errors.Is(err, errDeclined) || workflow.IsPermanent(err) != c.perm {
+					t.Errorf("the flow hears %v, declined %v, permanent %v, want %v", err, errors.Is(err, errDeclined), workflow.IsPermanent(err), c.perm)
+				}
+			}
+		})
+	}
+}
+
 // The reset point of a failure that wraps two calls is random.
 func TestAFailureOfTwoCallsHasOneResetPoint(t *testing.T) {
 	seen := map[string]int{}
