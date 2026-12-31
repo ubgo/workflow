@@ -43,7 +43,13 @@ func TestAWaitDoesNotLookAtEachNotice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	be.read = eng.Wake // so that a caller that looks at each notice looks without end
+	var noisy atomic.Bool
+	noisy.Store(true)
+	be.read = func() { // so that a caller that looks at each notice looks without end
+		if noisy.Load() {
+			eng.Wake()
+		}
+	}
 	be.id.Store(h.Ref().ID)
 	got := make(chan int, 1)
 	go func() {
@@ -66,6 +72,7 @@ func TestAWaitDoesNotLookAtEachNotice(t *testing.T) {
 	if n := be.gets.Load(); n < 5 || n > int64(i/10) {
 		t.Errorf("%d reads of the run at %d notices, want now and then one", n, i)
 	}
+	noisy.Store(false) // from here on only the notices of the runs reach the caller
 	r.worker(eng, []workflow.Definition{long})
 	if n := recv(t, got, "the result, by notice"); n != 7 {
 		t.Errorf("got %d", n)

@@ -64,7 +64,8 @@ func TestRetentionNeedsPrune(t *testing.T) {
 }
 
 // A due run that no live worker serves is reported while the worker runs, not only
-// at its start: once when it has waited UnservedAfter, once when it is served.
+// at its start: once when it has waited UnservedAfter, and once when none is left,
+// here because it was cancelled.
 func TestUnservedReportedWhileRunning(t *testing.T) {
 	r := newFakeRig(t)
 	var n atomic.Int32
@@ -90,8 +91,9 @@ func TestUnservedReportedWhileRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.advance(5 * time.Minute)
-	if !strings.Contains(r.log.String(), "unserved runs cleared") {
-		t.Fatalf("no report when the unserved runs cleared\n%s", r.log.String())
+	r.advance(5 * time.Minute)
+	if c := strings.Count(r.log.String(), "unserved runs cleared"); c != 1 {
+		t.Fatalf("%d reports that the unserved runs cleared, want 1\n%s", c, r.log.String())
 	}
 }
 

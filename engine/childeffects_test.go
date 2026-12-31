@@ -3,6 +3,7 @@ package engine_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -94,6 +95,12 @@ func TestAGrandchildOfAnEarlierAttempt(t *testing.T) {
 			t.Logf("%v; %v; plan from=%q notes=%v unknown=%v err=%v; reset: %v; %v; charges %v", e1, e2, plan.From, plan.Notes, plan.Unknown, perr, re, e3, card.charges)
 			if !errors.Is(re, workflow.ErrMisuse) {
 				t.Errorf("reset over the charge of attempt 1 that stands: %v, want ErrMisuse; %d charges", re, len(card.charges))
+			}
+			var no *journal.ForwardError
+			if !errors.As(re, &no) || !slices.ContainsFunc(no.Effects, func(e journal.Effect) bool {
+				return e.State == journal.EffectStands && (strings.HasPrefix(e.Key, "card") || e.Key == "~body")
+			}) {
+				t.Errorf("the refusal names no charge that stands: %v", re)
 			}
 		})
 	}

@@ -60,7 +60,7 @@ var startWays = map[string]startWay{
 }
 
 // A child that will never start is a failed child of its Call or Spawn: the
-// parent goes on, asks once, and its other child runs.
+// parent goes on, and its other child runs.
 func TestRefusedChildStartFailsTheChild(t *testing.T) {
 	kid := workflow.Define("cs-kid", func(ctx workflow.Ctx, v in) (out, error) { return out{N: 1}, nil })
 	badKey := kid.LimitBy(1, func(v in) string {
@@ -116,18 +116,29 @@ func TestRefusedChildStartFailsTheChild(t *testing.T) {
 // A child whose limit is full queues, whatever SkipWhenFull says: its parent
 // wants it done.
 func TestChildOfAFullLimitQueues(t *testing.T) {
-	kid := workflow.Define("cs-full", func(ctx workflow.Ctx, v in) (out, error) {
-		return out{N: 1}, workflow.Sleep(ctx, "nap", 10*time.Millisecond)
-	}).LimitBy(1, func(in) string { return "one" }, workflow.SkipWhenFull())
 	for way, start := range startWays {
 		t.Run(way, func(t *testing.T) {
+			release := make(chan struct{})
+			kid := workflow.Define("cs-full", func(ctx workflow.Ctx, v in) (out, error) {
+				return workflow.Run(ctx, "work", func(context.Context) (out, error) {
+					if v.ID == "holder" {
+						hold(t, release)
+					}
+					return out{N: 1}, nil
+				})
+			}).LimitBy(1, func(in) string { return "one" }, workflow.SkipWhenFull())
 			r := newRig(t)
 			par := workflow.Define("cs-fpar", func(ctx workflow.Ctx, v in) (tally, error) { return start(ctx, kid) })
 			r.worker(r.eng, defs(kid, par))
+			if _, err := kid.Start(r.ctx, r.eng, in{ID: "holder"}); err != nil {
+				t.Fatal(err)
+			}
 			h, err := par.Start(r.ctx, r.eng, in{ID: "p"})
 			if err != nil {
 				t.Fatal(err)
 			}
+			r.eventually("a child queued behind the holder", func() bool { return len(r.runsOf("cs-full")) > 1 })
+			close(release)
 			if got, err := h.Result(r.ctx); err != nil || got.N != 2 {
 				t.Fatalf("result %+v, %v; want both done", got, err)
 			}
@@ -174,9 +185,15 @@ func TestResetWhileTheChildRuns(t *testing.T) {
 				}
 				// the parent's next pass finds the child running, and waits for it
 				r.eventually("the parent's pass", func() bool { s := r.status(h.Ref()); return s == journal.RunWaiting || s.Stopped() })
+				if s := r.status(h.Ref()); !honours && s.Stopped() {
+					t.Errorf("the parent is %s while the old attempt still works", s)
+				}
 				close(release)
 				if got, err := h.Result(r.ctx); err != nil || got.N != 2 {
 					t.Fatalf("result %+v, %v; want both done", got, err)
+				}
+				if n := tries.Load(); n < 2 {
+					t.Errorf("the child worked %d times, want once more after the reset", n)
 				}
 			})
 		}

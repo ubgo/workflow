@@ -29,8 +29,8 @@ import (
 //     for a charge the operator let go: with a NextKey, or by a reset of a run
 //     below the order by itself.
 //   - "shipped unpaid": no order ships whose payment was given back.
-//   - "not on the list", "not given back": a refusal names every charge that
-//     stands, and says of none that it was given back when it was not.
+//   - "not on the list", "not given back": a refusal names every run with a
+//     charge that stands, and says of none that it was given back when it was not.
 //   - "changed": a run stops as changed only with a question about such charges.
 //   - "no way on", "never ends": the words of every refusal lead on, to a reset
 //     that is taken or to a new order.

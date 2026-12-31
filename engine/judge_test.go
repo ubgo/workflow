@@ -268,7 +268,9 @@ func TestPruneMakesNoFalseAlarm(t *testing.T) {
 	if s := r.status(h.Ref()); s != workflow.StatusDone || card.keys() != 4 {
 		t.Errorf("the order is %s with %d charges, want it done with 4", s, card.keys())
 	}
-	t.Logf("%d runs pruned", pruned)
+	if pruned == 0 {
+		t.Error("nothing was pruned: the case proves nothing")
+	}
 }
 
 // An order is never charged twice without a person who said so. Attempt 1: pay

@@ -142,7 +142,7 @@ func (l *listening) Listen(ctx context.Context, wake func()) error {
 
 // On a fake clock no poll comes, so a run created behind the engine's back (by
 // another process) is claimed only when the backend's notifier wakes the worker. A
-// Listen that fails is called again after one poll.
+// Listen that fails is called again as the clock goes on.
 func TestNotifierWakes(t *testing.T) {
 	r := newFakeRig(t)
 	be := &listening{Backend: r.be}

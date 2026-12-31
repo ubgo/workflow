@@ -60,7 +60,7 @@ func TestAStoppedWorkerSaysWhatBodyItLeft(t *testing.T) {
 // operator resets the job: it starts the order under its old key again, so there is
 // one order. (When the call of a parent starts a job again the key is kept too; the
 // tests of package journal hold that.)
-func TestAResetOfAnUnsureJobStartsTwice(t *testing.T) {
+func TestAResetOfAnUnsureJobStartsOneOrder(t *testing.T) {
 	r := newFakeRig(t)
 	ship := workflow.Define("rv-ship", func(ctx workflow.Ctx, v in) (out, error) { return out{}, nil })
 	var tries atomic.Int32
@@ -98,7 +98,9 @@ func TestAResetOfAnUnsureJobStartsTwice(t *testing.T) {
 	if err := r.eng.Reset(r.ctx, h.Ref(), journal.ResetRequest{From: journal.FromBody}); err != nil {
 		t.Fatal(err)
 	}
-	_, err = h.Result(r.ctx)
+	if _, err = h.Result(r.ctx); err != nil || tries.Load() != 3 {
+		t.Errorf("the reset job: %v after %d tries, want it done at the third", err, tries.Load())
+	}
 	if n := len(r.runsOf("rv-ship")); n != 1 {
 		t.Errorf("the job's reset shipped twice (%d runs, tries %d, %v): the key of a body that may have acted was raised", n, tries.Load(), err)
 	}

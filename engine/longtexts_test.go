@@ -11,9 +11,9 @@ import (
 	"github.com/ubgo/workflow/engine/backend"
 )
 
-// TestAnInterceptorsLongTextsAreRefused: what an interceptor puts on a start obeys the
+// TestAnInterceptorsBadTextsAreRefused: what an interceptor puts on a start obeys the
 // rules of workflow.Labels and workflow.Queue too, and no run is made.
-func TestAnInterceptorsLongTextsAreRefused(t *testing.T) {
+func TestAnInterceptorsBadTextsAreRefused(t *testing.T) {
 	long := strings.Repeat("x", 1001)
 	for what, change := range map[string]func(*workflow.StartRequest){
 		"a label":  func(q *workflow.StartRequest) { q.Labels = map[string]string{"url": long} },

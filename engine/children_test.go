@@ -114,8 +114,8 @@ func TestChildRecoveredByParentReset(t *testing.T) {
 		t.Fatalf("parent after reset: %v %v", o, err)
 	}
 	p, err := r.eng.Query(r.ctx, backend.RunQuery{Flow: "rr-child"})
-	if err != nil || len(p.Runs) != 1 {
-		t.Fatalf("children: %d %v, want the same child started again", len(p.Runs), err)
+	if err != nil || len(p.Runs) != 1 || p.Runs[0].Attempt != 2 || starts.Load() != 2 {
+		t.Fatalf("children: %+v %v, %d starts, want the same child started again", p.Runs, err, starts.Load())
 	}
 }
 

@@ -101,7 +101,9 @@ func TestRefusalIsFinal(t *testing.T) {
 	n := 0
 	for _, e := range got {
 		if strings.HasPrefix(e, "b:") {
-			n++
+			if n++; !strings.Contains(e, errBlocked.Error()) {
+				t.Errorf("the parent took %q, want the refusal", e)
+			}
 		}
 	}
 	if n != 1 || bAfter.Load() != 0 {
@@ -245,7 +247,9 @@ func TestRefusedRefundIsNotForgotten(t *testing.T) {
 			}
 		}
 		_, err = r.eng.PlanReset(r.ctx, h.Ref(), journal.ResetRequest{From: journal.FromStart})
-		t.Logf("%s: PlanReset from ~start: %v", when, err)
+		if !errors.As(err, new(*journal.ForwardError)) {
+			t.Errorf("%s: a reset over the charge asks nobody: %v", when, err)
+		}
 		return definite
 	}
 	look("attempt 1")
@@ -346,6 +350,10 @@ func TestCodeTakesAnOperatorsSchedule(t *testing.T) {
 	if err := w.Start(ctx); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("the worker did not start: %v", err)
 	}
+	rows, err := r.eng.Schedules(r.ctx)
+	if err != nil || len(rows) != 1 || rows[0].Def.Spec.Expr != "0 2 * * *" {
+		t.Errorf("the schedules are %+v, %v; want the one of the code", rows, err)
+	}
 }
 
 // A version a live worker runs through UpgradeFrom may be made current.
@@ -375,9 +383,9 @@ func TestVersionZeroIsRefused(t *testing.T) {
 	}
 }
 
-// A key an operator held for an older done run reads the later run again once
+// A key whose older done run an operator held reads the later run again once
 // the operator gave it back.
-func TestKeyAfterALapsedOperator(t *testing.T) {
+func TestKeyAfterAnOperatorGaveBack(t *testing.T) {
 	r := newFakeRig(t)
 	mk := func() journal.RunID {
 		nr := backend.NewRun{ID: journal.NewRunID(), Flow: "f", Key: "k", Instance: journal.NewInstanceID(), Version: 1, Input: []byte(`{}`), InputFP: "sha256:x", Codec: "json", KeyHash: "sha256"}

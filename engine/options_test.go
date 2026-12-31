@@ -76,10 +76,13 @@ func TestKeptKeysEnd(t *testing.T) {
 	if err := r.eng.Cancel(r.ctx, fl.Key("k")); !errors.Is(err, workflow.ErrNotFound) {
 		t.Fatalf("two and a half hours after the end the key says %v, want ErrNotFound", err)
 	}
+	if _, err := fl.Start(r.ctx, r.eng, in{ID: "a"}, workflow.Key("k")); err != nil {
+		t.Fatalf("a new run under the key: %v", err)
+	}
 }
 
 // A saved call made from a goroutine of the body's own fails the run. A test
-// binary has the check on by itself; the option turns it on elsewhere.
+// binary has the check on by itself, so this does not show that the option turns it on.
 func TestCheckGoroutines(t *testing.T) {
 	r := newRig(t, engine.CheckGoroutines())
 	fl := workflow.Define("strays", func(ctx workflow.Ctx, _ in) (out, error) {
@@ -154,15 +157,16 @@ func TestRefStartTakesDefaultQueue(t *testing.T) {
 // so is one of a flow no worker has served yet.
 func TestRefStartRefusals(t *testing.T) {
 	r := newFakeRig(t)
-	if _, err := workflow.Ref[in, out]("def-none").Start(r.ctx, r.eng, in{ID: "a"}); !errors.Is(err, workflow.ErrUnsupported) {
-		t.Fatalf("ref start of an unserved flow: %v, want ErrUnsupported", err)
+	_, err := workflow.Ref[in, out]("def-none").Start(r.ctx, r.eng, in{ID: "a"})
+	if !errors.Is(err, workflow.ErrUnsupported) || !strings.Contains(err.Error(), "def-none") {
+		t.Fatalf("ref start of an unserved flow: %v, want ErrUnsupported and its name", err)
 	}
 	fl := tickFlow("def-skip").LimitBy(1, func(in) string { return "def-skip:k" }, workflow.SkipWhenFull())
 	r.worker(r.eng, defs(fl))
 	r.idle(r.eng)
-	_, err := workflow.Ref[in, out]("def-skip").Start(r.ctx, r.eng, in{ID: "a"})
-	if !errors.Is(err, workflow.ErrUnsupported) {
-		t.Fatalf("ref start of a SkipWhenFull flow: %v, want ErrUnsupported", err)
+	_, err = workflow.Ref[in, out]("def-skip").Start(r.ctx, r.eng, in{ID: "a"})
+	if !errors.Is(err, workflow.ErrUnsupported) || !strings.Contains(err.Error(), "def-skip") {
+		t.Fatalf("ref start of a SkipWhenFull flow: %v, want ErrUnsupported and its name", err)
 	}
 	if runs := r.runsOf("def-skip"); len(runs) != 0 {
 		t.Fatalf("a refused start made %d runs", len(runs))

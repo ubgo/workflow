@@ -3,7 +3,6 @@ package engine_test
 import (
 	"context"
 	"errors"
-	"fmt"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -60,7 +59,7 @@ func misbehave(t *testing.T, method string, how misbehaviour) {
 			cs, err := r.be.Settle(ctx, l, s)
 			if f.first() {
 				if _, again := r.be.Settle(ctx, l, s); !errors.Is(again, journal.ErrLeaseLost) {
-					return nil, fmt.Errorf("a second settle under one lease was taken: %v", again)
+					t.Errorf("a second settle under one lease was taken: %v", again)
 				}
 			}
 			return cs, err
@@ -98,7 +97,7 @@ func misbehave(t *testing.T, method string, how misbehaviour) {
 	if n := effects.Load(); n != 2 {
 		t.Fatalf("%d effects for two runs", n)
 	}
-	if how != twice && !f.hit.Load() {
+	if !f.hit.Load() {
 		t.Fatalf("%s was never called", method)
 	}
 }
@@ -276,6 +275,12 @@ func childMisbehaves(t *testing.T, method string, how misbehaviour) {
 	}
 	if method == "Create" && effects.Load() != 1 {
 		t.Fatalf("%d child effects, want 1", effects.Load())
+	}
+	if method == "Cancel" {
+		r.eventually("the slow child cancelled", func() bool {
+			kids := r.runsOf(name + "-slow")
+			return len(kids) == 1 && kids[0].Status == journal.RunCancelled
+		})
 	}
 	if !f.hit.Load() {
 		t.Fatalf("%s was never called by a pass", method)

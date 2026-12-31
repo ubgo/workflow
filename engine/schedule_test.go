@@ -63,7 +63,7 @@ func TestTheBodyReadsItsTick(t *testing.T) {
 	r.idle(r.eng)
 	r.advance(90 * time.Minute) // half an hour late: the clock would say another time
 	runs := r.runsOf("sch-tick")
-	if len(runs) != 1 || runs[0].Tick.IsZero() {
+	if len(runs) != 1 || !runs[0].Tick.Equal(epoch.Add(time.Hour)) {
 		t.Fatalf("runs %+v", runs)
 	}
 	ref := workflow.RunRef{Flow: "sch-tick", ID: runs[0].ID}

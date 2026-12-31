@@ -298,7 +298,7 @@ func TestTheLibrarysOwnNamesAreRefused(t *testing.T) {
 }
 
 // A Send made inside a call gets a delivery id made from the call, which also
-// holds "~": it arrives, once.
+// holds "~": it arrives.
 func TestASendInsideACallArrives(t *testing.T) {
 	yes := workflow.NewSignal[bool]("yes")
 	r := newRig(t)

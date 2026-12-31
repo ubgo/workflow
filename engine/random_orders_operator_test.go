@@ -154,8 +154,8 @@ func (s *orderSim) reset(run workflow.RunID, req journal.ResetRequest) error {
 	return err
 }
 
-// checkListLocked holds a refusal to the provider: a charge nobody gave back is on its
-// list, and not as given back; and what the list says was given back was.
+// checkListLocked holds a refusal to the provider: the run of a charge nobody gave back is
+// on its list with work that is not given back; and what the list says was given back was.
 func (s *orderSim) checkListLocked(refusal *journal.ForwardError) {
 	for _, p := range s.payments {
 		if !p.refunded && !slices.ContainsFunc(refusal.Effects, func(e journal.Effect) bool { return e.Run == p.run && e.State != journal.EffectGivenBack }) {

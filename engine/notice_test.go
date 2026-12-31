@@ -112,6 +112,9 @@ func TestResumeAndResetNotices(t *testing.T) {
 	if o, err := h.Result(r.ctx); err != nil || o.N != 1 {
 		t.Fatalf("after the reset: %v %v", o, err)
 	}
+	if err := r.eng.ResetAt(r.ctx, h.Ref(), journal.ResetRequest{From: journal.FromStart}, engine.RunAt{Attempt: row.Attempt}); !errors.Is(err, engine.ErrMovedOn) {
+		t.Fatalf("ResetAt at the attempt before: %v, want ErrMovedOn", err)
+	}
 	if n := ns.count(id, journal.RunQueued); n != 2 {
 		t.Fatalf("resume and reset made %d queued notices, want 2", n)
 	}

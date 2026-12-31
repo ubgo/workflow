@@ -133,8 +133,8 @@ func TestForwardVoidAskedAgainAfterALateCharge(t *testing.T) {
 	}
 	_, _ = h.Result(r.ctx)
 	refused("after the void is done")
-	if n := b.standing(); n > 1 {
-		t.Errorf("%d charges stand:\n%s", n, b.text())
+	if n := b.standing(); n != 1 || voids.Load() != 2 {
+		t.Errorf("%d charges stand after %d voids, want the late one after two under one key:\n%s", n, voids.Load(), b.text())
 	}
 }
 

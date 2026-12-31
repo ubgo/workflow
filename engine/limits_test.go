@@ -110,6 +110,9 @@ func TestSkipWhenFull(t *testing.T) {
 	if _, err := fl.Start(r.ctx, r.eng, in{ID: "b"}); !errors.Is(err, workflow.ErrSkipped) {
 		t.Fatalf("second start: %v, want ErrSkipped", err)
 	}
+	if n := len(r.runsOf("lim-skip")); n != 1 {
+		t.Fatalf("%d runs after a start that was skipped, want 1", n)
+	}
 	if err := workflow.Send(r.ctx, r.eng, h.Ref(), approve, "yes"); err != nil {
 		t.Fatal(err)
 	}

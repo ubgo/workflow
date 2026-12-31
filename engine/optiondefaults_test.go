@@ -183,5 +183,7 @@ func TestLoggerIsTheAppsOwn(t *testing.T) {
 	if got := out.String(); !strings.Contains(got, `level=WARN msg="claim failed" app=shop node=n`) {
 		t.Errorf("logged %q", got)
 	}
-	New(nil, Logger(nil)).logf(slog.LevelError, "nobody reads this")
+	if New(nil, Logger(nil)).opt.log.Enabled(t.Context(), slog.LevelError) {
+		t.Error("with a nil logger an error is still written somewhere")
+	}
 }
