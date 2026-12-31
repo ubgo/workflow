@@ -22,7 +22,7 @@ type Bulk struct {
 	DryRun  bool `json:"dryRun,omitempty"` // only counted: nothing was changed
 
 	// Damaged is how many runs of the filter cannot be read. They are not in Matched,
-	// and stay as they are (Page.Damaged).
+	// and stay as they are. As in Page.Damaged, two calls may both count the same run.
 	Damaged int `json:"damaged,omitempty"`
 
 	Next workflow.RunID `json:"next,omitempty"` // the After of the next call; empty: this was the last

@@ -22,7 +22,8 @@ type Page struct {
 
 	// Damaged is how many runs of the page cannot be read, and so are not in Runs.
 	// The error of a method and the log of the handler name them; the answer of the
-	// handler does not, since nobody can tell who may see such a run.
+	// handler does not, since nobody can tell who may see such a run. With a tenant
+	// scope two pages may both count the same run: a sum over pages may be too high.
 	Damaged int `json:"damaged,omitempty"`
 }
 

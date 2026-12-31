@@ -67,7 +67,8 @@ func printRuns(inv *invocation, page pageJSON) error {
 	return nil
 }
 
-// printDamaged says how many runs of an answer cannot be read.
+// printDamaged says how many runs of an answer cannot be read. Over several pages
+// it may count one twice (admin.Page).
 func printDamaged(inv *invocation, n int) {
 	if n > 0 {
 		fprintf(inv.stdout, "runs that cannot be read: %d (the server's log names them)\n", n)
