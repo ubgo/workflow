@@ -208,6 +208,45 @@ func (s *suite) mustReset(run string, req journal.ResetRequest) {
 	}
 }
 
+// resumeChanged is an operator who has each run below this one go on that stopped as
+// changed, the lowest first: a run whose child goes on is due by itself.
+func (s *suite) resumeChanged(run string) {
+	s.Helper()
+	for _, c := range s.view(run).Children {
+		s.resumeChanged(string(c.Run))
+		if v := s.view(string(c.Run)); v.Status == journal.RunChanged {
+			s.resume(v)
+		}
+	}
+}
+
+// resume is an operator's resume of a stopped run, which no pass holds.
+func (s *suite) resume(v journal.View) {
+	s.Helper()
+	ctx := context.Background()
+	if h := s.host(); h != nil {
+		if err := h.Resume(ctx, workflow.RunRef{ID: v.Run}); err != nil {
+			s.Fatalf("resume of %s: %v", v.Run, err)
+		}
+		return
+	}
+	b, err := s.store.Begin(ctx, journal.BeginRequest{
+		Run:     v.Run,
+		Flow:    v.Flow,
+		Version: v.Version,
+		Input:   v.StartInput,
+		InputFP: v.StartFP,
+		Now:     s.clock.Now(),
+		Resume:  true,
+	})
+	if err == nil {
+		_, err = s.store.Settle(ctx, b.Lease, journal.Settlement{Run: v.Run, Abandon: true, Now: s.clock.Now()})
+	}
+	if err != nil {
+		s.Fatalf("resume of %s: %v", v.Run, err)
+	}
+}
+
 // cancel ends a run no pass holds.
 func (s *suite) cancel(run string) {
 	s.Helper()

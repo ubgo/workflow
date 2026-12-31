@@ -599,7 +599,8 @@ func secondAmountIsNeverSent(s *suite, how string) {
 	if how == "an item of a Spawn" { // a longer list starts, as it holds what was started before
 		amount = "90 5"
 	}
-	for range 3 { // a changed child ends with its parent's next pass
+	s.resumeChanged("o")
+	for range 3 { // a child ends, and the pass of its parent after that
 		if _, err := inline(s, fl, "o", "7"); err != nil && s.view("o").Status == journal.RunChanged {
 			s.equal("still changed", errors.Is(err, workflow.ErrChanged), true)
 		}

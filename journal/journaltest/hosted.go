@@ -17,7 +17,7 @@ type Hosted struct {
 	// New returns an empty store whose own clock is c, as a worker needs it.
 	New func(t *testing.T, c *clock.Fake) journal.InlineStore
 	// Host is the host over a store that New or Harness.Reopen returned: the
-	// suite sends, cancels and resets through it. It runs nothing.
+	// suite sends, cancels, resets and resumes through it. It runs nothing.
 	Host func(s journal.InlineStore, c *clock.Fake) Operated
 	// Work has workers run one run until it stops, or until nothing here can
 	// move it, and has stopped them when it returns. Its error is a refusal of
@@ -35,6 +35,9 @@ type Operated interface {
 	// Reset runs the run again from a call, as journal.Store.Reset does. A refusal
 	// is ErrMisuse, ErrNotResettable or a *journal.ForwardError.
 	Reset(ctx context.Context, ref workflow.RunRef, req journal.ResetRequest) error
+	// Resume lets a failed or changed run go on as it stands, as journal.Store.Resume
+	// does.
+	Resume(ctx context.Context, ref workflow.RunRef) error
 }
 
 // Work is what RunInline is asked, for a host with workers.
