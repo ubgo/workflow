@@ -1,7 +1,6 @@
 package contracttest
 
 import (
-	"slices"
 	"testing"
 	"time"
 
@@ -22,7 +21,7 @@ func holdWords(t *testing.T, n int64, deaths bool) {
 	for _, g := range lives.WordGroups {
 		t.Run(g.Name, func(t *testing.T) {
 			t.Parallel()
-			liveMany(t, n, 1000, slices.Concat(lives.WordStories, g.Stories), func(t testing.TB, _ journal.InlineStore, run workflow.RunID, seed int64) lives.Life {
+			liveMany(t, n, 1000, g.Needs(deaths), func(t testing.TB, _ journal.InlineStore, run workflow.RunID, seed int64) lives.Life {
 				clk := &lives.Clock{}
 				db := memory.New(memory.WithClock(clk))
 				st := lives.WordStore{InlineStore: db.Inline(), Clock: clk, Prune: func(before time.Time) error {

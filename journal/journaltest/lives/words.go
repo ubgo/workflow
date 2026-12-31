@@ -98,7 +98,21 @@ var WordGroups = []WordGroup{
 
 // WordStories are what some life of a thousand of each group must have come to.
 var WordStories = []string{
-	"reset", "a pruned generation", "undone in between", "a new generation", "all is clear and nothing stands", "something stands", "undone at the end",
+	"reset", "a pruned generation", "undone in between", "a new generation", allClear, "something stands", "undone at the end",
+}
+
+const allClear = "all is clear and nothing stands"
+
+// Needs are the stories that some life of a thousand of the group must have come to. deaths
+// says that processes die. A release that changes a charge at work then always ends the
+// process that made it, and the bank holds nothing for clear after a process that died: none
+// of those lives can come to allClear.
+func (g WordGroup) Needs(deaths bool) []string {
+	all := slices.Concat(WordStories, g.Stories)
+	if deaths && g.flies {
+		all = slices.DeleteFunc(all, func(story string) bool { return story == allClear })
+	}
+	return all
 }
 
 // Clock is the real clock, which a life may move ahead.
@@ -450,7 +464,7 @@ func (m *wordLife) holdHistory() {
 	if len(stand) > 0 {
 		m.count["something stands"]++
 	} else if !m.unclear {
-		m.count["all is clear and nothing stands"]++
+		m.count[allClear]++
 	}
 	v := m.view()
 	if v.Generation > 1 {
