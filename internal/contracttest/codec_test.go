@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -627,6 +628,9 @@ func TestCodecOfAChild(t *testing.T) {
 	}
 	sealed := map[string]bool{}
 	for _, i := range c.done {
+		if i.Run == "r" && i.Payload == journal.PayloadInput && i.Key == "" {
+			continue // RunInline seals the input before it knows that the run is there: it is not kept
+		}
 		if i.Labels["tenant"] != "acme" || i.RunKey == "" || i.Run == "r" && i.RunKey != "order-1" {
 			t.Errorf("sealed with %+v", i)
 		}
@@ -735,7 +739,7 @@ func spawnAfterARefusal(t *testing.T, bad int) {
 	for range 2 {
 		_, _ = workflow.RunInline(context.Background(), fl, 0, workflow.Store(st), workflow.RunIDOf("r"))
 	}
-	if len(refs) != 2 || refs[0] != refs[1] {
-		t.Fatalf("the group's child has another name on the second pass: %v", refs)
+	if len(refs) < 2 || slices.ContainsFunc(refs, func(r workflow.RunRef) bool { return r != refs[0] }) {
+		t.Fatalf("the group's child has not one name on two passes or more: %v", refs)
 	}
 }

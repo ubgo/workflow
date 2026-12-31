@@ -262,11 +262,12 @@ func (h panicErrStore) Put(c context.Context, run journal.RunID, l journal.Lease
 	return h.InlineStore.Put(c, run, l, recs...)
 }
 
+// panicErrCodec does not seal the output of d#0; with "none" it works.
 type panicErrCodec struct{ which string }
 
 func (panicErrCodec) Name() string { return "misbehaves" }
 func (c panicErrCodec) Marshal(_ context.Context, i workflow.CodecInfo, v any) ([]byte, error) {
-	if i.Key == "d#0" && i.Payload == journal.PayloadOutput {
+	if c.which != "none" && i.Key == "d#0" && i.Payload == journal.PayloadOutput {
 		return nil, panicErr(c)
 	}
 	return json.Marshal(v)

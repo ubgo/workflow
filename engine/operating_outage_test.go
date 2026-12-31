@@ -90,6 +90,7 @@ func TestTheDatabaseIsAwayAndComesBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	recv(t, entered, "the charge")
+	r.eventually("the renewal of the lease and the worker's poll to wait", func() bool { return r.fk.Pending() >= 2 })
 
 	away.Store(true)
 	r.fk.Advance(90 * time.Minute)
