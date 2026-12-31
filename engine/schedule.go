@@ -292,13 +292,15 @@ func (e *Engine) startTick(ctx context.Context, d workflow.ScheduleDef, t time.T
 		return e.createTick(ctx, d, t, nr)
 	}
 	req := madeRequest(&nr, d.Input)
-	req.KeepKey = true // a tick's key is kept, as every key of the library
-	var made error     // the tick's own result, once next is entered
+	req.KeepKey = true       // a tick's key is kept, as every key of the library
+	made := errStartPanicked // the tick's own result, once next is entered; it stays when the codec or the backend panics there
 	reached, err := e.interceptMade(ctx, &nr, req, func(ctx context.Context) (workflow.RunID, error) {
 		id, existing, made = e.createTick(ctx, d, t, nr)
 		return id, made
 	})
 	switch {
+	case reached && errors.Is(made, errStartPanicked) && err != nil:
+		return "", false, err // it says what panicked
 	case reached:
 		return id, existing, made
 	case err == nil:

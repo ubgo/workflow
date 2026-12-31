@@ -52,6 +52,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Fixed
 
+- A tick of a schedule whose codec or backend panicked, on an engine with a start interceptor, was taken as fired: no run, and nothing in the log. It is tried again now, as without an interceptor.
 - After a reset, a `Spawn` whose last input alone could not be read by its flow had already started the other children before the parent stopped as `changed`. Now none starts, as without a reset.
 - A pass that starts a big group and finds that another worker has its run says so in the log. It did so only when its own lease ran out.
 - `memory`: `Live` with a count below 0 answers an empty list, as sqlstore does. It panicked.

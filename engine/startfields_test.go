@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/codec"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
@@ -319,5 +320,46 @@ func TestTickAgainWhenItsWriteFailed(t *testing.T) {
 	r.advance(time.Minute)
 	if n := len(r.runsOf("sf-again")); n != 1 || !failed.Load() {
 		t.Errorf("%d runs of the tick, its write failed once: %v", n, failed.Load())
+	}
+}
+
+// panicCodec panics the first time it seals an input of flow.
+type panicCodec struct {
+	journal.Codec
+	flow     string
+	panicked atomic.Bool
+}
+
+func (c *panicCodec) Marshal(ctx context.Context, i journal.CodecInfo, v any) ([]byte, error) {
+	if i.Flow == c.flow && i.Payload == journal.PayloadInput && c.panicked.CompareAndSwap(false, true) {
+		panic("no key")
+	}
+	return c.Codec.Marshal(ctx, i, v)
+}
+
+// A tick whose codec panicked was not made, so it is made again and not taken for
+// one that fired, whatever the interceptor says.
+func TestTickAgainWhenItsCodecPanicked(t *testing.T) {
+	passes := func(ctx context.Context, q workflow.StartRequest, next startNext) (workflow.RunRef, error) {
+		return next(ctx, q)
+	}
+	hides := func(ctx context.Context, q workflow.StartRequest, next startNext) (ref workflow.RunRef, err error) {
+		defer func() { _ = recover() }()
+		return next(ctx, q)
+	}
+	for name, does := range map[string]workflow.StartInterceptor{"the interceptor passes it on": passes, "the interceptor recovers": hides} {
+		t.Run(name, func(t *testing.T) {
+			c := &panicCodec{Codec: codec.JSON(), flow: "sf-sealed"}
+			r := newFakeRig(t, firstOf("sf-sealed", does), engine.Codec(c))
+			fl := tickFlow("sf-sealed")
+			r.scheduled(r.eng, fl, workflow.Schedule(fl, "beat", everyMinute, in{ID: "x"}))
+			r.idle(r.eng)
+			for minute := range 2 {
+				r.advance(time.Minute)
+				if n := len(r.runsOf("sf-sealed")); n != minute+1 || !c.panicked.Load() {
+					t.Fatalf("%d runs after %d minutes, the codec panicked: %v", n, minute+1, c.panicked.Load())
+				}
+			}
+		})
 	}
 }
