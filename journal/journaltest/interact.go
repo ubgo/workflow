@@ -86,7 +86,7 @@ func InteractSuite(t *testing.T, h Harness) {
 // interactStories are what some story of a thousand must have come to.
 var interactStories = []string{
 	"reset", "crash", "bad deploy", "deploy", "changed", "refund", "generation", "child reset",
-	"refused reset", "next key", "item named", "inside a child", "from the refund", "refused forward",
+	"refused reset", "next key", "next key of an earlier attempt", "item named", "inside a child", "from the refund", "refused forward",
 	"new order, settled", "new order, accepted", "stopped child", "given back", "rotation",
 	"timed out call", "resets in a row", "refund by order", "spawned refund",
 }

@@ -34,7 +34,18 @@ func (s *story) randomReset() {
 		req.KeepDone = true
 	}
 	if s.r.IntN(5) == 0 {
-		req.NextKey = []string{points[s.r.IntN(len(points))]}
+		names := points
+		for _, p := range v.Past { // a call that only an earlier attempt made can be named too
+			for _, r := range p.Records {
+				if p.Instance == v.Instance && r.Kind == journal.KindDo && !slices.Contains(names, r.Key) {
+					names = append(names, r.Key)
+				}
+			}
+		}
+		req.NextKey = []string{names[s.r.IntN(len(names))]}
+		if !slices.Contains(points, req.NextKey[0]) {
+			s.count["next key of an earlier attempt"]++
+		}
 		for _, r := range v.Records {
 			if items := s.childrenOf(v, r); r.Key == req.NextKey[0] && r.Kind == journal.KindSpawn && len(items) > 0 {
 				req.NextKey[0] += "/" + itemName(items[s.r.IntN(len(items))])
