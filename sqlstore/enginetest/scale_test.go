@@ -9,8 +9,70 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
+
+// slotLine is a key with one slot: a run that holds it until it is let go, and an
+// engine whose flow wait asks for it too.
+type slotLine struct {
+	wait       workflow.Flow[int, int] // name+"-wait"
+	waiter     *engine.Engine
+	stopWaiter func()               // stops the worker that serves wait
+	held       workflow.Handle[int] // the run that holds the slot
+	release    chan struct{}        // closed: it ends
+}
+
+// newSlotLine starts the holder, waits until it runs, and starts a worker for the
+// waiters.
+func newSlotLine(t *testing.T, ctx context.Context, s *sqlstore.Store, name string) *slotLine {
+	t.Helper()
+	l := &slotLine{release: make(chan struct{})}
+	inHold := make(chan struct{}, 1)
+	key := func(int) string { return name + ":k" }
+	hold := workflow.Define(name+"-hold", func(ctx workflow.Ctx, i int) (int, error) {
+		return workflow.Run(ctx, "hold", func(ctx context.Context) (int, error) {
+			inHold <- struct{}{}
+			select {
+			case <-l.release:
+				return i, nil
+			case <-ctx.Done():
+				return 0, ctx.Err()
+			}
+		})
+	}).LimitBy(1, key)
+	l.wait = workflow.Define(name+"-wait", func(ctx workflow.Ctx, i int) (int, error) { return i, nil }).LimitBy(1, key)
+	holder := engine.New(s.Backend(), engine.Poll(20*time.Millisecond), engine.Node("holder"))
+	startWorker(t, ctx, holder, hold)
+	held, err := hold.Start(ctx, holder, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.held = held
+	arrives(t, ctx, inHold, "the holder to run")
+	l.waiter = engine.New(s.Backend(), engine.Poll(20*time.Millisecond), engine.Node("waiter"))
+	l.stopWaiter = startWorker(t, ctx, l.waiter, l.wait)
+	return l
+}
+
+// startWaiter starts a run that asks for the slot.
+func (l *slotLine) startWaiter(t *testing.T, ctx context.Context, i int) workflow.RunRef {
+	t.Helper()
+	h, err := l.wait.Start(ctx, l.waiter, i)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h.Ref()
+}
+
+// free lets the holder end, and waits for its result.
+func (l *slotLine) free(t *testing.T, ctx context.Context) {
+	t.Helper()
+	close(l.release)
+	if _, err := l.held.Result(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
 
 // TestFreedSlotWakesFewWaiters: a key with a cap of one and n runs
 // waiting for it. When the holder ends, only as many waiters as there are
@@ -24,56 +86,51 @@ func TestFreedSlotWakesFewWaiters(t *testing.T) {
 		loc := e.Loc(t)
 		s := e.Open(t, loc)
 		table := e.Table(loc, "runs")
-		release := make(chan struct{})
-		inHold := make(chan struct{}, 1)
-		key := func(int) string { return "scale:k" }
-		hold := workflow.Define("scale-hold", func(ctx workflow.Ctx, i int) (int, error) {
-			return workflow.Run(ctx, "hold", func(ctx context.Context) (int, error) {
-				inHold <- struct{}{}
-				select {
-				case <-release:
-					return i, nil
-				case <-ctx.Done():
-					return 0, ctx.Err()
-				}
-			})
-		}).LimitBy(1, key)
-		wait := workflow.Define("scale-wait", func(ctx workflow.Ctx, i int) (int, error) { return i, nil }).LimitBy(1, key)
-		holder := engine.New(s.Backend(), engine.Poll(20*time.Millisecond), engine.Node("holder"))
-		startWorker(t, ctx, holder, hold)
-		a, err := hold.Start(ctx, holder, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		arrives(t, ctx, inHold, "the holder to run")
-		waiter := engine.New(s.Backend(), engine.Poll(20*time.Millisecond), engine.Node("waiter"))
-		stopWaiter := startWorker(t, ctx, waiter, wait)
-		b, err := wait.Start(ctx, waiter, 1)
-		if err != nil {
-			t.Fatal(err)
-		}
+		line := newSlotLine(t, ctx, s, "scale")
+		first := string(line.startWaiter(t, ctx, 1).ID)
+		isBlocked := "SELECT COUNT(*) FROM " + table + " WHERE id = " + ph(e, 1) + " AND blocked IS NOT NULL AND claim_at IS NULL"
 		until(t, ctx, "the waiter to wait for the key", func() bool {
 			var blocked int
-			_ = s.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table+" WHERE id = "+ph(e, 1)+" AND blocked IS NOT NULL AND claim_at IS NULL", string(b.Ref().ID)).Scan(&blocked)
+			_ = s.DB().QueryRowContext(ctx, isBlocked, first).Scan(&blocked)
 			return blocked == 1
 		})
-		stopWaiter()
-		cloneRun(t, s, table, string(b.Ref().ID), n-1)
+		line.stopWaiter()
+		cloneRun(t, s, table, first, n-1)
 		began := time.Now()
-		close(release)
-		if _, err := a.Result(ctx); err != nil {
-			t.Fatal(err)
-		}
-		took := time.Since(began)
+		line.free(t, ctx)
+		freed := time.Since(began)
 		var woken int
-		if err := s.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table+" WHERE flow = 'scale-wait' AND claim_at IS NOT NULL").Scan(&woken); err != nil {
+		q := "SELECT COUNT(*) FROM " + table + " WHERE flow = 'scale-wait' AND claim_at IS NOT NULL"
+		if err := s.DB().QueryRowContext(ctx, q).Scan(&woken); err != nil {
 			t.Fatal(err)
 		}
-		t.Logf("%d waiters: the holder's end made %d claimable; from its release to its result %s", n, woken, took.Round(time.Millisecond))
+		t.Logf("%d waiters: the holder's end made %d claimable; from its release to its result %s", n, woken, freed.Round(time.Millisecond))
 		if woken != 1 {
 			t.Fatalf("one freed slot made %d of %d waiters claimable, want 1", woken, n)
 		}
 	})
+}
+
+// cancelWoken cancels every waiter of the flow "leave-wait" that can be claimed now.
+func cancelWoken(t *testing.T, ctx context.Context, s *sqlstore.Store, table string, by *engine.Engine) (cancelled []workflow.RunID) {
+	t.Helper()
+	q := "SELECT id FROM " + table + " WHERE flow = 'leave-wait' AND claim_at IS NOT NULL AND status = 'queued'"
+	rows, err := s.DB().QueryContext(ctx, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var id string
+		_ = rows.Scan(&id)
+		cancelled = append(cancelled, workflow.RunID(id))
+	}
+	_ = rows.Close()
+	for _, id := range cancelled {
+		if err := by.Cancel(ctx, workflow.RunRef{ID: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return cancelled
 }
 
 // TestWokenWaitersThatLeaveWakeTheNext: waiters made claimable by a freed
@@ -87,80 +144,37 @@ func TestWokenWaitersThatLeaveWakeTheNext(t *testing.T) {
 		loc := e.Loc(t)
 		s := e.Open(t, loc)
 		table := e.Table(loc, "runs")
-		release := make(chan struct{})
-		inHold := make(chan struct{}, 1)
-		key := func(int) string { return "leave:k" }
-		hold := workflow.Define("leave-hold", func(ctx workflow.Ctx, i int) (int, error) {
-			return workflow.Run(ctx, "hold", func(ctx context.Context) (int, error) {
-				inHold <- struct{}{}
-				select {
-				case <-release:
-					return i, nil
-				case <-ctx.Done():
-					return 0, ctx.Err()
-				}
-			})
-		}).LimitBy(1, key)
-		wait := workflow.Define("leave-wait", func(ctx workflow.Ctx, i int) (int, error) { return i, nil }).LimitBy(1, key)
-		holder := engine.New(s.Backend(), engine.Poll(20*time.Millisecond), engine.Node("holder"))
-		startWorker(t, ctx, holder, hold)
-		a, err := hold.Start(ctx, holder, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		arrives(t, ctx, inHold, "the holder to run")
-		waiter := engine.New(s.Backend(), engine.Poll(20*time.Millisecond), engine.Node("waiter"))
-		stopWaiter := startWorker(t, ctx, waiter, wait)
+		line := newSlotLine(t, ctx, s, "leave")
 		var refs []workflow.RunRef
 		for i := range n {
-			h, err := wait.Start(ctx, waiter, i)
-			if err != nil {
-				t.Fatal(err)
-			}
-			refs = append(refs, h.Ref())
+			refs = append(refs, line.startWaiter(t, ctx, i))
 		}
+		countBlocked := "SELECT COUNT(*) FROM " + table + " WHERE flow = 'leave-wait' AND blocked IS NOT NULL AND claim_at IS NULL"
 		until(t, ctx, "every waiter to wait for the key", func() bool {
 			var c int
-			_ = s.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table+" WHERE flow = 'leave-wait' AND blocked IS NOT NULL AND claim_at IS NULL").Scan(&c)
+			_ = s.DB().QueryRowContext(ctx, countBlocked).Scan(&c)
 			return c == n
 		})
-		stopWaiter()
-		close(release)
-		if _, err := a.Result(ctx); err != nil {
-			t.Fatal(err)
-		}
+		line.stopWaiter()
+		line.free(t, ctx)
 		// Cancel every waiter the freed slot made claimable, in turn, before any
 		// claim takes it; then a fresh worker must still run every one left.
 		cancelled := map[workflow.RunID]bool{}
-		for round := 0; round < 3; round++ {
-			rows, err := s.DB().QueryContext(ctx, "SELECT id FROM "+table+" WHERE flow = 'leave-wait' AND claim_at IS NOT NULL AND status = 'queued'")
-			if err != nil {
-				t.Fatal(err)
-			}
-			var ids []string
-			for rows.Next() {
-				var id string
-				_ = rows.Scan(&id)
-				ids = append(ids, id)
-			}
-			_ = rows.Close()
-			for _, id := range ids {
-				if err := waiter.Cancel(ctx, workflow.RunRef{ID: workflow.RunID(id)}); err != nil {
-					t.Fatal(err)
-				}
-				cancelled[workflow.RunID(id)] = true
+		for range 3 {
+			for _, id := range cancelWoken(t, ctx, s, table, line.waiter) {
+				cancelled[id] = true
 			}
 		}
 		if len(cancelled) == 0 || len(cancelled) >= n {
 			t.Fatalf("%d of %d waiters were claimable to cancel; the test needs some, not all", len(cancelled), n)
 		}
 		fresh := engine.New(s.Backend(), engine.Poll(20*time.Millisecond), engine.Node("fresh"))
-		startWorker(t, ctx, fresh, wait)
+		startWorker(t, ctx, fresh, line.wait)
 		for _, r := range refs {
 			if cancelled[r.ID] {
 				continue
 			}
-			if _, err := wait.Attach(fresh, r).Result(ctx); err != nil {
+			if _, err := line.wait.Attach(fresh, r).Result(ctx); err != nil {
 				t.Fatalf("waiter %s: %v", r.ID, err)
 			}
 		}
@@ -187,8 +201,9 @@ func TestClaimPassesOverABadRow(t *testing.T) {
 			}
 			bad = append(bad, string(h.Ref().ID))
 		}
+		spoil := "UPDATE " + table + " SET state = " + ph(e, 1) + " WHERE id = " + ph(e, 2)
 		for _, id := range bad {
-			if _, err := s.DB().ExecContext(ctx, "UPDATE "+table+" SET state = "+ph(e, 1)+" WHERE id = "+ph(e, 2), []byte("{not json"), id); err != nil {
+			if _, err := s.DB().ExecContext(ctx, spoil, []byte("{not json"), id); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -205,7 +220,8 @@ func TestClaimPassesOverABadRow(t *testing.T) {
 			t.Fatalf("the run after the bad rows: %d, %v", got, err)
 		}
 		var left int
-		if err := s.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table+" WHERE flow = 'bad-row' AND status = 'queued' AND claim_at IS NOT NULL").Scan(&left); err != nil {
+		q := "SELECT COUNT(*) FROM " + table + " WHERE flow = 'bad-row' AND status = 'queued' AND claim_at IS NOT NULL"
+		if err := s.DB().QueryRowContext(ctx, q).Scan(&left); err != nil {
 			t.Fatal(err)
 		}
 		if left != len(bad) {
@@ -253,7 +269,8 @@ func TestMeasureClaimPassesOverUnservedPins(t *testing.T) {
 		base := claim()
 		cloneRun(t, s, table, string(tmpl.Ref().ID), n)
 		backlog := claim()
-		t.Logf("a claim for version 2: %s with one due run of version 1, %s with %d", base.Round(time.Microsecond), backlog.Round(time.Microsecond), n+1)
+		t.Logf("a claim for version 2: %s with one due run of version 1, %s with %d",
+			base.Round(time.Microsecond), backlog.Round(time.Microsecond), n+1)
 		if backlog > 10*base+50*time.Millisecond {
 			t.Fatalf("a claim with %d due runs of an unserved version took %s, against %s with one", n+1, backlog, base)
 		}
