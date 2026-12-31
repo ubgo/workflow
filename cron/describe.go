@@ -2,6 +2,7 @@ package cron
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -14,6 +15,7 @@ import (
 //	"0 9 * * MON-FRI"  At 09:00, Monday through Friday
 //	"*/15 * * * *"     Every 15 minutes
 //	"5 * * * *"        At minute 5 past every hour
+//	"*/45 * * * *"     At minutes 0 and 45 past every hour
 //	"@every 1h30m"     Every 1 hour and 30 minutes
 //
 // When both day fields are restricted the description says "or", as cron fires on
@@ -57,15 +59,43 @@ func durationWords(d time.Duration) string {
 
 func (it item) single() bool { return it.form == formValue }
 
-// readItems reads a field that Parse has accepted. Sunday given as 7 reads as 0.
+// readItems reads a field that Parse has accepted, as what it fires at. Sunday given as
+// 7 reads as 0. A step that goes past the end of its range leaves the first value alone,
+// and one that does not divide its field is no period: "*/45" is the minutes 0 and 45,
+// 45 minutes and then 15 apart.
 func readItems(text string, position int) []item {
-	items, _ := parseItems(text, fields[position])
-	for i, it := range items {
-		if it.single() && it.lo == sundayAs7 && position == fieldDOW {
-			items[i].lo, items[i].hi = 0, 0
+	f := fields[position]
+	items, _ := parseItems(text, f)
+	var out []item
+	spread := false
+	for _, it := range items {
+		switch {
+		case it.single() && it.lo == sundayAs7 && position == fieldDOW:
+			out = append(out, valueItem(0))
+		case it.step > it.hi-it.lo:
+			out = append(out, valueItem(it.lo))
+		case isPeriodic(position) && it.lo == f.min && it.hi == f.max && (f.max-f.min+1)%it.step != 0:
+			spread = true
+			for v := it.lo; v <= it.hi; v += it.step {
+				out = append(out, valueItem(v))
+			}
+		default:
+			out = append(out, it)
 		}
 	}
-	return items
+	if _, ok := singles(out); ok && spread { // "10,*/45": in order, each once
+		slices.SortFunc(out, func(a, b item) int { return a.lo - b.lo })
+		out = slices.Compact(out)
+	}
+	return out
+}
+
+func valueItem(v int) item { return item{lo: v, hi: v, step: 1, form: formValue} }
+
+// isPeriodic reports whether a step in the field is described as a period, as in "every
+// 15 minutes". A step of days is not: it is "every 2nd day of the month".
+func isPeriodic(position int) bool {
+	return position == fieldMinute || position == fieldHour || position == fieldMonth
 }
 
 // singles returns the values when every item is a plain value.
