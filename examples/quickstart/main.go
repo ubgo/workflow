@@ -1,6 +1,6 @@
-// Command quickstart is the program of docs/start/quickstart.md: a checkout as
-// a plain job, as a flow with two saved calls, and as a run kept in files that
-// goes on after the program was killed.
+// Command quickstart is the program of docs/start/quickstart.md: a charge as a
+// plain job, a checkout as a flow with two saved calls, and the same flow as a run
+// kept in files that goes on after the program was killed.
 //
 //	go run ./examples/quickstart                 all three steps
 //	go run ./examples/quickstart -crash files    die while the courier books
@@ -86,13 +86,8 @@ func (Book) Run(ctx context.Context, o Order) (string, error) {
 // snippet:end
 
 // snippet:job
-var CheckoutJob = workflow.Define("checkout-job", func(ctx workflow.Ctx, o Order) (Shipment, error) {
-	charge, err := Charge{}.Run(ctx, o)
-	if err != nil {
-		return Shipment{}, err
-	}
-	label, err := Book{}.Run(ctx, o)
-	return Shipment{Charge: charge, Label: label}, err
+var ChargeJob = workflow.Define("charge-job", func(ctx workflow.Ctx, o Order) (string, error) {
+	return Charge{}.Run(ctx, o)
 })
 
 // snippet:end
@@ -111,11 +106,11 @@ var Checkout = workflow.Define("checkout", func(ctx workflow.Ctx, o Order) (Ship
 
 func runJob(ctx context.Context, w io.Writer) error {
 	// snippet:run-job
-	shipment, err := workflow.RunInline(ctx, CheckoutJob, Order{ID: "42", Cents: 1900})
+	charge, err := workflow.RunInline(ctx, ChargeJob, Order{ID: "42", Cents: 1900})
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(w, "shipped: %+v\n", shipment)
+	fmt.Fprintln(w, "charged:", charge)
 	// snippet:end
 	return nil
 }

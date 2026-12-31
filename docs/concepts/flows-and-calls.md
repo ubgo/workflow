@@ -102,7 +102,7 @@ These methods are optional. Each one is a promise you make about the action:
 
 | Method | It says | What it changes |
 |---|---|---|
-| `Keyed() bool` | the action sends its `CallKey` to the provider | [Keyed](https://pkg.go.dev/github.com/ubgo/workflow#Keyed) is saved with the call, so a person who repeats it later knows the provider will not do it twice. Not for a key of your own |
+| `Keyed() bool` | the action sends its `CallKey` to the provider, or is as safe to repeat without it | [Keyed](https://pkg.go.dev/github.com/ubgo/workflow#Keyed) is saved with the call, so a person who repeats it later knows that the work is not done twice. The link says what a no means for an action that does not read its `CallKey` |
 | `ReadOnly() bool` | it only reads ([ReadOnlyAction](https://pkg.go.dev/github.com/ubgo/workflow#ReadOnlyAction)) | a dry run runs it for real |
 | `NoEffect() bool` | it changes nothing outside, but must not run in a rehearsal ([NoEffectAction](https://pkg.go.dev/github.com/ubgo/workflow#NoEffectAction)) | saved with the call: there is nothing to undo |
 | `CanDryRun() bool` and `DryRun(ctx, in)` | it can rehearse itself | a dry run calls `DryRun`, see [DryRunner](https://pkg.go.dev/github.com/ubgo/workflow#DryRunner) |
@@ -204,6 +204,8 @@ without-key: alice was charged 2 time(s)
 ```
 
 In a `Do` the key is made from the run, the id, the input and the number of equal requests before it. So two different orders never share a key. In the body of a plain job, `CallKey(ctx)` gives the job's one key.
+
+A key is for **one request**. A provider that gets two requests under one key takes the second for a repeat: it sends back the saved answer of the first, or an error, and the second mail is never sent. So a plain job, and an action, is for one request. Make each of two requests a `Do`. An ending of your own, such as `key + "/desk"`, keeps the two apart at the provider, but a no after the first one still [speaks for both](errors-and-retries.md#what-a-definite-no-means).
 
 If your provider takes no key, let the action first look up whether the work was done, for example by the order's id.
 

@@ -9,7 +9,7 @@ What it does not do is in [Known limits](limits.md). Which backend has what is i
 | Feature | Page | Example |
 |---|---|---|
 | A job: one function, run in the background | [Quickstart](../start/quickstart.md#1-a-plain-job) | [quickstart](../../examples/quickstart/main.go) |
-| Saved calls: finished work is not repeated | [Quickstart](../start/quickstart.md#2-the-same-function-with-two-saved-calls) | [quickstart](../../examples/quickstart/main.go) |
+| Saved calls: finished work is not repeated | [Quickstart](../start/quickstart.md#2-two-requests-two-saved-calls) | [quickstart](../../examples/quickstart/main.go) |
 | Actions with typed input and output | [Flows and calls](../concepts/flows-and-calls.md#write-an-action) | [flows-and-calls](../../examples/flows-and-calls/main.go) |
 | A key for each call, so that a provider can drop a repeat | [Flows and calls](../concepts/flows-and-calls.md#callkey-why-a-call-can-run-twice) | [flows-and-calls](../../examples/flows-and-calls/main.go) |
 | A stop when the code no longer fits the history | [Determinism](../concepts/determinism.md#when-the-code-no-longer-fits) | [determinism](../../examples/determinism/main.go) |

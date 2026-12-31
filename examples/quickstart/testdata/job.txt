@@ -1,3 +1,2 @@
 payments: charged 1900 cents for order 42
-courier: booked for order 42
-shipped: {Charge:ch_42 Label:label_42}
+charged: ch_42

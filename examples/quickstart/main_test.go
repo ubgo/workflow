@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"strings"
 	"testing"
 )
 
@@ -38,8 +39,12 @@ func TestEveryStep(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b.String() != string(bytes.Repeat(job, 3)) {
-		t.Fatalf("printed:\n%s", &b)
+	flow, err := os.ReadFile("testdata/flow.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := string(job) + strings.Repeat(string(flow), 2); b.String() != want { // the flow, in memory and in files
+		t.Fatalf("printed:\n%s\nwant:\n%s", &b, want)
 	}
 }
 

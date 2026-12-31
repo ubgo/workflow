@@ -1,6 +1,6 @@
 # Quickstart
 
-Maria sells widgets. When an order comes in, her program charges the card and then books a courier. One day the program dies between the two steps. She starts it again, and the card is charged a second time. In this page you write that program three times: as a plain job, as a flow with two saved calls, and as a run kept in files. The last one goes on after it was killed, and charges once.
+Maria sells widgets. When an order comes in, her program charges the card and then books a courier. One day the program dies between the two steps. She starts it again, and the card is charged a second time. In this page you first run the charge alone, as a plain job. Then you write her whole program as a flow with two saved calls, and keep its run in files. That run goes on after it was killed, and charges once.
 
 ## Install
 
@@ -77,17 +77,12 @@ func (Book) Run(ctx context.Context, o Order) (string, error) {
 
 ## 1. A plain job
 
-[`workflow.Define`](https://pkg.go.dev/github.com/ubgo/workflow#Define) gives a Go function a name and binds its input and output types. This function calls the two services directly.
+[`workflow.Define`](https://pkg.go.dev/github.com/ubgo/workflow#Define) gives a Go function a name and binds its input and output types. This function calls one service directly.
 
 <!-- snippet: examples/quickstart/main.go#job -->
 ```go
-var CheckoutJob = workflow.Define("checkout-job", func(ctx workflow.Ctx, o Order) (Shipment, error) {
-	charge, err := Charge{}.Run(ctx, o)
-	if err != nil {
-		return Shipment{}, err
-	}
-	label, err := Book{}.Run(ctx, o)
-	return Shipment{Charge: charge, Label: label}, err
+var ChargeJob = workflow.Define("charge-job", func(ctx workflow.Ctx, o Order) (string, error) {
+	return Charge{}.Run(ctx, o)
 })
 ```
 
@@ -95,25 +90,26 @@ var CheckoutJob = workflow.Define("checkout-job", func(ctx workflow.Ctx, o Order
 
 <!-- snippet: examples/quickstart/main.go#run-job -->
 ```go
-shipment, err := workflow.RunInline(ctx, CheckoutJob, Order{ID: "42", Cents: 1900})
+charge, err := workflow.RunInline(ctx, ChargeJob, Order{ID: "42", Cents: 1900})
 if err != nil {
 	return err
 }
-fmt.Fprintf(w, "shipped: %+v\n", shipment)
+fmt.Fprintln(w, "charged:", charge)
 ```
 
 <!-- snippet: examples/quickstart/testdata/job.txt -->
 ```text
 payments: charged 1900 cents for order 42
-courier: booked for order 42
-shipped: {Charge:ch_42 Label:label_42}
+charged: ch_42
 ```
 
-This is a plain background job. For one small step, such as sending a receipt, it is all you need. For two steps it has Maria's problem: nobody remembers that the charge was done, so running the job again is a new job with a new key, and charges again.
+This is a plain background job. For one request, such as a charge or a mail, it is all you need.
 
-## 2. The same function with two saved calls
+Do not put the courier into it too. A plain job has one `CallKey`, so it is for one request, and it ends with one answer. If the courier says no after the charge, that no speaks for the whole job, as if nothing had been done. Run the job again, and the customer may pay twice. Two requests need two saved calls.
 
-Change the two service calls into [`workflow.Do`](https://pkg.go.dev/github.com/ubgo/workflow#Do). The rest of the function stays as it was.
+## 2. Two requests, two saved calls
+
+Make each request with [`workflow.Do`](https://pkg.go.dev/github.com/ubgo/workflow#Do):
 
 <!-- snippet: examples/quickstart/main.go#flow -->
 ```go
@@ -129,14 +125,21 @@ var Checkout = workflow.Define("checkout", func(ctx workflow.Ctx, o Order) (Ship
 
 `Do` takes an id for the call (`"charge"`), the action, and its input. It runs the action, saves the result under the id, and returns it. If the function has to run again for the same order, `Do` finds the saved result and returns it without running the action.
 
-Run it the same way. It prints the same three lines.
+Run it the same way:
 
 <!-- snippet: examples/quickstart/main.go#run-flow -->
 ```go
 shipment, err := workflow.RunInline(ctx, Checkout, Order{ID: "42", Cents: 1900})
 ```
 
-So far you gained nothing. `RunInline` keeps the saved results in memory, and they are gone when it returns. The results need a place that outlives the program.
+<!-- snippet: examples/quickstart/testdata/flow.txt -->
+```text
+payments: charged 1900 cents for order 42
+courier: booked for order 42
+shipped: {Charge:ch_42 Label:label_42}
+```
+
+Each `Do` has a key and an answer of its own. But `RunInline` keeps the saved results in memory, and they are gone when it returns. The results need a place that outlives the program.
 
 ## 3. Kept in files
 
@@ -197,7 +200,7 @@ The folder holds one sub-folder per run, with JSON files: the input, the result 
 - **A failed run is not a killed run.** When `Do` returns an error and your function returns it too, the run is saved as failed. Running it again with the same id returns the same error and does not call the courier. That is on purpose: a saved failure is an answer. Add a [`workflow.Retry`](https://pkg.go.dev/github.com/ubgo/workflow#Retry) policy for errors that pass by themselves, or run the call again yourself, as [Recovery](../concepts/recovery.md) shows.
 - **The same id with another input is refused.** `order-42` with a corrected amount returns [`ErrKeyConflict`](https://pkg.go.dev/github.com/ubgo/workflow#pkg-variables). A run keeps the input it started with, so a corrected order needs a run id of its own.
 - **Without `RunIDOf` nothing goes on.** Each `RunInline` is then a new run with a new id, even in the same folder.
-- **A plain job with a file store runs whole again after a kill.** It has no saved call inside, so both steps repeat. They send the job's one key again, so only a provider that takes keys can drop the repeat.
+- **A plain job with a file store runs whole again after a kill.** It has no saved call inside, so its request is made again. It sends the job's one key again, so only a provider that takes keys can drop the repeat.
 
 ## Next
 

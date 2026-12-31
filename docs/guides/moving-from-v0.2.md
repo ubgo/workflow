@@ -52,6 +52,8 @@ func Welcome(s *Shop) workflow.Flow[Customer, string] {
 
 The body of the step is the body of the flow. The mail now gets the job's `CallKey`. [`Define`](https://pkg.go.dev/github.com/ubgo/workflow#Define) now takes the name, and the first parameter is a [`workflow.Ctx`](https://pkg.go.dev/github.com/ubgo/workflow#Ctx), which still passes for a `context.Context`. Input and output are typed from start to result, so there are no payload bytes to encode.
 
+This job makes one request, and so it has one key. A step of yours that makes two, say a mail to the customer and one to the desk, needs two keys: the mail service takes a second mail under the same key for a repeat of the first. Make each a `Do`, as in the next section.
+
 Look at the policy. `Max: 2` counted the retries after the first try; `Attempts: 3` counts all tries. And because this flow makes no saved call, its policy is a [`JobRetry`](https://pkg.go.dev/github.com/ubgo/workflow#JobRetry).
 
 ## Two steps

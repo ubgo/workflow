@@ -169,6 +169,8 @@ the disk is full
 report of monday
 ```
 
+This is safe for a job that makes one request. A plain job has one key and one answer for all it does. Say it charges, and the courier then says no with `Permanent`. That no speaks for the charge too, so the job counts as one that did nothing, and a reset may charge again under a new key. Make each request a `Do`: then the reset from the courier keeps the charge.
+
 ## Undo what was done
 
 Sometimes nobody wants to wait until Monday. The flow should give the money back by itself. For each step that worked, remember how to undo it. When a later step fails, run those undos, newest first. This is known as a **saga**.
