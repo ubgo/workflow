@@ -255,7 +255,7 @@ func TestACopyNamesTheCodecOfTheStartInput(t *testing.T) {
 		}
 		return b
 	})
-	key := func(id string) codec.Key { return codec.Key{ID: id, Secret: bytes.Repeat([]byte("k"), 32)} }
+	key := func(id string) codec.Key { return codec.Key{ID: id, Secret: bytes.Repeat([]byte(id), 16)} }
 	sealed, err := codec.Encrypted(codec.JSON(), codec.Keys{Seal: []codec.Key{key("s1")}, Hash: []codec.Key{key("h1")}})
 	if err != nil {
 		t.Fatal(err)
