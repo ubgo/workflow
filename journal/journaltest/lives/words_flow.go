@@ -399,6 +399,9 @@ func (m *wordLife) step(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 	if berr := m.refund(ctx, at, s, of); berr != nil {
 		return ids, errors.Join(err, berr)
 	}
+	if err != nil && strings.Contains(err.Error(), "with another input") { // the refund may be of that one: a person is asked
+		m.doubt(path, "a refund after a no to another input")
+	}
 	if s.isCall() && at.attempt > 1 && len(m.standing(path)) > 0 {
 		m.doubt(path, "a refund that may speak for an earlier attempt")
 	}
