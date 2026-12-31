@@ -248,7 +248,12 @@ func (w childWalk) visit(run RunID, at string) (questions, error) {
 			at, v.Past[lost].Generation, run)
 		return questions{failing: []string{note}}, nil // so nothing of it runs again
 	}
-	found := questions{notes: v.notesOnNoKey(at)}
+	var found questions
+	if v.Status.isLive() { // it may act after the plan, and after the reset
+		found.notes = append(found.notes, fmt.Sprintf("child %s: its run %s may still act and is asked to stop. What it does with no key until it has "+
+			"is made again, and nobody is asked: cancel it, or wait until it ends, and plan again", at, run))
+	}
+	found.notes = append(found.notes, v.notesOnNoKey(at)...)
 	most := v.highestGeneration()
 	for _, g := range v.generations() {
 		in := v.atStretch(g)

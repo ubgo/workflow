@@ -408,3 +408,59 @@ func TestNoSecondChargeAfterARefusal(t *testing.T) {
 		card.mu.Unlock()
 	}
 }
+
+// slowCharge has no key: each call takes the money once more. The first one is under way
+// until somebody lets it go, and does not hear that it is to stop.
+type slowCharge struct {
+	t       *testing.T
+	entered chan struct{}
+	release <-chan struct{}
+	taken   atomic.Int32
+}
+
+func (*slowCharge) Name() string { return "slow-charge" }
+
+func (c *slowCharge) Run(context.Context, in) (out, error) {
+	c.entered <- struct{}{}
+	hold(c.t, c.release)
+	c.taken.Add(1)
+	return out{}, nil
+}
+
+// A child charges with no key while its order is reset. Nothing the plan showed has changed,
+// so the reset is made; then the charge is saved, the same child starts again and charges a
+// second time, and nobody is asked. The plan has to say so before the yes, and how to avoid it.
+func TestAPlanSaysThatAChildStillActs(t *testing.T) {
+	r := newRig(t)
+	release := make(chan struct{})
+	card := &slowCharge{t: t, entered: make(chan struct{}, 8), release: release}
+	kid := workflow.Define("jd-live", func(ctx workflow.Ctx, v in) (out, error) { return workflow.Do(ctx, "card", card, v) })
+	top := workflow.Define("jd-order3", func(ctx workflow.Ctx, v in) (out, error) { return workflow.Call(ctx, "pay", kid, v) })
+	r.worker(r.eng, defs(kid, top))
+	h, err := top.Start(r.ctx, r.eng, in{ID: "o1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	recv(t, card.entered, "the charge")
+	r.eventually("the order waits for its child", func() bool { return r.status(h.Ref()) == workflow.StatusWaiting })
+	req := journal.ResetRequest{From: "pay#0"}
+	plan, err := r.eng.PlanReset(r.ctx, h.Ref(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Seen = plan.Mark
+	if err := r.eng.Reset(r.ctx, h.Ref(), req); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	if _, err := h.Result(r.ctx); err != nil {
+		t.Fatalf("setting: the order asks: %v", err)
+	}
+	if n := card.taken.Load(); n != 2 {
+		t.Fatalf("setting: %d charges, want the one under way and one more", n)
+	}
+	says := strings.Join(plan.Notes, "\n")
+	if !strings.Contains(says, "child pay#0: its run ") || !strings.Contains(says, "What it does with no key until it has is made again, and nobody is asked: cancel it") {
+		t.Errorf("the plan of a child that still charges says %q", says)
+	}
+}

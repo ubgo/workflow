@@ -110,7 +110,10 @@ type ResetRequest struct {
 	// ErrPlanChanged and changes nothing. "" is not checked, for a program that resets with
 	// nobody looking. Then a child may charge between the plan and the reset, and that
 	// charge is made a second time without a question: with NextKey, and when its action
-	// sends no key.
+	// sends no key. A child that still runs changes the mark with each try of a call: cancel
+	// it, or wait until it ends, and plan again. The mark says nothing of what such a child
+	// does after the reset until it has stopped: with NextKey the call asks about that, and
+	// when the same child starts again, what it did with no key is made a second time.
 	Seen string
 	// KeepDone keeps, for every Call or Spawn made again, each unchanged child
 	// that ended done: its result is used again and nothing of it runs. It is for
