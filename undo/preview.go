@@ -13,6 +13,7 @@ type Preview struct {
 	Effects   []PlannedEffect `json:"effects"`             // in the order they would be undone
 	Passed    []string        `json:"passed,omitempty"`    // as Result.Passed
 	GivenBack []GivenBack     `json:"givenBack,omitempty"` // as Result.GivenBack
+	Mark      string          `json:"mark"`                // stands for the plan: give it to Run as Seen, and Run undoes nothing else
 }
 
 // PlannedEffect is one effect Run would undo, or find undone already.
@@ -31,7 +32,7 @@ func Plan(ctx context.Context, store journal.InlineStore, target workflow.RunID,
 	if err != nil {
 		return Preview{}, err
 	}
-	out := Preview{Effects: make([]PlannedEffect, 0, len(p.effects)), Passed: p.passed, GivenBack: p.givenBack}
+	out := Preview{Effects: make([]PlannedEffect, 0, len(p.effects)), Passed: p.passed, GivenBack: p.givenBack, Mark: p.mark()}
 	for _, e := range p.effects {
 		done, err := isUndone(ctx, store, e)
 		if err != nil {

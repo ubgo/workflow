@@ -73,10 +73,13 @@ func Undoable[In, Out any](a workflow.Action[In, Out]) (Action, bool) {
 	return undoable[In, Out]{name: a.Name(), undoer: undoer}, true
 }
 
-// Option is an option of Run and Plan, made by Skip.
+// Option is an option of Run and Plan, made by Skip or Seen.
 type Option interface{ undoOpt(*settings) }
 
-type settings struct{ skip map[string]bool }
+type settings struct {
+	skip map[string]bool
+	seen string // the mark of the plan that somebody looked at, "" for none
+}
 
 type skipOption []string
 
@@ -143,7 +146,8 @@ const FlowName = "workflow.undo"
 // under one key is one effect, undone once with its newest result; for any other action
 // each success is its own effect. So a charge that a reset made again under a new key
 // (ResetRequest.NextKey) is a second effect. Every call plans again from the target as it
-// is now, so effects a reset made since are covered too.
+// is now, so effects a reset made since are covered too: Seen refuses instead when they
+// are not in the plan that somebody looked at.
 //
 // An effect that a done compensation gave back (workflow.Compensating) is not undone
 // again, also when it gave back a part: that call speaks for the whole effect. It is in
@@ -212,5 +216,8 @@ func prepare(ctx context.Context, store journal.InlineStore, target workflow.Run
 		byName[a.Name()] = a
 	}
 	p, err := planFor(ctx, store, target, byName, set.skip)
+	if err == nil {
+		err = p.checkSeen(target, set.seen)
+	}
 	return p, byName, err
 }
