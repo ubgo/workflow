@@ -8,25 +8,31 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// deadFamily is the end of one dead run and of what its end cancels.
+// How a dead run ends with the runs its end cancels, its family.
 //
-// A small family ends in one transaction. A large one goes first, from its
-// deepest runs up, deadPart runs at a time, each part committed: a claim that
-// is cut off keeps its progress, and the next goes on from there. Runs are
-// cancelled before the ones above them then. That shows nowhere: no claim takes
-// the dead run, and the runs between are held down first. It loses nothing
-// either: a worker that was only slow, and renews now, can end the run in no
-// way that keeps these.
+//  1. A walk without locks finds the family.
+//  2. A small one ends in one transaction, as Cancel does.
+//  3. Of a large one the runs between are held down first, from the top, so that no
+//     claim goes on with one whose children are cancelled.
+//  4. Then the runs below are cancelled from the deepest up, deadPart at a time, each
+//     part committed: a claim that is cut off keeps its progress, and the next goes on
+//     from there. It walks again until what is left is small.
+//
+// So runs are cancelled before the ones above them. That shows nowhere: no claim
+// takes the dead run, nor one held down. And it loses nothing: a worker that was only
+// slow, and renews now, can end the run in no way that keeps these.
+
+// deadFamily is the end of one dead run and of what its end cancels.
 type deadFamily struct {
 	b       *Backend
 	root    journal.RunID
-	other   map[string]bool // linked, but started by another call since: not this end's to cancel
+	other   map[string]bool // linked, but another call started them since: this end does not cancel them
 	changes []journal.Change
 	asked   int // runs a part cancelled, or asked to stop
 }
 
-// deadTree is what a walk without locks found below a dead run: the runs its
-// end cancels, by their depth from 1 on. Depth 0 is the dead run.
+// deadTree is what a walk without locks found below a dead run: the runs its end
+// cancels, by their depth from 1 on. Depth 0 is the dead run.
 type deadTree struct {
 	byDepth   map[int][]string
 	parents   map[int][]string    // the runs of a depth that have children in the next one
@@ -53,7 +59,7 @@ func (c deadCall) started(st *journal.RunState) bool {
 	return ok && a.Instance == c.instance && slices.Contains(c.records, a.Key)
 }
 
-// end ends the family; done is false when the time was spent before.
+// end ends the family; done is false when the time was spent before that.
 func (f *deadFamily) end(ctx context.Context, spent func() bool) (done bool, err error) {
 	for {
 		t, err := f.walk(ctx)
@@ -73,7 +79,7 @@ func (f *deadFamily) end(ctx context.Context, spent func() bool) (done bool, err
 				if dead, err := f.endPart(ctx, t, ids); err != nil || !dead {
 					return err == nil, err
 				}
-				if spent() && f.asked > asked { // a part that only passed over runs saved nothing: the next claim would begin with it again
+				if spent() && f.asked > asked { // after a part that saved nothing the next claim would begin with it again
 					return false, nil
 				}
 			}
@@ -84,9 +90,9 @@ func (f *deadFamily) end(ctx context.Context, spent func() bool) (done bool, err
 	}
 }
 
-// children are the runs a cancel of st goes on to (live), and the rest of its
-// links that are not detached: ended, or running with a cancel asked, which
-// stop by themselves.
+// children are the runs a cancel of st goes on to (live), and the rest of its links
+// that are not detached: ended, or running and asked to cancel, which stop by
+// themselves.
 func (f *deadFamily) children(x *sqlTx, st *journal.RunState) (live, rest []string, err error) {
 	var ids []string
 	for _, l := range st.Children {
@@ -115,15 +121,20 @@ func (f *deadFamily) children(x *sqlTx, st *journal.RunState) (live, rest []stri
 	return live, rest, nil
 }
 
-// walk reads the family a level at a time; nil when the dead run ended. It goes
-// on below at most deadPart runs of a level, the rest wait for the next walk.
+// walk reads the family a level at a time; nil when the dead run ended. It goes on
+// below at most deadPart runs of a level: the rest wait for the next walk.
 func (f *deadFamily) walk(ctx context.Context) (t *deadTree, err error) {
 	err = f.b.s.read(ctx, laneClaim, func(_ context.Context, x *sqlTx) error {
 		st, err := x.Run(f.root)
 		if err != nil || st == nil || st.Status.Ended() {
 			return err
 		}
-		t = &deadTree{byDepth: map[int][]string{0: {string(f.root)}}, parents: map[int][]string{}, unheld: map[int][]string{}, startedBy: map[string]deadCall{}}
+		t = &deadTree{
+			byDepth:   map[int][]string{0: {string(f.root)}},
+			parents:   map[int][]string{},
+			unheld:    map[int][]string{},
+			startedBy: map[string]deadCall{},
+		}
 		down := []*journal.RunState{st}
 		for d := 0; len(down) > 0; d++ {
 			var ids []string
@@ -194,7 +205,7 @@ func (f *deadFamily) endAll(ctx context.Context, t *deadTree) (done bool, err er
 		if err := x.waitLess(); err != nil {
 			return err
 		}
-		if err := x.lockLevels(t.byDepth, t.parents); err != nil { // the lock order (design 6.5)
+		if err := x.lockLevels(t.byDepth, t.parents); err != nil { // "The lock order", lockorder.go
 			return err
 		}
 		st, err := x.Run(f.root)
@@ -233,9 +244,9 @@ func (f *deadFamily) endAll(ctx context.Context, t *deadTree) (done bool, err er
 	return done, nil
 }
 
-// passEnded makes the cancel of a run pass over the children it has nothing to
-// do with, without reading each. It answers false when one it goes on to is not
-// among locked. A running child is only asked to stop, which reaches no further.
+// passEnded makes the cancel of a run pass over the children it has nothing to do
+// with, without reading each. It answers false when one it goes on to is not among
+// locked. A running child is only asked to stop, and none below it is reached.
 func (f *deadFamily) passEnded(x *sqlTx, id journal.RunID, locked map[string]bool) (bool, error) {
 	st, err := x.Run(id)
 	if err != nil || st == nil || st.Status == journal.RunRunning && id != f.root {
@@ -259,10 +270,10 @@ func (f *deadFamily) passEnded(x *sqlTx, id journal.RunID, locked map[string]boo
 	return true, nil
 }
 
-// holdDown keeps claims from the runs between the dead one and those cancelled
-// before them: one whose children are cancelled is due, and would go on with
-// code that a cancel from above never lets run. From the top down, so none is
-// taken below one that is held. A run a worker has is asked to stop instead.
+// holdDown keeps claims from the runs between the dead one and those cancelled before
+// them: one whose children are cancelled is due, and would go on with code that a
+// cancel from above never lets run. It goes from the top down, so none is taken below
+// one that is held. A run a worker has is passed over: it is only asked to stop.
 func (f *deadFamily) holdDown(ctx context.Context, t *deadTree) error {
 	s := f.b.s
 	for d := 1; d < len(t.byDepth); d++ {
@@ -322,7 +333,7 @@ func (f *deadFamily) endPart(ctx context.Context, t *deadTree, ids []string) (de
 		if err := x.waitLess(); err != nil {
 			return err
 		}
-		if err := x.lockLevels(map[int][]string{0: above, 1: ids}, map[int][]string{0: above}); err != nil { // the lock order (design 6.5)
+		if err := x.lockLevels(map[int][]string{0: above, 1: ids}, map[int][]string{0: above}); err != nil { // as endAll
 			return err
 		}
 		if s.pg() {

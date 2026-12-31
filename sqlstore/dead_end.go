@@ -14,23 +14,23 @@ const (
 	deadMax = 16
 	// deadPart is how many runs below such a one a transaction cancels.
 	deadPart = 200
-	// deadBudget is how long one claim works on them: no part begins later,
-	// but after one that saved nothing.
+	// deadBudget is how long one claim works on them. When it is spent no part
+	// begins, unless the part before it saved nothing: then the next claim would
+	// begin where this one did.
 	deadBudget = time.Second
 	// deadWait is how long one of those writes waits for a row another write
 	// holds, on Postgres.
 	deadWait = "250ms"
-	// heldDown is the dead_at of a run below a dead one while the runs below it
-	// are cancelled before it: a time that never comes.
+	// heldDown is the dead_at of a run below a dead one, while the runs below it are
+	// cancelled first: a time that never comes.
 	heldDown = math.MaxInt64
 )
 
-// finishOthers does what is left of writes that died, whatever the claiming
-// worker serves: it wakes the limit keys a rolled-back write left asleep
-// (finishWakes) and ends the runs that were asked to cancel and whose worker
-// died (endDead), whose changes it answers. Most claims find neither: one read
-// of two indexes. The time it asks by runs behind the database's, so a run may
-// be found a claim late, never early; endDead judges it again.
+// finishOthers does what is left of writes that died, whatever the claiming worker
+// serves: it wakes the limit keys a write left asleep (finishWakes), and ends the
+// runs asked to cancel whose worker died (endDead), whose changes it answers. Most
+// claims find neither: one read of two indexes. The time it asks by runs behind the
+// database's, so a run may be found a claim late, never early.
 func (b *Backend) finishOthers(ctx context.Context) ([]journal.Change, error) {
 	s := b.s
 	if err := s.syncClock(ctx, laneClaim); err != nil {
@@ -56,15 +56,18 @@ func (b *Backend) finishOthers(ctx context.Context) ([]journal.Change, error) {
 	return nil, nil
 }
 
-// endDead ends runs that were asked to cancel and whose lease is over, each as
-// Cancel does. No claim of the run is needed for that, and there may never be
-// one: its version may be served by nobody, its flow or queue paused.
+// How a claim ends the runs of dead workers that were asked to cancel. No claim of
+// such a run is needed, and there may never be one: its version may be served by
+// nobody, its flow or queue paused. None of it may keep a worker from its own claims.
 //
-// None of it may keep a worker from its own claims. The runs are taken first,
-// by moving their dead_at on, so each has one worker at a time; one that fails,
-// for whatever reason (a row in other hands, one nobody can read, a time that
-// ran out), is logged and found again when that time comes. The error is of
-// the taking alone.
+//  1. It takes the runs by moving their dead_at on, so each has one worker at a time.
+//  2. It ends each as Cancel does (dead_tree.go), for deadBudget in all.
+//  3. One that fails is logged, and found again when its new dead_at comes: its row is
+//     in other hands, nobody can read it, or the time ran out.
+//  4. One it did not get to is set back, for the next claim.
+
+// endDead ends runs that were asked to cancel and whose lease is over, and answers
+// the changes. An error is of taking them alone: one that cannot be ended is logged.
 func (b *Backend) endDead(ctx context.Context) ([]journal.Change, error) {
 	s := b.s
 	var ids []string
@@ -103,7 +106,8 @@ func (b *Backend) endDead(ctx context.Context) ([]journal.Change, error) {
 		done, err := f.end(ctx, spent)
 		changes = append(changes, f.changes...)
 		if err != nil {
-			s.log.LogAttrs(ctx, slog.LevelWarn, "sqlstore: a cancelled run whose worker died cannot be ended yet", slog.String("run", id), slog.String("error", err.Error()))
+			s.log.LogAttrs(ctx, slog.LevelWarn, "sqlstore: a cancelled run whose worker died cannot be ended yet",
+				slog.String("run", id), slog.String("error", err.Error()))
 		} else if !done {
 			left = append(left, id)
 		}
@@ -116,14 +120,15 @@ func (b *Backend) endDead(ctx context.Context) ([]journal.Change, error) {
 			}
 			return x.lookAgain(left, now)
 		}); err != nil { // they are found again all the same, only later
-			s.log.LogAttrs(ctx, slog.LevelWarn, "sqlstore: cancelled runs of dead workers wait longer for their end", slog.Int("runs", len(left)), slog.String("error", err.Error()))
+			s.log.LogAttrs(ctx, slog.LevelWarn, "sqlstore: cancelled runs of dead workers wait longer for their end",
+				slog.Int("runs", len(left)), slog.String("error", err.Error()))
 		}
 	}
 	return changes, nil
 }
 
 // leaveOffers passes on the slots these dead runs were taken for: they are ended,
-// never admitted, and their end may fail for long.
+// never admitted, and that end may fail for long.
 func (x *sqlTx) leaveOffers(ids []string) error {
 	if len(ids) == 0 {
 		return nil

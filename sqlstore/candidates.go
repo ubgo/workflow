@@ -91,7 +91,8 @@ func (x *sqlTx) eachRank(p claimPart, fn func(claimPart) (stop bool, err error))
 	if err != nil {
 		return err
 	}
-	for _, p.rank = range ranks {
+	for _, r := range ranks {
+		p.rank = r
 		if stop, err := fn(p); err != nil || stop {
 			return err
 		}
@@ -146,9 +147,8 @@ func (x *sqlTx) distinctInt(col, cond string, args []any) ([]int64, error) {
 	return distinctOf[int64](x, col, cond, args)
 }
 
-// distinctOf walks an index from one value of col to the next: one statement
-// that probes it once per value (a loose index scan), however many rows each
-// value has.
+// distinctOf walks an index from one value of col to the next: one statement that
+// probes it once for each value, however many rows the value has.
 func distinctOf[T any](x *sqlTx, col, cond string, args []any) ([]T, error) {
 	first, next := "", "WHERE "
 	if cond != "" {
@@ -165,12 +165,12 @@ func distinctOf[T any](x *sqlTx, col, cond string, args []any) ([]T, error) {
 	return queryAll(x, scanOne[T], q, slices.Concat(args, args)...)
 }
 
-// servedFlow is one flow a claim serves and the condition "a body of this
-// worker runs the run's pin" for it (backend.ServedFlow.Body, journal.Takes).
+// servedFlow is one flow a claim serves, and the pins a body of this worker runs: the
+// rule of backend.ServedFlow.Body as ranges of an index.
 type servedFlow struct {
 	name   string
 	exact  []int64    // pins a body runs as they are
-	ranges [][2]int64 // [from, to): pins a body upgrades (UpgradeFrom)
+	ranges [][2]int64 // [from, to): pins a body upgrades
 }
 
 // servedPins lists the pins of a part that a body of this worker runs: each exact

@@ -14,6 +14,19 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
+// A claim costs the same whatever the table's size.
+//
+//  1. A claim reads one index: queue, needs, flow, rank, pin, claim_at. claim_at is
+//     NULL for a run that is paused, waits for a slot or has no time of its own
+//     (claimtime.go), so none of them is read.
+//  2. It walks the index a part at a time: the queues, needs values, flows and ranks
+//     it serves, one probe for each. What this worker does not serve is never read.
+//  3. In each part it reads the due runs of the pins a body here runs, one range
+//     each, never more than it could take. Running, delayed and ended runs lie
+//     outside those ranges.
+//  4. The ranges are merged by rank, due time and id, and the first ones locked,
+//     past those another claim has.
+
 // claimSlack is how many more candidates than asked a claim reads, for the few
 // it may pass over (a key it does not hold) or another claim has. When they are
 // not enough it reads again, four times as many, claimReads times in all.
@@ -22,21 +35,16 @@ const (
 	claimReads = 4
 )
 
-// claimMax bounds the runs of one claim, whatever Max asks: the lease of
-// every run of a claim counts from the claim's start, and the claim leases
-// them one by one, so a worker with thousands of free slots on a busy
-// database could spend more than the lease before it starts the first pass,
-// while other workers already take the runs back. The engine claims again at
-// once while a claim finds work and slots are free.
+// claimMax bounds the runs of one claim, whatever Max asks. Every lease counts from
+// the claim's start, and the runs are leased one by one: with thousands of them the
+// first leases could be over before the first pass starts. The engine claims again
+// at once while a claim finds work and slots are free.
 const claimMax = 100
 
-// Claim implements backend.Backend. The node is recorded on each flow's row
-// first, in its own write and at most once per quarter of LiveWithin;
-// then one transaction reads the due runs from the claim index, locks as many
-// as it takes (SKIP LOCKED on Postgres, so two claimers never wait), and
-// leases each until the database's now plus the lease. One call takes at most
-// claimMax runs. Before that it finishes what writes that died left behind
-// (finishOthers), whatever the worker serves and also when Max is 0.
+// Claim implements backend.Backend. It records the node, finishes what writes that
+// died left behind (finishOthers), also when Max is 0, and then leases up to Max due
+// runs, claimMax at most, until the database's now plus the lease. Two claims never
+// wait for each other. Changes are the runs of dead workers it ended.
 func (b *Backend) Claim(ctx context.Context, req backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
 	if err := b.serveAll(ctx, req); err != nil {
 		return nil, nil, err
@@ -46,7 +54,9 @@ func (b *Backend) Claim(ctx context.Context, req backend.ClaimRequest) ([]backen
 	if err != nil {
 		return nil, nil, err
 	}
-	if req.Max <= 0 || len(req.Flows) == 0 || time.Since(begun) > max(2*deadBudget, req.Lease/4) { // the engine counts the leases of this claim from its start
+	// The engine counts the leases of this claim from its start.
+	late := time.Since(begun) > max(2*deadBudget, req.Lease/4)
+	if req.Max <= 0 || len(req.Flows) == 0 || late {
 		return nil, ended, nil
 	}
 	req.Max = min(req.Max, claimMax)
@@ -62,7 +72,8 @@ func (b *Backend) Claim(ctx context.Context, req backend.ClaimRequest) ([]backen
 	})
 	if err != nil {
 		if len(ended) > 0 { // committed already: told now
-			b.s.log.LogAttrs(ctx, slog.LevelWarn, "sqlstore: a claim ended the runs of dead workers and took none", slog.String("error", err.Error()))
+			b.s.log.LogAttrs(ctx, slog.LevelWarn, "sqlstore: a claim ended the runs of dead workers and took none",
+				slog.String("error", err.Error()))
 			return nil, ended, nil
 		}
 		return nil, nil, err
@@ -70,10 +81,9 @@ func (b *Backend) Claim(ctx context.Context, req backend.ClaimRequest) ([]backen
 	return out, ended, nil
 }
 
-// takeDue takes up to req.Max due runs. It locks no more than it still needs,
-// on Postgres past the ones other claims have: every run it locked and did not
-// take would be hidden from the other workers, which then find nothing and sleep
-// until their next poll beside due runs.
+// takeDue takes up to req.Max due runs. It locks no more than it still needs: a run
+// it locked and did not take would be hidden from the other workers, which then
+// find nothing and sleep until their next poll beside due runs.
 func (b *Backend) takeDue(ctx context.Context, x *sqlTx, req backend.ClaimRequest, now time.Time) (out []backend.Claimed, err error) {
 	seen := map[workflow.RunID]bool{}
 	x.together = x.s.pg()
@@ -112,10 +122,9 @@ func (b *Backend) takeDue(ctx context.Context, x *sqlTx, req backend.ClaimReques
 	return out, nil
 }
 
-// lockDue locks the first n of ids, in their order, that are still due and that
-// no other transaction has, and reads their rows and records for take (ahead):
-// two statements however many they are. On SQLite, where one transaction writes
-// at a time, that is the first n.
+// lockDue locks the first n of ids, in their order, that are still due and that no
+// other transaction has, and reads their rows and records ahead for leaseRun: two
+// statements however many they are.
 func (x *sqlTx) lockDue(ids []workflow.RunID, now time.Time, n int) ([]workflow.RunID, error) {
 	if len(ids) == 0 {
 		return nil, nil
@@ -138,10 +147,11 @@ func holdsNeeds(have []string, needs string) bool {
 	return needs == "" || backend.Opens(have, strings.Split(needs, "\n"))
 }
 
-// leaseRun leases one candidate to the claiming worker, under the journal's
-// Begin rule. A run whose dead worker left a cancel request is never a
-// candidate: endDead ends it.
-func (b *Backend) leaseRun(ctx context.Context, x *sqlTx, id workflow.RunID, req backend.ClaimRequest, now time.Time) (backend.Claimed, bool, error) {
+// leaseRun leases a run this transaction locked to the claiming worker, by the
+// journal's Begin rule; false when it is passed over. A run whose dead worker left
+// a cancel request does not come here: endDead ends it.
+func (b *Backend) leaseRun(ctx context.Context, x *sqlTx, id workflow.RunID, req backend.ClaimRequest,
+	now time.Time) (c backend.Claimed, ok bool, err error) {
 	st, err := x.Run(id)
 	var bad *unreadableError
 	if errors.As(err, &bad) {
@@ -185,9 +195,9 @@ func (b *Backend) leaseRun(ctx context.Context, x *sqlTx, id workflow.RunID, req
 // enough that a release which reads it claims it soon after it is deployed.
 const passOverFor = time.Minute
 
-// unreadableError is a run row whose saved state or records do not decode:
-// written by a newer release, or damaged. It is not a driver error, so a
-// claim passes over the row instead of failing (design 6.4).
+// unreadableError is a run row whose saved state or records do not decode: a newer
+// release wrote it, or it is damaged. It is no error of the driver, so a claim
+// passes over the row instead of failing.
 type unreadableError struct {
 	run journal.RunID
 	err error
@@ -199,22 +209,20 @@ func (e *unreadableError) Error() string {
 
 func (e *unreadableError) Unwrap() error { return e.err }
 
-// passOver moves an unreadable row's claim time passOverFor past now and
-// logs it, so the claims after it are not starved by it. The row stays on
-// the queue (its claim time is never cleared); of a run that waited for a
-// limit key, or was taken for a slot of one, it also clears that, and nothing else of it is written, since
-// nothing else of it was read. The row is not tracked in x,
-// so the claim's own save never touches it.
+// passOver moves the claim time of a row it cannot read passOverFor past now, and
+// logs it: the row stays in the queue, and the claims behind it go on. It also takes
+// the run off the limit key it waited for or was offered. Nothing else is written,
+// since nothing else was read: x does not track the row, so no save touches it.
 func (b *Backend) passOver(x *sqlTx, bad *unreadableError, now time.Time) error {
 	s := b.s
 	var key, woken sql.NullString
 	if err := x.queryRow("SELECT blocked, woken FROM {runs} WHERE id = ?", string(bad.run)).Scan(&key, &woken); err != nil {
 		return err
 	}
-	if key.Valid { // woken for a slot it will not take: it leaves the key's line, and the next is woken
+	if key.Valid { // it leaves the key's waiters, and the next one gets its offer
 		x.wake[key.String] = mayBeFewer
 	}
-	if woken.Valid { // or a worker that died had taken it for one
+	if woken.Valid { // a worker that died had taken it for a slot
 		x.wake[woken.String] = mayBeFewer
 	}
 	const q = `UPDATE {runs}

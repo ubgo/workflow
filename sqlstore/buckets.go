@@ -9,20 +9,19 @@ import (
 	"time"
 )
 
-// Buckets is a durable store of leaky buckets, shared by every process on
-// the database: the place for the levels of lib/ratelimit. A backend never
-// imports a library, so its methods take the bucket's capacity and leak as
-// numbers, and an adapter of a few lines makes it a ratelimit.BucketStore
-// (docs/libraries/ratelimit.md has it).
+// A call on a bucket is one transaction that locks the bucket's row, so a check and
+// its add are one step for all processes. A bucket leaks by the store's own clock,
+// read in that transaction (the database's, or WithClock's): two workers whose
+// clocks are apart never decide a leak, and the time of a bucket never goes back.
 //
-// Each call is one transaction that locks the bucket's row, so a check and
-// its add are one step for all processes. A bucket leaks by the store's own
-// clock, read in that transaction (the database's, or WithClock's), so two
-// workers whose clocks are apart never decide a leak, and its time never moves
-// backwards.
-//
-// A capacity or a leak that is not above zero and finite, and a cost or a level
-// that is not a number, is ErrInvalid.
+// A backend never imports a library, so the methods take a bucket's capacity and
+// leak as numbers. An adapter of a few lines makes Buckets a ratelimit.BucketStore:
+// docs/libraries/ratelimit.md has it.
+
+// Buckets keeps the levels of leaky buckets in the database, shared by every
+// process on it: the place for the rate limits of lib/ratelimit. A capacity or a
+// leak that is not above zero and finite, and a cost or a level that is not a
+// number, is ErrInvalid.
 type Buckets struct{ s *Store }
 
 // Buckets returns the store's bucket store. Migrate creates its table.
@@ -39,10 +38,9 @@ func validBucket(capacity, leak, units float64) error {
 	return nil
 }
 
-// Take adds cost to key's level and returns zero when the level stays at
-// most capacity; otherwise it adds nothing (the leak up to now is still
-// kept) and returns how long the bucket takes to drain the excess, rounded
-// up to the nanosecond.
+// Take adds cost to key's level and returns zero when the level stays within
+// capacity. Else it adds nothing and returns how long the bucket takes to drain the
+// excess: wait that long and call again. Use Reserve to keep a place in the queue.
 func (b *Buckets) Take(ctx context.Context, key string, capacity, leakPerSecond, cost float64) (time.Duration, error) {
 	if err := validBucket(capacity, leakPerSecond, cost); err != nil {
 		return 0, err
@@ -64,11 +62,10 @@ func (b *Buckets) Take(ctx context.Context, key string, capacity, leakPerSecond,
 	return wait, err
 }
 
-// Reserve adds cost to key's level always, even past capacity, and returns
-// how long until the reserved units fit: zero when they fit now. It is the
-// next slot of a queue: callers that reserve one after another, in any
-// process, get due times in the order their writes took the row's lock, and no
-// reservation is lost or counted twice.
+// Reserve adds cost to key's level always, even past capacity, and returns how long
+// until the reserved units fit: zero when they fit now. Callers in any process get
+// their times in the order their writes took the bucket, and no reservation is lost
+// or counted twice.
 func (b *Buckets) Reserve(ctx context.Context, key string, capacity, leakPerSecond, cost float64) (time.Duration, error) {
 	if err := validBucket(capacity, leakPerSecond, cost); err != nil {
 		return 0, err
@@ -108,9 +105,9 @@ func (x *sqlTx) leakedBucket(key string, leak float64) (bucketLevel, error) {
 	return bucketLevel{level: drained(level, was, leak, now), at: laterTime(was, now), now: now, found: found}, nil
 }
 
-// waitOver is how long until over units have drained from a bucket whose
-// time is at, read at now: zero when nothing is over, rounded up to the
-// nanosecond, never a negative or wrapped duration (as ratelimit.WaitFor).
+// waitOver is how long until over units have drained from a bucket whose time is at,
+// read at now: zero when nothing is over, rounded up to the nanosecond, never a
+// negative or wrapped duration. ratelimit.WaitFor is the same rule.
 func waitOver(over, leak float64, at, now time.Time) time.Duration {
 	if !(over > 0) {
 		return 0
@@ -126,11 +123,10 @@ func waitOver(over, leak float64, at, now time.Time) time.Duration {
 	return w + ahead
 }
 
-// Observe takes in what the upstream reported for key, clamped to
-// 0..capacity. A reading may raise the level and never lowers it, the rule of
-// every ratelimit.BucketStore: the level holds reservations whose calls the
-// upstream has not seen yet, below capacity too, and a lower reading would
-// free slots already promised.
+// Observe takes in the level the provider reported for key, clamped to 0..capacity.
+// A reading may raise the level and never lowers it, the rule of every
+// ratelimit.BucketStore: the level holds reservations whose calls the provider has
+// not seen yet, and a lower reading would free what is already promised.
 func (b *Buckets) Observe(ctx context.Context, key string, capacity, leakPerSecond, level float64) error {
 	if err := validBucket(capacity, leakPerSecond, level); err != nil {
 		return err
@@ -145,8 +141,7 @@ func (b *Buckets) Observe(ctx context.Context, key string, capacity, leakPerSeco
 	})
 }
 
-// drained is a level at now after leaking since at; a now before at leaks
-// nothing.
+// drained is a level at now after leaking since at; a now before at leaks nothing.
 func drained(n float64, at time.Time, leak float64, now time.Time) float64 {
 	if s := now.Sub(at).Seconds(); s > 0 && !at.IsZero() {
 		return max(n-s*leak, 0)

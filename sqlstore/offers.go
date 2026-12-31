@@ -8,33 +8,42 @@ import (
 	"slices"
 )
 
-// wakeBlocked offers the free slots of the keys this write changed (x.wake) to
-// the runs that wait for them: it makes the first waiters claimable, by
-// priority, then due time, then id (the claim's order), in each part (the runs
-// one worker can claim alike, so waiters no worker serves hide no other). A key
-// offers a part as many slots as it has free, less the runs of that part a claim
-// took for one and whose admission has not come yet (woken): a waiter more would
-// be claimed only to be refused, under the lock every other run of the key needs
-// (6.8). It goes through the index (blocked, paused, part, rank, wake_at, id),
-// so a freed slot costs the same with 100,000 waiters as with ten (6.9, C4), and
-// a paused waiter is never read.
+// How a free slot of a limit key reaches the runs that wait for it.
 //
-// An offer ends in one of three ways, and then the next waiter gets it: the run's
-// admission took another key's slot or none (admit), the write that ended its
-// claim without one, or, unclaimed, the write that took it off the key (writeRow).
-// An admission that takes the slot it was offered changes nothing for the others.
-// A worker that dies in between leaves the offer with its run until the lease
-// ends; the claim that takes that run on is one that could have taken any waiter
-// of its part. So a write after which no such claim can take the run passes the
-// offer on: a move to another version (move), and a claim that cannot read it
-// (passOver). A pause covers whole parts, so it takes no offer from another.
+//  1. A run refused at a full key waits for it: its blocked column names the key,
+//     and no claim finds the run (claimTimes).
+//  2. A write that changes a key's free slots or its waiters notes the key (wake).
+//     When it saves, wakeBlocked locks the row of each such key, so the count of
+//     its slots holds until the commit.
+//  3. The first waiters are offered the free slots: their claim_at is set. First is
+//     by priority, then due time, then id, as in a claim. Each part (the runs one
+//     worker can claim alike) is offered all of them, so waiters no worker serves
+//     hide no other.
+//  4. A part gets one offer for each free slot, less the runs of it that a claim
+//     took for one and whose admission is still to come (woken). One offer more
+//     would be claimed only to be refused, under the lock every other run of the
+//     key needs.
+//  5. The next waiter gets the offer when the run's admission takes the slot of
+//     another key or none, when its claim ends without an admission, and when it
+//     leaves the key unclaimed. An admission that takes the slot it was offered
+//     changes nothing for the others.
+//  6. A run whose worker dies keeps its offer until the lease ends: the claim that
+//     takes it on could have taken any waiter of its part. A write after which no
+//     such claim can take it passes the offer on: a move to another version, and a
+//     claim that cannot read the run. A pause covers whole parts, so it takes no
+//     offer from another.
+//  7. An offer never waits for a waiter's row. A write that holds one (a cancel, a
+//     signal, a move) asks for the key's row next, and the two would wait for each
+//     other. It passes over that waiter and marks the key (rewake). The write that
+//     holds the row wakes the key when it commits; for one that never does,
+//     a later claim wakes it (finishWakes).
 //
-// The key's row is locked first, so the count of its slots holds until the
-// commit. From then on this never waits for a waiter's row: a write that holds
-// one (a cancel, a signal, a move) asks for the key's row next, and the two
-// would wait for each other. Such a waiter is passed over: the write that
-// holds it wakes the key when it commits, and the key is marked for the case
-// that it does not (finishWakes).
+// The waiters are read through an index of their own, so a freed slot costs the
+// same with 100,000 waiters as with ten, and a paused waiter is never read.
+
+// wakeBlocked offers the free slots of the keys this write changed to the runs that
+// wait for them, one key after the other in the order of their hashes. It comes
+// last in a write: from then on the transaction holds the rows of those keys.
 func (x *sqlTx) wakeBlocked() error {
 	for _, k := range slices.Sorted(maps.Keys(x.wake)) {
 		if err := x.offer(k, x.wake[k]); err != nil {
@@ -45,9 +54,9 @@ func (x *sqlTx) wakeBlocked() error {
 	return nil
 }
 
-// waitersSQL are the waiters of one key in one part, first come first, to be
-// followed by the bounds of the read. One an operator holds cannot take a slot:
-// it is due when that lease ends (claimTimes), and its return wakes the key.
+// waitersSQL reads the first waiters of a key in a part: the key, the part and how
+// many. One an operator holds is not among them: it cannot take a slot, and its
+// return wakes the key.
 const waitersSQL = `SELECT id FROM {runs}
 	WHERE blocked = ? AND paused = 0 AND part = ? AND wake_at IS NOT NULL AND lease_until = 0
 	ORDER BY rank, wake_at, id
@@ -81,8 +90,8 @@ func (x *sqlTx) offer(k string, kind wakeKind) error {
 		if capped {
 			n = max(free-p.taken, 0)
 		}
-		// Taken back before it is offered: a waiter whose row another write lets go
-		// of in between then has an offer too many. The other way round it has none.
+		// Taken back first, then offered: a waiter whose row another write lets go of
+		// in between has an offer too many then. The other way round it has none.
 		if kind == mayBeFewer {
 			if _, err := x.exec(takeBackSQL+s.skipLocked()+")", k, p.part, takeBackMax, n); err != nil {
 				return err
@@ -107,8 +116,8 @@ func (x *sqlTx) offer(k string, kind wakeKind) error {
 	return err
 }
 
-// takeBackMax bounds how many waiters one write takes an offer back from. One
-// that keeps its offer too long is refused at its admission, no more.
+// takeBackMax bounds how many waiters one write takes an offer back from. One that
+// keeps its offer too long is refused at its admission, and nothing else happens.
 const takeBackMax = 16
 
 // takeBackSQL takes the offer back from the waiters behind the first ones, whose
@@ -152,9 +161,8 @@ func (x *sqlTx) makeDue(first, k, part string, n int64) (made, there int64, err 
 	return made, there, err
 }
 
-// waitingParts lists the parts that have waiters of the key, one index probe
-// each, and for each how many of its runs a claim took for a slot of the key and
-// were not admitted yet.
+// waitingParts lists the parts that have waiters of the key: one probe of the index
+// for each, however many wait. The caller holds the key's row.
 func (x *sqlTx) waitingParts(k string) ([]waitingPart, error) {
 	const q = `WITH RECURSIVE p AS (
 		SELECT MIN(part) AS part FROM {runs} WHERE blocked = ? AND paused = 0
@@ -182,11 +190,10 @@ type waitingPart struct {
 // rewakeMax is how many keys one finishWakes wakes again.
 const rewakeMax = 32
 
-// finishWakes wakes again the keys whose freed slot passed over a waiter that
-// another write held. That write wakes the key itself when it commits; this is
-// for the one that rolled back, or whose process died, and left the waiter
-// beside a free slot. SQLite's writes go one at a time, so none is ever passed
-// over there.
+// finishWakes wakes the keys marked because an offer passed over a waiter that
+// another write held. That write wakes the key when it commits; this is for one
+// that rolled back or died, and left the waiter beside a free slot. SQLite writes
+// one at a time and marks none.
 func (b *Backend) finishWakes(ctx context.Context) error {
 	s := b.s
 	return s.inTxLane(ctx, laneClaim, func(_ context.Context, x *sqlTx) error {
@@ -205,15 +212,13 @@ func (b *Backend) finishWakes(ctx context.Context) error {
 	})
 }
 
-// wakeWithoutCap is how many waiters of a key with no stored cap (or with
-// "no limit") one wake makes claimable; each that ends lets go of nothing,
-// so the next are woken as the ones before them are claimed and end.
+// wakeWithoutCap is how many waiters of a key without a cap one wake makes
+// claimable. The next ones follow as these are claimed.
 const wakeWithoutCap = 256
 
-// takeCount locks a key's row, lowers its count by the slots this write gave
-// back, and answers how many are free here (holders outside this engine aside,
-// which each waiter's claimSQL counts): its cap less the slots held, never below
-// 0; wakeWithoutCap, capped false, for a key with no stored cap or no limit.
+// takeCount locks a key's row, lowers its count by the slots this write gave back,
+// and answers how many are free: wakeWithoutCap for a key without a cap. It leaves
+// out the holders outside this engine: claimSQL counts those of each waiter.
 func (x *sqlTx) takeCount(hash string) (free int64, capped bool, err error) {
 	const cols = "max_runs, no_limit, held"
 	q, args := "SELECT "+cols+" FROM {limits} WHERE key_hash = ?"+x.forUpdate(), []any{hash}

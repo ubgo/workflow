@@ -12,15 +12,14 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// A limit key's row (limitsTable) holds its cap and the count of slots
-// held; a run's rows (runLimitsTable) name the keys it counts against and
-// which of their slots it holds. Every change of a count is a statement
-// under the key row's lock, taken in key order, in the transaction that
-// changes the run (C4): admission, and every write that stops, parks,
-// resets or resumes a run.
+// A limit key's row (limitsTable) holds its cap and the count of slots held; a
+// run's rows (runLimitsTable) name the keys it counts against and which of their
+// slots it holds. A count changes under the lock of the key's row, in the write
+// that changes the run: its admission (admit.go), and every write that stops,
+// parks, resets or resumes it. A write locks its keys in the order of their hashes.
 
-// SetLimit implements backend.Limiter. Runs waiting for a slot of the key
-// are made due, so a raised cap admits them.
+// SetLimit implements backend.Limiter. A raised cap is offered to the runs that wait
+// for the key in the same write. A limit that is not valid is ErrMisuse.
 func (b *Backend) SetLimit(ctx context.Context, key string, l backend.Limit) error {
 	if !l.Valid() {
 		return fmt.Errorf("%w: limit %q: not a valid Limit", journal.ErrMisuse, key)
@@ -34,7 +33,7 @@ func (b *Backend) SetLimit(ctx context.Context, key string, l backend.Limit) err
 	})
 }
 
-// limitRow is one limit key's row as locked.
+// limitRow is one limit key's row, which the transaction has locked.
 type limitRow struct {
 	limitCap
 	hash string
@@ -43,16 +42,14 @@ type limitRow struct {
 	recapped bool // this write changed the cap
 }
 
-// room reports whether the key admits one more run beside outside
-// holders.
+// room reports whether the key admits one more run beside outside holders.
 func (r limitRow) room(outside int) bool {
 	n, capped := r.max.N()
 	return !capped || r.held+outside < n
 }
 
-// limitCap is the cap a write brings to a key: stored by a person or a
-// MaxOf (SetLimit, an answer) when byCode is false, else a LimitBy maximum,
-// which never replaces a stored one.
+// limitCap is the cap of a key. byCode: it is a LimitBy maximum, which never
+// replaces one that a person (SetLimit) or a MaxOf stored.
 type limitCap struct {
 	max    backend.Limit
 	byCode bool
@@ -207,7 +204,7 @@ func (x *sqlTx) release(run journal.RunID, m *rowMeta, cond string) error {
 	return nil
 }
 
-// giveBack returns one slot a run holds, now.
+// giveBack returns one slot a run holds, and lowers the key's count now.
 func (x *sqlTx) giveBack(run journal.RunID, hash string) error {
 	if _, err := x.exec("UPDATE {limits} SET held = held - 1 WHERE key_hash = ? AND held > 0", hash); err != nil {
 		return err
@@ -215,24 +212,23 @@ func (x *sqlTx) giveBack(run journal.RunID, hash string) error {
 	return x.dropSlot(run, hash)
 }
 
-// dropSlot is giveBack without the key's count.
+// dropSlot is giveBack without the key's count, which the save lowers.
 func (x *sqlTx) dropSlot(run journal.RunID, hash string) error {
 	x.freed(hash)
 	_, err := x.exec("UPDATE {run_limits} SET held = 0 WHERE run = ? AND key_hash = ?", string(run), hash)
 	return err
 }
 
-// freed notes that a key may have a slot for one more waiter than before, and
-// for no fewer: the waiters offered a slot already keep theirs.
+// freed notes that a key may have a slot for one more waiter than before, and for no
+// fewer: the save offers it, and takes no offer back.
 func (x *sqlTx) freed(hash string) {
 	if x.wake[hash] != mayBeFewer {
 		x.wake[hash] = moreFree
 	}
 }
 
-// holdingSQL counts the runs that hold a key's slot or are queued or
-// running under it; the live index keeps the key's ended runs out of the
-// scan.
+// holdingSQL counts the runs that hold a key's slot, or are queued or running and
+// name it. The live column keeps the ended runs of the key out of the read.
 const holdingSQL = `SELECT COUNT(*)
 	FROM {run_limits} l
 	JOIN {runs} r ON r.id = l.run
@@ -265,8 +261,8 @@ func (b *Backend) Holding(ctx context.Context, key string) (int, backend.Limit, 
 	return n, backend.MaxRuns(int(maxRuns)), nil
 }
 
-// Holders implements backend.Limiter. The slots held are read from the key's part
-// of the index, so the runs that wait for the key cost nothing.
+// Holders implements backend.Limiter. The slots held are read from a part of the
+// index of their own, so the runs that wait for the key cost nothing.
 func (b *Backend) Holders(ctx context.Context, key string, n int) (out []backend.RunRow, total int, err error) {
 	s := b.s
 	const held = " FROM {run_limits} l WHERE l.key_hash = ? AND l.live = 1 AND l.held = 1"
@@ -281,9 +277,9 @@ func (b *Backend) Holders(ctx context.Context, key string, n int) (out []backend
 	return out, total, err
 }
 
-// Waiters implements backend.Limiter: the keys in the order of their hashes. Each
-// key is one probe of the waiters' index per group of runs one worker can claim
-// alike (wakeBlocked), however many runs wait.
+// Waiters implements backend.Limiter: the keys in the order of their hashes, with
+// the first run that waits for each. A key costs one probe of the waiters' index
+// for each of its parts, however many runs wait.
 func (b *Backend) Waiters(ctx context.Context, after string, n int) (out []backend.RunRow, err error) {
 	s := b.s
 	last := ""
@@ -309,8 +305,8 @@ func (b *Backend) Waiters(ctx context.Context, after string, n int) (out []backe
 	return out, err
 }
 
-// firstWaiter is the first of the runs that wait for the key, in the claim's
-// order; none when a cancel already keeps every one from a claim.
+// firstWaiter is the first of the runs that wait for the key, paused or not, in the
+// claim's order; none when a cancel already keeps every one from a claim.
 func (x *sqlTx) firstWaiter(hash string) (first []backend.RunRow, err error) {
 	const q = `SELECT rank, wake_at, id FROM {runs}
 	WHERE blocked = ? AND paused = ? AND part = ? AND wake_at IS NOT NULL

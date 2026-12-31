@@ -11,8 +11,8 @@ import (
 )
 
 // A claim reads its runs in one statement, their records in another, and on
-// Postgres writes their rows in one more, in place of a few round trips per
-// run: a worker claims alone, so those would bound all its slots together.
+// Postgres writes their rows in one more. A worker makes one claim at a time, so a
+// few round trips for each run would hold up all its slots.
 
 // aheadRow is a run's row and records as readAhead read them.
 type aheadRow struct {
@@ -32,8 +32,8 @@ func (a *aheadRow) decoded() *core {
 	return c
 }
 
-// readAhead reads what lockDue locked, id and lockCols, and the records of those
-// runs, for the Run calls to come. It answers their ids in the order read.
+// readAhead reads the rows lockDue locked, id and lockCols, and the records of those
+// runs, for the Run calls to come. It closes rows and answers their ids in order.
 func (x *sqlTx) readAhead(rows *sql.Rows) (ids []journal.RunID, err error) {
 	defer rows.Close()
 	var saved []journal.RunID // the runs that have records
@@ -63,10 +63,10 @@ func (x *sqlTx) readAhead(rows *sql.Rows) (ids []journal.RunID, err error) {
 	return ids, x.recordsAhead(saved)
 }
 
-// recordsAhead reads the records of ids for loadRecords. On Postgres each run is
-// a probe of the index of its own: a list of ids is planned by the average
-// number of records a run has, and beside a few long histories that plan reads
-// the whole table, at every claim.
+// recordsAhead reads the records of ids for loadRecords. On Postgres each run is a
+// probe of the index of its own: a list of ids is planned by the average number of
+// records of a run, and beside a few long histories that plan reads the whole table
+// at every claim.
 func (x *sqlTx) recordsAhead(ids []journal.RunID) error {
 	if len(ids) == 0 {
 		return nil
@@ -115,8 +115,8 @@ func padded(ids []journal.RunID) []any {
 	return args
 }
 
-// keepRow keeps a row update for flushRows, and writes what is kept when it
-// holds much: a claim of runs with large inputs would else hold every state twice.
+// keepRow keeps a row update for flushRows, and writes what is kept when that holds
+// much: else a claim of runs with large inputs would hold every state twice.
 func (x *sqlTx) keepRow(r rowVals, size int) error {
 	r.size = size
 	x.rowsLeft, x.sizeLeft = append(x.rowsLeft, r), x.sizeLeft+size

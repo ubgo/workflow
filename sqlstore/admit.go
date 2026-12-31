@@ -11,10 +11,32 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// Admit implements backend.Limiter: all of the run's keys or none, in one
-// transaction under its lease. A refused run is given back queued in the
-// same transaction: its lease ends and no try is counted, and it ends there
-// when it was asked to cancel.
+// How a run wins the slots of its limit keys.
+//
+//  1. An admission locks the row of every key the run names, in the order of the
+//     keys' hashes, so two admissions never wait for each other. It writes each cap
+//     that changed.
+//  2. Room is looked for in the order the run names its keys. With room at all of
+//     them it takes a slot of each it does not hold yet. Else it takes none, waits
+//     for the first full key, and is given back queued. The memory backend has the
+//     same order, so a run waits for the same key there.
+//  3. The due runs beside a refused one that name the full key are set aside: they
+//     wait for the key too. Else a claim would take each of them, and have each
+//     refused, before it got to a run of another key. A free slot wakes them in
+//     their order (offers.go).
+//  4. A refused run keeps the slots it holds, unless a holder of the full key is
+//     itself refused and waiting: then it gives back every one. Else two runs could
+//     wait for each other's slots for ever. The run that closes such a circle
+//     always finds one, because any holder counts (with a maximum above 1 the
+//     circle runs through one of several), because the holders are read once the
+//     key's row is locked, in a statement of its own that sees a refusal committed
+//     while this one waited, and because a run is marked refused in the write that
+//     keeps its slots.
+
+// Admit implements backend.Limiter: a slot of each of the run's keys or none, in
+// one write under its lease. A refused run is given back queued: its lease ends and
+// no try is counted; one that was asked to cancel ends. It is ErrLeaseLost when the
+// run is not running under that lease.
 func (b *Backend) Admit(ctx context.Context, a backend.Admission) (ok bool, cs []journal.Change, err error) {
 	err = b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
 		ok, cs = false, nil
@@ -37,7 +59,7 @@ func (b *Backend) Admit(ctx context.Context, a backend.Admission) (ok bool, cs [
 	return ok && err == nil, cs, err
 }
 
-// admit is Admit inside its transaction.
+// admit is Admit inside its transaction; false when the run now waits for a key.
 func (x *sqlTx) admit(a backend.Admission) (bool, error) {
 	offered := x.rows[a.Run].woken
 	x.passWake(x.rows[a.Run]) // whatever the answer: the run takes the slot it was woken for, or leaves it
@@ -51,10 +73,6 @@ func (x *sqlTx) admit(a backend.Admission) (bool, error) {
 		return false, err
 	}
 	x.rows[a.Run].stale = false
-	// Every cap is written before room is checked, the rows locked in key
-	// hash order so two admissions never wait on each other; room is then
-	// checked in the admission's own order, so the run waits for the first
-	// full key it names, as on the memory backend.
 	order := make([]int, len(keys))
 	for i := range order {
 		order[i] = i
@@ -76,14 +94,13 @@ func (x *sqlTx) admit(a backend.Admission) (bool, error) {
 		if named[rows[i].hash].held || rows[i].room(a.Outside[k.Key]) {
 			continue
 		}
-		// The run waits for this key until a claim takes it again; it is
-		// claimable while the key has a free slot (full only beside holders
-		// outside: due again at once, as on the memory backend).
+		// The run waits for this key until a claim takes it again. When only the
+		// holders outside fill the key it is due again at once.
 		m.blocked, m.recheck, m.outside = rows[i].hash, 0, int64(a.Outside[k.Key])
 		if !a.RecheckAt.IsZero() {
 			m.recheck = nanos(a.RecheckAt)
 		}
-		if rows[i].recapped { // it may have made waiters due: they wait on beside this run's outside count
+		if rows[i].recapped { // the new cap may make waiters due: they are, before setAside gives them this run's outside count
 			if err := x.offer(rows[i].hash, mayBeFewer); err != nil {
 				return false, err
 			}
@@ -97,8 +114,8 @@ func (x *sqlTx) admit(a backend.Admission) (bool, error) {
 	return true, x.takeSlots(a.Run, rows, named, offered)
 }
 
-// takeSlots counts the run against each key it holds no slot of yet, whose rows
-// are locked and have room. offered is the key a claim took the run for.
+// takeSlots counts the run against each key it holds no slot of yet. The caller has
+// locked their rows and found room. offered is the key a claim took the run for.
 func (x *sqlTx) takeSlots(run journal.RunID, rows []limitRow, named map[string]*runLimit, offered string) error {
 	m := x.rows[run]
 	taken := map[string]bool{}
@@ -128,8 +145,8 @@ func (x *sqlTx) takeSlots(run journal.RunID, rows []limitRow, named map[string]*
 	return nil
 }
 
-// takeSlot counts one slot more of the key, and reports whether runs of another
-// part than the run's wait for the key: the slot was offered to them too.
+// takeSlot counts one slot more of the key, and reports whether runs of another part
+// than the run's wait for the key: the slot was offered to them too.
 func (x *sqlTx) takeSlot(run journal.RunID, hash string) (others bool, err error) {
 	st, m := x.runs[run], x.rows[run]
 	part := claimGroupOf(m.queue, needsOf(st), st.Flow, st.Pin)
@@ -149,18 +166,11 @@ const takeSlotSQL = `UPDATE {limits}
 		ELSE 0
 	END`
 
-// setAside marks the runs due beside the refused one, run, that name the full
-// key hash as waiting for it, as run is: a claim passes over them, and a free
-// slot wakes them in their order. Else a claim would take each of them, and have
-// each refused, before it got to a run of another key (design 6.8). Beside means
-// the same queue, needs, flow, priority and pin: that is where the next claim
-// looks, and it is read from the claim index, so a refusal costs the same however
-// many runs wait for the key already. A run of another pin may not be limited by
-// that key at all, and neither may one that was moved or went on with another
-// input since it named its keys (namedStale). A run that holds a slot is left to its own
-// admission (giveWay), one that waits for another key may be the one that key
-// woke, one that is not due yet must not take a wake, and one whose operator died
-// is in no line (waitersSQL) until a claim has had it.
+// setAside marks the runs due beside the refused one that name the full key hash as
+// waiting for it, as run is. Beside is the same queue, needs, flow, priority and
+// pin: there the next claim looks, and a run of another pin may not name that key.
+// They are read from the claim index, so a refusal costs the same however many
+// runs wait for the key already. The caller holds the key's row.
 func (x *sqlTx) setAside(run journal.RunID, hash string, m *rowMeta) error {
 	now, err := x.now()
 	if err != nil {
@@ -183,6 +193,11 @@ func (x *sqlTx) setAside(run journal.RunID, hash string, m *rowMeta) error {
 // needs, flow, rank and pin of the refused run, now and setAsideMax; then the key
 // twice, and now.
 func (s *Store) setAsideSQL(claim string) string {
+	// Left as they are: a run that holds a slot (holds), which its own admission
+	// decides (giveWay); one that waits for another key, which may be the one that
+	// key woke (blocked); one whose keys may not be its keys any more (named, see
+	// namedStale); one not due yet, which must take no offer; and one whose operator
+	// died, no waiter until a claim has had it (lease_until).
 	lock := ""
 	if s.pg() { // the marked rows alone: another claim may want the rest
 		lock = " FOR UPDATE OF r SKIP LOCKED"
@@ -207,19 +222,10 @@ func (s *Store) setAsideSQL(claim string) string {
 // setAsideMax bounds one setAside, which runs with the key's row locked.
 const setAsideMax = 1000
 
-// giveWay is called for a run refused at the full key hash. It keeps the slots
-// it holds, unless a holder of that key is itself refused and waiting: then it
-// gives back every one, its "~" keys too, and each key wakes who waits for it.
-// Else two runs could wait for each other's slots for ever (design 6.8). The
-// run that closes such a circle always finds one, on two conditions:
-//
-//   - any holder counts, not all: with a maximum above 1 the circle runs
-//     through one of several;
-//   - the holders are read once the key's row is locked, in a statement of its
-//     own, so it sees a refusal that was committed while this one waited; and a
-//     run is marked refused (blocked) in the write that keeps its slots.
-//
-// A holder that sleeps or waits for a signal is not refused: it goes on.
+// giveWay gives back every slot of a run refused at the full key hash, those of the
+// library's own keys too, when a holder of that key is itself refused and waiting;
+// else the run keeps them. A holder that sleeps or waits for a signal is not
+// refused: it goes on. The caller holds the key's row.
 func (x *sqlTx) giveWay(run journal.RunID, hash string, named map[string]*runLimit) error {
 	m := x.rows[run]
 	if m.holds == 0 {
@@ -252,9 +258,9 @@ func (x *sqlTx) giveWay(run journal.RunID, hash string, named map[string]*runLim
 	return nil
 }
 
-// withReserved adds to the keys an Admission names the library's own keys
-// (starting with "~", a schedule's SkipIfRunning slot) the run was created
-// with: no body computes them, so the run keeps them for good.
+// withReserved adds to the keys an admission names the library's own ones (they
+// start with "~", as the slot of a schedule's SkipIfRunning does) that the run was
+// created with: no body computes them, so the run keeps them for good.
 func withReserved(keys []journal.LimitKey, named map[string]*runLimit) []journal.LimitKey {
 	out := slices.Clone(keys)
 	var reserved []journal.LimitKey
@@ -267,9 +273,9 @@ func withReserved(keys []journal.LimitKey, named map[string]*runLimit) []journal
 	return append(out, reserved...)
 }
 
-// rename makes the run name exactly keys: a key it no longer names is
-// dropped and its slot given back; a new one is named, holding none. It
-// returns the rows as they stand after, by key hash.
+// rename makes the run name exactly keys. The slot of a key it no longer names is
+// given back; a new key is named, holding none. It changes named, the rows by key
+// hash as they were, and returns it.
 func (x *sqlTx) rename(run journal.RunID, named map[string]*runLimit, keys []journal.LimitKey) (map[string]*runLimit, error) {
 	want := map[string]journal.LimitKey{}
 	for _, k := range keys {
@@ -314,11 +320,10 @@ func (x *sqlTx) rename(run journal.RunID, named map[string]*runLimit, keys []jou
 	return named, nil
 }
 
-// skipWhenFull refuses a new run, in Create's own transaction, when a
-// SkipWhenFull key it names is full: its queued, running and holding runs
-// fill the stored cap, else the key's LimitBy maximum. The key's row is
-// locked first (made when the key has none), so starts racing for one
-// free slot make one run (design 6.2, 6.8).
+// skipWhenFull refuses a new run with ErrSkipped when a SkipWhenFull key it names is
+// full: its queued, running and holding runs fill the stored cap, or the key's
+// LimitBy maximum when none is stored. The key's row is locked first, so starts
+// racing for one free slot make one run. It runs in the write that makes the run.
 func (x *sqlTx) skipWhenFull(keys []journal.LimitKey) error {
 	for _, k := range keys {
 		if !k.SkipWhenFull {
