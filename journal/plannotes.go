@@ -270,8 +270,8 @@ func (v View) notesOnNoKey(at string) (notes []string) {
 			strings.Join(holds, ", "))
 	}
 	for _, text := range v.notesOnOlder(told, func(s Stand) bool {
-		return s.Record.Kind == KindCall || s.Record.Kind == KindSpawn || // visit looks into every child
-			slices.ContainsFunc(gens, func(g Stretch) bool { return g.Generation == s.Generation && g.Attempt == s.Attempt })
+		return !s.Pruned && (s.Record.Kind == KindCall || s.Record.Kind == KindSpawn || // visit looks into every child
+			slices.ContainsFunc(gens, func(g Stretch) bool { return g.Generation == s.Generation && g.Attempt == s.Attempt }))
 	}) {
 		note("%s", text)
 	}
@@ -285,7 +285,12 @@ func (v View) notesOnNoKey(at string) (notes []string) {
 func (v View) notesOnOlder(told map[string]bool, skip func(Stand) bool) (notes []string) {
 	most := v.highestGeneration()
 	for _, s := range v.Stands() {
-		if s.Pruned || s.GivenBack || s.Reached || skip(s) {
+		if s.GivenBack || s.Reached || skip(s) {
+			continue
+		}
+		if s.Pruned {
+			notes = append(notes, fmt.Sprintf("generation %d of attempt %d was pruned, and something it did stands or may: "+
+				"with the input it had it is asked for under the same keys, and with another it is made beside that", s.Generation, s.Attempt))
 			continue
 		}
 		g, r := v.stretchOf(s.Generation, s.Attempt), s.Record

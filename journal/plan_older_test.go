@@ -480,3 +480,22 @@ func TestAPlanNamesWhatAnOlderAttemptOfAChildDid(t *testing.T) {
 		}
 	}
 }
+
+// Of a generation that was pruned the plan says that something of it stands, when
+// something does.
+func TestAPlanNamesAPrunedGenerationOfAChild(t *testing.T) {
+	for _, stood := range []bool{true, false} {
+		kid := View{Run: "kid", Key: "id", Status: RunFailed, Instance: "j", Generation: 2, Attempt: 1,
+			Records: []Record{rec(2, "look#0", StatusFailed, readOnly)},
+			Past:    []Stretch{{Instance: "i", Generation: 1, Attempt: 1, Continued: true, Pruned: &PrunedStretch{Stood: stood}}}}
+		top := view(rec(1, "k#0", StatusFailed, func(r *Record) { r.Kind, r.Request = KindCall, "id" }))
+		top.Children = []ChildLink{{Run: "kid", Record: "k#0", Identity: "id"}}
+		p, err := PlanReset(top, ResetRequest{From: "k#0"}, func(RunID) (View, error) { return kid, nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if notes := strings.Join(p.Notes, "\n"); strings.Contains(notes, "child k#0: generation 1 of attempt 1 was pruned, and something it did stands or may") != stood {
+			t.Errorf("something stood %v, and the plan says %q", stood, notes)
+		}
+	}
+}
