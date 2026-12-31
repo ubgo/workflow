@@ -75,8 +75,8 @@ type KeyHasher interface {
 type KeyHolder interface {
 	// Holds reports whether the codec has a key, in use or retired: need is
 	// "seal:<key id>" or "hash:<key id>" (NeedSeal, NeedHash), or whatever Need
-	// the codec puts in a MissingKeyError. It must say yes to the hash key that
-	// KeyHashID names, or no run started here is claimed here.
+	// the codec puts in a MissingKeyError. The hash key that KeyHashID names
+	// counts as there, also when Holds says no to it.
 	//
 	// It is asked in the middle of a claim, maybe inside a transaction and by
 	// several goroutines at once. So it answers from memory: no key service, no

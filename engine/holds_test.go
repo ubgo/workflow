@@ -3,6 +3,7 @@ package engine_test
 import (
 	"context"
 	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -33,11 +34,11 @@ type keeps struct {
 func (k keeps) Holds(need string) bool { k.asked.Add(1); return k.has(need) }
 
 // What a worker answers a claim that asks what it has: the codec by its name, JSON
-// always, and for a key what the codec says. The codec is asked once for a need in
+// always, the key it hashes with, and for any other key what the codec says. The codec is asked once for a need in
 // one claim, however often the backend asks. A codec that panics has nothing, and
 // the worker goes on.
 func TestWhatAWorkerHolds(t *testing.T) {
-	needs := []string{"codec:json", "codec:other", "hash:h1", "hash:h2", "seal:s1"}
+	needs := []string{"codec:json", "codec:other", "hash:h1", "hash:h2", "seal:s1"} // the codecs below hash with h2
 	var asked atomic.Int32
 	keep := func(has func(string) bool) journal.Codec { return keeps{hashes{codec.JSON()}, has, &asked} }
 	for name, tc := range map[string]struct {
@@ -46,10 +47,11 @@ func TestWhatAWorkerHolds(t *testing.T) {
 		asks  int32    // of KeyHolder.Holds in one claim
 		log   string
 	}{
-		"JSON":                       {codec.JSON(), []string{"codec:json"}, 0, ""},
-		"a codec that only hashes":   {hashes{codec.JSON()}, []string{"codec:json", "hash:h2"}, 0, ""},
-		"a codec that says its keys": {keep(func(n string) bool { return n == "hash:h1" || n == "seal:s1" }), []string{"codec:json", "hash:h1", "seal:s1"}, 4, ""},
-		"a codec that panics":        {keep(func(string) bool { panic("no keys today") }), []string{"codec:json"}, 4, "no keys today"},
+		"JSON":                         {codec.JSON(), []string{"codec:json"}, 0, ""},
+		"a codec that only hashes":     {hashes{codec.JSON()}, []string{"codec:json", "hash:h2"}, 0, ""},
+		"a codec that says its keys":   {keep(func(n string) bool { return n == "hash:h1" || n == "seal:s1" }), []string{"codec:json", "hash:h1", "hash:h2", "seal:s1"}, 3, ""},
+		"a codec that forgets its own": {keep(func(string) bool { return false }), []string{"codec:json", "hash:h2"}, 3, ""},
+		"a codec that panics":          {keep(func(string) bool { panic("no keys today") }), []string{"codec:json", "hash:h2"}, 3, "no keys today"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t)
@@ -89,14 +91,25 @@ func TestWhatAWorkerHolds(t *testing.T) {
 			if !strings.Contains(r.log.String(), tc.log) {
 				t.Errorf("the log does not say %q:\n%s", tc.log, r.log.String())
 			}
-			// a run that needs no key runs, whatever the codec says of keys
-			if _, err := r.be.Create(r.ctx, backend.NewRun{ID: "plain", Flow: "held", Instance: "i", Input: []byte(`{}`), InputFP: "sha256:x", Codec: "json", KeyHash: "sha256", Version: 1}); err != nil {
-				t.Fatal(err)
+			// a run that needs no key runs, whatever the codec says of keys, and so
+			// does one under the key the codec hashes with
+			ids := []workflow.RunID{"plain"}
+			if slices.Contains(tc.has, "hash:h2") {
+				ids = append(ids, "keyed")
 			}
-			r.eventually("the plain run", func() bool {
-				row, err := r.be.Get(r.ctx, workflow.RunRef{ID: "plain"})
-				return err == nil && row.Status == journal.RunDone
-			})
+			for _, id := range ids {
+				hash := "sha256"
+				if id == "keyed" {
+					hash = "hmac-sha256/h2"
+				}
+				if _, err := r.be.Create(r.ctx, backend.NewRun{ID: id, Flow: "held", Instance: string(id), Input: []byte(`{}`), InputFP: "sha256:x", Codec: "json", KeyHash: hash, Version: 1}); err != nil {
+					t.Fatal(err)
+				}
+				r.eventually("the run "+string(id), func() bool {
+					row, err := r.be.Get(r.ctx, workflow.RunRef{ID: id})
+					return err == nil && row.Status == journal.RunDone
+				})
+			}
 		})
 	}
 }

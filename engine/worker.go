@@ -178,11 +178,12 @@ func codecHas(c journal.Codec, need string) bool {
 	if need == journal.NeedCodec(c.Name()) || need == journal.NeedCodec(journal.JSONCodec) {
 		return true
 	}
-	if k, ok := c.(journal.KeyHolder); ok {
-		return k.Holds(need)
+	// the key it hashes with is one it has, whatever its Holds says
+	if k, ok := c.(journal.KeyHasher); ok && need == journal.NeedHash(k.KeyHashID()) {
+		return true
 	}
-	k, ok := c.(journal.KeyHasher)
-	return ok && need == journal.NeedHash(k.KeyHashID())
+	k, ok := c.(journal.KeyHolder)
+	return ok && k.Holds(need)
 }
 
 // errDrained stops a worker that drained.
