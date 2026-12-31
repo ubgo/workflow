@@ -32,7 +32,7 @@ func (u *unit) goroutines(body ast.Node) {
 				u.advise(n.Pos(), "a saved call in a go statement: only the flow's own goroutines may make one: use workflow.Go and the Ctx it gives")
 			}
 		case *ast.CallExpr:
-			if f, _ := typeutil.Callee(u.info, n).(*types.Func); f != nil && f.Pkg() != nil && strings.HasSuffix(f.Pkg().Path(), "sync/errgroup") && (f.Name() == "Go" || f.Name() == "TryGo") {
+			if f, _ := typeutil.Callee(u.info, n).(*types.Func); startsInErrgroup(f) {
 				if l, ok := astutil.Unparen(n.Args[0]).(*ast.FuncLit); ok {
 					raw(l, "in an errgroup")
 					return false
@@ -66,4 +66,12 @@ func (u *unit) outerCtx(l *ast.FuncLit) {
 		}
 		return true
 	})
+}
+
+// startsInErrgroup reports whether f is the Go or TryGo of an errgroup.
+func startsInErrgroup(f *types.Func) bool {
+	if f == nil || f.Pkg() == nil || !strings.HasSuffix(f.Pkg().Path(), "sync/errgroup") {
+		return false
+	}
+	return f.Name() == "Go" || f.Name() == "TryGo"
 }

@@ -22,7 +22,14 @@ type typeCheck struct {
 // checkTypes checks the package's payloads. With update set it writes the
 // snapshot when every breaking change is accepted.
 func (u *unit) checkTypes(dir string, opt Options) error {
-	c := &typeCheck{unit: u, acceptedKeys: opt.Accept, list: u.payloads(), places: map[payloadKey][]payload{}, now: snapshot{}, settled: map[payloadKey]payloadKey{}}
+	c := &typeCheck{
+		unit:         u,
+		acceptedKeys: opt.Accept,
+		list:         u.payloads(),
+		places:       map[payloadKey][]payload{},
+		now:          snapshot{},
+		settled:      map[payloadKey]payloadKey{},
+	}
 	c.collect()
 	var err error
 	if c.old, err = readSnapshot(dir); err != nil {

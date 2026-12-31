@@ -6,7 +6,6 @@ import (
 	"go/scanner"
 	"go/token"
 	"os"
-	"path"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -17,18 +16,7 @@ import (
 // can be searched for.
 const maxLine = 160
 
-// wideLines is how many longer lines a directory still has. A number only goes
-// down, and a directory that has none leaves the list.
-var wideLines = map[string]int{
-	"admin":       2,
-	"lib/guard":   1,
-	"otel":        3,
-	"undo":        2,
-	"workflowvet": 4,
-}
-
 func TestLinesAreNotPacked(t *testing.T) {
-	wide := map[string]int{}
 	source(t, func(name string, _ *token.FileSet, _ *ast.File) {
 		if strings.HasSuffix(name, "_test.go") {
 			return
@@ -37,23 +25,12 @@ func TestLinesAreNotPacked(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		dir := path.Dir(name)
 		for i, l := range strings.Split(string(withoutText(src)), "\n") {
-			n := utf8.RuneCountInString(l)
-			if n <= maxLine {
-				continue
-			}
-			wide[dir]++
-			if wideLines[dir] == 0 {
+			if n := utf8.RuneCountInString(l); n > maxLine {
 				t.Errorf("%s:%d is %d characters wide, the limit is %d: one field or one argument per line", name, i+1, n, maxLine)
 			}
 		}
 	})
-	for dir, n := range wideLines {
-		if wide[dir] != n {
-			t.Errorf("%s has %d lines over %d characters, wideLines says %d: it goes down with each one split, and never up", dir, wide[dir], maxLine, n)
-		}
-	}
 }
 
 // withoutText is src with the text of each string taken out, its lines kept.

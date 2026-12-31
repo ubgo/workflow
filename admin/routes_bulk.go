@@ -28,7 +28,11 @@ type bulkBody struct {
 // statuses carries def (the statuses the operation picks then), and the
 // limit is the one the operation applies. Its After is a run id, and the next
 // it answers is a sealed cursor, both as in the lists.
-func (h *handler[P]) bulk(action Action, def []workflow.RunStatus, op func(ctx context.Context, q backend.RunQuery, dryRun bool, keep func(backend.RunRow) bool) (Bulk, error)) http.HandlerFunc {
+func (h *handler[P]) bulk(
+	action Action,
+	def []workflow.RunStatus,
+	op func(ctx context.Context, q backend.RunQuery, dryRun bool, keep func(backend.RunRow) bool) (Bulk, error),
+) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var b bulkBody
 		if !readJSON(w, r, &b) {

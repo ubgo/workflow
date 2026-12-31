@@ -52,14 +52,19 @@ func New(opts ...Option) (*Instrumentation, error) {
 		i.tracer = c.tp.Tracer(ScopeName)
 	}
 	m := c.mp.Meter(ScopeName)
+	buckets := metric.WithExplicitBucketBoundaries(DurationBuckets()...)
 	var err error
-	if i.tryDur, err = m.Float64Histogram(MetricTryDuration, metric.WithUnit("s"), metric.WithExplicitBucketBoundaries(DurationBuckets()...), metric.WithDescription("How long each try of a call took.")); err != nil {
+	i.tryDur, err = m.Float64Histogram(MetricTryDuration, metric.WithUnit("s"), buckets,
+		metric.WithDescription("How long each try of a call took."))
+	if err != nil {
 		return nil, fmt.Errorf("otel: %s: %w", MetricTryDuration, err)
 	}
 	if i.records, err = m.Int64Counter(MetricCallRecords, metric.WithUnit("{record}"), metric.WithDescription("Saved call records that end a try or a call, by status.")); err != nil {
 		return nil, fmt.Errorf("otel: %s: %w", MetricCallRecords, err)
 	}
-	if i.callDur, err = m.Float64Histogram(MetricCallDuration, metric.WithUnit("s"), metric.WithExplicitBucketBoundaries(DurationBuckets()...), metric.WithDescription("How long a finished call took, from its first try's start.")); err != nil {
+	i.callDur, err = m.Float64Histogram(MetricCallDuration, metric.WithUnit("s"), buckets,
+		metric.WithDescription("How long a finished call took, from its first try's start."))
+	if err != nil {
 		return nil, fmt.Errorf("otel: %s: %w", MetricCallDuration, err)
 	}
 	if i.runStatus, err = m.Int64Counter(MetricRunStatus, metric.WithUnit("{change}"), metric.WithDescription("Changes of a run's status.")); err != nil {

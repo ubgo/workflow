@@ -108,7 +108,11 @@ func (i *Instrumentation) record(o workflow.Observed) {
 	if !counted(r) {
 		return
 	}
-	attrs := []attribute.KeyValue{attribute.String(AttrFlow, o.Flow), attribute.String(AttrCallKind, string(r.Kind)), attribute.String(AttrCallStatus, string(r.Status))}
+	attrs := []attribute.KeyValue{
+		attribute.String(AttrFlow, o.Flow),
+		attribute.String(AttrCallKind, string(r.Kind)),
+		attribute.String(AttrCallStatus, string(r.Status)),
+	}
 	if metricAction(r.Kind, r.Action) {
 		attrs = append(attrs, attribute.String(AttrCallAction, recordAction(r)))
 	}

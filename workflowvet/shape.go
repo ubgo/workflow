@@ -123,7 +123,13 @@ func addFields(found map[string][]candidate, x *types.Struct, open []types.Type,
 				continue
 			}
 		}
-		found[name] = append(found[name], candidate{depth: depth, tagged: named != "", field: field{Under: under, Type: shapeOf(f.Type(), open), OmitZero: omits(f.Type(), opts), Required: tag.Get("workflow") == "required", Quoted: quoted(f.Type(), opts)}})
+		found[name] = append(found[name], candidate{depth: depth, tagged: named != "", field: field{
+			Under:    under,
+			Type:     shapeOf(f.Type(), open),
+			OmitZero: omits(f.Type(), opts),
+			Required: tag.Get("workflow") == "required",
+			Quoted:   quoted(f.Type(), opts),
+		}})
 	}
 }
 

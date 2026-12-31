@@ -115,14 +115,17 @@ func (a Action) ReadOnly() bool {
 // Resource is what an action is about. The fields the action uses are set;
 // the others are zero.
 type Resource struct {
-	Run        workflow.RunID        // a run's actions
-	Labels     map[string]string     // a run's labels on a run's actions (nil when the run was not found)
-	Query      *backend.RunQuery     // the lists and the bulk actions: scope a caller by flow or label here
-	DryRun     bool                  // a bulk action that only counts
-	Reset      *journal.ResetRequest // ActionPlanReset, ActionResetRun
-	Version    int                   // ActionMoveRun
-	Signal     string                // ActionSend
-	Pause      *backend.PauseTarget  // ActionPause, ActionUnpause; nil when the body is bad (the request then gets 400). An empty target is the default queue, which every tenant shares, so decide on it explicitly.
+	Run     workflow.RunID        // a run's actions
+	Labels  map[string]string     // a run's labels on a run's actions (nil when the run was not found)
+	Query   *backend.RunQuery     // the lists and the bulk actions: scope a caller by flow or label here
+	DryRun  bool                  // a bulk action that only counts
+	Reset   *journal.ResetRequest // ActionPlanReset, ActionResetRun
+	Version int                   // ActionMoveRun
+	Signal  string                // ActionSend
+	// Pause is of ActionPause and ActionUnpause; nil when the body is bad (the
+	// request then gets 400). An empty target is the default queue, which every
+	// tenant shares, so decide on it explicitly.
+	Pause      *backend.PauseTarget
 	Flow       string                // a run's flow on a run's actions, a schedule's flow, or the flow of a version action
 	Schedule   string                // a schedule's name
 	SetVersion *VersionChangeRequest // ActionSetFlowVersion

@@ -36,7 +36,11 @@ func RequireSource(allowed ...string) workflow.StartInterceptor {
 		badAllowList = fmt.Errorf("%w: %w: guard.RequireSource: an allowed source is empty", ErrSource, workflow.ErrMisuse)
 	}
 	allowed = slices.Clone(allowed)
-	return func(ctx context.Context, req workflow.StartRequest, next func(context.Context, workflow.StartRequest) (workflow.RunRef, error)) (workflow.RunRef, error) {
+	return func(
+		ctx context.Context,
+		req workflow.StartRequest,
+		next func(context.Context, workflow.StartRequest) (workflow.RunRef, error),
+	) (workflow.RunRef, error) {
 		switch {
 		case badAllowList != nil:
 			return workflow.RunRef{}, badAllowList

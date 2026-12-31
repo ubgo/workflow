@@ -40,8 +40,9 @@ type Options struct {
 
 // Check loads packages and returns its findings, in the order of the files.
 func Check(opt Options, patterns ...string) ([]Finding, error) {
-	pkgs, err := packages.Load(&packages.Config{Dir: opt.Dir, Env: opt.Env,
-		Mode: packages.NeedName | packages.NeedFiles | packages.NeedSyntax | packages.NeedTypes | packages.NeedTypesInfo | packages.NeedImports | packages.NeedDeps | packages.NeedModule}, patterns...)
+	mode := packages.NeedName | packages.NeedFiles | packages.NeedSyntax | packages.NeedTypes |
+		packages.NeedTypesInfo | packages.NeedImports | packages.NeedDeps | packages.NeedModule
+	pkgs, err := packages.Load(&packages.Config{Dir: opt.Dir, Env: opt.Env, Mode: mode}, patterns...)
 	if err != nil {
 		return nil, err
 	}

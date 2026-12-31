@@ -62,7 +62,16 @@ func planFor(ctx context.Context, store journal.InlineStore, target workflow.Run
 	if err := compensations.checkAncestors(read, v.Run, top); err != nil {
 		return plan{}, err
 	}
-	p := &planner{read: read, compensations: compensations, store: store, byName: byName, skip: skip, problems: map[string]string{}, planned: map[journal.RunID]bool{target: true}, digests: digests}
+	p := &planner{
+		read:          read,
+		compensations: compensations,
+		store:         store,
+		byName:        byName,
+		skip:          skip,
+		problems:      map[string]string{},
+		planned:       map[journal.RunID]bool{target: true},
+		digests:       digests,
+	}
 	effects, err := p.walk(v, "")
 	if err != nil {
 		return plan{}, err
@@ -212,7 +221,14 @@ func (p *planner) records(v journal.View) []callRecord {
 	names := namerFor(v)
 	keep := func(r journal.Record, instance string, oldAttempt, generation, attempt int) {
 		if r.Kind != journal.KindSignal && r.Kind != journal.KindEvent {
-			out = append(out, callRecord{Record: r, instance: instance, inHistory: oldAttempt > 0, oldAttempt: oldAttempt, name: names.name(generation, oldAttempt, r.Key), compensation: p.compensations.of(v.Run, generation, attempt, r.Key)})
+			out = append(out, callRecord{
+				Record:       r,
+				instance:     instance,
+				inHistory:    oldAttempt > 0,
+				oldAttempt:   oldAttempt,
+				name:         names.name(generation, oldAttempt, r.Key),
+				compensation: p.compensations.of(v.Run, generation, attempt, r.Key),
+			})
 		}
 	}
 	for _, s := range v.Past {
