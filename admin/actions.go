@@ -16,59 +16,98 @@ type Action string
 
 // The actions, one per route.
 const (
-	ActionFeatures        Action = "features.read"     // GET  /features
-	ActionListRuns        Action = "runs.list"         // GET  /runs
-	ActionListFailures    Action = "failures.list"     // GET  /failures
-	ActionListChanged     Action = "changed.list"      // GET  /changed
-	ActionShowRun         Action = "runs.show"         // GET  /runs/{id}
-	ActionPlanReset       Action = "runs.plan_reset"   // GET  /runs/{id}/reset-plan
-	ActionResetRun        Action = "runs.reset"        // POST /runs/{id}/reset
-	ActionCancelRun       Action = "runs.cancel"       // POST /runs/{id}/cancel
-	ActionResumeRun       Action = "runs.resume"       // POST /runs/{id}/resume
-	ActionMoveRun         Action = "runs.move"         // POST /runs/{id}/move
-	ActionSend            Action = "runs.send"         // POST /runs/{id}/send
-	ActionCancelRuns      Action = "runs.cancel_all"   // POST /runs/cancel
-	ActionResumeRuns      Action = "runs.resume_all"   // POST /runs/resume
-	ActionPruneRuns       Action = "runs.prune"        // POST /runs/prune
-	ActionListPauses      Action = "pauses.list"       // GET  /pauses
-	ActionPause           Action = "pauses.create"     // POST /pause
-	ActionUnpause         Action = "pauses.delete"     // POST /resume
-	ActionQueues          Action = "queues.list"       // GET  /queues
-	ActionListSchedules   Action = "schedules.list"    // GET  /schedules
-	ActionShowSchedule    Action = "schedules.show"    // GET  /schedules/{flow}/{name}
-	ActionPauseSchedule   Action = "schedules.pause"   // POST /schedules/{flow}/{name}/pause
-	ActionResumeSchedule  Action = "schedules.resume"  // POST /schedules/{flow}/{name}/resume
-	ActionTriggerSchedule Action = "schedules.trigger" // POST /schedules/{flow}/{name}/trigger
-	ActionDeleteSchedule  Action = "schedules.delete"  // DELETE /schedules/{flow}/{name}
-	ActionListNodes       Action = "nodes.list"        // GET  /nodes
-	ActionVersions        Action = "versions.list"     // GET  /versions
-	ActionShowFlowVersion Action = "flows.version"     // GET  /flows/{flow}/version
-	ActionSetFlowVersion  Action = "flows.set_version" // POST /flows/{flow}/version
-	ActionHealth          Action = "health.read"       // GET  /health
+	ActionFeatures        Action = "features.read"     // read what the backend can do
+	ActionListRuns        Action = "runs.list"         // list runs
+	ActionListFailures    Action = "failures.list"     // list the failed runs
+	ActionListChanged     Action = "changed.list"      // list the changed runs
+	ActionShowRun         Action = "runs.show"         // read a run; it also decides whose links and rows a caller sees
+	ActionPlanReset       Action = "runs.plan_reset"   // preview a reset
+	ActionResetRun        Action = "runs.reset"        // reset a run
+	ActionCancelRun       Action = "runs.cancel"       // cancel a run
+	ActionResumeRun       Action = "runs.resume"       // resume a failed or changed run
+	ActionMoveRun         Action = "runs.move"         // pin a run to another version
+	ActionSend            Action = "runs.send"         // send a run a signal
+	ActionCancelRuns      Action = "runs.cancel_all"   // cancel the runs a filter matches
+	ActionResumeRuns      Action = "runs.resume_all"   // resume the runs a filter matches
+	ActionPruneRuns       Action = "runs.prune"        // delete ended runs
+	ActionListPauses      Action = "pauses.list"       // list the pauses
+	ActionPause           Action = "pauses.create"     // pause a queue or a flow
+	ActionUnpause         Action = "pauses.delete"     // lift the pause of a queue or a flow
+	ActionQueues          Action = "queues.list"       // count the live runs of each queue
+	ActionListSchedules   Action = "schedules.list"    // list the schedules
+	ActionShowSchedule    Action = "schedules.show"    // read a schedule
+	ActionPauseSchedule   Action = "schedules.pause"   // pause a schedule
+	ActionResumeSchedule  Action = "schedules.resume"  // let a paused schedule go on
+	ActionTriggerSchedule Action = "schedules.trigger" // start a tick of a schedule now
+	ActionDeleteSchedule  Action = "schedules.delete"  // delete a schedule
+	ActionListNodes       Action = "nodes.list"        // list the worker processes
+	ActionVersions        Action = "versions.list"     // count the live runs of each version
+	ActionShowFlowVersion Action = "flows.version"     // read a flow's version setting and its log
+	ActionSetFlowVersion  Action = "flows.set_version" // change a flow's version setting
+	ActionHealth          Action = "health.read"       // ask whether the backend answers, and which runs nothing serves
 	// ActionUI is loading the UI's page and files. The UI's data comes from
-	// the routes above, each authorized with its own action, so a caller
+	// the other routes, each authorized with its own action, so a caller
 	// allowed only ActionUI sees an empty page.
-	ActionUI Action = "ui.read" // GET /, GET /ui/, GET /ui/{file}
+	ActionUI Action = "ui.read"
 )
+
+// actionTable is every action, in the order Actions gives them, and whether it
+// only reads.
+var actionTable = []struct {
+	action   Action
+	readOnly bool
+}{
+	{ActionFeatures, true},
+	{ActionListRuns, true},
+	{ActionListFailures, true},
+	{ActionListChanged, true},
+	{ActionShowRun, true},
+	{ActionPlanReset, true},
+	{ActionResetRun, false},
+	{ActionCancelRun, false},
+	{ActionResumeRun, false},
+	{ActionMoveRun, false},
+	{ActionSend, false},
+	{ActionCancelRuns, false},
+	{ActionResumeRuns, false},
+	{ActionPruneRuns, false},
+	{ActionListPauses, true},
+	{ActionPause, false},
+	{ActionUnpause, false},
+	{ActionQueues, true},
+	{ActionListSchedules, true},
+	{ActionShowSchedule, true},
+	{ActionPauseSchedule, false},
+	{ActionResumeSchedule, false},
+	{ActionTriggerSchedule, false},
+	{ActionDeleteSchedule, false},
+	{ActionListNodes, true},
+	{ActionVersions, true},
+	{ActionShowFlowVersion, true},
+	{ActionSetFlowVersion, false},
+	{ActionHealth, true},
+	{ActionUI, true},
+}
 
 // Actions lists every action, so a test or a permission screen can walk
 // them.
-var Actions = []Action{
-	ActionFeatures, ActionListRuns, ActionListFailures, ActionListChanged, ActionShowRun, ActionPlanReset, ActionResetRun,
-	ActionCancelRun, ActionResumeRun, ActionMoveRun, ActionSend, ActionCancelRuns, ActionResumeRuns, ActionPruneRuns,
-	ActionListPauses, ActionPause, ActionUnpause, ActionQueues, ActionListSchedules, ActionShowSchedule, ActionPauseSchedule,
-	ActionResumeSchedule, ActionTriggerSchedule, ActionDeleteSchedule, ActionListNodes, ActionVersions, ActionShowFlowVersion,
-	ActionSetFlowVersion, ActionHealth, ActionUI,
+var Actions = listActions()
+
+func listActions() []Action {
+	out := make([]Action, 0, len(actionTable))
+	for _, row := range actionTable {
+		out = append(out, row.action)
+	}
+	return out
 }
 
 // ReadOnly reports whether the action only reads. An Authorize that gives
 // some people a read-only view allows exactly these.
 func (a Action) ReadOnly() bool {
-	switch a {
-	case ActionFeatures, ActionListRuns, ActionListFailures, ActionListChanged, ActionShowRun, ActionPlanReset,
-		ActionListPauses, ActionQueues, ActionListSchedules, ActionShowSchedule, ActionListNodes, ActionVersions,
-		ActionShowFlowVersion, ActionHealth, ActionUI:
-		return true
+	for _, row := range actionTable {
+		if row.action == a {
+			return row.readOnly
+		}
 	}
 	return false
 }

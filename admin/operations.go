@@ -33,33 +33,41 @@ const (
 	OpFlowVersions   Operation = "flow-versions"   // FlowVersions, SetVersion
 )
 
-// needs is what each operation needs of the backend, beyond the 15 methods
-// every backend has.
-var needs = map[Operation][]backend.Capability{
-	OpRuns:           {backend.CapQuery},
-	OpRun:            nil,
-	OpCalls:          {backend.CapView},
-	OpCancel:         nil,
-	OpCancelMatching: {backend.CapQuery},
-	OpResume:         nil,
-	OpResumeMatching: {backend.CapQuery},
-	OpReset:          nil,
-	OpPlanReset:      {backend.CapView},
-	OpMove:           {backend.CapMove},
-	OpSend:           nil,
-	OpPrune:          {backend.CapPrune},
-	OpPause:          {backend.CapPause},
-	OpQueues:         {backend.CapQuery},
-	OpSchedules:      {backend.CapSchedules},
-	OpNodes:          {backend.CapNodes},
-	OpVersions:       nil,
-	OpFlowVersions:   {backend.CapFlowVersions},
+// operationTable is every operation, in the order Operations gives them, and
+// what it needs of the backend beyond the methods every backend has.
+var operationTable = []struct {
+	op    Operation
+	needs []backend.Capability
+}{
+	{OpRuns, []backend.Capability{backend.CapQuery}},
+	{OpRun, nil},
+	{OpCalls, []backend.Capability{backend.CapView}},
+	{OpCancel, nil},
+	{OpCancelMatching, []backend.Capability{backend.CapQuery}},
+	{OpResume, nil},
+	{OpResumeMatching, []backend.Capability{backend.CapQuery}},
+	{OpReset, nil},
+	{OpPlanReset, []backend.Capability{backend.CapView}},
+	{OpMove, []backend.Capability{backend.CapMove}},
+	{OpSend, nil},
+	{OpPrune, []backend.Capability{backend.CapPrune}},
+	{OpPause, []backend.Capability{backend.CapPause}},
+	{OpQueues, []backend.Capability{backend.CapQuery}},
+	{OpSchedules, []backend.Capability{backend.CapSchedules}},
+	{OpNodes, []backend.Capability{backend.CapNodes}},
+	{OpVersions, nil},
+	{OpFlowVersions, []backend.Capability{backend.CapFlowVersions}},
 }
 
 // Operations lists every operation, in a fixed order.
-var Operations = []Operation{
-	OpRuns, OpRun, OpCalls, OpCancel, OpCancelMatching, OpResume, OpResumeMatching, OpReset, OpPlanReset,
-	OpMove, OpSend, OpPrune, OpPause, OpQueues, OpSchedules, OpNodes, OpVersions, OpFlowVersions,
+var Operations = listOperations()
+
+func listOperations() []Operation {
+	out := make([]Operation, 0, len(operationTable))
+	for _, row := range operationTable {
+		out = append(out, row.op)
+	}
+	return out
 }
 
 // abilities are the engine's optional abilities, in a fixed order.
@@ -86,9 +94,14 @@ func (e *UnsupportedError) Unwrap() error { return workflow.ErrUnsupported }
 // Supports reports whether the backend can do op, and the first ability it
 // lacks when it cannot.
 func (a *Admin) Supports(op Operation) (bool, backend.Capability) {
-	for _, c := range needs[op] {
-		if !a.eng.Has(c) {
-			return false, c
+	for _, row := range operationTable {
+		if row.op != op {
+			continue
+		}
+		for _, c := range row.needs {
+			if !a.eng.Has(c) {
+				return false, c
+			}
 		}
 	}
 	return true, ""
