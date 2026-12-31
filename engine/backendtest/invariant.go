@@ -16,21 +16,12 @@ import (
 	"github.com/ubgo/workflow/engine/backend"
 )
 
-// The randomised invariant test (design 12, C14; 13, "Randomised
-// invariants"): several workers, each on its own engine over one backend,
-// while random starts, cancels, signals, limit changes, stalled passes and
-// stopped workers interleave. It checks that a limit key never has more
-// running runs than the highest cap in force since its oldest live run
-// started, that no run is lost (at the end every run reaches a final status
-// once limits are lifted and signals sent), that no run ends done twice, and
-// that no saved call result is ever replaced by another.
-//
-// WF_INVARIANT_FOR sets how long it runs (default 3s); it runs rounds of at
-// most invRound each on a fresh backend. A round's pace comes from its workers:
-// what they ask of the backend are the events that calls, stalls and operations
-// wait for, a random number of each time, and never for a length of time. WF_INVARIANT_SEED fixes the first
-// round's seed; each round prints its seed when it fails. It is not part
-// of Suite: a backend's test calls Invariants on its own.
+// The files invariant*.go hold the randomised test Invariants. invariant.go has
+// the test and its flows, invariant_world.go what one round knows,
+// invariant_ops.go the random operations and invariant_checks.go what is
+// checked. A round takes its pace from its workers: what they ask of the
+// backend are the events that calls, stalls and operations wait for, a random
+// number of them each time. Nothing waits for a length of time.
 
 const (
 	invRound    = 20 * time.Second
@@ -50,8 +41,23 @@ type invIn struct {
 	Child bool
 }
 
-// Invariants runs the randomised invariant test on backends h makes. It
-// needs limits, queries and prune. The clock New is handed is the real one here.
+// Invariants starts, cancels and signals runs at random on several engines over
+// one backend, while limits change, calls stall and workers stop. It checks
+// that
+//   - a limit key never has more running runs than the highest cap in force
+//     since its oldest live run started;
+//   - no run is lost: when the limits are lifted and the signals sent, every
+//     run ends;
+//   - no run ends as done twice;
+//   - no saved result of a call is replaced by another.
+//
+// Suite does not include it: call it from a test of its own, to find what only
+// shows when many things happen at the same time. The clock that h.New gets is
+// the real one. The test is skipped on a backend without limits or queries.
+//
+// WF_INVARIANT_FOR sets how long it runs, for example 10m; the default is 3s. It
+// runs in rounds, each on a new backend and with a seed of its own, which a
+// failure prints. WF_INVARIANT_SEED sets the seed of the first round.
 func Invariants(t *testing.T, h Harness) {
 	total := 3 * time.Second
 	if v := os.Getenv("WF_INVARIANT_FOR"); v != "" {
@@ -73,9 +79,8 @@ func Invariants(t *testing.T, h Harness) {
 }
 
 // invariants runs rounds of at most round each for total. A round is a test of
-// its own, so what h opened for it is closed before the next one: an hour of
-// rounds on Postgres, each with its pool still open, ran out of connections in
-// the seventh.
+// its own, so what h opened for it is closed before the next one. Otherwise a long
+// run would keep the connections of every round open and use them all up.
 func invariants(t *testing.T, h Harness, seed int64, total, round time.Duration) {
 	end := time.Now().Add(total)
 	rounds, runs := 0, 0

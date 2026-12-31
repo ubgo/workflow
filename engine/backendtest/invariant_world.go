@@ -65,14 +65,17 @@ type heard struct {
 	backend.TxBackend
 	backend.Notifier
 
-	news    broadcast
-	mu      sync.Mutex
-	all     int                    // the looks for work that began, and those, the settlements and the renewals that ended
+	news broadcast
+	mu   sync.Mutex
+	// all counts the looks for work that began, and the looks, settlements and
+	// renewals that ended.
+	all     int
 	claims  int                    // the looks for work that ended
 	renewed map[workflow.RunID]int // renewals of a run's lease
 	taken   map[workflow.RunID]int // claims of a run, and ends by a claim
 }
 
+// hear makes a heard of be. An ability be lacks stays nil.
 func hear(be backend.Backend) *heard {
 	b := &heard{Backend: be, renewed: map[workflow.RunID]int{}, taken: map[workflow.RunID]int{}}
 	b.Limiter, _ = be.(backend.Limiter)
@@ -128,6 +131,7 @@ func (b *heard) Settle(ctx context.Context, l journal.Lease, s journal.Settlemen
 	return b.Backend.Settle(ctx, l, s)
 }
 
+// event counts one more thing the workers and the backend did.
 func (b *heard) event() {
 	defer b.news.tell() // after the unlock
 	b.mu.Lock()
@@ -178,16 +182,19 @@ func (b *heard) outlast(round, call context.Context, run workflow.RunID) bool {
 	}) || round.Err() != nil
 }
 
+// invCap is a cap of a limit key, in force since at.
 type invCap struct {
 	at time.Time
 	l  backend.Limit
 }
 
+// invWorker is a worker that runs, and done gets the answer of its Start.
 type invWorker struct {
 	w    *engine.Worker
 	done chan error
 }
 
+// failf notes a broken invariant.
 func (iw *invWorld) failf(format string, args ...any) {
 	iw.mu.Lock()
 	defer iw.mu.Unlock()

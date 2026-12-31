@@ -45,7 +45,8 @@ func (iw *invWorld) chaos(ctx context.Context, d time.Duration) int {
 		default:
 			iw.signalOne(ctx)
 		}
-		iw.be.events(ctx, 1+op%4) // the pace of the operations: they come at random times of the passes
+		// The pace of the operations: they come at random times of the passes.
+		iw.be.events(ctx, 1+op%4)
 	}
 	return n
 }
@@ -135,7 +136,7 @@ func (iw *invWorld) signalOne(ctx context.Context) {
 
 // changeLimit sets a random key's cap. The history records the higher of
 // the old and the new cap before the write and the new one after it, so a
-// lowered cap counts only once it is in force.
+// lowered cap counts only from when it is in force.
 func (iw *invWorld) changeLimit(ctx context.Context) {
 	iw.mu.Lock()
 	key := invKeys[iw.rnd.Intn(len(invKeys))]

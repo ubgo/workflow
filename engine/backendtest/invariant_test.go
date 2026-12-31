@@ -12,7 +12,7 @@ import (
 
 // TestTheInvariantSearchClosesItsBackends: a round of the invariant test closes
 // what it opened before the next one opens its own. The usual three seconds are
-// one round, so only the hour's search saw pools pile up.
+// one round, so a longer run is needed to see it.
 func TestTheInvariantSearchClosesItsBackends(t *testing.T) {
 	made, open := 0, 0
 	h := backendtest.Harness{New: func(t *testing.T, c clock.Clock) backend.Backend {
