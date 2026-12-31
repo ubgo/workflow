@@ -101,7 +101,8 @@ func (r Record) hasAnswer() bool { return r.RunsOrWaits() && r.Kind != KindSleep
 
 // freeSignals are the kept signals no call holds after the reset, in the order a
 // run takes them: by when they were kept, then by the store's order. With
-// DropSignals, those the calls that run again took stay taken.
+// DropSignals, those the calls that run again took stay taken. What a child told a call
+// that runs again goes with that call: its new children tell anew.
 func (p *planner) freeSignals() []Record {
 	took := map[string]bool{}
 	for _, r := range p.calls {
@@ -111,9 +112,15 @@ func (p *planner) freeSignals() []Record {
 	}
 	var free []Record
 	for _, r := range p.view.Records {
-		if r.Kind == KindSignal && !took[r.Key] {
-			free = append(free, r)
+		if r.Kind != KindSignal || took[r.Key] {
+			continue
 		}
+		if to, internal := AddressOf(r.ID); internal {
+			if asked, ok := p.call(to.Key); !ok || p.runsAgain(asked) {
+				continue
+			}
+		}
+		free = append(free, r)
 	}
 	slices.SortStableFunc(free, func(a, b Record) int { return cmp.Or(a.At.Compare(b.At), cmp.Compare(a.Seq, b.Seq)) })
 	return free

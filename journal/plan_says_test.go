@@ -69,3 +69,22 @@ func TestAPlanNamesBothInputsOfACallWithoutAKey(t *testing.T) {
 		}
 	}
 }
+
+// A wait for the end of a group takes the signal that the group's children sent. Made again
+// together with the group, it waits for the new children; made again alone, it takes it.
+func TestAPlanGivesAGroupsSignalToItsOwnWaitOnly(t *testing.T) {
+	at := Address{Instance: "i", Attempt: 1, Key: "items#0"}
+	key := "~in/" + at.GroupSignal() + "#0"
+	v := view(rec(1, "items#0", StatusDone, kind(KindSpawn)),
+		rec(2, "all#0", StatusFailed, kind(KindWait), func(r *Record) { r.Action = at.GroupSignal() + " T" }),
+		Record{Key: key, ID: at.GroupSignal(), Kind: KindSignal, Seq: 3})
+	for from, want := range map[string]string{"items#0": "", "all#0": key} {
+		p, err := PlanReset(v, ResetRequest{From: from}, nil)
+		if err != nil {
+			t.Fatal(from, err)
+		}
+		if got := p.Again[len(p.Again)-1]; got.Key != "all#0" || got.Signal != want {
+			t.Errorf("from %s: %s takes %q, want %q", from, got.Key, got.Signal, want)
+		}
+	}
+}
