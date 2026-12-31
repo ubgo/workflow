@@ -82,6 +82,9 @@ func (b *slowStarts) before(q string) {
 // On a slow database the start of a group takes longer than the lease. A write of
 // children holds the parent's row on Postgres, and a renewal waits for it: the
 // pass renews between two writes, and starts every child without losing its lease.
+// It takes an engine that makes fewer than 200 children in one write (startChunk
+// in engine/children.go is 100): a second stop inside one write waits until the
+// lease is lost.
 func TestAGroupStartsLongerThanALease(t *testing.T) {
 	const lease, n = 6 * time.Second, 2500
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
