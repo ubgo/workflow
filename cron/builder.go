@@ -290,10 +290,9 @@ func (b Builder) Expr() (string, error) {
 	return expr, nil
 }
 
-// MustExpr is Expr for a frequency written as constants in the program
-// (Workflow.Cron, a package-level schedule), where an error is a bug: it
-// panics with Expr's error. Use Expr for input that comes from users or
-// configuration.
+// MustExpr is Expr for a frequency written as constants in the program, such as
+// the Spec of a workflow.Schedule, where an error is a bug: it panics with Expr's
+// error. Use Expr for input that comes from users or configuration.
 func (b Builder) MustExpr() string {
 	expr, err := b.Expr()
 	if err != nil {
@@ -302,8 +301,9 @@ func (b Builder) MustExpr() string {
 	return expr
 }
 
-// Schedule parses the expression, for computing fire times (Next,
-// Between) without a driver.
+// Schedule parses the expression, for computing fire times (Next, Between)
+// without an engine. To start runs, give Expr to a Spec and that to
+// workflow.Schedule.
 func (b Builder) Schedule() (Schedule, error) {
 	expr, err := b.Expr()
 	if err != nil {

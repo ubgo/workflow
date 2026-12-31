@@ -11,3 +11,5 @@ high-water version => a run is bound to the version that started it
 keeps its own pin => a child started again gets the version of the flow its parent calls
 run retries => calls are tried again, not runs
 a Call position => a Call's child is known by the call's id and its input
+workflow.cron => a schedule is workflow.Schedule with a cron.Spec
+without a driver => the storage is a backend, and what runs flows is an engine

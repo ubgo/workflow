@@ -16,6 +16,10 @@
 // can also be tested with workflow.RunInline alone, but then nothing runs it a
 // second time.
 //
+// Both run one flow by itself. To test flows with their schedules, limits, queues
+// and workers, run an engine on package memory with a clock the test moves: its
+// section "Tests with a clock that jumps" shows how.
+//
 // [ReplayDir] is a check for before a deploy. It runs the new code over the saved
 // histories of real runs, and fails when the new code would stop one of them.
 // The files come from [SaveHistory] in a test, or from package engine/history
