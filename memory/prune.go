@@ -27,21 +27,47 @@ func (b *Backend) Prune(_ context.Context, req backend.PruneRequest) (int, error
 	if err := b.pruneOld(req); err != nil {
 		return 0, err
 	}
-	pruned := 0
+	pruned, named := 0, map[string]bool{}
 	for more := true; more && pruned < req.N; {
 		more = false
 		for _, id := range b.sortedIDs() {
 			if pruned < req.N && b.mayGo(b.runs[id], req.Before) {
+				for _, k := range slices.Concat(b.meta[id].limits, b.meta[id].reserved) {
+					named[k.Key] = true
+				}
 				b.drop(b.runs[id])
 				pruned++
 				more = true
 			}
 		}
 	}
+	b.forgetLimits(named)
 	if !req.KeysBefore.IsZero() {
 		b.forgetKeys(req.KeysBefore)
 	}
 	return pruned, nil
+}
+
+// forgetLimits deletes the caps of the keys that deleted runs named, where the cap came
+// from an admission and no run that is left names the key: with a key for each customer
+// they would grow without end. A cap that a person or a MaxOf chose stays.
+func (b *Backend) forgetLimits(keys map[string]bool) {
+	if len(keys) == 0 {
+		return
+	}
+	for _, m := range b.meta {
+		for _, k := range slices.Concat(m.limits, m.reserved) {
+			delete(keys, k.Key)
+		}
+		for k := range m.held {
+			delete(keys, k)
+		}
+	}
+	for k := range keys {
+		if row := b.limits[k]; row != nil && row.byCode {
+			delete(b.limits, k)
+		}
+	}
 }
 
 // mayGo reports whether a run ended before the time, no parent is left that may
