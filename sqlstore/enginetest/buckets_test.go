@@ -3,6 +3,7 @@ package enginetest_test
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand/v2"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/lib/ratelimit"
 	"github.com/ubgo/workflow/sqlstore"
@@ -275,6 +277,32 @@ func (s sqlBuckets) Reserve(ctx context.Context, key string, spec ratelimit.Buck
 
 func (s sqlBuckets) Observe(ctx context.Context, key string, spec ratelimit.BucketSpec, level float64, _ time.Time) error {
 	return s.b.Observe(ctx, key, spec.Capacity, spec.LeakPerSecond, level)
+}
+
+// TestTakeRefusesWhatNeverFits: a cost above the capacity is an error of both stores,
+// since no wait makes room for it, and adds nothing. A Reserve may go past it.
+func TestTakeRefusesWhatNeverFits(t *testing.T) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
+		ctx := context.Background()
+		fk := clock.NewFake(bucketT0)
+		sql := sqlBuckets{e.Open(t, e.Loc(t), sqlstore.WithClock(fk)).Buckets()}
+		spec := ratelimit.BucketSpec{Capacity: 2, LeakPerSecond: 1}
+		for _, s := range []struct {
+			name  string
+			store ratelimit.BucketStore
+			want  error
+		}{{"memory", &ratelimit.MemoryBuckets{}, workflow.ErrMisuse}, {"sql", sql, sqlstore.ErrInvalid}} {
+			if w, err := s.store.Take(ctx, "k", spec, 2.5, fk.Now()); !errors.Is(err, s.want) || w != 0 {
+				t.Errorf("%s: a cost of 2.5 in a bucket of 2: wait %v, %v; want %v", s.name, w, err, s.want)
+			}
+			if w, err := s.store.Take(ctx, "k", spec, 2, fk.Now()); err != nil || w != 0 {
+				t.Errorf("%s: the whole bucket after that: wait %v, %v; want none", s.name, w, err)
+			}
+			if w, err := s.store.Reserve(ctx, "k", spec, 2.5, fk.Now()); err != nil || w != 2500*time.Millisecond {
+				t.Errorf("%s: a reservation past the capacity: wait %v, %v; want 2.5s", s.name, w, err)
+			}
+		}
+	})
 }
 
 // TestBucketStoresAgree holds MemoryBuckets and the SQL store to one rule:

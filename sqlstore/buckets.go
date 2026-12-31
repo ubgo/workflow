@@ -21,7 +21,7 @@ import (
 // Buckets keeps the levels of leaky buckets in the database, shared by every
 // process on it: the place for the rate limits of lib/ratelimit. A capacity or a
 // leak that is not above zero and finite, and a cost or a level that is not a
-// number, is ErrInvalid.
+// number, is ErrInvalid, and so is a cost above the capacity in Take.
 type Buckets struct{ s *Store }
 
 // Buckets returns the store's bucket store. Migrate creates its table.
@@ -40,10 +40,14 @@ func validBucket(capacity, leak, units float64) error {
 
 // Take adds cost to key's level and returns zero when the level stays within
 // capacity. Else it adds nothing and returns how long the bucket takes to drain the
-// excess: wait that long and call again. Use Reserve to keep a place in the queue.
+// excess: wait that long and call again. A cost above capacity never fits, so it is
+// ErrInvalid. Use Reserve to keep a place in the queue.
 func (b *Buckets) Take(ctx context.Context, key string, capacity, leakPerSecond, cost float64) (time.Duration, error) {
 	if err := validBucket(capacity, leakPerSecond, cost); err != nil {
 		return 0, err
+	}
+	if cost > capacity {
+		return 0, fmt.Errorf("%w: a cost of %v never fits a bucket of %v", ErrInvalid, cost, capacity)
 	}
 	var wait time.Duration
 	err := b.s.inTxKeyed(ctx, func(x *sqlTx) error {

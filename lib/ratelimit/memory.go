@@ -2,9 +2,12 @@ package ratelimit
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"sync"
 	"time"
+
+	"github.com/ubgo/workflow"
 )
 
 // MemoryBuckets is a BucketStore in this process. The zero value is ready to
@@ -28,8 +31,11 @@ func (l bucketLevel) unitsAt(spec BucketSpec, now time.Time) float64 {
 	return l.units
 }
 
-// Take implements BucketStore.
+// Take implements BucketStore. A cost above the capacity is workflow.ErrMisuse.
 func (m *MemoryBuckets) Take(_ context.Context, key string, spec BucketSpec, cost float64, now time.Time) (time.Duration, error) {
+	if cost > spec.Capacity {
+		return 0, fmt.Errorf("%w: ratelimit: a cost of %v never fits a bucket of %v", workflow.ErrMisuse, cost, spec.Capacity)
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.buckets == nil {

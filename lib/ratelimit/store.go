@@ -35,7 +35,8 @@ func (s BucketSpec) validate() error {
 // for concurrent use. Take checks and adds in one atomic step.
 type BucketStore interface {
 	// Take adds cost to key's level and returns zero when it fits;
-	// otherwise it adds nothing and returns how long until it would fit.
+	// otherwise it adds nothing and returns how long until it would fit. A
+	// cost above Capacity never fits, and is an error; Limit refuses it first.
 	Take(ctx context.Context, key string, spec BucketSpec, cost float64, now time.Time) (wait time.Duration, err error)
 
 	// Reserve adds cost to key's level always, even past Capacity, and
