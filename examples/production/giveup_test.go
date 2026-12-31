@@ -169,7 +169,7 @@ func TestARunThatCannotBeReadStopsNeither(t *testing.T) {
 		t.Fatal(err)
 	}
 	eng = engine.New(unread{mem, first}, engine.Clock(clk), engine.Logger(nil))
-	alerts(t, eng, "1 run(s) cannot be read: ["+string(first)+"]", "2 run(s) failed", "no worker is alive")
+	alerts(t, eng, "2 run(s) failed", "1 run(s) cannot be read: ["+string(first)+"]", "no worker is alive")
 	n, err := giveUp(ctx, eng, monday.Add(time.Hour))
 	if damaged := (*backend.DamagedError)(nil); n != 2 || !errors.As(err, &damaged) || !slices.Equal(damaged.Names, []string{string(first)}) {
 		t.Fatalf("it gave up %d runs, %v; want the two others and the name of the one", n, err)

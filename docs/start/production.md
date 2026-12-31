@@ -228,12 +228,18 @@ func check(ctx context.Context, eng *engine.Engine) (alerts []string, err error)
 	if err != nil {
 		return nil, err
 	}
+	var unread []string
+	others := func(err error) error { // a run that cannot be read hides no other
+		if damaged := (*backend.DamagedError)(nil); errors.As(err, &damaged) {
+			unread = append(unread, damaged.Names...)
+			return nil
+		}
+		return err
+	}
 	const many = 100
 	for _, status := range []workflow.RunStatus{workflow.StatusFailed, workflow.StatusChanged} {
 		page, err := eng.Query(ctx, backend.RunQuery{Statuses: []workflow.RunStatus{status}, Limit: many})
-		if damaged := (*backend.DamagedError)(nil); errors.As(err, &damaged) {
-			alerts = append(alerts, fmt.Sprintf("%d run(s) cannot be read: %v", len(damaged.Names), damaged.Names))
-		} else if err != nil {
+		if err = others(err); err != nil {
 			return nil, err
 		}
 		if n := len(page.Runs); n == many {
@@ -243,8 +249,12 @@ func check(ctx context.Context, eng *engine.Engine) (alerts []string, err error)
 		}
 	}
 	stats, err := adm.Queues(ctx)
-	if err != nil {
+	if err = others(err); err != nil {
 		return nil, err
+	}
+	slices.Sort(unread) // both lists may have named it
+	if unread = slices.Compact(unread); len(unread) > 0 {
+		alerts = append(alerts, fmt.Sprintf("%d run(s) cannot be read: %v", len(unread), unread))
 	}
 	for _, q := range stats.Queues {
 		if late := health.At.Sub(q.OldestDue); !q.OldestDue.IsZero() && !q.Paused && late > patience {
