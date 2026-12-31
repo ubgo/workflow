@@ -204,8 +204,9 @@ func TestWriteTimeout(t *testing.T) {
 }
 
 // The engine takes a source of any length, and, on a process that holds no body of
-// the flow, any signal name: neither keeps the run out of the history.
-func TestAnySourceAndSignalNameIsRecorded(t *testing.T) {
+// the flow, any name of a flow: neither keeps the run out of the history, nor does a
+// signal with the longest name there is.
+func TestAnySourceAndFlowNameIsRecorded(t *testing.T) {
 	s, _ := open(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -214,7 +215,7 @@ func TestAnySourceAndSignalNameIsRecorded(t *testing.T) {
 	c := clock.NewFake(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 	eng := engine.New(memory.New(memory.WithClock(c)), engine.Clock(c))
 	ref, err := eng.Start(ctx, workflow.StartRequest{Flow: long, Version: 1, Input: []byte("1"), Source: source,
-		Signal: &workflow.Delivery{Signal: long, Payload: []byte("1"), ID: "d1"}})
+		Signal: &workflow.Delivery{Signal: strings.Repeat("n", 128), Payload: []byte("1"), ID: "d1"}})
 	if err != nil {
 		t.Fatal(err)
 	}

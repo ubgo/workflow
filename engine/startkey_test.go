@@ -59,3 +59,50 @@ func TestARunKeyIsCheckedWhoeverSetsIt(t *testing.T) {
 		}
 	}
 }
+
+// The name and the delivery id of a signal follow the rules of a send also when an
+// interceptor sets them, or a program that calls Deliver of the engine itself. One that
+// breaks them starts nothing, and the run keeps nothing of it.
+func TestASignalIsCheckedWhoeverSetsIt(t *testing.T) {
+	var sig workflow.Delivery
+	sets := func(ctx context.Context, q workflow.StartRequest, next startNext) (workflow.RunRef, error) {
+		q.Signal = &sig
+		return next(ctx, q)
+	}
+	r := newRig(t)
+	plain, set := r.eng, r.engine(engine.InterceptStart(sets))
+	waits, err := plain.Start(r.ctx, workflow.StartRequest{Flow: "ss-waits", Input: []byte(`{}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		signal, id string
+		good       bool
+	}{
+		"no id":                      {"paid", "", true},
+		"an app's id":                {"paid", "evt/1", true},
+		"the id of a send in a call": {"paid", "i_1/pay~a1/send/paid/0123456789abcdef#0", true},
+		"no name":                    {"", "", false},
+		"a zero byte in the name":    {"pa\x00id", "", false},
+		"a space in the name":        {"pa id", "", false},
+		"a long name":                {strings.Repeat("n", 129), "", false},
+		"a zero byte in the id":      {"paid", "evt\x001", false},
+		"not UTF-8 in the id":        {"paid", "evt\xff1", false},
+		"a space in the id":          {"paid", "evt 1", false},
+		"a long id":                  {"paid", strings.Repeat("d", 256), false},
+		"a zero byte in such an id":  {"paid", "i_1/pay#0\x00", false},
+	} {
+		sig = workflow.Delivery{Signal: c.signal, ID: c.id, Payload: []byte(`1`)}
+		flow := "ss-" + strings.ReplaceAll(name, " ", "-")
+		_, err := set.Start(r.ctx, workflow.StartRequest{Flow: flow, Input: []byte(`{}`)})
+		if runs := len(r.runsOf(flow)); c.good && (err != nil || runs != 1) || !c.good && (!errors.Is(err, workflow.ErrMisuse) || runs != 0) {
+			t.Errorf("%s, set by an interceptor: %v, and %d runs", name, err, runs)
+		}
+		_, before := r.signals(waits)
+		err = plain.Deliver(r.ctx, waits, sig)
+		_, after := r.signals(waits)
+		if came := len(after) - len(before); c.good && (err != nil || came != 1) || !c.good && (!errors.Is(err, workflow.ErrMisuse) || came != 0) {
+			t.Errorf("%s, sent by the program: %v, and the run got %d", name, err, came)
+		}
+	}
+}

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -49,13 +50,17 @@ func (e *Engine) Deliver(ctx context.Context, to workflow.RunRef, d workflow.Del
 //
 // Names and delivery ids in the library's own form are refused whether or not a
 // body is known: with one, a sender could end a wait for a child, or have the
-// real end dropped as a redelivery.
+// real end dropped as a redelivery. The rest follows the rules of a send, since an
+// interceptor, an admin page and a caller of Deliver set both without its options.
 func (e *Engine) signalRecord(ctx context.Context, def workflow.Definition, info journal.CodecInfo, d workflow.Delivery) (journal.Record, error) {
 	if strings.HasPrefix(d.Signal, "~") {
 		return journal.Record{}, fmt.Errorf("%w: signal %s is the library's own: only it sends it", workflow.ErrMisuse, d.Signal)
 	}
 	if a, ok := journal.ParseAddress(d.ID); ok && strings.LastIndexByte(a.Key, '~') > 0 { // an address, "~", and what sent it
 		return journal.Record{}, fmt.Errorf("%w: delivery id %s has the form of the library's own", workflow.ErrMisuse, d.ID)
+	}
+	if err := cmp.Or(hostkit.CheckSignalName(d.Signal), checkDeliveryID(d.ID)); err != nil {
+		return journal.Record{}, err
 	}
 	if def != nil {
 		if err := def.CheckSignal(d.Signal, d.Payload); err != nil {
@@ -68,6 +73,19 @@ func (e *Engine) signalRecord(ctx context.Context, def workflow.Definition, info
 		return journal.Record{}, err
 	}
 	return journal.Record{ID: d.Signal, Output: out, Codec: e.opt.codec.Name(), Writer: d.Writer, DeliveryID: d.ID}, nil
+}
+
+// checkDeliveryID refuses a delivery id as the option DeliveryID does. The id of a send
+// inside a call is made by the library, with a "#" that the option refuses, so only
+// what a backend could not keep is refused in one like it.
+func checkDeliveryID(id string) error {
+	switch {
+	case id == "":
+		return nil
+	case strings.Contains(id, "#"):
+		return hostkit.CheckText("the delivery id", id)
+	}
+	return hostkit.CheckDeliveryID(id)
 }
 
 // CheckSends asks at the start of a program whether the running workers accept

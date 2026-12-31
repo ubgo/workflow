@@ -29,6 +29,10 @@ var (
 	Decode func(b []byte, v any) error
 	// CheckRunKey refuses a run key that the option workflow.Key refuses.
 	CheckRunKey func(key string) error
+	// CheckSignalName refuses a name that a send by workflow.Signal refuses.
+	CheckSignalName func(name string) error
+	// CheckDeliveryID refuses a delivery id that the option workflow.DeliveryID refuses.
+	CheckDeliveryID func(id string) error
 	// WatchHooks wraps a host's hooks so that a hook's panic is recovered,
 	// handed to report and changes nothing: the one wrapper RunInline uses.
 	WatchHooks func(hooks []journal.Hooks, report func(what string, c journal.CallInfo, v any)) []journal.Hooks
