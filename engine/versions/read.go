@@ -36,8 +36,9 @@ func flowVersion(ctx context.Context, be backend.Backend, op backend.FlowVersion
 }
 
 // runnable refuses a version that no body here and no live node can run: a
-// body of that version, or one that upgrades from it.
-func runnable(ctx context.Context, p Program, cur backend.FlowVersions, flow string, version int) error {
+// body of that version, or one that upgrades from it. The nodes of cur are the
+// live ones by the flow's own LiveWithin.
+func runnable(p Program, cur backend.FlowVersions, flow string, version int) error {
 	if p.Serves(flow, version) {
 		return nil
 	}
@@ -46,5 +47,5 @@ func runnable(ctx context.Context, p Program, cur backend.FlowVersions, flow str
 			return nil
 		}
 	}
-	return lookup.NeedLiveNode(ctx, p.Backend(), flow, version)
+	return lookup.Unserved(flow, version, "within the LiveWithin of the workers")
 }

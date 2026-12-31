@@ -106,8 +106,10 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `Engine.PlanReset` and `journal.PlanReset` refuse what the reset would refuse, with the same error: a cancelled run, a child whose parent took its end, and on the engine also a running run and a done run whose key another run has. Before, they showed a plan, or offered a way on, that `Reset` then refused. The admin page shows no reset form for a cancelled run.
 - `RunInline`: a `Spawn` with an item whose input the child cannot read stops the run as changed before the body of any other item runs, as on the engine. Before, the items in front of it ran first. After a reset, when that item is the last one, the others still run first.
 - `memory`: a key a run needs that is listed twice counts once when waiting runs are grouped, as in `sqlstore`.
+- `versions.Ramp` with a share of 0 leaves no version of a ramp in the setting and in its log. It saved the version it was given, so a page could show a ramp that had ended. A version below 0 is refused there too.
 - `memory`: `MoveMatching` and `Waiters` with a count below 0 do nothing. They took every run and every key. `Prune` with 0 or below deletes no old generation and no kept key.
 - `memory`, `sqlstore`: `FireDue` with a count below 0 returns no schedule. It returned all that were due.
+- `versions`: the refusal of a version that nobody serves says that the `LiveWithin` of the workers decided, not "in the last minute", and is made without a second read.
 
 ## [0.3.0, every module] - not released yet
 

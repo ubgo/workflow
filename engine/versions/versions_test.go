@@ -1,6 +1,7 @@
 package versions_test
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -63,6 +64,30 @@ func TestAVersionNobodyServesIsRefused(t *testing.T) {
 	}
 }
 
+// asked counts the reads of a flow's setting.
+type asked struct {
+	*memory.Backend
+	reads int
+}
+
+func (a *asked) FlowVersion(ctx context.Context, op backend.FlowVersionOp) (backend.FlowVersions, error) {
+	a.reads++
+	return a.Backend.FlowVersion(ctx, op)
+}
+
+// A refusal is judged by the setting that was read once, and names the time that
+// decided: the LiveWithin of the workers, here an hour, and no other.
+func TestARefusalNamesTheTimeThatDecided(t *testing.T) {
+	be := &asked{Backend: fleet(t)}
+	err := versions.SetCurrent(t.Context(), program{be: be}, "f", 22, "op")
+	if !errors.Is(err, workflow.ErrMisuse) || !strings.Contains(err.Error(), "LiveWithin") || strings.Contains(err.Error(), "minute") {
+		t.Errorf("%v; want ErrMisuse that names LiveWithin", err)
+	}
+	if be.reads != 1 {
+		t.Errorf("the setting was read %d times, want once", be.reads)
+	}
+}
+
 func TestRampAndFleet(t *testing.T) {
 	be := fleet(t)
 	h := program{be: be}
@@ -77,6 +102,18 @@ func TestRampAndFleet(t *testing.T) {
 	}
 	if err := versions.Ramp(t.Context(), h, "f", 99, 0, "op"); err != nil {
 		t.Errorf("the end of a ramp sends nothing to its version: %v", err)
+	}
+	v, err := versions.Read(t.Context(), h.Backend(), "f")
+	if err != nil || v.Current != 3 || v.Ramp != 0 || v.RampPct != 0 {
+		t.Errorf("%+v, %v; want version 3 and no ramp", v, err)
+	} else if l := v.Log[len(v.Log)-1]; l.Current != 3 || l.Ramp != 0 || l.RampPct != 0 {
+		t.Errorf("the log says %+v of the end of a ramp, want version 3 and no ramp", l)
+	}
+	if err := versions.Ramp(t.Context(), h, "f", -1, 0, "op"); !errors.Is(err, workflow.ErrMisuse) {
+		t.Errorf("a version below 0: %v, want ErrMisuse", err)
+	}
+	if again, err := versions.Read(t.Context(), h.Backend(), "f"); err != nil || again.Rev != v.Rev {
+		t.Errorf("%+v, %v; want the setting of before the refusal", again, err)
 	}
 	if err := versions.FollowFleet(t.Context(), h, "f", "op"); err != nil {
 		t.Fatal(err)

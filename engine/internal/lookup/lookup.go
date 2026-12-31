@@ -26,8 +26,9 @@ func Run(ctx context.Context, be backend.Backend, ref workflow.RunRef) (backend.
 const liveWindow = time.Minute
 
 // NeedLiveNode refuses (ErrMisuse) a version of a flow that no node seen in
-// the last minute serves exactly. It does not know the bodies of the program
-// that asks, which looks at those first.
+// the last minute serves exactly. A flow's LiveWithin that is shorter counts
+// instead. It does not know the bodies of the program that asks, which looks at
+// those first.
 func NeedLiveNode(ctx context.Context, be backend.Backend, flow string, version int) error {
 	nodes, err := liveNodes(ctx, be, flow)
 	if err != nil {
@@ -38,7 +39,14 @@ func NeedLiveNode(ctx context.Context, be backend.Backend, flow string, version 
 			return nil
 		}
 	}
-	return fmt.Errorf("%w: this program has no body of flow %s version %d, and no worker seen in the last minute serves it", workflow.ErrMisuse, flow, version)
+	return Unserved(flow, version, "in the last minute, or within a shorter LiveWithin,")
+}
+
+// Unserved is the refusal (ErrMisuse) of a version of a flow that neither the
+// program that asks nor a live worker serves. seen says when a worker must have
+// been seen to count as live: it follows "no worker seen".
+func Unserved(flow string, version int, seen string) error {
+	return fmt.Errorf("%w: this program has no body of flow %s version %d, and no worker seen %s serves it", workflow.ErrMisuse, flow, version, seen)
 }
 
 // liveNodes are the nodes of a flow seen within liveWindow, from the flow

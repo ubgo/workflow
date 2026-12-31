@@ -57,19 +57,21 @@ func SetCurrent(ctx context.Context, p Program, flow string, v int, by string, o
 
 // Ramp gives pct percent of the new runs that name no version to version v, and
 // the rest to the current version. Use it to try new code on a few runs first:
-// raise pct step by step, then call SetCurrent. 0 ends the ramp.
+// raise pct step by step, then call SetCurrent. A pct of 0 ends the ramp, whatever
+// v is, and the setting then names no version for a ramp.
 //
 // Call SetCurrent for the old version before you deploy v. Otherwise the workers
 // make v the current version by themselves once all of them serve it, and every
 // new run gets it. Ramp sets the versions by hand, as SetCurrent does, and has the
-// same errors, and ErrMisuse for a pct that is not 0 to 100.
+// same errors, and ErrMisuse for a pct that is not 0 to 100. A version below 0 is
+// refused with a pct of 0 too.
 func Ramp(ctx context.Context, p Program, flow string, v, pct int, by string, opts ...Option) error {
 	if pct < 0 || pct > 100 {
 		return fmt.Errorf("%w: a ramp share is 0 to 100, not %d", workflow.ErrMisuse, pct)
 	}
 	served := asked(v)
-	if pct == 0 { // ending a ramp sends nothing to v
-		served = 0
+	if pct == 0 && v >= 0 { // ending a ramp sends nothing to v, and leaves no version of one
+		served, v = 0, 0
 	}
 	return set(ctx, p, flow, served, opts, func(cur backend.FlowVersions) backend.FlowVersionOp {
 		return backend.FlowVersionOp{Mode: backend.ModeSet, Current: cur.Current, Ramp: v, RampPct: pct, By: by}
@@ -112,7 +114,7 @@ func set(ctx context.Context, p Program, flow string, served int, opts []Option,
 		return err
 	}
 	if served != 0 && !c.force {
-		if err := runnable(ctx, p, cur, flow, served); err != nil {
+		if err := runnable(p, cur, flow, served); err != nil {
 			return err
 		}
 	}
