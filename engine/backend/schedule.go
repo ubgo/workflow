@@ -29,8 +29,8 @@ type Scheduler interface {
 	//
 	// With byOperator it changes the times, input and options, and never the
 	// Revision or the Hash. A schedule that does not exist is made at Revision 0
-	// with no Hash; code that declares the name later replaces it, also at
-	// Revision 0.
+	// with no Hash; code that declares the name later replaces it at any Revision,
+	// also at 0.
 	//
 	// A schedule that is due at the time of the write keeps its Next, so that a
 	// tick missed during a deploy still follows the misfire policy.

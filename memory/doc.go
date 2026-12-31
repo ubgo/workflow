@@ -30,6 +30,7 @@
 //
 // To get past the delay before another try, advance by the longest it can be:
 // the policy's Max, which bounds the Jitter too. Without a Max it is the doubled
-// delay and the share of Jitter more. A flow with several tries needs Idle and
-// Advance for each.
+// delay and the share of Jitter more. Max does not bound a delay that the action or
+// the policy names itself, with RetryAfter, Snooze or DelayFor: advance by that one.
+// A flow with several tries needs Idle and Advance for each.
 package memory

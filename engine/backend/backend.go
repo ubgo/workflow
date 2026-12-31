@@ -34,7 +34,11 @@ type Backend interface {
 
 	// Create inserts runs, all of them or none. The runs of one call are one
 	// transaction: when one of them is refused, the call returns its error and
-	// no Created, nothing of the others is saved, and their keys are free.
+	// no Created, nothing of the others is saved, and their keys are free. This holds
+	// for up to 500 runs in one call, and the engine sends no more. A backend may write
+	// more children of one Spawn than that in several transactions, in their order.
+	// After an error the first of them may exist then, and the same call again finds
+	// them by their keys and makes the rest.
 	//
 	// When the flow and key of a run already name one, no second run is made.
 	// For a key of the app (NewRun.LibraryKey is false) Create returns the run

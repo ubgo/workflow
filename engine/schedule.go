@@ -89,7 +89,8 @@ func (e *Engine) scheduler() (backend.Scheduler, error) {
 // PutSchedule changes a schedule by hand, such as from an admin page: its times,
 // input and options. The change stays when a worker with the same code starts
 // again, until code with a higher Revision replaces it. A schedule that does not
-// exist is made. It returns the error of a schedule that workflow.Schedule
+// exist is made; code that declares its name later replaces that one at any Revision,
+// also at 0, since no code has declared it before. It returns the error of a schedule that workflow.Schedule
 // refused; ErrMisuse for one with no flow, no name, a misfire policy that does not
 // exist, an expression that does not parse, or a time zone that is time.Local or
 // that nobody could load by its name; the error of the flow's body when
