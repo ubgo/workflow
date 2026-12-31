@@ -38,9 +38,10 @@ type faults struct {
 	mu    sync.Mutex
 	at, n int
 	how   string
-	hit   string            // the statement that broke
-	every func(what string) // called before each statement, armed or not
-	do    func()            // called just before the at-th statement, which then does not break
+	hit   string                                   // the statement that broke
+	every func(what string)                        // called before each statement, armed or not
+	do    func()                                   // called just before the at-th statement, which then does not break
+	seen  func(q string, args []driver.NamedValue) // called with each query, armed or not
 }
 
 func (f *faults) arm(at int, how string) {
@@ -155,6 +156,9 @@ func (c *faultConn) ExecContext(ctx context.Context, q string, args []driver.Nam
 }
 
 func (c *faultConn) QueryContext(ctx context.Context, q string, args []driver.NamedValue) (driver.Rows, error) {
+	if c.f.seen != nil {
+		c.f.seen(q, args)
+	}
 	how := c.f.next(q)
 	if how == notRun {
 		return nil, errDatabase

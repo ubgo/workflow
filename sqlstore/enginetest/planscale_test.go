@@ -3,6 +3,8 @@ package enginetest_test
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -123,9 +125,11 @@ func TestClaimIsBounded(t *testing.T) {
 	})
 }
 
-// TestClaimAndPruneReadNoBacklog: 30,000 runs due, or ended, at one
-// moment, with fresh statistics. The claim's and the prune's query take their
-// few from the index, sorted by it, and scan nothing.
+// TestClaimAndPruneReadNoBacklog: 30,000 runs due, or ended, at one moment, with fresh
+// statistics. The statements the store sends to prune, and to find the parts of the
+// claim index and the run in each that is due longest, take their few from an index,
+// sorted by it, and scan nothing. Claim and Lacked share the latter: Lacked is asked,
+// because it takes no run. The plans are those of the statements it really sent.
 func TestClaimAndPruneReadNoBacklog(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newPruneRig(t, e)
@@ -133,70 +137,112 @@ func TestClaimAndPruneReadNoBacklog(t *testing.T) {
 		runs := e.Table(r.loc, "runs")
 		cloneRun(t, r.s, runs, string(tmpl), 30000)
 		db := r.s.DB()
-		exec := func(q string) {
-			t.Helper()
-			if _, err := db.Exec(q); err != nil {
-				t.Fatal(err)
-			}
-		}
-		plan := func(what, q string) {
-			t.Helper()
-			pre := "EXPLAIN QUERY PLAN "
-			if e.Name == "postgres" {
-				pre = "EXPLAIN "
-			}
-			rows, err := db.Query(pre + q)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer rows.Close()
-			cols, _ := rows.Columns()
-			var text []string
-			for rows.Next() {
-				v := make([]any, len(cols))
-				for i := range v {
-					v[i] = new(sql.NullString)
-				}
-				if err := rows.Scan(v...); err != nil {
-					t.Fatal(err)
-				}
-				text = append(text, v[len(v)-1].(*sql.NullString).String)
-			}
-			all := strings.Join(text, "\n")
-			for _, bad := range []string{"Sort", "Seq Scan", "TEMP B-TREE", "SCAN"} {
-				if strings.Contains(all, bad) {
-					t.Errorf("%s: %s in its plan:\n%s", what, bad, all)
-					return
-				}
-			}
-		}
 		fresh := func() {
 			t.Helper()
+			stats := "ANALYZE"
 			if e.Name == "postgres" {
-				exec("VACUUM ANALYZE " + runs)
-				return
+				stats = "VACUUM ANALYZE " + runs
 			}
-			exec("ANALYZE")
-			db.SetMaxIdleConns(0) // a connection reads the statistics when it opens
+			if _, err := db.Exec(stats); err != nil {
+				t.Fatal(err)
+			}
+			db.SetMaxIdleConns(0) // a connection to SQLite reads the statistics when it opens
 			db.SetMaxIdleConns(2)
 		}
-		far := strconv.FormatInt(r.clk.Now().Add(time.Hour).UnixNano(), 10)
+		var sent []sentQuery
+		be := watchedStore(t, e, r.s, r.loc, &faults{seen: func(q string, args []driver.NamedValue) {
+			vals := make([]any, len(args))
+			for i, a := range args {
+				vals[i] = a.Value
+			}
+			sent = append(sent, sentQuery{q, vals})
+		}})
+		// plan judges the plan of the first statement sent that has part in it, and arg,
+		// if any, among its arguments.
+		plan := func(what, part string, arg any) {
+			t.Helper()
+			i := slices.IndexFunc(sent, func(s sentQuery) bool {
+				return strings.Contains(s.q, part) && (arg == nil || slices.Contains(s.args, arg))
+			})
+			if i < 0 {
+				t.Errorf("%s: the store sent no statement with %q", what, part)
+				return
+			}
+			if bad, all := badPlan(t, e, db, runs, sent[i]); bad != "" {
+				t.Errorf("%s: %q in the plan of\n%s\n%s", what, bad, sent[i].q, all)
+			}
+		}
+
+		soon := r.clk.Now().Add(time.Hour)
 		fresh()
-		plan("prune", "SELECT id, parent, made_by, keep_key, library, key_ref, ended_at FROM "+runs+" WHERE pruned = 0 AND status = 'done' AND prune_wait IS NULL AND ended_at > 0 AND ended_at < "+far+" ORDER BY prune_wait, ended_at, id LIMIT 500")
-		plan("prune of old generations", "SELECT id, old_gen FROM "+runs+" WHERE old_gen >= 0 AND old_gen < "+far+" AND (old_gen > 0 OR id > '') ORDER BY old_gen, id LIMIT 500")
-		exec("UPDATE " + runs + " SET status = 'queued', claim_at = ended_at, wake_at = ended_at WHERE id LIKE 'c%'")
-		fresh()
-		var needs string
-		if err := db.QueryRow("SELECT needs FROM " + runs + " LIMIT 1").Scan(&needs); err != nil {
+		if n, err := be.Prune(r.ctx, backend.PruneRequest{Before: soon, KeysBefore: r.clk.Now().Add(-48 * time.Hour), N: 1}); err != nil || n == 0 {
+			t.Fatalf("pruned %d runs, %v; want one at least", n, err)
+		}
+		plan("prune", "WHERE pruned = 0 AND status", string(journal.RunDone))
+		plan("prune of old generations", "ORDER BY old_gen, id", nil)
+
+		if _, err := db.Exec("UPDATE " + runs + " SET status = 'queued', needs = 'gone', claim_at = ended_at, wake_at = ended_at WHERE id LIKE 'c%'"); err != nil {
 			t.Fatal(err)
 		}
-		plan("claim", "SELECT id, claim_at FROM "+runs+" WHERE queue = '' AND needs = '"+needs+"' AND flow = 'pr' AND rank = 0 AND pin = 1 AND claim_at <= "+far+" ORDER BY claim_at, id LIMIT 9")
-		// Lacked reads the first due run as the claim does, and finds the parts it
-		// looks at by one probe for each value.
-		part := " FROM " + runs + " WHERE queue = '' AND needs = '" + needs + "'"
-		plan("the next flow with a need", "SELECT flow"+part+" AND flow > 'a' ORDER BY flow LIMIT 1")
-		plan("the next rank of a flow", "SELECT rank"+part+" AND flow = 'pr' AND rank > -1 ORDER BY rank LIMIT 1")
-		plan("the next pin of a rank", "SELECT pin"+part+" AND flow = 'pr' AND rank = 0 AND pin > 0 ORDER BY pin LIMIT 1")
-		plan("the run due longest", "SELECT id, claim_at"+part+" AND flow = 'pr' AND rank = 0 AND pin = 1 AND claim_at <= "+far+" ORDER BY claim_at, id LIMIT 1")
+		fresh()
+		if got, err := be.Lacked(r.ctx, backend.LackedQuery{Before: soon}); err != nil || len(got.Runs) != 1 || got.Partial {
+			t.Fatalf("lacked: %+v, %v; want one run", got, err)
+		}
+		for _, col := range []string{"queue", "needs", "flow", "rank", "pin"} {
+			plan("the walk from one "+col+" to the next", "(SELECT "+col+" FROM", nil)
+		}
+		plan("the run due longest", "ORDER BY claim_at, id", nil)
 	})
+}
+
+// sentQuery is a query a store sent.
+type sentQuery struct {
+	q    string
+	args []any
+}
+
+// badPlan is what in the plan of s reads more of the table runs than its answer needs: a
+// scan of the table, or of an index where a search is possible, or a sort. The values a
+// walk over an index found may be sorted: they are few. all is the whole plan.
+func badPlan(t *testing.T, e enginetest.Engine, db *sql.DB, runs string, s sentQuery) (bad, all string) {
+	t.Helper()
+	explain := "EXPLAIN QUERY PLAN "
+	if e.Name == "postgres" {
+		explain = "EXPLAIN "
+	}
+	rows, err := db.Query(explain+s.q, s.args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, parent, unused int
+		var line string
+		if e.Name == "postgres" {
+			err = rows.Scan(&line)
+		} else {
+			err = rows.Scan(&id, &parent, &unused, &line)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		all += line + "\n"
+		walk := strings.HasPrefix(s.q, "WITH RECURSIVE")
+		switch {
+		case e.Name == "postgres": // the sort of a walk's values is the top node, without an arrow
+			if strings.Contains(line, "Seq Scan") || strings.Contains(line, "->") && strings.Contains(line, "Sort") {
+				bad = line
+			}
+		case strings.HasPrefix(line, "SCAN "+runs): // the first queue is the first entry of the index
+			if !strings.Contains(line, " INDEX ") || !strings.Contains(s.q, "(SELECT queue FROM") {
+				bad = line
+			}
+		case strings.Contains(line, "TEMP B-TREE") && (parent != 0 || !walk):
+			bad = line
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return bad, all
 }

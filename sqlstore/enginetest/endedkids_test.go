@@ -19,13 +19,18 @@ import (
 // go through it.
 func countedStore(t *testing.T, e enginetest.Engine, healthy *sqlstore.Store, loc string) (*sqlstore.Backend, *atomic.Int64) {
 	t.Helper()
+	var n atomic.Int64
+	return watchedStore(t, e, healthy, loc, &faults{every: func(string) { n.Add(1) }}), &n
+}
+
+// watchedStore opens the tables of loc a second time, over f.
+func watchedStore(t *testing.T, e enginetest.Engine, healthy *sqlstore.Store, loc string, f *faults) *sqlstore.Backend {
+	t.Helper()
 	dsn := loc + "?_pragma=busy_timeout(20000)&_pragma=journal_mode(WAL)"
 	if e.Name == "postgres" {
 		dsn = os.Getenv(enginetest.EnvPostgres)
 	}
-	var n atomic.Int64
-	f := &faults{every: func(string) { n.Add(1) }}
-	return openFaulty(t, e, healthy, dsn, loc, f).Backend(), &n
+	return openFaulty(t, e, healthy, dsn, loc, f).Backend()
 }
 
 // endedFamily is a parent whose pass still runs, whose first child is still queued, and

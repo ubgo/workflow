@@ -3,6 +3,7 @@ package enginetest_test
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -131,7 +132,8 @@ type hurried struct{ context.Context }
 func (hurried) Deadline() (time.Time, bool) { return time.Now().Add(-time.Second), true }
 
 // TestLackedStopsAtManyPriorities: an app may use a time or an amount as the
-// priority. Of 3,000 of them under one lost key, nearly all of ended runs, a look
+// priority. Of 3,000 of them under one lost key, those of ended runs cost a look
+// nothing: it finds the run due longest and is not partial. Of 3,000 of delayed runs it
 // takes the first ones and says that it is partial. It still finds the flow behind
 // them, and it stops when its caller's ctx has ended or half its time is used.
 func TestLackedStopsAtManyPriorities(t *testing.T) {
@@ -148,7 +150,8 @@ func TestLackedStopsAtManyPriorities(t *testing.T) {
 		}
 		const lost, ranks = "hmac-sha256/gone", 3000
 		cloneRun(t, r.s, table, string(r.under("gone")), ranks)
-		// The clone cN has the rank N. The one behind the bound is due longer.
+		// The clone cN has the rank N. The one with the later rank is due longer. The
+		// others have no claim time, as runs that ended.
 		exec("UPDATE " + table + " SET rank = CAST(substr(id, 2) AS INTEGER), claim_at = CASE id WHEN 'c100' THEN 2000 WHEN 'c2000' THEN 1000 END WHERE id LIKE 'c%' AND length(id) < 10")
 		behind := queuedRun("later", lost)
 		r.add(behind)
@@ -158,6 +161,15 @@ func TestLackedStopsAtManyPriorities(t *testing.T) {
 		}
 		look := func(ctx context.Context) (backend.LackedPage, error) {
 			return r.be.Lacked(ctx, backend.LackedQuery{Before: r.clk.Now()})
+		}
+		if got, err := look(r.ctx); err != nil || got.Partial || len(got.Runs) != 2 || got.Runs[0].Run != "c2000" || got.Runs[1].Run != behind.ID {
+			t.Fatalf("beside ended runs: %+v, %v; want the run c2000, the flow behind it, and that it is not partial", got, err)
+		}
+
+		// The others are due in an hour: the run c2000 is behind the bound.
+		exec("UPDATE " + table + " SET claim_at = " + strconv.FormatInt(r.clk.Now().Add(time.Hour).UnixNano(), 10) + " WHERE claim_at IS NULL AND id LIKE 'c%' AND length(id) < 10")
+		if e.Name == "postgres" {
+			exec("VACUUM ANALYZE " + table)
 		}
 
 		var before int64

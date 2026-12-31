@@ -27,7 +27,9 @@ type thing struct {
 	// perClaim is how many statements a claim, and a look for lacked keys, may send for
 	// each. why says why it is not 0.
 	perClaim int64
-	why      string
+	// perUnpause is how many the end of a pause may send for each.
+	perUnpause int64
+	why        string
 }
 
 var overThings = map[string]thing{
@@ -71,15 +73,16 @@ var overThings = map[string]thing{
 const walks = "a claim walks the live queues, needs and priorities one by one, to take the first run of each"
 
 var idleThings = map[string]thing{
-	"runs not due":            {add: idleRun(func(*backend.NewRun, int) {})},
-	"priorities not due":      {add: idleRun(withPriority), perClaim: 4, why: walks},
-	"queues not due":          {add: idleRun(withQueue), perClaim: 4, why: walks},
-	"needs nobody has":        {add: idleRun(withNeed), perClaim: 4, why: walks},
-	"versions not due":        {add: idleRun(func(nr *backend.NewRun, i int) { nr.Version = 100 + i })},
-	"flows not due":           {add: idleRun(func(nr *backend.NewRun, i int) { nr.Flow = "other-" + strconv.Itoa(i) })},
-	"runs that wait for room": {add: waitingForRoom},
-	"workers without work":    {add: idleWorker},
-	"schedules not due":       {add: idleSchedule},
+	"runs not due":       {add: idleRun(func(*backend.NewRun, int) {})},
+	"priorities not due": {add: idleRun(withPriority), perClaim: 4, why: walks},
+	"queues not due":     {add: idleRun(withQueue), perClaim: 4, why: walks},
+	"needs nobody has":   {add: idleRun(withNeed), perClaim: 4, why: walks},
+	"versions not due":   {add: idleRun(func(nr *backend.NewRun, i int) { nr.Version = 100 + i })},
+	"flows not due":      {add: idleRun(func(nr *backend.NewRun, i int) { nr.Flow = "other-" + strconv.Itoa(i) })},
+	"runs that wait for room": {add: waitingForRoom, perUnpause: 3,
+		why: "the end of a pause offers the free slots of each key its runs wait for, under the lock of that key"},
+	"workers without work": {add: idleWorker},
+	"schedules not due":    {add: idleSchedule},
 	"paused schedules": {add: func(ctx context.Context, be *sqlstore.Backend, i int) error {
 		row := planSchedule("idle-"+strconv.Itoa(i), -time.Hour)
 		row.Paused = true
@@ -497,6 +500,9 @@ func daysBeside(t *testing.T, e enginetest.Engine, kind string, th thing) {
 		grew, may := b[what]-a[what], int64(slack)
 		if strings.HasPrefix(what, "Claim") || what == "Lacked" {
 			may += th.perClaim * (many - few)
+		}
+		if what == "SetPaused: off" {
+			may += th.perUnpause * (many - few)
 		}
 		if grew > may {
 			t.Errorf("%s took %d statements beside %d %s, and %d beside %d", what, a[what], few, kind, b[what], many)

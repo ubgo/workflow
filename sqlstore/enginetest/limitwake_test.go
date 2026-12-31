@@ -136,14 +136,14 @@ func TestUnservedWaitersHideNoOther(t *testing.T) {
 // TestUnpauseRacesTheEndOfAHolder (Postgres): an unpause judges
 // the waiters it covers while the run that holds their key, of another flow,
 // ends. Whichever commits first, a waiter is claimable after both. A trigger
-// stops the unpause's judging statement until the end is over or waits.
+// stops the statement in which the unpause judges them until the end is over or waits.
 func TestUnpauseRacesTheEndOfAHolder(t *testing.T) {
 	r := newWakeRig(t, enginetest.PostgresOnly(t))
 	h := r.holder("other", "plan", "plan")
 	if err := r.be.SetPaused(r.ctx, backend.PauseTarget{Flow: "plan"}, true); err != nil {
 		t.Fatal(err)
 	}
-	judging, goOn := stopWrites(t, r.ctx, r.s.DB(), r.loc, "BEFORE UPDATE OF claim_at", "WHEN (NEW.flow = 'plan' AND OLD.paused = 0)")
+	judging, goOn := stopWrites(t, r.ctx, r.s.DB(), r.loc, "BEFORE UPDATE OF claim_at", "WHEN (NEW.flow = 'plan' AND NEW.paused = 0)")
 	unpaused := make(chan error, 1)
 	go func() { unpaused <- r.be.SetPaused(r.ctx, backend.PauseTarget{Flow: "plan"}, false) }()
 	judging()
