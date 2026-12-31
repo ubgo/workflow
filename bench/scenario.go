@@ -13,7 +13,7 @@ import (
 // with the build tag v02 the one of the last v0.2 release (v02.go). The
 // scenarios insert, e2e, limits and wake are in both. What they time, and
 // how, is written once in the file with their name; how each program sets
-// them up is in <name>_v03.go and in v02.go.
+// them up is in <name>_engine.go and in v02.go.
 
 // scenario is one benchmark. It holds the flags it reads.
 type scenario interface {

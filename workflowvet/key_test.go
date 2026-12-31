@@ -4,7 +4,7 @@ import "testing"
 
 // A key and its text are one: whatever a flow, a function, a call or a schedule
 // is called, the text read again is the same key.
-func TestKeyRoundTrip(t *testing.T) {
+func TestAKeyAndItsTextAreOne(t *testing.T) {
 	names := []string{"report", "album.resize", "in", "out", "signal", "input", "result", "child", "schedule", "v2", "func"}
 	var owners, functions, flows []owner
 	for _, n := range names {

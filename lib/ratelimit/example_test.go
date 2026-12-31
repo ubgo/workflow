@@ -21,27 +21,27 @@ func ExampleHold() {
 		log.Fatal(err)
 	}
 
-	fetch := workflow.Define("fetch", func(ctx workflow.Ctx, pages int) (int, error) {
-		for page := range pages {
+	fetch := workflow.Define("fetch", func(ctx workflow.Ctx, pages []string) (int, error) {
+		for _, page := range pages {
 			if err := ratelimit.Hold(ctx, "page.limit", shop, "alice's shop", 1); err != nil {
 				return 0, err
 			}
-			_, err := workflow.Run(ctx, "page", func(context.Context) (int, error) {
-				fmt.Println("page", page+1, "after", clk.Now().Sub(start))
-				return page, nil
+			_, err := workflow.Run(ctx, "page."+page, func(context.Context) (int, error) {
+				fmt.Println(page, "after", clk.Now().Sub(start))
+				return len(page), nil
 			})
 			if err != nil {
 				return 0, err
 			}
 		}
-		return pages, nil
+		return len(pages), nil
 	})
-	pages, err := workflow.RunInline(context.Background(), fetch, 3, workflow.Clock(clk))
+	pages, err := workflow.RunInline(context.Background(), fetch, []string{"orders", "refunds", "stock"}, workflow.Clock(clk))
 	fmt.Println(pages, err)
 	// Output:
-	// page 1 after 0s
-	// page 2 after 2s
-	// page 3 after 4s
+	// orders after 0s
+	// refunds after 2s
+	// stock after 4s
 	// 3 <nil>
 }
 
