@@ -34,6 +34,7 @@ const (
 	stepSpawn    = "charge-of-an-item"              // a Spawn of two children that pay, and a wait for both
 	stepPriced   = "priced-charge"                  // a keyed Do whose input is another one in some attempts
 	stepScripted = "scripted-charge"                // a Do whose tries end with no answer that the flow can have
+	stepTries    = "charge-tried-three-times"       // a Do with three tries
 	stepRefunds  = "charge-given-back-in-many-ways" // a keyed Do, whose refund is made as the seed names
 	partOfJob    = "part-of-a-job"                  // one of the things a plain job does under its one key
 	jobPasses    = "job-passes-on-no"               // a plain job that ends with the no of a run it started
@@ -59,6 +60,7 @@ type wordStep struct {
 type wordBody struct {
 	name    string
 	version int  // 0 is version 1
+	tries   bool // a plain job whose body has three tries
 	job     bool // a plain job: the steps are all done under the one key of the body
 	steps   []wordStep
 	end     string    // "done", "no" or "later"
@@ -147,6 +149,8 @@ func (w *wordWriter) body(depth, generations int) *wordBody {
 			if w.oneIn(2) {
 				s.backBy = "child"
 			}
+		case s.what == stepCancelled:
+			s.backBy, s.backDone, s.backOnce = "", false, false
 		case s.what == stepSpawn: // a refund cannot be linked to it
 			s.back = false
 		case s.what == stepPriced, s.what == stepScripted:
@@ -180,10 +184,16 @@ func (w *wordWriter) body(depth, generations int) *wordBody {
 }
 
 // isCall reports whether the step is a call of a child.
-func (s wordStep) isCall() bool { return s.kid != nil || s.what == stepParked }
+func (s wordStep) isCall() bool {
+	return s.kid != nil || s.what == stepParked || s.what == stepCancelled
+}
 
 // flow is the flow of a body. Its result names the charges its caller is told of.
 func (m *wordLife) flow(first *wordBody, path string) workflow.Flow[string, string] {
+	opts := []workflow.DefineOption{workflow.Accepts(isReady), workflow.Version(max(1, first.version))}
+	if first.tries {
+		opts = append(opts, workflow.JobRetry(threePolicy))
+	}
 	return workflow.Define(first.name, func(ctx workflow.Ctx, generation string) (string, error) {
 		b := first
 		for range len(generation) {
@@ -201,6 +211,7 @@ func (m *wordLife) flow(first *wordBody, path string) workflow.Flow[string, stri
 				return "", err
 			}
 		}
+		m.jobTries.begins(m, at)
 		var ids []string
 		if generation != "" {
 			ids = append(ids, m.carried[path])
@@ -220,6 +231,9 @@ func (m *wordLife) flow(first *wordBody, path string) workflow.Flow[string, stri
 			}
 			ids = append(ids, id)
 		}
+		if err := m.jobTries.ends(m, at); err != nil {
+			return "", err
+		}
 		if b.job && b.end != "done" && len(m.standing(path)) > 0 {
 			m.doubt(path, "a job that failed after it did something")
 		}
@@ -236,7 +250,7 @@ func (m *wordLife) flow(first *wordBody, path string) workflow.Flow[string, stri
 		}
 		m.saidNo[path] = true
 		return "", workflow.Permanent(errors.New("no courier"))
-	}, workflow.Accepts(isReady), workflow.Version(max(1, first.version)))
+	}, opts...)
 }
 
 var isReady = workflow.NewSignal[string]("ready")
@@ -295,7 +309,7 @@ func (m *wordLife) part(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 		m.doubt(at.path, "a no passed on")
 		return passOn(ctx)
 	}
-	id, err := m.ask(c)
+	id, err := m.jobTries.asks(m, c)
 	return id, m.endsJob(at, err)
 }
 
@@ -359,6 +373,10 @@ func (m *wordLife) step(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 		ids, err = workflow.Call(ctx, s.id, m.flow(s.kid, path), "", m.callOvertime(at, s)...)
 	case stepLateCall:
 		ids, err = workflow.Call(ctx, s.id, m.flow(s.kid, path), "", m.timeOfCall(at)...)
+	case stepTries:
+		ids, err = m.callThrice(ctx, at, s)
+	case stepCancelled:
+		ids, err = m.callCancelled(ctx, path, s)
 	case stepParked:
 		ids, err = m.callParked(ctx, path, s)
 	case stepRun:

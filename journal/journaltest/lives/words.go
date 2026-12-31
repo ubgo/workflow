@@ -44,6 +44,8 @@ type WordGroup struct {
 	priced  bool // the seed names the input of the first three attempts of one call, and what they hear
 	lateBy  bool // the seed names a child whose Call comes too late in the second attempt
 	hard    bool // the seed names how the tries of the first two attempts of one call end
+	tries   bool // the seed names what three tries of one call come to
+	jobs3   bool // the seed names how three tries of a plain job go
 	whoBack bool // the seed names who gives one charge back in the first two attempts
 	isBack  bool // the seed names what the refund of one charge gives back in them
 }
@@ -70,6 +72,11 @@ var WordGroups = []WordGroup{
 	{Name: "answers that cannot be kept or come too late", kinds: []string{stepScripted}, hard: true, Stories: scriptStories},
 	{Name: "children that are called too late", kinds: []string{stepLateCall}, lateBy: true, Stories: []string{
 		"a child was called too late", "a new key for a call that came too late",
+	}},
+	{Name: "three tries of one call", kinds: []string{stepTries}, tries: true, Stories: []string{"a third try"}},
+	{Name: "a plain job that is tried again", kinds: []string{stepKeyed}, jobs3: true, Stories: []string{"a try of a job"}},
+	{Name: "children that are cancelled after they paid", kinds: []string{stepCancelled, stepCancelled, stepKeyed}, Stories: []string{
+		"a child that paid was cancelled", "a child that paid went on to its end",
 	}},
 	{Name: "who gives a charge back", kinds: []string{stepRefunds}, whoBack: true, Stories: append(storiesOf(allWhoGiveBack),
 		"a reset of a refund by itself was refused")},
@@ -143,6 +150,8 @@ type wordLife struct {
 	named      int                                              // with isScripted: how many attempts that is, when it is more than two
 	prices     *prices                                          // of a group whose calls have a price
 	scripts    *scripts                                         // of a group whose tries end as a script says
+	tries      *callTries                                       // of a group whose call has three tries
+	jobTries   *jobTries                                        // of a group whose job is tried again
 	refunders  *refunders                                       // how each attempt gives back, nil in other groups
 	fault      string                                           // the first untrue word
 	how        string
@@ -206,6 +215,10 @@ func (g WordGroup) Words(t testing.TB, st WordStore, run workflow.RunID, seed in
 		m.pricedAttempts(seed)
 	case g.hard:
 		m.scriptedAttempts(seed)
+	case g.tries:
+		m.tryThrice(seed)
+	case g.jobs3:
+		m.tryJob(seed)
 	case g.whoBack:
 		m.refundBy(seed)
 	case g.isBack:
@@ -377,7 +390,7 @@ func (m *wordLife) holdError(err error) {
 // actions are what undo may give back by itself.
 func (m *wordLife) actions() (out []undo.Action) {
 	names := []string{
-		stepKeyed, stepUnkeyed, stepLate, stepChanged, stepReleased, stepParked, stepSpawn, stepKeyUse,
+		stepKeyed, stepUnkeyed, stepLate, stepChanged, stepReleased, stepParked, stepSpawn, stepKeyUse, stepTries, stepCancelled,
 		stepReplaced, stepReplaced + newAction, stepRenamed, stepRenamed + newAction, stepDrawn, stepDrawn + newAction, stepDrawn + movedAction,
 		stepPriced, stepScripted,
 	}
