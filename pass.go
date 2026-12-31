@@ -318,7 +318,7 @@ func causeOf(ctx context.Context) error {
 }
 
 // stopCause is why a try ends without its own answer: the interruption, else
-// the pass's fault, else a park of its goroutine. An After sees it (4.2).
+// the pass's fault, else a park of its goroutine. An After sees it.
 func (p *pass) stopCause(ie error) error {
 	if ie != nil {
 		return ie

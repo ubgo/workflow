@@ -108,9 +108,9 @@ func IsPermanent(err error) bool {
 }
 
 // tooLateError is the failure of a call or job whose next try would start past its
-// policy's Until (design 4.6): its last error, or for a snooze that it ended
-// too late. A try that was cut off is an unknown outcome, whatever failed
-// before it: that error is quoted, and not matched.
+// policy's Until: its last error, or for a snooze that it ended too late. A try
+// that was cut off is an unknown outcome, whatever failed before it: that error
+// is quoted, and not matched.
 func (t *ErrorCodes) tooLateError(what string, cut bool, last *journal.SavedError) *journal.SavedError {
 	switch {
 	case cut:

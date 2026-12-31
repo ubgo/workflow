@@ -11,11 +11,11 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// Host code inside the core (design 4.4, "Host code inside a pass"). This file
-// is the one place a pass runs code the host gave it: the journal, the codec,
-// the clock, the Observer and the Starter are wrapped here once, when the pass
-// is made, and every Before and After runs here; inlineRun.leased guards every
-// lease from Begin to the write that ends it. Whatever that code does:
+// Host code inside the core. This file is the one place a pass runs code the
+// host gave it: the journal, the codec, the clock, the Observer and the Starter
+// are wrapped here once, when the pass is made, and every Before and After runs
+// here; inlineRun.leased guards every lease from Begin to the write that ends
+// it. Whatever that code does:
 //
 //   - a panic becomes a hookPanic (a hook's excepted: hooks are watch-only,
 //     so before and after recover it and the call goes on as if the hook were
@@ -46,7 +46,7 @@ func (h hookPanic) Error() string {
 // host runs one piece of host code for the pass. Its panic is kept as the
 // pass's hook panic, the first one winning, and returned as an error. The
 // error it returns is read once here, in every way the core reads one, so an
-// error whose own method panics is a panic of the host code too (design 4.4).
+// error whose own method panics is a panic of the host code too.
 func (p *pass) host(what string, fn func() error) (err error) {
 	defer func() {
 		if v := recover(); v != nil {
@@ -102,10 +102,9 @@ func (p *pass) guardHost() {
 }
 
 // before runs the host's Befores for one try, in order, each with the ctx the
-// one before it built. A Before is watch-only (design 4.2): the ctx it returns
-// gives the try values only (valuesCtx, as WithValues does), never a deadline
-// or a cancel, and its
-// panic is recovered and changes nothing; the host reports it, having
+// one before it built. A Before is watch-only: the ctx it returns gives the try
+// values only (valuesCtx, as WithValues does), never a deadline or a cancel,
+// and its panic is recovered and changes nothing; the host reports it, having
 // wrapped its hooks with watchHooks (RunInline and the engine alike).
 func (p *pass) before(ctx context.Context, info CallInfo) context.Context {
 	for _, h := range p.req.Hooks {
@@ -132,7 +131,7 @@ func (p *pass) before(ctx context.Context, info CallInfo) context.Context {
 // form and no slice the journal keeps. A panic
 // is recovered here and changes nothing; the host reports it.
 func (p *pass) after(ctx context.Context, info CallInfo, saved *journal.SavedError) {
-	res := CallResult{Err: errorFromSaved(p.codes, StatusFailed, saved)} // the try's error as it is saved, never the live one (4.2)
+	res := CallResult{Err: errorFromSaved(p.codes, StatusFailed, saved)} // the try's error as it is saved, never the live one
 	res.Snoozed = snoozeCode(saved)                                      // read from the saved code, so it is what the rebuilt error says
 	for i := len(p.req.Hooks) - 1; i >= 0; i-- {
 		a := p.req.Hooks[i].After
@@ -150,10 +149,10 @@ func (p *pass) after(ctx context.Context, info CallInfo, saved *journal.SavedErr
 
 // watchHooks gives a host's hooks to a pass, each wrapped so that its panic
 // is recovered there and handed to report (which hook, the call, the value),
-// then changes nothing: hooks are watch-only (design 4.2), and a Before that
-// panicked leaves the ctx as it got it. RunInline and the engine both wrap
-// their hooks with it (the engine through hostkit.WatchHooks), so a hook's
-// panic is treated the same on both paths. report must not panic.
+// then changes nothing: hooks are watch-only, and a Before that panicked leaves
+// the ctx as it got it. RunInline and the engine both wrap their hooks with it
+// (the engine through hostkit.WatchHooks), so a hook's panic is treated the
+// same on both paths. report must not panic.
 func watchHooks(hooks []Hooks, report func(what string, c CallInfo, v any)) []Hooks {
 	hs := slices.Clone(hooks)
 	for i, h := range hs {

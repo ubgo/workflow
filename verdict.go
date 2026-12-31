@@ -25,7 +25,7 @@ func (p *pass) tooLate(r *journal.Record, policy RetryPolicy, now time.Time) (*j
 
 // snoozeEnd is the call's final failure when a snooze does not fit (it
 // snoozed the most a call may, or would wake past its policy's Until), nil
-// when it does. try decides it before the After runs (4.6).
+// when it does. try decides it before the After runs.
 func snoozeEnd(r journal.Record, policy RetryPolicy, now time.Time, d time.Duration) error {
 	if r.Snoozes >= maxSnoozes {
 		return snoozeLimit(fmt.Sprintf("the call snoozed %d times, the most a call may", r.Snoozes))
@@ -62,7 +62,7 @@ func (p *pass) judge(r journal.Record, policy RetryPolicy, now time.Time, terr e
 
 func (p *pass) verdictOf(r journal.Record, policy RetryPolicy, now time.Time, err error) verdict {
 	v := verdict{err: err}
-	if d, ok := snoozeDelay(err); ok { // decided before the After, so it sees what the core saves (4.6)
+	if d, ok := snoozeDelay(err); ok { // decided before the After, so it sees what the core saves
 		end := snoozeEnd(r, policy, now, d)
 		if end == nil {
 			v.snooze, v.snoozed, v.saved = d, true, p.save(err)
@@ -120,10 +120,10 @@ func (p *pass) failedTry(sc *scope, r journal.Record, policy RetryPolicy, v verd
 }
 
 // isDefiniteNo is the one place that decides whether a failed try leaves its call a
-// definite no (4.8, "Only the action's own answer decides"): a try that was
+// definite no. Only the action's own answer decides: a try that was
 // never sent is definite, and a call that failed for good is definite when the
 // action marked its answer Permanent. Host code never decides it: hooks are
-// watch-only (4.2).
+// watch-only.
 func isDefiniteNo(terr error, final bool) bool {
 	if final {
 		return isDefinite(terr)

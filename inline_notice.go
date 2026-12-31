@@ -4,10 +4,10 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// The notices of RunInline (design 6.2.2, rule 4). They are built from what
-// the store answered, never from what a pass asked for or a later read, and
-// told once no lease is held, so an Observer that panics changes no run: its
-// panic is raised after every notice has reached every Observer.
+// The notices of RunInline. They are built from what the store answered, never
+// from what a pass asked for or a later read, and told once no lease is held,
+// so an Observer that panics changes no run: its panic is raised after every
+// notice has reached every Observer.
 
 // observe is the run's Observers as one, or nil: each gets every notice, its
 // own copy, and the first panic is raised after the last.

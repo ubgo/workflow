@@ -10,7 +10,7 @@ import (
 const DefaultWakeCheck = 30 * time.Second
 
 // WakeChecked returns a Clock whose timers fire by the wall clock, not by
-// elapsed running time (TM-15). A plain timer measures a monotonic clock,
+// elapsed running time. A plain timer measures a monotonic clock,
 // which on some platforms stops while the machine sleeps: a laptop that
 // sleeps for eight hours fires a timer due one hour into the sleep seven
 // hours late, so a cron tick or a delayed job runs that much late. A

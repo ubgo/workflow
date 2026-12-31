@@ -42,7 +42,7 @@ func (jsonCodec) Unmarshal(_ context.Context, _ CodecInfo, b []byte, v any) erro
 // marshal and unmarshal are the only callers of json.Marshal and
 // json.Unmarshal in this package (TestOneJSONDoor), since those run the
 // value's own methods: one that panics is one that failed, and the error of
-// one that failed is safe to read from here on (safeError; design 4.6).
+// one that failed is safe to read from here on (safeError).
 func marshal(v any) (b []byte, err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -201,7 +201,7 @@ func findSecret(v reflect.Value, path string, odd bool, way walkPath) (string, b
 	if isSecretType(v.Type()) {
 		return path, true
 	}
-	if !odd && writesItself(v.Type(), v.CanAddr()) { // json calls its own method here: it decides what it writes (4.10)
+	if !odd && writesItself(v.Type(), v.CanAddr()) { // json calls its own method here: it decides what it writes
 		return "", false
 	}
 	leave, ok := way.enter(v)
@@ -252,7 +252,7 @@ func findSecret(v reflect.Value, path string, odd bool, way walkPath) (string, b
 // interface's content). reflect's CanAddr answers that, since json walks the
 // same reflect values. A type json writes this way decides what is saved, so
 // the secret walk does not go inside it; one that writes a secret it holds is
-// its author's bug (design 4.10, the ent rule).
+// its author's bug.
 func writesItself(t reflect.Type, addressable bool) bool {
 	if t.Kind() == reflect.Interface {
 		return false

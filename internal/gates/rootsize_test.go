@@ -16,7 +16,7 @@ import (
 const (
 	maxRootFiles = 30  // one job each
 	maxRootGo    = 37  // with the tests that need unexported names; every other test is in internal/contracttest
-	maxRootNames = 151 // the list of what came and went since the first count is in design 9.3
+	maxRootNames = 151 // a name comes in when another goes, or with a reason in the review of its change
 )
 
 func TestRootStaysSmall(t *testing.T) {

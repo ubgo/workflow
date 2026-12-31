@@ -218,10 +218,11 @@ func mxField(tag reflect.StructTag) func(reflect.Value) (reflect.Value, bool) {
 	}
 }
 
-// Whatever encoding/json really writes decides (design 4.10). Every holder, in every way to sit in a struct, in every
-// position inside every position: when what json writes holds the secret, the
-// core refuses; and it refuses nothing else, but where the design says it is
-// stricter than json (an odd tag, a shadowed field).
+// Whatever encoding/json really writes decides. Every holder, in every way to
+// sit in a struct, in every position inside every position: when what json
+// writes holds the secret, the core refuses; and it refuses nothing else, but
+// where it is stricter than json on purpose (an odd tag, a shadowed
+// field).
 func TestSecretFollowsWhatJSONWrites(t *testing.T) {
 	values := map[string]any{
 		"jv/named":         jv_named{jv{leakMark}},

@@ -174,8 +174,7 @@ func (f jsonField) zero(raw json.RawMessage) bool {
 // plainTags refuses a type whose required fields cannot be checked: a json tag
 // the Go versions read differently sits in the same JSON object as a required
 // field, or in one above it, so nobody can say under which key a field is
-// written (design 4.9). It looks at the type alone, through everything a
-// decode reaches.
+// written. It looks at the type alone, through everything a decode reaches.
 func plainTags(t reflect.Type) error {
 	if v, ok := tagVerdicts.Load(t); ok {
 		err, _ := v.(verdictOf)
@@ -269,7 +268,7 @@ type jsonField struct {
 	under  []string // the embedded pointers it sits behind, by their place
 }
 
-// jsonStruct is what encoding/json makes of a struct type (design 4.10).
+// jsonStruct is what encoding/json makes of a struct type.
 type jsonStruct struct {
 	// Every field json could write, hidden ones and copies too, for the secret
 	// walk: it never decides which field hides which.
@@ -397,8 +396,8 @@ func writtenBy(t reflect.Type) []jsonField {
 type fieldTag struct {
 	name string // the name it gives, "" for none and for one encoding/json does not accept
 	odd  bool   // a name encoding/json does not accept, or an option it does not have in every Go version: what such a tag does is not certain
-	// plain is a tag every supported Go version reads alike (design 4.9). A
-	// list of what is known, so an option of a later Go is not plain.
+	// plain is a tag every supported Go version reads alike. A list of what is
+	// known, so an option of a later Go is not plain.
 	plain bool
 }
 

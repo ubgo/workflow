@@ -23,10 +23,10 @@ import (
 )
 
 // TestGeneratedShapes makes random struct types from a seed, plants one secret
-// at a time, and compares the check with what encoding/json really writes (design 4.10). What json writes also has every
-// required field. Go cannot make types with methods at
-// run time, so the types are written as source and compiled with this package
-// by an overlay; nothing is written into the repository.
+// at a time, and compares the check with what encoding/json really writes. What
+// json writes also has every required field. Go cannot make types with methods
+// at run time, so the types are written as source and compiled with this
+// package by an overlay; nothing is written into the repository.
 //
 //	WORKFLOW_SHAPES_SEED=7 WORKFLOW_SHAPES_COUNT=3000 go test -run TestGeneratedShapes -v .
 //
@@ -546,7 +546,7 @@ func shapesFill(r *rand.Rand, v reflect.Value, depth int, slots *[]reflect.Value
 }
 
 // shapesWhy says why the core may refuse a value that json writes clean, "" for
-// no reason design 4.10 lists.
+// none of the reasons for a refusal.
 func shapesWhy(v reflect.Value) string {
 	seen := map[reflect.Type]bool{}
 	var has func(t reflect.Type, what func(reflect.Type) bool) bool

@@ -77,6 +77,7 @@ func ContinueFrom(n int) DefineOption {
 // Named is a Signal of any payload type. It is sealed, so Accepts of anything
 // else with a name does not compile.
 type Named interface {
+	// Name is the signal's name, as NewSignal was given it.
 	Name() string
 	payloadType() reflect.Type
 }

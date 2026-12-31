@@ -171,9 +171,9 @@ func (t *ErrorCodes) Codes() []string {
 }
 
 // encode returns err's codes, and its JSON when its type is registered. It is
-// the one path every form of an error takes (design 4.6): the code of every
-// built-in, sentinel and type err matches, so a live error and the error
-// rebuilt from its save carry the same codes.
+// the one path every form of an error takes: the code of every built-in,
+// sentinel and type err matches, so a live error and the error rebuilt from its
+// save carry the same codes.
 func (t *ErrorCodes) encode(err error) (string, []byte) {
 	var out []string
 	var typed []byte
@@ -274,7 +274,7 @@ func wrappedErrors(err error) []error {
 
 // callKey is the key of the first failed call in err's chain: a *CallError's,
 // or the key a rebuilt error carries. Never read from the text: a flow's own
-// error may read "invoice#4411: ..." (design 4.6).
+// error may read "invoice#4411: ...".
 func callKey(err error) string {
 	n := 0
 	var walk func(e error) string
@@ -292,7 +292,7 @@ func callKey(err error) string {
 			if x.call != "" {
 				return x.call
 			}
-		case *RunError: // another run's end: the keys inside it are that run's (design 4.6)
+		case *RunError: // another run's end: the keys inside it are that run's
 			return ""
 		}
 		switch u := e.(type) {
@@ -312,7 +312,7 @@ func callKey(err error) string {
 
 // callAndCode is a failed run's call key and codes, read from its error: the one
 // function RunError, Observed and every host use, so the live error and its
-// rebuilt form give the same answers, through %w wraps and joins (design 4.6).
+// rebuilt form give the same answers, through %w wraps and joins.
 func callAndCode(t *ErrorCodes, err error) (call, code string) {
 	if err == nil {
 		return "", ""
@@ -352,7 +352,7 @@ func (t *ErrorCodes) savedIs(code string, target error) bool {
 }
 
 // safeIs asks a registered sentinel, which may have an Is of its own: one
-// that panics is no match (design 4.6).
+// that panics is no match.
 func safeIs(s, target error) (ok bool) {
 	defer func() {
 		if recover() != nil {
@@ -535,8 +535,8 @@ func (e *savedError) As(target any) bool   { return e.table.savedAs(e.code, e.ty
 // errorFromSaved is the only form of an error a host hands to an Observer or a hook:
 // the error rebuilt from what was saved (codes kept, so errors.Is and
 // ErrorCodes.Code work), never the live error, whose text or fields may quote
-// a payload that the save leaves out (design 4.2). nil when nothing was saved.
-// The engine reaches it through hostkit.Shown.
+// a payload that the save leaves out. nil when nothing was saved. The engine
+// reaches it through hostkit.Shown.
 func errorFromSaved(t *ErrorCodes, status RunStatus, s *journal.SavedError) error {
 	if s == nil {
 		return nil

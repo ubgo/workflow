@@ -50,7 +50,7 @@ func try[T any](ctx Ctx, sc *scope, r journal.Record, w work[T]) (T, error) {
 
 // attempt is one try on its way from the Befores to the save of how it ended.
 // Its Afters run exactly once whatever ends it, before its end is saved or the
-// run parks (4.2).
+// run parks.
 type attempt struct {
 	p       *pass
 	sc      *scope
@@ -65,7 +65,7 @@ type attempt struct {
 
 // newAttempt runs the Befores: before the try is marked running, and
 // watch-only like the Afters, so neither changes what the try does or how it is
-// saved (4.2).
+// saved.
 func (p *pass) newAttempt(ctx Ctx, sc *scope, r journal.Record, policy RetryPolicy) *attempt {
 	key := runCallKey(p.run.Instance, r.ID, r.Attempt)
 	if r.Kind == journal.KindDo {
@@ -128,8 +128,8 @@ func (t *attempt) start() error {
 		return p.halt(ie)
 	}
 	// The call's clocks start once the Befores returned: a Before may block
-	// (a person asked at a prompt, design 4.2), and that time counts against
-	// neither the call's Timeout (runTry starts it) nor its retry window.
+	// (a person asked at a prompt), and that time counts against neither the
+	// call's Timeout (runTry starts it) nor its retry window.
 	start, err := p.clock()
 	if err != nil {
 		t.runAftersFor(err)
@@ -258,9 +258,9 @@ func (p *pass) sealOutput(r *journal.Record, plain []byte, timeout time.Duration
 }
 
 // mayHaveActed reports whether the last try of a call, which now runs again, may
-// have had its effect with no key a later answer can be matched by (design 4.7,
-// "What may stand"): it was running when its worker died or stopped, it
-// snoozed, or it failed with no definite no.
+// have had its effect with no key a later answer can be matched by: it was
+// running when its worker died or stopped, it snoozed, or it failed with no
+// definite no.
 func mayHaveActed(r journal.Record) bool {
 	if r.Keyed || r.ReadOnly || r.NoEffect {
 		return false

@@ -54,7 +54,7 @@ func (c bodyCtx) Value(key any) any {
 // library's own values included, from the flow's: Deadline, Done and Err are
 // the embedded ctx's, and so is the context package's lookup of its cancel
 // state, which context.Cause and child contexts use, so neither WithValues nor
-// a call hook (4.2) can change a deadline, a cancellation or its cause.
+// a call hook can change a deadline, a cancellation or its cause.
 type valuesCtx struct {
 	context.Context
 	from context.Context

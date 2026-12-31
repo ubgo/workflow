@@ -189,8 +189,8 @@ func RunInline[In, Out any](ctx context.Context, fl Flow[In, Out], in In, opts .
 
 // resumes reports whether a failed or changed run goes on over what it saved. A
 // plain job that failed saved nothing to go on over: it answers with why it
-// failed (4.7), but to a body of its version only; another one is refused by
-// the store.
+// failed, but to a body of its version only; another one is refused by the
+// store.
 func (r *inlineRun) resumes(ctx context.Context, d Definition, run RunID) (bool, error) {
 	if r.id == "" || r.dry {
 		return false, nil

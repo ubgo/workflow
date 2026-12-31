@@ -213,9 +213,9 @@ func (p *pass) sameCall(m match, c call) error {
 	return changed("%w: %s was saved with another input (%s) (%s)%s", ErrChanged, m.key, p.changedFields(r, c), howToBump, p.duplicateWarning(r))
 }
 
-// duplicateWarning warns that another input is another request (design 4.7): made
-// again by a reset, the call has a new key, and nothing dedupes it against the
-// one that acted or may have. A replay resets nothing, so it says nothing.
+// duplicateWarning warns that another input is another request: made again by a
+// reset, the call has a new key, and nothing dedupes it against the one that
+// acted or may have. A replay resets nothing, so it says nothing.
 func (p *pass) duplicateWarning(r journal.Record) string {
 	if p.req.Replay || r.Kind != journal.KindDo || r.ReadOnly || r.NoEffect {
 		return ""
