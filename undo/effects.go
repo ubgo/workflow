@@ -175,15 +175,15 @@ func (w *runPlanner) isSkipped(tries []callRecord) bool {
 	return slices.ContainsFunc(tries, func(r callRecord) bool { return w.skip[w.path(r.name)] })
 }
 
-// coverOf is the compensation of tries of one effect: unknown when it is of any try, else
-// done when it is of any.
-func coverOf(tries []callRecord) (covered compensation) {
+// coverOf is the compensation of tries of one effect. journal.Standings gives each of them
+// that did something the same one.
+func coverOf(tries []callRecord) compensation {
 	for _, r := range tries {
-		if r.compensation.state == journal.UndoneUnknown || r.compensation.state == journal.UndoneDone && covered.state == "" {
-			covered = r.compensation
+		if r.compensation.state != "" {
+			return r.compensation
 		}
 	}
-	return covered
+	return compensation{}
 }
 
 // planEffect plans the one effect of the tries that one action sent under one key: its newest

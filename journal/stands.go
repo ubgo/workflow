@@ -41,6 +41,7 @@ type Stand struct {
 	sent       string   // the key it was asked for under, "" when nothing matches it
 	effect     string   // the same with the action that sent it (Stretch.effectKey)
 	doneBefore bool     // nobody knows what this try did, and an older one of the same effect is done and stands
+	word       word     // what the compensations did of it, as withWords found
 }
 
 // isOf reports whether the generation with that instance id did it. A number is not
@@ -244,7 +245,8 @@ type Standing struct {
 	Stopping    bool // Live: it was asked to stop
 	// Word is what the compensation that covers it did, its own or one of a call
 	// above: UndoneDone (it was given back), UndoneUnknown (nobody knows), or ""
-	// when none covers it.
+	// when none covers it. Tries under one key with one action are one effect, so each of
+	// them has the same Word: UndoneUnknown when nobody knows it of one of them.
 	Word   Undone
 	By     string    // the call that is that compensation, by its path; "" without a Word, and for a pruned generation of which nothing was left
 	ByCall CallPlace // where the call By is, zero when By is ""
@@ -420,26 +422,63 @@ func (s Stand) place(id RunID) CallPlace {
 // own yields what the run itself did. above is the claim on it.
 func (w standingWalk) own(id RunID, v View, at string, above compensationClaim) error {
 	compensating := v.CompensatingCalls()
-	for _, s := range v.Stands() {
-		r := s.Record
-		if r.Kind == KindCall || r.Kind == KindSpawn || compensating[s.place(v.Run)] {
-			continue
-		}
-		x := Standing{Stand: s, Run: id, Path: at, Generations: v.highestGeneration()}
-		c := v.claimBelow(r, *s.in, at, above.forEffect(v, s))
-		switch {
-		case s.Pruned && s.GivenBack:
-			x.Word = UndoneDone
-		case c.uncertain:
-			x.Word, x.By, x.ByCall = UndoneUnknown, c.by.path, c.by.at
-		case c.made:
-			x.Word, x.By, x.ByCall = UndoneDone, c.by.path, c.by.at
-		}
+	stands := slices.DeleteFunc(v.Stands(), func(s Stand) bool {
+		return s.Record.Kind == KindCall || s.Record.Kind == KindSpawn || compensating[s.place(v.Run)]
+	})
+	for _, s := range withWords(stands, func(s Stand) compensationClaim { return v.claimBelow(s.Record, *s.in, at, above.forEffect(v, s)) }) {
+		x := Standing{Stand: s, Run: id, Path: at, Generations: v.highestGeneration(), Word: s.word.state, By: s.word.by.path, ByCall: s.word.by.at}
 		if err := w.yield(x); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// word is what the compensations of an effect did, and the call that says so.
+type word struct {
+	state Undone
+	by    compensatingCall
+}
+
+// withWords gives each of the stands of a run, the newest first, its word under the claim on
+// it. This is the one place that joins the tries of one effect, for the error of a run, for
+// Standings, and so for undo, the plan of a reset and the list of a refused one: who said it
+// by a rule of their own would tell a person that a charge is back while another is not sure.
+//
+// The doubt about one try is a doubt about the effect. Without one, the newest try says it,
+// but for one that no compensation covers after an older one was given back: it asked for
+// the same again after that, and nobody knows whether the provider still knew the key.
+// Each body has its own word, since a body may work under no key at all.
+func withWords(stands []Stand, claim func(Stand) compensationClaim) []Stand {
+	out, joined := slices.Clone(stands), map[string]word{}
+	for i, s := range out {
+		var own word
+		switch c := claim(s); {
+		case s.Pruned && s.GivenBack:
+			own.state = UndoneDone
+		case c.uncertain:
+			own = word{UndoneUnknown, c.by}
+		case c.made:
+			own = word{UndoneDone, c.by}
+		}
+		out[i].word = own
+		if s.effect == "" || s.Body() {
+			continue
+		}
+		newer, known := joined[s.effect]
+		switch {
+		case !known || own.state == UndoneUnknown && newer.state != UndoneUnknown:
+			joined[s.effect] = own
+		case newer.state == "" && own.state == UndoneDone:
+			joined[s.effect] = word{UndoneUnknown, own.by}
+		}
+	}
+	for i, s := range out {
+		if w, ok := joined[s.effect]; ok && !s.Body() {
+			out[i].word = w
+		}
+	}
+	return out
 }
 
 // claimBelow is the claim on what call r of stretch s did, when above is the
