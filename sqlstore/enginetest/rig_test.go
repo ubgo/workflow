@@ -27,6 +27,15 @@ type deadRig struct {
 	loc string
 }
 
+func newDeadRig(t *testing.T, e enginetest.Engine) *deadRig {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	t.Cleanup(cancel)
+	clk := clock.NewFake(time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC))
+	loc := e.Loc(t)
+	s := e.Open(t, loc, sqlstore.WithClock(clk))
+	return &deadRig{t: t, ctx: ctx, clk: clk, be: s.Backend(), s: s, loc: loc}
+}
+
 // spawn makes n queued children of a run by one Spawn, the flow "kids".
 func (r *deadRig) spawn(c backend.Claimed, call string, n int, edit func(*backend.NewRun)) []workflow.RunID {
 	r.t.Helper()
@@ -297,13 +306,22 @@ func (r *deadRig) finish(c backend.Claimed) {
 	}
 }
 
-func newDeadRig(t *testing.T, e enginetest.Engine) *deadRig {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	t.Cleanup(cancel)
-	clk := clock.NewFake(time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC))
+// pruneRig is a backend on a fake clock with a helper that runs one keyed
+// run of flow "pr" to done.
+type pruneRig struct {
+	t   *testing.T
+	ctx context.Context
+	clk *clock.Fake
+	s   *sqlstore.Store
+	be  *sqlstore.Backend
+	loc string // where the store is opened
+}
+
+func newPruneRig(t *testing.T, e enginetest.Engine, opts ...sqlstore.Option) *pruneRig {
+	clk := clock.NewFake(time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC))
 	loc := e.Loc(t)
-	s := e.Open(t, loc, sqlstore.WithClock(clk))
-	return &deadRig{t: t, ctx: ctx, clk: clk, be: s.Backend(), s: s, loc: loc}
+	s := e.Open(t, loc, append([]sqlstore.Option{sqlstore.WithClock(clk)}, opts...)...)
+	return &pruneRig{t: t, ctx: context.Background(), clk: clk, s: s, be: s.Backend(), loc: loc}
 }
 
 // claimed is the next pass of a flow's run.
@@ -315,17 +333,6 @@ func (r *pruneRig) claimed(flow string) backend.Claimed {
 		r.t.Fatalf("claim of %s: %d runs, %v", flow, len(got), err)
 	}
 	return got[0]
-}
-
-// pruneRig is a backend on a fake clock with a helper that runs one keyed
-// run of flow "pr" to done.
-type pruneRig struct {
-	t   *testing.T
-	ctx context.Context
-	clk *clock.Fake
-	s   *sqlstore.Store
-	be  *sqlstore.Backend
-	loc string // where the store is opened
 }
 
 func (r *pruneRig) settled(c backend.Claimed, s journal.Settlement) {
@@ -456,13 +463,6 @@ func (r *pruneRig) childOf(e enginetest.Engine, parent, child workflow.RunID) {
 	}
 }
 
-func newPruneRig(t *testing.T, e enginetest.Engine, opts ...sqlstore.Option) *pruneRig {
-	clk := clock.NewFake(time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC))
-	loc := e.Loc(t)
-	s := e.Open(t, loc, append([]sqlstore.Option{sqlstore.WithClock(clk)}, opts...)...)
-	return &pruneRig{t: t, ctx: context.Background(), clk: clk, s: s, be: s.Backend(), loc: loc}
-}
-
 // wakeRig drives claims and admissions of runs that name two limit keys: the
 // shared key "ws" (cap 1) and one of their own.
 type wakeRig struct {
@@ -474,6 +474,14 @@ type wakeRig struct {
 	be  *sqlstore.Backend
 	// ownClock: the test moves the store's clock itself.
 	ownClock bool
+}
+
+func newWakeRig(t *testing.T, e enginetest.Engine, opts ...sqlstore.Option) *wakeRig {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	t.Cleanup(cancel)
+	loc := e.Loc(t)
+	s := e.Open(t, loc, opts...)
+	return &wakeRig{t: t, ctx: ctx, e: e, loc: loc, s: s, be: s.Backend(), ownClock: len(opts) > 0}
 }
 
 func (r *wakeRig) create(flow string) workflow.RunID {
@@ -542,12 +550,4 @@ func (r *wakeRig) holder(flow string, waiters ...string) backend.Claimed {
 		}
 	}
 	return h[0]
-}
-
-func newWakeRig(t *testing.T, e enginetest.Engine, opts ...sqlstore.Option) *wakeRig {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	t.Cleanup(cancel)
-	loc := e.Loc(t)
-	s := e.Open(t, loc, opts...)
-	return &wakeRig{t: t, ctx: ctx, e: e, loc: loc, s: s, be: s.Backend(), ownClock: len(opts) > 0}
 }

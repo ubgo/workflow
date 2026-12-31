@@ -16,13 +16,6 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// oneAtATime is a run under a key that takes one run and refuses the next.
-func oneAtATime() backend.NewRun {
-	nr := planRun()
-	nr.Limits = []journal.LimitKey{{Key: "reindex", Max: 1, SkipWhenFull: true}}
-	return nr
-}
-
 // TestAStartThatMakesNothingLocksNothing: the app's transaction
 // asks for a start that is refused, or for a run that is there, and stays open.
 // Nothing of the call is left in it: the running job renews its lease and

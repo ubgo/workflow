@@ -14,12 +14,6 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// queryRun is a queued run of flow "q", with labels.
-func queryRun(labels map[string]string) backend.NewRun {
-	return backend.NewRun{ID: journal.NewRunID(), Flow: "q", Instance: journal.NewInstanceID(), Input: []byte(`{}`), InputFP: "sha256:q",
-		Codec: "json", KeyHash: "sha256", Version: 1, Labels: labels}
-}
-
 func createRuns(t *testing.T, be *sqlstore.Backend, runs ...backend.NewRun) {
 	t.Helper()
 	if _, err := be.Create(context.Background(), runs...); err != nil {

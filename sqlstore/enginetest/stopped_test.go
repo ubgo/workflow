@@ -36,12 +36,6 @@ func (f *frozen) Now() time.Time {
 	return time.Now()
 }
 
-func frozenClaim(node string, n int, lease time.Duration) backend.ClaimRequest {
-	req := planClaim(n)
-	req.Node, req.Lease = node, lease
-	return req
-}
-
 // A worker that stops dead in the middle of a write holds the row's lock, which
 // hides the run from every claim whatever the lease says. The store has Postgres
 // end such a session, so the run goes on without it.

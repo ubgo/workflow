@@ -19,10 +19,40 @@ func planRun() backend.NewRun {
 		InputFP: "sha256:plan", Codec: "json", KeyHash: "sha256", Version: 1}
 }
 
+// queuedRun is a queued run of flow f on version 1.
+func queuedRun(flow, keyHash string) backend.NewRun {
+	return backend.NewRun{ID: journal.NewRunID(), Flow: flow, Instance: journal.NewInstanceID(), Input: []byte(`{}`),
+		InputFP: "sha256:r", Codec: "json", KeyHash: keyHash, Version: 1}
+}
+
+// queryRun is a queued run of flow "q", with labels.
+func queryRun(labels map[string]string) backend.NewRun {
+	return backend.NewRun{ID: journal.NewRunID(), Flow: "q", Instance: journal.NewInstanceID(), Input: []byte(`{}`), InputFP: "sha256:q",
+		Codec: "json", KeyHash: "sha256", Version: 1, Labels: labels}
+}
+
+// oneAtATime is a run under a key that takes one run and refuses the next.
+func oneAtATime() backend.NewRun {
+	nr := planRun()
+	nr.Limits = []journal.LimitKey{{Key: "reindex", Max: 1, SkipWhenFull: true}}
+	return nr
+}
+
 // planClaim asks for up to n runs of flow "plan".
 func planClaim(n int) backend.ClaimRequest {
 	return backend.ClaimRequest{Node: "n1", Max: n, Lease: time.Minute, Holds: []string{"codec:json"}, LiveWithin: time.Minute,
 		Flows: map[string]backend.ServedFlow{"plan": {Versions: []backend.ServedVersion{{Version: 1}}}}}
+}
+
+func claimOf(flow string, max int) backend.ClaimRequest {
+	return backend.ClaimRequest{Node: "n", Max: max, Lease: time.Minute, Holds: []string{"codec:json"}, LiveWithin: time.Minute,
+		Flows: map[string]backend.ServedFlow{flow: {Versions: []backend.ServedVersion{{Version: 1}}}}}
+}
+
+func frozenClaim(node string, n int, lease time.Duration) backend.ClaimRequest {
+	req := planClaim(n)
+	req.Node, req.Lease = node, lease
+	return req
 }
 
 // cloneRun copies the row of run tmpl n times in one statement, as rows of
@@ -58,12 +88,6 @@ func cloneRun(t *testing.T, s *sqlstore.Store, table, tmpl string, n int) {
 	}
 }
 
-// queuedRun is a queued run of flow f on version 1.
-func queuedRun(flow, keyHash string) backend.NewRun {
-	return backend.NewRun{ID: journal.NewRunID(), Flow: flow, Instance: journal.NewInstanceID(), Input: []byte(`{}`),
-		InputFP: "sha256:r", Codec: "json", KeyHash: keyHash, Version: 1}
-}
-
 func childRun(c backend.Claimed, call, key string, size, index int) backend.NewRun {
 	nr := planRun()
 	nr.Key, nr.LibraryKey, nr.ParentLease, nr.MadeBy = key, true, c.Lease, c.Row.ID
@@ -78,11 +102,6 @@ func putChildCall(t *testing.T, ctx context.Context, be *sqlstore.Backend, c bac
 		Status: journal.StatusWaiting, Attempt: c.Begun.Attempt}); err != nil {
 		t.Fatal(err)
 	}
-}
-
-func claimOf(flow string, max int) backend.ClaimRequest {
-	return backend.ClaimRequest{Node: "n", Max: max, Lease: time.Minute, Holds: []string{"codec:json"}, LiveWithin: time.Minute,
-		Flows: map[string]backend.ServedFlow{flow: {Versions: []backend.ServedVersion{{Version: 1}}}}}
 }
 
 func claimID(t *testing.T, ctx context.Context, be *sqlstore.Backend, ids ...workflow.RunID) map[workflow.RunID]backend.Claimed {
