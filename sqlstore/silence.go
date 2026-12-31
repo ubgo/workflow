@@ -136,16 +136,17 @@ func (e *bigWriteError) blamesSize(worked time.Duration, ended error) bool {
 // judgeSlow marks the error of a transaction with journal.ErrTooSlow, and logs it, when
 // the size of a statement is the reason (blamesSize) and the database answers on another
 // connection. Without an answer it is an outage, and says nothing about the size. The
-// transaction is over, so its connection is free.
+// transaction is over, so its connection is free. SQLite has no line to be slow: there
+// is nothing to judge.
 func (s *Store) judgeSlow(ctx context.Context, worked time.Duration, err error) error {
 	var big *bigWriteError
-	if !errors.As(err, &big) || !big.blamesSize(worked, ctx.Err()) {
+	if !s.pg() || !errors.As(err, &big) || !big.blamesSize(worked, ctx.Err()) {
 		return err
 	}
 	ask, cancel := context.WithTimeout(context.WithoutCancel(ctx), answersWithin)
 	defer cancel()
 	var one int
-	if s.db.QueryRowContext(ask, "SELECT 1").Scan(&one) != nil {
+	if s.db.QueryRowContext(s.whole(ask), "SELECT 1").Scan(&one) != nil {
 		return err
 	}
 	s.log.LogAttrs(ctx, slog.LevelWarn, "sqlstore: a big write did not reach the database in its time: "+
