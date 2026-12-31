@@ -258,8 +258,12 @@ func (c *childStart) endUnstarted(end stub, why *SavedError) error {
 	if end.run == "" {
 		c.parent.Groups[c.at.Key].Unmade++
 	}
-	child := &RunState{Run: RunID("~unstarted/" + c.req.Key), Flow: c.req.Flow, Key: c.req.Key, Status: RunFailed, Err: why, Parent: c.req.Parent,
-		stub: &end}
+	child := &RunState{
+		StateIdentity: StateIdentity{Run: RunID("~unstarted/" + c.req.Key), Flow: c.req.Flow, Key: c.req.Key},
+		StateStanding: StateStanding{Status: RunFailed, Err: why},
+		StateFamily:   StateFamily{Parent: c.req.Parent},
+		stub:          &end,
+	}
 	if err := deliverEnd(c.tx, child, c.req.Now); err != nil {
 		return err
 	}

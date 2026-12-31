@@ -101,7 +101,14 @@ func TestForwardWaysOfARefusedChildStart(t *testing.T) {
 		pay := View{Run: "pay", Status: RunFailed, Instance: "p", Generation: 1, Attempt: 1,
 			Records: []Record{rec(1, "charge#0", StatusDone, keyed), rec(2, "refund#0", StatusDone, undoes("charge#0"), keyed)}}
 		state := func(v View) *RunState {
-			st := &RunState{Run: v.Run, Status: v.Status, Instance: v.Instance, FirstInstance: v.Instance, Generation: 1, Attempt: v.Attempt, Children: v.Children, Calls: map[string]*Stored{}}
+			st := &RunState{
+				StateIdentity:   StateIdentity{Run: v.Run, FirstInstance: v.Instance},
+				StateGeneration: StateGeneration{Instance: v.Instance, Generation: 1},
+				StateAttempt:    StateAttempt{Attempt: v.Attempt},
+				StateStanding:   StateStanding{Status: v.Status},
+				StateRecords:    StateRecords{Calls: map[string]*Stored{}},
+				StateFamily:     StateFamily{Children: v.Children},
+			}
 			for _, r := range v.Records {
 				st.Calls[r.Key] = &Stored{Record: r}
 			}

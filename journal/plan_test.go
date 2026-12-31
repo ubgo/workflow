@@ -138,7 +138,11 @@ func TestSaidNo(t *testing.T) {
 		"a job's no after one that did not end": {change: func(st *RunState) { st.BodyDefinite, st.Attempts = true, []AttemptEnd{{Status: RunFailed}} }, want: true},
 		"cancelled":                             {now: []Record{no}, change: func(st *RunState) { st.Status = RunCancelled }},
 	} {
-		st := &RunState{Status: RunFailed, bodyState: bodyState{BodyStarted: time.Unix(1, 0)}, Anchor: "u#0", Calls: map[string]*Stored{}}
+		st := &RunState{
+			StateStanding: StateStanding{Status: RunFailed, Anchor: "u#0"},
+			StateBody:     StateBody{BodyStarted: time.Unix(1, 0)},
+			StateRecords:  StateRecords{Calls: map[string]*Stored{}},
+		}
 		for _, r := range c.now {
 			st.Calls[r.Key] = &Stored{Record: r}
 		}

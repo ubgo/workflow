@@ -14,7 +14,7 @@ import (
 func TestOperatorHeldQueuedRunWakesAtItsDueTime(t *testing.T) {
 	at := time.Unix(1_800_000_000, 0).UTC()
 	lease := nanos(at.Add(time.Minute))
-	st := &journal.RunState{Operator: true, Status: journal.RunQueued, DueAt: at.Add(time.Hour)}
+	st := &journal.RunState{StateStanding: journal.StateStanding{Operator: true, Status: journal.RunQueued, DueAt: at.Add(time.Hour)}}
 	if got := wakeAt(st, &rowMeta{runCols: runCols{leaseUntil: lease}}); got != nanos(st.DueAt) {
 		t.Fatalf("wake at %v, want the due time %d", got, nanos(st.DueAt))
 	}

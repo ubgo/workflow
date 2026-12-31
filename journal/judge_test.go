@@ -28,7 +28,7 @@ func TestAYesIsForARunThatEnded(t *testing.T) {
 	kid := View{Run: "kid", Status: RunFailed, Attempt: 1, Generation: 1, Records: []Record{does("card#0", "kid/card")}}
 	parent := func(kid View) string {
 		_, read := paidBy(kid, 0)
-		st := RunState{Accepted: map[RunID]string{"kid": "an older yes"}}
+		st := RunState{StateHistory: StateHistory{Accepted: map[RunID]string{"kid": "an older yes"}}}
 		if err := st.saveAcceptance(read, []RunID{"kid"}); err != nil {
 			t.Fatal(err)
 		}

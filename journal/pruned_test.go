@@ -6,8 +6,12 @@ import "testing"
 // copy of its own.
 func TestViewTellsAPrunedGeneration(t *testing.T) {
 	line := PrunedStretch{Stood: true, Children: 3, Took: true}
-	m := &memTable{runs: map[RunID]*RunState{"r": {Run: "r", Status: RunRunning, Generation: 2,
-		Past: []*PastState{{Generation: 1, Attempt: 1, Offerable: true, Pruned: &line}}}}}
+	m := &memTable{runs: map[RunID]*RunState{"r": {
+		StateIdentity:   StateIdentity{Run: "r"},
+		StateGeneration: StateGeneration{Generation: 2},
+		StateStanding:   StateStanding{Status: RunRunning},
+		StateHistory:    StateHistory{Past: []*PastState{{Generation: 1, Attempt: 1, Offerable: true, Pruned: &line}}},
+	}}}
 	v, err := NewStore(m, StoreOptions{}).View(bg, "r")
 	if err != nil {
 		t.Fatal(err)

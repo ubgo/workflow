@@ -70,11 +70,8 @@ func (st *RunState) close(status RunStatus, now time.Time) {
 func (st *RunState) startFresh(now time.Time) {
 	st.restartClocks(now)
 	st.due(now)
-	st.Output = nil
-	st.Ended = time.Time{}
-	st.NeedsKey = nil
-	st.Refused = false
-	st.bodyState = bodyState{}
+	st.StateOutcome = StateOutcome{}
+	st.StateBody = StateBody{}
 }
 
 // restartClocks moves the deadline of each open Call on by the time the run

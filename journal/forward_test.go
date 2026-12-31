@@ -294,7 +294,13 @@ func TestForwardEffects(t *testing.T) {
 // history it has to make again as they were.
 func TestForwardOwed(t *testing.T) {
 	st := func(undoing bool, past, now []Record) *RunState {
-		s := &RunState{Run: "r", Instance: "i", Attempt: 2, Calls: map[string]*Stored{}, Past: []*PastState{{Instance: "i", Attempt: 1, Generation: 1}}}
+		s := &RunState{
+			StateIdentity:   StateIdentity{Run: "r"},
+			StateGeneration: StateGeneration{Instance: "i"},
+			StateAttempt:    StateAttempt{Attempt: 2},
+			StateRecords:    StateRecords{Calls: map[string]*Stored{}},
+			StateHistory:    StateHistory{Past: []*PastState{{Instance: "i", Attempt: 1, Generation: 1}}},
+		}
 		if undoing {
 			s.Parent = &Parent{Run: "p", Undoing: true}
 		}
@@ -397,7 +403,13 @@ func TestForwardOwedBody(t *testing.T) {
 		return &PastState{Instance: "i", Attempt: attempt, Generation: 1, BodyKey: BodyKey("i"), BodyEnd: end, BodyKeyed: true}
 	}
 	for want, ends := range map[int][]BodyEnd{1: {BodyUnknown}, 0: {BodyUnknown, BodyNo}} {
-		st := &RunState{Run: "r", Instance: "i", Attempt: len(ends) + 1, Parent: &Parent{Run: "p", Undoing: true}, Calls: map[string]*Stored{}}
+		st := &RunState{
+			StateIdentity:   StateIdentity{Run: "r"},
+			StateGeneration: StateGeneration{Instance: "i"},
+			StateAttempt:    StateAttempt{Attempt: len(ends) + 1},
+			StateRecords:    StateRecords{Calls: map[string]*Stored{}},
+			StateFamily:     StateFamily{Parent: &Parent{Run: "p", Undoing: true}},
+		}
 		for i, e := range ends {
 			st.Past = append(st.Past, past(i+1, e))
 		}

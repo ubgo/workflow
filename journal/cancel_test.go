@@ -35,7 +35,10 @@ func (f failTable) Update(ctx context.Context, fn func(journal.Tx) error) error 
 // write whose commit failed ended nothing.
 func TestCancelAnswersForItsCommittedWrite(t *testing.T) {
 	run := func(s journal.RunStatus) *memTable {
-		return &memTable{runs: map[journal.RunID]*journal.RunState{"r_1": {Run: "r_1", Flow: "f", Status: s}}}
+		return &memTable{runs: map[journal.RunID]*journal.RunState{"r_1": {
+			StateIdentity: journal.StateIdentity{Run: "r_1", Flow: "f"},
+			StateStanding: journal.StateStanding{Status: s},
+		}}}
 	}
 	cases := map[string]struct {
 		table journal.Table

@@ -267,12 +267,17 @@ func continueAs(tx Tx, st *RunState, c Continue, now time.Time) error {
 	st.moveFrom(archiveOptions{DropSignals: true, Continues: true, Children: st.Children}, now)
 	raise(st, raises)
 	st.Children = nil
-	st.Generation++
-	st.Instance = c.Instance
-	st.Input, st.InputCodec, st.Writer = c.Input, c.Codec, c.Writer
-	st.PrevPin = st.Pin
-	st.Pin = NextPin(st.Pin, c.Target, c.ContinueFrom)
-	st.Version = st.Pin
+	next := NextPin(st.Pin, c.Target, c.ContinueFrom)
+	st.StateGeneration = StateGeneration{
+		Instance:   c.Instance,
+		Generation: st.Generation + 1,
+		Input:      c.Input,
+		InputCodec: c.Codec,
+		Writer:     c.Writer,
+		Pin:        next,
+		Version:    next,
+		PrevPin:    st.Pin,
+	}
 	st.startFresh(now)
 	return nil
 }

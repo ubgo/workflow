@@ -100,19 +100,18 @@ func (c *childStart) startAgain() error {
 	st.Children = nil
 	st.offerPast(drop)
 	st.Attempts = append(st.Attempts, AttemptEnd{N: st.Attempt, From: FromStart, Status: was, Ended: now})
-	st.Attempt++
 	st.Token++
-	st.Operator = false
-	st.Generation = 1
-	st.Instance = st.FirstInstance
-	st.Input = st.StartInput
-	st.Writer = st.StartWriter
-	st.InputCodec = st.StartCodec
-	st.Pin, st.Version, st.PrevPin = version, version, 0
-	st.KeepDone = req.KeepDone
-	st.DropSignals = drop
-	st.CancelAsked = false
-	st.TimeoutFrom = now
+	st.Operator, st.CancelAsked = false, false
+	st.StateGeneration = StateGeneration{
+		Instance:   st.FirstInstance,
+		Generation: 1,
+		Input:      st.StartInput,
+		InputCodec: st.StartCodec,
+		Writer:     st.StartWriter,
+		Pin:        version,
+		Version:    version,
+	}
+	st.StateAttempt = StateAttempt{Attempt: st.Attempt + 1, KeepDone: req.KeepDone, DropSignals: drop, TimeoutFrom: now}
 	st.startFresh(now)
 	return nil
 }
