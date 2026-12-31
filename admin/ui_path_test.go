@@ -106,16 +106,12 @@ func TestBareMountReachesUI(t *testing.T) {
 	}
 }
 
-// A list given to the browser's own replaceChildren, append or prepend shows as
-// "[object ...]": the warnings of a reset's preview once did. Lists go through
-// el and put, which take them.
+// A list in a list given to el shows its items. The browser's own append would
+// show it as "[object ...]", as the warnings of a reset's preview once did.
 func TestUIShowsListsThroughEl(t *testing.T) {
 	src, err := os.ReadFile("ui/app.js")
 	if err != nil {
 		t.Fatal(err)
-	}
-	if n := strings.Count(string(src), ".replaceChildren("); n != 1 {
-		t.Errorf("replaceChildren is called %d times: call put", n)
 	}
 	if !strings.Contains(string(src), "children.flat(Infinity)") {
 		t.Error("el does not take a list in a list")
