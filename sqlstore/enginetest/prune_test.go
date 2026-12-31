@@ -458,7 +458,8 @@ func TestPruneOfAnOldKeyIsBounded(t *testing.T) {
 			}
 			took, rows = time.Since(began), read()-before
 
-			exec("UPDATE " + table + " SET ended_at = 1 WHERE id = 'c9999'") // the latest by its id goes first
+			// The latest run, which a Get by the key finds, goes first.
+			exec("UPDATE " + table + " SET ended_at = 1 WHERE id = (SELECT id FROM " + table + " ORDER BY created_at DESC, id DESC LIMIT 1)")
 			before = read()
 			if got := r.prune(100); got != 100 {
 				t.Fatalf("the prune of the latest run took %d runs, want 100", got)
