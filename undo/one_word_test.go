@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/journal"
@@ -148,5 +149,24 @@ func TestADoubtAboutAnOlderCallOfAChildIsADoubtAboutTheChild(t *testing.T) {
 	_, err = undo.Plan(ctx, store, "o", actions(t, act{name: "charge", keyed: true, book: &book{}}))
 	if got := asksAbout(t, err); len(got) != 1 || !strings.HasSuffix(got[0], "charge#0") {
 		t.Errorf("undo asks about %v (%v), want the charge", got, err)
+	}
+}
+
+// The order gave pay#0 back for sure, and after a reset it calls the same child again with
+// nothing that gives this one back. The child had ended done, so it charged nothing new. Nobody
+// can tell that from the calls, so undo asks a person and pays nothing back by itself.
+func TestAChildStartedAgainAfterItWasGivenBack(t *testing.T) {
+	order, pay := ended("order"), ended("pay", did("pay", "charge", "done", 1))
+	pay.Status = journal.RunDone
+	calls(&order, "pay", &pay, 1)
+	again := order.Records[0]
+	order.Past = []journal.Stretch{{Instance: "order", Generation: 1, Attempt: 1, Called: true,
+		Records: []journal.Record{order.Records[0], giveBack("order", "pay", "done", 2)}, Children: order.Children}}
+	again.Attempt, again.Seq, again.Started = 2, 3, noon.Add(time.Hour)
+	order.Attempt, order.Records = 2, []journal.Record{again}
+	store := views{runs: map[journal.RunID]journal.View{"order": order, "pay": pay}}
+	p, err := undo.Plan(context.Background(), store, "order", actions(t, act{name: "charge", keyed: true, book: &book{}}))
+	if got := asksAbout(t, err); !slices.Equal(got, []string{"pay#0/charge#0"}) || len(p.Effects) > 0 {
+		t.Errorf("would undo %v and asks about %v (%v), want a question about the charge", keysOf(p), got, err)
 	}
 }

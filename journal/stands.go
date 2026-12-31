@@ -321,7 +321,9 @@ func (w standingWalk) run(id RunID, at string, above compensationClaim, stopping
 
 // claimOnChild is the claim on what child c did, by claimBelow. The calls of several attempts
 // that started it are one effect, as the tries in withWords are: a doubt about an older one is
-// a doubt about the child, which did its work for both.
+// a doubt about the child, which did its work for both. When no compensation covers the newest,
+// one of an older call may be for what the child did before, so nobody knows; what is known to
+// have begun after that one is outside of it.
 func (v View) claimOnChild(c startedRun, at string, above compensationClaim) compensationClaim {
 	newest := v.claimBelow(c.starter, c.in, at, above)
 	if newest.uncertain || newest.inherited {
@@ -329,10 +331,10 @@ func (v View) claimOnChild(c startedRun, at string, above compensationClaim) com
 	}
 	for _, o := range c.older {
 		switch older := v.claimBelow(o.in.record(o.key), o.in, at, above); {
-		case !older.uncertain:
-		case !newest.made:
+		case !newest.made && older.made:
+			older.uncertain = true
 			return older
-		default:
+		case older.uncertain:
 			newest.uncertain = true
 			return newest
 		}
