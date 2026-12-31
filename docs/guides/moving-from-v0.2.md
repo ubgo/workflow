@@ -50,9 +50,9 @@ func Welcome(s *Shop) workflow.Flow[Customer, string] {
 }
 ```
 
-The body of the step is the body of the flow. The mail now gets the job's `CallKey`. [`Define`](https://pkg.go.dev/github.com/ubgo/workflow#Define) now takes the name, and the first parameter is a [`workflow.Ctx`](https://pkg.go.dev/github.com/ubgo/workflow#Ctx), which still passes for a `context.Context`. Input and output are typed from start to result, so there are no payload bytes to encode.
+The body of the step is the body of the flow. The mail now gets the job's `CallKey`. [`Define`](https://pkg.go.dev/github.com/ubgo/workflow#Define) now takes the name, and the first parameter is a [`workflow.Ctx`](https://pkg.go.dev/github.com/ubgo/workflow#Ctx), which still passes for a `context.Context`. Input and output are typed, so there are no payload bytes to encode.
 
-This job makes one request, and so it has one key. A step of yours that makes two, say a mail to the customer and one to the desk, needs two keys: the mail service takes a second mail under the same key for a repeat of the first. Make each a `Do`, as in the next section.
+One key is for one request: a second mail under it counts as a repeat and is never sent. Make each of two requests a `Do`, as in the next section.
 
 Look at the policy. `Max: 2` counted the retries after the first try; `Attempts: 3` counts all tries. And because this flow makes no saved call, its policy is a [`JobRetry`](https://pkg.go.dev/github.com/ubgo/workflow#JobRetry).
 
@@ -420,9 +420,9 @@ Search for anything else on [pkg.go.dev](https://pkg.go.dev/github.com/ubgo/work
 
 - **The function runs again from its top.** A v0.2 step ran, and its output was passed on. A flow starts over after each wait, and only its calls are remembered. Code that moves out of a step into the flow must [decide only on what is saved](../concepts/determinism.md): put the clock, random numbers and database reads into a `Run`.
 - **A `defer` runs at each pause.** In a step it ran once per try. Keep it for closing things, and put a message into a call.
-- **`Retry` does not repeat the function.** In v0.2 the workflow's policy applied to a single step too. In v0.3 `Retry` on `Define` is for calls, and a job without calls is tried once. Give a plain job `JobRetry`. As soon as it makes its first call, it needs `Retry`.
+- **`Retry` does not repeat the function.** In v0.3 `Retry` on `Define` is for calls, and a job without calls is tried once. Give a plain job `JobRetry`. From its first call on, it needs `Retry`.
 - **`Jitter` goes both ways.** In v0.2 a `Jitter` of 0.2 made a delay up to 20% shorter. In v0.3 it is up to 20% shorter or longer, so a try can come later than before.
-- **Delays double.** In v0.2 a `Backoff` without a `Factor` stayed the same. For a constant delay set `Max` to the same value as `Initial`, as Maria did.
+- **Delays double.** In v0.2 a `Backoff` without a `Factor` stayed the same. For a constant delay give `Max` the value of `Initial`.
 - **`Until` also holds after a stop.** In v0.3 no try starts later than that, even when the program was down in between. The run then fails and waits for a person, see [Late tries](../concepts/errors-and-retries.md#late-tries). For work that may be late, use `Attempts` alone.
 - **Snoozes are counted.** A v0.2 step could snooze for ever, up to 30 days at a time. In v0.3 the 101st snooze of a call or a job fails it. If you poll for days, snooze longer, or write a loop with `Sleep` and a `Do`.
 - **`Timeout` on `Define` is for the whole run.** In v0.2 `Workflow.Timeout` was the default for each step. Put `Timeout` on the calls.
