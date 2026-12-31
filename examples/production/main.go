@@ -45,8 +45,17 @@ type step struct {
 
 func (s step) Name() string { return s.name }
 
+// Keyed implements workflow.Keyed.
+func (step) Keyed() bool { return true }
+
 // Run implements workflow.Action.
-func (s step) Run(_ context.Context, order string) (string, error) {
+func (s step) Run(ctx context.Context, order string) (string, error) {
+	key, _ := workflow.CallKey(ctx)
+	return s.request(key, order)
+}
+
+// request stands for the call to somebody else, who does the work of a key once.
+func (s step) request(_, order string) (string, error) {
 	fmt.Fprintf(s.w, "%s %s\n", s.name, order)
 	return s.name, nil
 }

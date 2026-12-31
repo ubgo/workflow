@@ -22,7 +22,8 @@ type Customer struct {
 // snippet:job
 func Welcome(s *Shop) workflow.Flow[Customer, string] {
 	return workflow.Define("welcome", func(ctx workflow.Ctx, c Customer) (string, error) {
-		return s.Mail(ctx, c.Email, "welcome")
+		key, _ := workflow.CallKey(ctx) // the job's one key
+		return s.Mail(ctx, key, c.Email, "welcome")
 	}, workflow.JobRetry(workflow.RetryPolicy{Attempts: 3, Initial: time.Minute, Max: time.Minute}))
 }
 
@@ -58,8 +59,9 @@ func Checkout(s *Shop) workflow.Flow[Order, string] {
 		key, _ := workflow.CallKey(ctx)
 		return s.Charge(ctx, key, o.Cents)
 	}}
-	ship := Step[Paid, string]{name: "shop.ship", run: func(ctx context.Context, p Paid) (string, error) {
-		return s.Ship(ctx, p.Order, p.Charge)
+	ship := Step[Paid, string]{name: "shop.ship", keyed: true, run: func(ctx context.Context, p Paid) (string, error) {
+		key, _ := workflow.CallKey(ctx)
+		return s.Ship(ctx, key, p.Order, p.Charge)
 	}}
 	return workflow.Define("checkout", func(ctx workflow.Ctx, o Order) (string, error) {
 		id, err := workflow.Do(ctx, "charge", charge, o)
@@ -76,8 +78,9 @@ func Checkout(s *Shop) workflow.Flow[Order, string] {
 // OrTell gives a flow's body what OnFailure was in v0.2: one place for the
 // failure of any call in it. The run still ends as failed.
 func OrTell[In any](s *Shop, body func(workflow.Ctx, In) (string, error)) func(workflow.Ctx, In) (string, error) {
-	tell := Step[string, string]{name: "shop.tell-desk", run: func(ctx context.Context, text string) (string, error) {
-		return s.Mail(ctx, "desk@example.com", text)
+	tell := Step[string, string]{name: "shop.tell-desk", keyed: true, run: func(ctx context.Context, text string) (string, error) {
+		key, _ := workflow.CallKey(ctx)
+		return s.Mail(ctx, key, "desk@example.com", text)
 	}}
 	return func(ctx workflow.Ctx, in In) (string, error) {
 		out, err := body(ctx, in)
@@ -109,8 +112,9 @@ func Refund(s *Shop) workflow.Flow[RefundRequest, string] {
 		key, _ := workflow.CallKey(ctx)
 		return s.PayBack(ctx, key, r.Cents)
 	}}
-	tell := Step[string, string]{name: "shop.tell-desk", run: func(ctx context.Context, text string) (string, error) {
-		return s.Mail(ctx, "desk@example.com", text)
+	tell := Step[string, string]{name: "shop.tell-desk", keyed: true, run: func(ctx context.Context, text string) (string, error) {
+		key, _ := workflow.CallKey(ctx)
+		return s.Mail(ctx, key, "desk@example.com", text)
 	}}
 	return workflow.Define("refund", func(ctx workflow.Ctx, r RefundRequest) (string, error) {
 		d, err := workflow.Wait(ctx, "approval", Decided, workflow.Timeout(72*time.Hour))

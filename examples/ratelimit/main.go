@@ -30,6 +30,7 @@ type Upstream struct {
 }
 
 func (*Upstream) Name() string { return "products.push" }
+func (*Upstream) Keyed() bool  { return true }
 
 // snippet:inside
 // Run implements workflow.Action. Every try asks the bucket first.
@@ -39,12 +40,14 @@ func (u *Upstream) Run(ctx context.Context, product string) (string, error) {
 			return "", err // not now: the call comes back when there is room
 		}
 	}
-	return u.push(product)
+	key, _ := workflow.CallKey(ctx)
+	return u.push(key, product)
 }
 
 // snippet:end
 
-func (u *Upstream) push(product string) (string, error) {
+// push stands for the request, whose key a real upstream remembers.
+func (u *Upstream) push(_, product string) (string, error) {
 	at := u.clk.Now().Sub(u.begin)
 	if u.busy > 0 {
 		u.busy--

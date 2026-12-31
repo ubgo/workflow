@@ -17,11 +17,29 @@ import (
 	"github.com/ubgo/workflow/clock"
 )
 
-func remind(w io.Writer, clk clock.Clock) workflow.Flow[map[string]int, string] {
-	send := func(_ context.Context, mail string) (string, error) {
-		_, err := fmt.Fprintln(w, mail)
-		return mail, err
-	}
+// Mail sends a letter.
+type Mail struct{ w io.Writer }
+
+// Name implements workflow.Action.
+func (Mail) Name() string { return "mail.send" }
+
+// Keyed implements workflow.Keyed.
+func (Mail) Keyed() bool { return true }
+
+// Run implements workflow.Action.
+func (m Mail) Run(ctx context.Context, text string) (string, error) {
+	key, _ := workflow.CallKey(ctx)
+	return m.post(key, text)
+}
+
+// post stands for the request to the mail server, which sends one letter for
+// each key.
+func (m Mail) post(_, text string) (string, error) {
+	_, err := fmt.Fprintln(m.w, text)
+	return "sent", err
+}
+
+func remind(mail Mail, clk clock.Clock) workflow.Flow[map[string]int, string] {
 	// snippet:flow
 	return workflow.Define("remind", func(ctx workflow.Ctx, bills map[string]int) (string, error) {
 		day, err := workflow.Run(ctx, "day", func(context.Context) (string, error) {
@@ -34,10 +52,7 @@ func remind(w io.Writer, clk clock.Clock) workflow.Flow[map[string]int, string] 
 			return "not on a Friday", nil
 		}
 		for _, who := range slices.Sorted(maps.Keys(bills)) {
-			_, err := workflow.Run(ctx, "mail-"+who, func(ctx context.Context) (string, error) {
-				return send(ctx, fmt.Sprintf("%s: please pay %d EUR", who, bills[who]))
-			})
-			if err != nil {
+			if _, err := workflow.Do(ctx, "mail", mail, fmt.Sprintf("%s: please pay %d EUR", who, bills[who])); err != nil {
 				return "", err
 			}
 			if err := workflow.Sleep(ctx, "pause", time.Hour); err != nil {
@@ -51,7 +66,7 @@ func remind(w io.Writer, clk clock.Clock) workflow.Flow[map[string]int, string] 
 
 func run(ctx context.Context, w io.Writer) error {
 	clk := clock.NewFake(time.Date(2027, 1, 4, 9, 0, 0, 0, time.UTC))
-	out, err := workflow.RunInline(ctx, remind(w, clk), map[string]int{"bob": 15, "alice": 40}, workflow.Clock(clk))
+	out, err := workflow.RunInline(ctx, remind(Mail{w}, clk), map[string]int{"bob": 15, "alice": 40}, workflow.Clock(clk))
 	fmt.Fprintln(w, out)
 	return err
 }

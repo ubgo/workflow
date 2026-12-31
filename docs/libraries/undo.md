@@ -20,23 +20,22 @@ func (Card) Keyed() bool  { return true } // the bank gets workflow.CallKey
 
 // Run implements workflow.Action. It returns the bank's receipt.
 func (Card) Run(ctx context.Context, t Trip) (string, error) {
-	fmt.Fprintf(out, "bank: took %d EUR\n", t.Euros)
-	return "receipt-" + t.ID, nil
+	key, _ := workflow.CallKey(ctx)
+	return "receipt-" + t.ID, request(key, "bank: took %d EUR\n", t.Euros)
 }
 
 // CanUndo and Undo make it an undo.Undoer.
 func (Card) CanUndo() bool { return true }
 
 func (Card) Undo(ctx context.Context, t Trip, receipt string) error {
-	// A real one sends workflow.CallKey(ctx) along: an undo may run twice.
-	fmt.Fprintf(out, "bank: gave back %d EUR of %s\n", t.Euros, receipt)
-	return nil
+	key, _ := workflow.CallKey(ctx) // the undo's own key: it may run twice too
+	return request(key, "bank: gave back %d EUR of %s\n", t.Euros, receipt)
 }
 ```
 
 `Undo` gets the input of the call and its saved result, here the bank's receipt. `CanUndo` lets an action say no, for example when the settings for refunds are missing.
 
-`Undo` may run twice, after a crash. Send [`workflow.CallKey`](https://pkg.go.dev/github.com/ubgo/workflow#CallKey) along, just as in `Run`.
+Both may run twice, after a crash. So both send [`workflow.CallKey`](https://pkg.go.dev/github.com/ubgo/workflow#CallKey) to the bank, and an undo has a key of its own. (`request` prints in place of a real request.)
 
 ## Look first
 

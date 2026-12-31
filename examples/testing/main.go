@@ -34,13 +34,18 @@ type Bill struct {
 // Service is an action whose work is a function, so a test brings its own.
 type Service[In any] struct {
 	name string
-	do   func(ctx context.Context, in In) (string, error)
+	do   func(ctx context.Context, key string, in In) (string, error)
 }
 
-func (s Service[In]) Name() string                                   { return s.name }
-func (s Service[In]) Run(ctx context.Context, in In) (string, error) { return s.do(ctx, in) }
+func (s Service[In]) Name() string { return s.name }
 
-// Keyed says that both services send workflow.CallKey to their provider.
+// Run gives do the key to send to its provider.
+func (s Service[In]) Run(ctx context.Context, in In) (string, error) {
+	key, _ := workflow.CallKey(ctx)
+	return s.do(ctx, key, in)
+}
+
+// Keyed says that do sends the key.
 func (s Service[In]) Keyed() bool { return true }
 
 // snippet:end
@@ -98,11 +103,11 @@ func Remind(mail Service[Letter]) workflow.Flow[string, int] {
 // snippet:end
 
 func run(ctx context.Context, w io.Writer) error {
-	mail := Service[Letter]{"mail.send", func(_ context.Context, l Letter) (string, error) {
+	mail := Service[Letter]{"mail.send", func(_ context.Context, _ string, l Letter) (string, error) {
 		fmt.Fprintf(w, "mail to %s: %s\n", l.To, l.Template)
 		return "sent", nil
 	}}
-	charge := Service[Bill]{"payments.charge", func(_ context.Context, b Bill) (string, error) {
+	charge := Service[Bill]{"payments.charge", func(_ context.Context, _ string, b Bill) (string, error) {
 		fmt.Fprintf(w, "charge %d cents for signup %s\n", b.Cents, b.Signup)
 		return "ch_" + b.Signup, nil
 	}}

@@ -37,15 +37,24 @@ var out io.Writer = os.Stdout
 
 var crash = flag.Bool("crash", false, "die while the courier books")
 
+// request stands for a request to a provider. A real provider remembers the key,
+// and does nothing at a second request with it.
+func request(_, format string, args ...any) error {
+	_, err := fmt.Fprintf(out, format, args...)
+	return err
+}
+
 // snippet:charge
 // Charge takes the money of an order.
 type Charge struct{}
 
 func (Charge) Name() string { return "payments.charge" }
+func (Charge) Keyed() bool  { return true } // Run sends its CallKey
 
 func (Charge) Run(ctx context.Context, o Order) (string, error) {
-	fmt.Fprintf(out, "payments: charged %d cents for order %s\n", o.Cents, o.ID)
-	return "ch_" + o.ID, nil
+	key, _ := workflow.CallKey(ctx)
+	err := request(key, "payments: charged %d cents for order %s\n", o.Cents, o.ID)
+	return "ch_" + o.ID, err
 }
 
 // snippet:end
@@ -55,14 +64,16 @@ func (Charge) Run(ctx context.Context, o Order) (string, error) {
 type Book struct{}
 
 func (Book) Name() string { return "courier.book" }
+func (Book) Keyed() bool  { return true }
 
 func (Book) Run(ctx context.Context, o Order) (string, error) {
 	if *crash {
 		fmt.Fprintln(out, "courier: the power goes out")
 		os.Exit(1)
 	}
-	fmt.Fprintf(out, "courier: booked for order %s\n", o.ID)
-	return "label_" + o.ID, nil
+	key, _ := workflow.CallKey(ctx)
+	err := request(key, "courier: booked for order %s\n", o.ID)
+	return "label_" + o.ID, err
 }
 
 // snippet:end

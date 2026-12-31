@@ -25,14 +25,14 @@ type desk struct {
 }
 
 func (d *desk) mail() Service[Letter] {
-	return Service[Letter]{"mail.send", func(_ context.Context, l Letter) (string, error) {
+	return Service[Letter]{"mail.send", func(_ context.Context, _ string, l Letter) (string, error) {
 		d.did = append(d.did, "mail "+l.Template)
 		return "sent", nil
 	}}
 }
 
 func (d *desk) trial() workflow.Flow[Signup, string] {
-	charge := Service[Bill]{"payments.charge", func(_ context.Context, b Bill) (string, error) {
+	charge := Service[Bill]{"payments.charge", func(_ context.Context, _ string, b Bill) (string, error) {
 		d.did = append(d.did, fmt.Sprint("charge ", b.Cents))
 		return "ch_" + b.Signup, d.refuses
 	}}
@@ -179,7 +179,7 @@ func TestTrialSurvivesAKill(t *testing.T) {
 	}
 
 	ctx, cut := context.WithCancel(t.Context())
-	dies := Service[Bill]{"payments.charge", func(ctx context.Context, _ Bill) (string, error) {
+	dies := Service[Bill]{"payments.charge", func(ctx context.Context, _ string, _ Bill) (string, error) {
 		cut()                // nobody will hear the answer of this call
 		return "", ctx.Err() // so it returns no result
 	}}

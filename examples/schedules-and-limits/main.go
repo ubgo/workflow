@@ -23,16 +23,30 @@ import (
 	"github.com/ubgo/workflow/memory"
 )
 
-// paper collects lines from several runs at once.
+// paper is an action that writes a line, for several runs at once. It writes the
+// line of a key once.
 type paper struct {
 	mu    sync.Mutex
+	known map[string]bool
 	lines []string
 }
 
-func (p *paper) add(line string) {
+// Name implements workflow.Action.
+func (*paper) Name() string { return "paper.write" }
+
+// Keyed implements workflow.Keyed.
+func (*paper) Keyed() bool { return true }
+
+// Run implements workflow.Action.
+func (p *paper) Run(ctx context.Context, line string) (string, error) {
+	key, _ := workflow.CallKey(ctx)
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.lines = append(p.lines, line)
+	if !p.known[key] {
+		p.known[key] = true
+		p.lines = append(p.lines, line)
+	}
+	return line, nil
 }
 
 // show prints the lines in a fixed order: runs that go on at once end in any.
@@ -61,7 +75,7 @@ type town struct {
 func newTown(w io.Writer, at time.Time, opts ...engine.WorkerOption) *town {
 	clk := clock.NewFake(at)
 	eng := engine.New(memory.New(memory.WithClock(clk)), engine.Clock(clk), engine.Logger(nil))
-	return &town{w: w, clk: clk, eng: eng, worker: eng.Worker(opts...), paper: &paper{}}
+	return &town{w: w, clk: clk, eng: eng, worker: eng.Worker(opts...), paper: &paper{known: map[string]bool{}}}
 }
 
 // work runs the worker while fn does.
@@ -103,10 +117,7 @@ var nightly = cron.Spec{Expr: "30 2 * * *", Loc: berlin}
 func report(p *paper) workflow.Flow[string, string] {
 	return workflow.Define("report", func(ctx workflow.Ctx, what string) (string, error) {
 		day := workflow.Info(ctx).Tick.In(berlin).Format(time.DateOnly)
-		return workflow.Run(ctx, "write", func(context.Context) (string, error) {
-			p.add(what + ": report for " + day)
-			return day, nil
-		})
+		return workflow.Do(ctx, "write", p, what+": report for "+day)
 	})
 }
 
@@ -164,7 +175,7 @@ func overlap(ctx context.Context, w io.Writer) error {
 	t := newTown(w, friday)
 	stock := workflow.Define("stock", func(ctx workflow.Ctx, _ string) (string, error) {
 		at := workflow.Info(ctx).Tick.Format("15:04")
-		if _, err := workflow.Run(ctx, "ask", func(context.Context) (string, error) { t.paper.add("count, please, " + at); return at, nil }); err != nil {
+		if _, err := workflow.Do(ctx, "ask", t.paper, "count, please, "+at); err != nil {
 			return "", err
 		}
 		_, err := workflow.Wait(ctx, "counted", Counted)
@@ -251,10 +262,7 @@ var Yes = workflow.NewSignal[string]("yes")
 func limits(ctx context.Context, w io.Writer) error {
 	body := func(p *paper, name string) func(workflow.Ctx, Payout) (string, error) {
 		return func(ctx workflow.Ctx, in Payout) (string, error) {
-			if _, err := workflow.Run(ctx, "ask", func(context.Context) (string, error) {
-				p.add(fmt.Sprintf("%s: %s %d asks", name, in.Seller, in.N))
-				return "", nil
-			}); err != nil {
+			if _, err := workflow.Do(ctx, "ask", p, fmt.Sprintf("%s: %s %d asks", name, in.Seller, in.N)); err != nil {
 				return "", err
 			}
 			_, err := workflow.Wait(ctx, "yes", Yes)
@@ -336,7 +344,7 @@ func plans(ctx context.Context, w io.Writer) error {
 	// snippet:end
 	t := newTown(w, friday, byPlan)
 	job := workflow.Define("export", func(ctx workflow.Ctx, shop string) (string, error) {
-		if _, err := workflow.Run(ctx, "begin", func(context.Context) (string, error) { t.paper.add(shop + " exports"); return "", nil }); err != nil {
+		if _, err := workflow.Do(ctx, "begin", t.paper, shop+" exports"); err != nil {
 			return "", err
 		}
 		return "", workflow.Sleep(ctx, "long", time.Hour)

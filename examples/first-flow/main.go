@@ -35,13 +35,22 @@ type Payment struct {
 type Pay struct{}
 
 func (Pay) Name() string { return "bank.pay" }
+func (Pay) Keyed() bool  { return true } // Run sends its CallKey
 
 func (Pay) Run(ctx context.Context, p Payment) (string, error) {
-	fmt.Fprintf(out, "bank: paid %d EUR to %s\n", p.Euros, p.To)
-	return "tx_" + p.Report, nil
+	key, _ := workflow.CallKey(ctx)
+	err := request(key, "bank: paid %d EUR to %s\n", p.Euros, p.To)
+	return "tx_" + p.Report, err
 }
 
 // snippet:end
+
+// request stands for a request to the bank or the mail server. A real one
+// remembers the key, and does nothing at a second request with it.
+func request(_, format string, args ...any) error {
+	_, err := fmt.Fprintf(out, format, args...)
+	return err
+}
 
 // Mail sends a mail.
 type Mail struct{}
@@ -52,10 +61,11 @@ type Letter struct {
 }
 
 func (Mail) Name() string { return "mail.send" }
+func (Mail) Keyed() bool  { return true }
 
 func (Mail) Run(ctx context.Context, l Letter) (bool, error) {
-	fmt.Fprintf(out, "mail to %s: %s\n", l.To, l.Text)
-	return true, nil
+	key, _ := workflow.CallKey(ctx)
+	return true, request(key, "mail to %s: %s\n", l.To, l.Text)
 }
 
 // snippet:signal

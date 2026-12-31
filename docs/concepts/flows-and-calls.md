@@ -51,9 +51,13 @@ func Checkout(w io.Writer, bank *Bank, courier *Courier) workflow.Flow[Order, st
 		if err != nil {
 			return "", err
 		}
-		label, err := workflow.Run(ctx, "label", func(ctx context.Context) (string, error) {
-			return courier.Book(ctx, o.ID)
-		})
+		day, err := workflow.Run(ctx, "day", func(ctx context.Context) (string, error) {
+			return courier.NextDay(ctx)
+		}, workflow.ReadOnly())
+		if err != nil {
+			return "", err
+		}
+		label, err := workflow.Do(ctx, "label", Book{courier}, Parcel{Order: o.ID, Day: day})
 		if err != nil {
 			return "", err
 		}
@@ -69,7 +73,7 @@ There are two calls for work:
 
 The first argument after `ctx` is the call's **id**. It names this place in the code: 1 to 128 letters, digits and `._-:@+=`, with no spaces. The name of a flow follows the same rule.
 
-The courier above is a `Run` only to show both forms. Because booking has an effect, a real one is better as a `Do`.
+Above, the charge and the booking are a `Do`. Asking for the next day with a free van changes nothing, so it is a `Run`.
 
 ## Write an action
 
@@ -113,9 +117,11 @@ func (Rate) ReadOnly() bool                                       { return true 
 type Mail struct{ w io.Writer }
 
 func (Mail) Name() string    { return "mail.send" }
+func (Mail) Keyed() bool     { return true }
 func (Mail) CanDryRun() bool { return true }
 func (m Mail) Run(ctx context.Context, to string) (string, error) {
-	fmt.Fprintln(m.w, "mail sent to", to)
+	key, _ := workflow.CallKey(ctx)
+	fmt.Fprintln(m.w, "mail sent to", to, "with key", key)
 	return "sent", nil
 }
 func (m Mail) DryRun(ctx context.Context, to string) (string, error) {
@@ -160,12 +166,14 @@ fmt.Fprintln(w, "charges made:", bank.made)
 the function starts at the top
   saved charge#0 running
   saved charge#0 done
+  saved day#0 running
+  saved day#0 done
   saved label#0 running
 stopped: context canceled
 the function starts at the top
   saved label#0 running
   saved label#0 done
-done: ch_1, label for o-17 <nil>
+done: ch_1, label for o-17 on monday <nil>
 charges made: 1
 ```
 
@@ -232,7 +240,9 @@ timing := workflow.Hook(workflow.Hooks{
 ```text
 try starts: charge#0 payments.charge
 try ended: charge#0 error: <nil>
-try starts: label#0 
+try starts: day#0 
+try ended: day#0 error: <nil>
+try starts: label#0 courier.book
 try ended: label#0 error: <nil>
 ```
 

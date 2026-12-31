@@ -43,9 +43,13 @@ func Checkout(w io.Writer, bank *Bank, courier *Courier) workflow.Flow[Order, st
 		if err != nil {
 			return "", err
 		}
-		label, err := workflow.Run(ctx, "label", func(ctx context.Context) (string, error) {
-			return courier.Book(ctx, o.ID)
-		})
+		day, err := workflow.Run(ctx, "day", func(ctx context.Context) (string, error) {
+			return courier.NextDay(ctx)
+		}, workflow.ReadOnly())
+		if err != nil {
+			return "", err
+		}
+		label, err := workflow.Do(ctx, "label", Book{courier}, Parcel{Order: o.ID, Day: day})
 		if err != nil {
 			return "", err
 		}
@@ -69,6 +73,27 @@ func (Charge) Keyed() bool { return true }
 
 // snippet:end
 
+// Parcel is what the courier is asked to fetch, and when.
+type Parcel struct {
+	Order string `json:"order"`
+	Day   string `json:"day"`
+}
+
+// Book books the courier.
+type Book struct{ courier *Courier }
+
+// Name implements workflow.Action.
+func (Book) Name() string { return "courier.book" }
+
+// Keyed implements workflow.Keyed.
+func (Book) Keyed() bool { return true }
+
+// Run implements workflow.Action.
+func (b Book) Run(ctx context.Context, p Parcel) (string, error) {
+	key, _ := workflow.CallKey(ctx)
+	return b.courier.Book(ctx, key, p)
+}
+
 // snippet:optional
 // Rate only reads, so a rehearsal runs it for real.
 type Rate struct{}
@@ -81,9 +106,11 @@ func (Rate) ReadOnly() bool                                       { return true 
 type Mail struct{ w io.Writer }
 
 func (Mail) Name() string    { return "mail.send" }
+func (Mail) Keyed() bool     { return true }
 func (Mail) CanDryRun() bool { return true }
 func (m Mail) Run(ctx context.Context, to string) (string, error) {
-	fmt.Fprintln(m.w, "mail sent to", to)
+	key, _ := workflow.CallKey(ctx)
+	fmt.Fprintln(m.w, "mail sent to", to, "with key", key)
 	return "sent", nil
 }
 func (m Mail) DryRun(ctx context.Context, to string) (string, error) {
@@ -93,7 +120,7 @@ func (m Mail) DryRun(ctx context.Context, to string) (string, error) {
 
 // snippet:end
 
-// Careless is Charge without the key.
+// Careless is Charge without the key, to show what goes wrong. Do not copy it.
 type Careless struct{ bank *Bank }
 
 func (Careless) Name() string { return "payments.careless" }
@@ -132,14 +159,18 @@ type Courier struct {
 	stop func() // called once, in place of a booking
 }
 
-// Book returns the parcel's label.
-func (c *Courier) Book(ctx context.Context, order string) (string, error) {
+// NextDay is the next day with a free van.
+func (c *Courier) NextDay(context.Context) (string, error) { return "monday", nil }
+
+// Book returns the parcel's label. A real one remembers the key, and books a
+// parcel once.
+func (c *Courier) Book(ctx context.Context, _ string, p Parcel) (string, error) {
 	if stop := c.stop; stop != nil {
 		c.stop = nil
 		stop()
 		return "", ctx.Err()
 	}
-	return "label for " + order, nil
+	return "label for " + p.Order + " on " + p.Day, nil
 }
 
 func run(ctx context.Context, w io.Writer) error {

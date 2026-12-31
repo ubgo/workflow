@@ -35,9 +35,13 @@ func (*Courier) Name() string { return "courier.book" }
 func (*Courier) Keyed() bool { return true }
 
 // Run implements workflow.Action.
-func (c *Courier) Run(_ context.Context, order string) (string, error) {
-	return "label for " + order, c.down
+func (c *Courier) Run(ctx context.Context, order string) (string, error) {
+	key, _ := workflow.CallKey(ctx)
+	return c.request(key, order)
 }
+
+// request stands for the request to the courier, which books once for each key.
+func (c *Courier) request(_, order string) (string, error) { return "label for " + order, c.down }
 
 // Pay takes the money for one order.
 func Pay(charge workflow.Action[ChargeInput, string], opts ...workflow.CallOption) workflow.Flow[Order, string] {

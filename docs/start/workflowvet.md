@@ -20,10 +20,7 @@ var Remind = workflow.Define("remind", func(ctx workflow.Ctx, bills map[string]i
 		return "not on a Friday", nil
 	}
 	for who, euros := range bills {
-		_, err := workflow.Run(ctx, "mail-"+who, func(ctx context.Context) (string, error) {
-			return send(ctx, fmt.Sprintf("%s: please pay %d EUR", who, euros))
-		})
-		if err != nil {
+		if _, err := workflow.Do(ctx, "mail", mail, fmt.Sprintf("%s: please pay %d EUR", who, euros)); err != nil {
 			return "", err
 		}
 		if err := workflow.Sleep(ctx, "pause", time.Hour); err != nil {
@@ -38,9 +35,9 @@ And this is what the tool says, after the path of the file:
 
 <!-- snippet: examples/workflowvet/testdata/friday.txt -->
 ```text
-friday/main.go:16:8: advice: a side effect in a defer runs every time the run pauses: make it a saved call, which runs once
-friday/main.go:17:5: advice: a flow body reads the time (time.Now), which differs on its next pass: read it inside workflow.Run
-friday/main.go:20:2: advice: saved calls made while ranging over a map come in another order on the next pass: sort the keys first
+friday/main.go:30:8: advice: a side effect in a defer runs every time the run pauses: make it a saved call, which runs once
+friday/main.go:31:5: advice: a flow body reads the time (time.Now), which differs on its next pass: read it inside workflow.Run
+friday/main.go:34:2: advice: saved calls made while ranging over a map come in another order on the next pass: sort the keys first
 ```
 
 Each line names the place, what goes wrong there, and what to write instead. Bob puts the question about the day into a saved call, sorts the names, and drops the `defer`:
@@ -58,10 +55,7 @@ return workflow.Define("remind", func(ctx workflow.Ctx, bills map[string]int) (s
 		return "not on a Friday", nil
 	}
 	for _, who := range slices.Sorted(maps.Keys(bills)) {
-		_, err := workflow.Run(ctx, "mail-"+who, func(ctx context.Context) (string, error) {
-			return send(ctx, fmt.Sprintf("%s: please pay %d EUR", who, bills[who]))
-		})
-		if err != nil {
+		if _, err := workflow.Do(ctx, "mail", mail, fmt.Sprintf("%s: please pay %d EUR", who, bills[who])); err != nil {
 			return "", err
 		}
 		if err := workflow.Sleep(ctx, "pause", time.Hour); err != nil {
@@ -72,7 +66,7 @@ return workflow.Define("remind", func(ctx workflow.Ctx, bills map[string]int) (s
 })
 ```
 
-Now the tool is silent. Why each of these matters is on the page [Decide only on what is saved](../concepts/determinism.md).
+The mail is an action, and it sends its [CallKey](../concepts/flows-and-calls.md#callkey-why-a-call-can-run-twice): a crash at the wrong moment does not write to Alice twice. Now the tool is silent. Why each of these matters is on the page [Decide only on what is saved](../concepts/determinism.md).
 
 ## Advice
 
@@ -108,8 +102,8 @@ var Order = workflow.Define("order", func(ctx workflow.Ctx, id uuid.NullUUID) (s
 
 <!-- snippet: examples/workflowvet/testdata/errors.txt -->
 ```text
-errors/main.go:25:50: the input holds github.com/google/uuid.NullUUID, which another module declares: an upgrade that adds a field to it stops every waiting run: copy it into a type of your own, or accept it with //workflowvet:frozen
-errors/main.go:28:15: nobody waits on this Spawn's group, so its children are cancelled when the flow ends: add workflow.Detach(), wait on Done, or accept it with //workflowvet:cancel-at-close
+errors/main.go:32:50: the input holds github.com/google/uuid.NullUUID, which another module declares: an upgrade that adds a field to it stops every waiting run: copy it into a type of your own, or accept it with //workflowvet:frozen
+errors/main.go:35:15: nobody waits on this Spawn's group, so its children are cancelled when the flow ends: add workflow.Detach(), wait on Done, or accept it with //workflowvet:cancel-at-close
 ```
 
 - **A call whose input has a type of somebody else's module.** The input of a saved call must stay the same. If that module adds a field in its next version, every waiting run stops. Copy the fields you need into a type of your own.

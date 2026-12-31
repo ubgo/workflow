@@ -29,10 +29,18 @@ type step string
 
 func (s step) Name() string { return string(s) }
 
+// Keyed implements workflow.Keyed.
+func (step) Keyed() bool { return true }
+
 // Run implements workflow.Action.
-func (s step) Run(_ context.Context, account string) (string, error) {
-	return string(s) + " " + account, nil
+func (s step) Run(ctx context.Context, account string) (string, error) {
+	key, _ := workflow.CallKey(ctx)
+	return s.request(key, account)
 }
+
+// request stands for the request that writes, sends or files the report, once
+// for each key.
+func (s step) request(_, account string) (string, error) { return string(s) + " " + account, nil }
 
 func reportV1(ctx workflow.Ctx, account string) (string, error) {
 	if _, err := workflow.Do(ctx, "write", step("write"), account); err != nil {

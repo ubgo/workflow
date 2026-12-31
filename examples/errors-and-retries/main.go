@@ -44,7 +44,14 @@ func (Charge) Name() string { return "payments.charge" }
 func (Charge) Keyed() bool { return true }
 
 // Run implements workflow.Action.
-func (c Charge) Run(_ context.Context, _ Payment) (string, error) {
+func (c Charge) Run(ctx context.Context, p Payment) (string, error) {
+	key, _ := workflow.CallKey(ctx)
+	return c.request(key, p)
+}
+
+// request stands for the request to the provider, which takes the money once
+// for each key.
+func (c Charge) request(_ string, _ Payment) (string, error) {
 	at := c.clk.Now().Sub(c.start)
 	if len(*c.answers) > 0 {
 		err := (*c.answers)[0]

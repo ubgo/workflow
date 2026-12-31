@@ -70,21 +70,28 @@ func (*Bank) Name() string { return "bank.charge" }
 func (*Bank) CanUndo() bool { return true }
 
 // Run implements workflow.Action.
-func (b *Bank) Run(_ context.Context, o Order) (string, error) {
-	b.did.add("bank: took %d EUR for %s", o.Euros, o.ID)
+func (b *Bank) Run(ctx context.Context, o Order) (string, error) {
+	key, _ := workflow.CallKey(ctx)
+	b.request(key, "took %d EUR for %s", o.Euros, o.ID)
 	return "paid-" + o.ID, nil
 }
+
+// request stands for a request to the bank, which does the work of a key once.
+func (b *Bank) request(_, format string, args ...any) { b.did.add("bank: "+format, args...) }
 
 // Keyed implements workflow.Keyed: the bank knows a key it has seen.
 func (*Bank) Keyed() bool { return true }
 
 // Undo gives the money back.
-func (b *Bank) Undo(_ context.Context, o Order, _ string) error {
-	b.did.add("bank: gave %d EUR back for %s", o.Euros, o.ID)
+func (b *Bank) Undo(ctx context.Context, o Order, _ string) error {
+	key, _ := workflow.CallKey(ctx)
+	b.request(key, "gave %d EUR back for %s", o.Euros, o.ID)
 	return nil
 }
 
-// Courier brings parcels, when it has a driver.
+// Courier brings parcels, when it has a driver. It takes no key, so before a
+// second try somebody must ask it what became of the first. An action for a
+// provider that takes keys sends workflow.CallKey, as Bank does.
 type Courier struct {
 	did  *did
 	down bool

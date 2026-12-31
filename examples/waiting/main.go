@@ -220,7 +220,13 @@ type chargeCard struct{ made *int }
 
 func (chargeCard) Name() string { return "card.charge" }
 func (chargeCard) Keyed() bool  { return true }
-func (c chargeCard) Run(_ context.Context, p Plan) (string, error) {
+func (c chargeCard) Run(ctx context.Context, p Plan) (string, error) {
+	key, _ := workflow.CallKey(ctx)
+	return c.request(key, p)
+}
+
+// request stands for the request, whose key a real provider remembers.
+func (c chargeCard) request(_ string, p Plan) (string, error) {
 	*c.made++
 	return fmt.Sprintf("ch_%d", p.Month), nil
 }

@@ -28,11 +28,16 @@ type bank struct{ name string }
 
 func (b bank) Name() string { return b.name }
 func (bank) Keyed() bool    { return true }
-func (b bank) Run(_ context.Context, o Order) (string, error) {
-	return b.name + " " + o.ID, nil
+func (b bank) Run(ctx context.Context, o Order) (string, error) {
+	key, _ := workflow.CallKey(ctx)
+	return b.request(key, o)
 }
 
-// courier has no key: nobody there would notice a second request.
+// request stands for the request to the bank.
+func (b bank) request(_ string, o Order) (string, error) { return b.name + " " + o.ID, nil }
+
+// courier takes no key: nobody there would notice a second request, and the page
+// warns before a reset. Send workflow.CallKey wherever the provider takes one.
 type courier struct{}
 
 func (courier) Name() string { return "courier.book" }

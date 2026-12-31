@@ -52,14 +52,16 @@ type Payment struct {
 type Pay struct{}
 
 func (Pay) Name() string { return "bank.pay" }
+func (Pay) Keyed() bool  { return true } // Run sends its CallKey
 
 func (Pay) Run(ctx context.Context, p Payment) (string, error) {
-	fmt.Fprintf(out, "bank: paid %d EUR to %s\n", p.Euros, p.To)
-	return "tx_" + p.Report, nil
+	key, _ := workflow.CallKey(ctx)
+	err := request(key, "bank: paid %d EUR to %s\n", p.Euros, p.To)
+	return "tx_" + p.Report, err
 }
 ```
 
-[`workflow.Do`](https://pkg.go.dev/github.com/ubgo/workflow#Do) runs an action as a saved call. The compiler checks that the input fits: give `Pay` a `Report` and the program does not build.
+[`workflow.Do`](https://pkg.go.dev/github.com/ubgo/workflow#Do) runs an action as a saved call. A call can run twice, when the process dies before the result is saved. So `Pay` sends its [`CallKey`](https://pkg.go.dev/github.com/ubgo/workflow#CallKey), which is the same each time, and the bank pays once. `Keyed` says that it does. (`request` prints in place of a real request.) The compiler checks that the input fits: give `Pay` a `Report` and the program does not build.
 
 ## Run
 

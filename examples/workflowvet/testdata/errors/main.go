@@ -13,8 +13,15 @@ import (
 type Card struct{}
 
 func (Card) Name() string { return "card.charge" }
+func (Card) Keyed() bool  { return true }
 
-func (Card) Run(_ context.Context, id uuid.NullUUID) (string, error) { return id.UUID.String(), nil }
+func (Card) Run(ctx context.Context, id uuid.NullUUID) (string, error) {
+	key, _ := workflow.CallKey(ctx)
+	return charge(key, id.UUID.String())
+}
+
+// charge stands for the request to the bank.
+func charge(_, id string) (string, error) { return id, nil }
 
 var Parcel = workflow.Define("parcel", func(ctx workflow.Ctx, id string) (string, error) {
 	return workflow.Run(ctx, "pack", func(context.Context) (string, error) { return id, nil })

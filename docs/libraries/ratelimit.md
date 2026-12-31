@@ -72,7 +72,8 @@ func (u *Upstream) Run(ctx context.Context, product string) (string, error) {
 			return "", err // not now: the call comes back when there is room
 		}
 	}
-	return u.push(product)
+	key, _ := workflow.CallKey(ctx)
+	return u.push(key, product)
 }
 ```
 

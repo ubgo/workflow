@@ -127,21 +127,21 @@ Never start a goroutine that makes calls. Use [workflow.Go](https://pkg.go.dev/g
 label := workflow.Go(ctx, func(ctx workflow.Ctx) (string, error) { // its own ctx
 	return workflow.Do(ctx, "van", van, p)
 })
-invoice := workflow.Go(ctx, func(ctx workflow.Ctx) (string, error) {
-	return workflow.Run(ctx, "invoice", func(context.Context) (string, error) { return "invoice " + p.ID, nil })
+weight := workflow.Go(ctx, func(ctx workflow.Ctx) (string, error) {
+	return workflow.Run(ctx, "weight", func(context.Context) (string, error) { return "2 kg", nil }) // ask the scales
 })
 a, err := label.Get(ctx)
 if err != nil {
 	return "", err
 }
-b, err := invoice.Get(ctx)
+b, err := weight.Get(ctx)
 if err != nil {
 	return "", err
 }
 ```
 
 ```text
-  van p-3, invoice p-3 <nil>
+  van p-3, 2 kg <nil>
 ```
 
 A branch may use `Do`, `Run` and `Event`. An id inside a branch must be unique in the flow. Work that waits, such as a sleep or a signal, belongs in a [child run](children.md).

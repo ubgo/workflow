@@ -44,9 +44,17 @@ func Remind(mail workflow.Action[string, string]) workflow.Flow[Trial, string] {
 type Mail struct{ w io.Writer }
 
 func (Mail) Name() string { return "mail.send" }
+func (Mail) Keyed() bool  { return true }
 
 // Run implements workflow.Action.
 func (m Mail) Run(ctx context.Context, text string) (string, error) {
+	key, _ := workflow.CallKey(ctx)
+	return m.post(key, text)
+}
+
+// post stands for the request to the mail server, which sends one letter for
+// each key.
+func (m Mail) post(_, text string) (string, error) {
 	fmt.Fprintln(m.w, "  mail:", text)
 	return "sent", nil
 }

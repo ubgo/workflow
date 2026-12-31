@@ -122,14 +122,14 @@ func both(bike, van Send) workflow.Flow[Parcel, string] {
 		label := workflow.Go(ctx, func(ctx workflow.Ctx) (string, error) { // its own ctx
 			return workflow.Do(ctx, "van", van, p)
 		})
-		invoice := workflow.Go(ctx, func(ctx workflow.Ctx) (string, error) {
-			return workflow.Run(ctx, "invoice", func(context.Context) (string, error) { return "invoice " + p.ID, nil })
+		weight := workflow.Go(ctx, func(ctx workflow.Ctx) (string, error) {
+			return workflow.Run(ctx, "weight", func(context.Context) (string, error) { return "2 kg", nil }) // ask the scales
 		})
 		a, err := label.Get(ctx)
 		if err != nil {
 			return "", err
 		}
-		b, err := invoice.Get(ctx)
+		b, err := weight.Get(ctx)
 		if err != nil {
 			return "", err
 		}

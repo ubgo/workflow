@@ -35,6 +35,8 @@ func sourceFromCtx(ctx context.Context, req workflow.StartRequest, next func(con
 
 // snippet:end
 
+// refund has no worker in this program, so nobody is paid. A real body pays with a
+// workflow.Do, whose action sends workflow.CallKey to the bank.
 var refund = workflow.Define("refund", func(ctx workflow.Ctx, order string) (string, error) {
 	return "refunded " + order, nil
 })

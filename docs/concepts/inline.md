@@ -122,7 +122,8 @@ Cancelling the `ctx` you gave to `RunInline` stops the run too, and it can go on
 
 <!-- snippet: examples/inline/main.go#step -->
 ```go
-// Step is one action of the release. It can rehearse itself.
+// Step is one action of the release. It can rehearse itself. It needs no
+// workflow.CallKey: to build or to switch to a version twice does no harm.
 type Step struct {
 	name string
 	out  io.Writer

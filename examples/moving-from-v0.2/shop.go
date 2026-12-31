@@ -15,8 +15,8 @@ type Shop struct {
 	seen map[string]string
 }
 
-func (s *Shop) Mail(_ context.Context, to, text string) (string, error) {
-	return s.work("mail", "mail to "+to+": "+text, "sent")
+func (s *Shop) Mail(_ context.Context, key, to, text string) (string, error) {
+	return s.once(key, "mail", "mail to "+to+": "+text, "sent")
 }
 
 func (s *Shop) Charge(_ context.Context, key string, cents int64) (string, error) {
@@ -27,8 +27,8 @@ func (s *Shop) PayBack(_ context.Context, key string, cents int64) (string, erro
 	return s.once(key, "bank", fmt.Sprintf("pay back %d cents", cents), "re_1")
 }
 
-func (s *Shop) Ship(_ context.Context, order, charge string) (string, error) {
-	return s.work("courier", "ship "+order+", paid with "+charge, "parcel-"+order)
+func (s *Shop) Ship(_ context.Context, key, order, charge string) (string, error) {
+	return s.once(key, "courier", "ship "+order+", paid with "+charge, "parcel-"+order)
 }
 
 func (s *Shop) work(part, line, result string) (string, error) {

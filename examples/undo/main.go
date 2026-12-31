@@ -37,20 +37,26 @@ func (Card) Keyed() bool  { return true } // the bank gets workflow.CallKey
 
 // Run implements workflow.Action. It returns the bank's receipt.
 func (Card) Run(ctx context.Context, t Trip) (string, error) {
-	fmt.Fprintf(out, "bank: took %d EUR\n", t.Euros)
-	return "receipt-" + t.ID, nil
+	key, _ := workflow.CallKey(ctx)
+	return "receipt-" + t.ID, request(key, "bank: took %d EUR\n", t.Euros)
 }
 
 // CanUndo and Undo make it an undo.Undoer.
 func (Card) CanUndo() bool { return true }
 
 func (Card) Undo(ctx context.Context, t Trip, receipt string) error {
-	// A real one sends workflow.CallKey(ctx) along: an undo may run twice.
-	fmt.Fprintf(out, "bank: gave back %d EUR of %s\n", t.Euros, receipt)
-	return nil
+	key, _ := workflow.CallKey(ctx) // the undo's own key: it may run twice too
+	return request(key, "bank: gave back %d EUR of %s\n", t.Euros, receipt)
 }
 
 // snippet:end
+
+// request stands for a request to the bank, the airline or the mail server. A
+// real one remembers the key, and does nothing at a second request with it.
+func request(_, format string, args ...any) error {
+	_, err := fmt.Fprintf(out, format, args...)
+	return err
+}
 
 // Seat books a seat, and can free it.
 type Seat struct{}
@@ -60,8 +66,8 @@ func (Seat) Keyed() bool  { return true }
 
 // Run implements workflow.Action.
 func (Seat) Run(ctx context.Context, t Trip) (string, error) {
-	fmt.Fprintln(out, "airline: booked seat 12A")
-	return "12A", nil
+	key, _ := workflow.CallKey(ctx)
+	return "12A", request(key, "airline: booked seat 12A\n")
 }
 
 // CanUndo implements undo.Undoer.
@@ -69,19 +75,20 @@ func (Seat) CanUndo() bool { return true }
 
 // Undo implements undo.Undoer.
 func (Seat) Undo(ctx context.Context, t Trip, seat string) error {
-	fmt.Fprintln(out, "airline: freed seat", seat)
-	return nil
+	key, _ := workflow.CallKey(ctx)
+	return request(key, "airline: freed seat %s\n", seat)
 }
 
 // Mail writes a letter. Nothing takes a letter back.
 type Mail struct{}
 
 func (Mail) Name() string { return "mail.send" }
+func (Mail) Keyed() bool  { return true }
 
 // Run implements workflow.Action.
 func (Mail) Run(ctx context.Context, t Trip) (string, error) {
-	fmt.Fprintln(out, "mail: have a good trip")
-	return "sent", nil
+	key, _ := workflow.CallKey(ctx)
+	return "sent", request(key, "mail: have a good trip\n")
 }
 
 var book = workflow.Define("trip.book", func(ctx workflow.Ctx, t Trip) (string, error) {

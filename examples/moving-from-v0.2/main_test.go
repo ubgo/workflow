@@ -103,7 +103,10 @@ func TestDifferences(t *testing.T) {
 func TestOrTell(t *testing.T) {
 	var out bytes.Buffer
 	s := &Shop{w: &out, busy: map[string]int{"courier": 9}}
-	ship := Step[string, string]{name: "shop.ship", run: func(ctx context.Context, o string) (string, error) { return s.Ship(ctx, o, "ch_1") }}
+	ship := Step[string, string]{name: "shop.ship", keyed: true, run: func(ctx context.Context, o string) (string, error) {
+		key, _ := workflow.CallKey(ctx)
+		return s.Ship(ctx, key, o, "ch_1")
+	}}
 	fl := workflow.Define("ship", OrTell(s, func(ctx workflow.Ctx, o string) (string, error) {
 		return workflow.Do(ctx, "ship", ship, o)
 	}), workflow.Retry(workflow.RetryPolicy{Attempts: 3}))

@@ -9,7 +9,21 @@ import (
 	"github.com/ubgo/workflow"
 )
 
-func send(_ context.Context, mail string) (string, error) { return mail, nil }
+// Mail sends a letter.
+type Mail struct{}
+
+func (Mail) Name() string { return "mail.send" }
+func (Mail) Keyed() bool  { return true }
+
+func (Mail) Run(ctx context.Context, text string) (string, error) {
+	key, _ := workflow.CallKey(ctx)
+	return post(key, text)
+}
+
+// post stands for the request to the mail server.
+func post(_, text string) (string, error) { return text, nil }
+
+var mail Mail
 
 // snippet:flow
 var Remind = workflow.Define("remind", func(ctx workflow.Ctx, bills map[string]int) (string, error) {
@@ -18,10 +32,7 @@ var Remind = workflow.Define("remind", func(ctx workflow.Ctx, bills map[string]i
 		return "not on a Friday", nil
 	}
 	for who, euros := range bills {
-		_, err := workflow.Run(ctx, "mail-"+who, func(ctx context.Context) (string, error) {
-			return send(ctx, fmt.Sprintf("%s: please pay %d EUR", who, euros))
-		})
-		if err != nil {
+		if _, err := workflow.Do(ctx, "mail", mail, fmt.Sprintf("%s: please pay %d EUR", who, euros)); err != nil {
 			return "", err
 		}
 		if err := workflow.Sleep(ctx, "pause", time.Hour); err != nil {

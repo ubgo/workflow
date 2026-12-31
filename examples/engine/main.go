@@ -29,11 +29,17 @@ type service struct {
 
 func (s *service) Name() string { return s.name }
 
-// Keyed implements workflow.Keyed: a real one sends workflow.CallKey along.
+// Keyed implements workflow.Keyed.
 func (s *service) Keyed() bool { return true }
 
 // Run implements workflow.Action.
 func (s *service) Run(ctx context.Context, order string) (string, error) {
+	key, _ := workflow.CallKey(ctx)
+	return s.request(key, order)
+}
+
+// request stands for the request, whose key a real service remembers.
+func (s *service) request(_, order string) (string, error) {
 	if len(s.fails) > 0 {
 		err := s.fails[0]
 		s.fails = s.fails[1:]

@@ -44,19 +44,28 @@ import (
 // Bank takes money.
 type Bank struct{}
 
-func (Bank) Name() string                                        { return "bank.charge" }
-func (Bank) Keyed() bool                                         { return true }
-func (Bank) Run(_ context.Context, order string) (string, error) { return "paid-" + order, nil }
+func (Bank) Name() string { return "bank.charge" }
+func (Bank) Keyed() bool  { return true }
+func (Bank) Run(ctx context.Context, order string) (string, error) {
+	key, _ := workflow.CallKey(ctx)
+	return request(key, "paid-"+order)
+}
+
+// request stands for a request to the bank or the courier, which do the work of
+// a key once.
+func request(_, answer string) (string, error) { return answer, nil }
 
 // Courier has no driver for order-2.
 type Courier struct{}
 
 func (Courier) Name() string { return "courier.book" }
-func (Courier) Run(_ context.Context, order string) (string, error) {
+func (Courier) Keyed() bool  { return true }
+func (Courier) Run(ctx context.Context, order string) (string, error) {
 	if order == "order-2" {
 		return "", errors.New("no driver for " + order)
 	}
-	return "parcel-" + order, nil
+	key, _ := workflow.CallKey(ctx)
+	return request(key, "parcel-"+order)
 }
 
 var ship = workflow.Define("order", func(ctx workflow.Ctx, order string) (string, error) {

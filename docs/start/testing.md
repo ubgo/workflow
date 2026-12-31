@@ -37,24 +37,29 @@ func Trial(mail Service[Letter], charge Service[Bill]) workflow.Flow[Signup, str
 }
 ```
 
-`Service` is a small action whose work is a function, so a test can bring its own:
+`Service` is a small action whose work is a function, so a test can bring its own. It gives that function the [CallKey](../concepts/flows-and-calls.md#callkey-why-a-call-can-run-twice), and a real one sends it to the provider:
 
 <!-- snippet: examples/testing/main.go#service -->
 ```go
 // Service is an action whose work is a function, so a test brings its own.
 type Service[In any] struct {
 	name string
-	do   func(ctx context.Context, in In) (string, error)
+	do   func(ctx context.Context, key string, in In) (string, error)
 }
 
-func (s Service[In]) Name() string                                   { return s.name }
-func (s Service[In]) Run(ctx context.Context, in In) (string, error) { return s.do(ctx, in) }
+func (s Service[In]) Name() string { return s.name }
 
-// Keyed says that both services send workflow.CallKey to their provider.
+// Run gives do the key to send to its provider.
+func (s Service[In]) Run(ctx context.Context, in In) (string, error) {
+	key, _ := workflow.CallKey(ctx)
+	return s.do(ctx, key, in)
+}
+
+// Keyed says that do sends the key.
 func (s Service[In]) Keyed() bool { return true }
 ```
 
-`Keyed` is a promise: the action sends its [CallKey](../concepts/flows-and-calls.md) to the provider. Without it, or a method `ReadOnly` or `NoEffect`, `workflowtest.Check` writes a line in the test's log, since a crash could repeat the effect. The test still passes.
+`Keyed` is a promise: the action sends its key to the provider. Without it, or a method `ReadOnly` or `NoEffect`, `workflowtest.Check` writes a line in the test's log, since a crash could repeat the effect. The test still passes.
 
 These are the ones of the tests:
 
@@ -67,14 +72,14 @@ type desk struct {
 }
 
 func (d *desk) mail() Service[Letter] {
-	return Service[Letter]{"mail.send", func(_ context.Context, l Letter) (string, error) {
+	return Service[Letter]{"mail.send", func(_ context.Context, _ string, l Letter) (string, error) {
 		d.did = append(d.did, "mail "+l.Template)
 		return "sent", nil
 	}}
 }
 
 func (d *desk) trial() workflow.Flow[Signup, string] {
-	charge := Service[Bill]{"payments.charge", func(_ context.Context, b Bill) (string, error) {
+	charge := Service[Bill]{"payments.charge", func(_ context.Context, _ string, b Bill) (string, error) {
 		d.did = append(d.did, fmt.Sprint("charge ", b.Cents))
 		return "ch_" + b.Signup, d.refuses
 	}}
@@ -130,7 +135,7 @@ func TestTrialSurvivesAKill(t *testing.T) {
 	}
 
 	ctx, cut := context.WithCancel(t.Context())
-	dies := Service[Bill]{"payments.charge", func(ctx context.Context, _ Bill) (string, error) {
+	dies := Service[Bill]{"payments.charge", func(ctx context.Context, _ string, _ Bill) (string, error) {
 		cut()                // nobody will hear the answer of this call
 		return "", ctx.Err() // so it returns no result
 	}}
@@ -321,7 +326,7 @@ For the reminder flow above it prints, after the path of the file:
 
 <!-- snippet: examples/testing/testdata/vet.txt -->
 ```text
-main.go:89:3: advice: saved calls made while ranging over a map come in another order on the next pass: sort the keys first
+main.go:94:3: advice: saved calls made while ranging over a map come in another order on the next pass: sort the keys first
 ```
 
 It sees code that no test runs: a decision on the clock or an environment variable, a saved call in a raw goroutine, a message sent in a `defer`, a lock held across a saved call, an id made from a list index. These are advice, and the exit code stays 0.

@@ -1,3 +1,3 @@
-friday/main.go:16:8: advice: a side effect in a defer runs every time the run pauses: make it a saved call, which runs once
-friday/main.go:17:5: advice: a flow body reads the time (time.Now), which differs on its next pass: read it inside workflow.Run
-friday/main.go:20:2: advice: saved calls made while ranging over a map come in another order on the next pass: sort the keys first
+friday/main.go:30:8: advice: a side effect in a defer runs every time the run pauses: make it a saved call, which runs once
+friday/main.go:31:5: advice: a flow body reads the time (time.Now), which differs on its next pass: read it inside workflow.Run
+friday/main.go:34:2: advice: saved calls made while ranging over a map come in another order on the next pass: sort the keys first

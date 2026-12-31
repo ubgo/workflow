@@ -34,7 +34,13 @@ type shop struct {
 
 func (s shop) Name() string { return s.name }
 func (s shop) Keyed() bool  { return true }
-func (s shop) Run(_ context.Context, o Order) (string, error) {
+func (s shop) Run(ctx context.Context, o Order) (string, error) {
+	key, _ := workflow.CallKey(ctx)
+	return s.request(key, o)
+}
+
+// request stands for a request to a provider, which does the work of a key once.
+func (s shop) request(_ string, o Order) (string, error) {
 	fmt.Fprintf(s.w, "  %s %s\n", s.name, o.ID)
 	return s.name + "-" + o.ID, nil
 }
@@ -166,7 +172,13 @@ type bill struct{ w io.Writer }
 
 func (bill) Name() string { return "card.charge" }
 func (bill) Keyed() bool  { return true }
-func (b bill) Run(_ context.Context, p Plan) (string, error) {
+func (b bill) Run(ctx context.Context, p Plan) (string, error) {
+	key, _ := workflow.CallKey(ctx)
+	return b.request(key, p)
+}
+
+// request stands for the request to the bank, which takes the money of a key once.
+func (b bill) request(_ string, p Plan) (string, error) {
 	fmt.Fprintf(b.w, "  charge %s: %d euros, %d cents\n", p.Customer, p.Euros, p.Cents)
 	return "paid", nil
 }
