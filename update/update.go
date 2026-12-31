@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -101,9 +102,11 @@ func replyID(request string) string { return "reply-" + request }
 //
 // A reply that was encrypted (codec.Encrypted) is opened with the codec of the
 // engine. An engine without that codec, or without the run's key, could not read it:
-// Ask then says so and sends nothing. A key service that does not answer
-// before the send is such an error too. Once the request is sent, Ask asks it again
-// until ctx ends.
+// Ask then says so and sends nothing. It goes by what the run has saved, so it cannot
+// tell for a run that began before encryption was turned on and finished no call
+// since: such a reply fails with workflow.ErrDecode after the flow has acted. A key
+// service that does not answer before the send is an error at once. Once the
+// request is sent, Ask asks that service again until ctx ends.
 //
 // Inside a call, a try that runs again asks the same request and gets its reply,
 // in whichever generation answered it. Two equal questions to one run in one call
@@ -161,10 +164,16 @@ func Ask[Q, A any](ctx context.Context, h Asker, to workflow.RunRef, sig workflo
 }
 
 // canOpen refuses a host that cannot read what this run saves: the run would act on
-// the request, and nobody could read its reply. It tries the run's input, which the
-// workers can read.
+// the request, and nobody could read its reply. It tries the run's input, and the
+// newest result of a call: encryption may have been turned on since the run began.
 func canOpen(ctx context.Context, h Asker, v journal.View) error {
 	_, err := open(ctx, h, v, v.InputCodec, "", journal.PayloadInput, v.Input)
+	for _, r := range slices.Backward(v.Records) {
+		if err == nil && r.Status == journal.StatusDone && (r.Kind == journal.KindDo || r.Kind == journal.KindRun) {
+			_, err = open(ctx, h, v, r.OutputCodec(), r.Key, journal.PayloadOutput, r.Output)
+			break
+		}
+	}
 	if err == nil {
 		return nil
 	}

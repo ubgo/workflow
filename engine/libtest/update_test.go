@@ -229,6 +229,35 @@ func TestAskSendsNothingWhenTheReplyCouldNotBeRead(t *testing.T) {
 	}
 }
 
+// A run that began before encryption was turned on has a plain input. What it saved
+// since tells that its replies are encrypted.
+func TestAskSeesThatEncryptionWasTurnedOn(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	be := memory.New()
+	plain := engine.New(be)
+	h, err := cart.Start(ctx, plain, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed := engine.New(be, engine.Codec(sealing(t, "k1", 1))) // the deploy
+	w := sealed.Worker()
+	if err := w.Register(cart); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- w.Start(ctx) }()
+	defer func() { cancel(); <-done }()
+	if got, err := update.Ask[int, int](ctx, history.Of(sealed), h.Ref(), add, 4, update.Poll(time.Millisecond)); err != nil || got != 4 {
+		t.Fatalf("ask: %d %v, want 4", got, err)
+	}
+	page := &countsSends{Host: history.Of(plain)}
+	_, err = update.Ask[int, int](ctx, page, h.Ref(), add, 5)
+	if !errors.Is(err, workflow.ErrDecode) || page.sent != 0 {
+		t.Fatalf("%v with %d requests sent, want ErrDecode and none", err, page.sent)
+	}
+}
+
 // awayKeys is a codec whose key service does not answer the first times it is asked
 // to open the reply of a run.
 type awayKeys struct {
