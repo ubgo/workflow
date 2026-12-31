@@ -27,7 +27,7 @@ type slowCreate struct {
 	perChild time.Duration
 	creates  atomic.Int64
 	before   func(nth int64) error
-	taken    atomic.Bool // the renewals find another worker on the run
+	taken    atomic.Bool                          // the renewals find another worker on the run
 	during   func(ctx context.Context, nth int64) // called with the ctx of each such Create, which then goes through
 }
 
