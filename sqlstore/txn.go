@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"time"
 
@@ -263,9 +264,10 @@ const serialPlans = "set_config('max_parallel_workers_per_gather', '0', true)"
 
 // cutShort names the caller's ctx as the reason of a transaction that ended
 // under a statement: database/sql rolls it back when the ctx ends, and the next
-// statement then only hears that it is over, or that its connection is gone.
+// statement then only hears that it is over, or that its connection is gone. A
+// statement still on its way to Postgres only hears that the network was too slow.
 func cutShort(ctx context.Context, err error) error {
-	if ctx.Err() != nil && (errors.Is(err, sql.ErrTxDone) || errors.Is(err, driver.ErrBadConn)) {
+	if ctx.Err() != nil && (errors.Is(err, sql.ErrTxDone) || errors.Is(err, driver.ErrBadConn) || errors.Is(err, os.ErrDeadlineExceeded)) {
 		return fmt.Errorf("%w: %w", ctx.Err(), err)
 	}
 	return err

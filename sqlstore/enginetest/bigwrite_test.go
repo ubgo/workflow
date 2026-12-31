@@ -118,6 +118,7 @@ func TestABigWriteThatIsTooSlowNamesItsSize(t *testing.T) {
 				arrives(t, ctx, stopped, "the line to stall")
 				if outage {
 					p.set(linkSilent)
+					defer p.set(linkUp) // the tables are dropped through it
 				}
 				err := <-done
 				if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "MiB failed after") {

@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"errors"
+	"net"
+	"os"
 	"testing"
 )
 
@@ -25,6 +27,7 @@ func TestCutShortNamesTheContext(t *testing.T) {
 	}{
 		{"rolled back", ended, sql.ErrTxDone, true},
 		{"its connection closed", ended, driver.ErrBadConn, true},
+		{"its statement was still being sent", ended, &net.OpError{Op: "write", Err: os.ErrDeadlineExceeded}, true},
 		{"another error", ended, other, false},
 		{"rolled back with the ctx alive", live, sql.ErrTxDone, false},
 		{"no error", ended, nil, false},
