@@ -117,3 +117,11 @@ func (l *Limit) Observe(ctx context.Context, key string, level float64) error {
 	}
 	return l.store.Observe(ctx, key, l.spec, level, l.clk.Now())
 }
+
+// checkCost refuses a cost the bucket can never hold.
+func (l *Limit) checkCost(cost float64) error {
+	if !(cost >= 0 && cost <= l.spec.Capacity) || math.IsNaN(cost) {
+		return workflow.Permanent(fmt.Errorf("%w: ratelimit: cost %v is outside 0..%v", workflow.ErrMisuse, cost, l.spec.Capacity))
+	}
+	return nil
+}

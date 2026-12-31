@@ -120,11 +120,3 @@ func Hold(ctx workflow.Ctx, id string, l *Limit, key string, cost float64) error
 	_, err = workflow.Do(ctx, id+waitSuffix, wait{l}, waitIn{Due: due}, workflow.Retry(waitRetry))
 	return err
 }
-
-// checkCost refuses a cost the bucket can never hold.
-func (l *Limit) checkCost(cost float64) error {
-	if !(cost >= 0 && cost <= l.spec.Capacity) || math.IsNaN(cost) {
-		return workflow.Permanent(fmt.Errorf("%w: ratelimit: cost %v is outside 0..%v", workflow.ErrMisuse, cost, l.spec.Capacity))
-	}
-	return nil
-}

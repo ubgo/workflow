@@ -3,11 +3,7 @@ package undo
 import (
 	"cmp"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strconv"
 
@@ -100,102 +96,6 @@ func cached(ctx context.Context, store journal.InlineStore) journal.ReadRun {
 	}
 }
 
-// parentAllows refuses a child run while a run above it has not stopped, since
-// it may still compensate the Call that leads down to it, and one that a
-// compensating call started. It returns the topmost run. Every ancestor is
-// stamped with the plan, so one that moves stops the undo too.
-func parentAllows(read journal.ReadRun, v journal.View, at stamps) (journal.RunID, error) {
-	cur := v
-	for cur.Parent != nil {
-		pv, err := read(cur.Parent.Run)
-		if errors.Is(err, journal.ErrNotFound) {
-			return "", &NotCoveredError{msg: fmt.Sprintf("run %s is under run %s, which is no longer kept: its compensations cannot be told", v.Run, cur.Parent.Run)}
-		}
-		if err != nil {
-			return "", err
-		}
-		if err := linkAllows(v.Run, cur.Run, pv); err != nil {
-			return "", err
-		}
-		at[pv.Run] = stampOf(pv)
-		cur = pv
-	}
-	return cur.Run, nil
-}
-
-// linkAllows checks the link from pv down to its child run child, on the
-// way to target.
-func linkAllows(target, child journal.RunID, pv journal.View) error {
-	if !pv.Status.Stopped() {
-		return fmt.Errorf("%w: run %s is under run %s, which is %s and may still compensate it; undo once it stopped", workflow.ErrMisuse, target, pv.Run, pv.Status)
-	}
-	linked, pruned := false, false
-	check := func(links []journal.ChildLink, recs []journal.Record) error {
-		for _, l := range links {
-			if l.Run != child {
-				continue
-			}
-			linked = true
-			for _, r := range recs {
-				if r.Key == l.Record && r.Compensates != "" {
-					return fmt.Errorf("%w: run %s is under a compensation run %s made at %s: it is never undone", workflow.ErrMisuse, target, pv.Run, r.Key)
-				}
-			}
-		}
-		return nil
-	}
-	for _, s := range pv.Past {
-		pruned = pruned || s.Pruned != nil && s.Pruned.Children > 0
-		if err := check(s.Children, s.Records); err != nil {
-			return err
-		}
-	}
-	if err := check(pv.Children, pv.Records); err != nil {
-		return err
-	}
-	if !linked && pruned {
-		return &NotCoveredError{msg: fmt.Sprintf("run %s is under run %s, whose generation that started it was pruned: its compensations cannot be told", target, pv.Run)}
-	}
-	return nil
-}
-
-// stamps holds, for the target and every child the plan read, a digest of
-// what the run held then: its status, generation and attempt, and every
-// record's key, status, order and tries. A resume that ends where it began
-// still adds or changes records, so it changes the digest.
-type stamps map[journal.RunID]string
-
-func stampOf(v journal.View) string {
-	h := sha256.New()
-	fmt.Fprintf(h, "%s|%d|%d|%d|%d|%s|%s|%d|%d\n", v.Status, v.Generation, v.Attempt, len(v.Past), len(v.Children), v.BodyKey, v.BodyEnd, v.BodyTries, v.LastPass.UnixNano())
-	put := func(rs []journal.Record) {
-		fmt.Fprintf(h, "%d\n", len(rs))
-		for _, r := range rs {
-			fmt.Fprintf(h, "%q|%s|%d|%d|%d|%t\n", r.Key, r.Status, r.Seq, r.Tries, r.Snoozes, r.Definite)
-		}
-	}
-	put(v.Records)
-	for _, s := range v.Past {
-		put(s.Records)
-	}
-	return hex.EncodeToString(h.Sum(nil))
-}
-
-// still refuses when a run the plan read moved since (a reset or resume of
-// the target or of a child): the plan may no longer match its effects.
-func still(ctx context.Context, store journal.InlineStore, at stamps) error {
-	for _, run := range slices.Sorted(maps.Keys(at)) {
-		v, err := store.View(ctx, run)
-		if err != nil {
-			return err
-		}
-		if stampOf(v) != at[run] {
-			return fmt.Errorf("%w: run %s changed while it was undone (now %s, generation %d, attempt %d); call Run again", workflow.ErrMisuse, run, v.Status, v.Generation, v.Attempt)
-		}
-	}
-	return nil
-}
-
 type planner struct {
 	read     journal.ReadRun
 	words    words
@@ -271,50 +171,6 @@ func (p *planner) walk(v journal.View, prefix string) ([]step, error) {
 
 // path names an effect or a child of the run in the whole plan.
 func (w *runWalk) path(name string) string { return w.prefix + name }
-
-// generations is the highest generation the view knows: the current one, or
-// a later one a reset from an earlier generation moved to history.
-func generations(v journal.View) int {
-	n := v.Generation
-	for _, s := range v.Past {
-		n = max(n, s.Generation)
-	}
-	return n
-}
-
-// place names a call as the run page does: its key, with "g<n>/" in front
-// when the run has more than one generation, since each generation numbers
-// its calls from 0.
-func place(generations, generation int, key string) string {
-	if generations <= 1 {
-		return key
-	}
-	return "g" + strconv.Itoa(generation) + "/" + key
-}
-
-// namer names calls so no two effects share a name: a call of an older
-// attempt of its generation gets "a<n>/" before its key ("a1/mail#0"), since
-// a reset runs the same keys again; one Skip then never covers two.
-type namer struct {
-	gens int
-	last map[int]int // the newest attempt of each generation
-}
-
-func namerOf(v journal.View) namer {
-	n := namer{gens: generations(v), last: map[int]int{v.Generation: max(v.Attempt, 1)}}
-	for _, s := range v.Past {
-		n.last[s.Generation] = max(n.last[s.Generation], s.Attempt, 1)
-	}
-	return n
-}
-
-// name is a call's name; attempt is 0 for the current stretch.
-func (n namer) name(generation, attempt int, key string) string {
-	if attempt > 0 && attempt < n.last[generation] {
-		key = "a" + strconv.Itoa(attempt) + "/" + key
-	}
-	return place(n.gens, generation, key)
-}
 
 // gaps refuses every ended generation whose effects cannot be told (design
 // 4.7, 4.18): one retention pruned that did something or started a child, by
