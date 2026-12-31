@@ -66,7 +66,9 @@ func Version(n int) DefineOption {
 // UpgradeFrom lets this body also run the runs pinned to versions n and up,
 // below its own, that have no body of their own. It keeps their old path with
 // a branch on Info(ctx).Version. The pin does not move, so a rollback serves
-// them again.
+// them again. A run that Engine.Move moved back to an older version still has
+// the version it started on in Info, so the branch takes the wrong way for it:
+// keep the body of that older version until such runs are gone.
 func UpgradeFrom(n int) DefineOption {
 	return defineFunc(func(s *flowSettings) { s.upgrade = n })
 }

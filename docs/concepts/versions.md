@@ -59,7 +59,7 @@ Keep the old body truly old. Move it to a file of its own, together with the typ
 
 ## One body for old and new runs
 
-Sometimes you do not want two copies. A body with [`UpgradeFrom`](https://pkg.go.dev/github.com/ubgo/workflow#UpgradeFrom) also takes the runs of older versions, if it keeps their path. [`Info`](https://pkg.go.dev/github.com/ubgo/workflow#Info)`(ctx).Version` is the version the run started on, and it never changes under a waiting run, so you may branch on it.
+Sometimes you do not want two copies. A body with [`UpgradeFrom`](https://pkg.go.dev/github.com/ubgo/workflow#UpgradeFrom) also takes the runs of older versions, if it keeps their path. [`Info`](https://pkg.go.dev/github.com/ubgo/workflow#Info)`(ctx).Version` is the version the run started on, and it never changes under a waiting run, so you may branch on it. One kind of run needs care: one that an operator moved to an older version, see [A run that was moved back](#a-run-that-was-moved-back).
 
 <!-- snippet: examples/versions/main.go#upgrade -->
 ```go
@@ -136,6 +136,14 @@ A run that stopped this way has the status `changed`, and its error is [`ErrChan
 - **Cancel it** and start a new run. This is the only way onto the new path.
 
 A run that waits for a child stops too when the child has changed, and its error names the child. Then act on the child: the run above goes on by itself. See [A changed run](../guides/operations.md#a-changed-run) in the guide for operators.
+
+## A run that was moved back
+
+An operator can move a run to another version with [`Move`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Move), for example back from 2 to 1 when version 2 has a bug. The body of version 1 then runs it, but `Info(ctx).Version` still says 2, the version the run started on.
+
+So keep the body of version 1 until the runs you moved back are gone. A body of version 2 with `UpgradeFrom(1)` would take such a run too, and its branch on `Info(ctx).Version` would go the new way, which is not the way the run went. The run then stops as changed before any new call is made. Put the body of version 1 back and call [`Resume`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Resume): it goes on where it was.
+
+There is one limit. If the new way makes all the calls the run has saved, and then more of its own, nothing differs from the history, and the run goes on the new way.
 
 ## Which changes need a new version
 

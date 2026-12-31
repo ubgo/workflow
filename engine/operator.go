@@ -392,6 +392,13 @@ func (e *Engine) Nodes(ctx context.Context, within time.Duration) ([]backend.Nod
 // is gone. The new code must fit the history of the run, else the run stops as
 // changed; replay the history first (workflowtest.Replay).
 //
+// Info(ctx).Version stays the version the run started on. So a run moved back
+// from 2 to 1 needs the body of version 1 until it ends: a body of version 2
+// with UpgradeFrom(1) that branches on Info takes the way of 2 for it. The run
+// then stops as changed before a new call is made; put the body of 1 back and
+// Resume. Only a way that makes all the saved calls first, and then others of its
+// own, goes on.
+//
 // It returns ErrMisuse for a version that no body here and no running worker
 // serves, ErrRunEnded for a run that has ended, ErrNotFound when there is none,
 // and ErrUnsupported when the backend cannot move runs (backend.CapMove).
