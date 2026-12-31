@@ -245,6 +245,9 @@ func TestWaitersWritesTakeOneLockOrder(t *testing.T) {
 		}
 	}
 	end()
+	if n := r.countRuns("flow IN ('bulk', 'one') AND status <> 'cancelled'"); n != 0 {
+		t.Errorf("%d of 72 cancelled waiters are not cancelled", n)
+	}
 	if got := enginetest.Deadlocks() - before; got != 0 {
 		t.Fatalf("%d deadlocks between a freed slot and the writes of its waiters", got)
 	}

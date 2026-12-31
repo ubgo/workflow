@@ -26,7 +26,7 @@ var historySizes = struct{ records, output []int }{[]int{1000, 2000, 10000, 2000
 // (Snapshot), which each pass begins with. The numbers set the engine's
 // limits on a history. A history is written straight into the tables, since growing
 // one call by call takes the square of its length; the first size is also
-// grown, and must cost about the same.
+// grown, for a reader to compare: the test judges no number.
 func TestMeasureLongHistory(t *testing.T) {
 	if os.Getenv(envMeasure) == "" {
 		t.Skip(envMeasure + " is not set")

@@ -84,7 +84,7 @@ func TestSettleTx(t *testing.T) {
 				t.Fatalf("%s: %d rows of the app (%v), want %d", what, n, err, wantRows)
 			}
 		}
-		settle := func(l journal.Lease, commit bool) ([]journal.Change, error) {
+		settle := func(status workflow.RunStatus, commit bool) ([]journal.Change, error) {
 			t.Helper()
 			tx, err := db.BeginTx(ctx, nil)
 			if err != nil {
@@ -93,7 +93,7 @@ func TestSettleTx(t *testing.T) {
 			if _, err := tx.ExecContext(ctx, "INSERT INTO "+app+" (id) VALUES (1)"); err != nil {
 				t.Fatal(err)
 			}
-			cs, serr := be.SettleTx(ctx, tx, l, journal.Settlement{Run: kid.Row.ID, Status: journal.RunDone, Output: []byte(`1`), Codec: "json"})
+			cs, serr := be.SettleTx(ctx, tx, kid.Lease, journal.Settlement{Run: kid.Row.ID, Status: status, Output: []byte(`1`), Codec: "json"})
 			end := tx.Rollback
 			if commit {
 				end = tx.Commit
@@ -104,7 +104,7 @@ func TestSettleTx(t *testing.T) {
 			return cs, serr
 		}
 		for _, commit := range []bool{false, true} {
-			cs, err := settle(kid.Lease, commit)
+			cs, err := settle(journal.RunDone, commit)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -119,10 +119,10 @@ func TestSettleTx(t *testing.T) {
 				check("rolled back", journal.RunRunning, journal.RunWaiting, 0)
 			}
 		}
-		if cs, err := settle(kid.Lease, false); !errors.Is(err, journal.ErrLeaseLost) || len(cs) != 0 {
+		if cs, err := settle(journal.RunFailed, true); !errors.Is(err, journal.ErrLeaseLost) || len(cs) != 0 {
 			t.Fatalf("a settle under the lease of a settled pass: %+v, %v; want ErrLeaseLost and no change", cs, err)
 		}
-		check("after the late settle", journal.RunDone, journal.RunQueued, 1)
+		check("after the late settle, whose transaction the app commits", journal.RunDone, journal.RunQueued, 2)
 	})
 }
 

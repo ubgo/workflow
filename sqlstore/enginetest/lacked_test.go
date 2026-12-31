@@ -131,6 +131,17 @@ type hurried struct{ context.Context }
 
 func (hurried) Deadline() (time.Time, bool) { return time.Now().Add(-time.Second), true }
 
+// halfway is a ctx whose first answer comes when more than half of its time is over.
+type halfway struct {
+	context.Context
+	past context.Context // ends then
+}
+
+func (h halfway) Err() error {
+	<-h.past.Done()
+	return h.Context.Err()
+}
+
 // TestLackedStopsAtManyPriorities: an app may use a time or an amount as the
 // priority. Of 3,000 of them under one lost key, those of ended runs cost a look
 // nothing: it finds the run due longest and is not partial. Of 3,000 of delayed runs it
@@ -202,6 +213,13 @@ func TestLackedStopsAtManyPriorities(t *testing.T) {
 
 		if got, err := look(hurried{r.ctx}); err != nil || !got.Partial || len(got.Runs) != 0 {
 			t.Errorf("with its time used up: %+v, %v; want nothing found, and that it is partial", got, err)
+		}
+		whole, end := context.WithTimeout(r.ctx, 2*time.Second)
+		defer end()
+		past, endPast := context.WithTimeout(r.ctx, 1100*time.Millisecond)
+		defer endPast()
+		if got, err := look(halfway{whole, past}); err != nil || !got.Partial || len(got.Runs) != 0 {
+			t.Errorf("with half its time used: %+v, %v; want nothing found, and that it is partial", got, err)
 		}
 	})
 }

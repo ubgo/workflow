@@ -2,11 +2,14 @@ package enginetest_test
 
 import (
 	"context"
+	"database/sql/driver"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
@@ -16,7 +19,8 @@ import (
 // and never scans the key's history.
 func TestEndedRunsLeaveTheKeyCount(t *testing.T) {
 	e := enginetest.SQLite()
-	s := e.Open(t, e.Loc(t))
+	loc := e.Loc(t)
+	s := e.Open(t, loc)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	fl := workflow.Define("live-flow", func(ctx workflow.Ctx, i int) (int, error) { return i, nil }).
@@ -44,5 +48,27 @@ func TestEndedRunsLeaveTheKeyCount(t *testing.T) {
 	}
 	if all != 3 || live != 0 {
 		t.Fatalf("limit rows: %d live of %d, want 0 of 3", live, all)
+	}
+	// the statement of a start that counts them, and its plan
+	var count sentQuery
+	watched := watchedStore(t, e, s, loc, &faults{seen: func(q string, args []driver.NamedValue) {
+		if !strings.Contains(q, "COUNT(*)") || !strings.Contains(q, "run_limits") {
+			return
+		}
+		count = sentQuery{q: q}
+		for _, a := range args {
+			count.args = append(count.args, a.Value)
+		}
+	}})
+	nr := planRun()
+	nr.Limits = []journal.LimitKey{{Key: "live:k", Max: 1, SkipWhenFull: true}}
+	if _, err := watched.Create(ctx, nr); err != nil {
+		t.Fatal(err)
+	}
+	if count.q == "" {
+		t.Fatal("the start sent no statement that counts the runs of its key")
+	}
+	if _, plan := badPlan(t, e, s.DB(), sqlstore.DefaultTablePrefix+"runs", "", count); !strings.Contains(plan, "key_hash=? AND live=?") {
+		t.Errorf("the count of a key reads its ended runs too:\n%s", plan)
 	}
 }

@@ -45,7 +45,7 @@ func TestADeepDeadFamilyEnds(t *testing.T) {
 // TestARunBetweenIsNotTaken (Postgres): some of the children of a
 // deep dead family are in other hands, so the claim cancels the others and
 // stops. What it did stays, and the run between, all but due, is handed to no
-// worker, resumed or not, until the dead run ends and it with it.
+// worker, also after a pause and its end, until the dead run ends and it with it.
 func TestARunBetweenIsNotTaken(t *testing.T) {
 	e := enginetest.PostgresOnly(t)
 	r := newDeadRig(t, e)

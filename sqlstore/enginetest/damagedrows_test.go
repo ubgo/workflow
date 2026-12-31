@@ -72,6 +72,9 @@ func TestAnUnreadableScheduleStopsNoOther(t *testing.T) {
 		if err := r.be.SetSchedulePaused(r.ctx, "f", "a-newer", true); err != nil {
 			t.Error(err)
 		}
+		if n := r.count("SELECT COUNT(*) FROM " + e.Table(r.loc, "schedules") + " WHERE paused = 1 AND name = 'a-newer'"); n != 1 {
+			t.Error("the schedule that cannot be read is not paused")
+		}
 		if err := r.be.SetSchedulePaused(r.ctx, "f", "a-newer", false); err != nil {
 			t.Error(err)
 		}

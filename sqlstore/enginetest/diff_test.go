@@ -286,23 +286,10 @@ func (d *diff) create() {
 			}
 		}
 	} else if ea != nil && eb != nil && len(runs) > 1 {
-		// The SQL store writes a batch in one transaction, all or none;
-		// the memory backend keeps the runs before the one that failed.
-		// Check that SQL made none of them, then give it memory's part.
+		// Both stores make all runs of a batch or none.
 		for _, nr := range runs {
 			if _, err := d.sql.Get(ctx, workflow.RunRef{ID: nr.ID}); !errors.Is(err, workflow.ErrNotFound) && !d.known(nr.ID) {
 				d.t.Errorf("create: a failed batch left %s in SQL (%v)", nr.ID, err)
-			}
-		}
-		for i, c := range a {
-			got, err := d.sql.Create(ctx, runs[i])
-			if err != nil {
-				d.t.Errorf("create: resync %s: %v", runs[i].ID, err)
-			} else {
-				d.eq("create again", c, got[0])
-			}
-			if !c.Existing {
-				d.ids = append(d.ids, c.ID)
 			}
 		}
 	}
@@ -411,13 +398,6 @@ func (d *diff) admit() {
 		a.Outside = map[string]int{"L2": 1}
 	}
 	d.note("admit %+v", a)
-	// memory admits on the lease token alone, so a run a claim settled
-	// (a cancel left by a dead holder keeps its token) is admitted
-	// there; sqlstore refuses with ErrLeaseLost. The call is not made on such a run.
-	if row, err := d.mem.Get(ctx, workflow.RunRef{ID: id}); err == nil && row.Status != journal.RunRunning {
-		d.note("  skipped: the run is %s", row.Status)
-		return
-	}
 	x, ca, ea := d.mem.Admit(ctx, a)
 	a.Lease = d.sqlLease(l)
 	y, cb, eb := d.sql.Admit(ctx, a)

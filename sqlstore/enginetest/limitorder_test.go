@@ -121,6 +121,9 @@ func TestAHeldLimitStopsNoClaimOfADeadWorkersRun(t *testing.T) {
 			} else if len(cs) != 1 || cs[0].Row.ID != due {
 				t.Errorf("the claim took %d runs, want the due one of the other flow", len(cs))
 			}
+			if n := r.countRuns("id = '" + string(waiter) + "' AND woken IS NOT NULL"); n != 1 {
+				t.Error("the claim that left the run took its offer: nobody passes the slot on now")
+			}
 			release()
 			want := 1
 			if damaged {
@@ -485,8 +488,8 @@ func TestAMoveLeavesLateRunsToTheNextCall(t *testing.T) {
 	}
 }
 
-// TestACancelledChildEndsInOneOrder (Postgres): a parent was reset and waits for a child
-// of its old try to end. That end is counted in the parent's group, and wakes the parent.
+// TestACancelledChildEndsInOneOrder (Postgres): a child was cancelled, and its state says
+// that its parent waits for it to end. The end writes the parent's group and the parent.
 // While it waits for the group it does not hold the parent, which others lock after it.
 func TestACancelledChildEndsInOneOrder(t *testing.T) {
 	r := newDeadRig(t, enginetest.PostgresOnly(t))

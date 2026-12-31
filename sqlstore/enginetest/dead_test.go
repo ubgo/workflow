@@ -104,9 +104,9 @@ func TestADeadRunThatCannotBeReadStopsNoClaim(t *testing.T) {
 	})
 }
 
-// TestClaimEndsAFamilyOfTheDead: the end of the dead run cancels its children
-// and wakes its parent, and the claim answers each change, once however many
-// workers claim at that moment.
+// TestClaimEndsAFamilyOfTheDead: the end of a dead child that was cancelled wakes
+// its parent, and the claim answers both changes, once when four workers are told to
+// claim at the same time.
 func TestClaimEndsAFamilyOfTheDead(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -152,8 +152,8 @@ func TestClaimEndsAFamilyOfTheDead(t *testing.T) {
 	})
 }
 
-// TestLookingForTheDeadReadsNoTable (Postgres): beside 20,000 live
-// and ended runs, analyzed, a claim that serves none of them reads no more of
+// TestLookingForTheDeadReadsNoTable (Postgres): beside 20,000 runs
+// at work, analyzed, a claim that serves none of them reads no more of
 // the runs than a few index entries, with one dead run to end and with none.
 func TestLookingForTheDeadReadsNoTable(t *testing.T) {
 	e := enginetest.PostgresOnly(t)

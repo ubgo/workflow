@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +19,9 @@ import (
 
 // bigValue is larger than what a line that stalls lets through in one go.
 func bigValue() []byte { return []byte(`"` + strings.Repeat("x", 4<<20) + `"`) }
+
+// saidSize finds the size a slow write says it had.
+var saidSize = regexp.MustCompile(`a write of ([0-9.]+) MiB failed after`)
 
 type bigWrite struct {
 	name string
@@ -149,6 +154,10 @@ func TestABigWriteThatIsTooSlowNamesItsSize(t *testing.T) {
 				err := <-done
 				if err == nil || !strings.Contains(err.Error(), "MiB failed after") {
 					t.Errorf("got %v, want the size of the write", err)
+				} else if m := saidSize.FindStringSubmatch(err.Error()); m == nil {
+					t.Errorf("got %v, want a number before MiB", err)
+				} else if said, _ := strconv.ParseFloat(m[1], 64); said < 4 {
+					t.Errorf("it says %v MiB, and the value alone has 4", said)
 				}
 				if want := strings.HasSuffix(how, "is up") && w.name != "start"; errors.Is(err, journal.ErrTooSlow) != want {
 					t.Errorf("got %v, want ErrTooSlow in it: %v", err, want)

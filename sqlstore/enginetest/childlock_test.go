@@ -168,9 +168,8 @@ func TestChildStartsTakeOneLockOrder(t *testing.T) {
 
 // TestResetTakesOneLockOrder (Postgres): an operator resets a
 // parent, whose plan reads its 20 ended children, while each child is reset by
-// itself, which takes its end back from the parent. The parent's reset locks the
-// children it asks about before the parent, as they lock, and no write is
-// aborted for a deadlock.
+// itself, which takes its end back from the parent. The parent's reset reads the
+// children it asks about without a lock, and no write is aborted for a deadlock.
 func TestResetTakesOneLockOrder(t *testing.T) {
 	dsn := enginetest.PostgresDSN(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
@@ -241,6 +240,9 @@ func TestResetTakesOneLockOrder(t *testing.T) {
 	}
 	if got := enginetest.Deadlocks() - before; got != 0 {
 		t.Fatalf("%d deadlocks in %d rounds of a reset racing the resets of its children: the writes do not take one lock order", got, rounds)
+	}
+	if met == 0 {
+		t.Errorf("no write waited for another in %d rounds: the race did not happen", rounds)
 	}
 }
 

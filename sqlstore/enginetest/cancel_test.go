@@ -38,6 +38,8 @@ func TestCancelledWritesFreeTheStore(t *testing.T) {
 						}
 					case ctx.Err() != nil:
 						cut.Add(1)
+					case !refusedLogin(err):
+						t.Errorf("a write nobody cut short: %v", err)
 					}
 					cancel()
 				}

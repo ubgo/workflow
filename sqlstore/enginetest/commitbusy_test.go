@@ -83,6 +83,19 @@ func TestCommitRefusedByAReader(t *testing.T) {
 				if err := s.Migrate(ctx); err != nil {
 					t.Errorf("Migrate, after the reader is gone: %v", err)
 				}
+				count := func(of, q string, want int) {
+					var n int
+					if err := db.QueryRowContext(ctx, q).Scan(&n); err != nil || n != want {
+						t.Errorf("%d %s, %v; want %d: a refused write leaves nothing", n, of, err, want)
+					}
+				}
+				kept := map[string]int{"DELETE": 0, "WAL": 1}[mode] // of what was written beside the reader
+				switch what {
+				case "a write":
+					count("runs", "SELECT COUNT(*) FROM flow_runs", kept+1)
+				case "one statement":
+					count("tables of the statement", "SELECT COUNT(*) FROM sqlite_master WHERE name = 'note'", kept)
+				}
 			})
 		}
 	}

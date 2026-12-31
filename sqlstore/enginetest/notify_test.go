@@ -104,7 +104,8 @@ func TestStartTx(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		fl := workflow.Define("start-tx", func(ctx workflow.Ctx, in string) (string, error) { return "did " + in, nil })
-		s := e.Open(t, e.Loc(t))
+		loc := e.Loc(t)
+		s := e.Open(t, loc)
 		eng := engine.New(s.Backend(), engine.Poll(slowPoll), engine.Node("tx"))
 		if !eng.Has(backend.CapTx) {
 			t.Fatal("sqlstore does not claim CapTx")
@@ -177,6 +178,20 @@ func TestStartTx(t *testing.T) {
 		_, err = eng.StartTx(ctx, tx, workflow.StartRequest{Flow: "start-tx", Signal: &workflow.Delivery{}})
 		if !errors.Is(err, workflow.ErrMisuse) {
 			t.Fatalf("a start with a signal in the app's transaction: %v, want ErrMisuse", err)
+		}
+		if h, err = fl.Start(ctx, eng.Tx(tx), "b"); err != nil {
+			t.Fatalf("a start in the transaction of a refused one: %v", err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		eng.Wake()
+		if out, err := h.Result(ctx); err != nil || out != "did b" {
+			t.Fatalf("%q %v", out, err)
+		}
+		var n int
+		if err := s.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM "+e.Table(loc, "runs")).Scan(&n); err != nil || n != 2 {
+			t.Fatalf("%d runs, %v; want a and b: the refused start made none", n, err)
 		}
 	})
 }

@@ -111,12 +111,12 @@ func TestClaimAsksForTheKeysARunNeeds(t *testing.T) {
 	})
 }
 
-// TestClaimJudgesNeedsOnce: a claim judges the needs of a run twice, on the column
+// TestClaimJudgesNeedsAlikeTwice: a claim judges the needs of a run twice, on the column
 // before it locks the row and on the run after. Where the two differ, the run is
 // locked at each claim and never taken, and it may hide others. So for needs of
 // every shape: the worker that has each line of them takes the run at once, one
 // that lacks a line never does, and nobody is asked for an empty need.
-func TestClaimJudgesNeedsOnce(t *testing.T) {
+func TestClaimJudgesNeedsAlikeTwice(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		for name, tc := range map[string]struct{ needs, lines []string }{
 			"one":            {[]string{"seal:s1"}, []string{"seal:s1"}},
@@ -131,6 +131,15 @@ func TestClaimJudgesNeedsOnce(t *testing.T) {
 				r.giveBack(r.claims("the first worker", nil, id), tc.needs...)
 				r.clk.Advance(time.Millisecond)
 				r.claims("a worker with no key", nil)
+				// Lacked reads the column: it has every line of the needs, as the run does
+				lacks, err := r.be.Lacked(context.Background(), backend.LackedQuery{Before: r.clk.Now()})
+				var column []string
+				for _, l := range lacks.Runs {
+					column = append(column, l.Need)
+				}
+				if err != nil || !slices.Equal(column, tc.lines) {
+					t.Errorf("the needs column says %q, %v; want %q", column, err, tc.lines)
+				}
 				but := func(missing string) func(string) bool {
 					return func(need string) bool {
 						if !slices.Contains(tc.lines, need) {
