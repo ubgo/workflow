@@ -15,20 +15,13 @@ import (
 // drawn is what one attempt has behind a call: the action, the provider it asks, and what it
 // says of itself. Each attempt draws anew, as if a release came before each.
 type drawn struct {
-	isNew   bool   // the action has another name
-	moved   bool   // and asks another provider
+	name    string // what is behind the name of the call: "", newAction for a new name, movedAction for another provider
 	keyed   bool   // it sends its key
 	promise string // promiseReads or promiseNothing: it moves no money
 }
 
 func (d drawn) String() string {
-	say := "the action"
-	if d.isNew {
-		say += newAction
-	}
-	if d.moved {
-		say += " of another provider"
-	}
+	say := "the action" + d.name
 	if !d.keyed {
 		say += ", without a key"
 	}
@@ -37,6 +30,9 @@ func (d drawn) String() string {
 	}
 	return say
 }
+
+// movedAction ends the name of an action that asks another provider.
+const movedAction = "-moved"
 
 // draw is what the attempt that makes the call has behind it. A call that a reset kept has
 // what the attempt had that made it.
@@ -58,9 +54,9 @@ func (m *wordLife) draw(at place, s wordStep, call string) drawn {
 	switch x := m.r.Intn(12); {
 	case x < 5:
 	case x < 7:
-		d.isNew, d.moved = true, true
+		d.name = movedAction
 	case x < 8:
-		d.isNew = true
+		d.name = newAction
 	case x < 10:
 		d.keyed = false
 	case call == s.id: // a refund that moves no money is none
@@ -79,14 +75,10 @@ func (m *wordLife) draw(at place, s wordStep, call string) drawn {
 func (m *wordLife) drawnAct(at place, s wordStep) workflow.Action[string, string] {
 	d := m.draw(at, s, s.id)
 	c := charge{path: at.at(s.id), run: at.run, what: s.what, desk: s.id, gen: at.gen, try: at.attempt}
-	name := s.what
-	if d.isNew {
-		name += newAction
+	if d.name == movedAction {
+		c.desk += movedAction
 	}
-	if d.moved {
-		c.desk += newAction
-	}
-	return bankAct{name: name, promise: d.promise, provider: provider{d.keyed, func(ctx context.Context, _ string) (string, error) {
+	return bankAct{name: s.what + d.name, promise: d.promise, provider: provider{d.keyed, func(ctx context.Context, _ string) (string, error) {
 		if d.promise != "" {
 			if m.r.Intn(2) == 0 {
 				m.say("  %s at %s: a look, declined", s.what, c.path)

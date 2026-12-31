@@ -51,6 +51,7 @@ type wordBank struct {
 	calm    bool // it answers every request
 	forgets bool // it may say no to a charge that it made for an earlier attempt
 	strict  bool // it answers every request, and refuses every third refund
+	drops   bool // many a refund that was made gets no answer
 	mute    bool // many a refund is not made and gets no answer
 	// unclear: something happened of which the library cannot know how it ended, or that
 	// it may be careful about. It must still never say that nothing stands when something
@@ -219,7 +220,7 @@ func (b *wordBank) giveBack(key, path string, of func() []*charge) (string, erro
 			b.say("  refund of %s: charge %d is back", path, slices.Index(b.charges, c))
 		}
 	}
-	if x >= 78 {
+	if x >= 78 || b.drops && x >= 60 {
 		b.say("  refund of %s: made, and no answer", path)
 		return "", b.lose(path, "")
 	}

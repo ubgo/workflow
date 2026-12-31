@@ -29,6 +29,7 @@ type WordGroup struct {
 	kinds  []string
 	jobs   bool // plain jobs too
 	late   bool // children end late, and the bank forgets
+	drops  bool // most steps are given back, and many a refund that was made gets no answer
 	prunes bool // children have generations, and the first failure is followed by a prune
 	strict bool // the bank answers all, and refuses many refunds: each maybe needs its reason there
 }
@@ -46,8 +47,8 @@ var WordGroups = []WordGroup{
 	{Name: "children that end late", kinds: []string{stepKeyed, stepWaits, stepChild}, late: true},
 	{Name: "a release that changes a promise", kinds: []string{stepChanged, stepKeyed}},
 	{Name: "children that stop after a refund", kinds: []string{stepOvertime, stepKeyed}},
-	{Name: "an action that is replaced or renamed", kinds: []string{stepReplaced, stepRenamed, stepKeyed}},
-	{Name: "attempts that each draw their action", kinds: []string{stepDrawn, stepDrawn, stepKeyed}},
+	{Name: "an action that is replaced or renamed", kinds: []string{stepReplaced, stepRenamed, stepKeyed}, drops: true},
+	{Name: "attempts that each draw their action", kinds: []string{stepDrawn, stepDrawn, stepKeyed}, drops: true},
 	{Name: "a prune between a refund and the undo", kinds: []string{stepKeyed, stepChild, stepChild}, prunes: true},
 }
 
@@ -93,10 +94,10 @@ type wordLife struct {
 // run yet.
 func (g WordGroup) Words(t testing.TB, st WordStore, run workflow.RunID, seed int64) Life {
 	r := rand.New(rand.NewSource(seed))
-	w := &wordWriter{r: r, kinds: g.kinds, jobs: g.jobs, strict: g.strict, late: g.late || g.prunes, backs: g.prunes}
+	w := &wordWriter{r: r, kinds: g.kinds, jobs: g.jobs, strict: g.strict, late: g.late || g.prunes, backs: g.prunes || g.drops}
 	m := &wordLife{
 		wordBank: &wordBank{
-			r: r, strict: g.strict, forgets: g.late, mute: g.prunes, refunds: map[string]bool{},
+			r: r, strict: g.strict, forgets: g.late, mute: g.prunes, drops: g.drops, refunds: map[string]bool{},
 			doubts: map[string]doubt{}, ever: map[string]string{}, replies: map[string]int{},
 			lost: map[string]bool{}, owed: map[string][]*charge{},
 		},
@@ -244,7 +245,7 @@ func (m *wordLife) holdError(err error) {
 func (m *wordLife) actions() (out []undo.Action) {
 	names := []string{
 		stepKeyed, stepUnkeyed, stepLate, stepChanged,
-		stepReplaced, stepReplaced + newAction, stepRenamed, stepRenamed + newAction, stepDrawn, stepDrawn + newAction,
+		stepReplaced, stepReplaced + newAction, stepRenamed, stepRenamed + newAction, stepDrawn, stepDrawn + newAction, stepDrawn + movedAction,
 	}
 	for _, name := range names {
 		a, ok := undo.Undoable[string, string](bankUndo{name, m.wordBank})

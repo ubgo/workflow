@@ -391,11 +391,9 @@ func (m *wordLife) refund(ctx workflow.Ctx, at place, s wordStep, of func() []*c
 	keyed := true
 	if s.what == stepDrawn {
 		d := m.draw(at, s, s.id+"-back")
-		if keyed = d.keyed; d.isNew {
-			name += newAction
-		}
-		if d.moved {
-			desk += newAction
+		keyed, name = d.keyed, name+d.name
+		if d.name == movedAction {
+			desk += movedAction
 		}
 	}
 	act := bankAct{name: name, provider: provider{keyed, func(ctx context.Context, _ string) (string, error) {
@@ -444,10 +442,11 @@ func (m *wordLife) hears(at place, s wordStep, err error) {
 	}
 }
 
-// namesOfCalls are the calls of the current generation that a reset may begin from.
+// namesOfCalls are the calls of the current generation that a reset may begin from, a refund
+// that did not end well too.
 func namesOfCalls(v journal.View) (out []string) {
 	for _, r := range v.Records {
-		if r.Compensates == "" && slices.Contains([]journal.Kind{journal.KindDo, journal.KindRun, journal.KindCall}, r.Kind) {
+		if (r.Compensates == "" || r.Status == journal.StatusFailed) && slices.Contains([]journal.Kind{journal.KindDo, journal.KindRun, journal.KindCall}, r.Kind) {
 			out = append(out, r.Key)
 		}
 	}
