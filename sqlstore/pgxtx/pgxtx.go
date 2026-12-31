@@ -15,7 +15,9 @@ import (
 // Querier is what Run needs of a transaction. A pgx.Tx is one. So are a *pgx.Conn and a
 // connection of a pgxpool, for an app that sends BEGIN and COMMIT itself.
 type Querier interface {
+	// Exec runs a statement that returns no rows.
 	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	// Query runs a statement and gives its rows.
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 }
 
