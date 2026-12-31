@@ -179,7 +179,8 @@ var errSignalTx = fmt.Errorf("%w: a start with a signal cannot be written in the
 // both be saved or neither. Most programs use Tx instead.
 //
 // The workers cannot see the run before the commit. Call Wake after it, or the
-// run waits for the next poll. The errors are those of Start, and also
+// run waits for the next poll. No observer hears that the run was created (Observe),
+// since tx may still be undone. The errors are those of Start, and also
 // ErrUnsupported when the backend has no transactions of the app
 // (backend.CapTx), and ErrMisuse for a nil tx or a start with a signal, which
 // may have to go to another run, outside tx.

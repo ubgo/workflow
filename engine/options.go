@@ -45,20 +45,32 @@ func (f optionFunc) engineOpt(o *options) { f(o) }
 // the moment a pass stops itself because its lease could not be renewed. Give it
 // a clock.Fake in tests. The ends of leases and the times runs are due always
 // follow the backend's clock, so a test gives the same fake clock to the backend
-// too.
-func Clock(c clock.Clock) Option { return optionFunc(func(o *options) { o.clock = c }) }
+// too. nil keeps the real clock.
+func Clock(c clock.Clock) Option {
+	return optionFunc(func(o *options) {
+		if c != nil {
+			o.clock = c
+		}
+	})
+}
 
 // Codec sets the codec that inputs, results and signals pass through on their
 // way to the backend and back. Use it to encrypt them (codec.Encrypted). Without
 // it they are saved as JSON. Every process that runs or reads these runs needs
 // the same codec: a run whose codec or key a worker does not have waits for a
-// worker that has it.
-func Codec(c workflow.Codec) Option { return optionFunc(func(o *options) { o.codec = c }) }
+// worker that has it. nil keeps JSON.
+func Codec(c workflow.Codec) Option {
+	return optionFunc(func(o *options) {
+		if c != nil {
+			o.codec = c
+		}
+	})
+}
 
 // Errors registers the app's own sentinel errors, so that errors.Is still finds
 // them after an error was saved and read back. Without it a saved error keeps
 // its text and the built-in sentinels only. Give the same table to every
-// process.
+// process. nil is no table.
 func Errors(t *workflow.ErrorCodes) Option { return optionFunc(func(o *options) { o.codes = t }) }
 
 // CheckGoroutines makes every pass look for a call that the flow made from a
@@ -72,9 +84,15 @@ func CheckGoroutines() Option { return optionFunc(func(o *options) { o.checkGoro
 // all get every notice, in the order they were added. It runs in the goroutine
 // that made the change, so it must be quick. A panic in it is logged and changes
 // no run, but one at the notice that a run starts gives that run back, to be
-// tried again after GiveBackDelay.
+// tried again after GiveBackDelay. A start in the app's transaction (StartTx, Tx)
+// gives no notice that the run was created, since the transaction may still be
+// undone: to count runs, count those that begin. A nil function is skipped.
 func Observe(f workflow.Observer) Option {
-	return optionFunc(func(o *options) { o.observers = append(o.observers, f) })
+	return optionFunc(func(o *options) {
+		if f != nil {
+			o.observers = append(o.observers, f)
+		}
+	})
 }
 
 // Hook adds functions that run before and after every try of a call that really
@@ -94,9 +112,15 @@ func Hook(h ...workflow.Hooks) Option {
 // nothing: a pass that starts a child is given back, and a tick is tried again. It
 // must call next to go ahead, and next creates the run once however often it is
 // called. For a child or a tick it can change only labels, source, queue and
-// priority.
+// priority. A nil function is skipped.
 func InterceptStart(fns ...workflow.StartInterceptor) Option {
-	return optionFunc(func(o *options) { o.startIntercept = append(o.startIntercept, fns...) })
+	return optionFunc(func(o *options) {
+		for _, f := range fns {
+			if f != nil {
+				o.startIntercept = append(o.startIntercept, f)
+			}
+		}
+	})
 }
 
 // Grace is how long a pass that was asked to stop waits for its running calls
@@ -253,17 +277,29 @@ func Needs(caps ...backend.Capability) WorkerOption {
 // a setting per customer. fn is asked for each limit key that starts with prefix
 // whenever a run is about to be let in, so it must be quick. Its answer replaces
 // the maximum given in LimitBy. When it fails, or returns a Limit that is not
-// valid, the last known maximum stays and the log says so.
+// valid, the last known maximum stays and the log says so. Of several MaxOf the
+// first one whose prefix fits a key answers for it, alone, so give the longer
+// prefix first. A nil fn is skipped.
 func MaxOf(prefix string, fn func(ctx context.Context, key string) (backend.Limit, error)) WorkerOption {
-	return workerFunc(func(o *workerOptions) { o.maxOf = append(o.maxOf, maxOf{prefix: prefix, fn: fn}) })
+	return workerFunc(func(o *workerOptions) {
+		if fn != nil {
+			o.maxOf = append(o.maxOf, maxOf{prefix: prefix, fn: fn})
+		}
+	})
 }
 
 // HeldOutside counts what else uses a limit besides the runs of this engine,
 // such as a script that calls the same API. fn returns how many slots of a limit
 // key are in use outside, and they count as taken each time a run is about to be
-// let in, so it must be quick. When it fails, no run with that key is let in.
+// let in, so it must be quick. When it fails, no run with that key is let in. A
+// worker has one such function: of several HeldOutside the last one counts, so
+// count everything in it. A nil fn is skipped.
 func HeldOutside(fn func(ctx context.Context, key string) (int, error)) WorkerOption {
-	return workerFunc(func(o *workerOptions) { o.outside = fn })
+	return workerFunc(func(o *workerOptions) {
+		if fn != nil {
+			o.outside = fn
+		}
+	})
 }
 
 // LiveWithin is how long a worker still counts as running after its last sign of

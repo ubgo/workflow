@@ -3,6 +3,7 @@ package engine_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -209,6 +210,33 @@ func TestANilOptionIsPassedOver(t *testing.T) {
 	eng := engine.New(memory.New(clocked), logged, engine.Node("n"))
 	if w := eng.Worker(slots, engine.Slots(1)); w == nil {
 		t.Fatal("no worker")
+	}
+}
+
+// An app that has no metrics, no codec or no rule of its own may give the nil it
+// has: every such option is then the option not given.
+func TestANilValueIsTheOptionNotGiven(t *testing.T) {
+	r := newRig(t)
+	eng := r.engineOn(r.be, engine.Clock(nil), engine.Codec(nil), engine.Errors(nil), engine.Observe(nil), engine.Hook(workflow.Hooks{}),
+		engine.InterceptStart(nil, nil))
+	outside := toldCount{}
+	fl := tickFlow("nils").LimitBy(1, func(in) string { return "nils:k" })
+	r.worker(eng, defs(fl), engine.MaxOf("nils:", nil), engine.HeldOutside(func(context.Context, string) (int, error) {
+		outside.Add(1)
+		return 0, nil
+	}), engine.HeldOutside(nil))
+	h, err := fl.Start(r.ctx, eng, in{ID: "a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Result(r.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if outside.Load() == 0 {
+		t.Error("the nil HeldOutside took the place of the one before it")
+	}
+	if log := r.log.String(); strings.Contains(log, "panic") {
+		t.Errorf("a nil was called:\n%s", log)
 	}
 }
 
