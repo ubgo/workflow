@@ -398,16 +398,10 @@ func (m *wordLife) refund(ctx workflow.Ctx, at place, s wordStep, of func() []*c
 		}
 	}
 	act := bankAct{name: name, provider: provider{keyed, func(ctx context.Context, _ string) (string, error) {
-		key, sent := "", fmt.Sprintf("%s %s %d", at.run, at.at(s.id), at.attempt)
-		if keyed {
-			key = desk + " " + callKey(ctx)
-		} else if m.unkeyed[sent] { // the process died in it: the next one sends it again, as the docs say of a call without a key
-			m.say("  refund of %s: sent again after a crash, without a key", at.at(s.id))
-			m.count["a refund without a key sent again after a crash"]++
-			delete(m.owed, at.at(s.id))
+		if !keyed {
+			return m.refundWithoutKey(at, s, of)
 		}
-		m.unkeyed[sent] = !keyed
-		return m.giveBack(key, at.at(s.id), of)
+		return m.giveBack(desk+" "+callKey(ctx), at.at(s.id), of)
 	}}}
 	if s.backBy == "child" {
 		_, err := workflow.Call(ctx, s.id+"-back", workflow.Define("give-back", func(ctx workflow.Ctx, _ string) (string, error) {
@@ -417,6 +411,29 @@ func (m *wordLife) refund(ctx workflow.Ctx, at place, s wordStep, of func() []*c
 	}
 	_, err := workflow.Do(ctx, s.id+"-back", act, "")
 	return err
+}
+
+// refundWithoutKey gives back with nothing that tells the bank a second try from the first.
+// The process may die before the answer is written: the next one then sends the refund again
+// in the same attempt, as the docs say of a call without a key, and that is no fault. Sent
+// twice in an attempt in which no process died, it is one, and giveBack counts it.
+func (m *wordLife) refundWithoutKey(at place, s wordStep, of func() []*charge) (string, error) {
+	path, died := at.at(s.id), m.count["a process died"]
+	sent := fmt.Sprintf("%s %s %d", at.run, path, at.attempt)
+	before, isAgain := m.unkeyed[sent]
+	m.unkeyed[sent] = died
+	if !isAgain || before == died {
+		return m.giveBack("", path, of)
+	}
+	m.say("  refund of %s: sent again after a crash, without a key", path)
+	m.count["a refund without a key sent again after a crash"]++
+	owed := m.owed[path]
+	delete(m.owed, path)
+	id, err := m.giveBack("", path, of)
+	if err != nil && len(m.owed[path]) == 0 { // a later attempt that pays it once more is still a fault
+		m.owed[path] = owed
+	}
+	return id, err
 }
 
 // isForgotten reports whether both sides forgot a charge of an earlier attempt: the bank, which
