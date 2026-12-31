@@ -85,7 +85,8 @@ const (
 // it had, or under a new one after a definite decline.
 type ResetRequest struct {
 	// From is the key of the call to start again from ("charge#0"),
-	// FromStart, or FromBody for a plain job.
+	// FromStart, or FromBody for a plain job. For a failed run, View.Anchor is
+	// the call to begin with.
 	From string
 	// NextKey names calls at or after From (or FromBody) whose requests get a
 	// new key, as after a definite decline; on a Call or Spawn, the child
@@ -93,8 +94,11 @@ type ResetRequest struct {
 	// too, and means the request that the newest of them made. One item of a Spawn is "payouts#0/9f3a#2": the hash
 	// as the plan prints it, or the whole one.
 	NextKey []string
-	// KeepDone keeps, for every Call or Spawn made again, each unchanged
-	// child that ended done.
+	// KeepDone keeps, for every Call or Spawn made again, each unchanged child
+	// that ended done: its result is used again and nothing of it runs. It is for
+	// a group of which some failed: 97 of 100 payouts went out, and the reset is
+	// to start the other three. Without it the 97 run again too, each from its
+	// start. A child with another input is another child, and runs.
 	KeepDone bool
 	// DropSignals leaves the signals that waits at or after From took taken
 	// in the old attempt. Without it they are kept again, in the order the

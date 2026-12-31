@@ -65,6 +65,14 @@ func (e *Engine) Resume(ctx context.Context, ref workflow.RunRef) error {
 // PlanReset first: calls that already paid or sent something are made a second
 // time, and only their keys keep the other side from doing it twice.
 //
+// For a failed run, the From to begin with is Anchor in the [journal.View] that
+// Read of package engine/history returns: the failed call that the run's error wraps. When it wraps
+// several, as after two failed branches, Anchor is the one that began first, so the
+// reset makes the others again too. The Call of a [workflow.RunError] is the first
+// that the error names, which may be a later one: a reset from there keeps the
+// earlier failure. When it wraps none, Anchor is the last call that failed, and ""
+// when none did; then use FromStart, or FromBody for a plain job.
+//
 // It returns ErrLeaseLost while a worker or another operator holds the run
 // (cancel it, or wait), ErrRunEnded for a cancelled run, ErrExists when another
 // run holds the key by now, and ErrMisuse for a request that does not fit the
