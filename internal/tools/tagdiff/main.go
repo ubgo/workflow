@@ -25,7 +25,7 @@
 // path, and nothing is gained by listing that everything is gone. Until
 // v0.3.0 is tagged, both commands say there is nothing to compare.
 //
-// Usage: go run ./examples/internal/tagdiff [-dir DIR] api|schema
+// Usage: go run ./internal/tools/tagdiff [-dir DIR] api|schema
 package main
 
 import (
@@ -36,8 +36,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/ubgo/workflow/examples/internal/changelog"
-	"github.com/ubgo/workflow/examples/internal/semver"
+	"github.com/ubgo/workflow/internal/tools/changelog"
+	"github.com/ubgo/workflow/internal/tools/semver"
 )
 
 // first is the oldest release something is compared with.

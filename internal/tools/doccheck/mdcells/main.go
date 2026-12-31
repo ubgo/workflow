@@ -7,7 +7,7 @@
 // into a paragraph is a column a few letters wide on a phone. Neither shows in
 // the source.
 //
-// Usage: go run ./examples/internal/doccheck/mdcells [-max N] FILE_OR_DIR...
+// Usage: go run ./internal/tools/doccheck/mdcells [-max N] FILE_OR_DIR...
 // It exits 1 and prints file:line for every bad row. A page that says it
 // still describes v0.2 is left out.
 package main
@@ -20,7 +20,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/ubgo/workflow/examples/internal/doccheck/page"
+	"github.com/ubgo/workflow/internal/tools/doccheck/page"
 )
 
 // maxWords is the most words a cell may have. The longest cell of the guides

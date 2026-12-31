@@ -10,8 +10,11 @@ use (
 	// ./engine/libtest is test-only: it runs the L4 libraries on the real
 	// engine, which the libraries themselves may not import.
 	./engine/libtest
-	// ./examples holds the repository's checkers, apart from the library.
+	// ./examples holds the programs that the guides copy their code from.
 	./examples
+	// ./internal/tools holds the programs that check the repository, apart
+	// from the library. It is never released.
+	./internal/tools
 	// ./lib holds the stable libraries (ratelimit, guard), apart from the root
 	// so an app downloads them only when it imports them.
 	./lib

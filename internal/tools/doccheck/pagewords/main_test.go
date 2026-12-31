@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ubgo/workflow/examples/internal/doccheck/page"
+	"github.com/ubgo/workflow/internal/tools/doccheck/page"
 )
 
 func TestLimit(t *testing.T) {

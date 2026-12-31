@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ubgo/workflow/examples/internal/changelog"
+	"github.com/ubgo/workflow/internal/tools/changelog"
 )
 
 // fake is a small repository of two modules: the root, and store, which owns

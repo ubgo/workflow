@@ -43,16 +43,16 @@
 /examples/versions/versions
 /examples/waiting/waiting
 /workflowvet/cmd/workflowvet/workflowvet
-/examples/internal/bincheck/bincheck
-/examples/internal/depcheck/depcheck
-/examples/internal/doccheck/mdcells/mdcells
-/examples/internal/doccheck/mdlinks/mdlinks
-/examples/internal/doccheck/mdwrap/mdwrap
-/examples/internal/doccheck/pagewords/pagewords
-/examples/internal/doccheck/readmeversion/readmeversion
-/examples/internal/doccheck/retired/retired
-/examples/internal/doccheck/snippets/snippets
-/examples/internal/doccheck/words/words
-/examples/internal/tagdiff/tagdiff
+/internal/tools/bincheck/bincheck
+/internal/tools/depcheck/depcheck
+/internal/tools/doccheck/mdcells/mdcells
+/internal/tools/doccheck/mdlinks/mdlinks
+/internal/tools/doccheck/mdwrap/mdwrap
+/internal/tools/doccheck/pagewords/pagewords
+/internal/tools/doccheck/readmeversion/readmeversion
+/internal/tools/doccheck/retired/retired
+/internal/tools/doccheck/snippets/snippets
+/internal/tools/doccheck/words/words
+/internal/tools/tagdiff/tagdiff
 /bench/bench
 # END build output

@@ -7,7 +7,7 @@
 // Words are those a reader reads as text: fenced code is left out, since it is
 // copied from a tested program.
 //
-// Usage: go run ./examples/internal/doccheck/pagewords FILE_OR_DIR...
+// Usage: go run ./internal/tools/doccheck/pagewords FILE_OR_DIR...
 // It exits 1 and prints every page over its limit. A page that says it still
 // describes v0.2 is left out.
 package main
@@ -18,7 +18,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/ubgo/workflow/examples/internal/doccheck/page"
+	"github.com/ubgo/workflow/internal/tools/doccheck/page"
 )
 
 // slack is how many times its planned length a page may have.

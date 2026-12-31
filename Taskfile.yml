@@ -111,7 +111,7 @@ tasks:
   bin:check:
     desc: Fail when a file git tracks or would track is a compiled program
     cmds:
-      - git ls-files --cached --others --exclude-standard -z | xargs -0 go run ./examples/internal/bincheck
+      - git ls-files --cached --others --exclude-standard -z | xargs -0 go run ./internal/tools/bincheck
 
   gomin:
     desc: Vet each module of go.work under the Go version its go.mod declares, against this tree's root module
@@ -157,11 +157,11 @@ tasks:
   # heading for it and no patch version.
   api:compare:
     desc: Fail when an exported name was removed or changed since the last tag and the changelog does not prepare a new minor version
-    cmds: ['go run ./examples/internal/tagdiff api']
+    cmds: ['go run ./internal/tools/tagdiff api']
 
   migrations:compare:
     desc: Fail when the tables (testdata/schema of each package that owns some) changed since the last tag and the changelog does not prepare a new minor version
-    cmds: ['go run ./examples/internal/tagdiff schema']
+    cmds: ['go run ./internal/tools/tagdiff schema']
 
   bench:
     desc: Run the benchmark of sqlstore against River on one Postgres (BENCH_PG_DSN or BENCH_PG_DSN_FILE), Markdown rows on stdout, all parts or those named after -- (task bench -- wake limits), BENCH_REPEATS=3 for medians and ranges; never part of check
@@ -194,20 +194,20 @@ tasks:
 
   docs:links:
     desc: Fail when a relative link or an anchor in the guides of v0.3 does not resolve
-    cmds: ['go run ./examples/internal/doccheck/mdlinks docs README.md CONTRIBUTING.md SECURITY.md CHANGELOG.md']
+    cmds: ['go run ./internal/tools/doccheck/mdlinks docs README.md CONTRIBUTING.md SECURITY.md CHANGELOG.md']
 
   docs:snippets:
     desc: Fail when a Go block of a guide differs from the example it is copied from
-    cmds: ['go run ./examples/internal/doccheck/snippets docs README.md']
+    cmds: ['go run ./internal/tools/doccheck/snippets docs README.md']
 
   docs:snippets:sync:
     desc: Copy the example regions into the guides again
-    cmds: ['go run ./examples/internal/doccheck/snippets -sync docs README.md']
+    cmds: ['go run ./internal/tools/doccheck/snippets -sync docs README.md']
 
   docs:wrap:
     desc: Fail on hard-wrapped prose in any Markdown file git tracks or would track
     cmds:
-      - git ls-files --cached --others --exclude-standard -z -- '*.md' ':!.lore/*' | xargs -0 go run ./examples/internal/doccheck/mdwrap
+      - git ls-files --cached --others --exclude-standard -z -- '*.md' ':!.lore/*' | xargs -0 go run ./internal/tools/doccheck/mdwrap
 
   docs:words:
     desc: Fail when a word of the private list (FORBIDDEN_WORDS or docsi/forbidden-words.txt) appears in a tracked Go or public Markdown file; skipped when neither exists
@@ -220,21 +220,21 @@ tasks:
         elif [ -f docsi/forbidden-words.txt ]; then DOCCHECK_WORDS=$(grep -v "^#" docsi/forbidden-words.txt | tr "\n" ",")
         else echo "docs:words: no word list, skipped"; exit 0; fi
         export DOCCHECK_WORDS
-        git ls-files --cached --others --exclude-standard -z -- '*.go' ':!bench/*' 'docs/*.md' README.md CHANGELOG.md CONTRIBUTING.md SECURITY.md | xargs -0 go run ./examples/internal/doccheck/words -words-env DOCCHECK_WORDS
+        git ls-files --cached --others --exclude-standard -z -- '*.go' ':!bench/*' 'docs/*.md' README.md CHANGELOG.md CONTRIBUTING.md SECURITY.md | xargs -0 go run ./internal/tools/doccheck/words -words-env DOCCHECK_WORDS
 
   docs:cells:
     desc: Fail when a table row has another number of cells than its header, or a cell has more words than a table can carry
-    cmds: ['go run ./examples/internal/doccheck/mdcells docs examples README.md CONTRIBUTING.md SECURITY.md']
+    cmds: ['go run ./internal/tools/doccheck/mdcells docs examples README.md CONTRIBUTING.md SECURITY.md']
 
   docs:length:
     desc: Fail when a page has more than twice the words it was planned with
-    cmds: ['go run ./examples/internal/doccheck/pagewords docs examples README.md']
+    cmds: ['go run ./internal/tools/doccheck/pagewords docs examples README.md']
 
   docs:retired:
     desc: Fail when a page or a Go comment uses a name of v0.2 that is gone, or states a rule the library dropped
     cmds:
-      - git ls-files --cached --others --exclude-standard -z -- '*.go' '*.md' ':!*/testdata/*' ':!.lore' ':!CHANGELOG.md' ':!docs/guides/moving-from-v0.2.md' ':!docs/guides/handing-over-from-v0.2.md' ':!docs/guides/leaving-hatchet.md' | xargs -0 go run ./examples/internal/doccheck/retired
+      - git ls-files --cached --others --exclude-standard -z -- '*.go' '*.md' ':!*/testdata/*' ':!.lore' ':!CHANGELOG.md' ':!docs/guides/moving-from-v0.2.md' ':!docs/guides/handing-over-from-v0.2.md' ':!docs/guides/leaving-hatchet.md' | xargs -0 go run ./internal/tools/doccheck/retired
 
   docs:version:
     desc: Fail when the README or the page on operations names another version of a module than the newest in the changelog
-    cmds: ['go run ./examples/internal/doccheck/readmeversion README.md docs/guides/operations.md']
+    cmds: ['go run ./internal/tools/doccheck/readmeversion README.md docs/guides/operations.md']

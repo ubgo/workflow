@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ubgo/workflow/examples/internal/doccheck/page"
+	"github.com/ubgo/workflow/internal/tools/doccheck/page"
 )
 
 func sample(t *testing.T) list {

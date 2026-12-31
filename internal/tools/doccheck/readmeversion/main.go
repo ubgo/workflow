@@ -13,7 +13,7 @@
 // Versions of anything else are written another way, with the name of the
 // project in the same code span.
 //
-// Usage: go run ./examples/internal/doccheck/readmeversion [-changelog FILE] FILE...
+// Usage: go run ./internal/tools/doccheck/readmeversion [-changelog FILE] FILE...
 package main
 
 import (
@@ -25,8 +25,8 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/ubgo/workflow/examples/internal/changelog"
-	"github.com/ubgo/workflow/examples/internal/semver"
+	"github.com/ubgo/workflow/internal/tools/changelog"
+	"github.com/ubgo/workflow/internal/tools/semver"
 )
 
 func main() {

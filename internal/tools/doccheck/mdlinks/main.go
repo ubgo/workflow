@@ -16,7 +16,7 @@
 //     GitHub does, or an explicit <a id="…"> / <a name="…">;
 //   - absolute URLs (http, https, mailto) are not fetched.
 //
-// Usage: go run ./internal/doccheck/mdlinks [-root DIR] FILE_OR_DIR...
+// Usage: go run ./internal/tools/doccheck/mdlinks [-root DIR] FILE_OR_DIR...
 // Paths are relative to -root (default "."). It exits 1 on any broken link.
 package main
 

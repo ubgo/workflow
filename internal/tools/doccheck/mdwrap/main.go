@@ -6,7 +6,7 @@
 // reads fine on GitHub, so nobody notices until someone edits it and gets a
 // diff of reflowed text; a check is the only thing that keeps the rule.
 //
-// Usage: go run ./internal/doccheck/mdwrap FILE_OR_DIR...
+// Usage: go run ./internal/tools/doccheck/mdwrap FILE_OR_DIR...
 // `task docs:wrap` passes every Markdown file git tracks or would track
 // (git ls-files --cached --others --exclude-standard), so ignored private
 // overlays are skipped. It exits 1 and prints file:line for every wrapped

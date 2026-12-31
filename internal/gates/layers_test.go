@@ -83,8 +83,9 @@ var layers = map[string]layer{
 
 // layerPrefixes cover the modules whose packages all share one layer.
 var layerPrefixes = map[string]layer{
-	"examples/": repository,
-	"x/":        experiments,
+	"examples/":       repository,
+	"internal/tools/": repository,
+	"x/":              experiments,
 }
 
 func layerOf(pkg string) (layer, bool) {

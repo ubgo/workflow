@@ -16,7 +16,7 @@
 // files and every Go file, from git ls-files, so ignored private overlays
 // are skipped).
 //
-// Usage: go run ./examples/internal/doccheck/words -words-env VAR FILE...
+// Usage: go run ./internal/tools/doccheck/words -words-env VAR FILE...
 // (or -words a,b,c). It exits 1 and prints file:line: word for every hit.
 package main
 

@@ -12,7 +12,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/ubgo/workflow/examples/internal/semver"
+	"github.com/ubgo/workflow/internal/tools/semver"
 )
 
 // module is a released module: its directory in the repository ("" is the

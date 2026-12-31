@@ -26,7 +26,7 @@
 // common indentation is removed, so a region inside a function reads as
 // top-level code.
 //
-// Usage: go run ./internal/doccheck/snippets [-root DIR] [-sync] FILE_OR_DIR...
+// Usage: go run ./internal/tools/doccheck/snippets [-root DIR] [-sync] FILE_OR_DIR...
 // Without -sync it exits 1 and names every stale, missing or malformed
 // snippet; with -sync it rewrites stale blocks in place and still fails on
 // a missing file or region.

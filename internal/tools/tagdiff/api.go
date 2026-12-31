@@ -9,7 +9,7 @@ import (
 )
 
 // apidiff is the program that knows which change of a Go API breaks a caller.
-// It is run, not imported, so the examples module needs nothing for it, and
+// It is run, not imported, so this module needs nothing for it, and
 // it is fetched only when there is a tag to compare with.
 const apidiff = "golang.org/x/exp/cmd/apidiff@v0.0.0-20261121134650-e1094eeca1b5"
 

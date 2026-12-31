@@ -11,7 +11,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/ubgo/workflow/examples/internal/semver"
+	"github.com/ubgo/workflow/internal/tools/semver"
 )
 
 // Root is the name of the root module, which a heading gives as a version

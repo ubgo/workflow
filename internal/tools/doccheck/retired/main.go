@@ -11,7 +11,7 @@
 // describes v0.2. The guide for moving and the changelog are left out by
 // the task that names the files.
 //
-// Usage: go run ./examples/internal/doccheck/retired FILE...
+// Usage: go run ./internal/tools/doccheck/retired FILE...
 // It exits 1 and prints file:line: name for every hit.
 package main
 
@@ -28,7 +28,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/ubgo/workflow/examples/internal/doccheck/page"
+	"github.com/ubgo/workflow/internal/tools/doccheck/page"
 )
 
 //go:embed names.txt
