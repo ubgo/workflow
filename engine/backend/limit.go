@@ -60,6 +60,30 @@ type Admission struct {
 	RecheckAt time.Time
 }
 
+// How the backends of this module give a free slot of a key to the runs that wait for
+// it. Package sqlstore does it in SQL (offers.go, admit.go) and package memory in Go
+// (limits.go, limitwait.go). Change both, and add a case to the group "limits" of
+// engine/backendtest, which compares them.
+//
+//  1. A run refused at a full key waits for that one, the first full key in the order
+//     it names them. No claim takes it before it is offered a slot or its RecheckAt
+//     has passed.
+//  2. The runs one worker can claim alike (queue, needs, flow and version) are a part.
+//     In each part the first waiters are offered the free slots: by priority, then due
+//     time. So waiters that no worker serves hide no other.
+//  3. A part gets one offer for each free slot, less its runs that were claimed for one
+//     and whose admission is still to come.
+//  4. An offer ends with the answer of the admission, with a claim that ends without
+//     one, and with a move to another version. The next waiter has it then.
+//  5. The due runs beside a refused one, in its part and of its priority, are set aside:
+//     they wait for the key too, without an admission of their own. Left alone are those
+//     that do not name the key, hold a slot, wait for another key, or whose saved keys
+//     are of another version or generation than the run is.
+//  6. A refused run keeps the slots it holds, unless a run that holds the full key is
+//     refused and waits itself: then it gives back all, so no circle of waiters closes.
+//  7. An admission for a version that the run has left takes no slot and lets the run
+//     wait for no key.
+
 // Limiter is the interface of CapLimits: how many runs may use a key at once.
 type Limiter interface {
 	// SetLimit saves how many runs may use a key. It counts from the next Admit

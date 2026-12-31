@@ -6,38 +6,29 @@ import (
 	"errors"
 )
 
-// How a free slot of a limit key reaches the runs that wait for it.
+// How a free slot of a limit key reaches the runs that wait for it. Which run gets it
+// is listed in engine/backend/limit.go: package memory has the same rules, in Go. This
+// is how they are kept in SQL.
 //
-//  1. A run refused at a full key waits for it: its blocked column names the key,
-//     and no claim finds the run (claimTimes).
+//  1. The blocked column of a waiter names its key. An offer is a claim_at that is set:
+//     a claim finds no other waiter (claimTimes).
 //  2. A write that changes a key's free slots or its waiters notes the key (wake).
 //     When it saves, wakeBlocked locks the row of each such key, so the count of
 //     its slots holds until the commit.
-//  3. The first waiters are offered the free slots: their claim_at is set. First is
-//     by priority, then due time, then id, as in a claim. Each part (the runs one
-//     worker can claim alike) is offered all of them, so waiters no worker serves
-//     hide no other.
-//  4. A part gets one offer for each free slot, less the runs of it that a claim
-//     took for one and whose admission is still to come (woken). One offer more
-//     would be claimed only to be refused, under the lock every other run of the
-//     key needs.
-//  5. The next waiter gets the offer when the run's admission takes the slot of
-//     another key or none, when its claim ends without an admission, and when it
-//     leaves the key unclaimed. An admission that takes the slot it was offered
+//  3. The woken column of a claimed run names the key whose offer it took, until its
+//     admission. One offer too many would be claimed only to be refused, under the lock
+//     every other run of the key needs. An admission that takes the slot it was offered
 //     changes nothing for the others.
-//  6. A run whose worker dies keeps its offer until the lease ends: the claim that
+//  4. A run whose worker dies keeps its offer until the lease ends: the claim that
 //     takes it on could have taken any waiter of its part. A write after which no
 //     such claim can take it passes the offer on: a move to another version, and a
 //     claim that cannot read the run. A pause covers whole parts, so it takes no
 //     offer from another.
-//  7. An offer never waits for a waiter's row. A write that holds one (a cancel, a
+//  5. An offer never waits for a waiter's row. A write that holds one (a cancel, a
 //     signal, a move) asks for the key's row next, and the two would wait for each
 //     other. It passes over that waiter and marks the key (rewake). The write that
 //     holds the row wakes the key when it commits; for one that never does,
 //     a later claim wakes it (finishWakes).
-//
-// Package memory has the same rules in limitwait.go. The group "limits" of
-// engine/backendtest compares the two: change both, and add a case there.
 //
 // The waiters are read through an index of their own, so a freed slot costs the
 // same with 100,000 waiters as with ten, and a paused waiter is never read.
