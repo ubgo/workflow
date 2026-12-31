@@ -20,3 +20,15 @@ func TestSchemaFiles(t *testing.T) {
 		}
 	}
 }
+
+// TestNamesFitTheLongestPrefix: each prefix that WithTablePrefix takes gives names that
+// Postgres takes, so no Migrate fails for the length of a name.
+func TestNamesFitTheLongestPrefix(t *testing.T) {
+	o, err := build(nil, sqlb.PostgresDialect{}, []Option{WithTablePrefix(decl.LongestPrefix)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := decl.CheckNames(o.Contribution()); err != nil {
+		t.Error(err)
+	}
+}

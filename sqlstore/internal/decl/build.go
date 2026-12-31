@@ -6,7 +6,6 @@ import (
 	"github.com/ubgo/sqlb"
 	"github.com/ubgo/sqlb/contrib/migrate"
 	"github.com/ubgo/sqlb/ddl"
-	"github.com/ubgo/sqlb/mysql"
 	"github.com/ubgo/sqlb/pg"
 	"github.com/ubgo/sqlb/sqlite"
 	"github.com/ubgo/workflow/sqlstore/internal/dbx"
@@ -18,12 +17,9 @@ func Build(db dbx.DB, ts ...Table) []migrate.Table {
 	out := make([]migrate.Table, len(ts))
 	for i, t := range ts {
 		b := builder{db: db, t: t, name: sqlb.Table{Schema: db.Schema, Name: db.Prefix + t.Stem}}
-		switch db.Engine {
-		case sqlb.DialectPostgres:
+		if db.PG() {
 			out[i] = b.postgres()
-		case sqlb.DialectMySQL: // not supported yet: sqlstore.Open refuses it
-			out[i] = b.mysql()
-		default:
+		} else {
 			out[i] = b.sqlite()
 		}
 	}
@@ -52,36 +48,6 @@ func (b builder) postgres() migrate.Table {
 			ix = ix.Where(sqlb.IsNotNull(sqlb.Col[string](b.name, i.Only)))
 		}
 		ct = ct.Index(ix)
-	}
-	return ct
-}
-
-// mysqlTableOptions ends a CREATE TABLE of MySQL. With utf8mb4_bin names and keys
-// compare byte for byte: under MySQL's own default the key "Order-1" would match
-// "order-1".
-const mysqlTableOptions = "ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin"
-
-// mysql builds the table for MySQL. Nothing calls it yet: sqlstore.Open refuses MySQL.
-func (b builder) mysql() migrate.Table {
-	pk := b.primaryKey()
-	cls := []mysql.TableClause{mysql.PrimaryKey(pk[0], pk[1:]...)}
-	if serial := b.serial(); serial != "" {
-		cls = append(cls, mysql.AutoIncrement(sqlb.Col[int64](b.name, serial)))
-	}
-	for _, u := range b.t.Uniques {
-		r := b.refs(u)
-		if len(u) == 1 {
-			// Without a name of ours, MySQL names the key after its column.
-			cls = append(cls, mysql.UnnamedUnique(r[0]))
-			continue
-		}
-		cls = append(cls, mysql.Unique(mysql.TableConstraint{Table: b.name, Name: b.indexName(u)}, r[0], r[1:]...))
-	}
-	cls = append(cls, mysql.RawTableOption(mysqlTableOptions))
-	ct := mysql.CreateTable(b.name).Columns(b.columns()).Clause(cls...)
-	for _, i := range b.t.Indexes {
-		r := b.refs(i.Cols)
-		ct = ct.Index(mysql.CreateIndex(mysql.Index{Name: b.indexName(i.Cols)}, b.name).OnColumns(r[0], r[1:]...))
 	}
 	return ct
 }
@@ -172,10 +138,11 @@ func nullability[T any](d ddl.ColumnDef[T], nullable bool) ddl.ColumnDef[T] {
 }
 
 // indexName is the name of an index over cols: the table's type in lower case,
-// the prefix's words before it, and the columns (flowrun_queue_status).
+// the prefix's words before it, and the columns (flowrun_queue_status). A longer name than
+// Postgres keeps is cut.
 func (b builder) indexName(cols []string) string {
 	typ := strings.ReplaceAll(b.db.Prefix, "_", "") + strings.ToLower(b.t.Type)
-	return typ + "_" + strings.Join(cols, "_")
+	return dbx.Fit(typ+"_"+strings.Join(cols, "_"), dbx.MaxName)
 }
 
 // uniqueName is the name of the unique key over cols on Postgres and SQLite. Of
@@ -183,7 +150,7 @@ func (b builder) indexName(cols []string) string {
 // it has none; of several it is the name of an index.
 func (b builder) uniqueName(cols []string) string {
 	if len(cols) == 1 {
-		return b.name.Name + "_" + cols[0] + "_key"
+		return dbx.Fit(b.name.Name+"_"+cols[0]+"_key", dbx.MaxName)
 	}
 	return b.indexName(cols)
 }

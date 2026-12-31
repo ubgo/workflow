@@ -1,9 +1,7 @@
 package sqlstore
 
 import (
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -107,16 +105,8 @@ func (s *Store) WakeChannel() string {
 	if s.base.Schema != "" {
 		name = s.base.Schema + "_" + name
 	}
-	if len(name) <= maxChannel {
-		return name
-	}
-	h := sha256.Sum256([]byte(name))
-	end := "_" + hex.EncodeToString(h[:8])
-	return name[:maxChannel-len(end)] + end
+	return dbx.Fit(name, dbx.MaxName)
 }
-
-// maxChannel is how long the name of a channel may be in Postgres, in bytes.
-const maxChannel = 63
 
 // pg reports whether the store runs on Postgres.
 func (s *Store) pg() bool { return s.base.PG() }

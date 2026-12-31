@@ -5,6 +5,8 @@ package dbx
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -97,6 +99,26 @@ func (db DB) IDInFree(first string) string {
 		return "id = ANY(ARRAY(" + first + db.SkipLocked() + "))"
 	}
 	return "id IN (" + first + ")"
+}
+
+// MaxName is the longest name that Postgres keeps, in bytes; it cuts off the rest of a
+// longer one without an error.
+const MaxName = 63
+
+// Fit is name when it has at most n bytes, and else its start and a hash of the whole: two
+// long names that begin alike stay two.
+func Fit(name string, n int) string {
+	if len(name) <= n {
+		return name
+	}
+	h := "_" + ShortHash(name)
+	return name[:n-len(h)] + h
+}
+
+// ShortHash tells names apart that are made of several parts, in 8 letters of hex.
+func ShortHash(parts ...string) string {
+	h := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
+	return hex.EncodeToString(h[:4])
 }
 
 // nameRE is what a table prefix and a schema may be: they are written into

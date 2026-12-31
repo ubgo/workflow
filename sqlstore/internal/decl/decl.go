@@ -44,7 +44,6 @@ func Serial(name string) Column { return Column{Name: name, Kind: Int, Serial: t
 type Index struct {
 	Cols []string
 	// Only names a column: a row in which it is NULL is not in the index.
-	// MySQL has no such index and keeps every row.
 	Only string
 }
 
@@ -89,17 +88,6 @@ var (
 		Int:   "BIGINT",
 		Float: "DOUBLE PRECISION",
 	}
-	// Not supported yet: sqlstore.Open refuses MySQL.
-	mysqlTypes = [...]string{
-		ID:    "varchar(64)",
-		Key:   "varchar(255)",
-		Name:  "varchar(191)",
-		Short: "varchar(16)",
-		Blob:  "longblob",
-		Text:  "longtext",
-		Int:   "bigint",
-		Float: "double",
-	}
 	sqliteTypes = [...]string{
 		ID:    "TEXT",
 		Key:   "TEXT",
@@ -114,11 +102,8 @@ var (
 
 // Type is the column type of kind k on engine.
 func Type(engine string, k Kind) string {
-	switch engine {
-	case sqlb.DialectPostgres:
+	if engine == sqlb.DialectPostgres {
 		return postgresTypes[k]
-	case sqlb.DialectMySQL:
-		return mysqlTypes[k]
 	}
 	return sqliteTypes[k]
 }
