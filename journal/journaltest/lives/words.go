@@ -181,6 +181,9 @@ func (m *wordLife) play(more ...workflow.InlineOption) error {
 func (m *wordLife) ready(context.Context, workflow.Waiting) ([]byte, error) {
 	if m.r.Intn(2) == 0 {
 		m.prune()
+		if m.prunes { // a pruned generation may be spoken of with more care than its history would need
+			m.doubt("", "a pruned generation")
+		}
 	}
 	if m.deaths.Intn(2) == 0 {
 		m.endStragglers()
