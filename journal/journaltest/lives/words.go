@@ -33,6 +33,7 @@ type WordGroup struct {
 	drops  bool // most steps are given back, and many a refund that was made gets no answer
 	prunes bool // children have generations, and the first failure is followed by a prune
 	strict bool // the bank answers all, and refuses many refunds: each maybe needs its reason there
+	parks  bool // children wait, and go on when their call may be over
 	pairs  bool // the seed names what the first two attempts of one call have behind it, and what they hear
 }
 
@@ -53,6 +54,7 @@ var WordGroups = []WordGroup{
 	{Name: "attempts that each draw their action", kinds: []string{stepDrawn, stepDrawn, stepKeyed}, drops: true},
 	{Name: "each attempt beside the one before", kinds: []string{stepDrawn}, pairs: true},
 	{Name: "a release while a refund is at work", kinds: []string{stepReleased, stepKeyed}},
+	{Name: "children that go on after their call", kinds: []string{stepParked, stepParked, stepKeyed}, parks: true},
 	{Name: "a prune between a refund and the undo", kinds: []string{stepKeyed, stepChild, stepChild}, prunes: true},
 }
 
@@ -80,21 +82,23 @@ type wordLife struct {
 	id       workflow.RunID
 	deaths   *rand.Rand // of the processes; another one, so that a life without them goes the same way
 	top      *wordBody
-	changed  string                   // what an operator did last, "" for nothing
-	saidNo   map[string]bool          // the runs whose last pass ended with a no of its own, by path
-	carried  map[string]string        // what the generations before did, as the body carries it on, by path
-	over     *overtime.Store          // the store of a pass, which keeps back the end of a slow child
-	slow     map[string]time.Duration // the paths whose child is slow in this attempt, and the time of the call
-	prunes   bool                     // the first failure is followed by a prune, and children wait in their later generations
-	released map[string]bool          // the paths whose action runs the new release
-	whole    *wholeStore              // what the history would be had nothing been pruned
-	flights  map[string]*flight       // the refunds that a release may change while they are at work
-	process  *dyingStore              // the store of the process that runs the order, nil when it cannot die
-	unkeyed  map[string]int           // of each attempt that sent a refund without a key: the processes that had died
-	draws    map[string]drawn         // what each attempt has behind a call
-	behind   map[int]drawn            // by attempt: what it has, when the seed names it
-	backIn   map[string]int           // the attempt that first gave the path back
-	fault    string                   // the first untrue word
+	changed  string                                           // what an operator did last, "" for nothing
+	saidNo   map[string]bool                                  // the runs whose last pass ended with a no of its own, by path
+	carried  map[string]string                                // what the generations before did, as the body carries it on, by path
+	over     *overtime.Store                                  // the store of a pass, which keeps back the end of a slow child
+	slow     map[string]time.Duration                         // the paths whose child is slow in this attempt, and the time of the call
+	prunes   bool                                             // the first failure is followed by a prune, and children wait in their later generations
+	released map[string]bool                                  // the paths whose action runs the new release
+	whole    *wholeStore                                      // what the history would be had nothing been pruned
+	parks    bool                                             // each parked child goes on when chance has it
+	waiting  map[workflow.RunID]workflow.Flow[string, string] // the flows of the children that waited
+	flights  map[string]*flight                               // the refunds that a release may change while they are at work
+	process  *dyingStore                                      // the store of the process that runs the order, nil when it cannot die
+	unkeyed  map[string]int                                   // of each attempt that sent a refund without a key: the processes that had died
+	draws    map[string]drawn                                 // what each attempt has behind a call
+	behind   map[int]drawn                                    // by attempt: what it has, when the seed names it
+	backIn   map[string]int                                   // the attempt that first gave the path back
+	fault    string                                           // the first untrue word
 	how      string
 	count    map[string]int
 }
@@ -123,6 +127,8 @@ func (g WordGroup) Words(t testing.TB, st WordStore, run workflow.RunID, seed in
 		prunes:   g.prunes,
 		backIn:   map[string]int{},
 		draws:    map[string]drawn{},
+		parks:    g.parks,
+		waiting:  map[workflow.RunID]workflow.Flow[string, string]{},
 		flights:  map[string]*flight{},
 		unkeyed:  map[string]int{},
 		whole:    newWholeStore(st),
@@ -175,6 +181,10 @@ func (m *wordLife) play(more ...workflow.InlineOption) error {
 		m.last = ""
 		opts := []workflow.InlineOption{workflow.Store(st), workflow.Clock(m.over), workflow.RunIDOf(m.id), workflow.Answers(m.ready)}
 		_, err = workflow.RunInline(bg, m.flow(m.top, ""), "", append(more, opts...)...)
+		if errors.Is(err, workflow.ErrWaiting) && m.passTime() {
+			more = nil
+			continue
+		}
 		if errors.Is(err, workflow.ErrChanged) && m.takeBack() {
 			more = nil
 			continue
@@ -203,7 +213,10 @@ func (m *wordLife) play(more ...workflow.InlineOption) error {
 }
 
 // ready answers the wait of a later generation, when the ones before may have been pruned.
-func (m *wordLife) ready(context.Context, workflow.Waiting) ([]byte, error) {
+func (m *wordLife) ready(_ context.Context, w workflow.Waiting) ([]byte, error) {
+	if w.Signal == isOver.Name() {
+		return nil, workflow.ErrWaiting
+	}
 	if m.r.Intn(2) == 0 {
 		m.prune()
 		if m.prunes { // a pruned generation may be spoken of with more care than its history would need
@@ -238,6 +251,9 @@ func (m *wordLife) live() {
 			m.pruneHeld()
 		case x < 9:
 			m.undoInBetween()
+			if m.parks || m.deaths.Intn(3) == 0 {
+				m.resetUndo()
+			}
 		}
 		if m.deaths.Intn(2) == 0 {
 			m.endStragglers()
@@ -245,7 +261,9 @@ func (m *wordLife) live() {
 		m.holdHistory()
 	}
 	if m.fault == "" {
-		m.endStragglers()
+		for len(m.stragglers()) > 0 {
+			m.endStragglers()
+		}
 		m.settle()
 	}
 }
@@ -276,7 +294,7 @@ func (m *wordLife) holdError(err error) {
 // actions are what undo may give back by itself.
 func (m *wordLife) actions() (out []undo.Action) {
 	names := []string{
-		stepKeyed, stepUnkeyed, stepLate, stepChanged, stepReleased,
+		stepKeyed, stepUnkeyed, stepLate, stepChanged, stepReleased, stepParked,
 		stepReplaced, stepReplaced + newAction, stepRenamed, stepRenamed + newAction, stepDrawn, stepDrawn + newAction, stepDrawn + movedAction,
 	}
 	for _, name := range names {

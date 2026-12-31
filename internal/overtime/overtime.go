@@ -17,9 +17,10 @@ import (
 // still runs, and its time is up.
 type Store struct {
 	journal.InlineStore
-	slow map[workflow.RunID]time.Duration // the children whose end is kept back, and the time of their Call
-	kept []keptEnd
-	late time.Duration // how far the clock of the parent is ahead, past the time of the call
+	slow  map[workflow.RunID]time.Duration // the children whose end is kept back, and the time of their Call
+	kept  []keptEnd
+	ahead time.Duration // how far Pass moved the clock
+	late  time.Duration // how far the clock of the parent is ahead, past the time of the call
 }
 
 type keptEnd struct {
@@ -42,8 +43,13 @@ func (o *Store) KeepBack(ctx workflow.Ctx, callTime time.Duration) {
 // Now is the time of the pass. The time of the call is over for as long as the call has not
 // failed.
 func (o *Store) Now() time.Time {
-	return time.Now().Add(o.late)
+	return o.now().Add(o.late)
 }
+
+func (o *Store) now() time.Time { return time.Now().Add(o.ahead) }
+
+// Pass lets time go by, for all that follows.
+func (o *Store) Pass(d time.Duration) { o.ahead += d }
 
 // NewTimer is one of the real clock.
 func (*Store) NewTimer(d time.Duration) clock.Timer { return clock.Real{}.NewTimer(d) }
@@ -89,7 +95,7 @@ func (o *Store) Put(ctx context.Context, run workflow.RunID, l journal.Lease, re
 	for i, r := range recs {
 		if o.late > 0 && r.Kind == journal.KindCall && r.Status == journal.StatusFailed {
 			o.late = 0
-			recs[i].Ended = time.Now()
+			recs[i].Ended = o.now()
 		}
 	}
 	return o.InlineStore.Put(ctx, run, l, recs...)
@@ -103,7 +109,7 @@ func (o *Store) Stop(ctx context.Context) (ended []journal.RunStatus, err error)
 		if k.asked && k.set.Status != journal.RunDone {
 			k.set.Status = journal.RunCancelled
 		}
-		k.set.Now = time.Now()
+		k.set.Now = o.now()
 		if _, err := o.InlineStore.Settle(ctx, k.lease, k.set); err != nil {
 			return nil, err
 		}

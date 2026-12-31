@@ -26,27 +26,29 @@ const (
 	// An overtime child is one whose Call times out, and which stops after what its parent
 	// did then.
 	stepOvertime = "child-overtime"
-	stepReplaced = "replaced-action"  // a keyed Do whose later attempts ask another provider
-	stepRenamed  = "renamed-action"   // a keyed Do whose action has another name in later attempts
-	stepDrawn    = "drawn-action"     // a Do whose action, promises and answer each attempt draws anew, and its refund too
-	stepReleased = "refund-released"  // a keyed Do whose refund changes with a release while it is at work
-	partOfJob    = "part-of-a-job"    // one of the things a plain job does under its one key
-	jobPasses    = "job-passes-on-no" // a plain job that ends with the no of a run it started
+	stepReplaced = "replaced-action"               // a keyed Do whose later attempts ask another provider
+	stepRenamed  = "renamed-action"                // a keyed Do whose action has another name in later attempts
+	stepDrawn    = "drawn-action"                  // a Do whose action, promises and answer each attempt draws anew, and its refund too
+	stepReleased = "refund-released"               // a keyed Do whose refund changes with a release while it is at work
+	stepParked   = "charge-of-a-child-that-waited" // a Call with a Timeout of a child that waits before it charges
+	partOfJob    = "part-of-a-job"                 // one of the things a plain job does under its one key
+	jobPasses    = "job-passes-on-no"              // a plain job that ends with the no of a run it started
 )
 
 // wordStep is one step of a random body. It does the same on every pass.
 type wordStep struct {
-	id, what string
-	kid      *wordBody // of a child
-	charges  bool      // of an action that passes on a no: it charges first
-	retry    bool      // a try that fails is made once more
-	back     bool      // what it did is given back at once
-	backBy   string    // who does it: a "child", or ""
-	backOnce bool      // it is given back in the first attempt alone
-	backDone bool      // it is given back only when it was done
-	goesOn   bool      // the body goes on when the step or its refund failed
-	slowOnce bool      // a child stops too late in the first attempt alone
-	promise  string    // what only the old release said of a changed action
+	id, what   string
+	kid        *wordBody // of a child
+	charges    bool      // of an action that passes on a no: it charges first
+	retry      bool      // a try that fails is made once more
+	back       bool      // what it did is given back at once
+	backBy     string    // who does it: a "child", or ""
+	looksFirst bool      // a child that gives it back later asks the bank what stands before it waits
+	backOnce   bool      // it is given back in the first attempt alone
+	backDone   bool      // it is given back only when it was done
+	goesOn     bool      // the body goes on when the step or its refund failed
+	slowOnce   bool      // a child stops too late in the first attempt alone
+	promise    string    // what only the old release said of a changed action
 }
 
 // wordBody is the body of a random run.
@@ -67,7 +69,7 @@ func (b *wordBody) String() string {
 			word string
 			is   bool
 		}{{" charges", s.charges}, {" retry", s.retry}, {" back", s.back}, {" once", s.backOnce}, {" when done", s.backDone},
-			{" goes on", s.goesOn}, {" the first time", s.slowOnce}} {
+			{" by a " + s.backBy, s.backBy != ""}, {" looks first", s.looksFirst}, {" goes on", s.goesOn}, {" the first time", s.slowOnce}} {
 			if x.is {
 				say += x.word
 			}
@@ -135,6 +137,11 @@ func (w *wordWriter) body(depth, generations int) *wordBody {
 			s.back = false
 		case s.what == stepChanged:
 			s.retry, s.promise = true, pick(w.r, promiseKeyed, promiseReads, promiseNothing)
+		case s.what == stepParked:
+			s.back, s.goesOn, s.backDone, s.backOnce, s.looksFirst = !w.oneIn(4), !w.oneIn(4), false, false, w.oneIn(2)
+			if w.oneIn(2) {
+				s.backBy = "child"
+			}
 		case s.what == stepReleased:
 			s.back, s.backBy = true, ""
 		case s.changes():
@@ -160,6 +167,9 @@ func (w *wordWriter) body(depth, generations int) *wordBody {
 	}
 	return b
 }
+
+// isCall reports whether the step is a call of a child.
+func (s wordStep) isCall() bool { return s.kid != nil || s.what == stepParked }
 
 // flow is the flow of a body. Its result names the charges its caller is told of.
 func (m *wordLife) flow(first *wordBody, path string) workflow.Flow[string, string] {
@@ -325,6 +335,8 @@ func (m *wordLife) step(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 		ids, err = workflow.Do(ctx, s.id, m.drawnAct(at, s), "", opts...)
 	case stepChild, stepOvertime:
 		ids, err = workflow.Call(ctx, s.id, m.flow(s.kid, path), "", m.callOvertime(at, s)...)
+	case stepParked:
+		ids, err = m.callParked(ctx, path, s)
 	case stepRun:
 		ids, err = workflow.Run(ctx, s.id, do, opts...)
 	default:
@@ -333,7 +345,7 @@ func (m *wordLife) step(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 		ids, err = workflow.Do(ctx, s.id, act, "", opts...)
 	}
 	m.hears(at, s, err)
-	if err != nil && s.kid != nil && s.goesOn && len(m.standing(path)) > 0 { // the result of the body may name what the child left, or not
+	if err != nil && s.isCall() && s.goesOn && len(m.standing(path)) > 0 { // the result of the body may name what the child left, or not
 		m.doubt(path, "a failed child whose caller went on")
 	}
 	if s.what == stepDrawn && m.draw(at, s, s.id).promise != "" { // a look has nothing to give back
@@ -349,10 +361,10 @@ func (m *wordLife) step(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 				return slices.DeleteFunc(m.standing(path), func(c *charge) bool { return c.replaced && c.key != "" })
 			}
 			made := m.madeIn(at, s.id)
-			return slices.DeleteFunc(m.current(path), func(c *charge) bool { return s.kid == nil && c.try != made })
+			return slices.DeleteFunc(m.current(path), func(c *charge) bool { return !s.isCall() && c.try != made })
 		}
 	}
-	if all := of; s.kid != nil { // it takes a refund for made that the child asked for and heard nothing of
+	if all := of; s.isCall() { // it takes a refund for made that the child asked for and heard nothing of
 		of = func() []*charge {
 			return slices.DeleteFunc(all(), func(c *charge) bool { return m.prunes && c.mute })
 		}
@@ -360,7 +372,7 @@ func (m *wordLife) step(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 	if berr := m.refund(ctx, at, s, of); berr != nil {
 		return ids, errors.Join(err, berr)
 	}
-	if s.kid != nil && at.attempt > 1 && len(m.standing(path)) > 0 {
+	if s.isCall() && at.attempt > 1 && len(m.standing(path)) > 0 {
 		m.doubt(path, "a refund that may speak for an earlier attempt")
 	}
 	return "", err
@@ -394,6 +406,9 @@ func (m *wordLife) refund(ctx workflow.Ctx, at place, s wordStep, of func() []*c
 		return m.refundInFlight(ctx, at, s, call, of)
 	}
 	ctx = workflow.Compensating(ctx, call)
+	if s.what == stepParked && s.backBy != "" {
+		return m.refundParked(ctx, at, s)
+	}
 	name, desk := m.actionNow(at, s, s.id+"-back", "refund")
 	keyed := true
 	if s.what == stepDrawn {

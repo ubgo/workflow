@@ -44,7 +44,7 @@ func (m *wordLife) stragglers() (out []journal.View) {
 			m.Fatal(err, m.log)
 		}
 		seen[id] = true
-		if v.Flow == straggler.Name() && v.Status == journal.RunWaiting {
+		if (v.Flow == straggler.Name() || m.isParked(id)) && v.Status == journal.RunWaiting {
 			out = append(out, v)
 		}
 		links := v.Children
@@ -62,6 +62,12 @@ func (m *wordLife) stragglers() (out []journal.View) {
 // endStragglers lets them end, each of which tells the run that started it.
 func (m *wordLife) endStragglers() {
 	for _, v := range m.stragglers() {
+		if m.isParked(v.Run) {
+			if m.deaths.Intn(2) == 0 { // or this one waits on
+				m.goOn(v)
+			}
+			continue
+		}
 		over := journal.Record{ID: isOver.Name(), Output: []byte(`"now"`), DeliveryID: "over", At: time.Now()}
 		if _, err := m.st.Deliver(bg, v.Run, over); err != nil {
 			m.Fatal(err, m.log)
