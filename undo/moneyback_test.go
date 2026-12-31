@@ -32,6 +32,7 @@ type story struct {
 
 	payer   string // who charges: "order", its child "parcel", or "card", a child of that
 	how     string // "keyed", "unkeyed" or "run"
+	by      string // who gives back in a flow: "itself", a "child" of it that looks first, or itself after a "look"
 	resets  int
 	small   bool // without lost answers
 	unclear bool // something happened that a person may have to judge
@@ -204,8 +205,38 @@ func (a chargeAct) Undo(_ context.Context, _, id string) error {
 // compensate gives back, for the call just made, what the list names.
 func (st *story) compensate(ctx workflow.Ctx, who, id string, of func() []*payment) error {
 	call, _ := workflow.LastCall(ctx)
-	_, err := workflow.Do(workflow.Compensating(ctx, call), id, st.giveBack(who, of), "")
+	ctx = workflow.Compensating(ctx, call)
+	switch st.by {
+	case "child":
+		_, err := workflow.Call(ctx, id, st.giveBackFlow(who, of), "")
+		return err
+	case "look": // which gives nothing back, whatever the refund after it says
+		if _, err := workflow.Run(ctx, "look", func(context.Context) (string, error) { return "", nil }, workflow.ReadOnly()); err != nil {
+			return err
+		}
+	}
+	_, err := workflow.Do(ctx, id, st.giveBack(who, of), "")
 	return err
+}
+
+// giveBackFlow is a flow that looks whether the money is back already, since a person may
+// have seen to it, and else gives it back.
+func (st *story) giveBackFlow(who string, of func() []*payment) workflow.Flow[string, string] {
+	return workflow.Define("give-back", func(ctx workflow.Ctx, _ string) (string, error) {
+		back, err := workflow.Run(ctx, "look", func(context.Context) (bool, error) {
+			if st.pick(who+" looks", "the money is not back", "a person gave it back") == "the money is not back" {
+				return false, nil
+			}
+			for _, p := range st.standing(of()) {
+				p.back++
+			}
+			return true, nil
+		}, workflow.ReadOnly())
+		if err != nil || back {
+			return "", err
+		}
+		return workflow.Do(ctx, "refund", st.giveBack(who, of), "")
+	})
 }
 
 // pay is the body of whoever charges.
@@ -498,6 +529,13 @@ const storiesOnSQL = 40
 // Whoever charged, whatever came after it and whoever gave it back: undo never gives back
 // what was given back, and names what it does not give back.
 func TestMoneyIsGivenBackOnce(t *testing.T) {
+	type way struct{ how, by string }
+	var ways []way
+	for _, by := range []string{"itself", "child", "look"} {
+		for _, how := range []string{"keyed", "unkeyed", "run"} {
+			ways = append(ways, way{how, by})
+		}
+	}
 	for _, c := range []struct {
 		payer  string
 		resets int
@@ -510,8 +548,11 @@ func TestMoneyIsGivenBackOnce(t *testing.T) {
 		{"parcel", 2, true, 90000},
 		{"card", 1, true, 18000},
 	} {
-		for _, how := range []string{"keyed", "unkeyed", "run"} {
-			t.Run(fmt.Sprintf("%s/%s/%d", c.payer, how, c.resets), func(t *testing.T) {
+		for _, w := range ways {
+			if w.by != "itself" && c.least >= 90000 { // twice as many stories or more, and the smaller tables have every way
+				continue
+			}
+			t.Run(fmt.Sprintf("%s/%s/%d/%s", c.payer, w.how, c.resets, w.by), func(t *testing.T) {
 				t.Parallel()
 				var some *rand.Rand // nil: every story is played
 				most := someStories
@@ -523,7 +564,7 @@ func TestMoneyIsGivenBackOnce(t *testing.T) {
 				played, wrong := 0, map[string]int{}
 				shortest := map[string][]string{}
 				for want := []int{}; want != nil && (some == nil || played < most); played++ {
-					st := &story{want: want, any: some, payer: c.payer, how: how, resets: c.resets, small: c.small, refunds: map[string][]*payment{}}
+					st := &story{want: want, any: some, payer: c.payer, how: w.how, by: w.by, resets: c.resets, small: c.small, refunds: map[string][]*payment{}}
 					if w := st.play(); w != "" {
 						if wrong[w]++; shortest[w] == nil || len(st.log) < len(shortest[w]) {
 							shortest[w] = st.log
