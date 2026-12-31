@@ -107,6 +107,8 @@ These methods are optional. Each one is a promise you make about the action:
 | `NoEffect() bool` | it changes nothing outside, but must not run in a rehearsal ([NoEffectAction](https://pkg.go.dev/github.com/ubgo/workflow#NoEffectAction)) | saved with the call: there is nothing to undo |
 | `CanDryRun() bool` and `DryRun(ctx, in)` | it can rehearse itself | a dry run calls `DryRun`, see [DryRunner](https://pkg.go.dev/github.com/ubgo/workflow#DryRunner) |
 
+A new release may take a promise back. A call that waits for its next try then counts as one that never made it, so `undo` and a reset see it. A call that has ended keeps what was said of it, so look by hand at what those did.
+
 <!-- snippet: examples/flows-and-calls/main.go#optional -->
 ```go
 // Rate only reads, so a rehearsal runs it for real.

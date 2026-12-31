@@ -89,6 +89,9 @@ func (e *ending) decide(end bodyEnd) journal.PassResult {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	out := journal.PassResult{Reached: slices.Clone(p.history.order), Progress: e.progress}
+	if p.flowCall == "" {
+		out.BodyTries, out.BodySnoozes = p.run.BodyTries, p.run.BodySnoozes
+	}
 	if e.progress != nil {
 		out.ProgressCodec = p.codec.Name()
 	}
@@ -110,6 +113,9 @@ func (e *ending) decide(end bodyEnd) journal.PassResult {
 		out.End, out.WakeAt, out.Waiting = journal.PassWaiting, e.wakeAt, e.waits
 		return out
 	case !end.returned && e.next == nil:
+		if p.flowCall == "" {
+			out.BodyTries++
+		}
 		return e.endedAs(out, journal.PassFailed, errors.New("workflow: the flow's body ended its own goroutine"))
 	case !p.history.isAllReached():
 		return e.endedAs(out, journal.PassChanged, p.history.unreachedError("the flow returned while"))
@@ -142,6 +148,9 @@ func (e *ending) stoppedAt(out journal.PassResult, fault error) journal.PassResu
 		res.End = classify(err).end
 		if res.End == journal.PassFailed && p.flowCall != "" {
 			res.Anchor = e.anchor(err)
+		}
+		if res.End == journal.PassFailed && p.flowCall == "" && e.began {
+			res.BodyTries++
 		}
 		if res.End == journal.PassLost { // asked only here: whoever waits for calls in flight needs no answer to it
 			res.NeedsKey = missingKeys(err)
@@ -199,7 +208,6 @@ func (e *ending) returned(out journal.PassResult, plain []byte) journal.PassResu
 // The body's error is read only under readSafely, after the store's clock.
 func (e *ending) jobFailed(out journal.PassResult, err error) journal.PassResult {
 	p := e.p
-	out.BodyTries, out.BodySnoozes = p.run.BodyTries, p.run.BodySnoozes
 	now, cerr := p.req.Now, error(nil)
 	if p.req.Clock != nil && !p.req.Replay {
 		now, cerr = p.req.Clock(p.store)

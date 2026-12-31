@@ -270,6 +270,11 @@ func TestHandle(t *testing.T) {
 	if _, err := hd.Final(ctx); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("Final of a changed run: %v", err)
 	}
+	why, stop := context.WithCancelCause(bg)
+	stop(errDeclined)
+	if _, err := hd.Final(why); !errors.Is(err, errDeclined) {
+		t.Fatalf("Final says %v, and not why its ctx ended, as Result does", err)
+	}
 }
 
 // A dry run never runs a plain job's body for real: the body has no dry form.

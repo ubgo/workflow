@@ -157,9 +157,9 @@ func Ask[Q, A any](ctx context.Context, h Asker, to workflow.RunRef, sig workflo
 		select {
 		case <-ctx.Done():
 			if locked {
-				return zero, errors.Join(ctx.Err(), err)
+				return zero, errors.Join(context.Cause(ctx), err)
 			}
-			return zero, ctx.Err()
+			return zero, context.Cause(ctx)
 		case <-t.C:
 		}
 	}

@@ -224,6 +224,32 @@ func TestAskFollowsContinueAsNew(t *testing.T) {
 	}
 }
 
+// muteHost takes a request that its run never gets, and then the caller gives up.
+type muteHost struct {
+	*host
+	giveUp func()
+}
+
+func (h muteHost) Deliver(context.Context, workflow.RunRef, workflow.Delivery) error {
+	h.giveUp()
+	return nil
+}
+
+func TestAskSaysWhyItsCtxEnded(t *testing.T) {
+	h, closing := newHost(), errors.New("the shop closes")
+	done := start(t, h, cart, 1, "cart-1")
+	ctx, stop := context.WithCancelCause(context.Background())
+	defer stop(nil)
+	ref := workflow.RunRef{Flow: "cart", ID: "cart-1"}
+	if _, err := update.Ask[int, int](ctx, muteHost{h, func() { stop(closing) }}, ref, add, 3); !errors.Is(err, closing) {
+		t.Errorf("Ask says %v, want why its ctx ended", err)
+	}
+	h.ch <- []byte(`{"id":"x","body":1}`)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A host that cannot read ended generations makes Ask stop, never poll on.
 func TestAskStopsWhereItCannotFollow(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

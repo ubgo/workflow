@@ -44,6 +44,10 @@ type DryRunner[In, Out any] interface {
 // the same one row. When it does not read CallKey, a [Permanent] of a later try does
 // not answer for an earlier one that got no answer: the row may be there, so the call
 // may have happened, and IsPermanent is false.
+//
+// A new release may take the promise back. A call that waits for its next try then counts
+// as one that sends no key, and each of its tries that got no answer as one that may have
+// acted. A promise that is new counts from the next call on.
 type Keyed interface {
 	// Keyed reports whether Run sends CallKey to the provider, or is as safe to
 	// repeat without it.
@@ -58,6 +62,10 @@ func isKeyed(a any) bool {
 // ReadOnlyAction is an optional interface of an Action that only reads: a dry run
 // calls it for real, and a reset does not warn about it. For a Run it is the
 // option ReadOnly.
+//
+// A new release may take it back. A call that waits for its next try then counts as one
+// with an effect, and its tries so far as ones that may have acted. A call that has ended
+// keeps what was said of it: look by hand at what those did.
 type ReadOnlyAction interface {
 	// ReadOnly reports whether Run only reads.
 	ReadOnly() bool
@@ -68,7 +76,8 @@ type ReadOnlyAction interface {
 // number. A reset does not warn about it, and there is nothing to give back.
 // Say it too of an action that only fills a cache or a work file, which a second try
 // writes over and nobody has to take back: package undo passes over such a call, also
-// when nobody knows how it ended.
+// when nobody knows how it ended. What a new release changes in it holds as for
+// [ReadOnlyAction].
 type NoEffectAction interface {
 	// NoEffect reports whether Run leaves nothing behind outside the run that
 	// somebody would have to take back.
@@ -302,6 +311,9 @@ func execute[T any](ctx Ctx, w work[T]) (T, error) {
 		return zero, err
 	}
 	p, r := m.sc.p, m.rec
+	if m.found && !r.Finished() && !p.req.Replay {
+		r = w.promisedStill(r)
+	}
 	switch {
 	case !m.found:
 		r = journal.Record{
@@ -333,9 +345,6 @@ func execute[T any](ctx Ctx, w work[T]) (T, error) {
 		r.Tries++
 		r.KeyUse = keyUseAfter(r, true)
 		return zero, p.fail(r, fmt.Errorf("%w: %d workers that held the run died or lost it while the call ran", errAbandoned, r.Reclaims))
-	}
-	if m.found && r.IsKeyOpen() {
-		r.KeyUse = journal.KeyOpen // also of a try that was cut off
 	}
 	if m.found && w.retry.Until > 0 {
 		now, err := p.clock()
@@ -377,6 +386,25 @@ func execute[T any](ctx Ctx, w work[T]) (T, error) {
 		return zero, p.failUnsent(r, -w.timeout, !m.found)
 	}
 	return try(ctx, m.sc, r, w)
+}
+
+// promisedStill is the record of a call that gets another try, with what its action
+// promises of itself. The code may have changed since the try before, so a promise counts
+// only when both make it: the record speaks for every try. One that is taken back was
+// perhaps never true, so the tries before it may have acted.
+func (w work[T]) promisedStill(r journal.Record) journal.Record {
+	open := r.IsKeyOpen() // also of a try that was cut off
+	if (r.ReadOnly || r.NoEffect) && !w.readOnly && !w.noEffect {
+		r.ReadOnly, r.NoEffect = false, false
+		open = open || r.Status == journal.StatusRunning || r.Tries+r.Snoozes > 0
+	}
+	if r.Keyed = r.Keyed && w.keyed; !r.Keyed {
+		r.KeyUse = ""
+		r.Unsure = r.Unsure || open // no answer to a later try settles it
+	} else if open {
+		r.KeyUse = journal.KeyOpen
+	}
+	return r
 }
 
 // failUnsent fails a call for good whose time was over before it was reached,

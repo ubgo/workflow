@@ -469,7 +469,7 @@ func viewInfo(v journal.View, key string, what journal.Payload) CodecInfo {
 func (r *inlineRun) sleep(ctx context.Context, t time.Time) error {
 	if s, ok := r.clock.(clock.Setter); ok {
 		s.Set(t)
-		return ctx.Err()
+		return causeOf(ctx)
 	}
 	timer := r.clock.NewTimer(t.Sub(r.clock.Now()))
 	defer timer.Stop()

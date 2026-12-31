@@ -367,7 +367,7 @@ func (h Handle[Out]) Final(ctx context.Context) (Out, error) {
 		}
 		select {
 		case <-ctx.Done():
-			return out, ctx.Err()
+			return out, context.Cause(ctx)
 		case <-time.After(finalPoll):
 		}
 	}

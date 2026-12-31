@@ -104,6 +104,9 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Fixed
 
+- A call that waited for its next try while a new release took back `Keyed`, `ReadOnly` or `NoEffect` of its action was saved with the old promise. A charge could then stand as a call that only read: `undo.Run` passed it by and no reset named it. A promise counts now only when the code of every try made it, and a try that got no answer under one that was taken back may have acted.
+- A plain job that ended because its workers died, its call was misused or its body ended its own goroutine showed 0 tries. It shows how many ended, as after an error (`View.BodyTries`).
+- `Handle.Final`, `update.Ask` and `RunInline` with a clock that can be set return why their ctx ended (`context.Cause`), as `Handle.Result` does. They returned `context.Canceled`.
 - An action that charged, then ran another flow and returned its refusal as it was, looked as if nothing had been done: `IsPermanent` was true in the flow, which could then pay another way. It is false now, unless the action puts `Permanent` around that error itself, only reads or has no effect.
 - `undo.Run` said "pass an undo for each" also of a call whose undo was passed and of which nobody knows whether it happened. Each reason says its own way out now: pass the undo action, reset the run so that a call with a key asks again, or look at the provider and name the call in `undo.Skip`.
 - A plain job that charged under its key and was then refused at the next thing with `Permanent` counted as one that did nothing: `IsPermanent` was true, and a reset sent a new key and charged a second time. The no of a body that read its key more than once, started a run or sent a signal is no clear no any more. The key stays.
