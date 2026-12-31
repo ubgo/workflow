@@ -109,9 +109,9 @@ func checkout(charge Charge) workflow.Flow[Payment, string] {
 		var limit *LimitError
 		var call *workflow.CallError
 		switch {
-		case errors.Is(err, ErrDeclined):
+		case workflow.IsPermanent(err) && errors.Is(err, ErrDeclined): // refused, and no try before took the money
 			return "ask for another card", nil
-		case errors.As(err, &limit):
+		case workflow.IsPermanent(err) && errors.As(err, &limit):
 			return fmt.Sprintf("offer to pay %d cents now", limit.Left), nil
 		case errors.As(err, &call):
 			return "", fmt.Errorf("order %s: %d tries: %w", p.Order, call.Attempts, err)
@@ -177,7 +177,7 @@ func run(ctx context.Context, w io.Writer) error {
 	id, err := workflow.RunInline(ctx, payFlow, p, workflow.WithErrors(codes), workflow.Clock(clk))
 	var ended *workflow.RunError
 	switch {
-	case errors.Is(err, ErrDeclined):
+	case workflow.IsPermanent(err) && errors.Is(err, ErrDeclined):
 		fmt.Fprintln(w, "  tell bob: use another card")
 	case errors.As(err, &ended):
 		fmt.Fprintln(w, "  tell the operator:", ended.Call, "failed")

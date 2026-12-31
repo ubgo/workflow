@@ -74,7 +74,7 @@ limited := workflow.Permanent(&LimitError{Left: 900})
 
 `Permanent` says two things: a retry will not help, and *you know that nothing was done*. A declined card is one. A timeout is not: the provider may have done the work, so leave it unmarked.
 
-It speaks for the earlier tries of the call too, because they used the same key. Say the first try sent a charge and lost the reply, and the second finds that the customer is closed. That is no answer to the charge. The library helps when the check comes first: a try that says no before it read `CallKey` speaks for itself alone. The call then may have happened, `IsPermanent` is false, and the next reset sends the old key. That holds also for a `Keyed` action that never reads the key, since it may have done its work without it. After a reset the call itself also remembers: a no for a call that an earlier attempt did, or may have done, is not `IsPermanent`, and its text says so. When the try has read the key, ask the provider before you say `Permanent`.
+It speaks for the earlier tries of the call too, because they used the same key. Say the first try sent a charge and lost the reply, and the second finds that the customer is closed. That is no answer to the charge. The library helps when the check comes first: a try that says no before it read `CallKey` speaks for itself alone. The call then may have happened, `IsPermanent` is false, and the next reset sends the old key. That holds also for a `Keyed` action that never reads the key, since it may have done its work without it. After a reset the call itself also remembers: a no for a call that an earlier attempt did, or may have done, is not `IsPermanent`, and its text says so. Only when nobody knew, and the no came under the same key, is it taken as the answer for that attempt too. A provider that has forgotten the key by then answers for the new request alone: look there first. When the try has read the key, ask the provider before you say `Permanent`.
 
 It speaks for the whole action, and in a plain job for the whole body. After the body did one thing, do not return the no of the next one: that would say that the first was not done either, and the customer may pay for it twice. Make each a `Do`, so each has a key and an answer of its own.
 
@@ -98,9 +98,9 @@ id, err := workflow.Do(ctx, "charge", charge, p, workflow.Retry(workflow.RetryPo
 var limit *LimitError
 var call *workflow.CallError
 switch {
-case errors.Is(err, ErrDeclined):
+case workflow.IsPermanent(err) && errors.Is(err, ErrDeclined): // refused, and no try before took the money
 	return "ask for another card", nil
-case errors.As(err, &limit):
+case workflow.IsPermanent(err) && errors.As(err, &limit):
 	return fmt.Sprintf("offer to pay %d cents now", limit.Left), nil
 case errors.As(err, &call):
 	return "", fmt.Errorf("order %s: %d tries: %w", p.Order, call.Attempts, err)
@@ -164,6 +164,8 @@ fmt.Fprintf(w, "  call: %q code: %q\n", failed.Call, failed.Code)
 
 `Call` names the failed call that ended the run. `Code` holds every code the error has, joined with `+`, for example `payments/declined+permanent`. Do not compare it with one code; ask `errors.Is`.
 
+`errors.Is` alone is not enough before you take another card. It finds the decline also when an earlier try may have charged, and then the customer would pay twice. So the flow asks `IsPermanent` too, and in the other case returns the error for a person to look at.
+
 The caller recognises a registered error too, long after the action returned it:
 
 <!-- snippet: examples/errors-and-retries/main.go#caller -->
@@ -171,7 +173,7 @@ The caller recognises a registered error too, long after the action returned it:
 id, err := workflow.RunInline(ctx, payFlow, p, workflow.WithErrors(codes), workflow.Clock(clk))
 var ended *workflow.RunError
 switch {
-case errors.Is(err, ErrDeclined):
+case workflow.IsPermanent(err) && errors.Is(err, ErrDeclined):
 	fmt.Fprintln(w, "  tell bob: use another card")
 case errors.As(err, &ended):
 	fmt.Fprintln(w, "  tell the operator:", ended.Call, "failed")

@@ -120,7 +120,7 @@ One courier said a clear no: "we do not go to this address". So the flow gave th
 
 ![A refused reset. It says that the refund gave the charge back, lists what was done, and names the way on.](../screenshots/admin-refused.png)
 
-A run that has given something back only goes forward. A second charge under the old key would do nothing at the bank, which still knows the key, and the goods would leave for free. The box says what was done, what was given back by which call, and the way on. Here that is a new run, after this one is cancelled, because it still holds the key of the order. The rule is explained in [Recovery](../concepts/recovery.md).
+A run that has given something back with `Compensating` only goes forward. The box knows nothing of a refund without that link, or of one by `undo`: do not reset such a run. A second charge under the old key would do nothing at the bank, which still knows the key, and the goods would leave for free. The box says what was done, what was given back by which call, and the way on. Here that is a new run, after this one is cancelled, because it still holds the key of the order. The rule is explained in [Recovery](../concepts/recovery.md).
 
 ## Is anybody working?
 

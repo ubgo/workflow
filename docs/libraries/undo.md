@@ -55,7 +55,7 @@ First let the run learn what happened, then cancel it if it could go on, then un
 | failed or changed | clear up each call of which nobody knows what became, see below. Then cancel the run, unless it is done by now | a run that is not cancelled can be continued after the undo, and it takes the refunded charge as paid |
 | done or cancelled | nothing | it cannot go on. Never reset a done run after its undo |
 
-**A failed call of which nobody knows what became.** [Reset the run](../concepts/recovery.md#what-a-reset-does) from that call: it asks again under its old key, and you learn the answer. A resume does not ask, it returns the saved failure. But a reset also makes the calls after it. If those must not happen, because they would send the goods, do not reset. Ask the provider, take care of it by hand, and name the call in `Skip`.
+**A failed call of which nobody knows what became.** If it is a `Do` that sends its `CallKey`, [reset the run](../concepts/recovery.md#what-a-reset-does) from that call: it asks again under its old key, and you learn the answer. A resume does not ask, it returns the saved failure. A call that sends no key could do its work twice: do not reset, ask the provider. But a reset also makes the calls after it. If those must not happen, because they would send the goods, do not reset. Ask the provider, take care of it by hand, and name the call in `Skip`.
 
 ## Look first
 
@@ -84,7 +84,7 @@ if errors.As(err, &open) {
 nothing undone, not covered: [mail#0]
 ```
 
-Nothing was undone. The run did something that no action in the list can take back, so [`Run`](https://pkg.go.dev/github.com/ubgo/workflow/undo#Run) refuses the whole job and names it. It never does a part and calls that a success.
+Nothing was undone. The run did something that no action in the list can take back, so [`Run`](https://pkg.go.dev/github.com/ubgo/workflow/undo#Run) refuses the whole job and names it. It never does a part and calls that a success, but for the work of a `workflow.Run`: it has no undo, and is only [listed in `Passed`](#what-is-counted).
 
 Bob decides that the mail does not matter. [`Skip`](https://pkg.go.dev/github.com/ubgo/workflow/undo#Skip) says so, by the name of the call. [`Plan`](https://pkg.go.dev/github.com/ubgo/workflow/undo#Plan) shows what would happen, and does nothing:
 

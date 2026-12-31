@@ -51,12 +51,12 @@ type View struct {
 	Created       time.Time         `json:"created,omitzero"`        // when the run was created
 	UndoOf        RunID             `json:"undoOf,omitempty"`        // the run it undid an effect of, "" for any other run
 	Ended         time.Time         `json:"ended,omitzero"`          // when it was done or cancelled
-	LastPass      time.Time         `json:"lastPass,omitzero"`       // when its last pass ended: it did nothing since
+	LastPass      time.Time         `json:"lastPass,omitzero"`       // when its last pass ended: it began nothing since
 	CancelAsked   bool              `json:"cancelAsked,omitempty"`   // running, and asked to stop
 	Accepted      map[RunID]string  `json:"accepted,omitempty"`      // what an operator said to make again: see RunState
 	TimeoutFrom   time.Time         `json:"timeoutFrom,omitzero"`    // what a whole-run timeout counts from
 	BodyTries     int               `json:"bodyTries,omitempty"`     // a plain job: the tries that ended, without the snoozes
-	BodyDefinite  bool              `json:"bodyDefinite,omitempty"`  // the body's last try failed with a definite no
+	BodyDefinite  bool              `json:"bodyDefinite,omitempty"`  // the body's last try failed with a definite no, which speaks for all its tries under its key
 	BodyErrs      []SavedError      `json:"bodyErrs,omitempty"`      // the errors of a plain job's tries that another try followed, the oldest first
 	Declines      map[string]int    `json:"declines,omitempty"`      // how often a key was raised, by the identity of a request, a child or a body
 	BodyKey       string            `json:"bodyKey,omitempty"`       // the body of the current attempt, as in a Stretch

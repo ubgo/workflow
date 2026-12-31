@@ -28,7 +28,7 @@ func Trial(mail Service[Letter], charge Service[Bill]) workflow.Flow[Signup, str
 			return "", err
 		}
 		_, err = workflow.Do(ctx, "charge", charge, Bill{s.ID, 900})
-		if errors.Is(err, ErrDeclined) {
+		if workflow.IsPermanent(err) && errors.Is(err, ErrDeclined) {
 			_, err := workflow.Do(ctx, "mail", mail, Letter{s.Email, "card-declined"})
 			return "declined", err
 		}

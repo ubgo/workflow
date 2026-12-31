@@ -76,7 +76,8 @@ type PrunedStretch struct {
 	Children int  `json:"children,omitempty"` // how many children it started
 	Took     bool `json:"took,omitempty"`     // its waits took signals
 	GaveBack bool `json:"gaveBack,omitempty"` // it, or a run below it, held a compensation that is or may be done
-	// NothingLeft: all that it or a run below it did was given back when it was pruned.
+	// NothingLeft: when it was pruned, all that it or a run below it did was given
+	// back, or was done again by a later attempt, which speaks for it.
 	// Without it, with Stood, something of it stands or may.
 	NothingLeft bool `json:"nothingLeft,omitempty"`
 }

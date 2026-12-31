@@ -56,8 +56,8 @@ func try[T any](ctx Ctx, sc *scope, r journal.Record, w work[T]) (T, error) {
 }
 
 // attempt is one try on its way from the Befores to the save of how it ended.
-// Its Afters run exactly once whatever ends it, before its end is saved or the
-// run parks.
+// Its Afters run exactly once whatever ends it but the death of the process, before its
+// end is saved or the run parks.
 type attempt struct {
 	p       *pass
 	sc      *scope

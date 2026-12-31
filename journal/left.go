@@ -19,7 +19,8 @@ type remains struct {
 
 // left is what of the run and of the runs below it stands or may and was not given
 // back. A compensation is none of it, nor is a call whose child left nothing. It is what
-// Standings yields without the word UndoneDone, read from the run alone: each child told
+// Standings yields without the word UndoneDone and without what a later attempt speaks for
+// (Stand.Reached), read from the run alone: each child told
 // at its end what Standings would find in it. What nobody told of counts as left.
 func (v View) left(stands []Stand) []remains { return v.leftUnder(stands, compensationClaim{}) }
 

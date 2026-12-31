@@ -84,7 +84,7 @@ Every value is checked before it is saved, and before it is encrypted:
 |---|---|
 | the input of a run | the run is not created |
 | the input of a call | the run fails, and the action does not run |
-| the result of a call | the call fails and is not retried. The action has run, so its work may stand: repeated by a person, the call keeps its `CallKey` |
+| the result of a call | the call fails and is not retried. The action has run, so its work may stand: repeated by a person, a `Do` keeps its `CallKey`, and a `Run` gets a new one |
 | the output of a run | the run fails |
 | a signal, the attributes of an `Event`, a `Progress` value | it is refused |
 | a registered error type | only its code is kept, never its fields, so `errors.As` does not find it later |

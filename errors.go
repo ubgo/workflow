@@ -335,7 +335,8 @@ func runError(t *ErrorCodes, ref RunRef, status RunStatus, msg, code string, typ
 var errAbandoned = errors.New("workflow: abandoned")
 
 // errPartial is what an error matches that ends on a definite no while other work
-// stands: of a run whose last call was refused, or of a call whose earlier try acted.
+// stands, or may: of a run whose last call was refused, or of a call whose earlier try
+// acted.
 var errPartial = errors.New("workflow: partly done")
 
 // errSnooze is what every Snooze matches, so its saved form keeps the code.

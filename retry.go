@@ -15,13 +15,17 @@ import (
 // RetryPolicy says how a call, or a job's whole body, tries again. It is
 // code, never data: it is not saved with a run.
 //
-// The zero policy is no retry. With Attempts it ends after that many tries, with
+// The zero policy is no retry: a try that failed is the last. One that a crash or a
+// stop of the worker cut off did not fail, and is made again all the same, so an
+// action may run twice with this policy too.
+//
+// With Attempts it ends after that many tries, with
 // Until at that time, and with both at whichever comes first. One that has a delay
 // and neither of the two never retries, and nobody means that: it is refused with
 // ErrMisuse, by Define and by the call, and so is a field below 0. The backoff
 // doubles; a curve of its own is DelayFor.
 type RetryPolicy struct {
-	Attempts int           // tries in all, the first included; 1: no retry
+	Attempts int           // tries in all, the first included, without those a crash cut off; 1: no retry
 	Initial  time.Duration // the first delay, doubled up to Max; 0: the next try is due at once
 	Max      time.Duration // the longest delay of the backoff; 0: no bound. It does not cut one from RetryAfter or DelayFor
 	Jitter   float64       // 0.2 moves each delay by up to 20% either way, never past Max
@@ -104,7 +108,8 @@ func (p RetryPolicy) delay(tries int, err error) time.Duration {
 
 // Permanent marks a definite answer: the provider refused, and no retry will
 // change it. The call fails at once, and a reset that runs it again sends a
-// new key. Mark a declined card with it; leave a timeout unmarked.
+// new key, unless an attempt before did the work under the old one. Mark a declined card
+// with it; leave a timeout unmarked.
 //
 // It speaks for the earlier tries too, which used the same key. A check of your own,
 // such as "the customer is closed", is no answer to a charge that an earlier try sent.
@@ -120,9 +125,11 @@ func (p RetryPolicy) delay(tries int, err error) time.Duration {
 // once, started a run or sent a signal is taken for one that may have done something,
 // whatever it returns.
 //
-// It does not change what a failed run said of itself. Around the error of a run that
-// left work which was not given back, or around [ErrUnsaved], the mark counts for
-// nothing. An action that gave the work back itself returns an error of its own.
+// The mark counts for nothing around [ErrUnsaved], and around the error of a run that was
+// refused and left work which was not given back. Around the error of a run that failed in
+// another way, such as a timeout, it counts: with it you say that nothing which that run
+// did stands, so look first. An action that gave the work back itself returns an error of
+// its own.
 func Permanent(err error) error {
 	if err == nil {
 		return nil
@@ -138,9 +145,10 @@ func Permanent(err error) error {
 // "not given back: charge#0". A call counts as work unless its action is ReadOnly or
 // NoEffect.
 //
-// It is false too for a call whose last try was refused while an earlier try, or an
-// attempt before a reset, did the work or may have, and for work
-// that was done and whose result could not be saved ([ErrUnsaved]).
+// It is false too for a call whose last try was refused while an attempt before a reset
+// did the work, or while an earlier try or attempt may have: only a refusal under the
+// same key settles what nobody knew. And it is false for work that was done and whose
+// result could not be saved ([ErrUnsaved]).
 //
 // Of several errors joined into one, each has a say: a no does not speak for a failed
 // call or run beside it of which nobody knows that nothing was done.

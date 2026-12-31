@@ -88,9 +88,9 @@ func SignalName(key string) string {
 	return s
 }
 
-// WithDecline is a request's or child's key after n definite declines: the
-// identity itself while n is 0, else "~d<n>" after it, before a Call child's
-// "~call/<flow>".
+// WithDecline is a request's or child's key after n definite declines, or resets that
+// asked for a new key: the identity itself while n is 0, else "~d<n>" after it, before a
+// Call child's "~call/<flow>".
 func WithDecline(identity string, n int) string {
 	if n <= 0 {
 		return identity

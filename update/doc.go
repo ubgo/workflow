@@ -27,9 +27,10 @@
 // is given opens the answer with its codec.
 //
 // The answer is a saved call of the run, with the id "reply-" and the id of the
-// request. So it is worked out once, and Ask finds it by reading the history of
-// the run again and again (see [Poll]) until it is there. Give ctx a deadline: a
-// flow that never takes the request never answers.
+// request. Once it is saved it is not worked out again, unless the run is reset to before
+// it. A worker that dies while it works it out makes that happen twice. Ask finds it by
+// reading the history of the run again and again (see [Poll]) until it is there. Give ctx
+// a deadline: a flow that never takes the request never answers.
 //
 // To ask a run by its key (cart is Flow.Key) start the run with workflow.KeepKey,
 // as for every Send by key.
@@ -66,7 +67,8 @@
 //
 // # What goes wrong
 //
-//   - [ErrReplyFailed]: the flow answered with an error.
+//   - [ErrReplyFailed]: the flow answered with an error. It may still have acted on the
+//     request.
 //   - [ErrNoReply]: the run stopped or started again without an answer. It may
 //     still have acted on the request.
 //   - workflow.ErrDecode: the answer does not fit the type, and the flow did act on

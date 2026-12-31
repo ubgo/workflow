@@ -118,7 +118,7 @@ Cancelling the `ctx` you gave to `RunInline` stops the run too, and it can go on
 
 ## A rehearsal
 
-[`workflow.DryRun`](https://pkg.go.dev/github.com/ubgo/workflow#DryRun) runs the flow without its effects. Each `Do` calls the action's own `DryRun` method:
+[`workflow.DryRun`](https://pkg.go.dev/github.com/ubgo/workflow#DryRun) runs the flow without the effects of its calls. What the flow does outside a call is done for real. Each `Do` calls the action's own `DryRun` method:
 
 <!-- snippet: examples/inline/main.go#step -->
 ```go

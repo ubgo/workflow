@@ -243,10 +243,12 @@ func copyInput[In any](id string, canon []byte, live In, probe *seal.Probe) (In,
 	return own, nil
 }
 
-// Run runs fn once per run: a small piece of work with no action of its own,
-// and the place for the time, a random number or a database read. It has no
-// input to compare, so its id is unique in a generation. An effect that must
-// be deduped across resets belongs in a Do.
+// Run runs fn and saves its result: a small piece of work with no action of its own,
+// and the place for the time, a random number or a database read. Once the result is
+// saved, a later pass gets it and does not run fn. A try that a crash cut off is made
+// again, and so is a call that a reset goes back over, so fn may run more than once. It
+// has no input to compare, so its id is unique in a generation. An effect that must not
+// happen twice belongs in a Do.
 func Run[T any](ctx Ctx, id string, fn func(ctx context.Context) (T, error), opts ...CallOption) (T, error) {
 	if err := callTypes(id, reflect.TypeFor[T]()); err != nil {
 		var zero T

@@ -28,7 +28,7 @@ type Record struct {
 	// decline suffix. "" where no count is kept.
 	Request  string `json:"request,omitempty"`
 	Child    string `json:"child,omitempty"`    // a Call's child run key
-	Definite bool   `json:"definite,omitempty"` // the last outcome was an answer: a success, or a failure marked Permanent
+	Definite bool   `json:"definite,omitempty"` // the last outcome was an answer: a success, a failure marked Permanent, or a try that was never sent
 	// Unsure: an earlier try of a call that sends no key may have acted. No
 	// later answer settles that, so until the call is done it is unknown,
 	// whatever Definite says, and a done one may have acted twice. For a call that
@@ -118,7 +118,8 @@ func (r Record) Unknown() bool {
 }
 
 // Declined reports whether the call ended on a definite no that speaks for all
-// its tries, after which a call made again needs a new key.
+// its tries, after which a call made again needs a new key, unless an older attempt did
+// the work under this one.
 func (r Record) Declined() bool {
 	return r.Status == StatusFailed && r.Definite && !r.Unsure && !r.IsKeyOpen()
 }

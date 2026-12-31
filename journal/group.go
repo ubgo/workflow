@@ -28,7 +28,7 @@ type ChildEnd struct {
 	// its body began, and left nothing done behind it.
 	Definite bool `json:"Definite,omitempty"`
 	// NoEffect: nothing the child or a run below it did stands or may, however
-	// it ended: it only read.
+	// it ended: it only read, or all that it asked for was refused.
 	NoEffect bool `json:"NoEffect,omitempty"`
 	// NothingLeft: nothing the child did stands or may, or all of that was given
 	// back. A parent believes the code "permanent" in Code only with this, NoEffect or

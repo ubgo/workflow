@@ -77,8 +77,9 @@ func (s childSettings) identity(flow string) string {
 // Call starts a child run and waits for its result; no worker is held
 // meanwhile. The child is named by the call's id and its input, so a crash
 // never starts a second one, a reset of the parent from here starts the same
-// child again from its start, and another input makes another child: pass ids,
-// and load the data inside the child, when that data may be corrected.
+// child again from its start (a new one for a call that it names in NextKey), and another
+// input makes another child: pass ids, and load the data inside the child, when that data
+// may be corrected.
 //
 // A child that failed or was cancelled gives a *CallError that wraps the
 // child's *RunError. A child that stops as changed stops the parent as

@@ -19,8 +19,9 @@
 // Run would do and changes nothing.
 //
 // Each effect is undone by a small run of its own. So after a crash or a failed
-// undo, call Run again with the same arguments: what was undone is not undone a
-// second time.
+// undo, call Run again with the same arguments: what is saved as undone is not undone a
+// second time. An Undo that was cut off, or that failed, is called again under the same
+// workflow.CallKey: send it, so that the provider gives the money back once.
 //
 // # What it cannot undo
 //
@@ -58,8 +59,10 @@
 //     Cancel it only when you cannot wait. A paying call that is between two tries is
 //     then never asked again, so nobody knows whether it paid, and Run refuses it until
 //     you have asked the provider and named it in [Skip].
-//   - It failed or changed: when nobody knows what became of a call, reset the run from
-//     that call, so that it asks again under its old key. A resume does not ask: a
+//   - It failed or changed: when nobody knows what became of a call whose action is
+//     workflow.Keyed, reset the run from that call, so that it asks again under its old
+//     key. An action that sends no key may do its work twice: ask the provider, and
+//     name the call in [Skip]. A resume does not ask: a
 //     failure is saved like a result. If the calls after it must not be made, do not
 //     reset: ask the provider, and name the call in [Skip]. Then cancel the run, unless
 //     it is done by now. Undo does not change it, and a run that somebody continues

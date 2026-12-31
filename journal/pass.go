@@ -281,11 +281,11 @@ type CallInfo struct {
 // gives values only: the try's ctx takes Value from it (the core's own keys
 // and the context package's cancel lookup stay the core's), while Deadline,
 // Done, Err and the cause stay the core's; nil keeps the ctx. After runs
-// exactly once for every try whose Before ran, the last hook first, when the
-// try ends and before the core saves its end or parks: it watches how the try
-// ended. Either may be nil. A hook's panic is recovered and changes nothing
-// (a Before that panicked leaves the ctx as it got it); the host reports it
-// (RunInline raises the first one once the run is settled).
+// exactly once for every try whose Before ran, unless the process dies in it, the last
+// hook first, when the try ends and before the core saves its end or parks: it watches
+// how the try ended. Either may be nil. A hook's panic is recovered and changes nothing
+// (a Before that panicked leaves the ctx as it got it); the host reports it (RunInline
+// raises the first one once the run is settled).
 type Hooks struct {
 	// Before runs before each try. Its ctx gives the try values, nothing else.
 	Before func(ctx context.Context, c CallInfo) context.Context

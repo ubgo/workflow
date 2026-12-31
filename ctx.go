@@ -223,7 +223,7 @@ type callState struct {
 	run  RunID       // the run the call is of
 	read atomic.Bool // CallKey was asked: the provider can match a repeat
 	used atomic.Bool // something was asked for under the key in this try, or may have been
-	// several is for the body of a plain job: it asked for more than one thing, or it
+	// several is for the body of a plain job: it read its key more than once, or it
 	// started a run or sent a signal, so a no at its end does not speak for all it did.
 	several atomic.Bool
 	dry     bool
@@ -274,8 +274,9 @@ func (c callCtx) Value(key any) any {
 // an outside API. In a Do it names the request: the call's id, its input and
 // how many equal requests came before, so every try, every worker and every
 // reset with the same input sends the same key, and a corrected input a new
-// one. So does the same Do made once more by the body, as in a loop that tries again:
-// use Retry for that.
+// one. After a definite no ([Permanent]), and for a call that a reset names in NextKey, a
+// reset sends a new key for the same input too. So does the same Do made once more by the
+// body, as in a loop that tries again: use Retry for that.
 //
 // The key is about 60 bytes, more with a longer id, and the first half is the
 // same for every call of the run: never cut it, send a hash of all of it to a
@@ -399,13 +400,15 @@ func LastCall(ctx Ctx) (CallRef, bool) {
 // error. A Do or Run that is ReadOnly or NoEffect, and a wait, gives nothing back and
 // does not count, so a flow may look first and refund after it. A flow that finds by
 // such a look that the work is undone already must still say so: with a Call of a child
-// that looks and ends done, or a Do that is not ReadOnly. With the look alone the
-// run's error says "not given back", and undo.Run undoes the work once more.
+// that looks and ends done, or a Do that is not ReadOnly. With the look alone a run that
+// ends on a permanent error says "not given back", and undo.Run undoes the work once more.
 //
 // A flow that gives several things back decides what a failure among them does:
 //
 //   - It stops there and returns the error. A reset from the failed call then makes
-//     that one and those after it. Until then nothing more is given back.
+//     that one and those after it. When nobody knows what became of the failed one, a
+//     reset makes it again only if its action is Keyed. Until then nothing more is given
+//     back.
 //   - It goes on with the others and joins the errors, so that one provider that is
 //     down does not keep the rest. When a later one is done, no reset can repair the
 //     run, since it would give that one back twice. Cancel the run and call undo.Run
@@ -432,7 +435,8 @@ func LastCall(ctx Ctx) (CallRef, bool) {
 // A flow that must answer while a charge is tried again needs that Spawn (see package
 // update), and so has no link. Then make the key of the refund from the id of the charge
 // ("refund-ch_1"), not from CallKey, both in the flow and in the Undo of package undo:
-// the provider gets one request, whoever gives the money back.
+// the provider takes them for one request, whoever gives the money back, for as long as
+// it remembers a key.
 func Compensating(ctx Ctx, c CallRef) Ctx {
 	sc, err := scopeOf(ctx)
 	if err != nil {

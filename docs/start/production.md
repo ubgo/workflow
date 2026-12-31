@@ -110,10 +110,10 @@ A run that waits or sleeps holds no lease, no slot and no connection. A million 
 
 A finished run stays for ever, unless you set [`Retention`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Retention). With 30 days, as above, the workers delete what ended more than a month ago, a part every few minutes. While more is left they go on after ten seconds, so a worker deletes 1,000 runs a second at most, less on a slow database. A worker behind for five minutes writes `the prune is behind` to the log: start more workers. Of a run that lives on with `ContinueAsNew` they delete the [old generations](../concepts/waiting.md#runs-that-live-for-months), of 500 such runs every five minutes for each worker. For many thousands, call [`Engine.Prune`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Prune) once a night with a larger number.
 
-- Only `done` and `cancelled` runs are deleted. A `failed` or `changed` one waits for a person, however old it is. If nobody will come for the old ones, cancel them once a night, for example with the function below. It leaves a failed undo alone: call `undo` again for it, for a cancelled one is never made again.
+- Only `done` and `cancelled` runs are deleted. A `failed` or `changed` one waits for a person, however old it is. If nobody will come for the old ones, cancel them once a night, for example with the function below. Undo such a run first: a cancel gives no money back, and it frees the key of a run started without `KeepKey`, so a repeated webhook charges again.
 - A child stays as long as its parent. Of a parent that lives on with `ContinueAsNew`, the children of an old generation go with it. And an [undo](../libraries/undo.md) stays as long as the run it gave something back for.
 - A key kept with [`KeepKey`](https://pkg.go.dev/github.com/ubgo/workflow#KeepKey) is remembered for 90 days after the run ended, also when the run is gone. [`KeptKeys`](https://pkg.go.dev/github.com/ubgo/workflow/engine#KeptKeys) changes that. If a payment must never be started twice, not even after a year, keep that fact in your own table. With an encrypting codec, keep an old hash key for as long as well.
-- What people should still see after a month belongs in your own tables too. A flow can write it as its last call.
+- What people should still see after a month belongs in your own tables too.
 
 <!-- snippet: examples/production/main.go#giveup -->
 ```go
@@ -124,8 +124,8 @@ A finished run stays for ever, unless you set [`Retention`](https://pkg.go.dev/g
 // alone: call undo again for it, for a cancelled one is never made again.
 //
 // Run it when nobody repairs runs: one that is reset between the last look and the
-// cancel is cancelled all the same. That takes no money twice, but it gives none back
-// either: undo such a run first, and only then start its work anew.
+// cancel is cancelled all the same. A cancel gives no money back, and it frees a key
+// without KeepKey: undo such a run first, and only then start its work anew.
 func giveUp(ctx context.Context, eng *engine.Engine, t time.Time) (n int, err error) {
 	var unread error
 	q := backend.RunQuery{Statuses: []workflow.RunStatus{workflow.StatusFailed}, Limit: 200}

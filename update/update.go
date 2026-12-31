@@ -56,7 +56,7 @@ type payloadOpener interface {
 var ErrNoReply = errors.New("update: the run ended without a reply")
 
 // ErrReplyFailed means that the flow answered the request with an error. The
-// message is that of the saved error.
+// message is that of the saved error. The flow may have acted on the request all the same.
 var ErrReplyFailed = errors.New("update: the reply failed")
 
 // AskOption is an option of Ask, made by Poll.
@@ -356,9 +356,10 @@ func repliedBeforeReset(v journal.View, want string) bool {
 	return false
 }
 
-// Reply answers a request inside the flow: fn runs once, and its result is
-// the reply Ask returns. It must be called in the run that was asked: Ask
-// reads that run's records, never a child's.
+// Reply answers a request inside the flow: the result of fn is saved, and is the reply
+// Ask returns. It is a workflow.Run: a worker that dies in fn, or a reset that goes back
+// over it, makes fn run again, so an effect belongs in a Do of its own. It must be called
+// in the run that was asked: Ask reads that run's records, never a child's.
 func Reply[Q, A any](ctx workflow.Ctx, r Request[Q], fn func(context.Context, Q) (A, error)) (A, error) {
 	return workflow.Run(ctx, replyID(r.ID), func(c context.Context) (A, error) { return fn(c, r.Body) })
 }

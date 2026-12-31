@@ -10,8 +10,9 @@ import (
 
 // This file is the forward rule: after a compensation a run only goes
 // forward. A reset never goes back over a compensation that is done, or may
-// be. No effect says so itself: it is read from the history each time. The
-// plan of a reset, a resume and the write that starts a child ask it here.
+// be, except to ask for one that nobody knows about once more, under its own key. No
+// effect says so itself: it is read from the history each time. The plan of a reset, a
+// resume and the write that starts a child ask it here.
 
 // EffectState is what is known of one effect in the list of a ForwardError.
 type EffectState string

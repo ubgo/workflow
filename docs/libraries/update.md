@@ -186,7 +186,7 @@ bob left with the plan gold
 bank: did that already: gave ch_1 back
 ```
 
-[`Compensating`](https://pkg.go.dev/github.com/ubgo/workflow#Compensating) cannot link a refund to the work of a `Spawn`. So the refund here does not send its `CallKey`. Its key is made from the id of the charge. Whoever gives this charge back, the flow or [`undo`](undo.md) later, sends the bank the same request, and the bank pays once.
+[`Compensating`](https://pkg.go.dev/github.com/ubgo/workflow#Compensating) cannot link a refund to the work of a `Spawn`. So the refund here does not send its `CallKey`. Its key is made from the id of the charge. Whoever gives this charge back, the flow or [`undo`](undo.md) later, has to send the bank this same key. Then the bank pays once, as long as it remembers the key. So the `Undo` of the charge must build the key from the id too, and not take its `CallKey`.
 
 If the charge fails for good, the flow returns the child's error. To try again, [reset it from the `Spawn`](../concepts/recovery.md#what-a-reset-does).
 

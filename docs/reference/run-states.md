@@ -54,7 +54,7 @@ cancelled no      no      no      no      no
 - **reset**: [`Reset`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Reset) runs it again from one of its calls. A running run must stop first.
 - **move**: [`Move`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Move) gives the run to another version of the flow. The table shows that the state allows it. It is still refused when no worker has that version.
 
-A yes in the reset column has one exception. When the flow gave something back, such as a refund for a charge, no reset goes back over it. See [Recovering a failed run](../concepts/recovery.md).
+A yes in the reset column has one exception. When the flow gave something back with `Compensating`, such as a refund for a charge, no reset goes back over it. See [Recovering a failed run](../concepts/recovery.md).
 
 ## Over, or only stopped
 
