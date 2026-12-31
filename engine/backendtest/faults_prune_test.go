@@ -46,6 +46,15 @@ var pruneFaults = []fault{
 			return b.Prune(ctx, req)
 		}}
 	}},
+	{"a limit key stays for ever", []string{"prune/a-limit-key-goes-with-its-last-run"}, func(b *memory.Backend) on {
+		return on{holding: func(ctx context.Context, key string) (int, backend.Limit, error) {
+			n, l, err := b.Holding(ctx, key)
+			if !l.Valid() {
+				l = backend.MaxRuns(1)
+			}
+			return n, l, err
+		}}
+	}},
 	{"Prune ignores the cut-off", []string{"prune/up-to-n-ended-before-the-cut-off"}, func(b *memory.Backend) on {
 		return on{prune: func(ctx context.Context, req backend.PruneRequest) (int, error) {
 			req.Before = time.Now().Add(1e6 * time.Hour)

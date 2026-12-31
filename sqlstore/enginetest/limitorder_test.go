@@ -1,6 +1,7 @@
 package enginetest_test
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -80,6 +81,55 @@ func TestAHeldLimitStopsNoClaim(t *testing.T) {
 	}
 	if next := r.claim(10, "waits"); len(next) != 1 || !r.admit(next[0], "ws") {
 		t.Errorf("%d waiters taken once the slot is free, want one, admitted", len(next))
+	}
+}
+
+// TestAHeldLimitStopsNoClaimOfADeadWorkersRun (Postgres): the same, but nobody asked to
+// cancel the run. The claim that would take it on has to pass its offer to the next
+// waiter, whose key's row the app holds: it leaves the run and takes the others. When
+// the run cannot be read, it is left in the same way.
+func TestAHeldLimitStopsNoClaimOfADeadWorkersRun(t *testing.T) {
+	e := enginetest.PostgresOnly(t)
+	for _, damaged := range []bool{false, true} {
+		t.Run(map[bool]string{false: "whole", true: "damaged"}[damaged], func(t *testing.T) {
+			r := newDeadRig(t, e)
+			r.create("other")
+			holder := r.claim(1, "other")
+			if len(holder) != 1 || !r.admit(holder[0], "ws") {
+				t.Fatal("the holder was not admitted")
+			}
+			waiter := r.create("waits")
+			if cs := r.claim(1, "waits"); len(cs) != 1 || r.admit(cs[0], "ws") {
+				t.Fatal("the waiter was not claimed, or was admitted beside the holder")
+			}
+			r.finish(holder[0])
+			if cs := r.claim(1, "waits"); len(cs) != 1 {
+				t.Fatal("the waiter was not claimed for the free slot")
+			}
+			r.clk.Advance(2 * time.Minute) // its worker died
+			if damaged {
+				r.spoil(waiter)
+			}
+			due := r.create("plan")
+
+			release := holdLimit(t, &r.rig, "ws")
+			ctx, cancel := context.WithTimeout(r.ctx, 10*time.Second)
+			defer cancel()
+			cs, _, err := r.be.Claim(ctx, claimBy("n1", time.Minute, 10, "waits", "plan"))
+			if err != nil {
+				t.Errorf("a claim while an app's transaction holds the limit: %v", err)
+			} else if len(cs) != 1 || cs[0].Row.ID != due {
+				t.Errorf("the claim took %d runs, want the due one of the other flow", len(cs))
+			}
+			release()
+			want := 1
+			if damaged {
+				want = 0
+			}
+			if cs := r.claim(10, "waits"); len(cs) != want {
+				t.Errorf("%d runs taken once the limit is free, want %d", len(cs), want)
+			}
+		})
 	}
 }
 

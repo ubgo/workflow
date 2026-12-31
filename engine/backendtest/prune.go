@@ -20,6 +20,7 @@ var pruneCases = []testCase{
 	{"prune/a-made-runs-key-outlives-its-maker", pruneMadeKey},
 	{"prune/up-to-n-ended-before-the-cut-off", pruneCutOff},
 	{"prune/a-run-an-operator-holds-stays", pruneHeld},
+	{"prune/a-limit-key-goes-with-its-last-run", pruneLimitKeys},
 }
 
 // pruneEnded: Prune deletes final runs that ended before the time, leaves
@@ -295,5 +296,65 @@ func pruneHeld(t *testing.T, h Harness) {
 	f.noErr("the operator gives it back", errOf(f.be.Settle(f.ctx, held, journal.Settlement{Run: id, Abandon: true})))
 	if n := f.prune(10); n != 1 {
 		t.Fatalf("pruned %d runs, want the one nobody holds any more", n)
+	}
+}
+
+// pruneLimitKeys: an app may have a limit key for each of its customers, so the cap that
+// code declared for a key goes with the last run that names the key. It stays while
+// another run names it, and a cap that a person set stays for good.
+func pruneLimitKeys(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	lim := f.limiter()
+	p := f.pruner()
+	saved := func(key string) bool {
+		t.Helper()
+		_, l, err := lim.Holding(f.ctx, key)
+		f.noErr("holding", err)
+		return l.Valid()
+	}
+	run := func(key string) {
+		t.Helper()
+		k := journal.LimitKey{Key: key, Max: 1}
+		nr := newRun("plk", "")
+		nr.Limits = []journal.LimitKey{k}
+		c := f.claimOne("plk", f.create(nr)[0])
+		if !f.admit(c, nil, k) {
+			t.Fatalf("a run was refused under the free key %s", key)
+		}
+		f.done(c)
+	}
+	f.noErr("set limit", lim.SetLimit(f.ctx, "set", backend.MaxRuns(3)))
+	run("once")
+	run("set")
+	run("twice")
+	f.wait(time.Second)
+	cut := f.now()
+	f.wait(time.Second)
+	run("twice")
+	if !saved("once") || !saved("twice") || !saved("set") {
+		t.Fatal("no cap is saved for a key whose run was admitted")
+	}
+	f.wait(time.Second)
+	if n, err := p.Prune(f.ctx, backend.PruneRequest{Before: cut, N: 10}); err != nil || n != 3 {
+		t.Fatalf("pruned %d runs, %v; want the first three", n, err)
+	}
+	if saved("once") {
+		t.Error("the key once is still saved, and no run names it")
+	}
+	if !saved("twice") {
+		t.Error("the key twice is gone, and a run still names it")
+	}
+	if n := f.prune(10); n != 1 {
+		t.Fatalf("pruned %d runs, want the last one", n)
+	}
+	if saved("twice") {
+		t.Error("the key twice is still saved, and no run names it")
+	}
+	if !saved("set") {
+		t.Error("the cap that a person set is gone with the run")
+	}
+	run("once") // a key that comes back is saved again
+	if !saved("once") {
+		t.Error("no cap is saved for a key that came back")
 	}
 }
