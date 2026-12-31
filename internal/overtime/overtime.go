@@ -59,9 +59,23 @@ func (o *Store) Settle(ctx context.Context, l journal.Lease, s journal.Settlemen
 	return nil, nil
 }
 
+func (o *Store) isKept(run workflow.RunID) bool {
+	return slices.ContainsFunc(o.kept, func(k keptEnd) bool { return k.set.Run == run })
+}
+
+// View says that a child whose end is kept back is due at no time: it runs, so nobody starts
+// a pass of it now.
+func (o *Store) View(ctx context.Context, run workflow.RunID) (journal.View, error) {
+	v, err := o.InlineStore.View(ctx, run)
+	if o.isKept(run) {
+		v.DueAt, v.Waits = time.Time{}, nil
+	}
+	return v, err
+}
+
 // Begin refuses an operator a child that still runs: its call only asks it to stop.
 func (o *Store) Begin(ctx context.Context, req journal.BeginRequest) (journal.Begun, error) {
-	if req.Operator && slices.ContainsFunc(o.kept, func(k keptEnd) bool { return k.set.Run == req.Run }) {
+	if req.Operator && o.isKept(req.Run) {
 		return journal.Begun{}, workflow.ErrNotFound
 	}
 	return o.InlineStore.Begin(ctx, req)
