@@ -172,7 +172,7 @@ func (p *pruning) tryPrune(v victim) (took bool, err error) {
 			return false, err
 		}
 	}
-	if err := p.x.deleteRun(v, maker == runThere); err != nil {
+	if err := p.x.deleteRun(v, maker); err != nil {
 		return false, err
 	}
 	p.seen[v.id] = runGone
@@ -222,7 +222,7 @@ func (p *pruning) markWaiting() error {
 // letGoBelow lets the children of a let-go run go before it is deleted: with it
 // goes what says that they are part of a pruned generation.
 func (x *sqlTx) letGoBelow(id string) error {
-	if err := x.lockNoWait(tblRuns, "id", "parent = ? AND pruned = 0", id); err != nil {
+	if err := x.lockOrHeld(tblRuns, "id", "parent = ? AND pruned = 0", id); err != nil {
 		return err
 	}
 	_, err := x.exec("UPDATE {runs} SET let_go = 1, prune_wait = NULL WHERE parent = ? AND pruned = 0", id)
@@ -231,16 +231,10 @@ func (x *sqlTx) letGoBelow(id string) error {
 
 // mark marks final runs to wait until their parent is pruned.
 func (x *sqlTx) mark(ids []string) error {
-	for part := range slices.Chunk(ids, lockChunk) {
-		args := make([]any, len(part))
-		for i, id := range part {
-			args[i] = id
-		}
-		if _, err := x.exec("UPDATE {runs} SET prune_wait = 1 WHERE id IN ("+marks(len(part))+")", args...); err != nil {
-			return err
-		}
-	}
-	return nil
+	return inChunks(ids, func(in string, args []any) error {
+		_, err := x.exec("UPDATE {runs} SET prune_wait = 1 WHERE id IN ("+in+")", args...)
+		return err
+	})
 }
 
 // victims reads and locks the oldest final runs of a status that ended before
@@ -321,14 +315,33 @@ func (x *sqlTx) presence(id sql.NullString, seen map[string]presence) (presence,
 // Each is one range of an index, in the order of that index's own columns: the
 // one order Postgres reads from it (ordered by id alone, "key_until IS NULL"
 // walked the primary key, the whole table for a run that made nothing).
-var waiting = []string{
-	"parent = ? AND prune_wait = 1 ORDER BY prune_wait, id LIMIT ?",
-	"made_by = ? AND key_until IS NULL ORDER BY key_until, id LIMIT ?",
+var waiting = []pointer{
+	{
+		where: "parent = ? AND prune_wait = 1 ORDER BY prune_wait, id LIMIT ?",
+		set:   "prune_wait = NULL",
+		args:  func(int64) []any { return nil },
+	},
+	{
+		where: "made_by = ? AND key_until IS NULL ORDER BY key_until, id LIMIT ?",
+		// A pruned row has no use of its own end but this: it is the key's.
+		set: `key_until = ?,
+			prune_wait = CASE WHEN pruned = 1 THEN NULL ELSE prune_wait END,
+			ended_at = CASE WHEN pruned = 1 AND ended_at < ? THEN ? ELSE ended_at END`,
+		args: func(ended int64) []any { return []any{ended, ended, ended} },
+	},
+}
+
+// pointer is one way a run points at a pruned one: the runs that do, and what is
+// written of them once they know that it ended.
+type pointer struct {
+	where string // its arguments: the pruned run, and how many
+	set   string
+	args  func(ended int64) []any // the arguments of set
 }
 
 // deleteRun deletes one run, or all but the row of its kept key, which waits
 // marked while the run that made it is there.
-func (x *sqlTx) deleteRun(v victim, makerThere bool) error {
+func (x *sqlTx) deleteRun(v victim, maker presence) error {
 	s := x.s
 	if err := x.leaveGone(v); err != nil {
 		return err
@@ -338,7 +351,7 @@ func (x *sqlTx) deleteRun(v victim, makerThere bool) error {
 			return err
 		}
 	}
-	if err := x.pruneGroups(v.id); err != nil {
+	if err := x.deleteGroups("parent = ?", v.id); err != nil {
 		return err
 	}
 	if v.kept {
@@ -347,7 +360,7 @@ func (x *sqlTx) deleteRun(v victim, makerThere bool) error {
 			return err
 		}
 		var mark any
-		if makerThere { // it may ask for the key again
+		if maker == runThere { // it may ask for the key again
 			mark = 1
 		}
 		_, err = x.exec("UPDATE {runs} SET pruned = 1, prune_wait = ?, ended_at = CASE WHEN key_until > ended_at THEN key_until ELSE ended_at END,"+

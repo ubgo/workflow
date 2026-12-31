@@ -105,8 +105,7 @@ func (b *Backend) pruneRunGenerations(ctx context.Context, id journal.RunID, bef
 // row: the run's lock comes before its children's, against the lock order, so
 // every row it writes is taken with SKIP LOCKED before the first change.
 func (x *sqlTx) pruneGenerations(id journal.RunID, before time.Time) (bool, error) {
-	s := x.s
-	if err := x.lockNoWait(tblRuns, "id", "id = ?", string(id)); err != nil {
+	if err := x.lockOrHeld(tblRuns, "id", "id = ?", string(id)); err != nil {
 		return false, err
 	}
 	st, err := x.Run(id)
@@ -117,59 +116,70 @@ func (x *sqlTx) pruneGenerations(id journal.RunID, before time.Time) (bool, erro
 	if err != nil || len(got.Instances) == 0 {
 		return false, err
 	}
-	free := make([]string, len(got.LetGo))
-	for i, id := range got.LetGo {
-		free[i] = string(id)
-	}
-	slices.Sort(free)
-	for part := range slices.Chunk(free, lockChunk) {
-		if err := x.lockNoWait(tblRuns, "id", "id IN ("+marks(len(part))+")", stringArgs(part)...); err != nil {
-			return false, err
-		}
+	free := slices.Sorted(slices.Values(got.LetGo))
+	err = inChunks(free, func(in string, args []any) error { return x.lockOrHeld(tblRuns, "id", "id IN ("+in+")", args...) })
+	if err != nil {
+		return false, err
 	}
 	groups, err := x.groupsOf(id, got.Instances)
 	if err != nil {
 		return false, err
 	}
-	of := func(part []string) (string, []any) {
-		return "parent = ? AND grp_hash IN (" + marks(len(part)) + ")", append([]any{string(id)}, stringArgs(part)...)
+	of := func(in string, args []any) (string, []any) {
+		return "parent = ? AND grp_hash IN (" + in + ")", append([]any{string(id)}, args...)
 	}
-	for part := range slices.Chunk(groups, lockChunk) {
-		where, args := of(part)
+	err = inChunks(groups, func(in string, args []any) error {
+		where, args := of(in, args)
 		for _, t := range []string{tblGroupParts, tblGroups} { // the order an end takes them in
-			if err := x.lockNoWait(t, "grp_hash", where, args...); err != nil {
-				return false, err
+			if err := x.lockOrHeld(t, "grp_hash", where, args...); err != nil {
+				return err
 			}
 		}
+		return nil
+	})
+	if err != nil {
+		return false, err
 	}
-	for part := range slices.Chunk(groups, lockChunk) {
-		where, args := of(part)
-		for _, t := range []string{tblGroupEnds, tblGroupParts, tblGroups} {
-			if _, err := x.exec("DELETE FROM "+s.name(t)+" WHERE "+where, args...); err != nil {
-				return false, err
-			}
-		}
+	err = inChunks(groups, func(in string, args []any) error {
+		where, args := of(in, args)
+		return x.deleteGroups(where, args...)
+	})
+	if err != nil {
+		return false, err
 	}
-	for part := range slices.Chunk(free, lockChunk) {
-		if _, err := x.exec("UPDATE {runs} SET let_go = 1, prune_wait = NULL WHERE id IN ("+marks(len(part))+") AND pruned = 0", stringArgs(part)...); err != nil {
-			return false, err
-		}
-	}
-	return true, nil
+	err = inChunks(free, func(in string, args []any) error {
+		_, err := x.exec("UPDATE {runs} SET let_go = 1, prune_wait = NULL WHERE id IN ("+in+") AND pruned = 0", args...)
+		return err
+	})
+	return err == nil, err
 }
 
-// lockNoWait locks rows without waiting: errHeld when another write holds one.
-func (x *sqlTx) lockNoWait(table, col, where string, args ...any) error {
+// lockNoWait locks the rows of a table that where finds and answers col of each,
+// without waiting: free is false when another write holds one of them, or one
+// changed meanwhile. SQLite has nothing to lock: they are only read.
+func (x *sqlTx) lockNoWait(table, col, where string, args ...any) (rows []string, free bool, err error) {
+	q := "SELECT " + col + " FROM " + x.s.name(table) + " WHERE " + where
+	rows, err = x.strings(q, args...)
+	if err != nil || len(rows) == 0 || !x.s.pg() {
+		return rows, err == nil, err
+	}
+	mine, err := x.strings(q+x.s.skipLocked(), args...)
+	if err != nil {
+		return nil, false, err
+	}
+	slices.Sort(rows)
+	slices.Sort(mine)
+	return rows, slices.Equal(rows, mine), nil
+}
+
+// lockOrHeld is lockNoWait for a prune that cannot go on without the rows:
+// errHeld when another write holds one. On SQLite it reads nothing.
+func (x *sqlTx) lockOrHeld(table, col, where string, args ...any) error {
 	if !x.s.pg() {
 		return nil
 	}
-	q := "SELECT " + col + " FROM " + x.s.name(table) + " WHERE " + where
-	mine, err := x.strings(q+x.s.skipLocked(), args...)
-	if err != nil {
-		return err
-	}
-	there, err := x.strings(q, args...)
-	if err == nil && len(mine) < len(there) {
+	_, free, err := x.lockNoWait(table, col, where, args...)
+	if err == nil && !free {
 		return errHeld
 	}
 	return err
@@ -203,7 +213,7 @@ func (x *sqlTx) belowAll(n int) string {
 // moment is reset after this prune.
 func (x *sqlTx) allFinal(ids []journal.RunID) (bool, error) {
 	for part := range slices.Chunk(ids, lockChunk) {
-		live, err := x.strings(x.belowAll(len(part))+" SELECT id FROM below WHERE status NOT IN ('"+string(journal.RunDone)+"', '"+string(journal.RunCancelled)+"') LIMIT 1", runArgs(part)...)
+		live, err := x.strings(x.belowAll(len(part))+" SELECT id FROM below WHERE status NOT IN ('"+string(journal.RunDone)+"', '"+string(journal.RunCancelled)+"') LIMIT 1", stringArgs(part)...)
 		if err != nil || len(live) > 0 {
 			return false, err
 		}
@@ -223,7 +233,7 @@ func (x *sqlTx) gaveBack(ids []journal.RunID) (bool, error) {
 	for part := range slices.Chunk(ids, lockChunk) {
 		some, err := x.strings(x.belowAll(len(part))+" SELECT b.id FROM below b WHERE EXISTS (SELECT 1 FROM {records} c WHERE c.run = b.id AND "+strings.Replace(has, "%s", "c.data", 1)+
 			") OR EXISTS (SELECT 1 FROM {runs} r WHERE r.id = b.id AND "+strings.Replace(has, "%s", "r.state", 1)+")",
-			append(runArgs(part), []byte(`"compensates":`), []byte(`"gaveBack":`))...)
+			append(stringArgs(part), []byte(`"compensates":`), []byte(`"gaveBack":`))...)
 		if err != nil {
 			return false, err
 		}

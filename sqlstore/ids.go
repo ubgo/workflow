@@ -3,21 +3,14 @@ package sqlstore
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"slices"
 	"strings"
 
 	"github.com/ubgo/workflow/journal"
 )
 
-// stringArgs are ids as arguments.
-func stringArgs(ids []string) []any {
-	out := make([]any, len(ids))
-	for i, id := range ids {
-		out[i] = id
-	}
-	return out
-}
-
-func runArgs(ids []journal.RunID) []any {
+// stringArgs are ids as the arguments of a statement.
+func stringArgs[T ~string](ids []T) []any {
 	out := make([]any, len(ids))
 	for i, id := range ids {
 		out[i] = string(id)
@@ -25,9 +18,21 @@ func runArgs(ids []journal.RunID) []any {
 	return out
 }
 
+// inChunks calls fn for each lockChunk of ids: in is what stands in the
+// brackets of the statement's IN, args are the ids in it.
+func inChunks[T ~string](ids []T, fn func(in string, args []any) error) error {
+	for part := range slices.Chunk(ids, lockChunk) {
+		if err := fn(marks(len(part)), stringArgs(part)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // marks is n placeholders.
 func marks(n int) string { return strings.TrimSuffix(strings.Repeat("?, ", n), ", ") }
 
+// runIDs are ids read as text.
 func runIDs(ids []string) []journal.RunID {
 	out := make([]journal.RunID, len(ids))
 	for i, id := range ids {

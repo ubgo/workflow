@@ -224,25 +224,18 @@ func (x *sqlTx) groupsFree(run string) (bool, error) {
 		return true, nil
 	}
 	for _, t := range []string{tblGroupParts, tblGroups} {
-		from := " FROM " + x.s.name(t) + " WHERE parent = ?"
-		var all int
-		if err := x.queryRow("SELECT COUNT(*)"+from, run).Scan(&all); err != nil {
-			return false, err
-		}
-		if all == 0 {
-			continue
-		}
-		if mine, err := x.strings("SELECT grp_hash"+from+x.s.skipLocked(), run); err != nil || len(mine) < all {
+		if _, free, err := x.lockNoWait(t, "grp_hash", "parent = ?", run); err != nil || !free {
 			return false, err
 		}
 	}
 	return true, nil
 }
 
-// pruneGroups deletes the groups a pruned run opened.
-func (x *sqlTx) pruneGroups(run string) error {
+// deleteGroups deletes the groups that where finds, a condition on the parent and
+// the hash, which every table of a group has.
+func (x *sqlTx) deleteGroups(where string, args ...any) error {
 	for _, t := range []string{tblGroupEnds, tblGroupParts, tblGroups} {
-		if _, err := x.exec("DELETE FROM "+x.s.name(t)+" WHERE parent = ?", run); err != nil {
+		if _, err := x.exec("DELETE FROM "+x.s.name(t)+" WHERE "+where, args...); err != nil {
 			return err
 		}
 	}

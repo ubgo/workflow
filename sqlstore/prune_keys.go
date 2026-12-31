@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"slices"
 	"time"
 
 	"github.com/ubgo/workflow/journal"
@@ -13,9 +12,9 @@ import (
 // leaveGone leaves a goneTable row for a run about to be pruned that others
 // point at.
 func (x *sqlTx) leaveGone(v victim) error {
-	for _, cond := range waiting {
+	for _, p := range waiting {
 		var id string
-		err := x.queryRow("SELECT id FROM {runs} WHERE "+cond, v.id, 1).Scan(&id)
+		err := x.queryRow("SELECT id FROM {runs} WHERE "+p.where, v.id, 1).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
@@ -65,32 +64,23 @@ func (x *sqlTx) tell(after string) (gone string, n int, err error) {
 	if err != nil {
 		return "", 0, err
 	}
-	sets := []string{"prune_wait = NULL", ""}
-	// A pruned row has no use of its own end but this: it is the key's.
-	sets[1] = "key_until = ?, prune_wait = CASE WHEN pruned = 1 THEN NULL ELSE prune_wait END, ended_at = CASE WHEN pruned = 1 AND ended_at < ? THEN ? ELSE ended_at END"
 	left := false
-	for i, cond := range waiting {
-		ids, err := x.strings("SELECT id FROM {runs} WHERE "+cond+s.skipLocked(), gone, pruneRead)
+	for _, p := range waiting {
+		ids, err := x.strings("SELECT id FROM {runs} WHERE "+p.where+s.skipLocked(), gone, pruneRead)
 		if err != nil {
 			return "", 0, err
 		}
 		if len(ids) == 0 {
 			var id string
-			err := x.queryRow("SELECT id FROM {runs} WHERE "+cond, gone, 1).Scan(&id)
+			err := x.queryRow("SELECT id FROM {runs} WHERE "+p.where, gone, 1).Scan(&id)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return "", 0, err
 			}
 			left = left || err == nil // held by another write
 			continue
 		}
-		var args []any
-		if i == 1 {
-			args = []any{ended, ended, ended}
-		}
-		for _, id := range ids {
-			args = append(args, id)
-		}
-		if _, err := x.exec("UPDATE {runs} SET "+sets[i]+" WHERE id IN ("+marks(len(ids))+")", args...); err != nil {
+		q := "UPDATE {runs} SET " + p.set + " WHERE id IN (" + marks(len(ids)) + ")"
+		if _, err := x.exec(q, append(p.args(ended), stringArgs(ids)...)...); err != nil {
 			return "", 0, err
 		}
 		n += len(ids)
@@ -121,16 +111,13 @@ func (x *sqlTx) forgetKeptKeys(before time.Time, n int) (int, error) {
 		if err != nil {
 			return gone, err
 		}
-		for part := range slices.Chunk(ids, lockChunk) {
-			args := make([]any, len(part))
-			for i, id := range part {
-				args[i] = id
-			}
-			k, err := x.exec("DELETE FROM {runs} WHERE id IN ("+marks(len(part))+") AND NOT EXISTS (SELECT 1 FROM {gone})", args...)
-			if err != nil {
-				return gone, err
-			}
+		err = inChunks(ids, func(in string, args []any) error {
+			k, err := x.exec("DELETE FROM {runs} WHERE id IN ("+in+") AND NOT EXISTS (SELECT 1 FROM {gone})", args...)
 			gone += int(k)
+			return err
+		})
+		if err != nil {
+			return gone, err
 		}
 	}
 	return gone, nil
@@ -142,7 +129,6 @@ func (x *sqlTx) forgetKeptKeys(before time.Time, n int) (int, error) {
 // nothing, when another write holds one of the key's older runs: the run stays,
 // the latest of its key, for the next prune, since a prune never waits.
 func (x *sqlTx) forgetKey(id, ref string) (free bool, err error) {
-	s := x.s
 	latest, err := x.strings("SELECT id FROM {runs} WHERE key_hash = ?", ref)
 	if err == nil && len(latest) == 0 {
 		latest, err = x.strings("SELECT id FROM {runs} WHERE key_ref = ? ORDER BY created_at DESC, id DESC LIMIT 1", ref)
@@ -150,30 +136,13 @@ func (x *sqlTx) forgetKey(id, ref string) (free bool, err error) {
 	if err != nil || len(latest) == 0 || latest[0] != id { // none: the latest went before, and took the key's side with it
 		return err == nil, err
 	}
-	const olds = " WHERE key_ref = ? AND key_hash IS NULL"
-	all, err := x.strings("SELECT id FROM {runs}"+olds, ref)
-	if err != nil {
+	olds, free, err := x.lockNoWait(tblRuns, "id", "key_ref = ? AND key_hash IS NULL", ref)
+	if err != nil || !free {
 		return false, err
 	}
-	if s.pg() { // these alone: a later run of the key keeps its side
-		mine, err := x.strings("SELECT id FROM {runs}"+olds+s.skipLocked(), ref)
-		if err != nil {
-			return false, err
-		}
-		slices.Sort(all)
-		slices.Sort(mine)
-		if !slices.Equal(all, mine) {
-			return false, nil
-		}
-	}
-	for part := range slices.Chunk(all, lockChunk) {
-		args := make([]any, len(part))
-		for i, id := range part {
-			args[i] = id
-		}
-		if _, err := x.exec("UPDATE {runs} SET key_ref = NULL WHERE id IN ("+marks(len(part))+")", args...); err != nil {
-			return false, err
-		}
-	}
-	return true, nil
+	err = inChunks(olds, func(in string, args []any) error { // these alone: a later run of the key keeps its side
+		_, err := x.exec("UPDATE {runs} SET key_ref = NULL WHERE id IN ("+in+")", args...)
+		return err
+	})
+	return err == nil, err
 }
