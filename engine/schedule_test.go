@@ -3,6 +3,8 @@ package engine_test
 import (
 	"context"
 	"errors"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -317,5 +319,111 @@ func TestScheduleTriggerAndNoScheduler(t *testing.T) {
 	}
 	if _, err := r.eng.TriggerSchedule(r.ctx, "sch-trig", "nope"); !errors.Is(err, workflow.ErrNotFound) {
 		t.Fatalf("trigger of an unknown schedule: %v", err)
+	}
+}
+
+// A SkipIfRunning tick fired again after its Advance failed (a crash between
+// the tick's Create and Advance) finds its own run in the slot: Advance
+// records that run, and the tick starts nothing more.
+func TestRefiredSkipTickKeepsItsRun(t *testing.T) {
+	r := newFakeRig(t)
+	be := &faulty{Backend: r.be, method: "Advance", how: fails}
+	r.eng = engine.New(be, engine.Poll(10*time.Millisecond), engine.Log(r.log), engine.Clock(r.fk), engine.GiveBackDelay(time.Millisecond))
+	approve := workflow.NewSignal[string]("approve")
+	fl := workflow.Define("sch-refire", func(ctx workflow.Ctx, v in) (out, error) {
+		_, err := workflow.Wait(ctx, "ok", approve)
+		return out{}, err
+	}, workflow.Accepts(approve))
+	r.scheduled(r.eng, fl, workflow.Schedule(fl, "beat", everyMinute, in{ID: "x"}, workflow.SkipIfRunning()))
+	r.idle(r.eng)
+	be.armed.Store(true)
+	r.advance(time.Minute)
+	r.idle(r.eng)
+	if !be.hit.Load() {
+		t.Fatal("Advance never failed")
+	}
+	runs := r.runsOf("sch-refire")
+	if len(runs) != 1 {
+		t.Fatalf("%d runs, want 1", len(runs))
+	}
+	rows, err := r.eng.Schedules(r.ctx)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("%v, %v", rows, err)
+	}
+	if rows[0].LastRun != runs[0].ID {
+		t.Fatalf("Advance recorded run %q, want the tick's own %q", rows[0].LastRun, runs[0].ID)
+	}
+}
+
+// Two triggers at one instant of the backend's clock name one tick: the
+// second is told the run exists, not handed it as its own.
+func TestTriggerTwiceAtOneInstant(t *testing.T) {
+	r := newFakeRig(t)
+	fl := tickFlow("sch-trig2")
+	r.scheduled(r.eng, fl, workflow.Schedule(fl, "beat", hourly, in{ID: "x"}))
+	r.idle(r.eng)
+	first, err := r.eng.TriggerSchedule(r.ctx, "sch-trig2", "beat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := r.eng.TriggerSchedule(r.ctx, "sch-trig2", "beat")
+	if !errors.Is(err, workflow.ErrExists) || second.ID != first.ID {
+		t.Fatalf("second trigger: %v, %v; want ErrExists with %v", second, err, first.ID)
+	}
+}
+
+// A schedule's tick passes the start interceptors, which read the library's
+// origin (the schedule made the tick's key); a refusal makes that tick start
+// nothing, and the next tick still fires.
+func TestScheduleTickPassesInterceptors(t *testing.T) {
+	var (
+		mu     sync.Mutex
+		seen   = map[string]bool{} // tick key: read as the library's
+		refuse = true
+	)
+	ic := func(ctx context.Context, r workflow.StartRequest, next func(context.Context, workflow.StartRequest) (workflow.RunRef, error)) (workflow.RunRef, error) {
+		if r.Flow != "sch-ic" {
+			return next(ctx, r)
+		}
+		mu.Lock()
+		seen[r.Key] = workflow.StartOrigin(ctx).FromLibrary()
+		no := refuse
+		refuse = false
+		mu.Unlock()
+		if no {
+			return workflow.RunRef{}, errBlocked
+		}
+		return next(ctx, r)
+	}
+	r := newFakeRig(t, engine.InterceptStart(ic))
+	fl := tickFlow("sch-ic")
+	r.scheduled(r.eng, fl, workflow.Schedule(fl, "beat", everyMinute, in{ID: "x"}))
+	r.idle(r.eng)
+	r.fk.Advance(time.Minute)
+	r.idle(r.eng)
+	if runs := r.runsOf("sch-ic"); len(runs) != 0 {
+		t.Fatalf("a refused tick started %d runs", len(runs))
+	}
+	r.fk.Advance(time.Minute)
+	r.idle(r.eng)
+	runs := r.runsOf("sch-ic")
+	if len(runs) != 1 {
+		t.Fatalf("%d runs after a refused tick and a passed one, want 1", len(runs))
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(seen) != 2 {
+		t.Fatalf("the interceptor saw the ticks %v, want 2", seen)
+	}
+	for key, lib := range seen {
+		if !lib {
+			t.Errorf("the tick %q reached the interceptor as a direct start", key)
+		}
+	}
+	if !runs[0].LibraryKey || !strings.HasPrefix(runs[0].Source, "schedule:") {
+		t.Fatalf("the tick run was written with library key %v and source %q", runs[0].LibraryKey, runs[0].Source)
+	}
+	if !strings.Contains(r.log.String(), "refused by a start interceptor") {
+		t.Fatalf("the refused tick was not logged: %s", r.log.String())
 	}
 }

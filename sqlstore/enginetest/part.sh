@@ -7,7 +7,7 @@ set -eu
 i=${1%/*} n=${1#*/}
 shift
 long='EngineKill Differential ForwardDifferential Flows FlowsThroughAWorker BackendConformance ClockSkew FiftyWorkers LostLink ClockGoesBack ForwardRace KillPostgres KillSQLite PrunesOfReusedKeys ChildStartsTakeOneLockOrder ResetTakesOneLockOrder PrunesAtOnce TheSecondTryTakesOneLockOrder Journal'
-all=$(go test -list '^Test' . | grep '^Test' | grep -v '^TestMoneyLives')
+all=$(go test -list '^Test' . | grep '^Test' | grep -v '^TestOrdersNeverChargeTwice')
 names=$({
 	for t in $long; do echo "$all" | grep "^Test$t\$" || true; done
 	echo "$all" | grep -vE "^Test($(echo "$long" | tr ' ' '|'))\$"

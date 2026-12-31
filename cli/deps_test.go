@@ -10,13 +10,13 @@ import (
 	"testing"
 )
 
-// TestGuard_StdlibOnly fails when the module requires anything or any
+// TestTheModuleIsStdlibOnly fails when the module requires anything or any
 // non-test source file imports a package outside the standard library.
 // The CLI talks to the admin API over HTTP; importing the library (even
 // its core, which a go.work would let compile without a require line)
 // would make installing the CLI download what an operator's laptop does
 // not need, and tie it to one version of the server.
-func TestGuard_StdlibOnly(t *testing.T) {
+func TestTheModuleIsStdlibOnly(t *testing.T) {
 	mod, err := os.ReadFile("go.mod")
 	if err != nil {
 		t.Fatal(err)

@@ -96,3 +96,79 @@ func TestOperatorLeaseEndFreesTheKey(t *testing.T) {
 		}
 	})
 }
+
+// TestOperatorHoldsAWaitingRun: an operator's lease on a waiting run holds
+// it like a worker's would: its due time passing under that lease does not
+// let a worker claim it until the lease ends.
+func TestOperatorHoldsAWaitingRun(t *testing.T) {
+	each(t, func(t *testing.T, e enginetest.Engine) {
+		ctx := context.Background()
+		clk := clock.NewFake(time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC))
+		be := e.Open(t, e.Loc(t), sqlstore.WithClock(clk)).Backend()
+		nr := queuedRun("op", "sha256")
+		if _, err := be.Create(ctx, nr); err != nil {
+			t.Fatal(err)
+		}
+		cs, _, err := be.Claim(ctx, claimOf("op", 1))
+		if err != nil || len(cs) != 1 {
+			t.Fatalf("claim: %d, %v", len(cs), err)
+		}
+		now, err := be.Now(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := be.Settle(ctx, cs[0].Lease, journal.Settlement{Run: nr.ID, Status: journal.RunWaiting, DueAt: now.Add(300 * time.Millisecond)}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := be.AcquireForOperator(ctx, nr.ID); err != nil {
+			t.Fatal(err)
+		}
+		clk.Advance(600 * time.Millisecond)
+		cs, _, err = be.Claim(ctx, claimOf("op", 1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(cs) != 0 {
+			t.Fatal("a worker claimed a waiting run an operator holds, once its due time passed")
+		}
+	})
+}
+
+// TestMoveMatchingLeavesOthersAlone (design 6.9): a move of the runs that
+// saved no call neither moves nor waits for one that did (on Postgres another
+// client holds its row).
+func TestMoveMatchingLeavesOthersAlone(t *testing.T) {
+	each(t, func(t *testing.T, e enginetest.Engine) {
+		r := newWakeRig(t, e)
+		saved := r.create("plan")
+		cs := r.claim(1, "plan")
+		if err := r.be.Put(r.ctx, saved, cs[0].Lease, journal.Record{Key: "a#0", ID: "a", Kind: journal.KindRun, Status: journal.StatusDone, Attempt: 1}); err != nil {
+			t.Fatal(err)
+		}
+		r.settle(cs[0], journal.Settlement{Status: journal.RunWaiting})
+		fresh := r.create("plan")
+		if _, err := r.be.Deliver(r.ctx, fresh, journal.Record{ID: "go", DeliveryID: "d1", Output: []byte(`1`), Codec: "json"}); err != nil {
+			t.Fatal(err) // a kept signal is no saved call
+		}
+		if e.Name == "postgres" {
+			tx, err := e.Open(t, r.loc).DB().BeginTx(r.ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			if _, err := tx.ExecContext(r.ctx, "SELECT id FROM "+runsTable(e, r.loc)+" WHERE id = $1 FOR UPDATE", string(saved)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		ctx, cancel := context.WithTimeout(r.ctx, 5*time.Second)
+		defer cancel()
+		if n, err := r.be.MoveMatching(ctx, backend.MoveFilter{Flow: "plan", Pin: 1, NoRecords: true}, 2, 10); err != nil || n != 1 {
+			t.Fatalf("moved %d runs (%v), want the one with no saved call", n, err)
+		}
+		for id, want := range map[workflow.RunID]int{saved: 1, fresh: 2} {
+			if row, err := r.be.Get(r.ctx, workflow.RunRef{ID: id}); err != nil || row.Pin != want {
+				t.Errorf("run %s is pinned to %d (%v), want %d", id, row.Pin, err, want)
+			}
+		}
+	})
+}

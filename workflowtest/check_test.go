@@ -14,7 +14,7 @@ import (
 
 // The body decides on something outside its calls. Check finds it when the flow
 // ends there, and not when it goes on as a new generation.
-func TestRegressCheckEveryGeneration(t *testing.T) {
+func TestCheckReadsEveryGeneration(t *testing.T) {
 	for _, generations := range []int{1, 2} {
 		passes := 0
 		self := workflow.Ref[string, string]("f")
@@ -44,7 +44,7 @@ func TestRegressCheckEveryGeneration(t *testing.T) {
 
 // Two charges with one identity: an error in the last generation, nothing in
 // an earlier one.
-func TestRegressCheckEqualRequestsInAnEarlierGeneration(t *testing.T) {
+func TestCheckEqualRequestsInAnEarlierGeneration(t *testing.T) {
 	self := workflow.Ref[string, string]("f")
 	fl := flow(func(ctx workflow.Ctx, in string) (string, error) {
 		if in == "second" {
@@ -65,7 +65,7 @@ func TestRegressCheckEqualRequestsInAnEarlierGeneration(t *testing.T) {
 }
 
 // Spawn number 1 is never waited on; number 10 is.
-func TestRegressCheckGroupByPrefix(t *testing.T) {
+func TestCheckTellsGroupsApart(t *testing.T) {
 	kid := workflow.Define("kid", func(ctx workflow.Ctx, in string) (string, error) {
 		if in == "lost" {
 			return workflow.Wait(ctx, "w", yes) // still waiting when its parent ends
@@ -102,7 +102,7 @@ func TestRegressCheckGroupByPrefix(t *testing.T) {
 
 // What an earlier generation hands on, and the children its end cancels, are
 // checked as the end of the run is.
-func TestRegressCheckTheEndOfAGeneration(t *testing.T) {
+func TestCheckTheEndOfAGeneration(t *testing.T) {
 	self := workflow.Ref[string, string]("f")
 	kid := workflow.Define("kid", func(ctx workflow.Ctx, _ string) (string, error) { return workflow.Wait(ctx, "w", yes) }, workflow.Accepts(yes))
 	passes := 0
@@ -152,7 +152,7 @@ func TestRegressCheckTheEndOfAGeneration(t *testing.T) {
 
 // A history of encrypted payloads replays with the host's codec, and is
 // reported, not passed, without it.
-func TestRegressReplayEncrypted(t *testing.T) {
+func TestReplayOfAnEncryptedHistory(t *testing.T) {
 	c, err := codec.Encrypted(codec.JSON(), codec.Keys{Seal: []codec.Key{{ID: "s", Secret: bytes.Repeat([]byte{1}, 32)}}, Hash: []codec.Key{{ID: "h", Secret: bytes.Repeat([]byte{2}, 32)}}})
 	if err != nil {
 		t.Fatal(err)

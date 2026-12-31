@@ -145,9 +145,9 @@ func zflow() workflow.Flow[int, int] {
 	return workflow.Define("parent", func(ctx workflow.Ctx, _ int) (int, error) { return workflow.Call(ctx, "c", child, 1) })
 }
 
-// TestRegressErrorButApplied: an error means before, also when the disk fails
+// TestAnErrorMeansNothingWasApplied: an error means before, also when the disk fails
 // right after the rename that decides.
-func TestRegressErrorButApplied(t *testing.T) {
+func TestAnErrorMeansNothingWasApplied(t *testing.T) {
 	ctx, dir := context.Background(), t.TempDir()
 	s := Dir(dir)
 	_, err := workflow.RunInline(ctx, zflow(), 1, workflow.Store(s), workflow.RunIDOf("p"))
@@ -186,7 +186,7 @@ func TestRegressErrorButApplied(t *testing.T) {
 
 // One run's write is final from its rename on, and nothing goes on before the
 // rename is on the disk.
-func TestRegressOneRunUnsynced(t *testing.T) {
+func TestOneRunThatWasNotSynced(t *testing.T) {
 	ctx, s := context.Background(), Dir(t.TempDir())
 	if _, err := workflow.RunInline(ctx, zflow(), 1, workflow.Store(s), workflow.RunIDOf("p")); !errors.Is(err, workflow.ErrWaiting) {
 		t.Fatal(err)
@@ -216,7 +216,7 @@ func TestRegressOneRunUnsynced(t *testing.T) {
 	}
 }
 
-func TestRegressRunsAfterCommit(t *testing.T) {
+func TestRunsAfterACommit(t *testing.T) {
 	ctx, dir := context.Background(), t.TempDir()
 	s := Dir(dir)
 	committed := false

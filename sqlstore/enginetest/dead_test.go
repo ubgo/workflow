@@ -3,6 +3,7 @@ package enginetest_test
 import (
 	"context"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -371,6 +372,125 @@ func TestBadDeadRunsHideNoOther(t *testing.T) {
 		r.other(1)
 		if cs := r.other(1); len(cs) != 1 || cs[0].Run != healthy {
 			t.Fatalf("the second claim answers %+v, want the healthy run's end", cs)
+		}
+	})
+}
+
+// TestAHeldChildStopsNoClaim (Postgres; design 6.5): the child of a dead
+// cancelled run is in the hands of another transaction. Every worker still gets
+// its own work, and the run ends once the child is free.
+func TestAHeldChildStopsNoClaim(t *testing.T) {
+	e := pgOnly(t)
+	r := newDeadRig(t, e)
+	p := r.running(nil)
+	putChildCall(t, r.ctx, r.be, p, "c#0", journal.KindCall)
+	kid := childRun(p, "c#0", "kid", 0, 0)
+	if _, err := r.be.Create(r.ctx, kid); err != nil {
+		t.Fatal(err)
+	}
+	k := claimID(t, r.ctx, r.be, kid.ID)[kid.ID]
+	if _, err := r.be.Cancel(r.ctx, p.Row.ID); err != nil {
+		t.Fatal(err)
+	}
+	r.clk.Advance(50 * time.Second)
+	if _, err := r.be.Renew(r.ctx, kid.ID, k.Lease, 10*time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	r.clk.Advance(20 * time.Second) // p dead, kid live
+	due := planRun()
+	if _, err := r.be.Create(r.ctx, due); err != nil {
+		t.Fatal(err)
+	}
+	release := holdRow(t, r.s.DB(), r.loc+"runs", kid.ID)
+	for i := range 3 {
+		ctx, cancel := context.WithTimeout(r.ctx, 20*time.Second)
+		at := time.Now()
+		cs, _, err := e.Open(t, r.loc, sqlstore.WithClock(r.clk)).Backend().Claim(ctx, planClaim(5))
+		cancel()
+		if err != nil || (i == 0) != (len(cs) == 1) {
+			t.Fatalf("claim %d beside the held child: %d runs, %v; want the due run, once", i+1, len(cs), err)
+		}
+		if d := time.Since(at); d > 5*time.Second { // half its time, were the wait for the row not cut short
+			t.Fatalf("claim %d took %v", i+1, d)
+		}
+	}
+	release()
+	r.clk.Advance(2 * time.Minute)
+	if cs := r.other(1); len(cs) != 1 || r.status(p.Row.ID) != journal.RunCancelled {
+		t.Fatalf("once the child is free the claim answers %+v, want the dead run cancelled", cs)
+	}
+}
+
+// TestABadGroupEndStopsNoClaim: a dead cancelled run is the last open child of a
+// group whose saved ends do not decode. Its end is tried again later; the claims
+// go on.
+func TestABadGroupEndStopsNoClaim(t *testing.T) {
+	each(t, func(t *testing.T, e enginetest.Engine) {
+		r := newDeadRig(t, e)
+		p := r.running(nil)
+		putChildCall(t, r.ctx, r.be, p, "m#0", journal.KindSpawn)
+		a, b := childRun(p, "m#0", "a", 2, 0), childRun(p, "m#0", "b", 2, 1)
+		if _, err := r.be.Create(r.ctx, a, b); err != nil {
+			t.Fatal(err)
+		}
+		got := claimID(t, r.ctx, r.be, a.ID, b.ID)
+		s := doneSettle
+		s.Run = a.ID
+		if _, err := r.be.Settle(r.ctx, got[a.ID].Lease, s); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.be.Settle(r.ctx, p.Lease, journal.Settlement{Run: p.Row.ID, Status: journal.RunWaiting}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.be.Cancel(r.ctx, b.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.s.DB().Exec("UPDATE "+strings.TrimSuffix(runsTable(e, r.loc), "runs")+"group_ends SET data = "+ph(e, 1), []byte("not json")); err != nil {
+			t.Fatal(err)
+		}
+		r.clk.Advance(2 * time.Minute)
+		due := planRun()
+		if _, err := r.be.Create(r.ctx, due); err != nil {
+			t.Fatal(err)
+		}
+		for range 3 {
+			cs, _, err := r.be.Claim(r.ctx, planClaim(5))
+			if err != nil {
+				t.Errorf("claim: %d runs, %v", len(cs), err)
+			}
+			r.clk.Advance(2 * time.Minute)
+		}
+		if got := r.status(due.ID); got != journal.RunRunning {
+			t.Errorf("the healthy due run is %s after 3 claims", got)
+		}
+	})
+}
+
+// TestADeadInlinePassIsTimedAsEndsAre: a host's Begin finds the last pass dead. Its
+// end is by the database's clock, as the refund before it, not by the host's.
+func TestADeadInlinePassIsTimedAsEndsAre(t *testing.T) {
+	each(t, func(t *testing.T, e enginetest.Engine) {
+		ctx := context.Background()
+		s := e.Open(t, e.Loc(t))
+		be := s.Backend()
+		p, k := planRun(), planRun()
+		if _, err := be.Create(ctx, p, k); err != nil {
+			t.Fatal(err)
+		}
+		got := claimID(t, ctx, be, p.ID, k.ID)
+		if _, err := be.Cancel(ctx, k.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Put(ctx, p.ID, got[p.ID].Lease, journal.Record{Key: "refund#0", ID: "refund", Kind: journal.KindDo, Status: journal.StatusDone, Attempt: 1, Compensates: "pay#0"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Begin(ctx, journal.BeginRequest{Run: k.ID, Flow: "plan", Version: 1, Input: k.Input, InputFP: k.InputFP, Inline: true, Now: time.Now().Add(-time.Minute)}); err != nil {
+			t.Fatal(err)
+		}
+		pv, _ := be.View(ctx, p.ID)
+		kv, _ := be.View(ctx, k.ID)
+		if kv.LastPass.Before(pv.Records[0].Started) {
+			t.Errorf("the run was found dead (%s) after the refund, and is saved as ended %v before it", kv.Status, pv.Records[0].Started.Sub(kv.LastPass))
 		}
 	})
 }

@@ -342,7 +342,7 @@ func (f *fz) resume(id RunID) {
 	}
 }
 
-func TestChildStartRandomLives(t *testing.T) {
+func TestRandomChildStarts(t *testing.T) {
 	stats := map[string]int{}
 	for seed := int64(0); seed < lives(4000); seed++ {
 		r := rand.New(rand.NewSource(seed))

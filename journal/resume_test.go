@@ -12,7 +12,7 @@ import (
 
 // A Begin that is refused must change nothing (Table: "an error from fn never
 // leaves a run half changed").
-func TestRegressRefusedBeginKeepsTheCancel(t *testing.T) {
+func TestARefusedBeginKeepsTheCancel(t *testing.T) {
 	ctx, now, st := context.Background(), time.Unix(1000, 0), journal.NewMemoryJournal()
 	must := func(err error) {
 		t.Helper()

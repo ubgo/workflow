@@ -50,8 +50,8 @@ tasks:
     dir: sqlstore/enginetest
     cmds:
       - |
-        {{.LOCK}} sh -c 'go test -race -timeout 60m -run "^TestMoneyLives$" . & a=$!
-        go test -race -timeout 60m -run "^TestMoneyLivesOverThreeLevels$" .; b=$?
+        {{.LOCK}} sh -c 'go test -race -timeout 60m -run "^TestOrdersNeverChargeTwice$" . & a=$!
+        go test -race -timeout 60m -run "^TestOrdersNeverChargeTwiceOverThreeLevels$" .; b=$?
         wait $a && exit $b'
 
   test:onsql:
@@ -74,9 +74,9 @@ tasks:
           invariants-store-sqlite) t sqlstore/enginetest 'TestInvariants$/^sqlite' -race;;
           invariants-store-postgres) [ -n "${WFTEST_PG_DSN:-}" ] && t sqlstore/enginetest 'TestInvariants$/^postgres' -race;;
           money)
-            b=$(mktemp -d); trap 'rm -rf "$b"' EXIT; go test -c -o "$b/money.test" .
+            b=$(mktemp -d); trap 'rm -rf "$b"' EXIT; go test -c -o "$b/money.test" ./internal/contracttest
             pids=; for i in 0 1 2 3; do
-              WF_LIVES=100000 WF_LIVES_FROM=$((2000000 + i * 100000)) GOMAXPROCS=1 "$b/money.test" -test.run '^TestMoneyLives$' -test.v -test.timeout 90m > "$b/$i.log" 2>&1 & pids="$pids $!"
+              WF_LIVES=100000 WF_LIVES_FROM=$((2000000 + i * 100000)) GOMAXPROCS=1 "$b/money.test" -test.run '^TestOrdersNeverChargeTwice$' -test.v -test.timeout 90m > "$b/$i.log" 2>&1 & pids="$pids $!"
             done
             rc=0; for p in $pids; do wait "$p" || rc=1; done; tail -n 40 "$b"/*.log; exit $rc;;
           *) echo "RUN={{.RUN}} is none of them"; exit 1;;

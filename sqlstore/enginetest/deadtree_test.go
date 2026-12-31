@@ -443,3 +443,56 @@ func TestLiveAndMoveReadOnePin(t *testing.T) {
 		t.Fatalf("they read %d rows of 80,000", n)
 	}
 }
+
+// TestAWideDeadFamilyEnds (design 6.5): a dead cancelled run has more children
+// than one claim can end in its time. Each claim keeps what it did and still
+// hands out the worker's own run, and every end is answered once.
+func TestAWideDeadFamilyEnds(t *testing.T) {
+	each(t, func(t *testing.T, e enginetest.Engine) {
+		r := newDeadRig(t, e)
+		const n = 2000
+		p := r.running(nil)
+		putChildCall(t, r.ctx, r.be, p, "m#0", journal.KindSpawn)
+		var kids []backend.NewRun
+		for i := range n {
+			k := childRun(p, "m#0", "k"+strconv.Itoa(i), n, i)
+			k.Flow = "kids"
+			kids = append(kids, k)
+		}
+		kids[7].Parent.Detached = true // it outlives the run
+		if _, err := r.be.Create(r.ctx, kids...); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.be.Cancel(r.ctx, p.Row.ID); err != nil {
+			t.Fatal(err)
+		}
+		r.clk.Advance(2 * time.Minute)
+		ended := map[workflow.RunID]int{}
+		for i := 0; r.status(p.Row.ID) == journal.RunRunning; i++ {
+			due := planRun()
+			if _, err := r.be.Create(r.ctx, due); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(r.ctx, 6*time.Second)
+			cs, changes, err := r.be.Claim(ctx, planClaim(1))
+			cancel()
+			if err != nil || len(cs) != 1 || cs[0].Row.ID != due.ID {
+				t.Fatalf("claim %d: %d runs, %v; want the due one", i+1, len(cs), err)
+			}
+			if len(changes) == 0 {
+				t.Fatalf("claim %d ended nothing, after %d ends", i+1, len(ended))
+			}
+			for _, c := range changes {
+				ended[c.Run]++
+			}
+		}
+		for id, k := range ended {
+			if k != 1 {
+				t.Fatalf("the end of %s was answered %d times", id, k)
+			}
+		}
+		if len(ended) != n || ended[p.Row.ID] != 1 || r.status(kids[7].ID) != journal.RunQueued {
+			t.Fatalf("%d ends answered, the detached child is %s; want %d and queued", len(ended), r.status(kids[7].ID), n)
+		}
+	})
+}

@@ -1,7 +1,10 @@
 package backendtest
 
 import (
+	"errors"
+	"fmt"
 	"maps"
+	"sync"
 	"testing"
 	"time"
 
@@ -9,6 +12,133 @@ import (
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
+
+func init() {
+	register("create/several-runs-all-or-none", createAllOrNone)
+	register("create/a-group-all-or-none", createGroupAllOrNone)
+	register("create/racing-starts-of-one-key", createRace)
+	register("create/one-id-is-one-run", createSameID)
+}
+
+// createSameID: a start sent again with the id of a run that is there, as
+// after an answer that was lost, finds that run and leaves it as it is. With
+// another input it is refused.
+func createSameID(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	nr := newRun("id", "")
+	f.create(nr)
+	c := f.claimOne("id", nr.ID)
+	cs, err := f.be.Create(f.ctx, nr)
+	if err != nil || len(cs) != 1 || cs[0].ID != nr.ID || !cs[0].Existing || cs[0].Status != journal.RunRunning {
+		t.Fatalf("the start sent again: %+v, %v; want the run %s, existing and running", cs, err, nr.ID)
+	}
+	other := nr
+	other.Input, other.InputFP = []byte(`{"n":2}`), "sha256:other"
+	_, err = f.be.Create(f.ctx, other)
+	f.is("the id with another input", err, journal.ErrKeyConflict)
+	f.settle(c, journal.Settlement{Status: journal.RunDone})
+}
+
+// gone fails the case when the backend has the run.
+func (f *fixture) gone(what string, ref workflow.RunRef) {
+	f.t.Helper()
+	if r, err := f.be.Get(f.ctx, ref); !errors.Is(err, journal.ErrNotFound) {
+		f.t.Fatalf("%s: %+v, %v; want ErrNotFound", what, r, err)
+	}
+}
+
+// createAllOrNone: a Create of several runs is one transaction. When one of
+// them is refused the call makes none, and the keys of the others are free.
+func createAllOrNone(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	f.create(newRun("am", "taken"))
+	first, other := newRun("am", "first"), newRun("am", "taken")
+	other.Input, other.InputFP = []byte(`{"n":2}`), "sha256:other"
+	last := newRun("am", "last")
+	cs, err := f.be.Create(f.ctx, first, other, last)
+	f.is("a create whose second run is refused", err, journal.ErrKeyConflict)
+	if len(cs) != 0 {
+		t.Fatalf("a refused create answered %+v, want nothing", cs)
+	}
+	f.gone("the run before the refused one", workflow.RunRef{ID: first.ID})
+	f.gone("its key", workflow.RunRef{Flow: "am", Key: "first"})
+	f.gone("the run after the refused one", workflow.RunRef{ID: last.ID})
+	cs, err = f.be.Create(f.ctx, first, last)
+	if err != nil || len(cs) != 2 || cs[0].ID != first.ID || cs[0].Existing || cs[1].ID != last.ID || cs[1].Existing {
+		t.Fatalf("the create made again without the refused run: %+v, %v; want both runs, new", cs, err)
+	}
+}
+
+// createGroupAllOrNone: the same for the children of a Spawn. A refused
+// create leaves nothing at the parent, so the Spawn made again starts every
+// child, and the group closes once each has ended.
+func createGroupAllOrNone(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	f.limiter()
+	p := f.one("parent")
+	pc := f.claimOne("parent", p)
+	f.no("put the spawn", f.be.Put(f.ctx, p, pc.Lease, journal.Record{Key: "kids#0", ID: "kids", Kind: journal.KindSpawn, Action: "child",
+		Status: journal.StatusWaiting, Attempt: 1}))
+	full := journal.LimitKey{Key: "am:full", Max: 0, SkipWhenFull: true}
+	kid := func(i int, key string, limits ...journal.LimitKey) backend.NewRun {
+		return f.child(pc, "kids#0", "child", key, func(nr *backend.NewRun) {
+			nr.Parent.Index, nr.Parent.Size, nr.Limits = i, 2, limits
+		})
+	}
+	_, err := f.be.Create(f.ctx, kid(0, "k0"), kid(1, "k1", full))
+	f.is("a group whose second child is refused", err, workflow.ErrSkipped)
+	f.gone("the first child", workflow.RunRef{Flow: "child", Key: "k0"})
+	cs, err := f.be.Create(f.ctx, kid(0, "k0"), kid(1, "k1"))
+	if err != nil || len(cs) != 2 || cs[0].Existing || cs[1].Existing {
+		t.Fatalf("the group made again: %+v, %v; want two new children", cs, err)
+	}
+	f.settle(pc, journal.Settlement{Status: journal.RunWaiting, Waits: []journal.Waiting{{Kind: journal.KindWait, Key: "all#0", Signal: address(pc, "kids#0").GroupSignal()}}})
+	kids := f.claim("n1", 10, "child")
+	if len(kids) != 2 {
+		t.Fatalf("claim took %d children, want 2", len(kids))
+	}
+	f.done(kids[0])
+	f.status(p, journal.RunWaiting)
+	f.done(kids[1])
+	f.status(p, journal.RunQueued)
+	if n := len(f.signals(p, address(pc, "kids#0").GroupSignal())); n != 1 {
+		t.Fatalf("the parent holds %d Done signals, want 1", n)
+	}
+}
+
+// createRace: starts of one key that race make one run, and each start
+// learns its id: the key is judged in the write that makes the run.
+func createRace(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	const starts = 32
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	made, named := 0, map[workflow.RunID]bool{}
+	start := make(chan struct{})
+	for range starts {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			c, err := f.createOne(newRun("rk", "order-1"))
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil {
+				t.Errorf("create: %v", err)
+				return
+			}
+			named[c.ID] = true
+			if !c.Existing {
+				made++
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	if made != 1 || len(named) != 1 {
+		t.Fatalf("%d racing starts of one key made %d runs and named %d, want one run", starts, made, len(named))
+	}
+}
 
 func init() {
 	register("create/keeps-every-field", createKeepsFields)
@@ -152,4 +282,107 @@ func createKeyAfterEnd(t *testing.T, h Harness) {
 		_, err := f.createOne(nr)
 		return err
 	}(), journal.ErrKeyConflict)
+}
+
+func init() {
+	register("create/version-0-takes-the-current", createCurrent)
+	register("create/version-0-takes-the-defaults", createDefaults)
+	register("create/version-0-follows-a-ramp", createRamp)
+}
+
+// ref is a start that names no version: a Ref start, or with tick a
+// schedule's.
+func ref(flow string, tick bool) backend.NewRun {
+	nr := newRun(flow, "")
+	nr.Version = 0
+	if tick {
+		nr.Key, nr.LibraryKey, nr.Tick = "tick:"+string(nr.ID), true, start
+	}
+	return nr
+}
+
+// versioner is the backend's FlowVersioner, or the case is skipped.
+func (f *fixture) versioner() backend.FlowVersioner {
+	f.t.Helper()
+	f.need(backend.CapFlowVersions)
+	return f.be.(backend.FlowVersioner)
+}
+
+// versions reads a flow's version row.
+func (f *fixture) versions(flow string) backend.FlowVersions {
+	f.t.Helper()
+	v, err := f.versioner().FlowVersion(f.ctx, backend.FlowVersionOp{Flow: flow})
+	f.no("read flow versions", err)
+	return v
+}
+
+// change writes a flow's version row on its current revision.
+func (f *fixture) change(op backend.FlowVersionOp) backend.FlowVersions {
+	f.t.Helper()
+	op.Change, op.Rev = true, f.versions(op.Flow).Rev
+	v, err := f.versioner().FlowVersion(f.ctx, op)
+	f.no("change flow versions", err)
+	return v
+}
+
+// createCurrent: Version 0 pins the run to the flow row's current version, in
+// the write that makes it; a flow no worker ever served has none, and the
+// start is refused, a tick's too.
+func createCurrent(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	for _, tick := range []bool{false, true} {
+		_, err := f.createOne(ref("cv", tick))
+		f.is(fmt.Sprintf("a start with no version (tick %v) of a flow nobody serves", tick), err, journal.ErrUnsupported)
+	}
+	f.claimAs("n1", "cv", 0, backend.ServedVersion{Version: 2}, backend.ServedVersion{Version: 3})
+	for _, tick := range []bool{false, true} {
+		id := f.create(ref("cv", tick))[0]
+		if r := f.get(id); r.Pin != 3 || r.Version != 3 {
+			t.Fatalf("a start with no version (tick %v) is pinned to %d, want the current version 3", tick, r.Pin)
+		}
+	}
+}
+
+// createDefaults: a Version 0 run takes the queue and the priority its
+// version's body declared, unless the start names its own; a Ref start of a
+// version that skips when full is refused, since only a host with the body
+// can judge it, and a tick of one is made.
+func createDefaults(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	f.need(backend.CapQueue)
+	f.need(backend.CapPriority)
+	f.claimAs("n1", "df", 0, backend.ServedVersion{Version: 1, Queue: "slow", Priority: 4})
+	if r := f.get(f.create(ref("df", false))[0]); r.Queue != "slow" || r.Priority != 4 {
+		t.Fatalf("a start with no version is in queue %q with priority %d, want slow and 4", r.Queue, r.Priority)
+	}
+	own := ref("df", false)
+	own.Queue, own.Priority = "fast", 9
+	if r := f.get(f.create(own)[0]); r.Queue != "fast" || r.Priority != 9 {
+		t.Fatalf("a start that names queue fast and priority 9 got %q and %d", r.Queue, r.Priority)
+	}
+	f.claimAs("n1", "dg", 0, backend.ServedVersion{Version: 1, SkipWhenFull: true})
+	_, err := f.createOne(ref("dg", false))
+	f.is("a Ref start of a version that skips when full", err, journal.ErrUnsupported)
+	if _, err := f.createOne(ref("dg", true)); err != nil {
+		t.Fatalf("a tick of a version that skips when full: %v, want a queued run", err)
+	}
+}
+
+// createRamp: a ramp gives its share of the Version 0 runs the ramp version,
+// all at 100 and none at 0, and the rest the current one.
+func createRamp(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	f.versioner()
+	f.claimAs("n1", "rp", 0, backend.ServedVersion{Version: 1}, backend.ServedVersion{Version: 2})
+	const starts = 200
+	for _, tc := range []struct{ pct, min, max int }{{0, 0, 0}, {100, starts, starts}, {50, starts / 4, 3 * starts / 4}} {
+		f.change(backend.FlowVersionOp{Flow: "rp", Mode: "set", Current: 1, Ramp: 2, RampPct: tc.pct, By: "alice"})
+		on := map[int]int{}
+		for range starts {
+			on[f.get(f.create(ref("rp", false))[0]).Pin]++
+		}
+		if on[1]+on[2] != starts || on[2] < tc.min || on[2] > tc.max {
+			t.Fatalf("a ramp of %d%% to version 2 pinned %v of %d runs", tc.pct, on, starts)
+		}
+	}
 }

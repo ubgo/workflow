@@ -125,3 +125,25 @@ func TestWithSchema(t *testing.T) {
 		t.Fatalf("the schema's runs table has %d rows, %v; want 1", n, err)
 	}
 }
+
+// TestMetaRowMadeOnFirstWrite (SQLite): tables made by Contribution in an
+// app's own migration have no meta row; the first write makes it, so every
+// later write takes the write lock before it reads.
+func TestMetaRowMadeOnFirstWrite(t *testing.T) {
+	e := enginetest.SQLite()
+	s := e.Open(t, e.Loc(t))
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	meta := sqlstore.DefaultTablePrefix + "meta"
+	if _, err := s.DB().ExecContext(ctx, "DELETE FROM "+meta); err != nil {
+		t.Fatal(err)
+	}
+	fl := workflow.Define("meta-flow", func(ctx workflow.Ctx, i int) (int, error) { return i, nil })
+	if _, err := fl.Start(ctx, engine.New(s.Backend()), 1); err != nil {
+		t.Fatal(err)
+	}
+	var n int64
+	if err := s.DB().QueryRowContext(ctx, "SELECT n FROM "+meta+" WHERE id = 1").Scan(&n); err != nil {
+		t.Fatalf("the meta row after a write: %v", err)
+	}
+}

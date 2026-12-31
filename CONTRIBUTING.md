@@ -32,9 +32,9 @@ A guide never holds code of its own. An example marks a region with `// snippet:
 
 ## The rules a change is reviewed against
 
-**The root module imports only the standard library.** `deps_test.go` checks it. What needs a dependency is a module of its own.
+**The root module imports only the standard library.** `internal/gates/deps_test.go` checks it. What needs a dependency is a module of its own.
 
-**Dependencies flow down only.** The contract knows nothing of the engine, the engine nothing of a database. `layers_test.go` holds the order of the layers and fails on a wrong import.
+**Dependencies flow down only.** The contract knows nothing of the engine, the engine nothing of a database. `internal/gates/layers_test.go` holds the order of the layers and fails on a wrong import.
 
 **A promise is a test.** "One worker at a time", "nothing runs twice" and "survives a kill" are proven by tests that run several workers on a real database and kill one, never by a sentence.
 

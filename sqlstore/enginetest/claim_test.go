@@ -18,13 +18,60 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// reviewRun is a queued run of flow f on version 1.
-func reviewRun(flow, keyHash string) backend.NewRun {
+// TestIdleClaimsShareTheDueRuns: nine workers with one free slot each look at
+// the same moment, and nine runs are due. Each gets one: a claim locks no more
+// runs than it takes, and looks past the ones the others have.
+func TestIdleClaimsShareTheDueRuns(t *testing.T) {
+	each(t, func(t *testing.T, e enginetest.Engine) {
+		const workers, rounds = 9, 12
+		ctx, loc := t.Context(), e.Loc(t)
+		var bes []backend.Backend
+		for range workers {
+			be := e.Open(t, loc).Backend()
+			if _, _, err := be.Claim(ctx, planClaim(0)); err != nil { // its first connection
+				t.Fatal(err)
+			}
+			bes = append(bes, be)
+		}
+		for round := range rounds {
+			for i := range workers {
+				nr := planRun()
+				nr.Priority = i % 2
+				if _, err := bes[0].Create(ctx, nr); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var wg sync.WaitGroup
+			got := make([]int, workers)
+			gate := make(chan struct{})
+			for i, be := range bes {
+				wg.Go(func() {
+					<-gate
+					cs, _, err := be.Claim(ctx, planClaim(1))
+					if err != nil {
+						t.Error(err)
+					}
+					got[i] = len(cs)
+				})
+			}
+			close(gate)
+			wg.Wait()
+			for i, n := range got {
+				if n != 1 {
+					t.Fatalf("round %d: worker %d claimed %d runs beside %d due ones, want 1", round, i, n, workers)
+				}
+			}
+		}
+	})
+}
+
+// queuedRun is a queued run of flow f on version 1.
+func queuedRun(flow, keyHash string) backend.NewRun {
 	return backend.NewRun{ID: journal.NewRunID(), Flow: flow, Instance: journal.NewInstanceID(), Input: []byte(`{}`),
 		InputFP: "sha256:r", Codec: "json", KeyHash: keyHash, Version: 1}
 }
 
-func reviewClaim(flow string, max int) backend.ClaimRequest {
+func claimOf(flow string, max int) backend.ClaimRequest {
 	return backend.ClaimRequest{Node: "n", Max: max, Lease: time.Minute, Holds: []string{"codec:json"}, LiveWithin: time.Minute,
 		Flows: map[string]backend.ServedFlow{flow: {Versions: []backend.ServedVersion{{Version: 1}}}}}
 }
@@ -39,123 +86,29 @@ func TestClaimSkipsRunsItCannotOpen(t *testing.T) {
 		clk := clock.NewFake(time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC))
 		be := e.Open(t, e.Loc(t), sqlstore.WithClock(clk)).Backend()
 		for range 40 {
-			if _, err := be.Create(ctx, reviewRun("needs", "hmac-sha256/other")); err != nil {
+			if _, err := be.Create(ctx, queuedRun("needs", "hmac-sha256/other")); err != nil {
 				t.Fatal(err)
 			}
 		}
 		clk.Advance(5 * time.Millisecond)
-		open := reviewRun("needs", "sha256")
+		open := queuedRun("needs", "sha256")
 		if _, err := be.Create(ctx, open); err != nil {
 			t.Fatal(err)
 		}
-		cs, _, err := be.Claim(ctx, reviewClaim("needs", 1))
+		cs, _, err := be.Claim(ctx, claimOf("needs", 1))
 		if err != nil {
 			t.Fatal(err)
 		}
 		if len(cs) != 1 || cs[0].Row.ID != open.ID {
 			t.Fatalf("claimed %d runs, want the one run this worker can open", len(cs))
 		}
-		withKey := reviewClaim("needs", 100)
+		withKey := claimOf("needs", 100)
 		withKey.Holds = append(withKey.Holds, "hash:other")
 		cs, _, err = be.Claim(ctx, withKey)
 		if err != nil || len(cs) != 40 {
 			t.Fatalf("a worker holding the key claimed %d of 40, %v", len(cs), err)
 		}
 	})
-}
-
-// TestReadsDoNotWrite: reading a run (its snapshot, input and view) takes
-// no write lock and writes nothing, so readers never queue behind workers.
-func TestReadsDoNotWrite(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
-		ctx := context.Background()
-		loc := e.Loc(t)
-		s := e.Open(t, loc)
-		be := s.Backend()
-		nr := reviewRun("reads", "sha256")
-		if _, err := be.Create(ctx, nr); err != nil {
-			t.Fatal(err)
-		}
-		meta := sqlstore.DefaultTablePrefix
-		if e.Name == "postgres" {
-			meta = loc
-		}
-		writes := func() int64 {
-			var n int64
-			if err := s.DB().QueryRowContext(ctx, "SELECT n FROM "+meta+"meta WHERE id = 1").Scan(&n); err != nil {
-				t.Fatal(err)
-			}
-			return n
-		}
-		before := writes()
-		for range 3 {
-			if _, err := be.Snapshot(ctx, nr.ID); err != nil {
-				t.Fatal(err)
-			}
-			_, _ = be.Input(ctx, nr.ID, "")
-		}
-		if after := writes(); after != before {
-			t.Fatalf("reads wrote: the write counter went from %d to %d", before, after)
-		}
-	})
-}
-
-// TestRenewKeepsItsDeadline: on SQLite another connection holds the write
-// lock; a renewal whose ctx ends in 300 ms must give up near then, not wait
-// the connection's busy timeout (20 s) past the fence its caller set.
-func TestRenewKeepsItsDeadline(t *testing.T) {
-	e := enginetest.SQLite()
-	ctx := context.Background()
-	s := e.Open(t, e.Loc(t))
-	be := s.Backend()
-	if _, err := be.Create(ctx, reviewRun("renew", "sha256")); err != nil {
-		t.Fatal(err)
-	}
-	cs, _, err := be.Claim(ctx, reviewClaim("renew", 1))
-	if err != nil || len(cs) != 1 {
-		t.Fatalf("claim: %d, %v", len(cs), err)
-	}
-	conn, err := s.DB().Conn(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close()
-	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _, _ = conn.ExecContext(ctx, "ROLLBACK") }()
-	rctx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
-	defer cancel()
-	start := time.Now()
-	_, err = be.Renew(rctx, cs[0].Row.ID, cs[0].Lease, time.Minute)
-	took := time.Since(start)
-	if err == nil {
-		t.Fatal("a renewal went through while another connection held the write lock")
-	}
-	if took > 3*time.Second {
-		t.Fatalf("the renewal waited %v past a 300 ms deadline", took)
-	}
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("the renewal's error %v is not the deadline", err)
-	}
-	_, _ = conn.ExecContext(ctx, "ROLLBACK")
-	var busy int64
-	if err := s.DB().QueryRowContext(ctx, "PRAGMA busy_timeout").Scan(&busy); err != nil {
-		t.Fatal(err)
-	}
-	if busy != 20000 {
-		t.Fatalf("a connection's busy timeout is %d after the renewal, want 20000 back", busy)
-	}
-}
-
-// TestPauseRacesCreate: on Postgres a run created while its queue is being
-// paused must end paused or be created before the pause, never claimable
-// in a paused queue.
-// Also on a server, role or database whose default isolation is repeatable read.
-func TestPauseRacesCreate(t *testing.T) {
-	dsn := enginetestDSN(t)
-	t.Run("read committed", func(t *testing.T) { pauseRacesCreate(t, enginetest.Postgres(dsn)) })
-	t.Run("repeatable read by default", func(t *testing.T) { pauseRacesCreate(t, enginetest.Postgres(withDefaultIsolation(t, dsn))) })
 }
 
 // withDefaultIsolation is the DSN with sessions that are repeatable read unless
@@ -184,7 +137,7 @@ func pauseRacesCreate(t *testing.T, e enginetest.Engine) {
 		for range 4 {
 			wg.Go(func() {
 				<-start
-				nr := reviewRun("pause", "sha256")
+				nr := queuedRun("pause", "sha256")
 				nr.Queue = q
 				if _, err := a.Create(ctx, nr); err != nil {
 					t.Error(err)
@@ -199,7 +152,7 @@ func pauseRacesCreate(t *testing.T, e enginetest.Engine) {
 		})
 		close(start)
 		wg.Wait()
-		req := reviewClaim("pause", 10)
+		req := claimOf("pause", 10)
 		req.Queues = []string{q}
 		cs, _, err := a.Claim(ctx, req)
 		if err != nil {
@@ -227,10 +180,10 @@ func TestCreatedRunIsDueAtOnce(t *testing.T) {
 		ctx := context.Background()
 		be := e.Open(t, e.Loc(t)).Backend()
 		for i := range 200 {
-			if _, err := be.Create(ctx, reviewRun("due", "sha256")); err != nil {
+			if _, err := be.Create(ctx, queuedRun("due", "sha256")); err != nil {
 				t.Fatal(err)
 			}
-			cs, _, err := be.Claim(ctx, reviewClaim("due", 1))
+			cs, _, err := be.Claim(ctx, claimOf("due", 1))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -250,7 +203,7 @@ func TestVersionZeroStartTakesDefaults(t *testing.T) {
 	each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx := context.Background()
 		be := e.Open(t, e.Loc(t)).Backend()
-		req := reviewClaim("plain", 1)
+		req := claimOf("plain", 1)
 		req.Flows = map[string]backend.ServedFlow{
 			"plain": {Versions: []backend.ServedVersion{{Version: 1, Queue: "slow", Priority: 3}}},
 			"skip":  {Versions: []backend.ServedVersion{{Version: 1, SkipWhenFull: true}}},
@@ -258,7 +211,7 @@ func TestVersionZeroStartTakesDefaults(t *testing.T) {
 		if _, _, err := be.Claim(ctx, req); err != nil {
 			t.Fatal(err)
 		}
-		nr := reviewRun("plain", "sha256")
+		nr := queuedRun("plain", "sha256")
 		nr.Version = 0
 		if _, err := be.Create(ctx, nr); err != nil {
 			t.Fatal(err)
@@ -270,7 +223,7 @@ func TestVersionZeroStartTakesDefaults(t *testing.T) {
 		if row.Version != 1 || row.Queue != "slow" || row.Priority != 3 {
 			t.Fatalf("a version 0 start got version %d, queue %q, priority %d; want 1, slow, 3", row.Version, row.Queue, row.Priority)
 		}
-		own := reviewRun("plain", "sha256")
+		own := queuedRun("plain", "sha256")
 		own.Version, own.Queue, own.Priority = 0, "fast", 1
 		if _, err := be.Create(ctx, own); err != nil {
 			t.Fatal(err)
@@ -278,7 +231,7 @@ func TestVersionZeroStartTakesDefaults(t *testing.T) {
 		if row, err = be.Get(ctx, workflow.RunRef{ID: own.ID}); err != nil || row.Queue != "fast" || row.Priority != 1 {
 			t.Fatalf("a start naming its own queue and priority got %q, %d (%v)", row.Queue, row.Priority, err)
 		}
-		skip := reviewRun("skip", "sha256")
+		skip := queuedRun("skip", "sha256")
 		skip.Version = 0
 		if _, err := be.Create(ctx, skip); !errors.Is(err, journal.ErrUnsupported) {
 			t.Fatalf("a version 0 start of a SkipWhenFull version: %v, want ErrUnsupported", err)
@@ -287,47 +240,10 @@ func TestVersionZeroStartTakesDefaults(t *testing.T) {
 		if _, err := be.Create(ctx, skip); err != nil {
 			t.Fatalf("a library start of a SkipWhenFull version: %v", err)
 		}
-		none := reviewRun("unknown", "sha256")
+		none := queuedRun("unknown", "sha256")
 		none.Version = 0
 		if _, err := be.Create(ctx, none); !errors.Is(err, journal.ErrUnsupported) {
 			t.Fatalf("a version 0 start of a flow with no current version: %v, want ErrUnsupported", err)
-		}
-	})
-}
-
-// TestOperatorHoldsAWaitingRun: an operator's lease on a waiting run holds
-// it like a worker's would: its due time passing under that lease does not
-// let a worker claim it until the lease ends.
-func TestOperatorHoldsAWaitingRun(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) {
-		ctx := context.Background()
-		clk := clock.NewFake(time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC))
-		be := e.Open(t, e.Loc(t), sqlstore.WithClock(clk)).Backend()
-		nr := reviewRun("op", "sha256")
-		if _, err := be.Create(ctx, nr); err != nil {
-			t.Fatal(err)
-		}
-		cs, _, err := be.Claim(ctx, reviewClaim("op", 1))
-		if err != nil || len(cs) != 1 {
-			t.Fatalf("claim: %d, %v", len(cs), err)
-		}
-		now, err := be.Now(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := be.Settle(ctx, cs[0].Lease, journal.Settlement{Run: nr.ID, Status: journal.RunWaiting, DueAt: now.Add(300 * time.Millisecond)}); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := be.AcquireForOperator(ctx, nr.ID); err != nil {
-			t.Fatal(err)
-		}
-		clk.Advance(600 * time.Millisecond)
-		cs, _, err = be.Claim(ctx, reviewClaim("op", 1))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(cs) != 0 {
-			t.Fatal("a worker claimed a waiting run an operator holds, once its due time passed")
 		}
 	})
 }
@@ -340,12 +256,12 @@ func TestAdmitNeedsARunningRun(t *testing.T) {
 		ctx := context.Background()
 		clk := clock.NewFake(time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC))
 		be := e.Open(t, e.Loc(t), sqlstore.WithClock(clk)).Backend()
-		nr := reviewRun("adm", "sha256")
+		nr := queuedRun("adm", "sha256")
 		nr.Limits = []journal.LimitKey{{Key: "L", Max: 1}}
 		if _, err := be.Create(ctx, nr); err != nil {
 			t.Fatal(err)
 		}
-		req := reviewClaim("adm", 1)
+		req := claimOf("adm", 1)
 		req.Lease = 200 * time.Millisecond
 		cs, _, err := be.Claim(ctx, req)
 		if err != nil || len(cs) != 1 {
@@ -365,6 +281,42 @@ func TestAdmitNeedsARunningRun(t *testing.T) {
 		row, err := be.Get(ctx, workflow.RunRef{ID: nr.ID})
 		if err != nil || row.Status != journal.RunCancelled {
 			t.Fatalf("the run is %s (%v), want cancelled", row.Status, err)
+		}
+	})
+}
+
+// TestClaimPassesOverARunWithABadRelative (design 6.4): a run whose dead
+// worker left a cancel asked ends at the next claim, and that end changes its
+// parent, whose row does not decode. The claim passes over the run and takes
+// the healthy one behind it, at once and at every later claim.
+func TestClaimPassesOverARunWithABadRelative(t *testing.T) {
+	each(t, func(t *testing.T, e enginetest.Engine) {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		loc := e.Loc(t)
+		clk := clock.NewFake(time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC))
+		s := e.Open(t, loc, sqlstore.WithClock(clk))
+		be := s.Backend()
+		parent, kid := startFamily(t, ctx, be)
+		if _, err := be.Renew(ctx, kid.Row.ID, kid.Lease, time.Millisecond); err != nil { // its worker dies
+			t.Fatal(err)
+		}
+		if _, err := be.Cancel(ctx, kid.Row.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.DB().ExecContext(ctx, "UPDATE "+runsTable(e, loc)+" SET state = "+ph(e, 1)+" WHERE id = "+ph(e, 2), []byte("not json"), string(parent)); err != nil {
+			t.Fatal(err)
+		}
+		for i := range 2 {
+			nr := planRun()
+			if _, err := be.Create(ctx, nr); err != nil {
+				t.Fatal(err)
+			}
+			clk.Advance(5 * time.Millisecond)
+			cs, _, err := be.Claim(ctx, planClaim(10))
+			if err != nil || len(cs) != 1 || cs[0].Row.ID != nr.ID {
+				t.Fatalf("claim %d beside a run whose parent cannot be read: %d runs, %v; want the healthy one", i+1, len(cs), err)
+			}
 		}
 	})
 }

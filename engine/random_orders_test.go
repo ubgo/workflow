@@ -571,7 +571,7 @@ func oneLife(t *testing.T, seed int64) *life {
 	return g
 }
 
-func TestOrderLives(t *testing.T) {
+func TestRandomOrdersOnTheEngine(t *testing.T) {
 	from, n := int64(1), int64(300)
 	if s := os.Getenv("ORDER_LIVES"); s != "" {
 		_, _ = fmt.Sscanf(s, "%d+%d", &from, &n)

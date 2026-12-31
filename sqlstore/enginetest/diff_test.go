@@ -316,8 +316,7 @@ func (d *diff) step(i int) {
 		d.note("admit %+v", a)
 		// memory admits on the lease token alone, so a run a claim settled
 		// (a cancel left by a dead holder keeps its token) is admitted
-		// there; sqlstore refuses with ErrLeaseLost. Reported to M2 in the
-		// build notes; the call is not made on such a run.
+		// there; sqlstore refuses with ErrLeaseLost. The call is not made on such a run.
 		if row, err := d.mem.Get(ctx, workflow.RunRef{ID: id}); err == nil && row.Status != journal.RunRunning {
 			d.note("  skipped: the run is %s", row.Status)
 			return

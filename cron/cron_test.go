@@ -342,7 +342,7 @@ func TestBetween(t *testing.T) {
 	}
 }
 
-func TestStringRoundTrip(t *testing.T) {
+func TestAStringParsesBackToItsSpec(t *testing.T) {
 	for _, expr := range []string{"*/15 9-17 * JAN-MAR MON-FRI", "@hourly", "@every 2m30s", "0 0 13 * FRI"} {
 		a := mustParse(t, expr)
 		b := mustParse(t, a.String())

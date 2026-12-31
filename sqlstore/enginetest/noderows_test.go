@@ -15,8 +15,8 @@ import (
 // TestNodeRowsAreForgottenAfterTheWindow: a worker has a new node id at each
 // start and no call tells the backend a node stopped, so a node's row is
 // forgotten once it has not been seen for the node-rows window, when a new
-// node first serves the flow; rows seen within the window stay (6.9; M3
-// final review, I4: every restart added rows that each claim read).
+// node first serves the flow; rows seen within the window stay (6.9):
+// otherwise every restart adds rows that each claim reads.
 func TestNodeRowsAreForgottenAfterTheWindow(t *testing.T) {
 	each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx := context.Background()

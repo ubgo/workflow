@@ -7,6 +7,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/admin"
+	"github.com/ubgo/workflow/engine"
 )
 
 // bulkWorld has an ended run first, then two runs waiting on an approval.
@@ -91,5 +92,28 @@ func TestBulkResumeRefusesOtherStatuses(t *testing.T) {
 	h2 := newHandler(t, a, (&allowAll{}).auth())
 	if b := bulkOf(t, h2, "/runs/resume", `{"statuses":["changed"],"dryRun":true}`); b.Matched != 1 {
 		t.Fatalf("changed run, matched %+v", b)
+	}
+}
+
+// A bulk action stopped by an outage answers the error with the counts of
+// the runs it changed before it.
+func TestBulkPartialCounts(t *testing.T) {
+	wd := newWorld(t)
+	fb := &failCancels{flaky: &flaky{Backend: wd.be}}
+	eng := engine.New(fb, engine.Clock(wd.clock))
+	for _, id := range []string{"b-1", "b-2", "b-3"} {
+		if _, err := orderV1.Start(wd.ctx, eng, order{ID: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := newHandler(t, admin.New(eng), (&allowAll{}).auth())
+	rec := do(t, h, "POST", "/runs/cancel", `{"flow":"order"}`)
+	var body struct {
+		Error struct{ Code string }
+		Bulk  *admin.Bulk
+	}
+	if rec.Code != http.StatusInternalServerError || json.Unmarshal(rec.Body.Bytes(), &body) != nil || body.Bulk == nil ||
+		body.Bulk.Changed != 1 || body.Bulk.Failed != 0 || body.Bulk.Matched != 3 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 }

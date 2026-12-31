@@ -890,3 +890,58 @@ func TestCreatedRanksWithQueued(t *testing.T) {
 		t.Fatal("created landed over failed")
 	}
 }
+
+// At shutdown every buffered notice is written, whichever branch of the loop
+// takes it.
+func TestShutdownWritesBuffered(t *testing.T) {
+	for range 50 { // the loop picks at random between the ended ctx and the buffer
+		rec, err := recorder.New(&ctxStore{MemoryStore: recorder.NewMemoryStore()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		notices(rec, "a", "b", "c", "d")
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if err := rec.Run(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if st := rec.Stats(); st.Written != 4 || st.Failed != 0 {
+			t.Fatalf("stats %+v", st)
+		}
+	}
+}
+
+// A write under way when ctx ends is finished, not lost.
+func TestShutdownFinishesWriteUnderWay(t *testing.T) {
+	s := &ctxStore{MemoryStore: recorder.NewMemoryStore(), entered: make(chan struct{}), release: make(chan struct{})}
+	rec, err := recorder.New(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- rec.Run(ctx) }()
+	notices(rec, "a")
+	<-s.entered
+	cancel()
+	s.release <- struct{}{}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if st := rec.Stats(); st.Written != 1 || st.Failed != 0 {
+		t.Fatalf("stats %+v", st)
+	}
+}
+
+// Redaction leaves every other number as it was written.
+func TestJSONPathsKeepsNumbers(t *testing.T) {
+	red, err := recorder.JSONPaths("secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(red.Redact(recorder.PayloadInfo{}, []byte(`{"big":9007199254740993,"dec":1.10,"exp":1e400,"secret":"x"}`)))
+	if want := `{"big":9007199254740993,"dec":1.10,"exp":1e400,"secret":"[REDACTED]"}`; got != want {
+		t.Fatalf("got %s\nwant %s", got, want)
+	}
+}

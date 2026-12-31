@@ -2,10 +2,13 @@ package backendtest
 
 import (
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -97,4 +100,323 @@ func claimStalled(t *testing.T, h Harness) {
 	}
 	f.settle(b, journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
 	f.status(id, journal.RunDone)
+}
+
+func init() {
+	register("claim/holds-key-hash-and-needs-key", claimHolds)
+	register("claim/queue-filter", claimQueue)
+	register("claim/paused-queue-and-flow", claimPaused)
+	register("claim/priority-order", claimPriority)
+	register("claim/max-0-records-the-node", claimMaxZero)
+}
+
+// claimWith claims up to 10 runs of flow with the request changed by edit.
+func (f *fixture) claimWith(flow string, edit func(*backend.ClaimRequest)) []backend.Claimed {
+	f.t.Helper()
+	req := f.request("n1", 10, flow)
+	edit(&req)
+	cs, _, err := f.be.Claim(f.ctx, req)
+	if err != nil {
+		f.t.Fatalf("claim: %v", err)
+	}
+	return cs
+}
+
+// ids are the claimed run ids.
+func ids(cs []backend.Claimed) []workflow.RunID {
+	out := make([]workflow.RunID, len(cs))
+	for i, c := range cs {
+		out[i] = c.Row.ID
+	}
+	return out
+}
+
+// claimHolds: a run whose keys use a keyed hash is taken only by a worker
+// holding "hash:<id>", and a run given back with NeedsKey only by one
+// holding every named value.
+func claimHolds(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	nr := newRun("hk", "")
+	nr.KeyHash = "hmac-sha256/k1"
+	id := f.create(nr)[0]
+	if cs := f.claim("n1", 10, "hk"); len(cs) != 0 {
+		t.Fatal("a worker without hash:k1 took a run keyed under hmac-sha256/k1")
+	}
+	cs := f.claimWith("hk", func(r *backend.ClaimRequest) { r.Holds = append(r.Holds, "hash:k1") })
+	if len(cs) != 1 || cs[0].Row.ID != id {
+		t.Fatalf("a worker holding hash:k1 took %v, want %s", ids(cs), id)
+	}
+	if _, err := f.be.Settle(f.ctx, cs[0].Lease, journal.Settlement{Run: id, Abandon: true, NeedsKey: []string{"seal:s1"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.get(id).NeedsKey; !slices.Contains(got, "seal:s1") {
+		t.Fatalf("the row's NeedsKey is %v, want it to name seal:s1", got)
+	}
+	if cs := f.claimWith("hk", func(r *backend.ClaimRequest) { r.Holds = append(r.Holds, "hash:k1") }); len(cs) != 0 {
+		t.Fatal("a worker without seal:s1 took a run given back for it")
+	}
+	cs = f.claimWith("hk", func(r *backend.ClaimRequest) { r.Holds = append(r.Holds, "hash:k1", "seal:s1") })
+	if len(cs) != 1 || cs[0].Row.ID != id {
+		t.Fatalf("a worker holding seal:s1 took %v, want %s", ids(cs), id)
+	}
+}
+
+// queued creates a run of flow in queue q.
+func (f *fixture) queued(flow, q string) workflow.RunID {
+	f.t.Helper()
+	nr := newRun(flow, "")
+	nr.Queue = q
+	return f.create(nr)[0]
+}
+
+// claimQueue: a claim that names queues takes runs of those queues only.
+func claimQueue(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	f.need(backend.CapQueue)
+	a, _ := f.queued("qf", "a"), f.queued("qf", "b")
+	cs := f.claimWith("qf", func(r *backend.ClaimRequest) { r.Queues = []string{"a"} })
+	if len(cs) != 1 || cs[0].Row.ID != a {
+		t.Fatalf("a claim of queue a took %v, want %s alone", ids(cs), a)
+	}
+	if cs[0].Row.Queue != "a" {
+		t.Fatalf("the claimed row's queue is %q, want a", cs[0].Row.Queue)
+	}
+}
+
+// claimPaused: a paused flow or queue is passed over at claim, Paused lists
+// what is paused, and unpausing makes the runs claimable again.
+func claimPaused(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	f.need(backend.CapPause)
+	f.need(backend.CapQueue)
+	p := f.be.(backend.Pauser)
+	set := func(tg backend.PauseTarget, on bool) {
+		t.Helper()
+		if err := p.SetPaused(f.ctx, tg, on); err != nil {
+			t.Fatal(err)
+		}
+	}
+	slow, fast := f.queued("pz", "slow"), f.queued("pz", "fast")
+	set(backend.PauseTarget{Flow: "pz"}, true)
+	if cs := f.claim("n1", 10, "pz"); len(cs) != 0 {
+		t.Fatalf("a paused flow's runs were claimed: %v", ids(cs))
+	}
+	set(backend.PauseTarget{Queue: "slow"}, true)
+	got, err := p.Paused(f.ctx)
+	if err != nil || len(got) != 2 || !slices.Contains(got, backend.PauseTarget{Flow: "pz"}) || !slices.Contains(got, backend.PauseTarget{Queue: "slow"}) {
+		t.Fatalf("Paused: %v, %v; want the flow pz and the queue slow", got, err)
+	}
+	set(backend.PauseTarget{Flow: "pz"}, false)
+	cs := f.claim("n1", 10, "pz")
+	if len(cs) != 1 || cs[0].Row.ID != fast {
+		t.Fatalf("with the queue slow paused the claim took %v, want %s alone", ids(cs), fast)
+	}
+	set(backend.PauseTarget{Queue: "slow"}, false)
+	if got, _ := p.Paused(f.ctx); len(got) != 0 {
+		t.Fatalf("Paused after both were resumed: %v", got)
+	}
+	f.claimOne("pz", slow)
+}
+
+// claimPriority: a claim takes the higher priority first, whatever the
+// creation order.
+func claimPriority(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	f.need(backend.CapPriority)
+	mk := func(p int) workflow.RunID {
+		nr := newRun("pr", "")
+		nr.Priority = p
+		return f.create(nr)[0]
+	}
+	var want []workflow.RunID
+	for p := range 6 { // created lowest first; a claim that ignores priority matches by chance once in 720
+		want = slices.Insert(want, 0, mk(p+1))
+	}
+	var order []workflow.RunID
+	for range want {
+		cs := f.claim("n1", 1, "pr")
+		if len(cs) != 1 {
+			t.Fatalf("claim of one took %d runs", len(cs))
+		}
+		order = append(order, cs[0].Row.ID)
+	}
+	if !slices.Equal(order, want) {
+		t.Fatalf("claim order %v, want %v (priority 6 down to 1)", order, want)
+	}
+}
+
+// claimMaxZero: Max 0 takes no run and records the node, so the version it
+// serves counts as served.
+func claimMaxZero(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	id := f.one("mz")
+	if v := f.version("mz", 1); v.Served {
+		t.Fatal("version 1 is served before any node claimed")
+	}
+	if cs := f.claim("n1", 0, "mz"); len(cs) != 0 {
+		t.Fatalf("Max 0 took %d runs", len(cs))
+	}
+	f.status(id, journal.RunQueued)
+	if v := f.version("mz", 1); !v.Served || v.Runs != 1 {
+		t.Fatalf("after a Max 0 claim the count is %+v, want 1 run, served", v)
+	}
+}
+
+// version is the Versions count of one flow and pin; zero when not listed.
+func (f *fixture) version(flow string, pin int) backend.VersionCount {
+	f.t.Helper()
+	vs, err := f.be.Versions(f.ctx)
+	if err != nil {
+		f.t.Fatalf("versions: %v", err)
+	}
+	for _, v := range vs {
+		if v.Flow == flow && v.Pin == pin {
+			return v
+		}
+	}
+	return backend.VersionCount{}
+}
+
+func init() {
+	register("claim/row-holds-the-lease", claimRow)
+	register("claim/begun-says-where-the-run-is", claimBegun)
+	register("claim/job-reclaims", claimReclaimsJob)
+	register("claim/body-that-upgrades", claimUpgrade)
+	register("claim/oldest-due-first", claimOrder)
+}
+
+// claimRow: a claimed run is running, and its row names the node and the
+// lease's end by the backend's clock; both are gone when the pass is over.
+func claimRow(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	id := f.one("cw")
+	before := f.now()
+	c := f.claimOne("cw", id)
+	after := f.now()
+	for _, r := range []backend.RunRow{c.Row, f.get(id)} {
+		f.all("a claimed run's row", r, check{"status", r.Status == journal.RunRunning}, check{"node", r.Node == "n1"},
+			check{"lease end", !r.LeaseEnd.Before(before.Add(f.lease)) && !r.LeaseEnd.After(after.Add(f.lease))})
+	}
+	if c.Body != 1 || c.Lease.Token == "" {
+		t.Fatalf("the claim gave body %d under lease %q, want body 1 and a token", c.Body, c.Lease.Token)
+	}
+	f.done(c)
+	if r := f.get(id); r.Node != "" || !r.LeaseEnd.IsZero() {
+		t.Fatalf("a done run's row still names node %q and lease end %v", r.Node, r.LeaseEnd)
+	}
+}
+
+// claimBegun: Claimed.Begun tells the pass its run's identity, its input and
+// what it saved: a Count of 0 is why a pass never reads the journal, so a
+// wrong one loses the history.
+func claimBegun(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	nr := newRun("bg", "order-1")
+	nr.Writer = "v1 main.Order"
+	if backend.Has(f.be, backend.CapLabels) {
+		nr.Labels = map[string]string{"tenant": "acme"}
+	}
+	id := f.create(nr)[0]
+	c := f.claimOne("bg", id)
+	b := c.Begun
+	f.all("the first pass", b, check{"count", b.Count == 0}, check{"instance", b.Instance == nr.Instance && b.FirstInstance == nr.Instance},
+		check{"generation", b.Generation == 1 && b.Attempt == 1}, check{"pin", b.Pin == 1 && b.Version == 1}, check{"key hash", b.KeyHash == nr.KeyHash},
+		check{"input", string(b.Input) == string(nr.Input) && b.Codec == nr.Codec && b.Writer == nr.Writer}, check{"key", b.Key == nr.Key},
+		check{"labels", b.Labels["tenant"] == nr.Labels["tenant"]}, check{"timeout start", !b.TimeoutFrom.IsZero()}, check{"tries", b.BodyTries == 0})
+	f.settle(c, journal.Settlement{Status: journal.RunQueued, DueAt: f.now(), BodyTries: 1, BodyErr: &journal.SavedError{Msg: "no"}})
+	c = f.claimOne("bg", id)
+	if c.Begun.BodyTries != 1 {
+		t.Fatalf("a job's second try is told %d tries ended, want 1", c.Begun.BodyTries)
+	}
+	f.no("put", f.be.Put(f.ctx, id, c.Lease, rec("a#0", journal.StatusDone)))
+	f.no("deliver", only(f.be.Deliver(f.ctx, id, journal.Record{ID: "go", Output: []byte(`1`)})))
+	f.settle(c, journal.Settlement{Status: journal.RunWaiting})
+	if c = f.claimOne("bg", id); c.Begun.Count != 2 || c.Row.Records != 2 {
+		t.Fatalf("after one record and one signal the pass is told %d, the row %d; want 2", c.Begun.Count, c.Row.Records)
+	}
+}
+
+// claimReclaimsJob: a plain job whose worker died counts a reclaim of its
+// body; one given back counts none, since nobody died.
+func claimReclaimsJob(t *testing.T, h Harness) {
+	f := newExpiring(t, h)
+	id := f.one("rj")
+	c := f.claimOne("rj", id)
+	f.settle(c, journal.Settlement{Abandon: true})
+	if c = f.claimOne("rj", id); c.Begun.BodyReclaims != 0 {
+		t.Fatalf("a job given back counts %d reclaims, want 0", c.Begun.BodyReclaims)
+	}
+	f.wait(f.lease + f.lease/4)
+	if c = f.claimOne("rj", id); c.Begun.BodyReclaims != 1 {
+		t.Fatalf("a job whose lease ended counts %d reclaims, want 1", c.Begun.BodyReclaims)
+	}
+	// How the last try ended goes with the claim: it is all a late job says of
+	// itself (design 4.6, Until).
+	last := func(when string, cut bool, msg string) {
+		t.Helper()
+		got := ""
+		if c.Begun.BodyErr != nil {
+			got = c.Begun.BodyErr.Msg
+		}
+		if c.Begun.BodyCut != cut || got != msg {
+			t.Fatalf("%s: cut off %v, last error %q; want %v, %q", when, c.Begun.BodyCut, got, cut, msg)
+		}
+	}
+	last("its worker died", true, "")
+	f.settle(c, journal.Settlement{Status: journal.RunQueued, DueAt: f.now(), BodyTries: 1, BodyErr: &journal.SavedError{Msg: "no"}})
+	c = f.claimOne("rj", id)
+	last("a try ended", false, "no")
+	f.settle(c, journal.Settlement{Abandon: true, Unbegun: true})
+	c = f.claimOne("rj", id)
+	last("given back before its body began", false, "no")
+	f.settle(c, journal.Settlement{Abandon: true, BodyKeyed: true})
+	c = f.claimOne("rj", id)
+	last("given back in its body, which read its key", true, "no")
+	f.settle(c, journal.Settlement{Status: journal.RunQueued, DueAt: f.now(), BodyTries: 2, BodyErr: &journal.SavedError{Msg: "nor now"}})
+	f.settle(f.claimOne("rj", id), journal.Settlement{Abandon: true, BodyUnsure: true})
+	c = f.claimOne("rj", id)
+	last("given back in its body, which did not", true, "nor now")
+}
+
+// claimUpgrade: a run goes to a worker that has a body of its version, or one
+// that upgrades from it; the claim names the body and never moves the pin.
+func claimUpgrade(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	id := f.one("up")
+	if cs := f.claimAs("n1", "up", 10, backend.ServedVersion{Version: 2}); len(cs) != 0 {
+		t.Fatal("a worker with version 2 alone took a run pinned to 1")
+	}
+	upgrades := backend.ServedVersion{Version: 3, UpgradeFrom: 1}
+	cs := f.claimAs("n1", "up", 10, backend.ServedVersion{Version: 2}, upgrades)
+	if len(cs) != 1 || cs[0].Row.ID != id || cs[0].Body != 3 || cs[0].Row.Pin != 1 {
+		t.Fatalf("a worker whose version 3 upgrades from 1 took %+v, want run %s with body 3, pinned to 1", cs, id)
+	}
+	f.settle(cs[0], journal.Settlement{Abandon: true})
+	if !f.version("up", 1).Served {
+		t.Fatal("version 1 is not served, though a live node has a body that upgrades from it")
+	}
+	cs = f.claimAs("n1", "up", 10, backend.ServedVersion{Version: 1}, upgrades)
+	if len(cs) != 1 || cs[0].Body != 1 {
+		t.Fatalf("a worker with bodies 1 and 3 took %+v, want body 1", cs)
+	}
+}
+
+// claimOrder: among runs of one priority the one due first is taken first.
+func claimOrder(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	var want, got []workflow.RunID
+	for range 6 {
+		want = append(want, f.one("or"))
+		f.wait(5 * time.Millisecond)
+	}
+	for range want {
+		cs := f.claim("n1", 1, "or")
+		if len(cs) != 1 {
+			t.Fatalf("claim of one took %d runs", len(cs))
+		}
+		got = append(got, cs[0].Row.ID)
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("claim order %v, want the runs as they came due %v", got, want)
+	}
 }

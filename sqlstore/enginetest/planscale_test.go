@@ -2,8 +2,10 @@ package enginetest_test
 
 import (
 	"context"
+	"database/sql"
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -135,5 +137,76 @@ func TestClaimIsBounded(t *testing.T) {
 		if len(seen) != n {
 			t.Fatalf("%d runs claimed (%s), want %d", len(seen), sizes, n)
 		}
+	})
+}
+
+// TestClaimAndPruneReadNoBacklog (design 6.9): 30,000 runs due, or ended, at one
+// moment, with fresh statistics. The claim's and the prune's query take their
+// few from the index, sorted by it, and scan nothing.
+func TestClaimAndPruneReadNoBacklog(t *testing.T) {
+	each(t, func(t *testing.T, e enginetest.Engine) {
+		r := newPruneRig(t, e)
+		tmpl := r.done("", false)
+		runs := runsTable(e, r.loc)
+		cloneRun(t, r.s, runs, string(tmpl), 30000)
+		db := r.s.DB()
+		exec := func(q string) {
+			t.Helper()
+			if _, err := db.Exec(q); err != nil {
+				t.Fatal(err)
+			}
+		}
+		plan := func(what, q string) {
+			t.Helper()
+			pre := "EXPLAIN QUERY PLAN "
+			if e.Name == "postgres" {
+				pre = "EXPLAIN "
+			}
+			rows, err := db.Query(pre + q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer rows.Close()
+			cols, _ := rows.Columns()
+			var text []string
+			for rows.Next() {
+				v := make([]any, len(cols))
+				for i := range v {
+					v[i] = new(sql.NullString)
+				}
+				if err := rows.Scan(v...); err != nil {
+					t.Fatal(err)
+				}
+				text = append(text, v[len(v)-1].(*sql.NullString).String)
+			}
+			all := strings.Join(text, "\n")
+			for _, bad := range []string{"Sort", "Seq Scan", "TEMP B-TREE", "SCAN"} {
+				if strings.Contains(all, bad) {
+					t.Errorf("%s: %s in its plan:\n%s", what, bad, all)
+					return
+				}
+			}
+		}
+		fresh := func() {
+			t.Helper()
+			if e.Name == "postgres" {
+				exec("VACUUM ANALYZE " + runs)
+				return
+			}
+			exec("ANALYZE")
+			db.SetMaxIdleConns(0) // a connection reads the statistics when it opens
+			db.SetMaxIdleConns(2)
+		}
+		far := strconv.FormatInt(r.clk.Now().Add(time.Hour).UnixNano(), 10)
+		fresh()
+		plan("prune", "SELECT id, parent, made_by, keep_key, library, key_ref, ended_at FROM "+runs+" WHERE pruned = 0 AND status = 'done' AND prune_wait IS NULL AND ended_at > 0 AND ended_at < "+far+" ORDER BY prune_wait, ended_at, id LIMIT 500")
+		plan("prune of old generations", "SELECT id, old_gen FROM "+runs+" WHERE old_gen >= 0 AND old_gen < "+far+" AND (old_gen > 0 OR id > '') ORDER BY old_gen, id LIMIT 500")
+		exec("UPDATE " + runs + " SET status = 'queued', claim_at = ended_at, wake_at = ended_at WHERE id LIKE 'c%'")
+		fresh()
+		var needs string
+		if err := db.QueryRow("SELECT needs FROM " + runs + " LIMIT 1").Scan(&needs); err != nil {
+			t.Fatal(err)
+		}
+		plan("claim", "SELECT id, claim_at FROM "+runs+" WHERE queue = '' AND needs = '"+needs+"' AND flow = 'pr' AND rank = 0 AND pin = 1 AND claim_at <= "+far+" ORDER BY claim_at, id LIMIT 9")
 	})
 }

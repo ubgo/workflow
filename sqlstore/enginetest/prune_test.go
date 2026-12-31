@@ -2,12 +2,14 @@ package enginetest_test
 
 import (
 	"context"
+	"database/sql"
 	"os"
 	"testing"
 	"time"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
+	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore"
@@ -335,4 +337,204 @@ func TestMadeKeyOutlivesItsMaker(t *testing.T) {
 			}
 		}
 	})
+}
+
+var pwKid = workflow.Define("pw-kid", func(ctx workflow.Ctx, i int) (int, error) { return i, nil })
+
+var pwParent = workflow.Define("pw-parent", func(ctx workflow.Ctx, i int) (int, error) {
+	if _, err := workflow.Call(ctx, "kid", pwKid, i); err != nil {
+		return 0, err
+	}
+	return i, workflow.Sleep(ctx, "long", time.Hour) // stays live
+})
+
+// TestPruneMarksChildrenOfLiveParentsOnce: a final child whose parent is
+// live is not pruned, and Prune marks it so its scan never reads it again;
+// when the parent ends, the child is pruned with it (6.9):
+// otherwise every prune reads every such child again. With
+// WFTEST_MEASURE set, a prune beside 100,000 marked children is timed.
+func TestPruneMarksChildrenOfLiveParentsOnce(t *testing.T) {
+	each(t, func(t *testing.T, e enginetest.Engine) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		loc := e.Loc(t)
+		s := e.Open(t, loc)
+		be := s.Backend()
+		table := runsTable(e, loc)
+		eng := engine.New(be, engine.Poll(20*time.Millisecond), engine.Node("pw"))
+		startWorker(t, ctx, eng, pwParent, pwKid)
+		p, err := pwParent.Start(ctx, eng, 5)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var kid string
+		until(t, ctx, "the child to end and the parent to wait", func() bool {
+			_ = s.DB().QueryRowContext(ctx, "SELECT id FROM "+table+" WHERE flow = 'pw-kid' AND status = 'done'").Scan(&kid)
+			row, err := eng.Get(ctx, p.Ref())
+			return kid != "" && err == nil && row.Status == journal.RunWaiting
+		})
+		later := time.Now().Add(time.Hour)
+		if n, err := be.Prune(ctx, backend.PruneRequest{Before: later, N: 10}); err != nil || n != 0 {
+			t.Fatalf("prune beside a live parent took %d runs (%v), want none", n, err)
+		}
+		marked := func() int {
+			var c int
+			if err := s.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table+" WHERE prune_wait IS NOT NULL").Scan(&c); err != nil {
+				t.Fatal(err)
+			}
+			return c
+		}
+		if got := marked(); got != 1 {
+			t.Fatalf("%d runs marked to wait for their parent, want the child", got)
+		}
+		if os.Getenv(envMeasure) != "" {
+			n := scaleN()
+			cloneRun(t, s, table, kid, n)
+			if _, err := s.DB().ExecContext(ctx, "UPDATE "+table+" SET prune_wait = 9223372036854775807 WHERE flow = 'pw-kid'"); err != nil {
+				t.Fatal(err)
+			}
+			const k = 10
+			var total time.Duration
+			for range k {
+				began := time.Now()
+				if got, err := be.Prune(ctx, backend.PruneRequest{Before: later, N: 1}); err != nil || got != 0 {
+					t.Fatalf("prune: %d, %v", got, err)
+				}
+				total += time.Since(began)
+			}
+			t.Logf("one prune beside %d children of a live parent: %s", n+1, (total / k).Round(time.Microsecond))
+			if _, err := s.DB().ExecContext(ctx, "DELETE FROM "+table+" WHERE flow = 'pw-kid' AND id <> "+ph(e, 1), kid); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := eng.Cancel(ctx, p.Ref()); err != nil {
+			t.Fatal(err)
+		}
+		until(t, ctx, "the parent to end", func() bool {
+			row, err := eng.Get(ctx, p.Ref())
+			return err == nil && row.Status == journal.RunCancelled
+		})
+		if n, err := be.Prune(ctx, backend.PruneRequest{Before: later, N: 10}); err != nil || n != 2 {
+			t.Fatalf("prune after the parent ended took %d runs (%v), want the parent and the child", n, err)
+		}
+	})
+}
+
+// TestPruneBesideManyChildrenMakesProgress (design 6.9): the first prune
+// beside thousands of ended children of a live parent takes the one run it
+// may, and marks the children in short transactions of a bounded size, so a
+// call that is cut off keeps what it marked and the parent's row is never
+// held for long. The parent goes first, and a prune cut off right after it is
+// finished by the next, which takes the children.
+func TestPruneBesideManyChildrenMakesProgress(t *testing.T) {
+	each(t, func(t *testing.T, e enginetest.Engine) {
+		const n = 2600
+		r := newPruneRig(t, e)
+		table := runsTable(e, r.loc)
+		kid := r.done("", false)
+		parent := planRun()
+		if _, err := r.be.Create(r.ctx, parent); err != nil {
+			t.Fatal(err)
+		}
+		r.childOf(e, parent.ID, kid)
+		cloneRun(t, r.s, table, string(kid), n)
+		r.clk.Advance(time.Hour)
+		free := r.done("", false)
+		r.clk.Advance(time.Hour)
+		if got := r.prune(1); got != 1 {
+			t.Fatalf("prune took %d runs, want the one with no parent", got)
+		}
+		if _, err := r.be.Get(r.ctx, workflow.RunRef{ID: free}); err == nil {
+			t.Fatal("the run with no parent is still there")
+		}
+		var marked int
+		if err := r.s.DB().QueryRowContext(r.ctx, "SELECT COUNT(*) FROM "+table+" WHERE prune_wait = 1").Scan(&marked); err != nil || marked != n+1 {
+			t.Fatalf("%d children marked (%v), want %d", marked, err, n+1)
+		}
+		if e.Name == "postgres" { // a row's xmin is the transaction that wrote it
+			var most int
+			if err := r.s.DB().QueryRowContext(r.ctx, "SELECT MAX(c) FROM (SELECT COUNT(*) AS c FROM "+table+" WHERE prune_wait = 1 GROUP BY xmin::text) x").Scan(&most); err != nil || most > 1000 {
+				t.Fatalf("one transaction marked %d children (%v), want at most 1000", most, err)
+			}
+		}
+		if _, err := r.be.Cancel(r.ctx, parent.ID); err != nil {
+			t.Fatal(err)
+		}
+		r.clk.Advance(time.Hour)
+		if got, err := r.be.Prune(r.ctx, backend.PruneRequest{Before: r.clk.Now(), N: 1}); err != nil || got != 1 { // as one cut off right after the parent
+			t.Fatalf("a prune of 1 took %d runs (%v)", got, err)
+		}
+		if _, err := r.be.Get(r.ctx, workflow.RunRef{ID: parent.ID}); err == nil {
+			t.Fatal("a child went before its parent")
+		}
+		left := func() (gone int) {
+			if err := r.s.DB().QueryRowContext(r.ctx, "SELECT COUNT(*) FROM "+tableName(e, r.loc, "gone")).Scan(&gone); err != nil {
+				t.Fatal(err)
+			}
+			return gone
+		}
+		if got := left(); got != 1 {
+			t.Fatalf("%d pruned runs noted that others wait for, want the parent", got)
+		}
+		if got := r.prune(10000); got != n+1 {
+			t.Fatalf("the next prune took %d runs, want the parent's children, %d", got, n+1)
+		}
+		if got := left(); got != 0 {
+			t.Fatalf("%d notes of pruned runs left, want none", got)
+		}
+	})
+}
+
+// TestPruneOfAnOldKeyIsBounded (design 6.9): a key that named thousands of
+// ended runs costs a prune of them, and a Get by the key, no more than runs
+// with no such history.
+func TestPruneOfAnOldKeyIsBounded(t *testing.T) {
+	each(t, func(t *testing.T, e enginetest.Engine) {
+		prune := func(key string) time.Duration {
+			r := newPruneRig(t, e)
+			tmpl := r.done(key, false)
+			cloneRun(t, r.s, runsTable(e, r.loc), string(tmpl), 20000)
+			if key != "" { // cloneRun copies no key
+				table := runsTable(e, r.loc)
+				if _, err := r.s.DB().ExecContext(r.ctx, "UPDATE "+table+" SET key_ref = (SELECT key_ref FROM "+table+" WHERE id = "+ph(e, 1)+")", string(tmpl)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r.clk.Advance(time.Hour)
+			began := time.Now()
+			if got := r.prune(100); got != 100 {
+				t.Fatalf("prune took %d runs, want 100", got)
+			}
+			for range 20 {
+				if _, err := r.be.Get(r.ctx, workflow.RunRef{Flow: "pr", Key: key}); err != nil && key != "" {
+					t.Fatal(err)
+				}
+			}
+			return time.Since(began)
+		}
+		plain, keyed := prune(""), prune("sync:tenant-7")
+		t.Logf("100 runs pruned and 20 reads: %s with no key, %s of one key's 20,001 runs", plain.Round(time.Millisecond), keyed.Round(time.Millisecond))
+		if keyed > 5*plain+time.Second {
+			t.Fatalf("pruning 100 runs of one old key took %s, against %s", keyed, plain)
+		}
+	})
+}
+
+// poolListener holds a connection of db while it listens, as pgnotify does.
+type poolListener struct {
+	db *sql.DB
+	up chan struct{}
+}
+
+func (l *poolListener) Pool() *sql.DB { return l.db }
+
+func (l *poolListener) Listen(ctx context.Context, _ string, _ func()) error {
+	c, err := l.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	close(l.up)
+	<-ctx.Done()
+	return nil
 }

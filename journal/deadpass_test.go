@@ -15,7 +15,7 @@ func (m plainTable) Create(st *RunState) error                         { m.runs[
 // A job's try read its key; the next one's process died before anybody knew
 // whether it did. A worker that takes the run over notes that nobody knows; an
 // operator of an exclusive store (filestore) who resets or cancels it must too.
-func TestReviewOperatorOverADeadPassNotesIt(t *testing.T) {
+func TestAnOperatorOverADeadPassNotesIt(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
 	for _, way := range []string{"worker", "reset", "cancel"} {

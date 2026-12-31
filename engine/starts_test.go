@@ -13,6 +13,90 @@ import (
 	"github.com/ubgo/workflow/memory"
 )
 
+type order struct{ ID string }
+type receipt struct{ Total int }
+
+var child = workflow.Define("smoke-child", func(ctx workflow.Ctx, in order) (receipt, error) {
+	return workflow.Run(ctx, "price", func(context.Context) (receipt, error) { return receipt{Total: 42}, nil })
+})
+
+var parent = workflow.Define("smoke-parent", func(ctx workflow.Ctx, in order) (receipt, error) {
+	if err := workflow.Sleep(ctx, "nap", 10*time.Millisecond); err != nil {
+		return receipt{}, err
+	}
+	return workflow.Call(ctx, "child", child, in)
+})
+
+func TestSmoke(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	be := memory.New()
+	eng := engine.New(be, engine.Poll(20*time.Millisecond))
+	w := eng.Worker()
+	if err := w.Register(parent, child); err != nil {
+		t.Fatal(err)
+	}
+	errc := make(chan error, 1)
+	go func() { errc <- w.Start(ctx) }()
+	h, err := parent.Start(ctx, eng, order{ID: "o1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := h.Result(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Total != 42 {
+		t.Fatalf("total %d", out.Total)
+	}
+	if err := w.Drain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := stopped(t, errc); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A start guard that refuses outside starts (lib/guard's shape) leaves no
+// row and no notice, and the children a run starts pass it: the engine marks
+// them as the library's.
+func TestStartGuardRefusesBeforeARunExists(t *testing.T) {
+	var ns notices
+	guardOutside := func(ctx context.Context, r workflow.StartRequest, next func(context.Context, workflow.StartRequest) (workflow.RunRef, error)) (workflow.RunRef, error) {
+		if r.Flow != "sg-parent" && !workflow.StartOrigin(ctx).FromLibrary() {
+			return workflow.RunRef{}, errBlocked
+		}
+		return next(ctx, r)
+	}
+	r := newRig(t, engine.Observe(ns.observe), engine.InterceptStart(guardOutside))
+	kid := workflow.Define("sg-child", func(ctx workflow.Ctx, v in) (out, error) { return out{N: 2}, nil })
+	parent := workflow.Define("sg-parent", func(ctx workflow.Ctx, v in) (out, error) { return workflow.Call(ctx, "kid", kid, v) })
+	r.worker(r.eng, defs(parent, kid))
+	if _, err := kid.Start(r.ctx, r.eng, in{ID: "x"}); err != errBlocked {
+		t.Fatalf("an outside start of the child: %v, want the refusal", err)
+	}
+	if p, err := r.eng.Query(r.ctx, backend.RunQuery{Flow: "sg-child"}); err != nil || len(p.Runs) != 0 {
+		t.Fatalf("a refused start left %d runs (%v)", len(p.Runs), err)
+	}
+	ns.mu.Lock()
+	left := len(ns.got)
+	ns.mu.Unlock()
+	if left != 0 {
+		t.Fatalf("a refused start made %d notices", left)
+	}
+	h, err := parent.Start(r.ctx, r.eng, in{ID: "p"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o, err := h.Result(r.ctx); err != nil || o.N != 2 {
+		t.Fatalf("the parent: %v %v; its child must pass a guard on outside starts", o, err)
+	}
+	p, err := r.eng.Query(r.ctx, backend.RunQuery{Flow: "sg-child"})
+	if err != nil || len(p.Runs) != 1 || ns.count(p.Runs[0].ID, journal.RunCreated) != 1 {
+		t.Fatalf("the child: %d runs (%v), want one with one created notice", len(p.Runs), err)
+	}
+}
+
 var shPaid = workflow.NewSignal[string]("paid")
 
 // shFlow waits for nothing, but takes a signal.
@@ -166,4 +250,36 @@ func (b *endsAtConflict) Create(ctx context.Context, runs ...backend.NewRun) ([]
 		}
 	}
 	return cs, err
+}
+
+var (
+	errDeploy = errors.New("a deploy stops this process")
+	errDriver = errors.New("write tcp: i/o timeout")
+)
+
+// cutClock is a store whose first read of the clock is cut off by the stop and
+// answers as a driver may: with a timeout of its own, not with the ctx's error.
+type cutClock struct {
+	*memory.Backend
+	stop context.CancelCauseFunc
+}
+
+func (b *cutClock) Now(ctx context.Context) (time.Time, error) {
+	b.stop(errDeploy)
+	<-ctx.Done()
+	return time.Time{}, errDriver
+}
+
+// A worker stopped while it still starts says what stopped it, as one stopped
+// later does: a host that stops early reads no failure.
+func TestAStopDuringTheStartNamesItsCause(t *testing.T) {
+	ctx, stop := context.WithCancelCause(t.Context())
+	defer stop(nil)
+	w := engine.New(&cutClock{memory.New(), stop}).Worker()
+	if err := w.Register(workflow.Define("stopped", func(workflow.Ctx, in) (int, error) { return 1, nil })); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Start(ctx); !errors.Is(err, errDeploy) || !errors.Is(err, errDriver) {
+		t.Errorf("Start: %v, want the stop's cause and the store's error", err)
+	}
 }

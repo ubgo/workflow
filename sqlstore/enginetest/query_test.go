@@ -100,3 +100,63 @@ func TestQueryByLabelReadsTheIndex(t *testing.T) {
 		}
 	})
 }
+
+// TestQueryTakesNoWriteLock (SQLite): a Query reads while another
+// connection holds the database's write lock, so an operator's scan never
+// stalls renewals and settles behind it, nor waits for them.
+func TestQueryTakesNoWriteLock(t *testing.T) {
+	e := enginetest.SQLite()
+	s := e.Open(t, e.Loc(t))
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	conn, err := s.DB().Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		t.Fatal(err)
+	}
+	defer conn.ExecContext(context.Background(), "ROLLBACK")
+	qctx, qcancel := context.WithTimeout(ctx, 2*time.Second)
+	defer qcancel()
+	if _, err := s.Backend().Query(qctx, backend.RunQuery{}); err != nil {
+		t.Fatalf("a query while another connection writes: %v", err)
+	}
+}
+
+// TestReadsDoNotWrite: reading a run (its snapshot, input and view) takes
+// no write lock and writes nothing, so readers never queue behind workers.
+func TestReadsDoNotWrite(t *testing.T) {
+	each(t, func(t *testing.T, e enginetest.Engine) {
+		ctx := context.Background()
+		loc := e.Loc(t)
+		s := e.Open(t, loc)
+		be := s.Backend()
+		nr := queuedRun("reads", "sha256")
+		if _, err := be.Create(ctx, nr); err != nil {
+			t.Fatal(err)
+		}
+		meta := sqlstore.DefaultTablePrefix
+		if e.Name == "postgres" {
+			meta = loc
+		}
+		writes := func() int64 {
+			var n int64
+			if err := s.DB().QueryRowContext(ctx, "SELECT n FROM "+meta+"meta WHERE id = 1").Scan(&n); err != nil {
+				t.Fatal(err)
+			}
+			return n
+		}
+		before := writes()
+		for range 3 {
+			if _, err := be.Snapshot(ctx, nr.ID); err != nil {
+				t.Fatal(err)
+			}
+			_, _ = be.Input(ctx, nr.ID, "")
+		}
+		if after := writes(); after != before {
+			t.Fatalf("reads wrote: the write counter went from %d to %d", before, after)
+		}
+	})
+}

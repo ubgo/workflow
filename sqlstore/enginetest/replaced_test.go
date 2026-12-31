@@ -313,3 +313,51 @@ func TestAFamilyIsReadWithoutLocks(t *testing.T) {
 		t.Errorf("the parent's reset: %v", err)
 	}
 }
+
+// TestASpawnReplacesManyRunningChildren (design 6.2.3): an operator asked for a
+// whole Spawn anew while its children still run. Every start writes into the
+// child it waits for, and all are answered at once, however many they are.
+func TestASpawnReplacesManyRunningChildren(t *testing.T) {
+	each(t, func(t *testing.T, e enginetest.Engine) {
+		for _, n := range []int{1, 20} {
+			r := newDeadRig(t, e)
+			p := r.running(nil)
+			ids := r.spawn(p, "m#0", n, nil)
+			for range 3 {
+				r.take()
+			}
+			if got := r.count(e, "flow = 'kids' AND status = 'running'"); got != len(ids) {
+				t.Fatal(got)
+			}
+			if _, err := r.be.Settle(r.ctx, p.Lease, journal.Settlement{Run: p.Row.ID, Status: journal.RunFailed, Anchor: "m#0", Err: &journal.SavedError{Msg: "no"}}); err != nil {
+				t.Fatal(err)
+			}
+			lease, err := r.be.AcquireForOperator(r.ctx, p.Row.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.be.Reset(r.ctx, p.Row.ID, lease, journal.ResetRequest{From: "m#0", NextKey: []string{"m#0"}}); err != nil {
+				t.Fatal(err)
+			}
+			p = r.take(p.Row.ID)[0]
+			putChildCall(t, r.ctx, r.be, p, "m#0", journal.KindSpawn)
+			var kids []backend.NewRun
+			for i := range n {
+				id := string(p.Row.ID) + "m#0" + strconv.Itoa(i)
+				k := childRun(p, "m#0", journal.WithDecline(id, 1), n, i)
+				k.Parent.Identity, k.Flow = id, "kids"
+				kids = append(kids, k)
+			}
+			cs, err := r.be.Create(r.ctx, kids...)
+			stopping := 0
+			for _, c := range cs {
+				if c.Stopping {
+					stopping++
+				}
+			}
+			if err != nil || stopping != n {
+				t.Errorf("n=%d: %d of the starts wait, %v; want all, no error", n, stopping, err)
+			}
+		}
+	})
+}

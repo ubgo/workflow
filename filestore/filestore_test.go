@@ -147,7 +147,7 @@ func TestRunsAndNames(t *testing.T) {
 func TestDamageIsNamed(t *testing.T) {
 	dir := t.TempDir()
 	s := Dir(dir)
-	must[journal.Begun](t)(s.Begin(ctx, begin("ok"))) // a sound run, which a damaged one never hides (M5 note 11)
+	must[journal.Begun](t)(s.Begin(ctx, begin("ok"))) // a sound run, which a damaged one never hides
 	b := must[journal.Begun](t)(s.Begin(ctx, begin("r")))
 	if err := s.Put(ctx, "r", b.Lease, journal.Record{Key: "a#0", Kind: journal.KindRun}); err != nil {
 		t.Fatal(err)

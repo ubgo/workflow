@@ -14,13 +14,13 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// The regressions of the design's proof (design 13.8), each under its name
-// there, on every host. Four of the 25 are not here, since no host has a part
+// The rules of a flow (design 13.8), each under its name there, on every host.
+// Four of the 25 are not here, since no host has a part
 // in them: TestRawGoroutinesAndOuterCtx, TestReplayFromRawGoroutines and
 // TestOuterCtxWithoutCheck use a Ctx where it does not belong, in one process,
-// and the pass itself judges that (misuse_test.go of the root); and
+// and the pass itself judges that (misuse_test.go of internal/contracttest); and
 // TestLockHeldAcrossParkBlocks is found in the code before it runs (workflowvet).
-func TestRegressions(t *testing.T) {
+func TestFlowRulesOnEveryHost(t *testing.T) {
 	cases := []struct {
 		name string
 		run  func(t *testing.T, h host, name string)

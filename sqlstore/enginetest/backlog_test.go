@@ -41,7 +41,7 @@ func TestABacklogHidesNoOtherKey(t *testing.T) {
 		}},
 		{"beside a paused queue", accounts, func(t *testing.T, ctx context.Context, be backend.Backend, _ backend.Claimed) {
 			for range 50 {
-				nr := reviewRun("backlog", "sha256")
+				nr := queuedRun("backlog", "sha256")
 				nr.Queue = "shut"
 				if _, err := be.Create(ctx, nr); err != nil {
 					t.Fatal(err)
@@ -61,7 +61,7 @@ func TestABacklogHidesNoOtherKey(t *testing.T) {
 					for ; n > 0; n -= 1_000 {
 						nrs := make([]backend.NewRun, min(n, 1_000))
 						for i := range nrs {
-							nrs[i] = reviewRun("backlog", "sha256")
+							nrs[i] = queuedRun("backlog", "sha256")
 							nrs[i].Limits = c.keys(a)
 							last = nrs[i].ID
 						}
@@ -72,7 +72,7 @@ func TestABacklogHidesNoOtherKey(t *testing.T) {
 					return last
 				}
 				turn := func(b workflow.RunID) (cl backend.Claimed, ok bool) { // a claim of one run, and its admission
-					req := reviewClaim("backlog", 1)
+					req := claimOf("backlog", 1)
 					req.Lease = time.Hour // the long line takes minutes to write
 					cs, _, err := be.Claim(ctx, req)
 					if err != nil || len(cs) != 1 {

@@ -21,7 +21,7 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// This is the root package's moneylives_test.go over a SQL store. The model of
+// This is internal/contracttest's file of the same name over a SQL store. The model of
 // the provider and the operator is the same, and must stay so: a life here is
 // compared, line by line, with the same life on a memory journal.
 
@@ -580,10 +580,10 @@ func (b throughBackend) Settle(ctx context.Context, lease journal.Lease, s journ
 	return b.Store.Settle(ctx, lease, s)
 }
 
-// TestMoneyLives: no life of an order over a SQL store charges twice, ships on
+// TestOrdersNeverChargeTwice: no life of an order over a SQL store charges twice, ships on
 // a refunded payment or leaves an operator without a way on, and each goes just
 // as it does on the memory journal. WF_LIVES and WF_LIVES_FROM choose the lives.
-func TestMoneyLives(t *testing.T) {
+func TestOrdersNeverChargeTwice(t *testing.T) {
 	compareLives(t, 200, []string{"reset from the refund", "new order", "two resets in a row"}, func(t *testing.T, st journal.InlineStore, seed int64) life {
 		m := aLife(t, st, seed)
 		return life{m.log, m.bad, m.count}

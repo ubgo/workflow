@@ -267,7 +267,6 @@ func TestThePlanOfAResetThatDropsSignals(t *testing.T) {
 	}
 }
 
-
 // mailer sends a mail once per key, and counts what it was asked.
 type mailer struct {
 	full  map[string]bool // these mailboxes refuse

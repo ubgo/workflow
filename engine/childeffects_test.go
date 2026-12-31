@@ -14,9 +14,9 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// C1: a grandchild only an EARLIER attempt of pay started made the charge.
+// A grandchild only an EARLIER attempt of pay started made the charge.
 // "plain" is the control: the same charge made by a Do of pay itself.
-func TestReviewGrandchildOfEarlierAttempt(t *testing.T) {
+func TestAGrandchildOfAnEarlierAttempt(t *testing.T) {
 	for _, way := range []string{"plain", "grandchild", "bodychild"} {
 		t.Run(way, func(t *testing.T) {
 			var phase atomic.Int32
@@ -97,9 +97,9 @@ func TestReviewGrandchildOfEarlierAttempt(t *testing.T) {
 	}
 }
 
-// C2: the child charged in generation 1, continued as new, ended done, and was
+// The child charged in generation 1, continued as new, ended done, and was
 // voided by its parent. The compensation speaks for its whole last attempt.
-func TestReviewCompensatedContinuedChild(t *testing.T) {
+func TestACompensatedChildThatContinued(t *testing.T) {
 	for _, cont := range []bool{false, true} {
 		r := newRig(t)
 		card := &keyedCard{charges: map[string]int{}}
@@ -168,8 +168,8 @@ func (c *loose) Run(context.Context, in) (out, error) {
 	return out{}, workflow.Permanent(errors.New("already refunded"))
 }
 
-// C3: a refund child whose unkeyed effect is unknown in try 1, then a no.
-func TestReviewUnknownTryThenNo(t *testing.T) {
+// A refund child whose unkeyed effect is unknown in try 1, then a no.
+func TestAnUnknownTryThenANo(t *testing.T) {
 	for _, way := range []string{"direct", "child-do", "job"} {
 		t.Run(way, func(t *testing.T) {
 			r := newRig(t)
@@ -238,9 +238,9 @@ func TestReviewUnknownTryThenNo(t *testing.T) {
 	}
 }
 
-// C4: the parent parks on a child that is still stopping; the worker of the
+// The parent parks on a child that is still stopping; the worker of the
 // child dies, and no live worker serves the version it is pinned to.
-func TestReviewDeadChildNobodyServes(t *testing.T) {
+func TestADeadChildNobodyServes(t *testing.T) {
 	r := newFakeRig(t)
 	claim := func(flow string, v int) []backend.Claimed {
 		cs, _, err := r.be.Claim(r.ctx, backend.ClaimRequest{Node: "n", Max: 5, Lease: time.Minute, LiveWithin: time.Hour, Holds: []string{"codec:json"},
@@ -319,8 +319,8 @@ func TestReviewDeadChildNobodyServes(t *testing.T) {
 	t.Errorf("two days on: parent %s, child %s with a lease that lapsed: the parent waits for ever", p.Status, k.Status)
 }
 
-// C5: NextKey of a child that did an effect says so in the plan.
-func TestReviewNextKeyNotes(t *testing.T) {
+// NextKey of a child that did an effect says so in the plan.
+func TestThePlanTellsWhatNextKeyRepeats(t *testing.T) {
 	for _, way := range []string{"do", "job"} {
 		t.Run(way, func(t *testing.T) {
 			r := newRig(t)
@@ -349,10 +349,10 @@ func TestReviewNextKeyNotes(t *testing.T) {
 	}
 }
 
-// C5, more: what the notes of NextKey leave out. "unknown": the last attempt's
+// What the notes of NextKey leave out. "unknown": the last attempt's
 // charge lost its reply. "earlier": attempt 1 charged, attempt 2 of the child
 // was refused.
-func TestReviewNextKeyNotesMore(t *testing.T) {
+func TestThePlanTellsOfUnknownAndEarlierCharges(t *testing.T) {
 	for _, way := range []string{"unknown", "earlier"} {
 		t.Run(way, func(t *testing.T) {
 			var phase atomic.Int32

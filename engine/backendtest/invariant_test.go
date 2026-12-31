@@ -10,10 +10,10 @@ import (
 	"github.com/ubgo/workflow/memory"
 )
 
-// TestInvariantRoundsCloseTheirBackend: a round of the invariant test closes
+// TestTheInvariantSearchClosesItsBackends: a round of the invariant test closes
 // what it opened before the next one opens its own. The usual three seconds are
 // one round, so only the hour's search saw pools pile up.
-func TestInvariantRoundsCloseTheirBackend(t *testing.T) {
+func TestTheInvariantSearchClosesItsBackends(t *testing.T) {
 	made, open := 0, 0
 	h := backendtest.Harness{New: func(t *testing.T, c clock.Clock) backend.Backend {
 		made, open = made+1, open+1

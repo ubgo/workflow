@@ -16,7 +16,7 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// This is the root package's threelives_test.go over a SQL store: the same model,
+// This is internal/contracttest's file of the same name over a SQL store: the same model,
 // each life compared with the same one on a memory journal (compareLives).
 
 // gen is a random life of an order over three levels: the payment child has a
@@ -589,9 +589,9 @@ func (g *gen) live() {
 	}
 }
 
-// TestMoneyLivesOverThreeLevels is TestMoneyLives for a payment that has a saga,
+// TestOrdersNeverChargeTwiceOverThreeLevels is TestOrdersNeverChargeTwice for a payment that has a saga,
 // children and generations of its own.
-func TestMoneyLivesOverThreeLevels(t *testing.T) {
+func TestOrdersNeverChargeTwiceOverThreeLevels(t *testing.T) {
 	compareLives(t, 300, []string{"~new order", "~by its way on"}, func(t *testing.T, st journal.InlineStore, seed int64) life {
 		g := &gen{t: t, r: rand.New(rand.NewSource(seed)), st: st, order: workflow.RunID("t" + strconv.FormatInt(seed, 10)), seed: seed, bad: map[string]string{}, n: map[string]int{}, nets: map[string]string{}}
 		g.live()

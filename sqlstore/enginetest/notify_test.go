@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"os"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 	"github.com/ubgo/workflow/sqlstore/pgnotify"
@@ -261,4 +263,73 @@ func TestListenerOptions(t *testing.T) {
 	if err := s.Backend().Listen(context.Background(), func() {}); !errors.Is(err, sqlstore.ErrInvalid) {
 		t.Fatalf("Listen without a listener: %v, want ErrInvalid", err)
 	}
+}
+
+// TestReserveBesideAListener (Postgres; design 6.5): with the listener on the
+// store's own pool of 4 and forty signals waiting on one row, a renewal still
+// gets a connection, and so does the first claim of a new node, which records
+// the node before it claims.
+func TestReserveBesideAListener(t *testing.T) {
+	dsn := os.Getenv(enginetest.EnvPostgres)
+	if dsn == "" {
+		t.Skip("needs Postgres (" + enginetest.EnvPostgres + ")")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	e := enginetest.Postgres(dsn)
+	loc := e.Loc(t)
+	l := &poolListener{up: make(chan struct{})}
+	s := e.Open(t, loc, sqlstore.WithListener(l))
+	l.db = s.DB()
+	s.DB().SetMaxOpenConns(4)
+	be, other := s.Backend(), e.Open(t, loc).DB()
+	lctx, stop := context.WithCancel(ctx)
+	ended := make(chan struct{})
+	go func() { defer close(ended); _ = be.Listen(lctx, func() {}) }()
+	defer func() { stop(); <-ended }()
+	<-l.up
+	held, stuck := planRun(), planRun()
+	if _, err := be.Create(ctx, held); err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := be.Claim(ctx, planClaim(1))
+	if err != nil || len(got) != 1 {
+		t.Fatalf("claim: %d runs, %v", len(got), err)
+	}
+	if _, err := be.Create(ctx, stuck); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := other.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, "SELECT id FROM "+runsTable(e, loc)+" WHERE id = $1 FOR UPDATE", string(stuck.ID)); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for i := range 40 {
+		queued := newQueuedCtx(ctx)
+		wg.Go(func() {
+			if _, err := be.Deliver(queued, stuck.ID, journal.Record{ID: "go", DeliveryID: "s" + strconv.Itoa(i), Output: []byte(`1`), Codec: "json"}); err != nil {
+				t.Errorf("deliver: %v", err)
+			}
+		})
+		<-queued.waits
+	}
+	until(t, ctx, "the signals to hold what work may hold", func() bool { return s.DB().Stats().InUse >= 2 }) // beside the listener's
+	quick, stopQuick := context.WithTimeout(ctx, 5*time.Second)
+	defer stopQuick()
+	if _, err := be.Renew(quick, held.ID, got[0].Lease, time.Minute); err != nil {
+		t.Errorf("a renewal beside a listener and 40 waiting signals: %v", err)
+	}
+	first := planClaim(1)
+	first.Node = "new"
+	if _, _, err := be.Claim(quick, first); err != nil {
+		t.Errorf("the first claim of a node: %v", err)
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	wg.Wait()
 }

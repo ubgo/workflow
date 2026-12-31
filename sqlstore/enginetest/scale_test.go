@@ -111,7 +111,7 @@ func until(t *testing.T, ctx context.Context, what string, cond func() bool) {
 	}
 }
 
-// TestFreedSlotWakesFewWaiters (C4): a key with a cap of one and n runs
+// TestFreedSlotWakesFewWaiters: a key with a cap of one and n runs
 // waiting for it. When the holder ends, only as many waiters as there are
 // free slots become claimable, not all n: a slot's cost
 // does not grow with the waiters.

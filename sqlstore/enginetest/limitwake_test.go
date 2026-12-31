@@ -2,7 +2,10 @@ package enginetest_test
 
 import (
 	"context"
+	"errors"
+	"math"
 	"os"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -503,5 +506,120 @@ func TestALiftedCapWritesEachWaiterOnce(t *testing.T) {
 	}
 	if n != 1 {
 		t.Fatalf("one admission wrote to %d waiters, want the 1 it made due", n)
+	}
+}
+
+// TestHeldDownRunsTakeNoWake (design 6.8, 6.9): the runs between a dead one and
+// the runs below it wait for a slot of a key, and stay held down, since one below
+// them cannot be read. The freed slot goes to the run of another tree.
+func TestHeldDownRunsTakeNoWake(t *testing.T) {
+	each(t, func(t *testing.T, e enginetest.Engine) {
+		for _, broken := range []bool{false, true} {
+			r := newDeadRig(t, e)
+			claim := func(n int, flow string) []backend.Claimed {
+				req := planClaim(n)
+				req.Flows = map[string]backend.ServedFlow{flow: planClaim(1).Flows["plan"]}
+				cs, _, err := r.be.Claim(r.ctx, req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return cs
+			}
+			admit := func(c backend.Claimed) bool {
+				ok, _, err := r.be.Admit(r.ctx, backend.Admission{Run: c.Row.ID, Lease: c.Lease, Keys: []journal.LimitKey{{Key: "ws", Max: 1, ReleaseWhileWaiting: true}}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return ok
+			}
+			holder := r.running(nil)
+			if !admit(holder) {
+				t.Fatal("holder")
+			}
+			if _, err := r.be.Renew(r.ctx, holder.Row.ID, holder.Lease, 24*time.Hour); err != nil {
+				t.Fatal(err)
+			}
+			top := r.running(nil)
+			mids := r.spawn(top, "m#0", 12, func(k *backend.NewRun) { k.Flow = "mid" })
+			got := claim(100, "mid")
+			var kids []workflow.RunID
+			for _, c := range got {
+				kids = append(kids, r.spawn(c, "k#0", 20, nil)...)
+				if _, err := r.be.Settle(r.ctx, c.Lease, journal.Settlement{Run: c.Row.ID, Status: journal.RunWaiting}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, id := range mids {
+				if _, err := r.be.Deliver(r.ctx, id, journal.Record{ID: "go"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, c := range claim(100, "mid") {
+				if admit(c) {
+					t.Fatal("admitted")
+				}
+			}
+			r.clk.Advance(time.Second)
+			out := planRun()
+			out.Flow = "mid"
+			if _, err := r.be.Create(r.ctx, out); err != nil {
+				t.Fatal(err)
+			}
+			if cs := claim(5, "mid"); len(cs) != 1 || admit(cs[0]) {
+				t.Fatal("the outsider")
+			}
+			r.die(top.Row.ID)
+			if broken {
+				if _, err := r.s.DB().Exec("UPDATE "+runsTable(e, r.loc)+" SET state = "+ph(e, 1)+" WHERE id = "+ph(e, 2), []byte("{"), string(slices.Max(kids))); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r.other(0)
+			for _, id := range mids { // writes their rows again
+				if _, err := r.be.Deliver(r.ctx, id, journal.Record{ID: "go"}); err != nil && !errors.Is(err, journal.ErrRunEnded) {
+					t.Fatal(err)
+				}
+			}
+			r.finish(holder)
+			taken := 0
+			for range 10 {
+				r.clk.Advance(2 * time.Minute)
+				for _, c := range claim(5, "mid") {
+					if c.Row.ID == out.ID {
+						taken++
+					}
+				}
+				if taken > 0 {
+					break
+				}
+			}
+			if taken == 0 {
+				t.Errorf("broken=%v: the slot is free for 20 minutes and the run of another tree is never handed out", broken)
+			}
+		}
+	})
+}
+
+// TestHeldDownOnce (Postgres; design 6.9): a claim that finds a dead family again
+// does not write the runs it holds down already.
+func TestHeldDownOnce(t *testing.T) {
+	e := pgOnly(t)
+	r := newDeadRig(t, e)
+	top, mid, kids := r.between(450)
+	r.die(top.Row.ID)
+	if _, err := r.s.DB().Exec("UPDATE "+r.loc+"runs SET state = $1 WHERE id = $2", []byte("{"), string(slices.Min(kids))); err != nil { // in the first part, so the family stays large
+		t.Fatal(err)
+	}
+	version := func() (v string) {
+		r.clk.Advance(2 * time.Minute)
+		r.other(0)
+		var dead int64
+		if err := r.s.DB().QueryRow("SELECT dead_at, xmin::text FROM "+r.loc+"runs WHERE id = $1", string(mid)).Scan(&dead, &v); err != nil || dead != math.MaxInt64 {
+			t.Fatalf("the run between is not held down: %d, %v", dead, err)
+		}
+		return v
+	}
+	if first, again := version(), version(); first != again {
+		t.Fatal("the next claim wrote the run between again")
 	}
 }

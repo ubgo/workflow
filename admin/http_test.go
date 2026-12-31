@@ -451,3 +451,28 @@ func engineOver(wd *world, be backend.Backend) *engine.Engine {
 }
 
 func engineQuery() backend.RunQuery { return backend.RunQuery{Flow: "order"} }
+
+// A write refused at the gate (the API closed, no identity) is audited,
+// with no principal.
+func TestAuditGateRefusals(t *testing.T) {
+	_, a, _ := changedRun(t)
+	var got []admin.AuditEntry
+	sink := func(_ context.Context, e admin.AuditEntry) { got = append(got, e) }
+	closed := newHandler(t, a, admin.Auth[user]{}, admin.WithAudit(sink))
+	noID := newHandler(t, a, admin.Auth[user]{
+		Identify:  func(*http.Request) (user, error) { return user{}, errors.New("no cookie") },
+		Authorize: func(context.Context, admin.Request[user]) error { return nil },
+	}, admin.WithAudit(sink))
+	do(t, closed, "POST", "/pause", `{"queue":"q"}`)
+	do(t, noID, "POST", "/pause", `{"queue":"q"}`)
+	do(t, noID, "GET", "/runs", "")
+	if len(got) != 2 {
+		t.Fatalf("audit %+v", got)
+	}
+	if got[0].Status != http.StatusForbidden || got[0].Who != nil || got[0].Path != "/pause" || got[0].Allowed {
+		t.Errorf("closed entry %+v", got[0])
+	}
+	if got[1].Status != http.StatusUnauthorized || got[1].Who != nil || !strings.Contains(got[1].Err, "no cookie") {
+		t.Errorf("no identity entry %+v", got[1])
+	}
+}

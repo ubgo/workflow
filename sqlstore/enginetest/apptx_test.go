@@ -2,6 +2,7 @@ package enginetest_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"slices"
 	"sync"
@@ -246,6 +247,49 @@ func TestKeyConflictInTheAppsTransaction(t *testing.T) {
 		}
 		if _, err := eng.Info(t.Context(), within.Ref()); err != nil {
 			t.Errorf("the run the transaction made: %v", err)
+		}
+	})
+}
+
+// TestStartTxNeedsOneConnection (design 6.5): app transactions that hold
+// every connection of the pool start runs in them, though the store has never
+// read the database's clock: nothing of StartTx uses a second connection.
+func TestStartTxNeedsOneConnection(t *testing.T) {
+	each(t, func(t *testing.T, e enginetest.Engine) {
+		conns := 1
+		if e.Name == "postgres" {
+			conns = 3
+		}
+		s := e.Open(t, e.Loc(t)) // no write yet, so no reading of the clock
+		s.DB().SetMaxOpenConns(conns)
+		be := s.Backend()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		txs := make([]*sql.Tx, conns)
+		for i := range txs {
+			tx, err := s.DB().BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			txs[i] = tx
+		}
+		done := make(chan error, conns)
+		for _, tx := range txs {
+			go func() {
+				_, err := be.StartTx(ctx, tx, planRun())
+				done <- errors.Join(err, tx.Commit())
+			}()
+		}
+		for range txs {
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(12 * time.Second):
+				t.Fatal("StartTx is blocked past its own deadline")
+			}
 		}
 	})
 }

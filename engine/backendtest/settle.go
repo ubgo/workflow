@@ -1,10 +1,17 @@
 package backendtest
 
 import (
+	"context"
+	"io"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/clock"
+	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/engine/history"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -110,5 +117,109 @@ func settleDoneWins(t *testing.T, h Harness) {
 	f.done(c)
 	if r := f.get(id); r.Status != journal.RunDone || string(r.Output) != "1" || r.CancelAsked {
 		t.Fatalf("a pass that finished under a cancel request left the run %s with output %s, asked %v; want done with 1", r.Status, r.Output, r.CancelAsked)
+	}
+}
+
+func init() {
+	register("settle/commit-time", settleCommitTime)
+}
+
+// settleCommitTime: a settle that commits late carries its commit time, not
+// the engine reading in Settlement.Now (6.2), so a prune by EndedBefore never
+// takes a run whose end committed after the cut-off.
+func settleCommitTime(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	f.need(backend.CapQuery)
+	delay := 2 * time.Minute // past the prune margin, inside the lease
+	f.lease = 10 * time.Minute
+	if f.real {
+		delay, f.lease = 300*time.Millisecond, 5*time.Second
+	}
+	id := f.one("ct")
+	c := f.claimOne("ct", id)
+	t0, err := f.be.Now(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.wait(delay) // the write is slow: the backend clock moves on before it commits
+	f.settle(c, journal.Settlement{Status: journal.RunDone, Output: []byte(`1`), Now: t0})
+	if ended := f.get(id).Ended; ended.Before(t0.Add(delay)) {
+		t.Fatalf("the run ended at %v, the engine reading; want the commit time, at or after %v", ended, t0.Add(delay))
+	}
+	cut := t0.Add(delay / 2)
+	p, err := f.be.(backend.Querier).Query(f.ctx, backend.RunQuery{Flow: "ct", EndedBefore: cut})
+	if err != nil || len(p.Runs) != 0 {
+		t.Fatalf("EndedBefore %v matched %d runs (%v), want none: the end committed after it", cut, len(p.Runs), err)
+	}
+}
+
+func init() {
+	register("settle/a-snooze-ends-at-the-timeout", snoozeEndsAtTheTimeout)
+}
+
+// snoozeEndsAtTheTimeout runs real flows on an engine: an action snoozes for two
+// days, past the run's own Timeout of a day, or past that of the Call that waits
+// for its run. The run is due at the deadline, not at the end of the snooze, and
+// ends there cancelled; the action never runs again.
+func snoozeEndsAtTheTimeout(t *testing.T, h Harness) {
+	const day = 24 * time.Hour
+	for _, bound := range []string{"run", "job", "call"} {
+		t.Run(bound, func(t *testing.T) {
+			f := newFixture(t, h)
+			f.fake()
+			var tries atomic.Int32
+			quota := func(context.Context) (int, error) { tries.Add(1); return 0, workflow.Snooze(2 * day) }
+			body := func(c workflow.Ctx, _ string) (int, error) { return workflow.Run(c, "quota", quota) }
+			if bound == "job" {
+				body = func(c workflow.Ctx, _ string) (int, error) { return quota(c) }
+			}
+			var opts []workflow.DefineOption
+			if bound != "call" {
+				opts = append(opts, workflow.Timeout(day))
+			}
+			snoozer := workflow.Define("snoozer", body, opts...)
+			parent := workflow.Define("snooze-parent", func(c workflow.Ctx, in string) (int, error) {
+				return workflow.Call(c, "child", snoozer, in, workflow.Timeout(day))
+			})
+			first, ends := snoozer, workflow.StatusCancelled
+			if bound == "call" {
+				f.need(backend.CapView)                     // the child is found in the parent's history
+				first, ends = parent, workflow.StatusFailed // the Call fails, and the parent with it
+			}
+			ctx, cancel := context.WithTimeout(f.ctx, time.Minute)
+			defer cancel()
+			eng := engine.New(f.be, engine.Clock(f.clk), engine.Log(io.Discard))
+			w := eng.Worker()
+			f.no("register", w.Register(snoozer, parent))
+			ended := make(chan struct{})
+			go func() { defer close(ended); _ = w.Start(ctx) }()
+			defer func() { cancel(); <-ended }()
+			hd, err := first.Start(ctx, eng, "x")
+			f.no("start", err)
+			f.no("idle", eng.Idle(ctx))
+			child := hd.Ref()
+			if bound == "call" {
+				v, err := history.Read(ctx, eng.Backend(), hd.Ref())
+				f.no("export", err)
+				child = workflow.RunRef{ID: v.Children[0].Run}
+			}
+			parked := journal.RunWaiting
+			if bound == "job" {
+				parked = f.get(child.ID).Status // a job between tries, whatever the store calls it
+			}
+			fk := f.clk.(*clock.Fake)
+			fk.Advance(day - time.Second)
+			f.no("idle", eng.Idle(ctx))
+			f.status(child.ID, parked)
+			fk.Advance(time.Second)
+			f.no("idle", eng.Idle(ctx))
+			f.status(hd.Ref().ID, ends)
+			f.status(child.ID, workflow.StatusCancelled)
+			fk.Advance(2 * day)
+			f.no("idle", eng.Idle(ctx))
+			if n := tries.Load(); n != 1 {
+				t.Fatalf("the action ran %d times, want once: its snooze ends after the deadline", n)
+			}
+		})
 	}
 }
