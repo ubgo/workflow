@@ -90,7 +90,7 @@ func (t tool) run(ctx context.Context, id workflow.RunID, c Trial) (string, erro
 // snippet:wake
 // wake goes on with every run whose time has come.
 func (t tool) wake(ctx context.Context) error {
-	ids, err := t.store.Runs()
+	ids, err := t.store.Runs(ctx)
 	var damaged *filestore.DamagedError
 	if errors.As(err, &damaged) {
 		fmt.Fprintln(t.out, "  cannot read:", damaged.Folders)
@@ -122,7 +122,7 @@ func (t tool) wake(ctx context.Context) error {
 
 // snippet:list
 func (t tool) list(ctx context.Context) error {
-	ids, err := t.store.Runs()
+	ids, err := t.store.Runs(ctx)
 	if err != nil {
 		return err
 	}

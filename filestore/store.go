@@ -26,7 +26,7 @@ var Features = journal.Features{journal.Durable, journal.RunHistory}
 
 // Dir returns the store in a folder, which is made at the first write.
 func Dir(dir string) *Store {
-	t := &table{dir: dir, held: map[journal.RunID]*hold{}, cache: map[journal.RunID]*cached{}, rename: os.Rename}
+	t := &table{dir: dir, turn: make(chan struct{}, 1), held: map[journal.RunID]*hold{}, cache: map[journal.RunID]*cached{}, rename: os.Rename}
 	return &Store{inner: journal.NewStore(t, journal.StoreOptions{Exclusive: true}), t: t}
 }
 
@@ -117,12 +117,12 @@ func (s *Store) Close() error {
 // Runs lists the ids of the runs in the folder, sorted. A run folder whose
 // run.json cannot be read never hides the others: Runs lists every run it can
 // read and returns a *DamagedError naming the folders it could not.
-func (s *Store) Runs() ([]journal.RunID, error) {
+func (s *Store) Runs(ctx context.Context) ([]journal.RunID, error) {
 	if _, err := os.Stat(s.t.dir); errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 	var out []journal.RunID
-	err := s.t.locked(func() (err error) {
+	err := s.t.locked(ctx, func() (err error) {
 		out, err = s.t.runs()
 		return err
 	})

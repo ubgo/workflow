@@ -13,9 +13,10 @@ import (
 )
 
 // Update implements journal.Table: one writer at a time in the whole folder,
-// for the length of one change.
-func (t *table) Update(_ context.Context, fn func(journal.Tx) error) error {
-	return t.locked(func() error {
+// for the length of one change. ctx ends the wait for the folder, never a change
+// that has begun.
+func (t *table) Update(ctx context.Context, fn func(journal.Tx) error) error {
+	return t.locked(ctx, func() error {
 		x := &tx{t: t, runs: map[journal.RunID]*open{}}
 		err := fn(x)
 		if err == nil {
@@ -23,6 +24,11 @@ func (t *table) Update(_ context.Context, fn func(journal.Tx) error) error {
 		}
 		if err != nil {
 			for id := range x.runs { // what it held may never have reached the disk
+				delete(t.cache, id)
+			}
+		}
+		for id, o := range x.runs {
+			if o.st.Status.Stopped() { // it may never be asked for again
 				delete(t.cache, id)
 			}
 		}
@@ -53,7 +59,12 @@ func (x *tx) Run(id journal.RunID) (*journal.RunState, error) {
 	if o := x.runs[id]; o != nil {
 		return o.st, nil
 	}
-	b, err := os.ReadFile(filepath.Join(x.t.runDir(id), indexFile))
+	dir := x.t.runDir(id)
+	if x.t.cache[id] == nil { // the first look at it, or one of a run at rest
+		removeTemp(dir)
+		removeTemp(filepath.Join(dir, recordsDir))
+	}
+	b, err := os.ReadFile(filepath.Join(dir, indexFile))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}

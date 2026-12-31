@@ -128,7 +128,7 @@ func TestACrashBetweenFiles(t *testing.T) {
 func TestRunsAndNames(t *testing.T) {
 	dir := t.TempDir()
 	s := Dir(filepath.Join(dir, "not", "there"))
-	if ids := must[[]journal.RunID](t)(s.Runs()); len(ids) != 0 {
+	if ids := must[[]journal.RunID](t)(s.Runs(ctx)); len(ids) != 0 {
 		t.Fatal(ids)
 	}
 	if _, err := s.Begin(ctx, journal.BeginRequest{Run: "none", Operator: true}); !errors.Is(err, journal.ErrNotFound) {
@@ -139,7 +139,7 @@ func TestRunsAndNames(t *testing.T) {
 	for _, n := range names {
 		must[journal.Begun](t)(s.Begin(ctx, begin(n)))
 	}
-	ids := must[[]journal.RunID](t)(s.Runs())
+	ids := must[[]journal.RunID](t)(s.Runs(ctx))
 	if len(ids) != len(names) {
 		t.Fatalf("%d of %d runs: %q", len(ids), len(names), ids)
 	}
@@ -169,7 +169,7 @@ func TestDamageIsNamed(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "r", indexFile), []byte("{"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	ids, err := Dir(dir).Runs()
+	ids, err := Dir(dir).Runs(ctx)
 	var d *DamagedError
 	if !errors.As(err, &d) || len(d.Folders) != 1 || d.Folders[0] != "r" || slices.Contains(ids, "r") || !slices.Contains(ids, "ok") {
 		t.Fatalf("a broken run: %v, listed %v", err, ids)

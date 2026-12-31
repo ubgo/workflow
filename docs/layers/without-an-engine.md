@@ -64,7 +64,7 @@ Nothing in a folder can wake a run by itself. No process is there that watches t
 ```go
 // wake goes on with every run whose time has come.
 func (t tool) wake(ctx context.Context) error {
-	ids, err := t.store.Runs()
+	ids, err := t.store.Runs(ctx)
 	var damaged *filestore.DamagedError
 	if errors.As(err, &damaged) {
 		fmt.Fprintln(t.out, "  cannot read:", damaged.Folders)
@@ -106,7 +106,7 @@ A folder can be damaged, by a full disk or by a person with an editor. `Runs` th
 <!-- snippet: examples/without-an-engine/main.go#list -->
 ```go
 func (t tool) list(ctx context.Context) error {
-	ids, err := t.store.Runs()
+	ids, err := t.store.Runs(ctx)
 	if err != nil {
 		return err
 	}

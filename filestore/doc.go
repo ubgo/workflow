@@ -24,6 +24,10 @@
 // [Store.Runs] lists the others, and returns a [DamagedError] with the names of
 // the folders it could not read.
 //
+// A call waits while another process writes in the folder. That takes an instant,
+// unless the process is stopped in the middle, and then the ctx of the call ends
+// the wait.
+//
 // The store needs the file locks of a Unix system, such as Linux or macOS. On
 // Windows it takes no run and saves none: both return an error.
 //

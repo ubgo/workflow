@@ -231,14 +231,14 @@ func TestRunsAfterACommit(t *testing.T) {
 	_, _ = workflow.RunInline(ctx, zflow(), 1, workflow.Store(s), workflow.RunIDOf("p"), workflow.Grace(time.Millisecond))
 	_ = s.Close()
 	fresh := Dir(dir)
-	list, err := fresh.Runs()
+	list, err := fresh.Runs(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := fresh.View(ctx, "p"); err != nil {
 		t.Fatal(err)
 	}
-	after, _ := fresh.Runs()
+	after, _ := fresh.Runs(ctx)
 	if len(after) != len(list) {
 		t.Fatalf("Runs lists %v, and after the next read %v", list, after)
 	}

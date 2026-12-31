@@ -76,7 +76,7 @@ func ExampleStore_Runs() {
 		}
 	}
 
-	ids, err := store.Runs()
+	ids, err := store.Runs(ctx)
 	var damaged *filestore.DamagedError
 	if errors.As(err, &damaged) {
 		fmt.Println("cannot read", damaged.Folders)

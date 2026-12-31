@@ -1,6 +1,7 @@
 package filestore
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -13,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/ubgo/workflow/journal"
 )
@@ -39,10 +41,12 @@ type index struct {
 type table struct {
 	dir string
 
-	mu    sync.Mutex
+	turn  chan struct{} // held by the one call here that wants the folder's lock, or has it
+	mu    sync.Mutex    // never held in a wait for another process
 	held  map[journal.RunID]*hold
 	cache map[journal.RunID]*cached
 
+	tidied   bool   // the files of cut writes are gone from the folder itself
 	unsynced string // the folder of a write whose rename may not be on the disk yet
 
 	rename func(from, to string) error // os.Rename; a test makes it fail
@@ -95,10 +99,19 @@ func (t *table) runs() ([]journal.RunID, error) {
 }
 
 // locked runs fn while nothing else reads or writes the folder, with every
-// earlier write finished.
-func (t *table) locked(fn func() error) error {
-	t.mu.Lock()
-	defer t.mu.Unlock()
+// earlier write finished. A free folder is taken also with a ctx that is over:
+// ctx ends only the wait for one that is in use.
+func (t *table) locked(ctx context.Context, fn func() error) error {
+	select {
+	case t.turn <- struct{}{}:
+	default:
+		select {
+		case t.turn <- struct{}{}:
+		case <-ctx.Done():
+			return inUse(ctx)
+		}
+	}
+	defer func() { <-t.turn }()
 	if err := os.MkdirAll(t.dir, 0o700); err != nil {
 		return err
 	}
@@ -107,8 +120,14 @@ func (t *table) locked(fn func() error) error {
 		return err
 	}
 	defer func() { _ = lock.Close() }()
-	if err := waitLock(lock); err != nil {
+	if err := waitLock(ctx, lock); err != nil {
 		return err
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !t.tidied {
+		removeTemp(t.dir)
+		t.tidied = true
 	}
 	if t.unsynced != "" {
 		if err := syncDir(t.unsynced); err != nil {
@@ -120,4 +139,30 @@ func (t *table) locked(fn func() error) error {
 		return err
 	}
 	return fn()
+}
+
+const (
+	lockLook    = time.Millisecond      // the first wait before the lock of the folder is tried again
+	lockLookMax = 20 * time.Millisecond // the longest one
+)
+
+// waitLock takes the lock of the folder, waiting for whoever has it until ctx is
+// over: that process may be stopped, and then it never gives the lock back.
+func waitLock(ctx context.Context, f *os.File) error {
+	for wait := lockLook; ; wait = min(2*wait, lockLookMax) {
+		if ok, err := tryLock(f); ok || err != nil {
+			return err
+		}
+		again := time.NewTimer(wait)
+		select {
+		case <-again.C:
+		case <-ctx.Done():
+			again.Stop()
+			return inUse(ctx)
+		}
+	}
+}
+
+func inUse(ctx context.Context) error {
+	return fmt.Errorf("filestore: the folder is still in use: %w", ctx.Err())
 }

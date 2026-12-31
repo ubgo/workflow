@@ -18,9 +18,6 @@ func tryLock(f *os.File) (bool, error) {
 	return err == nil, err
 }
 
-// waitLock takes the lock, waiting for whoever has it.
-func waitLock(f *os.File) error { return flock(f, syscall.LOCK_EX) }
-
 func flock(f *os.File, how int) error {
 	for {
 		err := syscall.Flock(int(f.Fd()), how)
