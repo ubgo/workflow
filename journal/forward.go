@@ -250,7 +250,7 @@ func findGivenBack(read ReadRun, run RunID, at string) (Blocker, error) {
 		all := x.compensations(func(Record, Stretch) bool { return true })
 		if len(all) > 0 {
 			u := all[len(all)-1]
-			text := fmt.Sprintf("%s/%s (run %s) %s %s", x.Path, callName(x.Generation, u.where, u.Key), x.Run, u.verb(), u.Compensates)
+			text := fmt.Sprintf("%s/%s (run %s) %s %s", x.Path, CallName(x.Generation, u.where, u.Key), x.Run, u.verb(), u.Compensates)
 			return Blocker{Text: text, Runs: []RunID{x.Run}}, nil
 		}
 		for _, s := range x.Past {

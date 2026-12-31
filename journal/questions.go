@@ -243,7 +243,7 @@ func (w childWalk) visit(run RunID, at string) (questions, error) {
 		for _, r := range v.childCalls(g) {
 			links := in.childrenOf(r)
 			for _, l := range links {
-				more, err := w.child(in, r, links, l, at+"/"+callName(v.Generation, g.Generation, ""), false)
+				more, err := w.child(in, r, links, l, at+"/"+CallName(v.Generation, g.Generation, ""), false)
 				if err != nil {
 					return found, err
 				}
@@ -321,7 +321,7 @@ func (w childWalk) askAbout(run RunID, at string, above compensationClaim) (ques
 		case s.Body():
 			q.what = fmt.Sprintf("the body of %s ran in attempt %d and saved no call", where, s.Attempt)
 		default:
-			q.what = fmt.Sprintf("%s made %s in attempt %d", where, callName(s.Generations, s.Generation, s.Record.Key), s.Attempt)
+			q.what = fmt.Sprintf("%s made %s in attempt %d", where, CallName(s.Generations, s.Generation, s.Record.Key), s.Attempt)
 		}
 		found.asks = append(found.asks, q)
 		return nil

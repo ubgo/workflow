@@ -316,7 +316,7 @@ func (v View) claimBelow(r Record, s Stretch, at string, above compensationClaim
 // pathTo is the path to child l of stretch s, of a run at the path at.
 func (v View) pathTo(at string, s Stretch, l ChildLink) string {
 	r := s.record(l.Record)
-	name := callName(v.Generation, s.Generation, r.Key)
+	name := CallName(v.Generation, s.Generation, r.Key)
 	if r.Kind == KindSpawn {
 		name += "/" + shortItem(v.atStretch(s).childrenOf(r), l.Identity)
 	}

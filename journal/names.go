@@ -19,11 +19,6 @@ func CallName(generations, generation int, key string) string {
 	return "g" + strconv.Itoa(generation) + "/" + key
 }
 
-// callName is CallName, as this package calls it.
-func callName(generations, generation int, key string) string {
-	return CallName(generations, generation, key)
-}
-
 // ItemName is a Spawn item's name, "<hash>#<k>", from its child's identity
 // (ChildLink.Identity). Package undo and the messages of a reset use it.
 func ItemName(identity string) string { return identity[strings.LastIndexByte(identity, '/')+1:] }

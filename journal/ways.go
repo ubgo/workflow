@@ -115,9 +115,9 @@ func (v View) effects(top RunID, read ReadRun) ([]Effect, error) {
 		case s.Pruned:
 			e.Key = fmt.Sprintf("generation %d, pruned", s.Generation)
 		case s.Body():
-			e.Key = callName(s.Generations, s.Generation, FromBody)
+			e.Key = CallName(s.Generations, s.Generation, FromBody)
 		default:
-			e.Key = callName(s.Generations, s.Generation, s.Record.Key)
+			e.Key = CallName(s.Generations, s.Generation, s.Record.Key)
 		}
 		if id := string(s.Run) + "/" + s.sent; s.sent != "" { // tries under one key are one effect
 			if i, ok := told[id]; ok { // the newest says it, and an older one that is done settles that it happened

@@ -244,7 +244,7 @@ func (v View) notesOnNoKey(at string) (notes []string) {
 			holds = append(holds, "the body of generation "+strconv.Itoa(g.Generation))
 		}
 		for _, r := range g.Records {
-			key := callName(v.Generation, g.Generation, r.Key)
+			key := CallName(v.Generation, g.Generation, r.Key)
 			if !r.isEffectWithoutKey() {
 				follows := slices.ContainsFunc(g.Records, func(o Record) bool { return o.Seq < r.Seq && o.hasAnswer() })
 				if r.hasInputKey() && (g.Generation > 1 || follows) {
@@ -307,7 +307,7 @@ func (v View) lookIntoReplaced(read ReadRun, identity, at string) (replacedChild
 func (s Standing) madeAgain(told map[string]bool) string {
 	what := "what its body did"
 	if !s.Body() {
-		what = callName(s.Generations, s.Generation, s.Record.Key)
+		what = CallName(s.Generations, s.Generation, s.Record.Key)
 	}
 	id := string(s.Run) + "/" + cmp.Or(s.sent, s.Record.Request, what)
 	switch {
@@ -442,7 +442,7 @@ func whatStands(read ReadRun, l ChildLink, above compensationClaim) (string, err
 		case s.Word == UndoneDone, s.Reached:
 			return nil
 		}
-		name := callName(s.Generations, s.Generation, s.Record.Key)
+		name := CallName(s.Generations, s.Generation, s.Record.Key)
 		if s.Path != "" {
 			name = s.Path + "/" + name
 		}
