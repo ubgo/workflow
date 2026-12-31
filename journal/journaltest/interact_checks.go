@@ -109,9 +109,18 @@ func isEnd(id string) bool {
 }
 
 // undid holds every finished compensation of a run and its children to the
-// bank: what it says it undid is undone (the bank is locked).
+// bank: what it says it undid is undone (the bank is locked). The history of each has
+// every attempt once.
 func (s *story) undid(v journal.View, seen map[string]bool) {
 	s.Helper()
+	parts := map[[2]int]bool{}
+	for _, p := range v.Past {
+		if at := [2]int{p.Generation, p.Attempt}; parts[at] {
+			s.die("the history of %s has generation %d of attempt %d twice", v.Run, p.Generation, p.Attempt)
+		} else {
+			parts[at] = true
+		}
+	}
 	for _, r := range v.Records {
 		if s.vault != nil {
 			s.sealed(v, r)

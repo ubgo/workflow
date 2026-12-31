@@ -44,7 +44,7 @@ func (c *childStart) judge() (wait bool, err error) {
 	}
 	v := c.parent.view()
 	if c.req.Parent.Size > 0 {
-		call := v.stretchOf(v.Generation, v.Attempt).record(c.at.Key)
+		call := v.stretches()[0].record(c.at.Key)
 		if found, err = ask(c.at.Key + "/" + shortItem(v.childrenOf(call), id)); err != nil {
 			return false, err
 		}

@@ -141,7 +141,7 @@ func (p *planner) equalTo(r Record) []string {
 func (p *planner) unknownBefore() []string {
 	var out []string
 	for _, s := range p.view.Stands() {
-		if s.Generation != p.view.Generation || s.Attempt == p.view.Attempt || s.Pruned || s.happened() || s.Reached || s.GivenBack {
+		if !s.isOf(p.view.Instance) || s.Attempt == p.view.Attempt || s.happened() || s.Reached || s.GivenBack {
 			continue
 		}
 		out = append(out, fmt.Sprintf("%s of attempt %d", cmp.Or(s.Record.Key, "the body"), s.Attempt))
@@ -166,11 +166,11 @@ func (p *planner) notesOnDone() (notes []string) {
 			request = body
 		}
 		id := cmp.Or(s.sent, request, r.Key)
-		if _, has := newest[request]; !has && s.Generation == v.Generation && !s.GivenBack && s.happened() {
+		if _, has := newest[request]; !has && s.isOf(v.Instance) && !s.GivenBack && s.happened() {
 			newest[request] = s.sent
 		}
 		switch {
-		case s.Generation != v.Generation || s.Pruned || s.GivenBack || !s.happened() || told[id]:
+		case !s.isOf(v.Instance) || s.GivenBack || !s.happened() || told[id]:
 			continue
 		case s.Attempt == v.Attempt: // PlannedCall shows it, but not what an older try under its key did
 			told[id] = s.Done
@@ -218,7 +218,7 @@ func (p *planner) notesOnEarlier() (notes []string) {
 		}
 		for _, s := range p.view.Past {
 			if r := s.record(k); s.Instance == p.view.Instance && r.Kind == KindDo && r.Request == p.named[k].Request {
-				at, done := p.view.doneUnder(s.Generation, k, r)
+				at, done := p.view.doneUnder(s.Instance, k, r)
 				note := fmt.Sprintf("NextKey gives %s of attempt %d a new key: it is sent when the call is made again with the input it had there", k, at)
 				if done {
 					note += ", and the call is done already, so that makes a second one"
@@ -233,10 +233,10 @@ func (p *planner) notesOnEarlier() (notes []string) {
 
 // doneUnder is the attempt that is known to have done what call r of a generation asks
 // for, under the newest key that it stands under. Not done: the attempt that made r.
-func (v View) doneUnder(generation int, call string, r Record) (attempt int, done bool) {
+func (v View) doneUnder(instance, call string, r Record) (attempt int, done bool) {
 	attempt, sent := r.Attempt, ""
 	for _, s := range v.Stands() {
-		if s.GivenBack || !s.happened() || !s.isAskedFor(generation, call, r) || done && s.sent != sent {
+		if s.GivenBack || !s.happened() || !s.isAskedFor(instance, call, r) || done && s.sent != sent {
 			continue
 		}
 		if done, sent = true, s.sent; s.Done {
@@ -322,7 +322,7 @@ func (v View) notesOnOlder(told map[string]bool, skip func(Stand) bool) (notes [
 				"with the input it had it is asked for under the same keys, and with another it is made beside that", s.Generation, s.Attempt))
 			continue
 		}
-		g, r := v.stretchOf(s.Generation, s.Attempt), s.Record
+		g, r := s.in, s.Record
 		name, request := CallName(most, s.Generation, r.Key), r.Request
 		if s.Body() {
 			name, request = CallName(most, s.Generation, "the body"), BodyKey(g.Instance)
@@ -522,7 +522,8 @@ func (v View) stretchWith(g Stretch, r Record) Stretch {
 
 // has is the call of the stretch with this key.
 func (s Stretch) has(call string) (Record, bool) {
-	i := slices.IndexFunc(s.Records, func(r Record) bool { return r.Key == call })
+	// an older try of a job may have had an event of that name
+	i := slices.IndexFunc(s.Records, func(r Record) bool { return r.Key == call && r.Kind != KindEvent })
 	if i < 0 {
 		return Record{}, false
 	}

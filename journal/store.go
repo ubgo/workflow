@@ -580,8 +580,8 @@ func (s *Store) Deliver(ctx context.Context, run RunID, sig Record) ([]Change, e
 }
 
 // deliver keeps one signal. A delivery of the library's own whose record is
-// no longer current goes to the history, never to a wait. One to a pruned
-// generation changes nothing.
+// no longer current goes to the history of the attempt that made the record, never to a
+// wait. One to a pruned generation changes nothing.
 func (st *RunState) deliver(sig Record) error {
 	if sig.DeliveryID != "" && st.hasDelivery(sig.DeliveryID) {
 		return nil
@@ -594,6 +594,12 @@ func (st *RunState) deliver(sig Record) error {
 	of := st.generationOf(addr.Instance)
 	if late && of == 0 { // pruned: nobody reads what reaches it now
 		return nil
+	}
+	var past *PastState
+	if late {
+		if past = st.stretchFor(addr.Instance, of, addr.Attempt); past.Pruned != nil {
+			return nil
+		}
 	}
 	if st.SignalCount == nil {
 		st.SignalCount = map[string]int{}
@@ -608,11 +614,10 @@ func (st *RunState) deliver(sig Record) error {
 	sig.Attempt = st.Attempt
 	kept := st.stored(sig, nil)
 	if late {
-		p := &PastState{Instance: addr.Instance, Generation: of, Attempt: addr.Attempt, Records: []*Stored{kept}}
+		past.Records = append(past.Records, kept)
 		if sig.DeliveryID != "" {
-			p.Delivered = []string{sig.DeliveryID}
+			past.Delivered = append(past.Delivered, sig.DeliveryID)
 		}
-		st.Past = append(st.Past, p)
 		return nil
 	}
 	st.remember(sig.DeliveryID)

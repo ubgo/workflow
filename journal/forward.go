@@ -738,7 +738,7 @@ func (st *RunState) stood() map[string]bool {
 	var out map[string]bool
 	for _, x := range v.Stands() {
 		r := x.Record
-		if x.Generation != v.Generation || x.Attempt == v.Attempt || !r.isEffect() || x.GivenBack {
+		if !x.isOf(v.Instance) || x.Attempt == v.Attempt || !r.isEffect() || x.GivenBack {
 			continue
 		}
 		if x.sent != "" && (x.sent != v.SentKey(r) || !x.Done && r.Kind == KindDo && !r.IsKeyOpen()) { // another key now, or it sent nothing under it

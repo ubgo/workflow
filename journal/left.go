@@ -40,20 +40,19 @@ func (v View) leftUnder(stands []Stand, above compensationClaim) []remains {
 		if r.Compensates != "" || s.Reached { // Reached: the attempt that did it again speaks for it
 			continue
 		}
-		in := v.stretchOf(s.Generation, s.Attempt)
-		told := v.toldBelow(r, in)
+		told := v.toldBelow(r, *s.in)
 		if told.nothing || emptied[callAt{s.Generation, s.Attempt, r.Key}] {
 			continue
 		}
 		back := s.GivenBack
 		if !back && above.made {
-			c := v.claimBelow(r, in, "", above)
+			c := v.claimBelow(r, *s.in, "", above)
 			back = c.made && !c.uncertain
 		}
 		switch {
 		case !back:
 			out = append(out, remains{Stand: s})
-		case !told.all || len(told.but) > 0 || s.Pruned && !s.GivenBack && in.Pruned.Children > 0: // a line does not say what the children told
+		case !told.all || len(told.but) > 0 || s.Pruned && !s.GivenBack && s.in.Pruned.Children > 0: // a line does not say what the children told
 			out = append(out, remains{Stand: s, below: told.but})
 		}
 	}

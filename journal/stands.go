@@ -34,9 +34,14 @@ type Stand struct {
 	// only that something does or may.
 	Pruned bool
 
-	sent       string // the key it was asked for under, "" when nothing matches it
-	doneBefore bool   // nobody knows what this try did, and an older one under the same key is done and stands
+	in         *Stretch // the part of the history that holds it: with its keys and its instance
+	sent       string   // the key it was asked for under, "" when nothing matches it
+	doneBefore bool     // nobody knows what this try did, and an older one under the same key is done and stands
 }
+
+// isOf reports whether the generation with that instance id did it. A number is not
+// enough: a child that starts again may come to a second generation 2, with another input.
+func (s Stand) isOf(instance string) bool { return !s.Pruned && s.in.Instance == instance }
 
 // Body reports whether it is the work of a body.
 func (s Stand) Body() bool { return s.Record.Key == "" && !s.Pruned }
@@ -44,9 +49,9 @@ func (s Stand) Body() bool { return s.Record.Key == "" && !s.Pruned }
 // isAskedFor reports whether it is what NextKey asks a new key for in a generation, in
 // any attempt: the body, or the request of call r, which another attempt may have made
 // at another place. A Spawn and a Run have no request, so their place says it.
-func (s Stand) isAskedFor(generation int, key string, r Record) bool {
+func (s Stand) isAskedFor(instance, key string, r Record) bool {
 	switch {
-	case s.Generation != generation || s.Pruned:
+	case !s.isOf(instance):
 		return false
 	case key == FromBody:
 		return s.Body()
@@ -69,8 +74,9 @@ func (v View) Stands() []Stand {
 	no := declinedKeys{}
 	later := map[string]bool{} // the keys of what newer stretches did, or may have: a no settles nothing that was done. True: asked for under the key
 	bodies := reachedBodies{}
-	for _, s := range v.stretches() {
-		at := Stand{Generation: s.Generation, Attempt: s.Attempt}
+	all := v.stretches()
+	for i, s := range all {
+		at := Stand{Generation: s.Generation, Attempt: s.Attempt, in: &all[i]}
 		if s.Pruned != nil {
 			if s.Pruned.Stood {
 				at.Pruned, at.GivenBack = true, s.Pruned.NothingLeft
@@ -289,7 +295,7 @@ func (w standingWalk) own(id RunID, v View, at string, above compensationClaim) 
 			continue
 		}
 		x := Standing{Stand: s, Run: id, Path: at, Generations: v.highestGeneration()}
-		c := v.claimBelow(r, v.stretchOf(s.Generation, s.Attempt), at, above)
+		c := v.claimBelow(r, *s.in, at, above)
 		switch {
 		case s.Pruned && s.GivenBack:
 			x.Word = UndoneDone
@@ -401,12 +407,6 @@ func (v View) hasTriedToUndo(r Record, s Stretch) bool {
 			return speaks
 		})
 	})
-}
-
-// stretchOf is the stretch of one attempt in one generation.
-func (v View) stretchOf(generation, attempt int) Stretch {
-	all := v.stretches()
-	return all[slices.IndexFunc(all, func(s Stretch) bool { return s.Generation == generation && s.Attempt == attempt })]
 }
 
 // stretches are every part of the run's history, the newest first.

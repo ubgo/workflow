@@ -274,9 +274,13 @@ func (st *RunState) moveFrom(o archiveOptions, now time.Time) {
 	if offered {
 		st.sortSignals()
 	}
+	key, end := st.bodyOutcome()
+	if len(moved)+len(o.Children) == 0 && end == "" { // nothing to keep
+		return
+	}
 	p := st.archive(moved, o.Children)
 	p.Declines = st.declinesOf(moved)
-	if key, end := st.bodyOutcome(); end != "" {
+	if end != "" {
 		if o.Continues {
 			end = BodyDone
 		}
@@ -285,9 +289,6 @@ func (st *RunState) moveFrom(o archiveOptions, now time.Time) {
 		p.BodyKeyed = st.BodyKeyed && !st.BodyUnsure
 		p.BodyTwice = st.BodyTwice
 		p.Called = called
-		if len(moved)+len(o.Children) == 0 { // the body is all there is to keep
-			st.Past = append(st.Past, p)
-		}
 	}
 	p.Ended, p.Offerable = now, o.Continues
 	if o.Continues { // a body ran, so the stretch is in the history

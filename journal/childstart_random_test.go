@@ -403,6 +403,11 @@ func TestRandomChildStarts(t *testing.T) {
 			}
 			for _, id := range append(ids(), "p") { // while what is judged is still there
 				f.checkNew(id)
+				if st := f.runs[id]; st != nil {
+					if two := sameStretch(st); two != "" {
+						f.die("%s", two)
+					}
+				}
 			}
 		}
 		// drain: nobody refuses, nobody crashes, everything that can go on does

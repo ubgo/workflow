@@ -6,6 +6,34 @@ import (
 	"time"
 )
 
+// What a compensation speaks for, on one example. An order calls a parcel (parcel#0), the
+// parcel calls a card (card#0) and then a courier, and the card charges.
+//
+//	parcel, attempt 1: card A charges under key 1; the courier fails.
+//	A reset of the parcel from card#0.
+//	parcel, attempt 2: card A runs again and asks for the charge under key 1; the courier fails.
+//	A reset from card#0 with NextKey for it.
+//	parcel, attempt 3: card B charges under key 2; the courier comes; the parcel ends done.
+//	The order gives parcel#0 back, one refund.
+//
+// Two charges stand outside: key 1, asked for twice, and key 2. For each run below the
+// refund, from the top down:
+//
+//   - claimOn finds the order's refund for parcel#0. covers: it holds for the parcel, which
+//     ended before the refund was made. A run that worked on after it has no such claim.
+//   - claimBelow takes the claim one call down. Card B is of the last attempt (isOfLastAttempt),
+//     which is what the order heard the result of: key 2 is given back.
+//   - Card A is of older attempts. The parcel ended done, so its result said nothing of
+//     them: no claim, and package undo gives key 1 back, once, since both tries had one key
+//     (sameWork). Had attempt 3 asked for card A again under key 1, it would speak for the
+//     older ones too, and nothing would stand.
+//   - Had the parcel failed, its error would have named what it left, card A too. The order
+//     may have given that back or not: UndoneUnknown (ofFailed), and a person has to look.
+//   - Had the parcel given card#0 back itself, that refund is the nearer one and speaks
+//     first. The order's stands behind it (orBehind), for what the nearer one does not cover.
+//   - Had the order refunded twice, with work of the parcel in between, only the later one can
+//     speak for that work, and nobody knows whether it did (forOwnEffects).
+
 // Undone is what is known of a compensation.
 type Undone string
 

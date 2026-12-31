@@ -102,7 +102,9 @@ type AttemptEnd struct {
 }
 
 // Stretch is what one attempt left behind in one generation: records a reset
-// or a ContinueAsNew moved out of the current ones. A pass never reads it.
+// or a ContinueAsNew moved out of the current ones. A pass never reads it. A run has one
+// for each attempt in each generation, no more. What comes later, as the end of a child
+// that the attempt started, goes into the one it belongs to.
 type Stretch struct {
 	Instance   string      `json:"instance"`           // the generation's instance id
 	Generation int         `json:"generation"`         // which generation, from 1

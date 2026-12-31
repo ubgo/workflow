@@ -40,7 +40,8 @@ type Stored struct {
 }
 
 // PastState is a Stretch as a Store keeps it: with its inputs, and the
-// signals its waits took.
+// signals its waits took. A run has one for each attempt in each generation, no more,
+// the oldest first.
 type PastState struct {
 	Instance   string      `json:"instance"`           // the generation's instance id
 	Generation int         `json:"generation"`         // which generation, from 1
@@ -142,12 +143,32 @@ func (st *RunState) takerOf(signal string) *Record {
 	return nil
 }
 
-// archive moves records and children to the history of the current stretch.
-func (st *RunState) archive(recs []*Stored, children []ChildLink) *PastState {
-	p := &PastState{Instance: st.Instance, Generation: st.Generation, Attempt: st.Attempt, Records: recs, Children: children}
-	if len(recs)+len(children) > 0 {
-		st.Past = append(st.Past, p)
+// stretchFor is the history of one attempt in one generation, made empty when there is
+// none yet. There is never a second one: who looks for what an attempt did finds all of
+// it in one place, with the keys it ran under. The history of the current attempt may hold
+// something before the attempt ends: what a dead try of a job wrote, or an end that came
+// after the cancel.
+func (st *RunState) stretchFor(instance string, generation, attempt int) *PastState {
+	i := len(st.Past)
+	for ; i > 0; i-- { // the oldest first: attempts count up, and inside one the generations do
+		p := st.Past[i-1]
+		if p.Attempt == attempt && p.Generation == generation {
+			return p
+		}
+		if p.Attempt < attempt || p.Attempt == attempt && p.Generation < generation {
+			break
+		}
 	}
+	p := &PastState{Instance: instance, Generation: generation, Attempt: attempt}
+	st.Past = slices.Insert(st.Past, i, p)
+	return p
+}
+
+// archive moves records and children to the history of the current attempt.
+func (st *RunState) archive(recs []*Stored, children []ChildLink) *PastState {
+	p := st.stretchFor(st.Instance, st.Generation, st.Attempt)
+	p.Records = append(p.Records, recs...)
+	p.Children = append(p.Children, children...)
 	return p
 }
 

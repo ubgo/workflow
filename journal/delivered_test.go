@@ -82,8 +82,9 @@ func TestALateEndIsForgottenWithItsGeneration(t *testing.T) {
 		w.no(err)
 		return string(b)
 	}
+	before := len(k.Past[0].Records)
 	first := end()
-	if len(k.Past) != 2 || len(k.Past[1].Records) != 1 || len(k.Delivered) != 0 {
+	if len(k.Past) != 1 || len(k.Past[0].Records) != before+1 || len(k.Delivered) != 0 {
 		t.Fatalf("the late end is not in the history: %s", first)
 	}
 	if again := end(); again != first {
