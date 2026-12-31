@@ -12,27 +12,27 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// Querier is what Run needs from a pgx transaction: pgx.Tx satisfies it,
-// and so do *pgx.Conn and a pgxpool connection, for an app that manages
-// its transaction with BEGIN itself.
+// Querier is what Run needs of a transaction. A pgx.Tx is one. So are a *pgx.Conn and a
+// connection of a pgxpool, for an app that sends BEGIN and COMMIT itself.
 type Querier interface {
 	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 }
 
-// ErrUnsupported is returned for a database/sql feature the view does not
-// provide (prepared statements, a nested BeginTx).
+// ErrUnsupported is returned for what the *sql.Tx of Run cannot do: prepare a statement,
+// begin a transaction, or read a column whose type database/sql has no value for.
 var ErrUnsupported = errors.New("pgxtx: not supported on a pgx transaction view")
 
-// Run calls fn with a *sql.Tx whose statements run on tx, and returns fn's
-// error. It neither commits nor rolls back tx.
+// Run calls fn with a *sql.Tx whose statements run on tx, and returns fn's error. It does
+// not commit or roll back tx, and a Commit or Rollback of the *sql.Tx does nothing: that
+// is the app's, on tx. The *sql.Tx is good only until fn returns.
 func Run(ctx context.Context, tx Querier, fn func(*sql.Tx) error) error {
 	if tx == nil || fn == nil {
 		return errors.New("pgxtx: Run needs a transaction and a function")
 	}
 	db := sql.OpenDB(connector{q: tx})
-	// Closing only drops the throwaway pool around tx; it never touches tx,
-	// so there is no failure here the caller could act on.
+	// This closes the pool that was made for this call and does not touch tx, so
+	// an error would tell the caller nothing.
 	defer func() { _ = db.Close() }()
 	db.SetMaxOpenConns(1)
 	stx, err := db.BeginTx(ctx, nil)
@@ -40,24 +40,24 @@ func Run(ctx context.Context, tx Querier, fn func(*sql.Tx) error) error {
 		return fmt.Errorf("pgxtx: open the view: %w", err)
 	}
 	ferr := fn(stx)
-	// Ends the view's database/sql transaction so its connection returns to
-	// the throwaway pool; nothing reaches tx.
+	// This gives the one connection back to that pool, so that it can close. It
+	// does not reach tx.
 	_ = stx.Rollback()
 	return ferr
 }
 
-// connector hands out the one connection over q.
+// connector gives the pool its one connection, which is q.
 type connector struct{ q Querier }
 
 func (c connector) Connect(context.Context) (driver.Conn, error) { return &conn{q: c.q}, nil }
 func (c connector) Driver() driver.Driver                        { return drv{} }
 
-// drv exists because driver.Connector must name one; it opens nothing.
+// drv is there because a driver.Connector must name a driver. It opens nothing.
 type drv struct{}
 
 func (drv) Open(string) (driver.Conn, error) { return nil, ErrUnsupported }
 
-// conn runs every statement on q and treats Begin as the view's start.
+// conn is a database/sql connection whose statements run on q.
 type conn struct {
 	q    Querier
 	open bool
@@ -77,7 +77,8 @@ func (c *conn) Prepare(string) (driver.Stmt, error) { return nil, ErrUnsupported
 func (c *conn) Close() error                        { return nil }
 func (c *conn) Begin() (driver.Tx, error)           { return c.BeginTx(context.Background(), driver.TxOptions{}) }
 
-// BeginTx starts the view once; the transaction is the app's pgx one.
+// BeginTx marks the connection as in a transaction; the transaction itself is the app's. A
+// second one before the first has ended is ErrUnsupported.
 func (c *conn) BeginTx(context.Context, driver.TxOptions) (driver.Tx, error) {
 	if c.open {
 		return nil, ErrUnsupported
@@ -86,8 +87,8 @@ func (c *conn) BeginTx(context.Context, driver.TxOptions) (driver.Tx, error) {
 	return view{c: c}, nil
 }
 
-// CheckNamedValue passes every argument to pgx as it is, which encodes
-// more types than database/sql's default converter accepts.
+// CheckNamedValue lets every argument through to pgx, which takes more types than
+// database/sql would.
 func (c *conn) CheckNamedValue(*driver.NamedValue) error { return nil }
 
 func (c *conn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
@@ -106,7 +107,7 @@ func (c *conn) QueryContext(ctx context.Context, query string, args []driver.Nam
 	return &rows{r: r}, nil
 }
 
-// view is the database/sql transaction handle: ending it ends nothing.
+// view is the transaction database/sql sees. Its end does not end the app's.
 type view struct{ c *conn }
 
 func (v view) Commit() error { v.c.open = false; return nil }
@@ -121,7 +122,7 @@ func values(args []driver.NamedValue) []any {
 	return out
 }
 
-// rows adapts pgx.Rows to driver.Rows.
+// rows gives the rows of pgx to database/sql.
 type rows struct{ r pgx.Rows }
 
 func (r *rows) Columns() []string {
@@ -142,9 +143,8 @@ func (r *rows) Close() error {
 	return r.r.Err()
 }
 
-// Next copies the next row into dest, as values database/sql can assign:
-// pgx's own decodings, with narrower integers and floats widened and any
-// driver.Valuer (numeric, intervals) asked for its value.
+// Next puts the next row into dest. pgx decodes each value, and toDriver makes of it a type
+// that database/sql knows.
 func (r *rows) Next(dest []driver.Value) error {
 	if !r.r.Next() {
 		if err := r.r.Err(); err != nil {
@@ -166,7 +166,9 @@ func (r *rows) Next(dest []driver.Value) error {
 	return nil
 }
 
-// toDriver turns one pgx-decoded value into a driver.Value.
+// toDriver is a value of pgx as a driver.Value: small numbers become int64 or float64, and
+// a driver.Valuer (a numeric, an interval) gives its own. Any other type is
+// ErrUnsupported.
 func toDriver(v any) (driver.Value, error) {
 	switch x := v.(type) {
 	case int8:
