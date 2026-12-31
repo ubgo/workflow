@@ -75,9 +75,9 @@ var txFlow = workflow.Define("tx-flow", func(ctx workflow.Ctx, v in) (out, error
 	return workflow.Run(ctx, "one", func(context.Context) (out, error) { return out{N: len(v.ID)}, nil })
 })
 
-// TestStartTx: a typed start through eng.Tx(tx) is written by the backend's
-// StartTx with that tx and runs; a key already held answers ErrExists; a
-// start with a signal is refused; a backend without CapTx refuses.
+// A typed start through eng.Tx(tx) is written by the backend's StartTx with that
+// tx, and runs. A key that is already held answers ErrExists; a start with a signal
+// is refused; a backend without CapTx refuses every such start.
 func TestStartTx(t *testing.T) {
 	r := newRig(t)
 	be := &txMemory{Backend: r.be}
@@ -140,10 +140,9 @@ func (l *listening) Listen(ctx context.Context, wake func()) error {
 	return ctx.Err()
 }
 
-// TestNotifierWakes: on a fake clock no poll comes, so a run created behind
-// the engine's back (another process) is claimed only when the backend's
-// notifier wakes the worker; a Listen that fails is called again after one
-// poll.
+// On a fake clock no poll comes, so a run created behind the engine's back (by
+// another process) is claimed only when the backend's notifier wakes the worker. A
+// Listen that fails is called again after one poll.
 func TestNotifierWakes(t *testing.T) {
 	r := newFakeRig(t)
 	be := &listening{Backend: r.be}

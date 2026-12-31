@@ -109,7 +109,8 @@ func TestRefusalIsFinal(t *testing.T) {
 	}
 }
 
-// A refusal says nothing about a child that ended done and is kept.
+// When the start of one child is refused, a child that ended done before keeps its
+// result.
 func TestRefusalKeepsDoneChildren(t *testing.T) {
 	var refuse atomic.Bool
 	icp := func(ctx context.Context, q workflow.StartRequest, next startNext) (workflow.RunRef, error) {

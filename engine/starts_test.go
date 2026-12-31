@@ -24,6 +24,8 @@ var parent = workflow.Define("smoke-parent", func(ctx workflow.Ctx, in order) (r
 	return workflow.Call(ctx, "child", child, in)
 })
 
+// A flow that calls a child runs from its start to its result, and a drained worker
+// stops with no error.
 func TestSmoke(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()

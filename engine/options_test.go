@@ -100,7 +100,7 @@ func TestCheckGoroutines(t *testing.T) {
 }
 
 // A schedule tick of a flow with a default queue goes to that queue, where
-// a worker serving only that queue claims it (design 4.2, 6.2).
+// a worker serving only that queue claims it.
 func TestScheduleTickTakesDefaultQueue(t *testing.T) {
 	r := newFakeRig(t)
 	fl := tickFlow("def-tick", workflow.Queue("emails"))
@@ -150,7 +150,7 @@ func TestRefStartTakesDefaultQueue(t *testing.T) {
 }
 
 // A Ref start of a flow with SkipWhenFull is refused, naming the flow, and
-// so is one of a flow no worker has served yet (design 4.2).
+// so is one of a flow no worker has served yet.
 func TestRefStartRefusals(t *testing.T) {
 	r := newFakeRig(t)
 	if _, err := workflow.Ref[in, out]("def-none").Start(r.ctx, r.eng, in{ID: "a"}); !errors.Is(err, workflow.ErrUnsupported) {
@@ -169,7 +169,7 @@ func TestRefStartRefusals(t *testing.T) {
 }
 
 // A run refused while MaxOf answers MaxRuns(0) is admitted once the app raises
-// the cap, with no SetLimit and no slot given back (design 6.8).
+// the cap, with no SetLimit and no slot given back.
 func TestMaxOfRaisedAdmitsWithoutSetLimit(t *testing.T) {
 	r := newFakeRig(t)
 	var open atomic.Bool
@@ -198,7 +198,8 @@ func TestMaxOfRaisedAdmitsWithoutSetLimit(t *testing.T) {
 	}
 }
 
-// An app may keep an option in a variable and set it only when it needs it.
+// A nil option is passed over: an app may keep an option in a variable and set it
+// only when it needs it.
 func TestANilOptionIsPassedOver(t *testing.T) {
 	var (
 		clocked memory.Option

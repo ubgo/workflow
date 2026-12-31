@@ -67,10 +67,9 @@ func (b *bank) standing() (n int) {
 }
 func (b *bank) text() string { b.mu.Lock(); defer b.mu.Unlock(); return strings.Join(b.log, "\n") }
 
-// The void is sent, its reply is lost; the timed out payment charges after it.
-// The operator sends the void again, under its own key as the library says: the
-// bank gives its stored answer. The charge made between the two is spoken for by
-// the second record of the same request.
+// A void is sent and its reply is lost, and the payment that had timed out charges
+// after it. The operator sends the void again under its own key, and the bank gives
+// its stored answer. The payment is not made again, before that or after it.
 func TestForwardVoidAskedAgainAfterALateCharge(t *testing.T) {
 	r := newRig(t)
 	b := newBank()
@@ -139,8 +138,9 @@ func TestForwardVoidAskedAgainAfterALateCharge(t *testing.T) {
 	}
 }
 
-// Two compensations of one call, and a detached run below it that charges
-// between them: the later one, which gives nothing back, speaks for the charge.
+// A call has two compensations, and a detached run below it charges between them:
+// the refusal says that the first gave the card back, and that only the later one
+// may have given that charge back.
 func TestForwardChargeBetweenTwoCompensations(t *testing.T) {
 	r := newRig(t)
 	b := newBank()
@@ -278,8 +278,9 @@ func TestForwardRefundWaitsBelowAChild(t *testing.T) {
 	}
 }
 
-// Cart A's payment started a detached run that charges later. The new attempt has
-// cart B. Is the live run told of?
+// The payment of cart A started a detached run that charges later, and the new
+// attempt has cart B. When both charge, the plan or a page of the runs has told of
+// the one that was still alive, or the reset was refused.
 func TestForwardOtherInputLeavesALiveRun(t *testing.T) {
 	r := newRig(t)
 	b := newBank()

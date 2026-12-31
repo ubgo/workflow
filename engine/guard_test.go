@@ -14,7 +14,7 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// The engine's rule for calls into code it does not own (guard.go): a
+// The engine's rule for calls into code it does not own: a
 // Backend method that fails, panics or hangs on its first call, or a settle
 // sent twice, changes no run's outcome, runs no saved effect twice and
 // leaves the worker alive for the next run.
@@ -208,7 +208,7 @@ func scheduleMisbehaves(t *testing.T, method string, how misbehaviour) {
 }
 
 // The backend calls a pass makes to start, signal and stop children follow
-// the one rule too (guard.go): one that fails, panics or hangs gives the
+// the same rule: one that fails, panics or hangs gives the
 // parent back, the parent ends as it would have, and each child runs once.
 func TestChildCallsMisbehave(t *testing.T) {
 	for _, method := range []string{"Create", "Deliver", "Cancel"} {

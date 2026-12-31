@@ -14,8 +14,10 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// A grandchild only an EARLIER attempt of pay started made the charge.
-// "plain" is the control: the same charge made by a Do of pay itself.
+// Attempt 1 of pay charged through a run below it, and its new attempt has no such
+// run: a reset over the order's compensation still counts that charge as standing,
+// and is refused. "plain" is the control, with the same charge made by a Do of pay
+// itself.
 func TestAGrandchildOfAnEarlierAttempt(t *testing.T) {
 	for _, way := range []string{"plain", "grandchild", "bodychild"} {
 		t.Run(way, func(t *testing.T) {
@@ -168,7 +170,10 @@ func (c *loose) Run(context.Context, in) (out, error) {
 	return out{}, workflow.Permanent(errors.New("already refunded"))
 }
 
-// A refund child whose unkeyed effect is unknown in try 1, then a no.
+// A refund whose first try may have acted and whose second says no is no definite
+// no: the order may not be reset past it and ship on a charge that may have been
+// given back. The refund is an action without a key, in the order, in a child, or
+// as the child's own body.
 func TestAnUnknownTryThenANo(t *testing.T) {
 	for _, way := range []string{"direct", "child-do", "job"} {
 		t.Run(way, func(t *testing.T) {
@@ -238,8 +243,9 @@ func TestAnUnknownTryThenANo(t *testing.T) {
 	}
 }
 
-// The parent parks on a child that is still stopping; the worker of the
-// child dies, and no live worker serves the version it is pinned to.
+// A parent waits for a child that is still stopping, and the child's worker dies
+// while no live worker serves the version it is pinned to: the parent comes due all
+// the same.
 func TestADeadChildNobodyServes(t *testing.T) {
 	r := newFakeRig(t)
 	claim := func(flow string, v int) []backend.Claimed {
@@ -319,7 +325,8 @@ func TestADeadChildNobodyServes(t *testing.T) {
 	t.Errorf("two days on: parent %s, child %s with a lease that lapsed: the parent waits for ever", p.Status, k.Status)
 }
 
-// NextKey of a child that did an effect says so in the plan.
+// The plan of a reset with the NextKey of a child says that what the child did
+// stands and is done again.
 func TestThePlanTellsWhatNextKeyRepeats(t *testing.T) {
 	for _, way := range []string{"do", "job"} {
 		t.Run(way, func(t *testing.T) {
@@ -349,9 +356,9 @@ func TestThePlanTellsWhatNextKeyRepeats(t *testing.T) {
 	}
 }
 
-// What the notes of NextKey leave out. "unknown": the last attempt's
-// charge lost its reply. "earlier": attempt 1 charged, attempt 2 of the child
-// was refused.
+// So does the plan when the child's last attempt did not say whether it charged
+// ("unknown"), and when an attempt before it charged and the last one was refused
+// ("earlier").
 func TestThePlanTellsOfUnknownAndEarlierCharges(t *testing.T) {
 	for _, way := range []string{"unknown", "earlier"} {
 		t.Run(way, func(t *testing.T) {

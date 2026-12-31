@@ -13,7 +13,7 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// No worker starts a try an hour after the first one (design 4.6): not a
+// With an Until of an hour no worker starts a try an hour after the first one: not a
 // planned retry, not a snooze, and not a try that a stopped worker cut off.
 func TestNoWorkerStartsATryPastUntil(t *testing.T) {
 	policy := workflow.RetryPolicy{Attempts: 9, Initial: 10 * time.Minute, Until: time.Hour}

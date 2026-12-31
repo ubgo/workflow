@@ -143,11 +143,9 @@ func (s *seenOrigins) intercept(ctx context.Context, r workflow.StartRequest, ne
 	return next(ctx, r)
 }
 
-// TestInterceptorsCannotChangeTheOrigin: whatever an interceptor in the
-// middle or at the end of the chain does to its ctx and request, the later
-// interceptors and the host see the origin the host took at entry, both
-// ways: a direct start stays direct and a library start stays the
-// library's.
+// Whatever an interceptor in the middle or at the end of the chain does to its ctx
+// and request, the later interceptors and the host see the origin the host took at
+// entry: a direct start stays direct and a library start stays the library's.
 func TestInterceptorsCannotChangeTheOrigin(t *testing.T) {
 	for name, at := range map[string]int{"middle": 1, "last": 2} {
 		t.Run(name, func(t *testing.T) { originHolds(t, at) })

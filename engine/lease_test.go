@@ -53,8 +53,8 @@ func leaseRig(t *testing.T, fn func(context.Context) error, lease time.Duration)
 	return r, calls, ran, fl
 }
 
-// A renewal that hangs (a store cut off by the network) does not keep the
-// pass alive: the holder fences itself before the lease ends (6.5).
+// A renewal that hangs (a store cut off by the network) does not keep the pass
+// alive: its worker stops it before the lease ends.
 func TestLeaseFenceWhileRenewHangs(t *testing.T) {
 	const lease = 1500 * time.Millisecond
 	hang := func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
@@ -120,9 +120,8 @@ func TestObserverPanicAfterSettle(t *testing.T) {
 
 var beatFlow = workflow.Define("beat", func(workflow.Ctx, in) (int, error) { return 1, nil }, workflow.Version(2))
 
-// TestWorkerSendsHeartbeats (design 4.9 point 7, 6.2.1): a worker says it lives
-// and what it serves, once per quarter of LiveWithin however often it claims,
-// and leaves the list when it stops cleanly.
+// A worker says that it lives and what it serves, once per quarter of LiveWithin
+// however often it claims, and leaves the list when it stops cleanly.
 func TestWorkerSendsHeartbeats(t *testing.T) {
 	r := newFakeRig(t)
 	var sent atomic.Int64
@@ -163,8 +162,8 @@ func TestWorkerSendsHeartbeats(t *testing.T) {
 	}
 }
 
-// TestAFailedHeartbeatStopsNoWorker: it is logged, and the worker runs what is
-// due and stops as usual.
+// A heartbeat that fails is logged, and the worker runs what is due and stops as
+// usual.
 func TestAFailedHeartbeatStopsNoWorker(t *testing.T) {
 	r := newRig(t)
 	eng := r.engineOn(&hooked{Backend: r.be, before: func(_ context.Context, method string) error {
@@ -198,8 +197,8 @@ func TestAFailedHeartbeatStopsNoWorker(t *testing.T) {
 	}
 }
 
-// TestNoHeartbeatWithoutTheAbility: a backend that says it has no node list is
-// sent none, whatever methods it has.
+// A backend that says it has no node list is sent no heartbeat, whatever methods it
+// has.
 func TestNoHeartbeatWithoutTheAbility(t *testing.T) {
 	r := newRig(t)
 	var asked atomic.Int64
@@ -326,9 +325,8 @@ func (z *zombie) Claim(ctx context.Context, r backend.ClaimRequest) ([]backend.C
 	return z.Backend.Claim(ctx, r)
 }
 
-// A pass that froze as its Call timed out, and goes on after another worker
-// ended the run and an operator reset it, does not stop the child of the new
-// attempt (design 6.5).
+// A pass that froze as its Call timed out, and goes on after another worker ended
+// the run and an operator reset it, does not stop the child of the new attempt.
 func TestALatePassLeavesTheNextAttemptsChild(t *testing.T) {
 	const lease = 600 * time.Millisecond
 	r := newRig(t)

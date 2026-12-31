@@ -56,9 +56,10 @@ func TestAStoppedWorkerSaysWhatBodyItLeft(t *testing.T) {
 	}
 }
 
-// A job starts an order and its worker dies; the next try says a definite no.
-// The operator resets the job: the start must go out under its old key.
-// (A start again by a parent's call keeps it: journal/children.go:100.)
+// A job starts an order and its worker dies; the next try says a definite no. The
+// operator resets the job: it starts the order under its old key again, so there is
+// one order. (When the call of a parent starts a job again the key is kept too; the
+// tests of package journal hold that.)
 func TestAResetOfAnUnsureJobStartsTwice(t *testing.T) {
 	r := newFakeRig(t)
 	ship := workflow.Define("rv-ship", func(ctx workflow.Ctx, v in) (out, error) { return out{}, nil })
@@ -145,8 +146,8 @@ func TestAChildNeverBegunSentNothing(t *testing.T) {
 	}
 }
 
-// The same for a run whose claim was refused by a full limit, and that was
-// cancelled while it waited for its slot.
+// A run whose claim was refused by a full limit, and that was cancelled while it
+// waited for its slot, sent nothing: nothing of it stands.
 func TestARunRefusedByALimitThenCancelled(t *testing.T) {
 	r := newFakeRig(t)
 	id := journal.NewRunID()

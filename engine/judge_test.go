@@ -19,7 +19,7 @@ import (
 
 // A plan of a reset is a forecast: a run may go on between it and the call that
 // is made again. These are the questions only the write that makes the new child
-// can ask (design 4.7), and an operator who follows its words to the letter.
+// can ask, and an operator who follows its words to the letter.
 
 var offers = regexp.MustCompile(`reset run (\S+) from (\S+) with (?:NextKey\(([^)]*)\))?(?: and )?(KeepDone)?(?: and )?(DropSignals)?`)
 

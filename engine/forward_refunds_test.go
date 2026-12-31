@@ -14,8 +14,9 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// One half of a refund failed; two levels up a hotel was given back too. The
-// text says a refund can always be finished: it is held to its own call alone.
+// A refund of two parts of which one failed can be finished by a reset of that
+// part, also when the trip two levels up gave its hotel back since: a refund is
+// held to the call it gives back, and to no other.
 func TestForwardRefundBelowAnOrderWhoseTripWasCancelled(t *testing.T) {
 	sig := workflow.NewSignal[in]("bank")
 	var up, hotel atomic.Bool
@@ -74,15 +75,15 @@ func TestForwardRefundBelowAnOrderWhoseTripWasCancelled(t *testing.T) {
 	}
 }
 
-// A seat was swapped before the parcels were made, in the same tick of the
-// clock. Its run knew of that, so a parcel can be reset alone.
+// A seat was given back before the parcels were made, in the same tick of the
+// clock. The parcels were made knowing that, so one of them can be reset alone.
 func TestForwardGivenBackInTheSameTickBeforeTheCall(t *testing.T) {
 	r := newFakeRig(t)
 	testSwap(t, r, false)
 }
 
-// The same on a real clock, where the parcels were made by an attempt before
-// too: the call that counts is the one the parcel runs for now.
+// The same on a real clock, where an attempt before the give-back had made the
+// parcels too: the call that counts is the one the parcel runs for now.
 func TestForwardGivenBackBetweenTwoAttemptsOfTheCall(t *testing.T) {
 	testSwap(t, newRig(t), true)
 }
@@ -144,12 +145,13 @@ func testSwap(t *testing.T, r *rig, twoAttempts bool) {
 	}
 }
 
+// bankAct is an action that hands its idempotency key to fn, and succeeds.
 func bankAct(name string, fn func(string)) keyedFn {
 	return keyedFn{name, func(ctx context.Context, _ in) (out, error) { k, _ := workflow.CallKey(ctx); fn(k); return out{}, nil }}
 }
 
-// The order charges its card, spawns two parcels and fails, so it refunds the
-// card. One parcel had failed; reset alone, it ships.
+// An order charged its card, spawned two parcels, failed and gave the card back.
+// One of the parcels had failed: reset alone it is refused, or it does not ship.
 func TestForwardParcelResetAloneAfterTheRefund(t *testing.T) {
 	r := newRig(t)
 	b := newBank()
@@ -212,8 +214,8 @@ func TestForwardParcelResetAloneAfterTheRefund(t *testing.T) {
 	}
 }
 
-// A payment whose own refund got no answer failed, and its order took that.
-// The refusal of a reset of the payment alone names a way that is refused.
+// A payment whose own refund got no answer failed, and its order took that end. The
+// refusal of a reset of the payment alone names only ways that are then taken.
 func TestForwardWayOnOfAChildWhoseEndWasTaken(t *testing.T) {
 	r := newRig(t)
 	b := newBank()
@@ -248,8 +250,9 @@ func TestForwardWayOnOfAChildWhoseEndWasTaken(t *testing.T) {
 	}
 }
 
-// The order gave a seat back and waits for an approval. Its refusal says to
-// start a new run and never that this one still runs, which then ships beside it.
+// An order gave its seat back and waits for an approval. The refusal of its reset,
+// which sends the operator to a new run, says that this one still runs and is to be
+// cancelled, or both would ship.
 func TestForwardNewRunBesideOneThatStillWaits(t *testing.T) {
 	r := newRig(t)
 	sig := workflow.NewSignal[in]("approve")
@@ -290,8 +293,8 @@ func TestForwardNewRunBesideOneThatStillWaits(t *testing.T) {
 	}
 }
 
-// A payment that timed out was voided and still waits: asked about alone,
-// its refusal leaves it out of what still runs, and it charges beside the new run.
+// A payment that timed out was voided and still waits, so it may charge later. The
+// refusal of a reset of that payment alone lists it as still running.
 func TestForwardAskedRunThatStillWaitsIsListed(t *testing.T) {
 	r := newRig(t)
 	b := newBank()

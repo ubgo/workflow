@@ -14,9 +14,8 @@ import (
 	"github.com/ubgo/workflow/memory"
 )
 
-// Retention prunes final runs older than it from the worker loop, every few
-// minutes on the engine's clock (design 6.4); with no Retention nothing is
-// pruned.
+// With a Retention the worker loop prunes the final runs older than it, every few
+// minutes on the engine's clock; with none, nothing is pruned.
 func TestRetentionPrunes(t *testing.T) {
 	for _, keep := range []bool{false, true} {
 		var opts []engine.Option
@@ -63,9 +62,8 @@ func TestRetentionNeedsPrune(t *testing.T) {
 	}
 }
 
-// A due run that no live worker serves is reported while the worker runs,
-// not only at its start: once when it crosses UnservedAfter, once when it
-// clears (design 4.9 point 5).
+// A due run that no live worker serves is reported while the worker runs, not only
+// at its start: once when it has waited UnservedAfter, once when it is served.
 func TestUnservedReportedWhileRunning(t *testing.T) {
 	r := newFakeRig(t)
 	var n atomic.Int32

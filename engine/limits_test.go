@@ -366,9 +366,9 @@ func TestHeldOutsideWaitsForRecheck(t *testing.T) {
 
 type wideIn struct{ ID int }
 
-// An input that the body of the pin cannot decode when the worker computes
-// the run's limit keys settles the run changed, as the body's own decode
-// would, not failed (design 4.9, 6.8).
+// When the run's own version cannot decode its input as the worker computes the
+// limit keys, the run ends as changed, not as failed, just as when its body cannot
+// decode it.
 func TestLimitKeysDecodeMismatchIsChanged(t *testing.T) {
 	r := newRig(t)
 	v1 := workflow.Define("dm", func(ctx workflow.Ctx, x in) (out, error) { return out{N: 1}, nil }, workflow.Version(1))
@@ -397,7 +397,7 @@ func warned(r *rig) (may, ever int) {
 }
 
 // A parent holds the account and waits for its child, the child waits for the
-// talk, and the talk's holder for the account (design 6.8). The engine cannot
+// talk, and the talk's holder for the account. The engine cannot
 // open that, but it says so, once.
 func TestAParentThatHoldsALimitIsNamed(t *testing.T) {
 	r := newFakeRig(t)

@@ -15,9 +15,8 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// Idle on a fake clock never misses the loop's step: the step that ends
-// between Idle's wake and its wait still wakes it (a lost wakeup hung Idle
-// about once in six calls under -race with a schedule).
+// Idle never misses the loop's step: a step that ends between Idle's wake and its
+// wait still wakes it, or a call here would hang until its ctx ends.
 func TestIdleNoLostWakeup(t *testing.T) {
 	r := newFakeRig(t)
 	fl := tickFlow("idle-race")

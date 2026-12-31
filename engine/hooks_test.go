@@ -149,8 +149,8 @@ var icParent = workflow.Define("ic-parent", func(ctx workflow.Ctx, in order) (re
 	return workflow.Call(ctx, "child", icChild, in)
 })
 
-// TestStartInterceptors: a refusal stops a Start, and a Call's child passes
-// through the interceptors too.
+// A start interceptor that refuses stops a Start, and a Call's child passes through
+// the interceptors too.
 func TestStartInterceptors(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -194,7 +194,7 @@ func TestStartInterceptors(t *testing.T) {
 	}
 }
 
-// TestFeatures: memory says what it has; the engine passes it on.
+// The engine passes on what its backend says it has.
 func TestFeatures(t *testing.T) {
 	f := engine.New(memory.New()).Features()
 	for _, x := range []journal.Feature{journal.Schedules, journal.InstantWake, journal.RunHistory} {

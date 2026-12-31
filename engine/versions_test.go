@@ -112,6 +112,8 @@ func strandedV1(t *testing.T, r *rig) (*engine.Engine, []workflow.RunRef, func()
 	return eng2, olds, stop2
 }
 
+// Move takes a waiting run to another version only when this engine or a live node
+// serves it, back too; MoveMatching takes the rest; and every moved run ends.
 func TestVersionTools(t *testing.T) {
 	r := newFakeRig(t)
 	v1 := verFlow(1)
