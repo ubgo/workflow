@@ -66,8 +66,12 @@ func (m *wordLife) asksNewKey(v journal.View, call string) bool {
 		slices.ContainsFunc(v.Records, func(r journal.Record) bool { return r.Key == call && r.Request == "" })
 }
 
-// holdNewKey holds the answer to that: the call was made, so it has a key to be replaced.
-func (m *wordLife) holdNewKey(call string, err error) {
+// holdNewKey holds the answer to that: the call was made, so it has a key to be replaced. Only
+// what refuses the reset without a new key too, as a refund that is done, may refuse this one.
+func (m *wordLife) holdNewKey(v journal.View, call string, err error) {
+	if _, plain := journal.PlanReset(v, journal.ResetRequest{From: call}, m.read); plain != nil {
+		return
+	}
 	m.count["a new key for a call that came too late"]++
 	if errors.Is(err, workflow.ErrMisuse) {
 		m.lie("the plan refuses a new key for a call that an earlier attempt made", "%s: %v", call, err)

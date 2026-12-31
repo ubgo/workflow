@@ -548,7 +548,7 @@ func (m *wordLife) reset() {
 	m.say("reset from %s, keep done %v, new key %v: notes %q, unknown %q, raises %q, %v",
 		req.From, req.KeepDone, req.NextKey, plan.Notes, plan.Unknown, plan.Raises, err)
 	if asksNewKey {
-		m.holdNewKey(req.From, err)
+		m.holdNewKey(v, req.From, err)
 	}
 	if err != nil {
 		return

@@ -207,8 +207,11 @@ func (m *wordLife) landLate() {
 		return
 	}
 	for _, c := range m.scripts.late {
-		known := slices.ContainsFunc(m.charges, func(o *charge) bool { return c.key != "" && o.key == c.key })
-		if known || m.scripts.declined[c.key] {
+		n := slices.IndexFunc(m.charges, func(o *charge) bool { return c.key != "" && o.key == c.key })
+		if n >= 0 {
+			m.charges[n].try = c.try // this attempt asked for it too, and its refund is of it
+		}
+		if n >= 0 || m.scripts.declined[c.key] {
 			m.say("  %s %s: the late request comes, and the bank knows its key", c.what, c.path)
 			continue
 		}
