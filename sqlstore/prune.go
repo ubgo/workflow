@@ -49,7 +49,7 @@ func (b *Backend) Prune(ctx context.Context, req backend.PruneRequest) (int, err
 			return pruned, err
 		}
 		n := 0
-		err = b.s.inTx(ctx, func(_ context.Context, x *sqlTx) (err error) {
+		err = b.s.inTx(ctx, func(x *sqlTx) (err error) {
 			n, more, err = x.pruneStep(req.Before, min(req.N-pruned, pruneRead))
 			return err
 		})
@@ -66,7 +66,7 @@ func (b *Backend) Prune(ctx context.Context, req backend.PruneRequest) (int, err
 	}
 	for left := req.N; left > 0; {
 		n := 0
-		err := b.s.inTx(ctx, func(_ context.Context, x *sqlTx) (err error) {
+		err := b.s.inTx(ctx, func(x *sqlTx) (err error) {
 			n, err = x.forgetKeptKeys(req.KeysBefore, min(left, pruneRead))
 			return err
 		})

@@ -194,7 +194,7 @@ const rewakeMax = 32
 // one at a time and marks none.
 func (b *Backend) finishWakes(ctx context.Context) error {
 	s := b.s
-	return s.inTxLane(ctx, laneClaim, func(_ context.Context, x *sqlTx) error {
+	return s.inTxLane(ctx, laneClaim, func(x *sqlTx) error {
 		const q = "SELECT key_hash FROM {limits} WHERE rewake = 1 ORDER BY key_hash LIMIT ? FOR UPDATE SKIP LOCKED"
 		keys, err := x.strings(q, rewakeMax)
 		if err != nil {

@@ -71,7 +71,7 @@ func (b *Backend) finishOthers(ctx context.Context) ([]journal.Change, error) {
 func (b *Backend) endDead(ctx context.Context) ([]journal.Change, error) {
 	s := b.s
 	var ids []string
-	err := s.inTxLane(ctx, laneClaim, func(_ context.Context, x *sqlTx) error {
+	err := s.inTxLane(ctx, laneClaim, func(x *sqlTx) error {
 		now, err := x.now()
 		if err != nil {
 			return err
@@ -113,7 +113,7 @@ func (b *Backend) endDead(ctx context.Context) ([]journal.Change, error) {
 		}
 	}
 	if len(left) > 0 {
-		if err := s.inTxLane(whole, laneClaim, func(_ context.Context, x *sqlTx) error {
+		if err := s.inTxLane(whole, laneClaim, func(x *sqlTx) error {
 			now, err := x.now()
 			if err != nil {
 				return err

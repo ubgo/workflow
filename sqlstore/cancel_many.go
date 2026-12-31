@@ -49,7 +49,7 @@ func (b *Backend) CancelMatching(ctx context.Context, q backend.RunQuery) (int, 
 // still match.
 func (b *Backend) cancelPage(ctx context.Context, q backend.RunQuery) (n int, next workflow.RunID, changes []journal.Change, err error) {
 	var page backend.RunPage
-	err = b.s.read(ctx, laneWork, func(_ context.Context, x *sqlTx) error { // the scan, outside the write
+	err = b.s.read(ctx, laneWork, func(x *sqlTx) error { // the scan, outside the write
 		now, err := x.now()
 		if err != nil {
 			return err
@@ -62,7 +62,7 @@ func (b *Backend) cancelPage(ctx context.Context, q backend.RunQuery) (n int, ne
 	if err != nil {
 		return 0, "", nil, err
 	}
-	err = b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
+	err = b.s.inTx(ctx, func(x *sqlTx) error {
 		n, changes = 0, nil
 		// The page has runs of any depth, in the order of their ids: it is locked in
 		// one walk with the parents its ends go to, or two writes could deadlock.
@@ -91,7 +91,7 @@ func (b *Backend) cancelPage(ctx context.Context, q backend.RunQuery) (n int, ne
 			if st == nil || st.Status.Ended() || st.Status == journal.RunRunning && st.CancelAsked && !over {
 				continue
 			}
-			cs, err := b.s.rules.Cancel(ctx, r.ID, now, over)
+			cs, err := b.s.rules.Cancel(x.ctx, r.ID, now, over)
 			if err != nil {
 				return err
 			}

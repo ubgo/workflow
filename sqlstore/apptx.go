@@ -31,8 +31,8 @@ func (b *Backend) StartTx(ctx context.Context, tx *sql.Tx, runs ...backend.NewRu
 	if _, err := tx.ExecContext(ctx, "SAVEPOINT "+startPoint); err != nil {
 		return nil, err
 	}
-	err = b.s.onTx(ctx, tx, func(ctx context.Context, x *sqlTx) error {
-		out, err = b.createIn(ctx, x, runs)
+	err = b.s.onTx(ctx, tx, func(x *sqlTx) error {
+		out, err = b.createIn(x, runs)
 		return err
 	})
 	// ctx may be over while the app's transaction goes on: what was written then
@@ -62,13 +62,13 @@ const startPoint = "workflow_start"
 // SettleTx implements backend.TxBackend: the settlement commits with the
 // caller's own writes, or not at all. So do the changes it answers.
 func (b *Backend) SettleTx(ctx context.Context, tx *sql.Tx, lease journal.Lease, s journal.Settlement) (cs []journal.Change, err error) {
-	err = b.s.onTx(ctx, tx, func(ctx context.Context, x *sqlTx) error { cs, err = b.settle(ctx, x, lease, s); return err })
+	err = b.s.onTx(ctx, tx, func(x *sqlTx) error { cs, err = b.settle(x, lease, s); return err })
 	return committed(cs, err)
 }
 
 // onTx runs fn in the caller's own transaction (TxBackend) and saves
 // every run it read or created there; the caller commits or rolls back.
-func (s *Store) onTx(ctx context.Context, tx *sql.Tx, fn func(ctx context.Context, x *sqlTx) error) error {
+func (s *Store) onTx(ctx context.Context, tx *sql.Tx, fn func(x *sqlTx) error) error {
 	if tx == nil {
 		return fmt.Errorf("%w: a nil *sql.Tx", ErrInvalid)
 	}
@@ -84,8 +84,9 @@ func (s *Store) onTx(ctx context.Context, tx *sql.Tx, fn func(ctx context.Contex
 		return err
 	}
 	x := newTx(ctx, s, tx)
+	x.ctx = context.WithValue(ctx, txKey{s}, x)
 	x.oneTry = true
-	if err := fn(context.WithValue(ctx, txKey{s}, x), x); err != nil {
+	if err := fn(x); err != nil {
 		return err
 	}
 	if err := x.save(); err != nil {

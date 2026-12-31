@@ -28,7 +28,7 @@ func (b *Backend) Heartbeat(ctx context.Context, n backend.NodeInfo) error {
 		if err != nil {
 			return err
 		}
-		err = b.s.inTxKeyedLane(ctx, laneClaim, func(_ context.Context, x *sqlTx) error {
+		err = b.s.inTxKeyedLane(ctx, laneClaim, func(x *sqlTx) error {
 			var flowWithin int64
 			err := x.queryRow("SELECT COALESCE(MAX(live_within), 0) FROM {flows} WHERE name = ?", name).Scan(&flowWithin)
 			if err != nil {
@@ -62,7 +62,7 @@ func (b *Backend) heartbeatNotDue(k nodeKey, versions []backend.ServedVersion) (
 
 // Leave implements backend.NodeKeeper: it deletes the node's rows of all flows.
 func (b *Backend) Leave(ctx context.Context, node string) error {
-	err := b.s.inTxLane(ctx, laneClaim, func(_ context.Context, x *sqlTx) error {
+	err := b.s.inTxLane(ctx, laneClaim, func(x *sqlTx) error {
 		_, err := x.exec("DELETE FROM {flow_nodes} WHERE node = ?", node)
 		return err
 	})
@@ -177,7 +177,7 @@ func (b *Backend) serveAll(ctx context.Context, req backend.ClaimRequest) error 
 		if !b.nodeWriteDue(k, string(served), req.LiveWithin) {
 			continue
 		}
-		err = b.s.inTxKeyedLane(ctx, laneClaim, func(_ context.Context, x *sqlTx) error {
+		err = b.s.inTxKeyedLane(ctx, laneClaim, func(x *sqlTx) error {
 			return x.serve(name, f, string(served), req)
 		})
 		if err != nil {

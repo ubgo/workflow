@@ -37,7 +37,7 @@ func (b *Backend) tellAll(ctx context.Context) (told bool, err error) {
 			gone string
 			n    int
 		)
-		err := b.s.inTx(ctx, func(_ context.Context, x *sqlTx) (err error) {
+		err := b.s.inTx(ctx, func(x *sqlTx) (err error) {
 			gone, n, err = x.tell(after)
 			return err
 		})

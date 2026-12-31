@@ -38,7 +38,7 @@ import (
 // no try is counted; one that was asked to cancel ends. It is ErrLeaseLost when the
 // run is not running under that lease.
 func (b *Backend) Admit(ctx context.Context, a backend.Admission) (ok bool, cs []journal.Change, err error) {
-	err = b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
+	err = b.s.inTx(ctx, func(x *sqlTx) error {
 		ok, cs = false, nil
 		st, err := x.Run(a.Run)
 		if err != nil {
@@ -52,7 +52,7 @@ func (b *Backend) Admit(ctx context.Context, a backend.Admission) (ok bool, cs [
 		if ok, err = x.admit(a); err != nil || ok {
 			return err
 		}
-		cs, err = b.settle(ctx, x, a.Lease, journal.Settlement{Run: a.Run, Abandon: true, Unbegun: true})
+		cs, err = b.settle(x, a.Lease, journal.Settlement{Run: a.Run, Abandon: true, Unbegun: true})
 		return err
 	})
 	cs, err = committed(cs, err)

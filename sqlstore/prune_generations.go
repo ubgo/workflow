@@ -92,7 +92,7 @@ const putOffFor = time.Hour
 // until, or until the run's next write.
 func (b *Backend) putOff(ctx context.Context, r oldGeneration, until time.Time) {
 	s := b.s
-	_ = s.inTx(ctx, func(_ context.Context, x *sqlTx) error {
+	_ = s.inTx(ctx, func(x *sqlTx) error {
 		q := `UPDATE {runs}
 			SET old_gen = ?
 			WHERE id IN (SELECT id FROM {runs} WHERE id = ? AND old_gen = ?` + s.skipLocked() + `)`
@@ -111,7 +111,7 @@ func (b *Backend) pruneRunGenerations(
 		ctx, cancel = context.WithTimeout(ctx, within)
 		defer cancel()
 	}
-	err = b.s.inTx(ctx, func(_ context.Context, x *sqlTx) (err error) {
+	err = b.s.inTx(ctx, func(x *sqlTx) (err error) {
 		took, err = x.pruneGenerations(id, before)
 		return err
 	})

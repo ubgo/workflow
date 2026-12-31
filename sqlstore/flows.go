@@ -162,7 +162,7 @@ func (b *Backend) Versions(ctx context.Context) ([]backend.VersionCount, error) 
 // change came after the revision op.Rev.
 func (b *Backend) FlowVersion(ctx context.Context, op backend.FlowVersionOp) (backend.FlowVersions, error) {
 	var out backend.FlowVersions
-	err := b.s.inTxKeyed(ctx, func(_ context.Context, x *sqlTx) error {
+	err := b.s.inTxKeyed(ctx, func(x *sqlTx) error {
 		row, err := x.lockFlow(op.Flow)
 		if err != nil {
 			return err

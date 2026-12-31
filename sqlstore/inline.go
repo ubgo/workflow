@@ -37,7 +37,7 @@ func (s *Store) Forget() { s.rules.Forget() }
 // Put is journal.Store's Put. When a refund was first made is compared with when
 // other runs ended, so it is the time of this transaction, as those are.
 func (s *Store) Put(ctx context.Context, run workflow.RunID, lease journal.Lease, recs ...journal.Record) error {
-	return s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
+	return s.inTx(ctx, func(x *sqlTx) error {
 		st, err := x.Run(run)
 		if err != nil {
 			return err
@@ -48,7 +48,7 @@ func (s *Store) Put(ctx context.Context, run workflow.RunID, lease journal.Lease
 				made = append(made, r.Key)
 			}
 		}
-		if err := s.rules.Put(ctx, run, lease, recs...); err != nil || len(made) == 0 {
+		if err := s.rules.Put(x.ctx, run, lease, recs...); err != nil || len(made) == 0 {
 			return err
 		}
 		now, err := x.now()
@@ -66,7 +66,7 @@ func (s *Store) Put(ctx context.Context, run workflow.RunID, lease journal.Lease
 // with when refunds were made, so it is the time of this transaction, whatever
 // clock the host of an inline run gives.
 func (s *Store) Settle(ctx context.Context, lease journal.Lease, set journal.Settlement) (cs []journal.Change, err error) {
-	err = s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
+	err = s.inTx(ctx, func(x *sqlTx) error {
 		now, err := x.now()
 		if err != nil {
 			return err
@@ -74,7 +74,7 @@ func (s *Store) Settle(ctx context.Context, lease journal.Lease, set journal.Set
 		if set.Now.IsZero() {
 			set.Now = now
 		}
-		if cs, err = s.rules.Settle(ctx, lease, set); err != nil {
+		if cs, err = s.rules.Settle(x.ctx, lease, set); err != nil {
 			return err
 		}
 		x.passEnds(set.Now, now)
@@ -113,7 +113,7 @@ func (s *Store) Reset(ctx context.Context, run workflow.RunID, lease journal.Lea
 // Deliver is journal.Store's Deliver with the signal's arrival time read
 // in the delivery's own transaction, when it has none.
 func (s *Store) Deliver(ctx context.Context, run workflow.RunID, sig journal.Record) (cs []journal.Change, err error) {
-	err = s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
+	err = s.inTx(ctx, func(x *sqlTx) error {
 		if _, err := x.Run(run); err != nil { // locked first: the wait for it is not the arrival
 			return err
 		}
@@ -122,7 +122,7 @@ func (s *Store) Deliver(ctx context.Context, run workflow.RunID, sig journal.Rec
 				return err
 			}
 		}
-		cs, err = s.rules.Deliver(ctx, run, sig)
+		cs, err = s.rules.Deliver(x.ctx, run, sig)
 		return err
 	})
 	return committed(cs, err)

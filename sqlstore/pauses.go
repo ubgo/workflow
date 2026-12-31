@@ -14,7 +14,7 @@ import (
 // run it covers, in one transaction. A target that names both a queue and a flow
 // is kept, and covers no run.
 func (b *Backend) SetPaused(ctx context.Context, t backend.PauseTarget, paused bool) error {
-	return b.s.inTx(ctx, func(_ context.Context, x *sqlTx) error {
+	return b.s.inTx(ctx, func(x *sqlTx) error {
 		if err := x.lockPauses(); err != nil {
 			return err
 		}

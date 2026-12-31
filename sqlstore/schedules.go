@@ -172,7 +172,7 @@ func schedArgs(r backend.ScheduleRow) ([]any, error) {
 // one. An operator changes the spec, the input and the options, and leaves the
 // revision, the pause and the last tick; a name nobody declared gets revision 0.
 func (b *Backend) PutSchedule(ctx context.Context, row backend.ScheduleRow, byOperator bool) error {
-	return b.s.inTxKeyed(ctx, func(_ context.Context, x *sqlTx) error {
+	return b.s.inTxKeyed(ctx, func(x *sqlTx) error {
 		old, err := x.lockSched(row.Def.Flow, row.Def.Name)
 		if err != nil {
 			return err
@@ -261,7 +261,7 @@ func (b *Backend) schedules(ctx context.Context, q string, args ...any) ([]backe
 // execSched writes schedule rows with one statement, in a transaction that is run
 // again like any other, and answers how many it wrote.
 func (b *Backend) execSched(ctx context.Context, q string, args ...any) (n int64, err error) {
-	err = b.s.inTx(ctx, func(_ context.Context, x *sqlTx) error {
+	err = b.s.inTx(ctx, func(x *sqlTx) error {
 		n, err = x.exec(q, args...)
 		return err
 	})

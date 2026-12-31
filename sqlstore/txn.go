@@ -14,6 +14,9 @@ import (
 
 // sqlTx is one transaction of the store and the runs it read for change.
 type sqlTx struct {
+	// ctx ends as the transaction does, for its statements. In a write it carries
+	// the transaction (txKey), so a call of the journal's rules under it joins this
+	// one. A function that has x takes no ctx of its own.
 	ctx    context.Context
 	s      *Store
 	tx     *sql.Tx
@@ -56,9 +59,9 @@ type table struct{ s *Store }
 // Update implements journal.Table.
 func (t *table) Update(ctx context.Context, fn func(journal.Tx) error) error {
 	if _, in := ctx.Value(txKey{t.s}).(*sqlTx); !in && ctx.Value(readKey{}) != nil {
-		return t.s.read(ctx, laneWork, func(_ context.Context, x *sqlTx) error { return fn(x) })
+		return t.s.read(ctx, laneWork, func(x *sqlTx) error { return fn(x) })
 	}
-	return t.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
+	return t.s.inTx(ctx, func(x *sqlTx) error {
 		if err := fn(x); err != nil {
 			return err
 		}
@@ -98,14 +101,14 @@ func (x *sqlTx) forUpdate() string {
 // commits; a transaction the database aborts for contention runs again. A
 // ctx that already carries one of this store's transactions runs fn in it,
 // and the outer call saves and commits.
-func (s *Store) inTx(ctx context.Context, fn func(ctx context.Context, x *sqlTx) error) error {
+func (s *Store) inTx(ctx context.Context, fn func(x *sqlTx) error) error {
 	return s.inTxLane(ctx, laneWork, fn)
 }
 
 // inTxLane is inTx for a transaction that waits in lane l (gate).
-func (s *Store) inTxLane(ctx context.Context, l lane, fn func(ctx context.Context, x *sqlTx) error) error {
+func (s *Store) inTxLane(ctx context.Context, l lane, fn func(x *sqlTx) error) error {
 	if x, ok := ctx.Value(txKey{s}).(*sqlTx); ok {
-		return fn(ctx, x)
+		return fn(x)
 	}
 	if err := s.syncClock(ctx, l); err != nil {
 		return err
@@ -116,14 +119,14 @@ func (s *Store) inTxLane(ctx context.Context, l lane, fn func(ctx context.Contex
 // inTxKeyed is inTx for a write that inserts keyed runs: a unique key that
 // refuses one also runs it again, and the second run finds the run that
 // won the key.
-func (s *Store) inTxKeyed(ctx context.Context, fn func(ctx context.Context, x *sqlTx) error) error {
+func (s *Store) inTxKeyed(ctx context.Context, fn func(x *sqlTx) error) error {
 	return s.inTxKeyedLane(ctx, laneWork, fn)
 }
 
 // inTxKeyedLane is inTxKeyed for a transaction that waits in lane l (gate).
-func (s *Store) inTxKeyedLane(ctx context.Context, l lane, fn func(ctx context.Context, x *sqlTx) error) error {
+func (s *Store) inTxKeyedLane(ctx context.Context, l lane, fn func(x *sqlTx) error) error {
 	if x, ok := ctx.Value(txKey{s}).(*sqlTx); ok {
-		return fn(ctx, x)
+		return fn(x)
 	}
 	if err := s.syncClock(ctx, l); err != nil {
 		return err
@@ -134,16 +137,16 @@ func (s *Store) inTxKeyedLane(ctx context.Context, l lane, fn func(ctx context.C
 // again runs a transaction until it is through or fails for a reason of its own.
 // The runs a try read without a lock and must not are locked first in the next, in
 // one walk with all it did lock: any of them may be deeper than another.
-func (s *Store) again(ctx context.Context, l lane, may func(error) bool, fn func(ctx context.Context, x *sqlTx) error) error {
+func (s *Store) again(ctx context.Context, l lane, may func(error) bool, fn func(x *sqlTx) error) error {
 	var trees, alone []journal.RunID
 	return retry(ctx, may, func() error {
 		var try *sqlTx
-		err := s.once(ctx, l, func(ctx context.Context, x *sqlTx) error {
+		err := s.once(ctx, l, func(x *sqlTx) error {
 			try = x
 			if err := x.lockFirst(trees, alone); err != nil {
 				return err
 			}
-			return fn(ctx, x)
+			return fn(x)
 		})
 		var re *relockError
 		if errors.As(err, &re) {
@@ -165,7 +168,7 @@ func (s *Store) again(ctx context.Context, l lane, may func(error) bool, fn func
 // its waits at the gate and for a connection included, and its deadline still bounds the wait for
 // the write lock (lockWrite), so a lease renewal never waits past the fence
 // its caller set.
-func (s *Store) once(ctx context.Context, l lane, fn func(ctx context.Context, x *sqlTx) error) (err error) {
+func (s *Store) once(ctx context.Context, l lane, fn func(x *sqlTx) error) (err error) {
 	// In until it has committed or rolled back: the rollback is deferred later, so it runs first.
 	if err := s.gate.enter(ctx, l); err != nil {
 		return err
@@ -192,7 +195,8 @@ func (s *Store) once(ctx context.Context, l lane, fn func(ctx context.Context, x
 		return err
 	}
 	x := newTx(ctx, s, tx)
-	if err = fn(context.WithValue(ctx, txKey{s}, x), x); err == nil {
+	x.ctx = context.WithValue(ctx, txKey{s}, x)
+	if err = fn(x); err == nil {
 		err = x.save()
 	}
 	if err := x.asOne(err); err != nil {
@@ -210,7 +214,7 @@ func (s *Store) once(ctx context.Context, l lane, fn func(ctx context.Context, x
 // (repeatable read on Postgres; a SQLite read transaction is one snapshot),
 // takes no lock, waits in lane l (gate) and is rolled back: a read never waits for a writer, never
 // blocks one, and never rewrites a row.
-func (s *Store) read(ctx context.Context, l lane, fn func(ctx context.Context, x *sqlTx) error) (err error) {
+func (s *Store) read(ctx context.Context, l lane, fn func(x *sqlTx) error) (err error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -245,7 +249,7 @@ func (s *Store) read(ctx context.Context, l lane, fn func(ctx context.Context, x
 			return err
 		}
 	}
-	return fn(ctx, x)
+	return fn(x)
 }
 
 // serialPlans turns parallel plans off for the rest of a Postgres transaction.

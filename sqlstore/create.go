@@ -38,10 +38,10 @@ func (b *Backend) Create(ctx context.Context, runs ...backend.NewRun) ([]backend
 	for len(runs) > 0 {
 		n := min(size, len(runs))
 		var part []backend.Created
-		err := b.s.inTxKeyed(ctx, func(ctx context.Context, x *sqlTx) error {
+		err := b.s.inTxKeyed(ctx, func(x *sqlTx) error {
 			x.peekDown()
 			var err error
-			part, err = b.createIn(ctx, x, runs[:n])
+			part, err = b.createIn(x, runs[:n])
 			return err
 		})
 		if err != nil {
@@ -64,7 +64,7 @@ func children(runs []backend.NewRun) bool {
 
 // createIn makes the runs in x. Each is written as it is made, so a later one of
 // the same call finds its key.
-func (b *Backend) createIn(ctx context.Context, x *sqlTx, runs []backend.NewRun) ([]backend.Created, error) {
+func (b *Backend) createIn(x *sqlTx, runs []backend.NewRun) ([]backend.Created, error) {
 	if err := x.lockChildren(runs); err != nil {
 		return nil, err
 	}
@@ -72,7 +72,7 @@ func (b *Backend) createIn(ctx context.Context, x *sqlTx, runs []backend.NewRun)
 	for _, nr := range runs {
 		x.upTo(nr.Parent)
 		from := len(x.order)
-		c, err := b.create(ctx, x, nr)
+		c, err := b.create(x, nr)
 		if err != nil {
 			return nil, err
 		}
@@ -88,7 +88,7 @@ func (b *Backend) createIn(ctx context.Context, x *sqlTx, runs []backend.NewRun)
 // one has another input. What the start of a child comes to is the journal's
 // decision alone, which hears here that the start is refused or that the key's
 // run was pruned.
-func (b *Backend) create(ctx context.Context, x *sqlTx, nr backend.NewRun) (backend.Created, error) {
+func (b *Backend) create(x *sqlTx, nr backend.NewRun) (backend.Created, error) {
 	var pruned *journal.PrunedChild
 	if nr.Key != "" {
 		c, found, err := b.byKey(x, nr)
@@ -96,7 +96,7 @@ func (b *Backend) create(ctx context.Context, x *sqlTx, nr backend.NewRun) (back
 		case err != nil || found && nr.Parent == nil:
 			return c, err
 		case found && !c.Pruned:
-			return b.childAgain(ctx, x, c.ID, nr)
+			return b.childAgain(x, c.ID, nr)
 		case found:
 			pruned = &journal.PrunedChild{Run: c.ID, Status: c.Status}
 		}
@@ -124,7 +124,7 @@ func (b *Backend) create(ctx context.Context, x *sqlTx, nr backend.NewRun) (back
 	req := beginRequest(nr)
 	req.Version, req.PinNow = p.version, pinNow
 	req.Now, req.Pruned = now, pruned
-	bg, existed, err := b.s.rules.Create(ctx, req)
+	bg, existed, err := b.s.rules.Create(x.ctx, req)
 	if err != nil {
 		return backend.Created{}, err
 	}
@@ -139,7 +139,7 @@ func (b *Backend) create(ctx context.Context, x *sqlTx, nr backend.NewRun) (back
 		return created("", bg), nil
 	}
 	if !existed {
-		if err := b.fill(ctx, x, p.run, now); err != nil {
+		if err := b.fill(x, p.run, now); err != nil {
 			return backend.Created{}, err
 		}
 	}
@@ -173,7 +173,7 @@ func beginRequest(nr backend.NewRun) journal.BeginRequest {
 // fill sets what a new run keeps beside its journal state: when it is due, what
 // its key means, where it came from, its queue and priority, whether a pause
 // covers it and which limits it names. Then it delivers its first signal.
-func (b *Backend) fill(ctx context.Context, x *sqlTx, nr backend.NewRun, now time.Time) error {
+func (b *Backend) fill(x *sqlTx, nr backend.NewRun, now time.Time) error {
 	st, m := x.runs[nr.ID], x.rows[nr.ID]
 	if nr.Instance != "" {
 		st.FirstInstance, st.Instance = nr.Instance, nr.Instance
@@ -202,7 +202,7 @@ func (b *Backend) fill(ctx context.Context, x *sqlTx, nr backend.NewRun, now tim
 		return err
 	}
 	if nr.Signal != nil {
-		_, err := b.Deliver(ctx, nr.ID, *nr.Signal)
+		_, err := b.Deliver(x.ctx, nr.ID, *nr.Signal)
 		return err
 	}
 	return nil
@@ -257,7 +257,7 @@ func (b *Backend) byKey(x *sqlTx, nr backend.NewRun) (backend.Created, bool, err
 
 // childAgain is the create of a child whose key names the run id, which is there:
 // the journal starts it again, or answers how it stands.
-func (b *Backend) childAgain(ctx context.Context, x *sqlTx, id workflow.RunID, nr backend.NewRun) (backend.Created, error) {
+func (b *Backend) childAgain(x *sqlTx, id workflow.RunID, nr backend.NewRun) (backend.Created, error) {
 	st := x.runs[id]
 	nr.ID = id // its place in a ramp is its own, never that of the id the engine made for a new run
 	now, err := x.now()
@@ -265,7 +265,7 @@ func (b *Backend) childAgain(ctx context.Context, x *sqlTx, id workflow.RunID, n
 		return backend.Created{}, err
 	}
 	was := st.Attempt
-	bg, _, err := b.s.rules.Create(ctx, journal.BeginRequest{
+	bg, _, err := b.s.rules.Create(x.ctx, journal.BeginRequest{
 		Run:         id,
 		Flow:        nr.Flow,
 		Key:         st.Key,

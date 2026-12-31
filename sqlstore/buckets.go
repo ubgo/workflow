@@ -46,7 +46,7 @@ func (b *Buckets) Take(ctx context.Context, key string, capacity, leakPerSecond,
 		return 0, err
 	}
 	var wait time.Duration
-	err := b.s.inTxKeyed(ctx, func(_ context.Context, x *sqlTx) error {
+	err := b.s.inTxKeyed(ctx, func(x *sqlTx) error {
 		wait = 0
 		l, err := x.leakedBucket(key, leakPerSecond)
 		if err != nil {
@@ -71,7 +71,7 @@ func (b *Buckets) Reserve(ctx context.Context, key string, capacity, leakPerSeco
 		return 0, err
 	}
 	var wait time.Duration
-	err := b.s.inTxKeyed(ctx, func(_ context.Context, x *sqlTx) error {
+	err := b.s.inTxKeyed(ctx, func(x *sqlTx) error {
 		l, err := x.leakedBucket(key, leakPerSecond)
 		if err != nil {
 			return err
@@ -131,7 +131,7 @@ func (b *Buckets) Observe(ctx context.Context, key string, capacity, leakPerSeco
 	if err := validBucket(capacity, leakPerSecond, level); err != nil {
 		return err
 	}
-	return b.s.inTxKeyed(ctx, func(_ context.Context, x *sqlTx) error {
+	return b.s.inTxKeyed(ctx, func(x *sqlTx) error {
 		l, err := x.leakedBucket(key, leakPerSecond)
 		if err != nil {
 			return err

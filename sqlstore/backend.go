@@ -64,7 +64,7 @@ func (b *Backend) Snapshot(ctx context.Context, run workflow.RunID) (journal.Sna
 
 // Put implements journal.Journal: ErrLeaseLost when lease no longer holds the run.
 func (b *Backend) Put(ctx context.Context, run workflow.RunID, lease journal.Lease, recs ...journal.Record) error {
-	return b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
+	return b.s.inTx(ctx, func(x *sqlTx) error {
 		st, err := x.Run(run)
 		if err != nil {
 			return err
@@ -72,7 +72,7 @@ func (b *Backend) Put(ctx context.Context, run workflow.RunID, lease journal.Lea
 		if err := b.operatorLeaseEnded(x, st); err != nil {
 			return err
 		}
-		return b.s.Put(ctx, run, lease, recs...)
+		return b.s.Put(x.ctx, run, lease, recs...)
 	})
 }
 
@@ -81,7 +81,7 @@ func (b *Backend) Put(ctx context.Context, run workflow.RunID, lease journal.Lea
 func (b *Backend) Reset(
 	ctx context.Context, run workflow.RunID, lease journal.Lease, req journal.ResetRequest,
 ) (cs []journal.Change, err error) {
-	err = b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
+	err = b.s.inTx(ctx, func(x *sqlTx) error {
 		x.peekDown()
 		st, err := x.lockDown(run) // what is below it first (lockorder.go)
 		if err != nil {
@@ -101,7 +101,7 @@ func (b *Backend) Reset(
 		if req.Now, err = x.now(); err != nil {
 			return err
 		}
-		if cs, err = b.s.rules.Reset(ctx, run, lease, req); err != nil {
+		if cs, err = b.s.rules.Reset(x.ctx, run, lease, req); err != nil {
 			return err
 		}
 		if err := x.releaseAll(run); err != nil {

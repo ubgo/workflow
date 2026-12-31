@@ -13,7 +13,7 @@ import (
 
 // Move implements backend.Mover: ErrRunEnded for a run that has ended.
 func (b *Backend) Move(ctx context.Context, id workflow.RunID, version int) error {
-	return b.s.inTx(ctx, func(_ context.Context, x *sqlTx) error { return x.move(id, version) })
+	return b.s.inTx(ctx, func(x *sqlTx) error { return x.move(id, version) })
 }
 
 // move pins the run to another version. A run that waits for a full limit can be
@@ -71,7 +71,7 @@ func (b *Backend) MoveMatching(ctx context.Context, f backend.MoveFilter, versio
 	if f.NoRecords {
 		noCalls = " AND calls = 0"
 	}
-	err := b.s.inTx(ctx, func(_ context.Context, x *sqlTx) error {
+	err := b.s.inTx(ctx, func(x *sqlTx) error {
 		moved = 0
 		// A run that changed since it was read is passed over, so read past it.
 		after := ""

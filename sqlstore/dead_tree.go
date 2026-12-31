@@ -124,7 +124,7 @@ func (f *deadFamily) children(x *sqlTx, st *journal.RunState) (live, rest []stri
 // walk reads the family a level at a time; nil when the dead run ended. It goes on
 // below at most deadPart runs of a level: the rest wait for the next walk.
 func (f *deadFamily) walk(ctx context.Context) (t *deadTree, err error) {
-	err = f.b.s.read(ctx, laneClaim, func(_ context.Context, x *sqlTx) error {
+	err = f.b.s.read(ctx, laneClaim, func(x *sqlTx) error {
 		st, err := x.Run(f.root)
 		if err != nil || st == nil || st.Status.Ended() {
 			return err
@@ -200,7 +200,7 @@ func (f *deadFamily) walk(ctx context.Context) (t *deadTree, err error) {
 func (f *deadFamily) endAll(ctx context.Context, t *deadTree) (done bool, err error) {
 	s := f.b.s
 	var cs []journal.Change
-	err = s.inTxLane(ctx, laneClaim, func(ctx context.Context, x *sqlTx) error {
+	err = s.inTxLane(ctx, laneClaim, func(x *sqlTx) error {
 		cs, done = nil, false
 		if err := x.waitLess(); err != nil {
 			return err
@@ -234,7 +234,7 @@ func (f *deadFamily) endAll(ctx context.Context, t *deadTree) (done bool, err er
 			}
 		}
 		done = true
-		cs, err = s.rules.Cancel(ctx, f.root, now, true)
+		cs, err = s.rules.Cancel(x.ctx, f.root, now, true)
 		return err
 	})
 	if err != nil {
@@ -278,7 +278,7 @@ func (f *deadFamily) holdDown(ctx context.Context, t *deadTree) error {
 	s := f.b.s
 	for d := 1; d < len(t.byDepth); d++ {
 		for part := range slices.Chunk(t.unheld[d], lockChunk) {
-			err := s.inTxLane(ctx, laneClaim, func(_ context.Context, x *sqlTx) error {
+			err := s.inTxLane(ctx, laneClaim, func(x *sqlTx) error {
 				if err := x.waitLess(); err != nil {
 					return err
 				}
@@ -328,7 +328,7 @@ func (f *deadFamily) endPart(ctx context.Context, t *deadTree, ids []string) (de
 	var changes []journal.Change
 	var other []string
 	asked := 0
-	err = s.inTxLane(ctx, laneClaim, func(ctx context.Context, x *sqlTx) error {
+	err = s.inTxLane(ctx, laneClaim, func(x *sqlTx) error {
 		changes, other, asked, dead = nil, nil, 0, false
 		if err := x.waitLess(); err != nil {
 			return err
@@ -374,7 +374,7 @@ func (f *deadFamily) endPart(ctx context.Context, t *deadTree, ids []string) (de
 			} else if !ok {
 				continue
 			}
-			cs, err := s.rules.Cancel(ctx, st.Run, now, false)
+			cs, err := s.rules.Cancel(x.ctx, st.Run, now, false)
 			if err != nil {
 				return err
 			}

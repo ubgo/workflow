@@ -15,7 +15,7 @@ import (
 // the database. It locks nothing, so it holds up no write.
 func (b *Backend) Query(ctx context.Context, q backend.RunQuery) (backend.RunPage, error) {
 	var page backend.RunPage
-	err := b.s.read(ctx, laneWork, func(_ context.Context, x *sqlTx) error {
+	err := b.s.read(ctx, laneWork, func(x *sqlTx) error {
 		var err error
 		page, err = x.query(q)
 		return err
@@ -130,7 +130,7 @@ func (b *Backend) Live(ctx context.Context, flow string, pin, n int) (out []work
 	if n <= 0 {
 		return nil, nil
 	}
-	err = b.s.read(ctx, laneWork, func(_ context.Context, x *sqlTx) error {
+	err = b.s.read(ctx, laneWork, func(x *sqlTx) error {
 		out, err = x.unended(flow, pin, "", "", n)
 		return err
 	})
@@ -143,7 +143,7 @@ func (b *Backend) Done(ctx context.Context, flow string, pin, n int) (out []work
 	if n <= 0 {
 		return nil, nil
 	}
-	err = b.s.read(ctx, laneWork, func(_ context.Context, x *sqlTx) error {
+	err = b.s.read(ctx, laneWork, func(x *sqlTx) error {
 		q := `SELECT id
 			FROM {runs}
 			WHERE status = ? AND flow = ? AND pin = ? AND pruned = 0

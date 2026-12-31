@@ -26,7 +26,7 @@ func (b *Backend) Renew(ctx context.Context, run workflow.RunID, lease journal.L
 		flow   string
 		holder sql.NullString
 	)
-	err = s.inTxLane(ctx, laneRenew, func(ctx context.Context, x *sqlTx) error {
+	err = s.inTxLane(ctx, laneRenew, func(x *sqlTx) error {
 		now, err := x.now()
 		if err != nil {
 			return err
@@ -36,7 +36,7 @@ func (b *Backend) Renew(ctx context.Context, run workflow.RunID, lease journal.L
 			" WHERE id = ? AND token = ? AND status = 'running' RETURNING cancel_asked, flow, holder"
 		err = x.queryRow(q, end, end, end, end, string(run), token).Scan(&cancel, &flow, &holder)
 		if errors.Is(err, sql.ErrNoRows) {
-			return b.lost(ctx, x, run)
+			return b.lost(x, run)
 		}
 		if err != nil {
 			return err
@@ -60,7 +60,7 @@ func (x *sqlTx) leaseOver(id journal.RunID, now time.Time) bool {
 
 // lost is the error of a fenced write that changed no row: the run is not
 // there, or another lease holds it.
-func (b *Backend) lost(ctx context.Context, x *sqlTx, run workflow.RunID) error {
+func (b *Backend) lost(x *sqlTx, run workflow.RunID) error {
 	var n int
 	if err := x.queryRow("SELECT COUNT(*) FROM {runs} WHERE id = ? AND pruned = 0", string(run)).Scan(&n); err != nil {
 		return err
@@ -77,7 +77,7 @@ func (b *Backend) AcquireForOperator(ctx context.Context, run workflow.RunID) (j
 	// Keyed: a reset of a done run takes its key back, and a start of the
 	// same key that commits first makes the insert of the key fail; the
 	// write then runs again and keyFree names the run that won (ErrExists).
-	err := b.s.inTxKeyed(ctx, func(ctx context.Context, x *sqlTx) error {
+	err := b.s.inTxKeyed(ctx, func(x *sqlTx) error {
 		st, err := x.Run(run)
 		if err != nil {
 			return err
@@ -101,7 +101,7 @@ func (b *Backend) AcquireForOperator(ctx context.Context, run workflow.RunID) (j
 				return err
 			}
 		}
-		bg, err := b.s.rules.Begin(ctx, journal.BeginRequest{Run: run, Operator: true, Now: now})
+		bg, err := b.s.rules.Begin(x.ctx, journal.BeginRequest{Run: run, Operator: true, Now: now})
 		if err != nil {
 			return err
 		}

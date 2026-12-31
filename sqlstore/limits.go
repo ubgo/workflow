@@ -24,7 +24,7 @@ func (b *Backend) SetLimit(ctx context.Context, key string, l backend.Limit) err
 	if !l.Valid() {
 		return fmt.Errorf("%w: limit %q: not a valid Limit", journal.ErrMisuse, key)
 	}
-	return b.s.inTx(ctx, func(_ context.Context, x *sqlTx) error {
+	return b.s.inTx(ctx, func(x *sqlTx) error {
 		if _, err := x.lockLimit(key, limitCap{max: l}); err != nil {
 			return err
 		}
@@ -259,7 +259,7 @@ func (b *Backend) Holders(ctx context.Context, key string, n int) (out []backend
 	s := b.s
 	const held = " FROM {run_limits} l WHERE l.key_hash = ? AND l.live = 1 AND l.held = 1"
 	h := hashKey(key)
-	err = s.read(ctx, laneWork, func(_ context.Context, x *sqlTx) error {
+	err = s.read(ctx, laneWork, func(x *sqlTx) error {
 		if err := x.queryRow("SELECT COUNT(*)"+held, h).Scan(&total); err != nil || total == 0 || n < 1 {
 			return err
 		}
@@ -279,7 +279,7 @@ func (b *Backend) Waiters(ctx context.Context, after string, n int) (out []backe
 		last = hashKey(after)
 	}
 	const next = "SELECT blocked FROM {runs} WHERE blocked > ? ORDER BY blocked LIMIT 1"
-	err = s.read(ctx, laneWork, func(_ context.Context, x *sqlTx) error {
+	err = s.read(ctx, laneWork, func(x *sqlTx) error {
 		for len(out) < n {
 			keys, err := x.strings(next, last)
 			if err != nil || len(keys) == 0 {

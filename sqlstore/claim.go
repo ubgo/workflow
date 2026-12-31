@@ -61,13 +61,13 @@ func (b *Backend) Claim(ctx context.Context, req backend.ClaimRequest) ([]backen
 	}
 	req.Max = min(req.Max, claimMax)
 	var out []backend.Claimed
-	err = b.s.inTxLane(ctx, laneClaim, func(ctx context.Context, x *sqlTx) error {
+	err = b.s.inTxLane(ctx, laneClaim, func(x *sqlTx) error {
 		out = nil
 		now, err := x.now()
 		if err != nil {
 			return err
 		}
-		out, err = b.takeDue(ctx, x, req, now)
+		out, err = b.takeDue(x, req, now)
 		return err
 	})
 	if err != nil {
@@ -84,7 +84,7 @@ func (b *Backend) Claim(ctx context.Context, req backend.ClaimRequest) ([]backen
 // takeDue takes up to req.Max due runs. It locks no more than it still needs: a run
 // it locked and did not take would be hidden from the other workers, which then
 // find nothing and sleep until their next poll beside due runs.
-func (b *Backend) takeDue(ctx context.Context, x *sqlTx, req backend.ClaimRequest, now time.Time) (out []backend.Claimed, err error) {
+func (b *Backend) takeDue(x *sqlTx, req backend.ClaimRequest, now time.Time) (out []backend.Claimed, err error) {
 	seen := map[workflow.RunID]bool{}
 	x.together = x.s.pg()
 	n := req.Max + claimSlack
@@ -105,7 +105,7 @@ func (b *Backend) takeDue(ctx context.Context, x *sqlTx, req backend.ClaimReques
 			}
 			for _, id := range mine {
 				seen[id] = true
-				c, ok, err := b.leaseRun(ctx, x, id, req, now)
+				c, ok, err := b.leaseRun(x, id, req, now)
 				if err != nil {
 					return nil, err
 				}
@@ -150,7 +150,7 @@ func holdsNeeds(have []string, needs string) bool {
 // leaseRun leases a run this transaction locked to the claiming worker, by the
 // journal's Begin rule; false when it is passed over. A run whose dead worker left
 // a cancel request does not come here: endDead ends it.
-func (b *Backend) leaseRun(ctx context.Context, x *sqlTx, id workflow.RunID, req backend.ClaimRequest,
+func (b *Backend) leaseRun(x *sqlTx, id workflow.RunID, req backend.ClaimRequest,
 	now time.Time) (c backend.Claimed, ok bool, err error) {
 	st, err := x.Run(id)
 	var bad *unreadableError
@@ -171,7 +171,7 @@ func (b *Backend) leaseRun(ctx context.Context, x *sqlTx, id workflow.RunID, req
 			up = v.UpgradeFrom
 		}
 	}
-	bg, err := b.s.rules.Begin(ctx, journal.BeginRequest{Run: st.Run, Flow: st.Flow, Version: body, UpgradeFrom: up, Input: st.StartInput,
+	bg, err := b.s.rules.Begin(x.ctx, journal.BeginRequest{Run: st.Run, Flow: st.Flow, Version: body, UpgradeFrom: up, Input: st.StartInput,
 		InputFP: st.StartFP, Dry: st.Dry, Now: now})
 	if err != nil || bg.Lease == (journal.Lease{}) { // refused
 		return backend.Claimed{}, false, err

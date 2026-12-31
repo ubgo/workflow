@@ -9,9 +9,9 @@ import (
 
 // Settle implements backend.Backend.
 func (b *Backend) Settle(ctx context.Context, lease journal.Lease, s journal.Settlement) (cs []journal.Change, err error) {
-	err = b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
+	err = b.s.inTx(ctx, func(x *sqlTx) error {
 		x.peekDown()
-		cs, err = b.settle(ctx, x, lease, s)
+		cs, err = b.settle(x, lease, s)
 		return err
 	})
 	return committed(cs, err)
@@ -27,7 +27,7 @@ func (b *Backend) Settle(ctx context.Context, lease journal.Lease, s journal.Set
 // looks: with children it stops before it writes, and runs again with them
 // locked first. The app's own transaction cannot run again: there the children
 // are locked first whenever the settlement ends the run.
-func (b *Backend) settle(ctx context.Context, x *sqlTx, lease journal.Lease, s journal.Settlement) ([]journal.Change, error) {
+func (b *Backend) settle(x *sqlTx, lease journal.Lease, s journal.Settlement) ([]journal.Change, error) {
 	if x.oneTry && goesDown(s, false) {
 		if _, err := x.lockTree(s.Run); err != nil {
 			return nil, err
@@ -61,7 +61,7 @@ func (b *Backend) settle(ctx context.Context, x *sqlTx, lease journal.Lease, s j
 		}
 		s.Continue = &c
 	}
-	cs, err := b.s.rules.Settle(ctx, lease, s)
+	cs, err := b.s.rules.Settle(x.ctx, lease, s)
 	if err != nil {
 		return nil, err
 	}
@@ -79,7 +79,7 @@ func (b *Backend) settle(ctx context.Context, x *sqlTx, lease journal.Lease, s j
 
 // Resume implements backend.Backend.
 func (b *Backend) Resume(ctx context.Context, id workflow.RunID) (cs []journal.Change, err error) {
-	err = b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
+	err = b.s.inTx(ctx, func(x *sqlTx) error {
 		x.peekDown()
 		st, err := x.lockDown(id) // the lock order
 		if err != nil {
@@ -95,7 +95,7 @@ func (b *Backend) Resume(ctx context.Context, id workflow.RunID) (cs []journal.C
 		if err != nil {
 			return err
 		}
-		if cs, err = b.s.rules.Resume(ctx, id, now); err != nil {
+		if cs, err = b.s.rules.Resume(x.ctx, id, now); err != nil {
 			return err
 		}
 		return x.releaseAll(id)
@@ -105,7 +105,7 @@ func (b *Backend) Resume(ctx context.Context, id workflow.RunID) (cs []journal.C
 
 // Cancel implements backend.Backend.
 func (b *Backend) Cancel(ctx context.Context, id workflow.RunID) (cs []journal.Change, err error) {
-	err = b.s.inTx(ctx, func(ctx context.Context, x *sqlTx) error {
+	err = b.s.inTx(ctx, func(x *sqlTx) error {
 		if _, err := x.lockDown(id); err != nil { // the lock order
 			return err
 		}
@@ -113,7 +113,7 @@ func (b *Backend) Cancel(ctx context.Context, id workflow.RunID) (cs []journal.C
 		if err != nil {
 			return err
 		}
-		cs, err = b.s.rules.Cancel(ctx, id, now, x.leaseOver(id, now))
+		cs, err = b.s.rules.Cancel(x.ctx, id, now, x.leaseOver(id, now))
 		return err
 	})
 	return committed(cs, err)
