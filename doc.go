@@ -27,3 +27,16 @@
 // (package filestore) and on an engine over a database; only the host
 // changes. This package imports the standard library only.
 package workflow
+
+// Where to start in the code:
+//
+//	define.go    a flow and what it is defined with
+//	calls.go     Do and Run; children.go, branch.go and signal.go have the other calls
+//	retry.go     when a failed try is made again; errors.go says what a failure is
+//	inline.go    RunInline and its options; handle.go has a run on another host
+//	schedule.go  a flow on a cron schedule
+//	pass.go      one pass over a run; match.go lines the body's calls up with its history
+//	codec.go     how a value is saved; decode.go reads it back
+//
+// The tests that see what an app sees are in internal/contracttest, the rules
+// of the repository in internal/gates.
