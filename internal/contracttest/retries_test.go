@@ -3,6 +3,7 @@ package contracttest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -486,3 +487,84 @@ func TestAPolicyThatNeverRetriesIsRefused(t *testing.T) {
 		}
 	}
 }
+
+// The rows of the table at Snooze: what Permanent, RetryAfter and Snooze mean together.
+func TestWhatTheAnswersOfAnActionMeanTogether(t *testing.T) {
+	const d, e = 2 * time.Millisecond, 3 * time.Millisecond
+	no, busy := errors.New("declined"), errors.New("busy")
+	perm, after, snooze, join := workflow.Permanent, workflow.RetryAfter, workflow.Snooze, errors.Join
+	const fails, retries, snoozes = "fails", "is tried again", "snoozes"
+	for name, c := range map[string]struct {
+		err  error
+		then string
+		wait time.Duration
+	}{
+		"permanent snooze":              {perm(snooze(d)), fails, 0},
+		"wrapped permanent snooze":      {fmt.Errorf("pay: %w", perm(fmt.Errorf("bank: %w", snooze(d)))), fails, 0},
+		"an app's no around a snooze":   {saysPermanent{snooze(d), true}, fails, 0},
+		"an app's doubt around it":      {saysPermanent{snooze(d), false}, snoozes, d},
+		"permanent retry after":         {perm(after(d, busy)), fails, 0},
+		"retry after permanent":         {after(d, perm(no)), fails, 0},
+		"a no and a retry after":        {join(perm(no), after(d, busy)), fails, 0},
+		"a retry after and a no":        {join(after(d, busy), perm(no)), fails, 0},
+		"a no and a snooze":             {join(perm(no), snooze(d)), snoozes, d},
+		"a snooze and a no":             {join(snooze(d), perm(no)), snoozes, d},
+		"a covered snooze and a snooze": {join(perm(snooze(d)), snooze(e)), snoozes, e},
+		"a retry after a snooze":        {after(d, snooze(e)), snoozes, e},
+		"two snoozes":                   {join(snooze(d), snooze(e)), snoozes, d},
+		"two retry afters":              {join(after(d, busy), after(e, busy)), retries, d},
+		"a wrapped snooze":              {fmt.Errorf("closed: %w", snooze(d)), snoozes, d},
+	} {
+		for _, job := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, job %v", name, job), func(t *testing.T) {
+				ran := 0
+				pay := func(context.Context) (string, error) {
+					if ran++; ran == 1 {
+						return "", c.err
+					}
+					return "paid", nil
+				}
+				policy := workflow.RetryPolicy{Attempts: 2, Initial: time.Hour}
+				fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
+					return workflow.Do(ctx, "pay", tryAct(true, pay), "x", workflow.Retry(policy))
+				})
+				if job {
+					fl = workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) { return pay(ctx) }, workflow.JobRetry(policy))
+				}
+				st, begun := journal.NewMemoryJournal(), time.Now()
+				out, err := workflow.RunInline(bg, fl, "x", workflow.Store(st), workflow.RunIDOf("r"))
+				if took := time.Since(begun); took < c.wait || took > time.Minute {
+					t.Errorf("it waited %v, want %v and not the hour of the policy", took, c.wait)
+				}
+				if c.then == fails {
+					if err == nil || ran != 1 || !workflow.IsPermanent(err) {
+						t.Fatalf("%q, %v after %d tries, permanent %v; want one try and a no", out, err, ran, workflow.IsPermanent(err))
+					}
+					return
+				}
+				if err != nil || out != "paid" || ran != 2 {
+					t.Fatalf("%q, %v after %d tries, want paid at the second", out, err, ran)
+				}
+				if job {
+					return
+				}
+				v, err := st.View(bg, "r")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if r := v.Records[0]; (r.Snoozes == 1) != (c.then == snoozes) {
+					t.Errorf("it snoozed %d times, want: it %s", r.Snoozes, c.then)
+				}
+			})
+		}
+	}
+}
+
+// saysPermanent is an error of an app with an answer of its own.
+type saysPermanent struct {
+	error
+	no bool
+}
+
+func (e saysPermanent) Permanent() bool { return e.no }
+func (e saysPermanent) Unwrap() error   { return e.error }

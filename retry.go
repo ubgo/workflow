@@ -330,6 +330,18 @@ func snoozeCode(s *journal.SavedError) bool {
 // Snooze, returned from an action, a Run function or a job's body, tries
 // again after d without counting a try. A call snoozes at most 100 times and
 // never past its policy's Until. A d below 0 counts as 0.
+//
+// Snooze, [RetryAfter] and [Permanent] may stand in one error. An error that wraps one of
+// them, such as one of fmt.Errorf with %w, counts as it does. Together they mean:
+//
+//	Permanent(Snooze(d))                                 fails at once: Permanent speaks for what it wraps
+//	Permanent(RetryAfter(d, err))                        fails at once
+//	RetryAfter(d, Permanent(err))                        fails at once
+//	errors.Join(Permanent(no), RetryAfter(d, err))       fails at once: a no counts beside an error that has no say
+//	errors.Join(Permanent(no), Snooze(d))                snoozes for d, in any order: the next try sends the same key
+//	RetryAfter(d, Snooze(e))                             snoozes for e
+//	errors.Join(Snooze(d), Snooze(e))                    snoozes for d, the first
+//	errors.Join(RetryAfter(d, err), RetryAfter(e, err))  waits d, the first
 func Snooze(d time.Duration) error { return snoozeError{max(d, 0)} }
 
 const maxSnoozes = 100

@@ -236,11 +236,33 @@ func (e snoozeError) Error() string { return "workflow: snooze for " + e.d.Strin
 // Is gives a Snooze the built-in code snooze.
 func (e snoozeError) Is(target error) bool { return target == errSnooze }
 
-// snoozeDelay returns the delay err asks for when it is a Snooze.
+// snoozeDelay returns the delay err asks for when it is a Snooze, or holds one that no
+// error around it covers with a no: Permanent speaks for what it wraps (readNo). Beside a
+// joined no a Snooze counts, since the next try then sends the same key.
 func snoozeDelay(err error) (time.Duration, bool) {
+	switch e := err.(type) {
+	case nil:
+		return 0, false
+	case snoozeError:
+		return e.d, true
+	case interface{ Permanent() bool }:
+		if e.Permanent() {
+			return 0, false
+		}
+	}
 	var s snoozeError
-	if errors.As(err, &s) {
+	if e, ok := err.(interface{ As(target any) bool }); ok && e.As(&s) {
 		return s.d, true
+	}
+	switch e := err.(type) {
+	case interface{ Unwrap() error }:
+		return snoozeDelay(e.Unwrap())
+	case interface{ Unwrap() []error }:
+		for _, x := range e.Unwrap() {
+			if d, ok := snoozeDelay(x); ok {
+				return d, true
+			}
+		}
 	}
 	return 0, false
 }
