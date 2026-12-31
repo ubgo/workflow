@@ -414,7 +414,8 @@ func limitsMaxOf(t *testing.T, h Harness) {
 				}
 				// a refused Admit gave the run back in its own write: the
 				// lease is over, and the claim passes the run over
-				if _, err := f.be.Settle(f.ctx, c.Lease, journal.Settlement{Run: c.Row.ID, Status: journal.RunFailed, Now: f.now()}); !errors.Is(err, journal.ErrLeaseLost) {
+				_, err := f.be.Settle(f.ctx, c.Lease, journal.Settlement{Run: c.Row.ID, Status: journal.RunFailed, Now: f.now()})
+				if !errors.Is(err, journal.ErrLeaseLost) {
 					t.Fatalf("settle after a refused Admit: %v, want ErrLeaseLost", err)
 				}
 			}

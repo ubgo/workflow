@@ -33,8 +33,11 @@ var childCases = []testCase{
 // childEnd: each way a child ends reaches its parent's call in the write that
 // ends it, once, and makes the parked parent due.
 func childEnd(t *testing.T, h Harness) {
-	for _, s := range []journal.Settlement{{Status: journal.RunDone, Output: []byte(`7`), Codec: "json"}, {Status: journal.RunFailed, Err: &journal.SavedError{Msg: "no"}},
-		{Status: journal.RunCancelled}} {
+	for _, s := range []journal.Settlement{
+		{Status: journal.RunDone, Output: []byte(`7`), Codec: "json"},
+		{Status: journal.RunFailed, Err: &journal.SavedError{Msg: "no"}},
+		{Status: journal.RunCancelled},
+	} {
 		f := newFixture(t, h)
 		fam := f.family(nil)
 		f.wantStatus(fam.parent, journal.RunWaiting)

@@ -92,7 +92,10 @@ func nodesHeartbeat(t *testing.T, h Harness) {
 	f.versioner()
 	f.serve("old", "hb", 0, 1)
 	f.wait(3 * liveWithin / 4)
-	f.noErr("heartbeat", nk.Heartbeat(f.ctx, backend.NodeInfo{Node: "old", Bodies: map[string][]backend.ServedVersion{"hb": {{Version: 1, ContinueFrom: 7}}, "hc": {{Version: 4}}}}))
+	f.noErr("heartbeat", nk.Heartbeat(f.ctx, backend.NodeInfo{Node: "old", Bodies: map[string][]backend.ServedVersion{
+		"hb": {{Version: 1, ContinueFrom: 7}},
+		"hc": {{Version: 4}},
+	}}))
 	f.wait(liveWithin / 2)
 	f.serve("new", "hb", 0, 2)
 	if v := f.flowVersions("hb"); v.Current != 1 {

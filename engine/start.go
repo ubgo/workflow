@@ -71,7 +71,9 @@ func (e *Engine) startWith(ctx context.Context, req workflow.StartRequest, origi
 
 // startOnce is one round of startWith. late says that the run that held the
 // key had ended when the signal came to it, which err says too.
-func (e *Engine) startOnce(ctx context.Context, req workflow.StartRequest, origin seal.Origin, get getRun, create createRun) (ref workflow.RunRef, late bool, err error) {
+func (e *Engine) startOnce(
+	ctx context.Context, req workflow.StartRequest, origin seal.Origin, get getRun, create createRun,
+) (ref workflow.RunRef, late bool, err error) {
 	ref = workflow.RunRef{Flow: req.Flow}
 	nr, err := e.newRun(ctx, req, origin, get)
 	if err != nil {
@@ -324,7 +326,10 @@ func originOf(ctx context.Context, req workflow.StartRequest) seal.Origin {
 // start. last is entered once: an interceptor that calls next again gets the
 // first entry's ref and error back, so a re-entry never creates a second run
 // (the first may have been written even when it reported an error).
-func (e *Engine) intercepted(ctx context.Context, req workflow.StartRequest, origin seal.Origin, last func(context.Context, workflow.StartRequest, seal.Origin) (workflow.RunRef, error)) (workflow.RunRef, error) {
+func (e *Engine) intercepted(
+	ctx context.Context, req workflow.StartRequest, origin seal.Origin,
+	last func(context.Context, workflow.StartRequest, seal.Origin) (workflow.RunRef, error),
+) (workflow.RunRef, error) {
 	var (
 		once sync.Once // an interceptor may call next from two goroutines
 		ref  workflow.RunRef

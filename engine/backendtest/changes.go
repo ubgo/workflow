@@ -135,7 +135,9 @@ func changesOfContinue(t *testing.T, h Harness) {
 		Continue: &journal.Continue{Input: []byte(`{"n":2}`), Codec: journal.JSONCodec, Instance: "i_next"}})
 	f.noErr("continue", err)
 	got, ok := journal.ChangeOf(cs, id)
-	if !ok || len(cs) != 1 || got.Next != "i_next" || got.Instance != c.Row.Instance || got.Generation != 1 || got.Status != journal.RunQueued || got.Was != journal.RunRunning {
+	moved := got.Was == journal.RunRunning && got.Status == journal.RunQueued
+	begins := got.Next == "i_next" && got.Instance == c.Row.Instance && got.Generation == 1
+	if !ok || len(cs) != 1 || !moved || !begins {
 		t.Fatalf("a continue answered %+v", cs)
 	}
 }

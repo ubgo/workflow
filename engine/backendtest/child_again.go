@@ -257,8 +257,17 @@ func resumeForward(t *testing.T, h Harness) {
 		p := f.claimOne("parent", f.createRun("parent"))
 		child := f.callTo(p, "pay#0", "child", "kid", nil).ID
 		kid := f.claimOne("child", child)
-		f.noErr("put", f.be.Put(f.ctx, child, kid.Lease, journal.Record{Key: "charge#0", ID: "charge", Kind: journal.KindDo, Action: "charge", Status: journal.StatusDone, Definite: true, Attempt: 1, Keyed: true,
-			Request: kid.Row.Instance + "/charge~h1#0"}))
+		f.noErr("put", f.be.Put(f.ctx, child, kid.Lease, journal.Record{
+			Key:      "charge#0",
+			ID:       "charge",
+			Kind:     journal.KindDo,
+			Action:   "charge",
+			Request:  kid.Row.Instance + "/charge~h1#0",
+			Keyed:    true,
+			Attempt:  1,
+			Status:   journal.StatusDone,
+			Definite: true,
+		}))
 		if void != nil {
 			void.Key, void.ID, void.Kind, void.Action, void.Attempt, void.Keyed = "void#0", "void", journal.KindDo, "void", 1, true
 			void.Request, void.Compensates = p.Row.Instance+"/void~h1#0", "pay#0"
@@ -310,7 +319,16 @@ func againPruned(t *testing.T, h Harness) {
 func childKeptBelow(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	do := func(key string, attempt int) journal.Record {
-		return journal.Record{Key: key, ID: journal.SignalName(key), Kind: journal.KindDo, Action: "act", Request: "req-" + key, Keyed: true, Attempt: attempt, Status: journal.StatusDone}
+		return journal.Record{
+			Key:     key,
+			ID:      journal.SignalName(key),
+			Kind:    journal.KindDo,
+			Action:  "act",
+			Request: "req-" + key,
+			Keyed:   true,
+			Attempt: attempt,
+			Status:  journal.StatusDone,
+		}
 	}
 	down := journal.Settlement{Status: journal.RunFailed, Err: &journal.SavedError{Msg: "down"}}
 	top := f.createRun("top")

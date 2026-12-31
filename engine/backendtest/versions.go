@@ -61,10 +61,10 @@ func versionsLive(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.need(backend.CapLive)
 	var want []workflow.RunID
-	for _, s := range []journal.Settlement{{Status: journal.RunFailed}, {Status: journal.RunChanged}, {Status: journal.RunWaiting}, {Status: journal.RunDone}, {Status: journal.RunCancelled}} {
+	for _, s := range []workflow.RunStatus{journal.RunFailed, journal.RunChanged, journal.RunWaiting, journal.RunDone, journal.RunCancelled} {
 		id := f.createRun("lv")
-		f.settle(f.claimOne("lv", id), s)
-		if !s.Status.Ended() {
+		f.settle(f.claimOne("lv", id), journal.Settlement{Status: s})
+		if !s.Ended() {
 			want = append(want, id)
 		}
 	}

@@ -94,7 +94,16 @@ func savedCalls(t *testing.T, h Harness) {
 		fam := f.family(nil)
 		kid := f.claimOne("child", fam.child)
 		at := func(id string) journal.Record {
-			return journal.Record{Key: id + "#0", ID: id, Kind: journal.KindDo, Action: id, Keyed: true, Definite: true, Attempt: 1, Request: kid.Row.Instance + "/" + id + "~h1#0"}
+			return journal.Record{
+				Key:      id + "#0",
+				ID:       id,
+				Kind:     journal.KindDo,
+				Action:   id,
+				Request:  kid.Row.Instance + "/" + id + "~h1#0",
+				Keyed:    true,
+				Attempt:  1,
+				Definite: true,
+			}
 		}
 		look, charge := at("look"), at("charge")
 		look.Status, look.NoEffect = journal.StatusDone, c.noEffect
@@ -148,7 +157,17 @@ func savedGeneration(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	fam := f.family(nil)
 	kid := f.claimOne("child", fam.child)
-	ask := journal.Record{Key: "ask#0", ID: "ask", Kind: journal.KindDo, Action: "ask", Keyed: true, Definite: true, Status: journal.StatusFailed, Attempt: 1, Request: kid.Row.Instance + "/ask~h1#0"}
+	ask := journal.Record{
+		Key:      "ask#0",
+		ID:       "ask",
+		Kind:     journal.KindDo,
+		Action:   "ask",
+		Request:  kid.Row.Instance + "/ask~h1#0",
+		Keyed:    true,
+		Attempt:  1,
+		Status:   journal.StatusFailed,
+		Definite: true,
+	}
 	f.noErr("put", f.be.Put(f.ctx, fam.child, kid.Lease, ask))
 	f.settle(kid, journal.Settlement{Status: journal.RunFailed, Anchor: "ask#0", Err: &journal.SavedError{Msg: "declined", Call: "ask#0"}})
 	c := f.resetToCall(fam)
@@ -170,7 +189,11 @@ func savedGeneration(t *testing.T, h Harness) {
 		got, err := f.viewer().View(f.ctx, fam.child)
 		f.noErr("view", err)
 		i := slices.IndexFunc(got.Past, func(s journal.Stretch) bool { return s.Instance == kid.Row.Instance })
-		if i < 0 || got.Past[i].BodyKey != journal.BodyKey(kid.Row.Instance) || got.Past[i].BodyEnd != journal.BodyDone || !got.Past[i].BodyKeyed || got.Past[i].Called {
+		if i < 0 {
+			t.Fatalf("no history of page 2's body: %+v", got.Past)
+		}
+		body := got.Past[i]
+		if body.BodyKey != journal.BodyKey(kid.Row.Instance) || body.BodyEnd != journal.BodyDone || !body.BodyKeyed || body.Called {
 			t.Fatalf("the history of page 2's body: %+v", got.Past)
 		}
 		i = slices.IndexFunc(got.Past, func(s journal.Stretch) bool { return s.Attempt == 2 && s.Generation == 1 })

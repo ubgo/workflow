@@ -192,7 +192,18 @@ func oldgensSettled(t *testing.T, h Harness) {
 // over it.
 func oldgensGaveBack(t *testing.T, h Harness) {
 	call := func(key, of string, attempt int, s journal.Status, definite bool) journal.Record {
-		return journal.Record{Key: key, ID: journal.SignalName(key), Kind: journal.KindDo, Action: "act", Request: "req-" + key, Keyed: true, Compensates: of, Attempt: attempt, Status: s, Definite: definite}
+		return journal.Record{
+			Key:         key,
+			ID:          journal.SignalName(key),
+			Kind:        journal.KindDo,
+			Action:      "act",
+			Request:     "req-" + key,
+			Keyed:       true,
+			Compensates: of,
+			Attempt:     attempt,
+			Status:      s,
+			Definite:    definite,
+		}
 	}
 	pay := call("pay#0", "", 1, journal.StatusDone, false)
 	f := newFixture(t, h)

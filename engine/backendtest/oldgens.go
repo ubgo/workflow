@@ -150,7 +150,10 @@ func oldgensCutOff(t *testing.T, h Harness) {
 // oldgensStopped: a run that stopped loses no generation: a failed one can still
 // be reset, and one that ended is deleted as a whole.
 func oldgensStopped(t *testing.T, h Harness) {
-	for _, end := range []journal.Settlement{{Status: journal.RunFailed, Err: &journal.SavedError{Msg: "down"}}, {Status: journal.RunChanged, Err: &journal.SavedError{Msg: "changed"}}} {
+	for _, end := range []journal.Settlement{
+		{Status: journal.RunFailed, Err: &journal.SavedError{Msg: "down"}},
+		{Status: journal.RunChanged, Err: &journal.SavedError{Msg: "changed"}},
+	} {
 		f := newFixture(t, h)
 		f.pruner()
 		id := f.createRun("og")

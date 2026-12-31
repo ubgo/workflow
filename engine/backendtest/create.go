@@ -78,7 +78,9 @@ func createGroupAllOrNone(t *testing.T, h Harness) {
 	if err != nil || len(cs) != 2 || cs[0].Existing || cs[1].Existing {
 		t.Fatalf("the group made again: %+v, %v; want two new children", cs, err)
 	}
-	f.settle(pc, journal.Settlement{Status: journal.RunWaiting, Waits: []journal.Waiting{{Kind: journal.KindWait, Key: "all#0", Signal: address(pc, "kids#0").GroupSignal()}}})
+	f.settle(pc, journal.Settlement{Status: journal.RunWaiting, Waits: []journal.Waiting{
+		{Kind: journal.KindWait, Key: "all#0", Signal: address(pc, "kids#0").GroupSignal()},
+	}})
 	kids := f.claim("n1", 10, "child")
 	if len(kids) != 2 {
 		t.Fatalf("claim took %d children, want 2", len(kids))
