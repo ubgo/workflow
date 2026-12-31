@@ -381,7 +381,10 @@ func LastCall(ctx Ctx) (CallRef, bool) {
 // A Call on it counts once its child ends done, also when the child found the work
 // undone already and changed nothing: a child that could not give back must return an
 // error. A Do or Run that is ReadOnly or NoEffect, and a wait, gives nothing back and
-// does not count, so a flow may look first and refund after it.
+// does not count, so a flow may look first and refund after it. A flow that finds by
+// such a look that the work is undone already must still say so: with a Call of a child
+// that looks and ends done, or a Do that is not ReadOnly. With the look alone the
+// run's error says "not given back", and undo.Run undoes the work once more.
 //
 // A flow that gives several things back decides what a failure among them does:
 //
