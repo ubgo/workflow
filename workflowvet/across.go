@@ -10,15 +10,15 @@ import (
 // across compares the inputs of a flow's versions, where one reads another's
 // bytes: a schedule's tick, a next generation, a run taken over. A field the
 // older version reads and the newer one no longer writes reads as empty.
-func (u *unit) across(tell func(payload, string)) {
+func (c *typeCheck) across() {
 	byName := map[string][]*flowDef{}
-	for _, d := range u.flows {
+	for _, d := range c.flows {
 		if d.name != "" && !d.ref {
 			byName[d.name] = append(byName[d.name], d)
 		}
 	}
 	scheduled := map[string][]payload{}
-	for _, p := range u.payloads() {
+	for _, p := range c.list {
 		if p.key.role == roleSchedule {
 			scheduled[p.key.flow] = append(scheduled[p.key.flow], p)
 		}
@@ -28,11 +28,11 @@ func (u *unit) across(tell func(payload, string)) {
 		for i, older := range defs {
 			for _, newer := range defs[i+1:] {
 				if len(scheduled[name]) > 0 || older.continues || newer.continues || newer.carries || newer.upgrade > 0 {
-					lacks(shapeOf(older.in, nil), older.version, newer.input(), "one version's bytes reach the other", tell)
+					lacks(shapeOf(older.in, nil), older.version, newer.input(), "one version's bytes reach the other", c.tell)
 				}
 			}
 			for _, s := range scheduled[name] {
-				lacks(shapeOf(older.in, nil), older.version, s, "a tick runs the current version, which may be the older one", tell)
+				lacks(shapeOf(older.in, nil), older.version, s, "a tick runs the current version, which may be the older one", c.tell)
 			}
 		}
 	}

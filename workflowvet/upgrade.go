@@ -16,45 +16,46 @@ var takenRoles = []role{roleResult, roleChildResult, roleSignal}
 // a signal of the same name. An older version whose body is gone, the usual
 // case, is known from the last release's snapshot, and so is its input, which
 // across compares only between two bodies. A version whose end is accepted is
-// passed over. It returns the payloads of a gone version with a difference
-// that is accepted, each with the key that is read in its place.
-func (u *unit) taken(old, now snapshot, places map[payloadKey][]payload, accept []string, tell func(payload, string)) map[payloadKey]payloadKey {
-	settled := map[payloadKey]payloadKey{}
-	for _, d := range u.flows {
+// passed over.
+func (c *typeCheck) taken() {
+	for _, d := range c.flows {
 		if d.name == "" || d.ref || d.upgrade == 0 {
 			continue
 		}
-		here := now.versions(d.name)
-		all := old.versions(d.name)
+		here := c.now.versions(d.name)
+		all := c.old.versions(d.name)
 		maps.Copy(all, here)
 		for _, v := range slices.Sorted(maps.Keys(all)) {
 			if v < d.upgrade || v >= d.version {
 				continue
 			}
-			theirs := owner{d.name, v}
-			saved, roles := now, takenRoles
-			if !here[v] {
-				if theirs.inputKey().acceptedIn(accept) {
-					continue
-				}
-				saved, roles = old, append([]role{roleIn}, takenRoles...)
-			}
-			for _, key := range sortedKeys(places) {
-				if key.owner != d.owner() || !slices.Contains(roles, key.role) {
-					continue
-				}
-				older := key.withOwner(theirs)
-				pair(saved.at(older), places[key], func(p payload, what string) {
-					if !here[v] && p.key.acceptedIn(accept) {
-						settled[older] = key
-					}
-					tell(p, fmt.Sprintf("version %d takes over the runs of version %d (UpgradeFrom) and reads what they saved: %s", d.version, v, takenFix.Replace(what)))
-				})
-			}
-			u.unpaired(d, v, saved, places)
+			c.takenFrom(d, owner{d.name, v}, here[v])
 		}
 	}
-	return settled
+}
+
+// takenFrom is taken for one older version, which is here when its body is.
+func (c *typeCheck) takenFrom(d *flowDef, older owner, here bool) {
+	saved, roles := c.now, takenRoles
+	if !here {
+		if older.inputKey().acceptedIn(c.acceptedKeys) {
+			return
+		}
+		saved, roles = c.old, append([]role{roleIn}, takenRoles...)
+	}
+	for _, key := range sortedKeys(c.places) {
+		if key.owner != d.owner() || !slices.Contains(roles, key.role) {
+			continue
+		}
+		was := key.withOwner(older)
+		pair(saved.at(was), c.places[key], func(p payload, what string) {
+			if !here && p.key.acceptedIn(c.acceptedKeys) {
+				c.settled[was] = key
+			}
+			c.tell(p, fmt.Sprintf("version %d takes over the runs of version %d (UpgradeFrom) and reads what they saved: %s", d.version, older.version, takenFix.Replace(what)))
+		})
+	}
+	c.unpaired(d.owner(), older, saved)
 }
 
 // takesOver reports whether another body takes over the runs of a version.
@@ -65,24 +66,23 @@ func (u *unit) takesOver(o owner) bool {
 }
 
 // unpaired says which results of a body with UpgradeFrom may be those of a call
-// of version v that taken could not find: an id that is an expression is known
-// by its text only, and one side wrote it another way.
-func (u *unit) unpaired(d *flowDef, v int, saved snapshot, places map[payloadKey][]payload) {
-	mine, theirs := d.owner(), owner{d.name, v}
+// of the older version that taken could not find: an id that is an expression
+// is known by its text only, and one side wrote it another way.
+func (c *typeCheck) unpaired(newer, older owner, saved snapshot) {
 	for _, role := range []role{roleResult, roleChildResult} {
 		var gone []string
 		built := false
 		for _, key := range sortedKeys(saved) {
-			if key.owner == theirs && key.role == role && key.place == 0 && places[key.withOwner(mine)] == nil {
+			if key.owner == older && key.role == role && key.place == 0 && c.places[key.withOwner(newer)] == nil {
 				gone, built = append(gone, key.id), built || saved[key].Built
 			}
 		}
 		if len(gone) == 0 {
 			continue
 		}
-		for _, key := range sortedKeys(places) {
-			if p := places[key][0]; key.owner == mine && key.role == role && saved[key.withOwner(theirs)] == nil && (p.built || built) {
-				u.advise(p.pos, fmt.Sprintf("%s: version %d takes over the runs of version %d (UpgradeFrom), which has no call with this id as it is written here, so nothing is checked about it: when it reads what %s saved there, write the id the same way", key, d.version, v, strings.Join(gone, " or ")))
+		for _, key := range sortedKeys(c.places) {
+			if p := c.places[key][0]; key.owner == newer && key.role == role && saved[key.withOwner(older)] == nil && (p.built || built) {
+				c.advise(p.pos, fmt.Sprintf("%s: version %d takes over the runs of version %d (UpgradeFrom), which has no call with this id as it is written here, so nothing is checked about it: when it reads what %s saved there, write the id the same way", key, newer.version, older.version, strings.Join(gone, " or ")))
 			}
 		}
 	}

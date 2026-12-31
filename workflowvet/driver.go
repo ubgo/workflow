@@ -73,7 +73,7 @@ func Check(opt Options, patterns ...string) ([]Finding, error) {
 		u.jobs()
 		u.retries()
 		u.foreignInputs()
-		if err := u.types(filepath.Dir(p.GoFiles[0]), opt); err != nil {
+		if err := u.checkTypes(filepath.Dir(p.GoFiles[0]), opt); err != nil {
 			errs = append(errs, err)
 		}
 	}
