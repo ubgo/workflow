@@ -12,13 +12,14 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/journal"
 )
 
 // invWorld is one round: the engines, what the test started and what it
 // saw.
 type invWorld struct {
 	t    *testing.T
-	be   backend.Backend
+	be   *heard
 	rnd  *rand.Rand
 	engs []*engine.Engine
 	defs []workflow.Definition
@@ -38,7 +39,135 @@ type invWorld struct {
 	outs    map[string]string                  // run and record key: the saved output
 	workers []*invWorker
 	stalls  int
+	round   context.Context // ends when the round's workers are told to stop
 	peak    int
+}
+
+// invLookEvery is how many looks of the workers lie between two readings of all
+// runs, which take the backend from the workers.
+const invLookEvery = 15
+
+// heard is a backend with all its abilities that counts what the workers ask of
+// it: the events the round's pace is made of.
+type heard struct {
+	backend.Backend
+	backend.Limiter
+	backend.Querier
+	backend.Viewer
+	backend.Lister
+	backend.Pruner
+	backend.Pauser
+	backend.Mover
+	backend.BulkMover
+	backend.NodeKeeper
+	backend.FlowVersioner
+	backend.Scheduler
+	backend.TxBackend
+	backend.Notifier
+
+	news    broadcast
+	mu      sync.Mutex
+	all     int                    // the looks for work that began, and those, the settlements and the renewals that ended
+	claims  int                    // the looks for work that ended
+	renewed map[workflow.RunID]int // renewals of a run's lease
+	taken   map[workflow.RunID]int // claims of a run, and ends by a claim
+}
+
+func hear(be backend.Backend) *heard {
+	b := &heard{Backend: be, renewed: map[workflow.RunID]int{}, taken: map[workflow.RunID]int{}}
+	b.Limiter, _ = be.(backend.Limiter)
+	b.Querier, _ = be.(backend.Querier)
+	b.Viewer, _ = be.(backend.Viewer)
+	b.Lister, _ = be.(backend.Lister)
+	b.Pruner, _ = be.(backend.Pruner)
+	b.Pauser, _ = be.(backend.Pauser)
+	b.Mover, _ = be.(backend.Mover)
+	b.BulkMover, _ = be.(backend.BulkMover)
+	b.NodeKeeper, _ = be.(backend.NodeKeeper)
+	b.FlowVersioner, _ = be.(backend.FlowVersioner)
+	b.Scheduler, _ = be.(backend.Scheduler)
+	b.TxBackend, _ = be.(backend.TxBackend)
+	b.Notifier, _ = be.(backend.Notifier)
+	return b
+}
+
+// Has answers for the backend inside: an ability it lacks is a nil field here.
+func (b *heard) Has(c backend.Capability) bool { return backend.Has(b.Backend, c) }
+
+func (b *heard) Features() journal.Features { return backend.Features(b.Backend) }
+
+func (b *heard) Claim(ctx context.Context, q backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
+	b.event()
+	got, cs, err := b.Backend.Claim(ctx, q)
+	defer b.event() // after the unlock
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.claims++
+	for _, c := range got {
+		b.taken[c.Row.ID]++
+	}
+	for _, c := range cs {
+		b.taken[c.Run]++
+	}
+	return got, cs, err
+}
+
+func (b *heard) Renew(ctx context.Context, run workflow.RunID, l journal.Lease, d time.Duration) (bool, error) {
+	cancel, err := b.Backend.Renew(ctx, run, l, d)
+	defer b.event()
+	if err == nil {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		b.renewed[run]++
+	}
+	return cancel, err
+}
+
+func (b *heard) Settle(ctx context.Context, l journal.Lease, s journal.Settlement) ([]journal.Change, error) {
+	defer b.event()
+	return b.Backend.Settle(ctx, l, s)
+}
+
+func (b *heard) event() {
+	defer b.news.tell() // after the unlock
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.all++
+}
+
+// events waits until the workers and the backend did n more things.
+func (b *heard) events(ctx context.Context, n int) { b.more(ctx, &b.all, n) }
+
+// looks waits until the workers looked for work n more times, and reports whether
+// they did before ctx ended.
+func (b *heard) looks(ctx context.Context, n int) bool {
+	return b.more(ctx, &b.claims, n)
+}
+
+// more waits until the counter has grown by n.
+func (b *heard) more(ctx context.Context, counter *int, n int) bool {
+	count := func() int { b.mu.Lock(); defer b.mu.Unlock(); return *counter }
+	from := count()
+	return b.news.within(ctx, invEndLimit, func() bool { return count() >= from+n }) && ctx.Err() == nil
+}
+
+// outlast waits until the lease a call of run began under is surely over: it was
+// renewed six times, a third of a lease apart, or a claim took the run or ended
+// it. A run whose pass was told to stop may be one no claim takes, a cancelled one
+// for example: then until the workers have looked 30 times since. It reports
+// false when none of this came; the end of the round ends it too.
+func (b *heard) outlast(round, call context.Context, run workflow.RunID) bool {
+	b.mu.Lock()
+	renewed, taken, stopped := b.renewed[run], b.taken[run], -1
+	b.mu.Unlock()
+	return b.news.within(round, invEndLimit, func() bool {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if stopped < 0 && call.Err() != nil {
+			stopped = b.claims
+		}
+		return b.renewed[run] >= renewed+6 || b.taken[run] > taken || stopped >= 0 && b.claims >= stopped+30
+	}) || round.Err() != nil
 }
 
 type invCap struct {
@@ -147,8 +276,11 @@ func (iw *invWorld) finish(ctx context.Context) {
 	var open []backend.RunRow
 	// a look lists every run: looks close together would take the database from
 	// the workers, and leases would run out
-	if withinEvery(invEndLimit, 50*time.Millisecond, func() bool { open = iw.open(ctx); return len(open) == 0 }) {
-		return
+	end := time.Now().Add(invEndLimit)
+	for iw.be.looks(ctx, invLookEvery) && time.Now().Before(end) {
+		if open = iw.open(ctx); len(open) == 0 {
+			return
+		}
 	}
 	for _, r := range open[:min(len(open), 10)] {
 		iw.failf("run lost: %s (%s) is %s, due %v, waits %v, needs %v", r.ID, r.Flow, r.Status, r.DueAt, r.Waits, r.NeedsKey)

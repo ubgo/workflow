@@ -26,7 +26,9 @@ import (
 // that no saved call result is ever replaced by another.
 //
 // WF_INVARIANT_FOR sets how long it runs (default 3s); it runs rounds of at
-// most invRound each on a fresh backend. WF_INVARIANT_SEED fixes the first
+// most invRound each on a fresh backend. A round's pace comes from its workers:
+// what they ask of the backend are the events that calls, stalls and operations
+// wait for, a random number of each time, and never for a length of time. WF_INVARIANT_SEED fixes the first
 // round's seed; each round prints its seed when it fails. It is not part
 // of Suite: a backend's test calls Invariants on its own.
 
@@ -35,7 +37,6 @@ const (
 	invWorkers  = 3
 	invMaxLive  = 80
 	invLease    = 300 * time.Millisecond
-	invStall    = 2 * invLease
 	invEndLimit = 90 * time.Second
 )
 
@@ -50,7 +51,7 @@ type invIn struct {
 }
 
 // Invariants runs the randomised invariant test on backends h makes. It
-// needs limits, queries and prune, and a backend on its own real clock.
+// needs limits, queries and prune. The clock New is handed is the real one here.
 func Invariants(t *testing.T, h Harness) {
 	total := 3 * time.Second
 	if v := os.Getenv("WF_INVARIANT_FOR"); v != "" {
@@ -104,7 +105,8 @@ func invariants(t *testing.T, h Harness, seed int64, total, round time.Duration)
 // invRoundRun runs one round and returns how many runs it started and the
 // invariants it saw broken.
 func invRoundRun(t *testing.T, h Harness, seed int64, d time.Duration) (int, []string) {
-	iw := &invWorld{t: t, be: h.New(t, clock.Real{}), rnd: rand.New(rand.NewSource(seed)), sig: workflow.NewSignal[int]("go"),
+	be := hear(h.New(t, clock.Real{}))
+	iw := &invWorld{t: t, be: be, rnd: rand.New(rand.NewSource(seed)), sig: workflow.NewSignal[int]("go"),
 		caps: map[string][]invCap{}, live: map[string]map[int]time.Time{}, running: map[string]map[workflow.RunID]int{},
 		callCtx: map[workflow.RunID]context.Context{},
 		entered: map[int]bool{}, ids: map[int]workflow.RunID{}, waits: map[workflow.RunID]bool{},
@@ -122,6 +124,7 @@ func invRoundRun(t *testing.T, h Harness, seed int64, d time.Duration) (int, []s
 	iw.defs = iw.flows()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	iw.round = ctx
 	for i := 0; i < invWorkers; i++ {
 		iw.engs = append(iw.engs, engine.New(iw.be, engine.Poll(10*time.Millisecond), engine.Lease(invLease),
 			engine.Logger(nil), engine.Node("n"+strconv.Itoa(i)), engine.Observe(iw.observe)))

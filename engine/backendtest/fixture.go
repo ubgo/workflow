@@ -3,6 +3,7 @@ package backendtest
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -115,6 +116,59 @@ func withinEvery(limit, pause time.Duration, cond func() bool) bool {
 		}
 	}
 	return true
+}
+
+// broadcast tells whoever waits that something changed.
+type broadcast struct {
+	mu sync.Mutex
+	ch chan struct{} // nil: nobody waits
+}
+
+// next is closed at the next tell.
+func (b *broadcast) next() <-chan struct{} {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.ch == nil {
+		b.ch = make(chan struct{})
+	}
+	return b.ch
+}
+
+func (b *broadcast) tell() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.ch != nil {
+		close(b.ch)
+		b.ch = nil
+	}
+}
+
+// within waits until cond holds, and reports whether it did before limit was over
+// or ctx ended. It asks cond again at each news and at no other time, so whatever
+// makes cond hold tells news after it.
+func (b *broadcast) within(ctx context.Context, limit time.Duration, cond func() bool) bool {
+	over := time.After(limit)
+	for {
+		next := b.next() // before cond looks: a change after its look is not missed
+		if cond() {
+			return true
+		}
+		select {
+		case <-next:
+		case <-ctx.Done():
+			return false
+		case <-over:
+			return false
+		}
+	}
+}
+
+// until is within that ends the test when cond never held.
+func (b *broadcast) until(t *testing.T, limit time.Duration, what string, cond func() bool) {
+	t.Helper()
+	if !b.within(context.Background(), limit, cond) {
+		t.Fatalf("still not so after %s: %s", limit, what)
+	}
 }
 
 // newRun is a run of a flow pinned to version 1, keyed when key is not "".

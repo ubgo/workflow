@@ -12,7 +12,7 @@ import (
 )
 
 // call is a Run function that counts itself running under its run's limit
-// key while it runs, and now and then stalls past the lease: it stops
+// key while it runs, and now and then stalls past the lease it began under: it stops
 // counting when the fenced pass's ctx ends, as the call's work would stop,
 // but returns late anyway, as a call that ignores its ctx does.
 func (iw *invWorld) call(wctx workflow.Ctx, key string, n int) func(context.Context) (string, error) {
@@ -20,7 +20,7 @@ func (iw *invWorld) call(wctx workflow.Ctx, key string, n int) func(context.Cont
 	return func(ctx context.Context) (string, error) {
 		iw.mu.Lock()
 		stall := iw.rnd.Intn(50) == 0
-		pause := time.Duration(iw.rnd.Intn(4)) * time.Millisecond
+		lasts := iw.rnd.Intn(4) // events
 		iw.mu.Unlock()
 		if key != "" {
 			iw.enter(ctx, key, run, n)
@@ -45,9 +45,12 @@ func (iw *invWorld) call(wctx workflow.Ctx, key string, n int) func(context.Cont
 			iw.mu.Lock()
 			iw.stalls++
 			iw.mu.Unlock()
-			pause = invStall
+			if !iw.be.outlast(iw.round, ctx, run) {
+				iw.failf("a stalled call of run %s saw neither its lease renewed nor the run go on without it", run)
+			}
+		} else {
+			iw.be.events(iw.round, lasts)
 		}
-		time.Sleep(pause) // work that takes time: a stall outlives a lease that runs out on the real clock
 		leave()
 		close(left)
 		invSeq.Lock()
