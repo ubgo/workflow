@@ -170,56 +170,75 @@ func (rc *Reconciler) handlePage(ctx context.Context, rows []backend.RunRow, rea
 	for _, row := range rows {
 		rep.Runs++
 		h, known := heads[row.ID]
-		// a run the history does not hold, or holds ended (prune drops it),
-		// is not copied once past the retention; any other row is, so the
-		// prune that keeps rows not ended can drop it once it ended
-		if rc.retain != nil && (!known || h.Status.Ended()) {
-			if _, drop := rc.retain.Due(Run{Flow: row.Flow, Status: row.Status, Ended: row.Ended}, readAt); drop {
-				rep.Expired++
-				continue // past the history's retention: it would be pruned at once
-			}
+		if rc.expired(row, h, known, readAt) {
+			rep.Expired++
+			continue
 		}
+		var out outcome
+		var landed *int // what counts a write of this kind that landed
 		switch {
 		case row.Status.Stopped() && (!known || h.Synced != rc.fingerprint(row)):
-			n, err := rc.copyRun(ctx, row, readAt)
-			if err != nil {
-				rep.Failed++
-				errs = append(errs, fmt.Errorf("recorder: copy %s: %w", row.ID, err))
-				continue
-			}
-			rep.Calls += n
-			fp := rc.fingerprint(row)
-			ok, err := rc.landed(ctx, row.ID, func(h Head) bool { return h.Synced == fp })
-			if err != nil {
-				rep.Failed++
-				errs = append(errs, fmt.Errorf("recorder: copy %s: %w", row.ID, err))
-				continue
-			}
-			if ok {
-				rep.Copied++
-			} else {
-				rep.Lost++
-			}
+			out, err = rc.copyStopped(ctx, row, readAt)
+			landed = &rep.Copied
 		case !row.Status.Stopped() && (!known || !inStep(h, row)):
-			if err := rc.rec.store.PutRun(ctx, rc.rowRun(row, readAt)); err != nil {
-				rep.Failed++
-				errs = append(errs, fmt.Errorf("recorder: update %s: %w", row.ID, err))
-				continue
-			}
-			ok, err := rc.landed(ctx, row.ID, func(h Head) bool { return inStep(h, row) })
-			if err != nil {
-				rep.Failed++
-				errs = append(errs, fmt.Errorf("recorder: update %s: %w", row.ID, err))
-				continue
-			}
-			if ok {
-				rep.Updated++
-			} else {
-				rep.Lost++
-			}
+			out, err = rc.updateLive(ctx, row, readAt)
+			landed = &rep.Updated
+		default:
+			continue
+		}
+		rep.Calls += out.calls
+		switch {
+		case err != nil:
+			rep.Failed++
+			errs = append(errs, err)
+		case out.landed:
+			*landed++
+		default:
+			rep.Lost++
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// expired reports whether a run is past the history's retention and would be
+// pruned at once. It is asked only of a run the history does not hold, or
+// holds as ended (prune drops it): any other row is written, so that the
+// prune, which keeps rows not ended, can drop it once it ended.
+func (rc *Reconciler) expired(row backend.RunRow, h Head, known bool, readAt time.Time) bool {
+	if rc.retain == nil || known && !h.Status.Ended() {
+		return false
+	}
+	_, drop := rc.retain.Due(Run{Flow: row.Flow, Status: row.Status, Ended: row.Ended}, readAt)
+	return drop
+}
+
+// outcome is what became of one run in a pass.
+type outcome struct {
+	calls  int  // the calls of a copy that was written, also when it could not be looked at after
+	landed bool // the history holds what was written; false: a newer copy kept it out
+}
+
+// copyStopped copies a run that stopped, in full.
+func (rc *Reconciler) copyStopped(ctx context.Context, row backend.RunRow, readAt time.Time) (out outcome, err error) {
+	if out.calls, err = rc.copyRun(ctx, row, readAt); err == nil {
+		synced := rc.fingerprint(row)
+		out.landed, err = rc.landed(ctx, row.ID, func(h Head) bool { return h.Synced == synced })
+	}
+	if err != nil {
+		err = fmt.Errorf("recorder: copy %s: %w", row.ID, err)
+	}
+	return out, err
+}
+
+// updateLive takes the state of a run still going from the engine's row.
+func (rc *Reconciler) updateLive(ctx context.Context, row backend.RunRow, readAt time.Time) (out outcome, err error) {
+	if err = rc.rec.store.PutRun(ctx, rc.rowRun(row, readAt)); err == nil {
+		out.landed, err = rc.landed(ctx, row.ID, func(h Head) bool { return inStep(h, row) })
+	}
+	if err != nil {
+		err = fmt.Errorf("recorder: update %s: %w", row.ID, err)
+	}
+	return out, err
 }
 
 // landed reports whether the run's row holds what want looks for, after a
