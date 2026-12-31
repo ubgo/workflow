@@ -12,22 +12,25 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
-// slowCreate is a backend that takes perChild for each child, and as a store with
-// row locks does, lets no renewal through while it writes. before, when not nil, is called
+// slowCreate is a backend that, as a store with row locks does, lets no renewal
+// through while it writes children. writes, when not nil, is what goes on
+// meanwhile, and refuses the Create with an error. before, when not nil, is called
 // at each Create of children, from 1, and refuses it with an error.
 type slowCreate struct {
 	*Backend
-	row      sync.Mutex // the parent's
-	perChild time.Duration
-	creates  atomic.Int64
-	before   func(nth int64) error
-	taken    atomic.Bool                          // the renewals find another worker on the run
-	during   func(ctx context.Context, nth int64) // called with the ctx of each such Create, which then goes through
+	row     sync.Mutex // the parent's
+	writes  func(ctx context.Context, children int) error
+	creates atomic.Int64
+	renewed toldCount
+	before  func(nth int64) error
+	taken   atomic.Bool                          // the renewals find another worker on the run
+	during  func(ctx context.Context, nth int64) // called with the ctx of each such Create, which then goes through
 }
 
 func (b *slowCreate) Create(ctx context.Context, runs ...backend.NewRun) ([]backend.Created, error) {
@@ -49,10 +52,10 @@ func (b *slowCreate) Create(ctx context.Context, runs ...backend.NewRun) ([]back
 	}
 	b.row.Lock()
 	defer b.row.Unlock()
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case <-time.After(time.Duration(len(runs)) * b.perChild):
+	if b.writes != nil {
+		if err := b.writes(ctx, len(runs)); err != nil {
+			return nil, err
+		}
 	}
 	return b.Backend.Create(ctx, runs...)
 }
@@ -60,6 +63,7 @@ func (b *slowCreate) Create(ctx context.Context, runs ...backend.NewRun) ([]back
 func (b *slowCreate) Renew(ctx context.Context, run workflow.RunID, l journal.Lease, d time.Duration) (bool, error) {
 	b.row.Lock()
 	defer b.row.Unlock()
+	defer b.renewed.Add(1)
 	if b.taken.Load() {
 		return false, journal.ErrLeaseLost
 	}
@@ -83,15 +87,47 @@ func fanOut(ran *atomic.Int64) (parent, child workflow.Flow[int, int]) {
 	}), child
 }
 
+// armed is a clock that counts the timers set for d.
+type armed struct {
+	*fakeClock
+	d   time.Duration
+	set toldCount
+}
+
+func (c *armed) NewTimer(d time.Duration) clock.Timer {
+	t := c.fakeClock.NewTimer(d)
+	if d == c.d {
+		c.set.Add(1)
+	}
+	return t
+}
+
 // The start of a group may take longer than the lease: the pass renews it
 // meanwhile, and starts every child. In one Create it would be cut off after a
 // lease, and never get further than that.
 func TestAGroupStartsLongerThanALease(t *testing.T) {
-	const lease, n = 3 * time.Second, 1500
-	r := newRig(t, engine.Lease(lease))
-	be := &slowCreate{Backend: r.be, perChild: 2 * lease / n}
+	const lease, n = 30 * time.Second, 1500
+	r := newFakeRig(t)
+	clk := &armed{fakeClock: r.fk, d: lease / 3} // the parent's keeper, which waits that long for each renewal
+	be := &slowCreate{Backend: r.be}
+	due := r.fk.Now().Add(lease / 3) // the parent's next renewal
+	be.writes = func(_ context.Context, children int) error {
+		r.fk.Advance(time.Duration(children) * 2 * lease / n)
+		return nil
+	}
+	renewals := int64(0)
+	be.before = func(int64) error { // a renewal that came due during a Create gets its turn before the next one
+		if now := r.fk.Now(); !now.Before(due) {
+			renewals++
+			due = now.Add(lease / 3)
+		}
+		if !within(r.ctx, waitMax, func() bool { return be.renewed.Load() >= renewals && clk.set.Load() > renewals }) {
+			return errors.New("the lease was not renewed")
+		}
+		return nil
+	}
 	var left []journal.PassLeft
-	eng := engine.New(be, engine.Poll(10*time.Millisecond), logTo(r.log), engine.Lease(lease), engine.GiveBackDelay(time.Millisecond),
+	eng := engine.New(be, engine.Clock(clk), engine.Poll(time.Hour), logTo(r.log), engine.Lease(lease), engine.GiveBackDelay(time.Millisecond),
 		engine.Observe(func(o journal.Observed) {
 			if o.Flow == "fan" && o.Left != "" {
 				left = append(left, o.Left)
@@ -99,11 +135,13 @@ func TestAGroupStartsLongerThanALease(t *testing.T) {
 		}))
 	var ran atomic.Int64
 	parent, child := fanOut(&ran)
-	r.worker(eng, []workflow.Definition{parent, child}, engine.Slots(4))
+	r.worker(eng, []workflow.Definition{parent})
 	h, err := parent.Start(r.ctx, eng, n)
 	if err != nil {
 		t.Fatal(err)
 	}
+	r.eventually("the parent waits for its children", func() bool { return r.status(h.Ref()) == journal.RunWaiting })
+	r.worker(eng, []workflow.Definition{child}, engine.Slots(4))
 	if got, err := h.Result(r.ctx); err != nil || got != n {
 		t.Fatalf("the parent saw %d of %d children done, %v; its passes ended: %v; log:\n%s", got, n, err, left, r.log)
 	}
@@ -383,7 +421,7 @@ func TestAStoppedPassStartsNoFurtherPart(t *testing.T) {
 func TestAPartLongerThanTheLeaseIsLogged(t *testing.T) {
 	const lease = time.Second
 	r := newRig(t)
-	be := &slowCreate{Backend: r.be, perChild: 2 * lease / 100}
+	be := &slowCreate{Backend: r.be, writes: func(ctx context.Context, _ int) error { <-ctx.Done(); return ctx.Err() }}
 	eng := engine.New(be, engine.Poll(10*time.Millisecond), logTo(r.log), engine.Lease(lease))
 	var ran atomic.Int64
 	parent, _ := fanOut(&ran)
