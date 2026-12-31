@@ -66,7 +66,7 @@ func (b *Backend) pruneSome(ctx context.Context, before time.Time, n int, within
 	if slow != s.first { // the ones before it took some of the time
 		s = &pruneStep{before: before, n: 1, alone: slow, within: within}
 		if cut, err = b.pruneOneStep(ctx, s); !cut {
-			return s.pruned, s.pruned > 0 || s.marked, err
+			return s.pruned, true, err // also when another write holds it now: those beside it are still there
 		}
 	}
 	b.s.log.LogAttrs(ctx, slog.LevelWarn, "sqlstore: a run is too large to prune in the time of a call and stays for now; prune with more time to delete it",

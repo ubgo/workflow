@@ -27,6 +27,7 @@ func TestStoredTimesComeFromTheTransaction(t *testing.T) {
 		"exec":         "how long a statement took, for its error; a duration",
 		"Claim":        "how long this claim has taken so far, a duration",
 		"halfUsed":     "how much of its caller's time a read has used, a duration",
+		"pruneRuns":    "how long this step of a prune has taken so far, a duration",
 		"finishOthers": "the time a read asks by; the write judges by the transaction's",
 		"lastWrite":    "how long ago this process last wrote a node's row, to throttle the next write; a duration",
 		"warnUnread":   "when this process last logged a row it cannot read, to log it no more often; kept in memory, never stored",
