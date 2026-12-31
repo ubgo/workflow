@@ -1,6 +1,7 @@
 package memory_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/ubgo/workflow/clock"
@@ -27,6 +28,18 @@ func TestBackendConformanceWithGroupEnds(t *testing.T) {
 	backendtest.Suite(t, backendtest.Harness{New: func(t *testing.T, c clock.Clock) backend.Backend {
 		return memory.New(memory.WithClock(c), memory.WithGroupEnds())
 	}})
+}
+
+// A caller that changes the list of features changes its own.
+func TestFeaturesAreTheCallersOwn(t *testing.T) {
+	want := journal.Features{journal.Schedules, journal.ScheduleZones, journal.InstantWake, journal.RunHistory}
+	memory.Features()[0] = journal.Durable
+	memory.New().Features()[1] = journal.Durable
+	for name, got := range map[string]journal.Features{"Features": memory.Features(), "Backend.Features": memory.New().Features()} {
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: %s, want %s", name, got, want)
+		}
+	}
 }
 
 // onMemory runs the suites on the journal store a memory Backend wraps.

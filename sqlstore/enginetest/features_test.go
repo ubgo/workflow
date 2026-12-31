@@ -34,8 +34,9 @@ func TestFeatures(t *testing.T) {
 				t.Errorf("with a listener %v: features %s, want %s", heard, got, want)
 			}
 		}
-		if !slices.Equal(sqlstore.Features, all) {
-			t.Errorf("sqlstore.Features = %s, want %s", sqlstore.Features, all)
+		sqlstore.Features()[0] = journal.InstantWake // a caller's own list
+		if got := sqlstore.Features(); !slices.Equal(got, all) {
+			t.Errorf("sqlstore.Features() = %s, want %s", got, all)
 		}
 	})
 }
