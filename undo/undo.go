@@ -92,9 +92,9 @@ func (s skipOption) undoOpt(c *settings) {
 // A reset renames calls (the one it moves becomes "a1/charge#0", and the call run
 // again takes "charge#0"), so take names from Plan or from the latest refusal, never
 // from one before a reset. When both calls went out under one key they are one
-// effect, and either name settles it. "g<n>" names a whole generation that was
-// pruned, and "~body" a body that worked outside any saved call ("pay#0/~body" for a
-// child's).
+// effect, and either name settles it, also that of a call that was refused.
+// "g<n>" names a whole generation that was pruned, and "~body" a body that worked
+// outside any saved call ("pay#0/~body" for a child's).
 //
 // A name that the run does not have is refused with workflow.ErrMisuse, before
 // anything is undone: the effect that was meant would be given back a second time.
