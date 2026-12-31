@@ -13,6 +13,7 @@ import (
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
+	"github.com/ubgo/workflow/undo"
 )
 
 // giveUp cancels the old failed run and leaves the new one to a person.
@@ -47,6 +48,32 @@ func TestGiveUp(t *testing.T) {
 		if in, err := runs[i].Info(ctx); err != nil || in.Status != want {
 			t.Errorf("run %d is %s, %v, want %s", i, in.Status, err, want)
 		}
+	}
+}
+
+// giveUp leaves a failed undo to a person: once cancelled it is never made again, and
+// what it had to give back would stay as it is.
+func TestGiveUpLeavesAFailedUndo(t *testing.T) {
+	ctx, clk := t.Context(), clock.NewFake(monday)
+	eng := engine.New(memory.New(memory.WithClock(clk)), engine.Clock(clk), engine.Logger(nil))
+	fails := func(workflow.Ctx, int) (int, error) { return 0, errors.New("no") }
+	order, giveBack := workflow.Define("order", fails), workflow.Define(undo.FlowName, fails)
+	worker := eng.Worker()
+	if err := worker.Register(order, giveBack); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan error, 1)
+	go func() { ended <- worker.Start(context.WithoutCancel(ctx)) }()
+	_, err := order.Start(ctx, eng, 1)
+	left, err2 := giveBack.Start(ctx, eng, 1)
+	if err := errors.Join(err, err2, worker.Idle(ctx), worker.Drain(ctx), <-ended); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := giveUp(ctx, eng, monday.Add(time.Hour)); n != 1 || err != nil {
+		t.Fatalf("it gave up %d runs, %v; want the order alone", n, err)
+	}
+	if in, err := left.Info(ctx); err != nil || in.Status != workflow.StatusFailed {
+		t.Fatalf("the undo is %s, %v; want it failed still", in.Status, err)
 	}
 }
 

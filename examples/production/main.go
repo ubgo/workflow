@@ -30,6 +30,7 @@ import (
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/sqlstore"
+	"github.com/ubgo/workflow/undo"
 	_ "modernc.org/sqlite" // registers the driver "sqlite"
 )
 
@@ -162,7 +163,8 @@ func serve(ctx context.Context, worker *engine.Worker) error {
 // snippet:giveup
 // giveUp cancels the failed runs that were started before t and that nobody
 // has repaired. Retention deletes them later, like every cancelled run. A run that
-// cannot be read stops no other: the error names it at the end.
+// cannot be read stops no other: the error names it at the end. It leaves a failed undo
+// alone: call undo again for it, for a cancelled one is never made again.
 func giveUp(ctx context.Context, eng *engine.Engine, t time.Time) (n int, err error) {
 	var unread error
 	q := backend.RunQuery{Statuses: []workflow.RunStatus{workflow.StatusFailed}, Limit: 200}
@@ -174,7 +176,7 @@ func giveUp(ctx context.Context, eng *engine.Engine, t time.Time) (n int, err er
 			return n, err
 		}
 		for _, r := range page.Runs {
-			if !r.Created.Before(t) {
+			if !r.Created.Before(t) || r.Flow == undo.FlowName {
 				continue
 			}
 			err := eng.Cancel(ctx, workflow.RunRef{ID: r.ID})

@@ -108,7 +108,7 @@ A run that waits or sleeps holds no lease, no slot and no connection. A million 
 
 A finished run stays for ever, unless you set [`Retention`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Retention). With 30 days, as above, the workers delete what ended more than a month ago, in small portions every few minutes. While more is left they go on after ten seconds, so no worker deletes more than 1,000 runs a second. That is the bound, not a measurement: a slow database does less. A worker that stays behind for five minutes writes `the prune is behind` to the log: start more workers. Of a run that lives on with `ContinueAsNew` they delete the [old generations](../concepts/waiting.md#runs-that-live-for-months), of 500 such runs every five minutes for each worker. With many thousands of them, call [`Engine.Prune`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Prune) with a larger number once a night.
 
-- Only `done` and `cancelled` runs are deleted. A `failed` or `changed` one waits for a person, however old it is. If nobody will come for the old ones, cancel them once a night, for example with the function below.
+- Only `done` and `cancelled` runs are deleted. A `failed` or `changed` one waits for a person, however old it is. If nobody will come for the old ones, cancel them once a night, for example with the function below. It leaves a failed undo alone: call `undo` again for it, for a cancelled one is never made again.
 - A child stays as long as its parent. Of a parent that lives on with `ContinueAsNew`, the children of an old generation go with it. And an [undo](../libraries/undo.md) stays as long as the run it gave something back for.
 - A key kept with [`KeepKey`](https://pkg.go.dev/github.com/ubgo/workflow#KeepKey) is remembered for 90 days after the run ended, also when the run is gone. [`KeptKeys`](https://pkg.go.dev/github.com/ubgo/workflow/engine#KeptKeys) changes that. If a payment must never be started twice, not even after a year, keep that fact in your own table. With an encrypting codec, keep an old hash key for as long as well.
 - What people should still see after a month belongs in your own tables too. A flow can write it as its last call.
@@ -117,7 +117,8 @@ A finished run stays for ever, unless you set [`Retention`](https://pkg.go.dev/g
 ```go
 // giveUp cancels the failed runs that were started before t and that nobody
 // has repaired. Retention deletes them later, like every cancelled run. A run that
-// cannot be read stops no other: the error names it at the end.
+// cannot be read stops no other: the error names it at the end. It leaves a failed undo
+// alone: call undo again for it, for a cancelled one is never made again.
 func giveUp(ctx context.Context, eng *engine.Engine, t time.Time) (n int, err error) {
 	var unread error
 	q := backend.RunQuery{Statuses: []workflow.RunStatus{workflow.StatusFailed}, Limit: 200}
@@ -129,7 +130,7 @@ func giveUp(ctx context.Context, eng *engine.Engine, t time.Time) (n int, err er
 			return n, err
 		}
 		for _, r := range page.Runs {
-			if !r.Created.Before(t) {
+			if !r.Created.Before(t) || r.Flow == undo.FlowName {
 				continue
 			}
 			err := eng.Cancel(ctx, workflow.RunRef{ID: r.ID})
