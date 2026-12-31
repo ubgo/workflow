@@ -26,7 +26,7 @@ var docsOpen = map[string]docs{
 	"bench":                        {history: 5},
 	"cli":                          {noExample: true, unsaid: 4},
 	"clock":                        {noFile: true, noExample: true, history: 1},
-	"codec":                        {noFile: true, noExample: true, unsaid: 2},
+	"codec":                        {unsaid: 2},
 	"cron":                         {noFile: true, noExample: true, unsaid: 2},
 	"cron/tzdata":                  {noFile: true, noExample: true},
 	"engine":                       {noExample: true, unsaid: 2, history: 30},

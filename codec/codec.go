@@ -1,13 +1,3 @@
-// Package codec holds the codec that encrypts what a host saves: inputs,
-// outputs, signals and events. A host is given one; a flow never sees it.
-//
-//	c, err := codec.Encrypted(codec.JSON(), codec.Keys{Seal: seal, Hash: hash})
-//
-// To rotate a key, first deploy the new one in second place on every host, then
-// move it to the front. A retired key stays in the list for as long as
-// something sealed or hashed under it may still be read, saved histories
-// included: the library cannot know when that is over. One seal key is good for
-// 2^32 payloads; replace it well before.
 package codec
 
 import (

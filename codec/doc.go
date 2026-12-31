@@ -1,0 +1,43 @@
+// Package codec encrypts what a store keeps of a run: its input and output, the
+// results of its calls, its signals, events and progress.
+//
+// A codec turns a value into the bytes that are saved, and back. A host uses
+// [JSON] when it is given none, so an app that may keep its data in plain text
+// needs nothing from here. When a name or an address must not be readable in
+// the database or in a backup, wrap that codec with [Encrypted]:
+//
+//	c, err := codec.Encrypted(codec.JSON(), codec.Keys{Seal: sealKeys, Hash: hashKeys})
+//
+// and give it to the host: to an engine with engine.Codec(c), to a store for
+// RunInline with journal.WithCodec(store, c). The flows do not change.
+//
+// # What stays readable
+//
+// Error texts and registered error values are saved as they are. So are the
+// names of flows, actions, signals and calls, run ids and run keys, labels,
+// times and statuses: a store finds runs by them. Never build a run key from an
+// email address, and keep personal data out of errors.
+//
+// Encryption is not for passwords and tokens either: give their type a
+// WorkflowSecret method, and the library refuses to save them with any codec.
+//
+// # The two kinds of keys
+//
+// A seal key encrypts, with AES-256-GCM. A hash key makes the hashes by which
+// two inputs are compared, with HMAC-SHA-256, so that nobody with a copy of the
+// store can test a guess. The first key of each list is in use, and the others
+// only read what they wrote. Each payload names its key.
+//
+// To change a key, first add the new one in second place on every host. Then
+// move it to the front. Keep the old key for as long as a saved run that used
+// it may be read: the payloads are not encrypted again, and the library cannot
+// know when that is over. A seal key is good for 2^32 payloads.
+//
+// # What goes wrong
+//
+// [Encrypted] refuses a key of the wrong size, an id used twice, and one secret
+// used for both kinds, with workflow.ErrMisuse. A host that lacks a key gets a
+// *journal.MissingKeyError that names it. The run is not harmed: an engine
+// gives it back for a host that has the key, and RunInline returns the error. A
+// payload that was changed, or copied into another run, does not open.
+package codec
