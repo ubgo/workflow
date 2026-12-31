@@ -74,6 +74,7 @@ func TestUndoFollowsWhatAWordSpeaksFor(t *testing.T) {
 	for name, c := range map[string]struct {
 		refund string // what became of the order's compensation of pay; "" for none
 		set    func(x *tree)
+		called time.Time // when pay called card; zero: nobody saved it
 		undone []string
 		keys   []string // what a refusal with ErrNotCovered names
 		misuse string   // part of a refusal with ErrMisuse
@@ -297,10 +298,11 @@ func TestUndoFollowsWhatAWordSpeaksFor(t *testing.T) {
 		"a grandchild that was called after the refund": {
 			refund: "done",
 			set: func(x *tree) {
-				x.pay.Records[0].Started, x.pay.LastPass = noon.Add(time.Second), noon.Add(time.Minute)
+				x.pay.LastPass = noon.Add(time.Minute)
 				x.card.Records = append(x.card.Records, did("card", "charge", "done", 1))
 				x.card.LastPass = noon.Add(30 * time.Second)
 			},
+			called: noon.Add(time.Second),
 			undone: []string{"pay#0/card#0/charge#0"},
 		},
 		"a child that ended done, and could not give one of two back itself": { // its result may have named that one
@@ -388,6 +390,7 @@ func TestUndoFollowsWhatAWordSpeaksFor(t *testing.T) {
 			x := tree{ended("order"), ended("pay"), ended("card")}
 			c.set(&x)
 			calls(&x.pay, "card", &x.card, 9)
+			x.pay.Records[len(x.pay.Records)-1].Started = c.called
 			calls(&x.order, "pay", &x.pay, 9)
 			if c.refund != "" {
 				r := giveBack("order", "pay", c.refund, 10)
