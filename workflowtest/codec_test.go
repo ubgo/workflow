@@ -71,7 +71,7 @@ func TestAFinishedCallIsSavedBeforeAGiveBack(t *testing.T) {
 			case i.Key == "sms#0" && i.Payload == journal.PayloadOutput:
 				close(sealing)
 				<-refused
-				outlast() // a slow key service, longer than the grace
+				outlast(grace) // a slow key service, longer than the grace
 			case i.Key == "x#0":
 				return keysDown{}
 			}
@@ -279,10 +279,10 @@ func TestSecretInAnErrorType(t *testing.T) {
 	})
 }
 
-// outlast returns once two passes with the suite's grace, stopped now, have
-// waited it out and given their branch up: a pass stopped before has had its
-// whole grace by then too.
-func outlast() {
+// outlast returns once two passes with the grace d, stopped now, have waited it
+// out and given their branch up: a pass stopped before has had that long by
+// then too.
+func outlast(d time.Duration) {
 	never := make(chan struct{})
 	defer close(never)
 	for range 2 {
@@ -291,7 +291,7 @@ func outlast() {
 			workflow.Go(ctx, func(workflow.Ctx) (int, error) { <-never; return 0, nil })
 			stop()
 			return 0, nil
-		}), 0, workflow.Grace(grace))
+		}), 0, workflow.Grace(d))
 	}
 }
 
@@ -301,7 +301,7 @@ type slowSMS struct{ s *suite }
 func (slowSMS) Name() string { return "sms" }
 func (a slowSMS) Run(ctx context.Context, in string) (string, error) {
 	out, err := a.s.world.call(ctx, "sms", in, false)
-	outlast() // longer than the grace
+	outlast(grace) // longer than the grace
 	return out, err
 }
 
@@ -310,7 +310,11 @@ func startsLate(t *testing.T, stop bool) {
 	onMemory(t, func(s *suite) {
 		out, reached, ended := true, make(chan struct{}), make(chan struct{})
 		c := &hookedCodec{Codec: testCodec(t, "k1")}
-		slow := func() { close(reached); <-ended }
+		slow := func() {
+			close(reached)
+			<-ended
+			outlast(grace / 10) // by now the pass has looked for calls in flight, found none, and waits out its grace
+		}
 		c.seal = func(i workflow.CodecInfo) error {
 			switch {
 			case !out:

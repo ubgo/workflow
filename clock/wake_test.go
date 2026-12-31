@@ -62,21 +62,41 @@ func TestWakeCheckedFiresByWallClock(t *testing.T) {
 
 func TestWakeCheckedStop(t *testing.T) {
 	fake := clock.NewFake(time.Date(2026, 11, 20, 22, 0, 0, 0, time.UTC))
-	tm := clock.WakeChecked(fake, time.Minute).NewTimer(time.Hour)
+	stopped := make(chan struct{})
+	tm := clock.WakeChecked(tellsStop{fake, stopped}, time.Minute).NewTimer(time.Hour)
 	blockUntil(t, fake, 1)
 	if !tm.Stop() {
 		t.Fatal("Stop of a pending timer reported false")
 	}
 	fake.Advance(2 * time.Hour)
-	// A timer made after it, for longer, has fired: the stopped one had its time.
-	later := clock.WakeChecked(fake, time.Minute).NewTimer(0)
-	<-later.C()
+	select {
+	case <-stopped: // the timer below it, which is all that could still wake it
+	case <-time.After(10 * time.Second):
+		t.Fatal("Stop left the timer below running")
+	}
 	select {
 	case <-tm.C():
 		t.Fatal("a stopped timer fired")
 	default:
 	}
 }
+
+// tellsStop is a fake clock that says when a timer of it is stopped.
+type tellsStop struct {
+	*clock.Fake
+	stopped chan struct{}
+}
+
+func (c tellsStop) NewTimer(d time.Duration) clock.Timer {
+	return toldTimer{c.Fake.NewTimer(d), c.stopped}
+}
+
+type toldTimer struct {
+	clock.Timer
+	stopped chan struct{}
+}
+
+func (t toldTimer) Stop() bool { defer close(t.stopped); return t.Timer.Stop() }
 
 func blockUntil(t *testing.T, f *clock.Fake, n int) {
 	t.Helper()

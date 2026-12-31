@@ -131,10 +131,13 @@ func TestACleanStopFinishesTheCall(t *testing.T) {
 	quick := workflow.Define("quick", func(_ workflow.Ctx, in string) (string, error) { return in, nil })
 	other, free := worker(t, memory.New(), quick)
 	idle := make(chan error, 1)
-	go func() { idle <- serve(ctx, free) }()
+	later, stopLater := context.WithCancel(t.Context())
+	defer stopLater()
+	go func() { idle <- serve(later, free) }()
 	must[string](t)(must[workflow.Handle[string]](t)(quick.Start(t.Context(), other, "x")).Result(t.Context()))
 	stop()
-	<-idle // a worker with nothing to do has made the whole of the same stop
+	stopLater()
+	<-idle // a worker with nothing to do, stopped after it, has made the whole of its stop
 	select {
 	case err := <-ended:
 		t.Fatal("it did not wait for the call:", err)
