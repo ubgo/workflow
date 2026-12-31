@@ -177,8 +177,18 @@ func (o *Outbox) NewRelay(host workflow.Host, routes []Route, opts ...RelayOptio
 	if host == nil || len(routes) == 0 {
 		return nil, fmt.Errorf("%w: NewRelay needs a host and at least one route", ErrInvalid)
 	}
-	r := &Relay{o: o, host: host, routes: map[string]Route{}, poll: defaultPoll, batch: defaultBatch, lease: defaultLease,
-		timeout: defaultStartTimeout, initial: defaultBackoffInitial, max: defaultBackoffMax, wake: make(chan struct{})}
+	r := &Relay{
+		o:       o,
+		host:    host,
+		routes:  map[string]Route{},
+		poll:    defaultPoll,
+		batch:   defaultBatch,
+		lease:   defaultLease,
+		timeout: defaultStartTimeout,
+		initial: defaultBackoffInitial,
+		max:     defaultBackoffMax,
+		wake:    make(chan struct{}),
+	}
 	for _, rt := range routes {
 		if rt.start == nil {
 			return nil, fmt.Errorf("%w: a route not made by outbox.Target", ErrInvalid)

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/ubgo/sqlb"
@@ -65,7 +66,8 @@ func (o *Outbox) ListDead(ctx context.Context, q DeadQuery) ([]DeadEntry, error)
 	}
 	if q.After != "" {
 		var seq int64
-		err := sqlb.One(o.base.Whole(ctx), o.db, sqlb.NewQuery(o.base.SQL("SELECT seq FROM {outboxes} WHERE id = ? AND status = ?"), []any{q.After, statusDead}, []any{&seq}))
+		find := o.base.SQL("SELECT seq FROM {outboxes} WHERE id = ? AND status = ?")
+		err := sqlb.One(o.base.Whole(ctx), o.db, sqlb.NewQuery(find, []any{q.After, statusDead}, []any{&seq}))
 		if errors.Is(err, sqlb.ErrNoRows) {
 			return nil, fmt.Errorf("%w: dead entry %q", workflow.ErrNotFound, q.After)
 		}
@@ -76,11 +78,11 @@ func (o *Outbox) ListDead(ctx context.Context, q DeadQuery) ([]DeadEntry, error)
 		args = append(args, seq)
 	}
 	args = append(args, limit)
+	page := o.base.SQL("SELECT " + entryCols + ", last_err FROM {outboxes} WHERE " + where + " ORDER BY seq LIMIT ?")
 	var out []DeadEntry
 	var e entry
 	var lastErr sql.NullString
-	err := sqlb.Each(o.base.Whole(ctx), o.db, sqlb.NewQuery(o.base.SQL("SELECT "+entryCols+", last_err FROM {outboxes} WHERE "+where+" ORDER BY seq LIMIT ?"),
-		args, append(e.targets(), &lastErr)), func() error {
+	err := sqlb.Each(o.base.Whole(ctx), o.db, sqlb.NewQuery(page, args, append(e.targets(), &lastErr)), func() error {
 		out = append(out, e.dead(e.attempts, lastErr.String))
 		return nil
 	})
@@ -95,9 +97,12 @@ func (o *Outbox) ListDead(ctx context.Context, q DeadQuery) ([]DeadEntry, error)
 // run's key is the same as before. An id that names no dead entry returns
 // workflow.ErrNotFound.
 func (o *Outbox) Requeue(ctx context.Context, id string) error {
-	nowSQL, nowArgs := o.nowSQL() // due at once by the database's clock (or WithClock's)
-	args := append(append([]any{statusPending}, nowArgs...), id, statusDead)
-	res, err := o.db.ExecContext(o.base.Whole(ctx), o.base.SQL("UPDATE {outboxes} SET status = ?, attempts = 0, due = "+nowSQL+", lease_token = NULL, lease_until = 0 WHERE id = ? AND status = ?"), args...)
+	now, nowArgs := o.nowSQL() // due at once by the database's clock (or WithClock's)
+	args := slices.Concat([]any{statusPending}, nowArgs, []any{id, statusDead})
+	res, err := o.db.ExecContext(o.base.Whole(ctx), o.base.SQL(`
+		UPDATE {outboxes}
+		SET status = ?, attempts = 0, due = `+now+`, lease_token = NULL, lease_until = 0
+		WHERE id = ? AND status = ?`), args...)
 	if err != nil {
 		return fmt.Errorf("outbox: requeue %q: %w", id, err)
 	}

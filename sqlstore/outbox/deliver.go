@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/ubgo/sqlb"
@@ -20,8 +21,14 @@ import (
 // relays pass over each other; SQLite has one writer, so the conditional
 // UPDATE alone is enough.
 func (o *Outbox) claimSQL() string {
-	return o.base.SQL("UPDATE {outboxes} SET lease_token = ?, lease_until = ? WHERE id IN (SELECT id FROM {outboxes} " +
-		"WHERE status = ? AND flow = ? AND due <= ? AND lease_until < ? ORDER BY due, seq LIMIT ?" + o.base.SkipLocked() + ")")
+	return o.base.SQL(`
+		UPDATE {outboxes}
+		SET lease_token = ?, lease_until = ?
+		WHERE id IN (
+			SELECT id FROM {outboxes}
+			WHERE status = ? AND flow = ? AND due <= ? AND lease_until < ?
+			ORDER BY due, seq
+			LIMIT ?` + o.base.SkipLocked() + `)`)
 }
 
 // claim leases up to a batch of due entries to this relay and reads them.
@@ -41,7 +48,9 @@ func (r *Relay) claim(ctx context.Context) ([]*entry, string, error) {
 	left := int64(r.batch)
 	for i := 0; i < len(r.flows) && left > 0; i++ {
 		flow := r.flows[(first+i)%len(r.flows)]
-		res, err := o.db.ExecContext(o.base.Whole(ctx), o.claimSQL(), token, until, statusPending, flow, now, now, left)
+		res, err := o.db.ExecContext(o.base.Whole(ctx), o.claimSQL(),
+			token, until, // SET
+			statusPending, flow, now, now, left)
 		if err != nil {
 			return nil, "", fmt.Errorf("outbox: claim: %w", err)
 		}
@@ -56,8 +65,12 @@ func (r *Relay) claim(ctx context.Context) ([]*entry, string, error) {
 	}
 	var out []*entry
 	var e entry
-	err = sqlb.Each(o.base.Whole(ctx), o.db, sqlb.NewQuery(o.base.SQL("SELECT "+entryCols+" FROM {outboxes} WHERE lease_token = ? ORDER BY due, seq"), []any{token}, e.targets()),
-		func() error { cp := e; out = append(out, &cp); return nil })
+	q := o.base.SQL("SELECT " + entryCols + " FROM {outboxes} WHERE lease_token = ? ORDER BY due, seq")
+	err = sqlb.Each(o.base.Whole(ctx), o.db, sqlb.NewQuery(q, []any{token}, e.targets()), func() error {
+		row := e
+		out = append(out, &row)
+		return nil
+	})
 	if err != nil {
 		return nil, "", fmt.Errorf("outbox: read claimed entries: %w", err)
 	}
@@ -128,7 +141,8 @@ func (r *Relay) deliver(ctx context.Context, batch []*entry, token string, lease
 			}
 			continue
 		}
-		if _, err := o.db.ExecContext(context.WithoutCancel(ctx), o.base.SQL("DELETE FROM {outboxes} WHERE id = ? AND lease_token = ?"), e.id, token); err != nil {
+		q := o.base.SQL("DELETE FROM {outboxes} WHERE id = ? AND lease_token = ?")
+		if _, err := o.db.ExecContext(context.WithoutCancel(ctx), q, e.id, token); err != nil {
 			// The host has the run; the entry is sent again after the lease
 			// and finds it by its id.
 			return sent, fmt.Errorf("outbox: mark entry %s sent: %w", e.id, err)
@@ -167,10 +181,12 @@ func (r *Relay) fail(ctx context.Context, e *entry, token string, cause error) e
 	}
 	// The backoff counts from the database's time (or WithClock), read in
 	// the statement itself.
-	nowSQL, nowArgs := o.nowSQL()
-	args := append(append([]any{status, attempts}, nowArgs...), int64(r.backoff(attempts)), cause.Error(), e.id, token)
-	_, err := o.db.ExecContext(context.WithoutCancel(ctx), o.base.SQL(`UPDATE {outboxes} SET status = ?, attempts = ?, due = `+nowSQL+` + ?, last_err = ?,
-		lease_token = NULL, lease_until = 0 WHERE id = ? AND lease_token = ?`), args...)
+	now, nowArgs := o.nowSQL()
+	args := slices.Concat([]any{status, attempts}, nowArgs, []any{int64(r.backoff(attempts)), cause.Error(), e.id, token})
+	_, err := o.db.ExecContext(context.WithoutCancel(ctx), o.base.SQL(`
+		UPDATE {outboxes}
+		SET status = ?, attempts = ?, due = `+now+` + ?, last_err = ?, lease_token = NULL, lease_until = 0
+		WHERE id = ? AND lease_token = ?`), args...)
 	if err != nil {
 		return fmt.Errorf("outbox: record failed entry %s: %w", e.id, err)
 	}
@@ -188,7 +204,9 @@ func (r *Relay) release(ctx context.Context, rest []*entry, token string) error 
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseTimeout)
 	defer cancel()
-	if _, err := r.o.db.ExecContext(r.o.base.Whole(ctx), r.o.base.SQL("UPDATE {outboxes} SET lease_token = NULL, lease_until = 0 WHERE lease_token = ?"), token); err != nil {
+	o := r.o
+	q := o.base.SQL("UPDATE {outboxes} SET lease_token = NULL, lease_until = 0 WHERE lease_token = ?")
+	if _, err := o.db.ExecContext(o.base.Whole(ctx), q, token); err != nil {
 		return fmt.Errorf("outbox: release claimed entries: %w", err)
 	}
 	return nil

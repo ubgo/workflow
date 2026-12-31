@@ -32,7 +32,11 @@ type entry struct {
 }
 
 func (e *entry) targets() []any {
-	return []any{&e.id, &e.flow, &e.version, &e.input, &e.key, &e.keepKey, &e.runAt, &e.queue, &e.priority, &e.labels, &e.attempts, &e.created}
+	return []any{
+		&e.id, &e.flow, &e.version, &e.input,
+		&e.key, &e.keepKey, &e.runAt, &e.queue, &e.priority, &e.labels,
+		&e.attempts, &e.created,
+	}
 }
 
 // labelMap decodes the labels. This package writes them from a map, so an
@@ -48,9 +52,21 @@ func (e *entry) labelMap() (map[string]string, error) {
 // dead is e as ListDead and a DeadFunc see it.
 func (e *entry) dead(attempts int64, lastErr string) DeadEntry {
 	labels, _ := e.labelMap() // a hand-edited row lists without labels
-	d := DeadEntry{ID: e.id, Flow: e.flow, Version: int(e.version), Input: append([]byte(nil), e.input...), Key: e.key.String, KeepKey: e.keepKey == 1,
-		Queue: e.queue, Priority: int(e.priority), Labels: labels, Attempts: int(attempts), LastErr: lastErr, CreatedAt: time.Unix(0, e.created).UTC(), At: dbx.FromNanos(e.runAt)}
-	return d
+	return DeadEntry{
+		ID:        e.id,
+		Flow:      e.flow,
+		Version:   int(e.version),
+		Input:     append([]byte(nil), e.input...),
+		Key:       e.key.String,
+		KeepKey:   e.keepKey == 1,
+		At:        dbx.FromNanos(e.runAt),
+		Queue:     e.queue,
+		Priority:  int(e.priority),
+		Labels:    labels,
+		Attempts:  int(attempts),
+		LastErr:   lastErr,
+		CreatedAt: time.Unix(0, e.created).UTC(), // never "none", as a zero run_at is
+	}
 }
 
 // run is the id of the run e starts, made from the entry's own ID: an entry

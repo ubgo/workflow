@@ -9,7 +9,13 @@ import (
 )
 
 func validSpec() TriggerSpec {
-	return TriggerSpec{Table: "accounts", Ops: []ChangeOp{OnInsert, OnDelete}, Flow: "account.changed", Columns: []string{"id", "email"}, OpField: "op"}
+	return TriggerSpec{
+		Table:   "accounts",
+		Ops:     []ChangeOp{OnInsert, OnDelete},
+		Flow:    "account.changed",
+		Columns: []string{"id", "email"},
+		OpField: "op",
+	}
 }
 
 // TestChangeTriggerRefusals proves every name that reaches the SQL is
@@ -80,13 +86,20 @@ func TestChangeTriggerShape(t *testing.T) {
 	if len(pg.Create) != 3 || len(pg.Drop) != 2 {
 		t.Fatalf("postgres: %d create and %d drop statements, want 3 and 2", len(pg.Create), len(pg.Drop))
 	}
-	for _, want := range []string{`INSERT INTO jobs.app_outboxes`, `"app_accounts_outbox_fn"()`, "json_build_object('id', r.\"id\", 'email', r.\"email\", 'op', lower(TG_OP))",
-		`r."id"::text`, "'account.changed'"} {
+	for _, want := range []string{
+		`INSERT INTO jobs.app_outboxes`,
+		`"app_accounts_outbox_fn"()`,
+		`json_build_object('id', r."id", 'email', r."email", 'op', lower(TG_OP))`,
+		`r."id"::text`,
+		"'account.changed'",
+	} {
 		if !strings.Contains(pg.Create[0], want) {
 			t.Errorf("postgres function lacks %q:\n%s", want, pg.Create[0])
 		}
 	}
-	if want := `CREATE TRIGGER "app_accounts_outbox" AFTER INSERT OR DELETE ON "accounts" FOR EACH ROW EXECUTE FUNCTION "app_accounts_outbox_fn"()`; pg.Create[2] != want {
+	want := `CREATE TRIGGER "app_accounts_outbox" AFTER INSERT OR DELETE ON "accounts" ` +
+		`FOR EACH ROW EXECUTE FUNCTION "app_accounts_outbox_fn"()`
+	if pg.Create[2] != want {
 		t.Errorf("postgres trigger:\n%s\nwant:\n%s", pg.Create[2], want)
 	}
 
@@ -98,10 +111,11 @@ func TestChangeTriggerShape(t *testing.T) {
 		t.Fatalf("sqlite: %d create and %d drop statements, want 4 and 2", len(lite.Create), len(lite.Drop))
 	}
 	if !strings.Contains(lite.Create[1], "FOR EACH ROW BEGIN INSERT INTO flow_outboxes") || !strings.HasSuffix(lite.Create[1], "; END") ||
-		!strings.Contains(lite.Create[1], "json_object('id', NEW.\"id\", 'email', NEW.\"email\", 'op', 'insert')") {
+		!strings.Contains(lite.Create[1], `json_object('id', NEW."id", 'email', NEW."email", 'op', 'insert')`) {
 		t.Errorf("sqlite insert trigger:\n%s", lite.Create[1])
 	}
-	if !strings.Contains(lite.Create[3], "json_object('id', OLD.\"id\", 'email', OLD.\"email\", 'op', 'delete')") || !strings.Contains(lite.Create[3], `CAST(OLD."id" AS TEXT)`) {
+	if !strings.Contains(lite.Create[3], `json_object('id', OLD."id", 'email', OLD."email", 'op', 'delete')`) ||
+		!strings.Contains(lite.Create[3], `CAST(OLD."id" AS TEXT)`) {
 		t.Errorf("sqlite delete trigger does not read the old row:\n%s", lite.Create[3])
 	}
 }

@@ -60,11 +60,12 @@ func TestReleaseOutlivesTheRelaysCtx(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.WithValue(context.Background(), ctxKey{}, "the caller's"))
 			defer cancel()
 			starts := 0
-			r := &Relay{o: o, timeout: time.Second, routes: map[string]Route{"f": {start: func(context.Context, workflow.Host, []byte, []workflow.StartOption) (workflow.RunRef, error) {
+			start := func(context.Context, workflow.Host, []byte, []workflow.StartOption) (workflow.RunRef, error) {
 				starts++
 				cancel()
 				return workflow.RunRef{}, startErr
-			}}}}
+			}
+			r := &Relay{o: o, timeout: time.Second, routes: map[string]Route{"f": {start: start}}}
 			batch := []*entry{{id: "a", flow: "f", labels: "{}"}, {id: "b", flow: "f", labels: "{}"}}
 			if _, err := r.deliver(ctx, batch, "token", time.Now().Add(time.Hour)); err != nil {
 				t.Errorf("deliver: %v", err)
@@ -73,7 +74,8 @@ func TestReleaseOutlivesTheRelaysCtx(t *testing.T) {
 				t.Fatalf("%d starts and %d give-backs reached the database, want 1 and 1", starts, len(d.releases))
 			}
 			if s := d.releases[0]; s.value != "the caller's" || s.err != nil || s.left <= 0 || s.left > releaseTimeout {
-				t.Errorf("the give-back's ctx: value %v, error %v, %s left; want the caller's value, no error, at most %s", s.value, s.err, s.left, releaseTimeout)
+				t.Errorf("the give-back's ctx: value %v, error %v, %s left; want the caller's value, no error, at most %s",
+					s.value, s.err, s.left, releaseTimeout)
 			}
 		})
 	}

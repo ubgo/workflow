@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -47,6 +48,15 @@ func Priority(p int) WriteOption { return func(s *start) { s.priority = p } }
 // Labels are the run's labels (workflow.Labels).
 func Labels(m map[string]string) WriteOption { return func(s *start) { s.labels = m } }
 
+// insertSQL writes one entry; now is the SQL of the time it is due and written.
+func insertSQL(now string) string {
+	return `INSERT INTO {outboxes} (
+			id, flow, version, input,
+			run_key, keep_key, run_at, queue, priority, labels,
+			status, attempts, due, lease_until, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ` + now + `, 0, ` + now + `)`
+}
+
 // Write keeps a start of fl with input in inside the app's transaction tx
 // and returns the entry's ID. The entry exists only if tx commits; tx must
 // be open on the database the outbox lives in. The input is checked here
@@ -85,11 +95,13 @@ func Write[In, Out any](ctx context.Context, o *Outbox, tx *sql.Tx, fl workflow.
 	if err != nil {
 		return "", err
 	}
-	// Due now and written now, by the database's clock (or WithClock's).
-	nowSQL, nowArgs := o.nowSQL()
-	args := append([]any{id, fl.Name(), fl.Version(), input, key, dbx.BoolInt(s.keepKey), dbx.Nanos(s.at), s.queue, s.priority, string(labels), statusPending}, nowArgs...)
-	_, err = tx.ExecContext(ctx, o.base.SQL(`INSERT INTO {outboxes} (id, flow, version, input, run_key, keep_key, run_at, queue, priority, labels, status,
-		attempts, due, lease_until, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, `+nowSQL+`, 0, `+nowSQL+`)`), append(args, nowArgs...)...)
+	now, nowArgs := o.nowSQL() // due now and written now, by the database's clock (or WithClock's)
+	args := slices.Concat([]any{
+		id, fl.Name(), fl.Version(), input,
+		key, dbx.BoolInt(s.keepKey), dbx.Nanos(s.at), s.queue, s.priority, string(labels),
+		statusPending,
+	}, nowArgs, nowArgs)
+	_, err = tx.ExecContext(ctx, o.base.SQL(insertSQL(now)), args...)
 	if err != nil {
 		return "", fmt.Errorf("outbox: write: %w", err)
 	}
