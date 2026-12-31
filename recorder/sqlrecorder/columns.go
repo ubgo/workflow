@@ -3,6 +3,8 @@ package sqlrecorder
 import (
 	"database/sql"
 	"encoding/json"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -26,12 +28,51 @@ func fromNanos(n int64) time.Time {
 	return time.Unix(0, n).UTC()
 }
 
-const runCols = "id, flow, rkey, version, instance, generation, attempt, labels, source, status, err_msg, err_code, " +
-	"output, output_size, output_codec, input, input_size, input_codec, created, ended, seen, copied, synced, trimmed"
+// columns are a table's columns in the order that its arguments and its scan
+// keep: the keys first, which name a row, then the rest.
+type columns struct {
+	names []string
+	keys  int
+}
 
-const callCols = "run_id, instance, attempt, ckey, cid, kind, action, status, child, tries, snoozes, output, output_size, " +
-	"output_codec, err_msg, err_code, started, ended, seq, seen, unknown_outcome, unsure"
+// A new column goes into its table (ddls), into the list here, and at the
+// same place into the arguments and the scan below.
+var (
+	// runColumns go with runArgs and scanRun.
+	runColumns = columns{keys: 1, names: []string{"id",
+		"flow", "rkey", "version", "instance", "generation", "attempt", "labels", "source", "status", "err_msg", "err_code",
+		"output", "output_size", "output_codec", "input", "input_size", "input_codec", "created", "ended", "seen", "copied", "synced", "trimmed"}}
 
+	// callColumns go with callArgs and scanCall.
+	callColumns = columns{keys: 4, names: []string{"run_id", "instance", "attempt", "ckey",
+		"cid", "kind", "action", "status", "child", "tries", "snoozes", "output", "output_size",
+		"output_codec", "err_msg", "err_code", "started", "ended", "seq", "seen", "unknown_outcome", "unsure"}}
+)
+
+// list is every column, as a SELECT names them.
+func (c columns) list() string { return strings.Join(c.names, ", ") }
+
+// insert writes a new row; its arguments are in the order of the columns.
+func (c columns) insert(table string) string {
+	return "INSERT INTO " + table + " (" + c.list() + ") VALUES (" + marks(len(c.names)) + ")"
+}
+
+// update writes every column of a row but its keys, by its keys. args are in
+// the order of the columns, and come back in the order of the statement.
+func (c columns) update(table string, args []any) (string, []any) {
+	return "UPDATE " + table + " SET " + equal(c.names[c.keys:], ", ") + " WHERE " + c.byKeys(),
+		slices.Concat(args[c.keys:], args[:c.keys])
+}
+
+// byKeys is the condition that finds one row.
+func (c columns) byKeys() string { return equal(c.names[:c.keys], " AND ") }
+
+// equal is "a = ?" for each name.
+func equal(names []string, between string) string {
+	return strings.Join(names, " = ?"+between) + " = ?"
+}
+
+// runArgs is a run as the values of runColumns.
 func runArgs(r recorder.Run) ([]any, error) {
 	var labels sql.NullString
 	if r.Labels != nil {
@@ -47,6 +88,7 @@ func runArgs(r recorder.Run) ([]any, error) {
 		nanos(r.At), nanos(r.Copied), clean(r.Synced), boolInt(r.Trimmed)}, nil
 }
 
+// callArgs is a call as the values of callColumns.
 func callArgs(c recorder.Call) []any {
 	msg, code := errArgs(c.Err)
 	return []any{string(c.Run), c.Instance, c.Attempt, c.Key, clean(c.ID), string(c.Kind), clean(c.Action), string(c.Status), clean(c.Child),
@@ -75,6 +117,7 @@ func boolInt(b bool) int64 {
 	return 0
 }
 
+// scanRun reads the values of runColumns.
 func scanRun(sc scanner) (recorder.Run, error) {
 	var r recorder.Run
 	var id, status string
@@ -97,6 +140,7 @@ func scanRun(sc scanner) (recorder.Run, error) {
 	return r, nil
 }
 
+// scanCall reads the values of callColumns.
 func scanCall(sc scanner) (recorder.Call, error) {
 	var c recorder.Call
 	var run, kind, status string

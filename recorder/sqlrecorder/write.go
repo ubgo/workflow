@@ -34,7 +34,7 @@ func (s *Store) PutRun(ctx context.Context, w recorder.Run) error {
 			return err
 		}
 		if old == nil {
-			if _, err := tx.exec(ctx, "INSERT INTO "+s.table("runs")+" ("+runCols+") VALUES ("+marks(24)+")", args...); err != nil {
+			if _, err := tx.exec(ctx, runColumns.insert(s.table("runs")), args...); err != nil {
 				return err
 			}
 			// then lock the calls written before the run: an orphan prune
@@ -43,10 +43,8 @@ func (s *Store) PutRun(ctx context.Context, w recorder.Run) error {
 			// every write that takes both.
 			err = s.lockCalls(ctx, tx, w.ID)
 		} else {
-			_, err = tx.exec(ctx, "UPDATE "+s.table("runs")+" SET flow = ?, rkey = ?, version = ?, instance = ?, "+
-				"generation = ?, attempt = ?, labels = ?, source = ?, status = ?, err_msg = ?, err_code = ?, output = ?, output_size = ?, "+
-				"output_codec = ?, input = ?, input_size = ?, input_codec = ?, created = ?, ended = ?, seen = ?, copied = ?, synced = ?, trimmed = ? "+
-				"WHERE id = ?", append(args[1:], args[0])...)
+			stmt, args := runColumns.update(s.table("runs"), args)
+			_, err = tx.exec(ctx, stmt, args...)
 		}
 		if err != nil {
 			return err
@@ -60,7 +58,7 @@ func (s *Store) PutRun(ctx context.Context, w recorder.Run) error {
 
 // lockRun reads a run row for a write; nil when there is none.
 func (s *Store) lockRun(ctx context.Context, tx *conn, id workflow.RunID) (*recorder.Run, error) {
-	row := tx.row(ctx, "SELECT "+runCols+" FROM "+s.table("runs")+" WHERE id = ?"+s.d.forUpdate, string(id))
+	row := tx.row(ctx, "SELECT "+runColumns.list()+" FROM "+s.table("runs")+" WHERE "+runColumns.byKeys()+s.d.forUpdate, string(id))
 	r, err := scanRun(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -185,20 +183,17 @@ func byKey(a, b recorder.Call) int {
 }
 
 func (s *Store) putCall(ctx context.Context, tx *conn, w recorder.Call) error {
-	row := tx.row(ctx, "SELECT "+callCols+" FROM "+s.table("calls")+
-		" WHERE run_id = ? AND instance = ? AND attempt = ? AND ckey = ?"+s.d.forUpdate, string(w.Run), w.Instance, w.Attempt, w.Key)
+	row := tx.row(ctx, "SELECT "+callColumns.list()+" FROM "+s.table("calls")+" WHERE "+callColumns.byKeys()+s.d.forUpdate,
+		string(w.Run), w.Instance, w.Attempt, w.Key)
 	old, err := scanCall(row)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		_, err = tx.exec(ctx, "INSERT INTO "+s.table("calls")+" ("+callCols+") VALUES ("+marks(22)+")", callArgs(w)...)
+		_, err = tx.exec(ctx, callColumns.insert(s.table("calls")), callArgs(w)...)
 		return err
 	case err != nil:
 		return err
 	}
-	c := recorder.MergeCall(&old, w)
-	args := callArgs(c)
-	_, err = tx.exec(ctx, "UPDATE "+s.table("calls")+" SET cid = ?, kind = ?, action = ?, status = ?, child = ?, "+
-		"tries = ?, snoozes = ?, output = ?, output_size = ?, output_codec = ?, err_msg = ?, err_code = ?, started = ?, ended = ?, "+
-		"seq = ?, seen = ?, unknown_outcome = ?, unsure = ? WHERE run_id = ? AND instance = ? AND attempt = ? AND ckey = ?", append(args[4:], args[:4]...)...)
+	stmt, args := callColumns.update(s.table("calls"), callArgs(recorder.MergeCall(&old, w)))
+	_, err = tx.exec(ctx, stmt, args...)
 	return err
 }

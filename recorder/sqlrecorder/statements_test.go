@@ -275,16 +275,16 @@ func TestEveryColumnHoldsItsOwn(t *testing.T) {
 	}
 }
 
-// The tables have the columns the statements name, in their order.
+// The tables have the columns of the lists, in their order.
 func TestTablesHaveTheColumns(t *testing.T) {
-	for i, stmt := range []string{insertRun, insertCall} {
+	for i, list := range []columns{runColumns, callColumns} {
 		var made []string
 		for _, line := range strings.Split(ddls[i].columns, ",\n") {
 			if name := strings.Fields(line)[0]; name != "PRIMARY" {
 				made = append(made, name)
 			}
 		}
-		if got, want := strings.Join(made, ", "), insertedColumns.FindStringSubmatch(stmt)[1]; got != want {
+		if got, want := strings.Join(made, ", "), list.list(); got != want {
 			t.Errorf("table %s has the columns\n%s\nthe statements name\n%s", ddls[i].name, got, want)
 		}
 	}

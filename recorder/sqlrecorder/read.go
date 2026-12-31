@@ -64,7 +64,7 @@ func (s *Store) Run(ctx context.Context, id workflow.RunID) (recorder.Run, error
 }
 
 func (s *Store) run(ctx context.Context, tx *conn, id workflow.RunID) (recorder.Run, error) {
-	r, err := scanRun(tx.row(ctx, "SELECT "+runCols+" FROM "+s.table("runs")+" WHERE id = ?", string(id)))
+	r, err := scanRun(tx.row(ctx, "SELECT "+runColumns.list()+" FROM "+s.table("runs")+" WHERE id = ?", string(id)))
 	if errors.Is(err, sql.ErrNoRows) {
 		return recorder.Run{}, fmt.Errorf("%w: run %s", workflow.ErrNotFound, id)
 	}
@@ -93,7 +93,7 @@ func (s *Store) callsOf(ctx context.Context, tx *conn, id workflow.RunID, how st
 		c, err := scanCall(r)
 		calls = append(calls, c)
 		return err
-	}, "SELECT "+callCols+" FROM "+s.table("calls")+s.d.byRun+" WHERE run_id = ?"+how, string(id))
+	}, "SELECT "+callColumns.list()+" FROM "+s.table("calls")+s.d.byRun+" WHERE run_id = ?"+how, string(id))
 	recorder.SortCalls(calls)
 	return calls, err
 }
@@ -110,7 +110,7 @@ func (s *Store) Runs(ctx context.Context, q recorder.Query) (recorder.Page, erro
 		where = append(where, "(created < ? OR (created = ? AND id < ?))")
 		args = append(args, nanos(created), nanos(created), string(id))
 	}
-	stmt := "SELECT " + runCols + " FROM " + s.table("runs")
+	stmt := "SELECT " + runColumns.list() + " FROM " + s.table("runs")
 	if len(where) > 0 {
 		stmt += " WHERE " + strings.Join(where, " AND ")
 	}
