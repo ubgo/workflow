@@ -119,7 +119,7 @@ func (v View) effects(top RunID, read ReadRun) ([]Effect, error) {
 		default:
 			e.Key = CallName(s.Generations, s.Generation, s.Record.Key)
 		}
-		if id := string(s.Run) + "/" + s.sent; s.sent != "" { // tries under one key are one effect
+		if id := string(s.Run) + "/" + s.effect; s.effect != "" { // tries under one key with one action are one effect
 			if i, ok := told[id]; ok { // the newest says it, and an older one that is done settles that it happened
 				if out[i].State == EffectMayStand && e.State == EffectStands {
 					out[i].State = EffectStands

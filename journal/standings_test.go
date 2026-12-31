@@ -129,6 +129,7 @@ func TestAKeyIsHeldUntilItsWorkWasGivenBack(t *testing.T) {
 		held  bool
 	}{
 		"not given back":                 {[]Record{refused}, true},
+		"refused by another action":      {[]Record{does("a#0", "i/a", second, keyed, failed(true), func(r *Record) { r.Action = "other" })}, true},
 		"given back":                     {[]Record{refused, does("u#0", "i/u", undoes("a#0"), second)}, false},
 		"nobody knows of the refund":     {[]Record{refused, does("u#0", "i/u", undoes("a#0"), second, failed(false))}, true},
 		"the refund was refused as well": {[]Record{refused, does("u#0", "i/u", undoes("a#0"), second, failed(true))}, true},

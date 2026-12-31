@@ -302,6 +302,9 @@ func savedStood(t *testing.T, h Harness) {
 	if want := map[string]bool{paid.Request: true, lost.Request: false}; !maps.Equal(c.Begun.Stood, want) {
 		t.Fatalf("the pass is told that %v stood, want %v", c.Begun.Stood, want)
 	}
+	if want := map[string][]string{paid.Request: {"paid"}, lost.Request: {"lost"}}; !maps.EqualFunc(c.Begun.StoodActions, want, slices.Equal) {
+		t.Fatalf("the pass is told that the actions %v stood, want %v", c.Begun.StoodActions, want)
+	}
 }
 
 // savedDead: every dead run that was asked to cancel is named by the claim that

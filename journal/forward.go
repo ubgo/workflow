@@ -729,13 +729,12 @@ func (st *RunState) hasOlderAttempt() bool {
 	return slices.ContainsFunc(st.Past, func(p *PastState) bool { return p.Instance == st.Instance })
 }
 
-// stood is Begun.Stood, read from the history as owed is.
-func (st *RunState) stood() map[string]bool {
+// stood is Begun.Stood and Begun.StoodActions, read from the history as owed is.
+func (st *RunState) stood() (out map[string]bool, actions map[string][]string) {
 	if !st.hasOlderAttempt() {
-		return nil
+		return nil, nil
 	}
 	v := st.view()
-	var out map[string]bool
 	for _, x := range v.Stands() {
 		r := x.Record
 		if !x.isOf(v.Instance) || x.Attempt == v.Attempt || !r.isEffect() || x.GivenBack {
@@ -745,9 +744,13 @@ func (st *RunState) stood() map[string]bool {
 			continue
 		}
 		if out == nil {
-			out = map[string]bool{}
+			out, actions = map[string]bool{}, map[string][]string{}
 		}
-		out[r.StoodName()] = out[r.StoodName()] || x.Done
+		name := r.StoodName()
+		out[name] = out[name] || x.Done
+		if r.Kind == KindDo && !slices.Contains(actions[name], r.Action) {
+			actions[name] = append(actions[name], r.Action)
+		}
 	}
-	return out
+	return out, actions
 }

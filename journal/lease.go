@@ -154,6 +154,9 @@ type Begun struct {
 	// Keyed is here only while it has the key it was sent under. A no that this attempt
 	// gets is no news of what was done.
 	Stood map[string]bool
+	// StoodActions are the actions of the Do calls in Stood, by the same name. When one of
+	// them is not the action that got the no, that no settles nothing of what it did.
+	StoodActions map[string][]string
 }
 
 // Settlement ends a pass, or an operator's lease.

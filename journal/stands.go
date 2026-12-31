@@ -28,9 +28,9 @@ type Stand struct {
 	// GivenBack: it was compensated, and every compensation of it is known done. Of a
 	// pruned generation: nothing of it was left when it was pruned.
 	GivenBack bool
-	// Reached: a later attempt sent the same request again under the same key, and
-	// did it or may have, so it speaks for this one, or it ran the same body to where it had its
-	// effect. A try without a key is never settled by a later one.
+	// Reached: a later attempt sent the same request again under the same key with the
+	// same action, and did it or may have, so it speaks for this one, or it ran the same body
+	// to where it had its effect. A try without a key is never settled by a later one.
 	Reached bool
 	// Pruned: its generation was pruned, so nobody can say what of it stands,
 	// only that something does or may.
@@ -38,7 +38,8 @@ type Stand struct {
 
 	in         *Stretch // the part of the history that holds it: with its keys and its instance
 	sent       string   // the key it was asked for under, "" when nothing matches it
-	doneBefore bool     // nobody knows what this try did, and an older one under the same key is done and stands
+	effect     string   // the same with the action that sent it (Stretch.effectKey)
+	doneBefore bool     // nobody knows what this try did, and an older one of the same effect is done and stands
 }
 
 // isOf reports whether the generation with that instance id did it. A number is not
@@ -64,7 +65,7 @@ func (s Stand) isAskedFor(instance, key string, r Record) bool {
 }
 
 // happened reports whether it is known to have happened: it is done, or an older try
-// under the same key was.
+// of the same effect was.
 func (s Stand) happened() bool { return s.Done || s.doneBefore }
 
 // Stands lists what of this run stands or may, the newest attempt first. A run
@@ -74,7 +75,7 @@ func (v View) Stands() []Stand {
 	v = v.withUndone()
 	var out []Stand
 	no := declinedKeys{}
-	later := map[string]bool{} // the keys of what newer stretches did, or may have: a no settles nothing that was done. True: asked for under the key
+	later := map[string]bool{} // the effects (effectKey) of what newer stretches did, or may have: a no settles nothing that was done. True: asked for under the key
 	bodies := reachedBodies{}
 	all := v.stretches()
 	for i, s := range all {
@@ -95,10 +96,10 @@ func (v View) Stands() []Stand {
 			x := at
 			x.Record, x.Done, x.GivenBack = r, r.Status == StatusDone, v.isGivenBack(r, s)
 			if r.hasMatchedKey() {
-				x.sent = s.SentKey(r)
-				read, again := later[x.sent]
+				x.sent, x.effect = s.SentKey(r), s.effectKey(r)
+				read, again := later[x.effect]
 				x.Reached = again && (read || !r.IsKeyOpen()) // a try that never read the key asked nobody about one that did
-				sent[x.sent] = sent[x.sent] || r.KeyUse != KeyUnread
+				sent[x.effect] = sent[x.effect] || r.KeyUse != KeyUnread
 			}
 			out = append(out, x)
 		}
@@ -106,7 +107,7 @@ func (v View) Stands() []Stand {
 			x := at
 			x.Done, x.Reached = end == BodyDone, !bodies.hasMissed(s)
 			if s.BodyKeyed {
-				x.sent = s.BodyKey
+				x.sent, x.effect = s.BodyKey, s.BodyKey
 			}
 			out = append(out, x)
 		}
@@ -120,10 +121,10 @@ func (v View) Stands() []Stand {
 	}
 	done := map[string]bool{}
 	for i, x := range slices.Backward(out) { // the oldest first
-		if x.sent != "" && x.Done && !x.GivenBack {
-			done[x.sent] = true
+		if x.effect != "" && x.Done && !x.GivenBack {
+			done[x.effect] = true
 		}
-		out[i].doneBefore = !x.Done && x.sent != "" && done[x.sent]
+		out[i].doneBefore = !x.Done && x.effect != "" && done[x.effect]
 	}
 	return out
 }
@@ -135,7 +136,7 @@ func (v View) isGivenBack(r Record, s Stretch) bool {
 	return w.made && !w.uncertain
 }
 
-// declinedKeys are the keys whose latest answer was a definite no. They are
+// declinedKeys are the effects (effectKey) whose latest answer was a definite no. They are
 // filled from the newest stretch to the oldest, so what a stretch is asked
 // about was answered in it or later. The key of a body is never the key of a
 // call, so whether a reader adds the no of a body too changes nothing for the
@@ -147,7 +148,7 @@ type declinedKeys map[string]bool
 func (no declinedKeys) add(s Stretch) {
 	for _, r := range s.Records {
 		if r.hasMatchedKey() && r.Declined() {
-			key := s.SentKey(r)
+			key := s.effectKey(r)
 			no[key] = no[key] || r.KeyUse != KeyUnread
 		}
 	}
@@ -159,7 +160,7 @@ func (no declinedKeys) answers(r Record, s Stretch) bool {
 	if !r.hasMatchedKey() {
 		return false
 	}
-	read, declined := no[s.SentKey(r)]
+	read, declined := no[s.effectKey(r)]
 	return declined && (read || !r.IsKeyOpen())
 }
 
@@ -169,6 +170,19 @@ func (no declinedKeys) answers(r Record, s Stretch) bool {
 // "" for a call that sent none (Record.Request is empty), and says nothing of a call
 // that is not Keyed.
 func (s Stretch) SentKey(r Record) string { return sentKey(r, s.Declines) }
+
+// effectKey names what a call with a matched key asked for outside: its SentKey, and for a
+// Do its action. The code may name another action for the same id and input after a reset.
+// That may be another provider, which never saw the key, or a new name for the same one. So
+// what one action answered says nothing of what the other did, and where both may have done
+// something nobody knows whether that is one effect or two. A child is matched by its store,
+// and its key names its flow.
+func (s Stretch) effectKey(r Record) string {
+	if r.Kind != KindDo {
+		return s.SentKey(r)
+	}
+	return s.SentKey(r) + "\x00" + r.Action
+}
 
 // SentKey is Stretch.SentKey for a call of the current attempt, one of Records.
 func (v View) SentKey(r Record) string { return sentKey(r, v.Declines) }

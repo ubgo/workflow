@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/ubgo/workflow/journal"
 )
@@ -78,25 +79,76 @@ func (w *runPlanner) planKeyed(tries []callRecord) {
 	}
 }
 
-// planKey plans the one effect of the tries sent under one key: its newest
-// success, or its last try when none succeeded. first is the first try of the
-// whole request. Skip settles it by the name of any of the tries, since the page of
-// the run shows each of them, and all asked for one thing.
+// planKey plans the tries sent under one key. Those of one action are one effect. When
+// several actions sent it, each may have made an effect of its own, at another provider, or
+// one is a new name of the other and there is one effect: nobody can say, so a person looks
+// at each that stands. Skip settles the tries of the action it names, and leaves the others.
 func (w *runPlanner) planKey(first callRecord, sent []callRecord) {
-	if slices.ContainsFunc(sent, func(r callRecord) bool { return w.skip[w.path(r.name)] }) {
+	var actions []string
+	byAction := map[string][]callRecord{}
+	for _, r := range sent {
+		if (r.Status == journal.StatusDone || r.Unknown()) && !slices.Contains(actions, r.Action) {
+			actions = append(actions, r.Action)
+		}
+		byAction[r.Action] = append(byAction[r.Action], r)
+	}
+	if len(actions) < 2 {
+		if len(actions) == 1 { // the no of another action says nothing of this one
+			sent = byAction[actions[0]]
+		}
+		w.planEffect(first, sent)
 		return
 	}
-	newest, oldest := -1, -1
-	var covered compensation // unknown when it is of any try, else done when it is of any
+	actions = slices.DeleteFunc(actions, func(a string) bool { return w.isSkipped(byAction[a]) })
+	if len(actions) == 1 {
+		w.planEffect(first, byAction[actions[0]])
+		return
+	}
+	for _, a := range actions {
+		tries := byAction[a]
+		r := lastToSpeak(tries)
+		if i := slices.IndexFunc(tries, func(r callRecord) bool { return r.Status == journal.StatusDone }); i >= 0 {
+			r = tries[i]
+		}
+		if coverOf(tries).state != journal.UndoneDone {
+			w.refuse(w.path(r.name), r.Action+", "+string(r.Status)+": the same key was sent with action "+
+				strings.Join(slices.DeleteFunc(slices.Clone(actions), func(b string) bool { return b == a }), " and ")+
+				" too, so nobody knows whether that is one effect or two: "+byHand)
+		}
+	}
+}
+
+// isSkipped reports whether undo.Skip names any of the tries: the page of the run shows
+// each of them, and all asked for one thing.
+func (w *runPlanner) isSkipped(tries []callRecord) bool {
+	return slices.ContainsFunc(tries, func(r callRecord) bool { return w.skip[w.path(r.name)] })
+}
+
+// coverOf is the compensation of tries of one effect: unknown when it is of any try, else
+// done when it is of any.
+func coverOf(tries []callRecord) (covered compensation) {
+	for _, r := range tries {
+		if r.compensation.state == journal.UndoneUnknown || r.compensation.state == journal.UndoneDone && covered.state == "" {
+			covered = r.compensation
+		}
+	}
+	return covered
+}
+
+// planEffect plans the one effect of the tries that one action sent under one key: its newest
+// success, or its last try when none succeeded. first is the first try of the
+// whole request. Skip settles it by the name of any of the tries.
+func (w *runPlanner) planEffect(first callRecord, sent []callRecord) {
+	if w.isSkipped(sent) {
+		return
+	}
+	newest, oldest, covered := -1, -1, coverOf(sent)
 	for i, r := range sent {
 		if r.Status == journal.StatusDone {
 			newest = i
 			if oldest < 0 || r.Seq < sent[oldest].Seq {
 				oldest = i
 			}
-		}
-		if r.compensation.state == journal.UndoneUnknown || r.compensation.state == journal.UndoneDone && covered.state == "" {
-			covered = r.compensation
 		}
 	}
 	if newest < 0 {

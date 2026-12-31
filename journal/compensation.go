@@ -177,7 +177,8 @@ type workTries []tryOf
 // reset. A later try is one when both had the same key, so they are one effect; or when
 // no key matches them and the later one ended on a definite no, since the flow was then
 // told of the older one; or when the later one, at the same place, ended before it had a
-// request, since its input could not be sealed. If the flow could mean another try as
+// request, since its input could not be sealed. A later try with another action stands for
+// the work too, and is never sure. If the flow could mean another try as
 // well, or other work, it is not sure. Nor is anything about work that is done after an
 // earlier try was left in doubt and nothing ties the two: that try may have done it too.
 func (v View) sameWork(e Record, s Stretch) (out workTries) {
@@ -218,10 +219,11 @@ func (v View) sameWork(e Record, s Stretch) (out workTries) {
 			switch {
 			case r.hasMatchedKey() && e.hasMatchedKey():
 				if x.SentKey(r) == s.SentKey(e) {
-					out = append(out, tryOf{call: r, in: x, sure: true, same: r.KeyUse != KeyUnread})
+					one := x.effectKey(r) == s.effectKey(e) // else it may be another effect, at another provider
+					out = append(out, tryOf{call: r, in: x, sure: one, same: one && r.KeyUse != KeyUnread})
 				}
 			case r.Status == StatusFailed && r.Definite && (e.Status == StatusDone || !r.Keyed || r.KeyUse == KeyUnread):
-				out = append(out, tryOf{call: r, in: x, sure: !r.Unsure && v.triesBefore(r, x) == 1})
+				out = append(out, tryOf{call: r, in: x, sure: !r.Unsure && r.Action == e.Action && v.triesBefore(r, x) == 1})
 			}
 		}
 	}

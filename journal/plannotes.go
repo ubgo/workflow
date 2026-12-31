@@ -158,21 +158,21 @@ func (p *planner) notesOnDone() (notes []string) {
 	told := map[string]bool{}     // the keys, requests and places that somebody told already
 	newest := map[string]string{} // by request the newest key that it stands under, which notesOnEarlier tells of
 	for _, h := range p.held {
-		told[h.key] = true
+		told[h.effect] = true
 	}
 	for _, s := range v.Stands() {
 		r, request := s.Record, s.Record.Request
 		if s.Body() {
 			request = body
 		}
-		id := cmp.Or(s.sent, request, r.Key)
+		id := cmp.Or(s.effect, request, r.Key)
 		if _, has := newest[request]; !has && s.isOf(v.Instance) && !s.GivenBack && s.happened() {
 			newest[request] = s.sent
 		}
 		switch {
 		case !s.isOf(v.Instance) || s.GivenBack || !s.happened() || told[id]:
 			continue
-		case s.Attempt == v.Attempt: // PlannedCall shows it, but not what an older try under its key did
+		case s.Attempt == v.Attempt: // PlannedCall shows it, but not what an older try of its effect did
 			told[id] = s.Done
 			continue
 		case r.Kind == KindSpawn, r.Kind == KindCall: // the notes on the children tell it
@@ -193,6 +193,8 @@ func (p *planner) notesOnDone() (notes []string) {
 			how = "it had no key, so made again it happens a second time"
 		case WithDecline(request, n) != s.sent:
 			how = "made again, it goes out under another key and happens a second time"
+		case v.laterAction(s) != "":
+			how = v.laterAction(s)
 		}
 		notes = append(notes, fmt.Sprintf("%s of attempt %d is done and stands: %s", cmp.Or(r.Key, "the body"), s.Attempt, how))
 	}
@@ -262,7 +264,7 @@ func (v View) notesOnNoKey(at string) (notes []string) {
 		}
 		for _, h := range sortedHeld(v.heldIn(g)) {
 			if h.key == WithDecline(h.id, v.Declines[h.id]) { // else a later attempt has a new one already
-				told[h.key] = true
+				told[h.effect] = true
 				note("%s", h.says(of))
 			}
 		}
@@ -335,7 +337,7 @@ func (v View) notesOnOlder(told map[string]bool, skip func(Stand) bool) (notes [
 		if s.Body() {
 			name, request = CallName(most, s.Generation, "the body"), BodyKey(g.Instance)
 		}
-		id := cmp.Or(s.sent, g.placeOf(r.Key))
+		id := cmp.Or(s.effect, g.placeOf(r.Key))
 		if isTold(told, id, s.happened()) {
 			continue
 		}
@@ -351,10 +353,31 @@ func (v View) notesOnOlder(told map[string]bool, skip func(Stand) bool) (notes [
 			how = "it had no key, so made again it happens a second time"
 		case WithDecline(request, v.Declines[request]) != s.sent:
 			how = "made again, it goes out under another key and happens a second time"
+		case v.laterAction(s) != "":
+			how = v.laterAction(s)
 		}
 		notes = append(notes, fmt.Sprintf("%s of attempt %d %s: %s", name, s.Attempt, state, how))
 	}
 	return notes
+}
+
+// laterAction says that a later attempt sent the same key with another action than the one
+// that did x, "" when none did.
+func (v View) laterAction(x Stand) string {
+	if x.Record.Kind != KindDo || x.sent == "" {
+		return ""
+	}
+	for _, s := range v.stretches() {
+		if s.Instance != x.in.Instance || s.Attempt <= x.Attempt {
+			continue
+		}
+		for _, r := range s.Records {
+			if r.hasMatchedKey() && s.SentKey(r) == x.sent && s.effectKey(r) != x.effect {
+				return fmt.Sprintf("it was action %s, and attempt %d sent the same key with action %s: at another provider that is a second one", x.Record.Action, s.Attempt, r.Action)
+			}
+		}
+	}
+	return ""
 }
 
 // isTold reports whether somebody told of the same key or place already: what is done
@@ -457,7 +480,7 @@ func (s Standing) madeAgain(told map[string]bool) string {
 	if !s.Body() {
 		what = CallName(s.Generations, s.Generation, s.Record.Key)
 	}
-	id := string(s.Run) + "/" + cmp.Or(s.sent, s.Record.Request, what)
+	id := string(s.Run) + "/" + cmp.Or(s.effect, s.Record.Request, what)
 	switch {
 	case s.Gone:
 		return fmt.Sprintf("its run %s is gone, so what it made may be made again under a new key", s.Run)
