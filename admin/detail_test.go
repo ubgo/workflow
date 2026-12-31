@@ -193,7 +193,7 @@ func TestAPrunedGenerationIsNoEmptyOne(t *testing.T) {
 		}
 		_, err := workflow.Wait(ctx, "end", next)
 		return page, err
-	})
+	}, workflow.Accepts(next))
 	wd := newWorld(t)
 	eng := wd.serve(pages)
 	h, err := pages.Start(wd.ctx, eng, 1)
