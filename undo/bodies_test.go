@@ -112,6 +112,12 @@ func TestBodiesOutsideCalls(t *testing.T) {
 						}
 						return
 					}
+					if !stands && skip { // the name settles nothing, so it may be a mistake
+						if !errors.Is(err, workflow.ErrMisuse) || !errors.Is(planErr, workflow.ErrMisuse) || len(b.list()) != 0 {
+							t.Fatalf("Skip(%q) of a body that did nothing: %v, %v, undid %v", p.key, err, planErr, b.list())
+						}
+						return
+					}
 					if err != nil || planErr != nil || !slices.Equal(res.Undone, p.undone) {
 						t.Fatalf("undone %v (%v, plan %v), want %v", res.Undone, err, planErr, p.undone)
 					}

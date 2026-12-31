@@ -667,6 +667,18 @@ type OwedCall struct {
 	Key     string // the call
 	Request string // its request, "" for one that has none: only a person can settle it
 	Attempt int    // the attempt whose history holds it
+	Kind    Kind   // which call it is; "" for the body
+	Action  string // of a Do: what it calls. The same request sent by another action is another call
+	Keyed   bool   // of a Do: it sent its key, so the provider can match one that sends it again
+}
+
+// owedCall is call r of an attempt, as one that is owed.
+func owedCall(r Record, attempt int) OwedCall {
+	o := OwedCall{Key: r.Key, Request: r.Request, Attempt: attempt, Kind: r.Kind}
+	if r.Kind == KindDo {
+		o.Action, o.Keyed = r.Action, r.Keyed
+	}
+	return o
 }
 
 // owed are the compensations that the history of this generation holds. They are
@@ -679,14 +691,16 @@ func (st *RunState) owed() []OwedCall {
 	v := st.view()
 	var out []OwedCall
 	for _, u := range v.compensations(func(_ Record, s Stretch) bool { return s.Instance == v.Instance && s.Attempt < v.Attempt }) {
-		out = append(out, OwedCall{Effect: u.Compensates, Key: u.Key, Request: u.Request, Attempt: u.Attempt})
+		o := owedCall(u.Record, u.Attempt)
+		o.Effect = u.Compensates
+		out = append(out, o)
 	}
 	if !all {
 		return out
 	}
 	add := func(o OwedCall) {
 		known := slices.ContainsFunc(out, func(x OwedCall) bool {
-			return x.Effect == "" && x.Request == o.Request && (o.Request != "" || x.Key == o.Key)
+			return x.Effect == "" && x.Request == o.Request && x.Action == o.Action && (o.Request != "" || x.Key == o.Key)
 		})
 		if !known {
 			out = append(out, o)
@@ -706,12 +720,14 @@ func (st *RunState) owed() []OwedCall {
 			case r.hasNoEffect():
 			case r.isEffect():
 				if r.canHaveHappened(s, no) {
-					add(OwedCall{Key: r.Key, Request: r.Request, Attempt: s.Attempt})
+					add(owedCall(r, s.Attempt))
 				}
 			case r.Kind == KindSpawn:
 				for _, l := range s.Children {
 					if l.Record == r.Key {
-						add(OwedCall{Key: r.Key, Request: l.Identity, Attempt: s.Attempt})
+						o := owedCall(r, s.Attempt)
+						o.Request = l.Identity
+						add(o)
 					}
 				}
 			}

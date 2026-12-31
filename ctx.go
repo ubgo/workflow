@@ -332,7 +332,7 @@ func (p *pass) asJob(what string) (*callState, error) {
 	var owed error
 	if flow == "" {
 		p.jobUse = what
-		owed = p.checkOwed(journal.FromBody, "", p.body.key) // a job now, and a flow when it gave something back
+		owed = p.checkOwed(journal.FromBody, "", journal.Record{Key: journal.FromBody, Request: p.body.key}) // a job now, and a flow when it gave something back
 	}
 	p.mu.Unlock()
 	if flow != "" {
@@ -406,7 +406,14 @@ func LastCall(ctx Ctx) (CallRef, bool) {
 // Compensating returns a Ctx of the same scope whose saved calls are recorded
 // as undoing the call c names. A reset reads the link: once a compensation is
 // done, or may be, no reset makes the effect again, and none forgets that it was
-// given back. It changes nothing about how calls run or match.
+// given back. It changes nothing about how calls run. A call that is still at work when new
+// code gives it another link, or none, stops the run as changed; one that is over keeps the
+// link it was saved with.
+//
+// When nobody knows what became of a compensation, only the same one may be sent again:
+// the same input, the same action by name, and still Keyed. Another provider never saw the
+// key and would pay a second time, so the run stops as changed before anything is sent. An
+// action that only got a new name keeps the old one until such runs are over.
 //
 // A Call on it counts once its child ends done, also when the child found the work
 // undone already and changed nothing: a child that could not give back must return an

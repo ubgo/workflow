@@ -93,7 +93,8 @@ func (s skipOption) undoOpt(c *settings) {
 // A reset renames calls (the one it moves becomes "a1/charge#0", and the call run
 // again takes "charge#0"), so take names from Plan or from the latest refusal, never
 // from one before a reset. When both calls went out under one key they are one
-// effect, and either name settles it, also that of a call that was refused.
+// effect, and either name settles it, also that of a call that was refused. But when two
+// actions sent that key and each may have done something, each is named by itself.
 //
 // In a run that used ContinueAsNew each name begins with its generation, and the work of
 // a Spawn's child has the child's item after the Spawn, with its whole hash:
@@ -104,8 +105,10 @@ func (s skipOption) undoOpt(c *settings) {
 // plain job ("a1/~body") settles that attempt alone: a body may have done other work the
 // next time, so Run asks for the newer one too.
 //
-// A name that the run does not have is refused with workflow.ErrMisuse, before
-// anything is undone: the effect that was meant would be given back a second time.
+// A name that settles nothing is refused with workflow.ErrMisuse, before anything is
+// undone: the effect that was meant would be given back a second time. It is one that the
+// run does not have, or that of a call or a body that did nothing: it was refused, or only
+// looked. The error lists the names that settle something.
 func Skip(keys ...string) Option { return skipOption(keys) }
 
 // FlowName is the name of the flow that undoes one effect. Its run id is the
@@ -150,7 +153,8 @@ const FlowName = "workflow.undo"
 // open. A child run undone alone is refused with workflow.ErrMisuse while
 // a run above it has not stopped, or when a compensation above it gave back,
 // or may have, something that it or a run below it did: undo the topmost run
-// instead. A target or child that has not stopped is refused with
+// instead. So is an undo run: what gives something back is never undone. A target or
+// child that has not stopped is refused with
 // workflow.ErrMisuse, and so is one that a reset or resume moves while Run
 // undoes it, checked before each effect and once more at the end: call Run
 // again.

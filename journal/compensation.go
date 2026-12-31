@@ -66,18 +66,24 @@ func (u compensation) verb() string {
 	return "gave back"
 }
 
-// requestName names what a compensation asked for: its request, or for a Run,
-// which has none, its key in its attempt.
+// requestName names what a compensation asked for: its request, and for a Do its action,
+// since the same request sent by another action may be a second refund at another provider.
+// A Run has no request, so its key in its attempt names it.
 func (r Record) requestName() string {
-	if r.Request == "" {
+	switch {
+	case r.Request == "":
 		return fmt.Sprintf("%s~a%d", r.Key, r.Attempt)
+	case r.Kind == KindDo:
+		return r.Request + "\x00" + r.Action
 	}
 	return r.Request
 }
 
 // compensations are the calls that undo an effect and are done, or may be,
 // among the records that count holds for, the newest first. A done one is never
-// taken back, whatever became of asking again.
+// taken back, whatever became of asking again. It settles an older one that nobody knows
+// about when it is the same request of the same action under the same key (requestName,
+// SpeaksForKey): else both may have given the effect back, and both are listed.
 func (v View) compensations(count func(Record, Stretch) bool) []compensation {
 	var out []compensation
 	no := declinedKeys{}
@@ -91,7 +97,10 @@ func (v View) compensations(count func(Record, Stretch) bool) []compensation {
 			if r.Status == StatusDone {
 				u.state = UndoneDone
 			}
-			i := slices.IndexFunc(out, func(o compensation) bool { return o.Compensates == r.Compensates && o.requestName() == r.requestName() })
+			i := slices.IndexFunc(out, func(o compensation) bool {
+				second := o.state == UndoneDone && u.state == UndoneUnknown && o.Seq != r.Seq && !o.SpeaksForKey() // it said nothing of what this one did
+				return o.Compensates == r.Compensates && o.requestName() == r.requestName() && !second
+			})
 			if i < 0 {
 				out = append(out, u)
 				continue

@@ -600,13 +600,13 @@ func (p *pass) spawnItems(id string, canons []json.RawMessage) ([]journal.SpawnI
 // checkOwedItems refuses a list that lacks what this run, which gives something
 // back, started before.
 func (p *pass) checkOwedItems(key string, items []journal.SpawnItem) error {
-	ids := make([]string, len(items))
+	asks := make([]journal.Record, len(items))
 	for i, it := range items {
-		ids[i] = it.Identity
+		asks[i] = journal.Record{Key: key, Kind: journal.KindSpawn, Request: it.Identity}
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if err := p.checkOwed(key, "", ids...); err != nil {
+	if err := p.checkOwed(key, "", asks...); err != nil {
 		return fmt.Errorf("%w: %w", ErrChanged, err)
 	}
 	return nil

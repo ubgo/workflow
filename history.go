@@ -161,14 +161,14 @@ func (h *history) hasWork() bool {
 	return false
 }
 
-// hasRequest reports whether this attempt made a request: as a call of its own, or
-// as an item of a Spawn.
-func (h *history) hasRequest(request string) bool {
-	if h.items[request] {
-		return true
+// hasMade reports whether this attempt made an owed call again: as a call of its own,
+// or as an item of a Spawn.
+func (h *history) hasMade(o journal.OwedCall) bool {
+	if o.Kind == journal.KindSpawn {
+		return h.items[o.Request]
 	}
 	for _, r := range h.recs {
-		if r.Request == request {
+		if isMadeBy(o, r) {
 			return true
 		}
 	}
@@ -220,7 +220,7 @@ func (p *pass) put(r journal.Record) error {
 	}
 	p.mu.Lock()
 	if old, made := p.history.recs[r.Key]; (r.Kind == journal.KindRun && !made || r.Request != "" && old.Request != r.Request) && !r.ReadOnly && !r.NoEffect {
-		if err := p.checkOwed(r.Key, r.Compensates, r.Request); err != nil {
+		if err := p.checkOwed(r.Key, r.Compensates, r); err != nil {
 			p.mu.Unlock()
 			return p.halt(fmt.Errorf("%w: %w", ErrChanged, err))
 		}

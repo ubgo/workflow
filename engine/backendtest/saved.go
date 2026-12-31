@@ -233,7 +233,7 @@ func savedOwed(t *testing.T, h Harness) {
 	f.settle(c, failed)
 	f.reset(id, journal.ResetRequest{From: "refund#0"})
 	c = f.claimOne("order", id)
-	want := []journal.OwedCall{{Effect: "charge#0", Key: "refund#0", Request: refund.Request, Attempt: 1}}
+	want := []journal.OwedCall{{Effect: "charge#0", Key: "refund#0", Request: refund.Request, Attempt: 1, Kind: journal.KindDo, Action: refund.Action, Keyed: true}}
 	if !slices.Equal(c.Begun.Owed, want) {
 		t.Fatalf("the pass is told that it owes %+v, want %+v", c.Begun.Owed, want)
 	}
@@ -261,7 +261,7 @@ func savedOwed(t *testing.T, h Harness) {
 	f.settle(kid, failed)
 	f.reset(cr.ID, journal.ResetRequest{From: "bank#0"})
 	kid = f.claimOne("child", cr.ID)
-	want = []journal.OwedCall{{Key: "bank#0", Request: sent.Request, Attempt: 1}}
+	want = []journal.OwedCall{{Key: "bank#0", Request: sent.Request, Attempt: 1, Kind: journal.KindDo, Action: sent.Action, Keyed: true}}
 	if !slices.Equal(kid.Begun.Owed, want) {
 		t.Fatalf("the refund's run is told that it owes %+v, want %+v", kid.Begun.Owed, want)
 	}

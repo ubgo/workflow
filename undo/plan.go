@@ -46,6 +46,9 @@ func planFor(ctx context.Context, store journal.InlineStore, target workflow.Run
 		return plan{}, err
 	}
 	digests := runDigests{target: digestOf(v)}
+	if err := checkNoUndo(target, v); err != nil {
+		return plan{}, err
+	}
 	top, err := checkParents(read, v, digests)
 	if err != nil {
 		return plan{}, err
@@ -119,7 +122,7 @@ type planner struct {
 	store         journal.InlineStore
 	byName        map[string]Action
 	skip          map[string]bool
-	names         map[string]bool            // what Skip may name, found so far
+	names         map[string]bool            // the names found so far; true: Skip may name it, since it settles something
 	runNames      map[journal.RunID]runNames // how the calls of each run walked so far are named
 	planned       map[journal.RunID]bool     // the target and each child reached so far
 	digests       runDigests

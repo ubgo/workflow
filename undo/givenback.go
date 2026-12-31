@@ -23,6 +23,7 @@ type GivenBack struct {
 
 // noteGivenBack notes that the flow gave back what is named path, unless Skip names it.
 func (p *planner) noteGivenBack(path, action string, c compensation) {
+	p.names[path] = true
 	if !p.skip[path] {
 		p.givenBack = append(p.givenBack, GivenBack{Key: path, Action: action, By: p.nameOf(c.call)})
 	}

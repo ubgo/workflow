@@ -328,10 +328,10 @@ func TestForwardOwed(t *testing.T) {
 		st   *RunState
 		want string
 	}{
-		"one nobody knows about":      {st(false, []Record{back}, []Record{a}), "[{a#0 back#0 i/back~h0#0 1}]"},
+		"one nobody knows about":      {st(false, []Record{back}, []Record{a}), "[{a#0 back#0 i/back~h0#0 1 do  true}]"},
 		"one that got its no":         {st(false, []Record{no}, []Record{a}), "[]"},
 		"only an effect":              {st(false, []Record{a}, nil), "[]"},
-		"a run that undoes something": {st(true, []Record{a, no}, nil), "[{ a#0 i/a~h0#0 1}]"},
+		"a run that undoes something": {st(true, []Record{a, no}, nil), "[{ a#0 i/a~h0#0 1 do  true}]"},
 	} {
 		if got := fmt.Sprint(c.st.owed()); got != c.want {
 			t.Errorf("%s: %s, want %s", name, got, c.want)

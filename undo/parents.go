@@ -26,10 +26,22 @@ func checkParents(read journal.ReadRun, v journal.View, digests runDigests) (jou
 		if err := checkParentLink(v.Run, current.Run, parent); err != nil {
 			return "", err
 		}
+		if err := checkNoUndo(v.Run, parent); err != nil {
+			return "", err
+		}
 		digests[parent.Run] = digestOf(parent)
 		current = parent
 	}
 	return current.Run, nil
+}
+
+// checkNoUndo refuses target when v, it or a run above it, is the undo of an effect of
+// another run: what gives something back is never undone.
+func checkNoUndo(target journal.RunID, v journal.View) error {
+	if v.UndoOf == "" {
+		return nil
+	}
+	return fmt.Errorf("%w: run %s gives back what run %s did, so it is never undone: to do that work again, start a new run", workflow.ErrMisuse, target, v.UndoOf)
 }
 
 // checkParentLink checks the link from parent down to child, on the way to

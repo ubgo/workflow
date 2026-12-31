@@ -223,7 +223,7 @@ func (b goingBack) wayToRepeat(u compensation, taken bool) (Way, bool, error) {
 func (b goingBack) resetAfterLast() (*ResetRequest, error) {
 	var last int64
 	for _, r := range b.calls {
-		if r.Compensates != "" {
+		if r.triesToUndo() {
 			last = max(last, r.Seq)
 		}
 	}

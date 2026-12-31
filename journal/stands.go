@@ -474,7 +474,7 @@ func (v View) hasTriedToUndo(r Record, s Stretch) bool {
 	return slices.ContainsFunc(v.stretches(), func(x Stretch) bool {
 		return slices.ContainsFunc(x.Records, func(c Record) bool {
 			speaks, _ := work.isUndoneBy(c, x)
-			return speaks
+			return speaks && c.triesToUndo()
 		})
 	})
 }

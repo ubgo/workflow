@@ -108,3 +108,61 @@ func TestSkipByTheNameOfAnOlderTryOfTheSameCharge(t *testing.T) {
 		})
 	}
 }
+
+// Attempt 1 charged by one provider, and attempt 2 sent the same key to another one, which
+// refused. That is one charge, and each of the two names settles it.
+func TestSkipByTheNameOfTheRefusedCall(t *testing.T) {
+	ctx, store, b := context.Background(), newStore(), &book{}
+	stripe := act{name: "stripe", keyed: true, book: b}
+	adyen := act{name: "adyen", keyed: true, book: b, fail: func(string) error { return workflow.Permanent(errors.New("declined")) }}
+	pay := sendsKey{stripe}
+	fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Do(ctx, "charge", pay, in); err != nil {
+			return "", err
+		}
+		return "", errors.New("no carrier")
+	})
+	run := func(more ...workflow.InlineOption) {
+		t.Helper()
+		if _, err := workflow.RunInline(ctx, fl, "o1", append(more, workflow.Store(store), workflow.RunIDOf("o"))...); err == nil {
+			t.Fatal("setting: the attempt did not fail")
+		}
+	}
+	run()
+	pay = sendsKey{adyen}
+	run(workflow.ResetFrom("charge#0"))
+	v, err := store.View(ctx, "o")
+	if err != nil || len(v.Past) != 1 || len(v.Records) != 1 || !v.Records[0].Declined() || v.Records[0].Request != v.Past[0].Records[0].Request {
+		t.Fatalf("setting: %+v, %v", v, err)
+	}
+	// a person gave the money back by hand, and names the call as the page shows it
+	res, err := undo.Run(ctx, store, "o", actions(t, stripe, adyen), undo.Skip("charge#0"))
+	if got := b.list(); len(got) != 0 {
+		t.Errorf("Skip(charge#0) was accepted, and undo gave the money back once more: %v, %v, %v", got, res.Undone, err)
+	}
+}
+
+// The first card was declined and the second one paid. A person gave the money back by hand
+// and names the wrong card. That name settles nothing, so it is refused as one that the
+// run does not have.
+func TestSkipOfACallThatDidNothing(t *testing.T) {
+	ctx, store, b := context.Background(), newStore(), &book{}
+	cardA := act{name: "charge-a", keyed: true, book: b, fail: func(string) error { return workflow.Permanent(errors.New("declined")) }}
+	cardB := act{name: "charge-b", keyed: true, book: b}
+	fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Do(ctx, "card-a", sendsKey{cardA}, in); !workflow.IsPermanent(err) {
+			return "", errors.New("setting: card a was not declined")
+		}
+		return workflow.Do(ctx, "card-b", sendsKey{cardB}, in)
+	})
+	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("o")); err != nil {
+		t.Fatalf("setting: %v", err)
+	}
+	if _, err := undo.Plan(ctx, store, "o", actions(t, cardA, cardB), undo.Skip("card-c#0")); !errors.Is(err, workflow.ErrMisuse) {
+		t.Fatalf("setting: a name that is not there: %v", err)
+	}
+	res, err := undo.Run(ctx, store, "o", actions(t, cardA, cardB), undo.Skip("card-a#0"))
+	if got := b.list(); len(got) != 0 || !errors.Is(err, workflow.ErrMisuse) {
+		t.Errorf("Skip(card-a#0) names a call that did nothing: gave back %v, undone %v, %v; want ErrMisuse and nothing given back", got, res.Undone, err)
+	}
+}

@@ -192,6 +192,10 @@ func (r Record) MayHaveGivenBack() bool {
 	return r.Compensates != "" && (r.Kind == KindCall && r.Status == StatusDone || r.mayStand())
 }
 
+// triesToUndo reports whether the call was made to undo the one it Compensates, whatever
+// became of it. A look on the ctx of Compensating was not.
+func (r Record) triesToUndo() bool { return r.Compensates != "" && !r.hasNoEffect() }
+
 // isEffect reports whether a call may be compensated.
 func (r Record) isEffect() bool { return r.Kind == KindDo || r.Kind == KindRun || r.Kind == KindCall }
 

@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -67,6 +68,9 @@ func resolveCall(ctx Ctx, c call) (match, error) {
 	}
 	if m.found {
 		if err := p.sameCall(m, c); err != nil {
+			return m, p.halt(err)
+		}
+		if err := sameLink(m.rec, compensates(ctx)); err != nil {
 			return m, p.halt(err)
 		}
 	} else if p.req.Replay { // the code needs more than the history holds
@@ -207,6 +211,18 @@ func (p *pass) sameCall(m match, c call) error {
 		return nil
 	}
 	return changed("%w: %s was saved with another input (%s) (%s)%s", ErrChanged, m.key, p.changedFields(r, c), howToBump, p.duplicateWarning(r))
+}
+
+// sameLink refuses a call in flight that the code now says undoes another call than the
+// one it was saved with, or none: it would end with the old link, which undo and every
+// reset read. One that is over keeps its link, whatever the code says.
+func sameLink(r journal.Record, undoes string) error {
+	links := r.Kind == journal.KindDo || r.Kind == journal.KindRun || r.Kind == journal.KindCall
+	if !links || r.Finished() || r.ReadOnly || r.NoEffect || r.Compensates == undoes {
+		return nil
+	}
+	return &journal.ChangedCallError{Key: r.Key, Err: fmt.Errorf("%w: %s runs, and was saved as one that gives back %s, the code now says %s (%s)",
+		ErrChanged, r.Key, cmp.Or(r.Compensates, "nothing"), cmp.Or(undoes, "nothing"), howToBump)}
 }
 
 // duplicateWarning warns that another input is another request: made again by a
@@ -404,10 +420,31 @@ func (p *pass) isMade(o journal.OwedCall) bool {
 	if o.Key == journal.FromBody { // the body that did it runs again, unless it is a flow now
 		return p.flowCall == "" && p.body.read.Load()
 	}
-	if o.Request == "" {
+	return p.history.hasMade(o)
+}
+
+// isMadeBy reports whether call r makes the owed call o again, so that nothing of it can
+// happen twice: the same request under the same key, for a Do sent by the same action, since
+// another one may be another provider that never saw the key.
+func isMadeBy(o journal.OwedCall, r journal.Record) bool {
+	if o.Request == "" || r.Request != o.Request || r.Kind != o.Kind || r.ReadOnly || r.NoEffect {
 		return false
 	}
-	return p.history.hasRequest(o.Request)
+	return r.Kind != journal.KindDo || r.Action == o.Action && (r.Keyed || !o.Keyed)
+}
+
+// whyNotMade says how call r, whose key is key, differs from the owed calls.
+func whyNotMade(owed []journal.OwedCall, key string, r journal.Record) string {
+	for _, o := range owed {
+		switch {
+		case r.Kind != journal.KindDo || r.Kind != o.Kind || r.Request != o.Request:
+		case r.Action != o.Action:
+			return fmt.Sprintf("%s now sends the same request with action %s, where it was %s", key, r.Action, o.Action)
+		default:
+			return key + " now sends the same request without its key: its action is not Keyed any more"
+		}
+	}
+	return key + " now asks for something else"
 }
 
 func owedError(o journal.OwedCall, what string) error {
@@ -415,24 +452,25 @@ func owedError(o journal.OwedCall, what string) error {
 	if o.Effect == "" {
 		of = "something for a run above"
 	}
-	return fmt.Errorf("%w: %s of attempt %d gave back %s, or may have, and %s: a compensation is made again as it was, or not at all, so fix the code or its input, or start a new run once the provider shows what was given back", journal.ErrUnsettled, o.Key, o.Attempt, of, what)
+	return fmt.Errorf("%w: %s of attempt %d gave back %s, or may have, and %s: a compensation is made again as it was, or not at all, so fix the code or its input (an action with a new name keeps the old one for this run), or start a new run once the provider shows what was given back", journal.ErrUnsettled, o.Key, o.Attempt, of, what)
 }
 
 // checkOwed refuses a call that gives something back beside what an earlier attempt
 // gave back, or may have, while that is not made again yet: a refund of 85 beside
-// one of 90 nobody knows about (p.mu held). asks are the requests it makes.
-func (p *pass) checkOwed(key, undoes string, asks ...string) error {
+// one of 90 nobody knows about, or the same one sent by another action (p.mu held). asks
+// are the calls it makes.
+func (p *pass) checkOwed(key, undoes string, asks ...journal.Record) error {
 	mine := func(o journal.OwedCall) bool { return o.Effect == "" || o.Effect == undoes }
 	left := slices.DeleteFunc(slices.Clone(p.run.Owed), func(o journal.OwedCall) bool {
-		return !mine(o) || p.isMade(o) || o.Request != "" && slices.Contains(asks, o.Request)
+		return !mine(o) || p.isMade(o) || slices.ContainsFunc(asks, func(r journal.Record) bool { return isMadeBy(o, r) })
 	})
 	if len(left) == 0 {
 		return nil
 	}
 	for _, a := range asks {
-		if !slices.ContainsFunc(p.run.Owed, func(o journal.OwedCall) bool { return mine(o) && o.Request == a && a != "" }) {
+		if !slices.ContainsFunc(p.run.Owed, func(o journal.OwedCall) bool { return mine(o) && isMadeBy(o, a) }) {
 			p.ending.unmade = true
-			return owedError(left[0], key+" now asks for something else")
+			return owedError(left[0], whyNotMade(left, key, a))
 		}
 	}
 	return nil

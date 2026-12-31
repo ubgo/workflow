@@ -19,6 +19,30 @@ func does(key, request string, change ...func(*Record)) Record {
 	return r
 }
 
+// A refund that is done says nothing of an older one that got no answer when another action
+// sent it, or when its answer was none to the key: both may have paid.
+func TestWhichRefundSettlesAnOlderOne(t *testing.T) {
+	by := func(action string) func(*Record) { return func(r *Record) { r.Action = action } }
+	second := func(r *Record) { r.Attempt, r.Seq = 2, 5 }
+	for name, c := range map[string]struct {
+		again []func(*Record)
+		sure  bool
+	}{
+		"the same":                {[]func(*Record){keyed, by("bank")}, true},
+		"another action":          {[]func(*Record){keyed, by("other")}, false},
+		"it sends no key":         {[]func(*Record){by("bank")}, false},
+		"it did not read its key": {[]func(*Record){keyed, by("bank"), func(r *Record) { r.KeyUse = KeyUnread }}, false},
+	} {
+		lost := does("u#0", "i/u", undoes("a#0"), keyed, by("bank"), func(r *Record) { r.Status, r.Definite, r.Seq = StatusFailed, false, 2 })
+		v := View{Instance: "i", Attempt: 2, Records: []Record{does("a#0", "i/a", keyed), does("u#0", "i/u", append(c.again, undoes("a#0"), second)...)},
+			Past: []Stretch{{Instance: "i", Attempt: 1, Records: []Record{lost}}}}
+		stands := v.Stands()
+		if len(stands) != 1 || stands[0].GivenBack != c.sure {
+			t.Errorf("%s: %+v, want the charge given back for sure: %v", name, stands, c.sure)
+		}
+	}
+}
+
 func TestStandsReadsOneRun(t *testing.T) {
 	charge := does("a#0", "i/a")
 	refund := does("u#0", "i/u", undoes("a#0"))

@@ -33,24 +33,48 @@ func undoEffect(ctx context.Context, store journal.InlineStore, action Action, e
 		return workflow.Do(ctx, "undo", undoCall{action: action, store: store, effect: e}, in)
 	})
 	id := undoRunID(e)
-	opts := []workflow.InlineOption{workflow.Store(undoRuns{store, e.Run}), workflow.RunIDOf(id)}
-	from, err := failedCall(ctx, store, id)
-	if err != nil {
-		return err
+	for {
+		from, attempt, err := failedCall(ctx, store, id)
+		if err != nil {
+			return err
+		}
+		opts := []workflow.InlineOption{workflow.Store(undoRuns{store, e.Run, id, attempt}), workflow.RunIDOf(id)}
+		if from != "" {
+			opts = append(opts, workflow.ResetFrom(from))
+		}
+		if _, err = workflow.RunInline(ctx, fl, in, opts...); !errors.Is(err, errOtherAttempt) {
+			return err
+		}
 	}
-	if from != "" {
-		opts = append(opts, workflow.ResetFrom(from))
-	}
-	_, err = workflow.RunInline(ctx, fl, in, opts...)
-	return err
 }
+
+// errOtherAttempt says that another Run began the undo run again since this one read that
+// it had failed. It may be done by now, so this one looks again.
+var errOtherAttempt = errors.New("undo: another Run took up the failed undo first")
 
 // undoRuns is the store as an undo run is given it: it says of the new run whose undo
 // it is, so that no prune takes it while that run is there. The run is the only note
-// that the effect was undone.
+// that the effect was undone. A reset of the undo run is only for the attempt that was read
+// as failed: a later one may have given the effect back, and asked again, a provider may
+// answer no, and the run would end as failed.
 type undoRuns struct {
 	journal.InlineStore
-	of journal.RunID
+	of      journal.RunID
+	id      journal.RunID // the undo run
+	attempt int           // the attempt of it that failed
+}
+
+func (s undoRuns) Reset(ctx context.Context, run journal.RunID, lease journal.Lease, req journal.ResetRequest) ([]journal.Change, error) {
+	if run == s.id { // under the lease of the reset, so nobody else moves the run now
+		v, err := s.View(ctx, run)
+		if err != nil {
+			return nil, err
+		}
+		if v.Attempt != s.attempt {
+			return nil, errOtherAttempt
+		}
+	}
+	return s.InlineStore.Reset(ctx, run, lease, req)
 }
 
 func (s undoRuns) Begin(ctx context.Context, req journal.BeginRequest) (journal.Begun, error) {
@@ -79,23 +103,23 @@ func (c undoCall) Run(ctx context.Context, _ stepInput) (bool, error) {
 	return true, c.action.undo(ctx, decoder{store: c.store, effect: c.effect}, c.effect.Input, c.effect.Output)
 }
 
-// failedCall is the call a failed undo run failed at, to resume it from there;
-// "" when the run is new, or did not fail at a call.
-func failedCall(ctx context.Context, store journal.InlineStore, id workflow.RunID) (string, error) {
+// failedCall is the call a failed undo run failed at, to resume it from there, and the
+// attempt that did; "" when the run is new, or did not fail at a call.
+func failedCall(ctx context.Context, store journal.InlineStore, id workflow.RunID) (key string, attempt int, err error) {
 	v, err := store.View(ctx, id)
 	if errors.Is(err, journal.ErrNotFound) {
-		return "", nil
+		return "", 0, nil
 	}
 	if err != nil || v.Status != journal.RunFailed {
-		return "", err
+		return "", 0, err
 	}
-	key, seq := "", int64(-1)
+	seq := int64(-1)
 	for _, r := range v.Records {
 		if r.Status == journal.StatusFailed && r.Seq > seq {
 			key, seq = r.Key, r.Seq
 		}
 	}
-	return key, nil
+	return key, v.Attempt, nil
 }
 
 // maxRunKey is the longest run id that package workflow takes from an author.

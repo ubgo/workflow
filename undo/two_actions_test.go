@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/undo"
 )
 
@@ -112,39 +111,5 @@ func TestOneKeyAtTwoActions(t *testing.T) {
 				t.Errorf("asks about %v and undoes %v; want %v and %v (%v)", asks, undoes, c.asks, c.undoes, err)
 			}
 		})
-	}
-}
-
-// TestARefundAtTwoActions: a refund got no answer, and after a reset another action was
-// asked for it under the same key and refused. That no is no answer of the first one, so the
-// charge may have been given back: undo asks, and does not pay once more.
-func TestARefundAtTwoActions(t *testing.T) {
-	ctx, store, b := context.Background(), newStore(), &book{}
-	charge := act{name: "charge", keyed: true, book: b}
-	refund := sendsKey{act{name: "refund", keyed: true, fail: func(string) error { return errors.New("no answer") }}}
-	fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
-		out, err := workflow.Do(ctx, "charge", charge, in)
-		if err != nil {
-			return "", err
-		}
-		paid, _ := workflow.LastCall(ctx)
-		return workflow.Do(workflow.Compensating(ctx, paid), "refund", refund, out)
-	})
-	run := func(more ...workflow.InlineOption) {
-		t.Helper()
-		if _, err := workflow.RunInline(ctx, fl, "o1", append(more, workflow.Store(store), workflow.RunIDOf("o"))...); err == nil {
-			t.Fatal("setting: the attempt did not fail")
-		}
-	}
-	run()
-	refund = sendsKey{act{name: "refund-two", keyed: true, fail: func(string) error { return workflow.Permanent(errors.New("no such charge")) }}}
-	run(workflow.ResetFrom("refund#0"))
-	v, err := store.View(ctx, "o")
-	if i := slices.IndexFunc(v.Records, func(r journal.Record) bool { return r.Key == "refund#0" }); err != nil || i < 0 || v.Records[i].Action != "refund-two" || !v.Records[i].Declined() {
-		t.Fatalf("setting: %+v, %v", v.Records, err)
-	}
-	var nc *undo.NotCoveredError
-	if _, err := undo.Plan(ctx, store, "o", actions(t, charge)); !errors.As(err, &nc) || !slices.Equal(nc.Keys, []string{"charge#0"}) {
-		t.Errorf("undo says %v, want it to ask about charge#0", err)
 	}
 }

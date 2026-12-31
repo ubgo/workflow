@@ -235,7 +235,7 @@ A refund of the **whole** sum in several parts, 60 euros to the card and 40 by b
 | not covered | a call has no undo in your list | pass the action, or `Skip` the call after you took care of it |
 | not covered, `nobody knows whether it happened` | the call failed without a clear no, or its worker crashed | reset the run from there if the call sends a key, so that it asks again. Or ask the other side, then `Skip` it |
 | not covered, `refund#0 may have given it back` | that call gave back the child's `Call`, and nobody can say whether it was for this charge too. The text also names the child's own refund when that was refused | look at the provider for this charge. Give it back by hand if it still stands, then `Skip` it |
-| misuse, `Skip names …` | no effect of the run has that name | take the name from the list in the error, or from `Plan` |
+| misuse, `Skip names …` | the run has no such name, or what it names did nothing: a card that was declined, a look | take the name from the list in the error, or from `Plan` |
 | not covered, `~body` | the flow worked outside any saved call, as a plain job does | take care of it by hand, then `Skip("~body")`. After a reset, `Skip` each attempt that this error names. |
 | `ErrMisuse`, not stopped | the run is still working | let it end, or cancel it and wait until it has stopped. Then undo. [What to do first](#before-you-undo) says which |
 | `ErrMisuse`, a child | its parent may have given back the same thing | undo the topmost run |
@@ -246,7 +246,7 @@ A call in a child has a longer name, such as `pay#0/charge#0`: the parent's call
 
 ## Many runs
 
-For the 400 trips of the wrong import, list them with [`Query`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Query), and call `Plan` for each. Read the plans. Then call `Run` for each, and write down which ones returned an error. Because a second round undoes nothing twice, you can repeat the whole list until it is clean. Take the names for `Skip` from each plan: a name that one of the runs does not have is an error for that run.
+For the 400 trips of the wrong import, list them with [`Query`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Query), and call `Plan` for each. Read the plans. Then call `Run` for each, and write down which ones returned an error. Because a second round undoes nothing twice, you can repeat the whole list until it is clean. Take the names for `Skip` from each plan: a name that settles nothing in one of the runs is an error for that run.
 
 A second round needs the undo runs of the first: they are all that says what was given back. [`Retention`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Retention) keeps each as long as the run it belongs to. Of a run that lives on with `ContinueAsNew`, the retention deletes an old generation with its children and their undos: `undo` then refuses it by its name, such as `g1`, and cannot tell whether something was given back, so look at the provider before you pay. Never delete an undo run by hand while its run is there: `undo` would give the money back again, and the provider would see a new key. `Plan` says of each effect whether it is `Undone`.
 

@@ -6,6 +6,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Added
 
+- `journal`: `OwedCall` has the `Kind`, the `Action` and `Keyed` of the call that has to be made again.
 - `undo`: `Result.GivenBack` and `Preview.GivenBack` name each effect that the flow gave back itself, with the call that did it, both by the names that `Skip` takes. Before, a charge of which a linked refund gave back a part was passed over in silence.
 - `journal`: `Standing.ByCall` says where the call is that `Standing.By` names: its run, generation, attempt and key.
 - `journal`: `PlannedCall.RaisesKey` says that a call of a reset goes out under another key than before. `admin` has it as `raisesKey`, and the page and the command `reset --preview` show it.
@@ -114,6 +115,12 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Fixed
 
+- A refund could be paid twice: it got no answer, and after a reset the new code sent the same request with another action, perhaps through another provider, which never saw the key. The run stops as changed now before anything is sent, also when the action is not `Keyed` any more, and in a child that gives something back. In a history that has both refunds already, `undo` asks a person, where it said that the charge was given back.
+- `undo`: `Skip` settles a charge by the name of any try under its key, also of one that another action got refused. A name that settles nothing, of a call that was declined or only looked, is refused with `ErrMisuse`: it was taken, and the charge meant was given back once more.
+- `undo`: of two `Run` at once, one could begin a failed undo again that the other had just finished, and leave it as failed. An undo run is never undone: `Run` on one says so with `ErrMisuse`.
+- A call at work whose link of `Compensating` the new code changes stops the run as changed. It ended with the old link, so `undo` and every reset read the wrong one.
+- A look on the ctx of `Compensating` made a sure refund by the caller an unsure one.
+- The error of a run said that all was given back, where `undo` asked about an older try of the same charge.
 - A charge could be made a second time under a new key: an attempt charged, or got no answer, and after a reset the action of that call sent no key, or only looked, and was refused. That no never came under the key, and still the next attempt got a new one, in the run and in a child that its parent started again, whose plan said that the key stays. The key is kept now, and the plan says why. A new key takes `NextKey`. The same no settled a charge that got no answer when the action only looked: a reset and the error of the run name it again. `journal.Record.SpeaksForKey` is the one rule for which no answers a key.
 - `sqlstore`: when a program that had taken a done run to reset it died, no other run of the same key could be reset, also after its five minutes, and a prune of that run took the key from a later one.
 - `engine/backend`: `Scheduler.FireDue` gives the schedules that are due longest first. It went by name, so with more than 32 due at once those with a late name waited longer. `memory` and `sqlstore` do it, and `engine/backendtest` has a case.

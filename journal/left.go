@@ -20,7 +20,8 @@ type remains struct {
 // left is what of the run and of the runs below it stands or may and was not given
 // back. A compensation is none of it, nor is a call whose child left nothing. It is what
 // Standings yields without the word UndoneDone and without what a later attempt speaks for
-// (Stand.Reached), read from the run alone: each child told
+// (Stand.Reached), but that nobody knows whether the older try was given back counts as left:
+// both are one effect. It is read from the run alone: each child told
 // at its end what Standings would find in it. What nobody told of counts as left.
 func (v View) left(stands []Stand) []remains { return v.leftUnder(stands, compensationClaim{}) }
 
@@ -34,10 +35,11 @@ func (v View) untold(stands []Stand) []remains {
 func (v View) leftUnder(stands []Stand, above compensationClaim) []remains {
 	v = v.withUndone()
 	emptied := v.emptiedCalls()
+	named := map[string]bool{} // the effects (Stand.effect) that are in out
 	var out []remains
 	for _, s := range stands {
 		r := s.Record
-		if r.Compensates != "" || s.Reached { // Reached: the attempt that did it again speaks for it
+		if r.Compensates != "" || s.Reached && (s.Body() || named[s.effect]) { // Reached: the attempt that did it again speaks for it
 			continue
 		}
 		told := v.toldBelow(r, *s.in)
@@ -45,13 +47,14 @@ func (v View) leftUnder(stands []Stand, above compensationClaim) []remains {
 			continue
 		}
 		back := s.GivenBack
-		if !back && above.made {
+		if !back && (above.made || s.Reached) {
 			c := v.claimBelow(r, *s.in, "", above)
-			back = c.made && !c.uncertain
+			back = c.made && !c.uncertain || s.Reached && !c.made
 		}
 		switch {
 		case !back:
 			out = append(out, remains{Stand: s})
+			named[s.effect] = true
 		case !told.all || len(told.but) > 0 || s.Pruned && !s.GivenBack && s.in.Pruned.Children > 0: // a line does not say what the children told
 			out = append(out, remains{Stand: s, below: told.but})
 		}

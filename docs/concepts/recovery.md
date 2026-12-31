@@ -271,6 +271,8 @@ a new run
 
 Now the refund is certain. The run still ended with the courier's error, since no lamp was sent, and a new run could follow.
 
+It has to be **the same refund**: the same input, sent by the same action. If the new release refunds through another bank, that bank never saw the key and would pay Alice a second time. So the run stops as changed before anything is sent, and the message names both actions. Keep the old action for such runs, or ask the first bank and finish by hand.
+
 - **Do not start the new run before the refund is certain.** If the money did not go back, Alice would pay for two lamps.
 - **No reset sends a refund again that has no key.** A `Retry` does, and so does a worker after a crash, so let the refund send its key. Without one, look at the provider's page. If the money did not go back, send it by hand.
 - **A refund that is done is not made again**, also not when you reset from it.

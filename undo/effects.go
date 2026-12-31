@@ -44,6 +44,7 @@ func (w *runPlanner) planRequest(tries []callRecord) {
 	case keyed:
 		w.planKeyed(tries)
 	default:
+		w.noteSettling(tries, func(r callRecord) bool { return r.Status == journal.StatusDone || r.Unknown() })
 		for _, r := range tries {
 			w.planTry(r, r.compensation)
 		}
@@ -82,7 +83,8 @@ func (w *runPlanner) planKeyed(tries []callRecord) {
 // planKey plans the tries sent under one key. Those of one action are one effect. When
 // several actions sent it, each may have made an effect of its own, at another provider, or
 // one is a new name of the other and there is one effect: nobody can say, so a person looks
-// at each that stands. Skip settles the tries of the action it names, and leaves the others.
+// at each that stands. Skip settles the tries of the action it names, and leaves the
+// others. When one action alone did something, any of the tries names that one effect.
 func (w *runPlanner) planKey(first callRecord, sent []callRecord) {
 	var actions []string
 	byAction := map[string][]callRecord{}
@@ -92,7 +94,11 @@ func (w *runPlanner) planKey(first callRecord, sent []callRecord) {
 		}
 		byAction[r.Action] = append(byAction[r.Action], r)
 	}
+	w.noteSettling(sent, func(r callRecord) bool { return len(actions) == 1 || slices.Contains(actions, r.Action) })
 	if len(actions) < 2 {
+		if w.isSkipped(sent) {
+			return
+		}
 		if len(actions) == 1 { // the no of another action says nothing of this one
 			sent = byAction[actions[0]]
 		}
@@ -228,7 +234,7 @@ func (w *runPlanner) planTry(r callRecord, covered compensation) {
 // when none was: who looks at the provider wants to know what was tried.
 func (w *runPlanner) refusedOf(r callRecord) string {
 	for _, c := range slices.Backward(w.calls) {
-		if c.Compensates == r.Key && c.instance == r.instance && c.oldAttempt == r.oldAttempt && c.Declined() {
+		if c.Compensates == r.Key && c.instance == r.instance && c.oldAttempt == r.oldAttempt && c.Declined() && !c.ReadOnly && !c.NoEffect {
 			return w.path(c.name) + " was refused, and "
 		}
 	}

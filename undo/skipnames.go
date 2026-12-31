@@ -1,6 +1,7 @@
 package undo
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
@@ -11,40 +12,58 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// noteNames notes what Skip may name in this run, also where nothing is left to undo:
-// each call that did something itself or gave something back, the body of each attempt,
-// and each ended generation that was pruned. A Call or Spawn that started a child is
-// no such name: what the child did has names of its own, and refuse notes the name of a
-// child that cannot be read.
+// noteNames notes each name of this run that somebody could take for one of Skip: of each
+// call that acts, of the body of each attempt, and of each ended generation that was
+// pruned. A name is one that settles nothing until the plan finds what it settles: what did
+// something, also where nothing is left to undo, and another try of that (noteSettling). A
+// Call or Spawn that started a child has no such name: what the child did has names of its
+// own, and refuse notes the name of a child that cannot be read.
 func (w *runPlanner) noteNames() {
+	note := func(path string, settles bool) { w.names[path] = w.names[path] || settles }
 	for _, r := range w.calls {
 		if r.Kind == journal.KindDo || r.Kind == journal.KindRun || r.Compensates != "" {
-			w.names[w.path(r.name)] = true
+			did := !r.ReadOnly && !r.NoEffect && (r.Status == journal.StatusDone || r.Unknown())
+			note(w.path(r.name), did && (r.Kind == journal.KindRun || r.Compensates != "")) // planRequest says it of any other Do
 		}
 	}
 	names := namerFor(w.view)
-	w.names[w.path(names.name(w.view.Generation, 0, journal.FromBody))] = true
+	note(w.path(names.name(w.view.Generation, 0, journal.FromBody)), false)
 	for _, s := range w.view.Past {
-		w.names[w.path(names.name(s.Generation, max(s.Attempt, 1), journal.FromBody))] = true
+		note(w.path(names.name(s.Generation, max(s.Attempt, 1), journal.FromBody)), false)
 		if s.Pruned != nil {
-			w.names[w.path("g"+strconv.Itoa(s.Generation))] = true
+			note(w.path("g"+strconv.Itoa(s.Generation)), false)
 		}
 	}
 }
 
-// checkSkips refuses a name in Skip that the run and the runs below it do not have: who
-// gave a charge back by hand and named it wrongly would have it given back twice. It
-// lists the names there are, those of the effects that would be undone first.
+// noteSettling notes that Skip settles something by the names of those tries that settles
+// holds for.
+func (w *runPlanner) noteSettling(tries []callRecord, settles func(callRecord) bool) {
+	for _, r := range tries {
+		if settles(r) {
+			w.names[w.path(r.name)] = true
+		}
+	}
+}
+
+// checkSkips refuses a name in Skip that settles nothing, since the run and the runs below
+// it do not have it or what it names did nothing: who gave a charge back by hand and named
+// it wrongly would have it given back twice. It lists the names that settle something,
+// those of the effects that would be undone first.
 func (p *planner) checkSkips(effects []effect) error {
 	var wrong []string
 	for _, name := range slices.Sorted(maps.Keys(p.skip)) {
-		if !p.names[name] {
-			wrong = append(wrong, strconv.Quote(name))
+		switch settles, known := p.names[name]; {
+		case !known:
+			wrong = append(wrong, strconv.Quote(name)+", which the run did not do")
+		case !settles:
+			wrong = append(wrong, strconv.Quote(name)+", which did nothing, so it settles nothing")
 		}
 	}
 	if len(wrong) == 0 {
 		return nil
 	}
+	maps.DeleteFunc(p.names, func(_ string, settles bool) bool { return !settles })
 	var have []string
 	for _, e := range effects {
 		have = append(have, e.Path)
@@ -55,6 +74,6 @@ func (p *planner) checkSkips(effects []effect) error {
 	if n := len(have) - most; n > 0 {
 		have = append(have[:most], fmt.Sprintf("and %d more", n))
 	}
-	return fmt.Errorf("%w: Skip names %s, which the run did not do, so nothing was undone: the names there are: %s",
-		workflow.ErrMisuse, strings.Join(wrong, ", "), strings.Join(have, ", "))
+	return fmt.Errorf("%w: Skip names %s. Nothing was undone. The names that settle something: %s",
+		workflow.ErrMisuse, strings.Join(wrong, "; "), cmp.Or(strings.Join(have, ", "), "none"))
 }
