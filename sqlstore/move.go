@@ -39,14 +39,14 @@ func (x *sqlTx) move(id workflow.RunID, version int) error {
 // or with status = ?, the order is the id's alone, and Postgres may walk the
 // primary key for it, past every run of other flows. All are one statement, so a
 // run that goes from one status to another is in one of them.
-func (x *sqlTx) unended(flow string, pin int, cond, after string, n int) ([]string, error) {
+func (x *sqlTx) unended(flow string, pin int, cond, after string, n int) ([]journal.RunID, error) {
 	var parts []string
 	var args []any
 	for i, st := range unended {
 		parts = append(parts, "SELECT id FROM (SELECT id FROM {runs} WHERE status >= ? AND status <= ? AND flow = ? AND pin = ? AND pruned = 0"+cond+" AND id > ? ORDER BY status, flow, pin, id LIMIT ?) s"+strconv.Itoa(i))
 		args = append(args, st, st, flow, pin, after, n)
 	}
-	return x.strings(strings.Join(parts, " UNION ALL ")+" ORDER BY id LIMIT ?", append(args, n)...)
+	return queryAll(x, scanOne[journal.RunID], strings.Join(parts, " UNION ALL ")+" ORDER BY id LIMIT ?", append(args, n)...)
 }
 
 // MoveMatching implements backend.BulkMover: up to n runs, by id, in one
@@ -73,11 +73,11 @@ func (b *Backend) MoveMatching(ctx context.Context, f backend.MoveFilter, versio
 				return nil
 			}
 			for _, id := range ids {
-				after = id
+				after = string(id)
 				if moved == n {
 					break
 				}
-				st, err := x.Run(workflow.RunID(id))
+				st, err := x.Run(id)
 				if err != nil {
 					return err
 				}

@@ -93,30 +93,29 @@ func (b *Backend) create(ctx context.Context, x *sqlTx, nr backend.NewRun) (back
 			pruned = &journal.PrunedChild{Run: c.ID, Status: c.Status}
 		}
 	}
-	version := nr.Version
-	pin := func() (_ int, err error) { // a child asks for it only when its body will run
-		version, nr, err = b.pinFor(x, nr)
-		return version, err
+	p := pinned{version: nr.Version, run: nr}
+	pinNow := func() (_ int, err error) { // a child asks for it only when its body will run
+		p, err = x.pinFor(nr)
+		return p.version, err
 	}
-	if nr.Parent == nil || version > 0 { // the pin of a child that names a version is no question
-		if _, err := pin(); err != nil {
+	if nr.Parent == nil || nr.Version > 0 { // the pin of a child that names a version is no question
+		if _, err := pinNow(); err != nil {
 			return backend.Created{}, err
 		}
 	}
 	if err := x.skipWhenFull(nr.Limits); err != nil {
 		return backend.Created{}, err
 	}
-	if err := x.openStart(nr); err != nil {
+	if err := x.openStart(p.run); err != nil {
 		return backend.Created{}, err
 	}
 	now, err := x.now()
 	if err != nil {
 		return backend.Created{}, err
 	}
-	req := journal.BeginRequest{Run: nr.ID, Flow: nr.Flow, Key: nr.Key, Version: version, Input: nr.Input, InputFP: nr.InputFP, Codec: nr.Codec,
-		Writer: nr.Writer, KeyHash: nr.KeyHash, Dry: nr.Dry, Label: nr.Label, Labels: nr.Labels, Now: now, Parent: nr.Parent,
-		KeepDone: nr.KeepDone, DropSignals: nr.DropSignals,
-		ParentLease: nr.ParentLease, Refused: nr.Refused, Unfit: nr.Unfit, Pruned: pruned, PinNow: pin}
+	req := beginRequest(nr)
+	req.Version, req.PinNow = p.version, pinNow
+	req.Now, req.Pruned = now, pruned
 	bg, existed, err := b.s.rules.Create(ctx, req)
 	if err != nil {
 		return backend.Created{}, err
@@ -132,11 +131,35 @@ func (b *Backend) create(ctx context.Context, x *sqlTx, nr backend.NewRun) (back
 		return created("", bg), nil
 	}
 	if !existed {
-		if err := b.fill(ctx, x, nr, now); err != nil {
+		if err := b.fill(ctx, x, p.run, now); err != nil {
 			return backend.Created{}, err
 		}
 	}
 	return backend.Created{ID: nr.ID, Existing: existed, Status: bg.Status, Changes: bg.Changes}, nil
+}
+
+// beginRequest is what the journal needs of a new run, but its version and what
+// the transaction knows.
+func beginRequest(nr backend.NewRun) journal.BeginRequest {
+	return journal.BeginRequest{
+		Run:         nr.ID,
+		Flow:        nr.Flow,
+		Key:         nr.Key,
+		Input:       nr.Input,
+		InputFP:     nr.InputFP,
+		Codec:       nr.Codec,
+		Writer:      nr.Writer,
+		KeyHash:     nr.KeyHash,
+		Dry:         nr.Dry,
+		Label:       nr.Label,
+		Labels:      nr.Labels,
+		Parent:      nr.Parent,
+		KeepDone:    nr.KeepDone,
+		DropSignals: nr.DropSignals,
+		ParentLease: nr.ParentLease,
+		Refused:     nr.Refused,
+		Unfit:       nr.Unfit,
+	}
 }
 
 // fill sets what a new run keeps beside its journal state: its instance,
@@ -151,7 +174,13 @@ func (b *Backend) fill(ctx context.Context, x *sqlTx, nr backend.NewRun, now tim
 	if nr.DueAt.After(now) {
 		st.DueAt, st.TimeoutFrom = nr.DueAt, nr.DueAt // a delayed run's timeout counts from its due time
 	}
-	m.keepKey, m.library, m.madeBy, m.source, m.tick, m.queue, m.priority = nr.KeepKey, nr.LibraryKey, string(nr.MadeBy), nr.Source, nanos(nr.Tick), nr.Queue, int64(nr.Priority)
+	m.keepKey = nr.KeepKey
+	m.library = nr.LibraryKey
+	m.madeBy = string(nr.MadeBy)
+	m.source = nr.Source
+	m.tick = nanos(nr.Tick)
+	m.queue = nr.Queue
+	m.priority = int64(nr.Priority)
 	if o := x.start; o != nil && o.run == nr.ID {
 		m.paused, x.start = o.paused, nil // the run is there now
 	} else {
@@ -175,13 +204,12 @@ func (b *Backend) fill(ctx context.Context, x *sqlTx, nr backend.NewRun, now tim
 // that still holds it (or a pruned kept key), which the create returns.
 // A key no run holds is free: its last run ended and kept nothing.
 func (b *Backend) byKey(x *sqlTx, nr backend.NewRun) (backend.Created, bool, error) {
-	s := x.s
 	var (
 		id, status string
 		pruned     int64
 		blob       []byte // of a pruned run only
 	)
-	q := "SELECT id, status, pruned, CASE WHEN pruned = 1 THEN state END FROM {runs} WHERE key_hash = ?" + s.forUpdate()
+	q := "SELECT id, status, pruned, CASE WHEN pruned = 1 THEN state END FROM {runs} WHERE key_hash = ?" + x.forUpdate()
 	err := x.queryRow(q, hashKey(nr.Flow, nr.Key)).Scan(&id, &status, &pruned, &blob)
 	if errors.Is(err, sql.ErrNoRows) {
 		return backend.Created{}, false, nil
@@ -226,10 +254,27 @@ func (b *Backend) childAgain(ctx context.Context, x *sqlTx, id workflow.RunID, n
 		return backend.Created{}, err
 	}
 	was := st.Attempt
-	bg, _, err := b.s.rules.Create(ctx, journal.BeginRequest{Run: id, Flow: nr.Flow, Key: st.Key, Version: nr.Version, Input: st.StartInput, InputFP: st.StartFP, Dry: st.Dry,
-		Now: now, Parent: nr.Parent, KeepDone: nr.KeepDone, DropSignals: nr.DropSignals,
-		ParentLease: nr.ParentLease, LeaseOver: x.leaseOver(id, now), Refused: nr.Refused, Unfit: nr.Unfit,
-		PinNow: func() (int, error) { v, _, err := b.pinFor(x, nr); return v, err }})
+	bg, _, err := b.s.rules.Create(ctx, journal.BeginRequest{
+		Run:         id,
+		Flow:        nr.Flow,
+		Key:         st.Key,
+		Version:     nr.Version,
+		Input:       st.StartInput,
+		InputFP:     st.StartFP,
+		Dry:         st.Dry,
+		Now:         now,
+		Parent:      nr.Parent,
+		KeepDone:    nr.KeepDone,
+		DropSignals: nr.DropSignals,
+		ParentLease: nr.ParentLease,
+		LeaseOver:   x.leaseOver(id, now),
+		Refused:     nr.Refused,
+		Unfit:       nr.Unfit,
+		PinNow: func() (int, error) {
+			p, err := x.pinFor(nr)
+			return p.version, err
+		},
+	})
 	if err != nil {
 		return backend.Created{}, err
 	}
@@ -247,7 +292,14 @@ func created(id workflow.RunID, bg journal.Begun) backend.Created {
 	if bg.Unstarted {
 		id = ""
 	}
-	return backend.Created{ID: id, Existing: id != "" || bg.Unstarted, Status: bg.Status, Stopping: bg.Stopping, Unstarted: bg.Unstarted, Changes: bg.Changes}
+	return backend.Created{
+		ID:        id,
+		Existing:  id != "" || bg.Unstarted,
+		Status:    bg.Status,
+		Stopping:  bg.Stopping,
+		Unstarted: bg.Unstarted,
+		Changes:   bg.Changes,
+	}
 }
 
 // openStart reads what the start of a root run needs before it is made, on

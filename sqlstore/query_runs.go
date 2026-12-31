@@ -109,21 +109,8 @@ func (s *Store) byLabels(f *runFilter, labels map[string]string) {
 // readFiltered reads the first n runs of f after the id, in the order of their ids.
 func (x *sqlTx) readFiltered(f *runFilter, after string, n int) ([]backend.RunRow, error) {
 	where := append([]string{"pruned = 0", f.id + " > ?"}, f.where...)
-	rows, err := x.queryRows("SELECT "+x.s.rowCols()+" FROM "+f.from+" WHERE "+strings.Join(where, " AND ")+" ORDER BY "+f.id+" LIMIT ?",
+	return queryAll(x, scanRow, "SELECT "+x.s.rowCols()+" FROM "+f.from+" WHERE "+strings.Join(where, " AND ")+" ORDER BY "+f.id+" LIMIT ?",
 		slices.Concat([]any{after}, f.args, []any{n})...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var got []backend.RunRow
-	for rows.Next() {
-		r, err := scanRow(rows)
-		if err != nil {
-			return nil, err
-		}
-		got = append(got, r)
-	}
-	return got, rows.Err()
 }
 
 func labelsMatch(have, want map[string]string) bool {
@@ -141,10 +128,7 @@ func (b *Backend) Live(ctx context.Context, flow string, pin, n int) (out []work
 		return nil, nil
 	}
 	err = b.s.read(ctx, laneWork, func(_ context.Context, x *sqlTx) error {
-		ids, err := x.unended(flow, pin, "", "", n)
-		for _, id := range ids {
-			out = append(out, workflow.RunID(id))
-		}
+		out, err = x.unended(flow, pin, "", "", n)
 		return err
 	})
 	return out, err
@@ -156,11 +140,8 @@ func (b *Backend) Done(ctx context.Context, flow string, pin, n int) (out []work
 		return nil, nil
 	}
 	err = b.s.read(ctx, laneWork, func(_ context.Context, x *sqlTx) error {
-		ids, err := x.strings("SELECT id FROM {runs} WHERE status = ? AND flow = ? AND pin = ? AND pruned = 0 ORDER BY ended_at DESC, id LIMIT ?",
+		out, err = queryAll(x, scanOne[journal.RunID], "SELECT id FROM {runs} WHERE status = ? AND flow = ? AND pin = ? AND pruned = 0 ORDER BY ended_at DESC, id LIMIT ?",
 			string(journal.RunDone), flow, pin, n)
-		for _, id := range ids {
-			out = append(out, workflow.RunID(id))
-		}
 		return err
 	})
 	return out, err

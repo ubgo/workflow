@@ -188,13 +188,26 @@ func (b *Backend) FlowVersion(ctx context.Context, op backend.FlowVersionOp) (ba
 	return out, err
 }
 
+// versionsOf is a flow's row with the nodes that are live on it.
 func versionsOf(row *flowRow, nodes []nodeRow, now time.Time) backend.FlowVersions {
-	out := backend.FlowVersions{Flow: row.name, Mode: row.mode, Current: row.current, Ramp: row.ramp, RampPct: row.rampPct, Rev: row.rev, Log: slices.Clone(row.log)}
+	out := backend.FlowVersions{
+		Flow:    row.name,
+		Mode:    row.mode,
+		Current: row.current,
+		Ramp:    row.ramp,
+		RampPct: row.rampPct,
+		Rev:     row.rev,
+		Log:     slices.Clone(row.log),
+	}
 	for _, n := range nodes {
 		if !row.live(n, now) {
 			continue
 		}
-		out.Nodes = append(out.Nodes, backend.NodeInfo{Node: n.node, Seen: n.seen, Bodies: map[string][]backend.ServedVersion{row.name: n.flow.Versions}})
+		out.Nodes = append(out.Nodes, backend.NodeInfo{
+			Node:   n.node,
+			Seen:   n.seen,
+			Bodies: map[string][]backend.ServedVersion{row.name: n.flow.Versions},
+		})
 	}
 	return out
 }
@@ -229,6 +242,13 @@ func (x *sqlTx) continueTarget(st *journal.RunState) (target, from int, err erro
 	return target, backend.ContinueFrom(row.serving(nodes, now), target), nil
 }
 
+// pinned is a start with what its flow's row gave it: the version it is pinned
+// to, and the queue and the priority it did not name.
+type pinned struct {
+	version int
+	run     backend.NewRun
+}
+
 // pinFor is a new run's pin: its own, or the flow row's current version (or
 // the ramp's, for the share of runs a ramp takes), read in the same write. A
 // run the row pins (Version 0: a Ref start or a schedule tick), and one a Ref
@@ -238,9 +258,9 @@ func (x *sqlTx) continueTarget(st *journal.RunState) (target, from int, err erro
 // of a version whose limits SkipWhenFull is refused, since only a host with
 // the body can judge it, and so is any Version 0 start of a flow with no
 // current version (ErrUnsupported).
-func (b *Backend) pinFor(x *sqlTx, nr backend.NewRun) (int, backend.NewRun, error) {
+func (x *sqlTx) pinFor(nr backend.NewRun) (pinned, error) {
 	if nr.Version > 0 && !nr.FlowDefaults {
-		return nr.Version, nr, nil
+		return pinned{nr.Version, nr}, nil
 	}
 	var (
 		set      backend.FlowVersions
@@ -249,10 +269,10 @@ func (b *Backend) pinFor(x *sqlTx, nr backend.NewRun) (int, backend.NewRun, erro
 	q := "SELECT current_v, ramp, ramp_pct, defaults FROM {flows} WHERE name = ?"
 	err := x.queryRow(q, nr.Flow).Scan(&set.Current, &set.Ramp, &set.RampPct, &defaults)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return 0, nr, err
+		return pinned{run: nr}, err
 	}
 	if set.Current == 0 && nr.Version == 0 {
-		return 0, nr, fmt.Errorf("%w: flow %s has no current version yet: start a worker that serves it, or start the run with its Flow value", journal.ErrUnsupported, nr.Flow)
+		return pinned{run: nr}, fmt.Errorf("%w: flow %s has no current version yet: start a worker that serves it, or start the run with its Flow value", journal.ErrUnsupported, nr.Flow)
 	}
 	version := nr.Version
 	if version <= 0 {
@@ -261,12 +281,12 @@ func (b *Backend) pinFor(x *sqlTx, nr backend.NewRun) (int, backend.NewRun, erro
 	var ds map[int]keptVersion
 	if defaults.Valid && defaults.String != "" {
 		if err := json.Unmarshal([]byte(defaults.String), &ds); err != nil {
-			return 0, nr, fmt.Errorf("sqlstore: flow %s defaults: %w", nr.Flow, err)
+			return pinned{run: nr}, fmt.Errorf("sqlstore: flow %s defaults: %w", nr.Flow, err)
 		}
 	}
 	d := ds[version]
 	if d.SkipWhenFull && !nr.LibraryKey {
-		return 0, nr, fmt.Errorf("%w: flow %s limits its starts with SkipWhenFull, which a start without its body cannot judge: start it with its Flow value", journal.ErrUnsupported, nr.Flow)
+		return pinned{run: nr}, fmt.Errorf("%w: flow %s limits its starts with SkipWhenFull, which a start without its body cannot judge: start it with its Flow value", journal.ErrUnsupported, nr.Flow)
 	}
 	if nr.Queue == "" {
 		nr.Queue = d.Queue
@@ -274,5 +294,5 @@ func (b *Backend) pinFor(x *sqlTx, nr backend.NewRun) (int, backend.NewRun, erro
 	if nr.Priority == 0 {
 		nr.Priority = d.Priority
 	}
-	return version, nr, nil
+	return pinned{version, nr}, nil
 }
