@@ -50,8 +50,11 @@ func (s *story) check() {
 	s.count["refund"] += len(s.bank.undone)
 	s.count["refunded already"] += s.bank.said
 	for name, n := range s.bank.closed {
-		s.count[name+" closed after the work"] += n
+		s.count[name+" closed after the work"] = n
 	}
+	s.count["believed a no"] = s.bank.believed
+	s.count["paid another way"] = s.bank.otherWay
+	s.count["given back and paid another way"] = s.bank.backFirst
 	s.count["refund by order"] += s.bank.byOrder
 	for _, run := range s.given {
 		s.undid(s.view(run), map[string]bool{})
@@ -112,7 +115,7 @@ func (s *story) undid(v journal.View, seen map[string]bool) {
 			continue
 		}
 		for _, e := range v.Records {
-			if e.Key != r.Compensates {
+			if e.Key != r.Compensates || e.Status != journal.StatusDone { // a child that failed names no effect: see payAnotherWay
 				continue
 			}
 			for _, id := range strings.Split(s.answer(v, e), "+") {

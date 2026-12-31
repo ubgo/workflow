@@ -104,6 +104,7 @@ var bankSteps = map[string]stepFunc{
 	"cards":     (*bankRun).callCards,
 	"swap":      (*bankRun).swap,
 	"job":       (*bankRun).callJob,
+	"other":     (*bankRun).payAnotherWay,
 	"branches":  (*bankRun).chargeInBranches,
 	"payouts":   (*bankRun).spawnPayouts,
 	"spawn":     (*bankRun).spawnAndWait,
@@ -130,6 +131,7 @@ func (run *bankRun) readPrice(ctx workflow.Ctx, x step, _ string) (failed, err e
 // chargeAs makes a charge under id, and notes how it is undone.
 func (run *bankRun) chargeAs(ctx workflow.Ctx, id string, x step, item string, how undoing) error {
 	effect, err := workflow.Do(ctx, id, run.b.charge(), item, run.b.policy())
+	run.b.believe(err, item)
 	if err == nil {
 		run.keep(ctx, x, run.b.owed("charge", item, effect), how)
 	}
@@ -163,6 +165,7 @@ func (run *bankRun) hold(ctx workflow.Ctx, x step, item string) (failed, err err
 // callAs calls a child under id, and notes how what it made is undone.
 func (run *bankRun) callAs(ctx workflow.Ctx, id string, child workflow.Flow[string, string], x step, item string, how undoing) error {
 	out, err := workflow.Call(ctx, id, child, item)
+	run.b.believe(err, item)
 	if err == nil {
 		run.keep(ctx, step{x.kind, id}, out, how)
 	}
@@ -195,6 +198,33 @@ func (run *bankRun) callCards(ctx workflow.Ctx, x step, item string) (failed, er
 
 func (run *bankRun) callJob(ctx workflow.Ctx, x step, item string) (failed, err error) {
 	return run.callAs(ctx, "job", run.kids.job, x, item, byDo), nil
+}
+
+// payAnotherWay calls a child that charges and may be refused after it. When the child
+// says that nothing is left of it, the customer pays at the counter; when only its last
+// call was refused, the money goes back first; else the run fails.
+func (run *bankRun) payAnotherWay(ctx workflow.Ctx, x step, item string) (failed, err error) {
+	b, parcel := run.b, item+" parcel"
+	failed = run.callAs(ctx, "parcel", run.kids.parcel, x, parcel, byDo)
+	paid, _ := workflow.LastCall(ctx)
+	ways := &b.otherWay
+	switch {
+	case failed == nil:
+		return nil, nil
+	case workflow.IsPermanent(failed):
+	case errors.Is(failed, errNoCourier):
+		if _, err := workflow.Do(workflow.Compensating(ctx, paid), "parcel-back", b.refund(), orderPrefix+"charge "+parcel+" card", b.refunds()); err != nil {
+			return nil, err
+		}
+		b.isBack(parcel)
+		ways = &b.backFirst
+	default:
+		return failed, nil
+	}
+	b.mu.Lock()
+	*ways++
+	b.mu.Unlock()
+	return run.chargeAs(ctx, "counter", x, item+" counter", byDo), nil
 }
 
 // swap gives a charge back, calls a child that does the same and ends done, and

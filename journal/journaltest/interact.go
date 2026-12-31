@@ -42,6 +42,8 @@ const InteractSeedEnv = "WORKFLOWTEST_INTERACT_SEED"
 //   - a compensation that is done undid the effect it names, in the run and in
 //     every child: no refund is reported and never sent;
 //   - nothing is given back twice;
+//   - a flow that hears a permanent error of a Do or a child finds no charge of it
+//     standing at the bank, so it may pay another way;
 //   - what a refusal lists is all that stands, so nothing is charged twice by the
 //     new run without a word;
 //   - a plan that is allowed names each effect that stands and that the reset asks for
@@ -104,6 +106,7 @@ var interactStories = []string{
 	"new order, settled", "new order, accepted", "stopped child", "given back", "rotation",
 	"timed out call", "resets in a row", "refund by order", "spawned refund",
 	"charge closed after the work", "refund closed after the work", "job closed after the work",
+	"paid another way", "given back and paid another way", "believed a no",
 	"key forgotten", "refused after done", "left with another input",
 }
 
@@ -194,6 +197,9 @@ func newStory(t *testing.T, h Harness, seed uint64) *story {
 	if seed%7%3 == 0 { // draws of its own too, and a step more: isClosed
 		s.bank.closing = rand.New(rand.NewPCG(seed, 5))
 	}
+	if n := seed % 11; n > 2 && n < 9 { // and these too: payAnotherWay
+		s.bank.paying = rand.New(rand.NewPCG(seed, 6))
+	}
 	if s.r.IntN(2) == 0 {
 		s.vault = newVault(rand.New(rand.NewPCG(seed, 3)))
 	}
@@ -209,6 +215,9 @@ func (s *story) program() program {
 	}
 	if s.bank.closing != nil {
 		p.steps = append([]step{{"job", "j"}}, p.steps...)
+	}
+	if s.bank.paying != nil {
+		p.steps = append([]step{{"other", "o"}}, p.steps...)
 	}
 	return p
 }
@@ -239,7 +248,7 @@ func (s *story) note(what, detail string) {
 
 func (s *story) die(f string, a ...any) {
 	s.Helper()
-	s.Fatalf("%s\nthe story:\n  %s", fmt.Sprintf(f, a...), strings.Join(s.log, "\n  "))
+	s.Fatalf("%s\nthe story:\n  %s\nthe bank:\n  %s", fmt.Sprintf(f, a...), strings.Join(s.log, "\n  "), strings.Join(s.bank.did, "\n  "))
 }
 
 // run tells the story, and then ends it: with nothing failing any more, the
@@ -375,6 +384,7 @@ func (s *story) drive(writes int) {
 		workflow.RunIDOf(workflow.RunID(s.name)),
 		workflow.Clock(s.clock),
 		workflow.Grace(2*time.Second),
+		workflow.WithErrors(interactCodes),
 	)
 	var re *workflow.RunError
 	switch {

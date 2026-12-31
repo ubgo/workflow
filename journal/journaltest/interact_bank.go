@@ -34,16 +34,21 @@ type bank struct {
 	// acted are the requests that did their work once, whoever heard of it. With closing
 	// set, an action that comes back with one of them now and then says a definite no of
 	// its own before it reads its key: true of itself, and no answer to the first try.
-	acted   map[string]bool
-	closing *rand.Rand
-	closed  map[string]int // times an action said that no, by its name; a plain job's body is "job"
-	said    int            // times it answered that a refund was made already
-	flaky   bool           // it is worse than chaos: one call in three gets nothing done, and the printer is out of paper for the first card
-	hasty   bool           // refunds are tried once
-	byOrder int            // refunds that named the order
-	twice   string         // an effect that a second refund gave back once more
-	broken  string
-	stop    func(childKey, delivery string) error
+	acted     map[string]bool
+	closing   *rand.Rand
+	paying    *rand.Rand     // nil: no program has the step "other"; its draws say which parcel is refused
+	otherWay  int            // times a flow paid another way since its child had done nothing
+	backFirst int            // and since it had given back what the child did
+	believed  int            // times a flow was told that nothing of a request stands
+	closed    map[string]int // times an action said that no, by its name; a plain job's body is "job"
+	said      int            // times it answered that a refund was made already
+	flaky     bool           // it is worse than chaos: one call in three gets nothing done, and the printer is out of paper for the first card
+	hasty     bool           // refunds are tried once
+	byOrder   int            // refunds that named the order
+	twice     string         // an effect that a second refund gave back once more
+	broken    string
+	did       []string // the work it did, for the story of a failure
+	stop      func(childKey, delivery string) error
 }
 
 func (b *bank) calm() {
@@ -202,6 +207,7 @@ func (b *bank) work(name, key, in string) string {
 		b.made[key] = append(b.made[key], id)
 		delete(b.forgot, key)
 	}
+	b.did = append(b.did, fmt.Sprintf("%s: %s %s under %s", id, name, in, key))
 	return id
 }
 
@@ -218,6 +224,62 @@ func (b *bank) isClosed(name, req string) bool {
 	}
 	b.closed[name]++
 	return true
+}
+
+// errNoCourier is a clear no to a parcel whose customer has paid.
+var errNoCourier = errors.New("no courier goes there")
+
+// interactCodes let a flow find errNoCourier in the error of its child.
+var interactCodes = workflow.NewErrorCodes().MustRegister("interact/no-courier", errNoCourier)
+
+// courier asks for a courier, and gets a no for good now and then. It only looks: a
+// parcel that an earlier attempt had sent would be work of the child that stands, also
+// when the charge was given back, and the parent could not tell the two apart.
+func (b *bank) courier(ctx workflow.Ctx) error {
+	_, err := workflow.Run(ctx, "courier", func(context.Context) (bool, error) {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if b.chaos && b.paying != nil && b.paying.IntN(2) == 0 {
+			return false, workflow.Permanent(errNoCourier)
+		}
+		return true, nil
+	}, workflow.ReadOnly())
+	return err
+}
+
+// believe holds an error that a flow reads as "nothing was done" to the bank: no
+// charge for the item, or for a part of it, stands in this moment, unless an operator
+// gave it a new key.
+func (b *bank) believe(err error, item string) {
+	if !workflow.IsPermanent(err) {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.believed++
+	if req := b.standingFor(item); req != "" {
+		b.broken = fmt.Sprintf("a flow was told that nothing of %q was done, and %q stands: %v", item, req, err)
+	}
+}
+
+// isBack holds a refund that is done to the bank: no charge for the item stands.
+func (b *bank) isBack(item string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if req := b.standingFor(item); req != "" {
+		b.broken = fmt.Sprintf("the refund of %q is done, and %q stands", item, req)
+	}
+}
+
+// standingFor is a charge for the item, or for a part of it, that stands and that no
+// operator gave a new key; "" for none (the bank is locked).
+func (b *bank) standingFor(item string) string {
+	for id, req := range b.effects {
+		if strings.HasPrefix(req+" ", "charge "+item+" ") && b.stands(id) && b.extra[req] == 0 {
+			return req
+		}
+	}
+	return ""
 }
 
 const orderPrefix = "order "

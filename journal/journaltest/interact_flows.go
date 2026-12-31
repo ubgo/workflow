@@ -16,7 +16,7 @@ var (
 
 // bankFlows are the children a program starts.
 type bankFlows struct {
-	child, deep, wide, again, cards, swap, job, stoppable, unbook workflow.Flow[string, string]
+	child, deep, wide, again, cards, swap, job, parcel, stoppable, unbook workflow.Flow[string, string]
 }
 
 func (b *bank) flows() bankFlows {
@@ -29,6 +29,7 @@ func (b *bank) flows() bankFlows {
 		cards:     b.cardsFlow(),
 		swap:      b.swapFlow(),
 		job:       b.jobFlow(),
+		parcel:    b.parcelFlow(),
 		stoppable: b.stoppableFlow(),
 		unbook:    b.unbookFlow(),
 	}
@@ -170,6 +171,26 @@ func (b *bank) jobFlow() workflow.Flow[string, string] {
 		}
 		return out, err
 	}, workflow.JobRetry(workflow.RetryPolicy{Attempts: 2, Initial: time.Second}))
+}
+
+// parcelFlow is paid first and finds a courier then. For half of the orders it gives the money
+// back itself when no courier goes there.
+func (b *bank) parcelFlow() workflow.Flow[string, string] {
+	return workflow.Define("interact-parcel", func(ctx workflow.Ctx, in string) (string, error) {
+		out, err := workflow.Do(ctx, "card", b.charge(), in+" card", b.policy())
+		if err != nil {
+			return "", err
+		}
+		card, _ := workflow.LastCall(ctx)
+		no := b.courier(ctx)
+		if no == nil || b.owed("charge", in, out) != out {
+			return out, no
+		}
+		if _, err := workflow.Do(workflow.Compensating(ctx, card), "undo", b.refund(), out, b.refunds()); err != nil {
+			return "", err
+		}
+		return "", no
+	})
 }
 
 // stoppableFlow waits, and tidies up when it is asked to stop.
