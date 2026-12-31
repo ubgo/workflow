@@ -3,6 +3,7 @@ package backendtest
 import (
 	"errors"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ var getCases = []testCase{
 	{"query/an-empty-label-is-a-label", queryEmptyLabel},
 	{"query/pages", queryPages},
 	{"query/cancel-matching-counts-what-it-cancels", queryCancel},
+	{"query/cancel-matching-leaves-what-was-resumed", queryCancelResumed},
 	{"query/ended-before", queryEndedBefore},
 }
 
@@ -164,6 +166,44 @@ func queryCancel(t *testing.T, h Harness) {
 		t.Fatalf("the running run is %s, asked %v; want running, asked", r.Status, r.CancelAsked)
 	}
 	f.wantStatus(other, journal.RunQueued)
+}
+
+// queryCancelResumed: a run is judged by the whole query at the moment of its cancel.
+// Somebody resumes failed runs while another cancels the failed ones: a run whose
+// Resume went through is queued, and no such cancel ends it any more.
+func queryCancelResumed(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	qr := f.querier()
+	var ids []workflow.RunID
+	for range 40 {
+		id := f.createRun("qr")
+		f.settle(f.claimOne("qr", id), journal.Settlement{Status: journal.RunFailed})
+		ids = append(ids, id)
+	}
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		q := backend.RunQuery{Flow: "qr", Statuses: []workflow.RunStatus{journal.RunFailed}}
+		if _, _, err := qr.CancelMatching(f.ctx, q); err != nil {
+			t.Errorf("cancel matching: %v", err)
+		}
+	}()
+	var resumed []workflow.RunID
+	for _, id := range slices.Backward(ids) { // the cancel comes to the last one last
+		switch _, err := f.be.Resume(f.ctx, id); {
+		case err == nil:
+			resumed = append(resumed, id)
+		case !errors.Is(err, journal.ErrRunEnded):
+			t.Errorf("resume of a run that failed, or was cancelled: %v", err)
+		}
+	}
+	wg.Wait()
+	for _, id := range resumed {
+		if r := f.get(id); r.Status != journal.RunQueued {
+			t.Errorf("run %s is %s: its resume went through, and then a cancel of the failed runs ended it", id, r.Status)
+		}
+	}
 }
 
 // queryEndedBefore: EndedBefore keeps only runs whose end time is set and

@@ -56,5 +56,26 @@ var getFaults = []fault{
 			return n, nil, err
 		}}
 	}},
+	{"CancelMatching does not judge a run again", []string{"query/cancel-matching-leaves-what-was-resumed"}, func(b *memory.Backend) on {
+		var found, resumed meet
+		return on{
+			cancels: func(ctx context.Context, q backend.RunQuery) (n int, cs []journal.Change, err error) {
+				p, err := b.Query(ctx, q)
+				found.wait()
+				resumed.wait()
+				for _, r := range p.Runs {
+					if _, e := b.Cancel(ctx, r.ID); e == nil {
+						n++
+					}
+				}
+				return n, nil, err
+			},
+			resume: func(ctx context.Context, id workflow.RunID) ([]journal.Change, error) {
+				found.wait()
+				defer resumed.wait() // the first one is done before the first cancel
+				return b.Resume(ctx, id)
+			},
+		}
+	}},
 	{"a query ignores EndedBefore", []string{"query/ended-before"}, query(func(q *backend.RunQuery) { q.EndedBefore = time.Time{} })},
 }
