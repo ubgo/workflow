@@ -242,7 +242,10 @@ func (e *Engine) StartTx(ctx context.Context, tx *sql.Tx, req workflow.StartRequ
 // Tx is this engine for one transaction of the app: a start on it is written in
 // tx (StartTx).
 //
-//	ref, err := orderFlow.Start(ctx, eng.Tx(tx), in)
+//	run, err := orderFlow.Start(ctx, eng.Tx(tx), in)
+//
+// The run has its id at once, in run.Ref().ID, so a row of the app can keep it in the
+// same transaction.
 //
 // Every other method works outside tx. Do not keep it after tx ends.
 func (e *Engine) Tx(tx *sql.Tx) workflow.Host { return txHost{Engine: e, tx: tx} }

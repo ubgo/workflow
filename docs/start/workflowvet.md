@@ -108,7 +108,7 @@ errors/main.go:39:15: nobody waits on this Spawn's group, so its children are ca
 ```
 
 - **A call whose input has a type of somebody else's module.** The input of a saved call must stay the same. If that module adds a field in its next version, every waiting run stops. Copy the fields you need into a type of your own.
-- **Children that nobody waits for.** They are cancelled when the flow returns. Wait for them, or say `Detach`.
+- **Children that nobody waits for.** They are cancelled when the flow returns. Wait for them, or say `Detach`. A detached child that failed is still [reset through its parent](../concepts/children.md#a-child-that-takes-too-long).
 
 If you know better, say so at the end of the call's line or on the line above it, with the comment that the message names, such as `//workflowvet:frozen`. A reader of the code then sees that it was a decision.
 

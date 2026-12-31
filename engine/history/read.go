@@ -17,6 +17,8 @@ import (
 //
 // Its Records hold rows of the library too. To print the calls, pass over the records of
 // journal.KindSignal, and do not show an Action or a signal's name that has a "~" in it.
+// Show the call all the same, by its Key and Kind: it is a Select with an OnTimeout, or a
+// wait for children.
 //
 // It returns ErrNotFound when there is no such run, ErrMisuse for a ref with
 // neither an id nor a flow and key, and ErrUnsupported when the backend cannot

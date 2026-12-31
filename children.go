@@ -56,7 +56,13 @@ func (detachOption) spawnOpt(s *childSettings) { s.detach = true }
 // beside whatever the parent does next. A reset of the call that made the child, or NextKey on a
 // call above it, asks a detached child to stop all the same.
 //
-// Spawn of one input with Detach starts a job and goes on without it.
+// Spawn of one input with Detach starts a job and goes on without it. When that job
+// fails, only a reset of its parent repairs it, also after the parent is done: Resume and
+// Reset of the child alone are refused, and what the parent did after the call is made
+// again too. The child can be reset alone only once the parent was cancelled, went on
+// with ContinueAsNew or is pruned. For work that a person must be able to repair
+// without the parent, start a flow in an action or a Run function ([Flow.Start]): that run has no
+// parent. Nothing cancels it with this one, and no Done tells how it ended.
 func Detach() DetachOption { return detachOption{} }
 
 // identity is what a Call or Spawn of a flow is saved as: the flow's name and
@@ -399,8 +405,10 @@ func (g Group[Out]) Child(i int) RunRef { return g.refs[i] }
 // failed runs no longer finds it: return an error from the parent, or save what
 // failed in a table of your own. To try such children again, reset the parent from
 // the Spawn, with KeepDone, so that those that are done do not run again. What the
-// parent does after the Spawn is made again too. After a ContinueAsNew that is no
-// longer possible: a reset stays inside the current generation.
+// parent does after the Spawn is made again too. A parent that waits for something
+// else by then can be reset as well, it need not end first; the signals it took since are
+// kept again. After a ContinueAsNew that is no longer possible, since a reset stays inside the
+// current generation: a detached child that failed is then reset alone.
 func (g Group[Out]) Done() Signal[GroupResult[Out]] {
 	return Signal[GroupResult[Out]]{name: g.at.GroupSignal(), internal: true, decode: func(p *pass, b []byte) (GroupResult[Out], error) {
 		var e journal.GroupEnd

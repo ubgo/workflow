@@ -99,8 +99,9 @@ func (e *Engine) Resume(ctx context.Context, ref workflow.RunRef) error {
 // A reset stays inside the current generation. What those before a ContinueAsNew did
 // is not done again, also not from FromStart.
 //
-// It returns ErrLeaseLost while a worker or another operator holds the run
-// (cancel it, or wait), ErrRunEnded for a cancelled run, ErrExists when another
+// A run that waits, for a signal or a time, can be reset too. It returns ErrLeaseLost
+// while a worker or another operator holds the run (cancel it, or wait),
+// ErrRunEnded for a cancelled run, ErrExists when another
 // run holds the key by now, and ErrMisuse for a request that does not fit the
 // run, with a text that says what would.
 func (e *Engine) Reset(ctx context.Context, ref workflow.RunRef, req journal.ResetRequest) error {
@@ -259,8 +260,9 @@ func prunedRun(row backend.RunRow) error {
 // then it is cancelled, with its error kept, unless it is detached (see
 // [workflow.Group.Done]). Until then it stands beside its parent, also when the parent
 // has used its failure already. Such a child is repaired through the parent
-// (RunRow.Parent): Resume and Reset of the child alone are refused, and the error names
-// the call to reset the parent from.
+// (RunRow.Parent), a detached one too: Resume and Reset of the child alone are refused,
+// and the error names the call to reset the parent from. A detached child whose parent
+// was cancelled, went on with ContinueAsNew or is pruned is reset alone.
 //
 // When some runs of the page cannot be read it returns the others, and a
 // *backend.DamagedError that names them. It returns ErrUnsupported when the backend

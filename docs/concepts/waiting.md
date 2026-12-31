@@ -392,7 +392,7 @@ func Subscription(charge workflow.Action[Plan, string]) workflow.Flow[Plan, stri
 stopped after 26 months: moving abroad (generation 3)
 ```
 
-`ContinueAsNew` acts like a `return`: it ends this **generation** of the run and starts the next one with the input you give it. Everything the next one must know goes into that input. [Children](children.md) that are still at work are cancelled, as at the end of the run, unless they were started with `Detach`. Wait for them first.
+`ContinueAsNew` acts like a `return`: it ends this **generation** of the run and starts the next one with the input you give it. Everything the next one must know goes into that input. [Children](children.md) that are still at work are cancelled, as at the end of the run, unless they were started with `Detach`. Wait for them first. A detached child that failed is reset alone from then on.
 
 | The next generation keeps | It starts without |
 |---|---|

@@ -30,7 +30,8 @@ type RetryPolicy struct {
 	Max      time.Duration // the longest delay of the backoff; 0: no bound. It does not cut one from RetryAfter or DelayFor
 	Jitter   float64       // 0.2 moves each delay by up to 20% either way, never past Max
 	// No try starts this long after the first one, also when the run was stopped or
-	// waited in a queue meanwhile. Set it well above the worker's poll; 0: no end.
+	// waited in a queue meanwhile. A reset that makes the call again gives it the whole
+	// time again. Set it well above the worker's poll; 0: no end.
 	// Alone, with Initial 0, the tries follow each other with no pause until then:
 	// give it a delay.
 	Until time.Duration

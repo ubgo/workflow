@@ -326,6 +326,10 @@ your poster takes longer
 
 `Detach` also matters when the parent ends first, or goes on with `ContinueAsNew`. A child still running is cancelled then, because nobody is left to hear from it. With `Detach`, on a `Call` or a `Spawn`, it goes on. `Preview` above uses it: it returns after two photos, and the others still get their small copies.
 
+`Detach` does not make the child free of its parent. When the poster fails, nobody can reset the poster alone: the reset goes through the parent, from the call that started it, also when the parent is done. What the parent did after that call is made again too. Only when the parent was cancelled, went on with `ContinueAsNew` or was deleted by the retention is the child reset alone.
+
+Some work must be repaired without the parent, such as a letter that goes out beside a membership of many years. [Start](https://pkg.go.dev/github.com/ubgo/workflow#Flow.Start) its flow inside an action, without a `Key`. The start gets its key from the call, so the action made twice starts one run. That run has no parent: a person can reset it alone, nothing cancels it with the member's run, and the member's run does not hear how it ended.
+
 ## Two things side by side: Go
 
 For two short reads a child run is too much. [`Go`](https://pkg.go.dev/github.com/ubgo/workflow#Go) runs a function beside the rest of the flow, and [`Get`](https://pkg.go.dev/github.com/ubgo/workflow#Future.Get) waits for its result.
@@ -374,7 +378,8 @@ Do not use Go's own `go` statement or an `errgroup` to make saved calls. Only th
 | two or three different things to do now, side by side | `Go` | no extra runs; everything is in one history |
 | one thing that waits, takes long, or has many steps of its own | `Call` | it has its own run and its own history |
 | a list, of any length | `Spawn` | one saved call in the parent, and each item fails alone |
-| a job to start, and no need to wait for it | `Spawn` of one item, with `Detach` | it is a run of its own, and goes on when the parent has ended |
+| a job to start, and no need to wait for it | `Spawn` of one item, with `Detach` | it goes on when the parent has ended, but is [reset through the parent](#a-child-that-takes-too-long) |
+| a job that a person must be able to reset alone | `Start` of a flow inside a `Do` | that run has no parent |
 | two different flows at the same time | a `Spawn` of one item for each, then a wait for each `Done` | `Go` cannot make a `Call`. The parent cannot undo a `Spawn`, so each child undoes its own work |
 | a few short steps, one after another | a loop with `Do` | the simplest: the same id each time, and the item's id in the input |
 | a list whose items must go one at a time | a loop with `Do`, or with `Call` when an item waits | the next one starts when the last one ended |
@@ -386,6 +391,7 @@ If a loop has hundreds of rounds, the run's own history grows with it. Use `Spaw
 - **Another way after a child's no.** The child may have charged before it was refused. Ask `IsPermanent`, and give back what stands, see [above](#a-child-that-did-part-of-its-work).
 - **Data in the child's input.** A name, a price or a caption may be corrected. Pass the id.
 - **A `Spawn` that nobody waits for.** When the parent ends, or goes on with `ContinueAsNew`, its children are cancelled. Wait for `Done`, or say `Detach`.
+- **`Detach` for work that must be repaired alone.** A detached child that failed is reset through its parent, and the parent then makes its later calls again. [Start a flow inside a `Do`](#a-child-that-takes-too-long) for such work.
 - **A wait on `Ended` without `ReportEach`.** That signal never comes, so the wait is refused.
 - **A saved result with everything in it.** The parent reads the results of all its children each time it wakes. Return a path or an id, or use `CountsOnly`.
 - **An index as an id.** `Go` branches named `read-0`, `read-1` change their meaning when the list changes. For a list use `Spawn`.

@@ -305,7 +305,8 @@ func (fl Flow[In, Out]) CheckSignal(name string, payload []byte) error {
 // ContinueAsNew ends this generation of the run and starts the next one with this
 // input: the same run, ref and key, an empty history, and every kept signal no
 // wait took. Children that this generation started and that are still at work are
-// cancelled, unless they have Detach: wait for them first. It acts like a return:
+// cancelled, unless they have Detach: wait for them first. A detached child that failed
+// is reset alone from then on, since no reset of this run reaches it. It acts like a return:
 // it never comes back to the body, the pass waits for its branches, and a body
 // that calls it before every saved call was reached stops as changed. fl is the
 // running flow, or a [Ref] of it; its version chooses nothing, since the next

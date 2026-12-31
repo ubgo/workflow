@@ -193,7 +193,8 @@ func (o QueueOption) spawnOpt(s *childSettings) { s.queue = o.name }
 // To follow that setting, start through a Ref without a Version.
 //
 // To start a job from inside a flow without waiting for it, use Spawn with one
-// input and Detach.
+// input and Detach. If a person must be able to repair that job alone when it fails,
+// start it in an action instead: see [Detach].
 //
 // Inside an action or a Run function, a start with no Key gets one made from
 // the call and the input, and kept as with KeepKey: the call run again after a
