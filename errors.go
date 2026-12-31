@@ -541,7 +541,11 @@ func callError(t *ErrorCodes, r journal.Record) *CallError {
 	}
 	e.Message, e.code, e.typed = r.Err.Msg, r.Err.Code, r.Err.Type
 	c := r.Err.End
-	partial := r.Definite && r.Unknown() || // the no speaks for its own try alone, and an earlier one may have acted
+	// The error of another run that the action returned as it was may be a no, and the
+	// action never said that it did nothing itself.
+	passedOn := c == nil && !r.Definite && !r.ReadOnly && !r.NoEffect
+	partial := passedOn && r.Unknown() ||
+		r.Definite && r.Unknown() || // the no speaks for its own try alone, and an earlier one may have acted
 		c != nil && !c.Definite && !c.NoEffect && !c.NothingLeft // nobody said what the child left: an end from before that was saved
 	if partial {
 		e.code = journal.AsPartial(e.code)
