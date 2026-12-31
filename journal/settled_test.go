@@ -19,13 +19,15 @@ var saysItStands = map[string]func(*RunState) bool{
 }
 
 // What settles the work of an older attempt settles it for every reader, and what does not
-// is passed over by none of those it is for.
+// is passed over by none of those it is for. A refund is itself work that stands, for the
+// flow and the notes.
 func TestEveryReaderKnowsWhatSettlesACall(t *testing.T) {
 	call := func(change ...func(*Record)) Record {
 		return does("pay#0", "kid", append([]func(*Record){kind(KindCall), func(r *Record) { r.Request = "i/pay" }}, change...)...)
 	}
 	emptied := func(r *Record) { r.NothingLeft = true }
 	lost := func(r *Record) { r.Status, r.Definite = StatusFailed, false }
+	open := func(r *Record) { lost(r); r.KeyUse = KeyOpen }
 	partial := func(r *Record) {
 		lost(r)
 		r.Err = &SavedError{Msg: "no parcel", Code: CodePartial, End: &ChildEnd{Status: RunFailed, NothingLeft: r.NothingLeft}}
@@ -39,10 +41,10 @@ func TestEveryReaderKnowsWhatSettlesACall(t *testing.T) {
 		want   string
 	}{
 		"a charge":                               {older: []Record{charge()}, want: "end flow notes"},
-		"a charge without an answer":             {older: []Record{charge(lost)}, want: "end flow notes unknown"},
-		"given back by a link":                   {older: []Record{charge(), does("back#0", "i/back", keyed, undoes("bank#0"))}},
+		"a charge without an answer":             {older: []Record{charge(open)}, want: "end flow notes unknown"},
+		"given back by a link":                   {older: []Record{charge(), does("back#0", "i/back", keyed, undoes("bank#0"))}, want: "flow notes"},
 		"an action that changes nothing":         {older: []Record{charge(func(r *Record) { r.NoEffect = true })}},
-		"declined later under its key":           {older: []Record{charge(lost)}, now: []Record{charge(second, func(r *Record) { r.Status = StatusFailed })}},
+		"declined later under its key":           {older: []Record{charge(open)}, now: []Record{charge(second, func(r *Record) { r.Status = StatusFailed })}},
 		"a child that is done":                   {older: []Record{call()}, want: "end flow notes"},
 		"a child that failed and left something": {older: []Record{call(partial)}, want: "end flow notes unknown"},
 		"a child that is done and left nothing":  {older: []Record{call(emptied)}},

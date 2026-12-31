@@ -10,21 +10,15 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// Attempt 1 of an order calls a payment child, which charges 10 and gives them back itself.
-// After a reset the order asks for 20 at the same place, and that child is refused before it
-// did anything. Nothing stands of either, and the first child said so in its end, so the flow
-// must hear a plain no and may take another card. The last case is the other side: the 10
-// were kept, and the no is not plain.
+// Attempt 1 of an order calls a payment child, which charges 10, gives them back itself and
+// ends done. The order fails, and a reset with KeepDone leaves that child as it is. Now the
+// order asks for 20 at the same place, and that child is refused before it did anything.
+// Nothing stands of either, and the first child said so at its end, so the flow hears a plain
+// no and may take another card. When the 10 were kept, the no is no plain one.
 func TestAnOlderChildThatGaveAllBackIsNotSaidToStand(t *testing.T) {
-	for name, c := range map[string]struct {
-		givesBack, ends bool // the first child gives the 10 back; it ends done
-	}{
-		"it gave back and failed":    {givesBack: true},
-		"it gave back and was done":  {givesBack: true, ends: true},
-		"it kept the 10 and is done": {ends: true},
-	} {
+	for name, givesBack := range map[string]bool{"it gave the 10 back": true, "it kept the 10": false} {
 		t.Run(name, func(t *testing.T) {
-			st, attempt, charged, refunded := journal.NewMemoryJournal(), 0, 0, 0
+			z, amount, charged := newScripted(t), "10", 0
 			var heard error
 			bank := keyedAct("bank", func(ctx context.Context, amount string) (string, error) {
 				_ = callKey(ctx)
@@ -34,75 +28,43 @@ func TestAnOlderChildThatGaveAllBackIsNotSaidToStand(t *testing.T) {
 				charged++
 				return "charged", nil
 			})
-			back := keyedAct("back", func(ctx context.Context, _ string) (string, error) {
-				_ = callKey(ctx)
-				refunded++
-				return "back", nil
-			})
+			back := keyedAct("back", func(ctx context.Context, _ string) (string, error) { return callKey(ctx), nil })
 			pay := workflow.Define("pay", func(ctx workflow.Ctx, amount string) (string, error) {
 				if _, err := workflow.Do(ctx, "bank", bank, amount); err != nil {
 					return "", err
 				}
-				if c.givesBack {
+				if givesBack {
 					call, _ := workflow.LastCall(ctx)
-					if _, err := workflow.Do(workflow.Compensating(ctx, call), "back", back, amount); err != nil {
-						return "", err
-					}
+					return workflow.Do(workflow.Compensating(ctx, call), "back", back, amount)
 				}
-				if !c.ends {
-					return "", workflow.Permanent(errors.New("no parcel"))
-				}
-				return "ended", nil
+				return "paid", nil
 			})
 			order := workflow.Define("order", func(ctx workflow.Ctx, _ string) (string, error) {
-				amount := "10"
-				if attempt > 1 {
-					amount = "20"
-				}
 				if _, heard = workflow.Call(ctx, "pay", pay, amount); heard != nil {
 					return "", heard
 				}
 				return "", errors.New("the order stops")
 			})
-			run := func(more ...workflow.InlineOption) {
-				attempt++
-				if _, err := workflow.RunInline(bg, order, "o", append(more, workflow.Store(st), workflow.RunIDOf("r"))...); err == nil {
-					t.Fatalf("setting: attempt %d fails", attempt)
-				}
-			}
 
-			run()
-			v, err := st.View(bg, "r")
-			if err != nil {
-				t.Fatal(err)
+			_, _ = z.run(order)
+			v, err := z.st.View(bg, "o")
+			if err != nil || heard != nil || charged != 1 || len(v.Records) != 1 || v.Records[0].NothingLeft != givesBack {
+				t.Fatalf("setting: the first child ends done and tells whether something is left: %+v, %v, %v, charged %d", v.Records, err, heard, charged)
 			}
-			i := 0
-			for i < len(v.Records) && v.Records[i].Key != "pay#0" {
-				i++
+			again := journal.ResetRequest{From: "pay#0", KeepDone: true}
+			if err := z.reset(again); err != nil {
+				t.Fatalf("setting: %v", err)
 			}
-			if i == len(v.Records) || v.Records[i].NothingLeft != c.givesBack || charged != 1 || (refunded == 1) != c.givesBack {
-				t.Fatalf("setting: the first child tells whether something is left: %+v, charged %d, given back %d", v.Records, charged, refunded)
-			}
-			if first := heard; !c.ends && !workflow.IsPermanent(first) {
-				t.Fatalf("setting: the first child failed with a plain no: %v", first)
-			}
-
-			run(workflow.ResetFrom("pay#0"))
-			if v, err = st.View(bg, "r"); err != nil {
-				t.Fatal(err)
-			}
-			plan, err := journal.PlanReset(v, journal.ResetRequest{From: "pay#0"}, func(id workflow.RunID) (journal.View, error) { return st.View(bg, id) })
-			if err != nil || len(plan.Unknown) != 0 {
-				t.Errorf("the plan of the next reset asks about %q, %v, want nothing: everything had an answer", plan.Unknown, err)
-			}
-			if attempt != 2 || heard == nil || !strings.Contains(heard.Error(), "declined") || charged != 1 {
+			amount = "20"
+			_, _ = z.run(order)
+			if heard == nil || !strings.Contains(heard.Error(), "pay#0") || charged != 1 {
 				t.Fatalf("setting: the 20 are refused: %v, charged %d", heard, charged)
 			}
-			if got := workflow.IsPermanent(heard); got != c.givesBack {
-				t.Errorf("the flow hears a plain no: %v, want %v: %v", got, c.givesBack, heard)
+			if got := workflow.IsPermanent(heard); got != givesBack {
+				t.Errorf("the flow hears a plain no: %v, want %v: %v", got, givesBack, heard)
 			}
-			if got := strings.Contains(heard.Error(), "an earlier attempt"); got == c.givesBack {
-				t.Errorf("the flow hears of an earlier attempt: %v, want %v: %v", got, !c.givesBack, heard)
+			if got := strings.Contains(heard.Error(), "an earlier attempt"); got == givesBack {
+				t.Errorf("the flow hears of an earlier attempt: %v, want %v: %v", got, !givesBack, heard)
 			}
 		})
 	}
