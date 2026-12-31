@@ -114,12 +114,12 @@ func TestClaimIsBounded(t *testing.T) {
 	})
 }
 
-// TestClaimAndPruneReadNoBacklog: 30,000 runs due, or ended, at one moment, with fresh
-// statistics. The statements the store sends to prune, and to find the parts of the
-// claim index and the run in each that is due longest, take their few from an index,
-// sorted by it, and scan nothing. The latter use the claim index alone: any other has the
-// runs that ended too. Claim and Lacked share them: Lacked is asked, because it takes no
-// run. The plans are those of the statements it really sent.
+// TestClaimAndPruneReadNoBacklog: 30,000 runs that ended at one moment, and then 11,000
+// of them due, with fresh statistics. The statements the store sends to prune, and to
+// find the parts of the claim index and the run in each that is due longest, take their
+// few from an index, sorted by it, and scan nothing. The latter use the claim index
+// alone: any other has the runs that ended too. Claim and Lacked share them: Lacked is
+// asked, because it takes no run. The plans are those of the statements it really sent.
 func TestClaimAndPruneReadNoBacklog(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newPruneRig(t, e)
@@ -172,7 +172,9 @@ func TestClaimAndPruneReadNoBacklog(t *testing.T) {
 		plan("prune of old generations", "ORDER BY old_gen, id", nil, "")
 		plan("the undo runs that wait for a run", "undo_of = ", nil, "")
 
-		if _, err := db.Exec("UPDATE " + runs + " SET status = 'queued', needs = 'gone', claim_at = ended_at, wake_at = ended_at WHERE id LIKE 'c%'"); err != nil {
+		// About a third is due, and the rest has ended: were all of them due, any index that
+		// begins with the queue would be as good, and Postgres would take one or the other.
+		if _, err := db.Exec("UPDATE " + runs + " SET status = 'queued', needs = 'gone', claim_at = ended_at, wake_at = ended_at WHERE id LIKE 'c1%'"); err != nil {
 			t.Fatal(err)
 		}
 		fresh()
