@@ -329,7 +329,6 @@ func (c *childStart) judge() (wait bool, err error) {
 	if err := c.checkForwardOnly(); err != nil {
 		return false, err
 	}
-	a, _ := ParseAddress(c.req.Parent.Address)
 	read := readerOf(c.tx)
 	ask := func(name string) (*ResetPlan, error) {
 		p := &ResetPlan{req: ResetRequest{DropSignals: c.req.DropSignals}}
@@ -337,9 +336,9 @@ func (c *childStart) judge() (wait bool, err error) {
 		if c.st == nil {
 			return p, w.replace(c.parent.view(), id, name)
 		}
-		return p, w.visit(View{Declines: c.parent.Declines}, ChildLink{Run: c.st.Run, Record: a.Key, Identity: id}, name)
+		return p, w.visit(View{Declines: c.parent.Declines}, ChildLink{Run: c.st.Run, Record: c.at.Key, Identity: id}, name)
 	}
-	p, err := ask(a.Key)
+	p, err := ask(c.at.Key)
 	if err != nil {
 		return false, err
 	}
@@ -366,12 +365,12 @@ func (c *childStart) judge() (wait bool, err error) {
 	}
 	v := c.parent.view()
 	if c.req.Parent.Size > 0 {
-		call := v.stretchOf(v.Generation, v.Attempt).record(a.Key)
-		if p, err = ask(a.Key + "/" + shortItem(v.childrenOf(call), id)); err != nil {
+		call := v.stretchOf(v.Generation, v.Attempt).record(c.at.Key)
+		if p, err = ask(c.at.Key + "/" + shortItem(v.childrenOf(call), id)); err != nil {
 			return false, err
 		}
 	}
-	all, err := PlanReset(v, ResetRequest{From: a.Key, KeepDone: c.parent.KeepDone, DropSignals: c.parent.DropSignals}, read)
+	all, err := PlanReset(v, ResetRequest{From: c.at.Key, KeepDone: c.parent.KeepDone, DropSignals: c.parent.DropSignals}, read)
 	if f := (*ForwardError)(nil); errors.As(err, &f) { // no name answers it
 		f.is = ErrUnsettled
 		return false, f
@@ -418,19 +417,18 @@ func (st *RunState) replacementAdvice(tx Tx, child RunID) (string, error) {
 // noteOtherInput writes on both pages that the call was made with another input
 // than before, when something of the child it had then stands or may.
 func (c *childStart) noteOtherInput(now time.Time) error {
-	a, _ := ParseAddress(c.req.Parent.Address)
-	if c.req.Parent.Size > 0 || !c.hasEarlierAttempt(a) {
+	if c.req.Parent.Size > 0 || !c.hasEarlierAttempt() {
 		return nil
 	}
 	v := c.parent.view()
 	v.Children = nil // but for this start
-	attempt, kids, _, err := v.childrenLeftBehind(readerOf(c.tx), a.Key, func(l ChildLink) bool { return l.Identity != c.req.Parent.Identity })
+	attempt, kids, _, err := v.childrenLeftBehind(readerOf(c.tx), c.at.Key, func(l ChildLink) bool { return l.Identity != c.req.Parent.Identity })
 	if err != nil || len(kids) == 0 {
 		return err
 	}
 	old := kids[0]
 	c.st.note(now, fmt.Sprintf("made with another input than in attempt %d of run %s, whose child %s stays as it is: %s", attempt, c.parent.Run, old.run, old.left))
-	c.parent.note(now, fmt.Sprintf("%s was made with another input than in attempt %d, whose child %s stays as it is: %s", a.Key, attempt, old.run, old.left))
+	c.parent.note(now, fmt.Sprintf("%s was made with another input than in attempt %d, whose child %s stays as it is: %s", c.at.Key, attempt, old.run, old.left))
 	return nil
 }
 
@@ -438,36 +436,35 @@ func (c *childStart) noteOtherInput(now time.Time) error {
 // Spawn's list, in whatever order its items start, what stands of the items
 // that only the list of the attempt before had.
 func (c *childStart) noteDroppedItems(now time.Time) error {
-	a, _ := ParseAddress(c.req.Parent.Address)
-	if c.req.Parent.Size == 0 || c.b.Stopping || !c.hasEarlierAttempt(a) {
+	if c.req.Parent.Size == 0 || c.b.Stopping || !c.hasEarlierAttempt() {
 		return nil
 	}
 	list := c.parent.Children // the view is built once, for a whole list: it holds every child
 	listed := 0
 	for _, l := range list {
-		if l.Record == a.Key {
+		if l.Record == c.at.Key {
 			listed++
 		}
 	}
-	if g := c.parent.Groups[a.Key]; g == nil || listed+g.Unmade < c.req.Parent.Size {
+	if g := c.parent.Groups[c.at.Key]; g == nil || listed+g.Unmade < c.req.Parent.Size {
 		return nil // an item that waits for its old run to stop is not there yet
 	}
 	v := c.parent.view()
 	v.Children = nil
-	attempt, kids, more, err := v.childrenLeftBehind(readerOf(c.tx), a.Key, func(l ChildLink) bool {
-		return !slices.ContainsFunc(list, func(n ChildLink) bool { return n.Record == a.Key && n.Identity == l.Identity })
+	attempt, kids, more, err := v.childrenLeftBehind(readerOf(c.tx), c.at.Key, func(l ChildLink) bool {
+		return !slices.ContainsFunc(list, func(n ChildLink) bool { return n.Record == c.at.Key && n.Identity == l.Identity })
 	})
 	if err != nil || len(kids) == 0 {
 		return err
 	}
-	c.parent.note(now, fmt.Sprintf("%s was made with another list than in attempt %d, and what only that one had stays as it is: %s", a.Key, attempt, itemsLeft(kids, more)))
+	c.parent.note(now, fmt.Sprintf("%s was made with another list than in attempt %d, and what only that one had stays as it is: %s", c.at.Key, attempt, itemsLeft(kids, more)))
 	return nil
 }
 
 // hasEarlierAttempt reports whether the generation that makes the call had an
 // attempt before this one.
-func (c *childStart) hasEarlierAttempt(a Address) bool {
-	return slices.ContainsFunc(c.parent.Past, func(p *PastState) bool { return p.Instance == a.Instance })
+func (c *childStart) hasEarlierAttempt() bool {
+	return slices.ContainsFunc(c.parent.Past, func(p *PastState) bool { return p.Instance == c.at.Instance })
 }
 
 // readerOf reads runs in a write.

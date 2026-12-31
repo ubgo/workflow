@@ -920,7 +920,6 @@ func (v View) effects(top RunID, read ReadRun) ([]Effect, error) {
 // something back.
 func (c *childStart) checkForwardOnly() error {
 	read := readerOf(c.tx)
-	a, _ := ParseAddress(c.req.Parent.Address)
 	v := c.parent.view()
 	runs := v.runsFor(c.req.Parent.Identity)
 	if c.st != nil && !slices.ContainsFunc(runs, func(m childRun) bool { return m.run == c.st.Run }) {
@@ -928,21 +927,21 @@ func (c *childStart) checkForwardOnly() error {
 	}
 	var why []Blocker
 	for _, m := range runs {
-		what, err := findGivenBack(read, m.run, a.Key)
+		what, err := findGivenBack(read, m.run, c.at.Key)
 		if err != nil {
 			return err
 		}
 		if what.Text != "" {
-			why = append(why, what.with(", and "+a.Key+" is about to be made again"))
+			why = append(why, what.with(", and "+c.at.Key+" is about to be made again"))
 		}
 		if !c.req.Parent.Undoing {
 			continue
 		}
-		if what, err = effectBelowWithoutKey(read, m.run, a.Key); err != nil {
+		if what, err = effectBelowWithoutKey(read, m.run, c.at.Key); err != nil {
 			return err
 		}
 		if what.Text != "" {
-			what.Text = a.Key + " is part of giving something back, and made again it could do it twice: " + what.Text + ". Check the provider"
+			what.Text = c.at.Key + " is part of giving something back, and made again it could do it twice: " + what.Text + ". Check the provider"
 			why = append(why, what)
 		}
 	}
@@ -953,8 +952,8 @@ func (c *childStart) checkForwardOnly() error {
 	if err != nil {
 		return err
 	}
-	x := v.stretches()[0].record(a.Key)
-	p := &ResetPlan{fromSeq: x.Seq, req: ResetRequest{From: a.Key, KeepDone: c.parent.KeepDone, Inline: c.req.Inline}}
+	x := v.stretches()[0].record(c.at.Key)
+	p := &ResetPlan{fromSeq: x.Seq, req: ResetRequest{From: c.at.Key, KeepDone: c.parent.KeepDone, Inline: c.req.Inline}}
 	ways, err := p.waysForward(v, f, v.calls(), x, read)
 	if err != nil {
 		return err

@@ -30,7 +30,8 @@ func (s *Store) Create(ctx context.Context, req BeginRequest) (b Begun, existed 
 			return err
 		}
 		if !existed {
-			if st, err = create(tx, req); err != nil {
+			st = newRun(req)
+			if err := tx.Create(st); err != nil {
 				return err
 			}
 		}

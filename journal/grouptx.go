@@ -61,50 +61,50 @@ func apart(tx Tx, p *Parent) (GroupTx, bool) {
 // openApart opens a group apart when the Tx can, and marks the parent's
 // group with its address. A group state left by an earlier address of the
 // same key (an attempt or generation that started again) is replaced.
-func openApart(tx Tx, parent *RunState, a Address, p *Parent) error {
+func openApart(tx Tx, parent *RunState, at Address, p *Parent) error {
 	gt, ok := apart(tx, p)
 	if !ok {
 		return nil
 	}
-	if g := parent.Groups[a.Key]; g != nil && (g.Apart == p.Address || g.Apart == "") {
+	if g := parent.Groups[at.Key]; g != nil && (g.Apart == p.Address || g.Apart == "") {
 		return nil // opened already, or a group that keeps its ends in the parent
 	}
 	if err := gt.OpenGroup(parent.Run, p.Address, p.Size); err != nil {
 		return err
 	}
-	parent.Groups[a.Key] = &GroupState{Size: p.Size, Counts: p.Counts, Apart: p.Address}
+	parent.Groups[at.Key] = &GroupState{Size: p.Size, Counts: p.Counts, Apart: p.Address}
 	return nil
 }
 
 // endApart saves a child's end in its group, and when it closed the group,
-// sends Done to the parent: the only time a fan-out's end loads the parent.
-func endApart(tx Tx, st *RunState, a Address, e ChildEnd, from string, now time.Time) error {
+// sends Done to the parent: the only time a fan-out's end loads the parent. It
+// returns errNotApart when the end belongs in the parent's state.
+func endApart(tx Tx, st *RunState, now time.Time) error {
 	p := st.Parent
 	gt, ok := apart(tx, p)
-	if !ok {
+	at, named := ParseAddress(p.Address)
+	if !ok || !named {
 		return errNotApart
 	}
-	closed, err := gt.EndChild(p.Run, p.Address, GroupChildEnd{Index: p.Index, From: from, End: e})
+	closed, err := gt.EndChild(p.Run, p.Address, GroupChildEnd{Index: p.Index, From: st.endDelivery(at, "end"), End: st.childEnd()})
 	if errors.Is(err, ErrNotFound) {
 		return errNotApart
 	}
 	if err != nil || !closed {
 		return err
 	}
-	parent, err := tx.Run(p.Run)
-	if err != nil || parent == nil {
+	up, err := callerOf(tx, st)
+	if err != nil || up == nil {
 		return err
 	}
-	g := parent.Groups[a.Key]
-	if parent.openCall(a) == nil || g == nil || g.Sealed || g.Apart != p.Address {
+	if g := up.group; up.call == nil || g == nil || g.Sealed || g.Apart != p.Address {
 		return nil // the call moved on: the group's ends are history
 	}
 	ends, err := gt.GroupEnds(p.Run, p.Address)
 	if err != nil {
 		return err
 	}
-	g.Sealed = true
-	return parent.deliver(Record{ID: a.GroupSignal(), Output: mustJSON(GroupOf(ends, g.Counts)), DeliveryID: a.DoneDelivery(), At: now})
+	return up.deliverDone(ends, now)
 }
 
 // refuseLostEnds refuses an end for a group whose ends are kept apart but whose

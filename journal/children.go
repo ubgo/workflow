@@ -4,73 +4,78 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
 )
 
-// linkToParent writes a child into the parent record that starts it: into the
-// list of children, and into the place its end lands.
-func linkToParent(tx Tx, child *RunState) error {
-	p := child.Parent
-	parent, err := callingParent(tx, p)
-	if err != nil {
-		return err
-	}
-	parent.linkChild(child.Run, p)
-	child.LetGo = false
-	return openGroup(tx, parent, p)
+// caller is the call that started a run and gets its end, as the run above has
+// it now.
+type caller struct {
+	run   *RunState
+	at    Address     // of the call
+	call  *Record     // nil: a reset or a new generation closed it, so it takes no end
+	group *GroupState // where the ends of the call's children land; nil: nowhere
 }
 
-// linkChild names a run as a child of the call at p.
-func (st *RunState) linkChild(run RunID, p *Parent) {
-	a, _ := ParseAddress(p.Address)
-	if l := (ChildLink{Run: run, Record: a.Key, Identity: p.Identity, Detached: p.Detached}); !slices.Contains(st.Children, l) {
+// callerOf finds the call that started st. It is nil when nobody above can hear
+// of it: no run started st, or the one that did is gone.
+func callerOf(tx Tx, st *RunState) (*caller, error) {
+	if st.Parent == nil {
+		return nil, nil
+	}
+	run, err := tx.Run(st.Parent.Run)
+	if err != nil || run == nil {
+		return nil, err
+	}
+	at, ok := ParseAddress(st.Parent.Address)
+	if !ok {
+		return nil, nil
+	}
+	return &caller{run: run, at: at, call: run.openCall(at), group: run.Groups[at.Key]}, nil
+}
+
+// linkToParent writes a child into the parent record at that starts it: into the
+// list of children, and into the place its end lands.
+func (st *RunState) linkToParent(tx Tx, parent *RunState, at Address) error {
+	parent.linkChild(st.Run, at, st.Parent)
+	st.LetGo = false
+	return openGroup(tx, parent, at, st.Parent)
+}
+
+// linkChild names a run as a child of the call at.
+func (st *RunState) linkChild(run RunID, at Address, p *Parent) {
+	if l := (ChildLink{Run: run, Record: at.Key, Identity: p.Identity, Detached: p.Detached}); !slices.Contains(st.Children, l) {
 		st.Children = append(st.Children, l)
 	}
 }
 
-// openGroup makes the place in the parent where the ends of the call's
-// children land.
-func openGroup(tx Tx, parent *RunState, p *Parent) error {
-	a, _ := ParseAddress(p.Address)
+// openGroup makes the place in the parent where the ends of the children of the
+// call at land.
+func openGroup(tx Tx, parent *RunState, at Address, p *Parent) error {
 	if parent.Groups == nil {
 		parent.Groups = map[string]*GroupState{}
 	}
-	if err := openApart(tx, parent, a, p); err != nil {
+	if err := openApart(tx, parent, at, p); err != nil {
 		return err
 	}
-	if parent.Groups[a.Key] == nil {
-		parent.Groups[a.Key] = &GroupState{Size: p.Size, Each: p.Each, Counts: p.Counts}
+	if parent.Groups[at.Key] == nil {
+		parent.Groups[at.Key] = &GroupState{Size: p.Size, Each: p.Each, Counts: p.Counts}
 	}
 	return nil
-}
-
-// callingParent is the parent of a child that starts. It is ErrLeaseLost when the
-// parent no longer holds the call that starts the child.
-func callingParent(tx Tx, p *Parent) (*RunState, error) {
-	parent, err := find(tx, p.Run)
-	if err != nil {
-		return nil, err
-	}
-	if a, ok := ParseAddress(p.Address); !ok || parent.openCall(a) == nil {
-		return nil, fmt.Errorf("%w: the parent's call %s is no longer current", ErrLeaseLost, p.Address)
-	}
-	return parent, nil
 }
 
 // startAgain begins the next attempt of a child from its start, for a
 // parent's call made again: generation 1, the first instance id, the start
 // input, and every signal the ending attempt had, taken or not, in the order
 // the store first kept them (with drop, only the untaken ones).
-func startAgain(tx Tx, st *RunState, req BeginRequest) error {
-	parent, version, drop, now := req.Parent, req.Version, req.DropSignals, req.Now
-	old := st.Parent
-	st.Parent = parent
-	if err := linkToParent(tx, st); err != nil {
-		st.Parent = old
+func (c *childStart) startAgain() error {
+	if err := c.link(c.st); err != nil {
 		return err
 	}
+	tx, st, req := c.tx, c.st, c.req
+	version, drop, now := req.Version, req.DropSignals, req.Now
 	was := st.Status // a child's end, delivered here, may change it
 	why := EventLine{Msg: "cancelled: its parent starts again"}
 	if err := cancelChildren(tx, st, st.Instance, st.Children, true, why, now); err != nil {
@@ -142,41 +147,43 @@ func (st *RunState) sortSignals() {
 // deliverEnd sends a stopped child's end to the record that started it: a
 // Call's slot, or the group, which sends Done once when every child ended.
 func deliverEnd(tx Tx, st *RunState, now time.Time) error {
-	p := st.Parent
-	if p == nil {
+	if st.Parent == nil {
 		return nil
 	}
-	a, ok := ParseAddress(p.Address)
-	what := func(kind string) string { return a.deliveryFrom(kind, st.Run, st.Instance, st.Attempt) }
-	if ok {
-		if err := endApart(tx, st, a, st.childEnd(), what("end"), now); !errors.Is(err, errNotApart) {
-			return err
-		}
-	}
-	parent, err := tx.Run(p.Run)
-	if err != nil || parent == nil {
+	if err := endApart(tx, st, now); !errors.Is(err, errNotApart) {
 		return err
 	}
-	if !ok {
-		return nil
+	up, err := callerOf(tx, st)
+	if err != nil || up == nil {
+		return err
 	}
-	e := st.childEnd()
-	if p.Size == 0 {
-		return parent.deliver(Record{ID: a.EndSignal(), Output: mustJSON(e), DeliveryID: what("end"), At: now})
+	if st.Parent.Size == 0 {
+		return up.deliverCallEnd(st, now)
 	}
+	return up.deliverGroupEnd(st, now)
+}
+
+// deliverCallEnd sends the end of a Call's child to the Call.
+func (c *caller) deliverCallEnd(st *RunState, now time.Time) error {
+	return c.run.deliver(Record{ID: c.at.EndSignal(), Output: mustJSON(st.childEnd()), DeliveryID: st.endDelivery(c.at, "end"), At: now})
+}
+
+// deliverGroupEnd keeps the end of a Spawn's child in its group, and sends the
+// group's Done when it was the last. With ReportEach the end is sent alone too.
+func (c *caller) deliverGroupEnd(st *RunState, now time.Time) error {
+	p, g, e := st.Parent, c.group, st.childEnd()
 	if p.Each {
-		if err := parent.deliver(Record{ID: a.EndedSignal(), Output: mustJSON(e), DeliveryID: what("ended"), At: now}); err != nil {
+		if err := c.run.deliver(Record{ID: c.at.EndedSignal(), Output: mustJSON(e), DeliveryID: st.endDelivery(c.at, "ended"), At: now}); err != nil {
 			return err
 		}
 	}
-	g := parent.Groups[a.Key]
 	if err := refuseLostEnds(g, p); err != nil {
 		return err
 	}
-	if parent.openCall(a) == nil || g == nil || g.Sealed {
+	if c.call == nil || g == nil || g.Sealed {
 		return nil // the group closed: the end is history, as deliver kept it for ReportEach
 	}
-	from := what("end")
+	from := st.endDelivery(c.at, "end")
 	if g.From[p.Index] == from {
 		return nil // the first end of an attempt stays: a cancel of a failed child changes the child, never the end it sent
 	}
@@ -190,12 +197,19 @@ func deliverEnd(tx Tx, st *RunState, now time.Time) error {
 	if len(g.Ends) < g.Size {
 		return nil
 	}
-	ends := make([]ChildEnd, 0, len(g.Ends))
-	for _, x := range g.Ends {
-		ends = append(ends, x)
-	}
-	g.Sealed = true
-	return parent.deliver(Record{ID: a.GroupSignal(), Output: mustJSON(GroupOf(ends, g.Counts)), DeliveryID: a.DoneDelivery(), At: now})
+	return c.deliverDone(slices.Collect(maps.Values(g.Ends)), now)
+}
+
+// deliverDone closes the group and sends its Done, with the ends in any order.
+func (c *caller) deliverDone(ends []ChildEnd, now time.Time) error {
+	c.group.Sealed = true
+	return c.run.deliver(Record{ID: c.at.GroupSignal(), Output: mustJSON(GroupOf(ends, c.group.Counts)), DeliveryID: c.at.DoneDelivery(), At: now})
+}
+
+// endDelivery is the delivery id of the end that this attempt of a child sends to
+// the call at. kind is "end", or "ended" for the end a ReportEach sends alone.
+func (st *RunState) endDelivery(at Address, kind string) string {
+	return at.deliveryFrom(kind, st.Run, st.Instance, st.Attempt)
 }
 
 // childEnd is how the run ended, as its parent gets it.
@@ -252,37 +266,29 @@ func mustJSON(v any) []byte {
 // would land. The mark stops the parent only while it is parked on a record
 // that would take that end; any other parent gets a line on its page.
 func markParent(tx Tx, st *RunState, now time.Time) error {
-	p := st.Parent
-	if p == nil {
-		return nil
-	}
-	parent, err := tx.Run(p.Run)
-	if err != nil || parent == nil {
+	up, err := callerOf(tx, st)
+	if err != nil || up == nil {
 		return err
-	}
-	a, ok := ParseAddress(p.Address)
-	if !ok {
-		return nil
 	}
 	why := ""
 	if st.Err != nil {
 		why = st.Err.Msg
 	}
-	if g := parent.Groups[a.Key]; g != nil && parent.openCall(a) != nil && !g.Sealed {
+	if g := up.group; g != nil && up.call != nil && !g.Sealed {
 		if g.Changed == nil {
 			g.Changed = map[string]string{}
 		}
 		g.Changed[string(st.Run)] = why
 	}
-	if parent.Status == RunWaiting {
-		if child, text := parent.changedChild(parent.Waits); child != "" {
-			if err := parent.stopFor(tx, child, text, now); err != nil {
+	if up.run.Status == RunWaiting {
+		if child, text := up.run.changedChild(up.run.Waits); child != "" {
+			if err := up.run.stopFor(tx, child, text, now); err != nil {
 				return err
 			}
-			return markParent(tx, parent, now)
+			return markParent(tx, up.run, now)
 		}
 	}
-	parent.note(now, fmt.Sprintf("child %s stopped as changed: %s", st.Run, why))
+	up.run.note(now, fmt.Sprintf("child %s stopped as changed: %s", st.Run, why))
 	return nil
 }
 
@@ -339,22 +345,16 @@ func (st *RunState) stopFor(tx Tx, child RunID, why string, now time.Time) error
 // unmark clears a child's changed mark and makes the parent it stopped due:
 // the child was resumed, reset alone or cancelled.
 func unmark(tx Tx, st *RunState, now time.Time) error {
-	p := st.Parent
-	if p == nil {
-		return nil
-	}
-	parent, err := tx.Run(p.Run)
-	if err != nil || parent == nil {
+	up, err := callerOf(tx, st)
+	if err != nil || up == nil {
 		return err
 	}
-	if a, ok := ParseAddress(p.Address); ok && parent.openCall(a) != nil {
-		if g := parent.Groups[a.Key]; g != nil {
-			delete(g.Changed, string(st.Run))
-		}
+	if up.call != nil && up.group != nil {
+		delete(up.group.Changed, string(st.Run))
 	}
-	if parent.Status == RunChanged && parent.ChangedBy == st.Run {
-		parent.dueAgain(now)
-		return unmark(tx, parent, now) // the parent may have stopped its own parent
+	if up.run.Status == RunChanged && up.run.ChangedBy == st.Run {
+		up.run.dueAgain(now)
+		return unmark(tx, up.run, now) // the parent may have stopped its own parent
 	}
 	return nil
 }
@@ -370,14 +370,13 @@ func resume(tx Tx, st *RunState, now time.Time) error {
 		return err
 	}
 	if st.Status == RunFailed {
-		parent, err := takeBack(tx, st)
+		up, err := takeBack(tx, st)
 		if err != nil {
 			return err
 		}
-		if parent != nil {
-			a, _ := ParseAddress(st.Parent.Address)
+		if up != nil {
 			for _, kind := range []string{"end", "ended"} { // the attempt goes on, so its next end has the same id
-				delete(parent.Delivered, a.deliveryFrom(kind, st.Run, st.Instance, st.Attempt))
+				delete(up.run.Delivered, st.endDelivery(up.at, kind))
 			}
 		}
 	}
@@ -385,27 +384,18 @@ func resume(tx Tx, st *RunState, now time.Time) error {
 	return unmark(tx, st, now)
 }
 
-// takeBack withdraws a child's end from its parent before a reset of the
-// child alone, or refuses when the parent already took it. It returns the
-// parent, nil when nobody will take the end.
-func takeBack(tx Tx, st *RunState) (*RunState, error) {
-	p := st.Parent
-	if p == nil {
-		return nil, nil
-	}
-	parent, err := tx.Run(p.Run)
-	if err != nil || parent == nil || parent.Status == RunCancelled {
+// takeBack withdraws a child's end from the call that started it, before a reset
+// or a resume of the child alone, or refuses when the call already took it. It
+// returns the call, nil when nobody will take the end.
+func takeBack(tx Tx, st *RunState) (*caller, error) {
+	up, err := callerOf(tx, st)
+	if err != nil || up == nil || up.run.Status == RunCancelled || up.call == nil { // or the call moved to an old attempt
 		return nil, err
 	}
-	a, ok := ParseAddress(p.Address)
-	rec := parent.openCall(a)
-	if !ok || rec == nil {
-		return nil, nil // the call moved to an old attempt: nobody will take the end
-	}
+	p, g := st.Parent, up.group
 	refuse := func() error {
-		return fmt.Errorf("%w: run %s took the end of child %s at %s: reset the parent from %s instead", ErrMisuse, parent.Run, st.Run, a.Key, a.Key)
+		return fmt.Errorf("%w: run %s took the end of child %s at %s: reset the parent from %s instead", ErrMisuse, up.run.Run, st.Run, up.at.Key, up.at.Key)
 	}
-	g := parent.Groups[a.Key]
 	if handled, closed, err := takeBackApart(tx, g, p); handled {
 		if err != nil {
 			return nil, err
@@ -413,28 +403,27 @@ func takeBack(tx Tx, st *RunState) (*RunState, error) {
 		if closed {
 			return nil, refuse()
 		}
-		return parent, nil
+		return up, nil
 	}
-	signal := a.EndSignal()
+	signal, from := up.at.EndSignal(), st.endDelivery(up.at, "end")
 	if p.Size > 0 {
-		signal = a.EndedSignal()
+		signal, from = up.at.EndedSignal(), st.endDelivery(up.at, "ended")
 		if g != nil && g.Sealed {
 			return nil, refuse()
 		}
-	} else if rec.Finished() {
+	} else if up.call.Finished() {
 		return nil, refuse()
 	}
-	from := a.deliveryFrom(map[bool]string{true: "end", false: "ended"}[p.Size == 0], st.Run, st.Instance, st.Attempt)
-	at := slices.IndexFunc(parent.Signals, func(s *Stored) bool { return s.Record.ID == signal && s.Record.DeliveryID == from })
+	at := slices.IndexFunc(up.run.Signals, func(s *Stored) bool { return s.Record.ID == signal && s.Record.DeliveryID == from })
 	if at >= 0 {
-		if parent.takerOf(parent.Signals[at].Record.Key) != nil {
+		if up.run.takerOf(up.run.Signals[at].Record.Key) != nil {
 			return nil, refuse()
 		}
-		parent.Signals = slices.Delete(parent.Signals, at, at+1) // its delivery id stays recorded
+		up.run.Signals = slices.Delete(up.run.Signals, at, at+1) // its delivery id stays recorded
 	}
 	if g != nil {
 		delete(g.Ends, p.Index)
 		delete(g.From, p.Index)
 	}
-	return parent, nil
+	return up, nil
 }

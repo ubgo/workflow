@@ -21,6 +21,7 @@ type childStart struct {
 	tx     Tx
 	req    BeginRequest
 	parent *RunState
+	at     Address   // of the parent's call that starts it
 	st     *RunState // the run the child's key names; nil: none
 	b      Begun
 }
@@ -47,19 +48,22 @@ var childRules = []childRule{
 // startChild decides the start of a child in the caller's write. st is the
 // run its key names, nil when there is none.
 func startChild(tx Tx, st *RunState, req BeginRequest) (*childStart, error) {
-	parent, err := callingParent(tx, req.Parent)
+	parent, err := find(tx, req.Parent.Run)
 	if err != nil {
 		return nil, err
+	}
+	at, ok := ParseAddress(req.Parent.Address)
+	if !ok || parent.openCall(at) == nil {
+		return nil, fmt.Errorf("%w: the parent's call %s is no longer current", ErrLeaseLost, req.Parent.Address)
 	}
 	if !parent.isLeasedBy(req.ParentLease) { // a start is a write of the parent's pass
 		return nil, fmt.Errorf("%w: the pass that starts child %s no longer holds run %s", ErrLeaseLost, req.Key, parent.Run)
 	}
-	at, _ := ParseAddress(req.Parent.Address)
 	call := parent.Calls[at.Key]
 	link := *req.Parent
 	link.Undoing = parent.Parent.isUndoing() || call != nil && call.Record.Compensates != ""
 	req.Parent = &link
-	c := &childStart{tx: tx, req: req, parent: parent, st: st}
+	c := &childStart{tx: tx, req: req, parent: parent, at: at, st: st}
 	repeat := c.startedHere() || c.answered()
 	r := childRules[slices.IndexFunc(childRules, func(r childRule) bool { return r.holds(c) })]
 	if err := r.do(c); err != nil {
@@ -76,6 +80,18 @@ func startChild(tx Tx, st *RunState, req BeginRequest) (*childStart, error) {
 		}
 	}
 	return c, nil
+}
+
+// link gives the child's end its place at the call that starts it. An error
+// leaves the child as it was.
+func (c *childStart) link(st *RunState) error {
+	old := st.Parent
+	st.Parent = c.req.Parent
+	if err := st.linkToParent(c.tx, c.parent, c.at); err != nil {
+		st.Parent = old
+		return err
+	}
+	return nil
 }
 
 // Row 1.
@@ -114,10 +130,7 @@ func (c *childStart) keptDone() bool {
 }
 
 func (c *childStart) deliverKept() error {
-	old := c.st.Parent
-	c.st.Parent = c.req.Parent
-	if err := linkToParent(c.tx, c.st); err != nil {
-		c.st.Parent = old
+	if err := c.link(c.st); err != nil {
 		return err
 	}
 	return deliverEnd(c.tx, c.st, c.req.Now)
@@ -167,7 +180,7 @@ func (c *childStart) again() error {
 	if c.req.Version == 0 { // a refused start whose call names no version waits for none
 		c.req.Version = c.st.Pin
 	}
-	if err := startAgain(c.tx, c.st, c.req); err != nil {
+	if err := c.startAgain(); err != nil {
 		return err
 	}
 	if err := c.noteOtherInput(c.req.Now); err != nil {
@@ -185,14 +198,19 @@ func (c *childStart) again() error {
 func (c *childStart) endRefused() error { return c.endUnstarted("", true, c.req.Refused) }
 
 // Row 9.
-func (c *childStart) create() (err error) {
+func (c *childStart) create() error {
 	if err := c.settleVersion(); err != nil {
 		return err
 	}
 	if wait, err := c.judge(); wait || err != nil {
 		return err
 	}
-	if c.st, err = create(c.tx, c.req); err != nil {
+	st := newRun(c.req)
+	if err := c.link(st); err != nil {
+		return err
+	}
+	c.st = st
+	if err := c.tx.Create(st); err != nil {
 		return err
 	}
 	return c.noteOtherInput(c.req.Now)
@@ -224,12 +242,12 @@ type stub struct {
 // reaches it, and marks the call, so row 2 answers every repeat.
 func (c *childStart) endUnstarted(run RunID, definite bool, why *SavedError) error {
 	if run != "" {
-		c.parent.linkChild(run, c.req.Parent)
+		c.parent.linkChild(run, c.at, c.req.Parent)
 		if c.st != nil && c.st.Run == run {
 			c.st.LetGo = false
 		}
 	}
-	if err := openGroup(c.tx, c.parent, c.req.Parent); err != nil {
+	if err := openGroup(c.tx, c.parent, c.at, c.req.Parent); err != nil {
 		return err
 	}
 	if a, _ := ParseAddress(c.req.Parent.Address); run == "" {

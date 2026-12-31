@@ -305,7 +305,8 @@ func (s *Store) Begin(ctx context.Context, req BeginRequest) (b Begun, err error
 			}
 			st = c.st
 		case st == nil:
-			if st, err = create(tx, req); err != nil {
+			st = newRun(req)
+			if err := tx.Create(st); err != nil {
 				return err
 			}
 		}
@@ -389,19 +390,13 @@ func pinnedError(st *RunState, req BeginRequest) error {
 	return fmt.Errorf("%w: run %s is on version %d, this body is version %d", ErrPinned, st.Run, st.Pin, req.Version)
 }
 
-// create makes the run of a request, pinned to its version.
-func create(tx Tx, req BeginRequest) (*RunState, error) {
+// newRun is the run of a request, pinned to its version.
+func newRun(req BeginRequest) *RunState {
 	first := NewInstanceID()
-	st := &RunState{Schema: SchemaVersion, Run: req.Run, Flow: req.Flow, Key: req.Key, Label: req.Label, Labels: copyMap(req.Labels), Dry: req.Dry,
+	return &RunState{Schema: SchemaVersion, Run: req.Run, Flow: req.Flow, Key: req.Key, Label: req.Label, Labels: copyMap(req.Labels), Dry: req.Dry,
 		StartInput: req.Input, StartFP: req.InputFP, StartWriter: req.Writer, StartCodec: req.Codec, InputCodec: req.Codec, Input: req.Input, Writer: req.Writer, KeyHash: req.KeyHash,
 		FirstInstance: first, Instance: first, Generation: 1, Attempt: 1, Pin: req.Version, Version: req.Version, Status: RunQueued,
 		Created: req.Now, TimeoutFrom: req.Now, Parent: req.Parent}
-	if req.Parent != nil {
-		if err := linkToParent(tx, st); err != nil {
-			return nil, err
-		}
-	}
-	return st, tx.Create(st)
 }
 
 // checkSame refuses a request that names this run but is not it.
