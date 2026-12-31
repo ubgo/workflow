@@ -179,7 +179,7 @@ Four rules for the way back:
 - **Repair forward soon.** The runs of the newer version wait until some worker has its code. If you cannot repair it, you can [move runs that have done nothing yet](../guides/operations.md#move-a-run-to-another-version), and cancel the others. A cancel gives nothing back: order 2 is charged, so [undo it](../guides/operations.md#undo-a-run-that-is-done) afterwards.
 - **Never give the repaired code the old number if its calls changed.** Runs of version 2 exist now. A different version 2 stops them as changed. If the repair makes other calls, it is version 3.
 
-Schedules follow by themselves. A tick starts the highest version that all living workers have, so the first new worker of a deploy does not change what the tick starts, and a way back takes it back. If you want to give a new version to a tenth of the ticks first, use [`versions.Ramp`](https://pkg.go.dev/github.com/ubgo/workflow/engine/versions#Ramp):
+Schedules follow by themselves. A tick starts the highest version that all living workers have, so the first new worker of a deploy does not change what the tick starts, and a way back takes it back. That is so until somebody sets the version by hand, with a ramp too: then it stays as set until you call [`versions.FollowFleet`](https://pkg.go.dev/github.com/ubgo/workflow/engine/versions#FollowFleet). So end a ramp before a way back. If you want to give a new version to a tenth of the ticks first, use [`versions.Ramp`](https://pkg.go.dev/github.com/ubgo/workflow/engine/versions#Ramp):
 
 <!-- snippet: examples/operator-tool/main.go#ramp -->
 ```go
@@ -199,7 +199,7 @@ func ramp(ctx context.Context, eng *engine.Engine, flow string, from, to, pct in
 
 This is for ticks, and for a start that names the flow and not its version. A start through the `Flow` value gets the version of that value.
 
-Before you remove an old body, ask how many runs still need it: [`Versions`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Versions), or `workflow versions` on the command line. The option [`StrictStrand`](https://pkg.go.dev/github.com/ubgo/workflow/engine#StrictStrand) makes a worker refuse to start when it would leave such runs behind. Then the deploy fails, and not the runs. It looks at older versions only, so it does not stop a way back that leaves runs of a newer one waiting. The check below names those.
+Before you remove an old body, ask how many runs still need it: [`Versions`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Versions), or `workflow versions` on the command line. The option [`StrictStrand`](https://pkg.go.dev/github.com/ubgo/workflow/engine#StrictStrand) makes a worker refuse to start when no worker is left that has the code of such runs. Then the deploy fails, and not the runs. The old workers count for as long as they run, so in a deploy that replaces them one by one only the last start is refused: ask `workflow versions` before it. It looks at older versions only, so it does not stop a way back that leaves runs of a newer one waiting. The check below names those.
 
 ## What to alert on
 

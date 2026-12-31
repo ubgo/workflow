@@ -117,7 +117,7 @@ The engine works without any option. These are the ones to know, with what you g
 | [`InterceptStart`](https://pkg.go.dev/github.com/ubgo/workflow/engine#InterceptStart) | none | every start must pass a check, see [guard](../libraries/guard.md) |
 | [`CheckGoroutines`](https://pkg.go.dev/github.com/ubgo/workflow/engine#CheckGoroutines) | on in tests only | you want the check for calls in a wrong goroutine elsewhere too |
 
-One database may serve several programs. Then give them the same `Codec`, `Errors` and `KeptKeys`, since each may read what another wrote.
+One database may serve several programs. Then give them the same `Codec`, `Errors` and `KeptKeys`, since each may read what another wrote, and the same `Retention`: it deletes the ended runs of all programs, so the shortest one counts.
 
 A worker has options of its own. [`Slots`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Slots) is how many runs it works on at once, 10 by default. [`Queues`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Queues) limits it to some queues. [`Needs`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Needs) makes the start fail when the backend cannot do something you count on:
 

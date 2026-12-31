@@ -196,6 +196,7 @@ These stay readable, because the store has to find and show runs by them:
 - the names of flows, actions, signals, call ids and Go types
 - run ids and run keys, so never build one from an email address; use your own id
 - labels, times, statuses and the number of tries
+- the input of a schedule, in the row of the schedule; the runs it starts have it encrypted
 
 And encryption does not lift the check at the top of this page: a marked value is refused in an encrypted store too.
 

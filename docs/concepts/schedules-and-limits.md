@@ -280,7 +280,7 @@ acme exports
 globex exports
 ```
 
-It is asked when a run is about to take its place, so a new plan counts from the next run on. Give it to every worker, and keep it fast. If it fails, the last number stays. For a single change by hand there is [`SetLimit`](../guides/operations.md#change-a-limit).
+It is asked when a run is about to take its place, so a new plan counts from the next run on. Give it to every worker, and keep it fast. If it fails, the last number stays, and it also stays when you take `MaxOf` out of the code. For a single change by hand of a key that no `MaxOf` answers there is [`SetLimit`](../guides/operations.md#change-a-limit).
 
 ## A limit is not a rate
 

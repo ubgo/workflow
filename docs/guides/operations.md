@@ -193,7 +193,7 @@ FLOW   PIN  RUNS  SERVED  OLDEST DUE
 order  2    1     true    2027-01-04T11:00:00Z
 ```
 
-A run that has saved nothing fits every version. Once it has saved calls, the other version must make the same calls in the same way. Otherwise the run stops as changed, and you can move it back. The version must have a living worker, or the move is refused. For all runs of a flow that did nothing yet there is [`MoveMatching`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.MoveMatching) with `NoRecords`, in Go.
+A run that has saved nothing fits every version. Once it has saved calls, the other version must make the same calls in the same way. Otherwise the run stops as changed. Then move it back and resume it. The version must have a living worker, or the move is refused. For all runs of a flow that did nothing yet there is [`MoveMatching`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.MoveMatching) with `NoRecords`, in Go.
 
 Then she lifts the pause:
 
@@ -227,7 +227,7 @@ QUEUE  QUEUED  DELAYED  RUNNING  WAITING  FAILED  CHANGED  OLDEST DUE           
        1       0        0        1        0       0        2027-01-04T12:00:00Z  false
 ```
 
-Runs that already hold a place keep it. `backend.MaxRuns(0)` lets nobody in, and [`backend.NoLimit`](https://pkg.go.dev/github.com/ubgo/workflow/engine/backend#pkg-variables) everybody. **The number stays** after a restart and after a deploy, also when the code says something else, until you set another one. Write down that you changed it.
+Runs that already hold a place keep it. `backend.MaxRuns(0)` lets nobody in, and [`backend.NoLimit`](https://pkg.go.dev/github.com/ubgo/workflow/engine/backend#pkg-variables) everybody. **The number stays** after a restart and after a deploy, also when the code says something else, until you set another one. Only a [`MaxOf`](https://pkg.go.dev/github.com/ubgo/workflow/engine#MaxOf) that answers for the key replaces it, at the next run. Write down that you changed it.
 
 ## Cancel
 

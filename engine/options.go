@@ -199,11 +199,13 @@ func NoScheduler() Option { return optionFunc(func(o *options) { o.noScheduler =
 func KeptKeys(d time.Duration) Option { return optionFunc(func(o *options) { o.keptKeys = d }) }
 
 // Retention deletes runs that are done or cancelled when they ended longer ago
-// than d. Set it in production: by default runs are kept for ever and the tables
-// grow. The workers delete in small parts, every few minutes. Failed runs stay,
-// since a person may still continue them. Of a live run that goes on with
-// ContinueAsNew, the history of the generations that ended longer ago goes too, and
-// with it the ids of the signals they took (workflow.DeliveryID). Worker.Start returns ErrUnsupported
+// than d, of every flow and every program on the database: the shortest Retention
+// among them counts. Set it in production: by default runs are kept for ever and
+// the tables grow. The workers delete in small parts, every few minutes. Failed
+// runs stay, since a person may still continue them. Of a live run that goes on
+// with ContinueAsNew, the history of the generations that ended longer ago goes
+// too, and with it the ids of the signals they took (workflow.DeliveryID).
+// Worker.Start returns ErrUnsupported
 // when the backend cannot prune (backend.CapPrune).
 func Retention(d time.Duration) Option { return optionFunc(func(o *options) { o.retention = d }) }
 
@@ -315,7 +317,8 @@ func LiveWithin(d time.Duration) WorkerOption {
 
 // StrictStrand makes Start return ErrWouldStrand when runs that have not ended
 // need an old version of one of the worker's flows and no program serves it any
-// more. Without it such runs are only logged. Use it to stop a deploy that
+// more. A worker that still runs counts, also one that is about to stop. Without
+// StrictStrand such runs are only logged. Use it to stop a deploy that
 // removed old code too early.
 func StrictStrand() WorkerOption { return workerFunc(func(o *workerOptions) { o.strict = true }) }
 
