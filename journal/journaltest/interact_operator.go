@@ -160,7 +160,7 @@ var offered = regexp.MustCompile(`^reset from (\S+?)( with KeepDone)?, which (se
 
 // offers are the resets a refusal offers, each as a person would type it from
 // the words alone; again is the one that sends a refund once more. Every one of
-// them must be allowed: a way on is named only where it is true (design 4.7).
+// them must be allowed: a way on is named only where it is true.
 func (s *story) offers(v journal.View, no *journal.ForwardError) (again *journal.ResetRequest) {
 	for _, w := range no.Ways {
 		m := offered.FindStringSubmatch(w)

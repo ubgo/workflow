@@ -56,11 +56,11 @@ func (s *story) check() {
 	s.undid(s.view(s.name), map[string]bool{})
 }
 
-// sealed holds a record of an encrypted run to its codec: no payload of it
-// is saved in the clear. The end of a child that the journal delivers is the
+// sealed holds a record of an encrypted run to its codec: no payload of it is
+// saved in the clear. The end of a child that the journal delivers is the
 // journal's own JSON around the child's saved bytes, so each child's output is
-// held to the codec it names; its error text is saved in plain by design
-// (design 4.6), and the base64 of sealed bytes may spell anything.
+// held to the codec it names; its error text is saved in plain on purpose, and
+// the base64 of sealed bytes may spell anything.
 func (s *story) sealed(v journal.View, r journal.Record) {
 	s.Helper()
 	clear := func(b []byte, codec string) bool {

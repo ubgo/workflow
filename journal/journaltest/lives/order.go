@@ -447,7 +447,7 @@ func (m *orderLife) operate() bool {
 
 // mayStand reports whether the payment child's earlier attempts sent a charge
 // that was done or got no answer, which the last one did not reach: a body
-// reaches an older one only when it ends done (design 4.7).
+// reaches an older one only when it ends done.
 func (m *orderLife) mayStand() bool {
 	if slices.ContainsFunc(m.last(), func(s *send) bool { return s.own > 0 && (!s.returned || s.ownLost) }) { // card A, or nobody knows
 		return true

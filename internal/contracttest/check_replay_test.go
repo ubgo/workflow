@@ -47,7 +47,7 @@ func TestReplayOfAKeyedHash(t *testing.T) {
 	}
 }
 
-// Check fails the pattern the spec prescribes for reading the time.
+// Check accepts a time read inside a Run, the way to read one.
 func TestCheckAcceptsTheTimeReadInARun(t *testing.T) {
 	fl := workflow.Define("f", func(ctx workflow.Ctx, _ int) (time.Time, error) {
 		return workflow.Run(ctx, "now", func(context.Context) (time.Time, error) { return time.Now(), nil })

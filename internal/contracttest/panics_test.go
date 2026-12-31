@@ -294,11 +294,10 @@ type panicEqual struct{ N int }
 
 func (panicEqual) Equal(panicEqual) bool { boom("Equal"); return false }
 
-// One row per place the core runs app or host code on a value or an error
-// (design 4.6). In each, the
-// code panics, or returns an error whose own method does: no panic of app code
-// reaches the caller, nothing is left running, every try has its one After,
-// and the run ends as the list says.
+// One row per place the core runs app or host code on a value or an error. In
+// each, the code panics, or returns an error whose own method does: no panic of
+// app code reaches the caller, nothing is left running, every try has its one
+// After, and the run ends as the list says.
 func TestNoAppCodePanicEscapes(t *testing.T) {
 	hows := append([]string{"panic"}, errMethods...)
 	each := func(fn func(t *testing.T, how string)) func(*testing.T) {
@@ -558,8 +557,8 @@ func TestNoAppCodePanicEscapes(t *testing.T) {
 					"store": panicErrStore{journal.NewMemoryJournal(), "d#0", how}, "codec": journal.WithCodec(mem, panicErrCodec{how}),
 				} {
 					r := runOn(st, fl)
-					// A bug of the host: the run is given back with its call to run
-					// again, and the host sees its panic (4.4).
+					// A bug of the host: the run is given back with its call to
+					// run again, and the host sees its panic.
 					if r.raised == nil || r.view.Status != journal.RunQueued || r.before != r.after {
 						t.Errorf("%s, %s: raised %v, run %s (%s), %d Befores, %d Afters", name, how, r.raised, r.view.Status, firstLine(r.err), r.before, r.after)
 					}
@@ -651,7 +650,7 @@ func (unsealable) Unmarshal(_ context.Context, _ workflow.CodecInfo, b []byte, v
 }
 
 // json.Marshal and json.Unmarshal run a value's own methods, so the package
-// calls them in one place each, where a panic is caught (design 4.6).
+// calls them in one place each, where a panic is caught.
 func TestOneJSONDoor(t *testing.T) {
 	entries, err := os.ReadDir("../..")
 	if err != nil {
@@ -741,7 +740,7 @@ func TestACauseThatPanicsLate(t *testing.T) {
 }
 
 // Host code that panics while a job's failure is settled gives the run back,
-// and RunInline raises it (design 4.4): the pass itself says so, not its error.
+// and RunInline raises it: the pass itself says so, not its error.
 func TestAClockThatPanicsAfterAFailedJob(t *testing.T) {
 	st := journal.NewMemoryJournal()
 	b, err := st.Begin(bg, journal.BeginRequest{Run: "r", Flow: "f", Version: 1, Input: []byte(`"x"`), Now: time.Unix(1000, 0)})

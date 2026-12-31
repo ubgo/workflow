@@ -487,7 +487,7 @@ func stalledWorkerIsRefused(s *suite) {
 	go func() { _, err := inline(s, fl, "r", "7"); first <- err }()
 	<-entered // the first worker stands still inside the call, past its lease
 	f, forgets := s.store.(interface{ Forget() })
-	if !forgets { // one process holds the store: another pass of the run is refused while the first lives (design question 40)
+	if !forgets { // one process holds the store: another pass of the run is refused while the first lives
 		_, err := inline(s, fl, "r", "7")
 		close(release)
 		ferr := <-first
@@ -510,9 +510,9 @@ func stalledWorkerIsRefused(s *suite) {
 	s.equal("one key, one charge", fmt.Sprint(s.world.distinctKeys("charge 7"), s.world.count("charge 7")), "1 1")
 }
 
-// Two calls of RunInline for one run in one process, the second while the
-// first is inside a call: the second is refused, so the call never runs
-// twice and the first finishes (design question 40).
+// Two calls of RunInline for one run in one process, the second while the first
+// is inside a call: the second is refused, so the call never runs twice and the
+// first finishes.
 func secondPassInOneProcessIsRefused(s *suite) {
 	entered, release, first := make(chan struct{}), make(chan struct{}), make(chan error, 1)
 	var calls atomic.Int32

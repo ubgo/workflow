@@ -73,11 +73,11 @@ func noEscape(t *testing.T, name string, fn func()) {
 	}
 }
 
-// An app callback that panics while the core reads a failed try's or a
-// body's error (the error's Error, Unwrap, Is, As or Permanent, the codes
-// table's match, the policy's DelayFor) fails that try or that body once,
-// under its policy: no panic reaches the caller, no record is left running,
-// and each try's After runs once (design 4.6).
+// An app callback that panics while the core reads a failed try's or a body's
+// error (the error's Error, Unwrap, Is, As or Permanent, the codes table's
+// match, the policy's DelayFor) fails that try or that body once, under its
+// policy: no panic reaches the caller, no record is left running, and each
+// try's After runs once.
 func TestAPanickingCallbackIsOneFailedTry(t *testing.T) {
 	codes := workflow.NewErrorCodes()
 	if err := workflow.RegisterErrorType[registeredErr](codes, "rev/r"); err != nil {
@@ -184,7 +184,7 @@ func callOf(re *workflow.RunError) string {
 }
 
 // A try that failed asks whether the pass is stopping before it reads the
-// clock, and its After gets its own error whatever the clock does (design 4.2, 4.6).
+// clock, and its After gets its own error whatever the clock does.
 func TestACancelledRunEndsCancelledWhenTheClockFails(t *testing.T) {
 	for _, stop := range []bool{true, false} {
 		st := journal.NewMemoryJournal()

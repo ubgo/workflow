@@ -15,9 +15,9 @@ import (
 )
 
 // A branch that computes for longer than the grace, while the body waits to
-// make a new call, stops a run whose code did not change (design 4.8). The
-// error names that cause and what to do, and with a longer grace the run goes
-// on and nothing runs twice.
+// make a new call, stops a run whose code did not change. The error names that
+// cause and what to do, and with a longer grace the run goes on and nothing
+// runs twice.
 func TestALongComputationIsNamed(t *testing.T) {
 	st, ran := journal.NewMemoryJournal(), map[string]int{}
 	piece := func(id string) func(context.Context) (string, error) {

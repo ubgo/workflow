@@ -14,9 +14,7 @@ import (
 )
 
 // TestBeginThatPanicsGivesTheLockBack: a write that panics inside Begin gives
-// up the run's lock file, so the run is not held until the process ends
-// (design 4.4, the file store twin of journal's
-// TestBeginThatPanicsGivesTheHoldBack).
+// up the run's lock file, so the run is not held until the process ends.
 func TestBeginThatPanicsGivesTheLockBack(t *testing.T) {
 	ctx := context.Background()
 	ok := workflow.NewSignal[int]("ok")

@@ -43,7 +43,7 @@ func (l *late) flow(job bool) workflow.Flow[string, string] {
 
 // No try starts an hour after the first one, also when the run was stopped
 // meanwhile: on Friday the reply is lost, on Monday the provider has forgotten
-// the key, and a try that starts by itself charges again (design 4.6).
+// the key, and a try that starts by itself charges again.
 func TestNoTryStartsPastUntil(t *testing.T) {
 	broke := errors.New("the connection broke")
 	for _, job := range []bool{false, true} {

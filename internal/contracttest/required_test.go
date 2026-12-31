@@ -127,9 +127,9 @@ type oddCard struct {
 	Token string `workflow:"required"`
 }
 
-// A type whose required fields cannot be checked is refused before any work:
-// at Define for a flow's own types, and for a call's before a record is written
-// or anything is sent, with no retry (design 4.9).
+// A type whose required fields cannot be checked is refused before any work: at
+// Define for a flow's own types, and for a call's before a record is written or
+// anything is sent, with no retry.
 func TestAnOddTagBesideARequiredField(t *testing.T) {
 	sig := workflow.NewSignal[*oddCard]("s")
 	for name, err := range map[string]error{

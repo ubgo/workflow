@@ -157,9 +157,9 @@ func TestAnInputThatDoesNotDecode(t *testing.T) {
 	}
 }
 
-// A call made again with another input is another request (design 4.7): what the
-// first child did stays, nobody is asked, and the plan and the pages of both runs
-// say what stays. With the same input it is the same child.
+// A call made again with another input is another request: what the first child
+// did stays, nobody is asked, and the plan and the pages of both runs say what
+// stays. With the same input it is the same child.
 func TestAnotherInputIsToldNotAsked(t *testing.T) {
 	for _, again := range []string{"A", "B"} {
 		z := newScripted(t)

@@ -13,9 +13,9 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// Hooks (design 4.2, 4.4): the core runs each try itself, once; hooks are
-// watch-only. A Before may add values to the try's ctx, never a deadline or a
-// cancel; an After watches each try once, before its end is saved.
+// Hooks: the core runs each try itself, once; hooks are watch-only. A Before
+// may add values to the try's ctx, never a deadline or a cancel; an After
+// watches each try once, before its end is saved.
 
 type hookKey struct{}
 
@@ -121,8 +121,8 @@ func TestBeforeCannotChangeTheCause(t *testing.T) {
 }
 
 // A Before may block, as a stepping watcher does while a person answers its
-// prompt (design 4.2, 10.3): the call's Timeout and its retry window start
-// only once the Befores returned.
+// prompt: the call's Timeout and its retry window start only once the Befores
+// returned.
 func TestBlockingBeforeCountsAgainstNoClock(t *testing.T) {
 	const timeout = 40 * time.Millisecond
 	// A call with the same Timeout, begun inside the Before: once it is cut, the

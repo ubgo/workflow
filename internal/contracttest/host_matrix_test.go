@@ -18,16 +18,16 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// Host code inside a pass (design 4.4, hook.go). It guards against
-// one class of bug: host code (a hook's Before or After, an
-// Observer, the answers, the codec, the clock, the store) panics, fails,
-// enters twice, re-enters the run or is slow, and the core makes an effect twice under a
-// new key, loses a saved one, or leaves the run held. This test runs one flow
-// with every call kind (Do, Run with a start and a send, Call, Spawn, Wait,
-// a wait for a group, Sleep, the body) under every host-hook point times every
-// misbehaviour, each fired once, and checks after each: every effect was made
-// under one key, the run ended as it would have without the fault (or as the
-// design says that fault ends it), and the run was never left held.
+// TestHostCodeMatrix guards against one class of bug: host code (a hook's
+// Before or After, an Observer, the answers, the codec, the clock, the store)
+// panics, fails, enters twice, re-enters the run or is slow, and the core makes
+// an effect twice under a new key, loses a saved one, or leaves the run held.
+// This test runs one flow with every call kind (Do, Run with a start and a
+// send, Call, Spawn, Wait, a wait for a group, Sleep, the body) under every
+// host-hook point times every misbehaviour, each fired once, and checks after
+// each: every effect was made under one key, the run ended as it would have
+// without the fault (or as that fault must end it), and the run was never left
+// held.
 
 var approveSignal = workflow.NewSignal[string]("approve")
 
@@ -268,7 +268,7 @@ type faultResult struct {
 	fired   bool
 	reenter error
 	ranIn   bool
-	hooks   [2]int64 // Befores and Afters of the counting hook, which must match: After runs once per try (4.2)
+	hooks   [2]int64 // Befores and Afters of the counting hook, which must match: After runs once per try
 }
 
 // runWithFault runs the flow to its end under fault f, one RunInline per pass as a
@@ -465,16 +465,16 @@ func checkAfterFault(t *testing.T, f *hostFault, res faultResult) {
 	if (f.mis == "reenter") && (res.reenter == nil || res.ranIn) {
 		t.Errorf("a re-entry of the held run was let in: %v, made something: %v", res.reenter, res.ranIn)
 	}
-	// The faults that end the run by design: a codec that cannot write a
-	// value fails the call that made it, and one that cannot read a value
-	// stops the run as changed (4.10).
+	// The faults that end the run by design: a codec that cannot write a value
+	// fails the call that made it, and one that cannot read a value stops the
+	// run as changed.
 	if res.hooks[0] != res.hooks[1] {
 		t.Errorf("the counting hook saw %d Befores and %d Afters: After runs once per try", res.hooks[0], res.hooks[1])
 	}
 	if f.point == "before" && f.derived.Load() == 0 {
 		t.Errorf("no try ran with the ctx its Before derived")
 	}
-	if f.point == "codec" && f.mis == "error" { // a codec's error is the codec's (4.3): a value it cannot write fails its call, one it cannot read stops the run as changed
+	if f.point == "codec" && f.mis == "error" { // a codec's error is the codec's: a value it cannot write fails its call, one it cannot read stops the run as changed
 		if res.status != workflow.StatusDone && res.status != workflow.StatusFailed && res.status != workflow.StatusChanged {
 			t.Fatalf("the codec's error ended the run %s (%v)", res.status, res.errs)
 		}

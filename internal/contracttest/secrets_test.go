@@ -112,7 +112,7 @@ type openCard struct {
 
 // A type with its own MarshalJSON decides what it writes: a redacting one is
 // accepted; a type json writes field by field is still refused when a field
-// holds a secret (design 4.10).
+// holds a secret.
 func TestACustomMarshalerDecides(t *testing.T) {
 	echo := func(name string) funcAct[string, string] {
 		return keyedAct(name, func(_ context.Context, in string) (string, error) { return in, nil })
@@ -140,9 +140,9 @@ func TestACustomMarshalerDecides(t *testing.T) {
 	}
 }
 
-// Observers and hooks get errors only in their saved form (design 4.2): an
-// Observer or a hook may send what it gets on (an error reporter), and the
-// live error may quote a payload the save leaves out.
+// Observers and hooks get errors only in their saved form: an Observer or a
+// hook may send what it gets on (an error reporter), and the live error may
+// quote a payload the save leaves out.
 
 const plantedSecret = "4111 1111 1111 1111"
 

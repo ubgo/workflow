@@ -49,7 +49,7 @@ func (s *shop) run(st journal.InlineStore, opts ...workflow.InlineOption) (strin
 }
 
 // A plain job that failed answers with its failure when it is run again, as a
-// flow does, and runs nothing until it is reset (design 4.7, Resume).
+// flow does, and runs nothing until it is reset.
 func TestAFailedJobAnswersWithItsFailure(t *testing.T) {
 	full := errors.New("the disk is full")
 	codes := workflow.NewErrorCodes().MustRegister("app/full", full)
@@ -140,7 +140,7 @@ func TestAFailedJobOfAnotherVersion(t *testing.T) {
 
 // A run that stopped as changed with no saved call, on an input that did not
 // decode, is not continued: the refusal names the reset, and that works once
-// the type reads the input (design 4.7, Resume).
+// the type reads the input.
 func TestAChangedJobNamesTheWayOn(t *testing.T) {
 	st, ran := journal.NewMemoryJournal(), 0
 	type strict struct {

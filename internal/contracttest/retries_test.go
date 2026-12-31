@@ -30,7 +30,7 @@ func (w waits) DryRun(context.Context, string) (string, error) {
 }
 
 // An action with no effect is saved as one, apart from a read-only action: a
-// rehearsal calls its dry run, never the action for real (design 4.2).
+// rehearsal calls its dry run, never the action for real.
 func TestAnActionWithNoEffect(t *testing.T) {
 	var real, dry int
 	act := waits{&real, &dry}
@@ -332,7 +332,7 @@ func TestACallThatOnlyReadsIsNeverUnsure(t *testing.T) {
 
 // A snoozed try is no failed one: its saved error carries the built-in code
 // snooze, live and rebuilt alike, an After sees Snoozed, and an Observer sees
-// the record's status snooze. A failed try has neither (design 4.6, otel port).
+// the record's status snooze. A failed try has neither.
 func TestSnoozeIsNoFailure(t *testing.T) {
 	codes := workflow.NewErrorCodes()
 	if got := codes.Code(workflow.Snooze(time.Minute)); got != "snooze" {

@@ -93,15 +93,14 @@ func inClear(v reflect.Value, path, secret string, out *[]string) {
 	}
 }
 
-// Under an encrypting codec no payload reaches the store in the clear,
-// whatever kind of record carries it: a run's input and output, a Do's input
-// and result, a Run's result, a Call child's input and output, a Spawn's
-// items, outputs and group end, a signal and the Wait that takes it, a
-// child's end, progress, an Event's attributes, and the next generation's
-// input (design 4.10). Both every write and every run as it ends up stored are
-// read, so records the journal writes itself (a child's end in its parent)
-// are covered too. Error text is saved in plain by design (4.6), so no
-// secret is put in one.
+// Under an encrypting codec no payload reaches the store in the clear, whatever
+// kind of record carries it: a run's input and output, a Do's input and result,
+// a Run's result, a Call child's input and output, a Spawn's items, outputs and
+// group end, a signal and the Wait that takes it, a child's end, progress, an
+// Event's attributes, and the next generation's input. Both every write and
+// every run as it ends up stored are read, so records the journal writes itself
+// (a child's end in its parent) are covered too. Error text is saved in plain
+// on purpose, so no secret is put in one.
 func TestNoPayloadInTheClear(t *testing.T) {
 	const secret = plantedSecret
 	key := func(id string, b byte) codec.Key {
@@ -173,10 +172,9 @@ func TestNoPayloadInTheClear(t *testing.T) {
 	}
 }
 
-// Every payload a pass saves is sealed by one function, sealPayload (design
-// 4.10): a codec's Marshal is called there and in the wrapper that guards
-// host code (hostCodec), nowhere else, so no path writes user data around
-// the seal.
+// Every payload a pass saves is sealed by one function, sealPayload: a codec's
+// Marshal is called there and in the wrapper that guards host code (hostCodec),
+// nowhere else, so no path writes user data around the seal.
 func TestOneSealPath(t *testing.T) {
 	files, err := filepath.Glob("../../*.go")
 	if err != nil {

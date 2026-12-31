@@ -156,7 +156,7 @@ type savedForm interface {
 }
 
 // The live error and the error rebuilt from the journal carry the same codes,
-// across joins and wraps (design 4.6).
+// across joins and wraps.
 func TestLiveAndRebuiltCodesMatch(t *testing.T) {
 	codes := workflow.NewErrorCodes()
 	if err := workflow.RegisterErrorType[revA](codes, "rev/a"); err != nil {
@@ -320,7 +320,7 @@ func (f failed) String() string {
 
 // One failure reads the same on the live error, the RunError rebuilt from the
 // journal and the Observer's status notice, through %w wraps, and never from
-// the error's text (design 4.6).
+// the error's text.
 func TestFailureFieldsMatch(t *testing.T) {
 	codes := workflow.NewErrorCodes()
 	if err := workflow.RegisterErrorType[revA](codes, "rev/a"); err != nil {
@@ -612,8 +612,8 @@ func TestTheNextTypeKeepsItsValue(t *testing.T) {
 	}
 }
 
-// A run that returns another run's end has no failed call of its own: the
-// keys inside a RunError are that run's (design 4.6).
+// A run that returns another run's end has no failed call of its own: the keys
+// inside a RunError are that run's.
 func TestAnotherRunsCallIsNotThisRunsCall(t *testing.T) {
 	inner := workflow.Define("inner", func(ctx workflow.Ctx, _ string) (string, error) {
 		return workflow.Do(ctx, "charge", keyedAct("charge", func(context.Context, string) (string, error) {
@@ -655,8 +655,7 @@ func TestAnInlineErrorNamesItsRun(t *testing.T) {
 
 // A CallError an app builds is the flow's own error: its key and codes are
 // never trusted, on the live error or the rebuilt one, so app text such as an
-// email never reaches RunError.Call, Observed.Call or a child's end (design
-// 4.6).
+// email never reaches RunError.Call, Observed.Call or a child's end.
 func TestACallErrorOfAnAppIsNotTrusted(t *testing.T) {
 	codes := workflow.NewErrorCodes()
 	if err := workflow.RegisterErrorType[revA](codes, "rev/a"); err != nil {
