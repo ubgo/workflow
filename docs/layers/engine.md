@@ -226,7 +226,7 @@ func needsAPerson(p journal.ResetPlan) bool {
 }
 ```
 
-`ResetAt` takes the state in which Bob saw the run. If a colleague reset the same run a moment before, the call returns `engine.ErrMovedOn`, and the run is not reset twice. It does not look at the children. With `NextKey`, let a child that still runs end first and plan again, or a charge that it makes meanwhile is made a second time without a question. Such an error is about one run, so the loop goes on to the next one:
+`ResetAt` takes the state in which Bob saw the run. If a colleague reset the same run a moment before, the call returns `engine.ErrMovedOn`, and the run is not reset twice. It does not look at the children. So let a child that still runs end first and plan again. Otherwise a charge that it makes meanwhile can be made a second time without a question: with `NextKey`, or when its action sends no key. Such an error is about one run, so the loop goes on to the next one:
 
 <!-- snippet: examples/engine/main.go#alone -->
 ```go

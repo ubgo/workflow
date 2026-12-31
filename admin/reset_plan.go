@@ -54,7 +54,7 @@ type PlannedCall struct {
 
 // PlanReset says what a reset would do and changes nothing. Pass its Run to
 // ResetAt, and the reset is refused when the run has moved on since. That a child went on
-// is not noticed: with NextKey, plan again once each child of the call has ended.
+// is not noticed, and what it did meanwhile may be done twice: plan again once it has ended.
 func (a *Admin) PlanReset(ctx context.Context, id workflow.RunID, req journal.ResetRequest) (ResetPlan, error) {
 	if err := a.need(OpPlanReset); err != nil {
 		return ResetPlan{}, err
