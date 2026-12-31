@@ -110,6 +110,30 @@ func TestStandsReadsOneRun(t *testing.T) {
 	}
 }
 
+// A key that did its work and was refused later is held, until what it did was given back
+// for sure: the next ask needs another key then, or the provider may repeat its old answer.
+func TestAKeyIsHeldUntilItsWorkWasGivenBack(t *testing.T) {
+	second := func(r *Record) { r.Attempt = 2 }
+	failed := func(definite bool) func(*Record) {
+		return func(r *Record) { r.Status, r.Definite = StatusFailed, definite }
+	}
+	refused := does("a#0", "i/a", second, keyed, failed(true))
+	for name, c := range map[string]struct {
+		later []Record
+		held  bool
+	}{
+		"not given back":                 {[]Record{refused}, true},
+		"given back":                     {[]Record{refused, does("u#0", "i/u", undoes("a#0"), second)}, false},
+		"nobody knows of the refund":     {[]Record{refused, does("u#0", "i/u", undoes("a#0"), second, failed(false))}, true},
+		"the refund was refused as well": {[]Record{refused, does("u#0", "i/u", undoes("a#0"), second, failed(true))}, true},
+	} {
+		v := View{Attempt: 2, Records: c.later, Past: []Stretch{{Attempt: 1, Records: []Record{does("a#0", "i/a", keyed)}}}}
+		if held := v.heldIn(v.stretches()[0])["i/a"].done == 1; held != c.held {
+			t.Errorf("%s: held %v, want %v", name, held, c.held)
+		}
+	}
+}
+
 // TestStandingsBelow: a run is spoken for by the compensation of the call that
 // started it, wherever that is, and never while it may still act.
 func TestStandingsBelow(t *testing.T) {
