@@ -78,7 +78,7 @@ It speaks for the earlier tries of the call too, because they used the same key.
 
 It speaks for the whole action, and in a plain job for the whole body. After the body did one thing, do not return the no of the next one: that would say that the first was not done either, and the customer may pay for it twice. Make each a `Do`, so each has a key and an answer of its own.
 
-The library never says `Permanent` for you. When an action starts another run, waits for it and returns its error as it is, `IsPermanent` is false in the flow, also when that run was refused and did nothing: the action may have charged before. Put `Permanent` around the error when you know that the action did nothing itself.
+The library never says `Permanent` for you. When an action starts another run, waits for it and returns its error as it is, `IsPermanent` is false in the flow, also when that run was refused and did nothing: the action may have charged before. When you know that the action did nothing itself, put `Permanent` around the error, but only when `IsPermanent` is true for it: a run that timed out may have done its work.
 
 When an action did its work and its result cannot be saved, for example a number that is `NaN`, the call fails with [`ErrUnsaved`](https://pkg.go.dev/github.com/ubgo/workflow#pkg-variables) and `IsPermanent` is false: the money was taken.
 

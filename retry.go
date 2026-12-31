@@ -124,7 +124,13 @@ func (p RetryPolicy) delay(tries int, err error) time.Duration {
 // charge again. Make each of them a Do. Only a plain job that read its key more than
 // once, started a run or sent a signal is taken for one that may have done something,
 // whatever it returns. The error of another run, returned as it is, is no such
-// answer: it says nothing of what the action did itself.
+// answer: it says nothing of what the action did itself. An action that only runs another
+// flow, and did nothing else, passes on its no, and no other error, like this:
+//
+//	if workflow.IsPermanent(err) {
+//		return out, workflow.Permanent(err)
+//	}
+//	return out, err
 //
 // The mark counts for nothing around [ErrUnsaved], and around the error of a run that was
 // refused and left work which was not given back. Around the error of a run that failed in
