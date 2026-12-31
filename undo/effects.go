@@ -174,7 +174,7 @@ func lastToSpeak(sent []callRecord) callRecord {
 		if r.IsKeyOpen() {
 			return r
 		}
-		if r.KeyUse != journal.KeyUnread {
+		if r.SpeaksForKey() {
 			break
 		}
 	}

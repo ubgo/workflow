@@ -262,7 +262,7 @@ func (p *pass) besideOlderWork(r journal.Record, no *journal.SavedError) *journa
 			}
 		}
 	}
-	if !stood || !done && r.Keyed && r.KeyUse != journal.KeyUnread && other == "" {
+	if !stood || !done && r.Keyed && r.SpeaksForKey() && other == "" {
 		return no
 	}
 	e := *no

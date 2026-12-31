@@ -220,9 +220,9 @@ func (v View) sameWork(e Record, s Stretch) (out workTries) {
 			case r.hasMatchedKey() && e.hasMatchedKey():
 				if x.SentKey(r) == s.SentKey(e) {
 					one := x.effectKey(r) == s.effectKey(e) // else it may be another effect, at another provider
-					out = append(out, tryOf{call: r, in: x, sure: one, same: one && r.KeyUse != KeyUnread})
+					out = append(out, tryOf{call: r, in: x, sure: one, same: one && r.SpeaksForKey()})
 				}
-			case r.Status == StatusFailed && r.Definite && (e.Status == StatusDone || !r.Keyed || r.KeyUse == KeyUnread):
+			case r.Status == StatusFailed && r.Definite && (e.Status == StatusDone || !r.SpeaksForKey()):
 				out = append(out, tryOf{call: r, in: x, sure: !r.Unsure && r.Action == e.Action && v.triesBefore(r, x) == 1})
 			}
 		}

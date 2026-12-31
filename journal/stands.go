@@ -102,7 +102,7 @@ func (v View) Stands() []Stand {
 				x.sent, x.effect = s.SentKey(r), s.effectKey(r)
 				read, again := later[x.effect]
 				x.Reached = again && (read || !r.IsKeyOpen()) // a try that never read the key asked nobody about one that did
-				sent[x.effect] = sent[x.effect] || r.KeyUse != KeyUnread
+				sent[x.effect] = sent[x.effect] || r.SpeaksForKey()
 			}
 			out = append(out, x)
 		}
@@ -150,7 +150,7 @@ func (no declinedKeys) add(s Stretch) {
 	for _, r := range s.Records {
 		if r.hasMatchedKey() && r.Declined() {
 			key := s.effectKey(r)
-			no[key] = no[key] || r.KeyUse != KeyUnread
+			no[key] = no[key] || r.SpeaksForKey()
 		}
 	}
 	if s.Trace() == BodyNo && s.BodyKeyed {

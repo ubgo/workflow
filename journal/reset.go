@@ -120,33 +120,49 @@ func (r Record) raisesFrom(seq int64) bool {
 	return r.Seq >= seq && r.Kind == KindDo && r.Declined() && r.Request != ""
 }
 
-// declined are the identities that get a new key when the run's calls, and with body
-// the body of a plain job, are made again: their last outcome was a definite no, and
-// they are not held.
-func (st *RunState) declined(body bool) []string {
-	var out []string
-	for _, c := range st.Calls {
-		if c.Record.raisesFrom(0) {
-			out = append(out, c.Record.Request)
+// refusedKeys says what becomes of each key that got a definite no in the current attempt,
+// when the calls from seq on, and with job the body of a plain job, are made again: the
+// identities that get a new one, and the keys that stay as they are. A plan and a start
+// again both ask it, so a plan says what the start does.
+func (v View) refusedKeys(seq int64, job bool) (raised []string, kept []heldKey) {
+	now := v.stretches()[0]
+	held := v.heldIn(now)
+	refused := func(id string) {
+		if h := held[id]; h.done != 0 {
+			kept = append(kept, h)
+		} else {
+			raised = append(raised, id)
 		}
 	}
-	if body {
-		out = append(out, BodyKey(st.Instance))
+	if job && now.isBodyKeyDeclined() {
+		refused(BodyKey(v.Instance))
 	}
-	if len(out) == 0 {
+	for _, r := range now.Records {
+		if r.raisesFrom(seq) {
+			refused(r.Request)
+		}
+	}
+	return raised, kept
+}
+
+// declined are the identities that get a new key when all calls of the run, and with job
+// its body, are made again.
+func (st *RunState) declined(job bool) []string {
+	no := job && st.hasBodyDeclined()
+	for _, c := range st.Calls {
+		no = no || c.Record.raisesFrom(0)
+	}
+	if !no { // the common case: the history need not be read
 		return nil
 	}
-	v := st.view()
-	held := v.heldIn(v.stretches()[0])
-	out = slices.DeleteFunc(out, func(id string) bool { return held[id].done != 0 })
-	slices.Sort(out)
-	return out
+	raised, _ := st.view().refusedKeys(0, job)
+	return raised
 }
 
 // heldKey is a key that did its work in one attempt, or may have, and got a definite
-// no in a later one that does not settle it: the provider had forgotten the key, or
-// the no came before the action read it, or from another action. A new key could do the work a second time,
-// so only NextKey gives one, for who has asked the provider.
+// no in a later one that does not settle it: the provider had forgotten the key, or the no
+// is no answer to the key (Record.SpeaksForKey), or it came from another action. A new key
+// could do the work a second time, so only NextKey gives one, for who has asked the provider.
 type heldKey struct {
 	id            string // the identity
 	effect        string // what stands or may (effectKey)
@@ -154,21 +170,35 @@ type heldKey struct {
 	call          string // the call that got the no; FromBody: the body
 	key           string // as it was sent
 	open          bool   // nobody knows whether the first of the two did the work
-	unread        bool   // the no came before the action read the key
+	why           string // the no is no answer to the key, and why; "": it is one
 	done, refused int    // the attempts
+}
+
+// whyNoAnswer says why the definite no of a Do is no answer to the key of its request, ""
+// when it is one: the words after "the no of attempt 2" in a line of a plan.
+func (r Record) whyNoAnswer() string {
+	switch {
+	case r.SpeaksForKey():
+		return ""
+	case !r.Keyed:
+		return "came from an action that sends no key"
+	case r.hasNoEffect():
+		return "came from an action that changes nothing"
+	}
+	return "came before the action read its key"
 }
 
 // heldIn are the held keys among the definite answers of a stretch, by identity.
 // What was given back does not stand, so it holds no key.
 func (v View) heldIn(g Stretch) map[string]heldKey {
 	refused := map[string]string{} // the identity of each key
-	unread := map[string]bool{}    // the keys whose no came from a try that did not read them
+	why := map[string]string{}     // of each key whose no is no answer to it, why not
 	action := map[string]string{}  // the action that got the no
 	calls := map[string]string{}
 	for _, r := range g.Records {
-		if r.Kind == KindDo && r.Declined() && r.hasMatchedKey() {
+		if r.raisesFrom(0) {
 			refused[g.SentKey(r)], calls[r.Request] = r.Request, r.Key
-			unread[g.SentKey(r)], action[g.SentKey(r)] = r.KeyUse == KeyUnread, r.Action
+			why[g.SentKey(r)], action[g.SentKey(r)] = r.whyNoAnswer(), r.Action
 		}
 	}
 	if g.isBodyKeyDeclined() {
@@ -181,7 +211,7 @@ func (v View) heldIn(g Stretch) map[string]heldKey {
 	out := map[string]heldKey{}
 	note := func(key, effect, other string, attempt int, open bool) {
 		if id := refused[key]; id != "" && (out[id].done == 0 || out[id].open && !open) { // the newest, but one that is known to have done it says more
-			out[id] = heldKey{id: id, effect: effect, other: other, call: calls[id], key: key, open: open, unread: unread[key], done: attempt, refused: g.Attempt}
+			out[id] = heldKey{id: id, effect: effect, other: other, call: calls[id], key: key, open: open, why: why[key], done: attempt, refused: g.Attempt}
 		}
 	}
 	for _, s := range v.stretches() {
@@ -189,14 +219,15 @@ func (v View) heldIn(g Stretch) map[string]heldKey {
 			continue
 		}
 		for _, r := range s.Records {
-			if !r.isStandingEffect() || !r.hasMatchedKey() || v.isGivenBack(r, s) {
+			if !r.isStandingEffect() || !r.maySendKey() || v.isGivenBack(r, s) {
 				continue
 			}
 			key, other := s.SentKey(r), ""
 			if r.Kind == KindDo && r.Action != action[key] {
 				other = r.Action
 			}
-			if r.Status == StatusDone || (unread[key] || other != "") && r.IsKeyOpen() {
+			unsettled := why[key] != "" || other != ""
+			if r.Status == StatusDone && r.hasMatchedKey() || unsettled && (r.IsKeyOpen() || !r.hasMatchedKey()) {
 				note(key, s.effectKey(r), other, s.Attempt, r.Status != StatusDone)
 			}
 		}
@@ -222,12 +253,12 @@ func (h heldKey) says(of string) string {
 			what, of, did, h.done, h.other, h.refused, h.other)
 	}
 	if h.open {
-		return fmt.Sprintf("%s%s got no answer in attempt %d, and the no of attempt %d came before the action read its key, so it keeps that key: ask the provider whether it was done",
-			what, of, h.done, h.refused)
+		return fmt.Sprintf("%s%s got no answer in attempt %d, and the no of attempt %d %s, so it keeps that key: ask the provider whether it was done",
+			what, of, h.done, h.refused, h.why)
 	}
-	if h.unread {
-		return fmt.Sprintf("%s%s was done in attempt %d, and the no of attempt %d came before the action read its key, so it keeps that key",
-			what, of, h.done, h.refused)
+	if h.why != "" {
+		return fmt.Sprintf("%s%s was done in attempt %d, and the no of attempt %d %s, so it keeps that key",
+			what, of, h.done, h.refused, h.why)
 	}
 	return fmt.Sprintf("%s%s was done in attempt %d and refused in attempt %d under one key, so it keeps that key: ask the provider which of the two holds",
 		what, of, h.done, h.refused)

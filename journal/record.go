@@ -226,6 +226,26 @@ func (r Record) hasInputKey() bool {
 // matched by: a child's key is matched by its store, always.
 func (r Record) hasMatchedKey() bool { return r.Request != "" && (r.Keyed || r.Kind == KindCall) }
 
+// SpeaksForKey reports whether what the call ended with is an answer to its key: then it
+// speaks for every try that was sent under it, of an older attempt too. It is none when
+// the action sends no key, did not read it, or only looks (ReadOnly, NoEffect), which one
+// and the same call may do in one attempt and not in another: the code changes between
+// them, or a setting picks another provider. Such a no settles nothing that was sent under
+// the key, and gives no reason for a new one. A child answers for all that it ever did.
+//
+// Every reader that lets one attempt speak for another asks this, and none reads Keyed or
+// KeyUse for it. Whether both named the same action is another question (effectKey).
+func (r Record) SpeaksForKey() bool {
+	return r.hasMatchedKey() && (r.Kind == KindCall || !r.hasNoEffect() && r.KeyUse != KeyUnread)
+}
+
+// maySendKey reports whether a try of the call may have sent its key: its action does, or
+// it is a Do of which an earlier try may have acted, whose action may have sent it until
+// the code took that promise back.
+func (r Record) maySendKey() bool {
+	return r.hasMatchedKey() || r.Kind == KindDo && r.Request != "" && r.Unsure
+}
+
 // canHaveHappened reports whether the call, a record of stretch s, did its work
 // or may have, with what its later tries answered: no holds the keys whose
 // latest answer was a definite no. A call that never got as far as its key sent

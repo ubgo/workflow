@@ -109,6 +109,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Fixed
 
+- A charge could be made a second time under a new key: an attempt charged, or got no answer, and after a reset the action of that call sent no key, or only looked, and was refused. That no never came under the key, and still the next attempt got a new one, in the run and in a child that its parent started again, whose plan said that the key stays. The key is kept now, and the plan says why. A new key takes `NextKey`. The same no settled a charge that got no answer when the action only looked: a reset and the error of the run name it again. `journal.Record.SpeaksForKey` is the one rule for which no answers a key.
 - `sqlstore`: when a program that had taken a done run to reset it died, no other run of the same key could be reset, also after its five minutes, and a prune of that run took the key from a later one.
 - `engine/backend`: `Scheduler.FireDue` gives the schedules that are due longest first. It went by name, so with more than 32 due at once those with a late name waited longer. `memory` and `sqlstore` do it, and `engine/backendtest` has a case.
 - `sqlstore`: a claim that passed over a child whose parent cannot be read could come to it again at once, and not after a minute.

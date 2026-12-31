@@ -140,23 +140,11 @@ func newPlanner(v View, req ResetRequest, read ReadRun) (*planner, error) {
 		return nil, err
 	}
 	p.raise = maps.Clone(p.next)
-	now := v.stretches()[0]
-	held := v.heldIn(now)
-	declined := func(id string) {
-		if h := held[id]; h.done == 0 {
-			p.raise[id] = true
-		} else if !p.next[id] {
-			p.held = append(p.held, h)
-		}
+	raised, kept := v.refusedKeys(p.from.Seq, job)
+	for _, id := range raised {
+		p.raise[id] = true
 	}
-	if job && now.isBodyKeyDeclined() { // as a start again by a parent judges it
-		declined(BodyKey(v.Instance))
-	}
-	for _, r := range p.calls {
-		if r.raisesFrom(p.from.Seq) {
-			declined(r.Request)
-		}
-	}
+	p.held = slices.DeleteFunc(kept, func(h heldKey) bool { return p.next[h.id] })
 	return p, nil
 }
 
