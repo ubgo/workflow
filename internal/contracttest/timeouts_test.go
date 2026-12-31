@@ -271,6 +271,50 @@ func TestADetachedJobsNextTryAfterItsDeadline(t *testing.T) {
 	}
 }
 
+// Attempt 1 pays. A reset asks again, and by then the time for the payment is over. The
+// flow hears that an earlier attempt did it, whatever kind of call it is.
+func TestALateCallNamesWhatAnEarlierAttemptDid(t *testing.T) {
+	charges := 0
+	charge := keyedAct("charge", func(context.Context, string) (string, error) { charges++; return "charged", nil })
+	child := workflow.Define("pay", func(ctx workflow.Ctx, in string) (string, error) { return workflow.Do(ctx, "charge", charge, in) })
+	for name, pay := range map[string]func(ctx workflow.Ctx, in string, limit time.Duration) error{
+		"Call": func(ctx workflow.Ctx, in string, limit time.Duration) error {
+			_, err := workflow.Call(ctx, "pay", child, in, workflow.Timeout(limit))
+			return err
+		},
+		"Do": func(ctx workflow.Ctx, in string, limit time.Duration) error {
+			_, err := workflow.Do(ctx, "pay", charge, in, workflow.Timeout(limit))
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			charges = 0
+			limit, st := time.Hour, journal.NewMemoryJournal()
+			var heard error
+			fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+				if heard = pay(ctx, in, limit); heard != nil {
+					return "", heard
+				}
+				return workflow.Run(ctx, "courier", func(context.Context) (string, error) { return "", errLost }, workflow.ReadOnly())
+			})
+			run := func(more ...workflow.InlineOption) error {
+				_, err := workflow.RunInline(bg, fl, "o", append(more, workflow.Store(st), workflow.RunIDOf("r"))...)
+				return err
+			}
+			if err := run(); err == nil || heard != nil || charges != 1 {
+				t.Fatalf("setting: attempt 1 ended %v, the charge %v, %d charges", err, heard, charges)
+			}
+			limit = -time.Hour
+			if err := run(workflow.ResetFrom("pay#0")); err == nil || !errors.Is(heard, workflow.ErrTimeout) || charges != 1 {
+				t.Fatalf("setting: attempt 2 ended %v, the charge %v, %d charges", err, heard, charges)
+			}
+			if !strings.Contains(heard.Error(), "an earlier attempt did it") {
+				t.Errorf("the flow hears %q, and attempt 1 charged", heard)
+			}
+		})
+	}
+}
+
 // A Timeout below 0 is over at once, as a deadline that passed before a late run
 // reached the call: nothing is called, started or waited for.
 func TestATimeoutBelowZeroIsOver(t *testing.T) {

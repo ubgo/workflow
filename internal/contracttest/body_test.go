@@ -3,6 +3,8 @@ package contracttest
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -197,5 +199,49 @@ func TestAPassThatNeverCalledItsBodySaysSo(t *testing.T) {
 		if called != reads || res.Began != called {
 			t.Errorf("the body was called %v, and the pass says %v (%v)", called, res.Began, res.Err)
 		}
+	}
+}
+
+// A plain job charges, and what it does next is refused with a clear no. That no does not
+// speak for the charge: the run is no permanent one, and a reset sends the key again, so
+// the provider does not charge twice. A job that asked for one thing is refused for good.
+func TestANoOfAJobSpeaksForOneRequestOnly(t *testing.T) {
+	child := workflow.Define("label", func(ctx workflow.Ctx, in string) (string, error) { return in, nil })
+	for name, c := range map[string]struct {
+		first func(ctx workflow.Ctx) error // what the job does before the request that is refused
+		asks  bool                         // the refused request reads the key
+		perm  bool
+	}{
+		"one request, refused":              {func(workflow.Ctx) error { return nil }, true, true},
+		"a charge, then a refused request":  {func(ctx workflow.Ctx) error { callKey(ctx); return nil }, true, false},
+		"a started run, then a refusal":     {func(ctx workflow.Ctx) error { _, err := child.Start(ctx, newHost(), "x"); return err }, false, false},
+		"a charge, then a no without a key": {func(ctx workflow.Ctx) error { callKey(ctx); return nil }, false, true}, // nobody can see that these are two
+	} {
+		t.Run(name, func(t *testing.T) {
+			st := journal.NewMemoryJournal()
+			var keys []string
+			job := workflow.Define("job", func(ctx workflow.Ctx, _ string) (string, error) {
+				if err := c.first(ctx); err != nil {
+					return "", fmt.Errorf("setting: %w", err)
+				}
+				if c.asks {
+					keys = append(keys, callKey(ctx))
+				}
+				return "", errNo
+			})
+			run := func(more ...workflow.InlineOption) error {
+				_, err := workflow.RunInline(bg, job, "x", append(more, workflow.Store(st), workflow.RunIDOf("j"))...)
+				return err
+			}
+			if err := run(); err == nil || strings.Contains(err.Error(), "setting") || workflow.IsPermanent(err) != c.perm {
+				t.Errorf("the run ended %v, permanent %v, want %v", err, workflow.IsPermanent(err), c.perm)
+			}
+			if err := run(workflow.ResetFrom(journal.FromBody)); err == nil || strings.Contains(err.Error(), "setting") {
+				t.Fatal(err)
+			}
+			if c.asks && (len(keys) != 2 || (keys[0] != keys[1]) != c.perm) {
+				t.Errorf("the job sent %q, a new key %v, want %v", keys, keys[0] != keys[1], c.perm)
+			}
+		})
 	}
 }
