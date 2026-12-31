@@ -149,8 +149,8 @@ func TestForwardInlineRefusalWithADetachedRunBelowTheRefund(t *testing.T) {
 // courier. A reset from the courier goes over none of it: the refund stays, and
 // the order ships on B.
 func TestForwardResetAfterARefundThatStays(t *testing.T) {
-	for _, first := range []string{"lost", "made, lost"} {
-		t.Run(first, func(t *testing.T) {
+	for name, first := range map[string]string{"lost": "lost", "made, lost": "made, lost", "done at once": ""} {
+		t.Run(name, func(t *testing.T) {
 			z := newScripted(t)
 			order := workflow.Define("order", func(ctx workflow.Ctx, v string) (string, error) {
 				if _, err := z.do(ctx, "cardA", v); err != nil {
@@ -176,14 +176,16 @@ func TestForwardResetAfterARefundThatStays(t *testing.T) {
 			z.script("refund", first)
 			z.script("courier", "no")
 			_, _ = z.run(order)
-			if err := z.reset(journal.ResetRequest{From: "refund#0"}); err != nil {
-				t.Fatal(err)
-			}
-			_, _ = z.run(order) // the refund is done now, B is paid, the courier fails
+			if first != "" {
+				if err := z.reset(journal.ResetRequest{From: "refund#0"}); err != nil {
+					t.Fatal(err)
+				}
+				_, _ = z.run(order)
+			} // the refund is done now, B is paid, the courier fails
 			if err := z.reset(journal.ResetRequest{From: "courier#0"}); err != nil {
 				t.Fatalf("the refund is before the point and stays, and the reset is refused: %v", err)
 			}
-			if out, err := z.run(order); err != nil || out != "shipped on B" || z.count("cardA 1") != 1 || z.count("cardB 1") != 1 {
+			if out, err := z.run(order); err != nil || out != "shipped on B" || z.count("cardA 1") != 1 || z.count("cardB 1") != 1 || z.count("refund 1") != 1 {
 				t.Errorf("%q %v\n%s", out, err, z.dump())
 			}
 			if err := z.reset(journal.ResetRequest{From: "cardA#0"}); err == nil {
