@@ -70,6 +70,8 @@ func TestALookThatIsARefundNowNeedsItsLink(t *testing.T) {
 		"it had no effect":             {was: says{noEffect: true, keyed: true}, is: says{keyed: true}, changed: true},
 		"it was real":                  {was: says{keyed: true}, is: says{keyed: true}, changed: true},
 		"it only looks now":            {was: says{keyed: true}, is: says{reads: true}, changed: true},
+		"a refund that only reads now": {was: says{keyed: true}, is: says{reads: true}, linked: true, changed: true},
+		"a refund without effect now":  {was: says{keyed: true}, is: says{noEffect: true}, linked: true, changed: true},
 		"it still only reads":          {was: says{reads: true}, is: says{reads: true}},
 		"it read, and has no effect":   {was: says{reads: true}, is: says{noEffect: true}},
 		"it only read, with that link": {was: says{reads: true, keyed: true}, is: says{keyed: true}, linked: true},

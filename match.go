@@ -217,10 +217,18 @@ func (p *pass) sameCall(m match, c call) error {
 // sameLink refuses a call in flight that the code now says undoes another call than the
 // one it was saved with, or none: it would end with the old link, which undo and every
 // reset read. One that is over keeps its link, whatever the code says, and the link of one
-// that only looked says nothing as long as it only looks now too.
+// that only looked says nothing as long as it only looks now too. One that gives something
+// back and only looks now is refused with the same link: a look that is done would count as
+// a refund that is, and an earlier try may have been refused.
 func sameLink(r journal.Record, c call, undoes string) error {
 	links := r.Kind == journal.KindDo || r.Kind == journal.KindRun || r.Kind == journal.KindCall
-	if !links || r.Finished() || r.OnlyLooks() && c.looks || r.Compensates == undoes {
+	switch {
+	case !links || r.Finished() || r.OnlyLooks() && c.looks:
+		return nil
+	case r.Compensates != "" && !r.OnlyLooks() && c.looks:
+		return &journal.ChangedCallError{Key: r.Key, Err: fmt.Errorf("%w: %s runs, and was saved as one that gives back %s, the code now says that it changes nothing (%s)",
+			ErrChanged, r.Key, r.Compensates, howToBump)}
+	case r.Compensates == undoes:
 		return nil
 	}
 	return &journal.ChangedCallError{Key: r.Key, Err: fmt.Errorf("%w: %s runs, and was saved as one that gives back %s, the code now says %s (%s)",
