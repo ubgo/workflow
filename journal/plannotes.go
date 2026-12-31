@@ -171,7 +171,7 @@ func (p *planner) notesOnDone() (notes []string) {
 		case s.Attempt == v.Attempt: // PlannedCall shows it, but not what an older try under its key did
 			told[id] = s.Done
 			continue
-		case r.Kind == KindSpawn, r.Kind == KindCall && (p.next[request] || v.isLinked(request)): // the notes on the children tell it
+		case r.Kind == KindSpawn, r.Kind == KindCall && (p.next[request] || v.hasSameChild(s)): // the notes on the children tell it
 			continue
 		case s.Reached && !p.next[request]:
 			continue
@@ -196,9 +196,12 @@ func (p *planner) notesOnDone() (notes []string) {
 	return notes
 }
 
-// isLinked reports whether the current attempt has a child under this identity.
-func (v View) isLinked(identity string) bool {
-	return slices.ContainsFunc(v.Children, func(l ChildLink) bool { return l.Identity == identity })
+// hasSameChild reports whether the current attempt has the child that an older one's Call
+// started. After NextKey it has another one there, and nothing it shows tells of the first.
+func (v View) hasSameChild(s Stand) bool {
+	return slices.ContainsFunc(v.stretchOf(s.Generation, s.Attempt).Children, func(was ChildLink) bool {
+		return was.Record == s.Record.Key && slices.ContainsFunc(v.Children, func(l ChildLink) bool { return l.Run == was.Run })
+	})
 }
 
 // notesOnEarlier say of each Do that NextKey names and the current attempt has

@@ -235,6 +235,38 @@ func TestAPlanNamesWhatAnOlderAttemptDid(t *testing.T) {
 	}
 }
 
+// NextKey gave the call of attempt 1 a new child, which got a no. What the first child did
+// stands, and only the plan's own line about the call tells it: the notes on the children
+// look into the new one.
+func TestAPlanNamesACallWhoseChildWasReplaced(t *testing.T) {
+	call := func(seq int64, status Status, more ...func(*Record)) Record {
+		return rec(seq, "part#0", status, append([]func(*Record){kind(KindCall), request("i/part~hA#0")}, more...)...)
+	}
+	link := func(run RunID) []ChildLink { return []ChildLink{{Run: run, Record: "part#0", Identity: "i/part~hA#0"}} }
+	const says = "part#0 of attempt 1 is done and stands: made again, it goes out under another key and happens a second time"
+	for name, c := range map[string]struct {
+		child    RunID
+		declines map[string]int
+		want     []string
+	}{
+		"another child":  {"r_new", map[string]int{"i/part~hA#0": 1}, []string{says}},
+		"the same child": {"r_old", nil, nil},
+	} {
+		v := view(call(2, StatusFailed, attempt(2)))
+		v.Attempt, v.Children, v.Declines = 2, link(c.child), c.declines
+		was := older(1, call(1, StatusDone))
+		was.Children = link("r_old")
+		v.Past = []Stretch{was}
+		p, err := PlanReset(v, ResetRequest{From: "part#0"}, nil)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		if !slices.Equal(p.Notes, c.want) {
+			t.Errorf("%s: notes %q, want %q", name, p.Notes, c.want)
+		}
+	}
+}
+
 // Attempt 1 charged, attempt 2 asked again under the same key and got no answer, and
 // attempt 3 did not get that far. The charge stands, so the plan tells it, once and by
 // the attempt that asked last.
