@@ -331,7 +331,7 @@ For the reminder flow above it prints, after the path of the file:
 
 <!-- snippet: examples/testing/testdata/vet.txt -->
 ```text
-main.go:94:3: advice: saved calls made while ranging over a map come in another order on the next pass: sort the keys first
+main.go:97:3: advice: saved calls made while ranging over a map come in another order on the next pass: sort the keys first
 ```
 
 It sees code that no test runs: a decision on the clock or an environment variable, a saved call in a raw goroutine, a message sent in a `defer`, a lock held across a saved call, an id made from a list index. These are advice, and the exit code stays 0.
