@@ -92,14 +92,16 @@ type known struct {
 	done    int            // the newest attempt that saved it as done; 0: none
 	newest  journal.Record // the newest call under the key
 	attempt int            // the attempt of newest
+	open    bool           // a call under the key got no answer, and no later no settles it
 }
 
 // stand reports whether the history can say that the effect stands or may: a later no
-// takes back nothing that was done.
-func (k known) stand() bool { return k.done > 0 || k.newest.Unknown() }
+// takes back nothing that was done, and one that never read the key settles nothing.
+func (k known) stand() bool { return k.done > 0 || k.open }
 
 // knownOf is what the history of a run says of a key.
 func knownOf(v journal.View, instance, key string) (k known) {
+	settled := false
 	for _, g := range newestFirst(v) {
 		if g.Instance != instance {
 			continue
@@ -111,6 +113,8 @@ func knownOf(v journal.View, instance, key string) (k known) {
 			if k.attempt == 0 {
 				k.newest, k.attempt = r, g.Attempt
 			}
+			k.open = k.open || r.Unknown() && !settled
+			settled = settled || r.Declined() && r.KeyUse != journal.KeyUnread
 			if r.Status == journal.StatusDone && k.done == 0 {
 				k.done = g.Attempt
 			}
