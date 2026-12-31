@@ -335,7 +335,7 @@ func (v View) claimBelow(r Record, s Stretch, at string, above compensationClaim
 		above.uncertain = true
 		return above
 	case above.behind != nil:
-		return *above.behind
+		return *above.behind // it covers the run between, so it was made after the nearer one, which covers this run
 	}
 	return compensationClaim{}
 }

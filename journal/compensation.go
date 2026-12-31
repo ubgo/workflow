@@ -240,7 +240,8 @@ type compensationClaim struct {
 	by       string // the call that is the compensation
 	lastBy   string // the call that was made at lastMade
 	// behind is a claim from further above, over a run that failed: whoever made it may have
-	// given back all that this claim does not speak for. It is never sure. nil: none.
+	// given back all that this claim does not speak for. It is never sure. nil: none, as always
+	// with inherited, where the whole run is judged with what it undid.
 	behind *compensationClaim
 }
 

@@ -190,13 +190,16 @@ func TestARefundOfAFailedRunStandsBehindTheOnesBelowIt(t *testing.T) {
 	made := func(minute int) func(*Record) { return func(r *Record) { r.Started = at(minute) } }
 	one := func(run RunID, call string) []ChildLink { return []ChildLink{{Run: run, Record: call, Identity: "x"}} }
 	for name, c := range map[string]struct {
-		cardEnds, orderGives int // when; 0: the order gives nothing back
-		want                 Undone
+		cardEnds, orderGives, parcelGives int  // when; 0: the order gives nothing back
+		refused                           bool // the card's own refund, which the parcel does not hear of
+		want                              Undone
 	}{
-		"the parcel's refund came last":                 {5, 0, UndoneDone},
-		"the card worked on after it":                   {15, 0, ""},
-		"the card worked on, and then the order's came": {15, 20, UndoneUnknown},
-		"the card worked on after both":                 {25, 20, ""},
+		"the parcel's refund came last":                             {5, 0, 10, false, UndoneDone},
+		"the card worked on after it":                               {15, 0, 10, false, ""},
+		"the card worked on, and then the order's came":             {15, 20, 10, false, UndoneUnknown},
+		"the card worked on after both":                             {25, 20, 10, false, ""},
+		"the card could not, and the order's came last":             {5, 20, 10, true, UndoneUnknown},
+		"the card could not, and the order's came before it worked": {15, 10, 20, true, ""},
 	} {
 		order := View{Run: "order", Status: RunFailed, Attempt: 1, Generation: 1, Children: one("parcel", "parcel#0"),
 			Records: []Record{does("parcel#0", "p", kind(KindCall), func(r *Record) { r.Status, r.Definite = StatusFailed, false })}}
@@ -204,9 +207,14 @@ func TestARefundOfAFailedRunStandsBehindTheOnesBelowIt(t *testing.T) {
 			order.Records = append(order.Records, does("refund#0", "i/r", undoes("parcel#0"), made(c.orderGives)))
 		}
 		runs := map[RunID]View{"order": order,
-			"parcel": {Run: "parcel", Status: RunFailed, Attempt: 1, Generation: 1, LastPass: at(11), Children: one("card", "card#0"),
-				Records: []Record{does("card#0", "c", kind(KindCall)), does("refund#0", "j/r", undoes("card#0"), made(10))}},
+			"parcel": {Run: "parcel", Status: RunFailed, Attempt: 1, Generation: 1, LastPass: at(c.parcelGives + 1), Children: one("card", "card#0"),
+				Records: []Record{does("card#0", "c", kind(KindCall)), does("refund#0", "j/r", undoes("card#0"), made(c.parcelGives))}},
 			"card": {Run: "card", Status: RunDone, Attempt: 1, Generation: 1, LastPass: at(c.cardEnds), Records: []Record{does("charge#0", "k/c")}}}
+		if c.refused {
+			card := runs["card"]
+			card.Records = append(card.Records, does("own#0", "k/o", undoes("charge#0"), func(r *Record) { r.Status = StatusFailed }))
+			runs["card"] = card
+		}
 		var got []Undone
 		err := Standings(func(id RunID) (View, error) { return runs[id], nil }, "order", func(s Standing) error {
 			got = append(got, s.Word)
