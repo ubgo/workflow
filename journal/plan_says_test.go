@@ -111,3 +111,31 @@ func TestAPlanTellsFirstOfAChildThatStillRuns(t *testing.T) {
 		}
 	}
 }
+
+// A child gave the charge back, first for code that had forgotten the link and then, after
+// a reset, with it. It is one child and one refund, so no note says that attempt 1 left it
+// behind and that what it did stands.
+func TestAPlanDoesNotSayThatARefundWasLeftBehind(t *testing.T) {
+	back := func(n int, more ...func(*Record)) Record {
+		return rec(2, "back#0", StatusDone, append([]func(*Record){kind(KindCall), request("i/back"), attempt(n)}, more...)...)
+	}
+	for says, link := range map[bool]string{false: "charge#0", true: ""} {
+		v := view(rec(1, "charge#0", StatusDone, keyed), back(2, undoes(link)), rec(3, "mail#0", StatusFailed, keyed, attempt(2)))
+		v.Attempt = 2
+		v.Children = []ChildLink{{Run: "r_back", Record: "back#0", Identity: "i/back"}}
+		was := older(1, back(1))
+		was.Children, v.Past = v.Children, []Stretch{was}
+		if says { // the second time with another input, so by another child
+			v.Children = nil
+		}
+		p, err := PlanReset(v, ResetRequest{From: "mail#0"}, reader(map[RunID]View{
+			"r_back": {Run: "r_back", Key: "i/back", Status: RunDone, Generation: 1, Attempt: 1, Records: []Record{does("refund#0", "b/refund", keyed)}},
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if notes := strings.Join(p.Notes, "\n"); strings.Contains(notes, "left child r_back behind") != says {
+			t.Errorf("link %q: notes %q, want one on the child: %v", link, notes, says)
+		}
+	}
+}

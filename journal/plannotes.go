@@ -453,13 +453,14 @@ func (w childWalk) notesOnReplaced(v View, at string, kept func(call string) boo
 	if w.read == nil {
 		return nil, nil
 	}
+	compensating := v.Compensating()
 	for _, s := range v.stretches() {
 		if s.Instance != v.Instance || s.Attempt > v.Attempt {
 			continue
 		}
 		for _, l := range slices.Backward(s.Children) {
 			r := s.record(l.Record)
-			if w.told[l.Run] || r.Compensates != "" { // that one is judged with the effect it undid
+			if w.told[l.Run] || compensating[l.Run] { // that one is judged with the effect it undid
 				continue
 			}
 			w.told[l.Run] = true

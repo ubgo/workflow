@@ -36,10 +36,11 @@ func (v View) untold(stands []Stand) []remains {
 func (v View) leftUnder(stands []Stand, above compensationClaim) []remains {
 	v = v.withUndone()
 	named := map[string]bool{} // the effects (Stand.effect) that are in out
+	compensating := v.CompensatingCalls()
 	var out []remains
 	for _, s := range v.notEmptied(stands) {
 		r := s.Record
-		if r.Compensates != "" || s.Reached && (s.Body() || named[s.effect]) { // Reached: the attempt that did it again speaks for it
+		if compensating[s.place(v.Run)] || s.Reached && (s.Body() || named[s.effect]) { // Reached: the attempt that did it again speaks for it
 			continue
 		}
 		told, back := v.toldBelow(r, *s.in), s.GivenBack

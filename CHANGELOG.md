@@ -35,6 +35,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `ErrUnsaved`: the work was done and its result could not be saved. Its code is `unsaved`.
 - `engine/backend`: `DamagedError` names the rows that a call could not read: the runs of `Query` and `CancelMatching`, and the schedules of `ListSchedules`.
 - `journal`: `OperatorLease` is how long an operator holds a run, for a backend of your own.
+- `journal`: `View.CompensatingCalls` names the calls whose effect gave something back, by their place, as `Compensating` does for children.
 
 ### Changed
 
@@ -127,6 +128,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - The plan of a reset, and the line about a child left behind, said that a charge stands when a refund may have given it back. They say `may have been given back` now, and so does `EffectMayBeGivenBack`, which was `may be given back`.
 - The plan of a reset names a charge with no key that a child made in an older attempt with another input. A newer charge at the same place hid it.
 - The plan of a reset said that a wait for a group takes the signal of the old children when the group is started again too. That wait waits for the new children, as it did before: only the plan's text was wrong.
+- `undo.Run` could undo a refund, so that the customer paid again: code without `Compensating` had sent it, and after a reset the mended code sent it once more under the same key, with the link. The older try counted as work of its own; without an undo for the refund it was asked about. It is one refund now, for `undo`, for the error of the run and for the list in a refused reset. A refund under another key or by another action still counts for itself.
 - The plan of a reset says of a child that starts again and still runs that what it does with no key until it stops is made again, and that nobody is asked. It said nothing, and a charge under way was made a second time. These notes come first, `ResetPlan.StillRunning` counts them (`stillRunning` in the API), and the admin page and `reset --preview` show them above the table, without the child's id to somebody who may not see it.
 - The plan of a reset with `NextKey` said that the yes covers nothing that a child does which still runs. It covers all of it when the child ends before the reset is made. The plan says so now, and to plan again once the child has ended.
 - The plan of a reset tells of the newest body of a plain job: that it never read its key, so what it did is done again, or that `NextKey` makes it do it a second time. Such a plan was empty, and the reset charged once more.

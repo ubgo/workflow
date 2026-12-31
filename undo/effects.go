@@ -12,13 +12,14 @@ import (
 )
 
 // groupByRequest groups the tries of the run's Do calls by the request they made,
-// each group in creation order. A compensating call is never undone, and a read or
+// each group in creation order. A compensating call is never undone, nor is an older try of
+// it that code without the link made (journal.View.CompensatingCalls), and a read or
 // a call with no effect (a draw from a rate limit) leaves nothing to undo.
 func groupByRequest(calls []callRecord) [][]callRecord {
 	groupOf := map[string]int{}
 	var out [][]callRecord
 	for _, r := range calls {
-		if r.Kind != journal.KindDo || r.Compensates != "" || r.ReadOnly || r.NoEffect {
+		if r.Kind != journal.KindDo || r.compensates || r.ReadOnly || r.NoEffect {
 			continue
 		}
 		id := cmp.Or(r.Request, r.instance+"/"+r.Key+"~a"+strconv.Itoa(r.Attempt))

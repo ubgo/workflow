@@ -23,7 +23,8 @@ func (w *runPlanner) noteNames() {
 	for _, r := range w.calls {
 		if r.Kind == journal.KindDo || r.Kind == journal.KindRun || r.Compensates != "" {
 			ran := r.Kind == journal.KindRun && !r.OnlyLooks() && (r.Status == journal.StatusDone || r.Unknown())
-			note(w.path(r.name), r.MayHaveGivenBack() || ran && r.Compensates == "") // planRequest says it of any other Do
+			linkedLater := r.compensates && r.Compensates == ""                                     // only a call that acted is that
+			note(w.path(r.name), r.MayHaveGivenBack() || linkedLater || ran && r.Compensates == "") // planRequest says it of any other Do
 		}
 	}
 	names := namerFor(w.view)

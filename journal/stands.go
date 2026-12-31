@@ -355,11 +355,48 @@ func (v View) Compensating() map[RunID]bool {
 	return out
 }
 
+// CompensatingCalls are the calls of the run whose effect gave something back, in every
+// attempt and generation, each by its place: those with a link (Record.Compensates), and an
+// older try of the same effect without one. Code that forgot the link may have sent a refund,
+// and after a reset the mended code sends it again: with one key and one action it is one
+// refund, and the newest try that did it, or may have, says what it is. Compensating says the
+// same of children. A refund under another key, or by another action, may be a second one,
+// and only its own link counts.
+func (v View) CompensatingCalls() map[CallPlace]bool {
+	if v.undone != nil && len(v.undone) == 0 { // withUndone looked: no call has a link
+		return nil
+	}
+	out, linked := map[CallPlace]bool{}, map[string]bool{} // by effectKey, whether the newest try has a link
+	for _, s := range v.stretches() {
+		for _, r := range s.Records {
+			gives := r.Compensates != ""
+			if r.hasMatchedKey() && r.mayStand() {
+				key := s.effectKey(r)
+				if newer, ok := linked[key]; ok {
+					gives = gives || newer
+				} else {
+					linked[key] = gives
+				}
+			}
+			if gives {
+				out[CallPlace{v.Run, s.Generation, s.Attempt, r.Key}] = true
+			}
+		}
+	}
+	return out
+}
+
+// place is where the thing stands in run id.
+func (s Stand) place(id RunID) CallPlace {
+	return CallPlace{id, s.Generation, s.Attempt, s.Record.Key}
+}
+
 // own yields what the run itself did. above is the claim on it.
 func (w standingWalk) own(id RunID, v View, at string, above compensationClaim) error {
+	compensating := v.CompensatingCalls()
 	for _, s := range v.Stands() {
 		r := s.Record
-		if r.Kind == KindCall || r.Kind == KindSpawn || r.Compensates != "" {
+		if r.Kind == KindCall || r.Kind == KindSpawn || compensating[s.place(v.Run)] {
 			continue
 		}
 		x := Standing{Stand: s, Run: id, Path: at, Generations: v.highestGeneration()}
