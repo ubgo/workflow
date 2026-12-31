@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -68,7 +69,7 @@ func (b *Backend) MoveMatching(ctx context.Context, f backend.MoveFilter, versio
 	if n = backend.UpTo(n); n == 0 {
 		return 0, nil
 	}
-	moved := 0
+	moved, begun := 0, false
 	var bad damagedRuns
 	noCalls := ""
 	if f.NoRecords {
@@ -78,30 +79,40 @@ func (b *Backend) MoveMatching(ctx context.Context, f backend.MoveFilter, versio
 		moved, bad = 0, nil
 		// A run that changed since it was read is passed over, so read past it.
 		after := ""
+		var passed []journal.RunID
 		for moved < n {
 			ids, err := x.unended(f.Flow, f.Pin, noCalls, after, n-moved)
 			if err != nil {
 				return err
 			}
 			if len(ids) == 0 {
+				if moved == 0 && len(passed) > 0 { // 0 tells the caller that none is left
+					return &relockError{moved: passed}
+				}
 				return nil
 			}
 			// Roots and children of one flow lie at different depths: all are locked in
 			// the lock order first. A second round follows when runs changed since they
-			// were read, or cannot be read. If it finds more, all begins again, and those
-			// of both are locked in one walk.
+			// were read, or cannot be read. If it finds more, all begins again, once, and
+			// those of both are locked in one walk. What comes later still is left to the
+			// next call: beside steady starts there would be more each time.
+			var late []journal.RunID
 			if len(x.locks.locked) == 0 {
 				err = x.lockFirst(nil, ids)
-			} else if late := x.notLocked(ids); len(late) > 0 {
-				err = &relockError{moved: late}
+			} else if late = x.notLocked(ids); len(late) > 0 && !begun {
+				begun, err = true, &relockError{moved: late}
 			}
 			if err != nil {
 				return err
 			}
+			passed = append(passed, late...)
 			for _, id := range ids {
 				after = string(id)
 				if moved == n {
 					break
+				}
+				if slices.Contains(late, id) {
+					continue
 				}
 				st, err := x.Run(id)
 				if unread := (*unreadableError)(nil); errors.As(err, &unread) {

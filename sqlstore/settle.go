@@ -48,6 +48,11 @@ func (b *Backend) settle(x *sqlTx, lease journal.Lease, s journal.Settlement) ([
 	if err := b.operatorLeaseEnded(x, st); err != nil {
 		return nil, err
 	}
+	// A run that was asked to cancel wakes the runs that wait for its end, mostly its
+	// parent, before the journal counts that end in the parent's group.
+	if err := x.lockAbove(st); err != nil {
+		return nil, err
+	}
 	// The settle carries the time of its commit: the end, changed and due times
 	// are the database's now in this transaction; Settlement.Now, the engine's
 	// reading when it built the settlement, never decides them.

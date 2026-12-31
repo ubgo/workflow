@@ -77,7 +77,7 @@ func (x *sqlTx) lockAbove(st *journal.RunState) error {
 	if err := x.lockParentGroup(st); err != nil {
 		return err
 	}
-	above := slices.Clone(st.AskedBy) // their calls wait for this end
+	above := slices.Clone(st.AskedBy) // their calls wait for this end: mostly the parent's, after a reset
 	if st.Parent != nil {
 		above = append(above, st.Parent.Run)
 	}
@@ -385,8 +385,9 @@ func (x *sqlTx) rename(run journal.RunID, named map[string]*runLimit, keys []jou
 // they are more than one, in the order of the keys' hashes, as every write does:
 // skipWhenFull goes by the order of the code, run by run. A run whose key names one that
 // is there asks for no limit, so its keys are left out. The runs that are there are
-// locked first, since limits come last. One may be made while this waits for a limit:
-// then the start begins again, and holds no limit when it waits for that run.
+// locked first, since limits come last, and then looked up again: one may have ended and
+// let its key go. One may be made while this waits: then the start begins again, and
+// holds no limit when it waits for that run.
 func (x *sqlTx) lockSkipped(runs []backend.NewRun) error {
 	if !x.s.pg() || len(skipKeys(runs, nil)) < 2 {
 		return nil // SQLite has one writer at a time
@@ -398,6 +399,12 @@ func (x *sqlTx) lockSkipped(runs []backend.NewRun) error {
 	if err := x.lockRuns(slices.Collect(maps.Values(there))); err != nil {
 		return err
 	}
+	if there, err = x.runsByKey(runs); err != nil {
+		return err
+	}
+	if len(x.notLocked(slices.Collect(maps.Values(there)))) > 0 {
+		return errKeyCame
+	}
 	x.skipRows = map[string]limitRow{}
 	want := skipKeys(runs, there)
 	for _, h := range slices.Sorted(maps.Keys(want)) {
@@ -406,14 +413,11 @@ func (x *sqlTx) lockSkipped(runs []backend.NewRun) error {
 			return err
 		}
 	}
-	now, err := x.runsByKey(runs)
-	if err != nil {
+	if there, err = x.runsByKey(runs); err != nil {
 		return err
 	}
-	for h := range now {
-		if _, before := there[h]; !before {
-			return errKeyCame
-		}
+	if len(x.notLocked(slices.Collect(maps.Values(there)))) > 0 {
+		return errKeyCame
 	}
 	return nil
 }

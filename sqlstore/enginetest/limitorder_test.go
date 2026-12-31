@@ -1,6 +1,7 @@
 package enginetest_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -271,6 +272,45 @@ func TestAKeyTakenBesideAWaitForALimit(t *testing.T) {
 	}
 }
 
+// TestAStartWhoseKeyIsLetGo (Postgres): a start waits for the run that has its key, and
+// that run ends and lets the key go. The start makes a run then, and locks its limits in
+// the one order.
+func TestAStartWhoseKeyIsLetGo(t *testing.T) {
+	r := newDeadRig(t, enginetest.PostgresOnly(t))
+	first, second := byHash(t, &r.rig)
+	before := r.running(func(nr *backend.NewRun) { nr.Key = "the-same" })
+	next := planRun()
+	next.Key, next.Limits = "the-same", []journal.LimitKey{skip(second), skip(first)}
+	release := holdRow(t, r.s.DB(), r.loc+"runs", before.Row.ID)
+	letGo := holdLimit(t, &r.rig, first)
+	ended, started := make(chan error, 1), make(chan error, 1)
+	go func() {
+		s := doneSettle
+		s.Run = before.Row.ID
+		_, err := r.be.Settle(r.ctx, before.Lease, s)
+		ended <- err
+	}()
+	r.blocked(1)
+	go func() {
+		made, err := r.be.Create(r.ctx, next)
+		if err == nil && made[0].Existing {
+			err = errors.New("the start found the run that had ended")
+		}
+		started <- err
+	}()
+	r.blocked(2)
+	release()
+	if err := <-ended; err != nil {
+		t.Fatal(err)
+	}
+	r.waitsFor("limits", 1)
+	limitIsFree(t, &r.rig, second, "a start that waits for a limit before it")
+	letGo()
+	if err := <-started; err != nil {
+		t.Error(err)
+	}
+}
+
 // waitsFor waits until n statements that name the table wait for a lock.
 func (r *rig) waitsFor(table string, n int) {
 	r.t.Helper()
@@ -278,7 +318,7 @@ func (r *rig) waitsFor(table string, n int) {
 	WHERE wait_event_type = 'Lock' AND position($1 in query) > 0`
 	for end := time.Now().Add(20 * time.Second); ; { // the question is a round trip: nothing else lies between two
 		var got int
-		if err := r.s.DB().QueryRowContext(r.ctx, q, "FROM "+r.loc+table+" ").Scan(&got); err != nil {
+		if err := r.s.DB().QueryRowContext(r.ctx, q, "FROM "+r.loc+table).Scan(&got); err != nil {
 			r.t.Fatal(err)
 		}
 		if got == n {
@@ -355,6 +395,72 @@ func TestAMoveLocksItsRunsInOneWalk(t *testing.T) {
 	}
 }
 
+// TestAMoveLeavesLateRunsToTheNextCall (Postgres): a move has begun again for a run it
+// had not locked. A run that came meanwhile does not make it begin once more: beside
+// steady starts it would never end. The next call moves that one.
+func TestAMoveLeavesLateRunsToTheNextCall(t *testing.T) {
+	r := newDeadRig(t, enginetest.PostgresOnly(t))
+	run := func(id workflow.RunID) backend.NewRun {
+		nr := planRun()
+		nr.ID = id
+		return nr
+	}
+	r.add(run("r_1"), run("r_3"))
+	r.spoil("r_1")
+	release := holdRow(t, r.s.DB(), r.loc+"runs", "r_3")
+	move := func() (int, error) {
+		return r.be.MoveMatching(r.ctx, backend.MoveFilter{Flow: "plan", Pin: 1}, 2, 2)
+	}
+	type answer struct {
+		n   int
+		err error
+	}
+	done := make(chan answer, 1)
+	go func() {
+		n, err := move()
+		done <- answer{n, err}
+	}()
+	r.blocked(1)
+	r.add(run("r_2"), run("r_4")) // the first try finds r_4 after r_3, and the second one r_2 before it
+	release()
+	a := <-done
+	damagedIs(t, "the first move", a.err, "r_1")
+	if left := r.countRuns("pin = 1 AND id = 'r_2'"); a.n != 2 || left != 1 {
+		t.Errorf("the first call moved %d runs and left %d late ones, want 2 and 1", a.n, left)
+	}
+	n, err := move()
+	damagedIs(t, "the next move", err, "r_1")
+	if left := r.countRuns("pin = 1 AND id <> 'r_1'"); n != 1 || left != 0 {
+		t.Errorf("the next call moved %d runs and left %d, want 1 and none", n, left)
+	}
+}
+
+// TestACancelledChildEndsInOneOrder (Postgres): a parent was reset and waits for a child
+// of its old try to end. That end is counted in the parent's group, and wakes the parent.
+// While it waits for the group it does not hold the parent, which others lock after it.
+func TestACancelledChildEndsInOneOrder(t *testing.T) {
+	r := newDeadRig(t, enginetest.PostgresOnly(t))
+	top := r.running(nil)
+	kid := r.take(r.spawn(top, "m#0", 2, nil)...)[0]
+	if _, err := r.be.Cancel(r.ctx, kid.Row.ID); err != nil {
+		t.Fatal(err)
+	}
+	r.askedBy(kid.Row.ID, top.Row.ID)
+	release := r.holdRows("group_parts", top.Row.ID)
+	defer release()
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.be.Settle(r.ctx, kid.Lease, journal.Settlement{Run: kid.Row.ID, Status: journal.RunCancelled})
+		done <- err
+	}()
+	r.blocked(1)
+	r.free("the end of a cancelled child", top.Row.ID)
+	release()
+	if err := <-done; err != nil {
+		t.Error(err)
+	}
+}
+
 // askedBy makes the saved state of a run say that another waits for its attempt to end.
 func (r *rig) askedBy(id, caller workflow.RunID) {
 	r.t.Helper()
@@ -363,7 +469,11 @@ func (r *rig) askedBy(id, caller workflow.RunID) {
 	if err := r.s.DB().QueryRowContext(r.ctx, "SELECT state FROM "+table+" WHERE id = "+ph(r.e, 1), string(id)).Scan(&state); err != nil {
 		r.t.Fatal(err)
 	}
-	with := strings.Replace(string(state), "{", `{"askedBy":["`+string(caller)+`"],`, 1)
+	const begin = `{"state":{`
+	with := strings.Replace(string(state), begin, begin+`"askedBy":["`+string(caller)+`"],`, 1)
+	if with == string(state) {
+		r.t.Fatalf("the saved state of run %s does not begin with %s", id, begin)
+	}
 	if _, err := r.s.DB().ExecContext(r.ctx, "UPDATE "+table+" SET state = "+ph(r.e, 1)+" WHERE id = "+ph(r.e, 2), []byte(with), string(id)); err != nil {
 		r.t.Fatal(err)
 	}
