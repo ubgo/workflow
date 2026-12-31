@@ -222,7 +222,8 @@ func (st *RunState) leaveLines(i int, gen []int, was stood, below func([]RunID) 
 			Pruned: &PrunedStretch{Stood: was.any[made], Children: len(runs), Took: j == i && took, GaveBack: gave,
 				NothingLeft: (was.any[made] || len(runs) > 0) && !was.left[made],
 				Doubt:       was.doubt[made],
-				SureIfDone:  was.any[made] && !was.doubt[made] && !was.doubtIfDone[made]}}
+				SureIfDone:  was.any[made] && !was.doubt[made] && !was.doubtIfDone[made],
+				Instance:    p.Instance}}
 	}
 	return nil
 }

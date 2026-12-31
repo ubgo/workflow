@@ -259,8 +259,13 @@ func (v View) heldIn(g Stretch) map[string]heldKey {
 
 // mayStandPruned reports whether the stretch is the line of an older attempt of generation
 // g, and something of it stands or may.
-func (s Stretch) mayStandPruned(g Stretch) bool {
-	return s.Pruned != nil && s.Generation == g.Generation && s.Attempt < g.Attempt && s.Pruned.mayStand()
+func (s Stretch) mayStandPruned(g Stretch) bool { return s.isLineBefore(g) && s.Pruned.mayStand() }
+
+// isLineBefore reports whether the stretch is the line that a prune left of an older attempt
+// of generation g. One of the same number and another instance is another generation.
+func (s Stretch) isLineBefore(g Stretch) bool {
+	return s.Pruned != nil && s.Generation == g.Generation && s.Attempt < g.Attempt &&
+		(s.Pruned.Instance == "" || g.Instance == "" || s.Pruned.Instance == g.Instance)
 }
 
 // says is a line of a plan about a held key. of tells the generation, or is "".

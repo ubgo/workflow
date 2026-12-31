@@ -58,7 +58,11 @@ func TestALineOfAnOlderAttemptIsNeverNothing(t *testing.T) {
 			if got := slices.Contains(p.Unknown, "generation 1 of attempt 1, which was pruned"); got != c.stood {
 				t.Errorf("unknown to the plan: %q, want the pruned attempt among them: %v", p.Unknown, c.stood)
 			}
-			st.Generation, st.Instance = 2, "j" // whose calls have other keys
+			st.Instance = "j" // the run started again, with another input: other keys under the same number
+			if st.begun().StoodPruned {
+				t.Error("a pass is told of a pruned attempt of another instance")
+			}
+			st.Generation = 2
 			if st.begun().StoodPruned {
 				t.Error("a pass of the next generation is told of an attempt of the first")
 			}
@@ -78,10 +82,11 @@ func TestWhichOfSeveralTriesAPrunedOneMayBe(t *testing.T) {
 		first *Stretch // attempt 1; nil: there was none
 		sure  bool
 	}{
-		"there was no other try":            {nil, true},
-		"attempt 1 sent one":                {&Stretch{Instance: "i", Generation: 1, Attempt: 1, Called: true, Records: []Record{mail(1)}}, false},
-		"attempt 1 was pruned":              {line(true), false},
-		"attempt 1 did nothing, and pruned": {line(false), true},
+		"there was no other try":                {nil, true},
+		"attempt 1 sent one":                    {&Stretch{Instance: "i", Generation: 1, Attempt: 1, Called: true, Records: []Record{mail(1)}}, false},
+		"attempt 1 was pruned":                  {line(true), false},
+		"attempt 1 did nothing, and pruned":     {line(false), true},
+		"attempt 1 of another start was pruned": {&Stretch{Generation: 1, Attempt: 1, Pruned: &PrunedStretch{Stood: true, Instance: "another"}}, true},
 	} {
 		v := view(rec(5, "mail#0", StatusFailed, definite, attempt(3)), rec(6, "sorry#0", StatusDone, attempt(3), undoes("mail#0")))
 		second := Stretch{Instance: "i", Generation: 1, Attempt: 2, Called: true, Records: []Record{mail(2)}}

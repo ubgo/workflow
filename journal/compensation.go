@@ -295,7 +295,7 @@ func (r Record) isRefused() bool {
 func (v View) triesBefore(r Record, x Stretch) int {
 	made := map[int]bool{}
 	for _, s := range v.stretches() {
-		if s.Pruned != nil && s.Pruned.Stood && s.Generation == x.Generation && s.Attempt < x.Attempt {
+		if s.isLineBefore(x) && s.Pruned.Stood {
 			made[s.Attempt] = true // a line does not say what it did, so it may have been this
 			continue
 		}

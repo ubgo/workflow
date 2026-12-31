@@ -31,6 +31,12 @@ var oldgenCases = []testCase{
 // leaves.
 func (f *fixture) wantLine(s journal.Stretch, generation, attempt int, want journal.PrunedStretch) {
 	f.t.Helper()
+	if s.Pruned != nil { // the instance is the generation's own, which no case knows
+		if s.Pruned.Instance == "" {
+			f.t.Fatalf("the line of generation %d, attempt %d has no instance: %+v", generation, attempt, s.Pruned)
+		}
+		want.Instance = s.Pruned.Instance
+	}
 	if s.Pruned == nil || *s.Pruned != want || s.Generation != generation || s.Attempt != attempt || len(s.Records)+len(s.Children) != 0 {
 		f.t.Fatalf("the history says %+v (pruned %+v), want the line of generation %d, attempt %d: %+v", s, s.Pruned, generation, attempt, want)
 	}

@@ -89,6 +89,10 @@ type PrunedStretch struct {
 	// whose caller hears a result and nothing of a call with an unknown end. A line without
 	// it, as older code wrote, leaves that open.
 	SureIfDone bool `json:"sureIfDone,omitempty"`
+	// Instance is the generation's instance id: a run that starts again comes to a second
+	// generation of the same number, whose calls have other keys. A line without it, as older
+	// code wrote, may be of either.
+	Instance string `json:"instance,omitempty"`
 }
 
 // mayStand reports whether something of what the line speaks for stands, or may.

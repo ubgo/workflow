@@ -92,4 +92,12 @@ func TestAPruneLetsGoOfNoKey(t *testing.T) {
 	if got := v.heldIn(v.stretches()[0])[id].says(""); got != want {
 		t.Errorf("the line says %q, want %q", got, want)
 	}
+	v.Past[0].Pruned.Instance = v.Instance
+	if got := v.heldIn(v.stretches()[0])[id].says(""); got != want {
+		t.Errorf("a line of the same instance says %q, want %q", got, want)
+	}
+	v.Past[0].Pruned.Instance = "another" // the run started again, and this is another generation 1
+	if held := v.heldIn(v.stretches()[0]); len(held) != 0 {
+		t.Errorf("a line of another instance, whose calls had other keys, holds %+v", held)
+	}
 }
