@@ -57,8 +57,9 @@ func (a *Admin) cancelMatching(ctx context.Context, q backend.RunQuery, dryRun b
 }
 
 // ResumeMatching resumes up to q.Limit failed or changed runs the filter
-// matches, in pages as CancelMatching does. A filter without statuses matches both; any other status is
-// refused. A dry run only counts them. Its errors are those of CancelMatching.
+// matches, in pages as CancelMatching does. A filter without statuses matches
+// both; any other status is refused. A dry run only counts them. Its errors are
+// those of CancelMatching.
 func (a *Admin) ResumeMatching(ctx context.Context, q backend.RunQuery, dryRun bool) (Bulk, error) {
 	return a.resumeMatching(ctx, q, dryRun, nil)
 }
