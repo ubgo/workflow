@@ -132,9 +132,13 @@ func TestBlockingBeforeCountsAgainstNoClock(t *testing.T) {
 	})
 	ck := clock.NewFake(startOf2026)
 	n := 0
+	var answered time.Time // by the wall clock, as a Timeout counts
 	fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) {
-		return workflow.Do(ctx, "charge", funcAct{"charge", func(_ context.Context, in string) (string, error) {
+		return workflow.Do(ctx, "charge", funcAct{"charge", func(c context.Context, in string) (string, error) {
 			if n++; n == 1 {
+				if until, _ := c.Deadline(); until.Before(answered.Add(timeout)) {
+					t.Error("the Before's time counts against the call's Timeout")
+				}
 				return "", errors.New("gateway timeout")
 			}
 			return in, nil
@@ -146,6 +150,7 @@ func TestBlockingBeforeCountsAgainstNoClock(t *testing.T) {
 			if _, err := workflow.RunInline(bg, cut, "x"); err == nil {
 				t.Error("the reference call was not cut")
 			}
+			answered = time.Now()
 		}
 		return ctx
 	}}
