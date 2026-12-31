@@ -54,3 +54,6 @@ func notCovered(problems map[string]string) error {
 // byHand is the way out of a refusal that no undo action can settle: each reason ends
 // with what to do about it.
 const byHand = "look at the provider, give back by hand what still stands, and then pass its name to undo.Skip"
+
+// undoneBefore is the way out of a refusal of an effect that undo gave back before.
+const undoneBefore = "undo gave this one back already, so give back nothing for it, and pass its name to undo.Skip"

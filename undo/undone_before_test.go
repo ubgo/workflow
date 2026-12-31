@@ -134,3 +134,73 @@ func TestARefusalNamesWhatUndoGaveBackAlready(t *testing.T) {
 		}
 	}
 }
+
+// Undo gave the charge back, and then the run was reset, though nobody should. Whatever
+// undo asks a person about that charge, it says that it is back already.
+func TestEveryRefusalNamesWhatUndoGaveBackAlready(t *testing.T) {
+	const back = "undo gave this one back already"
+	ctx := context.Background()
+	for name, c := range map[string]struct {
+		from  string // the call of the reset, "" for no reset
+		adyen bool   // the code of attempt 2 charges with another action
+		pass  bool   // the last plan gets the undo actions
+		asks  []string
+		one   string // the name of the charge that is back
+	}{
+		"another action sent its key": {from: "charge#0", adyen: true, pass: true, asks: []string{"a1/charge#0", "charge#0"}, one: "a1/charge#0"},
+		"a refund got no answer":      {from: "ship#0", pass: true, asks: []string{"charge#0"}, one: "charge#0"},
+		"its undo is not passed":      {asks: []string{"charge#0"}, one: "charge#0"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b, store, attempt := &book{}, newStore(), 1
+			stripe, adyen := act{name: "stripe", keyed: true, book: b}, act{name: "adyen", keyed: true, book: b}
+			lost := act{name: "refund", keyed: true, fail: func(string) error { return errors.New("no answer") }}
+			no := act{name: "ship", fail: func(string) error { return workflow.Permanent(errors.New("no carrier")) }}
+			fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+				pay := stripe
+				if c.adyen && attempt == 2 {
+					pay = adyen
+				}
+				out, err := workflow.Do(ctx, "charge", pay, in)
+				if err != nil {
+					return "", err
+				}
+				charge, _ := workflow.LastCall(ctx)
+				_, err = workflow.Do(ctx, "ship", no, in)
+				if c.from == "ship#0" && attempt == 2 {
+					_, rerr := workflow.Do(workflow.Compensating(ctx, charge), "refund", lost, out)
+					err = errors.Join(err, rerr)
+				}
+				return "", err
+			})
+			run := func(more ...workflow.InlineOption) {
+				t.Helper()
+				if _, err := workflow.RunInline(ctx, fl, "o1", append(more, workflow.Store(store), workflow.RunIDOf("o"))...); err == nil {
+					t.Fatal("setting: the attempt did not fail")
+				}
+			}
+			run()
+			if _, err := undo.Run(ctx, store, "o", actions(t, stripe, adyen)); err != nil || len(b.list()) != 1 {
+				t.Fatalf("setting: %v, given back %q", err, b.list())
+			}
+			if attempt = 2; c.from != "" {
+				run(workflow.ResetFrom(c.from))
+			}
+			var pass []undo.Action
+			if c.pass {
+				pass = actions(t, stripe, adyen)
+			}
+			_, err := undo.Plan(ctx, store, "o", pass)
+			got := asksAbout(t, err)
+			slices.Sort(got)
+			if !slices.Equal(got, c.asks) {
+				t.Fatalf("setting: asks about %v, want %v (%v)", got, c.asks, err)
+			}
+			for _, line := range strings.Split(err.Error(), "; ") {
+				if is := strings.Contains(line, back); is != strings.Contains(line, c.one+" (") {
+					t.Errorf("told as back already: %v, want that of %s alone: %s", is, c.one, line)
+				}
+			}
+		})
+	}
+}

@@ -86,7 +86,15 @@ func planFor(ctx context.Context, store journal.InlineStore, target workflow.Run
 	// retired key, a changed type) is refused before anything is undone.
 	for _, e := range effects {
 		if err := byName[e.Action].check(ctx, decoder{store, e}, e.Input, e.Output); err != nil {
-			p.refuse(e.Path, e.Action+": its payloads cannot be opened ("+err.Error()+"): "+byHand)
+			undone, readErr := p.isUndone(e)
+			if readErr != nil {
+				return plan{}, readErr
+			}
+			out := byHand
+			if undone {
+				out = undoneBefore
+			}
+			p.refuse(e.Path, e.Action+": its payloads cannot be opened ("+err.Error()+"): "+out)
 		}
 	}
 	if len(p.problems) > 0 {
