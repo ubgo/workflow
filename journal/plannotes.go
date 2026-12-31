@@ -519,8 +519,9 @@ func (s Standing) madeAgain(told map[string]bool) string {
 	case s.Gone:
 		return fmt.Sprintf("its run %s is gone, so what it made may be made again under a new key", s.Run)
 	case s.Live:
-		return fmt.Sprintf("its run %s may still act and is asked to stop. "+
-			"Your yes does not cover what it does until then: the call waits for it, and asks again if anything stands", s.Run)
+		return fmt.Sprintf("its run %s may still act and is asked to stop. While it has not stopped, your yes covers nothing of it: "+
+			"the call waits for it, and asks again if anything stands. When it ends before the reset is made, your yes covers all that it did: "+
+			"plan again once it has ended", s.Run)
 	case s.Pruned:
 		return fmt.Sprintf("its generation %d was pruned, and what it did is made again under a new key", s.Generation)
 	case s.Word == UndoneDone, isTold(told, id, s.happened()):

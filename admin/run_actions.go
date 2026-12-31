@@ -62,7 +62,7 @@ type RunAt struct {
 // generation at (as a preview read them; a zero field is not checked):
 // otherwise engine.ErrMovedOn and nothing changes. The engine checks it
 // under the operator lease, so nothing moves the run between the check and
-// the reset's write.
+// the reset's write. It does not notice a child that went on: see engine.ResetAt.
 func (a *Admin) ResetAt(ctx context.Context, id workflow.RunID, req journal.ResetRequest, at RunAt) error {
 	r, err := ref(id)
 	if err != nil {

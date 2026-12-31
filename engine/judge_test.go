@@ -208,6 +208,66 @@ func TestANewChildWaitsForTheOldOne(t *testing.T) {
 	}
 }
 
+// A child charges and ends after an operator read the plan, and before the reset. The yes of
+// NextKey is worked out when the reset is made, so it covers the charge, and nobody asks
+// about it: the plan has to say so. A plan that is made then names the charge.
+func TestAPlanSaysWhatAYesCoversOfAChildThatEndsLater(t *testing.T) {
+	r := newRig(t)
+	card := &keyedCard{charges: map[string]int{}}
+	entered, release := make(chan struct{}, 8), make(chan struct{})
+	kid := workflow.Define("jd-late", func(ctx workflow.Ctx, v in) (out, error) {
+		if _, err := workflow.Run(ctx, "stock", func(context.Context) (out, error) {
+			entered <- struct{}{}
+			hold(t, release)
+			return out{}, nil
+		}, workflow.ReadOnly()); err != nil {
+			return out{}, err
+		}
+		return workflow.Do(ctx, "card", card, v)
+	})
+	top := workflow.Define("jd-order2", func(ctx workflow.Ctx, v in) (out, error) { return workflow.Call(ctx, "pay", kid, v) })
+	r.worker(r.eng, defs(kid, top))
+	h, err := top.Start(r.ctx, r.eng, in{ID: "o1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	recv(t, entered, "the child")
+	r.eventually("the order waits for its child", func() bool { return r.status(h.Ref()) == workflow.StatusWaiting })
+	req := journal.ResetRequest{From: "pay#0", NextKey: []string{"pay#0"}}
+	notes := func() string {
+		plan, err := r.eng.PlanReset(r.ctx, h.Ref(), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(plan.Notes, "\n")
+	}
+	early := notes()
+	row, err := r.eng.Get(r.ctx, h.Ref())
+	if err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	if _, err := h.Result(r.ctx); err != nil {
+		t.Fatal(err)
+	}
+	late := notes()
+	if err := r.eng.ResetAt(r.ctx, h.Ref(), req, engine.RunAt{Attempt: row.Attempt, Generation: row.Generation}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Result(r.ctx); err != nil {
+		t.Fatalf("setting: the order asks: %v", err)
+	}
+	if card.keys() != 2 {
+		t.Fatalf("setting: charges %v, want one of each child", card.charges)
+	}
+	if !strings.Contains(early, "When it ends before the reset is made, your yes covers all that it did: plan again once it has ended") {
+		t.Errorf("both charges stand and nobody was asked; the plan said %q", early)
+	}
+	if !strings.Contains(late, "card#0 of it is done, and is made again under a new key") {
+		t.Errorf("the plan made after the charge says %q", late)
+	}
+}
+
 // Prune keeps the children of a run that lives, so a run that is reset again and
 // again beside it is never asked about a child that "is gone".
 func TestPruneMakesNoFalseAlarm(t *testing.T) {

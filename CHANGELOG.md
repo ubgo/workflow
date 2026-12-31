@@ -121,6 +121,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Fixed
 
+- The plan of a reset with `NextKey` said that the yes covers nothing that a child does which still runs. It covers all of it when the child ends before the reset is made. The plan says so now, and to plan again once the child has ended.
 - The plan of a reset tells of the newest body of a plain job: that it never read its key, so what it did is done again, or that `NextKey` makes it do it a second time. Such a plan was empty, and the reset charged once more.
 - `workflowtest`: `Check` no longer hangs on a value that holds itself, such as a tree whose decoder gives every node its parent back.
 - A child that gave back all that it had charged leaves nothing that stands. After a reset with `KeepDone`, a refused call with another input at its place was no plain no all the same, and the flow did not take its other way.
