@@ -1,7 +1,9 @@
 package sqlstore
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -13,8 +15,7 @@ import (
 	"github.com/ubgo/workflow/sqlstore/internal/dbx"
 )
 
-// DefaultTablePrefix starts the name of every table and index of the store. The tables
-// of v0.2 began with wf_, so both releases can live in one database.
+// DefaultTablePrefix starts the name of every table and index of the store.
 const DefaultTablePrefix = "flow_"
 
 // ErrInvalid is returned by Open and by any later call for an option or an argument
@@ -99,13 +100,23 @@ func Open(db *sql.DB, d sqlb.Dialect, opts ...Option) (*Store, error) {
 func (s *Store) DB() *sql.DB { return s.db }
 
 // WakeChannel is the Postgres channel the store notifies when a write made a run due or
-// ended one. Each schema and table prefix has its own.
+// ended one. Each schema and table prefix has its own. A name too long for Postgres
+// is cut, and ends in a hash of the whole.
 func (s *Store) WakeChannel() string {
+	name := s.base.Prefix + "wake"
 	if s.base.Schema != "" {
-		return s.base.Schema + "_" + s.base.Prefix + "wake"
+		name = s.base.Schema + "_" + name
 	}
-	return s.base.Prefix + "wake"
+	if len(name) <= maxChannel {
+		return name
+	}
+	h := sha256.Sum256([]byte(name))
+	end := "_" + hex.EncodeToString(h[:8])
+	return name[:maxChannel-len(end)] + end
 }
+
+// maxChannel is how long the name of a channel may be in Postgres, in bytes.
+const maxChannel = 63
 
 // pg reports whether the store runs on Postgres.
 func (s *Store) pg() bool { return s.base.PG() }
