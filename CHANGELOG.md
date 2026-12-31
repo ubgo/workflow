@@ -88,6 +88,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Fixed
 
+- `IsPermanent` is false for the error of a `Call`, of `Result` and of `RunInline` when the run did other work that stands, or may, and was not given back. A child that charged and was then refused a parcel told its parent "permanent", and a parent that pays another way on that paid twice. The text says what is left, "not given back: charge#0", `Code` has "partial" in place of "permanent", and no `RetryPolicy` starts such a run again. `errors.Is` finds the child's own error as before. A call counts as work unless it is `ReadOnly` or its action has no effect. The end of a child that an earlier build of v0.3 saved does not say what it left, and counts as one that left something: `journal.ChildEnd.NothingLeft` is new.
 - The plan of a reset did not say when an older attempt had done a call that the reset makes again without a key, or under a new one. Each such call has a note now, with what happens to it.
 - The plan of a reset with `NextKey` of a child said that nobody knows whether a charge happened, when an older try under the same key was done. It says that it is done.
 - In a run that gives something back, `NextKey` was allowed for a refund that an older attempt had done and a later one was refused. It is refused with `ErrMisuse`.

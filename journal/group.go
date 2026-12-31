@@ -30,6 +30,10 @@ type ChildEnd struct {
 	// NoEffect: nothing the child or a run below it did stands or may, however
 	// it ended: it only read.
 	NoEffect bool `json:"NoEffect,omitempty"`
+	// NothingLeft: nothing the child did stands or may, or all of that was given
+	// back. A parent believes the code "permanent" in Code only with this, NoEffect or
+	// Definite: without one of them nobody said what the child left.
+	NothingLeft bool `json:"NothingLeft,omitempty"`
 	// What Out is opened with: the child's own key, labels and codec.
 	RunKey string            `json:"RunKey,omitempty"`
 	Labels map[string]string `json:"Labels,omitempty"` // left out, like Out, with CountsOnly

@@ -1,0 +1,135 @@
+package contracttest
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/clock"
+)
+
+// Flows whose last call is refused for good, after they did what their name says.
+var (
+	refusedAlone = workflow.Define("refused", func(ctx workflow.Ctx, _ int) (int, error) { return refuse(ctx) })
+
+	paidThenRefused = workflow.Define("paid", func(ctx workflow.Ctx, _ int) (int, error) {
+		if _, err := act(ctx, "charge", nil); err != nil {
+			return 0, err
+		}
+		return refuse(ctx)
+	})
+	paidBackThenRefused = workflow.Define("paid-back", func(ctx workflow.Ctx, _ int) (int, error) {
+		if _, err := act(ctx, "charge", nil); err != nil {
+			return 0, err
+		}
+		paid, _ := workflow.LastCall(ctx)
+		if _, err := act(workflow.Compensating(ctx, paid), "refund", nil); err != nil {
+			return 0, err
+		}
+		return refuse(ctx)
+	})
+)
+
+func act(ctx workflow.Ctx, id string, err error, opts ...workflow.CallOption) (int, error) {
+	return workflow.Run(ctx, id, func(context.Context) (int, error) { return 1, err }, opts...)
+}
+
+func refuse(ctx workflow.Ctx) (int, error) { return act(ctx, "ship", workflow.Permanent(errDeclined)) }
+
+// A run whose last call was refused for good tells its caller that nothing was done
+// only when that is true of all it did, in every generation and in the runs below it.
+// Whoever pays another way on IsPermanent would pay twice.
+func TestARefusalSpeaksForTheWholeRun(t *testing.T) {
+	var pages workflow.Flow[int, int]
+	pages = workflow.Define("pages", func(ctx workflow.Ctx, page int) (int, error) {
+		if page == 0 {
+			if _, err := act(ctx, "charge", nil); err != nil {
+				return 0, err
+			}
+			return 0, pages.ContinueAsNew(ctx, 1)
+		}
+		return refuse(ctx)
+	})
+	after := func(name string, before func(ctx workflow.Ctx) error) workflow.Flow[int, int] {
+		return workflow.Define(name, func(ctx workflow.Ctx, _ int) (int, error) {
+			if err := before(ctx); err != nil {
+				return 0, err
+			}
+			return refuse(ctx)
+		})
+	}
+	over := func(name string, below workflow.Flow[int, int]) workflow.Flow[int, int] {
+		return workflow.Define(name, func(ctx workflow.Ctx, _ int) (int, error) { return workflow.Call(ctx, "below", below, 0) })
+	}
+	for name, c := range map[string]struct {
+		flow workflow.Flow[int, int]
+		left string // what the text says is left; "": the error is permanent
+	}{
+		"nothing but the refusal": {refusedAlone, ""},
+		"a charge":                {paidThenRefused, "not given back: charge#0"},
+		"a charge given back":     {paidBackThenRefused, ""},
+		"a charge nobody knows of": {after("unknown", func(ctx workflow.Ctx) error {
+			_, _ = act(ctx, "charge", errors.New("no reply"))
+			return nil
+		}), "not given back: charge#0 (nobody knows whether it was done)"},
+		"a look": {after("look", func(ctx workflow.Ctx) error {
+			_, err := act(ctx, "look", nil, workflow.ReadOnly())
+			return err
+		}), ""},
+		"five things": {after("five", func(ctx workflow.Ctx) error {
+			for _, id := range []string{"a", "b", "c", "d", "e"} {
+				if _, err := act(ctx, id, nil); err != nil {
+					return err
+				}
+			}
+			return nil
+		}), " and 2 more"},
+		"a charge in the generation before": {pages, "not given back: g1/charge#0"},
+		"children that go on": {after("spawns", func(ctx workflow.Ctx) error {
+			_, err := workflow.Spawn(ctx, "mail", refusedAlone, []int{1}, workflow.Detach())
+			return err
+		}), "not given back: mail#0"},
+		"a child that charged":          {over("over-paid", paidThenRefused), "not given back: charge#0"},
+		"a child that gave all back":    {over("over-paid-back", paidBackThenRefused), ""},
+		"a child that only was refused": {over("over-refused", refusedAlone), ""},
+		"a child that charged, and a refusal of its own": {after("goes-on", func(ctx workflow.Ctx) error {
+			_, _ = workflow.Call(ctx, "below", paidThenRefused, 0)
+			return nil
+		}), "not given back: below#0"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			codes := workflow.NewErrorCodes().MustRegister("pay/declined", errDeclined)
+			check := func(who string, err error) {
+				t.Helper()
+				if !errors.Is(err, errDeclined) || workflow.IsPermanent(err) != (c.left == "") || !strings.Contains(err.Error(), c.left) {
+					t.Errorf("%s: %v; declined %v, permanent %v; want it declined, and to say %q", who, err, errors.Is(err, errDeclined), workflow.IsPermanent(err), c.left)
+				}
+			}
+			starts := 0
+			parent := workflow.Define("parent", func(ctx workflow.Ctx, _ int) (int, error) {
+				_, err := workflow.Call(ctx, "child", c.flow, 0)
+				check("the parent", err)
+				if serr := workflow.Sleep(ctx, "nap", time.Second); serr != nil { // the next pass reads the saved error
+					return 0, serr
+				}
+				_, err = workflow.Run(ctx, "starts-one", func(context.Context) (int, error) {
+					starts++
+					return workflow.RunInline(context.Background(), c.flow, 0, workflow.WithErrors(codes))
+				}, workflow.Retry(workflow.RetryPolicy{Attempts: 3}))
+				check("an action that ran it", err)
+				return 0, nil
+			})
+			_, err := workflow.RunInline(bg, c.flow, 0, workflow.WithErrors(codes))
+			check("RunInline", err)
+			if _, err := workflow.RunInline(bg, parent, 0, workflow.WithErrors(codes), workflow.Clock(clock.NewFake(startOf2026))); err != nil {
+				t.Fatal(err)
+			}
+			if starts != 1 {
+				t.Errorf("the action started the run %d times, want once", starts)
+			}
+		})
+	}
+}

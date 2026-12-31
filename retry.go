@@ -50,7 +50,7 @@ func (p RetryPolicy) check() error {
 // first is when the first try started. The wake time is saved with the call,
 // so a replay never draws the jitter again.
 func (p RetryPolicy) nextTry(tries int, first, now time.Time, err error) (time.Time, bool) {
-	if IsPermanent(err) || neverSaved(err) || p.Attempts <= 0 && p.Until <= 0 || p.Attempts > 0 && tries >= p.Attempts {
+	if IsPermanent(err) || neverSaved(err) || errors.Is(err, errPartial) || p.Attempts <= 0 && p.Until <= 0 || p.Attempts > 0 && tries >= p.Attempts {
 		return time.Time{}, false
 	}
 	at := now.Add(p.delay(tries, err))
@@ -122,15 +122,19 @@ func Permanent(err error) error {
 
 // IsPermanent reports whether an error is permanent, on every pass. An error
 // type with its own Permanent() bool method counts too. So does the error of a
-// Call whose child failed with a permanent one. Work that was done and whose result
-// could not be saved is not permanent: that is [ErrUnsaved]. Nor is a call whose last
-// try was refused while an earlier one may have acted.
+// Call whose child failed with a permanent one, and that of a whole run (Result,
+// RunInline), but only when nothing the run did stands, or all of it was given back.
+// A child that charged and was then refused a parcel gives false, and its text says
+// "not given back: charge#0". A call counts as work unless its action is ReadOnly or
+// NoEffect. Work that was done and whose result could not be saved is not permanent:
+// that is [ErrUnsaved]. Nor is a call whose last try was refused while an earlier one
+// may have acted.
 func IsPermanent(err error) bool {
 	if errors.Is(err, errPermanent) {
 		return true
 	}
 	var p interface{ Permanent() bool }
-	return errors.As(err, &p) && p.Permanent()
+	return !errors.Is(err, errPartial) && errors.As(err, &p) && p.Permanent()
 }
 
 // tooLateError is the failure of a call or job whose next try would start past its

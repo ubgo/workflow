@@ -196,6 +196,7 @@ func (c *childStart) again() error {
 	}
 	c.st.stopFailed(c.req.Refused, "")
 	c.st.Refused = true
+	c.st.sayWhatIsLeft()
 	return deliverEnd(c.tx, c.st, c.req.Now)
 }
 

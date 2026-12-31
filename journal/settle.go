@@ -74,11 +74,13 @@ func (st *RunState) leave(tx Tx, status RunStatus, set Settlement) error {
 	case RunCancelled:
 		if set.Status == RunFailed { // cancelled while its last try failed: a reset of its parent asks how
 			st.saveBodyTry(set)
+			st.sayWhatIsLeft()
 		}
 		return end(tx, st, RunCancelled, set.Now)
 	case RunFailed:
 		st.stopFailed(set.Err, set.Anchor)
 		st.saveBodyTry(set)
+		st.sayWhatIsLeft()
 		return deliverEnd(tx, st, set.Now)
 	case RunChanged:
 		st.stopChanged(set.Now, "", set.Err)

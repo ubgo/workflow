@@ -3,6 +3,8 @@ package journal
 import (
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -52,6 +54,31 @@ var (
 // CodeUnsettled is the code ErrUnsettled is saved under in a run's error: an
 // operator has to answer something before the run goes on.
 const CodeUnsettled = "unsettled"
+
+// codePermanent is the code of an error that was marked permanent: the provider
+// refused, and nothing was done.
+const codePermanent = "permanent"
+
+// CodePartial takes the place of the code "permanent" in the error of a failed run
+// that did other work which stands, or may, and was not given back: the last call of
+// it was refused, and the whole of it was not.
+const CodePartial = "partial"
+
+// hasCode reports whether the codes, joined with "+", have this one.
+func hasCode(codes, code string) bool { return slices.Contains(strings.Split(codes, "+"), code) }
+
+// AsPartial are the codes, joined with "+", with CodePartial in the place of
+// "permanent". Codes without that one stay as they are.
+func AsPartial(codes string) string {
+	all := strings.Split(codes, "+")
+	i := slices.Index(all, codePermanent)
+	if i < 0 {
+		return codes
+	}
+	all[i] = CodePartial
+	slices.Sort(all)
+	return strings.Join(slices.Compact(all), "+")
+}
 
 // codeDecode is the code ErrDecode is saved under.
 const codeDecode = "decode"

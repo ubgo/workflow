@@ -83,7 +83,7 @@ var builtin = map[string]error{
 	codePermanent: errPermanent, "timeout": ErrTimeout, "exists": ErrExists, "keyconflict": ErrKeyConflict, "nodryrun": ErrNoDryRun, "unsaved": ErrUnsaved,
 	"changed": ErrChanged, "misuse": ErrMisuse, "decode": ErrDecode, "secret": ErrSecret, "notfound": ErrNotFound, "cancelled": ErrCancelled,
 	"runended": ErrRunEnded, "skipped": ErrSkipped, "unknownsignal": ErrUnknownSignal, "unsupported": ErrUnsupported, "waiting": ErrWaiting,
-	"pinned": ErrPinned, codeAbandoned: errAbandoned, codeSnooze: errSnooze, journal.CodeUnsettled: journal.ErrUnsettled,
+	"pinned": ErrPinned, codeAbandoned: errAbandoned, codeSnooze: errSnooze, journal.CodePartial: errPartial, journal.CodeUnsettled: journal.ErrUnsettled,
 }
 
 // ErrorCodes is a host's table of error codes: which errors a flow can still
@@ -334,6 +334,10 @@ func runError(t *ErrorCodes, ref RunRef, status RunStatus, msg, code string, typ
 
 var errAbandoned = errors.New("workflow: abandoned")
 
+// errPartial is what the error of a run matches whose last call was refused while
+// other work of it stands.
+var errPartial = errors.New("workflow: partly done")
+
 // errSnooze is what every Snooze matches, so its saved form keeps the code.
 var errSnooze = errors.New("workflow: snooze")
 
@@ -430,7 +434,8 @@ func (t *ErrorCodes) save(err error) *journal.SavedError {
 // or one try was cut off, by a crash or a stop, and could not start again before
 // its policy's Until. Nobody knows whether it was done: look at the provider before
 // you repeat it. "permanent": the error was marked with [Permanent], as [IsPermanent]
-// reports.
+// reports. "partial", of a Call: the child ended on such an error, and other work of
+// it stands, or may, and was not given back. The text names it.
 type CallError struct {
 	Message  string // the text of the last try's error, as it was saved
 	Attempts int    // the tries the call made
@@ -532,13 +537,18 @@ func callError(t *ErrorCodes, r journal.Record) *CallError {
 		return e
 	}
 	e.Message, e.code, e.typed = r.Err.Msg, r.Err.Code, r.Err.Type
-	codes := func(saved string) string { return saved }
-	if r.Definite && r.Unknown() { // the no speaks for its own try alone, and an earlier one may have acted
-		codes = withoutPermanent
+	c := r.Err.End
+	partial := r.Definite && r.Unknown() || // the no speaks for its own try alone, and an earlier one may have acted
+		c != nil && !c.Definite && !c.NoEffect && !c.NothingLeft // nobody said what the child left: an end from before that was saved
+	if partial {
+		e.code = journal.AsPartial(e.code)
 	}
-	e.code = codes(e.code)
-	if c := r.Err.End; c != nil {
-		e.child = runError(t, RunRef(c.Ref), c.Status, c.Err, codes(c.Code), c.Type, c.Call)
+	if c != nil {
+		code := c.Code
+		if partial {
+			code = journal.AsPartial(code)
+		}
+		e.child = runError(t, RunRef(c.Ref), c.Status, c.Err, code, c.Type, c.Call)
 	}
 	return e
 }
@@ -588,11 +598,6 @@ func endError(t *ErrorCodes, status RunStatus, msg, code string, typed []byte, c
 		msg = "workflow: run " + string(status)
 	}
 	return &savedError{msg: msg, code: code, call: call, typed: typed, table: t}
-}
-
-// withoutPermanent is a saved error's codes without the mark of Permanent.
-func withoutPermanent(code string) string {
-	return strings.Join(slices.DeleteFunc(strings.Split(code, "+"), func(c string) bool { return c == codePermanent }), "+")
 }
 
 func joinCode(code, more string) string {

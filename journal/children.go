@@ -219,7 +219,9 @@ func (st *RunState) endDelivery(at Address, kind string) string {
 func (st *RunState) childEnd() ChildEnd {
 	e := ChildEnd{Index: st.Parent.Index, Ref: ChildRef{Flow: st.Flow, ID: st.ref(), Key: st.Key}, Status: st.Status}
 	if st.stub == nil {
-		e.NoEffect = len(st.view().Stands()) == 0
+		v := st.view()
+		e.NoEffect = len(v.Stands()) == 0
+		e.NothingLeft = len(v.left()) == 0
 	}
 	if st.Status == RunDone {
 		e.Out = st.Output
