@@ -29,21 +29,30 @@ func (iw *invWorld) chaos(ctx context.Context, d time.Duration) int {
 		op := iw.rnd.Intn(100)
 		iw.mu.Unlock()
 		switch {
-		case op < 55:
+		case op < 48:
 			if iw.liveCount() < invMaxLive {
 				iw.start(ctx, n)
 				n++
 			}
-		case op < 62:
+		case op < 54:
 			iw.cancelOne(ctx)
-		case op < 82:
+		case op < 70:
 			iw.signalOne(ctx)
-		case op < 92:
+		case op < 79:
 			iw.changeLimit(ctx)
-		case op < 94:
+		case op < 81:
 			iw.stopWorker(ctx)
+		case op < 87:
+			iw.resetOne(ctx)
+		case op < 91:
+			iw.resumeSome(ctx)
+		case op < 95:
+			iw.pauseOne(ctx)
 		default:
 			iw.signalOne(ctx)
+		}
+		if op%4 == 0 {
+			iw.unpause(ctx) // a pause lasts a few operations
 		}
 		// The pace of the operations: they come at random times of the passes.
 		iw.be.events(ctx, 1+op%4)
@@ -55,12 +64,19 @@ func (iw *invWorld) chaos(ctx context.Context, d time.Duration) int {
 // that an earlier run may still hold.
 func (iw *invWorld) start(ctx context.Context, n int) {
 	iw.mu.Lock()
-	in := invIn{N: n, Key: invKeys[iw.rnd.Intn(len(invKeys))], Wait: iw.rnd.Intn(3) == 0, Child: iw.rnd.Intn(3) == 0}
+	in := invIn{N: n, Key: invKeys[iw.rnd.Intn(len(invKeys))], Wait: iw.rnd.Intn(3) == 0, Child: iw.rnd.Intn(3) == 0, Fail: iw.rnd.Intn(10) == 0}
+	if iw.rnd.Intn(4) == 0 {
+		in.Spawn, in.Leave = 1+iw.rnd.Intn(4), iw.rnd.Intn(2) == 0
+	}
+	if iw.rnd.Intn(5) == 0 {
+		in.Next = invKeys[iw.rnd.Intn(len(invKeys))]
+	}
 	var opts []workflow.StartOption
 	if iw.rnd.Intn(5) == 0 {
 		opts = append(opts, workflow.Key("s"+strconv.Itoa(iw.rnd.Intn(10))))
 	}
 	iw.live[in.Key][n] = time.Now()
+	iw.keysOf[n] = []string{in.Key}
 	iw.mu.Unlock()
 	h, err := iw.flow.Start(ctx, iw.engs[0], in, opts...)
 	iw.mu.Lock()
@@ -72,7 +88,7 @@ func (iw *invWorld) start(ctx context.Context, n int) {
 		}
 		return
 	}
-	iw.ids[n] = h.Ref().ID
+	iw.ids[n], iw.started[n] = h.Ref().ID, h.Ref().ID
 	if in.Wait {
 		iw.waits[h.Ref().ID] = true
 	}

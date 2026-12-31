@@ -57,8 +57,8 @@ func (s *caseSlots) take(t *testing.T) {
 }
 
 // TestInvariants runs the engine's randomised invariant test on
-// SQLite and Postgres: several workers, random starts, cancels, signals,
-// cap changes and worker stops; no key over its cap, no run lost, no saved
+// SQLite and Postgres: several workers, random starts, cancels, signals, resets, resumes,
+// pauses, cap changes and worker stops; no key over its cap, no run lost, no saved
 // result changed. WF_INVARIANT_FOR runs it longer.
 func TestInvariants(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
@@ -66,4 +66,24 @@ func TestInvariants(t *testing.T) {
 			return e.Open(t, e.Loc(t), sqlstore.WithClock(c)).Backend()
 		}})
 	})
+}
+
+// neverPaused is a backend without pauses.
+type neverPaused struct{ *sqlstore.Backend }
+
+func (neverPaused) Has(c backend.Capability) bool { return c != backend.CapPause }
+
+// TestInvariantsMeetNoDeadlock: without a pause no two writes of those runs wait for
+// each other in a circle, which nothing else shows, since a write runs again after it.
+// The change of a pause writes the runs it covers in the order of an index, so it may
+// meet one with a write to a tree, and is left out.
+func TestInvariantsMeetNoDeadlock(t *testing.T) {
+	e := enginetest.PostgresOnly(t)
+	before := enginetest.Deadlocks()
+	backendtest.Invariants(t, backendtest.Harness{New: func(t *testing.T, c clock.Clock) backend.Backend {
+		return neverPaused{e.Open(t, e.Loc(t), sqlstore.WithClock(c)).Backend()}
+	}})
+	if n := enginetest.Deadlocks() - before; n != 0 {
+		t.Fatalf("%d deadlocks: the writes do not take one lock order", n)
+	}
 }

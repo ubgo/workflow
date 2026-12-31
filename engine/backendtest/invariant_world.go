@@ -35,12 +35,11 @@ type invWorld struct {
 	callCtx map[workflow.RunID]context.Context // the ctx of a run's call while it is inside one
 	ids     map[int]workflow.RunID             // N to run
 	waits   map[workflow.RunID]bool            // runs that wait for the signal
-	done    map[workflow.RunID]int             // done notices per run
-	outs    map[string]string                  // run and record key: the saved output
 	workers []*invWorker
 	stalls  int
 	round   context.Context // ends when the round's workers are told to stop
 	peak    int
+	invOperated
 }
 
 // invLookEvery is how many looks of the workers lie between two readings of all
@@ -250,12 +249,13 @@ func (iw *invWorld) sweep(ctx context.Context) {
 		key string
 		n   int
 		id  workflow.RunID
+		at  int // resets of the run, begun and ended
 	}
 	var ents []ent
 	for k, m := range iw.live {
 		for n := range m {
-			if id, ok := iw.ids[n]; ok {
-				ents = append(ents, ent{k, n, id})
+			if id, ok := iw.ids[n]; ok && iw.resets[n]%2 == 0 {
+				ents = append(ents, ent{k, n, id, iw.resets[n]})
 			}
 		}
 	}
@@ -264,16 +264,19 @@ func (iw *invWorld) sweep(ctx context.Context) {
 		row, err := iw.be.Get(ctx, workflow.RunRef{ID: e.id})
 		if err == nil && row.Status.Ended() {
 			iw.mu.Lock()
-			delete(iw.live[e.key], e.n)
-			delete(iw.ids, e.n)
+			if iw.resets[e.n] == e.at { // no reset made it live again since
+				delete(iw.live[e.key], e.n)
+				delete(iw.ids, e.n)
+			}
 			iw.mu.Unlock()
 		}
 	}
 }
 
-// finish lifts every limit, sends every waiting run its signal and waits
-// until every run of the backend, children included, has ended.
+// finish lifts every limit and the pause, sends every waiting run its signal, resumes
+// what failed, and waits until every run of the backend, children included, has ended.
 func (iw *invWorld) finish(ctx context.Context) {
+	iw.unpause(ctx)
 	for _, k := range invKeys {
 		iw.mu.Lock()
 		iw.caps[k] = append(iw.caps[k], invCap{at: time.Now(), l: backend.NoLimit})
@@ -305,14 +308,19 @@ func (iw *invWorld) finish(ctx context.Context) {
 		if open = iw.open(ctx); len(open) == 0 {
 			return
 		}
+		for _, r := range open {
+			if r.Status == journal.RunFailed && r.Flow == "inv" {
+				iw.resume(ctx, r.ID)
+			}
+		}
 	}
 	for _, r := range open[:min(len(open), 10)] {
 		iw.failf("run lost: %s (%s) is %s, due %v, waits %v, needs %v", r.ID, r.Flow, r.Status, r.DueAt, r.Waits, r.NeedsKey)
 	}
 }
 
-// open lists every run of the backend that has not ended. A failed or
-// changed run counts as open: nothing in this test fails.
+// open lists every run of the backend that has not ended. A failed or changed run
+// counts as open: the runs that fail here do so once, and are resumed.
 func (iw *invWorld) open(ctx context.Context) []backend.RunRow {
 	var out []backend.RunRow
 	q := backend.RunQuery{Limit: 500}

@@ -168,3 +168,53 @@ func TestFreedSlotPassesOverPausedWaiters(t *testing.T) {
 		stopWaiter()
 	})
 }
+
+// TestAPauseHoldsUpOnlyItsOwnStarts (Postgres): the app's own transaction has started a
+// run of one flow and is still open. A pause of that flow waits for it, as it must. A
+// start of another flow and queue, and a pause of another queue, have nothing to do with
+// either and do not wait.
+func TestAPauseHoldsUpOnlyItsOwnStarts(t *testing.T) {
+	e := enginetest.PostgresOnly(t)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	s := e.Open(t, e.Loc(t))
+	be := s.Backend()
+	tx, err := s.DB().BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	report := newRun("reports", "reports")
+	if _, err := be.StartTx(ctx, tx, report); err != nil {
+		t.Fatal(err)
+	}
+	var holder int
+	if err := tx.QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&holder); err != nil {
+		t.Fatal(err)
+	}
+	paused := make(chan error, 1)
+	go func() { paused <- be.SetPaused(ctx, backend.PauseTarget{Flow: "reports"}, true) }()
+	until(t, ctx, "the pause to wait for the open transaction", func() bool {
+		var waits bool
+		q := "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1::int = ANY(pg_blocking_pids(pid)))"
+		err := s.DB().QueryRowContext(ctx, q, holder).Scan(&waits)
+		return err == nil && waits
+	})
+	short, stop := context.WithTimeout(ctx, 20*time.Second)
+	defer stop()
+	if _, err := be.Create(short, newRun("mail", "mail")); err != nil {
+		t.Errorf("a start of another flow, while the pause of reports waits: %v", err)
+	}
+	if err := be.SetPaused(short, backend.PauseTarget{Queue: "slow"}, true); err != nil {
+		t.Errorf("a pause of a queue nobody starts in, while the pause of reports waits: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-paused; err != nil {
+		t.Fatal(err)
+	}
+	if cs, _, err := be.Claim(ctx, claimOf("reports", 1)); err != nil || len(cs) != 0 {
+		t.Fatalf("a claim took %d runs of the paused flow, %v: the pause did not see the start it waited for", len(cs), err)
+	}
+}

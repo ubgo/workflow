@@ -83,6 +83,18 @@ func TestAnEndReadsNoEndedChild(t *testing.T) {
 			_, err := be.Cancel(ctx, c.Row.ID)
 			return err
 		},
+		"reset": func(ctx context.Context, be *sqlstore.Backend, c backend.Claimed) error {
+			failed := journal.Settlement{Run: c.Row.ID, Status: journal.RunFailed, Err: &journal.SavedError{Msg: "no"}}
+			if _, err := be.Settle(ctx, c.Lease, failed); err != nil {
+				return err
+			}
+			l, err := be.AcquireForOperator(ctx, c.Row.ID)
+			if err != nil {
+				return err
+			}
+			_, err = be.Reset(ctx, c.Row.ID, l, journal.ResetRequest{From: journal.FromStart})
+			return err
+		},
 	} {
 		t.Run(what, func(t *testing.T) {
 			enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
@@ -113,4 +125,56 @@ func TestAnEndReadsNoEndedChild(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A run that went on as new very often ends with as many statements as another: what
+// its old generations started, and had ended, is not read again.
+func TestAnEndReadsNoOldGeneration(t *testing.T) {
+	const few, many = 10, 60
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+		defer cancel()
+		loc := e.Loc(t)
+		healthy := e.Open(t, loc)
+		be := healthy.Backend()
+		counted, n := countedStore(t, e, healthy, loc)
+		cost := func(generations int) int64 {
+			p := planRun()
+			if _, err := be.Create(ctx, p); err != nil {
+				t.Fatal(err)
+			}
+			c := claimID(t, ctx, be, p.ID)[p.ID]
+			for i := range generations {
+				putChildCall(t, ctx, be, c, "kid#0", journal.KindCall)
+				kid := childRun(c, "kid#0", "kid-"+string(p.ID)+"-"+strconv.Itoa(i), 0, 0)
+				if _, err := be.Create(ctx, kid); err != nil {
+					t.Fatal(err)
+				}
+				done, next := doneSettle, journal.Settlement{Run: p.ID, Status: journal.RunQueued,
+					Continue: &journal.Continue{Input: []byte(`{}`), Codec: "json", Instance: journal.NewInstanceID()}}
+				done.Run = kid.ID
+				if _, err := be.Settle(ctx, claimID(t, ctx, be, kid.ID)[kid.ID].Lease, done); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := be.Settle(ctx, c.Lease, next); err != nil {
+					t.Fatal(err)
+				}
+				c = claimID(t, ctx, be, p.ID)[p.ID]
+			}
+			if _, err := counted.Now(ctx); err != nil { // the connection is open
+				t.Fatal(err)
+			}
+			from := n.Load()
+			done := doneSettle
+			done.Run = p.ID
+			if _, err := counted.Settle(ctx, c.Lease, done); err != nil {
+				t.Fatal(err)
+			}
+			return n.Load() - from
+		}
+		a, b := cost(few), cost(many)
+		if b > a+5 {
+			t.Fatalf("the end of a run took %d statements after %d generations and %d after %d", a, few, b, many)
+		}
+	})
 }

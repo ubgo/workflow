@@ -3,6 +3,7 @@ package backendtest
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -17,6 +18,13 @@ import (
 // but returns late anyway, as a call that ignores its ctx does.
 func (iw *invWorld) call(wctx workflow.Ctx, key string, n int) func(context.Context) (string, error) {
 	run := workflow.Info(wctx).Ref.ID
+	if key == "" {
+		iw.mu.Lock()
+		if !slices.Contains(iw.children, run) {
+			iw.children = append(iw.children, run)
+		}
+		iw.mu.Unlock()
+	}
 	return func(ctx context.Context) (string, error) {
 		iw.mu.Lock()
 		stall := iw.rnd.Intn(50) == 0
@@ -134,16 +142,15 @@ func (iw *invWorld) bound(key string) (int, bool) {
 func (iw *invWorld) observe(o journal.Observed) {
 	iw.mu.Lock()
 	defer iw.mu.Unlock()
+	at := invAttempt{run: o.Run, instance: o.Instance, attempt: o.Attempt}
 	if o.Record.Key != "" && o.Record.Status == journal.StatusDone && o.Record.Kind == journal.KindRun {
-		k := string(o.Run) + "|" + o.Record.Key
-		if prev, ok := iw.outs[k]; ok && prev != string(o.Record.Output) {
-			iw.errs = append(iw.errs, fmt.Sprintf("run %s: the saved result of %s changed from %s to %s", o.Run, o.Record.Key, prev, o.Record.Output))
+		if broken := iw.saved(at, o.Record.Key, string(o.Record.Output)); broken != "" {
+			iw.errs = append(iw.errs, broken)
 		}
-		iw.outs[k] = string(o.Record.Output)
 	}
 	if o.Status == journal.RunDone {
-		if iw.done[o.Run]++; iw.done[o.Run] > 1 {
-			iw.errs = append(iw.errs, fmt.Sprintf("run %s ended done %d times", o.Run, iw.done[o.Run]))
+		if broken := iw.ended(at); broken != "" {
+			iw.errs = append(iw.errs, broken)
 		}
 	}
 }

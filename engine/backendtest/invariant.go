@@ -18,8 +18,8 @@ import (
 
 // The files invariant*.go hold the randomised test Invariants. invariant.go has
 // the test and its flows, invariant_world.go what one round knows,
-// invariant_ops.go the random operations and invariant_checks.go what is
-// checked. A round takes its pace from its workers: what they ask of the
+// invariant_ops.go the random operations, invariant_operator.go those of an operator,
+// and invariant_checks.go what is checked. A round takes its pace from its workers: what they ask of the
 // backend are the events that calls, stalls and operations wait for, a random
 // number of them each time. Nothing waits for a length of time.
 
@@ -39,17 +39,23 @@ type invIn struct {
 	Key   string
 	Wait  bool
 	Child bool
+	Spawn int    // so many children at once
+	Leave bool   // the run ends without a wait for them
+	Fail  bool   // it fails once, and goes on when it is resumed
+	Next  string // it goes on as new, under this key
 }
 
-// Invariants starts, cancels and signals runs at random on several engines over
-// one backend, while limits change, calls stall and workers stop. It checks
+// Invariants starts, cancels, signals, resets and resumes runs at random on several
+// engines over one backend, while limits change, flows and the queue are paused, calls
+// stall and workers stop. The runs call and spawn children, and go on as new under other
+// limit keys. It checks
 // that
 //   - a limit key never has more running runs than the highest cap in force
 //     since its oldest live run started;
-//   - no run is lost: when the limits are lifted and the signals sent, every
-//     run ends;
-//   - no run ends as done twice;
-//   - no saved result of a call is replaced by another.
+//   - no run is lost: when the limits and the pause are lifted, the signals sent and
+//     the failed runs resumed, every run ends;
+//   - no attempt of a run ends as done twice;
+//   - no saved result of a call is replaced by another in the same attempt.
 //
 // Suite does not include it: call it from a test of its own, to find what only
 // shows when many things happen at the same time. The clock that h.New gets is
@@ -116,7 +122,7 @@ func invRoundRun(t *testing.T, h Harness, seed int64, d time.Duration) (int, []s
 		caps: map[string][]invCap{}, live: map[string]map[int]time.Time{}, running: map[string]map[workflow.RunID]int{},
 		callCtx: map[workflow.RunID]context.Context{},
 		entered: map[int]bool{}, ids: map[int]workflow.RunID{}, waits: map[workflow.RunID]bool{},
-		done: map[workflow.RunID]int{}, outs: map[string]string{}}
+		invOperated: newInvOperated()}
 	for _, c := range []backend.Capability{backend.CapLimits, backend.CapQuery} {
 		if !backend.Has(iw.be, c) {
 			t.Skipf("the backend lacks %s", c)
@@ -144,13 +150,14 @@ func invRoundRun(t *testing.T, h Harness, seed int64, d time.Duration) (int, []s
 	}
 	iw.mu.Lock()
 	defer iw.mu.Unlock()
-	t.Logf("round seed %d: %d starts, %d done, %d stalled calls, peak %d runs of one key inside a call", seed, n, len(iw.done), iw.stalls, iw.peak)
+	t.Logf("round seed %d: %d starts, %d attempts done, %d stalled calls, peak %d runs of one key inside a call, %v",
+		seed, n, len(iw.ends), iw.stalls, iw.peak, iw.did)
 	return n, iw.errs
 }
 
 // flows are the round's flows: a child that runs one call, and a flow
-// limited by its input's key that runs calls, sleeps, may wait for a signal
-// and may call the child.
+// limited by its input's key that runs calls, sleeps, may wait for a signal, may call
+// the child or spawn many, may fail once, and may go on as new under another key.
 func (iw *invWorld) flows() []workflow.Definition {
 	child := workflow.Define("inv-child", func(ctx workflow.Ctx, in invIn) (string, error) {
 		return workflow.Run(ctx, "work", iw.call(ctx, "", -1))
@@ -173,8 +180,32 @@ func (iw *invWorld) flows() []workflow.Definition {
 				return "", err
 			}
 		}
+		if in.Spawn > 0 {
+			ins := make([]invIn, in.Spawn)
+			for i := range ins {
+				ins[i] = invIn{N: in.N, Key: strconv.Itoa(i)}
+			}
+			g, err := workflow.Spawn(ctx, "many", child, ins)
+			if err != nil {
+				return "", err
+			}
+			if !in.Leave {
+				if _, err := workflow.Wait(ctx, "all", g.Done()); err != nil {
+					return "", err
+				}
+			}
+		}
+		if in.Fail {
+			if err := iw.failsOnce(workflow.Info(ctx).Ref.ID); err != nil {
+				return "", err
+			}
+		}
 		b, err := workflow.Run(ctx, "b", iw.call(ctx, in.Key, in.N))
-		return a + b, err
+		if err != nil || in.Next == "" {
+			return a + b, err
+		}
+		iw.goesOnWith(in.N, in.Next)
+		return "", iw.flow.ContinueAsNew(ctx, invIn{N: in.N, Key: in.Next, Child: in.Child, Spawn: in.Spawn, Leave: in.Leave})
 	}, workflow.Accepts(iw.sig)).LimitBy(2, func(in invIn) string { return in.Key })
 	iw.flow = parent
 	return []workflow.Definition{parent, child}
