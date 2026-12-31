@@ -172,12 +172,32 @@ func (s *story) untold(v journal.View, req journal.ResetRequest) string {
 			if missing := s.refusedBelow(s.view(string(l.Run)), req.KeepDone, says); missing != "" && !named(c.Key) {
 				return missing + ", and " + plan
 			}
-			if missing := s.laterGenerationOf(s.view(string(l.Run)), req.KeepDone, says); missing != "" && !named(c.Key) {
-				return missing + ", and " + plan
-			}
+		}
+	}
+	for _, l := range startedAgain(v, p) {
+		if missing := s.laterGenerationOf(s.view(string(l.Run)), req.KeepDone, says); missing != "" && !named(l.Record) {
+			return missing + ", and " + plan
 		}
 	}
 	return ""
+}
+
+// startedAgain are the children that a run may ask for again after a reset with this
+// plan: also those of an older attempt, when the newest one never came to their call.
+func startedAgain(v journal.View, p journal.ResetPlan) []journal.ChildLink {
+	var out []journal.ChildLink
+	seen := map[journal.RunID]bool{}
+	for _, g := range newestFirst(v) {
+		for _, l := range g.Children {
+			made := slices.ContainsFunc(v.Records, func(r journal.Record) bool { return r.Key == l.Record })
+			again := slices.ContainsFunc(p.Again, func(c journal.PlannedCall) bool { return c.Key == l.Record })
+			if g.Instance == v.Instance && !seen[l.Run] && (again || !made) {
+				seen[l.Run] = true
+				out = append(out, l)
+			}
+		}
+	}
+	return out
 }
 
 // leftBelow is the key of an effect that stands and that the history of one of these
@@ -201,7 +221,7 @@ func (s *story) leftBelow(children []journal.ChildLink) string {
 // the plan does not name, "" for none: that generation may come with another input, and
 // then the charge stays beside a new one (the bank is locked).
 func (s *story) laterGenerationOf(v journal.View, keepDone bool, says func(...string) bool) string {
-	if v.Run == "" || !v.Status.Stopped() || keepDone && v.Status == journal.RunDone {
+	if v.Run == "" || keepDone && v.Status == journal.RunDone {
 		return ""
 	}
 	seen := map[string]bool{}

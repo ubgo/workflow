@@ -161,7 +161,7 @@ func (s *story) undoRun(v journal.View) bool {
 	case refused:
 		s.note("undo refused", err.Error())
 		return false
-	case err != nil && !errors.Is(err, errKeyService):
+	case err != nil && !strings.Contains(err.Error(), errKeyService.Error()): // an undo run that ended on it says it in words
 		s.die("undo of %s: %v", v.Run, err)
 	case err != nil:
 		return false
