@@ -14,79 +14,6 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// misbehaviour is what a faulty Backend method does on its first call.
-type misbehaviour int
-
-const (
-	fails misbehaviour = iota
-	panics
-	hangs
-	twice // the call is sent to the store twice (Settle only)
-)
-
-func (m misbehaviour) String() string { return [...]string{"fails", "panics", "hangs", "twice"}[m] }
-
-// faulty wraps memory; the method it names misbehaves on its first call.
-type faulty struct {
-	*Backend
-	method string
-	how    misbehaviour
-	hit    atomic.Bool
-	armed  atomic.Bool // faults begin once the worker has started
-	renews toldCount   // the renewals asked for
-}
-
-// fault reports whether this call misbehaves, and does what fails, panics
-// and hangs do.
-func (f *faulty) fault(ctx context.Context, method string) error {
-	if method != f.method || f.how == twice || !f.armed.Load() || !f.hit.CompareAndSwap(false, true) {
-		return nil
-	}
-	switch f.how {
-	case panics:
-		panic("backend broke in " + method)
-	case hangs:
-		<-ctx.Done()
-		return ctx.Err()
-	}
-	return fmt.Errorf("%s: store unreachable", method)
-}
-
-func (f *faulty) Claim(ctx context.Context, req backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
-	if err := f.fault(ctx, "Claim"); err != nil {
-		return nil, nil, err
-	}
-	return f.Backend.Claim(ctx, req)
-}
-
-func (f *faulty) Renew(ctx context.Context, run workflow.RunID, l journal.Lease, d time.Duration) (bool, error) {
-	f.renews.Add(1)
-	if err := f.fault(ctx, "Renew"); err != nil {
-		return false, err
-	}
-	return f.Backend.Renew(ctx, run, l, d)
-}
-
-func (f *faulty) Settle(ctx context.Context, l journal.Lease, s journal.Settlement) ([]journal.Change, error) {
-	if err := f.fault(ctx, "Settle"); err != nil {
-		return nil, err
-	}
-	cs, err := f.Backend.Settle(ctx, l, s)
-	if f.method == "Settle" && f.how == twice && f.armed.Load() && f.hit.CompareAndSwap(false, true) {
-		if _, again := f.Backend.Settle(ctx, l, s); !errors.Is(again, journal.ErrLeaseLost) {
-			return nil, fmt.Errorf("a second settle under one lease was taken: %v", again)
-		}
-	}
-	return cs, err
-}
-
-func (f *faulty) Admit(ctx context.Context, a backend.Admission) (bool, []journal.Change, error) {
-	if err := f.fault(ctx, "Admit"); err != nil {
-		return false, nil, err
-	}
-	return f.Backend.Admit(ctx, a)
-}
-
 // The engine's rule for calls into code it does not own (guard.go): a
 // Backend method that fails, panics or hangs on its first call, or a settle
 // sent twice, changes no run's outcome, runs no saved effect twice and
@@ -214,48 +141,6 @@ func TestChildInterceptorPanics(t *testing.T) {
 	if err != nil || len(p.Runs) != 1 || !broke.Load() {
 		t.Fatalf("%d children, %v, panicked %v", len(p.Runs), err, broke.Load())
 	}
-}
-
-func (f *faulty) Now(ctx context.Context) (time.Time, error) {
-	if err := f.fault(ctx, "Now"); err != nil {
-		return time.Time{}, err
-	}
-	return f.Backend.Now(ctx)
-}
-
-func (f *faulty) Snapshot(ctx context.Context, run journal.RunID) (journal.Snapshot, error) {
-	if err := f.fault(ctx, "Snapshot"); err != nil {
-		return journal.Snapshot{}, err
-	}
-	return f.Backend.Snapshot(ctx, run)
-}
-
-func (f *faulty) Put(ctx context.Context, run journal.RunID, l journal.Lease, recs ...journal.Record) error {
-	if err := f.fault(ctx, "Put"); err != nil {
-		return err
-	}
-	return f.Backend.Put(ctx, run, l, recs...)
-}
-
-func (f *faulty) Create(ctx context.Context, nr ...backend.NewRun) ([]backend.Created, error) {
-	if err := f.fault(ctx, "Create"); err != nil {
-		return nil, err
-	}
-	return f.Backend.Create(ctx, nr...)
-}
-
-func (f *faulty) FireDue(ctx context.Context, n int) ([]backend.ScheduleRow, error) {
-	if err := f.fault(ctx, "FireDue"); err != nil {
-		return nil, err
-	}
-	return f.Backend.FireDue(ctx, n)
-}
-
-func (f *faulty) Advance(ctx context.Context, flow, name string, prev, next, tick time.Time, run workflow.RunID) (bool, error) {
-	if err := f.fault(ctx, "Advance"); err != nil {
-		return false, err
-	}
-	return f.Backend.Advance(ctx, flow, name, prev, next, tick, run)
 }
 
 // The schedule calls of the loop follow the same rule: a FireDue, Advance,

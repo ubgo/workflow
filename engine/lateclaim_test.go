@@ -126,49 +126,6 @@ func (b *lateAnswers) died() []int {
 	return slices.Clone(b.reclaims)
 }
 
-// passNotices keeps what each pass told of itself, in order: its running notice
-// and how it left.
-type passNotices struct {
-	mu      sync.Mutex
-	passes  []string
-	told    map[string][]string
-	running func() // called on the first running notice, before it returns
-}
-
-func (n *passNotices) observe(o journal.Observed) {
-	defer changed() // after the unlock
-	if o.Pass == "" || o.Status != journal.RunRunning && o.Left == "" {
-		return
-	}
-	what := string(o.Left)
-	if what == "" {
-		what = string(o.Status)
-	}
-	n.mu.Lock()
-	if n.told == nil {
-		n.told = map[string][]string{}
-	}
-	if n.told[o.Pass] == nil {
-		n.passes = append(n.passes, o.Pass)
-	}
-	n.told[o.Pass] = append(n.told[o.Pass], what)
-	f := n.running
-	n.running = nil
-	n.mu.Unlock()
-	if f != nil {
-		f()
-	}
-}
-
-func (n *passNotices) all() (out [][]string) {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	for _, p := range n.passes {
-		out = append(out, n.told[p])
-	}
-	return out
-}
-
 // Whatever answers late, and whether or not the goroutine that keeps the lease had
 // its turn, the pass itself finds its lease over before the body begins, gives
 // the run back, and the run ends once under the next claim. No worker died, so none is counted, however

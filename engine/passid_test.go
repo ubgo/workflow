@@ -81,67 +81,6 @@ func overlapping(t *testing.T) {
 	noToken(t, be, a, b)
 }
 
-// ended reports whether an end like want has been told.
-func (l *passLog) ended(want passEnd) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	for _, seen := range l.by {
-		for _, o := range seen {
-			if o.Left == want.left && (want.status == "" || o.Status == want.status) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// passesOf returns the ids of the one run's two passes in the order they
-// started, and checks that each sent a record under its own id.
-func (l *passLog) passesOf(t *testing.T) (a, b string) {
-	t.Helper()
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if len(l.by) != 1 {
-		t.Fatalf("%d runs seen, want 1", len(l.by))
-	}
-	var ids []string
-	records := map[string]int{}
-	for _, seen := range l.by {
-		for _, o := range seen {
-			switch {
-			case o.Status == journal.RunRunning:
-				ids = append(ids, o.Pass)
-			case o.Status == "" && o.Left == "":
-				records[o.Pass]++
-			}
-		}
-	}
-	if len(ids) != 2 || ids[0] == ids[1] || ids[0] == "" {
-		t.Fatalf("pass ids %q, want two different ones", ids)
-	}
-	for _, id := range ids {
-		if records[id] == 0 {
-			t.Errorf("pass %s sent no record under its own id (records by pass: %v)", id, records)
-		}
-	}
-	return ids[0], ids[1]
-}
-
-// hooksOf checks that A's try and B's try of the call each named their own
-// pass, in a Before and an After.
-func (l *passLog) hooksOf(t *testing.T, a, b string) {
-	t.Helper()
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	by := map[string]int{}
-	for _, c := range l.calls {
-		by[c.Pass]++
-	}
-	if by[a] != 2 || by[b] != 2 || len(by) != 2 {
-		t.Fatalf("hook calls by pass %v, want a Before and an After for A (%s) and for B (%s)", by, a, b)
-	}
-}
-
 // noToken checks that no pass id is a lease token or holds one: the token
 // fences writes and is never shown. memory's tokens are short counters, so
 // "holds" is checked only for tokens long enough not to match by chance.

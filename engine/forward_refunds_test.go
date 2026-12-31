@@ -14,18 +14,6 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-func (r *rig) failedOf(flow string) (ref workflow.RunRef) {
-	r.t.Helper()
-	r.eventually("a failed "+flow, func() bool {
-		pg, _ := r.eng.Query(r.ctx, backend.RunQuery{Flow: flow, Statuses: []journal.RunStatus{journal.RunFailed}})
-		for _, x := range pg.Runs {
-			ref = workflow.RunRef{Flow: flow, ID: x.ID}
-		}
-		return ref.ID != ""
-	})
-	return ref
-}
-
 // One half of a refund failed; two levels up a hotel was given back too. The
 // text says a refund can always be finished: it is held to its own call alone.
 func TestForwardRefundBelowAnOrderWhoseTripWasCancelled(t *testing.T) {
@@ -158,15 +146,6 @@ func testSwap(t *testing.T, r *rig, twoAttempts bool) {
 
 func bankAct(name string, fn func(string)) keyedFn {
 	return keyedFn{name, func(ctx context.Context, _ in) (out, error) { k, _ := workflow.CallKey(ctx); fn(k); return out{}, nil }}
-}
-
-func (r *rig) only(flow string) workflow.RunRef {
-	r.t.Helper()
-	pg, err := r.eng.Query(r.ctx, backend.RunQuery{Flow: flow})
-	if err != nil || len(pg.Runs) != 1 {
-		r.t.Fatal(flow, err, len(pg.Runs))
-	}
-	return workflow.RunRef{Flow: flow, ID: pg.Runs[0].ID}
 }
 
 // The order charges its card, spawns two parcels and fails, so it refunds the

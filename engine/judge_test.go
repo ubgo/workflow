@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -43,29 +42,6 @@ func offered(msg string) (out []offer) {
 		out = append(out, offer{journal.RunID(m[1]), journal.ResetRequest{From: m[2], NextKey: names(m[3]), KeepDone: m[4] != "", DropSignals: m[5] != ""}})
 	}
 	return out
-}
-
-// asks waits until a run stopped with a question, and returns its words.
-func (r *rig) asks(ref workflow.RunRef) string {
-	r.t.Helper()
-	var v journal.View
-	r.eventually("the stop of "+string(ref.ID), func() bool {
-		var err error
-		if v, err = history.Read(r.ctx, r.eng.Backend(), ref); err != nil {
-			r.t.Fatal(err)
-		}
-		return v.Status == journal.RunChanged
-	})
-	if v.Err == nil || !strings.Contains(v.Err.Code, journal.CodeUnsettled) {
-		r.t.Fatalf("run %s stopped with %+v, want a question", ref.ID, v.Err)
-	}
-	return v.Err.Msg
-}
-
-func (c *keyedCard) keys() int {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return len(c.charges)
 }
 
 // The operator resets the order while the payment's pass still runs. The plan
@@ -293,22 +269,6 @@ func TestPruneMakesNoFalseAlarm(t *testing.T) {
 		t.Errorf("the order is %s with %d charges, want it done with 4", s, card.keys())
 	}
 	t.Logf("%d runs pruned", pruned)
-}
-
-// keyedCard is a provider that dedupes by key.
-type keyedCard struct {
-	mu      sync.Mutex
-	charges map[string]int
-}
-
-func (c *keyedCard) Name() string { return "card.charge" }
-func (c *keyedCard) Keyed() bool  { return true }
-func (c *keyedCard) Run(ctx context.Context, v in) (out, error) {
-	k, _ := workflow.CallKey(ctx)
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.charges[k]++
-	return out{N: 100}, nil
 }
 
 // An order is never charged twice without a person who said so. Attempt 1: pay

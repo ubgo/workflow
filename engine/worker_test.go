@@ -13,15 +13,6 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// plain is a flow with one call that counts its runs.
-func plain(name string, n *atomic.Int32) workflow.Flow[in, out] {
-	return workflow.Define(name, func(ctx workflow.Ctx, v in) (out, error) {
-		return workflow.Run(ctx, "one", func(context.Context) (out, error) {
-			return out{N: int(n.Add(1))}, nil
-		})
-	})
-}
-
 // An observer that panics while a run is held gives the run back; the worker
 // lives on and runs it on the next claim.
 func TestObserverPanicGivesBack(t *testing.T) {

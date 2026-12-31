@@ -606,19 +606,3 @@ func TestRandomOrdersOnTheEngine(t *testing.T) {
 		t.Errorf("%s: %d times, shortest:\n%s", k, count[k], b)
 	}
 }
-
-type keyedFn struct {
-	name string
-	fn   func(ctx context.Context, v in) (out, error)
-}
-
-func (k keyedFn) Name() string                               { return k.name }
-func (k keyedFn) Keyed() bool                                { return true }
-func (k keyedFn) Run(ctx context.Context, v in) (out, error) { return k.fn(ctx, v) }
-
-func ro(ctx workflow.Ctx, id string, fn func() error) error {
-	_, err := workflow.Run(ctx, id, func(context.Context) (out, error) { return out{}, fn() }, workflow.ReadOnly())
-	return err
-}
-
-var errC = workflow.Permanent(errors.New("no courier"))

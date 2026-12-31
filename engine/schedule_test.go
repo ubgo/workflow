@@ -11,46 +11,11 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/cron"
 	"github.com/ubgo/workflow/engine"
-	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/engine/history"
 	"github.com/ubgo/workflow/engine/versions"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/workflowtest"
 )
-
-var everyMinute = cron.Spec{Expr: "* * * * *"}
-var hourly = cron.Spec{Expr: "0 * * * *"}
-
-// tickFlow is a flow whose body only saves one call.
-func tickFlow(name string, opts ...workflow.DefineOption) workflow.Flow[in, out] {
-	return workflow.Define(name, func(ctx workflow.Ctx, v in) (out, error) {
-		return workflow.Run(ctx, "work", func(context.Context) (out, error) { return out{N: 1}, nil })
-	}, opts...)
-}
-
-// runsOf lists the runs of a flow.
-func (r *rig) runsOf(flow string) []backend.RunRow {
-	r.t.Helper()
-	p, err := r.eng.Query(r.ctx, backend.RunQuery{Flow: flow, Limit: 1000})
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	return p.Runs
-}
-
-// scheduled starts a worker of eng with fl and the schedules.
-func (r *rig) scheduled(eng *engine.Engine, fl workflow.Definition, ss ...workflow.ScheduleDef) *engine.Worker {
-	r.t.Helper()
-	w := eng.Worker()
-	if err := w.Register(fl); err != nil {
-		r.t.Fatal(err)
-	}
-	if err := w.Schedule(ss...); err != nil {
-		r.t.Fatal(err)
-	}
-	r.run(w)
-	return w
-}
 
 // Two workers on one backend fire each tick once.
 func TestScheduleOncePerTick(t *testing.T) {

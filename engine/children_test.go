@@ -193,15 +193,6 @@ func TestCallTimeout(t *testing.T) {
 	}
 }
 
-// childCount is the number of runs of flow.
-func (r *rig) childCount(flow string) int {
-	p, err := r.eng.Query(r.ctx, backend.RunQuery{Flow: flow})
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	return len(p.Runs)
-}
-
 // cutEnds is a backend whose settles fail with err while cut is set. From the first
 // of them on until cut is taken back it reads that many runs, and then no more
 // before the caller gives up.

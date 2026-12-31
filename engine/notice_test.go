@@ -16,43 +16,6 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// notices records what the observers get.
-type notices struct {
-	mu  sync.Mutex
-	got []journal.Observed
-}
-
-func (n *notices) observe(o journal.Observed) {
-	defer changed() // after the unlock
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	n.got = append(n.got, o)
-}
-
-// count is how many notices of run had status.
-func (n *notices) count(run workflow.RunID, s workflow.RunStatus) int {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	c := 0
-	for _, o := range n.got {
-		if o.Run == run && o.Status == s {
-			c++
-		}
-	}
-	return c
-}
-
-func (n *notices) first(run workflow.RunID, s workflow.RunStatus) journal.Observed {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	for _, o := range n.got {
-		if o.Run == run && o.Status == s {
-			return o
-		}
-	}
-	return journal.Observed{}
-}
-
 // A Start tells the observers the run was created, once, and a start the
 // key sends to a run that exists tells them nothing; an operator's Cancel of
 // a waiting run tells them it ended cancelled, once.

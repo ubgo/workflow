@@ -14,46 +14,6 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// statuses are the statuses a run's notices named, in order.
-func (n *notices) statuses(run workflow.RunID) []workflow.RunStatus {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	var out []workflow.RunStatus
-	for _, o := range n.got {
-		if o.Run == run && o.Status != "" {
-			out = append(out, o.Status)
-		}
-	}
-	return out
-}
-
-// want waits until as many statuses were told of a run as these, and checks
-// that each was told once, in this order. A status that hands the run to the
-// next pass is told by whoever wrote it, who may be slower than that pass, so
-// those may come at any place.
-func (n *notices) want(r *rig, run workflow.RunID, want ...workflow.RunStatus) {
-	r.t.Helper()
-	r.eventually("the last notice", func() bool { return len(n.statuses(run)) >= len(want) })
-	r.idle(r.eng)
-	split := func(all []workflow.RunStatus) (own, handed []workflow.RunStatus) {
-		for _, s := range all {
-			if s == journal.RunCreated || s == journal.RunQueued || s == journal.RunContinued {
-				handed = append(handed, s)
-			} else {
-				own = append(own, s)
-			}
-		}
-		slices.Sort(handed)
-		return own, handed
-	}
-	got := n.statuses(run)
-	own, handed := split(got)
-	wantOwn, wantHanded := split(want)
-	if !slices.Equal(own, wantOwn) || !slices.Equal(handed, wantHanded) {
-		r.t.Errorf("notices of run %s: %v, want %v", run, got, want)
-	}
-}
-
 // A run asked to cancel whose pass ends another way is told cancelled, the
 // status the store wrote, never the one the pass asked for.
 func TestCancelledHoweverThePassEnds(t *testing.T) {

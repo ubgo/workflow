@@ -13,9 +13,6 @@ import (
 	"github.com/ubgo/workflow/memory"
 )
 
-type order struct{ ID string }
-type receipt struct{ Total int }
-
 var child = workflow.Define("smoke-child", func(ctx workflow.Ctx, in order) (receipt, error) {
 	return workflow.Run(ctx, "price", func(context.Context) (receipt, error) { return receipt{Total: 42}, nil })
 })

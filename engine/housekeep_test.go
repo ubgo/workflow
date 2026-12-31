@@ -49,9 +49,6 @@ func TestRetentionPrunes(t *testing.T) {
 	}
 }
 
-// noPrune hides the memory backend's Pruner.
-type noPrune struct{ backend.Backend }
-
 // A worker refuses to start with a retention its backend cannot prune.
 func TestRetentionNeedsPrune(t *testing.T) {
 	r := newFakeRig(t)
