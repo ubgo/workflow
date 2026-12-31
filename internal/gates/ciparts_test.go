@@ -9,7 +9,7 @@ import (
 )
 
 // partOf is one part of a task in a list of jobs, as in test:store PART=2/5.
-var partOf = regexp.MustCompile(`(test:\w+) PART=(\d+)/(\d+)`)
+var partOf = regexp.MustCompile(`(test(?::\w+)?) PART=(\d+)/(\d+)`)
 
 // A suite that the tests on GitHub play in parts is played whole: each part 1/n to n/n has
 // one job, and all of them say the same n.
@@ -38,6 +38,22 @@ func TestEveryPartOfASuiteHasAJob(t *testing.T) {
 			if got := jobs[fmt.Sprintf("%s %d", task, i)]; got != 1 {
 				t.Errorf("%s PART=%d/%d has %d jobs, want one", task, i, n, got)
 			}
+		}
+	}
+}
+
+// The full run on GitHub starts every part of task check, which one job alone would play too
+// long, and the suites beside it.
+func TestTheFullRunHasEveryTask(t *testing.T) {
+	b, err := os.ReadFile(".github/workflows/test.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, task := range []string{
+		"check:rest", "test PART=1/", "test:store PART=1/", "test:lives", "test:money PART=1/", "test:plans PART=1/", "test:measure", "test:onsql", "sqlite:drivers",
+	} {
+		if !regexp.MustCompile(`(task |')` + regexp.QuoteMeta(task) + `(\d|'|\n)`).Match(b) {
+			t.Errorf("no job runs task %s", task)
 		}
 	}
 }

@@ -6,7 +6,7 @@
 task check
 ```
 
-It must be green before you propose a change. It formats, vets and tests every module of `go.work` with the race detector, tries each module on the oldest Go its `go.mod` names, runs the benchmark small, and checks the guides. It stops at the first failure and takes many minutes, so run the tests of the package you touched while you work, and the gate once at the end. The GitHub workflow runs the same task and is started by hand.
+It must be green before you propose a change. It formats, vets and tests every module of `go.work` with the race detector, tries each module on the oldest Go its `go.mod` names, runs the benchmark small, and checks the guides. It stops at the first failure and takes many minutes, so run the tests of the package you touched while you work, and the gate once at the end. The GitHub workflow runs the same checks, cut into jobs that run side by side, and is started by hand.
 
 ## Before you start
 

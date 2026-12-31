@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/internal/shares"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -787,54 +788,11 @@ const (
 	manyStories = 3000
 )
 
-// shareOf reads WF_PART, as in 2/7: the second of seven shares, which looks at the stories
-// 1, 8, 15 and so on of each table. Without it one share looks at all.
-func shareOf(part string) (first, of int, err error) {
-	if part == "" {
-		return 0, 1, nil
-	}
-	a, b, _ := strings.Cut(part, "/")
-	first, ferr := strconv.Atoi(a)
-	of, oerr := strconv.Atoi(b)
-	if ferr != nil || oerr != nil || first < 1 || first > of {
-		return 0, 0, fmt.Errorf("WF_PART is %q, not a share like 2/7", part)
-	}
-	return first - 1, of, nil
-}
-
-// Every share plays every story, which is quick and finds the next one, and plans only the
-// resets of its own. So the shares 1/n to n/n look at each story once, together at all.
-func TestSharesLookAtEachStoryOnce(t *testing.T) {
-	for _, of := range []int{1, 2, 7} {
-		seen := map[int]int{}
-		for i := range of {
-			first, n, err := shareOf(fmt.Sprintf("%d/%d", i+1, of))
-			if err != nil {
-				t.Fatal(err)
-			}
-			for story := range 100 {
-				if story%n == first {
-					seen[story]++
-				}
-			}
-		}
-		for story := range 100 {
-			if seen[story] != 1 {
-				t.Errorf("%d shares look at story %d %d times", of, story, seen[story])
-			}
-		}
-	}
-	for _, bad := range []string{"0/7", "8/7", "7", "a/7", "1/b", "/"} {
-		if _, _, err := shareOf(bad); err == nil {
-			t.Errorf("WF_PART=%s is taken for a share", bad)
-		}
-	}
-}
-
 // Whoever charged and whatever came after it: the plan of a reset names each charge that
-// stands and that the reset makes a second time, or puts another beside.
+// stands and that the reset makes a second time, or puts another beside. Every share (WF_PART)
+// plays every story, which is quick and finds the next one, and plans only the resets of its own.
 func TestAPlanNamesEachChargeThatIsMadeAgain(t *testing.T) {
-	first, shares, err := shareOf(os.Getenv("WF_PART"))
+	share, err := shares.Env()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -867,7 +825,7 @@ func TestAPlanNamesEachChargeThatIsMadeAgain(t *testing.T) {
 						count["child reset alone"]++
 					}
 					w := ""
-					if played%shares == first {
+					if share.Has(played) {
 						looked++
 						w = st.untold(count)
 					}
@@ -882,7 +840,7 @@ func TestAPlanNamesEachChargeThatIsMadeAgain(t *testing.T) {
 						want = []int{}
 					}
 				}
-				t.Logf("share %d of %d looked at %d of %d stories: %v", first+1, shares, looked, played, count)
+				t.Logf("share %d of %d looked at %d of %d stories: %v", share.First+1, share.Of, looked, played, count)
 				if all && count["child reset alone"] == 0 && deep && place != inItemsKid {
 					t.Error("no child was reset by itself: the table has no replaced call inside a child")
 				}

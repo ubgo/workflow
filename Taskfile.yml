@@ -29,9 +29,18 @@ tasks:
     cmds: ['go build -o /dev/null {{.MODS}}']
 
   test:
-    desc: Run the tests of every module in go.work with the race detector, two packages at a time, but the money lives over SQL (test:lives)
+    desc: Run the tests of every module in go.work with the race detector, two packages at a time, but the money lives over SQL (test:lives) - PART=1/3 is the first of three parts
+    vars: # the packages that take minutes come first, so that they are spread over the parts
+      LONG: undo workflowvet journal/journaltest/lives memory workflowtest internal/contracttest journal/journaltest/sqlitetest engine/backendtest recorder/sqlrecorder/sqltest
+      PART: '{{.PART | default "1/1"}}'
     cmds: # WF_STORE=apart leaves out the store's own suite: test:store runs it
-      - WF_LIVES=apart {{.LOCK}} go test -race -p 2 -timeout 30m $(go list {{.MODS}} | grep -v "/sqlstore/${WF_STORE:+enginetest}\$")
+      - |
+        all=$(go list {{.MODS}} | grep -v "/sqlstore/${WF_STORE:+enginetest}\$")
+        first=$(for p in {{.LONG}}; do echo "github.com/ubgo/workflow/$p"; done)
+        for p in $first; do echo "$all" | grep -qx "$p" || { echo "no package $p: a moved one needs its new name in LONG"; exit 1; }; done
+        part=$({ echo "$first"; echo "$all" | grep -vxF "$first"; } | awk -v i={{splitList "/" .PART | first}} -v n={{splitList "/" .PART | last}} 'NR % n == i % n')
+        [ -n "$part" ] || exit 1; echo "part {{.PART}}: $(echo "$part" | wc -l) of $(echo "$all" | wc -l) packages"
+        WF_LIVES=apart {{.LOCK}} go test -race -p 2 -timeout 30m $part
 
   test:store:
     desc: Run a part of the SQL store's suite with the race detector, on SQLite and (WFTEST_PG_DSN) Postgres - PART=1/5 is the first of five
@@ -54,8 +63,8 @@ tasks:
         wait $a && exit $b'
 
   test:money:
-    desc: Play every story of who gives money back (undo), without the race detector
-    cmds: ['WF_STORIES=all {{.LOCK}} go test -v -timeout 180m -run "^TestMoneyIsGivenBackOnce$" ./undo']
+    desc: Play every story of who gives money back (undo), without the race detector - PART=1/2 is the first of two shares, which have each table once
+    cmds: ['WF_STORIES=all WF_PART={{.PART | default "1/1"}} {{.LOCK}} go test -v -timeout 180m -run "^TestMoneyIsGivenBackOnce$" ./undo']
 
   test:plans:
     desc: Play the tables of what the plan of a reset names (journaltest/lives), without the race detector - PART=1/7 is the first of seven shares, which look at each story once; all take about two hours on four cores
@@ -148,13 +157,18 @@ tasks:
   check:
     desc: The gate - gofmt, no compiled program in the tree, vet, workflowvet over the examples, staticcheck and dead code, race tests, the Go minimum per module, what each module makes an app download, the API and the tables against the last tag, the checks of the docs
     cmds:
+      - task: check:rest
+      - task: test
+      - cmd: '[ "${WF_LIVES:-}" = apart ] || { task test:lives && task test:money && task test:plans; }' # apart: CI jobs of their own
+
+  check:rest:
+    desc: The gate without the tests of the modules in go.work, which take most of its time
+    cmds:
       - task: fmt:check
       - task: bin:check
       - task: vet
       - task: vet:flows
       - task: lint
-      - task: test
-      - cmd: '[ "${WF_LIVES:-}" = apart ] || { task test:lives && task test:money && task test:plans; }' # apart: CI jobs of their own
       - task: bench:check
       - task: gomin
       - task: deps:check

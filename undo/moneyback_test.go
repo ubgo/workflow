@@ -14,6 +14,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/internal/overtime"
+	"github.com/ubgo/workflow/internal/shares"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/undo"
 )
@@ -716,7 +717,13 @@ const storiesOnSQL = 15
 
 // Whoever charged, whatever came after it and whoever gave it back: undo never gives back
 // what was given back, and names what it does not give back.
+// A share (WF_PART) plays the tables of its own.
 func TestMoneyIsGivenBackOnce(t *testing.T) {
+	share, err := shares.Env()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tables, mine := 0, 0
 	type way struct {
 		how, by string
 		codec   bool
@@ -769,6 +776,11 @@ func TestMoneyIsGivenBackOnce(t *testing.T) {
 			if w.moves {
 				name = "moves/" + name
 			}
+			tables++
+			if !share.Has(tables - 1) {
+				continue
+			}
+			mine++
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
 				var some *rand.Rand // nil: every story is played
@@ -802,4 +814,5 @@ func TestMoneyIsGivenBackOnce(t *testing.T) {
 			})
 		}
 	}
+	t.Logf("share %d of %d plays %d of %d tables", share.First+1, share.Of, mine, tables)
 }

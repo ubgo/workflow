@@ -34,6 +34,7 @@ var layers = map[string]layer{
 	"internal/hostkit":                     contract,
 	"internal/storable":                    contract,
 	"internal/overtime":                    contract,
+	"internal/shares":                      contract,
 	"internal/contracttest":                repository,
 	"internal/gates":                       repository,
 	"internal/workertest":                  engines,
