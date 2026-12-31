@@ -79,6 +79,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `journal.RunState` has its fields in embedded groups, such as `StateIdentity` and `StateAttempt`, which say what a reset clears. `st.Run` and what is saved stay the same; a literal of a `RunState` names the groups.
 - A run that goes on with `ContinueAsNew` on an engine with `Retention` remembers a `DeliveryID` as long as the history of the generation whose wait took the signal. It kept every id for its whole life, so each write of a run that lives for months grew with every signal and every end of a child. The same id sent after that is a new signal. No table changes, and saved runs are read as before.
 - `engine`: a worker counts as running for at least three times `Poll`, whatever `LiveWithin` says. An idle worker shows only at its polls that it runs, so with a `Poll` near `LiveWithin` or above it a flow's current version went back and forth between two values. `versions.SetCurrent` and `Engine.Move` go by `LiveWithin` too, and no longer by one minute.
+- `cron`: `Parse` refuses a number with a sign, such as `+5 * * * *`, `*/+5 * * * *` or `0--0 * * * *`. It read `+5` as 5. Write the number alone.
 
 ### Removed
 

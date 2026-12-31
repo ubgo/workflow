@@ -74,6 +74,30 @@ func TestParseErrors(t *testing.T) {
 	}
 }
 
+func TestParseRefusesANumberWithASign(t *testing.T) {
+	for _, c := range []struct{ expr, field string }{
+		{"+5 * * * *", "minute"},
+		{"1,+5 * * * *", "minute"},
+		{"+5-10 * * * *", "minute"},
+		{"5-+10 * * * *", "minute"},
+		{"0--0 * * * *", "minute"},
+		{"*/+5 * * * *", "minute"},
+		{"* +9 * * *", "hour"},
+		{"* * +1 * *", "day-of-month"},
+		{"* * * +1 *", "month"},
+		{"* * * * +1", "day-of-week"},
+	} {
+		_, err := Parse(c.expr)
+		var pe *ParseError
+		if !errors.As(err, &pe) || pe.Field != c.field {
+			t.Errorf("Parse(%q) error = %v, want a *ParseError for the %s", c.expr, err, c.field)
+		}
+	}
+	if a, b := mustParse(t, "05 09 * * *").(*spec), mustParse(t, "5 9 * * *").(*spec); a.minute != b.minute || a.hour != b.hour {
+		t.Error("a number with a zero in front is read as another one")
+	}
+}
+
 func TestParseFieldBits(t *testing.T) {
 	cases := []struct {
 		expr                          string

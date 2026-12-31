@@ -189,7 +189,7 @@ func parseItem(text string, f field) (item, error) {
 	it := item{step: 1}
 	rng, stepText, hasStep := strings.Cut(text, "/")
 	if hasStep {
-		n, err := strconv.Atoi(stepText)
+		n, err := parseNumber(stepText)
 		if err != nil || n < 1 {
 			return item{}, errors.New("step must be a positive integer")
 		}
@@ -228,7 +228,7 @@ func parseValue(text string, f field) (int, error) {
 	if v, ok := f.names[strings.ToUpper(text)]; ok {
 		return v, nil
 	}
-	v, err := strconv.Atoi(text)
+	v, err := parseNumber(text)
 	if err != nil {
 		return 0, errors.New("not a number or a known name")
 	}
@@ -236,4 +236,13 @@ func parseValue(text string, f field) (int, error) {
 		return 0, fmt.Errorf("value %d out of range %d-%d", v, f.min, f.max)
 	}
 	return v, nil
+}
+
+// parseNumber reads a number of digits only: a sign, which strconv.Atoi takes,
+// is an error.
+func parseNumber(text string) (int, error) {
+	if !allDigits(text) {
+		return 0, errors.New("not a number")
+	}
+	return strconv.Atoi(text)
 }
