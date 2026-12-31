@@ -130,19 +130,24 @@ func keysGivenBack(t *testing.T, h Harness) {
 
 // keysOfALongRun: a run that lives for years meets a new seal key. Its next generation
 // is saved under that one, and it goes on without the old key, also when somebody starts
-// its key again. The input it was started with stays under the old key: a child whose
-// parent is reset begins with it again, and waits for a worker that has that key. The hash
-// key it began under it keeps in every generation.
+// its key again. A signal that came before the change stays under the old key, and so do
+// the input it was started with and the signals it took: the wait that takes the first, and
+// a child that starts again because its parent was reset, need a worker that has that key.
+// The hash key it began under it keeps in every generation.
 func keysOfALongRun(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	views := f.viewer()
-	sig := workflow.NewSignal[string]("next")
+	sig, kept := workflow.NewSignal[string]("next"), workflow.NewSignal[string]("kept")
 	car := workflow.Define("car", func(c workflow.Ctx, n int) (int, error) {
-		if what, err := workflow.Wait(c, "w", sig); err != nil || what == "end" {
+		what, err := workflow.Wait(c, "w", sig)
+		if err == nil && what == "take the kept one" {
+			_, err = workflow.Wait(c, "k", kept)
+		}
+		if err != nil || what != "on" {
 			return n, err
 		}
 		return 0, workflow.Ref[int, int]("car").ContinueAsNew(c, n+1)
-	}, workflow.Accepts(sig))
+	}, workflow.Accepts(sig, kept))
 	garage := workflow.Define("garage", func(c workflow.Ctx, n int) (int, error) { return workflow.Call(c, "car", car, n) })
 	s1, s2, h1, h2 := key("s1", 1), key("s2", 2), key("h1", 3), key("h2", 4)
 	hash := []codec.Key{h1, h2}
@@ -158,6 +163,12 @@ func keysOfALongRun(t *testing.T, h Harness) {
 		for _, ref := range refs {
 			f.noErr("send", workflow.Send(f.ctx, eng, ref, sig, what))
 		}
+	}
+	lacksOld := func(what string, ref workflow.RunRef) {
+		t.Helper()
+		f.news.until(t, 20*time.Second, what+" waits for the key s1", func() bool {
+			return slices.Equal(f.get(ref.ID).NeedsKey, []string{"seal:s1"})
+		})
 	}
 	waitsIn := func(generation int, refs ...workflow.RunRef) {
 		t.Helper()
@@ -185,6 +196,7 @@ func keysOfALongRun(t *testing.T, h Harness) {
 	}
 	child := workflow.RunRef{Flow: car.Name(), ID: v.Children[0].Run}
 	waitsIn(1, child)
+	f.noErr("send", workflow.Send(f.ctx, first, old.Ref(), kept, "x"))
 	stop()
 
 	hash = []codec.Key{h2, h1}
@@ -208,16 +220,16 @@ func keysOfALongRun(t *testing.T, h Harness) {
 	if again, err := car.Start(f.ctx, eng, 0, workflow.Key("before")); !errors.Is(err, workflow.ErrExists) || errors.Is(err, workflow.ErrKeyConflict) || again.Ref().ID != old.Ref().ID {
 		t.Errorf("the same start without the old key gives run %s and %v, want run %s and ErrExists", again.Ref().ID, err, old.Ref().ID)
 	}
-	send(eng, "end", child, old.Ref())
-	f.reach(journal.RunDone, child, old.Ref(), parent.Ref())
-
+	send(eng, "take the kept one", old.Ref())
+	lacksOld("the car that takes a signal of before", old.Ref())
+	send(eng, "end", child)
+	f.reach(journal.RunDone, child, parent.Ref())
 	f.noErr("reset the garage", eng.Reset(f.ctx, parent.Ref(), journal.ResetRequest{From: "car#0"}))
-	f.news.until(t, 20*time.Second, "the car that starts again waits for the key s1", func() bool {
-		return slices.Equal(f.get(child.ID).NeedsKey, []string{"seal:s1"})
-	})
-	f.wait(time.Minute) // past the give-back delay: it is due
+	lacksOld("the car that starts again", child)
+
+	f.wait(time.Minute) // past the give-back delay: they are due
 	hosts(s2, s1)
-	waitsIn(1, child)
+	f.reach(journal.RunDone, old.Ref(), child, parent.Ref()) // the signals the child took are there again
 }
 
 // sealedUnder is the id of the seal key that a payload names.

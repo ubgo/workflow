@@ -194,7 +194,8 @@ The run is not damaged: put the key back and it works again. The same steps hold
 |---|---|
 | the generations that ended, until the retention deletes them | a page that shows them |
 | a signal that came before the change, until a wait takes it | the flow. Without the key the run waits |
-| the input the run was started with, as long as the run is there | a page that shows it, and a child that starts again because its parent was reset. Without the key that child waits |
+| the input the run was started with, as long as the run is there | a page that shows it |
+| that input, and the signals the run took | a child that starts again because its parent was reset. Without the key that child waits |
 
 So the safe answer is to keep the old key while such a run is there. `Lacked` does not help to decide: it lists the runs that wait for a key now, and not those that will need one later. A `Hash` key never moves. A run needs the one it was started under in every generation.
 

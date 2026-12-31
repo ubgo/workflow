@@ -54,9 +54,9 @@
 //
 //   - the generations that ended, for a page that shows them
 //   - a signal that came before the change, for the wait that takes it
-//   - the input the run was started with, for a page that shows it, and for a
-//     child that starts again because its parent was reset: without the key that
-//     child waits
+//   - the input the run was started with, for a page that shows it
+//   - that input and the signals the run took, for a child that starts again because its
+//     parent was reset: without the key that child waits
 //
 // So keep an old seal key while such a run is there. engine.Engine.Lacked lists the
 // runs that wait for a key now, and not those that will need one later.
