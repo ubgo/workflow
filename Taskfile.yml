@@ -168,15 +168,21 @@ tasks:
     cmds: ['{{.LOCK}} sh bench/run.sh {{.CLI_ARGS}}']
 
   sqlite:drivers:
-    desc: Run the SQLite tests of sqlstore on the oldest modernc.org/sqlite the docs name and on a new one (sqlstore/enginetest pins one older than both, to test the guards)
+    desc: Run the SQLite tests of sqlstore on the driver sqlstore/enginetest pins (its cancelled reads leave old snapshots, which the store guards against), on the oldest modernc.org/sqlite the docs name and on a new one
     dir: sqlstore/enginetest
     cmds:
-      - for: ['v1.46.1', 'v1.64.0']
+      - for: ['v1.39.0', 'v1.46.1', 'v1.64.0']
         cmd: |
           d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
+          export GOWORK=off WFTEST_PG_DSN=
           cp go.mod go.sum "$d"
-          GOWORK=off go get -modfile="$d/go.mod" modernc.org/sqlite@{{.ITEM}}
-          WFTEST_PG_DSN= GOWORK=off go test -mod=mod -modfile="$d/go.mod" -count=1 -timeout 20m -run 'Commit|Cancelled|TestJournal|TestBackendConformance|TestDifferential|TestKillSQLite|TestRenewal' .
+          go get -modfile="$d/go.mod" modernc.org/sqlite@{{.ITEM}}
+          go test -c -mod=mod -modfile="$d/go.mod" -o "$d/tests" .
+          # What was built, not what was asked for: a workspace lifts the version silently.
+          built=$(go version -m "$d/tests" | awk '$2 == "modernc.org/sqlite" { print $3 }')
+          echo "modernc.org/sqlite $built"
+          if [ "$built" != {{.ITEM}} ]; then echo "want {{.ITEM}}"; exit 1; fi
+          "$d/tests" -test.count=1 -test.timeout=20m -test.run='Commit|Cancelled|TestJournal|TestBackendConformance|TestDifferential|TestKillSQLite|TestRenewal'
 
   # bench is its own module outside go.work (it imports River and the
   # database drivers), so vet and test do not reach it.
