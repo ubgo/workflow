@@ -5,85 +5,92 @@ import "time"
 // View is a whole run as a store shows it to people and tools: the run page,
 // an export for the replay gate, undo.
 type View struct {
-	Run           RunID             `json:"run"`
-	Flow          string            `json:"flow"`
-	Key           string            `json:"key,omitempty"`
-	Label         string            `json:"label,omitempty"`
-	Labels        map[string]string `json:"labels,omitempty"`
-	Dry           bool              `json:"dry,omitempty"`
-	Status        RunStatus         `json:"status"`
-	Pin           int               `json:"pin"`
-	Version       int               `json:"version"` // the version the current generation started on
-	PrevPin       int               `json:"prevPin,omitempty"`
-	Instance      string            `json:"instance"`
-	FirstInstance string            `json:"firstInstance"`
-	Generation    int               `json:"generation"`
-	Attempt       int               `json:"attempt"`
-	Attempts      []AttemptEnd      `json:"attempts,omitempty"`
-	KeyHash       string            `json:"keyHash,omitempty"`
-	Tick          time.Time         `json:"tick,omitzero"`
-	StartInput    []byte            `json:"startInput,omitempty"`
-	StartFP       string            `json:"startFP,omitempty"` // its fingerprint
-	Input         []byte            `json:"input,omitempty"`   // the current generation's
-	InputCodec    string            `json:"inputCodec,omitempty"`
-	Writer        string            `json:"writer,omitempty"`
-	Output        []byte            `json:"output,omitempty"`
-	OutputCodec   string            `json:"outputCodec,omitempty"`
-	Err           *SavedError       `json:"err,omitempty"`
-	Anchor        string            `json:"anchor,omitempty"`
-	DueAt         time.Time         `json:"dueAt,omitzero"`
-	NeedsKey      []string          `json:"needsKey,omitempty"` // see Settlement
-	Waits         []Waiting         `json:"waits,omitempty"`
-	Progress      []byte            `json:"progress,omitempty"`
-	Created       time.Time         `json:"created,omitzero"`
-	Ended         time.Time         `json:"ended,omitzero"`
-	LastPass      time.Time         `json:"lastPass,omitzero"` // when its last pass ended: it did nothing since
-	CancelAsked   bool              `json:"cancelAsked,omitempty"`
-	Accepted      map[RunID]string  `json:"accepted,omitempty"`   // see RunState
-	TimeoutFrom   time.Time         `json:"timeoutFrom,omitzero"` // what a whole-run timeout counts from
-	BodyTries     int               `json:"bodyTries,omitempty"`
-	BodyDefinite  bool              `json:"bodyDefinite,omitempty"` // the body's last try failed with a definite no
-	BodyErrs      []SavedError      `json:"bodyErrs,omitempty"`
-	Declines      map[string]int    `json:"declines,omitempty"`
-	BodyKey       string            `json:"bodyKey,omitempty"` // the body of the current attempt, as in a Stretch
-	BodyEnd       BodyEnd           `json:"bodyEnd,omitempty"`
-	BodyKeyed     bool              `json:"bodyKeyed,omitempty"`
-	Parent        *Parent           `json:"parent,omitempty"`
-	LetGo         bool              `json:"letGo,omitempty"` // the generation above that names it was pruned: see RunState
-	Children      []ChildLink       `json:"children,omitempty"`
-	Records       []Record          `json:"records"`          // the current attempt's, and the kept signals
-	Inputs        map[string][]byte `json:"inputs,omitempty"` // the current records' inputs, by key
-	Past          []Stretch         `json:"past,omitempty"`   // ended attempts and generations, oldest first
-	Page          []Record          `json:"page,omitempty"`   // events the library wrote on the run's page
+	Run           RunID             `json:"run"`                // the run's id
+	Flow          string            `json:"flow"`               // the name of its flow
+	Key           string            `json:"key,omitempty"`      // the run's key, "" when it has none
+	Label         string            `json:"label,omitempty"`    // a rehearsal's name: the run id its caller asked for
+	Labels        map[string]string `json:"labels,omitempty"`   // the run's labels
+	Dry           bool              `json:"dry,omitempty"`      // a rehearsal (DryRun), never the same run as a real one
+	Status        RunStatus         `json:"status"`             // where the run is
+	Pin           int               `json:"pin"`                // the version whose body runs it; an operator may move it
+	Version       int               `json:"version"`            // the version the current generation started on
+	PrevPin       int               `json:"prevPin,omitempty"`  // the pin of the generation before, 0 in the first
+	Instance      string            `json:"instance"`           // the current generation's instance id
+	FirstInstance string            `json:"firstInstance"`      // the first generation's instance id
+	Generation    int               `json:"generation"`         // from 1; each ContinueAsNew starts the next
+	Attempt       int               `json:"attempt"`            // from 1; each reset starts the next, over all generations
+	Attempts      []AttemptEnd      `json:"attempts,omitempty"` // the attempts that resets ended, oldest first
+	KeyHash       string            `json:"keyHash,omitempty"`  // the hash scheme of every key and fingerprint the run makes
+	// Tick is the planned time of the schedule that started the run, zero for
+	// any other run. A Store does not know it: engine/history fills it in.
+	Tick        time.Time `json:"tick,omitzero"`
+	StartInput  []byte    `json:"startInput,omitempty"`  // the input the run was created with, through the codec of that time
+	StartFP     string    `json:"startFP,omitempty"`     // the fingerprint of the plain start input
+	Input       []byte    `json:"input,omitempty"`       // the current generation's input, through InputCodec
+	InputCodec  string    `json:"inputCodec,omitempty"`  // the name of the codec that wrote Input
+	Writer      string    `json:"writer,omitempty"`      // the version and Go type that wrote Input
+	Output      []byte    `json:"output,omitempty"`      // done: the result, through OutputCodec
+	OutputCodec string    `json:"outputCodec,omitempty"` // the name of the codec that wrote Output
+	// Err is why the run failed or changed. A cancelled one may keep the error of
+	// its last pass.
+	Err    *SavedError `json:"err,omitempty"`
+	Anchor string      `json:"anchor,omitempty"` // failed: the key of the call a reset starts from by default, "" for none
+	// DueAt is, of a queued run, when its next pass may begin; of a waiting one,
+	// when it is due at the latest, zero when only a signal makes it due.
+	DueAt        time.Time         `json:"dueAt,omitzero"`
+	NeedsKey     []string          `json:"needsKey,omitempty"`     // see Settlement
+	Waits        []Waiting         `json:"waits,omitempty"`        // waiting: what the last pass parked on
+	Progress     []byte            `json:"progress,omitempty"`     // the last value the flow published for people, through the codec
+	Created      time.Time         `json:"created,omitzero"`       // when the run was created
+	Ended        time.Time         `json:"ended,omitzero"`         // when it was done or cancelled
+	LastPass     time.Time         `json:"lastPass,omitzero"`      // when its last pass ended: it did nothing since
+	CancelAsked  bool              `json:"cancelAsked,omitempty"`  // running, and asked to stop
+	Accepted     map[RunID]string  `json:"accepted,omitempty"`     // what an operator said to make again: see RunState
+	TimeoutFrom  time.Time         `json:"timeoutFrom,omitzero"`   // what a whole-run timeout counts from
+	BodyTries    int               `json:"bodyTries,omitempty"`    // a plain job: the tries that ended, without the snoozes
+	BodyDefinite bool              `json:"bodyDefinite,omitempty"` // the body's last try failed with a definite no
+	BodyErrs     []SavedError      `json:"bodyErrs,omitempty"`     // the errors of a plain job's tries that another try followed, the oldest first
+	Declines     map[string]int    `json:"declines,omitempty"`     // how often a key was raised, by the identity of a request, a child or a body
+	BodyKey      string            `json:"bodyKey,omitempty"`      // the body of the current attempt, as in a Stretch
+	BodyEnd      BodyEnd           `json:"bodyEnd,omitempty"`      // how that body ended, or that nobody knows yet
+	BodyKeyed    bool              `json:"bodyKeyed,omitempty"`    // every try of it that may have acted read its key
+	Parent       *Parent           `json:"parent,omitempty"`       // the call that started the run, nil when none did
+	LetGo        bool              `json:"letGo,omitempty"`        // the generation above that names it was pruned: see RunState
+	Children     []ChildLink       `json:"children,omitempty"`     // the children of the current calls
+	Records      []Record          `json:"records"`                // the current attempt's, and the kept signals
+	Inputs       map[string][]byte `json:"inputs,omitempty"`       // the current records' inputs, by key
+	Past         []Stretch         `json:"past,omitempty"`         // ended attempts and generations, oldest first
+	Page         []Record          `json:"page,omitempty"`         // events the library wrote on the run's page
 }
 
 // AttemptEnd is an attempt a reset ended.
 type AttemptEnd struct {
-	N      int       `json:"n"`
-	From   string    `json:"from"`
-	Status RunStatus `json:"status"` // the run's status when it was reset
-	Ended  time.Time `json:"ended,omitzero"`
+	N      int       `json:"n"`              // which attempt, from 1
+	From   string    `json:"from"`           // where the reset started: a call's key, FromStart or FromBody
+	Status RunStatus `json:"status"`         // the run's status when it was reset
+	Ended  time.Time `json:"ended,omitzero"` // when the reset ended it
 }
 
 // Stretch is what one attempt left behind in one generation: records a reset
 // or a ContinueAsNew moved out of the current ones. A pass never reads it.
 type Stretch struct {
-	Instance   string      `json:"instance"`
-	Generation int         `json:"generation"`
-	Attempt    int         `json:"attempt"`
-	Records    []Record    `json:"records"`
-	Children   []ChildLink `json:"children,omitempty"`
+	Instance   string      `json:"instance"`           // the generation's instance id
+	Generation int         `json:"generation"`         // which generation, from 1
+	Attempt    int         `json:"attempt"`            // which attempt, from 1
+	Records    []Record    `json:"records"`            // what moved out of the current calls and signals, in Seq order
+	Children   []ChildLink `json:"children,omitempty"` // the children its calls started
 	// Continued: a ContinueAsNew ended it, and the run has not started again
 	// from its first generation since.
 	Continued bool `json:"continued,omitempty"`
-	// The body that ran in it: its key ("" when no worker began it), how it
-	// ended, whether each try of it that may have acted read the key, so that a
-	// later no under it settles them, and whether it saved a call that runs or
-	// waits. A body that saved none did its work, if any, in no record (Trace).
-	BodyKey   string  `json:"bodyKey,omitempty"`
-	BodyEnd   BodyEnd `json:"bodyEnd,omitempty"`
-	BodyKeyed bool    `json:"bodyKeyed,omitempty"`
-	Called    bool    `json:"called,omitempty"`
+	// BodyKey is the key of the body that ran in it, "" when no worker began it.
+	BodyKey string  `json:"bodyKey,omitempty"`
+	BodyEnd BodyEnd `json:"bodyEnd,omitempty"` // how that body ended
+	// BodyKeyed: each try of the body that may have acted read the key, so a
+	// later no under it settles them.
+	BodyKeyed bool `json:"bodyKeyed,omitempty"`
+	// Called: the body saved a call that runs or waits. One that saved none did
+	// its work, if any, in no record (Trace).
+	Called bool `json:"called,omitempty"`
 	// Declines are the counts, above 0, its requests ran under.
 	Declines map[string]int `json:"declines,omitempty"`
 	// Pruned is all that is left of a generation whose Records and Children
@@ -94,10 +101,10 @@ type Stretch struct {
 
 // ChildLink is a child run a Call or Spawn record started.
 type ChildLink struct {
-	Run      RunID  `json:"run"`
-	Record   string `json:"record"`   // the key of the Call or Spawn
-	Identity string `json:"identity"` // the child's identity
-	Detached bool   `json:"detached,omitempty"`
+	Run      RunID  `json:"run"`                // the child
+	Record   string `json:"record"`             // the key of the Call or Spawn
+	Identity string `json:"identity"`           // the child's key without a decline suffix
+	Detached bool   `json:"detached,omitempty"` // a cancel or the end of the parent leaves it alone
 }
 
 // calls are the calls of the current attempt, without the kept signals.
