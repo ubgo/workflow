@@ -29,7 +29,9 @@ type Option func(*Outbox) error
 
 // WithClock makes the outbox and its relays take the time from c, in place of the
 // database and of the process. It is for tests that move the time by hand
-// (clock.Fake). Every process that shares the table must then share c.
+// (clock.Fake). Every process that shares the table must then share c. A
+// trigger (ChangeTrigger) does not see c: its entries are due at the time of the database,
+// so a relay takes them once c is past it.
 func WithClock(c clock.Clock) Option {
 	return func(o *Outbox) error {
 		if c == nil {

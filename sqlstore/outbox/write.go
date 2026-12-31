@@ -61,12 +61,13 @@ func insertSQL(now string) string {
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ` + now + `, 0, ` + now + `)`
 }
 
-// Write keeps a start of fl with input in, in the app's transaction tx, and returns the
-// entry's ID. tx must be open on the database of the outbox; when it does not commit,
-// there is no entry and no run. What could never start is refused here: an input the
-// flow could not read, a key, a queue or a label no start may have (workflow.ErrMisuse).
-// What only the host knows, such as whether it has queues, shows when the entry is
-// relayed. After any error of the database, roll tx back.
+// Write keeps a start of fl with input in, in the app's transaction tx, and returns
+// the entry's ID. tx must be open on the database of the outbox; when it does not
+// commit, there is no entry and no run. What could never start is refused here, with the
+// error of Start: an input that holds a marked secret (workflow.ErrSecret), one with text
+// that is not UTF-8, a key, a queue or a label no start may have (workflow.ErrMisuse), and
+// an input the flow could not read. What only the host knows, such as whether it has
+// queues, shows when the entry is relayed. After any error of the database, roll tx back.
 func Write[In, Out any](ctx context.Context, o *Outbox, tx *sql.Tx, fl workflow.Flow[In, Out], in In, opts ...WriteOption) (string, error) {
 	if o == nil || tx == nil {
 		return "", fmt.Errorf("%w: outbox.Write needs an outbox and a transaction", ErrInvalid)
@@ -77,13 +78,6 @@ func Write[In, Out any](ctx context.Context, o *Outbox, tx *sql.Tx, fl workflow.
 	var s start
 	for _, opt := range opts {
 		opt(&s)
-	}
-	input, err := json.Marshal(in)
-	if err != nil {
-		return "", fmt.Errorf("outbox: encode the input of %s: %w", fl.Name(), err)
-	}
-	if err := fl.CheckInput(input); err != nil {
-		return "", err
 	}
 	if err := o.fits(s); err != nil {
 		return "", err
@@ -99,13 +93,13 @@ func Write[In, Out any](ctx context.Context, o *Outbox, tx *sql.Tx, fl workflow.
 	if err != nil {
 		return "", err
 	}
-	e := entry{id: id, flow: fl.Name(), input: input, key: s.key, priority: int64(s.priority), queue: s.queue, labels: string(labels)}
-	if err := e.startable(Target(fl)); err != nil {
+	e := entry{id: id, flow: fl.Name(), key: s.key, priority: int64(s.priority), queue: s.queue, labels: string(labels)}
+	if e.input, err = startInput(fl, in, &e); err != nil {
 		return "", fmt.Errorf("outbox: write a start of %s: %w", fl.Name(), err)
 	}
 	now, nowArgs := o.nowSQL() // due now and written now, by the database's clock (or WithClock's)
 	args := slices.Concat([]any{
-		id, fl.Name(), fl.Version(), input,
+		id, fl.Name(), fl.Version(), e.input,
 		s.key, dbx.BoolInt(s.keepKey), dbx.Nanos(s.at), s.queue, s.priority, string(labels),
 		statusPending,
 	}, nowArgs, nowArgs)
@@ -114,6 +108,33 @@ func Write[In, Out any](ctx context.Context, o *Outbox, tx *sql.Tx, fl workflow.
 		return "", fmt.Errorf("outbox: write: %w", err)
 	}
 	return id, nil
+}
+
+// startInput is the input as Start gives it to a host, with e's options: the value
+// itself goes through every check of Start. Its JSON would not do, since a secret in an
+// interface and a bad byte of text no longer show in it. It starts nothing.
+func startInput[In, Out any](fl workflow.Flow[In, Out], in In, e *entry) ([]byte, error) {
+	opts, err := e.startOptions()
+	if err != nil {
+		return nil, err
+	}
+	var h keepHost
+	if _, err := fl.Start(context.Background(), &h, in, opts...); err != nil {
+		return nil, err
+	}
+	return h.input, fl.CheckInput(h.input)
+}
+
+// keepHost takes a start, keeps its input and does nothing else. Start asks its host
+// for nothing but Start.
+type keepHost struct {
+	workflow.Host
+	input []byte
+}
+
+func (h *keepHost) Start(_ context.Context, req workflow.StartRequest) (workflow.RunRef, error) {
+	h.input = req.Input
+	return workflow.RunRef{}, nil
 }
 
 // maxKey is how many characters Postgres takes of a key.

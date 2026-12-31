@@ -1,7 +1,6 @@
 package outbox
 
 import (
-	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -100,22 +99,4 @@ func (e *entry) startOptions() ([]workflow.StartOption, error) {
 		opts = append(opts, workflow.Labels(labels))
 	}
 	return opts, err
-}
-
-// startable reports what a relay would hear from Start itself, whatever its host: a
-// key that no run may have. It starts nothing.
-func (e *entry) startable(r Route) error {
-	opts, err := e.startOptions()
-	if err != nil {
-		return err
-	}
-	_, err = r.start(context.Background(), noHost{}, e.input, opts)
-	return err
-}
-
-// noHost takes every start and does nothing. Start asks its host for nothing else.
-type noHost struct{ workflow.Host }
-
-func (noHost) Start(context.Context, workflow.StartRequest) (workflow.RunRef, error) {
-	return workflow.RunRef{}, nil
 }

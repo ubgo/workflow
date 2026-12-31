@@ -224,14 +224,16 @@ func (o *Outbox) checkTrigger(spec *TriggerSpec) error {
 const insertColumns = "id, flow, version, input, run_key, keep_key, run_at, queue, priority, labels, " +
 	"status, attempts, due, lease_until, created_at"
 
-// triggerInsert is the INSERT a trigger runs. id, input, key and now are SQL: a new
-// entry ID, the input as JSON, the run's key or NULL, and the time in Unix nanoseconds.
-// The entry is due at 0, so at once.
-func (o *Outbox) triggerInsert(spec TriggerSpec, id, input, key, now string) string {
+// triggerInsert is the INSERT a trigger runs. id, input and key are SQL: a new
+// entry ID, the input as JSON, and the run's key or NULL.
+// The entry is due from now on, as one of Write is, so a relay takes both in the order
+// they were written.
+func (o *Outbox) triggerInsert(spec TriggerSpec, id, input, key string) string {
+	now := o.base.NowNanos() // as a relay reads it, so no entry is due a moment later
 	return "INSERT INTO " + o.base.Name(tableStem) + " (" + insertColumns + ") VALUES (" +
 		id + ", '" + spec.Flow + "', 0, " + input + ", " +
 		key + ", 1, 0, '', " + strconv.Itoa(spec.Priority) + ", '{}', " +
-		"'" + statusPending + "', 0, 0, 0, " + now + ")"
+		"'" + statusPending + "', 0, " + now + ", 0, " + now + ")"
 }
 
 // jsonPairs are the arguments of the function that builds the JSON of the input: each
@@ -262,8 +264,7 @@ func (o *Outbox) pgTrigger(spec TriggerSpec) TriggerSQL {
 		key = "NULLIF(r." + o.base.Dialect.QuoteIdent(spec.KeyColumn) + "::text, '')"
 	}
 	input := "convert_to(json_build_object(" + o.jsonPairs(spec, "r", "lower(TG_OP)") + ")::text, 'UTF8')"
-	insert := o.triggerInsert(spec, "'obx_' || replace(gen_random_uuid()::text, '-', '')", input, key,
-		"(extract(epoch from clock_timestamp()) * 1000000000)::bigint")
+	insert := o.triggerInsert(spec, "'obx_' || replace(gen_random_uuid()::text, '-', '')", input, key)
 	body := "CREATE OR REPLACE FUNCTION " + fn + "() RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $ubgo_outbox$\n" +
 		"DECLARE r record;\nBEGIN\n" +
 		"\tIF TG_OP = 'DELETE' THEN r := OLD; ELSE r := NEW; END IF;\n" +
@@ -306,8 +307,7 @@ func (o *Outbox) sqliteTrigger(spec TriggerSpec) TriggerSQL {
 			key = "NULLIF(CAST(" + row + "." + o.base.Dialect.QuoteIdent(spec.KeyColumn) + " AS TEXT), '')"
 		}
 		input := "json_object(" + o.jsonPairs(spec, row, "'"+strings.ToLower(string(op))+"'") + ")"
-		insert := o.triggerInsert(spec, "'obx_' || lower(hex(randomblob(16)))", input, key,
-			"CAST((julianday('now') - 2440587.5) * 86400000000000 AS INTEGER)")
+		insert := o.triggerInsert(spec, "'obx_' || lower(hex(randomblob(16)))", input, key)
 		out.Create = append(out.Create,
 			"CREATE TRIGGER "+trigger(op)+" AFTER "+string(op)+" ON "+table+" FOR EACH ROW BEGIN "+insert+"; END")
 	}

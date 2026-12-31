@@ -2,6 +2,7 @@ package outboxtest
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"testing"
 
@@ -175,6 +176,78 @@ func TestATriggerFiresForAnyWriter(t *testing.T) {
 		}
 		if n, err := relay.Flush(r.ctx); err != nil || n != 2 || r.pending(t) != 0 {
 			t.Fatalf("flush: %d, %v, %d entries left; want both rows started", n, err, r.pending(t))
+		}
+	})
+}
+
+// startOrder is a host that keeps in which order it was asked for starts.
+type startOrder struct {
+	workflow.Host
+	inputs []string
+}
+
+func (h *startOrder) Start(ctx context.Context, req workflow.StartRequest) (workflow.RunRef, error) {
+	h.inputs = append(h.inputs, string(req.Input))
+	return h.Host.Start(ctx, req)
+}
+
+// TestATriggersEntryWaitsItsTurn: entries of Write and of a trigger are relayed in the
+// order they were written.
+func TestATriggersEntryWaitsItsTurn(t *testing.T) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
+		r := newRig(t, e)
+		tbl := "clients"
+		var opts []outbox.Option
+		if e.Name == "postgres" {
+			tbl = r.loc + "clients"
+			opts = append(opts, outbox.WithTablePrefix(r.loc))
+		}
+		trg, err := outbox.ChangeTrigger(e.Dialect(), outbox.TriggerSpec{Table: tbl, Ops: []outbox.ChangeOp{outbox.OnInsert}, Flow: changes.Name(),
+			Columns: []string{"id", "email"}}, opts...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tx, err := r.st.DB().BeginTx(r.ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		exec := func(q string) {
+			if _, err := tx.ExecContext(r.ctx, q); err != nil {
+				t.Fatalf("%v\n%s", err, q)
+			}
+		}
+		exec("CREATE TABLE " + tbl + " (id INTEGER PRIMARY KEY, email TEXT NOT NULL)")
+		for _, q := range trg.Create {
+			exec(q)
+		}
+		var want []string
+		for i := 0; i < 6; i += 2 {
+			if _, err := outbox.Write(r.ctx, r.ob, tx, changes, account{ID: i, Email: "w"}); err != nil {
+				t.Fatal(err)
+			}
+			exec(fmt.Sprintf("INSERT INTO %s (id, email) VALUES (%d, 't')", tbl, i+1))
+			want = append(want, fmt.Sprintf(`{"Email":"w","ID":%d,"Op":""}`, i), fmt.Sprintf(`{"Email":"t","ID":%d,"Op":""}`, i+1))
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		if e.Name == "postgres" {
+			t.Cleanup(func() {
+				for _, q := range trg.Drop {
+					if _, err := r.st.DB().ExecContext(r.ctx, q); err != nil {
+						t.Error(err)
+					}
+				}
+			})
+		}
+		host := &startOrder{Host: r.eng}
+		relay, err := r.ob.NewRelay(host, []outbox.Route{outbox.Target(changes)}, outbox.WithBatchSize(1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, err := relay.Flush(r.ctx); err != nil || n != len(want) || !slices.Equal(host.inputs, want) {
+			t.Errorf("relayed %d, %v, in the order\n%v, want\n%v", n, err, host.inputs, want)
 		}
 	})
 }

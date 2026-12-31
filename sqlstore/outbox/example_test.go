@@ -133,29 +133,35 @@ func ExampleOutbox_NewRelay() {
 	}
 }
 
-// Every dead entry of a flow is sent again, once what made it fail is mended.
+// Every dead entry of a flow is sent again once, after what made it fail is mended. The
+// list is read to its end first: an entry that fails again meanwhile is dead again, and
+// a loop until none is left would never end.
 func ExampleOutbox_Requeue() {
 	ob, err := outbox.New(db, pg.Dialect{})
 	if err != nil {
 		log.Fatal(err)
 	}
+	var dead []outbox.DeadEntry
+	q := outbox.DeadQuery{Flow: ship.Name()}
 	for {
-		page, err := ob.ListDead(ctx, outbox.DeadQuery{Flow: ship.Name()})
+		page, err := ob.ListDead(ctx, q)
 		if err != nil {
 			log.Fatal(err)
 		}
 		if len(page) == 0 {
-			return
+			break
 		}
-		for _, e := range page {
-			fmt.Println(e.ID, e.LastErr)
-			err := ob.Requeue(ctx, e.ID)
-			if errors.Is(err, workflow.ErrNotFound) {
-				continue // somebody else has sent it again
-			}
-			if err != nil {
-				log.Fatal(err)
-			}
+		dead = append(dead, page...)
+		q.After = page[len(page)-1].ID
+	}
+	for _, e := range dead {
+		fmt.Println(e.ID, e.LastErr)
+		err := ob.Requeue(ctx, e.ID)
+		if errors.Is(err, workflow.ErrNotFound) {
+			continue // somebody else has sent it again
+		}
+		if err != nil {
+			log.Fatal(err)
 		}
 	}
 }
