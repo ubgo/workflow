@@ -186,6 +186,46 @@ func TestADeadEndPassesOverARestartedChild(t *testing.T) {
 	})
 }
 
+// TestARunStartedAgainIsNotHeldDown (Postgres): between the walk that finds the
+// family of a dead run and the write that holds down the runs between, another call
+// starts one of them again. The dead run ends, and that one is left to its new
+// parent: a claim may take it.
+func TestARunStartedAgainIsNotHeldDown(t *testing.T) {
+	e := enginetest.PostgresOnly(t)
+	for range 3 { // a machine that is slow here lets the hold give up its wait, which proves nothing
+		r := newDeadRig(t, e)
+		top, mid, _ := r.between(250)
+		var state []byte
+		runs, db := r.loc+"runs", r.s.DB()
+		if err := db.QueryRowContext(r.ctx, "SELECT state FROM "+runs+" WHERE id = $1", string(mid)).Scan(&state); err != nil {
+			t.Fatal(err)
+		}
+		r.die(top.Row.ID)
+		tx, err := db.BeginTx(r.ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		again := strings.Replace(string(state), "/c#0", "/x#0", 1)
+		if _, err := tx.ExecContext(r.ctx, "UPDATE "+runs+" SET state = $1 WHERE id = $2", []byte(again), string(mid)); err != nil {
+			t.Fatal(err)
+		}
+		end := overOrWaits(t, r.ctx, db, r.loc, func() error {
+			_, _, err := r.be.Claim(r.ctx, claimBy("n2", time.Minute, 0, "else"))
+			return err
+		})
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		end()
+		for i := 0; i < 20 && r.status(top.Row.ID) != journal.RunCancelled; i++ { // a claim ends what its time allows
+			r.other(0)
+		}
+		if s, left := r.status(top.Row.ID), r.countRuns("id = '"+string(mid)+"' AND status = 'waiting' AND dead_at IS NULL"); s != journal.RunCancelled || left != 1 {
+			t.Fatalf("the dead run is %s, the one started again is free: %v; want cancelled, and true", s, left == 1)
+		}
+	}
+}
+
 // TestADeadEndNeedsNoRoomForWork (Postgres): work fills its part
 // of the pool. The end of a large family uses the claims' reserve throughout.
 func TestADeadEndNeedsNoRoomForWork(t *testing.T) {

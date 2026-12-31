@@ -274,7 +274,9 @@ func (f *deadFamily) passEnded(x *sqlTx, id journal.RunID, locked map[string]boo
 // holdDown keeps claims from the runs between the dead one and those cancelled before
 // them: one whose children are cancelled is due, and would go on with code that a
 // cancel from above never lets run. It goes from the top down, so none is taken below
-// one that is held. A run a worker has is passed over: it is only asked to stop.
+// one that is held. A run a worker has is passed over: it is only asked to stop. So is
+// one that another call started since the walk: this end does not cancel it, and
+// nobody else would let it go again.
 func (f *deadFamily) holdDown(ctx context.Context, t *deadTree) error {
 	s := f.b.s
 	for d := 1; d < len(t.byDepth); d++ {
@@ -289,10 +291,14 @@ func (f *deadFamily) holdDown(ctx context.Context, t *deadTree) error {
 				if dead, err := f.dead(x); err != nil || !dead {
 					return err
 				}
-				_, err := x.exec(`UPDATE {runs}
+				ours, err := t.stillOurs(x, part)
+				if err != nil || len(ours) == 0 {
+					return err
+				}
+				_, err = x.exec(`UPDATE {runs}
 	SET dead_at = ?, claim_at = NULL, wake_at = NULL
-	WHERE id IN (`+marks(len(part))+`) AND status NOT IN `+runningOrEndedStatuses+` AND pruned = 0`,
-					append([]any{int64(heldDown)}, stringArgs(part)...)...)
+	WHERE id IN (`+marks(len(ours))+`) AND status NOT IN `+runningOrEndedStatuses+` AND pruned = 0`,
+					append([]any{int64(heldDown)}, stringArgs(ours)...)...)
 				return err
 			})
 			if err != nil {
@@ -301,6 +307,21 @@ func (f *deadFamily) holdDown(ctx context.Context, t *deadTree) error {
 		}
 	}
 	return nil
+}
+
+// stillOurs are those of the locked runs whose current attempt is of the call by
+// which the walk found them.
+func (t *deadTree) stillOurs(x *sqlTx, ids []string) (ours []string, err error) {
+	for _, id := range ids {
+		st, err := x.Run(journal.RunID(id))
+		if err != nil {
+			return nil, err
+		}
+		if st != nil && t.startedBy[id].started(st) {
+			ours = append(ours, id)
+		}
+	}
+	return ours, nil
 }
 
 // dead reports whether the family's run is still one a claim ends.
