@@ -22,6 +22,7 @@ type Future[T any] struct {
 	ended   bool // done is closed or about to be (p.mu held)
 	getters int  // goroutines blocked in Get (p.mu held)
 	unwound bool // the branch parked or stopped: it has no result in this pass
+	got     bool // Get was asked for the result (p.mu held)
 	v       T
 	err     error
 }
@@ -32,6 +33,10 @@ type Future[T any] struct {
 // work that waits is a child run. A retry backoff unwinds its own branch only.
 // An id used inside a branch is unique in the generation. Go saves no record
 // of its own: the calls inside it are the history.
+//
+// Call Get on every Future. The run waits for its branches, but an error that no
+// Get returned changes nothing: the run ends as the body says, done for example,
+// although a call in the branch failed. An engine logs a warning then.
 func Go[T any](ctx Ctx, fn func(ctx Ctx) (T, error)) *Future[T] {
 	u := &Future[T]{done: make(chan struct{})}
 	fail := func(err error) *Future[T] {
@@ -96,6 +101,11 @@ func (u *Future[T]) run(ctx Ctx, sc *scope, fn func(Ctx) (T, error)) {
 	}()
 	u.v, u.err = fn(ctx)
 	returned = true
+	if u.err != nil {
+		p.mu.Lock()
+		p.crew.failed = append(p.crew.failed, branchError{u.err, &u.got})
+		p.mu.Unlock()
+	}
 }
 
 // Get waits for the branch. If the branch parked or the pass is stopping, Get
@@ -115,6 +125,7 @@ func (u *Future[T]) Get(ctx Ctx) (T, error) {
 	if p := u.p; p != nil {
 		p.crew.runBranches()
 		p.mu.Lock()
+		u.got = true
 		if !u.ended { // the caller can reach no record while it waits
 			u.getters++
 			p.crew.leave(0)
@@ -202,6 +213,27 @@ type crew struct {
 	moved     time.Time      // when a goroutine last made or finished a call
 	abandoned bool           // branches were left blocked on plain Go after the body parked
 	queue     []func()       // branches held back, when they run one at a time
+	failed    []branchError  // the branches that returned an error
+}
+
+// branchError is the error a branch returned, and whether Get was asked for it.
+type branchError struct {
+	err error
+	got *bool
+}
+
+// unread (p.mu held) is the errors of branches that no Get was asked for, as
+// they are saved.
+func (c *crew) unread() []*journal.SavedError {
+	var out []*journal.SavedError
+	for _, b := range c.failed {
+		if *b.got {
+			continue
+		}
+		saved, _ := c.p.saveAny(b.err, "in the error of a Go branch")
+		out = append(out, saved)
+	}
+	return out
 }
 
 // newCrew is the crew of a pass whose body is about to start: its goroutine

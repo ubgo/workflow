@@ -114,7 +114,7 @@ func (e *ending) decide(end bodyEnd) journal.PassResult {
 		if err := p.checkAllOwedMade(); err != nil {
 			return e.endedAs(out, journal.PassChanged, err)
 		}
-		out.End, out.Continue = journal.PassContinued, e.next
+		out.End, out.Continue, out.Unread = journal.PassContinued, e.next, p.crew.unread()
 		return out
 	case end.err != nil && p.flowCall == "":
 		return e.jobFailed(out, end.err)
@@ -185,7 +185,7 @@ func (e *ending) returned(out journal.PassResult, plain []byte) journal.PassResu
 		}
 		return e.endedAs(out, journal.PassFailed, err)
 	}
-	out.End = journal.PassDone
+	out.End, out.Unread = journal.PassDone, p.crew.unread()
 	out.Output = b
 	out.Codec = p.codec.Name()
 	out.Writer = p.writer

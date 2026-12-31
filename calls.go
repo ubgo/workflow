@@ -85,13 +85,18 @@ func (o RetryOption) callOpt(s *callSettings)   { s.retry = &o.p }
 // TimeoutOption is what Timeout returns.
 type TimeoutOption struct{ d time.Duration }
 
-// Timeout gives up after d; 0 means never. On Do and Run it bounds each try:
-// at d the try fails with ErrTimeout even when the action ignores its context,
-// and then a retry may run beside it. That bound is real time, also in a test
-// with a clock of its own: a fake clock cannot stop an outside call. On Call it ends the call and cancels the
-// child. On Wait it ends the wait. On Define it bounds the whole run, every
-// generation of it, and ends it cancelled.
-func Timeout(d time.Duration) TimeoutOption { return TimeoutOption{max(d, 0)} }
+// Timeout gives up after d. 0 means never. Below 0 the time is already over, as
+// for a deadline that passed before a late run reached the call: that fails at
+// once with ErrTimeout, with no retry, and nothing is called or started.
+//
+// On Do and Run it bounds each try: at d the try fails with ErrTimeout even when
+// the action ignores its context, and then a retry may run beside it. That bound
+// is real time, also in a test with a clock of its own: a fake clock cannot stop
+// an outside call. On Call it ends the call and cancels the child, unless the
+// child is detached. On Wait it ends the wait; a signal kept before then still
+// decides it. On Define it bounds the whole run, every generation of it, and ends
+// it cancelled; there a time below 0 is refused with ErrMisuse.
+func Timeout(d time.Duration) TimeoutOption { return TimeoutOption{d} }
 
 func (o TimeoutOption) defineOpt(s *flowSettings) { s.timeout = o.d }
 func (o TimeoutOption) callOpt(s *callSettings)   { s.timeout = o.d }
@@ -305,6 +310,17 @@ func execute[T any](ctx Ctx, w work[T]) (T, error) {
 		}
 		r.Input = r.Canon
 	}
+	if w.timeout < 0 {
+		now, err := p.clock()
+		if err != nil {
+			return zero, err
+		}
+		if r.Tries++; r.Started.IsZero() {
+			r.Started = now
+		}
+		late := p.save(fmt.Errorf("%w: the time for it was over %v before it was reached", ErrTimeout, -w.timeout))
+		return zero, p.failSaved(r, late, !m.found) // never sent, unless an earlier pass did
+	}
 	return try(ctx, m.sc, r, w)
 }
 
@@ -317,7 +333,8 @@ type eventFunc func(*eventSettings)
 
 func (f eventFunc) eventOpt(s *eventSettings) { f(s) }
 
-// Attrs adds attributes to an Event.
+// Attrs adds attributes to an Event. An error and a duration are saved as their
+// text, any other value as JSON.
 func Attrs(attrs ...slog.Attr) EventOption {
 	return eventFunc(func(s *eventSettings) { s.attrs = append(s.attrs, attrs...) })
 }
@@ -374,8 +391,24 @@ func attrMap(attrs []slog.Attr) map[string]any {
 		if v := a.Value.Resolve(); v.Kind() == slog.KindGroup {
 			m[a.Key] = attrMap(v.Group())
 		} else {
-			m[a.Key] = v.Any()
+			m[a.Key] = attrValue(v)
 		}
 	}
 	return m
+}
+
+// attrValue is an attribute as its event keeps it. JSON writes most errors as {}
+// and a duration as a bare number, so these two are kept as their text. An error
+// of a secret type stays as it is: encoding the event then refuses it.
+func attrValue(v slog.Value) any {
+	x := v.Any()
+	switch t := x.(type) {
+	case time.Duration:
+		return t.String()
+	case error:
+		if refuseSecret(t) == nil {
+			return fmt.Sprint(t) // survives an error whose own method panics
+		}
+	}
+	return x
 }

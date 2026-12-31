@@ -147,14 +147,17 @@ func (c *encrypted) Marshal(ctx context.Context, info workflow.CodecInfo, v any)
 }
 
 // bound is what a payload is sealed to beside its secret: its own header, and
-// the run. A signal sent to a key is sealed before the store decides which run
-// of that key takes it, so a run that has a key is known by it.
+// the run it belongs to: the flow's name, then the run's key. A signal sent to a
+// key is sealed before the store decides which run of that key takes it, so a run
+// is known by its id only when it has no key.
 func bound(head []byte, info workflow.CodecInfo) []byte {
 	who := info.RunKey
 	if who == "" {
 		who = string(info.Run)
 	}
-	return append(bytes.Clone(head), who...)
+	out := append(bytes.Clone(head), info.Flow...)
+	out = append(out, 0) // no name of a flow holds it, so no flow and key read as another pair
+	return append(out, who...)
 }
 
 var errFormat = errors.New("codec: these bytes were not sealed by this codec")

@@ -51,10 +51,10 @@ func TestSealAndOpen(t *testing.T) {
 		}
 		return err
 	}
-	// The same key is the same reader, whichever run has it and wherever the payload went.
-	for _, i := range []workflow.CodecInfo{in, {Run: "r2", RunKey: "order-1"}, {
+	// The same flow and key is the same reader, whichever run has it and wherever the payload went.
+	for _, i := range []workflow.CodecInfo{in, {Run: "r2", RunKey: "order-1", Flow: "f"}, {
 		RunKey:  "order-1",
-		Flow:    "g",
+		Flow:    "f",
 		Key:     "other",
 		Payload: workflow.CodecInfo{}.Payload,
 	}} {
@@ -62,7 +62,12 @@ func TestSealAndOpen(t *testing.T) {
 			t.Errorf("%+v: %v", i, err)
 		}
 	}
-	for name, i := range map[string]workflow.CodecInfo{"another key": {Run: "r1", RunKey: "order-2"}, "no key": {Run: "r1"}} {
+	for name, i := range map[string]workflow.CodecInfo{
+		"another key":                    {Run: "r1", RunKey: "order-2", Flow: "f"},
+		"no key":                         {Run: "r1", Flow: "f"},
+		"another flow":                   {Run: "r1", RunKey: "order-1", Flow: "g"},
+		"a flow and key that read alike": {Run: "r1", RunKey: "rder-1", Flow: "fo"},
+	} {
 		if opens(i, a) == nil {
 			t.Errorf("%s opened it", name)
 		}

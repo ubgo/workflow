@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"flag"
+	"log/slog"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -97,6 +98,10 @@ func (p *pass) run(ctx context.Context) {
 	p.body = bodyState{began: true, unsure: true} // until the pass says otherwise
 	res := p.once(k)
 	p.body = bodyState{began: res.Began, unsure: res.BodyUnsure, keyed: res.BodyKeyed}
+	for _, s := range res.Unread {
+		p.e.logf(slog.LevelWarn, "a Go branch failed and the flow never asked for its error: call Get on its Future",
+			"run", p.id, "flow", p.c.Row.Flow, "call", s.Call, "err", s.Msg)
+	}
 	end = p.settle(ctx, k, res)
 }
 

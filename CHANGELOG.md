@@ -56,6 +56,11 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Fixed
 
+- `Timeout` with a time below 0 waited for ever. It is over at once now, as for `Sleep` and `OnTimeout`: the wait or the call fails with `ErrTimeout`, and nothing is called or started. `Timeout(0)` still means never. On `Define`, and as the window of `Misfire`, a time below 0 is refused with `ErrMisuse`.
+- `errors.Is` in a flow finds `ErrRunEnded`, `ErrSkipped`, `ErrUnknownSignal`, `ErrUnsupported`, `ErrWaiting` and `ErrPinned` in the error of a saved call. Before, a flow that sent a signal to a run that had ended could not tell.
+- `Event` saves an error in its `Attrs` as its text, not as `{}`, and a duration as `1m30s`, not as a number.
+- An engine logs a warning when a `Go` branch failed and the flow never called `Get` on its `Future`. The run ends as before.
+- `codec.Encrypted` binds a payload to the flow's name too, so that it does not open in a run of another flow with the same key.
 - A tick of a schedule whose codec or backend panicked, on an engine with a start interceptor, was taken as fired: no run, and nothing in the log. It is tried again now, as without an interceptor.
 - After a reset, a `Spawn` whose last input alone could not be read by its flow had already started the other children before the parent stopped as `changed`. Now none starts, as without a reset.
 - A pass that starts a big group and finds that another worker has its run says so in the log. It did so only when its own lease ran out.

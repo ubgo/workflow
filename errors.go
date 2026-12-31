@@ -35,8 +35,6 @@ var (
 	ErrRunEnded = journal.ErrRunEnded
 	// ErrPinned: the run was started by another version of the flow, which this
 	// body does not serve: serve it with UpgradeFrom, or keep the old body.
-	// It has no built-in code: a flow recognises it in a saved error only when the
-	// host registers one.
 	ErrPinned = journal.ErrPinned
 	// ErrExists: a run with this key exists. Start returns it with that run's
 	// handle.
@@ -78,7 +76,8 @@ const (
 var builtin = map[string]error{
 	codePermanent: errPermanent, "timeout": ErrTimeout, "exists": ErrExists, "keyconflict": ErrKeyConflict, "nodryrun": ErrNoDryRun,
 	"changed": ErrChanged, "misuse": ErrMisuse, "decode": ErrDecode, "secret": ErrSecret, "notfound": ErrNotFound, "cancelled": ErrCancelled,
-	codeAbandoned: errAbandoned, codeSnooze: errSnooze, journal.CodeUnsettled: journal.ErrUnsettled,
+	"runended": ErrRunEnded, "skipped": ErrSkipped, "unknownsignal": ErrUnknownSignal, "unsupported": ErrUnsupported, "waiting": ErrWaiting,
+	"pinned": ErrPinned, codeAbandoned: errAbandoned, codeSnooze: errSnooze, journal.CodeUnsettled: journal.ErrUnsettled,
 }
 
 // ErrorCodes is a host's table of error codes: which errors a flow can still
@@ -405,8 +404,16 @@ func (t *ErrorCodes) save(err error) *journal.SavedError {
 }
 
 // CallError is what a failed call returns, the same on the pass that ran it
-// and on every later one. errors.Is works for the built-in codes and the ones
-// the host registered; the live error's type is seen only inside the action.
+// and on every later one. errors.Is works for every error this package exports
+// and for the ones the host registered with [ErrorCodes]; errors.As for the types
+// registered with [RegisterErrorType]. Any other error of the action is its text
+// here: its value is seen only inside the action.
+//
+// [CallError.Code] has two codes that no exported error stands for. "abandoned":
+// the worker died, or was stopped, during the call so often that it is not made
+// again, so nobody knows whether it was done; look at the provider before you
+// repeat it. "permanent": the error was marked with [Permanent], as [IsPermanent]
+// reports.
 type CallError struct {
 	Message  string // the text of the last try's error, as it was saved
 	Attempts int    // the tries the call made

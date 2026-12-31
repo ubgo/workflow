@@ -286,7 +286,7 @@ func runTry[T any](c context.Context, sc *scope, w work[T]) (T, error) {
 		})
 		return v, err
 	}
-	if w.timeout <= 0 {
+	if w.timeout == 0 {
 		return exec(c)
 	}
 	ctx, cancel := context.WithTimeout(c, w.timeout)

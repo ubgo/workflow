@@ -362,8 +362,8 @@ func decodeOutcome[Out any](ref RunRef, o Outcome) (Out, error) {
 // Hooks, CallInfo, CallResult, Observer and Observed are how a host watches
 // what a flow does: Hooks run before and after every try that really runs
 // (a Before may add values to the try's ctx and never refuses, delays or fails it), an Observer sees every record as
-// it is saved and every change of a run's status. They are the seam's types,
-// so the seam owns their growth.
+// it is saved and every change of a run's status. They are the types of package
+// journal, which every host shares.
 type (
 	Hooks      = journal.Hooks
 	CallInfo   = journal.CallInfo

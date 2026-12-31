@@ -132,7 +132,7 @@ if err := workflow.RegisterErrorType[*LimitError](codes, "payments/limit"); err 
   result: offer to pay 900 cents now <nil>
 ```
 
-`ErrTimeout`, `ErrSecret`, `ErrNoDryRun` and [IsPermanent](https://pkg.go.dev/github.com/ubgo/workflow#IsPermanent) work without registering anything.
+Every error that the package `workflow` exports, such as `ErrTimeout` or `ErrRunEnded`, and [IsPermanent](https://pkg.go.dev/github.com/ubgo/workflow#IsPermanent) work without registering anything.
 
 ## When the flow returns an error
 

@@ -2,8 +2,13 @@ package contracttest
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"os"
+	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -723,5 +728,61 @@ func TestACallErrorOfAnAppIsNotTrusted(t *testing.T) {
 		if errors.As(own, &a) || codes.Code(fmt.Errorf("again: %w", own)) != "" {
 			t.Errorf("%s: the rebuilt spoof matches a code", fl.Name())
 		}
+	}
+}
+
+// Every error the package exports is found again with errors.Is in the error of a
+// saved call. A new one needs its built-in code, or this list fails.
+func TestEveryExportedErrorSurvivesACall(t *testing.T) {
+	exported := map[string]error{
+		"ErrChanged": workflow.ErrChanged, "ErrMisuse": workflow.ErrMisuse, "ErrUnknownSignal": workflow.ErrUnknownSignal, "ErrCancelled": workflow.ErrCancelled,
+		"ErrTimeout": workflow.ErrTimeout, "ErrNoDryRun": workflow.ErrNoDryRun, "ErrNotFound": workflow.ErrNotFound, "ErrRunEnded": workflow.ErrRunEnded,
+		"ErrPinned": workflow.ErrPinned, "ErrExists": workflow.ErrExists, "ErrKeyConflict": workflow.ErrKeyConflict, "ErrSkipped": workflow.ErrSkipped,
+		"ErrSecret": workflow.ErrSecret, "ErrDecode": workflow.ErrDecode, "ErrWaiting": workflow.ErrWaiting, "ErrUnsupported": workflow.ErrUnsupported,
+	}
+	src, err := os.ReadFile("../../errors.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range regexp.MustCompile(`(?m)^\t(Err[A-Z]\w*) += `).FindAllSubmatch(src, -1) {
+		if exported[string(m[1])] == nil {
+			t.Errorf("%s is not in this test", m[1])
+		}
+	}
+	for name, sentinel := range exported {
+		t.Run(name, func(t *testing.T) {
+			fl := workflow.Define("f", func(ctx workflow.Ctx, _ int) (bool, error) {
+				_, err := workflow.Run(ctx, "a", func(context.Context) (int, error) { return 0, fmt.Errorf("asked: %w", sentinel) })
+				return errors.Is(err, sentinel), nil
+			})
+			if found, err := workflow.RunInline(bg, fl, 0); err != nil || !found {
+				t.Errorf("errors.Is in the body: %v, %v", found, err)
+			}
+		})
+	}
+}
+
+// An event keeps the text of an error and of a duration.
+func TestAnEventKeepsErrorsAndDurationsAsText(t *testing.T) {
+	fl := workflow.Define("f", func(ctx workflow.Ctx, _ int) (int, error) {
+		var none error
+		return 0, workflow.Event(ctx, "note", "refused", workflow.Attrs(slog.Any("err", errors.New("card refused")), slog.Any("none", none),
+			slog.Duration("after", 90*time.Second), slog.Group("in", slog.Any("err", errors.New("no answer"))), slog.Int("n", 3)))
+	})
+	st := journal.NewMemoryJournal()
+	if _, err := workflow.RunInline(bg, fl, 0, workflow.Store(st), workflow.RunIDOf("r")); err != nil {
+		t.Fatal(err)
+	}
+	v, err := st.View(bg, "r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var line journal.EventLine
+	if err := json.Unmarshal(v.Records[0].Output, &line); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"err": "card refused", "none": nil, "after": "1m30s", "in": map[string]any{"err": "no answer"}, "n": 3.0}
+	if !reflect.DeepEqual(line.Attrs, want) {
+		t.Errorf("saved %v, want %v", line.Attrs, want)
 	}
 }

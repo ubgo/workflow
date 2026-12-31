@@ -19,8 +19,8 @@ const (
 )
 
 // CodecInfo says which payload a Codec handles. It grows by fields. Run
-// and RunKey are fixed for the run's whole life, so a codec may bind a
-// ciphertext to one of them; Key is not, since a signal has none and a record
+// RunKey and Flow are fixed for the run's whole life, so a codec may bind a
+// ciphertext to them; Key is not, since a signal has none and a record
 // may move.
 type CodecInfo struct {
 	Run     RunID             // the run the payload belongs to: for a child's input or result, the child

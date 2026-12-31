@@ -14,7 +14,7 @@ import (
 // Host code inside the core. This file is the one place a pass runs code the
 // host gave it: the journal, the codec, the clock, the Observer and the Starter
 // are wrapped here once, when the pass is made, and every Before and After runs
-// here; inlineRun.leased guards every lease from Begin to the write that ends
+// here; inlineRun.underLease guards every lease from Begin to the write that ends
 // it. Whatever that code does:
 //
 //   - a panic becomes a hookPanic (a hook's excepted: hooks are watch-only,

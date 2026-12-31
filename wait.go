@@ -16,7 +16,7 @@ import (
 type Signal[T any] struct {
 	name     string
 	typeName string
-	// A group's own signals: reserved, decoded from the seam's form, and
+	// A group's own signals: reserved, decoded from package journal's form, and
 	// refused with bad when the Spawn did not ask for them.
 	internal bool
 	decode   func(p *pass, b []byte) (T, error)
@@ -45,7 +45,7 @@ func (Signal[T]) payloadType() reflect.Type { return reflect.TypeFor[T]() }
 type WaitOption interface{ waitOpt(*waitSettings) }
 
 type waitSettings struct {
-	timeout      time.Duration
+	timeout      time.Duration // 0: none; below 0: over at once
 	sinceReached bool
 }
 
@@ -93,9 +93,10 @@ func On[T, R any](s Signal[T], fn func(ctx Ctx, v T) (R, error)) Case[R] {
 }
 
 // OnTimeout runs fn when none of the signals arrived within d of the moment
-// the Select was first reached.
+// the Select was first reached. With d of 0 or less it runs at once, unless one
+// of the signals is there already.
 func OnTimeout[R any](d time.Duration, fn func(ctx Ctx) (R, error)) Case[R] {
-	return Case[R]{timeout: max(d, 0), run: func(ctx Ctx, _ any) (R, error) { return fn(ctx) }}
+	return Case[R]{timeout: d, run: func(ctx Ctx, _ any) (R, error) { return fn(ctx) }}
 }
 
 // Select waits for the first of several signals, of different types if need
@@ -114,7 +115,10 @@ func Select[R any](ctx Ctx, id string, cases ...Case[R]) (R, error) {
 		case c.src == nil && (onTimeout != nil || c.run == nil):
 			return zero, misuse(ctx, fmt.Errorf("%w: Select %s has two OnTimeout cases or an empty one", ErrMisuse, id))
 		case c.src == nil:
-			onTimeout, set.timeout = &c, max(c.timeout, 1) // a zero timeout still is one
+			onTimeout, set.timeout = &c, c.timeout
+			if set.timeout == 0 {
+				set.timeout = -1 // over at once: 0 is no timeout
+			}
 			continue
 		case runs[c.src.name] != nil:
 			return zero, misuse(ctx, fmt.Errorf("%w: Select %s has two cases on signal %s: use one, and branch inside it", ErrMisuse, id, c.src.name))
@@ -232,8 +236,8 @@ func awaitSignal(ctx Ctx, c call, sources []source, set waitSettings) (takenSign
 			Started: now,
 			Reached: now,
 		}
-		if set.timeout > 0 {
-			r.WakeAt = now.Add(set.timeout)
+		if set.timeout != 0 {
+			r.WakeAt = now.Add(max(set.timeout, 0))
 		}
 	}
 	since := time.Time{}

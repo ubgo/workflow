@@ -3,6 +3,7 @@ package engine_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -316,4 +317,35 @@ func TestProgressIsSeenWhenThePassEnds(t *testing.T) {
 	r.advance(time.Hour)
 	r.idle(r.eng)
 	shows("at the end", `"all"`)
+}
+
+// A branch that failed changes nothing when nobody asked for its error: the run
+// ends done. The log says so, and stays silent when the body did ask.
+func TestAnUnreadBranchErrorIsLogged(t *testing.T) {
+	for name, asks := range map[string]bool{"nobody asks": false, "the body asks": true} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			fl := workflow.Define("lost", func(ctx workflow.Ctx, _ int) (string, error) {
+				u := workflow.Go(ctx, func(ctx workflow.Ctx) (int, error) {
+					return workflow.Run(ctx, "charge", func(context.Context) (int, error) { return 0, errors.New("card refused") })
+				})
+				if asks {
+					_, _ = u.Get(ctx)
+				}
+				return "done", nil
+			})
+			r.worker(r.eng, []workflow.Definition{fl})
+			h, err := fl.Start(r.ctx, r.eng, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.idle(r.eng)
+			if s := r.status(h.Ref()); s != workflow.StatusDone {
+				t.Fatalf("the run is %s", s)
+			}
+			if said := strings.Contains(r.log.String(), `"call":"charge#0","err":"charge#0: card refused"`); said == asks {
+				t.Errorf("the log names the error: %v; log:\n%s", said, r.log)
+			}
+		})
+	}
 }

@@ -164,6 +164,9 @@ func (s *flowSettings) check() {
 		s.refuse(fmt.Errorf("%w: flow %s: Version(%d): a version is 1 or more", ErrMisuse, s.name, s.version))
 		return
 	}
+	if s.timeout < 0 {
+		s.refuse(fmt.Errorf("%w: flow %s: Timeout(%v): every run would be over before it began; 0 is no limit", ErrMisuse, s.name, s.timeout))
+	}
 	for what, n := range map[string]int{"UpgradeFrom": s.upgrade, "ContinueFrom": s.carry} {
 		if n != 0 && (n < 1 || n >= max(s.version, 1)) {
 			s.refuse(fmt.Errorf("%w: flow %s: %s(%d) on version %d: it must be 1 or more and below the version", ErrMisuse, s.name, what, n, max(s.version, 1)))
@@ -508,9 +511,13 @@ const (
 )
 
 // Misfire sets what happens to ticks missed within the last window; 0 is no
-// bound.
+// bound, and below 0 is refused with ErrMisuse.
+//
+// A tick is missed when it is fired more than a minute late, or two polls of the
+// engine if that is longer. One fired sooner is on time and starts its run under
+// every policy, Skip included.
 func Misfire(p MisfirePolicy, window time.Duration) ScheduleOption {
-	return scheduleFunc(func(d *ScheduleDef) { d.Misfire, d.Window = p, max(window, 0) })
+	return scheduleFunc(func(d *ScheduleDef) { d.Misfire, d.Window = p, window })
 }
 
 // SkipIfRunning skips a tick while the run of an earlier one has not ended.
@@ -548,6 +555,9 @@ func Schedule[In, Out any](fl Flow[In, Out], name string, spec cron.Spec, in In,
 		if _, err := cron.Parse(spec.Expr); err != nil {
 			d.bad = fmt.Errorf("%w: schedule %s: %w", ErrMisuse, name, err)
 		}
+	}
+	if d.bad == nil && d.Window < 0 {
+		d.bad = fmt.Errorf("%w: schedule %s: Misfire within %v: the window is 0, for no bound, or more", ErrMisuse, name, d.Window)
 	}
 	if d.bad == nil {
 		d.Input, d.bad = canonical(in)

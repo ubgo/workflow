@@ -48,9 +48,10 @@ func (detachOption) childOpt(s *childSettings) { s.detach = true }
 func (detachOption) spawnOpt(s *childSettings) { s.detach = true }
 
 // Detach lets the children run on when the parent is cancelled or ends done.
-// Without it each child still live then gets a cancel request. It is about the
-// parent's end only: a reset of the call that made the child, or NextKey on a
-// call above it, asks a detached child to stop too.
+// Without it each child still live then gets a cancel request. The Timeout of a
+// Call leaves a detached child running too: the call fails, and the child goes on
+// beside whatever the parent does next. A reset of the call that made the child, or NextKey on a
+// call above it, asks a detached child to stop all the same.
 func Detach() DetachOption { return detachOption{} }
 
 // identity is what a Call or Spawn of a flow is saved as: the flow's name and
@@ -123,7 +124,9 @@ func Call[In, Out any](ctx Ctx, id string, child Flow[In, Out], in In, opts ...C
 		if set.timeout > 0 {
 			r.WakeAt = now.Add(set.timeout)
 		}
-		err = m.bad
+		if err = m.bad; err == nil && set.timeout < 0 {
+			err = fmt.Errorf("%w: the time for child %s was over %v before the call was reached", ErrTimeout, child.Name(), -set.timeout)
+		}
 		if err == nil {
 			r.InputFP, r.Request = m.fp, journal.CallChild(requestKey(p.run.Instance, id, m.hash[:hashDigits], m.n), child.Name())
 			r.Child = journal.WithDecline(r.Request, p.run.Declines[r.Request])

@@ -299,7 +299,7 @@ func Renewal(now func() time.Time) workflow.Flow[Contract, string] {
 ```
 
 - **Ask again before each wait.** A length counts from the moment the run reaches the wait. If no worker ran for a week, two waits of 26 and 3 days can end up to a week late. With the clock read anew, the second one is shorter and the end stays on its date.
-- **Never give `Timeout` a zero.** `Timeout(0)`, and anything below, means "wait for ever". A date that is over gives such a value, so the example takes a millisecond at least. `Sleep` with zero or less goes on at once.
+- **Never give `Timeout` a zero.** `Timeout(0)` means "wait for ever". A date that is over gives a value below zero, and then the wait ends at once with `ErrTimeout`. A date that is over at this very moment gives zero, so the example takes a millisecond at least. `Sleep` with zero or less goes on at once.
 - **Work by the day in a place** needs a [zone](schedules-and-limits.md#the-night-the-clock-changes). Compute the date first, then the difference.
 
 ## Runs that live for months

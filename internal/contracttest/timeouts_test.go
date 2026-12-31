@@ -11,6 +11,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
+	"github.com/ubgo/workflow/cron"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -266,5 +267,50 @@ func TestADetachedJobsNextTryAfterItsDeadline(t *testing.T) {
 	defer stop()
 	if _, err := workflow.RunInline(ctx, fl, 1, workflow.Clock(clock.NewFake(startOf2026))); !errors.Is(err, workflow.ErrTimeout) || ctx.Err() != nil {
 		t.Fatalf("a parent's one hour Timeout, its child's next try in two: %v", err)
+	}
+}
+
+// A Timeout below 0 is over at once, as a deadline that passed before a late run
+// reached the call: nothing is called, started or waited for.
+func TestATimeoutBelowZeroIsOver(t *testing.T) {
+	late := workflow.Timeout(-time.Hour)
+	never := workflow.NewSignal[int]("never")
+	called := 0
+	act := func(context.Context) (int, error) { called++; return 1, nil }
+	kid := workflow.Define("kid", func(ctx workflow.Ctx, _ int) (int, error) { return workflow.Run(ctx, "work", act) })
+	for name, call := range map[string]func(workflow.Ctx) (int, error){
+		"Run": func(ctx workflow.Ctx) (int, error) {
+			return workflow.Run(ctx, "c", act, late, workflow.Retry(workflow.RetryPolicy{Attempts: 3, Initial: time.Hour}))
+		},
+		"Call": func(ctx workflow.Ctx) (int, error) { return workflow.Call(ctx, "c", kid, 1, late) },
+		"Wait": func(ctx workflow.Ctx) (int, error) { return workflow.Wait(ctx, "c", never, late) },
+		"OnTimeout": func(ctx workflow.Ctx) (int, error) {
+			return workflow.Select(ctx, "c", workflow.OnTimeout(-time.Hour, func(workflow.Ctx) (int, error) { return 0, workflow.ErrTimeout }),
+				workflow.On(never, func(_ workflow.Ctx, v int) (int, error) { return v, nil }))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			called = 0
+			ck := clock.NewFake(startOf2026)
+			fl := workflow.Define("f", func(ctx workflow.Ctx, _ int) (string, error) {
+				if _, err := call(ctx); !errors.Is(err, workflow.ErrTimeout) {
+					return "", fmt.Errorf("got %v, want ErrTimeout", err)
+				}
+				return "late", nil
+			}, workflow.Accepts(never))
+			if out, err := workflow.RunInline(bg, fl, 0, workflow.Clock(ck)); out != "late" || err != nil {
+				t.Errorf("%q %v", out, err)
+			}
+			if called != 0 || !ck.Now().Equal(startOf2026) {
+				t.Errorf("%d calls were made and %v passed, want none", called, ck.Now().Sub(startOf2026))
+			}
+		})
+	}
+	if err := workflow.Define("f", func(workflow.Ctx, int) (int, error) { return 0, nil }, late).Err(); !errors.Is(err, workflow.ErrMisuse) {
+		t.Errorf("a flow with a Timeout below 0: %v, want ErrMisuse", err)
+	}
+	everyDay := cron.Spec{Expr: "0 9 * * *"}
+	if err := workflow.Schedule(kid, "s", everyDay, 1, workflow.Misfire(workflow.FireAll, -time.Hour)).Err(); !errors.Is(err, workflow.ErrMisuse) {
+		t.Errorf("a misfire window below 0: %v, want ErrMisuse", err)
 	}
 }
