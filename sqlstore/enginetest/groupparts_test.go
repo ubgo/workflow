@@ -130,9 +130,10 @@ func TestTakeBackFromAFullPart(t *testing.T) {
 
 // TestGroupsCloseOnceUnderRaces: several groups' children all
 // end at once on two workers, while the failed children of each group are
-// resumed as soon as they fail. Whichever comes first, the resume or the
-// close, every parent gets one Done with an end for every child, and a
-// child's end in it is the resumed one exactly when the resume was accepted.
+// resumed as soon as they fail. In every second group one child works on until the
+// resumes were answered, so those come before the close; in the others they race it.
+// Whichever comes first, every parent gets one Done with an end for every child, and
+// a child's end in it is the resumed one exactly when the resume was accepted.
 func TestGroupsCloseOnceUnderRaces(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		const bad = 4
@@ -150,6 +151,16 @@ func TestGroupsCloseOnceUnderRaces(t *testing.T) {
 			ref     workflow.RunRef
 			resumed bool
 		}
+		type held struct {
+			left atomic.Int64  // the resumes of the group that have no answer yet
+			done chan struct{} // closed when left is 0
+		}
+		resumes := make([]*held, parents)
+		for p := range resumes {
+			resumes[p] = &held{done: make(chan struct{})}
+			resumes[p].left.Store(bad)
+		}
+		waits := func(i int) bool { return i/partsKids%2 == 0 && i%partsKids == partsKids-1 }
 		fails := make(chan int, parents*bad)
 		var refs sync.Map // the input of a bad child -> its run
 		kid := workflow.Define("race-kid", func(ctx workflow.Ctx, i int) (int, error) {
@@ -159,10 +170,17 @@ func TestGroupsCloseOnceUnderRaces(t *testing.T) {
 				}
 				select {
 				case <-gate:
-					return i, nil
 				case <-ctx.Done():
 					return 0, ctx.Err()
 				}
+				if waits(i) {
+					select {
+					case <-resumes[i/partsKids].done:
+					case <-ctx.Done():
+						return 0, ctx.Err()
+					}
+				}
+				return i, nil
 			})
 			if err != nil || i%partsKids >= bad {
 				return o, err
@@ -225,6 +243,11 @@ func TestGroupsCloseOnceUnderRaces(t *testing.T) {
 				wg.Add(1)
 				go func() {
 					defer wg.Done()
+					defer func() {
+						if h := resumes[i/partsKids]; h.left.Add(-1) == 0 {
+							close(h.done)
+						}
+					}()
 					v, _ := refs.Load(i)
 					ref := v.(workflow.RunRef)
 					results[i].ref = ref
@@ -263,6 +286,8 @@ func TestGroupsCloseOnceUnderRaces(t *testing.T) {
 			for i := p * partsKids; i < p*partsKids+bad; i++ {
 				if results[i].resumed {
 					resumed++
+				} else if p%2 == 0 {
+					t.Errorf("child %d: its resume was refused beside an open group", i)
 				}
 				if failed[i] == results[i].resumed {
 					t.Errorf("child %d: resumed %v, and its parent saw it fail %v", i, results[i].resumed, failed[i])
@@ -274,9 +299,6 @@ func TestGroupsCloseOnceUnderRaces(t *testing.T) {
 			}
 		}
 		t.Logf("%d of %d resumes came before the group closed", resumed, parents*bad)
-		if resumed == 0 && e.Name == "postgres" {
-			t.Error("no resume came before its group closed: only one of the two orders was tried")
-		}
 	})
 }
 
