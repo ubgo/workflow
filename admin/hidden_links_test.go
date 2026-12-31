@@ -143,7 +143,7 @@ func TestHiddenRunLinks(t *testing.T) {
 				{"GET", run, "", detail}, // after the writes
 			}
 			for _, rt := range routes {
-				checkLinks(t, h, rt.method, rt.path, rt.body, gc.hidden, rt.into)
+				checkLinks(t, h, rt.method, rt.path, looked(t, gc.a, rt.path, rt.body), gc.hidden, rt.into)
 			}
 			hidden := "/runs/" + url.PathEscape(string(gc.hidden))
 			missing := do(t, h, "GET", "/runs/r_00000000000000000000000000000000", "")

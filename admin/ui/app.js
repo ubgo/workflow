@@ -323,10 +323,9 @@
       if (frozen.keepDone) q.set('keep_done', '1');
       if (frozen.dropSignals) q.set('drop_signals', '1');
       const p = await api('GET', '/runs/' + enc(r.id) + '/reset-plan?' + q);
-      // The run as the preview saw it: the server refuses the reset (409)
-      // when the run has moved on since.
-      frozen.attempt = p.run.attempt;
-      frozen.generation = p.run.generation;
+      // The server refuses the reset (409) when something the preview shows has
+      // changed since, in the run or in a child.
+      frozen.seen = p.mark;
       const warn = [];
       if (p.unknown && p.unknown.length) {
         warn.push(el('div', { class: 'error-box' }, el('div', { class: 'title' }, 'Calls of older attempts whose outcome nobody knows'),

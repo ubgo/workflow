@@ -16,9 +16,8 @@ func resetCmd(fs *flag.FlagSet) runFunc {
 	fs.Var(&next, "next-key", "a call that runs again takes a new key, repeatable")
 	keepDone := fs.Bool("keep-done", false, "for each call or spawn made again, keep each unchanged child that ended done")
 	drop := fs.Bool("drop-signals", false, "leave the signals that waits at or after --from took as taken in the old attempt (without it they are kept again, in their first order)")
-	attempt := fs.Int("attempt", 0, "refuse the reset (409) unless the run is still at this attempt, as its preview showed")
-	generation := fs.Int("generation", 0, "refuse the reset (409) unless the run is still at this generation, as its preview showed")
-	preview := fs.Bool("preview", false, "show what would run again; change nothing")
+	seen := fs.String("seen", "", "the mark that --preview printed: the reset is refused (409) when what it showed has changed since")
+	preview := fs.Bool("preview", false, "show what would run again, and the mark for --seen; change nothing")
 	fs.BoolVar(preview, "dry-run", false, "the same as --preview")
 	return func(ctx context.Context, inv *invocation, args []string) error {
 		if *from == "" {
@@ -38,13 +37,10 @@ func resetCmd(fs *flag.FlagSet) runFunc {
 			_, err := getAndPrint(ctx, inv, withQuery(runPath(args[0], "reset-plan"), q), printResetPlan)
 			return err
 		}
-		body := map[string]any{"from": *from, "keepDone": *keepDone, "dropSignals": *drop}
-		if *attempt > 0 {
-			body["attempt"] = *attempt
+		if *seen == "" {
+			return usagef("reset needs --seen: a reset can do something a second time, so look first with --preview, which prints it")
 		}
-		if *generation > 0 {
-			body["generation"] = *generation
-		}
+		body := map[string]any{"from": *from, "keepDone": *keepDone, "dropSignals": *drop, "seen": *seen}
 		if len(next) > 0 {
 			body["nextKey"] = next
 		}
@@ -55,8 +51,7 @@ func resetCmd(fs *flag.FlagSet) runFunc {
 // printResetPlan writes a reset preview.
 func printResetPlan(inv *invocation, p resetPlanJSON) error {
 	fprintf(inv.stdout, "reset from %s, attempt %d\n", p.From, p.Attempt)
-	fprintf(inv.stdout, "the run is at attempt %d, generation %d: pass --attempt %d --generation %d to the reset to refuse it if the run moves on\n",
-		p.Run.Attempt, p.Run.Generation, p.Run.Attempt, p.Run.Generation)
+	fprintf(inv.stdout, "to do just this: the same command with --seen %s instead of --preview\n", p.Mark)
 	t := newTable(inv.stdout, "RUNS AGAIN", "KIND", "WAS", "NEW KEY", "NOTE")
 	for _, c := range p.Again {
 		var note []string

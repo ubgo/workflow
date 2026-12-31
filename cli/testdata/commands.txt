@@ -281,16 +281,15 @@ exit 0
 1|start a run again from a call; --preview shows what would run again.
 1|
 1|Flags:
-1|  --attempt    refuse the reset (409) unless the run is still at this attempt, as its preview showed
 1|  --drop-signals leave the signals that waits at or after --from took as taken in the old attempt (without it they are kept again, in their first order)
 1|  --dry-run    the same as --preview
 1|  --from       the call to start again from: a call key such as charge#0, ~start or ~body
-1|  --generation refuse the reset (409) unless the run is still at this generation, as its preview showed
 1|  --header     extra request header 'Name: value', repeatable (env WORKFLOW_ADMIN_HEADER holds one)
 1|  --json       print the API's JSON answer instead of a table
 1|  --keep-done  for each call or spawn made again, keep each unchanged child that ended done
 1|  --next-key   a call that runs again takes a new key, repeatable
-1|  --preview    show what would run again; change nothing
+1|  --preview    show what would run again, and the mark for --seen; change nothing
+1|  --seen       the mark that --preview printed: the reset is refused (409) when what it showed has changed since
 1|  --timeout    overall time limit for the command (0: none)
 1|  --token      bearer token for the Authorization header (env WORKFLOW_ADMIN_TOKEN); never printed
 1|  --url        admin API mount point, e.g. https://app.example.com/admin (env WORKFLOW_ADMIN_URL) (default http://server/admin)
@@ -931,7 +930,7 @@ $ workflow reset r_1 --from charge#0 --preview
 > GET /runs/r_1/reset-plan?from=charge%230
 exit 0
 1|reset from charge#0, attempt 3
-1|the run is at attempt 2, generation 5: pass --attempt 2 --generation 5 to the reset to refuse it if the run moves on
+1|to do just this: the same command with --seen m1 instead of --preview
 1|RUNS AGAIN  KIND  WAS     NEW KEY     NOTE
 1|charge#0    do    failed  charge#0/2  depends on a#0,b#0; equal to c#0; another key than before; takes signal go#0; outcome unknown; sent again with no key to dedupe it
 1|mail#0      do    done    -           -
@@ -945,33 +944,33 @@ exit 0
 $ workflow --json reset r_1 --from charge#0 --preview
 > GET /runs/r_1/reset-plan?from=charge%230
 exit 0
-1|{"run":{"attempt":2,"generation":5},"from":"charge#0","attempt":3,
+1|{"run":{"attempt":2,"generation":5},"mark":"m1","from":"charge#0","attempt":3,
 1|"again":[{"key":"charge#0","kind":"do","status":"failed","newKey":"charge#0/2","raisesKey":true,"dependsOn":["a#0","b#0"],"equalTo":["c#0"],"signal":"go#0","unknown":true,"noKey":true},{"key":"mail#0","kind":"do","status":"done"}],
 1|"kept":["a#0","b#0"],"notes":["the child stays"],"notesHidden":2,"unknown":["ship#0"],"raises":["charge"],"effects":[{"name":"pay#0","state":"given back","by":"refund#0"}],"effectsHidden":3}
 $ workflow reset r_2 --from ~start --dry-run --next-key a#0 --next-key b#0 --keep-done --drop-signals
 > GET /runs/r_2/reset-plan?drop_signals=true&from=~start&keep_done=true&next_key=a%230&next_key=b%230
 exit 0
 1|reset from ~start, attempt 2
-1|the run is at attempt 0, generation 0: pass --attempt 0 --generation 0 to the reset to refuse it if the run moves on
+1|to do just this: the same command with --seen m2 instead of --preview
 1|RUNS AGAIN  KIND  WAS  NEW KEY  NOTE
 $ workflow reset r_4 --from ~start --preview
 > GET /runs/r_4/reset-plan?from=~start
 exit 1
 2|workflow: admin API: HTTP 404 not_found: no such thing
-$ workflow reset r_1 --from ~start
-> POST /runs/r_1/reset {"dropSignals":false,"from":"~start","keepDone":false}
+$ workflow reset r_1 --from ~start --seen m1
+> POST /runs/r_1/reset {"dropSignals":false,"from":"~start","keepDone":false,"seen":"m1"}
 exit 0
 1|reset: r_1 is queued
-$ workflow --json reset r_1 --from ~start
-> POST /runs/r_1/reset {"dropSignals":false,"from":"~start","keepDone":false}
+$ workflow --json reset r_1 --from ~start --seen m1
+> POST /runs/r_1/reset {"dropSignals":false,"from":"~start","keepDone":false,"seen":"m1"}
 exit 0
 1|{"ok":true,"run":{"id":"r_1","status":"queued"}}
-$ workflow reset r_1 --from ~start --next-key a#0 --next-key b#0 --keep-done --drop-signals --attempt 2 --generation 5
-> POST /runs/r_1/reset {"attempt":2,"dropSignals":true,"from":"~start","generation":5,"keepDone":true,"nextKey":["a#0","b#0"]}
+$ workflow reset r_1 --from ~start --next-key a#0 --next-key b#0 --keep-done --drop-signals --seen m1
+> POST /runs/r_1/reset {"dropSignals":true,"from":"~start","keepDone":true,"nextKey":["a#0","b#0"],"seen":"m1"}
 exit 0
 1|reset: r_1 is queued
-$ workflow reset r_4 --from ~start
-> POST /runs/r_4/reset {"dropSignals":false,"from":"~start","keepDone":false}
+$ workflow reset r_4 --from ~start --seen m1
+> POST /runs/r_4/reset {"dropSignals":false,"from":"~start","keepDone":false,"seen":"m1"}
 exit 1
 2|workflow: admin API: HTTP 404 not_found: no such thing
 $ workflow reset
@@ -981,6 +980,10 @@ exit 2
 $ workflow reset r_1
 exit 2
 2|workflow: reset needs --from (a call key, ~start or ~body)
+2|run 'workflow help' for usage
+$ workflow reset r_1 --from ~start
+exit 2
+2|workflow: reset needs --seen: a reset can do something a second time, so look first with --preview, which prints it
 2|run 'workflow help' for usage
 $ workflow reset r_1 r_2 --from ~start
 exit 2

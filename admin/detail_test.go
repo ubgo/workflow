@@ -121,23 +121,30 @@ func TestLaterPageCallsOnly(t *testing.T) {
 	}
 }
 
-// A reset sent with the attempt its preview saw is refused (409) once the
-// run moved on, and so is one with an option this version does not have (400).
+// A reset with the mark of its preview is refused (409) once something it showed has
+// changed or the run moved on. One that names no preview is refused (400), and so is one
+// with an option this version does not have.
 func TestResetChecksPreview(t *testing.T) {
 	_, a, id := changedRun(t)
 	h := newHandler(t, a, (&allowAll{}).auth())
 	var p admin.ResetPlan
-	if err := json.Unmarshal(do(t, h, "GET", "/runs/"+string(id)+"/reset-plan?from=~start", "").Body.Bytes(), &p); err != nil || p.Run.Attempt < 1 {
+	if err := json.Unmarshal(do(t, h, "GET", "/runs/"+string(id)+"/reset-plan?from=~start", "").Body.Bytes(), &p); err != nil || p.Run.Attempt < 1 || p.Mark == "" {
 		t.Fatalf("plan %+v %v", p, err)
 	}
-	stale, _ := json.Marshal(map[string]any{"from": "~start", "attempt": p.Run.Attempt + 1, "generation": p.Run.Generation})
+	stale, _ := json.Marshal(map[string]any{"from": "~start", "attempt": p.Run.Attempt + 1, "generation": p.Run.Generation, "seen": p.Mark})
 	if rec := do(t, h, "POST", "/runs/"+string(id)+"/reset", string(stale)); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "moved on") {
 		t.Fatalf("a stale reset answered %d %s", rec.Code, rec.Body)
 	}
 	if rec := do(t, h, "POST", "/runs/"+string(id)+"/reset", `{"from":"~start","keepCompensated":["charge#0"]}`); rec.Code != http.StatusBadRequest {
 		t.Fatalf("an option that is gone answered %d %s", rec.Code, rec.Body)
 	}
-	ok, _ := json.Marshal(map[string]any{"from": "~start", "attempt": p.Run.Attempt, "generation": p.Run.Generation})
+	if rec := do(t, h, "POST", "/runs/"+string(id)+"/reset", `{"from":"~start"}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "look at the preview") {
+		t.Fatalf("a reset that nobody looked at answered %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(t, h, "POST", "/runs/"+string(id)+"/reset", `{"from":"~start","seen":"another"}`); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "plan again") {
+		t.Fatalf("a reset with the mark of another plan answered %d %s", rec.Code, rec.Body)
+	}
+	ok, _ := json.Marshal(map[string]any{"from": "~start", "seen": p.Mark})
 	if rec := do(t, h, "POST", "/runs/"+string(id)+"/reset", string(ok)); rec.Code != http.StatusOK {
 		t.Fatalf("the previewed reset answered %d %s", rec.Code, rec.Body)
 	}

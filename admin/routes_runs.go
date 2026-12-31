@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
@@ -166,6 +167,9 @@ type resetBody struct {
 	NextKey     []string `json:"nextKey,omitempty"`
 	KeepDone    bool     `json:"keepDone,omitempty"`
 	DropSignals bool     `json:"dropSignals,omitempty"`
+	// Seen is the mark of the preview that the caller looked at (ResetPlan.Mark). A
+	// reset without one is 400, and one whose preview has changed since is 409.
+	Seen string `json:"seen,omitempty"`
 	// Attempt and Generation, when set, are where the run was when the
 	// reset was previewed (ResetPlan.Run): a run that moved on is 409.
 	Attempt    int `json:"attempt,omitempty"`
@@ -173,7 +177,7 @@ type resetBody struct {
 }
 
 func (b resetBody) request() journal.ResetRequest {
-	req := journal.ResetRequest{From: b.From, KeepDone: b.KeepDone, DropSignals: b.DropSignals}
+	req := journal.ResetRequest{From: b.From, KeepDone: b.KeepDone, DropSignals: b.DropSignals, Seen: b.Seen}
 	if len(b.NextKey) > 0 {
 		req.NextKey = b.NextKey
 	}
@@ -214,11 +218,24 @@ func (h *handler[P]) resetRun(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if b.Seen == "" {
+		h.fail(w, r, h.notLookedAt(r.Context(), id, req))
+		return
+	}
 	if err := h.a.ResetAt(r.Context(), id, req, RunAt{Attempt: b.Attempt, Generation: b.Generation}); err != nil {
 		h.fail(w, r, err)
 		return
 	}
 	h.done(w, r, res)
+}
+
+// notLookedAt refuses a reset that names no preview, since only a person who looked at one
+// can say yes to what is done twice. A reset that has none is refused for its own reason.
+func (h *handler[P]) notLookedAt(ctx context.Context, id workflow.RunID, req journal.ResetRequest) error {
+	if _, err := h.a.PlanReset(ctx, id, req); err != nil && !errors.Is(err, workflow.ErrUnsupported) {
+		return err
+	}
+	return fmt.Errorf("%w: look at the preview of this reset first (reset-plan), and send its mark as seen", workflow.ErrMisuse)
 }
 
 // done answers a run's change. The run as it is now is shown only when the

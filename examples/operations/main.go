@@ -173,6 +173,7 @@ type shop struct {
 	eng  *engine.Engine
 	stop func() error
 	url  string
+	seen string // the mark that the last preview printed
 
 	did     *did
 	bank    *Bank
@@ -208,8 +209,12 @@ func (s *shop) cmd(ctx context.Context, args ...string) error {
 	}
 	fmt.Fprintln(s.w)
 	env := map[string]string{cli.EnvURL: s.url, cli.EnvToken: "maria"}
-	if code := cli.Run(ctx, args, cli.Options{Stdout: s.w, Stderr: s.w, Getenv: func(k string) string { return env[k] }}); code != cli.ExitOK {
+	var out strings.Builder
+	if code := cli.Run(ctx, args, cli.Options{Stdout: io.MultiWriter(s.w, &out), Stderr: s.w, Getenv: func(k string) string { return env[k] }}); code != cli.ExitOK {
 		fmt.Fprintf(s.w, "(exit code %d)\n", code)
+	}
+	if _, after, ok := strings.Cut(out.String(), "--seen "); ok {
+		s.seen, _, _ = strings.Cut(after, " ") // a person copies it
 	}
 	return s.idle(ctx)
 }
@@ -299,7 +304,7 @@ func (s *shop) failed(ctx context.Context) error {
 	}
 	s.courier.down = false
 	s.say("the courier has a driver again")
-	if err := s.cmds(ctx, []string{"reset", lamp, "--from", "courier#0", "--attempt", "1", "--generation", "1"}, []string{"runs", "--status", "done"}); err != nil {
+	if err := s.cmds(ctx, []string{"reset", lamp, "--from", "courier#0", "--seen", s.seen}, []string{"runs", "--status", "done"}); err != nil {
 		return err
 	}
 	s.say("Alice sends the lamp back")

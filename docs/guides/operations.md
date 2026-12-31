@@ -91,7 +91,7 @@ The money was taken and the lamp is packed. The courier call failed, and `may ha
 ```text
 $ workflow reset r_93b885adfe0da089cdf634904fd59f71 --from courier#0 --preview
 reset from courier#0, attempt 2
-the run is at attempt 1, generation 1: pass --attempt 1 --generation 1 to the reset to refuse it if the run moves on
+to do just this: the same command with --seen 7d0c41f2a95e4b1d8a36c5e09f12b7d4 instead of --preview
 RUNS AGAIN  KIND  WAS     NEW KEY                                                         NOTE
 courier#0   do    failed  i_55a54008ad1ba589aa210d2629c1df41/courier~h059198192cd0bba5#0  outcome unknown; sent again with no key to dedupe it
 kept: charge#0, packed#0
@@ -102,7 +102,7 @@ Read two things in it. `kept` is what stays as it is: Alice does not pay again. 
 <!-- snippet: examples/operations/output.txt#reset -->
 ```text
 -- the courier has a driver again
-$ workflow reset r_93b885adfe0da089cdf634904fd59f71 --from courier#0 --attempt 1 --generation 1
+$ workflow reset r_93b885adfe0da089cdf634904fd59f71 --from courier#0 --seen 7d0c41f2a95e4b1d8a36c5e09f12b7d4
 reset: r_93b885adfe0da089cdf634904fd59f71 is queued
 courier: booked for order-1
 $ workflow runs --status done
@@ -110,7 +110,7 @@ RUN                                 FLOW   STATUS  PIN  ATTEMPT  DUE  ERROR
 r_93b885adfe0da089cdf634904fd59f71  order  done    1    2        -    -
 ```
 
-`--attempt` and `--generation` are copied from the preview. If a colleague was faster and the run has moved on since, the reset is refused instead of being done twice.
+`--seen` is copied from the preview: a mark that stands for all it showed. A reset without it is refused, since a reset can do something a second time and somebody has to look first. When a colleague was faster, or a child of the run has charged since, the preview is no longer true. Then the reset is refused too, and nothing is changed: look at the preview again.
 
 What a reset keeps, which keys go out, and when it is refused, is on the page [Recovery](../concepts/recovery.md). Three things more belong to operations:
 

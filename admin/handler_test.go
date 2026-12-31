@@ -211,7 +211,7 @@ func TestEveryRoute(t *testing.T) {
 	// list asks it of each row; a change asks it again for its answer.
 	for _, r := range routesFor(id) {
 		allow.seen = nil
-		rec := do(t, h, r.method, r.path, r.body)
+		rec := do(t, h, r.method, r.path, looked(t, a, r.path, r.body))
 		code := want[r.method+" "+r.path]
 		if code == 0 {
 			code = http.StatusOK

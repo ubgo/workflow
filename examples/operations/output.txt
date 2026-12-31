@@ -40,14 +40,14 @@ courier#0     do      failed (may have happened)  1      2027-01-04T09:00:00Z  n
 # snippet:preview
 $ workflow reset r_93b885adfe0da089cdf634904fd59f71 --from courier#0 --preview
 reset from courier#0, attempt 2
-the run is at attempt 1, generation 1: pass --attempt 1 --generation 1 to the reset to refuse it if the run moves on
+to do just this: the same command with --seen 7d0c41f2a95e4b1d8a36c5e09f12b7d4 instead of --preview
 RUNS AGAIN  KIND  WAS     NEW KEY                                                         NOTE
 courier#0   do    failed  i_55a54008ad1ba589aa210d2629c1df41/courier~h059198192cd0bba5#0  outcome unknown; sent again with no key to dedupe it
 kept: charge#0, packed#0
 # snippet:end
 # snippet:reset
 -- the courier has a driver again
-$ workflow reset r_93b885adfe0da089cdf634904fd59f71 --from courier#0 --attempt 1 --generation 1
+$ workflow reset r_93b885adfe0da089cdf634904fd59f71 --from courier#0 --seen 7d0c41f2a95e4b1d8a36c5e09f12b7d4
 reset: r_93b885adfe0da089cdf634904fd59f71 is queued
 courier: booked for order-1
 $ workflow runs --status done

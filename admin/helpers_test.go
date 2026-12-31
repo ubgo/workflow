@@ -2,8 +2,11 @@ package admin_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,6 +15,7 @@ import (
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/internal/workertest"
+	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 )
 
@@ -160,4 +164,32 @@ func newHandler(t testing.TB, a *admin.Admin, auth admin.Auth[user], opts ...adm
 		t.Fatal(err)
 	}
 	return h
+}
+
+// looked is the body of a POST to path; for a reset it has the mark of the preview of
+// that very reset, as a person sends it.
+func looked(t *testing.T, a *admin.Admin, path, body string) string {
+	t.Helper()
+	id, ok := strings.CutSuffix(strings.TrimPrefix(path, "/runs/"), "/reset")
+	if !ok {
+		return body
+	}
+	var req map[string]any
+	if err := json.Unmarshal([]byte(body), &req); err != nil {
+		t.Fatal(err)
+	}
+	run, err := url.PathUnescape(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := a.PlanReset(t.Context(), workflow.RunID(run), journal.ResetRequest{From: req["from"].(string)})
+	if err != nil {
+		return body // it has no preview, and is refused for that reason
+	}
+	req["seen"] = p.Mark
+	b, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }

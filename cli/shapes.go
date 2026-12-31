@@ -110,10 +110,7 @@ type plannedCallJSON struct {
 }
 
 type resetPlanJSON struct {
-	Run struct {
-		Attempt    int `json:"attempt"`
-		Generation int `json:"generation"`
-	} `json:"run"`
+	Mark        string            `json:"mark"`
 	From        string            `json:"from"`
 	Attempt     int               `json:"attempt"`
 	Again       []plannedCallJSON `json:"again"`

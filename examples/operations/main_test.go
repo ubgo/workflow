@@ -25,6 +25,9 @@ var _ journal.InlineStore = (*sqlstore.Store)(nil)
 
 var id = regexp.MustCompile(`\b[ri]_[0-9a-f]{32}\b`)
 
+// mark is that of a preview, which holds the random ids.
+var mark = regexp.MustCompile(`--seen [0-9a-f]{32}`)
+
 // moved is the answer to a command that made a run due. The worker may have it
 // already when the answer is written.
 var moved = regexp.MustCompile(`(?m)^((?:send|reset|resume): \S+ is) (?:queued|running|waiting|done|failed|changed)$`)
@@ -34,6 +37,7 @@ var moved = regexp.MustCompile(`(?m)^((?:send|reset|resume): \S+ is) (?:queued|r
 func known(s string) string {
 	seen := map[string]string{}
 	s = moved.ReplaceAllString(s, "$1 queued")
+	s = mark.ReplaceAllString(s, "--seen 7d0c41f2a95e4b1d8a36c5e09f12b7d4")
 	return id.ReplaceAllStringFunc(s, func(old string) string {
 		if seen[old] == "" {
 			seen[old] = old[:2] + fmt.Sprintf("%x", md5.Sum([]byte{byte(len(seen))}))

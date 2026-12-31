@@ -15,7 +15,11 @@ type ResetPlan struct {
 	// Run is the attempt and generation the run was at when the plan was
 	// read: send it with the reset (ResetAt) so a run that moved on since
 	// is refused.
-	Run     RunAt         `json:"run"`
+	Run RunAt `json:"run"`
+	// Mark stands for all that the plan shows. Send it with the reset as
+	// ResetRequest.Seen, "seen" in the API: a reset that would no longer do just this
+	// is refused, also when a child went on meanwhile.
+	Mark    string        `json:"mark"`
 	From    string        `json:"from"`            // the call it starts at
 	Attempt int           `json:"attempt"`         // the attempt the reset would start
 	Again   []PlannedCall `json:"again"`           // the calls that run again, in the order they were made
@@ -52,9 +56,9 @@ type PlannedCall struct {
 	Ended     time.Time      `json:"ended,omitzero"`      // when it finished
 }
 
-// PlanReset says what a reset would do and changes nothing. Pass its Run to
-// ResetAt, and the reset is refused when the run has moved on since. That a child went on
-// is not noticed, and what it did meanwhile may be done twice: plan again once it has ended.
+// PlanReset says what a reset would do and changes nothing. Give its Mark
+// to Reset in req.Seen, and the reset is refused when anything the plan shows has changed
+// since, in the run or in a child.
 func (a *Admin) PlanReset(ctx context.Context, id workflow.RunID, req journal.ResetRequest) (ResetPlan, error) {
 	if err := a.need(OpPlanReset); err != nil {
 		return ResetPlan{}, err
@@ -75,7 +79,7 @@ func (a *Admin) PlanReset(ctx context.Context, id workflow.RunID, req journal.Re
 		return ResetPlan{}, err
 	}
 	out := ResetPlan{Run: RunAt{Attempt: row.Attempt, Generation: row.Generation}, From: p.From, Attempt: p.Attempt, Kept: p.Kept,
-		Notes: p.Notes, Unknown: p.Unknown, Raises: p.Raises, Again: []PlannedCall{}, Effects: effectsOf(p.Effects), read: p.Read}
+		Notes: p.Notes, Unknown: p.Unknown, Raises: p.Raises, Again: []PlannedCall{}, Effects: effectsOf(p.Effects), read: p.Read, Mark: p.Mark}
 	if out.Kept == nil {
 		out.Kept = []string{}
 	}
