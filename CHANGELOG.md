@@ -43,7 +43,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Removed
 
-- `journal.Schemer`, which nothing asked for, and `journal.Record.Beat`, which nothing set.
+- `journal.Schemer`, which nothing asked for, and `journal.Record.Beat` and `journal.ReplayEnd.Status`, which nothing set.
 
 ### Fixed
 

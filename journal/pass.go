@@ -309,9 +309,8 @@ type Observer func(o Observed)
 // or the body of a plain job asked the host for something, which no history
 // tells. A call that is saved and not finished parks the replay instead.
 type ReplayEnd struct {
-	Key    string // the call's key; for kind body, what the job asked for
-	Kind   Kind   // body: a plain job
-	Status Status // "": the history has no record
+	Key  string // the call's key; for kind body, what the job asked for
+	Kind Kind   // body: a plain job
 }
 
 // Error names the call.

@@ -306,7 +306,7 @@ func (c forwardCheck) newRunAdvice(f family) Way {
 	}
 	s, one := "start a new run", "this one"
 	if top.Run != c.v.Run {
-		w.Runs = append(w.Runs, top.Run)
+		w.Runs = union(w.Runs, []RunID{top.Run})
 		one = "run " + string(top.Run)
 		s += " in the place of " + one
 	}
