@@ -51,7 +51,8 @@ type Fake struct {
 	armed  chan struct{} // closed and replaced whenever a timer is added
 }
 
-// NewFake returns a Fake set to start.
+// NewFake returns a Fake set to start. Give it a real date: a store in a database reads the
+// zero time and time.Unix(0, 0) as "no time", so a run that ended then would have no end.
 func NewFake(start time.Time) *Fake {
 	return &Fake{now: start, armed: make(chan struct{})}
 }

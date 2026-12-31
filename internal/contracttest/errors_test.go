@@ -137,6 +137,93 @@ func TestPermanent(t *testing.T) {
 	}
 }
 
+// saysOf is an error that says of itself, and of what it wraps, whether it is permanent.
+type saysOf struct {
+	no   bool
+	says error
+}
+
+func (e saysOf) Error() string   { return fmt.Sprintf("permanent %v: %v", e.no, e.says) }
+func (e saysOf) Permanent() bool { return e.no }
+func (e saysOf) Unwrap() error   { return e.says }
+
+// Of joined errors each is asked whether it is permanent, in whatever order they stand, and
+// one that says it is not wins: it may be a charge with no answer beside a no. The saved
+// error says the same, and only a no ends the tries.
+func TestEachOfJoinedErrorsIsAskedIfItIsPermanent(t *testing.T) {
+	yes, not := saysOf{true, errDeclined}, saysOf{false, errDeclined}
+	for name, c := range map[string]struct {
+		err  error
+		want bool
+	}{
+		"not, then yes":           {errors.Join(not, yes), false},
+		"yes, then not":           {errors.Join(yes, not), false},
+		"yes, twice":              {errors.Join(yes, yes), true},
+		"in one text":             {fmt.Errorf("%w and %w", yes, not), false},
+		"a join in a join":        {errors.Join(yes, fmt.Errorf("x: %w", errors.Join(errDeclined, not))), false},
+		"not, then marked":        {errors.Join(not, workflow.Permanent(errDeclined)), false},
+		"not, twice":              {errors.Join(not, not), false},
+		"not, for what it wraps":  {saysOf{false, yes}, false},
+		"yes, around both":        {saysOf{true, errors.Join(not, yes)}, true},
+		"yes beside a plain one":  {errors.Join(errDeclined, yes), true},
+		"not beside a plain one":  {errors.Join(errDeclined, not), false},
+		"yes beside unsaved work": {errors.Join(yes, workflow.ErrUnsaved), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := workflow.IsPermanent(c.err); got != c.want {
+				t.Fatalf("IsPermanent is %v, want %v", got, c.want)
+			}
+			if errors.Is(c.err, workflow.ErrUnsaved) {
+				return // no other try follows it either
+			}
+			tries := 0
+			fl := workflow.Define("f", func(ctx workflow.Ctx, _ int) (int, error) {
+				_, err := workflow.Run(ctx, "a", func(context.Context) (int, error) { tries++; return 0, c.err }, workflow.Retry(workflow.RetryPolicy{Attempts: 3}))
+				if got := workflow.IsPermanent(err); got != c.want {
+					t.Errorf("the saved error is permanent: %v, want %v", got, c.want)
+				}
+				return 0, err
+			})
+			_, err := workflow.RunInline(bg, fl, 0)
+			if want := map[bool]int{true: 1, false: 3}[c.want]; tries != want || err == nil {
+				t.Errorf("%d tries, want %d; the run ends with %v", tries, want, err)
+			}
+		})
+	}
+}
+
+// A charge whose reply is lost, joined to the no of another card, is not permanent: the next try,
+// in the call or after a reset, sends the same key, and the bank charges once.
+func TestALostChargeBesideANoKeepsItsKey(t *testing.T) {
+	lost, no := saysOf{false, errors.New("no reply")}, workflow.Permanent(errDeclined)
+	for name, joined := range map[string]error{"lost, then a no": errors.Join(lost, no), "a no, then lost": errors.Join(no, lost)} {
+		for _, attempts := range []int{1, 2} {
+			t.Run(fmt.Sprintf("%s, %d tries", name, attempts), func(t *testing.T) {
+				var keys []string
+				fl := workflow.Define("f", func(ctx workflow.Ctx, _ int) (string, error) {
+					return workflow.Do(ctx, "pay", tryAct(true, func(ctx context.Context) (string, error) {
+						if keys = append(keys, callKey(ctx)); len(keys) == 1 {
+							return "", joined
+						}
+						return "paid", nil
+					}), "", workflow.Retry(workflow.RetryPolicy{Attempts: attempts}))
+				})
+				st := journal.NewMemoryJournal()
+				out, err := workflow.RunInline(bg, fl, 0, workflow.Store(st), workflow.RunIDOf("r"))
+				if attempts == 1 {
+					if err == nil || workflow.IsPermanent(err) {
+						t.Fatalf("setting: the run ends with %v, permanent %v", err, workflow.IsPermanent(err))
+					}
+					out, err = workflow.RunInline(bg, fl, 0, workflow.Store(st), workflow.RunIDOf("r"), workflow.ResetFrom("pay#0"))
+				}
+				if err != nil || out != "paid" || len(keys) != 2 || keys[0] != keys[1] {
+					t.Fatalf("%q, %v, under the keys %q: want one key, twice", out, err, keys)
+				}
+			})
+		}
+	}
+}
+
 // A run's error that wraps no failed call says where a reset will start.
 func TestErrorThatWrapsNoCall(t *testing.T) {
 	st := journal.NewMemoryJournal()

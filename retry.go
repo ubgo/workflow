@@ -146,6 +146,14 @@ func (p RetryPolicy) delay(tries int, err error) time.Duration {
 // another way, such as a timeout, it counts: with it you say that nothing which that run
 // did stands, so look first. An action that gave the work back itself returns an error of
 // its own.
+//
+// An action that asked two providers and joins their errors marks the no alone:
+//
+//	errors.Join(noReply, workflow.Permanent(declined))
+//
+// Where noReply is an error of your own with a method Permanent() bool that returns false,
+// the whole is not permanent: the next try, and a reset, send the same key again. Without that
+// method noReply says nothing, and the whole is a no, so give such an error the method.
 func Permanent(err error) error {
 	if err == nil {
 		return nil
@@ -171,17 +179,95 @@ func Permanent(err error) error {
 // error. And it is false for work that was done and whose result could not be saved
 // ([ErrUnsaved]).
 //
-// Of several errors joined into one, each has a say: a no does not speak for a failed
-// call or run beside it of which nobody knows that nothing was done.
+// An error that wraps another speaks for it: [Permanent], or a Permanent() that is true,
+// covers an error inside that says it is not permanent, and a Permanent() that is false
+// hides a mark inside. Of several errors joined into one, each has a say. A no does not
+// speak for a failed call or run beside it of which nobody knows that nothing was done, nor
+// for an error beside it whose Permanent() is false, such as a charge with no reply beside
+// a card that was declined: the whole is not permanent then, in whatever order they stand.
+// An error that says neither, as one of errors.New, changes nothing beside a no.
 func IsPermanent(err error) bool { return isMarkedPermanent(err) && !isInDoubt(err, false) }
 
-// isMarkedPermanent reports whether some error in err says that it is permanent.
-func isMarkedPermanent(err error) bool {
-	if errors.Is(err, errPermanent) {
-		return true
+// isMarkedPermanent reports whether err says that it is permanent (readNo).
+func isMarkedPermanent(err error) bool { return readNo(err, false) == saysNo }
+
+// noAnswer is what an error says to the question whether it is a no.
+type noAnswer int
+
+const (
+	saysNothing noAnswer = iota
+	saysNo               // it is permanent
+	saysDoubt            // it is not: an error of the app whose Permanent() is false
+)
+
+// readNo is the one reading of whether an error is a no: the retry, IsPermanent, the saved
+// code and Definite all ask it, and isInDoubt beside it. An error with an answer speaks for
+// all that it wraps. Of several joined ones a doubt wins over a no, in any order, and one
+// with no answer says nothing. With own only a no of the action itself counts, and not that
+// of another run, nor one that a type hides behind its Is or As.
+func readNo(err error, own bool) noAnswer {
+	saved := func(code string) noAnswer {
+		if !own && isSavedPermanent(code) {
+			return saysNo
+		}
+		return saysNothing
+	}
+	switch e := err.(type) {
+	case nil, unsavedError:
+		return saysNothing
+	case permanentError:
+		return saysNo
+	case unsentError:
+		if own {
+			return saysNo
+		}
+	case *savedError:
+		return saved(e.code)
+	case *CallError:
+		if own || isSavedPermanent(e.code) {
+			return saved(e.code)
+		}
+	case *RunError:
+		if own {
+			return saysNothing
+		}
+	case interface{ Permanent() bool }:
+		return answerOf(e.Permanent())
+	default:
+		if a := readHidden(err); a == saysDoubt || a == saysNo && !own {
+			return a
+		}
+	}
+	switch e := err.(type) {
+	case interface{ Unwrap() error }:
+		return readNo(e.Unwrap(), own)
+	case interface{ Unwrap() []error }:
+		all := saysNothing
+		for _, x := range e.Unwrap() {
+			all = max(all, readNo(x, own))
+		}
+		return all
+	}
+	return saysNothing
+}
+
+func answerOf(isNo bool) noAnswer {
+	if isNo {
+		return saysNo
+	}
+	return saysDoubt
+}
+
+// readHidden is the answer of an error that shows what it holds by methods Is and As.
+func readHidden(err error) noAnswer {
+	if e, ok := err.(interface{ Is(target error) bool }); ok && e.Is(errPermanent) {
+		return saysNo
 	}
 	var p interface{ Permanent() bool }
-	return errors.As(err, &p) && p.Permanent()
+	if e, ok := err.(interface{ As(target any) bool }); ok && e.As(&p) {
+		return answerOf(p.Permanent())
+	}
+	return saysNothing
 }
 
 // isInDoubt reports whether err holds an error that says that work stands, or may.

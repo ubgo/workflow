@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -226,26 +225,7 @@ func neverSaved(err error) bool {
 // action started and returns, is permanent when that run's was, and it says
 // nothing about what the action itself did: only a mark around it does. And no mark
 // speaks for work beside it that stands, or may.
-func isDefinite(err error) bool { return isOwnNo(err) && !isInDoubt(err, false) }
-
-// isOwnNo reports whether err holds a no of the action itself.
-func isOwnNo(err error) bool {
-	switch e := err.(type) {
-	case nil, *CallError, *RunError, unsavedError:
-		return false
-	case unsentError, permanentError:
-		return true
-	case interface{ Permanent() bool }:
-		return e.Permanent()
-	}
-	switch e := err.(type) {
-	case interface{ Unwrap() error }:
-		return isOwnNo(e.Unwrap())
-	case interface{ Unwrap() []error }:
-		return slices.ContainsFunc(e.Unwrap(), isOwnNo)
-	}
-	return false
-}
+func isDefinite(err error) bool { return readNo(err, true) == saysNo && !isInDoubt(err, false) }
 
 // snoozeError is what Snooze returns: no failure, the call or job runs again
 // after d.

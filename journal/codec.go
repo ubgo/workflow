@@ -3,6 +3,7 @@ package journal
 import (
 	"context"
 	"errors"
+	"slices"
 )
 
 // JSONCodec is the name of the codec every host has. A payload saved with no
@@ -100,10 +101,32 @@ func (e *MissingKeyError) Error() string {
 }
 
 // Temporary reports whether a codec's failure may pass on its own: a deadline,
-// or an error with a Temporary() bool method that says so.
+// or an error with a Temporary() bool method that says so. Of several joined errors one
+// that says so is enough.
 func Temporary(err error) bool {
-	var t interface{ Temporary() bool }
-	return errors.Is(err, context.DeadlineExceeded) || errors.As(err, &t) && t.Temporary()
+	return errors.Is(err, context.DeadlineExceeded) || saysTemporary(err)
+}
+
+// saysTemporary asks each of several joined errors: errors.As would ask the first that has
+// the method alone. An error answers for those it wraps.
+func saysTemporary(err error) bool {
+	type temporary = interface{ Temporary() bool }
+	if e, ok := err.(temporary); ok {
+		return e.Temporary()
+	}
+	if e, ok := err.(interface{ As(target any) bool }); ok {
+		var t temporary
+		if e.As(&t) {
+			return t.Temporary()
+		}
+	}
+	switch e := err.(type) {
+	case interface{ Unwrap() error }:
+		return saysTemporary(e.Unwrap())
+	case interface{ Unwrap() []error }:
+		return slices.ContainsFunc(e.Unwrap(), saysTemporary)
+	}
+	return false
 }
 
 // WithCodec returns the store with its payloads written and read by c: what

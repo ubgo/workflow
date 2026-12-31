@@ -445,35 +445,56 @@ func TestAChildEndThatDoesNotSayWhatIsLeft(t *testing.T) {
 
 var startOfTest = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
+// ownWord is an error of the app that says itself whether it is permanent.
+type ownWord struct {
+	isNo bool
+	err  error
+}
+
+func (e ownWord) Error() string   { return e.err.Error() }
+func (e ownWord) Permanent() bool { return e.isNo }
+func (e ownWord) Unwrap() error   { return e.err }
+
 // Of several errors in one, a no does not speak for the others: work that stands beside
-// it, or may, makes the whole not permanent, live and read from the save. No policy
-// tries again what holds a no.
+// it, or may, makes the whole not permanent, live and read from the save, and so does an
+// error of the app that says it is not permanent. Only after that one a policy may try again.
 func TestANoDoesNotSpeakForTheErrorsBesideIt(t *testing.T) {
 	refused := Permanent(errors.New("declined"))
 	call := func(code string) error { return &CallError{Message: "x", code: code, call: "x#0"} }
 	run := func(code string) error { return &RunError{Err: endError(nil, StatusFailed, "x", code, nil, "")} }
 	partial, no, lost := call("partial"), call("permanent"), call("")
+	isNot := ownWord{false, errors.New("no reply")}
 	for name, c := range map[string]struct {
 		err       error
 		permanent bool
 		definite  bool // it is the action's own no
+		retried   bool // a policy may try again
 	}{
-		"a no":                                 {refused, true, true},
-		"two noes":                             {errors.Join(refused, no), true, true},
-		"a no, then what stands":               {errors.Join(refused, partial), false, false},
-		"what stands, then a no":               {errors.Join(partial, refused), false, false},
-		"two wrapped":                          {fmt.Errorf("%w, then %w", partial, no), false, false},
-		"a run that left something":            {errors.Join(run("partial"), refused), false, false},
-		"a call whose reply is lost":           {errors.Join(lost, no), false, false},
-		"a run nobody knows the work of":       {errors.Join(refused, run("")), false, false},
-		"deep inside":                          {fmt.Errorf("a: %w", errors.Join(refused, fmt.Errorf("b: %w", lost))), false, false},
-		"a result that was not saved":          {errors.Join(no, call("unsaved")), false, false},
-		"an error of the app's own":            {errors.Join(errors.New("a"), refused), true, true},
-		"marked, round what stands":            {Permanent(partial), false, false},
-		"marked, round a run that left it":     {Permanent(fmt.Errorf("a: %w", run("partial"))), false, false},
-		"marked, round what was not saved":     {Permanent(call("unsaved")), false, false},
-		"marked by one who knows of the reply": {Permanent(lost), true, true},
-		"marked, round a join":                 {Permanent(errors.Join(lost, no)), true, true},
+		"a no":                                 {refused, true, true, false},
+		"two noes":                             {errors.Join(refused, no), true, true, false},
+		"a no, then what stands":               {errors.Join(refused, partial), false, false, false},
+		"what stands, then a no":               {errors.Join(partial, refused), false, false, false},
+		"two wrapped":                          {fmt.Errorf("%w, then %w", partial, no), false, false, false},
+		"a run that left something":            {errors.Join(run("partial"), refused), false, false, false},
+		"a call whose reply is lost":           {errors.Join(lost, no), false, false, false},
+		"a run nobody knows the work of":       {errors.Join(refused, run("")), false, false, false},
+		"deep inside":                          {fmt.Errorf("a: %w", errors.Join(refused, fmt.Errorf("b: %w", lost))), false, false, false},
+		"a result that was not saved":          {errors.Join(no, call("unsaved")), false, false, false},
+		"an error of the app's own":            {errors.Join(errors.New("a"), refused), true, true, false},
+		"marked, round what stands":            {Permanent(partial), false, false, false},
+		"marked, round a run that left it":     {Permanent(fmt.Errorf("a: %w", run("partial"))), false, false, false},
+		"marked, round what was not saved":     {Permanent(call("unsaved")), false, false, false},
+		"marked by one who knows of the reply": {Permanent(lost), true, true, false},
+		"marked, round a join":                 {Permanent(errors.Join(lost, no)), true, true, false},
+		"not a no by its type":                 {isNot, false, false, true},
+		"that, then a no":                      {errors.Join(isNot, refused), false, false, true},
+		"a no, then that":                      {errors.Join(refused, isNot), false, false, true},
+		"that round a no":                      {ownWord{false, refused}, false, false, true},
+		"a no by its type":                     {ownWord{true, errors.New("a")}, true, true, false},
+		"that beside a plain one":              {errors.Join(errors.New("a"), ownWord{true, errors.New("b")}), true, true, false},
+		"that round one that is not a no":      {ownWord{true, isNot}, true, true, false},
+		"marked, round one that is not a no":   {Permanent(isNot), true, true, false},
+		"nothing was sent, by an own word":     {unsentError{isNot}, false, true, true},
 	} {
 		saved := saveError(nil, c.err)
 		again := endError(nil, StatusFailed, saved.Msg, saved.Code, saved.Type, saved.Call)
@@ -483,8 +504,8 @@ func TestANoDoesNotSpeakForTheErrorsBesideIt(t *testing.T) {
 		if got := isDefinite(c.err); got != c.definite {
 			t.Errorf("%s: definite %v, want %v", name, got, c.definite)
 		}
-		if _, retry := (RetryPolicy{Attempts: 3}).nextTry(1, startOfTest, startOfTest, c.err); retry {
-			t.Errorf("%s: a retry follows", name)
+		if _, retry := (RetryPolicy{Attempts: 3}).nextTry(1, startOfTest, startOfTest, c.err); retry != c.retried {
+			t.Errorf("%s: a retry follows: %v, want %v", name, retry, c.retried)
 		}
 	}
 }
