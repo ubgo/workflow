@@ -47,7 +47,6 @@ func (r rig) session(t *testing.T, db *sql.DB) (v string) {
 
 // A connection comes back from every operation with the app's own settings,
 // after one that worked and one that failed.
-// (P6)
 func TestSessionIsGivenBackAsItWas(t *testing.T) {
 	t.Parallel()
 	for _, op := range operations {
@@ -89,7 +88,6 @@ func TestSessionIsGivenBackAsItWas(t *testing.T) {
 // Whichever statement of a write is the one that fails, sent or not, the
 // pool's next connection has the settings the app gave it last and no
 // transaction, or is a new one.
-// (P6)
 func TestCutAtEachStatement(t *testing.T) {
 	own := map[string]string{"postgres": "SET lock_timeout = '%ds'", "mysql": "SET SESSION lock_wait_timeout = %d", "sqlite": "PRAGMA busy_timeout = %d"}
 	eachRig(t, func(t *testing.T, r rig) {
@@ -148,7 +146,6 @@ func TestCutAtEachStatement(t *testing.T) {
 
 // What a read returns is what is committed now, also through a connection
 // that the app left in a transaction with an older snapshot.
-// (P6)
 func TestReadsAreFresh(t *testing.T) {
 	eachRig(t, func(t *testing.T, r rig) {
 		ctx := context.Background()
@@ -181,7 +178,6 @@ func TestReadsAreFresh(t *testing.T) {
 
 // A connection that died in the pool costs no retry; one lost at work does,
 // so a write that loses each gives up after its retries.
-// (P2)
 func TestLostConnections(t *testing.T) {
 	eachRig(t, func(t *testing.T, r rig) {
 		put := func(retries int, hook func(query string, do func() error) error) error {
@@ -213,7 +209,6 @@ func TestLostConnections(t *testing.T) {
 
 // A write locks the rows of its own run and waits for no other's, however
 // small the tables: a scan of all of them would.
-// (P2)
 func TestWritesLeaveOtherRunsAlone(t *testing.T) {
 	for _, op := range operations {
 		if !aWrite(op) {
@@ -259,7 +254,6 @@ func TestWritesLeaveOtherRunsAlone(t *testing.T) {
 
 // A prune whose commit landed though its answer was lost goes on with the
 // runs after it.
-// (P7)
 func TestPruneGoesOnAfterALostAnswer(t *testing.T) {
 	for name, ret := range map[string]recorder.Retention{"drop": dropAfterHour, "trim": trimAfterHour, "orphans": dropAfterHour} {
 		t.Run(name, func(t *testing.T) {
@@ -288,7 +282,6 @@ func TestPruneGoesOnAfterALostAnswer(t *testing.T) {
 // A prune locks the calls of the run it handles and waits for no other's,
 // also when that run has most of a small table, which MySQL may choose to read,
 // and lock, whole.
-// (P2)
 func TestPruneOfASmallTableLeavesOthersAlone(t *testing.T) {
 	var many []recorder.Call
 	for n := range 5 {
@@ -340,7 +333,6 @@ func TestPruneOfASmallTableLeavesOthersAlone(t *testing.T) {
 // A connection that would not end its transaction is closed for good, never
 // given back to the pool with the transaction and its locks: another
 // connection writes the same run at once.
-// (P3, P6)
 func TestDoubtfulConnectionIsClosed(t *testing.T) {
 	eachRig(t, func(t *testing.T, r rig) {
 		ctx := context.Background()

@@ -40,7 +40,7 @@ func SyncAccount(sync func(ctx context.Context, a Account) (int, error)) workflo
 }
 
 // NightlySync lists the accounts, syncs each in a run of its own and saves a
-// summary (W3). Its history has the same four records for five accounts and
+// summary. Its history has the same four records for five accounts and
 // for five thousand. An account that fails for good is counted and does not
 // stop the others.
 //

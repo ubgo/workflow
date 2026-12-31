@@ -63,7 +63,7 @@ func (r rig) callsOf(t *testing.T, id workflow.RunID) (archived, stored []string
 // A call whose write found no row of its run, and stands still before its
 // insert while the run's row lands, already past its age, and a prune comes
 // to its first delete, is never deleted unread: it is in the archive or still
-// in the store. (P7)
+// in the store.
 func TestPruneKeepsACallItDidNotRead(t *testing.T) {
 	insert, remove := regexp.MustCompile(`insert into \w+calls`), regexp.MustCompile(`delete `)
 	eachRig(t, func(t *testing.T, r rig) {
@@ -113,7 +113,7 @@ func TestPruneKeepsACallItDidNotRead(t *testing.T) {
 }
 
 // A call whose write found no row, and lands after its run was trimmed, makes
-// the run due for trimming again: it is not kept past its age. (P7)
+// the run due for trimming again: it is not kept past its age.
 func TestALateCallIsTrimmedToo(t *testing.T) {
 	insert := regexp.MustCompile(`insert into \w+calls`)
 	eachRig(t, func(t *testing.T, r rig) {
@@ -193,7 +193,6 @@ func (c *slipConn) QueryContext(ctx context.Context, q string, args []driver.Nam
 // Whatever locks the writes and a prune hold, a prune deletes only the calls
 // it read: here a call appears behind its back, in its own transaction, right
 // before the first delete. The run is kept, named, and pruned the next time.
-// (P7)
 func TestPruneDeletesOnlyWhatItRead(t *testing.T) {
 	remove := regexp.MustCompile(`delete .*calls`)
 	for name, c := range map[string]struct {
@@ -234,7 +233,6 @@ func TestPruneDeletesOnlyWhatItRead(t *testing.T) {
 // was of an age the retention names. It goes on for 3 seconds, and on a slow
 // machine until enough happened to tell, for a minute at most. RECORDER_RACE
 // makes it longer ("10m").
-// (P7)
 func TestEveryCallIsAccountedFor(t *testing.T) {
 	lasts := 3 * time.Second
 	if v := os.Getenv("RECORDER_RACE"); v != "" {
@@ -272,7 +270,7 @@ func TestEveryCallIsAccountedFor(t *testing.T) {
 		failed := make(chan error, 100)
 		var gaveUp atomic.Int64
 		tell := func(err error) {
-			if errors.Is(err, context.DeadlineExceeded) { // P2: SQLite has no queue, and one writer of many may never get its turn
+			if errors.Is(err, context.DeadlineExceeded) { // SQLite has no queue, and one writer of many may never get its turn
 				gaveUp.Add(1)
 				return
 			}
@@ -389,7 +387,7 @@ func TestEveryCallIsAccountedFor(t *testing.T) {
 }
 
 // A run with more calls than one transaction of a trim drops is trimmed
-// whole, and marked only then. (P2, P7)
+// whole, and marked only then.
 func TestTrimOfABigRun(t *testing.T) {
 	atOnce(t, func(t *testing.T, r rig) {
 		ctx := context.Background()
@@ -415,7 +413,7 @@ func TestTrimOfABigRun(t *testing.T) {
 }
 
 // The tables hold any text whatever the character set of the MySQL database
-// they are made in. (P6)
+// they are made in.
 func TestAnyDatabaseCharacterSet(t *testing.T) {
 	eachRig(t, func(t *testing.T, r rig) {
 		ctx := context.Background()

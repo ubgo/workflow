@@ -63,7 +63,6 @@ func come(t *testing.T, steps <-chan string, step string, done <-chan error) {
 // here is locked, and let go one after another, so each takes less than the
 // write timeout and all of them more: the prune is not ended; and while it
 // waits for one, those before are committed and nothing holds them.
-// (P2, P4)
 func TestPruneIsOneTransactionPerRun(t *testing.T) {
 	t.Parallel()
 	// The database ends a wait of the store after a second, MySQL within two.

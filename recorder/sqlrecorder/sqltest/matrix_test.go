@@ -315,7 +315,7 @@ func try(t *testing.T, r rig, w way, op operation) bool {
 		t.Fatal("the line never broke")
 	}
 	within := gone
-	if w.line != nil && w.line(op).silent { // P5: the server first waits out the silence, never longer than a write may take
+	if w.line != nil && w.line(op).silent { // the server first waits out the silence, never longer than a write may take
 		within += min(w.limit, 10*time.Second)
 	}
 	r.nobodyLeft(t, within)

@@ -12,12 +12,13 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// The rules of a flow (design 13.8), each under its name there, on every host.
-// Four of the 25 are not here, since no host has a part
-// in them: TestRawGoroutinesAndOuterCtx, TestReplayFromRawGoroutines and
-// TestOuterCtxWithoutCheck use a Ctx where it does not belong, in one process,
-// and the pass itself judges that (misuse_test.go of internal/contracttest); and
-// TestLockHeldAcrossParkBlocks is found in the code before it runs (workflowvet).
+// What the author of a flow may count on when a run parks, fails, is reset or
+// meets changed code: each case is one such rule, and it holds on every host.
+// Two kinds of mistake are not here, since no host has a part in them. A Ctx
+// used where it does not belong (in a goroutine of the app's own, inside a call,
+// in a branch that has its own) is refused by the pass itself: see
+// misuse_test.go of internal/contracttest. A lock held over a wait is found in
+// the code before it runs, by workflowvet.
 func TestFlowRulesOnEveryHost(t *testing.T) {
 	cases := []struct {
 		name string

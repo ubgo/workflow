@@ -16,7 +16,7 @@ import (
 // Many schedules of one minute with a jitter do not start at once: each tick's
 // run is due at its own time within the jitter, the same time whoever fires the
 // tick, and neither the tick's time, nor its key, nor the schedule's next tick
-// moves (design 4.12).
+// moves.
 func TestJitterSpreadsTheTicksOfManySchedules(t *testing.T) {
 	const names, jitter = 200, 10 * time.Minute
 	fl := workflow.Define("report", func(workflow.Ctx, string) (string, error) { return "", nil })

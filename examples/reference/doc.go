@@ -1,13 +1,9 @@
-// Package reference holds the flows the design was checked against: an order
+// Package reference holds flows of the kind and size an app ships: an order
 // that refunds, an approval that waits for days, a fan-out, a nightly report, a
 // nightly sync of every account, a webhook delivery, a trial that sleeps thirty
 // days, a support ticket, an agent that asks questions, and a deploy with a dry
-// run and an undo. Each is code an app could ship; the world around it
-// (payments, mail, a courier) is Shop, a stand-in that only remembers what it
-// was asked.
-//
-// Five of them, W1 to W5 in their comments, are the shapes real apps asked
-// for: the deploy, the approval, the sync, the delivery and the ticket.
+// run and an undo. The world around them (payments, mail, a courier) is Shop, a
+// stand-in that only remembers what it was asked.
 //
 // The tests run every flow under workflowtest.Check, on a worker with the
 // memory backend and on a worker with SQLite, and with Postgres too when

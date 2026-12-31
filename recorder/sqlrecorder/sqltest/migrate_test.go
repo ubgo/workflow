@@ -14,7 +14,6 @@ import (
 )
 
 // A runs table made before the copied column existed gets it from Migrate.
-// (P8)
 func TestMigrateUpgradesOldTables(t *testing.T) {
 	eachDB(t, func(t *testing.T, e engine, db *sql.DB) {
 		ctx, prefix := context.Background(), tables(t, db)
@@ -47,7 +46,6 @@ func TestMigrateUpgradesOldTables(t *testing.T) {
 }
 
 // Replicas that start together all migrate, on no tables and on old ones.
-// (P8)
 func TestMigrateTogether(t *testing.T) {
 	t.Parallel()
 	const rounds, replicas = 5, 8
@@ -94,7 +92,6 @@ func TestMigrateTogether(t *testing.T) {
 
 // Migrate gives its lock back though its connection stays open in the pool:
 // another process, with its own connections, goes on at once.
-// (P8)
 func TestMigrateReleasesItsLock(t *testing.T) {
 	eachDB(t, func(t *testing.T, e engine, db *sql.DB) {
 		other, err := sql.Open(e.driver, os.Getenv(e.env))

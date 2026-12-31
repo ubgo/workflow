@@ -82,7 +82,7 @@ func deploySteps(s *Shop, plan *[]string) steps {
 
 // Deploy builds two images side by side, starts the new version next to the
 // old one and waits until it is healthy, asks before it goes on, moves the
-// traffic and stops the old version (W1). Until the traffic moves, the old
+// traffic and stops the old version. Until the traffic moves, the old
 // version serves, whatever fails.
 //
 // On a laptop it runs with RunInline and a file store, so a deploy that was

@@ -19,7 +19,6 @@ func archiveNothing(context.Context, []recorder.Run) error { return nil }
 // A run that cannot be archived or deleted, for whatever reason and wherever
 // it stands, is kept with its calls and named by the error of every prune;
 // the others are archived and pruned, in one batch and in many.
-// (P7)
 func TestUnfitRunIsKept(t *testing.T) {
 	t.Parallel()
 	toArchive := recorder.Retention{Rule: dropAfterHour.Rule, Archive: archiveNothing}
@@ -112,7 +111,6 @@ func TestUnfitRunIsKept(t *testing.T) {
 }
 
 // The error of a prune names ten runs, and counts the others.
-// (P7)
 func TestPruneNamesTen(t *testing.T) {
 	t.Parallel()
 	eachRig(t, func(t *testing.T, r rig) {
@@ -132,7 +130,6 @@ func TestPruneNamesTen(t *testing.T) {
 
 // A prune whose database went away ends with the run it was at, and does not
 // try each of the others.
-// (P2)
 func TestPruneEndsWithTheDatabase(t *testing.T) {
 	t.Parallel()
 	atOnce(t, func(t *testing.T, r rig) {
@@ -151,7 +148,6 @@ func TestPruneEndsWithTheDatabase(t *testing.T) {
 // Once ctx ended a prune begins no other statement but to end its
 // transaction, hands nothing to the archive, and, on SQLite too, whose
 // statements it does not cut, a read stops between two rows.
-// (P1)
 func TestNothingBeginsAfterTheEnd(t *testing.T) {
 	for name, c := range map[string]struct {
 		at  string // the statement during which ctx ends

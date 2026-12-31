@@ -17,7 +17,6 @@ import (
 
 // A batch the archive took is deleted though the prune's ctx ended, and no
 // other batch is handed over.
-// (P4)
 func TestArchivedBatchIsDeletedAfterTheEnd(t *testing.T) {
 	eachRig(t, func(t *testing.T, r rig) {
 		for i := range 5 {
@@ -34,7 +33,6 @@ func TestArchivedBatchIsDeletedAfterTheEnd(t *testing.T) {
 
 // It goes on for one write timeout at most, however many runs of the batch
 // are held; the next prune hands over what is left.
-// (P1, P4)
 func TestArchivedBatchHasOneWriteTimeoutAfterTheEnd(t *testing.T) {
 	t.Parallel()
 	atOnce(t, func(t *testing.T, r rig) {
@@ -86,7 +84,6 @@ func TestArchivedBatchHasOneWriteTimeoutAfterTheEnd(t *testing.T) {
 // after the server last heard from it, at a statement or while it sends. That
 // the server is told 10 seconds is looked at in what it is sent; the clock
 // only shows that it acts on it, with room for a busy machine.
-// (P5)
 func TestSilentLineAtTheDefaultTimeout(t *testing.T) {
 	t.Parallel()
 	told := map[string]*regexp.Regexp{
@@ -165,7 +162,6 @@ func (c commitConn) ExecContext(ctx context.Context, query string, args []driver
 // A PutCalls has one write timeout for all of its calls, however many
 // transactions they take: each works towards the same moment, and when that
 // comes in the second, the third does not begin.
-// (P2)
 func TestPutCallsHasOneWriteTimeout(t *testing.T) {
 	atOnce(t, func(t *testing.T, r rig) {
 		calls := make([]recorder.Call, 1500) // three transactions

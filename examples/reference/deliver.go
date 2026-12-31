@@ -22,7 +22,7 @@ type Answer struct {
 	RetryAfter time.Duration
 }
 
-// Deliver posts an event to an endpoint (W4): a plain job, so all of it is one
+// Deliver posts an event to an endpoint: a plain job, so all of it is one
 // row with a number of tries. post sends key as its idempotency key; it is the
 // same on every try, so an endpoint that remembers it takes the event once.
 //

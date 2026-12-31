@@ -242,7 +242,6 @@ var (
 
 // A call committed while the prune already works on the batch is archived
 // with its run, not deleted unread.
-// (P7)
 func TestArchiveTakesCallsCommittedMeanwhile(t *testing.T) {
 	eachRig(t, func(t *testing.T, s rig) {
 		s.ended(t, "a", at)
@@ -260,7 +259,6 @@ func TestArchiveTakesCallsCommittedMeanwhile(t *testing.T) {
 
 // A run that runs again while the prune waits for its row is kept, by the
 // stage that deletes runs and by the one that drops calls.
-// (P7)
 func TestPruneChecksDueUnderTheLock(t *testing.T) {
 	for name, ret := range map[string]recorder.Retention{"drop": dropAfterHour, "trim": trimAfterHour} {
 		t.Run(name, func(t *testing.T) {
@@ -282,7 +280,6 @@ func TestPruneChecksDueUnderTheLock(t *testing.T) {
 
 // The calls a copy refreshes, or adds, while an orphan prune waits for them
 // are kept, though their run row is not there yet.
-// (P7)
 func TestOrphanPruneChecksAgeUnderTheLock(t *testing.T) {
 	fresh := pruneAt.UnixNano()
 	for name, then := range map[string]func(s rig) string{
@@ -316,7 +313,6 @@ func (s rig) keptGhost(t *testing.T, res recorder.PruneResult, calls int) {
 }
 
 // A run row that lands while an orphan prune waits for its calls keeps them.
-// (P7)
 func TestOrphanPruneSeesTheRunLand(t *testing.T) {
 	eachRig(t, func(t *testing.T, s rig) {
 		s.call(t, "ghost", "a#0", at)
@@ -334,7 +330,6 @@ func TestOrphanPruneSeesTheRunLand(t *testing.T) {
 
 // A run's first row waits for an orphan prune that holds its calls, so the
 // prune cannot miss it.
-// (P7)
 func TestFirstRunWriteWaitsForItsCalls(t *testing.T) {
 	eachRig(t, func(t *testing.T, s rig) {
 		s.call(t, "ghost", "a#0", at)
@@ -346,7 +341,6 @@ func TestFirstRunWriteWaitsForItsCalls(t *testing.T) {
 
 // A call write waits for whoever holds its run row, so a prune never deletes
 // a call it did not read.
-// (P7)
 func TestCallWriteWaitsForItsRun(t *testing.T) {
 	eachRig(t, func(t *testing.T, s rig) {
 		s.ended(t, "a", at)

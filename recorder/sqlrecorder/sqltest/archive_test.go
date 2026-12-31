@@ -11,7 +11,6 @@ import (
 
 // A late notice after a prune makes a bare row again; when that one is
 // pruned too, the full archived copy stays, and takes the late call.
-// (P7)
 func TestLateRowKeepsTheArchivedCopy(t *testing.T) {
 	eachRig(t, func(t *testing.T, s rig) {
 		ctx := context.Background()
@@ -40,7 +39,6 @@ func TestLateRowKeepsTheArchivedCopy(t *testing.T) {
 
 // A call written while the Archive function runs is not deleted unread: the
 // run is handed over again with it, by the next prune.
-// (P7)
 func TestArchiveFunctionSeesEveryCall(t *testing.T) {
 	eachRig(t, func(t *testing.T, s rig) {
 		ctx := context.Background()

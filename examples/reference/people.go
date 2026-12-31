@@ -37,7 +37,7 @@ type Held struct {
 // gives it back. It holds no worker while it waits. Start it with a kept key,
 // so the web app can answer by the report's id.
 //
-// It is the approval that waits for days (W2): the money is held through all
+// It is the approval that waits for days: the money is held through all
 // of it. The release names the hold it gives back, as in PlaceOrder: a reset can
 // then never keep a hold that is gone and pay it out.
 func Expense(s *Shop) workflow.Flow[Report, string] {
@@ -192,7 +192,7 @@ type (
 	}
 )
 
-// Ticket is a state machine as a loop: a table, a wait and a move (W5). It
+// Ticket is a state machine as a loop: a table, a wait and a move. It
 // lives for months, so every perGeneration events it continues as new, which
 // keeps its history short.
 func Ticket(s *Shop, perGeneration int) workflow.Flow[TicketState, TicketState] {

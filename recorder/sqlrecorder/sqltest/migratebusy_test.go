@@ -24,7 +24,6 @@ func (s rig) exec(t *testing.T, stmts ...string) {
 
 // Migrate at a normal start waits for nobody and stands in nobody's way: it
 // returns while another replica's prune is held up in its transaction.
-// (P8)
 func TestMigrateLeavesARunningPruneAlone(t *testing.T) {
 	eachRig(t, func(t *testing.T, s rig) {
 		s.ended(t, "a", at)
@@ -53,7 +52,6 @@ func TestMigrateLeavesARunningPruneAlone(t *testing.T) {
 }
 
 // An upgrade waits for a transaction that uses the table, and lets it end.
-// (P8)
 func TestMigrateUpgradesBesideAWrite(t *testing.T) {
 	eachRig(t, func(t *testing.T, s rig) {
 		s.ended(t, "a", at)
@@ -68,7 +66,6 @@ func TestMigrateUpgradesBesideAWrite(t *testing.T) {
 // An upgrade that meets a deadlock on Postgres, where it is one transaction
 // over several tables, starts again. (On MySQL and SQLite each step holds
 // one table, or the whole database, so none can come up.)
-// (P8)
 func TestMigrateStartsAgainAfterADeadlock(t *testing.T) {
 	eachRig(t, func(t *testing.T, s rig) { // Postgres alone upgrades several tables in one transaction
 		s.exec(t, "ALTER TABLE "+s.prefix+"runs DROP COLUMN copied", "DROP INDEX "+s.prefix+"labels_kv",
@@ -86,7 +83,6 @@ func TestMigrateStartsAgainAfterADeadlock(t *testing.T) {
 }
 
 // Tables another schema of the search path holds are not this one's.
-// (P8)
 func TestMigrateIntoTheFirstSchema(t *testing.T) {
 	eachRig(t, func(t *testing.T, s rig) { // schemas are Postgres's
 		name := s.prefix + "schema"
@@ -115,7 +111,6 @@ func TestMigrateIntoTheFirstSchema(t *testing.T) {
 // the prune holds the calls, the write waits for them, the upgrade of runs
 // waits for the write, and the prune still has to read runs. MySQL finds no
 // such deadlock by itself.
-// (P8)
 func TestMigrateBesideAPruneAndAWrite(t *testing.T) {
 	eachRig(t, func(t *testing.T, s rig) {
 		ctx := context.Background()
@@ -157,7 +152,6 @@ func TestMigrateBesideAPruneAndAWrite(t *testing.T) {
 // Every write on MySQL has the metadata lock to change every table before
 // it waits for a row, so it never comes to a table behind an ALTER while it
 // holds one.
-// (P8)
 func TestWritesOpenEveryTableFirst(t *testing.T) {
 	t.Parallel()
 	for _, op := range operations {
@@ -200,7 +194,6 @@ func TestWritesOpenEveryTableFirst(t *testing.T) {
 
 // A replica's Migrate that fails just as it got MySQL's lock does not keep
 // it in a connection of the pool.
-// (P8)
 func TestFailedMigrateLeavesNoLock(t *testing.T) {
 	eachRig(t, func(t *testing.T, s rig) { // the lock is a transaction's elsewhere
 		s.exec(t, "ALTER TABLE "+s.prefix+"runs DROP COLUMN copied")

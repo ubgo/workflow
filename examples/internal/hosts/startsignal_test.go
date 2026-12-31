@@ -12,8 +12,8 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// A start with a signal whose key names a run that is there (design 4.2, the row
-// of WithSignal): no event is dropped while the sender reads success. A failed
+// A start with a signal (WithSignal) whose key names a run that is there: no
+// event is dropped while the sender reads success. A failed
 // holder keeps the signal; the ended run of a kept key keeps nothing and says so,
 // unless it has the delivery already; and one delivery is kept once.
 func TestStartWithSignalOnARunThatIsThere(t *testing.T) {

@@ -20,11 +20,7 @@ type docs struct {
 
 // docsOpen lists the packages that are not there yet. A line only shrinks, and
 // goes when it is empty; a new package is never put in.
-var docsOpen = map[string]docs{
-	"examples/internal/hosts":      {history: 3},
-	"examples/reference":           {history: 5},
-	"recorder/sqlrecorder/sqltest": {history: 41},
-}
+var docsOpen = map[string]docs{}
 
 // pastWords are found in a comment that tells a story of the repository, or
 // points to a paper that its reader does not have.
