@@ -31,7 +31,10 @@ type Engine struct {
 	// moves counts what may make work due: a claim or a tick that found some,
 	// and each pass that ended (Idle).
 	moves atomic.Uint64
-	mu    sync.Mutex
+	// rest is time.After, for Idle: real time, since a test's clock may stand still.
+	// A test of Idle puts its own here.
+	rest func(time.Duration) <-chan time.Time
+	mu   sync.Mutex
 	// workers are the engine's workers, for Idle; mu guards them.
 	workers []*Worker
 }
@@ -50,7 +53,7 @@ func New(be backend.Backend, opts ...Option) *Engine {
 	if o.node == "" {
 		o.node = "node-" + journal.NewInstanceID()
 	}
-	return &Engine{be: be, opt: o, wake: newWaker()}
+	return &Engine{be: be, opt: o, wake: newWaker(), rest: time.After}
 }
 
 // Sealed keeps types outside this module from being a workflow.Host. An app

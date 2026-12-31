@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/ubgo/workflow/engine/backend"
 )
@@ -17,7 +18,9 @@ import (
 // It looks for work once more after the call, so what was started before it is
 // included. It does not wait for a run that no worker serves, nor for a schedule
 // of a flow that has no version yet. When the worker cannot reach the backend it
-// keeps waiting; when ctx ends, its error names what failed. Do not move the
+// keeps waiting, with a short pause before each new try; when ctx ends, its error
+// names what failed. A worker that was not started yet is waited for too, so give
+// a ctx that ends: the error then says that nobody started it. Do not move the
 // clock during the call: a jump past the lease of a run just claimed takes that
 // lease away. With several workers use Engine.Idle.
 func (w *Worker) Idle(ctx context.Context) error {
@@ -30,11 +33,13 @@ func (w *Worker) Idle(ctx context.Context) error {
 // nothing, with no change since that look began, and answers the count of
 // wakes it had seen. The caller notifies first, so the look is a new one. It
 // asks for another look only when the loop is parked and nothing else will
-// wake it: a wake too many would leave a look under way when idle returns.
+// wake it: a wake too many would leave a look under way when idle returns. After a
+// look that failed it waits a little first, or a backend that is down would be
+// asked, and the log written to, without a pause.
 func (w *Worker) idle(ctx context.Context) (saw uint64, err error) {
 	for {
-		looped := w.looped.changed() // before the state is read: no change is missed
 		w.mu.Lock()
+		looped := w.looped.changed() // with the state, so it closes at the next change and at none before
 		s := w.state
 		wakes := w.e.wake.count()
 		parked := s.parked && s.sawWake == wakes && s.sawFreed == w.freed.count()
@@ -44,12 +49,23 @@ func (w *Worker) idle(ctx context.Context) (saw uint64, err error) {
 			return wakes, nil
 		case parked && s.quiet:
 			return wakes, nil
-		case parked && s.running == 0: // the look failed, or ended runs itself; on a fake clock no poll comes
+		case parked && s.running == 0 && s.failed != nil: // on a fake clock no poll comes
+			select {
+			case <-ctx.Done(): // the error is made below
+			case <-looped: // something else woke the loop
+				continue
+			case <-w.e.rest(idleAgain):
+				w.e.wake.notify()
+			}
+		case parked && s.running == 0: // the look ended runs itself
 			w.e.wake.notify()
 		}
 		select {
 		case <-ctx.Done():
-			if s.failed != nil {
+			switch {
+			case !s.started:
+				return 0, fmt.Errorf("%w: the worker was not started", context.Cause(ctx))
+			case s.failed != nil:
 				return 0, fmt.Errorf("%w: the worker's last look for work failed: %w", context.Cause(ctx), s.failed)
 			}
 			return 0, context.Cause(ctx)
@@ -58,9 +74,14 @@ func (w *Worker) idle(ctx context.Context) (saw uint64, err error) {
 	}
 }
 
+// idleAgain is how long idle waits before it asks a worker whose look failed to look
+// again.
+const idleAgain = 10 * time.Millisecond
+
 // Idle is Worker.Idle for all workers of the engine: it returns when every one
 // of them has nothing to do at the same moment, so work that one worker makes
-// for another is included.
+// for another is included. It waits also for a worker that was made and not
+// started yet.
 func (e *Engine) Idle(ctx context.Context) error {
 	for {
 		before := e.moves.Load()

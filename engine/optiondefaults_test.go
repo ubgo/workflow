@@ -28,6 +28,10 @@ func Looking(e *Engine) (n int) {
 	return n
 }
 
+// Rest puts f in the place of the pause of Idle between two looks that fail. Call it
+// before the engine is used.
+func Rest(e *Engine, f func(time.Duration) <-chan time.Time) { e.rest = f }
+
 // closed is a poll that has come.
 func closed() <-chan time.Time {
 	c := make(chan time.Time)

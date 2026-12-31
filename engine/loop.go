@@ -85,9 +85,9 @@ func (w *Worker) look(wakes, frees uint64) {
 // park marks the loop as waiting.
 func (w *Worker) park() {
 	w.mu.Lock()
+	defer w.mu.Unlock()
 	w.state.parked = true
-	w.mu.Unlock()
-	w.looped.notify()
+	w.looped.notify() // under the lock, with the state: idle never sees one without the other
 }
 
 // begin checks the worker and writes its schedules, once.

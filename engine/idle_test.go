@@ -128,6 +128,54 @@ func TestIdleWaitsOutAFailedLook(t *testing.T) {
 	}
 }
 
+// While the backend is down, Idle rests before it asks for each new look, and the
+// worker looks at nothing meanwhile.
+func TestIdleRestsBetweenFailedLooks(t *testing.T) {
+	r := newFakeRig(t)
+	be, left := failing(r.be, "Claim")
+	r.eng = r.engineOn(be)
+	rests := make(chan chan<- time.Time)
+	engine.Rest(r.eng, func(time.Duration) <-chan time.Time {
+		over := make(chan time.Time, 1)
+		select {
+		case rests <- over:
+		case <-r.ctx.Done():
+		}
+		return over
+	})
+	left.Store(5) // one or two before the first rest, and one after each
+	r.worker(r.eng, defs(tickFlow("rested")))
+	done := make(chan error, 1)
+	go func() { done <- r.eng.Idle(r.ctx) }()
+	for n := 0; ; n++ {
+		select {
+		case over := <-rests:
+			if looking := engine.Looking(r.eng); looking != 0 {
+				t.Errorf("rest %d: the worker looks for work meanwhile", n)
+			}
+			over <- time.Time{}
+		case err := <-done:
+			if err != nil || n < 4 || n > 5 {
+				t.Errorf("Idle rested %d times over 5 looks that failed, and said %v", n, err)
+			}
+			return
+		}
+	}
+}
+
+// Idle of a worker that nobody started ends with its ctx, and says why it waited.
+func TestIdleNamesAWorkerNotStarted(t *testing.T) {
+	r := newFakeRig(t)
+	w := r.eng.Worker()
+	ctx, cancel := context.WithCancel(r.ctx)
+	cancel()
+	for _, idle := range []func(context.Context) error{w.Idle, r.eng.Idle} {
+		if err := idle(ctx); !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "the worker was not started") {
+			t.Errorf("Idle said %v", err)
+		}
+	}
+}
+
 // A tick that failed is still due, so Idle waits for the step that moves its
 // schedule.
 func TestIdleWaitsOutAFailedTick(t *testing.T) {
@@ -137,7 +185,7 @@ func TestIdleWaitsOutAFailedTick(t *testing.T) {
 	fl := tickFlow("idle-tick")
 	r.scheduled(r.eng, fl, workflow.Schedule(fl, "beat", everyMinute, in{ID: "x"}))
 	r.idle(r.eng)
-	left.Store(500) // more than the steps the tick's own run takes
+	left.Store(50) // more than the steps the tick's own run takes
 	r.advance(time.Minute)
 	if n := left.Load(); n > 0 || len(r.runsOf("idle-tick")) != 1 {
 		t.Errorf("Idle returned with the tick still due: %d tries left to fail, %d runs", n, len(r.runsOf("idle-tick")))
