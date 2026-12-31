@@ -625,7 +625,8 @@ func Jitter(j time.Duration) ScheduleOption {
 // Revision orders what code writes for one schedule: a worker writes the row
 // only when its revision is higher. Raise it with every change to a schedule
 // declared in code, so an old worker that restarts never brings an old one
-// back.
+// back. A new Version of the flow, or a new name of the input's Go type, is no
+// change to the schedule.
 func Revision(n int) ScheduleOption {
 	return scheduleFunc(func(d *ScheduleDef) { d.Revision = n })
 }

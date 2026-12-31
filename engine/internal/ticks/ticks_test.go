@@ -2,6 +2,7 @@ package ticks
 
 import (
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
@@ -102,6 +103,45 @@ func TestRow(t *testing.T) {
 	d.Spec.Expr = "nine"
 	if _, err := Row(d, nine); !errors.Is(err, workflow.ErrMisuse) {
 		t.Errorf("a bad expression: %v, want ErrMisuse", err)
+	}
+}
+
+// TestTheHashIsOfWhatTheAuthorDeclares goes through every field of a declaration, so that a
+// new one has to be put on one side or the other.
+func TestTheHashIsOfWhatTheAuthorDeclares(t *testing.T) {
+	d := workflow.ScheduleDef{Flow: "f", Name: "s", Spec: cron.Spec{Expr: "0 9 * * *"}, Input: []byte(`{}`), Writer: "f v1 (main.In)"}
+	was := declHash(d)
+	changed := map[string]func(*workflow.ScheduleDef){
+		"Flow":          func(d *workflow.ScheduleDef) { d.Flow = "g" },
+		"Name":          func(d *workflow.ScheduleDef) { d.Name = "z" },
+		"Spec":          func(d *workflow.ScheduleDef) { d.Spec.Expr = "0 8 * * *" },
+		"Input":         func(d *workflow.ScheduleDef) { d.Input = []byte(`{"n":1}`) },
+		"Misfire":       func(d *workflow.ScheduleDef) { d.Misfire = workflow.FireAll },
+		"Window":        func(d *workflow.ScheduleDef) { d.Window = time.Hour },
+		"SkipIfRunning": func(d *workflow.ScheduleDef) { d.SkipIfRunning = true },
+		"Jitter":        func(d *workflow.ScheduleDef) { d.Jitter = time.Minute },
+		"Revision":      func(d *workflow.ScheduleDef) { d.Revision = 1 },
+	}
+	byRelease := map[string]func(*workflow.ScheduleDef){ // it changes with a release, and the schedule does not
+		"Writer": func(d *workflow.ScheduleDef) { d.Writer = "f v2 (main.In)" },
+	}
+	for _, f := range reflect.VisibleFields(reflect.TypeFor[workflow.ScheduleDef]()) {
+		if !f.IsExported() {
+			continue
+		}
+		change, isDeclared := changed[f.Name]
+		if !isDeclared {
+			change = byRelease[f.Name]
+		}
+		if change == nil {
+			t.Errorf("%s: does the author declare it, or does a release change it?", f.Name)
+			continue
+		}
+		now := d
+		change(&now)
+		if isOther := declHash(now) != was; isOther != isDeclared {
+			t.Errorf("another %s gives another hash: %v, want %v", f.Name, isOther, isDeclared)
+		}
 	}
 }
 

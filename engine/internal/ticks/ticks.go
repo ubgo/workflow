@@ -86,10 +86,12 @@ func Row(d workflow.ScheduleDef, now time.Time) (backend.ScheduleRow, error) {
 	return backend.ScheduleRow{Def: d, Hash: declHash(d), Next: s.Next(now, zone(d.Spec))}, nil
 }
 
-// declHash is the hash of everything code declares of a schedule.
+// declHash is the hash of everything code declares of a schedule. Writer is left out: it
+// has the flow's version and the name of a Go type, which a release changes while the
+// schedule stays as it is. The row keeps the writer that built the input it holds.
 func declHash(d workflow.ScheduleDef) string {
 	z := backend.ZoneOf(d.Spec.Loc)
-	all := []any{d.Flow, d.Name, d.Spec.Expr, z.Name, d.Input, d.Writer, d.Misfire, d.Window, d.SkipIfRunning, d.Jitter, d.Revision}
+	all := []any{d.Flow, d.Name, d.Spec.Expr, z.Name, d.Input, d.Misfire, d.Window, d.SkipIfRunning, d.Jitter, d.Revision}
 	if z.Fixed { // two fixed zones may have one name
 		all = append(all, z.Offset)
 	}

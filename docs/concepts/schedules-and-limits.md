@@ -167,7 +167,7 @@ acme: report for 2027-01-08
 - **Pause** (`PauseSchedule`) stops the ticks until `ResumeSchedule`. What was missed meanwhile follows the `Misfire` rule.
 - **Delete** removes the row. If a worker still declares the schedule, it writes it again at its next start. So remove the line of code first, and delete the row after the last old worker is gone.
 
-**When you change it in code, raise its [`Revision`](https://pkg.go.dev/github.com/ubgo/workflow#Revision).** During a deploy, old and new workers declare different things, and the highest revision wins. If you forget it, the new worker does not start:
+**When you change it in code, raise its [`Revision`](https://pkg.go.dev/github.com/ubgo/workflow#Revision).** During a deploy, old and new workers declare different things, and the highest revision wins. A new version of the flow is no change to its schedule, so leave the revision as it is then. If you change the schedule and forget to raise it, the new worker does not start:
 
 <!-- snippet: examples/schedules-and-limits/output.txt#revision -->
 ```text

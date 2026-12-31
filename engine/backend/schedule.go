@@ -10,7 +10,7 @@ import (
 // ScheduleRow is a schedule as the backend saves it.
 type ScheduleRow struct {
 	Def      workflow.ScheduleDef // the flow, the times, the input and the options
-	Hash     string               // of the declaration in code that wrote it; "": an operator made it
+	Hash     string               // of what the code that wrote it declares, without Def.Writer; "": an operator made it
 	Next     time.Time            // when it is due next; zero: never
 	Paused   bool                 // it starts nothing for now
 	LastTick time.Time            // the last tick that was due; zero: none yet
