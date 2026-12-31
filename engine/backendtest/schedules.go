@@ -2,6 +2,7 @@ package backendtest
 
 import (
 	"errors"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -315,18 +316,38 @@ func schedulesFireDue(t *testing.T, h Harness) {
 	}
 }
 
-// schedulesUpTo: FireDue returns at most n due rows.
+// schedulesUpTo: FireDue returns at most n due rows, each once, and one that did not
+// fit comes once those before it have moved on.
 func schedulesUpTo(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	sc := f.scheduler()
+	due := f.now().Add(-time.Second)
 	for _, n := range []string{"a", "b", "c"} {
-		f.noErr("put schedule", sc.PutSchedule(f.ctx, namedSched(n, f.now().Add(-time.Second)), false))
+		f.noErr("put schedule", sc.PutSchedule(f.ctx, namedSched(n, due), false))
 	}
-	for n, want := range map[int]int{2: 2, 10: 3} {
-		if got, err := sc.FireDue(f.ctx, n); err != nil || len(got) != want {
-			t.Fatalf("FireDue(%d) of 3 due schedules: %v, %v; want %d", n, names(got), err, want)
+	fire := func(n int, want ...string) {
+		t.Helper()
+		got, err := sc.FireDue(f.ctx, n)
+		if all := slices.Sorted(slices.Values(names(got))); err != nil || !slices.Equal(all, want) {
+			t.Fatalf("FireDue(%d): %v, %v; want %v", n, all, err, want)
 		}
 	}
+	fire(10, "a", "b", "c")
+	first, err := sc.FireDue(f.ctx, 2)
+	if err != nil || len(first) != 2 {
+		t.Fatalf("FireDue(2) of 3 due schedules: %v, %v; want 2", names(first), err)
+	}
+	left := []string{"a", "b", "c"}
+	for _, r := range first {
+		left = slices.DeleteFunc(left, func(n string) bool { return n == r.Def.Name })
+		if ok, err := sc.Advance(f.ctx, "sf", r.Def.Name, r.Next, f.now().Add(time.Hour), r.Next, "r_tick"); !ok || err != nil {
+			t.Fatalf("advance %s: %v, %v", r.Def.Name, ok, err)
+		}
+	}
+	if len(left) != 1 {
+		t.Fatalf("FireDue(2) returned one schedule twice: %v", names(first))
+	}
+	fire(2, left...)
 }
 
 // schedulesDelete: a deleted schedule is gone from the list and fires no more;

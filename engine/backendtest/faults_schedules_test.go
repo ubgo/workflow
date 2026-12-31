@@ -51,5 +51,18 @@ var scheduleFaults = []fault{
 	{"FireDue has no bound", []string{"schedules/firedue-up-to-n"}, func(b *memory.Backend) on {
 		return on{fire: func(ctx context.Context, _ int) ([]backend.ScheduleRow, error) { return b.FireDue(ctx, 1000) }}
 	}},
+	{"FireDue returns the same few for ever", []string{"schedules/firedue-up-to-n"}, func(b *memory.Backend) on {
+		var few []backend.ScheduleRow
+		return on{fire: func(ctx context.Context, n int) ([]backend.ScheduleRow, error) {
+			got, err := b.FireDue(ctx, n)
+			if n == 2 && few == nil {
+				few = got
+			}
+			if n == 2 {
+				got = few
+			}
+			return got, err
+		}}
+	}},
 	{"DeleteSchedule writes nothing", []string{"schedules/delete"}, always(on{nothing: "DeleteSchedule"})},
 }
