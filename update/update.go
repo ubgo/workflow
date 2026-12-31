@@ -340,14 +340,14 @@ func requestID[Q any](ctx context.Context, to workflow.RunRef, sig string, q Q) 
 }
 
 // repliedBeforeReset reports whether an attempt of v's generation that a reset ended
-// saved the reply.
+// saved the reply. A reply that was still to be tried again had not answered.
 func repliedBeforeReset(v journal.View, want string) bool {
 	for _, st := range v.Past {
 		if st.Generation != v.Generation { // an ended generation, not a reset
 			continue
 		}
 		for _, r := range st.Records {
-			if r.Kind == journal.KindRun && r.ID == want {
+			if r.Kind == journal.KindRun && r.ID == want && (r.Status == journal.StatusDone || r.Status == journal.StatusFailed) {
 				return true
 			}
 		}

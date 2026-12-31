@@ -341,6 +341,53 @@ func TestAskStopsAtAReplyAResetEnded(t *testing.T) {
 	}
 }
 
+// earlyResetHost shows, in the first read after the send, a reset that ended the reply
+// while it was still to be tried again, and then the run as it went on and answered.
+type earlyResetHost struct {
+	*host
+	reads *int
+}
+
+func (h earlyResetHost) Export(ctx context.Context, ref workflow.RunRef) (journal.View, error) {
+	v, err := h.store.View(ctx, ref.ID)
+	if *h.reads++; *h.reads == 1 {
+		return v, err
+	}
+	for err == nil && v.Status != journal.RunDone {
+		select {
+		case <-ctx.Done():
+			return v, ctx.Err()
+		case <-h.saved:
+		}
+		v, err = h.store.View(ctx, ref.ID)
+	}
+	i := slices.IndexFunc(v.Records, func(r journal.Record) bool { return strings.HasPrefix(r.ID, "reply-") })
+	if *h.reads > 2 || err != nil || i < 0 {
+		return v, err
+	}
+	reply := v.Records[i]
+	reply.Status, reply.Output = journal.StatusRetry, nil
+	v.Status, v.Records = journal.RunRunning, slices.Delete(slices.Clone(v.Records), i, i+1)
+	v.Past = []journal.Stretch{{Instance: v.Instance, Generation: v.Generation, Attempt: v.Attempt, Records: []journal.Record{reply}}}
+	return v, nil
+}
+
+// A reply that was still in its retries when a reset ended it gave no answer: Ask waits
+// for the one that the new attempt gives.
+func TestAskWaitsWhenAResetEndedAReplyThatHadNotAnswered(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	h, reads := newHost(), 0
+	done := start(t, h, cart, 1, "cart-1")
+	got, err := update.Ask[int, int](ctx, earlyResetHost{h, &reads}, workflow.RunRef{Flow: "cart", ID: "cart-1"}, add, 3, update.Poll(time.Millisecond))
+	if err != nil || got != 3 || reads != 3 {
+		t.Errorf("answer %d, %v after %d reads, want 3 after 3", got, err, reads)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
 // askTwice is an action that asks the same request twice, as a try that runs
 // again would.
 type askTwice struct {
