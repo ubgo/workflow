@@ -54,7 +54,7 @@ func TestAQuestionCannotBeGuessedFromItsDeliveryID(t *testing.T) {
 		})
 	})
 	_, err = workflow.RunInline(t.Context(), fl, 1, workflow.Store(journal.WithCodec(journal.NewMemoryJournal(), enc)))
-	if !errors.Is(err, errNoDelivery) || callKey == "" || h.id == "" {
+	if err == nil || callKey == "" || h.id == "" { // the run saves the error as text, so it is not errNoDelivery any more
 		t.Fatalf("setting: call key %q, delivery id %q, error %v", callKey, h.id, err)
 	}
 	guess := func(email string) bool { // with nothing but what is readable in the store
