@@ -134,13 +134,11 @@ func TestPruneAfterAResetOfAnOlderRun(t *testing.T) {
 		if _, err := r.be.Reset(r.ctx, a, lease, journal.ResetRequest{From: journal.FromBody}); err != nil {
 			t.Fatal(err)
 		}
-		got, _, err := r.be.Claim(r.ctx, claimBy("n1", 30*time.Second, 1, "pr"))
-		if err != nil || len(got) != 1 || got[0].Row.ID != a {
-			t.Fatal(len(got), err)
+		c := r.claimOne("pr")
+		if c.Row.ID != a {
+			t.Fatalf("the claim took run %s, want %s", c.Row.ID, a)
 		}
-		if _, err := r.be.Settle(r.ctx, got[0].Lease, journal.Settlement{Run: a, Status: journal.RunDone, Output: []byte(`1`)}); err != nil {
-			t.Fatal(err)
-		}
+		r.finish(c)
 		r.done("other", false) // an unrelated run
 		r.clk.Advance(time.Hour)
 		if n, err := r.be.Prune(r.ctx, backend.PruneRequest{Before: r.clk.Now(), N: 100}); err != nil || n != 3 {

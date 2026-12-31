@@ -21,7 +21,7 @@ func TestAnOldGenerationLeavesNoRows(t *testing.T) {
 		rows := func(table, where string) int {
 			return r.count("SELECT COUNT(*) FROM " + strings.TrimSuffix(runs, "runs") + table + " WHERE " + where + " = '" + string(id) + "'")
 		}
-		if rows("records", "run") == 0 || rows("groups", "parent") != 1 || r.count("SELECT COUNT(*) FROM "+runs+" WHERE old_gen > 0") != 1 {
+		if rows("records", "run") == 0 || rows("groups", "parent") != 1 || r.countRuns("old_gen > 0") != 1 {
 			t.Fatal("the generation that ended has no rows to prune: the test shows nothing")
 		}
 		r.clk.Advance(time.Hour)
@@ -33,7 +33,7 @@ func TestAnOldGenerationLeavesNoRows(t *testing.T) {
 				t.Errorf("%d rows of the pruned generation are left in %s", n, table)
 			}
 		}
-		if n := r.count("SELECT COUNT(*) FROM " + runs + " WHERE old_gen > 0"); n != 0 {
+		if n := r.countRuns("old_gen > 0"); n != 0 {
 			t.Errorf("%d runs still say they have an old generation", n)
 		}
 	})
@@ -50,7 +50,7 @@ func TestAPruneOfOldGenerationsWaitsForNoRow(t *testing.T) {
 	d, _ := r.thinnable("ogd")
 	e, _ := r.thinnable("oge")
 	r.clk.Advance(time.Hour)
-	releaseRuns, releaseGroup, releasePart := r.hold(a, kid), r.holdGroup("groups", d), r.holdGroup("group_parts", e)
+	releaseRuns, releaseGroup, releasePart := r.hold(a, kid), r.holdRows("groups", d), r.holdRows("group_parts", e)
 	release := func() { releaseRuns(); releaseGroup(); releasePart() }
 	defer release() // again is no harm
 	done := make(chan error, 1)
@@ -95,7 +95,7 @@ func TestOneBadRunStopsNoPrune(t *testing.T) {
 		if n := r.prune(10); n != 2 || r.lines(good) != 1 {
 			t.Fatalf("beside a run nobody can read the prune took %d runs and left %d lines, want the let-go child and %s, and 1", n, r.lines(good), ended)
 		}
-		if n := r.count("SELECT COUNT(*) FROM " + e.Table(r.loc, "runs") + " WHERE id = '" + string(bad) + "' AND old_gen > " + strconv.FormatInt(r.clk.Now().UnixNano(), 10)); n != 1 {
+		if n := r.countRuns("id = '" + string(bad) + "' AND old_gen > " + strconv.FormatInt(r.clk.Now().UnixNano(), 10)); n != 1 {
 			t.Fatal("the next prune tries that run first again")
 		}
 	})
@@ -115,7 +115,7 @@ func TestARunThatMustStayIsNotReadByEveryPrune(t *testing.T) {
 		}
 		due := func() int {
 			t.Helper()
-			return r.count("SELECT COUNT(*) FROM " + e.Table(r.loc, "runs") + " WHERE old_gen < " + strconv.FormatInt(r.clk.Now().UnixNano(), 10))
+			return r.countRuns("old_gen < " + strconv.FormatInt(r.clk.Now().UnixNano(), 10))
 		}
 		set("failed")
 		r.clk.Advance(8 * time.Hour)

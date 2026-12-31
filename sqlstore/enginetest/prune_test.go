@@ -146,7 +146,7 @@ func TestPruneKeepsAChildUntilItsParentMayGo(t *testing.T) {
 		r.clk.Advance(time.Hour)
 		parent := r.done("", false)
 		for _, k := range kids {
-			r.childOf(e, parent, k)
+			r.childOf(parent, k)
 		}
 		at := r.clk.Now() // the parent ended now: not before the cut-off
 		gone := func(id workflow.RunID) bool {
@@ -177,11 +177,8 @@ func TestPruneCountsEachRunOnce(t *testing.T) {
 		kid := r.done("", false)
 		r.clk.Advance(time.Second)
 		b := r.done("", false)
-		cs, err := r.be.Create(r.ctx, planRun()) // live
-		if err != nil {
-			t.Fatal(err)
-		}
-		r.childOf(e, cs[0].ID, kid)
+		live := r.create("plan")
+		r.childOf(live, kid)
 		r.clk.Advance(time.Hour)
 		if got := r.prune(2); got != 2 {
 			t.Fatalf("prune took %d runs, want 2", got)
@@ -207,8 +204,8 @@ func TestPruneGoesFromTheRoot(t *testing.T) {
 			ids = append(ids, r.done("", false))
 			r.clk.Advance(time.Second)
 		}
-		r.childOf(e, ids[1], ids[0])
-		r.childOf(e, ids[2], ids[1])
+		r.childOf(ids[1], ids[0])
+		r.childOf(ids[2], ids[1])
 		r.clk.Advance(time.Hour)
 		for i := 2; i >= 0; i-- {
 			if got := r.prune(1); got != 1 {
@@ -232,14 +229,10 @@ func TestMadeKeyOutlivesItsMaker(t *testing.T) {
 		for _, makerFirst := range []bool{false, true} {
 			r := newPruneRig(t, e)
 			live := planRun()
-			if _, err := r.be.Create(r.ctx, live); err != nil {
-				t.Fatal(err)
-			}
+			r.add(live)
 			nr := planRun()
 			nr.Flow, nr.Key, nr.KeepKey, nr.MadeBy = "made", "order-9", true, live.ID
-			if _, err := r.be.Create(r.ctx, nr); err != nil {
-				t.Fatal(err)
-			}
+			r.add(nr)
 			end := func(id workflow.RunID) {
 				t.Helper()
 				if _, err := r.be.Cancel(r.ctx, id); err != nil {
@@ -376,10 +369,8 @@ func TestPruneBesideManyChildrenMakesProgress(t *testing.T) {
 		table := e.Table(r.loc, "runs")
 		kid := r.done("", false)
 		parent := planRun()
-		if _, err := r.be.Create(r.ctx, parent); err != nil {
-			t.Fatal(err)
-		}
-		r.childOf(e, parent.ID, kid)
+		r.add(parent)
+		r.childOf(parent.ID, kid)
 		cloneRun(t, r.s, table, string(kid), n)
 		r.clk.Advance(time.Hour)
 		free := r.done("", false)

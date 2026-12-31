@@ -36,7 +36,7 @@ func TestADeepDeadFamilyEnds(t *testing.T) {
 				t.Errorf("the end of %s was answered %d times", id, n)
 			}
 		}
-		if n := r.count(e, "status = 'cancelled'"); len(ended) != 452 || n != 452 {
+		if n := r.countRuns("status = 'cancelled'"); len(ended) != 452 || n != 452 {
 			t.Fatalf("%d ends answered, %d runs cancelled, want 452", len(ended), n)
 		}
 	})
@@ -54,7 +54,7 @@ func TestARunBetweenIsNotTaken(t *testing.T) {
 	last := slices.Max(kids) // a part goes by id
 	release := holdRow(t, e.Open(t, r.loc).DB(), r.loc+"runs", last)
 	r.other(0)
-	if n := r.count(e, "status = 'cancelled'"); n < 200 || r.status(top.Row.ID) != journal.RunRunning {
+	if n := r.countRuns("status = 'cancelled'"); n < 200 || r.status(top.Row.ID) != journal.RunRunning {
 		t.Fatalf("%d runs are cancelled, the dead one is %s; want most of the children, and it running", n, r.status(top.Row.ID))
 	}
 	release()
@@ -104,9 +104,7 @@ func TestADeadRunStaysTaken(t *testing.T) {
 		k.Flow = "kids"
 		kids, ids = append(kids, k), append(ids, k.ID)
 	}
-	if _, err := r.be.Create(r.ctx, kids...); err != nil {
-		t.Fatal(err)
-	}
+	r.add(kids...)
 	r.die(top.Row.ID)
 	defer holdRow(t, e.Open(t, r.loc).DB(), r.loc+"runs", slices.Max(ids))()
 	r.other(0)
@@ -114,7 +112,7 @@ func TestADeadRunStaysTaken(t *testing.T) {
 	if err := r.s.DB().QueryRow("SELECT dead_at FROM "+r.loc+"runs WHERE id = $1", string(top.Row.ID)).Scan(&dead); err != nil {
 		t.Fatal(err)
 	}
-	if n := r.count(e, "status = 'cancelled'"); n < 200 || dead < r.clk.Now().UnixNano() { // now: its time was up, and it gave the run back
+	if n := r.countRuns("status = 'cancelled'"); n < 200 || dead < r.clk.Now().UnixNano() { // now: its time was up, and it gave the run back
 		t.Fatalf("%d children are cancelled, and the run is free to take again %v ago", n, r.clk.Now().Sub(time.Unix(0, dead)))
 	}
 }
@@ -181,7 +179,7 @@ func TestADeadEndPassesOverARestartedChild(t *testing.T) {
 			for i := 0; i < 20 && r.status(top.Row.ID) != journal.RunCancelled; i++ { // a claim ends what its time allows
 				r.other(0)
 			}
-			if s, live := r.status(top.Row.ID), r.count(e, "flow = 'kids' AND status = 'queued'"); s != journal.RunCancelled || live != n {
+			if s, live := r.status(top.Row.ID), r.countRuns("flow = 'kids' AND status = 'queued'"); s != journal.RunCancelled || live != n {
 				t.Errorf("the dead run is %s and %d of its %d children live; want cancelled, and all", s, live, n)
 			}
 		}
@@ -361,9 +359,7 @@ func TestAWideDeadFamilyEnds(t *testing.T) {
 			kids = append(kids, k)
 		}
 		kids[7].Parent.Detached = true // it outlives the run
-		if _, err := r.be.Create(r.ctx, kids...); err != nil {
-			t.Fatal(err)
-		}
+		r.add(kids...)
 		if _, err := r.be.Cancel(r.ctx, p.Row.ID); err != nil {
 			t.Fatal(err)
 		}
@@ -371,9 +367,7 @@ func TestAWideDeadFamilyEnds(t *testing.T) {
 		ended := map[workflow.RunID]int{}
 		for i := 0; r.status(p.Row.ID) == journal.RunRunning; i++ {
 			due := planRun()
-			if _, err := r.be.Create(r.ctx, due); err != nil {
-				t.Fatal(err)
-			}
+			r.add(due)
 			ctx, cancel := context.WithTimeout(r.ctx, 6*time.Second)
 			cs, changes, err := r.be.Claim(ctx, planClaim(1))
 			cancel()

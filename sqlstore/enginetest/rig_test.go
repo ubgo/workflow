@@ -17,23 +17,139 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// deadRig is a store on a fake clock with a running run of a flow.
-type deadRig struct {
+// rig is a store of one test's own, with the calls the special rigs share. A
+// call ends the test when the store answers an error, so it is made from the
+// test's own goroutine; holdRows alone may be called from another.
+type rig struct {
 	t   *testing.T
 	ctx context.Context
-	clk *clock.Fake
-	be  *sqlstore.Backend
+	e   enginetest.Engine
+	loc string      // where the store is opened
+	clk *clock.Fake // nil: the store reads another clock
 	s   *sqlstore.Store
-	loc string
+	be  *sqlstore.Backend
 }
 
-func newDeadRig(t *testing.T, e enginetest.Engine) *deadRig {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	t.Cleanup(cancel)
-	clk := clock.NewFake(time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC))
+// newRig opens a store on clk; with nil the store keeps its own clock, or the one
+// of opts.
+func newRig(t *testing.T, ctx context.Context, e enginetest.Engine, clk *clock.Fake, opts ...sqlstore.Option) rig {
+	if clk != nil {
+		opts = append([]sqlstore.Option{sqlstore.WithClock(clk)}, opts...)
+	}
 	loc := e.Loc(t)
-	s := e.Open(t, loc, sqlstore.WithClock(clk))
-	return &deadRig{t: t, ctx: ctx, clk: clk, be: s.Backend(), s: s, loc: loc}
+	s := e.Open(t, loc, opts...)
+	return rig{t: t, ctx: ctx, e: e, loc: loc, clk: clk, s: s, be: s.Backend()}
+}
+
+// limited is a context that ends with the test, or after d.
+func limited(t *testing.T, d time.Duration) context.Context {
+	ctx, cancel := context.WithTimeout(context.Background(), d)
+	t.Cleanup(cancel)
+	return ctx
+}
+
+// add creates the runs in one call.
+func (r *rig) add(runs ...backend.NewRun) []backend.Created {
+	r.t.Helper()
+	cs, err := r.be.Create(r.ctx, runs...)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return cs
+}
+
+// create makes a queued run of the flow.
+func (r *rig) create(flow string) workflow.RunID {
+	r.t.Helper()
+	nr := planRun()
+	nr.Flow = flow
+	r.add(nr)
+	return nr.ID
+}
+
+// claim claims up to n runs of the flows for a minute; it may find none.
+func (r *rig) claim(n int, flows ...string) []backend.Claimed {
+	r.t.Helper()
+	cs, _, err := r.be.Claim(r.ctx, claimBy("n1", time.Minute, n, flows...))
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return cs
+}
+
+// admit asks for a slot of each key, whose cap is 1.
+func (r *rig) admit(c backend.Claimed, keys ...string) bool {
+	r.t.Helper()
+	a := backend.Admission{Run: c.Row.ID, Lease: c.Lease}
+	for _, k := range keys {
+		a.Keys = append(a.Keys, journal.LimitKey{Key: k, Max: 1})
+	}
+	ok, _, err := r.be.Admit(r.ctx, a)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return ok
+}
+
+func (r *rig) settle(c backend.Claimed, s journal.Settlement) {
+	r.t.Helper()
+	s.Run = c.Row.ID
+	if _, err := r.be.Settle(r.ctx, c.Lease, s); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// finish settles a claimed run done.
+func (r *rig) finish(c backend.Claimed) {
+	r.t.Helper()
+	r.settle(c, doneSettle)
+}
+
+func (r *rig) status(id workflow.RunID) workflow.RunStatus {
+	r.t.Helper()
+	row, err := r.be.Get(r.ctx, workflow.RunRef{ID: id})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return row.Status
+}
+
+// count reads the one number q asks for.
+func (r *rig) count(q string) (n int) {
+	r.t.Helper()
+	if err := r.s.DB().QueryRowContext(r.ctx, q).Scan(&n); err != nil {
+		r.t.Fatal(err)
+	}
+	return n
+}
+
+// countRuns reads how many runs are so.
+func (r *rig) countRuns(where string) int {
+	r.t.Helper()
+	return r.count("SELECT COUNT(*) FROM " + r.e.Table(r.loc, "runs") + " WHERE " + where)
+}
+
+// holdRows (Postgres) holds a parent's rows in one of the group tables, as the end
+// of a child does, until release is called. A lock it does not get fails the test,
+// which goes on.
+func (r *rig) holdRows(table string, parent workflow.RunID) (release func()) {
+	r.t.Helper()
+	tx, err := r.s.DB().BeginTx(context.Background(), nil)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	if _, err := tx.Exec("SELECT 1 FROM "+r.loc+table+" WHERE parent = $1 FOR UPDATE", string(parent)); err != nil {
+		r.t.Error(err)
+	}
+	return sync.OnceFunc(func() { _ = tx.Rollback() })
+}
+
+// deadRig is a store on a fake clock with a running run of a flow.
+type deadRig struct{ rig }
+
+func newDeadRig(t *testing.T, e enginetest.Engine) *deadRig {
+	clk := clock.NewFake(time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC))
+	return &deadRig{newRig(t, limited(t, time.Minute), e, clk)}
 }
 
 // spawn makes n queued children of a run by one Spawn, the flow "kids".
@@ -50,9 +166,7 @@ func (r *deadRig) spawn(c backend.Claimed, call string, n int, edit func(*backen
 		}
 		kids, ids = append(kids, k), append(ids, k.ID)
 	}
-	if _, err := r.be.Create(r.ctx, kids...); err != nil {
-		r.t.Fatal(err)
-	}
+	r.add(kids...)
 	return ids
 }
 
@@ -69,8 +183,8 @@ func (r *deadRig) waiting() (n int) {
 // called saves a call as a pass does once it named its child.
 func (r *deadRig) called(c backend.Claimed, call, key string) {
 	r.t.Helper()
-	if err := r.be.Put(r.ctx, c.Row.ID, c.Lease, journal.Record{Key: call, ID: journal.SignalName(call), Kind: journal.KindCall, Action: "plan",
-		Request: key, Child: key, Status: journal.StatusWaiting, Attempt: c.Begun.Attempt}); err != nil {
+	if err := r.be.Put(r.ctx, c.Row.ID, c.Lease, journal.Record{Key: call, ID: journal.SignalName(call), Kind: journal.KindCall,
+		Action: "plan", Request: key, Child: key, Status: journal.StatusWaiting, Attempt: c.Begun.Attempt}); err != nil {
 		r.t.Fatal(err)
 	}
 }
@@ -81,17 +195,13 @@ func (r *deadRig) busyFamily() (f busyFamily) {
 	child := func(call string) workflow.RunID {
 		putChildCall(r.t, r.ctx, r.be, f.top, call, journal.KindCall)
 		nr := childRun(f.top, call, string(f.top.Row.ID)+call, 0, 0)
-		if _, err := r.be.Create(r.ctx, nr); err != nil {
-			r.t.Fatal(err)
-		}
+		r.add(nr)
 		return nr.ID
 	}
 	f.mid = r.take(child("mid#0"))[0]
 	got := r.take(r.spawn(f.mid, "many#0", 2, nil)...)
 	f.a, f.b = got[0], got[1]
-	if _, err := r.be.Settle(r.ctx, f.a.Lease, journal.Settlement{Run: f.a.Row.ID, Status: journal.RunFailed, Err: &journal.SavedError{Msg: "down"}}); err != nil {
-		r.t.Fatal(err)
-	}
+	r.settle(f.a, journal.Settlement{Status: journal.RunFailed, Err: &journal.SavedError{Msg: "down"}})
 	f.side = child("side#0")
 	return f
 }
@@ -99,10 +209,7 @@ func (r *deadRig) busyFamily() (f busyFamily) {
 // take claims these children, in their order.
 func (r *deadRig) take(ids ...workflow.RunID) (out []backend.Claimed) {
 	r.t.Helper()
-	cs, _, err := r.be.Claim(r.ctx, claimBy("n1", time.Minute, 10, "plan", "mid", "kids"))
-	if err != nil {
-		r.t.Fatal(err)
-	}
+	cs := r.claim(10, "plan", "mid", "kids")
 	for _, id := range ids {
 		i := slices.IndexFunc(cs, func(c backend.Claimed) bool { return c.Row.ID == id })
 		if i < 0 {
@@ -143,7 +250,8 @@ func (r *deadRig) resetUnder(ctx context.Context, f busyFamily) (letGo func(), d
 		done <- err
 	}()
 	r.blocked(1)
-	if err := r.be.Put(r.ctx, f.top.Row.ID, f.top.Lease, journal.Record{Key: "more#0", ID: "more", Kind: journal.KindDo, Action: "x", Status: journal.StatusDone, Attempt: 1}); err != nil {
+	if err := r.be.Put(r.ctx, f.top.Row.ID, f.top.Lease, journal.Record{Key: "more#0", ID: "more", Kind: journal.KindDo,
+		Action: "x", Status: journal.StatusDone, Attempt: 1}); err != nil {
 		r.t.Fatal(err)
 	}
 	return letGo, done
@@ -155,9 +263,7 @@ func (r *deadRig) running(edit func(*backend.NewRun)) backend.Claimed {
 	if edit != nil {
 		edit(&nr)
 	}
-	if _, err := r.be.Create(r.ctx, nr); err != nil {
-		r.t.Fatal(err)
-	}
+	r.add(nr)
 	req := planClaim(1)
 	req.Holds = append(req.Holds, "hash:k1")
 	cs, _, err := r.be.Claim(r.ctx, req)
@@ -174,14 +280,10 @@ func (r *deadRig) between(n int) (top backend.Claimed, mid workflow.RunID, kids 
 	putChildCall(r.t, r.ctx, r.be, top, "c#0", journal.KindCall)
 	nr := childRun(top, "c#0", "mid", 0, 0)
 	nr.Flow = "mid"
-	if _, err := r.be.Create(r.ctx, nr); err != nil {
-		r.t.Fatal(err)
-	}
+	r.add(nr)
 	c := r.take(nr.ID)[0]
 	kids = r.spawn(c, "m#0", n, nil)
-	if _, err := r.be.Settle(r.ctx, c.Lease, journal.Settlement{Run: nr.ID, Status: journal.RunWaiting}); err != nil {
-		r.t.Fatal(err)
-	}
+	r.settle(c, journal.Settlement{Status: journal.RunWaiting})
 	return top, nr.ID, kids
 }
 
@@ -193,19 +295,6 @@ func (r *deadRig) free(what string, ids ...workflow.RunID) {
 			r.t.Errorf("%s holds run %s while it waits for a deeper one: %v", what, id, err)
 		}
 	}
-}
-
-// holdRows holds a parent's rows in one of the group tables.
-func (r *deadRig) holdRows(table string, parent workflow.RunID) (release func()) {
-	r.t.Helper()
-	tx, err := r.s.DB().BeginTx(context.Background(), nil)
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	if _, err := tx.Exec("SELECT 1 FROM "+r.loc+table+" WHERE parent = $1 FOR UPDATE", string(parent)); err != nil {
-		r.t.Error(err)
-	}
-	return sync.OnceFunc(func() { _ = tx.Rollback() })
 }
 
 // other is a claim of a worker that serves another flow alone.
@@ -235,14 +324,10 @@ func (r *deadRig) replace(before func(old backend.Claimed)) replacing {
 	out := replacing{deadRig: r, parent: p, key: string(p.Row.ID) + "/kid"}
 	r.called(p, "pay#0", out.key)
 	nr := childRun(p, "pay#0", out.key, 0, 0)
-	if _, err := r.be.Create(r.ctx, nr); err != nil {
-		r.t.Fatal(err)
-	}
+	r.add(nr)
 	out.old = r.take(nr.ID)[0]
 	before(out.old)
-	if _, err := r.be.Settle(r.ctx, p.Lease, journal.Settlement{Run: p.Row.ID, Status: journal.RunFailed, Anchor: "pay#0", Err: &journal.SavedError{Msg: "no"}}); err != nil {
-		r.t.Fatal(err)
-	}
+	r.settle(p, journal.Settlement{Status: journal.RunFailed, Anchor: "pay#0", Err: &journal.SavedError{Msg: "no"}})
 	lease, err := r.be.AcquireForOperator(r.ctx, p.Row.ID)
 	if err != nil {
 		r.t.Fatal(err)
@@ -253,24 +338,6 @@ func (r *deadRig) replace(before func(old backend.Claimed)) replacing {
 	out.parent = r.take(p.Row.ID)[0]
 	r.called(out.parent, "pay#0", out.key)
 	return out
-}
-
-func (r *deadRig) status(id workflow.RunID) workflow.RunStatus {
-	r.t.Helper()
-	row, err := r.be.Get(r.ctx, workflow.RunRef{ID: id})
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	return row.Status
-}
-
-// count reads how many runs are so.
-func (r *deadRig) count(e enginetest.Engine, where string) (n int) {
-	r.t.Helper()
-	if err := r.s.DB().QueryRowContext(r.ctx, "SELECT COUNT(*) FROM "+e.Table(r.loc, "runs")+" WHERE "+where).Scan(&n); err != nil {
-		r.t.Fatal(err)
-	}
-	return n
 }
 
 // traced is the rig's store again, on connections of its own that tr watches.
@@ -295,49 +362,22 @@ func (r *deadRig) ending() (a, b backend.Claimed) {
 	return got[0], got[1]
 }
 
-func (r *deadRig) finish(c backend.Claimed) {
-	r.t.Helper()
-	s := doneSettle
-	s.Run = c.Row.ID
-	if _, err := r.be.Settle(r.ctx, c.Lease, s); err != nil {
-		r.t.Fatal(err)
-	}
-}
-
-// pruneRig is a backend on a fake clock with a helper that runs one keyed
-// run of flow "pr" to done.
-type pruneRig struct {
-	t   *testing.T
-	ctx context.Context
-	clk *clock.Fake
-	s   *sqlstore.Store
-	be  *sqlstore.Backend
-	loc string // where the store is opened
-}
+// pruneRig is a store on a fake clock whose runs are claimed for 30 seconds.
+type pruneRig struct{ rig }
 
 func newPruneRig(t *testing.T, e enginetest.Engine, opts ...sqlstore.Option) *pruneRig {
 	clk := clock.NewFake(time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC))
-	loc := e.Loc(t)
-	s := e.Open(t, loc, append([]sqlstore.Option{sqlstore.WithClock(clk)}, opts...)...)
-	return &pruneRig{t: t, ctx: context.Background(), clk: clk, s: s, be: s.Backend(), loc: loc}
+	return &pruneRig{newRig(t, context.Background(), e, clk, opts...)}
 }
 
-// claimed is the next pass of a flow's run.
-func (r *pruneRig) claimed(flow string) backend.Claimed {
+// claimOne claims the one run of a flow that is due, for 30 seconds.
+func (r *pruneRig) claimOne(flow string) backend.Claimed {
 	r.t.Helper()
 	got, _, err := r.be.Claim(r.ctx, claimBy("n1", 30*time.Second, 1, flow))
 	if err != nil || len(got) != 1 {
 		r.t.Fatalf("claim of %s: %d runs, %v", flow, len(got), err)
 	}
 	return got[0]
-}
-
-func (r *pruneRig) settled(c backend.Claimed, s journal.Settlement) {
-	r.t.Helper()
-	s.Run = c.Row.ID
-	if _, err := r.be.Settle(r.ctx, c.Lease, s); err != nil {
-		r.t.Fatal(err)
-	}
 }
 
 // hold locks runs in a transaction of another client until the returned
@@ -360,25 +400,21 @@ func (r *pruneRig) hold(ids ...workflow.RunID) (release func()) {
 // ended by continuing.
 func (r *pruneRig) thinnable(flow string) (run, child workflow.RunID) {
 	r.t.Helper()
-	cs, err := r.be.Create(r.ctx, newRun(flow, flow))
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	c := r.claimed(flow)
-	if err := r.be.Put(r.ctx, c.Row.ID, c.Lease, journal.Record{Key: "pay#0", ID: "pay", Kind: journal.KindSpawn, Action: flow + "-kid", Status: journal.StatusWaiting, Attempt: 1}); err != nil {
+	run = r.add(newRun(flow, flow))[0].ID
+	c := r.claimOne(flow)
+	if err := r.be.Put(r.ctx, c.Row.ID, c.Lease, journal.Record{Key: "pay#0", ID: "pay", Kind: journal.KindSpawn,
+		Action: flow + "-kid", Status: journal.StatusWaiting, Attempt: 1}); err != nil {
 		r.t.Fatal(err)
 	}
 	at := journal.Address{Instance: c.Row.Instance, Attempt: 1, Key: "pay#0"}
 	kid := newRun(flow+"-kid", "kid")
 	kid.Key, kid.LibraryKey, kid.ParentLease, kid.MadeBy = "kid", true, c.Lease, c.Row.ID
 	kid.Parent = &journal.Parent{Run: c.Row.ID, Address: at.String(), Identity: "kid", Size: 1}
-	kids, err := r.be.Create(r.ctx, kid)
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	r.settled(r.claimed(flow+"-kid"), journal.Settlement{Status: journal.RunDone, Output: []byte(`1`)})
-	r.settled(c, journal.Settlement{Status: journal.RunQueued, Continue: &journal.Continue{Input: []byte(`{}`), Codec: journal.JSONCodec, Instance: journal.NewInstanceID()}})
-	return cs[0].ID, kids[0].ID
+	kids := r.add(kid)
+	r.settle(r.claimOne(flow+"-kid"), doneSettle)
+	r.settle(c, journal.Settlement{Status: journal.RunQueued,
+		Continue: &journal.Continue{Input: []byte(`{}`), Codec: journal.JSONCodec, Instance: journal.NewInstanceID()}})
+	return run, kids[0].ID
 }
 
 // done creates a run of key (kept when keep) and settles it done.
@@ -386,18 +422,13 @@ func (r *pruneRig) done(key string, keep bool) workflow.RunID {
 	r.t.Helper()
 	nr := newRun("pr", "pr/"+key)
 	nr.Key, nr.KeepKey = key, keep
-	cs, err := r.be.Create(r.ctx, nr)
-	if err != nil {
-		r.t.Fatal(err)
+	id := r.add(nr)[0].ID
+	c := r.claimOne("pr")
+	if c.Row.ID != id {
+		r.t.Fatalf("the claim took run %s, want %s", c.Row.ID, id)
 	}
-	got, _, err := r.be.Claim(r.ctx, claimBy("n1", 30*time.Second, 1, "pr"))
-	if err != nil || len(got) != 1 || got[0].Row.ID != cs[0].ID {
-		r.t.Fatalf("claim: %d runs, %v", len(got), err)
-	}
-	if _, err := r.be.Settle(r.ctx, got[0].Lease, journal.Settlement{Run: cs[0].ID, Status: journal.RunDone, Output: []byte(`1`)}); err != nil {
-		r.t.Fatal(err)
-	}
-	return cs[0].ID
+	r.finish(c)
+	return id
 }
 
 func (r *pruneRig) madeBy(maker, run workflow.RunID) {
@@ -430,31 +461,10 @@ func (r *pruneRig) prune(n int) int {
 	return got
 }
 
-func (r *pruneRig) count(q string) (n int) {
-	r.t.Helper()
-	if err := r.s.DB().QueryRowContext(r.ctx, q).Scan(&n); err != nil {
-		r.t.Fatal(err)
-	}
-	return n
-}
-
-// holdGroup locks a run's rows of a group table, as the end of a child does.
-func (r *pruneRig) holdGroup(table string, run workflow.RunID) (release func()) {
-	r.t.Helper()
-	tx, err := r.s.DB().BeginTx(r.ctx, nil)
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	if _, err := tx.ExecContext(r.ctx, "SELECT 1 FROM "+r.loc+table+" WHERE parent = $1 FOR UPDATE", string(run)); err != nil {
-		r.t.Fatal(err)
-	}
-	return func() { _ = tx.Rollback() }
-}
-
 // childOf makes a run the child of another: Prune reads the parent column.
-func (r *pruneRig) childOf(e enginetest.Engine, parent, child workflow.RunID) {
+func (r *pruneRig) childOf(parent, child workflow.RunID) {
 	r.t.Helper()
-	q := "UPDATE " + e.Table(r.loc, "runs") + " SET parent = " + ph(e, 1) + " WHERE id = " + ph(e, 2)
+	q := "UPDATE " + r.e.Table(r.loc, "runs") + " SET parent = " + ph(r.e, 1) + " WHERE id = " + ph(r.e, 2)
 	if _, err := r.s.DB().ExecContext(r.ctx, q, string(parent), string(child)); err != nil {
 		r.t.Fatal(err)
 	}
@@ -463,63 +473,13 @@ func (r *pruneRig) childOf(e enginetest.Engine, parent, child workflow.RunID) {
 // wakeRig drives claims and admissions of runs that name two limit keys: the
 // shared key "ws" (cap 1) and one of their own.
 type wakeRig struct {
-	t   *testing.T
-	ctx context.Context
-	e   enginetest.Engine
-	loc string
-	s   *sqlstore.Store
-	be  *sqlstore.Backend
+	rig
 	// ownClock: the test moves the store's clock itself.
 	ownClock bool
 }
 
 func newWakeRig(t *testing.T, e enginetest.Engine, opts ...sqlstore.Option) *wakeRig {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	t.Cleanup(cancel)
-	loc := e.Loc(t)
-	s := e.Open(t, loc, opts...)
-	return &wakeRig{t: t, ctx: ctx, e: e, loc: loc, s: s, be: s.Backend(), ownClock: len(opts) > 0}
-}
-
-func (r *wakeRig) create(flow string) workflow.RunID {
-	r.t.Helper()
-	nr := planRun()
-	nr.Flow = flow
-	if _, err := r.be.Create(r.ctx, nr); err != nil {
-		r.t.Fatal(err)
-	}
-	return nr.ID
-}
-
-// claim claims up to n runs of the flows.
-func (r *wakeRig) claim(n int, flows ...string) []backend.Claimed {
-	r.t.Helper()
-	cs, _, err := r.be.Claim(r.ctx, claimBy("n1", time.Minute, n, flows...))
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	return cs
-}
-
-func (r *wakeRig) admit(c backend.Claimed, keys ...string) bool {
-	r.t.Helper()
-	a := backend.Admission{Run: c.Row.ID, Lease: c.Lease}
-	for _, k := range keys {
-		a.Keys = append(a.Keys, journal.LimitKey{Key: k, Max: 1})
-	}
-	ok, _, err := r.be.Admit(r.ctx, a)
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	return ok
-}
-
-func (r *wakeRig) settle(c backend.Claimed, s journal.Settlement) {
-	r.t.Helper()
-	s.Run = c.Row.ID
-	if _, err := r.be.Settle(r.ctx, c.Lease, s); err != nil {
-		r.t.Fatal(err)
-	}
+	return &wakeRig{rig: newRig(t, limited(t, time.Minute), e, nil, opts...), ownClock: len(opts) > 0}
 }
 
 // holder makes a run of flow that holds "ws", then n waiters of flows[i%len]

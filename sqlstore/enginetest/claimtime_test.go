@@ -1,7 +1,6 @@
 package enginetest_test
 
 import (
-	"context"
 	"database/sql"
 	"fmt"
 	"math"
@@ -13,7 +12,6 @@ import (
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
-	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
@@ -28,23 +26,16 @@ import (
 
 // claimTimeRig is a store on a clock that stands still, and its tables.
 type claimTimeRig struct {
-	t            *testing.T
-	ctx          context.Context
-	clk          *clock.Fake
-	be           *sqlstore.Backend
-	db           *sql.DB
+	rig
 	runs, limits string
 	seq          int
 	due, not     int // claim times compared: how many were a time, and how many none
 }
 
 func newClaimTimeRig(t *testing.T, e enginetest.Engine) *claimTimeRig {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	t.Cleanup(cancel)
 	clk := clock.NewFake(time.Date(2026, 12, 31, 9, 0, 0, 0, time.UTC))
-	loc := e.Loc(t)
-	s := e.Open(t, loc, sqlstore.WithClock(clk))
-	return &claimTimeRig{t: t, ctx: ctx, clk: clk, be: s.Backend(), db: s.DB(), runs: e.Table(loc, "runs"), limits: e.Table(loc, "limits")}
+	r := newRig(t, limited(t, 2*time.Minute), e, clk)
+	return &claimTimeRig{rig: r, runs: e.Table(r.loc, "runs"), limits: e.Table(r.loc, "limits")}
 }
 
 func (r *claimTimeRig) must(what string, err error) {
@@ -57,7 +48,7 @@ func (r *claimTimeRig) must(what string, err error) {
 // set writes columns of a run as they are given.
 func (r *claimTimeRig) set(id workflow.RunID, cols string) {
 	r.t.Helper()
-	_, err := r.db.ExecContext(r.ctx, "UPDATE "+r.runs+" SET "+cols+" WHERE id = '"+string(id)+"'")
+	_, err := r.s.DB().ExecContext(r.ctx, "UPDATE "+r.runs+" SET "+cols+" WHERE id = '"+string(id)+"'")
 	r.must("set "+cols, err)
 }
 
@@ -68,7 +59,7 @@ const unknown = 7
 func (r *claimTimeRig) claimAt(id workflow.RunID) int64 {
 	r.t.Helper()
 	var at sql.NullInt64
-	r.must("read claim_at", r.db.QueryRowContext(r.ctx, "SELECT claim_at FROM "+r.runs+" WHERE id = '"+string(id)+"'").Scan(&at))
+	r.must("read claim_at", r.s.DB().QueryRowContext(r.ctx, "SELECT claim_at FROM "+r.runs+" WHERE id = '"+string(id)+"'").Scan(&at))
 	r.set(id, "claim_at = "+strconv.Itoa(unknown))
 	return at.Int64
 }
@@ -220,7 +211,7 @@ func (r *claimTimeRig) holdBack(c *timedRun) {
 	}
 	if c.key != "" {
 		r.must("set limit", r.be.SetLimit(r.ctx, c.key, backend.MaxRuns(1)))
-		_, err := r.db.ExecContext(r.ctx, "UPDATE "+r.limits+" SET held = 1 WHERE lkey = '"+c.key+"'")
+		_, err := r.s.DB().ExecContext(r.ctx, "UPDATE "+r.limits+" SET held = 1 WHERE lkey = '"+c.key+"'")
 		r.must("fill the key", err)
 		recheck := "NULL"
 		if c.recheck != 0 {
@@ -337,7 +328,7 @@ func TestClaimTimeOfARunSetAside(t *testing.T) {
 			}
 			var waits bool
 			q := "SELECT blocked IS NOT NULL FROM " + r.runs + " WHERE id = '" + string(beside) + "'"
-			r.must("read blocked", r.db.QueryRowContext(r.ctx, q).Scan(&waits))
+			r.must("read blocked", r.s.DB().QueryRowContext(r.ctx, q).Scan(&waits))
 			if !waits {
 				t.Fatalf("%s: it does not wait for the key", name)
 			}

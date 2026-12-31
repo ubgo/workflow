@@ -11,7 +11,6 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
-	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
@@ -19,57 +18,54 @@ import (
 // what the first call's attempt left running below it: ten children of a
 // group, and one below a child that has ended.
 type oldTree struct {
+	*rig
 	parent backend.Claimed
 	key    string // the child's
 	child  workflow.RunID
 	live   []backend.Claimed // the runs still working
 }
 
-func newOldTree(t *testing.T, ctx context.Context, be *sqlstore.Backend) oldTree {
-	t.Helper()
-	create := func(runs ...backend.NewRun) {
-		t.Helper()
-		if _, err := be.Create(ctx, runs...); err != nil {
-			t.Fatal(err)
-		}
+func newOldTree(r *rig) oldTree {
+	r.t.Helper()
+	// begun claims all that is due; the runs of ids must be among it.
+	begun := func(ids ...workflow.RunID) map[workflow.RunID]backend.Claimed {
+		r.t.Helper()
+		return claimID(r.t, r.ctx, r.be, ids...)
 	}
-	settle := func(c backend.Claimed, s journal.Settlement) {
-		t.Helper()
-		s.Run = c.Row.ID
-		if _, err := be.Settle(ctx, c.Lease, s); err != nil {
-			t.Fatal(err)
-		}
+	calls := func(c backend.Claimed, call string, kind journal.Kind) {
+		r.t.Helper()
+		putChildCall(r.t, r.ctx, r.be, c, call, kind)
 	}
 	p := planRun()
-	create(p)
-	o := oldTree{parent: claimID(t, ctx, be, p.ID)[p.ID], key: "kid/" + string(p.ID)}
-	putChildCall(t, ctx, be, o.parent, "pay#0", journal.KindCall)
+	r.add(p)
+	o := oldTree{rig: r, parent: begun(p.ID)[p.ID], key: "kid/" + string(p.ID)}
+	calls(o.parent, "pay#0", journal.KindCall)
 	kid := childRun(o.parent, "pay#0", o.key, 0, 0)
-	create(kid)
+	r.add(kid)
 	o.child = kid.ID
-	c := claimID(t, ctx, be, kid.ID)[kid.ID]
-	putChildCall(t, ctx, be, c, "many#0", journal.KindSpawn)
-	putChildCall(t, ctx, be, c, "one#0", journal.KindCall)
+	c := begun(kid.ID)[kid.ID]
+	calls(c, "many#0", journal.KindSpawn)
+	calls(c, "one#0", journal.KindCall)
 	mid := childRun(c, "one#0", o.key+"/mid", 0, 0)
 	runs := []backend.NewRun{mid}
 	for i := range 10 {
 		runs = append(runs, childRun(c, "many#0", o.key+"/"+strconv.Itoa(i), 10, i))
 	}
-	create(runs...)
-	got := claimID(t, ctx, be, mid.ID)
-	putChildCall(t, ctx, be, got[mid.ID], "deep#0", journal.KindCall)
+	r.add(runs...)
+	got := begun(mid.ID)
+	calls(got[mid.ID], "deep#0", journal.KindCall)
 	deep := childRun(got[mid.ID], "deep#0", o.key+"/deep", 0, 0)
 	deep.Parent.Detached = true // it runs on when mid ends
-	create(deep)
-	settle(got[mid.ID], doneSettle)
+	r.add(deep)
+	r.finish(got[mid.ID])
 	delete(got, mid.ID)
-	got[deep.ID] = claimID(t, ctx, be, deep.ID)[deep.ID]
-	settle(c, journal.Settlement{Status: journal.RunWaiting})
+	got[deep.ID] = begun(deep.ID)[deep.ID]
+	r.settle(c, journal.Settlement{Status: journal.RunWaiting})
 	for _, x := range got {
 		o.live = append(o.live, x)
 	}
 	if len(o.live) != 11 {
-		t.Fatalf("%d runs work below the child, want 11", len(o.live))
+		r.t.Fatalf("%d runs work below the child, want 11", len(o.live))
 	}
 	return o
 }
@@ -84,13 +80,13 @@ func TestChildStartsTakeOneLockOrder(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
 	e := enginetest.Postgres(dsn)
-	s := e.Open(t, e.Loc(t))
-	be := s.Backend()
+	store := newRig(t, ctx, e, nil)
+	be := store.be
 	const rounds = 24
 	before := enginetest.Deadlocks()
 	for r := range rounds {
 		refused := r%2 == 0
-		o := newOldTree(t, ctx, be)
+		o := newOldTree(&store)
 		putChildCall(t, ctx, be, o.parent, "again#0", journal.KindCall)
 		ask := func() backend.Created {
 			nr := childRun(o.parent, "again#0", o.key, 0, 0)
@@ -154,22 +150,13 @@ func TestResetTakesOneLockOrder(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
 	e := enginetest.Postgres(dsn)
-	s := e.Open(t, e.Loc(t))
-	be := s.Backend()
+	store := newRig(t, ctx, e, nil)
+	be := store.be
 	const rounds, kids = 16, 20
-	settle := func(c backend.Claimed, s journal.Settlement) {
-		t.Helper()
-		s.Run = c.Row.ID
-		if _, err := be.Settle(ctx, c.Lease, s); err != nil {
-			t.Fatal(err)
-		}
-	}
 	before := enginetest.Deadlocks()
 	for r := range rounds {
 		p := planRun()
-		if _, err := be.Create(ctx, p); err != nil {
-			t.Fatal(err)
-		}
+		store.add(p)
 		pc := claimID(t, ctx, be, p.ID)[p.ID]
 		putChildCall(t, ctx, be, pc, "many#0", journal.KindSpawn)
 		var runs []backend.NewRun
@@ -178,14 +165,12 @@ func TestResetTakesOneLockOrder(t *testing.T) {
 			nr := childRun(pc, "many#0", string(p.ID)+"/"+strconv.Itoa(i), kids, i)
 			runs, ids = append(runs, nr), append(ids, nr.ID)
 		}
-		if _, err := be.Create(ctx, runs...); err != nil {
-			t.Fatal(err)
-		}
+		store.add(runs...)
 		got := claimID(t, ctx, be, ids...)
 		for _, id := range ids {
-			settle(got[id], doneSettle) // done: a failed one counts as live, and is locked for that
+			store.finish(got[id]) // done: a failed one counts as live, and is locked for that
 		}
-		settle(pc, journal.Settlement{Status: journal.RunFailed, Err: &journal.SavedError{Msg: "no"}})
+		store.settle(pc, journal.Settlement{Status: journal.RunFailed, Err: &journal.SavedError{Msg: "no"}})
 		var resets []func() error
 		for _, id := range append(ids, p.ID) {
 			lease, err := be.AcquireForOperator(ctx, id)

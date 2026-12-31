@@ -88,9 +88,7 @@ func TestADeadRunThatCannotBeReadStopsNoClaim(t *testing.T) {
 		}
 		r.clk.Advance(2 * time.Minute)
 		nr := planRun()
-		if _, err := r.be.Create(r.ctx, nr); err != nil {
-			t.Fatal(err)
-		}
+		r.add(nr)
 		for range 2 {
 			if cs, _, err := r.be.Claim(r.ctx, planClaim(1)); err != nil {
 				t.Fatal(err)
@@ -307,9 +305,7 @@ func TestAHeldChildStopsNoClaim(t *testing.T) {
 	p := r.running(nil)
 	putChildCall(t, r.ctx, r.be, p, "c#0", journal.KindCall)
 	kid := childRun(p, "c#0", "kid", 0, 0)
-	if _, err := r.be.Create(r.ctx, kid); err != nil {
-		t.Fatal(err)
-	}
+	r.add(kid)
 	k := claimID(t, r.ctx, r.be, kid.ID)[kid.ID]
 	if _, err := r.be.Cancel(r.ctx, p.Row.ID); err != nil {
 		t.Fatal(err)
@@ -320,9 +316,7 @@ func TestAHeldChildStopsNoClaim(t *testing.T) {
 	}
 	r.clk.Advance(20 * time.Second) // p dead, kid live
 	due := planRun()
-	if _, err := r.be.Create(r.ctx, due); err != nil {
-		t.Fatal(err)
-	}
+	r.add(due)
 	release := holdRow(t, r.s.DB(), r.loc+"runs", kid.ID)
 	for i := range 3 {
 		ctx, cancel := context.WithTimeout(r.ctx, 20*time.Second)
@@ -352,18 +346,10 @@ func TestABadGroupEndStopsNoClaim(t *testing.T) {
 		p := r.running(nil)
 		putChildCall(t, r.ctx, r.be, p, "m#0", journal.KindSpawn)
 		a, b := childRun(p, "m#0", "a", 2, 0), childRun(p, "m#0", "b", 2, 1)
-		if _, err := r.be.Create(r.ctx, a, b); err != nil {
-			t.Fatal(err)
-		}
+		r.add(a, b)
 		got := claimID(t, r.ctx, r.be, a.ID, b.ID)
-		s := doneSettle
-		s.Run = a.ID
-		if _, err := r.be.Settle(r.ctx, got[a.ID].Lease, s); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := r.be.Settle(r.ctx, p.Lease, journal.Settlement{Run: p.Row.ID, Status: journal.RunWaiting}); err != nil {
-			t.Fatal(err)
-		}
+		r.finish(got[a.ID])
+		r.settle(p, journal.Settlement{Status: journal.RunWaiting})
 		if _, err := r.be.Cancel(r.ctx, b.ID); err != nil {
 			t.Fatal(err)
 		}
@@ -372,9 +358,7 @@ func TestABadGroupEndStopsNoClaim(t *testing.T) {
 		}
 		r.clk.Advance(2 * time.Minute)
 		due := planRun()
-		if _, err := r.be.Create(r.ctx, due); err != nil {
-			t.Fatal(err)
-		}
+		r.add(due)
 		for range 3 {
 			cs, _, err := r.be.Claim(r.ctx, planClaim(5))
 			if err != nil {

@@ -67,13 +67,11 @@ func TestANewChildAsksToBeWoken(t *testing.T) {
 		if c, err := x.anew(); err != nil || !c.Stopping || c.ID != "" || c.Existing {
 			t.Fatalf("a new child while the old one runs: %+v, %v; want it to wait, and no run", c, err)
 		}
-		if n := r.count(e, "1 = 1"); n != 2 {
+		if n := r.countRuns("1 = 1"); n != 2 {
 			t.Fatalf("there are %d runs, want the parent and its old child", n)
 		}
 		id := x.parent.Row.ID
-		if _, err := r.be.Settle(r.ctx, x.parent.Lease, journal.Settlement{Run: id, Status: journal.RunWaiting}); err != nil {
-			t.Fatal(err)
-		}
+		r.settle(x.parent, journal.Settlement{Status: journal.RunWaiting})
 		r.finish(x.old)
 		if s := r.status(id); s != journal.RunQueued {
 			t.Fatalf("the old child ended and its parent is %s, want queued", s)
@@ -183,19 +181,15 @@ func TestAStoppedChildAsksBesideItsSiblings(t *testing.T) {
 	for _, call := range []string{"a#0", "b#0"} {
 		r.called(p, call, string(p.Row.ID)+call)
 		nr := childRun(p, call, string(p.Row.ID)+call, 0, 0)
-		if _, err := r.be.Create(r.ctx, nr); err != nil {
-			t.Fatal(err)
-		}
+		r.add(nr)
 		kids = append(kids, r.take(nr.ID)[0])
 		waits = append(waits, journal.Waiting{Kind: journal.KindCall, Key: call, Child: nr.Key,
 			Signal: journal.Address{Instance: p.Begun.Instance, Attempt: p.Begun.Attempt, Key: call}.EndSignal()})
 	}
-	park := journal.Settlement{Run: p.Row.ID, Status: journal.RunWaiting, Waits: waits[:1]}
+	park := journal.Settlement{Status: journal.RunWaiting, Waits: waits[:1]}
 	r.finish(kids[1])
 	for r.status(p.Row.ID) != journal.RunWaiting { // the end above woke its first pass
-		if _, err := r.be.Settle(r.ctx, p.Lease, park); err != nil {
-			t.Fatal(err)
-		}
+		r.settle(p, park)
 		if r.status(p.Row.ID) == journal.RunQueued {
 			p = r.take(p.Row.ID)[0]
 		}
@@ -223,9 +217,7 @@ func TestAFamilyIsReadWithoutLocks(t *testing.T) {
 	for _, call := range []string{"a#0", "b#0"} {
 		putChildCall(t, r.ctx, r.be, p, call, journal.KindCall)
 		nr := childRun(p, call, string(p.Row.ID)+call, 0, 0)
-		if _, err := r.be.Create(r.ctx, nr); err != nil {
-			t.Fatal(err)
-		}
+		r.add(nr)
 		kids = append(kids, r.take(nr.ID)[0])
 	}
 	r.finish(kids[1])
@@ -235,11 +227,7 @@ func TestAFamilyIsReadWithoutLocks(t *testing.T) {
 	failed := journal.Settlement{Status: journal.RunFailed, Err: &journal.SavedError{Msg: "down"}}
 	settle := func(c backend.Claimed) {
 		t.Helper()
-		s := failed
-		s.Run = c.Row.ID
-		if _, err := r.be.Settle(r.ctx, c.Lease, s); err != nil {
-			t.Fatal(err)
-		}
+		r.settle(c, failed)
 	}
 	settle(kids[0])
 	for _, rec := range []journal.Record{
@@ -289,12 +277,10 @@ func TestASpawnReplacesManyRunningChildren(t *testing.T) {
 			for range 3 {
 				r.take()
 			}
-			if got := r.count(e, "flow = 'kids' AND status = 'running'"); got != len(ids) {
+			if got := r.countRuns("flow = 'kids' AND status = 'running'"); got != len(ids) {
 				t.Fatal(got)
 			}
-			if _, err := r.be.Settle(r.ctx, p.Lease, journal.Settlement{Run: p.Row.ID, Status: journal.RunFailed, Anchor: "m#0", Err: &journal.SavedError{Msg: "no"}}); err != nil {
-				t.Fatal(err)
-			}
+			r.settle(p, journal.Settlement{Status: journal.RunFailed, Anchor: "m#0", Err: &journal.SavedError{Msg: "no"}})
 			lease, err := r.be.AcquireForOperator(r.ctx, p.Row.ID)
 			if err != nil {
 				t.Fatal(err)

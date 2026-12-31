@@ -53,14 +53,14 @@ func TestPrunesAtOnce(t *testing.T) {
 	}
 	wg.Wait()
 	for range 20 {
-		if r.count("SELECT COUNT(*) FROM "+runs+" WHERE pruned = 0") == 0 {
+		if r.countRuns("pruned = 0") == 0 {
 			break
 		}
 		if _, err := r.be.Prune(r.ctx, backend.PruneRequest{Before: r.clk.Now(), N: 500}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if live, keys, gone := r.count("SELECT COUNT(*) FROM "+runs+" WHERE pruned = 0"), r.count("SELECT COUNT(*) FROM "+runs+" WHERE pruned = 1"), r.count("SELECT COUNT(*) FROM "+r.loc+"gone"); live != 0 || keys != n+1 || gone != 0 {
+	if live, keys, gone := r.countRuns("pruned = 0"), r.countRuns("pruned = 1"), r.count("SELECT COUNT(*) FROM "+r.loc+"gone"); live != 0 || keys != n+1 || gone != 0 {
 		t.Errorf("left: %d runs, %d kept keys, %d notes; want 0, %d, 0", live, keys, gone, n+1)
 	}
 	if got := enginetest.Deadlocks() - before; got != 0 {
@@ -88,7 +88,7 @@ func TestPruneBesideHeldRuns(t *testing.T) {
 		kid := r.done("", false)
 		r.clk.Advance(time.Hour)
 		parent := r.done("", false)
-		r.childOf(e, parent, kid)
+		r.childOf(parent, kid)
 		if n := quick(t, r, backend.PruneRequest{Before: r.clk.Now(), N: 10}); n != 0 { // marks the child
 			t.Fatalf("pruned %d runs beside their parent", n)
 		}
@@ -106,7 +106,7 @@ func TestPruneBesideHeldRuns(t *testing.T) {
 		r := newPruneRig(t, e)
 		kid := r.done("", false)
 		parent := r.done("", false)
-		r.childOf(e, parent, kid)
+		r.childOf(parent, kid)
 		r.clk.Advance(time.Hour)
 		release := r.hold(parent)
 		if n := quick(t, r, backend.PruneRequest{Before: r.clk.Now(), N: 10}); n != 0 {
@@ -158,7 +158,7 @@ func TestMarkRacesTheParentsPrune(t *testing.T) {
 	r.clk.Advance(time.Hour)
 	at := r.clk.Now()
 	parent := r.done("", false)
-	r.childOf(enginetest.Postgres(""), parent, kid)
+	r.childOf(parent, kid)
 	r.clk.Advance(time.Hour)
 	ctx, cancel := context.WithTimeout(r.ctx, time.Minute)
 	defer cancel()
@@ -196,9 +196,7 @@ func TestPruneReadsNoWholeTable(t *testing.T) {
 	runs := r.loc + "runs"
 	tmpl := r.done("", false)
 	live := planRun()
-	if _, err := r.be.Create(r.ctx, live); err != nil {
-		t.Fatal(err)
-	}
+	r.add(live)
 	// Made as they are, not updated: a VACUUM keeps the old versions of updated
 	// rows while any other test's transaction is open, and an index still leads
 	// to them.

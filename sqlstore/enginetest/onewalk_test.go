@@ -44,9 +44,7 @@ func TestCancelMatchingLocksParentsInTheWalk(t *testing.T) {
 	top := r.running(nil)
 	r.called(top, "c#0", "mid")
 	mid := childRun(top, "c#0", "mid", 0, 0)
-	if _, err := r.be.Create(r.ctx, mid); err != nil {
-		t.Fatal(err)
-	}
+	r.add(mid)
 	r.spawn(r.take(mid.ID)[0], "m#0", 1, nil)
 	r.spawn(top, "m#0", 1, func(k *backend.NewRun) { k.ID = "00-" + k.ID }) // of the shallow parent, and the page's first
 	release := holdRow(t, e.Open(t, r.loc).DB(), r.loc+"runs", mid.ID)
@@ -73,9 +71,7 @@ func TestARetryLocksInOneWalk(t *testing.T) {
 	key := x.key + "2"
 	r.called(x.parent, "two#0", key)
 	two := childRun(x.parent, "two#0", key, 0, 0)
-	if _, err := r.be.Create(r.ctx, two); err != nil {
-		t.Fatal(err)
-	}
+	r.add(two)
 	deep := r.spawn(r.take(two.ID)[0], "m#0", 1, nil)[0]
 
 	db := e.Open(t, r.loc).DB()
