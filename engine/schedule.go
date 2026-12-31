@@ -252,8 +252,7 @@ func (e *Engine) createTick(ctx context.Context, d workflow.ScheduleDef, t time.
 			return "", false, err
 		}
 	}
-	var cs []backend.Created
-	err = e.backend(ctx, "Create", func(ctx context.Context) (err error) { cs, err = e.be.Create(ctx, nr); return err })
+	cs, err := call(ctx, e, "Create", func(ctx context.Context) ([]backend.Created, error) { return e.be.Create(ctx, nr) })
 	if d.SkipIfRunning && errors.Is(err, workflow.ErrSkipped) {
 		return e.skippedTick(ctx, d, t, nr.Key)
 	}
@@ -272,10 +271,8 @@ func (e *Engine) createTick(ctx context.Context, d workflow.ScheduleDef, t time.
 // it may be this tick's own, created before a crash stopped the step ahead of
 // Advance: then that run is the tick's, and Advance records it.
 func (e *Engine) skippedTick(ctx context.Context, d workflow.ScheduleDef, t time.Time, key string) (workflow.RunID, bool, error) {
-	var row backend.RunRow
-	err := e.backend(ctx, "Get", func(ctx context.Context) (err error) {
-		row, err = e.be.Get(ctx, workflow.RunRef{Flow: d.Flow, Key: key})
-		return err
+	row, err := call(ctx, e, "Get", func(ctx context.Context) (backend.RunRow, error) {
+		return e.be.Get(ctx, workflow.RunRef{Flow: d.Flow, Key: key})
 	})
 	switch {
 	case err == nil:

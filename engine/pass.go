@@ -272,7 +272,7 @@ func (p *pass) settle(ctx context.Context, k *keeper, res journal.PassResult) jo
 // lost moved the token, so the next one is refused as a lost lease.
 func (p *pass) write(ctx context.Context, set journal.Settlement, held func() bool) (cs []journal.Change, err error) {
 	for wait := settleAgain; ; wait *= 2 {
-		err = p.e.backend(ctx, "Settle", func(ctx context.Context) (err error) { cs, err = p.e.be.Settle(ctx, p.c.Lease, set); return err })
+		cs, err = p.sendSettle(ctx, set)
 		if err == nil || errors.Is(err, journal.ErrLeaseLost) || errors.Is(err, workflow.ErrMisuse) || errors.Is(err, workflow.ErrNotFound) || !held() {
 			return cs, err
 		}
@@ -282,6 +282,11 @@ func (p *pass) write(ctx context.Context, set journal.Settlement, held func() bo
 			return nil, err
 		}
 	}
+}
+
+// sendSettle is one Settle under the pass's lease.
+func (p *pass) sendSettle(ctx context.Context, set journal.Settlement) ([]journal.Change, error) {
+	return call(ctx, p.e, "Settle", func(ctx context.Context) ([]journal.Change, error) { return p.e.be.Settle(ctx, p.c.Lease, set) })
 }
 
 // settleAgain is the wait before a failed settle's second try; each one doubles.
@@ -360,8 +365,7 @@ func (p *pass) handBack(ctx context.Context, d time.Duration, needs []string) ([
 	if d > 0 {
 		set.DueAt = now.Add(d)
 	}
-	var cs []journal.Change
-	err = p.e.backend(ctx, "Settle", func(ctx context.Context) (err error) { cs, err = p.e.be.Settle(ctx, p.c.Lease, set); return err })
+	cs, err := p.sendSettle(ctx, set)
 	if err == nil {
 		return cs, nil
 	}

@@ -103,8 +103,7 @@ func (e *Engine) startOnce(ctx context.Context, req workflow.StartRequest, origi
 		if err != nil {
 			return ref, errors.Is(err, workflow.ErrRunEnded), err
 		}
-		e.noticeChanges(cs, "")
-		e.wake.Notify()
+		e.wrote(cs)
 	}
 	return ref, false, fmt.Errorf("%w: run %s holds the key %q", workflow.ErrExists, c.ID, req.Key)
 }
@@ -272,8 +271,7 @@ func (e *Engine) Deliver(ctx context.Context, to workflow.RunRef, d workflow.Del
 	if err != nil {
 		return err
 	}
-	e.wake.Notify()
-	e.noticeChanges(cs, "")
+	e.wrote(cs)
 	return nil
 }
 
@@ -287,8 +285,7 @@ func (e *Engine) Cancel(ctx context.Context, ref workflow.RunRef) error {
 	if err != nil {
 		return err
 	}
-	e.wake.Notify()
-	e.noticeChanges(cs, "") // none for a run its pass holds: that pass ends it and says so
+	e.wrote(cs) // no change for a run its pass holds: that pass ends it and says so
 	return nil
 }
 

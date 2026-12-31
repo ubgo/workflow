@@ -261,16 +261,14 @@ func (w *Worker) reportLimitWaits(ctx context.Context, seen map[string]bool) {
 		return
 	}
 	now := map[string]bool{}
-	var rows []backend.RunRow
-	err = w.e.backend(ctx, "Waiters", func(ctx context.Context) (err error) { rows, err = lim.Waiters(ctx, "", fullKeysARound); return err })
+	rows, err := call(ctx, w.e, "Waiters", func(ctx context.Context) ([]backend.RunRow, error) { return lim.Waiters(ctx, "", fullKeysARound) })
 	for _, row := range rows {
 		if err != nil {
 			break
 		}
 		var lw limits.Wait
-		err = w.e.backend(ctx, "LimitWait", func(ctx context.Context) (err error) {
-			lw, err = limits.WaitOf(ctx, w.e.be, workflow.RunRef{ID: row.ID})
-			return err
+		lw, err = call(ctx, w.e, "LimitWait", func(ctx context.Context) (limits.Wait, error) {
+			return limits.WaitOf(ctx, w.e.be, workflow.RunRef{ID: row.ID})
 		})
 		if errors.Is(err, workflow.ErrNotFound) { // ended and pruned since it was listed
 			err = nil

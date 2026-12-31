@@ -176,8 +176,7 @@ func (w *Worker) prune(ctx context.Context) {
 	ctx, cancel := w.e.bounded(ctx)
 	defer cancel()
 	for range pruneChunks {
-		var n int
-		err := w.e.backend(ctx, "Prune", func(ctx context.Context) (err error) { n, err = p.Prune(ctx, req); return err })
+		n, err := call(ctx, w.e, "Prune", func(ctx context.Context) (int, error) { return p.Prune(ctx, req) })
 		if err != nil {
 			if ctx.Err() == nil {
 				w.e.logf(slog.LevelWarn, "prune failed", "err", err)

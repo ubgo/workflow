@@ -31,8 +31,7 @@ func (e *Engine) Resume(ctx context.Context, ref workflow.RunRef) error {
 	if err != nil {
 		return err
 	}
-	e.wake.Notify()
-	e.noticeChanges(cs, "")
+	e.wrote(cs)
 	return nil
 }
 
@@ -81,8 +80,7 @@ func (e *Engine) reset(ctx context.Context, ref workflow.RunRef, req journal.Res
 		e.giveBackOperator(ctx, row.ID, lease)
 		return err
 	}
-	e.wake.Notify()
-	e.noticeChanges(cs, "")
+	e.wrote(cs)
 	return nil
 }
 
@@ -220,8 +218,7 @@ func (e *Engine) CancelMatching(ctx context.Context, q backend.RunQuery) (int, e
 		n, cs, err := qr.CancelMatching(ctx, q)
 		total += n
 		if n > 0 {
-			e.wake.Notify()
-			e.noticeChanges(cs, "")
+			e.wrote(cs)
 		}
 		if err != nil || n == 0 {
 			return total, err

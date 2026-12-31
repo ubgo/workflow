@@ -57,8 +57,8 @@ func (s *starter) StartChildren(ctx context.Context, req journal.SpawnRequest) e
 			s.cutOff(ctx, err, made, len(runs))
 			return err
 		}
-		var cs []backend.Created
-		if err := s.e.backend(ctx, "Create", func(ctx context.Context) (err error) { cs, err = s.e.be.Create(ctx, part...); return err }); err != nil {
+		cs, err := call(ctx, s.e, "Create", func(ctx context.Context) ([]backend.Created, error) { return s.e.be.Create(ctx, part...) })
+		if err != nil {
 			s.cutOff(ctx, err, made, len(runs))
 			return err
 		}
@@ -209,11 +209,9 @@ func (s *starter) checkChild(nr *backend.NewRun, d workflow.Definition, input []
 // stop. A child that is gone or ended has nothing to stop. The row is read right
 // before the cancel, so a pass that froze past its lease does not stop the child
 // of a later attempt, but for a freeze between the two.
-func (s *starter) CancelChild(ctx context.Context, child journal.ChildRef, call journal.Address) error {
-	var row backend.RunRow
-	err := s.e.backend(ctx, "Get", func(ctx context.Context) (err error) {
-		row, err = s.e.be.Get(ctx, workflow.RunRef{Flow: child.Flow, ID: child.ID, Key: child.Key})
-		return err
+func (s *starter) CancelChild(ctx context.Context, child journal.ChildRef, at journal.Address) error {
+	row, err := call(ctx, s.e, "Get", func(ctx context.Context) (backend.RunRow, error) {
+		return s.e.be.Get(ctx, workflow.RunRef{Flow: child.Flow, ID: child.ID, Key: child.Key})
 	})
 	if errors.Is(err, workflow.ErrNotFound) {
 		return nil
@@ -221,7 +219,7 @@ func (s *starter) CancelChild(ctx context.Context, child journal.ChildRef, call 
 	if err != nil {
 		return err
 	}
-	if !row.Parent.Answers(call) {
+	if !row.Parent.Answers(at) {
 		return nil
 	}
 	_, err = s.e.write(ctx, "Cancel", func(ctx context.Context) ([]journal.Change, error) { return s.e.be.Cancel(ctx, row.ID) })
@@ -251,8 +249,8 @@ func (e *Engine) tooManyLeft(ctx context.Context, run workflow.RunID, set journa
 	}
 	ctx, cancel := context.WithTimeout(ctx, e.opt.lease/10)
 	defer cancel()
-	var v journal.View
-	if err := e.backend(ctx, "View", func(ctx context.Context) (err error) { v, err = vw.View(ctx, run); return err }); err != nil || v.CancelAsked {
+	v, err := call(ctx, e, "View", func(ctx context.Context) (journal.View, error) { return vw.View(ctx, run) })
+	if err != nil || v.CancelAsked {
 		return // the settle's own error is logged already
 	}
 	started, live := 0, 0
@@ -266,10 +264,8 @@ func (e *Engine) tooManyLeft(ctx context.Context, run workflow.RunID, set journa
 		if live == startChunk || unread != nil { // enough to know, or no time to
 			continue
 		}
-		var row backend.RunRow
-		err := e.backend(ctx, "Get", func(ctx context.Context) (err error) {
-			row, err = e.be.Get(ctx, workflow.RunRef{ID: l.Run}) // the link stays when the child has ended
-			return err
+		row, err := call(ctx, e, "Get", func(ctx context.Context) (backend.RunRow, error) {
+			return e.be.Get(ctx, workflow.RunRef{ID: l.Run}) // the link stays when the child has ended
 		})
 		switch {
 		case errors.Is(err, workflow.ErrNotFound):

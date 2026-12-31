@@ -84,8 +84,7 @@ type versionKey struct {
 // of the loop: once when a version crosses UnservedAfter, once when it clears.
 // seen holds what the last round reported and is updated in place.
 func (w *Worker) reportUnserved(ctx context.Context, seen map[versionKey]bool) {
-	var un []backend.VersionCount
-	err := w.e.backend(ctx, "Versions", func(ctx context.Context) (err error) { un, err = w.e.Unserved(ctx, w.opt.unserved); return err })
+	un, err := call(ctx, w.e, "Versions", func(ctx context.Context) ([]backend.VersionCount, error) { return w.e.Unserved(ctx, w.opt.unserved) })
 	if err != nil {
 		if ctx.Err() == nil {
 			w.e.logf(slog.LevelWarn, "unserved check failed", "err", err)
@@ -184,8 +183,7 @@ func versionsWhere(bodies []backend.ServedVersion, match func(backend.ServedVers
 // bodiesOf are the bodies of a flow that the live workers serve, and those
 // registered here.
 func (e *Engine) bodiesOf(ctx context.Context, flow string) ([]backend.ServedVersion, error) {
-	var fv backend.FlowVersions
-	err := e.backend(ctx, "FlowVersion", func(ctx context.Context) (err error) { fv, err = versions.Read(ctx, e.be, flow); return err })
+	fv, err := call(ctx, e, "FlowVersion", func(ctx context.Context) (backend.FlowVersions, error) { return versions.Read(ctx, e.be, flow) })
 	if err != nil {
 		return nil, err
 	}

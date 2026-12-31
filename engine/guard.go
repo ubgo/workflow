@@ -52,10 +52,23 @@ func (e *Engine) backend(ctx context.Context, what string, fn func(context.Conte
 	return guard(what, func() error { return fn(bctx) })
 }
 
-// write is backend for a call that may change statuses: it tells the
+// call is backend for a method that answers a value.
+func call[T any](ctx context.Context, e *Engine, what string, fn func(context.Context) (T, error)) (out T, err error) {
+	err = e.backend(ctx, what, func(ctx context.Context) (err error) { out, err = fn(ctx); return err })
+	return out, err
+}
+
+// wrote wakes this process and tells the observers what a committed write
+// changed.
+func (e *Engine) wrote(cs []journal.Change) {
+	e.wake.Notify()
+	e.noticeChanges(cs, "")
+}
+
+// write is call for a call that may change statuses: it tells the
 // observers of each change once the call has returned.
-func (e *Engine) write(ctx context.Context, what string, fn func(context.Context) ([]journal.Change, error)) (cs []journal.Change, err error) {
-	err = e.backend(ctx, what, func(ctx context.Context) (err error) { cs, err = fn(ctx); return err })
+func (e *Engine) write(ctx context.Context, what string, fn func(context.Context) ([]journal.Change, error)) ([]journal.Change, error) {
+	cs, err := call(ctx, e, what, fn)
 	if err != nil {
 		return nil, err // a commit nobody can be sure of tells nothing
 	}
@@ -81,9 +94,8 @@ func (e *Engine) recovered(what string, then func()) {
 // under the contract's pass ends that pass instead of holding its slot for good.
 type bounding struct{ e *Engine }
 
-func (b bounding) Snapshot(ctx context.Context, run journal.RunID) (s journal.Snapshot, err error) {
-	err = b.e.backend(ctx, "Snapshot", func(ctx context.Context) (err error) { s, err = b.e.be.Snapshot(ctx, run); return err })
-	return s, err
+func (b bounding) Snapshot(ctx context.Context, run journal.RunID) (journal.Snapshot, error) {
+	return call(ctx, b.e, "Snapshot", func(ctx context.Context) (journal.Snapshot, error) { return b.e.be.Snapshot(ctx, run) })
 }
 
 func (b bounding) Put(ctx context.Context, run journal.RunID, lease journal.Lease, recs ...journal.Record) error {
@@ -98,9 +110,8 @@ func (b bounding) Deliver(ctx context.Context, run journal.RunID, sig journal.Re
 	return b.e.write(ctx, "Deliver", func(ctx context.Context) ([]journal.Change, error) { return b.e.be.Deliver(ctx, run, sig) })
 }
 
-func (b bounding) Input(ctx context.Context, run journal.RunID, key string) (in []byte, err error) {
-	err = b.e.backend(ctx, "Input", func(ctx context.Context) (err error) { in, err = b.e.be.Input(ctx, run, key); return err })
-	return in, err
+func (b bounding) Input(ctx context.Context, run journal.RunID, key string) ([]byte, error) {
+	return call(ctx, b.e, "Input", func(ctx context.Context) ([]byte, error) { return b.e.be.Input(ctx, run, key) })
 }
 
 // boundedScheduler is the Scheduler the engine calls: each call is bounded
@@ -118,22 +129,18 @@ func (b boundedScheduler) DeleteSchedule(ctx context.Context, flow, name string)
 	return b.e.backend(ctx, "DeleteSchedule", func(ctx context.Context) error { return b.sc.DeleteSchedule(ctx, flow, name) })
 }
 
-func (b boundedScheduler) ListSchedules(ctx context.Context) (rows []backend.ScheduleRow, err error) {
-	err = b.e.backend(ctx, "ListSchedules", func(ctx context.Context) (err error) { rows, err = b.sc.ListSchedules(ctx); return err })
-	return rows, err
+func (b boundedScheduler) ListSchedules(ctx context.Context) ([]backend.ScheduleRow, error) {
+	return call(ctx, b.e, "ListSchedules", b.sc.ListSchedules)
 }
 
-func (b boundedScheduler) FireDue(ctx context.Context, n int) (rows []backend.ScheduleRow, err error) {
-	err = b.e.backend(ctx, "FireDue", func(ctx context.Context) (err error) { rows, err = b.sc.FireDue(ctx, n); return err })
-	return rows, err
+func (b boundedScheduler) FireDue(ctx context.Context, n int) ([]backend.ScheduleRow, error) {
+	return call(ctx, b.e, "FireDue", func(ctx context.Context) ([]backend.ScheduleRow, error) { return b.sc.FireDue(ctx, n) })
 }
 
-func (b boundedScheduler) Advance(ctx context.Context, flow, name string, prev, next, tick time.Time, run workflow.RunID) (ok bool, err error) {
-	err = b.e.backend(ctx, "Advance", func(ctx context.Context) (err error) {
-		ok, err = b.sc.Advance(ctx, flow, name, prev, next, tick, run)
-		return err
+func (b boundedScheduler) Advance(ctx context.Context, flow, name string, prev, next, tick time.Time, run workflow.RunID) (bool, error) {
+	return call(ctx, b.e, "Advance", func(ctx context.Context) (bool, error) {
+		return b.sc.Advance(ctx, flow, name, prev, next, tick, run)
 	})
-	return ok, err
 }
 
 func (b boundedScheduler) SetSchedulePaused(ctx context.Context, flow, name string, paused bool) error {
