@@ -26,70 +26,93 @@ func times(n int, flow string) []string {
 	return out
 }
 
+// giveUp is a way a woken waiter lets go of its chance at the shared key "ws".
+type giveUp struct {
+	name string
+	do   func(r *wakeRig, c backend.Claimed)
+}
+
+func giveUps() []giveUp {
+	return []giveUp{
+		{"refused on its second key", func(r *wakeRig, c backend.Claimed) {
+			if r.admit(c, "ws", "stopped") {
+				r.t.Fatal("a run was admitted under a cap of 0")
+			}
+		}},
+		{"names the key no more", func(r *wakeRig, c backend.Claimed) {
+			if r.admit(c, "stopped") {
+				r.t.Fatal("a run was admitted under a cap of 0")
+			}
+		}},
+		{"admitted without the key", func(r *wakeRig, c backend.Claimed) { // and runs on
+			if !r.admit(c, "own:"+string(c.Row.ID)) {
+				r.t.Fatal("a run was refused on a key of its own")
+			}
+		}},
+		{"given back for later", func(r *wakeRig, c backend.Claimed) {
+			r.settle(c, journal.Settlement{Abandon: true, DueAt: time.Now().Add(time.Hour)})
+		}},
+		{"failed before its admission", func(r *wakeRig, c backend.Claimed) {
+			r.settle(c, journal.Settlement{Status: journal.RunFailed, Err: &journal.SavedError{Msg: "no"}})
+		}},
+	}
+}
+
+// lastWaiter is the waiter of flow that is due last.
+func lastWaiter(r *wakeRig, flow string) workflow.RunID {
+	r.t.Helper()
+	page, err := r.be.Query(r.ctx, backend.RunQuery{Flow: flow, Statuses: []workflow.RunStatus{journal.RunQueued}})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	last := page.Runs[0]
+	for _, x := range page.Runs {
+		if x.DueAt.After(last.DueAt) {
+			last = x
+		}
+	}
+	return last.ID
+}
+
+// giveUpUntil lets each claimed waiter of flow give up, until the last one is
+// claimed and admitted.
+func giveUpUntil(r *wakeRig, flow string, last workflow.RunID, leave giveUp) {
+	r.t.Helper()
+	for range 40 {
+		cs := r.claim(100, flow)
+		if len(cs) == 0 {
+			break
+		}
+		for _, c := range cs {
+			if c.Row.ID == last {
+				if !r.admit(c, "ws") {
+					r.t.Fatal("the last waiter was refused beside a free slot")
+				}
+				return
+			}
+			leave.do(r, c)
+		}
+	}
+	r.t.Fatal("the last waiter was never claimable beside a free slot")
+}
+
 // TestRefusedWaiterPassesTheWakeOn: twenty waiters of a key all
 // belong to a tenant whose own limit admits none, and one behind them does
 // not. When the key's slot is freed, each woken waiter that is refused on its
 // tenant's key, admitted without the shared one, given back without an
 // admission, or failed before one, passes the wake on, until the last waiter runs.
 func TestRefusedWaiterPassesTheWakeOn(t *testing.T) {
-	leaves := map[string]func(r *wakeRig, c backend.Claimed){
-		"refused on its second key": func(r *wakeRig, c backend.Claimed) {
-			if r.admit(c, "ws", "stopped") {
-				r.t.Fatal("a run was admitted under a cap of 0")
-			}
-		},
-		"names the key no more": func(r *wakeRig, c backend.Claimed) {
-			if r.admit(c, "stopped") {
-				r.t.Fatal("a run was admitted under a cap of 0")
-			}
-		},
-		"admitted without the key": func(r *wakeRig, c backend.Claimed) { // and runs on
-			if !r.admit(c, "own:"+string(c.Row.ID)) {
-				r.t.Fatal("a run was refused on a key of its own")
-			}
-		},
-		"given back for later": func(r *wakeRig, c backend.Claimed) {
-			r.settle(c, journal.Settlement{Abandon: true, DueAt: time.Now().Add(time.Hour)})
-		},
-		"failed before its admission": func(r *wakeRig, c backend.Claimed) {
-			r.settle(c, journal.Settlement{Status: journal.RunFailed, Err: &journal.SavedError{Msg: "no"}})
-		},
-	}
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
-		for name, leave := range leaves {
-			t.Run(name, func(t *testing.T) {
+		for _, leave := range giveUps() {
+			t.Run(leave.name, func(t *testing.T) {
 				r := newWakeRig(t, e)
 				if err := r.be.SetLimit(r.ctx, "stopped", backend.MaxRuns(0)); err != nil {
 					t.Fatal(err)
 				}
 				h := r.holder("plan", append(times(20, "plan"), "plan")...)
-				page, err := r.be.Query(r.ctx, backend.RunQuery{Flow: "plan", Statuses: []workflow.RunStatus{journal.RunQueued}})
-				if err != nil {
-					t.Fatal(err)
-				}
-				last := page.Runs[0]
-				for _, x := range page.Runs {
-					if x.DueAt.After(last.DueAt) {
-						last = x
-					}
-				}
+				last := lastWaiter(r, "plan")
 				r.settle(h, doneSettle)
-				for range 40 {
-					cs := r.claim(100, "plan")
-					if len(cs) == 0 {
-						break
-					}
-					for _, c := range cs {
-						if c.Row.ID == last.ID {
-							if !r.admit(c, "ws") {
-								t.Fatal("the last waiter was refused beside a free slot")
-							}
-							return
-						}
-						leave(r, c)
-					}
-				}
-				t.Fatal("the last waiter was never claimable beside a free slot")
+				giveUpUntil(r, "plan", last, leave)
 			})
 		}
 	})
@@ -160,6 +183,26 @@ func TestSameKeyTwiceIsOneSlot(t *testing.T) {
 	})
 }
 
+// busyUnderTheKey starts runs of flow, admits them under "ws" and ends them, until
+// stop is closed. It tells ended once, after its first run.
+func busyUnderTheKey(r *wakeRig, flow string, stop <-chan struct{}, ended chan<- struct{}) {
+	tell := sync.OnceFunc(func() { ended <- struct{}{} })
+	for {
+		select {
+		case <-stop:
+			return
+		default:
+		}
+		r.create(flow)
+		for _, c := range r.claim(1, flow) {
+			if r.admit(c, "ws") {
+				r.settle(c, doneSettle)
+				tell()
+			}
+		}
+	}
+}
+
 // TestWaitersWritesTakeOneLockOrder (Postgres): while runs
 // start, are admitted and end under a key without pause, others that wait for
 // the key are cancelled all at once, and more are signalled and cancelled one
@@ -181,24 +224,7 @@ func TestWaitersWritesTakeOneLockOrder(t *testing.T) {
 	stop, ended := make(chan struct{}), make(chan struct{}, loops)
 	var wg sync.WaitGroup
 	for i := range loops {
-		flow := "busy" + strconv.Itoa(i)
-		wg.Go(func() {
-			tell := sync.OnceFunc(func() { ended <- struct{}{} })
-			for {
-				select {
-				case <-stop:
-					return
-				default:
-				}
-				r.create(flow)
-				for _, c := range r.claim(1, flow) {
-					if r.admit(c, "ws") {
-						r.settle(c, doneSettle)
-						tell()
-					}
-				}
-			}
-		})
+		wg.Go(func() { busyUnderTheKey(r, "busy"+strconv.Itoa(i), stop, ended) })
 	}
 	for range loops { // each loop has had the slot, and goes on: the cancels meet every step of theirs
 		arrives(t, ctx, ended, "every loop to end a run")
@@ -207,7 +233,8 @@ func TestWaitersWritesTakeOneLockOrder(t *testing.T) {
 		t.Errorf("cancelled %d of 60 waiters: %v", n, err)
 	}
 	for i, row := range page.Runs {
-		if _, err := r.be.Deliver(ctx, row.ID, journal.Record{ID: "go", DeliveryID: strconv.Itoa(i), Output: []byte(`1`), Codec: "json"}); err != nil {
+		signal := journal.Record{ID: "go", DeliveryID: strconv.Itoa(i), Output: []byte(`1`), Codec: "json"}
+		if _, err := r.be.Deliver(ctx, row.ID, signal); err != nil {
 			t.Errorf("signal: %v", err)
 		}
 		if _, err := r.be.Cancel(ctx, row.ID); err != nil {
@@ -265,7 +292,8 @@ func TestUnreadableWaitersHideNoOther(t *testing.T) {
 		r := newWakeRig(t, e)
 		h := r.holder("other", append(times(12, "plan"), "plan")...)
 		table := e.Table(r.loc, "runs")
-		q := "UPDATE " + table + " SET state = " + ph(e, 1) + " WHERE flow = 'plan' AND wake_at < (SELECT MAX(wake_at) FROM " + table + " WHERE flow = 'plan')"
+		q := "UPDATE " + table + " SET state = " + ph(e, 1) + " WHERE flow = 'plan'" +
+			" AND wake_at < (SELECT MAX(wake_at) FROM " + table + " WHERE flow = 'plan')"
 		if _, err := r.s.DB().ExecContext(r.ctx, q, []byte("not json")); err != nil {
 			t.Fatal(err)
 		}
@@ -314,7 +342,8 @@ func TestAWaiterLetGoInBetweenLosesNoOffer(t *testing.T) {
 	r := newWakeRig(t, enginetest.PostgresOnly(t))
 	r.holder("other", "plan", "plan")
 	table := r.e.Table(r.loc, "runs")
-	offered, goOn := stopWrites(t, r.ctx, r.s.DB(), r.loc, "BEFORE UPDATE OF claim_at", "WHEN (NEW.flow = 'plan' AND OLD.claim_at IS NULL AND NEW.blocked IS NOT NULL)")
+	offered, goOn := stopWrites(t, r.ctx, r.s.DB(), r.loc, "BEFORE UPDATE OF claim_at",
+		"WHEN (NEW.flow = 'plan' AND OLD.claim_at IS NULL AND NEW.blocked IS NOT NULL)")
 	tx, err := r.s.DB().BeginTx(r.ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -378,7 +407,8 @@ func TestALiftedCapWritesEachWaiterOnce(t *testing.T) {
 		t.Fatalf("a claim took %d waiters, want 1, admitted under no limit", len(cs))
 	}
 	var n int
-	q := "SELECT COUNT(*) FROM " + r.e.Table(r.loc, "runs") + " WHERE blocked IS NOT NULL AND xmin = (SELECT xmin FROM " + r.e.Table(r.loc, "runs") + " WHERE id = $1)"
+	table := r.e.Table(r.loc, "runs")
+	q := "SELECT COUNT(*) FROM " + table + " WHERE blocked IS NOT NULL AND xmin = (SELECT xmin FROM " + table + " WHERE id = $1)"
 	if err := r.s.DB().QueryRowContext(r.ctx, q, string(cs[0].Row.ID)).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
@@ -387,68 +417,111 @@ func TestALiftedCapWritesEachWaiterOnce(t *testing.T) {
 	}
 }
 
+// slotTrees are trees of a dead rig whose runs of the flow "mid" want the one slot
+// of the key "ws".
+type slotTrees struct{ *deadRig }
+
+// claimMid claims up to n runs of the flow "mid".
+func (r slotTrees) claimMid(n int) []backend.Claimed {
+	r.t.Helper()
+	req := planClaim(n)
+	req.Flows = map[string]backend.ServedFlow{"mid": planClaim(1).Flows["plan"]}
+	cs, _, err := r.be.Claim(r.ctx, req)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return cs
+}
+
+func (r slotTrees) admit(c backend.Claimed) bool {
+	r.t.Helper()
+	keys := []journal.LimitKey{{Key: "ws", Max: 1, ReleaseWhileWaiting: true}}
+	ok, _, err := r.be.Admit(r.ctx, backend.Admission{Run: c.Row.ID, Lease: c.Lease, Keys: keys})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return ok
+}
+
+// holder is a run that has the slot, and a lease of a day.
+func (r slotTrees) holder() backend.Claimed {
+	r.t.Helper()
+	h := r.running(nil)
+	if !r.admit(h) {
+		r.t.Fatal("holder")
+	}
+	if _, err := r.be.Renew(r.ctx, h.Row.ID, h.Lease, 24*time.Hour); err != nil {
+		r.t.Fatal(err)
+	}
+	return h
+}
+
+// refusedMids makes twelve runs below top, with twenty queued children each, that
+// were refused the slot and wait for it.
+func (r slotTrees) refusedMids(top backend.Claimed) (mids, kids []workflow.RunID) {
+	r.t.Helper()
+	mids = r.spawn(top, "m#0", 12, func(k *backend.NewRun) { k.Flow = "mid" })
+	for _, c := range r.claimMid(100) {
+		kids = append(kids, r.spawn(c, "k#0", 20, nil)...)
+		if _, err := r.be.Settle(r.ctx, c.Lease, journal.Settlement{Run: c.Row.ID, Status: journal.RunWaiting}); err != nil {
+			r.t.Fatal(err)
+		}
+	}
+	for _, id := range mids {
+		if _, err := r.be.Deliver(r.ctx, id, journal.Record{ID: "go"}); err != nil {
+			r.t.Fatal(err)
+		}
+	}
+	for _, c := range r.claimMid(100) {
+		if r.admit(c) {
+			r.t.Fatal("admitted")
+		}
+	}
+	return mids, kids
+}
+
+// outsider makes a run of another tree that was refused the slot too, after the others.
+func (r slotTrees) outsider() workflow.RunID {
+	r.t.Helper()
+	r.clk.Advance(time.Second)
+	out := planRun()
+	out.Flow = "mid"
+	if _, err := r.be.Create(r.ctx, out); err != nil {
+		r.t.Fatal(err)
+	}
+	if cs := r.claimMid(5); len(cs) != 1 || r.admit(cs[0]) {
+		r.t.Fatal("the outsider")
+	}
+	return out.ID
+}
+
+// handedOut reports whether claims over the next 20 minutes hand run out.
+func (r slotTrees) handedOut(run workflow.RunID) bool {
+	r.t.Helper()
+	for range 10 {
+		r.clk.Advance(2 * time.Minute)
+		if slices.ContainsFunc(r.claimMid(5), func(c backend.Claimed) bool { return c.Row.ID == run }) {
+			return true
+		}
+	}
+	return false
+}
+
 // TestHeldDownRunsTakeNoWake: the runs between a dead one and
 // the runs below it wait for a slot of a key, and stay held down, since one below
 // them cannot be read. The freed slot goes to the run of another tree.
 func TestHeldDownRunsTakeNoWake(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		for _, broken := range []bool{false, true} {
-			r := newDeadRig(t, e)
-			claim := func(n int, flow string) []backend.Claimed {
-				req := planClaim(n)
-				req.Flows = map[string]backend.ServedFlow{flow: planClaim(1).Flows["plan"]}
-				cs, _, err := r.be.Claim(r.ctx, req)
-				if err != nil {
-					t.Fatal(err)
-				}
-				return cs
-			}
-			admit := func(c backend.Claimed) bool {
-				ok, _, err := r.be.Admit(r.ctx, backend.Admission{Run: c.Row.ID, Lease: c.Lease, Keys: []journal.LimitKey{{Key: "ws", Max: 1, ReleaseWhileWaiting: true}}})
-				if err != nil {
-					t.Fatal(err)
-				}
-				return ok
-			}
-			holder := r.running(nil)
-			if !admit(holder) {
-				t.Fatal("holder")
-			}
-			if _, err := r.be.Renew(r.ctx, holder.Row.ID, holder.Lease, 24*time.Hour); err != nil {
-				t.Fatal(err)
-			}
+			r := slotTrees{newDeadRig(t, e)}
+			holder := r.holder()
 			top := r.running(nil)
-			mids := r.spawn(top, "m#0", 12, func(k *backend.NewRun) { k.Flow = "mid" })
-			got := claim(100, "mid")
-			var kids []workflow.RunID
-			for _, c := range got {
-				kids = append(kids, r.spawn(c, "k#0", 20, nil)...)
-				if _, err := r.be.Settle(r.ctx, c.Lease, journal.Settlement{Run: c.Row.ID, Status: journal.RunWaiting}); err != nil {
-					t.Fatal(err)
-				}
-			}
-			for _, id := range mids {
-				if _, err := r.be.Deliver(r.ctx, id, journal.Record{ID: "go"}); err != nil {
-					t.Fatal(err)
-				}
-			}
-			for _, c := range claim(100, "mid") {
-				if admit(c) {
-					t.Fatal("admitted")
-				}
-			}
-			r.clk.Advance(time.Second)
-			out := planRun()
-			out.Flow = "mid"
-			if _, err := r.be.Create(r.ctx, out); err != nil {
-				t.Fatal(err)
-			}
-			if cs := claim(5, "mid"); len(cs) != 1 || admit(cs[0]) {
-				t.Fatal("the outsider")
-			}
+			mids, kids := r.refusedMids(top)
+			out := r.outsider()
 			r.die(top.Row.ID)
 			if broken {
-				if _, err := r.s.DB().Exec("UPDATE "+e.Table(r.loc, "runs")+" SET state = "+ph(e, 1)+" WHERE id = "+ph(e, 2), []byte("{"), string(slices.Max(kids))); err != nil {
+				q := "UPDATE " + e.Table(r.loc, "runs") + " SET state = " + ph(e, 1) + " WHERE id = " + ph(e, 2)
+				if _, err := r.s.DB().Exec(q, []byte("{"), string(slices.Max(kids))); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -459,19 +532,7 @@ func TestHeldDownRunsTakeNoWake(t *testing.T) {
 				}
 			}
 			r.finish(holder)
-			taken := 0
-			for range 10 {
-				r.clk.Advance(2 * time.Minute)
-				for _, c := range claim(5, "mid") {
-					if c.Row.ID == out.ID {
-						taken++
-					}
-				}
-				if taken > 0 {
-					break
-				}
-			}
-			if taken == 0 {
+			if !r.handedOut(out) {
 				t.Errorf("broken=%v: the slot is free for 20 minutes and the run of another tree is never handed out", broken)
 			}
 		}
@@ -485,14 +546,16 @@ func TestHeldDownOnce(t *testing.T) {
 	r := newDeadRig(t, e)
 	top, mid, kids := r.between(450)
 	r.die(top.Row.ID)
-	if _, err := r.s.DB().Exec("UPDATE "+r.loc+"runs SET state = $1 WHERE id = $2", []byte("{"), string(slices.Min(kids))); err != nil { // in the first part, so the family stays large
+	first := string(slices.Min(kids)) // in the first part, so the family stays large
+	if _, err := r.s.DB().Exec("UPDATE "+r.loc+"runs SET state = $1 WHERE id = $2", []byte("{"), first); err != nil {
 		t.Fatal(err)
 	}
 	version := func() (v string) {
 		r.clk.Advance(2 * time.Minute)
 		r.other(0)
 		var dead int64
-		if err := r.s.DB().QueryRow("SELECT dead_at, xmin::text FROM "+r.loc+"runs WHERE id = $1", string(mid)).Scan(&dead, &v); err != nil || dead != math.MaxInt64 {
+		err := r.s.DB().QueryRow("SELECT dead_at, xmin::text FROM "+r.loc+"runs WHERE id = $1", string(mid)).Scan(&dead, &v)
+		if err != nil || dead != math.MaxInt64 {
 			t.Fatalf("the run between is not held down: %d, %v", dead, err)
 		}
 		return v
