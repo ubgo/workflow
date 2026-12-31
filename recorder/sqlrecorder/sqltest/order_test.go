@@ -51,11 +51,7 @@ func TestCallsLockInOneOrder(t *testing.T) {
 				}
 				done := make(chan error, 1)
 				go func() { done <- write(s) }()
-				select {
-				case err := <-done:
-					t.Fatalf("it did not wait for the call (%v)", err)
-				case <-time.After(400 * time.Millisecond):
-				}
+				s.blockedBefore(t, done)
 				if _, err := tx.Exec(key("a#0") + " NOWAIT"); err != nil {
 					t.Errorf("it holds the later call while it waits for the first: %v", err)
 				}
@@ -89,11 +85,7 @@ func TestRunLocksBeforeItsCalls(t *testing.T) {
 		}
 		done := make(chan error, 1)
 		go func() { done <- s.PutRun(ctx, recorder.Run{ID: "ghost", Status: workflow.StatusRunning, At: at}) }()
-		select {
-		case err := <-done:
-			t.Fatalf("the first write did not wait for the other's row (%v)", err)
-		case <-time.After(400 * time.Millisecond):
-		}
+		s.blockedBefore(t, done) // for the other's row
 		bound, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
 		if res, err := s.Prune(bound, pruneAt, dropAfterHour); err != nil || res.Orphans != 1 {

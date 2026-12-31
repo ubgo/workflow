@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"flag"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -114,12 +115,69 @@ var ways = []way{
 			return func() {}
 		}},
 	{name: "short limits of the app", promise: "P6", engines: journals, limit: time.Minute, applies: always, passes: anyway,
-		app:  map[string]string{"postgres": "&statement_timeout=300&transaction_timeout=400", "mysql": "&max_execution_time=300"},
-		opts: []sqlrecorder.Option{sqlrecorder.WithRetries(0)}, hold: func(t *testing.T, r rig, op operation) func() {
-			release := sync.OnceFunc(r.lockTables(t, op))
-			time.AfterFunc(700*time.Millisecond, release)
-			return release
-		}},
+		app: shortLimits, opts: []sqlrecorder.Option{sqlrecorder.WithRetries(0)}, hold: pastShortLimits},
+}
+
+// shortLimits are limits an app may give its sessions, in its DSN.
+var shortLimits = map[string]string{"postgres": "&statement_timeout=300&transaction_timeout=400", "mysql": "&max_execution_time=300"}
+
+// pastShortLimits holds the tables until the operation has waited for them
+// for longer than shortLimits let a session of the app wait.
+func pastShortLimits(t *testing.T, r rig, op operation) func() {
+	free := r.lockTables(t, op)
+	ctx, stop := context.WithCancel(context.Background())
+	freed := make(chan struct{})
+	go func() {
+		defer close(freed)
+		if err := r.appGivesUp(ctx, op); err != nil && ctx.Err() == nil {
+			t.Error(err)
+		}
+		free()
+	}()
+	return func() { stop(); <-freed }
+}
+
+// appGivesUp waits until the operation waits for what lockTables holds, then
+// waits for the same in a session of the app, and returns once the app's own
+// limits ended that one: they would have ended the operation's too, which
+// waits for longer. It ends with ctx, for an operation that never waits.
+func (r rig) appGivesUp(ctx context.Context, op operation) error {
+	name := r.dialect.Name()
+	if name != "sqlite" { // which has no such limits, and shows nobody who waits
+		if err := r.waitsOr(1, func() bool { return ctx.Err() != nil }); err != nil {
+			return err
+		}
+	}
+	db, err := sql.Open(r.engine.driver, r.dsn+shortLimits[name])
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	c, err := db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	prepare, wait, ended := "PRAGMA busy_timeout = 300", "BEGIN IMMEDIATE", "database is locked"
+	switch name {
+	case "postgres": // the longer of its two limits
+		prepare, wait, ended = "BEGIN; SET LOCAL statement_timeout = 0", "LOCK TABLE "+r.prefix+"runs IN ACCESS SHARE MODE", "25P04"
+		if op.fresh {
+			wait = fmt.Sprintf("SELECT pg_advisory_xact_lock(%d)", advisoryKey("migrate:"+r.prefix))
+		}
+	case "mysql":
+		prepare, wait, ended = "DO 0", "SELECT COUNT(*) FROM "+r.prefix+"runs", "Error 3024"
+		if op.fresh {
+			wait = "SELECT GET_LOCK(CONCAT('sqlrecorder:', LEFT(SHA2(CONCAT(DATABASE(), '/" + r.prefix + "'), 256), 40)), 60)"
+		}
+	}
+	if _, err := c.ExecContext(ctx, prepare); err != nil {
+		return err
+	}
+	if _, err := c.ExecContext(ctx, wait); err == nil || !strings.Contains(err.Error(), ended) {
+		return fmt.Errorf("the app's own wait did not end by its limits: %v", err)
+	}
+	return nil
 }
 
 // busyPool is an app whose other work has the pool's only connection.

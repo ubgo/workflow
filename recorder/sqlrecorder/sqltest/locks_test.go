@@ -3,9 +3,11 @@ package sqltest
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -86,12 +88,7 @@ func (s rig) while(t *testing.T, lock string, fn func() error, then string) {
 	}
 	done := make(chan error, 1)
 	go func() { done <- fn() }()
-	select {
-	case err := <-done:
-		t.Errorf("it did not wait for the lock (%v)", err)
-		return
-	case <-time.After(400 * time.Millisecond):
-	}
+	s.blockedBefore(t, done)
 	if then != "" {
 		if _, err := tx.Exec(then); err != nil {
 			t.Fatal(err)
@@ -105,36 +102,97 @@ func (s rig) while(t *testing.T, lock string, fn func() error, then string) {
 	}
 }
 
+// looking is held by the one look that eventually has under way.
+var looking sync.Mutex
+
 // eventually asks ok, again and again, until it says yes or within is over,
-// and reports whether it did.
+// and reports whether it did. A server shows who waits for a lock, but sends
+// no word when that changes, so it is asked again. Each look is a round trip,
+// and there is one at a time, so many tests that look at once do not keep the
+// server busy.
 func eventually(within time.Duration, ok func() bool) bool {
-	for end := time.Now().Add(within); !ok(); {
+	look := func() bool {
+		looking.Lock()
+		defer looking.Unlock()
+		return ok()
+	}
+	for end := time.Now().Add(within); !look(); {
 		if time.Now().After(end) {
 			return false
 		}
-		time.Sleep(20 * time.Millisecond) // between two looks: no database tells that a session began or ended to wait
 	}
 	return true
+}
+
+// waiting counts the sessions that wait for a lock on the rig's tables, or for
+// one of the store's named locks, or behind one that does. A wait for a named
+// lock of Postgres shows only when the session carries the rig's prefix as its
+// name (hooked, probe).
+func (s rig) waiting() (n int, err error) {
+	q := "WITH RECURSIVE w AS (SELECT pid FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND (strpos(query, '" + s.prefix + "') > 0 OR application_name = '" + s.prefix + "') UNION " +
+		"SELECT a.pid FROM pg_stat_activity a JOIN w ON w.pid = ANY(pg_blocking_pids(a.pid)) WHERE a.wait_event_type = 'Lock') SELECT COUNT(*) FROM w"
+	if s.dialect.Name() == "mysql" {
+		q = "SELECT COUNT(*) FROM (SELECT thread_id FROM performance_schema.data_locks WHERE lock_status = 'WAITING' AND object_name LIKE '" + s.prefix + "%' UNION " +
+			"SELECT owner_thread_id FROM performance_schema.metadata_locks WHERE lock_status = 'PENDING' AND (object_name LIKE '" + s.prefix + "%' OR " +
+			"object_name = CONCAT('sqlrecorder:', LEFT(SHA2(CONCAT(DATABASE(), '/" + s.prefix + "'), 256), 40)))) w"
+	}
+	err = s.db.QueryRow(q).Scan(&n)
+	return n, err
+}
+
+// waitsOr returns once at least n sessions wait (waiting), or over says that
+// there is nothing left to wait for. A nil over never does.
+func (s rig) waitsOr(n int, over func() bool) error {
+	var got int
+	var err error
+	if !eventually(10*time.Second, func() bool {
+		got, err = s.waiting()
+		return err != nil || got >= n || over != nil && over()
+	}) {
+		return fmt.Errorf("%d sessions wait for a lock, want %d", got, n)
+	}
+	return err
 }
 
 // blocked returns once at least n sessions wait for a lock on the rig's
 // tables, or behind one that does.
 func (s rig) blocked(t *testing.T, n int) {
 	t.Helper()
-	q := "WITH RECURSIVE w AS (SELECT pid FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND strpos(query, '" + s.prefix + "') > 0 UNION " +
-		"SELECT a.pid FROM pg_stat_activity a JOIN w ON w.pid = ANY(pg_blocking_pids(a.pid)) WHERE a.wait_event_type = 'Lock') SELECT COUNT(*) FROM w"
-	if s.dialect.Name() == "mysql" {
-		q = "SELECT COUNT(*) FROM (SELECT thread_id FROM performance_schema.data_locks WHERE lock_status = 'WAITING' AND object_name LIKE '" + s.prefix + "%' UNION " +
-			"SELECT owner_thread_id FROM performance_schema.metadata_locks WHERE lock_status = 'PENDING' AND object_name LIKE '" + s.prefix + "%') w"
+	if err := s.waitsOr(n, nil); err != nil {
+		t.Fatal(err)
 	}
-	var got int
-	if !eventually(10*time.Second, func() bool {
-		if err := s.db.QueryRow(q).Scan(&got); err != nil {
-			t.Fatal(err)
+}
+
+// blockedBefore is blocked for one session, and fails the test when done
+// tells that what should wait ended instead.
+func (s rig) blockedBefore(t *testing.T, done <-chan error) {
+	t.Helper()
+	ended := false
+	var with error
+	if err := s.waitsOr(1, func() bool {
+		select {
+		case with = <-done:
+			ended = true
+		default:
 		}
-		return got >= n
-	}) {
-		t.Fatalf("%d sessions wait for a lock, want %d", got, n)
+		return ended
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if ended {
+		t.Fatalf("it did not wait for the lock (%v)", with)
+	}
+}
+
+// isClosed asks whether c is closed.
+func isClosed(c <-chan struct{}) func() bool {
+	return func() bool {
+		select {
+		case <-c:
+			return true
+		default:
+			return false
+		}
 	}
 }
 

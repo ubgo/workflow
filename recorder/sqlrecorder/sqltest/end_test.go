@@ -3,6 +3,7 @@ package sqltest
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"regexp"
@@ -53,14 +54,26 @@ func TestArchivedBatchHasOneWriteTimeoutAfterTheEnd(t *testing.T) {
 		handed := 0
 		ret := recorder.Retention{Rule: dropAfterHour.Rule, Archive: func(_ context.Context, runs []recorder.Run) error {
 			handed = len(runs)
-			time.AfterFunc(time.Second, cancel)
 			return nil
 		}}
-		s := r.store(t, r.db, sqlrecorder.WithWriteTimeout(bound))
-		start := time.Now()
-		res, err := s.Prune(ctx, pruneAt, ret)
-		if took := time.Since(start); !errors.Is(err, context.Canceled) || res.Deleted != 1 || handed != 6 || took < bound || took > time.Second+bound+slack {
-			t.Fatalf("after %s: %+v, %d handed over, %v", took, res, handed, err)
+		// the end comes in the middle of a run's write: the database ends a
+		// wait after one second, MySQL within two, and a write ends after three
+		const bound = 3 * time.Second
+		db, steps := r.watched(t)
+		s := r.store(t, db, sqlrecorder.WithWriteTimeout(bound))
+		var res recorder.PruneResult
+		done := make(chan error, 1)
+		go func() {
+			var err error
+			res, err = s.Prune(ctx, pruneAt, ret)
+			done <- err
+		}()
+		come(t, steps, gaveUpWait, done) // the batch is handed over, and the prune waits for the first run that is held
+		end := time.Now()
+		cancel()
+		err = <-done
+		if took := time.Since(end); !errors.Is(err, context.Canceled) || res.Deleted != 1 || handed != 6 || took < bound || took > bound+slack {
+			t.Fatalf("%s after the end: %+v, %d handed over, %v", took, res, handed, err)
 		}
 		_ = tx.Rollback()
 		if res, err = s.Prune(context.Background(), pruneAt, ret); err != nil || res.Deleted != 5 || handed != 5 {
@@ -122,8 +135,36 @@ func TestSilentLineAtTheDefaultTimeout(t *testing.T) {
 	}
 }
 
+// commitConnector opens connections that hand the ctx of each COMMIT to at,
+// right before it is sent.
+type commitConnector struct {
+	driver.Connector
+	at func(ctx context.Context)
+}
+
+func (c commitConnector) Connect(ctx context.Context) (driver.Conn, error) {
+	in, err := c.Connector.Connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return commitConn{in.(*hookConn), c.at}, nil
+}
+
+type commitConn struct {
+	*hookConn
+	at func(ctx context.Context)
+}
+
+func (c commitConn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
+	if query == "COMMIT" {
+		c.at(ctx)
+	}
+	return c.hookConn.ExecContext(ctx, query, args)
+}
+
 // A PutCalls has one write timeout for all of its calls, however many
-// transactions they take.
+// transactions they take: each works towards the same moment, and when that
+// comes in the second, the third does not begin.
 // (P2)
 func TestPutCallsHasOneWriteTimeout(t *testing.T) {
 	atOnce(t, func(t *testing.T, r rig) {
@@ -131,20 +172,38 @@ func TestPutCallsHasOneWriteTimeout(t *testing.T) {
 		for i := range calls {
 			calls[i] = recorder.Call{Instance: "i", Attempt: 1, Key: fmt.Sprintf("k%04d#0", i), At: at}
 		}
-		db := sql.OpenDB(&hookConnector{r.db.Driver(), r.dsn, func(query string, do func() error) error {
-			if query == "commit" {
-				time.Sleep(bound * 3 / 5) // a slow database: its time is what the timeout counts
+		var ends []time.Time // of the ctx of each commit
+		slow := 0            // the commit that stands still until its ctx ended
+		db := sql.OpenDB(commitConnector{&hookConnector{r.db.Driver(), r.dsn, func(_ string, do func() error) error { return do() }}, func(ctx context.Context) {
+			end, _ := ctx.Deadline()
+			if ends = append(ends, end); len(ends) == slow {
+				<-ctx.Done()
 			}
-			return do()
 		}})
 		defer db.Close()
-		s := r.store(t, db, sqlrecorder.WithWriteTimeout(10*bound))
+		s := r.store(t, db, sqlrecorder.WithWriteTimeout(time.Minute))
 		if err := s.PutCalls(context.Background(), "a", calls); err != nil {
 			t.Fatal(err)
 		}
-		s = r.store(t, db, sqlrecorder.WithWriteTimeout(bound))
-		if err := s.PutCalls(context.Background(), "b", calls); !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("three transactions over the timeout together: %v", err)
+		if len(ends) != 3 || ends[0].IsZero() || !ends[1].Equal(ends[0]) || !ends[2].Equal(ends[0]) {
+			t.Fatalf("the transactions had to end by %v, want three times the same", ends)
+		}
+		slow = 2
+		for limit := bound; ; limit *= 2 {
+			ends = nil
+			s = r.store(t, db, sqlrecorder.WithWriteTimeout(limit))
+			err := s.PutCalls(context.Background(), "b", calls)
+			if errors.Is(err, context.DeadlineExceeded) && len(ends) < slow && limit < time.Minute {
+				t.Logf("too busy to come to the second commit within %s: again, with more time", limit)
+				continue
+			}
+			if !errors.Is(err, context.DeadlineExceeded) || len(ends) != slow {
+				t.Fatalf("the timeout came in the second of three transactions: %d came to their commit, %v", len(ends), err)
+			}
+			break
+		}
+		if err := r.has("calls", "run_id", "b", 500); err != nil {
+			t.Fatal(err)
 		}
 	})
 }

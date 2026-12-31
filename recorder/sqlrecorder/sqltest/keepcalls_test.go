@@ -22,10 +22,15 @@ import (
 	"github.com/ubgo/workflow/recorder/sqlrecorder"
 )
 
-// hooked is a store on the rig's tables whose statements go through hook.
+// hooked is a store on the rig's tables whose statements go through hook, and
+// whose sessions on Postgres carry the rig's prefix as their name (waiting).
 func (r rig) hooked(t *testing.T, hook func(query string, do func() error) error) *sqlrecorder.Store {
 	t.Helper()
-	db := sql.OpenDB(&hookConnector{r.db.Driver(), r.dsn, hook})
+	dsn := r.dsn
+	if r.dialect.Name() == "postgres" {
+		dsn += "&application_name=" + r.prefix
+	}
+	db := sql.OpenDB(&hookConnector{r.db.Driver(), dsn, hook})
 	t.Cleanup(func() { db.Close() })
 	return r.store(t, db)
 }
@@ -85,9 +90,9 @@ func TestPruneKeepsACallItDidNotRead(t *testing.T) {
 			if remove.MatchString(q) {
 				first.Do(func() {
 					close(deleting)
-					select {
-					case <-wrote:
-					case <-time.After(300 * time.Millisecond): // the write waits for a lock of the prune's
+					// the write lands, or waits for a lock of the prune's
+					if err := r.waitsOr(1, isClosed(wrote)); err != nil {
+						t.Error(err)
 					}
 				})
 			}
@@ -95,12 +100,9 @@ func TestPruneKeepsACallItDidNotRead(t *testing.T) {
 		})
 		pruned := make(chan error, 1)
 		go func() { _, err := prune.Prune(ctx, pruneAt, dropAfterHour); pruned <- err }()
-		select {
-		case <-deleting:
-		case <-time.After(500 * time.Millisecond): // it waits for the write
-		}
+		stands := r.waitsOr(1, isClosed(deleting)) // it is there, or waits for the write
 		close(land)
-		if err := errors.Join(<-calls, <-pruned); err != nil {
+		if err := errors.Join(<-calls, <-pruned, stands); err != nil {
 			t.Fatal(err)
 		}
 		archived, stored := r.callsOf(t, "a")
@@ -132,16 +134,16 @@ func TestALateCallIsTrimmedToo(t *testing.T) {
 		if err := r.PutRun(ctx, recorder.Run{ID: "a", Flow: "f", Status: workflow.StatusDone, At: at, Ended: at}); err != nil {
 			t.Fatal(err)
 		}
-		pruned := make(chan error, 1)
-		go func() { _, err := r.Prune(ctx, pruneAt, trimAfterHour); pruned <- err }()
-		var early error
-		select {
-		case early = <-pruned:
-			pruned <- nil
-		case <-time.After(500 * time.Millisecond): // it waits for the write
-		}
+		prune := r.hooked(t, func(_ string, do func() error) error { return do() })
+		pruned, ended := make(chan error, 1), make(chan struct{})
+		go func() {
+			_, err := prune.Prune(ctx, pruneAt, trimAfterHour)
+			pruned <- err
+			close(ended)
+		}()
+		stands := r.waitsOr(1, isClosed(ended)) // it is through, or waits for the write
 		close(land)
-		if err := errors.Join(<-calls, <-pruned, early); err != nil {
+		if err := errors.Join(<-calls, <-pruned, stands); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := r.Prune(ctx, pruneAt, trimAfterHour); err != nil {
