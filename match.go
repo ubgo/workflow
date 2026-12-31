@@ -343,7 +343,9 @@ func canonicalJSON(b []byte) ([]byte, error) {
 
 // hasBadUTF8 reports a string that is not valid UTF-8 anywhere in v, or in the
 // raw JSON it holds, which passes into enc as it is. The walk runs only when the
-// encoded form holds the replacement character.
+// encoded form holds the replacement character. A type with a MarshalJSON of its own may
+// be refused then though it writes clean text: its fields are looked at, since nothing
+// says what it did with them.
 func hasBadUTF8(v any, enc []byte) bool {
 	if !utf8.Valid(enc) {
 		return true
@@ -388,7 +390,7 @@ func badUTF8(v reflect.Value, way walkPath) bool {
 		}
 	case reflect.Map:
 		for it := v.MapRange(); it.Next(); {
-			if badKey(it.Key(), way) || badUTF8(it.Value(), way) {
+			if badKey(it.Key()) || badUTF8(it.Value(), way) {
 				return true
 			}
 		}
@@ -396,13 +398,22 @@ func badUTF8(v reflect.Value, way walkPath) bool {
 	return false
 }
 
-// badKey is badUTF8 of the key of a map: json writes one of kind string as it is, and
-// asks no method of it.
-func badKey(k reflect.Value, way walkPath) bool {
+// badKey is badUTF8 of the key of a map. json writes one of kind string as it is, and of
+// any other it asks MarshalText alone, also when the type has a MarshalJSON. A key with
+// neither is a number.
+func badKey(k reflect.Value) bool {
 	if k.Kind() == reflect.String {
 		return !utf8.ValidString(k.String())
 	}
-	return badUTF8(k, way)
+	if !k.CanInterface() || k.Kind() == reflect.Pointer && k.IsNil() {
+		return false
+	}
+	m, ok := k.Interface().(encoding.TextMarshaler)
+	if !ok {
+		return false
+	}
+	text, err := m.MarshalText()
+	return err == nil && !utf8.Valid(text)
 }
 
 // textOf is what the value's own MarshalText writes, when that is what encoding/json asks:

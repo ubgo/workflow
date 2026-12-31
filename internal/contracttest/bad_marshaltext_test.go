@@ -18,6 +18,8 @@ type (
 	rawLetter byte
 	// rawKey is a string: as the key of a map json writes it and not what its method says.
 	rawKey string
+	// rawBoth has a MarshalJSON too, which json asks for a value and never for a key.
+	rawBoth [2]byte
 	// hexID holds any bytes and writes none of them.
 	hexID string
 	// twoTexts has two embedded MarshalText, so none of its own, and json writes the fields.
@@ -30,6 +32,8 @@ type (
 )
 
 func (r rawID) MarshalText() ([]byte, error)         { return r[:], nil }
+func (r rawBoth) MarshalText() ([]byte, error)       { return r[:], nil }
+func (rawBoth) MarshalJSON() ([]byte, error)         { return []byte(`"ok"`), nil }
 func (r *rawByPointer) MarshalText() ([]byte, error) { return r.B, nil }
 func (r rawLetter) MarshalText() ([]byte, error)     { return []byte{byte(r)}, nil }
 func (rawKey) MarshalText() ([]byte, error)          { return []byte("\xff"), nil }
@@ -49,6 +53,10 @@ func TestTextOfMarshalTextThatIsNotUTF8IsRefused(t *testing.T) {
 		"a good value":                       {rawID{'a', 'x'}, false},
 		"a key of a map":                     {map[rawID]int{{0xff, 'x'}: 1}, true},
 		"a good key of a map":                {map[rawID]int{{'a', 'x'}: 1}, false},
+		"a key with both methods":            {map[rawBoth]int{{0xff, 'x'}: 1}, true},
+		"a good key with both methods":       {map[rawBoth]int{{'a', 'x'}: 1}, false},
+		"a value with both methods":          {rawBoth{0xff, 'x'}, false},
+		"a nil pointer as a key":             {map[*rawID]int{nil: 1}, false},
 		"what a pointer points to":           {&rawByPointer{[]byte("\xff")}, true},
 		"an element of a slice":              {[]rawByPointer{{[]byte("\xff")}}, true},
 		"a nil pointer":                      {(*rawByPointer)(nil), false},
