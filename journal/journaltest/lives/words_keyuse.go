@@ -138,6 +138,18 @@ func (u *keyUse) turns(m *wordLife, at place, path string) {
 	}
 }
 
+// found is what a refund of the call finds at the bank: the charge under the key that the call
+// has, or under the number of the order. An older attempt may have made it, and the tries of
+// this one may never have asked the bank. A charge whose key was replaced is not found.
+func (u *keyUse) found(m *wordLife, at place, call string) []*charge {
+	made := m.madeIn(at, call)
+	all := m.current(at.at(call))
+	if slices.ContainsFunc(all, func(c *charge) bool { return c.try != made }) {
+		m.count["a refund finds the charge of an older attempt by its key"]++
+	}
+	return all
+}
+
 // keyUseAct is the action of the step.
 func (m *wordLife) keyUseAct(at place, s wordStep) workflow.Action[string, string] {
 	path := at.at(s.id)
