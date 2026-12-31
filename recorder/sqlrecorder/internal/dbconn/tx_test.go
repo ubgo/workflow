@@ -46,18 +46,21 @@ func TestOutlive(t *testing.T) {
 	}
 }
 
-// Only a big write asks for more patience, once in its transaction, and as long
-// as the write timeout. SQLite has no session to end.
+// Only a big write asks for more patience, for as long as the write timeout, and
+// gives it back once it is there. SQLite has no session to end.
 func TestExpect(t *testing.T) {
+	const pgBack = "SET LOCAL idle_in_transaction_session_timeout = 10000"
 	for _, c := range []struct {
 		dialect string
 		timeout time.Duration
 		want    []string
 	}{
-		{Postgres, time.Minute, []string{"small", "SET LOCAL idle_in_transaction_session_timeout = 60000", "big", "big"}},
-		{Postgres, 0, []string{"small", "SET LOCAL idle_in_transaction_session_timeout = 3600000", "big", "big"}},
-		{MySQL, time.Minute, []string{"small", "SET SESSION wait_timeout = 60, SESSION net_read_timeout = 60", "big", "big"}},
-		{SQLite, time.Minute, []string{"small", "big", "big"}},
+		{Postgres, time.Minute, []string{"small", "SET LOCAL idle_in_transaction_session_timeout = 60000", "big", pgBack, "small"}},
+		{Postgres, 0, []string{"small", "SET LOCAL idle_in_transaction_session_timeout = 3600000", "big", pgBack, "small"}},
+		{MySQL, time.Minute, []string{"small", "SET SESSION wait_timeout = 60, SESSION net_read_timeout = 60", "big",
+			"SET SESSION wait_timeout = 10, SESSION net_read_timeout = 10", "small"}},
+		{Postgres, time.Second, []string{"small", "big", "small"}}, // it has the write timeout from its start
+		{SQLite, time.Minute, []string{"small", "big", "small"}},
 	} {
 		db := &told{}
 		sc, err := sql.OpenDB(db).Conn(t.Context())
@@ -68,7 +71,7 @@ func TestExpect(t *testing.T) {
 		for _, w := range []struct {
 			q string
 			n int
-		}{{"small", bigWrite - 1}, {"big", bigWrite}, {"big", bigWrite}} {
+		}{{"small", bigWrite - 1}, {"big", bigWrite}, {"small", 0}} {
 			if _, err := conn.Do(t.Context(), w.q, make([]byte, w.n)); err != nil {
 				t.Fatal(err)
 			}

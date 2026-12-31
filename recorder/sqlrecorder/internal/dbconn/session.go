@@ -14,6 +14,14 @@ import (
 // errHeld is that another Migrate holds MySQL's lock.
 var errHeld = errors.New("another Migrate is at work")
 
+// atMost is d, or the write timeout when that is shorter.
+func (s *Settings) atMost(d time.Duration) time.Duration {
+	if s.Timeout > 0 {
+		d = max(min(d, s.Timeout), time.Millisecond) // 0 is no bound
+	}
+	return d
+}
+
 // begin starts a transaction whose session waits for a lock no longer than
 // lockWait and for its client no longer than silence, neither longer than
 // the write timeout, whatever limits the app gave it. restore puts the
@@ -24,10 +32,7 @@ var errHeld = errors.New("another Migrate is at work")
 // the lock, and a locking read that finds no row locks nothing (under MySQL's
 // REPEATABLE READ it locks the gap, and writers of different runs deadlock).
 func (p *Pool) begin(ctx context.Context, c *Conn, what purpose) (restore func(ctx context.Context) error, err error) {
-	wait, quiet := lockWait, silence
-	if p.set.Timeout > 0 {
-		wait, quiet = max(min(wait, p.set.Timeout), time.Millisecond), max(min(quiet, p.set.Timeout), time.Millisecond) // 0 is no bound
-	}
+	wait, quiet := p.set.atMost(lockWait), p.set.atMost(silence)
 	switch p.set.Dialect {
 	case Postgres:
 		return func(context.Context) error { return nil }, p.beginPostgres(ctx, c, what, wait, quiet)

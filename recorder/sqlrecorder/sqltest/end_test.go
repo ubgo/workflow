@@ -135,7 +135,6 @@ func TestSilentLineAtTheDefaultTimeout(t *testing.T) {
 // A big write that needs longer than the 10 seconds of a silent line to be sent
 // is not cut: the server waits for it as long as a write may take. Before, it was
 // sent again from its start, and cut again, until the write timeout was over.
-// (P5)
 func TestABigWriteOnASlowLineGetsIn(t *testing.T) {
 	t.Parallel()
 	const past = 11 // seconds, more than the server gives a small write

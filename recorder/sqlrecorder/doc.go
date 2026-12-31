@@ -32,9 +32,9 @@
 //     waits for a statement or is sending an answer: Postgres 12 or later on
 //     Linux over TCP, and MySQL. An older Postgres, one on another system,
 //     and a pooler or proxy that stays connected in the client's place, let
-//     go when their own settings say. A write of more than 1 MiB may take
-//     longer to send than that, so from there on its transaction has the write
-//     timeout in place of the 10 seconds (one hour without one).
+//     go when their own settings say. A statement of 1 MiB or more may
+//     take longer to send than that: while one is made ready and sent, the
+//     database waits for the write timeout (one hour without one).
 //   - A connection goes back to the pool with the app's own settings and no
 //     transaction, or is closed. The store asks for no setting of the
 //     database or the DSN: any isolation level, any character set of a MySQL
