@@ -99,7 +99,9 @@ func (s skipOption) undoOpt(c *settings) {
 // "g3/month#0/<hash>#0/charge#0".
 //
 // "g<n>" alone names a whole generation that was pruned, and "~body" a body that worked
-// outside any saved call ("pay#0/~body" for a child's).
+// outside any saved call ("pay#0/~body" for a child's). The name of an older attempt of a
+// plain job ("a1/~body") settles that attempt alone: a body may have done other work the
+// next time, so Run asks for the newer one too.
 //
 // A name that the run does not have is refused with workflow.ErrMisuse, before
 // anything is undone: the effect that was meant would be given back a second time.

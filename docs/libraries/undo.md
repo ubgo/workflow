@@ -147,7 +147,7 @@ For many runs, do not name each mail. Give the mail action an `Undo` that return
 | not covered | a call has no undo in your list | pass the action, or `Skip` the call after you took care of it |
 | not covered, `nobody knows whether it happened` | the call failed without a clear no, or its worker crashed | reset the run from there if the call sends a key, so that it asks again. Or ask the other side, then `Skip` it |
 | misuse, `Skip names …` | no effect of the run has that name | take the name from the list in the error, or from `Plan` |
-| not covered, `~body` | the flow worked outside any saved call, as a plain job does | take care of it by hand, then `Skip("~body")` |
+| not covered, `~body` | the flow worked outside any saved call, as a plain job does | take care of it by hand, then `Skip("~body")`. After a reset of a job, `Skip` each attempt that the error names |
 | `ErrMisuse`, not stopped | the run is still working | let it end, or cancel it and wait until it has stopped. Then undo. [What to do first](#before-you-undo) says which |
 | `ErrMisuse`, a child | its parent may have given back the same thing | undo the topmost run |
 
