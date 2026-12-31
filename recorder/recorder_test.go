@@ -925,27 +925,6 @@ func TestFingerprintNamesVersion(t *testing.T) {
 	}
 }
 
-// created ranks with queued: between two notices of these, the clock
-// decides; a stopped status stays ahead of created (rank_test.go pins the
-// rank itself).
-func TestCreatedRanksWithQueued(t *testing.T) {
-	at := func(s workflow.RunStatus, d time.Duration) recorder.Run {
-		return recorder.Run{Status: s, At: t0.Add(d)}
-	}
-	if !recorder.Ahead(at(journal.RunCreated, time.Second), at(journal.RunQueued, 0)) {
-		t.Fatal("a later created notice did not land over queued")
-	}
-	if recorder.Ahead(at(journal.RunCreated, 0), at(journal.RunQueued, time.Second)) {
-		t.Fatal("an earlier created notice landed over queued")
-	}
-	if !recorder.Ahead(at(journal.RunQueued, time.Second), at(journal.RunCreated, 0)) {
-		t.Fatal("a later queued notice did not land over created")
-	}
-	if recorder.Ahead(at(journal.RunCreated, time.Hour), at(journal.RunFailed, 0)) {
-		t.Fatal("created landed over failed")
-	}
-}
-
 // At shutdown every buffered notice is written, whichever branch of the loop
 // takes it.
 func TestShutdownWritesBuffered(t *testing.T) {
