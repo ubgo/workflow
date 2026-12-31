@@ -197,6 +197,7 @@ var (
 	_ backend.Querier       = (*Backend)(nil)
 	_ backend.NodeKeeper    = (*Backend)(nil)
 	_ backend.FlowVersioner = (*Backend)(nil)
+	_ backend.NeedLister    = (*Backend)(nil)
 	_ backend.Limiter       = (*Backend)(nil)
 	_ backend.Pauser        = (*Backend)(nil)
 	_ backend.Pruner        = (*Backend)(nil)

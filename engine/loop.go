@@ -184,7 +184,7 @@ func (w *Worker) claim(ctx context.Context) (n int, ended bool, err error) {
 		Flows:      w.served(),
 		Max:        max(free, 0),
 		Lease:      w.e.opt.lease,
-		Holds:      w.holds(),
+		Holds:      w.e.holds(),
 		LiveWithin: w.liveWithin(),
 	}
 	if len(w.opt.queues) > 0 && w.e.Has(backend.CapQueue) {

@@ -74,7 +74,7 @@ func listOperations() []Operation {
 var abilities = []backend.Capability{
 	backend.CapQuery, backend.CapView, backend.CapMove, backend.CapMoveMatching, backend.CapLive,
 	backend.CapNodes, backend.CapFlowVersions, backend.CapLimits, backend.CapPause, backend.CapPrune, backend.CapSchedules,
-	backend.CapTx, backend.CapQueue, backend.CapPriority, backend.CapLabels,
+	backend.CapTx, backend.CapQueue, backend.CapPriority, backend.CapLabels, backend.CapNeeds,
 }
 
 // UnsupportedError refuses an operation the backend has no ability for. It

@@ -191,5 +191,12 @@ func TestClaimAndPruneReadNoBacklog(t *testing.T) {
 			t.Fatal(err)
 		}
 		plan("claim", "SELECT id, claim_at FROM "+runs+" WHERE queue = '' AND needs = '"+needs+"' AND flow = 'pr' AND rank = 0 AND pin = 1 AND claim_at <= "+far+" ORDER BY claim_at, id LIMIT 9")
+		// Lacked reads the first due run as the claim does, and finds the parts it
+		// looks at by one probe for each value.
+		part := " FROM " + runs + " WHERE queue = '' AND needs = '" + needs + "'"
+		plan("the next flow with a need", "SELECT flow"+part+" AND flow > 'a' ORDER BY flow LIMIT 1")
+		plan("the next rank of a flow", "SELECT rank"+part+" AND flow = 'pr' AND rank > -1 ORDER BY rank LIMIT 1")
+		plan("the next pin of a rank", "SELECT pin"+part+" AND flow = 'pr' AND rank = 0 AND pin > 0 ORDER BY pin LIMIT 1")
+		plan("the run due longest", "SELECT id, claim_at"+part+" AND flow = 'pr' AND rank = 0 AND pin = 1 AND claim_at <= "+far+" ORDER BY claim_at, id LIMIT 1")
 	})
 }

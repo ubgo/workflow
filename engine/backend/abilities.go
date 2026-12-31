@@ -32,6 +32,7 @@ const (
 	CapNodes        Capability = "nodes"         // NodeKeeper
 	CapFlowVersions Capability = "flow-versions" // FlowVersioner
 	CapMoveMatching Capability = "move-matching" // BulkMover
+	CapNeeds        Capability = "needs"         // NeedLister
 	CapLimits       Capability = "limits"        // Limiter: LimitBy, NewRun.Limits
 	CapPause        Capability = "pause"         // Pauser
 	CapPrune        Capability = "prune"         // Pruner
@@ -100,6 +101,8 @@ func implements(be Backend, c Capability) (has, methods bool) {
 		_, has = be.(FlowVersioner)
 	case CapMoveMatching:
 		_, has = be.(BulkMover)
+	case CapNeeds:
+		_, has = be.(NeedLister)
 	case CapLimits:
 		_, has = be.(Limiter)
 	case CapPause:

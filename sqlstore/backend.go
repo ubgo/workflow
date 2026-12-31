@@ -147,6 +147,7 @@ var (
 	_ backend.Lister        = (*Backend)(nil)
 	_ backend.Mover         = (*Backend)(nil)
 	_ backend.Viewer        = (*Backend)(nil)
+	_ backend.NeedLister    = (*Backend)(nil)
 	_ backend.Limiter       = (*Backend)(nil)
 	_ backend.Scheduler     = (*Backend)(nil)
 	_ backend.Pauser        = (*Backend)(nil)

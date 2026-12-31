@@ -7,6 +7,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 ### Added
 
 - `journal.LeaseJudge`: what a `Journal` is too on a host whose leases end. The pass asks it before each action. It was a private interface, and a wrong method turned the check off in silence.
+- `engine`: a worker warns when runs of its flows are due and need a key its codec lacks, once for each flow and key until that is over, and `Engine.Lacked` lists such runs for an alert. Before, a run under a key no worker had waited for ever, and nothing said so. For a backend it is the ability `CapNeeds` with the interface `NeedLister`; one without it is not asked. No table changes.
 - `engine`: `Engine.CheckSends` tells a program that has only a `Ref` of a flow, such as a web server, when it starts, that no living worker accepts a signal it sends. Before, such a signal was saved with the run and never taken, and nothing said so.
 - `engine/backend`: `ServedVersion.Accepts` has the signals a worker's body accepts, and `VersionCount.ForWorkers` counts the runs that wait for a worker. No table changes.
 - `engine/backend`: a backend sets `Claimed.NoLimits` on a run that never named a limit key, and the engine then asks for no `Admit`. One that does not set it is asked for every run, as before.

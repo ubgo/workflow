@@ -25,8 +25,9 @@ const (
 // what no longer fits in its package. A new one that needs only the store is a
 // function of a package beside the engine. CheckSends is a method: it needs the
 // bodies registered with the engine and its log too. ResumeSchedule is one, so
-// that PauseSchedule needs no argument that turns its meaning round.
-var maxMethods = map[string]int{"Engine": 40, "Worker": 5}
+// that PauseSchedule needs no argument that turns its meaning round. Lacked is
+// one: it asks the engine's own codec, as a claim does.
+var maxMethods = map[string]int{"Engine": 41, "Worker": 5}
 
 // maxStatements is the longest function of a library package, in statements: a
 // long literal or a call with one argument per line costs nothing. A longer one

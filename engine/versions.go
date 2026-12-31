@@ -82,6 +82,30 @@ func (e *Engine) Unserved(ctx context.Context, after time.Duration) ([]backend.V
 	return out, nil
 }
 
+// Lacked lists the runs that nobody opens for want of a key: they are due longer
+// than after, and need something this engine's codec does not have. There is one
+// entry for each flow and need. Use it for an alert, in a program with the codec
+// of the workers: somebody has to give them the key back, or cancel the runs.
+//
+// A paused run is not in it, nor one that waits for anything but a worker. It
+// returns ErrUnsupported on a backend without backend.CapNeeds.
+func (e *Engine) Lacked(ctx context.Context, after time.Duration) ([]backend.LackedRuns, error) {
+	l, err := backend.As[backend.NeedLister](e.be, backend.CapNeeds)
+	if err != nil {
+		return nil, err
+	}
+	return e.lacked(ctx, l, after, nil)
+}
+
+// lacked is Lacked for some flows; none is all.
+func (e *Engine) lacked(ctx context.Context, l backend.NeedLister, after time.Duration, flows []string) ([]backend.LackedRuns, error) {
+	now, err := e.now(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return l.Lacked(ctx, backend.LackedQuery{Holds: e.holds(), Flows: flows, Before: now.Add(-after)})
+}
+
 // strandCheck warns about stranded runs of the worker's flows and, under
 // StrictStrand, refuses to start (ErrWouldStrand). Unserved due runs are
 // logged too.

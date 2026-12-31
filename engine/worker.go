@@ -151,10 +151,10 @@ func accepted(d workflow.Definition) []string {
 	return out
 }
 
-// holds answers one claim what this worker's codec has (ClaimRequest.Holds). The
+// holds answers one claim what the engine's codec has (ClaimRequest.Holds). The
 // codec is the host's code, and the backend may ask from inside a transaction, so
 // the codec is asked once for each need, and one that panics has nothing.
-func (w *Worker) holds() func(need string) bool {
+func (e *Engine) holds() func(need string) bool {
 	var mu sync.Mutex
 	told := map[string]bool{}
 	return func(need string) bool {
@@ -164,8 +164,8 @@ func (w *Worker) holds() func(need string) bool {
 		if asked {
 			return has
 		}
-		if err := guard("the codec, asked for a key", func() error { has = codecHas(w.e.opt.codec, need); return nil }); err != nil {
-			w.e.logf(slog.LevelError, "the codec did not say whether it has a key: runs that need it are not claimed here", "need", need, "err", err)
+		if err := guard("the codec, asked for a key", func() error { has = codecHas(e.opt.codec, need); return nil }); err != nil {
+			e.logf(slog.LevelError, "the codec did not say whether it has a key: runs that need it are not claimed here", "need", need, "err", err)
 		}
 		told[need] = has
 		return has

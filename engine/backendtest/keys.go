@@ -11,12 +11,14 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/codec"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
 var keyCases = []testCase{
 	{"keys/a-new-hash-key-keeps-every-run", keysChanged},
 	{"keys/a-run-given-back-waits-for-its-key", keysGivenBack},
+	{"keys/runs-nobody-opens-are-listed", keysLacked},
 }
 
 // key is a key of the codec, whose secret is 32 times the letter b.
@@ -122,4 +124,98 @@ func keysGivenBack(t *testing.T, h Harness) {
 	}
 	f.host(fl, codec.Keys{Seal: []codec.Key{s2, s1}, Hash: hash})
 	f.reach(journal.RunDone, hd.Ref())
+}
+
+// keysLacked: Lacked names the runs a claim could hand out but for a key, once
+// for each flow and need, with the one that is due longest. A run that no claim
+// would hand out now, whatever keys its worker has, is not in the answer.
+func keysLacked(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	list := f.needLister()
+	under := func(flow, key string, dueIn time.Duration) workflow.RunID {
+		t.Helper()
+		nr := newRun(flow, "")
+		nr.KeyHash = "hmac-sha256/" + key
+		if dueIn > 0 {
+			nr.DueAt = f.now().Add(dueIn)
+		}
+		id := f.create(nr)[0]
+		f.wait(time.Millisecond)
+		return id
+	}
+	claimed := func(key string) backend.Claimed {
+		t.Helper()
+		id := under("lk", key, 0)
+		cs := f.claimWith("lk", holding(journal.NeedHash(key)))
+		if len(cs) != 1 || cs[0].Row.ID != id {
+			t.Fatalf("a worker with the key %s claimed %v, want %s", key, ids(cs), id)
+		}
+		return cs[0]
+	}
+	under("lk", "asleep", time.Hour)
+	f.settle(claimed("waiting"), journal.Settlement{Status: journal.RunWaiting})
+	f.done(claimed("ended"))
+	working := claimed("working").Row.ID
+	if backend.Has(f.be, backend.CapLimits) {
+		full := journal.LimitKey{Key: "acct:lk", Max: 1}
+		f.holdAndPark("lkh", full)
+		c := claimed("refused")
+		if f.admit(c, nil, full) {
+			t.Fatal("a second run was admitted under a full key of 1")
+		}
+		f.giveBack(c)
+	}
+	paused := workflow.RunID("")
+	if backend.Has(f.be, backend.CapPause) {
+		paused = under("lkp", "paused", 0)
+		f.noErr("pause", f.pauser().SetPaused(f.ctx, backend.PauseTarget{Flow: "lkp"}, true))
+	}
+
+	old := under("lk", "gone", 0)
+	under("lk", "gone", 0)
+	given := claimed("here")
+	f.settle(given, journal.Settlement{Abandon: true, NeedsKey: []string{"seal:gone"}})
+	f.wait(time.Millisecond)
+	under("lk", "here", 0)
+	f.createRun("lk")
+	other := under("lko", "gone", 0)
+	before := f.now()
+	f.wait(time.Millisecond)
+	late := under("lk", "late", 0)
+
+	entry := func(need string, id workflow.RunID) backend.LackedRuns {
+		t.Helper()
+		row := f.get(id)
+		since := row.DueAt
+		if row.Status == journal.RunRunning {
+			since = row.LeaseEnd
+		}
+		return backend.LackedRuns{Flow: row.Flow, Need: need, Run: id, OldestDue: since}
+	}
+	check := func(what string, q backend.LackedQuery, want ...backend.LackedRuns) {
+		t.Helper()
+		got, err := list.Lacked(f.ctx, q)
+		f.noErr("lacked", err)
+		if !slices.EqualFunc(got, want, func(x, y backend.LackedRuns) bool {
+			same := x.OldestDue.Equal(y.OldestDue)
+			x.OldestDue, y.OldestDue = time.Time{}, time.Time{}
+			return same && x == y
+		}) {
+			t.Fatalf("%s lacks\n%+v, want\n%+v", what, got, want)
+		}
+	}
+	here := func(need string) bool { return need == "hash:here" }
+	gone, sealed, others := entry("hash:gone", old), entry("seal:gone", given.Row.ID), entry("hash:gone", other)
+	check("a worker with one key", backend.LackedQuery{Holds: here, Before: before}, gone, sealed, others)
+	check("it, asked for two flows", backend.LackedQuery{Holds: here, Flows: []string{"none", "lko"}, Before: before}, others)
+	check("a worker with no key", backend.LackedQuery{Before: before}, gone, entry("hash:here", given.Row.ID), sealed, others)
+	check("a worker with every key", backend.LackedQuery{Holds: func(string) bool { return true }, Before: before})
+
+	f.wait(f.lease + time.Millisecond) // the worker of one run is dead
+	check("later, a worker with one key", backend.LackedQuery{Holds: here, Flows: []string{"lk"}, Before: f.now()},
+		gone, entry("hash:late", late), entry("hash:working", working), sealed)
+	if paused != "" {
+		f.noErr("resume", f.pauser().SetPaused(f.ctx, backend.PauseTarget{Flow: "lkp"}, false))
+		check("after the pause", backend.LackedQuery{Holds: here, Flows: []string{"lkp"}, Before: f.now()}, entry("hash:paused", paused))
+	}
 }

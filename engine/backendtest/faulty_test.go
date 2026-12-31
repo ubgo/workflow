@@ -41,7 +41,9 @@ type on struct {
 	listed   func(*backend.ScheduleRow)              // of ListSchedules and FireDue
 	changes  func([]journal.Change) []journal.Change // of every write that answers them
 
-	nodes func([]backend.NodeInfo) []backend.NodeInfo
+	nodes  func([]backend.NodeInfo) []backend.NodeInfo
+	lacked func([]backend.LackedRuns) []backend.LackedRuns
+	lacks  func(*backend.LackedQuery) // before the call
 
 	// upTo changes the count that Done, Holders and Waiters are given.
 	upTo func(method string, n int) int

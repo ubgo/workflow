@@ -15,7 +15,7 @@ var abilityCases = []testCase{
 var withMethods = []backend.Capability{
 	backend.CapLive, backend.CapMove, backend.CapView, backend.CapQuery, backend.CapNodes,
 	backend.CapFlowVersions, backend.CapMoveMatching, backend.CapLimits, backend.CapPause,
-	backend.CapPrune, backend.CapSchedules, backend.CapTx, backend.CapNotify,
+	backend.CapPrune, backend.CapSchedules, backend.CapTx, backend.CapNotify, backend.CapNeeds,
 }
 
 // claimedAbilities: a backend that says it has an ability has its methods.

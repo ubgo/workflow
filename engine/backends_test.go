@@ -289,6 +289,13 @@ func (h *hooked) Heartbeat(ctx context.Context, n backend.NodeInfo) error {
 	return h.Backend.Heartbeat(ctx, n)
 }
 
+func (h *hooked) Lacked(ctx context.Context, q backend.LackedQuery) ([]backend.LackedRuns, error) {
+	if err := h.ask(ctx, "Lacked"); err != nil {
+		return nil, err
+	}
+	return h.Backend.Lacked(ctx, q)
+}
+
 func (h *hooked) Leave(ctx context.Context, node string) error {
 	if err := h.ask(ctx, "Leave"); err != nil {
 		return err

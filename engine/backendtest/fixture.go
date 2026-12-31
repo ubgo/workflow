@@ -124,6 +124,13 @@ func (f *fixture) keeper() backend.NodeKeeper {
 	return ability[backend.NodeKeeper](f, backend.CapNodes)
 }
 
+// needLister is the part of the backend that finds runs nobody has the key of.
+// The case is skipped without it.
+func (f *fixture) needLister() backend.NeedLister {
+	f.t.Helper()
+	return ability[backend.NeedLister](f, backend.CapNeeds)
+}
+
 // now is the backend's clock.
 func (f *fixture) now() time.Time {
 	f.t.Helper()

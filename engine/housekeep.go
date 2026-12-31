@@ -28,6 +28,7 @@ type housekeeping struct {
 	next     time.Time
 	unserved map[versionKey]bool
 	limits   limitCheck
+	lacked   map[flowNeed]bool // flows and needs already warned of
 }
 
 func newHousekeeping(next time.Time) housekeeping {
@@ -52,6 +53,7 @@ func (w *Worker) housekeep(ctx context.Context, hk *housekeeping) {
 	defer w.e.recovered("housekeeping", nil) // a panic skips the round: the next comes as usual
 	w.prune(ctx)
 	w.reportUnserved(ctx, hk.unserved)
+	w.reportLacked(ctx, hk)
 	w.reportLimitWaits(ctx, &hk.limits)
 }
 
@@ -131,6 +133,45 @@ func (w *Worker) reportUnserved(ctx context.Context, seen map[versionKey]bool) {
 func (w *Worker) logUnserved(v backend.VersionCount) {
 	w.e.logf(slog.LevelError, "unserved runs: due and no live worker serves their version", "flow", v.Flow, "pin", v.Pin,
 		"runs", v.ForWorkers(), "oldest_due", v.OldestDue, "metric", "workflow.runs.unserved")
+}
+
+// flowNeed is something that runs of a flow need and this worker lacks.
+type flowNeed struct{ flow, need string }
+
+// reportLacked warns of due runs of this worker's flows that need a key it lacks:
+// once for each flow and need, and once when that is over. A worker beside it may
+// have the key and be busy, so it is no error. hk.lacked has what the last round
+// found; a round that failed leaves it as it was.
+func (w *Worker) reportLacked(ctx context.Context, hk *housekeeping) {
+	l, err := backend.As[backend.NeedLister](w.e.be, backend.CapNeeds)
+	flows := w.bodies.flows()
+	if err != nil || len(flows) == 0 { // no flow would ask for all
+		return
+	}
+	runs, err := call(ctx, w.e, "Lacked", func(ctx context.Context) ([]backend.LackedRuns, error) {
+		return w.e.lacked(ctx, l, w.opt.unserved, flows)
+	})
+	if err != nil {
+		if ctx.Err() == nil {
+			w.e.logf(slog.LevelWarn, "the check for runs without a key failed", "err", err)
+		}
+		return
+	}
+	now := map[flowNeed]bool{}
+	for _, r := range runs {
+		k := flowNeed{r.Flow, r.Need}
+		now[k] = true
+		if !hk.lacked[k] {
+			w.e.logf(slog.LevelWarn, "runs are due that this worker cannot open: its codec lacks a key they need", "flow", r.Flow, "need", r.Need,
+				"run", r.Run, "oldest_due", r.OldestDue)
+		}
+	}
+	for k := range hk.lacked {
+		if !now[k] {
+			w.e.logf(slog.LevelInfo, "no run waits for this key any more", "flow", k.flow, "need", k.need)
+		}
+	}
+	hk.lacked = now
 }
 
 // fullKeysARound is how many full keys one round looks at.

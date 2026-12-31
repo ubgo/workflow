@@ -98,10 +98,7 @@ func (b *Backend) due(req backend.ClaimRequest, now time.Time) []*journal.RunSta
 		if waiting {
 			continue
 		}
-		since[id] = b.dueSince(st)
-		if asks.After(since[id]) { // at its old place it would come before the others at every recheck
-			since[id] = asks
-		}
+		since[id] = b.claimableSince(st, asks)
 		out = append(out, st)
 	}
 	slices.SortFunc(out, func(x, y *journal.RunState) int {
@@ -109,6 +106,15 @@ func (b *Backend) due(req backend.ClaimRequest, now time.Time) []*journal.RunSta
 		return cmp.Or(cmp.Compare(my.priority, mx.priority), since[x.Run].Compare(since[y.Run]), cmp.Compare(mx.seq, my.seq))
 	})
 	return out
+}
+
+// claimableSince is since when a claim may take a claimable run: when it became
+// due, or, while its key is still full, since when it may ask again (waiters).
+func (b *Backend) claimableSince(st *journal.RunState, asks time.Time) time.Time {
+	if due := b.dueSince(st); due.After(asks) {
+		return due
+	}
+	return asks // at its old place it would come before the others at every recheck
 }
 
 // dueSince is when a runnable run became due: its due time, or the end of its

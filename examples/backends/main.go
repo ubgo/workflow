@@ -40,6 +40,7 @@ var capabilities = []struct {
 	{backend.CapMove, "move a run to a version"},
 	{backend.CapFlowVersions, "set or ramp a flow's version"},
 	{backend.CapNodes, "the list of workers"},
+	{backend.CapNeeds, "warn of runs without a key"},
 	{backend.CapTx, "start in your transaction"},
 	{backend.CapNotify, "wake at another process's start"},
 }

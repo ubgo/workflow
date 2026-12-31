@@ -60,6 +60,7 @@ type heard struct {
 	backend.Mover
 	backend.BulkMover
 	backend.NodeKeeper
+	backend.NeedLister
 	backend.FlowVersioner
 	backend.Scheduler
 	backend.TxBackend
@@ -87,6 +88,7 @@ func hear(be backend.Backend) *heard {
 	b.Mover, _ = be.(backend.Mover)
 	b.BulkMover, _ = be.(backend.BulkMover)
 	b.NodeKeeper, _ = be.(backend.NodeKeeper)
+	b.NeedLister, _ = be.(backend.NeedLister)
 	b.FlowVersioner, _ = be.(backend.FlowVersioner)
 	b.Scheduler, _ = be.(backend.Scheduler)
 	b.TxBackend, _ = be.(backend.TxBackend)

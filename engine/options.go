@@ -328,7 +328,8 @@ func StrictStrand() WorkerOption { return workerFunc(func(o *workerOptions) { o.
 func ManualVersions() WorkerOption { return workerFunc(func(o *workerOptions) { o.manual = true }) }
 
 // UnservedAfter is how long a run may be due with no worker that serves its
-// version before this worker logs it as an error. The default is five minutes.
+// version before this worker logs it as an error, and with a key this worker's codec
+// lacks before the worker logs a warning. The default is five minutes.
 func UnservedAfter(d time.Duration) WorkerOption {
 	return workerFunc(func(o *workerOptions) { o.unserved = d })
 }

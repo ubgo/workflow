@@ -10,6 +10,7 @@ prune          Retention                        yes     yes
 move           move a run to a version          yes     yes
 flow-versions  set or ramp a flow's version     yes     yes
 nodes          the list of workers              yes     yes
+needs          warn of runs without a key       yes     yes
 tx             start in your transaction        no      yes
 notify         wake at another process's start  no      no
 # snippet:end

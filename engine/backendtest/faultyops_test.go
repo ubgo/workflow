@@ -182,6 +182,15 @@ func (w *faulty) Nodes(ctx context.Context, within time.Duration) ([]backend.Nod
 	return ns, err
 }
 
+func (w *faulty) Lacked(ctx context.Context, q backend.LackedQuery) ([]backend.LackedRuns, error) {
+	edit(w.on.lacks, &q)
+	rs, err := w.Backend.Lacked(ctx, q)
+	if w.on.lacked != nil {
+		rs = w.on.lacked(rs)
+	}
+	return rs, err
+}
+
 func (w *faulty) Leave(ctx context.Context, node string) error {
 	if w.on.leave != nil {
 		return w.on.leave(ctx, node)
