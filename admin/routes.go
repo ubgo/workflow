@@ -473,7 +473,7 @@ func (h *handler[P]) bulk(action Action, def []workflow.RunStatus, op func(ctx c
 				return
 			}
 		}
-		h.answer(w, r, http.StatusOK, res)
+		h.answer(w, r, http.StatusOK, res, res.Next)
 	}
 }
 

@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -98,6 +99,29 @@ type QueueStats struct {
 	Truncated bool    `json:"truncated,omitempty"`
 }
 
+// count adds a run to the queue's numbers.
+func (qu *Queue) count(r backend.RunRow, now time.Time) {
+	switch r.Status {
+	case workflow.StatusQueued:
+		if r.DueAt.After(now) {
+			qu.Delayed++
+			return
+		}
+		qu.Queued++
+		if due := r.DueAt; !due.IsZero() && (qu.OldestDue.IsZero() || due.Before(qu.OldestDue)) {
+			qu.OldestDue = due
+		}
+	case workflow.StatusRunning:
+		qu.Running++
+	case workflow.StatusWaiting:
+		qu.Waiting++
+	case workflow.StatusFailed:
+		qu.Failed++
+	case workflow.StatusChanged:
+		qu.Changed++
+	}
+}
+
 // Queues counts the live runs of every queue, reading at most WithQueueScan runs.
 func (a *Admin) Queues(ctx context.Context) (QueueStats, error) {
 	if err := a.need(OpQueues); err != nil {
@@ -123,25 +147,7 @@ func (a *Admin) Queues(ctx context.Context) (QueueStats, error) {
 				qu = &Queue{Name: r.Queue}
 				by[r.Queue] = qu
 			}
-			switch r.Status {
-			case workflow.StatusQueued:
-				if r.DueAt.After(now) {
-					qu.Delayed++
-					continue
-				}
-				qu.Queued++
-				if due := r.DueAt; !due.IsZero() && (qu.OldestDue.IsZero() || due.Before(qu.OldestDue)) {
-					qu.OldestDue = due
-				}
-			case workflow.StatusRunning:
-				qu.Running++
-			case workflow.StatusWaiting:
-				qu.Waiting++
-			case workflow.StatusFailed:
-				qu.Failed++
-			case workflow.StatusChanged:
-				qu.Changed++
-			}
+			qu.count(r, now)
 		}
 		st.Scanned += len(p.Runs)
 		if p.Next == "" || len(p.Runs) == 0 {
@@ -171,14 +177,6 @@ func (a *Admin) Queues(ctx context.Context) (QueueStats, error) {
 	for _, qu := range by {
 		st.Queues = append(st.Queues, *qu)
 	}
-	slices.SortFunc(st.Queues, func(x, y Queue) int {
-		switch {
-		case x.Name < y.Name:
-			return -1
-		case x.Name > y.Name:
-			return 1
-		}
-		return 0
-	})
+	slices.SortFunc(st.Queues, func(x, y Queue) int { return cmp.Compare(x.Name, y.Name) })
 	return st, nil
 }
