@@ -324,7 +324,7 @@ type startedRun struct {
 	in      Stretch
 	current bool // the call is one of the current attempt
 
-	compensates bool // that call, or an older one that asked for the same, names an effect that the child undoes
+	compensates bool // that call names an effect that the child undoes, or an older one did that asked for the same and may have undone it
 }
 
 // startedRuns are the children of the run in every attempt and generation, each once, the
@@ -338,7 +338,8 @@ func (v View) startedRuns() iter.Seq[startedRun] {
 					continue
 				}
 				seen[l.Run] = true
-				if !yield(startedRun{l, s.record(l.Record), s, i == 0, linked[childAsked{l.Run, l.Identity}]}) {
+				r := s.record(l.Record)
+				if !yield(startedRun{l, r, s, i == 0, r.Compensates != "" || linked[childAsked{l.Run, l.Identity}]}) {
 					return
 				}
 			}
@@ -352,12 +353,14 @@ type childAsked struct {
 	identity string
 }
 
-// linkedChildren are the children that a call with a link started, by what it asked.
+// linkedChildren are the children that gave something back for a call with a link, or may
+// have, by what it asked. One that was refused gave nothing back, so its link says nothing
+// of what the child does for a later call that has none.
 func (v View) linkedChildren() map[childAsked]bool {
 	out := map[childAsked]bool{}
 	for _, s := range v.stretches() {
 		for _, l := range s.Children {
-			if s.record(l.Record).Compensates != "" {
+			if s.record(l.Record).MayHaveGivenBack() {
 				out[childAsked{l.Run, l.Identity}] = true
 			}
 		}
@@ -366,8 +369,9 @@ func (v View) linkedChildren() map[childAsked]bool {
 }
 
 // Compensating says of each child of the run whether what it did is a compensation: the
-// newest call that started it has a link, or an older one that asked for the same. The code
-// of either may have forgotten the link. A child that no kept call started is not there.
+// newest call that started it has a link, or an older one that asked for the same and gave
+// something back, or may have. The code of either may have forgotten the link. A child that
+// no kept call started is not there.
 func (v View) Compensating() map[RunID]bool {
 	out := map[RunID]bool{}
 	for c := range v.startedRuns() {
@@ -390,7 +394,7 @@ func (v View) CompensatingCalls() map[CallPlace]bool {
 	linked := map[string]bool{} // by effectKey
 	for _, s := range v.stretches() {
 		for _, r := range s.Records {
-			if r.Compensates != "" && r.hasMatchedKey() && r.mayStand() {
+			if r.MayHaveGivenBack() && r.hasMatchedKey() {
 				linked[s.effectKey(r)] = true
 			}
 		}

@@ -109,12 +109,15 @@ func TestAPruneSettlesNoDoubtForUndo(t *testing.T) {
 // One of two attempts started the child that gives back with the link to the charge, and the
 // other forgot it, before or after. Both asked for the same, so what the child is stands, for
 // undo of the order and for undo of the child alone. A call that asked the child for something
-// else says nothing of what it does now.
+// else says nothing of what it does now, nor does one that was refused: the child gave nothing
+// back for it.
 func TestAChildLinkedAfterAResetIsACompensation(t *testing.T) {
-	for name, c := range map[string]struct{ older, newer, asked string }{
-		"the newer call has the link":                    {"", "charge#0", "order/back"},
-		"the older call has the link":                    {"charge#0", "", "order/back"},
-		"the older has it, and asked for something else": {"charge#0", "", "order/back-other"},
+	for name, c := range map[string]struct{ older, newer, asked, came string }{
+		"the newer call has the link":                    {"", "charge#0", "order/back", "done"},
+		"the older call has the link":                    {"charge#0", "", "order/back", "done"},
+		"the older has it, and got no answer":            {"charge#0", "", "order/back", "?"},
+		"the older has it, and was refused":              {"charge#0", "", "order/back", "no"},
+		"the older has it, and asked for something else": {"charge#0", "", "order/back-other", "done"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			order, back := ended("order"), ended("back")
@@ -125,13 +128,15 @@ func TestAChildLinkedAfterAResetIsACompensation(t *testing.T) {
 			link := order.Children[0]
 			older, newer, was := order.Records[0], order.Records[0], link
 			older.Compensates, older.Started, older.Request, was.Identity = c.older, noon, c.asked, c.asked
+			came := did("order", "back", c.came, 2)
+			older.Status, older.Definite, older.Tries = came.Status, came.Definite, came.Tries
 			newer.Attempt, newer.Seq, newer.Compensates, newer.Started = 2, 3, c.newer, noon
 			order.Attempt = 2
 			order.Past = []journal.Stretch{{Instance: "order", Generation: 1, Attempt: 1, Called: true, Records: []journal.Record{older}, Children: []journal.ChildLink{was}}}
 			order.Records = []journal.Record{did("order", "charge", "done", 1), newer}
 			store := views{runs: map[journal.RunID]journal.View{"order": order, "back": back}}
 			does := actions(t, act{name: "charge", keyed: true, book: &book{}}, act{name: "refund", keyed: true, book: &book{}})
-			same := c.asked == link.Identity
+			same := c.asked == link.Identity && c.came != "no"
 			p, err := undo.Plan(context.Background(), store, "order", does)
 			listed := slices.ContainsFunc(append(asksAbout(t, err), keysOf(p)...), func(k string) bool { return strings.HasSuffix(k, "refund#0") })
 			if listed == same {
