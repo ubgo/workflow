@@ -159,8 +159,11 @@ func (w *Worker) housekeep(ctx context.Context, hk *housekeeping) {
 // prune deletes final runs that ended more than the retention ago, by the
 // backend's clock, in chunks (design 6.4); off when no retention is set.
 func (w *Worker) prune(ctx context.Context) {
-	p, ok := w.e.be.(backend.Pruner)
-	if w.e.opt.retention <= 0 || !ok {
+	if w.e.opt.retention <= 0 {
+		return
+	}
+	p, err := backend.As[backend.Pruner](w.e.be, backend.CapPrune)
+	if err != nil { // begin refused to start without it
 		return
 	}
 	now, err := w.e.now(ctx)

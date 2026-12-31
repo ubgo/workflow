@@ -19,9 +19,9 @@ import (
 // MaxRuns(0) none, backend.NoLimit every run. It is data: every worker reads it at
 // admission.
 func (e *Engine) SetLimit(ctx context.Context, key string, l backend.Limit) error {
-	lim, ok := e.be.(backend.Limiter)
-	if !ok || !e.Has(backend.CapLimits) {
-		return backend.Unsupported(backend.CapLimits)
+	lim, err := backend.As[backend.Limiter](e.be, backend.CapLimits)
+	if err != nil {
+		return err
 	}
 	if !l.Valid() {
 		return fmt.Errorf("%w: limit %q: Max of a negative number", workflow.ErrMisuse, key)
@@ -40,8 +40,8 @@ func (e *Engine) limitStart(nr *backend.NewRun, keys []journal.LimitKey) error {
 	if len(keys) == 0 {
 		return nil
 	}
-	if _, ok := e.be.(backend.Limiter); !ok || !e.Has(backend.CapLimits) {
-		return backend.Unsupported(backend.CapLimits)
+	if err := e.need(backend.CapLimits); err != nil {
+		return err
 	}
 	nr.Limits = keys
 	return nil
@@ -73,8 +73,8 @@ func (p *pass) admit(k *keeper) bool {
 		p.refuse(k, err)
 		return false
 	}
-	lim, ok := p.e.be.(backend.Limiter)
-	if !ok || !p.e.Has(backend.CapLimits) {
+	lim, err := backend.As[backend.Limiter](p.e.be, backend.CapLimits)
+	if err != nil {
 		if len(keys) == 0 && p.c.Row.Tick.IsZero() {
 			return true
 		}
@@ -258,13 +258,13 @@ const fullKeysARound = 100
 // run holds, and then all of them wait for ever. A holder is told once a key,
 // until it is seen no more. seen is what the last round told, updated in place.
 func (w *Worker) reportLimitWaits(ctx context.Context, seen map[string]bool) {
-	lim, ok := w.e.be.(backend.Limiter)
-	if !ok || !w.e.Has(backend.CapLimits) {
+	lim, err := backend.As[backend.Limiter](w.e.be, backend.CapLimits)
+	if err != nil {
 		return
 	}
 	now := map[string]bool{}
 	var rows []backend.RunRow
-	err := w.e.backend(ctx, "Waiters", func(ctx context.Context) (err error) { rows, err = lim.Waiters(ctx, "", fullKeysARound); return err })
+	err = w.e.backend(ctx, "Waiters", func(ctx context.Context) (err error) { rows, err = lim.Waiters(ctx, "", fullKeysARound); return err })
 	for _, row := range rows {
 		if err != nil {
 			break

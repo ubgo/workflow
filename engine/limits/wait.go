@@ -51,9 +51,9 @@ func WaitOf(ctx context.Context, be backend.Backend, ref workflow.RunRef) (Wait,
 	if err != nil {
 		return Wait{}, err
 	}
-	lim, ok := be.(backend.Limiter)
-	if !ok || !backend.Has(be, backend.CapLimits) {
-		return Wait{}, backend.Unsupported(backend.CapLimits)
+	lim, err := backend.As[backend.Limiter](be, backend.CapLimits)
+	if err != nil {
+		return Wait{}, err
 	}
 	if row.FullKey == "" {
 		return Wait{}, nil

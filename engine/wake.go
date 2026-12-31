@@ -55,8 +55,8 @@ func (e *Engine) Wake() { e.wake.Notify() }
 // listen runs the backend's notifier until ctx ends. A failure, a panic
 // included, is logged and Listen is called again after one poll.
 func (w *Worker) listen(ctx context.Context) {
-	n, ok := w.e.be.(backend.Notifier)
-	if !ok || !w.e.Has(backend.CapNotify) {
+	n, err := backend.As[backend.Notifier](w.e.be, backend.CapNotify)
+	if err != nil {
 		return
 	}
 	for ctx.Err() == nil {

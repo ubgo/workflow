@@ -24,9 +24,9 @@ func Read(ctx context.Context, be backend.Backend, flow string) (backend.FlowVer
 }
 
 func flowVersion(ctx context.Context, be backend.Backend, op backend.FlowVersionOp) (backend.FlowVersions, error) {
-	fv, ok := be.(backend.FlowVersioner)
-	if !ok || !backend.Has(be, backend.CapFlowVersions) {
-		return backend.FlowVersions{}, backend.Unsupported(backend.CapFlowVersions)
+	fv, err := backend.As[backend.FlowVersioner](be, backend.CapFlowVersions)
+	if err != nil {
+		return backend.FlowVersions{}, err
 	}
 	return fv.FlowVersion(ctx, op)
 }

@@ -57,9 +57,9 @@ func WriteLive(ctx context.Context, be backend.Backend, dir string, flows []work
 			opt.liveOpt(&o)
 		}
 	}
-	ls, ok := be.(backend.Lister)
-	if !ok || !backend.Has(be, backend.CapLive) {
-		return 0, backend.Unsupported(backend.CapLive)
+	ls, err := backend.As[backend.Lister](be, backend.CapLive)
+	if err != nil {
+		return 0, err
 	}
 	vs, err := be.Versions(ctx)
 	if err != nil {

@@ -58,6 +58,18 @@ func Has(be Backend, c Capability) bool {
 	return has || !methods && says
 }
 
+// As is be as the interface T of the ability c, such as As[Limiter](be,
+// CapLimits). It is ErrUnsupported when be does not have the ability (Has), also
+// when it has the methods and says no.
+func As[T any](be Backend, c Capability) (T, error) {
+	a, ok := be.(T)
+	if !ok || !Has(be, c) {
+		var none T
+		return none, Unsupported(c)
+	}
+	return a, nil
+}
+
 // Implements reports whether be has the methods of the interface c names. It
 // is false for an ability without methods, such as CapQueue.
 func Implements(be Backend, c Capability) bool {

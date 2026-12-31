@@ -81,9 +81,9 @@ func (w *Worker) putSchedules(ctx context.Context) error {
 }
 
 func (e *Engine) scheduler() (backend.Scheduler, error) {
-	sc, ok := e.be.(backend.Scheduler)
-	if !ok || !e.Has(backend.CapSchedules) {
-		return nil, backend.Unsupported(backend.CapSchedules)
+	sc, err := backend.As[backend.Scheduler](e.be, backend.CapSchedules)
+	if err != nil {
+		return nil, err
 	}
 	return boundedScheduler{e: e, sc: sc}, nil
 }

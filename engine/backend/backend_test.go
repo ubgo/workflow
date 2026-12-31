@@ -44,6 +44,25 @@ func TestHas(t *testing.T) {
 	}
 }
 
+// As gives the methods of an ability when Has says that it is there, and names
+// the missing one in its error.
+func TestAs(t *testing.T) {
+	inside := memory.New()
+	if vw, err := backend.As[backend.Viewer](viewer{bare{inside}}, backend.CapView); err != nil || vw == nil {
+		t.Errorf("a backend with the ability: %v, %v", vw, err)
+	}
+	for name, be := range map[string]backend.Backend{
+		"it has not the methods":              bare{inside},
+		"it says no and has the methods":      denies{inside},
+		"it says yes and has not the methods": forwards{inside, inside},
+	} {
+		q, err := backend.As[backend.Querier](be, backend.CapQuery)
+		if q != nil || !errors.Is(err, workflow.ErrUnsupported) || !strings.Contains(err.Error(), `"query"`) {
+			t.Errorf("%s: %v, %v", name, q, err)
+		}
+	}
+}
+
 // forwards answers for the backend inside, whose optional methods it has not.
 type forwards struct {
 	backend.Backend

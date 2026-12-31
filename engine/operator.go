@@ -118,9 +118,9 @@ func (e *Engine) giveBackOperator(ctx context.Context, run workflow.RunID, lease
 // whose key another run has now (ErrExists), a child whose parent took its end
 // (ErrMisuse).
 func (e *Engine) PlanReset(ctx context.Context, ref workflow.RunRef, req journal.ResetRequest) (journal.ResetPlan, error) {
-	vw, ok := e.be.(backend.Viewer)
-	if !ok || !e.Has(backend.CapView) {
-		return journal.ResetPlan{}, backend.Unsupported(backend.CapView)
+	vw, err := backend.As[backend.Viewer](e.be, backend.CapView)
+	if err != nil {
+		return journal.ResetPlan{}, err
 	}
 	row, err := e.target(ctx, ref, "plan a reset") // refused where Reset is
 	if err != nil {
@@ -169,9 +169,9 @@ func (e *Engine) Unpause(ctx context.Context, t backend.PauseTarget) error {
 }
 
 func (e *Engine) setPaused(ctx context.Context, t backend.PauseTarget, paused bool) error {
-	p, ok := e.be.(backend.Pauser)
-	if !ok || !e.Has(backend.CapPause) {
-		return backend.Unsupported(backend.CapPause)
+	p, err := backend.As[backend.Pauser](e.be, backend.CapPause)
+	if err != nil {
+		return err
 	}
 	if t.Queue != "" && t.Flow != "" {
 		// a backend matches one or the other: both would pause nothing
@@ -186,18 +186,18 @@ func (e *Engine) setPaused(ctx context.Context, t backend.PauseTarget, paused bo
 
 // Paused lists the paused queues and flows.
 func (e *Engine) Paused(ctx context.Context) ([]backend.PauseTarget, error) {
-	p, ok := e.be.(backend.Pauser)
-	if !ok || !e.Has(backend.CapPause) {
-		return nil, backend.Unsupported(backend.CapPause)
+	p, err := backend.As[backend.Pauser](e.be, backend.CapPause)
+	if err != nil {
+		return nil, err
 	}
 	return p.Paused(ctx)
 }
 
 // Query reads a page of runs.
 func (e *Engine) Query(ctx context.Context, q backend.RunQuery) (backend.RunPage, error) {
-	qr, ok := e.be.(backend.Querier)
-	if !ok || !e.Has(backend.CapQuery) {
-		return backend.RunPage{}, backend.Unsupported(backend.CapQuery)
+	qr, err := backend.As[backend.Querier](e.be, backend.CapQuery)
+	if err != nil {
+		return backend.RunPage{}, err
 	}
 	return qr.Query(ctx, q)
 }
@@ -208,9 +208,9 @@ const cancelChunk = 500
 // CancelMatching cancels up to q.Limit matching runs (0: every one), each as
 // Cancel does, chunk by chunk, and tells the observers after each chunk.
 func (e *Engine) CancelMatching(ctx context.Context, q backend.RunQuery) (int, error) {
-	qr, ok := e.be.(backend.Querier)
-	if !ok || !e.Has(backend.CapQuery) {
-		return 0, backend.Unsupported(backend.CapQuery)
+	qr, err := backend.As[backend.Querier](e.be, backend.CapQuery)
+	if err != nil {
+		return 0, err
 	}
 	total, limit := 0, q.Limit
 	for limit <= 0 || total < limit {
@@ -233,9 +233,9 @@ func (e *Engine) CancelMatching(ctx context.Context, q backend.RunQuery) (int, e
 
 // Prune deletes up to n final runs that ended before the time.
 func (e *Engine) Prune(ctx context.Context, before time.Time, n int) (int, error) {
-	p, ok := e.be.(backend.Pruner)
-	if !ok || !e.Has(backend.CapPrune) {
-		return 0, backend.Unsupported(backend.CapPrune)
+	p, err := backend.As[backend.Pruner](e.be, backend.CapPrune)
+	if err != nil {
+		return 0, err
 	}
 	now, err := e.now(ctx)
 	if err != nil {
@@ -246,9 +246,9 @@ func (e *Engine) Prune(ctx context.Context, before time.Time, n int) (int, error
 
 // Nodes lists the worker processes seen within the window.
 func (e *Engine) Nodes(ctx context.Context, within time.Duration) ([]backend.NodeInfo, error) {
-	nk, ok := e.be.(backend.NodeKeeper)
-	if !ok || !e.Has(backend.CapNodes) {
-		return nil, backend.Unsupported(backend.CapNodes)
+	nk, err := backend.As[backend.NodeKeeper](e.be, backend.CapNodes)
+	if err != nil {
+		return nil, err
 	}
 	return nk.Nodes(ctx, within)
 }
@@ -265,9 +265,9 @@ func (e *Engine) keysBefore(now time.Time) time.Time {
 // body runs its next pass. It refuses a version no body of this engine, and
 // no node live within the last minute, serves (ErrMisuse).
 func (e *Engine) Move(ctx context.Context, ref workflow.RunRef, version int) error {
-	mv, ok := e.be.(backend.Mover)
-	if !ok || !e.Has(backend.CapMove) {
-		return backend.Unsupported(backend.CapMove)
+	mv, err := backend.As[backend.Mover](e.be, backend.CapMove)
+	if err != nil {
+		return err
 	}
 	row, err := e.target(ctx, ref, "move")
 	if err != nil {
@@ -286,9 +286,9 @@ func (e *Engine) Move(ctx context.Context, ref workflow.RunRef, version int) err
 // MoveMatching moves up to n runs of a flow pinned to one version, as Move
 // does each.
 func (e *Engine) MoveMatching(ctx context.Context, f backend.MoveFilter, version, n int) (int, error) {
-	mv, ok := e.be.(backend.BulkMover)
-	if !ok || !e.Has(backend.CapMoveMatching) {
-		return 0, backend.Unsupported(backend.CapMoveMatching)
+	mv, err := backend.As[backend.BulkMover](e.be, backend.CapMoveMatching)
+	if err != nil {
+		return 0, err
 	}
 	if err := e.servedSomewhere(ctx, f.Flow, version); err != nil {
 		return 0, err

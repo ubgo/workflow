@@ -215,8 +215,11 @@ func (s *starter) CancelChild(ctx context.Context, child journal.ChildRef, call 
 // lease. Nor for a run that was asked to cancel: the claims end that one part by
 // part. The look at the children has a tenth of a lease: it only explains.
 func (e *Engine) tooManyLeft(ctx context.Context, run workflow.RunID, set journal.Settlement, err error) {
-	vw, ok := e.be.(backend.Viewer)
-	if !errors.Is(err, context.DeadlineExceeded) || !set.Status.Ended() && set.Continue == nil || !ok || !e.Has(backend.CapView) {
+	if !errors.Is(err, context.DeadlineExceeded) || !set.Status.Ended() && set.Continue == nil {
+		return
+	}
+	vw, err := backend.As[backend.Viewer](e.be, backend.CapView)
+	if err != nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, e.opt.lease/10)

@@ -22,9 +22,9 @@ var errSignalTx = fmt.Errorf("%w: a start with a signal cannot be written in the
 // before the next poll.
 func (e *Engine) StartTx(ctx context.Context, tx *sql.Tx, req workflow.StartRequest) (workflow.RunRef, error) {
 	ref := workflow.RunRef{Flow: req.Flow}
-	txb, ok := e.be.(backend.TxBackend)
-	if !ok || !e.Has(backend.CapTx) {
-		return ref, backend.Unsupported(backend.CapTx)
+	txb, err := backend.As[backend.TxBackend](e.be, backend.CapTx)
+	if err != nil {
+		return ref, err
 	}
 	if tx == nil {
 		return ref, fmt.Errorf("%w: StartTx needs the app's transaction", workflow.ErrMisuse)

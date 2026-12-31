@@ -44,12 +44,13 @@ func NeedLiveNode(ctx context.Context, be backend.Backend, flow string, version 
 // liveNodes are the nodes of a flow seen within liveWindow, from the flow
 // row, whose LiveWithin may be shorter, else from the node list.
 func liveNodes(ctx context.Context, be backend.Backend, flow string) ([]backend.NodeInfo, error) {
-	fv, ok := be.(backend.FlowVersioner)
-	if !ok || !backend.Has(be, backend.CapFlowVersions) {
-		if nk, ok := be.(backend.NodeKeeper); ok && backend.Has(be, backend.CapNodes) {
-			return nk.Nodes(ctx, liveWindow)
+	fv, err := backend.As[backend.FlowVersioner](be, backend.CapFlowVersions)
+	if err != nil {
+		nk, err := backend.As[backend.NodeKeeper](be, backend.CapNodes)
+		if err != nil {
+			return nil, nil // the backend lists no nodes
 		}
-		return nil, nil
+		return nk.Nodes(ctx, liveWindow)
 	}
 	v, err := fv.FlowVersion(ctx, backend.FlowVersionOp{Flow: flow})
 	if err != nil {

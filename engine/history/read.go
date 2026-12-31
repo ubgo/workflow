@@ -13,9 +13,9 @@ import (
 // Read reads a run's whole history (its current generation), the form
 // workflowtest.Replay replays. It needs backend.CapView.
 func Read(ctx context.Context, be backend.Backend, ref workflow.RunRef) (journal.View, error) {
-	vw, ok := be.(backend.Viewer)
-	if !ok || !backend.Has(be, backend.CapView) {
-		return journal.View{}, backend.Unsupported(backend.CapView)
+	vw, err := backend.As[backend.Viewer](be, backend.CapView)
+	if err != nil {
+		return journal.View{}, err
 	}
 	row, err := lookup.Run(ctx, be, ref)
 	if err != nil {

@@ -263,8 +263,8 @@ func (e *Engine) startStrands(flow string, version int) error {
 // LiveWithin. A failure is logged and tried again when the next is due: it
 // never stops a worker, and is no failed step (Idle).
 func (w *Worker) beat(ctx context.Context) {
-	nk, ok := w.e.be.(backend.NodeKeeper)
-	if !ok || !w.e.Has(backend.CapNodes) {
+	nk, err := backend.As[backend.NodeKeeper](w.e.be, backend.CapNodes)
+	if err != nil {
 		return
 	}
 	within := w.opt.liveWithin
@@ -280,7 +280,7 @@ func (w *Worker) beat(ctx context.Context) {
 	for name, f := range w.served() {
 		n.Bodies[name] = f.Versions
 	}
-	err := w.e.backend(ctx, "Heartbeat", func(ctx context.Context) error { return nk.Heartbeat(ctx, n) })
+	err = w.e.backend(ctx, "Heartbeat", func(ctx context.Context) error { return nk.Heartbeat(ctx, n) })
 	if err != nil && ctx.Err() == nil {
 		w.e.logf(slog.LevelWarn, "heartbeat failed", "node", w.node, "err", err)
 	}
@@ -293,13 +293,13 @@ const leaveWithin = 5 * time.Second
 // backend's list, so it holds no flow's version back (design 4.9 point 7). When
 // that fails its time leaves the window by itself.
 func (w *Worker) leave(ctx context.Context) {
-	nk, ok := w.e.be.(backend.NodeKeeper)
-	if !ok || !w.e.Has(backend.CapNodes) {
+	nk, err := backend.As[backend.NodeKeeper](w.e.be, backend.CapNodes)
+	if err != nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), leaveWithin)
 	defer cancel()
-	err := w.e.backend(ctx, "Leave", func(ctx context.Context) error { return nk.Leave(ctx, w.node) })
+	err = w.e.backend(ctx, "Leave", func(ctx context.Context) error { return nk.Leave(ctx, w.node) })
 	if err != nil {
 		w.e.logf(slog.LevelWarn, "a stopped worker stays listed until its last sign of life is old", "node", w.node, "err", err)
 	}
