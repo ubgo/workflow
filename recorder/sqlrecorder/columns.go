@@ -10,6 +10,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/recorder"
+	"github.com/ubgo/workflow/recorder/internal/storable"
 )
 
 // Times are kept as Unix nanoseconds, 0 for the zero time, so every dialect
@@ -83,24 +84,24 @@ func runArgs(r recorder.Run) ([]any, error) {
 		labels = sql.NullString{String: string(b), Valid: true}
 	}
 	msg, code := errArgs(r.Err)
-	return []any{string(r.ID), r.Flow, clean(r.Key), r.Version, r.Instance, r.Generation, r.Attempt, labels, r.Source, string(r.Status),
-		msg, code, r.Output, r.OutputSize, clean(r.OutputCodec), r.Input, r.InputSize, clean(r.InputCodec), nanos(r.Created), nanos(r.Ended),
-		nanos(r.At), nanos(r.Copied), clean(r.Synced), boolInt(r.Trimmed)}, nil
+	return []any{string(r.ID), r.Flow, storable.Text(r.Key), r.Version, r.Instance, r.Generation, r.Attempt, labels, r.Source, string(r.Status),
+		msg, code, r.Output, r.OutputSize, storable.Text(r.OutputCodec), r.Input, r.InputSize, storable.Text(r.InputCodec), nanos(r.Created), nanos(r.Ended),
+		nanos(r.At), nanos(r.Copied), storable.Text(r.Synced), boolInt(r.Trimmed)}, nil
 }
 
 // callArgs is a call as the values of callColumns.
 func callArgs(c recorder.Call) []any {
 	msg, code := errArgs(c.Err)
-	return []any{string(c.Run), c.Instance, c.Attempt, c.Key, clean(c.ID), string(c.Kind), clean(c.Action), string(c.Status), clean(c.Child),
-		c.Tries, c.Snoozes, c.Output, c.OutputSize, clean(c.OutputCodec), msg, code, nanos(c.Started), nanos(c.Ended), c.Seq, nanos(c.At),
-		boolInt(c.Unknown), boolInt(c.Unsure)}
+	return []any{string(c.Run), c.Instance, c.Attempt, c.Key, storable.Text(c.ID), string(c.Kind),
+		storable.Text(c.Action), string(c.Status), storable.Text(c.Child), c.Tries, c.Snoozes, c.Output, c.OutputSize, storable.Text(c.OutputCodec), msg, code,
+		nanos(c.Started), nanos(c.Ended), c.Seq, nanos(c.At), boolInt(c.Unknown), boolInt(c.Unsure)}
 }
 
 func errArgs(e *recorder.Error) (sql.NullString, sql.NullString) {
 	if e == nil {
 		return sql.NullString{}, sql.NullString{}
 	}
-	return sql.NullString{String: clean(e.Msg), Valid: true}, sql.NullString{String: clean(e.Code), Valid: true}
+	return sql.NullString{String: storable.Text(e.Msg), Valid: true}, sql.NullString{String: storable.Text(e.Code), Valid: true}
 }
 
 func errOf(msg, code sql.NullString) *recorder.Error {

@@ -9,6 +9,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/recorder"
+	"github.com/ubgo/workflow/recorder/internal/storable"
 )
 
 // KeyLimit is the most bytes a column that is part of a key or an index
@@ -32,7 +33,7 @@ func fit(s string) string {
 		return s
 	}
 	end := "~" + digest(s)
-	c := clean(s)
+	c := storable.Text(s)
 	n := min(len(c), KeyLimit-len(end))
 	for n > 0 && n < len(c) && !utf8.RuneStart(c[n]) {
 		n--
@@ -66,13 +67,6 @@ func checkRun(r recorder.Run) error {
 
 func checkCall(c recorder.Call) error {
 	return checkKeys("run id", string(c.Run), "instance", c.Instance, "kind", string(c.Kind), "status", string(c.Status))
-}
-
-// clean makes free text one every database stores: invalid UTF-8 and NUL
-// bytes become U+FFFD. It is for text that is shown, never for keys.
-func clean(s string) string {
-	s = strings.ToValidUTF8(s, "\uFFFD")
-	return strings.ReplaceAll(s, "\x00", "\uFFFD")
 }
 
 // digest is the hex SHA-256 of a label key or value: the labels table

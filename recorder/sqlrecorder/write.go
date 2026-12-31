@@ -11,6 +11,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/recorder"
+	"github.com/ubgo/workflow/recorder/internal/storable"
 )
 
 // PutRun implements recorder.Store: the row is read under a lock, merged by
@@ -101,7 +102,7 @@ func (s *Store) lockRunID(ctx context.Context, tx *conn, id workflow.RunID) (boo
 func (s *Store) putLabels(ctx context.Context, tx *conn, id workflow.RunID, labels map[string]string) error {
 	for _, k := range slices.Sorted(maps.Keys(labels)) {
 		if _, err := tx.exec(ctx, "INSERT INTO "+s.table("labels")+" (run_id, kh, vh, k, v) VALUES (?, ?, ?, ?, ?)",
-			string(id), digest(k), digest(labels[k]), clean(k), clean(labels[k])); err != nil {
+			string(id), digest(k), digest(labels[k]), storable.Text(k), storable.Text(labels[k])); err != nil {
 			return err
 		}
 	}

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/recorder/internal/storable"
 )
 
 // Redacted is what JSONPaths writes in place of a value.
@@ -204,6 +205,5 @@ func (o *options) body(info PayloadInfo, b []byte, max int) (kept []byte, size i
 // it reads back as it was written.
 func (o *options) errText(flow, call, msg, code string) *Error {
 	msg = string(o.scrub(PayloadInfo{Kind: PayloadError, Flow: flow, Call: call}, []byte(msg)))
-	msg = strings.ReplaceAll(strings.ToValidUTF8(msg, "\uFFFD"), "\x00", "\uFFFD")
-	return &Error{Msg: msg, Code: code}
+	return &Error{Msg: storable.Text(msg), Code: code}
 }
