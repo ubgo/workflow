@@ -73,7 +73,7 @@ func TestPruneBoundsRunsAndKeysApart(t *testing.T) {
 }
 
 // TestMeasurePruneWalksNoKeptRows: Prune reads final runs through the index
-// (pruned, status, ended_at), so the kept keys pruned already and failed runs,
+// (pruned, status, ended_at), so the kept keys pruned already,
 // however many, add nothing to a prune's cost. Measured at 100,000 rows with
 // WFTEST_MEASURE set.
 func TestMeasurePruneWalksNoKeptRows(t *testing.T) {

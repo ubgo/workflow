@@ -283,8 +283,9 @@ func TestASpawnReplacesManyRunningChildren(t *testing.T) {
 			r := newDeadRig(t, e)
 			p := r.running(nil)
 			ids := r.spawn(p, "m#0", n, nil)
+			var old []backend.Claimed
 			for range 3 {
-				r.take()
+				old = append(old, r.claim(10, "kids")...)
 			}
 			if got := r.countRuns("flow = 'kids' AND status = 'running'"); got != len(ids) {
 				t.Fatal(got)
@@ -314,7 +315,12 @@ func TestASpawnReplacesManyRunningChildren(t *testing.T) {
 				}
 			}
 			if err != nil || stopping != n {
-				t.Errorf("n=%d: %d of the starts wait, %v; want all, no error", n, stopping, err)
+				t.Fatalf("n=%d: %d of the starts wait, %v; want all, no error", n, stopping, err)
+			}
+			r.settle(p, journal.Settlement{Status: journal.RunWaiting})
+			r.finish(old[len(old)-1]) // any of them wakes the parent, the last as well as the first
+			if s := r.status(p.Row.ID); s != journal.RunQueued {
+				t.Errorf("n=%d: an old child ended and its parent is %s, want queued", n, s)
 			}
 		}
 	})

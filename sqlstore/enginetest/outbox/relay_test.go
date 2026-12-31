@@ -410,6 +410,12 @@ func TestRelayDead(t *testing.T) {
 		if dead, _ := r.ob.ListDead(r.ctx, outbox.DeadQuery{}); len(dead) != 0 {
 			t.Fatalf("a requeued entry is still listed dead: %+v", dead)
 		}
+		if n := r.pending(t); n != 1 {
+			t.Fatalf("%d entries after the requeue, want the requeued one", n)
+		}
+		if n, err := relay.Flush(r.ctx); err != nil || n != 0 || len(told) != 1 {
+			t.Fatalf("a flush after the requeue: %d, %v, told dead %d times; want one more failure, and its tries counted anew", n, err, len(told))
+		}
 		if n := ran(test + "/second"); n != 0 {
 			t.Fatalf("a refused start ran %d times", n)
 		}
@@ -586,6 +592,11 @@ func TestRelayLoop(t *testing.T) {
 		relay.Stop()
 		r.write(t, true, ship, order{Test: test, ID: "after"})
 		relay.Notify()
+		select {
+		case <-tallyOf(test + "/after").first:
+			t.Error("a stopped relay started a run")
+		case <-time.After(500 * time.Millisecond):
+		}
 		if n := r.pending(t); n != 1 {
 			t.Errorf("%d entries wait after Stop, want the one written since", n)
 		}

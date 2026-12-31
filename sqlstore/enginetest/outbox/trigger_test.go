@@ -20,7 +20,7 @@ type account struct {
 	Op    string
 }
 
-// changes records each account change a run saw, by test.
+// changes answers the account change its run was started with.
 var changes = workflow.Define("outbox-account-changed", func(ctx workflow.Ctx, in account) (string, error) {
 	return workflow.Run(ctx, "seen", func(context.Context) (string, error) {
 		return in.Op + ":" + in.Email, nil

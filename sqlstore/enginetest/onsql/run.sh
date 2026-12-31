@@ -13,7 +13,7 @@ suites() {
 dsn=${WFTEST_PG_DSN:-}
 unset WFTEST_PG_DSN
 suites
-# A suite that opened no store ran on memory after all.
+# Suites that open too few stores, counted together, ran on memory after all.
 [ "$(ls -d "$WFTEST_ONSQL_DIR"/runs* | wc -l)" -gt 100 ] || { echo "the suites opened too few stores in SQL"; exit 1; }
 [ -n "$dsn" ] || { echo "WFTEST_PG_DSN is not set: not run on Postgres"; exit 0; }
 export WFTEST_PG_DSN="$dsn"

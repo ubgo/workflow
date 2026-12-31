@@ -88,11 +88,11 @@ func TestInstallScript(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		r := &rig{e: e, loc: loc, st: st, ob: ob, ctx: t.Context()}
+		r.write(t, true, ship, order{Test: t.Name(), ID: "o"}) // into the script's table: Migrate makes none after this
 		if err := ob.Migrate(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		r := &rig{e: e, loc: loc, st: st, ob: ob, ctx: t.Context()}
-		r.write(t, true, ship, order{Test: t.Name(), ID: "o"})
 		if n := r.pending(t); n != 1 {
 			t.Fatalf("%d entries wait, want 1", n)
 		}

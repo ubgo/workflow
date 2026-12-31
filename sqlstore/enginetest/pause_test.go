@@ -173,7 +173,7 @@ func TestFreedSlotPassesOverPausedWaiters(t *testing.T) {
 
 // TestAPauseHoldsUpOnlyItsOwnStarts (Postgres): the app's own transaction has started a
 // run of one flow and is still open. A pause of that flow waits for it, as it must. A
-// start of another flow and queue, and a pause of another queue, have nothing to do with
+// start of another flow, and a pause of another queue, have nothing to do with
 // either and do not wait.
 func TestAPauseHoldsUpOnlyItsOwnStarts(t *testing.T) {
 	e := enginetest.PostgresOnly(t)

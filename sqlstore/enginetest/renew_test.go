@@ -41,13 +41,13 @@ func TestRenewWritesTheNodeAQuarterOfLiveWithin(t *testing.T) {
 			return v
 		}
 		first := seen()
-		clk.Advance(1200 * time.Millisecond) // past a second, well inside a quarter of the minute
+		clk.Advance(14 * time.Second) // a quarter of the minute is 15
 		// Renew's bool says whether a cancel was asked; only the error matters here.
 		if _, err := be.Renew(ctx, got[0].Row.ID, got[0].Lease, time.Minute); err != nil {
 			t.Fatalf("renew: %v", err)
 		}
 		if now := seen(); now != first {
-			t.Fatalf("a renewal 1.2s after the claim wrote the node's time again (LiveWithin 1m)")
+			t.Fatalf("a renewal 14s after the claim wrote the node's time again (LiveWithin 1m)")
 		}
 		beat := func(version int) {
 			t.Helper()
@@ -56,7 +56,7 @@ func TestRenewWritesTheNodeAQuarterOfLiveWithin(t *testing.T) {
 			}
 		}
 		if beat(1); seen() != first {
-			t.Fatalf("a heartbeat 1.2s after the claim wrote the node's time again (LiveWithin 1m)")
+			t.Fatalf("a heartbeat 14s after the claim wrote the node's time again (LiveWithin 1m)")
 		}
 		if beat(2); seen() == first {
 			t.Fatal("a heartbeat with other versions than the claim wrote nothing")
