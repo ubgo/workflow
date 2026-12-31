@@ -51,16 +51,17 @@ var sleepsInTests = map[string]int{
 // ownContexts lists the functions of library packages that make a context of
 // their own, and why the caller's does not do.
 var ownContexts = map[string]string{
-	"..cancelKey":                  "asks the context package, once, what it looks up; ends at once",
-	"..cancelState":                "as cancelKey",
-	"cli.Main":                     "is the program",
-	"engine.Engine.logf":           "most lines come from a loop or a renewal, which serve no caller",
-	"otel.Instrumentation.record":  "an Observed carries no ctx",
-	"otel.Instrumentation.runSpan": "as record: the span is a root",
-	"otel.Instrumentation.status":  "as record",
-	"sqlstore/pgxtx.conn.Begin":    "the driver interface gives it no ctx",
-	"workflowtest.Check":           "a test gives it none; the run ends with the call",
-	"workflowtest.ReplayDir":       "as Check",
+	"..cancelKey":                     "asks the context package, once, what it looks up; ends at once",
+	"..cancelState":                   "as cancelKey",
+	"cli.Main":                        "is the program",
+	"engine.Engine.logf":              "most lines come from a loop or a renewal, which serve no caller",
+	"otel.Instrumentation.record":     "an Observed carries no ctx",
+	"otel.Instrumentation.runSpan":    "as record: the span is a root",
+	"otel.Instrumentation.status":     "as record",
+	"sqlstore/outbox.entry.startable": "asks what Start refuses, and starts nothing: the caller's ctx may be that of a call",
+	"sqlstore/pgxtx.conn.Begin":       "the driver interface gives it no ctx",
+	"workflowtest.Check":              "a test gives it none; the run ends with the call",
+	"workflowtest.ReplayDir":          "as Check",
 }
 
 // source calls fn for each Go file of the repository but what the go tool passes over.

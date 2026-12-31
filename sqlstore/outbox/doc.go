@@ -69,6 +69,7 @@
 //   - [ErrInvalid]: a call or an option that cannot be used. The text says why.
 //   - [ErrSchemaTooNew]: Migrate found the table of a newer release.
 //   - [ErrAlreadyStarted]: one relay was started twice.
+//   - workflow.ErrMisuse: Write was given a key that no start may have.
 //   - workflow.ErrNotFound: ListDead or Requeue was given an ID that no dead entry has.
 //
 // Write also returns the flow's own error, and refuses an input the flow could not read.
