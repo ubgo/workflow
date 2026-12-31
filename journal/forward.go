@@ -8,19 +8,19 @@ import (
 	"strings"
 )
 
-// This file is the forward rule, that after a compensation a run only
-// goes forward: a reset never goes back over a compensation that is done, or
-// may be. Nothing about it is saved on an effect: the history is the only
-// source. The plan of a reset and the write that starts a child ask it here.
+// This file is the forward rule: after a compensation a run only goes
+// forward. A reset never goes back over a compensation that is done, or may
+// be. No effect says so itself: it is read from the history each time. The
+// plan of a reset, a resume and the write that starts a child ask it here.
 
 // EffectState is what is known of one effect in the list of a ForwardError.
 type EffectState string
 
 const (
-	EffectStands         EffectState = "stands"
-	EffectMayStand       EffectState = "may stand"
-	EffectGivenBack      EffectState = "given back"
-	EffectMayBeGivenBack EffectState = "may be given back"
+	EffectStands         EffectState = "stands"                                     // it is done, and nothing gave it back
+	EffectMayStand       EffectState = "may stand"                                  // nobody knows whether it was done, and nothing gave it back
+	EffectGivenBack      EffectState = "given back"                                 // a compensation of it is done
+	EffectMayBeGivenBack EffectState = "may be given back"                          // a compensation of it was made, and nobody knows whether it worked
 	EffectRuns           EffectState = "still runs"                                 // a run that may still act
 	EffectGivesBack      EffectState = "still runs, to give something back"         // a run of a compensation that has not ended
 	EffectHalfGivenBack  EffectState = "stopped before it had given something back" // one that stopped as changed: it goes on only on code that fits
@@ -31,14 +31,16 @@ const (
 // EffectRuns, EffectGivesBack, EffectHalfGivenBack and EffectGone, a whole run
 // there.
 type Effect struct {
-	Run  RunID
+	Run  RunID  // the run that did it, or that the state is about
 	Path string // the calls that lead to the run; "" for the run itself
 	// Key is the call, with its generation when the run had several; "~body"
 	// for the work of a body that saved no call; "" for a whole run.
-	Key     string
+	Key string
+	// Attempt is the attempt of the run whose history holds the call; 0 with
+	// EffectRuns and EffectGone.
 	Attempt int
-	State   EffectState
-	By      string // the compensation that gives it its state, "" when none does
+	State   EffectState // what is known of it
+	By      string      // the compensation that gives it its state, "" when none does
 }
 
 // Name is the effect as an operator reads it.
@@ -152,8 +154,8 @@ func textsOf[T fmt.Stringer](list []T) []string {
 type ForwardError struct {
 	Run RunID     // the run that was asked about
 	Why []Blocker // each compensation in the way
-	// Top is the run at the top of its family: Run itself, unless a call started
-	// it. Only there is it seen what was given back by a run above.
+	// Top is the run at the top of its family, the highest that can still be
+	// read: Run itself, unless a call started it.
 	Top RunID
 	// Effects are all that was done, was given back, still stands or still runs,
 	// over Top and every run below it.
@@ -166,6 +168,8 @@ type ForwardError struct {
 // Unwrap is the sentinel it matches.
 func (e *ForwardError) Unwrap() error { return e.is }
 
+// Error names the compensations in the way, the effects and the ways on, the
+// first twenty of a long list.
 func (e *ForwardError) Error() string {
 	s := fmt.Sprintf("%v: a run only goes forward once something of it was given back: %s", e.is, joinSome(textsOf(e.Why), "; "))
 	if len(e.Effects) > 0 {
@@ -200,9 +204,9 @@ type familyRun struct {
 	Gone bool   // nobody can read it any more
 }
 
-// family yields a run, at the path at, and every run below it, in every attempt
-// and generation, detached ones too, each once and before those below it. An
-// error ends the walk.
+// family yields a run, whose path is at, and then every run below it: those of
+// every attempt and generation, and detached ones too. Each comes once, before
+// the runs below it. An error ends the walk.
 func (read ReadRun) family(run RunID, at string) iter.Seq2[familyRun, error] {
 	return func(yield func(familyRun, error) bool) {
 		seen := map[RunID]bool{}
@@ -259,10 +263,10 @@ func findGivenBack(read ReadRun, run RunID, at string) (Blocker, error) {
 	return Blocker{}, nil
 }
 
-// effectBelowWithoutKey says what a run, or one below it, did or may have done
-// that cannot be asked for again as the same thing: an effect without a key, or
-// one of a run that continued as new, whose keys hold the generation it was
-// reached in. "" when there is none.
+// effectBelowWithoutKey names the first thing that a run, or one below it, did
+// or may have done and that cannot be asked for again as the same thing: an
+// effect without a key, or one of a later generation, since its key names that
+// generation. Its Text is "" when there is none.
 func effectBelowWithoutKey(read ReadRun, run RunID, at string) (Blocker, error) {
 	for x, err := range read.family(run, at) {
 		if err != nil {

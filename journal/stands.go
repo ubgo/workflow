@@ -13,20 +13,24 @@ import (
 // Stand is one thing a run did in one attempt and generation that stands, or
 // may.
 type Stand struct {
-	Generation int
-	Attempt    int
+	Generation int // the generation that did it, from 1
+	// Attempt is the attempt whose history holds it. When a reset kept the
+	// call it is a later one than Record.Attempt, which made the call.
+	Attempt int
 	// Record is the call that did it: a Do, a Run, a Call or a Spawn with an
 	// effect. The zero Record: the body itself, whose work is in no saved call,
 	// or, with Pruned, a pruned generation.
 	Record Record
 	// Done: it happened. Else nobody knows whether it did.
 	Done bool
-	// GivenBack: every compensation of it is known done.
+	// GivenBack: it was compensated, and every compensation of it is known done.
 	GivenBack bool
 	// Reached: a later attempt made the same request again, or ran the same
 	// body to where it had its effect.
 	Reached bool
-	Pruned  bool
+	// Pruned: its generation was pruned, so nobody can say what of it stands,
+	// only that something does or may.
+	Pruned bool
 
 	sent string // the key it was asked for under, "" when nothing matches it
 }
@@ -143,13 +147,14 @@ func (s RunStatus) isLive() bool {
 // Standing is one Stand of a run or of a run below it, or a run there that may
 // still act (Live) or cannot be read (Gone).
 type Standing struct {
-	Stand
-	Run  RunID
-	Path string // the calls that lead to the run, as people name them
+	Stand        // zero with Live or Gone
+	Run   RunID  // the run it is of
+	Path  string // the calls that lead to the run, as people name them
 	// Generations is how many the run had: with more than one, a name of its
 	// calls says which.
 	Generations int
-	Live, Gone  bool
+	Live        bool // the run is queued, running, waiting or changed, so it may still act
+	Gone        bool // the store no longer has the run, so nobody can say what it did
 	Stopping    bool // Live: it was asked to stop
 	// Word is what the compensation that covers it did, its own or one of a call
 	// above: UndoneDone (it was given back), UndoneUnknown (nobody knows), or ""

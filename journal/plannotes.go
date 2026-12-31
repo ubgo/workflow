@@ -11,18 +11,18 @@ import (
 
 // PlannedCall is one call a reset runs again.
 type PlannedCall struct {
-	Key    string
-	Kind   Kind
-	Action string
+	Key    string // the call's key in the history, "charge#0"
+	Kind   Kind   // which call it is
+	Action string // what it calls or waits for (Record.Action)
 	// NewKey is the key the call sends if its input is unchanged ("" where it
 	// sends none); a Call's or Spawn's is its children's to show.
 	NewKey string
 	// DependsOn are the calls before it that run again too: NewKey holds only
 	// if its input does not change with them. Empty: the key holds.
 	DependsOn []string
-	Status    Status
-	Unknown   bool // it may have happened
-	Ended     time.Time
+	Status    Status    // how it stands before the reset
+	Unknown   bool      // it may have happened
+	Ended     time.Time // when it ended; zero: it has not
 	// NoKey says a finished or unknown effect is sent again with nothing to
 	// dedupe it: an action that does not declare Keyed, or a Run that does
 	// not declare ReadOnly, and has an effect (NoEffect).
@@ -291,9 +291,9 @@ type leftBehind struct {
 	more    bool        // there are more of those
 }
 
-// childrenLeftBehind are the children the call had in the newest attempt that
-// made it, those that goes holds for. Another
-// input is another request, so nobody is asked about them.
+// childrenLeftBehind looks at the children the call had in the newest attempt
+// that made it, and only at those that goes holds for. Another input is another
+// request, so nobody is asked about them.
 func (v View) childrenLeftBehind(read ReadRun, call string, goes func(ChildLink) bool) (leftBehind, error) {
 	for _, s := range v.stretches() {
 		if s.Instance != v.Instance || !slices.ContainsFunc(s.Children, func(l ChildLink) bool { return l.Record == call }) {
