@@ -80,12 +80,13 @@ func (a *Admin) Paused(ctx context.Context) ([]Pausing, error) {
 // Queue is the live runs of one queue ("" is the default queue).
 type Queue struct {
 	Name    string `json:"name"`
-	Queued  int    `json:"queued"`
+	Queued  int    `json:"queued"`  // due, and not taken by a worker yet
+	Delayed int    `json:"delayed"` // queued to start later, or to be tried again later
 	Running int    `json:"running"`
 	Waiting int    `json:"waiting"`
 	Failed  int    `json:"failed"`
 	Changed int    `json:"changed"`
-	// OldestDue is the due time of its oldest queued run: how long work waits.
+	// OldestDue is the due time of the oldest of Queued: how long work waits.
 	OldestDue time.Time `json:"oldestDue,omitzero"`
 	Paused    bool      `json:"paused,omitempty"`
 }
@@ -104,6 +105,10 @@ func (a *Admin) Queues(ctx context.Context) (QueueStats, error) {
 	}
 	q := backend.RunQuery{Statuses: []workflow.RunStatus{workflow.StatusQueued, workflow.StatusRunning, workflow.StatusWaiting,
 		workflow.StatusFailed, workflow.StatusChanged}, Limit: MaxLimit}
+	now, err := a.eng.Backend().Now(ctx)
+	if err != nil {
+		return QueueStats{}, err
+	}
 	by := map[string]*Queue{}
 	st := QueueStats{}
 	for st.Scanned < a.opt.queueScan {
@@ -120,6 +125,10 @@ func (a *Admin) Queues(ctx context.Context) (QueueStats, error) {
 			}
 			switch r.Status {
 			case workflow.StatusQueued:
+				if r.DueAt.After(now) {
+					qu.Delayed++
+					continue
+				}
 				qu.Queued++
 				if due := r.DueAt; !due.IsZero() && (qu.OldestDue.IsZero() || due.Before(qu.OldestDue)) {
 					qu.OldestDue = due

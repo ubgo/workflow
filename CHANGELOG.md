@@ -26,6 +26,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `filestore.Store` has the methods of `journal.InlineStore`, `Close` and `Runs`, and no more. `Create`, `Cancel`, `Resume` and `Forget` came with a store it wraps and went past the lock file of a run. To cancel a run, take it with `Begin` as an operator and end it with `Settle`.
 - A `Start` that fails with `ErrKeyConflict` returns the handle of the run that has the key, as it does with `ErrExists`.
 - A `Start` with `WithSignal` whose key's run ends before the signal reaches it starts a new run with the signal, unless the key is kept. It returned `ErrRunEnded`.
+- `admin`: a queue counts a run that is to start later in `Queue.Delayed`, no longer in `Queued`, and `OldestDue` is that of a run that is due. The queues page and `workflow queues` have a column for it.
 - The log line about unserved runs counts the runs that the metric `workflow.runs.unserved` counts: failed and changed runs are left out.
 
 ### Fixed
@@ -37,6 +38,8 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `sqlstore/outbox`: a key given with `outbox.Key` is free again once its run has ended, as with `Start`; the new `outbox.KeepKey` keeps it. The outbox kept every key, so the second nightly job of one key and input started nothing, and nobody was told. An entry that starts no run is now logged as a warning, or told to the new `outbox.WithOnDropped`. An entry the relay delivers twice still makes one run: the run's id comes from the entry. The table has a new column, `keep_key`.
 - `history.WriteLive` no longer counts a run as written that was pruned before it was read.
 - `memory`: a claim no longer panics on a run whose key hash scheme it does not know. It treats it as sqlstore does.
+- `workflow cancel --all` and `workflow resume --all` stopped after 50 runs and did not say so. They go on to the last matching run, or to `--limit`. `admin.Bulk.Next` says where a call of `CancelMatching` or `ResumeMatching` stopped, and the bulk routes take it as `after`.
+- `workflowvet`: a `//workflowvet:` mark could also silence the same line of another file in the package, when the two file names had the same length and a certain mix of letters. It covers its own file only.
 - A refused reset that had `KeepDone` offered "reset from X" without it. Followed as it read, that was refused again, or it started a done child a second time. The offer now says "reset from X with KeepDone".
 - `journal.PlanReset` without a way to read other runs returns `ErrMisuse` for a run that has a parent or ever had a child. It panicked when an older attempt had children.
 

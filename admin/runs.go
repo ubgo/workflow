@@ -46,7 +46,7 @@ func (a *Admin) Runs(ctx context.Context, q backend.RunQuery) (Page, error) {
 // MaxScan bounds the rows one list or bulk action reads when a filter
 // (the caller's visibility) leaves rows out: past it, a list answers the
 // rows kept so far with a cursor to go on (a page may then be short, or
-// empty with a next), and a bulk action acts on the rows kept so far.
+// empty with a next), and so does a bulk action, which acts on those rows.
 const MaxScan = 1000
 
 // scanned is what scan read: the rows kept, the last row read and whether

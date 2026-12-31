@@ -71,7 +71,7 @@ func (f *filter) register(fs *flag.FlagSet, withStatus bool) {
 		fs.Var(&f.statuses, "status", "only runs in these statuses, comma-separated or repeated")
 	}
 	fs.Var(&f.labels, "label", "only runs with label key=value, repeatable")
-	fs.IntVar(&f.limit, "limit", 0, "at most this many runs (the server caps it)")
+	fs.IntVar(&f.limit, "limit", 0, "at most this many runs (0: a list's page, or all runs with --all)")
 }
 
 func (f *filter) set() bool { return f.flow != "" || len(f.statuses) > 0 || len(f.labels) > 0 }
@@ -127,6 +127,7 @@ type bulkBody struct {
 	Statuses []string          `json:"statuses,omitempty"`
 	Labels   map[string]string `json:"labels,omitempty"`
 	Limit    int               `json:"limit,omitempty"`
+	After    string            `json:"after,omitempty"`
 	DryRun   bool              `json:"dryRun,omitempty"`
 }
 
@@ -394,17 +395,23 @@ func oneOrAll(ctx context.Context, e *env, op string, args []string, f *filter, 
 		if !f.set() {
 			return usagef("%s --all needs a filter (--flow, --status or --label)", op)
 		}
-		var b bulkJSON
-		raw, err := e.api.do(ctx, http.MethodPost, "runs/"+op, f.body(dry), &b)
+		b, err := bulkAll(ctx, e, op, f.body(dry))
+		if err != nil {
+			return err
+		}
+		raw, err := json.Marshal(b)
 		if err != nil {
 			return err
 		}
 		if err := e.emit(raw, func() error {
 			if b.DryRun {
 				fprintf(e.out, "dry run: %d runs match, nothing changed\n", b.Matched)
-				return nil
+			} else {
+				fprintf(e.out, "%d matched, %d changed, %d failed\n", b.Matched, b.Changed, b.Failed)
 			}
-			fprintf(e.out, "%d matched, %d changed, %d failed\n", b.Matched, b.Changed, b.Failed)
+			if b.Next != "" {
+				fprintf(e.out, "more runs may match: --limit %d stopped here\n", f.limit)
+			}
 			return nil
 		}); err != nil {
 			return err
@@ -422,6 +429,35 @@ func oneOrAll(ctx context.Context, e *env, op string, args []string, f *filter, 
 		return usagef("filters, --limit and --dry-run go with --all")
 	}
 	return doneCall(ctx, e, runPath(args[0], op), nil, op)
+}
+
+// bulkAll sends body until the server has no more runs to go on with, or
+// body.Limit runs matched (0: no limit), and returns the sum. An error after
+// the first request says what was changed before it.
+func bulkAll(ctx context.Context, e *env, op string, body bulkBody) (bulkJSON, error) {
+	left := body.Limit
+	var sum bulkJSON
+	for {
+		var b bulkJSON
+		if _, err := e.api.do(ctx, http.MethodPost, "runs/"+op, body, &b); err != nil {
+			if sum.Changed > 0 {
+				err = fmt.Errorf("after %d runs were changed: %w", sum.Changed, err)
+			}
+			return sum, err
+		}
+		sum.Matched, sum.Changed, sum.Failed = sum.Matched+b.Matched, sum.Changed+b.Changed, sum.Failed+b.Failed
+		sum.DryRun, sum.Next = b.DryRun, b.Next
+		if left > 0 {
+			if left -= b.Matched; left <= 0 {
+				return sum, nil
+			}
+			body.Limit = left
+		}
+		if b.Next == "" {
+			return sum, nil
+		}
+		body.After = b.Next
+	}
 }
 
 // doneCall posts body and prints the run the server answers with.
@@ -680,9 +716,9 @@ func queuesCmd(*flag.FlagSet) func(context.Context, *env, []string) error {
 			return err
 		}
 		return e.emit(raw, func() error {
-			t := newTable(e.out, "QUEUE", "QUEUED", "RUNNING", "WAITING", "FAILED", "CHANGED", "OLDEST DUE", "PAUSED")
+			t := newTable(e.out, "QUEUE", "QUEUED", "DELAYED", "RUNNING", "WAITING", "FAILED", "CHANGED", "OLDEST DUE", "PAUSED")
 			for _, r := range q.Queues {
-				t.row(r.Name, strconv.Itoa(r.Queued), strconv.Itoa(r.Running), strconv.Itoa(r.Waiting),
+				t.row(r.Name, strconv.Itoa(r.Queued), strconv.Itoa(r.Delayed), strconv.Itoa(r.Running), strconv.Itoa(r.Waiting),
 					strconv.Itoa(r.Failed), strconv.Itoa(r.Changed), when(r.OldestDue), strconv.FormatBool(r.Paused))
 			}
 			if err := t.flush(); err != nil {

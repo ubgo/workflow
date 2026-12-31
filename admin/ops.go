@@ -184,15 +184,22 @@ func (a *Admin) Send(ctx context.Context, id workflow.RunID, signal string, valu
 	return a.eng.Deliver(ctx, r, workflow.Delivery{Signal: signal, Payload: b.Bytes(), ID: deliveryID})
 }
 
-// Bulk is the result of an operation on every run a filter matches.
+// Bulk is the result of an operation on the runs a filter matches. One call
+// reaches a limited number of them: Next, when it is set, says that more may
+// follow. The same query with it as After goes on from there; the last answer
+// has no Next.
 type Bulk struct {
-	Matched int  `json:"matched"` // runs the filter matched (up to its limit)
+	Matched int  `json:"matched"` // runs the filter matched, up to the query's Limit
 	Changed int  `json:"changed"` // runs the operation changed; 0 on a dry run
 	Failed  int  `json:"failed,omitempty"`
 	DryRun  bool `json:"dryRun,omitempty"`
+
+	Next workflow.RunID `json:"next,omitempty"`
 }
 
-// CancelMatching cancels up to q.Limit runs the filter matches. A filter
+// CancelMatching cancels up to q.Limit runs the filter matches (0:
+// DefaultLimit, at most MaxLimit) and answers in Bulk.Next where to go on when
+// more may match. A filter
 // without statuses matches the live runs (queued, running, waiting); a
 // filter may also name changed runs, and refuses a status that has ended,
 // since such a run cannot be cancelled and would only take a place in the
@@ -218,7 +225,7 @@ func (a *Admin) cancelMatching(ctx context.Context, q backend.RunQuery, dryRun b
 }
 
 // ResumeMatching resumes up to q.Limit failed or changed runs the filter
-// matches. A filter without statuses matches both; any other status is
+// matches, in pages as CancelMatching does. A filter without statuses matches both; any other status is
 // refused. A dry run only counts them.
 func (a *Admin) ResumeMatching(ctx context.Context, q backend.RunQuery, dryRun bool) (Bulk, error) {
 	return a.resumeMatching(ctx, q, dryRun, nil)
@@ -279,10 +286,16 @@ func (a *Admin) each(ctx context.Context, q backend.RunQuery, dryRun bool, keep 
 	for i, row := range s.rows {
 		ids[i] = row.ID
 	}
-	if dryRun {
-		return Bulk{Matched: len(ids), DryRun: true}, nil
+	b := Bulk{Matched: len(ids), DryRun: true}
+	if !dryRun {
+		if b, err = apply(ctx, ids, do); err != nil {
+			return b, err
+		}
 	}
-	return apply(ctx, ids, do)
+	if s.more {
+		b.Next = s.last
+	}
+	return b, nil
 }
 
 // apply calls do on each id, counting as each describes.

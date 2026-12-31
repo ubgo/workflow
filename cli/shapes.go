@@ -155,10 +155,11 @@ type doneJSON struct {
 }
 
 type bulkJSON struct {
-	Matched int  `json:"matched"`
-	Changed int  `json:"changed"`
-	Failed  int  `json:"failed"`
-	DryRun  bool `json:"dryRun"`
+	Matched int    `json:"matched"`
+	Changed int    `json:"changed"`
+	Failed  int    `json:"failed"`
+	DryRun  bool   `json:"dryRun"`
+	Next    string `json:"next,omitempty"` // more may match: the after of the next request
 }
 
 type pauseJSON struct {
@@ -171,6 +172,7 @@ type queuesJSON struct {
 	Queues []struct {
 		Name      string    `json:"name"`
 		Queued    int       `json:"queued"`
+		Delayed   int       `json:"delayed"`
 		Running   int       `json:"running"`
 		Waiting   int       `json:"waiting"`
 		Failed    int       `json:"failed"`

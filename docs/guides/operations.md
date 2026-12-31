@@ -169,11 +169,11 @@ A pause keeps the runs of a flow, or of a queue, from being taken. Runs that a w
 $ workflow pause --flow order
 pause: flow order
 $ workflow queues
-QUEUE  QUEUED  RUNNING  WAITING  FAILED  CHANGED  OLDEST DUE            PAUSED
-       1       0        0        0       0        2027-01-04T11:00:00Z  false
+QUEUE  QUEUED  DELAYED  RUNNING  WAITING  FAILED  CHANGED  OLDEST DUE            PAUSED
+       1       0        0        0        0       0        2027-01-04T11:00:00Z  false
 ```
 
-Pause a queue with `--queue mail`, and the default queue, the one without a name, with `--default`. The column `PAUSED` is about the queue, so it says `false` here: it is the flow that is paused. `workflow pauses` lists all of them. A pause stays until somebody lifts it, also over restarts and deploys. The time limits of waits go on meanwhile.
+Pause a queue with `--queue mail`, and the default queue, the one without a name, with `--default`. The column `PAUSED` is about the queue, so it says `false` here: it is the flow that is paused. `workflow pauses` lists all of them. `QUEUED` counts runs that are due and wait for a worker. A run that is to start later is under `DELAYED`. A pause stays until somebody lifts it, also over restarts and deploys. The time limits of waits go on meanwhile.
 
 One schedule is paused with `workflow schedule report nightly pause`, and `workflow trigger report nightly` starts its run now. See [Schedules and limits](../concepts/schedules-and-limits.md#change-a-schedule-while-it-runs).
 
@@ -203,8 +203,8 @@ $ workflow unpause --flow order
 unpause: flow order
 bank: took 5 EUR for order-3
 $ workflow queues
-QUEUE  QUEUED  RUNNING  WAITING  FAILED  CHANGED  OLDEST DUE  PAUSED
-       0       0        1        0       0        -           false
+QUEUE  QUEUED  DELAYED  RUNNING  WAITING  FAILED  CHANGED  OLDEST DUE  PAUSED
+       0       0        0        1        0       0        -           false
 ```
 
 ## Change a limit
@@ -223,8 +223,8 @@ The next order waits in the queue:
 <!-- snippet: examples/operations/output.txt#limit -->
 ```text
 $ workflow queues
-QUEUE  QUEUED  RUNNING  WAITING  FAILED  CHANGED  OLDEST DUE            PAUSED
-       1       0        1        0       0        2027-01-04T12:00:00Z  false
+QUEUE  QUEUED  DELAYED  RUNNING  WAITING  FAILED  CHANGED  OLDEST DUE            PAUSED
+       1       0        0        1        0       0        2027-01-04T12:00:00Z  false
 ```
 
 Runs that already hold a place keep it. `backend.MaxRuns(0)` lets nobody in, and [`backend.NoLimit`](https://pkg.go.dev/github.com/ubgo/workflow/engine/backend#pkg-variables) everybody. **The number stays** after a restart and after a deploy, also when the code says something else, until you set another one. Write down that you changed it.
@@ -238,12 +238,12 @@ dry run: 2 runs match, nothing changed
 $ workflow cancel --all --flow order --status waiting
 2 matched, 2 changed, 0 failed
 $ workflow queues
-QUEUE  QUEUED  RUNNING  WAITING  FAILED  CHANGED  OLDEST DUE  PAUSED
+QUEUE  QUEUED  DELAYED  RUNNING  WAITING  FAILED  CHANGED  OLDEST DUE  PAUSED
 ```
 
 A cancelled run is over. It gives nothing back: what it did stays done, and no later line of the flow runs, also none that would take something back. If something must be taken back, [undo the run](#undo-a-run-that-is-done) afterwards. A run that waits is cancelled at once. For one that a worker executes, cancel is a request: the ctx of its call ends, and the run ends when the call returns. Until then `workflow inspect` and the admin page name the call it waits for. A call that does not listen to its ctx keeps the run, and its key, so give calls a `Timeout` and pass the ctx on.
 
-`--all` needs at least one filter, and takes nothing back. Always look at the dry run.
+`--all` needs at least one filter, and takes nothing back. Always look at the dry run. The command asks for page after page until no matching run is left, so it also cancels ten thousand of them; with `--limit 100` it stops after that many and says that more may match. In Go, and over HTTP, one call takes one page: go on with `Next` as the query's `After` until it is empty.
 
 ## Undo a run that is done
 

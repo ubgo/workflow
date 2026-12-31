@@ -24,7 +24,7 @@ type unit struct {
 	flows  []*flowDef
 	byVar  map[types.Object]*flowDef      // package variables that hold a flow
 	funcs  map[types.Object]*ast.FuncDecl // functions and methods of the package
-	accept map[int]map[string]bool        // file line: the //workflowvet: marks that cover it
+	accept map[sourceLine]map[string]bool // file line: the //workflowvet: marks that cover it
 	report func(Finding)
 }
 
@@ -181,7 +181,7 @@ func (u *unit) idText(e ast.Expr) string {
 // index finds the package's flows, functions and accepted lines.
 func (u *unit) index() {
 	u.byVar, u.funcs = map[types.Object]*flowDef{}, map[types.Object]*ast.FuncDecl{}
-	u.accept = map[int]map[string]bool{}
+	u.accept = map[sourceLine]map[string]bool{}
 	for _, f := range u.files {
 		for _, g := range f.Comments {
 			for _, c := range g.List {
@@ -240,17 +240,14 @@ func (u *unit) index() {
 	}
 }
 
-// acceptKey is one line of one file.
-func acceptKey(file string, line int) int {
-	h := line
-	for _, c := range file {
-		h = h*31 + int(c)
-	}
-	return h
+// sourceLine is one line of one file.
+type sourceLine struct {
+	file string
+	line int
 }
 
 func (u *unit) mark(file string, line int, name string) {
-	k := acceptKey(file, line)
+	k := sourceLine{file, line}
 	if u.accept[k] == nil {
 		u.accept[k] = map[string]bool{}
 	}
@@ -260,7 +257,7 @@ func (u *unit) mark(file string, line int, name string) {
 // accepted reports whether the line of pos carries a mark.
 func (u *unit) accepted(pos token.Pos, name string) bool {
 	p := u.fset.Position(pos)
-	return u.accept[acceptKey(p.Filename, p.Line)][name]
+	return u.accept[sourceLine{p.Filename, p.Line}][name]
 }
 
 // define binds a variable to the flow its value makes, through the methods

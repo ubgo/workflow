@@ -116,8 +116,8 @@ RUN  FLOW  STATUS  PIN  ATTEMPT  DUE  ERROR
 $ workflow pause --flow order
 pause: flow order
 $ workflow queues
-QUEUE  QUEUED  RUNNING  WAITING  FAILED  CHANGED  OLDEST DUE            PAUSED
-       1       0        0        0       0        2027-01-04T11:00:00Z  false
+QUEUE  QUEUED  DELAYED  RUNNING  WAITING  FAILED  CHANGED  OLDEST DUE            PAUSED
+       1       0        0        0        0       0        2027-01-04T11:00:00Z  false
 # snippet:end
 # snippet:move
 $ workflow versions
@@ -137,20 +137,20 @@ $ workflow unpause --flow order
 unpause: flow order
 bank: took 5 EUR for order-3
 $ workflow queues
-QUEUE  QUEUED  RUNNING  WAITING  FAILED  CHANGED  OLDEST DUE  PAUSED
-       0       0        1        0       0        -           false
+QUEUE  QUEUED  DELAYED  RUNNING  WAITING  FAILED  CHANGED  OLDEST DUE  PAUSED
+       0       0        0        1        0       0        -           false
 # snippet:end
 == limit
 # snippet:limit
 $ workflow queues
-QUEUE  QUEUED  RUNNING  WAITING  FAILED  CHANGED  OLDEST DUE            PAUSED
-       1       0        1        0       0        2027-01-04T12:00:00Z  false
+QUEUE  QUEUED  DELAYED  RUNNING  WAITING  FAILED  CHANGED  OLDEST DUE            PAUSED
+       1       0        0        1        0       0        2027-01-04T12:00:00Z  false
 # snippet:end
 -- back to the hundred of the code
 bank: took 7 EUR for order-4
 $ workflow queues
-QUEUE  QUEUED  RUNNING  WAITING  FAILED  CHANGED  OLDEST DUE  PAUSED
-       0       0        2        0       0        -           false
+QUEUE  QUEUED  DELAYED  RUNNING  WAITING  FAILED  CHANGED  OLDEST DUE  PAUSED
+       0       0        0        2        0       0        -           false
 == cancel
 # snippet:cancel
 $ workflow cancel --all --flow order --status waiting --dry-run
@@ -158,7 +158,7 @@ dry run: 2 runs match, nothing changed
 $ workflow cancel --all --flow order --status waiting
 2 matched, 2 changed, 0 failed
 $ workflow queues
-QUEUE  QUEUED  RUNNING  WAITING  FAILED  CHANGED  OLDEST DUE  PAUSED
+QUEUE  QUEUED  DELAYED  RUNNING  WAITING  FAILED  CHANGED  OLDEST DUE  PAUSED
 # snippet:end
 # snippet:nodes
 $ workflow nodes

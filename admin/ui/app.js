@@ -395,12 +395,12 @@
 
   async function queuesView() {
     const st = await api('GET', '/queues');
-    const rows = st.queues.map((q) => [q.name || '(default)', String(q.queued), String(q.running), String(q.waiting), String(q.failed), String(q.changed),
+    const rows = st.queues.map((q) => [q.name || '(default)', String(q.queued), String(q.delayed), String(q.running), String(q.waiting), String(q.failed), String(q.changed),
       time(q.oldestDue), q.paused ? 'paused' : '',
       q.paused ? button('Resume', async () => { await api('POST', '/resume', pauseOf(q)); route(); }, { op: 'pause' })
         : button('Pause', async () => { await api('POST', '/pause', pauseOf(q)); route(); }, { op: 'pause', danger: true })]);
     put(main, el('h1', {}, 'Queues'),
-      table(['Queue', 'Queued', 'Running', 'Waiting', 'Failed', 'Changed', 'Oldest due', 'State', ''], rows),
+      table(['Queue', 'Queued', 'Delayed', 'Running', 'Waiting', 'Failed', 'Changed', 'Oldest due', 'State', ''], rows),
       st.truncated ? el('p', { class: 'muted small' }, 'Counted the first ' + st.scanned + ' live runs only.') : null);
   }
 
