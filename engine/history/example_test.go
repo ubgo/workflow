@@ -16,7 +16,8 @@ import (
 func ExampleRead() {
 	paid := workflow.NewSignal[int]("paid")
 	invoice := workflow.Define("invoice", func(ctx workflow.Ctx, buyer string) (int, error) {
-		if _, err := workflow.Run(ctx, "send", func(context.Context) (string, error) { return "sent to " + buyer, nil }); err != nil {
+		// It only reads. A mail with the invoice would be a Do that sends workflow.CallKey.
+		if _, err := workflow.Run(ctx, "price", func(context.Context) (int, error) { return 1999, nil }, workflow.ReadOnly()); err != nil {
 			return 0, err
 		}
 		return workflow.Wait(ctx, "payment", paid)
@@ -54,7 +55,7 @@ func ExampleRead() {
 	<-ended
 	// Output:
 	// invoice is waiting
-	// send#0 done
+	// price#0 done
 	// payment#0 waiting
 }
 

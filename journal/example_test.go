@@ -9,7 +9,8 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// order makes two saved calls.
+// order makes two saved calls. The charge is a Run to show what a reset then does
+// to it: do not copy that. A real one is a Do whose action sends workflow.CallKey.
 var order = workflow.Define("order", func(ctx workflow.Ctx, item string) (string, error) {
 	for _, id := range []string{"reserve", "charge"} {
 		if _, err := workflow.Run(ctx, id, func(context.Context) (string, error) {

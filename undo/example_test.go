@@ -18,27 +18,34 @@ func (Charge) Name() string { return "card.charge" }
 func (Charge) Keyed() bool  { return true }
 
 // Run returns the receipt of the bank.
-func (Charge) Run(_ context.Context, cents int) (string, error) {
-	fmt.Println("the bank takes", cents)
+func (Charge) Run(ctx context.Context, cents int) (string, error) {
+	key, _ := workflow.CallKey(ctx)
+	request(key, "the bank takes", cents)
 	return "receipt-7", nil
 }
 
 func (Charge) CanUndo() bool { return true }
 
-// Undo gets the input of the call and its saved result. A real one sends
-// workflow.CallKey(ctx) to the bank, since an undo may run twice.
-func (Charge) Undo(_ context.Context, cents int, receipt string) error {
-	fmt.Println("the bank gives back", cents, "of", receipt)
+// Undo gets the input of the call and its saved result. It may run twice, and
+// sends a key as Run does: an undo has a CallKey of its own.
+func (Charge) Undo(ctx context.Context, cents int, receipt string) error {
+	key, _ := workflow.CallKey(ctx)
+	request(key, "the bank gives back", cents, "of", receipt)
 	return nil
 }
+
+// request stands for a request to a provider, which does the work of a key once.
+func request(_ string, what ...any) { fmt.Println(what...) }
 
 // Mail sends a letter. Nothing takes a letter back.
 type Mail struct{}
 
 func (Mail) Name() string { return "mail.send" }
+func (Mail) Keyed() bool  { return true }
 
-func (Mail) Run(context.Context, int) (string, error) {
-	fmt.Println("the mail is sent")
+func (Mail) Run(ctx context.Context, _ int) (string, error) {
+	key, _ := workflow.CallKey(ctx)
+	request(key, "the mail is sent")
 	return "sent", nil
 }
 

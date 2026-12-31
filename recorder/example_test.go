@@ -12,10 +12,24 @@ import (
 	"github.com/ubgo/workflow/recorder"
 )
 
+// Charge takes the money for an order.
+type Charge struct{}
+
+func (Charge) Name() string { return "bank.charge" }
+func (Charge) Keyed() bool  { return true }
+
+func (Charge) Run(ctx context.Context, order string) (string, error) {
+	key, _ := workflow.CallKey(ctx)
+	return pay(key, order)
+}
+
+// pay stands for the bank's API, which takes the money once for each key.
+func pay(_, order string) (string, error) { return "paid " + order, nil }
+
 // An engine whose runs are copied to a history, and a look into it.
 func Example() {
 	pay := workflow.Define("pay", func(ctx workflow.Ctx, order string) (string, error) {
-		return workflow.Run(ctx, "charge", func(context.Context) (string, error) { return "paid " + order, nil })
+		return workflow.Do(ctx, "charge", Charge{}, order)
 	})
 
 	ctx, cancel := context.WithCancel(context.Background())

@@ -10,29 +10,48 @@ import (
 	"github.com/ubgo/workflow/clock"
 )
 
-// A flow is a Go function with a name. RunInline runs it here and now, with no
-// database and no worker: that is enough for a test, a script or a command.
+type Order struct {
+	ID    string
+	Cents int
+}
+
+// Charge takes the money for an order.
+type Charge struct{}
+
+func (Charge) Name() string { return "payments.charge" }
+func (Charge) Keyed() bool  { return true } // Run sends its CallKey
+
+// Run may be called again, after a crash or a failed try. The key is the same
+// each time, so the payment provider sees that it has done this already.
+func (Charge) Run(ctx context.Context, o Order) (string, error) {
+	key, _ := workflow.CallKey(ctx)
+	return pay(key, o.Cents)
+}
+
+// pay stands for the provider's API, which takes the money once for each key.
+func pay(_ string, cents int) (string, error) {
+	return fmt.Sprintf("paid %d cents", cents), nil
+}
+
+// A flow is a Go function with a name. What changes something outside, such as
+// a charge or a mail, is an action called with Do. What only reads can be a Run.
+// RunInline runs the flow here and now, with no database and no worker: that is
+// enough for a test, a script or a command.
 func Example() {
-	type Order struct {
-		ID    string
-		Cents int
-	}
-	ship := workflow.Define("order.ship", func(ctx workflow.Ctx, o Order) (string, error) {
-		payment, err := workflow.Run(ctx, "charge", func(context.Context) (string, error) {
-			return fmt.Sprintf("payment of %d cents", o.Cents), nil // call the payment provider here
-		})
+	buy := workflow.Define("order.buy", func(ctx workflow.Ctx, o Order) (string, error) {
+		payment, err := workflow.Do(ctx, "charge", Charge{}, o)
 		if err != nil {
 			return "", err
 		}
-		label, err := workflow.Run(ctx, "label", func(context.Context) (string, error) {
-			return "label for " + o.ID, nil // and the courier here
+		day, err := workflow.Run(ctx, "delivery", func(context.Context) (string, error) {
+			return "friday", nil // look into the courier's timetable here
 		})
-		return payment + ", " + label, err
+		return payment + ", comes on " + day, err
 	})
 
-	result, err := workflow.RunInline(context.Background(), ship, Order{ID: "order-42", Cents: 1999})
+	result, err := workflow.RunInline(context.Background(), buy, Order{ID: "order-42", Cents: 1999})
 	fmt.Println(result, err)
-	// Output: payment of 1999 cents, label for order-42 <nil>
+	// Output: paid 1999 cents, comes on friday <nil>
 }
 
 // A flow stops until a person decides. On an engine the answer comes from Send,
@@ -43,7 +62,7 @@ func ExampleWait() {
 		OK bool
 	}
 	decided := workflow.NewSignal[Decision]("decided")
-	refund := workflow.Define("refund", func(ctx workflow.Ctx, cents int) (string, error) {
+	refund := workflow.Define("refund.decide", func(ctx workflow.Ctx, cents int) (string, error) {
 		d, err := workflow.Wait(ctx, "manager", decided, workflow.Timeout(72*time.Hour))
 		switch {
 		case errors.Is(err, workflow.ErrTimeout):
@@ -53,7 +72,7 @@ func ExampleWait() {
 		case !d.OK:
 			return "refused by " + d.By, nil
 		}
-		return fmt.Sprintf("%d cents given back, approved by %s", cents, d.By), nil
+		return fmt.Sprintf("a refund of %d cents, approved by %s", cents, d.By), nil
 	}, workflow.Accepts(decided))
 
 	answer := func(_ context.Context, w workflow.Waiting) ([]byte, error) {
@@ -64,7 +83,7 @@ func ExampleWait() {
 	fmt.Println(result, err)
 	// Output:
 	// waits for: decided
-	// 500 cents given back, approved by alice <nil>
+	// a refund of 500 cents, approved by alice <nil>
 }
 
 // A call that fails is tried again, each time after a longer pause. The fake

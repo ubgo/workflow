@@ -58,13 +58,13 @@ func ExampleReplay() {
 		return err
 	}
 	old := workflow.Define("order", func(ctx workflow.Ctx, item string) (string, error) {
-		return "sold", call(ctx, "charge")
+		return "sold", call(ctx, "price")
 	})
 	changed := workflow.Define("order", func(ctx workflow.Ctx, item string) (string, error) {
-		if err := call(ctx, "charge"); err != nil {
+		if err := call(ctx, "price"); err != nil {
 			return "", err
 		}
-		return "sold", call(ctx, "receipt")
+		return "sold", call(ctx, "discount")
 	})
 
 	store := journal.NewMemoryJournal()
@@ -83,5 +83,5 @@ func ExampleReplay() {
 	}
 	// Output:
 	// 0
-	// order v1: the history of order-7: the done run made no call receipt#0 (run), which the code now makes: a change to the calls of a version needs a new version
+	// order v1: the history of order-7: the done run made no call discount#0 (run), which the code now makes: a change to the calls of a version needs a new version
 }

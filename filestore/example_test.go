@@ -13,7 +13,9 @@ import (
 
 var approved = workflow.NewSignal[bool]("approved")
 
-// deploy builds a version, waits until a person says yes, and releases it.
+// deploy builds a version and waits until a person says yes. A second build of a
+// version does no harm, so it is a Run. The release itself would be a Do, whose
+// action sends workflow.CallKey.
 var deploy = workflow.Define("deploy", func(ctx workflow.Ctx, version string) (string, error) {
 	image, err := workflow.Run(ctx, "build", func(context.Context) (string, error) {
 		fmt.Println("building", version)
