@@ -223,7 +223,7 @@ func (b *Backend) ListSchedules(ctx context.Context) ([]backend.ScheduleRow, err
 }
 
 // FireDue implements backend.Scheduler: up to n schedules that are due by the
-// database's clock, none for an n of 0 or below. It changes none: Advance does. A
+// database's clock, those that are due longest first, none for an n of 0 or below. It changes none: Advance does. A
 // row it cannot read stays as it is and is logged, and the next ones are read in
 // its place.
 func (b *Backend) FireDue(ctx context.Context, n int) ([]backend.ScheduleRow, error) {
@@ -236,15 +236,16 @@ func (b *Backend) FireDue(ctx context.Context, n int) ([]backend.ScheduleRow, er
 	}
 	q := "SELECT " + schedCols + `
 		FROM {schedules}
-		WHERE paused = 0 AND next_at > 0 AND next_at <= ? AND (flow, name) > (?, ?)
-		ORDER BY flow, name
+		WHERE paused = 0 AND next_at > 0 AND next_at <= ? AND (next_at, flow, name) > (?, ?, ?)
+		ORDER BY next_at, flow, name
 		LIMIT ?`
 	var (
 		out        []backend.ScheduleRow
-		flow, name string // the last row that was read
+		at         int64 // of the last row that was read, as flow and name
+		flow, name string
 	)
 	for {
-		p, err := b.schedules(ctx, q, nanos(now), flow, name, n-len(out))
+		p, err := b.schedules(ctx, q, nanos(now), at, flow, name, n-len(out))
 		if err != nil {
 			return nil, err
 		}
@@ -256,7 +257,7 @@ func (b *Backend) FireDue(ctx context.Context, n int) ([]backend.ScheduleRow, er
 		if len(p.unread) == 0 {
 			return out, nil
 		}
-		flow, name = p.last.Flow, p.last.Name
+		at, flow, name = p.lastAt, p.last.Flow, p.last.Name
 	}
 }
 
@@ -265,6 +266,7 @@ type schedPage struct {
 	rows   []backend.ScheduleRow
 	unread []unreadSched
 	last   workflow.ScheduleDef // the last row's flow and name, read or not
+	lastAt int64                // its next_at
 }
 
 // unreadSched is a schedule whose def cannot be read.
@@ -295,7 +297,7 @@ func (b *Backend) schedules(ctx context.Context, q string, args ...any) (p sched
 		if err != nil {
 			return err
 		}
-		p.last = r.Def
+		p.last, p.lastAt = r.Def, nanos(r.Next)
 		if r.Def, err = decodeDef(def); err != nil {
 			p.unread = append(p.unread, unreadSched{flow: p.last.Flow, name: p.last.Name, err: err})
 			return nil // the others are read

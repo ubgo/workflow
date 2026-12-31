@@ -25,6 +25,7 @@ var scheduleCases = []testCase{
 	{"schedules/a-change-during-a-tick-counts", schedulesChangedDuringTick},
 	{"schedules/firedue-skips-paused-and-not-due", schedulesFireDue},
 	{"schedules/firedue-up-to-n", schedulesUpTo},
+	{"schedules/firedue-longest-due-first", schedulesOldestFirst},
 	{"schedules/delete", schedulesDelete},
 }
 
@@ -398,4 +399,21 @@ func schedulesDelete(t *testing.T, h Harness) {
 		t.Fatalf("after the delete FireDue returns %v, %v; want kept", names(due), err)
 	}
 	f.wantErr("delete of a schedule that is gone", sc.DeleteSchedule(f.ctx, "sf", "gone"), journal.ErrNotFound)
+}
+
+// schedulesOldestFirst: FireDue gives the schedules that are due longest first, so one
+// with a late name waits no longer than the others when more are due than it may give.
+func schedulesOldestFirst(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	sc := f.scheduler()
+	now := f.now()
+	for n, since := range map[string]time.Duration{"c": time.Hour, "d": time.Minute, "b": time.Minute, "a": time.Second} {
+		f.noErr("put schedule", sc.PutSchedule(f.ctx, namedSched(n, now.Add(-since)), false))
+	}
+	for n := 1; n <= 4; n++ {
+		got, err := sc.FireDue(f.ctx, n)
+		if want := []string{"c", "b", "d", "a"}[:n]; err != nil || !slices.Equal(names(got), want) {
+			t.Fatalf("FireDue(%d): %v, %v; want %v", n, names(got), err, want)
+		}
+	}
 }

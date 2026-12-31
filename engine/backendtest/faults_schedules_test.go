@@ -2,6 +2,8 @@ package backendtest_test
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -58,6 +60,13 @@ var scheduleFaults = []fault{
 	{"SetSchedulePaused writes nothing", []string{"schedules/firedue-skips-paused-and-not-due"}, always(on{nothing: "SetSchedulePaused"})},
 	{"FireDue returns every schedule", []string{"schedules/firedue-skips-paused-and-not-due"}, func(b *memory.Backend) on {
 		return on{fire: func(ctx context.Context, _ int) ([]backend.ScheduleRow, error) { return b.ListSchedules(ctx) }}
+	}},
+	{"FireDue goes by the names", []string{"schedules/firedue-longest-due-first"}, func(b *memory.Backend) on {
+		return on{fire: func(ctx context.Context, n int) ([]backend.ScheduleRow, error) {
+			got, err := b.FireDue(ctx, 1000)
+			slices.SortFunc(got, func(x, y backend.ScheduleRow) int { return strings.Compare(x.Def.Name, y.Def.Name) })
+			return got[:min(len(got), n)], err
+		}}
 	}},
 	{"FireDue has no bound", []string{"schedules/firedue-up-to-n"}, func(b *memory.Backend) on {
 		return on{fire: func(ctx context.Context, _ int) ([]backend.ScheduleRow, error) { return b.FireDue(ctx, 1000) }}

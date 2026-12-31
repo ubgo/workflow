@@ -177,6 +177,7 @@ func (b *Backend) leaseRun(x *sqlTx, id workflow.RunID, req backend.ClaimRequest
 		return backend.Claimed{}, false, nil
 	}
 	if err := x.parentReads(st); errors.As(err, &bad) {
+		x.forget(id)
 		return backend.Claimed{}, false, b.passOver(x, &unreadableError{run: id, err: bad}, now)
 	} else if err != nil {
 		return backend.Claimed{}, false, err
@@ -279,7 +280,8 @@ func (e *unreadableError) As(target any) bool {
 // passOver moves the claim time of a row it cannot read passOverFor past now, and
 // logs it: the row stays in the queue, and the claims behind it go on. It also takes
 // the run off the limit key it waited for or was offered. Nothing else is written,
-// since nothing else was read: x does not track the row, so no save touches it.
+// since the row, or one it needs, cannot be read. x must not track the run (forget): its
+// save would write the old claim time again.
 func (b *Backend) passOver(x *sqlTx, bad *unreadableError, now time.Time) error {
 	s := b.s
 	var key, woken sql.NullString

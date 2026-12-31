@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/ubgo/workflow/journal"
 )
@@ -206,4 +207,11 @@ func (x *sqlTx) track(id journal.RunID, st *journal.RunState, m *rowMeta) {
 	x.runs[id], x.rows[id] = st, m
 	x.order = append(x.order, id)
 	x.locks.follow(id, st)
+}
+
+// forget lets go of a run that was read, so no save writes it. Its row stays locked.
+func (x *sqlTx) forget(id journal.RunID) {
+	delete(x.runs, id)
+	delete(x.rows, id)
+	x.order = slices.DeleteFunc(x.order, func(o journal.RunID) bool { return o == id })
 }

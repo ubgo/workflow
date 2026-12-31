@@ -3,6 +3,7 @@ package sqlstore
 import (
 	"context"
 	"errors"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -21,6 +22,20 @@ func TestAnUnreadRowIsLoggedOnceInAWhile(t *testing.T) {
 		if got := u.due(c.row, now.Add(c.after)); got != c.want {
 			t.Errorf("%v after %v: logged %v, want %v", c.row, c.after, got, c.want)
 		}
+	}
+}
+
+// TestUnreadRowsAreForgotten: a program that runs for months meets many bad rows, and
+// notes only those of the last minutes.
+func TestUnreadRowsAreForgotten(t *testing.T) {
+	var u unreadRows
+	now := time.Date(2026, 12, 31, 9, 0, 0, 0, time.UTC)
+	for i := range 100 * unreadSweep {
+		u.due([2]string{"flow=f", "schedule=" + strconv.Itoa(i)}, now)
+		now = now.Add(unreadEvery / 100)
+	}
+	if n := len(u.last); n > 2*unreadSweep {
+		t.Errorf("%d rows are noted, and 100 were met in the time that counts", n)
 	}
 }
 

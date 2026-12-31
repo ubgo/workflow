@@ -66,12 +66,11 @@ func (b *Backend) DeleteSchedule(_ context.Context, flow, name string) error {
 func (b *Backend) ListSchedules(context.Context) ([]backend.ScheduleRow, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.schedules(func(*backend.ScheduleRow) bool { return true }, -1), nil
+	return b.schedules(func(*backend.ScheduleRow) bool { return true }), nil
 }
 
-// schedules are the first n schedules that keep takes, by flow and name; a
-// negative n: all.
-func (b *Backend) schedules(keep func(*backend.ScheduleRow) bool, n int) []backend.ScheduleRow {
+// schedules are the schedules that keep takes, by flow and name.
+func (b *Backend) schedules(keep func(*backend.ScheduleRow) bool) []backend.ScheduleRow {
 	var out []backend.ScheduleRow
 	for _, r := range b.sched {
 		if keep(r) {
@@ -81,20 +80,19 @@ func (b *Backend) schedules(keep func(*backend.ScheduleRow) bool, n int) []backe
 	slices.SortFunc(out, func(x, y backend.ScheduleRow) int {
 		return cmp.Or(cmp.Compare(x.Def.Flow, y.Def.Flow), cmp.Compare(x.Def.Name, y.Def.Name))
 	})
-	if n >= 0 && len(out) > n {
-		out = out[:n]
-	}
 	return out
 }
 
 // FireDue implements backend.Scheduler: up to n schedules that are due and not
-// paused. It moves none: Advance does.
+// paused, those that are due longest first. It moves none: Advance does.
 func (b *Backend) FireDue(_ context.Context, n int) ([]backend.ScheduleRow, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	now := b.clock.Now()
 	due := func(r *backend.ScheduleRow) bool { return !r.Paused && !r.Next.IsZero() && !r.Next.After(now) }
-	return b.schedules(due, backend.UpTo(n)), nil
+	out := b.schedules(due)
+	slices.SortStableFunc(out, func(x, y backend.ScheduleRow) int { return x.Next.Compare(y.Next) })
+	return out[:min(len(out), backend.UpTo(n))], nil
 }
 
 // Advance implements backend.Scheduler: it moves a schedule's next fire time from
