@@ -613,7 +613,7 @@ func TestARequestInACallKeepsItsID(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	sum := sha256.Sum256([]byte(key + "\x00cart\x00cart-1\x00add\x003"))
+	sum := sha256.Sum256([]byte(key + "\x00cart\x00cart-1\x00\x00add\x003"))
 	id := hex.EncodeToString(sum[:16])
 	if len(seen) != 1 || !seen["update-"+id] {
 		t.Errorf("delivered as %v, want update-%s", seen, id)
@@ -624,6 +624,40 @@ func TestARequestInACallKeepsItsID(t *testing.T) {
 	}
 	if !slices.ContainsFunc(v.Records, func(r journal.Record) bool { return r.Kind == journal.KindRun && r.ID == "reply-"+id }) {
 		t.Errorf("no reply-%s in %+v", id, v.Records)
+	}
+}
+
+// noting is endsMeanwhile that keeps the delivery ids it was given.
+type noting struct {
+	endsMeanwhile
+	ids *[]string
+}
+
+func (n noting) Deliver(ctx context.Context, to workflow.RunRef, d workflow.Delivery) error {
+	*n.ids = append(*n.ids, d.ID)
+	return n.endsMeanwhile.Deliver(ctx, to, d)
+}
+
+// Equal questions of one call to two runs are two requests, also when the runs are named
+// by their keys. A ref with an id names one run, whatever its key says.
+func TestRequestsInACallToTwoRunsHaveTwoIDs(t *testing.T) {
+	refs := []workflow.RunRef{{Flow: "cart", Key: "a"}, {Flow: "cart", Key: "b"}, {Flow: "cart", ID: "a"}, {Flow: "cart", Key: "a"}, {Flow: "cart", ID: "a", Key: "b"}}
+	var ids []string
+	caller := workflow.Define("caller", func(ctx workflow.Ctx, _ int) (int, error) {
+		return workflow.Run(ctx, "ask", func(ctx context.Context) (int, error) {
+			for _, to := range refs {
+				if _, err := update.Ask[int, int](ctx, noting{ids: &ids}, to, add, 3); !errors.Is(err, update.ErrNoReply) {
+					return 0, err
+				}
+			}
+			return len(refs), nil
+		})
+	})
+	if n, err := workflow.RunInline(t.Context(), caller, 1, workflow.Store(newStore()), workflow.RunIDOf("caller-1")); err != nil || n != len(refs) {
+		t.Fatal(n, err)
+	}
+	if len(ids) != 5 || ids[0] == ids[1] || ids[0] == ids[2] || ids[1] == ids[2] || ids[3] != ids[0] || ids[4] != ids[2] {
+		t.Errorf("the requests to %v have the ids %v", refs, ids)
 	}
 }
 
