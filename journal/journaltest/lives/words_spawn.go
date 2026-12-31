@@ -150,7 +150,7 @@ func (m *wordLife) isSpawn(v journal.View, call string) bool {
 // startAgain is a reset through the store, as an operator of an engine makes it: RunInline has
 // no option to keep what is done.
 func (m *wordLife) startAgain(req journal.ResetRequest) error {
-	begun, err := m.st.Begin(bg, journal.BeginRequest{Run: m.id, Operator: true, Now: m.over.Now()})
+	begun, err := m.takeOrder()
 	if err != nil {
 		return err
 	}

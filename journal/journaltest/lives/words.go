@@ -162,6 +162,7 @@ type wordLife struct {
 	waiting    map[workflow.RunID]workflow.Flow[string, string] // the flows of the children that waited
 	flights    map[string]*flight                               // the refunds that a release may change while they are at work
 	process    *dyingStore                                      // the store of the process that runs the order, nil when it cannot die
+	isHeld     bool                                             // an operator died in a reset, and may hold the run still
 	unkeyed    map[string]int                                   // of each attempt that sent a refund without a key: the processes that had died
 	draws      map[string]drawn                                 // what each attempt has behind a call
 	behind     map[int]drawn                                    // by attempt: what it has, when the seed names it
@@ -304,6 +305,14 @@ func (m *wordLife) play(more ...workflow.InlineOption) error {
 			more = nil
 			continue
 		}
+		if m.waitForHold(err) {
+			continue
+		}
+		if m.began != "" { // the reset was saved
+			m.isHeld = false
+		} else if errors.Is(err, errDied) && len(more) > 0 {
+			m.isHeld = true
+		}
 		if !errors.Is(err, errDied) {
 			break
 		}
@@ -390,6 +399,29 @@ func (m *wordLife) live() {
 		}
 		m.settle()
 	}
+}
+
+// waitForHold lets the hold of an operator end whose process died before its reset was saved:
+// until then the store refuses the next one. It reports whether that was the error.
+func (m *wordLife) waitForHold(err error) bool {
+	if !m.isHeld || !errors.Is(err, journal.ErrLeaseLost) {
+		return false
+	}
+	m.isHeld = false
+	m.over.Pass(journal.OperatorLease)
+	m.say("the hold of an operator who died is over")
+	return true
+}
+
+// takeOrder takes the order for an operator.
+func (m *wordLife) takeOrder() (journal.Begun, error) {
+	req := journal.BeginRequest{Run: m.id, Operator: true, Now: m.over.Now()}
+	begun, err := m.st.Begin(bg, req)
+	if m.waitForHold(err) {
+		req.Now = m.over.Now()
+		return m.st.Begin(bg, req)
+	}
+	return begun, err
 }
 
 // holdError holds what the order says of itself when it fails.
