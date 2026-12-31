@@ -1,22 +1,38 @@
-// Package filestore keeps runs in a folder, for a laptop, a script or a CI
-// job: workflow.RunInline with a Store from here survives the process, and a
-// later RunInline with the same id continues the run.
+// Package filestore keeps runs in a folder on disk, with no server and no
+// database. It is for a program that runs on one machine and must not start
+// from zero after a crash: a command line tool, a script, a CI job.
 //
 //	store := filestore.Dir(".runs")
-//	out, err := workflow.RunInline(ctx, Deploy, in, workflow.Store(store), workflow.RunIDOf("deploy-42"))
+//	out, err := workflow.RunInline(ctx, deploy, in, workflow.Store(store), workflow.RunIDOf("deploy-42"))
 //
-// Each run is a folder with one JSON file per version of a record and one
-// index, run.json, that names the versions in use. A write adds the new
-// record files first and then replaces the index in one rename, so a crash
-// leaves the run as it was before the write or after it, never between. A
-// write that changes several runs (a parent and its children) first puts all
-// their new indexes in one file, .commit, which the next one to come finishes.
+// Run the program again with the same id and the same input, and the run goes
+// on: every call that finished returns its saved result, and is not made again.
+// A run that is done returns its saved output.
 //
-// One process runs a run at a time: a lock file per run is held from the
-// moment the run is taken until it is given back, and the system drops it when
-// the process dies. Any process may deliver a signal meanwhile. Nothing here
-// fires a timer: a run that sleeps goes on when somebody runs it again.
+// Nothing here works in the background. A run that sleeps or waits for a signal
+// goes on when somebody runs it again. For many runs, for several machines, or
+// for schedules, use the engine over a database (packages engine and sqlstore).
 //
-// The store needs the file locks of a Unix system (Linux, macOS, the BSDs). On
+// # What goes wrong
+//
+// One process at a time works on a run. A second one that asks for it gets
+// journal.ErrLeaseLost. The lock ends with the process, also when it is killed.
+// The same id with another input is refused with workflow.ErrKeyConflict: a
+// changed input is a new run, with a new id.
+//
+// A file that a person or a full disk damaged stops its own run only.
+// [Store.Runs] lists the others, and returns a [DamagedError] with the names of
+// the folders it could not read.
+//
+// The store needs the file locks of a Unix system, such as Linux or macOS. On
 // Windows it takes no run and saves none: both return an error.
+//
+// # What is in the folder
+//
+// Each run has a folder with a file run.json and one JSON file for each saved
+// call or signal. The new files are written first, and then one rename puts the
+// new run.json in place, so a crash leaves the run as it was before the write
+// or after it, never between. Every payload is plain JSON, unless the store has
+// another codec (journal.WithCodec and package codec). Nothing deletes old
+// runs.
 package filestore
