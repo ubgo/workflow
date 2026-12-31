@@ -76,16 +76,24 @@ func InteractSuite(t *testing.T, h Harness) {
 		}
 	}
 	t.Logf("%d rounds: %v", rounds, totals)
-	for _, k := range []string{"reset", "crash", "bad deploy", "deploy", "changed", "refund", "generation", "child reset", "refused reset", "next key", "item named", "inside a child", "from the refund", "refused forward", "new order, settled", "new order, accepted", "stopped child", "given back", "rotation", "timed out call", "resets in a row", "refund by order", "spawned refund"} {
+	for _, k := range interactStories {
 		if rounds > 1000 && totals[k] == 0 {
 			t.Errorf("no round had a %q, so nothing was proven about it", k)
 		}
 	}
 }
 
+// interactStories are what some story of a thousand must have come to.
+var interactStories = []string{
+	"reset", "crash", "bad deploy", "deploy", "changed", "refund", "generation", "child reset",
+	"refused reset", "next key", "item named", "inside a child", "from the refund", "refused forward",
+	"new order, settled", "new order, accepted", "stopped child", "given back", "rotation",
+	"timed out call", "resets in a row", "refund by order", "spawned refund",
+}
+
 // step is one line of a random flow.
 type step struct {
-	kind string // see bank.flow
+	kind string // a key of bankSteps
 	id   string
 }
 
@@ -125,8 +133,26 @@ type story struct {
 }
 
 func newStory(t *testing.T, h Harness, seed uint64) *story {
-	s := &story{T: t, r: rand.New(rand.NewPCG(seed, 1)), h: h, store: h.New(t), clock: clock.NewFake(epoch), count: map[string]int{}, name: "r"}
-	s.bank = &bank{r: rand.New(rand.NewPCG(seed, 2)), answers: map[string]string{}, asked: map[string]string{}, effects: map[string]string{}, undone: map[string]bool{}, extra: map[string]int{}, chaos: true, price: 100, hasty: s.r.IntN(2) == 0}
+	s := &story{
+		T:     t,
+		r:     rand.New(rand.NewPCG(seed, 1)),
+		h:     h,
+		store: h.New(t),
+		clock: clock.NewFake(epoch),
+		count: map[string]int{},
+		name:  "r",
+	}
+	s.bank = &bank{
+		r:       rand.New(rand.NewPCG(seed, 2)),
+		answers: map[string]string{},
+		asked:   map[string]string{},
+		effects: map[string]string{},
+		undone:  map[string]bool{},
+		extra:   map[string]int{},
+		chaos:   true,
+		price:   100,
+		hasty:   s.r.IntN(2) == 0,
+	}
 	s.bank.stop = s.stopChild
 	if s.r.IntN(2) == 0 {
 		s.vault = newVault(rand.New(rand.NewPCG(seed, 3)))
@@ -137,7 +163,10 @@ func newStory(t *testing.T, h Harness, seed uint64) *story {
 
 func (s *story) program() program {
 	p := program{rounds: 1 + s.r.IntN(3), carries: s.r.IntN(2) == 0, upgrades: s.r.IntN(4) == 0}
-	kinds := []string{"charge", "charge", "branches", "call", "deep", "wide", "again", "cards", "booked", "chit", "hold", "payouts", "spawn", "impatient", "hurry", "stoppable", "wait", "price"}
+	kinds := []string{
+		"charge", "charge", "branches", "call", "deep", "wide", "again", "cards", "booked", "chit", "hold",
+		"payouts", "spawn", "impatient", "hurry", "stoppable", "wait", "price",
+	}
 	if s.r.IntN(5) == 0 { // short: a rare refund, and what may fail after it
 		rare := []string{"cards", "hold", "again"}
 		p.steps = []step{{rare[s.r.IntN(len(rare))], "s0"}, {"charge", "s1"}, {"charge", "s2"}, {"charge", "s3"}}
@@ -194,7 +223,8 @@ func (s *story) run() {
 
 // act is one random event.
 func (s *story) act() {
-	switch n := s.r.IntN(27); {
+	n := s.r.IntN(27)
+	switch {
 	case n >= 26:
 		s.spawnedRefund()
 	case n >= 25:
@@ -283,7 +313,15 @@ func (s *story) drive(writes int) {
 	}
 	s.resets = 0
 	held := s.view(s.name).Status == journal.RunRunning // by a pass that died
-	_, err := workflow.RunInline(context.Background(), s.body(), interactState{}, workflow.Store(st), workflow.RunIDOf(workflow.RunID(s.name)), workflow.Clock(s.clock), workflow.Grace(2*time.Second))
+	_, err := workflow.RunInline(
+		context.Background(),
+		s.body(),
+		interactState{},
+		workflow.Store(st),
+		workflow.RunIDOf(workflow.RunID(s.name)),
+		workflow.Clock(s.clock),
+		workflow.Grace(2*time.Second),
+	)
 	var re *workflow.RunError
 	switch {
 	case err == nil:
@@ -436,7 +474,8 @@ func (s *story) spawnedRefund() {
 		return
 	}
 	v := s.view(string(run))
-	if !errors.Is(err, workflow.ErrMisuse) || !strings.Contains(err.Error(), "make each item a Call") || v.Status == journal.RunDone || len(v.Children) > 0 || len(v.Records) != 1 || s.bank.wasUndone(charged) {
+	refused := errors.Is(err, workflow.ErrMisuse) && strings.Contains(err.Error(), "make each item a Call")
+	if !refused || v.Status == journal.RunDone || len(v.Children) > 0 || len(v.Records) != 1 || s.bank.wasUndone(charged) {
 		s.die("a Spawn that undoes a charge: %v; the run is %s with %d records and %d children", err, v.Status, len(v.Records), len(v.Children))
 	}
 	s.note("spawned refund", "")
@@ -460,7 +499,14 @@ func (s *story) stranger() {
 	}
 	other := newVault(rand.New(rand.NewPCG(1, 1)))
 	other.foreign()
-	_, err := workflow.RunInline(context.Background(), s.body(), interactState{}, workflow.Store(journal.WithCodec(s.store, other)), workflow.RunIDOf(workflow.RunID(s.name)), workflow.Clock(s.clock))
+	_, err := workflow.RunInline(
+		context.Background(),
+		s.body(),
+		interactState{},
+		workflow.Store(journal.WithCodec(s.store, other)),
+		workflow.RunIDOf(workflow.RunID(s.name)),
+		workflow.Clock(s.clock),
+	)
 	var missing *journal.MissingKeyError
 	if errors.Is(err, journal.ErrLeaseLost) { // left running by a crash
 		return

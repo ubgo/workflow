@@ -49,13 +49,16 @@ func TestALongComputationIsNamed(t *testing.T) {
 	run := func(grace time.Duration, answer func(context.Context, workflow.Waiting) ([]byte, error)) (string, error) {
 		return workflow.RunInline(bg, fl, "x", workflow.Store(st), workflow.RunIDOf("r"), workflow.Grace(grace), workflow.Answers(answer))
 	}
-	if _, err := run(time.Second, func(context.Context, workflow.Waiting) ([]byte, error) { return nil, workflow.ErrWaiting }); !errors.Is(err, workflow.ErrWaiting) {
+	if _, err := run(time.Second, func(context.Context, workflow.Waiting) ([]byte, error) {
+		return nil, workflow.ErrWaiting
+	}); !errors.Is(err, workflow.ErrWaiting) {
 		t.Fatal(err)
 	}
 	computes = true
 	yes := func(context.Context, workflow.Waiting) ([]byte, error) { return []byte(`"y"`), nil }
 	_, err := run(30*time.Millisecond, yes)
-	if !errors.Is(err, workflow.ErrChanged) || !strings.Contains(err.Error(), "a2#0 was not reached") || !strings.Contains(err.Error(), "raise the grace and run it again, and for later runs put the long computation inside a Run, in a new version") {
+	if !errors.Is(err, workflow.ErrChanged) || !strings.Contains(err.Error(), "a2#0 was not reached") ||
+		!strings.Contains(err.Error(), "raise the grace and run it again, and for later runs put the long computation inside a Run, in a new version") {
 		t.Fatalf("%v", err)
 	}
 	close(computed) // only now: it took longer than the grace
@@ -134,7 +137,9 @@ func TestACallIsWaitedForPastTheCallersDeadline(t *testing.T) {
 // A backoff is not waited for when the run's Timeout comes first.
 func TestATimeoutThatComesBeforeTheNextTry(t *testing.T) {
 	fl := workflow.Define("f", func(ctx workflow.Ctx, _ int) (int, error) {
-		return workflow.Run(ctx, "a", func(context.Context) (int, error) { return 0, errors.New("x") }, workflow.Retry(workflow.RetryPolicy{Attempts: 9, Initial: 10 * time.Second}))
+		return workflow.Run(ctx, "a", func(context.Context) (int, error) {
+			return 0, errors.New("x")
+		}, workflow.Retry(workflow.RetryPolicy{Attempts: 9, Initial: 10 * time.Second}))
 	}, workflow.Timeout(50*time.Millisecond))
 	_, err := workflow.RunInline(bg, fl, 1, workflow.Store(journal.NewMemoryJournal()), workflow.RunIDOf("r"))
 	if errors.Is(err, workflow.ErrWaiting) {
@@ -221,11 +226,16 @@ func TestADetachedCallInFlightRunsToItsEnd(t *testing.T) {
 		fl := workflow.Define("p", func(ctx workflow.Ctx, _ int) (int, error) {
 			// A call beside it with the same Timeout, begun first, is cut when that has passed.
 			workflow.Go(ctx, func(ctx workflow.Ctx) (int, error) {
-				return workflow.Run(ctx, "beside", func(c context.Context) (int, error) { <-c.Done(); close(late); return 0, c.Err() }, workflow.Timeout(50*time.Millisecond))
+				return workflow.Run(ctx, "beside", func(c context.Context) (int, error) {
+					<-c.Done()
+					close(late)
+					return 0, c.Err()
+				}, workflow.Timeout(50*time.Millisecond))
 			})
 			return workflow.Call(ctx, "c", child, 1, callOpts...)
 		}, flowOpts...)
-		if _, err := workflow.RunInline(bg, fl, 1, workflow.Store(st), workflow.RunIDOf("p")); !own && !errors.Is(err, workflow.ErrTimeout) || !finished { // a body that made all its calls ends done, even past the run's own deadline
+		// A body that made all its calls ends done, even past the run's own deadline.
+		if _, err := workflow.RunInline(bg, fl, 1, workflow.Store(st), workflow.RunIDOf("p")); !own && !errors.Is(err, workflow.ErrTimeout) || !finished {
 			t.Errorf("own %v: the detached child's call finished: %v; the parent: %v", own, finished, err)
 		}
 		v, _ := st.View(bg, "p")

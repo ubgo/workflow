@@ -75,7 +75,9 @@ func TestCallErrorIsTheSameOnEveryPass(t *testing.T) {
 		c := fail("c", unregistered)
 		var q *quotaError
 		var ce *workflow.CallError
-		seen = append(seen, fmt.Sprintf("%v|%v %v|%v %v %v|%v %v|%v", a, errors.Is(a, errDeclined), workflow.IsPermanent(a), b, errors.As(b, &q) && q.Left == 3, errors.Is(b, errDeclined),
+		seen = append(seen, fmt.Sprintf("%v|%v %v|%v %v %v|%v %v|%v",
+			a, errors.Is(a, errDeclined), workflow.IsPermanent(a),
+			b, errors.As(b, &q) && q.Left == 3, errors.Is(b, errDeclined),
 			c, errors.Is(c, unregistered), errors.As(c, &ce) && ce.Code() == ""))
 		if err := workflow.Sleep(ctx, "z", 0); err != nil {
 			return 0, err
@@ -83,7 +85,8 @@ func TestCallErrorIsTheSameOnEveryPass(t *testing.T) {
 		return 0, a
 	})
 	_, err := workflow.RunInline(bg, fl, 0, workflow.WithErrors(codes))
-	if len(seen) < 1 || seen[len(seen)-1] != seen[0] || seen[0] != "a#0: charge: card declined|true true|b#0: call: quota: 3 left true false|c#0: unregistered false|true" {
+	if len(seen) < 1 || seen[len(seen)-1] != seen[0] ||
+		seen[0] != "a#0: charge: card declined|true true|b#0: call: quota: 3 left true false|c#0: unregistered false|true" {
 		t.Fatalf("%q", seen)
 	}
 	if !errors.Is(err, errDeclined) || !workflow.IsPermanent(err) {
@@ -123,7 +126,8 @@ func TestPermanent(t *testing.T) {
 	if workflow.Permanent(nil) != nil || workflow.IsPermanent(nil) || workflow.IsPermanent(errDeclined) {
 		t.Fatal("permanent without a mark")
 	}
-	if !workflow.IsPermanent(fmt.Errorf("x: %w", workflow.Permanent(errDeclined))) || !workflow.IsPermanent(selfPermanent{}) || !errors.Is(workflow.Permanent(errDeclined), errDeclined) {
+	if !workflow.IsPermanent(fmt.Errorf("x: %w", workflow.Permanent(errDeclined))) || !workflow.IsPermanent(selfPermanent{}) ||
+		!errors.Is(workflow.Permanent(errDeclined), errDeclined) {
 		t.Fatal("a mark was lost")
 	}
 }
@@ -444,7 +448,13 @@ func TestChildFailureFieldsMatch(t *testing.T) {
 // An abandoned call's code and key are fields too.
 func TestAbandonedFields(t *testing.T) {
 	h := newHost()
-	h.outcome = workflow.Outcome{Status: workflow.StatusFailed, Error: "charge#0: abandoned", Code: "abandoned+permanent", Call: "charge#0", Codes: workflow.NewErrorCodes()}
+	h.outcome = workflow.Outcome{
+		Status: workflow.StatusFailed,
+		Error:  "charge#0: abandoned",
+		Code:   "abandoned+permanent",
+		Call:   "charge#0",
+		Codes:  workflow.NewErrorCodes(),
+	}
 	_, err := order.Attach(h, order.Key("k")).Result(bg)
 	var re *workflow.RunError
 	if !errors.As(err, &re) || re.Call != "charge#0" || re.Code != "abandoned+permanent" || !re.FromCall() {

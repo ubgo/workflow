@@ -298,7 +298,11 @@ func cancelOfADoneRunChangesNothing(s *suite) {
 	was := s.view("r")
 	b, err := s.store.Begin(context.Background(), journal.BeginRequest{Run: "r", Operator: true, Now: s.clock.Now()})
 	if err == nil {
-		if _, err := s.store.Settle(context.Background(), b.Lease, journal.Settlement{Run: "r", Status: journal.RunCancelled, Now: s.clock.Now()}); !errors.Is(err, workflow.ErrRunEnded) {
+		if _, err := s.store.Settle(context.Background(), b.Lease, journal.Settlement{
+			Run:    "r",
+			Status: journal.RunCancelled,
+			Now:    s.clock.Now(),
+		}); !errors.Is(err, workflow.ErrRunEnded) {
 			s.Errorf("the cancel: %v", err)
 		}
 	}
@@ -366,7 +370,9 @@ func undecodableResultNamesItsWriter(s *suite) {
 
 func childPinnedToAnotherVersion(s *suite) {
 	kid := func(v int) workflow.Flow[string, string] {
-		return workflow.Define("kid", func(ctx workflow.Ctx, in string) (string, error) { return workflow.Wait(ctx, "w", approve) }, workflow.Accepts(approve), workflow.Version(v))
+		return workflow.Define("kid", func(ctx workflow.Ctx, in string) (string, error) {
+			return workflow.Wait(ctx, "w", approve)
+		}, workflow.Accepts(approve), workflow.Version(v))
 	}
 	top := func(v int) workflow.Flow[string, string] {
 		return workflow.Define("top", func(ctx workflow.Ctx, in string) (string, error) { return workflow.Call(ctx, "kid", kid(v), in) })

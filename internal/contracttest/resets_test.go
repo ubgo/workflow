@@ -94,7 +94,8 @@ func TestAResetOfARunThatCannotBeReset(t *testing.T) {
 		cancelled(st, "order-42")
 		asked := s.asked
 		for _, key := range []string{"courier#0", "charge#0", "nobody#0"} {
-			if _, err := s.run(st, workflow.ResetFrom(key)); !errors.Is(err, workflow.ErrRunEnded) || strings.Contains(err.Error(), "ResetFrom") || strings.Contains(err.Error(), "NextKey") {
+			if _, err := s.run(st, workflow.ResetFrom(key)); !errors.Is(err, workflow.ErrRunEnded) || strings.Contains(err.Error(), "ResetFrom") ||
+				strings.Contains(err.Error(), "NextKey") {
 				t.Errorf("from %s: %v", key, err)
 			}
 		}
@@ -155,11 +156,14 @@ func TestAChangedJobNamesTheWayOn(t *testing.T) {
 	step := func(ctx workflow.Ctx) (string, error) {
 		return workflow.Run(ctx, "a", func(context.Context) (string, error) { ran++; return "ok", nil })
 	}
-	if _, err := workflow.RunInline(bg, workflow.Define("f", func(ctx workflow.Ctx, _ strict) (string, error) { return step(ctx) }), strict{N: 1}, opts...); !errors.Is(err, workflow.ErrChanged) || ran != 0 {
+	if _, err := workflow.RunInline(bg, workflow.Define("f", func(ctx workflow.Ctx, _ strict) (string, error) {
+		return step(ctx)
+	}), strict{N: 1}, opts...); !errors.Is(err, workflow.ErrChanged) || ran != 0 {
 		t.Fatal(err, ran)
 	}
 	fixed := workflow.Define("f", func(ctx workflow.Ctx, _ mild) (string, error) { return step(ctx) })
-	if _, err := workflow.RunInline(bg, fixed, mild{N: 1}, opts...); !errors.Is(err, workflow.ErrMisuse) || !strings.Contains(err.Error(), `reset it from "~body"`) || ran != 0 {
+	if _, err := workflow.RunInline(bg, fixed, mild{N: 1}, opts...); !errors.Is(err, workflow.ErrMisuse) ||
+		!strings.Contains(err.Error(), `reset it from "~body"`) || ran != 0 {
 		t.Fatalf("%v, ran %d times", err, ran)
 	}
 	if out, err := workflow.RunInline(bg, fixed, mild{N: 1}, append(opts, workflow.ResetFrom("~body"))...); out != "ok" || err != nil || ran != 1 {
@@ -259,7 +263,9 @@ func TestThePlanOfAResetThatDropsSignals(t *testing.T) {
 	st := journal.NewMemoryJournal()
 	ok := workflow.NewSignal[int]("ok")
 	fl := workflow.Define("p", func(ctx workflow.Ctx, _ int) (int, error) { return workflow.Wait(ctx, "w", ok) }, workflow.Accepts(ok))
-	_, _ = workflow.RunInline(bg, fl, 1, workflow.Store(st), workflow.RunIDOf("r"), workflow.Answers(func(context.Context, workflow.Waiting) ([]byte, error) { return []byte("1"), nil }))
+	_, _ = workflow.RunInline(bg, fl, 1, workflow.Store(st), workflow.RunIDOf("r"), workflow.Answers(func(context.Context, workflow.Waiting) ([]byte, error) {
+		return []byte("1"), nil
+	}))
 	v, _ := st.View(bg, "r")
 	p, err := journal.PlanReset(v, journal.ResetRequest{From: "w#0", DropSignals: true}, nil)
 	if err != nil || p.Again[0].Signal != "" {

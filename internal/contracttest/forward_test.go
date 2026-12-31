@@ -136,7 +136,8 @@ func TestForwardInlineRefusalWithADetachedRunBelowTheRefund(t *testing.T) {
 	z.script("refund", "lost", "lost", "lost", "lost", "lost", "lost")
 	_, _ = z.inline(order)
 	_, err := z.inline(order, workflow.ResetFrom("courier#0"))
-	if s := fmt.Sprint(err); !errors.Is(err, workflow.ErrMisuse) || !strings.Contains(s, "which still gives something back: back#0/mail") || !strings.Contains(s, "with a new RunIDOf") {
+	if s := fmt.Sprint(err); !errors.Is(err, workflow.ErrMisuse) || !strings.Contains(s, "which still gives something back: back#0/mail") ||
+		!strings.Contains(s, "with a new RunIDOf") {
 		t.Fatalf("the refusal does not say what still runs, or how to go on: %v", err)
 	}
 	if _, err := workflow.RunInline(bg, order, "1", workflow.Store(z.st), workflow.RunIDOf("o2")); err != nil {

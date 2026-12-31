@@ -273,7 +273,12 @@ func unknownRefundIsMadeAgainAlone(s *suite) {
 	s.equal("the plan, and its list", fmt.Sprint(len(plan.Again), len(plan.Effects), err), "1 2 <nil>")
 	s.mustReset("o", journal.ResetRequest{From: "refund#0"})
 	for _, from := range []string{"courier#0", "charge#0", journal.FromStart} { // before anything ran: only the history holds it
-		s.forward("o", journal.ResetRequest{From: from}, "refund#0 of attempt 1 may have given back charge#0", "let the run go on: it stops unless its path makes refund#0 again")
+		s.forward(
+			"o",
+			journal.ResetRequest{From: from},
+			"refund#0 of attempt 1 may have given back charge#0",
+			"let the run go on: it stops unless its path makes refund#0 again",
+		)
 	}
 	stops(s, s.order(), "o", "7", workflow.StatusFailed)
 	s.equal("refunds", s.keys("refund 7"), "1 effects, one key")
@@ -549,7 +554,9 @@ func resetByAnotherVersionChangesNothing(s *suite) {
 // unkeyedRefundCases lose the answer of a refund that has no key.
 func unkeyedRefundCases() (cases []suiteCase) {
 	for _, how := range slices.Sorted(maps.Keys(unkeyedRefunds)) {
-		cases = append(cases, suiteCase{"a refund without a key that nobody knows about is not sent again: " + how, func(s *suite) { unkeyedRefundIsNotSentAgain(s, how) }})
+		cases = append(cases, suiteCase{"a refund without a key that nobody knows about is not sent again: " + how, func(s *suite) {
+			unkeyedRefundIsNotSentAgain(s, how)
+		}})
 	}
 	return cases
 }
@@ -571,7 +578,9 @@ func unkeyedRefundIsNotSentAgain(s *suite, how string) {
 // time, 85 the next.
 func rereadRefundCases() (cases []suiteCase) {
 	for _, how := range slices.Sorted(maps.Keys(rereadRefunds)) {
-		cases = append(cases, suiteCase{"a second refund with another amount is never sent beside one nobody knows about: " + how, func(s *suite) { secondAmountIsNeverSent(s, how) }})
+		cases = append(cases, suiteCase{"a second refund with another amount is never sent beside one nobody knows about: " + how, func(s *suite) {
+			secondAmountIsNeverSent(s, how)
+		}})
 	}
 	return cases
 }

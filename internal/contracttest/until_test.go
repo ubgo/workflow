@@ -101,7 +101,8 @@ func TestNoTryStartsPastUntil(t *testing.T) {
 						}
 						return
 					}
-					if err == nil || !strings.Contains(err.Error(), stop.says) || workflow.IsPermanent(err) || !strings.Contains(workflow.NewErrorCodes().Code(err), stop.code) {
+					if err == nil || !strings.Contains(err.Error(), stop.says) || workflow.IsPermanent(err) ||
+						!strings.Contains(workflow.NewErrorCodes().Code(err), stop.code) {
 						t.Fatalf("the failure: %v", err)
 					}
 
@@ -155,7 +156,8 @@ func TestWhatNeverBeganIsNotLate(t *testing.T) {
 		t.Fatal("the host has no key:", err)
 	}
 	clk.Advance(2 * time.Hour)
-	if out, err := workflow.RunInline(bg, l.flow(true), "42", append(opts, workflow.Store(journal.WithCodec(st, &gate{Codec: codec.JSON()})))...); out != "paid" || err != nil {
+	open := workflow.Store(journal.WithCodec(st, &gate{Codec: codec.JSON()}))
+	if out, err := workflow.RunInline(bg, l.flow(true), "42", append(opts, open)...); out != "paid" || err != nil {
 		t.Fatalf("%q %v", out, err)
 	}
 
@@ -217,7 +219,8 @@ func TestASlowCodecMakesAJobLate(t *testing.T) {
 		}
 		return nil
 	}}
-	if _, err := workflow.RunInline(bg, l.flow(true), "42", workflow.Clock(clk), workflow.Store(journal.WithCodec(journal.NewMemoryJournal(), slow))); err == nil || !strings.Contains(err.Error(), "busy") || len(l.keys) != 1 {
+	st := journal.WithCodec(journal.NewMemoryJournal(), slow)
+	if _, err := workflow.RunInline(bg, l.flow(true), "42", workflow.Clock(clk), workflow.Store(st)); err == nil || !strings.Contains(err.Error(), "busy") || len(l.keys) != 1 {
 		t.Fatalf("%d tries, %v", len(l.keys), err)
 	}
 }
@@ -329,7 +332,8 @@ func TestUntilTouchesOnlyWhatWouldRun(t *testing.T) {
 	l.reply = func() (string, error) { cancel(); return "", errors.New("stopped") }
 	_, _ = workflow.RunInline(ctx, l.flow(true), "42", append(opts, workflow.ResetFrom(journal.FromBody))...)
 	clk.Advance(72 * time.Hour)
-	if _, err := workflow.RunInline(bg, l.flow(true), "42", opts...); err == nil || !strings.Contains(err.Error(), "nobody knows") || strings.Contains(err.Error(), "busy") || len(l.keys) != 3 {
+	if _, err := workflow.RunInline(bg, l.flow(true), "42", opts...); err == nil || !strings.Contains(err.Error(), "nobody knows") ||
+		strings.Contains(err.Error(), "busy") || len(l.keys) != 3 {
 		t.Fatalf("%v, %d tries", err, len(l.keys))
 	}
 

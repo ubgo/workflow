@@ -177,7 +177,16 @@ func TestAPassThatNeverCalledItsBodySaysSo(t *testing.T) {
 			input = `{"another":"version"}`
 		}
 		now := time.Now()
-		b, err := st.Begin(bg, journal.BeginRequest{Run: "j", Flow: "job", Version: 1, Input: []byte(input), InputFP: "x", KeyHash: "sha256", Codec: "json", Now: now})
+		b, err := st.Begin(bg, journal.BeginRequest{
+			Run:     "j",
+			Flow:    "job",
+			Version: 1,
+			Input:   []byte(input),
+			InputFP: "x",
+			KeyHash: "sha256",
+			Codec:   "json",
+			Now:     now,
+		})
 		if err != nil {
 			t.Fatal(err)
 		}

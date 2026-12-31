@@ -115,7 +115,9 @@ func (s *story) newOrder() {
 	s.bank.mu.Unlock()
 	s.note("new order, "+how, s.why.Error())
 	s.given = append(s.given, s.name)
-	s.name, s.sent, s.dropped, s.resets, s.why = fmt.Sprintf("r%d", len(s.given)+1), 0, false, 0, nil
+	s.name = fmt.Sprintf("r%d", len(s.given)+1)
+	s.sent, s.resets = 0, 0
+	s.dropped, s.why = false, nil
 }
 
 // at are the effects at the bank of one line of a refusal's list: those of the
@@ -128,7 +130,13 @@ func (s *story) at(e journal.Effect) map[string]bool {
 		}
 	}
 	out := map[string]bool{}
-	for _, g := range append([]journal.Stretch{{Instance: v.Instance, Generation: v.Generation, Attempt: v.Attempt, Records: v.Records, Declines: v.Declines}}, v.Past...) {
+	for _, g := range append([]journal.Stretch{{
+		Instance:   v.Instance,
+		Generation: v.Generation,
+		Attempt:    v.Attempt,
+		Records:    v.Records,
+		Declines:   v.Declines,
+	}}, v.Past...) {
 		if g.Attempt != e.Attempt || generation > 0 && g.Generation != generation {
 			continue
 		}

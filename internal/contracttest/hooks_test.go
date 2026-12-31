@@ -217,7 +217,9 @@ func TestAfterSeesHowATryEnded(t *testing.T) {
 		if _, err := workflow.Do(ctx, "charge", keyedAct("charge", func(_ context.Context, in string) (string, error) { return in, nil }), "x"); err != nil {
 			return "", err
 		}
-		_, err := workflow.Do(ctx, "ship", keyedAct("ship", func(context.Context, string) (string, error) { return "", workflow.Permanent(errors.New("no courier")) }), "x")
+		_, err := workflow.Do(ctx, "ship", keyedAct("ship", func(context.Context, string) (string, error) {
+			return "", workflow.Permanent(errors.New("no courier"))
+		}), "x")
 		return "", err
 	})
 	_, err := workflow.RunInline(bg, fl, "x", workflow.Store(st), workflow.RunIDOf("r"), workflow.Hook(hook("a")), workflow.Hook(hook("b")))
@@ -457,7 +459,15 @@ func TestHooksReadTheLabelsOfTheRun(t *testing.T) {
 		return workflow.Do(ctx, "a", echoAct[string]("e"), in)
 	})
 	st := journal.NewMemoryJournal()
-	b, err := st.Begin(bg, journal.BeginRequest{Run: "r", Flow: "f", Version: 1, Input: []byte(`"x"`), InputFP: "sha256:x", KeyHash: "sha256", Labels: map[string]string{"tenant": "acme"}})
+	b, err := st.Begin(bg, journal.BeginRequest{
+		Run:     "r",
+		Flow:    "f",
+		Version: 1,
+		Input:   []byte(`"x"`),
+		InputFP: "sha256:x",
+		KeyHash: "sha256",
+		Labels:  map[string]string{"tenant": "acme"},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

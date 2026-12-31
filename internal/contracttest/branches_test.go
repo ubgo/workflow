@@ -98,7 +98,8 @@ func TestAPanicInABranchHasAResetPoint(t *testing.T) {
 	})
 	_, err := workflow.RunInline(bg, fl, 0, workflow.Store(st), workflow.RunIDOf("r"))
 	v, _ := st.View(bg, "r")
-	if err == nil || !strings.Contains(err.Error(), "nil map") || !strings.Contains(err.Error(), "branches_test.go") || v.Status != journal.RunFailed || v.Anchor != "a#0" {
+	if err == nil || !strings.Contains(err.Error(), "nil map") || !strings.Contains(err.Error(), "branches_test.go") ||
+		v.Status != journal.RunFailed || v.Anchor != "a#0" {
 		t.Fatalf("%s, anchor %q: %v", v.Status, v.Anchor, err)
 	}
 }
@@ -178,7 +179,9 @@ func TestARemovedBranchIsKeptByVersion(t *testing.T) {
 		if _, err := workflow.RunInline(bg, v1, 0, opts...); !errors.Is(err, workflow.ErrWaiting) {
 			t.Fatal(err)
 		}
-		out, err := workflow.RunInline(bg, v2, 0, append(opts, workflow.Answers(func(context.Context, workflow.Waiting) ([]byte, error) { return []byte(`"yes"`), nil }))...)
+		out, err := workflow.RunInline(bg, v2, 0, append(opts, workflow.Answers(func(context.Context, workflow.Waiting) ([]byte, error) {
+			return []byte(`"yes"`), nil
+		}))...)
 		if keeps && (err != nil || out != "shipped" || ships != 1) {
 			t.Errorf("the branch kept for version 1: %q %v, shipped %d times", out, err, ships)
 		}

@@ -171,10 +171,41 @@ func putKeepsOrderAndInputs(s storeCase) {
 func everyRecordFieldComesBack(s storeCase) {
 	b := s.start("r", nil)
 	at := epoch.Add(time.Hour)
-	full := journal.Record{Key: "f#0", ID: "f", Kind: journal.KindCall, Action: "child detach", Status: journal.StatusFailed, Attempt: 1, Request: "i/f~h0#0~call/c", Child: "i/f~h0#0~d1~call/c",
-		Definite: true, ReadOnly: true, Keyed: true, NoEffect: true, Detached: true, Compensates: "a#0", Beat: []byte("beat"), Reclaims: 2, Codec: "json", InputFP: "sha256:00", Canon: []byte(`{"a":1}`),
-		Output: []byte("7"), Err: &journal.SavedError{Msg: "m", Code: "a+b", Type: []byte("{}"), End: &journal.ChildEnd{Index: 1, Status: journal.RunFailed}, Try: 1, At: at}, Tries: 3,
-		TryErrs: []journal.SavedError{{Msg: "x", Try: 1, At: at}}, Snoozes: 4, WakeAt: at, Reached: at, Took: "~in/x#0", DeliveryID: "d", Writer: "w", Offered: true, At: at, Started: at, Ended: at}
+	full := journal.Record{
+		Key:         "f#0",
+		ID:          "f",
+		Kind:        journal.KindCall,
+		Action:      "child detach",
+		Status:      journal.StatusFailed,
+		Attempt:     1,
+		Request:     "i/f~h0#0~call/c",
+		Child:       "i/f~h0#0~d1~call/c",
+		Definite:    true,
+		ReadOnly:    true,
+		Keyed:       true,
+		NoEffect:    true,
+		Detached:    true,
+		Compensates: "a#0",
+		Beat:        []byte("beat"),
+		Reclaims:    2,
+		Codec:       "json",
+		InputFP:     "sha256:00",
+		Canon:       []byte(`{"a":1}`),
+		Output:      []byte("7"),
+		Err:         &journal.SavedError{Msg: "m", Code: "a+b", Type: []byte("{}"), End: &journal.ChildEnd{Index: 1, Status: journal.RunFailed}, Try: 1, At: at},
+		Tries:       3,
+		TryErrs:     []journal.SavedError{{Msg: "x", Try: 1, At: at}},
+		Snoozes:     4,
+		WakeAt:      at,
+		Reached:     at,
+		Took:        "~in/x#0",
+		DeliveryID:  "d",
+		Writer:      "w",
+		Offered:     true,
+		At:          at,
+		Started:     at,
+		Ended:       at,
+	}
 	if _, err := s.store.Deliver(s.ctx, "r", journal.Record{ID: "x", At: epoch}); err != nil {
 		s.Fatal(err)
 	}
@@ -217,7 +248,12 @@ func signalsAreKeptOnceAndWakeTheRun(s storeCase) {
 func settleWithAnUnknownStatusChangesNothing(s storeCase) {
 	b := s.start("r", nil)
 	before := s.dump("r")
-	if _, err := s.store.Settle(s.ctx, b.Lease, journal.Settlement{Run: "r", Status: "bogus", Progress: []byte(`"half"`), Now: epoch}); !errors.Is(err, journal.ErrMisuse) {
+	if _, err := s.store.Settle(s.ctx, b.Lease, journal.Settlement{
+		Run:      "r",
+		Status:   "bogus",
+		Progress: []byte(`"half"`),
+		Now:      epoch,
+	}); !errors.Is(err, journal.ErrMisuse) {
 		s.Fatalf("it was taken: %v", err)
 	}
 	s.equal("changed nothing", s.dump("r") == before, true)
@@ -263,7 +299,15 @@ func timeStoodChangedCountsOnce(s storeCase) {
 	next := s.request("r", nil)
 	b := s.begin(next)
 	wake := next.Now.Add(10 * time.Hour)
-	s.put("r", b, journal.Record{Key: "c#0", ID: "c", Kind: journal.KindCall, Action: "f", Status: journal.StatusWaiting, Attempt: b.Attempt, WakeAt: wake})
+	s.put("r", b, journal.Record{
+		Key:     "c#0",
+		ID:      "c",
+		Kind:    journal.KindCall,
+		Action:  "f",
+		Status:  journal.StatusWaiting,
+		Attempt: b.Attempt,
+		WakeAt:  wake,
+	})
 	s.settle("r", b, journal.Settlement{Status: journal.RunFailed, Err: &journal.SavedError{Msg: "no"}, Now: epoch})
 	next.Resume = true
 	s.begin(next)

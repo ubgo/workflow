@@ -131,7 +131,15 @@ func childRefundAfterThePlanStopsTheParent(s *suite) {
 		s.Fatal(err)
 	}
 	s.mustReset("t", journal.ResetRequest{From: "hold#0"})
-	if err := s.store.Put(ctx, v.Run, b.Lease, journal.Record{Key: "refund#0", ID: "refund", Kind: journal.KindDo, Status: journal.StatusRunning, Attempt: v.Attempt, Request: "x", Compensates: "charge#0"}); err != nil {
+	if err := s.store.Put(ctx, v.Run, b.Lease, journal.Record{
+		Key:         "refund#0",
+		ID:          "refund",
+		Kind:        journal.KindDo,
+		Status:      journal.StatusRunning,
+		Attempt:     v.Attempt,
+		Request:     "x",
+		Compensates: "charge#0",
+	}); err != nil {
 		s.Fatal(err)
 	}
 	if _, err := s.store.Settle(ctx, b.Lease, journal.Settlement{Run: v.Run, Abandon: true, Now: s.clock.Now()}); err != nil {
@@ -139,7 +147,8 @@ func childRefundAfterThePlanStopsTheParent(s *suite) {
 	}
 	before := s.dump(string(v.Run))
 	perr := stops(s, fl, "t", "7", workflow.StatusChanged, workflow.ErrChanged, journal.ErrUnsettled)
-	if !strings.Contains(perr.Error(), "hold#0/refund#0") || !strings.Contains(perr.Error(), "may have given back charge#0") || errors.As(perr, new(*workflow.CallError)) {
+	named := strings.Contains(perr.Error(), "hold#0/refund#0") && strings.Contains(perr.Error(), "may have given back charge#0")
+	if !named || errors.As(perr, new(*workflow.CallError)) {
 		s.Fatalf("it must name the effect, and be no failure of the call: %v", perr)
 	}
 	s.equal("nothing was started", s.dump(string(v.Run)) == before, true)
@@ -156,7 +165,9 @@ func (s *suite) buy() workflow.Flow[string, string] {
 // givenBackChildCases reset the call of a child that gave its charge back.
 func givenBackChildCases() (cases []suiteCase) {
 	for _, lost := range []bool{false, true} {
-		cases = append(cases, suiteCase{fmt.Sprintf("a child that gave its charge back is not started again (its reply lost: %v)", lost), func(s *suite) { givenBackChildIsNotStartedAgain(s, lost) }})
+		cases = append(cases, suiteCase{fmt.Sprintf("a child that gave its charge back is not started again (its reply lost: %v)", lost), func(s *suite) {
+			givenBackChildIsNotStartedAgain(s, lost)
+		}})
 	}
 	return cases
 }
@@ -169,7 +180,12 @@ func givenBackChildIsNotStartedAgain(s *suite, lost bool) {
 		s.world.failNext("refund", errBoom)
 	}
 	stops(s, s.buy(), "b", "7", workflow.StatusFailed)
-	for _, req := range []journal.ResetRequest{{From: "pay#0"}, {From: journal.FromStart}, {From: "pay#0", NextKey: []string{"pay#0"}}, {From: "pay#0", KeepDone: true}} {
+	for _, req := range []journal.ResetRequest{
+		{From: "pay#0"},
+		{From: journal.FromStart},
+		{From: "pay#0", NextKey: []string{"pay#0"}},
+		{From: "pay#0", KeepDone: true},
+	} {
 		e := s.forward("b", req, "pay#0/refund#0 (run "+s.child("b", "pay#0")+") "+word+" charge#0", "pay#0/label#0")
 		s.equal("effects", len(e.Effects), 2)
 	}
@@ -202,7 +218,9 @@ func forwardAloneCases() []suiteCase { return slices.Concat(undoneChildCases(), 
 // undoneChildCases reset and resume a child whose call its parent gave back.
 func undoneChildCases() (cases []suiteCase) {
 	for _, lost := range []bool{false, true} {
-		cases = append(cases, suiteCase{fmt.Sprintf("a child whose parent gave its call back goes no further (the refund's reply lost: %v)", lost), func(s *suite) { undoneChildGoesNoFurther(s, lost) }})
+		cases = append(cases, suiteCase{fmt.Sprintf("a child whose parent gave its call back goes no further (the refund's reply lost: %v)", lost), func(s *suite) {
+			undoneChildGoesNoFurther(s, lost)
+		}})
 	}
 	return cases
 }
@@ -221,10 +239,23 @@ func undoneChildGoesNoFurther(s *suite, lost bool) {
 	if err != nil {
 		s.Fatal(err)
 	}
-	if _, err := s.store.Settle(ctx, b.Lease, journal.Settlement{Run: v.Run, Status: journal.RunFailed, Err: &journal.SavedError{Msg: "boom"}, Now: s.clock.Now()}); err != nil {
+	if _, err := s.store.Settle(ctx, b.Lease, journal.Settlement{
+		Run:    v.Run,
+		Status: journal.RunFailed,
+		Err:    &journal.SavedError{Msg: "boom"},
+		Now:    s.clock.Now(),
+	}); err != nil {
 		s.Fatal(err)
 	}
-	_, err = s.store.Begin(ctx, journal.BeginRequest{Run: v.Run, Flow: v.Flow, Version: v.Version, Input: v.StartInput, InputFP: v.StartFP, Now: s.clock.Now(), Resume: true})
+	_, err = s.store.Begin(ctx, journal.BeginRequest{
+		Run:     v.Run,
+		Flow:    v.Flow,
+		Version: v.Version,
+		Input:   v.StartInput,
+		InputFP: v.StartFP,
+		Now:     s.clock.Now(),
+		Resume:  true,
+	})
 	var e *journal.ForwardError
 	if !errors.As(err, &e) || !errors.Is(err, workflow.ErrMisuse) {
 		s.Fatalf("a resume: %v", err)
@@ -236,7 +267,9 @@ func undoneChildGoesNoFurther(s *suite, lost bool) {
 // it.
 func refundAloneCases() (cases []suiteCase) {
 	for _, keyed := range []bool{true, false} {
-		cases = append(cases, suiteCase{fmt.Sprintf("a refund flow asked alone gives nothing back twice (keyed: %v)", keyed), func(s *suite) { refundAskedAloneGivesBackOnce(s, keyed) }})
+		cases = append(cases, suiteCase{fmt.Sprintf("a refund flow asked alone gives nothing back twice (keyed: %v)", keyed), func(s *suite) {
+			refundAskedAloneGivesBackOnce(s, keyed)
+		}})
 	}
 	return cases
 }

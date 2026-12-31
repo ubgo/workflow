@@ -106,7 +106,12 @@ func newGenerationCancelsItsChildren(s storeCase) {
 	detached.Detached = true
 	s.settle("k", s.start("k", s.call("p", p, "c#0")), journal.Settlement{Status: journal.RunWaiting})
 	s.settle("d", s.start("d", detached), journal.Settlement{Status: journal.RunWaiting})
-	s.settle("p", p, journal.Settlement{Status: journal.RunQueued, Continue: &journal.Continue{Input: []byte(`"y"`), Codec: journal.JSONCodec, Instance: "i2", Target: 1}})
+	s.settle("p", p, journal.Settlement{Status: journal.RunQueued, Continue: &journal.Continue{
+		Input:    []byte(`"y"`),
+		Codec:    journal.JSONCodec,
+		Instance: "i2",
+		Target:   1,
+	}})
 	s.equal("the child", s.view("k").Status, journal.RunCancelled)
 	s.equal("the detached child", s.view("d").Status, journal.RunWaiting)
 }
@@ -153,7 +158,12 @@ func signalsOfEveryGenerationComeBack(s storeCase) {
 		s.put("k", b, journal.Record{Key: "w#0", Kind: journal.KindWait, Action: "sig", Status: journal.StatusDone, Took: journal.SignalKey("sig", i)})
 	}
 	took(b, 1)
-	s.settle("k", b, journal.Settlement{Status: journal.RunQueued, Continue: &journal.Continue{Input: []byte(`"y"`), Codec: journal.JSONCodec, Instance: "i2", Target: 1}})
+	s.settle("k", b, journal.Settlement{Status: journal.RunQueued, Continue: &journal.Continue{
+		Input:    []byte(`"y"`),
+		Codec:    journal.JSONCodec,
+		Instance: "i2",
+		Target:   1,
+	}})
 	b = s.start("k", at)
 	s.equal("generation", b.Generation, 2)
 	took(b, 0)
@@ -225,7 +235,16 @@ func childStartsOncePerCall(s storeCase) {
 	s.equal("a refused start changes nothing", s.dump("k") == before, true)
 	spawn.Kind, spawn.Attempt = journal.KindSpawn, 2
 	s.put("p", p, spawn)
-	*again.Parent = journal.Parent{Run: "p", Address: callAt(p, "c#0").String(), Identity: "i/c", Index: 2, Size: 3, Each: true, Counts: true, Detached: true}
+	*again.Parent = journal.Parent{
+		Run:      "p",
+		Address:  callAt(p, "c#0").String(),
+		Identity: "i/c",
+		Index:    2,
+		Size:     3,
+		Each:     true,
+		Counts:   true,
+		Detached: true,
+	}
 	s.begin(again)
 	k := s.view("k")
 	s.equal("the child's place", *k.Parent, *again.Parent)
@@ -237,7 +256,9 @@ func childStartsOncePerCall(s storeCase) {
 func resetAgainstTakeCases() (cases []journalCase) {
 	for _, kind := range []string{"a Call", "an Ended", "a Done"} {
 		for _, first := range []string{"the reset", "the take"} {
-			cases = append(cases, journalCase{"a child reset alone against its parent taking " + kind + ": " + first + " is first", func(s storeCase) { childIsResetAgainstATake(s, kind, first) }})
+			cases = append(cases, journalCase{"a child reset alone against its parent taking " + kind + ": " + first + " is first", func(s storeCase) {
+				childIsResetAgainstATake(s, kind, first)
+			}})
 		}
 	}
 	return cases
@@ -297,7 +318,9 @@ func childIsResetAgainstATake(s storeCase, kind, first string) {
 // changedChildCases have a child stop as changed below a parked parent.
 func changedChildCases() (cases []journalCase) {
 	for _, how := range []string{"resumed", "reset alone", "cancelled"} {
-		cases = append(cases, journalCase{"a parked parent stops with its changed child and is due when it is " + how, func(s storeCase) { parkedParentStopsWithItsChild(s, how) }})
+		cases = append(cases, journalCase{"a parked parent stops with its changed child and is due when it is " + how, func(s storeCase) {
+			parkedParentStopsWithItsChild(s, how)
+		}})
 	}
 	return cases
 }

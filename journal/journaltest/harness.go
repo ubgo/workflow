@@ -109,7 +109,13 @@ func (s *suite) input(v journal.View) string {
 		return string(v.Input)
 	}
 	var plain json.RawMessage
-	if err := c.Unmarshal(context.Background(), workflow.CodecInfo{Run: v.Run, RunKey: v.Key, Flow: v.Flow, Payload: journal.PayloadInput, Labels: v.Labels}, v.Input, &plain); err != nil {
+	if err := c.Unmarshal(context.Background(), workflow.CodecInfo{
+		Run:     v.Run,
+		RunKey:  v.Key,
+		Flow:    v.Flow,
+		Payload: journal.PayloadInput,
+		Labels:  v.Labels,
+	}, v.Input, &plain); err != nil {
 		s.Fatalf("the input of %s: %v", v.Run, err)
 	}
 	return string(plain)

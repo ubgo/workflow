@@ -431,7 +431,8 @@ func TestForwardLetThisEndOfARunThatStopped(t *testing.T) {
 	_, err := z.plan(journal.ResetRequest{From: "courier#0"})
 	v, _ := z.st.View(bg, "o")
 	for _, l := range v.Children {
-		if k, _ := z.st.View(bg, l.Run); k.Status != journal.RunChanged || !strings.Contains(err.Error(), "finish by hand, or on code that fits its history, what stopped before it had given something back: refund#0") {
+		if k, _ := z.st.View(bg, l.Run); k.Status != journal.RunChanged ||
+			!strings.Contains(err.Error(), "finish by hand, or on code that fits its history, what stopped before it had given something back: refund#0") {
 			t.Errorf("the refund stopped as changed and ends only by a person: %v", err)
 		}
 	}

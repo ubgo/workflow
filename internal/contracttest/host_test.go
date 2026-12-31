@@ -67,20 +67,24 @@ var order = workflow.Define("order", func(workflow.Ctx, int) (string, error) { r
 func TestStartRequest(t *testing.T) {
 	h, at := newHost(), time.Unix(9, 0)
 	sig := workflow.NewSignal[string]("paid").TypeName("Paid")
-	hd, err := order.Start(bg, h, 42, workflow.Key("order-42"), workflow.KeepKey(), workflow.At(at), workflow.Priority(5), workflow.Labels(map[string]string{"a": "b"}),
+	hd, err := order.Start(bg, h, 42,
+		workflow.Key("order-42"), workflow.KeepKey(), workflow.At(at), workflow.Priority(5), workflow.Labels(map[string]string{"a": "b"}),
 		workflow.WithSignal(sig, "yes", workflow.DeliveryID("evt/1")))
 	if err != nil {
 		t.Fatal(err)
 	}
 	r := h.starts[0]
-	got := fmt.Sprintf("%s v%d %s %s %v %v %d %s %v | %s %s %s %s", r.Flow, r.Version, r.Input, r.Key, r.KeepKey, r.At.Equal(at), r.Priority, r.Queue, r.Labels, r.Signal.Signal, r.Signal.Payload, r.Signal.ID, r.Signal.Writer)
+	got := fmt.Sprintf("%s v%d %s %s %v %v %d %s %v | %s %s %s %s",
+		r.Flow, r.Version, r.Input, r.Key, r.KeepKey, r.At.Equal(at), r.Priority, r.Queue, r.Labels,
+		r.Signal.Signal, r.Signal.Payload, r.Signal.ID, r.Signal.Writer)
 	if want := `order v3 42 order-42 true true 5 slow map[a:b] | paid "yes" evt/1 string Paid`; got != want {
 		t.Fatalf("%s\nwant %s", got, want)
 	}
 	if hd.Ref().ID != "r1" || h.origins[0].FromLibrary() || r.Writer != "order v3 (int)" {
 		t.Fatalf("%+v %q", hd.Ref(), r.Writer)
 	}
-	if _, err := order.Start(bg, h, 42, workflow.Key("order-42"), workflow.Queue("fast")); !errors.Is(err, workflow.ErrExists) || errors.Is(err, workflow.ErrKeyConflict) || h.starts[1].Queue != "fast" {
+	if _, err := order.Start(bg, h, 42, workflow.Key("order-42"), workflow.Queue("fast")); !errors.Is(err, workflow.ErrExists) ||
+		errors.Is(err, workflow.ErrKeyConflict) || h.starts[1].Queue != "fast" {
 		t.Fatal(err)
 	}
 	if hd, err := order.Start(bg, h, 43, workflow.Key("order-42")); !errors.Is(err, workflow.ErrKeyConflict) || hd.Ref().ID != "r1" {
@@ -173,7 +177,8 @@ func TestStartsAndSendsInsideACall(t *testing.T) {
 	if _, err := workflow.RunInline(bg, fl, 0); err != nil {
 		t.Fatal(err)
 	}
-	if len(h.runs) != 3 || len(h.starts) != 6 || !h.starts[0].KeepKey || !h.origins[0].FromLibrary() || !strings.Contains(h.starts[0].Key, "/notify~a1/start/order/") {
+	if len(h.runs) != 3 || len(h.starts) != 6 || !h.starts[0].KeepKey || !h.origins[0].FromLibrary() ||
+		!strings.Contains(h.starts[0].Key, "/notify~a1/start/order/") {
 		t.Fatalf("%d runs of %d starts, first %+v", len(h.runs), len(h.starts), h.starts[0])
 	}
 	ids := map[string]int{}
@@ -248,7 +253,8 @@ func TestHandle(t *testing.T) {
 	}
 	var re *workflow.RunError
 	h.outcome = workflow.Outcome{Status: workflow.StatusFailed, Error: "charge#0: declined", Code: "pay/declined+permanent", Codes: codes}
-	if _, err := hd.Result(bg); !errors.As(err, &re) || !re.Resumable || !errors.Is(err, errDeclined) || !workflow.IsPermanent(err) || err.Error() != "charge#0: declined" {
+	if _, err := hd.Result(bg); !errors.As(err, &re) || !re.Resumable || !errors.Is(err, errDeclined) || !workflow.IsPermanent(err) ||
+		err.Error() != "charge#0: declined" {
 		t.Fatalf("%#v", err)
 	}
 	h.outcome = workflow.Outcome{Status: workflow.StatusCancelled, Code: "cancelled+timeout", Error: "too long"}

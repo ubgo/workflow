@@ -353,7 +353,13 @@ func TestAPointerToZeroIsAnotherInput(t *testing.T) {
 		name          string
 		before, after *int
 		stops         bool
-	}{{"no copy stays none", nil, nil, false}, {"another pointer to zero", zero, new(int), false}, {"none becomes a zero", nil, zero, true}, {"a zero becomes none", zero, nil, true}, {"a zero becomes a one", zero, &one, true}} {
+	}{
+		{"no copy stays none", nil, nil, false},
+		{"another pointer to zero", zero, new(int), false},
+		{"none becomes a zero", nil, zero, true},
+		{"a zero becomes none", zero, nil, true},
+		{"a zero becomes a one", zero, &one, true},
+	} {
 		ran, in := 0, c.before
 		noted := plainAct("note", func(context.Context, note) (string, error) { ran++; return "", nil })
 		fl := workflow.Define("notes", func(ctx workflow.Ctx, _ int) (string, error) {

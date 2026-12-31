@@ -127,7 +127,9 @@ func childEndInTimeBeatsDeadline(s *suite) {
 			s.mustSend("o", at.EndSignal(), string(end))
 			s.clock.Advance(2 * time.Hour)
 		}
-		tick := workflow.Go(ctx, func(ctx workflow.Ctx) (string, error) { return do(ctx, "tick", s.keyed("tick"), in, attempts(2)) }) // its backoff ends the first pass long before the deadline
+		tick := workflow.Go(ctx, func(ctx workflow.Ctx) (string, error) {
+			return do(ctx, "tick", s.keyed("tick"), in, attempts(2))
+		}) // its backoff ends the first pass long before the deadline
 		out, err := workflow.Call(ctx, "pay", child, in, workflow.Timeout(time.Hour))
 		if errors.Is(err, workflow.ErrTimeout) {
 			return "timeout", nil

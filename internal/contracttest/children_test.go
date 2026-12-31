@@ -142,7 +142,8 @@ func TestAGarbledChildEndHasOnePrefix(t *testing.T) {
 	kid := workflow.Define("kid", func(workflow.Ctx, string) (string, error) { return "ok", nil })
 	fl := workflow.Define("f", func(c workflow.Ctx, _ string) (string, error) { return workflow.Call(c, "k", kid, "x") })
 	_, err := workflow.RunInline(bg, fl, "x", workflow.Store(garbled{journal.NewMemoryJournal()}))
-	if !errors.Is(err, workflow.ErrChanged) || !errors.Is(err, workflow.ErrDecode) || strings.Count(err.Error(), "workflow: ") != 1 || !strings.Contains(err.Error(), "the end of child") {
+	if !errors.Is(err, workflow.ErrChanged) || !errors.Is(err, workflow.ErrDecode) || strings.Count(err.Error(), "workflow: ") != 1 ||
+		!strings.Contains(err.Error(), "the end of child") {
 		t.Fatal(err)
 	}
 }

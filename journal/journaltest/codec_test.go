@@ -187,7 +187,9 @@ func TestSavedErrorsQuoteNoPayload(t *testing.T) {
 			type was struct{ Born string }
 			type now struct{ Born time.Time }
 			sig := workflow.NewSignal[int]("go")
-			_, _ = inline(s, workflow.Define("f", func(ctx workflow.Ctx, _ was) (int, error) { return workflow.Wait(ctx, "w", sig) }, workflow.Accepts(sig)), "r", was{"12 May 1980"})
+			_, _ = inline(s, workflow.Define("f", func(ctx workflow.Ctx, _ was) (int, error) {
+				return workflow.Wait(ctx, "w", sig)
+			}, workflow.Accepts(sig)), "r", was{"12 May 1980"})
 			leaks(s, "12 May 1980")
 			b, err := s.store.Begin(context.Background(), journal.BeginRequest{Run: "r", Operator: true})
 			if err != nil {
@@ -232,7 +234,14 @@ func TestInputNamesTheCodecThatSealedIt(t *testing.T) {
 		s.clock.Advance(time.Hour)
 		good := testCodec(t, "k1")
 		s.store = journal.WithCodec(mem, good)
-		if b, err = s.store.Begin(ctx, journal.BeginRequest{Run: "r", Flow: "f", Version: 1, Input: []byte(`"1"`), KeyHash: "sha256", Now: s.clock.Now()}); err != nil {
+		if b, err = s.store.Begin(ctx, journal.BeginRequest{
+			Run:     "r",
+			Flow:    "f",
+			Version: 1,
+			Input:   []byte(`"1"`),
+			KeyHash: "sha256",
+			Now:     s.clock.Now(),
+		}); err != nil {
 			t.Fatal(err)
 		}
 		pass(b)

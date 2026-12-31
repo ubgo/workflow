@@ -105,7 +105,8 @@ func TestCheckListsUnregisteredErrors(t *testing.T) {
 		var se *shopErr
 		var ce *workflow.CallError
 		var re *workflow.RunError
-		if errors.As(err, &re) || errors.Is(err, errPlain) || errors.Is(err, known) || errors.Is(err, workflow.ErrTimeout) || errors.As(err, &se) || !errors.As(err, &ce) {
+		if errors.As(err, &re) || errors.Is(err, errPlain) || errors.Is(err, known) || errors.Is(err, workflow.ErrTimeout) || errors.As(err, &se) ||
+			!errors.As(err, &ce) {
 			return 0, errors.New("a wrong answer")
 		}
 		return 1, nil

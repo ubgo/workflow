@@ -153,7 +153,10 @@ func TestCheckTheEndOfAGeneration(t *testing.T) {
 // A history of encrypted payloads replays with the host's codec, and is
 // reported, not passed, without it.
 func TestReplayOfAnEncryptedHistory(t *testing.T) {
-	c, err := codec.Encrypted(codec.JSON(), codec.Keys{Seal: []codec.Key{{ID: "s", Secret: bytes.Repeat([]byte{1}, 32)}}, Hash: []codec.Key{{ID: "h", Secret: bytes.Repeat([]byte{2}, 32)}}})
+	c, err := codec.Encrypted(codec.JSON(), codec.Keys{
+		Seal: []codec.Key{{ID: "s", Secret: bytes.Repeat([]byte{1}, 32)}},
+		Hash: []codec.Key{{ID: "h", Secret: bytes.Repeat([]byte{2}, 32)}},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

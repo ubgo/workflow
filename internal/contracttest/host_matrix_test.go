@@ -404,7 +404,8 @@ func TestHostCodeMatrix(t *testing.T) {
 			cases = append(cases, &hostFault{point: "observer", target: target, mis: mis})
 		}
 	}
-	for _, mis := range []string{"panic", "error", "slow"} { // Answers runs between passes, while the run is not held: driving it is an ordinary second caller (TestAnswersThatDrivesTheRun)
+	// Answers runs between passes, while the run is not held: driving it is an ordinary second caller (TestAnswersThatDrivesTheRun).
+	for _, mis := range []string{"panic", "error", "slow"} {
 		cases = append(cases, &hostFault{point: "answers", target: "wait", mis: mis})
 	}
 	for _, target := range []string{"do", "run", "call", "spawn", "wait", "sleep", "snapshot"} {
@@ -474,7 +475,8 @@ func checkAfterFault(t *testing.T, f *hostFault, res faultResult) {
 	if f.point == "before" && f.derived.Load() == 0 {
 		t.Errorf("no try ran with the ctx its Before derived")
 	}
-	if f.point == "codec" && f.mis == "error" { // a codec's error is the codec's: a value it cannot write fails its call, one it cannot read stops the run as changed
+	// A codec's error is the codec's: a value it cannot write fails its call, one it cannot read stops the run as changed.
+	if f.point == "codec" && f.mis == "error" {
 		if res.status != workflow.StatusDone && res.status != workflow.StatusFailed && res.status != workflow.StatusChanged {
 			t.Fatalf("the codec's error ended the run %s (%v)", res.status, res.errs)
 		}

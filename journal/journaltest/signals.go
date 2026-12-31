@@ -103,7 +103,7 @@ func deadlineBeatsALateSignal(s *suite) {
 	if err != nil {
 		s.Fatal(err)
 	}
-	rec := journal.Record{Key: "ok#0", ID: "ok", Kind: journal.KindWait, Action: "approve", Status: journal.StatusWaiting, Attempt: 1, WakeAt: epoch.Add(time.Hour), Reached: epoch}
+	rec := approvalWait(epoch)
 	if err := s.store.Put(context.Background(), "r", b.Lease, rec); err != nil {
 		s.Fatal(err)
 	}
@@ -136,9 +136,14 @@ func waitKeepsItsSavedDeadline(s *suite) {
 		if err != nil {
 			s.Fatal(err)
 		}
-		rec := journal.Record{Key: "ok#0", ID: "ok", Kind: journal.KindWait, Action: "approve", Status: journal.StatusWaiting, Attempt: 1, WakeAt: began.Add(time.Hour), Reached: began}
+		rec := approvalWait(began)
 		if err := errors.Join(s.store.Put(context.Background(), journal.RunID(run), b.Lease, rec),
-			only(s.store.Settle(context.Background(), b.Lease, journal.Settlement{Run: journal.RunID(run), Status: journal.RunWaiting, DueAt: rec.WakeAt, Now: began}))); err != nil {
+			only(s.store.Settle(context.Background(), b.Lease, journal.Settlement{
+				Run:    journal.RunID(run),
+				Status: journal.RunWaiting,
+				DueAt:  rec.WakeAt,
+				Now:    began,
+			}))); err != nil {
 			s.Fatal(err)
 		}
 		s.equal(run, done(s, fl, run, ""), "timeout")
@@ -152,7 +157,7 @@ func signalInTimeBeatsAPassedDeadline(s *suite) {
 	if err != nil {
 		s.Fatal(err)
 	}
-	rec := journal.Record{Key: "ok#0", ID: "ok", Kind: journal.KindWait, Action: "approve", Status: journal.StatusWaiting, Attempt: 1, WakeAt: epoch.Add(time.Hour), Reached: epoch}
+	rec := approvalWait(epoch)
 	if err := errors.Join(s.store.Put(context.Background(), "r", b.Lease, rec),
 		only(s.store.Settle(context.Background(), b.Lease, journal.Settlement{Run: "r", Status: journal.RunWaiting, DueAt: rec.WakeAt, Now: epoch}))); err != nil {
 		s.Fatal(err)
@@ -180,8 +185,11 @@ func signalDuringThePassBeatsTheDeadline(s *suite) {
 	if err != nil {
 		s.Fatal(err)
 	}
-	rec := journal.Record{Key: "ok#0", ID: "ok", Kind: journal.KindWait, Action: "approve", Status: journal.StatusWaiting, Attempt: 1, WakeAt: epoch.Add(time.Hour), Reached: epoch}
-	if err := errors.Join(s.store.Put(context.Background(), "r", b.Lease, rec), only(s.store.Settle(context.Background(), b.Lease, journal.Settlement{Run: "r", Abandon: true}))); err != nil {
+	rec := approvalWait(epoch)
+	if err := s.store.Put(context.Background(), "r", b.Lease, rec); err != nil {
+		s.Fatal(err)
+	}
+	if _, err := s.store.Settle(context.Background(), b.Lease, journal.Settlement{Run: "r", Abandon: true}); err != nil {
 		s.Fatal(err)
 	}
 	passes = 1
@@ -295,4 +303,19 @@ func answersSeeTheLastProgress(s *suite) {
 	var asked workflow.Waiting
 	out := done(s, fl, "r", "", workflow.Answers(func(_ context.Context, w workflow.Waiting) ([]byte, error) { asked = w; return []byte(`"yes"`), nil }))
 	s.equal("asked", fmt.Sprintf("%s %s %s %s %s", out, asked.Key, asked.Signal, asked.Event, asked.Run.ID), "yes ok#0 approve ship build 42? r")
+}
+
+// approvalWait is the record of a wait for an approval that a pass reached then,
+// with an hour to answer.
+func approvalWait(reached time.Time) journal.Record {
+	return journal.Record{
+		Key:     "ok#0",
+		ID:      "ok",
+		Kind:    journal.KindWait,
+		Action:  "approve",
+		Status:  journal.StatusWaiting,
+		Attempt: 1,
+		WakeAt:  reached.Add(time.Hour),
+		Reached: reached,
+	}
 }

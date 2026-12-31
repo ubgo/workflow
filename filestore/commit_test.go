@@ -134,7 +134,8 @@ func TestAFailedBeginGivesTheRunBack(t *testing.T) {
 		t.Fatalf("the failed Begin kept the run held: %+v", h)
 	}
 	other := Dir(dir)
-	if _, err := workflow.RunInline(ctx, fl, 1, workflow.Store(other), workflow.RunIDOf("order-42")); err != nil && strings.Contains(err.Error(), "another process") {
+	if _, err := workflow.RunInline(ctx, fl, 1, workflow.Store(other), workflow.RunIDOf("order-42")); err != nil &&
+		strings.Contains(err.Error(), "another process") {
 		t.Fatalf("another process may not run the run: %v", err)
 	}
 }

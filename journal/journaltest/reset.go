@@ -190,7 +190,16 @@ func plainJobIsResetFromItsBody(s *suite) {
 	stops(s, fl, "j", "", workflow.StatusFailed) // run again it says why it failed, and does nothing
 	s.equal("the body ran", len(keys), 1)
 	v := s.view("j")
-	if _, err := s.store.Begin(context.Background(), journal.BeginRequest{Run: "j", Flow: "job", Version: 1, Input: v.Input, InputFP: v.StartFP, KeyHash: v.KeyHash, Resume: true, Now: s.clock.Now()}); !errors.Is(err, workflow.ErrMisuse) {
+	if _, err := s.store.Begin(context.Background(), journal.BeginRequest{
+		Run:     "j",
+		Flow:    "job",
+		Version: 1,
+		Input:   v.Input,
+		InputFP: v.StartFP,
+		KeyHash: v.KeyHash,
+		Resume:  true,
+		Now:     s.clock.Now(),
+	}); !errors.Is(err, workflow.ErrMisuse) {
 		s.Fatalf("a resumed job: %v", err)
 	}
 	if err := s.reset("j", journal.ResetRequest{From: journal.FromStart}); !errors.Is(err, workflow.ErrMisuse) {

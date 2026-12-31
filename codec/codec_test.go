@@ -52,7 +52,12 @@ func TestSealAndOpen(t *testing.T) {
 		return err
 	}
 	// The same key is the same reader, whichever run has it and wherever the payload went.
-	for _, i := range []workflow.CodecInfo{in, {Run: "r2", RunKey: "order-1"}, {RunKey: "order-1", Flow: "g", Key: "other", Payload: workflow.CodecInfo{}.Payload}} {
+	for _, i := range []workflow.CodecInfo{in, {Run: "r2", RunKey: "order-1"}, {
+		RunKey:  "order-1",
+		Flow:    "g",
+		Key:     "other",
+		Payload: workflow.CodecInfo{}.Payload,
+	}} {
 		if err := opens(i, a); err != nil {
 			t.Errorf("%+v: %v", i, err)
 		}

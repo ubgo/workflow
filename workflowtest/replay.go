@@ -161,10 +161,39 @@ func replayOne(ctx context.Context, defs []workflow.Definition, h History, set r
 		}
 		return ""
 	}
-	res := d.Pass(ctx, journal.PassRequest{Run: h.Run, Lease: journal.Lease{Token: "replay"}, Journal: frozen{h}, Now: lastTime(h), Replay: true, Branches: set.order, CheckGoroutines: true,
-		Codes: set.codes, Codec: set.codec, DryRun: h.Dry, Limits: journal.Limits{Records: 99_999, Bytes: 1 << 40},
-		Begun: journal.Begun{Key: h.Key, Codec: h.InputCodec, Count: len(h.Records), Declines: h.Declines, Instance: h.Instance, FirstInstance: h.FirstInstance, Generation: h.Generation, Attempt: h.Attempt,
-			Pin: h.Pin, Version: h.Version, PrevPin: h.PrevPin, KeyHash: h.KeyHash, Input: h.Input, Writer: h.Writer, Dry: h.Dry, Labels: h.Labels, Tick: h.Tick, BodyTries: h.BodyTries}})
+	res := d.Pass(ctx, journal.PassRequest{
+		Run:             h.Run,
+		Lease:           journal.Lease{Token: "replay"},
+		Journal:         frozen{h},
+		Now:             lastTime(h),
+		Replay:          true,
+		Branches:        set.order,
+		CheckGoroutines: true,
+		Codes:           set.codes,
+		Codec:           set.codec,
+		DryRun:          h.Dry,
+		Limits:          journal.Limits{Records: 99_999, Bytes: 1 << 40},
+		Begun: journal.Begun{
+			Key:           h.Key,
+			Codec:         h.InputCodec,
+			Count:         len(h.Records),
+			Declines:      h.Declines,
+			Instance:      h.Instance,
+			FirstInstance: h.FirstInstance,
+			Generation:    h.Generation,
+			Attempt:       h.Attempt,
+			Pin:           h.Pin,
+			Version:       h.Version,
+			PrevPin:       h.PrevPin,
+			KeyHash:       h.KeyHash,
+			Input:         h.Input,
+			Writer:        h.Writer,
+			Dry:           h.Dry,
+			Labels:        h.Labels,
+			Tick:          h.Tick,
+			BodyTries:     h.BodyTries,
+		},
+	})
 	return compare(ctx, h, res, set)
 }
 

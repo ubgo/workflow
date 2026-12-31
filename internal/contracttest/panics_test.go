@@ -391,7 +391,10 @@ func TestNoAppCodePanicEscapes(t *testing.T) {
 				},
 			} {
 				n = 0
-				fl := workflow.Define("f", func(c workflow.Ctx, _ string) (panicJSON, error) { n++; return panicJSON{Out: how}, first(c) }, workflow.JobRetry(workflow.RetryPolicy{Attempts: 3}))
+				fl := workflow.Define("f", func(c workflow.Ctx, _ string) (panicJSON, error) {
+					n++
+					return panicJSON{Out: how}, first(c)
+				}, workflow.JobRetry(workflow.RetryPolicy{Attempts: 3}))
 				st := journal.NewMemoryJournal()
 				_, err := workflow.RunInline(bg, fl, "x", workflow.Store(st), workflow.RunIDOf("r"))
 				v, _ := st.View(bg, "r")
@@ -506,7 +509,8 @@ func TestNoAppCodePanicEscapes(t *testing.T) {
 							t.Errorf("%s: a panic reached the caller: %v", how, v)
 						}
 					}()
-					_, err := workflow.RunInline(ctx, fl, "x", workflow.Store(st), workflow.RunIDOf("r"), workflow.Hook(workflow.Hooks{After: func(context.Context, workflow.CallInfo, workflow.CallResult) { afters++ }}))
+					h := workflow.Hooks{After: func(context.Context, workflow.CallInfo, workflow.CallResult) { afters++ }}
+					_, err := workflow.RunInline(ctx, fl, "x", workflow.Store(st), workflow.RunIDOf("r"), workflow.Hook(h))
 					if err == nil {
 						t.Errorf("%s: no error", how)
 					}
@@ -527,7 +531,9 @@ func TestNoAppCodePanicEscapes(t *testing.T) {
 							t.Errorf("%s, in a child: a panic reached the caller: %v", how, v)
 						}
 					}()
-					_, _ = workflow.RunInline(ctx, bodyFlow(func(c workflow.Ctx) (string, error) { return workflow.Call(c, "k", kid, "x") }), "x", workflow.Store(family), workflow.RunIDOf("r"))
+					_, _ = workflow.RunInline(ctx, bodyFlow(func(c workflow.Ctx) (string, error) {
+						return workflow.Call(c, "k", kid, "x")
+					}), "x", workflow.Store(family), workflow.RunIDOf("r"))
 				}()
 				if v, _ := family.View(bg, "r"); v.Status != journal.RunQueued {
 					t.Errorf("%s, in a child: the parent is %s", how, v.Status)

@@ -127,7 +127,9 @@ func Check[In, Out any](t TB, fl workflow.Flow[In, Out], in In, opts ...CheckOpt
 	}, Unregistered: func(key, target string) {
 		mu.Lock()
 		defer mu.Unlock()
-		if s := fmt.Sprintf("the flow asks the failure of %s for %s, which has no error code, so the answer is always no: register it, and pass the table with Errors", key, target); !slices.Contains(unknown, s) {
+		s := fmt.Sprintf("the flow asks the failure of %s for %s, which has no error code, so the answer is always no: "+
+			"register it, and pass the table with Errors", key, target)
+		if !slices.Contains(unknown, s) {
 			unknown = append(unknown, s)
 		}
 	}, Goroutine: func() { wrong.Store(true) }})
@@ -135,7 +137,8 @@ func Check[In, Out any](t TB, fl workflow.Flow[In, Out], in In, opts ...CheckOpt
 	store := &generations{InlineStore: journal.NewMemoryJournal(), run: id}
 	defer func() { // whichever way Check ends: the run fails with ErrMisuse at most, which a test may not look at
 		if wrong.Load() {
-			t.Errorf("workflowtest: a saved call was made from a goroutine the flow did not start, or inside another call: use workflow.Go and the Ctx it gives, and make no saved call inside a call")
+			t.Errorf("workflowtest: a saved call was made from a goroutine the flow did not start, or inside another call: " +
+				"use workflow.Go and the Ctx it gives, and make no saved call inside a call")
 		}
 	}()
 	run := []workflow.InlineOption{workflow.Store(store), workflow.RunIDOf(id), workflow.WithErrors(set.codes), workflow.Answers(set.answer),
@@ -249,11 +252,13 @@ func (s *checkSettings) review(t TB, h History) {
 	for _, r := range h.Records {
 		if r.InputFP != "" && r.Kind == journal.KindDo && !slices.Contains(s.equal, r.ID) {
 			who := r.ID + " " + r.InputFP
-			switch prev := first[who]; {
+			prev := first[who]
+			switch {
 			case prev == "":
 				first[who] = r.Key
 			case r.Keyed:
-				t.Errorf("workflowtest: %s and %s are equal requests: when they are two different items, put the item's id in the input; when the repeat is meant, AllowEqual(%q)", prev, r.Key, r.ID)
+				t.Errorf("workflowtest: %s and %s are equal requests: when they are two different items, "+
+					"put the item's id in the input; when the repeat is meant, AllowEqual(%q)", prev, r.Key, r.ID)
 			default:
 				t.Logf("workflowtest: %s and %s are equal requests", prev, r.Key)
 			}
@@ -271,7 +276,8 @@ func (s *checkSettings) review(t TB, h History) {
 			}
 		}
 		if r.Kind == journal.KindDo && !r.Keyed && !r.ReadOnly && !r.NoEffect {
-			t.Logf("workflowtest: %s (%s) does not say it sends its CallKey (Keyed), only reads (ReadOnly) or has no effect (NoEffect): a crash or a reset may repeat its effect", r.Key, r.Action)
+			t.Logf("workflowtest: %s (%s) does not say it sends its CallKey (Keyed), only reads (ReadOnly) or has no effect (NoEffect): "+
+				"a crash or a reset may repeat its effect", r.Key, r.Action)
 		}
 		if (r.Kind == journal.KindDo || r.Kind == journal.KindRun) && r.Status == journal.StatusFailed && r.Tries == 1 && !r.Definite {
 			t.Logf("workflowtest: %s failed at its only try: Retry gives a call more", r.Key)

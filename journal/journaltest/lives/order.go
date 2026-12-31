@@ -465,7 +465,17 @@ func (m *orderLife) live() {
 	m.shape, m.months = pick(m.r, "do", "child", "job", "deep"), 1+m.r.Intn(2)
 	m.cardKeyed, m.backKeyed, m.voidsFailed = m.r.Intn(3) > 0, m.r.Intn(2) == 0, m.r.Intn(2) == 0
 	m.refundBy, m.cards = pick(m.r, "do", "child", "job"), m.r.Intn(2) == 0
-	m.l("seed %d: the charge is made by %s, keyed %v, %d months; the refund by %s, keyed %v, of a failed payment too %v, a second card %v", m.seed, m.shape, m.cardKeyed, m.months, m.refundBy, m.backKeyed, m.voidsFailed, m.cards)
+	m.l(
+		"seed %d: the charge is made by %s, keyed %v, %d months; the refund by %s, keyed %v, of a failed payment too %v, a second card %v",
+		m.seed,
+		m.shape,
+		m.cardKeyed,
+		m.months,
+		m.refundBy,
+		m.backKeyed,
+		m.voidsFailed,
+		m.cards,
+	)
 	fl := m.flow()
 	for range 7 {
 		m.backTry = 0

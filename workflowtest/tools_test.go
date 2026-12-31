@@ -60,6 +60,7 @@ func (fillsID) Run(_ context.Context, in *order) (string, error) { in.ID = "x1";
 func TestCheck(t *testing.T) {
 	child := workflow.Define("child", func(ctx workflow.Ctx, _ string) (string, error) { return "", workflow.Sleep(ctx, "z", time.Hour) })
 	waits := workflow.Define("waits", func(ctx workflow.Ctx, _ string) (string, error) { return workflow.Wait(ctx, "w", yes) }, workflow.Accepts(yes))
+	saysYes := []workflowtest.CheckOption{workflowtest.Answers(yes, "y")}
 	calls := 0
 	for name, c := range map[string]struct {
 		fl   workflow.Flow[string, string]
@@ -153,8 +154,8 @@ func TestCheck(t *testing.T) {
 			return "", err
 		}), nil, ""},
 		"a child": {flow(func(ctx workflow.Ctx, in string) (string, error) { return workflow.Call(ctx, "c", child, in) }), nil, ""},
-		"a raw goroutine that calls once the body parked":   {strayAfterPark(false), []workflowtest.CheckOption{workflowtest.Answers(yes, "y")}, "a goroutine the flow did not start"},
-		"a branch with its parent's Ctx, the parent parked": {strayAfterPark(true), []workflowtest.CheckOption{workflowtest.Answers(yes, "y")}, "a goroutine the flow did not start"},
+		"a raw goroutine that calls once the body parked":   {strayAfterPark(false), saysYes, "a goroutine the flow did not start"},
+		"a branch with its parent's Ctx, the parent parked": {strayAfterPark(true), saysYes, "a goroutine the flow did not start"},
 		"a raw goroutine seen only in a replay": {func() workflow.Flow[string, string] {
 			n := 0
 			return flow(func(ctx workflow.Ctx, in string) (string, error) {
@@ -176,7 +177,8 @@ func TestCheck(t *testing.T) {
 			if name == "a raw goroutine" && !errors.Is(err, workflow.ErrMisuse) {
 				t.Fatalf("not caught: %v", err)
 			}
-			if got := strings.Join(rec.errs, "\n"); (c.says == "") != (got == "") || !strings.Contains(got, c.says) || strings.Count(got, "changes when it is saved") > 1 {
+			if got := strings.Join(rec.errs, "\n"); (c.says == "") != (got == "") || !strings.Contains(got, c.says) ||
+				strings.Count(got, "changes when it is saved") > 1 {
 				t.Fatalf("reported %q, want %q", got, c.says)
 			}
 		})
@@ -268,7 +270,13 @@ func TestReplay(t *testing.T) {
 		t.Fatal(waiting.Status, done.Status, failed.Anchor)
 	}
 	badKept := waiting
-	badKept.Records = append(append([]journal.Record{}, waiting.Records...), journal.Record{Key: "~in/yes#0", ID: "yes", Kind: journal.KindSignal, Output: []byte("7"), Seq: 99})
+	badKept.Records = append(append([]journal.Record{}, waiting.Records...), journal.Record{
+		Key:    "~in/yes#0",
+		ID:     "yes",
+		Kind:   journal.KindSignal,
+		Output: []byte("7"),
+		Seq:    99,
+	})
 	typed := func(name string) workflow.Definition {
 		type in struct {
 			ID string `workflow:"required"`
@@ -286,7 +294,9 @@ func TestReplay(t *testing.T) {
 		"done, a call added after":            {done, []workflow.Definition{flow(audited)}, "made no call audit#0"},
 		"the change bumped, old body kept":    {done, []workflow.Definition{flow(audited, workflow.Version(2)), flow(v1)}, ""},
 		"the change bumped, old body deleted": {done, []workflow.Definition{flow(audited, workflow.Version(2))}, "no body serves version 1"},
-		"an upgrade that does not fit":        {waiting, []workflow.Definition{flow(func(ctx workflow.Ctx, in string) (string, error) { return send(ctx, "charge-card", in) }, workflow.Version(2), workflow.UpgradeFrom(1))}, "charge#0 was not reached"},
+		"an upgrade that does not fit": {waiting, []workflow.Definition{flow(func(ctx workflow.Ctx, in string) (string, error) {
+			return send(ctx, "charge-card", in)
+		}, workflow.Version(2), workflow.UpgradeFrom(1))}, "charge#0 was not reached"},
 		"a call removed": {done, []workflow.Definition{flow(func(ctx workflow.Ctx, _ string) (string, error) {
 			return workflow.Wait(ctx, "w", yes)
 		})}, "charge#0 was not reached"},

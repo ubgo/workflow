@@ -57,7 +57,9 @@ func (t table) Update(ctx context.Context, fn func(journal.Tx) error) (err error
 		if err != nil {
 			return err
 		}
-		if _, err := sqlTx.ExecContext(ctx, `INSERT INTO runs (id, state) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET state = excluded.state`, string(id), b); err != nil {
+		if _, err := sqlTx.ExecContext(ctx, `
+			INSERT INTO runs (id, state) VALUES (?, ?)
+			ON CONFLICT (id) DO UPDATE SET state = excluded.state`, string(id), b); err != nil {
 			return err
 		}
 	}

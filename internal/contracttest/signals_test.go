@@ -16,7 +16,9 @@ func TestAnAnswerTheFlowCannotRead(t *testing.T) {
 	st := journal.NewMemoryJournal()
 	ans := `"abc"`
 	run := func() (int, error) {
-		return workflow.RunInline(bg, fl, 1, workflow.Store(st), workflow.RunIDOf("r"), workflow.Answers(func(context.Context, workflow.Waiting) ([]byte, error) { return []byte(ans), nil }))
+		return workflow.RunInline(bg, fl, 1, workflow.Store(st), workflow.RunIDOf("r"), workflow.Answers(func(context.Context, workflow.Waiting) ([]byte, error) {
+			return []byte(ans), nil
+		}))
 	}
 	_, err := run()
 	t.Log(err)

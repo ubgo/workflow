@@ -24,7 +24,16 @@ type Life struct {
 // Order is the life that seed names of the order run: a payment by a child, and
 // a refund. The store must not know run yet.
 func Order(t testing.TB, st journal.InlineStore, run workflow.RunID, seed int64) Life {
-	m := &orderLife{t: t, r: rand.New(rand.NewSource(seed)), st: st, id: run, seed: seed, bad: map[string]string{}, count: map[string]int{}, backs: map[string]bool{}}
+	m := &orderLife{
+		t:     t,
+		r:     rand.New(rand.NewSource(seed)),
+		st:    st,
+		id:    run,
+		seed:  seed,
+		bad:   map[string]string{},
+		count: map[string]int{},
+		backs: map[string]bool{},
+	}
 	m.live()
 	return Life{m.log, m.bad, m.count}
 }
@@ -33,7 +42,17 @@ func Order(t testing.TB, st journal.InlineStore, run workflow.RunID, seed int64)
 // saga, children and generations of its own. The orders made in its place are
 // named after it. The store must not know run yet.
 func DeepOrder(t testing.TB, st journal.InlineStore, run workflow.RunID, seed int64) Life {
-	g := &deepLife{t: t, r: rand.New(rand.NewSource(seed)), st: st, first: run, order: run, seed: seed, bad: map[string]string{}, n: map[string]int{}, nets: map[string]string{}}
+	g := &deepLife{
+		t:     t,
+		r:     rand.New(rand.NewSource(seed)),
+		st:    st,
+		first: run,
+		order: run,
+		seed:  seed,
+		bad:   map[string]string{},
+		n:     map[string]int{},
+		nets:  map[string]string{},
+	}
 	g.live()
 	return Life{g.log, g.bad, g.n}
 }

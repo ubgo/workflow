@@ -27,7 +27,21 @@ func (s storeCase) request(run string, parent *journal.Parent) journal.BeginRequ
 	if parent != nil {
 		pass = s.calls[parent.Address]
 	}
-	return journal.BeginRequest{ParentLease: pass, LeaseOver: true, Run: journal.RunID(run), Flow: "f", Version: 1, Input: []byte(`"x"`), InputFP: "fp", Codec: journal.JSONCodec, KeyHash: "sha256", Writer: "w1", Labels: map[string]string{"team": "a"}, Parent: parent, Now: s.clock.Now()}
+	return journal.BeginRequest{
+		ParentLease: pass,
+		LeaseOver:   true,
+		Run:         journal.RunID(run),
+		Flow:        "f",
+		Version:     1,
+		Input:       []byte(`"x"`),
+		InputFP:     "fp",
+		Codec:       journal.JSONCodec,
+		KeyHash:     "sha256",
+		Writer:      "w1",
+		Labels:      map[string]string{"team": "a"},
+		Parent:      parent,
+		Now:         s.clock.Now(),
+	}
 }
 
 func (s storeCase) begin(r journal.BeginRequest) journal.Begun {
@@ -97,7 +111,15 @@ func (s storeCase) waitsOn(run string, b journal.Begun, key string) {
 func (s storeCase) family() (at journal.Address, a, b journal.Begun) {
 	p := s.start("p", nil)
 	at = callAt(p, "c#0")
-	s.put("p", p, journal.Record{Key: "c#0", ID: "c", Kind: journal.KindSpawn, Action: "f", Status: journal.StatusDone, Definite: true, Attempt: 1},
+	s.put("p", p, journal.Record{
+		Key:      "c#0",
+		ID:       "c",
+		Kind:     journal.KindSpawn,
+		Action:   "f",
+		Status:   journal.StatusDone,
+		Definite: true,
+		Attempt:  1,
+	},
 		journal.Record{Key: "w#0", ID: "w", Kind: journal.KindWait, Action: at.GroupSignal(), Status: journal.StatusWaiting, Attempt: 1})
 	kids := make([]journal.Begun, 2)
 	for i := range kids {
@@ -114,7 +136,15 @@ var failedRun = journal.Settlement{Status: journal.RunFailed, Err: &journal.Save
 
 // doRecord is the record of a Do with an input.
 func doRecord(key string, st journal.Status) journal.Record {
-	return journal.Record{Key: key, ID: key[:len(key)-2], Kind: journal.KindDo, Status: st, Attempt: 1, Input: []byte(`"` + key + `"`), Request: "i/" + key}
+	return journal.Record{
+		Key:     key,
+		ID:      key[:len(key)-2],
+		Kind:    journal.KindDo,
+		Status:  st,
+		Attempt: 1,
+		Input:   []byte(`"` + key + `"`),
+		Request: "i/" + key,
+	}
 }
 
 func unJSON(t *testing.T, b []byte, v any) {

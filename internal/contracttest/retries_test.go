@@ -97,13 +97,13 @@ func TestASnoozeThatDoesNotFitIsAFailure(t *testing.T) {
 		}), "x", workflow.Retry(workflow.RetryPolicy{Until: time.Minute}))
 	})
 	var seen []workflow.CallResult
-	_, err := workflow.RunInline(bg, fl, "x", workflow.WithErrors(codes), workflow.Hook(workflow.Hooks{After: func(_ context.Context, _ workflow.CallInfo, r workflow.CallResult) {
-		seen = append(seen, r)
-	}}))
+	h := workflow.Hooks{After: func(_ context.Context, _ workflow.CallInfo, r workflow.CallResult) { seen = append(seen, r) }}
+	_, err := workflow.RunInline(bg, fl, "x", workflow.WithErrors(codes), workflow.Hook(h))
 	if err == nil || !strings.Contains(err.Error(), "past its policy's Until after 0 snoozes") {
 		t.Fatalf("run: %v", err)
 	}
-	if len(seen) != 1 || seen[0].Snoozed || seen[0].Err == nil || codes.Code(seen[0].Err) == "snooze" || !strings.Contains(seen[0].Err.Error(), "past its policy") {
+	if len(seen) != 1 || seen[0].Snoozed || seen[0].Err == nil || codes.Code(seen[0].Err) == "snooze" ||
+		!strings.Contains(seen[0].Err.Error(), "past its policy") {
 		t.Fatalf("After %+v", seen)
 	}
 }
@@ -201,7 +201,16 @@ func TestEveryWayThreeTriesEnd(t *testing.T) {
 				var v journal.View
 				for i := 0; i < 12; i++ {
 					now = now.Add(time.Hour)
-					b, err := st.Begin(bg, journal.BeginRequest{Run: "r", Flow: "f", Version: 1, Input: []byte(`"x"`), InputFP: "x", KeyHash: "sha256", Codec: "json", Now: now})
+					b, err := st.Begin(bg, journal.BeginRequest{
+						Run:     "r",
+						Flow:    "f",
+						Version: 1,
+						Input:   []byte(`"x"`),
+						InputFP: "x",
+						KeyHash: "sha256",
+						Codec:   "json",
+						Now:     now,
+					})
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -363,11 +372,12 @@ func TestSnoozeIsNoFailure(t *testing.T) {
 			t.Errorf("saved %q, rebuilt %q", s.SavedCode(), codes.Code(r.Err))
 		}
 	}}
-	out, err := workflow.RunInline(bg, fl, "x", workflow.Hook(h), workflow.WithErrors(codes), workflow.Clock(clock.NewFake(startOf2026)), workflow.Observe(func(o workflow.Observed) {
+	watch := func(o workflow.Observed) {
 		if o.Record.Key == "a#0" {
 			statuses = append(statuses, string(o.Record.Status))
 		}
-	}))
+	}
+	out, err := workflow.RunInline(bg, fl, "x", workflow.Hook(h), workflow.WithErrors(codes), workflow.Clock(clock.NewFake(startOf2026)), workflow.Observe(watch))
 	if out != "x" || err != nil {
 		t.Fatalf("%q %v", out, err)
 	}
@@ -380,7 +390,8 @@ func TestSnoozeIsNoFailure(t *testing.T) {
 			t.Errorf("try %d: %+v, want %+v", i, afters[i], want[i])
 		}
 	}
-	if !strings.Contains(strings.Join(statuses, ","), string(journal.StatusSnooze)) || !strings.Contains(strings.Join(statuses, ","), string(journal.StatusRetry)) {
+	if !strings.Contains(strings.Join(statuses, ","), string(journal.StatusSnooze)) ||
+		!strings.Contains(strings.Join(statuses, ","), string(journal.StatusRetry)) {
 		t.Errorf("record statuses %v", statuses)
 	}
 }

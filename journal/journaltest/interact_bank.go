@@ -98,7 +98,8 @@ func (a bankAction) Run(ctx context.Context, in string) (string, error) {
 		}
 		return ans, nil
 	}
-	if a.name == "refund" && b.chaos && b.undone[strings.Split(b.meant(in), "+")[0]] && b.r.IntN(2) == 0 { // another key for what is undone: a no that undid nothing, and says nothing about the first
+	// Another key for what is undone: a no that undid nothing, and says nothing about the first.
+	if a.name == "refund" && b.chaos && b.undone[strings.Split(b.meant(in), "+")[0]] && b.r.IntN(2) == 0 {
 		b.said++
 		return "", workflow.Permanent(errors.New("refunded already"))
 	}
@@ -135,7 +136,8 @@ func (a bankAction) Run(ctx context.Context, in string) (string, error) {
 		}
 		in = b.meant(in)
 		for _, e := range strings.Split(in, "+") {
-			if b.undone[e] && !strings.HasSuffix(b.effects[e], " first") { // the first generation of again goes on over a refund nobody knows about, and whoever undoes it undoes that too
+			// The first generation of again goes on over a refund nobody knows about, and whoever undoes it undoes that too.
+			if b.undone[e] && !strings.HasSuffix(b.effects[e], " first") {
 				b.twice = e + ", " + b.effects[e]
 			}
 			b.undone[e] = true

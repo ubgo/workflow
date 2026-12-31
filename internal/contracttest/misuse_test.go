@@ -70,7 +70,10 @@ func TestMisuseFailsTheRunEveryTime(t *testing.T) {
 			_, err := workflow.Go(ctx, func(workflow.Ctx) (int, error) { return 0, nil }).Get(ctx)
 			return err
 		})},
-		{"a signal read as another type", "read as int and accepted as string", func(ctx workflow.Ctx) error { _, err := workflow.Wait(ctx, "w", other); return err }},
+		{"a signal read as another type", "read as int and accepted as string", func(ctx workflow.Ctx) error {
+			_, err := workflow.Wait(ctx, "w", other)
+			return err
+		}},
 		{"a Select with one signal twice", "two cases on signal s", func(ctx workflow.Ctx) error {
 			on := workflow.On(sig, func(workflow.Ctx, string) (int, error) { return 0, nil })
 			_, err := workflow.Select(ctx, "s", on, on)

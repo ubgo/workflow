@@ -140,7 +140,8 @@ func (s *story) stands(v journal.View) {
 			}
 		}
 		for _, r := range g.Records {
-			if (r.Kind == journal.KindDo || strings.HasPrefix(r.ID, "hold-")) && r.Status == journal.StatusDone && r.Compensates == "" && r.ID != "forward" && !undone[r.Key] && s.bank.wasUndone(s.answer(v, r)) {
+			made := (r.Kind == journal.KindDo || strings.HasPrefix(r.ID, "hold-")) && r.Status == journal.StatusDone && r.Compensates == "" && r.ID != "forward"
+			if made && !undone[r.Key] && s.bank.wasUndone(s.answer(v, r)) {
 				s.die("%s ended done and holds %s (generation %d), whose effect %s was undone", v.Run, r.Key, g.Generation, s.answer(v, r))
 			}
 		}
