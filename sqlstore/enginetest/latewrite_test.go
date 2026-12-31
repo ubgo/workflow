@@ -16,7 +16,7 @@ import (
 
 // TestALateWriteOnARunACallerCancelled: a worker stalls, its run is asked to
 // stop, and the next claim ends it as cancelled. Nothing the stalled worker sends
-// later is taken (design 6.5: every write is fenced).
+// later is taken: every write is fenced by its lease.
 func TestALateWriteOnARunACallerCancelled(t *testing.T) {
 	check := func(t *testing.T, b interface {
 		backend.Backend

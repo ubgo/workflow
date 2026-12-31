@@ -59,7 +59,7 @@ func endsWhenTold(hold func()) workflow.Flow[string, string] {
 	})
 }
 
-// TestResultWokenByTheNotice (design 6.2.1, 6.6): a process that waits for a
+// TestResultWokenByTheNotice: a process that waits for a
 // run's result, with a worker that listens and a poll that is far away, has
 // the result as soon as another process ends the run. Without a listener the
 // same wait takes its whole poll.

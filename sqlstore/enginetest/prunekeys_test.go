@@ -26,7 +26,7 @@ func heldRow(t *testing.T, db *sql.DB, table string, id workflow.RunID) bool {
 	return err != nil
 }
 
-// TestPruneLeavesAKeyInOtherHands (Postgres; design 6.5): another write holds an
+// TestPruneLeavesAKeyInOtherHands (Postgres): another write holds an
 // older run of a key. A prune takes neither run of the key and does not wait;
 // the next takes both.
 func TestPruneLeavesAKeyInOtherHands(t *testing.T) {

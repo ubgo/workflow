@@ -214,7 +214,7 @@ func TestClaimPassesOverABadRow(t *testing.T) {
 	})
 }
 
-// TestMeasureClaimPassesOverUnservedPins (6.9, measured): a claim for version 2 of
+// TestMeasureClaimPassesOverUnservedPins (measured): a claim for version 2 of
 // a flow with n due runs pinned to version 1, which no worker serves, costs
 // about what it costs with none.
 func TestMeasureClaimPassesOverUnservedPins(t *testing.T) {

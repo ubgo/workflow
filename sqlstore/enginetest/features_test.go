@@ -15,8 +15,8 @@ type deafListener struct{}
 
 func (deafListener) Listen(context.Context, string, func()) error { return nil }
 
-// TestFeatures: an engine on the store has every feature design 8.2 gives
-// sqlstore, an instant wake only with a listener.
+// TestFeatures: an engine on the store has every feature the
+// store's documentation promises, an instant wake only with a listener.
 func TestFeatures(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		all := journal.Features{journal.Durable, journal.MultiNode, journal.Schedules, journal.ScheduleZones, journal.TxStart, journal.RunHistory}

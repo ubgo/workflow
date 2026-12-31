@@ -18,7 +18,7 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// The clock-skew cases of design 13.5: two workers whose wall clocks differ
+// Two workers whose wall clocks differ
 // by two minutes share one database. Leases and schedule ticks are judged
 // on the database's clock, so neither worker's clock decides them.
 

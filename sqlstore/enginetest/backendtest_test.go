@@ -56,7 +56,7 @@ func (s *caseSlots) take(t *testing.T) {
 	})
 }
 
-// TestInvariants runs the engine's randomised invariant test (C14) on
+// TestInvariants runs the engine's randomised invariant test on
 // SQLite and Postgres: several workers, random starts, cancels, signals,
 // cap changes and worker stops; no key over its cap, no run lost, no saved
 // result changed. WF_INVARIANT_FOR runs it longer.

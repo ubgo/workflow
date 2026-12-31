@@ -15,7 +15,7 @@ import (
 )
 
 // TestPauseWritesLiveRunsOnly: a pause writes only the live runs it covers,
-// so its cost does not grow with the flow's history (6.9), and a stopped run that a reset makes live again during the pause
+// so its cost does not grow with the flow's history, and a stopped run that a reset makes live again during the pause
 // reads the pause afresh: it waits until the unpause, then runs.
 func TestPauseWritesLiveRunsOnly(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
@@ -96,7 +96,7 @@ func TestPauseRacesCreate(t *testing.T) {
 // TestFreedSlotPassesOverPausedWaiters: a freed slot wakes the key's first
 // waiters that a claim can take, so waiters of a paused flow, however many
 // and however early, never use up the wake while a waiter of another flow
-// waits beside the free slot (design 6.8). Twelve
+// waits beside the free slot. Twelve
 // waiters of a paused flow queue ahead of one of another flow on a key of
 // one slot; when the holder ends, the other flow's waiter must run.
 func TestFreedSlotPassesOverPausedWaiters(t *testing.T) {

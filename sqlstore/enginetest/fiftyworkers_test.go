@@ -18,7 +18,7 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// Design 13.4 point 3: fifty workers claim one queue of runs, each under two
+// Fifty workers claim one queue of runs, each under two
 // limits, 5 per tenant and 20 per shared key. The tenant's is
 // ReleaseWhileWaiting, the shared one is the default. A third of the runs back
 // off once.
@@ -49,7 +49,7 @@ type fiftyLoad struct {
 	poll            time.Duration // SQLite writes one thing at a time: fifty workers that ask often take all of it
 }
 
-// loadOf is the design's 10,000 runs, which take minutes, under WFTEST_MEASURE
+// loadOf is 10,000 runs, which take minutes, under WFTEST_MEASURE
 // (task test:measure), and otherwise what a loaded machine does in half a
 // minute, on SQLite with the race detector the slowest.
 func loadOf(e enginetest.Engine) fiftyLoad {

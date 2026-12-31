@@ -43,7 +43,6 @@ var docsOpen = map[string]docs{
 	"recorder/sqlrecorder/sqltest": {history: 41},
 	"sentry":                       {noExample: true, unsaid: 7},
 	"sqlstore":                     {unsaid: 2, history: 52},
-	"sqlstore/enginetest":          {history: 101},
 	"sqlstore/outbox":              {unsaid: 5},
 	"sqlstore/pgxtx":               {unsaid: 2},
 	"undo":                         {noFile: true, unsaid: 5, history: 6},

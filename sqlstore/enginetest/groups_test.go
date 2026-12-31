@@ -12,7 +12,7 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// TestGroupEndsKeptApart (design 6.13): a Spawn's children end into the
+// TestGroupEndsKeptApart: a Spawn's children end into the
 // group's own rows, not into the parent: the group's parts count every end,
 // the group row counts every part full and is closed, one end row per child,
 // the parent got Done once; and a prune of the parent removes its groups.

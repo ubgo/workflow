@@ -14,7 +14,7 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// TestSettleReadsNoWholeTable (Postgres; design 6.13): with one parent
+// TestSettleReadsNoWholeTable (Postgres): with one parent
 // holding most of the runs, all ended, and the planner's statistics saying
 // so, the end of a run with no children finds that out through the parent
 // index. Joined to a recursion, the same question read the whole table at
@@ -80,7 +80,7 @@ func TestSettleReadsNoWholeTable(t *testing.T) {
 	}
 }
 
-// TestClaimIsBounded (design 6.4): a claim that asks for more runs than one
+// TestClaimIsBounded: a claim that asks for more runs than one
 // transaction can lease well inside a lease takes a part of them, and the
 // next claims take the rest, each run once.
 func TestClaimIsBounded(t *testing.T) {
@@ -123,7 +123,7 @@ func TestClaimIsBounded(t *testing.T) {
 	})
 }
 
-// TestClaimAndPruneReadNoBacklog (design 6.9): 30,000 runs due, or ended, at one
+// TestClaimAndPruneReadNoBacklog: 30,000 runs due, or ended, at one
 // moment, with fresh statistics. The claim's and the prune's query take their
 // few from the index, sorted by it, and scan nothing.
 func TestClaimAndPruneReadNoBacklog(t *testing.T) {

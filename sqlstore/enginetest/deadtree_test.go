@@ -16,7 +16,7 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// TestADeepDeadFamilyEnds (design 6.5): a dead run whose one child waits for
+// TestADeepDeadFamilyEnds: a dead run whose one child waits for
 // 450 of its own. All end, and each end is answered once.
 func TestADeepDeadFamilyEnds(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
@@ -42,7 +42,7 @@ func TestADeepDeadFamilyEnds(t *testing.T) {
 	})
 }
 
-// TestARunBetweenIsNotTaken (Postgres; design 6.5): some of the children of a
+// TestARunBetweenIsNotTaken (Postgres): some of the children of a
 // deep dead family are in other hands, so the claim cancels the others and
 // stops. What it did stays, and the run between, all but due, is handed to no
 // worker, resumed or not, until the dead run ends and it with it.
@@ -119,7 +119,7 @@ func TestADeadRunStaysTaken(t *testing.T) {
 	}
 }
 
-// TestADeadEndTouchesNoOtherChild (Postgres; design 6.9): children that ended,
+// TestADeadEndTouchesNoOtherChild (Postgres): children that ended,
 // or are detached, are in other hands. The dead run ends beside them at once,
 // a small family and a large one.
 func TestADeadEndTouchesNoOtherChild(t *testing.T) {
@@ -188,7 +188,7 @@ func TestADeadEndPassesOverARestartedChild(t *testing.T) {
 	})
 }
 
-// TestADeadEndNeedsNoRoomForWork (Postgres; design 6.5): work fills its part
+// TestADeadEndNeedsNoRoomForWork (Postgres): work fills its part
 // of the pool. The end of a large family uses the claims' reserve throughout.
 func TestADeadEndNeedsNoRoomForWork(t *testing.T) {
 	e := enginetest.PostgresOnly(t)
@@ -307,7 +307,7 @@ func TestAChildEndsBesideItsParentsPrune(t *testing.T) {
 	}
 }
 
-// TestLiveAndMoveReadOnePin (Postgres; design 6.9): 40,000 ended runs of a pin
+// TestLiveAndMoveReadOnePin (Postgres): 40,000 ended runs of a pin
 // and as many live ones of another flow, analyzed. Asking for the pin's live
 // runs, and moving them, reads neither.
 func TestLiveAndMoveReadOnePin(t *testing.T) {
@@ -345,7 +345,7 @@ func TestLiveAndMoveReadOnePin(t *testing.T) {
 	}
 }
 
-// TestAWideDeadFamilyEnds (design 6.5): a dead cancelled run has more children
+// TestAWideDeadFamilyEnds: a dead cancelled run has more children
 // than one claim can end in its time. Each claim keeps what it did and still
 // hands out the worker's own run, and every end is answered once.
 func TestAWideDeadFamilyEnds(t *testing.T) {

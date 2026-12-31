@@ -19,7 +19,7 @@ import (
 )
 
 // The abilities the shared suite does not cover, since the memory backend has
-// none of them (design 6.2.1): TxBackend here, Notifier in notify_test.go.
+// none of them: TxBackend here, Notifier in notify_test.go.
 
 // startFamily makes a running child whose parent waits for its end, with calls
 // of the backend alone, and returns the child as claimed.
@@ -55,7 +55,7 @@ func startFamily(t *testing.T, ctx context.Context, be *sqlstore.Backend) (paren
 	return pr.ID, ks[0]
 }
 
-// TestSettleTx (design 6.2.1, 6.2.2): a settle in the app's transaction
+// TestSettleTx: a settle in the app's transaction
 // answers every status it changes, the run's end and its parent woken by it;
 // nothing of it is there after a rollback, and all of it is after a commit,
 // with the app's own row; a lease that is no longer the run's changes
@@ -151,7 +151,7 @@ func (b *claimsUnderWay) beside(t *testing.T, ctx context.Context, e enginetest.
 	}
 }
 
-// TestStartTxAnnouncesNothing (design 6.2.2, rule 5): an Observer hears
+// TestStartTxAnnouncesNothing: an Observer hears
 // nothing of a run started in the app's transaction before the app commits,
 // and nothing ever of one rolled back; from the commit on it hears the run's
 // own pass, and no created notice. The worker looks for work while the
@@ -282,7 +282,7 @@ func TestKeyConflictInTheAppsTransaction(t *testing.T) {
 	})
 }
 
-// TestStartTxNeedsOneConnection (design 6.5): app transactions that hold
+// TestStartTxNeedsOneConnection: app transactions that hold
 // every connection of the pool start runs in them, though the store has never
 // read the database's clock: nothing of StartTx uses a second connection.
 func TestStartTxNeedsOneConnection(t *testing.T) {

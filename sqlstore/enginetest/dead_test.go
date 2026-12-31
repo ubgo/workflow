@@ -14,7 +14,7 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// TestAnyClaimEndsACancelledDeadRun (design 6.5, 6.8): a run that was asked to
+// TestAnyClaimEndsACancelledDeadRun: a run that was asked to
 // cancel and whose lease is over is ended by the next claim, though that
 // worker serves neither its flow nor its version, holds none of its keys, has
 // no free slot, and its flow and queue are paused. Before the lease is over, or
@@ -149,7 +149,7 @@ func TestClaimEndsAFamilyOfTheDead(t *testing.T) {
 	})
 }
 
-// TestLookingForTheDeadReadsNoTable (Postgres; design 6.9): beside 20,000 live
+// TestLookingForTheDeadReadsNoTable (Postgres): beside 20,000 live
 // and ended runs, analyzed, a claim that serves none of them reads no more of
 // the runs than a few index entries, with one dead run to end and with none.
 func TestLookingForTheDeadReadsNoTable(t *testing.T) {
@@ -191,7 +191,7 @@ func TestLookingForTheDeadReadsNoTable(t *testing.T) {
 	}
 }
 
-// TestALateRenewalKeepsARunFromItsEnd (Postgres; design 6.5): a claim found
+// TestALateRenewalKeepsARunFromItsEnd (Postgres): a claim found
 // two cancelled runs whose lease was over. While it ends the first, stopped
 // by a trigger, the second's worker, slow and not dead, renews. The claim
 // judges each run again under its lock, so the second keeps running.
@@ -298,7 +298,7 @@ func TestBadDeadRunsHideNoOther(t *testing.T) {
 	})
 }
 
-// TestAHeldChildStopsNoClaim (Postgres; design 6.5): the child of a dead
+// TestAHeldChildStopsNoClaim (Postgres): the child of a dead
 // cancelled run is in the hands of another transaction. Every worker still gets
 // its own work, and the run ends once the child is free.
 func TestAHeldChildStopsNoClaim(t *testing.T) {

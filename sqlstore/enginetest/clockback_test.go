@@ -17,7 +17,7 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// The third case of design 13.5: a worker's wall clock goes back by an hour
+// A worker's wall clock goes back by an hour
 // in the middle of a run. Its monotonic clock goes on, as on a real machine,
 // so its renewals and its self-fence come when they should.
 
@@ -74,7 +74,7 @@ func TestClockGoesBack(t *testing.T) {
 
 // backWorkers are A, whose clock can be set back, and B on the real clock. On
 // Postgres each has a store of its own, as two processes do. On SQLite they
-// share one: only there do renewals go before other writes (design 6.5), and
+// share one: only there do renewals go before other writes, and
 // this test is about clocks, not about who gets the file's one lock.
 func backWorkers(t *testing.T, e enginetest.Engine, loc string, flows ...workflow.Definition) (a, b *skewWorker, c *steppedClock) {
 	c = &steppedClock{}

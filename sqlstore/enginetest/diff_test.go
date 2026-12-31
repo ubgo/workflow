@@ -24,11 +24,11 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// TestDifferential is the randomised invariant test (C14): random calls of
+// TestDifferential is the randomised invariant test: random calls of
 // the Backend interface, from several workers' point of view, go to the
 // memory backend and to the SQL backend on one fake clock, and every
 // answer and every run row must be the same on both. The memory backend
-// is the reference: its rules are the design's, written plainly.
+// is the reference: it states the rules plainly.
 //
 // WFTEST_DIFF_SEEDS sets the number of seeds (default 30), each with
 // WFTEST_DIFF_STEPS calls (default 300).
@@ -508,7 +508,7 @@ func (d *diff) pruneAll() {
 	}
 	d.note("prune %v %d keys %v", before, n, keys)
 	// Which n runs one call takes is each backend's own order (memory by
-	// id, sqlstore by end time, design 6.9), so the calls run until each
+	// id, sqlstore by end time), so the calls run until each
 	// takes fewer than n: then both pruned the same set, and the totals
 	// and every later read agree.
 	total := func(p func(context.Context, backend.PruneRequest) (int, error)) (int, error) {

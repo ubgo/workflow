@@ -17,7 +17,7 @@ import (
 // TestABacklogHidesNoOtherKey: account a has a long line of runs under a limit
 // of one, and account b one run behind them. A worker with one free slot gets
 // to b's run after a few claims, however long the line is: a refusal sets
-// aside the other runs of the full key (design 6.8), up to 1,000 at a time.
+// aside the other runs of the full key, up to 1,000 at a time.
 // Under WFTEST_MEASURE the line is 100,000 long.
 func TestABacklogHidesNoOtherKey(t *testing.T) {
 	n := 3_000
@@ -113,7 +113,7 @@ func TestABacklogHidesNoOtherKey(t *testing.T) {
 	}
 }
 
-// TestTwoRefusalsAtOnceMakeNoCircle (design 6.8): two runs hold a slot each,
+// TestTwoRefusalsAtOnceMakeNoCircle: two runs hold a slot each,
 // and at the same moment each asks for the other's besides its own. Whichever
 // is refused second gives back what it holds, so one of them runs, and then
 // the other.

@@ -74,8 +74,7 @@ func newOldTree(t *testing.T, ctx context.Context, be *sqlstore.Backend) oldTree
 	return o
 }
 
-// TestChildStartsTakeOneLockOrder (Postgres; design 6.2.3, 6.5, "One lock
-// order"): a parent asks for a child again while the runs its old attempt
+// TestChildStartsTakeOneLockOrder (Postgres): a parent asks for a child again while the runs its old attempt
 // left below it end. The start, refused or not, cancels them, so it locks
 // them bottom-up before the parent, as each end below goes up, and no write is
 // aborted for a deadlock. Every start
@@ -145,7 +144,7 @@ func TestChildStartsTakeOneLockOrder(t *testing.T) {
 	}
 }
 
-// TestResetTakesOneLockOrder (Postgres; design 4.7, 6.5): an operator resets a
+// TestResetTakesOneLockOrder (Postgres): an operator resets a
 // parent, whose plan reads its 20 ended children, while each child is reset by
 // itself, which takes its end back from the parent. The parent's reset locks the
 // children it asks about before the parent, as they lock, and no write is

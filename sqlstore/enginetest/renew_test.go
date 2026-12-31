@@ -66,7 +66,7 @@ func TestRenewWritesTheNodeAQuarterOfLiveWithin(t *testing.T) {
 	})
 }
 
-// TestRenewalLeavesAFullPoolInTime (SQLite; design 6.5): the app holds the only
+// TestRenewalLeavesAFullPoolInTime (SQLite): the app holds the only
 // connection of the pool it shares with the store. A renewal, or a read, that
 // waits for it ends with its own ctx.
 func TestRenewalLeavesAFullPoolInTime(t *testing.T) {

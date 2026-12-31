@@ -32,6 +32,7 @@ const EnvPostgres = "WFTEST_PG_DSN"
 
 // Engine opens stores on one database engine.
 type Engine struct {
+	// Name is "sqlite" or "postgres", as the subtests of Each are called.
 	Name string
 	// Open opens a store at loc: a file path on SQLite, a table prefix on
 	// Postgres. The same loc opens the same tables again.

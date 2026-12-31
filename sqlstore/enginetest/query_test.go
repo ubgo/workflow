@@ -56,7 +56,7 @@ func TestCancelMatchingInChunks(t *testing.T) {
 
 // TestMeasureQueryByLabelReadsTheIndex: a query by label reads the runs that
 // carry it through the label index, so 100,000 runs without it add
-// nothing to its cost (6.9; once, labels were matched in Go over every run). Measured with WFTEST_MEASURE set.
+// nothing to its cost. Measured with WFTEST_MEASURE set.
 func TestMeasureQueryByLabelReadsTheIndex(t *testing.T) {
 	if os.Getenv(envMeasure) == "" {
 		t.Skip(envMeasure + " is not set")

@@ -17,14 +17,14 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// historySizes are the records and the bytes of an output that design 13.6
-// measures a long history at.
+// historySizes are the records and the bytes of an output that
+// a long history is measured at.
 var historySizes = struct{ records, output []int }{[]int{1000, 2000, 10000, 20000}, []int{200, 2048}}
 
 // TestMeasureLongHistory measures what a run costs as its history grows: a
 // new call (two Puts: running, then done) and a read of the whole history
-// (Snapshot), which each pass begins with. The numbers set the history limits
-// of design 5.4. A history is written straight into the tables, since growing
+// (Snapshot), which each pass begins with. The numbers set the engine's
+// limits on a history. A history is written straight into the tables, since growing
 // one call by call takes the square of its length; the first size is also
 // grown, and must cost about the same.
 func TestMeasureLongHistory(t *testing.T) {

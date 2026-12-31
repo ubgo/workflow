@@ -15,7 +15,7 @@ import (
 )
 
 // TestPruneForgetsKeptKeysAfterTheWindow: a pruned run's kept key names it
-// for the kept-keys window only (design 4.5, D9); after that Prune deletes
+// for the kept-keys window only; after that Prune deletes
 // its row and the key starts a new run (once, the rows of kept keys were kept for ever).
 func TestPruneForgetsKeptKeysAfterTheWindow(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
@@ -74,7 +74,7 @@ func TestPruneBoundsRunsAndKeysApart(t *testing.T) {
 
 // TestMeasurePruneWalksNoKeptRows: Prune reads final runs through the index
 // (pruned, status, ended_at), so the kept keys pruned already and failed
-// runs, however many, add nothing to a prune's cost (6.9). Measured at 100,000 rows with WFTEST_MEASURE set.
+// runs, however many, add nothing to a prune's cost. Measured at 100,000 rows with WFTEST_MEASURE set.
 func TestMeasurePruneWalksNoKeptRows(t *testing.T) {
 	if os.Getenv(envMeasure) == "" {
 		t.Skip(envMeasure + " is not set")
@@ -133,7 +133,7 @@ func TestPruneKeepsARunWithNoEndTime(t *testing.T) {
 	})
 }
 
-// TestPruneKeepsAChildUntilItsParentMayGo (design 6.2.1, Pruner): children
+// TestPruneKeepsAChildUntilItsParentMayGo: children
 // that ended before the cut-off stay while their parent ended at or after it,
 // however often Prune runs, and go once the cut-off passes the parent's end.
 // Beside them a run with no parent is taken at once and counted once.
@@ -194,7 +194,7 @@ func TestPruneCountsEachRunOnce(t *testing.T) {
 	})
 }
 
-// TestPruneGoesFromTheRoot (design 6.2.1, Pruner): in a family of three
+// TestPruneGoesFromTheRoot: in a family of three
 // generations, where the grandchild ended first and the root last, prunes of
 // one run at a time take the root, then its child, then the grandchild. The
 // marks of all are made and answered in whatever step reads them, so none is
@@ -223,7 +223,7 @@ func TestPruneGoesFromTheRoot(t *testing.T) {
 	})
 }
 
-// TestMadeKeyOutlivesItsMaker (design 6.2.1, Pruner): the kept key of a run
+// TestMadeKeyOutlivesItsMaker: the kept key of a run
 // that another run made is not forgotten while its maker exists, nor until the
 // maker's end is before KeysBefore, whichever of the two is pruned first and
 // though the maker was pruned before the key's run ended.
@@ -293,7 +293,7 @@ var pwParent = workflow.Define("pw-parent", func(ctx workflow.Ctx, i int) (int, 
 
 // TestPruneMarksChildrenOfLiveParentsOnce: a final child whose parent is
 // live is not pruned, and Prune marks it so its scan never reads it again;
-// when the parent ends, the child is pruned with it (6.9):
+// when the parent ends, the child is pruned with it:
 // otherwise every prune reads every such child again. With
 // WFTEST_MEASURE set, a prune beside 100,000 marked children is timed.
 func TestPruneMarksChildrenOfLiveParentsOnce(t *testing.T) {
@@ -363,7 +363,7 @@ func TestPruneMarksChildrenOfLiveParentsOnce(t *testing.T) {
 	})
 }
 
-// TestPruneBesideManyChildrenMakesProgress (design 6.9): the first prune
+// TestPruneBesideManyChildrenMakesProgress: the first prune
 // beside thousands of ended children of a live parent takes the one run it
 // may, and marks the children in short transactions of a bounded size, so a
 // call that is cut off keeps what it marked and the parent's row is never
@@ -428,7 +428,7 @@ func TestPruneBesideManyChildrenMakesProgress(t *testing.T) {
 	})
 }
 
-// TestPruneOfAnOldKeyIsBounded (design 6.9): a key that named thousands of
+// TestPruneOfAnOldKeyIsBounded: a key that named thousands of
 // ended runs costs a prune of them, and a Get by the key, no more than runs
 // with no such history.
 func TestPruneOfAnOldKeyIsBounded(t *testing.T) {

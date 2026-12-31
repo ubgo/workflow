@@ -39,7 +39,7 @@ func TestForwardRace(t *testing.T) {
 		}
 		req := backend.ClaimRequest{Node: "n", Max: 10, Lease: time.Minute, Flows: map[string]backend.ServedFlow{"a": {Versions: []backend.ServedVersion{{Version: 1, ContinueFrom: 1}}}}}
 		var allowed, refused, after atomic.Int64
-		if e.Name == "postgres" { // one lock order (design 6.5)
+		if e.Name == "postgres" { // one lock order
 			before := enginetest.Deadlocks()
 			defer func() {
 				if n := enginetest.Deadlocks() - before; n > 0 {

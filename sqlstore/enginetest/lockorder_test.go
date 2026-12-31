@@ -16,7 +16,7 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// TestCancelAndChildEndsTakeOneLockOrder (design 6.5, "One lock order"): a cancel of a parent whose children end at the
+// TestCancelAndChildEndsTakeOneLockOrder: a cancel of a parent whose children end at the
 // same moment locks the tree bottom-up, as each child's end does, so on
 // Postgres the two never wait on each other in opposite orders. Before the
 // order, the cancel held the parent and the group row (from a queued
@@ -107,7 +107,7 @@ func TestCancelAndChildEndsTakeOneLockOrder(t *testing.T) {
 	}
 }
 
-// TestResetLocksBelowARunningChild (Postgres; design 6.5): a running child is
+// TestResetLocksBelowARunningChild (Postgres): a running child is
 // locked before the run being reset. An ended run below it is only read, so the
 // reset does not wait for the write that holds it.
 func TestResetLocksBelowARunningChild(t *testing.T) {
@@ -159,7 +159,7 @@ func TestResetLocksBelowARunningChild(t *testing.T) {
 	}
 }
 
-// TestAdmitLocksTheSubtreeFirst (Postgres; design 6.5): a refused admission of a
+// TestAdmitLocksTheSubtreeFirst (Postgres): a refused admission of a
 // run asked to cancel ends it, and its children are locked before it.
 func TestAdmitLocksTheSubtreeFirst(t *testing.T) {
 	e := enginetest.PostgresOnly(t)
@@ -193,7 +193,7 @@ func TestAdmitLocksTheSubtreeFirst(t *testing.T) {
 	}
 }
 
-// TestReadsWithoutALockAreOneMoment (Postgres; design 6.5): the old child ended;
+// TestReadsWithoutALockAreOneMoment (Postgres): the old child ended;
 // below it G is done and has a detached child D. An operator resets G, which
 // cancels D: never, before the new child is asked for, after, or between the
 // start's reads of G and D. The start has a question each time; from G as it was
@@ -309,7 +309,7 @@ func TestAStartGetsThroughBesideChanges(t *testing.T) {
 	}
 }
 
-// TestEndIsReadAfterTheLock (Postgres; design 6.2): a cancel that waits for
+// TestEndIsReadAfterTheLock (Postgres): a cancel that waits for
 // the run's row stores an end after the wait, so a prune with a cut-off before
 // the end committed never takes the run.
 func TestEndIsReadAfterTheLock(t *testing.T) {

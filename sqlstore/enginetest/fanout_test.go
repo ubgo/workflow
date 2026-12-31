@@ -68,8 +68,8 @@ func (b *timed) Renew(ctx context.Context, run workflow.RunID, l journal.Lease, 
 	return c, err
 }
 
-// TestMeasureFanOutSettles is the fan-out row of design 13.6 against the pass
-// criterion of 6.13: a parent spawns N children (WFTEST_FANOUT_N, 10,000 by
+// TestMeasureFanOutSettles measures a wide fan-out and checks what it
+// promises: a parent spawns N children (WFTEST_FANOUT_N, 10,000 by
 // default); every child holds its pass until all N run, then all end at
 // once. Expected: every end reaches the group once, Done is sent exactly
 // once, each child runs and settles once, and no settle runs past its

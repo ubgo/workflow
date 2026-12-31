@@ -19,7 +19,7 @@ import (
 // children with an even index in part 0, the others in part 1.
 const partsKids = 130
 
-// TestTakeBackFromAFullPart (design 6.13): two failed children are resumed
+// TestTakeBackFromAFullPart: two failed children are resumed
 // after their part of the group filled, so their ends are taken back from a
 // full part. The part and the group row count them out, the group does not
 // close when the other part fills, and it closes once, with the ends of
@@ -128,7 +128,7 @@ func TestTakeBackFromAFullPart(t *testing.T) {
 	})
 }
 
-// TestGroupsCloseOnceUnderRaces (design 6.13): several groups' children all
+// TestGroupsCloseOnceUnderRaces: several groups' children all
 // end at once on two workers, while the failed children of each group are
 // resumed as soon as they fail. Whichever comes first, the resume or the
 // close, every parent gets one Done with an end for every child, and a
@@ -316,7 +316,7 @@ func countingParent(name string, kid workflow.Flow[int, int]) workflow.Flow[int,
 	})
 }
 
-// TestPartsFillAtTheSameMoment (design 6.13): in each of many groups of two
+// TestPartsFillAtTheSameMoment: in each of many groups of two
 // parts, every child has ended but the last of each part, and those two end
 // at the same moment. In half of the groups a failed child of part 0 is also
 // reset at that moment, racing the end that fills its part. Every group
@@ -479,7 +479,7 @@ func TestPartsFillAtTheSameMoment(t *testing.T) {
 	})
 }
 
-// TestTakeBackWaitsAtThePartFirst (Postgres; design 6.5, "One lock order"):
+// TestTakeBackWaitsAtThePartFirst (Postgres):
 // a reset of a child whose part another end holds waits at the part and holds
 // nothing of the group row meanwhile. The end that holds the part goes on to
 // the group row when it fills the part, so a reset that took the group row

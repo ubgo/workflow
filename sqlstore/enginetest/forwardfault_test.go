@@ -117,7 +117,7 @@ func (f *family) views(t *testing.T, b *sqlstore.Backend) string {
 // each way a statement breaks. The write must then answer an error and leave
 // nothing behind, or be through as if nothing had broken; a read that broke is
 // never taken for one that found nothing, so what the forward rule refuses stays
-// refused (design 4.7). The same write, asked again of a healthy database, has
+// refused. The same write, asked again of a healthy database, has
 // the answer it would have had.
 func TestAWriteWithABrokenStatement(t *testing.T) {
 	refund := func(t *testing.T, b *sqlstore.Backend, f *family) {

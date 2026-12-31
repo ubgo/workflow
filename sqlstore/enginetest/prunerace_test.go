@@ -16,7 +16,7 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// TestPrunesAtOnce (Postgres; design 6.5, 6.9): every worker prunes, so four
+// TestPrunesAtOnce (Postgres): every worker prunes, so four
 // do at once, over parents with children and makers with kept runs. None waits
 // for another, none fails, and nothing is left but the kept keys.
 func TestPrunesAtOnce(t *testing.T) {
@@ -68,7 +68,7 @@ func TestPrunesAtOnce(t *testing.T) {
 	}
 }
 
-// TestPruneBesideHeldRuns (Postgres; design 6.9): whatever run another write
+// TestPruneBesideHeldRuns (Postgres): whatever run another write
 // holds while a prune passes, the prune does not wait, and a later one, once
 // the run is free, does what was left.
 func TestPruneBesideHeldRuns(t *testing.T) {
@@ -147,7 +147,7 @@ func TestPruneBesideHeldRuns(t *testing.T) {
 	})
 }
 
-// TestMarkRacesTheParentsPrune (Postgres; design 6.9): one prune marks a child
+// TestMarkRacesTheParentsPrune (Postgres): one prune marks a child
 // to wait for its parent and has not committed when another, whose cut-off is
 // past the parent's end, comes to the parent. The child is not left waiting
 // for a parent that is gone. A trigger stops the mark until the other is over or
@@ -183,7 +183,7 @@ func TestMarkRacesTheParentsPrune(t *testing.T) {
 	}
 }
 
-// TestPruneReadsNoWholeTable (Postgres; design 6.9): beside a live parent
+// TestPruneReadsNoWholeTable (Postgres): beside a live parent
 // that made most of the runs, and with the planner's statistics saying so, a
 // prune of runs that made nothing reads about as many rows as it prunes, not
 // the table once for each of them.

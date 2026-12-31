@@ -269,7 +269,7 @@ func TestAdmitNeedsARunningRun(t *testing.T) {
 	})
 }
 
-// TestClaimPassesOverARunWithABadRelative (design 6.4): a run whose dead
+// TestClaimPassesOverARunWithABadRelative: a run whose dead
 // worker left a cancel asked ends at the next claim, and that end changes its
 // parent, whose row does not decode. The claim passes over the run and takes
 // the healthy one behind it, at once and at every later claim.

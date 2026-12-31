@@ -89,7 +89,7 @@ func (b *till) act(what string) provider {
 // lose their runs to another; and operators reset, resume and cancel the parcels,
 // the refund and the order all the while. For each order the card is charged under
 // one key and given back under one, whatever happens, and nothing an operator asks
-// for after the refund was called brings a parcel or the charge back (design 4.7).
+// for after the refund was called brings a parcel or the charge back.
 func TestARefundByAChildInARace(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		orders := 16
@@ -163,7 +163,7 @@ func TestARefundByAChildInARace(t *testing.T) {
 			t.Cleanup(func() { stop(); <-done })
 		}
 		ops = engine.New(e.Open(t, loc).Backend(), engine.StartOnly())
-		if e.Name == "postgres" { // one lock order (design 6.5)
+		if e.Name == "postgres" { // one lock order
 			before := enginetest.Deadlocks()
 			defer func() {
 				if n := enginetest.Deadlocks() - before; n > 0 {

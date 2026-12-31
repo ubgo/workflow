@@ -23,7 +23,7 @@ func oneAtATime() backend.NewRun {
 	return nr
 }
 
-// TestAStartThatMakesNothingLocksNothing (design 6.2.1): the app's transaction
+// TestAStartThatMakesNothingLocksNothing: the app's transaction
 // asks for a start that is refused, or for a run that is there, and stays open.
 // Nothing of the call is left in it: the running job renews its lease and
 // ends, a call of several runs made none of them, and the transaction goes on.

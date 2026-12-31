@@ -20,7 +20,7 @@ type busyFamily struct {
 	side           workflow.RunID
 }
 
-// TestABusyTopIsLockedAlone (Postgres; design 6.5): the run at the top changes
+// TestABusyTopIsLockedAlone (Postgres): the run at the top changes
 // while a run two below is reset. The reset runs again with the top locked, and
 // still waits for none of the top's other children.
 func TestABusyTopIsLockedAlone(t *testing.T) {
@@ -37,7 +37,7 @@ func TestABusyTopIsLockedAlone(t *testing.T) {
 	}
 }
 
-// TestTheSecondTryTakesOneLockOrder (Postgres; design 6.5): as above, and while
+// TestTheSecondTryTakesOneLockOrder (Postgres): as above, and while
 // the reset runs again the other item ends, or the parent's pass does: that try
 // too takes the parent's group rows, then the parent, then the top.
 func TestTheSecondTryTakesOneLockOrder(t *testing.T) {

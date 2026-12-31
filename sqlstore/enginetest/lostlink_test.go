@@ -15,9 +15,9 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// Design 13.4 point 2: worker A loses the database, worker B does not. A
+// Worker A loses the database, worker B does not. A
 // stops its pass by itself, by its own monotonic clock, before the database
-// lets B take the run over (design 6.5 point 3).
+// lets B take the run over.
 
 const (
 	// linkLease is the shortest lease whose margin is the full five seconds:
@@ -240,8 +240,7 @@ func linkHistory(t *testing.T, ctx context.Context, w *skewWorker, run journal.R
 
 // TestLostLinkInsideARenewal: every packet is lost while A's renewal is
 // between its write and its commit. The database still holds that open
-// transaction, and its lock on the run's row; B takes the run over all the same
-// (design 13.4 point 2).
+// transaction, and its lock on the run's row; B takes the run over all the same.
 func TestLostLinkInsideARenewal(t *testing.T) {
 	if testing.Short() {
 		t.Skip("waits out real leases; not in -short")

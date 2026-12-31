@@ -26,7 +26,7 @@ func times(n int, flow string) []string {
 	return out
 }
 
-// TestRefusedWaiterPassesTheWakeOn (design 6.8): twenty waiters of a key all
+// TestRefusedWaiterPassesTheWakeOn: twenty waiters of a key all
 // belong to a tenant whose own limit admits none, and one behind them does
 // not. When the key's slot is freed, each woken waiter that is refused on its
 // tenant's key, admitted without the shared one, given back without an
@@ -95,7 +95,7 @@ func TestRefusedWaiterPassesTheWakeOn(t *testing.T) {
 	})
 }
 
-// TestUnservedWaitersHideNoOther (design 6.8): waiters no live worker serves
+// TestUnservedWaitersHideNoOther: waiters no live worker serves
 // stand first in line for a key; a freed slot still reaches the waiter behind
 // them that a worker does serve.
 func TestUnservedWaitersHideNoOther(t *testing.T) {
@@ -110,7 +110,7 @@ func TestUnservedWaitersHideNoOther(t *testing.T) {
 	})
 }
 
-// TestUnpauseRacesTheEndOfAHolder (Postgres; design 6.8): an unpause judges
+// TestUnpauseRacesTheEndOfAHolder (Postgres): an unpause judges
 // the waiters it covers while the run that holds their key, of another flow,
 // ends. Whichever commits first, a waiter is claimable after both. A trigger
 // stops the unpause's judging statement until the end is over or waits.
@@ -160,7 +160,7 @@ func TestSameKeyTwiceIsOneSlot(t *testing.T) {
 	})
 }
 
-// TestWaitersWritesTakeOneLockOrder (Postgres; design 6.5, 6.8): while runs
+// TestWaitersWritesTakeOneLockOrder (Postgres): while runs
 // start, are admitted and end under a key without pause, others that wait for
 // the key are cancelled all at once, and more are signalled and cancelled one
 // by one. No write is aborted for a deadlock, and every cancel is done.
@@ -221,7 +221,7 @@ func TestWaitersWritesTakeOneLockOrder(t *testing.T) {
 	}
 }
 
-// TestPassedOverWaiterIsWokenLater (Postgres; design 6.8): the only waiter of
+// TestPassedOverWaiterIsWokenLater (Postgres): the only waiter of
 // a key is held by another write when the slot is freed, and that write rolls
 // back, so it never wakes the key itself. The holder's end does not wait for
 // it, and a later claim takes the waiter.
@@ -258,7 +258,7 @@ func TestPassedOverWaiterIsWokenLater(t *testing.T) {
 	t.Fatal("the waiter is never claimable, though the slot is free and nothing holds it")
 }
 
-// TestUnreadableWaitersHideNoOther (design 6.4, 6.8): the first twelve waiters
+// TestUnreadableWaitersHideNoOther: the first twelve waiters
 // of a key cannot be read; the healthy one behind them gets the freed slot.
 func TestUnreadableWaitersHideNoOther(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
@@ -387,7 +387,7 @@ func TestALiftedCapWritesEachWaiterOnce(t *testing.T) {
 	}
 }
 
-// TestHeldDownRunsTakeNoWake (design 6.8, 6.9): the runs between a dead one and
+// TestHeldDownRunsTakeNoWake: the runs between a dead one and
 // the runs below it wait for a slot of a key, and stay held down, since one below
 // them cannot be read. The freed slot goes to the run of another tree.
 func TestHeldDownRunsTakeNoWake(t *testing.T) {
@@ -478,7 +478,7 @@ func TestHeldDownRunsTakeNoWake(t *testing.T) {
 	})
 }
 
-// TestHeldDownOnce (Postgres; design 6.9): a claim that finds a dead family again
+// TestHeldDownOnce (Postgres): a claim that finds a dead family again
 // does not write the runs it holds down already.
 func TestHeldDownOnce(t *testing.T) {
 	e := enginetest.PostgresOnly(t)

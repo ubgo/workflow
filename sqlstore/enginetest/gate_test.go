@@ -91,7 +91,7 @@ func TestRenewalTakesTheNextWrite(t *testing.T) {
 	}
 }
 
-// TestRenewalPassesAFullPool (Postgres; design 6.5): signals to one run wait
+// TestRenewalPassesAFullPool (Postgres): signals to one run wait
 // on its row, which another client holds, and there are many more of them
 // than the pool has connections. A renewal and a claim of other runs still
 // get a connection at once: work never holds the whole pool.

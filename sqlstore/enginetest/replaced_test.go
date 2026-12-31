@@ -33,7 +33,7 @@ func (r replacing) anew() (backend.Created, error) {
 	return cs[0], nil
 }
 
-// TestANewChildLocksNoneItReplaces (Postgres; design 6.5): a new child asks what
+// TestANewChildLocksNoneItReplaces (Postgres): a new child asks what
 // stands of the one it replaces and of all below that one, whose rows are in
 // other hands. They ended, so it only reads them, and waits for none.
 func TestANewChildLocksNoneItReplaces(t *testing.T) {
@@ -81,7 +81,7 @@ func TestANewChildAsksToBeWoken(t *testing.T) {
 	})
 }
 
-// TestNewChildrenTakeOneLockOrder (Postgres; design 6.5): a new child is asked
+// TestNewChildrenTakeOneLockOrder (Postgres): a new child is asked
 // for at the moment the one it replaces ends, and the runs below that one. No
 // write is aborted for a deadlock, and the start asked again has its answer.
 func TestNewChildrenTakeOneLockOrder(t *testing.T) {
@@ -171,7 +171,7 @@ func TestARefundIsTimedAsEndsAre(t *testing.T) {
 	})
 }
 
-// TestAStoppedChildAsksBesideItsSiblings (Postgres; design 6.5): a child stops
+// TestAStoppedChildAsksBesideItsSiblings (Postgres): a child stops
 // with a question, its parent waits for it, and the parent's own answer looks at
 // a sibling, whose row is in other hands. The child's settle waits for none.
 func TestAStoppedChildAsksBesideItsSiblings(t *testing.T) {
@@ -212,7 +212,7 @@ func TestAStoppedChildAsksBesideItsSiblings(t *testing.T) {
 	}
 }
 
-// TestAFamilyIsReadWithoutLocks (Postgres; design 6.5): a parent gave back what
+// TestAFamilyIsReadWithoutLocks (Postgres): a parent gave back what
 // its child did. The refusal of a reset or a resume of that child lists the whole
 // family, and so does the parent's own reset, which is allowed: none waits for a
 // sibling whose row is in other hands.
@@ -277,7 +277,7 @@ func TestAFamilyIsReadWithoutLocks(t *testing.T) {
 	}
 }
 
-// TestASpawnReplacesManyRunningChildren (design 6.2.3): an operator asked for a
+// TestASpawnReplacesManyRunningChildren: an operator asked for a
 // whole Spawn anew while its children still run. Every start writes into the
 // child it waits for, and all are answered at once, however many they are.
 func TestASpawnReplacesManyRunningChildren(t *testing.T) {

@@ -10,7 +10,7 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// TestCancelMatchingLocksItsPageInOneWalk (Postgres; design 6.5): the runs of one
+// TestCancelMatchingLocksItsPageInOneWalk (Postgres): the runs of one
 // page are of any depth, in the order of their ids. While the deepest is in
 // other hands, the cancel holds none above it, whichever comes first.
 func TestCancelMatchingLocksItsPageInOneWalk(t *testing.T) {
@@ -35,7 +35,7 @@ func TestCancelMatchingLocksItsPageInOneWalk(t *testing.T) {
 	}
 }
 
-// TestCancelMatchingLocksParentsInTheWalk (Postgres; design 6.5): the runs it ends
+// TestCancelMatchingLocksParentsInTheWalk (Postgres): the runs it ends
 // have parents of any depth, which it does not end. While the deeper parent is in
 // other hands, the cancel does not hold the other.
 func TestCancelMatchingLocksParentsInTheWalk(t *testing.T) {
@@ -62,7 +62,7 @@ func TestCancelMatchingLocksParentsInTheWalk(t *testing.T) {
 	wg.Wait()
 }
 
-// TestARetryLocksInOneWalk (Postgres; design 6.5): a start changes the old child
+// TestARetryLocksInOneWalk (Postgres): a start changes the old child
 // it read without a lock, so it runs again and locks that one too. The same call
 // names a child with a run below it, deeper than the old one: while that run is
 // in other hands, the second try holds neither.
@@ -112,7 +112,7 @@ func TestARetryLocksInOneWalk(t *testing.T) {
 	wg.Wait()
 }
 
-// TestAnEndThatGoesDownLocksTheChildrenFirst (Postgres; design 6.5): an end that
+// TestAnEndThatGoesDownLocksTheChildrenFirst (Postgres): an end that
 // cancels the run's children finds out that it has some with the run locked, and
 // lets go of it before it locks them. While a child is in other hands, the end
 // does not hold the run.

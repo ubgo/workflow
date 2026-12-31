@@ -25,7 +25,7 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// The kill test of design 13.3: a reference flow with ten calls of every kind
+// The kill test: a reference flow with ten calls of every kind
 // runs in a child process, which kills itself with SIGKILL at one point: before
 // or after any write it sends the backend (a Put of a running or done record,
 // a Settle, a Create, a Deliver, an Admit, a Claim that took runs), inside an

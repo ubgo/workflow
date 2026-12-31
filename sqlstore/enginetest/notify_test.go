@@ -18,7 +18,7 @@ import (
 	"github.com/ubgo/workflow/sqlstore/pgnotify"
 )
 
-// TestNotifyWakesOtherProcesses (design 6.2.1, 6.6): on Postgres with a
+// TestNotifyWakesOtherProcesses: on Postgres with a
 // Listener, a run started and a signal sent by another process reach a
 // worker whose poll is far away, because the write that made them due also
 // sent a notification. Without a Listener the backend does not claim
@@ -96,7 +96,7 @@ func TestNotifyWakesOtherProcesses(t *testing.T) {
 	}
 }
 
-// TestStartTx (design 6.2.1): a start written in the app's transaction
+// TestStartTx: a start written in the app's transaction
 // exists only if the transaction commits; Wake after the commit has it
 // picked up at once; a start that carries a signal is refused.
 func TestStartTx(t *testing.T) {
@@ -200,7 +200,7 @@ func TestListenerOptions(t *testing.T) {
 	}
 }
 
-// TestReserveBesideAListener (Postgres; design 6.5): with the listener on the
+// TestReserveBesideAListener (Postgres): with the listener on the
 // store's own pool of 4 and forty signals waiting on one row, a renewal still
 // gets a connection, and so does the first claim of a new node, which records
 // the node before it claims.
