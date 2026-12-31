@@ -89,6 +89,8 @@ func (w *faulty) SetLimit(ctx context.Context, key string, l backend.Limit) erro
 func (w *faulty) Admit(ctx context.Context, a backend.Admission) (bool, []journal.Change, error) {
 	edit(w.on.admission, &a)
 	if w.on.admit != nil {
+		w.mu.Lock()
+		defer w.mu.Unlock()
 		return w.on.admit(ctx, a)
 	}
 	ok, cs, err := w.Backend.Admit(ctx, a)

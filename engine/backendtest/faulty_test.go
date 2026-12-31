@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -79,6 +80,7 @@ type on struct {
 type faulty struct {
 	*memory.Backend
 	on on
+	mu sync.Mutex // one claim, settle or admit of on at a time: they keep notes, and engines call them from many passes
 }
 
 // Has is the memory backend's, and yes to what the fault claims.
@@ -145,6 +147,10 @@ func (w *faulty) Claim(ctx context.Context, req backend.ClaimRequest) ([]backend
 	}
 	edit(w.on.request, &req)
 	claim := w.on.claim
+	if claim != nil {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+	}
 	if claim == nil {
 		claim = w.Backend.Claim
 	}
@@ -160,6 +166,8 @@ func (w *faulty) Claim(ctx context.Context, req backend.ClaimRequest) ([]backend
 func (w *faulty) Settle(ctx context.Context, l journal.Lease, s journal.Settlement) ([]journal.Change, error) {
 	edit(w.on.settled, &s)
 	if w.on.settle != nil {
+		w.mu.Lock()
+		defer w.mu.Unlock()
 		return w.on.settle(ctx, l, s)
 	}
 	cs, err := w.Backend.Settle(ctx, l, s)
