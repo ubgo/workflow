@@ -14,7 +14,8 @@ func TestAPlanNamesWhatStandsBesideACallThatMayWorkNow(t *testing.T) {
 	second := rec(2, "second#0", StatusDone, keyed)
 	unclearToo := rec(2, "second#0", StatusFailed, keyed)
 	refusedToo, third := rec(2, "second#0", StatusFailed, definite, keyed), rec(3, "third#0", StatusDone, keyed)
-	ship := rec(3, "ship#0", StatusFailed, keyed)
+	ship := rec(3, "ship#0", StatusFailed, definite, keyed)
+	lostShip := rec(3, "ship#0", StatusFailed, keyed)
 	for name, c := range map[string]struct {
 		recs []Record
 		from string
@@ -22,6 +23,7 @@ func TestAPlanNamesWhatStandsBesideACallThatMayWorkNow(t *testing.T) {
 	}{
 		"refused, and another paid":          {[]Record{first, second, ship}, FromStart, "after first#0 failed, and made second#0:"},
 		"nobody knows, and another paid":     {[]Record{unclear, second, ship}, FromStart, "after first#0 failed, and made second#0:"},
+		"nobody knows of the last call":      {[]Record{first, second, lostShip}, FromStart, "and made second#0, ship#0 (nobody knows whether it was done):"},
 		"another paid with no key":           {[]Record{first, rec(2, "second#0", StatusDone), ship}, FromStart, "made second#0:"},
 		"two were refused":                   {[]Record{first, refusedToo, third}, FromStart, "after first#0, second#0 failed, and made third#0:"},
 		"nobody knows of the second either":  {[]Record{first, unclearToo}, FromStart, "after first#0 failed, and made second#0 (nobody knows whether it was done):"},
@@ -76,7 +78,7 @@ func TestAPlanNamesAnOlderChargeBesideAFailedCall(t *testing.T) {
 
 // The same inside a child that starts again.
 func TestAPlanNamesWhatStandsBesideACallOfAChild(t *testing.T) {
-	kid := view(rec(1, "first#0", StatusFailed, definite, keyed), rec(2, "second#0", StatusDone, keyed), rec(3, "ship#0", StatusFailed, keyed))
+	kid := view(rec(1, "first#0", StatusFailed, definite, keyed), rec(2, "second#0", StatusDone, keyed), rec(3, "ship#0", StatusFailed, definite, keyed))
 	kid.Run, kid.Parent = "kid", &Parent{Run: "r"}
 	v := view(rec(1, "pay#0", StatusFailed, kind(KindCall), func(r *Record) { r.Request = "i/pay~h0#0" }))
 	v.Children = []ChildLink{{Record: "pay#0", Run: "kid", Identity: "i/pay~h0#0"}}
