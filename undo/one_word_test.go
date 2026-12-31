@@ -69,7 +69,7 @@ func TestARefusedResetSaysOfAChargeWhatUndoSays(t *testing.T) {
 		t.Errorf("the order says %v, want it to name the charge", failed)
 	}
 	_, err = undo.Plan(ctx, store, "o", actions(t, act{name: "charge", keyed: true, book: &book{}}))
-	if got := asksAbout(t, err); !slices.Equal(got, []string{"pay#0/charge#0"}) {
+	if got := asksAbout(t, err); !slices.Equal(got, []string{"pay#0/a1/charge#0"}) {
 		t.Errorf("undo asks about %v (%v), want the charge", got, err)
 	}
 
