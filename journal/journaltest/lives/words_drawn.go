@@ -34,18 +34,22 @@ func (d drawn) String() string {
 // movedAction ends the name of an action that asks another provider.
 const movedAction = "-moved"
 
-// draw is what the attempt that makes the call has behind it. A call that a reset kept has
-// what the attempt had that made it.
-func (m *wordLife) draw(at place, s wordStep, call string) drawn {
+// madeIn is the attempt that made the call: an earlier one when a reset kept it.
+func (m *wordLife) madeIn(at place, call string) int {
 	v, err := m.read(at.run)
 	if err != nil {
 		m.Fatal(err, m.log)
 	}
-	attempt := at.attempt
 	if i := slices.IndexFunc(v.Records, func(r journal.Record) bool { return r.Key == call+"#0" }); i >= 0 {
-		attempt = v.Records[i].Attempt
+		return v.Records[i].Attempt
 	}
-	path := at.at(call)
+	return at.attempt
+}
+
+// draw is what the attempt that makes the call has behind it. A call that a reset kept has
+// what the attempt had that made it.
+func (m *wordLife) draw(at place, s wordStep, call string) drawn {
+	attempt, path := m.madeIn(at, call), at.at(call)
 	id := fmt.Sprintf("%s %s %d", at.run, path, attempt)
 	if d, ok := m.draws[id]; ok {
 		return d

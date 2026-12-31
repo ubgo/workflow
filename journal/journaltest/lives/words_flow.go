@@ -345,7 +345,8 @@ func (m *wordLife) step(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 			if strings.Contains(err.Error(), "an earlier attempt") { // it is told of what stands from before
 				return slices.DeleteFunc(m.standing(path), func(c *charge) bool { return c.replaced && c.key != "" })
 			}
-			return slices.DeleteFunc(m.current(path), func(c *charge) bool { return s.kid == nil && c.try != at.attempt })
+			made := m.madeIn(at, s.id)
+			return slices.DeleteFunc(m.current(path), func(c *charge) bool { return s.kid == nil && c.try != made })
 		}
 	}
 	if all := of; s.kid != nil { // it takes a refund for made that the child asked for and heard nothing of
