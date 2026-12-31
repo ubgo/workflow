@@ -31,10 +31,23 @@ func (b *Backend) StartTx(ctx context.Context, tx *sql.Tx, runs ...backend.NewRu
 	if _, err := tx.ExecContext(ctx, "SAVEPOINT "+startPoint); err != nil {
 		return nil, err
 	}
-	err = b.s.onTx(ctx, tx, func(x *sqlTx) error {
-		out, err = b.createIn(x, runs)
+	// Another transaction may have made a run under one of the keys and committed
+	// after this one had looked for it. The next try reads that run.
+	err = retry(ctx, uniqueViolation, func() error {
+		err := b.s.onTx(ctx, tx, func(x *sqlTx) (err error) {
+			out, err = b.createIn(x, runs)
+			return err
+		})
+		if uniqueViolation(err) {
+			if _, back := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT "+startPoint); back != nil {
+				return back
+			}
+		}
 		return err
 	})
+	if uniqueViolation(err) {
+		err = fmt.Errorf("%w (%v)", errTakenKey, err)
+	}
 	// ctx may be over while the app's transaction goes on: what was written then
 	// must still go, or the app's commit starts a run it was told it has not.
 	after, cancel := context.WithTimeout(context.WithoutCancel(ctx), undoWithin)
@@ -50,6 +63,10 @@ func (b *Backend) StartTx(ctx context.Context, tx *sql.Tx, runs ...backend.NewRu
 	_, free := tx.ExecContext(after, "RELEASE SAVEPOINT "+startPoint)
 	return out, errors.Join(err, free)
 }
+
+// errTakenKey is what StartTx says when each try lost the key to another run, which
+// had ended and freed it again by the next.
+var errTakenKey = errors.New("sqlstore: other transactions start runs under the same key all the time: start it again")
 
 // undoWithin bounds the end of StartTx's savepoint, which no ctx of the caller
 // bounds: it waits for no lock.
