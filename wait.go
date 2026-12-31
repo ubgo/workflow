@@ -400,3 +400,39 @@ func Send[T any](ctx context.Context, h Host, to RunRef, s Signal[T], v T, opts 
 	}
 	return h.Deliver(ctx, to, d)
 }
+
+// Sleep parks the run until d after the moment the call is first reached, by
+// the host's clock. No worker is held meanwhile.
+func Sleep(ctx Ctx, id string, d time.Duration) error {
+	m, err := resolveCall(ctx, call{id: id, kind: journal.KindSleep})
+	if err != nil {
+		return err
+	}
+	p, r := m.sc.p, m.rec
+	if m.found && r.Status == journal.StatusDone {
+		return nil
+	}
+	if m.found && p.req.Replay {
+		return p.park(m.sc)
+	}
+	now, err := p.clock()
+	if err != nil {
+		return err
+	}
+	if !m.found {
+		r = journal.Record{Key: m.key, ID: id, Kind: journal.KindSleep, Status: journal.StatusWaiting, Attempt: p.run.Attempt, Started: now, WakeAt: now.Add(max(d, 0))}
+	}
+	over := p.req.DryRun || !now.Before(r.WakeAt) // a rehearsal does not wait
+	if over {
+		r.Status, r.Definite, r.Ended = journal.StatusDone, true, now
+	}
+	if over || !m.found {
+		if err := p.put(r); err != nil {
+			return err
+		}
+	}
+	if over {
+		return nil
+	}
+	return p.park(m.sc, journal.Waiting{Kind: journal.KindSleep, Key: m.key, Until: r.WakeAt})
+}

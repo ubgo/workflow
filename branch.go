@@ -1,16 +1,12 @@
 package workflow
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"runtime"
-	"slices"
-	"strconv"
 	"time"
 
 	"github.com/ubgo/workflow/internal/seal"
-	"github.com/ubgo/workflow/journal"
 )
 
 // Future is a branch started with Go.
@@ -134,65 +130,6 @@ func (u *Future[T]) Get(ctx Ctx) (T, error) {
 		return zero, p.halt(nil)
 	}
 	return u.v, u.err
-}
-
-// start runs a branch: at once, or held back until runBranches when a test
-// forces branches to run one at a time.
-func (p *pass) start(run func(), done <-chan struct{}) {
-	if p.req.Branches == journal.BranchesTogether {
-		go run()
-		return
-	}
-	p.mu.Lock()
-	p.queue = append(p.queue, func() {
-		go run()
-		select { // one at a time, unless it waits for another branch through plain Go
-		case <-done:
-		case <-p.faulted:
-		case <-time.After(p.grace):
-		}
-	})
-	p.mu.Unlock()
-}
-
-// runBranches runs the branches held back, each to its end, in the forced
-// order. It is called where the body waits for them.
-func (p *pass) runBranches() {
-	p.mu.Lock()
-	queue := p.queue
-	p.queue = nil
-	p.mu.Unlock()
-	if p.req.Branches == journal.BranchesReverse {
-		slices.Reverse(queue)
-	}
-	for _, run := range queue {
-		run()
-	}
-}
-
-// goroutineID is the id of the calling goroutine, read from the first line of its
-// stack ("goroutine 7 [running]:"). The format is stable since Go 1.0 and not
-// promised, so nothing is decided on it but misuse: which goroutines the pass
-// may unwind, and, where the host asks for the check, whether a call comes
-// from one the pass started.
-func goroutineID() int64 {
-	var b [64]byte
-	n := runtime.Stack(b[:], false)
-	f := bytes.Fields(b[:n])
-	if len(f) < 2 {
-		return 0
-	}
-	id, _ := strconv.ParseInt(string(f[1]), 10, 64)
-	return id
-}
-
-// registerGoroutine records that the pass started the calling goroutine, and returns it.
-func (p *pass) registerGoroutine() int64 {
-	g := goroutineID()
-	p.mu.Lock()
-	p.owners[g] = true
-	p.mu.Unlock()
-	return g
 }
 
 // halt stops the caller: after a fault (err set), or because it parked or the

@@ -30,12 +30,15 @@ package workflow
 
 // Where to start in the code:
 //
-//	define.go    a flow and what it is defined with
-//	calls.go     Do and Run; children.go, branch.go and signal.go have the other calls
+//	define.go    a flow and what it is defined with; ctx.go has what its body is given
+//	calls.go     Do and Run; children.go, branch.go, wait.go and event.go have the other calls
+//	attempt.go   one try of a call, from its hooks to its save; verdict.go decides what a failed one means
 //	retry.go     when a failed try is made again; errors.go says what a failure is
 //	inline.go    RunInline and its options; handle.go has a run on another host
 //	schedule.go  a flow on a cron schedule
 //	pass.go      one pass over a run; match.go lines the body's calls up with its history
+//	history.go   the saved records in a pass; crew.go has its goroutines, ending.go how it ends
+//	owed.go      what an earlier attempt gave back and this one must give back again
 //	codec.go     how a value is saved; decode.go reads it back
 //
 // The tests that see what an app sees are in internal/contracttest, the rules

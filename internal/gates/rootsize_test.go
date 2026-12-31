@@ -14,8 +14,8 @@ import (
 // The root package stays small. Raising either number is a decision, made in
 // the pull request that needs it.
 const (
-	maxRootFiles = 18
-	maxRootGo    = 25  // with the tests that need unexported names; every other test is in internal/contracttest
+	maxRootFiles = 30 // one job each
+	maxRootGo    = 37 // with the tests that need unexported names; every other test is in internal/contracttest
 	maxRootNames = 151 // the list of what came and went since the first count is in design 9.3
 )
 
