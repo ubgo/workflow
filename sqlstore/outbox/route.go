@@ -8,6 +8,7 @@ import (
 	"fmt"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/sqlstore/internal/dbx"
 )
 
 // Route starts the entries of one flow. Build it with Target.
@@ -50,7 +51,7 @@ func (e *entry) startOptions() ([]workflow.StartOption, error) {
 		opts = append(opts, workflow.KeepKey())
 	}
 	if e.runAt != 0 {
-		opts = append(opts, workflow.At(fromNanos(e.runAt)))
+		opts = append(opts, workflow.At(dbx.FromNanos(e.runAt)))
 	}
 	if e.queue != "" {
 		opts = append(opts, workflow.Queue(e.queue))

@@ -23,44 +23,20 @@ const Generation = 1
 // migrated.
 var ErrSchemaTooNew = migrate.ErrNewerDatabase
 
-// builder builds the outbox's declarations.
-func (o *Outbox) builder() decl.Builder {
-	return decl.Builder{Engine: o.engine, Schema: o.schema, Prefix: o.prefix}
-}
-
-// ownerName is MigrationOwner, ending in "@<schema>.<prefix>" under
-// WithSchema and "@<prefix>" under a non-default prefix, as sqlstore's
-// owner does.
-func (o *Outbox) ownerName() string {
-	switch {
-	case o.schema != "":
-		return MigrationOwner + "@" + o.schema + "." + o.prefix
-	case o.prefix != sqlstore.DefaultTablePrefix:
-		return MigrationOwner + "@" + o.prefix
-	}
-	return MigrationOwner
-}
-
 // Contribution is the outbox table for an application's one migrate.Auto
 // call.
 func (o *Outbox) Contribution() migrate.Contribution {
-	return migrate.Contribution{Owner: o.ownerName(), Generation: Generation, Tables: []migrate.Table{o.builder().Build(table())}}
+	return migrate.Contribution{
+		Owner:      o.base.Owner(MigrationOwner, sqlstore.DefaultTablePrefix),
+		Generation: Generation,
+		Tables:     decl.Build(o.base, table()),
+	}
 }
 
 // MigrateConfig is the migrate.Config Migrate runs with: the ledger and the
 // lock sqlstore takes for the same prefix and schema (<prefix>migrations,
 // <prefix>migrate), so a store and its outbox never migrate at once.
-func (o *Outbox) MigrateConfig() migrate.Config {
-	lock := o.prefix + "migrate"
-	if o.schema != "" {
-		lock = o.schema + "." + lock
-	}
-	return migrate.Config{
-		Dialect: o.d,
-		Ledger:  migrate.LedgerConfig{Schema: o.schema, Table: o.prefix + "migrations", Lock: decl.LedgerLock(o.engine, lock)},
-		Newer:   migrate.NewerRefuse,
-	}
-}
+func (o *Outbox) MigrateConfig() migrate.Config { return o.base.MigrateConfig() }
 
 // Migrate brings the outbox table to this release's declaration under the
 // migration lock, so concurrent calls are safe. It never drops anything and

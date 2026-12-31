@@ -3,42 +3,16 @@ package sqlstore
 import (
 	"context"
 	"database/sql"
-	"strconv"
-	"strings"
 	"time"
+
+	"github.com/ubgo/workflow/sqlstore/internal/dbx"
 )
 
 // sql writes a statement for the store's engine: "{runs}" and the like become
-// the table's name (tableNames), and every "?" becomes "$n" on Postgres.
-// Statements are fixed text, never a value, so neither appears inside a literal.
-// A statement written twice through here is the same statement.
-func (s *Store) sql(q string) string {
-	q = s.tables.Replace(q)
-	if !s.pg() {
-		return q
-	}
-	var b strings.Builder
-	n := 0
-	for _, r := range q {
-		if r == '?' {
-			n++
-			b.WriteByte('$')
-			b.WriteString(strconv.Itoa(n))
-			continue
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
-}
-
-// tableNames replaces "{stem}" by the name of the table with that stem.
-func (s *Store) tableNames() *strings.Replacer {
-	var pairs []string
-	for _, stem := range stems {
-		pairs = append(pairs, "{"+stem+"}", s.name(stem))
-	}
-	return strings.NewReplacer(pairs...)
-}
+// the table's name, and every "?" becomes "$n" on Postgres. Statements are fixed
+// text, never a value, so neither appears inside a literal. A statement written
+// twice through here is the same statement.
+func (s *Store) sql(q string) string { return s.base.SQL(q) }
 
 // exec runs a statement of the transaction and returns how many rows it changed.
 func (x *sqlTx) exec(q string, args ...any) (int64, error) {
@@ -89,12 +63,7 @@ func scanOne[T any](sc scanner) (v T, err error) {
 
 // name is the table of stem as a statement writes it: prefixed, and
 // schema-qualified under WithSchema.
-func (s *Store) name(stem string) string {
-	if s.schema != "" {
-		return s.schema + "." + s.prefix + stem
-	}
-	return s.prefix + stem
-}
+func (s *Store) name(stem string) string { return s.base.Name(stem) }
 
 // forUpdate is the row lock a read for change takes: FOR UPDATE on
 // Postgres; nothing on SQLite, where the transaction already holds the
@@ -108,12 +77,7 @@ func (s *Store) forUpdate() string {
 
 // skipLocked is the lock of a read that takes rows no other write holds and
 // passes over the rest: FOR UPDATE SKIP LOCKED on Postgres, nothing on SQLite.
-func (s *Store) skipLocked() string {
-	if s.pg() {
-		return " FOR UPDATE SKIP LOCKED"
-	}
-	return ""
-}
+func (s *Store) skipLocked() string { return s.base.SkipLocked() }
 
 // pooled is the pool, or one connection of it.
 type pooled interface {
@@ -165,28 +129,13 @@ func (x *sqlTx) strings(q string, args ...any) ([]string, error) {
 }
 
 // nanos is t as stored: Unix nanoseconds, 0 for the zero time.
-func nanos(t time.Time) int64 {
-	if t.IsZero() {
-		return 0
-	}
-	return t.UnixNano()
-}
+func nanos(t time.Time) int64 { return dbx.Nanos(t) }
 
 // fromNanos is the inverse of nanos.
-func fromNanos(n int64) time.Time {
-	if n == 0 {
-		return time.Time{}
-	}
-	return time.Unix(0, n).UTC()
-}
+func fromNanos(n int64) time.Time { return dbx.FromNanos(n) }
 
 // boolInt is b as a 0 or 1 column.
-func boolInt(b bool) int64 {
-	if b {
-		return 1
-	}
-	return 0
-}
+func boolInt(b bool) int64 { return dbx.BoolInt(b) }
 
 // orNull is v, or NULL for its zero value.
 func orNull[T comparable](v T) any {

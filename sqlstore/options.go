@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow/clock"
+	"github.com/ubgo/workflow/sqlstore/internal/dbx"
 )
 
 // Option configures Open, which returns ErrInvalid for a value it cannot use.
@@ -117,21 +118,15 @@ func WithNodeRows(d time.Duration) Option {
 // DefaultTablePrefix): two prefixes in one database are two stores.
 func WithTablePrefix(p string) Option {
 	return func(c *config) error {
-		if !nameRE.MatchString(p) {
-			return fmt.Errorf("%w: table prefix %q: lower-case letters, digits and _ only", ErrInvalid, p)
-		}
 		c.prefix = p
-		return nil
+		return dbx.CheckName(ErrInvalid, "table prefix", p)
 	}
 }
 
 // WithSchema keeps the tables in a Postgres schema, which must exist.
 func WithSchema(s string) Option {
 	return func(c *config) error {
-		if !nameRE.MatchString(s) {
-			return fmt.Errorf("%w: schema %q: lower-case letters, digits and _ only", ErrInvalid, s)
-		}
 		c.schema = s
-		return nil
+		return dbx.CheckName(ErrInvalid, "schema", s)
 	}
 }

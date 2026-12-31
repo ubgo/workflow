@@ -22,41 +22,19 @@ const Generation = 1
 // migrated.
 var ErrSchemaTooNew = migrate.ErrNewerDatabase
 
-// ledgerStem names the ledger, <prefix>migrations: a ledger of this store's
-// own, never v0.2's.
-const ledgerStem = "migrations"
-
 // Contribution is the store's tables for an application's one migrate.Auto
 // call; Migrate is that call for an app that uses this store alone.
 func (s *Store) Contribution() migrate.Contribution {
-	return migrate.Contribution{Owner: MigrationOwner + s.instanceSuffix(), Generation: Generation, Tables: s.builder().Builds(tables())}
+	return migrate.Contribution{
+		Owner:      s.base.Owner(MigrationOwner, DefaultTablePrefix),
+		Generation: Generation,
+		Tables:     decl.Build(s.base, tables()...),
+	}
 }
 
 // MigrateConfig is the migrate.Config Migrate runs with: the store's own
 // ledger, under the store's own lock.
-func (s *Store) MigrateConfig() migrate.Config {
-	lock := s.prefix + "migrate"
-	if s.schema != "" {
-		lock = s.schema + "." + lock
-	}
-	return migrate.Config{
-		Dialect: s.d,
-		Ledger:  migrate.LedgerConfig{Schema: s.schema, Table: s.prefix + ledgerStem, Lock: decl.LedgerLock(s.engine, lock)},
-		Newer:   migrate.NewerRefuse,
-	}
-}
-
-// instanceSuffix is "@<schema>.<prefix>" under WithSchema, "@<prefix>" for
-// a prefix other than the default, else empty.
-func (s *Store) instanceSuffix() string {
-	switch {
-	case s.schema != "":
-		return "@" + s.schema + "." + s.prefix
-	case s.prefix != DefaultTablePrefix:
-		return "@" + s.prefix
-	}
-	return ""
-}
+func (s *Store) MigrateConfig() migrate.Config { return s.base.MigrateConfig() }
 
 // Migrate brings the database to this release's tables: on a fresh one it
 // creates every table, on one this release made it changes nothing. Every

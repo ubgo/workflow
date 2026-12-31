@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/sqlstore/internal/dbx"
 )
 
 // WriteOption sets a field of the start Write keeps.
@@ -80,28 +81,17 @@ func Write[In, Out any](ctx context.Context, o *Outbox, tx *sql.Tx, fl workflow.
 	if s.key != "" {
 		key = s.key
 	}
-	runAt := int64(0)
-	if !s.at.IsZero() {
-		runAt = s.at.UnixNano()
-	}
 	id, err := o.newID()
 	if err != nil {
 		return "", err
 	}
 	// Due now and written now, by the database's clock (or WithClock's).
 	nowSQL, nowArgs := o.nowSQL()
-	args := append([]any{id, fl.Name(), fl.Version(), input, key, boolInt(s.keepKey), runAt, s.queue, s.priority, string(labels), statusPending}, nowArgs...)
-	_, err = tx.ExecContext(ctx, o.sql(`INSERT INTO {t} (id, flow, version, input, run_key, keep_key, run_at, queue, priority, labels, status,
+	args := append([]any{id, fl.Name(), fl.Version(), input, key, dbx.BoolInt(s.keepKey), dbx.Nanos(s.at), s.queue, s.priority, string(labels), statusPending}, nowArgs...)
+	_, err = tx.ExecContext(ctx, o.base.SQL(`INSERT INTO {outboxes} (id, flow, version, input, run_key, keep_key, run_at, queue, priority, labels, status,
 		attempts, due, lease_until, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, `+nowSQL+`, 0, `+nowSQL+`)`), append(args, nowArgs...)...)
 	if err != nil {
 		return "", fmt.Errorf("outbox: write: %w", err)
 	}
 	return id, nil
-}
-
-func boolInt(b bool) int64 {
-	if b {
-		return 1
-	}
-	return 0
 }

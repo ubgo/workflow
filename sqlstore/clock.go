@@ -7,7 +7,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ubgo/sqlb"
 	"github.com/ubgo/workflow/clock"
 )
 
@@ -30,19 +29,6 @@ type dbClock struct {
 	base time.Time     // the database's time at the midpoint of the last read, less the margin
 	at   time.Time     // the local time then, with its monotonic reading
 	half time.Duration // half the last read's round trip
-}
-
-func newDBClock(db *sql.DB, engine string) *dbClock {
-	return &dbClock{db: db, query: nowQuery(engine)}
-}
-
-// nowQuery returns the server's time as Unix microseconds. On Postgres it
-// is clock_timestamp(), not now(), which is the transaction's start. A SQLite file lives on one machine, whose clock it is.
-func nowQuery(engine string) string {
-	if engine == sqlb.DialectPostgres {
-		return "SELECT CAST(EXTRACT(EPOCH FROM clock_timestamp()) * 1000000 AS BIGINT)"
-	}
-	return "SELECT CAST((julianday('now') - 2440587.5) * 86400000000.0 AS INTEGER)"
 }
 
 // read reads the database's clock once.

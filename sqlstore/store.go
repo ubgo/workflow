@@ -5,14 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"regexp"
-	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/ubgo/sqlb"
 	"github.com/ubgo/workflow/journal"
-	"github.com/ubgo/workflow/sqlstore/internal/decl"
+	"github.com/ubgo/workflow/sqlstore/internal/dbx"
 )
 
 // DefaultTablePrefix starts the name of every table and index of the store.
@@ -29,15 +27,11 @@ var ErrInvalid = errors.New("sqlstore: invalid")
 type Store struct {
 	rules *journal.Store // the rules of a run, over tbl
 
-	db     *sql.DB
-	d      sqlb.Dialect
-	engine string // sqlb.DialectName of the dialect
-	prefix string
-	schema string
-	tables *strings.Replacer // the "{stem}" of a statement to its table's name (sql)
-	clock  *dbClock
-	tbl    *table
-	gate   *gate // how many transactions are at the database at once
+	db    *sql.DB
+	base  dbx.DB // the engine, and how the tables are named
+	clock *dbClock
+	tbl   *table
+	gate  *gate // how many transactions are at the database at once
 	// listener hears the wake channel (Backend.Listen); notify sends on it
 	// at the commit of a write that made a run due or ended one.
 	listener Listener
@@ -51,10 +45,6 @@ type Store struct {
 	// claimed row it cannot read (WithLogger; discarded by default).
 	log *slog.Logger
 }
-
-// nameRE is what a table prefix and a schema may be: they are written into
-// statements, so nothing that needs quoting is accepted.
-var nameRE = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,30}$`)
 
 // Open returns the store over db, whose SQL dialect is d (pg.Dialect{} or
 // sqlite.Dialect{}). It reads nothing: Migrate creates the tables.
@@ -91,8 +81,14 @@ func Open(db *sql.DB, d sqlb.Dialect, opts ...Option) (*Store, error) {
 	if c.listener != nil && engine != sqlb.DialectPostgres {
 		return nil, fmt.Errorf("%w: WithListener is for Postgres", ErrInvalid)
 	}
-	s := &Store{db: db, d: d, engine: engine, prefix: c.prefix, schema: c.schema,
-		listener: c.listener, notify: engine == sqlb.DialectPostgres && !c.noNotify, log: c.log, nodeRows: c.nodeRows}
+	s := &Store{
+		db:       db,
+		base:     dbx.New(d, c.schema, c.prefix, stems...),
+		listener: c.listener,
+		notify:   engine == sqlb.DialectPostgres && !c.noNotify,
+		log:      c.log,
+		nodeRows: c.nodeRows,
+	}
 	if s.log == nil {
 		s.log = slog.New(slog.DiscardHandler)
 	}
@@ -100,9 +96,7 @@ func Open(db *sql.DB, d sqlb.Dialect, opts ...Option) (*Store, error) {
 	if s.pg() {
 		s.gate.bounds = func() (work, all int) { return poolBounds(db.Stats().MaxOpenConnections, int(s.listening.Load())) }
 	}
-	s.tables = s.tableNames()
-	s.clock = newDBClock(db, engine)
-	s.clock.fixed = c.clock
+	s.clock = &dbClock{db: db, query: "SELECT " + s.base.NowMicros(), fixed: c.clock}
 	s.tbl = &table{s: s}
 	s.rules = journal.NewStore(s.tbl, journal.StoreOptions{Now: s.clock.now})
 	return s, nil
@@ -114,16 +108,11 @@ func (s *Store) DB() *sql.DB { return s.db }
 // WakeChannel is the Postgres notification channel the store sends on when
 // a write made a run due or ended one: one per schema and table prefix.
 func (s *Store) WakeChannel() string {
-	if s.schema != "" {
-		return s.schema + "_" + s.prefix + "wake"
+	if s.base.Schema != "" {
+		return s.base.Schema + "_" + s.base.Prefix + "wake"
 	}
-	return s.prefix + "wake"
+	return s.base.Prefix + "wake"
 }
 
 // pg reports whether the store runs on Postgres.
-func (s *Store) pg() bool { return s.engine == sqlb.DialectPostgres }
-
-// builder builds this store's table declarations.
-func (s *Store) builder() decl.Builder {
-	return decl.Builder{Engine: s.engine, Schema: s.schema, Prefix: s.prefix}
-}
+func (s *Store) pg() bool { return s.base.PG() }

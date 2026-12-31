@@ -1,19 +1,16 @@
 package outbox
 
 import (
-	"context"
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
 	"fmt"
 	"log/slog"
-	"regexp"
-	"strconv"
-	"strings"
 
 	"github.com/ubgo/sqlb"
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/sqlstore"
+	"github.com/ubgo/workflow/sqlstore/internal/dbx"
 )
 
 // Entry states as stored in the status column. A delivered entry is
@@ -25,10 +22,6 @@ const (
 
 // ErrInvalid is returned for a call given something it cannot use.
 var ErrInvalid = sqlstore.ErrInvalid
-
-// nameRE is what a table prefix and a schema may be, as in sqlstore: they
-// are written into statements unquoted.
-var nameRE = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,30}$`)
 
 // Option configures an Outbox. New returns ErrInvalid for a value it cannot use.
 type Option func(*Outbox) error
@@ -56,22 +49,16 @@ func WithClock(c clock.Clock) Option {
 // share one ledger and one migration lock.
 func WithTablePrefix(p string) Option {
 	return func(o *Outbox) error {
-		if !nameRE.MatchString(p) {
-			return fmt.Errorf("%w: table prefix %q: lower-case letters, digits and _ only", ErrInvalid, p)
-		}
-		o.prefix = p
-		return nil
+		o.base.Prefix = p
+		return dbx.CheckName(ErrInvalid, "table prefix", p)
 	}
 }
 
 // WithSchema keeps the table in a Postgres schema, which must exist.
 func WithSchema(s string) Option {
 	return func(o *Outbox) error {
-		if !nameRE.MatchString(s) {
-			return fmt.Errorf("%w: schema %q: lower-case letters, digits and _ only", ErrInvalid, s)
-		}
-		o.schema = s
-		return nil
+		o.base.Schema = s
+		return dbx.CheckName(ErrInvalid, "schema", s)
 	}
 }
 
@@ -112,15 +99,12 @@ const maxIDLen = 64
 // Outbox is one outbox table. It holds no state of its own: every entry is
 // a row.
 type Outbox struct {
-	db     *sql.DB
-	d      sqlb.Dialect
-	engine string
-	prefix string
-	schema string
-	ids    IDGenerator
-	clk    clock.Clock // the relay's timers and its own lease count
-	fixed  clock.Clock // WithClock: read in place of the database's clock
-	log    *slog.Logger
+	db    *sql.DB
+	base  dbx.DB // the engine, and how the table is named
+	ids   IDGenerator
+	clk   clock.Clock // the relay's timers and its own lease count
+	fixed clock.Clock // WithClock: read in place of the database's clock
+	log   *slog.Logger
 }
 
 // New returns the outbox over db, whose SQL dialect is d (Postgres or
@@ -138,65 +122,27 @@ func build(db *sql.DB, d sqlb.Dialect, opts []Option) (*Outbox, error) {
 	if d == nil {
 		return nil, fmt.Errorf("%w: the outbox needs a dialect", ErrInvalid)
 	}
-	o := &Outbox{db: db, d: d, engine: sqlb.DialectName(d), prefix: sqlstore.DefaultTablePrefix, ids: DefaultIDGenerator,
-		clk: clock.Real{}, log: slog.New(slog.DiscardHandler)}
-	if o.engine != sqlb.DialectPostgres && o.engine != sqlb.DialectSQLite {
-		return nil, fmt.Errorf("%w: dialect %s: the outbox runs on Postgres and SQLite", ErrInvalid, o.engine)
+	engine := sqlb.DialectName(d)
+	if engine != sqlb.DialectPostgres && engine != sqlb.DialectSQLite {
+		return nil, fmt.Errorf("%w: dialect %s: the outbox runs on Postgres and SQLite", ErrInvalid, engine)
+	}
+	o := &Outbox{
+		db:   db,
+		base: dbx.DB{Prefix: sqlstore.DefaultTablePrefix}, // WithTablePrefix and WithSchema change it
+		ids:  DefaultIDGenerator,
+		clk:  clock.Real{},
+		log:  slog.New(slog.DiscardHandler),
 	}
 	for _, opt := range opts {
 		if err := opt(o); err != nil {
 			return nil, err
 		}
 	}
-	if o.schema != "" && o.engine != sqlb.DialectPostgres {
+	if o.base.Schema != "" && engine != sqlb.DialectPostgres {
 		return nil, fmt.Errorf("%w: WithSchema is for Postgres", ErrInvalid)
 	}
+	o.base = dbx.New(d, o.base.Schema, o.base.Prefix, tableStem)
 	return o, nil
-}
-
-// table is the outbox table as a statement writes it: prefixed, and
-// schema-qualified under WithSchema.
-func (o *Outbox) table() string {
-	if o.schema != "" {
-		return o.schema + "." + o.prefix + tableStem
-	}
-	return o.prefix + tableStem
-}
-
-// pg reports whether the outbox runs on Postgres.
-func (o *Outbox) pg() bool { return o.engine == sqlb.DialectPostgres }
-
-// whole is the ctx a statement of the outbox runs under: on SQLite it is ctx
-// without its cancel, since a query cancelled there can leave the pool a
-// connection that reads an old snapshot (sqlstore's Store.whole has the
-// story).
-func (o *Outbox) whole(ctx context.Context) context.Context {
-	if o.pg() {
-		return ctx
-	}
-	return context.WithoutCancel(ctx)
-}
-
-// sql turns a fixed statement into the engine's text: {t} becomes the
-// table and each ? the dialect's placeholder. No statement holds a ? or a
-// brace inside a literal.
-func (o *Outbox) sql(q string) string {
-	q = strings.ReplaceAll(q, "{t}", o.table())
-	if !o.pg() {
-		return q
-	}
-	var b strings.Builder
-	n := 0
-	for _, r := range q {
-		if r == '?' {
-			n++
-			b.WriteByte('$')
-			b.WriteString(strconv.Itoa(n))
-			continue
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
 }
 
 // newID asks the generator for an entry ID and checks it fits the column.

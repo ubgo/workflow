@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"time"
+
+	"github.com/ubgo/workflow/sqlstore/internal/dbx"
 )
 
 // entryCols is the column list entry.targets scans, in order.
@@ -44,12 +46,6 @@ func (e *entry) labelMap() (map[string]string, error) {
 func (e *entry) dead(attempts int64, lastErr string) DeadEntry {
 	labels, _ := e.labelMap() // a hand-edited row lists without labels
 	d := DeadEntry{ID: e.id, Flow: e.flow, Version: int(e.version), Input: append([]byte(nil), e.input...), Key: e.key.String, KeepKey: e.keepKey == 1,
-		Queue: e.queue, Priority: int(e.priority), Labels: labels, Attempts: int(attempts), LastErr: lastErr, CreatedAt: fromNanos(e.created)}
-	if e.runAt != 0 {
-		d.At = fromNanos(e.runAt)
-	}
+		Queue: e.queue, Priority: int(e.priority), Labels: labels, Attempts: int(attempts), LastErr: lastErr, CreatedAt: time.Unix(0, e.created).UTC(), At: dbx.FromNanos(e.runAt)}
 	return d
 }
-
-// fromNanos is Unix nanoseconds as a UTC time.
-func fromNanos(n int64) time.Time { return time.Unix(0, n).UTC() }

@@ -11,7 +11,7 @@ import (
 
 // TestNoStatementIsCancelledOnSQLite reads the code of the store and the
 // outbox and fails on a statement sent to the *sql.DB under a ctx other than
-// whole's (Store.whole says what a cancelled statement does to the pool), or
+// whole's or dbx.DB.Whole's (Store.whole says what a cancelled statement does to the pool), or
 // a transaction begun anywhere but in the places below, which use whole's
 // rule themselves. Store.single hands its statement a connection and whole's ctx,
 // so that one is not read here.
@@ -84,5 +84,5 @@ func wholeCtx(e ast.Expr) bool {
 		return false
 	}
 	sel, ok := call.Fun.(*ast.SelectorExpr)
-	return ok && (sel.Sel.Name == "whole" || sel.Sel.Name == "WithoutCancel")
+	return ok && (sel.Sel.Name == "whole" || sel.Sel.Name == "Whole" || sel.Sel.Name == "WithoutCancel")
 }

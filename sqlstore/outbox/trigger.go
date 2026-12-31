@@ -128,7 +128,7 @@ func ChangeTrigger(d sqlb.Dialect, spec TriggerSpec, opts ...Option) (TriggerSQL
 	if err := o.checkTrigger(&spec); err != nil {
 		return TriggerSQL{}, err
 	}
-	if o.pg() {
+	if o.base.PG() {
 		return o.pgTrigger(spec), nil
 	}
 	return o.sqliteTrigger(spec), nil
@@ -149,7 +149,7 @@ func (o *Outbox) checkTrigger(spec *TriggerSpec) error {
 		return err
 	}
 	if spec.TableSchema != "" {
-		if !o.pg() {
+		if !o.base.PG() {
 			return invalid("TableSchema is for Postgres; a SQLite trigger lives beside its table")
 		}
 		if err := ident("TableSchema", spec.TableSchema); err != nil {
@@ -203,7 +203,7 @@ func (o *Outbox) checkTrigger(spec *TriggerSpec) error {
 		}
 	}
 	if spec.Name == "" {
-		spec.Name = o.prefix + spec.Table + "_outbox"
+		spec.Name = o.base.Prefix + spec.Table + "_outbox"
 	}
 	if err := ident("Name", spec.Name); err != nil {
 		return err
@@ -222,7 +222,7 @@ const insertColumns = "id, flow, version, input, run_key, keep_key, run_at, queu
 // expressions for a new entry ID and the current Unix nanoseconds, input and
 // key the row's input and key (NULL: none).
 func (o *Outbox) triggerInsert(spec TriggerSpec, id, input, key, now string) string {
-	return "INSERT INTO " + o.table() + " (" + insertColumns + ") VALUES (" + id + ", '" + spec.Flow + "', 0, " + input + ", " + key + ", 1, 0, '', " +
+	return "INSERT INTO " + o.base.Name(tableStem) + " (" + insertColumns + ") VALUES (" + id + ", '" + spec.Flow + "', 0, " + input + ", " + key + ", 1, 0, '', " +
 		strconv.Itoa(spec.Priority) + ", '{}', '" + statusPending + "', 0, 0, 0, " + now + ")"
 }
 
@@ -232,7 +232,7 @@ func (o *Outbox) triggerInsert(spec TriggerSpec, id, input, key, now string) str
 func (o *Outbox) jsonPairs(spec TriggerSpec, row, op string) string {
 	parts := make([]string, 0, 2*len(spec.Columns)+2)
 	for _, col := range spec.Columns {
-		parts = append(parts, "'"+col+"'", row+"."+o.d.QuoteIdent(col))
+		parts = append(parts, "'"+col+"'", row+"."+o.base.Dialect.QuoteIdent(col))
 	}
 	if spec.OpField != "" {
 		parts = append(parts, "'"+spec.OpField+"'", op)
@@ -245,14 +245,14 @@ func (o *Outbox) jsonPairs(spec TriggerSpec, row, op string) string {
 func (o *Outbox) pgTrigger(spec TriggerSpec) TriggerSQL {
 	qual := func(name string) string {
 		if spec.TableSchema == "" {
-			return o.d.QuoteIdent(name)
+			return o.base.Dialect.QuoteIdent(name)
 		}
-		return o.d.QuoteIdent(spec.TableSchema) + "." + o.d.QuoteIdent(name)
+		return o.base.Dialect.QuoteIdent(spec.TableSchema) + "." + o.base.Dialect.QuoteIdent(name)
 	}
-	table, fn, trg := qual(spec.Table), qual(spec.Name+"_fn"), o.d.QuoteIdent(spec.Name)
+	table, fn, trg := qual(spec.Table), qual(spec.Name+"_fn"), o.base.Dialect.QuoteIdent(spec.Name)
 	key := "NULL"
 	if spec.KeyColumn != "" {
-		key = "r." + o.d.QuoteIdent(spec.KeyColumn) + "::text"
+		key = "r." + o.base.Dialect.QuoteIdent(spec.KeyColumn) + "::text"
 	}
 	input := "convert_to(json_build_object(" + o.jsonPairs(spec, "r", "lower(TG_OP)") + ")::text, 'UTF8')"
 	insert := o.triggerInsert(spec, "'obx_' || replace(gen_random_uuid()::text, '-', '')", input, key,
@@ -283,7 +283,7 @@ func (o *Outbox) pgTrigger(spec TriggerSpec) TriggerSQL {
 // is the one INSERT.
 func (o *Outbox) sqliteTrigger(spec TriggerSpec) TriggerSQL {
 	var out TriggerSQL
-	table := o.d.QuoteIdent(spec.Table)
+	table := o.base.Dialect.QuoteIdent(spec.Table)
 	for _, op := range spec.Ops {
 		row := "NEW"
 		if op == OnDelete {
@@ -291,12 +291,12 @@ func (o *Outbox) sqliteTrigger(spec TriggerSpec) TriggerSQL {
 		}
 		key := "NULL"
 		if spec.KeyColumn != "" {
-			key = "CAST(" + row + "." + o.d.QuoteIdent(spec.KeyColumn) + " AS TEXT)"
+			key = "CAST(" + row + "." + o.base.Dialect.QuoteIdent(spec.KeyColumn) + " AS TEXT)"
 		}
 		input := "json_object(" + o.jsonPairs(spec, row, "'"+strings.ToLower(string(op))+"'") + ")"
 		insert := o.triggerInsert(spec, "'obx_' || lower(hex(randomblob(16)))", input, key,
 			"CAST((julianday('now') - 2440587.5) * 86400000000000 AS INTEGER)")
-		trg := o.d.QuoteIdent(spec.Name + op.suffix())
+		trg := o.base.Dialect.QuoteIdent(spec.Name + op.suffix())
 		out.Create = append(out.Create,
 			"DROP TRIGGER IF EXISTS "+trg,
 			"CREATE TRIGGER "+trg+" AFTER "+string(op)+" ON "+table+" FOR EACH ROW BEGIN "+insert+"; END")

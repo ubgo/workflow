@@ -1,0 +1,102 @@
+// Package dbx is what sqlstore and its outbox share about the database they
+// keep their tables in: how a table is named, how a statement is written for the
+// engine, and where the migrations are recorded and locked.
+package dbx
+
+import (
+	"context"
+	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/ubgo/sqlb"
+)
+
+// DB is one database as a store sees it. The zero value is not usable: build it
+// with New.
+type DB struct {
+	Dialect sqlb.Dialect
+	Engine  string // sqlb.DialectName of Dialect
+	Schema  string // the Postgres schema of the tables, or empty
+	Prefix  string // starts the name of every table
+	tables  *strings.Replacer
+}
+
+// New is the database of dialect d whose tables are named prefix and one of
+// stems, in schema when that is not empty.
+func New(d sqlb.Dialect, schema, prefix string, stems ...string) DB {
+	db := DB{Dialect: d, Engine: sqlb.DialectName(d), Schema: schema, Prefix: prefix}
+	pairs := make([]string, 0, 2*len(stems))
+	for _, stem := range stems {
+		pairs = append(pairs, "{"+stem+"}", db.Name(stem))
+	}
+	db.tables = strings.NewReplacer(pairs...)
+	return db
+}
+
+// PG reports whether the engine is Postgres.
+func (db DB) PG() bool { return db.Engine == sqlb.DialectPostgres }
+
+// Name is the table of stem as a statement writes it: with the prefix, and with
+// the schema when there is one.
+func (db DB) Name(stem string) string {
+	if db.Schema != "" {
+		return db.Schema + "." + db.Prefix + stem
+	}
+	return db.Prefix + stem
+}
+
+// SQL writes a statement for the engine: "{runs}" becomes the name of the table
+// with that stem, and on Postgres every "?" becomes "$n". Neither may appear
+// inside a literal of the statement: values are arguments.
+func (db DB) SQL(q string) string {
+	q = db.tables.Replace(q)
+	if !db.PG() {
+		return q
+	}
+	var b strings.Builder
+	n := 0
+	for _, r := range q {
+		if r == '?' {
+			n++
+			b.WriteByte('$')
+			b.WriteString(strconv.Itoa(n))
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// Whole is the ctx a statement runs under. On SQLite it is ctx without its
+// cancel and its deadline: a query cut off there can leave the pool a connection
+// that reads an old snapshot of the file (modernc.org/sqlite before v1.41.0).
+func (db DB) Whole(ctx context.Context) context.Context {
+	if db.PG() {
+		return ctx
+	}
+	return context.WithoutCancel(ctx)
+}
+
+// SkipLocked ends a read that takes the rows no other write holds and passes
+// over the rest. It is empty on SQLite, which runs one writer at a time.
+func (db DB) SkipLocked() string {
+	if db.PG() {
+		return " FOR UPDATE SKIP LOCKED"
+	}
+	return ""
+}
+
+// nameRE is what a table prefix and a schema may be: they are written into
+// statements, so nothing that needs quoting is accepted.
+var nameRE = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,30}$`)
+
+// CheckName refuses a table prefix or a schema (what says which) that a
+// statement could not hold unquoted. The error wraps invalid.
+func CheckName(invalid error, what, name string) error {
+	if !nameRE.MatchString(name) {
+		return fmt.Errorf("%w: %s %q: lower-case letters, digits and _ only", invalid, what, name)
+	}
+	return nil
+}
