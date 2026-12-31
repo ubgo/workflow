@@ -144,7 +144,7 @@ func (s *story) newOrder() {
 // run gave it back itself is given back twice.
 func (s *story) undoRun(v journal.View) bool {
 	s.Helper()
-	if s.h.Undo == nil || s.bank.unclear == nil {
+	if s.h.Undo == nil || s.bank.unclear == nil && s.bank.shelf == nil {
 		return false
 	}
 	st := s.store

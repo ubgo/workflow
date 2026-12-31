@@ -108,6 +108,7 @@ var bankSteps = map[string]stepFunc{
 	"other":     (*bankRun).payAnotherWay,
 	"unsure":    (*bankRun).payUnsurely,
 	"renew":     (*bankRun).callRenewal,
+	"shelf":     (*bankRun).payFromShelf,
 	"branches":  (*bankRun).chargeInBranches,
 	"payouts":   (*bankRun).spawnPayouts,
 	"spawn":     (*bankRun).spawnAndWait,
@@ -231,6 +232,30 @@ func (run *bankRun) payAnotherWay(ctx workflow.Ctx, x step, item string) (failed
 	*ways++
 	b.mu.Unlock()
 	return run.chargeAs(ctx, "counter", x, item+" counter", byDo), nil
+}
+
+// payFromShelf calls a child that charges, and gives the money back when the child failed
+// and its error says that the charge is not given back: an attempt before a reset made it,
+// or this one. The slip after it may be lost with nothing given back, so that a reset goes
+// back to the child.
+func (run *bankRun) payFromShelf(ctx workflow.Ctx, x step, item string) (failed, err error) {
+	b := run.b
+	failed = run.callAs(ctx, "shelf", run.kids.shelf, x, item, byDo)
+	if failed == nil {
+		return nil, b.look(ctx, "shelf-slip", errors.New("the slip is lost"))
+	}
+	if text := failed.Error(); !strings.Contains(text, "not given back: ") || strings.Contains(text, "nobody knows") {
+		return failed, nil
+	}
+	call, _ := workflow.LastCall(ctx)
+	if _, err := workflow.Do(workflow.Compensating(ctx, call), "shelf-back", b.refund(), orderPrefix+"charge "+item+" card A", b.refunds()); err != nil {
+		return nil, err
+	}
+	b.isBack(item + " card A")
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.olderBack++
+	return failed, nil
 }
 
 // payUnsurely makes a charge and gives it back when nobody can say whether it was made:

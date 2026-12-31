@@ -17,7 +17,7 @@ var (
 
 // bankFlows are the children a program starts.
 type bankFlows struct {
-	child, deep, wide, again, cards, swap, job, parcel, stoppable, renew, unbook workflow.Flow[string, string]
+	child, deep, wide, again, cards, swap, job, parcel, stoppable, renew, shelf, unbook workflow.Flow[string, string]
 }
 
 func (b *bank) flows() bankFlows {
@@ -33,6 +33,7 @@ func (b *bank) flows() bankFlows {
 		parcel:    b.parcelFlow(),
 		stoppable: b.stoppableFlow(),
 		renew:     b.renewFlow(),
+		shelf:     b.shelfFlow(),
 		unbook:    b.unbookFlow(),
 	}
 }
@@ -272,4 +273,46 @@ func (b *bank) unbookFlow() workflow.Flow[string, string] {
 		}
 		return "", rest.ContinueAsNew(ctx, out+"|mail")
 	})
+}
+
+// shelfFlow looks whether the thing is there, and charges for it. After a reset it may be
+// sold out before the charge is asked for again. When the card is refused that had paid
+// before, half of the stories go on with another card, and the child ends done. When the
+// box is lost it gives the money back itself, and that may be refused.
+func (b *bank) shelfFlow() workflow.Flow[string, string] {
+	return workflow.Define("interact-shelf", func(ctx workflow.Ctx, in string) (string, error) {
+		if err := b.look(ctx, "stock", errors.New("sold out")); err != nil {
+			return "", err
+		}
+		out, err := b.pay(ctx, "card", in+" card A")
+		if err == nil {
+			card, _ := workflow.LastCall(ctx)
+			lost := b.look(ctx, "box", errors.New("the box is lost"))
+			if lost == nil {
+				return out, nil
+			}
+			_, err := workflow.Do(workflow.Compensating(ctx, card), "undo", b.refund(), out, b.refunds())
+			return "", errors.Join(lost, err)
+		}
+		if !b.twoCards || !strings.Contains(err.Error(), "but an earlier attempt did it") {
+			return "", err
+		}
+		b.mu.Lock()
+		b.otherCard++
+		b.mu.Unlock()
+		return b.pay(ctx, "other-card", in+" card B")
+	})
+}
+
+// look is a call that changes nothing, and says no for good now and then.
+func (b *bank) look(ctx workflow.Ctx, id string, no error) error {
+	_, err := workflow.Run(ctx, id, func(context.Context) (bool, error) {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if b.chaos && b.shelf.IntN(3) == 0 {
+			return false, workflow.Permanent(no)
+		}
+		return true, nil
+	}, workflow.ReadOnly())
+	return err
 }

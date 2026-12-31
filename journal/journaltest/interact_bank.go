@@ -53,6 +53,10 @@ type bank struct {
 	renewing  *rand.Rand      // nil: no program has the step "renew"; its draws are the day of the renewal, and say when its letter is lost
 	told      map[string]bool // the renewals that a plan named and a reset was made over: their orders may be charged again
 	unclear   *rand.Rand      // nil: no program has the step "unsure"; its draws say when the slip after it is lost
+	shelf     *rand.Rand      // nil: no program has the step "shelf"; its draws say when a thing is sold out, and when the slip after it is lost
+	twoCards  bool            // in that step a card that is refused after it paid is followed by another
+	olderBack int             // refunds of what a child had done before a reset, when it failed before it came there again
+	otherCard int             // times a child charged another card, since the first was refused after it had paid
 	mayBe     int             // refunds of a charge that got no plain answer
 	refused   int             // those of them whose charge was refused, and an older attempt had made it
 	byOrder   int             // refunds that named the order

@@ -116,7 +116,7 @@ var interactStories = []string{
 	"charge closed after the work", "refund closed after the work", "job closed after the work",
 	"paid another way", "given back and paid another way", "believed a no",
 	"charge of a later generation", "unclear charge given back", "given back after a no to an older charge",
-	"charged again by a later generation",
+	"charged again by a later generation", "older work of a failed child given back", "another card after a no",
 	"key forgotten", "refused after done", "left with another input",
 }
 
@@ -222,6 +222,9 @@ func newStory(t *testing.T, h Harness, seed uint64) *story {
 	if n := seed % 17; n > 4 && n < 13 { // and one more: renewFlow
 		s.bank.renewing = rand.New(rand.NewPCG(seed, 8))
 	}
+	if seed%19 < 10 { // and one more: payFromShelf
+		s.bank.shelf, s.bank.twoCards = rand.New(rand.NewPCG(seed, 9)), seed/19%2 == 0
+	}
 	if s.r.IntN(2) == 0 {
 		s.vault = newVault(rand.New(rand.NewPCG(seed, 3)))
 	}
@@ -246,6 +249,9 @@ func (s *story) program() program {
 	}
 	if s.bank.renewing != nil {
 		p.steps = append([]step{{"renew", "n"}}, p.steps...)
+	}
+	if s.bank.shelf != nil {
+		p.steps = append([]step{{"shelf", "g"}}, p.steps...)
 	}
 	return p
 }

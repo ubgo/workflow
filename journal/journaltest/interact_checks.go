@@ -62,6 +62,8 @@ func (s *story) check() {
 	s.count["given back after a no to an older charge"] = s.bank.refused
 	s.count["refund of nothing"] = s.bank.nothing
 	s.count["refund by order"] = s.bank.byOrder
+	s.count["older work of a failed child given back"] = s.bank.olderBack
+	s.count["another card after a no"] = s.bank.otherCard
 	for _, run := range s.given {
 		s.undid(s.view(run), map[string]bool{})
 	}
