@@ -42,21 +42,27 @@ func (o *Outbox) claimSQL() string {
 // claim takes up to a batch of due entries for this relay, and returns them with the
 // token of their lease. Each claim begins with another flow, so a flow with a long
 // backlog does not keep the others waiting. The time is read once and serves as the
-// end of the wait and the beginning of the lease.
-func (r *Relay) claim(ctx context.Context) ([]*entry, string, error) {
+// end of the wait and the beginning of the lease. After an error it gives back what it
+// has taken, or those entries would wait for the end of the lease.
+func (r *Relay) claim(ctx context.Context) (out []*entry, token string, err error) {
 	o := r.o
 	now, err := o.now(ctx)
 	if err != nil {
 		return nil, "", err
 	}
-	token := randomID("obx")
+	taken := randomID("obx")
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, r.giveBack(ctx, taken))
+		}
+	}()
 	until := now + int64(r.lease)
 	first := int(r.turn.Add(1) % uint64(len(r.flows)))
 	left := int64(r.batch)
 	for i := 0; i < len(r.flows) && left > 0; i++ {
 		flow := r.flows[(first+i)%len(r.flows)]
 		res, err := o.db.ExecContext(o.base.Whole(ctx), o.claimSQL(),
-			token, until, // SET
+			taken, until, // SET
 			statusPending, flow, now, now, left)
 		if err != nil {
 			return nil, "", fmt.Errorf("outbox: claim: %w", err)
@@ -68,12 +74,11 @@ func (r *Relay) claim(ctx context.Context) ([]*entry, string, error) {
 		left -= n
 	}
 	if left == int64(r.batch) {
-		return nil, token, nil
+		return nil, taken, nil
 	}
-	var out []*entry
 	var e entry
 	q := o.base.SQL("SELECT " + entryCols + " FROM {outboxes} WHERE lease_token = ? ORDER BY due, seq")
-	err = sqlb.Each(o.base.Whole(ctx), o.db, sqlb.NewQuery(q, []any{token}, e.targets()), func() error {
+	err = sqlb.Each(o.base.Whole(ctx), o.db, sqlb.NewQuery(q, []any{taken}, e.targets()), func() error {
 		row := e
 		out = append(out, &row)
 		return nil
@@ -81,7 +86,7 @@ func (r *Relay) claim(ctx context.Context) ([]*entry, string, error) {
 	if err != nil {
 		return nil, "", fmt.Errorf("outbox: read claimed entries: %w", err)
 	}
-	return out, token, nil
+	return out, taken, nil
 }
 
 // start starts e's run. With both results nil the run is there. dropped says why the
@@ -195,12 +200,17 @@ func (r *Relay) fail(ctx context.Context, e *entry, token string, cause error) e
 	return nil
 }
 
-// release gives entries back, so that any relay takes them at once. ctx may have ended:
-// the write has a time limit of its own.
+// release gives back the rest of a batch.
 func (r *Relay) release(ctx context.Context, rest []*entry, token string) error {
 	if len(rest) == 0 {
 		return nil
 	}
+	return r.giveBack(ctx, token)
+}
+
+// giveBack ends the lease of every entry that has the token, so that any relay takes
+// them at once. ctx may have ended: the write has a time limit of its own.
+func (r *Relay) giveBack(ctx context.Context, token string) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseTimeout)
 	defer cancel()
 	o := r.o
