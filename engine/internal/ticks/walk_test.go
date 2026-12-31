@@ -31,6 +31,32 @@ func TestDueAfterALongPause(t *testing.T) {
 	}
 }
 
+// looks counts how often it is asked for the next tick.
+type looks struct {
+	cron.Schedule
+	n int
+}
+
+func (l *looks) Next(after time.Time, loc *time.Location) time.Time {
+	l.n++
+	return l.Schedule.Next(after, loc)
+}
+
+// The newest of the ticks of a year is found in few looks.
+func TestTheNewestIsFoundInFewLooks(t *testing.T) {
+	s, err := cron.Parse("@every 1s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := &looks{Schedule: s}
+	if got := newest(l, time.UTC, nine.AddDate(-1, 0, 0), nine); !got.Equal(nine) {
+		t.Errorf("the newest is %v, want %v", got, nine)
+	}
+	if l.n > 100 { // the time is halved at every two looks, and a year has 2^25 seconds
+		t.Errorf("it took %d looks at the schedule", l.n)
+	}
+}
+
 // dueWalk is Due as it is defined: a look at each tick.
 func dueWalk(s cron.Schedule, r backend.ScheduleRow, now time.Time, grace time.Duration, limit int) (fires []time.Time, next time.Time) {
 	loc := zone(r.Def.Spec)
