@@ -16,6 +16,13 @@ import (
 // archive writes a run to the archive table. A run archived before (a late
 // notice made its row again after the prune) is merged with this one.
 func (s *Store) archive(ctx context.Context, c *dbconn.Conn, r recorder.Run) error {
+	size := 0
+	for _, call := range r.Calls {
+		size += len(call.Output)
+	}
+	if err := c.Expect(ctx, size); err != nil { // before the run is made ready: that takes time too
+		return err
+	}
 	old, err := s.archived(ctx, c, r.ID)
 	switch {
 	case err == nil:

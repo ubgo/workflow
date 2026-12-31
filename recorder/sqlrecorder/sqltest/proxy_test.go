@@ -5,6 +5,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -14,12 +15,15 @@ import (
 // matches word. It is dropped, or passed on and only its answer lost; and
 // from then on that connection is closed, or silent and open like one behind
 // a dead network, and so is every new one until heal. With flood it goes
-// silent in the middle of an answer of so many bytes instead.
+// silent in the middle of an answer of so many bytes instead. With stall it
+// stops in the middle of the first big message a client sends, and passes the
+// rest on, with nothing lost, once healed: a slow line.
 type fault struct {
 	word         *regexp.Regexp
 	after        *regexp.Regexp // once the connection sent a message that matches this
 	pass, silent bool
 	flood        int
+	stall        bool
 }
 
 // proxy stands between a store and its server.
@@ -29,6 +33,8 @@ type proxy struct {
 	fired, dead atomic.Bool
 	heard       atomic.Pointer[time.Time] // when the server last heard from the client whose line broke
 	broke       chan struct{}             // closed as the line breaks, after heard is set
+	healed      chan struct{}             // closed by the first heal
+	heals       sync.Once
 	l           net.Listener
 	quit        chan struct{}
 }
@@ -45,7 +51,7 @@ func newProxy(t *testing.T, e engine, dsn string, f fault) *proxy {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := &proxy{fault: f, driver: e.driver, l: l, broke: make(chan struct{}), quit: make(chan struct{})}
+	p := &proxy{fault: f, driver: e.driver, l: l, broke: make(chan struct{}), healed: make(chan struct{}), quit: make(chan struct{})}
 	p.dsn = strings.Replace(dsn, host, l.Addr().String()+host[len(host)-1:], 1)
 	t.Cleanup(func() { l.Close(); close(p.quit) })
 	go func() {
@@ -72,7 +78,10 @@ func (p *proxy) breaks(last *atomic.Pointer[time.Time]) bool {
 }
 
 // heal lets new connections through; the old ones stay dead.
-func (p *proxy) heal() { p.dead.Store(false) }
+func (p *proxy) heal() {
+	p.dead.Store(false)
+	p.heals.Do(func() { close(p.healed) })
+}
 
 func (p *proxy) serve(c net.Conn, to string) {
 	defer c.Close()
@@ -126,6 +135,17 @@ func (p *proxy) serve(c net.Conn, to string) {
 			return
 		}
 		answer.Store(0)
+		if p.stall {
+			say(b[:n])
+			if n > len(b)/4 && p.breaks(&last) {
+				select {
+				case <-p.healed:
+				case <-p.quit:
+					return
+				}
+			}
+			continue
+		}
 		sent := strings.ToLower(string(b[:n]))
 		if !armed.Load() && p.after.MatchString(sent) {
 			armed.Store(true)

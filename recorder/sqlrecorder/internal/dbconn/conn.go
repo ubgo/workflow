@@ -3,6 +3,7 @@ package dbconn
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"strings"
 
 	"github.com/ubgo/workflow"
@@ -17,6 +18,7 @@ type Conn struct {
 	began bool // it answered a statement
 	done  bool // its transaction is committed
 	doubt bool // or may be
+	big   bool // it was told that much is to come: see Expect
 }
 
 // Scanner is a row, to be read once.
@@ -32,9 +34,48 @@ func (c *Conn) Do(ctx context.Context, q string, args ...any) (sql.Result, error
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if err := c.Expect(ctx, sizeOf(args)); err != nil {
+		return nil, err
+	}
 	res, err := c.c.ExecContext(c.uncut(ctx), c.set.Bind(q), args...)
 	c.began = c.began || err == nil
 	return res, err
+}
+
+// sizeOf is about how many bytes the arguments of a statement take.
+func sizeOf(args []any) (n int) {
+	for _, a := range args {
+		switch v := a.(type) {
+		case []byte:
+			n += len(v)
+		case string:
+			n += len(v)
+		}
+	}
+	return n
+}
+
+// Expect tells the database that the client has size bytes to make ready or to
+// send. From bigWrite on, the rest of the transaction may keep it waiting for
+// the write timeout, in place of silence: Postgres counts the time a client needs
+// to send one statement as silence, and would cut it at each try. Do asks for
+// what it sends.
+func (c *Conn) Expect(ctx context.Context, size int) error {
+	if size < bigWrite || c.big {
+		return nil
+	}
+	c.big = true
+	quiet := c.set.Timeout
+	if quiet == 0 {
+		quiet = longSilence
+	}
+	switch c.set.Dialect {
+	case Postgres:
+		return c.all(ctx, fmt.Sprintf("SET LOCAL idle_in_transaction_session_timeout = %d", max(1, quiet.Milliseconds())))
+	case MySQL: // restore gives both back
+		return c.all(ctx, fmt.Sprintf("SET SESSION wait_timeout = %[1]d, SESSION net_read_timeout = %[1]d", seconds(quiet)))
+	}
+	return nil
 }
 
 // all runs statements that take no argument.

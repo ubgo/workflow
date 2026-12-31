@@ -2,7 +2,10 @@ package dbconn
 
 import (
 	"context"
+	"database/sql"
+	"database/sql/driver"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 )
@@ -41,4 +44,50 @@ func TestOutlive(t *testing.T) {
 	if never.Err() != nil {
 		t.Fatal("with no write timeout it ended")
 	}
+}
+
+// Only a big write asks for more patience, once in its transaction, and as long
+// as the write timeout. SQLite has no session to end.
+func TestExpect(t *testing.T) {
+	for _, c := range []struct {
+		dialect string
+		timeout time.Duration
+		want    []string
+	}{
+		{Postgres, time.Minute, []string{"small", "SET LOCAL idle_in_transaction_session_timeout = 60000", "big", "big"}},
+		{Postgres, 0, []string{"small", "SET LOCAL idle_in_transaction_session_timeout = 3600000", "big", "big"}},
+		{MySQL, time.Minute, []string{"small", "SET SESSION wait_timeout = 60, SESSION net_read_timeout = 60", "big", "big"}},
+		{SQLite, time.Minute, []string{"small", "big", "big"}},
+	} {
+		db := &told{}
+		sc, err := sql.OpenDB(db).Conn(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn := &Conn{c: sc, set: &Settings{Dialect: c.dialect, Timeout: c.timeout, Bind: func(q string) string { return q }}}
+		for _, w := range []struct {
+			q string
+			n int
+		}{{"small", bigWrite - 1}, {"big", bigWrite}, {"big", bigWrite}} {
+			if _, err := conn.Do(t.Context(), w.q, make([]byte, w.n)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if !slices.Equal(db.stmts, c.want) {
+			t.Errorf("%s, %s: %q, want %q", c.dialect, c.timeout, db.stmts, c.want)
+		}
+	}
+}
+
+// told is a database that keeps the statements it was sent.
+type told struct{ stmts []string }
+
+func (d *told) Connect(context.Context) (driver.Conn, error) { return d, nil }
+func (d *told) Driver() driver.Driver                        { return nil }
+func (d *told) Prepare(string) (driver.Stmt, error)          { return nil, driver.ErrSkip }
+func (d *told) Close() error                                 { return nil }
+func (d *told) Begin() (driver.Tx, error)                    { return nil, driver.ErrSkip }
+func (d *told) ExecContext(_ context.Context, stmt string, _ []driver.NamedValue) (driver.Result, error) {
+	d.stmts = append(d.stmts, stmt)
+	return driver.RowsAffected(1), nil
 }

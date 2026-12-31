@@ -23,6 +23,14 @@ const (
 	// nothing: one behind a dead network, which never closes the connection.
 	silence = 10 * time.Second
 
+	// bigWrite is the size in bytes from which a write may take longer to send
+	// than silence, on a slow line or from a busy machine.
+	bigWrite = 1 << 20
+
+	// longSilence stands for the write timeout, for a big write, when there is
+	// none: a transaction of a dead client shall not stay for ever.
+	longSilence = time.Hour
+
 	// giveBack bounds a rollback and what follows a transaction, which go on
 	// after the caller's ctx ended.
 	giveBack = 2 * time.Second

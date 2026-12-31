@@ -51,7 +51,8 @@ func WithRetries(n int) Option { return func(s *Store) { s.retries = n } }
 // shutdown does not end, so this is what bounds one write there. One write is
 // a PutRun, a PutCalls, or one run of a Prune. Nothing of a write that ended
 // waits on in the database for longer than a second or two, or 10 s behind a
-// network that died without closing the connection. Reads, a Prune's search
+// network that died without closing the connection, and d for a write of more
+// than 1 MiB there. Reads, a Prune's search
 // for its runs too, and Migrate end with the ctx they are called with.
 //
 // Prune reads, archives and deletes a run in one piece. A run so big that it does

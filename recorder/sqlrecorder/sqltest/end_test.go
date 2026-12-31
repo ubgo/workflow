@@ -132,6 +132,53 @@ func TestSilentLineAtTheDefaultTimeout(t *testing.T) {
 	}
 }
 
+// A big write that needs longer than the 10 seconds of a silent line to be sent
+// is not cut: the server waits for it as long as a write may take. Before, it was
+// sent again from its start, and cut again, until the write timeout was over.
+// (P5)
+func TestABigWriteOnASlowLineGetsIn(t *testing.T) {
+	t.Parallel()
+	const past = 11 // seconds, more than the server gives a small write
+	waits := map[string]string{
+		"postgres": "SELECT COUNT(*) FROM pg_stat_activity WHERE application_name = '%s' AND state = 'idle in transaction' " +
+			"AND clock_timestamp() - state_change > interval '%d s'",
+		"mysql": "SELECT COUNT(*) FROM performance_schema.session_connect_attrs a JOIN performance_schema.threads h ON h.processlist_id = a.processlist_id " +
+			"WHERE a.attr_name = 'probe' AND a.attr_value = '%s' AND h.processlist_time > %d",
+	}
+	atOnce(t, func(t *testing.T, r rig) {
+		s, heal := r.probe(t, way{line: func(operation) *fault { return &fault{stall: true} },
+			limit: sqlrecorder.DefaultWriteTimeout, opts: []sqlrecorder.Option{sqlrecorder.WithRetries(0)}}, operation{})
+		calls := twoCalls(at)
+		calls[0].Output = make([]byte, 4<<20)
+		done := make(chan error, 1)
+		go func() { done <- s.PutCalls(context.Background(), "a", calls) }()
+		select {
+		case <-r.line.broke:
+		case err := <-done:
+			t.Fatalf("the line never stalled: %v", err)
+		}
+		waiting := fmt.Sprintf(waits[r.dialect.Name()], r.prefix, past)
+		if !eventually(25*time.Second, func() bool {
+			select {
+			case err := <-done:
+				t.Fatalf("the write ended while the line stalled: %v", err)
+			default:
+			}
+			var n int
+			if err := r.db.QueryRow(waiting).Scan(&n); err != nil {
+				t.Fatal(err)
+			}
+			return n > 0
+		}) {
+			t.Fatalf("no session of the write waited for more than %d seconds", past)
+		}
+		heal()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}, servers...)
+}
+
 // commitConnector opens connections that hand the ctx of each COMMIT to at,
 // right before it is sent.
 type commitConnector struct {
