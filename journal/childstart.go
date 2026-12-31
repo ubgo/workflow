@@ -168,7 +168,7 @@ func (st *RunState) prunedSignals() *PastState {
 // endLost is row 6: signals the child would need are gone. The child is not
 // changed: a reset with DropSignals starts it.
 func (c *childStart) endLost() error {
-	return c.endUnstarted(stub{run: c.st.Run}, &SavedError{Code: "notfound",
+	return c.endUnstarted(stub{run: c.st.Run, was: c.st}, &SavedError{Code: "notfound",
 		Msg: fmt.Sprintf("%v: generation %d of child run %s was pruned with the signals it took, so it cannot start again as it ran: reset with DropSignals",
 			ErrNotFound, c.st.prunedSignals().Generation, c.st.Run)})
 }
@@ -240,8 +240,9 @@ func (c *childStart) settleVersion() (err error) {
 
 // stub makes a RunState the end of a child that no run ends.
 type stub struct {
-	run      RunID // that the end names; "": none
-	definite bool  // the end is a definite no
+	run      RunID     // that the end names; "": none
+	was      *RunState // that run as its last attempt left it, nil when it is gone
+	definite bool      // the end is a definite no
 }
 
 // endUnstarted gives the parent's call a failed end the way every child's end

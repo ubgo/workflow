@@ -1,6 +1,7 @@
 package journal
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -57,5 +58,46 @@ func TestARefundOfACallNobodyHeardOfMayBeTooEarly(t *testing.T) {
 		if got := refused(st); (got.Code == codePermanent) != heard || !heard && !strings.Contains(got.Msg, "not given back: pay#0") {
 			t.Errorf("%s: %+v", name, got)
 		}
+	}
+}
+
+// A child that cannot start again did something before, all the same. Its end says what of
+// that a refund of the new call does not speak for, as the end of a child that ran does.
+func TestAChildThatCannotStartAgainTellsWhatItLeft(t *testing.T) {
+	for _, sh := range shapes {
+		t.Run(sh.name, func(t *testing.T) {
+			for name, c := range map[string]struct {
+				refund Status
+				untold []string
+			}{
+				"all given back": {StatusDone, nil},
+				"ten not":        {StatusFailed, []string{"g2/ten#0"}},
+			} {
+				w := newWorld(t, sh)
+				w.create(w.req)
+				w.thinned()
+				l := w.work("k")
+				for _, r := range []Record{does("ninety#0", "i/ninety"), does("ten#0", "i/ten"), does("back#0", "i/back", undoes("ninety#0")),
+					does("back#1", "i/back1", undoes("ten#0"), func(r *Record) { r.Status = c.refund })} {
+					w.no(w.st.Put(bg, "k", l, r))
+				}
+				w.settle("k", l, Settlement{Status: RunDone, Output: []byte(`1`), Codec: JSONCodec})
+				w.resetParent()
+				b := w.create(w.req)
+				ends := w.ends()
+				if !b.Unstarted || len(ends) != 1 {
+					t.Fatalf("setting: %+v, ends %+v", b, ends)
+				}
+				if e := ends[0]; e.NothingLeft != (c.untold == nil) || !slices.Equal(e.Untold, c.untold) {
+					t.Errorf("%s: nothing left %v, untold %q, want %q", name, e.NothingLeft, e.Untold, c.untold)
+				}
+			}
+			w := newWorld(t, sh)
+			wasPruned(w)
+			w.create(w.req)
+			if ends := w.ends(); len(ends) != 1 || ends[0].NothingLeft || !slices.Equal(ends[0].Untold, []string{"the work of run gone"}) {
+				t.Errorf("a run that is gone: %+v", ends)
+			}
+		})
 	}
 }
