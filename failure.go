@@ -245,6 +245,8 @@ func snoozeDelay(err error) (time.Duration, bool) {
 		return 0, false
 	case snoozeError:
 		return e.d, true
+	case permanentError:
+		return 0, false
 	case interface{ Permanent() bool }:
 		if e.Permanent() {
 			return 0, false
