@@ -255,9 +255,6 @@ func (e *Engine) Nodes(ctx context.Context, within time.Duration) ([]backend.Nod
 
 // keysBefore is when a run must have ended for a prune to forget its kept key.
 func (e *Engine) keysBefore(now time.Time) time.Time {
-	if e.opt.keptKeys <= 0 {
-		return time.Time{}
-	}
 	return now.Add(-e.opt.keptKeys)
 }
 

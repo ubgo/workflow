@@ -267,12 +267,8 @@ func (w *Worker) beat(ctx context.Context) {
 	if err != nil {
 		return
 	}
-	within := w.opt.liveWithin
-	if within <= 0 {
-		within = time.Minute
-	}
 	now := w.e.opt.clock.Now()
-	if !w.beaten.IsZero() && now.Sub(w.beaten) < within/4 {
+	if !w.beaten.IsZero() && now.Sub(w.beaten) < w.opt.liveWithin/4 {
 		return
 	}
 	w.beaten = now
