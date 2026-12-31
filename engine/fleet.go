@@ -80,7 +80,7 @@ type versionKey struct {
 	pin  int
 }
 
-// reportUnserved logs the unserved versions (design 4.9 point 5) on a round
+// reportUnserved logs the unserved versions on a round
 // of the loop: once when a version crosses UnservedAfter, once when it clears.
 // seen holds what the last round reported and is updated in place.
 func (w *Worker) reportUnserved(ctx context.Context, seen map[versionKey]bool) {
@@ -286,7 +286,7 @@ func (w *Worker) beat(ctx context.Context) {
 const leaveWithin = 5 * time.Second
 
 // leave takes a worker that stopped cleanly, its passes ended, off the
-// backend's list, so it holds no flow's version back (design 4.9 point 7). When
+// backend's list, so it holds no flow's version back. When
 // that fails its time leaves the window by itself.
 func (w *Worker) leave(ctx context.Context) {
 	nk, err := backend.As[backend.NodeKeeper](w.e.be, backend.CapNodes)

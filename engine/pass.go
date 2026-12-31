@@ -370,7 +370,7 @@ func (p *pass) holding(ctx context.Context, fn func()) (ok bool) {
 }
 
 // emit tells the observers about the run. A panic in an observer is logged
-// and goes no further: the worker lives on (6.4).
+// and goes no further: the worker lives on.
 func (p *pass) emit(o journal.Observed) {
 	p.e.notice(p.fill(o))
 }

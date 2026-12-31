@@ -166,7 +166,7 @@ func (s *starter) child(ctx context.Context, req journal.SpawnRequest, i int, it
 }
 
 // checkChild sets a child's limit keys. A full limit makes the child queue whatever SkipWhenFull says: a
-// parent that starts a child wants it done (design 6.2.3).
+// parent that starts a child wants it done.
 func (s *starter) checkChild(nr *backend.NewRun, d workflow.Definition, input []byte) error {
 	keys, err := limitKeysOf(d, input)
 	if err != nil {

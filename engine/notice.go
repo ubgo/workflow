@@ -57,7 +57,7 @@ func (e *Engine) changeNotice(c journal.Change) journal.Observed {
 }
 
 // noticeChanges tells the observers of each status change a committed write
-// answered (design 6.2.2), but own's: the run whose pass made the write,
+// answered, but own's: the run whose pass made the write,
 // which tells it itself. It is called after the write returned.
 func (e *Engine) noticeChanges(cs []journal.Change, own workflow.RunID) {
 	if e.observer() == nil {
@@ -98,8 +98,7 @@ func panicOf(f journal.Observer, o journal.Observed) (v any) {
 }
 
 // hooksOf gives a pass the engine's hooks, wrapped by the core's own wrapper
-// (hostkit.WatchHooks, the one RunInline uses): hooks are watch-only (design
-// 4.2), so a hook's panic is recovered there, logged at Error once and
+// (hostkit.WatchHooks, the one RunInline uses): hooks are watch-only, so a hook's panic is recovered there, logged at Error once and
 // changes nothing. A Before that panicked leaves the ctx as it got it.
 func (e *Engine) hooksOf() []journal.Hooks {
 	if len(e.opt.hooks) == 0 {

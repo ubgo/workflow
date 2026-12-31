@@ -165,7 +165,7 @@ func (r *tickRefusal) Error() string {
 func (r *tickRefusal) Unwrap() error { return r.err }
 
 // startTick creates the run of one tick through the start interceptors, as
-// every start goes (design 6.4): the schedule made the tick's key, so the
+// every start goes: the schedule made the tick's key, so the
 // interceptors read the library's origin, and what they may change is the
 // run's labels, source, queue and priority, as for a child. A refusal, or an
 // interceptor that returns without calling next, is a *tickRefusal; once

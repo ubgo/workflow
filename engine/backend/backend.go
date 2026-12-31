@@ -52,7 +52,7 @@ type Backend interface {
 	// A NewRun with a Parent whose key names a child that exists is the
 	// child's start again for its parent's call made after the parent's
 	// reset: in the same write the child begins its next attempt from its
-	// start, at the place the NewRun gives it (journal 4.7). With KeepDone a
+	// start, at the place the NewRun gives it. With KeepDone a
 	// child that ended done is not started again: its saved end is delivered
 	// to the new record. A child still running is returned as running and is
 	// not taken over (Created.Status says so); the parent's call parks.
@@ -120,8 +120,8 @@ type Backend interface {
 	// from the flow row in the same write: the current or ramp version, and the
 	// ContinueFrom that every live node serving it declares (0 when one declares
 	// none). "Waiting" becomes "due now" when the run's wake flag was set during
-	// the pass. A child's end is delivered to its parent in the same write
-	// (journal 4.7, 4.8). A run asked to cancel while the pass ran settles
+	// the pass. A child's end is delivered to its parent in the same write.
+	// A run asked to cancel while the pass ran settles
 	// cancelled unless it finished done. A run that settles failed, changed or
 	// ended gives back its limit slots in the same write, and so does every
 	// other run that write stops (a parent its changed child stops, a child

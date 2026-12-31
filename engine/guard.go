@@ -40,7 +40,7 @@ func guard(what string, fn func() error) (err error) {
 // honours its ctx is given up within one lease. A call that ignores its ctx
 // is not cut off (the call runs in the caller's goroutine); the lease's own
 // fence still stops the pass it belongs to, and every write it may make late
-// is fenced by its lease token (6.5).
+// is fenced by its lease token.
 func (e *Engine) bounded(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(ctx, e.opt.lease)
 }

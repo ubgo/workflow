@@ -122,8 +122,7 @@ func (w *Worker) begin(ctx context.Context) error {
 	return err
 }
 
-// housekeepEvery is how often the loop prunes and looks for unserved runs
-// (design 6.4, "every few minutes").
+// housekeepEvery is how often the loop prunes and looks for unserved runs.
 const housekeepEvery = 5 * time.Minute
 
 // pruneChunk is how many runs one Prune call deletes; pruneChunks bounds the
@@ -157,7 +156,7 @@ func (w *Worker) housekeep(ctx context.Context, hk *housekeeping) {
 }
 
 // prune deletes final runs that ended more than the retention ago, by the
-// backend's clock, in chunks (design 6.4); off when no retention is set.
+// backend's clock, in chunks; off when no retention is set.
 func (w *Worker) prune(ctx context.Context) {
 	if w.e.opt.retention <= 0 {
 		return

@@ -35,7 +35,7 @@ func (e *Engine) SetLimit(ctx context.Context, key string, l backend.Limit) erro
 
 // limitStart puts a start's limit keys on it. The backend's Create judges
 // the SkipWhenFull ones in its own write, after the start's key: a key that
-// names a run finds that run, however full its limit is (design 6.8).
+// names a run finds that run, however full its limit is.
 func (e *Engine) limitStart(nr *backend.NewRun, keys []journal.LimitKey) error {
 	if len(keys) == 0 {
 		return nil
@@ -172,7 +172,7 @@ func limitKeysOf(def workflow.Definition, plain []byte) (keys []journal.LimitKey
 }
 
 // refuse ends a pass that could not compute the run's limits, as the body's
-// own decode would end it (4.9): a pass stopped while the codec ran settles
+// own decode would end it: a pass stopped while the codec ran settles
 // nothing and gives the run back due now; an input this host cannot read
 // now is given back for another host; an input that does not open or
 // decode under the body of the pin is a mismatch of code and history and
@@ -252,7 +252,7 @@ func (w *Worker) outside(ctx context.Context, keys []journal.LimitKey) (map[stri
 const fullKeysARound = 100
 
 // reportLimitWaits warns of runs that wait for a limit whose holder waits for a
-// child (design 6.8): the child, or a run beside it, may need a slot the waiting
+// child: the child, or a run beside it, may need a slot the waiting
 // run holds, and then all of them wait for ever. A holder is told once a key,
 // until it is seen no more. seen is what the last round told, updated in place.
 func (w *Worker) reportLimitWaits(ctx context.Context, seen map[string]bool) {

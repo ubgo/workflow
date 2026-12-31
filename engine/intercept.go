@@ -71,9 +71,9 @@ func (e *Engine) interceptChild(ctx context.Context, nr *backend.NewRun, input [
 	req := workflow.StartRequest{Flow: nr.Flow, Version: nr.Version, Input: input, Writer: nr.Writer, Key: nr.Key,
 		Queue: nr.Queue, FlowDefaults: nr.FlowDefaults, Priority: nr.Priority, Labels: nr.Labels, Source: nr.Source, Parent: parent, Limits: nr.Limits}
 	passed := false
-	// a panic is the start's error: the pass gives the run back (6.4)
+	// a panic is the start's error: the pass gives the run back
 	err := guard("StartInterceptor", func() error {
-		// the library made the child key (design 4.2), so a source guard lets it pass
+		// the library made the child key, so a source guard lets it pass
 		_, err := e.intercepted(ctx, req, seal.Library(nr.Dry), func(_ context.Context, r workflow.StartRequest, _ seal.Origin) (workflow.RunRef, error) {
 			if err := e.reserved(r); err != nil {
 				return workflow.RunRef{}, err

@@ -21,8 +21,7 @@ func (e *Engine) Get(ctx context.Context, ref workflow.RunRef) (backend.RunRow, 
 	return lookup.Run(ctx, e.be, ref)
 }
 
-// Resume makes a changed or failed run due again as it stands (design
-// 6.10). A plain job that failed is refused (ErrMisuse): start it again.
+// Resume makes a changed or failed run due again as it stands. A plain job that failed is refused (ErrMisuse): start it again.
 func (e *Engine) Resume(ctx context.Context, ref workflow.RunRef) error {
 	row, err := e.target(ctx, ref, "resume")
 	if err != nil {

@@ -14,7 +14,7 @@ import (
 )
 
 // minMargin is the least time a holder keeps between its own count of the
-// lease and the lease's end (6.5).
+// lease and the lease's end.
 const minMargin = 5 * time.Second
 
 // keeper renews one pass's lease about three times per lease and fences the
@@ -122,7 +122,7 @@ func (k *keeper) loop(e *Engine, run workflow.RunID, lease journal.Lease, ok tim
 // renew sends one renewal, bounded by the fence: a call that hangs (a store
 // cut off by the network), whether it honours its ctx or not, is given up when
 // the fence comes, and the pass is fenced, so it stops before the store lets
-// another worker take the run (6.5). So is one whose answer comes at the fence
+// another worker take the run. So is one whose answer comes at the fence
 // or after it, whatever it says: the pass may have found itself late already. It
 // reports whether the keeper is done (the lease was lost or fenced) and whether
 // the renewal succeeded.

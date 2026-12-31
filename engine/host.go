@@ -215,7 +215,7 @@ func (e *Engine) bodyOrAny(flow string, version int) (workflow.Definition, bool)
 // signalRecord is a delivery as the journal keeps it: checked against def, the
 // body the run is for (nil: none is registered here), then sealed. It has no time: the
 // signal arrives when the backend keeps it, so the backend stamps it in that
-// write (design 6.5), and one that waited for a lock is not early.
+// write, and one that waited for a lock is not early.
 //
 // Names and delivery ids in the library's own form are refused whether or not a
 // body is known: with one, a sender could end a wait for a child, or have the
