@@ -177,7 +177,9 @@ func queryCancelResumed(t *testing.T, h Harness) {
 	var ids []workflow.RunID
 	for range 40 {
 		id := f.createRun("qr")
-		f.settle(f.claimOne("qr", id), journal.Settlement{Status: journal.RunFailed})
+		c := f.claimOne("qr", id)
+		f.noErr("put", f.be.Put(f.ctx, id, c.Lease, rec("step#0", journal.StatusDone))) // a plain job is not resumed
+		f.settle(c, journal.Settlement{Status: journal.RunFailed})
 		ids = append(ids, id)
 	}
 	var wg sync.WaitGroup

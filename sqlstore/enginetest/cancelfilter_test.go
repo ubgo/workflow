@@ -33,7 +33,12 @@ func TestCancelMatchingLeavesARunRepairedSinceItWasFound(t *testing.T) {
 				var ids []workflow.RunID
 				for range 2 {
 					ids = append(ids, r.create("bulk"))
-					r.settle(r.claim(1, "bulk")[0], journal.Settlement{Status: journal.RunFailed})
+					c := r.claim(1, "bulk")[0]
+					saved := journal.Record{Key: "step#0", ID: "step", Kind: journal.KindDo, Action: "x", Status: journal.StatusDone, Attempt: 1}
+					if err := r.be.Put(r.ctx, c.Row.ID, c.Lease, saved); err != nil { // a plain job is not resumed
+						t.Fatal(err)
+					}
+					r.settle(c, journal.Settlement{Status: journal.RunFailed})
 				}
 				found, repaired := false, false
 				be := watchedStore(t, e, r.s, r.loc, &faults{
