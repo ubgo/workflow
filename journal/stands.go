@@ -64,7 +64,7 @@ func (s Stand) happened() bool { return s.Done || s.doneBefore }
 // below is not looked into: the record of the call that started it is listed,
 // unless the child told that nothing of it does.
 func (v View) Stands() []Stand {
-	v = v.withUndoing()
+	v = v.withUndone()
 	var out []Stand
 	no := declinedKeys{}
 	later := map[string]bool{} // the keys of what newer stretches did, or may have: a no settles nothing that was done. True: asked for under the key
@@ -252,7 +252,7 @@ func (w standingWalk) run(id RunID, at string, above compensationClaim, stopping
 	if err != nil {
 		return err
 	}
-	v, stopping = v.withUndoing(), stopping || v.CancelAsked
+	v, stopping = v.withUndone(), stopping || v.CancelAsked
 	if v.Status.isLive() {
 		if err := w.yield(Standing{Run: id, Path: at, Live: true, Stopping: stopping}); err != nil {
 			return err
@@ -332,7 +332,7 @@ func (v View) claimBelow(r Record, s Stretch, at string, above compensationClaim
 	case !above.made || above.inherited:
 		return compensationClaim{}
 	case last: // what the run could not give back, its result or its error may have named to the caller
-		above.uncertain = above.uncertain || !sure || v.hasTriedToUndo(r, s)
+		above.uncertain = above.uncertain || !sure
 		return above
 	case above.ofFailed: // the caller may have given this back too
 		above.uncertain = true
@@ -348,11 +348,16 @@ func (v View) claimBelow(r Record, s Stretch, at string, above compensationClaim
 // (sameWork). It is not sure when the last attempt was refused without asking for that
 // very effect: the caller may have given back only what that attempt did, which is
 // nothing. Nor when the run ended done though its last attempt got a no here, or no
-// answer: its caller was told of what the run did, not of what it left.
+// answer: its caller was told of what the run did, not of what it left. Nor when the run
+// could not give it back itself, after the last time that it did it.
 func (v View) isOfLastAttempt(r Record, s Stretch) (last, sure bool) {
 	for _, t := range v.sameWork(r, s) {
 		if t.in.Attempt == v.Attempt || t.in.Continued { // or a generation before the one it is in
-			return true, t.sure && t.same && (v.Status != RunDone || t.isDone())
+			sure = t.sure && t.same && (v.Status != RunDone || t.isDone())
+			if sure && t.isDone() { // it did the work once more, whatever became of a refund before that
+				r, s = t.call, t.in
+			}
+			return true, sure && !v.hasTriedToUndo(r, s)
 		}
 	}
 	return false, false
@@ -383,10 +388,13 @@ func (s Stretch) record(key string) Record {
 // r, a record of its stretch s, whatever became of it. When that one failed, nobody
 // can say whether the caller heard of it, so no claim of the caller is sure of it.
 func (v View) hasTriedToUndo(r Record, s Stretch) bool {
-	if v.undoesNothing {
+	if v.undone != nil && len(v.undone) == 0 {
 		return false
 	}
 	work := v.sameWork(r, s)
+	if v.isNeverUndone(work) {
+		return false
+	}
 	return slices.ContainsFunc(v.stretches(), func(x Stretch) bool {
 		return slices.ContainsFunc(x.Records, func(c Record) bool {
 			speaks, _ := work.isUndoneBy(c, x)

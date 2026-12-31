@@ -32,7 +32,7 @@ func (v View) untold(stands []Stand) []remains {
 
 // leftUnder is what is left under the claim of a call above (claimBelow).
 func (v View) leftUnder(stands []Stand, above compensationClaim) []remains {
-	v = v.withUndoing()
+	v = v.withUndone()
 	emptied := v.emptiedCalls()
 	var out []remains
 	for _, s := range stands {

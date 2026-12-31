@@ -71,16 +71,26 @@ type View struct {
 	Past          []Stretch         `json:"past,omitempty"`          // ended attempts and generations, oldest first
 	Page          []Record          `json:"page,omitempty"`          // events the library wrote on the run's page
 
-	undoesNothing bool // no call of the run is a compensation, as withUndoing found: nobody need look for one again
+	undone map[string]bool // the calls that a compensation of the run names, as withUndone found them; nil: nobody looked
 }
 
-// withUndoing looks once whether any call of the run is a compensation. Who asks of
-// each call whether it was given back asks this first: a run may have thousands.
-func (v View) withUndoing() View {
-	undoes := func(r Record) bool { return r.Compensates != "" }
-	v.undoesNothing = !slices.ContainsFunc(v.Records, undoes) &&
-		!slices.ContainsFunc(v.Past, func(s Stretch) bool { return slices.ContainsFunc(s.Records, undoes) })
+// withUndone looks once which calls a compensation names. Who asks of each call whether it
+// was given back asks this first: a run may have thousands.
+func (v View) withUndone() View {
+	v.undone = map[string]bool{}
+	for _, s := range v.stretches() {
+		for _, r := range s.Records {
+			if r.Compensates != "" {
+				v.undone[r.Compensates] = true
+			}
+		}
+	}
 	return v
+}
+
+// isNeverUndone reports whether no compensation names a try of the work.
+func (v View) isNeverUndone(work workTries) bool {
+	return v.undone != nil && !slices.ContainsFunc(work, func(t tryOf) bool { return v.undone[t.call.Key] })
 }
 
 // AttemptEnd is an attempt a reset ended.

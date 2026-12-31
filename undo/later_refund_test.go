@@ -164,12 +164,11 @@ func TestUndoAsksAPersonWhenAFailedChildCouldNotGiveBack(t *testing.T) {
 	}
 }
 
-// A child charged, tried to give the charge back and was refused, and ended done, which
-// tells its caller nothing of the charge. What the caller gives back speaks for the charge
-// when the caller heard no result: it no longer waited for the child, so it may have
-// given back all that it found. Undo then asks a person. A caller that heard the result
-// gave back what that told, so the charge stands.
-func TestARefundAfterACallThatFailedMayBeOfAllBelowIt(t *testing.T) {
+// A child charged, tried to give the charge back and was refused, and ended done. Its
+// result may have named the charge, and a caller that no longer waited for the child may
+// have given back all that it found. Nobody can say what the caller's refund was for, so
+// undo asks a person.
+func TestARefundMayBeOfWhatADoneChildCouldNotGiveBack(t *testing.T) {
 	for name, waited := range map[string]bool{"the caller heard the result": true, "the caller waited no longer": false} {
 		t.Run(name, func(t *testing.T) {
 			pay := ended("pay", did("pay", "charge", "done", 1), giveBack("pay", "charge", "no", 2))
@@ -183,10 +182,7 @@ func TestARefundAfterACallThatFailedMayBeOfAllBelowIt(t *testing.T) {
 			store := views{runs: map[journal.RunID]journal.View{"order": order, "pay": pay}}
 			plan, err := undo.Plan(context.Background(), store, "order", actions(t, act{name: "charge", keyed: true, book: &book{}}))
 			var nc *undo.NotCoveredError
-			switch {
-			case waited && (err != nil || len(plan.Effects) != 1):
-				t.Errorf("the plan has %+v (%v), want the charge", plan.Effects, err)
-			case !waited && (!errors.As(err, &nc) || !slices.Equal(nc.Keys, []string{"pay#0/charge#0"})):
+			if !errors.As(err, &nc) || !slices.Equal(nc.Keys, []string{"pay#0/charge#0"}) {
 				t.Errorf("the plan has %+v (%v), want a refusal that names the charge", plan.Effects, err)
 			}
 		})

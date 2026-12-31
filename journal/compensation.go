@@ -84,10 +84,13 @@ func (v View) ofGeneration(instance string) []compensation {
 // compensationsOf are the compensations that speak for effect e, a record of stretch s
 // (sameWork). Where nobody can say which of several tries one gave back, it is unknown.
 func (v View) compensationsOf(e Record, s Stretch) []compensation {
-	if !e.isEffect() || e.Key == "" {
+	if !e.isEffect() || e.Key == "" || v.undone != nil && len(v.undone) == 0 {
 		return nil
 	}
 	work, unsure, failed := v.sameWork(e, s), map[string]bool{}, map[string]bool{}
+	if v.isNeverUndone(work) {
+		return nil
+	}
 	out := v.compensations(func(c Record, x Stretch) bool {
 		speaks, sure := work.isUndoneBy(c, x)
 		if speaks && !sure {
@@ -259,9 +262,6 @@ func (w compensationClaim) orBehind(v View) compensationClaim {
 
 // claimOn is what the compensations of effect r, a record of stretch s, say.
 func (v View) claimOn(r Record, s Stretch) (w compensationClaim) {
-	if v.undoesNothing {
-		return w
-	}
 	for _, u := range v.compensationsOf(r, s) {
 		if !w.made || u.first.After(w.lastMade) {
 			w.lastMade, w.lastBy = u.first, CallName(v.highestGeneration(), u.where, u.Key)

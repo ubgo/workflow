@@ -123,10 +123,14 @@ func TestARefusalSpeaksForTheWholeRun(t *testing.T) {
 			return nil
 		}), " and 2 more"},
 		"a charge in the generation before": {pages, "not given back: g1/charge#0"},
-		"children that go on": {after("spawns", func(ctx workflow.Ctx) error {
-			_, err := workflow.Spawn(ctx, "mail", refusedAlone, []int{1}, workflow.Detach())
+		"detached children that charged": {after("spawns-paid", func(ctx workflow.Ctx) error {
+			_, err := workflow.Spawn(ctx, "mail", paidThenRefused, []int{1}, workflow.Detach())
 			return err
 		}), "not given back: mail#0"},
+		"detached children that ended and left nothing": {after("spawns-refused", func(ctx workflow.Ctx) error {
+			_, err := workflow.Spawn(ctx, "mail", refusedAlone, []int{1}, workflow.Detach())
+			return err
+		}), ""},
 		"a child that charged":          {over("over-paid", paidThenRefused), "not given back: charge#0"},
 		"a child that gave all back":    {over("over-paid-back", paidBackThenRefused), ""},
 		"a child that only was refused": {over("over-refused", refusedAlone), ""},

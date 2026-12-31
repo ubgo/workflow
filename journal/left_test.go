@@ -67,18 +67,18 @@ func TestAChildThatCannotStartAgainTellsWhatItLeft(t *testing.T) {
 	for _, sh := range shapes {
 		t.Run(sh.name, func(t *testing.T) {
 			for name, c := range map[string]struct {
-				refund Status
+				did    []Record
 				untold []string
 			}{
-				"all given back": {StatusDone, nil},
-				"ten not":        {StatusFailed, []string{"g2/ten#0"}},
+				"it only read":              {[]Record{does("look#0", "i/look", func(r *Record) { r.NoEffect = true })}, nil},
+				"it could not give it back": {[]Record{does("ten#0", "i/ten", keyed),
+					does("back#0", "i/back", keyed, undoes("ten#0"), func(r *Record) { r.Status = StatusFailed })}, []string{"g2/ten#0"}},
 			} {
 				w := newWorld(t, sh)
 				w.create(w.req)
 				w.thinned()
 				l := w.work("k")
-				for _, r := range []Record{does("ninety#0", "i/ninety"), does("ten#0", "i/ten"), does("back#0", "i/back", undoes("ninety#0")),
-					does("back#1", "i/back1", undoes("ten#0"), func(r *Record) { r.Status = c.refund })} {
+				for _, r := range c.did {
 					w.no(w.st.Put(bg, "k", l, r))
 				}
 				w.settle("k", l, Settlement{Status: RunDone, Output: []byte(`1`), Codec: JSONCodec})
@@ -116,5 +116,15 @@ func TestTheLastWordOfAChildSpeaksForItsOlderCalls(t *testing.T) {
 		if got := refused(st); (got.Code == codePermanent) != nothing {
 			t.Errorf("%s: %+v", name, got)
 		}
+	}
+}
+
+// A Spawn whose children did not all end has told nothing yet, so they count as left.
+func TestChildrenThatGoOnCountAsLeft(t *testing.T) {
+	st := &RunState{}
+	st.Run, st.Status, st.Attempt, st.Instance, st.Generation = "r", RunFailed, 1, "i", 1
+	st.Calls = map[string]*Stored{"mail#0": {Record: does("mail#0", "", kind(KindSpawn))}}
+	if got := refused(st); got.Code == codePermanent || !strings.Contains(got.Msg, "not given back: mail#0") {
+		t.Errorf("%+v", got)
 	}
 }
