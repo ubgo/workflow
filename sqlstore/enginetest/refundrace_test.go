@@ -182,6 +182,10 @@ func (b *till) takeLong(ctx context.Context, h *hold) (late bool) {
 // what an operator asks of it once the refund was called is refused for the refund alone.
 const noParcel = "o0"
 
+// slowPaper is the order whose refund, once the money is back, waits for its paper. Its
+// paper comes when an operator has reset the refund there (paper).
+const slowPaper = "o1"
+
 func (b *till) act(what string) provider {
 	return provider{true, func(ctx context.Context, order string) (string, error) {
 		k := callKey(ctx)
@@ -229,7 +233,8 @@ func (b *till) act(what string) provider {
 //
 // No time places the operators: they come before the refund, which waits for them;
 // among it, since it goes on only after one got an answer; and after the order ended.
-// Then one resumes the parcel that is sure to have failed (noParcel).
+// Then one resumes the parcel that is sure to have failed (noParcel), and one refund
+// waits until it was reset (slowPaper).
 func TestARefundByAChildInARace(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		orders := 16
@@ -249,6 +254,7 @@ func TestARefundByAChildInARace(t *testing.T) {
 		}
 		closed := workflow.NewSignal[string]("closed")
 		payBackNow := workflow.NewSignal[string]("pay-back")
+		paperCame := workflow.NewSignal[string]("paper")
 		once := workflow.Retry(workflow.RetryPolicy{Attempts: 1})
 
 		parcel := workflow.Define("parcel", func(ctx workflow.Ctx, in string) (string, error) {
@@ -268,13 +274,18 @@ func TestARefundByAChildInARace(t *testing.T) {
 			if _, err := workflow.Do(ctx, "void", bank.act("void"), in, once); err != nil {
 				return "", err
 			}
+			if in == slowPaper {
+				if _, err := workflow.Wait(ctx, "paper", paperCame); err != nil {
+					return "", err
+				}
+			}
 			return workflow.Run(ctx, "receipt", func(context.Context) (string, error) {
 				if bank.n(3) == 0 {
 					return "", workflow.Permanent(errors.New("no paper"))
 				}
 				return "", nil
 			}, workflow.ReadOnly())
-		})
+		}, workflow.Accepts(paperCame))
 		order := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
 			_, err := workflow.Do(ctx, "charge", bank.act("charge"), in, workflow.Retry(workflow.RetryPolicy{Attempts: 20, Initial: 10 * time.Millisecond, Max: 50 * time.Millisecond}))
 			if err != nil {
@@ -322,6 +333,7 @@ func TestARefundByAChildInARace(t *testing.T) {
 		var wg sync.WaitGroup
 		begun := time.Now()
 		var handles []workflow.Handle[string]
+		paperDone := func() {}
 		for n := range orders {
 			name := fmt.Sprintf("o%d", n)
 			h, err := order.Start(ctx, ops, name)
@@ -330,6 +342,18 @@ func TestARefundByAChildInARace(t *testing.T) {
 			}
 			handles = append(handles, h)
 			m := bank.calls[name]
+			if name == slowPaper {
+				done := make(chan struct{})
+				pctx, stop := context.WithCancel(ctx)
+				go func() {
+					defer close(done)
+					if err := paper(pctx, ops, h, w, paperCame, func() { mu.Lock(); count["refund-reset let through"]++; mu.Unlock() }); err != nil {
+						t.Errorf("%s: %v", name, err)
+					}
+				}()
+				paperDone = func() { stop(); <-done }
+				defer paperDone() // also when the test ends early
+			}
 			var ready sync.WaitGroup // both operators had their turn before the refund
 			ready.Add(2)
 			wg.Go(func() {
@@ -418,6 +442,7 @@ func TestARefundByAChildInARace(t *testing.T) {
 			}
 			again += tries
 		}
+		paperDone()
 		t.Logf("%v for %d orders", time.Since(begun).Round(time.Millisecond), orders)
 		bank.mu.Lock()
 		defer bank.mu.Unlock()
@@ -441,10 +466,10 @@ func TestARefundByAChildInARace(t *testing.T) {
 			count["passes cut off"] += c.cut
 			c.mu.Unlock()
 		}
-		reached := []string{"acted: void", "passes cut off", "parcel-reset refused by the rule", "parcel-resume refused by the rule", "order-reset refused by the rule",
+		reached := []string{"acted: void", "passes cut off", "parcel-reset refused by the rule", "parcel-resume refused by the rule", "order-reset refused by the rule", "refund-reset let through",
 			"answered before the refund", "answered among the refund", "answered after the refund", "calls that outlived a lease", "calls that acted after their lease"}
 		if e.Name == "postgres" { // enough orders for the rest too
-			reached = append(reached, "acted: ship", "parcel-reset let through", "refund-reset let through", "refund-cancel let through", "order-again let through")
+			reached = append(reached, "acted: ship", "parcel-reset let through", "refund-cancel let through", "order-again let through")
 		}
 		for _, k := range reached {
 			if count[k] == 0 {
@@ -475,6 +500,65 @@ func resumeRefused(ctx context.Context, ops *engine.Engine, h workflow.Handle[st
 				what, err, treeOf(context.WithoutCancel(ctx), ops, h.Ref().ID, "\n  "))
 		}
 	}
+}
+
+// paper resets the refund of slowPaper once it waits for its paper, and then lets each
+// refund of that order have its paper, until ctx ends: one that was cancelled, or
+// asked for again, waits for it again. was hears of the reset.
+func paper(ctx context.Context, ops *engine.Engine, h workflow.Handle[string], w *watch, came workflow.Signal[string], was func()) error {
+	wasReset := false
+	for {
+		moved := w.next()
+		err := eachRefund(ctx, ops, h, func(v journal.View) error {
+			if v.Status != journal.RunWaiting {
+				return nil
+			}
+			ref := workflow.RunRef{ID: v.Run}
+			if !wasReset {
+				err := ops.Reset(ctx, ref, journal.ResetRequest{From: "void#0"})
+				if err == nil {
+					wasReset = true
+					was()
+					w.move() // an operator may have met it held
+				}
+				return err
+			}
+			return workflow.Send(ctx, ops, ref, came, "")
+		})
+		switch {
+		case ctx.Err() != nil:
+			return nil // the counts say whether it was reset
+		case err == nil, errors.Is(err, journal.ErrLeaseLost), // an operator or a worker has it
+			errors.Is(err, workflow.ErrRunEnded), errors.Is(err, journal.ErrMisuse): // or it was cancelled meanwhile
+		default:
+			return fmt.Errorf("the paper of its refund: %w", err)
+		}
+		select {
+		case <-moved:
+		case <-ctx.Done():
+		}
+	}
+}
+
+// eachRefund calls fn with each refund the order called, until one is an error.
+func eachRefund(ctx context.Context, ops *engine.Engine, h workflow.Handle[string], fn func(journal.View) error) error {
+	order, err := history.Read(ctx, ops.Backend(), h.Ref())
+	if err != nil {
+		return err
+	}
+	for _, l := range order.Children {
+		if l.Record != "refund#0" {
+			continue
+		}
+		v, err := history.Read(ctx, ops.Backend(), workflow.RunRef{ID: l.Run})
+		if err == nil {
+			err = fn(v)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // failed waits for the order to fail. One that does not is an error that shows the
@@ -521,21 +605,10 @@ func payBack(ctx context.Context, ops *engine.Engine, h workflow.Handle[string])
 		if err := failed(ctx, ops, h); err != nil {
 			return tries, err
 		}
-		order, err := history.Read(ctx, ops.Backend(), h.Ref())
-		if err != nil {
+		done := false
+		err := eachRefund(ctx, ops, h, func(back journal.View) error { done = done || back.Status == journal.RunDone; return nil })
+		if err != nil || done {
 			return tries, err
-		}
-		for _, l := range order.Children {
-			if l.Record != "refund#0" {
-				continue
-			}
-			back, err := history.Read(ctx, ops.Backend(), workflow.RunRef{ID: l.Run})
-			if err != nil {
-				return tries, err
-			}
-			if back.Status == journal.RunDone {
-				return tries, nil
-			}
 		}
 		if tries == most {
 			return tries, fmt.Errorf("asked for %d times%s", tries, treeOf(ctx, ops, h.Ref().ID, "\n  "))
