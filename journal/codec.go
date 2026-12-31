@@ -16,7 +16,6 @@ const (
 	PayloadInput  Payload = "input"  // the input of a run or a call
 	PayloadOutput Payload = "output" // the result of a run or a call, and a run's progress
 	PayloadSignal Payload = "signal" // what a signal carries
-	PayloadError  Payload = "error"  // no host asks for it: an error is saved as plain text (SavedError)
 )
 
 // CodecInfo says which payload a Codec handles. It grows by fields. Run
