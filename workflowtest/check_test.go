@@ -153,6 +153,45 @@ func TestCheckTheEndOfAGeneration(t *testing.T) {
 	workflowtest.ReplayDir(t, dir, []workflow.Definition{good})
 }
 
+// A flow starts two groups and waits for neither. The children of one have ended when the flow
+// ends, or its generation does, and that of the other is cancelled: Check names the other alone.
+func TestCheckNamesTheSpawnThatLostAChild(t *testing.T) {
+	self := workflow.Ref[string, string]("f")
+	quick := workflow.Define("quick", func(ctx workflow.Ctx, in string) (string, error) { return send(ctx, "a", in) })
+	waits := workflow.Define("waits", func(ctx workflow.Ctx, _ string) (string, error) { return workflow.Wait(ctx, "w", yes) }, workflow.Accepts(yes))
+	for name, order := range map[string][]string{"it is the last": {"ended", "lost"}, "it is the first": {"lost", "ended"}} {
+		for _, goesOn := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, goes on %v", name, goesOn), func(t *testing.T) {
+				rec := &tb{}
+				_, err := workflowtest.Check(rec, flow(func(ctx workflow.Ctx, in string) (string, error) {
+					if in != "in" {
+						return "", nil
+					}
+					for _, id := range order {
+						kid := quick
+						if id == "lost" {
+							kid = waits
+						}
+						if _, err := workflow.Spawn(ctx, id, kid, []string{"x"}); err != nil {
+							return "", err
+						}
+					}
+					if goesOn {
+						return "", self.ContinueAsNew(ctx, "second")
+					}
+					return "", nil
+				}), "in")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(rec.errs) != 1 || !strings.Contains(rec.errs[0], "the children of lost#0,") {
+					t.Errorf("Check reported %q; want one fault, of lost#0", rec.errs)
+				}
+			})
+		}
+	}
+}
+
 // A history of encrypted payloads replays with the host's codec, and is
 // reported, not passed, without it.
 func TestReplayOfAnEncryptedHistory(t *testing.T) {

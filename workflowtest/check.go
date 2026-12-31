@@ -193,7 +193,7 @@ func Check[In, Out any](t TB, fl workflow.Flow[In, Out], in In, opts ...CheckOpt
 		Unregistered: func(string, string) {}, Goroutine: func() { wrong.Store(true) }})
 	all := append(store.ended, h)
 	for _, g := range all {
-		set.checkGeneration(again, t, fl, g)
+		set.checkGeneration(again, t, fl, g, store)
 	}
 	if counter.faults == 0 && !wrong.Load() {
 		set.save(t, all)
@@ -226,8 +226,8 @@ func (c *faultCounter) Errorf(format string, args ...any) {
 	c.TB.Errorf(format, args...)
 }
 
-// checkGeneration replays and reviews one generation of a run.
-func (s *checkSettings) checkGeneration(ctx context.Context, t TB, fl workflow.Definition, h History) {
+// checkGeneration replays and reviews one generation of a run, whose children are in store.
+func (s *checkSettings) checkGeneration(ctx context.Context, t TB, fl workflow.Definition, h History, store journal.InlineStore) {
 	t.Helper()
 	for i := range replays {
 		order := journal.BranchesForward
@@ -247,7 +247,7 @@ func (s *checkSettings) checkGeneration(ctx context.Context, t TB, fl workflow.D
 			break
 		}
 	}
-	s.review(t, h)
+	s.review(ctx, t, h, store)
 }
 
 // generations is the store of a Check, which keeps each generation of the run
@@ -300,7 +300,7 @@ func (s *checkSettings) answer(_ context.Context, w workflow.Waiting) ([]byte, e
 }
 
 // review reads the finished history for mistakes that run fine and cost later.
-func (s *checkSettings) review(t TB, h History) {
+func (s *checkSettings) review(ctx context.Context, t TB, h History, store journal.InlineStore) {
 	t.Helper()
 	first := map[string]string{}
 	for _, r := range h.Records {
@@ -336,7 +336,8 @@ func (s *checkSettings) review(t TB, h History) {
 		if (r.Kind == journal.KindDo || r.Kind == journal.KindRun) && r.Status == journal.StatusFailed && r.Tries == 1 && !r.Definite {
 			t.Logf("workflowtest: %s failed at its only try: Retry gives a call more", r.Key)
 		}
-		if r.Kind == journal.KindSpawn && (h.Status == journal.RunDone || h.Status == journal.RunContinued) && !r.Detached && !readGroup(h, r) && closedLive(h) {
+		if r.Kind == journal.KindSpawn && (h.Status == journal.RunDone || h.Status == journal.RunContinued) &&
+			!r.Detached && !readGroup(h, r) && closedLive(h) && lostChild(ctx, h, r, store) {
 			t.Errorf("workflowtest: the flow ended and cancelled the children of %s, whose group it never waited on: add Detach to a fire-and-forget Spawn", r.Key)
 		}
 	}
@@ -384,5 +385,17 @@ func closedLive(h History) bool {
 	return slices.ContainsFunc(h.Page, func(r journal.Record) bool {
 		var line journal.EventLine
 		return json.Unmarshal(r.Output, &line) == nil && line.Code == why
+	})
+}
+
+// lostChild reports whether a child of the Spawn was asked to stop. closedLive says that the end
+// of the run did that, and not of which Spawn. A child that cannot be read counts as one.
+func lostChild(ctx context.Context, h History, spawn journal.Record, store journal.InlineStore) bool {
+	return slices.ContainsFunc(h.Children, func(l journal.ChildLink) bool {
+		if l.Record != spawn.Key {
+			return false
+		}
+		child, err := store.View(ctx, l.Run)
+		return err != nil || child.CancelAsked || child.Status == journal.RunCancelled
 	})
 }
