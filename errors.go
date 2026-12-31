@@ -189,13 +189,13 @@ func (t *ErrorCodes) encode(err error) (string, []byte) {
 	}
 	match := func(m map[string]error) {
 		for code, s := range m {
-			if errors.Is(err, s) {
+			if code != codePermanent && errors.Is(err, s) {
 				add(code)
 			}
 		}
 	}
 	match(builtin)
-	if IsPermanent(err) {
+	if IsPermanent(err) { // the mark alone does not say it: another error may stand beside it
 		add(codePermanent)
 	}
 	if t != nil {

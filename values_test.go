@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"errors"
+	"fmt"
 	"math/rand/v2"
 	"strings"
 	"testing"
@@ -435,3 +436,47 @@ func TestAChildEndThatDoesNotSayWhatIsLeft(t *testing.T) {
 }
 
 var startOfTest = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+
+// Of several errors in one, a no does not speak for the others: work that stands beside
+// it, or may, makes the whole not permanent, live and read from the save. No policy
+// tries again what holds a no.
+func TestANoDoesNotSpeakForTheErrorsBesideIt(t *testing.T) {
+	refused := Permanent(errors.New("declined"))
+	call := func(code string) error { return &CallError{Message: "x", code: code, call: "x#0"} }
+	run := func(code string) error { return &RunError{Err: endError(nil, StatusFailed, "x", code, nil, "")} }
+	partial, no, lost := call("partial"), call("permanent"), call("")
+	for name, c := range map[string]struct {
+		err       error
+		permanent bool
+		definite  bool // it is the action's own no
+	}{
+		"a no":                                 {refused, true, true},
+		"two noes":                             {errors.Join(refused, no), true, true},
+		"a no, then what stands":               {errors.Join(refused, partial), false, false},
+		"what stands, then a no":               {errors.Join(partial, refused), false, false},
+		"two wrapped":                          {fmt.Errorf("%w, then %w", partial, no), false, false},
+		"a run that left something":            {errors.Join(run("partial"), refused), false, false},
+		"a call whose reply is lost":           {errors.Join(lost, no), false, false},
+		"a run nobody knows the work of":       {errors.Join(refused, run("")), false, false},
+		"deep inside":                          {fmt.Errorf("a: %w", errors.Join(refused, fmt.Errorf("b: %w", lost))), false, false},
+		"a result that was not saved":          {errors.Join(no, call("unsaved")), false, false},
+		"an error of the app's own":            {errors.Join(errors.New("a"), refused), true, true},
+		"marked, round what stands":            {Permanent(partial), false, false},
+		"marked, round a run that left it":     {Permanent(fmt.Errorf("a: %w", run("partial"))), false, false},
+		"marked, round what was not saved":     {Permanent(call("unsaved")), false, false},
+		"marked by one who knows of the reply": {Permanent(lost), true, true},
+		"marked, round a join":                 {Permanent(errors.Join(lost, no)), true, true},
+	} {
+		saved := saveError(nil, c.err)
+		again := endError(nil, StatusFailed, saved.Msg, saved.Code, saved.Type, saved.Call)
+		if live, read := IsPermanent(c.err), IsPermanent(again); live != c.permanent || read != c.permanent {
+			t.Errorf("%s: permanent %v, read from the save %v; want %v", name, live, read, c.permanent)
+		}
+		if got := isDefinite(c.err); got != c.definite {
+			t.Errorf("%s: definite %v, want %v", name, got, c.definite)
+		}
+		if _, retry := (RetryPolicy{Attempts: 3}).nextTry(1, startOfTest, startOfTest, c.err); retry {
+			t.Errorf("%s: a retry follows", name)
+		}
+	}
+}

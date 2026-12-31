@@ -139,3 +139,30 @@ func TestARefusalSpeaksForTheWholeRun(t *testing.T) {
 		})
 	}
 }
+
+// A flow that joins the errors of two children, or of two branches, hears that not all
+// of it was refused, on every pass, and so does its caller.
+func TestARefusalBesideAChildThatWasPaid(t *testing.T) {
+	lost := workflow.Define("lost", func(ctx workflow.Ctx, _ int) (int, error) { return act(ctx, "charge", errors.New("no reply")) })
+	for name, first := range map[string]workflow.Flow[int, int]{"paid": paidThenRefused, "lost": lost} {
+		t.Run(name, func(t *testing.T) {
+			passes := 0
+			both := workflow.Define("both", func(ctx workflow.Ctx, _ int) (int, error) {
+				passes++
+				_, a := workflow.Call(ctx, "first", first, 0)
+				_, b := workflow.Call(ctx, "second", refusedAlone, 0)
+				if err := workflow.Sleep(ctx, "nap", time.Second); err != nil {
+					return 0, err
+				}
+				if !workflow.IsPermanent(b) || workflow.IsPermanent(errors.Join(a, b)) || workflow.IsPermanent(errors.Join(b, a)) {
+					t.Errorf("pass %d: %v and %v count as one refusal", passes, a, b)
+				}
+				return 0, errors.Join(b, a)
+			})
+			_, err := workflow.RunInline(bg, both, 0, workflow.Clock(clock.NewFake(startOf2026)))
+			if err == nil || workflow.IsPermanent(err) || passes < 2 {
+				t.Errorf("after %d passes: %v, permanent %v", passes, err, workflow.IsPermanent(err))
+			}
+		})
+	}
+}

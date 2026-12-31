@@ -112,6 +112,7 @@ func TestDefinite(t *testing.T) {
 		"another run's, wrapped":      {fmt.Errorf("receipt: %w", other), false},
 		"another run's, marked here":  {Permanent(other), true},
 		"another run's beside a no":   {errors.Join(other, no), true},
+		"a lost reply beside a no":    {errors.Join(&RunError{Err: &CallError{Message: "timeout"}}, no), false},
 	} {
 		if got := isDefinite(c.err); got != c.want {
 			t.Errorf("%s: %v, want %v", name, got, c.want)

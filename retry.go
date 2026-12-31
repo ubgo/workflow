@@ -50,7 +50,7 @@ func (p RetryPolicy) check() error {
 // first is when the first try started. The wake time is saved with the call,
 // so a replay never draws the jitter again.
 func (p RetryPolicy) nextTry(tries int, first, now time.Time, err error) (time.Time, bool) {
-	if IsPermanent(err) || neverSaved(err) || errors.Is(err, errPartial) || p.Attempts <= 0 && p.Until <= 0 || p.Attempts > 0 && tries >= p.Attempts {
+	if isMarkedPermanent(err) || neverSaved(err) || errors.Is(err, errPartial) || p.Attempts <= 0 && p.Until <= 0 || p.Attempts > 0 && tries >= p.Attempts {
 		return time.Time{}, false
 	}
 	at := now.Add(p.delay(tries, err))
@@ -113,6 +113,10 @@ func (p RetryPolicy) delay(tries int, err error) time.Duration {
 // the provider before it says no. It is the same in the body of a plain job. An action
 // that does not declare [Keyed] gets the same answer whenever an earlier try may have
 // acted.
+//
+// It does not change what a failed run said of itself. Around the error of a run that
+// left work which was not given back, or around [ErrUnsaved], the mark counts for
+// nothing. An action that gave the work back itself returns an error of its own.
 func Permanent(err error) error {
 	if err == nil {
 		return nil
@@ -131,12 +135,49 @@ func Permanent(err error) error {
 // It is false too for a call whose last try was refused while an earlier try, or an
 // attempt before a reset, did the work or may have, and for work
 // that was done and whose result could not be saved ([ErrUnsaved]).
-func IsPermanent(err error) bool {
+//
+// Of several errors joined into one, each has a say: a no does not speak for a failed
+// call or run beside it of which nobody knows that nothing was done.
+func IsPermanent(err error) bool { return isMarkedPermanent(err) && !isInDoubt(err, false) }
+
+// isMarkedPermanent reports whether some error in err says that it is permanent.
+func isMarkedPermanent(err error) bool {
 	if errors.Is(err, errPermanent) {
 		return true
 	}
 	var p interface{ Permanent() bool }
-	return !errors.Is(err, errPartial) && errors.As(err, &p) && p.Permanent()
+	return errors.As(err, &p) && p.Permanent()
+}
+
+// isInDoubt reports whether err holds an error that says that work stands, or may.
+// One with the code partial or unsaved says so whatever is around it. Any other
+// failure of a call or a run says it too, unless it is permanent itself or marked:
+// its author put Permanent around it, and knows what was done.
+func isInDoubt(err error, marked bool) bool {
+	if errors.Is(err, errPartial) || errors.Is(err, ErrUnsaved) {
+		return true
+	}
+	switch e := err.(type) {
+	case nil:
+		return false
+	case *CallError:
+		return !marked && !isSavedPermanent(e.code)
+	case *savedError:
+		return !marked && !isSavedPermanent(e.code)
+	case *RunError:
+		return !marked && !IsPermanent(e.Err)
+	case permanentError:
+		return isInDoubt(e.err, true)
+	case interface{ Permanent() bool }:
+		marked = marked || e.Permanent()
+	}
+	switch e := err.(type) {
+	case interface{ Unwrap() error }:
+		return isInDoubt(e.Unwrap(), marked)
+	case interface{ Unwrap() []error }:
+		return slices.ContainsFunc(e.Unwrap(), func(err error) bool { return isInDoubt(err, marked) })
+	}
+	return false
 }
 
 // tooLateError is the failure of a call or job whose next try would start past its

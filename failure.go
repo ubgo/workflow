@@ -224,23 +224,25 @@ func neverSaved(err error) bool {
 // isDefinite reports whether a failure is the provider's own no, after which a
 // request made again needs a new key. The failure of another run, which an
 // action started and returns, is permanent when that run's was, and it says
-// nothing about what the action itself did: only a mark around it does.
-func isDefinite(err error) bool {
+// nothing about what the action itself did: only a mark around it does. And no mark
+// speaks for work beside it that stands, or may.
+func isDefinite(err error) bool { return isOwnNo(err) && !isInDoubt(err, false) }
+
+// isOwnNo reports whether err holds a no of the action itself.
+func isOwnNo(err error) bool {
 	switch e := err.(type) {
 	case nil, *CallError, *RunError, unsavedError:
 		return false
 	case unsentError, permanentError:
-		var u unsavedError
-		return !errors.As(err, &u)
+		return true
 	case interface{ Permanent() bool }:
 		return e.Permanent()
 	}
 	switch e := err.(type) {
 	case interface{ Unwrap() error }:
-		return isDefinite(e.Unwrap())
+		return isOwnNo(e.Unwrap())
 	case interface{ Unwrap() []error }:
-		var u unsavedError
-		return slices.ContainsFunc(e.Unwrap(), isDefinite) && !errors.As(err, &u)
+		return slices.ContainsFunc(e.Unwrap(), isOwnNo)
 	}
 	return false
 }
