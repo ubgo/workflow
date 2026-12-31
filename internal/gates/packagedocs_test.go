@@ -22,7 +22,6 @@ type docs struct {
 // goes when it is empty; a new package is never put in.
 var docsOpen = map[string]docs{
 	"admin":                        {noExample: true, unsaid: 173, history: 6},
-	"bench":                        {history: 5},
 	"cli":                          {noExample: true, unsaid: 4},
 	"cron":                         {unsaid: 2},
 	"cron/tzdata":                  {noFile: true, noExample: true},
