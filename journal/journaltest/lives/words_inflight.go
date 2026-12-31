@@ -22,7 +22,13 @@ func (f flying) String() string {
 	return d.String()
 }
 
-var allFlying = []flying{{keyed: true}, {}, {keyed: true, promise: promiseReads}, {promise: promiseNothing}, {keyed: true, promise: promiseReads, byOption: true}}
+var allFlying = []flying{
+	{keyed: true},
+	{},
+	{keyed: true, promise: promiseReads},
+	{promise: promiseNothing},
+	{keyed: true, promise: promiseReads, byOption: true},
+}
 
 // chargeInFlight is a charge that a release changes between the two tries of the first attempt:
 // the process of the old release ends then, or the next try is that of the new one.

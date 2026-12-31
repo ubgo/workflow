@@ -86,7 +86,10 @@ func (m *wordLife) laidCalls(ctx workflow.Ctx, at place, s wordStep) (string, er
 			one.id = fmt.Sprintf("%s#%d", s.id, i)
 			m.count["a second call under one id"]++
 		}
-		c := charge{path: at.at(one.id), run: at.run, what: s.what, desk: fmt.Sprintf("%s at %s, number %d", s.id, price, had[price]), gen: at.gen, try: at.attempt}
+		c := charge{
+			path: at.at(one.id), run: at.run, what: s.what, gen: at.gen, try: at.attempt,
+			desk: fmt.Sprintf("%s at %s, number %d", s.id, price, had[price]),
+		}
 		had[price]++
 		id, err := workflow.Do(ctx, s.id, bankAct{name: s.what, provider: provider{true, func(ctx context.Context, price string) (string, error) {
 			c.key = callKey(ctx)
