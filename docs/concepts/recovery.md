@@ -249,7 +249,7 @@ monday, reset from the courier
   => workflow: misuse: a run only goes forward once something of it was given back: refund#0 may have given back charge#0, and this reset would forget that. What the run did: charge#0 may be given back by refund#0, courier#0 may stand. Ways on: reset from refund#0, which sends it again under its own key; or start a new run, with a new RunIDOf, but first ask the provider what became of charge#0; a new run sends again what still stands, or may: charge#0, courier#0
 ```
 
-The refund *may* have been done, so the rule holds. But one more reset is allowed: **from the refund itself**. It goes out again under its own key, so a provider that did it the first time only repeats its answer:
+The refund *may* have been done, so the rule holds. But one more reset is allowed, as long as no later undo is done: **from the refund itself**. It goes out again under its own key, so a provider that did it the first time only repeats its answer:
 
 <!-- snippet: examples/recovery/output.txt#settled -->
 ```text
@@ -269,6 +269,19 @@ Now the refund is certain. The run still ended with the courier's error, since n
 - **A refund that is done is not made again**, also not when you reset from it.
 - **A child that gave back its own work and then failed** blocks each reset of its call in the parent, also one with `NextKey`. The way on is a new run of the parent.
 
+### One refund fails and the next one works
+
+Say an order holds a seat and charges a card, and both must go back. The bank is closed, so the refund fails. Should the flow still free the seat? Decide it before you write the loop:
+
+| The loop | When a refund failed | Good when |
+|---|---|---|
+| goes on and joins the errors, as above | no reset can repair the run once a later undo is done, because the reset would do that one twice. Cancel the run and let [`undo.Run`](../libraries/undo.md) finish it: it gives back what is left, and only that | one provider that is down must not hold up the others |
+| stops at the first error and returns it | reset from the failed refund: it goes out again, and then the rest | the order of the undos matters, or you have no undo actions |
+
+When nobody knows whether the refund worked, `undo.Run` refuses and names the charge. Ask the bank. If the money is back, name the charge in [`undo.Skip`](https://pkg.go.dev/github.com/ubgo/workflow/undo#Skip) and call it again. If it is not, send the refund by hand first, and then do the same.
+
+**The work of a `Spawn`** cannot be linked. To give back what a finished child did, make an ordinary `Call` or `Do` with a reference of your own in its input. The run does not know what this call is for. So three things are up to you. The error of the run still says "not given back". A reset may go back over the refund. And before `undo.Run`, name both the refund and the charge in `undo.Skip`: with the refund alone, the money is paid back a second time.
+
 To see what a reset would do before you do it, and to undo a run that is already done, see [Operations](../guides/operations.md).
 
 ## Pitfalls
@@ -280,7 +293,7 @@ To see what a reset would do before you do it, and to undo a run that is already
 - **A new run while the old one still works.** A child that the old run left behind, with `Detach` or after a time limit, may still charge. Wait until it ends, or cancel it, before you start again.
 - **A reset from the start to be safe.** It runs the most calls again. Start from the call that failed.
 - **An undo after an unknown failure.** A courier whose reply was lost may be on its way, and the refund would make its parcel a present. Where that matters, undo only when [`IsPermanent`](https://pkg.go.dev/github.com/ubgo/workflow#IsPermanent)`(err)` says that nothing was done, and otherwise return the error. [The payment guide](../guides/payment-provider.md#the-refund) shows it.
-- **An undo that fails.** The money is still owed. Give refunds a generous `Retry`, and join the errors as above, so the message shows both.
+- **An undo that fails.** The money is still owed. Give refunds a generous `Retry`, and join the errors as above, so the message shows both. [What to do then](#one-refund-fails-and-the-next-one-works) depends on whether another undo worked after it.
 
 ## Next
 

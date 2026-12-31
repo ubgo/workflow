@@ -86,7 +86,8 @@ const (
 type ResetRequest struct {
 	// From is the key of the call to start again from ("charge#0"),
 	// FromStart, or FromBody for a plain job. For a failed run, View.Anchor is
-	// the call to begin with.
+	// the call to begin with. A run that gave something back only goes forward:
+	// workflow.Compensating says what to do when one of several was not given back.
 	From string
 	// NextKey names calls at or after From (or FromBody) whose requests get a new
 	// key, as after a definite decline; on a Call or Spawn, the child becomes a

@@ -123,7 +123,7 @@ The original run does not change. It is still done, and its history still shows 
 ## What is counted
 
 - **Every finished `Do`**, also those of child runs and those from before a reset.
-- **Not what the flow gave back itself.** If the flow linked a refund to its charge with `Compensating`, and the refund is done, the charge is left alone.
+- **Not what the flow gave back itself.** If the flow linked a refund to its charge with `Compensating`, and the refund is done, the charge is left alone. If one refund of several failed for good, and the others are done, `undo` makes just the one that is left.
 - **Not a `workflow.Run`.** It is a plain function and has no undo. The result lists such calls in `Passed`. Read that list. Work that touches the outside belongs in an action, and this is one of the reasons.
 
 ## When it refuses
@@ -144,6 +144,7 @@ For the 400 trips of the wrong import, list them with [`Query`](https://pkg.go.d
 
 ## Pitfalls
 
+- **A give-back without the link.** A refund that the flow made without `Compensating` is a call like any other for `undo`, so it refuses and names it. Name both in `Skip`, the refund and its charge. With the refund alone, `undo` pays the money back a second time. A refund made in a `workflow.Run` is worse: `undo` passes over it and pays again without a question. For the work of children started with `Spawn` there is no link, so this is always yours to do.
 - **Skipping to make the error go away.** `Skip` means "I took care of it". A charge you skip stays charged, and nothing reminds you.
 - **An undo that needs today's data.** It gets what was saved then. If the price list changed since, that must not matter.
 - **Undo, then reset or resume.** Never do that. The run does not know that something was given back: a charge that `undo` refunded still counts as done. A reset from a later call keeps it and ships the goods, for money that is no longer there. So cancel a failed or changed run *before* you undo it: `undo` works on a cancelled run, and a cancelled run cannot go on. A run that is done cannot be cancelled, so write down that you undid it. If the work should be done after all, start a new run. Mind the key: a cancel frees it, unless the run was started with [`KeepKey`](https://pkg.go.dev/github.com/ubgo/workflow#KeepKey). Then a second click or a repeated webhook starts the order again and charges again, so stop those first.

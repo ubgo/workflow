@@ -27,6 +27,11 @@
 // Only a Do has an action, so only a Do can be undone. Run passes over each
 // workflow.Run and names it in Result.Passed. Read that list.
 //
+// Run passes over what the flow gave back itself with workflow.Compensating. A
+// give-back without that link, such as one for the work of a Spawn's children, is work
+// like any other to it. Name both with [Skip], the give-back and what it gave back: with
+// the first alone, Run gives the same back a second time.
+//
 // # What goes wrong
 //
 //   - [ErrNotCovered]: a call has no undo action in the list, or nobody knows

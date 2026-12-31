@@ -376,12 +376,30 @@ func LastCall(ctx Ctx) (CallRef, bool) {
 // Compensating returns a Ctx of the same scope whose saved calls are recorded
 // as undoing the call c names. A reset reads the link: once a compensation is
 // done, or may be, no reset makes the effect again, and none forgets that it was
-// given back. It changes nothing about how
-// calls run or match. A CallRef of another run, of a call this pass has not
-// made, or of a Spawn, whose children each undo their own work, fails the run
-// with ErrMisuse. So does one of a call that was itself made on such a Ctx: an
-// effect and what undid it are a pair, never a chain. To charge again after a
+// given back. It changes nothing about how calls run or match.
+//
+// A flow that gives several things back decides what a failure among them does:
+//
+//   - It stops there and returns the error. A reset from the failed call then makes
+//     that one and those after it. Until then nothing more is given back.
+//   - It goes on with the others and joins the errors, so that one provider that is
+//     down does not keep the rest. When a later one is done, no reset can repair the
+//     run, since it would give that one back twice. Cancel the run and call undo.Run
+//     (package undo): it gives back what is left, and passes over what a linked call
+//     gave back. While nobody knows what became of the failed one, it refuses: ask
+//     the provider, and name the effect in undo.Skip when it is back.
+//
+// A CallRef of another run, of a call this pass has not made, or of a Spawn, fails
+// the run with ErrMisuse. So does one of a call that was itself made on such a Ctx:
+// an effect and what undid it are a pair, never a chain. To charge again after a
 // refund, make an ordinary call.
+//
+// The children of a Spawn each undo their own work when they fail. To give back the
+// work of one that is done, make an ordinary Call or Do for it, with a reference of
+// your own in its input. The run does not know what that call is for: its error still
+// says "not given back", and a reset may go back over it. For undo.Run, name in
+// undo.Skip both that call and the work it gave back: with the call alone, the work is
+// given back a second time.
 //
 // A Spawn made on it, or on a Ctx derived from it, fails the run with ErrMisuse
 // before anything starts: it is saved as done once its children exist, which
