@@ -163,7 +163,7 @@ func TestANoToTheLinkedRefundSettlesTheOlderTry(t *testing.T) {
 		"one key and one action": {func(*journal.Record) {}, false},
 		"another action":         {func(r *journal.Record) { r.Action = "credit" }, true},
 		"it never read the key":  {func(r *journal.Record) { r.KeyUse = journal.KeyUnread }, true},
-		"no answer either":       {func(r *journal.Record) { r.Definite = false }, false}, // the charge is asked about instead
+		"no answer either":       {func(r *journal.Record) { r.Definite, r.KeyUse = false, journal.KeyOpen }, false}, // the charge is asked about instead
 	} {
 		order := ended("order", did("order", "charge", "done", 1), giveBack("order", "charge", "no", 4))
 		order.Attempt = 2
@@ -171,6 +171,7 @@ func TestANoToTheLinkedRefundSettlesTheOlderTry(t *testing.T) {
 		newer.Attempt = 2
 		older := *newer
 		older.Compensates, older.Definite, older.Attempt, older.Seq = "", false, 1, 2
+		older.KeyUse = journal.KeyOpen // as the engine saves a try that got no answer
 		c.no(newer)
 		order.Past = []journal.Stretch{{Instance: "order", Generation: 1, Attempt: 1, Called: true, Records: []journal.Record{older}}}
 		store := views{runs: map[journal.RunID]journal.View{"order": order}}
