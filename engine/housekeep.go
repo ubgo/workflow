@@ -21,7 +21,8 @@ const (
 )
 
 // pruneAgain is how long after a round that left old runs behind the worker prunes
-// again, and pruneBehind how long that may go on before it warns.
+// again, or as long as that prune took, if it took longer: a slow database gets half of the
+// time to itself. And pruneBehind how long that may go on before it warns.
 const (
 	pruneAgain  = 10 * time.Second
 	pruneBehind = 5 * time.Minute
@@ -104,12 +105,14 @@ func (w *Worker) housekeepingRound(ctx context.Context, hk *housekeeping, whole 
 		w.rounds.Done()
 	}()
 	defer w.e.recovered("housekeeping", nil) // a panic skips the round: the next comes as usual
+	began := w.e.opt.clock.Now()
 	left, ok := w.prune(ctx)
 	if ok { // one that failed says nothing of what is left
 		w.reportBehind(left, &hk.behind)
 	}
 	if left {
-		more = w.e.opt.clock.Now().Add(pruneAgain)
+		now := w.e.opt.clock.Now()
+		more = now.Add(max(pruneAgain, now.Sub(began)))
 	}
 	if !whole {
 		return
@@ -163,7 +166,8 @@ func (w *Worker) prune(ctx context.Context) (left, ok bool) {
 }
 
 // reportBehind warns once when the rounds leave old runs behind for longer than
-// pruneBehind, and says when that is over.
+// pruneBehind, and says when that is over. A prune passes over what another worker holds,
+// so with several workers a round may find less than there is, and the row begins again.
 func (w *Worker) reportBehind(left bool, b *backlog) {
 	now := w.e.opt.clock.Now()
 	switch {

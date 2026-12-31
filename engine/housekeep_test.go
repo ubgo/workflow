@@ -334,3 +334,43 @@ func TestAPruneThatStaysBehindIsTold(t *testing.T) {
 	r.logged("once all is deleted", behind, 1)
 	r.logged("once all is deleted", over, 1)
 }
+
+// cutPrune deletes one full chunk in each round, and then takes the rest of the round's
+// time, in which the clock goes on by half a minute.
+type cutPrune struct {
+	*looks
+	r     *rig
+	calls atomic.Int64
+}
+
+func (c *cutPrune) Prune(ctx context.Context, req backend.PruneRequest) (int, error) {
+	if c.calls.Add(1)%2 == 1 {
+		return req.N, nil
+	}
+	c.r.fk.Advance(30 * time.Second)
+	<-ctx.Done()
+	return 0, ctx.Err()
+}
+
+// A prune that ran out of time after it had deleted some goes on soon, but not before as
+// long a pause as it took: a slow database has other work too.
+func TestAPruneCutOffByItsTimeGoesOn(t *testing.T) {
+	r := newFakeRig(t)
+	be := &cutPrune{looks: &looks{Backend: r.be}, r: r}
+	r.eng = r.engineOn(be, engine.Retention(time.Hour), engine.Lease(200*time.Millisecond))
+	r.worker(r.eng, defs(plain("any", new(atomic.Int32))))
+	r.idle(r.eng)
+	r.advance(time.Minute) // the first round comes within a minute
+	calls := func(when string, want int64) {
+		t.Helper()
+		if n := be.calls.Load(); n != want {
+			t.Fatalf("%s: %d calls, want %d\n%s", when, n, want, r.log.String())
+		}
+	}
+	calls("after the first round", 2)
+	r.advance(15 * time.Second)
+	calls("before the pause is over", 2)
+	r.advance(20 * time.Second)
+	calls("after it", 4)
+	r.logged("in the end", "prune failed", 0)
+}
