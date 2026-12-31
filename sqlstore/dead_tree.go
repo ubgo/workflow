@@ -28,12 +28,12 @@ type deadFamily struct {
 // deadTree is what a walk without locks found below a dead run: the runs its
 // end cancels, by their depth from 1 on. Depth 0 is the dead run.
 type deadTree struct {
-	levels map[int][]string
-	above  map[int][]string    // the runs of a depth that have children in the next one
-	free   map[int][]string    // those of above that no claim held down yet
-	from   map[string]deadCall // by child
-	total  int
-	cut    bool // it left some for the next walk
+	byDepth   map[int][]string
+	parents   map[int][]string    // the runs of a depth that have children in the next one
+	unheld    map[int][]string    // those of parents that no claim held down yet
+	startedBy map[string]deadCall // by child
+	total     int
+	moreBelow bool // it left some for the next walk
 }
 
 // deadCall is the run whose end cancels a child, and what its links say of it.
@@ -60,15 +60,15 @@ func (f *deadFamily) end(ctx context.Context, spent func() bool) (done bool, err
 		if err != nil || t == nil {
 			return err == nil, err
 		}
-		if t.total <= deadPart && !t.cut {
+		if t.total <= deadPart && !t.moreBelow {
 			return f.endAll(ctx, t)
 		}
 		if err := f.holdDown(ctx, t); err != nil {
 			return false, err
 		}
 		before := f.asked + len(f.other)
-		for d := len(t.levels) - 1; d >= 1; d-- {
-			for ids := range slices.Chunk(t.levels[d], deadPart) {
+		for d := len(t.byDepth) - 1; d >= 1; d-- {
+			for ids := range slices.Chunk(t.byDepth[d], deadPart) {
 				asked := f.asked
 				if dead, err := f.endPart(ctx, t, ids); err != nil || !dead {
 					return err == nil, err
@@ -98,7 +98,7 @@ func (f *deadFamily) children(x *sqlTx, st *journal.RunState) (live, rest []stri
 	ids = slices.Compact(ids)
 	for part := range slices.Chunk(ids, lockChunk) {
 		got, err := x.strings("SELECT id FROM "+x.s.name(tblRuns)+" WHERE id IN ("+marks(len(part))+") AND status NOT IN ('done', 'cancelled')"+
-			" AND NOT (status = 'running' AND cancel_asked = 1) AND pruned = 0", anys(part)...)
+			" AND NOT (status = 'running' AND cancel_asked = 1) AND pruned = 0", stringArgs(part)...)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -122,7 +122,7 @@ func (f *deadFamily) walk(ctx context.Context) (t *deadTree, err error) {
 		if err != nil || st == nil || st.Status.Ended() {
 			return err
 		}
-		t = &deadTree{levels: map[int][]string{0: {string(f.root)}}, above: map[int][]string{}, free: map[int][]string{}, from: map[string]deadCall{}}
+		t = &deadTree{byDepth: map[int][]string{0: {string(f.root)}}, parents: map[int][]string{}, unheld: map[int][]string{}, startedBy: map[string]deadCall{}}
 		down := []*journal.RunState{st}
 		for d := 0; len(down) > 0; d++ {
 			var ids []string
@@ -134,15 +134,15 @@ func (f *deadFamily) walk(ctx context.Context) (t *deadTree, err error) {
 				if len(live) == 0 {
 					continue
 				}
-				t.above[d] = append(t.above[d], string(p.Run))
+				t.parents[d] = append(t.parents[d], string(p.Run))
 				if x.rows[p.Run].deadAt != heldDown {
-					t.free[d] = append(t.free[d], string(p.Run))
+					t.unheld[d] = append(t.unheld[d], string(p.Run))
 				}
 				ids = append(ids, live...)
 				for _, l := range p.Children {
-					c := t.from[string(l.Run)]
+					c := t.startedBy[string(l.Run)]
 					c.run, c.instance, c.records = p.Run, p.Instance, append(c.records, l.Record)
-					t.from[string(l.Run)] = c
+					t.startedBy[string(l.Run)] = c
 				}
 			}
 			if len(ids) == 0 {
@@ -151,7 +151,7 @@ func (f *deadFamily) walk(ctx context.Context) (t *deadTree, err error) {
 			var deeper []string
 			for part := range slices.Chunk(ids, lockChunk) {
 				got, err := x.strings("SELECT r.id FROM "+x.s.name(tblRuns)+" r WHERE r.id IN ("+marks(len(part))+") AND r.status <> 'running'"+
-					" AND EXISTS (SELECT 1 FROM "+x.s.name(tblRuns)+" k WHERE k.parent = r.id AND k.status NOT IN ('done', 'cancelled') AND k.pruned = 0)", anys(part)...)
+					" AND EXISTS (SELECT 1 FROM "+x.s.name(tblRuns)+" k WHERE k.parent = r.id AND k.status NOT IN ('done', 'cancelled') AND k.pruned = 0)", stringArgs(part)...)
 				if err != nil {
 					return err
 				}
@@ -161,21 +161,21 @@ func (f *deadFamily) walk(ctx context.Context) (t *deadTree, err error) {
 			leave := map[string]bool{}
 			for i, id := range deeper {
 				if i >= deadPart {
-					leave[id], t.cut = true, true
+					leave[id], t.moreBelow = true, true
 					continue
 				}
 				st, err := x.Run(journal.RunID(id))
 				if err != nil {
 					return err
 				}
-				if st == nil || !t.from[id].started(st) {
+				if st == nil || !t.startedBy[id].started(st) {
 					leave[id], f.other[id] = true, true
 					continue
 				}
 				down = append(down, st)
 			}
-			t.levels[d+1] = slices.DeleteFunc(ids, func(id string) bool { return leave[id] })
-			t.total += len(t.levels[d+1])
+			t.byDepth[d+1] = slices.DeleteFunc(ids, func(id string) bool { return leave[id] })
+			t.total += len(t.byDepth[d+1])
 		}
 		return nil
 	})
@@ -192,7 +192,7 @@ func (f *deadFamily) endAll(ctx context.Context, t *deadTree) (done bool, err er
 		if err := x.waitLess(); err != nil {
 			return err
 		}
-		if err := x.lockLevels(t.levels, t.above); err != nil { // the lock order (design 6.5)
+		if err := x.lockLevels(t.byDepth, t.parents); err != nil { // the lock order (design 6.5)
 			return err
 		}
 		st, err := x.Run(f.root)
@@ -208,12 +208,12 @@ func (f *deadFamily) endAll(ctx context.Context, t *deadTree) (done bool, err er
 			return nil
 		}
 		locked := map[string]bool{}
-		for _, ids := range t.levels {
+		for _, ids := range t.byDepth {
 			for _, id := range ids {
 				locked[id] = true
 			}
 		}
-		for _, ids := range t.levels {
+		for _, ids := range t.byDepth {
 			for _, id := range ids {
 				if ok, err := f.passEnded(x, journal.RunID(id), locked); err != nil || !ok {
 					return err
@@ -264,8 +264,8 @@ func (f *deadFamily) passEnded(x *sqlTx, id journal.RunID, locked map[string]boo
 func (f *deadFamily) holdDown(ctx context.Context, t *deadTree) error {
 	s := f.b.s
 	r := s.name(tblRuns)
-	for d := 1; d < len(t.levels); d++ {
-		for part := range slices.Chunk(t.free[d], lockChunk) {
+	for d := 1; d < len(t.byDepth); d++ {
+		for part := range slices.Chunk(t.unheld[d], lockChunk) {
 			err := s.inTxLane(ctx, laneClaim, func(_ context.Context, x *sqlTx) error {
 				if err := x.waitLess(); err != nil {
 					return err
@@ -277,7 +277,7 @@ func (f *deadFamily) holdDown(ctx context.Context, t *deadTree) error {
 					return err
 				}
 				_, err := x.tx.ExecContext(x.ctx, s.sql("UPDATE "+r+" SET dead_at = ?, claim_at = NULL, wake_at = NULL WHERE id IN ("+marks(len(part))+") AND status NOT IN ('running', 'done', 'cancelled') AND pruned = 0"),
-					append([]any{int64(heldDown)}, anys(part)...)...)
+					append([]any{int64(heldDown)}, stringArgs(part)...)...)
 				return err
 			})
 			if err != nil {
@@ -306,7 +306,7 @@ func (f *deadFamily) endPart(ctx context.Context, t *deadTree, ids []string) (de
 	r := s.name(tblRuns)
 	var above []string
 	for _, id := range ids {
-		above = append(above, string(t.from[id].run))
+		above = append(above, string(t.startedBy[id].run))
 	}
 	slices.Sort(above)
 	above = slices.Compact(above)
@@ -329,7 +329,7 @@ func (f *deadFamily) endPart(ctx context.Context, t *deadTree, ids []string) (de
 		if dead, err = f.dead(x); err != nil || !dead {
 			return err
 		}
-		held, err := x.strings("SELECT id FROM "+r+" WHERE id IN ("+marks(len(above))+") AND (id = ? OR dead_at = ?)", append(anys(above), string(f.root), int64(heldDown))...)
+		held, err := x.strings("SELECT id FROM "+r+" WHERE id IN ("+marks(len(above))+") AND (id = ? OR dead_at = ?)", append(stringArgs(above), string(f.root), int64(heldDown))...)
 		if err != nil {
 			return err
 		}
@@ -338,7 +338,7 @@ func (f *deadFamily) endPart(ctx context.Context, t *deadTree, ids []string) (de
 			return err
 		}
 		for _, id := range ids {
-			from := t.from[id]
+			from := t.startedBy[id]
 			if !slices.Contains(held, string(from.run)) {
 				continue
 			}

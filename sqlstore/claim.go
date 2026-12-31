@@ -95,7 +95,7 @@ func (b *Backend) takeDue(ctx context.Context, x *sqlTx, req backend.ClaimReques
 			}
 			for _, id := range mine {
 				seen[id] = true
-				c, ok, err := b.take(ctx, x, id, req, now)
+				c, ok, err := b.leaseRun(ctx, x, id, req, now)
 				if err != nil {
 					return nil, err
 				}
@@ -136,10 +136,10 @@ func holdsNeeds(have []string, needs string) bool {
 	return needs == "" || backend.Opens(have, strings.Split(needs, "\n"))
 }
 
-// take leases one candidate to the claiming worker, under the journal's
+// leaseRun leases one candidate to the claiming worker, under the journal's
 // Begin rule. A run whose dead worker left a cancel request is never a
 // candidate: endDead ends it.
-func (b *Backend) take(ctx context.Context, x *sqlTx, id workflow.RunID, req backend.ClaimRequest, now time.Time) (backend.Claimed, bool, error) {
+func (b *Backend) leaseRun(ctx context.Context, x *sqlTx, id workflow.RunID, req backend.ClaimRequest, now time.Time) (backend.Claimed, bool, error) {
 	st, err := x.Run(id)
 	var bad *unreadableError
 	if errors.As(err, &bad) {

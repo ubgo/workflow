@@ -105,7 +105,7 @@ func (b *Backend) Reset(ctx context.Context, run workflow.RunID, lease journal.L
 		if cs, err = b.s.rules.Reset(ctx, run, lease, req); err != nil {
 			return err
 		}
-		if err := x.release(run, false); err != nil {
+		if err := x.releaseSlots(run, false); err != nil {
 			return err
 		}
 		x.rows[run].leaseUntil = 0

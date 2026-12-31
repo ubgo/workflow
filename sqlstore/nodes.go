@@ -20,7 +20,7 @@ import (
 // which counts this node; so a heartbeat is never noted as that claim's write.
 func (b *Backend) Heartbeat(ctx context.Context, n backend.NodeInfo) error {
 	for _, name := range slices.Sorted(maps.Keys(n.Bodies)) { // each its own write, as in a claim: no node waits for two flows' rows
-		if said, err := b.justSaid(name, n.Node, n.Bodies[name]); err != nil {
+		if said, err := b.heartbeatNotDue(name, n.Node, n.Bodies[name]); err != nil {
 			return err
 		} else if said {
 			continue
@@ -48,13 +48,13 @@ func (b *Backend) Heartbeat(ctx context.Context, n backend.NodeInfo) error {
 	return nil
 }
 
-// justSaid reports whether a claim or a renewal of this process wrote the
+// heartbeatNotDue reports whether a claim or a renewal of this process wrote the
 // node with these versions less than a quarter of LiveWithin ago.
-func (b *Backend) justSaid(flow, node string, versions []backend.ServedVersion) (bool, error) {
+func (b *Backend) heartbeatNotDue(flow, node string, versions []backend.ServedVersion) (bool, error) {
 	b.mu.Lock()
 	last := b.seen[flow+"\x00"+node]
 	b.mu.Unlock()
-	if last.served == "" || b.due(flow, node, last.served, last.within) {
+	if last.served == "" || b.nodeWriteDue(flow, node, last.served, last.within) {
 		return false, nil
 	}
 	var old backend.ServedFlow
@@ -173,7 +173,7 @@ func (b *Backend) serveAll(ctx context.Context, req backend.ClaimRequest) error 
 		if err != nil {
 			return err
 		}
-		if !b.due(name, req.Node, string(served), req.LiveWithin) {
+		if !b.nodeWriteDue(name, req.Node, string(served), req.LiveWithin) {
 			continue
 		}
 		err = b.s.inTxKeyedLane(ctx, laneClaim, func(_ context.Context, x *sqlTx) error { // the first step of a claim
@@ -182,20 +182,20 @@ func (b *Backend) serveAll(ctx context.Context, req backend.ClaimRequest) error 
 		if err != nil {
 			return err
 		}
-		b.mark(name, req.Node, string(served), req.LiveWithin)
+		b.noteNodeWrite(name, req.Node, string(served), req.LiveWithin)
 	}
 	return nil
 }
 
-// due reports whether a node's record on a flow is due for a write.
-func (b *Backend) due(flow, node, served string, within time.Duration) bool {
+// nodeWriteDue reports whether a node's record on a flow is nodeWriteDue for a write.
+func (b *Backend) nodeWriteDue(flow, node, served string, within time.Duration) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	last, ok := b.seen[flow+"\x00"+node]
 	return !ok || last.served != served || within <= 0 || b.s.clock.now().Sub(last.at) >= within/4
 }
 
-func (b *Backend) mark(flow, node, served string, within time.Duration) {
+func (b *Backend) noteNodeWrite(flow, node, served string, within time.Duration) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.seen[flow+"\x00"+node] = seenNode{at: b.s.clock.now(), served: served, within: within}
@@ -301,7 +301,7 @@ func (b *Backend) renewedAt(flow, node string) {
 	if ok && b.s.clock.now().Sub(last.at) < renewGap(last) {
 		return
 	}
-	b.mark(flow, node, last.served, last.within)
+	b.noteNodeWrite(flow, node, last.served, last.within)
 }
 
 // servedNodes is what every live node serves, per flow.

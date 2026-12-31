@@ -100,7 +100,7 @@ func (x *sqlTx) pruneStep(before time.Time, n int) (pruned int, progress bool, e
 		if pruned == n {
 			break
 		}
-		took, err := p.take(v)
+		took, err := p.tryPrune(v)
 		if err != nil {
 			return 0, false, err
 		}
@@ -139,11 +139,11 @@ type pruning struct {
 	below   map[string]bool // let-go runs this step deleted: it read their children before
 }
 
-// take prunes v if it may go now. v's own row is locked (victims); the rows
+// tryPrune prunes v if it may go now. v's own row is locked (victims); the rows
 // that say whether it may are locked here, each step after the one before it
 // said yes: its parent's, its maker's, its groups', the ones of its key, its
 // children's. None is waited for: v stays when another write holds one.
-func (p *pruning) take(v victim) (took bool, err error) {
+func (p *pruning) tryPrune(v victim) (took bool, err error) {
 	letGo := v.letGo.Int64 == 1 || p.below[v.parent.String]
 	if !letGo {
 		if free, err := p.parentGone(v); err != nil || !free {
@@ -172,7 +172,7 @@ func (p *pruning) take(v victim) (took bool, err error) {
 			return false, err
 		}
 	}
-	if err := p.x.prune(v, maker == runThere); err != nil {
+	if err := p.x.deleteRun(v, maker == runThere); err != nil {
 		return false, err
 	}
 	p.seen[v.id] = runGone
@@ -222,7 +222,7 @@ func (p *pruning) markWaiting() error {
 // letGoBelow lets the children of a let-go run go before it is deleted: with it
 // goes what says that they are part of a pruned generation.
 func (x *sqlTx) letGoBelow(id string) error {
-	if err := x.take(tblRuns, "id", "parent = ? AND pruned = 0", id); err != nil {
+	if err := x.lockNoWait(tblRuns, "id", "parent = ? AND pruned = 0", id); err != nil {
 		return err
 	}
 	_, err := x.tx.ExecContext(x.ctx, x.s.sql("UPDATE "+x.s.name(tblRuns)+" SET let_go = 1, prune_wait = NULL WHERE parent = ? AND pruned = 0"), id)
@@ -326,9 +326,9 @@ var waiting = []string{
 	"made_by = ? AND key_until IS NULL ORDER BY key_until, id LIMIT ?",
 }
 
-// prune deletes one run, or all but the row of its kept key, which waits
+// deleteRun deletes one run, or all but the row of its kept key, which waits
 // marked while the run that made it is there.
-func (x *sqlTx) prune(v victim, makerThere bool) error {
+func (x *sqlTx) deleteRun(v victim, makerThere bool) error {
 	s := x.s
 	r := s.name(tblRuns)
 	if err := x.leaveGone(v); err != nil {

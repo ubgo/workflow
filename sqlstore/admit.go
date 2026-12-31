@@ -139,7 +139,7 @@ func (x *sqlTx) takeSlots(run journal.RunID, rows []limitRow, named map[string]*
 func (x *sqlTx) takeSlot(run journal.RunID, hash string) (others bool, err error) {
 	s := x.s
 	st, m := x.runs[run], x.rows[run]
-	part := partOf(m.queue, needsOf(st), st.Flow, st.Pin)
+	part := claimGroupOf(m.queue, needsOf(st), st.Flow, st.Pin)
 	waits := "EXISTS (SELECT 1 FROM " + s.name(tblRuns) + " WHERE blocked = ? AND paused = 0 AND part "
 	q := s.sql("UPDATE " + s.name(tblLimits) + " SET held = held + 1 WHERE key_hash = ? RETURNING CASE WHEN " + waits + "< ?) OR " + waits + "> ?) THEN 1 ELSE 0 END")
 	var n int

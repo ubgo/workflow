@@ -40,7 +40,7 @@ func (x *sqlTx) saveFrom(i int) error {
 			continue
 		}
 		if st.Status.Stopped() && m.holds > 0 {
-			if err := x.release(id, false); err != nil {
+			if err := x.releaseSlots(id, false); err != nil {
 				return err
 			}
 		}

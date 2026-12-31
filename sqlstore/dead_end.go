@@ -127,14 +127,14 @@ func (x *sqlTx) leaveOffers(ids []string) error {
 		return nil
 	}
 	r, in := x.s.name(tblRuns), " WHERE id IN ("+marks(len(ids))+") AND woken IS NOT NULL"
-	keys, err := x.strings("SELECT DISTINCT woken FROM "+r+in, anys(ids)...)
+	keys, err := x.strings("SELECT DISTINCT woken FROM "+r+in, stringArgs(ids)...)
 	if err != nil || len(keys) == 0 {
 		return err
 	}
 	for _, k := range keys {
 		x.freed(k)
 	}
-	_, err = x.tx.ExecContext(x.ctx, x.s.sql("UPDATE "+r+" SET woken = NULL"+in), anys(ids)...)
+	_, err = x.tx.ExecContext(x.ctx, x.s.sql("UPDATE "+r+" SET woken = NULL"+in), stringArgs(ids)...)
 	return err
 }
 

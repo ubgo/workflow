@@ -56,7 +56,7 @@ func (b *Backend) pruneOld(ctx context.Context, req backend.PruneRequest) error 
 				return nil
 			}
 			at, after = ends[i], id
-			took, err := b.pruneRun(ctx, journal.RunID(id), req.Before, one)
+			took, err := b.pruneRunGenerations(ctx, journal.RunID(id), req.Before, one)
 			switch {
 			case errors.Is(err, errHeld):
 			case err != nil && ctx.Err() != nil: // no time left: that says nothing about this run
@@ -87,7 +87,7 @@ func (b *Backend) putOff(ctx context.Context, id string, end int64, until time.T
 	}) // best effort: it is tried again at the next call then
 }
 
-func (b *Backend) pruneRun(ctx context.Context, id journal.RunID, before time.Time, within time.Duration) (took bool, err error) {
+func (b *Backend) pruneRunGenerations(ctx context.Context, id journal.RunID, before time.Time, within time.Duration) (took bool, err error) {
 	if within > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, within)
@@ -106,7 +106,7 @@ func (b *Backend) pruneRun(ctx context.Context, id journal.RunID, before time.Ti
 // every row it writes is taken with SKIP LOCKED before the first change.
 func (x *sqlTx) pruneGenerations(id journal.RunID, before time.Time) (bool, error) {
 	s := x.s
-	if err := x.take(tblRuns, "id", "id = ?", string(id)); err != nil {
+	if err := x.lockNoWait(tblRuns, "id", "id = ?", string(id)); err != nil {
 		return false, err
 	}
 	st, err := x.Run(id)
@@ -123,7 +123,7 @@ func (x *sqlTx) pruneGenerations(id journal.RunID, before time.Time) (bool, erro
 	}
 	slices.Sort(free)
 	for part := range slices.Chunk(free, lockChunk) {
-		if err := x.take(tblRuns, "id", "id IN ("+marks(len(part))+")", anys(part)...); err != nil {
+		if err := x.lockNoWait(tblRuns, "id", "id IN ("+marks(len(part))+")", stringArgs(part)...); err != nil {
 			return false, err
 		}
 	}
@@ -132,12 +132,12 @@ func (x *sqlTx) pruneGenerations(id journal.RunID, before time.Time) (bool, erro
 		return false, err
 	}
 	of := func(part []string) (string, []any) {
-		return "parent = ? AND grp_hash IN (" + marks(len(part)) + ")", append([]any{string(id)}, anys(part)...)
+		return "parent = ? AND grp_hash IN (" + marks(len(part)) + ")", append([]any{string(id)}, stringArgs(part)...)
 	}
 	for part := range slices.Chunk(groups, lockChunk) {
 		where, args := of(part)
 		for _, t := range []string{tblGroupParts, tblGroups} { // the order an end takes them in
-			if err := x.take(t, "grp_hash", where, args...); err != nil {
+			if err := x.lockNoWait(t, "grp_hash", where, args...); err != nil {
 				return false, err
 			}
 		}
@@ -151,15 +151,15 @@ func (x *sqlTx) pruneGenerations(id journal.RunID, before time.Time) (bool, erro
 		}
 	}
 	for part := range slices.Chunk(free, lockChunk) {
-		if _, err := x.tx.ExecContext(x.ctx, s.sql("UPDATE "+s.name(tblRuns)+" SET let_go = 1, prune_wait = NULL WHERE id IN ("+marks(len(part))+") AND pruned = 0"), anys(part)...); err != nil {
+		if _, err := x.tx.ExecContext(x.ctx, s.sql("UPDATE "+s.name(tblRuns)+" SET let_go = 1, prune_wait = NULL WHERE id IN ("+marks(len(part))+") AND pruned = 0"), stringArgs(part)...); err != nil {
 			return false, err
 		}
 	}
 	return true, nil
 }
 
-// take locks rows without waiting: errHeld when another write holds one.
-func (x *sqlTx) take(table, col, where string, args ...any) error {
+// lockNoWait locks rows without waiting: errHeld when another write holds one.
+func (x *sqlTx) lockNoWait(table, col, where string, args ...any) error {
 	if !x.s.pg() {
 		return nil
 	}

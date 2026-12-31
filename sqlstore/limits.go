@@ -163,11 +163,11 @@ func (x *sqlTx) runLimits(run journal.RunID) (map[string]*runLimit, error) {
 	return out, rows.Err()
 }
 
-// release gives back a run's slots: every one, or with parked only those
+// releaseSlots gives back a run's slots: every one, or with parked only those
 // whose limit lets go while the run waits. The runs waiting for a slot of
 // those keys are made due when the transaction saves. A run that gives back
 // every slot starts over at its next admission, so it waits for no key either.
-func (x *sqlTx) release(run journal.RunID, parked bool) error {
+func (x *sqlTx) releaseSlots(run journal.RunID, parked bool) error {
 	m := x.rows[run]
 	if m == nil {
 		return nil
@@ -188,7 +188,7 @@ func (x *sqlTx) release(run journal.RunID, parked bool) error {
 		return err
 	}
 	for _, h := range hashes {
-		if err := x.letGo(run, h); err != nil {
+		if err := x.dropSlot(run, h); err != nil {
 			return err
 		}
 		x.given[h]++ // the save lowers the count (takeCount), so the key's lock is held for less long; nothing reads it before: an admission gives back at once
@@ -202,11 +202,11 @@ func (x *sqlTx) giveBack(run journal.RunID, hash string) error {
 	if _, err := x.tx.ExecContext(x.ctx, x.s.sql("UPDATE "+x.s.name(tblLimits)+" SET held = held - 1 WHERE key_hash = ? AND held > 0"), hash); err != nil {
 		return err
 	}
-	return x.letGo(run, hash)
+	return x.dropSlot(run, hash)
 }
 
-// letGo is giveBack without the key's count.
-func (x *sqlTx) letGo(run journal.RunID, hash string) error {
+// dropSlot is giveBack without the key's count.
+func (x *sqlTx) dropSlot(run journal.RunID, hash string) error {
 	x.freed(hash)
 	_, err := x.tx.ExecContext(x.ctx, x.s.sql("UPDATE "+x.s.name(tblRunLimits)+" SET held = 0 WHERE run = ? AND key_hash = ?"), string(run), hash)
 	return err

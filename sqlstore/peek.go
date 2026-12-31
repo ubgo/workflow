@@ -96,7 +96,7 @@ func (x *sqlTx) sameAsRead(ids []string) error {
 	s := x.s
 	in := " IN (" + marks(len(ids)) + ")"
 	rows, err := x.tx.QueryContext(x.ctx, s.sql("SELECT id, -1, sha256(state) FROM "+s.name(tblRuns)+" WHERE id"+in+" AND pruned = 0 UNION ALL SELECT run, rev, sha256(data) FROM "+s.name(tblRecords)+" WHERE run"+in),
-		append(anys(ids), anys(ids)...)...)
+		append(stringArgs(ids), stringArgs(ids)...)...)
 	if err != nil {
 		return err
 	}

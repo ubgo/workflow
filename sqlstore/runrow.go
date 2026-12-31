@@ -157,7 +157,7 @@ func runRow(st *journal.RunState, m *rowMeta, at rowTimes, blob []byte) rowVals 
 	r.add("paused", boolInt(m.paused))
 	r.add("blocked", orNull(m.blocked))
 	r.add("woken", orNull(m.woken))
-	r.add("part", partOf(m.queue, needs, st.Flow, st.Pin))
+	r.add("part", claimGroupOf(m.queue, needs, st.Flow, st.Pin))
 	r.add("calls", len(st.Calls))
 	r.add("made_by", orNull(m.madeBy))
 	r.add("recheck_at", orNull(m.recheck))
@@ -201,8 +201,8 @@ func keyCols(st *journal.RunState, m *rowMeta) (hash, ref any) {
 	return hash, ref
 }
 
-// partOf names the group of runs one worker can claim alike.
-func partOf(queue, needs, flow string, pin int) string {
+// claimGroupOf names the group of runs one worker can claim alike.
+func claimGroupOf(queue, needs, flow string, pin int) string {
 	return hashKey(queue, needs, flow, strconv.Itoa(pin))
 }
 

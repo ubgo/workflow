@@ -8,8 +8,8 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// anys are ids as arguments.
-func anys(ids []string) []any {
+// stringArgs are ids as arguments.
+func stringArgs(ids []string) []any {
 	out := make([]any, len(ids))
 	for i, id := range ids {
 		out[i] = id

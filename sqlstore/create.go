@@ -234,7 +234,7 @@ func (b *Backend) childAgain(ctx context.Context, x *sqlTx, id workflow.RunID, n
 		return backend.Created{}, err
 	}
 	if st.Attempt != was { // started again: it wins its slots again
-		if err := x.release(id, false); err != nil {
+		if err := x.releaseSlots(id, false); err != nil {
 			return backend.Created{}, err
 		}
 	}
