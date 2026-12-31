@@ -214,6 +214,16 @@ type takenSignal struct {
 // errTimedOut tells a Select's own timeout from any other.
 var errTimedOut = fmt.Errorf("%w: no signal came in time", ErrTimeout)
 
+// deadline is the time before which a signal must have come to count, zero for
+// none. A look (a timeout below zero) ends in the pass that makes it, so for it
+// whatever is there counts, also what came in this very moment.
+func (set waitSettings) deadline(found bool, wakeAt time.Time) time.Time {
+	if !found && set.timeout < 0 {
+		return time.Time{}
+	}
+	return wakeAt
+}
+
 // awaitSignal is Wait and Select.
 func awaitSignal(ctx Ctx, c call, sources []source, set waitSettings) (takenSignal, error) {
 	m, err := resolveCall(ctx, c)
@@ -259,10 +269,7 @@ func awaitSignal(ctx Ctx, c call, sources []source, set waitSettings) (takenSign
 		since = r.Reached
 	}
 	due := !r.WakeAt.IsZero() && !now.Before(r.WakeAt)
-	deadline := r.WakeAt
-	if !m.found && set.timeout < 0 { // a look, which ends here: whatever is there counts, also what came in this very moment
-		deadline = time.Time{}
-	}
+	deadline := set.deadline(m.found, r.WakeAt)
 	sig, ok := p.takeSignal(sources, deadline, since)
 	if !ok && due { // a signal kept in time, but after this pass read them, still wins
 		if err := p.refreshSignals(); err != nil {

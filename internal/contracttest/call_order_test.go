@@ -352,7 +352,7 @@ func TestTheOrderOfACall(t *testing.T) {
 			name:  "no result kept",
 			calls: do,
 			at:    faults{"seal 2": down},
-			log:   "hash, hash, seal pay#0 input, before, clock, put running, action, seal pay#0 output, clock, after the call ran and its result could not be sealed: codec steps: down, put retry",
+			log:   "hash, hash, seal pay#0 input, before, clock, put running, action, seal pay#0 output, clock, after the work ran and its result could not be sealed: codec steps: down, put retry",
 			end:   "waiting",
 			err:   "<nil>",
 		},
