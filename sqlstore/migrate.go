@@ -8,22 +8,21 @@ import (
 	"github.com/ubgo/workflow/sqlstore/internal/decl"
 )
 
-// MigrationOwner is the owner of every table of this store in its ledger.
-// Under WithSchema, or a table prefix other than the default, the recorded
-// owner ends in "@<instance>", so two stores in one database never share
-// ledger rows.
+// MigrationOwner is the owner of the store's tables in the ledger of migrations. Under
+// another prefix than the default the recorded name ends in "@<prefix>", under a schema
+// in "@<schema>.<prefix>", so two stores in one database share no row of a ledger.
 const MigrationOwner = "ubgo/workflow/sqlstore/v3"
 
-// Generation is the generation of the declared tables. Raise it with every
-// change to them once a release is tagged.
+// Generation counts the changes of the declared tables. Raise it with each change of
+// them once a release is tagged.
 const Generation = 1
 
-// ErrSchemaTooNew is returned by Migrate for a database a newer release
-// migrated.
+// ErrSchemaTooNew is returned by Migrate when a newer release has migrated the
+// database. Deploy that release or a newer one.
 var ErrSchemaTooNew = migrate.ErrNewerDatabase
 
-// Contribution is the store's tables for an application's one migrate.Auto
-// call; Migrate is that call for an app that uses this store alone.
+// Contribution is the store's tables for an app that calls migrate.Auto itself, once for
+// all its tables.
 func (s *Store) Contribution() migrate.Contribution {
 	return migrate.Contribution{
 		Owner:      s.base.Owner(MigrationOwner, DefaultTablePrefix),
@@ -32,16 +31,14 @@ func (s *Store) Contribution() migrate.Contribution {
 	}
 }
 
-// MigrateConfig is the migrate.Config Migrate runs with: the store's own
-// ledger, under the store's own lock.
+// MigrateConfig is what Migrate gives migrate.Auto: the ledger <prefix>migrations and the
+// lock <prefix>migrate.
 func (s *Store) MigrateConfig() migrate.Config { return s.base.MigrateConfig() }
 
-// Migrate brings the database to this release's tables: on a fresh one it
-// creates every table, on one this release made it changes nothing. Every
-// change commits with its ledger row under the migration lock, so several
-// processes may call it at once. It never drops anything and refuses with
-// ErrSchemaTooNew a database a newer release migrated. Nothing else
-// migrates: running it is the deploy's decision.
+// Migrate creates the tables, or brings them to this release's form. Several processes may
+// call it at once. It drops nothing, and nothing else migrates: call it when you deploy,
+// before a worker starts. A database that a newer release has migrated is
+// ErrSchemaTooNew.
 func (s *Store) Migrate(ctx context.Context) error {
 	if _, err := migrate.Auto(ctx, s.db, s.MigrateConfig(), s.Contribution()); err != nil {
 		return fmt.Errorf("sqlstore: migrate: %w", err)

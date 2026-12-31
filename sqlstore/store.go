@@ -13,54 +13,47 @@ import (
 	"github.com/ubgo/workflow/sqlstore/internal/dbx"
 )
 
-// DefaultTablePrefix starts the name of every table and index of the store.
-// v0.2's sqlstore used wf_; this one uses its own prefix, so both live in
-// one database without sharing a table.
+// DefaultTablePrefix starts the name of every table and index of the store. The tables
+// of v0.2 began with wf_, so both releases can live in one database.
 const DefaultTablePrefix = "flow_"
 
-// ErrInvalid is returned for an Open or a call given something it cannot use.
+// ErrInvalid is returned by Open and by any later call for an option or an argument
+// that the store cannot use; the text says why.
 var ErrInvalid = errors.New("sqlstore: invalid")
 
-// Store keeps runs in SQL tables. Its journal methods (Snapshot, Put,
-// Reset, Deliver, Input, View, Begin, Settle) are journal.Store's rules
-// over those tables.
+// Store keeps runs in the tables of one database. An engine takes Store.Backend.
+// workflow.RunInline takes the Store itself: Snapshot, Put, Begin, Settle and the other
+// journal methods are for it.
 type Store struct {
-	rules *journal.Store // the rules of a run, over tbl
+	rules *journal.Store // what a call does to a run; it reads and writes rows through tbl
 
 	db    *sql.DB
 	base  dbx.DB // the engine, and how the tables are named
 	clock *dbClock
 	tbl   *table
 	gate  *gate // how many transactions are at the database at once
-	// listener hears the wake channel (Backend.Listen); notify sends on it
-	// at the commit of a write that made a run due or ended one.
+	// listener hears the wake channel (Backend.Listen). notify: send on it at
+	// the commit of a write that made a run due or ended one.
 	listener Listener
 	notify   bool
 	// listening counts the running Listens that hold a connection of db.
 	listening atomic.Int64
-	// nodeRows is how long a node row is kept after its node's last claim
-	// or renewal (WithNodeRows).
-	nodeRows time.Duration
-	// log hears what the store passes over without failing a call: a
-	// claimed row it cannot read (WithLogger; discarded by default).
-	log *slog.Logger
+	nodeRows  time.Duration // WithNodeRows
+	log       *slog.Logger  // WithLogger
 }
 
-// Open returns the store over db, whose SQL dialect is d (pg.Dialect{} or
-// sqlite.Dialect{}). It reads nothing: Migrate creates the tables.
+// Open returns the store in db, whose SQL dialect is d: pg.Dialect{} or
+// sqlite.Dialect{}. It reads nothing; Migrate creates the tables. A dialect or an
+// option it cannot use is ErrInvalid.
 //
-// On Postgres give db a limit of at least a few connections, and as many idle
-// ones as that limit (SetMaxOpenConns, SetMaxIdleConns): a quarter of the
-// limit, two at least, is kept for claims and lease renewals, and database/sql keeps only two
-// idle connections by default, so a busy worker would log in anew for most of
-// its statements, its renewals included.
+// On Postgres let db have several connections and keep them all idle: give
+// SetMaxIdleConns the number of SetMaxOpenConns. A quarter of them, two at least, is
+// kept for claims and lease renewals. database/sql keeps only two idle by default, so a
+// busy worker would log in again for most statements.
 //
-// A SQLite database should be opened with a busy timeout and in WAL mode
-// (modernc.org/sqlite: "?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)").
-// With modernc.org/sqlite use v1.46.1 or later. Before it, a COMMIT refused
-// because a reader outlasted busy_timeout (in any journal mode but WAL)
-// leaves its connection inside the transaction, and the database locked.
-// The package documentation has the rest, under "Drivers".
+// Open a SQLite file with a busy timeout and in WAL mode (modernc.org/sqlite:
+// "?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)"). Which versions of that
+// driver are safe is in the package documentation, under "Drivers".
 func Open(db *sql.DB, d sqlb.Dialect, opts ...Option) (*Store, error) {
 	if db == nil || d == nil {
 		return nil, fmt.Errorf("%w: Open needs a *sql.DB and a dialect", ErrInvalid)
@@ -105,8 +98,8 @@ func Open(db *sql.DB, d sqlb.Dialect, opts ...Option) (*Store, error) {
 // DB is the database the store was opened on.
 func (s *Store) DB() *sql.DB { return s.db }
 
-// WakeChannel is the Postgres notification channel the store sends on when
-// a write made a run due or ended one: one per schema and table prefix.
+// WakeChannel is the Postgres channel the store notifies when a write made a run due or
+// ended one. Each schema and table prefix has its own.
 func (s *Store) WakeChannel() string {
 	if s.base.Schema != "" {
 		return s.base.Schema + "_" + s.base.Prefix + "wake"

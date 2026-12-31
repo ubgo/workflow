@@ -4,12 +4,11 @@ import (
 	"github.com/ubgo/workflow/sqlstore/internal/decl"
 )
 
-// The tables, declared once. Times are BIGINT Unix nanoseconds (UTC by
-// definition), so no engine's date type can shift a due time. Every unique
-// key is a correctness guard, not business validation; the comment on each
-// says what it guarantees.
+// The tables of the store. A time is a BIGINT of Unix nanoseconds, so no date type
+// of an engine can move one. A unique key is there because a rule of the store
+// rests on it, and its comment says which.
 
-// Table stems.
+// The tables by their names without the prefix.
 const (
 	tblRuns       = "runs"
 	tblRecords    = "records"
@@ -28,7 +27,7 @@ const (
 	tblLabels     = "run_labels"
 )
 
-// stems is every stem, for the "{stem}" of a statement (Store.sql).
+// stems is every one of them, for the "{stem}" of a statement (Store.sql).
 var stems = []string{tblRuns, tblRecords, tblMeta, tblFlows, tblNodes, tblLimits, tblRunLimits, tblPauses, tblSchedules,
 	tblBuckets, tblGroups, tblGroupParts, tblGroupEnds, tblGone, tblLabels}
 
@@ -38,9 +37,9 @@ func tables() []decl.Table {
 		pausesTable(), schedulesTable(), bucketsTable(), groupsTable(), groupPartsTable(), groupEndsTable(), goneTable(), labelsTable()}
 }
 
-// metaTable: one row, id 1. On SQLite every change starts by updating it,
-// so a transaction takes the write lock before it reads anything and two
-// never deadlock upgrading a read.
+// metaTable has one row, id 1. On SQLite each change begins with an update of it: the
+// transaction has the write lock before it reads anything, so no two of them wait for
+// each other to turn a read into a write.
 func metaTable() decl.Table {
 	return decl.Table{
 		Stem: tblMeta,
@@ -53,9 +52,9 @@ func metaTable() decl.Table {
 	}
 }
 
-// flowsTable: one row is one flow: its version setting (fleet or set, the
-// current and ramp versions, a revision for compare-and-set), each
-// version's defaults and the log of version changes, both JSON.
+// flowsTable: one row is one flow. It has the flow's version setting (the mode, the
+// current version, the ramp, and a revision that a change must name), the defaults of
+// each version and the log of version changes, both as JSON.
 func flowsTable() decl.Table {
 	return decl.Table{
 		Stem: tblFlows,
@@ -75,8 +74,8 @@ func flowsTable() decl.Table {
 	}
 }
 
-// nodesTable: one row is one worker process serving one flow: when it last
-// claimed or renewed, and the versions it serves (JSON).
+// nodesTable: one row is one worker process that serves one flow: when it was last
+// seen, and the versions it serves, as JSON.
 func nodesTable() decl.Table {
 	return decl.Table{
 		Stem: tblNodes,
@@ -91,28 +90,27 @@ func nodesTable() decl.Table {
 	}
 }
 
-// limitsTable: one row is one limit key: its cap and how many slots runs
-// hold now. Admission and the writes that give slots back change held in
-// their own statements under the row's lock (C4); the cap is data (C8):
-// max_runs 0 runs none, no_limit 1 every run (C13).
+// limitsTable: one row is one limit key, with its cap and how many slots of it runs
+// hold. A write that takes a slot or gives one back changes held under the row's lock.
+// A cap of 0 lets no run in; no_limit 1 lets every run in.
 func limitsTable() decl.Table {
 	return decl.Table{
 		Stem: tblLimits,
 		Type: "Limit",
 		Cols: []decl.Column{
-			// key_hash is sha256 of the key, so a key of any length fits.
+			// key_hash is the sha256 of the key, so a key of any length fits.
 			decl.Col("key_hash", decl.ID),
 			decl.Col("lkey", decl.Text),
 			decl.Col("max_runs", decl.Int),
 			decl.Col("no_limit", decl.Int),
-			// by_code is 1 while the cap is an admission's LimitBy maximum,
-			// not one SetLimit or a MaxOf answer stored: the next admission's
-			// maximum replaces it.
+			// by_code is 1 while the cap is the maximum a flow's LimitBy
+			// declares: the next admission writes its own over it. It is 0 for a
+			// cap that SetLimit stored or a MaxOf answered.
 			decl.Col("by_code", decl.Int),
 			decl.Col("held", decl.Int),
-			// rewake is 1 after a freed slot passed over a waiter another write
-			// held at that moment: the next claim wakes the key again
-			// (finishWakes).
+			// rewake is 1 when a freed slot was not offered to a waiter, since
+			// another write had its row: the next claim offers the key's slots
+			// again (finishWakes).
 			decl.Col("rewake", decl.Int),
 		},
 		Key:     decl.Keys("key_hash"),
@@ -120,10 +118,10 @@ func limitsTable() decl.Table {
 	}
 }
 
-// runLimitsTable: one row is one limit key a run names (LimitBy): its
-// declared maximum, whether its slot is free while the run waits, and
-// whether the run holds a slot of it now, and whether the run is live (not
-// ended), so a key's count never reads the history of its ended runs.
+// runLimitsTable: one row is one limit key that one run names (LimitBy): the cap it
+// declares, whether the run gives its slot back while it waits, and whether it holds a
+// slot now. live is 1 until the run ends, so counting a key's runs never reads those
+// that are over.
 func runLimitsTable() decl.Table {
 	return decl.Table{
 		Stem: tblRunLimits,
@@ -135,16 +133,15 @@ func runLimitsTable() decl.Table {
 			decl.Col("max_runs", decl.Int),
 			decl.Col("release_waiting", decl.Int),
 			decl.Col("held", decl.Int),
-			decl.Col("live", decl.Int), // 1 while the run has not stopped: SkipWhenFull counts only these
+			decl.Col("live", decl.Int), // SkipWhenFull counts only runs with a 1
 		},
 		Key:     decl.Keys("run", "key_hash"),
 		Indexes: []decl.Index{decl.Ix("key_hash", "live", "held")},
 	}
 }
 
-// pausesTable: one row is one paused target, backend.PauseTarget as given:
-// a flow (queue ""), or a queue (flow ""). A pause also sets the paused
-// column of the runs it covers, in the same write.
+// pausesTable: one row is one pause, of a flow (queue is "") or of a queue (flow is "").
+// The same write sets the paused column of the runs it covers.
 func pausesTable() decl.Table {
 	return decl.Table{
 		Stem: tblPauses,
@@ -158,9 +155,9 @@ func pausesTable() decl.Table {
 	}
 }
 
-// schedulesTable: one row is one schedule of a flow: its declaration
-// (JSON), the hash and revision of the code that last wrote it, the next
-// fire time and the last tick.
+// schedulesTable: one row is one schedule of a flow: its definition as JSON, the hash
+// and the revision of the code that wrote it last, when it fires next, and its last
+// tick.
 func schedulesTable() decl.Table {
 	return decl.Table{
 		Stem: tblSchedules,
@@ -181,9 +178,8 @@ func schedulesTable() decl.Table {
 	}
 }
 
-// bucketsTable: one row is one leaky bucket of a rate limit (Buckets): its
-// level and the time it was last drained to. The key is hashed so a key of
-// any length fits the primary key.
+// bucketsTable: one row is the leaky bucket of one rate limit: its level, and the time
+// up to which it has drained. key_hash lets a key of any length be the primary key.
 func bucketsTable() decl.Table {
 	return decl.Table{
 		Stem: tblBuckets,
@@ -198,12 +194,10 @@ func bucketsTable() decl.Table {
 	}
 }
 
-// groupsTable: one row is one Spawn group whose ends are kept apart from the
-// parent (journal.GroupTx, design 6.13), named by the hash of the Spawn
-// record's address: its size, over how many parts its ends are counted, how
-// many of those parts are full, and whether an end closed it. Its lock
-// orders the ends that fill a part, so the one that fills the last part is
-// the one that sends Done.
+// groupsTable: one row is one Spawn group that counts the ends of its children apart
+// from the parent (journal.GroupTx): its size, into how many parts the count is split,
+// how many of those are full, and whether an end closed the group. An end that fills a
+// part locks this row, so exactly one end fills the last part and sends Done.
 func groupsTable() decl.Table {
 	return decl.Table{
 		Stem: tblGroups,
@@ -221,10 +215,10 @@ func groupsTable() decl.Table {
 	}
 }
 
-// groupPartsTable: one row counts the ends of one part of a group, the
-// children whose index modulo the group's parts is part: how many children
-// the part has and how many of them ended. An end locks its own part only,
-// so the ends of a large fan-out do not queue on one row (design 6.13).
+// groupPartsTable: one row is one part of a group: how many children it has, and how
+// many of them ended. A child belongs to the part of its index modulo the number of
+// parts. Its end locks that part alone, so the ends of a large group do not wait for
+// one another on one row.
 func groupPartsTable() decl.Table {
 	return decl.Table{
 		Stem: tblGroupParts,
@@ -240,9 +234,9 @@ func groupPartsTable() decl.Table {
 	}
 }
 
-// groupEndsTable: one row is one child's end in a group kept apart. The key
-// holds one end per index of a group, so an end counted twice is
-// impossible; src is the delivery id of the child's attempt that sent it.
+// groupEndsTable: one row is the end of one child of such a group. The primary key has
+// room for one end per index, so an end never counts twice. src is the delivery id of
+// the attempt that sent it.
 func groupEndsTable() decl.Table {
 	return decl.Table{
 		Stem: tblGroupEnds,
@@ -258,10 +252,9 @@ func groupEndsTable() decl.Table {
 	}
 }
 
-// goneTable: one row is one pruned run that others still point at: children
-// marked to wait for it, and runs it made. Prune tells them in short
-// transactions and deletes the row last, so a prune that is cut off is
-// finished by the next.
+// goneTable: one row is one pruned run that other runs still name: its children that
+// wait to be pruned, and the runs it made. Prune tells them in short transactions and
+// deletes the row last, so the next prune finishes what one cut off has begun.
 func goneTable() decl.Table {
 	return decl.Table{
 		Stem: tblGone,

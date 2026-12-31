@@ -10,28 +10,34 @@ import (
 	"github.com/ubgo/workflow/clock"
 )
 
-// clockResync is how long a reading of the database's clock is trusted:
-// between two reads it advances on this process's monotonic clock, which
-// drifts by parts per million.
+// Lease ends and due times are the database's: the processes that share it may have
+// clocks that differ.
+//
+//  1. A time that is stored, or compared in a statement, is read from the database in
+//     the same transaction (sqlTx.now).
+//  2. The journal's clock and the question whether a run is due at the commit take no
+//     statement: they use an estimate, the last reading plus the time since.
+//  3. The estimate has two ends, since a reading was taken somewhere in its round trip:
+//     now is the earliest the database's time can be, latest the latest.
+//  4. A reading older than clockResync is taken again before a write (syncClock).
+
+// clockResync is how long a reading is trusted. In between it moves on this process's
+// monotonic clock, which is off by some millionths.
 const clockResync = time.Minute
 
-// dbClock is the database server's clock. Now reads it in one statement;
-// now (the journal's clock, which takes no ctx) is the last reading plus
-// the monotonic time since, read again before a write when it is older
-// than clockResync. Lease ends and due times are never compared on it:
-// statements compare them against the database's clock itself (C2).
+// dbClock is the estimate of the database's time.
 type dbClock struct {
 	db    *sql.DB
-	query string
+	query string      // reads the time, in Unix microseconds
 	fixed clock.Clock // WithClock: read in place of the database
 
 	mu   sync.Mutex
-	base time.Time     // the database's time at the midpoint of the last read, less the margin
-	at   time.Time     // the local time then, with its monotonic reading
-	half time.Duration // half the last read's round trip
+	base time.Time     // the last reading, set back to the earliest it can mean
+	at   time.Time     // this process's time in the middle of that reading's round trip
+	half time.Duration // half of that round trip
 }
 
-// read reads the database's clock once.
+// read reads the database's time with q.
 func (c *dbClock) read(ctx context.Context, q rowReader) (time.Time, error) {
 	var us int64
 	if err := q.QueryRowContext(ctx, c.query).Scan(&us); err != nil {
@@ -40,9 +46,8 @@ func (c *dbClock) read(ctx context.Context, q rowReader) (time.Time, error) {
 	return time.UnixMicro(us).UTC(), nil
 }
 
-// Now is the backend's clock (backend.Backend.Now): the database's, read in
-// one statement. An error is a store error; the caller never falls back to
-// its own clock (M11).
+// Now is the database's time (backend.Backend). An error is one of the database: a caller
+// must not go on with its own clock.
 func (s *Store) Now(ctx context.Context) (time.Time, error) {
 	if s.clock.fixed != nil {
 		return s.clock.fixed.Now().UTC(), nil
@@ -50,7 +55,7 @@ func (s *Store) Now(ctx context.Context) (time.Time, error) {
 	return s.readClock(ctx, laneWork)
 }
 
-// readClock reads the database's clock through the gate, in lane l.
+// readClock takes a reading through the gate, in lane l, and keeps it.
 func (s *Store) readClock(ctx context.Context, l lane) (t time.Time, err error) {
 	err = s.single(ctx, l, func(ctx context.Context, q pooled) error {
 		t, err = s.readClockOn(ctx, q)
@@ -59,11 +64,12 @@ func (s *Store) readClock(ctx context.Context, l lane) (t time.Time, err error) 
 	return t, err
 }
 
-// rowReader is a pool or a transaction.
+// rowReader is a pool, a connection or a transaction.
 type rowReader interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
+// readClockOn takes a reading with q and keeps it.
 func (s *Store) readClockOn(ctx context.Context, q rowReader) (time.Time, error) {
 	sent := time.Now()
 	t, err := s.clock.read(ctx, q)
@@ -73,8 +79,7 @@ func (s *Store) readClockOn(ctx context.Context, q rowReader) (time.Time, error)
 	return t, err
 }
 
-// syncClock reads the database's clock, in lane l, when the last reading is
-// stale.
+// syncClock takes a reading, in lane l, when the last one is too old.
 func (s *Store) syncClock(ctx context.Context, l lane) error {
 	if s.clock.fresh() {
 		return nil
@@ -83,7 +88,7 @@ func (s *Store) syncClock(ctx context.Context, l lane) error {
 	return err
 }
 
-// syncClockOn is syncClock on the caller's own transaction.
+// syncClockOn is syncClock on the caller's transaction.
 func (s *Store) syncClockOn(ctx context.Context, tx *sql.Tx) error {
 	if s.clock.fresh() {
 		return nil
@@ -92,7 +97,7 @@ func (s *Store) syncClockOn(ctx context.Context, tx *sql.Tx) error {
 	return err
 }
 
-// fresh reports whether the last reading is still trusted.
+// fresh reports whether the last reading is young enough.
 func (c *dbClock) fresh() bool {
 	if c.fixed != nil {
 		return true
@@ -102,24 +107,21 @@ func (c *dbClock) fresh() bool {
 	return !c.at.IsZero() && time.Since(c.at) < clockResync
 }
 
-// record keeps a reading taken half a round trip after sent.
+// record keeps a reading that was asked for at sent and took twice half.
 func (c *dbClock) record(t, sent time.Time, half time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.base, c.at, c.half = t.Add(-half-clockMargin), sent.Add(half), half
 }
 
-// clockMargin keeps the estimate behind the database: a reading may have
-// been taken anywhere in its round trip, so the estimate starts half a
-// round trip and a millisecond back, and then runs a thousandth slower
-// than the local clock (more than NTP ever slews it). A run created due
-// now is then due at once for the next claim, which reads the database's
-// own time; the estimate never runs ahead of it.
+// clockMargin is taken off a reading, with half its round trip, to make sure that now is
+// not ahead of the database. A run created due now is then due for the next claim, which
+// reads the database's own time.
 const clockMargin = time.Millisecond
 
-// now is the database's time from the last reading. Before any reading it
-// is the local clock: the store reads the database before its first write
-// (syncClock), so a write never sees that.
+// now is the earliest the database's time can be. It runs a thousandth slower than this
+// process's clock, more than a clock is ever adjusted by. Before the first reading it is
+// that clock; no write sees this, since syncClock comes first.
 func (c *dbClock) now() time.Time {
 	if c.fixed != nil {
 		return c.fixed.Now().UTC()
@@ -133,13 +135,9 @@ func (c *dbClock) now() time.Time {
 	return c.base.Add(e - e/1000)
 }
 
-// latest is the latest the database's time can be now: the last reading
-// plus half its round trip, the margin and the time since, run a thousandth
-// faster. now is the earliest. A write judges "due now" on latest, so a run
-// due at a time just read from the database (Backend.Now) counts as due and
-// its notification is sent; judged on now, a write within a millisecond of
-// the reading found it a little in the future and sent none, and the worker
-// waited for its poll. A notification too many costs one empty claim.
+// latest is the latest the database's time can be; it runs a thousandth faster. A write
+// asks it whether to notify: a run due at a time just read from the database must count as
+// due, or a worker waits for its poll. A notification too many costs one empty claim.
 func (c *dbClock) latest() time.Time {
 	if c.fixed != nil {
 		return c.fixed.Now().UTC()
@@ -153,14 +151,12 @@ func (c *dbClock) latest() time.Time {
 	return c.base.Add(2*(c.half+clockMargin) + e + e/1000)
 }
 
-// dueBy reports whether a run claimable from at (Unix nanoseconds) may be
-// claimable now, judged on latest: the write that made it so notifies.
+// dueBy reports whether a run that a claim may take from at on (Unix nanoseconds) may be
+// due by now, so that the write notifies.
 func (c *dbClock) dueBy(at int64) bool { return at <= nanos(c.latest()) }
 
-// now is the database's time for this transaction, read at its first
-// call and kept for the rest of it: the one source of every time the store
-// writes (a signal's arrival, a cancel, a resume, a lease end, a pause, a
-// node's last claim, a start's creation; design 6.5, C2).
+// now is the database's time for this transaction, read at the first call and kept to its
+// end. Every time the store writes comes from here;
 // TestStoredTimesComeFromTheTransaction fails on any other source.
 func (x *sqlTx) now() (time.Time, error) {
 	if x.at.IsZero() {
@@ -173,12 +169,10 @@ func (x *sqlTx) now() (time.Time, error) {
 	return x.at, nil
 }
 
-// txNow is the database's time read inside a transaction, for the writes
-// that set a lease's end or compare due times against it (C2): the claim
-// and the renewal.
+// txNow is the database's time, read in tx. Use sqlTx.now where there is a sqlTx.
 func (s *Store) txNow(ctx context.Context, tx *sql.Tx) (time.Time, error) { return s.timeOn(ctx, tx) }
 
-// timeOn is the database's time read with q.
+// timeOn is the database's time read with q, or WithClock's.
 func (s *Store) timeOn(ctx context.Context, q rowReader) (time.Time, error) {
 	if s.clock.fixed != nil {
 		return s.clock.fixed.Now().UTC(), nil

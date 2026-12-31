@@ -8,10 +8,9 @@ import (
 	"github.com/ubgo/workflow/sqlstore/internal/dbx"
 )
 
-// sql writes a statement for the store's engine: "{runs}" and the like become
-// the table's name, and every "?" becomes "$n" on Postgres. Statements are fixed
-// text, never a value, so neither appears inside a literal. A statement written
-// twice through here is the same statement.
+// sql writes a statement for the store's engine: "{runs}" becomes the name of that table,
+// and "?" becomes "$n" on Postgres. Values are always arguments, so neither stands inside
+// a literal. A statement that went through here before comes out the same.
 func (s *Store) sql(q string) string { return s.base.SQL(q) }
 
 // exec runs a statement of the transaction and returns how many rows it changed.
@@ -28,8 +27,8 @@ func (x *sqlTx) queryRow(q string, args ...any) *sql.Row {
 	return x.tx.QueryRowContext(x.ctx, x.s.sql(q), args...)
 }
 
-// queryRows runs a query of the transaction that reads many rows. The caller closes
-// them; queryAll does it all.
+// queryRows runs a query of the transaction that reads many rows. The caller closes them;
+// queryAll does that too.
 func (x *sqlTx) queryRows(q string, args ...any) (*sql.Rows, error) {
 	return x.tx.QueryContext(x.ctx, x.s.sql(q), args...)
 }
@@ -61,13 +60,11 @@ func scanOne[T any](sc scanner) (v T, err error) {
 	return v, err
 }
 
-// name is the table of stem as a statement writes it: prefixed, and
-// schema-qualified under WithSchema.
+// name is the table of stem as a statement writes it, with the prefix and the schema.
 func (s *Store) name(stem string) string { return s.base.Name(stem) }
 
-// forUpdate is the row lock a read for change takes: FOR UPDATE on
-// Postgres; nothing on SQLite, where the transaction already holds the
-// database's write lock (lockWrite).
+// forUpdate is the lock of a read for change on Postgres. It is empty on SQLite, where the
+// transaction has the write lock of the whole file already (lockWrite).
 func (s *Store) forUpdate() string {
 	if s.pg() {
 		return " FOR UPDATE"
@@ -75,8 +72,8 @@ func (s *Store) forUpdate() string {
 	return ""
 }
 
-// skipLocked is the lock of a read that takes rows no other write holds and
-// passes over the rest: FOR UPDATE SKIP LOCKED on Postgres, nothing on SQLite.
+// skipLocked is the lock of a read that takes the rows no other write holds and passes over
+// the rest. It is empty on SQLite.
 func (s *Store) skipLocked() string { return s.base.SkipLocked() }
 
 // pooled is the pool, or one connection of it.
@@ -85,10 +82,9 @@ type pooled interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
-// single runs one statement on the pool through the gate, in lane l, with the
-// ctx it hands to fn. On SQLite only writes wait at the gate, and none of them
-// is a single statement; the wait for a connection ends with the caller's ctx
-// there, the statement does not (whole).
+// single runs one statement through the gate, in lane l, with the ctx it hands to fn. On
+// SQLite only writes wait at the gate, and none is a single statement: ctx ends the wait
+// for a connection there, not the statement (whole).
 func (s *Store) single(ctx context.Context, l lane, fn func(ctx context.Context, q pooled) error) error {
 	if !s.pg() {
 		conn, err := s.db.Conn(ctx)
@@ -105,8 +101,7 @@ func (s *Store) single(ctx context.Context, l lane, fn func(ctx context.Context,
 	return fn(ctx, s.db)
 }
 
-// query runs a read of many rows on the pool through the gate; scan reads one
-// row.
+// query runs a read of many rows through the gate; scan reads one row.
 func (s *Store) query(ctx context.Context, q string, args []any, scan func(*sql.Rows) error) error {
 	return s.single(ctx, laneWork, func(ctx context.Context, p pooled) error {
 		rows, err := p.QueryContext(ctx, s.sql(q), args...)
@@ -128,13 +123,13 @@ func (x *sqlTx) strings(q string, args ...any) ([]string, error) {
 	return queryAll(x, scanOne[string], q, args...)
 }
 
-// nanos is t as stored: Unix nanoseconds, 0 for the zero time.
+// nanos is t as a column holds it: Unix nanoseconds, 0 for the zero time.
 func nanos(t time.Time) int64 { return dbx.Nanos(t) }
 
 // fromNanos is the inverse of nanos.
 func fromNanos(n int64) time.Time { return dbx.FromNanos(n) }
 
-// boolInt is b as a 0 or 1 column.
+// boolInt is b as a column holds it: 1 or 0.
 func boolInt(b bool) int64 { return dbx.BoolInt(b) }
 
 // orNull is v, or NULL for its zero value.
