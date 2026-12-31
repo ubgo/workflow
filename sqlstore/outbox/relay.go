@@ -56,8 +56,8 @@ func WithBatchSize(n int) RelayOption {
 	}
 }
 
-// WithLease sets how long a claimed batch stays claimed. It must exceed the
-// start timeout: NewRelay refuses otherwise. Values of zero or less are
+// WithLease sets how long a claimed batch stays claimed. It must exceed twice
+// the start timeout (a start, and the question for its run): NewRelay refuses otherwise. Values of zero or less are
 // ignored.
 func WithLease(d time.Duration) RelayOption {
 	return func(r *Relay) {
@@ -177,8 +177,8 @@ func (o *Outbox) NewRelay(host workflow.Host, routes []Route, opts ...RelayOptio
 	for _, opt := range opts {
 		opt(r)
 	}
-	if r.lease <= r.timeout {
-		return nil, fmt.Errorf("%w: the relay lease (%s) must exceed the start timeout (%s)", ErrInvalid, r.lease, r.timeout)
+	if r.lease <= 2*r.timeout {
+		return nil, fmt.Errorf("%w: the relay lease (%s) must exceed twice the start timeout (%s)", ErrInvalid, r.lease, r.timeout)
 	}
 	return r, nil
 }

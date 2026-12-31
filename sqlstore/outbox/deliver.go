@@ -109,7 +109,7 @@ func (r *Relay) start(ctx context.Context, e *entry) (dropped, err error) {
 
 // deliver starts each claimed entry in order and returns how many are done
 // (started, found started, or dropped). It stops early, releasing the rest of the batch, when ctx ends or
-// when the lease could run out during the next start.
+// when the lease could run out during the next start and the question for its run.
 //
 // leaseEnd is the batch's lease end on the relay's own clock, counted from
 // before the claim read the time: the relay fences itself by it, a
@@ -118,7 +118,7 @@ func (r *Relay) deliver(ctx context.Context, batch []*entry, token string, lease
 	o := r.o
 	sent := 0
 	for i, e := range batch {
-		if ctx.Err() != nil || o.clk.Now().Add(r.timeout).After(leaseEnd) {
+		if ctx.Err() != nil || o.clk.Now().Add(2*r.timeout).After(leaseEnd) {
 			return sent, r.release(ctx, batch[i:], token)
 		}
 		dropped, err := r.start(ctx, e)

@@ -42,7 +42,7 @@ func TestWriteOptions(t *testing.T) {
 			t.Fatal(err)
 		}
 		// A lease that may end while a start still runs lets two relays start one entry.
-		if _, err := ob.NewRelay(r.eng, []outbox.Route{outbox.Target(ship)}, outbox.WithLease(time.Second), outbox.WithStartTimeout(time.Second)); !errors.Is(err, outbox.ErrInvalid) {
+		if _, err := ob.NewRelay(r.eng, []outbox.Route{outbox.Target(ship)}, outbox.WithLease(2*time.Second), outbox.WithStartTimeout(time.Second)); !errors.Is(err, outbox.ErrInvalid) {
 			t.Fatalf("a lease no longer than the start's timeout: %v, want ErrInvalid", err)
 		}
 		if n, err := relay.Flush(r.ctx); err != nil || n != 1 {
