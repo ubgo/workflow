@@ -108,6 +108,75 @@ func TestARefusedChargeOfAnotherAmountIsNoPlainNo(t *testing.T) {
 	}
 }
 
+// The first child took 10. After a reset the child of the 20 charges a fee, and is refused
+// after that: the error names the fee and the 10, each once, however often it is reset.
+func TestAChildThatLeftSomethingDoesNotHideTheOneBeforeIt(t *testing.T) {
+	const did = "an earlier attempt did it with another input"
+	const may = "an earlier attempt started it with another input, and work of that run stands or may"
+	for name, c := range map[string]struct {
+		first error // what the 10 got
+		next  bool  // the reset names the call in NextKey
+		says  string
+	}{
+		"the first was taken":     {says: did},
+		"the first got no answer": {first: errLost, says: may},
+		"the first was refused":   {first: errNo},
+		"a person gave a new key": {next: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			st, amount := journal.NewMemoryJournal(), "10"
+			var heard error
+			bank := keyedAct("bank", func(ctx context.Context, amount string) (string, error) {
+				_ = callKey(ctx)
+				switch amount {
+				case "20":
+					return "", errNo
+				case "10":
+					return "charged", c.first
+				}
+				return "charged", nil
+			})
+			once := workflow.Retry(workflow.RetryPolicy{Attempts: 1})
+			child := workflow.Define("pay", func(ctx workflow.Ctx, amount string) (string, error) {
+				if amount == "20" {
+					if _, err := workflow.Do(ctx, "fee", bank, "1", once); err != nil {
+						return "", err
+					}
+				}
+				return workflow.Do(ctx, "bank", bank, amount, once)
+			})
+			fl := workflow.Define("order", func(ctx workflow.Ctx, _ string) (string, error) {
+				if _, heard = workflow.Call(ctx, "charge", child, amount); heard != nil {
+					return "", heard
+				}
+				return "", errors.New("the parcel is lost")
+			})
+			run := func(more ...workflow.InlineOption) {
+				if _, err := workflow.RunInline(bg, fl, "o", append(more, workflow.Store(st), workflow.RunIDOf("r"))...); err == nil {
+					t.Fatal("setting: each attempt fails")
+				}
+			}
+			run()
+			amount = "20"
+			again := []workflow.InlineOption{workflow.ResetFrom("charge#0")}
+			if c.next {
+				again = append(again, workflow.NextKey("charge#0"))
+			}
+			for range 3 {
+				run(again...)
+				again = again[:1]
+				if heard == nil || workflow.IsPermanent(heard) || strings.Count(heard.Error(), "not given back: fee#0") != 1 {
+					t.Fatalf("the fee stands, and the flow hears: %v", heard)
+				}
+				told := strings.Count(heard.Error(), "an earlier attempt")
+				if c.says == "" && told != 0 || c.says != "" && (told != 1 || !strings.Contains(heard.Error(), c.says)) {
+					t.Errorf("the flow hears %q, want %q in it once", heard, c.says)
+				}
+			}
+		})
+	}
+}
+
 // Attempt 1 charges 5 and then 10. In attempt 2 the first call asks for 10, and the second,
 // at the place of the 10, asks for 20 and is refused. When the first call sent the key of
 // the 10 it speaks for them, and the no is a plain one. When it only looked, it says

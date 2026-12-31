@@ -439,7 +439,8 @@ func (t *ErrorCodes) save(err error) *journal.SavedError {
 // reports. "partial": the last answer was such an error, and it does not speak for all
 // that was done. Of a Call: other work of the child stands, or may, and was not given
 // back. The text names it, unless the child's last error was "partial" already: then
-// look at the child's run. Of another call: an earlier try, or an attempt before a
+// look at the child's run. It also says when a child that an attempt before a reset called
+// in this place did something, or may have. Of another call: an earlier try, or an attempt before a
 // reset, did the work, or may have.
 type CallError struct {
 	Message  string // the text of the last try's error, as it was saved

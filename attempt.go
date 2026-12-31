@@ -263,7 +263,7 @@ func (p *pass) besideOlderWork(r journal.Record, no *journal.SavedError) *journa
 }
 
 // olderWork says what an earlier attempt did, or may have, in the place of call r, which
-// ended on a definite no; "" when nothing stands beside that no. Only a no under the key
+// ended on a definite no, or whose child ended partial; "" when nothing stands beside that. Only a no under the key
 // that the attempt sent, with its action, settles what got no answer then: a request that
 // went out with no key is settled by none. The same call with another input is another
 // request, and a no to it says nothing of the first. With NextKey a person has chosen that,

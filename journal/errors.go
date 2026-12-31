@@ -71,6 +71,9 @@ const CodePartial = "partial"
 // hasCode reports whether the codes, joined with "+", have this one.
 func hasCode(codes, code string) bool { return slices.Contains(strings.Split(codes, "+"), code) }
 
+// IsPartialCode reports whether the codes, joined with "+", have CodePartial.
+func IsPartialCode(codes string) bool { return hasCode(codes, CodePartial) }
+
 // AsPartial are the codes, joined with "+", with CodePartial in the place of
 // "permanent". Codes without that one stay as they are.
 func AsPartial(codes string) string {

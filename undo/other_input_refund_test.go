@@ -123,6 +123,75 @@ func TestARefundAfterARefusedChargeOfAnotherAmountMayBeOfTheOlderOne(t *testing.
 	}
 }
 
+// Attempt 1 pays 10 in a child. After a reset the child of the 20 takes a fee and is refused
+// after that. Its error names the fee and the 10, so a refund that is linked to that call may
+// be of either: undo asks a person about the 10, and does not give them back once more. It
+// gives them back when the flow refunded nothing, or was told of the fee alone.
+func TestARefundOfAChildThatLeftSomethingMayBeOfTheOneBeforeIt(t *testing.T) {
+	const refundsIt, leavesIt, newKey = "the flow refunds", "the flow does not refund", "NextKey, and the flow refunds"
+	for name, want := range map[string]struct {
+		asks bool
+		back int
+	}{refundsIt: {asks: true}, leavesIt: {back: 2}, newKey: {back: 1}} {
+		t.Run(name, func(t *testing.T) {
+			ctx, store, b, amount := context.Background(), newStore(), &book{}, "10"
+			charge := act{name: "charge", keyed: true, book: b, fail: func(amount string) error {
+				if amount == "20" {
+					return workflow.Permanent(errors.New("declined"))
+				}
+				return nil
+			}}
+			pay := workflow.Define("pay", func(ctx workflow.Ctx, amount string) (string, error) {
+				if amount == "20" {
+					if _, err := workflow.Do(ctx, "fee", sendsKey{charge}, "1"); err != nil {
+						return "", err
+					}
+				}
+				return workflow.Do(ctx, "card", sendsKey{charge}, amount)
+			})
+			fl := workflow.Define("order", func(ctx workflow.Ctx, _ string) (string, error) {
+				_, err := workflow.Call(ctx, "charge", pay, amount)
+				if err == nil {
+					return "", workflow.Permanent(errors.New("no courier"))
+				}
+				if told := strings.Contains(err.Error(), "with another input"); told != (name != newKey) {
+					t.Errorf("setting: the flow hears of the older charge: %v: %v", told, err)
+				}
+				if refused, _ := workflow.LastCall(ctx); name != leavesIt {
+					if _, rerr := workflow.Do(workflow.Compensating(ctx, refused), "refund", act{name: "refund", keyed: true}, "all"); rerr != nil {
+						return "", errors.Join(err, rerr)
+					}
+				}
+				return "", err
+			})
+			opts := []workflow.InlineOption{workflow.Store(store), workflow.RunIDOf("o")}
+			if _, err := workflow.RunInline(ctx, fl, "o1", opts...); err == nil {
+				t.Fatal("setting: attempt 1 fails")
+			}
+			amount = "20"
+			opts = append(opts, workflow.ResetFrom("charge#0"))
+			if name == newKey {
+				opts = append(opts, workflow.NextKey("charge#0"))
+			}
+			if _, err := workflow.RunInline(ctx, fl, "o1", opts...); err == nil {
+				t.Fatal("setting: attempt 2 fails")
+			}
+
+			res, err := undo.Run(ctx, store, "o", actions(t, charge))
+			var nc *undo.NotCoveredError
+			if asks := errors.As(err, &nc); asks != want.asks || !asks && err != nil {
+				t.Fatalf("undo asks a person: %v, want %v: %v", asks, want.asks, err)
+			}
+			if got := b.list(); len(got) != want.back {
+				t.Errorf("undo gave back %v, want %d: %v", got, want.back, res.Undone)
+			}
+			if want.asks && !slices.ContainsFunc(nc.Keys, func(k string) bool { return strings.HasPrefix(k, "a1/charge#0") }) {
+				t.Errorf("undo asks about %v, want the charge of attempt 1", nc.Keys)
+			}
+		})
+	}
+}
+
 // A parcel charges 10. After a reset it asks for 20 and is refused, and then for the 10 again
 // under their key. The order gives the parcel back. The last attempt of the parcel holds the
 // very charge, so the refund is of that one, and undo asks nobody about the call before it.

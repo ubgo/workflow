@@ -284,10 +284,10 @@ func (x Stretch) isToldBy(r, e Record, s Stretch) bool {
 }
 
 // isRefused reports whether the call ended on a no whose error names what older attempts
-// did in its place: a definite one, or that of a child that says nothing of it is left,
-// whichever of its calls or its own body said no.
+// did in its place: a definite one, or that of a child, whichever of its calls or its own
+// body said no, and whether or not other work of it is left.
 func (r Record) isRefused() bool {
-	return r.Status == StatusFailed && (r.Definite || r.NothingLeft && r.Err != nil && hasCode(r.Err.Code, CodePartial))
+	return r.Status == StatusFailed && (r.Definite || r.Err != nil && r.Err.End != nil && IsPartialCode(r.Err.Code))
 }
 
 // triesBefore counts the attempts before that of call r, in stretch x, or of its body,
