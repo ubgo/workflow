@@ -159,6 +159,15 @@ func claimHolds(t *testing.T, h Harness) {
 	if len(cs) != 1 || cs[0].Row.ID != id {
 		t.Fatalf("a worker holding seal:s1 took %v, want %s", ids(cs), id)
 	}
+	// a scheme that is none of the two names no key; its worker finds out
+	for _, scheme := range []string{"md5", "hmac-sha512/k1"} {
+		nr := newRun("other", "")
+		nr.KeyHash = scheme
+		id := f.create(nr)[0]
+		if cs := f.claim("n1", 1, "other"); len(cs) != 1 || cs[0].Row.ID != id {
+			t.Fatalf("of a run keyed under %s a worker took %v, want %s", scheme, ids(cs), id)
+		}
+	}
 }
 
 // queued creates a run of flow in queue q.

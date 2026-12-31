@@ -165,12 +165,7 @@ func (b *Backend) runnable(st *journal.RunState, now time.Time) bool {
 // holds reports whether a worker holding these values can work on the run:
 // its key hash scheme and every key it was given back for.
 func holds(have []string, st *journal.RunState) bool {
-	if scheme := st.KeyHash; scheme != "" && scheme != "sha256" {
-		if !slices.Contains(have, "hash:"+scheme[len("hmac-sha256/"):]) {
-			return false
-		}
-	}
-	for _, n := range st.NeedsKey {
+	for _, n := range needsOf(st) {
 		if !slices.Contains(have, n) {
 			return false
 		}
