@@ -15,14 +15,14 @@ import (
 
 // lackedRanks is how many priorities of one flow, in one queue and with one needs
 // value, Lacked looks at, the highest first. Most apps have a few, but one may take
-// a time or an amount for it: then each run has a rank of its own, those of ended
-// runs count too, and each costs two statements or more.
+// a time or an amount for it: then each run that is due, delayed or running has a rank
+// of its own, and each costs two statements or more.
 const lackedRanks = 200
 
 // Lacked implements backend.NeedLister: the due runs that need something the
 // caller does not have, by flow and need. It walks the claim index as a claim
 // does and passes over the needs the caller has. Of every other part
-// it reads the first entry, however many runs the part has, due or ended. It
+// it reads the first entry, however many runs the part has. It
 // takes no lock.
 //
 // Its answer is partial when a flow has more than 200 priorities in one queue and with
@@ -86,12 +86,12 @@ func (w *lackedWalk) goOn() error {
 // walk looks at each queue and needs value whose runs need something the caller
 // lacks.
 func (w *lackedWalk) walk(x *sqlTx) error {
-	queues, err := x.distinct("queue", "", nil)
+	queues, err := x.distinct("queue", claimable, nil)
 	if err != nil {
 		return err
 	}
 	for _, queue := range queues {
-		needs, err := x.distinct("needs", "queue = ?", []any{queue})
+		needs, err := x.distinct("needs", claimable+" AND queue = ?", []any{queue})
 		if err != nil {
 			return err
 		}
@@ -115,7 +115,7 @@ func (w *lackedWalk) walk(x *sqlTx) error {
 func (w *lackedWalk) eachFlow(x *sqlTx, queue, needs string, lacks []string) (err error) {
 	flows := slices.Compact(slices.Sorted(slices.Values(w.q.Flows)))
 	if len(flows) == 0 {
-		if flows, err = x.distinct("flow", "queue = ? AND needs = ?", []any{queue, needs}); err != nil {
+		if flows, err = x.distinct("flow", claimable+" AND queue = ? AND needs = ?", []any{queue, needs}); err != nil {
 			return err
 		}
 	}
@@ -123,7 +123,7 @@ func (w *lackedWalk) eachFlow(x *sqlTx, queue, needs string, lacks []string) (er
 		if err := w.goOn(); err != nil {
 			return err
 		}
-		ranks, err := distinctOf[int64](x, "rank", "queue = ? AND needs = ? AND flow = ?", []any{queue, needs, f}, lackedRanks+1)
+		ranks, err := distinctOf[int64](x, "rank", claimable+" AND queue = ? AND needs = ? AND flow = ?", []any{queue, needs, f}, lackedRanks+1)
 		if err != nil {
 			return err
 		}
@@ -151,7 +151,7 @@ func (w *lackedWalk) eachFlow(x *sqlTx, queue, needs string, lacks []string) (er
 // firstDue is the run of a part, of any pin, that is due longest, when that is
 // since before or longer.
 func (x *sqlTx) firstDue(p claimPart, before time.Time) (first candidate, ok bool, err error) {
-	pins, err := x.distinctInt("pin", "queue = ? AND needs = ? AND flow = ? AND rank = ?", []any{p.queue, p.needs, p.flow.name, p.rank})
+	pins, err := x.distinctInt("pin", claimable+" AND queue = ? AND needs = ? AND flow = ? AND rank = ?", []any{p.queue, p.needs, p.flow.name, p.rank})
 	if err != nil {
 		return candidate{}, false, err
 	}

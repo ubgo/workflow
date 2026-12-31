@@ -38,7 +38,7 @@ CREATE UNIQUE INDEX "flow_runs_key_hash_key" ON "flow_runs" ("key_hash");
 
 CREATE INDEX "flowrun_key_ref_created_at_id" ON "flow_runs" ("key_ref", "created_at", "id");
 
-CREATE INDEX "flowrun_queue_needs_flow_rank_pin_claim_at_id" ON "flow_runs" ("queue", "needs", "flow", "rank", "pin", "claim_at", "id");
+CREATE INDEX "flowrun_queue_needs_flow_rank_pin_claim_at_id" ON "flow_runs" ("queue", "needs", "flow", "rank", "pin", "claim_at", "id") WHERE "claim_at" IS NOT NULL;
 
 CREATE INDEX "flowrun_status_flow_pin_id" ON "flow_runs" ("status", "flow", "pin", "id");
 

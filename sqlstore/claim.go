@@ -17,10 +17,12 @@ import (
 // A claim costs the same whatever the table's size.
 //
 //  1. A claim reads one index: queue, needs, flow, rank, pin, claim_at. claim_at is
-//     NULL for a run that is paused, waits for a slot or has no time of its own
-//     (claimtime.go), so none of them is read.
+//     NULL for a run that has ended, is paused, waits for a slot or has no time of its
+//     own (claimtime.go), and the index leaves those out: they cost a claim nothing.
 //  2. It walks the index a part at a time: the queues, needs values, flows and ranks
-//     it serves, one probe for each. What this worker does not serve is never read.
+//     it serves, one probe for each. What this worker does not serve is never read, nor
+//     are the ranks after enough runs were found. A flow with a rank for each run costs
+//     more: a claim that finds little asks for each rank of a delayed or running run.
 //  3. In each part it reads the due runs of the pins a body here runs, one range
 //     each, never more than it could take. Running, delayed and ended runs lie
 //     outside those ranges.

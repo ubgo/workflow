@@ -116,7 +116,9 @@ func KeepKey() StartOption { return setStart(func(r *StartRequest) { r.KeepKey =
 // At delays the start until t.
 func At(t time.Time) StartOption { return setStart(func(r *StartRequest) { r.At = t }) }
 
-// Priority orders due runs within a queue, higher first.
+// Priority orders due runs within a queue, higher first. A few values are meant, such as
+// low, normal and urgent. With a value of its own for each run, such as an amount or a
+// time, a claim on a SQL database asks for each value that a live run has.
 func Priority(p int) StartOption { return setStart(func(r *StartRequest) { r.Priority = p }) }
 
 // Labels are kept on the run for search, and read by interceptors. A name has at most

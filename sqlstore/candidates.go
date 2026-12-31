@@ -59,7 +59,7 @@ func (x *sqlTx) eachPart(req backend.ClaimRequest, fn func(claimPart) (stop bool
 	queues := slices.Clone(req.Queues)
 	if len(queues) == 0 { // it names none: it serves all
 		var err error
-		if queues, err = x.distinct("queue", "", nil); err != nil {
+		if queues, err = x.distinct("queue", claimable, nil); err != nil {
 			return err
 		}
 	}
@@ -67,7 +67,7 @@ func (x *sqlTx) eachPart(req backend.ClaimRequest, fn func(claimPart) (stop bool
 	queues = slices.Compact(queues)
 	flows := servedFlows(req)
 	for _, q := range queues {
-		needs, err := x.distinct("needs", "queue = ?", []any{q})
+		needs, err := x.distinct("needs", claimable+" AND queue = ?", []any{q})
 		if err != nil {
 			return err
 		}
@@ -87,18 +87,35 @@ func (x *sqlTx) eachPart(req backend.ClaimRequest, fn func(claimPart) (stop bool
 
 // eachRank is eachPart for the ranks of p's flow in p's queue.
 func (x *sqlTx) eachRank(p claimPart, fn func(claimPart) (stop bool, err error)) error {
-	ranks, err := x.distinctInt("rank", "queue = ? AND needs = ? AND flow = ?", []any{p.queue, p.needs, p.flow.name})
-	if err != nil {
-		return err
-	}
-	for _, r := range ranks {
-		p.rank = r
-		if stop, err := fn(p); err != nil || stop {
+	cond, args := claimable+" AND queue = ? AND needs = ? AND flow = ?", []any{p.queue, p.needs, p.flow.name}
+	for {
+		ranks, err := distinctOf[int64](x, "rank", cond, args, ranksRead)
+		if err != nil {
 			return err
 		}
+		for _, p.rank = range ranks {
+			if stop, err := fn(p); err != nil || stop {
+				return err
+			}
+		}
+		if len(ranks) < ranksRead {
+			return nil
+		}
+		if len(args) == 3 {
+			cond, args = cond+" AND rank > ?", append(args, 0)
+		}
+		args[3] = p.rank
 	}
-	return nil
 }
+
+// ranksRead is how many priorities of a flow eachRank lists in one statement: more
+// than most apps use, and few enough that a claim that stops early did not list many.
+const ranksRead = 16
+
+// claimable is the condition of the claim index: the runs that are due now or at some
+// time. It has no others, so a statement without the condition cannot use it, and an
+// ended run costs a claim nothing, whatever queue, needs value or priority it had.
+const claimable = "claim_at IS NOT NULL"
 
 // dueIn reads the first n due runs of one pin of a part.
 func (x *sqlTx) dueIn(p claimPart, pin int64, now time.Time, n int) ([]candidate, error) {
@@ -184,7 +201,7 @@ type servedFlow struct {
 // pin, and the pins present in each upgrade range, one probe each. Due runs of a
 // version this worker does not serve are never read, however many there are.
 func (x *sqlTx) servedPins(p claimPart) ([]int64, error) {
-	const cond = "queue = ? AND needs = ? AND flow = ? AND rank = ? AND pin >= ? AND pin < ?"
+	const cond = claimable + " AND queue = ? AND needs = ? AND flow = ? AND rank = ? AND pin >= ? AND pin < ?"
 	pins := slices.Clone(p.flow.exact)
 	for _, r := range p.flow.ranges {
 		in, err := x.distinctInt("pin", cond, []any{p.queue, p.needs, p.flow.name, p.rank, r[0], r[1]})

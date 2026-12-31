@@ -182,9 +182,9 @@ func runIndexes() []decl.Index {
 		// The claim: for a queue, a needs value and a flow, the runs it may
 		// take, by priority, pin and due time. It looks up the values it
 		// serves one by one and reads one range for each, so rows that are not
-		// due (leased, delayed, ended), or of a flow it does not serve, are
-		// never read.
-		decl.Ix("queue", "needs", "flow", "rank", "pin", "claim_at", "id"),
+		// due (leased, delayed), or of a flow it does not serve, are never read.
+		// Ended runs are not in it, nor are those that only a signal makes due.
+		decl.Ix("queue", "needs", "flow", "rank", "pin", "claim_at", "id").Where("claim_at"),
 		// Versions: the runs that have not ended, by flow and pin. The status
 		// comes first, so ended runs are never read.
 		decl.Ix("status", "flow", "pin", "id"),
