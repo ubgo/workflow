@@ -72,7 +72,7 @@ func startAgain(tx Tx, st *RunState, req BeginRequest) error {
 		return err
 	}
 	was := st.Status // a child's end, delivered here, may change it
-	const why = "cancelled: its parent starts again"
+	why := EventLine{Msg: "cancelled: its parent starts again"}
 	if err := cancelChildren(tx, st, st.Instance, st.Children, true, why, now); err != nil {
 		return err
 	}

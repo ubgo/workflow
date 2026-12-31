@@ -78,7 +78,7 @@ func (e Effect) describeAs(name string) string {
 // effectNames are the effects as an operator reads them. A call that was made
 // under two keys has two effects, so their attempts tell them apart, and their
 // runs where a new child took the place of one.
-func effectNames(effects []Effect) []string {
+func effectNames(effects []Effect) []effectName {
 	n, runs := map[string]int{}, map[string]RunID{}
 	several := map[string]bool{}
 	for _, e := range effects {
@@ -88,15 +88,111 @@ func effectNames(effects []Effect) []string {
 		}
 		runs[k] = e.Run
 	}
-	out := make([]string, len(effects))
+	out := make([]effectName, len(effects))
 	for i, e := range effects {
 		k := e.Name()
-		switch out[i] = k; {
-		case several[k]:
-			out[i] += fmt.Sprintf(" (run %s, attempt %d)", e.Run, e.Attempt)
-		case n[k] > 1:
-			out[i] += fmt.Sprintf(" (attempt %d)", e.Attempt)
+		x := effectName{text: k}
+		if e.Key == "" {
+			x.run = e.Run
 		}
+		switch {
+		case several[k]:
+			x.text += fmt.Sprintf(" (run %s, attempt %d)", e.Run, e.Attempt)
+			x.run = e.Run
+		case n[k] > 1:
+			x.text += fmt.Sprintf(" (attempt %d)", e.Attempt)
+		}
+		out[i] = x
+	}
+	return out
+}
+
+// effectName is an effect as an operator reads it, and the run the text names,
+// "" for none.
+type effectName struct {
+	text string
+	run  RunID
+}
+
+// Blocker is one thing in the way of a reset or a start: most often a
+// compensation that is done, or may be, and that the reset would go back over.
+type Blocker struct {
+	Text string // it in words
+	// Runs are the runs that Text names by their ids. A host that hides runs
+	// shows Text only to somebody who may see every one of them.
+	Runs []RunID
+}
+
+// String is the blocker in words.
+func (b Blocker) String() string { return b.Text }
+
+// with is the blocker with more words after its own.
+func (b Blocker) with(more string) Blocker {
+	b.Text += more
+	return b
+}
+
+// Way is one way on from a refusal, for a person in Text and for a program in
+// the other fields. When Reset, Resume and NewRun are all unset, the run is still
+// going: the way is to let it go on.
+type Way struct {
+	// Reset is a reset of the run that is allowed (ForwardError.Run); nil: the
+	// way is none.
+	Reset  *ResetRequest
+	Resume bool // resume the run, on code whose path makes the lost compensation again
+	NewRun bool // start a new run in the place of the refused one
+	// Unless closes the way when this run already took the end of the refused
+	// one; "": nothing closes it.
+	Unless RunID
+	// Runs are the runs that Text names by their ids. A host that hides runs
+	// shows Text only to somebody who may see every one of them.
+	Runs []RunID
+	Text string // the way in words
+}
+
+// String is the way in words.
+func (w Way) String() string { return w.Text }
+
+// newResetWay is the way of a reset, with what the reset does in words.
+func newResetWay(req ResetRequest, does string) Way {
+	text := "reset from " + req.From
+	if req.KeepDone {
+		text += " with KeepDone"
+	}
+	return Way{Reset: &req, Text: text + ", which " + does}
+}
+
+// unlessTaken is the way, closed when the run by took the end of the refused run.
+// With by "" nothing closes it.
+func (w Way) unlessTaken(by RunID) Way {
+	if by == "" {
+		return w
+	}
+	w.Unless = by
+	w.Runs = union(w.Runs, []RunID{by})
+	w.Text += fmt.Sprintf(", unless run %s took the end of this one", by)
+	return w
+}
+
+// uniqueTexts are the reasons or ways without those that say the same as one
+// before them.
+func uniqueTexts[T fmt.Stringer](list []T) []T {
+	var out []T
+	said := map[string]bool{}
+	for _, x := range list {
+		if text := x.String(); !said[text] {
+			said[text] = true
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+// textsOf are the words of each.
+func textsOf[T fmt.Stringer](list []T) []string {
+	out := make([]string, len(list))
+	for i, x := range list {
+		out[i] = x.String()
 	}
 	return out
 }
@@ -105,15 +201,15 @@ func effectNames(effects []Effect) []string {
 // compensation. It matches ErrMisuse from a plan or a reset, and ErrUnsettled
 // from the write that starts a child, whose run stops as changed.
 type ForwardError struct {
-	Run RunID    // the run that was asked about
-	Why []string // each compensation in the way
+	Run RunID     // the run that was asked about
+	Why []Blocker // each compensation in the way
 	// Top is the run at the top of its family: Run itself, unless a call started
 	// it. Only there is it seen what was given back by a run above.
 	Top RunID
 	// Effects are all that was done, was given back, still stands or still runs,
 	// over Top and every run below it.
 	Effects []Effect
-	Ways    []string // how to go on
+	Ways    []Way // how to go on
 
 	is error
 }
@@ -122,11 +218,11 @@ type ForwardError struct {
 func (e *ForwardError) Unwrap() error { return e.is }
 
 func (e *ForwardError) Error() string {
-	s := fmt.Sprintf("%v: a run only goes forward once something of it was given back: %s", e.is, joinSome(e.Why, "; "))
+	s := fmt.Sprintf("%v: a run only goes forward once something of it was given back: %s", e.is, joinSome(textsOf(e.Why), "; "))
 	if len(e.Effects) > 0 {
-		all := effectNames(e.Effects)
-		for i, x := range e.Effects {
-			all[i] = x.describeAs(all[i])
+		all := make([]string, len(e.Effects))
+		for i, name := range effectNames(e.Effects) {
+			all[i] = e.Effects[i].describeAs(name.text)
 		}
 		who := "the run"
 		if e.Top != e.Run {
@@ -134,14 +230,16 @@ func (e *ForwardError) Error() string {
 		}
 		s += ". What " + who + " did: " + joinSome(all, ", ")
 	}
-	return s + ". Ways on: " + strings.Join(e.Ways, "; or ")
+	return s + ". Ways on: " + strings.Join(textsOf(e.Ways), "; or ")
 }
+
+// mostNamed is how many things a refusal names in one list.
+const mostNamed = 20
 
 // joinSome joins the first twenty of names, and says how many more there are.
 func joinSome(names []string, sep string) string {
-	const most = 20
-	if n := len(names) - most; n > 0 {
-		return strings.Join(names[:most], sep) + fmt.Sprintf(" and %d more", n)
+	if n := len(names) - mostNamed; n > 0 {
+		return strings.Join(names[:mostNamed], sep) + fmt.Sprintf(" and %d more", n)
 	}
 	return strings.Join(names, sep)
 }
@@ -268,17 +366,19 @@ func walkFamily(read ReadRun, run RunID, at string, seen map[RunID]bool, yield f
 }
 
 // findGivenBack names the first thing that a run, or one below it, gave back or
-// may have, "" when there is none.
-func findGivenBack(read ReadRun, run RunID, at string) (what string, err error) {
+// may have. Its Text is "" when there is none.
+func findGivenBack(read ReadRun, run RunID, at string) (what Blocker, err error) {
 	_, err = walkFamily(read, run, at, map[RunID]bool{}, func(v View, at string) bool {
 		if all := v.compensations(func(Record, Stretch) bool { return true }); len(all) > 0 {
 			u := all[len(all)-1]
-			what = fmt.Sprintf("%s/%s (run %s) %s %s", at, callName(v.Generation, u.where, u.Key), v.Run, u.verb(), u.Compensates)
+			what.Text = fmt.Sprintf("%s/%s (run %s) %s %s", at, callName(v.Generation, u.where, u.Key), v.Run, u.verb(), u.Compensates)
+			what.Runs = []RunID{v.Run}
 			return true
 		}
 		for _, s := range v.Past {
 			if s.Pruned != nil && s.Pruned.GaveBack {
-				what = fmt.Sprintf("generation %d of %s (run %s), which was pruned, gave something back, or may have", s.Generation, at, v.Run)
+				what.Text = fmt.Sprintf("generation %d of %s (run %s), which was pruned, gave something back, or may have", s.Generation, at, v.Run)
+				what.Runs = []RunID{v.Run}
 				return true
 			}
 		}
@@ -291,19 +391,19 @@ func findGivenBack(read ReadRun, run RunID, at string) (what string, err error) 
 // that cannot be asked for again as the same thing: an effect without a key, or
 // one of a run that continued as new, whose keys hold the generation it was
 // reached in. "" when there is none.
-func effectBelowWithoutKey(read ReadRun, run RunID, at string) (what string, err error) {
+func effectBelowWithoutKey(read ReadRun, run RunID, at string) (what Blocker, err error) {
 	_, err = walkFamily(read, run, at, map[RunID]bool{}, func(v View, at string) bool {
 		for _, s := range v.stretches() {
 			switch why := v.effectWithoutKey(s); {
 			case s.Pruned != nil && s.Pruned.Stood:
-				what = fmt.Sprintf("generation %d of %s was pruned", s.Generation, at)
+				what.Text = fmt.Sprintf("generation %d of %s was pruned", s.Generation, at)
 			case why != "":
-				what = at + "/" + why
+				what.Text = at + "/" + why
 			case s.Instance != v.FirstInstance && (slices.ContainsFunc(s.Records, Record.acted) ||
 				slices.ContainsFunc(s.Children, func(l ChildLink) bool {
 					return !slices.ContainsFunc(s.Records, func(r Record) bool { return r.Key == l.Record })
 				})):
-				what = at + " continued as new after it did something, and may ask for that in another generation, under another key"
+				what.Text = at + " continued as new after it did something, and may ask for that in another generation, under another key"
 			default:
 				continue
 			}
@@ -311,7 +411,7 @@ func effectBelowWithoutKey(read ReadRun, run RunID, at string) (what string, err
 		}
 		return false
 	}, func(run RunID, at string) bool {
-		what = fmt.Sprintf("%s (run %s) is gone", at, run)
+		what = Blocker{Text: fmt.Sprintf("%s (run %s) is gone", at, run), Runs: []RunID{run}}
 		return true
 	})
 	return what, err
@@ -336,29 +436,29 @@ func (v View) effectWithoutKey(s Stretch) string {
 
 // whyNotRepeatable says why a compensation nobody knows about is not made again:
 // "" when it asks for the same thing once more.
-func (v View) whyNotRepeatable(read ReadRun, u compensation) (string, error) {
+func (v View) whyNotRepeatable(read ReadRun, u compensation) (Blocker, error) {
 	switch {
 	case u.Kind == KindDo && u.Keyed:
-		return "", nil
+		return Blocker{}, nil
 	case u.Kind != KindCall:
-		return u.Key + " has no key", nil
+		return Blocker{Text: u.Key + " has no key"}, nil
 	}
 	for _, s := range v.stretches() {
 		for _, l := range s.Children {
 			if l.Record == u.Key && s.Instance == v.Instance {
-				if what, err := effectBelowWithoutKey(read, l.Run, l.Record); what != "" || err != nil {
+				if what, err := effectBelowWithoutKey(read, l.Run, l.Record); what.Text != "" || err != nil {
 					return what, err
 				}
 			}
 		}
 	}
-	return "", nil
+	return Blocker{}, nil
 }
 
 // blockers names every compensation that a reset of v at seq would go back over,
 // and then those of the runs above it. x is the call at the reset point, the zero
 // Record for the start.
-func (p *ResetPlan) blockers(v View, calls []Record, seq int64, x Record, next map[string]bool, read ReadRun) ([]string, error) {
+func (p *ResetPlan) blockers(v View, calls []Record, seq int64, x Record, next map[string]bool, read ReadRun) ([]Blocker, error) {
 	b := goingBack{v: v, calls: calls, seq: seq, read: read}
 	own, err := b.ownBlockers(x)
 	if err != nil {
@@ -378,12 +478,13 @@ func (p *ResetPlan) blockers(v View, calls []Record, seq int64, x Record, next m
 		if err != nil {
 			return nil, err
 		}
-		if bare != "" {
-			why = append(why, "this run is part of giving something back, and this reset could do it twice: "+bare+". Check the provider")
+		if bare.Text != "" {
+			bare.Text = "this run is part of giving something back, and this reset could do it twice: " + bare.Text + ". Check the provider"
+			why = append(why, bare)
 		}
 	}
 	slices.Reverse(why)
-	return union(nil, append(why, above...)), nil
+	return uniqueTexts(append(why, above...)), nil
 }
 
 // goingBack is one reset of a run as the forward rule looks at it: the calls
@@ -407,15 +508,15 @@ func (b goingBack) isKept(key string) bool {
 
 // ownBlockers names the compensations of the run's own generation in the way. x
 // is the call at the reset point.
-func (b goingBack) ownBlockers(x Record) (why []string, err error) {
+func (b goingBack) ownBlockers(x Record) (why []Blocker, err error) {
 	for _, u := range b.v.ofGeneration(b.v.Instance) {
 		forgets := !b.hasKept(func(r Record) bool { return r.Compensates == u.Compensates && r.requestName() == u.requestName() })
-		say := func(what string) {
+		say := func(what string, runs ...RunID) {
 			by := u.Key
 			if u.Attempt != b.v.Attempt {
 				by = fmt.Sprintf("%s of attempt %d", u.Key, u.Attempt)
 			}
-			why = append(why, fmt.Sprintf("%s %s %s, and this reset would %s", by, u.verb(), u.Compensates, what))
+			why = append(why, Blocker{Text: fmt.Sprintf("%s %s %s, and this reset would %s", by, u.verb(), u.Compensates, what), Runs: runs})
 		}
 		switch {
 		case !b.isKept(u.Compensates):
@@ -430,8 +531,8 @@ func (b goingBack) ownBlockers(x Record) (why []string, err error) {
 			if err != nil {
 				return nil, err
 			}
-			if bare != "" {
-				say("ask for it once more, which could give it back twice: " + bare + ". Check the provider")
+			if bare.Text != "" {
+				say("ask for it once more, which could give it back twice: "+bare.Text+". Check the provider", bare.Runs...)
 			}
 		}
 	}
@@ -441,7 +542,7 @@ func (b goingBack) ownBlockers(x Record) (why []string, err error) {
 // childBlockers names what the runs below gave back whose call is made again:
 // those of every attempt of the generation, but for a child that ended done and
 // is kept so. next are the identities that get a new child.
-func (b goingBack) childBlockers(next map[string]bool, keepDone bool) (why []string, err error) {
+func (b goingBack) childBlockers(next map[string]bool, keepDone bool) (why []Blocker, err error) {
 	for _, s := range b.v.stretches() {
 		for _, l := range s.Children {
 			if s.Instance != b.v.Instance || b.isKept(l.Record) {
@@ -463,24 +564,24 @@ func (b goingBack) childBlockers(next map[string]bool, keepDone bool) (why []str
 			if err != nil {
 				return nil, err
 			}
-			if what != "" {
-				why = append(why, what+", and this reset would make "+l.Record+" again")
+			if what.Text != "" {
+				why = append(why, what.with(", and this reset would make "+l.Record+" again"))
 			}
 		}
 	}
 	return why, nil
 }
 
-// couldUndoTwice says what a run that is part of a compensation would do a second
-// time with nothing to match it by, "" when there is nothing: of its own work
-// first, then of the runs below it.
-func (b goingBack) couldUndoTwice() (bare string, err error) {
+// couldUndoTwice says what a run that is part of a compensation would do a
+// second time with nothing to match it by. Its Text is "" when there is
+// nothing: of its own work first, then of the runs below it.
+func (b goingBack) couldUndoTwice() (bare Blocker, err error) {
 	if again := slices.DeleteFunc(slices.Clone(b.calls), func(r Record) bool { return r.Seq < b.seq }); len(again) > 0 || len(b.calls) == 0 {
 		now := b.v.stretches()[0]
 		if now.Records = again; len(b.calls) > 0 {
 			now.BodyKey, now.BodyEnd = "", ""
 		}
-		if bare = b.v.effectWithoutKey(now); bare != "" {
+		if bare.Text = b.v.effectWithoutKey(now); bare.Text != "" {
 			return bare, nil
 		}
 	}
@@ -489,12 +590,12 @@ func (b goingBack) couldUndoTwice() (bare string, err error) {
 			if s.Instance != b.v.Instance || b.isKept(l.Record) {
 				continue
 			}
-			if bare, err = effectBelowWithoutKey(b.read, l.Run, l.Record); bare != "" || err != nil {
+			if bare, err = effectBelowWithoutKey(b.read, l.Run, l.Record); bare.Text != "" || err != nil {
 				return bare, err
 			}
 		}
 	}
-	return "", nil
+	return Blocker{}, nil
 }
 
 // blockersAbove names what a run above v gave back, or may have, since it made
@@ -505,7 +606,7 @@ func (b goingBack) couldUndoTwice() (bare string, err error) {
 // are no reason to leave it half done. It refuses a run let go by a pruned
 // generation, and one below it: the line above says what they came to, and that
 // must stay so.
-func (p *ResetPlan) blockersAbove(v View, read ReadRun) (why []string, err error) {
+func (p *ResetPlan) blockersAbove(v View, read ReadRun) (why []Blocker, err error) {
 	part, below := v.Parent != nil && v.Parent.Undoing, v.Run
 	for v.Parent != nil {
 		if v.LetGo { // what came of it is one line above, which nothing below may change any more
@@ -531,7 +632,8 @@ func (p *ResetPlan) blockersAbove(v View, read ReadRun) (why []string, err error
 				call := s.record(l.Record)
 				own := up.compensationsOf(call, s)
 				for _, u := range own {
-					why = append(why, fmt.Sprintf("%s of run %s, above this one, %s %s, which leads here", u.Key, up.Run, u.verb(), l.Record))
+					text := fmt.Sprintf("%s of run %s, above this one, %s %s, which leads here", u.Key, up.Run, u.verb(), l.Record)
+					why = append(why, Blocker{Text: text, Runs: []RunID{up.Run}})
 				}
 				if part || call.Compensates != "" || named && (at.Key != call.Key || at.Attempt != call.Attempt) {
 					continue
@@ -539,7 +641,8 @@ func (p *ResetPlan) blockersAbove(v View, read ReadRun) (why []string, err error
 				for _, u := range up.ofGeneration(s.Instance) {
 					before := u.first.Before(call.Started) && !u.first.IsZero() || u.Seq != 0 && u.Seq < call.Seq
 					if !before && !slices.ContainsFunc(own, func(o compensation) bool { return o.Key == u.Key && o.requestName() == u.requestName() }) {
-						why = append(why, fmt.Sprintf("%s of run %s, above this one, %s %s after it made %s, which leads here", u.Key, up.Run, u.verb(), u.Compensates, l.Record))
+						text := fmt.Sprintf("%s of run %s, above this one, %s %s after it made %s, which leads here", u.Key, up.Run, u.verb(), u.Compensates, l.Record)
+						why = append(why, Blocker{Text: text, Runs: []RunID{up.Run}})
 					}
 				}
 			}
@@ -571,8 +674,8 @@ func (p *ResetPlan) checkForwardOnly(v View, calls []Record, x Record, next map[
 }
 
 // waysForward are the ways on from a refusal, each only where it is true.
-func (p *ResetPlan) waysForward(v, top View, calls []Record, x Record, effects []Effect, read ReadRun) ([]string, error) {
-	var out []string
+func (p *ResetPlan) waysForward(v, top View, calls []Record, x Record, effects []Effect, read ReadRun) ([]Way, error) {
+	var out []Way
 	var last int64
 	for _, r := range calls {
 		if r.Compensates != "" {
@@ -583,24 +686,21 @@ func (p *ResetPlan) waysForward(v, top View, calls []Record, x Record, effects [
 	if err != nil {
 		return nil, err
 	}
-	// open is a reset from r in words, "" when it is not allowed. A KeepDone
-	// that the refused request had is part of the look and of the words:
-	// whoever typed the words without it would be refused where a child that
-	// gave something back is in the way, and would start a done child again
-	// where none is.
-	open := func(r Record) (string, error) {
+	// open is a reset from r, nil when it is not allowed. A KeepDone that the
+	// refused request had is part of the look and of the answer: whoever reset
+	// without it would be refused where a child that gave something back is in
+	// the way, and would start a done child again where none is.
+	open := func(r Record) (*ResetRequest, error) {
 		if taken || r.Key == x.Key && r.Seq == p.fromSeq {
-			return "", nil
+			return nil, nil
 		}
-		q := &ResetPlan{req: ResetRequest{From: r.Key, KeepDone: p.req.KeepDone}}
+		req := ResetRequest{From: r.Key, KeepDone: p.req.KeepDone}
+		q := &ResetPlan{req: req}
 		why, err := q.blockers(v, calls, r.Seq, r, nil, read)
-		switch {
-		case err != nil || len(why) > 0:
-			return "", err
-		case p.req.KeepDone:
-			return "reset from " + r.Key + " with KeepDone", nil
+		if err != nil || len(why) > 0 {
+			return nil, err
 		}
-		return "reset from " + r.Key, nil
+		return &req, nil
 	}
 	for _, u := range v.ofGeneration(v.Instance) {
 		i := slices.IndexFunc(calls, func(r Record) bool { return r.Key == u.Key && r.requestName() == u.requestName() })
@@ -611,17 +711,18 @@ func (p *ResetPlan) waysForward(v, top View, calls []Record, x Record, effects [
 			if err != nil {
 				return nil, err
 			}
-			if reset != "" {
-				out = append(out, reset+", which sends it again under its own key"+unless)
+			if reset != nil {
+				out = append(out, newResetWay(*reset, "sends it again under its own key").unlessTaken(unless))
 			}
 		case v.Status != RunDone && v.Status != RunCancelled && !taken:
 			if bare, err := v.whyNotRepeatable(read, u); err != nil {
 				return nil, err
-			} else if bare == "" {
+			} else if bare.Text == "" {
 				if v.Status == RunFailed || v.Status == RunChanged {
-					out = append(out, fmt.Sprintf("resume the run on code whose path makes %s again", u.Key)+unless)
+					w := Way{Resume: true, Text: fmt.Sprintf("resume the run on code whose path makes %s again", u.Key)}
+					out = append(out, w.unlessTaken(unless))
 				} else {
-					out = append(out, fmt.Sprintf("let the run go on: it stops unless its path makes %s again", u.Key))
+					out = append(out, Way{Text: fmt.Sprintf("let the run go on: it stops unless its path makes %s again", u.Key)})
 				}
 			}
 		}
@@ -634,18 +735,18 @@ func (p *ResetPlan) waysForward(v, top View, calls []Record, x Record, effects [
 		if err != nil {
 			return nil, err
 		}
-		if reset != "" {
-			out = append(out, reset+", which was made after the last compensation"+unless)
+		if reset != nil {
+			out = append(out, newResetWay(*reset, "was made after the last compensation").unlessTaken(unless))
 			break
 		}
 	}
-	return append(union(nil, out), p.newRunAdvice(v, top, effects)), nil
+	return append(uniqueTexts(out), p.newRunAdvice(v, top, effects)), nil
 }
 
 // endTaken reports whether the run above v took v's end, so v is not reset or
 // resumed alone. Whether it took the end of an item of a Spawn is known only when
-// that is asked: unless says so.
-func (v View) endTaken(read ReadRun) (taken bool, unless string, err error) {
+// that is asked: unless is then the run above.
+func (v View) endTaken(read ReadRun) (taken bool, unless RunID, err error) {
 	if v.Parent == nil || read == nil {
 		return false, "", nil
 	}
@@ -661,32 +762,44 @@ func (v View) endTaken(read ReadRun) (taken bool, unless string, err error) {
 	case up.Status == RunCancelled || !ok || a.Instance != up.Instance || up.stretches()[0].record(a.Key).Attempt != a.Attempt:
 		return false, "", nil
 	case v.Parent.Size > 0:
-		return false, fmt.Sprintf(", unless run %s took the end of this one", up.Run), nil
+		return false, up.Run, nil
 	}
 	return up.stretches()[0].record(a.Key).Finished(), "", nil
 }
 
 // newRunAdvice is the way on that is always there, and its price.
-func (p *ResetPlan) newRunAdvice(v, top View, effects []Effect) string {
-	var stands, runs, gives, half, unsure []string
-	called := effectNames(effects)
+func (p *ResetPlan) newRunAdvice(v, top View, effects []Effect) Way {
+	w := Way{NewRun: true}
+	var stands, runs, gives, half, unsure []effectName
+	names := effectNames(effects)
 	for i, e := range effects {
 		if e.State == EffectMayBeGivenBack {
-			unsure = append(unsure, called[i])
+			unsure = append(unsure, names[i])
 		}
 		switch e.State {
 		case EffectStands, EffectMayStand, EffectMayBeGivenBack:
-			stands = append(stands, called[i])
+			stands = append(stands, names[i])
 		case EffectRuns:
-			runs = append(runs, called[i])
+			runs = append(runs, names[i])
 		case EffectGivesBack:
-			gives = append(gives, called[i])
+			gives = append(gives, names[i])
 		case EffectHalfGivenBack:
-			half = append(half, called[i])
+			half = append(half, names[i])
 		}
+	}
+	list := func(of []effectName) string { // in words, and the runs they name into w.Runs
+		var texts []string
+		for i, x := range of {
+			texts = append(texts, x.text)
+			if i < mostNamed && x.run != "" {
+				w.Runs = union(w.Runs, []RunID{x.run})
+			}
+		}
+		return joinSome(texts, ", ")
 	}
 	s, one := "start a new run", "this one"
 	if top.Run != v.Run {
+		w.Runs = append(w.Runs, top.Run)
 		one = "run " + string(top.Run)
 		s += " in the place of " + one
 	}
@@ -695,13 +808,13 @@ func (p *ResetPlan) newRunAdvice(v, top View, effects []Effect) string {
 	}
 	var first []string  // in the order in which they are safe
 	if len(gives) > 0 { // a cancel, also of the run above it, would leave it half done
-		first = append(first, "let this end, which still gives something back: "+joinSome(gives, ", "))
+		first = append(first, "let this end, which still gives something back: "+list(gives))
 	}
 	if len(half) > 0 {
-		first = append(first, "finish by hand, or on code that fits its history, what stopped before it had given something back: "+joinSome(half, ", "))
+		first = append(first, "finish by hand, or on code that fits its history, what stopped before it had given something back: "+list(half))
 	}
 	if len(unsure) > 0 {
-		first = append(first, "ask the provider what became of "+joinSome(unsure, ", "))
+		first = append(first, "ask the provider what became of "+list(unsure))
 	}
 	switch {
 	case p.req.Inline:
@@ -711,15 +824,16 @@ func (p *ResetPlan) newRunAdvice(v, top View, effects []Effect) string {
 		first = append(first, "cancel "+one+", which has not ended")
 	}
 	if len(runs) > 0 {
-		first = append(first, "cancel what still runs: "+joinSome(runs, ", "))
+		first = append(first, "cancel what still runs: "+list(runs))
 	}
 	if len(first) > 0 {
 		s += ", but first " + strings.Join(first, ", then ")
 	}
 	if len(stands) > 0 {
-		s += "; a new run sends again what still stands, or may: " + joinSome(stands, ", ")
+		s += "; a new run sends again what still stands, or may: " + list(stands)
 	}
-	return s
+	w.Text = s
+	return w
 }
 
 // top is the run at the top of the family v is in, the highest that can still be
@@ -818,14 +932,14 @@ func (c *childStart) checkForwardOnly() error {
 	if c.st != nil && !slices.ContainsFunc(runs, func(m childRun) bool { return m.run == c.st.Run }) {
 		runs = append(runs, childRun{run: c.st.Run})
 	}
-	var why []string
+	var why []Blocker
 	for _, m := range runs {
 		what, err := findGivenBack(read, m.run, a.Key)
 		if err != nil {
 			return err
 		}
-		if what != "" {
-			why = append(why, what+", and "+a.Key+" is about to be made again")
+		if what.Text != "" {
+			why = append(why, what.with(", and "+a.Key+" is about to be made again"))
 		}
 		if !c.req.Parent.Undoing {
 			continue
@@ -833,8 +947,9 @@ func (c *childStart) checkForwardOnly() error {
 		if what, err = effectBelowWithoutKey(read, m.run, a.Key); err != nil {
 			return err
 		}
-		if what != "" {
-			why = append(why, a.Key+" is part of giving something back, and made again it could do it twice: "+what+". Check the provider")
+		if what.Text != "" {
+			what.Text = a.Key + " is part of giving something back, and made again it could do it twice: " + what.Text + ". Check the provider"
+			why = append(why, what)
 		}
 	}
 	if len(why) == 0 {
@@ -877,7 +992,7 @@ func (st *RunState) checkResume(read ReadRun) error {
 	if e.Effects, err = v.effects(top.Run, read); err != nil {
 		return err
 	}
-	e.Ways = []string{p.newRunAdvice(v, top, e.Effects)}
+	e.Ways = []Way{p.newRunAdvice(v, top, e.Effects)}
 	return e
 }
 

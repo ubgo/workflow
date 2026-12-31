@@ -323,9 +323,12 @@ func names(action, signal string) bool {
 // closedLive reports whether the end of the run, or of its generation,
 // cancelled a live child.
 func closedLive(h History) bool {
-	why := "cancelled with its parent"
+	why := journal.LineCancelledWithParent
 	if h.Status == journal.RunContinued {
-		why = "cancelled with its generation"
+		why = journal.LineCancelledWithGeneration
 	}
-	return slices.ContainsFunc(h.Page, func(r journal.Record) bool { return strings.Contains(string(r.Output), why) })
+	return slices.ContainsFunc(h.Page, func(r journal.Record) bool {
+		var line journal.EventLine
+		return json.Unmarshal(r.Output, &line) == nil && line.Code == why
+	})
 }

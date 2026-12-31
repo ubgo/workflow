@@ -381,13 +381,10 @@ func (m *orderLife) onward(no *journal.ForwardError) bool {
 		m.fault("list", "a charge stands, and the list does not say so: %v", no)
 	}
 	for _, w := range no.Ways {
-		from, ok := strings.CutPrefix(w, "reset from ")
-		if !ok || m.r.Intn(2) == 0 {
+		if w.Reset == nil || m.r.Intn(2) == 0 {
 			continue
 		}
-		from, _, _ = strings.Cut(from, ",")
-		from, keep := strings.CutSuffix(from, " with KeepDone")
-		if err := m.reset(journal.ResetRequest{From: from, KeepDone: keep}); err != nil {
+		if err := m.reset(*w.Reset); err != nil {
 			m.fault("way on", "%q is refused: %v", w, err)
 			return false
 		}

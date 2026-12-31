@@ -40,7 +40,7 @@ func (s *Store) Reset(ctx context.Context, run RunID, lease Lease, req ResetRequ
 				again = append(again, l)
 			}
 		}
-		if err := cancelChildren(tx, st, st.Instance, again, true, "cancelled: its call runs again", now); err != nil {
+		if err := cancelChildren(tx, st, st.Instance, again, true, EventLine{Msg: "cancelled: its call runs again"}, now); err != nil {
 			return err
 		}
 		if req.Inline {

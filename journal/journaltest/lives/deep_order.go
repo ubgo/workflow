@@ -474,13 +474,10 @@ func (g *deepLife) newOrder(no *journal.ForwardError) {
 // work, or a new order.
 func (g *deepLife) onward(no *journal.ForwardError) bool {
 	for _, w := range no.Ways {
-		from, ok := strings.CutPrefix(w, "reset from ")
-		if !ok || g.r.Intn(2) == 0 {
+		if w.Reset == nil || g.r.Intn(2) == 0 {
 			continue
 		}
-		from, _, _ = strings.Cut(from, ",")
-		from, keep := strings.CutSuffix(from, " with KeepDone")
-		if err := g.reset(journal.ResetRequest{From: from, KeepDone: keep}); err != nil {
+		if err := g.reset(*w.Reset); err != nil {
 			g.fault("way on", "%q is refused: %v", w, err)
 			return false
 		}

@@ -209,7 +209,7 @@ func TestInlineAnswersARefusal(t *testing.T) {
 		t.Helper()
 		_, err := run("r", workflow.ResetFrom(from))
 		var no *journal.ForwardError
-		if !errors.Is(err, workflow.ErrMisuse) || !errors.As(err, &no) || !slices.ContainsFunc(no.Ways, func(w string) bool { return strings.HasPrefix(w, way) }) {
+		if !errors.Is(err, workflow.ErrMisuse) || !errors.As(err, &no) || !slices.ContainsFunc(no.Ways, func(w journal.Way) bool { return strings.HasPrefix(w.Text, way) }) {
 			t.Fatalf("a reset from %s: %v, want the way on %q", from, err, way)
 		}
 	}

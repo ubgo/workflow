@@ -260,10 +260,8 @@ func TestForwardWayOnOfAChildWhoseEndWasTaken(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, w := range no.Ways {
-		if from, ok := strings.CutPrefix(w, "reset from "); ok {
-			from, _, _ = strings.Cut(from, ",")
-			from, keep := strings.CutSuffix(from, " with KeepDone")
-			if err := r.eng.Reset(r.ctx, kid, journal.ResetRequest{From: from, KeepDone: keep}); err != nil {
+		if w.Reset != nil {
+			if err := r.eng.Reset(r.ctx, kid, *w.Reset); err != nil {
 				t.Errorf("%q, and following it: %v", w, err)
 				t.Logf("and the order from pay#0: %v", r.eng.Reset(r.ctx, h.Ref(), journal.ResetRequest{From: "pay#0"}))
 			}

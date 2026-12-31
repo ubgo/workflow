@@ -162,32 +162,34 @@ var leftStanding = regexp.MustCompile(`which stands or may, and nothing says it 
 
 var offer = regexp.MustCompile(`(?:from (\S+) )?with NextKey\(([^)]*)\)`)
 
-// offered is a way on that is a reset of the run asked about. One that may no
-// longer be open says "unless".
-var offered = regexp.MustCompile(`^reset from (\S+?)( with KeepDone)?, which (sends it again|was made after)`)
-
-// offers are the resets a refusal offers, each as a person would type it from
-// the words alone; again is the one that sends a refund once more. Every one of
-// them must be allowed: a way on is named only where it is true.
+// offers are the resets a refusal offers, whose words name the same reset;
+// again is the one that sends a refund once more. Every one of them must be
+// allowed: a way on is named only where it is true.
 func (s *story) offers(v journal.View, no *journal.ForwardError) (again *journal.ResetRequest) {
 	for _, w := range no.Ways {
-		m := offered.FindStringSubmatch(w)
-		if m == nil || strings.Contains(w, ", unless run ") {
-			if m == nil && strings.HasPrefix(w, "reset ") {
-				s.die("a way on nobody can read: %s", w)
-			}
+		if (w.Reset != nil) != strings.HasPrefix(w.Text, "reset ") {
+			s.die("a way on nobody can read: %s", w)
+		}
+		if w.Reset == nil || w.Unless != "" { // it may no longer be open
 			continue
 		}
-		req := journal.ResetRequest{From: m[1], KeepDone: m[2] != ""}
+		req, words := *w.Reset, "reset from "+w.Reset.From
+		if req.KeepDone {
+			words += " with KeepDone"
+		}
+		if !strings.HasPrefix(w.Text, words+", which ") {
+			s.die("a way on whose words name another reset than %+v: %s", req, w)
+		}
 		var forward *journal.ForwardError
 		if _, err := journal.PlanReset(v, req, s.read); errors.As(err, &forward) {
 			s.die("a way on that is refused too: %q: %v", w, err)
 		}
 		s.count["way on"]++
-		if m[2] != "" {
+		if req.KeepDone {
 			s.count["way on, KeepDone"]++
 		}
-		if again == nil && m[3] == "sends it again" {
+		refund := slices.ContainsFunc(v.Records, func(r journal.Record) bool { return r.Key == req.From && r.Compensates != "" })
+		if again == nil && refund {
 			again = &req
 		}
 	}

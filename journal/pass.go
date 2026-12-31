@@ -291,6 +291,19 @@ func (e *ReplayEnd) Error() string {
 	return fmt.Sprintf("workflow: the replay reached the end of the history at %s (%s)", e.Key, e.Kind)
 }
 
+// ChangedCallError says that the code makes another call than the one saved under
+// Key. The run stops as changed. Err is the whole error in words, and what it
+// matches.
+type ChangedCallError struct {
+	Key string
+	Err error
+}
+
+func (e *ChangedCallError) Error() string { return e.Err.Error() }
+
+// Unwrap is Err.
+func (e *ChangedCallError) Unwrap() error { return e.Err }
+
 // LimitKey is one concurrency limit of one run, as an engine admits it.
 type LimitKey struct {
 	Key                 string

@@ -11,6 +11,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `engine/backend`: `ServedVersion.Accepts` has the signals a worker's body accepts, and `VersionCount.ForWorkers` counts the runs that wait for a worker. No table changes.
 - `engine/backend`: a backend sets `Claimed.NoLimits` on a run that never named a limit key, and the engine then asks for no `Admit`. One that does not set it is asked for every run, as before.
 - `engine/backend`: the rules that every backend applies alike are functions now: `LiveNode`, `FleetVersion`, `FlowVersions.VersionFor`, `RampShare`, `ContinueFrom`, `LogVersion`, `Needs`, `Opens` and `ReservedLimit`. `memory` and `sqlstore` call them; a backend of your own need not copy them.
+- `journal.EventLine.Code` says what a line of the library on a run's page is about, and `journal.ChangedCallError` names the call that the code no longer makes as it was saved.
 
 ### Changed
 
@@ -42,6 +43,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `undo`: `UndoPlan` is `Preview`.
 - Renamed: `journal.SpawnRequest.DropTaken` -> `DropSignals`.
 - Renamed: `journal.SpawnRequest.DropTaken` -> `DropSignals`, `journal.Of` -> `journal.ChangeOf`.
+- `journal.ForwardError`: `Why` is a list of `journal.Blocker` and `Ways` a list of `journal.Way`, no longer of strings. `Text` has the same words. `Way.Reset` is the reset that a way offers, and `Runs` are the runs that the words name.
 
 ### Removed
 

@@ -117,11 +117,15 @@ func (l *runLinks) way(id, top workflow.RunID) bool {
 	return id == "" || l.shown(id)
 }
 
+// ways reports whether the caller may see every one of ids and the way to it from
+// the run the request names: a text that names a run names the calls on that way.
+func (l *runLinks) ways(ids []workflow.RunID) bool {
+	return !slices.ContainsFunc(ids, func(id workflow.RunID) bool { return !l.way(id, l.self) })
+}
+
 // names reports whether msg may name a run the caller may not see, or its
 // calls: by a run id, or on the way to a run it names.
-func (l *runLinks) names(msg string) bool {
-	return slices.ContainsFunc(runIDsIn(msg), func(id workflow.RunID) bool { return !l.way(id, l.self) })
-}
+func (l *runLinks) names(msg string) bool { return !l.ways(runIDsIn(msg)) }
 
 // blank takes the ids of runs the caller may not see, or that are gone, out of a
 // text.

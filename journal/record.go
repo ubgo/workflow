@@ -93,7 +93,22 @@ func (r Record) Declined() bool { return r.Status == StatusFailed && r.Definite 
 type EventLine struct {
 	Msg   string         `json:"msg"`
 	Attrs map[string]any `json:"attrs,omitempty"`
+	// Code says what a line of the library's own is about, for a program that
+	// must not depend on the words of Msg. "": a flow's Event, or a line that
+	// only people read.
+	Code LineCode `json:"code,omitempty"`
 }
+
+// LineCode is what a line that the library wrote on a run's page is about.
+type LineCode string
+
+const (
+	// LineCancelledWithParent: a live child was cancelled since the run ended.
+	LineCancelledWithParent LineCode = "cancelled-with-parent"
+	// LineCancelledWithGeneration: a live child was cancelled since the run
+	// continued as new.
+	LineCancelledWithGeneration LineCode = "cancelled-with-generation"
+)
 
 // isEffectWithoutKey reports whether the call's effect is done or unknown and has
 // nothing to dedupe it when it is sent again.

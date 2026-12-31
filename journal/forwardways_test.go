@@ -2,22 +2,30 @@ package journal
 
 import (
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 )
 
-// followed holds the refusal to each reset it offers, typed from its words
-// alone: a way on is named only where it is true (design 4.7).
+// followed holds the refusal to each reset it offers, typed from its words alone,
+// which say the same as its Reset: a way on is named only where it is true.
 func followed(t *testing.T, name string, v View, no *ForwardError, read ReadRun) {
 	t.Helper()
 	for _, w := range no.Ways {
-		words, _, _ := strings.Cut(w, ", which ")
+		words, _, _ := strings.Cut(w.Text, ", which ")
 		from, ok := strings.CutPrefix(words, "reset from ")
+		if ok != (w.Reset != nil) {
+			t.Errorf("%s: %q has the reset %+v", name, w, w.Reset)
+		}
 		if !ok {
 			continue
 		}
 		from, keep := strings.CutSuffix(from, " with KeepDone")
-		if _, err := PlanReset(v, ResetRequest{From: from, KeepDone: keep}, read); err != nil {
+		req := ResetRequest{From: from, KeepDone: keep}
+		if w.Reset != nil && !reflect.DeepEqual(*w.Reset, req) {
+			t.Errorf("%s: %q has the reset %+v", name, w, *w.Reset)
+		}
+		if _, err := PlanReset(v, req, read); err != nil {
 			t.Errorf("%s: %q is refused: %v", name, w, err)
 		}
 	}
@@ -68,7 +76,7 @@ func TestForwardWaysSayKeepDone(t *testing.T) {
 		switch {
 		case c.way == "" && len(no.Ways) != 1:
 			t.Errorf("%s: ways %q, want a new run alone", name, no.Ways)
-		case c.way != "" && no.Ways[0] != c.way:
+		case c.way != "" && no.Ways[0].Text != c.way:
 			t.Errorf("%s: ways %q, want %q first", name, no.Ways, c.way)
 		}
 		followed(t, name, v, no, read)
@@ -122,7 +130,7 @@ func TestForwardWaysOfARefusedChildStart(t *testing.T) {
 		switch {
 		case c.way == "" && len(no.Ways) != 1:
 			t.Errorf("%s: ways %q, want a new run alone", name, no.Ways)
-		case c.way != "" && no.Ways[0] != c.way:
+		case c.way != "" && no.Ways[0].Text != c.way:
 			t.Errorf("%s: ways %q, want %q first", name, no.Ways, c.way)
 		}
 		followed(t, name, order.view(), no, readerOf(tx))
@@ -140,7 +148,7 @@ func TestForwardWaysKeepADoneChild(t *testing.T) {
 	read := reader(map[RunID]View{"kid": kid})
 	_, err := PlanReset(v, ResetRequest{From: "a#0", KeepDone: true}, read)
 	var no *ForwardError
-	if !errors.As(err, &no) || !strings.HasPrefix(no.Ways[0], "reset from ua#0 with KeepDone, ") {
+	if !errors.As(err, &no) || !strings.HasPrefix(no.Ways[0].Text, "reset from ua#0 with KeepDone, ") {
 		t.Fatalf("%v, want an offer that keeps the child", err)
 	}
 	followed(t, "keyless", v, no, read)

@@ -257,7 +257,8 @@ func compareFailed(h History, res journal.PassResult) string {
 		}
 		return "saved call " + r.Key + " is no longer made"
 	}
-	if res.End == journal.PassChanged && strings.Contains(res.Err.Error(), h.Anchor+" was saved ") {
+	var changed *journal.ChangedCallError
+	if res.End == journal.PassChanged && errors.As(res.Err, &changed) && (h.Anchor == "" || changed.Key == h.Anchor) {
 		return res.Err.Error() // the call it failed on is now another one
 	}
 	return ""

@@ -2,7 +2,6 @@ package admin
 
 import (
 	"cmp"
-	"slices"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/journal"
@@ -70,19 +69,28 @@ func (l *runLinks) forward(e *journal.ForwardError) Forward {
 	for _, x := range e.Effects {
 		open = open && l.way(x.Run, e.Top)
 	}
-	for _, text := range slices.Concat(e.Why, e.Ways) { // a hidden run may have given it back, which is no effect of its own
-		open = open && !l.names(text)
+	for _, b := range e.Why { // a hidden run may have given it back, which is no effect of its own
+		open = open && l.ways(b.Runs)
+	}
+	for _, w := range e.Ways {
+		open = open && l.ways(w.Runs)
 	}
 	es, hidden := l.effects(effectsOf(e.Effects), open)
 	if !open {
 		hidden = max(hidden, 1)
 	}
-	f := Forward{Why: e.Why, Effects: es, Ways: e.Ways, Hidden: hidden}
+	f := Forward{Effects: es, Hidden: hidden}
 	if f.Effects == nil {
 		f.Effects = []Effect{}
 	}
 	if hidden > 0 {
-		f.Why, f.Ways = nil, nil
+		return f
+	}
+	for _, b := range e.Why {
+		f.Why = append(f.Why, b.Text)
+	}
+	for _, w := range e.Ways {
+		f.Ways = append(f.Ways, w.Text)
 	}
 	return f
 }

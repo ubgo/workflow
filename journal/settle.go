@@ -158,7 +158,8 @@ func end(tx Tx, st *RunState, status RunStatus, now time.Time) error {
 	if status == RunCancelled {
 		st.Anchor = ""
 	}
-	if err := cancelChildren(tx, st, st.Instance, st.Children, false, "cancelled with its parent", now); err != nil {
+	why := EventLine{Msg: "cancelled with its parent", Code: LineCancelledWithParent}
+	if err := cancelChildren(tx, st, st.Instance, st.Children, false, why, now); err != nil {
 		return err
 	}
 	if was == RunChanged {
@@ -197,7 +198,7 @@ func cancelRun(tx Tx, st *RunState, now time.Time, over bool) error {
 // cancelChildren asks each live child of links, which the generation instance
 // names started, to stop. all includes the
 // detached ones, as a reset does: it runs their call again.
-func cancelChildren(tx Tx, st *RunState, instance string, links []ChildLink, all bool, why string, now time.Time) error {
+func cancelChildren(tx Tx, st *RunState, instance string, links []ChildLink, all bool, why EventLine, now time.Time) error {
 	for _, l := range links {
 		if l.Detached && !all {
 			continue
@@ -212,7 +213,7 @@ func cancelChildren(tx Tx, st *RunState, instance string, links []ChildLink, all
 		if err := cancelRun(tx, child, now, false); err != nil {
 			return err
 		}
-		st.note(now, fmt.Sprintf("child %s %s", l.Run, why))
+		st.noteLine(now, EventLine{Msg: fmt.Sprintf("child %s %s", l.Run, why.Msg), Code: why.Code})
 	}
 	return nil
 }
@@ -232,7 +233,8 @@ func (st *RunState) isStartedBy(parent RunID, instance, record string) bool {
 // and the signals their waits took become history, every signal no wait took
 // moves along, and the run is due now.
 func continueAs(tx Tx, st *RunState, c Continue, now time.Time) error {
-	if err := cancelChildren(tx, st, st.Instance, st.Children, false, "cancelled with its generation", now); err != nil {
+	why := EventLine{Msg: "cancelled with its generation", Code: LineCancelledWithGeneration}
+	if err := cancelChildren(tx, st, st.Instance, st.Children, false, why, now); err != nil {
 		return err
 	}
 	raises := st.declined(0)

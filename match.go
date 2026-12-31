@@ -193,25 +193,29 @@ func (p *pass) hashInput(m match, c call) (match, error) {
 	return m, nil
 }
 
-// sameCall compares a found record with the call the code makes now.
+// sameCall compares a found record with the call the code makes now. Another call
+// is a *journal.ChangedCallError.
 func (p *pass) sameCall(m match, c call) error {
 	r := m.rec
+	changed := func(format string, a ...any) error {
+		return &journal.ChangedCallError{Key: m.key, Err: fmt.Errorf(format, a...)}
+	}
 	switch {
 	case r.Kind != c.kind:
-		return fmt.Errorf("%w: %s was saved as a %s, the code now makes a %s (%s)", ErrChanged, m.key, r.Kind, c.kind, howToBump)
+		return changed("%w: %s was saved as a %s, the code now makes a %s (%s)", ErrChanged, m.key, r.Kind, c.kind, howToBump)
 	case r.Action != c.what:
-		return fmt.Errorf("%w: %s was saved as %s, the code now calls %s (%s)", ErrChanged, m.key, quoteOr(r.Action, "(none)"), quoteOr(c.what, "(none)"), howToBump)
+		return changed("%w: %s was saved as %s, the code now calls %s (%s)", ErrChanged, m.key, quoteOr(r.Action, "(none)"), quoteOr(c.what, "(none)"), howToBump)
 	case c.canon == nil, r.InputFP == "": // "": nothing was sent for it yet
 		return nil
 	}
 	fp, err := fingerprint(p.store, p.codec, schemeOf(r.InputFP), c.canon)
 	if err != nil {
-		return p.unreadable(err, fmt.Errorf("%s was saved under a hash this host cannot make: %w", m.key, err))
+		return p.unreadable(err, changed("%s was saved under a hash this host cannot make: %w", m.key, err))
 	}
 	if fp == r.InputFP {
 		return nil
 	}
-	return fmt.Errorf("%w: %s was saved with another input (%s) (%s)%s", ErrChanged, m.key, p.changedFields(r, c), howToBump, p.duplicateWarning(r))
+	return changed("%w: %s was saved with another input (%s) (%s)%s", ErrChanged, m.key, p.changedFields(r, c), howToBump, p.duplicateWarning(r))
 }
 
 // duplicateWarning warns that another input is another request (design 4.7): made

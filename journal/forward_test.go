@@ -3,6 +3,7 @@ package journal
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -24,6 +25,31 @@ func want(t *testing.T, name string, err error, part string) {
 	case part == "" || err != nil && strings.Contains(err.Error(), part) && errors.Is(err, ErrMisuse) && (errors.As(err, &f) || strings.Contains(part, "NextKey")):
 	default:
 		t.Errorf("%s: %v, want %q", name, err, part)
+	}
+	if f != nil {
+		namesItsRuns(t, name, f)
+	}
+}
+
+// runNamed finds the runs that a refusal names by their ids.
+var runNamed = regexp.MustCompile(`\brun ([A-Za-z0-9_-]+)(?:[),]| in the place| took the end|, above)`)
+
+// namesItsRuns holds each reason and way to the runs its words name: a host that
+// hides runs compares Runs and never reads the words.
+func namesItsRuns(t *testing.T, name string, f *ForwardError) {
+	t.Helper()
+	check := func(text string, runs []RunID) {
+		for _, m := range runNamed.FindAllStringSubmatch(text, -1) {
+			if !slices.Contains(runs, RunID(m[1])) {
+				t.Errorf("%s: %q names run %s, which is not among its runs %v", name, text, m[1], runs)
+			}
+		}
+	}
+	for _, b := range f.Why {
+		check(b.Text, b.Runs)
+	}
+	for _, w := range f.Ways {
+		check(w.Text, w.Runs)
 	}
 }
 
@@ -243,7 +269,7 @@ func TestForwardEffects(t *testing.T) {
 	if !errors.As(err, &f) || fmt.Sprint(f.Effects) != list {
 		t.Fatalf("%v\nwant %s", err, list)
 	}
-	if w := strings.Join(f.Ways, "; "); !strings.Contains(w, "but first cancel what still runs: pay#0 (run kid)") || !strings.Contains(w, "sends again what still stands, or may: b#0 (attempt 3), b#0 (attempt 2), pay#0/x#0") {
+	if w := strings.Join(textsOf(f.Ways), "; "); !strings.Contains(w, "but first cancel what still runs: pay#0 (run kid)") || !strings.Contains(w, "sends again what still stands, or may: b#0 (attempt 3), b#0 (attempt 2), pay#0/x#0") {
 		t.Error(w)
 	}
 	v.Key = "o1"
@@ -254,7 +280,7 @@ func TestForwardEffects(t *testing.T) {
 	v.Key = ""
 	kid.Parent = &Parent{Run: "r", Undoing: true} // the same run, as part of a compensation: it is let end
 	_, err = PlanReset(v, ResetRequest{From: "a#0"}, reader(map[RunID]View{"kid": kid}))
-	if !errors.As(err, &f) || !strings.Contains(strings.Join(f.Ways, "; "), "let this end, which still gives something back: pay#0 (run kid)") {
+	if !errors.As(err, &f) || !strings.Contains(strings.Join(textsOf(f.Ways), "; "), "let this end, which still gives something back: pay#0 (run kid)") {
 		t.Error(err)
 	}
 	kid.Parent = nil
@@ -350,7 +376,7 @@ func TestForwardPlanOfAnUndoingRunSkipsEarlierChildren(t *testing.T) {
 	sub := View{Run: "sub", Key: "s", Status: RunCancelled, Instance: "x", Generation: 1, Attempt: 1, Records: []Record{rec(1, "back#0", StatusDone)}}
 	_, err := PlanReset(v, ResetRequest{From: "how#0"}, reader(map[RunID]View{"sub": sub}))
 	what, _ := effectBelowWithoutKey(reader(map[RunID]View{"sub": sub}), "sub", "sub#0")
-	if err == nil && what != "" {
+	if err == nil && what.Text != "" {
 		t.Errorf("the plan says yes, and the write that starts sub#0 will stop: %s", what)
 	}
 }

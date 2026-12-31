@@ -42,8 +42,8 @@ func TestRefusalNamesHiddenCompensator(t *testing.T) {
 	asked, seen, hidden := workflow.RunID("r_"+strings.Repeat("a", 32)), workflow.RunID("r_"+strings.Repeat("b", 32)), workflow.RunID("r_"+strings.Repeat("c", 32))
 	l := &runLinks{self: asked, runs: map[workflow.RunID]bool{asked: true}, above: map[workflow.RunID]workflow.RunID{}}
 	l.ask = func(r workflow.RunID) (workflow.RunID, bool) { return asked, r != hidden }
-	f := l.forward(&journal.ForwardError{Run: asked, Top: asked, Ways: []string{"start a new run"},
-		Why:     []string{"secret#0/back#0 (run " + string(hidden) + ") gave back pay#0"},
+	f := l.forward(&journal.ForwardError{Run: asked, Top: asked, Ways: []journal.Way{{NewRun: true, Text: "start a new run"}},
+		Why:     []journal.Blocker{{Text: "secret#0/back#0 (run " + string(hidden) + ") gave back pay#0", Runs: []workflow.RunID{hidden}}},
 		Effects: []journal.Effect{{Run: seen, Key: "card#0", State: journal.EffectGivenBack, By: "secret#0/back#0"}}})
 	if f.Hidden == 0 || f.Why != nil || f.Ways != nil || len(f.Effects) != 1 || f.Effects[0].By != "" {
 		t.Errorf("%+v", f)
