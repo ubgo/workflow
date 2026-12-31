@@ -177,6 +177,7 @@ func jobBackoffOutlastsTheProcess(s *suite) {
 			if !errors.Is(err, context.Canceled) {
 				s.Fatalf("%s: %v", c.run, err)
 			}
+			s.reopen()
 		}
 		s.equal(c.run+": tries", s.world.asked(c.run+" x"), 1)
 		s.clock.Advance(c.after)

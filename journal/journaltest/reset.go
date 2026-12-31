@@ -281,6 +281,10 @@ func takenSignalIsOfferedAgain(s *suite) {
 
 func parallelCallBeforeThePointStays(s *suite) {
 	fl := workflow.Define("graph", func(ctx workflow.Ctx, _ string) (string, error) {
+		early := workflow.Go(ctx, func(ctx workflow.Ctx) (string, error) { return do(ctx, "scan", s.plain("scan"), "x") })
+		if _, err := early.Get(ctx); err != nil {
+			return "", err
+		}
 		a := workflow.Go(ctx, func(ctx workflow.Ctx) (string, error) { return do(ctx, "thumbs", s.plain("thumbs"), "x") })
 		th, err := a.Get(ctx)
 		if err != nil {
@@ -291,7 +295,8 @@ func parallelCallBeforeThePointStays(s *suite) {
 	})
 	done(s, fl, "r", "")
 	s.mustReset("r", journal.ResetRequest{From: "thumbs#0"})
-	s.equal("built on the new thumbs", done(s, fl, "r", ""), "report thumbs x=3=4")
+	s.equal("built on the new thumbs", done(s, fl, "r", ""), "report thumbs x=4=5")
+	s.equal("the call before the point, and the point", fmt.Sprint(s.world.asked("scan x"), s.world.asked("thumbs x")), "1 2")
 }
 
 func resetFromOnRunInline(s *suite) {

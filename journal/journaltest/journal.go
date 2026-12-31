@@ -176,6 +176,14 @@ func putKeepsOrderAndInputs(s storeCase) {
 	if _, err := s.store.Snapshot(s.ctx, "nobody"); !errors.Is(err, journal.ErrNotFound) {
 		s.Fatalf("no such run: %v", err)
 	}
+	// one record of the two takes a signal that is not there: neither is saved
+	b = s.start("r2", nil)
+	taker := doRecord("w#0", journal.StatusDone)
+	taker.Kind, taker.Took = journal.KindWait, journal.SignalKey("ok", 0)
+	if err := s.store.Put(s.ctx, "r2", b.Lease, doRecord("a#0", journal.StatusDone), taker); !errors.Is(err, journal.ErrLeaseLost) {
+		s.Fatalf("a put that takes a signal nobody sent: %v", err)
+	}
+	s.equal("records of a refused put", len(s.view("r2").Records), 0)
 }
 
 func everyRecordFieldComesBack(s storeCase) {

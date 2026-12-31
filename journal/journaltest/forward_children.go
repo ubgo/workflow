@@ -307,8 +307,11 @@ func refundAskedAloneGivesBackOnce(s *suite, keyed bool) {
 		wantTakenEnd(s, kid, err)
 	} else if !errors.As(err, new(*journal.ForwardError)) || !strings.Contains(err.Error(), "heck the provider") {
 		s.Fatalf("the plan: %v", err)
+	} else {
+		s.forward(kid, journal.ResetRequest{From: "send#0"}, "heck the provider")
 	}
 	if _, err = journal.PlanReset(s.view(kid), journal.ResetRequest{From: "send#0", NextKey: []string{"send#0"}}, s.read); !errors.Is(err, workflow.ErrMisuse) {
 		s.Fatalf("a new key: %v", err)
 	}
+	s.equal("asked", s.world.asked("refund 7"), 1)
 }
