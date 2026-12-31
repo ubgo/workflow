@@ -33,10 +33,11 @@ func TestTheLinkOfACallInFlightDoesNotChange(t *testing.T) {
 				if _, err := workflow.Run(ctx, "charge", func(context.Context) (string, error) { return "c1", nil }); err != nil {
 					return "", err
 				}
+				back := ctx
 				if paid, _ := workflow.LastCall(ctx); linked {
-					ctx = workflow.Compensating(ctx, paid)
+					back = workflow.Compensating(ctx, paid)
 				}
-				if _, err := workflow.Run(ctx, "refund", func(ctx context.Context) (string, error) {
+				if _, err := workflow.Run(back, "refund", func(ctx context.Context) (string, error) {
 					if sent++; first && !c.over {
 						stop()
 						return "", ctx.Err()

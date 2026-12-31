@@ -184,6 +184,11 @@ const (
 // effect for it.
 func (r Record) hasNoEffect() bool { return r.ReadOnly || r.NoEffect }
 
+// OnlyLooks reports whether the call was made to change nothing, as its action or its
+// options say. Of a Call NoEffect says what became of its child, and not what the call was
+// made for: a refund by a child that the bank refused changed nothing, and was no look.
+func (r Record) OnlyLooks() bool { return r.Kind != KindCall && r.hasNoEffect() }
+
 // MayHaveGivenBack reports whether the call undid the one it Compensates, or may have, by
 // its own answer. A Call that is done undid it whatever its child did: a child that finds
 // the money back already changes nothing. A call that only reads, by its own options,
@@ -194,7 +199,7 @@ func (r Record) MayHaveGivenBack() bool {
 
 // triesToUndo reports whether the call was made to undo the one it Compensates, whatever
 // became of it. A look on the ctx of Compensating was not.
-func (r Record) triesToUndo() bool { return r.Compensates != "" && !r.hasNoEffect() }
+func (r Record) triesToUndo() bool { return r.Compensates != "" && !r.OnlyLooks() }
 
 // isEffect reports whether a call may be compensated.
 func (r Record) isEffect() bool { return r.Kind == KindDo || r.Kind == KindRun || r.Kind == KindCall }

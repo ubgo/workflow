@@ -550,7 +550,7 @@ func TestAGroupMakesAgainWhatIsOwed(t *testing.T) {
 	if len(sent) != 1 {
 		t.Fatalf("%d children were started", len(sent))
 	}
-	if res, again := pass(journal.OwedCall{Key: "kids#0", Request: sent[0].Identity, Attempt: 1}); res.End != journal.PassDone || len(again) != 1 {
+	if res, again := pass(journal.OwedCall{Key: "kids#0", Request: sent[0].Identity, Attempt: 1, Kind: journal.KindSpawn}); res.End != journal.PassDone || len(again) != 1 {
 		t.Errorf("made again: %s, %v, %d children were started", res.End, res.Err, len(again))
 	}
 }

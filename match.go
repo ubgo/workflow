@@ -427,7 +427,7 @@ func (p *pass) isMade(o journal.OwedCall) bool {
 // happen twice: the same request under the same key, for a Do sent by the same action, since
 // another one may be another provider that never saw the key.
 func isMadeBy(o journal.OwedCall, r journal.Record) bool {
-	if o.Request == "" || r.Request != o.Request || r.Kind != o.Kind || r.ReadOnly || r.NoEffect {
+	if o.Request == "" || r.Request != o.Request || r.Kind != o.Kind || r.OnlyLooks() {
 		return false
 	}
 	return r.Kind != journal.KindDo || r.Action == o.Action && (r.Keyed || !o.Keyed)

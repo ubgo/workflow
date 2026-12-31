@@ -27,6 +27,7 @@ func TestAPlanNamesWhatStandsBesideACallThatMayWorkNow(t *testing.T) {
 		"another paid with no key":           {[]Record{first, rec(2, "second#0", StatusDone), ship}, FromStart, "made second#0:"},
 		"two were refused":                   {[]Record{first, refusedToo, third}, FromStart, "after first#0, second#0 failed, and made third#0:"},
 		"nobody knows of the second either":  {[]Record{first, unclearToo}, FromStart, "after first#0 failed, and made second#0 (nobody knows whether it was done):"},
+		"a child was refused, another paid":  {[]Record{rec(1, "first#0", StatusFailed, definite, noEffect, kind(KindCall)), second, ship}, FromStart, "after first#0 failed, and made second#0:"},
 		"the refused one stays":              {[]Record{first, second, ship}, "second#0", ""},
 		"nothing was done after the refusal": {[]Record{rec(1, "a#0", StatusDone, keyed), rec(2, "b#0", StatusFailed, keyed)}, FromStart, ""},
 		"what came after only reads":         {[]Record{first, rec(2, "look#0", StatusDone, readOnly)}, FromStart, ""},

@@ -60,7 +60,7 @@ func (v View) besideFailed(s Stretch, from int64, left func(call string) (bool, 
 
 // isFailedEffect reports whether the call failed and does something when it works.
 func (r Record) isFailedEffect() bool {
-	return r.Status == StatusFailed && r.isEffect() && !r.hasNoEffect() && r.Compensates == ""
+	return r.Status == StatusFailed && r.isEffect() && !r.OnlyLooks() && r.Compensates == ""
 }
 
 // notesOnBeside say it of the run's own calls.

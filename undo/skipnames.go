@@ -22,8 +22,8 @@ func (w *runPlanner) noteNames() {
 	note := func(path string, settles bool) { w.names[path] = w.names[path] || settles }
 	for _, r := range w.calls {
 		if r.Kind == journal.KindDo || r.Kind == journal.KindRun || r.Compensates != "" {
-			did := !r.ReadOnly && !r.NoEffect && (r.Status == journal.StatusDone || r.Unknown())
-			note(w.path(r.name), did && (r.Kind == journal.KindRun || r.Compensates != "")) // planRequest says it of any other Do
+			ran := r.Kind == journal.KindRun && !r.OnlyLooks() && (r.Status == journal.StatusDone || r.Unknown())
+			note(w.path(r.name), r.MayHaveGivenBack() || ran && r.Compensates == "") // planRequest says it of any other Do
 		}
 	}
 	names := namerFor(w.view)

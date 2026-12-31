@@ -36,7 +36,7 @@ func TestWhichRefundSettlesAnOlderOne(t *testing.T) {
 		lost := does("u#0", "i/u", undoes("a#0"), keyed, by("bank"), func(r *Record) { r.Status, r.Definite, r.Seq = StatusFailed, false, 2 })
 		v := View{Instance: "i", Attempt: 2, Records: []Record{does("a#0", "i/a", keyed), does("u#0", "i/u", append(c.again, undoes("a#0"), second)...)},
 			Past: []Stretch{{Instance: "i", Attempt: 1, Records: []Record{lost}}}}
-		stands := v.Stands()
+		stands := slices.DeleteFunc(v.Stands(), func(s Stand) bool { return s.Record.Compensates != "" })
 		if len(stands) != 1 || stands[0].GivenBack != c.sure {
 			t.Errorf("%s: %+v, want the charge given back for sure: %v", name, stands, c.sure)
 		}

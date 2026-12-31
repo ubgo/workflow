@@ -55,6 +55,7 @@ func (v View) leftUnder(stands []Stand, above compensationClaim) []remains {
 		case !back:
 			out = append(out, remains{Stand: s})
 			named[s.effect] = true
+		case s.Reached: // the later call of the same child is in the list, or its child told that nothing is left: each end tells of every attempt
 		case !told.all || len(told.but) > 0 || s.Pruned && !s.GivenBack && s.in.Pruned.Children > 0: // a line does not say what the children told
 			out = append(out, remains{Stand: s, below: told.but})
 		}
