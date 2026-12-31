@@ -14,8 +14,8 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// TestSeveralRunsAreOneWrite: a reset that cancels a child, a parent's cancel
-// and a child's end change two runs each. The process dies at every rename in
+// TestSeveralRunsAreOneWrite: a reset that cancels a child and a parent's cancel
+// change two runs each. The process dies at every rename in
 // turn; a fresh store then finds both runs as before the write or both as
 // after it, and an error means before.
 func TestSeveralRunsAreOneWrite(t *testing.T) {
@@ -86,7 +86,8 @@ func TestSeveralRunsAreOneWrite(t *testing.T) {
 }
 
 // TestAnUnfinishedWriteHoldsTheStore: while a commit file cannot be finished,
-// no later write may go on, or finishing it would undo that write.
+// neither a read nor a write of another run goes on, or finishing it would undo a
+// later write.
 func TestAnUnfinishedWriteHoldsTheStore(t *testing.T) {
 	ctx, full := context.Background(), errors.New("disk full")
 	dir := t.TempDir()
@@ -102,9 +103,17 @@ func TestAnUnfinishedWriteHoldsTheStore(t *testing.T) {
 	if err := os.WriteFile(dir+"/"+commitFile, append(append([]byte(`{"indexes":{"a":`), index...), "}}"...), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	s.t.rename = func(string, string) error { return full }
+	s.t.rename = func(from, to string) error {
+		if to == s.t.runDir("a")+"/"+indexFile {
+			return full
+		}
+		return os.Rename(from, to)
+	}
 	if _, err := s.View(ctx, "a"); !errors.Is(err, full) {
-		t.Fatalf("the store went on over an unfinished write: %v", err)
+		t.Fatalf("a read went on over an unfinished write: %v", err)
+	}
+	if _, err := workflow.RunInline(ctx, fl, 1, workflow.Store(s), workflow.RunIDOf("b")); !errors.Is(err, full) {
+		t.Fatalf("a write of another run went on over an unfinished one: %v", err)
 	}
 	s.t.rename = os.Rename
 	if v, err := s.View(ctx, "a"); err != nil || v.Status != journal.RunDone {
@@ -177,7 +186,7 @@ func TestAnErrorMeansNothingWasApplied(t *testing.T) {
 	if verr != nil {
 		t.Fatal(verr)
 	}
-	if err != nil && v.Attempt != 1 {
+	if (err == nil) != (v.Attempt == 2) {
 		t.Fatalf("Reset said %v, and the run is on attempt %d", err, v.Attempt)
 	}
 	if early {
@@ -230,6 +239,9 @@ func TestRunsAfterACommit(t *testing.T) {
 	}
 	_, _ = workflow.RunInline(ctx, zflow(), 1, workflow.Store(s), workflow.RunIDOf("p"), workflow.Grace(time.Millisecond))
 	_ = s.Close()
+	if !committed {
+		t.Fatal("setting: no write of several runs was made")
+	}
 	fresh := Dir(dir)
 	list, err := fresh.Runs(ctx)
 	if err != nil {

@@ -68,11 +68,7 @@ func TestNextMatchesOracle(t *testing.T) {
 	hi := time.Date(2032, 1, 1, 0, 0, 0, 0, time.UTC).Unix()
 	checks := 0
 	for _, zn := range zones {
-		loc, err := time.LoadLocation(zn)
-		if err != nil {
-			t.Logf("skipping zone %s: %v", zn, err)
-			continue
-		}
+		loc := mustLoad(t, zn)
 		// Instants near every transition in the range, then random ones.
 		var near []time.Time
 		for at := time.Unix(lo, 0).In(loc); ; {

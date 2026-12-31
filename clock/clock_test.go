@@ -19,7 +19,7 @@ func fired(t clock.Timer) (time.Time, bool) {
 	}
 }
 
-func TestFakeAdvanceFiresDueTimersInOrder(t *testing.T) {
+func TestFakeAdvanceFiresATimerOnceItIsDue(t *testing.T) {
 	f := clock.NewFake(start)
 	late := f.NewTimer(3 * time.Hour)
 	early := f.NewTimer(time.Hour)

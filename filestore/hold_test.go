@@ -27,7 +27,11 @@ func TestBeginThatPanicsGivesTheLockBack(t *testing.T) {
 	}
 	s.t.rename = func(string, string) error { panic("disk bug") }
 	func() {
-		defer func() { _ = recover() }()
+		defer func() {
+			if recover() == nil {
+				t.Error("setting: Begin did not panic")
+			}
+		}()
 		_, _ = s.Begin(ctx, journal.BeginRequest{Run: "r", Operator: true, Now: time.Now()})
 	}()
 	s.t.rename = os.Rename

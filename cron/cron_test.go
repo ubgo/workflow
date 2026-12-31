@@ -152,7 +152,7 @@ func TestNextUTC(t *testing.T) {
 		{"31st skips short months", "0 0 31 * *", utc(2026, 4, 1, 0, 0), utc(2026, 5, 31, 0, 0)},
 		{"leap day", "0 0 29 2 *", utc(2026, 1, 1, 0, 0), utc(2028, 2, 29, 0, 0)},
 		{"leap day on a sunday", "0 0 29 2 */7", utc(2032, 3, 1, 0, 0), utc(2060, 2, 29, 0, 0)},
-		{"leap day on a monday, over 2100", "0 0 29 2 */7", utc(2088, 3, 1, 0, 0), utc(2128, 2, 29, 0, 0)},
+		{"leap day on a sunday, over 2100", "0 0 29 2 */7", utc(2088, 3, 1, 0, 0), utc(2128, 2, 29, 0, 0)},
 		{"leap day skips 2100", "0 0 29 2 *", utc(2096, 3, 1, 0, 0), utc(2104, 2, 29, 0, 0)},
 		{"weekdays", "0 9 * * MON-FRI", utc(2026, 10, 9, 10, 0), utc(2026, 10, 12, 9, 0)},
 		{"sunday as 7", "0 0 * * 7", utc(2026, 10, 10, 0, 0), utc(2026, 10, 11, 0, 0)},
@@ -167,7 +167,7 @@ func TestNextUTC(t *testing.T) {
 		// dom starts with "*" -> both must match: odd days that are Fridays.
 		{"AND: star step dom", "0 0 */2 * FRI", utc(2026, 10, 10, 0, 0), utc(2026, 10, 23, 0, 0)},
 		{"AND: star dow", "0 0 13 * *", utc(2026, 10, 13, 0, 0), utc(2026, 11, 13, 0, 0)},
-		{"friday 13th via AND impossible in OR form", "0 0 13 * */1", utc(2026, 10, 10, 0, 0), utc(2026, 10, 13, 0, 0)},
+		{"a day of month AND a stepped star that matches each weekday", "0 0 13 * */1", utc(2026, 10, 10, 0, 0), utc(2026, 10, 13, 0, 0)},
 	}
 	for _, c := range cases {
 		got := mustParse(t, c.expr).Next(c.after, time.UTC)
@@ -260,7 +260,7 @@ func TestDST(t *testing.T) {
 }
 
 // TestDSTPeriodicIsEvenInRealTime checks that schedules matching every hour
-// never skip or double a real instant across a whole year of transitions.
+// never skip or double a real instant in the days round each transition of a year.
 func TestDSTPeriodicIsEvenInRealTime(t *testing.T) {
 	for _, zone := range []string{"America/New_York", "Europe/London", "Australia/Lord_Howe"} {
 		loc := mustLoad(t, zone)
@@ -277,6 +277,9 @@ func TestDSTPeriodicIsEvenInRealTime(t *testing.T) {
 				{utc(2026, 10, 31, 0, 0), utc(2026, 11, 3, 0, 0)},
 			} {
 				got := mustParse(t, c.expr).Between(window[0], window[1], loc, 1000)
+				if want := int(window[1].Sub(window[0]) / c.gap); len(got) != want {
+					t.Errorf("%s %q: %d fires from %v to %v, want %d", zone, c.expr, len(got), window[0], window[1], want)
+				}
 				for i := 1; i < len(got); i++ {
 					if d := got[i].Sub(got[i-1]); d != c.gap {
 						t.Errorf("%s %q: %v -> %v is %v apart, want %v", zone, c.expr, got[i-1], got[i], d, c.gap)

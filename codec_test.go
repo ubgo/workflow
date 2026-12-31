@@ -59,7 +59,9 @@ func (rehashed) KeyHash(_ context.Context, _ string, b []byte) ([]byte, error) {
 	return append([]byte("k"), b...), nil
 }
 
-func TestCodecAddedToAWaitingRun(t *testing.T) {
+// A record saved before the host had a codec with a key hash of its own still matches
+// the same call, and not one with another input.
+func TestARecordMatchesUnderACodecAddedLater(t *testing.T) {
 	ctx, st := context.Background(), journal.NewMemoryJournal()
 	fl := Define("f", func(ctx Ctx, _ int) (int, error) {
 		if _, err := Do(ctx, "a", act{}, 1); err != nil {
