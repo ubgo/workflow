@@ -129,7 +129,7 @@ func Permanent(err error) error {
 // NoEffect.
 //
 // It is false too for a call whose last try was refused while an earlier try, or an
-// attempt before a reset, did the work under the same key or may have, and for work
+// attempt before a reset, did the work or may have, and for work
 // that was done and whose result could not be saved ([ErrUnsaved]).
 func IsPermanent(err error) bool {
 	if errors.Is(err, errPermanent) {

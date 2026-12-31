@@ -228,19 +228,24 @@ func (t *attempt) failed(terr error) error {
 }
 
 // besideOlderWork is the error of a call that ended on a definite no. An attempt
-// before a reset may have done the same request under the same key: then the no is not
-// the whole truth, and the flow that hears it must not take the work for undone.
+// before a reset may have done the same call: then the no is not the whole truth, and
+// the flow that hears it must not take the work for undone. Only a no under the key of
+// that attempt settles what got no answer then.
 func (p *pass) besideOlderWork(r journal.Record, no *journal.SavedError) *journal.SavedError {
-	done, stood := p.run.Stood[r.Request]
-	if r.Request == "" || !stood || !done && r.KeyUse != journal.KeyUnread { // a no under the key settles a try that got no answer
+	done, stood := p.run.Stood[r.StoodName()]
+	if !stood || !done && r.Keyed && r.KeyUse != journal.KeyUnread {
 		return no
 	}
 	e := *no
 	e.Code = journal.AsPartial(e.Code)
+	how := ""
+	if r.Keyed {
+		how = " under the same key"
+	}
 	if done {
-		e.Msg += "; but an earlier attempt did it under the same key"
+		e.Msg += "; but an earlier attempt did it" + how
 	} else {
-		e.Msg += "; but an earlier attempt sent it under the same key and got no answer"
+		e.Msg += "; but an earlier attempt sent it" + how + " and got no answer"
 	}
 	return &e
 }

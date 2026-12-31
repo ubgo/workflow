@@ -193,3 +193,55 @@ func TestANoAfterAResetDoesNotDenyWhatWasDone(t *testing.T) {
 		t.Errorf("the flow hears %v", heard)
 	}
 }
+
+// Without a key each attempt does its own work, so no later no speaks for what an
+// attempt before the reset did or may have done, in a Run as in a Do. What only reads
+// leaves nothing.
+func TestANoAfterAResetOfACallWithoutAKey(t *testing.T) {
+	for name, c := range map[string]struct {
+		before error // how it ended before the reset
+		opts   []workflow.CallOption
+		bare   bool // a Do in place of a Run
+		says   string
+	}{
+		"a Run that was done":           {says: "but an earlier attempt did it"},
+		"a Run that got no answer":      {before: errLost, says: "but an earlier attempt sent it and got no answer"},
+		"a Do that was done":            {bare: true, says: "but an earlier attempt did it"},
+		"a Do that got no answer":       {before: errLost, bare: true, says: "but an earlier attempt sent it and got no answer"},
+		"a Run that was refused before": {before: errNo},
+		"a Run that only reads":         {opts: []workflow.CallOption{workflow.ReadOnly()}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			st, n := journal.NewMemoryJournal(), 0
+			work := func(context.Context) (string, error) {
+				if n++; n == 1 {
+					return "", c.before
+				}
+				return "", errNo
+			}
+			var heard error
+			fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+				var err error
+				if c.bare {
+					_, err = workflow.Do(ctx, "pay", tryAct(false, work), in)
+				} else {
+					_, err = workflow.Run(ctx, "pay", work, c.opts...)
+				}
+				if heard = err; err != nil {
+					return "", err
+				}
+				return workflow.Run(ctx, "ship", func(context.Context) (string, error) { return "", errLost })
+			})
+			for range 2 {
+				var from []workflow.InlineOption
+				if n > 0 {
+					from = append(from, workflow.ResetFrom("pay#0"))
+				}
+				_, _ = workflow.RunInline(bg, fl, "o", append(from, workflow.Store(st), workflow.RunIDOf("r"))...)
+			}
+			if n != 2 || heard == nil || workflow.IsPermanent(heard) != (c.says == "") || !strings.Contains(heard.Error(), c.says) {
+				t.Errorf("%d tries, the flow hears %v, permanent %v", n, heard, workflow.IsPermanent(heard))
+			}
+		})
+	}
+}

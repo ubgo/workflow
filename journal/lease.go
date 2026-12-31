@@ -146,9 +146,10 @@ type Begun struct {
 	OutputCodec   string            // the name of the codec that wrote Output
 	Err           *SavedError       // why the run failed or stopped as changed; a cancelled one may have it too
 	Owed          []OwedCall        // what earlier attempts gave back, which this one makes again first
-	// Stood are the requests of Keyed calls that an earlier attempt of the generation
-	// made under the key they still have: true when the call was done, false when nobody
-	// knows. A no that this attempt gets is no news of what was done.
+	// Stood are the Do and Run calls that an earlier attempt of the generation made, by
+	// Record.StoodName: true when the call was done, false when nobody knows. One that is
+	// Keyed is here only while it has the key it was sent under. A no that this attempt
+	// gets is no news of what was done.
 	Stood map[string]bool
 }
 

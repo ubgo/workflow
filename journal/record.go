@@ -87,6 +87,10 @@ func (r Record) IsKeyOpen() bool {
 	return r.KeyUse == KeyOpen || r.Status == StatusRunning && r.Keyed && !r.hasNoEffect()
 }
 
+// StoodName names the call in Begun.Stood: its request, or for a Run, which has none,
+// its place.
+func (r Record) StoodName() string { return cmp.Or(r.Request, r.Key) }
+
 // MaxTryErrs is how many failed tries' errors a record keeps.
 const MaxTryErrs = 10
 
