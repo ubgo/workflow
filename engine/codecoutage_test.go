@@ -41,17 +41,6 @@ func (c *awayCodec) Unmarshal(ctx context.Context, i journal.CodecInfo, b []byte
 	return c.Codec.Unmarshal(ctx, i, b, v)
 }
 
-// settles passes on what the engine settles.
-type settles struct {
-	*Backend
-	sent chan journal.Settlement
-}
-
-func (b settles) Settle(ctx context.Context, l journal.Lease, s journal.Settlement) ([]journal.Change, error) {
-	b.sent <- s
-	return b.Backend.Settle(ctx, l, s)
-}
-
 // A pass that a codec outage ended gives its run back for GiveBackDelay, so the
 // outage does not run it in circles.
 func TestACodecOutageWaitsTheGiveBackDelay(t *testing.T) {
@@ -64,8 +53,12 @@ func TestACodecOutageWaitsTheGiveBackDelay(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t)
-			be := settles{r.be, make(chan journal.Settlement, 64)}
-			eng := engine.New(be, engine.Poll(5*time.Millisecond), logTo(r.log), engine.Codec(&awayCodec{Codec: codec.JSON(), hit: hit}), engine.GiveBackDelay(delay))
+			sent := make(chan journal.Settlement, 64)
+			be := &hooked{Backend: r.be, settle: func(ctx context.Context, l journal.Lease, s journal.Settlement) ([]journal.Change, error) {
+				sent <- s
+				return r.be.Settle(ctx, l, s)
+			}}
+			eng := r.engineOn(be, engine.Poll(5*time.Millisecond), engine.Codec(&awayCodec{Codec: codec.JSON(), hit: hit}), engine.GiveBackDelay(delay))
 			fl := workflow.Define("outage", func(ctx workflow.Ctx, _ in) (out, error) {
 				o, err := workflow.Run(ctx, "one", func(context.Context) (out, error) { return out{N: 1}, nil })
 				if err != nil {
@@ -82,8 +75,8 @@ func TestACodecOutageWaitsTheGiveBackDelay(t *testing.T) {
 				t.Fatalf("%v (%v)", got, err)
 			}
 			back := 0
-			for len(be.sent) > 0 {
-				if s := <-be.sent; s.Abandon {
+			for len(sent) > 0 {
+				if s := <-sent; s.Abandon {
 					back++
 					if wait := s.DueAt.Sub(s.Now); wait != delay {
 						t.Errorf("given back for %s, want %s", wait, delay)
@@ -139,7 +132,7 @@ func TestAnotherHostSealsUnderItsOwnKey(t *testing.T) {
 			fl := workflow.Define("sealed", func(ctx workflow.Ctx, _ in) (int, error) { return workflow.Do(ctx, "one", counted{&ran}, 1) })
 			host := func(c ownKey) *engine.Engine {
 				c.Codec = codec.JSON()
-				return engine.New(r.be, engine.Poll(5*time.Millisecond), logTo(r.log), engine.Codec(c), engine.GiveBackDelay(20*time.Millisecond))
+				return r.engine(engine.Poll(5*time.Millisecond), engine.Codec(c), engine.GiveBackDelay(20*time.Millisecond))
 			}
 			hit := make(chan struct{}, 1)
 			first := host(ownKey{key: "kA", shut: shut, hit: hit})
@@ -151,8 +144,7 @@ func TestAnotherHostSealsUnderItsOwnKey(t *testing.T) {
 			if err := w.Register(fl); err != nil {
 				t.Fatal(err)
 			}
-			done := make(chan error, 1)
-			go func() { done <- w.Start(r.ctx) }()
+			done := begin(r.ctx, w)
 			recv(t, hit, "the first host to fail")
 			if err := errors.Join(w.Drain(r.ctx), stopped(t, done)); err != nil {
 				t.Fatal(err)

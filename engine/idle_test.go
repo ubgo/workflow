@@ -74,49 +74,31 @@ func TestIdleOverSeveralWorkers(t *testing.T) {
 	}
 }
 
-// failing is a backend whose first claims, or first looks for due schedules,
-// fail.
-type failing struct {
-	*Backend
-	claims, fires, advances atomic.Int64
-}
-
 var errReset = errors.New("connection reset")
 
-func (f *failing) Claim(ctx context.Context, q backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
-	if f.claims.Add(-1) >= 0 {
-		return nil, nil, errReset
-	}
-	return f.Backend.Claim(ctx, q)
-}
-
-func (f *failing) FireDue(ctx context.Context, n int) ([]backend.ScheduleRow, error) {
-	if f.fires.Add(-1) >= 0 {
-		return nil, errReset
-	}
-	return f.Backend.FireDue(ctx, n)
-}
-
-func (f *failing) Advance(ctx context.Context, flow, name string, prev, next, tick time.Time, run workflow.RunID) (bool, error) {
-	if f.advances.Add(-1) >= 0 {
-		return false, errReset
-	}
-	return f.Backend.Advance(ctx, flow, name, prev, next, tick, run)
+// failing is be with a method that fails as long as left is above 0, and takes
+// one off it at each call.
+func failing(be *Backend, method string) (h *hooked, left *atomic.Int64) {
+	left = new(atomic.Int64)
+	return &hooked{Backend: be, before: func(_ context.Context, m string) error {
+		if m == method && left.Add(-1) >= 0 {
+			return errReset
+		}
+		return nil
+	}}, left
 }
 
 // A look for work that failed found nothing out: Idle waits for one that did
 // not, and says what failed when its ctx ends first.
 func TestIdleWaitsOutAFailedLook(t *testing.T) {
 	const always = 1 << 40
-	for name, fail := range map[string]func(f *failing, n int64){
-		"claim":    func(f *failing, n int64) { f.claims.Store(n) },
-		"schedule": func(f *failing, n int64) { f.fires.Store(n) },
-	} {
+	for name, method := range map[string]string{"claim": "Claim", "schedule": "FireDue"} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
-			f := &failing{Backend: newBackend()}
-			e := engine.New(f, engine.Poll(10*time.Millisecond), logTo(newRig(t).log))
+			r := newRig(t)
+			be, left := failing(r.be, method)
+			e := r.engineOn(be)
 			var ran atomic.Bool
 			fl := workflow.Define("f", func(workflow.Ctx, string) (string, error) { ran.Store(true); return "", nil })
 			w := e.Worker()
@@ -126,7 +108,7 @@ func TestIdleWaitsOutAFailedLook(t *testing.T) {
 			if _, err := fl.Start(ctx, e, "x"); err != nil {
 				t.Fatal(err)
 			}
-			fail(f, 5)
+			left.Store(5)
 			wctx, stop := context.WithCancel(ctx)
 			end := make(chan struct{})
 			go func() { defer close(end); _ = w.Start(wctx) }()
@@ -134,10 +116,10 @@ func TestIdleWaitsOutAFailedLook(t *testing.T) {
 			if err := e.Idle(ctx); err != nil {
 				t.Fatal(err)
 			}
-			if left := max(f.claims.Load(), f.fires.Load()); !ran.Load() || left > 0 {
-				t.Errorf("Idle returned: the due run ran %v, looks left to fail %d", ran.Load(), left)
+			if n := left.Load(); !ran.Load() || n > 0 {
+				t.Errorf("Idle returned: the due run ran %v, looks left to fail %d", ran.Load(), n)
 			}
-			fail(f, always)
+			left.Store(always)
 			short, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
 			defer cancel()
 			if err := e.Idle(short); !errors.Is(err, errReset) || !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "look for work") {
@@ -151,15 +133,15 @@ func TestIdleWaitsOutAFailedLook(t *testing.T) {
 // schedule.
 func TestIdleWaitsOutAFailedTick(t *testing.T) {
 	r := newFakeRig(t)
-	f := &failing{Backend: r.be}
-	r.eng = engine.New(f, engine.Clock(r.fk), logTo(r.log))
+	be, left := failing(r.be, "Advance")
+	r.eng = engine.New(be, engine.Clock(r.fk), logTo(r.log))
 	fl := tickFlow("idle-tick")
 	r.scheduled(r.eng, fl, workflow.Schedule(fl, "beat", everyMinute, in{ID: "x"}))
 	r.idle(r.eng)
-	f.advances.Store(500) // more than the steps the tick's own run takes
+	left.Store(500) // more than the steps the tick's own run takes
 	r.advance(time.Minute)
-	if left := f.advances.Load(); left > 0 || len(r.runsOf("idle-tick")) != 1 {
-		t.Errorf("Idle returned with the tick still due: %d tries left to fail, %d runs", left, len(r.runsOf("idle-tick")))
+	if n := left.Load(); n > 0 || len(r.runsOf("idle-tick")) != 1 {
+		t.Errorf("Idle returned with the tick still due: %d tries left to fail, %d runs", n, len(r.runsOf("idle-tick")))
 	}
 }
 

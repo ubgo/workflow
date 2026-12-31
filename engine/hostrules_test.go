@@ -359,7 +359,7 @@ func TestLimitKeyPanicFailsTheRun(t *testing.T) {
 func TestDrainAfterAPanicInClaim(t *testing.T) {
 	r := newRig(t)
 	be := &hasPanics{Backend: r.be}
-	eng := engine.New(be, engine.Poll(10*time.Millisecond), logTo(r.log))
+	eng := r.engineOn(be)
 	w := r.worker(eng, defs(tickFlow("rv-dp")), engine.Queues("q"))
 	r.eventually("the panic", func() bool { return strings.Contains(r.log.String(), "Has broke") })
 	done := make(chan error, 1)

@@ -93,8 +93,7 @@ func TestDrain(t *testing.T) {
 	if err := w.Register(fl); err != nil {
 		t.Fatal(err)
 	}
-	done := make(chan error, 1)
-	go func() { done <- w.Start(r.ctx) }()
+	done := begin(r.ctx, w)
 	h, err := fl.Start(r.ctx, r.eng, in{ID: "a"})
 	if err != nil {
 		t.Fatal(err)

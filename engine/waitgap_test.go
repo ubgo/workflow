@@ -37,7 +37,7 @@ func TestAWaitDoesNotLookAtEachNotice(t *testing.T) {
 	r := newRig(t)
 	be := &getCount{Backend: r.be}
 	be.id.Store(workflow.RunID("none"))
-	eng := engine.New(be, engine.Poll(time.Hour), logTo(r.log))
+	eng := r.engineOn(be, engine.Poll(time.Hour))
 	long := workflow.Define("long", func(ctx workflow.Ctx, _ int) (int, error) { return 7, nil }) // nobody runs it yet
 	h, err := long.Start(r.ctx, eng, 0)
 	if err != nil {
@@ -126,7 +126,7 @@ func (c *ending) endIn(d time.Duration) {
 func TestAWaitLooksOnceMoreBeforeItsDeadline(t *testing.T) {
 	r := newRig(t)
 	be := &getCount{Backend: r.be}
-	eng := engine.New(be, engine.Poll(time.Hour), logTo(r.log))
+	eng := r.engineOn(be, engine.Poll(time.Hour))
 	var err error
 	for range 10 { // the last look comes 10 ms before the deadline, which a busy machine may miss
 		inner, cancel := context.WithCancelCause(r.ctx)
@@ -150,7 +150,7 @@ func TestAWaitLooksOnceMoreBeforeItsDeadline(t *testing.T) {
 func TestAWaitEndsWithItsContext(t *testing.T) {
 	r := newRig(t)
 	be := &getCount{Backend: r.be}
-	eng := engine.New(be, engine.Poll(time.Hour), logTo(r.log))
+	eng := r.engineOn(be, engine.Poll(time.Hour))
 	why := errors.New("the caller left")
 	var more int64
 	for range 5 { // on a busy machine it may leave just as a look begins
@@ -176,7 +176,7 @@ func TestAWaitMissesNoNotice(t *testing.T) {
 	r := newRig(t)
 	be := &getCount{Backend: r.be}
 	be.id.Store(workflow.RunID("none"))
-	eng := engine.New(be, engine.Poll(time.Hour), logTo(r.log))
+	eng := r.engineOn(be, engine.Poll(time.Hour))
 	long := workflow.Define("long", func(ctx workflow.Ctx, _ int) (int, error) { return 7, nil })
 	h, err := long.Start(r.ctx, eng, 0)
 	if err != nil {

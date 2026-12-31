@@ -100,11 +100,17 @@ func (r *rig) worker(eng *engine.Engine, defs []workflow.Definition, opts ...eng
 	return w
 }
 
+// begin starts w, and its answer comes when it stopped: see stopped.
+func begin(ctx context.Context, w *engine.Worker) <-chan error {
+	done := make(chan error, 1)
+	go func() { done <- w.Start(ctx) }()
+	return done
+}
+
 // run starts w until the test ends.
 func (r *rig) run(w *engine.Worker) {
 	ctx, cancel := context.WithCancel(r.ctx)
-	done := make(chan error, 1)
-	go func() { done <- w.Start(ctx) }()
+	done := begin(ctx, w)
 	r.t.Cleanup(func() {
 		cancel()
 		if err := stopped(r.t, done); err != nil && !errors.Is(err, context.Canceled) {
@@ -116,8 +122,7 @@ func (r *rig) run(w *engine.Worker) {
 // stoppable starts w and returns a function that stops it and waits.
 func (r *rig) stoppable(w *engine.Worker) func() {
 	ctx, cancel := context.WithCancel(r.ctx)
-	done := make(chan error, 1)
-	go func() { done <- w.Start(ctx) }()
+	done := begin(ctx, w)
 	return func() {
 		cancel()
 		_ = stopped(r.t, done)

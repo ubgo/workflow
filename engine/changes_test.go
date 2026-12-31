@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -132,35 +131,18 @@ func TestContinueIsTold(t *testing.T) {
 	}
 }
 
-// cutOff is a backend its worker cannot renew or settle through, as after a
-// network cut.
-type cutOff struct {
-	*Backend
-	cut atomic.Bool
-}
-
-func (b *cutOff) Renew(ctx context.Context, run workflow.RunID, l journal.Lease, d time.Duration) (bool, error) {
-	if b.cut.Load() {
-		return false, errors.New("cut off")
-	}
-	return b.Backend.Renew(ctx, run, l, d)
-}
-
-func (b *cutOff) Settle(ctx context.Context, l journal.Lease, s journal.Settlement) ([]journal.Change, error) {
-	if b.cut.Load() {
-		return nil, errors.New("cut off")
-	}
-	return b.Backend.Settle(ctx, l, s)
-}
-
 // A cancel asked of a run whose worker is cut off is carried out by the next
 // claim, which hands the run to no pass; the engine that claimed tells it.
 func TestCancelCarriedOutByAClaimIsTold(t *testing.T) {
 	var ns notices
 	r := newRig(t)
-	be := &cutOff{Backend: r.be}
-	be.cut.Store(true)
-	r.eng = engine.New(be, engine.Poll(10*time.Millisecond), engine.Lease(300*time.Millisecond), engine.Observe(ns.observe), engine.Grace(10*time.Millisecond), logTo(r.log))
+	be := &hooked{Backend: r.be, before: func(_ context.Context, method string) error {
+		if method == "Renew" || method == "Settle" {
+			return errors.New("cut off")
+		}
+		return nil
+	}}
+	r.eng = r.engineOn(be, engine.Lease(300*time.Millisecond), engine.Observe(ns.observe), engine.Grace(10*time.Millisecond))
 	entered := make(chan struct{}, 9)
 	fl := workflow.Define("ch-ll", func(ctx workflow.Ctx, v in) (out, error) {
 		return workflow.Run(ctx, "w", func(ctx context.Context) (out, error) {

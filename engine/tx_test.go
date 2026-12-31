@@ -81,7 +81,7 @@ var txFlow = workflow.Define("tx-flow", func(ctx workflow.Ctx, v in) (out, error
 func TestStartTx(t *testing.T) {
 	r := newRig(t)
 	be := &txMemory{Backend: r.be}
-	r.eng = engine.New(be, engine.Poll(10*time.Millisecond), logTo(r.log))
+	r.eng = r.engineOn(be)
 	r.worker(r.eng, defs(txFlow))
 	tx := nopTxFor(t)
 	h, err := txFlow.Start(r.ctx, r.eng.Tx(tx), in{ID: "abc"}, workflow.Key("k1"), workflow.KeepKey())
@@ -147,7 +147,7 @@ func (l *listening) Listen(ctx context.Context, wake func()) error {
 func TestNotifierWakes(t *testing.T) {
 	r := newFakeRig(t)
 	be := &listening{Backend: r.be}
-	r.eng = engine.New(be, engine.Poll(time.Second), logTo(r.log), engine.Clock(r.fk))
+	r.eng = r.engineOn(be, engine.Poll(time.Second))
 	if !r.eng.Has(backend.CapNotify) {
 		t.Fatal("CapNotify not found")
 	}

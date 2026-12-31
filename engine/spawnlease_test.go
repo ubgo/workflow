@@ -162,7 +162,7 @@ func interrupted(t *testing.T, n int64, giveBack time.Duration, during func() er
 		}
 		return nil
 	}}
-	return r, engine.New(be, engine.Poll(10*time.Millisecond), logTo(r.log), engine.GiveBackDelay(giveBack))
+	return r, r.engineOn(be, engine.GiveBackDelay(giveBack))
 }
 
 // kidsBy counts the runs of the children by status.
@@ -399,7 +399,7 @@ func TestAStoppedPassStartsNoFurtherPart(t *testing.T) {
 			<-ctx.Done()
 		}
 	}}
-	eng := engine.New(be, engine.Poll(10*time.Millisecond), logTo(r.log), engine.Lease(3*time.Second)) // the cancel is seen at a renewal
+	eng := r.engineOn(be, engine.Lease(3*time.Second)) // the cancel is seen at a renewal
 	var ran atomic.Int64
 	parent, _ := fanOut(&ran)
 	h, err := parent.Start(r.ctx, eng, 350)
@@ -422,7 +422,7 @@ func TestAPartLongerThanTheLeaseIsLogged(t *testing.T) {
 	const lease = time.Second
 	r := newRig(t)
 	be := &slowCreate{Backend: r.be, writes: func(ctx context.Context, _ int) error { <-ctx.Done(); return ctx.Err() }}
-	eng := engine.New(be, engine.Poll(10*time.Millisecond), logTo(r.log), engine.Lease(lease))
+	eng := r.engineOn(be, engine.Lease(lease))
 	var ran atomic.Int64
 	parent, _ := fanOut(&ran)
 	r.worker(eng, []workflow.Definition{parent})

@@ -18,25 +18,18 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// gaveBacks keeps the give-backs a backend was sent.
-type gaveBacks struct {
-	backend.Backend
-	sent chan journal.Settlement
-}
-
-func (g gaveBacks) Settle(ctx context.Context, l journal.Lease, set journal.Settlement) ([]journal.Change, error) {
-	if set.Abandon {
-		g.sent <- set
-	}
-	return g.Backend.Settle(ctx, l, set)
-}
-
 // A worker that gives a job back after its body began says so, also when the
 // body read its key: exactly one of BodyKeyed and BodyUnsure.
 func TestAStoppedWorkerSaysWhatBodyItLeft(t *testing.T) {
 	for _, keyed := range []bool{false, true} {
 		r := newRig(t)
-		be := gaveBacks{r.be, make(chan journal.Settlement, 8)}
+		sent := make(chan journal.Settlement, 8) // the give-backs
+		be := &hooked{Backend: r.be, settle: func(ctx context.Context, l journal.Lease, set journal.Settlement) ([]journal.Change, error) {
+			if set.Abandon {
+				sent <- set
+			}
+			return r.be.Settle(ctx, l, set)
+		}}
 		entered := make(chan struct{}, 8)
 		job := workflow.Define("left", func(ctx workflow.Ctx, _ string) (string, error) {
 			if keyed {
@@ -46,21 +39,18 @@ func TestAStoppedWorkerSaysWhatBodyItLeft(t *testing.T) {
 			<-ctx.Done()
 			return "", ctx.Err()
 		})
-		eng := engine.New(be, engine.Poll(10*time.Millisecond), logTo(r.log), engine.GiveBackDelay(time.Hour), engine.Grace(50*time.Millisecond))
+		eng := r.engineOn(be, engine.GiveBackDelay(time.Hour), engine.Grace(50*time.Millisecond))
 		w := eng.Worker()
 		if err := w.Register(job); err != nil {
 			t.Fatal(err)
 		}
-		ctx, stop := context.WithCancel(r.ctx)
-		done := make(chan error, 1)
-		go func() { done <- w.Start(ctx) }()
+		stop := r.stoppable(w)
 		if _, err := job.Start(r.ctx, eng, "x"); err != nil {
 			t.Fatal(err)
 		}
 		recv(t, entered, "the body")
 		stop()
-		set := recv(t, be.sent, "the give-back")
-		_ = stopped(t, done)
+		set := recv(t, sent, "the give-back")
 		if set.BodyKeyed != keyed || set.BodyUnsure == keyed || set.Unbegun {
 			t.Errorf("it read its key %v: %+v", keyed, set)
 		}
@@ -245,7 +235,7 @@ func TestAGiveBackSaysWhetherTheBodyBegan(t *testing.T) {
 				<-ctx.Done()
 				return out{}, ctx.Err()
 			})
-			r.eng = engine.New(r.be, engine.Poll(10*time.Millisecond), logTo(r.log), engine.GiveBackDelay(time.Hour), engine.Grace(50*time.Millisecond), engine.Observe(func(o journal.Observed) {
+			r.eng = r.engine(engine.GiveBackDelay(time.Hour), engine.Grace(50*time.Millisecond), engine.Observe(func(o journal.Observed) {
 				if !began && o.Status == journal.RunRunning {
 					defer once.Do(func() { close(told) })
 					panic("a broken observer")
@@ -255,9 +245,7 @@ func TestAGiveBackSaysWhetherTheBodyBegan(t *testing.T) {
 			if err := w.Register(job); err != nil {
 				t.Fatal(err)
 			}
-			ctx, stop := context.WithCancel(r.ctx)
-			done := make(chan error, 1)
-			go func() { done <- w.Start(ctx) }()
+			stop := r.stoppable(w)
 			h, err := job.Start(r.ctx, r.eng, in{ID: "j"})
 			if err != nil {
 				t.Fatal(err)
@@ -268,7 +256,6 @@ func TestAGiveBackSaysWhetherTheBodyBegan(t *testing.T) {
 				recv(t, told, "the notice")
 			}
 			stop()
-			_ = stopped(t, done)
 			if _, err := r.be.Cancel(r.ctx, h.Ref().ID); err != nil {
 				t.Fatal(err)
 			}
@@ -389,16 +376,13 @@ func TestJobStoppedAfterItActed(t *testing.T) {
 		if err := w.Register(job); err != nil {
 			t.Fatal(err)
 		}
-		ctx, cancel := context.WithCancel(r.ctx)
-		done := make(chan error, 1)
-		go func() { done <- w.Start(ctx) }()
+		stop := r.stoppable(w)
 		h, err := job.Start(r.ctx, r.eng, in{ID: "j"})
 		if err != nil {
 			t.Fatal(err)
 		}
 		recv(t, entered, "the body")
-		cancel()
-		_ = stopped(t, done)
+		stop()
 		r.worker(r.eng, defs(job))
 		if _, err := h.Result(r.ctx); err == nil || tries < 2 { // the worker that stops may take it up once more
 			t.Fatalf("the job ended %v after %d passes", err, tries)

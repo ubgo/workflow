@@ -247,7 +247,7 @@ func TestTheLogNamesOnlyChildrenAtWork(t *testing.T) {
 			lease := cmp.Or(c.lease, 10*time.Minute)
 			be := &cutEnds{Backend: r.be, err: c.err}
 			be.reads.Store(c.reads)
-			eng := engine.New(be, engine.Clock(r.fk), engine.Poll(time.Hour), logTo(r.log), engine.Lease(lease))
+			eng := r.engineOn(be, engine.Poll(time.Hour), engine.Lease(lease))
 			quick := workflow.Define("quick", func(_ workflow.Ctx, i int) (int, error) { return i, nil })
 			stay := workflow.Define("stay", func(_ workflow.Ctx, i int) (int, error) { return i, nil }) // no worker has it
 			parent := workflow.Define("fan", func(ctx workflow.Ctx, _ int) (int, error) {

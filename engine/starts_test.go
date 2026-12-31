@@ -33,8 +33,7 @@ func TestSmoke(t *testing.T) {
 	if err := w.Register(parent, child); err != nil {
 		t.Fatal(err)
 	}
-	errc := make(chan error, 1)
-	go func() { errc <- w.Start(ctx) }()
+	errc := begin(ctx, w)
 	h, err := parent.Start(ctx, eng, order{ID: "o1"})
 	if err != nil {
 		t.Fatal(err)
@@ -228,25 +227,21 @@ func TestKeyConflictNamesTheRun(t *testing.T) {
 			t.Errorf("%s: %v, %v; want ErrKeyConflict and %v", name, h.Ref(), err, first.Ref())
 		}
 	}
-	gone := engine.New(&endsAtConflict{Backend: r.be}, logTo(r.log), engine.Clock(r.fk))
+	// another store, on which the run that holds the key ends right after the refusal
+	ending := &hooked{Backend: r.be, create: func(ctx context.Context, runs ...backend.NewRun) ([]backend.Created, error) {
+		cs, err := r.be.Create(ctx, runs...)
+		if errors.Is(err, workflow.ErrKeyConflict) {
+			if row, err := r.be.Get(ctx, workflow.RunRef{Flow: runs[0].Flow, Key: runs[0].Key}); err == nil {
+				_, _ = r.be.Cancel(ctx, row.ID)
+			}
+		}
+		return cs, err
+	}}
+	gone := engine.New(ending, logTo(r.log), engine.Clock(r.fk))
 	h, err := shFlow.Start(r.ctx, gone, in{ID: "other"}, workflow.Key("k"))
 	if !errors.Is(err, workflow.ErrKeyConflict) || h.Ref().ID != "" {
 		t.Errorf("the run ended just after: %v, %v; want ErrKeyConflict and no run", h.Ref(), err)
 	}
-}
-
-// endsAtConflict ends the run that holds a key right after a start was refused
-// for it.
-type endsAtConflict struct{ *Backend }
-
-func (b *endsAtConflict) Create(ctx context.Context, runs ...backend.NewRun) ([]backend.Created, error) {
-	cs, err := b.Backend.Create(ctx, runs...)
-	if errors.Is(err, workflow.ErrKeyConflict) {
-		if row, err := b.Get(ctx, workflow.RunRef{Flow: runs[0].Flow, Key: runs[0].Key}); err == nil {
-			_, _ = b.Cancel(ctx, row.ID)
-		}
-	}
-	return cs, err
 }
 
 var (
@@ -254,25 +249,16 @@ var (
 	errDriver = errors.New("write tcp: i/o timeout")
 )
 
-// cutClock is a store whose first read of the clock is cut off by the stop and
-// answers as a driver may: with a timeout of its own, not with the ctx's error.
-type cutClock struct {
-	*Backend
-	stop context.CancelCauseFunc
-}
-
-func (b *cutClock) Now(ctx context.Context) (time.Time, error) {
-	b.stop(errDeploy)
-	<-ctx.Done()
-	return time.Time{}, errDriver
-}
-
 // A worker stopped while it still starts says what stopped it, as one stopped
 // later does: a host that stops early reads no failure.
 func TestAStopDuringTheStartNamesItsCause(t *testing.T) {
 	ctx, stop := context.WithCancelCause(t.Context())
 	defer stop(nil)
-	w := engine.New(&cutClock{newBackend(), stop}).Worker()
+	w := engine.New(&hooked{Backend: newBackend(), now: func(ctx context.Context) (time.Time, error) {
+		stop(errDeploy) // the first read of the clock is cut off by it, and answers as a driver may: with a timeout of its own
+		<-ctx.Done()
+		return time.Time{}, errDriver
+	}}).Worker()
 	if err := w.Register(workflow.Define("stopped", func(workflow.Ctx, in) (int, error) { return 1, nil })); err != nil {
 		t.Fatal(err)
 	}

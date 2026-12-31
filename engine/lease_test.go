@@ -177,8 +177,7 @@ func TestAFailedHeartbeatStopsNoWorker(t *testing.T) {
 	if err := w.Register(beatFlow); err != nil {
 		t.Fatal(err)
 	}
-	done := make(chan error, 1)
-	go func() { done <- w.Start(r.ctx) }()
+	done := begin(r.ctx, w)
 	h, err := beatFlow.Start(r.ctx, eng, in{ID: "a"})
 	if err != nil {
 		t.Fatal(err)
@@ -217,8 +216,7 @@ func TestNoHeartbeatWithoutTheAbility(t *testing.T) {
 	if err := w.Register(beatFlow); err != nil {
 		t.Fatal(err)
 	}
-	done := make(chan error, 1)
-	go func() { done <- w.Start(r.ctx) }()
+	done := begin(r.ctx, w)
 	if err := w.Idle(r.ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -345,17 +343,16 @@ func TestALatePassLeavesTheNextAttemptsChild(t *testing.T) {
 	parent := workflow.Define("lateparent", func(ctx workflow.Ctx, v in) (out, error) {
 		return workflow.Call(ctx, "c", child, v, workflow.Timeout(400*time.Millisecond))
 	})
-	opts := []engine.Option{engine.Poll(10 * time.Millisecond), logTo(r.log), engine.Lease(lease)}
-	e1 := engine.New(z, opts...)
+	e1 := r.engineOn(z, engine.Lease(lease))
 	first := r.worker(e1, defs(parent))
-	e2 := engine.New(r.be, opts...)
+	e2 := r.engine(engine.Lease(lease))
 	r.worker(e2, defs(child))
 	h, err := parent.Start(r.ctx, e2, in{ID: "a"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	recv(t, z.frozen, "the timeout's cancel")
-	e3 := engine.New(r.be, opts...)
+	e3 := r.engine(engine.Lease(lease))
 	r.worker(e3, defs(parent)) // another process takes the run
 	r.eventually("parent failed by its timeout", func() bool {
 		row, err := r.be.Get(r.ctx, h.Ref())

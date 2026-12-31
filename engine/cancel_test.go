@@ -12,35 +12,6 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// raced puts a worker's work inside one Engine.Cancel: between runs after the
-// Cancel's read of the run and before its write, and when settled is set the
-// write returns only once the run is cancelled.
-type raced struct {
-	*Backend
-	armed   atomic.Bool
-	between func()
-	settled bool
-}
-
-func (b *raced) Get(ctx context.Context, ref workflow.RunRef) (backend.RunRow, error) {
-	row, err := b.Backend.Get(ctx, ref)
-	if b.armed.CompareAndSwap(true, false) && b.between != nil {
-		b.between()
-	}
-	return row, err
-}
-
-func (b *raced) Cancel(ctx context.Context, id workflow.RunID) ([]journal.Change, error) {
-	cs, err := b.Backend.Cancel(ctx, id)
-	if b.settled && err == nil {
-		within(ctx, waitMax, func() bool {
-			row, gerr := b.Backend.Get(ctx, workflow.RunRef{ID: id})
-			return gerr != nil || row.Status == journal.RunCancelled
-		})
-	}
-	return cs, err
-}
-
 // One cancelled run sends one cancelled notice, from whichever write ended
 // it: the pass's when a worker claimed the run between the Cancel's read and
 // its write, even when that pass ended the run before the Cancel returned,
@@ -53,9 +24,29 @@ func TestCancelNoticesOnce(t *testing.T) {
 
 func cancelNotices(t *testing.T, byPass, claimInside bool) {
 	var ns notices
-	be := &raced{Backend: newBackend(), settled: byPass}
 	r := newRig(t)
-	r.eng = engine.New(be, engine.Poll(10*time.Millisecond), engine.Lease(time.Second), logTo(r.log), engine.Observe(ns.observe))
+	var asked atomic.Bool // the Cancel under test has begun
+	between := func() {}  // runs after that Cancel's read of the run and before its write
+	be := &hooked{Backend: r.be, get: func(ctx context.Context, ref workflow.RunRef) (backend.RunRow, error) {
+		row, err := r.be.Get(ctx, ref)
+		if asked.CompareAndSwap(true, false) {
+			between()
+		}
+		return row, err
+	}}
+	if byPass { // the write returns only once the pass ended the run
+		be.cancel = func(ctx context.Context, id workflow.RunID) ([]journal.Change, error) {
+			cs, err := r.be.Cancel(ctx, id)
+			if err == nil {
+				within(ctx, waitMax, func() bool {
+					row, gerr := r.be.Get(ctx, workflow.RunRef{ID: id})
+					return gerr != nil || row.Status == journal.RunCancelled
+				})
+			}
+			return cs, err
+		}
+	}
+	r.eng = r.engineOn(be, engine.Lease(time.Second), engine.Observe(ns.observe))
 	entered := make(chan struct{})
 	fl := workflow.Define("cr-hold", func(ctx workflow.Ctx, v in) (out, error) {
 		return workflow.Run(ctx, "hold", func(ctx context.Context) (out, error) {
@@ -75,11 +66,11 @@ func cancelNotices(t *testing.T, byPass, claimInside bool) {
 	}
 	switch {
 	case claimInside:
-		be.between = claim
+		between = claim
 	case byPass:
 		claim()
 	}
-	be.armed.Store(true)
+	asked.Store(true)
 	if err := r.eng.Cancel(r.ctx, h.Ref()); err != nil {
 		t.Fatal(err)
 	}
