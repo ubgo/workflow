@@ -50,7 +50,10 @@ func (Charge) Name() string { return "payments.charge" }
 func (Charge) Keyed() bool  { return true }
 
 func (c Charge) Run(ctx context.Context, in ChargeInput) (string, error) {
-	key, _ := workflow.CallKey(ctx)
+	key, ok := workflow.CallKey(ctx)
+	if !ok {
+		return "", errors.New("payments.charge: called outside a flow, so there is no key")
+	}
 	id, err := c.p.createCharge(key, chargeParams{
 		Order: in.Order, Reference: key, Card: in.Card, Cents: in.Cents, Statement: c.statement,
 	})
@@ -261,7 +264,10 @@ So a payment action should look before it asks:
 type LateCharge struct{ Charge }
 
 func (c LateCharge) Run(ctx context.Context, in ChargeInput) (string, error) {
-	key, _ := workflow.CallKey(ctx)
+	key, ok := workflow.CallKey(ctx)
+	if !ok {
+		return "", errors.New("payments.charge: called outside a flow, so there is no key")
+	}
 	id, found, err := c.find(in.Order, key)
 	if err != nil || found {
 		return id, err
@@ -303,7 +309,10 @@ func (Refund) Name() string { return "payments.refund" }
 func (Refund) Keyed() bool  { return true }
 
 func (r Refund) Run(ctx context.Context, in RefundInput) (string, error) {
-	key, _ := workflow.CallKey(ctx)
+	key, ok := workflow.CallKey(ctx)
+	if !ok {
+		return "", errors.New("payments.refund: called outside a flow, so there is no key")
+	}
 	id, err := r.p.createRefund(key, refundParams{Charge: in.Charge})
 	if err != nil {
 		return settle(err, func() (string, bool, error) { return r.find(in) })

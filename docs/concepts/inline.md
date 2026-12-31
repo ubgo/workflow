@@ -112,7 +112,7 @@ The file store needs the file locks of Linux, macOS or another Unix. On Windows 
 
 ## After a kill
 
-A call is written to disk when it finishes, and the next one starts after that. If the process dies between two calls, nothing is lost. If it dies inside a call, the library cannot know whether the work was done, so the next `RunInline` runs that call again. The key from [`workflow.CallKey`](https://pkg.go.dev/github.com/ubgo/workflow#CallKey) (`key, _ := workflow.CallKey(ctx)`) is the same both times. Send it to a service that drops repeated requests, or write the action so that a second run does no harm, as a build does. The [quickstart](../start/quickstart.md) kills a program this way, for you to try.
+A call is written to disk when it finishes, and the next one starts after that. If the process dies between two calls, nothing is lost. If it dies inside a call, the library cannot know whether the work was done, so the next `RunInline` runs that call again. The key from [`workflow.CallKey`](https://pkg.go.dev/github.com/ubgo/workflow#CallKey) (`key, ok := workflow.CallKey(ctx)`, where `ok` is false outside a flow) is the same both times. Send it to a service that drops repeated requests, or write the action so that a second run does no harm, as a build does. The [quickstart](../start/quickstart.md) kills a program this way, for you to try.
 
 Cancelling the `ctx` you gave to `RunInline` stops the run too, and it can go on later. `RunInline` waits for the call that is running. If that call still returns its result, the result is saved; if it returns an error, the call runs again next time. You get the error of the `ctx`.
 

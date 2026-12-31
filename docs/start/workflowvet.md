@@ -35,9 +35,9 @@ And this is what the tool says, after the path of the file:
 
 <!-- snippet: examples/workflowvet/testdata/friday.txt -->
 ```text
-friday/main.go:30:8: advice: a side effect in a defer runs every time the run pauses: make it a saved call, which runs once
-friday/main.go:31:5: advice: a flow body reads the time (time.Now), which differs on its next pass: read it inside workflow.Run
-friday/main.go:34:2: advice: saved calls made while ranging over a map come in another order on the next pass: sort the keys first
+friday/main.go:34:8: advice: a side effect in a defer runs every time the run pauses: make it a saved call, which runs once
+friday/main.go:35:5: advice: a flow body reads the time (time.Now), which differs on its next pass: read it inside workflow.Run
+friday/main.go:38:2: advice: saved calls made while ranging over a map come in another order on the next pass: sort the keys first
 ```
 
 Each line names the place, what goes wrong there, and what to write instead. Bob puts the question about the day into a saved call, sorts the names, and drops the `defer`:
@@ -103,8 +103,8 @@ var Order = workflow.Define("order", func(ctx workflow.Ctx, id uuid.NullUUID) (s
 
 <!-- snippet: examples/workflowvet/testdata/errors.txt -->
 ```text
-errors/main.go:32:50: the input holds github.com/google/uuid.NullUUID, which another module declares: an upgrade that adds a field to it stops every waiting run: copy it into a type of your own, or accept it with //workflowvet:frozen
-errors/main.go:35:15: nobody waits on this Spawn's group, so its children are cancelled when the flow ends: add workflow.Detach(), wait on Done, or accept it with //workflowvet:cancel-at-close
+errors/main.go:36:50: the input holds github.com/google/uuid.NullUUID, which another module declares: an upgrade that adds a field to it stops every waiting run: copy it into a type of your own, or accept it with //workflowvet:frozen
+errors/main.go:39:15: nobody waits on this Spawn's group, so its children are cancelled when the flow ends: add workflow.Detach(), wait on Done, or accept it with //workflowvet:cancel-at-close
 ```
 
 - **A call whose input has a type of somebody else's module.** The input of a saved call must stay the same. If that module adds a field in its next version, every waiting run stops. Copy the fields you need into a type of your own.

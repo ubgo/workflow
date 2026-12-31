@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/google/uuid"
@@ -16,7 +17,10 @@ func (Card) Name() string { return "card.charge" }
 func (Card) Keyed() bool  { return true }
 
 func (Card) Run(ctx context.Context, id uuid.NullUUID) (string, error) {
-	key, _ := workflow.CallKey(ctx)
+	key, ok := workflow.CallKey(ctx)
+	if !ok {
+		return "", errors.New("card.charge: called outside a flow, so there is no key")
+	}
 	return charge(key, id.UUID.String())
 }
 

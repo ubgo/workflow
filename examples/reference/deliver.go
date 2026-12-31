@@ -2,6 +2,7 @@ package reference
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -39,7 +40,10 @@ type Answer struct {
 // through: one event the endpoint cannot take must not hold up the good ones.
 func Deliver(post func(ctx context.Context, d Delivery, key string) (Answer, error)) workflow.Flow[Delivery, int] {
 	return workflow.Define("webhook.deliver", func(ctx workflow.Ctx, d Delivery) (int, error) {
-		key, _ := workflow.CallKey(ctx)
+		key, ok := workflow.CallKey(ctx)
+		if !ok {
+			return 0, errors.New("webhook.deliver: called outside a flow, so there is no key")
+		}
 		within, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
 		a, err := post(within, d, key)

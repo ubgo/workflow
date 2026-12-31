@@ -29,6 +29,8 @@ type Trip struct {
 var out io.Writer = os.Stdout
 
 // snippet:action
+var errNoKey = errors.New("called outside a flow, so there is no key")
+
 // Card charges a card, and can give the money back.
 type Card struct{}
 
@@ -37,7 +39,10 @@ func (Card) Keyed() bool  { return true } // the bank gets workflow.CallKey
 
 // Run implements workflow.Action. It returns the bank's receipt.
 func (Card) Run(ctx context.Context, t Trip) (string, error) {
-	key, _ := workflow.CallKey(ctx)
+	key, ok := workflow.CallKey(ctx)
+	if !ok {
+		return "", errNoKey
+	}
 	return "receipt-" + t.ID, request(key, "bank: took %d EUR\n", t.Euros)
 }
 
@@ -45,7 +50,10 @@ func (Card) Run(ctx context.Context, t Trip) (string, error) {
 func (Card) CanUndo() bool { return true }
 
 func (Card) Undo(ctx context.Context, t Trip, receipt string) error {
-	key, _ := workflow.CallKey(ctx) // the undo's own key: it may run twice too
+	key, ok := workflow.CallKey(ctx) // the undo's own key: it may run twice too
+	if !ok {
+		return errNoKey
+	}
 	return request(key, "bank: gave back %d EUR of %s\n", t.Euros, receipt)
 }
 
@@ -66,7 +74,10 @@ func (Seat) Keyed() bool  { return true }
 
 // Run implements workflow.Action.
 func (Seat) Run(ctx context.Context, t Trip) (string, error) {
-	key, _ := workflow.CallKey(ctx)
+	key, ok := workflow.CallKey(ctx)
+	if !ok {
+		return "", errNoKey
+	}
 	return "12A", request(key, "airline: booked seat 12A\n")
 }
 
@@ -75,7 +86,10 @@ func (Seat) CanUndo() bool { return true }
 
 // Undo implements undo.Undoer.
 func (Seat) Undo(ctx context.Context, t Trip, seat string) error {
-	key, _ := workflow.CallKey(ctx)
+	key, ok := workflow.CallKey(ctx)
+	if !ok {
+		return errNoKey
+	}
 	return request(key, "airline: freed seat %s\n", seat)
 }
 
@@ -87,7 +101,10 @@ func (Mail) Keyed() bool  { return true }
 
 // Run implements workflow.Action.
 func (Mail) Run(ctx context.Context, t Trip) (string, error) {
-	key, _ := workflow.CallKey(ctx)
+	key, ok := workflow.CallKey(ctx)
+	if !ok {
+		return "", errNoKey
+	}
 	return "sent", request(key, "mail: have a good trip\n")
 }
 

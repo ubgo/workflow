@@ -19,7 +19,10 @@ func (Charge) Keyed() bool  { return true }
 
 // Run returns the receipt of the bank.
 func (Charge) Run(ctx context.Context, cents int) (string, error) {
-	key, _ := workflow.CallKey(ctx)
+	key, ok := workflow.CallKey(ctx)
+	if !ok {
+		return "", errors.New("card.charge: called outside a flow, so there is no key")
+	}
 	request(key, "the bank takes", cents)
 	return "receipt-7", nil
 }
@@ -29,7 +32,10 @@ func (Charge) CanUndo() bool { return true }
 // Undo gets the input of the call and its saved result. It may run twice, and
 // sends a key as Run does: an undo has a CallKey of its own.
 func (Charge) Undo(ctx context.Context, cents int, receipt string) error {
-	key, _ := workflow.CallKey(ctx)
+	key, ok := workflow.CallKey(ctx)
+	if !ok {
+		return errors.New("undo card.charge: called outside a flow, so there is no key")
+	}
 	request(key, "the bank gives back", cents, "of", receipt)
 	return nil
 }
@@ -44,7 +50,10 @@ func (Mail) Name() string { return "mail.send" }
 func (Mail) Keyed() bool  { return true }
 
 func (Mail) Run(ctx context.Context, _ int) (string, error) {
-	key, _ := workflow.CallKey(ctx)
+	key, ok := workflow.CallKey(ctx)
+	if !ok {
+		return "", errors.New("mail.send: called outside a flow, so there is no key")
+	}
 	request(key, "the mail is sent")
 	return "sent", nil
 }

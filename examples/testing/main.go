@@ -41,7 +41,10 @@ func (s Service[In]) Name() string { return s.name }
 
 // Run gives do the key to send to its provider.
 func (s Service[In]) Run(ctx context.Context, in In) (string, error) {
-	key, _ := workflow.CallKey(ctx)
+	key, ok := workflow.CallKey(ctx)
+	if !ok {
+		return "", errors.New(s.name + ": called outside a flow, so there is no key")
+	}
 	return s.do(ctx, key, in)
 }
 

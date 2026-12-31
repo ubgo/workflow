@@ -45,7 +45,10 @@ func (Charge) Keyed() bool { return true }
 
 // Run implements workflow.Action.
 func (c Charge) Run(ctx context.Context, p Payment) (string, error) {
-	key, _ := workflow.CallKey(ctx)
+	key, ok := workflow.CallKey(ctx)
+	if !ok {
+		return "", errors.New("payments.charge: called outside a flow, so there is no key")
+	}
 	return c.request(key, p)
 }
 

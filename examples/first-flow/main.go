@@ -38,7 +38,10 @@ func (Pay) Name() string { return "bank.pay" }
 func (Pay) Keyed() bool  { return true } // Run sends its CallKey
 
 func (Pay) Run(ctx context.Context, p Payment) (string, error) {
-	key, _ := workflow.CallKey(ctx)
+	key, ok := workflow.CallKey(ctx)
+	if !ok {
+		return "", errors.New("bank.pay: called outside a flow, so there is no key")
+	}
 	err := request(key, "bank: paid %d EUR to %s\n", p.Euros, p.To)
 	return "tx_" + p.Report, err
 }
@@ -64,7 +67,10 @@ func (Mail) Name() string { return "mail.send" }
 func (Mail) Keyed() bool  { return true }
 
 func (Mail) Run(ctx context.Context, l Letter) (bool, error) {
-	key, _ := workflow.CallKey(ctx)
+	key, ok := workflow.CallKey(ctx)
+	if !ok {
+		return false, errors.New("mail.send: called outside a flow, so there is no key")
+	}
 	return true, request(key, "mail to %s: %s\n", l.To, l.Text)
 }
 

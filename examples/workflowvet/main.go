@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -28,7 +29,10 @@ func (Mail) Keyed() bool { return true }
 
 // Run implements workflow.Action.
 func (m Mail) Run(ctx context.Context, text string) (string, error) {
-	key, _ := workflow.CallKey(ctx)
+	key, ok := workflow.CallKey(ctx)
+	if !ok {
+		return "", errors.New("mail.send: called outside a flow, so there is no key")
+	}
 	return m.post(key, text)
 }
 

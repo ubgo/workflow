@@ -39,7 +39,10 @@ func (*paper) Keyed() bool { return true }
 
 // Run implements workflow.Action.
 func (p *paper) Run(ctx context.Context, line string) (string, error) {
-	key, _ := workflow.CallKey(ctx)
+	key, ok := workflow.CallKey(ctx)
+	if !ok {
+		return "", errors.New("paper.write: called outside a flow, so there is no key")
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if !p.known[key] {

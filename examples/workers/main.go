@@ -54,7 +54,10 @@ func (b *Bank) Name() string { return "bank.charge" }
 
 // Run implements workflow.Action.
 func (b *Bank) Run(ctx context.Context, o Order) (string, error) {
-	key, _ := workflow.CallKey(ctx)
+	key, ok := workflow.CallKey(ctx)
+	if !ok {
+		return "", errors.New("bank.charge: called outside a flow, so there is no key")
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.keys[key] {
@@ -77,7 +80,10 @@ func (Mail) Keyed() bool  { return true }
 
 // Run implements workflow.Action.
 func (m Mail) Run(ctx context.Context, text string) (string, error) {
-	key, _ := workflow.CallKey(ctx)
+	key, ok := workflow.CallKey(ctx)
+	if !ok {
+		return "", errors.New("mail.send: called outside a flow, so there is no key")
+	}
 	return m.post(key, text)
 }
 

@@ -22,7 +22,7 @@ func PlaceOrder(charge, mail, courier workflow.Action[Order, string]) workflow.F
 
 ## The story
 
-The bank and the courier of this example print each request, with the key they got: the action reads it with `key, _ := workflow.CallKey(ctx)` and sends it along. `courier.down` is what the courier answers instead of working. We run the order on Friday, and twice on Monday. Every run has the same store and the same id, so it is the same run each time.
+The bank and the courier of this example print each request, with the key they got: the action reads it with `key, ok := workflow.CallKey(ctx)` and sends it along, or returns an error when `ok` is false, since outside a flow there is no key. `courier.down` is what the courier answers instead of working. We run the order on Friday, and twice on Monday. Every run has the same store and the same id, so it is the same run each time.
 
 <!-- snippet: examples/recovery/main.go#story -->
 ```go

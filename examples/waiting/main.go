@@ -210,7 +210,10 @@ type provider struct{ name string }
 func (p provider) Name() string { return p.name }
 func (provider) Keyed() bool    { return true }
 func (p provider) Run(ctx context.Context, of string) (string, error) {
-	key, _ := workflow.CallKey(ctx)
+	key, ok := workflow.CallKey(ctx)
+	if !ok {
+		return "", errors.New(p.name + ": called outside a flow, so there is no key")
+	}
 	return p.request(key, of)
 }
 
@@ -273,7 +276,10 @@ type chargeCard struct{ made *int }
 func (chargeCard) Name() string { return "card.charge" }
 func (chargeCard) Keyed() bool  { return true }
 func (c chargeCard) Run(ctx context.Context, p Plan) (string, error) {
-	key, _ := workflow.CallKey(ctx)
+	key, ok := workflow.CallKey(ctx)
+	if !ok {
+		return "", errors.New("card.charge: called outside a flow, so there is no key")
+	}
 	return c.request(key, p)
 }
 

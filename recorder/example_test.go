@@ -2,6 +2,7 @@ package recorder_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"time"
@@ -19,7 +20,10 @@ func (Charge) Name() string { return "bank.charge" }
 func (Charge) Keyed() bool  { return true }
 
 func (Charge) Run(ctx context.Context, order string) (string, error) {
-	key, _ := workflow.CallKey(ctx)
+	key, ok := workflow.CallKey(ctx)
+	if !ok {
+		return "", errors.New("bank.charge: called outside a flow, so there is no key")
+	}
 	return pay(key, order)
 }
 

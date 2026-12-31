@@ -86,7 +86,10 @@ type Charge struct{ bank *Bank }
 func (Charge) Name() string { return "payments.charge" }
 
 func (c Charge) Run(ctx context.Context, o Order) (string, error) {
-	key, _ := workflow.CallKey(ctx)
+	key, ok := workflow.CallKey(ctx)
+	if !ok {
+		return "", errors.New("payments.charge: called outside a flow, so there is no key")
+	}
 	return c.bank.Charge(ctx, key, o.Cents)
 }
 
@@ -120,7 +123,10 @@ func (Mail) Name() string    { return "mail.send" }
 func (Mail) Keyed() bool     { return true }
 func (Mail) CanDryRun() bool { return true }
 func (m Mail) Run(ctx context.Context, to string) (string, error) {
-	key, _ := workflow.CallKey(ctx)
+	key, ok := workflow.CallKey(ctx)
+	if !ok {
+		return "", errors.New("mail.send: called outside a flow, so there is no key")
+	}
 	fmt.Fprintln(m.w, "mail sent to", to, "with key", key)
 	return "sent", nil
 }

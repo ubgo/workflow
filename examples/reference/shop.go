@@ -2,6 +2,7 @@ package reference
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -42,14 +43,17 @@ func (s Service[In, Out]) Keyed() bool { return true }
 
 // Run implements workflow.Action.
 func (s Service[In, Out]) Run(ctx context.Context, in In) (Out, error) {
-	key, _ := workflow.CallKey(ctx)
+	var zero Out
+	key, ok := workflow.CallKey(ctx)
+	if !ok {
+		return zero, errors.New(s.name + ": called outside a flow, so there is no key")
+	}
 	s.shop.mu.Lock()
 	defer s.shop.mu.Unlock()
 	if a, ok := s.shop.answers[key]; ok {
 		return a.(Out), nil
 	}
 	if err := s.shop.Refuse[s.name]; err != nil {
-		var zero Out
 		return zero, err
 	}
 	out := s.do(in, len(s.shop.Done)+1)

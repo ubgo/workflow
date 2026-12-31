@@ -9,6 +9,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -52,7 +53,10 @@ func (Charge) Name() string { return "payments.charge" }
 func (Charge) Keyed() bool  { return true } // Run sends its CallKey
 
 func (Charge) Run(ctx context.Context, o Order) (string, error) {
-	key, _ := workflow.CallKey(ctx)
+	key, ok := workflow.CallKey(ctx)
+	if !ok {
+		return "", errors.New("payments.charge: called outside a flow, so there is no key")
+	}
 	err := request(key, "payments: charged %d cents for order %s\n", o.Cents, o.ID)
 	return "ch_" + o.ID, err
 }
@@ -71,7 +75,10 @@ func (Book) Run(ctx context.Context, o Order) (string, error) {
 		fmt.Fprintln(out, "courier: the power goes out")
 		os.Exit(1)
 	}
-	key, _ := workflow.CallKey(ctx)
+	key, ok := workflow.CallKey(ctx)
+	if !ok {
+		return "", errors.New("courier.book: called outside a flow, so there is no key")
+	}
 	err := request(key, "courier: booked for order %s\n", o.ID)
 	return "label_" + o.ID, err
 }

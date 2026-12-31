@@ -55,7 +55,10 @@ func (Pay) Name() string { return "bank.pay" }
 func (Pay) Keyed() bool  { return true } // Run sends its CallKey
 
 func (Pay) Run(ctx context.Context, p Payment) (string, error) {
-	key, _ := workflow.CallKey(ctx)
+	key, ok := workflow.CallKey(ctx)
+	if !ok {
+		return "", errors.New("bank.pay: called outside a flow, so there is no key")
+	}
 	err := request(key, "bank: paid %d EUR to %s\n", p.Euros, p.To)
 	return "tx_" + p.Report, err
 }

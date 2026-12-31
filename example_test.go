@@ -24,7 +24,10 @@ func (Charge) Keyed() bool  { return true } // Run sends its CallKey
 // Run may be called again, after a crash or a failed try. The key is the same
 // each time, so the payment provider sees that it has done this already.
 func (Charge) Run(ctx context.Context, o Order) (string, error) {
-	key, _ := workflow.CallKey(ctx)
+	key, ok := workflow.CallKey(ctx)
+	if !ok {
+		return "", errors.New("payments.charge: called outside a flow, so there is no key")
+	}
 	return pay(key, o.Cents)
 }
 
@@ -62,7 +65,10 @@ func (Card) Keyed() bool  { return true }          // it sends its CallKey
 
 // Run sends one request. It tells apart what a retry may change and what not.
 func (Card) Run(ctx context.Context, o Order) (string, error) {
-	key, _ := workflow.CallKey(ctx) // the same at every try of this call
+	key, ok := workflow.CallKey(ctx) // the same at every try of this call
+	if !ok {
+		return "", errors.New("card.charge: called outside a flow, so there is no key")
+	}
 	switch answer := post(key, o); answer {
 	case 200:
 		return "ch_1", nil

@@ -43,7 +43,10 @@ func (Send) Keyed() bool { return true }
 
 // Run implements workflow.Action.
 func (s Send) Run(ctx context.Context, p Parcel) (string, error) {
-	key, _ := workflow.CallKey(ctx)
+	key, ok := workflow.CallKey(ctx)
+	if !ok {
+		return "", errors.New(s.Name() + ": called outside a flow, so there is no key")
+	}
 	_, key, _ = strings.Cut(key, "/") // without the run's own part, which is random
 	fmt.Fprintf(s.w, "  %s booked for %s, key %s\n", s.carrier, p.ID, key)
 	return s.carrier + " " + p.ID, nil

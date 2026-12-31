@@ -29,7 +29,10 @@ type bank struct{ name string }
 func (b bank) Name() string { return b.name }
 func (bank) Keyed() bool    { return true }
 func (b bank) Run(ctx context.Context, o Order) (string, error) {
-	key, _ := workflow.CallKey(ctx)
+	key, ok := workflow.CallKey(ctx)
+	if !ok {
+		return "", errors.New(b.name + ": called outside a flow, so there is no key")
+	}
 	return b.request(key, o)
 }
 

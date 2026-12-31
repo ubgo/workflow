@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -34,7 +35,10 @@ func (step) Keyed() bool { return true }
 
 // Run implements workflow.Action.
 func (s step) Run(ctx context.Context, account string) (string, error) {
-	key, _ := workflow.CallKey(ctx)
+	key, ok := workflow.CallKey(ctx)
+	if !ok {
+		return "", errors.New(string(s) + ": called outside a flow, so there is no key")
+	}
 	return s.request(key, account)
 }
 

@@ -37,9 +37,12 @@ func (s *service) Keyed() bool  { return s.answers != nil }
 
 // Run implements workflow.Action.
 func (s *service) Run(ctx context.Context, o Order) (string, error) {
-	key := "none"
+	key, ok := "none", true
 	if s.Keyed() {
-		key, _ = workflow.CallKey(ctx)
+		key, ok = workflow.CallKey(ctx)
+	}
+	if !ok {
+		return "", errors.New(s.name + ": called outside a flow, so there is no key")
 	}
 	if a, ok := s.answers[key]; ok {
 		fmt.Fprintf(s.w, "  %s: key %s again, the answer is still %s\n", s.name, short(key), a)

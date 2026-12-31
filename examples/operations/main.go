@@ -71,7 +71,10 @@ func (*Bank) CanUndo() bool { return true }
 
 // Run implements workflow.Action.
 func (b *Bank) Run(ctx context.Context, o Order) (string, error) {
-	key, _ := workflow.CallKey(ctx)
+	key, ok := workflow.CallKey(ctx)
+	if !ok {
+		return "", errors.New("bank.charge: called outside a flow, so there is no key")
+	}
 	b.request(key, "took %d EUR for %s", o.Euros, o.ID)
 	return "paid-" + o.ID, nil
 }
@@ -84,7 +87,10 @@ func (*Bank) Keyed() bool { return true }
 
 // Undo gives the money back.
 func (b *Bank) Undo(ctx context.Context, o Order, _ string) error {
-	key, _ := workflow.CallKey(ctx)
+	key, ok := workflow.CallKey(ctx)
+	if !ok {
+		return errors.New("undo bank.charge: called outside a flow, so there is no key")
+	}
 	b.request(key, "gave %d EUR back for %s", o.Euros, o.ID)
 	return nil
 }

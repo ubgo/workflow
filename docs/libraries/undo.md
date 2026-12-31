@@ -12,6 +12,8 @@ The action that did the work also knows how to undo it. Give it two more methods
 
 <!-- snippet: examples/undo/main.go#action -->
 ```go
+var errNoKey = errors.New("called outside a flow, so there is no key")
+
 // Card charges a card, and can give the money back.
 type Card struct{}
 
@@ -20,7 +22,10 @@ func (Card) Keyed() bool  { return true } // the bank gets workflow.CallKey
 
 // Run implements workflow.Action. It returns the bank's receipt.
 func (Card) Run(ctx context.Context, t Trip) (string, error) {
-	key, _ := workflow.CallKey(ctx)
+	key, ok := workflow.CallKey(ctx)
+	if !ok {
+		return "", errNoKey
+	}
 	return "receipt-" + t.ID, request(key, "bank: took %d EUR\n", t.Euros)
 }
 
@@ -28,7 +33,10 @@ func (Card) Run(ctx context.Context, t Trip) (string, error) {
 func (Card) CanUndo() bool { return true }
 
 func (Card) Undo(ctx context.Context, t Trip, receipt string) error {
-	key, _ := workflow.CallKey(ctx) // the undo's own key: it may run twice too
+	key, ok := workflow.CallKey(ctx) // the undo's own key: it may run twice too
+	if !ok {
+		return errNoKey
+	}
 	return request(key, "bank: gave back %d EUR of %s\n", t.Euros, receipt)
 }
 ```

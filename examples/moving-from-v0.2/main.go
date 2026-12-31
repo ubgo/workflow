@@ -20,9 +20,14 @@ type Customer struct {
 }
 
 // snippet:job
+var errNoKey = errors.New("called outside a flow, so there is no key")
+
 func Welcome(s *Shop) workflow.Flow[Customer, string] {
 	return workflow.Define("welcome", func(ctx workflow.Ctx, c Customer) (string, error) {
-		key, _ := workflow.CallKey(ctx) // the job's one key
+		key, ok := workflow.CallKey(ctx) // the job's one key
+		if !ok {
+			return "", errNoKey
+		}
 		return s.Mail(ctx, key, c.Email, "welcome")
 	}, workflow.JobRetry(workflow.RetryPolicy{Attempts: 3, Initial: time.Minute, Max: time.Minute}))
 }
@@ -56,11 +61,17 @@ type Paid struct {
 
 func Checkout(s *Shop) workflow.Flow[Order, string] {
 	charge := Step[Order, string]{name: "shop.charge", keyed: true, run: func(ctx context.Context, o Order) (string, error) {
-		key, _ := workflow.CallKey(ctx)
+		key, ok := workflow.CallKey(ctx)
+		if !ok {
+			return "", errNoKey
+		}
 		return s.Charge(ctx, key, o.Cents)
 	}}
 	ship := Step[Paid, string]{name: "shop.ship", keyed: true, run: func(ctx context.Context, p Paid) (string, error) {
-		key, _ := workflow.CallKey(ctx)
+		key, ok := workflow.CallKey(ctx)
+		if !ok {
+			return "", errNoKey
+		}
 		return s.Ship(ctx, key, p.Order, p.Charge)
 	}}
 	return workflow.Define("checkout", func(ctx workflow.Ctx, o Order) (string, error) {
@@ -79,7 +90,10 @@ func Checkout(s *Shop) workflow.Flow[Order, string] {
 // failure of any call in it. The run still ends as failed.
 func OrTell[In any](s *Shop, body func(workflow.Ctx, In) (string, error)) func(workflow.Ctx, In) (string, error) {
 	tell := Step[string, string]{name: "shop.tell-desk", keyed: true, run: func(ctx context.Context, text string) (string, error) {
-		key, _ := workflow.CallKey(ctx)
+		key, ok := workflow.CallKey(ctx)
+		if !ok {
+			return "", errNoKey
+		}
 		return s.Mail(ctx, key, "desk@example.com", text)
 	}}
 	return func(ctx workflow.Ctx, in In) (string, error) {
@@ -109,11 +123,17 @@ var Decided = workflow.NewSignal[Decision]("refund.decided")
 
 func Refund(s *Shop) workflow.Flow[RefundRequest, string] {
 	pay := Step[RefundRequest, string]{name: "shop.payback", keyed: true, run: func(ctx context.Context, r RefundRequest) (string, error) {
-		key, _ := workflow.CallKey(ctx)
+		key, ok := workflow.CallKey(ctx)
+		if !ok {
+			return "", errNoKey
+		}
 		return s.PayBack(ctx, key, r.Cents)
 	}}
 	tell := Step[string, string]{name: "shop.tell-desk", keyed: true, run: func(ctx context.Context, text string) (string, error) {
-		key, _ := workflow.CallKey(ctx)
+		key, ok := workflow.CallKey(ctx)
+		if !ok {
+			return "", errNoKey
+		}
 		return s.Mail(ctx, key, "desk@example.com", text)
 	}}
 	return workflow.Define("refund", func(ctx workflow.Ctx, r RefundRequest) (string, error) {

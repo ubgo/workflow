@@ -47,7 +47,10 @@ type Bank struct{}
 func (Bank) Name() string { return "bank.charge" }
 func (Bank) Keyed() bool  { return true }
 func (Bank) Run(ctx context.Context, order string) (string, error) {
-	key, _ := workflow.CallKey(ctx)
+	key, ok := workflow.CallKey(ctx)
+	if !ok {
+		return "", errors.New("bank.charge: called outside a flow, so there is no key")
+	}
 	return request(key, "paid-"+order)
 }
 
@@ -64,7 +67,10 @@ func (Courier) Run(ctx context.Context, order string) (string, error) {
 	if order == "order-2" {
 		return "", errors.New("no driver for " + order)
 	}
-	key, _ := workflow.CallKey(ctx)
+	key, ok := workflow.CallKey(ctx)
+	if !ok {
+		return "", errors.New("courier.book: called outside a flow, so there is no key")
+	}
 	return request(key, "parcel-"+order)
 }
 
