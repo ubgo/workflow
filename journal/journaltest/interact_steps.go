@@ -234,9 +234,9 @@ func (run *bankRun) payAnotherWay(ctx workflow.Ctx, x step, item string) (failed
 	return run.chargeAs(ctx, "counter", x, item+" counter", byDo), nil
 }
 
-// payFromShelf calls a child that charges, and gives the money back when the child failed
-// and its error says that the charge is not given back: an attempt before a reset made it,
-// or this one. The slip after it may be lost with nothing given back, so that a reset goes
+// payFromShelf calls a child that charges, and when the child failed gives back what its
+// error says is not given back, and nothing else: an attempt before a reset paid with that
+// card, or this one, and the child may have given back the other card itself. The slip after it may be lost with nothing given back, so that a reset goes
 // back to the child.
 func (run *bankRun) payFromShelf(ctx workflow.Ctx, x step, item string) (failed, err error) {
 	b := run.b
@@ -244,18 +244,36 @@ func (run *bankRun) payFromShelf(ctx workflow.Ctx, x step, item string) (failed,
 	if failed == nil {
 		return nil, b.look(ctx, "shelf-slip", errors.New("the slip is lost"))
 	}
-	if text := failed.Error(); !strings.Contains(text, "not given back: ") || strings.Contains(text, "nobody knows") {
+	text := failed.Error()
+	cards := cardsLeft(text, item)
+	if len(cards) == 0 || strings.Contains(text, "nobody knows") {
 		return failed, nil
 	}
 	call, _ := workflow.LastCall(ctx)
-	if _, err := workflow.Do(workflow.Compensating(ctx, call), "shelf-back", b.refund(), orderPrefix+"charge "+item+" card A", b.refunds()); err != nil {
+	if _, err := workflow.Do(workflow.Compensating(ctx, call), "shelf-back", b.refund(), orderPrefix+"charge "+strings.Join(cards, ordersAnd+"charge "), b.refunds()); err != nil {
 		return nil, err
 	}
-	b.isBack(item + " card A")
+	for _, card := range cards {
+		b.isBack(card)
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.olderBack++
 	return failed, nil
+}
+
+// cardsLeft are the charges of a shelfFlow for the item that its error names as not given back.
+func cardsLeft(text, item string) (out []string) {
+	_, left, _ := strings.Cut(text, "not given back: ")
+	for name := range strings.SplitSeq(left, ", ") {
+		switch {
+		case strings.HasPrefix(name, "card#0"):
+			out = append(out, item+" card A")
+		case strings.HasPrefix(name, "other-card#0"):
+			out = append(out, item+" card B")
+		}
+	}
+	return out
 }
 
 // payUnsurely makes a charge and gives it back when nobody can say whether it was made:

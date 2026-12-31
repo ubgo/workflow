@@ -222,7 +222,7 @@ func (b *bank) work(name, key, in string) string {
 				b.nothing++
 				continue
 			}
-			if byOrder && (len(meant) > 1 || !slices.Contains(b.made[b.last[b.effects[e]]], e)) && !b.undone[e] {
+			if byOrder && (b.ofOneOrder(meant, b.effects[e]) > 1 || !slices.Contains(b.made[b.last[b.effects[e]]], e)) && !b.undone[e] {
 				b.together[e] = true
 			}
 			// The first generation of again goes on over a refund nobody knows about,
@@ -356,6 +356,9 @@ func (b *bank) standingFor(item string, parts bool) string {
 
 const orderPrefix = "order "
 
+// ordersAnd stands between the orders of a refund that names more than one.
+const ordersAnd = " and "
+
 // saidNo is the answer of a bank that will not: a key that got it gets it again.
 const saidNo = "declined"
 
@@ -370,16 +373,17 @@ func (b *bank) owed(name, order, id string) string {
 	return orderPrefix + name + " " + order
 }
 
-// meant are the effects a refund's input stands for: an order's are those that
-// stand now, or every one it had when none does (the bank is locked).
+// meant are the effects a refund's input stands for: those of its orders that stand now,
+// or every one they had when none does (the bank is locked).
 func (b *bank) meant(in string) string {
-	order, ok := strings.CutPrefix(in, orderPrefix)
+	named, ok := strings.CutPrefix(in, orderPrefix)
 	if !ok {
 		return in
 	}
+	orders := strings.Split(named, ordersAnd)
 	var live, all []string
 	for id, req := range b.effects {
-		if req != order {
+		if !slices.Contains(orders, req) {
 			continue
 		}
 		all = append(all, id)
@@ -392,6 +396,16 @@ func (b *bank) meant(in string) string {
 	}
 	slices.Sort(live)
 	return strings.Join(live, "+")
+}
+
+// ofOneOrder counts the effects that an order had (the bank is locked).
+func (b *bank) ofOneOrder(effects []string, order string) (n int) {
+	for _, e := range effects {
+		if b.effects[e] == order {
+			n++
+		}
+	}
+	return n
 }
 
 func (b *bank) wasUndone(id string) bool {
