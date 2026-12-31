@@ -43,6 +43,10 @@ const (
 	RunContinued RunStatus = "continued" // a generation ended, and the run goes on: as an Observer sees it, and an ended generation in history.All
 )
 
+// RunCreated is a status only an Observer sees: a start wrote the run. The
+// run itself is queued (or waiting for its time) from that write on.
+const RunCreated RunStatus = "created"
+
 // Ended reports whether a run in this status is over for good. A failed or
 // changed run is not: it can be resumed or reset.
 func (s RunStatus) Ended() bool { return s == RunDone || s == RunCancelled }
@@ -50,20 +54,3 @@ func (s RunStatus) Ended() bool { return s == RunDone || s == RunCancelled }
 // Stopped reports whether no pass runs a run in this status until a person
 // acts: it ended, failed or changed.
 func (s RunStatus) Stopped() bool { return s.Ended() || s == RunFailed || s == RunChanged }
-
-// Takes reports whether a body of version v that upgrades from upgradeFrom
-// (0: none) may run a run pinned to pin.
-func Takes(pin, v, upgradeFrom int) bool {
-	return pin == v || (upgradeFrom > 0 && upgradeFrom <= pin && pin < v)
-}
-
-// NextPin is the pin of the next ContinueAsNew generation of a run pinned to
-// pin: the target version when it is newer and its body declared
-// ContinueFrom(continueFrom) covering pin, else pin. A generation never moves
-// to an older version.
-func NextPin(pin, target, continueFrom int) int {
-	if target > pin && continueFrom > 0 && continueFrom <= pin {
-		return target
-	}
-	return pin
-}
