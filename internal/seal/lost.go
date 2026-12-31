@@ -10,18 +10,34 @@ import (
 // A type with an Equal method decides for itself, so a time.Time that only
 // lost its monotonic reading is the same.
 func Lost(live, saved any) (field string, lost bool) {
-	return differ(reflect.ValueOf(live), reflect.ValueOf(saved), "", 0)
+	return comparison{}.differ(reflect.ValueOf(live), reflect.ValueOf(saved), "")
 }
 
-// maxDepth is above what encoding/json reads, 10,000 levels of a pointer and
-// its struct: only a value that holds itself, which its own decoder made,
-// goes deeper.
-const maxDepth = 20_001
+// comparison holds the pairs of pointers, lists and maps that were met. Each is compared
+// once: a tree whose decoder gives every node its parent back holds itself, and has more
+// ways through it than anyone can walk.
+type comparison map[pair]bool
 
-func differ(a, b reflect.Value, at string, depth int) (string, bool) {
-	if depth > maxDepth {
-		return "", false
+// pair is where two values are kept, how long they are and what they are: a struct and
+// its first field are in one place.
+type pair struct {
+	a, b uintptr
+	n    int
+	t    reflect.Type
+}
+
+// met reports whether the two were compared before, or are being compared.
+func (c comparison) met(a, b reflect.Value) bool {
+	p := pair{a: a.Pointer(), b: b.Pointer(), t: a.Type()}
+	if a.Kind() == reflect.Slice {
+		p.n = a.Len()
 	}
+	was := c[p]
+	c[p] = true
+	return was
+}
+
+func (c comparison) differ(a, b reflect.Value, at string) (string, bool) {
 	if !a.IsValid() || !b.IsValid() || a.Type() != b.Type() {
 		return at, a.IsValid() != b.IsValid() || a.IsValid()
 	}
@@ -33,14 +49,17 @@ func differ(a, b reflect.Value, at string, depth int) (string, bool) {
 		if a.IsNil() || b.IsNil() {
 			return at, a.IsNil() != b.IsNil()
 		}
-		return differ(a.Elem(), b.Elem(), at, depth+1)
+		if a.Kind() == reflect.Pointer && c.met(a, b) {
+			return "", false
+		}
+		return c.differ(a.Elem(), b.Elem(), at)
 	case reflect.Struct:
 		for i := range a.NumField() {
 			name := a.Type().Field(i).Name
 			if at != "" {
 				name = at + "." + name
 			}
-			if f, lost := differ(a.Field(i), b.Field(i), name, depth+1); lost {
+			if f, lost := c.differ(a.Field(i), b.Field(i), name); lost {
 				return f, true
 			}
 		}
@@ -49,8 +68,11 @@ func differ(a, b reflect.Value, at string, depth int) (string, bool) {
 		if a.Kind() == reflect.Slice && a.IsNil() != b.IsNil() || a.Len() != b.Len() {
 			return at, true
 		}
+		if a.Kind() == reflect.Slice && c.met(a, b) {
+			return "", false
+		}
 		for i := range a.Len() {
-			if f, lost := differ(a.Index(i), b.Index(i), fmt.Sprintf("%s[%d]", at, i), depth+1); lost {
+			if f, lost := c.differ(a.Index(i), b.Index(i), fmt.Sprintf("%s[%d]", at, i)); lost {
 				return f, true
 			}
 		}
@@ -59,13 +81,16 @@ func differ(a, b reflect.Value, at string, depth int) (string, bool) {
 		if a.IsNil() != b.IsNil() || a.Len() != b.Len() {
 			return at, true
 		}
+		if c.met(a, b) {
+			return "", false
+		}
 		for it := a.MapRange(); it.Next(); {
 			in := fmt.Sprintf("%s[%v]", at, it.Key())
 			other := b.MapIndex(it.Key())
 			if !other.IsValid() {
 				return in, true
 			}
-			if f, lost := differ(it.Value(), other, in, depth+1); lost {
+			if f, lost := c.differ(it.Value(), other, in); lost {
 				return f, true
 			}
 		}

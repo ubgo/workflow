@@ -2,6 +2,9 @@ package seal_test
 
 import (
 	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -78,5 +81,43 @@ func TestLostDeepBelowOtherErrors(t *testing.T) {
 	}
 	if _, lost := seal.Lost(live, saved); !lost {
 		t.Fatal("a field 60 nodes down is lost, and Lost says nothing is")
+	}
+}
+
+// A tree whose decoder gives every node its parent back holds itself, by a pointer, a list
+// or a map. Each node is compared once, and a field that is lost in it is still found.
+func TestLostInATreeThatHoldsItself(t *testing.T) {
+	type node struct {
+		Name   string
+		Parent *node
+		Kids   []*node
+		All    map[string]*node
+		note   string
+	}
+	tree := func(note string) *node {
+		root := &node{Name: "root", All: map[string]*node{}}
+		for i := range 40 {
+			root.Kids = append(root.Kids, &node{Name: strconv.Itoa(i), Parent: root, All: root.All})
+			root.All[strconv.Itoa(i)] = root.Kids[i]
+		}
+		root.Kids[39].note = note
+		return root
+	}
+	compared := make(chan string, 2)
+	go func() {
+		for _, note := range []string{"", "gone"} {
+			field, lost := seal.Lost(tree(note), tree(""))
+			compared <- fmt.Sprint(strings.HasSuffix(field, ".note"), lost)
+		}
+	}()
+	for _, want := range []string{"false false", "true true"} {
+		select {
+		case got := <-compared:
+			if got != want {
+				t.Errorf("a field is named, and something is lost: %s, want %s", got, want)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("two small trees are still compared after 10 seconds")
+		}
 	}
 }
