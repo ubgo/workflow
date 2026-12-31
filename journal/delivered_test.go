@@ -77,7 +77,7 @@ func TestALateEndIsForgottenWithItsGeneration(t *testing.T) {
 	w.continueChild(w.work("k"))
 	end := func() string {
 		t.Helper()
-		w.no(k.deliver(Record{ID: at.EndSignal(), DeliveryID: at.String() + "~end/g/i@a1", Output: []byte(`{}`), At: w.now}))
+		w.no(k.deliver(Record{ID: at.EndSignal(), DeliveryID: at.String() + "~end/g/i@a1", Output: []byte(`{}`), At: w.now}, w.now))
 		b, err := json.Marshal(k)
 		w.no(err)
 		return string(b)

@@ -588,18 +588,20 @@ func (s *Store) Deliver(ctx context.Context, run RunID, sig Record) ([]Change, e
 		if err != nil {
 			return err
 		}
+		now := s.opt.Now()
 		if sig.At.IsZero() {
-			sig.At = s.opt.Now()
+			sig.At = now
 		}
-		return st.deliver(sig)
+		return st.deliver(sig, now)
 	})
 }
 
 // deliver keeps one signal. An answer to one wait is kept for that wait only (asksFor).
 // A delivery of the library's own whose record is no longer current goes to the history of
 // the attempt that made the record, never to a wait. One to a pruned generation changes
-// nothing.
-func (st *RunState) deliver(sig Record) error {
+// nothing. A run that waits is due at now at the latest: the time of a signal is its
+// sender's word, and one that lies ahead must not let the run sleep past its own deadline.
+func (st *RunState) deliver(sig Record, now time.Time) error {
 	if sig.DeliveryID != "" && st.hasDelivery(sig.DeliveryID) {
 		return nil
 	}
@@ -647,7 +649,10 @@ func (st *RunState) deliver(sig Record) error {
 	st.Signals = append(st.Signals, kept)
 	switch st.Status {
 	case RunWaiting:
-		st.due(sig.At)
+		if sig.At.Before(now) {
+			now = sig.At
+		}
+		st.due(now)
 	case RunRunning:
 		st.Wake = true
 	}

@@ -13,6 +13,7 @@ var signalCases = []testCase{
 	{"signal/no-signal-stays-waiting", signalQuiet},
 	{"signal/is-stamped-when-it-is-kept", signalStamped},
 	{"signal/an-answer-counts-for-its-own-wait", signalAnswer},
+	{"signal/one-dated-ahead-wakes-now", signalAhead},
 }
 
 // SignalRace checks that a signal which arrives while a pass is about to wait
@@ -125,4 +126,26 @@ func signalAnswer(t *testing.T, h Harness) {
 	f.wantErr("an answer at the deadline", answer("ok#1"), journal.ErrNotWaiting)
 	f.wantStatus(id, journal.RunWaiting)
 	kept("after one answer that counted", 1)
+}
+
+// signalAhead: a signal whose sender gave it a time an hour ahead makes the run due
+// now. It neither waits for that hour nor puts off a deadline that comes before it.
+func signalAhead(t *testing.T, h Harness) {
+	for _, deadline := range []time.Duration{0, time.Minute} {
+		f := newFixture(t, h)
+		id := f.createRun("ahead")
+		w := journal.Waiting{Kind: journal.KindWait, Key: "ok#0", Signal: "ok"}
+		if deadline > 0 {
+			w.Until = f.now().Add(deadline)
+		}
+		f.settle(f.claimOne("ahead", id), journal.Settlement{Status: journal.RunWaiting, DueAt: w.Until, Waits: []journal.Waiting{w}})
+		at := f.now().Add(time.Hour)
+		f.noErr("deliver", errOf(f.be.Deliver(f.ctx, id, journal.Record{ID: "ok", Output: []byte(`1`), At: at})))
+		if n := len(f.claim("n1", 1, "ahead")); n != 1 {
+			t.Fatalf("a wait with the deadline %v: a claim takes %d runs after the signal, want 1", deadline, n)
+		}
+		if got := f.signals(id, "ok"); len(got) != 1 || !got[0].At.Equal(at) {
+			t.Fatalf("the kept signals %+v; want one with its sender's time %v", got, at)
+		}
+	}
 }

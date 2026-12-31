@@ -174,7 +174,7 @@ func deliverEnd(tx Tx, st *RunState, now time.Time) error {
 
 // deliverCallEnd sends the end of a Call's child to the Call.
 func (c *caller) deliverCallEnd(st *RunState, now time.Time) error {
-	return c.run.deliver(Record{ID: c.at.EndSignal(), Output: mustJSON(st.childEnd()), DeliveryID: st.endDelivery(c.at, "end"), At: now})
+	return c.run.deliver(Record{ID: c.at.EndSignal(), Output: mustJSON(st.childEnd()), DeliveryID: st.endDelivery(c.at, "end"), At: now}, now)
 }
 
 // deliverGroupEnd keeps the end of a Spawn's child in its group, and sends the
@@ -182,7 +182,7 @@ func (c *caller) deliverCallEnd(st *RunState, now time.Time) error {
 func (c *caller) deliverGroupEnd(st *RunState, now time.Time) error {
 	p, g, e := st.Parent, c.group, st.childEnd()
 	if p.Each {
-		if err := c.run.deliver(Record{ID: c.at.EndedSignal(), Output: mustJSON(e), DeliveryID: st.endDelivery(c.at, "ended"), At: now}); err != nil {
+		if err := c.run.deliver(Record{ID: c.at.EndedSignal(), Output: mustJSON(e), DeliveryID: st.endDelivery(c.at, "ended"), At: now}, now); err != nil {
 			return err
 		}
 	}
@@ -212,7 +212,7 @@ func (c *caller) deliverGroupEnd(st *RunState, now time.Time) error {
 // deliverDone closes the group and sends its Done, with the ends in any order.
 func (c *caller) deliverDone(ends []ChildEnd, now time.Time) error {
 	c.group.Sealed = true
-	return c.run.deliver(Record{ID: c.at.GroupSignal(), Output: mustJSON(GroupOf(ends, c.group.Counts)), DeliveryID: c.at.DoneDelivery(), At: now})
+	return c.run.deliver(Record{ID: c.at.GroupSignal(), Output: mustJSON(GroupOf(ends, c.group.Counts)), DeliveryID: c.at.DoneDelivery(), At: now}, now)
 }
 
 // endDelivery is the delivery id of the end that this attempt of a child sends to

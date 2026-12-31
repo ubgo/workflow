@@ -28,7 +28,7 @@ func TestALateEndDoesNotUncoverAnEndedGeneration(t *testing.T) {
 		w.no(w.st.Put(bg, "k", l, Record{Key: "b#0", ID: "b", Kind: KindRun, Status: StatusFailed, ReadOnly: true, Attempt: 1}))
 		w.settle("k", l, Settlement{Status: RunFailed, Err: &SavedError{Msg: "no"}, Anchor: "b#0"})
 		if late {
-			w.no(k.deliver(Record{ID: first.EndSignal(), DeliveryID: "late", Output: []byte(`{}`), At: w.now}))
+			w.no(k.deliver(Record{ID: first.EndSignal(), DeliveryID: "late", Output: []byte(`{}`), At: w.now}, w.now))
 		}
 		b, err := w.st.Begin(bg, BeginRequest{Run: "k", Operator: true, Now: w.now})
 		w.no(err)
@@ -90,7 +90,7 @@ func TestALateEndDoesNotHideAChargeFromAPlan(t *testing.T) {
 		w.done("k")
 		if late {
 			before := len(k.Past)
-			w.no(k.deliver(Record{ID: at.EndSignal(), DeliveryID: "late", Output: []byte(`{}`), At: w.now}))
+			w.no(k.deliver(Record{ID: at.EndSignal(), DeliveryID: "late", Output: []byte(`{}`), At: w.now}, w.now))
 			if len(k.Past) != before {
 				t.Errorf("the late end made a stretch of its own: %d, there were %d", len(k.Past), before)
 			}
@@ -146,7 +146,7 @@ func TestALateEndOfAPrunedAttemptChangesNothing(t *testing.T) {
 	st := &RunState{StateGeneration: StateGeneration{Instance: "i1", Generation: 1}, StateAttempt: StateAttempt{Attempt: 2}}
 	st.Run = "k"
 	st.Past = []*PastState{{Generation: 1, Attempt: 1, Pruned: &PrunedStretch{Children: 1}}}
-	if err := st.deliver(Record{ID: Address{Instance: "i1", Attempt: 1, Key: "g#0"}.EndSignal(), DeliveryID: "late"}); err != nil {
+	if err := st.deliver(Record{ID: Address{Instance: "i1", Attempt: 1, Key: "g#0"}.EndSignal(), DeliveryID: "late"}, time.Time{}); err != nil {
 		t.Fatal(err)
 	}
 	if len(st.Past) != 1 || len(st.Past[0].Records) != 0 || len(st.SignalCount) != 0 || len(st.Signals) != 0 {
