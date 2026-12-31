@@ -17,11 +17,16 @@ import (
 type lossy struct {
 	net.Conn
 	lost *atomic.Bool
+	sent chan struct{} // one for each write that went out, while there is room
 }
 
 func (c lossy) Write(b []byte) (int, error) {
 	if c.lost.Load() {
 		return len(b), nil
+	}
+	select {
+	case c.sent <- struct{}{}:
+	default:
 	}
 	return c.Conn.Write(b)
 }
@@ -35,13 +40,14 @@ func TestAConnectionThatWentSilentIsGivenUp(t *testing.T) {
 		t.Fatal("parse the test DSN") // never print it
 	}
 	var lost atomic.Bool
+	sent := make(chan struct{}, 100)
 	dial := cfg.DialFunc
 	cfg.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		c, err := dial(ctx, network, addr)
 		if err != nil {
 			return nil, err
 		}
-		return lossy{c, &lost}, nil
+		return lossy{c, &lost, sent}, nil
 	}
 	db := stdlib.OpenDB(*cfg)
 	defer db.Close()
@@ -63,7 +69,16 @@ func TestAConnectionThatWentSilentIsGivenUp(t *testing.T) {
 	}
 	wait("at the beginning")
 	for range 3 {
-		<-time.After(5 * n.quiet) // it asks several times meanwhile
+		for len(sent) > 0 { // those of before
+			<-sent
+		}
+		for range 3 { // it was quiet, and Listen asked three times whether it is there
+			select {
+			case <-sent:
+			case <-ctx.Done():
+				t.Fatal("Listen did not ask a quiet connection")
+			}
+		}
 		if err := New(plain).Notify(ctx, "pgnotify_silent"); err != nil {
 			t.Fatal(err)
 		}

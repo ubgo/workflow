@@ -146,15 +146,6 @@ func ChangeTrigger(d sqlb.Dialect, spec TriggerSpec, opts ...Option) (TriggerSQL
 
 // checkTrigger refuses a spec that cannot be used, and gives it a Name when it has none.
 func (o *Outbox) checkTrigger(spec *TriggerSpec) error {
-	invalid := func(format string, args ...any) error {
-		return fmt.Errorf("%w: outbox.ChangeTrigger: "+format, append([]any{ErrInvalid}, args...)...)
-	}
-	ident := func(what, v string) error {
-		if !identPattern.MatchString(v) {
-			return invalid("%s %q is not a plain identifier ([A-Za-z_][A-Za-z0-9_]*, at most 63 characters)", what, v)
-		}
-		return nil
-	}
 	if err := ident("Table", spec.Table); err != nil {
 		return err
 	}
@@ -185,6 +176,23 @@ func (o *Outbox) checkTrigger(spec *TriggerSpec) error {
 		}
 		seenOp[op] = true
 	}
+	if err := spec.checkInput(); err != nil {
+		return err
+	}
+	if spec.Name == "" {
+		spec.Name = o.base.Prefix + spec.Table + "_outbox"
+	}
+	if err := ident("Name", spec.Name); err != nil {
+		return err
+	}
+	if longest := maxTriggerName - len(OnInsert.suffix()); len(spec.Name) > longest {
+		return invalid("trigger name %q is too long for its suffix; set a Name of at most %d characters", spec.Name, longest)
+	}
+	return nil
+}
+
+// checkInput refuses columns that cannot make an input or a key.
+func (spec *TriggerSpec) checkInput() error {
 	n := len(spec.Columns)
 	if spec.OpField != "" {
 		n++
@@ -215,14 +223,17 @@ func (o *Outbox) checkTrigger(spec *TriggerSpec) error {
 			return err
 		}
 	}
-	if spec.Name == "" {
-		spec.Name = o.base.Prefix + spec.Table + "_outbox"
-	}
-	if err := ident("Name", spec.Name); err != nil {
-		return err
-	}
-	if longest := maxTriggerName - len(OnInsert.suffix()); len(spec.Name) > longest {
-		return invalid("trigger name %q is too long for its suffix; set a Name of at most %d characters", spec.Name, longest)
+	return nil
+}
+
+func invalid(format string, args ...any) error {
+	return fmt.Errorf("%w: outbox.ChangeTrigger: "+format, append([]any{ErrInvalid}, args...)...)
+}
+
+// ident refuses a name that is no plain identifier.
+func ident(what, v string) error {
+	if !identPattern.MatchString(v) {
+		return invalid("%s %q is not a plain identifier ([A-Za-z_][A-Za-z0-9_]*, at most 63 characters)", what, v)
 	}
 	return nil
 }

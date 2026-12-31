@@ -221,3 +221,7 @@ type Continue struct {
 	// pass, and the store pins the generation by NextPin.
 	Target, ContinueFrom int
 }
+
+// OperatorLease is how long an operator holds a run, by the clock of the store, unless
+// the change it was taken for ends the lease sooner.
+const OperatorLease = 5 * time.Minute

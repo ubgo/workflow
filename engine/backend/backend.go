@@ -8,10 +8,6 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// OperatorLease is how long an operator holds a run, unless the change it was taken for
-// ends the lease sooner (Backend.AcquireForOperator).
-const OperatorLease = 5 * time.Minute
-
 // Backend stores runs and hands them out to workers. It is all that a new
 // storage technology has to implement: 15 methods, the 5 of journal.Journal and
 // 10 for runs. An app never calls it; it gives one to engine.New. Everything
@@ -120,7 +116,7 @@ type Backend interface {
 	//
 	// While the operator holds a done run, that run holds its key again, so a
 	// start with the key finds it and makes no second run. The lease ends by
-	// itself after OperatorLease. Then the key is free again, workers may take
+	// itself after journal.OperatorLease. Then the key is free again, workers may take
 	// the run when it is due, and late writes of the operator are refused.
 	AcquireForOperator(ctx context.Context, run workflow.RunID) (journal.Lease, error)
 

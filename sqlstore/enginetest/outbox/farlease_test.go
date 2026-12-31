@@ -54,10 +54,11 @@ func TestALeaseOfCenturiesHolds(t *testing.T) {
 func TestAWaitOfCenturiesIsNotOver(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newRig(t, e)
-		opts := []outbox.Option{outbox.WithClock(clock.NewFake(time.Now()))}
+		opts := []outbox.Option{outbox.WithClock(clock.NewFake(time.Now().Add(time.Minute)))}
 		if e.Name == "postgres" {
 			opts = append(opts, outbox.WithTablePrefix(r.loc))
 		}
+		// a minute ahead, so that what the database's clock has as written now is due
 		clocked, err := outbox.New(r.st.DB(), e.Dialect(), opts...)
 		if err != nil {
 			t.Fatal(err)

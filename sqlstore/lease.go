@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -114,7 +113,7 @@ func (b *Backend) AcquireForOperator(ctx context.Context, run workflow.RunID) (j
 		if err != nil {
 			return err
 		}
-		x.rows[run].leaseUntil = nanos(now.Add(backend.OperatorLease))
+		x.rows[run].leaseUntil = nanos(now.Add(journal.OperatorLease))
 		lease = bg.Lease
 		return nil
 	})

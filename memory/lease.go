@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -101,7 +100,7 @@ func (b *Backend) AcquireForOperator(ctx context.Context, run workflow.RunID) (j
 	if err != nil {
 		return journal.Lease{}, err
 	}
-	b.meta[run].leaseEnd = b.clock.Now().Add(backend.OperatorLease)
+	b.meta[run].leaseEnd = b.clock.Now().Add(journal.OperatorLease)
 	if st.Key != "" {
 		b.lent[keyOf(st.Flow, st.Key)] = run // held for the reset, which takes the key for good
 	}

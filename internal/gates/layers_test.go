@@ -246,7 +246,7 @@ func TestEngineImports(t *testing.T) {
 		backend:                 {"", "cron", "journal"}, // cron for the zones a schedule is saved with
 		"engine/history":        {"", "journal", "internal/hostkit", backend, lookup},
 		"engine/limits":         {"", "journal", backend, lookup},
-		"engine/versions":       {"", "journal", backend, lookup},
+		"engine/versions":       {"", "journal", "internal/hostkit", backend, lookup},
 		lookup:                  {"", backend},
 		"engine/internal/ticks": {"", "cron", backend},
 		"memory":                {"", "clock", "journal", backend},

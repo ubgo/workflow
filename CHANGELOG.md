@@ -32,7 +32,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 - `ErrUnsaved`: the work was done and its result could not be saved. Its code is `unsaved`.
 - `engine/backend`: `DamagedError` names the rows that a call could not read: the runs of `Query` and `CancelMatching`, and the schedules of `ListSchedules`.
-- `engine/backend`: `OperatorLease` is how long an operator holds a run, for a backend of your own.
+- `journal`: `OperatorLease` is how long an operator holds a run, for a backend of your own.
 
 ### Changed
 

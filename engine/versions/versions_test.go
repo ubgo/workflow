@@ -165,6 +165,10 @@ func TestABackendWithoutFlowVersions(t *testing.T) {
 // with a flow's own Ctx every pass would make it again.
 func TestAFlowsCtxChangesNoVersion(t *testing.T) {
 	h := program{be: fleet(t)}
+	before, err := versions.Read(t.Context(), h.be, "f")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for what, change := range map[string]func(ctx context.Context) error{
 		"SetCurrent":  func(ctx context.Context) error { return versions.SetCurrent(ctx, h, "f", 3, "op") },
 		"Ramp":        func(ctx context.Context) error { return versions.Ramp(ctx, h, "f", 3, 10, "op") },
@@ -180,7 +184,7 @@ func TestAFlowsCtxChangesNoVersion(t *testing.T) {
 			t.Errorf("%s with a flow's Ctx: %v, want ErrMisuse", what, err)
 		}
 	}
-	if got, err := versions.Read(t.Context(), h.be, "f"); err != nil || got.Rev != 0 {
-		t.Errorf("the setting is at revision %d, %v; want none", got.Rev, err)
+	if got, err := versions.Read(t.Context(), h.be, "f"); err != nil || got.Rev != before.Rev {
+		t.Errorf("the setting is at revision %d, %v; want %d still", got.Rev, err, before.Rev)
 	}
 }
