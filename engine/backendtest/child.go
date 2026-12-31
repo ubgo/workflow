@@ -303,7 +303,7 @@ func childQueue(t *testing.T, h Harness) {
 		{"spawn-ref-of-a-version", spawn(pinned), "mail"},
 		{"spawn-own-queue", spawn(child, workflow.Queue("fast")), "fast"},
 	}
-	eng := engine.New(f.be, engine.Poll(5*time.Millisecond))
+	eng := engine.New(f.be, engine.Poll(5*time.Millisecond), engine.Observe(f.observe))
 	parents := eng.Worker(engine.Queues("parents"))
 	children := eng.Worker(engine.Queues("mail", "fast"))
 	f.noErr("register", children.Register(child))
