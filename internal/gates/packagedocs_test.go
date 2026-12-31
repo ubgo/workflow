@@ -25,7 +25,6 @@ var docsOpen = map[string]docs{
 	"cli":                          {noExample: true, unsaid: 4},
 	"cron":                         {unsaid: 2},
 	"cron/tzdata":                  {noFile: true, noExample: true},
-	"engine":                       {history: 13},
 	"examples/internal/hosts":      {history: 3},
 	"examples/reference":           {history: 5},
 	"journal":                      {unsaid: 294},
