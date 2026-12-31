@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/engine/internal/lookup"
+	"github.com/ubgo/workflow/internal/hostkit"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -304,7 +306,7 @@ func (e *Engine) CancelMatching(ctx context.Context, q backend.RunQuery) (int, e
 // it when a service those runs need is down. Runs can still be started, and
 // passes that run already finish. It holds for every process and stays after a
 // restart. Pausing twice is no error. It returns ErrMisuse for a target that
-// names both a queue and a flow, and ErrUnsupported when the backend cannot
+// names both a queue and a flow or that no run can have, and ErrUnsupported when the backend cannot
 // pause (backend.CapPause).
 func (e *Engine) Pause(ctx context.Context, t backend.PauseTarget) error {
 	return e.setPaused(ctx, t, true)
@@ -324,6 +326,9 @@ func (e *Engine) setPaused(ctx context.Context, t backend.PauseTarget, paused bo
 	if t.Queue != "" && t.Flow != "" {
 		// a backend matches one or the other: both would pause nothing
 		return fmt.Errorf("%w: a pause names a queue or a flow, not both", workflow.ErrMisuse)
+	}
+	if err := cmp.Or(hostkit.CheckQueue(t.Queue), hostkit.CheckFlow(t.Flow)); err != nil {
+		return err
 	}
 	if err := p.SetPaused(ctx, t, paused); err != nil {
 		return err

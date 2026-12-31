@@ -127,7 +127,7 @@ func runLimitsTable() decl.Table {
 		Stem: tblRunLimits,
 		Type: "RunLimit",
 		Cols: []decl.Column{
-			decl.Col("run", decl.ID),
+			decl.Col("run", decl.Key),
 			decl.Col("key_hash", decl.ID),
 			decl.Col("lkey", decl.Text),
 			decl.Col("max_runs", decl.Int),
@@ -171,7 +171,7 @@ func schedulesTable() decl.Table {
 			decl.Col("next_at", decl.Int),
 			decl.Col("paused", decl.Int),
 			decl.Col("last_tick", decl.Int),
-			decl.Null("last_run", decl.ID),
+			decl.Null("last_run", decl.Key),
 			decl.Col("writes", decl.Int),
 		},
 		Key:     decl.Keys("flow", "name"),
@@ -204,7 +204,7 @@ func groupsTable() decl.Table {
 		Stem: tblGroups,
 		Type: "Group",
 		Cols: []decl.Column{
-			decl.Col("parent", decl.ID),
+			decl.Col("parent", decl.Key),
 			decl.Col("grp_hash", decl.ID),
 			decl.Col("grp", decl.Text),
 			decl.Col("size", decl.Int),
@@ -225,7 +225,7 @@ func groupPartsTable() decl.Table {
 		Stem: tblGroupParts,
 		Type: "GroupPart",
 		Cols: []decl.Column{
-			decl.Col("parent", decl.ID),
+			decl.Col("parent", decl.Key),
 			decl.Col("grp_hash", decl.ID),
 			decl.Col("part", decl.Int),
 			decl.Col("size", decl.Int),
@@ -243,7 +243,7 @@ func groupEndsTable() decl.Table {
 		Stem: tblGroupEnds,
 		Type: "GroupEnd",
 		Cols: []decl.Column{
-			decl.Col("parent", decl.ID),
+			decl.Col("parent", decl.Key),
 			decl.Col("grp_hash", decl.ID),
 			decl.Col("idx", decl.Int),
 			decl.Col("src", decl.Text),
@@ -261,7 +261,7 @@ func goneTable() decl.Table {
 		Stem: tblGone,
 		Type: "Gone",
 		Cols: []decl.Column{
-			decl.Col("run", decl.ID),
+			decl.Col("run", decl.Key),
 			decl.Col("ended_at", decl.Int),
 		},
 		Key: decl.Keys("run"),

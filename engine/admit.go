@@ -18,8 +18,8 @@ import (
 // backend.MaxRuns(n), MaxRuns(0) for none, or backend.NoLimit. It holds for
 // every process, from the next run that is let in, and it stays: from now on the
 // maximum in LimitBy does not count for this key, only another SetLimit or a
-// MaxOf changes it. It returns ErrMisuse for a negative number and for the zero
-// Limit, which says nothing, and ErrUnsupported when the backend has no limits
+// MaxOf changes it. It returns ErrMisuse for a negative number, for the zero
+// Limit, which says nothing, and for a key that no run can have, and ErrUnsupported when the backend has no limits
 // (backend.CapLimits).
 func (e *Engine) SetLimit(ctx context.Context, key string, l backend.Limit) error {
 	lim, err := backend.As[backend.Limiter](e.be, backend.CapLimits)
@@ -28,6 +28,9 @@ func (e *Engine) SetLimit(ctx context.Context, key string, l backend.Limit) erro
 	}
 	if !l.Valid() {
 		return fmt.Errorf("%w: limit %q: this Limit sets no maximum: give MaxRuns with a number of 0 or more, or NoLimit", workflow.ErrMisuse, key)
+	}
+	if err := hostkit.CheckText("a limit key", key); err != nil {
+		return err
 	}
 	if err := lim.SetLimit(ctx, key, l); err != nil {
 		return err

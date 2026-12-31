@@ -187,7 +187,8 @@ func Lease(d time.Duration) Option { return optionFunc(func(o *options) { o.leas
 // Node names this process in the list of workers (Engine.Nodes) and on the runs
 // it holds, such as the name of the pod. Two processes must not share a name.
 // Without it each Engine gets a new id. The second worker of an engine is listed
-// as "<id>/2", its third as "<id>/3".
+// as "<id>/2", its third as "<id>/3". It is up to 128 bytes of UTF-8 without a zero
+// byte: with any other Worker.Start returns ErrMisuse.
 func Node(id string) Option { return optionFunc(func(o *options) { o.node = id }) }
 
 // StartOnly is for a process that starts, reads and changes runs but must never

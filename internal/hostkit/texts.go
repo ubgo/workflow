@@ -16,6 +16,8 @@ const (
 	maxLabelName  = 128
 	maxLabelValue = 1000
 	maxQueue      = 128
+	maxFlow       = 128 // as in the root package, which checks the names it is given (validID)
+	maxNode       = 128
 )
 
 // CheckLabels refuses labels that some backend could not keep.
@@ -34,6 +36,12 @@ func CheckLabels(m map[string]string) error {
 
 // CheckQueue refuses the name of a queue that some backend could not keep.
 func CheckQueue(name string) error { return checkText("a queue's name", name, maxQueue) }
+
+// CheckFlow refuses the name of a flow that some backend could not look for.
+func CheckFlow(name string) error { return checkText("a flow's name", name, maxFlow) }
+
+// CheckNode refuses the name of a worker that some backend could not keep.
+func CheckNode(name string) error { return checkText("a worker's name", name, maxNode) }
 
 // CheckText refuses a text of any length that Postgres could not keep.
 func CheckText(what, s string) error { return checkText(what, s, len(s)) }

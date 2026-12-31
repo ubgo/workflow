@@ -31,6 +31,8 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Changed
 
+- `sqlstore` on Postgres: a run's id may have 255 characters, as `RunIDOf` says. The columns took 64: an inline run with a longer id could not be saved, and one with an id of 43 to 64 could not be undone, since the undo run's id is longer. The outbox takes a key of 255 characters too, where it took 191. `Migrate` widens the columns of tables made before, without a rewrite of the tables.
+- `engine`: the name given to `Node`, the target of `Pause` and the key of `SetLimit` are checked before anything is written: `ErrMisuse` for a name of more than 128 bytes, and for one with a zero byte or that is not UTF-8. Postgres refused them with an error of its own, and SQLite kept them. The limit key may have any length.
 - `sqlstore`: each worker counts the runs of each version when it starts and every five minutes, and read the row of each run that has not ended for it. The counts come from an index alone now, which has two more columns.
 - `sqlstore`, `lib/ratelimit`: `Buckets` and `MemoryBuckets` refuse a cost that is below zero or infinite, as `Limit` does, and `MemoryBuckets` a cost or a level that is not a number. A negative cost gave away units that others had taken.
 - `engine/history`: a run that cannot be read stops `WriteLive` no longer. It writes the histories of the others and returns their count with a `*backend.DamagedError`.

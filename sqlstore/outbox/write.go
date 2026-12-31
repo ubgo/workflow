@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"slices"
 	"time"
-	"unicode/utf8"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/sqlstore/internal/dbx"
@@ -29,7 +28,7 @@ type start struct {
 // Key is the run's key, as workflow.Key: the run has it until it ends. An entry whose
 // key another run holds when it is relayed starts nothing (WithOnDropped). Without Key
 // the entry's ID is the key, and is kept. Write refuses the keys that workflow.Key
-// refuses, an empty one too, and on Postgres one of more than 191 characters.
+// refuses, an empty one too.
 func Key(k string) WriteOption {
 	return func(s *start) { s.key = sql.NullString{String: k, Valid: true} }
 }
@@ -78,9 +77,6 @@ func Write[In, Out any](ctx context.Context, o *Outbox, tx *sql.Tx, fl workflow.
 	var s start
 	for _, opt := range opts {
 		opt(&s)
-	}
-	if err := o.fits(s); err != nil {
-		return "", err
 	}
 	if s.labels == nil {
 		s.labels = map[string]string{}
@@ -135,19 +131,4 @@ type keepHost struct {
 func (h *keepHost) Start(_ context.Context, req workflow.StartRequest) (workflow.RunRef, error) {
 	h.input = req.Input
 	return workflow.RunRef{}, nil
-}
-
-// maxKey is how many characters Postgres takes of a key.
-const maxKey = 191
-
-// fits refuses what the table cannot hold. Postgres would refuse it too, and leave the
-// app's transaction unusable.
-func (o *Outbox) fits(s start) error {
-	if !o.base.PG() {
-		return nil
-	}
-	if n := utf8.RuneCountInString(s.key.String); n > maxKey {
-		return fmt.Errorf("%w: a key of %d characters; the outbox on Postgres takes %d", ErrInvalid, n, maxKey)
-	}
-	return nil
 }

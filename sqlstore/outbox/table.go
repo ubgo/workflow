@@ -23,7 +23,7 @@ func table() decl.Table {
 			// input is the plain JSON of the flow's input.
 			decl.Col("input", decl.Blob),
 			// run_key is the key Write was given; NULL: id is the key.
-			decl.Null("run_key", decl.Name),
+			decl.Null("run_key", decl.Key),
 			// keep_key is 1 when the run keeps run_key after its end.
 			decl.Col("keep_key", decl.Int),
 			// run_at is the start's due time (0: now).

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/internal/hostkit"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -97,7 +99,7 @@ func (w *Worker) begin(ctx context.Context) error {
 	if w.e.opt.startOnly {
 		return fmt.Errorf("%w: a start-only engine runs no worker", workflow.ErrMisuse)
 	}
-	if err := w.needs(); err != nil {
+	if err := cmp.Or(hostkit.CheckNode(w.e.opt.node), w.needs()); err != nil {
 		return err
 	}
 	if w.e.opt.retention > 0 && !w.e.Has(backend.CapPrune) {

@@ -11,8 +11,9 @@ type Kind uint8
 
 // The column kinds.
 const (
-	ID    Kind = iota + 1 // an id the library makes, or a hash: at most 64 bytes
-	Name                  // a short text an index may hold: a flow, a queue, a key
+	ID    Kind = iota + 1 // a hash, or an id the store or the outbox makes: at most 64 bytes
+	Key                   // a run's id or key: the author of an inline run names it, in up to 255 bytes
+	Name                  // a short text an index may hold: a flow, a queue, a worker
 	Short                 // a status word
 	Blob                  // bytes of any size: a run's state, an input
 	Text                  // text of any size: JSON, an error message
@@ -80,6 +81,7 @@ type Table struct {
 var (
 	postgresTypes = [...]string{
 		ID:    "VARCHAR(64)",
+		Key:   "VARCHAR(255)",
 		Name:  "VARCHAR(191)",
 		Short: "VARCHAR(16)",
 		Blob:  "BYTEA",
@@ -90,6 +92,7 @@ var (
 	// Not supported yet: sqlstore.Open refuses MySQL.
 	mysqlTypes = [...]string{
 		ID:    "varchar(64)",
+		Key:   "varchar(255)",
 		Name:  "varchar(191)",
 		Short: "varchar(16)",
 		Blob:  "longblob",
@@ -99,6 +102,7 @@ var (
 	}
 	sqliteTypes = [...]string{
 		ID:    "TEXT",
+		Key:   "TEXT",
 		Name:  "TEXT",
 		Short: "TEXT",
 		Blob:  "BLOB",

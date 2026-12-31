@@ -27,7 +27,7 @@ func runsTable() decl.Table {
 // runKeyCols: which run it is, and its key.
 func runKeyCols() []decl.Column {
 	return []decl.Column{
-		decl.Col("id", decl.ID),
+		decl.Col("id", decl.Key),
 		decl.Col("flow", decl.Name),
 		// run_key is the key the run was started with, "" for none. It never
 		// changes.
@@ -80,7 +80,7 @@ func runPruneCols() []decl.Column {
 		// made_by is the run whose call or body started this one
 		// (backend.NewRun.MadeBy). key_until is when that run ended, written
 		// when it is pruned: a kept key lives as long after it.
-		decl.Null("made_by", decl.ID),
+		decl.Null("made_by", decl.Key),
 		decl.Null("key_until", decl.Int),
 	}
 }
@@ -161,10 +161,10 @@ func runLeaseCols() []decl.Column {
 // runOriginCols: where the run came from, when it ended, and its state.
 func runOriginCols() []decl.Column {
 	return []decl.Column{
-		decl.Null("parent", decl.ID),
+		decl.Null("parent", decl.Key),
 		// undo_of is the run this one undid an effect of
 		// (journal.BeginRequest.UndoOf), NULL for any other run.
-		decl.Null("undo_of", decl.ID),
+		decl.Null("undo_of", decl.Key),
 		decl.Col("source", decl.Text),
 		decl.Col("tick", decl.Int),
 		decl.Col("created_at", decl.Int),
@@ -226,7 +226,7 @@ func recordsTable() decl.Table {
 		Stem: tblRecords,
 		Type: "Record",
 		Cols: []decl.Column{
-			decl.Col("run", decl.ID),
+			decl.Col("run", decl.Key),
 			decl.Col("rev", decl.Int),
 			decl.Col("data", decl.Blob),
 		},
@@ -241,7 +241,7 @@ func labelsTable() decl.Table {
 		Stem: tblLabels,
 		Type: "RunLabel",
 		Cols: []decl.Column{
-			decl.Col("run", decl.ID),
+			decl.Col("run", decl.Key),
 			decl.Col("name", decl.Text),
 			decl.Col("value", decl.Text),
 		},

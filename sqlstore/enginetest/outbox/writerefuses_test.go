@@ -26,22 +26,13 @@ func TestWriteRefusesWhatCannotStart(t *testing.T) {
 			"empty": "", "a space": "order 42", "a call's mark": "order#42", "a letter beyond ASCII": "bestellung-ü",
 			"the form of a run's id": "r_" + strings.Repeat("0", 32), "too long for any start": strings.Repeat("k", 256),
 		} {
-			want := workflow.ErrMisuse
-			if len(key) > 191 && e.Name == "postgres" { // the table is narrower there, and is asked first
-				want = outbox.ErrInvalid
-			}
 			for _, opts := range [][]outbox.WriteOption{{outbox.Key(key)}, {outbox.Key(key), outbox.KeepKey()}} {
-				if id, err := outbox.Write(r.ctx, r.ob, tx, ship, in, opts...); !errors.Is(err, want) || id != "" {
-					t.Errorf("a key that is %s: entry %q, %v; want %v", what, id, err, want)
+				if id, err := outbox.Write(r.ctx, r.ob, tx, ship, in, opts...); !errors.Is(err, workflow.ErrMisuse) || id != "" {
+					t.Errorf("a key that is %s: entry %q, %v; want ErrMisuse", what, id, err)
 				}
 			}
 		}
-		// What fits a start and not the table is refused before Postgres sees it, or
-		// the transaction would be lost.
-		long := strings.Repeat("k", 192)
-		if _, err := outbox.Write(r.ctx, r.ob, tx, ship, in, outbox.Key(long)); (e.Name == "postgres") != errors.Is(err, outbox.ErrInvalid) || e.Name != "postgres" && err != nil {
-			t.Errorf("a key of 192 characters: %v", err)
-		}
+		long := strings.Repeat("k", 255)
 		for what, opt := range map[string]outbox.WriteOption{
 			"a long queue": outbox.Queue(long), "a queue with a zero byte": outbox.Queue("a\x00b"),
 			"a long label": outbox.Labels(map[string]string{"url": strings.Repeat("u", 1001)}),
@@ -55,7 +46,7 @@ func TestWriteRefusesWhatCannotStart(t *testing.T) {
 			outbox.Labels(map[string]string{"a team": "ü"}), outbox.Queue(long[:128])); err != nil {
 			t.Error(err)
 		}
-		if _, err := outbox.Write(r.ctx, r.ob, tx, ship, in, outbox.Key(long[1:])); err != nil {
+		if _, err := outbox.Write(r.ctx, r.ob, tx, ship, in, outbox.Key(long)); err != nil {
 			t.Error(err)
 		}
 		if err := tx.Commit(); err != nil {
