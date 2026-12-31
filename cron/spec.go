@@ -10,6 +10,6 @@ import "time"
 // A nil Loc is UTC, as for Schedule.Next. Spec checks nothing by itself:
 // workflow.Schedule parses Expr with Parse and holds the error.
 type Spec struct {
-	Expr string
-	Loc  *time.Location
+	Expr string         // what Parse reads: "30 2 * * *"
+	Loc  *time.Location // the zone it is read in; nil is UTC
 }
