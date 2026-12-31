@@ -217,7 +217,8 @@ func KeptKeys(d time.Duration) Option { return optionFunc(func(o *options) { o.k
 // undo) stays as long as that run. Of a live run that goes on
 // with ContinueAsNew, the history of the generations that ended longer ago goes
 // too, and with it the ids of the signals they took (workflow.DeliveryID), the children
-// they started and what undid those. A child stays else as long as its parent.
+// they started and what undid those: 500 such live runs every few minutes for each worker,
+// with no warning when more are left (Engine.Prune with a larger n takes more). A child stays else as long as its parent.
 // Worker.Start returns ErrUnsupported when the backend cannot prune (backend.CapPrune).
 func Retention(d time.Duration) Option { return optionFunc(func(o *options) { o.retention = d }) }
 
