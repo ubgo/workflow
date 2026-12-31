@@ -36,8 +36,9 @@ type story struct {
 	by      string // who gives back in a flow: "itself", a "child" of it that looks first, or itself after a "look"
 	codec   bool   // the codec may be down when a call is made again
 	resets  int
-	small   bool // without lost answers
-	unclear bool // something happened that a person may have to judge
+	base    testStore // the store without a codec
+	small   bool      // without lost answers
+	unclear bool      // something happened that a person may have to judge
 
 	attempt  int   // of the order
 	calledIn []int // by child of the order (NextKey makes another): the attempt that called it last
@@ -351,9 +352,9 @@ func (st *story) after(ctx workflow.Ctx, who string, err error) error {
 // play runs the order, resets it as often as the story says, and undoes it. It returns
 // what is wrong, "" for nothing.
 func (st *story) play() string {
-	base := newStore()
-	defer closeStore(base)
-	ctx, store := context.Background(), journal.InlineStore(base)
+	st.base = newStore()
+	defer closeStore(st.base)
+	ctx, store := context.Background(), journal.InlineStore(st.base)
 	if st.codec {
 		store = journal.WithCodec(store, storyCodec{st: st})
 	}
@@ -470,8 +471,8 @@ func (st *story) settle(ctx context.Context, store journal.InlineStore) string {
 
 // afterPrune prunes the store and undoes the order once more. The failed order stays for
 // ever, so what undid it must be known as long: else everything is given back again.
-func (st *story) afterPrune(ctx context.Context, store testStore, acts []undo.Action, undone []string, skip []undo.Option) string {
-	if err := prune(store); err != nil {
+func (st *story) afterPrune(ctx context.Context, store journal.InlineStore, acts []undo.Action, undone []string, skip []undo.Option) string {
+	if err := prune(st.base); err != nil {
 		return "the prune: " + err.Error()
 	}
 	plan, err := undo.Plan(ctx, store, "o", acts, skip...)
@@ -497,7 +498,7 @@ func (st *story) afterPrune(ctx context.Context, store testStore, acts []undo.Ac
 
 // skipped plans the undo once for each payment and each name that the run page has for it:
 // whoever gave it back by hand may use any of them, and undo then leaves that payment alone.
-func (st *story) skipped(ctx context.Context, store testStore, acts []undo.Action) string {
+func (st *story) skipped(ctx context.Context, store journal.InlineStore, acts []undo.Action) string {
 	for _, p := range st.payments {
 		names := st.names(p)
 		for _, name := range names {
@@ -547,10 +548,10 @@ func (st *story) names(p *payment) (out []string) {
 const someStories = 2000
 
 // storiesOnSQL is how many stories of every table `task test:onsql` plays. Each story
-// opens a store of its own, a SQLite file or a set of tables on Postgres, and none is
-// closed before the tests end. The rules are the same on every store, so the whole table
-// is played in memory.
-const storiesOnSQL = 40
+// opens a store of its own, a SQLite file or a set of tables on Postgres, which takes most
+// of a second there. The rules are the same on every store, so the whole table is played in
+// memory; the prune after each story is a real one on SQL alone.
+const storiesOnSQL = 15
 
 // Whoever charged, whatever came after it and whoever gave it back: undo never gives back
 // what was given back, and names what it does not give back.
