@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -105,6 +106,7 @@ var bankSteps = map[string]stepFunc{
 	"swap":      (*bankRun).swap,
 	"job":       (*bankRun).callJob,
 	"other":     (*bankRun).payAnotherWay,
+	"unsure":    (*bankRun).payUnsurely,
 	"branches":  (*bankRun).chargeInBranches,
 	"payouts":   (*bankRun).spawnPayouts,
 	"spawn":     (*bankRun).spawnAndWait,
@@ -224,6 +226,46 @@ func (run *bankRun) payAnotherWay(ctx workflow.Ctx, x step, item string) (failed
 	*ways++
 	b.mu.Unlock()
 	return run.chargeAs(ctx, "counter", x, item+" counter", byDo), nil
+}
+
+// payUnsurely makes a charge and gives it back when nobody can say whether it was made:
+// its reply was lost, or it was refused and an earlier attempt had made it. The slip
+// after it may be lost with nothing given back, so that a reset asks for the charge again.
+func (run *bankRun) payUnsurely(ctx workflow.Ctx, x step, item string) (failed, err error) {
+	b := run.b
+	effect, failed := b.pay(ctx, "unsure", item)
+	switch {
+	case failed == nil:
+		run.keep(ctx, x, b.owed("charge", item, effect), byDo)
+		return nil, b.slip(ctx)
+	case workflow.IsPermanent(failed):
+		return failed, nil
+	}
+	call, _ := workflow.LastCall(ctx)
+	if _, err := workflow.Do(workflow.Compensating(ctx, call), "unsure-back", b.refund(), orderPrefix+"charge "+item, b.refunds()); err != nil {
+		return nil, err
+	}
+	b.isBack(item)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.mayBe++
+	if strings.Contains(failed.Error(), "but an earlier attempt") {
+		b.refused++
+	}
+	return failed, nil
+}
+
+// slip is a step after a charge that only looks, and fails for good now and then.
+func (b *bank) slip(ctx workflow.Ctx) error {
+	_, err := workflow.Run(ctx, "slip-seen", func(context.Context) (bool, error) {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if b.chaos && b.unclear.IntN(3) == 0 {
+			return false, workflow.Permanent(errors.New("the slip is lost"))
+		}
+		return true, nil
+	}, workflow.ReadOnly())
+	return err
 }
 
 // swap gives a charge back, calls a child that does the same and ends done, and

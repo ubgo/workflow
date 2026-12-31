@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -41,7 +42,8 @@ const InteractSeedEnv = "WORKFLOWTEST_INTERACT_SEED"
 //     that stood;
 //   - a compensation that is done undid the effect it names, in the run and in
 //     every child: no refund is reported and never sent;
-//   - nothing is given back twice;
+//   - nothing is given back twice, also not by the undo of a run that gave back a charge
+//     whose outcome it did not know, and after such an undo nothing it could reach stands;
 //   - a flow that hears a permanent error of a charge in a Do, or of a child it calls, finds no charge of it
 //     standing at the bank, so it may pay another way;
 //   - what a refusal lists is all that stands, so nothing is charged twice by the
@@ -92,7 +94,11 @@ func InteractSuite(t *testing.T, h Harness) {
 		}
 	}
 	t.Logf("%d rounds: %v", rounds, totals)
-	for _, k := range interactStories {
+	stories := interactStories
+	if h.Undo != nil {
+		stories = append(slices.Clone(stories), "undone", "new order, undone")
+	}
+	for _, k := range stories {
 		if rounds > 1000 && totals[k] == 0 {
 			t.Errorf("no round had a %q, so nothing was proven about it", k)
 		}
@@ -107,7 +113,7 @@ var interactStories = []string{
 	"timed out call", "resets in a row", "refund by order", "spawned refund",
 	"charge closed after the work", "refund closed after the work", "job closed after the work",
 	"paid another way", "given back and paid another way", "believed a no",
-	"charge of a later generation",
+	"charge of a later generation", "unclear charge given back", "given back after a no to an older charge",
 	"key forgotten", "refused after done", "left with another input",
 }
 
@@ -201,6 +207,9 @@ func newStory(t *testing.T, h Harness, seed uint64) *story {
 	if n := seed % 11; n > 2 && n < 9 { // and these too: payAnotherWay
 		s.bank.paying = rand.New(rand.NewPCG(seed, 6))
 	}
+	if seed%13 < 8 { // a step more: payUnsurely
+		s.bank.unclear = rand.New(rand.NewPCG(seed, 7))
+	}
 	if s.r.IntN(2) == 0 {
 		s.vault = newVault(rand.New(rand.NewPCG(seed, 3)))
 	}
@@ -219,6 +228,9 @@ func (s *story) program() program {
 	}
 	if s.bank.paying != nil {
 		p.steps = append([]step{{"other", "o"}}, p.steps...)
+	}
+	if s.bank.unclear != nil {
+		p.steps = append([]step{{"unsure", "u"}}, p.steps...)
 	}
 	return p
 }
@@ -272,6 +284,7 @@ func (s *story) run() {
 		switch {
 		case v.Status == journal.RunDone:
 			s.finished(v)
+			s.undoRun(v)
 			return
 		case v.Status.Stopped():
 			s.recover(v)

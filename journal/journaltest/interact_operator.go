@@ -109,6 +109,9 @@ func (s *story) newOrder() {
 	if s.why.Run != journal.RunID(s.name) {
 		s.die("the refusal is about run %s, not %s", s.why.Run, s.name)
 	}
+	if s.undoRun(s.view(s.name)) {
+		how = "undone"
+	}
 	s.bank.mu.Lock()
 	for _, e := range s.why.Effects {
 		if e.Key == "" {
@@ -119,6 +122,8 @@ func (s *story) newOrder() {
 			case e.State == journal.EffectGivenBack && !s.bank.undone[id]:
 				s.die("the list says %s, and the bank says that %s stands", e, id)
 			case s.bank.undone[id]:
+			case how == "undone" && e.State == journal.EffectStands && s.bank.stands(id) && s.bank.isPlainDo(id):
+				s.die("the run was undone, and %s of the list stands: %s", id, e)
 			case how == "settled":
 				s.bank.undone[id] = true
 			default:
@@ -132,6 +137,45 @@ func (s *story) newOrder() {
 	s.name = fmt.Sprintf("r%d", len(s.given)+1)
 	s.sent, s.resets = 0, 0
 	s.dropped, s.why = false, nil
+}
+
+// undoRun gives back what a stopped run did, as package undo does, and reports whether it
+// did: undo refuses where nobody knows what happened. A charge that it undoes though the
+// run gave it back itself is given back twice.
+func (s *story) undoRun(v journal.View) bool {
+	s.Helper()
+	if s.h.Undo == nil || s.bank.unclear == nil {
+		return false
+	}
+	st := s.store
+	if s.vault != nil {
+		st = journal.WithCodec(st, s.vault)
+	}
+	refused, err := s.h.Undo(context.Background(), st, v.Run, func(action, effect string) error {
+		s.bank.mu.Lock()
+		defer s.bank.mu.Unlock()
+		if action != "charge" {
+			return nil
+		}
+		if s.bank.undone[effect] {
+			s.bank.twice = effect + ", " + s.bank.effects[effect] + ", by the undo of " + string(v.Run)
+		}
+		s.bank.undone[effect] = true
+		s.bank.did = append(s.bank.did, "undone: "+effect)
+		return nil
+	})
+	switch {
+	case refused:
+		s.note("undo refused", err.Error())
+		return false
+	case err != nil && !errors.Is(err, errKeyService):
+		s.die("undo of %s: %v", v.Run, err)
+	case err != nil:
+		return false
+	}
+	s.note("undone", string(v.Run))
+	s.check()
+	return true
 }
 
 // at are the effects at the bank of one line of a refusal's list: those of the

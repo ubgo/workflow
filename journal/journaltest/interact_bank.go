@@ -44,6 +44,9 @@ type bank struct {
 	said      int            // times it answered that a refund was made already
 	flaky     bool           // it is worse than chaos: one call in three gets nothing done, and the printer is out of paper for the first card
 	hasty     bool           // refunds are tried once
+	unclear   *rand.Rand     // nil: no program has the step "unsure"; its draws say when the slip after it is lost
+	mayBe     int            // refunds of a charge that got no plain answer
+	refused   int            // those of them whose charge was refused, and an older attempt had made it
 	byOrder   int            // refunds that named the order
 	twice     string         // an effect that a second refund gave back once more
 	broken    string
@@ -76,6 +79,17 @@ func (b *bank) standing(key string) (ids []string) {
 		}
 	}
 	return ids
+}
+
+// isPlainDo reports whether an effect is a charge of a Do whose key the bank never forgot,
+// so what the run saved of the call names all that was done for it (the bank is locked).
+func (b *bank) isPlainDo(id string) bool {
+	for _, ids := range b.made {
+		if slices.Contains(ids, id) {
+			return strings.HasPrefix(b.effects[id], "charge ") && !slices.ContainsFunc(ids, func(o string) bool { return b.writeOff[o] })
+		}
+	}
+	return false
 }
 
 type bankAction struct {
@@ -191,6 +205,9 @@ func (b *bank) work(name, key, in string) string {
 		}
 		in = b.meant(in)
 		for _, e := range strings.Split(in, "+") {
+			if e == "" { // the order was never charged: nothing to give back
+				continue
+			}
 			// The first generation of again goes on over a refund nobody knows about,
 			// and whoever undoes it undoes that too.
 			if b.undone[e] && !strings.HasSuffix(b.effects[e], " first") {

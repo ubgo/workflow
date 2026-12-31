@@ -23,6 +23,11 @@ type Harness struct {
 	// Reopen returns a second store over the same data, as another process
 	// would open it after this one died. Nil for a store that forgets.
 	Reopen func(t *testing.T, s journal.InlineStore) journal.InlineStore
+	// Undo, when set, gives back all that a stopped run did, as package undo does:
+	// this package may not import it. back is the undo of each action a story may
+	// have used, by its name; an error of notCovered means that nothing was undone.
+	// InteractSuite then ends orders with it.
+	Undo func(ctx context.Context, s journal.InlineStore, run journal.RunID, back func(action, effect string) error) (notCovered bool, err error)
 	// Hosted, when set, is how FlowSuite runs its flows on a host with workers.
 	// New is not used then, and no other suite takes such a Harness.
 	Hosted *Hosted
