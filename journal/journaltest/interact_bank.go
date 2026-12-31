@@ -168,8 +168,18 @@ func (a bankAction) Run(ctx context.Context, in string) (string, error) {
 	case luck >= 80:
 		return "", workflow.Snooze(time.Second)
 	}
+	id := b.work(a.name, key, in)
+	b.answers[key], b.acted[req] = id, true
+	if luck >= 74 {
+		return "", errors.New("the reply was lost")
+	}
+	return id, nil
+}
+
+// work does what an action asks for under the key, and names it (b.mu held).
+func (b *bank) work(name, key, in string) string {
 	id := fmt.Sprintf("e%d", len(b.effects)+len(b.undone)+1)
-	if a.name == "refund" {
+	if name == "refund" {
 		byOrder := strings.HasPrefix(in, orderPrefix)
 		if byOrder {
 			b.byOrder++
@@ -187,15 +197,11 @@ func (a bankAction) Run(ctx context.Context, in string) (string, error) {
 		for _, first := range b.standing(key) {
 			b.writeOff[first] = true
 		}
-		b.effects[id] = req
+		b.effects[id] = name + " " + in
 		b.made[key] = append(b.made[key], id)
 		delete(b.forgot, key)
 	}
-	b.answers[key], b.acted[req] = id, true
-	if luck >= 74 {
-		return "", errors.New("the reply was lost")
-	}
-	return id, nil
+	return id
 }
 
 // errClosed is the no of an action that asked its provider for nothing.
