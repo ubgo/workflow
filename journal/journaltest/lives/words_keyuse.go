@@ -56,6 +56,8 @@ type keyUse struct {
 	byNumber bool
 	plans    []keyPlan       // all there are
 	tries    map[int]keyPlan // by attempt: the tries still to come
+	turned   int             // the first attempt after the last new key
+	before   *doubt          // what was in doubt when a try failed and did not read its key
 }
 
 // useKey makes the order one call, whose first two attempts are a pair of all plans, given
@@ -101,10 +103,45 @@ func (u *keyUse) nextTry(m *wordLife, at place) keyTry {
 // keyUnread is why nobody but the action knows that a try did nothing.
 const keyUnread = "a try that failed and did not read its key"
 
+// fails notes that nobody but the action knows that this try did nothing.
+func (u *keyUse) fails(m *wordLife, path string) {
+	if d, ok := m.doubts[path]; !ok {
+		u.before = nil
+	} else if d.why != keyUnread {
+		u.before = &d
+	}
+	m.doubt(path, keyUnread)
+}
+
+// answered settles such a try: the answer came under the key that it had. What was in doubt
+// before it stays so, unless that request is the one that is answered now.
+func (u *keyUse) answered(m *wordLife, path, key string, err error) {
+	if m.doubts[path].why != keyUnread {
+		return
+	}
+	delete(m.doubts, path)
+	if u.before != nil && (err != nil || u.before.key != key) {
+		m.doubts[path] = *u.before
+	}
+}
+
+// turns notes a new key: no answer under it settles what a try before it did.
+func (u *keyUse) turns(m *wordLife, at place, path string) {
+	if m.changed != "a new key" || u.turned == at.attempt {
+		return
+	}
+	u.turned = at.attempt
+	if d := m.doubts[path]; d.why == keyUnread {
+		d.why += ", under the key before"
+		m.doubts[path] = d
+	}
+}
+
 // keyUseAct is the action of the step.
 func (m *wordLife) keyUseAct(at place, s wordStep) workflow.Action[string, string] {
 	path := at.at(s.id)
 	return bankAct{name: s.what, provider: provider{true, func(ctx context.Context, _ string) (string, error) {
+		m.keyUse.turns(m, at, path)
 		t := m.keyUse.nextTry(m, at)
 		c := charge{path: path, run: at.run, what: s.what, desk: s.id, gen: at.gen, try: at.attempt}
 		if t.reads {
@@ -125,18 +162,15 @@ func (m *wordLife) keyUseAct(at place, s wordStep) workflow.Action[string, strin
 			return "", errNo
 		case failsItself:
 			m.say("  %s %s: fails before it sent anything", s.what, path)
-			m.doubt(path, keyUnread)
+			m.keyUse.fails(m, path)
 			return "", errors.New("the settings did not load")
 		}
 		if at.gen == 1 {
 			m.next[at.attempt] = t.says
 		}
 		id, err := m.ask(c)
-		if t.reads && (err == nil || errors.Is(err, errNo)) && m.doubts[path].why == keyUnread {
-			delete(m.doubts, path) // the answer under the key settles it
-		}
-		for _, o := range m.charges { // under the number a new key asks for no other charge
-			o.replaced = o.replaced && !(m.keyUse.byNumber && o.path == path)
+		if t.reads && (err == nil || errors.Is(err, errNo)) {
+			m.keyUse.answered(m, path, c.askedAs(), err)
 		}
 		return id, err
 	}}}

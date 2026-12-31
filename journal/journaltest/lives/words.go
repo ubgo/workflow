@@ -492,7 +492,7 @@ func (m *wordLife) reset() {
 	req := journal.ResetRequest{From: calls[m.r.Intn(len(calls))]}
 	if first := m.top.steps[0].id + "#0"; m.isScripted && v.Attempt == 1 && slices.Contains(calls, first) {
 		req.From = first
-	} else if m.r.Intn(6) == 0 {
+	} else if m.r.Intn(6) == 0 && (m.keyUse == nil || !m.keyUse.byNumber) { // a new key changes nothing for an action that sends a number
 		req.NextKey = []string{req.From}
 	}
 	if m.isSpawn(v, req.From) {
