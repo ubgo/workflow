@@ -575,8 +575,7 @@ func parentContinues(t *testing.T, h host, name string) {
 	})
 	defer h.watch(nil)
 	beside := false
-	var fl flow
-	fl = define(name, func(ctx workflow.Ctx, _ string) (string, error) {
+	fl := define(name, func(ctx workflow.Ctx, _ string) (string, error) {
 		passes++
 		b := workflow.Go(ctx, func(ctx workflow.Ctx) (string, error) {
 			return workflow.Run(ctx, "flaky", func(context.Context) (string, error) {

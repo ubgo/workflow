@@ -138,6 +138,12 @@ func TestACleanStopFinishesTheCall(t *testing.T) {
 	stop()
 	stopLater()
 	<-idle // a worker with nothing to do, stopped after it, has made the whole of its stop
+	for range 3 { // and so have three more, from their start on
+		_, free := worker(t, memory.New(), quick)
+		over, cancel := context.WithCancel(t.Context())
+		cancel()
+		_ = serve(over, free)
+	}
 	select {
 	case err := <-ended:
 		t.Fatal("it did not wait for the call:", err)
