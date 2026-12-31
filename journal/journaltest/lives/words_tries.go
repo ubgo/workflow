@@ -149,7 +149,9 @@ func (m *wordLife) tryJob(seed int64) {
 	job.name = "flow-" + s.id
 	s.what, s.kid, s.backBy, s.goesOn = stepChild, job, "", false
 	m.top.steps, m.top.job, m.top.end = m.top.steps[:1], false, "no"
-	if seed < orders { // in later ones a job that ends well is followed by another generation
+	// In every other one a job that ends well is followed by another generation. The next round
+	// through the orders swaps the two.
+	if (seed+seed/orders)%2 == 0 {
 		m.top.next = nil
 	}
 }
