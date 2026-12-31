@@ -3,10 +3,13 @@ package sqlstore
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
 	"time"
+
+	"github.com/ubgo/workflow/engine/backend"
 )
 
 // silentFor is how long a write transaction on Postgres may stand open with no
@@ -82,20 +85,51 @@ func (x *sqlTx) allow(size int) error {
 	return nil
 }
 
-// tooSlow is the error of a big statement that failed after took, with its size and
-// that time. One that took longer than a small write may be silent is logged too:
-// its worker may have lost the run by then, and nobody else would hear why.
-func (x *sqlTx) tooSlow(size int, took time.Duration, err error) error {
+// bigWriteError is that a big statement failed after took.
+type bigWriteError struct {
+	size int
+	took time.Duration
+	err  error
+}
+
+func (e *bigWriteError) Error() string {
+	return fmt.Sprintf("a write of %.1f MiB failed after %v: %v", float64(e.size)/mib, e.took, e.err)
+}
+
+func (e *bigWriteError) Unwrap() error { return e.err }
+
+// failed is the error of a statement of size bytes that failed after took: one of a
+// big statement names both.
+func failed(size int, took time.Duration, err error) error {
 	if size < bigWrite {
 		return err
 	}
-	took = took.Round(time.Millisecond)
-	if took >= silentFor {
-		x.s.log.LogAttrs(x.ctx, slog.LevelWarn, "sqlstore: a big write did not reach the database in its time: "+
-			"give the engine a longer Lease, or save a reference in place of the value",
-			slog.Int("bytes", size), slog.Duration("took", took), slog.Any("error", err))
+	return &bigWriteError{size, took.Round(time.Millisecond), err}
+}
+
+// answersWithin bounds the question whether the database still answers.
+const answersWithin = 2 * time.Second
+
+// judgeSlow marks the error of a transaction with backend.ErrTooSlow, and logs it, when
+// a big statement used up its time though the database answers on another connection.
+// Without an answer it is an outage, and says nothing about the size. The transaction
+// is over, so its connection is free.
+func (s *Store) judgeSlow(ctx context.Context, err error) error {
+	var big *bigWriteError
+	if !errors.As(err, &big) || errors.Is(ctx.Err(), context.Canceled) ||
+		big.took < silentFor && !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return err
 	}
-	return fmt.Errorf("a write of %.1f MiB failed after %v: %w", float64(size)/mib, took, err)
+	ask, cancel := context.WithTimeout(context.WithoutCancel(ctx), answersWithin)
+	defer cancel()
+	var one int
+	if s.db.QueryRowContext(ask, "SELECT 1").Scan(&one) != nil {
+		return err
+	}
+	s.log.LogAttrs(ctx, slog.LevelWarn, "sqlstore: a big write did not reach the database in its time: "+
+		"give the engine a longer Lease, or save a reference in place of the value",
+		slog.Int("bytes", big.size), slog.Duration("took", big.took), slog.Any("error", big.err))
+	return fmt.Errorf("%w: %w", backend.ErrTooSlow, err)
 }
 
 // sizeOf is about how many bytes the arguments of a statement take.

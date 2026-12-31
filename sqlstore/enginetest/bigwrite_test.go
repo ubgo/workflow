@@ -3,6 +3,7 @@ package enginetest_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -95,23 +96,36 @@ func TestABigWriteOnASlowLineIsSaved(t *testing.T) {
 	}
 }
 
-// A big write that does not get through in the time it has says how big it was.
+// A big write that does not get through in the time it has says how big it was, and
+// that it was too big for its time. In an outage it does not say the second: the size is
+// not the reason then, and the engine must not give the run up for it.
 func TestABigWriteThatIsTooSlowNamesItsSize(t *testing.T) {
 	enginetest.PostgresOnly(t)
-	for _, w := range bigWrites {
-		t.Run(w.name, func(t *testing.T) {
-			t.Parallel()
-			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-			defer cancel()
-			p, be, c := claimedThrough(t, ctx)
-			_, goOn := p.stopAfter(2 << 20)
-			defer goOn()
-			short, stop := context.WithTimeout(ctx, 3*time.Second)
-			defer stop()
-			err := w.do(short, be, c)
-			if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "a write of ") || !strings.Contains(err.Error(), "MiB failed after") {
-				t.Errorf("got %v, want the end of its time with the size of the write", err)
-			}
-		})
+	for _, outage := range []bool{false, true} {
+		for _, w := range bigWrites {
+			t.Run(fmt.Sprintf("%s, outage %v", w.name, outage), func(t *testing.T) {
+				t.Parallel()
+				ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+				defer cancel()
+				p, be, c := claimedThrough(t, ctx)
+				stopped, goOn := p.stopAfter(2 << 20)
+				defer goOn()
+				short, stop := context.WithTimeout(ctx, 3*time.Second)
+				defer stop()
+				done := make(chan error, 1)
+				go func() { done <- w.do(short, be, c) }()
+				arrives(t, ctx, stopped, "the line to stall")
+				if outage {
+					p.set(linkSilent)
+				}
+				err := <-done
+				if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "MiB failed after") {
+					t.Errorf("got %v, want the end of its time with the size of the write", err)
+				}
+				if errors.Is(err, backend.ErrTooSlow) == outage {
+					t.Errorf("got %v: ErrTooSlow is for a write that was too big, never for an outage", err)
+				}
+			})
+		}
 	}
 }

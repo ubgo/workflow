@@ -151,6 +151,7 @@ func (s *Store) again(ctx context.Context, l lane, may func(error) bool, fn func
 			}
 			return fn(x)
 		})
+		err = s.judgeSlow(ctx, err)
 		var re *relockError
 		if errors.As(err, &re) {
 			trees = append(slices.Clone(try.locks.trees), re.ids...)

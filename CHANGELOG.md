@@ -21,6 +21,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `admin`: a call says in words what its status leaves out, such as "may have happened twice": `Call.Doubt`, and `doubt` in the JSON.
 - `workflowvet` advises on a `Go` branch whose `Future` is thrown away: its error is lost, and the run ends done.
 - `engine/backend`: `UpTo` is the rule for a count of 0 or below: a method that reads or changes up to n things then does nothing. `memory` and `sqlstore` call it, and `engine/backendtest` has cases for it.
+- `engine/backend`: `ErrTooSlow` is in the error of a write that was too big for the time it had while the database answered others. `sqlstore` returns it for a write of 1 MiB or more, never in an outage.
 
 ### Changed
 

@@ -22,7 +22,7 @@ func (x *sqlTx) exec(q string, args ...any) (int64, error) {
 	begun := time.Now()
 	res, err := x.tx.ExecContext(x.ctx, x.s.sql(q), args...)
 	if err != nil {
-		return 0, x.tooSlow(size, time.Since(begun), err)
+		return 0, failed(size, time.Since(begun), err)
 	}
 	return res.RowsAffected()
 }
