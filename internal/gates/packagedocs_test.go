@@ -21,7 +21,7 @@ type docs struct {
 // docsOpen lists the packages that are not there yet. A line only shrinks, and
 // goes when it is empty; a new package is never put in.
 var docsOpen = map[string]docs{
-	".":                            {noExample: true, unsaid: 50, history: 37},
+	".":                            {noExample: true, unsaid: 49, history: 37},
 	"admin":                        {noExample: true, unsaid: 174, history: 6},
 	"bench":                        {history: 5},
 	"cli":                          {noExample: true, unsaid: 4},
@@ -37,8 +37,7 @@ var docsOpen = map[string]docs{
 	"engine/versions":              {noExample: true},
 	"examples/internal/hosts":      {history: 3},
 	"examples/reference":           {history: 5},
-	"filestore":                    {noFile: true, noExample: true, unsaid: 2, history: 2},
-	"internal/contracttest":        {history: 27},
+	"filestore":                    {noExample: true, unsaid: 2},
 	"internal/gates":               {history: 1},
 	"journal":                      {noExample: true, unsaid: 298, history: 19},
 	"lib/guard":                    {noFile: true, noExample: true},
@@ -51,13 +50,13 @@ var docsOpen = map[string]docs{
 	"recorder/sqlrecorder/sqltest": {history: 41},
 	"sentry":                       {noExample: true, unsaid: 7},
 	"sqlstore":                     {noExample: true, unsaid: 2, history: 53},
-	"sqlstore/enginetest":          {history: 102},
+	"sqlstore/enginetest":          {history: 101},
 	"sqlstore/outbox":              {noExample: true, unsaid: 5},
 	"sqlstore/pgnotify":            {noFile: true, noExample: true},
 	"sqlstore/pgxtx":               {noFile: true, noExample: true, unsaid: 2},
 	"undo":                         {noFile: true, unsaid: 5, history: 6},
 	"update":                       {noFile: true, noExample: true, unsaid: 2},
-	"workflowtest":                 {noExample: true, unsaid: 12, history: 5},
+	"workflowtest":                 {noExample: true, unsaid: 6},
 	"workflowvet":                  {noExample: true, unsaid: 3},
 }
 
