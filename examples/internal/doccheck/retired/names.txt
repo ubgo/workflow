@@ -1680,7 +1680,6 @@ recorder.Cursor
 recorder.DefaultWriteTimeout
 recorder.Finish
 recorder.Pruner
-recorder.WithClock
 recorder.WithWriteTimeout
 redis.BucketStore
 redis.Client
