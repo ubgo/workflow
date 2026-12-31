@@ -262,6 +262,7 @@ func (m *wordLife) whereIs(ctx workflow.Ctx, path string) place {
 	if path == "" { // what the run says of itself is about this pass
 		clear(m.saidNo)
 	}
+	m.began = path
 	return place{v.Run, path, v.Attempt, v.Generation}
 }
 

@@ -2,6 +2,7 @@ package lives
 
 import (
 	"errors"
+	"strings"
 
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/undo"
@@ -36,11 +37,21 @@ func (m *wordLife) runUndo(opts ...undo.Option) (undo.Result, error) {
 	return res, err
 }
 
-// finishUndo undoes the order for good: who died is started again.
+// finishUndo undoes the order for good: who died is started again. A process may have died
+// after it saved that the bank gave no answer, and before the undo run ended: the next undo
+// ends that run with the saved error, and the one after it asks the bank again.
 func (m *wordLife) finishUndo(opts ...undo.Option) (undo.Result, error) {
+	old := 0
 	for {
 		res, err := m.runUndo(opts...)
-		if err == nil || !m.undos || !errors.Is(err, errDied) && !errors.Is(err, journal.ErrLeaseLost) {
+		if err == nil || !m.undos {
+			return res, err
+		}
+		isOld := strings.Contains(err.Error(), errLost.Error()) && old < len(m.charges) // the bank answers all by now
+		if isOld {
+			old++
+		}
+		if !isOld && !errors.Is(err, errDied) && !errors.Is(err, journal.ErrLeaseLost) {
 			return res, err
 		}
 		m.say("undo is cut off: %v", err)

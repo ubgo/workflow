@@ -111,6 +111,7 @@ type wordLife struct {
 	items      itemScript                                       // what the seed names of a Spawn
 	isScripted bool                                             // the seed names what the first attempts come to
 	late       *lateFacts                                       // when the children of the first attempt go on, when the seed names it
+	began      string                                           // the path of the body that began last
 	atWork     *flight                                          // the refund that was asked for last
 	undoReset  bool                                             // an operator started an undo run again
 	parks      bool                                             // each parked child goes on when chance has it
@@ -212,7 +213,7 @@ func (m *wordLife) play(more ...workflow.InlineOption) error {
 			}
 		}
 		m.process, _ = st.(*dyingStore)
-		m.last = ""
+		m.last, m.began = "", ""
 		opts := []workflow.InlineOption{workflow.Store(st), workflow.Clock(m.over), workflow.RunIDOf(m.id), workflow.Answers(m.ready)}
 		_, err = workflow.RunInline(bg, m.flow(m.top, ""), "", append(more, opts...)...)
 		if errors.Is(err, workflow.ErrWaiting) && m.passTime() {
@@ -230,6 +231,9 @@ func (m *wordLife) play(more ...workflow.InlineOption) error {
 		m.count["a process died"]++
 		for _, c := range m.standing(m.last) { // the answer may have died with it
 			c.told = false
+		}
+		if m.began != m.last { // so may the body that began last
+			m.doubt(m.began, "a process that died")
 		}
 		m.doubt(m.last, "a process that died") // nobody asked: a body may have done something all the same
 		m.st.Forget()
