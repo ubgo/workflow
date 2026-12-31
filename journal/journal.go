@@ -2,6 +2,7 @@ package journal
 
 import (
 	"context"
+	"strconv"
 	"time"
 )
 
@@ -55,6 +56,15 @@ type Snapshot struct {
 // Lease is the right to write a run's journal. Its token changes every time
 // the run is taken.
 type Lease struct{ Token string }
+
+// After reports whether l was given after o, two leases of one run: the token
+// counts up each time the run is taken. Any lease a store gave is after the
+// empty one, and none is after itself.
+func (l Lease) After(o Lease) bool {
+	mine, _ := strconv.ParseInt(l.Token, 10, 64)
+	other, _ := strconv.ParseInt(o.Token, 10, 64)
+	return mine > other
+}
 
 // The reset points that name no call.
 const (

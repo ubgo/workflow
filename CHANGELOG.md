@@ -17,6 +17,11 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `sqlstore`: a job of a plain flow takes about 15 statements in its transactions in place of 26. No table changes.
 - `StartOrigin` returns the public type `Origin`. It returned a type of an internal package. Its methods `FromLibrary` and `Dry` are the same.
 - `Go`, `Sleep` and `ContinueAsNew` take no options any more: `GoOption`, `SleepOption` and `ContinueOption` had no member and are gone. No call changes.
+- `journal`: `Lease.After` says which of two leases of a run was given later.
+
+### Changed
+
+- `filestore.Store` has the methods of `journal.InlineStore`, `Close` and `Runs`, and no more. `Create`, `Cancel`, `Resume` and `Forget` came with a store it wraps and went past the lock file of a run. To cancel a run, take it with `Begin` as an operator and end it with `Settle`.
 - A `Start` that fails with `ErrKeyConflict` returns the handle of the run that has the key, as it does with `ErrExists`.
 - A `Start` with `WithSignal` whose key's run ends before the signal reaches it starts a new run with the signal, unless the key is kept. It returned `ErrRunEnded`.
 - The log line about unserved runs counts the runs that the metric `workflow.runs.unserved` counts: failed and changed runs are left out.

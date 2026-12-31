@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 
 	"github.com/ubgo/workflow/journal"
 )
@@ -60,17 +59,10 @@ func (t *table) began(id journal.RunID, lease journal.Lease) {
 		return
 	}
 	h.begins--
-	if later(lease, h.lease) { // two Begins may come back in the other order
+	if lease.After(h.lease) { // two Begins may come back in the other order
 		h.lease = lease
 	}
 	t.drop(id, h)
-}
-
-// later reports whether a was given after b: leases count up.
-func later(a, b journal.Lease) bool {
-	x, _ := strconv.ParseInt(a.Token, 10, 64)
-	y, _ := strconv.ParseInt(b.Token, 10, 64)
-	return x > y
 }
 
 // free ends a lease. A stale one frees nothing: somebody here took the run

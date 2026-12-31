@@ -14,8 +14,8 @@ import (
 // Store is a folder of runs. It implements journal.InlineStore, and is safe
 // for concurrent use by several processes.
 type Store struct {
-	*journal.Store
-	t *table
+	inner *journal.Store // the rules of a journal; what of it goes past a run's lock file stays in here
+	t     *table
 }
 
 var _ journal.InlineStore = (*Store)(nil)
@@ -27,7 +27,7 @@ var Features = journal.Features{journal.Durable, journal.RunHistory}
 // Dir returns the store in a folder, which is made at the first write.
 func Dir(dir string) *Store {
 	t := &table{dir: dir, held: map[journal.RunID]*hold{}, cache: map[journal.RunID]*cached{}, rename: os.Rename}
-	return &Store{Store: journal.NewStore(t, journal.StoreOptions{Exclusive: true}), t: t}
+	return &Store{inner: journal.NewStore(t, journal.StoreOptions{Exclusive: true}), t: t}
 }
 
 // Begin takes the run's lock file and then the run. A run another process
@@ -47,7 +47,7 @@ func (s *Store) Begin(ctx context.Context, req journal.BeginRequest) (journal.Be
 			s.t.began(req.Run, journal.Lease{})
 		}
 	}()
-	b, err := s.Store.Begin(ctx, req)
+	b, err := s.inner.Begin(ctx, req)
 	returned = true
 	if err != nil { // a lease the failed write handed out was never saved: nothing will settle it
 		s.t.began(req.Run, journal.Lease{})
@@ -61,16 +61,42 @@ func (s *Store) Begin(ctx context.Context, req journal.BeginRequest) (journal.Be
 // lease keeps a late write of this pass out whoever takes the run next.
 func (s *Store) Settle(ctx context.Context, lease journal.Lease, set journal.Settlement) ([]journal.Change, error) {
 	defer s.t.free(set.Run, lease)
-	return s.Store.Settle(ctx, lease, set)
+	return s.inner.Settle(ctx, lease, set)
 }
 
 // Reset starts the run's next attempt and gives the run back.
 func (s *Store) Reset(ctx context.Context, run journal.RunID, lease journal.Lease, req journal.ResetRequest) ([]journal.Change, error) {
-	changes, err := s.Store.Reset(ctx, run, lease, req)
+	changes, err := s.inner.Reset(ctx, run, lease, req)
 	if err == nil {
 		s.t.free(run, lease)
 	}
 	return changes, err
+}
+
+// Snapshot implements journal.Journal.
+func (s *Store) Snapshot(ctx context.Context, run journal.RunID) (journal.Snapshot, error) {
+	return s.inner.Snapshot(ctx, run)
+}
+
+// Put implements journal.Journal.
+func (s *Store) Put(ctx context.Context, run journal.RunID, lease journal.Lease, recs ...journal.Record) error {
+	return s.inner.Put(ctx, run, lease, recs...)
+}
+
+// Deliver implements journal.Journal. It takes no lock file: any process may
+// send a signal to a run another one holds.
+func (s *Store) Deliver(ctx context.Context, run journal.RunID, sig journal.Record) ([]journal.Change, error) {
+	return s.inner.Deliver(ctx, run, sig)
+}
+
+// Input implements journal.Journal.
+func (s *Store) Input(ctx context.Context, run journal.RunID, key string) ([]byte, error) {
+	return s.inner.Input(ctx, run, key)
+}
+
+// View implements journal.InlineStore.
+func (s *Store) View(ctx context.Context, run journal.RunID) (journal.View, error) {
+	return s.inner.View(ctx, run)
 }
 
 // Close gives back every run this store still holds, as the end of the process
@@ -84,7 +110,7 @@ func (s *Store) Close() error {
 		errs = append(errs, h.file.Close())
 		delete(s.t.held, id)
 	}
-	s.Store.Forget()
+	s.inner.Forget()
 	return errors.Join(errs...)
 }
 
