@@ -112,26 +112,25 @@ func TestAPlanTellsFirstOfAChildThatStillRuns(t *testing.T) {
 	}
 }
 
-// A child gave the charge back, first for code that had forgotten the link and then, after
-// a reset, with it. It is one child and one refund, so no note says that attempt 1 left it
-// behind and that what it did stands.
+// A child gave the charge back, first for code that had forgotten the link and then, in
+// attempt 2, with it. It is one child and one refund. Attempt 3 asked another child, so
+// nothing else of the plan looks at the first one: no note may say that it was left behind
+// and that what it did stands. Without the link in attempt 2 it is work like any other.
 func TestAPlanDoesNotSayThatARefundWasLeftBehind(t *testing.T) {
-	back := func(n int, more ...func(*Record)) Record {
-		return rec(2, "back#0", StatusDone, append([]func(*Record){kind(KindCall), request("i/back"), attempt(n)}, more...)...)
+	back := func(n int, asks, link string) Record {
+		return rec(int64(n+1), "back#0", StatusDone, kind(KindCall), request(asks), attempt(n), undoes(link))
 	}
-	for says, link := range map[bool]string{false: "charge#0", true: ""} {
-		v := view(rec(1, "charge#0", StatusDone, keyed), back(2, undoes(link)), rec(3, "mail#0", StatusFailed, keyed, attempt(2)))
-		v.Attempt = 2
-		v.Children = []ChildLink{{Run: "r_back", Record: "back#0", Identity: "i/back"}}
-		was := older(1, back(1))
-		was.Children = v.Children
-		v.Past = []Stretch{was}
-		if says { // the second time with another input, so by another child
-			v.Children = nil
-		}
-		p, err := PlanReset(v, ResetRequest{From: "mail#0"}, reader(map[RunID]View{
-			"r_back": {Run: "r_back", Key: "i/back", Status: RunDone, Generation: 1, Attempt: 1, Records: []Record{does("refund#0", "b/refund", keyed)}},
-		}))
+	first := []ChildLink{{Run: "r_back", Record: "back#0", Identity: "i/back"}}
+	refund := View{Status: RunDone, Generation: 1, Attempt: 1, Records: []Record{does("refund#0", "b/refund", keyed)}}
+	for link, says := range map[string]bool{"charge#0": false, "": true} {
+		v := view(rec(1, "charge#0", StatusDone, keyed), back(3, "i/back-other", "charge#0"), rec(5, "mail#0", StatusFailed, keyed, attempt(3)))
+		v.Attempt, v.Children = 3, []ChildLink{{Run: "r_other", Record: "back#0", Identity: "i/back-other"}}
+		one, two := older(1, back(1, "i/back", "")), older(2, back(2, "i/back", link))
+		one.Children, two.Children = first, first
+		v.Past = []Stretch{one, two}
+		was, other := refund, refund
+		was.Run, was.Key, other.Run, other.Key = "r_back", "i/back", "r_other", "i/back-other"
+		p, err := PlanReset(v, ResetRequest{From: "mail#0"}, reader(map[RunID]View{"r_back": was, "r_other": other}))
 		if err != nil {
 			t.Fatal(err)
 		}
