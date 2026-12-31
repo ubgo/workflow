@@ -287,6 +287,10 @@ func (v View) notesOnNoKey(at string) (notes []string) {
 			told[g.placeOf(r.Key)] = r.Status == StatusDone
 			note("%s %s, and is made again with no key a provider could match", key, how)
 		}
+		text, _ := v.besideFailed(g, 0, func(string) (bool, error) { return true, nil }) // the notes on its own children say what stands of them
+		if text != "" {
+			note("%s", strings.Replace(text, "the body", "the body"+of, 1))
+		}
 		for _, r := range v.childCalls(g) { // also those that only an older attempt came to: visit looks into their children
 			_, mine := g.has(r.Key)
 			if of := v.stretchWith(g, r); !mine && r.hasInputKey() && (g.Generation > 1 || of.hasAnswerBefore(r)) {

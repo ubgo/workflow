@@ -25,7 +25,9 @@ type ResetPlan struct {
 	// Notes are what else an operator should know: the effects inside the
 	// children that start again that are sent again with nothing to dedupe
 	// them, and those that get a new key. A call that was refused under a key
-	// that did its work in an older attempt keeps the key, and a note says so.
+	// that did its work in an older attempt keeps the key, and a note says so. When the
+	// body went on after a call that failed, a note names what it did then: if that call
+	// works this time, the body may never come to it, and it stands beside the call.
 	Notes []string
 	// Unknown are the effects of older attempts whose outcome nobody knows and
 	// that no later attempt asked for again under the same key, "charge#0 of
@@ -249,6 +251,10 @@ func (p *planner) run(out *ResetPlan) (resetSteps, error) {
 	}
 	left, err := p.notesOnLeft()
 	if out.Notes = append(out.Notes, left...); err != nil {
+		return steps, err
+	}
+	beside, err := p.notesOnBeside()
+	if out.Notes = append(out.Notes, beside...); err != nil {
 		return steps, err
 	}
 	out.Notes = slices.Concat(out.Notes, p.notesOnDone(), p.notesOnEarlier(),
