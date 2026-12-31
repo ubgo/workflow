@@ -42,12 +42,13 @@ func library() *Library {
 }
 
 func TestCheck(t *testing.T) {
-	lib := library()
+	lib, shop := library(), &Shop{}
 	ids := []PhotoID{{"summer", "p1"}, {"summer", "p2"}}
 	for _, err := range []error{
 		errOf(workflowtest.Check(t, ResizeAlbum(Resize(lib)), Album{ID: "summer", Photos: []string{"p1", "p2", "p3"}})),
 		errOf(workflowtest.Check(t, Cover(lib), "summer")),
 		errOf(workflowtest.Check(t, Card(Resize(lib)), ids[0])),
+		errOf(workflowtest.Check(t, Order(shop, Parcel(shop)), "Undredal", workflowtest.With(workflow.WithErrors(codes)))),
 		errOf(workflowtest.Check(t, Preview(Resize(lib)), ids)),
 		errOf(workflowtest.Check(t, Poster, ids[0], workflowtest.Answers(Printed, "9"))),
 	} {

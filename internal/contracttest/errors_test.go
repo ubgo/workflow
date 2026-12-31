@@ -94,8 +94,8 @@ func TestCallErrorIsTheSameOnEveryPass(t *testing.T) {
 		seen[0] != "a#0: charge: card declined|true true|b#0: call: quota: 3 left true false|c#0: unregistered false|true" {
 		t.Fatalf("%q", seen)
 	}
-	if !errors.Is(err, errDeclined) || !workflow.IsPermanent(err) {
-		t.Fatalf("the run's error lost its codes: %v", err)
+	if !errors.Is(err, errDeclined) || workflow.IsPermanent(err) || !strings.Contains(err.Error(), "not given back: b#0 (nobody knows whether it was done)") {
+		t.Fatalf("the run's error lost its codes, or speaks for b and c too: %v", err)
 	}
 	// Another host's table reads the code as plain text, never as its own.
 	other := workflow.NewErrorCodes().MustRegister("ship/declined", errors.New("shipping declined"))

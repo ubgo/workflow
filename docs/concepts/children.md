@@ -210,6 +210,80 @@ no card: load#0: photo p3 has no file
 
 When the child fails, `Call` returns an error. `errors.As` finds the child's [`RunError`](https://pkg.go.dev/github.com/ubgo/workflow#RunError) in it, with the child's status and its own error. A `Call` takes no `Retry`: the calls inside the child have their own.
 
+### A child that did part of its work
+
+A refusal speaks for one call. The run that made it may have done other work before. Parcel charges the customer, and then no courier goes to the town:
+
+<!-- snippet: examples/children/main.go#parcel -->
+```go
+// Parcel is paid first and sent then.
+func Parcel(s *Shop) workflow.Flow[string, string] {
+	return workflow.Define("parcel.send", func(ctx workflow.Ctx, town string) (string, error) {
+		if _, err := workflow.Run(ctx, "charge", s.take("charge")); err != nil {
+			return "", err
+		}
+		return workflow.Run(ctx, "ship", func(context.Context) (string, error) {
+			if !s.Couriers[town] {
+				return "", workflow.Permanent(fmt.Errorf("%s: %w", town, ErrNoCourier))
+			}
+			return "on its way to " + town, nil
+		})
+	})
+}
+
+// Order lets the customer collect the parcel, and pay at the counter, when it cannot
+// be sent.
+func Order(s *Shop, parcel workflow.Flow[string, string]) workflow.Flow[string, string] {
+	return workflow.Define("order.place", func(ctx workflow.Ctx, town string) (string, error) {
+		sent, err := workflow.Call(ctx, "parcel", parcel, town)
+		switch {
+		case err == nil:
+			return sent, nil
+		case workflow.IsPermanent(err): // the child did nothing, or gave all of it back
+		case errors.Is(err, ErrNoCourier): // a clear no, but the child was paid: first the money
+			paid, _ := workflow.LastCall(ctx)
+			if _, rerr := workflow.Run(workflow.Compensating(ctx, paid), "refund", s.take("refund")); rerr != nil {
+				return "", errors.Join(err, rerr)
+			}
+		default: // nobody knows
+			return "", err
+		}
+		return "collect it at the counter: " + err.Error(), nil
+	})
+}
+```
+
+<!-- snippet: examples/children/main.go#order-run -->
+```go
+shop := &Shop{Couriers: map[string]bool{"Bergen": true}}
+for _, town := range []string{"Bergen", "Undredal"} {
+	out, err := workflow.RunInline(ctx, Order(shop, Parcel(shop)), town, workflow.WithErrors(codes))
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(w, out, shop.Till)
+}
+```
+
+<!-- snippet: examples/children/output.txt#order -->
+```text
+on its way to Bergen [charge]
+collect it at the counter: parcel#0: ship#0: Undredal: no courier goes there; not given back: charge#0 [charge charge refund]
+```
+
+[`IsPermanent`](https://pkg.go.dev/github.com/ubgo/workflow#IsPermanent) is true for the error of a child only when the child did nothing, or gave everything back. Here it is false, because the charge stands, and the text names it. The code of the error is then `partial` in place of `permanent`. The same holds for `Result` and for `RunInline`.
+
+Before you take another way, do two things. Find the child's own error with `errors.Is`, so you know that it was a clear no. Then give back what stands, or finish it. `Compensating` links the refund to the child, so a later reset knows of it, and the error of the parent does not name a charge that was given back. When the child gives its money back itself, the parent need not know, and `IsPermanent` is true.
+
+What counts as work that may stand:
+
+- A call that is done and was not given back, unless its action says `ReadOnly` or `NoEffect`.
+- A call that failed without a clear no, because nobody knows what it did.
+- A child that still runs, that was detached, or whose end nobody knows.
+- The work of an earlier generation, after `ContinueAsNew`, also when its history was deleted.
+
+In a group the text of [`ChildResult.Err`](https://pkg.go.dev/github.com/ubgo/workflow#ChildResult) says the same.
+
 ### A child that takes too long
 
 [`Timeout`](https://pkg.go.dev/github.com/ubgo/workflow#Timeout) on a `Call` ends the wait with `ErrTimeout` and cancels the child. Sometimes the child should go on: the poster is at the print shop, whether we wait or not. Add [`Detach`](https://pkg.go.dev/github.com/ubgo/workflow#Detach).
@@ -299,6 +373,7 @@ If a loop has hundreds of rounds, the run's own history grows with it. Use `Spaw
 
 ## Pitfalls
 
+- **Another way after a child's no.** The child may have charged before it was refused. Ask `IsPermanent`, and give back what stands, see [above](#a-child-that-did-part-of-its-work).
 - **Data in the child's input.** A name, a price or a caption may be corrected. Pass the id.
 - **A `Spawn` that nobody waits for.** When the parent ends, or goes on with `ContinueAsNew`, its children are cancelled. Wait for `Done`, or say `Detach`.
 - **A wait on `Ended` without `ReportEach`.** That signal never comes, so the wait is refused.

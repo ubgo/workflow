@@ -78,6 +78,8 @@ It speaks for the earlier tries of the call too, because they used the same key.
 
 The library never says `Permanent` for you. When an action did its work and its result cannot be saved, for example a number that is `NaN`, the call fails with [`ErrUnsaved`](https://pkg.go.dev/github.com/ubgo/workflow#pkg-variables) and `IsPermanent` is false: the money was taken.
 
+A no speaks for its own call, not for the whole run. When a run was refused after it did other work that stands, `IsPermanent` is false for the error that `Call`, `Result` or `RunInline` gives, and the text says what was not given back. [Children](children.md#a-child-that-did-part-of-its-work) shows what a parent does then.
+
 The difference matters when a person later repeats a failed `Do`. After a definite no the call gets a new `CallKey`, so the provider looks at it as a new request. After any other failure it keeps the old key, so work that was done is not done again. [Recovery](recovery.md) shows this.
 
 ## Decide on a failure

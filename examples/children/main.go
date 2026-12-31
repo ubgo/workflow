@@ -179,6 +179,61 @@ var Poster = workflow.Define("poster.order", func(ctx workflow.Ctx, p PhotoID) (
 
 // snippet:end
 
+// ErrNoCourier says that no courier goes to the address.
+var ErrNoCourier = errors.New("no courier goes there")
+
+// codes let ErrNoCourier be found in a saved error, on every pass and in the parent.
+var codes = workflow.NewErrorCodes().MustRegister("shop/no-courier", ErrNoCourier)
+
+// Shop takes the money and sends parcels.
+type Shop struct {
+	Couriers map[string]bool // the towns they go to
+	Till     []string        // what came in and went out
+}
+
+func (s *Shop) take(what string) func(context.Context) (bool, error) {
+	return func(context.Context) (bool, error) { s.Till = append(s.Till, what); return true, nil }
+}
+
+// snippet:parcel
+// Parcel is paid first and sent then.
+func Parcel(s *Shop) workflow.Flow[string, string] {
+	return workflow.Define("parcel.send", func(ctx workflow.Ctx, town string) (string, error) {
+		if _, err := workflow.Run(ctx, "charge", s.take("charge")); err != nil {
+			return "", err
+		}
+		return workflow.Run(ctx, "ship", func(context.Context) (string, error) {
+			if !s.Couriers[town] {
+				return "", workflow.Permanent(fmt.Errorf("%s: %w", town, ErrNoCourier))
+			}
+			return "on its way to " + town, nil
+		})
+	})
+}
+
+// Order lets the customer collect the parcel, and pay at the counter, when it cannot
+// be sent.
+func Order(s *Shop, parcel workflow.Flow[string, string]) workflow.Flow[string, string] {
+	return workflow.Define("order.place", func(ctx workflow.Ctx, town string) (string, error) {
+		sent, err := workflow.Call(ctx, "parcel", parcel, town)
+		switch {
+		case err == nil:
+			return sent, nil
+		case workflow.IsPermanent(err): // the child did nothing, or gave all of it back
+		case errors.Is(err, ErrNoCourier): // a clear no, but the child was paid: first the money
+			paid, _ := workflow.LastCall(ctx)
+			if _, rerr := workflow.Run(workflow.Compensating(ctx, paid), "refund", s.take("refund")); rerr != nil {
+				return "", errors.Join(err, rerr)
+			}
+		default: // nobody knows
+			return "", err
+		}
+		return "collect it at the counter: " + err.Error(), nil
+	})
+}
+
+// snippet:end
+
 func run(ctx context.Context, w io.Writer) error {
 	lib := &Library{Title: "Summer", Photos: map[string]string{"p1": "beach.jpg", "p2": "boat.jpg"}}
 	resize := Resize(lib)
@@ -221,6 +276,17 @@ func run(ctx context.Context, w io.Writer) error {
 			return err
 		}
 		fmt.Fprintln(w, out)
+	}
+	// snippet:end
+
+	// snippet:order-run
+	shop := &Shop{Couriers: map[string]bool{"Bergen": true}}
+	for _, town := range []string{"Bergen", "Undredal"} {
+		out, err := workflow.RunInline(ctx, Order(shop, Parcel(shop)), town, workflow.WithErrors(codes))
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(w, out, shop.Till)
 	}
 	// snippet:end
 

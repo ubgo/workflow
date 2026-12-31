@@ -99,6 +99,12 @@ func TestARefusalSpeaksForTheWholeRun(t *testing.T) {
 			_, _ = workflow.Call(ctx, "below", paidThenRefused, 0)
 			return nil
 		}), "not given back: below#0"},
+		"a child that charged, which this run gave back": {after("gives-back", func(ctx workflow.Ctx) error {
+			_, _ = workflow.Call(ctx, "below", paidThenRefused, 0)
+			below, _ := workflow.LastCall(ctx)
+			_, err := act(workflow.Compensating(ctx, below), "refund", nil)
+			return err
+		}), ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			codes := workflow.NewErrorCodes().MustRegister("pay/declined", errDeclined)
