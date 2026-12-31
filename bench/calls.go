@@ -5,26 +5,43 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"time"
 )
 
-// scenarioCalls: p.runs runs of a flow of p.calls saved calls.
-func scenarioCalls(ctx context.Context, p params, pgs *pgServer) (res result, err error) {
-	w, err := p.open(ctx, pgs)
+// calls times runs of a flow that saves several calls.
+type calls struct {
+	common
+	runs  int
+	calls int
+}
+
+func (s *calls) flags(fs *flag.FlagSet) {
+	s.common.flags(fs)
+	runsFlag(fs, &s.runs)
+	callsFlag(fs, &s.calls)
+}
+
+func (s *calls) check(env) error {
+	return errors.Join(s.common.check(), atLeast(1, "runs", s.runs), atLeast(0, "calls", s.calls))
+}
+
+func (s *calls) run(ctx context.Context, e env) (res result, err error) {
+	w, err := e.open(ctx, storeOpts{})
 	if err != nil {
 		return res, err
 	}
 	defer closeAfter(ctx, w, &err)
-	rec := newRecorder(p.runs)
-	fl := callsFlow(rec, p.calls)
+	rec := newRecorder(s.runs)
+	fl := callsFlow(rec, s.calls)
 	eng := w.newEngine()
-	wk, err := startWorker(ctx, eng, p.conc, fl)
+	wk, err := startWorker(ctx, eng, s.conc, fl)
 	if err != nil {
 		return res, err
 	}
 	defer func() { err = errors.Join(err, wk.stop()) }()
-	l := p.load(starter(fl, eng), rec)
+	l := s.load(starter(fl, eng), rec)
 	if err := l.warmup(ctx); err != nil {
 		return res, err
 	}
@@ -33,7 +50,7 @@ func scenarioCalls(ctx context.Context, p params, pgs *pgServer) (res result, er
 		return res, err
 	}
 	l0 := loadAverage()
-	tp, err := l.throughput(ctx, p.runs)
+	tp, err := l.throughput(ctx, s.runs)
 	if err != nil {
 		return res, fmt.Errorf("throughput: %w", err)
 	}
@@ -41,13 +58,13 @@ func scenarioCalls(ctx context.Context, p params, pgs *pgServer) (res result, er
 	if err != nil {
 		return res, err
 	}
-	calls := float64(p.runs * p.calls)
+	saved := float64(s.runs * s.calls)
 	records, runs := na(), na()
 	if w.engine == "postgres" {
-		records = num(float64(after.records-before.records)/calls, 2, "")
-		runs = num(float64(after.runs-before.runs)/calls, 2, "")
+		records = num(float64(after.records-before.records)/saved, 2, "")
+		runs = num(float64(after.runs-before.runs)/saved, 2, "")
 	}
-	return one(count(p.runs), count(p.calls), count(p.conc), num(tp.E2EPerS, 0, ""), num(tp.E2EPerS*float64(p.calls), 0, ""), records, runs,
+	return one(count(s.runs), count(s.calls), count(s.conc), num(tp.E2EPerS, 0, ""), num(tp.E2EPerS*float64(s.calls), 0, ""), records, runs,
 		num(float64(tp.Dups), 0, ""), loads(l0)), nil
 }
 

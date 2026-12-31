@@ -118,11 +118,11 @@ func TestRepeats(t *testing.T) {
 // River has no row but n/a where it lacks the thing, and needs no server for
 // that.
 func TestRiverWithoutTheThing(t *testing.T) {
-	for name, s := range scenarios {
+	for _, s := range scenarios() {
 		if s.noRiver == "" {
 			continue
 		}
-		smoke(t, "| "+name+" | river | n/a: ", "-scenario", name, "-system", "river", "-wake", "poll")
+		smoke(t, "| "+s.name+" | river | n/a: ", "-scenario", s.name, "-system", "river", "-wake", "poll")
 	}
 }
 

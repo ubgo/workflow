@@ -32,11 +32,27 @@ const systemNote = ", v0.2.8"
 
 // scenarios are the ones an application that upgrades asks about. They have
 // no head: their rows go under this tree's own.
-var scenarios = map[string]scenario{
-	"insert": {run: v02Insert},
-	"e2e":    {run: v02E2E},
-	"limits": {run: v02Limits},
-	"wake":   {run: v02Wake},
+func scenarios() []entry {
+	return []entry{
+		{name: "insert", scenario: &insert{}},
+		{name: "e2e", scenario: &e2e{}},
+		{name: "limits", scenario: &limits{}},
+		{name: "wake", scenario: &wake{}},
+	}
+}
+
+// unusedFlags takes the flags of the scenarios v0.2 is not measured on: run.sh
+// gives BENCH_FLAGS to both programs.
+func unusedFlags(fs *flag.FlagSet) {
+	const help = "read by the benchmark of this tree only"
+	ignore := func(string) error { return nil }
+	for _, name := range []string{
+		"active", "batch", "calls", "claims", "frames", "fresh", "grow",
+		"items", "kind", "lease", "marks", "max-passes", "output", "passes",
+	} {
+		fs.Func(name, help, ignore)
+	}
+	fs.BoolFunc("together", help, ignore)
 }
 
 const (
@@ -80,15 +96,15 @@ func (l v02Listener) Listen(ctx context.Context, channel string, wake func()) er
 	})
 }
 
-func openV02(ctx context.Context, p params, pgs *pgServer) (*v02DB, error) {
-	if p.system != "postgres" || p.backlog > 0 {
-		return nil, errors.New("v0.2 is measured on Postgres, without a backlog")
+func openV02(ctx context.Context, e env) (*v02DB, error) {
+	if e.system != "postgres" {
+		return nil, errors.New("v0.2 is measured on Postgres only")
 	}
-	name, err := pgs.create(ctx, "v02")
+	name, err := e.pg.create(ctx, "v02")
 	if err != nil {
 		return nil, err
 	}
-	return &v02DB{pg: pgs, name: name}, nil
+	return &v02DB{pg: e.pg, name: name}, nil
 }
 
 // client opens a client with a pool of its own, as a process of its own has.
@@ -159,8 +175,8 @@ func v02Enqueue(c *sqlstore.Client, name string) enqueueFunc {
 	}
 }
 
-func v02Insert(ctx context.Context, p params, pgs *pgServer) (res result, err error) {
-	d, err := openV02(ctx, p, pgs)
+func (s *insert) run(ctx context.Context, e env) (res result, err error) {
+	d, err := openV02(ctx, e)
 	if err != nil {
 		return res, err
 	}
@@ -172,38 +188,41 @@ func v02Insert(ctx context.Context, p params, pgs *pgServer) (res result, err er
 	if err := d.run(ctx, c, v02Job("bench-job", func(context.Context, msg) error { return nil })); err != nil {
 		return res, err
 	}
-	return p.measureInsert(ctx, v02Enqueue(c, "bench-job"))
+	return s.measure(ctx, v02Enqueue(c, "bench-job"))
 }
 
-func v02E2E(ctx context.Context, p params, pgs *pgServer) (res result, err error) {
-	d, err := openV02(ctx, p, pgs)
+func (s *e2e) run(ctx context.Context, e env) (res result, err error) {
+	if s.backlog > 0 {
+		return res, errors.New("v0.2 is measured without a backlog")
+	}
+	d, err := openV02(ctx, e)
 	if err != nil {
 		return res, err
 	}
 	defer closeAfter(ctx, d, &err)
-	rec := newRecorder(p.jobs)
-	c, err := d.client(v02Pool, false, sqlstore.WithWorkers(p.conc))
+	rec := newRecorder(s.jobs)
+	c, err := d.client(v02Pool, false, sqlstore.WithWorkers(s.conc))
 	if err != nil {
 		return res, err
 	}
 	if err := d.run(ctx, c, v02Job("bench-job", func(_ context.Context, m msg) error { rec.handle(m); return nil })); err != nil {
 		return res, err
 	}
-	return p.measureE2E(ctx, pgs, v02Enqueue(c, "bench-job"), rec, 0, func() (string, error) { return "0", nil })
+	return s.measure(ctx, e, v02Enqueue(c, "bench-job"), rec, 0, func() (string, error) { return "0", nil })
 }
 
-func v02Limits(ctx context.Context, p params, pgs *pgServer) (res result, err error) {
-	d, err := openV02(ctx, p, pgs)
+func (s *limits) run(ctx context.Context, e env) (res result, err error) {
+	d, err := openV02(ctx, e)
 	if err != nil {
 		return res, err
 	}
 	defer closeAfter(ctx, d, &err)
-	rec := newRecorder(p.runs)
-	job := newCapped(p, rec)
+	rec := newRecorder(s.runs)
+	job := newCapped(s, rec)
 	wf := v02Job("bench-capped", job.run)
-	wf.Concurrency = &workflow.Concurrency{Key: workflow.KeyFunc(func(workflow.Job) string { return "bench:shared" }), MaxRuns: p.limit}
-	for range p.workers {
-		c, err := d.client(p.pool, true, sqlstore.WithWorkers(p.conc))
+	wf.Concurrency = &workflow.Concurrency{Key: workflow.KeyFunc(func(workflow.Job) string { return "bench:shared" }), MaxRuns: s.limit}
+	for range s.workers {
+		c, err := d.client(s.pool, true, sqlstore.WithWorkers(s.conc))
 		if err != nil {
 			return res, err
 		}
@@ -211,19 +230,19 @@ func v02Limits(ctx context.Context, p params, pgs *pgServer) (res result, err er
 			return res, err
 		}
 	}
-	return p.measureLimits(ctx, v02Enqueue(d.clients[0], "bench-capped"), rec, job)
+	return s.measure(ctx, v02Enqueue(d.clients[0], "bench-capped"), rec, job)
 }
 
-// v02Wake: the workflow waits for an event of its own run, then a step takes
+// run: the workflow waits for an event of its own run, then a step takes
 // it. The time ends at the start of that step's body: v0.2 tells no one of a
 // pass's start.
-func v02Wake(ctx context.Context, p params, pgs *pgServer) (res result, err error) {
-	d, err := openV02(ctx, p, pgs)
+func (s *wake) run(ctx context.Context, e env) (res result, err error) {
+	d, err := openV02(ctx, e)
 	if err != nil {
 		return res, err
 	}
 	defer closeAfter(ctx, d, &err)
-	seen := newWakes(p.parked)
+	seen := newWakes(s.parked)
 	wf := workflow.Workflow{Name: "bench-wake", Steps: []workflow.Step{
 		{Name: "wait", Wait: &workflow.WaitSpec{Event: v02Event, OwnRun: true}},
 		{Name: "took", After: []string{"wait"}, Run: func(ctx context.Context, in []byte) ([]byte, error) {
@@ -237,7 +256,7 @@ func v02Wake(ctx context.Context, p params, pgs *pgServer) (res result, err erro
 			return nil, nil
 		}},
 	}}
-	c, err := d.client(v02Pool, p.wake == wakeNotify, sqlstore.WithWorkers(p.conc))
+	c, err := d.client(v02Pool, s.how == wakeNotify, sqlstore.WithWorkers(s.conc))
 	if err != nil {
 		return res, err
 	}
@@ -258,26 +277,26 @@ func v02Wake(ctx context.Context, p params, pgs *pgServer) (res result, err erro
 		mu.Unlock()
 		return nil
 	}
-	if _, err := p.load(start, nil).put(ctx, p.parked, kindWarm); err != nil {
+	if _, err := s.load(start, nil).put(ctx, s.parked, kindWarm); err != nil {
 		return res, fmt.Errorf("parked runs: %w", err)
 	}
-	for deadline := time.Now().Add(p.timeout); ; time.Sleep(200 * time.Millisecond) {
+	for deadline := time.Now().Add(s.timeout); ; time.Sleep(200 * time.Millisecond) {
 		n := 0
 		if err := d.pools[0].QueryRowContext(ctx, "SELECT count(*) FROM bench_steps WHERE status = 'waiting'").Scan(&n); err != nil {
 			return res, err
 		}
-		if n >= p.parked {
+		if n >= s.parked {
 			break
 		}
 		if time.Now().After(deadline) {
-			return res, fmt.Errorf("%d of %d runs parked within %s", n, p.parked, p.timeout)
+			return res, fmt.Errorf("%d of %d runs parked within %s", n, s.parked, s.timeout)
 		}
 	}
 	before, l0 := d.woken.load(), loadAverage()
-	if err := p.sendFromAnother(ctx, d.name, "", ids); err != nil {
+	if err := s.sendFromAnother(ctx, e, d.name, "", ids); err != nil {
 		return res, err
 	}
-	return p.measureWakes(ctx, seen, l0, v02Poll, func() bool { return d.woken.load() > before })
+	return s.measure(ctx, seen, l0, v02Poll, func() bool { return d.woken.load() > before })
 }
 
 // sendMain is the sending process.

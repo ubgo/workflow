@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"slices"
 	"strings"
@@ -16,6 +17,32 @@ import (
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/journal"
 )
+
+// fanout is one run that spawns children and waits for them all. Checked, and
+// the run fails otherwise: every child ran, once; the parent saw every child
+// done, in one Done; no settle took longer than its lease; and the parent took
+// at most -max-passes passes.
+type fanout struct {
+	common
+	fleetSize
+	items     int
+	together  bool
+	lease     time.Duration
+	maxPasses int
+}
+
+func (s *fanout) flags(fs *flag.FlagSet) {
+	s.common.flags(fs)
+	s.fleetSize.flags(fs)
+	fs.IntVar(&s.items, "items", 1000, "children of the one Spawn")
+	fs.BoolVar(&s.together, "together", false, "every child waits until all run, then all end at once (the workers get the slots for it)")
+	fs.DurationVar(&s.lease, "lease", 30*time.Second, "the engines' lease")
+	fs.IntVar(&s.maxPasses, "max-passes", 3, "fail when the parent takes more passes")
+}
+
+func (s *fanout) check(env) error {
+	return errors.Join(s.common.check(), s.fleetSize.check(), atLeast(1, "items", s.items), atLeast(1, "max-passes", s.maxPasses))
+}
 
 const (
 	flowParent = "bench-parent" // spawns children and waits for all of them
@@ -30,21 +57,17 @@ type children struct {
 	once    sync.Once
 }
 
-// scenarioFanout: one run spawns p.items children and waits for them all.
-// Checked, and the run fails otherwise: every child ran, once; the parent
-// saw every child done, in one Done; no settle took longer than its lease;
-// and the parent took at most p.maxPasses passes.
-func scenarioFanout(ctx context.Context, p params, pgs *pgServer) (res result, err error) {
-	w, err := openStore(ctx, p.system, pgs, storeOpts{sqliteDir: p.sqliteDir, pool: p.pool, notify: p.system == "postgres"})
+func (s *fanout) run(ctx context.Context, e env) (res result, err error) {
+	w, err := e.open(ctx, storeOpts{pool: s.pool, notify: e.system == "postgres"})
 	if err != nil {
 		return res, err
 	}
 	defer closeAfter(ctx, w, &err)
-	slots := p.conc
-	if p.together { // every child holds a slot until the last one runs
-		slots = p.items/p.workers + 100
+	slots := s.conc
+	if s.together { // every child holds a slot until the last one runs
+		slots = s.items/s.workers + 100
 	}
-	kids := &children{ran: make([]atomic.Int32, p.items), open: make(chan struct{})}
+	kids := &children{ran: make([]atomic.Int32, s.items), open: make(chan struct{})}
 	var (
 		parentPasses atomic.Int64
 		endsMu       sync.Mutex
@@ -57,8 +80,8 @@ func scenarioFanout(ctx context.Context, p params, pgs *pgServer) (res result, e
 	}
 	child := workflow.Define(flowChild, func(ctx workflow.Ctx, i int) (int, error) {
 		kids.ran[i].Add(1)
-		if p.together {
-			if kids.running.Add(1) >= int64(p.items) {
+		if s.together {
+			if kids.running.Add(1) >= int64(s.items) {
 				kids.once.Do(func() { close(kids.open) })
 			}
 			select {
@@ -90,7 +113,7 @@ func scenarioFanout(ctx context.Context, p params, pgs *pgServer) (res result, e
 		}
 		return len(done), nil
 	})
-	opts := []engine.Option{engine.Lease(p.lease),
+	opts := []engine.Option{engine.Lease(s.lease),
 		engine.Observe(func(o journal.Observed) {
 			switch {
 			case o.Flow != flowParent:
@@ -102,16 +125,16 @@ func scenarioFanout(ctx context.Context, p params, pgs *pgServer) (res result, e
 				parentPasses.Add(1)
 			}
 		})}
-	f, err := w.startFleet(ctx, p.workers, slots, opts, parent, child)
+	f, err := w.startFleet(ctx, s.workers, slots, opts, parent, child)
 	if err != nil {
 		return res, err
 	}
 	defer func() { err = errors.Join(err, f.stop()) }()
 	l0 := loadAverage()
-	ctx, cancel := context.WithTimeout(ctx, p.timeout)
+	ctx, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
 	start := time.Now()
-	h, err := parent.Start(ctx, f.engs[0], p.items)
+	h, err := parent.Start(ctx, f.engs[0], s.items)
 	if err != nil {
 		return res, err
 	}
@@ -137,22 +160,22 @@ func scenarioFanout(ctx context.Context, p params, pgs *pgServer) (res result, e
 	}
 	first, last := took[0].start, took[0].end
 	var each []time.Duration
-	for _, s := range took {
-		each = append(each, s.took())
-		if s.end.After(last) {
-			last = s.end
+	for _, c := range took {
+		each = append(each, c.took())
+		if c.end.After(last) {
+			last = c.end
 		}
-		if s.start.Before(first) {
-			first = s.start
+		if c.start.Before(first) {
+			first = c.start
 		}
 	}
 	slices.Sort(each)
 	slowest := each[len(each)-1]
 	together := "no"
-	if p.together {
+	if s.together {
 		together = "yes"
 	}
-	res = one(count(p.items), txt(together), count(p.workers), count(slots), txt(p.lease.String()), secs(total), secs(spawned.Sub(start)), num(float64(parentPasses.Load()), 0, ""),
+	res = one(count(s.items), txt(together), count(s.workers), count(slots), txt(s.lease.String()), secs(total), secs(spawned.Sub(start)), num(float64(parentPasses.Load()), 0, ""),
 		num(float64(len(took))/last.Sub(first).Seconds(), 0, ""), dur(percentile(each, 50)), dur(percentile(each, 99)), dur(slowest), num(float64(size), 0, ""), loads(l0))
 	lost, again := 0, 0
 	for i := range kids.ran {
@@ -169,12 +192,12 @@ func scenarioFanout(ctx context.Context, p params, pgs *pgServer) (res result, e
 			bad = append(bad, fmt.Errorf(format, a...))
 		}
 	}
-	fail(lost > 0, "%d of %d children never ran", lost, p.items)
+	fail(lost > 0, "%d of %d children never ran", lost, s.items)
 	fail(again > 0, "%d children ran more than once", again)
-	fail(seen != p.items, "the parent saw %d of %d children done", seen, p.items)
+	fail(seen != s.items, "the parent saw %d of %d children done", seen, s.items)
 	fail(dones != 1, "the parent's history holds %d ends of the group, want 1", dones)
-	fail(slowest >= p.lease, "the slowest settle took %s, past the lease of %s", slowest, p.lease)
-	fail(parentPasses.Load() > int64(p.maxPasses), "the parent took %d passes, more than %d; they ended: %s", parentPasses.Load(), p.maxPasses, howEnded())
+	fail(slowest >= s.lease, "the slowest settle took %s, past the lease of %s", slowest, s.lease)
+	fail(parentPasses.Load() > int64(s.maxPasses), "the parent took %d passes, more than %d; they ended: %s", parentPasses.Load(), s.maxPasses, howEnded())
 	return res, errors.Join(bad...)
 }
 

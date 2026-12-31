@@ -84,8 +84,18 @@ func merge(cs []cell) string {
 }
 
 // header prints the scenario's table head.
-func (r *report) header(s scenario) {
-	r.printf("| scenario | system | %s |\n|---|---|%s\n", strings.Join(s.cols, " | "), strings.Repeat("---:|", len(s.cols)))
+func (r *report) header(cols []string) {
+	r.printf("| scenario | system | %s |\n|---|---|%s\n", strings.Join(cols, " | "), strings.Repeat("---:|", len(cols)))
+}
+
+// notOnRiver prints the row of a scenario River has no such thing for.
+func (r *report) notOnRiver(s entry) {
+	cells := make([]cell, len(s.cols))
+	for i := range cells {
+		cells[i] = na()
+	}
+	cells[0] = txt("n/a: " + s.noRiver)
+	r.table(s.name, "river", []result{one(cells...)})
 }
 
 // table prints the rows of the repeats of one run, merged, then the first

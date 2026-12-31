@@ -4,6 +4,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"flag"
 	"fmt"
 	"slices"
 	"strings"
@@ -12,10 +14,33 @@ import (
 	"github.com/ubgo/workflow/engine/backend"
 )
 
-// scenarioClaim (C5): the cost of one Claim of p.batch runs with p.backlog
-// ready rows in the table, timed claim by claim on the backend directly.
-func scenarioClaim(ctx context.Context, p params, pgs *pgServer) (res result, err error) {
-	w, err := p.open(ctx, pgs)
+// claim is the cost of one Claim of batch runs with a backlog of ready rows in
+// the table, timed claim by claim on the backend directly.
+type claim struct {
+	common
+	backlog int
+	kind    string // of the backlog: other or same
+	claims  int
+	batch   int
+}
+
+func (s *claim) flags(fs *flag.FlagSet) {
+	s.common.flags(fs)
+	backlogFlag(fs, &s.backlog)
+	fs.StringVar(&s.kind, "kind", "other", "the backlog is other (a flow no worker serves) or same (the claimed flow)")
+	fs.IntVar(&s.claims, "claims", 200, "timed claims")
+	fs.IntVar(&s.batch, "batch", 10, "runs per claim")
+}
+
+func (s *claim) check(env) error {
+	if s.kind != "other" && s.kind != "same" {
+		return fmt.Errorf("unknown -kind %q", s.kind)
+	}
+	return errors.Join(s.common.check(), atLeast(0, "backlog", s.backlog), atLeast(1, "claims", s.claims), atLeast(1, "batch", s.batch))
+}
+
+func (s *claim) run(ctx context.Context, e env) (res result, err error) {
+	w, err := e.open(ctx, storeOpts{})
 	if err != nil {
 		return res, err
 	}
@@ -23,20 +48,20 @@ func scenarioClaim(ctx context.Context, p params, pgs *pgServer) (res result, er
 	rec := newRecorder(0)
 	fl := jobFlow(flowJob, rec)
 	const warmClaims = 5
-	ready := (p.claims + warmClaims) * p.batch
+	ready := (s.claims + warmClaims) * s.batch
 	var seeded time.Duration
-	if p.backlog > 0 {
+	if s.backlog > 0 {
 		src := jobFlow(flowBacklog, rec)
-		if p.kind == "same" {
+		if s.kind == "same" {
 			src = fl
 		}
-		if seeded, err = w.seedClones(ctx, src, p.backlog, p.payload); err != nil {
+		if seeded, err = w.seedClones(ctx, src, s.backlog, s.payload); err != nil {
 			return res, fmt.Errorf("backlog: %w", err)
 		}
 	}
-	if p.kind != "same" || p.backlog < ready {
+	if s.kind != "same" || s.backlog < ready {
 		enqueue := starter(fl, w.newEngine(engineStartOnly()...))
-		if _, err := p.load(enqueue, nil).put(ctx, ready, kindTput); err != nil {
+		if _, err := s.load(enqueue, nil).put(ctx, ready, kindTput); err != nil {
 			return res, fmt.Errorf("ready runs: %w", err)
 		}
 	}
@@ -45,7 +70,7 @@ func scenarioClaim(ctx context.Context, p params, pgs *pgServer) (res result, er
 	}
 	be := w.store.Backend()
 	req := backend.ClaimRequest{Node: "bench", Flows: map[string]backend.ServedFlow{flowJob: {Versions: []backend.ServedVersion{{Version: 1}}}},
-		Max: p.batch, Lease: time.Hour, LiveWithin: time.Minute}
+		Max: s.batch, Lease: time.Hour, LiveWithin: time.Minute}
 	for range warmClaims {
 		if _, _, err := be.Claim(ctx, req); err != nil {
 			return res, err
@@ -56,7 +81,7 @@ func scenarioClaim(ctx context.Context, p params, pgs *pgServer) (res result, er
 		took    []time.Duration
 		claimed int
 	)
-	for range p.claims {
+	for range s.claims {
 		t := time.Now()
 		c, _, err := be.Claim(ctx, req)
 		if err != nil {
@@ -71,18 +96,18 @@ func scenarioClaim(ctx context.Context, p params, pgs *pgServer) (res result, er
 		sum += d
 	}
 	mean := sum / time.Duration(len(took))
-	kind := p.kind
-	if p.backlog == 0 {
+	kind := s.kind
+	if s.backlog == 0 {
 		kind = "-"
 	}
-	res = one(txt(kind), count(p.backlog), count(p.claims), count(p.batch), dur(mean), dur(percentile(took, 50)), dur(percentile(took, 99)),
-		num(float64(claimed)/float64(p.claims), 1, ""), secs(seeded), loads(l0))
+	res = one(txt(kind), count(s.backlog), count(s.claims), count(s.batch), dur(mean), dur(percentile(took, 50)), dur(percentile(took, 99)),
+		num(float64(claimed)/float64(s.claims), 1, ""), secs(seeded), loads(l0))
 	if w.engine == "postgres" {
 		plan, err := w.explainClaim(ctx)
 		if err != nil {
 			return res, err
 		}
-		res.notes = append(res.notes, fmt.Sprintf("claim plan (%s backlog %d):\n```\n%s\n```", kind, p.backlog, plan))
+		res.notes = append(res.notes, fmt.Sprintf("claim plan (%s backlog %d):\n```\n%s\n```", kind, s.backlog, plan))
 	}
 	return res, nil
 }

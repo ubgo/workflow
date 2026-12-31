@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"strconv"
 	"strings"
@@ -16,6 +17,55 @@ import (
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/journal"
 )
+
+// history is one run whose history grows to the last of -marks. At each mark
+// the run is woken -passes times. Each such pass reads the whole history,
+// replays every call, takes the signal, saves the next wait and settles;
+// medians are printed. The time of a new call at that length is that of the
+// last -fresh calls before the mark, which are always made.
+//
+// Every write of a call reads the run's whole history (sqlstore Put), so
+// making 20,000 calls takes hours. With -grow fill the calls before those
+// last ones are copies of the run's first saved record, written under an
+// operator's lease: a pass reads and replays them like any other.
+type history struct {
+	common
+	marks  ints
+	output int
+	passes int
+	grow   string
+	fresh  int
+}
+
+// What -grow takes.
+const (
+	growFill  = "fill"
+	growCalls = "calls"
+)
+
+func (s *history) flags(fs *flag.FlagSet) {
+	s.common.flags(fs)
+	s.marks = ints{1000, 2000, 10_000, 20_000}
+	fs.Var(&s.marks, "marks", "saved calls at which passes are measured, rising")
+	fs.IntVar(&s.output, "output", 200, "output of each call in bytes")
+	fs.IntVar(&s.passes, "passes", 5, "passes measured at each mark")
+	fs.StringVar(&s.grow, "grow", growFill, "fill (all but the last calls before a mark are copies of a saved one) or calls (every one is made)")
+	fs.IntVar(&s.fresh, "fresh", 10, "calls made and timed before each mark")
+}
+
+func (s *history) check(env) error {
+	if s.grow != growFill && s.grow != growCalls {
+		return fmt.Errorf("unknown -grow %q", s.grow)
+	}
+	last := 1 // the first call, made before any mark
+	for _, m := range s.marks {
+		if m < last+s.fresh {
+			return fmt.Errorf("-marks must rise by at least -fresh (%d), the first from 1", s.fresh)
+		}
+		last = m
+	}
+	return errors.Join(s.common.check(), atLeast(1, "passes", s.passes), atLeast(1, "fresh", s.fresh))
+}
 
 const flowLong = "bench-long" // one run of very many saved calls
 
@@ -58,13 +108,13 @@ func (l *longRun) at(wait string) {
 	}
 }
 
-// longFlow saves one call and waits. Then for each mark it makes calls up to
-// the mark and waits passes+1 times: once per pass that is measured there,
+// flow saves one call and waits. Then for each mark it makes calls up to
+// the mark and waits -passes+1 times: once per pass that is measured there,
 // and once more while the history is filled up towards the next mark. A run
 // is always filled at a wait it has saved, since a new call is refused while
 // a saved one is not reached.
-func longFlow(l *longRun, p params) workflow.Flow[msg, int] {
-	out := strings.Repeat("x", max(p.output-2, 0)) // its JSON has two quotes
+func (s *history) flow(l *longRun) workflow.Flow[msg, int] {
+	out := strings.Repeat("x", max(s.output-2, 0)) // its JSON has two quotes
 	return workflow.Define(flowLong, func(ctx workflow.Ctx, _ msg) (int, error) {
 		call := func(i int) error {
 			made := false
@@ -90,13 +140,13 @@ func longFlow(l *longRun, p params) workflow.Flow[msg, int] {
 			return 0, err
 		}
 		done := 1
-		for _, mark := range p.marks {
+		for _, mark := range s.marks {
 			for ; done < mark; done++ {
 				if err := call(done); err != nil {
 					return 0, err
 				}
 			}
-			for k := range p.passes + 1 {
+			for k := range s.passes + 1 {
 				if err := wait(passWait(mark, k)); err != nil {
 					return 0, err
 				}
@@ -109,24 +159,14 @@ func longFlow(l *longRun, p params) workflow.Flow[msg, int] {
 func longCall(i int) string       { return "s" + strconv.Itoa(i) }
 func passWait(mark, k int) string { return "at-" + strconv.Itoa(mark) + "-" + strconv.Itoa(k) }
 
-// scenarioHistory: one run whose history grows to the last of p.marks. At
-// each mark the run is woken p.passes times. Each such pass reads the whole
-// history, replays every call, takes the signal, saves the next wait and
-// settles; medians are printed. The time of a new call at that length is
-// that of the last p.fresh calls before the mark, which are always made.
-//
-// Every write of a call reads the run's whole history (sqlstore Put), so
-// making 20,000 calls takes hours. With -grow fill the calls before those
-// last ones are copies of the run's first saved record, written under an
-// operator's lease: a pass reads and replays them like any other.
-func scenarioHistory(ctx context.Context, p params, pgs *pgServer) (res result, err error) {
-	w, err := p.open(ctx, pgs)
+func (s *history) run(ctx context.Context, e env) (res result, err error) {
+	w, err := e.open(ctx, storeOpts{})
 	if err != nil {
 		return res, err
 	}
 	defer closeAfter(ctx, w, &err)
 	l := &longRun{ends: make(chan passEnd, 16)}
-	fl := longFlow(l, p)
+	fl := s.flow(l)
 	b := &timed{Backend: w.store.Backend()}
 	// Past the default bounds (20,000 records, 32 MB), which this measures.
 	eng := newEngine(b, engine.Observe(l.observe), engine.History(99_999, 1<<30))
@@ -142,8 +182,8 @@ func scenarioHistory(ctx context.Context, p params, pgs *pgServer) (res result, 
 				return e, fmt.Errorf("%s: the pass ended %s, the run %s: %w", what, e.left, e.status, errors.Join(errors.New("not parked"), e.err))
 			}
 			return e, nil
-		case <-time.After(p.timeout):
-			return passEnd{}, fmt.Errorf("%s: no pass ended within %s", what, p.timeout)
+		case <-time.After(s.timeout):
+			return passEnd{}, fmt.Errorf("%s: no pass ended within %s", what, s.timeout)
 		case <-ctx.Done():
 			return passEnd{}, ctx.Err()
 		}
@@ -157,9 +197,9 @@ func scenarioHistory(ctx context.Context, p params, pgs *pgServer) (res result, 
 		return res, err
 	}
 	saved := 1
-	for _, mark := range p.marks {
+	for _, mark := range s.marks {
 		l0 := loadAverage()
-		if to := mark - p.fresh; p.grow == growFill && to > saved {
+		if to := mark - s.fresh; s.grow == growFill && to > saved {
 			if err := fill(ctx, w, run.ID, saved, to); err != nil {
 				return res, fmt.Errorf("fill to %d calls: %w", to, err)
 			}
@@ -179,7 +219,7 @@ func scenarioHistory(ctx context.Context, p params, pgs *pgServer) (res result, 
 			records                int
 			bytes                  int64
 		)
-		for k := range p.passes {
+		for k := range s.passes {
 			l.mu.Lock()
 			l.target, l.reached = passWait(mark, k), time.Time{}
 			l.mu.Unlock()
@@ -214,11 +254,11 @@ func scenarioHistory(ctx context.Context, p params, pgs *pgServer) (res result, 
 		l.mu.Lock()
 		fresh := l.fresh
 		l.mu.Unlock()
-		if len(fresh) < p.fresh {
-			return res, fmt.Errorf("%d calls were made before %d, want at least %d", len(fresh), mark, p.fresh)
+		if len(fresh) < s.fresh {
+			return res, fmt.Errorf("%d calls were made before %d, want at least %d", len(fresh), mark, s.fresh)
 		}
-		fresh = fresh[len(fresh)-p.fresh:]
-		res.rows = append(res.rows, []cell{txt(strconv.Itoa(p.output) + " B"), count(mark), count(records), dur(middle(reads)), num(float64(bytes)/1e6, 2, " MB"),
+		fresh = fresh[len(fresh)-s.fresh:]
+		res.rows = append(res.rows, []cell{txt(strconv.Itoa(s.output) + " B"), count(mark), count(records), dur(middle(reads)), num(float64(bytes)/1e6, 2, " MB"),
 			dur(middle(replays)), dur(middle(passes)), dur(middle(fresh)), loads(l0)})
 	}
 	return res, nil

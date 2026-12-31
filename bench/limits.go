@@ -3,11 +3,48 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"sync"
 	"sync/atomic"
 	"time"
 )
+
+// limits runs plain jobs under one key with room for a few at once, on several
+// workers that share nothing but the database. Each job counts itself in and
+// out; one that finds more than the limit inside is a breach, and the run
+// fails.
+//
+// Short jobs measure the throughput, and may never fill the key: then a
+// store that admitted everyone would not be caught. So more jobs follow that
+// stay until the key is full, and a while longer. A run whose key was never
+// full fails too, since it checked nothing.
+type limits struct {
+	common
+	fleetSize
+	runs     int
+	limit    int
+	hold     time.Duration
+	full     int
+	fullHold time.Duration
+}
+
+func (s *limits) flags(fs *flag.FlagSet) {
+	s.common.flags(fs)
+	s.fleetSize.flags(fs)
+	runsFlag(fs, &s.runs)
+	fs.IntVar(&s.limit, "limit", 10, "runs of the key at once")
+	fs.DurationVar(&s.hold, "hold", 10*time.Millisecond, "how long each job runs")
+	fs.IntVar(&s.full, "full", 100, "jobs that follow and fill the key, at least -limit")
+	fs.DurationVar(&s.fullHold, "full-hold", 300*time.Millisecond, "how long each of those stays once the key is full")
+}
+
+func (s *limits) check(env) error {
+	if s.full < s.limit {
+		return errors.New("-full must be at least -limit")
+	}
+	return errors.Join(s.common.check(), s.fleetSize.check(), atLeast(1, "runs", s.runs), atLeast(1, "limit", s.limit))
+}
 
 // inside counts the jobs that run at one moment, over every worker.
 type inside struct {
@@ -35,7 +72,7 @@ const kindFull = "full"
 
 // capped is the job of the limits scenario.
 type capped struct {
-	p        params
+	of       *limits
 	rec      *recorder
 	in       inside
 	fullOnce sync.Once
@@ -43,14 +80,14 @@ type capped struct {
 	stayed   atomic.Int64
 }
 
-func newCapped(p params, rec *recorder) *capped {
-	return &capped{p: p, rec: rec, in: inside{max: int64(p.limit)}, full: make(chan struct{})}
+func newCapped(of *limits, rec *recorder) *capped {
+	return &capped{of: of, rec: rec, in: inside{max: int64(of.limit)}, full: make(chan struct{})}
 }
 
 func (c *capped) run(ctx context.Context, m msg) error {
 	defer c.in.enter()()
 	if m.K != kindFull {
-		time.Sleep(c.p.hold)
+		time.Sleep(c.of.hold)
 		c.rec.handle(m)
 		return nil
 	}
@@ -59,8 +96,8 @@ func (c *capped) run(ctx context.Context, m msg) error {
 	}
 	select {
 	case <-c.full:
-		time.Sleep(c.p.fullHold)
-	case <-time.After(c.p.timeout):
+		time.Sleep(c.of.fullHold)
+	case <-time.After(c.of.timeout):
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -68,31 +105,31 @@ func (c *capped) run(ctx context.Context, m msg) error {
 	return nil
 }
 
-// measureLimits runs both phases of the limits scenario.
-func (p params) measureLimits(ctx context.Context, enqueue enqueueFunc, rec *recorder, job *capped) (res result, err error) {
-	l := p.load(enqueue, rec)
+// measure runs both phases.
+func (s *limits) measure(ctx context.Context, enqueue enqueueFunc, rec *recorder, job *capped) (res result, err error) {
+	l := s.load(enqueue, rec)
 	if err := l.warmup(ctx); err != nil {
 		return res, err
 	}
 	l0 := loadAverage()
-	tp, err := l.throughput(ctx, p.runs)
+	tp, err := l.throughput(ctx, s.runs)
 	if err != nil {
 		return res, fmt.Errorf("throughput: %w", err)
 	}
-	if _, err := l.put(ctx, p.full, kindFull); err != nil {
+	if _, err := l.put(ctx, s.full, kindFull); err != nil {
 		return res, fmt.Errorf("jobs that fill the key: %w", err)
 	}
 	var never error
-	for deadline := time.Now().Add(p.timeout); job.stayed.Load() < int64(p.full); time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(s.timeout); job.stayed.Load() < int64(s.full); time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(deadline) || ctx.Err() != nil {
-			never = fmt.Errorf("%d of %d jobs that fill the key ended", job.stayed.Load(), p.full)
+			never = fmt.Errorf("%d of %d jobs that fill the key ended", job.stayed.Load(), s.full)
 			break
 		}
 	}
-	res = one(count(p.runs), count(p.limit), count(p.workers), count(p.conc), txt(p.hold.String()), num(tp.EnqueuePerS, 0, ""), num(tp.E2EPerS, 0, ""),
+	res = one(count(s.runs), count(s.limit), count(s.workers), count(s.conc), txt(s.hold.String()), num(tp.EnqueuePerS, 0, ""), num(tp.E2EPerS, 0, ""),
 		num(float64(job.in.most.Load()), 0, ""), num(float64(job.in.bad.Load()), 0, ""), num(float64(tp.Dups), 0, ""), loads(l0))
 	if n := job.in.bad.Load(); n > 0 {
-		return res, fmt.Errorf("the limit was passed: %d jobs started with %d at once allowed, %d at the most", n, p.limit, job.in.most.Load())
+		return res, fmt.Errorf("the limit was passed: %d jobs started with %d at once allowed, %d at the most", n, s.limit, job.in.most.Load())
 	}
 	if most := job.in.most.Load(); most < job.in.max {
 		never = errors.Join(never, fmt.Errorf("the key never held more than %d of %d: the limit was not tried", most, job.in.max))

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -14,10 +15,39 @@ import (
 	"time"
 )
 
+// wake is the time from a signal, sent by another process, to the start of the
+// pass that takes it. Every run waits for one signal; the other process, this
+// program started again, sends them one after another. Both processes read the
+// one clock of the machine.
+type wake struct {
+	common
+	how     string // notify or poll
+	parked  int
+	sendGap time.Duration
+}
+
+func (s *wake) flags(fs *flag.FlagSet) {
+	s.common.flags(fs)
+	fs.StringVar(&s.how, "wake", wakeNotify, "notify (LISTEN/NOTIFY, Postgres only) or poll")
+	fs.IntVar(&s.parked, "parked", 1000, "parked runs, each sent one signal")
+	fs.DurationVar(&s.sendGap, "send-gap", 50*time.Millisecond, "average pause between two signals")
+}
+
+func (s *wake) check(e env) error {
+	switch {
+	case s.how != wakeNotify && s.how != wakePoll:
+		return fmt.Errorf("unknown -wake %q", s.how)
+	case s.how == wakeNotify && e.system == "sqlite":
+		return errors.New("SQLite sends no notifications: use -wake poll")
+	}
+	return errors.Join(s.common.check(), atLeast(1, "parked", s.parked))
+}
+
 // envSender, when set, makes the program the process that sends the signals.
 const envSender = "BENCH_SENDER"
 
-// wakeTarget is the target of design 13.6, with LISTEN/NOTIFY.
+// wakeTarget is what a wake may take with LISTEN/NOTIFY. The table tells how
+// many were under it.
 const wakeTarget = 100 * time.Millisecond
 
 // What -wake takes.
@@ -65,19 +95,19 @@ func (w *wakes) begins(run string) {
 	w.mu.Unlock()
 }
 
-// measureWakes waits for every signal to be taken and is the row of their
+// measure waits for every signal to be taken and is the row of their
 // times. heard says whether a notification came since they were sent.
-func (p params) measureWakes(ctx context.Context, seen *wakes, l0 float64, poll time.Duration, heard func() bool) (res result, err error) {
+func (s *wake) measure(ctx context.Context, seen *wakes, l0 float64, poll time.Duration, heard func() bool) (res result, err error) {
 	select {
 	case <-seen.all:
-	case <-time.After(p.timeout):
+	case <-time.After(s.timeout):
 		seen.mu.Lock()
 		defer seen.mu.Unlock()
-		return res, fmt.Errorf("%d of %d signals started a pass within %s", len(seen.took), p.parked, p.timeout)
+		return res, fmt.Errorf("%d of %d signals started a pass within %s", len(seen.took), s.parked, s.timeout)
 	case <-ctx.Done():
 		return res, ctx.Err()
 	}
-	if p.wake == wakeNotify && !heard() {
+	if s.how == wakeNotify && !heard() {
 		return res, errors.New("no notification was heard: the worker polled")
 	}
 	seen.mu.Lock()
@@ -88,19 +118,19 @@ func (p params) measureWakes(ctx context.Context, seen *wakes, l0 float64, poll 
 	took := seen.took
 	slices.Sort(took)
 	quick, _ := slices.BinarySearch(took, wakeTarget)
-	by := map[string]string{wakeNotify: "LISTEN/NOTIFY", wakePoll: "polling only"}[p.wake]
-	return one(txt(by), count(p.parked), txt(poll.String()), txt(p.sendGap.String()), dur(percentile(took, 50)), dur(percentile(took, 95)), dur(percentile(took, 99)),
+	by := map[string]string{wakeNotify: "LISTEN/NOTIFY", wakePoll: "polling only"}[s.how]
+	return one(txt(by), count(s.parked), txt(poll.String()), txt(s.sendGap.String()), dur(percentile(took, 50)), dur(percentile(took, 95)), dur(percentile(took, 99)),
 		dur(took[len(took)-1]), num(100*float64(quick)/float64(len(took)), 1, " %"), loads(l0)), nil
 }
 
 // sendFromAnother runs this program again as the sender and waits for it to
 // end. The ids go through its stdin, and the DSN through the environment.
-func (p params) sendFromAnother(ctx context.Context, dbName, dir string, ids []string) error {
+func (s *wake) sendFromAnother(ctx context.Context, e env, dbName, dir string, ids []string) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	cmd := exec.CommandContext(ctx, exe, "-system", p.system, "-pg-env", p.pgEnv, "-db", dbName, "-dir", dir, "-wake", p.wake, "-send-gap", p.sendGap.String())
+	cmd := exec.CommandContext(ctx, exe, "-system", e.system, "-pg-env", e.pgEnv, "-db", dbName, "-dir", dir, "-wake", s.how, "-send-gap", s.sendGap.String())
 	cmd.Env = append(os.Environ(), envSender+"=1")
 	cmd.Stdin = strings.NewReader(strings.Join(ids, "\n"))
 	var said strings.Builder

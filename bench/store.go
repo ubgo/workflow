@@ -44,8 +44,7 @@ type wfStore struct {
 
 // storeOpts are how a store is opened.
 type storeOpts struct {
-	sqliteDir string
-	pool      int // Postgres connections per store, 0: 16
+	pool int // Postgres connections per store, 0: 16
 	// quiet: no notification is sent and none is heard, so a worker finds
 	// what another process made due only at its next poll. notify: a worker
 	// hears them (LISTEN/NOTIFY). Neither: they are sent, none is heard, the
@@ -53,22 +52,21 @@ type storeOpts struct {
 	quiet, notify bool
 }
 
-// openStore makes a database and a store on it. What it made is gone when it
-// fails.
-func openStore(ctx context.Context, engineName string, pgs *pgServer, opts storeOpts) (*wfStore, error) {
-	w := &wfStore{engine: engineName, pg: pgs, opts: opts}
+// open makes a database and a store on it. What it made is gone when it fails.
+func (e env) open(ctx context.Context, opts storeOpts) (*wfStore, error) {
+	w := &wfStore{engine: e.system, pg: e.pg, opts: opts}
 	var err error
-	switch engineName {
+	switch e.system {
 	case "postgres":
-		if w.dbName, err = pgs.create(ctx, "wf"); err != nil {
+		if w.dbName, err = e.pg.create(ctx, "wf"); err != nil {
 			return nil, err
 		}
 	case "sqlite":
-		if w.dir, err = os.MkdirTemp(opts.sqliteDir, "bench-wf-"); err != nil {
+		if w.dir, err = os.MkdirTemp(e.sqliteDir, "bench-wf-"); err != nil {
 			return nil, err
 		}
 	default:
-		return nil, fmt.Errorf("unknown engine %q", engineName)
+		return nil, fmt.Errorf("no store on %q", e.system)
 	}
 	if w.store, err = w.connect(); err == nil {
 		err = w.store.Migrate(ctx)
@@ -214,8 +212,4 @@ func (w *wfStore) mark(n int) string {
 func (w *wfStore) analyze(ctx context.Context) error {
 	_, err := w.db().ExecContext(ctx, "ANALYZE")
 	return err
-}
-
-func (p params) open(ctx context.Context, pgs *pgServer) (*wfStore, error) {
-	return openStore(ctx, p.system, pgs, storeOpts{sqliteDir: p.sqliteDir})
 }

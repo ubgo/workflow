@@ -29,18 +29,14 @@ func (w *wakes) observe(o journal.Observed) {
 	w.begins(string(o.Run))
 }
 
-// scenarioWake: p.parked runs wait for a signal; another process, this
-// program started again, sends each its signal, one after another. The time
-// is from just before Send there to the start of the pass that takes the
-// signal here, before the pass reads its history. Both processes read the
-// one clock of the machine.
-func scenarioWake(ctx context.Context, p params, pgs *pgServer) (res result, err error) {
-	w, err := openStore(ctx, p.system, pgs, storeOpts{sqliteDir: p.sqliteDir, quiet: p.wake == wakePoll, notify: p.wake == wakeNotify})
+// run: the time ends at the start of the pass, before it reads its history.
+func (s *wake) run(ctx context.Context, e env) (res result, err error) {
+	w, err := e.open(ctx, storeOpts{quiet: s.how == wakePoll, notify: s.how == wakeNotify})
 	if err != nil {
 		return res, err
 	}
 	defer closeAfter(ctx, w, &err)
-	seen := newWakes(p.parked)
+	seen := newWakes(s.parked)
 	fl := workflow.Define(flowWake, func(ctx workflow.Ctx, _ msg) (int, error) {
 		sent, err := workflow.Wait(ctx, "w", wakeSignal)
 		if err != nil {
@@ -51,7 +47,7 @@ func scenarioWake(ctx context.Context, p params, pgs *pgServer) (res result, err
 	}, workflow.Accepts(wakeSignal))
 	const poll = time.Second // the engine's default
 	eng := w.newEngine(engine.Observe(seen.observe), engine.Poll(poll))
-	wk, err := startWorker(ctx, eng, p.conc, fl)
+	wk, err := startWorker(ctx, eng, s.conc, fl)
 	if err != nil {
 		return res, err
 	}
@@ -70,18 +66,18 @@ func scenarioWake(ctx context.Context, p params, pgs *pgServer) (res result, err
 		mu.Unlock()
 		return nil
 	}
-	if _, err := p.load(start, nil).put(ctx, p.parked, kindWarm); err != nil {
+	if _, err := s.load(start, nil).put(ctx, s.parked, kindWarm); err != nil {
 		return res, fmt.Errorf("parked runs: %w", err)
 	}
-	if err := w.waitParked(ctx, flowWake, p.parked, p.timeout); err != nil {
+	if err := w.waitParked(ctx, flowWake, s.parked, s.timeout); err != nil {
 		return res, err
 	}
 	heard := w.woken.Load()
 	l0 := loadAverage()
-	if err := p.sendFromAnother(ctx, w.dbName, w.dir, ids); err != nil {
+	if err := s.sendFromAnother(ctx, e, w.dbName, w.dir, ids); err != nil {
 		return res, err
 	}
-	return p.measureWakes(ctx, seen, l0, poll, func() bool { return w.woken.Load() > heard })
+	return s.measure(ctx, seen, l0, poll, func() bool { return w.woken.Load() > heard })
 }
 
 // sendMain is the sending process: it sends each run named on stdin the time

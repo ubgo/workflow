@@ -9,30 +9,27 @@ import (
 	"time"
 )
 
-// scenarioE2E: a backlog of p.backlog ready rows no measured worker takes,
-// then warm-up, p.jobs plain jobs enqueued while p.conc worker slots run
-// them, then sequential pickup-latency probes.
-func scenarioE2E(ctx context.Context, p params, pgs *pgServer) (result, error) {
-	if p.system == "river" {
-		return p.e2eRiver(ctx, pgs)
+func (s *e2e) run(ctx context.Context, e env) (result, error) {
+	if e.system == "river" {
+		return s.onRiver(ctx, e)
 	}
-	return p.e2eStore(ctx, pgs)
+	return s.onStore(ctx, e)
 }
 
-func (p params) e2eRiver(ctx context.Context, pgs *pgServer) (res result, err error) {
-	r, err := openRiver(ctx, pgs)
+func (s *e2e) onRiver(ctx context.Context, e env) (res result, err error) {
+	r, err := openRiver(ctx, e.pg)
 	if err != nil {
 		return res, err
 	}
 	defer closeAfter(ctx, r, &err)
 	var seeded time.Duration
-	if p.backlog > 0 {
-		if seeded, err = r.seedBacklog(ctx, p.backlog, p.payload); err != nil {
+	if s.backlog > 0 {
+		if seeded, err = r.seedBacklog(ctx, s.backlog, s.payload); err != nil {
 			return res, fmt.Errorf("backlog: %w", err)
 		}
 	}
-	rec := newRecorder(p.jobs)
-	enqueue, err := r.start(ctx, p.conc, p.fetch, rec)
+	rec := newRecorder(s.jobs)
+	enqueue, err := r.start(ctx, s.conc, e.riverFetch, rec)
 	if err != nil {
 		return res, err
 	}
@@ -41,25 +38,25 @@ func (p params) e2eRiver(ctx context.Context, pgs *pgServer) (res result, err er
 		err := r.pool.QueryRow(ctx, "SELECT count(*) FROM river_job WHERE queue = 'backlog' AND state = 'available'").Scan(&n)
 		return fmt.Sprint(n), err
 	}
-	return p.measureE2E(ctx, pgs, enqueue, rec, seeded, left)
+	return s.measure(ctx, e, enqueue, rec, seeded, left)
 }
 
-func (p params) e2eStore(ctx context.Context, pgs *pgServer) (res result, err error) {
-	w, err := p.open(ctx, pgs)
+func (s *e2e) onStore(ctx context.Context, e env) (res result, err error) {
+	w, err := e.open(ctx, storeOpts{})
 	if err != nil {
 		return res, err
 	}
 	defer closeAfter(ctx, w, &err)
-	rec := newRecorder(p.jobs)
+	rec := newRecorder(s.jobs)
 	var seeded time.Duration
-	if p.backlog > 0 {
-		if seeded, err = w.seedClones(ctx, jobFlow(flowBacklog, rec), p.backlog, p.payload); err != nil {
+	if s.backlog > 0 {
+		if seeded, err = w.seedClones(ctx, jobFlow(flowBacklog, rec), s.backlog, s.payload); err != nil {
 			return res, fmt.Errorf("backlog: %w", err)
 		}
 	}
 	eng := w.newEngine()
 	fl := jobFlow(flowJob, rec)
-	wk, err := startWorker(ctx, eng, p.conc, fl)
+	wk, err := startWorker(ctx, eng, s.conc, fl)
 	if err != nil {
 		return res, err
 	}
@@ -69,5 +66,5 @@ func (p params) e2eStore(ctx context.Context, pgs *pgServer) (res result, err er
 		n, err := w.count(ctx, q, flowBacklog)
 		return fmt.Sprint(n), err
 	}
-	return p.measureE2E(ctx, pgs, starter(fl, eng), rec, seeded, left)
+	return s.measure(ctx, e, starter(fl, eng), rec, seeded, left)
 }

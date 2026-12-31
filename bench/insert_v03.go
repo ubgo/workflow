@@ -6,17 +6,15 @@ import (
 	"context"
 )
 
-// scenarioInsert: p.jobs plain jobs inserted from p.producers goroutines,
-// no worker running.
-func scenarioInsert(ctx context.Context, p params, pgs *pgServer) (result, error) {
-	if p.system == "river" {
-		return p.insertRiver(ctx, pgs)
+func (s *insert) run(ctx context.Context, e env) (result, error) {
+	if e.system == "river" {
+		return s.onRiver(ctx, e)
 	}
-	return p.insertStore(ctx, pgs)
+	return s.onStore(ctx, e)
 }
 
-func (p params) insertRiver(ctx context.Context, pgs *pgServer) (res result, err error) {
-	r, err := openRiver(ctx, pgs)
+func (s *insert) onRiver(ctx context.Context, e env) (res result, err error) {
+	r, err := openRiver(ctx, e.pg)
 	if err != nil {
 		return res, err
 	}
@@ -25,15 +23,15 @@ func (p params) insertRiver(ctx context.Context, pgs *pgServer) (res result, err
 	if err != nil {
 		return res, err
 	}
-	return p.measureInsert(ctx, enqueue)
+	return s.measure(ctx, enqueue)
 }
 
-func (p params) insertStore(ctx context.Context, pgs *pgServer) (res result, err error) {
-	w, err := p.open(ctx, pgs)
+func (s *insert) onStore(ctx context.Context, e env) (res result, err error) {
+	w, err := e.open(ctx, storeOpts{})
 	if err != nil {
 		return res, err
 	}
 	defer closeAfter(ctx, w, &err)
 	fl := jobFlow(flowJob, newRecorder(0))
-	return p.measureInsert(ctx, starter(fl, w.newEngine(engineStartOnly()...)))
+	return s.measure(ctx, starter(fl, w.newEngine(engineStartOnly()...)))
 }

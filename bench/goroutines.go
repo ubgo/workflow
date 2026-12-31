@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"runtime"
 	"strconv"
@@ -15,6 +16,30 @@ import (
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/memory"
 )
+
+// goroutines is the CPU time this process spends per saved call with
+// engine.CheckGoroutines off and on, for each depth of -frames, beside the
+// time of one journal write of the same runs. The check is work of the
+// process alone, the same on every backend: -system memory shows it without
+// the noise of a database driver, and postgres what it is beside a write.
+type goroutines struct {
+	common
+	runs   int
+	calls  int
+	frames ints
+}
+
+func (s *goroutines) flags(fs *flag.FlagSet) {
+	s.common.flags(fs)
+	runsFlag(fs, &s.runs)
+	callsFlag(fs, &s.calls)
+	s.frames = ints{10, 200}
+	fs.Var(&s.frames, "frames", "stack frames between the body and its calls")
+}
+
+func (s *goroutines) check(env) error {
+	return errors.Join(s.common.check(), atLeast(1, "runs", s.runs), atLeast(1, "calls", s.calls))
+}
 
 // under calls fn from n frames below its caller.
 //
@@ -51,19 +76,14 @@ func deepFlow(rec *recorder, calls, frames int, ended func()) workflow.Flow[msg,
 	})
 }
 
-// scenarioGoroutines: the CPU time this process spends per saved call with
-// engine.CheckGoroutines off and on, for each depth of -frames, beside the
-// time of one journal write of the same runs. The check is work of the
-// process alone, the same on every backend: -system memory shows it without
-// the noise of a database driver, and postgres what it is beside a write.
-func scenarioGoroutines(ctx context.Context, p params, pgs *pgServer) (res result, err error) {
-	for _, frames := range p.frames {
+func (s *goroutines) run(ctx context.Context, e env) (res result, err error) {
+	for _, frames := range s.frames {
 		l0 := loadAverage()
-		off, _, err := p.callCPU(ctx, pgs, frames, false)
+		off, _, err := s.callCPU(ctx, e, frames, false)
 		if err != nil {
 			return res, fmt.Errorf("%d frames, check off: %w", frames, err)
 		}
-		on, write, err := p.callCPU(ctx, pgs, frames, true)
+		on, write, err := s.callCPU(ctx, e, frames, true)
 		if err != nil {
 			return res, fmt.Errorf("%d frames, check on: %w", frames, err)
 		}
@@ -71,22 +91,22 @@ func scenarioGoroutines(ctx context.Context, p params, pgs *pgServer) (res resul
 		if write > 0 {
 			one, share = micros(write), num(100*float64(on-off)/float64(write), 1, " %")
 		}
-		res.rows = append(res.rows, []cell{count(p.runs), count(p.calls), count(frames), micros(off), micros(on), micros(on - off), one, share, loads(l0)})
+		res.rows = append(res.rows, []cell{count(s.runs), count(s.calls), count(frames), micros(off), micros(on), micros(on - off), one, share, loads(l0)})
 	}
 	return res, nil
 }
 
-// callCPU runs the flow p.runs times on storage of its own and returns the
+// callCPU runs the flow -runs times on storage of its own and returns the
 // CPU time of this process per call, and the median journal write.
-func (p params) callCPU(ctx context.Context, pgs *pgServer, frames int, check bool) (perCall, write time.Duration, err error) {
+func (s *goroutines) callCPU(ctx context.Context, e env, frames int, check bool) (perCall, write time.Duration, err error) {
 	var (
 		be backend.Backend
 		tb *timed
 	)
-	if p.system == "memory" {
+	if e.system == "memory" {
 		be = memory.New()
 	} else {
-		w, openErr := p.open(ctx, pgs) // not err: the one that is returned takes the error of the close
+		w, openErr := e.open(ctx, storeOpts{}) // not err: the one that is returned takes the error of the close
 		if openErr != nil {
 			return 0, 0, openErr
 		}
@@ -98,13 +118,13 @@ func (p params) callCPU(ctx context.Context, pgs *pgServer, frames int, check bo
 	if check {
 		opts = append(opts, engine.CheckGoroutines())
 	}
-	rec := newRecorder(p.runs)
+	rec := newRecorder(s.runs)
 	// At most a few runs per slot are open at once: what a long queue costs
 	// is not what is measured, and the memory backend walks every open run.
-	open := make(chan struct{}, 4*p.conc)
-	fl := deepFlow(rec, p.calls, frames, func() { <-open })
+	open := make(chan struct{}, 4*s.conc)
+	fl := deepFlow(rec, s.calls, frames, func() { <-open })
 	eng := newEngine(be, opts...)
-	wk, err := startWorker(ctx, eng, p.conc, fl)
+	wk, err := startWorker(ctx, eng, s.conc, fl)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -117,7 +137,7 @@ func (p params) callCPU(ctx context.Context, pgs *pgServer, frames int, check bo
 			return ctx.Err()
 		}
 	}
-	l := p.load(start, rec)
+	l := s.load(start, rec)
 	if err := l.warmup(ctx); err != nil {
 		return 0, 0, err
 	}
@@ -126,7 +146,7 @@ func (p params) callCPU(ctx context.Context, pgs *pgServer, frames int, check bo
 	if err != nil {
 		return 0, 0, err
 	}
-	if _, err := l.throughput(ctx, p.runs); err != nil {
+	if _, err := l.throughput(ctx, s.runs); err != nil {
 		return 0, 0, err
 	}
 	after, err := ownCPU()
@@ -138,5 +158,5 @@ func (p params) callCPU(ctx context.Context, pgs *pgServer, frames int, check bo
 		write = middle(tb.puts)
 		tb.mu.Unlock()
 	}
-	return (after - before) / time.Duration(p.runs*p.calls), write, nil
+	return (after - before) / time.Duration(s.runs*s.calls), write, nil
 }
