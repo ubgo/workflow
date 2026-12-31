@@ -118,15 +118,16 @@ func (p params) callCPU(ctx context.Context, pgs *pgServer, frames int, check bo
 			return ctx.Err()
 		}
 	}
-	if err := warmup(ctx, start, rec, p.warm, p.payload, p.timeout); err != nil {
-		return 0, 0, fmt.Errorf("warm-up: %w", err)
+	l := p.load(start, rec)
+	if err := l.warmup(ctx); err != nil {
+		return 0, 0, err
 	}
 	runtime.GC() // what the run before left is not this one's
 	before, err := ownCPU()
 	if err != nil {
 		return 0, 0, err
 	}
-	if _, err := throughput(ctx, start, rec, p.runs, p.producers, p.payload, p.timeout); err != nil {
+	if _, err := l.throughput(ctx, p.runs); err != nil {
 		return 0, 0, err
 	}
 	after, err := ownCPU()

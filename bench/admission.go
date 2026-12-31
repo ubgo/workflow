@@ -33,7 +33,7 @@ func scenarioAdmission(ctx context.Context, p params, pgs *pgServer) (res result
 	var setup time.Duration
 	if p.active > 0 {
 		t := time.Now()
-		if _, err := enqueueAll(ctx, starter(hold, eng), p.active, p.producers, p.payload, kindWarm); err != nil {
+		if _, err := p.load(starter(hold, eng), nil).put(ctx, p.active, kindWarm); err != nil {
 			return res, fmt.Errorf("active runs: %w", err)
 		}
 		if err := w.waitParked(ctx, flowHold, p.active, p.timeout); err != nil {
@@ -44,15 +44,16 @@ func scenarioAdmission(ctx context.Context, p params, pgs *pgServer) (res result
 			return res, err
 		}
 	}
-	if err := warmup(ctx, starter(lim, eng), rec, p.warm, p.payload, p.timeout); err != nil {
-		return res, fmt.Errorf("warm-up: %w", err)
+	l := p.load(starter(lim, eng), rec)
+	if err := l.warmup(ctx); err != nil {
+		return res, err
 	}
 	held, _, err := w.store.Backend().Holding(ctx, limitKey)
 	if err != nil {
 		return res, err
 	}
 	l0 := loadAverage()
-	tp, err := throughput(ctx, starter(lim, eng), rec, p.jobs, p.producers, p.payload, p.timeout)
+	tp, err := l.throughput(ctx, p.jobs)
 	if err != nil {
 		return res, fmt.Errorf("throughput: %w", err)
 	}

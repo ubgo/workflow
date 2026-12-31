@@ -24,15 +24,16 @@ func scenarioCalls(ctx context.Context, p params, pgs *pgServer) (res result, er
 		return res, err
 	}
 	defer func() { err = errors.Join(err, wk.stop()) }()
-	if err := warmup(ctx, starter(fl, eng), rec, p.warm, p.payload, p.timeout); err != nil {
-		return res, fmt.Errorf("warm-up: %w", err)
+	l := p.load(starter(fl, eng), rec)
+	if err := l.warmup(ctx); err != nil {
+		return res, err
 	}
 	before, err := w.writes(ctx)
 	if err != nil {
 		return res, err
 	}
 	l0 := loadAverage()
-	tp, err := throughput(ctx, starter(fl, eng), rec, p.runs, p.producers, p.payload, p.timeout)
+	tp, err := l.throughput(ctx, p.runs)
 	if err != nil {
 		return res, fmt.Errorf("throughput: %w", err)
 	}

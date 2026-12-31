@@ -19,19 +19,20 @@ func (p params) dbCPU(ctx context.Context, pgs *pgServer) (time.Duration, error)
 // measureE2E is the warm-up, the timed jobs and the pickup probes of a
 // system whose worker runs; check reads the backlog left.
 func (p params) measureE2E(ctx context.Context, pgs *pgServer, enqueue enqueueFunc, rec *recorder, seeded time.Duration, check func() (string, error)) (res result, err error) {
-	if err := warmup(ctx, enqueue, rec, p.warm, p.payload, p.timeout); err != nil {
-		return res, fmt.Errorf("warm-up: %w", err)
+	l := p.load(enqueue, rec)
+	if err := l.warmup(ctx); err != nil {
+		return res, err
 	}
 	l0 := loadAverage()
 	cpu0, dbErr := p.dbCPU(ctx, pgs)
-	tp, err := throughput(ctx, enqueue, rec, p.jobs, p.producers, p.payload, p.timeout)
+	tp, err := l.throughput(ctx, p.jobs)
 	if err != nil {
 		return res, fmt.Errorf("throughput: %w", err)
 	}
 	dbCPU, cpuErr := p.dbCPU(ctx, pgs)
 	dbErr = errors.Join(dbErr, cpuErr)
 	dbCPU -= cpu0
-	lat, err := latency(ctx, enqueue, rec, p.probes, p.payload, p.gap, p.span, p.timeout)
+	lat, err := l.latency(ctx, p.probes, p.gap, p.span)
 	if err != nil {
 		return res, fmt.Errorf("latency: %w", err)
 	}

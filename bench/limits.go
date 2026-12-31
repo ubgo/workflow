@@ -70,15 +70,16 @@ func (c *capped) run(ctx context.Context, m msg) error {
 
 // measureLimits runs both phases of the limits scenario.
 func (p params) measureLimits(ctx context.Context, enqueue enqueueFunc, rec *recorder, job *capped) (res result, err error) {
-	if err := warmup(ctx, enqueue, rec, p.warm, p.payload, p.timeout); err != nil {
-		return res, fmt.Errorf("warm-up: %w", err)
+	l := p.load(enqueue, rec)
+	if err := l.warmup(ctx); err != nil {
+		return res, err
 	}
 	l0 := loadAverage()
-	tp, err := throughput(ctx, enqueue, rec, p.runs, p.producers, p.payload, p.timeout)
+	tp, err := l.throughput(ctx, p.runs)
 	if err != nil {
 		return res, fmt.Errorf("throughput: %w", err)
 	}
-	if _, err := enqueueAll(ctx, enqueue, p.full, p.producers, p.payload, kindFull); err != nil {
+	if _, err := l.put(ctx, p.full, kindFull); err != nil {
 		return res, fmt.Errorf("jobs that fill the key: %w", err)
 	}
 	var never error

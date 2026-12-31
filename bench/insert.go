@@ -7,11 +7,12 @@ import (
 
 // measureInsert times p.jobs starts, after an untimed warm-up.
 func (p params) measureInsert(ctx context.Context, enqueue enqueueFunc) (res result, err error) {
-	if _, err := enqueueAll(ctx, enqueue, p.warm, p.producers, p.payload, kindWarm); err != nil {
+	l := p.load(enqueue, nil)
+	if _, err := l.put(ctx, p.warm, kindWarm); err != nil {
 		return res, fmt.Errorf("warm-up: %w", err)
 	}
 	l0 := loadAverage()
-	d, err := enqueueAll(ctx, enqueue, p.jobs, p.producers, p.payload, kindTput)
+	d, err := l.put(ctx, p.jobs, kindTput)
 	if err != nil {
 		return res, err
 	}

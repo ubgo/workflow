@@ -99,10 +99,22 @@ func (r *recorder) handle(m msg) {
 	}
 }
 
-// enqueueAll enqueues jobs 0..n-1 of phase kind from producers goroutines
-// and returns how long it took.
-func enqueueAll(ctx context.Context, enqueue enqueueFunc, n, producers, size int, kind string) (time.Duration, error) {
-	tmpl := padded(msg{T: time.Now().UnixNano(), K: kind, N: n}, size)
+// load puts jobs on one system and times them.
+type load struct {
+	enqueue   enqueueFunc
+	rec       *recorder // what the job bodies tell; nil when no worker runs
+	producers int       // goroutines enqueuing
+	size      int       // bytes of a payload
+	warm      int       // untimed jobs first
+	timeout   time.Duration
+}
+
+// warmupProducers enqueue the warm-up whatever -producers says.
+const warmupProducers = 4
+
+// put enqueues jobs 0..n-1 of phase kind and returns how long it took.
+func (l load) put(ctx context.Context, n int, kind string) (time.Duration, error) {
+	tmpl := padded(msg{T: time.Now().UnixNano(), K: kind, N: n}, l.size)
 	var (
 		next    atomic.Int64
 		wg      sync.WaitGroup
@@ -110,7 +122,7 @@ func enqueueAll(ctx context.Context, enqueue enqueueFunc, n, producers, size int
 		firstEr error
 	)
 	start := time.Now()
-	for range producers {
+	for range l.producers {
 		wg.Go(func() {
 			for {
 				i := int(next.Add(1) - 1)
@@ -119,7 +131,7 @@ func enqueueAll(ctx context.Context, enqueue enqueueFunc, n, producers, size int
 				}
 				m := tmpl
 				m.N = i
-				if err := enqueue(ctx, m); err != nil {
+				if err := l.enqueue(ctx, m); err != nil {
 					errOnce.Do(func() { firstEr = fmt.Errorf("job %d: %w", i, err) })
 					return
 				}
@@ -134,16 +146,18 @@ func enqueueAll(ctx context.Context, enqueue enqueueFunc, n, producers, size int
 	return d, firstEr
 }
 
-// warmup runs n jobs and waits for them, so pools, statements and worker
-// goroutines exist before timing starts.
-func warmup(ctx context.Context, enqueue enqueueFunc, rec *recorder, n, size int, timeout time.Duration) error {
-	if _, err := enqueueAll(ctx, enqueue, n, 4, size, kindWarm); err != nil {
-		return err
+// warmup runs the untimed jobs and waits for them, so pools, statements and
+// worker goroutines exist before timing starts.
+func (l load) warmup(ctx context.Context) error {
+	first := l
+	first.producers = warmupProducers
+	if _, err := first.put(ctx, l.warm, kindWarm); err != nil {
+		return fmt.Errorf("warm-up: %w", err)
 	}
-	deadline := time.Now().Add(timeout)
-	for rec.warm.Load() < int64(n) {
+	deadline := time.Now().Add(l.timeout)
+	for l.rec.warm.Load() < int64(l.warm) {
 		if time.Now().After(deadline) {
-			return fmt.Errorf("%d of %d warm-up jobs ran within %s", rec.warm.Load(), n, timeout)
+			return fmt.Errorf("warm-up: %d of %d warm-up jobs ran within %s", l.rec.warm.Load(), l.warm, l.timeout)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -158,23 +172,23 @@ type e2eResult struct {
 	Took        time.Duration // first enqueue to the last body's start
 }
 
-// throughput enqueues n jobs from producers goroutines while the workers
-// run, then waits for every one to reach its body: first enqueue to last
-// body start.
-func throughput(ctx context.Context, enqueue enqueueFunc, rec *recorder, n, producers, size int, timeout time.Duration) (e2eResult, error) {
+// throughput enqueues n jobs while the workers run, then waits for every one
+// to reach its body: first enqueue to last body start.
+func (l load) throughput(ctx context.Context, n int) (e2eResult, error) {
+	rec := l.rec
 	var res e2eResult
 	start := time.Now()
-	enq, err := enqueueAll(ctx, enqueue, n, producers, size, kindTput)
+	enq, err := l.put(ctx, n, kindTput)
 	if err != nil {
 		return res, err
 	}
 	res.EnqueuePerS = float64(n) / enq.Seconds()
 	select {
 	case <-rec.tputAll:
-	case <-time.After(timeout):
+	case <-time.After(l.timeout):
 		rec.mu.Lock()
 		defer rec.mu.Unlock()
-		return res, fmt.Errorf("%d of %d jobs ran within %s", rec.tputDone, n, timeout)
+		return res, fmt.Errorf("%d of %d jobs ran within %s", rec.tputDone, n, l.timeout)
 	case <-ctx.Done():
 		return res, ctx.Err()
 	}
@@ -189,29 +203,29 @@ func throughput(ctx context.Context, enqueue enqueueFunc, rec *recorder, n, prod
 // latResult is the pickup latency of sequential probes.
 type latResult struct{ P50, P95, P99, Max time.Duration }
 
-// latency enqueues one probe at a time on an otherwise idle system and
+// latency enqueues probes one at a time on an otherwise idle system and
 // measures enqueue to body start. Each probe waits a different pause first
 // (spread over [gap, gap+span)), so probes land at every phase of a polling
 // worker's interval.
-func latency(ctx context.Context, enqueue enqueueFunc, rec *recorder, samplesN, size int, gap, span, timeout time.Duration) (latResult, error) {
+func (l load) latency(ctx context.Context, probes int, gap, span time.Duration) (latResult, error) {
 	var res latResult
-	samples := make([]time.Duration, 0, samplesN)
-	for i := range samplesN {
+	samples := make([]time.Duration, 0, probes)
+	for i := range probes {
 		g := gap
-		if span > 0 && samplesN > 1 {
-			g += span * time.Duration(i*37%samplesN) / time.Duration(samplesN)
+		if span > 0 && probes > 1 {
+			g += span * time.Duration(i*37%probes) / time.Duration(probes)
 		}
 		time.Sleep(g)
-		m := padded(msg{T: time.Now().UnixNano(), K: kindLat, N: i}, size)
+		m := padded(msg{T: time.Now().UnixNano(), K: kindLat, N: i}, l.size)
 		m.T = time.Now().UnixNano()
-		if err := enqueue(ctx, m); err != nil {
+		if err := l.enqueue(ctx, m); err != nil {
 			return res, fmt.Errorf("probe %d: %w", i, err)
 		}
 		select {
-		case d := <-rec.lat:
+		case d := <-l.rec.lat:
 			samples = append(samples, d)
-		case <-time.After(timeout):
-			return res, fmt.Errorf("probe %d did not run within %s", i, timeout)
+		case <-time.After(l.timeout):
+			return res, fmt.Errorf("probe %d did not run within %s", i, l.timeout)
 		case <-ctx.Done():
 			return res, ctx.Err()
 		}
@@ -220,8 +234,12 @@ func latency(ctx context.Context, enqueue enqueueFunc, rec *recorder, samplesN, 
 		return res, errors.New("no latency samples")
 	}
 	slices.Sort(samples)
-	res.P50, res.P95, res.P99, res.Max = percentile(samples, 50), percentile(samples, 95), percentile(samples, 99), samples[len(samples)-1]
-	return res, nil
+	return latResult{
+		P50: percentile(samples, 50),
+		P95: percentile(samples, 95),
+		P99: percentile(samples, 99),
+		Max: samples[len(samples)-1],
+	}, nil
 }
 
 // percentile is the nearest-rank percentile of sorted samples.

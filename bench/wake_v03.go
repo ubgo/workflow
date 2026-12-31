@@ -70,7 +70,7 @@ func scenarioWake(ctx context.Context, p params, pgs *pgServer) (res result, err
 		mu.Unlock()
 		return nil
 	}
-	if _, err := enqueueAll(ctx, start, p.parked, p.producers, p.payload, kindWarm); err != nil {
+	if _, err := p.load(start, nil).put(ctx, p.parked, kindWarm); err != nil {
 		return res, fmt.Errorf("parked runs: %w", err)
 	}
 	if err := w.waitParked(ctx, flowWake, p.parked, p.timeout); err != nil {

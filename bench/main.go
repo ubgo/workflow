@@ -221,6 +221,18 @@ func mainErr(ctx context.Context, args []string, w io.Writer) error {
 	return out.err
 }
 
+// load is the load the flags of p ask for, on one system.
+func (p params) load(enqueue enqueueFunc, rec *recorder) load {
+	return load{
+		enqueue:   enqueue,
+		rec:       rec,
+		producers: p.producers,
+		size:      p.payload,
+		warm:      p.warm,
+		timeout:   p.timeout,
+	}
+}
+
 // check refuses flags no scenario can run with.
 func (p params) check(name string) error {
 	switch p.system {

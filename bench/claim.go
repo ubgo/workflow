@@ -36,7 +36,8 @@ func scenarioClaim(ctx context.Context, p params, pgs *pgServer) (res result, er
 		}
 	}
 	if p.kind != "same" || p.backlog < ready {
-		if _, err := enqueueAll(ctx, starter(fl, w.newEngine(engineStartOnly()...)), ready, p.producers, p.payload, kindTput); err != nil {
+		enqueue := starter(fl, w.newEngine(engineStartOnly()...))
+		if _, err := p.load(enqueue, nil).put(ctx, ready, kindTput); err != nil {
 			return res, fmt.Errorf("ready runs: %w", err)
 		}
 	}
