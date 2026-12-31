@@ -51,7 +51,6 @@ type ServedVersion struct {
 	UpgradeFrom  int           // it also runs runs of the versions from this one on; 0: none
 	ContinueFrom int           // the oldest version whose next generation may move to it; 0: none
 	Queue        string        // of a run whose start names none
-	Priority     int           // of a run whose start names none
 	Timeout      time.Duration // of the whole run; 0: none
 	SkipWhenFull bool          // one of its limits has SkipWhenFull
 	// Accepts are the names of the signals it accepts, sorted. Empty: none. nil:

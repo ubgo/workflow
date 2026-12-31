@@ -18,7 +18,7 @@ import (
 //
 //  1. Its key is looked up. A run that holds the key is the answer of the call,
 //     and for a child the journal decides whether it starts again.
-//  2. The flow's row gives it a version, and the queue and priority it lacks.
+//  2. The flow's row gives it a version, and the queue it lacks.
 //  3. Its limits are asked when they say SkipWhenFull, and the pauses are read.
 //  4. The journal makes the run, and fill sets what only a backend keeps of it.
 

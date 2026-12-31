@@ -333,17 +333,17 @@ func createCurrent(t *testing.T, h Harness) {
 	}
 }
 
-// createDefaults: a Version 0 run takes the queue and the priority its
-// version's body declared, unless the start names its own; a Ref start of a
+// createDefaults: a Version 0 run takes the queue its version's
+// body declared, unless the start names its own; a Ref start of a
 // version that skips when full is refused, since only a host with the body
 // can judge it, and a tick of one is made.
 func createDefaults(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.need(backend.CapQueue)
 	f.need(backend.CapPriority)
-	f.claimAs("n1", "df", 0, backend.ServedVersion{Version: 1, Queue: "slow", Priority: 4})
-	if r := f.get(f.create(ref("df", false))[0]); r.Queue != "slow" || r.Priority != 4 {
-		t.Fatalf("a start with no version is in queue %q with priority %d, want slow and 4", r.Queue, r.Priority)
+	f.claimAs("n1", "df", 0, backend.ServedVersion{Version: 1, Queue: "slow"})
+	if r := f.get(f.create(ref("df", false))[0]); r.Queue != "slow" || r.Priority != 0 {
+		t.Fatalf("a start with no version is in queue %q with priority %d, want slow and 0", r.Queue, r.Priority)
 	}
 	own := ref("df", false)
 	own.Queue, own.Priority = "fast", 9
@@ -358,14 +358,14 @@ func createDefaults(t *testing.T, h Harness) {
 	}
 }
 
-// createRefOfVersion: a run with FlowDefaults takes the queue and the priority
-// of the version it names, not of the current one. A run without it takes none,
+// createRefOfVersion: a run with FlowDefaults takes the queue of the
+// version it names, not of the current one. A run without it takes none,
 // and a version nobody has served has none.
 func createRefOfVersion(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.need(backend.CapQueue)
 	f.need(backend.CapPriority)
-	f.claimAs("n1", "dv", 0, backend.ServedVersion{Version: 1, Queue: "slow", Priority: 4}, backend.ServedVersion{Version: 2, Queue: "new", Priority: 5})
+	f.claimAs("n1", "dv", 0, backend.ServedVersion{Version: 1, Queue: "slow"}, backend.ServedVersion{Version: 2, Queue: "new"})
 	start := func(flow string, version int, edit func(*backend.NewRun)) (backend.Created, error) {
 		nr := newRun(flow, "")
 		nr.Version, nr.FlowDefaults = version, true
@@ -379,7 +379,7 @@ func createRefOfVersion(t *testing.T, h Harness) {
 		queue      string
 		priority   int
 	}{
-		{"of version 1", "dv", 1, func(*backend.NewRun) {}, "slow", 4},
+		{"of version 1", "dv", 1, func(*backend.NewRun) {}, "slow", 0},
 		{"that names its own", "dv", 1, func(nr *backend.NewRun) { nr.Queue, nr.Priority = "fast", 9 }, "fast", 9},
 		{"of a program that knows the flow", "dv", 1, func(nr *backend.NewRun) { nr.FlowDefaults = false }, "", 0},
 		{"of a version nobody serves", "dv", 7, func(*backend.NewRun) {}, "", 0},

@@ -36,8 +36,8 @@ type NewRun struct {
 	KeyHash string // the scheme that hashes every key of this run; it never changes
 	Version int    // the version the run is pinned to; 0: the flow's current one, read in the same write
 	// FlowDefaults is true for a start through a Ref that names a version. Create
-	// then takes the queue and priority from what is saved with the flow for that
-	// version, where the run names none, and refuses the start when that version
+	// then takes the queue from what is saved with the flow for that version,
+	// where the run names none, and refuses the start when that version
 	// has SkipWhenFull. It does the same for every run with Version 0. For a
 	// version it does not know, and for all other runs, it takes nothing.
 	FlowDefaults bool
@@ -147,7 +147,7 @@ type RunRow struct {
 	Created     time.Time           // when Create made it, by the backend's clock
 	Ended       time.Time           // zero: it has not ended
 	Queue       string              // as in NewRun, or the default of its version
-	Priority    int                 // as in NewRun, or the default of its version
+	Priority    int                 // as in NewRun
 	Source      string              // as in NewRun
 	// ChangedBy is the child that made this run changed; "" when its own code did.
 	ChangedBy workflow.RunID

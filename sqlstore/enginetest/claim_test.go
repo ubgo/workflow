@@ -180,16 +180,16 @@ func TestCreatedRunIsDueAtOnce(t *testing.T) {
 
 // TestVersionZeroStartTakesDefaults: a start that names no version (one
 // made without the flow's body) runs on the current version, in that
-// version's queue and priority unless it names its own; a version that
-// limits its starts with SkipWhenFull refuses such a start, since judging
-// it needs the body, unless the library made the start.
+// version's queue unless it names its own; a version that limits its
+// starts with SkipWhenFull refuses such a start, since judging it needs the
+// body, unless the library made the start.
 func TestVersionZeroStartTakesDefaults(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx := context.Background()
 		be := e.Open(t, e.Loc(t)).Backend()
 		req := claimOf("plain", 1)
 		req.Flows = map[string]backend.ServedFlow{
-			"plain": {Versions: []backend.ServedVersion{{Version: 1, Queue: "slow", Priority: 3}}},
+			"plain": {Versions: []backend.ServedVersion{{Version: 1, Queue: "slow"}}},
 			"skip":  {Versions: []backend.ServedVersion{{Version: 1, SkipWhenFull: true}}},
 		}
 		if _, _, err := be.Claim(ctx, req); err != nil {
@@ -204,8 +204,8 @@ func TestVersionZeroStartTakesDefaults(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if row.Version != 1 || row.Queue != "slow" || row.Priority != 3 {
-			t.Fatalf("a version 0 start got version %d, queue %q, priority %d; want 1, slow, 3", row.Version, row.Queue, row.Priority)
+		if row.Version != 1 || row.Queue != "slow" || row.Priority != 0 {
+			t.Fatalf("a version 0 start got version %d, queue %q, priority %d; want 1, slow, 0", row.Version, row.Queue, row.Priority)
 		}
 		own := queuedRun("plain", "sha256")
 		own.Version, own.Queue, own.Priority = 0, "fast", 1

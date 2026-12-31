@@ -112,7 +112,7 @@ var createFaults = []fault{
 	{"a version's defaults are not kept", []string{"create/version-0-takes-the-defaults"}, always(on{request: func(r *backend.ClaimRequest) {
 		for _, f := range r.Flows {
 			for i := range f.Versions {
-				f.Versions[i].Queue, f.Versions[i].Priority, f.Versions[i].SkipWhenFull = "", 0, false
+				f.Versions[i].Queue, f.Versions[i].SkipWhenFull = "", false
 			}
 		}
 	}})},

@@ -66,6 +66,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Removed
 
+- `engine/backend`: `ServedVersion.Priority`. No option gives a flow a priority of its own, so it was always 0. A start still names one with `Priority`.
 - `RunInfo.Attempts`, `RunInfo.Kept` and `RunInfo.ChangedAt`, with the type `RunAttempt`: nothing ever filled them. `history.Read` has the attempts, the kept signals and why a run changed.
 - `journal.Schemer`, which nothing asked for, and `journal.Record.Beat` and `journal.ReplayEnd.Status`, which nothing set, and `journal.PayloadError`, which no codec was ever given.
 

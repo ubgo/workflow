@@ -263,7 +263,7 @@ func (x *sqlTx) continueTarget(st *journal.RunState) (target, from int, err erro
 }
 
 // pinned is a start with what its flow's row gave it: the version it is pinned
-// to, and the queue and the priority it did not name.
+// to, and the queue it did not name.
 type pinned struct {
 	version int
 	run     backend.NewRun
@@ -271,7 +271,7 @@ type pinned struct {
 
 // pinFor is the version a start gets: its own, or for a start without the flow's
 // body (Version 0) the current one of the flow's row, or the ramp's. Such a start
-// also takes the queue and priority the row keeps for the version, when it names
+// also takes the queue the row keeps for the version, when it names
 // none. ErrUnsupported: the flow has no current version yet, or the version's
 // limits say SkipWhenFull, which only a host with the body can judge.
 func (x *sqlTx) pinFor(nr backend.NewRun) (pinned, error) {
@@ -308,9 +308,6 @@ func (x *sqlTx) pinFor(nr backend.NewRun) (pinned, error) {
 	}
 	if nr.Queue == "" {
 		nr.Queue = d.Queue
-	}
-	if nr.Priority == 0 {
-		nr.Priority = d.Priority
 	}
 	return pinned{version, nr}, nil
 }

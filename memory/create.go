@@ -253,10 +253,10 @@ func (b *Backend) pinFor(nr backend.NewRun) (int, error) {
 
 // rowDefaults gives a run pinned by the flow row (Version 0: a Ref start or a
 // schedule tick), or by a Ref that names a version, the defaults the row keeps
-// for the version it is pinned to: the queue and the priority, where the start
-// names none. A Ref start of a version whose limits SkipWhenFull is refused,
-// since only a host with the body can judge it; a library start (a tick)
-// queues and is admitted at its first claim.
+// for the version it is pinned to: the queue, where the start names none. A Ref
+// start of a version whose limits SkipWhenFull is refused, since only a host with
+// the body can judge it; a library start (a tick) queues and is admitted at its
+// first claim.
 func (b *Backend) rowDefaults(nr backend.NewRun, version int) (backend.NewRun, error) {
 	f := b.flows[nr.Flow]
 	if f == nil { // no worker has served the flow: a Ref may name a version all the same
@@ -268,9 +268,6 @@ func (b *Backend) rowDefaults(nr backend.NewRun, version int) (backend.NewRun, e
 	}
 	if nr.Queue == "" {
 		nr.Queue = d.Queue
-	}
-	if nr.Priority == 0 {
-		nr.Priority = d.Priority
 	}
 	return nr, nil
 }

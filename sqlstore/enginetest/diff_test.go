@@ -176,7 +176,7 @@ func (d *diff) served() map[string]backend.ServedFlow {
 		if g, ok := out[f]; ok { // a worker's start, and the defaults its build declares
 			g.Since = time.Date(2027, 1, 4, 8, d.rnd.IntN(3), 0, 0, time.UTC)
 			for i := range g.Versions {
-				g.Versions[i].Priority = d.rnd.IntN(3)
+				g.Versions[i].Queue = d.pick("", "", "q1")
 			}
 			out[f] = g
 		}
