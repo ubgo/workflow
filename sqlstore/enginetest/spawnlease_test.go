@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
@@ -28,7 +29,16 @@ type slowStarts struct {
 	kids, stops int
 	here        int             // stops in the write of children under way
 	create      context.Context // of that write
+	clk         *lateClock      // the engine's
 }
+
+// lateClock is the real clock, with what a test adds to it.
+type lateClock struct {
+	clock.Clock
+	late atomic.Int64
+}
+
+func (c *lateClock) Now() time.Time { return c.Clock.Now().Add(time.Duration(c.late.Load())) }
 
 const slowStops = 4
 
@@ -69,6 +79,7 @@ func (b *slowStarts) before(q string) {
 	default:
 	}
 	if b.waits.Load() > 0 { // it did not pass between the writes before this one: let it pass now
+		b.clk.late.Add(int64(250 * time.Millisecond)) // this write is a slow one too, or the next would be bigger
 		return
 	}
 	select {
@@ -82,9 +93,9 @@ func (b *slowStarts) before(q string) {
 // On a slow database the start of a group takes longer than the lease. A write of
 // children holds the parent's row on Postgres, and a renewal waits for it: the
 // pass renews between two writes, and starts every child without losing its lease.
-// It takes an engine that makes fewer than 200 children in one write (startChunk
-// in engine/children.go is 100): a second stop inside one write waits until the
-// lease is lost.
+// It takes an engine that makes fewer than 200 children in one write while the store is
+// slow (startChunk in engine/children.go is 100): a second stop inside one write waits
+// until the lease is lost.
 func TestAGroupStartsLongerThanALease(t *testing.T) {
 	const lease, n = 6 * time.Second, 2500
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
@@ -94,14 +105,14 @@ func TestAGroupStartsLongerThanALease(t *testing.T) {
 		if e.Name == "postgres" {
 			dsn = os.Getenv(enginetest.EnvPostgres)
 		}
-		be := &slowStarts{asked: make(chan struct{}, 1), create: t.Context()}
+		be := &slowStarts{asked: make(chan struct{}, 1), create: t.Context(), clk: &lateClock{Clock: clock.Real{}}}
 		slow := faults{every: be.before}
 		be.Backend = openFaulty(t, e, healthy, dsn, loc, &slow).Backend()
 		var mu sync.Mutex
 		var once sync.Once
 		settled := make(chan struct{})
 		var left []journal.PassLeft // how the parent's passes ended
-		eng := engine.New(be, engine.Lease(lease), engine.Poll(20*time.Millisecond), engine.GiveBackDelay(time.Millisecond),
+		eng := engine.New(be, engine.Clock(be.clk), engine.Lease(lease), engine.Poll(20*time.Millisecond), engine.GiveBackDelay(time.Millisecond),
 			engine.Observe(func(o journal.Observed) {
 				if o.Flow == "fan" && o.Left != "" {
 					mu.Lock()

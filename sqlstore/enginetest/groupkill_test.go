@@ -114,7 +114,7 @@ func TestAGroupGoesOnAfterAKillBetweenItsParts(t *testing.T) {
 		if !errors.As(err, &ee) || ee.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
 			t.Fatalf("the process was not killed: %v\n%s", err, out)
 		}
-		if all, _ := kidsIn(t, e, s, loc); all != 200 {
+		if all, _ := kidsIn(t, e, s, loc); all != 100+100 && all != 100+200 { // the second part is bigger when the first was fast
 			t.Fatalf("%d children after the kill, want those of the first two parts", all)
 		}
 		w := eng.Worker(engine.Slots(8))

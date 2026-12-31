@@ -8,6 +8,7 @@ import (
 	"maps"
 	"slices"
 	"sync/atomic"
+	"time"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
@@ -15,24 +16,45 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// startChunk is how many children one Create makes. Each Create has to end
-// within a third of a lease: a store may lock the row of the parent while it
+// startChunk is how many children one Create makes at first, and startChunkMost how many
+// it makes on a store that is fast (partSize). Each Create has to end within a third of a lease: a store may lock the row of the parent while it
 // writes them, and the renewal of the pass waits for that lock. Between two
 // Creates the pass renews its lease, so a group of any size can be started, and
 // a pass that crashed continues from the children that are saved. A store needs
 // a few milliseconds for a child, more for big inputs: those end a part early
 // (startBytes). When one part takes longer than the lease all the same, every pass
 // begins the start again; the log says so (cutOff).
-const startChunk = 100
+const (
+	startChunk     = 100
+	startChunkMost = 500
+)
 
 // startBytes is how many bytes of inputs one Create takes. A child whose own input has
 // more is a part alone, so an input that is too big for its time is the only one that
 // can hold up the start.
 const startBytes = 1 << 20
 
-// partOf is how many of runs the next Create takes: at least one.
-func partOf(runs []backend.NewRun) (n int) {
-	for size := 0; n < min(len(runs), startChunk); n++ {
+// partSize is how many children the Create after one of n takes, which took so long: twice
+// as many while a part needs less than a thirtieth of the lease, so that one on a store
+// that turns five times slower still ends within a third of it. Else it begins again with
+// the least. So it does after a part that found children there, or ones that cannot
+// start: they cost little, and say nothing of what a new one takes.
+func partSize(n int, took, lease time.Duration, cs []backend.Created) int {
+	made := func(c backend.Created) bool { return !c.Existing && !c.Unstarted && !c.Stopping }
+	for _, c := range cs {
+		if !made(c) {
+			return startChunk
+		}
+	}
+	if took >= lease/30 {
+		return startChunk
+	}
+	return min(2*n, startChunkMost)
+}
+
+// partOf is how many of runs the next Create takes: at least one, and at most so many.
+func partOf(runs []backend.NewRun, most int) (n int) {
+	for size := 0; n < min(len(runs), most); n++ {
 		if size += len(runs[n].Input); n > 0 && size > startBytes {
 			break
 		}
@@ -67,12 +89,13 @@ func (s *starter) StartChildren(ctx context.Context, req journal.SpawnRequest) e
 	}
 	unfitFirst(runs)
 	var stopping string
-	for made := 0; made < len(runs); {
-		part := runs[made : made+partOf(runs[made:])]
+	for made, most := 0, startChunk; made < len(runs); {
+		part := runs[made : made+partOf(runs[made:], most)]
 		if err := ctx.Err(); err != nil {
 			s.cutOff(ctx, err, made, len(runs))
 			return err
 		}
+		began := s.e.opt.clock.Now()
 		cs, err := call(ctx, s.e, "Create", func(ctx context.Context) ([]backend.Created, error) { return s.e.be.Create(ctx, part...) })
 		if err != nil {
 			if errors.Is(err, journal.ErrTooSlow) { // when the pass loses its lease meanwhile, its end says only that
@@ -82,6 +105,7 @@ func (s *starter) StartChildren(ctx context.Context, req journal.SpawnRequest) e
 			return err
 		}
 		made += len(part)
+		most = partSize(most, s.e.opt.clock.Now().Sub(began), s.e.opt.lease, cs)
 		s.e.noticeCreated(part, cs)
 		s.e.wake.notify()
 		for i, c := range cs {

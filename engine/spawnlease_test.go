@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -36,7 +37,7 @@ func (b *slowCreate) Create(ctx context.Context, runs ...backend.NewRun) ([]back
 	if runs[0].Parent == nil {
 		return b.Backend.Create(ctx, runs...)
 	}
-	if n := len(runs); n > 100 {
+	if n := len(runs); n > 500 {
 		return nil, fmt.Errorf("one Create of %d children", n)
 	}
 	nth := b.creates.Add(1)
@@ -96,6 +97,9 @@ func TestAGroupStartsLongerThanALease(t *testing.T) {
 	be := &slowCreate{Backend: r.be}
 	due := r.fk.Now().Add(lease / 3) // the parent's next renewal
 	be.writes = func(_ context.Context, children int) error {
+		if children > 100 { // the renewal would wait for it too long
+			return fmt.Errorf("one Create of %d children on a slow store", children)
+		}
 		r.fk.Advance(time.Duration(children) * 2 * lease / n)
 		return nil
 	}
@@ -134,6 +138,59 @@ func TestAGroupStartsLongerThanALease(t *testing.T) {
 	}
 	if s := r.log.String(); strings.Contains(s, "gave the run back") {
 		t.Errorf("a pass was cut off while it started the children:\n%s", s)
+	}
+}
+
+// spawned starts a group of n children on be, which keeps the size of each part it wrote.
+func spawned(r *rig, be *slowCreate, n int, took func(part int) time.Duration) []int {
+	r.t.Helper()
+	var parts []int // written by the parent's pass alone
+	be.writes = func(_ context.Context, children int) error {
+		if parts = append(parts, children); took != nil {
+			r.fk.Advance(took(len(parts)))
+		}
+		return nil
+	}
+	r.eng = r.engineOn(be, engine.GiveBackDelay(time.Millisecond), engine.Lease(30*time.Second))
+	var ran atomic.Int64
+	parent, _ := fanOut(&ran)
+	r.worker(r.eng, []workflow.Definition{parent})
+	h, err := parent.Start(r.ctx, r.eng, n)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	r.eventually("the parent waits for its children", func() bool { return r.status(h.Ref()) == journal.RunWaiting })
+	return parts
+}
+
+// On a store that is fast the parts of a group grow, up to 500 children. After one that
+// took a thirtieth of the lease they begin with 100 again.
+func TestThePartsOfAGroupGrowWhileTheStoreIsFast(t *testing.T) {
+	r := newFakeRig(t)
+	parts := spawned(r, &slowCreate{Backend: r.be}, 2500, func(part int) time.Duration {
+		if part == 5 {
+			return time.Second
+		}
+		return 900 * time.Millisecond
+	})
+	if want := []int{100, 200, 400, 500, 500, 100, 200, 400, 100}; !slices.Equal(parts, want) {
+		t.Errorf("the group started in parts of %v, want %v", parts, want)
+	}
+}
+
+// A pass that goes on with a group finds the children that are there at once. That says
+// nothing of how long new ones take, so the parts do not grow until some are made.
+func TestThePartsOfAGroupDoNotGrowOverChildrenThatAreThere(t *testing.T) {
+	r := newRig(t)
+	be := &slowCreate{Backend: r.be, before: func(nth int64) error {
+		if nth == 4 {
+			return errNetwork
+		}
+		return nil
+	}}
+	parts := spawned(r, be, 1000, nil)
+	if want := []int{100, 200, 400, 100, 100, 100, 100, 100, 100, 100, 100, 200}; !slices.Equal(parts, want) {
+		t.Errorf("the group started in parts of %v, want %v", parts, want)
 	}
 }
 
@@ -224,7 +281,7 @@ func TestAGroupResetWhileItStarts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.eventually("the first two parts ran", func() bool { return kidsBy(r)[journal.RunDone] == 200 })
+	r.eventually("the first two parts ran", func() bool { return kidsBy(r)[journal.RunDone] == 100+200 })
 	r.eventually("the pass gave the run back", func() bool { return r.status(h.Ref()) != journal.RunRunning })
 	if err := eng.Reset(r.ctx, h.Ref(), journal.ResetRequest{From: "kids#0", KeepDone: true}); err != nil {
 		t.Fatal(err)
