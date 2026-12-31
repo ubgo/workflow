@@ -171,7 +171,7 @@ func (p *planner) notesOnDone() (notes []string) {
 		case s.Attempt == v.Attempt: // PlannedCall shows it, but not what an older try under its key did
 			told[id] = s.Done
 			continue
-		case r.Kind == KindSpawn, r.Kind == KindCall && (p.next[request] || v.hasSameChild(s)): // the notes on the children tell it
+		case r.Kind == KindSpawn, r.Kind == KindCall: // the notes on the children tell it
 			continue
 		case s.Reached && !p.next[request]:
 			continue
@@ -194,14 +194,6 @@ func (p *planner) notesOnDone() (notes []string) {
 		notes = append(notes, fmt.Sprintf("%s of attempt %d is done and stands: %s", cmp.Or(r.Key, "the body"), s.Attempt, how))
 	}
 	return notes
-}
-
-// hasSameChild reports whether the current attempt has the child that an older one's Call
-// started. After NextKey it has another one there, and nothing it shows tells of the first.
-func (v View) hasSameChild(s Stand) bool {
-	return slices.ContainsFunc(v.stretchOf(s.Generation, s.Attempt).Children, func(was ChildLink) bool {
-		return was.Record == s.Record.Key && slices.ContainsFunc(v.Children, func(l ChildLink) bool { return l.Run == was.Run })
-	})
 }
 
 // notesOnEarlier say of each Do that NextKey names and the current attempt has
@@ -327,10 +319,47 @@ func (v View) notesOnOlder(told map[string]bool, skip func(Stand) bool) (notes [
 // generation.
 func (s Stretch) placeOf(call string) string { return s.Instance + " " + call }
 
+// notesOnReplaced name what stands or may of the children that calls of v's generation
+// started and that no call starts again now: NextKey or a definite no gave the call a new
+// child since, or a later attempt made it with another input. A plan looks into the
+// children that start again, so nothing else in it shows these. at is the path of v.
+func (w childWalk) notesOnReplaced(v View, at string) (notes []string, err error) {
+	for _, s := range v.stretches() {
+		if s.Instance != v.Instance || s.Attempt > v.Attempt {
+			continue
+		}
+		for _, l := range slices.Backward(s.Children) {
+			r := s.record(l.Record)
+			if w.told[l.Run] || r.Compensates != "" { // that one is judged with the effect it undid
+				continue
+			}
+			w.told[l.Run] = true
+			left, err := whatStands(w.read, l, v.claimOn(r, s))
+			if err != nil || left == "" {
+				if err != nil {
+					return notes, err
+				}
+				continue
+			}
+			how := "made again it starts a new child, which does that a second time"
+			if c, err := w.read(l.Run); err == nil && c.isStartOf(v, l) {
+				how = "with the input it had there it goes on with that child, and with another it starts one beside it"
+			}
+			call := CallName(v.highestGeneration(), s.Generation, l.Record)
+			if r.Kind == KindSpawn {
+				call += "/" + shortItem(v.atStretch(s).childrenOf(r), l.Identity)
+			}
+			notes = append(notes, fmt.Sprintf("%s%s of attempt %d left child %s behind (%s): %s", at, call, s.Attempt, l.Run, left, how))
+		}
+	}
+	return notes, nil
+}
+
 // replacedChild is what a plan does with the runs that NextKey replaces by a new
 // child.
 type replacedChild struct {
 	runs  []RunID
+	told  []RunID  // those of runs that notes tell of: an operator's yes covers the others
 	stop  []RunID  // those, and those below them, that may still act and that nothing else asks to stop
 	notes []string // what stands or may of all of them: the new child makes it a second time, under a key of its own
 }
@@ -346,6 +375,7 @@ func (v View) lookIntoReplaced(read ReadRun, identity, at string) (replacedChild
 		} else if said {
 			continue
 		}
+		out.told = append(out.told, m.run)
 		told := map[string]bool{}
 		walk := standingWalk{read, func(s Standing) error {
 			if s.Live && !s.Stopping {

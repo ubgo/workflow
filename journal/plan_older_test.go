@@ -235,35 +235,77 @@ func TestAPlanNamesWhatAnOlderAttemptDid(t *testing.T) {
 	}
 }
 
-// NextKey gave the call of attempt 1 a new child, which got a no. What the first child did
-// stands, and only the plan's own line about the call tells it: the notes on the children
-// look into the new one.
-func TestAPlanNamesACallWhoseChildWasReplaced(t *testing.T) {
-	call := func(seq int64, status Status, more ...func(*Record)) Record {
-		return rec(seq, "part#0", status, append([]func(*Record){kind(KindCall), request("i/part~hA#0")}, more...)...)
-	}
-	link := func(run RunID) []ChildLink { return []ChildLink{{Run: run, Record: "part#0", Identity: "i/part~hA#0"}} }
-	const says = "part#0 of attempt 1 is done and stands: made again, it goes out under another key and happens a second time"
-	for name, c := range map[string]struct {
-		child    RunID
-		declines map[string]int
-		want     []string
-	}{
-		"another child":  {"r_new", map[string]int{"i/part~hA#0": 1}, []string{says}},
-		"the same child": {"r_old", nil, nil},
-	} {
+// NextKey gave a call of attempt 1 a new child. What the first child did stands, and the
+// notes on the children that start again look into the new one only: so the plan has a line
+// about the child left behind, also for one item of a Spawn, and for a call of a child.
+func TestAPlanNamesAChildThatWasReplaced(t *testing.T) {
+	const again = "made again it starts a new child, which does that a second time"
+	old := View{Run: "r_old", Key: "i/part~hA#0", Status: RunFailed, Generation: 1, Attempt: 1, Records: []Record{does("charge#0", "o/charge", keyed)}}
+	now := View{Run: "r_new", Key: "i/part~hA#0~d1", Status: RunFailed, Generation: 1, Attempt: 1}
+	other := View{Run: "r_b", Key: "i/part/bbbbbb#0", Status: RunDone, Generation: 1, Attempt: 1}
+	paid := func(k Kind, identity string, kids func(RunID) []ChildLink) View {
+		call := func(seq int64, status Status, more ...func(*Record)) Record {
+			return rec(seq, "part#0", status, append([]func(*Record){kind(k), func(r *Record) {
+				if k == KindCall {
+					r.Request = identity
+				}
+			}}, more...)...)
+		}
 		v := view(call(2, StatusFailed, attempt(2)))
-		v.Attempt, v.Children, v.Declines = 2, link(c.child), c.declines
-		was := older(1, call(1, StatusDone))
-		was.Children = link("r_old")
+		v.Attempt, v.Children, v.Declines = 2, kids("r_new"), map[string]int{identity: 1}
+		was := older(1, call(1, StatusFailed))
+		was.Children = kids("r_old")
 		v.Past = []Stretch{was}
-		kids := map[RunID]View{"r_old": {Run: "r_old", Status: RunDone}, "r_new": {Run: "r_new", Status: RunFailed}}
-		p, err := PlanReset(v, ResetRequest{From: "part#0"}, reader(kids))
+		return v
+	}
+	byCall := paid(KindCall, "i/part~hA#0", func(run RunID) []ChildLink {
+		return []ChildLink{{Run: run, Record: "part#0", Identity: "i/part~hA#0"}}
+	})
+	bySpawn := paid(KindSpawn, "i/part/aaaaaa#0", func(run RunID) []ChildLink {
+		return []ChildLink{{Run: run, Record: "part#0", Identity: "i/part/aaaaaa#0"}, {Run: "r_b", Record: "part#0", Identity: "i/part/bbbbbb#0"}}
+	})
+	below := byCall
+	below.Run, below.Key = "r_mid", ""
+	above := view(rec(1, "mid#0", StatusFailed, kind(KindCall), request("i/mid~hA#0")))
+	above.Children = []ChildLink{{Run: "r_mid", Record: "mid#0", Identity: "i/mid~hA#0"}}
+	changed := byCall // not by NextKey: attempt 2 made the call with another input
+	changed.Declines, changed.Records = nil, []Record{rec(2, "part#0", StatusFailed, kind(KindCall), request("i/part~hB#0"), attempt(2))}
+	changed.Children = []ChildLink{{Run: "r_changed", Record: "part#0", Identity: "i/part~hB#0"}}
+	same := byCall
+	same.Declines, same.Children = nil, byCall.Past[0].Children
+	for name, c := range map[string]struct {
+		v    View
+		from string
+		want string // "": no note
+	}{
+		"a call":              {byCall, "part#0", "part#0 of attempt 1 left child r_old behind (charge#0 stands): " + again},
+		"an item":             {bySpawn, "part#0", "part#0/aaaa#0 of attempt 1 left child r_old behind (charge#0 stands): " + again},
+		"a call of a child":   {above, "mid#0", "child mid#0: part#0 of attempt 1 left child r_old behind (charge#0 stands): " + again},
+		"with another input":  {changed, "part#0", "part#0 of attempt 1 left child r_old behind (charge#0 stands): with the input it had there it goes on with that child"},
+		"the same child":      {same, "part#0", ""},
+		"a call that is kept": {byCall, "next#0", "part#0 of attempt 1 left child r_old behind (charge#0 stands): " + again},
+	} {
+		if c.from == "next#0" {
+			c.v.Records = append(slices.Clone(c.v.Records), rec(3, "next#0", StatusFailed, keyed, attempt(2)))
+		}
+		kids := map[RunID]View{"r_old": old, "r_new": now, "r_b": other, "r_mid": below, "r_changed": {Run: "r_changed", Status: RunFailed}}
+		if strings.Contains(name, "item") {
+			first, next := old, now
+			first.Key, next.Key = "i/part/aaaaaa#0", "i/part/aaaaaa#0~d1"
+			kids["r_old"], kids["r_new"] = first, next
+		}
+		p, err := PlanReset(c.v, ResetRequest{From: c.from}, reader(kids))
 		if err != nil {
 			t.Fatal(name, err)
 		}
-		if !slices.Equal(p.Notes, c.want) {
-			t.Errorf("%s: notes %q, want %q", name, p.Notes, c.want)
+		n := 0
+		for _, note := range p.Notes {
+			if strings.Contains(note, "left child") {
+				n++
+			}
+		}
+		if c.want == "" && n > 0 || c.want != "" && (n != 1 || !strings.Contains(strings.Join(p.Notes, "\n"), c.want)) {
+			t.Errorf("%s: notes %q, want one with %q", name, p.Notes, c.want)
 		}
 	}
 }

@@ -157,9 +157,10 @@ func (s *story) untold(v journal.View, req journal.ResetRequest) string {
 			return !slices.ContainsFunc(words, func(w string) bool { return !holdsName(line, w) })
 		})
 	}
-	saysFirst := func(call string) bool { // a line about this call of the run itself, not of a child or a generation
-		return slices.ContainsFunc(slices.Concat(p.Notes, p.Unknown), func(line string) bool {
-			return strings.HasPrefix(line, call) && holdsName(line[:min(len(line), len(call)+1)], call)
+	saysOf := func(l olderChild) bool { // a line about a child that was left behind names its run
+		return slices.ContainsFunc(p.Notes, func(line string) bool {
+			call, _, _ := strings.Cut(line, " left child "+string(l.Run)+" behind")
+			return call != line && strings.HasPrefix(line, l.Record) && strings.HasSuffix(call, fmt.Sprintf(" of attempt %d", l.attempt))
 		})
 	}
 	named := func(call string) bool { // by NextKey, itself or an item of it
@@ -205,7 +206,7 @@ func (s *story) untold(v journal.View, req journal.ResetRequest) string {
 	}
 	for _, l := range s.startedAgain(v, p) {
 		told := func(words ...string) bool { // a call that has another child now left this one behind, so its own line tells of all in it
-			return says(words...) || l.left && saysFirst(fmt.Sprintf("%s of attempt %d", l.Record, l.attempt))
+			return says(words...) || l.left && saysOf(l)
 		}
 		if missing := s.laterGenerationOf(s.view(string(l.Run)), req.KeepDone, told); missing != "" && !named(l.Record) {
 			return missing + ", and " + plan
@@ -214,8 +215,7 @@ func (s *story) untold(v journal.View, req journal.ResetRequest) string {
 	return ""
 }
 
-// olderChild is a child of a run, and the newest attempt that asked for it, whether or not
-// it came to start it: a plan names a call once, by that one.
+// olderChild is a child of a run, and the newest attempt that had it.
 type olderChild struct {
 	journal.ChildLink
 	attempt int
@@ -239,13 +239,7 @@ func (s *story) startedAgain(v journal.View, p journal.ResetPlan) []olderChild {
 				left = left || strings.Contains(l.Identity, "~call/") && slices.ContainsFunc(v.Children, func(now journal.ChildLink) bool {
 					return now.Record == l.Record && now.Identity != l.Identity
 				})
-				asked := g.Attempt
-				for _, o := range newestFirst(v) {
-					if slices.ContainsFunc(o.Records, func(r journal.Record) bool { return r.Key == l.Record && sentAs(o, r) == kid.Key }) {
-						asked = max(asked, o.Attempt)
-					}
-				}
-				out = append(out, olderChild{l, asked, left})
+				out = append(out, olderChild{l, g.Attempt, left})
 			}
 		}
 	}

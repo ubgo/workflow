@@ -189,10 +189,11 @@ func (v View) isAskedAbout(r Record, identity string) bool {
 // childWalk reads one child of the run, and the children under it.
 type childWalk struct {
 	read        ReadRun
-	call        string // what NextKey names to make it a new child
-	keepDone    bool   // of the reset
-	dropSignals bool   // of the reset
-	write       bool   // it is asked by the write that starts the child, not by a plan
+	call        string         // what NextKey names to make it a new child
+	keepDone    bool           // of the reset
+	dropSignals bool           // of the reset
+	write       bool           // it is asked by the write that starts the child, not by a plan
+	told        map[RunID]bool // of a plan: the runs its notes tell of already
 }
 
 // child looks at child l of a call r that parent made: at what a new one would
@@ -224,6 +225,9 @@ func (v View) isStartOf(parent View, l ChildLink) bool {
 
 // visit looks at one run: at is its path from the run being reset.
 func (w childWalk) visit(run RunID, at string) (questions, error) {
+	if w.told != nil {
+		w.told[run] = true
+	}
 	v, err := w.read(run)
 	if errors.Is(err, ErrNotFound) {
 		return questions{notes: []string{fmt.Sprintf("child %s (%s) was pruned: the call will fail; NextKey(%q) makes a new one", at, run, w.call)}}, nil
@@ -252,6 +256,12 @@ func (w childWalk) visit(run RunID, at string) (questions, error) {
 					more = more.onlyNotes()
 				}
 				found.add(more)
+			}
+		}
+		if w.told != nil {
+			left, err := w.notesOnReplaced(in, "child "+at+": ")
+			if found.notes = append(found.notes, left...); err != nil {
+				return found, err
 			}
 		}
 	}

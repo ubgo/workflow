@@ -345,9 +345,12 @@ func (v View) childrenOf(r Record) []ChildLink {
 // one would replace, and at what is sent again. It adds the runs that NextKey
 // replaces, and those to stop below them, to steps.
 func (p *planner) lookIntoChildren(steps *resetSteps) (questions, error) {
-	v, found := p.view, questions{}
+	v, found, told := p.view, questions{}, map[RunID]bool{}
 	for _, r := range v.childCalls(v.stretches()[0]) {
 		if _, current := p.call(r.Key); current && !p.runsAgain(r) {
+			for _, l := range v.Children { // it stays, and so does its child
+				told[l.Run] = told[l.Run] || l.Record == r.Key
+			}
 			continue
 		}
 		links := v.childrenOf(r)
@@ -363,12 +366,15 @@ func (p *planner) lookIntoChildren(steps *resetSteps) (questions, error) {
 				old, err := v.lookIntoReplaced(p.read, l.Identity, call)
 				steps.replaced, steps.stop = append(steps.replaced, old.runs...), append(steps.stop, old.stop...)
 				found.notes = append(found.notes, old.notes...)
+				for _, run := range old.told {
+					told[run] = true
+				}
 				if err != nil {
 					return found, err
 				}
 				continue
 			}
-			w := childWalk{read: p.read, call: call, keepDone: p.req.KeepDone, dropSignals: p.req.DropSignals}
+			w := childWalk{read: p.read, call: call, keepDone: p.req.KeepDone, dropSignals: p.req.DropSignals, told: told}
 			more, err := w.child(v, r, links, l, "", p.raise[l.Identity])
 			if err != nil {
 				return found, err
@@ -379,7 +385,9 @@ func (p *planner) lookIntoChildren(steps *resetSteps) (questions, error) {
 			found.add(more)
 		}
 	}
-	return found, nil
+	left, err := childWalk{read: p.read, told: told}.notesOnReplaced(v, "")
+	found.notes = append(found.notes, left...)
+	return found, err
 }
 
 // generations are the current stretch, then every ended generation the run went
