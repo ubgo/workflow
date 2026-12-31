@@ -35,7 +35,11 @@ func try[T any](ctx Ctx, sc *scope, r journal.Record, w work[T]) (T, error) {
 	v, terr := runTry(t.ctx, sc, w)
 	t.running = false
 	t.used = t.call.used.Load() // before the After, which may read the key too
-	t.r.KeyUse = keyUseAfter(t.r, t.used)
+	older := t.r
+	t.r.KeyUse = keyUseAfter(older, true)
+	if !t.used {
+		t.unread = keyUseAfter(older, false)
+	}
 	if terr != nil {
 		return zero, t.failed(terr)
 	}
@@ -62,6 +66,7 @@ type attempt struct {
 	info    CallInfo
 	call    *callState
 	used    bool            // the action used its key, or may have
+	unread  journal.KeyUse  // what KeyUse is when it did not, and said a definite no
 	ctx     context.Context // the action's, with the values of the Befores
 	watched bool            // the Afters ran
 	running bool            // the action is running: if the try unwinds now, the action ended its goroutine
@@ -214,10 +219,8 @@ func (t *attempt) failed(terr error) error {
 		return err
 	}
 	v := p.judge(t.r, t.policy, now, terr)
-	if v.definite && t.used { // a no under the key speaks for every try of it
-		t.r.KeyUse = ""
-	}
 	if v.definite {
+		t.r.KeyUse = t.unread // "" when it read the key: such a no speaks for every try under it
 		v.saved = p.besideOlderWork(t.r, v.saved)
 	}
 	t.runAfters(v.saved)
@@ -308,12 +311,14 @@ func mayHaveActed(r journal.Record) bool {
 }
 
 // keyUseAfter is a Keyed call's KeyUse once a try of it ended with no answer under
-// the key. used says that the try read the key, or may have.
-func keyUseAfter(r journal.Record, used bool) journal.KeyUse {
+// the key. acted says that the try may have done its work: every one that ran and did
+// not end on a definite no, also when it never read the key. An action may be safe to
+// repeat without it, and it did the work all the same.
+func keyUseAfter(r journal.Record, acted bool) journal.KeyUse {
 	switch {
 	case !r.Keyed || r.ReadOnly || r.NoEffect:
 		return ""
-	case used || r.KeyUse == journal.KeyOpen:
+	case acted || r.KeyUse == journal.KeyOpen:
 		return journal.KeyOpen
 	}
 	return journal.KeyUnread

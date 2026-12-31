@@ -71,17 +71,18 @@ type Record struct {
 type KeyUse string
 
 const (
-	// KeyOpen: a try used the key, or may have, and no later try got an answer under
-	// it. What it asked for may have happened, whatever a later try says that did
-	// not read the key: only a success or a no under the key settles it.
+	// KeyOpen: a try may have done its work and got no answer, and no later try got one
+	// under the key. The work may have happened, whatever a later try says that did
+	// not read the key: only a success or a no under the key settles it. A try counts
+	// also when it never read the key, since a Keyed action may be safe without it.
 	KeyOpen KeyUse = "open"
-	// KeyUnread: the last try ended without reading the key, so its no speaks for
+	// KeyUnread: the last try said a definite no without reading the key, so it speaks for
 	// itself and for no try, of this attempt or an older one, whose key is open.
 	KeyUnread KeyUse = "unread"
 )
 
-// IsKeyOpen reports whether a try of the call sent its key, or may have, and no
-// answer came under it. A record that still says running was cut off, and nobody
+// IsKeyOpen reports whether a try of a Keyed call may have done its work, and no
+// answer came under its key. A record that still says running was cut off, and nobody
 // saved whether that try read the key.
 func (r Record) IsKeyOpen() bool {
 	return r.KeyUse == KeyOpen || r.Status == StatusRunning && r.Keyed && !r.hasNoEffect()

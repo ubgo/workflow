@@ -41,7 +41,9 @@ type DryRunner[In, Out any] interface {
 //
 // An action that is safe to repeat for another reason may make the promise too,
 // such as one that writes a row under an id from its input: made twice, it leaves
-// the same one row.
+// the same one row. When it does not read CallKey, a [Permanent] of a later try does
+// not answer for an earlier one that got no answer: the row may be there, so the call
+// may have happened, and IsPermanent is false.
 type Keyed interface {
 	// Keyed reports whether Run sends CallKey to the provider, or is as safe to
 	// repeat without it.

@@ -239,12 +239,11 @@ func TestEveryWayThreeTriesEnd(t *testing.T) {
 				if v.Status != journal.RunFailed || try != len(seq)+1 {
 					t.Fatalf("%v job %v key %s: %s after %d tries: %+v", seq, asJob, key, v.Status, try, v.Err)
 				}
-				crashed, cut := false, false // a try that was cut off saved nothing of what it did
+				crashed := false // a try that was cut off saved nothing of what it did
 				for _, w := range seq {
 					crashed = crashed || w == "crash" || w == "crash-late"
-					cut = cut || crashed || w == "stop"
 				}
-				unknown := len(seq) > 0 && (key == "none" || key == "no first") || asJob && crashed || key == "never read" && cut
+				unknown := len(seq) > 0 && key != "read" || asJob && crashed // only a no under the key settles a try
 				got := v.BodyEnd != journal.BodyNo
 				if !asJob {
 					got = v.Records[0].Unknown()

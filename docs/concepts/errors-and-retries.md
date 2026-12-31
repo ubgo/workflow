@@ -57,7 +57,7 @@ limited := workflow.Permanent(&LimitError{Left: 900})
 ```
 
 - **Any other error** is a failed try. The policy decides.
-- **[RetryAfter](https://pkg.go.dev/github.com/ubgo/workflow#RetryAfter)** is a failed try that also names the delay, for a `Retry-After` header. It counts as a try, so it needs a policy that allows one more.
+- **[RetryAfter](https://pkg.go.dev/github.com/ubgo/workflow#RetryAfter)** is a failed try that also names the delay, for a `Retry-After` header. It counts as a try, so it needs a policy that allows one more. `Max` does not cut that delay, nor one from `DelayFor`.
 - **[Snooze](https://pkg.go.dev/github.com/ubgo/workflow#Snooze)** is not a failure: "not now, ask me again in two hours". It does not count as a try and needs no policy. A call may snooze 100 times, and never past its policy's `Until`. After that the call fails.
 - **[Permanent](https://pkg.go.dev/github.com/ubgo/workflow#Permanent)** is a definite no. No other try follows.
 
@@ -74,7 +74,7 @@ limited := workflow.Permanent(&LimitError{Left: 900})
 
 `Permanent` says two things: a retry will not help, and *you know that nothing was done*. A declined card is one. A timeout is not: the provider may have done the work, so leave it unmarked.
 
-It speaks for the earlier tries of the call too, because they used the same key. Say the first try sent a charge and lost the reply, and the second finds that the customer is closed. That is no answer to the charge. The library helps when the check comes first: a try that says no before it read `CallKey` speaks for itself alone. The call then may have happened, `IsPermanent` is false, and the next reset sends the old key. After a reset the call itself also remembers: a no for a call that an earlier attempt did, or may have done, is not `IsPermanent`, and its text says so. When the try has read the key, ask the provider before you say `Permanent`.
+It speaks for the earlier tries of the call too, because they used the same key. Say the first try sent a charge and lost the reply, and the second finds that the customer is closed. That is no answer to the charge. The library helps when the check comes first: a try that says no before it read `CallKey` speaks for itself alone. The call then may have happened, `IsPermanent` is false, and the next reset sends the old key. That holds also for a `Keyed` action that never reads the key, since it may have done its work without it. After a reset the call itself also remembers: a no for a call that an earlier attempt did, or may have done, is not `IsPermanent`, and its text says so. When the try has read the key, ask the provider before you say `Permanent`.
 
 The library never says `Permanent` for you. When an action did its work and its result cannot be saved, for example a number that is `NaN`, the call fails with [`ErrUnsaved`](https://pkg.go.dev/github.com/ubgo/workflow#pkg-variables) and `IsPermanent` is false: the money was taken.
 

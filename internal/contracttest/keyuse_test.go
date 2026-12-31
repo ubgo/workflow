@@ -245,3 +245,51 @@ func TestANoAfterAResetOfACallWithoutAKey(t *testing.T) {
 		})
 	}
 }
+
+// Keyed allows an action that is safe to repeat without CallKey, such as one that writes
+// a row under an id from its input. Its first try writes the row and loses the reply; the
+// next says a definite no. The row is there, so the flow must not hear a plain no.
+func TestANoOfAnActionThatNeedsNoKey(t *testing.T) {
+	for name, tries := range map[string]int{"in the next try": 2, "after a reset": 1} {
+		t.Run(name, func(t *testing.T) {
+			st, n, rows := journal.NewMemoryJournal(), 0, map[string]bool{}
+			write := funcAct[string, string]{"write", true, func(_ context.Context, id string) (string, error) {
+				if n++; n == 1 {
+					rows[id] = true
+					return "", errLost
+				}
+				return "", workflow.Permanent(errors.New("the account is closed"))
+			}}
+			var heard error
+			fl := workflow.Define("rows", func(ctx workflow.Ctx, in string) (string, error) {
+				_, err := workflow.Do(ctx, "write", write, in, workflow.Retry(workflow.RetryPolicy{Attempts: tries, Initial: time.Nanosecond}))
+				heard = err
+				return "", err
+			})
+			run := func(more ...workflow.InlineOption) error {
+				_, err := workflow.RunInline(bg, fl, "o", append(more, workflow.Store(st), workflow.RunIDOf("r"))...)
+				return err
+			}
+			err := run()
+			if tries == 1 {
+				err = run(workflow.ResetFrom("write#0"))
+			}
+			if n != 2 || !rows["o"] || heard == nil || err == nil {
+				t.Fatalf("setting: %d tries, rows %v, heard %v, run %v", n, rows, heard, err)
+			}
+			if workflow.IsPermanent(heard) || workflow.IsPermanent(err) {
+				t.Errorf("the row was written, and the flow hears a definite no: %v; who waits for the run: %v", heard, err)
+			}
+			v, verr := st.View(bg, "r")
+			if verr != nil {
+				t.Fatal(verr)
+			}
+			if keeps := len(v.Declines) == 0; !keeps {
+				t.Errorf("a no that may stand beside the row moved the key on: %v", v.Declines)
+			}
+			if len(v.Stands()) == 0 {
+				t.Error("the row was written, and nothing is listed as standing")
+			}
+		})
+	}
+}
