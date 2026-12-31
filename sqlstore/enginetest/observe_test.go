@@ -24,7 +24,7 @@ func TestBucketsObserveKeepsPendingReservations(t *testing.T) {
 		const capacity, leak = 40, 2
 		var last time.Duration
 		for range 50 {
-			w, err := m.Reserve(ctx, "q", capacity, leak, 1, fk.Now())
+			w, err := m.Reserve(ctx, "q", capacity, leak, 1)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -33,26 +33,26 @@ func TestBucketsObserveKeepsPendingReservations(t *testing.T) {
 		if last != 5*time.Second {
 			t.Fatalf("the 50th reservation: wait %v, want 5s", last)
 		}
-		if err := m.Observe(ctx, "q", capacity, leak, 1, fk.Now()); err != nil {
+		if err := m.Observe(ctx, "q", capacity, leak, 1); err != nil {
 			t.Fatal(err)
 		}
-		if w, err := m.Reserve(ctx, "q", capacity, leak, 1, fk.Now()); err != nil || w != 5500*time.Millisecond {
+		if w, err := m.Reserve(ctx, "q", capacity, leak, 1); err != nil || w != 5500*time.Millisecond {
 			t.Fatalf("the 51st reservation after a reading of 1: wait %v, err %v; want 5.5s, after the queued ones", w, err)
 		}
 		// The queue drains: 51 units at 2/s is below capacity after 6s
 		// (51 - 12 = 39). Those 39 are promised too: a reading of 1 leaves them.
 		fk.Advance(6 * time.Second)
-		if err := m.Observe(ctx, "q", capacity, leak, 1, fk.Now()); err != nil {
+		if err := m.Observe(ctx, "q", capacity, leak, 1); err != nil {
 			t.Fatal(err)
 		}
-		if w, _ := m.Take(ctx, "q", capacity, leak, 39, fk.Now()); w != 19*time.Second {
+		if w, _ := m.Take(ctx, "q", capacity, leak, 39); w != 19*time.Second {
 			t.Fatalf("a take of 39 on a level of 39 after a reading of 1: wait %v, want 19s", w)
 		}
 		// A reading may raise the level, up to capacity.
-		if err := m.Observe(ctx, "q", capacity, leak, 1000, fk.Now()); err != nil {
+		if err := m.Observe(ctx, "q", capacity, leak, 1000); err != nil {
 			t.Fatal(err)
 		}
-		if w, _ := m.Reserve(ctx, "q", capacity, leak, 1, fk.Now()); w != 500*time.Millisecond {
+		if w, _ := m.Reserve(ctx, "q", capacity, leak, 1); w != 500*time.Millisecond {
 			t.Fatalf("a reservation after a reading above capacity: wait %v, want 0.5s (level held at capacity)", w)
 		}
 	})
@@ -74,7 +74,7 @@ func TestBucketsObserveRacesReserve(t *testing.T) {
 		const capacity, leak = 40, 2
 		var waits []time.Duration
 		for range 41 {
-			w, err := res.Reserve(ctx, "q", capacity, leak, 1, fk.Now())
+			w, err := res.Reserve(ctx, "q", capacity, leak, 1)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -92,14 +92,14 @@ func TestBucketsObserveRacesReserve(t *testing.T) {
 					return
 				default:
 				}
-				if err := obs.Observe(ctx, "q", capacity, leak, 0, fk.Now()); err != nil {
+				if err := obs.Observe(ctx, "q", capacity, leak, 0); err != nil {
 					observeErr = err
 					return
 				}
 			}
 		}()
 		for range 39 {
-			w, err := res.Reserve(ctx, "q", capacity, leak, 1, fk.Now())
+			w, err := res.Reserve(ctx, "q", capacity, leak, 1)
 			if err != nil {
 				close(stop)
 				wg.Wait()

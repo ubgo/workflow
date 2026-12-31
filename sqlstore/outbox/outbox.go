@@ -30,7 +30,7 @@ var ErrInvalid = sqlstore.ErrInvalid
 // are written into statements unquoted.
 var nameRE = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,30}$`)
 
-// Option configures an Outbox.
+// Option configures an Outbox. New returns ErrInvalid for a value it cannot use.
 type Option func(*Outbox) error
 
 // WithClock makes the outbox read c instead of the database's clock for
@@ -43,9 +43,10 @@ type Option func(*Outbox) error
 // timers are the process's.
 func WithClock(c clock.Clock) Option {
 	return func(o *Outbox) error {
-		if c != nil {
-			o.clk, o.fixed = c, c
+		if c == nil {
+			return fmt.Errorf("%w: a nil clock", ErrInvalid)
 		}
+		o.clk, o.fixed = c, c
 		return nil
 	}
 }
@@ -82,12 +83,13 @@ type IDGenerator func() (string, error)
 func DefaultIDGenerator() (string, error) { return randomID("obx"), nil }
 
 // WithIDGenerator sets how entry IDs are made (UUIDv7, ULID, the app's
-// own). A nil generator is ignored.
+// own).
 func WithIDGenerator(g IDGenerator) Option {
 	return func(o *Outbox) error {
-		if g != nil {
-			o.ids = g
+		if g == nil {
+			return fmt.Errorf("%w: a nil IDGenerator", ErrInvalid)
 		}
+		o.ids = g
 		return nil
 	}
 }
@@ -96,9 +98,10 @@ func WithIDGenerator(g IDGenerator) Option {
 // (a failed start, a dead entry). The default discards.
 func WithLogger(l *slog.Logger) Option {
 	return func(o *Outbox) error {
-		if l != nil {
-			o.log = l
+		if l == nil {
+			return fmt.Errorf("%w: a nil logger", ErrInvalid)
 		}
+		o.log = l
 		return nil
 	}
 }

@@ -32,53 +32,43 @@ func TestBucketsLeak(t *testing.T) {
 		m := e.Open(t, e.Loc(t), sqlstore.WithClock(fk)).Buckets()
 		const capacity, leak = 2, 1
 		for i, want := range []time.Duration{0, 0, time.Second} {
-			if w, err := m.Take(ctx, "shop", capacity, leak, 1, fk.Now()); err != nil || w != want {
+			if w, err := m.Take(ctx, "shop", capacity, leak, 1); err != nil || w != want {
 				t.Fatalf("take %d: wait %v, err %v; want %v", i, w, err, want)
 			}
 		}
-		if w, _ := m.Take(ctx, "other", capacity, leak, 1, fk.Now()); w != 0 {
+		if w, _ := m.Take(ctx, "other", capacity, leak, 1); w != 0 {
 			t.Fatalf("another key waits %v: keys share a bucket", w)
 		}
 		fk.Advance(500 * time.Millisecond)
-		if w, _ := m.Take(ctx, "shop", capacity, leak, 1, fk.Now()); w != 500*time.Millisecond {
+		if w, _ := m.Take(ctx, "shop", capacity, leak, 1); w != 500*time.Millisecond {
 			t.Fatalf("half drained: wait %v, want 500ms", w)
 		}
 		fk.Advance(500 * time.Millisecond)
-		if w, _ := m.Take(ctx, "shop", capacity, leak, 1, fk.Now()); w != 0 {
+		if w, _ := m.Take(ctx, "shop", capacity, leak, 1); w != 0 {
 			t.Fatalf("drained by one: wait %v, want 0", w)
 		}
-		if err := m.Observe(ctx, "shop", capacity, leak, 9, fk.Now()); err != nil {
+		if err := m.Observe(ctx, "shop", capacity, leak, 9); err != nil {
 			t.Fatal(err)
 		}
-		if w, _ := m.Take(ctx, "shop", capacity, leak, 1, fk.Now()); w != time.Second {
+		if w, _ := m.Take(ctx, "shop", capacity, leak, 1); w != time.Second {
 			t.Fatalf("after the upstream reported a full bucket: wait %v, want 1s", w)
 		}
-		if err := m.Observe(ctx, "shop", capacity, leak, -3, fk.Now()); err != nil {
+		if err := m.Observe(ctx, "shop", capacity, leak, -3); err != nil {
 			t.Fatal(err)
 		}
-		if w, _ := m.Take(ctx, "shop", capacity, leak, 1, fk.Now()); w != time.Second {
+		if w, _ := m.Take(ctx, "shop", capacity, leak, 1); w != time.Second {
 			t.Fatalf("a lower reading freed what is promised: wait %v, want 1s", w)
 		}
 		fk.Advance(1500 * time.Millisecond) // the level is 0.5: under the capacity it is promised as much
-		if err := m.Observe(ctx, "shop", capacity, leak, 0, fk.Now()); err != nil {
+		if err := m.Observe(ctx, "shop", capacity, leak, 0); err != nil {
 			t.Fatal(err)
 		}
-		if w, _ := m.Take(ctx, "shop", capacity, leak, 2, fk.Now()); w != 500*time.Millisecond {
+		if w, _ := m.Take(ctx, "shop", capacity, leak, 2); w != 500*time.Millisecond {
 			t.Fatalf("a lower reading freed a slot under the capacity: wait %v, want 500ms", w)
 		}
 		fk.Advance(500 * time.Millisecond)
-		if w, _ := m.Take(ctx, "shop", capacity, leak, 2, fk.Now()); w != 0 {
+		if w, _ := m.Take(ctx, "shop", capacity, leak, 2); w != 0 {
 			t.Fatalf("drained: wait %v, want 0", w)
-		}
-
-		// The caller's clock decides nothing: a now an hour ahead leaks
-		// nothing, and one an hour behind takes no leak back.
-		if w, _ := m.Take(ctx, "shop", capacity, leak, 1, fk.Now().Add(time.Hour)); w != time.Second {
-			t.Fatalf("a caller an hour ahead: wait %v, want 1s (the store's time leaks)", w)
-		}
-		fk.Advance(time.Second)
-		if w, _ := m.Take(ctx, "shop", capacity, leak, 1, fk.Now().Add(-time.Hour)); w != 0 {
-			t.Fatalf("a caller an hour behind: wait %v, want 0", w)
 		}
 	})
 }
@@ -92,19 +82,19 @@ func TestBucketsReserve(t *testing.T) {
 		m := e.Open(t, e.Loc(t), sqlstore.WithClock(fk)).Buckets()
 		const capacity, leak = 2, 1
 		for i, want := range []time.Duration{0, 0, time.Second, 2 * time.Second, 3 * time.Second} {
-			if w, err := m.Reserve(ctx, "q", capacity, leak, 1, fk.Now()); err != nil || w != want {
+			if w, err := m.Reserve(ctx, "q", capacity, leak, 1); err != nil || w != want {
 				t.Fatalf("reserve %d: wait %v, err %v; want %v", i, w, err, want)
 			}
 		}
 		// A Take finds the level the reservations left: full for 4 seconds.
-		if w, _ := m.Take(ctx, "q", capacity, leak, 1, fk.Now()); w != 4*time.Second {
+		if w, _ := m.Take(ctx, "q", capacity, leak, 1); w != 4*time.Second {
 			t.Fatalf("a take behind three reservations past capacity: wait %v, want 4s", w)
 		}
 		fk.Advance(4 * time.Second)
-		if w, _ := m.Reserve(ctx, "q", capacity, leak, 1, fk.Now()); w != 0 {
+		if w, _ := m.Reserve(ctx, "q", capacity, leak, 1); w != 0 {
 			t.Fatalf("after the queue drained: wait %v, want 0", w)
 		}
-		if _, err := m.Reserve(ctx, "q", 0, leak, 1, fk.Now()); err == nil {
+		if _, err := m.Reserve(ctx, "q", 0, leak, 1); err == nil {
 			t.Fatal("a reserve on a bucket of capacity 0 was accepted")
 		}
 	})
@@ -211,7 +201,7 @@ func reserveChild(t *testing.T) {
 	ctx := context.Background()
 	var lines []string
 	for range reservePerChild {
-		w, err := b.Reserve(ctx, "k", 50, 1, 1, time.Time{})
+		w, err := b.Reserve(ctx, "k", 50, 1, 1)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -228,16 +218,14 @@ func TestBucketsShared(t *testing.T) {
 		loc := e.Loc(t)
 		fixed := sqlstore.WithClock(clock.NewFake(bucketT0)) // nothing leaks while they race
 		first := e.Open(t, loc, fixed).Buckets()
-		stores := []interface {
-			Take(context.Context, string, float64, float64, float64, time.Time) (time.Duration, error)
-		}{first, e.Open(t, loc, fixed).Buckets(), e.Open(t, loc, fixed).Buckets(), e.Open(t, loc, fixed).Buckets()}
+		stores := []*sqlstore.Buckets{first, e.Open(t, loc, fixed).Buckets(), e.Open(t, loc, fixed).Buckets(), e.Open(t, loc, fixed).Buckets()}
 		var got atomic.Int32
 		var wg sync.WaitGroup
 		for i := range 200 {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				w, err := stores[i%len(stores)].Take(ctx, "k", 50, 1, 1, bucketT0)
+				w, err := stores[i%len(stores)].Take(ctx, "k", 50, 1, 1)
 				if err != nil {
 					t.Error(err)
 					return
@@ -257,16 +245,16 @@ func TestBucketsShared(t *testing.T) {
 // sqlBuckets is the adapter sqlstore.Buckets names: a ratelimit.BucketStore.
 type sqlBuckets struct{ b *sqlstore.Buckets }
 
-func (s sqlBuckets) Take(ctx context.Context, key string, spec ratelimit.BucketSpec, cost float64, now time.Time) (time.Duration, error) {
-	return s.b.Take(ctx, key, spec.Capacity, spec.LeakPerSecond, cost, now)
+func (s sqlBuckets) Take(ctx context.Context, key string, spec ratelimit.BucketSpec, cost float64, _ time.Time) (time.Duration, error) {
+	return s.b.Take(ctx, key, spec.Capacity, spec.LeakPerSecond, cost)
 }
 
-func (s sqlBuckets) Reserve(ctx context.Context, key string, spec ratelimit.BucketSpec, cost float64, now time.Time) (time.Duration, error) {
-	return s.b.Reserve(ctx, key, spec.Capacity, spec.LeakPerSecond, cost, now)
+func (s sqlBuckets) Reserve(ctx context.Context, key string, spec ratelimit.BucketSpec, cost float64, _ time.Time) (time.Duration, error) {
+	return s.b.Reserve(ctx, key, spec.Capacity, spec.LeakPerSecond, cost)
 }
 
-func (s sqlBuckets) Observe(ctx context.Context, key string, spec ratelimit.BucketSpec, level float64, now time.Time) error {
-	return s.b.Observe(ctx, key, spec.Capacity, spec.LeakPerSecond, level, now)
+func (s sqlBuckets) Observe(ctx context.Context, key string, spec ratelimit.BucketSpec, level float64, _ time.Time) error {
+	return s.b.Observe(ctx, key, spec.Capacity, spec.LeakPerSecond, level)
 }
 
 // TestBucketStoresAgree holds MemoryBuckets and the SQL store to one rule:

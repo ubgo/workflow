@@ -102,19 +102,20 @@ func inAction(ctx context.Context, w io.Writer) error {
 }
 
 // snippet:shared
-// shared keeps the buckets in the database, for every process on it.
+// shared keeps the buckets in the database, for every process on it. They leak
+// by the database's clock, so the time ratelimit gives is not needed.
 type shared struct{ b *sqlstore.Buckets }
 
-func (s shared) Take(ctx context.Context, key string, spec ratelimit.BucketSpec, cost float64, now time.Time) (time.Duration, error) {
-	return s.b.Take(ctx, key, spec.Capacity, spec.LeakPerSecond, cost, now)
+func (s shared) Take(ctx context.Context, key string, spec ratelimit.BucketSpec, cost float64, _ time.Time) (time.Duration, error) {
+	return s.b.Take(ctx, key, spec.Capacity, spec.LeakPerSecond, cost)
 }
 
-func (s shared) Reserve(ctx context.Context, key string, spec ratelimit.BucketSpec, cost float64, now time.Time) (time.Duration, error) {
-	return s.b.Reserve(ctx, key, spec.Capacity, spec.LeakPerSecond, cost, now)
+func (s shared) Reserve(ctx context.Context, key string, spec ratelimit.BucketSpec, cost float64, _ time.Time) (time.Duration, error) {
+	return s.b.Reserve(ctx, key, spec.Capacity, spec.LeakPerSecond, cost)
 }
 
-func (s shared) Observe(ctx context.Context, key string, spec ratelimit.BucketSpec, level float64, now time.Time) error {
-	return s.b.Observe(ctx, key, spec.Capacity, spec.LeakPerSecond, level, now)
+func (s shared) Observe(ctx context.Context, key string, spec ratelimit.BucketSpec, level float64, _ time.Time) error {
+	return s.b.Observe(ctx, key, spec.Capacity, spec.LeakPerSecond, level)
 }
 
 // snippet:end

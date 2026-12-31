@@ -33,63 +33,77 @@ const (
 // ErrAlreadyStarted is returned by a second Start of one relay.
 var ErrAlreadyStarted = errors.New("outbox: the relay is already started")
 
-// RelayOption configures a Relay.
-type RelayOption func(*Relay)
+// RelayOption configures a Relay. NewRelay returns ErrInvalid for a value it
+// cannot use.
+type RelayOption func(*Relay) error
 
-// WithPollInterval sets how often an idle relay looks for entries. Values
-// of zero or less are ignored.
+// WithPollInterval sets how often an idle relay looks for entries; it must be
+// above zero.
 func WithPollInterval(d time.Duration) RelayOption {
-	return func(r *Relay) {
-		if d > 0 {
-			r.poll = d
-		}
+	return func(r *Relay) error {
+		r.poll = d
+		return above(d, "poll interval")
 	}
 }
 
-// WithBatchSize sets how many entries one claim takes. Values below 1 are
-// ignored.
+// WithBatchSize sets how many entries one claim takes, at least 1.
 func WithBatchSize(n int) RelayOption {
-	return func(r *Relay) {
-		if n >= 1 {
-			r.batch = n
+	return func(r *Relay) error {
+		if n < 1 {
+			return fmt.Errorf("%w: a batch of %d entries", ErrInvalid, n)
 		}
+		r.batch = n
+		return nil
 	}
 }
 
 // WithLease sets how long a claimed batch stays claimed. It must exceed twice
-// the start timeout (a start, and the question for its run): NewRelay refuses otherwise. Values of zero or less are
-// ignored.
+// the start timeout (a start, and the question for its run).
 func WithLease(d time.Duration) RelayOption {
-	return func(r *Relay) {
-		if d > 0 {
-			r.lease = d
-		}
+	return func(r *Relay) error {
+		r.lease = d
+		return above(d, "lease")
 	}
 }
 
-// WithStartTimeout bounds one start on the host. Values of zero or less
-// are ignored.
+// WithStartTimeout bounds one start on the host; it must be above zero.
 func WithStartTimeout(d time.Duration) RelayOption {
-	return func(r *Relay) {
-		if d > 0 {
-			r.timeout = d
-		}
+	return func(r *Relay) error {
+		r.timeout = d
+		return above(d, "start timeout")
 	}
+}
+
+// above refuses a time that is not above zero.
+func above(d time.Duration, what string) error {
+	if d <= 0 {
+		return fmt.Errorf("%w: a relay's %s of %s", ErrInvalid, what, d)
+	}
+	return nil
 }
 
 // WithBackoff sets the wait after an entry's n-th failed start: initial
-// doubled n-1 times, at most max. A zero initial retries at once.
+// doubled n-1 times, at most max. A zero initial retries at once. A time below
+// zero and a max below initial are refused.
 func WithBackoff(initial, max time.Duration) RelayOption {
-	return func(r *Relay) { r.initial, r.max = initial, max }
+	return func(r *Relay) error {
+		if initial < 0 || max < initial {
+			return fmt.Errorf("%w: a backoff from %s to %s", ErrInvalid, initial, max)
+		}
+		r.initial, r.max = initial, max
+		return nil
+	}
 }
 
 // WithMaxAttempts makes an entry dead after n failed starts. Zero (the
 // default) retries forever.
 func WithMaxAttempts(n int) RelayOption {
-	return func(r *Relay) {
-		if n >= 0 {
-			r.maxAttempts = n
+	return func(r *Relay) error {
+		if n < 0 {
+			return fmt.Errorf("%w: %d attempts", ErrInvalid, n)
 		}
+		r.maxAttempts = n
+		return nil
 	}
 }
 
@@ -108,10 +122,12 @@ type DropFunc func(ctx context.Context, e DeadEntry, cause error)
 // WithOnDropped sets the hook told about each entry that started no run.
 // Without one, such entries are logged as warnings.
 func WithOnDropped(fn DropFunc) RelayOption {
-	return func(r *Relay) {
-		if fn != nil {
-			r.onDropped = fn
+	return func(r *Relay) error {
+		if fn == nil {
+			return fmt.Errorf("%w: a nil DropFunc", ErrInvalid)
 		}
+		r.onDropped = fn
+		return nil
 	}
 }
 
@@ -119,10 +135,12 @@ func WithOnDropped(fn DropFunc) RelayOption {
 // and Requeue are the read and replay side. Without one, dead entries are
 // logged.
 func WithOnDead(fn DeadFunc) RelayOption {
-	return func(r *Relay) {
-		if fn != nil {
-			r.onDead = fn
+	return func(r *Relay) error {
+		if fn == nil {
+			return fmt.Errorf("%w: a nil DeadFunc", ErrInvalid)
 		}
+		r.onDead = fn
+		return nil
 	}
 }
 
@@ -175,7 +193,9 @@ func (o *Outbox) NewRelay(host workflow.Host, routes []Route, opts ...RelayOptio
 		r.flows = append(r.flows, rt.flow)
 	}
 	for _, opt := range opts {
-		opt(r)
+		if err := opt(r); err != nil {
+			return nil, err
+		}
 	}
 	if r.lease <= 2*r.timeout {
 		return nil, fmt.Errorf("%w: the relay lease (%s) must exceed twice the start timeout (%s)", ErrInvalid, r.lease, r.timeout)

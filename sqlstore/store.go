@@ -52,7 +52,7 @@ type Store struct {
 	log *slog.Logger
 }
 
-// Option configures Open.
+// Option configures Open, which returns ErrInvalid for a value it cannot use.
 type Option func(*config) error
 
 type config struct {
@@ -114,6 +114,9 @@ func WithoutNotify() Option {
 // shares the database must then share c.
 func WithClock(c clock.Clock) Option {
 	return func(cf *config) error {
+		if c == nil {
+			return fmt.Errorf("%w: a nil clock", ErrInvalid)
+		}
 		cf.clock = c
 		return nil
 	}

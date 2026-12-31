@@ -13,6 +13,9 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Changed
 
+- `sqlstore`: `Store` no longer has the field `Store.Store` and the methods `Create`, `Cancel` and `Resume` of `journal.Store`, which skipped the lock order and the limits. Use the same methods of `Store.Backend()`.
+- `sqlstore`: `Buckets.Take`, `Reserve` and `Observe` take no time any more. They never used it: a bucket leaks by the database's clock.
+- `sqlstore`, `sqlstore/outbox`: an option with a value that cannot be used (a nil clock or logger, a poll interval of zero, a negative number of attempts) is `ErrInvalid` from `Open`, `New` or `NewRelay`. Some were ignored. `outbox.RelayOption` is now a `func(*Relay) error`.
 - Docs: `Progress` says when its value is seen: when the run waits or ends, not in the middle of a call. The code did this before too.
 - `sqlstore`: a job of a plain flow takes about 15 statements in its transactions in place of 26. No table changes.
 - `StartOrigin` returns the public type `Origin`. It returned a type of an internal package. Its methods `FromLibrary` and `Dry` are the same.

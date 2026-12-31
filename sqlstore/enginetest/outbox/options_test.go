@@ -98,3 +98,32 @@ func TestInstallScript(t *testing.T) {
 		}
 	})
 }
+
+// TestOptionsRefuseWhatTheyCannotUse: no option drops a bad value in silence.
+func TestOptionsRefuseWhatTheyCannotUse(t *testing.T) {
+	each(t, func(t *testing.T, e enginetest.Engine) {
+		r := newRig(t, e)
+		for name, opt := range map[string]outbox.Option{
+			"a nil clock": outbox.WithClock(nil), "a nil logger": outbox.WithLogger(nil), "a nil generator": outbox.WithIDGenerator(nil),
+		} {
+			if _, err := outbox.New(r.st.DB(), dialect(e), opt); !errors.Is(err, outbox.ErrInvalid) {
+				t.Errorf("New with %s: %v, want ErrInvalid", name, err)
+			}
+		}
+		for name, opt := range map[string]outbox.RelayOption{
+			"no poll interval":        outbox.WithPollInterval(0),
+			"an empty batch":          outbox.WithBatchSize(0),
+			"no lease":                outbox.WithLease(0),
+			"a start timeout below 0": outbox.WithStartTimeout(-time.Second),
+			"a backoff below 0":       outbox.WithBackoff(-time.Second, time.Second),
+			"a max below the initial": outbox.WithBackoff(time.Minute, time.Second),
+			"attempts below 0":        outbox.WithMaxAttempts(-1),
+			"a nil DeadFunc":          outbox.WithOnDead(nil),
+			"a nil DropFunc":          outbox.WithOnDropped(nil),
+		} {
+			if _, err := r.ob.NewRelay(r.eng, []outbox.Route{outbox.Target(ship)}, opt); !errors.Is(err, outbox.ErrInvalid) {
+				t.Errorf("NewRelay with %s: %v, want ErrInvalid", name, err)
+			}
+		}
+	})
+}
