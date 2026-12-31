@@ -23,7 +23,9 @@ func TestAFailedSettleIsSentAgain(t *testing.T) {
 	f.err = errors.New("connection reset by peer")
 	eng := r.engineOn(&hooked{Backend: r.be, before: f.in("Settle")}, engine.Lease(6*time.Second))
 	var n atomic.Int32
-	fl := plain("again", &n)
+	fl := workflow.Define("again", func(workflow.Ctx, in) (out, error) { // no saved call hides a second pass
+		return out{N: int(n.Add(1))}, nil
+	})
 	r.worker(eng, defs(fl))
 	h, err := fl.Start(r.ctx, eng, in{})
 	if err != nil {

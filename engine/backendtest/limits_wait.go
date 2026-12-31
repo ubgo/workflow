@@ -472,7 +472,7 @@ func limitsSnoozers(t *testing.T, h Harness) {
 // two kinds of them. A run that holds a slot must stay due: others wait for that
 // slot, and it would never give it back. A run that already waits for another
 // key must keep that wait: it may just have been woken for it, and would miss
-// that.
+// that, and a person who looks is told the key it was refused for.
 func limitsAsideOnly(t *testing.T, h Harness) {
 	m, o := journal.LimitKey{Key: "machine", Max: 1}, journal.LimitKey{Key: "operator", Max: 1}
 	setUp := func(t *testing.T) (f *fixture, start func(keys ...journal.LimitKey) workflow.RunID, turn func() (backend.Claimed, bool)) {
@@ -555,6 +555,27 @@ func limitsAsideOnly(t *testing.T, h Harness) {
 			}
 		}
 		t.Fatal("the run of the free key alone got no turn")
+	})
+	t.Run("a run that waits for another key", func(t *testing.T) {
+		f, start, turn := setUp(t)
+		start(m)
+		speaker := f.claim("n1", 1, "job")[0] // its admission comes last
+		for _, k := range []journal.LimitKey{m, o} {
+			start(k)
+			if _, ok := turn(); !ok {
+				t.Fatalf("the first run of %s was refused", k.Key)
+			}
+		}
+		both := start(o, m)
+		if _, ok := turn(); ok {
+			t.Fatal("a run was admitted past a full limit")
+		}
+		if f.admit(speaker, nil, m) {
+			t.Fatal("a run was admitted past a full limit")
+		}
+		if got := f.get(both).FullKey; got != o.Key {
+			t.Fatalf("the run refused for %s waits for %q once another was refused for %s", o.Key, got, m.Key)
+		}
 	})
 }
 

@@ -320,12 +320,13 @@ func limitsKiller(t *testing.T, h Harness) {
 
 // limitsOtherFlow: several flows share a key, and its free slot is offered to
 // the first waiting run of each. When one of them has taken it, no claim takes
-// the others for it.
+// the others for it. A worker that serves one flow alone is offered the slot
+// though a run of another flow waits longer.
 func limitsOtherFlow(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.limiter()
 	key := journal.LimitKey{Key: "acct:7", Max: 1}
-	flows := []string{"job-a", "job-b", "job-c"}
+	flows := []string{"job-a", "job-b", "job-c", "job-d"}
 	holder, waiters := f.waitersBehind(key, flows...)
 	f.done(holder)
 	cs := f.claim("n1", 1, flows...)
@@ -339,8 +340,16 @@ func limitsOtherFlow(t *testing.T, h Harness) {
 		t.Fatalf("the slot is taken, and %d waiters of other flows were claimed for it", len(cs))
 	}
 	f.done(cs[0])
-	if cs := f.claim("n1", 1, flows...); len(cs) != 1 || cs[0].Row.ID != waiters[1] {
+	cs = f.claim("n1", 1, flows...)
+	if len(cs) != 1 || cs[0].Row.ID != waiters[1] {
 		t.Fatalf("a claim took %d runs, want the next waiter", len(cs))
+	}
+	if !f.admit(cs[0], nil, key) {
+		t.Fatal("the next waiter was refused beside a free slot")
+	}
+	f.done(cs[0])
+	if cs := f.claim("n1", 1, "job-d"); len(cs) != 1 || cs[0].Row.ID != waiters[3] {
+		t.Fatalf("a claim of the last flow alone took %d runs, want its waiter: the slot is free", len(cs))
 	}
 }
 
