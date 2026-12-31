@@ -47,8 +47,9 @@ func (w *Worker) idle(ctx context.Context) (saw uint64, err error) {
 		switch {
 		case s.ended: // a worker whose Start returned has nothing to wait for
 			return wakes, nil
-		case parked && s.quiet:
+		case parked && s.quiet && !s.keeping:
 			return wakes, nil
+		case parked && s.quiet: // the end of the round tells
 		case parked && s.running == 0 && s.failed != nil: // on a fake clock no poll comes
 			select {
 			case <-ctx.Done(): // the error is made below
@@ -57,7 +58,7 @@ func (w *Worker) idle(ctx context.Context) (saw uint64, err error) {
 			case <-w.e.rest(idleAgain):
 				w.e.wake.notify()
 			}
-		case parked && s.running == 0: // the look ended runs itself
+		case parked && s.running == 0: // the look did not come to its end: a panic
 			w.e.wake.notify()
 		}
 		select {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/rand/v2"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
@@ -45,15 +46,16 @@ func (w *Worker) Start(ctx context.Context) error {
 		w.mu.Unlock()
 		w.looped.notify() // an Idle waiting on this worker returns
 	}()
-	hk := newHousekeeping(w.e.opt.clock.Now().Add(housekeepEvery))
+	hk := newHousekeeping(w.e.opt.clock.Now().Add(rand.N(housekeepFirst)))
 	for {
 		wake, wakes := w.e.wake.next()
 		freed, frees := w.freed.next()
 		w.look(wakes, frees)
-		w.housekeep(ctx, &hk) // before the step, so Idle's quiet step comes after it
+		w.housekeep(ctx, hk) // before the loop parks, so Idle sees a round that was due
 		busy := w.step(ctx)
 		if ctx.Err() != nil {
 			w.passes.Wait()
+			w.rounds.Wait()
 			w.leave(ctx)
 			if errors.Is(context.Cause(ctx), errDrained) {
 				return nil
@@ -154,7 +156,7 @@ func (w *Worker) step(ctx context.Context) (found bool) {
 	full := w.state.running >= w.opt.slots
 	w.mu.Unlock()
 	w.looped.notify()
-	return (n > 0 || fired > 0) && !full
+	return (n > 0 || ended || fired > 0) && !full
 }
 
 // claim takes due runs for the free slots and starts a pass for each. ended

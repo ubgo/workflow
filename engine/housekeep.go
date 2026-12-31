@@ -11,19 +11,25 @@ import (
 	"github.com/ubgo/workflow/engine/limits"
 )
 
-// housekeepEvery is how often the loop prunes and looks for unserved runs.
-const housekeepEvery = 5 * time.Minute
+// housekeepEvery is how often a worker prunes and looks for unserved runs. Its first
+// round comes at a random time within housekeepFirst: soon, so that a worker that
+// lives for a few minutes prunes too, and not at the same moment in every worker
+// of a deploy.
+const (
+	housekeepEvery = 5 * time.Minute
+	housekeepFirst = time.Minute
+)
 
 // pruneChunk is how many runs one Prune call deletes; pruneChunks bounds the
 // calls of one round, and one lease its time, so neither a backlog nor a slow
-// store holds the loop for long: the rest waits for the next round.
+// store keeps the reports from their turn: the rest waits for the next round.
 const (
 	pruneChunk  = 500
 	pruneChunks = 20
 )
 
-// housekeeping is the loop's periodic work: when it is next due, on the
-// engine's clock, and the unserved versions already reported.
+// housekeeping is a worker's periodic work: when it is next due, on the engine's
+// clock (the loop's own), and what its rounds reported already (the round's own).
 type housekeeping struct {
 	next     time.Time
 	unserved map[versionKey]bool
@@ -31,8 +37,8 @@ type housekeeping struct {
 	lacked   lackedCheck
 }
 
-func newHousekeeping(next time.Time) housekeeping {
-	return housekeeping{next: next, unserved: map[versionKey]bool{}, limits: limitCheck{seen: map[string]bool{}, found: map[string]bool{}}}
+func newHousekeeping(next time.Time) *housekeeping {
+	return &housekeeping{next: next, unserved: map[versionKey]bool{}, limits: limitCheck{seen: map[string]bool{}, found: map[string]bool{}}}
 }
 
 // lackedCheck is what the rounds told of runs that need a key this worker lacks.
@@ -49,13 +55,36 @@ type limitCheck struct {
 	seen, found map[string]bool
 }
 
-// housekeep prunes and reports unserved runs when a round is due.
+// housekeep starts a round when one is due and none is under way. The round has a
+// goroutine of its own, so claims, ticks and heartbeats never wait for it, however
+// long the store takes. It ends with ctx.
 func (w *Worker) housekeep(ctx context.Context, hk *housekeeping) {
 	now := w.e.opt.clock.Now()
-	if now.Before(hk.next) {
+	if ctx.Err() != nil || now.Before(hk.next) {
+		return
+	}
+	w.mu.Lock()
+	begins := !w.state.keeping
+	w.state.keeping = true
+	w.mu.Unlock()
+	if !begins {
 		return
 	}
 	hk.next = now.Add(housekeepEvery)
+	w.rounds.Add(1)
+	go w.housekeepingRound(ctx, hk)
+}
+
+// housekeepingRound prunes, and reports the runs that wait for something no worker
+// has or gives.
+func (w *Worker) housekeepingRound(ctx context.Context, hk *housekeeping) {
+	defer func() {
+		w.mu.Lock()
+		w.state.keeping = false
+		w.looped.notify() // an Idle waits for it
+		w.mu.Unlock()
+		w.rounds.Done()
+	}()
 	defer w.e.recovered("housekeeping", nil) // a panic skips the round: the next comes as usual
 	w.prune(ctx)
 	w.reportUnserved(ctx, hk.unserved)
@@ -75,13 +104,14 @@ func (w *Worker) prune(ctx context.Context) {
 	}
 	now, err := w.e.now(ctx)
 	if err != nil {
-		w.e.logf(slog.LevelWarn, "prune skipped", "err", err)
+		if ctx.Err() == nil {
+			w.e.logf(slog.LevelWarn, "prune skipped", "err", err)
+		}
 		return
 	}
 	before := now.Add(-w.e.opt.retention)
 	req := backend.PruneRequest{Before: before, KeysBefore: w.e.keysBefore(now), N: pruneChunk}
-	// the round, not each call: a slow store never holds up claims and ticks for
-	// long
+	// all calls together, not each: the reports have their turn soon
 	ctx, cancel := w.e.bounded(ctx)
 	defer cancel()
 	for range pruneChunks {
@@ -104,7 +134,7 @@ type versionKey struct {
 	pin  int
 }
 
-// reportUnserved logs the unserved versions on a round of the loop: once when a
+// reportUnserved logs the unserved versions on a round: once when a
 // version crosses UnservedAfter, once when it clears. seen holds what the last
 // round reported and is updated in place.
 func (w *Worker) reportUnserved(ctx context.Context, seen map[versionKey]bool) {

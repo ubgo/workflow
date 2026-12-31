@@ -28,8 +28,9 @@ type Worker struct {
 	scheds []workflow.ScheduleDef
 	state  workerState
 	passes sync.WaitGroup
-	freed  *waker // a pass ended, so a slot is free
-	looped *waker // a loop step ended, or the loop parked (Idle)
+	rounds sync.WaitGroup // of housekeeping, one at a time
+	freed  *waker         // a pass ended, so a slot is free
+	looped *waker         // a loop step ended, or the loop parked (Idle)
 	stop   context.CancelCauseFunc
 	beaten time.Time // when the loop last sent a heartbeat; its own
 	stuck  int       // schedules whose tick failed in the last step; the loop's own
@@ -43,6 +44,7 @@ type workerState struct {
 	quiet             bool   // the last step found nothing, with no pass running and no error (Idle)
 	failed            error  // of the last step's claim and schedule ticks
 	parked            bool   // the loop waits for a wake, a free slot or its poll (Idle)
+	keeping           bool   // a round of housekeeping is under way
 	sawWake, sawFreed uint64 // the changes there were when the last step began
 }
 

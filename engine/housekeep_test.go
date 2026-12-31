@@ -1,6 +1,7 @@
 package engine_test
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"sync/atomic"
@@ -129,4 +130,109 @@ func TestUnservedLineLeavesOutFailedRuns(t *testing.T) {
 	if lines != 2 {
 		t.Errorf("%d lines, want one at the start and one on the round\n%s", lines, r.log.String())
 	}
+}
+
+// slowPrune is a backend whose Prune takes until it is let go or its ctx ends, as
+// one with a long backlog on a busy database does.
+type slowPrune struct {
+	*Backend
+	entered chan struct{} // gets one value for each Prune
+	release chan struct{}
+	inside  atomic.Int32
+	left    chan int32 // the worker takes itself off the list of nodes: how many Prunes were under way
+}
+
+func (s *slowPrune) Prune(ctx context.Context, _ backend.PruneRequest) (int, error) {
+	s.inside.Add(1)
+	defer s.inside.Add(-1)
+	s.entered <- struct{}{}
+	select {
+	case <-ctx.Done():
+		return 0, ctx.Err()
+	case <-s.release:
+		return 0, nil
+	}
+}
+
+func (s *slowPrune) Leave(ctx context.Context, node string) error {
+	s.left <- s.inside.Load()
+	return s.Backend.Leave(ctx, node)
+}
+
+// pruning starts a worker whose first round is under way, in its Prune.
+func pruning(t *testing.T, fl workflow.Definition) (*rig, *slowPrune, *engine.Worker) {
+	r := newFakeRig(t)
+	be := &slowPrune{Backend: r.be, entered: make(chan struct{}, 100), release: make(chan struct{}), left: make(chan int32, 1)}
+	r.eng = r.engineOn(be, engine.Retention(time.Hour))
+	w := r.worker(r.eng, defs(fl))
+	r.idle(r.eng)
+	r.fk.Advance(time.Minute) // the first round comes within a minute
+	select {
+	case <-be.entered:
+	case <-r.ctx.Done():
+		t.Fatal("no prune began")
+	}
+	return r, be, w
+}
+
+// A run that is due while the worker prunes is claimed at once: the worker has free
+// slots. A second round does not begin beside the first one, and Idle waits for it.
+func TestASlowPruneHoldsUpNoClaim(t *testing.T) {
+	fl := plain("while-pruning", new(atomic.Int32))
+	r, be, _ := pruning(t, fl)
+	h, err := fl.Start(r.ctx, r.eng, in{ID: "a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.eventually("a due run to end while the worker prunes", func() bool { return r.status(h.Ref()) == journal.RunDone })
+	r.fk.Advance(10 * time.Minute) // the next round is due
+	if h, err = fl.Start(r.ctx, r.eng, in{ID: "b"}); err != nil {
+		t.Fatal(err)
+	}
+	r.eventually("the loop to look once more", func() bool { return r.status(h.Ref()) == journal.RunDone })
+	if n := be.inside.Load(); n != 1 || len(be.entered) != 0 {
+		t.Errorf("%d prunes at one time and %d more begun, want the first alone", n, len(be.entered))
+	}
+	ended, cancel := context.WithCancel(r.ctx)
+	cancel()
+	if err := r.eng.Idle(ended); err == nil {
+		t.Error("Idle returned while a round was under way")
+	}
+	close(be.release)
+	r.idle(r.eng)
+	if n := be.inside.Load(); n != 0 {
+		t.Errorf("Idle returned with %d prunes under way", n)
+	}
+}
+
+// A worker that is told to stop ends its round before it takes itself off the list
+// of nodes: Start returns with nothing of the worker left behind.
+func TestAStopEndsTheRound(t *testing.T) {
+	r, be, w := pruning(t, plain("stopped-pruning", new(atomic.Int32)))
+	if err := w.Drain(r.ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case n := <-be.left:
+		if n != 0 {
+			t.Error("the worker left while its round was under way")
+		}
+	case <-r.ctx.Done():
+		t.Error("the worker did not leave")
+	}
+}
+
+// A claim that only ended runs is followed by the next one at once: there may be
+// more of them, and a parent that one of them woke.
+func TestAClaimThatEndedRunsIsFollowedByAnother(t *testing.T) {
+	r := newFakeRig(t)
+	var claims atomic.Int32
+	r.eng = r.engineOn(&hooked{Backend: r.be, claim: func(context.Context, backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
+		if claims.Add(1) <= 3 {
+			return nil, []journal.Change{{Run: "gone", Flow: "f", Status: journal.RunFailed}}, nil
+		}
+		return nil, nil, nil
+	}})
+	r.worker(r.eng, defs(plain("f", new(atomic.Int32)))) // the clock stands still, so no poll comes
+	r.eventually("a fourth claim", func() bool { return claims.Load() >= 4 })
 }
