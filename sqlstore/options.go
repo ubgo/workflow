@@ -66,8 +66,8 @@ func WithoutNotify() Option {
 }
 
 // WithClock makes the store take the time from c in place of the database. It is for
-// tests that move the time by hand (clock.Fake). Every process that shares the tables
-// must then share c.
+// tests that move the time by hand (clock.Fake), and the engine then takes the same
+// clock (engine.Clock). Every process that shares the tables must share c too.
 func WithClock(c clock.Clock) Option {
 	return func(cf *config) error {
 		if c == nil {

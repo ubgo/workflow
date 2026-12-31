@@ -41,6 +41,13 @@
 //	err = tx.Commit()
 //	eng.Wake() // the workers of this process look now, not at their next poll
 //
+// On SQLite, let such a transaction write before it reads. One that reads first fails
+// at its first write with "database is locked", at once and whatever the busy timeout,
+// when somebody else is writing or has written since that read. If it must read first,
+// open the database with _txlock=immediate as well (modernc.org/sqlite and
+// mattn/go-sqlite3 know it). Each transaction then waits for the write lock when it
+// begins, also the short ones in which the store only reads.
+//
 // Commit soon: other writes to the store may wait for this one. When the runs live
 // in another database than the app's rows, package outbox does the same job, and
 // package pgxtx is for an app whose transactions are pgx ones.
@@ -71,6 +78,16 @@
 // Workers look for work once a second, and at once for work of their own process.
 // On Postgres, WithListener with package pgnotify wakes them for the work of other
 // processes too.
+//
+// # In a test
+//
+// A test on a real file or database moves the time by hand as one on package memory
+// does. The store and the engine get the same fake clock:
+//
+//	clk := clock.NewFake(start)
+//	store, err := sqlstore.Open(db, sqlite.Dialect{}, sqlstore.WithClock(clk))
+//	// ...
+//	eng := engine.New(store.Backend(), engine.Clock(clk))
 //
 // # Errors
 //
