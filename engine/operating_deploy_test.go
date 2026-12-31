@@ -60,6 +60,57 @@ func TestAMoveThatDoesNotFitIsTakenBack(t *testing.T) {
 	}
 }
 
+// A run started on version 2 is moved back to 1, whose body charges its card. Then only a
+// body of version 2 is there that takes the runs of 1 too. Info still says 2, the version
+// the run started on, so that body goes the way of 2, and the run stops as changed
+// before the card is charged a second time.
+func TestARunMovedBackAndServedByAnUpgrade(t *testing.T) {
+	r := newFakeRig(t)
+	var charged, shipped, paid, shippedByNew atomic.Int32
+	v1, v2 := chargeThenShip(1, "charge", &charged, &shipped), chargeThenShip(2, "pay", &paid, &shippedByNew)
+	stop := r.deploy(v1)
+	h := startAll(r, v2, "a")[0]
+	r.idle(r.eng)
+	r.is("no body of version 2 is there", h.Ref(), journal.RunQueued)
+	if err := r.eng.Move(r.ctx, h.Ref(), 1); err != nil {
+		t.Fatal(err)
+	}
+	r.idle(r.eng)
+	r.is("charged by version 1", h.Ref(), journal.RunWaiting)
+	stop()
+
+	saw := 0
+	stop = r.deploy(workflow.Define("ops-move", func(ctx workflow.Ctx, _ in) (out, error) {
+		saw = workflow.Info(ctx).Version
+		first, n := "charge", &charged
+		if saw >= 2 {
+			first, n = "pay", &paid
+		}
+		if _, err := workflow.Run(ctx, first, func(context.Context) (out, error) { return out{N: int(n.Add(1))}, nil }); err != nil {
+			return out{}, err
+		}
+		_, err := workflow.Wait(ctx, "ok", opsOK)
+		return out{}, err
+	}, workflow.Version(2), workflow.UpgradeFrom(1), workflow.Accepts(opsOK)))
+	r.ok(h.Ref())
+	r.idle(r.eng)
+	r.is("served by version 2 with UpgradeFrom", h.Ref(), journal.RunChanged)
+	if saw != 2 || charged.Load() != 1 || paid.Load() != 0 {
+		t.Errorf("Info said version %d, charged %d times by the old way and %d by the new one, want 2, once and never", saw, charged.Load(), paid.Load())
+	}
+	stop()
+
+	r.deploy(v1)
+	if err := r.eng.Resume(r.ctx, h.Ref()); err != nil {
+		t.Fatal(err)
+	}
+	r.idle(r.eng)
+	r.is("version 1 is back, and the run resumed", h.Ref(), journal.RunDone)
+	if charged.Load() != 1 || shipped.Load() != 1 {
+		t.Errorf("charged %d times and shipped %d, want once each", charged.Load(), shipped.Load())
+	}
+}
+
 // A Timeout for the whole run that a deploy adds counts for a run that is there
 // too, from that run's start. A run that waits already learns of it at its next
 // pass: it goes on waiting past the limit, and its signal then ends it cancelled,
