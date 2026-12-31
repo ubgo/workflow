@@ -54,8 +54,8 @@ func (p PauseState) target() (backend.PauseTarget, error) {
 	return backend.PauseTarget{Queue: p.Queue, Flow: p.Flow}, nil
 }
 
-// pausingOf is how a pause target is shown.
-func pausingOf(t backend.PauseTarget) PauseState {
+// pauseStateOf is how a pause target is shown.
+func pauseStateOf(t backend.PauseTarget) PauseState {
 	return PauseState{Queue: t.Queue, Flow: t.Flow, Default: t == backend.PauseTarget{}}
 }
 
@@ -70,7 +70,7 @@ func (a *Admin) Paused(ctx context.Context) ([]PauseState, error) {
 	}
 	out := make([]PauseState, 0, len(ts))
 	for _, t := range ts {
-		out = append(out, pausingOf(t))
+		out = append(out, pauseStateOf(t))
 	}
 	return out, nil
 }

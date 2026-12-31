@@ -27,10 +27,10 @@ func TestTextsOnTheWayToARun(t *testing.T) {
 		l := &runLinks{self: asked, runs: map[workflow.RunID]bool{asked: true}, above: map[workflow.RunID]workflow.RunID{}}
 		l.ask = func(r workflow.RunID) (workflow.RunID, bool) { return above[r], r != c.hidden && r != gone }
 		msg := "child pay#0/charge#0 (" + string(c.named) + ") made card#0"
-		if got := l.names(msg); got != c.tells {
+		if got := l.mentionsHidden(msg); got != c.tells {
 			t.Errorf("hidden %q, named %q: %v", c.hidden, c.named, got)
 		}
-		if s := l.blank(msg); strings.Contains(s, string(c.named)) != l.shown(c.named) || !strings.Contains(s, "made card#0") {
+		if s := l.redactIDs(msg); strings.Contains(s, string(c.named)) != l.canSee(c.named) || !strings.Contains(s, "made card#0") {
 			t.Errorf("hidden %q, named %q: %s", c.hidden, c.named, s)
 		}
 	}

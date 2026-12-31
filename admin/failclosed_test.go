@@ -20,7 +20,7 @@ func TestNoCallerIsRefused(t *testing.T) {
 	if h.authorize(rec, r, ActionFeatures, Resource{}) || rec.Code != http.StatusForbidden {
 		t.Errorf("authorize answered %d", rec.Code)
 	}
-	if h.may(r, ActionShowRun, Resource{}) {
+	if h.isAllowed(r, ActionShowRun, Resource{}) {
 		t.Error("a second question was allowed")
 	}
 	if asked {

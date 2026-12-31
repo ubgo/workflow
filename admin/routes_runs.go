@@ -145,7 +145,7 @@ func (h *handler[P]) showRun(w http.ResponseWriter, r *http.Request) {
 	}
 	l := h.links(r, id)
 	l.detail(&d)
-	writeJSON(w, http.StatusOK, l.clean(d))
+	writeJSON(w, http.StatusOK, l.redactLinks(d))
 }
 
 // resetBody is a reset's options, as the API takes them.
@@ -186,7 +186,7 @@ func (h *handler[P]) planReset(w http.ResponseWriter, r *http.Request) {
 	}
 	l := h.links(r, id)
 	l.plan(&p)
-	writeJSON(w, http.StatusOK, l.clean(p))
+	writeJSON(w, http.StatusOK, l.redactLinks(p))
 }
 
 func truthy(s string) bool { return s == "1" || s == "true" }
@@ -212,7 +212,7 @@ func (h *handler[P]) resetRun(w http.ResponseWriter, r *http.Request) {
 // done answers a run's change. The run as it is now is shown only when the
 // caller may see it (visible); otherwise the answer is {ok}.
 func (h *handler[P]) done(w http.ResponseWriter, r *http.Request, res Resource) {
-	row, ok := h.shows(r, res.Run)
+	row, ok := h.visibleRun(r, res.Run)
 	if !ok {
 		h.answer(w, r, http.StatusOK, map[string]any{"ok": true})
 		return

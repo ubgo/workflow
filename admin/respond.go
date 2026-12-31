@@ -49,7 +49,7 @@ func (h *handler[P]) failWith(w http.ResponseWriter, r *http.Request, err error,
 		h.cfg.log.Error("admin: operation failed", "path", r.URL.Path, "err", err)
 	} else {
 		msg = err.Error()
-		if h.links(r, workflow.RunID(r.PathValue("id"))).names(msg) {
+		if h.links(r, workflow.RunID(r.PathValue("id"))).mentionsHidden(msg) {
 			msg = hiddenError
 		}
 	}

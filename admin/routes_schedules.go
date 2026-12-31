@@ -60,7 +60,7 @@ func (h *handler[P]) triggerSchedule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The new run is named only to a caller who may see it.
-	if _, ok := h.shows(r, ref.ID); !ok {
+	if _, ok := h.visibleRun(r, ref.ID); !ok {
 		h.answer(w, r, http.StatusOK, map[string]any{"ok": true})
 		return
 	}

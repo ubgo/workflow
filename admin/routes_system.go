@@ -113,7 +113,7 @@ func (h *handler[P]) setFlowVersion(w http.ResponseWriter, r *http.Request) {
 	if !h.authorize(w, r, ActionSetFlowVersion, Resource{Flow: flow, SetVersion: &b}) {
 		return
 	}
-	if err := h.a.SetVersion(r.Context(), flow, b, h.by(r)); err != nil {
+	if err := h.a.SetVersion(r.Context(), flow, b, h.callerName(r)); err != nil {
 		h.fail(w, r, err)
 		return
 	}

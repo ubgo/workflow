@@ -88,7 +88,7 @@ func (h *handler[P]) runResource(w http.ResponseWriter, r *http.Request, id work
 		return res, false
 	}
 	if action == ActionShowRun {
-		h.allowed(r, action, res)
+		h.recordAllowed(r, action, res)
 		return res, true
 	}
 	return res, h.authorize(w, r, action, res)
@@ -118,7 +118,7 @@ func (h *handler[P]) lookup(r *http.Request, id workflow.RunID) (backend.RunRow,
 // scopes by flow fails closed. Single reads, lists, bulk actions,
 // links, a change's answer and a trigger's answer all ask it.
 func (h *handler[P]) visible(r *http.Request, row backend.RunRow) bool {
-	return row.Flow != "" && h.may(r, ActionShowRun, resourceOfRow(row.ID, row.Flow, row.Labels))
+	return row.Flow != "" && h.isAllowed(r, ActionShowRun, resourceOfRow(row.ID, row.Flow, row.Labels))
 }
 
 // keep is visible as a row filter for scans.
@@ -126,9 +126,9 @@ func (h *handler[P]) keep(r *http.Request) func(backend.RunRow) bool {
 	return func(row backend.RunRow) bool { return h.visible(r, row) }
 }
 
-// shows reports whether the caller may see run id: it exists, names a flow
+// visibleRun reports whether the caller may see run id: it exists, names a flow
 // and is visible.
-func (h *handler[P]) shows(r *http.Request, id workflow.RunID) (backend.RunRow, bool) {
+func (h *handler[P]) visibleRun(r *http.Request, id workflow.RunID) (backend.RunRow, bool) {
 	row, err := h.lookup(r, id)
 	return row, err == nil && h.visible(r, row)
 }
@@ -152,7 +152,7 @@ type runLinks struct {
 func (h *handler[P]) links(r *http.Request, self ...workflow.RunID) *runLinks {
 	l := &runLinks{runs: map[workflow.RunID]bool{}, above: map[workflow.RunID]workflow.RunID{}}
 	l.ask = func(id workflow.RunID) (parent workflow.RunID, ok bool) {
-		row, ok := h.shows(r, id)
+		row, ok := h.visibleRun(r, id)
 		if row.Parent != nil {
 			parent = row.Parent.Run
 		}
@@ -166,9 +166,9 @@ func (h *handler[P]) links(r *http.Request, self ...workflow.RunID) *runLinks {
 	return l
 }
 
-// shown reports whether the caller may see run id ("" is no run). A run
+// canSee reports whether the caller may see run id ("" is no run). A run
 // that is not found, names no flow or cannot be read is hidden.
-func (l *runLinks) shown(id workflow.RunID) bool {
+func (l *runLinks) canSee(id workflow.RunID) bool {
 	if id == "" {
 		return true
 	}
@@ -188,42 +188,42 @@ func (l *runLinks) parent(id workflow.RunID) workflow.RunID {
 	return l.above[id]
 }
 
-// way reports whether the caller may see id and every run between it and the run
+// canSeePathTo reports whether the caller may see id and every run between it and the run
 // top above it: a text that says how to get from one to the other names the calls
 // of them all. With no such run above id it is every run above id.
-func (l *runLinks) way(id, top workflow.RunID) bool {
+func (l *runLinks) canSeePathTo(id, top workflow.RunID) bool {
 	for ; id != "" && id != top; id = l.parent(id) {
-		if !l.shown(id) {
+		if !l.canSee(id) {
 			return false
 		}
 	}
-	return id == "" || l.shown(id)
+	return id == "" || l.canSee(id)
 }
 
-// ways reports whether the caller may see every one of ids and the way to it from
+// canSeePathsTo reports whether the caller may see every one of ids and the way to it from
 // the run the request names: a text that names a run names the calls on that way.
-func (l *runLinks) ways(ids []workflow.RunID) bool {
-	return !slices.ContainsFunc(ids, func(id workflow.RunID) bool { return !l.way(id, l.self) })
+func (l *runLinks) canSeePathsTo(ids []workflow.RunID) bool {
+	return !slices.ContainsFunc(ids, func(id workflow.RunID) bool { return !l.canSeePathTo(id, l.self) })
 }
 
-// names reports whether msg may name a run the caller may not see, or its
+// mentionsHidden reports whether msg may name a run the caller may not see, or its
 // calls: by a run id, or on the way to a run it names.
-func (l *runLinks) names(msg string) bool { return !l.ways(runIDsIn(msg)) }
+func (l *runLinks) mentionsHidden(msg string) bool { return !l.canSeePathsTo(runIDsIn(msg)) }
 
-// blank takes the ids of runs the caller may not see, or that are gone, out of a
+// redactIDs takes the ids of runs the caller may not see, or that are gone, out of a
 // text.
-func (l *runLinks) blank(msg string) string {
+func (l *runLinks) redactIDs(msg string) string {
 	return runIDForm.ReplaceAllStringFunc(msg, func(w string) string {
-		if len(runIDsIn(w)) == 0 || l.shown(workflow.RunID(w)) {
+		if len(runIDsIn(w)) == 0 || l.canSee(workflow.RunID(w)) {
 			return w
 		}
 		return "a run you may not see, or that is gone"
 	})
 }
 
-// all reports whether the caller may see every one of ids.
-func (l *runLinks) all(ids []workflow.RunID) bool {
-	return !slices.ContainsFunc(ids, func(id workflow.RunID) bool { return !l.shown(id) })
+// canSeeAll reports whether the caller may see every one of ids.
+func (l *runLinks) canSeeAll(ids []workflow.RunID) bool {
+	return !slices.ContainsFunc(ids, func(id workflow.RunID) bool { return !l.canSee(id) })
 }
 
 // children leaves out hidden children (a list of children names them by
@@ -231,7 +231,7 @@ func (l *runLinks) all(ids []workflow.RunID) bool {
 func (l *runLinks) children(cs []Child) []Child {
 	kept := make([]Child, 0, len(cs))
 	for _, c := range cs {
-		if l.shown(c.Run) {
+		if l.canSee(c.Run) {
 			kept = append(kept, c)
 		}
 	}
@@ -246,7 +246,7 @@ func (l *runLinks) limit(w *LimitWait) {
 	}
 	kept := make([]LimitHolder, 0, len(w.Holders))
 	for _, h := range w.Holders {
-		if l.shown(h.Run) {
+		if l.canSee(h.Run) {
 			kept = append(kept, h)
 		}
 	}
@@ -255,7 +255,7 @@ func (l *runLinks) limit(w *LimitWait) {
 }
 
 // detail drops hidden children and hidden holders of a limit, and replaces an advice step about a hidden
-// child with one that names none; clean blanks the other links.
+// child with one that names none; redactLinks blanks the other links.
 func (l *runLinks) detail(d *RunDetail) {
 	d.Children = l.children(d.Children)
 	l.limit(d.Limit)
@@ -263,7 +263,7 @@ func (l *runLinks) detail(d *RunDetail) {
 		return
 	}
 	for i, s := range d.Advice.Steps {
-		if !l.shown(s.Run) {
+		if !l.canSee(s.Run) {
 			d.Advice.Steps[i] = Step{Supported: s.Supported, Title: "Fix the child run that stopped as changed",
 				Detail: "A child this run waits on stopped as changed, and you may not see it. Ask someone who may to fix the child: this run wakes by itself when the child is resumed, reset or cancelled."}
 		}
@@ -277,14 +277,14 @@ func (l *runLinks) plan(p *ResetPlan) {
 	for i := range p.Again {
 		p.Again[i].Children = l.children(p.Again[i].Children)
 	}
-	open := l.all(p.read)
+	open := l.canSeeAll(p.read)
 	p.Effects, p.EffectsHidden = l.effects(p.Effects, open)
 	if !open {
 		p.Notes, p.NotesHidden = nil, len(p.Notes)
 	}
 	notes := slices.Clone(p.Notes)
 	for i := range notes { // a run that is gone could not be read
-		notes[i] = l.blank(notes[i])
+		notes[i] = l.redactIDs(notes[i])
 	}
 	p.Notes = notes
 }
@@ -294,7 +294,7 @@ func (l *runLinks) plan(p *ResetPlan) {
 // did itself: the way to it may name a hidden run's calls.
 func (l *runLinks) effects(es []Effect, open bool) (kept []Effect, hidden int) {
 	for _, e := range es {
-		if l.shown(e.Run) {
+		if l.canSee(e.Run) {
 			kept = append(kept, e)
 		} else {
 			hidden++
@@ -311,15 +311,15 @@ func (l *runLinks) effects(es []Effect, open bool) (kept []Effect, hidden int) {
 // forward is a refusal as the caller may see it.
 func (l *runLinks) forward(e *journal.ForwardError) Forward {
 	// Every name starts at Top, so each run on the way from it counts.
-	open := l.way(e.Run, e.Top) && l.shown(e.Top)
+	open := l.canSeePathTo(e.Run, e.Top) && l.canSee(e.Top)
 	for _, x := range e.Effects {
-		open = open && l.way(x.Run, e.Top)
+		open = open && l.canSeePathTo(x.Run, e.Top)
 	}
 	for _, b := range e.Why { // a hidden run may have given it back, which is no effect of its own
-		open = open && l.ways(b.Runs)
+		open = open && l.canSeePathsTo(b.Runs)
 	}
 	for _, w := range e.Ways {
-		open = open && l.ways(w.Runs)
+		open = open && l.canSeePathsTo(w.Runs)
 	}
 	es, hidden := l.effects(effectsOf(e.Effects), open)
 	if !open {
@@ -343,11 +343,11 @@ func (l *runLinks) forward(e *journal.ForwardError) Forward {
 
 var runIDType = reflect.TypeOf(workflow.RunID(""))
 
-// clean returns a copy of v whose workflow.RunID fields name only runs
+// redactLinks returns a copy of v whose workflow.RunID fields name only runs
 // the caller may see (a hidden one is blank). Texts and payloads are
 // copied as they are: they are the run's own history. v itself is not
 // changed (it may share slices and maps with the backend).
-func (l *runLinks) clean(v any) any {
+func (l *runLinks) redactLinks(v any) any {
 	if v == nil {
 		return nil
 	}
@@ -408,7 +408,7 @@ func (l *runLinks) copy(v reflect.Value) reflect.Value {
 		}
 		return n
 	case reflect.String:
-		if v.Type() != runIDType || l.shown(workflow.RunID(v.String())) {
+		if v.Type() != runIDType || l.canSee(workflow.RunID(v.String())) {
 			return v
 		}
 		return reflect.Zero(v.Type())
@@ -419,5 +419,5 @@ func (l *runLinks) copy(v reflect.Value) reflect.Value {
 // answer writes v as JSON with every run id field that names a run the
 // caller may not see left blank; self are runs the request itself names.
 func (h *handler[P]) answer(w http.ResponseWriter, r *http.Request, status int, v any, self ...workflow.RunID) {
-	writeJSON(w, status, h.links(r, self...).clean(v))
+	writeJSON(w, status, h.links(r, self...).redactLinks(v))
 }

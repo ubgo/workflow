@@ -210,7 +210,7 @@ func (h *handler[P]) authorize(w http.ResponseWriter, r *http.Request, action Ac
 		return false
 	}
 	c.action, c.res = action, res
-	err := h.ask(r, c.who, action, res)
+	err := h.callAuthorize(r, c.who, action, res)
 	if err != nil {
 		c.err = err.Error()
 		writeError(w, http.StatusForbidden, CodeForbidden, "not allowed: "+string(action))
@@ -220,8 +220,8 @@ func (h *handler[P]) authorize(w http.ResponseWriter, r *http.Request, action Ac
 	return true
 }
 
-// ask runs Authorize, a panic counting as a refusal.
-func (h *handler[P]) ask(r *http.Request, who P, action Action, res Resource) (err error) {
+// callAuthorize runs Authorize, a panic counting as a refusal.
+func (h *handler[P]) callAuthorize(r *http.Request, who P, action Action, res Resource) (err error) {
 	defer func() {
 		if p := recover(); p != nil {
 			h.cfg.log.Error("admin: Authorize panicked", "action", string(action), "panic", fmt.Sprint(p))
@@ -231,18 +231,18 @@ func (h *handler[P]) ask(r *http.Request, who P, action Action, res Resource) (e
 	return h.auth.Authorize(r.Context(), Request[P]{Who: who, Action: action, Resource: res, HTTP: r})
 }
 
-// may asks Authorize about a second action of the same call, one that only
+// isAllowed asks Authorize about a second action of the same call, one that only
 // decides what the answer shows: a refusal is not written or audited.
-func (h *handler[P]) may(r *http.Request, action Action, res Resource) bool {
+func (h *handler[P]) isAllowed(r *http.Request, action Action, res Resource) bool {
 	c, _ := r.Context().Value(callKey[P]{}).(*call[P])
 	if c == nil {
 		return false
 	}
-	return h.ask(r, c.who, action, res) == nil
+	return h.callAuthorize(r, c.who, action, res) == nil
 }
 
-// by is the caller's name for a version log.
-func (h *handler[P]) by(r *http.Request) string {
+// callerName is the caller's name for a version log.
+func (h *handler[P]) callerName(r *http.Request) string {
 	c, _ := r.Context().Value(callKey[P]{}).(*call[P])
 	if c == nil || h.auth.Name == nil {
 		return "admin"
@@ -250,8 +250,8 @@ func (h *handler[P]) by(r *http.Request) string {
 	return h.auth.Name(c.who)
 }
 
-// allowed records, for the audit, an action Authorize allowed through may.
-func (h *handler[P]) allowed(r *http.Request, action Action, res Resource) {
+// recordAllowed records, for the audit, an action Authorize allowed through isAllowed.
+func (h *handler[P]) recordAllowed(r *http.Request, action Action, res Resource) {
 	if c, _ := r.Context().Value(callKey[P]{}).(*call[P]); c != nil {
 		c.action, c.res, c.allowed = action, res, true
 	}
