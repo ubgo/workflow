@@ -104,7 +104,7 @@ func (b *Backend) Reset(
 		if cs, err = b.s.rules.Reset(ctx, run, lease, req); err != nil {
 			return err
 		}
-		if err := x.releaseSlots(run, false); err != nil {
+		if err := x.releaseAll(run); err != nil {
 			return err
 		}
 		x.rows[run].leaseUntil = 0

@@ -177,13 +177,12 @@ func (x *sqlTx) lockBucket(key string) (level float64, at time.Time, found bool,
 
 // writeBucket writes a bucket row. A row two first calls both insert is
 // refused by the key, and the call runs again (inTxKeyed).
-func (x *sqlTx) writeBucket(key string, l bucketLevel) error {
-	q := "UPDATE {buckets} SET level = ?, at = ? WHERE key_hash = ?"
-	args := []any{l.level, l.at.UnixNano(), hashKey(key)}
-	if !l.found {
-		q = "INSERT INTO {buckets} (level, at, key_hash, bkey) VALUES (?, ?, ?, ?)"
-		args = append(args, key)
+func (x *sqlTx) writeBucket(key string, l bucketLevel) (err error) {
+	level, at, hash := l.level, l.at.UnixNano(), hashKey(key)
+	if l.found {
+		_, err = x.exec("UPDATE {buckets} SET level = ?, at = ? WHERE key_hash = ?", level, at, hash)
+	} else {
+		_, err = x.exec("INSERT INTO {buckets} (level, at, key_hash, bkey) VALUES (?, ?, ?, ?)", level, at, hash, key)
 	}
-	_, err := x.exec(q, args...)
 	return err
 }

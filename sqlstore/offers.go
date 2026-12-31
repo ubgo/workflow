@@ -53,9 +53,19 @@ const waitersSQL = `SELECT id FROM {runs}
 	ORDER BY rank, wake_at, id
 	LIMIT ?`
 
-// offer is wakeBlocked for one key. With fewer the key may have fewer slots to
-// offer than before, or other first waiters: those behind them lose theirs.
-func (x *sqlTx) offer(k string, fewer bool) error {
+// wakeKind is what a write may have done to the offers of a key.
+type wakeKind int
+
+const (
+	// moreFree: the key has a slot more to offer. No waiter loses its offer.
+	moreFree wakeKind = iota
+	// mayBeFewer: the key may have fewer slots to offer than before, or other
+	// first waiters. Those behind the first ones lose their offers.
+	mayBeFewer
+)
+
+// offer is wakeBlocked for one key.
+func (x *sqlTx) offer(k string, kind wakeKind) error {
 	s := x.s
 	free, capped, err := x.takeCount(k)
 	if err != nil {
@@ -73,18 +83,23 @@ func (x *sqlTx) offer(k string, fewer bool) error {
 		}
 		// Taken back before it is offered: a waiter whose row another write lets go
 		// of in between then has an offer too many. The other way round it has none.
-		if fewer {
+		if kind == mayBeFewer {
 			if _, err := x.exec(takeBackSQL+s.skipLocked()+")", k, p.part, takeBackMax, n); err != nil {
 				return err
 			}
 		}
-		if n > 0 {
-			missed, err := x.offerFirst(k, p.part, n, capped)
-			if err != nil {
-				return err
-			}
-			passed = passed || missed
+		if n == 0 {
+			continue
 		}
+		give := x.offerFirst
+		if !capped {
+			give = x.offerNext
+		}
+		missed, err := give(k, p.part, n)
+		if err != nil {
+			return err
+		}
+		passed = passed || missed
 	}
 	if passed {
 		_, err = x.exec("UPDATE {limits} SET rewake = 1 WHERE key_hash = ?", k)
@@ -103,31 +118,38 @@ const takeBackSQL = `UPDATE {runs}
 	WHERE claim_at = wake_at AND id IN (` + waitersSQL + ` OFFSET ?`
 
 // offerFirst makes the first n waiters of a key in a part claimable, and reports
-// whether it passed over one that another write holds. A key without a cap has
-// many due at a time, and each admission adds the next: it writes only those that
-// are not due yet, not all of them again.
-func (x *sqlTx) offerFirst(k, part string, n int64, capped bool) (missed bool, err error) {
+// whether it passed over one that another write holds.
+func (x *sqlTx) offerFirst(k, part string, n int64) (missed bool, err error) {
+	made, there, err := x.makeDue(waitersSQL, k, part, n)
+	return made < there, err
+}
+
+// offerNext is offerFirst for a key without a cap. Many of its first waiters are
+// due at a time, and each admission adds the next: it writes only those that are
+// not due yet, not all of them again.
+func (x *sqlTx) offerNext(k, part string, n int64) (missed bool, err error) {
+	const notDue = "SELECT id FROM {runs} WHERE id IN (" + waitersSQL + ") AND (claim_at IS NULL OR claim_at <> wake_at)"
+	_, there, err := x.makeDue(notDue, k, part, n) // those it made due are not there any more
+	return there > 0, err
+}
+
+// makeDue makes the runs of first claimable but for those another write holds, and
+// answers how many it made due and how many runs first has then: 0 when it cannot
+// have passed over one. The arguments of first are k, part and n.
+func (x *sqlTx) makeDue(first, k, part string, n int64) (made, there int64, err error) {
 	s := x.s
-	first := waitersSQL
-	if !capped {
-		first = "SELECT id FROM {runs} WHERE id IN (" + waitersSQL + ") AND (claim_at IS NULL OR claim_at <> wake_at)"
-	}
-	made, err := x.exec("UPDATE {runs} SET claim_at = "+claimSQL+" WHERE id IN ("+first+s.skipLocked()+")", k, part, n)
+	made, err = x.exec("UPDATE {runs} SET claim_at = "+claimSQL+" WHERE id IN ("+first+s.skipLocked()+")", k, part, n)
 	if err != nil {
-		return false, err
+		return 0, 0, err
 	}
 	if made > 0 {
 		x.due = true // runs waiting for the key may be claimed now
 	}
 	if !s.pg() || made == n {
-		return false, nil
+		return made, 0, nil
 	}
-	var want int64
-	err = x.queryRow("SELECT COUNT(*) FROM ("+first+") w", k, part, n).Scan(&want)
-	if !capped {
-		made = 0 // the ones it made due are not among them any more
-	}
-	return made < want, err
+	err = x.queryRow("SELECT COUNT(*) FROM ("+first+") w", k, part, n).Scan(&there)
+	return made, there, err
 }
 
 // waitingParts lists the parts that have waiters of the key, one index probe
@@ -157,15 +179,6 @@ type waitingPart struct {
 	taken int64
 }
 
-// wakeOnly is wakeBlocked for one key, now; the others wait for the commit.
-func (x *sqlTx) wakeOnly(hash string) error {
-	later := x.wake
-	x.wake = map[string]bool{hash: true}
-	err := x.wakeBlocked()
-	x.wake = later
-	return err
-}
-
 // rewakeMax is how many keys one finishWakes wakes again.
 const rewakeMax = 32
 
@@ -186,7 +199,7 @@ func (b *Backend) finishWakes(ctx context.Context) error {
 			if _, err := x.exec("UPDATE {limits} SET rewake = 0 WHERE key_hash = ?", k); err != nil {
 				return err
 			}
-			x.wake[k] = true
+			x.wake[k] = mayBeFewer
 		}
 		return nil
 	})

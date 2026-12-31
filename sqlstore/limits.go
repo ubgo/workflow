@@ -26,18 +26,18 @@ func (b *Backend) SetLimit(ctx context.Context, key string, l backend.Limit) err
 		return fmt.Errorf("%w: limit %q: not a valid Limit", journal.ErrMisuse, key)
 	}
 	return b.s.inTx(ctx, func(_ context.Context, x *sqlTx) error {
-		if _, err := x.lockLimit(key, limitCap{max: l}, false); err != nil {
+		if _, err := x.lockLimit(key, limitCap{max: l}); err != nil {
 			return err
 		}
-		x.wake[hashKey(key)] = true
+		x.wake[hashKey(key)] = mayBeFewer
 		return nil
 	})
 }
 
 // limitRow is one limit key's row as locked.
 type limitRow struct {
+	limitCap
 	hash string
-	max  backend.Limit
 	held int
 
 	recapped bool // this write changed the cap
@@ -59,21 +59,38 @@ type limitCap struct {
 }
 
 // lockLimit locks a key's row and writes c as its cap, unless c is a LimitBy
-// maximum and the cap was stored by a person or a MaxOf. A key with no row
-// gets one with c. With keep, a row that is there keeps its cap whatever c is:
-// a start is judged by it and changes nothing.
-func (x *sqlTx) lockLimit(key string, c limitCap, keep bool) (limitRow, error) {
+// maximum and the cap was stored by a person or a MaxOf.
+func (x *sqlTx) lockLimit(key string, c limitCap) (limitRow, error) {
+	r, err := x.lockLimitKeepingCap(key, c)
+	if err != nil || c.byCode && !r.byCode || c == r.limitCap {
+		return r, err
+	}
+	if c.max != r.max { // a changed cap may admit waiting runs
+		r.recapped = true
+		x.wake[r.hash] = mayBeFewer
+	}
+	r.limitCap = c
+	n, capped := c.max.N()
+	_, err = x.exec("UPDATE {limits} SET max_runs = ?, no_limit = ?, by_code = ? WHERE key_hash = ?",
+		n, boolInt(!capped), boolInt(c.byCode), r.hash)
+	return r, err
+}
+
+// lockLimitKeepingCap locks a key's row and leaves its cap as it is: a start is
+// judged by it and changes nothing. A key without a row gets one with c.
+func (x *sqlTx) lockLimitKeepingCap(key string, c limitCap) (limitRow, error) {
 	r := limitRow{hash: hashKey(key)}
-	var (
-		maxRuns, none, code int64
-		err                 error
-	)
 	n, capped := c.max.N()
 	q := "SELECT max_runs, no_limit, by_code, held FROM {limits} WHERE key_hash = ?" + x.forUpdate()
 	for {
-		err = x.queryRow(q, r.hash).Scan(&maxRuns, &none, &code, &r.held)
+		var maxRuns, none, code int64
+		err := x.queryRow(q, r.hash).Scan(&maxRuns, &none, &code, &r.held)
 		if err == nil {
-			break
+			r.limitCap = limitCap{max: backend.MaxRuns(int(maxRuns)), byCode: code == 1}
+			if none == 1 {
+				r.max = backend.NoLimit
+			}
+			return r, nil
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
 			return r, err
@@ -88,24 +105,10 @@ func (x *sqlTx) lockLimit(key string, c limitCap, keep bool) (limitRow, error) {
 			return r, err
 		}
 		if made == 1 {
-			r.max = c.max
+			r.limitCap = c
 			return r, nil
 		}
 	}
-	r.max = backend.MaxRuns(int(maxRuns))
-	if none == 1 {
-		r.max = backend.NoLimit
-	}
-	if keep || c.byCode && code == 0 || c.max == r.max && c.byCode == (code == 1) {
-		return r, nil
-	}
-	if c.max != r.max { // a changed cap may admit waiting runs
-		r.max, r.recapped = c.max, true
-		x.wake[r.hash] = true
-	}
-	_, err = x.exec("UPDATE {limits} SET max_runs = ?, no_limit = ?, by_code = ? WHERE key_hash = ?",
-		n, boolInt(!capped), boolInt(c.byCode), r.hash)
-	return r, err
 }
 
 // nameLimits records the limit keys a new run names, holding none yet.
@@ -159,26 +162,38 @@ func (x *sqlTx) runLimits(run journal.RunID) (map[string]*runLimit, error) {
 	return out, nil
 }
 
-// releaseSlots gives back a run's slots: every one, or with parked only those
-// whose limit lets go while the run waits. The runs waiting for a slot of
-// those keys are made due when the transaction saves. A run that gives back
-// every slot starts over at its next admission, so it waits for no key either.
-func (x *sqlTx) releaseSlots(run journal.RunID, parked bool) error {
+// releaseAll gives back every slot of a run. The runs waiting for one are offered
+// it when the transaction saves. The run starts over at its next admission, so it
+// waits for no key either.
+func (x *sqlTx) releaseAll(run journal.RunID) error {
 	m := x.rows[run]
 	if m == nil {
 		return nil
 	}
-	if !parked {
-		m.unblock()
+	m.unblock()
+	return x.release(run, m, "")
+}
+
+// releaseWaiting is releaseAll for a run that parks: it gives back the slots whose
+// limit lets go while the run waits, and keeps the others.
+func (x *sqlTx) releaseWaiting(run journal.RunID) error {
+	m := x.rows[run]
+	if m == nil {
+		return nil
 	}
+	return x.release(run, m, " AND release_waiting = 1")
+}
+
+// release gives back the slots a run holds whose rows also match cond. The save
+// lowers the counts of their keys (takeCount), so each key is locked for less
+// long. Nothing reads a count before that: an admission gives back at once
+// (giveBack).
+func (x *sqlTx) release(run journal.RunID, m *rowMeta, cond string) error {
 	if m.holds == 0 {
 		return nil
 	}
-	q := "SELECT key_hash FROM {run_limits} WHERE run = ? AND held = 1"
-	if parked {
-		q += " AND release_waiting = 1"
-	}
-	hashes, err := x.strings(q+" ORDER BY key_hash", string(run))
+	q := "SELECT key_hash FROM {run_limits} WHERE run = ? AND held = 1" + cond + " ORDER BY key_hash"
+	hashes, err := x.strings(q, string(run))
 	if err != nil {
 		return err
 	}
@@ -186,7 +201,7 @@ func (x *sqlTx) releaseSlots(run journal.RunID, parked bool) error {
 		if err := x.dropSlot(run, h); err != nil {
 			return err
 		}
-		x.given[h]++ // the save lowers the count (takeCount), so the key's lock is held for less long; nothing reads it before: an admission gives back at once
+		x.given[h]++
 		m.holds--
 	}
 	return nil
@@ -210,8 +225,8 @@ func (x *sqlTx) dropSlot(run journal.RunID, hash string) error {
 // freed notes that a key may have a slot for one more waiter than before, and
 // for no fewer: the waiters offered a slot already keep theirs.
 func (x *sqlTx) freed(hash string) {
-	if !x.wake[hash] {
-		x.wake[hash] = false
+	if x.wake[hash] != mayBeFewer {
+		x.wake[hash] = moreFree
 	}
 }
 

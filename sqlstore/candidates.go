@@ -3,8 +3,8 @@ package sqlstore
 import (
 	"cmp"
 	"errors"
+	"maps"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -173,13 +173,8 @@ func (x *sqlTx) servedPins(q, needs string, f servedFlow, rank int64) ([]int64, 
 // servedFlows lists the flows a claim serves, by name, with the pins each
 // runs; a flow with no version is left out.
 func servedFlows(req backend.ClaimRequest) []servedFlow {
-	names := make([]string, 0, len(req.Flows))
-	for name := range req.Flows {
-		names = append(names, name)
-	}
-	sort.Strings(names)
 	var out []servedFlow
-	for _, name := range names {
+	for _, name := range slices.Sorted(maps.Keys(req.Flows)) {
 		f := servedFlow{name: name}
 		for _, v := range req.Flows[name].Versions {
 			f.exact = append(f.exact, int64(v.Version))

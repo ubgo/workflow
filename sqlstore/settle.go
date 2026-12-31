@@ -72,7 +72,7 @@ func (b *Backend) settle(ctx context.Context, x *sqlTx, lease journal.Lease, s j
 	switch {
 	case s.Abandon, s.Continue != nil:
 	case st.Status == journal.RunWaiting || st.Status == journal.RunQueued:
-		return cs, x.releaseSlots(s.Run, true)
+		return cs, x.releaseWaiting(s.Run)
 	}
 	return cs, nil
 }
@@ -98,7 +98,7 @@ func (b *Backend) Resume(ctx context.Context, id workflow.RunID) (cs []journal.C
 		if cs, err = b.s.rules.Resume(ctx, id, now); err != nil {
 			return err
 		}
-		return x.releaseSlots(id, false)
+		return x.releaseAll(id)
 	})
 	return committed(cs, err)
 }

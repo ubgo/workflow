@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"sort"
+	"strings"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
@@ -59,7 +59,7 @@ func (x *sqlTx) admit(a backend.Admission) (bool, error) {
 	for i := range order {
 		order[i] = i
 	}
-	sort.Slice(order, func(i, j int) bool { return hashKey(keys[order[i]].Key) < hashKey(keys[order[j]].Key) })
+	slices.SortFunc(order, func(i, j int) int { return strings.Compare(hashKey(keys[i].Key), hashKey(keys[j].Key)) })
 	rows := make([]limitRow, len(keys))
 	for _, i := range order {
 		k := keys[i]
@@ -67,7 +67,7 @@ func (x *sqlTx) admit(a backend.Admission) (bool, error) {
 		if l, ok := a.Max[k.Key]; ok && l.Valid() {
 			c = limitCap{max: l}
 		}
-		if rows[i], err = x.lockLimit(k.Key, c, false); err != nil {
+		if rows[i], err = x.lockLimit(k.Key, c); err != nil {
 			return false, err
 		}
 	}
@@ -84,11 +84,11 @@ func (x *sqlTx) admit(a backend.Admission) (bool, error) {
 			m.recheck = nanos(a.RecheckAt)
 		}
 		if rows[i].recapped { // it may have made waiters due: they wait on beside this run's outside count
-			if err := x.wakeOnly(rows[i].hash); err != nil {
+			if err := x.offer(rows[i].hash, mayBeFewer); err != nil {
 				return false, err
 			}
 		}
-		x.wake[rows[i].hash] = true
+		x.wake[rows[i].hash] = mayBeFewer
 		if err := x.setAside(a.Run, rows[i].hash, m); err != nil {
 			return false, err
 		}
@@ -122,7 +122,7 @@ func (x *sqlTx) takeSlots(run journal.RunID, rows []limitRow, named map[string]*
 		case h == offered && !r.recapped && !others:
 			delete(x.wake, h) // one slot and one offer fewer: the same as before for its other waiters
 		default:
-			x.wake[h] = true // the slot taken may have been offered to a waiter
+			x.wake[h] = mayBeFewer // the slot taken may have been offered to a waiter
 		}
 	}
 	return nil
@@ -241,7 +241,7 @@ func (x *sqlTx) giveWay(run journal.RunID, hash string, named map[string]*runLim
 			held = append(held, h)
 		}
 	}
-	sort.Strings(held)
+	slices.Sort(held)
 	for _, h := range held {
 		if err := x.giveBack(run, h); err != nil {
 			return err
@@ -263,7 +263,7 @@ func withReserved(keys []journal.LimitKey, named map[string]*runLimit) []journal
 			reserved = append(reserved, l.key)
 		}
 	}
-	sort.Slice(reserved, func(i, j int) bool { return reserved[i].Key < reserved[j].Key })
+	slices.SortFunc(reserved, func(a, b journal.LimitKey) int { return strings.Compare(a.Key, b.Key) })
 	return append(out, reserved...)
 }
 
@@ -281,7 +281,7 @@ func (x *sqlTx) rename(run journal.RunID, named map[string]*runLimit, keys []jou
 			gone = append(gone, h)
 		}
 	}
-	sort.Strings(gone)
+	slices.Sort(gone)
 	for _, h := range gone {
 		if named[h].held {
 			if err := x.giveBack(run, h); err != nil {
@@ -324,7 +324,7 @@ func (x *sqlTx) skipWhenFull(keys []journal.LimitKey) error {
 		if !k.SkipWhenFull {
 			continue
 		}
-		r, err := x.lockLimit(k.Key, limitCap{max: backend.MaxRuns(k.Max), byCode: true}, true)
+		r, err := x.lockLimitKeepingCap(k.Key, limitCap{max: backend.MaxRuns(k.Max), byCode: true})
 		if err != nil {
 			return err
 		}

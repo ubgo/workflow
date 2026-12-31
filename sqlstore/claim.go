@@ -173,7 +173,9 @@ func (b *Backend) leaseRun(ctx context.Context, x *sqlTx, id workflow.RunID, req
 	if m.blocked != "" && (m.recheck == 0 || m.claimAt < m.recheck) {
 		m.woken = m.blocked
 	}
-	m.leaseUntil, m.holder, m.blocked, m.recheck, m.outside = nanos(now.Add(req.Lease)), req.Node, "", 0, 0
+	m.unblock()
+	m.leaseUntil = nanos(now.Add(req.Lease))
+	m.holder = req.Node
 	m.taken = true // its admission passes the wake on (woken)
 	return backend.Claimed{Row: rowOf(st, m), Lease: bg.Lease, Body: body, Begun: bg, NoLimits: !m.named}, true, nil
 }
@@ -210,10 +212,10 @@ func (b *Backend) passOver(x *sqlTx, bad *unreadableError, now time.Time) error 
 		return err
 	}
 	if key.Valid { // woken for a slot it will not take: it leaves the key's line, and the next is woken
-		x.wake[key.String] = true
+		x.wake[key.String] = mayBeFewer
 	}
 	if woken.Valid { // or a worker that died had taken it for one
-		x.wake[woken.String] = true
+		x.wake[woken.String] = mayBeFewer
 	}
 	const q = `UPDATE {runs}
 	SET claim_at = ?, blocked = NULL, woken = NULL, recheck_at = NULL
