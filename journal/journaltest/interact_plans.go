@@ -175,7 +175,7 @@ func (s *story) untold(v journal.View, req journal.ResetRequest) string {
 		}
 	}
 	for _, l := range s.startedAgain(v, p) {
-		told := func(words ...string) bool { // a call that has another key now left this child behind, so its own line tells of all in it
+		told := func(words ...string) bool { // a call that has another child now left this one behind, so its own line tells of all in it
 			return says(words...) || l.left && says(fmt.Sprintf("%s of attempt %d", l.Record, l.attempt))
 		}
 		if missing := s.laterGenerationOf(s.view(string(l.Run)), req.KeepDone, told); missing != "" && !named(l.Record) {
@@ -189,7 +189,7 @@ func (s *story) untold(v journal.View, req journal.ResetRequest) string {
 type olderChild struct {
 	journal.ChildLink
 	attempt int
-	left    bool // its call has another key since then, so it does not start again
+	left    bool // its call has another key, or another input, since then: only the line of the call tells of it
 }
 
 // startedAgain are the children that a run may ask for again after a reset with this
@@ -206,6 +206,9 @@ func (s *story) startedAgain(v journal.View, p journal.ResetPlan) []olderChild {
 				seen[l.Run] = true
 				kid := s.view(string(l.Run))
 				left := kid.Key != "" && kid.Key != journal.WithDecline(l.Identity, v.Declines[l.Identity])
+				left = left || strings.Contains(l.Identity, "~call/") && slices.ContainsFunc(v.Children, func(now journal.ChildLink) bool {
+					return now.Record == l.Record && now.Identity != l.Identity
+				})
 				out = append(out, olderChild{l, g.Attempt, left})
 			}
 		}
@@ -237,17 +240,17 @@ func (s *story) laterGenerationOf(v journal.View, keepDone bool, says func(...st
 	if v.Run == "" || keepDone && v.Status == journal.RunDone {
 		return ""
 	}
-	seen := map[string]bool{}
+	seen := map[string]bool{} // by key: after a reset of the child itself its last attempt may be empty
 	for _, g := range newestFirst(v) {
-		if seen[g.Instance] || g.Generation == 1 {
-			continue
-		}
-		seen[g.Instance] = true
 		for _, r := range g.Records {
 			key := sentAs(g, r)
-			if r.Kind != journal.KindDo || r.Compensates != "" || len(s.bank.standing(key)) == 0 || !knownOf(v, g.Instance, key).stand() {
+			if g.Generation == 1 || seen[key] || r.Kind != journal.KindDo || r.Compensates != "" {
 				continue
 			}
+			if len(s.bank.standing(key)) == 0 || !knownOf(v, g.Instance, key).stand() {
+				continue
+			}
+			seen[key] = true
 			s.count["charge of a later generation"]++
 			if !says(fmt.Sprintf("g%d/%s", g.Generation, r.Key)) && !says(r.Key, fmt.Sprintf("generation %d", g.Generation)) {
 				return fmt.Sprintf("%s of generation %d of child %s stands under %s", r.Key, g.Generation, v.Run, key)

@@ -25,7 +25,8 @@ type bank struct {
 	effects map[string]string   // effect id: its request
 	made    map[string][]string // by key: the ids of the effects made under it
 	undone  map[string]bool
-	// together are the effects that one refund of an order gave back with others of it.
+	// together are the effects that one refund of an order gave back with others of it, or
+	// instead of the one it was for: an operator had given the charge a new key.
 	together map[string]bool
 	unmade   map[string]bool // the effects that package undo gave back
 	nothing  int             // refunds of an order that this run never charged
@@ -216,7 +217,7 @@ func (b *bank) work(name, key, in string) string {
 				b.nothing++
 				continue
 			}
-			if byOrder && len(meant) > 1 && !b.undone[e] {
+			if byOrder && (len(meant) > 1 || b.extra[b.effects[e]] > 0) && !b.undone[e] {
 				b.together[e] = true
 			}
 			// The first generation of again goes on over a refund nobody knows about,
@@ -256,7 +257,7 @@ func (b *bank) isOfOlderRun(id, key string) bool {
 }
 
 // undo gives an effect back for package undo. The bank did it before when a refund named
-// an order that was charged under two keys, which gave back both, or when a parent gave
+// an order that was charged, or was to be, under two keys, which gave back all of it, or when a parent gave
 // back a first generation of again whose own refund had failed: no history says so. Each
 // excuses one undo, and a second undo of the same effect none.
 func (b *bank) undo(id string, run string) {
