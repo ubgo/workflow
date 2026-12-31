@@ -98,8 +98,9 @@ const (
 	// and attempt. It is the kind of a write that names none.
 	FromNotice WriteKind = iota
 
-	// FromCopy is the engine's own state, read from it at Copied, which such
-	// a write must have.
+	// FromCopy is the engine's own state, read from it at Copied. Such a write
+	// must have a Copied, and nothing checks that: without it the row counts
+	// as one that no copy wrote.
 	FromCopy
 )
 
