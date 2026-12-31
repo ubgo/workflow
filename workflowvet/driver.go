@@ -68,6 +68,7 @@ func Check(opt Options, patterns ...string) ([]Finding, error) {
 			u.defers(body)
 			u.loops(body)
 			u.lostChildren(body)
+			u.lostErrors(body)
 		})
 		u.kept()
 		u.jobs()

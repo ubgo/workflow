@@ -16,6 +16,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `engine/backend`: the rules that every backend applies alike are functions now: `LiveNode`, `FleetVersion`, `FlowVersions.VersionFor`, `RampShare`, `ContinueFrom`, `LogVersion`, `Needs`, `Opens` and `ReservedLimit`. `memory` and `sqlstore` call them; a backend of your own need not copy them.
 - `journal.EventLine.Code` says what a line of the library on a run's page is about, and `journal.ChangedCallError` names the call that the code no longer makes as it was saved.
 - `admin`: a call says in words what its status leaves out, such as "may have happened twice": `Call.Doubt`, and `doubt` in the JSON.
+- `workflowvet` advises on a `Go` branch whose `Future` is thrown away: its error is lost, and the run ends done.
 
 ### Changed
 
