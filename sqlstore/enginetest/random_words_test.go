@@ -18,6 +18,9 @@ import (
 // process that runs an order dies now and then (lives.WordGroup).
 func TestEveryWordOfRandomOrdersIsTrue(t *testing.T) {
 	const each = 60 // lives of a group
+	// The last fifteen are of seeds after every table that names orders of one generation only:
+	// in some groups no other order goes on as a second generation.
+	const first, after = each - 15, 500
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		for _, g := range lives.WordGroups {
 			t.Run(g.Name, func(t *testing.T) {
@@ -38,9 +41,12 @@ func TestEveryWordOfRandomOrdersIsTrue(t *testing.T) {
 				}
 				var all lives.Tally
 				for seed := range int64(each) {
+					if seed >= first {
+						seed += after
+					}
 					all.Add(g.Words(t, st, workflow.RunID("w"+strconv.FormatInt(seed, 10)), seed))
 				}
-				all.Report(t, []string{"reset", "a process died"})
+				all.Report(t, []string{"reset", "a process died", "a new generation"})
 			})
 		}
 	})
