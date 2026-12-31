@@ -354,13 +354,14 @@ type childAsked struct {
 }
 
 // linkedChildren are the children that gave something back for a call with a link, or may
-// have, by what it asked. One that was refused gave nothing back, so its link says nothing
-// of what the child does for a later call that has none.
+// have (mayHaveUndone), by what it asked. One that was refused gave nothing back, so its link
+// says nothing of what the child does for a later call that has none.
 func (v View) linkedChildren() map[childAsked]bool {
-	out := map[childAsked]bool{}
+	out, no := map[childAsked]bool{}, declinedKeys{}
 	for _, s := range v.stretches() {
+		no.add(s)
 		for _, l := range s.Children {
-			if s.record(l.Record).MayHaveGivenBack() {
+			if s.record(l.Record).mayHaveUndone(s, no) {
 				out[childAsked{l.Run, l.Identity}] = true
 			}
 		}
@@ -384,17 +385,18 @@ func (v View) Compensating() map[RunID]bool {
 // attempt and generation, each by its place: those with a link (Record.Compensates), and any
 // other try of the same effect. Code that forgot the link may have sent a refund before a
 // reset, or after one: with one key and one action it is one refund, and it is enough that one
-// try that did it, or may have, has the link. Compensating says the same of children. A
+// try that did it, or may have (mayHaveUndone), has the link. Compensating says the same of children. A
 // refund under another key, or by another action, may be a second one, and only its own link
 // counts.
 func (v View) CompensatingCalls() map[CallPlace]bool {
 	if v.undone != nil && len(v.undone) == 0 { // withUndone looked: no call has a link
 		return nil
 	}
-	linked := map[string]bool{} // by effectKey
+	linked, no := map[string]bool{}, declinedKeys{} // linked by effectKey
 	for _, s := range v.stretches() {
+		no.add(s)
 		for _, r := range s.Records {
-			if r.MayHaveGivenBack() && r.hasMatchedKey() {
+			if r.hasMatchedKey() && r.mayHaveUndone(s, no) {
 				linked[s.effectKey(r)] = true
 			}
 		}

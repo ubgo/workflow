@@ -328,6 +328,14 @@ func (r Record) maySendKey() bool {
 	return r.hasMatchedKey() || r.Kind == KindDo && r.Request != "" && r.Unsure
 }
 
+// mayHaveUndone reports whether the call, a record of stretch s, undid the effect it
+// Compensates, or may have, with what its later tries answered: a try of which nobody heard
+// undid nothing when the same key got a no after it. It is the one test of a refund: what this
+// says no to gives nothing back, and its link makes no other call a compensation.
+func (r Record) mayHaveUndone(s Stretch, no declinedKeys) bool {
+	return r.MayHaveGivenBack() && (r.Status == StatusDone || r.canHaveHappened(s, no))
+}
+
 // canHaveHappened reports whether the call, a record of stretch s, did its work
 // or may have, with what its later tries answered: no holds the keys whose
 // latest answer was a definite no. A call that never got as far as its key sent
