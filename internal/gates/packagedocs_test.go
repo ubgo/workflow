@@ -29,7 +29,7 @@ var docsOpen = map[string]docs{
 	"codec":                        {noFile: true, noExample: true, unsaid: 2},
 	"cron":                         {noFile: true, noExample: true, unsaid: 2},
 	"cron/tzdata":                  {noFile: true, noExample: true},
-	"engine":                       {noExample: true, unsaid: 2, history: 30},
+	"engine":                       {unsaid: 2, history: 30},
 	"engine/backend":               {noExample: true, unsaid: 94},
 	"engine/backendtest":           {noFile: true, noExample: true, history: 23},
 	"engine/history":               {noExample: true},
