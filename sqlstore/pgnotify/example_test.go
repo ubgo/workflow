@@ -25,7 +25,8 @@ func Example() {
 
 	wake := make(chan struct{}, 1)
 	go func() {
-		for {
+		again := time.NewTicker(time.Second)
+		for ; ; <-again.C { // a lost connection is made again
 			err := n.Listen(ctx, "new_orders", func() {
 				select {
 				case wake <- struct{}{}:
@@ -33,7 +34,6 @@ func Example() {
 				}
 			})
 			log.Print("listen: ", err)
-			time.Sleep(time.Second) // then connect again
 		}
 	}()
 
