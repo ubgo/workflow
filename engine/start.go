@@ -169,6 +169,20 @@ func (e *Engine) reserved(req workflow.StartRequest) error {
 	return cmp.Or(hostkit.CheckQueue(req.Queue), hostkit.CheckLabels(req.Labels), hostkit.CheckText("the source", req.Source))
 }
 
+// checkKey refuses a run key as the option Key does, since an interceptor and a
+// caller of Engine.Start set it without the option. In a start inside a call the
+// library made the key, in a form of its own that Key refuses, so only what a
+// backend could not keep is refused there.
+func checkKey(key string, origin seal.Origin) error {
+	switch {
+	case key == "":
+		return nil
+	case origin.FromLibrary():
+		return hostkit.CheckText("the run key", key)
+	}
+	return hostkit.CheckRunKey(key)
+}
+
 // keyHolder is the run that holds the key of a start refused with
 // ErrKeyConflict, read after the refusal: who holds it now, which is a newer run
 // than the refusal speaks of when the key changed hands in between. It is ""
@@ -244,7 +258,7 @@ func (e *Engine) newRun(ctx context.Context, req workflow.StartRequest, origin s
 	if req.Flow == "" || len(req.Input) == 0 {
 		return backend.NewRun{}, fmt.Errorf("%w: a start needs a flow and an input", workflow.ErrMisuse)
 	}
-	if err := e.reserved(req); err != nil {
+	if err := cmp.Or(e.reserved(req), checkKey(req.Key, origin)); err != nil {
 		return backend.NewRun{}, err
 	}
 	if err := e.startStrands(req.Flow, req.Version); err != nil {

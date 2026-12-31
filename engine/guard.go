@@ -13,7 +13,7 @@ import (
 )
 
 // The engine's one rule for calls into code it does not own: a host hook
-// (an Observer, a StartInterceptor) or a Backend method. Such a call may fail,
+// (an Observer, a StartInterceptor), the codec or a Backend method. Such a call may fail,
 // panic, hang or enter twice; whatever it does, a run's outcome does not
 // change, nothing is created twice and nothing saved is lost. A failure or
 // a panic while a run is held gives the run back after the give-back delay
@@ -21,7 +21,8 @@ import (
 // StartInterceptor in Start, is raised to that caller); a call that hangs is
 // bounded by the lease when it honours its ctx; a second entry of an
 // interceptor's next finds the first's result. Every such call in a worker
-// goroutine goes through guard or bounded.
+// goroutine goes through guard or bounded, and a loop over runs or schedules guards
+// each of them on its own, so one that panics never stops those behind it.
 
 // errPanicked marks a panic turned into an error.
 var errPanicked = errors.New("engine: a call panicked")

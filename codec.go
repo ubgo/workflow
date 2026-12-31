@@ -355,6 +355,7 @@ func init() {
 		return openPayload(ctx, codecOr(host), name, info, b)
 	}
 	hostkit.Decode = decodeSaved
+	hostkit.CheckRunKey = func(key string) error { return validRunKey("run key", key) }
 	hostkit.GaveBack = isGiveBack
 	hostkit.WatchHooks = watchHooks
 	hostkit.Save = func(codes journal.Codes, err error) *journal.SavedError {

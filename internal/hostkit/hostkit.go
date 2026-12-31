@@ -27,6 +27,8 @@ var (
 	// Decode reads plain JSON that was saved into v, as the core does: one that lacks a
 	// field tagged as required is an error, and not a zero.
 	Decode func(b []byte, v any) error
+	// CheckRunKey refuses a run key that the option workflow.Key refuses.
+	CheckRunKey func(key string) error
 	// WatchHooks wraps a host's hooks so that a hook's panic is recovered,
 	// handed to report and changes nothing: the one wrapper RunInline uses.
 	WatchHooks func(hooks []journal.Hooks, report func(what string, c journal.CallInfo, v any)) []journal.Hooks

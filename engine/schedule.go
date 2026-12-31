@@ -245,9 +245,9 @@ func (e *Engine) misfireGrace() time.Duration { return max(misfireGrace, 2*e.opt
 // fireDue starts the runs of due schedule ticks: for each tick, its run
 // first, under the tick key, then the compare-and-set on the next fire time.
 // A crash between the two leaves the time where it was; the next caller
-// finds the run made. A schedule whose tick failed is tried again at the next
-// step. It returns how many schedules it moved, and what
-// failed that the next step may do.
+// finds the run made. A schedule whose tick failed, or panicked in the codec, is
+// tried again at the next step, and the others fire all the same. It returns
+// how many schedules it moved, and what failed that the next step may do.
 func (w *Worker) fireDue(ctx context.Context) (n int, failed error) {
 	sc, err := w.e.scheduler()
 	if err != nil {
@@ -264,7 +264,8 @@ func (w *Worker) fireDue(ctx context.Context) (n int, failed error) {
 	}
 	w.stuck = 0
 	for _, r := range rows {
-		moved, err := w.e.fireOne(ctx, sc, r)
+		var moved bool
+		err := guard("a schedule tick", func() (err error) { moved, err = w.e.fireOne(ctx, sc, r); return err })
 		if err != nil {
 			w.stuck++
 			if !errors.Is(err, workflow.ErrUnsupported) { // that one waits for a deploy, as a run nobody serves does
