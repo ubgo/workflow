@@ -1,23 +1,3 @@
-// Package pgnotify sends and receives wake-ups over Postgres LISTEN/NOTIFY,
-// so a change written by one process wakes the waiters in every other
-// process at once, instead of at their next poll.
-//
-//	n := pgnotify.New(db)
-//	go n.Listen(ctx, "flow_wake", func() { /* look for work now */ })
-//	_ = n.Notify(ctx, "flow_wake") // after a commit, from any process
-//
-// Notify is a plain pg_notify statement and works through any Postgres
-// driver. Listen needs the pgx stdlib driver (github.com/jackc/pgx/v5/stdlib),
-// because database/sql has no way to wait for a notification; on any other
-// driver Listen returns ErrDriver and the caller keeps polling.
-//
-// Listen holds one pool connection while it runs, so the pool needs one
-// connection more than its other users take. That connection is discarded,
-// never returned to the pool, when Listen ends, so no other query ever runs
-// on a connection that is still listening.
-//
-// Behind a transaction-mode connection pooler (PgBouncer in transaction or
-// statement mode) LISTEN does not work; point the pool at Postgres itself.
 package pgnotify
 
 import (
