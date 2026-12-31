@@ -78,6 +78,9 @@ func TestRepairGoesOnAfterARunSomebodyTouched(t *testing.T) {
 	if n := strings.Count(w.String(), " is left alone: "); n != 3 {
 		t.Errorf("%d runs were left alone, want 3:\n%s", n, w)
 	}
+	if !strings.HasSuffix(w.String(), "\n3 of 4 failed runs are left alone\n") {
+		t.Errorf("the end does not say how many runs were left alone:\n%s", w)
+	}
 	if n := strings.Count(w.String(), " failed at "); n != 2 {
 		t.Errorf("%d resets were planned, want that of the first run and of the last:\n%s", n, w)
 	}

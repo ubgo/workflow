@@ -161,6 +161,7 @@ page, err := eng.Query(ctx, backend.RunQuery{Statuses: []workflow.RunStatus{work
 if err != nil {
 	return err
 }
+left := 0
 for _, row := range page.Runs {
 	if row.Err.Call == "" {
 		continue // no call failed: the flow's own code did, and a reset does not mend that
@@ -176,11 +177,15 @@ for _, row := range page.Runs {
 	}
 	if leaveAlone(err) {
 		fmt.Fprintf(w, "%s is left alone: %v\n", row.Key, err)
+		left++
 		continue // the runs after it still need their repair
 	}
 	if err != nil {
 		return err
 	}
+}
+if left > 0 {
+	fmt.Fprintf(w, "%d of %d failed runs are left alone\n", left, len(page.Runs))
 }
 ```
 
@@ -201,12 +206,15 @@ The charge stays. Only the mail is made again.
 
 <!-- snippet: examples/engine/main.go#alone -->
 ```go
-// leaveAlone says that err is about this one run. Somebody reset it, continued it,
-// cancelled it or deleted it since we read it, or its parent went on without it.
+// leaveAlone says that err is about this one run: somebody reset it, continued it,
+// cancelled it or deleted it since we read it.
 func leaveAlone(err error) bool {
 	return slices.ContainsFunc([]error{
 		engine.ErrMovedOn, journal.ErrLeaseLost, workflow.ErrRunEnded,
-		workflow.ErrNotFound, workflow.ErrExists, workflow.ErrMisuse,
+		workflow.ErrNotFound, workflow.ErrExists,
+		// The plan's answer for a run that somebody reset to its start: it has no calls
+		// yet. Also for a child whose parent went on without it.
+		workflow.ErrMisuse,
 	}, func(target error) bool { return errors.Is(err, target) })
 }
 ```
