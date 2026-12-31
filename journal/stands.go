@@ -220,8 +220,8 @@ type Standing struct {
 //
 // The error of a run that failed names all that it left: what its earlier attempts did,
 // and what it could not give back itself. The caller may have given that back, so the
-// Word is UndoneUnknown there. For a run that ended done such a compensation says
-// nothing of either, since its caller was not told.
+// Word is UndoneUnknown there, and for all that the runs below it left. For a run that
+// ended done such a compensation says nothing of either, since its caller was not told.
 //
 // A compensating call, and what is below it, is judged with the effect it undid:
 // it is never yielded.
@@ -305,6 +305,7 @@ func (v View) claimBelow(r Record, s Stretch, at string, above compensationClaim
 	last, sure := v.isOfLastAttempt(r, s)
 	tried := v.hasTriedToUndo(r, s)
 	own := v.claimOn(r, s)
+	above.ofFailed = above.ofFailed || v.Status != RunDone
 	switch {
 	case last && above.inherited:
 		return above
@@ -318,7 +319,7 @@ func (v View) claimBelow(r Record, s Stretch, at string, above compensationClaim
 	case last && !tried:
 		above.uncertain = above.uncertain || !sure
 		return above
-	case v.Status != RunDone: // its error told the caller of this too, which it may have given back
+	case above.ofFailed: // the caller may have given this back too
 		above.uncertain = true
 		return above
 	}
@@ -327,13 +328,14 @@ func (v View) claimBelow(r Record, s Stretch, at string, above compensationClaim
 
 // isOfLastAttempt reports whether a compensation of the call that started the run
 // speaks for call r of stretch s: the last attempt did it, or holds the same work
-// (sameWork). It is not sure when nobody can say which try that is, or when the run
-// ended done though its last attempt got a no here, or no answer: its caller was told of
-// what the run did, not of what it left.
+// (sameWork). It is not sure when the last attempt was refused without asking for that
+// very effect: the caller may have given back only what that attempt did, which is
+// nothing. Nor when the run ended done though its last attempt got a no here, or no
+// answer: its caller was told of what the run did, not of what it left.
 func (v View) isOfLastAttempt(r Record, s Stretch) (last, sure bool) {
 	for _, t := range v.sameWork(r, s) {
 		if t.in.Attempt == v.Attempt || t.in.Continued { // or a generation before the one it is in
-			return true, t.sure && (v.Status != RunDone || t.isDone())
+			return true, t.sure && t.same && (v.Status != RunDone || t.isDone())
 		}
 	}
 	return false, false

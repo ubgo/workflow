@@ -118,9 +118,35 @@ func TestUndoFollowsWhatAWordSpeaksFor(t *testing.T) {
 			refund: "done",
 			set: func(x *tree) {
 				past(&x.card, did("card", "charge", "done", 1))
-				x.card.Status = journal.RunDone
+				x.card.Status, x.pay.Status = journal.RunDone, journal.RunDone
 			},
 			undone: []string{"pay#0/card#0/a1/charge#0"},
+		},
+		"an earlier attempt of a grandchild, below a child that failed": { // the refund may be of all that the child left
+			refund: "done",
+			set: func(x *tree) {
+				past(&x.card, did("card", "charge", "done", 1))
+				x.card.Status = journal.RunDone
+			},
+			keys: []string{"pay#0/card#0/a1/charge#0"},
+		},
+		"a grandchild that ended done and could not give it back itself, below a child that failed": {
+			refund: "done",
+			set: func(x *tree) {
+				x.card.Records = append(x.card.Records, did("card", "charge", "done", 1), giveBack("card", "charge", "no", 2))
+				x.card.Status = journal.RunDone
+			},
+			keys: []string{"pay#0/card#0/charge#0"},
+		},
+		"a charge of an older attempt, and a last attempt that was refused before it read its key": { // the refund may be of the last attempt alone
+			refund: "done",
+			set: func(x *tree) {
+				past(&x.pay, did("pay", "charge", "done", 1))
+				no := again(did("pay", "charge", "no", 2))
+				no.KeyUse = journal.KeyUnread
+				x.pay.Records = append(x.pay.Records, no)
+			},
+			keys: []string{"pay#0/a1/charge#0"},
 		},
 		"an earlier attempt of a grandchild that failed": { // its error named the charge
 			refund: "done",

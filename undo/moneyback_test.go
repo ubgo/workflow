@@ -229,8 +229,10 @@ func (st *story) pay(ctx workflow.Ctx) error {
 	first := slices.Clone(st.asked)
 	if err != nil && strings.Contains(err.Error(), "but an earlier attempt") { // it is told of what stands from before
 		for _, p := range st.payments {
-			if p.kid == k && p.card == "cardA" && (len(first) == 0 || p.key == "") {
+			if p.kid == k && p.card == "cardA" && p.key == "" {
 				first = append(first, p)
+			} else if p.kid == k && p.card == "cardA" && len(st.asked) == 0 { // one under an older key is another request
+				first = []*payment{p}
 			}
 		}
 	}
@@ -251,7 +253,7 @@ func (st *story) pay(ctx workflow.Ctx) error {
 		if err := ask("cardB"); err != nil {
 			return err
 		}
-		st.told = append(slices.Clone(st.told), st.payments[len(st.payments)-1])
+		st.told = append(slices.Clone(st.told), st.asked[len(st.asked)-1])
 		if st.pick(who+" ends", "failed", "done") == "done" {
 			return nil
 		}

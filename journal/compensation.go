@@ -107,6 +107,7 @@ type tryOf struct {
 	call Record // the zero Record for a body
 	in   Stretch
 	sure bool // it is known to be about the very same effect
+	same bool // it is the effect itself, or asked for it again under its key
 }
 
 // workTries are the tries of one piece of work, over the attempts of a generation.
@@ -119,7 +120,7 @@ type workTries []tryOf
 // no key matches them and the later one ended on a definite no, since the flow was then
 // told of the older one. If the flow could mean another try as well, it is not sure.
 func (v View) sameWork(e Record, s Stretch) workTries {
-	out := workTries{{e, s, true}}
+	out := workTries{{call: e, in: s, sure: true, same: true}}
 	for _, x := range v.stretches() {
 		if x.Instance != s.Instance || x.Attempt <= s.Attempt || x.Pruned != nil {
 			continue
@@ -129,7 +130,7 @@ func (v View) sameWork(e Record, s Stretch) workTries {
 				continue
 			}
 			if keyed := s.BodyKeyed && x.BodyKeyed; keyed || x.BodyEnd == BodyNo {
-				out = append(out, tryOf{in: x, sure: keyed || v.triesBefore(e, x) == 1})
+				out = append(out, tryOf{in: x, sure: keyed || v.triesBefore(e, x) == 1, same: keyed})
 			}
 			continue
 		}
@@ -140,10 +141,10 @@ func (v View) sameWork(e Record, s Stretch) workTries {
 			switch {
 			case r.hasMatchedKey() && e.hasMatchedKey():
 				if x.SentKey(r) == s.SentKey(e) {
-					out = append(out, tryOf{r, x, true})
+					out = append(out, tryOf{call: r, in: x, sure: true, same: r.KeyUse != KeyUnread})
 				}
 			case r.Status == StatusFailed && r.Definite && (e.Status == StatusDone || !r.Keyed || r.KeyUse == KeyUnread):
-				out = append(out, tryOf{r, x, !r.Unsure && v.triesBefore(r, x) == 1})
+				out = append(out, tryOf{call: r, in: x, sure: !r.Unsure && v.triesBefore(r, x) == 1})
 			}
 		}
 	}
@@ -196,8 +197,11 @@ type compensationClaim struct {
 	firstMade time.Time // of several, when the first of them was
 	uncertain bool      // nobody knows whether it did its work
 	inherited bool      // the run is itself one that undid something, so it is judged with that
-	by        string    // the call that is the compensation
-	lastBy    string    // the call that was made at lastMade
+	// ofFailed: a run between the compensation and this one failed. Its error named what
+	// it left, so whoever gave that back may have given back all that stood below it.
+	ofFailed bool
+	by       string // the call that is the compensation
+	lastBy   string // the call that was made at lastMade
 }
 
 // claimOn is what the compensations of effect r, a record of stretch s, say.
