@@ -26,8 +26,8 @@ import (
 const createChunk = 500
 
 // Create implements backend.Backend. A call's runs are written in one
-// transaction, all of them or none. The children of a Spawn are the exception:
-// createChunk to a transaction, in their order, so after a crash in between the
+// transaction, all of them or none. The children of a Spawn are the exception: 500
+// to a transaction, in their order, so after a crash in between the
 // repeated call finds the first ones by key and makes the rest.
 func (b *Backend) Create(ctx context.Context, runs ...backend.NewRun) ([]backend.Created, error) {
 	size := len(runs)

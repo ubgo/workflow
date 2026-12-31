@@ -95,7 +95,7 @@ type Parent struct {
 	Counts   bool   `json:"counts,omitempty"`   // CountsOnly: the Done has no outputs
 	Detached bool   `json:"detached,omitempty"` // the child goes on when the parent ends or is cancelled
 	// Undoing: the call that started the child compensates an effect, or the
-	// parent is itself such a run. startChild sets it.
+	// parent is itself such a run. Creating the child sets it.
 	Undoing bool `json:"undoing,omitempty"`
 }
 

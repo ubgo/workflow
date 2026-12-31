@@ -17,9 +17,10 @@ import (
 // "@<schema>.<prefix>".
 const MigrationOwner = "ubgo/workflow/sqlstore/outbox/v3"
 
-// Generation counts the changes of the declared table. Raise it with each change of it
-// once a release is tagged.
+// Generation counts the changes of the declared table, for the ledger of migrations.
 const Generation = 1
+
+// Raise Generation with each change of the table once a release is tagged.
 
 // ErrSchemaTooNew is returned by Migrate when a newer release has migrated the
 // database. Deploy that release or a newer one.

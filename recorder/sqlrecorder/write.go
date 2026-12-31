@@ -114,7 +114,7 @@ func (s *Store) putLabels(ctx context.Context, tx *dbconn.Conn, id workflow.RunI
 const callsPerWrite = 500
 
 // PutCalls implements recorder.Store: each call is read under a lock,
-// merged by recorder.MergeCall and written back, callsPerWrite in one
+// merged by recorder.MergeCall and written back, 500 of them in one
 // transaction.
 func (s *Store) PutCalls(ctx context.Context, run workflow.RunID, calls []recorder.Call) error {
 	if run == "" {

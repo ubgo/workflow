@@ -16,7 +16,7 @@ import (
 // Heartbeat implements backend.NodeKeeper: it writes the rows a claim of the node
 // would. It leaves a flow's version alone, which moves with the next claim, so it
 // is not noted as a write that spares that claim its own. Each flow is a write of
-// its own, as in serveAll.
+// its own, as in a claim.
 func (b *Backend) Heartbeat(ctx context.Context, n backend.NodeInfo) error {
 	for _, name := range slices.Sorted(maps.Keys(n.Bodies)) {
 		if said, err := b.heartbeatNotDue(nodeKey{name, n.Node}, n.Bodies[name]); err != nil {

@@ -21,16 +21,17 @@ const lackedRanks = 200
 
 // Lacked implements backend.NeedLister: the due runs that need something the
 // caller does not have, by flow and need. It walks the claim index as a claim
-// does (eachPart) and passes over the needs the caller has. Of every other part
+// does and passes over the needs the caller has. Of every other part
 // it reads the first entry, however many runs the part has, due or ended. It
 // takes no lock.
 //
-// Its answer is partial when a flow has more than lackedRanks priorities, or when
-// half the time to ctx's deadline is used: the rest is for its caller. On SQLite no
-// statement ends with ctx (Store.whole), so the walk asks ctx before each part.
+// Its answer is partial when a flow has more than 200 priorities in one queue and with
+// one needs value, or when half the time to ctx's deadline is used: the rest is for its
+// caller.
 func (b *Backend) Lacked(ctx context.Context, q backend.LackedQuery) (backend.LackedPage, error) {
 	type flowNeed struct{ flow, need string }
 	oldest := map[flowNeed]backend.LackedRuns{}
+	// On SQLite no statement ends with ctx (Store.whole), so the walk asks ctx itself.
 	w := lackedWalk{q: q, ended: ctx.Err, late: halfUsed(ctx)}
 	w.found = func(flow, need string, c candidate) {
 		r := backend.LackedRuns{Flow: flow, Need: need, Run: workflow.RunID(c.id), OldestDue: fromNanos(c.at)}

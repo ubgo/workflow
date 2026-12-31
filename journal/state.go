@@ -122,7 +122,7 @@ type StateBody struct {
 
 // StateRecords are the records that a pass reads. A reset moves the calls from
 // the one it starts at to the history, and a ContinueAsNew all of them, with the
-// signals they took (moveFrom). The counters only go up.
+// signals they took. The counters only go up.
 type StateRecords struct {
 	Calls       map[string]*Stored `json:"calls,omitempty"`       // the current records, by key
 	Signals     []*Stored          `json:"signals,omitempty"`     // the kept signals, those that a current call took too
@@ -151,7 +151,7 @@ type StateHistory struct {
 	// the count into the next key.
 	Declines map[string]int `json:"declines,omitempty"`
 	// Accepted is an operator's yes to making again what a replaced child did, by
-	// that child: a digest of what stood of it then (saveAcceptance).
+	// that child: a digest of what stood of it then.
 	Accepted map[RunID]string `json:"accepted,omitempty"`
 	// BodyErrs are the errors of a plain job's tries that another try followed,
 	// snoozes too: the newest MaxTryErrs, the oldest first.

@@ -13,9 +13,10 @@ import (
 // in "@<schema>.<prefix>", so two stores in one database share no row of a ledger.
 const MigrationOwner = "ubgo/workflow/sqlstore/v3"
 
-// Generation counts the changes of the declared tables. Raise it with each change of
-// them once a release is tagged.
+// Generation counts the changes of the declared tables, for the ledger of migrations.
 const Generation = 1
+
+// Raise Generation with each change of the tables once a release is tagged.
 
 // ErrSchemaTooNew is returned by Migrate when a newer release has migrated the
 // database. Deploy that release or a newer one.
