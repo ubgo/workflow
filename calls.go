@@ -188,7 +188,8 @@ func (w *work[T]) settings(ctx Ctx, opts []CallOption) error {
 }
 
 // Do runs an action once per run. The id names the call site and may repeat in a
-// loop; the item goes in the input, which is saved and compared on every pass.
+// loop; the item goes in the input, which is saved and compared on every pass. The id of
+// this and of every other saved call has 1 to 128 bytes of letters, digits and "._-:@+=".
 // It is tried once, unless Retry says otherwise, here or on Define: then a
 // failed try is made again inside the call with the same CallKey, and the body
 // sees the result or the final failure, a *CallError. The action gets a copy of

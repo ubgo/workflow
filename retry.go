@@ -132,6 +132,11 @@ func (p RetryPolicy) delay(tries int, err error) time.Duration {
 //	}
 //	return out, err
 //
+// After a reset the call that got a no is sent again under a new key, and may be done
+// this time. When the flow went another way after the no, as to a second card that paid,
+// that charge stands beside the new one. So let the action ask the provider first whether
+// the bill is paid by any card.
+//
 // The mark counts for nothing around [ErrUnsaved], and around the error of a run that was
 // refused and left work which was not given back. Around the error of a run that failed in
 // another way, such as a timeout, it counts: with it you say that nothing which that run

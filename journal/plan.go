@@ -13,7 +13,9 @@ type ResetPlan struct {
 	From    string // the point asked for
 	Attempt int    // the attempt the reset starts
 	// Again are the calls that run again, in the order they were made. The
-	// new attempt may make others the old one never reached.
+	// new attempt may make others the old one never reached, and it may not come
+	// to all of these: when a card that was refused pays now, the flow never asks
+	// for the card that paid instead of it, and both charges stand.
 	Again []PlannedCall
 	// Kept are the keys of the calls that stay.
 	Kept []string

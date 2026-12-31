@@ -136,6 +136,8 @@ courier: key courier~h5e06#0, done: courier-1
 
 - **It is a `Run`.** A `Run` has no input that says what was asked, so its key is new after every reset. Put a payment in a `Do`.
 
+A card that was declined may pay after a reset. If Alice paid with a second card after the first one was declined, a reset from the first card can charge it too: the flow then never comes to the second card again, and its charge stands. So let the action ask the provider first whether the order is paid, by any card.
+
 An error that is not marked `Permanent` means "nobody knows": the reply may have been lost after the money was taken. The key then stays the same, which is what protects Alice. So mark only what the provider really refused.
 
 One refusal does not move the key: when an older attempt of the run did the work under this very key. The provider took the charge on Friday, forgot the key by Monday, and then said no. A new key could charge a second time, so the key stays, and the preview says "charge#0 was done in attempt 1 and refused in attempt 2". Ask the provider which holds. If Friday's charge is not there, `NextKey` gives the call a new key.

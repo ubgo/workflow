@@ -25,6 +25,9 @@ var ErrMovedOn = errors.New("engine: the run moved on since it was read")
 // that are not detached are cancelled too. Asking again while it still runs is no
 // error.
 //
+// It gives nothing back: the body does not run again. To stop a run and refund, send a
+// signal that the flow waits for, or cancel it and call undo.Run (package undo).
+//
 // It returns ErrRunEnded when the run is done or cancelled already, ErrNotFound
 // when there is no such run, and ErrMisuse for a ref by a key that is not kept.
 func (e *Engine) Cancel(ctx context.Context, ref workflow.RunRef) error {

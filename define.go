@@ -436,6 +436,12 @@ func SkipWhenFull() LimitOption { return limitFunc(func(s *limitSettings) { s.sk
 // It counts runs, not calls. To limit the calls to one service, put the Do in a
 // small flow of its own, give that flow the limit, and Call it. The action must
 // then obey its context: one that goes on after its Timeout is counted no more.
+//
+// For many such calls side by side, [Spawn] that small flow: a branch of [Go] cannot
+// Call. The calls that give the work back go to the same service, so give their flow the
+// same key. No [Compensating] can link them to a Spawn, so they send the provider a key
+// made from the id of the work, and package undo is told of both in undo.Skip. The
+// example LimitedAndGivenBack of package engine has all of it.
 func (fl Flow[In, Out]) LimitBy(max int, key func(In) string, opts ...LimitOption) Flow[In, Out] {
 	l := limit[In]{max: max, key: key}
 	for _, o := range opts {

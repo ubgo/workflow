@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -426,4 +427,112 @@ func ExampleObserve() {
 	// ship is running
 	// call label#0 is done
 	// ship is done
+}
+
+// supplier stands for the API of one supplier, which allows two requests at a time.
+type supplier struct {
+	mu         sync.Mutex
+	busy, most int
+	cancelled  map[string]bool // by the key of the request: a second one is the same
+}
+
+func (s *supplier) begin() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.busy++
+	s.most = max(s.most, s.busy)
+}
+
+func (s *supplier) end() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.busy--
+}
+
+type orderPart struct{ *supplier }
+
+func (orderPart) Name() string { return "supplier.order" }
+func (orderPart) Keyed() bool  { return true }
+func (a orderPart) Run(ctx context.Context, part string) (string, error) {
+	a.begin()
+	defer a.end()
+	if _, ok := workflow.CallKey(ctx); !ok { // a real request sends the key along
+		return "", errors.New("supplier.order: called outside a flow")
+	}
+	return "order-" + part, nil
+}
+
+type cancelPart struct{ *supplier }
+
+func (cancelPart) Name() string { return "supplier.cancel" }
+func (a cancelPart) Run(_ context.Context, order string) (string, error) {
+	a.begin()
+	defer a.end()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.cancelled["cancel-"+order] = true // the key is made from the order, whoever cancels it
+	return order, nil
+}
+
+// Four parts are ordered side by side and all of them cancelled again, and the supplier
+// never gets more than two requests at a time, over all workers. A limit counts runs, so
+// each request is a small flow, and both flows have the same limit key.
+func Example_limitedAndGivenBack() {
+	api := &supplier{cancelled: map[string]bool{}}
+	bySupplier := func(string) string { return "supplier" }
+	order := workflow.Define("part.order", func(ctx workflow.Ctx, part string) (string, error) {
+		return workflow.Do(ctx, "order", orderPart{api}, part)
+	}).LimitBy(2, bySupplier)
+	cancel := workflow.Define("part.cancel", func(ctx workflow.Ctx, id string) (string, error) {
+		return workflow.Do(ctx, "cancel", cancelPart{api}, id)
+	}).LimitBy(2, bySupplier)
+
+	repair := workflow.Define("repair", func(ctx workflow.Ctx, parts []string) (string, error) {
+		orders, err := workflow.Spawn(ctx, "order", order, parts)
+		if err != nil {
+			return "", err
+		}
+		placed, err := workflow.Wait(ctx, "ordered", orders.Done())
+		if err != nil {
+			return "", err
+		}
+		// the customer does not want the repair, so all that was ordered goes back
+		var ids []string
+		for _, c := range placed.Children {
+			if c.Status == workflow.StatusDone {
+				ids = append(ids, c.Out)
+			}
+		}
+		back, err := workflow.Spawn(ctx, "cancel", cancel, ids)
+		if err != nil {
+			return "", err
+		}
+		ended, err := workflow.Wait(ctx, "cancelled", back.Done())
+		if err != nil {
+			return "", err
+		}
+		if n := placed.Failed + ended.Failed; n > 0 {
+			return "", fmt.Errorf("%d parts need a person", n)
+		}
+		return fmt.Sprint(placed.Succeeded, " ordered, ", ended.Succeeded, " cancelled"), nil
+	})
+
+	eng := engine.New(memory.New())
+	worker := eng.Worker()
+	if err := worker.Register(order, cancel, repair); err != nil {
+		log.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	go func() { _ = worker.Start(ctx) }()
+
+	run, err := repair.Start(ctx, eng, []string{"brake", "chain", "saddle", "wheel"})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(run.Result(ctx))
+	fmt.Println("cancelled at the supplier:", len(api.cancelled), "- never more than two at a time:", api.most <= 2)
+	// Output:
+	// 4 ordered, 4 cancelled <nil>
+	// cancelled at the supplier: 4 - never more than two at a time: true
 }

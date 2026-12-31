@@ -171,6 +171,10 @@ func (o QueueOption) spawnOpt(s *childSettings) { s.queue = o.name }
 // yet: the run is kept, queued, until one that serves the flow comes. Only a Ref
 // that names no version needs a worker to have been there before.
 //
+// A flow made by Define starts the run on its own version, also while workers of an
+// older one still run, and whatever versions.SetCurrent (package engine/versions) says.
+// To follow that setting, start through a Ref without a Version.
+//
 // To start a job from inside a flow without waiting for it, use Spawn with one
 // input and Detach.
 //
@@ -310,7 +314,9 @@ func (h Handle[Out]) Info(ctx context.Context) (RunInfo, error) {
 }
 
 // Cancel ends the run. A running run stops at its next chance and keeps its
-// key until its pass has ended. A Handle made from a key that has read nothing
+// key until its pass has ended. Nothing it did is given back, and the body gets no
+// chance to do it: for that, send a signal that the flow waits for, or cancel and use
+// package undo. A Handle made from a key that has read nothing
 // yet cancels by that key, which the host refuses with ErrMisuse unless the
 // key is kept: a later run may hold it by now. Read Info first, and it names
 // one run.

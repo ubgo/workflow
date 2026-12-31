@@ -32,8 +32,9 @@
 // changes. This package imports the standard library only.
 //
 // For a first worker see the example of package
-// [github.com/ubgo/workflow/engine] on pkg.go.dev, or its file example_test.go: go doc
-// prints no examples. For what a failed call returns to the body, and how to tell one
+// [github.com/ubgo/workflow/engine]: with Go 1.27 or later
+// "go doc github.com/ubgo/workflow/engine.Example" prints it, and "go doc -ex" lists the
+// others; else read it on pkg.go.dev or in example_test.go. For what a failed call returns to the body, and how to tell one
 // error from another, see [CallError].
 //
 // # Which one do I need

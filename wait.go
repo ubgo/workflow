@@ -56,6 +56,10 @@ func (sinceReached) waitOpt(s *waitSettings) { s.sinceReached = true }
 // SinceReached makes a Wait take only a signal kept at or after the moment the
 // wait was first reached, so an approval that came after last month's deadline
 // never decides this month's.
+//
+// A flow that waits again after a reminder has a second wait: with SinceReached that one
+// passes over an answer that came while the reminder was sent. Put what is answered, such
+// as the number of the offer, in the signal instead, and wait again when it is another.
 func SinceReached() WaitOption { return sinceReached{} }
 
 // Wait takes the oldest kept signal of that name that no wait has taken, or
