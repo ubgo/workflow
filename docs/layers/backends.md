@@ -125,7 +125,7 @@ func (f *oneFile) Update(ctx context.Context, fn func(tx journal.Tx) error) erro
 	if err := os.WriteFile(f.path+".new", b, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(f.path+".new", f.path) // the old file, or the new one
+	return os.Rename(f.path+".new", f.path) // the old file or the new one; a power cut needs a Sync before
 }
 
 // oneFileTx is what one Update may touch: the runs, by id.
