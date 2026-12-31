@@ -255,11 +255,14 @@ func (w childWalk) visit(run RunID, at string) (questions, error) {
 				if !in.isAskedAbout(r, l.Identity) || !v.isOfThisStart(g) { // asked about when the run comes to it again
 					more = more.onlyNotes()
 				}
+				if !in.isAskedAbout(r, l.Identity) { // the newest list lacks it, so it is left behind too
+					delete(w.told, l.Run)
+				}
 				found.add(more)
 			}
 		}
 		if w.told != nil {
-			left, err := w.notesOnReplaced(in, "child "+at+": ")
+			left, err := w.notesOnReplaced(in, "child "+at+": ", func(string) bool { return false })
 			if found.notes = append(found.notes, left...); err != nil {
 				return found, err
 			}

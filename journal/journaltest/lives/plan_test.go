@@ -48,6 +48,7 @@ type planStory struct {
 	place placeOfPay
 	keyed bool // the charge sends a key
 	gens  int  // the generations of the flow that charges
+	small bool // without a lost answer to a charge that was not made: its history is that of one that was
 
 	table  *runTable
 	till   []*charged
@@ -195,7 +196,10 @@ func (st *planStory) charge(ctx context.Context, info workflow.RunInfo, item str
 			known = p
 		}
 	}
-	options := []string{"made", "lost", "lost and not made", "no"}
+	options := []string{"made", "lost", "no"}
+	if !st.small {
+		options = append(options, "lost and not made")
+	}
 	if known != nil && !known.answered {
 		options = []string{"made", "lost"}
 	}
@@ -525,18 +529,21 @@ func (st *planStory) names(v journal.View, p journal.ResetPlan, c *charged) bool
 		if !st.speaksOf(l, c, 0) {
 			continue
 		}
-		if strings.Contains(l, "becomes a new one") {
-			replaced++
+		if at, _, ok := strings.Cut(l, " becomes a new one"); ok {
+			if st.isPathOf(at, c.run) {
+				replaced++
+			}
 			continue
 		}
 		if len(behind) == 0 {
 			v, err := st.view(c.run)
-			if err == nil && strings.HasPrefix(l, "child ") && !strings.Contains(l, "left child") && st.speaksOf(l, c, v.Attempt) {
+			at, _, _ := strings.Cut(l, ":")
+			if err == nil && st.isPathOf(at, c.run) && !strings.Contains(l, "left child") && st.speaksOf(l, c, v.Attempt) {
 				return true
 			}
 		}
 		for _, run := range append(behind, top...) { // a line about a run left behind names it, and all that stands there
-			if strings.Contains(l, string(run)) {
+			if strings.Contains(l, string(run)) && (moreInLine.MatchString(l) || st.hasItems(l, run, c.run)) {
 				return true
 			}
 		}
@@ -546,12 +553,15 @@ func (st *planStory) names(v journal.View, p journal.ResetPlan, c *charged) bool
 			below++
 		}
 	}
-	return replaced > 0 && replaced >= below-st.namedByRun(lines)
+	return replaced > 0 && replaced >= below-st.namedByRun(lines, c)
 }
 
-// namedByRun counts the charges that lines about runs left behind tell of.
-func (st *planStory) namedByRun(lines []string) (n int) {
+// namedByRun counts the charges like this one that lines about runs left behind tell of.
+func (st *planStory) namedByRun(lines []string, like *charged) (n int) {
 	for _, c := range st.till {
+		if c.item != like.item || c.generation != like.generation {
+			continue
+		}
 		behind, _ := st.above(c.run)
 		if slices.ContainsFunc(lines, func(l string) bool {
 			return slices.ContainsFunc(behind, func(r journal.RunID) bool { return strings.Contains(l, string(r)) })
@@ -561,6 +571,9 @@ func (st *planStory) namedByRun(lines []string) (n int) {
 	}
 	return n
 }
+
+// A line lists the first three things that stand, and says how many more there are.
+var moreInLine = regexp.MustCompile(`\d more\b`)
 
 var attemptInLine = regexp.MustCompile(`attempt (\d+)`)
 
@@ -601,27 +614,66 @@ func (st *planStory) generationsOf(run journal.RunID) int {
 	return n
 }
 
-// callOf is the call of its parent that started the child.
-func (st *planStory) callOf(v journal.View) string {
+// path are the calls and items that lead from one run down to another.
+func (st *planStory) path(from, to journal.RunID) (out []string) {
+	for to != from {
+		v, err := st.view(to)
+		if err != nil || v.Parent == nil {
+			return nil
+		}
+		l := st.linkOf(v)
+		step := []string{l.Record}
+		if strings.HasPrefix(l.Record, "parts#") {
+			step = append(step, journal.ItemName(l.Identity))
+		}
+		out, to = append(step, out...), v.Parent.Run
+	}
+	return out
+}
+
+// isPathOf reports whether "child parts#0/3da2#0" is the way from the order to the run.
+func (st *planStory) isPathOf(at string, run journal.RunID) bool {
+	at, ok := strings.CutPrefix(at, "child ")
+	return ok && slices.EqualFunc(strings.Split(at, "/"), st.path("o", run), isShort)
+}
+
+// isShort reports whether a name in a line, whose hash may be cut, is this one.
+func isShort(name, whole string) bool {
+	hash, n, _ := strings.Cut(name, "#")
+	h, k, _ := strings.Cut(whole, "#")
+	return n == k && (hash == h || len(hash) >= 4 && len(h) == 16 && strings.HasPrefix(h, hash))
+}
+
+// hasItems reports whether the line has each item on the way from one run to another.
+func (st *planStory) hasItems(line string, from, to journal.RunID) bool {
+	for _, step := range st.path(from, to) {
+		if len(step) > 16 && !strings.Contains(line, "/"+step[:4]) {
+			return false
+		}
+	}
+	return true
+}
+
+// linkOf is the link of its parent to the child.
+func (st *planStory) linkOf(v journal.View) journal.ChildLink {
 	parent, err := st.view(v.Parent.Run)
 	if err != nil {
-		return ""
+		return journal.ChildLink{}
 	}
 	for _, s := range append(slices.Clone(parent.Past), journal.Stretch{Children: parent.Children}) {
 		for _, l := range s.Children {
 			if l.Run == v.Run {
-				return l.Record
+				return l
 			}
 		}
 	}
-	return ""
+	return journal.ChildLink{}
 }
 
 // mayMove reports whether the line says that a call on the way to the charge, inside a
 // child, may be made with another input beside what stands.
 func (st *planStory) mayMove(line string, run journal.RunID) bool {
-	what, ok := strings.CutPrefix(line, "child ")
-	if !ok || !strings.Contains(line, "may answer otherwise") {
+	if !strings.Contains(line, "may answer otherwise") {
 		return false
 	}
 	for run != "o" {
@@ -629,9 +681,9 @@ func (st *planStory) mayMove(line string, run journal.RunID) bool {
 		if err != nil || v.Parent == nil {
 			return false
 		}
-		_, named, _ := strings.Cut(what, ": a call before ")
+		at, named, _ := strings.Cut(line, ": a call before ")
 		calls := strings.FieldsFunc(named, func(r rune) bool { return r == ' ' || r == ',' })
-		if v.Parent.Run != "o" && slices.Contains(calls, st.callOf(v)) {
+		if v.Parent.Run != "o" && st.isPathOf(at, v.Parent.Run) && slices.Contains(calls, st.linkOf(v).Record) {
 			return true
 		}
 		run = v.Parent.Run
@@ -702,7 +754,7 @@ func TestAPlanNamesEachChargeThatIsMadeAgain(t *testing.T) {
 				played, wrong, count := 0, map[string]int{}, map[string]int{}
 				shortest := map[string]string{}
 				for want := []int{}; want != nil && (some == nil || played < someStories); played++ {
-					st := &planStory{want: want, any: some, place: place, keyed: c.keyed, gens: c.gens,
+					st := &planStory{want: want, any: some, place: place, keyed: c.keyed, gens: c.gens, small: c.resets > 1,
 						table: &runTable{runs: map[journal.RunID][]byte{}}, size: map[string]int{}, starts: map[string]int{}}
 					if st.play(c.resets); st.alone {
 						count["child reset alone"]++

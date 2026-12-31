@@ -326,9 +326,13 @@ func (s Stretch) placeOf(call string) string { return s.Instance + " " + call }
 
 // notesOnReplaced name what stands or may of the children that calls of v's generation
 // started and that no call starts again now: NextKey or a definite no gave the call a new
-// child since, or a later attempt made it with another input. A plan looks into the
-// children that start again, so nothing else in it shows these. at is the path of v.
-func (w childWalk) notesOnReplaced(v View, at string) (notes []string, err error) {
+// child since, or a later attempt made it with another input or list. A plan looks into
+// the children that start again, so nothing else in it shows these. at is the path of v,
+// and kept reports whether the reset leaves a call as it is.
+func (w childWalk) notesOnReplaced(v View, at string, kept func(call string) bool) (notes []string, err error) {
+	if w.read == nil {
+		return nil, nil
+	}
 	for _, s := range v.stretches() {
 		if s.Instance != v.Instance || s.Attempt > v.Attempt {
 			continue
@@ -347,7 +351,9 @@ func (w childWalk) notesOnReplaced(v View, at string) (notes []string, err error
 				continue
 			}
 			how := "made again it starts a new child, which does that a second time"
-			if c, err := w.read(l.Run); err == nil && c.isStartOf(v, l) {
+			if kept(l.Record) {
+				how = "this reset does not make that call again"
+			} else if c, err := w.read(l.Run); err == nil && c.isStartOf(v, l) {
 				how = "with the input it had there it goes on with that child, and with another it starts one beside it"
 			}
 			call := CallName(v.highestGeneration(), s.Generation, l.Record)

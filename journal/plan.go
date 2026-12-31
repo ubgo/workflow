@@ -379,13 +379,17 @@ func (p *planner) lookIntoChildren(steps *resetSteps) (questions, error) {
 			if err != nil {
 				return found, err
 			}
-			if !v.isAskedAbout(r, l.Identity) {
+			if !v.isAskedAbout(r, l.Identity) { // the newest list lacks it, so it is left behind too
 				more = more.onlyNotes()
+				delete(told, l.Run)
 			}
 			found.add(more)
 		}
 	}
-	left, err := childWalk{read: p.read, told: told}.notesOnReplaced(v, "")
+	left, err := childWalk{read: p.read, told: told}.notesOnReplaced(v, "", func(call string) bool {
+		r, current := p.call(call)
+		return current && !p.runsAgain(r)
+	})
 	found.notes = append(found.notes, left...)
 	return found, err
 }

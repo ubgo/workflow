@@ -271,6 +271,12 @@ func TestAPlanNamesAChildThatWasReplaced(t *testing.T) {
 	changed := byCall // not by NextKey: attempt 2 made the call with another input
 	changed.Declines, changed.Records = nil, []Record{rec(2, "part#0", StatusFailed, kind(KindCall), request("i/part~hB#0"), attempt(2))}
 	changed.Children = []ChildLink{{Run: "r_changed", Record: "part#0", Identity: "i/part~hB#0"}}
+	fewer := bySpawn
+	fewer.Declines, fewer.Children = nil, []ChildLink{{Run: "r_b", Record: "part#0", Identity: "i/part/bbbbbb#0"}}
+	belowFewer := fewer
+	belowFewer.Run, belowFewer.Key = "r_few", ""
+	aboveFewer := above
+	aboveFewer.Children = []ChildLink{{Run: "r_few", Record: "mid#0", Identity: "i/mid~hA#0"}}
 	same := byCall
 	same.Declines, same.Children = nil, byCall.Past[0].Children
 	for name, c := range map[string]struct {
@@ -278,17 +284,19 @@ func TestAPlanNamesAChildThatWasReplaced(t *testing.T) {
 		from string
 		want string // "": no note
 	}{
-		"a call":              {byCall, "part#0", "part#0 of attempt 1 left child r_old behind (charge#0 stands): " + again},
-		"an item":             {bySpawn, "part#0", "part#0/aaaa#0 of attempt 1 left child r_old behind (charge#0 stands): " + again},
-		"a call of a child":   {above, "mid#0", "child mid#0: part#0 of attempt 1 left child r_old behind (charge#0 stands): " + again},
-		"with another input":  {changed, "part#0", "left child r_old behind (charge#0 stands): with the input it had there it goes on with that child"},
-		"the same child":      {same, "part#0", ""},
-		"a call that is kept": {byCall, "next#0", "part#0 of attempt 1 left child r_old behind (charge#0 stands): " + again},
+		"a call":                             {byCall, "part#0", "part#0 of attempt 1 left child r_old behind (charge#0 stands): " + again},
+		"an item":                            {bySpawn, "part#0", "part#0/aaaa#0 of attempt 1 left child r_old behind (charge#0 stands): " + again},
+		"a call of a child":                  {above, "mid#0", "child mid#0: part#0 of attempt 1 left child r_old behind (charge#0 stands): " + again},
+		"with another input":                 {changed, "part#0", "left child r_old behind (charge#0 stands): with the input it had there it goes on with that child"},
+		"the same child":                     {same, "part#0", ""},
+		"a call that is kept":                {byCall, "next#0", "part#0 of attempt 1 left child r_old behind (charge#0 stands): this reset does not make that call again"},
+		"an item that the newest list lacks": {fewer, "part#0", "part#0/aaaa#0 of attempt 1 left child r_old behind (charge#0 stands): with the input it had there"},
+		"such an item in a child":            {aboveFewer, "mid#0", "child mid#0: part#0/aaaa#0 of attempt 1 left child r_old behind (charge#0 stands): with the input it had there"},
 	} {
 		if c.from == "next#0" {
 			c.v.Records = append(slices.Clone(c.v.Records), rec(3, "next#0", StatusFailed, keyed, attempt(2)))
 		}
-		kids := map[RunID]View{"r_old": old, "r_new": now, "r_b": other, "r_mid": below, "r_changed": {Run: "r_changed", Status: RunFailed}}
+		kids := map[RunID]View{"r_old": old, "r_new": now, "r_b": other, "r_mid": below, "r_few": belowFewer, "r_changed": {Run: "r_changed", Status: RunFailed}}
 		if strings.Contains(name, "item") {
 			first, next := old, now
 			first.Key, next.Key = "i/part/aaaaaa#0", "i/part/aaaaaa#0~d1"
