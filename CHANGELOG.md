@@ -28,6 +28,10 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - A `Start` with `WithSignal` whose key's run ends before the signal reaches it starts a new run with the signal, unless the key is kept. It returned `ErrRunEnded`.
 - `admin`: a queue counts a run that is to start later in `Queue.Delayed`, no longer in `Queued`, and `OldestDue` is that of a run that is due. The queues page and `workflow queues` have a column for it.
 - The log line about unserved runs counts the runs that the metric `workflow.runs.unserved` counts: failed and changed runs are left out.
+- `recorder`, `admin`: an option says With, as in the packages beside them: `recorder.WithClock`, `WithBuffer`, `WithOutputs`, `WithInputs`, `WithEvents`, `WithRedactor` (was `Redact`), `WithOnError`, and of the reconciler `WithEvery`, `WithPageSize`, `WithPages`, `WithOnlyFlow`, `WithRetention` (was `Retain`); `admin.WithQueueScan` and `WithNodesWithin`.
+- `admin`: the type `Pausing` is `PauseState`, and `SetVersion` is `VersionChangeRequest`. The JSON is the same.
+- `lib/ratelimit`: the function `Take` that a flow calls is `Hold`, and the method `Limit.Wait`, which never waited, is `Limit.TryTake`. A run under way goes on: the ids of its saved calls are the same. `Option` is a `func(*Limit)`.
+- `undo`: `UndoPlan` is `Preview`.
 
 ### Fixed
 

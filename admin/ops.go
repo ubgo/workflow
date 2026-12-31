@@ -194,7 +194,7 @@ type Bulk struct {
 	Failed  int  `json:"failed,omitempty"`
 	DryRun  bool `json:"dryRun,omitempty"`
 
-	Next workflow.RunID `json:"next,omitempty"`
+	Next workflow.RunID `json:"next,omitempty"` // the After of the next call; empty: this was the last
 }
 
 // CancelMatching cancels up to q.Limit runs the filter matches (0:
