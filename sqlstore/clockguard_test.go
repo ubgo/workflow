@@ -54,7 +54,7 @@ func TestStoredTimesComeFromTheTransaction(t *testing.T) {
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
 				if sel, ok := n.(*ast.SelectorExpr); ok {
 					if src := clockSource(sel); src != "" {
-						t.Errorf("%s: %s reads %s; a stored time comes from sqlTx.now (design 6.5)", fset.Position(sel.Pos()), where, src)
+						t.Errorf("%s: %s reads %s; a stored time comes from sqlTx.now", fset.Position(sel.Pos()), where, src)
 					}
 				}
 				return true

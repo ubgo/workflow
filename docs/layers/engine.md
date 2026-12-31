@@ -93,7 +93,7 @@ Every pass reads the whole history of the run. That is cheap for ten calls and s
 
 A worker that takes a run gets a **lease** on it: a time until which no other worker may touch the run. The worker renews the lease about three times in each length. When it dies, nobody renews, the lease ends, and another worker takes the run over.
 
-A worker that is slow but not dead is the harder case. Its machine sleeps for two minutes and wakes up. By then another worker has the run. So the old one stops the pass by itself before its lease ends, and the backend refuses every write that comes with an old lease. The work outside, such as a request on its way to the bank, cannot be called back. That is why an action sends its [call key](../concepts/flows-and-calls.md#callkey-why-a-call-can-run-twice).
+A worker that is slow but not dead is the harder case. Its machine sleeps for two minutes and wakes up. By then another worker has the run. The old one learns this when it next renews the lease or saves something, and then stops the pass. The backend refuses every write that comes with an old lease, so the old worker cannot change the run any more. The work outside, such as a request on its way to the bank, cannot be called back. That is why an action sends its [call key](../concepts/flows-and-calls.md#callkey-why-a-call-can-run-twice).
 
 [`Lease`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Lease) sets the length. It is 30 seconds unless you say otherwise. A shorter lease means a faster takeover after a crash, and more writes. Your calls may be much longer than the lease, since it is renewed while they run.
 

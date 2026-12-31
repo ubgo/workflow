@@ -46,7 +46,9 @@ func SyncAccount(sync func(ctx context.Context, a Account) (int, error)) workflo
 //
 // The list and the summary are saved calls, so a worker that dies in the night
 // costs neither a second list nor a second summary.
-func NightlySync(s *Shop, zone *time.Location, account workflow.Flow[Account, int], active func(ctx context.Context) ([]Account, error)) workflow.Flow[Day, SyncSummary] {
+func NightlySync(
+	s *Shop, zone *time.Location, account workflow.Flow[Account, int], active func(ctx context.Context) ([]Account, error),
+) workflow.Flow[Day, SyncSummary] {
 	save := service(s, "reports.summary", func(SyncSummary, int) bool { return true })
 	return workflow.Define("sync.nightly", func(ctx workflow.Ctx, day Day) (SyncSummary, error) {
 		if day.Date == "" {

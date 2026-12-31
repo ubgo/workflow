@@ -26,7 +26,9 @@ func From(ctx context.Context, source string) context.Context {
 }
 
 // sourceFromCtx writes it into each start.
-func sourceFromCtx(ctx context.Context, req workflow.StartRequest, next func(context.Context, workflow.StartRequest) (workflow.RunRef, error)) (workflow.RunRef, error) {
+func sourceFromCtx(
+	ctx context.Context, req workflow.StartRequest, next func(context.Context, workflow.StartRequest) (workflow.RunRef, error),
+) (workflow.RunRef, error) {
 	if s, ok := ctx.Value(sourceKey{}).(string); ok {
 		req.Source = s
 	}

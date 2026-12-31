@@ -14,7 +14,6 @@ It must be green before you propose a change. It formats, vets and tests every m
 - [Task](https://taskfile.dev) v3.
 - Postgres only for the tests that need it. They read its address from `WFTEST_PG_DSN` and skip without it. Each test uses tables of its own and drops them. Use a database you can lose.
 - Some tasks take a machine-wide lock with a tool named `testlock` when it is on your `PATH`. Without it they run as they are.
-- Comments that say "design 4.6" name a section of the maintainers' design notes, which are not in this repository. The comment itself says what you need to know; the number only helps those who have the notes.
 
 ## While you work
 

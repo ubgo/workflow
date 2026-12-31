@@ -239,7 +239,8 @@ func runSubscription(ctx context.Context, w io.Writer) error {
 		}
 		return json.Marshal("moving abroad")
 	})
-	out, err := workflow.RunInline(ctx, Subscription(chargeCard{&made}), Plan{Customer: "acme"}, enough, workflow.Clock(clock.NewFake(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))))
+	from := workflow.Clock(clock.NewFake(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)))
+	out, err := workflow.RunInline(ctx, Subscription(chargeCard{&made}), Plan{Customer: "acme"}, enough, from)
 	fmt.Fprintln(w, out)
 	return err
 }

@@ -112,7 +112,8 @@ func Deploy(s *Shop, plan *[]string) workflow.Flow[Release, string] {
 		if err != nil {
 			return "", err
 		}
-		if _, err := workflow.Do(ctx, "healthy", do.healthy, app, inTime, workflow.Retry(workflow.RetryPolicy{Attempts: 10, Initial: time.Second, Max: 10 * time.Second})); err != nil {
+		again := workflow.Retry(workflow.RetryPolicy{Attempts: 10, Initial: time.Second, Max: 10 * time.Second})
+		if _, err := workflow.Do(ctx, "healthy", do.healthy, app, inTime, again); err != nil {
 			return "", err // the old version is still serving
 		}
 		if err := workflow.Event(ctx, "ask", "switch "+r.App+" to "+r.Version+"?"); err != nil {

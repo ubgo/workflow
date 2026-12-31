@@ -84,7 +84,13 @@ func into(ctx context.Context, state workflow.RunStatus) (s shop, ref workflow.R
 	if s, err = open(ctx, be, fl); err != nil {
 		return s, ref, err
 	}
-	in, opts := map[workflow.RunStatus]string{workflow.StatusRunning: "hang", workflow.StatusWaiting: "wait", workflow.StatusChanged: "wait", workflow.StatusFailed: "fail"}[state], []workflow.StartOption(nil)
+	var opts []workflow.StartOption
+	in := map[workflow.RunStatus]string{
+		workflow.StatusRunning: "hang",
+		workflow.StatusWaiting: "wait",
+		workflow.StatusChanged: "wait",
+		workflow.StatusFailed:  "fail",
+	}[state]
 	if state == workflow.StatusQueued || state == workflow.StatusCancelled {
 		opts = append(opts, workflow.At(time.Now().Add(time.Hour)))
 	}
