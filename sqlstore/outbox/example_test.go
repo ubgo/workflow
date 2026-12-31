@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"fmt"
 	"log"
+	"log/slog"
 	"os"
+	"time"
 
 	"github.com/ubgo/sqlb/pg"
 	"github.com/ubgo/sqlb/sqlite"
@@ -13,6 +15,16 @@ import (
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/memory"
 	"github.com/ubgo/workflow/sqlstore/outbox"
+)
+
+// What the short examples stand on: a flow, the app's database and its engine.
+var (
+	ctx  = context.Background()
+	db   *sql.DB
+	eng  workflow.Host
+	ship = workflow.Define("order.ship", func(_ workflow.Ctx, order int) (string, error) {
+		return fmt.Sprintf("order %d is on its way", order), nil
+	})
 )
 
 // The order and the wish to start its run are saved in one transaction. The
@@ -83,4 +95,50 @@ func ExampleChangeTrigger() {
 	// Output:
 	// 2 statements install it, and this one removes it:
 	// DROP TRIGGER IF EXISTS "flow_orders_outbox_ins"
+}
+
+// A relay that gives up after ten failures and tells the app what it did not start.
+func ExampleOutbox_NewRelay() {
+	ob, err := outbox.New(db, pg.Dialect{}, outbox.WithLogger(slog.Default()))
+	if err != nil {
+		log.Fatal(err)
+	}
+	relay, err := ob.NewRelay(eng, []outbox.Route{outbox.Target(ship)},
+		outbox.WithBackoff(time.Second, time.Minute),
+		outbox.WithMaxAttempts(10),
+		outbox.WithOnDead(func(ctx context.Context, e outbox.DeadEntry, cause error) {
+			slog.Error("not started", "flow", e.Flow, "entry", e.ID, "error", cause)
+		}),
+		outbox.WithOnDropped(func(ctx context.Context, e outbox.DeadEntry, cause error) {
+			slog.Info("not needed", "flow", e.Flow, "key", e.Key, "why", cause)
+		}))
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := relay.Start(ctx); err != nil {
+		log.Fatal(err)
+	}
+}
+
+// Every dead entry of a flow is sent again, once what made it fail is mended.
+func ExampleOutbox_Requeue() {
+	ob, err := outbox.New(db, pg.Dialect{})
+	if err != nil {
+		log.Fatal(err)
+	}
+	for {
+		page, err := ob.ListDead(ctx, outbox.DeadQuery{Flow: ship.Name()})
+		if err != nil {
+			log.Fatal(err)
+		}
+		if len(page) == 0 {
+			return
+		}
+		for _, e := range page {
+			fmt.Println(e.ID, e.LastErr)
+			if err := ob.Requeue(ctx, e.ID); err != nil {
+				log.Fatal(err)
+			}
+		}
+	}
 }

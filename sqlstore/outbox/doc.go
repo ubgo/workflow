@@ -1,57 +1,76 @@
-// Package outbox is a transactional outbox for flow starts: Write keeps a
-// start as a row inside the app's own database transaction, and a Relay
-// starts the run on any workflow.Host (an engine on sqlstore, on memory, or
-// another backend) after that transaction commits. The start happens if and
-// only if the app's writes commit, even when the host lives elsewhere.
+// Package outbox starts a flow if, and only if, a transaction of the app
+// commits, also when the runs are kept in another database than the app's data.
 //
-//	ob, _ := outbox.New(db, pg.Dialect{})
-//	_ = ob.Migrate(ctx)
+// An app that saves an order and then starts a run can stop between the two: the
+// order is there and nobody ships it. The other way round, a run may start for an
+// order that was rolled back. With an outbox the app writes the start as a row (an
+// entry) in the transaction that saves the order. A [Relay] reads the entries of
+// committed transactions, starts their runs and deletes them.
 //
-//	tx, _ := db.BeginTx(ctx, nil)
-//	// ... the app's own writes on tx ...
-//	_, _ = outbox.Write(ctx, ob, tx, ShipOrder, Order{ID: "o1"})
-//	_ = tx.Commit()
+// When the runs are in the app's own database, you do not need this package: start
+// on the engine's Tx (engine.Engine.Tx), and the run is written in your transaction
+// itself.
 //
-//	relay, _ := ob.NewRelay(eng, []outbox.Route{outbox.Target(ShipOrder)})
-//	_ = relay.Start(ctx)
-//	relay.Notify() // after a commit: relay now, not at the next poll
+// # Use
 //
-// Delivery is at least once, and an entry makes at most one run: the run's id
-// is made from the entry's ID. A relay that dies after the host started the
-// run, or whose delete fails, sends the entry again, and the relay finds that
-// run, also when it has ended. Only a run that was pruned meanwhile is not
-// found, unless its key is kept.
+//  1. [New] opens the outbox in the app's database, Postgres or SQLite, and
+//     [Outbox.Migrate] creates its table when you deploy.
+//  2. [Write] keeps a start in your transaction. Its options are those of a start:
+//     [Key], [At], [Queue] and so on.
+//  3. [Outbox.NewRelay] makes a relay with a [Target] for each flow, and
+//     [Relay.Start] runs it in the background. Call [Relay.Notify] after a commit, or
+//     the entry waits for the next poll, a second at most by default.
 //
-// A key means the same as for Start. outbox.Key is free again when the run has
-// ended, outbox.KeepKey keeps it, and without a key the entry's ID is one that
-// is kept. An entry starts no run when another run with the same input holds
-// its key, or when the flow's own limit refuses it (LimitBy with
-// SkipWhenFull): Start would answer the same. The entry is done then, and the
-// relay tells WithOnDropped, or logs a warning. A key conflict (the key held
-// by a run with another input) is a failure, retried with backoff.
+// Any number of relays, in any number of processes, may share one table. Each entry is
+// leased to one relay at a time, by the database's clock and not by theirs. An entry of
+// a flow that no relay has a Target for stays in the table.
 //
-// With modernc.org/sqlite use v1.46.1 or later. Before it, a COMMIT refused
-// because a reader outlasted busy_timeout (in any journal mode but WAL)
-// leaves its connection inside the transaction, and the database locked.
-// The documentation of sqlstore has the rest, under "Drivers".
+// An app whose transactions are those of pgx gives Write a *sql.Tx from the package
+// sqlstore/pgxtx. For changes that other programs make to a table, [ChangeTrigger] is a
+// database trigger that writes the entries.
 //
-// A relay claims a batch under a lease (FOR UPDATE SKIP LOCKED on Postgres,
-// one conditional UPDATE on SQLite), so any number of relays in any number
-// of processes share one table. Each relay claims only the flows it has a
-// Route for, one flow at a time, first due first, and the claim reads only
-// the rows it takes: entries of other flows and the rest of a backlog are
-// not scanned. Due times and lease ends are the database's clock
-// (clock_timestamp() on Postgres), never a relay's machine clock, so a
-// relay whose clock runs fast cannot take another relay's live batch.
+// # How often a run starts
 //
-// A failing entry is retried with backoff and, after WithMaxAttempts
-// failures, is dead: ListDead reads dead entries and Requeue sends one
-// again. ChangeTrigger renders a row trigger that writes an entry
-// for every change of an app table, made by any program.
+// Once. A relay that dies after it started a run relays the entry again, and finds that
+// run: the run's id is made from the entry's ID. Only when the host has pruned the run
+// in between, and its key is not kept, does a second one start.
 //
-// The table, <prefix>outboxes, is created by Migrate under the store's own
-// ledger and lock (the same <prefix>migrations and <prefix>migrate sqlstore
-// uses for the same prefix), on its own owner. Postgres and SQLite only.
-// For an app whose transactions are pgx ones, sqlstore/pgxtx hands Write a
-// *sql.Tx that runs on the pgx transaction.
+// Two entries are two runs, unless they have the same key. A key means what it means
+// for Flow.Start:
+//
+//   - [Key] names the run until it ends. After that the key is free, and a later entry
+//     with it starts a new run.
+//   - [KeepKey] keeps the key taken after the end too, for as long as the host keeps such
+//     keys (90 days by default).
+//   - Without a key the entry's own ID is the key, and is kept.
+//
+// The key counts when the entry is relayed, not when it is written. If another run with
+// the same input holds it then, the entry starts nothing and is done. So is an entry whose
+// flow has a full limit with SkipWhenFull. [WithOnDropped] hears of both; without it they
+// are warnings in the log.
+//
+// # When a start fails
+//
+// The host may be down, or a run with another input may hold the key
+// (workflow.ErrKeyConflict). The entry waits ([WithBackoff]) and is tried again, for ever
+// by default. With [WithMaxAttempts] it is dead after so many failures: [WithOnDead] hears
+// of it, [Outbox.ListDead] lists such entries, and [Outbox.Requeue] sends one again when
+// the cause is gone. Set [WithLogger], or nothing tells you of a start that keeps failing.
+//
+// # Errors
+//
+//   - [ErrInvalid]: a call or an option that cannot be used. The text says why.
+//   - [ErrSchemaTooNew]: Migrate found the table of a newer release.
+//   - [ErrAlreadyStarted]: one relay was started twice.
+//   - workflow.ErrNotFound: ListDead or Requeue was given an ID that no dead entry has.
+//
+// Write also returns the flow's own error, and refuses an input the flow could not read.
+// Any other error comes from the database.
+//
+// # SQLite
+//
+// With modernc.org/sqlite use v1.46.1 or later. Before it, a COMMIT that is refused
+// because a reader has the file (in any journal mode but WAL) leaves its connection inside
+// the transaction, and the file locked. The documentation of sqlstore says more, under
+// "Drivers".
 package outbox
