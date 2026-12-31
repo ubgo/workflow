@@ -125,6 +125,8 @@ func (e *Engine) checkSchedule(d workflow.ScheduleDef) error {
 		return fmt.Errorf("%w: a schedule needs a flow and a name, and has %q and %q", workflow.ErrMisuse, d.Flow, d.Name)
 	case d.Misfire != workflow.FireOnce && d.Misfire != workflow.Skip && d.Misfire != workflow.FireAll:
 		return fmt.Errorf("%w: schedule %s: there is no misfire policy %d", workflow.ErrMisuse, d.Name, d.Misfire)
+	case d.Window < 0 || d.Jitter < 0:
+		return fmt.Errorf("%w: schedule %s: a misfire window of %v and a jitter of %v: neither is below 0", workflow.ErrMisuse, d.Name, d.Window, d.Jitter)
 	case d.Spec.Loc == time.Local:
 		return fmt.Errorf("%w: schedule %s: time.Local is another zone on another machine: load one by name with cron.LoadZone", workflow.ErrMisuse, d.Name)
 	}

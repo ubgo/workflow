@@ -10,7 +10,10 @@
 //		}
 //		label, err := workflow.Do(ctx, "courier", courier.Book, courier.BookInput{Order: o.ID})
 //		return Shipment{Charge: charge.ID, Label: label}, err
-//	})
+//	}, workflow.Retry(workflow.RetryPolicy{Attempts: 5, Initial: time.Second}))
+//
+// The last line lets every call of the flow try five times. Without a [Retry] a
+// call is tried once.
 //
 // A function with no saved call inside is a plain background job. A saved
 // call (Do, Run, Go, Call, Spawn, Sleep, Wait, Select, Event) is kept when it
@@ -31,6 +34,19 @@
 // For a first worker see the example of package
 // [github.com/ubgo/workflow/engine]. For what a failed call returns to the body,
 // and how to tell one error from another, see [CallError].
+//
+// # What a type can say of itself
+//
+// An action or a value says these with a method or a tag, and none of them needs an
+// import of this package:
+//
+//   - [Keyed]: the action sends its CallKey to the provider.
+//   - [ReadOnlyAction]: it only reads. [NoEffectAction]: it leaves nothing behind.
+//   - [DryRunner]: it can rehearse itself.
+//   - A method Permanent() bool on an error: no retry changes it, see [IsPermanent].
+//   - [Secret]: a value of the type is never saved.
+//   - The tag `workflow:"required"` on a field: saved bytes that lack it stop the
+//     run as changed, where a zero would do harm, such as an amount.
 //
 // # Words
 //

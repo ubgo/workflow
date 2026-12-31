@@ -395,3 +395,44 @@ func TestSnoozeIsNoFailure(t *testing.T) {
 		t.Errorf("record statuses %v", statuses)
 	}
 }
+
+// A policy that cannot be meant is refused where it is given, before anything
+// runs: at Define, and by the call that has it. The zero policy is no retry.
+func TestAPolicyThatNeverRetriesIsRefused(t *testing.T) {
+	for name, p := range map[string]workflow.RetryPolicy{
+		"only delays":       {Initial: time.Second, Max: time.Minute},
+		"only a jitter":     {Jitter: 0.2},
+		"only DelayFor":     {DelayFor: func(error) (time.Duration, bool) { return time.Second, true }},
+		"Attempts below 0":  {Attempts: -1},
+		"Until below 0":     {Attempts: 3, Until: -time.Second},
+		"a delay below 0":   {Attempts: 3, Initial: -time.Second},
+		"a longest below 0": {Attempts: 3, Max: -time.Second},
+	} {
+		body := func(workflow.Ctx, string) (string, error) { return "", nil }
+		for where, opt := range map[string]workflow.DefineOption{"Retry": workflow.Retry(p), "JobRetry": workflow.JobRetry(p)} {
+			if err := workflow.Define("f", body, opt).Err(); !errors.Is(err, workflow.ErrMisuse) || !strings.Contains(err.Error(), where) {
+				t.Errorf("%s, %s on Define: %v, want ErrMisuse", name, where, err)
+			}
+		}
+		did := 0
+		work := func(context.Context) (int, error) { did++; return 1, nil }
+		calls := map[string]func(workflow.Ctx) error{
+			"Run": func(ctx workflow.Ctx) error { _, err := workflow.Run(ctx, "a", work, workflow.Retry(p)); return err },
+			"Do": func(ctx workflow.Ctx) error {
+				_, err := workflow.Do(ctx, "a", echoAct[string]("e"), "1", workflow.Retry(p))
+				return err
+			},
+		}
+		for where, call := range calls {
+			fl := workflow.Define("f", func(ctx workflow.Ctx, _ string) (string, error) { _ = call(ctx); return "went on", nil })
+			if _, err := workflow.RunInline(bg, fl, ""); !errors.Is(err, workflow.ErrMisuse) || did != 0 {
+				t.Errorf("%s on %s: %v after %d calls, want ErrMisuse and none", name, where, err, did)
+			}
+		}
+	}
+	for name, p := range map[string]workflow.RetryPolicy{"none": {}, "one try": {Attempts: 1, Initial: time.Second}, "a time": {Until: time.Minute}} {
+		if err := workflow.Define("f", func(workflow.Ctx, string) (string, error) { return "", nil }, workflow.Retry(p)).Err(); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

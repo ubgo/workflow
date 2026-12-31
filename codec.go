@@ -160,11 +160,17 @@ func schemeOf(fp string) string {
 	return hashPlain
 }
 
-// secret is a type that marks itself never to be saved. The check is by
-// method set, so such a type imports nothing.
-type secret interface{ WorkflowSecret() }
+// Secret is a type that must never be saved, such as a token. A value that holds
+// one where encoding/json would write it is refused with ErrSecret, as an input, a
+// result or a signal, also under a codec that encrypts: pass a name of the secret
+// and read it inside the action. A type is one by its method alone, so it need not
+// import this package.
+type Secret interface {
+	// WorkflowSecret does nothing: it is the mark.
+	WorkflowSecret()
+}
 
-var secretType = reflect.TypeFor[secret]()
+var secretType = reflect.TypeFor[Secret]()
 
 // refuseSecret walks a plain value and refuses one that holds a secret in a
 // place encoding/json would write. It runs before any codec: an encrypted

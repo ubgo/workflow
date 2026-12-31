@@ -41,10 +41,10 @@ type ResetPlan struct {
 // none.
 type ReadRun func(RunID) (View, error)
 
-// PlanReset works out a reset of the run v shows. It refuses what the reset
-// would refuse, a *ForwardError when a compensation is in its way, and changes
-// nothing: a cancelled run (ErrRunEnded), and a child whose end the run above it
-// took (ErrMisuse). A View does not say whether a running run still has its
+// PlanReset works out a reset of the run v shows. It changes nothing.
+// It refuses what the reset would: a cancelled run (ErrRunEnded), a child whose end
+// the run above it took (ErrMisuse), and a reset with a compensation in its way
+// (*ForwardError). A View does not say whether a running run still has its
 // worker, nor whether another run has the key of a done one: the caller asks its
 // store. read is asked for the runs below that would start again, and for those
 // above; only a run that never had either can be planned without one.

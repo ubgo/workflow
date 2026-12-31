@@ -15,9 +15,11 @@ import (
 // RetryPolicy says how a call, or a job's whole body, tries again. It is
 // code, never data: it is not saved with a run.
 //
-// Attempts 0 with Until 0 is no retry; Attempts 0 with Until set is as many
-// tries as start before the deadline; with both set, whichever ends first. The
-// backoff doubles; a curve of its own is DelayFor.
+// The zero policy is no retry. With Attempts it ends after that many tries, with
+// Until at that time, and with both at whichever comes first. One that has a delay
+// and neither of the two never retries, and nobody means that: it is refused with
+// ErrMisuse, by Define and by the call, and so is a field below 0. The backoff
+// doubles; a curve of its own is DelayFor.
 type RetryPolicy struct {
 	Attempts int           // tries in all, the first included; 1: no retry
 	Initial  time.Duration // the first delay, doubled up to Max; 0: the next try is due at once
@@ -25,10 +27,23 @@ type RetryPolicy struct {
 	Jitter   float64       // 0.2 moves each delay by up to 20% either way
 	// No try starts this long after the first one, also when the run was stopped or
 	// waited in a queue meanwhile. Set it well above the worker's poll; 0: no end.
+	// Alone, with Initial 0, the tries follow each other with no pause until then:
+	// give it a delay.
 	Until time.Duration
 	// DelayFor chooses the delay for an error: true waits that long, false
 	// uses the backoff. It never stops a retry; Permanent does.
 	DelayFor func(err error) (time.Duration, bool)
+}
+
+// check refuses a policy that cannot mean what it says.
+func (p RetryPolicy) check() error {
+	switch {
+	case p.Attempts < 0 || p.Until < 0 || p.Initial < 0 || p.Max < 0 || p.Jitter < 0:
+		return fmt.Errorf("%w: a RetryPolicy with a field below 0: Attempts %d, Initial %v, Max %v, Jitter %v, Until %v", ErrMisuse, p.Attempts, p.Initial, p.Max, p.Jitter, p.Until)
+	case p.Attempts == 0 && p.Until == 0 && (p.Initial > 0 || p.Max > 0 || p.Jitter > 0 || p.DelayFor != nil):
+		return fmt.Errorf("%w: a RetryPolicy with a delay and neither Attempts nor Until never retries: Attempts is the number of tries, the first included", ErrMisuse)
+	}
+	return nil
 }
 
 // nextTry reports whether another try follows tries that ended, and when.

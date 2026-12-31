@@ -310,6 +310,14 @@ func TestATimeoutBelowZeroIsOver(t *testing.T) {
 		t.Errorf("a flow with a Timeout below 0: %v, want ErrMisuse", err)
 	}
 	everyDay := cron.Spec{Expr: "0 9 * * *"}
+	for name, opt := range map[string]workflow.ScheduleOption{
+		"a jitter below 0":           workflow.Jitter(-time.Minute),
+		"a policy that is not there": workflow.Misfire(workflow.MisfirePolicy(7), 0),
+	} {
+		if err := workflow.Schedule(kid, "s", everyDay, 1, opt).Err(); !errors.Is(err, workflow.ErrMisuse) {
+			t.Errorf("%s: %v, want ErrMisuse", name, err)
+		}
+	}
 	if err := workflow.Schedule(kid, "s", everyDay, 1, workflow.Misfire(workflow.FireAll, -time.Hour)).Err(); !errors.Is(err, workflow.ErrMisuse) {
 		t.Errorf("a misfire window below 0: %v, want ErrMisuse", err)
 	}

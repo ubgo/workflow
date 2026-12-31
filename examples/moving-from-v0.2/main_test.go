@@ -81,7 +81,7 @@ func TestDifferences(t *testing.T) {
 		took  time.Duration
 	}{
 		{"Retry does nothing for a job", workflow.Retry(workflow.RetryPolicy{Attempts: 3}), busy, 1, 0},
-		{"Max is a delay", workflow.JobRetry(workflow.RetryPolicy{Max: 2}), busy, 1, 0},
+		{"Max is a delay, and refused alone", workflow.JobRetry(workflow.RetryPolicy{Max: 2}), busy, 0, 0},
 		{"the delay doubles", workflow.JobRetry(workflow.RetryPolicy{Attempts: 4, Initial: time.Minute}), busy, 4, 7 * time.Minute},
 		{"Max keeps it", workflow.JobRetry(workflow.RetryPolicy{Attempts: 4, Initial: time.Minute, Max: time.Minute}), busy, 4, 3 * time.Minute},
 		{"a hundred snoozes", workflow.Version(1), workflow.Snooze(time.Minute), 101, 100 * time.Minute},

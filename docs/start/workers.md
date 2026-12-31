@@ -21,7 +21,7 @@ var Fulfil = workflow.Define("order.fulfil", func(ctx workflow.Ctx, o Order) (st
 		return "", err
 	}
 	return workflow.Do(ctx, "mail", mail, o.Buyer+", your lamp was packed by "+who)
-}, workflow.Accepts(Packed))
+}, workflow.Accepts(Packed), workflow.Retry(workflow.RetryPolicy{Attempts: 5, Initial: time.Second}))
 ```
 
 Three things run it. A backend stores the runs. An [engine](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine) starts runs and sends them signals: it is the [`Host`](https://pkg.go.dev/github.com/ubgo/workflow#Host) that other pages mention. A [worker](https://pkg.go.dev/github.com/ubgo/workflow/engine#Worker) takes runs that are due and executes them.

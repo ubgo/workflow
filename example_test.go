@@ -69,7 +69,7 @@ func (Card) Run(ctx context.Context, o Order) (string, error) {
 	case 402:
 		return "", workflow.Permanent(errors.New("the card is declined")) // no retry
 	default:
-		return "", fmt.Errorf("the provider answered %d", answer) // tried again
+		return "", fmt.Errorf("the provider answered %d", answer) // tried again, as the call's Retry says
 	}
 }
 
@@ -85,7 +85,8 @@ func post(_ string, o Order) int {
 // which of the two it was.
 func ExampleDo() {
 	pay := workflow.Define("order.pay", func(ctx workflow.Ctx, o Order) (string, error) {
-		charge, err := workflow.Do(ctx, "charge", Card{}, o)
+		tries := workflow.Retry(workflow.RetryPolicy{Attempts: 5, Initial: time.Second}) // without it there is one try
+		charge, err := workflow.Do(ctx, "charge", Card{}, o, tries)
 		if workflow.IsPermanent(err) {
 			return "ask for another card", nil
 		}

@@ -100,8 +100,8 @@ These methods are optional. Each one is a promise you make about the action:
 | Method | It says | What it changes |
 |---|---|---|
 | `Keyed() bool` | the action sends its `CallKey` to the provider | [Keyed](https://pkg.go.dev/github.com/ubgo/workflow#Keyed) is saved with the call, so a person who repeats it later knows the provider will not do it twice. Not for a key of your own |
-| `ReadOnly() bool` | it only reads | a dry run runs it for real |
-| `NoEffect() bool` | it changes nothing outside, but must not run in a rehearsal | saved with the call: there is nothing to undo |
+| `ReadOnly() bool` | it only reads ([ReadOnlyAction](https://pkg.go.dev/github.com/ubgo/workflow#ReadOnlyAction)) | a dry run runs it for real |
+| `NoEffect() bool` | it changes nothing outside, but must not run in a rehearsal ([NoEffectAction](https://pkg.go.dev/github.com/ubgo/workflow#NoEffectAction)) | saved with the call: there is nothing to undo |
 | `CanDryRun() bool` and `DryRun(ctx, in)` | it can rehearse itself | a dry run calls `DryRun`, see [DryRunner](https://pkg.go.dev/github.com/ubgo/workflow#DryRunner) |
 
 <!-- snippet: examples/flows-and-calls/main.go#optional -->

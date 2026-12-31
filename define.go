@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -169,6 +170,11 @@ func (s *flowSettings) check() {
 	if s.versionSet && s.version < 1 {
 		s.refuse(fmt.Errorf("%w: flow %s: Version(%d): a version is 1 or more", ErrMisuse, s.name, s.version))
 		return
+	}
+	for what, p := range map[string]RetryPolicy{"Retry": s.retry, "JobRetry": s.jobRetry} {
+		if err := p.check(); err != nil {
+			s.refuse(fmt.Errorf("flow %s: %s: %w", s.name, what, err))
+		}
 	}
 	if s.timeout < 0 {
 		s.refuse(fmt.Errorf("%w: flow %s: Timeout(%v): every run would be over before it began; 0 is no limit", ErrMisuse, s.name, s.timeout))
@@ -545,9 +551,10 @@ func SkipIfRunning() ScheduleOption {
 }
 
 // Jitter starts each tick's run up to j later, so many schedules on the same
-// minute do not all start at once. The tick itself, and its key, do not move.
+// minute do not all start at once. The tick itself, and its key, do not move. 0 is
+// no delay, and below 0 is refused with ErrMisuse.
 func Jitter(j time.Duration) ScheduleOption {
-	return scheduleFunc(func(d *ScheduleDef) { d.Jitter = max(j, 0) })
+	return scheduleFunc(func(d *ScheduleDef) { d.Jitter = j })
 }
 
 // Revision orders what code writes for one schedule: a worker writes the row
@@ -579,16 +586,26 @@ func Schedule[In, Out any](fl Flow[In, Out], name string, spec cron.Spec, in In,
 			d.bad = fmt.Errorf("%w: schedule %s: %w", ErrMisuse, name, err)
 		}
 	}
-	if d.bad == nil && d.Window < 0 {
-		d.bad = fmt.Errorf("%w: schedule %s: Misfire within %v: the window is 0, for no bound, or more", ErrMisuse, name, d.Window)
-	}
 	if d.bad == nil {
-		d.bad = checkZone(name, spec.Loc)
+		d.bad = cmp.Or(checkFiring(d), checkZone(name, spec.Loc))
 	}
 	if d.bad == nil {
 		d.Input, d.bad = canonical(in)
 	}
 	return d
+}
+
+// checkFiring refuses the options that say when a run starts and cannot be meant.
+func checkFiring(d ScheduleDef) error {
+	switch {
+	case d.Misfire < FireOnce || d.Misfire > FireAll:
+		return fmt.Errorf("%w: schedule %s: there is no misfire policy %d", ErrMisuse, d.Name, d.Misfire)
+	case d.Window < 0:
+		return fmt.Errorf("%w: schedule %s: Misfire within %v: the window is 0, for no bound, or more", ErrMisuse, d.Name, d.Window)
+	case d.Jitter < 0:
+		return fmt.Errorf("%w: schedule %s: Jitter(%v): it is 0, for no delay, or more", ErrMisuse, d.Name, d.Jitter)
+	}
+	return nil
 }
 
 // checkZone refuses a zone that would mean other hours on another machine, or

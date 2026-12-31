@@ -106,7 +106,7 @@ var Fulfil = workflow.Define("order.fulfil", func(ctx workflow.Ctx, o Order) (st
 		return "", err
 	}
 	return workflow.Do(ctx, "mail", mail, o.Buyer+", your lamp was packed by "+who)
-}, workflow.Accepts(Packed))
+}, workflow.Accepts(Packed), workflow.Retry(workflow.RetryPolicy{Attempts: 5, Initial: time.Second}))
 
 // snippet:end
 

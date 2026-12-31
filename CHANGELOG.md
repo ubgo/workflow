@@ -6,6 +6,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Added
 
+- `ReadOnlyAction`, `NoEffectAction` and `Secret` name the methods `ReadOnly`, `NoEffect` and `WorkflowSecret`, which the package already looked for. The package doc has a list of what a type can say of itself.
 - `journal.LeaseJudge`: what a `Journal` is too on a host whose leases end. The pass asks it before each action. It was a private interface, and a wrong method turned the check off in silence.
 - `engine`: a worker warns when runs of its flows are due and need a key its codec lacks, once for each flow and key until that is over, and `Engine.Lacked` lists such runs for an alert. Its answer is `Partial` when it stopped at a bound, as sqlstore does in a flow with more than 200 different priorities. Before, a run under a key no worker had waited for ever, and nothing said so. For a backend it is the ability `CapNeeds` with the interface `NeedLister`; one without it is not asked. No table changes.
 - `engine`: `Engine.CheckSends` tells a program that has only a `Ref` of a flow, such as a web server, when it starts, that no living worker accepts a signal it sends. Before, such a signal was saved with the run and never taken, and nothing said so.
@@ -22,6 +23,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Changed
 
+- A `RetryPolicy` with a delay and neither `Attempts` nor `Until` is refused with `ErrMisuse`, by `Define` and by the call that has it, and so is a field below 0. It meant one try, in silence. The zero policy is no retry, as before. `Schedule` refuses a `Jitter` below 0 and a `MisfirePolicy` that does not exist.
 - `engine/backend`: `ClaimRequest.Holds` is a `func(need string) bool`, and no longer a list; `Opens` takes it. In a backend of your own, ask it for each of the `Needs` of a run.
 - `sqlstore`: `Store` no longer has the field `Store.Store` and the methods `Create`, `Cancel` and `Resume` of `journal.Store`, which skipped the lock order and the limits. Use the same methods of `Store.Backend()`.
 - `sqlstore`: `Buckets.Take`, `Reserve` and `Observe` take no time any more. They never used it: a bucket leaks by the database's clock.

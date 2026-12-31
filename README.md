@@ -25,10 +25,10 @@ var Fulfil = workflow.Define("order.fulfil", func(ctx workflow.Ctx, o Order) (st
 		return "", err
 	}
 	return workflow.Do(ctx, "mail", mail, o.Buyer+", your lamp was packed by "+who)
-}, workflow.Accepts(Packed))
+}, workflow.Accepts(Packed), workflow.Retry(workflow.RetryPolicy{Attempts: 5, Initial: time.Second}))
 ```
 
-Each `Do`, `Wait` and `Sleep` is a **saved call**. When it is finished, its result is kept. If the process stops, another one runs the function again from the top, and every finished call returns its saved result at once. The card is not charged again, and while the run waits it holds no goroutine and no worker.
+Each `Do`, `Wait` and `Sleep` is a **saved call**. When it is finished, its result is kept. If the process stops, another one runs the function again from the top, and every finished call returns its saved result at once. The card is not charged again, and while the run waits it holds no goroutine and no worker. The last line lets a call that fails try up to five times; without it a call is tried once.
 
 A function with no saved call in it is a plain background job. So there is one thing to learn for a mail that should go out in the background, a report every night at 2, and an order that takes a week.
 

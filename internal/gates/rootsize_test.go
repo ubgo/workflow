@@ -13,8 +13,11 @@ import (
 
 // The root stays small. The numbers only go down.
 const (
-	maxRootFiles = 27  // all .go files, tests included; a test that needs no unexported name is in internal/contracttest
-	maxRootNames = 151 // a name comes in when another goes, or with a reason in the review of its change
+	maxRootFiles = 27 // all .go files, tests included; a test that needs no unexported name is in internal/contracttest
+	// A name comes in when another goes, or with a reason here. The last three are
+	// ReadOnlyAction, NoEffectAction and Secret: the package already looked for their
+	// methods, and nobody could read that in its docs.
+	maxRootNames = 154
 )
 
 func TestRootStaysSmall(t *testing.T) {

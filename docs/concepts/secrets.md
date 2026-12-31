@@ -6,7 +6,7 @@ A flow should never save a secret. This page shows how to make sure of that, and
 
 ## Mark the type
 
-Give the type a method named `WorkflowSecret`. It does nothing; it is a mark, so the type imports nothing from this library:
+Give the type a method named `WorkflowSecret` ([Secret](https://pkg.go.dev/github.com/ubgo/workflow#Secret)). It does nothing; it is a mark, so the type imports nothing from this library:
 
 <!-- snippet: examples/secrets/main.go#token -->
 ```go

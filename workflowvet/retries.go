@@ -70,7 +70,7 @@ func (u *unit) unbounded(l *ast.CompositeLit) {
 		}
 	}
 	if delay != "" {
-		u.advise(l.Pos(), "this RetryPolicy sets "+delay+" and neither Attempts nor Until, so it never retries: Attempts is the number of tries, and Max is the longest delay")
+		u.advise(l.Pos(), "this RetryPolicy sets "+delay+" and neither Attempts nor Until, so it is refused: Attempts is the number of tries, and Max is the longest delay")
 	}
 }
 

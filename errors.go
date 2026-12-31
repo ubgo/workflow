@@ -410,9 +410,10 @@ func (t *ErrorCodes) save(err error) *journal.SavedError {
 // here: its value is seen only inside the action.
 //
 // [CallError.Code] has two codes that no exported error stands for. "abandoned":
-// the worker died, or was stopped, during the call so often that it is not made
-// again, so nobody knows whether it was done; look at the provider before you
-// repeat it. "permanent": the error was marked with [Permanent], as [IsPermanent]
+// the worker died during the call as often as the engine allows (its MaxReclaims),
+// or one try was cut off, by a crash or a stop, and could not start again before
+// its policy's Until. Nobody knows whether it was done: look at the provider before
+// you repeat it. "permanent": the error was marked with [Permanent], as [IsPermanent]
 // reports.
 type CallError struct {
 	Message  string // the text of the last try's error, as it was saved

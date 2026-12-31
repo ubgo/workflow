@@ -155,7 +155,7 @@ func (service) body(ctx workflow.Ctx, in int) (int, error) { return in, nil }
 var Method = workflow.Define("method", service{}.body)
 
 // Max was the number of tries in v0.2.
-var old = workflow.RetryPolicy{Max: 2} // want "sets Max and neither Attempts nor Until, so it never retries"
+var old = workflow.RetryPolicy{Max: 2} // want "sets Max and neither Attempts nor Until, so it is refused"
 
 var _ = []workflow.DefineOption{
 	workflow.JobRetry(old),
