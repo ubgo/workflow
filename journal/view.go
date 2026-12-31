@@ -100,6 +100,17 @@ type ChildLink struct {
 	Detached bool   `json:"detached,omitempty"`
 }
 
+// calls are the calls of the current attempt, without the kept signals.
+func (v View) calls() []Record {
+	var out []Record
+	for _, r := range v.Records {
+		if r.Kind != KindSignal {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 // Untaken returns the kept signals no current record has taken.
 func (v View) Untaken() []Record {
 	took := map[string]bool{}

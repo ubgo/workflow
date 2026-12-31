@@ -110,19 +110,57 @@ const (
 	LineCancelledWithGeneration LineCode = "cancelled-with-generation"
 )
 
+// hasNoEffect reports whether the call changed nothing outside the run: it only
+// read, or its action says it has no effect. Undo and the reset preview count no
+// effect for it.
+func (r Record) hasNoEffect() bool { return r.ReadOnly || r.NoEffect }
+
+// isEffect reports whether a call may be compensated.
+func (r Record) isEffect() bool { return r.Kind == KindDo || r.Kind == KindRun || r.Kind == KindCall }
+
+// mayStand reports whether the call did something, or may have: it is done, or
+// nobody knows, and it is not one that changes nothing. This is the one test of
+// an effect that is done or may be; the predicates below add which calls they
+// mean.
+func (r Record) mayStand() bool {
+	return !r.hasNoEffect() && (r.Status == StatusDone || r.Unknown())
+}
+
+// isStandingEffect reports whether the call has an effect, or started children,
+// that is done or may be.
+func (r Record) isStandingEffect() bool {
+	return (r.isEffect() || r.Kind == KindSpawn) && r.mayStand()
+}
+
 // isEffectWithoutKey reports whether the call's effect is done or unknown and has
 // nothing to dedupe it when it is sent again.
 func (r Record) isEffectWithoutKey() bool {
-	return (r.Kind == KindDo && !r.Keyed || r.Kind == KindRun) && !r.hasNoEffect() && (r.Status == StatusDone || r.Unknown())
+	return (r.Kind == KindDo && !r.Keyed || r.Kind == KindRun) && r.mayStand()
 }
 
-// hasInputKey reports whether the call has an effect that stands or may, under
-// a key that another input changes.
+// hasInputKey reports whether the call has an effect that stands or may, under a
+// key that another input changes.
 func (r Record) hasInputKey() bool {
-	return (r.Kind == KindDo && r.Keyed || r.Kind == KindCall || r.Kind == KindSpawn) && !r.hasNoEffect() && r.Compensates == "" && (r.Status == StatusDone || r.Unknown())
+	keyed := r.Kind == KindDo && r.Keyed || r.Kind == KindCall || r.Kind == KindSpawn
+	return keyed && r.Compensates == "" && r.mayStand()
 }
 
-// hasNoEffect reports whether the call changed nothing outside the run: it only
-// read, or its action says it has no effect. Undo and the reset preview count
-// no effect for it.
-func (r Record) hasNoEffect() bool { return r.ReadOnly || r.NoEffect }
+// hasMatchedKey reports whether the call sent a key that a later answer can be
+// matched by: a child's key is matched by its store, always.
+func (r Record) hasMatchedKey() bool { return r.Request != "" && (r.Keyed || r.Kind == KindCall) }
+
+// canHaveHappened reports whether the call, a record of stretch s, did its work
+// or may have, with what its later tries answered: no holds the keys whose
+// latest answer was a definite no. A call that never got as far as its key sent
+// nothing.
+func (r Record) canHaveHappened(s Stretch, no declinedKeys) bool {
+	switch {
+	case !r.mayStand():
+		return false
+	case r.Status == StatusDone:
+		return true
+	case r.Request == "" && (r.Kind == KindDo || r.Kind == KindCall):
+		return false
+	}
+	return !no.answers(r, s)
+}

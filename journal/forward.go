@@ -1,7 +1,6 @@
 package journal
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -269,33 +268,16 @@ func (r Record) requestName() string {
 	return r.Request
 }
 
-// maybe reports whether the call did its work or may have: it is done, or it was
-// sent and has no definite answer. One that never got as far as its key sent
-// nothing. no holds the keys whose latest answer was a definite no.
-func (r Record) maybe(s Stretch, no map[string]bool) bool {
-	switch {
-	case r.Status == StatusDone:
-		return true
-	case !r.Unknown() || r.Request == "" && (r.Kind == KindDo || r.Kind == KindCall):
-		return false
-	}
-	return !(r.hasMatchedKey() && no[WithDecline(r.Request, s.Declines[r.Request])])
-}
-
 // compensations are the calls that undo an effect and are done, or may be,
 // among the records that count holds for, the newest first. A done one is never
 // taken back, whatever became of asking again.
 func (v View) compensations(count func(Record, Stretch) bool) []compensation {
 	var out []compensation
-	no := map[string]bool{}
+	no := declinedKeys{}
 	for _, s := range v.stretches() {
+		no.add(s)
 		for _, r := range s.Records {
-			if r.hasMatchedKey() && r.Declined() {
-				no[WithDecline(r.Request, s.Declines[r.Request])] = true
-			}
-		}
-		for _, r := range s.Records {
-			if r.Compensates == "" || r.hasNoEffect() || !count(r, s) || !r.maybe(s, no) {
+			if r.Compensates == "" || !count(r, s) || !r.canHaveHappened(s, no) {
 				continue
 			}
 			u := compensation{Record: r, state: UndoneUnknown, first: r.Started, where: s.Generation}
@@ -333,9 +315,6 @@ func (v View) compensationsOf(e Record, s Stretch) []compensation {
 		return c.Compensates == e.Key && x.Instance == s.Instance && e.Attempt <= x.Attempt && x.Attempt <= s.Attempt
 	})
 }
-
-// isEffect reports whether a call may be compensated.
-func (r Record) isEffect() bool { return r.Kind == KindDo || r.Kind == KindRun || r.Kind == KindCall }
 
 // walkFamily calls yield for a run and every run below it, in every attempt and
 // generation, detached ones too, until it says stop. One that is gone is not
@@ -399,7 +378,7 @@ func effectBelowWithoutKey(read ReadRun, run RunID, at string) (what Blocker, er
 				what.Text = fmt.Sprintf("generation %d of %s was pruned", s.Generation, at)
 			case why != "":
 				what.Text = at + "/" + why
-			case s.Instance != v.FirstInstance && (slices.ContainsFunc(s.Records, Record.acted) ||
+			case s.Instance != v.FirstInstance && (slices.ContainsFunc(s.Records, Record.isStandingEffect) ||
 				slices.ContainsFunc(s.Children, func(l ChildLink) bool {
 					return !slices.ContainsFunc(s.Records, func(r Record) bool { return r.Key == l.Record })
 				})):
@@ -415,11 +394,6 @@ func effectBelowWithoutKey(read ReadRun, run RunID, at string) (what Blocker, er
 		return true
 	})
 	return what, err
-}
-
-// acted reports whether the call has an effect that is done or may be.
-func (r Record) acted() bool {
-	return (r.isEffect() || r.Kind == KindSpawn) && !r.hasNoEffect() && (r.Status == StatusDone || r.Unknown())
 }
 
 // effectWithoutKey says which effect of a stretch is done, or may be, and has
@@ -473,7 +447,7 @@ func (p *ResetPlan) blockers(v View, calls []Record, seq int64, x Record, next m
 		return nil, err
 	}
 	why := append(own, below...)
-	if v.Parent != nil && v.Parent.Undoing { // it undoes an effect above, and is not to do that twice
+	if v.Parent.isUndoing() { // it undoes an effect above, and is not to do that twice
 		bare, err := b.couldUndoTwice()
 		if err != nil {
 			return nil, err
@@ -607,7 +581,7 @@ func (b goingBack) couldUndoTwice() (bare Blocker, err error) {
 // generation, and one below it: the line above says what they came to, and that
 // must stay so.
 func (p *ResetPlan) blockersAbove(v View, read ReadRun) (why []Blocker, err error) {
-	part, below := v.Parent != nil && v.Parent.Undoing, v.Run
+	part, below := v.Parent.isUndoing(), v.Run
 	for v.Parent != nil {
 		if v.LetGo { // what came of it is one line above, which nothing below may change any more
 			return nil, fmt.Errorf("%w: run %s is part of a generation of run %s that was pruned, and no longer starts again on its own: start a new run", ErrMisuse, below, v.Parent.Run)
@@ -661,20 +635,40 @@ func (p *ResetPlan) checkForwardOnly(v View, calls []Record, x Record, next map[
 	if len(why) == 0 && len(v.ofGeneration(v.Instance)) == 0 {
 		return nil
 	}
-	top, err := v.top(read)
+	f, err := v.family(read)
+	if p.Effects = f.effects; err != nil || len(why) == 0 {
+		return err
+	}
+	ways, err := p.waysForward(v, f, calls, x, read)
 	if err != nil {
 		return err
 	}
-	if p.Effects, err = v.effects(top.Run, read); err != nil || len(why) == 0 {
-		return err
+	return f.refuseForward(v, ErrMisuse, why, ways)
+}
+
+// family is the run at the top of a family of runs, and all that this run and
+// every run below it did.
+type family struct {
+	top     View
+	effects []Effect
+}
+
+// family reads the family that v is part of.
+func (v View) family(read ReadRun) (f family, err error) {
+	if f.top, err = v.top(read); err == nil {
+		f.effects, err = v.effects(f.top.Run, read)
 	}
-	e := &ForwardError{Run: v.Run, Why: why, Top: top.Run, Effects: p.Effects, is: ErrMisuse}
-	e.Ways, err = p.waysForward(v, top, calls, x, e.Effects, read)
-	return cmp.Or(err, error(e))
+	return f, err
+}
+
+// refuseForward is the refusal of a reset, a resume or a start that would go back
+// over the compensations in why. It matches is, and ways are the ways on.
+func (f family) refuseForward(v View, is error, why []Blocker, ways []Way) error {
+	return &ForwardError{Run: v.Run, Why: why, Top: f.top.Run, Effects: f.effects, Ways: ways, is: is}
 }
 
 // waysForward are the ways on from a refusal, each only where it is true.
-func (p *ResetPlan) waysForward(v, top View, calls []Record, x Record, effects []Effect, read ReadRun) ([]Way, error) {
+func (p *ResetPlan) waysForward(v View, f family, calls []Record, x Record, read ReadRun) ([]Way, error) {
 	var out []Way
 	var last int64
 	for _, r := range calls {
@@ -740,7 +734,7 @@ func (p *ResetPlan) waysForward(v, top View, calls []Record, x Record, effects [
 			break
 		}
 	}
-	return append(uniqueTexts(out), p.newRunAdvice(v, top, effects)), nil
+	return append(uniqueTexts(out), p.newRunAdvice(v, f)), nil
 }
 
 // endTaken reports whether the run above v took v's end, so v is not reset or
@@ -768,11 +762,11 @@ func (v View) endTaken(read ReadRun) (taken bool, unless RunID, err error) {
 }
 
 // newRunAdvice is the way on that is always there, and its price.
-func (p *ResetPlan) newRunAdvice(v, top View, effects []Effect) Way {
-	w := Way{NewRun: true}
+func (p *ResetPlan) newRunAdvice(v View, f family) Way {
+	w, top := Way{NewRun: true}, f.top
 	var stands, runs, gives, half, unsure []effectName
-	names := effectNames(effects)
-	for i, e := range effects {
+	names := effectNames(f.effects)
+	for i, e := range f.effects {
 		if e.State == EffectMayBeGivenBack {
 			unsure = append(unsure, names[i])
 		}
@@ -908,7 +902,7 @@ func (v View) effects(top RunID, read ReadRun) ([]Effect, error) {
 	// What a compensation did is told with the effect it undid, but its run may
 	// still be at it.
 	_, err = walkFamily(root, top, "", map[RunID]bool{}, func(x View, at string) bool {
-		if x.Status.isLive() && x.Parent != nil && x.Parent.Undoing && x.Run != top {
+		if x.Status.isLive() && x.Parent.isUndoing() && x.Run != top {
 			state := EffectGivesBack
 			if x.Status == RunChanged {
 				state = EffectHalfGivenBack
@@ -955,25 +949,17 @@ func (c *childStart) checkForwardOnly() error {
 	if len(why) == 0 {
 		return nil
 	}
-	top, err := v.top(read)
+	f, err := v.family(read)
 	if err != nil {
 		return err
 	}
-	e := &ForwardError{Run: v.Run, Why: why, Top: top.Run, is: ErrUnsettled}
-	if e.Effects, err = v.effects(top.Run, read); err != nil {
+	x := v.stretches()[0].record(a.Key)
+	p := &ResetPlan{fromSeq: x.Seq, req: ResetRequest{From: a.Key, KeepDone: c.parent.KeepDone, Inline: c.req.Inline}}
+	ways, err := p.waysForward(v, f, v.calls(), x, read)
+	if err != nil {
 		return err
 	}
-	p := &ResetPlan{req: ResetRequest{From: a.Key, KeepDone: c.parent.KeepDone, Inline: c.req.Inline}}
-	var calls []Record
-	for _, r := range v.Records {
-		if r.Kind != KindSignal {
-			calls = append(calls, r)
-		}
-	}
-	x := v.stretches()[0].record(a.Key)
-	p.fromSeq = x.Seq
-	e.Ways, err = p.waysForward(v, top, calls, x, e.Effects, read)
-	return cmp.Or(err, error(e))
+	return f.refuseForward(v, ErrUnsettled, why, ways)
 }
 
 // checkResume refuses to let a run go on after a run above it gave back, or may
@@ -984,16 +970,11 @@ func (st *RunState) checkResume(read ReadRun) error {
 	if err != nil || len(why) == 0 {
 		return err
 	}
-	top, err := v.top(read)
+	f, err := v.family(read)
 	if err != nil {
 		return err
 	}
-	e := &ForwardError{Run: v.Run, Why: why, Top: top.Run, is: ErrMisuse}
-	if e.Effects, err = v.effects(top.Run, read); err != nil {
-		return err
-	}
-	e.Ways = []Way{p.newRunAdvice(v, top, e.Effects)}
-	return e
+	return f.refuseForward(v, ErrMisuse, why, []Way{p.newRunAdvice(v, f)})
 }
 
 // OwedCall is a call that an earlier attempt made to undo something, done or
@@ -1009,7 +990,7 @@ type OwedCall struct {
 // owed are the compensations that the history of this generation holds. They are
 // read from it when a pass begins, and saved nowhere.
 func (st *RunState) owed() []OwedCall {
-	all := st.Parent != nil && st.Parent.Undoing
+	all := st.Parent.isUndoing()
 	if !slices.ContainsFunc(st.Past, func(p *PastState) bool { return p.Instance == st.Instance }) {
 		return nil
 	}
@@ -1028,13 +1009,12 @@ func (st *RunState) owed() []OwedCall {
 			out = append(out, o)
 		}
 	}
-	no := map[string]bool{}
+	no := declinedKeys{}
 	for _, s := range v.stretches() {
-		for _, r := range s.Records {
-			if r.hasMatchedKey() && r.Declined() {
-				no[WithDecline(r.Request, s.Declines[r.Request])] = true
-			}
-		}
+		no.add(s)
+		// A body that never read its key asked its provider for nothing, so here its no
+		// settles no older request. Stands does count it: there it is the answer of the
+		// whole job.
 		if s.Trace() == BodyNo && s.BodyKeyed {
 			no[s.BodyKey] = true
 		}
@@ -1046,10 +1026,12 @@ func (st *RunState) owed() []OwedCall {
 		}
 		for _, r := range s.Records {
 			switch {
-			case r.hasNoEffect() || r.Kind != KindSpawn && !(r.isEffect() && r.maybe(s, no)):
-			case r.Kind != KindSpawn:
-				add(OwedCall{Key: r.Key, Request: r.Request, Attempt: s.Attempt})
-			default:
+			case r.hasNoEffect():
+			case r.isEffect():
+				if r.canHaveHappened(s, no) {
+					add(OwedCall{Key: r.Key, Request: r.Request, Attempt: s.Attempt})
+				}
+			case r.Kind == KindSpawn:
 				for _, l := range s.Children {
 					if l.Record == r.Key {
 						add(OwedCall{Key: r.Key, Request: l.Identity, Attempt: s.Attempt})

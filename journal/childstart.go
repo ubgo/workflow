@@ -57,7 +57,7 @@ func startChild(tx Tx, st *RunState, req BeginRequest) (*childStart, error) {
 	at, _ := ParseAddress(req.Parent.Address)
 	call := parent.Calls[at.Key]
 	link := *req.Parent
-	link.Undoing = parent.Parent != nil && parent.Parent.Undoing || call != nil && call.Record.Compensates != ""
+	link.Undoing = parent.Parent.isUndoing() || call != nil && call.Record.Compensates != ""
 	req.Parent = &link
 	c := &childStart{tx: tx, req: req, parent: parent, st: st}
 	repeat := c.startedHere() || c.answered()

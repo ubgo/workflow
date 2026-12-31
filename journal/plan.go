@@ -108,14 +108,10 @@ func (v View) hasFamily() bool {
 
 func planReset(v View, req ResetRequest, read ReadRun) (ResetPlan, error) {
 	p := ResetPlan{From: req.From, Attempt: v.Attempt + 1, req: req}
-	var calls []Record
+	calls := v.calls()
 	byKey := map[string]Record{}
 	job := true
-	for _, r := range v.Records {
-		if r.Kind == KindSignal {
-			continue
-		}
-		calls = append(calls, r)
+	for _, r := range calls {
 		byKey[r.Key] = r
 		job = job && !r.RunsOrWaits()
 	}
@@ -191,9 +187,9 @@ func planReset(v View, req ResetRequest, read ReadRun) (ResetPlan, error) {
 // be a second refund.
 func (v View) newKeys(byKey map[string]Record, req ResetRequest) (map[string]bool, error) {
 	out, back := map[string]bool{}, v.ofGeneration(v.Instance)
-	undoes := v.Parent != nil && v.Parent.Undoing
+	undoes := v.Parent.isUndoing()
 	for _, k := range req.NextKey {
-		if r := byKey[strings.Split(k, "/")[0]]; undoes && (r.acted() || k == FromBody && v.BodyEnd != "" && v.BodyEnd != BodyNo) {
+		if r := byKey[strings.Split(k, "/")[0]]; undoes && (r.isStandingEffect() || k == FromBody && v.BodyEnd != "" && v.BodyEnd != BodyNo) {
 			return nil, fmt.Errorf("%w: NextKey names %s, which is done or may be, in a run that gives something back: a new key would give it back a second time", ErrMisuse, k)
 		}
 		if k == FromBody && req.From == FromBody {

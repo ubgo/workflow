@@ -88,6 +88,10 @@ type Parent struct {
 	Undoing bool `json:"undoing,omitempty"`
 }
 
+// isUndoing reports whether the run is part of a compensation; one that no call
+// started is not.
+func (p *Parent) isUndoing() bool { return p != nil && p.Undoing }
+
 // Answers reports whether the child was started by the call at this address: a
 // parent's later attempt starts the child again under another one.
 func (p *Parent) Answers(call Address) bool { return p != nil && p.Address == call.String() }

@@ -40,7 +40,7 @@ func (s Stand) Body() bool { return s.Record.Key == "" && !s.Pruned }
 // unless the child told that nothing of it does.
 func (v View) Stands() []Stand {
 	var out []Stand
-	no := map[string]bool{}    // the keys whose latest answer was no
+	no := declinedKeys{}
 	later := map[string]bool{} // the requests a newer stretch made
 	bodies := reachedBodies{}
 	for _, s := range v.stretches() {
@@ -52,22 +52,16 @@ func (v View) Stands() []Stand {
 			}
 			continue
 		}
-		key := func(r Record) string { return WithDecline(r.Request, s.Declines[r.Request]) }
+		no.add(s)
 		for _, r := range s.Records {
-			if r.hasMatchedKey() && r.Declined() {
-				no[key(r)] = true
-			}
-		}
-		for _, r := range s.Records {
-			unknown := r.Unknown() && !(r.hasMatchedKey() && no[key(r)])
-			if !r.isEffect() && r.Kind != KindSpawn || r.hasNoEffect() || r.Status != StatusDone && !unknown {
+			if !r.isStandingEffect() || r.Status != StatusDone && no.answers(r, s) {
 				continue
 			}
 			x := at
 			x.Record, x.Done, x.GivenBack = r, r.Status == StatusDone, v.isGivenBack(r, s)
 			x.Reached = r.Request != "" && later[r.Request]
 			if r.hasMatchedKey() {
-				x.sent = key(r)
+				x.sent = s.keyOf(r)
 			}
 			out = append(out, x)
 		}
@@ -82,7 +76,7 @@ func (v View) Stands() []Stand {
 		for _, r := range s.Records {
 			later[r.Request] = true
 		}
-		if s.BodyEnd == BodyNo {
+		if s.BodyEnd == BodyNo { // the answer of the whole job, also when it never read its key (owed asks more)
 			no[s.BodyKey] = true
 		}
 		bodies.add(s.BodyKey, s.BodyEnd, s.Called)
@@ -97,9 +91,30 @@ func (v View) isGivenBack(r Record, s Stretch) bool {
 	return w.made && !w.uncertain
 }
 
-// hasMatchedKey reports whether the call sent a key that a later answer can be
-// matched by: a child's key is matched by its store, always.
-func (r Record) hasMatchedKey() bool { return r.Request != "" && (r.Keyed || r.Kind == KindCall) }
+// declinedKeys are the keys whose latest answer was a definite no. They are
+// filled from the newest stretch to the oldest, so what a stretch is asked
+// about was answered in it or later. The key of a body is never the key of a
+// call, so whether a reader adds the no of a body too changes nothing for the
+// calls.
+type declinedKeys map[string]bool
+
+// add notes the calls of a stretch that got a definite no.
+func (no declinedKeys) add(s Stretch) {
+	for _, r := range s.Records {
+		if r.hasMatchedKey() && r.Declined() {
+			no[s.keyOf(r)] = true
+		}
+	}
+}
+
+// answers reports whether the key that a call of stretch s was sent under got a
+// definite no, in this stretch or later.
+func (no declinedKeys) answers(r Record, s Stretch) bool {
+	return r.hasMatchedKey() && no[s.keyOf(r)]
+}
+
+// keyOf is the key a call of the stretch was sent under.
+func (s Stretch) keyOf(r Record) string { return WithDecline(r.Request, s.Declines[r.Request]) }
 
 // reachedBodies are what later attempts did under each body key: what a trace
 // needs to count as made again (design 4.7, "What may stand").
