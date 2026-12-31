@@ -607,8 +607,11 @@ func (st *RunState) deliver(sig Record) error {
 	if st.Status.Ended() && !internal {
 		return fmt.Errorf("%w: run %s", ErrRunEnded, st.Run)
 	}
-	if strings.HasPrefix(sig.DeliveryID, answerPrefix) && !st.asksFor(sig) {
-		return fmt.Errorf("%w (run %s)", ErrNotWaiting, st.Run)
+	if strings.HasPrefix(sig.DeliveryID, answerPrefix) {
+		if !st.asksFor(sig) {
+			return fmt.Errorf("%w (run %s)", ErrNotWaiting, st.Run)
+		}
+		sig.Offered = true // it came after its wait was reached, also when the sender's clock is behind
 	}
 	late := internal && (st.Status == RunCancelled || st.openCall(addr) == nil) // a done run may be reset, and its open group read again
 	of := st.generationOf(addr.Instance)

@@ -1,6 +1,7 @@
 package journaltest
 
 import (
+	"context"
 	"errors"
 	"time"
 
@@ -14,6 +15,7 @@ var answerCases = []suiteCase{
 	{"an answer to a wait that is over is refused", answerToAWaitThatIsOver},
 	{"a second answer to one wait is dropped", secondAnswerIsDropped},
 	{"an answer after the deadline is refused, one before it counts", answerAfterTheDeadline},
+	{"an answer from a clock that is behind passes SinceReached", answerFromAClockBehind},
 	{"a wait that a reset makes again takes a new answer and no old one", answerAfterAReset},
 	{"an answer to a wait of the generation before is refused", answerAfterContinueAsNew},
 	{"of two answers to one Select the first counts", twoAnswersToASelect},
@@ -115,6 +117,24 @@ func answerAfterTheDeadline(s *suite) {
 	s.refusesAnswer(late, "ok#0", "approve", `"yes"`)
 	s.mustAnswer(next, "dearer#0", "approve", `"no"`)
 	s.equal("the late one", done(s, fl, "late", ""), "dearer: no")
+}
+
+// answerFromAClockBehind: the machine that reached the wait has a clock ahead of the one
+// that sends the answer. By the clocks the answer is older than its question, and the run
+// waits there, so it is none. Kept and passed over, it would block every later answer.
+func answerFromAClockBehind(s *suite) {
+	fl := workflow.Define("asks-now", func(ctx workflow.Ctx, _ string) (string, error) {
+		return workflow.Wait(ctx, "ok", approve, workflow.SinceReached(), workflow.Timeout(time.Hour))
+	}, workflow.Accepts(approve))
+	stops(s, fl, "r", "", workflow.StatusWaiting)
+	shown := s.view("r")
+	if err := only(s.store.Deliver(context.Background(), "r", journal.Record{
+		ID: "approve", Output: []byte(`"yes"`), At: s.clock.Now().Add(-time.Minute),
+		DeliveryID: journal.AnswerID(shown.Instance, shown.Attempt, "ok#0"),
+	})); err != nil {
+		s.Fatal(err)
+	}
+	s.equal("output", done(s, fl, "r", ""), "yes")
 }
 
 func answerAfterAReset(s *suite) {
