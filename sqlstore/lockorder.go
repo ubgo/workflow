@@ -299,7 +299,7 @@ func (x *sqlTx) lockChildren(runs []backend.NewRun) error {
 	if !x.s.pg() {
 		return nil
 	}
-	var hashes, kids []string
+	var hashes, kids []string // also one that a dead operator holds: byKey writes it
 	for _, nr := range runs {
 		if nr.Parent != nil && nr.Key != "" {
 			hashes = append(hashes, hashKey(nr.Flow, nr.Key))

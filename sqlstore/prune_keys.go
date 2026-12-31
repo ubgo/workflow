@@ -128,9 +128,13 @@ func (x *sqlTx) forgetKeptKeys(before time.Time, n int) (int, error) {
 // pruned: when that run is the latest of its key, the older ones lose the key too.
 // The run itself keeps it, since it may have to stay after all. free is false, and
 // nothing is changed, when another write holds one of them; forgot says that they
-// have lost it.
+// have lost it. A run that a dead operator held for a reset is one like the others.
 func (x *sqlTx) forgetKey(id, ref string) (free, forgot bool, err error) {
-	latest, err := x.strings("SELECT id FROM {runs} WHERE key_hash = ?", ref)
+	now, err := x.now()
+	if err != nil {
+		return false, false, err
+	}
+	latest, err := x.strings("SELECT id FROM {runs} WHERE key_hash = ? AND NOT "+endedHoldSQL, ref, nanos(now))
 	if err == nil && len(latest) == 0 {
 		q := `SELECT id
 			FROM {runs}
@@ -142,12 +146,12 @@ func (x *sqlTx) forgetKey(id, ref string) (free, forgot bool, err error) {
 	if err != nil || len(latest) == 0 || latest[0] != id { // none: the latest went before, and took the key's side with it
 		return err == nil, false, err
 	}
-	olds, free, err := x.lockNoWait(tblRuns, "id", "key_ref = ? AND key_hash IS NULL AND id <> ?", ref, id)
+	olds, free, err := x.lockNoWait(tblRuns, "id", "key_ref = ? AND (key_hash IS NULL OR "+endedHoldSQL+") AND id <> ?", ref, nanos(now), id)
 	if err != nil || !free {
 		return false, false, err
 	}
 	err = inChunks(olds, func(in string, args []any) error { // these alone: a later run of the key keeps its side
-		_, err := x.exec("UPDATE {runs} SET key_ref = NULL WHERE id IN ("+in+")", args...)
+		_, err := x.exec("UPDATE {runs} SET key_ref = NULL, key_hash = NULL WHERE id IN ("+in+")", args...)
 		return err
 	})
 	return err == nil, err == nil, err

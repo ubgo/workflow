@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
@@ -120,18 +121,44 @@ func (b *Backend) AcquireForOperator(ctx context.Context, run workflow.RunID) (j
 }
 
 // keyFree refuses a done run whose key another run holds now: a reset
-// would make two runs of one key.
+// would make two runs of one key. A hold whose operator died is ended first, as a start
+// of the key does (byKey), and saved at once: the unique key_hash is free then.
 func (b *Backend) keyFree(x *sqlTx, st *journal.RunState) error {
-	var id string
-	err := x.queryRow("SELECT id FROM {runs} WHERE key_hash = ? AND id <> ?", hashKey(st.Flow, st.Key), string(st.Run)).Scan(&id)
+	var (
+		id     string
+		pruned bool
+	)
+	err := x.queryRow("SELECT id, pruned = 1 FROM {runs} WHERE key_hash = ? AND id <> ?", hashKey(st.Flow, st.Key), string(st.Run)).Scan(&id, &pruned)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return nil
 	case err != nil:
 		return err
 	}
-	return fmt.Errorf("%w: run %s holds key %q now", journal.ErrExists, id, st.Key)
+	taken := fmt.Errorf("%w: run %s holds key %q now", journal.ErrExists, id, st.Key)
+	if pruned {
+		return taken
+	}
+	other, err := x.Run(workflow.RunID(id))
+	if err != nil {
+		return err
+	}
+	if other == nil {
+		return taken // pruned since: the next call sees how it stands
+	}
+	if free, err := b.endOperatorHold(x, other); err != nil {
+		return err
+	} else if !free {
+		return taken
+	}
+	return x.saveFrom(slices.Index(x.order, other.Run))
 }
+
+// endedHoldSQL is the condition that a row has its key only because an operator held the
+// done run, and that this lease is over: the key is free. Its argument is the time now.
+// Every read of key_hash that is not followed by endOperatorHold has to leave out such
+// a row.
+const endedHoldSQL = "(status = '" + string(journal.RunDone) + "' AND pruned = 0 AND keep_key = 0 AND library = 0 AND lease_until <= ?)"
 
 // endOperatorHold frees the key of a done run whose operator lease has
 // ended. An operator holds a done run's key only while it may still reset the

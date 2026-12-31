@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -18,6 +19,8 @@ var operatorCases = []testCase{
 	{"operator/held-run-is-not-claimed", operatorNotClaimed},
 	{"operator/give-back-leaves-the-run-as-it-was", operatorGiveBack},
 	{"operator/older-run-of-a-free-key", operatorOlder},
+	{"operator/a-dead-ones-key-is-free-for-another-run", operatorDeadKey},
+	{"operator/a-dead-ones-run-goes-alone", operatorDeadPruned},
 }
 
 // pastOperatorLease is longer than the lease of an operator, which is five
@@ -206,6 +209,57 @@ func operatorGiveBack(t *testing.T, h Harness) {
 	id := f.createRun("gb")
 	f.noErr("give back", errOf(f.be.Settle(f.ctx, f.operatorLease(id), journal.Settlement{Run: id, Abandon: true})))
 	f.claimOne("gb", id)
+}
+
+// deadOperator makes two done runs of one key, a minute apart, and lets an operator take
+// the older one and never come back. between is a time after the end of the first.
+func (f *fixture) deadOperator(flow string) (older, later workflow.RunID, between time.Time) {
+	f.t.Helper()
+	older = f.create(newRun(flow, "order-1"))[0]
+	f.done(f.claimOne(flow, older))
+	f.wait(30 * time.Second)
+	between = f.now()
+	f.wait(30 * time.Second)
+	later = f.create(newRun(flow, "order-1"))[0]
+	f.done(f.claimOne(flow, later))
+	f.operatorLease(older)
+	_, err := f.be.AcquireForOperator(f.ctx, later)
+	f.wantErr("acquire of the later run while an operator holds the older one", err, journal.ErrExists)
+	f.wait(pastOperatorLease)
+	return older, later, between
+}
+
+// operatorDeadKey: an operator died while it held a done run. After its lease another
+// run of the key can be taken and reset, and is the one the key names.
+func operatorDeadKey(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	older, later, _ := f.deadOperator("od")
+	f.noErr("reset of the later run", errOf(f.be.Reset(f.ctx, later, f.operatorLease(later), journal.ResetRequest{From: journal.FromBody})))
+	if r, err := f.be.Get(f.ctx, workflow.RunRef{Flow: "od", Key: "order-1"}); err != nil || r.ID != later {
+		t.Fatalf("the key names run %s (%v), want the reset run %s", r.ID, err, later)
+	}
+	_, err := f.be.AcquireForOperator(f.ctx, older)
+	f.wantErr("acquire of the older run, whose key the reset run holds", err, journal.ErrExists)
+	f.claimOne("od", later)
+}
+
+// operatorDeadPruned: the run that a dead operator held is the older one of its key. A
+// prune that takes it alone leaves the key with the later run.
+func operatorDeadPruned(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	older, later, between := f.deadOperator("op")
+	n, err := f.pruner().Prune(f.ctx, backend.PruneRequest{Before: between, N: 10})
+	if err != nil || n != 1 {
+		t.Fatalf("the prune took %d runs, %v; want the older one", n, err)
+	}
+	f.wantGone("the older run", workflow.RunRef{ID: older})
+	if r, err := f.be.Get(f.ctx, workflow.RunRef{Flow: "op", Key: "order-1"}); err != nil || r.ID != later {
+		t.Fatalf("the key names run %q (%v), want the later one %s, which is there", r.ID, err, later)
+	}
+	if n := f.prune(10); n != 1 {
+		t.Fatalf("the second prune took %d runs, want the later one", n)
+	}
+	f.wantGone("the key", workflow.RunRef{Flow: "op", Key: "order-1"})
 }
 
 // operatorOlder: a done run may be taken for a reset when a later run of its

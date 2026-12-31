@@ -88,6 +88,35 @@ var operatorFaults = []fault{
 			return b.Create(ctx, runs...)
 		}}
 	}},
+	{"a dead operator keeps the key from other runs", []string{"operator/a-dead-ones-key-is-free-for-another-run"}, func(b *memory.Backend) on {
+		held := map[string]workflow.RunID{}
+		return on{acquire: func(ctx context.Context, id workflow.RunID) (journal.Lease, error) {
+			r, _ := b.Get(ctx, workflow.RunRef{ID: id})
+			if by := held[r.Key]; r.Key != "" && by != "" && by != id {
+				return journal.Lease{}, journal.ErrExists
+			}
+			held[r.Key] = id
+			return b.AcquireForOperator(ctx, id)
+		}}
+	}},
+	{"the key goes with the run a dead operator held", []string{"operator/a-dead-ones-run-goes-alone"}, func(b *memory.Backend) on {
+		held := map[string]workflow.RunID{}
+		return on{
+			acquire: func(ctx context.Context, id workflow.RunID) (journal.Lease, error) {
+				if r, err := b.Get(ctx, workflow.RunRef{ID: id}); err == nil && held[r.Key] == "" {
+					held[r.Key] = id
+				}
+				return b.AcquireForOperator(ctx, id)
+			},
+			row: func(r *backend.RunRow) { // no Get by the key finds it any more
+				if id := held[r.Key]; r.Key != "" && id != "" {
+					if _, err := b.Get(context.Background(), workflow.RunRef{ID: id}); err != nil {
+						r.ID = id
+					}
+				}
+			},
+		}
+	}},
 	{"a late operator still writes", []string{"operator/late-writes-are-refused", "reset/ends-the-lease-it-ran-under"}, lateOperator},
 	{"the end of an operator's lease makes the run due", []string{"operator/held-run-is-not-claimed"}, func(b *memory.Backend) on {
 		h := holds{}

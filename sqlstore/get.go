@@ -51,7 +51,7 @@ func (b *Backend) get(ctx context.Context, q rowReader, ref workflow.RunRef) (ba
 			if now, err = s.timeOn(ctx, q); err != nil {
 				return backend.RunRow{}, err
 			}
-			r, err = one("lease_until > ? AND key_hash = ?", nanos(now), h)
+			r, err = one("key_hash = ? AND NOT "+endedHoldSQL, h, nanos(now))
 		}
 		if errors.Is(err, sql.ErrNoRows) {
 			r, err = one("key_ref = ? ORDER BY created_at DESC, id DESC LIMIT 1", h)
