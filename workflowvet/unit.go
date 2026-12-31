@@ -181,6 +181,15 @@ func (u *unit) takesCtx(ft *ast.FuncType) bool {
 	return false
 }
 
+// eachCall calls fn for each call under n. It goes into a call only when fn
+// says so.
+func eachCall(n ast.Node, fn func(*ast.CallExpr) bool) {
+	ast.Inspect(n, func(n ast.Node) bool {
+		c, ok := n.(*ast.CallExpr)
+		return !ok || fn(c)
+	})
+}
+
 // flowFuncs calls fn for every function that is flow code and not inside
 // another one.
 func (u *unit) flowFuncs(fn func(node ast.Node, body *ast.BlockStmt)) {

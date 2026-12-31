@@ -81,48 +81,62 @@ func (u *unit) unbounded(l *ast.CompositeLit) {
 // JobRetry gets, or the one value of a variable they get that nothing changes.
 // Any other literal may be finished elsewhere.
 func (u *unit) policies() []*ast.CompositeLit {
-	var out []*ast.CompositeLit
-	used, value, changed := map[types.Object]bool{}, map[types.Object]*ast.CompositeLit{}, map[types.Object]bool{}
-	literal := func(e ast.Expr) *ast.CompositeLit {
-		l, _ := astutil.Unparen(e).(*ast.CompositeLit)
-		if l == nil || !isPolicy(u.info.TypeOf(l)) {
-			return nil
+	out, used := u.policyArgs()
+	for obj, l := range u.policyVars() {
+		if used[obj] {
+			out = append(out, l)
 		}
-		return l
 	}
+	return out
+}
+
+// policyArgs are the policies that Retry and JobRetry get as a literal, and the
+// variables they get.
+func (u *unit) policyArgs() (literals []*ast.CompositeLit, vars map[types.Object]bool) {
+	vars = map[types.Object]bool{}
+	for _, f := range u.files {
+		eachCall(f, func(c *ast.CallExpr) bool {
+			if k := u.callee(c); (k != "Retry" && k != "JobRetry") || len(c.Args) != 1 {
+				return true
+			}
+			if l := u.policyLiteral(c.Args[0]); l != nil {
+				literals = append(literals, l)
+			} else if id, ok := astutil.Unparen(c.Args[0]).(*ast.Ident); ok {
+				vars[u.info.ObjectOf(id)] = true
+			}
+			return true
+		})
+	}
+	return literals, vars
+}
+
+// policyVars are the variables declared with a policy that nothing changes
+// later, each with its literal.
+func (u *unit) policyVars() map[types.Object]*ast.CompositeLit {
+	value := map[types.Object]*ast.CompositeLit{}
+	var changed []types.Object
 	change := func(e ast.Expr) {
 		if id := rootIdent(e); id != nil {
-			changed[u.info.ObjectOf(id)] = true
+			changed = append(changed, u.info.ObjectOf(id))
 		}
 	}
 	for _, f := range u.files {
 		ast.Inspect(f, func(n ast.Node) bool {
 			switch n := n.(type) {
-			case *ast.CallExpr:
-				if k := u.callee(n); (k != "Retry" && k != "JobRetry") || len(n.Args) != 1 {
-					break
-				}
-				if l := literal(n.Args[0]); l != nil {
-					out = append(out, l)
-				} else if id, ok := astutil.Unparen(n.Args[0]).(*ast.Ident); ok {
-					used[u.info.ObjectOf(id)] = true
-				}
 			case *ast.ValueSpec:
 				for i, v := range n.Values {
-					if l := literal(v); l != nil && len(n.Names) == len(n.Values) {
+					if l := u.policyLiteral(v); l != nil && len(n.Names) == len(n.Values) {
 						value[u.info.ObjectOf(n.Names[i])] = l
 					}
 				}
 			case *ast.AssignStmt:
 				for i, l := range n.Lhs {
 					id, _ := l.(*ast.Ident)
-					if id != nil && u.info.Defs[id] != nil && len(n.Lhs) == len(n.Rhs) {
-						if v := literal(n.Rhs[i]); v != nil {
-							value[u.info.Defs[id]] = v
-						}
-						continue
+					if id == nil || u.info.Defs[id] == nil || len(n.Lhs) != len(n.Rhs) {
+						change(l)
+					} else if v := u.policyLiteral(n.Rhs[i]); v != nil {
+						value[u.info.Defs[id]] = v
 					}
-					change(l)
 				}
 			case *ast.IncDecStmt:
 				change(n.X)
@@ -134,12 +148,19 @@ func (u *unit) policies() []*ast.CompositeLit {
 			return true
 		})
 	}
-	for obj, l := range value {
-		if used[obj] && !changed[obj] {
-			out = append(out, l)
-		}
+	for _, obj := range changed {
+		delete(value, obj)
 	}
-	return out
+	return value
+}
+
+// policyLiteral is the expression when it is a RetryPolicy written out, or nil.
+func (u *unit) policyLiteral(e ast.Expr) *ast.CompositeLit {
+	l, _ := astutil.Unparen(e).(*ast.CompositeLit)
+	if l == nil || !isPolicy(u.info.TypeOf(l)) {
+		return nil
+	}
+	return l
 }
 
 // retriable reports whether a body makes a Do or a Run, or hands its Ctx to
