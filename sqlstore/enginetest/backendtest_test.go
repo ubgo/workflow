@@ -77,4 +77,3 @@ func TestInvariants(t *testing.T) {
 		}})
 	})
 }
-
