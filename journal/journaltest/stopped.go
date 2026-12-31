@@ -450,21 +450,22 @@ func noTimeoutRunsWhileChanged(s *suite, code string) {
 }
 
 // timeWhileChanged is one way to have a time of ten hours saved while the run stands
-// changed for days. stops says that this time does not count, and says what the flow
-// comes to when it is over.
+// changed for days. stops says that this time does not count, says what the flow comes
+// to when it is over, and stays that RunInline does not park for it, so its process ends.
 type timeWhileChanged struct {
 	name  string
 	stops bool
 	says  string
+	stays bool
 	body  func(s *suite, ctx workflow.Ctx, kid workflow.Flow[string, string]) (string, error)
 }
 
 // timesWhileChanged is every time that a call saves.
 var timesWhileChanged = []timeWhileChanged{
-	{"a Call", true, "gave up", func(_ *suite, ctx workflow.Ctx, kid workflow.Flow[string, string]) (string, error) {
+	{"a Call", true, "gave up", false, func(_ *suite, ctx workflow.Ctx, kid workflow.Flow[string, string]) (string, error) {
 		return workflow.Call(ctx, "c", kid, "x", workflow.Timeout(10*time.Hour))
 	}},
-	{"a Wait for a group", true, "gave up", func(_ *suite, ctx workflow.Ctx, kid workflow.Flow[string, string]) (string, error) {
+	{"a Wait for a group", true, "gave up", false, func(_ *suite, ctx workflow.Ctx, kid workflow.Flow[string, string]) (string, error) {
 		g, err := workflow.Spawn(ctx, "s", kid, []string{"x"})
 		if err != nil {
 			return "", err
@@ -472,7 +473,7 @@ var timesWhileChanged = []timeWhileChanged{
 		_, err = workflow.Wait(ctx, "all", g.Done(), workflow.Timeout(10*time.Hour))
 		return "", err
 	}},
-	{"a Wait for each child", true, "gave up", func(_ *suite, ctx workflow.Ctx, kid workflow.Flow[string, string]) (string, error) {
+	{"a Wait for each child", true, "gave up", false, func(_ *suite, ctx workflow.Ctx, kid workflow.Flow[string, string]) (string, error) {
 		g, err := workflow.Spawn(ctx, "s", kid, []string{"x"}, workflow.ReportEach())
 		if err != nil {
 			return "", err
@@ -480,7 +481,7 @@ var timesWhileChanged = []timeWhileChanged{
 		_, err = workflow.Wait(ctx, "one", g.Ended(), workflow.Timeout(10*time.Hour))
 		return "", err
 	}},
-	{"a Select for a group or a signal", true, "gave up", func(_ *suite, ctx workflow.Ctx, kid workflow.Flow[string, string]) (string, error) {
+	{"a Select for a group or a signal", true, "gave up", false, func(_ *suite, ctx workflow.Ctx, kid workflow.Flow[string, string]) (string, error) {
 		g, err := workflow.Spawn(ctx, "s", kid, []string{"x"})
 		if err != nil {
 			return "", err
@@ -490,18 +491,18 @@ var timesWhileChanged = []timeWhileChanged{
 			workflow.On(g.Done(), func(workflow.Ctx, workflow.GroupResult[string]) (string, error) { return "ended", nil }),
 			workflow.OnTimeout(10*time.Hour, func(workflow.Ctx) (string, error) { return "", workflow.ErrTimeout }))
 	}},
-	{"a Wait for a signal", false, "gave up", func(_ *suite, ctx workflow.Ctx, _ workflow.Flow[string, string]) (string, error) {
+	{"a Wait for a signal", false, "gave up", false, func(_ *suite, ctx workflow.Ctx, _ workflow.Flow[string, string]) (string, error) {
 		return workflow.Wait(ctx, "ok", approve, workflow.Timeout(10*time.Hour))
 	}},
-	{"a Select for a signal", false, "gave up", func(_ *suite, ctx workflow.Ctx, _ workflow.Flow[string, string]) (string, error) {
+	{"a Select for a signal", false, "gave up", false, func(_ *suite, ctx workflow.Ctx, _ workflow.Flow[string, string]) (string, error) {
 		return workflow.Select(ctx, "first",
 			workflow.On(approve, func(workflow.Ctx, string) (string, error) { return "approved", nil }),
 			workflow.OnTimeout(10*time.Hour, func(workflow.Ctx) (string, error) { return "", workflow.ErrTimeout }))
 	}},
-	{"a Sleep", false, "awake", func(_ *suite, ctx workflow.Ctx, _ workflow.Flow[string, string]) (string, error) {
+	{"a Sleep", false, "awake", false, func(_ *suite, ctx workflow.Ctx, _ workflow.Flow[string, string]) (string, error) {
 		return "awake", workflow.Sleep(ctx, "nap", 10*time.Hour)
 	}},
-	{"the pause before a retry", false, "tried again", func(s *suite, ctx workflow.Ctx, _ workflow.Flow[string, string]) (string, error) {
+	{"the pause before a retry", false, "tried again", true, func(s *suite, ctx workflow.Ctx, _ workflow.Flow[string, string]) (string, error) {
 		return workflow.Run(ctx, "try", func(context.Context) (string, error) {
 			if s.clock.Now().Before(epoch.Add(10 * time.Hour)) {
 				return "", errBoom
@@ -529,7 +530,14 @@ func (c timeWhileChanged) play(s *suite) {
 	}
 	waits := func(when string) {
 		s.Helper()
-		if out, err := inline(s, parent("b"), "p", "x", s.still()); !errors.Is(err, workflow.ErrWaiting) {
+		ctx, stop := context.WithCancel(context.Background())
+		defer stop()
+		out, err := inlineUntil(ctx, s, parent("b"), "p", "x", s.stillAnd(func() {
+			if c.stays {
+				stop()
+			}
+		}))
+		if !errors.Is(err, workflow.ErrWaiting) && (!c.stays || !errors.Is(err, context.Canceled)) {
 			s.Fatalf("%s it does not wait, but came to %q, %v", when, out, err)
 		}
 	}

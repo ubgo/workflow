@@ -179,8 +179,9 @@ func TestDamageIsNamed(t *testing.T) {
 // A run that a newer release saved is named, and not written.
 func TestARunOfANewerReleaseStaysAsItIs(t *testing.T) {
 	dir := t.TempDir()
-	b := must[journal.Begun](t)(Dir(dir).Begin(ctx, begin("r")))
-	if _, err := Dir(dir).Settle(ctx, b.Lease, journal.Settlement{Run: "r", Status: journal.RunFailed}); err != nil {
+	first := Dir(dir)
+	b := must[journal.Begun](t)(first.Begin(ctx, begin("r")))
+	if _, err := first.Settle(ctx, b.Lease, journal.Settlement{Run: "r", Status: journal.RunFailed}); err != nil {
 		t.Fatal(err)
 	}
 	file := filepath.Join(dir, "r", indexFile)
