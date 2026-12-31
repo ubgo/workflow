@@ -467,7 +467,7 @@ func TestManyDamagedRunsHideNoOther(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newDeadRig(t, e)
 		top := r.running(nil)
-		const good = workflow.RunID("r_last") // SQLite finds it after the others, by its id
+		const good = workflow.RunID("r_last") // SQLite finds it after the others, by its id; Postgres in any order
 		kids := r.spawn(top, "m#0", 251, func(k *backend.NewRun) {
 			if k.Parent.Index == 250 {
 				k.ID, k.Flow = good, "mid"
@@ -476,17 +476,13 @@ func TestManyDamagedRunsHideNoOther(t *testing.T) {
 		c := r.claim(1, "mid")[0]
 		below := r.spawn(c, "m#0", 1, nil)[0]
 		r.settle(c, journal.Settlement{Status: journal.RunWaiting})
-		update := func(set string, args ...any) {
-			t.Helper()
-			if _, err := r.s.DB().ExecContext(r.ctx, "UPDATE "+e.Table(r.loc, "runs")+" SET "+set, args...); err != nil {
+		for _, id := range kids[:250] {
+			q := "UPDATE " + e.Table(r.loc, "runs") + " SET parent = " + ph(e, 1) + " WHERE id = " + ph(e, 2)
+			if _, err := r.s.DB().ExecContext(r.ctx, q, string(id), string(r.create("plan"))); err != nil {
 				t.Fatal(err)
 			}
-		}
-		for _, id := range kids[:250] {
-			update("parent = "+ph(e, 1)+" WHERE id = "+ph(e, 2), string(id), string(r.create("plan")))
 			r.spoil(id)
 		}
-		update("state = state WHERE id = "+ph(e, 1), string(good)) // and Postgres, as it was written last
 		r.die(top.Row.ID)
 		for range 3 {
 			r.other(0)
