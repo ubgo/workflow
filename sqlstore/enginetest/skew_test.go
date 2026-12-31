@@ -48,6 +48,7 @@ type watched struct {
 	leaseEnd map[journal.RunID]time.Time   // the lease end of the last claim
 	noRenew  atomic.Bool
 	renewed  renewals
+	told     *bell // of each claim that took a run, and each good renewal
 }
 
 // renewals are a worker's good renewals so far, on the process's monotonic clock.
@@ -69,6 +70,7 @@ func (b *watched) Claim(ctx context.Context, req backend.ClaimRequest) ([]backen
 	}
 	back := time.Now()
 	now, nerr := b.Backend.Now(ctx)
+	defer b.told.ring()
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.renewed.sent, b.renewed.taken = sent, back
@@ -87,6 +89,7 @@ func (b *watched) Renew(ctx context.Context, run journal.RunID, l journal.Lease,
 	}
 	sent := time.Now()
 	cancel, err := b.Backend.Renew(ctx, run, l, d)
+	defer b.told.ring()
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if err == nil {
@@ -119,7 +122,7 @@ func newSkewWorker(t *testing.T, e enginetest.Engine, loc string, off time.Durat
 
 // newClockWorker is a worker on a store whose claims and renewals are recorded.
 func newClockWorker(t *testing.T, s *sqlstore.Store, flows []workflow.Definition, opts ...engine.Option) *skewWorker {
-	be := &watched{Backend: s.Backend(), claims: map[journal.RunID][]time.Time{}, leaseEnd: map[journal.RunID]time.Time{}}
+	be := &watched{Backend: s.Backend(), claims: map[journal.RunID][]time.Time{}, leaseEnd: map[journal.RunID]time.Time{}, told: &bell{}}
 	eng := engine.New(be, append([]engine.Option{engine.Poll(20 * time.Millisecond)}, opts...)...)
 	w := eng.Worker()
 	if err := w.Register(flows...); err != nil {

@@ -26,9 +26,11 @@ const (
 	linkLease = 15 * time.Second
 	// slowLease leaves room for a margin of twice a slow round trip.
 	slowLease = 24 * time.Second
-	// linkDelay on each packet of a renewal makes twice its round trip more
+	// slowTrip is how long a slow renewal is held on its way: twice that is more
 	// than five seconds, and less than a third of slowLease.
-	linkDelay = 550 * time.Millisecond
+	slowTrip = 2750 * time.Millisecond
+	// renewStatement is in the statement of a renewal alone.
+	renewStatement = "RETURNING cancel_asked, flow, holder"
 	// fenceSlack is how late a loaded machine may see the fence. It is less
 	// than the time between any two margins the cases tell apart.
 	fenceSlack = 1200 * time.Millisecond
@@ -48,7 +50,7 @@ func TestLostLink(t *testing.T) {
 	}
 	t.Run("cut", func(t *testing.T) { t.Parallel(); lostLink(t, dsn, linkLease, linkCut, 0) })
 	t.Run("silent", func(t *testing.T) { t.Parallel(); lostLink(t, dsn, linkLease, linkSilent, 0) })
-	t.Run("cut after a slow renewal", func(t *testing.T) { t.Parallel(); lostLink(t, dsn, slowLease, linkCut, linkDelay) })
+	t.Run("cut after a slow renewal", func(t *testing.T) { t.Parallel(); lostLink(t, dsn, slowLease, linkCut, slowTrip) })
 }
 
 // linkFlow is a run of three calls; the second is where A is when its link
@@ -59,6 +61,7 @@ type linkFlow struct {
 
 	mu     sync.Mutex
 	fenced time.Time // when A's action saw its ctx end
+	told   *bell     // of that
 }
 
 func (f *linkFlow) def() workflow.Flow[string, string] {
@@ -74,6 +77,7 @@ func (f *linkFlow) def() workflow.Flow[string, string] {
 					f.mu.Lock()
 					f.fenced = time.Now()
 					f.mu.Unlock()
+					f.told.ring()
 					return "", ctx.Err()
 				case <-time.After(3 * slowLease):
 					return "", errors.New("the holder was never fenced")
@@ -96,7 +100,26 @@ func (f *linkFlow) fencedAt() time.Time {
 	return f.fenced
 }
 
-func lostLink(t *testing.T, dsn string, lease time.Duration, how linkState, delay time.Duration) {
+// slowRenewal holds the next renewal on link. The answer waits for it, and lets it
+// go on once trip is over by the database's clock. No trip holds nothing.
+func slowRenewal(t *testing.T, ctx context.Context, link *proxy, direct enginetest.Engine, trip time.Duration) (slowed func()) {
+	if trip == 0 {
+		return func() {}
+	}
+	leases := newShortLeases(t, direct) // before the renewal waits: this takes its own time
+	onItsWay, goOn := link.stopAt(renewStatement)
+	t.Cleanup(goOn)
+	return func() {
+		t.Helper()
+		arrives(t, ctx, onItsWay, "a renewal to be on its way")
+		if err := leases.takenOver(ctx, trip); err != nil {
+			t.Fatal(err)
+		}
+		goOn()
+	}
+}
+
+func lostLink(t *testing.T, dsn string, lease time.Duration, how linkState, trip time.Duration) {
 	ctx, cancel := context.WithTimeout(context.Background(), 70*time.Second)
 	defer cancel()
 	direct := enginetest.Postgres(dsn)
@@ -107,10 +130,11 @@ func lostLink(t *testing.T, dsn string, lease time.Duration, how linkState, dela
 			link.set(linkCut)
 		}
 	}()
-	f := &linkFlow{holding: make(chan struct{})}
+	f := &linkFlow{holding: make(chan struct{}), told: &bell{}}
 	fl := f.def()
 	b := newClockWorker(t, direct.Open(t, loc), []workflow.Definition{fl}, engine.Lease(lease), engine.Node("b"))
 	a := newClockWorker(t, through.Open(t, loc), []workflow.Definition{fl}, engine.Lease(lease), engine.Node("a"), engine.Log(nil)) // its log is a line for every poll with no link
+	a.be.told, b.be.told = f.told, f.told
 	a.start(t, ctx)
 	h, err := fl.Start(ctx, b.eng, "x")
 	if err != nil {
@@ -118,19 +142,19 @@ func lostLink(t *testing.T, dsn string, lease time.Duration, how linkState, dela
 	}
 	run := h.Ref().ID
 	<-f.holding
-	link.slow(delay)
+	slowed := slowRenewal(t, ctx, link, direct, trip)
 	bctx, stopB := context.WithCancel(ctx)
 	defer stopB()
 	b.start(t, bctx)
 	if how == linkInside {
-		link.swallowInside("RETURNING cancel_asked, flow, holder", "commit") // Renew's statement
-		until(t, ctx, "the first renewal to be cut off", func() bool { return link.now() == linkSilent })
+		link.swallowInside(renewStatement, "commit")
+		link.told.until(t, ctx, "the first renewal to be cut off", func() bool { return link.now() == linkSilent })
 	} else {
-		until(t, ctx, "a renewal of A", func() bool { return a.be.renewals().good > 0 })
+		slowed()
+		f.told.until(t, ctx, "a renewal of A", func() bool { return a.be.renewals().good > 0 })
 		link.set(how)
 	}
-	link.slow(0)
-	until(t, ctx, "A to stop its pass", func() bool { return !f.fencedAt().IsZero() || b.be.took() })
+	f.told.until(t, ctx, "A to stop its pass", func() bool { return !f.fencedAt().IsZero() || b.be.took() })
 	fenced := f.fencedAt()
 	if fenced.IsZero() {
 		t.Fatal("B took the run while A's pass was still going on")
@@ -144,7 +168,7 @@ func lostLink(t *testing.T, dsn string, lease time.Duration, how linkState, dela
 	// A's stop: the lease less the margin after its last good renewal was sent.
 	r := a.be.renewals()
 	margin := max(2*r.slowest, 5*time.Second)
-	if delay > 0 && margin == 5*time.Second || margin > lease/3 {
+	if trip > 0 && margin == 5*time.Second || margin > lease/3 {
 		t.Fatalf("the slowest renewal took %s: the case does not show its margin", r.slowest)
 	}
 	if got, want := fenced.Sub(r.sent), lease-margin; got < want-20*time.Millisecond || got > want+fenceSlack {

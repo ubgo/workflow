@@ -7,7 +7,6 @@ import (
 	"net"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -22,8 +21,11 @@ type proxy struct {
 	network, addr  string // the real database
 	mu             sync.Mutex
 	state          linkState
-	delay          time.Duration // what each packet to the database waits
 	inside, before string        // swallowInside: when to go silent
+	told           bell          // of a new state
+	stop           string        // stopAt: the packet with this text waits
+	stopped        chan struct{} // closed when it does
+	goOn           chan struct{} // until this is closed
 	conns          map[net.Conn]bool
 	ended          bool
 	wg             sync.WaitGroup
@@ -149,20 +151,27 @@ func (p *proxy) copy(to, from net.Conn, lost *silence, up bool) {
 	}
 }
 
-// watch delays a packet to the database, and makes the link silent at the
-// packet swallowInside names.
+// watch holds the packet to the database that stopAt names, and makes the link
+// silent at the one swallowInside names.
 func (p *proxy) watch(b []byte, seen bool, lost *silence) bool {
 	p.mu.Lock()
-	d := p.delay
+	var wait chan struct{}
+	if p.stop != "" && bytes.Contains(b, []byte(p.stop)) {
+		p.stop, wait = "", p.goOn
+		close(p.stopped)
+	}
 	if p.inside != "" {
 		if seen && bytes.Contains(b, []byte(p.before)) {
 			p.state, p.inside = linkSilent, ""
+			p.told.ring()
 			lost.set()
 		}
 		seen = seen || bytes.Contains(b, []byte(p.inside))
 	}
 	p.mu.Unlock()
-	time.Sleep(d)
+	if wait != nil {
+		<-wait
+	}
 	return seen
 }
 
@@ -191,11 +200,14 @@ func (p *proxy) set(s linkState) {
 	}
 }
 
-// slow makes every packet to the database wait d.
-func (p *proxy) slow(d time.Duration) {
+// stopAt holds the next packet to the database with text in it, and what follows
+// it on its connection, until goOn is called; stopped is closed when it came.
+func (p *proxy) stopAt(text string) (stopped <-chan struct{}, goOn func()) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.delay = d
+	free := make(chan struct{})
+	p.stop, p.stopped, p.goOn = text, make(chan struct{}), free
+	return p.stopped, sync.OnceFunc(func() { close(free) })
 }
 
 // swallowInside makes the link silent in the middle of a transaction: on the
@@ -217,7 +229,7 @@ func (p *proxy) closeAll() {
 // the server.
 func (p *proxy) end() {
 	p.mu.Lock()
-	p.ended, p.delay = true, 0
+	p.ended = true
 	p.closeAll()
 	p.mu.Unlock()
 	if err := p.ln.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
