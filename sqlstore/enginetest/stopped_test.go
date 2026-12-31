@@ -2,6 +2,8 @@ package enginetest_test
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -17,10 +19,11 @@ import (
 )
 
 // frozen is the real clock of a process that stops dead (a suspended machine, a
-// SIGSTOP, a lost network) the next time it is read once armed: the store reads
-// it inside a transaction, after it took its row locks.
+// SIGSTOP, a lost network) once armed, at the first reading that comes when holds
+// says yes: in the middle of a write that has its row, and not before it.
 type frozen struct {
 	clock.Real
+	holds func() bool
 	armed atomic.Bool
 	hit   chan struct{}
 	thaw  chan struct{}
@@ -28,8 +31,36 @@ type frozen struct {
 
 func newFrozen() *frozen { return &frozen{hit: make(chan struct{}), thaw: make(chan struct{})} }
 
+// arm makes the clock stop inside the next write that holds the row of the table
+// whose column has the value, which db sees from outside.
+func (f *frozen) arm(t *testing.T, ctx context.Context, db *sql.DB, table, column, value string) {
+	f.holds = func() bool {
+		var one int
+		err := db.QueryRowContext(ctx, "SELECT 1 FROM "+table+" WHERE "+column+" = $1 FOR UPDATE SKIP LOCKED", value).Scan(&one)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			t.Error(err)
+		}
+		return errors.Is(err, sql.ErrNoRows)
+	}
+	if f.holds() {
+		t.Fatalf("no free row of %s has the %s %s", table, column, value)
+	}
+	f.armed.Store(true)
+}
+
+// stopped waits until a write stopped with its row; over is when that write ended
+// without it.
+func (f *frozen) stopped(t *testing.T, over <-chan error) {
+	t.Helper()
+	select {
+	case <-f.hit:
+	case err := <-over:
+		t.Fatalf("the write never read the clock with its row locked, and ended: %v", err)
+	}
+}
+
 func (f *frozen) Now() time.Time {
-	if f.armed.CompareAndSwap(true, false) {
+	if f.armed.Load() && f.holds() && f.armed.CompareAndSwap(true, false) {
 		close(f.hit)
 		<-f.thaw
 	}
@@ -45,7 +76,8 @@ func TestAFrozenWriteLosesItsRun(t *testing.T) {
 	defer cancel()
 	loc := e.Loc(t)
 	clk := newFrozen()
-	a, b := e.Open(t, loc, sqlstore.WithClock(clk)).Backend(), e.Open(t, loc, sqlstore.WithClock(clock.Real{})).Backend()
+	other := e.Open(t, loc, sqlstore.WithClock(clock.Real{}))
+	a, b := e.Open(t, loc, sqlstore.WithClock(clk)).Backend(), other.Backend()
 	if _, err := a.Create(ctx, planRun()); err != nil {
 		t.Fatal(err)
 	}
@@ -53,13 +85,13 @@ func TestAFrozenWriteLosesItsRun(t *testing.T) {
 	if err != nil || len(cs) != 1 {
 		t.Fatal(len(cs), err)
 	}
-	clk.armed.Store(true)
+	clk.arm(t, ctx, other.DB(), loc+"runs", "id", string(cs[0].Row.ID))
 	done := make(chan error, 1)
 	go func() {
 		_, err := a.Settle(ctx, cs[0].Lease, journal.Settlement{Run: cs[0].Row.ID, Status: journal.RunWaiting})
 		done <- err
 	}()
-	<-clk.hit
+	clk.stopped(t, done)
 	thaw := sync.OnceFunc(func() { close(clk.thaw) })
 	defer thaw() // also when no claim takes the run
 	soon, stop := context.WithTimeout(ctx, 25*time.Second)
@@ -86,17 +118,18 @@ func TestAFrozenClaimHoldsUpTheFleetForShort(t *testing.T) {
 	defer cancel()
 	loc := e.Loc(t)
 	clk, bclk := newFrozen(), clock.NewFake(time.Now())
-	a, b := e.Open(t, loc, sqlstore.WithClock(clk)).Backend(), e.Open(t, loc, sqlstore.WithClock(bclk)).Backend()
+	other := e.Open(t, loc, sqlstore.WithClock(bclk))
+	a, b := e.Open(t, loc, sqlstore.WithClock(clk)).Backend(), other.Backend()
 	req := frozenClaim("b", 5, 2*time.Second)
 	req.LiveWithin = 2 * time.Second // its record is due every half second
 	req.Flows["zother"] = req.Flows["plan"]
 	if _, _, err := b.Claim(ctx, req); err != nil {
 		t.Fatal(err)
 	}
-	clk.armed.Store(true)
+	clk.arm(t, ctx, other.DB(), loc+"flows", "name", "plan")
 	done := make(chan error, 1)
 	go func() { _, _, err := a.Claim(ctx, frozenClaim("a", 1, time.Second)); done <- err }()
-	<-clk.hit
+	clk.stopped(t, done)
 	bclk.Advance(600 * time.Millisecond)
 	nr := planRun()
 	nr.Flow = "zother"
@@ -115,6 +148,9 @@ func TestAFrozenClaimHoldsUpTheFleetForShort(t *testing.T) {
 	}
 	close(clk.thaw)
 	t.Logf("the frozen claim: %v", <-done)
+	if failed == 0 {
+		t.Error("no claim waited for the frozen one: this shows nothing")
+	}
 	if took == 0 {
 		t.Errorf("25s on, %d claims failed and the run of another flow was not taken", failed)
 	}
@@ -192,29 +228,31 @@ func TestALostCommitGivesNoTokenTwice(t *testing.T) {
 		var acts, stale atomic.Int32
 		began := make(chan string, 4)
 		first := make(chan struct{})
-		flow := workflow.Define("tokens", func(ctx workflow.Ctx, in string) (string, error) {
-			return workflow.Run(ctx, "charge", func(ctx context.Context) (string, error) {
-				n := acts.Add(1)
-				began <- "x"
-				select {
-				case <-ctx.Done():
-					if n == 1 {
-						stale.Add(1) // fenced, as it should be
-						close(first)
+		on := func(node string) workflow.Flow[string, string] { // the flow as the worker of the node has it
+			return workflow.Define("tokens", func(ctx workflow.Ctx, in string) (string, error) {
+				return workflow.Run(ctx, "charge", func(ctx context.Context) (string, error) {
+					n := acts.Add(1)
+					began <- node
+					select {
+					case <-ctx.Done():
+						if n == 1 {
+							stale.Add(1) // fenced, as it should be
+							close(first)
+						}
+						return "", ctx.Err()
+					case <-time.After(time.Duration(n) * 4 * time.Second): // over a lease
 					}
-					return "", ctx.Err()
-				case <-time.After(time.Duration(n) * 4 * time.Second): // over a lease
-				}
-				if n == 1 {
-					defer close(first)
-				}
-				return "by " + string(rune('0'+n)), nil
+					if n == 1 {
+						defer close(first)
+					}
+					return "by " + string(rune('0'+n)), nil
+				})
 			})
-		})
+		}
 		start := func(be backend.Backend, node string) *engine.Engine {
 			eng := engine.New(be, engine.Node(node), engine.Lease(3*time.Second), engine.Poll(50*time.Millisecond), engine.Logger(nil))
 			w := eng.Worker(engine.Slots(1))
-			if err := w.Register(flow); err != nil {
+			if err := w.Register(on(node)); err != nil {
 				t.Fatal(err)
 			}
 			stop := launch(ctx, w)
@@ -222,7 +260,7 @@ func TestALostCommitGivesNoTokenTwice(t *testing.T) {
 			return eng
 		}
 		starter := engine.New(s.Backend(), engine.StartOnly())
-		h, err := flow.Start(ctx, starter, "x", workflow.Key("k"))
+		h, err := on("").Start(ctx, starter, "x", workflow.Key("k"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -234,7 +272,21 @@ func TestALostCommitGivesNoTokenTwice(t *testing.T) {
 		}
 		exec("CREATE TABLE " + loc + "keep AS SELECT * FROM " + runs) // what the replica has
 		start(s.Backend(), "a")
-		<-began
+		begins := func(node string) (token string) {
+			select {
+			case got := <-began:
+				if got != node {
+					t.Fatalf("lost=%v: worker %s began the action, want %s", lost, got, node)
+				}
+			case <-ctx.Done():
+				t.Fatalf("lost=%v: worker %s never took the run", lost, node)
+			}
+			if err := s.DB().QueryRowContext(ctx, "SELECT token FROM "+runs).Scan(&token); err != nil {
+				t.Fatal(err)
+			}
+			return token
+		}
+		firstToken := begins("a")
 		second := e.Open(t, loc).Backend() // before the change: its claim comes before the first worker's next renewal
 		if lost {
 			exec("BEGIN; DELETE FROM " + loc + "records; DELETE FROM " + runs + "; INSERT INTO " + runs + " SELECT * FROM " + loc + "keep; COMMIT")
@@ -242,10 +294,8 @@ func TestALostCommitGivesNoTokenTwice(t *testing.T) {
 			exec("UPDATE " + runs + " SET lease_until = 1, claim_at = 1, wake_at = 1")
 		}
 		start(second, "b")
-		select {
-		case <-began:
-		case <-ctx.Done():
-			t.Fatal("the second worker never took the run")
+		if token := begins("b"); token == firstToken {
+			t.Errorf("lost=%v: the second worker's lease has the token of the first one's", lost)
 		}
 		<-first
 		out, err := h.Result(ctx)
