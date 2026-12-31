@@ -269,7 +269,7 @@ func (x *sqlTx) openStart(nr backend.NewRun) error {
 		}
 		x.at, x.pausesHeld = time.UnixMicro(us).UTC(), true
 	}
-	if err := x.pauseLock(true); err != nil {
+	if err := x.lockPausesShared(); err != nil {
 		return err
 	}
 	var paused, taken bool

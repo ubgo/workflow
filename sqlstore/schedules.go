@@ -65,19 +65,21 @@ func scanSched(sc scanner) (backend.ScheduleRow, error) {
 	var (
 		r                       backend.ScheduleRow
 		def                     []byte
-		defText                 string
 		rev, next, paused, tick int64
 		last                    sql.NullString
 	)
-	if err := sc.Scan(&defText, &r.Hash, &rev, &next, &paused, &tick, &last); err != nil {
+	if err := sc.Scan(&def, &r.Hash, &rev, &next, &paused, &tick, &last); err != nil {
 		return r, err
 	}
-	def = []byte(defText)
 	d, err := decodeDef(def)
 	if err != nil {
 		return r, fmt.Errorf("sqlstore: schedule row: %w", err)
 	}
-	r.Def, r.Next, r.Paused, r.LastTick, r.LastRun = d, fromNanos(next), paused == 1, fromNanos(tick), workflow.RunID(last.String)
+	r.Def = d
+	r.Next = fromNanos(next)
+	r.Paused = paused == 1
+	r.LastTick = fromNanos(tick)
+	r.LastRun = workflow.RunID(last.String)
 	return r, nil
 }
 
@@ -87,8 +89,7 @@ func schedNotFound(flow, name string) error {
 
 // lockSched reads and locks one schedule row; nil when there is none.
 func (x *sqlTx) lockSched(flow, name string) (*backend.ScheduleRow, error) {
-	s := x.s
-	q := "SELECT " + schedCols + " FROM {schedules} WHERE flow = ? AND name = ?" + s.forUpdate()
+	q := "SELECT " + schedCols + " FROM {schedules} WHERE flow = ? AND name = ?" + x.forUpdate()
 	r, err := scanSched(x.queryRow(q, flow, name))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -99,23 +100,43 @@ func (x *sqlTx) lockSched(flow, name string) (*backend.ScheduleRow, error) {
 	return &r, nil
 }
 
-// writeSched inserts or rewrites a schedule row.
-func (x *sqlTx) writeSched(r backend.ScheduleRow, insert bool) error {
-	def, err := encodeDef(r.Def)
+// insertSched writes the row of a new schedule.
+func (x *sqlTx) insertSched(r backend.ScheduleRow) error {
+	args, err := schedArgs(r)
 	if err != nil {
 		return err
 	}
-	var last any
-	if r.LastRun != "" {
-		last = string(r.LastRun)
-	}
-	args := []any{string(def), r.Hash, r.Def.Revision, nanos(r.Next), boolInt(r.Paused), nanos(r.LastTick), last, r.Def.Flow, r.Def.Name}
-	q := "UPDATE {schedules} SET def = ?, hash = ?, revision = ?, next_at = ?, paused = ?, last_tick = ?, last_run = ? WHERE flow = ? AND name = ?"
-	if insert {
-		q = "INSERT INTO {schedules} (" + schedCols + ", flow, name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
-	}
-	_, err = x.exec(q, args...)
+	_, err = x.exec("INSERT INTO {schedules} ("+schedCols+", flow, name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", args...)
 	return err
+}
+
+// updateSched rewrites a schedule's row.
+func (x *sqlTx) updateSched(r backend.ScheduleRow) error {
+	args, err := schedArgs(r)
+	if err != nil {
+		return err
+	}
+	_, err = x.exec("UPDATE {schedules} SET def = ?, hash = ?, revision = ?, next_at = ?, paused = ?, last_tick = ?, last_run = ? WHERE flow = ? AND name = ?", args...)
+	return err
+}
+
+// schedArgs are the values of schedCols, then the flow and the name.
+func schedArgs(r backend.ScheduleRow) ([]any, error) {
+	def, err := encodeDef(r.Def)
+	if err != nil {
+		return nil, err
+	}
+	return []any{
+		string(def),
+		r.Hash,
+		r.Def.Revision,
+		nanos(r.Next),
+		boolInt(r.Paused),
+		nanos(r.LastTick),
+		orNull(string(r.LastRun)),
+		r.Def.Flow,
+		r.Def.Name,
+	}, nil
 }
 
 // PutSchedule implements backend.Scheduler, under the rules of the memory
@@ -138,15 +159,16 @@ func (b *Backend) PutSchedule(ctx context.Context, row backend.ScheduleRow, byOp
 		switch {
 		case old == nil && byOperator: // no hash: code never declared it
 			row.Def.Revision, row.Hash = 0, ""
-			return x.writeSched(row, true)
+			return x.insertSched(row)
 		case old == nil:
-			return x.writeSched(row, true)
+			return x.insertSched(row)
 		case byOperator:
-			row.Def.Revision, row.Hash, row.Paused, row.LastTick, row.LastRun = old.Def.Revision, old.Hash, old.Paused, old.LastTick, old.LastRun
-			return x.writeSched(row, false)
+			row.Def.Revision, row.Hash = old.Def.Revision, old.Hash
+			row.Paused, row.LastTick, row.LastRun = old.Paused, old.LastTick, old.LastRun
+			return x.updateSched(row)
 		case row.Def.Revision > old.Def.Revision || old.Hash == "": // an operator's row is below every declaration
 			row.Paused, row.LastTick, row.LastRun = old.Paused, old.LastTick, old.LastRun
-			return x.writeSched(row, false)
+			return x.updateSched(row)
 		case row.Def.Revision == old.Def.Revision && row.Hash != old.Hash:
 			return fmt.Errorf("%w: schedule %s of flow %s is declared otherwise under revision %d: raise its Revision", journal.ErrMisuse,
 				row.Def.Name, row.Def.Flow, row.Def.Revision)
@@ -221,12 +243,8 @@ func (b *Backend) Advance(ctx context.Context, flow, name string, prev, next, ti
 	q := "UPDATE {schedules} SET next_at = ? WHERE flow = ? AND name = ? AND next_at = ?"
 	args := []any{nanos(next), flow, name, nanos(prev)}
 	if !tick.IsZero() {
-		var last any
-		if run != "" {
-			last = string(run)
-		}
 		q = "UPDATE {schedules} SET next_at = ?, last_tick = ?, last_run = ? WHERE flow = ? AND name = ? AND next_at = ?"
-		args = []any{nanos(next), nanos(tick), last, flow, name, nanos(prev)}
+		args = []any{nanos(next), nanos(tick), orNull(string(run)), flow, name, nanos(prev)}
 	}
 	n, err := b.execSched(ctx, q, args...)
 	return n == 1, err

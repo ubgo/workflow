@@ -36,13 +36,12 @@ type keptVersion struct {
 
 // lockFlow reads and locks a flow's row, making it when there is none.
 func (x *sqlTx) lockFlow(name string) (*flowRow, error) {
-	s := x.s
 	f := &flowRow{name: name}
 	var (
 		within         int64
 		defaults, vlog string
 	)
-	q := "SELECT mode, current_v, ramp, ramp_pct, rev, live_within, defaults, vlog FROM {flows} WHERE name = ?" + s.forUpdate()
+	q := "SELECT mode, current_v, ramp, ramp_pct, rev, live_within, defaults, vlog FROM {flows} WHERE name = ?" + x.forUpdate()
 	err := x.queryRow(q, name).Scan(&f.mode, &f.current, &f.ramp, &f.rampPct, &f.rev, &within, &defaults, &vlog)
 	if errors.Is(err, sql.ErrNoRows) {
 		f.mode, f.defaults, f.created = "fleet", map[int]keptVersion{}, true
@@ -171,9 +170,14 @@ func (b *Backend) FlowVersion(ctx context.Context, op backend.FlowVersionOp) (ba
 				row.current = v
 			}
 			row.rev++
-			row.log = backend.LogVersion(row.log, backend.VersionChange{At: now, By: op.By, Reason: op.Reason, Current: row.current, Ramp: op.Ramp, RampPct: op.RampPct})
-		}
-		if op.Change {
+			row.log = backend.LogVersion(row.log, backend.VersionChange{
+				At:      now,
+				By:      op.By,
+				Reason:  op.Reason,
+				Current: row.current,
+				Ramp:    op.Ramp,
+				RampPct: op.RampPct,
+			})
 			if err := x.saveFlow(row); err != nil {
 				return err
 			}

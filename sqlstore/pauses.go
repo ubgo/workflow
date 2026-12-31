@@ -1,9 +1,11 @@
 package sqlstore
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
-	"sort"
+	"slices"
+	"strings"
 
 	"github.com/ubgo/workflow/engine/backend"
 )
@@ -14,7 +16,7 @@ import (
 func (b *Backend) SetPaused(ctx context.Context, t backend.PauseTarget, paused bool) error {
 	return b.s.inTx(ctx, func(_ context.Context, x *sqlTx) error {
 		s := x.s
-		if err := x.pauseLock(false); err != nil {
+		if err := x.lockPauses(); err != nil {
 			return err
 		}
 		if _, err := x.exec("DELETE FROM {pauses} WHERE queue = ? AND flow = ?", t.Queue, t.Flow); err != nil {
@@ -90,7 +92,9 @@ func (b *Backend) Paused(ctx context.Context) ([]backend.PauseTarget, error) {
 	if err != nil {
 		return nil, err
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Flow+"\x00"+out[i].Queue < out[j].Flow+"\x00"+out[j].Queue })
+	slices.SortFunc(out, func(a, b backend.PauseTarget) int {
+		return cmp.Or(strings.Compare(a.Flow, b.Flow), strings.Compare(a.Queue, b.Queue))
+	})
 	return out, nil
 }
 
@@ -100,21 +104,26 @@ func (s *Store) pauseCovers(r string) string {
 	return "EXISTS (SELECT 1 FROM {pauses} p WHERE (p.queue = '' AND p.flow = " + r + ".flow) OR (p.flow = '' AND p.queue = " + r + ".queue))"
 }
 
-// pauseLock takes the store's pause lock until the transaction ends, on
-// Postgres: shared by the writes that read the pauses for a new run,
-// exclusive for a write that changes them. Under read committed an UPDATE
-// does not see a row another transaction inserts after it began, so without
-// it a run created while a pause changed kept the old pause state for good.
-func (x *sqlTx) pauseLock(shared bool) error {
-	if !x.s.pg() || shared && x.pausesHeld {
+// lockPauses takes the store's pause lock until the transaction ends, for a
+// write that changes the pauses. On Postgres an UPDATE does not see a row another
+// transaction inserts after it began: without the lock a run created while a
+// pause changed would keep the old pause state for good.
+func (x *sqlTx) lockPauses() error {
+	if !x.s.pg() {
 		return nil
 	}
-	fn := "pg_advisory_xact_lock"
-	if shared {
-		fn += "_shared"
+	_, err := x.exec("SELECT pg_advisory_xact_lock(hashtext($1))", x.s.name(tblPauses))
+	return err
+}
+
+// lockPausesShared is lockPauses for a write that reads the pauses for a new
+// run: such writes do not wait for each other.
+func (x *sqlTx) lockPausesShared() error {
+	if !x.s.pg() || x.pausesHeld {
+		return nil
 	}
-	_, err := x.exec("SELECT "+fn+"(hashtext($1))", x.s.name(tblPauses))
-	x.pausesHeld = x.pausesHeld || shared && err == nil
+	_, err := x.exec("SELECT pg_advisory_xact_lock_shared(hashtext($1))", x.s.name(tblPauses))
+	x.pausesHeld = err == nil
 	return err
 }
 
@@ -123,7 +132,7 @@ func (x *sqlTx) pauseLock(shared bool) error {
 // runs between this read and the commit that writes the run: it waits, and
 // its UPDATE then sees the run (SQLite serialises every write anyway).
 func (x *sqlTx) pausedFor(flow, queue string) (bool, error) {
-	if err := x.pauseLock(true); err != nil {
+	if err := x.lockPausesShared(); err != nil {
 		return false, err
 	}
 	var n int
