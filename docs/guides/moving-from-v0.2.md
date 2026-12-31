@@ -494,7 +494,7 @@ A test does these steps on one file with both versions: [changeover_test.go](../
 ## Pitfalls
 
 - **Repeating an old order in the new app.** An order that was charged by v0.2 and failed at the courier has a different idempotency key in v0.3, because it is a new run. The bank would charge again. Finish it by hand or with the old binary, after a look at the bank's page. An app that sends the bank a key of its own, such as the order's number, in both versions is safe from this.
-- **`RetryPolicy{Max: 2}` left as it was.** It compiles, but in v0.3 `Max` is the longest delay, here two nanoseconds. A policy with a delay and neither `Attempts` nor `Until` is refused with `ErrMisuse`: the worker does not register the flow, and a call that has it fails its run. Search for every `RetryPolicy`, and write `Attempts` as the old `Max` plus one.
+- **`RetryPolicy{Max: 2}` left as it was.** It compiles, but in v0.3 `Max` is a delay, and without `Attempts` the policy is refused with `ErrMisuse`. Write `Attempts` as the old `Max` plus one.
 - **An effect left between the calls.** A mail sent from a line of the flow is sent again after each wait. Everything that was a step stays a call.
 - **Moving and improving at once.** Keep the behaviour the same, compare, release, and improve later.
 
