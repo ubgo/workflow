@@ -616,7 +616,8 @@ func (m *wordLife) reset() {
 		for _, was := range before {
 			call := c.path[strings.LastIndex(c.path, "/")+1:]
 			switch {
-			case was.path != c.path || was.desk != c.desk || was.gen != c.gen || was.back > 0 || was.replaced:
+			case was.path != c.path && c.what != stepLaid: // the desk of that one names the request, wherever a release moved it
+			case was.desk != c.desk || was.gen != c.gen || was.back > 0 || was.replaced:
 			case was.key != "" && c.key != "":
 				m.lie("a "+c.what+" is charged twice after a reset", "%s: first under %s, then under %s", c.path, was.key, c.key)
 			case !strings.Contains(says, call+"#0"):
