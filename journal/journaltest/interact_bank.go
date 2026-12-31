@@ -27,6 +27,8 @@ type bank struct {
 	undone  map[string]bool
 	// together are the effects that one refund of an order gave back with others of it.
 	together map[string]bool
+	unmade   map[string]bool // the effects that package undo gave back
+	nothing  int             // refunds of an order that this run never charged
 	// forgot are the keys that acted and that it no longer knows. Asked again it says
 	// no, or makes the request a second time; the first effect is written off then,
 	// since no library can keep a provider from that.
@@ -211,9 +213,12 @@ func (b *bank) work(name, key, in string) string {
 		meant := strings.Split(in, "+")
 		for _, e := range meant {
 			if e == "" || byOrder && b.undone[e] && b.isOfOlderRun(e, key) { // this run never charged the order: nothing to give back
+				b.nothing++
 				continue
 			}
-			b.together[e] = byOrder && len(meant) > 1
+			if byOrder && len(meant) > 1 && !b.undone[e] {
+				b.together[e] = true
+			}
 			// The first generation of again goes on over a refund nobody knows about,
 			// and whoever undoes it undoes that too.
 			if b.undone[e] && !strings.HasSuffix(b.effects[e], " first") {
@@ -252,14 +257,16 @@ func (b *bank) isOfOlderRun(id, key string) bool {
 
 // undo gives an effect back for package undo. The bank did it before when a refund named
 // an order that was charged under two keys, which gave back both, or when a parent gave
-// back a first generation of again whose own refund had failed: no history says so.
+// back a first generation of again whose own refund had failed: no history says so. Each
+// excuses one undo, and a second undo of the same effect none.
 func (b *bank) undo(id string, run string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.undone[id] && !b.together[id] && !strings.HasSuffix(b.effects[id], " first") {
+	excused := (b.together[id] || strings.HasSuffix(b.effects[id], " first")) && !b.unmade[id]
+	if b.undone[id] && !excused {
 		b.twice = fmt.Sprintf("%s, %s, by the undo of %s", id, b.effects[id], run)
 	}
-	b.undone[id] = true
+	b.undone[id], b.unmade[id] = true, true
 	b.did = append(b.did, "undone: "+id)
 }
 
