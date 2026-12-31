@@ -9,6 +9,9 @@ HERE=$(cd "$(dirname "$0")" && pwd); FROM=$2; DIR=$3
 MSG=$HERE/message-$VERSION.txt; [ -s "$MSG" ] || die "no $MSG"
 git fetch -q origin main
 git merge-base --is-ancestor origin/main "$FROM" || die "$FROM does not contain origin/main: main moved. Merge origin/main into it first, or this release would undo what was merged there"
+# The notes of the release are the section of its version, and nothing else.
+left=$(git show "$FROM:CHANGELOG.md" | unreleased | { grep -vcE '^(#.*|[[:space:]]*)$' || true; })
+[ "$left" -eq 0 ] || die "CHANGELOG.md has $left lines under [Unreleased], which the notes would leave out: fold them into [$(section_of $VERSION), every module] first"
 git worktree add -q -b "release/$VERSION" "$DIR" origin/main
 cd "$DIR"
 git read-tree -u --reset "$FROM"

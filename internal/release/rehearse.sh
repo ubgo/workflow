@@ -50,6 +50,21 @@ if said=$(prepare v0.3.0-rc.1 next "$W/moved" 2>&1); then stop "it went on thoug
 grep -q 'main moved' <<<"$said" || stop "it stopped for another reason: $said"
 git push -q -f origin "$OLD:refs/heads/main"; git fetch -q origin
 
+folded=yes
+if ! prepare v0.3.0-rc.1 next "$W/unfolded" >"$W/said" 2>&1; then
+  grep -q 'under \[Unreleased\]' "$W/said" || { cat "$W/said"; stop "1-prepare.sh failed for another reason"; }
+  folded=no
+  echo "-- the changelog has entries under [Unreleased]: the script stopped, as it must"
+  echo "   NOTE: they are left out of this copy, so the notes rehearsed here are not the final ones"
+  git worktree add -q "$W/next" next
+  (cd "$W/next"
+   awk '/^## /{on=/^## \[Unreleased\]/; print; if (on) print ""; next} !on' CHANGELOG.md > "$W/changelog"
+   cp "$W/changelog" CHANGELOG.md
+   git commit -qam "rehearsal: nothing under [Unreleased]")
+else
+  git worktree remove --force "$W/unfolded"; git branch -q -D release/v0.3.0-rc.1
+fi
+
 echo "-- v0.3.0-rc.1"
 prepare v0.3.0-rc.1 next "$W/rc1"; merge v0.3.0-rc.1
 echo "-- a revert of the merge gives the main of today"
@@ -62,4 +77,5 @@ echo "-- v0.3.0"
 prepare v0.3.0 origin/main "$W/final"; merge v0.3.0
 tags v0.3.0; outside v0.3.0 v0.3
 (cd "$W/final" && bash "$HERE/4-notes.sh" v0.3.0 "$W/notes")
+[ $folded = yes ] || echo "NOTE: rehearsed without what is under [Unreleased]; fold it into [0.3.0, every module] before the release"
 echo "REHEARSED ${C:0:8}: nothing left this machine"
