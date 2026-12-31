@@ -86,6 +86,7 @@ var cases = slices.Concat(
 	abilityCases,
 	aliasCases,
 	workerCases,
+	countCases,
 )
 
 // newBackend makes a backend on a fake clock and returns both.

@@ -37,8 +37,12 @@ const pruneRead = 500
 // Prune implements backend.Pruner: it deletes up to N final runs that ended before
 // Before, the old generations of up to N live runs, and up to N kept keys that
 // ended before KeysBefore. A child stays while its parent is there. The answer
-// counts whole runs alone; with an error it is what was pruned until then.
+// counts whole runs alone; with an error it is what was pruned until then. With an
+// N of 0 or below it deletes nothing.
 func (b *Backend) Prune(ctx context.Context, req backend.PruneRequest) (int, error) {
+	if req.N = backend.UpTo(req.N); req.N == 0 {
+		return 0, nil
+	}
 	if err := b.pruneOld(ctx, req); err != nil {
 		return 0, err
 	}

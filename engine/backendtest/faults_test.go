@@ -61,6 +61,7 @@ var faults = slices.Concat(
 	abilityFaults,
 	aliasFaults,
 	workerFaults,
+	countFaults,
 )
 
 // faultEnv names the fault a child process runs.

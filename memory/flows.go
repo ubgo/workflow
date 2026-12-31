@@ -258,7 +258,7 @@ func (b *Backend) Live(_ context.Context, flow string, pin, n int) ([]workflow.R
 		}
 	}
 	slices.Sort(out)
-	return out[:min(max(n, 0), len(out))], nil
+	return out[:min(backend.UpTo(n), len(out))], nil
 }
 
 // Done implements backend.Lister: up to n done runs of a flow's version, the
@@ -275,7 +275,7 @@ func (b *Backend) Done(_ context.Context, flow string, pin, n int) ([]workflow.R
 	slices.SortFunc(out, func(x, y workflow.RunID) int {
 		return cmp.Or(b.runs[y].Ended.Compare(b.runs[x].Ended), cmp.Compare(x, y))
 	})
-	return out[:min(len(out), max(n, 0))], nil
+	return out[:min(backend.UpTo(n), len(out))], nil
 }
 
 // Heartbeat implements backend.NodeKeeper: it notes that the node lives and

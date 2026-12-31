@@ -179,6 +179,7 @@ func (m *meta) unblock() { m.blocked, m.recheck, m.outside = "", time.Time{}, 0 
 func (b *Backend) Waiters(_ context.Context, after string, n int) ([]backend.RunRow, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	n = backend.UpTo(n)
 	first := map[string]*journal.RunState{}
 	for id, m := range b.meta {
 		st := b.runs[id]

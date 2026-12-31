@@ -43,6 +43,9 @@ type on struct {
 
 	nodes func([]backend.NodeInfo) []backend.NodeInfo
 
+	// upTo changes the count that Done, Holders and Waiters are given.
+	upTo func(method string, n int) int
+
 	// nothing names methods that write nothing and answer zero values;
 	// forgives names those that turn an error into success.
 	nothing, forgives string
@@ -314,6 +317,14 @@ func pauses(keep func(backend.PauseTarget) bool) func(*memory.Backend) on {
 			return b.SetPaused(ctx, t, paused)
 		}}
 	}
+}
+
+// upTo is the count a method gets under the fault.
+func (w *faulty) upTo(method string, n int) int {
+	if w.on.upTo != nil {
+		return w.on.upTo(method, n)
+	}
+	return n
 }
 
 // always is a fault that keeps no state.

@@ -16,10 +16,14 @@ import (
 // repeat of its start from another request, until KeysBefore. A child stays
 // while its parent may ask for it again, so the runs are gone over again as
 // long as a deleted parent has freed its children. The backend prunes nothing
-// by itself: without a call the runs stay in memory.
+// by itself: without a call the runs stay in memory. With an N of 0 or below it
+// deletes nothing, no kept key either.
 func (b *Backend) Prune(_ context.Context, req backend.PruneRequest) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if req.N = backend.UpTo(req.N); req.N == 0 {
+		return 0, nil
+	}
 	if err := b.pruneOld(req); err != nil {
 		return 0, err
 	}

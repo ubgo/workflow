@@ -61,9 +61,9 @@ func (x *sqlTx) unended(flow string, pin int, cond, after string, n int) ([]jour
 }
 
 // MoveMatching implements backend.BulkMover: up to n runs, by id, in one
-// transaction.
+// transaction; none for an n of 0 or below.
 func (b *Backend) MoveMatching(ctx context.Context, f backend.MoveFilter, version, n int) (int, error) {
-	if n <= 0 {
+	if n = backend.UpTo(n); n == 0 {
 		return 0, nil
 	}
 	moved := 0

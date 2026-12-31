@@ -90,7 +90,7 @@ func (b *Backend) FireDue(_ context.Context, n int) ([]backend.ScheduleRow, erro
 	defer b.mu.Unlock()
 	now := b.clock.Now()
 	due := func(r *backend.ScheduleRow) bool { return !r.Paused && !r.Next.IsZero() && !r.Next.After(now) }
-	return b.schedules(due, n), nil
+	return b.schedules(due, backend.UpTo(n)), nil
 }
 
 // Advance implements backend.Scheduler: it moves a schedule's next fire time

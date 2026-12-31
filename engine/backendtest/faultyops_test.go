@@ -25,7 +25,7 @@ func (w *faulty) Live(ctx context.Context, flow string, pin, n int) ([]workflow.
 }
 
 func (w *faulty) Done(ctx context.Context, flow string, pin, n int) ([]workflow.RunID, error) {
-	ids, err := w.Backend.Done(ctx, flow, pin, n)
+	ids, err := w.Backend.Done(ctx, flow, pin, w.upTo("Done", n))
 	if w.on.done != nil {
 		w.on.done(ids)
 	}
@@ -103,6 +103,14 @@ func (w *faulty) Holding(ctx context.Context, key string) (int, backend.Limit, e
 		return w.on.holding(ctx, key)
 	}
 	return w.Backend.Holding(ctx, key)
+}
+
+func (w *faulty) Holders(ctx context.Context, key string, n int) ([]backend.RunRow, int, error) {
+	return w.Backend.Holders(ctx, key, w.upTo("Holders", n))
+}
+
+func (w *faulty) Waiters(ctx context.Context, after string, n int) ([]backend.RunRow, error) {
+	return w.Backend.Waiters(ctx, after, w.upTo("Waiters", n))
 }
 
 func (w *faulty) Prune(ctx context.Context, req backend.PruneRequest) (int, error) {

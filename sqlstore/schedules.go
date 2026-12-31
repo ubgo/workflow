@@ -218,11 +218,11 @@ func (b *Backend) ListSchedules(ctx context.Context) ([]backend.ScheduleRow, err
 }
 
 // FireDue implements backend.Scheduler: up to n schedules that are due by the
-// database's clock, every one when n is negative. It changes none: Advance does. A
+// database's clock, none for an n of 0 or below. It changes none: Advance does. A
 // row it cannot read stays as it is and is logged, and the next ones are read in
 // its place.
 func (b *Backend) FireDue(ctx context.Context, n int) ([]backend.ScheduleRow, error) {
-	if n == 0 {
+	if n = backend.UpTo(n); n == 0 {
 		return nil, nil
 	}
 	now, err := b.s.Now(ctx)
@@ -232,20 +232,14 @@ func (b *Backend) FireDue(ctx context.Context, n int) ([]backend.ScheduleRow, er
 	q := "SELECT " + schedCols + `
 		FROM {schedules}
 		WHERE paused = 0 AND next_at > 0 AND next_at <= ? AND (flow, name) > (?, ?)
-		ORDER BY flow, name`
-	if n > 0 {
-		q += " LIMIT ?"
-	}
+		ORDER BY flow, name
+		LIMIT ?`
 	var (
 		out        []backend.ScheduleRow
 		flow, name string // the last row that was read
 	)
 	for {
-		args := []any{nanos(now), flow, name}
-		if n > 0 {
-			args = append(args, n-len(out))
-		}
-		p, err := b.schedules(ctx, q, args...)
+		p, err := b.schedules(ctx, q, nanos(now), flow, name, n-len(out))
 		if err != nil {
 			return nil, err
 		}
@@ -254,7 +248,7 @@ func (b *Backend) FireDue(ctx context.Context, n int) ([]backend.ScheduleRow, er
 			b.s.warnUnread(ctx, "sqlstore: a due schedule could not be read and starts nothing", u.err,
 				slog.String("flow", u.flow), slog.String("schedule", u.name))
 		}
-		if len(p.unread) == 0 || n < 0 {
+		if len(p.unread) == 0 {
 			return out, nil
 		}
 		flow, name = p.last.Flow, p.last.Name

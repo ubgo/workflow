@@ -124,11 +124,12 @@ func (b *Backend) move(id workflow.RunID, version int) error {
 }
 
 // MoveMatching implements backend.BulkMover: it moves up to n runs of the
-// filter that have not ended, by run id, and answers how many. Call it again
-// until it answers fewer than n.
+// filter that have not ended, by run id, and answers how many. An n of 0 or
+// below moves none.
 func (b *Backend) MoveMatching(_ context.Context, f backend.MoveFilter, version, n int) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	n = backend.UpTo(n)
 	moved := 0
 	for _, id := range b.sortedIDs() {
 		st := b.runs[id]

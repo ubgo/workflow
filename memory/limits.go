@@ -184,6 +184,7 @@ func (b *Backend) holding(key string) (int, backend.Limit) {
 func (b *Backend) Holders(_ context.Context, key string, n int) ([]backend.RunRow, int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	n = backend.UpTo(n)
 	var out []backend.RunRow
 	total := 0
 	for _, id := range b.sortedIDs() {

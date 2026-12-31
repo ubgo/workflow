@@ -127,7 +127,7 @@ func labelsMatch(have, want map[string]string) bool {
 
 // Live implements backend.Lister: runs of the version that have not ended, by id.
 func (b *Backend) Live(ctx context.Context, flow string, pin, n int) (out []workflow.RunID, err error) {
-	if n <= 0 {
+	if n = backend.UpTo(n); n == 0 {
 		return nil, nil
 	}
 	err = b.s.read(ctx, laneWork, func(x *sqlTx) error {
@@ -140,7 +140,7 @@ func (b *Backend) Live(ctx context.Context, flow string, pin, n int) (out []work
 // Done implements backend.Lister: the version's done runs, the latest end first.
 // It sorts all of them, so it is for a check before a deploy, not for a page.
 func (b *Backend) Done(ctx context.Context, flow string, pin, n int) (out []workflow.RunID, err error) {
-	if n <= 0 {
+	if n = backend.UpTo(n); n == 0 {
 		return nil, nil
 	}
 	err = b.s.read(ctx, laneWork, func(x *sqlTx) error {

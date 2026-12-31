@@ -257,10 +257,11 @@ func (b *Backend) Holding(ctx context.Context, key string) (int, backend.Limit, 
 // index of their own, so the runs that wait for the key cost nothing.
 func (b *Backend) Holders(ctx context.Context, key string, n int) (out []backend.RunRow, total int, err error) {
 	s := b.s
+	n = backend.UpTo(n)
 	const held = " FROM {run_limits} l WHERE l.key_hash = ? AND l.live = 1 AND l.held = 1"
 	h := hashKey(key)
 	err = s.read(ctx, laneWork, func(x *sqlTx) error {
-		if err := x.queryRow("SELECT COUNT(*)"+held, h).Scan(&total); err != nil || total == 0 || n < 1 {
+		if err := x.queryRow("SELECT COUNT(*)"+held, h).Scan(&total); err != nil || total == 0 || n == 0 {
 			return err
 		}
 		out, err = x.runRows("r.id IN (SELECT l.run"+held+") ORDER BY r.id LIMIT ?", h, n)
@@ -274,6 +275,7 @@ func (b *Backend) Holders(ctx context.Context, key string, n int) (out []backend
 // for each of its parts, however many runs wait.
 func (b *Backend) Waiters(ctx context.Context, after string, n int) (out []backend.RunRow, err error) {
 	s := b.s
+	n = backend.UpTo(n)
 	last := ""
 	if after != "" {
 		last = hashKey(after)
