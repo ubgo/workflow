@@ -180,7 +180,7 @@ func (b *wordBank) ask(c charge) (string, error) {
 	if n < 0 {
 		n, b.charges = len(b.charges), append(b.charges, &c)
 	}
-	b.charges[n].try = c.try
+	b.charges[n].try, b.charges[n].path = c.try, c.path // a release may have moved the call
 	if x >= 66 {
 		b.say("  %s %s at %s: charge %d made, and no answer", c.what, c.path, c.desk, n)
 		return "", b.lose(c.path, c.askedAs())
@@ -274,6 +274,9 @@ func (u bankUndo) Name() string                              { return u.name }
 func (bankUndo) CanUndo() bool                               { return true }
 func (bankUndo) Run(context.Context, string) (string, error) { return "", errors.ErrUnsupported }
 func (u bankUndo) Undo(ctx context.Context, _, id string) error {
+	if id == "" {
+		return errors.New("there is no charge to give back: the call only looked")
+	}
 	c := u.bank.charge(id)
 	if other := u.bank.beside; other != nil {
 		u.bank.beside = nil

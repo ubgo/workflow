@@ -35,6 +35,8 @@ const (
 	stepPriced   = "priced-charge"                  // a keyed Do whose input is another one in some attempts
 	stepScripted = "scripted-charge"                // a Do whose tries end with no answer that the flow can have
 	stepTries    = "charge-tried-three-times"       // a Do with three tries
+	stepLaid     = "charge-of-many"                 // some keyed Do calls of one action under one id
+	stepInFlight = "charge-in-flight"               // a Do that a release changes while it is at work
 	stepRefunds  = "charge-given-back-in-many-ways" // a keyed Do, whose refund is made as the seed names
 	partOfJob    = "part-of-a-job"                  // one of the things a plain job does under its one key
 	jobPasses    = "job-passes-on-no"               // a plain job that ends with the no of a run it started
@@ -58,14 +60,15 @@ type wordStep struct {
 
 // wordBody is the body of a random run.
 type wordBody struct {
-	name    string
-	version int  // 0 is version 1
-	tries   bool // a plain job whose body has three tries
-	job     bool // a plain job: the steps are all done under the one key of the body
-	steps   []wordStep
-	end     string    // "done", "no" or "later"
-	sold    bool      // in every attempt after the first it says no before its first step
-	next    *wordBody // the generation after this one
+	name     string
+	version  int  // 0 is version 1
+	upgrades bool // version 2 serves the runs of version 1 too
+	tries    bool // a plain job whose body has three tries
+	job      bool // a plain job: the steps are all done under the one key of the body
+	steps    []wordStep
+	end      string    // "done", "no" or "later"
+	sold     bool      // in every attempt after the first it says no before its first step
+	next     *wordBody // the generation after this one
 }
 
 func (b *wordBody) String() string {
@@ -149,6 +152,10 @@ func (w *wordWriter) body(depth, generations int) *wordBody {
 			if w.oneIn(2) {
 				s.backBy = "child"
 			}
+		case s.what == stepLaid: // it gives back by itself
+			s.back, s.goesOn = false, true
+		case s.what == stepInFlight:
+			s.retry, s.backBy, s.backOnce, s.backDone = true, "", false, true
 		case s.what == stepCancelled:
 			s.backBy, s.backDone, s.backOnce = "", false, false
 		case s.what == stepSpawn: // a refund cannot be linked to it
@@ -194,6 +201,9 @@ func (m *wordLife) flow(first *wordBody, path string) workflow.Flow[string, stri
 	if first.tries {
 		opts = append(opts, workflow.JobRetry(threePolicy))
 	}
+	if first.upgrades {
+		opts = append(opts, workflow.UpgradeFrom(1), workflow.ContinueFrom(1))
+	}
 	return workflow.Define(first.name, func(ctx workflow.Ctx, generation string) (string, error) {
 		b := first
 		for range len(generation) {
@@ -216,7 +226,11 @@ func (m *wordLife) flow(first *wordBody, path string) workflow.Flow[string, stri
 		if generation != "" {
 			ids = append(ids, m.carried[path])
 		}
-		for _, s := range b.steps {
+		steps := b.steps
+		if m.isOfNewVersion(ctx, first) {
+			steps = append(slices.Clone(steps), wordStep{id: moreStep, what: stepKeyed, goesOn: true})
+		}
+		for _, s := range steps {
 			if b.job {
 				id, err := m.part(ctx, at, s)
 				if err != nil {
@@ -359,6 +373,12 @@ func (m *wordLife) step(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 		return "", m.leaveStraggler(ctx, path, s)
 	case stepSpawn:
 		return m.spawnItems(ctx, path, s)
+	case stepLaid:
+		return m.laidCalls(ctx, at, s)
+	case stepInFlight:
+		if ids, err = m.chargeNow(ctx, at, s, opts); ids == "" { // a look has nothing to give back
+			s.back = false
+		}
 	case stepChanged:
 		ids, err = workflow.Do(ctx, s.id, m.changedAct(at, s), "", opts...)
 	case stepDrawn:

@@ -46,6 +46,8 @@ type WordGroup struct {
 	hard    bool // the seed names how the tries of the first two attempts of one call end
 	tries   bool // the seed names what three tries of one call come to
 	jobs3   bool // the seed names how three tries of a plain job go
+	lays    bool // the seed names which calls of one id the first two attempts make
+	flies   bool // the seed names how a release changes a charge at work
 	whoBack bool // the seed names who gives one charge back in the first two attempts
 	isBack  bool // the seed names what the refund of one charge gives back in them
 }
@@ -77,6 +79,12 @@ var WordGroups = []WordGroup{
 	{Name: "a plain job that is tried again", kinds: []string{stepKeyed}, jobs3: true, Stories: []string{"a try of a job"}},
 	{Name: "children that are cancelled after they paid", kinds: []string{stepCancelled, stepCancelled, stepKeyed}, Stories: []string{
 		"a child that paid was cancelled", "a child that paid went on to its end",
+	}},
+	{Name: "calls that a release adds, removes or moves", kinds: []string{stepLaid}, lays: true, Stories: []string{
+		"a release changed which calls there are", "a second call under one id",
+	}},
+	{Name: "a release while a charge is at work", kinds: []string{stepInFlight}, flies: true, Stories: []string{
+		"a release came while a charge was at work", "a run or a generation of the new version",
 	}},
 	{Name: "who gives a charge back", kinds: []string{stepRefunds}, whoBack: true, Stories: append(storiesOf(allWhoGiveBack),
 		"a reset of a refund by itself was refused")},
@@ -152,6 +160,8 @@ type wordLife struct {
 	scripts    *scripts                                         // of a group whose tries end as a script says
 	tries      *callTries                                       // of a group whose call has three tries
 	jobTries   *jobTries                                        // of a group whose job is tried again
+	layout     *layouts                                         // which calls a step makes, nil in other groups
+	charging   *chargeInFlight                                  // the charge that a release changes, nil in other groups
 	refunders  *refunders                                       // how each attempt gives back, nil in other groups
 	fault      string                                           // the first untrue word
 	how        string
@@ -219,6 +229,10 @@ func (g WordGroup) Words(t testing.TB, st WordStore, run workflow.RunID, seed in
 		m.tryThrice(seed)
 	case g.jobs3:
 		m.tryJob(seed)
+	case g.lays:
+		m.layCalls(seed)
+	case g.flies:
+		m.changeInFlight(seed)
 	case g.whoBack:
 		m.refundBy(seed)
 	case g.isBack:
@@ -259,7 +273,7 @@ func (m *wordLife) play(more ...workflow.InlineOption) error {
 		if m.st.Forget != nil && m.deaths.Intn(3) == 0 {
 			st = &dyingStore{InlineStore: m.over, left: 1 + m.deaths.Intn(12)}
 		}
-		if m.st.Forget != nil && m.top.isReleased() { // a release stops the old process
+		if m.st.Forget != nil && (m.charging != nil || m.top.isReleased()) { // a release stops the old process
 			if _, dies := st.(*dyingStore); !dies {
 				st = &dyingStore{InlineStore: m.over, left: math.MaxInt}
 			}
@@ -392,7 +406,7 @@ func (m *wordLife) actions() (out []undo.Action) {
 	names := []string{
 		stepKeyed, stepUnkeyed, stepLate, stepChanged, stepReleased, stepParked, stepSpawn, stepKeyUse, stepTries, stepCancelled,
 		stepReplaced, stepReplaced + newAction, stepRenamed, stepRenamed + newAction, stepDrawn, stepDrawn + newAction, stepDrawn + movedAction,
-		stepPriced, stepScripted,
+		stepPriced, stepScripted, stepLaid, stepInFlight,
 	}
 	for _, name := range names {
 		a, ok := undo.Undoable[string, string](bankUndo{name, m.wordBank})
@@ -536,7 +550,7 @@ func (c *charge) isOf(s journal.Standing) bool {
 		return s.Pruned && strings.HasPrefix(c.path, pathOf(s.Path))
 	}
 	call := c.path[strings.LastIndex(c.path, "/")+1:]
-	return s.Pruned || s.Body() || s.Record.Key == call+"#0"
+	return s.Pruned || s.Body() || s.Record.Key == call+"#0" || s.Record.Key == call
 }
 
 // reset starts the order again from one of its calls. What is charged a second time then
