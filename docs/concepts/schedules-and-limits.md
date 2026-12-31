@@ -162,7 +162,7 @@ acme: report for 2027-01-08
 ```
 
 - **Trigger** starts a run now. The next tick stays where it was.
-- **Pause** stops the ticks until you call it again with `false`. What was missed meanwhile follows the `Misfire` rule.
+- **Pause** (`PauseSchedule`) stops the ticks until `ResumeSchedule`. What was missed meanwhile follows the `Misfire` rule.
 - **Delete** removes the row. If a worker still declares the schedule, it writes it again at its next start. So remove the line of code first, and delete the row after the last old worker is gone.
 
 **When you change it in code, raise its [`Revision`](https://pkg.go.dev/github.com/ubgo/workflow#Revision).** During a deploy, old and new workers declare different things, and the highest revision wins. If you forget it, the new worker does not start:

@@ -17,10 +17,13 @@ import (
 const cancelChunk = 500
 
 // CancelMatching implements backend.Querier: it cancels up to q.Limit matching
-// runs, every one when 0, a page to a transaction. It answers how many; 0 means
+// runs, every one when 0 and none below 0, a page to a transaction. It answers how many; 0 means
 // that none is left to cancel. An error after a page that committed is not told:
 // the answer is what was cancelled, and the next call meets the error again.
 func (b *Backend) CancelMatching(ctx context.Context, q backend.RunQuery) (int, []journal.Change, error) {
+	if q.Limit < 0 {
+		return 0, nil, nil
+	}
 	total, limit := 0, q.Limit
 	var changes []journal.Change
 	for {

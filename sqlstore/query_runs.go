@@ -15,6 +15,9 @@ import (
 // the database. It locks nothing, so it holds up no write.
 func (b *Backend) Query(ctx context.Context, q backend.RunQuery) (backend.RunPage, error) {
 	var page backend.RunPage
+	if q.Limit < 0 {
+		return page, nil
+	}
 	err := b.s.read(ctx, laneWork, func(x *sqlTx) error {
 		var err error
 		page, err = x.query(q)

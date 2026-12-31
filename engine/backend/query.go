@@ -34,7 +34,7 @@ type RunQuery struct {
 	Statuses []workflow.RunStatus // one of these; none: every status
 	Labels   map[string]string    // all of these labels, with these values
 	After    workflow.RunID       // only runs with a higher id: the Next of the page before
-	Limit    int                  // how many at most; 0: all of them
+	Limit    int                  // how many at most; 0: all of them; below 0: none
 	// EndedBefore keeps only runs that ended before this time. A failed or
 	// changed run has not ended, since a person can still continue it, so it
 	// never matches.
@@ -54,7 +54,7 @@ type Querier interface {
 	// CancelMatching cancels up to q.Limit runs that match q, each as Cancel does,
 	// and returns how many it cancelled or asked to stop, and their changes. A run
 	// that has ended, or that was asked already, does not count, so 0 means that
-	// nothing is left to cancel.
+	// nothing is left to cancel. With a Limit below 0 it cancels none and returns 0.
 	CancelMatching(ctx context.Context, q RunQuery) (int, []journal.Change, error)
 }
 

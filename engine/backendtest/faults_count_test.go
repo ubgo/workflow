@@ -62,6 +62,13 @@ var countFaults = []fault{
 	{"FireDue of a count below 0 has no bound", []string{"count/firedue-returns-none"}, func(b *memory.Backend) on {
 		return on{fire: func(ctx context.Context, n int) ([]backend.ScheduleRow, error) { return b.FireDue(ctx, all(n)) }}
 	}},
+	{"a Query with a Limit below 0 lists all", []string{"count/a-query-below-0-has-none"}, always(on{query: func(q *backend.RunQuery) { q.Limit = max(q.Limit, 0) }})},
+	{"CancelMatching with a Limit below 0 cancels all", []string{"count/a-query-below-0-has-none"}, func(b *memory.Backend) on {
+		return on{cancels: func(ctx context.Context, q backend.RunQuery) (int, []journal.Change, error) {
+			q.Limit = max(q.Limit, 0)
+			return b.CancelMatching(ctx, q)
+		}}
+	}},
 	{"Done of a count below 0 has no bound", []string{"count/live-and-done-list-none"}, allOf("Done")},
 	{"Holders of a count below 0 has no bound", []string{"count/holders-and-waiters-list-none"}, allOf("Holders")},
 	{"Waiters of a count below 0 has no bound", []string{"count/holders-and-waiters-list-none"}, allOf("Waiters")},

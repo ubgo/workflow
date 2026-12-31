@@ -111,3 +111,12 @@ func TestAClaimTakesTheOldestFirst(t *testing.T) {
 		t.Fatalf("claimed %v, want %v", got, want)
 	}
 }
+
+// A nil clock is the option not given: the backend has the wall clock.
+func TestANilClockIsNoClockGiven(t *testing.T) {
+	before := time.Now()
+	now, err := memory.New(memory.WithClock(nil)).Now(t.Context())
+	if err != nil || now.Before(before) || now.After(time.Now()) {
+		t.Errorf("the time is %v, %v; want that of the wall clock", now, err)
+	}
+}

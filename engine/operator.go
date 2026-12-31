@@ -305,9 +305,9 @@ func (e *Engine) Paused(ctx context.Context) ([]backend.PauseTarget, error) {
 // Prune deletes up to n runs that are done or cancelled and ended before the
 // given time, with their histories, and returns how many. Most programs set
 // Retention instead, and the workers do it. A child stays while its parent
-// exists, so call it until it returns 0 to delete everything that may go. The
-// key of a run started with KeepKey stays until KeptKeys after the run's end. It
-// returns ErrUnsupported when the backend cannot prune (backend.CapPrune).
+// exists, so call it until it returns 0 to delete everything that may go. An n of
+// 0 or below deletes nothing and returns 0 at once. The key of a run started with
+// KeepKey stays until KeptKeys after the run's end. It returns ErrUnsupported when the backend cannot prune (backend.CapPrune).
 func (e *Engine) Prune(ctx context.Context, before time.Time, n int) (int, error) {
 	p, err := backend.As[backend.Pruner](e.be, backend.CapPrune)
 	if err != nil {
@@ -341,10 +341,9 @@ func (e *Engine) Nodes(ctx context.Context, within time.Duration) ([]backend.Nod
 // is gone. The new code must fit the history of the run, else the run stops as
 // changed; replay the history first (workflowtest.Replay).
 //
-// It returns ErrMisuse for a version that no body here and no worker seen in the
-// last minute serves, ErrRunEnded for a run that has ended, ErrNotFound when
-// there is none, and ErrUnsupported when the backend cannot move runs
-// (backend.CapMove).
+// It returns ErrMisuse for a version that no body here and no running worker
+// serves, ErrRunEnded for a run that has ended, ErrNotFound when there is none,
+// and ErrUnsupported when the backend cannot move runs (backend.CapMove).
 func (e *Engine) Move(ctx context.Context, ref workflow.RunRef, version int) error {
 	mv, err := backend.As[backend.Mover](e.be, backend.CapMove)
 	if err != nil {
@@ -365,7 +364,8 @@ func (e *Engine) Move(ctx context.Context, ref workflow.RunRef, version int) err
 }
 
 // MoveMatching moves up to n runs of one flow and version, each as Move does,
-// and returns how many. Call it until it returns 0. With MoveFilter.NoRecords it
+// and returns how many. Call it until it returns 0; an n of 0 or below moves none
+// and returns 0 at once. With MoveFilter.NoRecords it
 // moves only runs that saved nothing yet, which fit every version. It returns
 // ErrMisuse for a version nobody serves, and for the version f names, where the
 // runs are already: they would match again after each call, and it would never

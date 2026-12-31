@@ -16,6 +16,7 @@ var countCases = []testCase{
 	{"count/prune-deletes-none", countPrune},
 	{"count/firedue-returns-none", countFireDue},
 	{"count/holders-and-waiters-list-none", countLimits},
+	{"count/a-query-below-0-has-none", countQueries},
 }
 
 // noCount are the counts that ask for nothing (backend.UpTo): a caller that
@@ -143,5 +144,32 @@ func countLimits(t *testing.T, h Harness) {
 		if len(rows) != 0 {
 			t.Fatalf("up to %d waiters: %v, want none", n, rowIDs(rows))
 		}
+	}
+}
+
+// countQueries: a query with a Limit below 0 lists and cancels no run, and one of 0
+// lists and cancels all.
+func countQueries(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	qr := f.querier()
+	made := []workflow.RunID{f.createRun("cn"), f.createRun("cn")}
+	for _, n := range []int{-1, -10} {
+		q := backend.RunQuery{Flow: "cn", Limit: n}
+		if page, err := qr.Query(f.ctx, q); err != nil || len(page.Runs) != 0 || page.Next != "" {
+			t.Fatalf("a Query with a Limit of %d: %v, next %q, %v; want none", n, rowIDs(page.Runs), page.Next, err)
+		}
+		if got, cs, err := qr.CancelMatching(f.ctx, q); err != nil || got != 0 || len(cs) != 0 {
+			t.Fatalf("CancelMatching with a Limit of %d cancelled %d runs, %v; want 0", n, got, err)
+		}
+	}
+	for _, id := range made {
+		f.wantStatus(id, journal.RunQueued)
+	}
+	q := backend.RunQuery{Flow: "cn"}
+	if page, err := qr.Query(f.ctx, q); err != nil || len(page.Runs) != len(made) {
+		t.Fatalf("a Query with no Limit: %v, %v; want both runs", rowIDs(page.Runs), err)
+	}
+	if got, _, err := qr.CancelMatching(f.ctx, q); err != nil || got != len(made) {
+		t.Fatalf("CancelMatching with no Limit cancelled %d runs, %v; want both", got, err)
 	}
 }

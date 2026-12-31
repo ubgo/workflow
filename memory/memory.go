@@ -54,9 +54,13 @@ func (f optionFunc) memoryOpt(b *Backend) { f(b) }
 // WithClock sets the clock that lease ends, due times and every time the
 // backend writes come from; the default is the wall clock. Give a test a
 // clock.Fake, so a lease or a delay ends when the test says so, and give the
-// engine the same one. It must not be nil.
+// engine the same one. nil keeps the wall clock.
 func WithClock(c clock.Clock) Option {
-	return optionFunc(func(b *Backend) { b.clock = c })
+	return optionFunc(func(b *Backend) {
+		if c != nil {
+			b.clock = c
+		}
+	})
 }
 
 // New returns an empty backend. Two backends share nothing: a run is known

@@ -22,6 +22,9 @@ func (b *Backend) Query(_ context.Context, q backend.RunQuery) (backend.RunPage,
 // query is Query, for a caller that holds the lock.
 func (b *Backend) query(q backend.RunQuery) backend.RunPage {
 	var page backend.RunPage
+	if q.Limit < 0 {
+		return page
+	}
 	for _, id := range b.sortedIDs() {
 		st := b.runs[id]
 		if id <= q.After || !matches(st, q) {
@@ -64,7 +67,7 @@ func (b *Backend) sortedIDs() []workflow.RunID {
 }
 
 // CancelMatching implements backend.Querier: it cancels up to Limit matching
-// runs, all when Limit is 0, each as Cancel does. Only a run it cancels counts
+// runs, all when Limit is 0 and none below 0, each as Cancel does. Only a run it cancels counts
 // toward the limit, so an answer of 0 means that nothing is left to cancel.
 // Each run is judged as it is when its turn comes: a cancel before it may have
 // ended it.
@@ -73,6 +76,9 @@ func (b *Backend) CancelMatching(ctx context.Context, q backend.RunQuery) (int, 
 	defer b.mu.Unlock()
 	n := 0
 	var changes []journal.Change
+	if q.Limit < 0 {
+		return 0, nil, nil
+	}
 	for _, id := range b.sortedIDs() {
 		st := b.runs[id]
 		if q.Limit > 0 && n == q.Limit {

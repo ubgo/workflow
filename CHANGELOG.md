@@ -56,7 +56,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `memory.Features` and `sqlstore.Features` are functions, no longer variables: write `memory.Features()`. A caller that changed the list changed it for every backend of the program.
 - `engine/backendtest`: `Suite` fails for a name in `Harness.Skip` that is no case. It passed it over, so a skip stayed after its case was renamed.
 - `engine`: `MoveMatching` to the version that its filter names is `ErrMisuse`. The runs moved matched again, so a loop until it returns 0 never ended.
-- `engine`: `CancelMatching` with a `Limit` below 0 is `ErrMisuse`. It cancelled every run that matched. 0 still means all.
+- `engine`: `CancelMatching` with a `Limit` below 0 is `ErrMisuse`. It cancelled every run that matched. 0 still means all. In a backend `Query` and `CancelMatching` with such a `Limit` list and cancel none.
 - `history.WriteLive` writes its files for the user who runs it alone (0600, in a directory with 0700): they hold real inputs and results. A directory or a file that is there keeps its mode, so delete an old directory once.
 
 - `journal.RunState` has its fields in embedded groups, such as `StateIdentity` and `StateAttempt`, which say what a reset clears. `st.Run` and what is saved stay the same; a literal of a `RunState` names the groups.
@@ -99,6 +99,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - The log line about stranded runs no longer names a metric `workflow.runs.stranded`, which nothing makes.
 - `Engine.PutSchedule` refuses a schedule that could not tick: one with no flow, no name or an unknown misfire policy, and an input that the flow's body, when it is registered there, cannot read. It was saved, and each tick then failed.
 - `Wait` of a run returns the cause of its ctx also when ctx ends in the middle of a read. It returned the error of the store.
+- `memory.WithClock(nil)` keeps the wall clock. The first call panicked.
 - `engine`: `Clock(nil)` and `Codec(nil)` keep the default, and a nil function in `Observe`, `InterceptStart`, `MaxOf` or `HeldOutside` is skipped. Before, the first start or the first worker panicked, and with `Observe(nil)` no run ever began.
 - `engine`: the check for runs that wait for a limit their own parent holds looks at every full limit, 100 in a round of five minutes. It never came to those behind the first 100. A round of it takes one lease at most, so a slow store no longer keeps a worker from its runs and schedules for minutes.
 - A start interceptor that panicked at a tick of a schedule, before it called `next`, lost that tick: it counted as refused. The tick is tried again now, and the log says so. A refusal, by an error or by not calling `next`, still starts nothing.
