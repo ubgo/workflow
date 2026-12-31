@@ -56,6 +56,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `memory.Features` and `sqlstore.Features` are functions, no longer variables: write `memory.Features()`. A caller that changed the list changed it for every backend of the program.
 - `engine/backendtest`: `Suite` fails for a name in `Harness.Skip` that is no case. It passed it over, so a skip stayed after its case was renamed.
 - `engine`: `MoveMatching` to the version that its filter names is `ErrMisuse`. The runs moved matched again, so a loop until it returns 0 never ended.
+- `engine`: `CancelMatching` with a `Limit` below 0 is `ErrMisuse`. It cancelled every run that matched. 0 still means all.
 - `history.WriteLive` writes its files for the user who runs it alone (0600, in a directory with 0700): they hold real inputs and results. A directory or a file that is there keeps its mode, so delete an old directory once.
 
 - `journal.RunState` has its fields in embedded groups, such as `StateIdentity` and `StateAttempt`, which say what a reset clears. `st.Run` and what is saved stay the same; a literal of a `RunState` names the groups.

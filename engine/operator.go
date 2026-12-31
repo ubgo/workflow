@@ -232,14 +232,18 @@ const cancelChunk = 500
 // when it is 0, and returns how many it cancelled or asked to stop. Each one
 // ends as with Cancel. It works in parts of 500, so when it returns an error,
 // the runs counted so far are cancelled and calling it again continues. It
-// returns ErrUnsupported when the backend cannot query (backend.CapQuery).
+// returns ErrMisuse for a Limit below 0, and ErrUnsupported when the backend
+// cannot query (backend.CapQuery).
 func (e *Engine) CancelMatching(ctx context.Context, q backend.RunQuery) (int, error) {
 	qr, err := backend.As[backend.Querier](e.be, backend.CapQuery)
 	if err != nil {
 		return 0, err
 	}
+	if q.Limit < 0 { // a caller that counted down too far must not cancel everything
+		return 0, fmt.Errorf("%w: CancelMatching with a Limit of %d: 0 is all that match", workflow.ErrMisuse, q.Limit)
+	}
 	total, limit := 0, q.Limit
-	for limit <= 0 || total < limit {
+	for limit == 0 || total < limit {
 		q.Limit = cancelChunk
 		if limit > 0 {
 			q.Limit = min(cancelChunk, limit-total)

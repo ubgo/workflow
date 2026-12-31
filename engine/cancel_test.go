@@ -2,6 +2,7 @@ package engine_test
 
 import (
 	"context"
+	"errors"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -168,5 +169,33 @@ func TestAStoppingWorkerLeavesWhatItGaveBack(t *testing.T) {
 	}
 	if late > 50 {
 		t.Errorf("a stopped worker claimed once more in %d of 200 rounds", late)
+	}
+}
+
+// A CancelMatching with a Limit below 0 is refused and cancels nothing; one of
+// 0 cancels all that match.
+func TestCancelMatchingLimit(t *testing.T) {
+	r := newRig(t)
+	r.eng = r.engine()
+	fl := workflow.Define("cr-limit", func(workflow.Ctx, in) (out, error) { return out{}, nil })
+	refs := []workflow.RunRef{}
+	for _, id := range []string{"a", "b"} {
+		h, err := fl.Start(r.ctx, r.eng, in{ID: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		refs = append(refs, h.Ref())
+	}
+	n, err := r.eng.CancelMatching(r.ctx, backend.RunQuery{Flow: "cr-limit", Limit: -1})
+	if n != 0 || !errors.Is(err, workflow.ErrMisuse) {
+		t.Fatalf("a limit of -1 cancelled %d runs, %v; want ErrMisuse", n, err)
+	}
+	for _, ref := range refs {
+		if st := r.status(ref); st != journal.RunQueued {
+			t.Fatalf("after the refusal a run is %s, want queued", st)
+		}
+	}
+	if n, err := r.eng.CancelMatching(r.ctx, backend.RunQuery{Flow: "cr-limit"}); n != 2 || err != nil {
+		t.Fatalf("a limit of 0 cancelled %d runs, %v; want both", n, err)
 	}
 }
