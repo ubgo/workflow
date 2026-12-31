@@ -71,9 +71,15 @@ func TestBranchesAtOneTimeAreToldApart(t *testing.T) { holdBranches(t, false) }
 // So they are when the process that runs them dies now and then.
 func TestBranchesAtOneTimeAreToldApartAfterAProcessDied(t *testing.T) { holdBranches(t, true) }
 
+// holdBranches plays the whole table, and with holdWords half of it: the seeds go through it in
+// steps, so that half has some of each.
 func holdBranches(t *testing.T, deaths bool) {
 	t.Parallel()
-	liveMany(t, 3888, 1000, lives.BranchStories(), func(t testing.TB, _ journal.InlineStore, run workflow.RunID, seed int64) lives.Life {
+	n := int64(3888)
+	if os.Getenv("WF_LIVES") == "apart" {
+		n /= 2
+	}
+	liveMany(t, n, 1000, lives.BranchStories(), func(t testing.TB, _ journal.InlineStore, run workflow.RunID, seed int64) lives.Life {
 		clk := &lives.Clock{}
 		st := lives.WordStore{InlineStore: memory.New(memory.WithClock(clk)).Inline(), Clock: clk}
 		if deaths {

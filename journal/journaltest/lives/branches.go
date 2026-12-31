@@ -61,31 +61,30 @@ type moments struct {
 // branchLife is one life of a run that charges in two branches at one time.
 type branchLife struct {
 	testing.TB
-	st       WordStore
-	r        *rand.Rand
-	deaths   *rand.Rand
-	id       workflow.RunID
-	who      string   // gives back
-	whoLate  bool     // only from the second attempt on
-	order    []string // of the events of this attempt
-	waits    bool     // the body waits for a signal beside its branches
-	attempt  int
-	says     map[string]int  // by branch, in this attempt
-	saved    map[string]bool // the calls that the history had when the pass began
-	hadWord  bool            // the signal was sent
-	mu       sync.Mutex      // guards all below, and the moments of a pass: two branches meet there
-	atWork   int
-	charges  []*branchCharge
-	refunds  map[string]bool   // by key
-	lost     map[string]string // by key of a request whose answer never came: the branch it is of
-	everLost map[string]bool   // by branch
-	asked    map[string]string // by call that was made in this attempt: its key
-	keys     map[string]string // by call: the key it had last
-	heard    map[string]string // by branch: what the body heard in this attempt
-	log      []string
-	fault    string
-	how      string
-	count    map[string]int
+	st      WordStore
+	r       *rand.Rand
+	deaths  *rand.Rand
+	id      workflow.RunID
+	who     string   // gives back
+	whoLate bool     // only from the second attempt on
+	order   []string // of the events of this attempt
+	waits   bool     // the body waits for a signal beside its branches
+	attempt int
+	says    map[string]int  // by branch, in this attempt
+	saved   map[string]bool // the calls that the history had when the pass began
+	hadWord bool            // the signal was sent
+	mu      sync.Mutex      // guards all below, and the moments of a pass: two branches meet there
+	atWork  int
+	charges []*branchCharge
+	refunds map[string]bool   // by key
+	lost    map[string]string // by key of a request whose answer never came: the branch it is of
+	asked   map[string]string // by call that was made in this attempt: its key
+	keys    map[string]string // by call: the key it had last
+	heard   map[string]string // by branch: what the body heard in this attempt
+	log     []string
+	fault   string
+	how     string
+	count   map[string]int
 }
 
 // Branches is the life of a run that charges in two branches at the same time, and is
@@ -99,7 +98,7 @@ func Branches(t testing.TB, st WordStore, run workflow.RunID, seed int64) Life {
 		r: rand.New(rand.NewSource(seed)), deaths: rand.New(rand.NewSource(seed)),
 		says:    map[string]int{"a": draw(allSays), "b": draw(allSays)},
 		order:   branchOrders[draw(len(branchOrders))],
-		refunds: map[string]bool{}, lost: map[string]string{}, everLost: map[string]bool{},
+		refunds: map[string]bool{}, lost: map[string]string{},
 		keys: map[string]string{}, count: map[string]int{},
 	}
 	who := draw(2*len(branchBacks) - 1)
@@ -137,7 +136,8 @@ func BranchStories() (out []string) {
 	return append(out,
 		"two charges at work at one time", "a branch failed while the charge of the other was at work",
 		"a signal came while a branch was at work", "a reset kept the charge of the other branch", "a new key for one of two branches",
-		"a reset was refused, since something was given back", "a reset from a refund that nobody heard of",
+		"a reset was refused, since something was given back", "a new key was refused for a charge that was given back",
+		"a reset from a refund that nobody heard of",
 		"undone at the end", allClear, "something stands",
 	)
 }
@@ -217,14 +217,14 @@ func (m *branchLife) branch(ctx workflow.Ctx, n *moments, id, who string, toOthe
 	if !m.saved[id] { // the library holds a new call until the saved ones are reached: one of those waits for nobody
 		n.await(id + "+")
 	}
-	_, err := workflow.Do(ctx, id, bankAct{name: "charge-" + id, provider: provider{true, func(ctx context.Context, _ string) (string, error) {
+	number, err := workflow.Do(ctx, id, bankAct{name: "charge-" + id, provider: provider{true, func(ctx context.Context, _ string) (string, error) {
 		return m.charge(n, id, callKey(ctx))
 	}}}, "")
 	ref, ok := workflow.LastCall(ctx)
 	if !ok {
 		return madeCall{}, errors.New("a branch does not know its last call")
 	}
-	m.hears(id, ref, err)
+	m.hears(id, ref, number, err)
 	call := madeCall{ref, !workflow.IsPermanent(err)}
 	m.happens(n, id+"+")
 	if who == backByItself || who == backUnheard {
@@ -248,8 +248,9 @@ func (m *branchLife) branch(ctx workflow.Ctx, n *moments, id, who string, toOthe
 	return call, err
 }
 
-// hears holds what a branch is told to what it was told on an earlier pass.
-func (m *branchLife) hears(id string, ref workflow.CallRef, err error) {
+// hears holds what a branch is told to the charge that it made, and to what it was told on an
+// earlier pass.
+func (m *branchLife) hears(id string, ref workflow.CallRef, number string, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if ref.Key() != id+"#0" {
@@ -258,7 +259,11 @@ func (m *branchLife) hears(id string, ref workflow.CallRef, err error) {
 	if errors.Is(err, errDied) {
 		return
 	}
-	got := "an answer"
+	got := "charge " + number
+	mine := slices.IndexFunc(m.charges, func(c *branchCharge) bool { return c.id == id && c.key == m.keys[id] })
+	if err == nil && number != fmt.Sprint(mine) {
+		m.lie("a branch hears the answer to another call", "%s: charge %s, and its own is %d", id, number, mine)
+	}
 	if err != nil {
 		got = fmt.Sprintf("an error, permanent %v", workflow.IsPermanent(err))
 	}
@@ -322,7 +327,7 @@ func (m *branchLife) answer(id, key string) (string, error) {
 		m.lie("a charge that was given back is asked for again under its key", "%s: charge %d", id, n)
 	}
 	if says == saysLost {
-		m.lost[key], m.everLost[id] = id, true
+		m.lost[key] = id
 		m.say("  %s: charge %d made, and no answer", id, n)
 		return "", errLost
 	}
@@ -345,7 +350,7 @@ func (m *branchLife) refund(ctx workflow.Ctx, id string, of madeCall, who string
 		m.giveBack(key, func(c *branchCharge) bool { return c.key == m.keys[id] })
 		m.count["given back by "+who]++
 		if who == backUnheard && id == "a" && m.attempt <= 2 {
-			m.lost[key], m.everLost[id] = id, true
+			m.lost[key] = id
 			m.say("  refund of %s, and no answer", id)
 			return "", errLost
 		}
@@ -444,7 +449,8 @@ func (m *branchLife) stands(id string) bool {
 	return slices.ContainsFunc(m.charges, func(c *branchCharge) bool { return c.id == id && c.back == 0 })
 }
 
-// isUnclear reports whether an answer about the branch never came.
+// isUnclear reports whether an answer about the branch never came. One to the same key, in
+// whichever attempt, makes it clear; one to a new key says nothing of the old one.
 func (m *branchLife) isUnclear(id string) bool {
 	for _, of := range m.lost {
 		if of == id {
@@ -483,7 +489,6 @@ func (m *branchLife) holdError(err error) {
 
 // holdHistory holds what Standings and undo say of each branch.
 func (m *branchLife) holdHistory() {
-	v := m.view()
 	named := map[string]bool{}
 	var all []journal.Standing
 	if err := journal.Standings(m.read, m.id, func(s journal.Standing) error { all = append(all, s); return nil }); err != nil {
@@ -496,7 +501,7 @@ func (m *branchLife) holdHistory() {
 		switch {
 		case !wasMade:
 			m.lie("Standings names a branch that did nothing", "%s; it says %s", id, wordsOn(all))
-		case isMaybe && !m.isUnclear(id) && (s.Attempt == v.Attempt || !m.everLost[id]):
+		case isMaybe && !m.isUnclear(id):
 			m.lie("Standings says maybe of a branch where all is clear", "%s; it says %s", id, wordsOn(all))
 		}
 		named[id] = named[id] || s.Word != journal.UndoneDone
@@ -520,8 +525,7 @@ func (m *branchLife) reset(from string, newKey bool) bool {
 	}
 	plan, err := journal.PlanReset(v, req, m.read)
 	if err != nil {
-		if len(m.refunds) == 0 || !errors.Is(err, workflow.ErrMisuse) {
-			m.lie("the plan refuses a reset of a run that gave nothing back", "from %s, new key %v: %v", from, newKey, err)
+		if m.holdRefusal(v, req, err); m.fault != "" {
 			return false
 		}
 		m.count["a reset was refused, since something was given back"]++
@@ -531,6 +535,8 @@ func (m *branchLife) reset(from string, newKey bool) bool {
 		}
 		from, newKey, req = strings.TrimSuffix(v.Records[i].Key, "#0"), false, journal.ResetRequest{From: v.Records[i].Key}
 		if plan, err = journal.PlanReset(v, req, m.read); err != nil {
+			m.holdRefusal(v, req, err)
+			m.count["a reset from a refund was refused, since the other branch was given back after it"]++
 			return false
 		}
 		m.count["a reset from a refund that nobody heard of"]++
@@ -563,6 +569,30 @@ func (m *branchLife) reset(from string, newKey bool) bool {
 		m.holdPlan(plan, before, stood, req.NextKey)
 	}
 	return m.fault == ""
+}
+
+// holdRefusal holds a refused reset to what this life gave back: each compensation that the
+// refusal names was sent, and the reset would go back over it or over what it gave back.
+func (m *branchLife) holdRefusal(v journal.View, req journal.ResetRequest, refusal error) {
+	from := v.Records[slices.IndexFunc(v.Records, func(r journal.Record) bool { return r.Key == req.From })]
+	isKept := func(call string) bool {
+		return slices.ContainsFunc(v.Records, func(r journal.Record) bool { return r.Key == call && r.Seq < from.Seq })
+	}
+	wasSent := func(id string) bool { return m.refunds[m.keys[id+"-back"]] }
+	var forward *journal.ForwardError
+	switch {
+	case errors.As(refusal, &forward) && len(forward.Why) > 0:
+		for _, why := range forward.Why {
+			id, _, isRefund := strings.Cut(why.Text, "-back#0")
+			if !isRefund || !wasSent(id) || isKept(id+"#0") && isKept(id+"-back#0") {
+				m.lie("a reset is refused for a refund that is not in its way", "from %s: %s", req.From, why.Text)
+			}
+		}
+	case len(req.NextKey) > 0 && errors.Is(refusal, workflow.ErrMisuse) && wasSent(strings.TrimSuffix(req.From, "#0")):
+		m.count["a new key was refused for a charge that was given back"]++
+	default:
+		m.lie("a reset is refused, and nothing is in its way", "from %s, new key %v: %v", req.From, req.NextKey, refusal)
+	}
 }
 
 // holdPlan holds a plan to the attempt that it spoke of: which calls were made again, and
@@ -639,7 +669,7 @@ func (m *branchLife) settle() {
 	if errors.As(err, &left) {
 		asks = left.Keys
 		for _, name := range asks {
-			if id := pathOf(name); !m.isUnclear(id) && !m.everLost[id] {
+			if id := pathOf(name); !m.isUnclear(id) {
 				m.lie("undo asks a person about a branch where all is clear", "%s: %v", name, left)
 			}
 		}

@@ -56,7 +56,7 @@ tasks:
     desc: Run the random lives of an order that pays through children over SQL stores, with the race detector, the two models at once, after the full number of the lives in memory that hold every word, without it
     dir: sqlstore/enginetest
     cmds:
-      - '{{.LOCK}} go test -v -timeout 60m -run "^TestEveryWord" github.com/ubgo/workflow/internal/contracttest'
+      - '{{.LOCK}} go test -v -timeout 60m -run "^Test(EveryWord|BranchesAtOneTime)" github.com/ubgo/workflow/internal/contracttest'
       - |
         {{.LOCK}} sh -c 'go test -race -timeout 60m -run "^TestOrdersNeverChargeTwice$" . & a=$!
         go test -race -timeout 60m -run "^TestOrdersNeverChargeTwiceOverThreeLevels$" .; b=$?
