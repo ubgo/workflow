@@ -296,7 +296,9 @@ type Hooks struct {
 // CallResult is how a try ended, as After sees it. It holds nothing the
 // journal keeps.
 type CallResult struct {
-	Err error // nil when the try succeeded
+	// Err is nil when the try succeeded. After the last try it says of the call what the
+	// flow hears: workflow.IsPermanent is false when an earlier try may have acted.
+	Err error
 	// Snoozed: the try returned workflow.Snooze. It runs again later, is not
 	// counted and is no failure; Err then carries the built-in code "snooze".
 	Snoozed bool

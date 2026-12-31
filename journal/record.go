@@ -138,6 +138,25 @@ func (r Record) Declined() bool {
 	return r.Status == StatusFailed && r.Definite && !r.Unsure && !r.IsKeyOpen()
 }
 
+// IsPartial reports whether the saved error of a failed call must not be taken for a no
+// to the whole call, whatever Err.Code says: that code speaks for the last try alone, and
+// the call may have acted. The flow and an After hear AsPartial of the code then.
+func (r Record) IsPartial() bool {
+	if r.Err == nil {
+		return false
+	}
+	if c := r.Err.End; c != nil && !c.Definite && !c.NoEffect && !c.NothingLeft {
+		return true // nobody said what the child left: an end from before that was saved
+	}
+	if !r.Unknown() {
+		return false
+	}
+	// A definite no speaks for its own try alone, and an earlier one may have acted. The
+	// error of another run that the action returned as it was may be a no, and the action
+	// never said that it did nothing itself.
+	return r.Definite || r.Err.End == nil && !r.ReadOnly && !r.NoEffect
+}
+
 // EventLine is an Event's saved line, and the form of the lines the library
 // writes on a run's page.
 type EventLine struct {
