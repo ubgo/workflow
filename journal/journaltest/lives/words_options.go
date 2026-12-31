@@ -240,6 +240,9 @@ func (m *wordLife) holdAttempt(v journal.View, req journal.ResetRequest, done ma
 			continue
 		}
 		c, err := m.read(l.Run)
+		if m.pruned && errors.Is(err, workflow.ErrNotFound) { // the order went on as another generation, and this one was pruned
+			continue
+		}
 		if err != nil {
 			m.Fatal(err, m.log)
 		}
