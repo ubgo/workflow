@@ -12,7 +12,8 @@ import (
 // going: the way is to let it go on.
 type Way struct {
 	// Reset is a reset of the refused run (ForwardError.Run) that is allowed;
-	// nil: the way is no reset.
+	// nil: the way is no reset. No compensation is in its way, but it can still
+	// ask about children that stand, as every reset does (NextKey).
 	Reset  *ResetRequest
 	Resume bool // resume the run, on code whose path makes the lost compensation again
 	NewRun bool // start a new run in the place of the refused one
@@ -31,8 +32,8 @@ func (w Way) String() string { return w.Text }
 // newResetWay is the way of a reset, with what the reset does in words.
 func newResetWay(req ResetRequest, does string) Way {
 	text := "reset from " + req.From
-	if req.KeepDone {
-		text += " with KeepDone"
+	if options := req.requestOptions(nil); options != "" {
+		text += " with " + options
 	}
 	return Way{Reset: &req, Text: text + ", which " + does}
 }
@@ -234,9 +235,10 @@ func (b goingBack) resetAfterLast() (*ResetRequest, error) {
 }
 
 // resetFrom is a reset from call r, nil when it is not allowed, or is the one
-// that was refused. When the refused request had KeepDone, the answer has it
-// too: without it the reset would start done children again, and would be
-// refused for one that gave something back.
+// that was refused. KeepDone and DropSignals are as in the refused request:
+// without KeepDone the reset would start done children again, and would be
+// refused for one that gave something back. What stands in the children is not
+// asked here (refuseQuestions).
 func (b goingBack) resetFrom(r Record) (*ResetRequest, error) {
 	if r.Key == b.from.Key && r.Seq == b.from.Seq {
 		return nil, nil
@@ -246,7 +248,7 @@ func (b goingBack) resetFrom(r Record) (*ResetRequest, error) {
 	if err != nil || len(found.why) > 0 {
 		return nil, err
 	}
-	return &ResetRequest{From: r.Key, KeepDone: b.keepDone}, nil
+	return &ResetRequest{From: r.Key, KeepDone: b.keepDone, DropSignals: b.dropSignals}, nil
 }
 
 // endTaken reports whether the run above v took v's end, so v is not reset or

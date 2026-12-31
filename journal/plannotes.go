@@ -32,7 +32,9 @@ type PlannedCall struct {
 	EqualTo []string
 	// Children are the children the call starts again.
 	Children []ChildLink
-	// Signal is the kept signal a wait would take now.
+	// Signal is the kept signal that a Wait or a Select would take at once, if
+	// the calls before it go as they did. A wait with SinceReached passes over
+	// what was kept before it, which the plan does not know.
 	Signal string
 }
 
@@ -73,7 +75,7 @@ func (p *planner) plannedCalls() []PlannedCall {
 				}
 			}
 		case KindWait, KindSelect:
-			c.Signal = r.wouldTake(free)
+			c.Signal, free = r.takeFrom(free)
 		}
 		if r.hasAnswer() {
 			before = append(before, r.Key)
@@ -87,35 +89,40 @@ func (p *planner) plannedCalls() []PlannedCall {
 // input may depend on.
 func (r Record) hasAnswer() bool { return r.RunsOrWaits() && r.Kind != KindSleep }
 
-// freeSignals are the kept signals no call holds after the reset: by name, the
-// key of the oldest. With DropSignals, those the calls that run again took stay
-// taken.
-func (p *planner) freeSignals() map[string]string {
+// freeSignals are the kept signals no call holds after the reset, in the order a
+// run takes them: by when they were kept, then by the store's order. With
+// DropSignals, those the calls that run again took stay taken.
+func (p *planner) freeSignals() []Record {
 	took := map[string]bool{}
 	for _, r := range p.calls {
 		if (!p.runsAgain(r) || p.req.DropSignals) && r.Took != "" {
 			took[r.Took] = true
 		}
 	}
-	free := map[string]string{}
+	var free []Record
 	for _, r := range p.view.Records {
-		if r.Kind == KindSignal && !took[r.Key] && free[r.ID] == "" {
-			free[r.ID] = r.Key
+		if r.Kind == KindSignal && !took[r.Key] {
+			free = append(free, r)
 		}
 	}
+	slices.SortStableFunc(free, func(a, b Record) int { return cmp.Or(a.At.Compare(b.At), cmp.Compare(a.Seq, b.Seq)) })
 	return free
 }
 
-// wouldTake is the signal among the free ones that a Wait or a Select takes at
-// once: that of its first case with one, "" when it has to wait.
-func (r Record) wouldTake(free map[string]string) string {
-	for _, name := range strings.Split(r.Action, " | ") {
-		name, _, _ = strings.Cut(name, " ")
-		if k := free[name]; k != "" {
-			return k
-		}
+// takeFrom is the key of the signal among the free ones that a Wait or a Select
+// takes at once, the first that any of its cases names, and what is left for the
+// calls after it. The key is "" when the call has to wait.
+func (r Record) takeFrom(free []Record) (key string, left []Record) {
+	var names []string
+	for _, one := range strings.Split(r.Action, " | ") {
+		name, _, _ := strings.Cut(one, " ")
+		names = append(names, name)
 	}
-	return ""
+	i := slices.IndexFunc(free, func(s Record) bool { return slices.Contains(names, s.ID) })
+	if i < 0 {
+		return "", free
+	}
+	return free[i].Key, slices.Delete(slices.Clone(free), i, i+1)
 }
 
 // equalTo are the other calls that run again and ask for the same as r.
@@ -129,21 +136,34 @@ func (p *planner) equalTo(r Record) []string {
 	return out
 }
 
-// unknownBefore are the calls of the generation's older attempts whose outcome
-// nobody knows and that the current attempt has not made.
+// unknownBefore names what the generation's older attempts did whose outcome
+// nobody knows, and that no later attempt asked for again.
 func (p *planner) unknownBefore() []string {
 	var out []string
-	for _, s := range p.view.Past {
-		if s.Generation != p.view.Generation {
+	for _, s := range p.view.Stands() {
+		if s.Generation != p.view.Generation || s.Attempt == p.view.Attempt || s.Pruned || s.Done || s.Reached || s.GivenBack {
 			continue
 		}
-		for _, r := range s.Records {
-			if _, made := p.call(r.Key); r.Unknown() && !made && !slices.Contains(out, r.Key) {
-				out = append(out, r.Key)
+		out = append(out, fmt.Sprintf("%s of attempt %d", cmp.Or(s.Record.Key, "the body"), s.Attempt))
+	}
+	return out
+}
+
+// notesOnEarlier say of each Do that NextKey names and the current attempt has
+// not made which attempt made it: the new key belongs to the input it had there.
+func (p *planner) notesOnEarlier() (notes []string) {
+	for _, k := range p.req.NextKey {
+		if _, current := p.call(k); current {
+			continue
+		}
+		for _, s := range p.view.Past {
+			if r := s.record(k); s.Instance == p.view.Instance && r.Kind == KindDo && r.Request == p.named[k].Request {
+				notes = append(notes, fmt.Sprintf("NextKey gives %s of attempt %d a new key: it is sent when the call is made again with the input it had there", k, r.Attempt))
+				break
 			}
 		}
 	}
-	return out
+	return notes
 }
 
 // notesOnNoKey say what a child that starts again does once more with nothing

@@ -265,6 +265,7 @@ Now the refund is certain. The run still ended with the courier's error, since n
 - **Do not start the new run before the refund is certain.** If the money did not go back, Alice would pay for two lamps.
 - **A refund that sends no key is not sent again.** Look at the provider's page. If the money did not go back, send it by hand.
 - **A refund that is done is not made again**, also not when you reset from it.
+- **A child that gave back its own work and then failed** blocks each reset of its call in the parent, also one with `NextKey`. The way on is a new run of the parent.
 
 To see what a reset would do before you do it, and to undo a run that is already done, see [Operations](../guides/operations.md).
 

@@ -24,8 +24,9 @@ type ResetPlan struct {
 	// children that start again that are sent again with nothing to dedupe
 	// them, and those that get a new key.
 	Notes []string
-	// Unknown are calls of older attempts whose outcome nobody knows and that
-	// no later attempt reached.
+	// Unknown are the effects of older attempts whose outcome nobody knows and
+	// that no later attempt asked for again, "charge#0 of attempt 1": the same
+	// call with another input is another request. Ask the provider about them.
 	Unknown []string
 	// Raises are the identities whose decline count the reset raises.
 	Raises []string
@@ -108,10 +109,11 @@ type planner struct {
 	view  View
 	read  ReadRun // nil: the run has no other above or below it
 	req   ResetRequest
-	calls []Record        // of the current attempt
-	from  Record          // the call at the reset point; the zero Record: the start
-	next  map[string]bool // the identities that NextKey gives a new key
-	raise map[string]bool // the identities whose decline count goes up: next, and what was declined
+	calls []Record          // of the current attempt
+	from  Record            // the call at the reset point; the zero Record: the start
+	named map[string]Record // what NextKey can name, by key: see callsByKey
+	next  map[string]bool   // the identities that NextKey gives a new key
+	raise map[string]bool   // the identities whose decline count goes up: next, and what was declined
 }
 
 // newPlanner checks the reset point and NextKey, and works out which keys change.
@@ -121,15 +123,9 @@ func newPlanner(v View, req ResetRequest, read ReadRun) (*planner, error) {
 	if err := p.setResetPoint(job); err != nil {
 		return nil, err
 	}
-	named := map[string]Record{}
-	for _, r := range v.childCalls(v.stretches()[0]) { // a call only an earlier attempt made can be named too
-		named[r.Key] = r
-	}
-	for _, r := range p.calls {
-		named[r.Key] = r
-	}
+	p.named = v.callsByKey()
 	var err error
-	if p.next, err = v.newKeys(named, req); err != nil {
+	if p.next, err = v.newKeys(p.named, req); err != nil {
 		return nil, err
 	}
 	p.raise = maps.Clone(p.next)
@@ -142,6 +138,24 @@ func newPlanner(v View, req ResetRequest, read ReadRun) (*planner, error) {
 		}
 	}
 	return p, nil
+}
+
+// callsByKey are the calls of the run's generation by their key, each from the
+// newest attempt that made it: the next attempt may make one again that the
+// current one never reached.
+func (v View) callsByKey() map[string]Record {
+	out := map[string]Record{}
+	for _, s := range v.stretches() {
+		if s.Instance != v.Instance {
+			continue
+		}
+		for _, r := range s.Records {
+			if _, newer := out[r.Key]; !newer && r.Kind != KindSignal {
+				out[r.Key] = r
+			}
+		}
+	}
+	return out
 }
 
 // setResetPoint finds the call the reset goes back to. job says that the current
@@ -192,6 +206,12 @@ func (p *planner) run(out *ResetPlan) (resetSteps, error) {
 				ErrMisuse, k, p.req.From)
 		}
 	}
+	for _, r := range p.calls { // an earlier attempt may have made the same request as another call
+		if !p.runsAgain(r) && r.Request != "" && p.next[r.Request] {
+			return steps, fmt.Errorf("%w: NextKey names a request that %s made too, which is before the reset point %s and does not run again: reset from it or earlier",
+				ErrMisuse, r.Key, p.req.From)
+		}
+	}
 	for _, r := range p.calls {
 		if !p.runsAgain(r) {
 			out.Kept = append(out.Kept, r.Key)
@@ -210,6 +230,7 @@ func (p *planner) run(out *ResetPlan) (resetSteps, error) {
 	if out.Notes = append(out.Notes, left...); err != nil {
 		return steps, err
 	}
+	out.Notes = append(out.Notes, p.notesOnEarlier()...)
 	out.Again, out.Unknown = p.plannedCalls(), p.unknownBefore()
 	return steps, nil
 }
@@ -232,9 +253,9 @@ func (v View) newKeys(byKey map[string]Record, req ResetRequest) (map[string]boo
 		}
 		r, ok := byKey[key]
 		if !ok || one && r.Kind != KindSpawn {
-			return nil, fmt.Errorf("%w: NextKey names %q, which the run's current attempt has not made", ErrNotFound, k)
+			return nil, fmt.Errorf("%w: NextKey names %q, which no attempt of the run has made", ErrNotFound, k)
 		}
-		i := slices.IndexFunc(back, func(u compensation) bool { return u.Key == r.Key })
+		i := slices.IndexFunc(back, func(u compensation) bool { return u.Key == r.Key || r.Request != "" && u.Request == r.Request })
 		if i >= 0 {
 			return nil, fmt.Errorf("%w: NextKey names %s, which %s %s: a new key would give it back a second time",
 				ErrMisuse, k, back[i].verb(), back[i].Compensates)

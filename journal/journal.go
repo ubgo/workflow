@@ -89,7 +89,8 @@ type ResetRequest struct {
 	From string
 	// NextKey names calls at or after From (or FromBody) whose requests get a
 	// new key, as after a definite decline; on a Call or Spawn, the child
-	// becomes a new one. One item of a Spawn is "payouts#0/9f3a#2": the hash
+	// becomes a new one. A call that only an earlier attempt made can be named
+	// too, and means the request that the newest of them made. One item of a Spawn is "payouts#0/9f3a#2": the hash
 	// as the plan prints it, or the whole one.
 	NextKey []string
 	// KeepDone keeps, for every Call or Spawn made again, each unchanged

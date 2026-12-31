@@ -389,6 +389,8 @@ type goingBack struct {
 	from     Record          // the call at the reset point; the zero Record: the start
 	next     map[string]bool // the identities that get a new child
 	keepDone bool            // a child that ended done and is asked for again is kept
+	// dropSignals is as the refused reset asked for it: only the ways on read it.
+	dropSignals bool
 }
 
 // hasKept reports whether a call that stays is one that is holds for.
@@ -562,6 +564,7 @@ func (p *planner) checkForwardOnly(out *ResetPlan) error {
 		from:         p.from,
 		next:         p.next,
 		keepDone:     p.req.KeepDone,
+		dropSignals:  p.req.DropSignals,
 	}
 	found, err := b.blockers()
 	out.Notes = found.notes

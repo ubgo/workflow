@@ -371,9 +371,9 @@ func TestForwardUnrepeatable(t *testing.T) {
 }
 
 // A run that gives something back had a child only in an earlier attempt, and
-// that child did a thing without a key. The plan does not look there; the write
-// does, and stops.
-func TestForwardPlanOfAnUndoingRunSkipsEarlierChildren(t *testing.T) {
+// that child did a thing without a key. The write that starts the child again
+// stops, so the plan looks there too and refuses.
+func TestForwardPlanOfAnUndoingRunLooksIntoEarlierChildren(t *testing.T) {
 	v := view(rec(1, "how#0", StatusFailed, kind(KindRun), readOnly))
 	v.Parent, v.Attempt = &Parent{Run: "gone", Undoing: true}, 2
 	v.Past = []Stretch{{Instance: "i", Generation: 1, Attempt: 1, Called: true,
@@ -442,5 +442,29 @@ func TestForwardWaysOfAChild(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), c.way) {
 			t.Errorf("%s: %v, want %q", name, err, c.way)
 		}
+	}
+}
+
+// A compensating child read something, continued as new, and gave the
+// money back in the body of its second generation, under a key that names that
+// generation. Made again it reads again, may continue with another input, and so
+// gives the money back under another key.
+func TestForwardBodyOfALaterGeneration(t *testing.T) {
+	kid := View{Run: "kid", Key: "id", Status: RunFailed, Instance: "k2", FirstInstance: "k1", Generation: 2, Attempt: 1,
+		BodyKey: BodyKey("k2"), BodyEnd: BodyUnknown, BodyKeyed: true,
+		Past: []Stretch{{Instance: "k1", Generation: 1, Attempt: 1, Continued: true, Called: true, BodyKey: BodyKey("k1"), BodyEnd: BodyDone,
+			Records: []Record{rec(1, "balance#0", StatusDone, kind(KindRun), readOnly)}}}}
+	runs := reader(map[RunID]View{"kid": kid})
+
+	v := view(rec(1, "a#0", StatusDone, keyed), rec(2, "back#0", StatusFailed, kind(KindCall), undoes("a#0"), func(r *Record) { r.Request = "id" }))
+	v.Children = []ChildLink{{Run: "kid", Record: "back#0", Identity: "id"}}
+	if _, err := PlanReset(v, ResetRequest{From: "back#0"}, runs); !errors.As(err, new(*ForwardError)) {
+		t.Errorf("a refund in the body of a later generation may be made twice, and the reset is allowed: %v", err)
+	}
+
+	v = view(rec(1, "back#0", StatusFailed, kind(KindCall)))
+	v.Children, v.Parent = []ChildLink{{Run: "kid", Record: "back#0", Identity: "id"}}, &Parent{Run: "above", Undoing: true}
+	if _, err := PlanReset(v, ResetRequest{From: "back#0"}, runs); !errors.As(err, new(*ForwardError)) {
+		t.Errorf("the same, below a run that gives something back: %v", err)
 	}
 }

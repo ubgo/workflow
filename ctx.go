@@ -373,8 +373,9 @@ func LastCall(ctx Ctx) (CallRef, bool) {
 }
 
 // Compensating returns a Ctx of the same scope whose saved calls are recorded
-// as undoing the call c names. A reset reads the link: it never keeps an
-// effect whose compensation it sends to history. It changes nothing about how
+// as undoing the call c names. A reset reads the link: once a compensation is
+// done, or may be, no reset makes the effect again, and none forgets that it was
+// given back. It changes nothing about how
 // calls run or match. A CallRef of another run, of a call this pass has not
 // made, or of a Spawn, whose children each undo their own work, fails the run
 // with ErrMisuse. So does one of a call that was itself made on such a Ctx: an
@@ -384,10 +385,6 @@ func LastCall(ctx Ctx) (CallRef, bool) {
 // A Spawn made on it, or on a Ctx derived from it, fails the run with ErrMisuse
 // before anything starts: it is saved as done once its children exist, which
 // says nothing about what they undid. Make each item a Call.
-//
-// When a reset gives the effect a new key because it was undone, the calls that
-// undid it get new keys in the same write, so a refund that names the order and
-// not the charge gives back the new charge too.
 func Compensating(ctx Ctx, c CallRef) Ctx {
 	sc, err := scopeOf(ctx)
 	if err != nil {

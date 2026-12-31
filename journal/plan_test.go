@@ -39,7 +39,7 @@ func TestPlanReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := fmt.Sprintf("%s attempt %d keeps %v raises %v unknown %v", p.From, p.Attempt, p.Kept, p.Raises, p.Unknown)
-	if want := "b#0 attempt 2 keeps [a#0] raises [i/b~h0#0] unknown [lost#0]"; got != want {
+	if want := "b#0 attempt 2 keeps [a#0] raises [i/b~h0#0] unknown [lost#0 of attempt 1]"; got != want {
 		t.Fatalf("%s\nwant %s", got, want)
 	}
 	for i, want := range []string{

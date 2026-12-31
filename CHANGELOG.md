@@ -61,6 +61,11 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Fixed
 
+- A reset, and a parent that starts a child again, look at what the body of a child's later generation did. A child that continued as new and gave the money back in its body, without a saved call, could give it back twice after a reset.
+- The preview of a reset names the signal that a wait really takes: the oldest of all its cases, and each signal for one wait only.
+- The preview of a reset lists an effect of an older attempt with an unknown outcome also when a later attempt made the same call with another input, and says the attempt: `charge#0 of attempt 1`. It leaves out what a later attempt settled.
+- `NextKey` can name a `Do` that only an earlier attempt of the run made. It was `ErrNotFound`, and the next attempt sent the old key.
+- A way on in a `journal.ForwardError` keeps `DropSignals` of the refused reset.
 - `Timeout` with a time below 0 waited for ever. It is over at once now, as for `Sleep` and `OnTimeout`: the wait or the call fails with `ErrTimeout`, and nothing is called or started. `Timeout(0)` still means never. On `Define`, and as the window of `Misfire`, a time below 0 is refused with `ErrMisuse`.
 - `errors.Is` in a flow finds `ErrRunEnded`, `ErrSkipped`, `ErrUnknownSignal`, `ErrUnsupported`, `ErrWaiting` and `ErrPinned` in the error of a saved call. Before, a flow that sent a signal to a run that had ended could not tell.
 - `Event` saves an error in its `Attrs` as its text, not as `{}`, and a duration as `1m30s`, not as a number.
