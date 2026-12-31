@@ -52,8 +52,12 @@ func versionsCount(t *testing.T, h Harness) {
 	done, failed := f.createRun("vc"), f.createRun("vc")
 	v2 := newRun("vc", "")
 	v2.Version = 2
+	first := f.create(v2)[0]
+	f.wait(time.Second)
+	v2 = newRun("vc", "")
+	v2.Version = 2
 	f.create(v2)
-	cs := f.claim("n1", 10, "vc") // the version 2 run has no body here
+	cs := f.claim("n1", 10, "vc") // the version 2 runs have no body here
 	if len(cs) != 2 {
 		t.Fatalf("claim took %v, want the two version 1 runs", ids(cs))
 	}
@@ -68,8 +72,8 @@ func versionsCount(t *testing.T, h Harness) {
 		t.Fatalf("version 1: %+v, want 1 live run (the failed one)", c)
 	}
 	c := f.versionCount("vc", 2)
-	if c.Runs != 1 || c.OldestDue.IsZero() || c.Served {
-		t.Fatalf("version 2: %+v, want 1 due run, not served", c)
+	if due := f.get(first).DueAt; c.Runs != 2 || due.IsZero() || !c.OldestDue.Equal(due) || c.Served {
+		t.Fatalf("version 2: %+v, want 2 due runs, the oldest since %v, not served", c, due)
 	}
 }
 
@@ -201,6 +205,13 @@ func versionsFleet(t *testing.T, h Harness) {
 	serve("n2", 1, 2, 3)
 	if c := current(); c != 3 {
 		t.Fatalf("nodes serving {1, 3} and {1, 2, 3}: current %d, want 3", c)
+	}
+	up := newFixture(t, h)
+	up.versioner()
+	up.claimAs("n1", "fv", 0, backend.ServedVersion{Version: 2})
+	up.claimAs("n2", "fv", 0, backend.ServedVersion{Version: 3, UpgradeFrom: 2})
+	if v := up.flowVersions("fv"); v.Current != 2 {
+		t.Fatalf("nodes serving {2} and {3, which upgrades from 2}: current %d, want 2", v.Current)
 	}
 }
 

@@ -151,6 +151,11 @@ func limitsFenced(t *testing.T, h Harness) {
 	if !f.admit(now, nil, key) {
 		t.Fatal("the current pass was refused")
 	}
+	_, _, err := lim.Admit(f.ctx, backend.Admission{Run: id, Lease: c.Lease}) // it names no key: a current one would give the slot back
+	f.wantLeaseLost("Admit", err)
+	if n, _, err := lim.Holders(f.ctx, key.Key, 1); err != nil || len(n) != 1 {
+		t.Fatalf("after a stale admission without the key %d runs have its slot (%v), want the current pass", len(n), err)
+	}
 	f.done(now)
 }
 
@@ -476,6 +481,9 @@ func limitsHolding(t *testing.T, h Harness) {
 	cs := f.claim("n1", 1, "hd")
 	if len(cs) != 1 || !f.admit(cs[0], nil, key) {
 		t.Fatal("the first run was not admitted")
+	}
+	if n, _, err := lim.Holding(f.ctx, key.Key); err != nil || n != 2 {
+		t.Fatalf("one running and one queued run: Holding %d, %v; want 2", n, err)
 	}
 	f.settle(cs[0], journal.Settlement{Status: journal.RunFailed})
 	n, max, err := lim.Holding(f.ctx, key.Key)

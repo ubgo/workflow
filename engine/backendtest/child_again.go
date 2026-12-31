@@ -81,6 +81,9 @@ func againKeepDone(t *testing.T, h Harness) {
 	if n := len(f.signals(fam.parent, address(c, "pay#0").EndSignal())); n != 1 {
 		t.Fatalf("the new call got %d ends of the kept child, want 1", n)
 	}
+	if e := f.endOf(fam, c); e.Status != journal.RunDone || string(e.Out) != "1" {
+		t.Fatalf("the end of the kept child is %s with %s, want done with 1", e.Status, e.Out)
+	}
 	f.park(c, "pay#0", "kid")
 	f.wantStatus(fam.parent, journal.RunQueued) // the end came during the pass
 }

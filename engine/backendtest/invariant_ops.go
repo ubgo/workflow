@@ -135,6 +135,7 @@ func (iw *invWorld) cancelOne(ctx context.Context) {
 	}
 	if ok {
 		err := iw.engs[1].Cancel(ctx, workflow.RunRef{ID: id})
+		iw.count("cancelled", err)
 		if err != nil && !errors.Is(err, workflow.ErrRunEnded) && ctx.Err() == nil {
 			iw.failf("cancel %s: %v", id, err)
 		}
@@ -144,6 +145,7 @@ func (iw *invWorld) cancelOne(ctx context.Context) {
 func (iw *invWorld) signalOne(ctx context.Context) {
 	if id, ok := iw.pick(); ok {
 		err := workflow.Send(ctx, iw.engs[2], workflow.RunRef{ID: id}, iw.sig, 1)
+		iw.count("signalled", err)
 		if err != nil && !errors.Is(err, workflow.ErrRunEnded) && ctx.Err() == nil {
 			iw.failf("signal %s: %v", id, err)
 		}
@@ -164,6 +166,7 @@ func (iw *invWorld) changeLimit(ctx context.Context) {
 	iw.caps[key] = append(iw.caps[key], invCap{at: time.Now(), l: higher(old, l)})
 	iw.mu.Unlock()
 	err := iw.engs[0].SetLimit(ctx, key, l)
+	iw.count("limit changed", err)
 	iw.mu.Lock()
 	iw.caps[key] = append(iw.caps[key], invCap{at: time.Now(), l: l})
 	iw.mu.Unlock()

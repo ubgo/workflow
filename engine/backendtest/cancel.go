@@ -134,4 +134,11 @@ func resumeRules(t *testing.T, h Harness) {
 	done := f.createRun("rs")
 	f.done(f.claimOne("rs", done))
 	f.wantErr("resume of a done run", errOf(f.be.Resume(f.ctx, done)), journal.ErrRunEnded)
+	gone := f.createRun("rs")
+	c := f.claimOne("rs", gone)
+	f.noErr("put", f.be.Put(f.ctx, gone, c.Lease, rec("step#0", journal.StatusDone)))
+	f.settle(c, journal.Settlement{Status: journal.RunFailed})
+	f.cancel("a failed run", gone, true, nil)
+	f.wantErr("resume of a cancelled run", errOf(f.be.Resume(f.ctx, gone)), journal.ErrRunEnded)
+	f.wantStatus(gone, journal.RunCancelled)
 }

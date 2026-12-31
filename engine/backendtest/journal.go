@@ -1,11 +1,11 @@
 package backendtest
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
@@ -130,11 +130,15 @@ func journalDeliverStopped(t *testing.T, h Harness) {
 // journalDeliverEnded: a signal to a run that ended is refused.
 func journalDeliverEnded(t *testing.T, h Harness) {
 	f := newFixture(t, h)
-	id := f.createRun("j")
-	f.done(f.claimOne("j", id))
-	_, err := f.be.Deliver(f.ctx, id, journal.Record{ID: "late", Output: []byte(`1`)})
-	if !errors.Is(err, journal.ErrRunEnded) {
-		t.Fatalf("deliver to a done run: %v, want ErrRunEnded", err)
+	done, cancelled := f.createRun("j"), f.createRun("j-cancelled")
+	f.done(f.claimOne("j", done))
+	f.cancel("a queued run", cancelled, true, nil)
+	for _, id := range []workflow.RunID{done, cancelled} {
+		_, err := f.be.Deliver(f.ctx, id, journal.Record{ID: "late", Output: []byte(`1`)})
+		f.wantErr("deliver to a run that is "+string(f.get(id).Status), err, journal.ErrRunEnded)
+		if n := len(f.signals(id, "late")); n != 0 {
+			t.Fatalf("a run that ended kept %d signals", n)
+		}
 	}
 }
 
@@ -163,6 +167,18 @@ func viewWhole(t *testing.T, h Harness) {
 		fact{"children", len(v.Children) == 1 && v.Children[0].Run == child && v.Children[0].Record == "pay#0"},
 		fact{"history", len(v.Past) == 1 && v.Past[0].Generation == 1 && v.Past[0].Continued && len(v.Past[0].Records) == 1 &&
 			v.Past[0].Records[0].Key == "old#0" && string(v.Past[0].Records[0].Input) == `{"n":1}`})
+	f.park(c, "pay#0", "kid")
+	f.reset(id, journal.ResetRequest{From: journal.FromStart})
+	v, err = vw.View(f.ctx, id)
+	f.noErr("view", err)
+	inputs := map[string]string{} // of the ended stretches, by record
+	for _, p := range v.Past {
+		for _, r := range p.Records {
+			inputs[r.Key] = string(r.Input)
+		}
+	}
+	f.check("the view after a reset", v, fact{"attempt", v.Attempt == 2}, fact{"records", len(v.Records) == 0},
+		fact{"history", len(v.Past) == 2 && inputs["old#0"] == `{"n":1}` && inputs["cur#0"] == `{"n":2}`})
 	_, err = vw.View(f.ctx, "r_missing")
 	f.wantErr("view of an unknown run", err, journal.ErrNotFound)
 }

@@ -153,8 +153,8 @@ func spawner(name string, child workflow.Flow[item, int], opts ...workflow.Spawn
 	})
 }
 
-// checkTally fails the case unless Done came one time, with the output of each
-// of the n children at its place.
+// checkTally fails the case unless Done has the output of each of the n children
+// at its place.
 func checkTally(t *testing.T, got tally, n int) {
 	t.Helper()
 	if got.Succeeded != n || got.Failed != 0 || len(got.Outs) != n {

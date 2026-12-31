@@ -41,11 +41,22 @@ var statusWrites = map[string]func(f *fixture, fam family){
 	"a child failed wakes its parent": func(f *fixture, fam family) {
 		f.changesMatch(settling(f, f.claimOne("child", fam.child), stopped(journal.RunFailed)), fam.parent, fam.child)
 	},
-	"a changed child stops its parent, and each act that ends it wakes the parent": func(f *fixture, fam family) {
+	"a changed child stops its parent, and its resume wakes the parent": func(f *fixture, fam family) {
 		c := f.claimOne("child", fam.child)
 		f.noErr("put", f.be.Put(f.ctx, fam.child, c.Lease, rec("step#0", journal.StatusDone)))
 		f.changesMatch(settling(f, c, stopped(journal.RunChanged)), fam.parent, fam.child)
 		f.changesMatch(func() ([]journal.Change, error) { return f.be.Resume(f.ctx, fam.child) }, fam.parent, fam.child)
+	},
+	"the cancel of a changed child wakes its parent": func(f *fixture, fam family) {
+		f.childChanged("child", fam.child)
+		f.changesMatch(func() ([]journal.Change, error) { return f.be.Cancel(f.ctx, fam.child) }, fam.parent, fam.child)
+	},
+	"the reset of a changed child wakes its parent": func(f *fixture, fam family) {
+		f.childChanged("child", fam.child)
+		l := f.operatorLease(fam.child)
+		f.changesMatch(func() ([]journal.Change, error) {
+			return f.be.Reset(f.ctx, fam.child, l, journal.ResetRequest{From: journal.FromStart})
+		}, fam.parent, fam.child)
 	},
 	"a settle of a run asked to cancel": func(f *fixture, fam family) {
 		c := f.claimOne("child", fam.child)
@@ -239,7 +250,7 @@ func changedLeaves(t *testing.T, h Harness) {
 	detach := func(nr *backend.NewRun) { nr.Parent.Detached = true }
 	p := f.createRun("parent")
 	pc := f.claimOne("parent", p)
-	a := f.callTo(pc, "pay#0", "child", "ka", detach).ID
+	a := f.callTo(pc, "pay#0", "child", "ka", nil).ID
 	f.settle(pc, journal.Settlement{Status: journal.RunWaiting, Waits: []journal.Waiting{{Kind: journal.KindWait, Key: "ok#0", Signal: "ok"}}})
 	f.childChanged("child", a)
 	f.wantStatus(p, journal.RunWaiting)

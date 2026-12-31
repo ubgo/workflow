@@ -428,6 +428,28 @@ func limitsBacklog(t *testing.T, h Harness) {
 			f.done(c)
 		}
 	}
+	// room comes where the backend cannot see it, so only the RecheckAt helps
+	f := newFixture(t, h)
+	f.limiter()
+	key := journal.LimitKey{Key: "a", Max: 1}
+	const waiting = 4
+	for range waiting {
+		r := newRun("post", "")
+		r.Limits = []journal.LimitKey{key}
+		f.create(r)
+	}
+	cs := f.claim("n1", 1, "post")
+	if len(cs) != 1 {
+		t.Fatalf("a claim of one run took %d", len(cs))
+	}
+	f.refuse(cs[0], key, backend.MaxRuns(0), f.now().Add(10*time.Second))
+	if cs := f.claim("n1", waiting, "post"); len(cs) != 0 {
+		t.Fatalf("a claim took %d runs of the full key before the RecheckAt", len(cs))
+	}
+	f.wait(11 * time.Second)
+	if cs := f.claim("n1", waiting, "post"); len(cs) != waiting {
+		t.Fatalf("after the RecheckAt of one refusal a claim took %d runs, want all %d that wait for the key", len(cs), waiting)
+	}
 }
 
 // limitsSnoozers: more runs than the key has slots, and each works a little and

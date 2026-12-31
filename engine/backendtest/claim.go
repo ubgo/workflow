@@ -186,6 +186,9 @@ func claimHolds(t *testing.T, h Harness) {
 	if cs := f.claimWith("hk", holding("hash:k1")); len(cs) != 0 {
 		t.Fatal("a worker without seal:s1 took a run given back for it")
 	}
+	if cs := f.claimWith("hk", holding("seal:s1")); len(cs) != 0 {
+		t.Fatal("a worker without hash:k1 took a run given back for seal:s1: it still needs both")
+	}
 	cs = f.claimWith("hk", holding("hash:k1", "seal:s1"))
 	if len(cs) != 1 || cs[0].Row.ID != id {
 		t.Fatalf("a worker holding seal:s1 took %v, want %s", ids(cs), id)

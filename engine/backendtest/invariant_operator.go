@@ -39,6 +39,16 @@ func newInvOperated() invOperated {
 		ends: map[invAttempt]int{}, outs: map[invAttempt]map[string]string{}}
 }
 
+// count notes that an operation changed something, unless it was refused.
+func (iw *invWorld) count(what string, err error) {
+	if err != nil {
+		return
+	}
+	iw.mu.Lock()
+	defer iw.mu.Unlock()
+	iw.did[what]++
+}
+
 // failsOnce answers an error the first time run asks: a fault in the code, which is
 // gone when the run is resumed.
 func (iw *invWorld) failsOnce(run workflow.RunID) error {

@@ -1,6 +1,7 @@
 package backendtest_test
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -34,11 +35,12 @@ func TestTheInvariantSearchClosesItsBackends(t *testing.T) {
 func TestTheInvariantSearchDoesWhatItSays(t *testing.T) {
 	h := backendtest.Harness{New: func(_ *testing.T, c clock.Clock) backend.Backend { return memory.New(memory.WithClock(c)) }}
 	did := map[string]int{}
+	all := []string{"reset", "reset a child", "resumed", "continued", "paused", "cancelled", "signalled", "limit changed", "worker stopped", "stalled"}
 	for seed := range int64(30) {
 		for what, n := range backendtest.InvariantRounds(t, h, 1000*(seed+1), 1, time.Second, time.Second) {
 			did[what] += n
 		}
-		if did["reset"] > 0 && did["reset a child"] > 0 && did["resumed"] > 0 && did["continued"] > 0 && did["paused"] > 0 {
+		if !slices.ContainsFunc(all, func(what string) bool { return did[what] == 0 }) {
 			return
 		}
 	}

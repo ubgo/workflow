@@ -261,6 +261,11 @@ func createKeepsFields(t *testing.T, h Harness) {
 		fact{"Dry", r.Dry}, fact{"Labels", maps.Equal(r.Labels, nr.Labels)}, fact{"Tick", r.Tick.Equal(nr.Tick)},
 		fact{"Source", r.Source == nr.Source}, fact{"Queue", r.Queue == nr.Queue}, fact{"Priority", r.Priority == nr.Priority},
 		fact{"Created", !r.Created.IsZero()}, fact{"Ended", r.Ended.IsZero()}, fact{"Parent", r.Parent == nil})
+	made := newRun("kf", "made-1")
+	made.LibraryKey = true
+	if r := f.get(f.create(made)[0]); !r.LibraryKey || r.KeepKey {
+		t.Fatalf("a run under a key of the library: LibraryKey %v, KeepKey %v; want true and false", r.LibraryKey, r.KeepKey)
+	}
 	if !backend.Has(f.be, backend.CapView) {
 		return
 	}

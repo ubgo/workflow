@@ -240,6 +240,7 @@ func (iw *invWorld) stopWorker(ctx context.Context) {
 	iw.mu.Lock()
 	iw.workers[i] = w
 	iw.mu.Unlock()
+	iw.count("worker stopped", nil)
 }
 
 // sweep forgets the live entries of runs that reached a final status.

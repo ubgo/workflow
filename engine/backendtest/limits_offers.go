@@ -105,6 +105,7 @@ func limitsStartMax(t *testing.T, h Harness) {
 	if _, err := f.tryCreate(with(5)); !errors.Is(err, workflow.ErrSkipped) {
 		t.Errorf("a start under 5 beside one run, with 1 saved: %v, want ErrSkipped", err)
 	}
+	saved("after a refused start", backend.MaxRuns(1))
 	if !f.admit(f.claimOne("sm", first), nil, with(5).Limits...) {
 		t.Fatal("the first run was refused")
 	}
@@ -286,8 +287,8 @@ func limitsTwoFreed(t *testing.T, h Harness) {
 	}
 }
 
-// limitsMovedOffer: a worker claims a waiting run for the free slot and dies,
-// and the run is moved to another version. The slot goes to the next waiting
+// limitsMovedOffer: a worker claims a waiting run for the free slot, and
+// before its admission the run is moved to another version. The slot goes to the next waiting
 // run: no worker of the old version can take the moved run any more.
 func limitsMovedOffer(t *testing.T, h Harness) {
 	f := newFixture(t, h)

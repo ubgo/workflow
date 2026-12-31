@@ -52,6 +52,7 @@ func (iw *invWorld) call(wctx workflow.Ctx, key string, n int) func(context.Cont
 		if stall {
 			iw.mu.Lock()
 			iw.stalls++
+			iw.did["stalled"]++
 			iw.mu.Unlock()
 			if !iw.be.outlast(iw.round, ctx, run) {
 				iw.failf("a stalled call of run %s saw neither its lease renewed nor the run go on without it", run)

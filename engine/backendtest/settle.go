@@ -2,6 +2,7 @@ package backendtest
 
 import (
 	"context"
+	"reflect"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -35,14 +36,17 @@ func settleKeepsFields(t *testing.T, h Harness) {
 	r := settled(journal.Settlement{Status: journal.RunDone, Output: []byte(`{"n":1}`), Codec: "json", Progress: []byte(`"all"`), ProgressCodec: "x"})
 	f.check("a done run", r, fact{"status", r.Status == journal.RunDone}, fact{"output", string(r.Output) == `{"n":1}` && r.OutputCodec == "json"},
 		fact{"progress", string(r.Progress) == `"all"` && r.ProgressCodec == "x"}, fact{"end", !r.Ended.IsZero()}, fact{"error", r.Err == nil})
-	r = settled(journal.Settlement{Status: journal.RunFailed, Err: &journal.SavedError{Msg: "no", Code: "declined", Call: "charge#0"}})
-	f.check("a failed run", r, fact{"status", r.Status == journal.RunFailed}, fact{"error", r.Err != nil && r.Err.Msg == "no" && r.Err.Code == "declined" && r.Err.Call == "charge#0"},
+	why := journal.SavedError{Msg: "no", Code: "declined", Call: "charge#0", Type: []byte(`{"n":2}`)}
+	r = settled(journal.Settlement{Status: journal.RunFailed, Err: &why})
+	f.check("a failed run", r, fact{"status", r.Status == journal.RunFailed}, fact{"error", r.Err != nil && reflect.DeepEqual(*r.Err, why)},
 		fact{"end", r.Ended.IsZero()})
 	r = settled(journal.Settlement{Status: journal.RunChanged, Err: &journal.SavedError{Msg: "charge#0 is gone", Code: "changed"}})
 	f.check("a changed run", r, fact{"status", r.Status == journal.RunChanged}, fact{"error", r.Err != nil && r.Err.Msg == "charge#0 is gone"},
 		fact{"ChangedBy", r.ChangedBy == ""})
-	r = settled(journal.Settlement{Status: journal.RunWaiting, DueAt: due, Waits: []journal.Waiting{{Kind: journal.KindSleep, Key: "nap#0", Until: due}}})
+	r = settled(journal.Settlement{Status: journal.RunWaiting, DueAt: due, Progress: []byte(`"half"`), ProgressCodec: "x",
+		Waits: []journal.Waiting{{Kind: journal.KindSleep, Key: "nap#0", Until: due}}})
 	f.check("a waiting run", r, fact{"status", r.Status == journal.RunWaiting}, fact{"due time", r.DueAt.Equal(due)},
+		fact{"progress", string(r.Progress) == `"half"` && r.ProgressCodec == "x"},
 		fact{"waits", len(r.Waits) == 1 && r.Waits[0].Key == "nap#0" && r.Waits[0].Until.Equal(due)})
 }
 
@@ -126,7 +130,7 @@ func settleDoneWins(t *testing.T, h Harness) {
 func settleCommitTime(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.need(backend.CapQuery)
-	delay := 2 * time.Minute // past the prune margin, inside the lease
+	delay := 2 * time.Minute // inside the lease
 	f.lease = 10 * time.Minute
 	id := f.createRun("ct")
 	c := f.claimOne("ct", id)

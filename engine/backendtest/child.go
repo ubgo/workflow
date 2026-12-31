@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -281,9 +282,10 @@ func childVersion(t *testing.T, h Harness) {
 }
 
 // childQueue: real flows on two workers, one that serves only the queue of the
-// parents and one that serves only "mail", the queue of the child flow. However
+// parents and one that serves "mail", the queue of the child flow, and "fast". However
 // the parent names the child, it goes to "mail", unless the call names another
-// queue. In any other queue no worker takes it, and the parent waits for ever.
+// queue, here "fast". In any other queue no worker takes it, and the parent waits for
+// ever.
 func childQueue(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.need(backend.CapQueue)
@@ -444,8 +446,8 @@ func childLostSignals(t *testing.T, h Harness) {
 		if _, err := f.callAgain(c, func(nr *backend.NewRun) { nr.DropSignals = true }); err != nil || f.get(fam.child).Attempt != 1 {
 			t.Fatalf("the call was answered, and asked again it started the child after all (%v)", err)
 		}
-		if e := f.endOf(fam, c); e.Code != "notfound" || e.Definite {
-			t.Fatalf("the call ended %+v, want notfound and not a definite no", e)
+		if e := f.endOf(fam, c); e.Code != "notfound" || e.Definite || !strings.Contains(e.Err, "generation 1 ") {
+			t.Fatalf("the call ended %+v, want notfound, not a definite no, and the name of generation 1", e)
 		}
 	}
 }

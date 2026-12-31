@@ -2,6 +2,8 @@ package backendtest
 
 import (
 	"errors"
+	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -190,8 +192,14 @@ func operatorNotClaimed(t *testing.T, h Harness) {
 func operatorGiveBack(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	due := f.now().Add(time.Hour).Truncate(time.Microsecond)
-	for _, s := range []journal.Settlement{{Status: journal.RunWaiting, DueAt: due}, {Status: journal.RunQueued, DueAt: due, BodyTries: 1},
-		{Status: journal.RunFailed}, {Status: journal.RunChanged}, {Status: journal.RunDone, Output: []byte(`1`)}} {
+	naps := []journal.Waiting{{Kind: journal.KindSleep, Key: "nap#0", Until: due}}
+	for _, s := range []journal.Settlement{
+		{Status: journal.RunWaiting, DueAt: due, Waits: naps},
+		{Status: journal.RunQueued, DueAt: due, BodyTries: 1},
+		{Status: journal.RunFailed, Err: &journal.SavedError{Msg: "no", Code: "declined"}},
+		{Status: journal.RunChanged},
+		{Status: journal.RunDone, Output: []byte(`1`)},
+	} {
 		id := f.createRun("gb")
 		f.settle(f.claimOne("gb", id), s)
 		was := f.get(id)
@@ -201,6 +209,9 @@ func operatorGiveBack(t *testing.T, h Harness) {
 		if is.Status != was.Status || !is.DueAt.Equal(was.DueAt) || is.Attempt != was.Attempt || !is.Ended.Equal(was.Ended) {
 			t.Fatalf("a %s run given back by an operator: %+v, was %+v", s.Status, is, was)
 		}
+		sameWaits := slices.EqualFunc(is.Waits, s.Waits, func(a, b journal.Waiting) bool { return a.Kind == b.Kind && a.Key == b.Key && a.Until.Equal(b.Until) })
+		f.check("a run given back by an operator", is, fact{"tries", is.BodyTries == s.BodyTries},
+			fact{"output", string(is.Output) == string(s.Output)}, fact{"error", reflect.DeepEqual(is.Err, s.Err)}, fact{"waits", sameWaits})
 		f.wantLeaseLost("Reset", errOf(f.be.Reset(f.ctx, id, lease, journal.ResetRequest{From: journal.FromBody})))
 		if cs := f.claim("n1", 10, "gb"); len(cs) != 0 {
 			t.Fatalf("a %s run given back by an operator was claimed", s.Status)

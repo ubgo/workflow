@@ -78,8 +78,11 @@ func (f *fixture) wantKept(id workflow.RunID, what string, values ...any) {
 // aliasLimit is the limit key a run of the cases below names in its admission.
 const aliasLimit = "al/tenant"
 
+// startLimit is the one its start names.
+const startLimit = "~al"
+
 // answers are the reads of a run, its flow's versions, the schedules and what is
-// known of aliasLimit.
+// known of the two limits.
 func (f *fixture) answers(id workflow.RunID) []any {
 	f.t.Helper()
 	row := f.get(id)
@@ -111,10 +114,12 @@ func (f *fixture) answers(id workflow.RunID) []any {
 		out = append(out, &all, &due)
 	}
 	if backend.Has(f.be, backend.CapLimits) {
-		n, most, err := f.limiter().Holding(f.ctx, aliasLimit)
-		f.noErr("holding", err)
-		slots, _ := most.N()
-		out = append(out, &[]int{n, slots})
+		for _, key := range []string{aliasLimit, startLimit} {
+			n, most, err := f.limiter().Holding(f.ctx, key)
+			f.noErr("holding", err)
+			slots, _ := most.N()
+			out = append(out, &[]int{n, slots})
+		}
 	}
 	return out
 }
@@ -127,7 +132,7 @@ func (f *fixture) rich() backend.NewRun {
 		nr.Labels = map[string]string{"tenant": "acme"}
 	}
 	if backend.Has(f.be, backend.CapLimits) {
-		nr.Limits = []journal.LimitKey{{Key: "~al", Max: 1}}
+		nr.Limits = []journal.LimitKey{{Key: startLimit, Max: 1}}
 	}
 	return nr
 }
@@ -202,6 +207,10 @@ func aliasArguments(t *testing.T, h Harness) {
 	again := journal.ResetRequest{From: "charge#0", NextKey: []string{"charge#0"}}
 	f.reset(id, again)
 	kept("ResetRequest", &again)
+	c = f.claimOne("al", id)
+	set = journal.Settlement{Run: id, Status: journal.RunDone, Output: []byte(`{"n":1}`), Codec: journal.JSONCodec}
+	f.noErr("settle", errOf(f.be.Settle(f.ctx, c.Lease, set)))
+	kept("done Settlement", &set)
 }
 
 // aliasAnswers: what a caller does to an answer changes nothing in the store.
@@ -231,6 +240,9 @@ func aliasAnswers(t *testing.T, h Harness) {
 	set = journal.Settlement{Run: id, Status: journal.RunFailed, Err: &journal.SavedError{Msg: "no", Type: []byte(`{}`)}}
 	f.noErr("settle", errOf(f.be.Settle(f.ctx, c.Lease, set)))
 	kept("the reads of a failed run", f.answers(id)...)
+	f.reset(id, journal.ResetRequest{From: journal.FromBody})
+	f.done(f.claimOne("al", id))
+	kept("the reads of a done run", f.answers(id)...)
 }
 
 // aliasChanges: the changes a write answers are copies as well, down to the error
