@@ -57,6 +57,7 @@ var faults = slices.Concat(
 	limitOfferFaults,
 	limitEngineFaults,
 	scheduleFaults,
+	tickFaults,
 	versionFaults,
 	nodeFaults,
 	abilityFaults,

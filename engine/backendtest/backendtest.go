@@ -96,6 +96,7 @@ var cases = slices.Concat(
 	limitOfferCases,
 	limitEngineCases,
 	scheduleCases,
+	tickCases,
 	versionCases,
 	nodeCases,
 	abilityCases,

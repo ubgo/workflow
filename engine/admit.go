@@ -52,7 +52,7 @@ func (p *pass) admit(k *keeper) (end passEnd, ok bool) {
 	}
 	lim, err := backend.As[backend.Limiter](p.e.be, backend.CapLimits)
 	if err != nil {
-		if len(keys) == 0 && p.c.Row.Tick.IsZero() {
+		if len(keys) == 0 { // nor a slot of SkipIfRunning: createTick refuses such a tick here
 			return passEnd{}, true
 		}
 		p.e.logf(slog.LevelError, "a run with limits on a backend without the limits ability", "run", p.id)
