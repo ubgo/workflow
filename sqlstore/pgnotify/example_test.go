@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"log"
 	"os"
+	"os/signal"
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the driver "pgx"
@@ -21,12 +22,12 @@ func Example() {
 	}
 	defer db.Close()
 	n := pgnotify.New(db)
-	ctx := context.Background()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
 
 	wake := make(chan struct{}, 1)
 	go func() {
-		again := time.NewTicker(time.Second)
-		for ; ; <-again.C { // a lost connection is made again
+		for {
 			err := n.Listen(ctx, "new_orders", func() {
 				select {
 				case wake <- struct{}{}:
@@ -34,6 +35,11 @@ func Example() {
 				}
 			})
 			log.Print("listen: ", err)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Second): // then connect again
+			}
 		}
 	}()
 
@@ -44,6 +50,8 @@ func Example() {
 
 	for {
 		select {
+		case <-ctx.Done():
+			return
 		case <-wake:
 		case <-time.After(time.Minute):
 		}
