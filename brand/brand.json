@@ -1,8 +1,8 @@
 {
   "name": "workflow",
   "repo": "ubgo/workflow",
-  "tagline": "Cron, delayed jobs, background queues and multi-step workflows for Go, behind one interface",
-  "description": "Embeddable Go library for cron schedules, delayed and background jobs with retries, and multi-step workflows behind one Client interface, with swappable drivers: in-memory, SQL (SQLite, Postgres, MySQL 8) and Hatchet. Each driver declares its capabilities and a shared conformance suite proves them.",
+  "tagline": "Background jobs, schedules and long workflows for Go, written as plain functions",
+  "description": "Embeddable Go library for background jobs, cron schedules and long workflows. Each finished step of a plain Go function is saved, so a run goes on where it was after a crash or a deploy. Runs in memory, on files, SQLite or Postgres, with no server to install.",
   "homepage": "",
   "language": "go",
   "kind": "library",
@@ -13,23 +13,23 @@
     "github": "khanakia"
   },
   "positioning": {
-    "category": "Go job queue, scheduler and workflow library",
-    "audience": "Go developers building product backends (SaaS, sync pipelines, webhook delivery, notifications) and desktop or CLI apps that need a scheduler on an embedded SQLite file",
-    "wedge": "Every Go app rebuilds cron, a job queue, retries and multi-step workflows, and each library it picks locks it into one backend. ubgo/workflow puts them behind one interface, so the same handlers run in memory in tests, on SQLite, Postgres or MySQL in production, or on Hatchet, and a backend that cannot do something says so instead of faking it.",
+    "category": "Go library for durable workflows, background jobs and schedules",
+    "audience": "Go developers who build product backends (orders, payments, nightly syncs, support tickets, webhooks), and command line tools or desktop apps that must go on after a stop",
+    "wedge": "A job queue forgets where a long job was, and a workflow server is one more thing to run. With ubgo/workflow a job, a schedule and a workflow that takes a week are one thing: a Go function whose saved calls keep their results, in the database the app already has.",
     "differentiators": [
-      "One Client interface for schedules, jobs and workflows, with in-memory, SQL and Hatchet drivers",
-      "Honest capabilities: Start refuses a workflow that needs a capability the driver lacks, and an unsupported field returns ErrUnsupported naming it",
-      "A shared conformance suite every driver runs, plus multi-client tests on the SQL driver: each step claimed once, one cron tick per schedule across three clients, a dead worker's lease reclaimed",
-      "SQLite, Postgres and MySQL 8 on database/sql through ubgo/sqlb, with versioned migrations and transactional enqueue inside the app's own transaction",
-      "Own cron parser evaluated in an explicit time zone, and an injected clock for tests",
-      "Standard-library-only core, enforced by a dependency guard test",
-      "Batches with callbacks, unique and debounced jobs, claim check for big payloads, failover between backends, a transactional outbox and OpenTelemetry middleware as optional packages"
+      "One thing to learn: a flow is a Go function, and one with no saved call in it is a plain background job",
+      "After a crash or a deploy a run goes on from its last saved call, on another worker if there is one, and a finished call is not made again",
+      "Typed from end to end: input, result, signals and actions are checked by the compiler",
+      "The same function runs in a test, in a command line tool on files, and on workers with SQLite or Postgres",
+      "A failed run can be reset to the call you choose, and a preview says first what would run twice",
+      "Each run stays on the version of the flow that started it; code that no longer fits stops the run and says so",
+      "Starts inside the transaction of the app, or through an outbox when the runs live in another database",
+      "Root module on the standard library alone, enforced by a test"
     ]
   },
   "topics": [
-    "go", "golang", "job-queue", "background-jobs", "task-queue", "cron",
-    "scheduler", "workflow", "workflow-engine", "durable-execution",
-    "sqlite", "postgres", "mysql", "hatchet", "opentelemetry",
-    "retries", "outbox-pattern", "library"
+    "go", "golang", "workflow", "workflow-engine", "durable-execution", "background-jobs",
+    "job-queue", "task-queue", "cron", "scheduler", "sqlite", "postgres",
+    "retries", "saga", "outbox-pattern", "opentelemetry", "library"
   ]
 }
