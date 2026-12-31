@@ -78,6 +78,7 @@ type branchLife struct {
 	charges []*branchCharge
 	refunds map[string]bool   // by key
 	lost    map[string]string // by key of a request whose answer never came: the branch it is of
+	lostIn  map[string]bool   // the same by branch and attempt, whatever a later attempt was told
 	asked   map[string]string // by call that was made in this attempt: its key
 	keys    map[string]string // by call: the key it had last
 	heard   map[string]string // by branch: what the body heard in this attempt
@@ -98,7 +99,7 @@ func Branches(t testing.TB, st WordStore, run workflow.RunID, seed int64) Life {
 		r: rand.New(rand.NewSource(seed)), deaths: rand.New(rand.NewSource(seed)),
 		says:    map[string]int{"a": draw(allSays), "b": draw(allSays)},
 		order:   branchOrders[draw(len(branchOrders))],
-		refunds: map[string]bool{}, lost: map[string]string{},
+		refunds: map[string]bool{}, lost: map[string]string{}, lostIn: map[string]bool{},
 		keys: map[string]string{}, count: map[string]int{},
 	}
 	who := draw(2*len(branchBacks) - 1)
@@ -327,7 +328,7 @@ func (m *branchLife) answer(id, key string) (string, error) {
 		m.lie("a charge that was given back is asked for again under its key", "%s: charge %d", id, n)
 	}
 	if says == saysLost {
-		m.lost[key] = id
+		m.loses(id, key)
 		m.say("  %s: charge %d made, and no answer", id, n)
 		return "", errLost
 	}
@@ -335,6 +336,13 @@ func (m *branchLife) answer(id, key string) (string, error) {
 	m.say("  %s: charge %d made", id, n)
 	return fmt.Sprint(n), nil
 }
+
+// loses notes a request of a branch whose answer does not come. m.mu is held.
+func (m *branchLife) loses(id, key string) {
+	m.lost[key], m.lostIn[inAttempt(id, m.attempt)] = id, true
+}
+
+func inAttempt(id string, attempt int) string { return fmt.Sprintf("%s in attempt %d", id, attempt) }
 
 // refund gives back what the branch id did, by whoever has the ctx.
 func (m *branchLife) refund(ctx workflow.Ctx, id string, of madeCall, who string) error {
@@ -350,7 +358,7 @@ func (m *branchLife) refund(ctx workflow.Ctx, id string, of madeCall, who string
 		m.giveBack(key, func(c *branchCharge) bool { return c.key == m.keys[id] })
 		m.count["given back by "+who]++
 		if who == backUnheard && id == "a" && m.attempt <= 2 {
-			m.lost[key] = id
+			m.loses(id, key)
 			m.say("  refund of %s, and no answer", id)
 			return "", errLost
 		}
@@ -487,8 +495,11 @@ func (m *branchLife) holdError(err error) {
 	}
 }
 
-// holdHistory holds what Standings and undo say of each branch.
+// holdHistory holds what Standings says of each branch. It has a line for each attempt that
+// called: the line of an earlier one stays a maybe when the answer was lost there, also when
+// a later attempt was told under the same key.
 func (m *branchLife) holdHistory() {
+	v := m.view()
 	named := map[string]bool{}
 	var all []journal.Standing
 	if err := journal.Standings(m.read, m.id, func(s journal.Standing) error { all = append(all, s); return nil }); err != nil {
@@ -501,7 +512,7 @@ func (m *branchLife) holdHistory() {
 		switch {
 		case !wasMade:
 			m.lie("Standings names a branch that did nothing", "%s; it says %s", id, wordsOn(all))
-		case isMaybe && !m.isUnclear(id):
+		case isMaybe && !m.isUnclear(id) && (s.Attempt == v.Attempt || !m.lostIn[inAttempt(id, s.Attempt)]):
 			m.lie("Standings says maybe of a branch where all is clear", "%s; it says %s", id, wordsOn(all))
 		}
 		named[id] = named[id] || s.Word != journal.UndoneDone
