@@ -27,7 +27,7 @@ func TestForwardRefundBelowAnOrderWhoseTripWasCancelled(t *testing.T) {
 		}
 		return workflow.Do(ctx, "back", keyedFn{"back", func(context.Context, in) (out, error) {
 			if !up.Load() {
-				return out{}, errGone
+				return out{}, errLostReply
 			}
 			return out{}, nil
 		}}, v)
@@ -223,7 +223,7 @@ func TestForwardWayOnOfAChildWhoseEndWasTaken(t *testing.T) {
 		}
 		paid, _ := workflow.LastCall(ctx)
 		if err := ro(ctx, "label", func() error { return errC }); err != nil {
-			_, _ = workflow.Do(workflow.Compensating(ctx, paid), "refund", keyedFn{"refund", func(context.Context, in) (out, error) { return out{}, errGone }}, v)
+			_, _ = workflow.Do(workflow.Compensating(ctx, paid), "refund", keyedFn{"refund", func(context.Context, in) (out, error) { return out{}, errLostReply }}, v)
 			return out{}, err
 		}
 		return out{}, nil

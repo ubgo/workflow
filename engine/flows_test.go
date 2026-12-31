@@ -50,6 +50,10 @@ func ro(ctx workflow.Ctx, id string, fn func() error) error {
 	return err
 }
 
+// errLostReply is a provider that may have acted or not.
+var errLostReply = errors.New("the reply was lost")
+
+// errC fails a run for good.
 var errC = workflow.Permanent(errors.New("no courier"))
 
 func defs(ds ...workflow.Definition) []workflow.Definition { return ds }
