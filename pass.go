@@ -46,18 +46,12 @@ type pass struct {
 	faulted chan struct{}
 	closed  atomic.Bool
 
-	mu       sync.Mutex
-	crew     crew
-	history  history
-	flowCall string // the first call that made the body a flow
-	unmade   bool   // a call was refused, since it is not what an earlier attempt gave back
-	began    bool   // the body was started
-	jobUse   string // what the body did as a job's one call
-	parked   int
-	waits    []journal.Waiting
-	wakeAt   time.Time
-	next     *journal.Continue
-	progress []byte
+	mu       sync.Mutex // guards what follows; each of the three types says what it does not
+	crew     crew       // the goroutines
+	history  history    // the saved records
+	ending   ending     // how the pass ends
+	flowCall string     // the first call that made the body a flow
+	jobUse   string     // what the body did as a job's one call
 }
 
 func newPass(ctx context.Context, req journal.PassRequest, s flowSettings) *pass {
@@ -77,6 +71,7 @@ func newPass(ctx context.Context, req journal.PassRequest, s flowSettings) *pass
 		history: newHistory(req.Limits),
 	}
 	p.crew = newCrew(p)
+	p.ending.p = p
 	p.guardHost()
 	p.codes, _ = req.Codes.(*ErrorCodes)
 	for _, a := range s.accepts {
@@ -202,21 +197,21 @@ func (p *pass) do(body func(Ctx) ([]byte, error)) journal.PassResult {
 	if p.run.Count > 0 { // a plain job that saved nothing never reads the journal
 		snap, err := p.req.Journal.Snapshot(p.store, p.req.Run)
 		if err != nil {
-			return p.refused(asStoreError(err))
+			return p.ending.refused(asStoreError(err))
 		}
 		p.run.Declines = snap.Declines
 		p.flowCall = p.history.load(snap.Records)
 	}
 	if p.flowCall == "" && p.run.BodyReclaims >= p.req.MaxReclaims {
-		return p.refused(fmt.Errorf("%w: %d workers that held the job died or lost it before it ended", errAbandoned, p.run.BodyReclaims))
+		return p.ending.refused(fmt.Errorf("%w: %d workers that held the job died or lost it before it ended", errAbandoned, p.run.BodyReclaims))
 	}
 	if tried := p.run.BodyCut || p.run.BodyTries+p.run.BodySnoozes > 0; tried && p.job.Until > 0 && p.flowCall == "" && !p.req.Replay {
 		now, err := p.clock()
 		if err != nil {
-			return p.refused(err)
+			return p.ending.refused(err)
 		}
 		if p.job.untilPassed(p.run.BodyStarted, now) {
-			return p.lateJob()
+			return p.ending.lateJob()
 		}
 	}
 	stop := context.AfterFunc(p.base, func() { // a cancel wakes the calls that wait for records
@@ -228,12 +223,12 @@ func (p *pass) do(body func(Ctx) ([]byte, error)) journal.PassResult {
 	res := make(chan bodyEnd, 1)
 	done := make(chan struct{})
 	if err := p.judgeLease(); err != nil {
-		return p.refused(err)
+		return p.ending.refused(err)
 	}
 	if err := p.interrupted(); err != nil { // the lease ran out, or the run was cancelled, before the body began
-		return p.refused(err)
+		return p.ending.refused(err)
 	}
-	p.began = true
+	p.ending.began = true
 	go p.root(body, res, done)
 	p.crew.waitOrGrace(done)
 	var end bodyEnd
@@ -244,13 +239,13 @@ func (p *pass) do(body func(Ctx) ([]byte, error)) journal.PassResult {
 	p.crew.runBranches()
 	settled := make(chan struct{})
 	go func() { p.crew.branches.Wait(); close(settled) }()
-	if p.stoppedClean(done) && !end.returned && p.next == nil {
+	if p.stoppedClean(done) && !end.returned && p.ending.next == nil {
 		p.crew.waitParked(settled)
 	} else {
 		p.crew.waitOrGrace(settled)
 	}
 	p.closed.Store(true)
-	return p.finish(end)
+	return p.ending.finish(end)
 }
 
 // stoppedClean reports whether the body's goroutine is over with no fault and
@@ -365,13 +360,7 @@ func (p *pass) unwinding(sc *scope) bool {
 func (p *pass) park(sc *scope, ws ...journal.Waiting) error {
 	p.mu.Lock()
 	sc.down = true
-	p.parked++
-	for _, w := range ws {
-		p.waits = append(p.waits, w)
-		if !w.Until.IsZero() && (p.wakeAt.IsZero() || w.Until.Before(p.wakeAt)) {
-			p.wakeAt = w.Until
-		}
-	}
+	p.ending.park(ws)
 	p.crew.cond.Broadcast()
 	p.mu.Unlock()
 	return p.halt(nil)

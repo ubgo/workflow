@@ -10,20 +10,52 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
+// ending is what a pass keeps for its end, and decides how it ended: with a
+// result, failed, waiting, continued as new, given back, or stopped as changed.
+//
+// The pass's lock (pass.mu) guards every field but began, which is set before
+// the body's goroutine starts; the pass also reads next without the lock, once
+// that goroutine is over. finish and decide take the lock; what decide calls runs
+// with it held.
+type ending struct {
+	p        *pass
+	began    bool              // the body was started
+	parked   int               // goroutines that parked
+	waits    []journal.Waiting // what they wait for
+	wakeAt   time.Time         // the earliest end of one of those waits
+	next     *journal.Continue // the run continues as new
+	progress []byte            // the last value of Progress
+	unmade   bool              // a call was refused, since it is not what an earlier attempt gave back
+}
+
+// park (p.mu held) counts a goroutine that parked, and what it waits for.
+func (e *ending) park(ws []journal.Waiting) {
+	e.parked++
+	for _, w := range ws {
+		e.waits = append(e.waits, w)
+		if !w.Until.IsZero() && (e.wakeAt.IsZero() || w.Until.Before(e.wakeAt)) {
+			e.wakeAt = w.Until
+		}
+	}
+}
+
 // refused is the result of a pass that never started its body.
-func (p *pass) refused(err error) journal.PassResult {
-	p.setFault(err)
-	return p.finish(bodyEnd{})
+func (e *ending) refused(err error) journal.PassResult {
+	e.p.setFault(err)
+	return e.finish(bodyEnd{})
 }
 
 // lateJob is the result of a plain job whose next try would start past its
 // policy's Until: it does not start, and the job fails, never as a definite no.
-func (p *pass) lateJob() journal.PassResult {
+func (e *ending) lateJob() journal.PassResult {
+	p := e.p
 	saved := p.codes.tooLateError("job", p.run.BodyCut, p.run.BodyErr)
 	return journal.PassResult{End: journal.PassFailed, Err: errorFromSaved(p.codes, StatusFailed, saved), Saved: saved,
 		BodyTries: p.run.BodyTries, BodySnoozes: p.run.BodySnoozes}
 }
 
+// bodyEnd is how the body left: with a result or an error, by a panic (which is
+// also returned), or none of these, when it parked or was abandoned.
 type bodyEnd struct {
 	out      []byte
 	err      error
@@ -33,14 +65,15 @@ type bodyEnd struct {
 
 // finish says how the pass ended. Host code that panics while it does (the
 // codec sealing the output) gives the run back like a panic before it.
-func (p *pass) finish(end bodyEnd) journal.PassResult {
-	out := p.ending(end)
+func (e *ending) finish(end bodyEnd) journal.PassResult {
+	p := e.p
+	out := e.decide(end)
 	if _, said := out.Err.(hookPanic); p.hooked.Load() != nil && !said {
-		out = p.ending(end)
+		out = e.decide(end)
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	out.Began = p.began && !(p.unmade && !p.history.hasWork()) // stopped at its first call or key: it sent nothing
+	out.Began = e.began && !(e.unmade && !p.history.hasWork()) // stopped at its first call or key: it sent nothing
 	if out.Began && p.flowCall == "" {                         // a plain job's: exactly one of the two, however the pass ended
 		out.BodyKeyed = p.body.read.Load()
 		out.BodyUnsure = !out.BodyKeyed
@@ -48,63 +81,65 @@ func (p *pass) finish(end bodyEnd) journal.PassResult {
 	return out
 }
 
-// ending decides how the pass ended (p.mu held throughout). The first that holds
+// decide says how the pass ended (p.mu held throughout). The first that holds
 // wins: a fault, whatever the body made of it; a history the code did not
 // follow; a park; what the body returned.
-func (p *pass) ending(end bodyEnd) journal.PassResult {
+func (e *ending) decide(end bodyEnd) journal.PassResult {
+	p := e.p
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	out := journal.PassResult{Reached: slices.Clone(p.history.order), Progress: p.progress}
+	out := journal.PassResult{Reached: slices.Clone(p.history.order), Progress: e.progress}
 	fault := p.fault.Load()
 	if hp := p.hooked.Load(); hp != nil { // host code panicked: the run is given back, whatever the body did
-		var e error = *hp
-		fault = &e
+		var hostErr error = *hp
+		fault = &hostErr
 	}
 	if ie := p.interrupted(); ie != nil && fault == nil && (!end.returned || end.err != nil) {
 		fault = &ie // the body stopped because its ctx did
 	}
 	if fault != nil {
-		return p.stoppedAt(out, *fault)
+		return e.stoppedAt(out, *fault)
 	}
 	switch {
-	case p.parked > 0 && !p.history.isAllReached() && !p.crew.abandoned:
-		return p.endedAs(out, journal.PassChanged, p.history.unreachedError("the flow parked while"))
-	case p.parked > 0 && !end.panicked: // one in a defer, after the park or a ContinueAsNew, fails the run
-		out.End, out.WakeAt, out.Waiting = journal.PassWaiting, p.wakeAt, p.waits
+	case e.parked > 0 && !p.history.isAllReached() && !p.crew.abandoned:
+		return e.endedAs(out, journal.PassChanged, p.history.unreachedError("the flow parked while"))
+	case e.parked > 0 && !end.panicked: // one in a defer, after the park or a ContinueAsNew, fails the run
+		out.End, out.WakeAt, out.Waiting = journal.PassWaiting, e.wakeAt, e.waits
 		return out
-	case !end.returned && p.next == nil:
-		return p.endedAs(out, journal.PassFailed, errors.New("workflow: the flow's body ended its own goroutine"))
+	case !end.returned && e.next == nil:
+		return e.endedAs(out, journal.PassFailed, errors.New("workflow: the flow's body ended its own goroutine"))
 	case !p.history.isAllReached():
-		return p.endedAs(out, journal.PassChanged, p.history.unreachedError("the flow returned while"))
-	case p.next != nil && !end.panicked:
+		return e.endedAs(out, journal.PassChanged, p.history.unreachedError("the flow returned while"))
+	case e.next != nil && !end.panicked:
 		if err := p.checkAllOwedMade(); err != nil {
-			return p.endedAs(out, journal.PassChanged, err)
+			return e.endedAs(out, journal.PassChanged, err)
 		}
-		out.End, out.Continue = journal.PassContinued, p.next
+		out.End, out.Continue = journal.PassContinued, e.next
 		return out
 	case end.err != nil && p.flowCall == "":
-		return p.jobFailed(out, end.err)
+		return e.jobFailed(out, end.err)
 	case end.err != nil:
-		return p.flowFailed(out, end.err)
+		return e.flowFailed(out, end.err)
 	}
-	return p.returned(out, end.out)
+	return e.returned(out, end.out)
 }
 
 // endedAs is the end of a pass with an error.
-func (p *pass) endedAs(out journal.PassResult, as journal.PassEnd, err error) journal.PassResult {
-	out.Saved, err = p.saveAny(err, "in the run's error")
+func (e *ending) endedAs(out journal.PassResult, as journal.PassEnd, err error) journal.PassResult {
+	out.Saved, err = e.p.saveAny(err, "in the run's error")
 	out.End, out.Err = as, err
 	return out
 }
 
 // stoppedAt is the end of a pass that stopped at a fault (p.mu held).
-func (p *pass) stoppedAt(out journal.PassResult, fault error) journal.PassResult {
+func (e *ending) stoppedAt(out journal.PassResult, fault error) journal.PassResult {
+	p := e.p
 	res, _ := readSafely(fault, "in the run's error", func(err error, _ bool) journal.PassResult {
 		res := out
 		f := classify(err)
 		res.End, res.NeedsKey = f.end, f.needsKey
 		if res.End == journal.PassFailed && p.flowCall != "" {
-			res.Anchor = p.anchor(err)
+			res.Anchor = e.anchor(err)
 		}
 		res.Err, res.Saved = err, p.save(err)
 		return res
@@ -114,10 +149,11 @@ func (p *pass) stoppedAt(out journal.PassResult, fault error) journal.PassResult
 
 // flowFailed is the end of a flow whose body returned an error, which is read
 // only under readSafely (p.mu held).
-func (p *pass) flowFailed(out journal.PassResult, err error) journal.PassResult {
+func (e *ending) flowFailed(out journal.PassResult, err error) journal.PassResult {
+	p := e.p
 	res, _ := readSafely(err, "in the flow's error", func(err error, _ bool) journal.PassResult {
 		res := out
-		res.Anchor = p.anchor(err)
+		res.Anchor = e.anchor(err)
 		if res.Anchor != "" && !wrapsCall(err, res.Anchor) {
 			err = fmt.Errorf("%w (this error wraps no failed call, so a reset starts from the last one that failed, %s; wrap a call's error with %%w)", err, res.Anchor)
 		}
@@ -130,21 +166,22 @@ func (p *pass) flowFailed(out journal.PassResult, err error) journal.PassResult 
 // returned is the end of a body that returned its result, plain (p.mu held).
 // What is still owed is asked first: a run that forgot it does not end, whatever
 // the codec says of the result.
-func (p *pass) returned(out journal.PassResult, plain []byte) journal.PassResult {
+func (e *ending) returned(out journal.PassResult, plain []byte) journal.PassResult {
+	p := e.p
 	if err := p.checkAllOwedMade(); err != nil {
-		return p.endedAs(out, journal.PassChanged, err)
+		return e.endedAs(out, journal.PassChanged, err)
 	}
 	b, err := p.seal("", journal.PayloadOutput, plain, 0)
 	if err != nil {
 		switch ie := p.interrupted(); {
 		case ie != nil:
-			return p.endedAs(out, classifyFault(ie).end, ie)
+			return e.endedAs(out, classifyFault(ie).end, ie)
 		case p.flowCall == "": // the job's work is done, and its result is not kept
-			return p.jobFailed(out, unsealedError(err))
+			return e.jobFailed(out, unsealedError(err))
 		case isGiveBack(err): // every call is saved: the next pass only returns again
-			return p.endedAs(out, journal.PassLost, err)
+			return e.endedAs(out, journal.PassLost, err)
 		}
-		return p.endedAs(out, journal.PassFailed, err)
+		return e.endedAs(out, journal.PassFailed, err)
 	}
 	out.End = journal.PassDone
 	out.Output = b
@@ -162,7 +199,8 @@ func unsealedError(err error) error {
 
 // jobFailed applies JobRetry to a body that saved nothing that runs or waits.
 // The body's error is read only under readSafely, after the store's clock.
-func (p *pass) jobFailed(out journal.PassResult, err error) journal.PassResult {
+func (e *ending) jobFailed(out journal.PassResult, err error) journal.PassResult {
+	p := e.p
 	out.BodyTries, out.BodySnoozes = p.run.BodyTries, p.run.BodySnoozes
 	now, cerr := p.req.Now, error(nil)
 	if p.req.Clock != nil && !p.req.Replay {
@@ -182,13 +220,14 @@ func (p *pass) jobFailed(out journal.PassResult, err error) journal.PassResult {
 		if plain {
 			policy.DelayFor = nil // it may be what panicked
 		}
-		return p.jobVerdict(out, err, policy, first, now)
+		return e.jobVerdict(out, err, policy, first, now)
 	})
 	return res
 }
 
 // jobVerdict applies the job's policy to its body's error.
-func (p *pass) jobVerdict(out journal.PassResult, err error, policy RetryPolicy, first, now time.Time) journal.PassResult {
+func (e *ending) jobVerdict(out journal.PassResult, err error, policy RetryPolicy, first, now time.Time) journal.PassResult {
+	p := e.p
 	out.Err, out.Saved = err, p.save(err)
 	if d, ok := snoozeDelay(err); ok {
 		at := now.Add(d)
@@ -216,9 +255,9 @@ func (p *pass) jobVerdict(out journal.PassResult, err error, policy RetryPolicy,
 // anchor is the call an operator resets a failed run from: the failed call
 // the error wraps, the earliest of several, else the last one that failed
 // (p.mu held).
-func (p *pass) anchor(err error) string {
+func (e *ending) anchor(err error) string {
 	var last, wrapped journal.Record
-	for _, r := range p.history.recs {
+	for _, r := range e.p.history.recs {
 		if r.Status != journal.StatusFailed {
 			continue
 		}

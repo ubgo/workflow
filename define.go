@@ -323,7 +323,7 @@ func (fl Flow[In, Out]) ContinueAsNew(ctx Ctx, in In) error {
 	}
 	p.mu.Lock()
 	sc.down = true
-	p.next = &journal.Continue{
+	p.ending.next = &journal.Continue{
 		Input:    saved,
 		Codec:    p.codec.Name(),
 		Writer:   writerOf[In](fl.Name(), fl.Version()),
@@ -341,15 +341,15 @@ func (fl Flow[In, Out]) Pass(ctx context.Context, req journal.PassRequest) journ
 	p.writer = writerOf[Out](s.name, s.version)
 	switch {
 	case s.bad != nil:
-		return p.refused(s.bad)
+		return p.ending.refused(s.bad)
 	case fl.d.fn == nil:
-		return p.refused(fmt.Errorf("%w: %s is a Ref to a flow another program defines", ErrMisuse, s.name))
+		return p.ending.refused(fmt.Errorf("%w: %s is a Ref to a flow another program defines", ErrMisuse, s.name))
 	case req.DryRun != req.Begun.Dry:
-		return p.refused(fmt.Errorf("%w: run %s and a pass with DryRun %v: a rehearsal is a run of its own", ErrMisuse, req.Run, req.DryRun))
+		return p.ending.refused(fmt.Errorf("%w: run %s and a pass with DryRun %v: a rehearsal is a run of its own", ErrMisuse, req.Run, req.DryRun))
 	}
 	var in In
 	if err := p.open(req.Begun.Codec, "", journal.PayloadInput, req.Begun.Input, &in); err != nil {
-		return p.refused(p.unreadable(err, decodeError("the run's input", req.Begun.Writer, writerOf[In](s.name, s.version), err)))
+		return p.ending.refused(p.unreadable(err, decodeError("the run's input", req.Begun.Writer, writerOf[In](s.name, s.version), err)))
 	}
 	return p.do(func(c Ctx) ([]byte, error) {
 		out, err := fl.d.fn(c, in)

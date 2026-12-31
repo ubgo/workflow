@@ -207,7 +207,7 @@ func Progress(ctx Ctx, v any) error {
 	if err != nil {
 		return err
 	}
-	p.progress = b
+	p.ending.progress = b
 	return nil
 }
 

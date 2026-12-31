@@ -57,7 +57,7 @@ func (p *pass) checkOwed(key, undoes string, asks ...string) error {
 	}
 	for _, a := range asks {
 		if !slices.ContainsFunc(p.run.Owed, func(o journal.OwedCall) bool { return mine(o) && o.Request == a && a != "" }) {
-			p.unmade = true
+			p.ending.unmade = true
 			return owedError(left[0], key+" now asks for something else")
 		}
 	}
