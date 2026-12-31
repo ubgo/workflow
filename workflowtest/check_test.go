@@ -127,10 +127,13 @@ func TestCheckTheEndOfAGeneration(t *testing.T) {
 			return "", self.ContinueAsNew(ctx, "second")
 		}),
 	} {
-		rec := &tb{}
-		_, _ = workflowtest.Check(rec, fl, "in")
+		rec, dir := &tb{}, t.TempDir()
+		_, _ = workflowtest.Check(rec, fl, "in", workflowtest.SaveHistory(dir))
 		if got := strings.Join(rec.errs, "\n"); !strings.Contains(got, want) {
 			t.Errorf("Check reported %q, want %q", got, want)
+		}
+		if hs, err := workflowtest.LoadHistories(dir); err != nil || len(hs) != 0 {
+			t.Errorf("a fault in one generation, and %d are saved (%v)", len(hs), err)
 		}
 	}
 	dir := t.TempDir()

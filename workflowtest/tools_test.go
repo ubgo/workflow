@@ -186,7 +186,8 @@ func TestCheck(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec := &tb{}
-			_, err := workflowtest.Check(rec, c.fl, "in", c.opts...)
+			dir := t.TempDir()
+			_, err := workflowtest.Check(rec, c.fl, "in", append(c.opts, workflowtest.SaveHistory(dir))...)
 			if name == "a raw goroutine" && !errors.Is(err, workflow.ErrMisuse) {
 				t.Fatalf("not caught: %v", err)
 			}
@@ -196,6 +197,10 @@ func TestCheck(t *testing.T) {
 			if got := strings.Join(rec.errs, "\n"); (c.says == "") != (got == "") || !strings.Contains(got, c.says) ||
 				strings.Count(got, "changes when it is saved") > 1 {
 				t.Fatalf("reported %q, want %q", got, c.says)
+			}
+			// the path of the mended flow may be the same, and what has a file writes none
+			if hs, err := workflowtest.LoadHistories(dir); err != nil || (len(hs) == 0) != (c.says != "") {
+				t.Fatalf("%d histories saved (%v) of a run in which Check reported %q", len(hs), err, rec.errs)
 			}
 		})
 	}

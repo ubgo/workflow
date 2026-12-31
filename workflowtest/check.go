@@ -120,6 +120,8 @@ const replays = 10
 // branch: repair the panic or the misuse first.
 func Check[In, Out any](t TB, fl workflow.Flow[In, Out], in In, opts ...CheckOption) (Out, error) {
 	t.Helper()
+	counter := &faultCounter{TB: t}
+	t = counter
 	set := checkSettings{answers: map[string][]json.RawMessage{}}
 	for _, o := range opts {
 		if o != nil {
@@ -189,16 +191,44 @@ func Check[In, Out any](t TB, fl workflow.Flow[In, Out], in In, opts ...CheckOpt
 	}
 	again := seal.WithProbe(context.Background(), &seal.Probe{Lossy: func(string, string, any, any) {}, LossyInput: func(string, string, any, any) {},
 		Unregistered: func(string, string) {}, Goroutine: func() { wrong.Store(true) }})
-	for _, g := range append(store.ended, h) {
+	all := append(store.ended, h)
+	for _, g := range all {
 		set.checkGeneration(again, t, fl, g)
 	}
+	if counter.faults == 0 && !wrong.Load() {
+		set.save(t, all)
+	}
 	return out, err
+}
+
+// save writes each generation of a run in which Check found no fault, when SaveHistory asks for it.
+func (s *checkSettings) save(t TB, generations []History) {
+	t.Helper()
+	if s.saveDir == "" {
+		return
+	}
+	for _, g := range generations {
+		if err := savePath(s.saveDir, g); err != nil {
+			t.Errorf("workflowtest: %v", err)
+		}
+	}
+}
+
+// faultCounter is a test that counts what Check reported to it.
+type faultCounter struct {
+	TB
+	faults int
+}
+
+func (c *faultCounter) Errorf(format string, args ...any) {
+	c.Helper()
+	c.faults++
+	c.TB.Errorf(format, args...)
 }
 
 // checkGeneration replays and reviews one generation of a run.
 func (s *checkSettings) checkGeneration(ctx context.Context, t TB, fl workflow.Definition, h History) {
 	t.Helper()
-	sound := true
 	for i := range replays {
 		order := journal.BranchesForward
 		if i%2 == 1 {
@@ -214,16 +244,10 @@ func (s *checkSettings) checkGeneration(ctx context.Context, t TB, fl workflow.D
 			t.Errorf("workflowtest: the flow decides on something outside its calls (the time, a random number, a variable its branches share): %s", n)
 		}
 		if len(ds)+len(notes) > 0 {
-			sound = false
 			break
 		}
 	}
 	s.review(t, h)
-	if s.saveDir != "" && sound {
-		if err := savePath(s.saveDir, h); err != nil {
-			t.Errorf("workflowtest: %v", err)
-		}
-	}
 }
 
 // generations is the store of a Check, which keeps each generation of the run
