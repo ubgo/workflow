@@ -37,6 +37,9 @@ func badName(name string) string {
 			return "says " + strings.ToLower(w)
 		}
 	}
+	if l := strings.ReplaceAll(strings.ToLower(name), "preview", ""); strings.Contains(l, "review") || strings.Contains(l, "regress") {
+		return "says review or regress"
+	}
 	return ""
 }
 
@@ -49,7 +52,8 @@ func endsInNumber(name string) string {
 }
 
 // A file and a test are named after what they check, never after the review
-// that asked for them, nor by a number that counts them.
+// that asked for them, nor by a number that counts them.  Of cases it reads the
+// names written in the t.Run itself, not those in a table.
 func TestNamesSayWhatIsChecked(t *testing.T) {
 	folders := map[string]bool{}
 	source(t, func(name string, _ *token.FileSet, f *ast.File) {
@@ -87,7 +91,7 @@ func TestNamesSayWhatIsChecked(t *testing.T) {
 
 func TestNameRuleRefuses(t *testing.T) {
 	for name, bad := range map[string]bool{
-		"review3": true, "round4": true, "TestReviewChild": true, "TestRegressKey": true, "spikes": true, "forwardreview2": true,
+		"review3": true, "round4": true, "TestReviewChild": true, "TestRegressKey": true, "spikes": true, "forwardreview2": true, "childreview": true,
 		"preview": false, "TestPlanPreview": false, "ground": false, "around": false, "forward_refunds": false,
 	} {
 		if got := badName(name) != ""; got != bad {

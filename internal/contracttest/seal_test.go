@@ -178,10 +178,11 @@ func TestNoPayloadInTheClear(t *testing.T) {
 // host code (hostCodec), nowhere else, so no path writes user data around
 // the seal.
 func TestOneSealPath(t *testing.T) {
-	files, err := filepath.Glob("*.go")
+	files, err := filepath.Glob("../../*.go")
 	if err != nil {
 		t.Fatal(err)
 	}
+	sealed := false
 	allowed := map[string]bool{"sealPayload": true, "hostCodec.Marshal": true}
 	fset := token.NewFileSet()
 	for _, f := range files {
@@ -219,11 +220,15 @@ func TestOneSealPath(t *testing.T) {
 				if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == "json" {
 					return true
 				}
+				sealed = sealed || name == "sealPayload"
 				if !allowed[name] {
 					t.Errorf("%s: %s calls a codec's Marshal: seal through sealPayload", fset.Position(call.Pos()), name)
 				}
 				return true
 			})
 		}
+	}
+	if !sealed {
+		t.Error("sealPayload calls no codec: this test read the wrong files")
 	}
 }

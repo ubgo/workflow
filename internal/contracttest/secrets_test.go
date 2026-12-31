@@ -22,11 +22,11 @@ func TestSecretErrorNamesTheField(t *testing.T) {
 	type inner struct{ Token apiToken }
 	type outer struct{ In []inner }
 	for want, v := range map[string]any{
-		"saved: a workflow_test.inner holds one in Token: ":              inner{"x"},
-		"saved: a workflow_test.outer holds one in In[0].Token: ":        outer{[]inner{{"x"}}},
-		"saved: a []workflow_test.inner holds one in [0].Token: ":        []inner{{"x"}},
-		"saved: a workflow_test.apiToken is one: pass a reference ":      apiToken("x"),
-		"saved: a map[workflow_test.apiToken]int holds one in (a key): ": map[apiToken]int{"x": 1},
+		"saved: a contracttest.inner holds one in Token: ":              inner{"x"},
+		"saved: a contracttest.outer holds one in In[0].Token: ":        outer{[]inner{{"x"}}},
+		"saved: a []contracttest.inner holds one in [0].Token: ":        []inner{{"x"}},
+		"saved: a contracttest.apiToken is one: pass a reference ":      apiToken("x"),
+		"saved: a map[contracttest.apiToken]int holds one in (a key): ": map[apiToken]int{"x": 1},
 	} {
 		_, err := workflow.RunInline(bg, workflow.Define("f", func(workflow.Ctx, any) (string, error) { return "", nil }), v)
 		if !errors.Is(err, workflow.ErrSecret) || !strings.Contains(err.Error(), want) {

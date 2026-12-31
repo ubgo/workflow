@@ -661,7 +661,7 @@ func (unsealable) Unmarshal(_ context.Context, _ workflow.CodecInfo, b []byte, v
 // json.Marshal and json.Unmarshal run a value's own methods, so the package
 // calls them in one place each, where a panic is caught (design 4.6).
 func TestOneJSONDoor(t *testing.T) {
-	entries, err := os.ReadDir(".")
+	entries, err := os.ReadDir("../..")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -670,7 +670,7 @@ func TestOneJSONDoor(t *testing.T) {
 		if !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
 			continue
 		}
-		f, err := parser.ParseFile(token.NewFileSet(), e.Name(), nil, 0)
+		f, err := parser.ParseFile(token.NewFileSet(), "../../"+e.Name(), nil, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
