@@ -72,19 +72,3 @@ func (w *LimitWait) summary() string {
 	}
 	return s
 }
-
-// limit leaves out the holders the caller may not see and counts them. The
-// summary then says nothing of what they do.
-func (l *runLinks) limit(w *LimitWait) {
-	if w == nil {
-		return
-	}
-	kept := make([]LimitHolder, 0, len(w.Holders))
-	for _, h := range w.Holders {
-		if l.shown(h.Run) {
-			kept = append(kept, h)
-		}
-	}
-	w.Holders, w.Hidden = kept, len(w.Holders)-len(kept)
-	w.Summary = w.summary()
-}

@@ -2,12 +2,15 @@ package admin
 
 import (
 	"errors"
+	"maps"
 	"net/http"
 	"reflect"
 	"regexp"
 	"slices"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/journal"
 )
 
 // The rule on runs a caller may not see (ActionShowRun on that run's own
@@ -33,6 +36,10 @@ const notFoundMessage = "no such run"
 // caller may not see; the error code is still sent.
 const hiddenError = "refused, for a reason that names a run you may not see"
 
+// hiddenForward is the message of a refusal whose list holds runs the caller may
+// not see.
+const hiddenForward = "a run only goes forward once something of it was given back; some of what was done is in runs you may not see: ask someone who may"
+
 // runIDForm finds candidates for a run id the library makes
 // (journal.NewRunID): "r_" and 32 lowercase hex digits, wherever they
 // appear in an error message (after "x_" or inside a word too). runIDsIn
@@ -54,6 +61,82 @@ func runIDsIn(msg string) []workflow.RunID {
 // errNoRun is a run that does not exist, or an id the backend does not
 // read.
 var errNoRun = errors.New("admin: no such run")
+
+// runResource checks a request about one run and returns the run's
+// resource (id, flow and labels, so Authorize can scope a caller by flow
+// or label), with set applied before Authorize sees it. A run that does
+// not exist and a run the caller may not see (ActionShowRun) get the same
+// 404 (notFound); a run the caller may see but not act on gets 403 for the
+// action. Any other lookup error is answered here and refuses the request,
+// since a bare resource could pass a rule that refuses by flow or label.
+func (h *handler[P]) runResource(w http.ResponseWriter, r *http.Request, id workflow.RunID, action Action, set ...func(*Resource)) (Resource, bool) {
+	row, err := h.lookup(r, id)
+	res := resourceOfRow(id, row.Flow, row.Labels)
+	for _, f := range set {
+		f(&res)
+	}
+	switch {
+	case errors.Is(err, errNoRun):
+		h.notFound(w, r, action, res, "no such run")
+		return res, false
+	case err != nil:
+		h.fail(w, r, err)
+		return res, false
+	}
+	if !h.visible(r, row) {
+		h.notFound(w, r, action, res, "the caller may not see the run")
+		return res, false
+	}
+	if action == ActionShowRun {
+		h.allowed(r, action, res)
+		return res, true
+	}
+	return res, h.authorize(w, r, action, res)
+}
+
+// lookup reads a run's row. A run that does not exist and an id the
+// backend does not read are errNoRun; any other lookup error is returned.
+// Whether the caller may see the row is visible's question.
+func (h *handler[P]) lookup(r *http.Request, id workflow.RunID) (backend.RunRow, error) {
+	if id == "" {
+		return backend.RunRow{}, errNoRun
+	}
+	row, err := h.a.eng.Get(r.Context(), workflow.RunRef{ID: id})
+	switch {
+	case errors.Is(err, workflow.ErrNotFound), errors.Is(err, workflow.ErrMisuse):
+		return backend.RunRow{}, errNoRun
+	case err != nil:
+		return backend.RunRow{}, err
+	}
+	return row, nil
+}
+
+// visible is the one check of whether the caller may see a run, built
+// from the engine's row alone (id, flow, labels: never the API view,
+// whose labels depend on WithLabels): ActionShowRun on the run's resource.
+// A row with no flow (pruned or foreign) is never visible, so a rule that
+// scopes by flow fails closed. Single reads, lists, bulk actions,
+// links, a change's answer and a trigger's answer all ask it.
+func (h *handler[P]) visible(r *http.Request, row backend.RunRow) bool {
+	return row.Flow != "" && h.may(r, ActionShowRun, resourceOfRow(row.ID, row.Flow, row.Labels))
+}
+
+// keep is visible as a row filter for scans.
+func (h *handler[P]) keep(r *http.Request) func(backend.RunRow) bool {
+	return func(row backend.RunRow) bool { return h.visible(r, row) }
+}
+
+// shows reports whether the caller may see run id: it exists, names a flow
+// and is visible.
+func (h *handler[P]) shows(r *http.Request, id workflow.RunID) (backend.RunRow, bool) {
+	row, err := h.lookup(r, id)
+	return row, err == nil && h.visible(r, row)
+}
+
+// resourceOfRow is a run's resource from its row's flow and labels.
+func resourceOfRow(id workflow.RunID, flow string, labels map[string]string) Resource {
+	return Resource{Run: id, Flow: flow, Labels: maps.Clone(labels)}
+}
 
 // runLinks decides, once per run and request, whether an id-linked view
 // may name a run.
@@ -138,6 +221,11 @@ func (l *runLinks) blank(msg string) string {
 	})
 }
 
+// all reports whether the caller may see every one of ids.
+func (l *runLinks) all(ids []workflow.RunID) bool {
+	return !slices.ContainsFunc(ids, func(id workflow.RunID) bool { return !l.shown(id) })
+}
+
 // children leaves out hidden children (a list of children names them by
 // row, so a hidden one is dropped rather than shown blank).
 func (l *runLinks) children(cs []Child) []Child {
@@ -148,6 +236,22 @@ func (l *runLinks) children(cs []Child) []Child {
 		}
 	}
 	return kept
+}
+
+// limit leaves out the holders the caller may not see and counts them. The
+// summary then says nothing of what they do.
+func (l *runLinks) limit(w *LimitWait) {
+	if w == nil {
+		return
+	}
+	kept := make([]LimitHolder, 0, len(w.Holders))
+	for _, h := range w.Holders {
+		if l.shown(h.Run) {
+			kept = append(kept, h)
+		}
+	}
+	w.Holders, w.Hidden = kept, len(w.Holders)-len(kept)
+	w.Summary = w.summary()
 }
 
 // detail drops hidden children and hidden holders of a limit, and replaces an advice step about a hidden
@@ -164,11 +268,6 @@ func (l *runLinks) detail(d *RunDetail) {
 				Detail: "A child this run waits on stopped as changed, and you may not see it. Ask someone who may to fix the child: this run wakes by itself when the child is resumed, reset or cancelled."}
 		}
 	}
-}
-
-// all reports whether the caller may see every one of ids.
-func (l *runLinks) all(ids []workflow.RunID) bool {
-	return !slices.ContainsFunc(ids, func(id workflow.RunID) bool { return !l.shown(id) })
 }
 
 // plan drops hidden children of the calls a reset runs again, and what hidden
@@ -188,6 +287,58 @@ func (l *runLinks) plan(p *ResetPlan) {
 		notes[i] = l.blank(notes[i])
 	}
 	p.Notes = notes
+}
+
+// effects drops what runs did that the caller may not see, and counts it.
+// When it hides one, or open is false (a run on the way to one is hidden), the names say no more than what each run
+// did itself: the way to it may name a hidden run's calls.
+func (l *runLinks) effects(es []Effect, open bool) (kept []Effect, hidden int) {
+	for _, e := range es {
+		if l.shown(e.Run) {
+			kept = append(kept, e)
+		} else {
+			hidden++
+		}
+	}
+	if hidden > 0 || !open {
+		for i := range kept {
+			kept[i].Name, kept[i].By = kept[i].own, ""
+		}
+	}
+	return kept, hidden
+}
+
+// forward is a refusal as the caller may see it.
+func (l *runLinks) forward(e *journal.ForwardError) Forward {
+	// Every name starts at Top, so each run on the way from it counts.
+	open := l.way(e.Run, e.Top) && l.shown(e.Top)
+	for _, x := range e.Effects {
+		open = open && l.way(x.Run, e.Top)
+	}
+	for _, b := range e.Why { // a hidden run may have given it back, which is no effect of its own
+		open = open && l.ways(b.Runs)
+	}
+	for _, w := range e.Ways {
+		open = open && l.ways(w.Runs)
+	}
+	es, hidden := l.effects(effectsOf(e.Effects), open)
+	if !open {
+		hidden = max(hidden, 1)
+	}
+	f := Forward{Effects: es, Hidden: hidden}
+	if f.Effects == nil {
+		f.Effects = []Effect{}
+	}
+	if hidden > 0 {
+		return f
+	}
+	for _, b := range e.Why {
+		f.Why = append(f.Why, b.Text)
+	}
+	for _, w := range e.Ways {
+		f.Ways = append(f.Ways, w.Text)
+	}
+	return f
 }
 
 var runIDType = reflect.TypeOf(workflow.RunID(""))

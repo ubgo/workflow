@@ -31,66 +31,10 @@ type Forward struct {
 	Hidden int `json:"hidden,omitempty"`
 }
 
-// hiddenForward is the message of a refusal whose list holds runs the caller may
-// not see.
-const hiddenForward = "a run only goes forward once something of it was given back; some of what was done is in runs you may not see: ask someone who may"
-
 func effectsOf(es []journal.Effect) []Effect {
 	var out []Effect
 	for _, e := range es {
 		out = append(out, Effect{Run: e.Run, Name: e.Name(), Attempt: e.Attempt, State: e.State, By: e.By, own: cmp.Or(e.Key, "the run")})
 	}
 	return out
-}
-
-// effects drops what runs did that the caller may not see, and counts it.
-// When it hides one, or open is false (a run on the way to one is hidden), the names say no more than what each run
-// did itself: the way to it may name a hidden run's calls.
-func (l *runLinks) effects(es []Effect, open bool) (kept []Effect, hidden int) {
-	for _, e := range es {
-		if l.shown(e.Run) {
-			kept = append(kept, e)
-		} else {
-			hidden++
-		}
-	}
-	if hidden > 0 || !open {
-		for i := range kept {
-			kept[i].Name, kept[i].By = kept[i].own, ""
-		}
-	}
-	return kept, hidden
-}
-
-// forward is a refusal as the caller may see it.
-func (l *runLinks) forward(e *journal.ForwardError) Forward {
-	// Every name starts at Top, so each run on the way from it counts.
-	open := l.way(e.Run, e.Top) && l.shown(e.Top)
-	for _, x := range e.Effects {
-		open = open && l.way(x.Run, e.Top)
-	}
-	for _, b := range e.Why { // a hidden run may have given it back, which is no effect of its own
-		open = open && l.ways(b.Runs)
-	}
-	for _, w := range e.Ways {
-		open = open && l.ways(w.Runs)
-	}
-	es, hidden := l.effects(effectsOf(e.Effects), open)
-	if !open {
-		hidden = max(hidden, 1)
-	}
-	f := Forward{Effects: es, Hidden: hidden}
-	if f.Effects == nil {
-		f.Effects = []Effect{}
-	}
-	if hidden > 0 {
-		return f
-	}
-	for _, b := range e.Why {
-		f.Why = append(f.Why, b.Text)
-	}
-	for _, w := range e.Ways {
-		f.Ways = append(f.Ways, w.Text)
-	}
-	return f
 }
