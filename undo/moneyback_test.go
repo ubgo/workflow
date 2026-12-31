@@ -149,7 +149,7 @@ func (st *story) charge(ctx context.Context, card string) (string, error) {
 	case card == "cardB":
 	case st.small:
 		options = append(options, "no")
-	case known != nil && !known.answered: // a no would be a lie: it was made, and nobody was told
+	case known != nil && (!known.answered || st.payer == "job"): // a no would be a lie: it was made, and nobody was told, or a job, of which nothing is saved
 		options = append(options, "lost")
 	default:
 		options = append(options, "lost", "lost and not made", "no")
