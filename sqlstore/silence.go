@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/journal"
 )
 
 // silentFor is how long a write transaction on Postgres may stand open with no
@@ -133,7 +133,7 @@ func (e *bigWriteError) blamesSize(worked time.Duration, ended error) bool {
 	return e.took >= silentFor || errors.Is(ended, context.DeadlineExceeded)
 }
 
-// judgeSlow marks the error of a transaction with backend.ErrTooSlow, and logs it, when
+// judgeSlow marks the error of a transaction with journal.ErrTooSlow, and logs it, when
 // the size of a statement is the reason (blamesSize) and the database answers on another
 // connection. Without an answer it is an outage, and says nothing about the size. The
 // transaction is over, so its connection is free.
@@ -151,7 +151,7 @@ func (s *Store) judgeSlow(ctx context.Context, worked time.Duration, err error) 
 	s.log.LogAttrs(ctx, slog.LevelWarn, "sqlstore: a big write did not reach the database in its time: "+
 		"give the engine a longer Lease, or save a reference in place of the value",
 		slog.Int("bytes", big.size), slog.Duration("took", big.took), slog.Any("error", big.err))
-	return fmt.Errorf("%w: %w", backend.ErrTooSlow, err)
+	return fmt.Errorf("%w: %w", journal.ErrTooSlow, err)
 }
 
 // sizeOf is about how many bytes the arguments of a statement take.

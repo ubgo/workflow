@@ -123,7 +123,7 @@ func TestABigWriteThatIsTooSlowNamesItsSize(t *testing.T) {
 				if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "MiB failed after") {
 					t.Errorf("got %v, want the end of its time with the size of the write", err)
 				}
-				if want := !outage && w.name != "start"; errors.Is(err, backend.ErrTooSlow) != want {
+				if want := !outage && w.name != "start"; errors.Is(err, journal.ErrTooSlow) != want {
 					t.Errorf("got %v, want ErrTooSlow in it: %v", err, want)
 				}
 			})
@@ -156,7 +156,7 @@ func TestABigWriteBehindALockIsNotTooBig(t *testing.T) {
 			defer release()
 			short, stop := context.WithTimeout(ctx, 3*time.Second)
 			defer stop()
-			if err := w.do(short, be, cs[0]); !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, backend.ErrTooSlow) {
+			if err := w.do(short, be, cs[0]); !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, journal.ErrTooSlow) {
 				t.Errorf("behind a lock: %v, want the end of its time and no ErrTooSlow", err)
 			}
 			release()
