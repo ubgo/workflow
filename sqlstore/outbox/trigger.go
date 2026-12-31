@@ -8,6 +8,7 @@ import (
 
 	"github.com/ubgo/sqlb"
 	"github.com/ubgo/workflow/internal/hostkit"
+	"github.com/ubgo/workflow/sqlstore/internal/dbx"
 )
 
 // ChangeOp is a kind of change a trigger fires on.
@@ -80,17 +81,26 @@ type TriggerSpec struct {
 	KeyColumn string
 	// Priority is the run's priority, any but math.MinInt.
 	Priority int
-	// Name is the trigger's name, at most 59 characters; empty: the prefix,
-	// Table and "_outbox" (flow_orders_outbox). SQLite has a trigger for each
-	// change, with _ins, _upd or _del after the name; on Postgres the
-	// function's name ends in _fn.
+	// Name is the trigger's name, at most 59 characters. Empty: one is made of the
+	// prefix, Table and a hash that tells them and Flow from others
+	// (flow_orders_c4364257_outbox), so two flows on one table get two triggers. SQLite
+	// has a trigger for each change, with _ins, _upd or _del after the name.
+	//
+	// Two specs need two names, on whichever tables. Two that start the same flow for the
+	// same table have the same one when it is empty, so give one of them a Name: Create
+	// takes the second for a new version of the first, and replaces it. Before you change
+	// Flow, Table or the prefix, run Drop of the old spec. Without it Create fails when you
+	// gave a Name, since the trigger of that name is of another flow. When the name was made,
+	// the old trigger stays and both fire.
 	Name string
 }
 
 // TriggerSQL is the SQL of a trigger, for the app's migrations.
 type TriggerSQL struct {
 	// Create installs the trigger, or replaces the one of the same Name, also
-	// one that fired on other Ops. Run the statements in
+	// one that fired on other Ops. Its first statement fails when that one starts
+	// another flow, writes to another outbox or, on SQLite, is on another table: it is
+	// not an older version of this one. Run the statements in
 	// order, after Outbox.Migrate and in one transaction: a change made
 	// between a DROP and its CREATE writes no entry. On SQLite begin with
 	// BEGIN IMMEDIATE, or another connection can make a CREATE fail.
@@ -107,8 +117,8 @@ var identPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,62}$`)
 // takes 100 arguments, two for each.
 const maxTriggerColumns = 50
 
-// maxTriggerName is the longest name Postgres keeps; it cuts off the rest.
-const maxTriggerName = 63
+// maxTriggerName is the longest Name: the suffix of each trigger has to fit too.
+const maxTriggerName = dbx.MaxName - len("_ins")
 
 // ChangeTrigger is the SQL of a trigger that writes an entry for each change of a
 // row, whoever makes it: another program, a migration, a person at a prompt. The
@@ -180,13 +190,15 @@ func (o *Outbox) checkTrigger(spec *TriggerSpec) error {
 		return err
 	}
 	if spec.Name == "" {
-		spec.Name = o.base.Prefix + spec.Table + "_outbox"
+		hash := "_" + dbx.ShortHash(o.base.Schema, o.base.Prefix, spec.TableSchema, spec.Table, spec.Flow) + "_outbox"
+		start := o.base.Prefix + spec.Table
+		spec.Name = start[:min(len(start), maxTriggerName-len(hash))] + hash
 	}
 	if err := ident("Name", spec.Name); err != nil {
 		return err
 	}
-	if longest := maxTriggerName - len(OnInsert.suffix()); len(spec.Name) > longest {
-		return invalid("trigger name %q is too long for its suffix; set a Name of at most %d characters", spec.Name, longest)
+	if len(spec.Name) > maxTriggerName {
+		return invalid("trigger name %q is too long for its suffix; set a Name of at most %d characters", spec.Name, maxTriggerName)
 	}
 	return nil
 }
@@ -254,6 +266,15 @@ func (o *Outbox) triggerInsert(spec TriggerSpec, id, input, key string) string {
 		"'" + statusPending + "', 0, " + now + ", 0, " + now + ")"
 }
 
+// isOther is the SQL condition that the trigger whose code is in the column code was not
+// written for this flow and this outbox.
+func (o *Outbox) isOther(spec TriggerSpec, position func(text string) string) string {
+	return position("INSERT INTO "+o.base.Name(tableStem)+" (") + " = 0 OR " + position("''"+spec.Flow+"'', 0, ") + " = 0"
+}
+
+// whyRefused ends the error of a Create that would replace the trigger of another spec.
+const whyRefused = " has this Name and is of another flow, outbox or table: run Drop of its spec first, or give this one another Name"
+
 // jsonPairs are the arguments of the function that builds the JSON of the input: each
 // column's name and its value in row (NEW, OLD or r), then OpField and op.
 func (o *Outbox) jsonPairs(spec TriggerSpec, row, op string) string {
@@ -276,7 +297,11 @@ func (o *Outbox) pgTrigger(spec TriggerSpec) TriggerSQL {
 		}
 		return o.base.Dialect.QuoteIdent(spec.TableSchema) + "." + o.base.Dialect.QuoteIdent(name)
 	}
-	table, fn, trg := qual(spec.Table), qual(spec.Name+"_fn"), o.base.Dialect.QuoteIdent(spec.Name)
+	table, trg := qual(spec.Table), o.base.Dialect.QuoteIdent(spec.Name)
+	// A trigger belongs to its table, so two tables may have one of the same name. A
+	// function belongs to the schema: with the table in its name each has its own.
+	fnEnd := "_" + dbx.ShortHash(spec.Name, spec.Table) + "_fn"
+	fn := qual(spec.Name[:min(len(spec.Name), dbx.MaxName-len(fnEnd))] + fnEnd)
 	key := "NULL"
 	if spec.KeyColumn != "" {
 		key = "NULLIF(r." + o.base.Dialect.QuoteIdent(spec.KeyColumn) + "::text, '')"
@@ -288,12 +313,17 @@ func (o *Outbox) pgTrigger(spec TriggerSpec) TriggerSQL {
 		"\tIF TG_OP = 'DELETE' THEN r := OLD; ELSE r := NEW; END IF;\n" +
 		"\t" + insert + ";\n" +
 		"\tRETURN NULL;\nEND\n$ubgo_outbox$"
+	check := "DO $ubgo_outbox$\nBEGIN\n\tIF EXISTS (SELECT 1 FROM pg_trigger t JOIN pg_proc p ON p.oid = t.tgfoid\n" +
+		"\t\tWHERE t.tgrelid = '" + table + "'::regclass AND t.tgname = '" + spec.Name + "' AND (" +
+		o.isOther(spec, func(text string) string { return "position('" + text + "' IN p.prosrc)" }) + ")) THEN\n" +
+		"\t\tRAISE EXCEPTION 'trigger " + spec.Name + whyRefused + "';\n\tEND IF;\nEND\n$ubgo_outbox$"
 	ops := make([]string, len(spec.Ops))
 	for i, op := range spec.Ops {
 		ops[i] = string(op)
 	}
 	return TriggerSQL{
 		Create: []string{
+			check,
 			body,
 			"DROP TRIGGER IF EXISTS " + trg + " ON " + table,
 			"CREATE TRIGGER " + trg + " AFTER " + strings.Join(ops, " OR ") + " ON " + table + " FOR EACH ROW EXECUTE FUNCTION " + fn + "()",
@@ -314,6 +344,12 @@ func (o *Outbox) sqliteTrigger(spec TriggerSpec) TriggerSQL {
 	for _, op := range []ChangeOp{OnInsert, OnUpdate, OnDelete} {
 		out.Drop = append(out.Drop, "DROP TRIGGER IF EXISTS "+trigger(op))
 	}
+	// Only a trigger may RAISE here, so the error is one of json_extract: it prints a path that
+	// is none. No row, no error.
+	out.Create = append(out.Create, "SELECT json_extract('{}', 'trigger ' || name || '"+whyRefused+"') FROM sqlite_master "+
+		"WHERE type = 'trigger' AND name COLLATE NOCASE IN ('"+spec.Name+"_ins', '"+spec.Name+"_upd', '"+spec.Name+"_del') "+
+		"AND (tbl_name <> '"+spec.Table+"' COLLATE NOCASE OR "+
+		o.isOther(spec, func(text string) string { return "instr(sql, '" + text + "')" })+")")
 	out.Create = append(out.Create, out.Drop...)
 	for _, op := range spec.Ops {
 		row := "NEW"

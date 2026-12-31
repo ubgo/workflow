@@ -106,8 +106,8 @@ func ExampleChangeTrigger() {
 	fmt.Println(len(trigger.Create), "statements install it, and", len(trigger.Drop), "remove it. The first:")
 	fmt.Println(trigger.Drop[0])
 	// Output:
-	// 4 statements install it, and 3 remove it. The first:
-	// DROP TRIGGER IF EXISTS "flow_orders_outbox_ins"
+	// 5 statements install it, and 3 remove it. The first:
+	// DROP TRIGGER IF EXISTS "flow_orders_c4364257_outbox_ins"
 }
 
 // A relay that gives up after ten failures and tells the app what it did not start.
