@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -153,6 +154,46 @@ func TestWriteLiveCountsWhatItWrote(t *testing.T) {
 	fs, derr := os.ReadDir(dir)
 	if err != nil || derr != nil || n != 1 || len(fs) != 1 {
 		t.Errorf("counted %d, %d files (%v, %v), want 1 and 1", n, len(fs), err, derr)
+	}
+}
+
+// unseen is a backend that lists its runs and shows no history.
+type unseen struct {
+	backend.Backend
+	backend.Lister
+}
+
+// A backend that shows no history is refused at once, with no run to read too,
+// and no directory is made.
+func TestWriteLiveNeedsHistories(t *testing.T) {
+	be, dir := memory.New(), filepath.Join(t.TempDir(), "histories")
+	n, err := history.WriteLive(t.Context(), unseen{be, be}, dir, []workflow.Definition{})
+	if n != 0 || !errors.Is(err, workflow.ErrUnsupported) {
+		t.Errorf("wrote %d, %v; want ErrUnsupported", n, err)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the folder: %v, want none", err)
+	}
+}
+
+// The files hold real inputs and results: nobody else on the machine reads them.
+func TestWriteLiveKeepsItsFilesToTheUser(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no such modes")
+	}
+	be, dir := memory.New(), filepath.Join(t.TempDir(), "histories")
+	create(t, be, 1, time.Time{})
+	if n, err := history.WriteLive(t.Context(), be, dir, []workflow.Definition{}); err != nil || n != 1 {
+		t.Fatalf("wrote %d, %v; want 1", n, err)
+	}
+	files, err := filepath.Glob(filepath.Join(dir, "*.json"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("files %v, %v; want 1", files, err)
+	}
+	for _, path := range []string{dir, files[0]} {
+		if i, err := os.Stat(path); err != nil || i.Mode().Perm()&0o077 != 0 {
+			t.Errorf("%s: %v, %v; want no right for others", filepath.Base(path), i.Mode(), err)
+		}
 	}
 }
 

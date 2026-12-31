@@ -46,8 +46,12 @@ func DoneSample(n int) LiveOption { return liveFunc(func(o *liveOptions) { o.don
 // ErrMisuse; a program that has no flows gives an empty list.
 //
 // It returns ErrUnsupported when the backend cannot list runs or show histories
-// (backend.CapLive, backend.CapView). After any other error the files written so
-// far are complete.
+// (backend.CapLive, backend.CapView), before it makes anything. After any other
+// error the files written so far are complete.
+//
+// The files hold the real inputs and results of the runs, so only the user who
+// runs this can read them: a new file has the mode 0600 and a new directory 0700.
+// A file or directory that is there already keeps its own.
 func WriteLive(ctx context.Context, be backend.Backend, dir string, flows []workflow.Definition, opts ...LiveOption) (int, error) {
 	if flows == nil {
 		return 0, fmt.Errorf("%w: WriteLive without flows: give it all the flows the program registers with its worker, or an empty slice for a program that has none", workflow.ErrMisuse)
@@ -62,11 +66,14 @@ func WriteLive(ctx context.Context, be backend.Backend, dir string, flows []work
 	if err != nil {
 		return 0, err
 	}
+	if _, err := backend.As[backend.Viewer](be, backend.CapView); err != nil { // each Read needs it: with no runs none would say so
+		return 0, err
+	}
 	vs, err := be.Versions(ctx)
 	if err != nil {
 		return 0, err
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return 0, err
 	}
 	n := 0
@@ -115,5 +122,6 @@ func writeOne(ctx context.Context, be backend.Backend, dir string, id workflow.R
 		return err
 	}
 	name := fmt.Sprintf("%s.v%d.%s.json", h.Flow, h.Pin, h.Instance) // workflowtest.WriteHistory's name
-	return os.WriteFile(filepath.Join(dir, name), append(b, '\n'), 0o644)
+	// The file has real inputs and results, which are for no other user.
+	return os.WriteFile(filepath.Join(dir, name), append(b, '\n'), 0o600)
 }

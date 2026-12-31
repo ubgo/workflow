@@ -55,6 +55,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `recorder`: `Store.PutRun` and `MergeRun` take a `RunWrite`: the `Run`, its `Kind` (`FromNotice` or `FromCopy`) and `Wrote`, which was a field of `Run`. A store of your own changes the type of the argument and passes it on to `MergeRun`. Before, a write was a copy when its `Copied` was set. The rows are the same. A run that `sqlrecorder` archives, or that you write as JSON, no longer has the field `Wrote`, which was always empty there.
 - `engine/backendtest`: `Suite` fails for a name in `Harness.Skip` that is no case. It passed it over, so a skip stayed after its case was renamed.
 - `engine`: `MoveMatching` to the version that its filter names is `ErrMisuse`. The runs moved matched again, so a loop until it returns 0 never ended.
+- `history.WriteLive` writes its files for the user who runs it alone (0600, in a directory with 0700): they hold real inputs and results. A directory or a file that is there keeps its mode, so delete an old directory once.
 
 - `journal.RunState` has its fields in embedded groups, such as `StateIdentity` and `StateAttempt`, which say what a reset clears. `st.Run` and what is saved stay the same; a literal of a `RunState` names the groups.
 - A run that goes on with `ContinueAsNew` on an engine with `Retention` remembers a `DeliveryID` as long as the history of the generation whose wait took the signal. It kept every id for its whole life, so each write of a run that lives for months grew with every signal and every end of a child. The same id sent after that is a new signal. No table changes, and saved runs are read as before.
@@ -109,6 +110,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `versions.Ramp` with a share of 0 leaves no version of a ramp in the setting and in its log. It saved the version it was given, so a page could show a ramp that had ended. A version below 0 is refused there too.
 - `memory`: `MoveMatching` and `Waiters` with a count below 0 do nothing. They took every run and every key. `Prune` with 0 or below deletes no old generation and no kept key.
 - `memory`, `sqlstore`: `FireDue` with a count below 0 returns no schedule. It returned all that were due.
+- `history.WriteLive` on a backend that shows no history says so when there is no run too. It returned 0 and no error.
 - `versions`: the refusal of a version that nobody serves says that the `LiveWithin` of the workers decided, not "in the last minute", and is made without a second read.
 
 ## [0.3.0, every module] - not released yet

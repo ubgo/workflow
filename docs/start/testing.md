@@ -302,7 +302,7 @@ func save(ctx context.Context, eng *engine.Engine, dir string) (int, error) {
 }
 ```
 
-Give it the very slice you give `Register`, with every version, and give `ReplayDir` the same. A short list checks less without a word: a version that is missing here, and has no live run, is left out, and the gate cannot say so. The files hold the data of your customers, so think before you commit them.
+Give it the very slice you give `Register`, with every version, and give `ReplayDir` the same. A short list checks less without a word: a version that is missing here, and has no live run, is left out, and the gate cannot say so. The files hold the data of your customers, so think before you commit them. New files can be read only by the user who ran this.
 
 [Versions](../concepts/versions.md) shows how to make such a change with both bodies side by side. Do not make the gate green by saving the histories again: the old files stand for runs that are still waiting. An empty folder fails the gate as well.
 
