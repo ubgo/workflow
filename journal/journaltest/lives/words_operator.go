@@ -33,7 +33,7 @@ type operated struct {
 // hears, and names two things that an operator does after it, one after the other. The seeds
 // go through all of them.
 func (m *wordLife) operate(seed int64) {
-	n := int(seed)
+	n := int(spread(seed, 1200))
 	draw := func(of int) int {
 		x := n % of
 		n /= of

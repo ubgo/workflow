@@ -46,11 +46,12 @@ func allFacts() (out []facts) {
 }
 
 // pair makes the order one call, whose first two attempts are the pair that the seed names of
-// all that there are: chance alone comes by some of them once in many thousand lives. After as
-// many seeds as there are pairs they come again, and the call is given back then.
+// all that there are: chance alone comes by some of them once in many thousand lives. Each
+// pair comes twice, once with the call given back.
 func (m *wordLife) pair(seed int64) {
 	all := allFacts()
 	n := int64(len(all))
+	seed = spread(seed, 2*n*n)
 	first, second := all[seed%n], all[seed/n%n]
 	m.isScripted = true
 	m.behind = map[int]drawn{1: first.drawn, 2: second.drawn}

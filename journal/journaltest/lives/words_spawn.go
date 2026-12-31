@@ -32,6 +32,9 @@ type itemScript struct {
 	again int
 }
 
+// spawnScripts are all orders that spawnScript makes.
+const spawnScripts = 400
+
 var itemsOfSpawn = []string{"x", "y"}
 
 // spawnScript makes the order one Spawn. Every pair of what its two items come to is met by
@@ -44,7 +47,7 @@ func (m *wordLife) spawnScript(seed int64) {
 	b.steps[0].goesOn = false
 	m.items = itemScript{said: map[string][]int{}, fails: map[string]bool{}}
 	m.isScripted = true
-	n := int(seed)
+	n := int(spread(seed, spawnScripts))
 	for _, item := range itemsOfSpawn {
 		said := first[n%len(first)]
 		n /= len(first)

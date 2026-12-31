@@ -63,12 +63,13 @@ type scripts struct {
 }
 
 // scriptedAttempts makes the order one call, whose first two attempts are the pair of scripts
-// that the seed names. After as many seeds as there are pairs the call is given back too. That
+// that the seed names. Each pair comes twice, once with the call given back. That
 // makes 1568 orders: the lives without a death meet all, those with deaths nearly two of three.
 func (m *wordLife) scriptedAttempts(seed int64) {
 	all := allScripts()
 	n := int64(len(all))
 	m.isScripted = true
+	seed = spread(seed, 2*n*n)
 	m.scripts = &scripts{of: map[int]script{1: all[seed%n], 2: all[seed/n%n]}, tries: map[string]int{}, declined: map[string]bool{}}
 	b := m.top
 	b.steps, b.job, b.end = b.steps[:1], false, "no"

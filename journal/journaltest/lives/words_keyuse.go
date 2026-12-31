@@ -66,6 +66,7 @@ func (m *wordLife) useKey(seed int64) {
 	byKey, byNumber := keyPlans(false), keyPlans(true)
 	n := int64(len(byKey) * len(byKey))
 	all := n + int64(len(byNumber)*len(byNumber))
+	seed = spread(seed, 2*all)
 	at := seed % all
 	u := &keyUse{plans: byKey, tries: map[int]keyPlan{}}
 	if at >= n {

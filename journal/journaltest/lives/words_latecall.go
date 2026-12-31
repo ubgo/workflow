@@ -18,11 +18,14 @@ type lateCall struct {
 	newKey bool // the operator asks for a new key after a late attempt
 }
 
+// lateCalls are all orders that callTooLate makes.
+const lateCalls = 288
+
 // callTooLate makes the order one call of a child that charges once. The seeds go through each
-// kind of charge, what the child hears, how it ends, and what the operator does: 288 orders.
+// kind of charge, what the child hears, how it ends, and what the operator does.
 // Those after them go on as further generations now and then.
 func (m *wordLife) callTooLate(seed int64) {
-	n := int(seed)
+	n := int(spread(seed, lateCalls))
 	draw := func(of int) int {
 		x := n % of
 		n /= of
@@ -36,7 +39,7 @@ func (m *wordLife) callTooLate(seed int64) {
 	kid.name = "flow-" + id
 	m.top.steps = []wordStep{{id: id, what: stepLateCall, kid: kid, back: draw(2) == 1}}
 	m.top.job, m.top.end = false, "no"
-	if seed < 288 || kid.end != "done" {
+	if seed < lateCalls || kid.end != "done" {
 		m.top.next = nil
 	}
 	for b := m.top.next; b != nil; b = b.next { // only the first generation has a child

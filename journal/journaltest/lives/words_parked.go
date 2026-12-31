@@ -210,10 +210,9 @@ type lateFacts struct {
 
 const lateScripts = waysToPay * 2 * 2 * 3 * 2 * 2 * 2
 
-// lateScript is the order that the seed names: the seeds go through all there are, in steps
-// that share no divisor with their number, so that a short run has some of each kind too.
+// lateScript is the order that the seed names: the seeds go through all there are.
 func (m *wordLife) lateScript(seed int64) {
-	n := int(seed) * 149 % lateScripts
+	n := int(spread(seed, lateScripts))
 	draw := func(of int) int {
 		x := n % of
 		n /= of

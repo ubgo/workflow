@@ -84,7 +84,7 @@ func seedDraw(seed int64) func(of int) int {
 // two attempts is met by every answer to the first refund, by a charge of the order and one of a
 // grandchild, and by what an operator does between the two. That makes 1728 orders.
 func (m *wordLife) refundBy(seed int64) {
-	draw := seedDraw(seed)
+	draw := seedDraw(spread(seed, 1728))
 	b := m.scriptRefunds(allWhoGiveBack, draw)
 	isBelow := draw(2) == 1
 	ops := [][]string{{opReset}, {opRefund, opReset}, {opUndo, opReset}}[draw(3)]
@@ -103,7 +103,7 @@ func (m *wordLife) refundBy(seed int64) {
 // pair of them in the first two attempts is met by every answer to the first refund, and by
 // what an operator does between the two. That makes 576 orders.
 func (m *wordLife) refundOf(seed int64) {
-	draw := seedDraw(seed)
+	draw := seedDraw(spread(seed, 576))
 	b := m.scriptRefunds(allGivenBack, draw)
 	m.operated = &operated{ops: slices.Clone([][]string{{opReset}, {opUndo, opReset}}[draw(2)])}
 	m.next = map[int]int{1: []int{answers, madeUnheard}[draw(2)]}

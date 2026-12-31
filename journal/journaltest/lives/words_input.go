@@ -32,6 +32,7 @@ type prices struct {
 // lives without a death meet all, those with deaths two of three.
 func (m *wordLife) pricedAttempts(seed int64) {
 	said := []int{answers, madeUnheard, neverMade, declines}
+	seed = spread(seed, 1536)
 	draw := func(n int) int {
 		x := int(seed % int64(n))
 		seed /= int64(n)

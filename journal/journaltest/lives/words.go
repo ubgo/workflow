@@ -149,6 +149,14 @@ type wordLife struct {
 	count      map[string]int
 }
 
+// spread is the order of a table of so many that the seed names. It takes them in steps of a
+// prime that divides none of the tables: neighbours differ in all that a table names, so that
+// a short run has some of each, and as many seeds as there are orders still make each once.
+func spread(seed, orders int64) int64 {
+	const step = 149
+	return seed%orders*step%orders + seed/orders*orders
+}
+
 // Words is the life of the group that seed names of the order run. The store must not know
 // run yet.
 func (g WordGroup) Words(t testing.TB, st WordStore, run workflow.RunID, seed int64) Life {
@@ -186,7 +194,7 @@ func (g WordGroup) Words(t testing.TB, st WordStore, run workflow.RunID, seed in
 		m.pair(seed)
 	case g.parks && seed < lateScripts:
 		m.lateScript(seed)
-	case g.items && seed < 400: // so many there are
+	case g.items && seed < spawnScripts:
 		m.spawnScript(seed)
 	case g.keyUse:
 		m.useKey(seed)
