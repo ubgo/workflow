@@ -238,7 +238,8 @@ func (r Record) hasMatchedKey() bool { return r.Request != "" && (r.Keyed || r.K
 // the key, and gives no reason for a new one. A child answers for all that it ever did.
 //
 // Every reader that lets one attempt speak for another asks this, and none reads Keyed or
-// KeyUse for it. Whether both named the same action is another question (effectKey).
+// KeyUse for it. Whether both named the same action is another question: what one action
+// answers says nothing of what another did.
 func (r Record) SpeaksForKey() bool {
 	return r.hasMatchedKey() && (r.Kind == KindCall || !r.hasNoEffect() && r.KeyUse != KeyUnread)
 }

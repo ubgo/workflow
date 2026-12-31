@@ -318,9 +318,10 @@ type compensationClaim struct {
 
 // CallPlace is where a call was made: its key alone may be that of several.
 type CallPlace struct {
-	Run                 RunID
-	Generation, Attempt int // from 1
-	Key                 string
+	Run        RunID  // the run that made it
+	Generation int    // from 1
+	Attempt    int    // from 1
+	Key        string // its key in that attempt: "refund#0"
 }
 
 // compensatingCall is a call that gave something back: its path, for a message, and
