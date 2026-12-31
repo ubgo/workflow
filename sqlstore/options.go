@@ -79,12 +79,12 @@ func WithClock(c clock.Clock) Option {
 }
 
 // WithLogger sets where the store logs what it passes over and no call returns: above
-// all the row of a run, a schedule or a worker that it cannot read. Nothing is logged by
-// default.
+// all the row of a run, a schedule or a worker that it cannot read. Without it they go to
+// slog.Default, as that is when Open is called. nil discards them.
 func WithLogger(l *slog.Logger) Option {
 	return func(c *config) error {
 		if l == nil {
-			return fmt.Errorf("%w: a nil logger", ErrInvalid)
+			l = slog.New(slog.DiscardHandler)
 		}
 		c.log = l
 		return nil

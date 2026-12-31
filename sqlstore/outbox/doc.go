@@ -62,7 +62,7 @@
 // (workflow.ErrKeyConflict). The entry waits ([WithBackoff]) and is tried again, for ever
 // by default. With [WithMaxAttempts] it is dead after so many failures: [WithOnDead] hears
 // of it, [Outbox.ListDead] lists such entries, and [Outbox.Requeue] sends one again when
-// the cause is gone. Set [WithLogger], or nothing tells you of a start that keeps failing.
+// the cause is gone. Each failure is a warning in the log ([WithLogger]).
 //
 // # Errors
 //

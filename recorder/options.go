@@ -2,6 +2,7 @@ package recorder
 
 import (
 	"errors"
+	"log/slog"
 
 	"github.com/ubgo/workflow/clock"
 )
@@ -54,8 +55,8 @@ func WithRedactor(r Redactor) Option { return func(o *options) { o.redact = r } 
 // WithOnError is told of every write that failed and of notices dropped (as one
 // call per burst, with how many). A failed write never fails a run. It runs
 // on Recorder.Run's or Reconciler.Run's goroutine, never on the engine's, and
-// holds up that writer while it runs, so it should return soon. The default
-// ignores them; Recorder.Stats counts them either way.
+// holds up that writer while it runs, so it should return soon. Without it they
+// are warnings in slog.Default; nil ignores them. Recorder.Stats counts them either way.
 func WithOnError(f func(op WriteOp, err error)) Option { return func(o *options) { o.onError = f } }
 
 // WriteOp is what failed.
@@ -74,7 +75,7 @@ const (
 var ErrDropped = errors.New("recorder: the buffer was full or the shutdown ran out of time; notices were dropped")
 
 func newOptions(opts []Option) options {
-	o := options{clock: clock.Real{}, buffer: DefaultBuffer, events: DefaultEvents}
+	o := options{clock: clock.Real{}, buffer: DefaultBuffer, events: DefaultEvents, onError: logFailure}
 	for _, f := range opts {
 		f(&o)
 	}
@@ -85,6 +86,11 @@ func newOptions(opts []Option) options {
 		o.clock = clock.Real{}
 	}
 	return o
+}
+
+// logFailure is WithOnError when it is not given.
+func logFailure(op WriteOp, err error) {
+	slog.Warn("recorder: the copy of the runs is behind", "op", string(op), "error", err)
 }
 
 func (o *options) fail(op WriteOp, err error) {

@@ -64,7 +64,7 @@ func Open(db *sql.DB, d sqlb.Dialect, opts ...Option) (*Store, error) {
 	if engine != sqlb.DialectPostgres && engine != sqlb.DialectSQLite {
 		return nil, fmt.Errorf("%w: dialect %s: sqlstore runs on Postgres and SQLite", ErrInvalid, engine)
 	}
-	c := config{prefix: DefaultTablePrefix, nodeRows: defaultNodeRows}
+	c := config{prefix: DefaultTablePrefix, nodeRows: defaultNodeRows, log: slog.Default()}
 	for _, o := range opts {
 		if err := o(&c); err != nil {
 			return nil, err
@@ -83,9 +83,6 @@ func Open(db *sql.DB, d sqlb.Dialect, opts ...Option) (*Store, error) {
 		notify:   engine == sqlb.DialectPostgres && !c.noNotify,
 		log:      c.log,
 		nodeRows: c.nodeRows,
-	}
-	if s.log == nil {
-		s.log = slog.New(slog.DiscardHandler)
 	}
 	s.gate = &gate{bounds: oneWrite}
 	if s.pg() {

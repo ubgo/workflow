@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"mime"
 	"net/http"
@@ -47,11 +46,12 @@ func WithCursorKey(key []byte) HandlerOption {
 }
 
 // WithLogger sets where the handler logs errors it does not show the
-// client; nil discards them.
+// client. Without it they go to slog.Default, as that is when NewHandler is called. nil
+// discards them.
 func WithLogger(l *slog.Logger) HandlerOption {
 	return func(c *handlerConfig) {
 		if l == nil {
-			l = slog.New(slog.NewTextHandler(io.Discard, nil))
+			l = slog.New(slog.DiscardHandler)
 		}
 		c.log = l
 	}
@@ -103,7 +103,7 @@ type handler[P any] struct {
 // Authorize needs WithCursorKey, and is not made without it: the error matches
 // workflow.ErrMisuse.
 func NewHandler[P any](a *Admin, auth Auth[P], opts ...HandlerOption) (http.Handler, error) {
-	cfg := handlerConfig{maxBody: DefaultMaxBody, clock: clock.Real{}, log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	cfg := handlerConfig{maxBody: DefaultMaxBody, clock: clock.Real{}, log: slog.Default()}
 	for _, o := range opts {
 		o(&cfg)
 	}

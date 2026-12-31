@@ -104,7 +104,7 @@ func TestOptionsRefuseWhatTheyCannotUse(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newRig(t, e)
 		for name, opt := range map[string]outbox.Option{
-			"a nil clock": outbox.WithClock(nil), "a nil logger": outbox.WithLogger(nil), "a nil generator": outbox.WithIDGenerator(nil),
+			"a nil clock": outbox.WithClock(nil), "a nil generator": outbox.WithIDGenerator(nil),
 		} {
 			if _, err := outbox.New(r.st.DB(), e.Dialect(), opt); !errors.Is(err, outbox.ErrInvalid) {
 				t.Errorf("New with %s: %v, want ErrInvalid", name, err)

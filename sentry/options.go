@@ -40,7 +40,7 @@ type config struct {
 
 func defaults() config {
 	return config{lookup: 5 * time.Second, runLevel: sentrygo.LevelError, tryLevel: sentrygo.LevelWarning,
-		fingerprint: DefaultFingerprint, logger: slog.New(slog.DiscardHandler)}
+		fingerprint: DefaultFingerprint, logger: slog.Default()}
 }
 
 // WithChanged also reports a run that stops changed: its code no longer fits
@@ -138,11 +138,13 @@ func WithEvent(fn func(*sentrygo.Event, Failure) *sentrygo.Event) Option {
 }
 
 // WithLogger gets what goes wrong while sending: a label read that failed, a
-// panic in WithEvent. Nil discards, the default.
+// panic in WithEvent. Without it they go to slog.Default, as that is when New is called.
+// nil discards them.
 func WithLogger(l *slog.Logger) Option {
 	return func(c *config) {
-		if l != nil {
-			c.logger = l
+		if l == nil {
+			l = slog.New(slog.DiscardHandler)
 		}
+		c.logger = l
 	}
 }

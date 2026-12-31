@@ -79,11 +79,12 @@ func WithIDGenerator(g IDGenerator) Option {
 }
 
 // WithLogger sets where the relays log what no call returns: a failed start, a dead
-// entry, an entry that started no run. Nothing is logged by default.
+// entry, an entry that started no run. Without it they go to slog.Default, as that is
+// when New is called. nil discards them.
 func WithLogger(l *slog.Logger) Option {
 	return func(o *Outbox) error {
 		if l == nil {
-			return fmt.Errorf("%w: a nil logger", ErrInvalid)
+			l = slog.New(slog.DiscardHandler)
 		}
 		o.log = l
 		return nil
@@ -131,7 +132,7 @@ func build(db *sql.DB, d sqlb.Dialect, opts []Option) (*Outbox, error) {
 		base: dbx.DB{Prefix: sqlstore.DefaultTablePrefix}, // WithTablePrefix and WithSchema change it
 		ids:  DefaultIDGenerator,
 		clk:  clock.Real{},
-		log:  slog.New(slog.DiscardHandler),
+		log:  slog.Default(),
 	}
 	for _, opt := range opts {
 		if err := opt(o); err != nil {
