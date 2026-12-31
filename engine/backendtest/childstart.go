@@ -1,12 +1,14 @@
 package backendtest
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"testing"
 	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
@@ -19,6 +21,7 @@ func init() {
 	register("child/late-start-changes-nothing", childLate)
 	register("child/dead-workers-attempt-is-over", childDeadWorker)
 	register("child/version-is-that-of-a-new-child", childVersion)
+	register("child/goes-to-the-queue-of-its-flow", childQueue)
 	register("cancel/ends-a-dead-workers-run", cancelDeadWorker)
 	register("versions/manual-row-keeps-its-version", manualRow)
 	register("versions/defaults-are-the-latest-builds", latestDefaults)
@@ -258,4 +261,89 @@ func latestDefaults(t *testing.T, h Harness) {
 	if q := queue(); q != "new" {
 		t.Errorf("an older worker's claim brought back the queue %q", q)
 	}
+}
+
+// childQueue: real flows on two workers, one that serves only the parents' queue
+// and one that serves only "mail", the child flow's own. However a parent names
+// the child, it goes to "mail", unless the call names another queue: else no
+// worker takes it, and the parent waits for ever.
+func childQueue(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	f.need(backend.CapQueue)
+	ctx, cancel := context.WithCancel(f.ctx)
+	defer cancel()
+	child := workflow.Define("child", func(workflow.Ctx, int) (int, error) { return 1, nil }, workflow.Queue("mail"))
+	plain := workflow.Ref[int, int]("child")
+	call := func(fl workflow.Flow[int, int], opts ...workflow.ChildOption) func(workflow.Ctx) error {
+		return func(c workflow.Ctx) error {
+			_, err := workflow.Call(c, "child", fl, 1, opts...)
+			return err
+		}
+	}
+	spawn := func(fl workflow.Flow[int, int], opts ...workflow.SpawnOption) func(workflow.Ctx) error {
+		return func(c workflow.Ctx) error {
+			g, err := workflow.Spawn(c, "child", fl, []int{1, 2}, opts...)
+			if err != nil {
+				return err
+			}
+			_, err = workflow.Wait(c, "all", g.Done())
+			return err
+		}
+	}
+	ways := []struct {
+		name  string
+		start func(workflow.Ctx) error
+		queue string
+	}{
+		{"call-flow", call(child), "mail"},
+		{"call-ref", call(plain), "mail"},
+		{"call-own-queue", call(child, workflow.Queue("fast")), "fast"},
+		{"call-ref-own-queue", call(plain, workflow.Queue("fast")), "fast"},
+		{"spawn-flow", spawn(child), "mail"},
+		{"spawn-ref", spawn(plain), "mail"},
+		{"spawn-own-queue", spawn(child, workflow.Queue("fast")), "fast"},
+	}
+	eng := engine.New(f.be, engine.Poll(5*time.Millisecond))
+	parents := eng.Worker(engine.Queues("parents"))
+	children := eng.Worker(engine.Queues("mail", "fast"))
+	f.no("register", children.Register(child))
+	var refs []workflow.RunRef
+	for _, way := range ways {
+		parent := workflow.Define("parent-"+way.name, func(c workflow.Ctx, _ int) (int, error) { return 1, way.start(c) }, workflow.Queue("parents"))
+		f.no("register", parents.Register(parent))
+		hd, err := parent.Start(ctx, eng, 1)
+		f.no("start", err)
+		refs = append(refs, hd.Ref())
+	}
+	// the flow row, which a Ref asks, is there with the first claim of a worker
+	f.claimAs("n0", "child", 0, backend.ServedVersion{Version: 1, Queue: "mail"})
+	ended := make(chan struct{}, 2)
+	for _, w := range []*engine.Worker{parents, children} {
+		go func() { _ = w.Start(ctx); ended <- struct{}{} }()
+	}
+	defer func() { cancel(); <-ended; <-ended }()
+	f.reach(journal.RunDone, refs...)
+	for i, way := range ways {
+		kids := f.kids(refs[i].ID)
+		if len(kids) == 0 {
+			t.Errorf("%s: no child", way.name)
+		}
+		for _, k := range kids {
+			if k.Queue != way.queue {
+				t.Errorf("%s: a child is on queue %q, want %q", way.name, k.Queue, way.queue)
+			}
+		}
+	}
+}
+
+// kids are the runs a run started.
+func (f *fixture) kids(parent workflow.RunID) (out []backend.RunRow) {
+	f.t.Helper()
+	f.need(backend.CapView)
+	v, err := f.be.(backend.Viewer).View(f.ctx, parent)
+	f.no("view", err)
+	for _, l := range v.Children {
+		out = append(out, f.get(l.Run))
+	}
+	return out
 }

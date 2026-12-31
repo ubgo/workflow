@@ -169,6 +169,11 @@ var childFaults = []fault{
 			}
 		}}
 	}},
+	{"a child's queue is lost", []string{"child/goes-to-the-queue-of-its-flow"}, newRun(func(r *backend.NewRun) {
+		if r.Parent != nil {
+			r.Queue = ""
+		}
+	})},
 	{"DropSignals is ignored", []string{"child/signals-taken-are-offered-again"}, newRun(func(r *backend.NewRun) { r.DropSignals = false })},
 	{"a child started again loses the signals it took", []string{"child/signals-taken-are-offered-again"}, newRun(func(r *backend.NewRun) { r.DropSignals = true })},
 	{"a running child is said to be queued", []string{"child/still-running-is-not-taken-over"}, always(on{created: func(c *backend.Created) {
