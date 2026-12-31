@@ -16,7 +16,8 @@ func notSeen(run RunID) error {
 
 // markOf is the mark of a plan: a digest of what was asked for, of what the plan says, and
 // of all that stands of the children it looked into and of every run below them. A step
-// that changes nothing outside does not change it.
+// that changes nothing outside does not change it, but for the first one of a run: before
+// it, the run may be a job that does its work in its body.
 func markOf(v View, req ResetRequest, plan ResetPlan, steps resetSteps, read ReadRun) (string, error) {
 	plan.Mark, plan.Read = "", nil
 	h := sha256.New()

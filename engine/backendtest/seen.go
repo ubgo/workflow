@@ -15,8 +15,8 @@ import (
 func resetSeen(t *testing.T, h Harness) {
 	charge := rec("charge#0", journal.StatusDone)
 	charge.Kind, charge.Request, charge.Keyed = journal.KindDo, "kid/charge", true
-	look := rec("look#0", journal.StatusDone)
-	look.ReadOnly = true
+	first, look := rec("first#0", journal.StatusDone), rec("look#0", journal.StatusDone)
+	first.ReadOnly, look.ReadOnly = true, true
 	sameChild := journal.ResetRequest{From: "pay#0"}
 	newChild := journal.ResetRequest{From: "pay#0", NextKey: []string{"pay#0"}}
 	for name, c := range map[string]struct {
@@ -37,6 +37,8 @@ func resetSeen(t *testing.T, h Harness) {
 			f.viewer()
 			fam := f.family(nil)
 			kid := f.claimOne("child", fam.child)
+			// Before its first call nobody knows whether the child is a job that does its work in its body.
+			f.noErr("put", f.be.Put(f.ctx, fam.child, kid.Lease, first))
 			req := c.req
 			req.Seen = f.mark(fam.parent, c.req)
 			if again := f.mark(fam.parent, c.req); again != req.Seen || again == "" {
