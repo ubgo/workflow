@@ -79,7 +79,7 @@ func (b *Backend) takeDue(ctx context.Context, x *sqlTx, req backend.ClaimReques
 	x.together = x.s.pg()
 	n := req.Max + claimSlack
 	for range claimReads {
-		ids, err := b.candidates(x, req, now, n)
+		ids, err := x.candidates(req, now, n)
 		if err != nil {
 			return nil, err
 		}

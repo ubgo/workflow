@@ -2,7 +2,6 @@ package sqlstore
 
 import (
 	"cmp"
-	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -12,76 +11,30 @@ import (
 	"github.com/ubgo/workflow/engine/backend"
 )
 
-// candidates reads up to n due runs a claim may take, by priority, then
-// due time, from the claim index (queue, needs, flow, rank, pin, claim_at):
-// claim_at is NULL for every run that is not due by its state, is paused or
-// waits for a limit slot (C5). The claim walks the index one part at a
-// time: the queues it serves (all of them, one probe each, when it names
-// none), in each the needs values the worker holds (one probe each; a value
-// it does not hold is never read), in each the flows it serves (a flow it
-// does not serve is never read), in each the ranks (one probe each), in
-// each the pins a body here runs (servedPins), and reads one range of due
-// rows per part. A row that is not due (running
-// under a lease, delayed, ended), or due for a flow this worker does not
-// run, is never scanned, so a claim costs the same with a million of them
-// as with none (6.9); a due run at a pin no body here runs is never read
-// either. The parts' rows are merged by rank, due time and id.
-func (b *Backend) candidates(x *sqlTx, req backend.ClaimRequest, now time.Time, n int) ([]workflow.RunID, error) {
-	queues := slices.Clone(req.Queues)
-	if len(queues) == 0 {
-		var err error
-		if queues, err = x.distinct("queue", "", nil); err != nil {
-			return nil, err
-		}
-	}
-	slices.Sort(queues)
-	queues = slices.Compact(queues)
-	flows := servedFlows(req)
-	rng := "SELECT id, claim_at FROM {runs} WHERE queue = ? AND needs = ? AND flow = ? AND rank = ? AND pin = ? AND claim_at <= ?" +
-		" ORDER BY claim_at, id LIMIT ?"
+// candidates reads up to n due runs a claim may take, by priority, then due time,
+// then id. It walks the claim index one part at a time and reads one range of due
+// rows of each ("A claim costs the same whatever the table's size", claim.go).
+func (x *sqlTx) candidates(req backend.ClaimRequest, now time.Time, n int) ([]workflow.RunID, error) {
 	var got []candidate
-	for _, q := range queues {
-		needs, err := x.distinct("needs", "queue = ?", []any{q})
+	err := x.eachPart(req, func(p claimPart) (stop bool, err error) {
+		if better(got, p.rank) >= n { // every later rank of this flow comes after n runs already read
+			return true, nil
+		}
+		pins, err := x.servedPins(p)
 		if err != nil {
-			return nil, err
+			return false, err
 		}
-		for _, nv := range needs {
-			if !holdsNeeds(req.Holds, nv) {
-				continue
+		for _, pin := range pins {
+			due, err := x.dueIn(p, pin, now, n)
+			if err != nil {
+				return false, err
 			}
-			for _, f := range flows {
-				ranks, err := x.distinctInt("rank", "queue = ? AND needs = ? AND flow = ?", []any{q, nv, f.name})
-				if err != nil {
-					return nil, err
-				}
-				for _, r := range ranks {
-					if better(got, r) >= n { // every later rank of this part comes after n runs already read
-						break
-					}
-					pins, err := x.servedPins(q, nv, f, r)
-					if err != nil {
-						return nil, err
-					}
-					for _, p := range pins {
-						rows, err := x.queryRows(rng, q, nv, f.name, r, p, nanos(now), n)
-						if err != nil {
-							return nil, err
-						}
-						for rows.Next() {
-							c := candidate{rank: r}
-							if err := rows.Scan(&c.id, &c.at); err != nil {
-								_ = rows.Close()
-								return nil, err
-							}
-							got = append(got, c)
-						}
-						if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-							return nil, err
-						}
-					}
-				}
-			}
+			got = append(got, due...)
 		}
+		return false, nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	slices.SortFunc(got, candidate.compare)
 	out := make([]workflow.RunID, 0, min(n, len(got)))
@@ -89,6 +42,74 @@ func (b *Backend) candidates(x *sqlTx, req backend.ClaimRequest, now time.Time, 
 		out = append(out, workflow.RunID(c.id))
 	}
 	return out, nil
+}
+
+// claimPart is one part of the claim index: the runs of one flow, in one queue,
+// with one needs value and one rank. Their pins are ranges within it.
+type claimPart struct {
+	queue, needs string
+	flow         servedFlow
+	rank         int64
+}
+
+// eachPart calls fn with each part of the claim index the request may take runs
+// of, the ranks of a flow in order; stop passes over the later ranks of that flow.
+// A queue, a needs value or a flow the worker does not serve is never read.
+func (x *sqlTx) eachPart(req backend.ClaimRequest, fn func(claimPart) (stop bool, err error)) error {
+	queues := slices.Clone(req.Queues)
+	if len(queues) == 0 { // it names none: it serves all
+		var err error
+		if queues, err = x.distinct("queue", "", nil); err != nil {
+			return err
+		}
+	}
+	slices.Sort(queues)
+	queues = slices.Compact(queues)
+	flows := servedFlows(req)
+	for _, q := range queues {
+		needs, err := x.distinct("needs", "queue = ?", []any{q})
+		if err != nil {
+			return err
+		}
+		for _, nv := range needs {
+			if !holdsNeeds(req.Holds, nv) {
+				continue
+			}
+			for _, f := range flows {
+				if err := x.eachRank(claimPart{queue: q, needs: nv, flow: f}, fn); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// eachRank is eachPart for the ranks of p's flow in p's queue.
+func (x *sqlTx) eachRank(p claimPart, fn func(claimPart) (stop bool, err error)) error {
+	ranks, err := x.distinctInt("rank", "queue = ? AND needs = ? AND flow = ?", []any{p.queue, p.needs, p.flow.name})
+	if err != nil {
+		return err
+	}
+	for _, p.rank = range ranks {
+		if stop, err := fn(p); err != nil || stop {
+			return err
+		}
+	}
+	return nil
+}
+
+// dueIn reads the first n due runs of one pin of a part.
+func (x *sqlTx) dueIn(p claimPart, pin int64, now time.Time, n int) ([]candidate, error) {
+	const q = `SELECT id, claim_at FROM {runs}
+	WHERE queue = ? AND needs = ? AND flow = ? AND rank = ? AND pin = ? AND claim_at <= ?
+	ORDER BY claim_at, id
+	LIMIT ?`
+	return queryAll(x, func(sc scanner) (candidate, error) {
+		c := candidate{rank: p.rank}
+		err := sc.Scan(&c.id, &c.at)
+		return c, err
+	}, q, p.queue, p.needs, p.flow.name, p.rank, pin, nanos(now), n)
 }
 
 // candidate is one due row a part of the claim index gave.
@@ -152,15 +173,14 @@ type servedFlow struct {
 	ranges [][2]int64 // [from, to): pins a body upgrades (UpgradeFrom)
 }
 
-// servedPins lists the pins of one part of the claim index (queue, needs
-// value, flow, rank) that a body of this worker runs: each exact pin, and
-// the pins present in each upgrade range, one probe each. A pin no body
-// here runs is never read, so due runs of a version this worker does not
-// serve cost nothing however many there are (6.9).
-func (x *sqlTx) servedPins(q, needs string, f servedFlow, rank int64) ([]int64, error) {
-	pins := slices.Clone(f.exact)
-	for _, r := range f.ranges {
-		in, err := x.distinctInt("pin", "queue = ? AND needs = ? AND flow = ? AND rank = ? AND pin >= ? AND pin < ?", []any{q, needs, f.name, rank, r[0], r[1]})
+// servedPins lists the pins of a part that a body of this worker runs: each exact
+// pin, and the pins present in each upgrade range, one probe each. Due runs of a
+// version this worker does not serve are never read, however many there are.
+func (x *sqlTx) servedPins(p claimPart) ([]int64, error) {
+	const cond = "queue = ? AND needs = ? AND flow = ? AND rank = ? AND pin >= ? AND pin < ?"
+	pins := slices.Clone(p.flow.exact)
+	for _, r := range p.flow.ranges {
+		in, err := x.distinctInt("pin", cond, []any{p.queue, p.needs, p.flow.name, p.rank, r[0], r[1]})
 		if err != nil {
 			return nil, err
 		}
