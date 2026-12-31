@@ -281,9 +281,7 @@ func (r *inlineRun) resetRun(ctx context.Context, req journal.BeginRequest) erro
 			Inline:  true,
 		})
 		if err != nil {
-			// It gives the run back; the reset's error is the one to report.
-			_, _ = r.store.Settle(context.WithoutCancel(ctx), b.Lease, journal.Settlement{Run: req.Run, Abandon: true})
-			return err
+			return err // underLease gives the run back
 		}
 		told = append(told, changes...)
 		return nil
