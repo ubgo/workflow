@@ -105,7 +105,8 @@ func WithMaxAttempts(n int) RelayOption {
 
 // DeadFunc hears of an entry that has just become dead, and why its last start failed.
 // It runs on the relay's goroutine: hand slow work to another. Stop does not cancel
-// ctx. A relay that dies just before the call tells nobody; ListDead has the entry.
+// ctx. A relay that dies just before the call tells nobody; ListDead has the entry. A
+// panic in it is logged.
 type DeadFunc func(ctx context.Context, e DeadEntry, cause error)
 
 // DropFunc hears of an entry that is done and started no run: cause is
@@ -272,7 +273,8 @@ func (r *Relay) loop(ctx context.Context) {
 }
 
 // Flush relays what is due now and returns how many entries are done: their run is
-// started, or was there already, or is not wanted (DropFunc). A start that fails is not
+// started, or was there already, or is not wanted (DropFunc). A start that fails, or
+// panics, is not
 // an error here: the entry is tried again later, and Flush ends when a whole batch
 // fails. An error is one of the database.
 func (r *Relay) Flush(ctx context.Context) (int, error) {

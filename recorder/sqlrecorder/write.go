@@ -10,8 +10,8 @@ import (
 	"slices"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/internal/storable"
 	"github.com/ubgo/workflow/recorder"
-	"github.com/ubgo/workflow/recorder/internal/storable"
 	"github.com/ubgo/workflow/recorder/sqlrecorder/internal/dbconn"
 )
 

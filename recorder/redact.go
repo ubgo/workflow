@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/recorder/internal/storable"
+	"github.com/ubgo/workflow/internal/storable"
 )
 
 // Redacted is what JSONPaths writes in place of a value.

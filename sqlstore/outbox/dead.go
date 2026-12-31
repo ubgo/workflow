@@ -26,7 +26,7 @@ type DeadEntry struct {
 	Priority  int               // higher goes first
 	Labels    map[string]string // the labels of the run
 	Attempts  int               // how many starts failed
-	LastErr   string            // why the last one failed
+	LastErr   string            // why the last one failed; bytes no database keeps are U+FFFD
 	CreatedAt time.Time         // when Write was called
 }
 

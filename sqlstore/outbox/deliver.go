@@ -10,6 +10,7 @@ import (
 	"github.com/ubgo/sqlb"
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/internal/seal"
+	"github.com/ubgo/workflow/internal/storable"
 )
 
 // How a relay hands entries on (Flush does it until nothing is due):
@@ -100,7 +101,11 @@ func (r *Relay) start(ctx context.Context, e *entry) (dropped, err error) {
 	}
 	sctx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
-	ref, err := r.routes[e.flow].start(seal.WithRun(sctx, string(e.run())), r.host, e.input, opts)
+	var ref workflow.RunRef
+	err = guard("the start", func() (err error) {
+		ref, err = r.routes[e.flow].start(seal.WithRun(sctx, string(e.run())), r.host, e.input, opts)
+		return err
+	})
 	if err == nil || ref.ID == e.run() {
 		return nil, nil
 	}
@@ -112,7 +117,10 @@ func (r *Relay) start(ctx context.Context, e *entry) (dropped, err error) {
 	}
 	ictx, stop := context.WithTimeout(ctx, r.timeout) // its own: the start may have used up the other
 	defer stop()
-	_, ierr := r.host.Info(ictx, workflow.RunRef{Flow: e.flow, ID: e.run()})
+	ierr := guard("the read of the run", func() error {
+		_, err := r.host.Info(ictx, workflow.RunRef{Flow: e.flow, ID: e.run()})
+		return err
+	})
 	noRun := errors.Is(err, workflow.ErrExists) && !errors.Is(err, workflow.ErrKeyConflict) || errors.Is(err, workflow.ErrSkipped)
 	switch {
 	case ierr == nil:
@@ -123,6 +131,19 @@ func (r *Relay) start(ctx context.Context, e *entry) (dropped, err error) {
 		return nil, fmt.Errorf("%w; and its run could not be read: %w", err, ierr)
 	}
 	return nil, err
+}
+
+// guard calls code of the app, or code that calls it: the decode of an input, a start
+// interceptor, a codec, a DeadFunc. A panic there is an error that names what panicked.
+// On the goroutine of a relay it would end the process with all its workers, and again
+// after each restart, since nothing about the entry would be saved.
+func guard(what string, call func() error) (err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			err = fmt.Errorf("outbox: %s panicked: %v", what, v)
+		}
+	}()
+	return call()
 }
 
 // deliver starts the run of each entry and returns how many are done. When ctx ends, or
@@ -164,14 +185,28 @@ func (r *Relay) deliver(ctx context.Context, batch []*entry, token string, lease
 // drop tells the app that e is done and started no run.
 func (r *Relay) drop(ctx context.Context, e *entry, cause error) {
 	if r.onDropped != nil {
-		r.onDropped(context.WithoutCancel(ctx), e.dead(e.attempts, ""), cause)
+		r.tell(ctx, "OnDropped", r.onDropped, e.dead(e.attempts, ""), cause)
 		return
 	}
 	r.o.log.Warn("outbox: entry started no run", "entry", e.id, "flow", e.flow, "error", cause)
 }
 
+// tell calls a function of the app about an entry whose end is saved. A panic in it is
+// logged and changes nothing.
+func (r *Relay) tell(ctx context.Context, name string, fn func(context.Context, DeadEntry, error), e DeadEntry, cause error) {
+	err := guard(name, func() error { fn(context.WithoutCancel(ctx), e, cause); return nil })
+	if err != nil {
+		r.o.log.Error("outbox: a function of the app panicked", "entry", e.ID, "flow", e.Flow, "error", err)
+	}
+}
+
+// unsavedText stands for the error of a start when the database refuses its text.
+const unsavedText = "the start failed; the database refused the text of the error, which is in the log"
+
 // fail writes down that e's start failed: it is due again after the backoff, or dead
-// when it has failed WithMaxAttempts times.
+// when it has failed WithMaxAttempts times. The failure counts whatever its text is: an
+// entry whose failure is not saved would come first again at each poll, and the entries
+// behind it would never start.
 func (r *Relay) fail(ctx context.Context, e *entry, token string, cause error) error {
 	o := r.o
 	attempts := e.attempts + 1
@@ -186,16 +221,27 @@ func (r *Relay) fail(ctx context.Context, e *entry, token string, cause error) e
 		o.log.Warn("outbox: start failed; will retry", "entry", e.id, "flow", e.flow, "attempts", attempts, "error", cause)
 	}
 	now, nowArgs := o.nowSQL()
-	args := slices.Concat([]any{status, attempts}, nowArgs, []any{int64(r.backoff(attempts)), cause.Error(), e.id, token})
-	err := r.write(ctx, `
-		UPDATE {outboxes}
-		SET status = ?, attempts = ?, due = `+now+` + ?, last_err = ?, lease_token = NULL, lease_until = 0
-		WHERE id = ? AND lease_token = ?`, args...)
+	save := func(text string) error {
+		args := slices.Concat([]any{status, attempts}, nowArgs, []any{int64(r.backoff(attempts)), text, e.id, token})
+		return r.write(ctx, `
+			UPDATE {outboxes}
+			SET status = ?, attempts = ?, due = `+now+` + ?, last_err = ?, lease_token = NULL, lease_until = 0
+			WHERE id = ? AND lease_token = ?`, args...)
+	}
+	text := storable.Text(cause.Error())
+	err := save(text)
+	if err != nil && !errors.Is(err, context.DeadlineExceeded) { // it answers, so it may be the text
+		text = unsavedText
+		if save(text) == nil {
+			o.log.Warn("outbox: the text of a failed start was refused", "entry", e.id, "error", err)
+			err = nil
+		}
+	}
 	if err != nil {
 		return fmt.Errorf("outbox: record failed entry %s: %w", e.id, err)
 	}
 	if dead && r.onDead != nil {
-		r.onDead(context.WithoutCancel(ctx), e.dead(attempts, cause.Error()), cause)
+		r.tell(ctx, "OnDead", r.onDead, e.dead(attempts, text), cause)
 	}
 	return nil
 }

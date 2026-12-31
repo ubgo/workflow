@@ -8,8 +8,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/internal/storable"
 	"github.com/ubgo/workflow/recorder"
-	"github.com/ubgo/workflow/recorder/internal/storable"
 )
 
 // KeyLimit is the most bytes a column that is part of a key or an index

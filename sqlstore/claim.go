@@ -167,6 +167,10 @@ func (b *Backend) leaseRun(x *sqlTx, id workflow.RunID, req backend.ClaimRequest
 	if err != nil || st == nil || !holdsNeeds(req.Holds, needsOf(st)) {
 		return backend.Claimed{}, false, err
 	}
+	m := x.rows[id]
+	if held, err := x.heldElsewhere(m.woken); err != nil || held {
+		return backend.Claimed{}, false, err // a later claim takes it
+	}
 	f := req.Flows[st.Flow]
 	body, ok := f.Body(st.Pin)
 	if !ok {
@@ -183,7 +187,6 @@ func (b *Backend) leaseRun(x *sqlTx, id workflow.RunID, req backend.ClaimRequest
 	if err != nil || bg.Lease == (journal.Lease{}) { // refused
 		return backend.Claimed{}, false, err
 	}
-	m := x.rows[id]
 	x.passWake(m) // a dead worker's: a run that kills each worker keeps no slot from the others
 	// A waiter claimed because it was offered a slot; one that only asks again at
 	// its recheck time took no offer.
@@ -195,6 +198,24 @@ func (b *Backend) leaseRun(x *sqlTx, id workflow.RunID, req backend.ClaimRequest
 	m.holder = req.Node
 	m.taken = true // its admission passes the wake on (woken)
 	return backend.Claimed{Row: rowOf(st, m), Lease: bg.Lease, Body: body, Begun: bg, NoLimits: !m.named}, true, nil
+}
+
+// heldElsewhere locks the row of a limit key, and reports whether another transaction
+// has it. A claim that passes on the offer of a dead worker's run asks before it does:
+// an app's transaction with a SkipWhenFull start may hold the row for as long as the
+// app likes, and a claim that waited for it would keep the runs of every other key
+// waiting. No key ("") and a key without a row are held by nobody.
+func (x *sqlTx) heldElsewhere(hash string) (bool, error) {
+	if hash == "" || !x.s.pg() {
+		return false, nil
+	}
+	got, err := x.strings("SELECT key_hash FROM {limits} WHERE key_hash = ?"+x.s.skipLocked(), hash)
+	if err != nil || len(got) == 1 {
+		return false, err
+	}
+	var there bool
+	err = x.queryRow("SELECT EXISTS (SELECT 1 FROM {limits} WHERE key_hash = ?)", hash).Scan(&there)
+	return there, err
 }
 
 // passOverFor is how far a claim moves the claim time of a row it cannot
@@ -235,6 +256,11 @@ func (b *Backend) passOver(x *sqlTx, bad *unreadableError, now time.Time) error 
 	var key, woken sql.NullString
 	if err := x.queryRow("SELECT blocked, woken FROM {runs} WHERE id = ?", string(bad.run)).Scan(&key, &woken); err != nil {
 		return err
+	}
+	for _, k := range []string{key.String, woken.String} {
+		if held, err := x.heldElsewhere(k); err != nil || held {
+			return err // a later claim passes over it
+		}
 	}
 	if key.Valid { // it leaves the key's waiters, and the next one gets its offer
 		x.limits.changed(key.String)

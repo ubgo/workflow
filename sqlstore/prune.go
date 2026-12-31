@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -104,7 +105,7 @@ func (x *sqlTx) pruneStep(before time.Time, n int) (pruned int, progress bool, e
 	if err != nil {
 		return 0, false, err
 	}
-	p := pruning{x: x, seen: map[string]presence{}, waitFor: map[string]bool{}, below: map[string]bool{}, forgot: map[string]bool{}}
+	p := pruning{x: x, seen: map[string]presence{}, waitFor: map[string]bool{}, below: map[string]bool{}, forgot: map[string]bool{}, limits: map[string]bool{}}
 	for _, v := range vs {
 		if pruned == n {
 			break
@@ -118,6 +119,9 @@ func (x *sqlTx) pruneStep(before time.Time, n int) (pruned int, progress bool, e
 		}
 	}
 	if err := p.markWaiting(); err != nil {
+		return 0, false, err
+	}
+	if err := x.forgetLimits(slices.Sorted(maps.Keys(p.limits))); err != nil {
 		return 0, false, err
 	}
 	return pruned, pruned > 0 || len(p.waitFor) > 0, nil
@@ -147,6 +151,7 @@ type pruning struct {
 	waitFor map[string]bool // the parents of all children noted so far
 	below   map[string]bool // forgotten runs this step pruned: it read their children before
 	forgot  map[string]bool // keys whose older runs lost them in this step
+	limits  map[string]bool // limit keys the pruned runs named, by their hashes
 }
 
 // tryPrune prunes v if it may go now; the caller holds its row. It locks the rows
@@ -179,6 +184,13 @@ func (p *pruning) tryPrune(v victim) (took bool, err error) {
 		if err := p.markWaiting(); err != nil {
 			return false, err
 		}
+	}
+	named, err := p.x.strings("DELETE FROM {run_limits} WHERE run = ? RETURNING key_hash", v.id)
+	if err != nil {
+		return false, err
+	}
+	for _, k := range named {
+		p.limits[k] = true
 	}
 	if err := p.x.deleteRun(v, maker); err != nil {
 		return false, err
@@ -363,13 +375,33 @@ type pointer struct {
 	args  func(ended int64) []any // the arguments of set
 }
 
-// deleteRun deletes a run and all rows of it. The row of a kept key stays, marked
+// forgetLimits deletes the rows of the limit keys that no run names any more, or an app
+// with a key for each customer keeps one for ever. A cap that a person set stays, and so
+// does a key with a slot in use. One whose row another write holds stays too: that is a
+// run that names it, and goes with that run. A run that comes to name the key meanwhile
+// makes the row again at its admission.
+func (x *sqlTx) forgetLimits(keys []string) error {
+	return inChunks(keys, func(in string, args []any) error {
+		idle, err := x.strings(`SELECT l.key_hash
+			FROM {limits} l
+			WHERE l.key_hash IN (`+in+`) AND l.by_code = 1 AND l.held = 0
+				AND NOT EXISTS (SELECT 1 FROM {run_limits} r WHERE r.key_hash = l.key_hash)
+			ORDER BY l.key_hash`+x.s.skipLocked(), args...)
+		if err != nil || len(idle) == 0 {
+			return err
+		}
+		_, err = x.exec("DELETE FROM {limits} WHERE key_hash IN ("+marks(len(idle))+")", stringArgs(idle)...)
+		return err
+	})
+}
+
+// deleteRun deletes a run and all rows of it but its limit keys, which tryPrune deletes. The row of a kept key stays, marked
 // pruned, and marked to wait too while the run that made it is there.
 func (x *sqlTx) deleteRun(v victim, maker presence) error {
 	if err := x.leaveGone(v); err != nil {
 		return err
 	}
-	for _, t := range []string{tblRecords, tblRunLimits, tblLabels} {
+	for _, t := range []string{tblRecords, tblLabels} {
 		if _, err := x.exec("DELETE FROM "+x.s.name(t)+" WHERE run = ?", v.id); err != nil {
 			return err
 		}

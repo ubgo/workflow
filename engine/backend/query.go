@@ -103,6 +103,9 @@ type Pruner interface {
 	// (AcquireForOperator) stays until the lease is over: the reset that follows must
 	// find it.
 	//
+	// With the last run that names a limit key goes the cap that code declared for the
+	// key; one that SetLimit or a MaxOf answer stored stays.
+	//
 	// The key of a run started with KeepKey stays, with the run's id, final status
 	// and the fingerprint of its input, until req.KeysBefore allows to forget it.
 	Prune(ctx context.Context, req PruneRequest) (int, error)
