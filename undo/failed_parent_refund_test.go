@@ -11,13 +11,13 @@ import (
 )
 
 // The card charges, may not give the charge back itself, and ends done. The parcel gives
-// the card's call back, which says nothing of that charge, and then fails. Whoever gives
-// the failed parcel back gives back all that it left, the charge too: undo asks a person,
-// and does not pay it a second time.
+// the card's call back, of which nobody can say whether it was for that charge too, and then
+// fails. Whoever gives the failed parcel back gives back all that it left, the charge too:
+// undo asks a person, and does not pay it a second time.
 func TestAGiveBackOfAFailedParentReachesBelowItsOwn(t *testing.T) {
 	for name, c := range map[string]struct{ parcelGives, orderGives, refused bool }{
 		"nobody above gives back":       {false, false, false},
-		"the parcel alone":              {true, false, false},
+		"the parcel alone":              {true, false, true}, // the card may have told it of the charge
 		"the order alone":               {false, true, true},
 		"the parcel and then the order": {true, true, true},
 	} {

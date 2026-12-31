@@ -220,12 +220,15 @@ type Standing struct {
 // each run that attempt called did: only in runs that ended before it was made,
 // and never an effect that its own run gave back, or may have.
 //
-// The error of a run that failed names all that it left: what its earlier attempts did,
-// and what it could not give back itself. The caller may have given that back, so the
-// Word is UndoneUnknown there, and for all that the runs below it left. For a run that
-// ended done such a compensation says nothing of either, since its caller was not told.
-// But where the call had failed for the caller all the same, since its Timeout passed, the
-// caller heard of a failure, and the Word is UndoneUnknown too.
+// What the last attempt could not give back itself, it knows, and its result or its error
+// may have told the caller, who then gave that back too: the Word is UndoneUnknown.
+//
+// The error of a run that failed names all that it left, what its earlier attempts did
+// too. The caller may have given that back, so the Word is UndoneUnknown there, and for
+// all that the runs below it left. For a run that ended done such a compensation says
+// nothing of what an earlier attempt alone did, since its caller was not told. But where
+// the call had failed for the caller all the same, since its Timeout passed, the caller
+// heard of a failure, and the Word is UndoneUnknown too.
 //
 // A compensating call, and what is below it, is judged with the effect it undid:
 // it is never yielded.
@@ -318,7 +321,7 @@ func (v View) claimBelow(r Record, s Stretch, at string, above compensationClaim
 		return above
 	case own.made:
 		own.behind = above.behind
-		if above.made && !above.inherited && above.ofFailed { // whoever made that one heard of a failure too
+		if above.made && !above.inherited && (last || above.ofFailed) { // whoever made that one may have been told of what this one left
 			above.uncertain = true
 			own.behind = &above
 		}
@@ -328,8 +331,8 @@ func (v View) claimBelow(r Record, s Stretch, at string, above compensationClaim
 		return own
 	case !above.made || above.inherited:
 		return compensationClaim{}
-	case last && !v.hasTriedToUndo(r, s):
-		above.uncertain = above.uncertain || !sure
+	case last: // what the run could not give back, its result or its error may have named to the caller
+		above.uncertain = above.uncertain || !sure || v.hasTriedToUndo(r, s)
 		return above
 	case above.ofFailed: // the caller may have given this back too
 		above.uncertain = true
@@ -377,8 +380,8 @@ func (s Stretch) record(key string) Record {
 }
 
 // hasTriedToUndo reports whether the run itself made a compensation of effect
-// r, a record of its stretch s, whatever became of it. The caller of a run that ended
-// done does not hear of one that failed, so no claim of the caller covers it.
+// r, a record of its stretch s, whatever became of it. When that one failed, nobody
+// can say whether the caller heard of it, so no claim of the caller is sure of it.
 func (v View) hasTriedToUndo(r Record, s Stretch) bool {
 	if v.undoesNothing {
 		return false

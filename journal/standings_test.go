@@ -191,15 +191,15 @@ func TestARefundOfAFailedRunStandsBehindTheOnesBelowIt(t *testing.T) {
 	one := func(run RunID, call string) []ChildLink { return []ChildLink{{Run: run, Record: call, Identity: "x"}} }
 	for name, c := range map[string]struct {
 		cardEnds, orderGives, parcelGives int  // when; 0: the order gives nothing back
-		refused                           bool // the card's own refund, which the parcel does not hear of
+		refused                           bool // the card's own refund, of which the parcel may hear
 		want                              Undone
 	}{
-		"the parcel's refund came last":                             {5, 0, 10, false, UndoneDone},
-		"the card worked on after it":                               {15, 0, 10, false, ""},
-		"the card worked on, and then the order's came":             {15, 20, 10, false, UndoneUnknown},
-		"the card worked on after both":                             {25, 20, 10, false, ""},
-		"the card could not, and the order's came last":             {5, 20, 10, true, UndoneUnknown},
-		"the card could not, and the order's came before it worked": {15, 10, 20, true, ""},
+		"the parcel's refund came last":                         {5, 0, 10, false, UndoneDone},
+		"the card worked on after it":                           {15, 0, 10, false, ""},
+		"the card worked on, and then the order's came":         {15, 20, 10, false, UndoneUnknown},
+		"the card worked on after both":                         {25, 20, 10, false, ""},
+		"the card could not, and the parcel's refund came last": {5, 0, 10, true, UndoneUnknown},
+		"the card could not, and worked on after the parcel's":  {15, 0, 10, true, ""},
 	} {
 		order := View{Run: "order", Status: RunFailed, Attempt: 1, Generation: 1, Children: one("parcel", "parcel#0"),
 			Records: []Record{does("parcel#0", "p", kind(KindCall), func(r *Record) { r.Status, r.Definite = StatusFailed, false })}}
