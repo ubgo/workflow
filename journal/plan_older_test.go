@@ -334,6 +334,23 @@ func TestANoOfADoBeforeItsKeyRaisesNothing(t *testing.T) {
 	}
 }
 
+// Of the older tries under one key, one that is known to have done the work speaks for it,
+// also when a newer one got no answer: nobody has to ask the provider then.
+func TestAPlanNamesTheTryThatIsKnownToHaveDoneIt(t *testing.T) {
+	use := func(u KeyUse) func(*Record) { return func(r *Record) { r.KeyUse = u } }
+	v := view(rec(3, "charge#0", StatusFailed, keyed, definite, attempt(3), use(KeyUnread)))
+	v.Attempt = 3
+	v.Past = []Stretch{older(1, rec(1, "charge#0", StatusDone, keyed)), older(2, rec(2, "charge#0", StatusFailed, keyed, attempt(2), use(KeyOpen)))}
+	p, err := PlanReset(v, ResetRequest{From: "charge#0"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	said := strings.Join(p.Notes, "\n")
+	if !strings.Contains(said, "was done in attempt 1, and the no of attempt 3 came before the action read its key") || strings.Contains(said, "got no answer in attempt 2") {
+		t.Errorf("the plan says %q", p.Notes)
+	}
+}
+
 // What a child did in an older attempt stands beside a later no that does not speak for
 // it: one under another key, one with no key at all, or one of a provider that had
 // forgotten the key. A reset that may give the call another input says that it stays.

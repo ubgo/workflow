@@ -177,7 +177,7 @@ func (v View) heldIn(g Stretch) map[string]heldKey {
 	}
 	out := map[string]heldKey{}
 	note := func(key string, attempt int, open bool) {
-		if id := refused[key]; id != "" && out[id].done == 0 {
+		if id := refused[key]; id != "" && (out[id].done == 0 || out[id].open && !open) { // the newest, but one that is known to have done it says more
 			out[id] = heldKey{id: id, call: calls[id], key: key, open: open, unread: unread[key], done: attempt, refused: g.Attempt}
 		}
 	}
