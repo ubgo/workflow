@@ -19,7 +19,9 @@ func (b *Backend) Create(ctx context.Context, runs ...backend.NewRun) ([]backend
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	out := make([]backend.Created, 0, len(runs))
-	err := b.allOrNone(len(runs), func() error {
+	// one run is judged before its first change, but for a signal that it begins with
+	keeps := len(runs) > 1 || len(runs) == 1 && runs[0].Signal != nil
+	err := b.allOrNone(keeps, func() error {
 		for _, nr := range runs {
 			c, err := b.create(ctx, clone(nr))
 			if err != nil {

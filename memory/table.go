@@ -81,10 +81,10 @@ type undoLog struct {
 	limits map[string]*limitRow // nil: the key had none
 }
 
-// allOrNone runs fn, which creates n runs, and leaves nothing of it when it
-// fails. One run needs no log, since it is judged before its first change.
-func (b *Backend) allOrNone(n int, fn func() error) error {
-	if n < 2 {
+// allOrNone runs fn, which creates runs, and leaves nothing of it when it fails.
+// keeps false says that fn changes nothing before it can fail, and needs no log.
+func (b *Backend) allOrNone(keeps bool, fn func() error) error {
+	if !keeps {
 		return fn()
 	}
 	b.undo = &undoLog{
