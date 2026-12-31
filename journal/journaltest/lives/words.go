@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"math/rand"
 	"slices"
 	"strings"
@@ -32,6 +33,7 @@ type WordGroup struct {
 	drops  bool // most steps are given back, and many a refund that was made gets no answer
 	prunes bool // children have generations, and the first failure is followed by a prune
 	strict bool // the bank answers all, and refuses many refunds: each maybe needs its reason there
+	pairs  bool // the seed names what the first two attempts of one call have behind it, and what they hear
 }
 
 // WordGroups are all of them.
@@ -49,6 +51,8 @@ var WordGroups = []WordGroup{
 	{Name: "children that stop after a refund", kinds: []string{stepOvertime, stepKeyed}},
 	{Name: "an action that is replaced or renamed", kinds: []string{stepReplaced, stepRenamed, stepKeyed}, drops: true},
 	{Name: "attempts that each draw their action", kinds: []string{stepDrawn, stepDrawn, stepKeyed}, drops: true},
+	{Name: "each attempt beside the one before", kinds: []string{stepDrawn}, pairs: true},
+	{Name: "a release while a refund is at work", kinds: []string{stepReleased, stepKeyed}},
 	{Name: "a prune between a refund and the undo", kinds: []string{stepKeyed, stepChild, stepChild}, prunes: true},
 }
 
@@ -84,8 +88,11 @@ type wordLife struct {
 	prunes   bool                     // the first failure is followed by a prune, and children wait in their later generations
 	released map[string]bool          // the paths whose action runs the new release
 	whole    *wholeStore              // what the history would be had nothing been pruned
+	flights  map[string]*flight       // the refunds that a release may change while they are at work
+	process  *dyingStore              // the store of the process that runs the order, nil when it cannot die
 	unkeyed  map[string]int           // of each attempt that sent a refund without a key: the processes that had died
 	draws    map[string]drawn         // what each attempt has behind a call
+	behind   map[int]drawn            // by attempt: what it has, when the seed names it
 	backIn   map[string]int           // the attempt that first gave the path back
 	fault    string                   // the first untrue word
 	how      string
@@ -116,9 +123,13 @@ func (g WordGroup) Words(t testing.TB, st WordStore, run workflow.RunID, seed in
 		prunes:   g.prunes,
 		backIn:   map[string]int{},
 		draws:    map[string]drawn{},
+		flights:  map[string]*flight{},
 		unkeyed:  map[string]int{},
 		whole:    newWholeStore(st),
 		count:    map[string]int{},
+	}
+	if g.pairs {
+		m.pair(seed)
 	}
 	m.top.name = "order"
 	m.say("seed %d: %v", seed, m.top)
@@ -155,9 +166,19 @@ func (m *wordLife) play(more ...workflow.InlineOption) error {
 		if m.st.Forget != nil && m.deaths.Intn(3) == 0 {
 			st = &dyingStore{InlineStore: m.over, left: 1 + m.deaths.Intn(12)}
 		}
+		if m.st.Forget != nil && m.top.isReleased() { // a release stops the old process
+			if _, dies := st.(*dyingStore); !dies {
+				st = &dyingStore{InlineStore: m.over, left: math.MaxInt}
+			}
+		}
+		m.process, _ = st.(*dyingStore)
 		m.last = ""
 		opts := []workflow.InlineOption{workflow.Store(st), workflow.Clock(m.over), workflow.RunIDOf(m.id), workflow.Answers(m.ready)}
 		_, err = workflow.RunInline(bg, m.flow(m.top, ""), "", append(more, opts...)...)
+		if errors.Is(err, workflow.ErrChanged) && m.takeBack() {
+			more = nil
+			continue
+		}
 		if !errors.Is(err, errDied) {
 			break
 		}
@@ -206,7 +227,11 @@ func (m *wordLife) live() {
 		if m.fault != "" || m.view().Status != journal.RunFailed {
 			break
 		}
-		switch x := m.r.Intn(10); {
+		x := m.r.Intn(10)
+		if m.next != nil && m.view().Attempt == 1 {
+			x = 0
+		}
+		switch {
 		case x < 6:
 			m.reset()
 		case x < 8:
@@ -251,7 +276,7 @@ func (m *wordLife) holdError(err error) {
 // actions are what undo may give back by itself.
 func (m *wordLife) actions() (out []undo.Action) {
 	names := []string{
-		stepKeyed, stepUnkeyed, stepLate, stepChanged,
+		stepKeyed, stepUnkeyed, stepLate, stepChanged, stepReleased,
 		stepReplaced, stepReplaced + newAction, stepRenamed, stepRenamed + newAction, stepDrawn, stepDrawn + newAction, stepDrawn + movedAction,
 	}
 	for _, name := range names {
@@ -405,7 +430,9 @@ func (m *wordLife) reset() {
 	v := m.view()
 	calls := namesOfCalls(v)
 	req := journal.ResetRequest{From: calls[m.r.Intn(len(calls))]}
-	if m.r.Intn(6) == 0 {
+	if first := m.top.steps[0].id + "#0"; m.next != nil && v.Attempt == 1 && slices.Contains(calls, first) {
+		req.From = first
+	} else if m.r.Intn(6) == 0 {
 		req.NextKey = []string{req.From}
 	}
 	plan, err := journal.PlanReset(v, req, m.read)
@@ -554,6 +581,13 @@ func (d *dyingStore) dead() error {
 		return errDied
 	}
 	return nil
+}
+
+// kill lets the process die now.
+func (d *dyingStore) kill() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.left = 0
 }
 
 func (d *dyingStore) Begin(ctx context.Context, req journal.BeginRequest) (journal.Begun, error) {

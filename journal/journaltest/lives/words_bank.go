@@ -48,11 +48,12 @@ type wordBank struct {
 	charges []*charge
 	refunds map[string]bool // by key: a refund asked for again is not made again
 	log     []string
-	calm    bool // it answers every request
-	forgets bool // it may say no to a charge that it made for an earlier attempt
-	strict  bool // it answers every request, and refuses every third refund
-	drops   bool // many a refund that was made gets no answer
-	mute    bool // many a refund is not made and gets no answer
+	calm    bool        // it answers every request
+	forgets bool        // it may say no to a charge that it made for an earlier attempt
+	strict  bool        // it answers every request, and refuses every third refund
+	drops   bool        // many a refund that was made gets no answer
+	next    map[int]int // by attempt: what the bank says to the first request of it, nil for whatever comes
+	mute    bool        // many a refund is not made and gets no answer
 	// unclear: something happened of which the library cannot know how it ended, or that
 	// it may be careful about. It must still never say that nothing stands when something
 	// does, but "maybe" is an honest answer.
@@ -148,6 +149,10 @@ func isBelow(path, at string) bool { return at == "" || strings.HasPrefix(path, 
 func (b *wordBank) ask(c charge) (string, error) {
 	n := slices.IndexFunc(b.charges, func(o *charge) bool { return c.key != "" && o.key == c.key && o.desk == c.desk })
 	x := b.r.Intn(100)
+	if told, ok := b.next[c.try]; ok && c.gen == 1 {
+		x = told
+		delete(b.next, c.try)
+	}
 	b.last = c.path
 	for _, o := range b.standing(c.path) { // a prune deleted the run that asked before: the new one knows nothing of it
 		o.replaced = o.replaced || b.pruned && o.path == c.path && o.run != c.run

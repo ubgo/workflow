@@ -46,15 +46,28 @@ func (m *wordLife) madeIn(at place, call string) int {
 	return at.attempt
 }
 
+// drawID names the call as the attempt made it.
+func drawID(at place, call string, attempt int) string {
+	return fmt.Sprintf("%s %s %d", at.run, at.at(call), attempt)
+}
+
 // draw is what the attempt that makes the call has behind it. A call that a reset kept has
 // what the attempt had that made it.
 func (m *wordLife) draw(at place, s wordStep, call string) drawn {
 	attempt, path := m.madeIn(at, call), at.at(call)
-	id := fmt.Sprintf("%s %s %d", at.run, path, attempt)
+	id := drawID(at, call, attempt)
 	if d, ok := m.draws[id]; ok {
 		return d
 	}
 	d := drawn{keyed: true}
+	if first, ok := m.behind[attempt]; ok && call == s.id && at.gen == 1 {
+		m.draws[id] = first
+		m.say("  %s in attempt %d: %v", path, attempt, first)
+		if attempt > 1 {
+			m.doubt(path, "an action that changed")
+		}
+		return first
+	}
 	switch x := m.r.Intn(12); {
 	case x < 5:
 	case x < 7:
@@ -84,7 +97,8 @@ func (m *wordLife) drawnAct(at place, s wordStep) workflow.Action[string, string
 	}
 	return bankAct{name: s.what + d.name, promise: d.promise, provider: provider{d.keyed, func(ctx context.Context, _ string) (string, error) {
 		if d.promise != "" {
-			if m.r.Intn(2) == 0 {
+			told, isNamed := m.next[at.attempt]
+			if delete(m.next, at.attempt); isNamed && told == declines || !isNamed && m.r.Intn(2) == 0 {
 				m.say("  %s at %s: a look, declined", s.what, c.path)
 				return "", errNo
 			}

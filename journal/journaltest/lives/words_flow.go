@@ -29,6 +29,7 @@ const (
 	stepReplaced = "replaced-action"  // a keyed Do whose later attempts ask another provider
 	stepRenamed  = "renamed-action"   // a keyed Do whose action has another name in later attempts
 	stepDrawn    = "drawn-action"     // a Do whose action, promises and answer each attempt draws anew, and its refund too
+	stepReleased = "refund-released"  // a keyed Do whose refund changes with a release while it is at work
 	partOfJob    = "part-of-a-job"    // one of the things a plain job does under its one key
 	jobPasses    = "job-passes-on-no" // a plain job that ends with the no of a run it started
 )
@@ -134,6 +135,8 @@ func (w *wordWriter) body(depth, generations int) *wordBody {
 			s.back = false
 		case s.what == stepChanged:
 			s.retry, s.promise = true, pick(w.r, promiseKeyed, promiseReads, promiseNothing)
+		case s.what == stepReleased:
+			s.back, s.backBy = true, ""
 		case s.changes():
 			s.backBy = ""
 		case s.what == stepChild || s.what == stepOvertime:
@@ -297,7 +300,7 @@ func (m *wordLife) step(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 	name, desk := m.actionNow(at, s, s.id, s.what)
 	do := func(ctx context.Context) (string, error) {
 		c := charge{path: path, run: at.run, what: s.what, desk: desk, gen: at.gen, try: at.attempt}
-		if s.what == stepKeyed || s.what == stepLate || s.what == stepPasses || s.changes() {
+		if s.what == stepKeyed || s.what == stepLate || s.what == stepPasses || s.what == stepReleased || s.changes() {
 			c.key = callKey(ctx)
 		}
 		if s.what != stepPasses {
@@ -386,6 +389,9 @@ func (m *wordLife) refund(ctx workflow.Ctx, at place, s wordStep, of func() []*c
 	call, ok := workflow.LastCall(ctx)
 	if !ok {
 		return nil
+	}
+	if s.what == stepReleased {
+		return m.refundInFlight(ctx, at, s, call, of)
 	}
 	ctx = workflow.Compensating(ctx, call)
 	name, desk := m.actionNow(at, s, s.id+"-back", "refund")
