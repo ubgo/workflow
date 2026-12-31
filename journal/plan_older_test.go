@@ -310,6 +310,45 @@ func TestAPlanNamesAChildThatWasReplaced(t *testing.T) {
 	}
 }
 
+// Attempt 1 started a child after a call whose answer it may depend on, and attempt 2
+// stopped at that call. With another answer the child is another one, beside what the first
+// did: the plan says so, for the run itself and for a child.
+func TestAPlanNamesACallThatOnlyAnOlderAttemptCameTo(t *testing.T) {
+	for _, k := range []Kind{KindCall, KindSpawn} {
+		identity := "i/part~hA#0"
+		if k == KindSpawn {
+			identity = "i/part/aaaaaa#0"
+		}
+		v := view(rec(3, "stock#0", StatusFailed, kind(KindRun), readOnly, attempt(2)))
+		v.Attempt = 2
+		part := rec(2, "part#0", StatusFailed, kind(k), func(r *Record) {
+			if k == KindCall {
+				r.Request = identity
+			}
+		})
+		was := older(1, rec(1, "stock#0", StatusDone, kind(KindRun), readOnly), part)
+		was.Children = []ChildLink{{Run: "r_kid", Record: "part#0", Identity: identity}}
+		v.Past = []Stretch{was}
+		kid := View{Run: "r_kid", Key: identity, Status: RunFailed, Generation: 1, Attempt: 1, Records: []Record{does("charge#0", "o/charge", keyed)}}
+		mid := v
+		mid.Run = "r_mid"
+		above := view(rec(1, "mid#0", StatusFailed, kind(KindCall), request("i/mid~hA#0")))
+		above.Children = []ChildLink{{Run: "r_mid", Record: "mid#0", Identity: "i/mid~hA#0"}}
+		for want, of := range map[string]View{
+			"(child r_kid): charge#0 stands":                                        v,
+			"child mid#0: a call before part#0 runs again and may answer otherwise": above,
+		} {
+			if k == KindCall && of.Run == v.Run && of.Attempt == 2 {
+				want = "part#0 with another input leaves child r_kid as it is: charge#0 stands"
+			}
+			p, err := PlanReset(of, ResetRequest{From: FromStart}, reader(map[RunID]View{"r_kid": kid, "r_mid": mid}))
+			if err != nil || !strings.Contains(strings.Join(p.Notes, "\n"), want) {
+				t.Errorf("%s: %q, %v; want %q", k, p.Notes, err, want)
+			}
+		}
+	}
+}
+
 // Attempt 1 charged, attempt 2 asked again under the same key and got no answer, and
 // attempt 3 did not get that far. The charge stands, so the plan tells it, once and by
 // the attempt that asked last.

@@ -246,8 +246,7 @@ func (v View) notesOnNoKey(at string) (notes []string) {
 		for _, r := range g.Records {
 			key := CallName(most, g.Generation, r.Key)
 			if !r.isEffectWithoutKey() {
-				follows := slices.ContainsFunc(g.Records, func(o Record) bool { return o.Seq < r.Seq && o.hasAnswer() })
-				if r.hasInputKey() && (g.Generation > 1 || follows) {
+				if r.hasInputKey() && (g.Generation > 1 || g.hasAnswerBefore(r)) {
 					holds = append(holds, key)
 				}
 				continue
@@ -258,6 +257,12 @@ func (v View) notesOnNoKey(at string) (notes []string) {
 			}
 			told[g.placeOf(r.Key)] = true
 			note("%s %s, and is made again with no key a provider could match", key, how)
+		}
+		for _, r := range v.childCalls(g) { // also those that only an older attempt came to: visit looks into their children
+			_, mine := g.has(r.Key)
+			if of := v.stretchWith(g, r); !mine && r.hasInputKey() && (g.Generation > 1 || of.hasAnswerBefore(r)) {
+				holds = append(holds, CallName(most, g.Generation, r.Key))
+			}
 		}
 	}
 	if len(holds) > 0 {
@@ -425,11 +430,21 @@ func (p *planner) notesOnLeft() (notes []string, err error) {
 	if p.read == nil {
 		return nil, nil
 	}
-	for _, r := range p.calls {
-		if r.Kind != KindCall && r.Kind != KindSpawn || !p.runsAgain(r) || !p.hasAnswerBefore(r) {
+	now := p.view.stretches()[0]
+	for _, r := range p.view.childCalls(now) {
+		goes := func(ChildLink) bool { return true }
+		if _, current := p.call(r.Key); !current { // only an older attempt came to it, and the next one may
+			if !p.view.stretchWith(now, r).hasAnswerBefore(r) {
+				continue
+			}
+			goes = func(l ChildLink) bool { // notesOnReplaced tells of the others
+				c, err := p.read(l.Run)
+				return !p.next[l.Identity] && (err != nil || c.isStartOf(p.view, l))
+			}
+		} else if !p.runsAgain(r) || !p.hasAnswerBefore(r) {
 			continue
 		}
-		left, err := p.view.childrenLeftBehind(p.read, r.Key, func(ChildLink) bool { return true })
+		left, err := p.view.childrenLeftBehind(p.read, r.Key, goes)
 		switch {
 		case err != nil:
 			return notes, err
@@ -447,6 +462,33 @@ func (p *planner) notesOnLeft() (notes []string, err error) {
 // otherwise, so that r may be made with another input.
 func (p *planner) hasAnswerBefore(r Record) bool {
 	return slices.ContainsFunc(p.calls, func(o Record) bool { return p.runsAgain(o) && o.Seq < r.Seq && o.hasAnswer() })
+}
+
+// stretchWith is the attempt of g's generation that made call r.
+func (v View) stretchWith(g Stretch, r Record) Stretch {
+	for _, s := range v.stretches() {
+		if s.Instance == g.Instance && s.Attempt <= g.Attempt {
+			if o, ok := s.has(r.Key); ok && o.Seq == r.Seq {
+				return s
+			}
+		}
+	}
+	return g
+}
+
+// has is the call of the stretch with this key.
+func (s Stretch) has(call string) (Record, bool) {
+	i := slices.IndexFunc(s.Records, func(r Record) bool { return r.Key == call })
+	if i < 0 {
+		return Record{}, false
+	}
+	return s.Records[i], true
+}
+
+// hasAnswerBefore reports whether a call of the stretch before r gave the flow something
+// that r's input may depend on.
+func (s Stretch) hasAnswerBefore(r Record) bool {
+	return slices.ContainsFunc(s.Records, func(o Record) bool { return o.Seq < r.Seq && o.hasAnswer() })
 }
 
 // leftChild is a child that a call made with another input leaves as it is, and

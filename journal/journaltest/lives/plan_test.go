@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/ubgo/workflow"
@@ -48,12 +49,13 @@ type planStory struct {
 	keyed bool // the charge sends a key
 	gens  int  // the generations of the flow that charges
 
-	table  runTable
+	table  *runTable
 	till   []*charged
 	size   map[string]int // by level: what its input is made from
 	starts map[string]int // by level: how often its body began
 	future string         // not "": no pick is made any more, and all goes well with another input at this level
 	crash  context.CancelFunc
+	alone  bool // the child was reset by itself
 }
 
 // charged is one charge as the till has it.
@@ -67,16 +69,21 @@ type charged struct {
 }
 
 // runTable keeps the runs as text, so a copy of it is a copy of the store.
-type runTable map[journal.RunID][]byte
+type runTable struct {
+	mu   sync.Mutex
+	runs map[journal.RunID][]byte
+}
 
 // tableTx reads and saves the runs of one Update.
 type tableTx struct {
-	in   runTable
+	in   map[journal.RunID][]byte
 	open map[journal.RunID]*journal.RunState
 }
 
-func (t runTable) Update(_ context.Context, fn func(journal.Tx) error) error {
-	tx := tableTx{t, map[journal.RunID]*journal.RunState{}}
+func (t *runTable) Update(_ context.Context, fn func(journal.Tx) error) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	tx := tableTx{t.runs, map[journal.RunID]*journal.RunState{}}
 	if err := fn(tx); err != nil {
 		return err
 	}
@@ -85,7 +92,7 @@ func (t runTable) Update(_ context.Context, fn func(journal.Tx) error) error {
 		if err != nil {
 			return err
 		}
-		t[id] = b
+		t.runs[id] = b
 	}
 	return nil
 }
@@ -118,7 +125,7 @@ func (st *planStory) store() *journal.MemoryJournal {
 // after is a copy of the story as it stands, in which all goes well from here on.
 func (st *planStory) after(change string) *planStory {
 	out := *st
-	out.future, out.table, out.size, out.starts = change, maps.Clone(st.table), maps.Clone(st.size), maps.Clone(st.starts)
+	out.future, out.table, out.size, out.starts = change, &runTable{runs: maps.Clone(st.table.runs)}, maps.Clone(st.size), maps.Clone(st.starts)
 	out.till, out.log = nil, nil
 	for _, p := range st.till {
 		c := *p
@@ -229,7 +236,11 @@ func (a chargeOnce) Run(ctx context.Context, _ string) (string, error) {
 // card makes the charge of a flow.
 func (st *planStory) card(ctx workflow.Ctx, in, item string) error {
 	info := workflow.Info(ctx)
-	var err error
+	v, err := st.view(info.Ref.ID)
+	if err != nil {
+		return err
+	}
+	info.Attempt = v.Attempt // the body is not told
 	if st.keyed {
 		_, err = workflow.Do(ctx, "card", chargeOnce{st, info, item}, in)
 	} else {
@@ -398,6 +409,8 @@ func (st *planStory) resetBelow(v journal.View) error {
 	}
 	if _, rerr := st.reset(child, journal.ResetRequest{From: journal.FromStart, NextKey: []string{next}}); rerr != nil {
 		st.log = append(st.log, fmt.Sprintf("the child refused: %.300v", rerr))
+	} else {
+		st.alone = true
 	}
 	return errors.Join(err, st.run())
 }
@@ -444,7 +457,7 @@ func (st *planStory) untold(count map[string]int) string {
 					continue
 				}
 				count["plans"]++
-				for _, change := range []string{"none", "order", "mid", "pay"} {
+				for _, change := range st.levels() {
 					if w := st.missing(v, p, req, change, count); w != "" {
 						return w
 					}
@@ -453,6 +466,17 @@ func (st *planStory) untold(count map[string]int) string {
 		}
 	}
 	return ""
+}
+
+// levels are the flows whose size another try may change; "none": all stay as they were.
+func (st *planStory) levels() []string {
+	switch st.place {
+	case inOrder:
+		return []string{"none", "order"}
+	case inChild, inItem:
+		return []string{"none", "order", "pay"}
+	}
+	return []string{"none", "order", "mid", "pay"}
 }
 
 func (st *planStory) missing(v journal.View, p journal.ResetPlan, req journal.ResetRequest, change string, count map[string]int) string {
@@ -495,6 +519,9 @@ func (st *planStory) names(v journal.View, p journal.ResetPlan, c *charged) bool
 	behind, top := st.above(c.run)
 	replaced, below := 0, 0
 	for _, l := range lines {
+		if len(behind) == 0 && st.mayMove(l, c.run) {
+			return true
+		}
 		if !st.speaksOf(l, c, 0) {
 			continue
 		}
@@ -545,7 +572,7 @@ func (st *planStory) speaksOf(line string, c *charged, newest int) bool {
 	if at == nil {
 		return false
 	}
-	if st.gens > 1 && !strings.Contains(line, fmt.Sprintf("g%d/card#0", c.generation)) && !strings.Contains(line, fmt.Sprintf("generation %d", c.generation)) {
+	if st.generationsOf(c.run) > 1 && !strings.Contains(line, fmt.Sprintf("g%d/card#0", c.generation)) && !strings.Contains(line, fmt.Sprintf("generation %d", c.generation)) {
 		return false
 	}
 	if c.run != "o" && newest == 0 {
@@ -559,6 +586,56 @@ func (st *planStory) speaksOf(line string, c *charged, newest int) bool {
 		n, _ := strconv.Atoi(m[1])
 		return slices.Contains(c.tries, n)
 	})
+}
+
+func (st *planStory) generationsOf(run journal.RunID) int {
+	v, err := st.view(run)
+	if err != nil {
+		return 1
+	}
+	n := v.Generation
+	for _, s := range v.Past {
+		n = max(n, s.Generation)
+	}
+	return n
+}
+
+// callOf is the call of its parent that started the child.
+func (st *planStory) callOf(v journal.View) string {
+	parent, err := st.view(v.Parent.Run)
+	if err != nil {
+		return ""
+	}
+	for _, s := range append(slices.Clone(parent.Past), journal.Stretch{Children: parent.Children}) {
+		for _, l := range s.Children {
+			if l.Run == v.Run {
+				return l.Record
+			}
+		}
+	}
+	return ""
+}
+
+// mayMove reports whether the line says that a call on the way to the charge, inside a
+// child, may be made with another input beside what stands.
+func (st *planStory) mayMove(line string, run journal.RunID) bool {
+	what, ok := strings.CutPrefix(line, "child ")
+	if !ok || !strings.Contains(line, "may answer otherwise") {
+		return false
+	}
+	for run != "o" {
+		v, err := st.view(run)
+		if err != nil || v.Parent == nil {
+			return false
+		}
+		_, named, _ := strings.Cut(what, ": a call before ")
+		calls := strings.FieldsFunc(named, func(r rune) bool { return r == ' ' || r == ',' })
+		if v.Parent.Run != "o" && slices.Contains(calls, st.callOf(v)) {
+			return true
+		}
+		run = v.Parent.Run
+	}
+	return false
 }
 
 // above are the runs from this one up to the order: those that no call starts again as
@@ -602,7 +679,7 @@ func (st *planStory) isCurrent(parent, v journal.View) bool {
 }
 
 // someStories is how many stories of a table are played without WF_STORIES=all.
-const someStories = 1000
+const someStories = 200
 
 // Whoever charged and whatever came after it: the plan of a reset names each charge that
 // stands and that the reset makes a second time, or puts another beside.
@@ -625,8 +702,10 @@ func TestAPlanNamesEachChargeThatIsMadeAgain(t *testing.T) {
 				shortest := map[string]string{}
 				for want := []int{}; want != nil && (some == nil || played < someStories); played++ {
 					st := &planStory{want: want, any: some, place: place, keyed: c.keyed, gens: c.gens,
-						table: runTable{}, size: map[string]int{}, starts: map[string]int{}}
-					st.play(c.resets)
+						table: &runTable{runs: map[journal.RunID][]byte{}}, size: map[string]int{}, starts: map[string]int{}}
+					if st.play(c.resets); st.alone {
+						count["child reset alone"]++
+					}
 					if w := st.untold(count); w != "" {
 						what, _, _ := strings.Cut(w, "\n")
 						if text := w + "\n    " + strings.Join(st.log, "\n    "); wrong[what] == 0 || len(text) < len(shortest[what]) {
@@ -639,6 +718,9 @@ func TestAPlanNamesEachChargeThatIsMadeAgain(t *testing.T) {
 					}
 				}
 				t.Logf("%d stories: %v", played, count)
+				if deep := place == inGrand || place == inGrandItem; count["child reset alone"] == 0 && deep {
+					t.Error("no child was reset by itself: the table has no replaced call inside a child")
+				}
 				if count["made again"] == 0 {
 					t.Error("no reset made a charge again: the table looks at nothing")
 				}

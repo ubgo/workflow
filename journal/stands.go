@@ -356,8 +356,8 @@ func (v View) pathTo(at string, s Stretch, l ChildLink) string {
 
 // record is a call of the stretch, with its key alone when it is not there.
 func (s Stretch) record(key string) Record {
-	if i := slices.IndexFunc(s.Records, func(r Record) bool { return r.Key == key }); i >= 0 {
-		return s.Records[i]
+	if r, ok := s.has(key); ok {
+		return r
 	}
 	return Record{Key: key}
 }
