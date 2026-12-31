@@ -27,6 +27,7 @@ func (s *suite) payFlow(opts ...workflow.DefineOption) workflow.Flow[string, str
 var childCases = []suiteCase{
 	{"Call starts one child and returns its result", callStartsOneChild},
 	{"a child's failure is the parent's to handle", childFailureIsForTheParent},
+	{"a child that did more than it was refused does not say that nothing was done", refusedChildSaysWhatIsLeft},
 	{"a Call's Timeout cancels the child", callTimeoutCancelsTheChild},
 	{"a child that snoozes past its Call's Timeout is cancelled at the deadline", childSnoozingPastCallTimeoutIsCancelled},
 	{"a child's end that arrives during the pass, in time, beats a deadline that passes in it", childEndInTimeBeatsDeadline},
@@ -72,6 +73,19 @@ func childFailureIsForTheParent(s *suite) {
 		return "handled", nil
 	})
 	s.equal("output", done(s, fl, "o", "42"), "handled")
+}
+
+func refusedChildSaysWhatIsLeft(s *suite) {
+	s.world.failNext("label", workflow.Permanent(errBoom))
+	child := s.payFlow()
+	fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+		_, err := workflow.Call(ctx, "pay", child, in)
+		if serr := workflow.Sleep(ctx, "z", time.Hour); serr != nil {
+			return "", serr
+		}
+		return fmt.Sprintf("permanent %v: %v", workflow.IsPermanent(err), err), nil
+	})
+	s.equal("output", done(s, fl, "o", "42"), "permanent false: pay#0: label#0: boom; not given back: charge#0")
 }
 
 func callTimeoutCancelsTheChild(s *suite) {
