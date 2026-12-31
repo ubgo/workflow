@@ -117,7 +117,12 @@ func TestUndoAsksAPersonWhenAFailedChildLeftOlderWork(t *testing.T) {
 	if got := b.list(); len(got) != 0 {
 		t.Errorf("given back a second time: %v", got)
 	}
-	if !errors.Is(err, undo.ErrNotCovered) || !strings.Contains(err.Error(), "charge#0") {
-		t.Errorf("undo says %v, want a refusal that names the charge", err)
+	want := "parcel#0/a1/charge#0 (charge: refund#0 may have given it back, or not: look at the provider"
+	if !errors.Is(err, undo.ErrNotCovered) || !strings.Contains(err.Error(), want) {
+		t.Errorf("undo says %v, want a refusal that names the charge, the refund and what to do", err)
+	}
+	res, err := undo.Run(ctx, store, "order-1", actions(t, charge), undo.Skip("parcel#0/a1/charge#0"))
+	if err != nil || len(res.Undone) != 0 || len(b.list()) != 0 {
+		t.Errorf("with the charge settled by hand: undone %v, %v, book %v; want nothing", res.Undone, err, b.list())
 	}
 }

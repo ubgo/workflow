@@ -3,6 +3,7 @@ package journal
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -156,6 +157,22 @@ func TestStandingsBelow(t *testing.T) {
 		}}.run("top", "top", compensationClaim{}, false)
 		if s, want := strings.Join(got, ", "), live+"top/k#0 a#0 spoken "+fmt.Sprint(status != RunRunning); err != nil || s != want {
 			t.Errorf("below a compensated call, %s: %q, %v; want %q", status, s, err, want)
+		}
+	}
+}
+
+// What an older attempt of a child did, when its last one never came there again: the
+// refund of a child that failed may have been for it, since the error named it, and the
+// one of a child that ended done was not. The list of a refused reset says the same.
+func TestARefundOfAFailedChildMayBeForItsOlderWork(t *testing.T) {
+	call := does("k#0", "kid", func(r *Record) { r.Kind = KindCall })
+	kids := []ChildLink{{Run: "kid", Record: "k#0", Identity: "kid"}}
+	for status, want := range map[RunStatus]EffectState{RunFailed: EffectMayBeGivenBack, RunCancelled: EffectMayBeGivenBack, RunDone: EffectStands} {
+		top := View{Run: "top", Status: RunFailed, Attempt: 1, Generation: 1, Records: []Record{call, does("u#0", "i/u", undoes("k#0"))}, Children: kids}
+		kid := View{Run: "kid", Status: status, Attempt: 2, Generation: 1, Past: []Stretch{{Attempt: 1, Generation: 1, Records: []Record{does("a#0", "i/a", keyed)}}}}
+		all, err := top.effects("top", func(RunID) (View, error) { return kid, nil })
+		if i := slices.IndexFunc(all, func(e Effect) bool { return e.Run == "kid" }); err != nil || i < 0 || all[i].State != want {
+			t.Errorf("a child that ended %s: %+v, %v; want its charge %q", status, all, err, want)
 		}
 	}
 }

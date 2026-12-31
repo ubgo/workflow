@@ -24,10 +24,16 @@ type effectPlace struct {
 // compensations say, for every effect that a run and the runs below it made or may
 // have made, what became of the compensation that covers it, its own or that of a
 // Call above; "" when none covers it.
-type compensations map[effectPlace]journal.Undone
+type compensations map[effectPlace]compensation
+
+// compensation is what became of one, and the call that is it, by its path.
+type compensation struct {
+	state journal.Undone
+	by    string
+}
 
 // of is what became of the compensation of the effect at that place.
-func (c compensations) of(run journal.RunID, generation, attempt int, key string) journal.Undone {
+func (c compensations) of(run journal.RunID, generation, attempt int, key string) compensation {
 	return c[effectPlace{run, generation, attempt, key}]
 }
 
@@ -36,7 +42,7 @@ func readCompensations(read journal.ReadRun, run journal.RunID) (compensations, 
 	c := compensations{}
 	err := journal.Standings(read, run, func(s journal.Standing) error {
 		if !s.Live && !s.Gone {
-			c[effectPlace{s.Run, s.Generation, s.Attempt, s.Record.Key}] = s.Word
+			c[effectPlace{s.Run, s.Generation, s.Attempt, s.Record.Key}] = compensation{s.Word, s.By}
 		}
 		return nil
 	})
@@ -52,7 +58,7 @@ func (c compensations) checkAncestors(read journal.ReadRun, target, top journal.
 	}
 	return journal.Standings(read, top, func(s journal.Standing) error {
 		at := effectPlace{s.Run, s.Generation, s.Attempt, s.Record.Key}
-		if below, ok := c[at]; !ok || s.Live || s.Gone || s.Word == below {
+		if below, ok := c[at]; !ok || s.Live || s.Gone || s.Word == below.state {
 			return nil
 		}
 		what := "is done"
@@ -69,7 +75,7 @@ func (c compensations) checkAncestors(read journal.ReadRun, target, top journal.
 func (p *planner) namesOfStanding(v journal.View, wanted func(journal.Stand) bool, key func(journal.Stand) string) (names []string) {
 	callNames := namerFor(v)
 	for _, s := range v.Stands() {
-		if wanted(s) && p.compensations.of(v.Run, s.Generation, s.Attempt, s.Record.Key) != journal.UndoneDone {
+		if wanted(s) && p.compensations.of(v.Run, s.Generation, s.Attempt, s.Record.Key).state != journal.UndoneDone {
 			names = append(names, callNames.name(s.Generation, max(s.Attempt, 1), key(s)))
 		}
 	}

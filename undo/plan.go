@@ -133,11 +133,11 @@ func (p *planner) refuse(path, why string) {
 type callRecord struct {
 	journal.Record
 	instance     string
-	oldAttempt   int            // the attempt it was made in, 0 for the current one
-	compensation journal.Undone // what became of the compensation of this call, its own or one above; "" for none
-	name         string         // its place as the run page names it: "charge#0", "g2/charge#0"
-	sentKey      string         // the idempotency key it was sent under, when it is Keyed
-	keyedID      string         // of an effect with an idempotency key (keyedEffectID); "" when each success counts
+	oldAttempt   int          // the attempt it was made in, 0 for the current one
+	compensation compensation // of this call, its own or one above; zero for none
+	name         string       // its place as the run page names it: "charge#0", "g2/charge#0"
+	sentKey      string       // the idempotency key it was sent under, when it is Keyed
+	keyedID      string       // of an effect with an idempotency key (keyedEffectID); "" when each success counts
 }
 
 // placedEffects are effects that stand at one place in the order of a run: one of
@@ -199,7 +199,7 @@ func (p *planner) refuseMissingGenerations(v journal.View, prefix string) {
 	kept := map[int]bool{}
 	for _, s := range v.Past {
 		kept[s.Generation] = true
-		if left := s.Pruned; left != nil && (left.Children > 0 || left.Stood && p.compensations.of(v.Run, s.Generation, s.Attempt, "") != journal.UndoneDone) {
+		if left := s.Pruned; left != nil && (left.Children > 0 || left.Stood && p.compensations.of(v.Run, s.Generation, s.Attempt, "").state != journal.UndoneDone) {
 			path := prefix + "g" + strconv.Itoa(s.Generation)
 			if a := max(s.Attempt, 1); a < names.newestAttempt[s.Generation] {
 				path += "/a" + strconv.Itoa(a)

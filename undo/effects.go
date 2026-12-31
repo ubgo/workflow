@@ -83,7 +83,7 @@ func (w *runPlanner) planKeyed(tries []callRecord) {
 // whole request.
 func (w *runPlanner) planKey(first callRecord, sent []callRecord) {
 	newest, oldest := -1, -1
-	var compensation journal.Undone // unknown when it is of any try, else done when it is of any
+	var covered compensation // unknown when it is of any try, else done when it is of any
 	for i, r := range sent {
 		if r.Status == journal.StatusDone {
 			newest = i
@@ -91,17 +91,17 @@ func (w *runPlanner) planKey(first callRecord, sent []callRecord) {
 				oldest = i
 			}
 		}
-		if r.compensation == journal.UndoneUnknown || r.compensation == journal.UndoneDone && compensation == "" {
-			compensation = r.compensation
+		if r.compensation.state == journal.UndoneUnknown || r.compensation.state == journal.UndoneDone && covered.state == "" {
+			covered = r.compensation
 		}
 	}
 	if newest < 0 {
-		w.planTry(lastToSpeak(sent), compensation)
+		w.planTry(lastToSpeak(sent), covered)
 		return
 	}
 	r := sent[newest]
 	r.keyedID = keyedEffectID(first, sent[oldest].Seq)
-	w.planTry(r, compensation)
+	w.planTry(r, covered)
 }
 
 // lastToSpeak is the try that says what became of tries sent under one key, none of
@@ -131,17 +131,18 @@ func keyedEffectID(first callRecord, seq int64) string {
 	return cmp.Or(first.Request, first.instance+"/"+first.Key) + "\x00@" + strconv.FormatInt(seq, 10)
 }
 
-// planTry plans one success, or one try whose outcome is unknown. compensation is
-// what became of the one that covers it.
-func (w *runPlanner) planTry(r callRecord, compensation journal.Undone) {
+// planTry plans one success, or one try whose outcome is unknown. covered is
+// the compensation that covers it.
+func (w *runPlanner) planTry(r callRecord, covered compensation) {
 	path := w.path(r.name)
 	switch {
 	case r.Status != journal.StatusDone && !r.Unknown(): // it never happened
-	case compensation == journal.UndoneDone: // a compensation gave it back
+	case covered.state == journal.UndoneDone: // a compensation gave it back
 	case r.Status != journal.StatusDone:
 		w.refuse(path, r.Action+", "+string(r.Status)+": may have happened")
-	case compensation == journal.UndoneUnknown:
-		w.refuse(path, r.Action+": its compensation may or may not have undone it")
+	case covered.state == journal.UndoneUnknown:
+		w.refuse(path, r.Action+": "+covered.by+" may have given it back, or not: look at the provider, "+
+			"give it back by hand if it still stands, and then pass its name to undo.Skip")
 	case !r.Keyed && (r.Unsure || r.Tries > 1 || len(r.TryErrs) > 0 || r.Reclaims > 0):
 		// A try that failed or whose worker crashed may have made an effect
 		// of its own, and without a key nothing ties it to this success.
