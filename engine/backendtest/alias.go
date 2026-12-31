@@ -14,6 +14,7 @@ import (
 var aliasCases = []testCase{
 	{"memory/arguments-are-copied", aliasArguments},
 	{"memory/answers-are-copies", aliasAnswers},
+	{"memory/changes-are-copies", aliasChanges},
 }
 
 // scribble writes over everything v points at: the bytes, elements and map
@@ -30,6 +31,9 @@ func scribble(v reflect.Value, inside bool) {
 		}
 	case reflect.Map:
 		for _, k := range v.MapKeys() {
+			was := reflect.New(v.Type().Elem()).Elem() // a value in a map cannot be set, a copy that points at the same can
+			was.Set(v.MapIndex(k))
+			scribble(was, true)
 			v.SetMapIndex(k, reflect.Zero(v.Type().Elem()))
 		}
 	case reflect.Struct:
@@ -58,7 +62,24 @@ func (f *fixture) everything(id workflow.RunID) string {
 	return string(b)
 }
 
-// answers are the reads of a run, its flow's versions and the schedules.
+// wantKept writes over values that went into a call or came out of one, and fails
+// the case when that changes an answer about the run. what names the values.
+func (f *fixture) wantKept(id workflow.RunID, what string, values ...any) {
+	f.t.Helper()
+	was := f.everything(id)
+	for _, v := range values {
+		scribble(reflect.ValueOf(v).Elem(), false)
+	}
+	if is := f.everything(id); is != was {
+		f.t.Fatalf("writing to %s changed the store:\n%s\nwas\n%s", what, is, was)
+	}
+}
+
+// aliasLimit is the limit key a run of the cases below names in its admission.
+const aliasLimit = "al/tenant"
+
+// answers are the reads of a run, its flow's versions, the schedules and what is
+// known of aliasLimit.
 func (f *fixture) answers(id workflow.RunID) []any {
 	f.t.Helper()
 	row := f.get(id)
@@ -88,6 +109,12 @@ func (f *fixture) answers(id workflow.RunID) []any {
 		due, err := s.FireDue(f.ctx, 10)
 		f.noErr("fire due", err)
 		out = append(out, &all, &due)
+	}
+	if backend.Has(f.be, backend.CapLimits) {
+		n, most, err := f.limiter().Holding(f.ctx, aliasLimit)
+		f.noErr("holding", err)
+		slots, _ := most.N()
+		out = append(out, &[]int{n, slots})
 	}
 	return out
 }
@@ -128,11 +155,7 @@ func aliasArguments(t *testing.T, h Harness) {
 	id := f.create(nr)[0]
 	kept := func(what string, arg any) {
 		t.Helper()
-		was := f.everything(id)
-		scribble(reflect.ValueOf(arg).Elem(), false)
-		if is := f.everything(id); is != was {
-			t.Fatalf("writing to the caller's %s after the call changed the store:\n%s\nwas\n%s", what, is, was)
-		}
+		f.wantKept(id, "the caller's "+what+" after the call", arg)
 	}
 	kept("NewRun", &nr)
 	if backend.Has(f.be, backend.CapSchedules) {
@@ -147,6 +170,19 @@ func aliasArguments(t *testing.T, h Harness) {
 	}
 	served := req.Flows["al"]
 	kept("ServedFlow", &served)
+	if backend.Has(f.be, backend.CapLimits) {
+		in := backend.Admission{
+			Run:     id,
+			Lease:   cs[0].Lease,
+			Keys:    []journal.LimitKey{{Key: aliasLimit, Max: 1}},
+			Max:     map[string]backend.Limit{aliasLimit: backend.MaxRuns(2)},
+			Outside: map[string]int{aliasLimit: 1},
+		}
+		if ok, _, err := f.limiter().Admit(f.ctx, in); err != nil || !ok {
+			t.Fatalf("admit: %v, %v; want the run let in", ok, err)
+		}
+		kept("Admission", &in)
+	}
 	recs := []journal.Record{richRecord()}
 	f.noErr("put", f.be.Put(f.ctx, id, cs[0].Lease, recs...))
 	kept("Records", &recs)
@@ -157,10 +193,15 @@ func aliasArguments(t *testing.T, h Harness) {
 	f.noErr("settle", errOf(f.be.Settle(f.ctx, cs[0].Lease, set)))
 	kept("failed Settlement", &set)
 	f.noErr("resume", errOf(f.be.Resume(f.ctx, id)))
+	c := f.claimOne("al", id)
+	f.noErr("put", f.be.Put(f.ctx, id, c.Lease, chargeRecord(c))) // a call that a reset can give a new key
 	set = parked(f.now().Add(time.Hour))
 	set.Run = id
-	f.noErr("settle", errOf(f.be.Settle(f.ctx, f.claimOne("al", id).Lease, set)))
+	f.noErr("settle", errOf(f.be.Settle(f.ctx, c.Lease, set)))
 	kept("waiting Settlement", &set)
+	again := journal.ResetRequest{From: "charge#0", NextKey: []string{"charge#0"}}
+	f.reset(id, again)
+	kept("ResetRequest", &again)
 }
 
 // aliasAnswers: what a caller does to an answer changes nothing in the store.
@@ -174,13 +215,7 @@ func aliasAnswers(t *testing.T, h Harness) {
 	}
 	kept := func(what string, answers ...any) {
 		t.Helper()
-		was := f.everything(id)
-		for _, a := range answers {
-			scribble(reflect.ValueOf(a).Elem(), false)
-		}
-		if is := f.everything(id); is != was {
-			t.Fatalf("writing to the answer of %s changed the store:\n%s\nwas\n%s", what, is, was)
-		}
+		f.wantKept(id, "the answer of "+what, answers...)
 	}
 	c := f.claimOne("al", id)
 	lease := c.Lease
@@ -196,4 +231,39 @@ func aliasAnswers(t *testing.T, h Harness) {
 	set = journal.Settlement{Run: id, Status: journal.RunFailed, Err: &journal.SavedError{Msg: "no", Type: []byte(`{}`)}}
 	f.noErr("settle", errOf(f.be.Settle(f.ctx, c.Lease, set)))
 	kept("the reads of a failed run", f.answers(id)...)
+}
+
+// aliasChanges: the changes a write answers are copies as well, down to the error
+// in one: else an observer that edits what it is told changes why a run failed.
+// Each write here answers the end of a failed child. A Resume is not among them:
+// it answers runs that are due, which have no error.
+func aliasChanges(t *testing.T, h Harness) {
+	for what, write := range map[string]func(f *fixture, fam family) ([]journal.Change, error){
+		"Cancel": func(f *fixture, fam family) ([]journal.Change, error) { return f.be.Cancel(f.ctx, fam.child) },
+		"Reset": func(f *fixture, fam family) ([]journal.Change, error) {
+			return f.be.Reset(f.ctx, fam.parent, f.operatorLease(fam.parent), journal.ResetRequest{From: "pay#0"})
+		},
+		"Claim": func(f *fixture, fam family) ([]journal.Change, error) { // it ends the parent, whose worker is dead, and so the child
+			f.claimOne("parent", fam.parent)
+			f.cancel("a running run", fam.parent, false, nil)
+			f.wait(f.lease + f.lease/4)
+			_, cs, err := f.be.Claim(f.ctx, f.request("n2", 0, "other"))
+			return cs, err
+		},
+	} {
+		f := newFixture(t, h)
+		fam := f.family(nil)
+		kid := f.claimOne("child", fam.child)
+		cs, err := f.be.Settle(f.ctx, kid.Lease, journal.Settlement{
+			Run:    fam.child,
+			Status: journal.RunFailed,
+			Err:    &journal.SavedError{Msg: "no", Type: []byte(`{}`)},
+		})
+		f.noErr("settle", err)
+		f.wantKept(fam.child, "the changes of Settle", &cs)
+		cs, err = write(f, fam)
+		f.noErr(what, err)
+		f.wantStatus(fam.child, journal.RunCancelled)
+		f.wantKept(fam.child, "the changes of "+what, &cs)
+	}
 }

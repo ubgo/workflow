@@ -87,9 +87,9 @@ func cancelDeadWorker(t *testing.T, h Harness) {
 	f.wantLeaseLost("Put", f.be.Put(f.ctx, id, old.Lease, rec("late#0", journal.StatusDone)))
 }
 
-// resumeRules: a failed flow run and a changed run are due again as they
-// stand; a plain job and a run in any other status are ErrMisuse,
-// an ended run ErrRunEnded.
+// resumeRules: a failed flow run and a changed run are due again as they stand, in
+// the attempt and the generation they stopped in; a plain job and a run in any
+// other status are ErrMisuse, an ended run ErrRunEnded.
 func resumeRules(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	for _, s := range []journal.RunStatus{journal.RunFailed, journal.RunChanged} {
@@ -102,7 +102,9 @@ func resumeRules(t *testing.T, h Harness) {
 		if _, err := f.be.Resume(f.ctx, id); err != nil {
 			t.Fatalf("resume of a %s run: %v", s, err)
 		}
-		f.wantStatus(id, journal.RunQueued)
+		r := f.get(id)
+		f.check("a resumed run", r, fact{"status", r.Status == journal.RunQueued}, fact{"attempt", r.Attempt == c.Row.Attempt},
+			fact{"generation", r.Generation == c.Row.Generation && r.Instance == c.Row.Instance})
 		c = f.claimOne("rs", id)
 		if s, err := f.be.Snapshot(f.ctx, id); err != nil || len(s.Records) != 1 {
 			t.Fatalf("resumed run: %d records, %v; want its record kept", len(s.Records), err)
@@ -115,8 +117,20 @@ func resumeRules(t *testing.T, h Harness) {
 		f.wantErr("resume of a "+string(s)+" plain job", errOf(f.be.Resume(f.ctx, job)), journal.ErrMisuse)
 		f.wantStatus(job, s)
 	}
-	queued := f.createRun("rs-queued")
-	f.wantErr("resume of a queued run", errOf(f.be.Resume(f.ctx, queued)), journal.ErrMisuse)
+	for _, s := range []journal.RunStatus{journal.RunQueued, journal.RunWaiting, journal.RunRunning} {
+		flow := "rs-" + string(s) // of its own: no claim below takes the run
+		id := f.createRun(flow)
+		c := f.claimOne(flow, id)
+		f.noErr("put", f.be.Put(f.ctx, id, c.Lease, rec("step#0", journal.StatusDone))) // a plain job is refused whatever its status
+		switch s {
+		case journal.RunQueued:
+			f.settle(c, journal.Settlement{Abandon: true})
+		case journal.RunWaiting:
+			f.settle(c, journal.Settlement{Status: s})
+		}
+		f.wantErr("resume of a "+string(s)+" run", errOf(f.be.Resume(f.ctx, id)), journal.ErrMisuse)
+		f.wantStatus(id, s)
+	}
 	done := f.createRun("rs")
 	f.done(f.claimOne("rs", done))
 	f.wantErr("resume of a done run", errOf(f.be.Resume(f.ctx, done)), journal.ErrRunEnded)

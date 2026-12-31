@@ -52,6 +52,7 @@ type Backend interface {
 	// A NewRun with a Parent whose key names a child that exists starts that
 	// child again, for a parent that was reset: in the same write the child
 	// begins its next attempt from its start, at the place the NewRun gives it.
+	// It gives back the limit slots its old attempt held.
 	// With KeepDone a child that is done is not started again; its result is
 	// delivered to the parent's new call. A child that is still running is
 	// returned as running and is left alone (Created.Status); the parent's call

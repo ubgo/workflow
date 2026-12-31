@@ -40,6 +40,7 @@ type on struct {
 	versions func(*backend.FlowVersions)
 	listed   func(*backend.ScheduleRow)              // of ListSchedules and FireDue
 	changes  func([]journal.Change) []journal.Change // of every write that answers them
+	answered func(method string, cs []journal.Change)
 
 	nodes  func([]backend.NodeInfo) []backend.NodeInfo
 	lacked func(*backend.LackedPage)
@@ -115,6 +116,9 @@ func (w *faulty) end(method string, err error) error {
 func (w *faulty) told(method string, cs []journal.Change, err error) ([]journal.Change, error) {
 	if w.on.changes != nil {
 		cs = w.on.changes(cs)
+	}
+	if w.on.answered != nil {
+		w.on.answered(method, cs)
 	}
 	return cs, w.end(method, err)
 }

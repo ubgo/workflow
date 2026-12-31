@@ -215,7 +215,7 @@ func oldgensBelow(t *testing.T, h Harness) {
 }
 
 // oldgensLetGo: the children that only a pruned generation names are let go in
-// the same call and become runs without a parent. Those the current generation
+// the same call: the parent keeps them from a prune no longer. Those the current generation
 // names stay. A key the run made stays with it and starts no second run.
 func oldgensLetGo(t *testing.T, h Harness) {
 	f := newFixture(t, h)
@@ -258,7 +258,7 @@ func oldgensHeldAgain(t *testing.T, h Harness) {
 	f.done(f.claimOne("child", kid))
 	n, err := p.Prune(f.ctx, backend.PruneRequest{Before: cut, N: 10})
 	f.noErr("prune", err)
-	if past := f.history(id); n != 0 || past[0].Pruned == nil {
+	if past := f.history(id); n != 0 || len(past) == 0 || past[0].Pruned == nil {
 		t.Fatalf("pruned %d runs, the history is %+v; want no run and a line", n, past)
 	}
 	c = f.claimOne("parent", id)

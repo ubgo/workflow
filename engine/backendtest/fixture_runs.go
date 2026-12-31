@@ -201,9 +201,10 @@ func nextGeneration(instance string) journal.Settlement {
 		Writer: "v1 main.Page", Instance: instance}}
 }
 
-// giveBack gives back a run whose Admit was refused, as the engine does. A
-// backend may have put the run back in the queue in the Admit itself: then the
-// lease is over and the answer is ErrLeaseLost, which is right too.
+// giveBack gives back a run whose Admit was refused. The Admit has done that
+// already, and the engine does nothing more with the run: this is a give back that
+// comes late, whose lease is over (ErrLeaseLost). What the case asks after it shows
+// that it does no harm.
 func (f *fixture) giveBack(c backend.Claimed) {
 	f.t.Helper()
 	if _, err := f.be.Settle(f.ctx, c.Lease, journal.Settlement{Run: c.Row.ID, Abandon: true}); err != nil && !errors.Is(err, journal.ErrLeaseLost) {

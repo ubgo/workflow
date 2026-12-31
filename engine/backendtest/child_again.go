@@ -24,6 +24,7 @@ var childAgainCases = []testCase{
 	{"child/a-kept-run-below-is-not-asked", childKeptBelow},
 	{"child/a-new-one-waits-for-the-old-one", newWaitsForOld},
 	{"child/a-new-one-asks-what-stands-of-the-old-one", newAsksOfOld},
+	{"child/started-again-gives-back-its-slots", againSlots},
 }
 
 // againStarts: a parent's call made again after the parent's reset starts the
@@ -405,7 +406,7 @@ func newWaitsForOld(t *testing.T, h Harness) {
 // newAsksOfOld: a reset with NextKey allows a second charge although the old
 // child took one. The parent keeps that permission, for the run it was given
 // for, so it still holds after a later reset that does not say NextKey. The old
-// child is left as it was.
+// child gets no new attempt: the reset cancels it.
 func newAsksOfOld(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	fam := f.family(nil)
@@ -423,7 +424,33 @@ func newAsksOfOld(t *testing.T, h Harness) {
 	if err != nil || cr.ID == "" || cr.ID == fam.child {
 		t.Fatalf("a new child after a yes and a second reset: %+v, %v", cr, err)
 	}
-	if r := f.get(fam.child); r.Attempt != 1 {
-		t.Fatalf("the old child is at attempt %d, want it left as it was", r.Attempt)
+	if r := f.get(fam.child); r.Attempt != 1 || r.Status != journal.RunCancelled {
+		t.Fatalf("the old child is %s at attempt %d, want cancelled at 1", r.Status, r.Attempt)
+	}
+}
+
+// againSlots: a child started again gives back the slots of its old attempt in the
+// write that starts it. An attempt that stopped has none any more, so this is one
+// whose worker died: the child is queued and may wait for long, and a slot it kept
+// would be of no use to anybody.
+func againSlots(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	l := f.limiter()
+	key := journal.LimitKey{Key: "tenant", Max: 1}
+	fam := f.family(nil)
+	if !f.admit(f.claimOne("child", fam.child), nil, key) {
+		t.Fatal("the first run under the key was refused")
+	}
+	f.wait(f.lease * 3 / 4)
+	c := f.resetToCall(fam)
+	f.wait(f.lease / 2) // the child's lease ends; the parent's goes on
+	if _, n, err := l.Holders(f.ctx, key.Key, 10); err != nil || n != 1 {
+		t.Fatalf("%d runs hold the key, %v; want the dead worker's: the case shows nothing", n, err)
+	}
+	if cr, err := f.callAgain(c, nil); err != nil || cr.Status != journal.RunQueued {
+		t.Fatalf("the call made again over a dead worker's child: %+v, %v; want it queued", cr, err)
+	}
+	if !f.admit(f.claimOne("other", f.createRun("other")), nil, key) {
+		t.Fatal("another run is refused: the child started again keeps the slot of its old attempt")
 	}
 }

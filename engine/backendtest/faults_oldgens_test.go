@@ -31,6 +31,24 @@ func oldPrune(ask func(*backend.PruneRequest), answer func(int) int) func(*memor
 	}
 }
 
+// afterPrune is a fault that changes every view from the first prune on.
+func afterPrune(change func(*journal.View)) func(*memory.Backend) on {
+	return func(b *memory.Backend) on {
+		pruned := false
+		return on{
+			prune: func(ctx context.Context, req backend.PruneRequest) (int, error) {
+				pruned = true
+				return b.Prune(ctx, req)
+			},
+			view: func(v *journal.View) {
+				if pruned {
+					change(v)
+				}
+			},
+		}
+	}
+}
+
 func fixed(n int) int { return n }
 
 var oldgenFaults = []fault{
@@ -73,11 +91,20 @@ var oldgenFaults = []fault{
 			s.Children, s.Records, s.Pruned = nil, nil, &journal.PrunedStretch{Stood: true, Children: 1}
 		}
 	})},
-	{"a child let go is never held again", []string{"oldgens/a-child-asked-for-again-is-held-again"}, row(func(r *backend.RunRow) {
-		if r.Parent != nil && r.Attempt == 2 && r.Status.Ended() {
-			r.Attempt = 0
-		}
-	})},
+	{"a child let go is never held again", []string{"oldgens/a-child-asked-for-again-is-held-again"}, func(b *memory.Backend) on {
+		return on{prune: func(ctx context.Context, req backend.PruneRequest) (int, error) {
+			n, err := b.Prune(ctx, req)
+			kids, _ := b.Query(ctx, backend.RunQuery{Flow: "child", EndedBefore: req.Before})
+			for _, r := range kids.Runs {
+				if r.Attempt > 1 { // started again since it was let go: it would go with this prune
+					n++
+				}
+			}
+			return n, err
+		}}
+	}},
+	{"a prune loses the whole history", []string{"oldgens/a-child-asked-for-again-is-held-again", "oldgens/what-it-called-stays-as-it-is"},
+		afterPrune(func(v *journal.View) { v.Past = nil })},
 	{"a prune of old generations has no bound", []string{"oldgens/up-to-n-runs-and-not-counted"}, oldPrune(func(r *backend.PruneRequest) { r.N = 1000 }, fixed)},
 	{"a delivery id is never forgotten", []string{"oldgens/a-delivery-id-goes-with-its-generation"}, func(b *memory.Backend) on {
 		seen := map[string]bool{}

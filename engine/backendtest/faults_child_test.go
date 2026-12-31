@@ -72,8 +72,9 @@ var childFaults = []fault{
 	{"a stopping child is said to be started", []string{"child/still-stopping-wakes-the-parent-to-ask-again"}, always(on{created: func(c *backend.Created) { c.Stopping = false }})},
 	{"a pruned child sends its parent nothing", []string{"child/run-is-gone-is-a-failed-end"}, func(b *memory.Backend) on {
 		return on{create: func(ctx context.Context, runs []backend.NewRun) ([]backend.Created, error) {
-			if _, err := b.View(ctx, "r_0"); runs[0].Parent != nil && err != nil {
-				runs[0].Parent = nil
+			r, err := b.Get(ctx, workflow.RunRef{Flow: runs[0].Flow, Key: runs[0].Key})
+			if err == nil && runs[0].Parent != nil && r.Instance == "" { // the right answer, and no more
+				return []backend.Created{{ID: r.ID, Existing: true, Unstarted: true, Pruned: true, Status: r.Status}}, nil
 			}
 			return b.Create(ctx, runs...)
 		}}
@@ -83,7 +84,7 @@ var childFaults = []fault{
 			cs, err := b.Create(ctx, runs...)
 			if errors.Is(err, journal.ErrLeaseLost) {
 				runs[0].Parent = nil
-				return b.Create(ctx, runs...)
+				_, _ = b.Create(ctx, runs...) // the error is said all the same
 			}
 			return cs, err
 		}}

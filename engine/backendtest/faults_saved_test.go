@@ -72,6 +72,17 @@ var savedFaults = []fault{
 			return cs, ch[:min(1, len(ch))], err
 		}}
 	}},
+	{"a claim names the runs the claim before it ended", []string{"saved/a-claim-answers-every-dead-run"}, func(b *memory.Backend) on {
+		var last []journal.Change
+		return on{claim: func(ctx context.Context, r backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
+			cs, ch, err := b.Claim(ctx, r)
+			if len(ch) == 0 { // only a claim that ends no run itself
+				return cs, last, err
+			}
+			last = ch
+			return cs, ch, err
+		}}
+	}},
 	{"a renewal is answered and not kept", []string{"saved/a-claim-answers-every-dead-run"}, func(b *memory.Backend) on {
 		return on{renew: func(context.Context, workflow.RunID, journal.Lease, time.Duration) (bool, error) { return false, nil }}
 	}},

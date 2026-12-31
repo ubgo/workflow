@@ -71,7 +71,7 @@ func queryFilters(t *testing.T, h Harness) {
 }
 
 // queryPages: pages of Limit runs, each started after the last one's Next,
-// give every run once; the last page has no Next.
+// give every run once, by run id, the lowest first; the last page has no Next.
 func queryPages(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.querier()
@@ -92,35 +92,50 @@ func queryPages(t *testing.T, h Harness) {
 		q.After = next
 	}
 	slices.Sort(want)
-	slices.Sort(got)
 	if !slices.Equal(got, want) {
-		t.Fatalf("the pages give %v, want each of %v once", got, want)
+		t.Fatalf("the pages give %v, want each of %v once, in this order", got, want)
 	}
 }
 
 // queryCancel: CancelMatching cancels up to Limit matching runs as Cancel
 // does, and counts only those: a run that ended, or that has the request
-// already, takes no place, so a loop over it stops when nothing is left.
+// already, takes no place, so a loop over it stops when nothing is left. A
+// failed, a changed and a waiting run have not ended, so they are cancelled too.
 func queryCancel(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	qr := f.querier()
 	for range 5 {
 		f.done(f.claimOne("qc", f.createRun("qc")))
 	}
-	running := f.createRun("qc")
-	f.claimOne("qc", running)
-	var queued []workflow.RunID
-	for range 3 {
-		queued = append(queued, f.createRun("qc"))
-	}
-	other := f.createRun("qd")
-	q := backend.RunQuery{Flow: "qc", Limit: 3}
-	for _, want := range []int{3, 1, 0} {
+	cancels := func(q backend.RunQuery, want int) {
+		t.Helper()
 		if n, _, err := qr.CancelMatching(f.ctx, q); err != nil || n != want {
-			t.Fatalf("CancelMatching of 4 live runs in chunks of 3: %d, %v; want %d", n, err, want)
+			t.Fatalf("CancelMatching of %+v: %d, %v; want %d", q, n, err, want)
 		}
 	}
-	for _, id := range queued {
+	left := func(s workflow.RunStatus) workflow.RunID {
+		t.Helper()
+		id := f.createRun("qc")
+		f.settle(f.claimOne("qc", id), journal.Settlement{Status: s})
+		return id
+	}
+	for _, s := range []workflow.RunStatus{journal.RunFailed, journal.RunChanged} {
+		id, q := left(s), backend.RunQuery{Flow: "qc", Statuses: []workflow.RunStatus{s}}
+		cancels(q, 1)
+		f.wantStatus(id, journal.RunCancelled)
+		cancels(q, 0)
+	}
+	idle := []workflow.RunID{left(journal.RunWaiting)}
+	running := f.createRun("qc")
+	f.claimOne("qc", running)
+	for range 3 {
+		idle = append(idle, f.createRun("qc"))
+	}
+	other := f.createRun("qd")
+	for _, want := range []int{3, 2, 0} { // 5 live runs in chunks of 3
+		cancels(backend.RunQuery{Flow: "qc", Limit: 3}, want)
+	}
+	for _, id := range idle {
 		f.wantStatus(id, journal.RunCancelled)
 	}
 	if r := f.get(running); r.Status != journal.RunRunning || !r.CancelAsked {

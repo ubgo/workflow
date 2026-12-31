@@ -328,7 +328,8 @@ func savedDead(t *testing.T, h Harness) {
 	}
 	f.wait(f.lease * 3 / 4)
 	ended := map[workflow.RunID]int{}
-	for range len(all) {
+	claim := func() {
+		t.Helper()
 		cs, changed, err := f.be.Claim(f.ctx, f.request("n2", 0, "other"))
 		if err != nil || len(cs) != 0 {
 			t.Fatalf("claim: %v, %v", ids(cs), err)
@@ -338,10 +339,13 @@ func savedDead(t *testing.T, h Harness) {
 				ended[c.Run]++
 			}
 		}
-		if len(ended) == len(all)-1 {
+	}
+	for range len(all) {
+		if claim(); len(ended) == len(all)-1 {
 			break
 		}
 	}
+	claim() // nothing is left, so it names no run a second time
 	for _, id := range all {
 		want, status := 1, journal.RunCancelled
 		if id == alive.Row.ID {

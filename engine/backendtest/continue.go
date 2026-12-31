@@ -67,21 +67,33 @@ func continueLateEnd(t *testing.T, h Harness) {
 // current version only when that is newer and every live node that serves it
 // says, with ContinueFrom, that it takes over runs of the old one.
 func continuePin(t *testing.T, h Harness) {
-	v2 := func(from int) backend.ServedVersion { return backend.ServedVersion{Version: 2, ContinueFrom: from} }
+	type bodies []backend.ServedVersion
+	v := func(version, from int) backend.ServedVersion {
+		return backend.ServedVersion{Version: version, ContinueFrom: from}
+	}
 	for _, tc := range []struct {
-		name string
-		a, b backend.ServedVersion // what two live nodes serve beside version 1
-		want int
+		name       string
+		pin        int    // of the run
+		a, b, dead bodies // what two live nodes serve, and one that is not live any more
+		want       int
 	}{
-		{"no node opted in", v2(0), v2(0), 1},
-		{"one of two opted in", v2(1), v2(0), 1},
-		{"every node opted in", v2(1), v2(1), 2},
-		{"opted in from a later version", v2(2), v2(2), 1},
+		{"no node opted in", 1, bodies{v(1, 0), v(2, 0)}, bodies{v(1, 0), v(2, 0)}, nil, 1},
+		{"one of two opted in", 1, bodies{v(1, 0), v(2, 1)}, bodies{v(1, 0), v(2, 0)}, nil, 1},
+		{"every node opted in", 1, bodies{v(1, 0), v(2, 1)}, bodies{v(1, 0), v(2, 1)}, nil, 2},
+		{"opted in from a later version", 1, bodies{v(1, 0), v(2, 2)}, bodies{v(1, 0), v(2, 2)}, nil, 1},
+		{"every live node opted in, a dead one did not", 1, bodies{v(1, 0), v(2, 1)}, bodies{v(1, 0), v(2, 1)}, bodies{v(1, 0), v(2, 0)}, 2},
+		{"the current version is older", 2, bodies{v(1, 1), v(2, 0)}, bodies{v(1, 1)}, nil, 2},
 	} {
 		f := newFixture(t, h)
-		id := f.createRun("cp")
-		f.claimAs("n2", "cp", 0, backend.ServedVersion{Version: 1}, tc.b)
-		cs := f.claimAs("n1", "cp", 1, backend.ServedVersion{Version: 1}, tc.a)
+		nr := newRun("cp", "")
+		nr.Version = tc.pin
+		id := f.create(nr)[0]
+		if tc.dead != nil {
+			f.claimAs("n3", "cp", 0, tc.dead...)
+			f.wait(2 * f.request("n3", 0).LiveWithin)
+		}
+		f.claimAs("n2", "cp", 0, tc.b...)
+		cs := f.claimAs("n1", "cp", 1, tc.a...)
 		if len(cs) != 1 {
 			t.Fatalf("claim took %d runs, want 1", len(cs))
 		}

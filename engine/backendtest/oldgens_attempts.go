@@ -3,6 +3,7 @@ package backendtest
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -118,7 +119,8 @@ func oldgensBetween(t *testing.T, h Harness) {
 			f.wantLines(past, [2]int{1, 1}, [2]int{2, 1}, [2]int{2, 2})
 			continue
 		}
-		if past[0].Pruned == nil || past[len(past)-1].Pruned != nil {
+		lined := func(s journal.Stretch) bool { return s.Pruned != nil }
+		if len(past) < 3 || !lined(past[0]) || slices.ContainsFunc(past[1:], lined) {
 			t.Fatalf("the history is %+v; want a line for the first generation, and all of the second, whose first attempt has a child that runs", past)
 		}
 	}
@@ -178,7 +180,7 @@ func oldgensSettled(t *testing.T, h Harness) {
 	}
 	f.wait(time.Second)
 	f.prune(10)
-	if past := f.history(fam.child); past[0].Attempt != 1 || past[0].Pruned != nil || len(past[0].Records) != 1 {
+	if past := f.history(fam.child); len(past) == 0 || past[0].Attempt != 1 || past[0].Pruned != nil || len(past[0].Records) != 1 {
 		t.Fatalf("the history is %+v; want the attempt from before the start again whole", past)
 	}
 	if s := f.view(fam.child).Stands(); len(s) != 0 {
@@ -307,7 +309,7 @@ func oldgensStays(t *testing.T, h Harness) {
 			f.done(f.claimOne("below", low))
 		}
 		f.pruneTo(cut)
-		if past := f.history(id); past[0].Pruned == nil {
+		if past := f.history(id); len(past) == 0 || past[0].Pruned == nil {
 			t.Fatalf("the history is %+v, want a line", past)
 		}
 		runs := []workflow.RunID{low, mid}

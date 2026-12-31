@@ -68,5 +68,40 @@ var childAgainFaults = []fault{
 			c.ID = "r_none"
 		}
 	}})},
-	{"a yes to a second charge is forgotten", []string{"child/a-new-one-asks-what-stands-of-the-old-one"}, always(on{view: func(v *journal.View) { v.Accepted = nil }})},
+	{"a later reset forgets the yes to a second charge", []string{"child/a-new-one-asks-what-stands-of-the-old-one"}, func(b *memory.Backend) on {
+		forgot := false
+		return on{
+			reset: func(ctx context.Context, id workflow.RunID, l journal.Lease, req journal.ResetRequest) ([]journal.Change, error) {
+				forgot = len(req.NextKey) == 0
+				return b.Reset(ctx, id, l, req)
+			},
+			create: func(ctx context.Context, runs []backend.NewRun) ([]backend.Created, error) {
+				if p := runs[0].Parent; forgot && p != nil && p.Identity != runs[0].Key { // a new child in place of an old one
+					return nil, journal.ErrUnsettled
+				}
+				return b.Create(ctx, runs...)
+			},
+		}
+	}},
+	{"a replaced child stays failed", []string{"child/a-new-one-asks-what-stands-of-the-old-one"}, row(func(r *backend.RunRow) {
+		if r.Parent != nil && r.Status == journal.RunCancelled {
+			r.Status = journal.RunFailed
+		}
+	})},
+	{"a child started again keeps its slots", []string{"child/started-again-gives-back-its-slots"}, func(b *memory.Backend) on {
+		held := false
+		return on{
+			create: func(ctx context.Context, runs []backend.NewRun) ([]backend.Created, error) {
+				cs, err := b.Create(ctx, runs...)
+				held = held || err == nil && runs[0].Parent != nil && cs[0].Existing
+				return cs, err
+			},
+			admit: func(ctx context.Context, a backend.Admission) (bool, []journal.Change, error) {
+				if held {
+					a.Outside = map[string]int{a.Keys[0].Key: 1} // the slot nobody gave back
+				}
+				return b.Admit(ctx, a)
+			},
+		}
+	}},
 }

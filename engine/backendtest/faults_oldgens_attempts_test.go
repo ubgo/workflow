@@ -20,6 +20,17 @@ var oldgenAttemptFaults = []fault{
 			s.Pruned = nil
 		}
 	})},
+	{"an attempt goes while its child runs", []string{"oldgens/every-attempt-whatever-came-between"}, eachStretch(func(_ *journal.View, s *journal.Stretch) {
+		if s.Generation == 2 && s.Attempt == 1 && len(s.Children) > 0 {
+			s.Children, s.Records, s.Pruned = nil, nil, &journal.PrunedStretch{Stood: true, Children: 1}
+		}
+	})},
+	{"a prune loses the history it does not thin", []string{"oldgens/every-attempt-whatever-came-between", "oldgens/not-while-an-older-attempt-needs-it"},
+		afterPrune(func(v *journal.View) {
+			if slices.ContainsFunc(v.Past, func(s journal.Stretch) bool { return s.Pruned == nil }) {
+				v.Past = nil
+			}
+		})},
 	{"a late end leaves a line of its own", []string{"oldgens/a-late-end-goes-with-its-generation"}, always(on{view: func(v *journal.View) {
 		if len(v.Past) > 0 {
 			v.Past = append(v.Past, v.Past[len(v.Past)-1])

@@ -4,9 +4,23 @@ import (
 	"context"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 )
+
+// resumes is a fault that says yes to the resume of a run with the status, and does
+// nothing.
+func resumes(s workflow.RunStatus) func(*memory.Backend) on {
+	return func(b *memory.Backend) on {
+		return on{resume: func(ctx context.Context, id workflow.RunID) ([]journal.Change, error) {
+			if status(ctx, b, id) == s {
+				return nil, nil
+			}
+			return b.Resume(ctx, id)
+		}}
+	}
+}
 
 var cancelFaults = []fault{
 	{"a cancel request is said to end the run", []string{"cancel/running-is-a-request"}, func(b *memory.Backend) on {
@@ -40,4 +54,21 @@ var cancelFaults = []fault{
 			return b.Cancel(ctx, id)
 		}}
 	}},
+	{"a resume starts a new attempt", []string{"resume/failed-and-changed-only"}, func(b *memory.Backend) on {
+		again := map[workflow.RunID]bool{}
+		return on{
+			resume: func(ctx context.Context, id workflow.RunID) ([]journal.Change, error) {
+				cs, err := b.Resume(ctx, id)
+				again[id] = err == nil
+				return cs, err
+			},
+			row: func(r *backend.RunRow) {
+				if again[r.ID] {
+					r.Attempt++
+				}
+			},
+		}
+	}},
+	{"a waiting run may be resumed", []string{"resume/failed-and-changed-only"}, resumes(journal.RunWaiting)},
+	{"a running run may be resumed", []string{"resume/failed-and-changed-only"}, resumes(journal.RunRunning)},
 }
