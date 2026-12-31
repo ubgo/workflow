@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/cron"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/engine/internal/ticks"
 	"github.com/ubgo/workflow/internal/hostkit"
@@ -24,8 +25,9 @@ import (
 //
 // Schedule returns ErrMisuse after Start and for one declared twice,
 // ErrUnsupported when the backend has no schedules (backend.CapSchedules), and
-// the error of a schedule that workflow.Schedule refused. With an error none of
-// defs is added.
+// for a schedule that could not tick the error that PutSchedule has for it. With an
+// error none of defs is added. Start checks the input again when the flow was
+// registered after its schedule.
 func (w *Worker) Schedule(defs ...workflow.ScheduleDef) error {
 	if err := w.e.need(backend.CapSchedules); err != nil {
 		return err
@@ -37,7 +39,7 @@ func (w *Worker) Schedule(defs ...workflow.ScheduleDef) error {
 	}
 	all := slices.Clone(w.scheds)
 	for _, d := range defs {
-		if err := d.Err(); err != nil {
+		if err := w.e.checkSchedule(d); err != nil {
 			return err
 		}
 		if slices.ContainsFunc(all, func(o workflow.ScheduleDef) bool { return o.Flow == d.Flow && o.Name == d.Name }) {
@@ -58,6 +60,11 @@ func (w *Worker) putSchedules(ctx context.Context) error {
 	w.mu.Unlock()
 	if len(defs) == 0 {
 		return nil
+	}
+	for _, d := range defs { // its flow may be registered only now
+		if err := w.e.checkSchedule(d); err != nil {
+			return err
+		}
 	}
 	sc, err := w.e.scheduler()
 	if err != nil {
@@ -137,6 +144,9 @@ func (e *Engine) checkSchedule(d workflow.ScheduleDef) error {
 		return fmt.Errorf("%w: schedule %s: a misfire window of %v and a jitter of %v: neither is below 0", workflow.ErrMisuse, d.Name, d.Window, d.Jitter)
 	case d.Spec.Loc == time.Local:
 		return fmt.Errorf("%w: schedule %s: time.Local is another zone on another machine: load one by name with cron.LoadZone", workflow.ErrMisuse, d.Name)
+	}
+	if _, err := cron.Parse(d.Spec.Expr); err != nil {
+		return fmt.Errorf("%w: schedule %s: %w", workflow.ErrMisuse, d.Name, err)
 	}
 	if _, err := backend.ZoneOf(d.Spec.Loc).Location(); err != nil { // it could be saved, and not read again
 		return fmt.Errorf("%w: schedule %s: %w", workflow.ErrMisuse, d.Name, err)

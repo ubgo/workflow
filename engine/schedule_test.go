@@ -264,9 +264,9 @@ func TestScheduleRevision(t *testing.T) {
 	}
 }
 
-// PutSchedule refuses at once what would go wrong only at the ticks. An admin page
-// may build a ScheduleDef by hand, which workflow.Schedule never saw.
-func TestPutScheduleRefusesWhatCannotTick(t *testing.T) {
+// PutSchedule and Worker.Schedule refuse at once what would go wrong only at the ticks. A
+// program may build a ScheduleDef by hand, which workflow.Schedule never saw.
+func TestAScheduleThatCannotTickIsRefused(t *testing.T) {
 	r := newFakeRig(t)
 	fl := tickFlow("sch-put")
 	if err := r.eng.Worker().Register(fl); err != nil {
@@ -285,12 +285,17 @@ func TestPutScheduleRefusesWhatCannotTick(t *testing.T) {
 		"a negative misfire policy":   {func(d *workflow.ScheduleDef) { d.Misfire = -1 }, workflow.ErrMisuse},
 		"the machine's own zone":      {func(d *workflow.ScheduleDef) { d.Spec.Loc = time.Local }, workflow.ErrMisuse},
 		"no expression":               {func(d *workflow.ScheduleDef) { d.Spec.Expr = "" }, workflow.ErrMisuse},
+		"a window below 0":            {func(d *workflow.ScheduleDef) { d.Window = -time.Hour }, workflow.ErrMisuse},
+		"a jitter below 0":            {func(d *workflow.ScheduleDef) { d.Jitter = -time.Second }, workflow.ErrMisuse},
 		"an input the body can't use": {func(d *workflow.ScheduleDef) { d.Input = []byte(`{"ID":7}`) }, workflow.ErrDecode},
 	} {
 		d := good
 		c.change(&d)
 		if err := r.eng.PutSchedule(r.ctx, d); !errors.Is(err, c.want) {
-			t.Errorf("%s: %v, want %v", name, err, c.want)
+			t.Errorf("%s: PutSchedule: %v, want %v", name, err, c.want)
+		}
+		if err := r.eng.Worker().Schedule(d); !errors.Is(err, c.want) {
+			t.Errorf("%s: Worker.Schedule: %v, want %v", name, err, c.want)
 		}
 	}
 	if rows, err := r.eng.Schedules(r.ctx); err != nil || len(rows) != 0 {
@@ -302,6 +307,30 @@ func TestPutScheduleRefusesWhatCannotTick(t *testing.T) {
 		if err := r.eng.PutSchedule(r.ctx, d); err != nil {
 			t.Errorf("schedule %s of %s: %v", d.Name, d.Flow, err)
 		}
+		if err := r.eng.Worker().Schedule(d); err != nil {
+			t.Errorf("Worker.Schedule of %s of %s: %v", d.Name, d.Flow, err)
+		}
+	}
+}
+
+// A flow may be registered after its schedule. Start then refuses an input that the body
+// cannot read, and saves no schedule.
+func TestStartChecksAScheduleDeclaredBeforeItsFlow(t *testing.T) {
+	r := newFakeRig(t)
+	w := r.eng.Worker()
+	spoiled := workflow.ScheduleDef{Flow: "sch-late", Name: "spoiled", Spec: hourly, Input: []byte(`{"ID":7}`)}
+	good := workflow.ScheduleDef{Flow: "sch-late", Name: "good", Spec: hourly, Input: []byte(`{"ID":"x"}`)}
+	if err := w.Schedule(good, spoiled); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Register(tickFlow("sch-late")); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Start(r.ctx); !errors.Is(err, workflow.ErrDecode) {
+		t.Errorf("Start: %v, want ErrDecode", err)
+	}
+	if rows, err := r.eng.Schedules(r.ctx); err != nil || len(rows) != 0 {
+		t.Errorf("a refused start saved %+v, %v", rows, err)
 	}
 }
 
