@@ -54,7 +54,8 @@ func keyOf(flow, key string) string { return flow + "\x00" + key }
 
 // holder is the run that holds a key now, and false when the key is free: a
 // run that has not ended, a done run an operator holds for a reset, and the
-// run of a key kept for good, ended or pruned.
+// run of a key kept for good, ended or pruned. It is no pure lookup: it forgets
+// that a key was lent to an operator's run (Backend.lent) once that is over.
 func (b *Backend) holder(flow, key string) (workflow.RunID, bool) {
 	k := keyOf(flow, key)
 	if id, ok := b.lent[k]; ok {

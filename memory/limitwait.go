@@ -64,12 +64,7 @@ func (b *Backend) offers(key string, now time.Time) map[workflow.RunID]bool {
 	}
 	out := map[workflow.RunID]bool{}
 	for part, sts := range waiting {
-		slices.SortFunc(sts, func(x, y *journal.RunState) int {
-			if b.before(x, y) {
-				return -1
-			}
-			return 1
-		})
+		slices.SortFunc(sts, b.claimOrder)
 		for i, st := range sts {
 			if !capped || i < n-held-taken[part] && held+b.meta[st.Run].outside < n {
 				out[st.Run] = true
@@ -84,10 +79,11 @@ func (b *Backend) part(st *journal.RunState) string {
 	return fmt.Sprintf("%q %q %q %d", b.meta[st.Run].queue, needsOf(st), st.Flow, st.Pin)
 }
 
-// before is the claim's order of two runs that wait for one key.
-func (b *Backend) before(x, y *journal.RunState) bool {
+// claimOrder compares two runs that wait for one key as the claim takes them:
+// the higher priority, then the earlier due time, then the one made first.
+func (b *Backend) claimOrder(x, y *journal.RunState) int {
 	mx, my := b.meta[x.Run], b.meta[y.Run]
-	return cmp.Or(cmp.Compare(my.priority, mx.priority), x.DueAt.Compare(y.DueAt), cmp.Compare(mx.seq, my.seq)) < 0
+	return cmp.Or(cmp.Compare(my.priority, mx.priority), x.DueAt.Compare(y.DueAt), cmp.Compare(mx.seq, my.seq))
 }
 
 // refusedHolder reports whether any run that holds a slot of the key was itself
@@ -147,7 +143,7 @@ func (b *Backend) Waiters(_ context.Context, after string, n int) ([]backend.Run
 		if m.blocked <= after || st.Status != journal.RunQueued {
 			continue
 		}
-		if old := first[m.blocked]; old == nil || b.before(st, old) {
+		if old := first[m.blocked]; old == nil || b.claimOrder(st, old) < 0 {
 			first[m.blocked] = st
 		}
 	}

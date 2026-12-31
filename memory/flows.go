@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"sort"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -154,7 +153,7 @@ func (b *Backend) versionsOf(flow string, row *flowRow) backend.FlowVersions {
 		}
 		out.Nodes = append(out.Nodes, backend.NodeInfo{Node: id, Seen: n.seen, Bodies: map[string][]backend.ServedVersion{flow: clone(n.flow.Versions)}})
 	}
-	sort.Slice(out.Nodes, func(i, j int) bool { return out.Nodes[i].Node < out.Nodes[j].Node })
+	slices.SortFunc(out.Nodes, byNode)
 	return out
 }
 
@@ -189,11 +188,8 @@ func (b *Backend) Versions(context.Context) ([]backend.VersionCount, error) {
 	for _, c := range counts {
 		out = append(out, *c)
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Flow != out[j].Flow {
-			return out[i].Flow < out[j].Flow
-		}
-		return out[i].Pin < out[j].Pin
+	slices.SortFunc(out, func(x, y backend.VersionCount) int {
+		return cmp.Or(cmp.Compare(x.Flow, y.Flow), cmp.Compare(x.Pin, y.Pin))
 	})
 	return out, nil
 }
@@ -295,6 +291,9 @@ func (b *Backend) Nodes(_ context.Context, within time.Duration) ([]backend.Node
 	for _, n := range at {
 		out = append(out, *n)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Node < out[j].Node })
+	slices.SortFunc(out, byNode)
 	return out, nil
 }
+
+// byNode orders nodes by their name.
+func byNode(x, y backend.NodeInfo) int { return cmp.Compare(x.Node, y.Node) }

@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"slices"
-	"sort"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -102,15 +101,9 @@ func (b *Backend) due(req backend.ClaimRequest, now time.Time) []*journal.RunSta
 		}
 		out = append(out, st)
 	}
-	sort.Slice(out, func(i, j int) bool {
-		x, y := b.meta[out[i].Run], b.meta[out[j].Run]
-		if x.priority != y.priority {
-			return x.priority > y.priority
-		}
-		if dx, dy := since[out[i].Run], since[out[j].Run]; !dx.Equal(dy) {
-			return dx.Before(dy)
-		}
-		return x.seq < y.seq
+	slices.SortFunc(out, func(x, y *journal.RunState) int {
+		mx, my := b.meta[x.Run], b.meta[y.Run]
+		return cmp.Or(cmp.Compare(my.priority, mx.priority), since[x.Run].Compare(since[y.Run]), cmp.Compare(mx.seq, my.seq))
 	})
 	return out
 }

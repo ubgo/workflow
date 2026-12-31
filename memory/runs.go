@@ -34,14 +34,18 @@ func (b *Backend) Get(_ context.Context, ref workflow.RunRef) (backend.RunRow, e
 }
 
 // Resume implements backend.Backend.
-func (b *Backend) Resume(ctx context.Context, id workflow.RunID) (cs []journal.Change, err error) {
-	err = b.locked(func() error { cs, err = b.store.Resume(ctx, id, b.clock.Now()); return err })
+func (b *Backend) Resume(ctx context.Context, id workflow.RunID) ([]journal.Change, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	cs, err := b.store.Resume(ctx, id, b.clock.Now())
 	return clone(cs), err
 }
 
 // Cancel implements backend.Backend.
-func (b *Backend) Cancel(ctx context.Context, id workflow.RunID) (cs []journal.Change, err error) {
-	err = b.locked(func() error { cs, err = b.store.Cancel(ctx, id, b.clock.Now(), b.leaseOver(id)); return err })
+func (b *Backend) Cancel(ctx context.Context, id workflow.RunID) ([]journal.Change, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	cs, err := b.store.Cancel(ctx, id, b.clock.Now(), b.leaseOver(id))
 	return clone(cs), err
 }
 
@@ -87,7 +91,9 @@ func (b *Backend) continueTarget(st *journal.RunState) (target, from int) {
 
 // Move implements backend.Mover.
 func (b *Backend) Move(_ context.Context, id workflow.RunID, version int) error {
-	return b.locked(func() error { return b.move(id, version) })
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.move(id, version)
 }
 
 func (b *Backend) move(id workflow.RunID, version int) error {

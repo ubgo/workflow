@@ -63,74 +63,72 @@ func New(opts ...Option) *Backend {
 	return b
 }
 
-// locked runs fn under the backend's lock.
-func (b *Backend) locked(fn func() error) error {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return fn()
-}
-
 // Now implements backend.Backend.
 func (b *Backend) Now(context.Context) (time.Time, error) { return b.clock.Now(), nil }
 
 // Snapshot implements journal.Journal.
-func (b *Backend) Snapshot(ctx context.Context, run workflow.RunID) (s journal.Snapshot, err error) {
-	err = b.locked(func() error { s, err = b.store.Snapshot(ctx, run); s = clone(s); return err })
-	return s, err
+func (b *Backend) Snapshot(ctx context.Context, run workflow.RunID) (journal.Snapshot, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	s, err := b.store.Snapshot(ctx, run)
+	return clone(s), err
 }
 
 // Put implements journal.Journal.
 func (b *Backend) Put(ctx context.Context, run workflow.RunID, lease journal.Lease, recs ...journal.Record) error {
-	return b.locked(func() error {
-		if err := b.fence(run, lease); err != nil {
-			return err
-		}
-		return b.store.Put(ctx, run, lease, clone(recs)...)
-	})
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if err := b.fence(run, lease); err != nil {
+		return err
+	}
+	return b.store.Put(ctx, run, lease, clone(recs)...)
 }
 
 // Reset implements journal.Journal: it ends the operator lease, and the run
 // wins its limit slots again at its next claim.
-func (b *Backend) Reset(ctx context.Context, run workflow.RunID, lease journal.Lease, req journal.ResetRequest) (cs []journal.Change, err error) {
-	err = b.locked(func() error {
-		if err := b.fence(run, lease); err != nil {
-			return err
-		}
-		if cs, err = b.store.Reset(ctx, run, lease, clone(req)); err != nil {
-			return err
-		}
-		b.release(run, false)
-		b.meta[run].leaseEnd = time.Time{}
-		if st := b.runs[run]; st.Key != "" { // a done run takes its key back for good
-			b.keys[keyOf(st.Flow, st.Key)] = run
-		}
-		return nil
-	})
-	return clone(cs), err
+func (b *Backend) Reset(ctx context.Context, run workflow.RunID, lease journal.Lease, req journal.ResetRequest) ([]journal.Change, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if err := b.fence(run, lease); err != nil {
+		return nil, err
+	}
+	cs, err := b.store.Reset(ctx, run, lease, clone(req))
+	if err != nil {
+		return clone(cs), err
+	}
+	b.release(run, false)
+	b.meta[run].leaseEnd = time.Time{}
+	if st := b.runs[run]; st.Key != "" { // a done run takes its key back for good
+		b.keys[keyOf(st.Flow, st.Key)] = run
+	}
+	return clone(cs), nil
 }
 
 // Deliver implements journal.Journal.
-func (b *Backend) Deliver(ctx context.Context, run workflow.RunID, sig journal.Record) (cs []journal.Change, err error) {
-	err = b.locked(func() error {
-		if sig.At.IsZero() {
-			sig.At = b.clock.Now()
-		}
-		cs, err = b.store.Deliver(ctx, run, clone(sig))
-		return err
-	})
+func (b *Backend) Deliver(ctx context.Context, run workflow.RunID, sig journal.Record) ([]journal.Change, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if sig.At.IsZero() {
+		sig.At = b.clock.Now()
+	}
+	cs, err := b.store.Deliver(ctx, run, clone(sig))
 	return clone(cs), err
 }
 
 // Input implements journal.Journal.
-func (b *Backend) Input(ctx context.Context, run workflow.RunID, key string) (in []byte, err error) {
-	err = b.locked(func() error { in, err = b.store.Input(ctx, run, key); in = clone(in); return err })
-	return in, err
+func (b *Backend) Input(ctx context.Context, run workflow.RunID, key string) ([]byte, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	in, err := b.store.Input(ctx, run, key)
+	return clone(in), err
 }
 
 // View implements backend.Viewer.
-func (b *Backend) View(ctx context.Context, run workflow.RunID) (v journal.View, err error) {
-	err = b.locked(func() error { v, err = b.store.View(ctx, run); v = clone(v); return err })
-	return v, err
+func (b *Backend) View(ctx context.Context, run workflow.RunID) (journal.View, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	v, err := b.store.View(ctx, run)
+	return clone(v), err
 }
 
 // Has implements backend.Abilities: every optional ability this package has,

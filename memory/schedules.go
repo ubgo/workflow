@@ -1,9 +1,10 @@
 package memory
 
 import (
+	"cmp"
 	"context"
 	"fmt"
-	"sort"
+	"slices"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -44,13 +45,13 @@ func (b *Backend) PutSchedule(_ context.Context, row backend.ScheduleRow, byOper
 
 // DeleteSchedule implements backend.Scheduler.
 func (b *Backend) DeleteSchedule(_ context.Context, flow, name string) error {
-	return b.locked(func() error {
-		if b.sched[schedKey(flow, name)] == nil {
-			return fmt.Errorf("%w: schedule %s of flow %s", journal.ErrNotFound, name, flow)
-		}
-		delete(b.sched, schedKey(flow, name))
-		return nil
-	})
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.sched[schedKey(flow, name)] == nil {
+		return fmt.Errorf("%w: schedule %s of flow %s", journal.ErrNotFound, name, flow)
+	}
+	delete(b.sched, schedKey(flow, name))
+	return nil
 }
 
 // ListSchedules implements backend.Scheduler.
@@ -67,8 +68,8 @@ func (b *Backend) schedules(keep func(*backend.ScheduleRow) bool, n int) []backe
 			out = append(out, clone(*r))
 		}
 	}
-	sort.Slice(out, func(i, j int) bool {
-		return schedKey(out[i].Def.Flow, out[i].Def.Name) < schedKey(out[j].Def.Flow, out[j].Def.Name)
+	slices.SortFunc(out, func(x, y backend.ScheduleRow) int {
+		return cmp.Or(cmp.Compare(x.Def.Flow, y.Def.Flow), cmp.Compare(x.Def.Name, y.Def.Name))
 	})
 	if n >= 0 && len(out) > n {
 		out = out[:n]
@@ -101,12 +102,12 @@ func (b *Backend) Advance(_ context.Context, flow, name string, prev, next, tick
 
 // SetSchedulePaused implements backend.Scheduler.
 func (b *Backend) SetSchedulePaused(_ context.Context, flow, name string, paused bool) error {
-	return b.locked(func() error {
-		r := b.sched[schedKey(flow, name)]
-		if r == nil {
-			return fmt.Errorf("%w: schedule %s of flow %s", journal.ErrNotFound, name, flow)
-		}
-		r.Paused = paused
-		return nil
-	})
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	r := b.sched[schedKey(flow, name)]
+	if r == nil {
+		return fmt.Errorf("%w: schedule %s of flow %s", journal.ErrNotFound, name, flow)
+	}
+	r.Paused = paused
+	return nil
 }

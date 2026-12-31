@@ -25,10 +25,10 @@ func (b *Backend) SetLimit(_ context.Context, key string, l backend.Limit) error
 	if !l.Valid() {
 		return fmt.Errorf("%w: limit %q: not a valid Limit", journal.ErrMisuse, key)
 	}
-	return b.locked(func() error {
-		b.limits[key] = &limitRow{max: l, set: true}
-		return nil
-	})
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.limits[key] = &limitRow{max: l, set: true}
+	return nil
 }
 
 // capFor writes a key's cap before room is checked: the MaxOf answer, else
@@ -134,13 +134,13 @@ func (b *Backend) holders(key string) int {
 func (b *Backend) Holding(_ context.Context, key string) (int, backend.Limit, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	n, l := b.holdingLocked(key)
+	n, l := b.holding(key)
 	return n, l, nil
 }
 
-// holdingLocked counts a key's queued, running and holding runs and reads
-// its stored cap, the zero Limit when none is stored; b.mu is held.
-func (b *Backend) holdingLocked(key string) (int, backend.Limit) {
+// holding counts a key's queued, running and holding runs and reads
+// its stored cap, the zero Limit when none is stored.
+func (b *Backend) holding(key string) (int, backend.Limit) {
 	n := 0
 	for id, m := range b.meta {
 		st := b.runs[id]
@@ -183,13 +183,14 @@ func (b *Backend) Holders(_ context.Context, key string, n int) ([]backend.RunRo
 // skipWhenFull refuses a new run, in Create's write, when a SkipWhenFull
 // key it names is full: its queued, running and holding runs fill the
 // stored cap, else the LimitBy maximum. Starts racing for one free slot
-// make one run.
+// make one run. Its error is the one of this package the journal has no name
+// for: every other comes from journal.
 func (b *Backend) skipWhenFull(keys []journal.LimitKey) error {
 	for _, k := range keys {
 		if !k.SkipWhenFull {
 			continue
 		}
-		n, l := b.holdingLocked(k.Key)
+		n, l := b.holding(k.Key)
 		if !l.Valid() {
 			l = backend.MaxRuns(k.Max)
 		}

@@ -1,9 +1,9 @@
 package memory
 
 import (
+	"cmp"
 	"context"
 	"slices"
-	"sort"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
@@ -84,14 +84,14 @@ func (b *Backend) CancelMatching(ctx context.Context, q backend.RunQuery) (int, 
 
 // SetPaused implements backend.Pauser.
 func (b *Backend) SetPaused(_ context.Context, t backend.PauseTarget, paused bool) error {
-	return b.locked(func() error {
-		if paused {
-			b.paused[t] = true
-		} else {
-			delete(b.paused, t)
-		}
-		return nil
-	})
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if paused {
+		b.paused[t] = true
+	} else {
+		delete(b.paused, t)
+	}
+	return nil
 }
 
 // Paused implements backend.Pauser.
@@ -102,6 +102,8 @@ func (b *Backend) Paused(context.Context) ([]backend.PauseTarget, error) {
 	for t := range b.paused {
 		out = append(out, t)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Flow+"\x00"+out[i].Queue < out[j].Flow+"\x00"+out[j].Queue })
+	slices.SortFunc(out, func(x, y backend.PauseTarget) int {
+		return cmp.Or(cmp.Compare(x.Flow, y.Flow), cmp.Compare(x.Queue, y.Queue))
+	})
 	return out, nil
 }

@@ -17,20 +17,21 @@ func (b *Backend) Inline() journal.InlineStore { return inlineStore{b} }
 type inlineStore struct{ *Backend }
 
 // Begin implements journal.RunLock.
-func (s inlineStore) Begin(ctx context.Context, req journal.BeginRequest) (bg journal.Begun, err error) {
-	err = s.locked(func() error {
-		if bg, err = s.store.Begin(ctx, clone(req)); err == nil && req.Operator {
-			s.meta[req.Run].leaseEnd = s.clock.Now().Add(operatorLease)
-		}
-		bg = clone(bg)
-		return err
-	})
-	return bg, err
+func (s inlineStore) Begin(ctx context.Context, req journal.BeginRequest) (journal.Begun, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	bg, err := s.store.Begin(ctx, clone(req))
+	if err == nil && req.Operator {
+		s.meta[req.Run].leaseEnd = s.clock.Now().Add(operatorLease)
+	}
+	return clone(bg), err
 }
 
 // Settle implements journal.RunLock.
-func (s inlineStore) Settle(ctx context.Context, lease journal.Lease, set journal.Settlement) (cs []journal.Change, err error) {
-	err = s.locked(func() error { cs, err = s.store.Settle(ctx, lease, clone(set)); return err })
+func (s inlineStore) Settle(ctx context.Context, lease journal.Lease, set journal.Settlement) ([]journal.Change, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cs, err := s.store.Settle(ctx, lease, clone(set))
 	return clone(cs), err
 }
 
