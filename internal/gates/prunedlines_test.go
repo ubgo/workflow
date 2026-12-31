@@ -133,6 +133,7 @@ var standReaders = map[string]string{
 	"journal/stands.go own":                 "passes over calls of children: the walk looks into them",
 	"undo/givenback.go noteGivenBackByName": "bodies and Runs alone",
 	"undo/compensations.go namesOfStanding": "bodies and Runs alone",
+	"undo/plan.go records":                  "asked about a Do alone: planChildren looks into the children",
 }
 
 // TestEveryReaderOfWhatStandsKnowsAnEmptiedChild: a new reader needs a look at it, and a
