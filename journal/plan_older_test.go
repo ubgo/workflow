@@ -406,6 +406,23 @@ func TestNextKeyNamesTheAttemptThatDidIt(t *testing.T) {
 	}
 }
 
+// Attempt 1 made charge#1, and attempt 2 asked for the same at another place, charge#0, and
+// got no answer. NextKey names charge#0, which the newest attempt made, so no note on an
+// earlier call tells that the charge is known done.
+func TestNextKeyOfAChargeThatMovedNamesTheDoneOne(t *testing.T) {
+	same := request("i/charge~hB#0")
+	v := view(rec(3, "charge#0", StatusFailed, keyed, same, attempt(2)))
+	v.Attempt, v.Past = 2, []Stretch{older(1, rec(1, "charge#0", StatusDone, keyed), rec(2, "charge#1", StatusDone, keyed, same))}
+	p, err := PlanReset(v, ResetRequest{From: "charge#0", NextKey: []string{"charge#0"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "charge#1 of attempt 1 is done and stands: made again, it goes out under another key"
+	if strings.Count(strings.Join(p.Notes, "\n"), want) != 1 {
+		t.Errorf("notes %q, want once %q", p.Notes, want)
+	}
+}
+
 // A charge that is known done is told so, also when the newest try under its key got no
 // answer, or was sent under another key.
 func TestAReplacedChildsKnownChargeIsToldAsDone(t *testing.T) {

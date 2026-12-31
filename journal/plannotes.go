@@ -180,8 +180,7 @@ func (p *planner) notesOnDone() (notes []string) {
 		case s.Reached && !p.next[request]:
 			continue
 		}
-		_, current := p.call(r.Key)
-		if told[id] = true; p.next[request] && !current && !s.Body() && s.sent == newest[request] {
+		if told[id] = true; p.tellsEarlier(request) && s.sent == newest[request] {
 			continue
 		}
 		n := v.Declines[request]
@@ -198,6 +197,14 @@ func (p *planner) notesOnDone() (notes []string) {
 		notes = append(notes, fmt.Sprintf("%s of attempt %d is done and stands: %s", cmp.Or(r.Key, "the body"), s.Attempt, how))
 	}
 	return notes
+}
+
+// tellsEarlier reports whether notesOnEarlier have a line for the request.
+func (p *planner) tellsEarlier(request string) bool {
+	return slices.ContainsFunc(p.req.NextKey, func(k string) bool {
+		_, current := p.call(k)
+		return !current && p.named[k].Kind == KindDo && p.named[k].Request == request
+	})
 }
 
 // notesOnEarlier say of each Do that NextKey names and the current attempt has
