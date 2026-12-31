@@ -164,7 +164,7 @@ func v02Insert(ctx context.Context, p params, pgs *pgServer) (res result, err er
 	if err != nil {
 		return res, err
 	}
-	defer func() { err = errors.Join(err, closeIf(ctx, d)) }()
+	defer closeAfter(ctx, d, &err)
 	c, err := d.client(v02Pool, false, sqlstore.WithEnqueueOnly())
 	if err != nil {
 		return res, err
@@ -180,7 +180,7 @@ func v02E2E(ctx context.Context, p params, pgs *pgServer) (res result, err error
 	if err != nil {
 		return res, err
 	}
-	defer func() { err = errors.Join(err, closeIf(ctx, d)) }()
+	defer closeAfter(ctx, d, &err)
 	rec := newRecorder(p.jobs)
 	c, err := d.client(v02Pool, false, sqlstore.WithWorkers(p.conc))
 	if err != nil {
@@ -197,7 +197,7 @@ func v02Limits(ctx context.Context, p params, pgs *pgServer) (res result, err er
 	if err != nil {
 		return res, err
 	}
-	defer func() { err = errors.Join(err, closeIf(ctx, d)) }()
+	defer closeAfter(ctx, d, &err)
 	rec := newRecorder(p.runs)
 	job := newCapped(p, rec)
 	wf := v02Job("bench-capped", job.run)
@@ -222,7 +222,7 @@ func v02Wake(ctx context.Context, p params, pgs *pgServer) (res result, err erro
 	if err != nil {
 		return res, err
 	}
-	defer func() { err = errors.Join(err, closeIf(ctx, d)) }()
+	defer closeAfter(ctx, d, &err)
 	seen := newWakes(p.parked)
 	wf := workflow.Workflow{Name: "bench-wake", Steps: []workflow.Step{
 		{Name: "wait", Wait: &workflow.WaitSpec{Event: v02Event, OwnRun: true}},

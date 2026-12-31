@@ -36,10 +36,10 @@ func (w *wakes) observe(o journal.Observed) {
 // one clock of the machine.
 func scenarioWake(ctx context.Context, p params, pgs *pgServer) (res result, err error) {
 	w, err := openStore(ctx, p.system, pgs, storeOpts{sqliteDir: p.sqliteDir, quiet: p.wake == wakePoll, notify: p.wake == wakeNotify})
-	defer func() { err = errors.Join(err, closeIf(ctx, w)) }()
 	if err != nil {
 		return res, err
 	}
+	defer closeAfter(ctx, w, &err)
 	seen := newWakes(p.parked)
 	fl := workflow.Define(flowWake, func(ctx workflow.Ctx, _ msg) (int, error) {
 		sent, err := workflow.Wait(ctx, "w", wakeSignal)

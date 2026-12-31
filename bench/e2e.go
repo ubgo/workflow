@@ -17,8 +17,8 @@ func (p params) dbCPU(ctx context.Context, pgs *pgServer) (time.Duration, error)
 }
 
 // measureE2E is the warm-up, the timed jobs and the pickup probes of a
-// system whose worker runs; check reads the backlog left.
-func (p params) measureE2E(ctx context.Context, pgs *pgServer, enqueue enqueueFunc, rec *recorder, seeded time.Duration, check func() (string, error)) (res result, err error) {
+// system whose worker runs; left reads the backlog that is left.
+func (p params) measureE2E(ctx context.Context, pgs *pgServer, enqueue enqueueFunc, rec *recorder, seeded time.Duration, left func() (string, error)) (res result, err error) {
 	l := p.load(enqueue, rec)
 	if err := l.warmup(ctx); err != nil {
 		return res, err
@@ -36,7 +36,7 @@ func (p params) measureE2E(ctx context.Context, pgs *pgServer, enqueue enqueueFu
 	if err != nil {
 		return res, fmt.Errorf("latency: %w", err)
 	}
-	left, cerr := check()
+	backlog, leftErr := left()
 	if n := rec.bad.Load(); n > 0 {
 		return res, fmt.Errorf("%d jobs had an unknown phase", n)
 	}
@@ -46,5 +46,5 @@ func (p params) measureE2E(ctx context.Context, pgs *pgServer, enqueue enqueueFu
 		busy = num(dbCPU.Seconds()/tp.Took.Seconds(), 2, "")
 	}
 	return one(count(p.backlog), count(p.jobs), count(p.producers), count(p.conc), num(tp.EnqueuePerS, 0, ""), num(tp.E2EPerS, 0, ""),
-		dur(lat.P50), dur(lat.P95), dur(lat.P99), dur(lat.Max), perJob, busy, num(float64(tp.Dups), 0, ""), txt(left), secs(seeded), loads(l0)), cerr
+		dur(lat.P50), dur(lat.P95), dur(lat.P99), dur(lat.Max), perJob, busy, num(float64(tp.Dups), 0, ""), txt(backlog), secs(seeded), loads(l0)), leftErr
 }

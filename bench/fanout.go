@@ -36,10 +36,10 @@ type children struct {
 // and the parent took at most p.maxPasses passes.
 func scenarioFanout(ctx context.Context, p params, pgs *pgServer) (res result, err error) {
 	w, err := openStore(ctx, p.system, pgs, storeOpts{sqliteDir: p.sqliteDir, pool: p.pool, notify: p.system == "postgres"})
-	defer func() { err = errors.Join(err, closeIf(ctx, w)) }()
 	if err != nil {
 		return res, err
 	}
+	defer closeAfter(ctx, w, &err)
 	slots := p.conc
 	if p.together { // every child holds a slot until the last one runs
 		slots = p.items/p.workers + 100
@@ -103,10 +103,10 @@ func scenarioFanout(ctx context.Context, p params, pgs *pgServer) (res result, e
 			}
 		})}
 	f, err := w.startFleet(ctx, p.workers, slots, opts, parent, child)
-	defer func() { err = errors.Join(err, f.stop()) }()
 	if err != nil {
 		return res, err
 	}
+	defer func() { err = errors.Join(err, f.stop()) }()
 	l0 := loadAverage()
 	ctx, cancel := context.WithTimeout(ctx, p.timeout)
 	defer cancel()

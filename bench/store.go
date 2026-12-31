@@ -53,6 +53,8 @@ type storeOpts struct {
 	quiet, notify bool
 }
 
+// openStore makes a database and a store on it. What it made is gone when it
+// fails.
 func openStore(ctx context.Context, engineName string, pgs *pgServer, opts storeOpts) (*wfStore, error) {
 	w := &wfStore{engine: engineName, pg: pgs, opts: opts}
 	var err error
@@ -68,10 +70,14 @@ func openStore(ctx context.Context, engineName string, pgs *pgServer, opts store
 	default:
 		return nil, fmt.Errorf("unknown engine %q", engineName)
 	}
-	if w.store, err = w.connect(); err != nil {
-		return w, err
+	if w.store, err = w.connect(); err == nil {
+		err = w.store.Migrate(ctx)
 	}
-	return w, w.store.Migrate(ctx)
+	if err != nil {
+		closeAfter(ctx, w, &err)
+		return nil, err
+	}
+	return w, nil
 }
 
 // connect opens a store on the database with a pool of its own, as another

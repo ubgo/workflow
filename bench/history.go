@@ -121,10 +121,10 @@ func passWait(mark, k int) string { return "at-" + strconv.Itoa(mark) + "-" + st
 // operator's lease: a pass reads and replays them like any other.
 func scenarioHistory(ctx context.Context, p params, pgs *pgServer) (res result, err error) {
 	w, err := p.open(ctx, pgs)
-	defer func() { err = errors.Join(err, closeIf(ctx, w)) }()
 	if err != nil {
 		return res, err
 	}
+	defer closeAfter(ctx, w, &err)
 	l := &longRun{ends: make(chan passEnd, 16)}
 	fl := longFlow(l, p)
 	b := &timed{Backend: w.store.Backend()}

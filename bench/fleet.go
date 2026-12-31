@@ -43,6 +43,8 @@ type fleet struct {
 	workers []*worker
 }
 
+// startFleet starts n workers of slots slots each. Those it started have
+// stopped when it fails.
 func (w *wfStore) startFleet(ctx context.Context, n, slots int, opts []engine.Option, flows ...workflow.Definition) (*fleet, error) {
 	f := &fleet{}
 	for i := range n {
@@ -50,7 +52,7 @@ func (w *wfStore) startFleet(ctx context.Context, n, slots int, opts []engine.Op
 		if i > 0 {
 			var err error
 			if s, err = w.connect(); err != nil {
-				return f, err
+				return nil, errors.Join(err, f.stop())
 			}
 			w.more = append(w.more, s)
 		}
@@ -58,9 +60,11 @@ func (w *wfStore) startFleet(ctx context.Context, n, slots int, opts []engine.Op
 		eng := newEngine(b, append([]engine.Option{engine.Node("bench" + strconv.Itoa(i))}, opts...)...)
 		wk, err := startWorker(ctx, eng, slots, flows...)
 		if err != nil {
-			return f, err
+			return nil, errors.Join(err, f.stop())
 		}
-		f.engs, f.backs, f.workers = append(f.engs, eng), append(f.backs, b), append(f.workers, wk)
+		f.engs = append(f.engs, eng)
+		f.backs = append(f.backs, b)
+		f.workers = append(f.workers, wk)
 	}
 	return f, nil
 }

@@ -16,10 +16,10 @@ import (
 // (the count lowered).
 func scenarioAdmission(ctx context.Context, p params, pgs *pgServer) (res result, err error) {
 	w, err := p.open(ctx, pgs)
-	defer func() { err = errors.Join(err, closeIf(ctx, w)) }()
 	if err != nil {
 		return res, err
 	}
+	defer closeAfter(ctx, w, &err)
 	rec := newRecorder(p.jobs)
 	var entered atomic.Int64
 	hold := holdFlow(func() { entered.Add(1) })

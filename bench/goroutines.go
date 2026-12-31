@@ -86,12 +86,11 @@ func (p params) callCPU(ctx context.Context, pgs *pgServer, frames int, check bo
 	if p.system == "memory" {
 		be = memory.New()
 	} else {
-		var w *wfStore
-		w, err = p.open(ctx, pgs)
-		defer func() { err = errors.Join(err, closeIf(ctx, w)) }()
-		if err != nil {
-			return 0, 0, err
+		w, openErr := p.open(ctx, pgs) // not err: the one that is returned takes the error of the close
+		if openErr != nil {
+			return 0, 0, openErr
 		}
+		defer closeAfter(ctx, w, &err)
 		tb = &timed{Backend: w.store.Backend()}
 		be = tb
 	}

@@ -12,10 +12,10 @@ import (
 // scenarioCalls: p.runs runs of a flow of p.calls saved calls.
 func scenarioCalls(ctx context.Context, p params, pgs *pgServer) (res result, err error) {
 	w, err := p.open(ctx, pgs)
-	defer func() { err = errors.Join(err, closeIf(ctx, w)) }()
 	if err != nil {
 		return res, err
 	}
+	defer closeAfter(ctx, w, &err)
 	rec := newRecorder(p.runs)
 	fl := callsFlow(rec, p.calls)
 	eng := w.newEngine()

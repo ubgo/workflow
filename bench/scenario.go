@@ -1,6 +1,9 @@
 package main
 
-import "context"
+import (
+	"context"
+	"errors"
+)
 
 // This file is what the scenarios of both programs share: the benchmark of
 // this tree, and with the build tag v02 the one of the last v0.2 release
@@ -8,13 +11,10 @@ import "context"
 
 type closer interface{ close(context.Context) error }
 
-// closeIf closes c when it was opened far enough to need it.
-func closeIf[C closer](ctx context.Context, c C) error {
-	var zero C
-	if any(c) == any(zero) {
-		return nil
-	}
-	return c.close(context.WithoutCancel(ctx))
+// closeAfter closes what a run opened and adds the error to the run's own.
+// It is for defer, and closes after a cancel too, so nothing stays behind.
+func closeAfter(ctx context.Context, c closer, err *error) {
+	*err = errors.Join(*err, c.close(context.WithoutCancel(ctx)))
 }
 
 // scenario is one benchmark: the columns of its table and the function that

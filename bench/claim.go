@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -17,10 +16,10 @@ import (
 // ready rows in the table, timed claim by claim on the backend directly.
 func scenarioClaim(ctx context.Context, p params, pgs *pgServer) (res result, err error) {
 	w, err := p.open(ctx, pgs)
-	defer func() { err = errors.Join(err, closeIf(ctx, w)) }()
 	if err != nil {
 		return res, err
 	}
+	defer closeAfter(ctx, w, &err)
 	rec := newRecorder(0)
 	fl := jobFlow(flowJob, rec)
 	const warmClaims = 5

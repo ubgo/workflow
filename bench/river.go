@@ -29,32 +29,43 @@ type riverSys struct {
 // Postgres pool gets.
 const riverPool = 16
 
+// openRiver makes a database with River's tables. What it made is gone when
+// it fails.
 func openRiver(ctx context.Context, pgs *pgServer) (*riverSys, error) {
 	r := &riverSys{pg: pgs}
 	var err error
 	if r.dbName, err = pgs.create(ctx, "river"); err != nil {
 		return nil, err
 	}
-	dsn, err := pgs.dsn(r.dbName)
+	if err = r.migrate(ctx); err != nil {
+		closeAfter(ctx, r, &err)
+		return nil, err
+	}
+	return r, nil
+}
+
+// migrate opens the pool and makes River's tables.
+func (r *riverSys) migrate(ctx context.Context) error {
+	dsn, err := r.pg.dsn(r.dbName)
 	if err != nil {
-		return r, err
+		return err
 	}
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
-		return r, errors.New("the Postgres DSN does not parse")
+		return errors.New("the Postgres DSN does not parse")
 	}
 	cfg.MaxConns = riverPool
 	if r.pool, err = pgxpool.NewWithConfig(ctx, cfg); err != nil {
-		return r, errors.New("open the River pool failed")
+		return errors.New("open the River pool failed")
 	}
 	m, err := rivermigrate.New(riverpgxv5.New(r.pool), &rivermigrate.Config{Logger: quiet()})
 	if err != nil {
-		return r, err
+		return err
 	}
 	if _, err := m.Migrate(ctx, rivermigrate.DirectionUp, nil); err != nil {
-		return r, fmt.Errorf("river migrate: %w", err)
+		return fmt.Errorf("river migrate: %w", err)
 	}
-	return r, nil
+	return nil
 }
 
 func quiet() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
