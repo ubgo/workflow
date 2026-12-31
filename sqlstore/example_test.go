@@ -7,6 +7,8 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"syscall"
+	"time"
 
 	"github.com/ubgo/sqlb/contrib/migrate"
 	"github.com/ubgo/sqlb/pg"
@@ -16,8 +18,9 @@ import (
 	"github.com/ubgo/workflow/sqlstore"
 )
 
-// A worker whose runs are kept in Postgres. For SQLite the driver, the data
-// source name and the dialect are other ones, and nothing else.
+// A worker whose runs are kept in Postgres, and that finishes the runs under way
+// before the program ends. For SQLite the driver, the data source name and the
+// dialect are other ones, and nothing else.
 func Example() {
 	// This module has no database driver, so it is compiled and not run. The
 	// app imports one: _ "github.com/jackc/pgx/v5/stdlib"
@@ -33,7 +36,7 @@ func Example() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := store.Migrate(ctx); err != nil { // or once per deploy, before the workers start
 		log.Fatal(err)
@@ -50,7 +53,20 @@ func Example() {
 	if _, err := greet.Start(ctx, eng, "alice"); err != nil {
 		log.Fatal(err)
 	}
-	log.Print(worker.Start(ctx)) // until the program is interrupted
+
+	// Start does not get ctx: its end would cut the calls that are running.
+	ended := make(chan error, 1)
+	go func() { ended <- worker.Start(context.Background()) }()
+	select {
+	case err := <-ended: // it could not start
+		log.Fatal(err)
+	case <-ctx.Done(): // the program is told to stop
+	}
+	limit, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := errors.Join(worker.Drain(limit), <-ended); err != nil {
+		log.Print(err) // a call was still running after 20 seconds: another worker goes on with its run
+	}
 }
 
 // A run is started in the transaction that saves the order, so there is never

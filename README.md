@@ -84,6 +84,26 @@ func shop(ctx context.Context, w io.Writer, be backend.Backend) error {
 }
 ```
 
+This one stops when its order is done. A worker that stays must not get the ctx that an interrupt ends, since that cuts the calls that are running. It is told to finish them, with a limit:
+
+<!-- snippet: examples/workers/main.go#serve -->
+```go
+func serve(ctx context.Context, worker *engine.Worker) error {
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	ended := make(chan error, 1)
+	go func() { ended <- worker.Start(context.WithoutCancel(ctx)) }()
+	select {
+	case err := <-ended: // it could not start
+		return err
+	case <-ctx.Done():
+	}
+	limit, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+	defer cancel()
+	return errors.Join(worker.Drain(limit), <-ended)
+}
+```
+
 `backend` is `memory.New()` in a test and `store.Backend()` on a database. The whole program is [examples/workers](examples/workers/main.go), and [Workers and storage](docs/start/workers.md) explains it.
 
 ## Install
