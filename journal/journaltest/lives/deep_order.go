@@ -17,7 +17,8 @@ import (
 )
 
 // deepLife is a random life of an order over three levels: the payment child has a
-// saga of its own, may continue as new and may spawn; the operator may keep done
+// saga of its own, may continue as new and may spawn; a child that gives money
+// back may do so in the body of a second generation; the operator may keep done
 // children and change the cart. Where the order goes no further he knows only what
 // the refusal lists: he gives back what stands by it, and makes a new order, which
 // charges the same labels again.
@@ -39,7 +40,7 @@ type deepLife struct {
 	try   int
 	asked error            // what the order stopped with, when the write asked
 	about []workflow.RunID // the runs the question in hand names
-	conf  struct{ months, saga, void, shape, inSaga, job int }
+	conf  struct{ months, saga, void, shape, inSaga, job, late int }
 }
 
 type deepSend struct {
@@ -47,6 +48,7 @@ type deepSend struct {
 	run, leaf    workflow.RunID
 	try, leafTry int
 	acted, back  bool
+	by           map[string]string // each compensation that gave it back: the key it did so under
 }
 
 func (g *deepLife) l(s string, a ...any) { g.log = append(g.log, fmt.Sprintf(s, a...)) }
@@ -59,7 +61,7 @@ func (g *deepLife) fault(kind, s string, a ...any) {
 }
 
 func (g *deepLife) card(key, label string, leaf workflow.RunID, leafTry int) (string, error) {
-	s := &deepSend{key: key, label: label, run: g.run, try: g.try, leaf: leaf, leafTry: leafTry}
+	s := &deepSend{key: key, label: label, run: g.run, try: g.try, leaf: leaf, leafTry: leafTry, by: map[string]string{}}
 	if a, ok := g.nets[key]; ok {
 		g.paid = append(g.paid, s)
 		g.l("  card %s: stored %s", label, a)
@@ -128,9 +130,10 @@ func (g *deepLife) refund(key, by string, kid workflow.RunID) error {
 		return errLost
 	}
 	for _, s := range of {
-		if !s.back {
-			s.back = true
+		if was := s.by[by]; was != "" && was != key {
+			g.fault("refunded twice", "%s gives %s back under %s, and did under %s", by, s.label, key, was)
 		}
+		s.back, s.by[by] = true, key
 	}
 	g.nets[key] = "ok"
 	if x == 2 {
@@ -150,6 +153,35 @@ func (g *deepLife) chance(ctx workflow.Ctx, id string, n int) error {
 		return "", nil
 	}, workflow.ReadOnly())
 	return err
+}
+
+// late is a flow that reads something, which may answer otherwise the next time,
+// continues as new with it, and does its work in the body of that generation: the
+// key of the work goes with what was read.
+func (g *deepLife) late(name string, work func(ctx workflow.Ctx, in string) (string, error)) workflow.Flow[string, string] {
+	var self workflow.Flow[string, string]
+	self = workflow.Define(name, func(ctx workflow.Ctx, in string) (string, error) {
+		if workflow.Info(ctx).Generation > 1 {
+			return work(ctx, in)
+		}
+		read, err := workflow.Run(ctx, "read", func(context.Context) (string, error) { return strconv.Itoa(g.r.Intn(4)), nil }, workflow.ReadOnly())
+		if err != nil {
+			return "", err
+		}
+		return "", self.ContinueAsNew(ctx, in+"/"+read)
+	})
+	return self
+}
+
+// lateRefund is a compensating child that gives back late what kid charged.
+func (g *deepLife) lateRefund(by string, kid func() workflow.RunID) workflow.Flow[string, string] {
+	return g.late(by+"late", func(ctx workflow.Ctx, _ string) (string, error) {
+		err := g.refund(callKey(ctx), by, kid())
+		if errors.Is(err, errLost) {
+			g.n["~a late refund got no answer"]++
+		}
+		return "", err
+	})
 }
 
 func (g *deepLife) payNow() (workflow.RunID, int) {
@@ -252,6 +284,9 @@ func (g *deepLife) flow() workflow.Flow[string, string] {
 	backFlow := workflow.Define("backflow", func(ctx workflow.Ctx, in string) (string, error) {
 		return workflow.Do(ctx, "back", back(backOf), in)
 	})
+	if g.conf.late == 1 {
+		backFlow = g.lateRefund("back", func() workflow.RunID { return backOf })
+	}
 	var self workflow.Flow[string, string]
 	pay := workflow.Define("pay", func(ctx workflow.Ctx, v string) (string, error) {
 		run := workflow.Info(ctx).Ref.ID
@@ -322,6 +357,9 @@ func (g *deepLife) flow() workflow.Flow[string, string] {
 			return "", g.refund(callKey(c), "void", func() workflow.RunID { r, _ := g.payNow(); return r }())
 		}}, in)
 	})
+	if g.conf.late == 1 {
+		voidFlow = g.lateRefund("void", func() workflow.RunID { r, _ := g.payNow(); return r })
+	}
 	return workflow.Define("order", func(ctx workflow.Ctx, v string) (string, error) {
 		cart, err := workflow.Run(ctx, "cart", func(context.Context) (string, error) {
 			if g.r.Intn(4) == 0 {
@@ -556,6 +594,7 @@ func (g *deepLife) otherCart() bool {
 func (g *deepLife) live() {
 	g.conf.months, g.conf.saga, g.conf.void = 1+g.r.Intn(3), g.r.Intn(3), g.r.Intn(5)
 	g.conf.shape, g.conf.inSaga, g.conf.job = g.r.Intn(4), g.r.Intn(2), g.r.Intn(3)
+	g.conf.late = g.r.Intn(2)
 	fl := g.flow()
 	for range 10 {
 		_, err := workflow.RunInline(bg, fl, "x", workflow.Store(g.st), workflow.RunIDOf(g.order))

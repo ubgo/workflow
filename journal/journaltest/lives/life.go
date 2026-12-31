@@ -61,7 +61,7 @@ func DeepOrder(t testing.TB, st journal.InlineStore, run workflow.RunID, seed in
 // have come to: without it, nothing was proven about that story.
 var (
 	OrderStories     = []string{"reset from the refund", "new order", "two resets in a row"}
-	DeepOrderStories = []string{"~new order", "~by its way on"}
+	DeepOrderStories = []string{"~new order", "~by its way on", "~a late refund got no answer"}
 )
 
 // Tally adds up many lives. Its zero value is ready to use.
