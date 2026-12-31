@@ -93,7 +93,8 @@ func (e *Engine) Resume(ctx context.Context, ref workflow.RunRef) error {
 // The failure of a Spawn's child is no failed call of its parent. Anchor is then "", or
 // an earlier call that failed, and neither is the place to begin. Reset the parent from
 // the key of the Spawn ("month#0"), with KeepDone: the children that are done stay, and
-// the others start again.
+// the others start again. To find that key, ask Get for each run in the Children of the
+// View: it is the Record of the one that failed.
 //
 // A reset stays inside the current generation. What those before a ContinueAsNew did
 // is not done again, also not from FromStart.

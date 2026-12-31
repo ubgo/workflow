@@ -52,7 +52,10 @@
 //     whether it happened, or its history is no longer kept. Nothing was undone.
 //     The error is a [NotCoveredError], and its Keys are the names of those calls.
 //     Pass the action, or deal with the call by hand and name it with [Skip].
-//     "~body" is work that a flow did outside any saved call.
+//     "~body" is work that a flow did outside any saved call. A flow that lives longer
+//     than the engine.Retention cannot be undone whole, since its oldest generations are
+//     gone ("g1"). If you must be able to give all of it back, keep a list of your own of
+//     what it charged.
 //   - workflow.ErrMisuse: the run has not stopped, it was a dry run, two actions
 //     have one name, a name in [Skip] is none that the run has, or a run moved while
 //     it was undone. It is also the answer for a run that a compensation made, or that

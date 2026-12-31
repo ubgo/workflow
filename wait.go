@@ -439,7 +439,8 @@ func Send[T any](ctx context.Context, h Host, to RunRef, s Signal[T], v T, opts 
 //
 // To wait until a date, read the time in a Run with ReadOnly just before, and sleep
 // for the difference. Read it again before the next wait: slow work in between, or
-// a time with no worker, would make that one late.
+// a time with no worker, would make that one late. The example of [Timeout] has a helper
+// for a date that fits Sleep, Timeout and OnTimeout.
 func Sleep(ctx Ctx, id string, d time.Duration) error {
 	m, err := resolveCall(ctx, call{id: id, kind: journal.KindSleep})
 	if err != nil {

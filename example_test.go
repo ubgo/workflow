@@ -195,6 +195,44 @@ func ExampleFlow_ContinueAsNew() {
 	// Output: 3 rentals, sold in generation 2 <nil>
 }
 
+// till is how long it is until end, for Sleep, Timeout and OnTimeout alike. It is never 0,
+// which means "for ever" in a Timeout: when the date is over it is below 0, and each of the
+// three then goes on at once. The id is another one at each use.
+func till(ctx workflow.Ctx, id string, now func() time.Time, end time.Time) (time.Duration, error) {
+	at, err := workflow.Run(ctx, id, func(context.Context) (time.Time, error) { return now(), nil }, workflow.ReadOnly())
+	if d := end.Sub(at); d != 0 {
+		return d, err
+	}
+	return -1, err
+}
+
+// An offer ends on a date. The flow reads the time in a saved call and waits for the rest.
+func ExampleTimeout_untilADate() {
+	clk := clock.NewFake(time.Date(2030, 1, 1, 9, 0, 0, 0, time.UTC))
+	accepted := workflow.NewSignal[string]("accepted")
+	offer := workflow.Define("offer", func(ctx workflow.Ctx, end time.Time) (string, error) {
+		for round := range 2 { // the second time the date is over
+			d, err := till(ctx, fmt.Sprint("now-", round), clk.Now, end)
+			if err != nil {
+				return "", err
+			}
+			_, err = workflow.Wait(ctx, "answer", accepted, workflow.Timeout(d))
+			if !errors.Is(err, workflow.ErrTimeout) {
+				return "accepted", err
+			}
+		}
+		return "the offer is over", nil
+	}, workflow.Accepts(accepted))
+
+	end := time.Date(2030, 1, 4, 0, 0, 0, 0, time.UTC)
+	result, err := workflow.RunInline(context.Background(), offer, end, workflow.Clock(clk))
+	fmt.Println(result, err)
+	fmt.Println(clk.Now().Format(time.DateTime))
+	// Output:
+	// the offer is over <nil>
+	// 2030-01-04 00:00:00
+}
+
 // A call that fails is tried again, each time after a longer pause. The fake
 // clock jumps over the pauses, so a test does not wait for them.
 func ExampleRetry() {

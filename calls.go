@@ -45,6 +45,11 @@ type DryRunner[In, Out any] interface {
 // not answer for an earlier one that got no answer: the row may be there, so the call
 // may have happened, and IsPermanent is false.
 //
+// A key counts at one provider only. When the app can change its provider, choose it in a
+// Run with ReadOnly before the Do, and put its name in the input. Then a retry goes where
+// the first try went. An action that reads the setting itself may charge at one provider,
+// lose the answer, and charge again at the other.
+//
 // A new release may take the promise back. A call that waits for its next try then counts
 // as one that sends no key, and each of its tries that got no answer as one that may have
 // acted. A promise that is new counts from the next call on.
@@ -127,7 +132,8 @@ type TimeoutOption struct{ d time.Duration }
 // time.Until, give -1 when it is exactly 0. Below 0 the time is already over, as
 // for a deadline that passed before a late run reached the call: that fails at
 // once with ErrTimeout, with no retry, and nothing is called or started. A Wait then
-// takes a signal that is there already, and fails only without one.
+// takes a signal that is there already, and fails only without one. The example waits
+// until a date.
 //
 // On Do and Run it bounds each try: at d the try fails with ErrTimeout even when the
 // action ignores its context, and then a retry may run beside it. A result that
@@ -257,8 +263,9 @@ func copyInput[In any](id string, canon []byte, live In, probe *seal.Probe) (In,
 // and the place for the time, a random number or a database read. Once the result is
 // saved, a later pass gets it and does not run fn. A try that a crash cut off is made
 // again, and so is a call that a reset goes back over, so fn may run more than once. It
-// has no input to compare, so its id is unique in a generation. An effect that must not
-// happen twice belongs in a Do.
+// has no input to compare, so give each Run of a generation an id of its own: in a loop
+// over things the name of the thing, in one that only counts the number of the round. An
+// effect that must not happen twice belongs in a Do.
 func Run[T any](ctx Ctx, id string, fn func(ctx context.Context) (T, error), opts ...CallOption) (T, error) {
 	if err := callTypes(id, reflect.TypeFor[T]()); err != nil {
 		var zero T

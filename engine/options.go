@@ -46,6 +46,10 @@ func (f optionFunc) engineOpt(o *options) { f(o) }
 // a clock.Fake in tests. The ends of leases and the times runs are due always
 // follow the backend's clock, so a test gives the same fake clock to the backend
 // too. nil keeps the real clock.
+//
+// While nobody moves a fake clock, no poll comes. A second process with one of its own
+// then hears of no end that another process made, unless the backend notifies, and its
+// Wait runs into the end of its ctx. Ask with Get there.
 func Clock(c clock.Clock) Option {
 	return optionFunc(func(o *options) {
 		if c != nil {
