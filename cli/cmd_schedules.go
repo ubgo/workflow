@@ -13,74 +13,49 @@ func schedulePath(flow, name string) string {
 	return "schedules/" + url.PathEscape(flow) + "/" + url.PathEscape(name)
 }
 
-func printSchedules(inv *invocation, ss []scheduleJSON) error {
+func printScheduleList(inv *invocation, list schedulesJSON) error {
+	return printSchedules(inv, list.Schedules)
+}
+
+func printSchedules(inv *invocation, schedules []scheduleJSON) error {
 	t := newTable(inv.stdout, "FLOW", "NAME", "CRON", "ZONE", "NEXT", "PAUSED", "LAST RUN")
-	for _, s := range ss {
+	for _, s := range schedules {
 		t.row(s.Flow, s.Name, s.Expr, orDash(s.Zone), formatTime(s.Next), strconv.FormatBool(s.Paused), orDash(s.LastRun))
 	}
 	return t.flush()
 }
 
-func schedulesCmd(*flag.FlagSet) func(context.Context, *invocation, []string) error {
+// scheduleCmd shows one schedule, or does to it what the third argument says.
+func scheduleCmd(*flag.FlagSet) runFunc {
 	return func(ctx context.Context, inv *invocation, args []string) error {
-		if len(args) != 0 {
-			return usagef("schedules takes no arguments")
-		}
-		var out struct {
-			Schedules []scheduleJSON `json:"schedules"`
-		}
-		raw, err := inv.api.get(ctx, "schedules", &out)
-		ss := out.Schedules
-		if err != nil {
-			return err
-		}
-		return inv.printAnswer(raw, func() error { return printSchedules(inv, ss) })
-	}
-}
-
-func scheduleCmd(*flag.FlagSet) func(context.Context, *invocation, []string) error {
-	return func(ctx context.Context, inv *invocation, args []string) error {
-		if len(args) != 2 && len(args) != 3 {
-			return usagef("schedule takes a flow, a name and an optional pause, resume or delete")
-		}
-		p := schedulePath(args[0], args[1])
-		op := "show"
+		path, op := schedulePath(args[0], args[1]), "show"
 		if len(args) == 3 {
 			op = args[2]
 		}
-		var (
-			raw []byte
-			err error
-			s   scheduleJSON
-		)
+		var raw []byte
+		var err error
 		switch op {
 		case "show":
-			raw, err = inv.api.get(ctx, p, &s)
+			_, err = getAndPrint(ctx, inv, path, func(inv *invocation, s scheduleJSON) error {
+				return printSchedules(inv, []scheduleJSON{s})
+			})
+			return err
 		case "pause", "resume":
-			raw, err = inv.api.do(ctx, http.MethodPost, p+"/"+op, nil, nil)
+			raw, err = inv.api.do(ctx, http.MethodPost, path+"/"+op, nil, nil)
 		case "delete":
-			raw, err = inv.api.do(ctx, http.MethodDelete, p, nil, nil)
+			raw, err = inv.api.do(ctx, http.MethodDelete, path, nil, nil)
 		default:
 			return usagef("schedule: %q is not show, pause, resume or delete", op)
 		}
 		if err != nil {
 			return err
 		}
-		return inv.printAnswer(raw, func() error {
-			if op != "show" {
-				fprintf(inv.stdout, "%s: %s/%s\n", op, args[0], args[1])
-				return nil
-			}
-			return printSchedules(inv, []scheduleJSON{s})
-		})
+		return inv.printAnswer(raw, func() error { fprintf(inv.stdout, "%s: %s/%s\n", op, args[0], args[1]); return nil })
 	}
 }
 
-func triggerCmd(*flag.FlagSet) func(context.Context, *invocation, []string) error {
+func triggerCmd(*flag.FlagSet) runFunc {
 	return func(ctx context.Context, inv *invocation, args []string) error {
-		if len(args) != 2 {
-			return usagef("trigger takes a flow and a schedule name")
-		}
 		var out struct {
 			Run string `json:"run"`
 		}

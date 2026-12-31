@@ -64,7 +64,7 @@ func buildHeaders(g globalFlags, getenv func(string) string) (http.Header, error
 }
 
 // parseInterleaved parses fs over args, allowing flags after positional
-// arguments ("retry r1 --dry-run"), which flag.Parse stops at. "--" ends
+// arguments ("cancel r1 --json"), which flag.Parse stops at. "--" ends
 // the flags. A negative number or a JSON value in an argument's place
 // ("send r1 offer -5") is an argument, not a flag.
 func parseInterleaved(fs *flag.FlagSet, args []string) ([]string, error) {

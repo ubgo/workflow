@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"time"
 )
 
@@ -10,10 +9,8 @@ import (
 // visible there.
 
 type errorJSON struct {
-	Message string    `json:"message"`
-	Code    string    `json:"code"`
-	Try     int       `json:"try"`
-	At      time.Time `json:"at"`
+	Message string `json:"message"`
+	Code    string `json:"code"`
 }
 
 type runJSON struct {
@@ -22,15 +19,11 @@ type runJSON struct {
 	Key        string            `json:"key"`
 	Status     string            `json:"status"`
 	Pin        int               `json:"pin"`
-	Version    int               `json:"version"`
-	Generation int               `json:"generation"`
 	Attempt    int               `json:"attempt"`
 	Queue      string            `json:"queue"`
 	Labels     map[string]string `json:"labels"`
 	DueAt      time.Time         `json:"dueAt"`
-	Node       string            `json:"node"`
 	WaitingFor string            `json:"waitingFor"`
-	Records    int               `json:"records"`
 	Parent     string            `json:"parent"`
 	ChangedBy  string            `json:"changedBy"`
 	Error      *errorJSON        `json:"error"`
@@ -46,15 +39,11 @@ type pageJSON struct {
 type callJSON struct {
 	Key     string     `json:"key"`
 	Kind    string     `json:"kind"`
-	Action  string     `json:"action"`
 	Status  string     `json:"status"`
 	Unknown bool       `json:"unknown"`
 	Unsure  bool       `json:"unsure"`
-	Attempt int        `json:"attempt"`
-	Child   string     `json:"child"`
 	Tries   int        `json:"tries"`
 	Error   *errorJSON `json:"error"`
-	WakeAt  time.Time  `json:"wakeAt"`
 	Ended   time.Time  `json:"ended"`
 }
 
@@ -73,7 +62,6 @@ func (c callJSON) outcome() string {
 }
 
 type stepJSON struct {
-	Op        string `json:"op"`
 	Title     string `json:"title"`
 	Detail    string `json:"detail"`
 	Supported bool   `json:"supported"`
@@ -82,23 +70,12 @@ type stepJSON struct {
 type detailJSON struct {
 	runJSON
 	History     bool       `json:"history"`
-	Job         bool       `json:"job"`
 	BodyUnknown bool       `json:"bodyUnknown"`
 	Calls       []callJSON `json:"calls"`
 	CallsTotal  int        `json:"callsTotal"`
 	CallsFrom   int        `json:"callsFrom"`
 	CallsNext   int        `json:"callsNext"`
-	Untaken     []string   `json:"untaken"`
-	Attempts    []struct {
-		N      int    `json:"n"`
-		From   string `json:"from"`
-		Status string `json:"status"`
-	} `json:"attempts"`
-	Children []struct {
-		Run    string `json:"run"`
-		Record string `json:"record"`
-	} `json:"children"`
-	Advice *struct {
+	Advice      *struct {
 		Summary string     `json:"summary"`
 		Steps   []stepJSON `json:"steps"`
 	} `json:"advice"`
@@ -121,7 +98,6 @@ type detailJSON struct {
 type plannedCallJSON struct {
 	Key       string   `json:"key"`
 	Kind      string   `json:"kind"`
-	Action    string   `json:"action"`
 	NewKey    string   `json:"newKey"`
 	DependsOn []string `json:"dependsOn"`
 	Status    string   `json:"status"`
@@ -149,7 +125,6 @@ type resetPlanJSON struct {
 }
 
 type changeJSON struct {
-	OK  bool     `json:"ok"`
 	Run *runJSON `json:"run"`
 }
 
@@ -165,6 +140,10 @@ type pauseJSON struct {
 	Queue   string `json:"queue,omitempty"`
 	Flow    string `json:"flow,omitempty"`
 	Default bool   `json:"default,omitempty"`
+}
+
+type pausesJSON struct {
+	Paused []pauseJSON `json:"paused"`
 }
 
 type queuesJSON struct {
@@ -184,22 +163,27 @@ type queuesJSON struct {
 }
 
 type scheduleJSON struct {
-	Flow     string    `json:"flow"`
-	Name     string    `json:"name"`
-	Expr     string    `json:"expr"`
-	Zone     string    `json:"zone"`
-	Misfire  string    `json:"misfire"`
-	Revision int       `json:"revision"`
-	Next     time.Time `json:"next"`
-	Paused   bool      `json:"paused"`
-	LastTick time.Time `json:"lastTick"`
-	LastRun  string    `json:"lastRun"`
+	Flow    string    `json:"flow"`
+	Name    string    `json:"name"`
+	Expr    string    `json:"expr"`
+	Zone    string    `json:"zone"`
+	Next    time.Time `json:"next"`
+	Paused  bool      `json:"paused"`
+	LastRun string    `json:"lastRun"`
+}
+
+type schedulesJSON struct {
+	Schedules []scheduleJSON `json:"schedules"`
 }
 
 type nodeJSON struct {
 	Node  string           `json:"node"`
 	Flows map[string][]int `json:"flows"`
 	Seen  time.Time        `json:"seen"`
+}
+
+type nodesJSON struct {
+	Nodes []nodeJSON `json:"nodes"`
 }
 
 type versionCountJSON struct {
@@ -210,13 +194,16 @@ type versionCountJSON struct {
 	OldestDue time.Time `json:"oldestDue"`
 }
 
+type versionsJSON struct {
+	Versions []versionCountJSON `json:"versions"`
+}
+
 type flowVersionJSON struct {
-	Flow    string     `json:"flow"`
-	Mode    string     `json:"mode"`
-	Current int        `json:"current"`
-	Ramp    int        `json:"ramp"`
-	RampPct int        `json:"rampPct"`
-	Nodes   []nodeJSON `json:"nodes"`
+	Flow    string `json:"flow"`
+	Mode    string `json:"mode"`
+	Current int    `json:"current"`
+	Ramp    int    `json:"ramp"`
+	RampPct int    `json:"rampPct"`
 	Log     []struct {
 		At      time.Time `json:"at"`
 		By      string    `json:"by"`
@@ -233,10 +220,6 @@ type healthJSON struct {
 }
 
 type featuresJSON struct {
-	Abilities []struct {
-		Name string `json:"name"`
-		Has  bool   `json:"has"`
-	} `json:"abilities"`
 	Operations []struct {
 		Operation string `json:"operation"`
 		Supported bool   `json:"supported"`
@@ -245,16 +228,11 @@ type featuresJSON struct {
 	Payloads bool `json:"payloads"`
 }
 
-// rawJSON keeps a value as the user typed it.
-type rawJSON = json.RawMessage
-
 // effectJSON is one thing a run did, and what is known of it.
 type effectJSON struct {
-	Run     string `json:"run"`
-	Name    string `json:"name"`
-	Attempt int    `json:"attempt"`
-	State   string `json:"state"`
-	By      string `json:"by"`
+	Name  string `json:"name"`
+	State string `json:"state"`
+	By    string `json:"by"`
 }
 
 func (e effectJSON) String() string {

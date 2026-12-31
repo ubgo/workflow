@@ -7,8 +7,6 @@ import (
 	"strings"
 )
 
-// --- filters ---
-
 // repeatedFlag collects a repeated flag.
 type repeatedFlag []string
 

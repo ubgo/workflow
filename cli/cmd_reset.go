@@ -8,10 +8,9 @@ import (
 	"strings"
 )
 
-// multiList is a repeated flag's values.
-func multiList(m repeatedFlag) []string { return append([]string(nil), m...) }
-
-func resetCmd(fs *flag.FlagSet) func(context.Context, *invocation, []string) error {
+// resetCmd starts a run again from a call, or with --preview shows what that
+// would do.
+func resetCmd(fs *flag.FlagSet) runFunc {
 	from := fs.String("from", "", "the call to start again from: a call key such as charge#0, ~start or ~body")
 	var next repeatedFlag
 	fs.Var(&next, "next-key", "a call that runs again takes a new key, repeatable")
@@ -22,9 +21,6 @@ func resetCmd(fs *flag.FlagSet) func(context.Context, *invocation, []string) err
 	preview := fs.Bool("preview", false, "show what would run again; change nothing")
 	fs.BoolVar(preview, "dry-run", false, "the same as --preview")
 	return func(ctx context.Context, inv *invocation, args []string) error {
-		if len(args) != 1 {
-			return usagef("reset takes one run id")
-		}
 		if *from == "" {
 			return usagef("reset needs --from (a call key, ~start or ~body)")
 		}
@@ -39,12 +35,8 @@ func resetCmd(fs *flag.FlagSet) func(context.Context, *invocation, []string) err
 			if *drop {
 				q.Set("drop_signals", "true")
 			}
-			var p resetPlanJSON
-			raw, err := inv.api.get(ctx, runPath(args[0], "reset-plan")+"?"+q.Encode(), &p)
-			if err != nil {
-				return err
-			}
-			return inv.printAnswer(raw, func() error { return printResetPlan(inv, p) })
+			_, err := getAndPrint(ctx, inv, withQuery(runPath(args[0], "reset-plan"), q), printResetPlan)
+			return err
 		}
 		body := map[string]any{"from": *from, "keepDone": *keepDone, "dropSignals": *drop}
 		if *attempt > 0 {
@@ -54,7 +46,7 @@ func resetCmd(fs *flag.FlagSet) func(context.Context, *invocation, []string) err
 			body["generation"] = *generation
 		}
 		if len(next) > 0 {
-			body["nextKey"] = multiList(next)
+			body["nextKey"] = next
 		}
 		return postAndPrintRun(ctx, inv, runPath(args[0], "reset"), body, "reset")
 	}

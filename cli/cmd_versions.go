@@ -8,101 +8,95 @@ import (
 	"strconv"
 )
 
-func versionsCmd(*flag.FlagSet) func(context.Context, *invocation, []string) error {
-	return func(ctx context.Context, inv *invocation, args []string) error {
-		if len(args) != 0 {
-			return usagef("versions takes no arguments")
-		}
-		var out struct {
-			Versions []versionCountJSON `json:"versions"`
-		}
-		raw, err := inv.api.get(ctx, "versions", &out)
-		vs := out.Versions
-		if err != nil {
-			return err
-		}
-		return inv.printAnswer(raw, func() error { return printVersions(inv, vs) })
-	}
+func printVersionList(inv *invocation, list versionsJSON) error {
+	return printVersions(inv, list.Versions)
 }
 
-func printVersions(inv *invocation, vs []versionCountJSON) error {
+func printVersions(inv *invocation, versions []versionCountJSON) error {
 	t := newTable(inv.stdout, "FLOW", "PIN", "RUNS", "SERVED", "OLDEST DUE")
-	for _, v := range vs {
+	for _, v := range versions {
 		t.row(v.Flow, strconv.Itoa(v.Pin), strconv.Itoa(v.Runs), strconv.FormatBool(v.Served), formatTime(v.OldestDue))
 	}
 	return t.flush()
 }
 
-func versionCmd(*flag.FlagSet) func(context.Context, *invocation, []string) error {
+// versionCmd shows which version new runs of a flow start on, after changing
+// it when it is asked to.
+func versionCmd(*flag.FlagSet) runFunc {
 	return func(ctx context.Context, inv *invocation, args []string) error {
-		if len(args) < 2 {
-			return usagef("version takes show, set, ramp or follow, then a flow")
+		change, err := parseVersionArgs(args[0], args[2:])
+		if err != nil {
+			return err
 		}
-		op, flow, rest := args[0], args[1], args[2:]
-		path := "flows/" + url.PathEscape(flow) + "/version"
-		body := map[string]any{"mode": op}
-		switch op {
-		case "show":
-			if len(rest) != 0 {
-				return usagef("version show takes only a flow")
-			}
-		case "set":
-			if len(rest) != 1 {
-				return usagef("version set takes a flow and a version")
-			}
-		case "ramp":
-			if len(rest) != 2 {
-				return usagef("version ramp takes a flow, a version and a percent")
-			}
-		case "follow":
-			if len(rest) != 0 {
-				return usagef("version follow takes only a flow")
-			}
-		default:
-			return usagef("version: %q is not show, set, ramp or follow", op)
+		path := "flows/" + url.PathEscape(args[1]) + "/version"
+		if change.Mode == "show" {
+			_, err := getAndPrint(ctx, inv, path, printFlowVersion)
+			return err
 		}
-		if len(rest) > 0 {
-			v, err := strconv.Atoi(rest[0])
-			if err != nil || v < 1 {
-				return usagef("version %q is not a version number", rest[0])
-			}
-			body["version"] = v
-		}
-		if len(rest) > 1 {
-			pct, err := strconv.Atoi(rest[1])
-			if err != nil || pct < 0 || pct > 100 {
-				return usagef("percent %q is not 0 to 100", rest[1])
-			}
-			body["pct"] = pct
-		}
-		var fv flowVersionJSON
-		var raw []byte
-		var err error
-		if op != "show" {
-			if _, err := inv.api.do(ctx, http.MethodPost, path, body, nil); err != nil {
-				return err
-			}
+		if _, err := inv.api.do(ctx, http.MethodPost, path, change, nil); err != nil {
+			return err
 		}
 		// Show the flow's state after a change too. The change is made by
 		// then: a failed read only warns, so a script does not retry it.
-		raw, err = inv.api.get(ctx, path, &fv)
+		var now flowVersionJSON
+		raw, err := inv.api.get(ctx, path, &now)
 		if err != nil {
-			if op == "show" {
-				return err
-			}
-			fprintf(inv.stderr, "version %s: done, but reading the flow back failed: %v\n", op, err)
+			fprintf(inv.stderr, "version %s: done, but reading the flow back failed: %v\n", change.Mode, err)
 			return nil
 		}
-		return inv.printAnswer(raw, func() error {
-			fprintf(inv.stdout, "%s: new runs start on version %d (%s)", fv.Flow, fv.Current, fv.Mode)
-			if fv.RampPct > 0 {
-				fprintf(inv.stdout, ", %d%% on version %d", fv.RampPct, fv.Ramp)
-			}
-			fprintln(inv.stdout)
-			for _, l := range fv.Log {
-				fprintf(inv.stdout, "  %s %s: current %d ramp %d at %d%%\n", formatTime(l.At), orDash(l.By), l.Current, l.Ramp, l.RampPct)
-			}
-			return nil
-		})
+		return inv.printAnswer(raw, func() error { return printFlowVersion(inv, now) })
 	}
+}
+
+// versionChange is what the API is asked to do with a flow's version. The mode
+// "show" asks for no change.
+type versionChange struct {
+	Mode    string `json:"mode"`
+	Percent *int   `json:"pct,omitempty"` // 0 is a percent too
+	Version int    `json:"version,omitempty"`
+}
+
+// parseVersionArgs reads the mode and what comes after the flow.
+func parseVersionArgs(mode string, rest []string) (versionChange, error) {
+	change := versionChange{Mode: mode}
+	count, takes := 0, "only a flow"
+	switch mode {
+	case "show", "follow":
+	case "set":
+		count, takes = 1, "a flow and a version"
+	case "ramp":
+		count, takes = 2, "a flow, a version and a percent"
+	default:
+		return change, usagef("version: %q is not show, set, ramp or follow", mode)
+	}
+	if len(rest) != count {
+		return change, usagef("version %s takes %s", mode, takes)
+	}
+	if count >= 1 {
+		version, err := strconv.Atoi(rest[0])
+		if err != nil || version < 1 {
+			return change, usagef("version %q is not a version number", rest[0])
+		}
+		change.Version = version
+	}
+	if count == 2 {
+		percent, err := strconv.Atoi(rest[1])
+		if err != nil || percent < 0 || percent > 100 {
+			return change, usagef("percent %q is not 0 to 100", rest[1])
+		}
+		change.Percent = &percent
+	}
+	return change, nil
+}
+
+func printFlowVersion(inv *invocation, v flowVersionJSON) error {
+	fprintf(inv.stdout, "%s: new runs start on version %d (%s)", v.Flow, v.Current, v.Mode)
+	if v.RampPct > 0 {
+		fprintf(inv.stdout, ", %d%% on version %d", v.RampPct, v.Ramp)
+	}
+	fprintln(inv.stdout)
+	for _, l := range v.Log {
+		fprintf(inv.stdout, "  %s %s: current %d ramp %d at %d%%\n", formatTime(l.At), orDash(l.By), l.Current, l.Ramp, l.RampPct)
+	}
+	return nil
 }

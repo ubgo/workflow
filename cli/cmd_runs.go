@@ -20,15 +20,21 @@ func runPath(id string, rest ...string) string {
 	return p
 }
 
-func listCmd(path string, withStatus bool) func(*flag.FlagSet) func(context.Context, *invocation, []string) error {
-	return func(fs *flag.FlagSet) func(context.Context, *invocation, []string) error {
+// withQuery is path with q after it, when there is any.
+func withQuery(path string, q url.Values) string {
+	if len(q) == 0 {
+		return path
+	}
+	return path + "?" + q.Encode()
+}
+
+// listCmd lists the runs the API has at path.
+func listCmd(path string, withStatus bool) flagsFunc {
+	return func(fs *flag.FlagSet) runFunc {
 		var f filter
 		f.register(fs, withStatus)
 		after := fs.String("after", "", "start the page after this cursor (the previous page's next, as given)")
-		return func(ctx context.Context, inv *invocation, args []string) error {
-			if len(args) != 0 {
-				return usagef("%s takes no arguments", path)
-			}
+		return func(ctx context.Context, inv *invocation, _ []string) error {
 			if err := f.check(); err != nil {
 				return err
 			}
@@ -36,43 +42,35 @@ func listCmd(path string, withStatus bool) func(*flag.FlagSet) func(context.Cont
 			if *after != "" {
 				q.Set("after", *after)
 			}
-			p := path
-			if len(q) > 0 {
-				p += "?" + q.Encode()
-			}
-			var page pageJSON
-			raw, err := inv.api.get(ctx, p, &page)
-			if err != nil {
-				return err
-			}
-			return inv.printAnswer(raw, func() error {
-				t := newTable(inv.stdout, "RUN", "FLOW", "STATUS", "PIN", "ATTEMPT", "DUE", "ERROR")
-				for _, r := range page.Runs {
-					msg := "-"
-					if r.Error != nil {
-						msg = r.Error.Message
-					}
-					t.row(r.ID, r.Flow, r.Status, strconv.Itoa(r.Pin), strconv.Itoa(r.Attempt), formatTime(r.DueAt), msg)
-				}
-				if err := t.flush(); err != nil {
-					return err
-				}
-				if page.Next != "" {
-					fprintf(inv.stdout, "more: --after %s\n", page.Next)
-				}
-				return nil
-			})
+			_, err := getAndPrint(ctx, inv, withQuery(path, q), printRuns)
+			return err
 		}
 	}
 }
 
-func inspectCmd(fs *flag.FlagSet) func(context.Context, *invocation, []string) error {
+func printRuns(inv *invocation, page pageJSON) error {
+	t := newTable(inv.stdout, "RUN", "FLOW", "STATUS", "PIN", "ATTEMPT", "DUE", "ERROR")
+	for _, r := range page.Runs {
+		msg := "-"
+		if r.Error != nil {
+			msg = r.Error.Message
+		}
+		t.row(r.ID, r.Flow, r.Status, strconv.Itoa(r.Pin), strconv.Itoa(r.Attempt), formatTime(r.DueAt), msg)
+	}
+	if err := t.flush(); err != nil {
+		return err
+	}
+	if page.Next != "" {
+		fprintf(inv.stdout, "more: --after %s\n", page.Next)
+	}
+	return nil
+}
+
+// inspectCmd shows one run and a page of its calls.
+func inspectCmd(fs *flag.FlagSet) runFunc {
 	from := fs.Int("calls-from", 0, "show the calls from this index (the previous page's more: line)")
 	limit := fs.Int("calls-limit", 0, "show at most this many calls (the server caps it)")
 	return func(ctx context.Context, inv *invocation, args []string) error {
-		if len(args) != 1 {
-			return usagef("inspect takes one run id")
-		}
 		if *from < 0 || *limit < 0 {
 			return usagef("--calls-from and --calls-limit are counts")
 		}
@@ -83,16 +81,8 @@ func inspectCmd(fs *flag.FlagSet) func(context.Context, *invocation, []string) e
 		if *limit > 0 {
 			q.Set("calls_limit", strconv.Itoa(*limit))
 		}
-		p := runPath(args[0])
-		if len(q) > 0 {
-			p += "?" + q.Encode()
-		}
-		var d detailJSON
-		raw, err := inv.api.get(ctx, p, &d)
-		if err != nil {
-			return err
-		}
-		return inv.printAnswer(raw, func() error { return printDetail(inv, d) })
+		_, err := getAndPrint(ctx, inv, withQuery(runPath(args[0]), q), printDetail)
+		return err
 	}
 }
 
@@ -185,9 +175,10 @@ func printDetail(inv *invocation, d detailJSON) error {
 	return nil
 }
 
-// changeRunsCmd is cancel: one run by id, or --all over a filter.
-func changeRunsCmd(op string) func(*flag.FlagSet) func(context.Context, *invocation, []string) error {
-	return func(fs *flag.FlagSet) func(context.Context, *invocation, []string) error {
+// changeRunsCmd is the command op, cancel or resume: one run by id, or --all
+// over a filter.
+func changeRunsCmd(op string) flagsFunc {
+	return func(fs *flag.FlagSet) runFunc {
 		var f filter
 		f.register(fs, true)
 		all := fs.Bool("all", false, "act on every run the filter matches")
@@ -292,11 +283,8 @@ func postAndPrintRun(ctx context.Context, inv *invocation, path string, body any
 	})
 }
 
-func moveCmd(*flag.FlagSet) func(context.Context, *invocation, []string) error {
+func moveCmd(*flag.FlagSet) runFunc {
 	return func(ctx context.Context, inv *invocation, args []string) error {
-		if len(args) != 2 {
-			return usagef("move takes a run id and a version")
-		}
 		v, err := strconv.Atoi(args[1])
 		if err != nil || v < 1 {
 			return usagef("move: version %q is not a version number", args[1])
@@ -305,18 +293,15 @@ func moveCmd(*flag.FlagSet) func(context.Context, *invocation, []string) error {
 	}
 }
 
-func sendCmd(fs *flag.FlagSet) func(context.Context, *invocation, []string) error {
+func sendCmd(fs *flag.FlagSet) runFunc {
 	id := fs.String("delivery-id", "", "an id that makes a repeated send a no-op")
 	return func(ctx context.Context, inv *invocation, args []string) error {
-		if len(args) < 2 || len(args) > 3 {
-			return usagef("send takes a run id, a signal name and an optional JSON value")
-		}
 		body := map[string]any{"signal": args[1]}
 		if len(args) == 3 {
 			if !json.Valid([]byte(args[2])) {
 				return usagef("send: the value is not JSON (quote a string: '\"text\"')")
 			}
-			body["value"] = rawJSON(args[2])
+			body["value"] = json.RawMessage(args[2])
 		}
 		if *id != "" {
 			body["deliveryId"] = *id
@@ -325,13 +310,10 @@ func sendCmd(fs *flag.FlagSet) func(context.Context, *invocation, []string) erro
 	}
 }
 
-func pruneCmd(fs *flag.FlagSet) func(context.Context, *invocation, []string) error {
+func pruneCmd(fs *flag.FlagSet) runFunc {
 	before := fs.String("before", "", "forget runs that ended before this RFC 3339 time")
 	limit := fs.Int("limit", 1000, "at most this many runs")
-	return func(ctx context.Context, inv *invocation, args []string) error {
-		if len(args) != 0 {
-			return usagef("prune takes no arguments")
-		}
+	return func(ctx context.Context, inv *invocation, _ []string) error {
 		t, err := time.Parse(time.RFC3339, *before)
 		if err != nil {
 			return usagef("prune needs --before as an RFC 3339 time such as 2026-10-14T09:00:00Z")

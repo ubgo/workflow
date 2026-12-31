@@ -60,7 +60,6 @@ func usagef(format string, args ...any) error {
 // invocation is one run of the command: the API, the output and the flags
 // every command shares.
 type invocation struct {
-	opts   Options
 	stdout io.Writer
 	stderr io.Writer
 	api    *api
@@ -169,7 +168,10 @@ func run(ctx context.Context, args []string, opts Options) error {
 		ctx, cancel = context.WithTimeout(ctx, g.timeout)
 		defer cancel()
 	}
-	inv := &invocation{opts: opts, stdout: opts.Stdout, stderr: opts.Stderr, api: api, asJSON: g.asJSON}
+	if err := cmd.takes.check(cmd.name, positional); err != nil {
+		return err
+	}
+	inv := &invocation{stdout: opts.Stdout, stderr: opts.Stderr, api: api, asJSON: g.asJSON}
 	return runCommand(ctx, inv, positional)
 }
 
