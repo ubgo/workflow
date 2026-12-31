@@ -143,30 +143,38 @@ func TestReplacedChildIsPast(t *testing.T) {
 
 // TestDeadWorkerOfAJob: nobody knows what a plain job's body did when its
 // worker died, so a later definite no is none, unless a pass was only given
-// back before the body began.
+// back before the body began. Nor does a no of a try that never read the key speak
+// for an older try that did: only one under the same key does.
 func TestDeadWorkerOfAJob(t *testing.T) {
 	no := Settlement{Status: RunFailed, BodyDefinite: true, Err: &SavedError{Msg: "no"}}
 	for name, c := range map[string]struct {
-		first    func(*world)
-		definite bool
+		first       func(*world)
+		definite    bool // after a no of a try that never read the key
+		underTheKey bool // after a no of a try that did
 	}{
-		"one try, a no":             {func(*world) {}, true},
-		"the worker died":           {func(w *world) { w.work("k") }, false},
-		"given back, never began":   {func(w *world) { w.settle("k", w.work("k"), Settlement{Abandon: true}) }, true},
-		"given back after it began": {func(w *world) { w.settle("k", w.work("k"), Settlement{Abandon: true, BodyUnsure: true}) }, false},
+		"one try, a no":             {func(*world) {}, true, true},
+		"the worker died":           {func(w *world) { w.work("k") }, false, false},
+		"given back, never began":   {func(w *world) { w.settle("k", w.work("k"), Settlement{Abandon: true}) }, true, true},
+		"given back after it began": {func(w *world) { w.settle("k", w.work("k"), Settlement{Abandon: true, BodyUnsure: true}) }, false, false},
+		"given back after it read its key": {func(w *world) {
+			w.settle("k", w.work("k"), Settlement{Abandon: true, BodyKeyed: true})
+		}, false, true},
 		"a try that never read a key": {func(w *world) {
 			w.settle("k", w.work("k"), Settlement{Status: RunQueued, BodyTries: 1, BodyUnsure: true})
-		}, false},
+		}, false, false},
 		"a try that did read its key": {func(w *world) {
 			w.settle("k", w.work("k"), Settlement{Status: RunQueued, BodyTries: 1, BodyKeyed: true})
-		}, true},
+		}, false, true},
 	} {
-		w := newWorld(t, shapes[0])
-		w.create(w.req)
-		c.first(w)
-		w.settle("k", w.work("k"), no)
-		if ends := w.ends(); len(ends) != 1 || ends[0].Definite != c.definite {
-			t.Errorf("%s: %+v, want definite %v", name, ends, c.definite)
+		for keyed, want := range map[bool]bool{false: c.definite, true: c.underTheKey} {
+			w := newWorld(t, shapes[0])
+			w.create(w.req)
+			c.first(w)
+			no.BodyKeyed, no.BodyUnsure = keyed, !keyed
+			w.settle("k", w.work("k"), no)
+			if ends := w.ends(); len(ends) != 1 || ends[0].Definite != want {
+				t.Errorf("%s, then a no, keyed %v: %+v, want definite %v", name, keyed, ends, want)
+			}
 		}
 	}
 }

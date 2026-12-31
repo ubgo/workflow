@@ -132,7 +132,8 @@ func newPlanner(v View, req ResetRequest, read ReadRun) (*planner, error) {
 		return nil, err
 	}
 	p.raise = maps.Clone(p.next)
-	held := v.heldIn(v.stretches()[0])
+	now := v.stretches()[0]
+	held := v.heldIn(now)
 	declined := func(id string) {
 		if h := held[id]; h.done == 0 {
 			p.raise[id] = true
@@ -140,7 +141,7 @@ func newPlanner(v View, req ResetRequest, read ReadRun) (*planner, error) {
 			p.held = append(p.held, h)
 		}
 	}
-	if job && v.BodyEnd == BodyNo { // as a start again by a parent judges it
+	if job && now.isBodyKeyDeclined() { // as a start again by a parent judges it
 		declined(BodyKey(v.Instance))
 	}
 	for _, r := range p.calls {
@@ -238,7 +239,11 @@ func (p *planner) run(out *ResetPlan) (resetSteps, error) {
 	}
 	out.Raises = slices.Sorted(maps.Keys(p.raise))
 	for _, h := range p.held {
-		out.Notes = append(out.Notes, h.says("")+". NextKey with "+h.call+" sends a new one, which does it a second time if it stands")
+		note := h.says("")
+		if !p.view.Parent.isUndoing() { // there NextKey is refused for it
+			note += ". NextKey with " + h.call + " sends a new one, which does it a second time if it stands"
+		}
+		out.Notes = append(out.Notes, note)
 	}
 	left, err := p.notesOnLeft()
 	if out.Notes = append(out.Notes, left...); err != nil {
@@ -255,10 +260,13 @@ func (p *planner) run(out *ResetPlan) (resetSteps, error) {
 // whichever word it starts from.
 func (v View) newKeys(byKey map[string]Record, req ResetRequest, job bool) (map[string]bool, error) {
 	out, back := map[string]bool{}, v.ofGeneration(v.Instance)
-	undoes := v.Parent.isUndoing()
+	var stand []Stand // what of a run that gives something back is done, or may be
+	if v.Parent.isUndoing() {
+		stand = v.Stands()
+	}
 	for _, k := range req.NextKey {
 		key, item, one := strings.Cut(k, "/")
-		if undoes && (byKey[key].isStandingEffect() || k == FromBody && v.BodyEnd != "" && v.BodyEnd != BodyNo) {
+		if slices.ContainsFunc(stand, func(s Stand) bool { return s.isOf(v.Generation, key) }) {
 			return nil, fmt.Errorf("%w: NextKey names %s, which is done or may be, in a run that gives something back: a new key would give it back a second time",
 				ErrMisuse, k)
 		}

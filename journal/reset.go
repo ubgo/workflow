@@ -163,7 +163,7 @@ func (v View) heldIn(g Stretch) map[string]heldKey {
 			refused[g.SentKey(r)], calls[r.Request] = r.Request, r.Key
 		}
 	}
-	if g.BodyEnd == BodyNo {
+	if g.isBodyKeyDeclined() {
 		id := BodyKey(g.Instance)
 		refused[g.BodyKey], calls[id] = id, FromBody
 	}

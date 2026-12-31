@@ -46,8 +46,12 @@ func (s *Store) Settle(ctx context.Context, lease Lease, set Settlement) ([]Chan
 			st.Progress = set.Progress
 		}
 		status := set.Status
+		no := set.Status == RunFailed && set.BodyDefinite // this try did nothing
+		if !set.BodyKeyed && st.hasOpenBodyKey() {        // it asked nothing under the key, so its no speaks for this try alone
+			set.BodyDefinite = false
+		}
 		st.BodyKeyed = st.BodyKeyed || set.BodyKeyed
-		st.BodyUnsure = st.BodyUnsure || set.BodyUnsure && !(set.Status == RunFailed && set.BodyDefinite)
+		st.BodyUnsure = st.BodyUnsure || set.BodyUnsure && !no
 		if st.CancelAsked && status != RunDone {
 			status = RunCancelled
 		}
@@ -124,6 +128,7 @@ func (st *RunState) giveBack(tx Tx, set Settlement) error {
 	if set.TooSlow {
 		st.SlowWrites++
 	}
+	st.BodyKeyed = st.BodyKeyed || set.BodyKeyed
 	st.BodyUnsure = st.BodyUnsure || set.BodyUnsure
 	st.BodyCut = st.BodyCut || set.BodyUnsure || set.BodyKeyed // either says that a plain job's body began
 	if st.CancelAsked {

@@ -108,12 +108,12 @@ type StateBody struct {
 	// SlowWrites counts the passes that ended because a write was too big for its
 	// time (Settlement.TooSlow). A pass that settles clears it.
 	SlowWrites   int       `json:"slowWrites,omitempty"`
-	BodyDefinite bool      `json:"bodyDefinite,omitempty"` // its last try failed with a definite no
+	BodyDefinite bool      `json:"bodyDefinite,omitempty"` // its last try failed with a definite no, and left no older one under its key open
 	BodyStarted  time.Time `json:"bodyStarted,omitzero"`   // when the first pass that may have begun it took the run; zero: none did
 	// BodyNew: the pass that holds the run set BodyStarted, so it can take it
 	// back.
 	BodyNew bool `json:"bodyNew,omitempty"`
-	// BodyKeyed: a pass that settled read the body's key.
+	// BodyKeyed: a pass that settled, or that gave the run back, read the body's key.
 	BodyKeyed bool `json:"bodyKeyed,omitempty"`
 	// BodyUnsure: a try of a plain job's body that never read its key may have
 	// acted, and no later answer settles it.

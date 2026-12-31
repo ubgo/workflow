@@ -91,7 +91,7 @@ func (c *childStart) startAgain() error {
 	if st.Status == RunRunning { // its worker is dead
 		st.noteDeadPass(now)
 	}
-	raises := st.declined(st.isPlainJob() && st.hasBodyDeclined()) // whatever became of the run since: a reset of its parent cancels it first
+	raises := st.declined(st.isPlainJob() && st.hasBodyDeclined() && st.BodyKeyed) // whatever became of the run since: a reset of its parent cancels it first
 	st.moveFrom(archiveOptions{DropSignals: drop, Children: st.Children}, now)
 	raise(st, raises) // the history says under which counts it ran
 	st.Children = nil

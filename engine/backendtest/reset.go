@@ -44,14 +44,15 @@ func resetFromCall(t *testing.T, h Harness) {
 	f.claimOne("rc", id)
 }
 
-// resetDeclines: a job whose last try was a definite no is reset, and the no is
+// resetDeclines: a job whose last try was a definite no under its key is reset, and the no is
 // counted under the key of its body. The row, the snapshot and the next pass all
 // say the count, so the next try sends another key.
 func resetDeclines(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	id := f.createRun("rd")
 	c := f.claimOne("rd", id)
-	f.settle(c, journal.Settlement{Status: journal.RunFailed, BodyTries: 1, BodyDefinite: true, BodyErr: &journal.SavedError{Msg: "card declined"}})
+	declined := &journal.SavedError{Msg: "card declined"}
+	f.settle(c, journal.Settlement{Status: journal.RunFailed, BodyTries: 1, BodyDefinite: true, BodyKeyed: true, BodyErr: declined})
 	if r := f.get(id); !r.BodyDefinite || r.BodyTries != 1 {
 		t.Fatalf("the failed job's row says %d tries, definite %v; want 1, definite", r.BodyTries, r.BodyDefinite)
 	}

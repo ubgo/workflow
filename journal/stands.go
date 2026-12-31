@@ -39,6 +39,12 @@ type Stand struct {
 // Body reports whether it is the work of a body.
 func (s Stand) Body() bool { return s.Record.Key == "" && !s.Pruned }
 
+// isOf reports whether it is what the call key of a generation did, in any attempt.
+// FromBody names the body.
+func (s Stand) isOf(generation int, key string) bool {
+	return s.Generation == generation && (s.Record.Key == key || key == FromBody && s.Body())
+}
+
 // Stands lists what of this run stands or may, the newest attempt first. A run
 // below is not looked into: the record of the call that started it is listed,
 // unless the child told that nothing of it does.
@@ -82,7 +88,7 @@ func (v View) Stands() []Stand {
 		for _, key := range sent {
 			later[key] = true
 		}
-		if s.BodyEnd == BodyNo { // the answer of the whole job, also when it never read its key (owed asks more)
+		if s.isBodyKeyDeclined() {
 			no[s.BodyKey] = true
 		}
 		bodies.add(s)

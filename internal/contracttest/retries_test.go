@@ -303,6 +303,50 @@ func TestAKeyReadFromTheSecondTry(t *testing.T) {
 	}
 }
 
+// A job charges under its key and loses the reply. Then it finds the customer closed
+// and says a definite no before it reads the key: in the next try, or in the attempt
+// after a reset. The charge may stand, so the next one goes out under the same key.
+func TestANoBeforeTheKeyIsNoAnswerToTheCharge(t *testing.T) {
+	for name, tries := range map[string]int{"in the next try": 3, "after a reset": 1} {
+		st, n := journal.NewMemoryJournal(), 0
+		var sent []string
+		job := workflow.Define("bill", func(ctx workflow.Ctx, _ string) (string, error) {
+			if n++; n == 2 {
+				return "", workflow.Permanent(errors.New("the customer is closed"))
+			}
+			key, _ := workflow.CallKey(ctx)
+			if sent = append(sent, key); n == 1 {
+				return "", errors.New("the reply was lost")
+			}
+			return "charged", nil
+		}, workflow.JobRetry(workflow.RetryPolicy{Attempts: tries, Initial: time.Nanosecond}))
+		run := func(more ...workflow.InlineOption) (string, error) {
+			return workflow.RunInline(bg, job, "o", append(more, workflow.Store(st), workflow.RunIDOf("r"))...)
+		}
+		again := workflow.ResetFrom(journal.FromBody)
+		_, err := run()
+		if n == 1 {
+			_, err = run(again)
+		}
+		if n != 2 || err == nil {
+			t.Fatalf("%s: %d tries, %v", name, n, err)
+		}
+		v, err := st.View(bg, "r")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(v.Stands()) != 1 {
+			t.Errorf("%s: the charge may stand, and the run says %+v", name, v.Stands())
+		}
+		if out, err := run(again); err != nil || out != "charged" {
+			t.Fatalf("%s: %q, %v", name, out, err)
+		}
+		if len(sent) != 2 || sent[0] != sent[1] {
+			t.Errorf("%s: the charges went out under %q, want one key", name, sent)
+		}
+	}
+}
+
 type readAct struct{ funcAct[string, string] }
 
 func (readAct) ReadOnly() bool { return true }

@@ -693,10 +693,7 @@ func (st *RunState) owed() []OwedCall {
 	no := declinedKeys{}
 	for _, s := range v.stretches() {
 		no.add(s)
-		// A body that never read its key asked its provider for nothing, so
-		// here its no settles no older request. Stands does count it: there it
-		// is the answer of the whole job.
-		if s.Trace() == BodyNo && s.BodyKeyed {
+		if !s.Called && s.isBodyKeyDeclined() {
 			no[s.BodyKey] = true
 		}
 		if s.Instance != v.Instance || s.Attempt >= v.Attempt {

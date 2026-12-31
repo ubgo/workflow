@@ -163,8 +163,11 @@ type Settlement struct {
 	// How often the body of a plain job was tried and how often it snoozed, this
 	// pass included.
 	BodyTries, BodySnoozes int
-	BodyDefinite           bool // its last try failed with a definite no
-	BodyKeyed              bool // the body read its key, so its provider can match a repeat; with Abandon, only that it began (BodyCut)
+	// BodyDefinite: its last try failed with a definite no. When that try did not
+	// read the key and an earlier one that did has no answer, the store saves it as
+	// unknown: the no says nothing of what was sent under the key.
+	BodyDefinite bool
+	BodyKeyed    bool // the body read its key, so its provider can match a repeat; with Abandon it also says that the body began (BodyCut)
 	// BodyUnsure: a plain job's body began in this pass and never read its key.
 	// Unless this settle says how it ended, no later try can.
 	BodyUnsure bool

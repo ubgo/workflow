@@ -501,18 +501,19 @@ func TestDefiniteOverEarlierAttempts(t *testing.T) {
 		life     func(w *world)
 		definite bool
 	}{
-		"never ran":                        {func(*world) {}, true},
-		"its request said no":              {fails(StatusFailed, true, true), true},
-		"its request may stand":            {fails(StatusFailed, false, true), false},
-		"it did it":                        {fails(StatusDone, true, true), false},
-		"unknown, then no, one key":        {with(fails(StatusFailed, false, true), next, fails(StatusFailed, true, true)), true},
-		"unknown, then no, without a key":  {with(fails(StatusFailed, false, false), next, fails(StatusFailed, true, false)), false},
-		"a job that said no":               {job(Settlement{Status: RunFailed, BodyDefinite: true}), true},
-		"a job that may have":              {job(Settlement{Status: RunFailed}), false},
-		"a job that was done":              {job(Settlement{Status: RunDone, Output: []byte(`1`)}), false},
-		"a job, unknown, then no, one key": {with(job(Settlement{Status: RunFailed, BodyKeyed: true}), next, job(Settlement{Status: RunFailed, BodyDefinite: true, BodyKeyed: true})), true},
-		"a job, unknown, then no, no key":  {with(job(Settlement{Status: RunFailed}), next, job(Settlement{Status: RunFailed, BodyDefinite: true})), false},
-		"a job, done, then no":             {with(job(Settlement{Status: RunDone, Output: []byte(`1`), BodyKeyed: true}), next, job(Settlement{Status: RunFailed, BodyDefinite: true, BodyKeyed: true})), false},
+		"never ran":                                          {func(*world) {}, true},
+		"its request said no":                                {fails(StatusFailed, true, true), true},
+		"its request may stand":                              {fails(StatusFailed, false, true), false},
+		"it did it":                                          {fails(StatusDone, true, true), false},
+		"unknown, then no, one key":                          {with(fails(StatusFailed, false, true), next, fails(StatusFailed, true, true)), true},
+		"unknown, then no, without a key":                    {with(fails(StatusFailed, false, false), next, fails(StatusFailed, true, false)), false},
+		"a job that said no":                                 {job(Settlement{Status: RunFailed, BodyDefinite: true}), true},
+		"a job that may have":                                {job(Settlement{Status: RunFailed}), false},
+		"a job that was done":                                {job(Settlement{Status: RunDone, Output: []byte(`1`)}), false},
+		"a job, unknown, then no, one key":                   {with(job(Settlement{Status: RunFailed, BodyKeyed: true}), next, job(Settlement{Status: RunFailed, BodyDefinite: true, BodyKeyed: true})), true},
+		"a job, unknown, then no, no key":                    {with(job(Settlement{Status: RunFailed}), next, job(Settlement{Status: RunFailed, BodyDefinite: true})), false},
+		"a job, unknown under its key, then a no without it": {with(job(Settlement{Status: RunFailed, BodyKeyed: true}), next, job(Settlement{Status: RunFailed, BodyDefinite: true, BodyUnsure: true})), false},
+		"a job, done, then no":                               {with(job(Settlement{Status: RunDone, Output: []byte(`1`), BodyKeyed: true}), next, job(Settlement{Status: RunFailed, BodyDefinite: true, BodyKeyed: true})), false},
 		"a job that continued, then no": {func(w *world) {
 			w.settle("k", w.work("k"), Settlement{Status: RunQueued, Continue: &Continue{Input: []byte(`{"p":2}`), Codec: JSONCodec, Instance: "i_2"}})
 			w.settle("k", w.work("k"), Settlement{Status: RunFailed, BodyDefinite: true})

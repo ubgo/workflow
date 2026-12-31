@@ -105,6 +105,11 @@ func (p RetryPolicy) delay(tries int, err error) time.Duration {
 // Permanent marks a definite answer: the provider refused, and no retry will
 // change it. The call fails at once, and a reset that runs it again sends a
 // new key. Mark a declined card with it; leave a timeout unmarked.
+//
+// It speaks for the earlier tries too, which used the same key. So do not return it
+// from a check of your own, such as "the customer is closed", when an earlier try may
+// have reached the provider: ask the provider first. In the body of a plain job the
+// library sees that the try did not read [CallKey], and keeps the key.
 func Permanent(err error) error {
 	if err == nil {
 		return nil

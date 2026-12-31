@@ -38,7 +38,7 @@ func jobDeclinedDuringACancelHasANewKey(s storeCase) {
 	kid := s.start("k", s.call("p", p, "c#0"))
 	s.settle("p", p, journal.Settlement{Status: journal.RunWaiting})
 	s.mustReset("p", journal.ResetRequest{From: "c#0"}) // the child runs on, asked to stop
-	s.settle("k", kid, journal.Settlement{Status: journal.RunFailed, BodyTries: 1, BodyDefinite: true, Err: &journal.SavedError{Msg: "declined"}})
+	s.settle("k", kid, journal.Settlement{Status: journal.RunFailed, BodyTries: 1, BodyDefinite: true, BodyKeyed: true, Err: &journal.SavedError{Msg: "declined"}})
 	again := s.start("k", s.call("p", s.start("p", nil), "c#0"))
 	s.equal("the body's declines", again.Declines[journal.BodyKey(again.Instance)], 1)
 }

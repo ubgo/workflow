@@ -2,6 +2,7 @@ package journal
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -197,6 +198,28 @@ func TestARefusedBodyKeepsTheKeyItWorkedUnder(t *testing.T) {
 		}
 		if said := strings.Contains(strings.Join(p.Notes, "\n"), "the body was done in attempt 1"); len(p.Raises) != c.raises || said != (c.raises == 0) {
 			t.Errorf("%s: raises %v, notes %q", name, p.Raises, p.Notes)
+		}
+	}
+}
+
+// A no of a body that never read its key: the key was asked for nothing in that
+// attempt, so it stays, and what an older attempt sent under it stays unknown.
+func TestANoBeforeTheKeyRaisesNothing(t *testing.T) {
+	for keyed, want := range map[bool]string{false: "raises [] unknown [the body of attempt 1]", true: "raises [i/~body] unknown []"} {
+		v := View{Run: "r", Status: RunFailed, Instance: "i", Generation: 1, Attempt: 2, BodyKey: "i/~body", BodyEnd: BodyNo, BodyKeyed: keyed,
+			Past: []Stretch{{Instance: "i", Generation: 1, Attempt: 1, BodyKey: "i/~body", BodyEnd: BodyUnknown, BodyKeyed: true}}}
+		p, err := PlanReset(v, ResetRequest{From: FromBody}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := fmt.Sprintf("raises %v unknown %v", p.Raises, p.Unknown); got != want {
+			t.Errorf("read its key %v: %s, want %s", keyed, got, want)
+		}
+		// In a run that gives something back no new key is sent for what may be done.
+		v.Parent = &Parent{Run: "p", Undoing: true}
+		_, err = v.newKeys(v.callsByKey(), ResetRequest{NextKey: []string{FromBody}}, true)
+		if errors.Is(err, ErrMisuse) == keyed {
+			t.Errorf("read its key %v: NextKey in a refund answers %v", keyed, err)
 		}
 	}
 }

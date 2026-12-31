@@ -35,6 +35,18 @@ func (st *RunState) bodyOutcome() (key string, end BodyEnd) {
 // settles every try of it.
 func (st *RunState) hasBodyDeclined() bool { return st.BodyDefinite && !st.BodyUnsure }
 
+// hasOpenBodyKey reports whether an earlier try of a plain job's body sent, or may
+// have sent, its key and got no definite answer: only a try that reads the key again
+// can settle it.
+func (st *RunState) hasOpenBodyKey() bool {
+	return st.BodyCut || st.BodyKeyed && !st.BodyDefinite
+}
+
+// isBodyKeyDeclined reports whether the key of the stretch's body got a definite no.
+// A body that never read its key asked for nothing under it, so its no settles no
+// other try and gives the body no new key.
+func (s Stretch) isBodyKeyDeclined() bool { return s.BodyEnd == BodyNo && s.BodyKeyed }
+
 // hasCalls reports whether the current stretch saved a record that runs or
 // waits, so its body was no plain job's.
 func (st *RunState) hasCalls() bool { return !st.isPlainJob() }
