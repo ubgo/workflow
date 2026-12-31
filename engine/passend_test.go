@@ -43,12 +43,12 @@ func TestEveryPassEndsOnce(t *testing.T) {
 	for name, way := range passWays() {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			l := newPassLog()
+			ns := &notices{}
 			r := newRig(t)
-			want := way(r, l)
-			l.saw(r, want)
+			want := way(r, ns)
+			ns.saw(r, want)
 			r.idle(r.eng)
-			l.ends(t)
+			ns.byPass(t)
 		})
 	}
 	t.Run("overlapping", overlapping)
@@ -56,12 +56,12 @@ func TestEveryPassEndsOnce(t *testing.T) {
 
 // wayStart starts fl on a worker of an engine over be (r.be when nil) and
 // returns the handle.
-func wayStart[In, Out any](r *rig, l *passLog, be backend.Backend, fl workflow.Flow[In, Out], v In, opts ...engine.Option) workflow.Handle[Out] {
+func wayStart[In, Out any](r *rig, ns *notices, be backend.Backend, fl workflow.Flow[In, Out], v In, opts ...engine.Option) workflow.Handle[Out] {
 	r.t.Helper()
 	if be == nil {
 		be = r.be
 	}
-	r.eng = r.engineOn(be, append([]engine.Option{engine.Observe(l.observe), engine.Hook(l.hooks()), engine.GiveBackDelay(20 * time.Millisecond)}, opts...)...)
+	r.eng = r.engineOn(be, append([]engine.Option{engine.Observe(ns.observe), engine.Hook(ns.hooks()), engine.GiveBackDelay(20 * time.Millisecond)}, opts...)...)
 	r.worker(r.eng, defs(fl))
 	h, err := fl.Start(r.ctx, r.eng, v)
 	if err != nil {
@@ -71,7 +71,7 @@ func wayStart[In, Out any](r *rig, l *passLog, be backend.Backend, fl workflow.F
 }
 
 // passWays are every way a pass can end, each run by its own rig.
-func passWays() map[string]func(r *rig, l *passLog) passEnd {
+func passWays() map[string]func(r *rig, ns *notices) passEnd {
 	ways := settledWays()
 	for name, way := range unsettledWays() {
 		ways[name] = way
@@ -80,34 +80,34 @@ func passWays() map[string]func(r *rig, l *passLog) passEnd {
 }
 
 // settledWays are the pass ends that settle a status.
-func settledWays() map[string]func(r *rig, l *passLog) passEnd {
+func settledWays() map[string]func(r *rig, ns *notices) passEnd {
 	sig := workflow.NewSignal[string]("go")
-	return map[string]func(r *rig, l *passLog) passEnd{
-		"done": func(r *rig, l *passLog) passEnd {
+	return map[string]func(r *rig, ns *notices) passEnd{
+		"done": func(r *rig, ns *notices) passEnd {
 			var n atomic.Int32
-			wayStart(r, l, nil, plain("done", &n), in{})
+			wayStart(r, ns, nil, plain("done", &n), in{})
 			return passEnd{journal.PassSettled, journal.RunDone}
 		},
-		"failed": func(r *rig, l *passLog) passEnd {
-			wayStart(r, l, nil, workflow.Define("failed", func(ctx workflow.Ctx, v in) (out, error) {
+		"failed": func(r *rig, ns *notices) passEnd {
+			wayStart(r, ns, nil, workflow.Define("failed", func(ctx workflow.Ctx, v in) (out, error) {
 				return out{}, workflow.Permanent(errors.New("declined"))
 			}), in{})
 			return passEnd{journal.PassSettled, journal.RunFailed}
 		},
-		"changed": func(r *rig, l *passLog) passEnd {
+		"changed": func(r *rig, ns *notices) passEnd {
 			type was struct{ Born string }
 			type now struct{ Born time.Time }
 			started := workflow.Define("changed", func(ctx workflow.Ctx, v was) (int, error) { return 1, nil })
 			runs := workflow.Define("changed", func(ctx workflow.Ctx, v now) (int, error) { return 1, nil })
-			r.eng = r.engine(engine.Observe(l.observe))
+			r.eng = r.engine(engine.Observe(ns.observe))
 			r.worker(r.eng, defs(runs))
 			if _, err := started.Start(r.ctx, r.engine(), was{Born: "monday"}); err != nil {
 				r.t.Fatal(err)
 			}
 			return passEnd{journal.PassSettled, journal.RunChanged}
 		},
-		"cancelled": func(r *rig, l *passLog) passEnd {
-			wayStart(r, l, nil, workflow.Define("cancelled", func(ctx workflow.Ctx, v in) (out, error) {
+		"cancelled": func(r *rig, ns *notices) passEnd {
+			wayStart(r, ns, nil, workflow.Define("cancelled", func(ctx workflow.Ctx, v in) (out, error) {
 				return workflow.Run(ctx, "slow", func(c context.Context) (out, error) {
 					<-c.Done()
 					return out{}, c.Err()
@@ -115,74 +115,74 @@ func settledWays() map[string]func(r *rig, l *passLog) passEnd {
 			}, workflow.Timeout(200*time.Millisecond)), in{})
 			return passEnd{journal.PassSettled, journal.RunCancelled}
 		},
-		"waiting": func(r *rig, l *passLog) passEnd {
-			wayStart(r, l, nil, workflow.Define("waiting", func(ctx workflow.Ctx, v in) (out, error) {
+		"waiting": func(r *rig, ns *notices) passEnd {
+			wayStart(r, ns, nil, workflow.Define("waiting", func(ctx workflow.Ctx, v in) (out, error) {
 				_, err := workflow.Wait(ctx, "go", sig)
 				return out{}, err
 			}, workflow.Accepts(sig)), in{})
 			return passEnd{journal.PassSettled, journal.RunWaiting}
 		},
-		"retried": func(r *rig, l *passLog) passEnd {
+		"retried": func(r *rig, ns *notices) passEnd {
 			var n atomic.Int32
-			wayStart(r, l, nil, workflow.Define("retried", func(ctx workflow.Ctx, v in) (out, error) {
+			wayStart(r, ns, nil, workflow.Define("retried", func(ctx workflow.Ctx, v in) (out, error) {
 				if n.Add(1) == 1 {
 					return out{}, errors.New("not yet")
 				}
 				return out{N: 1}, nil
 			}, workflow.JobRetry(workflow.RetryPolicy{Attempts: 2, Initial: 30 * time.Millisecond})), in{})
-			l.saw(r, passEnd{journal.PassSettled, journal.RunQueued})
+			ns.saw(r, passEnd{journal.PassSettled, journal.RunQueued})
 			return passEnd{journal.PassSettled, journal.RunDone}
 		},
-		"snoozed": func(r *rig, l *passLog) passEnd {
+		"snoozed": func(r *rig, ns *notices) passEnd {
 			var n atomic.Int32
-			wayStart(r, l, nil, workflow.Define("snoozed", func(ctx workflow.Ctx, v in) (out, error) {
+			wayStart(r, ns, nil, workflow.Define("snoozed", func(ctx workflow.Ctx, v in) (out, error) {
 				if n.Add(1) == 1 {
 					return out{}, workflow.Snooze(30 * time.Millisecond)
 				}
 				return out{N: 1}, nil
 			}), in{})
-			l.saw(r, passEnd{journal.PassSettled, journal.RunQueued})
+			ns.saw(r, passEnd{journal.PassSettled, journal.RunQueued})
 			return passEnd{journal.PassSettled, journal.RunDone}
 		},
-		"continued": func(r *rig, l *passLog) passEnd {
+		"continued": func(r *rig, ns *notices) passEnd {
 			self := workflow.Ref[int, int]("continued")
-			wayStart(r, l, nil, workflow.Define("continued", func(ctx workflow.Ctx, n int) (int, error) {
+			wayStart(r, ns, nil, workflow.Define("continued", func(ctx workflow.Ctx, n int) (int, error) {
 				if n == 1 {
 					return 2, nil
 				}
 				return 0, self.ContinueAsNew(ctx, 1)
 			}), 0)
-			l.saw(r, passEnd{journal.PassSettled, journal.RunDone})
+			ns.saw(r, passEnd{journal.PassSettled, journal.RunDone})
 			return passEnd{journal.PassSettled, journal.RunQueued}
 		},
 	}
 }
 
 // unsettledWays are the pass ends that settle nothing.
-func unsettledWays() map[string]func(r *rig, l *passLog) passEnd {
-	return map[string]func(r *rig, l *passLog) passEnd{
-		"observer panics": func(r *rig, l *passLog) passEnd {
+func unsettledWays() map[string]func(r *rig, ns *notices) passEnd {
+	return map[string]func(r *rig, ns *notices) passEnd{
+		"observer panics": func(r *rig, ns *notices) passEnd {
 			var once atomic.Bool
-			l.bad = func(o journal.Observed) {
+			ns.after = func(o journal.Observed) {
 				if o.Status == journal.RunRunning && once.CompareAndSwap(false, true) {
 					panic("observer broke")
 				}
 			}
 			var n atomic.Int32
-			wayStart(r, l, nil, plain("obs", &n), in{})
-			l.saw(r, passEnd{journal.PassSettled, journal.RunDone})
+			wayStart(r, ns, nil, plain("obs", &n), in{})
+			ns.saw(r, passEnd{journal.PassSettled, journal.RunDone})
 			return passEnd{left: journal.PassGaveBack}
 		},
 		"codec down": codecDown,
-		"lease lost": func(r *rig, l *passLog) passEnd {
+		"lease lost": func(r *rig, ns *notices) passEnd {
 			var n atomic.Int32
 			f := once(fails)
 			f.err = journal.ErrLeaseLost
-			wayStart(r, l, &hooked{Backend: r.be, before: f.in("Settle")}, plain("lost", &n), in{}, engine.Lease(1500*time.Millisecond))
-			l.saw(r, passEnd{journal.PassSettled, journal.RunDone})
+			wayStart(r, ns, &hooked{Backend: r.be, before: f.in("Settle")}, plain("lost", &n), in{}, engine.Lease(1500*time.Millisecond))
+			ns.saw(r, passEnd{journal.PassSettled, journal.RunDone})
 			return passEnd{left: journal.PassLeaseLost}
 		},
-		"settle failed": func(r *rig, l *passLog) passEnd {
+		"settle failed": func(r *rig, ns *notices) passEnd {
 			var n atomic.Int32
 			var first atomic.Pointer[string] // the token of the first lease, under which every settle fails
 			be := &hooked{Backend: r.be, settle: func(ctx context.Context, l journal.Lease, s journal.Settlement) ([]journal.Change, error) {
@@ -192,8 +192,8 @@ func unsettledWays() map[string]func(r *rig, l *passLog) passEnd {
 				}
 				return r.be.Settle(ctx, l, s)
 			}}
-			wayStart(r, l, be, plain("unsettled", &n), in{}, engine.Lease(1500*time.Millisecond))
-			l.saw(r, passEnd{journal.PassSettled, journal.RunDone})
+			wayStart(r, ns, be, plain("unsettled", &n), in{}, engine.Lease(1500*time.Millisecond))
+			ns.saw(r, passEnd{journal.PassSettled, journal.RunDone})
 			return passEnd{left: journal.PassSettleFailed}
 		},
 		"host stopped": hostStopped,
@@ -202,7 +202,7 @@ func unsettledWays() map[string]func(r *rig, l *passLog) passEnd {
 
 // hostStopped stops a worker while its pass waits in a call; a second worker
 // finishes the run.
-func hostStopped(r *rig, l *passLog) passEnd {
+func hostStopped(r *rig, ns *notices) passEnd {
 	var n atomic.Int32
 	entered := make(chan struct{})
 	fl := workflow.Define("stopped", func(ctx workflow.Ctx, v in) (out, error) {
@@ -215,7 +215,7 @@ func hostStopped(r *rig, l *passLog) passEnd {
 			return out{N: 1}, nil
 		})
 	})
-	r.eng = r.engine(engine.Observe(l.observe), engine.Hook(l.hooks()), engine.Grace(50*time.Millisecond))
+	r.eng = r.engine(engine.Observe(ns.observe), engine.Hook(ns.hooks()), engine.Grace(50*time.Millisecond))
 	w := r.eng.Worker()
 	if err := w.Register(fl); err != nil {
 		r.t.Fatal(err)
@@ -226,7 +226,7 @@ func hostStopped(r *rig, l *passLog) passEnd {
 	}
 	recv(r.t, entered, "the step")
 	stop()
-	l.saw(r, passEnd{left: journal.PassStopped})
+	ns.saw(r, passEnd{left: journal.PassStopped})
 	r.worker(r.eng, defs(fl))
 	return passEnd{journal.PassSettled, journal.RunDone}
 }
@@ -248,7 +248,7 @@ func (c *flakyCodec) Unmarshal(ctx context.Context, i journal.CodecInfo, b []byt
 // codecDown parks a run, loses the codec's key and wakes the run: its pass
 // cannot read what the first one saved and is given back until a host has
 // the key.
-func codecDown(r *rig, l *passLog) passEnd {
+func codecDown(r *rig, ns *notices) passEnd {
 	var down atomic.Bool
 	sig := workflow.NewSignal[string]("go")
 	fl := workflow.Define("codec", func(ctx workflow.Ctx, v in) (out, error) {
@@ -259,8 +259,8 @@ func codecDown(r *rig, l *passLog) passEnd {
 		_, err = workflow.Wait(ctx, "go", sig)
 		return o, err
 	}, workflow.Accepts(sig))
-	h := wayStart(r, l, nil, fl, in{}, engine.Codec(&flakyCodec{Codec: codec.JSON(), down: &down}))
-	l.saw(r, passEnd{journal.PassSettled, journal.RunWaiting})
+	h := wayStart(r, ns, nil, fl, in{}, engine.Codec(&flakyCodec{Codec: codec.JSON(), down: &down}))
+	ns.saw(r, passEnd{journal.PassSettled, journal.RunWaiting})
 	down.Store(true)
 	if err := workflow.Send(r.ctx, r.eng, h.Ref(), sig, "now"); err != nil {
 		r.t.Fatal(err)

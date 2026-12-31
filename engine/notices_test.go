@@ -10,6 +10,70 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
+// notices records what an engine tells: every notice its observers get, and
+// every CallInfo its hooks are given.
+type notices struct {
+	mu    sync.Mutex
+	got   []journal.Observed
+	calls []journal.CallInfo
+
+	after func(o journal.Observed) // called once a notice is kept, before the engine goes on: it may panic or take long; nil: nothing
+}
+
+func (n *notices) observe(o journal.Observed) {
+	defer changed() // after the unlock
+	n.mu.Lock()
+	n.got = append(n.got, o)
+	n.mu.Unlock()
+	if n.after != nil {
+		n.after(o)
+	}
+}
+
+// hooks keep every CallInfo a Before and an After got.
+func (n *notices) hooks() workflow.Hooks {
+	keep := func(c journal.CallInfo) {
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		n.calls = append(n.calls, c)
+	}
+	return workflow.Hooks{
+		Before: func(ctx context.Context, c journal.CallInfo) context.Context { keep(c); return ctx },
+		After:  func(_ context.Context, c journal.CallInfo, _ journal.CallResult) { keep(c) },
+	}
+}
+
+// all are the notices so far, in order.
+func (n *notices) all() []journal.Observed {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return slices.Clone(n.got)
+}
+
+// count is how many notices of run had status.
+func (n *notices) count(run workflow.RunID, s workflow.RunStatus) int {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	c := 0
+	for _, o := range n.got {
+		if o.Run == run && o.Status == s {
+			c++
+		}
+	}
+	return c
+}
+
+func (n *notices) first(run workflow.RunID, s workflow.RunStatus) journal.Observed {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for _, o := range n.got {
+		if o.Run == run && o.Status == s {
+			return o
+		}
+	}
+	return journal.Observed{}
+}
+
 // statuses are the statuses a run's notices named, in order.
 func (n *notices) statuses(run workflow.RunID) []workflow.RunStatus {
 	n.mu.Lock()
@@ -50,119 +114,26 @@ func (n *notices) want(r *rig, run workflow.RunID, want ...workflow.RunStatus) {
 	}
 }
 
-// passNotices keeps what each pass told of itself, in order: its running notice
-// and how it left.
-type passNotices struct {
-	mu      sync.Mutex
-	passes  []string
-	told    map[string][]string
-	running func() // called on the first running notice, before it returns
-}
-
-func (n *passNotices) observe(o journal.Observed) {
-	defer changed() // after the unlock
-	if o.Pass == "" || o.Status != journal.RunRunning && o.Left == "" {
-		return
-	}
-	what := string(o.Left)
-	if what == "" {
-		what = string(o.Status)
-	}
-	n.mu.Lock()
-	if n.told == nil {
-		n.told = map[string][]string{}
-	}
-	if n.told[o.Pass] == nil {
-		n.passes = append(n.passes, o.Pass)
-	}
-	n.told[o.Pass] = append(n.told[o.Pass], what)
-	f := n.running
-	n.running = nil
-	n.mu.Unlock()
-	if f != nil {
-		f()
-	}
-}
-
-func (n *passNotices) all() (out [][]string) {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	for _, p := range n.passes {
-		out = append(out, n.told[p])
+// told is what each pass told of itself, its running notice and how it left, in
+// the order the passes began.
+func (n *notices) told() (out [][]string) {
+	at := map[string]int{} // where in out a pass is
+	for _, o := range n.all() {
+		if o.Pass == "" || o.Status != journal.RunRunning && o.Left == "" {
+			continue
+		}
+		i, seen := at[o.Pass]
+		if !seen {
+			i, at[o.Pass] = len(out), len(out)
+			out = append(out, nil)
+		}
+		what := string(o.Left)
+		if what == "" {
+			what = string(o.Status)
+		}
+		out[i] = append(out[i], what)
 	}
 	return out
-}
-
-// notices records what the observers get.
-type notices struct {
-	mu  sync.Mutex
-	got []journal.Observed
-}
-
-func (n *notices) observe(o journal.Observed) {
-	defer changed() // after the unlock
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	n.got = append(n.got, o)
-}
-
-// count is how many notices of run had status.
-func (n *notices) count(run workflow.RunID, s workflow.RunStatus) int {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	c := 0
-	for _, o := range n.got {
-		if o.Run == run && o.Status == s {
-			c++
-		}
-	}
-	return c
-}
-
-func (n *notices) first(run workflow.RunID, s workflow.RunStatus) journal.Observed {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	for _, o := range n.got {
-		if o.Run == run && o.Status == s {
-			return o
-		}
-	}
-	return journal.Observed{}
-}
-
-// passLog keeps every notice an Observer got, per run, in order, and every
-// CallInfo the hooks were given.
-type passLog struct {
-	mu    sync.Mutex
-	by    map[workflow.RunID][]journal.Observed
-	calls []journal.CallInfo
-	bad   func(o journal.Observed) // set: called first, may panic
-}
-
-func newPassLog() *passLog { return &passLog{by: map[workflow.RunID][]journal.Observed{}} }
-
-func (l *passLog) observe(o journal.Observed) {
-	defer changed()
-	l.mu.Lock()
-	l.by[o.Run] = append(l.by[o.Run], o)
-	bad := l.bad
-	l.mu.Unlock()
-	if bad != nil && (o.Status != "" || o.Left != "") {
-		bad(o)
-	}
-}
-
-// hooks keep every CallInfo a Before and an After got.
-func (l *passLog) hooks() workflow.Hooks {
-	keep := func(c journal.CallInfo) {
-		l.mu.Lock()
-		defer l.mu.Unlock()
-		l.calls = append(l.calls, c)
-	}
-	return workflow.Hooks{
-		Before: func(ctx context.Context, c journal.CallInfo) context.Context { keep(c); return ctx },
-		After:  func(_ context.Context, c journal.CallInfo, _ journal.CallResult) { keep(c) },
-	}
 }
 
 // passEnd is what one pass end said: why it left and, when settled, the status.
@@ -171,34 +142,40 @@ type passEnd struct {
 	status journal.RunStatus
 }
 
-// passBook follows the passes of one run while ends reads its notices.
+// ended reports whether an end like want has been told: any status when want has
+// none.
+func (n *notices) ended(want passEnd) bool {
+	return slices.ContainsFunc(n.all(), func(o journal.Observed) bool {
+		return o.Left == want.left && (want.status == "" || o.Status == want.status)
+	})
+}
+
+// saw waits until an end like want has been told.
+func (n *notices) saw(r *rig, want passEnd) {
+	r.t.Helper()
+	r.eventually("a pass that ended "+string(want.left)+" "+string(want.status), func() bool { return n.ended(want) })
+}
+
+// passBook follows the passes of one run while byPass reads its notices.
 type passBook struct {
 	run   workflow.RunID
 	open  map[string]bool           // a pass id whose running notice came and whose end has not
 	owner map[string]workflow.RunID // every pass id seen, and its run
 }
 
-// ends checks the rule per pass id (a pass's running notice comes first, its
-// records and its end follow, and exactly one notice has Left; two passes of
-// one run may overlap; a notice without a pass id is never a pass's) and that
-// every hook call names a pass of its run, and returns every end seen.
-func (l *passLog) ends(t *testing.T) []passEnd {
+// byPass returns each pass's end by its id, and checks the rule of the notices: a
+// pass's running notice comes first, its records and its end follow, and exactly
+// one notice has Left. Two passes of one run may overlap, a notice without a pass
+// id is never a pass's, and every hook call names a pass of its run.
+func (n *notices) byPass(t *testing.T) map[string]passEnd {
 	t.Helper()
-	var all []passEnd
-	for _, e := range l.byPass(t) {
-		all = append(all, e)
+	byRun := map[workflow.RunID][]journal.Observed{}
+	for _, o := range n.all() {
+		byRun[o.Run] = append(byRun[o.Run], o)
 	}
-	return all
-}
-
-// byPass checks the rule as ends does and returns each pass's end by its id.
-func (l *passLog) byPass(t *testing.T) map[string]passEnd {
-	t.Helper()
-	l.mu.Lock()
-	defer l.mu.Unlock()
 	all := map[string]passEnd{}
 	owner := map[string]workflow.RunID{}
-	for run, seen := range l.by {
+	for run, seen := range byRun {
 		b := passBook{run: run, open: map[string]bool{}, owner: owner}
 		for i, o := range seen {
 			if e, ok := b.see(t, i, o); ok {
@@ -209,7 +186,9 @@ func (l *passLog) byPass(t *testing.T) map[string]passEnd {
 			t.Errorf("run %s: pass %s started and never ended: %v", run, id, seen)
 		}
 	}
-	for _, c := range l.calls {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for _, c := range n.calls {
 		if run, ok := owner[c.Pass]; !ok || run != c.Run {
 			t.Errorf("hook call %s of run %s names pass %q, not a pass of that run", c.Key, c.Run, c.Pass)
 		}
@@ -247,82 +226,4 @@ func (b passBook) see(t *testing.T, i int, o journal.Observed) (passEnd, bool) {
 		return e, true
 	}
 	return passEnd{}, false
-}
-
-// saw waits until an end like want has been told.
-func (l *passLog) saw(r *rig, want passEnd) {
-	r.t.Helper()
-	r.eventually("a pass that ended "+string(want.left)+" "+string(want.status), func() bool {
-		l.mu.Lock()
-		defer l.mu.Unlock()
-		for _, seen := range l.by {
-			for _, o := range seen {
-				if o.Left == want.left && (want.status == "" || o.Status == want.status) {
-					return true
-				}
-			}
-		}
-		return false
-	})
-}
-
-// ended reports whether an end like want has been told.
-func (l *passLog) ended(want passEnd) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	for _, seen := range l.by {
-		for _, o := range seen {
-			if o.Left == want.left && (want.status == "" || o.Status == want.status) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// passesOf returns the ids of the one run's two passes in the order they
-// started, and checks that each sent a record under its own id.
-func (l *passLog) passesOf(t *testing.T) (a, b string) {
-	t.Helper()
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if len(l.by) != 1 {
-		t.Fatalf("%d runs seen, want 1", len(l.by))
-	}
-	var ids []string
-	records := map[string]int{}
-	for _, seen := range l.by {
-		for _, o := range seen {
-			switch {
-			case o.Status == journal.RunRunning:
-				ids = append(ids, o.Pass)
-			case o.Status == "" && o.Left == "":
-				records[o.Pass]++
-			}
-		}
-	}
-	if len(ids) != 2 || ids[0] == ids[1] || ids[0] == "" {
-		t.Fatalf("pass ids %q, want two different ones", ids)
-	}
-	for _, id := range ids {
-		if records[id] == 0 {
-			t.Errorf("pass %s sent no record under its own id (records by pass: %v)", id, records)
-		}
-	}
-	return ids[0], ids[1]
-}
-
-// hooksOf checks that A's try and B's try of the call each named their own
-// pass, in a Before and an After.
-func (l *passLog) hooksOf(t *testing.T, a, b string) {
-	t.Helper()
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	by := map[string]int{}
-	for _, c := range l.calls {
-		by[c.Pass]++
-	}
-	if by[a] != 2 || by[b] != 2 || len(by) != 2 {
-		t.Fatalf("hook calls by pass %v, want a Before and an After for A (%s) and for B (%s)", by, a, b)
-	}
 }

@@ -23,7 +23,7 @@ func overlapping(t *testing.T) {
 	t.Parallel()
 	const lease = 30 * time.Second
 	r := newFakeRig(t)
-	l := newPassLog()
+	ns := &notices{}
 	var mu sync.Mutex
 	var tokens []string // of every lease the backend handed out
 	be := &hooked{Backend: r.be, claim: func(ctx context.Context, q backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
@@ -35,7 +35,7 @@ func overlapping(t *testing.T) {
 		}
 		return cs, changes, err
 	}}
-	r.eng = r.engineOn(be, engine.Lease(lease), engine.Observe(l.observe), engine.Hook(l.hooks()))
+	r.eng = r.engineOn(be, engine.Lease(lease), engine.Observe(ns.observe), engine.Hook(ns.hooks()))
 	var tries atomic.Int32
 	entered, release := make(chan struct{}), make(chan struct{})
 	fl := workflow.Define("overlap", func(ctx workflow.Ctx, v in) (out, error) {
@@ -59,20 +59,65 @@ func overlapping(t *testing.T) {
 	r.fk.Advance(lease + time.Second) // A fences itself; the store's lease ends
 	r.eventually("pass B settled the run while A still runs", func() bool {
 		r.fk.Advance(10 * time.Millisecond) // the poll that claims it again
-		return l.ended(passEnd{journal.PassSettled, journal.RunDone})
+		return ns.ended(passEnd{journal.PassSettled, journal.RunDone})
 	})
 	close(release)
-	l.saw(r, passEnd{left: journal.PassLeaseLost})
+	ns.saw(r, passEnd{left: journal.PassLeaseLost})
 	r.idle(r.eng)
-	a, b := l.passesOf(t)
-	ends := l.byPass(t)
+	a, b := passesOf(t, ns)
+	ends := ns.byPass(t)
 	if ends[a] != (passEnd{left: journal.PassLeaseLost}) || ends[b] != (passEnd{journal.PassSettled, journal.RunDone}) {
 		t.Fatalf("ends A %s %+v, B %s %+v: want A lease lost, B settled done", a, ends[a], b, ends[b])
 	}
-	l.hooksOf(t, a, b)
+	hooksOf(t, ns, a, b)
 	mu.Lock()
 	defer mu.Unlock()
 	noToken(t, tokens, a, b)
+}
+
+// passesOf returns the ids of the one run's two passes in the order they
+// started, and checks that each sent a record under its own id.
+func passesOf(t *testing.T, ns *notices) (a, b string) {
+	t.Helper()
+	runs := map[workflow.RunID]bool{}
+	var ids []string
+	records := map[string]int{}
+	for _, o := range ns.all() {
+		runs[o.Run] = true
+		switch {
+		case o.Status == journal.RunRunning:
+			ids = append(ids, o.Pass)
+		case o.Status == "" && o.Left == "":
+			records[o.Pass]++
+		}
+	}
+	if len(runs) != 1 {
+		t.Fatalf("%d runs seen, want 1", len(runs))
+	}
+	if len(ids) != 2 || ids[0] == ids[1] || ids[0] == "" {
+		t.Fatalf("pass ids %q, want two different ones", ids)
+	}
+	for _, id := range ids {
+		if records[id] == 0 {
+			t.Errorf("pass %s sent no record under its own id (records by pass: %v)", id, records)
+		}
+	}
+	return ids[0], ids[1]
+}
+
+// hooksOf checks that A's try and B's try of the call each named their own
+// pass, in a Before and an After.
+func hooksOf(t *testing.T, ns *notices, a, b string) {
+	t.Helper()
+	ns.mu.Lock()
+	defer ns.mu.Unlock()
+	by := map[string]int{}
+	for _, c := range ns.calls {
+		by[c.Pass]++
+	}
+	if by[a] != 2 || by[b] != 2 || len(by) != 2 {
+		t.Fatalf("hook calls by pass %v, want a Before and an After for A (%s) and for B (%s)", by, a, b)
+	}
 }
 
 // noToken checks that no pass id is a lease token or holds one: the token

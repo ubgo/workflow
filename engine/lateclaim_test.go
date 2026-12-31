@@ -126,6 +126,16 @@ func (b *lateAnswers) died() []int {
 	return slices.Clone(b.reclaims)
 }
 
+// onceRunning is a notices' after that calls f at the first running notice of a pass.
+func onceRunning(f func()) func(journal.Observed) {
+	var called atomic.Bool
+	return func(o journal.Observed) {
+		if o.Pass != "" && o.Status == journal.RunRunning && called.CompareAndSwap(false, true) {
+			f()
+		}
+	}
+}
+
 // Whatever answers late, and whether or not the goroutine that keeps the lease had
 // its turn, the pass itself finds its lease over before the body begins, gives
 // the run back, and the run ends once under the next claim. No worker died, so none is counted, however
@@ -138,22 +148,22 @@ func TestALateClaimBeginsNoBody(t *testing.T) {
 	for _, c := range []struct {
 		name  string
 		after time.Duration
-		set   func(b *lateAnswers, n *passNotices, late func())
+		set   func(b *lateAnswers, n *notices, late func())
 		told  [][]string
 	}{
-		{"the claim's answer comes after the lease", pastLease, func(b *lateAnswers, _ *passNotices, late func()) { b.claimed = late }, early},
-		{"the claim's answer comes after the fence, within the lease", pastFence, func(b *lateAnswers, _ *passNotices, late func()) { b.claimed = late }, early},
-		{"the admission's answer comes late", pastLease, func(b *lateAnswers, _ *passNotices, late func()) { b.admitted = late }, early},
-		{"an observer of the running notice takes long", pastLease, func(_ *lateAnswers, n *passNotices, late func()) { n.running = late }, begun},
-		{"the clock the pass starts by answers late", pastLease, func(b *lateAnswers, n *passNotices, late func()) {
-			n.running = func() { b.mu.Lock(); b.now = late; b.mu.Unlock() }
+		{"the claim's answer comes after the lease", pastLease, func(b *lateAnswers, _ *notices, late func()) { b.claimed = late }, early},
+		{"the claim's answer comes after the fence, within the lease", pastFence, func(b *lateAnswers, _ *notices, late func()) { b.claimed = late }, early},
+		{"the admission's answer comes late", pastLease, func(b *lateAnswers, _ *notices, late func()) { b.admitted = late }, early},
+		{"an observer of the running notice takes long", pastLease, func(_ *lateAnswers, n *notices, late func()) { n.after = onceRunning(late) }, begun},
+		{"the clock the pass starts by answers late", pastLease, func(b *lateAnswers, n *notices, late func()) {
+			n.after = onceRunning(func() { b.mu.Lock(); b.now = late; b.mu.Unlock() })
 		}, begun},
 	} {
 		run := func(t *testing.T, clk func(*fakeClock) clock.Clock) {
 			r := newFakeRig(t)
-			be, told := newLateAnswers(r.be), &passNotices{}
-			c.set(be, told, func() { r.fk.Advance(c.after) })
-			eng := engine.New(be, engine.Clock(clk(r.fk)), logTo(r.log), engine.Lease(lateLease), engine.MaxReclaims(1), engine.Observe(told.observe))
+			be, ns := newLateAnswers(r.be), &notices{}
+			c.set(be, ns, func() { r.fk.Advance(c.after) })
+			eng := engine.New(be, engine.Clock(clk(r.fk)), logTo(r.log), engine.Lease(lateLease), engine.MaxReclaims(1), engine.Observe(ns.observe))
 			var bodies []int32 // the claim each body began under
 			fl := workflow.Define("late", func(workflow.Ctx, in) (int, error) {
 				if bodies = append(bodies, be.took.Load()); be.took.Load() == 1 {
@@ -179,10 +189,10 @@ func TestALateClaimBeginsNoBody(t *testing.T) {
 				t.Errorf("the claims count %v dead workers, want none", got)
 			}
 			r.eventually("the end of every pass told", func() bool { // the late one's may come after the next pass's
-				got := told.all()
+				got := ns.told()
 				return len(got) >= len(c.told) && !slices.ContainsFunc(got, func(p []string) bool { return len(p) < 2 })
 			})
-			if got := told.all(); !slices.EqualFunc(got, c.told, slices.Equal[[]string]) {
+			if got := ns.told(); !slices.EqualFunc(got, c.told, slices.Equal[[]string]) {
 				t.Errorf("the passes told %v, want %v", got, c.told)
 			}
 		}
