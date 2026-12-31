@@ -20,22 +20,29 @@ import (
 
 // Buckets keeps the levels of leaky buckets in the database, shared by every
 // process on it: the place for the rate limits of lib/ratelimit. A capacity or a
-// leak that is not above zero and finite, and a cost or a level that is not a
-// number, is ErrInvalid, and so is a cost above the capacity in Take.
+// leak that is not above zero and finite, a cost that is negative or infinite, and a
+// cost or a level that is not a number, is ErrInvalid, and so is a cost above the
+// capacity in Take.
 type Buckets struct{ s *Store }
 
 // Buckets returns the store's bucket store. Migrate creates its table.
 func (s *Store) Buckets() *Buckets { return &Buckets{s: s} }
 
-// validBucket checks a bucket's size, and the cost or level a call gives.
-func validBucket(capacity, leak, units float64) error {
+// validBucket checks a bucket's size.
+func validBucket(capacity, leak float64) error {
 	if !(capacity > 0) || !(leak > 0) || math.IsInf(capacity, 0) || math.IsInf(leak, 0) {
 		return fmt.Errorf("%w: a bucket needs a positive, finite capacity and leak (got %v, %v)", ErrInvalid, capacity, leak)
 	}
-	if math.IsNaN(units) {
-		return fmt.Errorf("%w: a bucket's cost or level is not a number", ErrInvalid)
-	}
 	return nil
+}
+
+// validCost checks a bucket's size and the cost a call adds. A negative cost would free
+// units that others have taken, and an infinite one would never leak away.
+func validCost(capacity, leak, cost float64) error {
+	if !(cost >= 0) || math.IsInf(cost, 0) {
+		return fmt.Errorf("%w: a bucket's cost is a finite number of units, zero or more (got %v)", ErrInvalid, cost)
+	}
+	return validBucket(capacity, leak)
 }
 
 // Take adds cost to key's level and returns zero when the level stays within
@@ -43,7 +50,7 @@ func validBucket(capacity, leak, units float64) error {
 // excess: wait that long and call again. A cost above capacity never fits, so it is
 // ErrInvalid. Use Reserve to keep a place in the queue.
 func (b *Buckets) Take(ctx context.Context, key string, capacity, leakPerSecond, cost float64) (time.Duration, error) {
-	if err := validBucket(capacity, leakPerSecond, cost); err != nil {
+	if err := validCost(capacity, leakPerSecond, cost); err != nil {
 		return 0, err
 	}
 	if cost > capacity {
@@ -71,7 +78,7 @@ func (b *Buckets) Take(ctx context.Context, key string, capacity, leakPerSecond,
 // their times in the order their writes took the bucket, and no reservation is lost
 // or counted twice.
 func (b *Buckets) Reserve(ctx context.Context, key string, capacity, leakPerSecond, cost float64) (time.Duration, error) {
-	if err := validBucket(capacity, leakPerSecond, cost); err != nil {
+	if err := validCost(capacity, leakPerSecond, cost); err != nil {
 		return 0, err
 	}
 	var wait time.Duration
@@ -132,8 +139,11 @@ func waitOver(over, leak float64, at, now time.Time) time.Duration {
 // ratelimit.BucketStore: the level holds reservations whose calls the provider has
 // not seen yet, and a lower reading would free what is already promised.
 func (b *Buckets) Observe(ctx context.Context, key string, capacity, leakPerSecond, level float64) error {
-	if err := validBucket(capacity, leakPerSecond, level); err != nil {
+	if err := validBucket(capacity, leakPerSecond); err != nil {
 		return err
+	}
+	if math.IsNaN(level) {
+		return fmt.Errorf("%w: a bucket's level is not a number", ErrInvalid)
 	}
 	return b.s.inTxKeyed(ctx, func(x *sqlTx) error {
 		l, err := x.leakedBucket(key, leakPerSecond)

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"math/rand/v2"
 	"os"
 	"os/exec"
@@ -300,6 +301,38 @@ func TestTakeRefusesWhatNeverFits(t *testing.T) {
 			}
 			if w, err := s.store.Reserve(ctx, "k", spec, 2.5, fk.Now()); err != nil || w != 2500*time.Millisecond {
 				t.Errorf("%s: a reservation past the capacity: wait %v, %v; want 2.5s", s.name, w, err)
+			}
+		}
+	})
+}
+
+// TestBucketsRefuseACostThatIsNone: a cost below zero would free what others have taken,
+// and an infinite one would never leak away. Both stores refuse them, and one that is not
+// a number, and the level stays as it was.
+func TestBucketsRefuseACostThatIsNone(t *testing.T) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
+		ctx := context.Background()
+		fk := clock.NewFake(bucketT0)
+		sql := sqlBuckets{e.Open(t, e.Loc(t), sqlstore.WithClock(fk)).Buckets()}
+		spec := ratelimit.BucketSpec{Capacity: 10, LeakPerSecond: 1}
+		for _, s := range []struct {
+			name  string
+			store ratelimit.BucketStore
+			want  error
+		}{{"memory", &ratelimit.MemoryBuckets{}, workflow.ErrMisuse}, {"sql", sql, sqlstore.ErrInvalid}} {
+			if _, err := s.store.Reserve(ctx, "k", spec, 12, fk.Now()); err != nil {
+				t.Fatal(err)
+			}
+			for _, cost := range []float64{-1, -1000, math.Inf(1), math.Inf(-1), math.NaN()} {
+				if w, err := s.store.Take(ctx, "k", spec, cost, fk.Now()); !errors.Is(err, s.want) || w != 0 {
+					t.Errorf("%s: Take of %v: wait %v, %v; want %v", s.name, cost, w, err, s.want)
+				}
+				if w, err := s.store.Reserve(ctx, "k", spec, cost, fk.Now()); !errors.Is(err, s.want) || w != 0 {
+					t.Errorf("%s: Reserve of %v: wait %v, %v; want %v", s.name, cost, w, err, s.want)
+				}
+			}
+			if w, err := s.store.Take(ctx, "k", spec, 1, fk.Now()); err != nil || w != 3*time.Second {
+				t.Errorf("%s: one more unit after that: wait %v, %v; want 3s, for the 2 that were over and itself", s.name, w, err)
 			}
 		}
 	})

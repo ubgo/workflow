@@ -31,8 +31,21 @@ func (l bucketLevel) unitsAt(spec BucketSpec, now time.Time) float64 {
 	return l.units
 }
 
-// Take implements BucketStore. A cost above the capacity is workflow.ErrMisuse.
+// checkUnits refuses a cost that no store takes: one below zero would free units that
+// others have taken, and an infinite one would never leak away.
+func checkUnits(cost float64) error {
+	if !(cost >= 0) || math.IsInf(cost, 0) {
+		return fmt.Errorf("%w: ratelimit: a cost is a finite number of units, zero or more (got %v)", workflow.ErrMisuse, cost)
+	}
+	return nil
+}
+
+// Take implements BucketStore. A cost below zero, one that is not a finite number and
+// one above the capacity are workflow.ErrMisuse.
 func (m *MemoryBuckets) Take(_ context.Context, key string, spec BucketSpec, cost float64, now time.Time) (time.Duration, error) {
+	if err := checkUnits(cost); err != nil {
+		return 0, err
+	}
 	if cost > spec.Capacity {
 		return 0, fmt.Errorf("%w: ratelimit: a cost of %v never fits a bucket of %v", workflow.ErrMisuse, cost, spec.Capacity)
 	}
@@ -51,8 +64,12 @@ func (m *MemoryBuckets) Take(_ context.Context, key string, spec BucketSpec, cos
 	return 0, nil
 }
 
-// Reserve implements BucketStore.
+// Reserve implements BucketStore. A cost below zero and one that is not a finite number
+// are workflow.ErrMisuse.
 func (m *MemoryBuckets) Reserve(_ context.Context, key string, spec BucketSpec, cost float64, now time.Time) (time.Duration, error) {
+	if err := checkUnits(cost); err != nil {
+		return 0, err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.buckets == nil {

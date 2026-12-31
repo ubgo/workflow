@@ -32,7 +32,9 @@ func (s BucketSpec) validate() error {
 // credential needs once more than one process calls it.
 //
 // A store applies the leak itself, from the now it is given, and is safe
-// for concurrent use. Take checks and adds in one atomic step.
+// for concurrent use. Take checks and adds in one atomic step. Take and Reserve
+// refuse a cost that is below zero, infinite or not a number, and add nothing: such a
+// cost would free units that others have taken, or fill the bucket for ever.
 type BucketStore interface {
 	// Take adds cost to key's level and returns zero when it fits;
 	// otherwise it adds nothing and returns how long until it would fit. A
