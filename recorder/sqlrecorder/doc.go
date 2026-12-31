@@ -50,6 +50,9 @@
 //     the rest, and the runs behind them are pruned. An error of
 //     Retention.Archive itself ends the prune and deletes nothing of that
 //     batch.
+//   - A run that is too big to be archived and deleted within one write
+//     timeout is not lost, and never pruned either, until WithWriteTimeout
+//     gives more time. The error says so.
 //   - Any number of replicas may call Migrate as they start, beside writers.
 //     With nothing missing it locks no table; else they take turns, and a
 //     change waits a second at a time, letting others pass.

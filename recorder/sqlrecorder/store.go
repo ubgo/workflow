@@ -53,6 +53,10 @@ func WithRetries(n int) Option { return func(s *Store) { s.retries = n } }
 // waits on in the database for longer than a second or two, or 10 s behind a
 // network that died without closing the connection. Reads, a Prune's search
 // for its runs too, and Migrate end with the ctx they are called with.
+//
+// Prune reads, archives and deletes a run in one piece. A run so big that it does
+// not fit in d stays, and each Prune tries it again from its start and names it
+// in its error, until d is raised here. The other runs are pruned.
 func WithWriteTimeout(d time.Duration) Option { return func(s *Store) { s.timeout = d } }
 
 // WithArchiveTable moves each run a retention deletes, with its calls, to
@@ -61,6 +65,9 @@ func WithWriteTimeout(d time.Duration) Option { return func(s *Store) { s.timeou
 // a new row after that is merged with its archived copy when it is pruned
 // again, so a full copy stays full. A Retention.Archive set
 // beside it is still called first, at least once.
+//
+// A run goes there whole, in one write: one that does not fit in the write
+// timeout is never pruned until you raise that with WithWriteTimeout.
 func WithArchiveTable() Option { return func(s *Store) { s.archiveTable = true } }
 
 var prefixRE = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)

@@ -135,6 +135,46 @@ func TestMigrateTogether(t *testing.T) {
 	}
 }
 
+// The error of a prune whose write timeout ended names the run and the option
+// that gives more time, since a run that is too big for it would stay for ever.
+func TestPruneSaysHowToGiveMoreTime(t *testing.T) {
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "history.db")+"?_pragma=busy_timeout(1000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	s, err := sqlrecorder.New(db, sqlrecorder.SQLite, sqlrecorder.WithArchiveTable(), sqlrecorder.WithWriteTimeout(300*time.Millisecond))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Migrate(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	done := recorder.Run{ID: "a", Flow: "f", Status: workflow.StatusDone, At: at, Ended: at, Copied: at}
+	if err := s.PutRun(t.Context(), recorder.RunWrite{Run: done, Kind: recorder.FromCopy}); err != nil {
+		t.Fatal(err)
+	}
+	other, err := db.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	if _, err := other.ExecContext(t.Context(), "BEGIN IMMEDIATE"); err != nil {
+		t.Fatal(err)
+	}
+	res, err := s.Prune(t.Context(), at.Add(48*time.Hour), recorder.Retention{Rule: recorder.Rule{Runs: time.Hour}})
+	if res.Deleted != 0 || !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "prune run a") || !strings.Contains(err.Error(), "WithWriteTimeout") {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	if _, err := other.ExecContext(t.Context(), "ROLLBACK"); err != nil {
+		t.Fatal(err)
+	}
+	if res, err = s.Prune(t.Context(), at.Add(48*time.Hour), recorder.Retention{Rule: recorder.Rule{Runs: time.Hour}}); err != nil || res.Deleted != 1 {
+		t.Fatalf("the next prune: %+v, %v", res, err)
+	}
+}
+
 // A write waiting for another writer ends at the write timeout, whatever
 // ctx it was called with and however many retries it has left. The driver
 // waits out the database's busy timeout, one second here, first.

@@ -52,7 +52,7 @@ func (p *pruning) hand(ctx context.Context, ids []workflow.RunID) (map[workflow.
 			runs = append(runs, r)
 			handed[id] = r.Clone() // Archive may change what it is handed
 		}
-		return err
+		return tooSlow(ctx, err)
 	}); err != nil || len(runs) == 0 {
 		return nil, err
 	}
@@ -115,7 +115,16 @@ func (p *pruning) drop(ctx context.Context, id workflow.RunID, handed *recorder.
 	if err == nil && dropped {
 		p.res.Deleted++
 	}
-	return err
+	return tooSlow(ctx, err)
+}
+
+// tooSlow is err, and what to do when the write timeout, not ctx, ended it: the
+// next Prune sends the same run again, so one that is too big never goes.
+func tooSlow(ctx context.Context, err error) error {
+	if ctx.Err() != nil || !errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	return fmt.Errorf("%w (the run stays; if this comes at every prune, it is too big for the write timeout: raise it with WithWriteTimeout)", err)
 }
 
 // calls drops the calls of the runs due for it.
