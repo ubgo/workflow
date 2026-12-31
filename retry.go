@@ -150,8 +150,9 @@ func Permanent(err error) error {
 // did the work, or while an earlier try or attempt may have: only a refusal under the
 // same key settles what nobody knew. NextKey is the exception: the no to the new request
 // says nothing of what a [Keyed] action did under the replaced key, and is permanent all
-// the same. When the flow returns it, the run's own error still names that work. And it
-// is false for work that was done and whose result could not be saved ([ErrUnsaved]).
+// the same. The run's own error still names that work when the run ends on a permanent
+// error. And it is false for work that was done and whose result could not be saved
+// ([ErrUnsaved]).
 //
 // Of several errors joined into one, each has a say: a no does not speak for a failed
 // call or run beside it of which nobody knows that nothing was done.

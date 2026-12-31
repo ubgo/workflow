@@ -140,7 +140,7 @@ An error that is not marked `Permanent` means "nobody knows": the reply may have
 
 One refusal does not move the key: when an older attempt of the run did the work under this very key. The provider took the charge on Friday, forgot the key by Monday, and then said no. A new key could charge a second time, so the key stays, and the preview says "charge#0 was done in attempt 1 and refused in attempt 2". Ask the provider which holds. If Friday's charge is not there, `NextKey` gives the call a new key.
 
-After `NextKey`, a no to the new request says nothing of what the replaced key did. If the new charge is refused, the flow hears `IsPermanent`, even when Friday's charge stands. So settle the old charge before you use it. When the flow returns that no, the run's own error names the old charge, and `undo` knows it too. An action that sends no key is different: its error does say "but an earlier attempt did it".
+After `NextKey`, a no to the new request says nothing of what the replaced key did. If the new charge is refused, the flow hears `IsPermanent`, even when Friday's charge stands. So settle the old charge before you use it. When the run ends on a permanent error, that no or another one, its own error names the old charge, and `undo` knows it too. An action that sends no key is different: its error does say "but an earlier attempt did it".
 
 ## A plain job
 
