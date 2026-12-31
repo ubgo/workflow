@@ -2,10 +2,10 @@ package outbox
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/internal/hostkit"
 )
 
 // Route tells a relay how to start the entries of one flow. Target makes it: a relay
@@ -22,7 +22,7 @@ type Route struct {
 func Target[In, Out any](fl workflow.Flow[In, Out]) Route {
 	start := func(ctx context.Context, h workflow.Host, input []byte, opts []workflow.StartOption) (workflow.RunRef, error) {
 		var in In
-		if err := json.Unmarshal(input, &in); err != nil {
+		if err := hostkit.Decode(input, &in); err != nil { // Start would save the zero of a missing field as if it was given
 			return workflow.RunRef{}, fmt.Errorf("outbox: decode the input of %s: %w", fl.Name(), err)
 		}
 		run, err := fl.Start(ctx, h, in, opts...)

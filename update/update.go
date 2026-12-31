@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/internal/hostkit"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -296,7 +297,7 @@ func findReply[A any](ctx context.Context, h Asker, v journal.View, want string)
 			if err != nil {
 				return a, true, fmt.Errorf("reply %s, which the run has given: %w", want, err)
 			}
-			if err := json.Unmarshal(plain, &a); err != nil {
+			if err := hostkit.Decode(plain, &a); err != nil {
 				return a, true, fmt.Errorf("%w: reply %s: %v", workflow.ErrDecode, want, err)
 			}
 			return a, true, nil

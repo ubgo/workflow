@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/internal/hostkit"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -32,18 +33,19 @@ func (d decoder) open(ctx context.Context, name string, what journal.Payload, b 
 		return workflow.Permanent(fmt.Errorf("%w: %s of %s was not kept", workflow.ErrDecode, what, d.effect.Path))
 	}
 	info := journal.CodecInfo{Run: d.effect.Run, RunKey: d.effect.RunKey, Flow: d.effect.Flow, Key: d.effect.Key, Payload: what, Labels: d.effect.Labels}
-	c := journal.CodecOf(d.store)
+	plain, c, err := json.RawMessage(b), journal.CodecOf(d.store), error(nil)
 	switch {
 	case c != nil && c.Name() == name:
-		if err := c.Unmarshal(ctx, info, b, v); err != nil { // nothing was sent: a definite no
-			return workflow.Permanent(fmt.Errorf("%w: %s of %s: %v", workflow.ErrDecode, what, d.effect.Path, err))
-		}
-	case name == journal.JSONCodec:
-		if err := json.Unmarshal(b, v); err != nil {
-			return workflow.Permanent(fmt.Errorf("%w: %s of %s: %v", workflow.ErrDecode, what, d.effect.Path, err))
-		}
-	default:
+		plain = nil
+		err = c.Unmarshal(ctx, info, b, &plain)
+	case name != journal.JSONCodec:
 		return workflow.Permanent(&journal.MissingKeyError{Need: journal.NeedCodec(name)})
+	}
+	if err == nil {
+		err = hostkit.Decode(plain, v)
+	}
+	if err != nil { // nothing was sent: a definite no
+		return workflow.Permanent(fmt.Errorf("%w: %s of %s: %v", workflow.ErrDecode, what, d.effect.Path, err))
 	}
 	return nil
 }

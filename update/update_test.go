@@ -556,3 +556,34 @@ func TestAskOfARunThatEndsBeforeTheSend(t *testing.T) {
 		t.Fatalf("%v, want ErrNoReply", err)
 	}
 }
+
+// A reply that an older version of the flow gave lacks a field that its reader now marks
+// as required: Ask says so, and gives no zero in its place.
+func TestAskRefusesAReplyWithoutARequiredField(t *testing.T) {
+	type before struct {
+		ID string `json:"id"`
+	}
+	type now struct {
+		ID    string `json:"id"`
+		Cents int    `json:"cents" workflow:"required"`
+	}
+	price := workflow.Define("price", func(ctx workflow.Ctx, _ int) (int, error) {
+		req, err := workflow.Wait(ctx, "ask", add)
+		if err != nil {
+			return 0, err
+		}
+		_, err = update.Reply(ctx, req, func(context.Context, int) (before, error) { return before{ID: "p"}, nil })
+		return 0, err
+	}, workflow.Accepts(add))
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	h := newHost()
+	done := start(t, h, price, 1, "price-1")
+	got, err := update.Ask[int, now](ctx, h, workflow.RunRef{Flow: "price", ID: "price-1"}, add, 1, update.Poll(time.Millisecond))
+	if !errors.Is(err, workflow.ErrDecode) || !strings.Contains(err.Error(), "required field cents is missing") {
+		t.Fatalf("ask: %+v, %v", got, err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
