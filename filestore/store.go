@@ -101,7 +101,7 @@ func (s *Store) View(ctx context.Context, run journal.RunID) (journal.View, erro
 
 // Close gives back every run this store still holds, as the end of the process
 // would. A pass still running loses its lease when another process takes its
-// run.
+// run. It may be called again, and the store may be used after it.
 func (s *Store) Close() error {
 	s.t.mu.Lock()
 	defer s.t.mu.Unlock()

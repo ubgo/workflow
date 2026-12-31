@@ -56,6 +56,8 @@ func (detachOption) spawnOpt(s *childSettings) { s.detach = true }
 // beside whatever the parent does next. A reset of the call that made the child, or NextKey on a
 // call above it, asks a detached child to stop all the same.
 //
+// The Done of a detached group is sent as for any other, to the generation that made it.
+//
 // Spawn of one input with Detach starts a job and goes on without it. When that job
 // fails, only a reset of its parent repairs it, also after the parent is done: Resume and
 // Reset of the child alone are refused, and what the parent did after the call is made

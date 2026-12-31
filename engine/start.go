@@ -209,7 +209,8 @@ var errSignalTx = fmt.Errorf("%w: a start with a signal cannot be written in the
 //
 // The workers cannot see the run before the commit. Call Wake after it, or the
 // run waits for the next poll. No observer hears that the run was created (Observe),
-// since tx may still be undone. The errors are those of Start, and also
+// since tx may still be undone. After ErrExists or ErrKeyConflict nothing was
+// written, and tx can go on. The errors are those of Start, and also
 // ErrUnsupported when the backend has no transactions of the app
 // (backend.CapTx), and ErrMisuse for a nil tx or a start with a signal, which
 // may have to go to another run, outside tx.
@@ -246,6 +247,8 @@ func (e *Engine) StartTx(ctx context.Context, tx *sql.Tx, req workflow.StartRequ
 //
 // The run has its id at once, in run.Ref().ID, so a row of the app can keep it in the
 // same transaction.
+//
+// After ErrExists or ErrKeyConflict nothing was written, and tx can go on.
 //
 // Every other method works outside tx. Do not keep it after tx ends.
 func (e *Engine) Tx(tx *sql.Tx) workflow.Host { return txHost{Engine: e, tx: tx} }

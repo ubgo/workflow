@@ -77,6 +77,9 @@ func SinceReached() WaitOption { return sinceReached{} }
 // nothing came in time. That is for a fact that stays true when it comes late, such
 // as a payment. Where the deadline itself decides, as for an offer that lapses, do
 // not look again.
+//
+// The flow does not learn when the signal was kept. When that matters, let the sender put
+// the time in the value.
 func Wait[T any](ctx Ctx, id string, s Signal[T], opts ...WaitOption) (T, error) {
 	var zero T
 	var set waitSettings

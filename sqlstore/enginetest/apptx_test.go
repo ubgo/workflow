@@ -291,6 +291,76 @@ func TestKeyConflictInTheAppsTransaction(t *testing.T) {
 	})
 }
 
+// A start whose key is held, by a run that is still to do or by one that is done and
+// keeps its key, writes nothing into the app's transaction and leaves it good: it goes
+// on with other starts, commits, and what it wrote before and after is there.
+func TestAHeldKeyLeavesTheAppsTransactionGood(t *testing.T) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
+		s := e.Open(t, e.Loc(t))
+		eng := engine.New(s.Backend(), engine.Logger(nil), engine.Poll(20*time.Millisecond))
+		fl := workflow.Define("hk", func(_ workflow.Ctx, in string) (string, error) { return in, nil })
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		first := map[string]workflow.Handle[string]{}
+		start := func(host workflow.Host, key, in string) {
+			t.Helper()
+			h, err := fl.Start(ctx, host, in, workflow.Key(key), workflow.KeepKey())
+			if err != nil {
+				t.Fatalf("%s: %v", key, err)
+			}
+			first[key] = h
+		}
+		start(eng, "done", "x")
+		w := eng.Worker()
+		if err := w.Register(fl); err != nil {
+			t.Fatal(err)
+		}
+		ended := make(chan error, 1)
+		go func() { ended <- w.Start(ctx) }()
+		if _, err := first["done"].Result(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := errors.Join(w.Drain(ctx), <-ended); err != nil {
+			t.Fatal(err)
+		}
+		start(eng, "queued", "x")
+
+		tx, err := s.DB().BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		host := eng.Tx(tx)
+		start(host, "within", "x")
+		n := len(first)
+		for _, key := range []string{"done", "queued", "within"} {
+			for in, want := range map[string]error{"x": workflow.ErrExists, "another": workflow.ErrKeyConflict} {
+				h, err := fl.Start(ctx, host, in, workflow.Key(key), workflow.KeepKey())
+				if !errors.Is(err, want) || errors.Is(err, workflow.ErrKeyConflict) != (in != "x") || h.Ref() != first[key].Ref() {
+					t.Errorf("%s with %q: %v, %v; want %v and %v", key, in, h.Ref(), err, want, first[key].Ref())
+				}
+				start(host, "after-"+key+"-"+in, "x")
+				n++
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatalf("the commit after refused starts: %v", err)
+		}
+		for key, h := range first {
+			if info, err := eng.Info(ctx, h.Ref()); err != nil || (info.Status == workflow.StatusDone) != (key == "done") {
+				t.Errorf("%s: %s, %v", key, info.Status, err)
+			}
+		}
+		page, err := eng.Query(ctx, backend.RunQuery{Flow: "hk"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(page.Runs) != n || len(first) != n {
+			t.Errorf("there are %d runs of %d keys, want %d: a refused start wrote something", len(page.Runs), len(first), n)
+		}
+	})
+}
+
 // TestStartTxNeedsOneConnection: app transactions that hold
 // every connection of the pool start runs in them, though the store has never
 // read the database's clock: nothing of StartTx uses a second connection.

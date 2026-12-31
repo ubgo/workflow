@@ -603,6 +603,27 @@ func TestRelayLoop(t *testing.T) {
 	})
 }
 
+// Stop before Start does nothing, twice too: a Start after it relays.
+func TestStopBeforeStart(t *testing.T) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
+		r := newRig(t, e)
+		relay, err := r.ob.NewRelay(r.eng, []outbox.Route{outbox.Target(ship)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		relay.Stop()
+		relay.Stop()
+		r.write(t, true, ship, order{Test: t.Name(), ID: "a"})
+		if err := relay.Start(r.ctx); err != nil {
+			t.Fatal(err)
+		}
+		defer relay.Stop()
+		if _, err := waitRan(r.ctx, t.Name()+"/a"); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
 // TestMigrateBeside: the outbox migrates into the store's own ledger under
 // the store's lock, beside the store's rows, and again without change.
 func TestMigrateBeside(t *testing.T) {

@@ -100,6 +100,67 @@ func TestStartOnly(t *testing.T) {
 	}
 }
 
+// Drain of a worker that does not run returns at once: before Start, after a Start that
+// was refused, and again after the end. A Start that comes after it ends by itself, and
+// leaves the runs to other workers.
+func TestDrainOfAWorkerThatDoesNotRun(t *testing.T) {
+	r := newRig(t)
+	drain := func(when string, w *engine.Worker) {
+		t.Helper()
+		got := make(chan error, 1)
+		go func() { got <- w.Drain(r.ctx) }()
+		if err := recv(t, got, "Drain "+when); err != nil {
+			t.Errorf("Drain %s: %v", when, err)
+		}
+	}
+	fl := workflow.Define("nd", func(_ workflow.Ctx, v in) (out, error) { return out{N: 1}, nil })
+	w := r.eng.Worker()
+	if err := w.Register(fl); err != nil {
+		t.Fatal(err)
+	}
+	h, err := fl.Start(r.ctx, r.eng, in{ID: "a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	drain("before Start", w)
+	drain("before Start, again", w)
+	if err := stopped(t, begin(r.ctx, w)); err != nil {
+		t.Errorf("Start after Drain: %v, want nil", err)
+	}
+	if s := r.status(h.Ref()); s != journal.RunQueued {
+		t.Errorf("the run is %s after a worker that was drained before its start", s)
+	}
+	drain("after the end", w)
+	over, cancel := context.WithCancel(r.ctx)
+	cancel()
+	if err := w.Drain(over); !errors.Is(err, context.Canceled) {
+		t.Errorf("Drain with a ctx that has ended: %v, want its error", err)
+	}
+
+	refused := r.engine(engine.StartOnly()).Worker()
+	if err := refused.Start(r.ctx); !errors.Is(err, workflow.ErrMisuse) {
+		t.Fatalf("Start on a start-only engine: %v", err)
+	}
+	drain("after a refused Start", refused)
+}
+
+// Two workers of one engine may have the same flow, each for its own queue.
+func TestTwoWorkersOfOneEngineRunTheSameFlow(t *testing.T) {
+	r := newRig(t)
+	fl := workflow.Define("tw", func(_ workflow.Ctx, v in) (out, error) { return out{N: len(v.ID)}, nil })
+	r.worker(r.eng, defs(fl), engine.Queues(""))
+	r.worker(r.eng, defs(fl), engine.Queues("bank"))
+	for _, q := range []string{"", "bank"} {
+		h, err := fl.Start(r.ctx, r.eng, in{ID: "abc"}, workflow.Queue(q))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := h.Result(r.ctx); err != nil || got.N != 3 {
+			t.Errorf("in queue %q: %v, %v", q, got, err)
+		}
+	}
+}
+
 // Drain lets the running pass finish while claiming nothing new, then
 // Start returns nil.
 func TestDrain(t *testing.T) {

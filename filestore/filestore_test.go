@@ -242,3 +242,20 @@ func TestOnlyTheUserReadsARun(t *testing.T) {
 		t.Fatalf("%d files and folders, %v", seen, err)
 	}
 }
+
+// Close of a store that held nothing, and a second Close, do nothing. The store can be
+// used after it, and takes up the run it held.
+func TestCloseTwiceAndBeforeUse(t *testing.T) {
+	s := Dir(t.TempDir())
+	for range 2 {
+		for range 2 {
+			if err := s.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		must[journal.Begun](t)(s.Begin(ctx, begin("r")))
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -30,6 +30,9 @@
 // the key of a limit or a delivery id from an email address, and keep personal data out
 // of errors.
 //
+// The codec is for the payloads of runs. Seal the columns of your own tables yourself,
+// with another key.
+//
 // Encryption is not for passwords and tokens either: give their type a
 // WorkflowSecret method, and the library refuses to save them with any codec. That is a
 // token that logs somebody in. The token of a card, which a payment provider gave you and

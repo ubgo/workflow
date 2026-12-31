@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -289,5 +290,89 @@ func TestAskWaitsForTheKeyService(t *testing.T) {
 	}
 	if left := keys.away.Load(); left >= 0 {
 		t.Fatalf("the key service was away for %d more times: the test proves nothing", left+1)
+	}
+}
+
+var closing = workflow.NewSignal[bool]("closing")
+
+// A flow that answers each request it takes, and ends at some moment while many ask: an
+// Ask that says ErrNoReply about the run that is done was never acted on, and each reply
+// was worked out once.
+func TestNoReplyOfADoneRunWasNeverActedOn(t *testing.T) {
+	ctx, eng, _ := engineRig(t)
+	const askers = 5
+	var acted [askers + 2][askers]atomic.Int32
+	desk := workflow.Define("desk", func(ctx workflow.Ctx, round int) (int, error) {
+		for n := 0; ; n++ {
+			over, err := workflow.Select(ctx, "next",
+				workflow.On(add, func(ctx workflow.Ctx, r update.Request[int]) (bool, error) {
+					_, err := update.Reply(ctx, r, func(_ context.Context, who int) (int, error) {
+						acted[round][who].Add(1)
+						return who, nil
+					})
+					return false, err
+				}),
+				workflow.On(closing, func(workflow.Ctx, bool) (bool, error) { return true, nil }))
+			if err != nil || over {
+				return n, err
+			}
+		}
+	}, workflow.Accepts(add, closing))
+	w := eng.Worker()
+	if err := w.Register(desk); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan error, 1)
+	go func() { ended <- w.Start(ctx) }()
+	replies, none := 0, 0
+	for round := range acted { // the end is sent before the first of them, between two, or after the last
+		h, err := desk.Start(ctx, eng, round)
+		if err != nil {
+			t.Fatal(err)
+		}
+		end := func() {
+			if err := workflow.Send(ctx, eng, h.Ref(), closing, true); err != nil && !errors.Is(err, workflow.ErrRunEnded) {
+				t.Error(err)
+			}
+		}
+		var all sync.WaitGroup
+		var errs [askers]error
+		for who := range askers {
+			if who == round {
+				end()
+			}
+			all.Add(1)
+			go func() {
+				defer all.Done()
+				_, errs[who] = update.Ask[int, int](ctx, history.Of(eng), h.Ref(), add, who, update.Poll(time.Millisecond))
+			}()
+		}
+		if round == askers {
+			end()
+		}
+		all.Wait()
+		if round > askers { // every one has its reply
+			end()
+		}
+		if _, err := h.Result(ctx); err != nil {
+			t.Fatal(err)
+		}
+		for who, err := range errs {
+			switch n := acted[round][who].Load(); {
+			case err == nil && n == 1:
+				replies++
+			case errors.Is(err, update.ErrNoReply) && n == 0:
+				none++
+			default:
+				t.Errorf("round %d, asker %d: %v, and the flow acted %d times", round, who, err, n)
+			}
+		}
+	}
+	t.Logf("%d replies, %d times none", replies, none)
+	if replies == 0 || none == 0 {
+		t.Errorf("setting: %d replies and %d times none, want some of each", replies, none)
+	}
+	if err := errors.Join(w.Drain(ctx), <-ended); err != nil {
+		t.Error(err)
 	}
 }

@@ -229,7 +229,8 @@ func (r *Relay) Start(ctx context.Context) error {
 }
 
 // Stop ends the relay and waits until it has. Entries it had claimed and not started
-// are free for other relays at once. It may be called again, and before Start.
+// are free for other relays at once. It may be called again, and before Start,
+// where it does nothing.
 func (r *Relay) Stop() {
 	r.mu.Lock()
 	cancel, done := r.cancel, r.done

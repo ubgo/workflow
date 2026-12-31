@@ -76,7 +76,8 @@ func (e *Engine) Worker(opts ...WorkerOption) *Worker {
 
 // Register gives the worker the flows it runs. Call it before Start. A flow may
 // be registered in several versions, so that runs started on an old one can
-// finish.
+// finish. Give each worker the flows of its queues (Queues): two workers of one
+// engine may both register the same flow.
 //
 // It returns ErrMisuse after Start, for a version registered twice and for a
 // Ref, which has no code to run; ErrUnsupported when the backend lacks something
@@ -203,6 +204,10 @@ var errDrained = errors.New("engine: the worker drained")
 // kills the process. When ctx ends first, the passes still running are stopped,
 // their runs are given back for another worker with no try counted, and Drain
 // returns the error of ctx.
+//
+// It may be called again, and on a worker that does not run: before Start, after a
+// Start that was refused, or after the end. It then waits for nothing. A Start that
+// comes after it takes no run and returns nil.
 func (w *Worker) Drain(ctx context.Context) error {
 	w.mu.Lock()
 	w.state.draining = true

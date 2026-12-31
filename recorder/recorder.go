@@ -138,7 +138,7 @@ func (r *Recorder) finish(ctx context.Context, taken ...item) {
 }
 
 // Flush waits until every notice buffered before it was written (or failed).
-// It needs Run to be running.
+// It needs Run to be running: without it Flush waits until ctx ends.
 func (r *Recorder) Flush(ctx context.Context) error {
 	done := make(chan struct{})
 	select {

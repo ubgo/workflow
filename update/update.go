@@ -53,6 +53,10 @@ type payloadOpener interface {
 // or that a reset sent its reply to history. In that last case the run may still take
 // the request again and reply anew, so a caller that asks again may have it
 // acted on twice.
+//
+// A flow that calls Reply for each request it takes never took this one when its run is
+// done, was not reset, and keeps its generations (engine.Retention): the answer is then a
+// sure no. Only a later reset of the run could still take the request.
 var ErrNoReply = errors.New("update: the run ended without a reply")
 
 // ErrReplyFailed means that the flow answered the request with an error. The
