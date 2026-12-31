@@ -1,8 +1,3 @@
-// Package memory is a backend.Backend that keeps every run in this process:
-// the rules of a run's records are journal.Store's, written once; this package adds what a backend owns: the key index, leases that
-// end on its clock, the claim, the flow rows with their nodes and versions,
-// limits, pauses and schedules. It loses everything when the process ends,
-// so it is for tests, tools and single-process apps.
 package memory
 
 import (

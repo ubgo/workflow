@@ -1,0 +1,30 @@
+// Package memory is storage for an engine that keeps every run in the memory of
+// this process. Use it in tests, in tools, and to try the engine without a
+// database.
+//
+//	eng := engine.New(memory.New())
+//
+// It has keys, signals, child runs, schedules, limits, pauses, versions, queries
+// and pruning, as package sqlstore has over a database. So a flow tested here
+// moves to a database without a change; only the line that makes the storage is
+// another one. What it lacks is a start inside a transaction of your own
+// database, and workers in other processes. Several engines of this process may
+// share one [Backend].
+//
+// When the process ends, every run is gone, the waiting ones too. Do not keep
+// work here that must survive a restart or a deploy: take sqlstore, or package
+// filestore for a tool with no engine. Finished runs stay in memory until they
+// are pruned, so a process that lives long needs engine.Retention.
+//
+// # Tests with a clock that jumps
+//
+// Give the storage and the engine the same fake clock, and a flow that sleeps
+// for a day ends at once:
+//
+//	c := clock.NewFake(start)
+//	eng := engine.New(memory.New(memory.WithClock(c)), engine.Clock(c))
+//
+// Call the engine's Idle before each jump. A jump in the middle of a run also
+// ends the time a worker may hold it, as if that worker had died, and the run
+// is taken a second time.
+package memory
