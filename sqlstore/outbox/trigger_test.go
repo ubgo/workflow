@@ -2,6 +2,7 @@ package outbox
 
 import (
 	"errors"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -21,7 +22,7 @@ func validSpec() TriggerSpec {
 
 // TestChangeTriggerRefusals proves every name that reaches the SQL is
 // checked: anything that is not a plain identifier (or, for the flow, a
-// safe literal) is refused before any SQL is rendered.
+// name that Define takes) is refused before any SQL is rendered.
 func TestChangeTriggerRefusals(t *testing.T) {
 	many := make([]string, maxTriggerColumns)
 	for i := range many {
@@ -41,6 +42,10 @@ func TestChangeTriggerRefusals(t *testing.T) {
 		{"too many fields", sqlb.PostgresDialect{}, func(s *TriggerSpec) { s.Columns = many }},
 		{"flow with a quote", sqlb.SQLiteDialect{}, func(s *TriggerSpec) { s.Flow = "ship'); DELETE FROM x; --" }},
 		{"flow with a backslash", sqlb.PostgresDialect{}, func(s *TriggerSpec) { s.Flow = `ship\` }},
+		{"flow with a slash", sqlb.SQLiteDialect{}, func(s *TriggerSpec) { s.Flow = "shop/ship" }},
+		{"flow with a long name", sqlb.PostgresDialect{}, func(s *TriggerSpec) { s.Flow = strings.Repeat("f", 129) }},
+		{"no flow", sqlb.PostgresDialect{}, func(s *TriggerSpec) { s.Flow = "" }},
+		{"the lowest priority", sqlb.PostgresDialect{}, func(s *TriggerSpec) { s.Priority = math.MinInt }},
 		{"no operation", sqlb.SQLiteDialect{}, func(s *TriggerSpec) { s.Ops = nil }},
 		{"unknown operation", sqlb.SQLiteDialect{}, func(s *TriggerSpec) { s.Ops = []ChangeOp{"TRUNCATE"} }},
 		{"repeated operation", sqlb.SQLiteDialect{}, func(s *TriggerSpec) { s.Ops = []ChangeOp{OnInsert, OnInsert} }},
@@ -65,6 +70,12 @@ func TestChangeTriggerRefusals(t *testing.T) {
 				t.Fatalf("a refused spec rendered SQL: %+v", got)
 			}
 		})
+	}
+	spec := validSpec()
+	spec.Flow = "Ab9._-:@+=" // each sign that a flow's name may have
+	spec.Priority = math.MinInt + 1
+	if _, err := ChangeTrigger(sqlb.PostgresDialect{}, spec); err != nil {
+		t.Errorf("a name that Define takes, and the lowest priority there is: %v", err)
 	}
 	if _, err := ChangeTrigger(nil, validSpec()); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("nil dialect: %v, want ErrInvalid", err)

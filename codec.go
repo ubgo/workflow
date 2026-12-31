@@ -356,6 +356,10 @@ func init() {
 	}
 	hostkit.Decode = decodeSaved
 	hostkit.HashInCall = hashInCall
+	hostkit.HostCall = func(ctx context.Context, what string) error {
+		_, err := hostCall(ctx, what, true)
+		return err
+	}
 	hostkit.CheckFlowName = func(name string) error { return validID("flow name", name) }
 	hostkit.CheckRunKey = func(key string) error { return validRunKey("run key", key) }
 	hostkit.CheckSignalName = func(name string) error { return validID("signal name", name) }

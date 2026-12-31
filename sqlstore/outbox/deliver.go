@@ -57,7 +57,7 @@ func (r *Relay) claim(ctx context.Context) (out []*entry, token string, err erro
 			err = errors.Join(err, r.giveBack(ctx, taken))
 		}
 	}()
-	until := now + int64(r.lease)
+	until := storable.Later(now, r.lease)
 	first := int(r.turn.Add(1) % uint64(len(r.flows)))
 	left := int64(r.batch)
 	for i := 0; i < len(r.flows) && left > 0; i++ {
@@ -234,12 +234,12 @@ func (r *Relay) fail(ctx context.Context, e *entry, token string, cause error, f
 	if dead {
 		status = statusDead
 	}
-	now, nowArgs := o.nowSQL()
+	due, dueArgs := o.laterSQL(r.backoff(attempts))
 	save := func(text string) (int64, error) {
-		args := slices.Concat([]any{status, attempts}, nowArgs, []any{int64(r.backoff(attempts)), text, e.id, token})
+		args := slices.Concat([]any{status, attempts}, dueArgs, []any{text, e.id, token})
 		return r.write(ctx, `
 			UPDATE {outboxes}
-			SET status = ?, attempts = ?, due = `+now+` + ?, last_err = ?, lease_token = NULL, lease_until = 0
+			SET status = ?, attempts = ?, due = `+due+`, last_err = ?, lease_token = NULL, lease_until = 0
 			WHERE id = ? AND lease_token = ?`, args...)
 	}
 	text := storable.Text(cause.Error())

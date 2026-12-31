@@ -3,6 +3,7 @@ package hostkit
 import (
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -36,6 +37,15 @@ func CheckLabels(m map[string]string) error {
 
 // CheckQueue refuses the name of a queue that some backend could not keep.
 func CheckQueue(name string) error { return checkText("a queue's name", name, maxQueue) }
+
+// CheckPriority refuses the lowest int. A backend may order by the negated number, and
+// that one number has none: it would go first instead of last.
+func CheckPriority(p int) error {
+	if p == math.MinInt {
+		return fmt.Errorf("%w: a priority of math.MinInt: the lowest is math.MinInt+1", journal.ErrMisuse)
+	}
+	return nil
+}
 
 // CheckFlow refuses the name of a flow that some backend could not look for.
 func CheckFlow(name string) error { return checkText("a flow's name", name, maxFlow) }

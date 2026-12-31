@@ -7,9 +7,10 @@ import (
 )
 
 // FlowMarker is the context key under which a flow's Ctx, and every context
-// derived from it outside a call, answers. A host refuses its own methods
-// with such a context: they are not saved calls, so every pass would make
-// them again.
+// derived from it outside a call, answers. With such a context a host refuses
+// its methods that change something: they are not saved calls, so every pass
+// would make them again. Only the body of a plain job, which is one call
+// itself, may make them.
 type FlowMarker struct{}
 
 // PassRequest is one pass of a flow over its journal, as a host asks for it.

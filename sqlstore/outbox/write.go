@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/internal/hostkit"
 	"github.com/ubgo/workflow/sqlstore/internal/dbx"
 )
 
@@ -44,7 +45,8 @@ func At(t time.Time) WriteOption { return func(s *start) { s.at = t } }
 // names that workflow.Queue refuses.
 func Queue(name string) WriteOption { return func(s *start) { s.queue = name } }
 
-// Priority is the run's priority, as workflow.Priority: higher first.
+// Priority is the run's priority, as workflow.Priority: higher first. Write refuses
+// math.MinInt, as Start does.
 func Priority(p int) WriteOption { return func(s *start) { s.priority = p } }
 
 // Labels are the run's labels, as workflow.Labels. Write refuses those that
@@ -66,10 +68,18 @@ func insertSQL(now string) string {
 // error of Start: an input that holds a marked secret (workflow.ErrSecret), one with text
 // that is not UTF-8, a key, a queue or a label no start may have (workflow.ErrMisuse), and
 // an input the flow could not read. What only the host knows, such as whether it has
-// queues, shows when the entry is relayed. After any error of the database, roll tx back.
+// queues, shows when the entry is relayed.
+//
+// As Start, it refuses a flow's own Ctx (workflow.ErrMisuse): every pass would write the
+// entry again. Write it inside an action, and give a Key there: unlike Start, Write makes
+// none from the call, so an action that is tried again after a crash writes a second
+// entry, which is a second run. After any error of the database, roll tx back.
 func Write[In, Out any](ctx context.Context, o *Outbox, tx *sql.Tx, fl workflow.Flow[In, Out], in In, opts ...WriteOption) (string, error) {
 	if o == nil || tx == nil {
 		return "", fmt.Errorf("%w: outbox.Write needs an outbox and a transaction", ErrInvalid)
+	}
+	if err := hostkit.HostCall(ctx, "outbox.Write"); err != nil {
+		return "", err
 	}
 	if err := fl.Err(); err != nil {
 		return "", err

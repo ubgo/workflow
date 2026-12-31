@@ -97,6 +97,9 @@ func (e *Engine) scheduler() (backend.Scheduler, error) {
 // that is registered here and cannot read the input; and ErrUnsupported when the
 // backend has no schedules (backend.CapSchedules).
 func (e *Engine) PutSchedule(ctx context.Context, d workflow.ScheduleDef) error {
+	if err := hostkit.HostCall(ctx, "PutSchedule"); err != nil {
+		return err
+	}
 	if err := e.checkSchedule(d); err != nil {
 		return err
 	}
@@ -168,6 +171,9 @@ func (e *Engine) ResumeSchedule(ctx context.Context, flow, name string) error {
 }
 
 func (e *Engine) setSchedulePaused(ctx context.Context, flow, name string, paused bool) error {
+	if err := hostkit.HostCall(ctx, "PauseSchedule or ResumeSchedule"); err != nil {
+		return err
+	}
 	sc, err := e.scheduler()
 	if err != nil {
 		return err
@@ -179,6 +185,9 @@ func (e *Engine) setSchedulePaused(ctx context.Context, flow, name string, pause
 // code still declares it makes it again at its next start, so take it out of the
 // code too. Its errors are those of PauseSchedule.
 func (e *Engine) DeleteSchedule(ctx context.Context, flow, name string) error {
+	if err := hostkit.HostCall(ctx, "DeleteSchedule"); err != nil {
+		return err
+	}
 	sc, err := e.scheduler()
 	if err != nil {
 		return err
@@ -199,6 +208,9 @@ func (e *Engine) DeleteSchedule(ctx context.Context, flow, name string) error {
 // A second is the finest instant of a schedule: two calls in one second start one
 // run, and a call in the second of a tick that is due takes that tick's place.
 func (e *Engine) TriggerSchedule(ctx context.Context, flow, name string) (workflow.RunRef, error) {
+	if err := hostkit.HostCall(ctx, "TriggerSchedule"); err != nil {
+		return workflow.RunRef{}, err
+	}
 	rows, unread := e.Schedules(ctx)
 	if damaged := (*backend.DamagedError)(nil); unread != nil && !errors.As(unread, &damaged) {
 		return workflow.RunRef{}, unread

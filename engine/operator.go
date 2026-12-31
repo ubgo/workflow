@@ -31,6 +31,9 @@ var ErrMovedOn = errors.New("engine: the run moved on since it was read")
 // It returns ErrRunEnded when the run is done or cancelled already, ErrNotFound
 // when there is no such run, and ErrMisuse for a ref by a key that is not kept.
 func (e *Engine) Cancel(ctx context.Context, ref workflow.RunRef) error {
+	if err := hostkit.HostCall(ctx, "Cancel"); err != nil {
+		return err
+	}
 	row, err := e.target(ctx, ref, "cancel")
 	if err != nil {
 		return err
@@ -57,6 +60,9 @@ func (e *Engine) Cancel(ctx context.Context, ref workflow.RunRef) error {
 // itself when the child is resumed or reset: act on the child, since the run alone
 // would stop again.
 func (e *Engine) Resume(ctx context.Context, ref workflow.RunRef) error {
+	if err := hostkit.HostCall(ctx, "Resume"); err != nil {
+		return err
+	}
 	row, err := e.target(ctx, ref, "resume")
 	if err != nil {
 		return err
@@ -119,6 +125,9 @@ func (e *Engine) ResetAt(ctx context.Context, ref workflow.RunRef, req journal.R
 }
 
 func (e *Engine) reset(ctx context.Context, ref workflow.RunRef, req journal.ResetRequest, at *RunAt) error {
+	if err := hostkit.HostCall(ctx, "Reset"); err != nil {
+		return err
+	}
 	row, err := e.target(ctx, ref, "reset")
 	if err != nil {
 		return err
@@ -275,6 +284,9 @@ const cancelChunk = 500
 // returns ErrMisuse for a Limit below 0, and ErrUnsupported when the backend
 // cannot query (backend.CapQuery).
 func (e *Engine) CancelMatching(ctx context.Context, q backend.RunQuery) (int, error) {
+	if err := hostkit.HostCall(ctx, "CancelMatching"); err != nil {
+		return 0, err
+	}
 	qr, err := backend.As[backend.Querier](e.be, backend.CapQuery)
 	if err != nil {
 		return 0, err
@@ -322,6 +334,9 @@ func (e *Engine) Unpause(ctx context.Context, t backend.PauseTarget) error {
 }
 
 func (e *Engine) setPaused(ctx context.Context, t backend.PauseTarget, paused bool) error {
+	if err := hostkit.HostCall(ctx, "Pause or Unpause"); err != nil {
+		return err
+	}
 	p, err := backend.As[backend.Pauser](e.be, backend.CapPause)
 	if err != nil {
 		return err
@@ -360,6 +375,9 @@ func (e *Engine) Paused(ctx context.Context) ([]backend.PauseTarget, error) {
 // KeepKey stays until KeptKeys after the run's end. It returns
 // ErrUnsupported when the backend cannot prune (backend.CapPrune).
 func (e *Engine) Prune(ctx context.Context, before time.Time, n int) (int, error) {
+	if err := hostkit.HostCall(ctx, "Prune"); err != nil {
+		return 0, err
+	}
 	p, err := backend.As[backend.Pruner](e.be, backend.CapPrune)
 	if err != nil {
 		return 0, err
@@ -403,6 +421,9 @@ func (e *Engine) Nodes(ctx context.Context, within time.Duration) ([]backend.Nod
 // serves, ErrRunEnded for a run that has ended, ErrNotFound when there is none,
 // and ErrUnsupported when the backend cannot move runs (backend.CapMove).
 func (e *Engine) Move(ctx context.Context, ref workflow.RunRef, version int) error {
+	if err := hostkit.HostCall(ctx, "Move"); err != nil {
+		return err
+	}
 	mv, err := backend.As[backend.Mover](e.be, backend.CapMove)
 	if err != nil {
 		return err
@@ -431,6 +452,9 @@ func (e *Engine) Move(ctx context.Context, ref workflow.RunRef, version int) err
 // read: they stay where they are, and stop no other. It returns ErrUnsupported when
 // the backend cannot do it (backend.CapMoveMatching).
 func (e *Engine) MoveMatching(ctx context.Context, f backend.MoveFilter, version, n int) (int, error) {
+	if err := hostkit.HostCall(ctx, "MoveMatching"); err != nil {
+		return 0, err
+	}
 	mv, err := backend.As[backend.BulkMover](e.be, backend.CapMoveMatching)
 	if err != nil {
 		return 0, err

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/ubgo/sqlb"
+	"github.com/ubgo/workflow/internal/hostkit"
 )
 
 // ChangeOp is a kind of change a trigger fires on.
@@ -42,8 +43,10 @@ type TriggerSpec struct {
 	TableSchema string
 	// Ops are the changes to fire on, each once. Required.
 	Ops []ChangeOp
-	// Flow is the name of the flow to start. Required. Letters, digits and
-	// _ . : / @ - only, at most 191, since it is written into the SQL.
+	// Flow is the name of the flow to start. Required. Take it from the flow, as
+	// ship.Name(), and do not write it as a text: an entry of a flow that no relay
+	// has waits for ever, and nobody is told. A name that workflow.Define refuses is
+	// refused here too.
 	Flow string
 	// Columns are the fields of the input, a JSON object, under their own
 	// names: the row's new values, or the old ones on a delete. Required, at
@@ -75,7 +78,7 @@ type TriggerSpec struct {
 	// characters fails the app's own statement. KeyColumn empty: a run for each
 	// change.
 	KeyColumn string
-	// Priority is the run's priority.
+	// Priority is the run's priority, any but math.MinInt.
 	Priority int
 	// Name is the trigger's name, at most 59 characters; empty: the prefix,
 	// Table and "_outbox" (flow_orders_outbox). SQLite has a trigger for each
@@ -99,10 +102,6 @@ type TriggerSQL struct {
 // identPattern is a plain SQL identifier: with nothing else in a name, a name can never
 // carry a statement of its own.
 var identPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,62}$`)
-
-// flowLiteral is a flow's name that may stand in SQL between quotes: it has no quote and
-// no backslash.
-var flowLiteral = regexp.MustCompile(`^[A-Za-z0-9_.:/@-]{1,191}$`)
 
 // maxTriggerColumns is how many fields the input may have: Postgres's json_build_object
 // takes 100 arguments, two for each.
@@ -167,8 +166,11 @@ func (o *Outbox) checkTrigger(spec *TriggerSpec) error {
 			return err
 		}
 	}
-	if !flowLiteral.MatchString(spec.Flow) {
-		return invalid("Flow %q must match %s to be written as a SQL literal", spec.Flow, flowLiteral)
+	if err := hostkit.CheckFlowName(spec.Flow); err != nil { // such a name has no quote and no backslash, so it may stand in SQL
+		return invalid("Flow: %w", err)
+	}
+	if err := hostkit.CheckPriority(spec.Priority); err != nil {
+		return invalid("Priority: %w", err)
 	}
 	if len(spec.Ops) == 0 {
 		return invalid("no operation: set Ops to OnInsert, OnUpdate and/or OnDelete")

@@ -28,3 +28,27 @@ func TestNanosKeepsTheOrderOfTimes(t *testing.T) {
 		}
 	}
 }
+
+// TestLaterStopsAtTheLastTime: a lease of centuries ends at the last time that a column
+// holds, never before it began.
+func TestLaterStopsAtTheLastTime(t *testing.T) {
+	last := int64(math.MaxInt64 - 1)
+	for _, c := range []struct {
+		now  int64
+		d    time.Duration
+		want int64
+	}{
+		{100, 0, 100},
+		{100, 7, 107},
+		{last - 7, 7, last},
+		{last - 7, 8, last},
+		{100, math.MaxInt64, last},
+		{0, math.MaxInt64, last},
+		{-100, 7, -93},
+		{last, math.MaxInt64, last},
+	} {
+		if got := Later(c.now, c.d); got != c.want {
+			t.Errorf("Later(%d, %d) = %d, want %d", c.now, c.d, got, c.want)
+		}
+	}
+}

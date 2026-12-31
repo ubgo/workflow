@@ -10,6 +10,7 @@ import (
 
 	"github.com/ubgo/sqlb"
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/internal/hostkit"
 )
 
 // DeadEntry is an entry as ListDead, a DeadFunc and a DropFunc see it. A dead one
@@ -98,6 +99,9 @@ func (o *Outbox) ListDead(ctx context.Context, q DeadQuery) ([]DeadEntry, error)
 // an entry whose run exists after all starts no second one. When id names no dead
 // entry the error is workflow.ErrNotFound.
 func (o *Outbox) Requeue(ctx context.Context, id string) error {
+	if err := hostkit.HostCall(ctx, "outbox.Requeue"); err != nil {
+		return err
+	}
 	now, nowArgs := o.nowSQL() // due at once by the database's clock (or WithClock's)
 	args := slices.Concat([]any{statusPending}, nowArgs, []any{id, statusDead})
 	res, err := o.db.ExecContext(o.base.Whole(ctx), o.base.SQL(`

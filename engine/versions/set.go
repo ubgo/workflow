@@ -7,6 +7,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/internal/hostkit"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -100,6 +101,9 @@ func asked(v int) int {
 // read, or the one the caller expects. served is the version new runs would be
 // pinned to; 0: none to check. next is the setting that follows the one read.
 func set(ctx context.Context, p Program, flow string, served int, opts []Option, next func(backend.FlowVersions) backend.FlowVersionOp) error {
+	if err := hostkit.HostCall(ctx, "a change of a flow's versions"); err != nil {
+		return err
+	}
 	var c change
 	for _, o := range opts {
 		if o != nil {

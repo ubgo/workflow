@@ -129,8 +129,14 @@ func At(t time.Time) StartOption { return setStart(func(r *StartRequest) { r.At 
 
 // Priority orders due runs within a queue, higher first. A few values are meant, such as
 // low, normal and urgent. With a value of its own for each run, such as an amount or a
-// time, a claim on a SQL database asks for each value that a live run has.
-func Priority(p int) StartOption { return setStart(func(r *StartRequest) { r.Priority = p }) }
+// time, a claim on a SQL database asks for each value that a live run has. The lowest is
+// math.MinInt+1: Start returns ErrMisuse for math.MinInt, on every backend alike.
+func Priority(p int) StartOption {
+	return startFunc(func(r *StartRequest) error {
+		r.Priority = p
+		return hostkit.CheckPriority(p)
+	})
+}
 
 // Labels are kept on the run for search, and read by interceptors. A name has at most
 // 128 bytes and a value 1,000, both UTF-8 without a zero byte: Start returns ErrMisuse

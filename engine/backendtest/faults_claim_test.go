@@ -61,7 +61,8 @@ var claimFaults = []fault{
 	}},
 	{"a claim takes from every queue", []string{"claim/queue-filter"}, always(on{request: func(r *backend.ClaimRequest) { r.Queues = nil }})},
 	{"a flow's pause is ignored", []string{"claim/paused-queue-and-flow"}, pauses(func(t backend.PauseTarget) bool { return t.Flow == "" })},
-	{"priority is ignored", []string{"claim/priority-order"}, newRun(func(r *backend.NewRun) { r.Priority = 0 })},
+	{"priority is ignored", []string{"claim/priority-order", "claim/far-priorities"}, newRun(func(r *backend.NewRun) { r.Priority = 0 })},
+	{"a priority is kept in 32 bits", []string{"claim/far-priorities"}, newRun(func(r *backend.NewRun) { r.Priority = int(int32(r.Priority)) })},
 	{"the newest run is claimed first", []string{"claim/oldest-due-first"}, newRun(func(r *backend.NewRun) { r.Priority = int(counter.Add(1)) })},
 	{"a claim for no runs records no node", []string{"claim/max-0-records-the-node"}, func(b *memory.Backend) on {
 		return on{claim: func(ctx context.Context, r backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {

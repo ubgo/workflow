@@ -22,6 +22,10 @@ import (
 // them. It is a workflow.Host, so every start and signal of a flow takes it. One
 // Engine serves any number of workers, and all its methods may be called from
 // several goroutines. Make it with New.
+//
+// A method that changes something refuses a flow's own Ctx with ErrMisuse: it is not a
+// saved call, so every pass would make it again. Call it inside a Run. The body of a
+// plain job may call it.
 type Engine struct {
 	be     backend.Backend
 	opt    options

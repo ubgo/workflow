@@ -160,3 +160,27 @@ func TestABackendWithoutFlowVersions(t *testing.T) {
 		t.Errorf("set: %v, want ErrUnsupported", err)
 	}
 }
+
+// TestAFlowsCtxChangesNoVersion: a change of a flow's versions is not a saved call, so
+// with a flow's own Ctx every pass would make it again.
+func TestAFlowsCtxChangesNoVersion(t *testing.T) {
+	h := program{be: fleet(t)}
+	for what, change := range map[string]func(ctx context.Context) error{
+		"SetCurrent":  func(ctx context.Context) error { return versions.SetCurrent(ctx, h, "f", 3, "op") },
+		"Ramp":        func(ctx context.Context) error { return versions.Ramp(ctx, h, "f", 3, 10, "op") },
+		"FollowFleet": func(ctx context.Context) error { return versions.FollowFleet(ctx, h, "f", "op") },
+	} {
+		fl := workflow.Define("deploys-itself", func(ctx workflow.Ctx, _ string) (string, error) {
+			if _, err := workflow.Run(ctx, "one", func(context.Context) (int, error) { return 1, nil }); err != nil {
+				return "", err
+			}
+			return "", change(ctx)
+		})
+		if _, err := workflow.RunInline(t.Context(), fl, ""); !errors.Is(err, workflow.ErrMisuse) {
+			t.Errorf("%s with a flow's Ctx: %v, want ErrMisuse", what, err)
+		}
+	}
+	if got, err := versions.Read(t.Context(), h.be, "f"); err != nil || got.Rev != 0 {
+		t.Errorf("the setting is at revision %d, %v; want none", got.Rev, err)
+	}
+}

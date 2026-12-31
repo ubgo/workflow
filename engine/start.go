@@ -30,12 +30,15 @@ import (
 //     a start through a Ref of a flow that no worker has served yet, when the Ref
 //     names no version, or of a version whose limit has SkipWhenFull, which only
 //     the flow's code can judge.
-//   - ErrMisuse: the request is not complete.
+//   - ErrMisuse: the request is not complete, or ctx is a flow's own Ctx.
 //   - ErrUnknownSignal: the body here does not accept the signal.
 //   - The error of the flow's body here for an input it cannot read, that of a
 //     start interceptor that refused the start, and those of the codec, of the
 //     flow's LimitBy function and of the backend.
 func (e *Engine) Start(ctx context.Context, req workflow.StartRequest) (workflow.RunRef, error) {
+	if err := hostkit.HostCall(ctx, "Start"); err != nil {
+		return workflow.RunRef{Flow: req.Flow}, err
+	}
 	return e.intercepted(ctx, req, originOf(ctx, req), e.start)
 }
 
@@ -166,7 +169,7 @@ func (e *Engine) reserved(req workflow.StartRequest) error {
 	case len(req.Labels) > 0 && !e.Has(backend.CapLabels):
 		return backend.Unsupported(backend.CapLabels)
 	}
-	return cmp.Or(hostkit.CheckQueue(req.Queue), hostkit.CheckLabels(req.Labels), hostkit.CheckText("the source", req.Source))
+	return cmp.Or(hostkit.CheckQueue(req.Queue), hostkit.CheckPriority(req.Priority), hostkit.CheckLabels(req.Labels), hostkit.CheckText("the source", req.Source))
 }
 
 // checkKey refuses a run key as the option Key does, since an interceptor and a
@@ -211,6 +214,9 @@ var errSignalTx = fmt.Errorf("%w: a start with a signal cannot be written in the
 // (backend.CapTx), and ErrMisuse for a nil tx or a start with a signal, which
 // may have to go to another run, outside tx.
 func (e *Engine) StartTx(ctx context.Context, tx *sql.Tx, req workflow.StartRequest) (workflow.RunRef, error) {
+	if err := hostkit.HostCall(ctx, "StartTx"); err != nil {
+		return workflow.RunRef{Flow: req.Flow}, err
+	}
 	ref := workflow.RunRef{Flow: req.Flow}
 	txb, err := backend.As[backend.TxBackend](e.be, backend.CapTx)
 	if err != nil {

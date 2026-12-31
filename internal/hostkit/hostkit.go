@@ -31,6 +31,11 @@ var (
 	// job, ctx is of: what is saved readable, as a delivery id, lets nobody test a guess of
 	// an encrypted payload then. ctx has to be one that workflow.CallKey takes.
 	HashInCall func(ctx context.Context, b []byte) (string, error)
+	// HostCall refuses a call that changes something on a host, named what, when ctx is a
+	// flow's own Ctx or comes from one: it is not a saved call, so every pass would make it
+	// again. A plain job's body may make it, as it may start a run, and inside a dry run it
+	// is workflow.ErrNoDryRun.
+	HostCall func(ctx context.Context, what string) error
 	// CheckFlowName refuses a name that workflow.Define refuses.
 	CheckFlowName func(name string) error
 	// CheckRunKey refuses a run key that the option workflow.Key refuses.

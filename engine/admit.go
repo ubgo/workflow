@@ -22,6 +22,9 @@ import (
 // Limit, which says nothing, and for a key that no run can have, and ErrUnsupported when the backend has no limits
 // (backend.CapLimits).
 func (e *Engine) SetLimit(ctx context.Context, key string, l backend.Limit) error {
+	if err := hostkit.HostCall(ctx, "SetLimit"); err != nil {
+		return err
+	}
 	lim, err := backend.As[backend.Limiter](e.be, backend.CapLimits)
 	if err != nil {
 		return err

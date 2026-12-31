@@ -1,6 +1,7 @@
 package outbox
 
 import (
+	"math"
 	"testing"
 	"time"
 )
@@ -18,6 +19,12 @@ func TestBackoff(t *testing.T) {
 	} {
 		if got := r.backoff(n); got != want {
 			t.Errorf("backoff(%d) = %s, want %s", n, got, want)
+		}
+	}
+	far := &Relay{initial: time.Hour, max: math.MaxInt64}
+	for _, n := range []int64{40, 1000} { // twice the wait is more than a Duration holds
+		if got := far.backoff(n); got != math.MaxInt64 {
+			t.Errorf("backoff(%d) without a bound = %s, want the longest", n, got)
 		}
 	}
 	if got := (&Relay{max: time.Second}).backoff(3); got != 0 {

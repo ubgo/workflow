@@ -206,7 +206,7 @@ func (o *Outbox) NewRelay(host workflow.Host, routes []Route, opts ...RelayOptio
 			return nil, err
 		}
 	}
-	if r.lease <= 2*r.timeout {
+	if r.lease-r.timeout <= r.timeout { // twice the timeout may be more than a Duration holds
 		return nil, fmt.Errorf("%w: the relay lease (%s) must exceed twice the start timeout (%s)", ErrInvalid, r.lease, r.timeout)
 	}
 	return r, nil
@@ -300,13 +300,10 @@ func (r *Relay) Flush(ctx context.Context) (int, error) {
 func (r *Relay) backoff(n int64) time.Duration {
 	d := r.initial
 	for i := int64(1); i < n && d > 0; i++ {
-		d *= 2
-		if r.max > 0 && d >= r.max {
+		if d > r.max/2 { // twice d may be more than a Duration holds
 			return r.max
 		}
+		d *= 2
 	}
-	if r.max > 0 && d > r.max {
-		return r.max
-	}
-	return d
+	return min(d, r.max)
 }

@@ -2,6 +2,7 @@ package backendtest
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"sync"
 	"testing"
@@ -23,6 +24,7 @@ var claimCases = []testCase{
 	{"claim/queue-filter", claimQueue},
 	{"claim/paused-queue-and-flow", claimPaused},
 	{"claim/priority-order", claimPriority},
+	{"claim/far-priorities", claimFarPriorities},
 	{"claim/oldest-due-first", claimOrder},
 	{"claim/max-0-records-the-node", claimMaxZero},
 	{"claim/begun-says-where-the-run-is", claimBegun},
@@ -314,6 +316,31 @@ func claimPriority(t *testing.T, h Harness) {
 	}
 	if !slices.Equal(order, want) {
 		t.Fatalf("claim order %v, want %v (priority 6 down to 1)", order, want)
+	}
+}
+
+// claimFarPriorities: the order holds to the ends of int: a backend loses none of a
+// priority's bits, and one that keeps the negated number has it for each that the engine
+// sends, which is never math.MinInt.
+func claimFarPriorities(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	f.need(backend.CapPriority)
+	ends := []int{math.MinInt + 1, math.MinInt + 2, -1, 0, 1, math.MaxInt - 1, math.MaxInt}
+	var want, order []workflow.RunID
+	for _, p := range ends { // the lowest first, as in claim/priority-order
+		nr := newRun("pf", "")
+		nr.Priority = p
+		want = slices.Insert(want, 0, f.create(nr)[0])
+	}
+	for range want {
+		cs := f.claim("n1", 1, "pf")
+		if len(cs) != 1 {
+			t.Fatalf("claim of one took %d runs", len(cs))
+		}
+		order = append(order, cs[0].Row.ID)
+	}
+	if !slices.Equal(order, want) {
+		t.Fatalf("claim order %v, want %v (priorities %v, from the last)", order, want, ends)
 	}
 }
 

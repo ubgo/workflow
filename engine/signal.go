@@ -26,6 +26,9 @@ import (
 // accept the signal, and ErrMisuse for a name of the library's own or a ref by a
 // key that is not kept.
 func (e *Engine) Deliver(ctx context.Context, to workflow.RunRef, d workflow.Delivery) error {
+	if err := hostkit.HostCall(ctx, "Deliver"); err != nil {
+		return err
+	}
 	row, err := e.target(ctx, to, "send")
 	if err != nil {
 		return err

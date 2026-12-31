@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/internal/hostkit"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -165,6 +166,9 @@ const FlowName = "workflow.undo"
 // it by hand, Run undoes that effect again, under another workflow.CallKey: Plan says
 // which effects it knows to be undone.
 func Run(ctx context.Context, store journal.InlineStore, target workflow.RunID, actions []Action, opts ...Option) (Result, error) {
+	if err := hostkit.HostCall(ctx, "undo.Run"); err != nil {
+		return Result{}, err
+	}
 	p, byName, err := prepare(ctx, store, target, actions, opts)
 	if err != nil {
 		return Result{}, err

@@ -27,3 +27,13 @@ func Nanos(t time.Time) int64 {
 	}
 	return t.UnixNano()
 }
+
+// Later is d after now, both in nanoseconds as Nanos has them: the last time that fits,
+// when it would be after that. d is not below 0.
+func Later(now int64, d time.Duration) int64 {
+	last := lastNanos.UnixNano()
+	if now > last-int64(d) {
+		return last
+	}
+	return now + int64(d)
+}
