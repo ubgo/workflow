@@ -135,10 +135,8 @@ func (p *pass) recheckAt(ctx context.Context, keys []journal.LimitKey, outside m
 		}
 		at = now.Add(p.e.opt.giveBack)
 	}
-	if limit := hostkit.SettingsOf(p.def).Timeout; limit > 0 {
-		if end := p.c.Begun.TimeoutFrom.Add(limit); at.IsZero() || end.Before(at) {
-			at = end
-		}
+	if end, limited := p.deadline(); limited && (at.IsZero() || end.Before(at)) {
+		at = end
 	}
 	return at, nil
 }

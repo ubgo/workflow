@@ -119,22 +119,33 @@ func (p *pass) gaveBack(cs []journal.Change) {
 	p.e.noticeChanges(cs, own)
 }
 
+// deadline is when the run's whole-run timeout ends it, false when it has none.
+func (p *pass) deadline() (time.Time, bool) {
+	limit := hostkit.SettingsOf(p.def).Timeout
+	return p.c.Begun.TimeoutFrom.Add(limit), limit > 0
+}
+
+// timedOut is the end of a pass whose run is past its deadline.
+func (p *pass) timedOut() journal.PassResult {
+	return journal.PassResult{End: journal.PassCancelled, Err: hostkit.RunTimeout, Saved: p.e.saved(hostkit.RunTimeout)}
+}
+
 // overdue is the end of a run whose whole-run timeout has passed, checked
 // before admission and again before the pass, and a pass that cannot read
 // the clock.
 func (p *pass) overdue(ctx context.Context) (journal.PassResult, bool) {
-	limit := hostkit.SettingsOf(p.def).Timeout
-	if limit <= 0 {
+	end, limited := p.deadline()
+	if !limited {
 		return journal.PassResult{}, false
 	}
 	now, err := p.e.now(ctx)
 	if err != nil {
 		return journal.PassResult{End: journal.PassLost, Err: err}, true
 	}
-	if p.c.Begun.TimeoutFrom.Add(limit).After(now) {
+	if end.After(now) {
 		return journal.PassResult{}, false
 	}
-	return journal.PassResult{End: journal.PassCancelled, Err: hostkit.RunTimeout, Saved: p.e.saved(hostkit.RunTimeout)}, true
+	return p.timedOut(), true
 }
 
 // once runs one pass under the run's whole-run timeout.
@@ -144,11 +155,10 @@ func (p *pass) once(k *keeper) journal.PassResult {
 	if err != nil {
 		return journal.PassResult{End: journal.PassLost, Err: err}
 	}
-	limit := hostkit.SettingsOf(p.def).Timeout
-	if limit > 0 {
-		left := p.c.Begun.TimeoutFrom.Add(limit).Sub(now)
+	if end, limited := p.deadline(); limited {
+		left := end.Sub(now)
 		if left <= 0 {
-			return journal.PassResult{End: journal.PassCancelled, Err: hostkit.RunTimeout, Saved: p.e.saved(hostkit.RunTimeout)}
+			return p.timedOut()
 		}
 		var cancel context.CancelCauseFunc
 		ctx, cancel = context.WithCancelCause(ctx)
@@ -278,11 +288,10 @@ func (p *pass) settled(c journal.Change) journal.Observed {
 // timeoutDue makes a parked run due at its whole-run timeout, so a claim
 // finds it then and ends it cancelled.
 func (p *pass) timeoutDue(set *journal.Settlement) {
-	limit := hostkit.SettingsOf(p.def).Timeout
-	if limit <= 0 || set.Abandon || (set.Status != journal.RunWaiting && set.Status != journal.RunQueued) || set.Continue != nil {
+	end, limited := p.deadline()
+	if !limited || set.Abandon || (set.Status != journal.RunWaiting && set.Status != journal.RunQueued) || set.Continue != nil {
 		return
 	}
-	end := p.c.Begun.TimeoutFrom.Add(limit)
 	if set.DueAt.IsZero() || end.Before(set.DueAt) {
 		set.DueAt = end
 	}
