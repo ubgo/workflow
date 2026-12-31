@@ -48,8 +48,8 @@ func TestNeedsRefusesAWrapperWithoutTheMethods(t *testing.T) {
 	}
 }
 
-// A kept key names its pruned run for as long as KeptKeys says, and is free
-// for a new run after it.
+// A kept key names its pruned run for as long after the run's end as KeptKeys
+// says, whenever the prune came, and is free for a new run after it.
 func TestKeptKeysEnd(t *testing.T) {
 	r := newFakeRig(t, engine.KeptKeys(2*time.Hour))
 	var n atomic.Int32
@@ -70,10 +70,10 @@ func TestKeptKeysEnd(t *testing.T) {
 	if err := r.eng.Cancel(r.ctx, fl.Key("k")); !errors.Is(err, workflow.ErrRunEnded) {
 		t.Fatalf("an hour after the end the key says %v, want ErrRunEnded", err)
 	}
-	r.advance(2 * time.Hour)
+	r.advance(90 * time.Minute) // since the prune, which is less than KeptKeys
 	prune()
 	if err := r.eng.Cancel(r.ctx, fl.Key("k")); !errors.Is(err, workflow.ErrNotFound) {
-		t.Fatalf("three hours after the end the key says %v, want ErrNotFound", err)
+		t.Fatalf("two and a half hours after the end the key says %v, want ErrNotFound", err)
 	}
 }
 
@@ -275,6 +275,29 @@ func TestRefOfAVersionTakesTheDefaults(t *testing.T) {
 		}
 		if row, err := r.eng.Get(r.ctx, h.Ref()); err != nil || row.Queue != "" || row.Pin != 7 {
 			t.Errorf("%s, a version nobody serves: queue %q, version %d, %v", flow, row.Queue, row.Pin, err)
+		}
+	}
+}
+
+// A run that waits to try a call again says which try is next, and of how many
+// only when its policy names a number.
+func TestWaitingForARetry(t *testing.T) {
+	for want, policy := range map[string]workflow.RetryPolicy{
+		"retry 2 of 5 at 2027-03-01T09:01:00Z": {Attempts: 5, Initial: time.Minute},
+		"retry 2 at 2027-03-01T09:01:00Z":      {Until: time.Hour, Initial: time.Minute},
+	} {
+		r := newFakeRig(t)
+		fl := workflow.Define("tries", func(ctx workflow.Ctx, _ in) (int, error) {
+			return workflow.Run(ctx, "ask", func(context.Context) (int, error) { return 0, errors.New("busy") }, workflow.Retry(policy))
+		})
+		r.worker(r.eng, defs(fl))
+		h, err := fl.Start(r.ctx, r.eng, in{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.idle(r.eng)
+		if info, err := h.Info(r.ctx); err != nil || info.WaitingFor != want {
+			t.Errorf("it waits for %q (%v), want %q", info.WaitingFor, err, want)
 		}
 	}
 }

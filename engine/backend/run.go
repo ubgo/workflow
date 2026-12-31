@@ -14,7 +14,7 @@ type NewRun struct {
 	ID      workflow.RunID // made by the engine; a start sent again has the same
 	Flow    string         // the name of its flow
 	Key     string         // the app's or the library's name for the run; "": only its id names it
-	KeepKey bool           // the key names this run also after it ended, for good
+	KeepKey bool           // the key names this run also after it ended, until PruneRequest.KeysBefore
 	// Instance is a new id made by the engine. The keys that the run's calls send
 	// to other services begin with it.
 	Instance string
@@ -26,7 +26,7 @@ type NewRun struct {
 
 	// LibraryKey says that the library made Key, for a child, a derived start or
 	// a tick of a schedule. Such a key alone says what the run is: Create does not
-	// compare the input, and keeps the key for good.
+	// compare the input, and keeps the key after the run ended, as with KeepKey.
 	LibraryKey bool
 
 	Input   []byte // the start input, as the codec wrote it

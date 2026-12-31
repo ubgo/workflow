@@ -41,7 +41,7 @@ type Backend interface {
 	// that is there (Created.Existing) when its start input is the same, and
 	// journal.ErrKeyConflict when it is not. A run holds its key until it is
 	// done or cancelled; a done one also while an operator holds a lease on it;
-	// and with KeepKey for good. A key the library made (LibraryKey: a child, a
+	// and with KeepKey until a prune forgets it. A key the library made (LibraryKey: a child, a
 	// derived start, a tick of a schedule) says itself what the run is, so its
 	// input is not compared, and it stays after the run ended: a Create repeated
 	// after a crash returns the run it made before and never makes it twice.
@@ -106,8 +106,8 @@ type Backend interface {
 	//
 	// It returns ErrLeaseLost for a run that is running or that another operator
 	// holds, ErrRunEnded for a cancelled one, and ErrExists for a done run whose
-	// key belongs to another run now: one that has not ended, or one that keeps
-	// the key for good.
+	// key belongs to another run now: one that has not ended, or one that was
+	// started with KeepKey.
 	//
 	// While the operator holds a done run, that run holds its key again, so a
 	// start with the key finds it and makes no second run. The lease ends by

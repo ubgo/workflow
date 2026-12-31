@@ -163,10 +163,11 @@ func StartOnly() Option { return optionFunc(func(o *options) { o.startOnly = tru
 // schedule starts anything.
 func NoScheduler() Option { return optionFunc(func(o *options) { o.noScheduler = true }) }
 
-// KeptKeys is how long the key of a run started with KeepKey still names it
-// after the run was pruned. After that a start with the key makes a new run. The
-// default is 90 days. It has an effect only where runs are pruned (Retention,
-// Engine.Prune).
+// KeptKeys is how long after its end a run started with KeepKey is still named by
+// its key, also when the run itself was pruned. After that a start with the key
+// makes a new run. The default is 90 days. The key stays as long as the run is
+// there, so KeptKeys matters only where runs are pruned (Retention, Engine.Prune),
+// and only when it is longer than Retention.
 func KeptKeys(d time.Duration) Option { return optionFunc(func(o *options) { o.keptKeys = d }) }
 
 // Retention deletes runs that are done or cancelled when they ended longer ago
@@ -256,8 +257,7 @@ func MaxOf(prefix string, fn func(ctx context.Context, key string) (backend.Limi
 // HeldOutside counts what else uses a limit besides the runs of this engine,
 // such as a script that calls the same API. fn returns how many slots of a limit
 // key are in use outside, and they count as taken each time a run is about to be
-// let in, so it must be quick. When it fails, no run with that key is let in. An
-// app that moves from v0.2 counts its live v0.2 runs with it.
+// let in, so it must be quick. When it fails, no run with that key is let in.
 func HeldOutside(fn func(ctx context.Context, key string) (int, error)) WorkerOption {
 	return workerFunc(func(o *workerOptions) { o.outside = fn })
 }

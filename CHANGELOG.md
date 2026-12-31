@@ -83,6 +83,8 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `sqlstore/outbox`: a relay whose claim failed in the middle kept the entries it had taken until the lease ended. It gives them back at once.
 - `sqlstore/outbox`: on SQLite the `Create` of a trigger whose `Ops` lost an operation left the old trigger of that operation, which went on starting runs, and `Drop` left it too. Both name all three now, so run the new `Create` once. A `KeyColumn` with empty text gives a run without that key; its entry failed for ever. On Postgres the trigger finds the outbox table on the `search_path` of the session that ran `Create`, whatever the writer's is.
 - `sqlstore/pgxtx`: when the context of `Run` ended between two statements, a failed start could not be taken back, and the app's commit started a run it had been told it had not.
+- `RunInfo.WaitingFor` of a call whose policy has only `Until` says `retry 2` and no longer `retry 2 of 0`.
+- Docs: `KeptKeys` counts from the end of the run, not from its prune, as the code always did. With a `Retention` that is as long, or longer, a key goes with its run.
 - A tick of a schedule whose codec or backend panicked, on an engine with a start interceptor, was taken as fired: no run, and nothing in the log. It is tried again now, as without an interceptor.
 - After a reset, a `Spawn` whose last input alone could not be read by its flow had already started the other children before the parent stopped as `changed`. Now none starts, as without a reset.
 - A pass that starts a big group and finds that another worker has its run says so in the log. It did so only when its own lease ran out.

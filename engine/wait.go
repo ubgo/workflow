@@ -74,7 +74,7 @@ func waitingFor(ws []journal.Waiting) string {
 		case w.Child != "":
 			out = append(out, "child "+w.Child)
 		case w.Try > 0:
-			out = append(out, fmt.Sprintf("retry %d of %d at %s", w.Try, w.Tries, w.Until.Format(time.RFC3339)))
+			out = append(out, retryOf(w)+" at "+w.Until.Format(time.RFC3339))
 		case !w.Until.IsZero():
 			out = append(out, "sleep until "+w.Until.Format(time.RFC3339))
 		default:
@@ -82,6 +82,15 @@ func waitingFor(ws []journal.Waiting) string {
 		}
 	}
 	return strings.Join(out, ", ")
+}
+
+// retryOf is "retry 2 of 5", or "retry 2" when the policy names no number of
+// tries.
+func retryOf(w journal.Waiting) string {
+	if w.Tries <= 0 {
+		return fmt.Sprintf("retry %d", w.Try)
+	}
+	return fmt.Sprintf("retry %d of %d", w.Try, w.Tries)
 }
 
 // maxLookGap is the longest time Wait lets pass between a notice and its next
@@ -96,7 +105,7 @@ func lookGap(waited time.Duration) time.Duration { return min(waited/8, maxLookG
 
 // Wait returns when the run has stopped: done, cancelled, failed or changed. The
 // last two are not the end of a run, since a person can still continue it. Most
-// programs call Wait of the flow, which decodes the result. When ctx ends first,
+// programs call [workflow.Handle.Result], which decodes the result. When ctx ends first,
 // it returns the cause of ctx, and the run goes on.
 //
 // It hears of an end at once when a worker of this process made it, or one of

@@ -302,8 +302,8 @@ func (e *Engine) Paused(ctx context.Context) ([]backend.PauseTarget, error) {
 // given time, with their histories, and returns how many. Most programs set
 // Retention instead, and the workers do it. A child stays while its parent
 // exists, so call it until it returns 0 to delete everything that may go. The
-// key of a run started with KeepKey stays for KeptKeys. It returns
-// ErrUnsupported when the backend cannot prune (backend.CapPrune).
+// key of a run started with KeepKey stays until KeptKeys after the run's end. It
+// returns ErrUnsupported when the backend cannot prune (backend.CapPrune).
 func (e *Engine) Prune(ctx context.Context, before time.Time, n int) (int, error) {
 	p, err := backend.As[backend.Pruner](e.be, backend.CapPrune)
 	if err != nil {

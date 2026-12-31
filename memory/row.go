@@ -13,8 +13,8 @@ type meta struct {
 	seq      int64          // its place among the runs in the order they were made, from 1
 	leaseEnd time.Time      // when the lease of its pass or its operator ends; zero: it has none that ends
 	node     string         // the node of its last claim
-	keepKey  bool           // the author's key names it for good
-	library  bool           // the library made its key, which it keeps for good
+	keepKey  bool           // the app's key names it also after its end
+	library  bool           // the library made its key, which names it also after its end
 	madeBy   workflow.RunID // whose call or body made it
 	keyUntil time.Time      // the end of that run, once it is pruned: the key lives as long after it
 	source   string         // who started it

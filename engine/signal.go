@@ -15,7 +15,7 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// Deliver sends a signal to a run. Most programs call Send of the signal
+// Deliver sends a signal to a run. Most programs call [workflow.Send]
 // instead. The run keeps the signal until a wait takes it, so it may come before
 // the wait. A second delivery with the same id to the same run changes nothing
 // and is no error.
