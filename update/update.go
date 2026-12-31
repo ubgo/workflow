@@ -15,6 +15,7 @@ import (
 )
 
 // Request is the value of the signal that Ask sends. The flow gives it to Reply.
+// Only a test makes one by hand.
 type Request[Q any] struct {
 	ID   string `json:"id"`   // names the request; its reply is saved under it
 	Body Q      `json:"body"` // the question
@@ -84,7 +85,9 @@ func replyID(request string) string { return "reply-" + request }
 
 // Ask sends q to the run and waits for its reply. With an engine, h is
 // history.Of(eng), of package engine/history. A reply that failed is
-// ErrReplyFailed, and a run that ends without one ErrNoReply.
+// ErrReplyFailed, and a run that ends without one ErrNoReply. A run asked by its
+// key has to be started with workflow.KeepKey, or the request is refused with
+// workflow.ErrMisuse.
 //
 // A run that has stopped before the send gets no request: Ask returns ErrNoReply
 // at once. A run that stops just after that look keeps the request, so a later

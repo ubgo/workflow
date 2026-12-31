@@ -27,4 +27,9 @@
 // Call the engine's Idle before each jump. A jump in the middle of a run also
 // ends the time a worker may hold it, as if that worker had died, and the run
 // is taken a second time.
+//
+// To get past the delay before another try, advance by the longest it can be:
+// the policy's Max, and with Jitter that share more (a Max of one minute and a
+// Jitter of 0.2: 72 seconds). A flow with several tries needs Idle and Advance
+// for each.
 package memory

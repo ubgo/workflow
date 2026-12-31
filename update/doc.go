@@ -28,6 +28,20 @@
 // the run again and again (see [Poll]) until it is there. Give ctx a deadline: a
 // flow that never takes the request never answers.
 //
+// To ask a run by its key (cart is Flow.Key) start the run with workflow.KeepKey,
+// as for every Send by key.
+//
+// The program in examples/update runs both sides on an engine.
+//
+// # In a test
+//
+// Without an engine, workflowtest.Answers gives the flow its requests. Make them
+// by hand. The ID is any text, another one for each request:
+//
+//	workflowtest.Check(t, Cart, "alice", workflowtest.Answers(Add,
+//		update.Request[Item]{ID: "1", Body: Item{Cents: 4000}},
+//		update.Request[Item]{ID: "2", Body: Item{Cents: 2550}}))
+//
 // # What goes wrong
 //
 //   - [ErrReplyFailed]: the flow answered with an error.
