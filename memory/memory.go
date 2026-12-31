@@ -207,4 +207,5 @@ var (
 	_ journal.Table       = table{}
 	_ journal.Tx          = table{}
 	_ journal.GroupTx     = groupTable{}
+	_ journal.PrunedTx    = groupTable{}
 )

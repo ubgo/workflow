@@ -316,6 +316,7 @@ func (s *Store) Begin(ctx context.Context, req BeginRequest) (b Begun, err error
 			s.release(req.Run, b.Lease)
 		}
 		b = Begun{}
+		req := req // what one try of the write finds is not for the next
 		st, err := tx.Run(req.Run)
 		if err != nil {
 			return err
@@ -328,6 +329,8 @@ func (s *Store) Begin(ctx context.Context, req BeginRequest) (b Begun, err error
 			if err := st.checkSame(req); err != nil {
 				return err
 			}
+		} else if err := findPruned(tx, &req); err != nil {
+			return err
 		}
 		switch {
 		case req.Parent != nil:

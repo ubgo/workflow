@@ -22,15 +22,29 @@ func (t table) Run(id journal.RunID) (*journal.RunState, error) {
 	return t.b.runs[id], nil
 }
 
-// Create implements journal.Tx.
+// Create implements journal.Tx. A child's key is the library's own, so what is left of
+// it after a prune stays as long as the run that made it; insert says more of a run
+// that an engine makes.
 func (t table) Create(st *journal.RunState) error {
 	t.b.touch(st.Run)
 	t.b.runs[st.Run] = st
 	if t.b.meta[st.Run] == nil {
 		t.b.made++
-		t.b.meta[st.Run] = &meta{seq: t.b.made}
+		m := &meta{seq: t.b.made}
+		if st.Parent != nil {
+			m.library, m.madeBy = true, st.Parent.Run
+		}
+		t.b.meta[st.Run] = m
 	}
 	return nil
+}
+
+// Pruned implements journal.PrunedTx, from what a kept key says of its run.
+func (t table) Pruned(id journal.RunID) (*journal.PrunedChild, error) {
+	if p, ok := t.b.pruned[id]; ok {
+		return &journal.PrunedChild{Run: id, Status: p.status}, nil
+	}
+	return nil, nil
 }
 
 // update runs one write of the journal's store, then takes the limit slots of

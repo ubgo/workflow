@@ -78,7 +78,23 @@ func (x *sqlTx) Live(ids []journal.RunID) (live []journal.RunID, err error) {
 	return live, err
 }
 
-// Create implements journal.Tx.
+var _ journal.PrunedTx = (*sqlTx)(nil)
+
+// Pruned implements journal.PrunedTx, from the row that stays of a run with a kept key.
+func (x *sqlTx) Pruned(id journal.RunID) (*journal.PrunedChild, error) {
+	var status string
+	err := x.queryRow("SELECT status FROM {runs} WHERE id = ? AND pruned = 1", string(id)).Scan(&status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &journal.PrunedChild{Run: id, Status: journal.RunStatus(status)}, nil
+}
+
+// Create implements journal.Tx. A child's key is the library's own, so its row stays,
+// pruned, as long as the run that made it; fill says more of a run that an engine makes.
 func (x *sqlTx) Create(st *journal.RunState) error {
 	if x.readOnly {
 		return fmt.Errorf("%w: a read creates no run", ErrInvalid)
@@ -86,7 +102,11 @@ func (x *sqlTx) Create(st *journal.RunState) error {
 	if x.runs[st.Run] != nil {
 		return fmt.Errorf("sqlstore: run %s created twice", st.Run)
 	}
-	x.track(st.Run, st, &rowMeta{created: true, recs: map[int64][]byte{}})
+	m := &rowMeta{created: true, recs: map[int64][]byte{}}
+	if st.Parent != nil {
+		m.library, m.madeBy = true, string(st.Parent.Run)
+	}
+	x.track(st.Run, st, m)
 	return nil
 }
 
