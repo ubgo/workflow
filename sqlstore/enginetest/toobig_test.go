@@ -10,8 +10,25 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
+
+// slowForKids is a store whose line is too slow from the first start of a child on. The
+// call that starts it is saved by then: that write holds the input twice, so on a line
+// that was always this slow it would be the one that fails.
+type slowForKids struct {
+	*sqlstore.Backend
+	p *proxy
+}
+
+func (s slowForKids) Create(ctx context.Context, runs ...backend.NewRun) ([]backend.Created, error) {
+	if runs[0].Parent != nil {
+		s.p.atMost(2 << 20)
+	}
+	return s.Backend.Create(ctx, runs...)
+}
 
 // A run whose value, or whose child's input, never reaches Postgres within a lease
 // ends, and its error says how big it was and what to do. It was tried for ever. Each
@@ -44,8 +61,10 @@ func TestARunThatCannotSaveItsResultEnds(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 			defer cancel()
 			p, e := newProxy(t, os.Getenv(enginetest.EnvPostgres))
-			be := e.Open(t, e.Loc(t)).Backend()
-			p.atMost(2 << 20)
+			be := slowForKids{e.Open(t, e.Loc(t)).Backend(), p}
+			if name != "input of a child" {
+				p.atMost(2 << 20)
+			}
 			fl := workflow.Define("toobig", body)
 			eng := engine.New(be, engine.Lease(3*time.Second), engine.Poll(50*time.Millisecond), engine.GiveBackDelay(50*time.Millisecond),
 				engine.MaxReclaims(2), engine.Grace(time.Second), engine.Logger(nil))
