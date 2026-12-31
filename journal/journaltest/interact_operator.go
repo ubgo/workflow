@@ -144,13 +144,7 @@ func (s *story) at(e journal.Effect) map[string]bool {
 		}
 	}
 	out := map[string]bool{}
-	for _, g := range append([]journal.Stretch{{
-		Instance:   v.Instance,
-		Generation: v.Generation,
-		Attempt:    v.Attempt,
-		Records:    v.Records,
-		Declines:   v.Declines,
-	}}, v.Past...) {
+	for _, g := range newestFirst(v) {
 		if g.Attempt != e.Attempt || generation > 0 && g.Generation != generation {
 			continue
 		}
@@ -158,18 +152,23 @@ func (s *story) at(e journal.Effect) map[string]bool {
 			if r.Key != key {
 				continue
 			}
-			sent := journal.WithDecline(r.Request, g.Declines[r.Request])
-			if r.Request == "" {
-				sent = fmt.Sprintf("%s/%s~a%d", g.Instance, r.ID, r.Attempt)
-			}
-			for k, id := range s.bank.answers {
-				if _, ok := s.bank.effects[id]; ok && k == sent {
+			sent := sentAs(g, r)
+			for _, id := range s.bank.made[sent] {
+				if !s.bank.writeOff[id] {
 					out[id] = true
 				}
 			}
 		}
 	}
 	return out
+}
+
+// sentAs is the key that a call of a stretch sent to the bank.
+func sentAs(g journal.Stretch, r journal.Record) string {
+	if r.Request == "" { // a Run
+		return fmt.Sprintf("%s/%s~a%d", g.Instance, r.ID, r.Attempt)
+	}
+	return g.SentKey(r)
 }
 
 var leftStanding = regexp.MustCompile(`which stands or may, and nothing says it was given back|may still act, and what it does then no compensation gave back`)
@@ -291,6 +290,7 @@ func (s *story) reset(v journal.View, req journal.ResetRequest) bool {
 	}
 	before := fmt.Sprint(v.Attempt, v.Status, len(v.Records))
 	req.Now, req.Inline = s.clock.Now(), true
+	untold := s.untold(v, req)
 	_, err := s.store.Reset(ctx, v.Run, b.Lease, req)
 	if err != nil {
 		if _, serr := s.store.Settle(ctx, b.Lease, journal.Settlement{Run: v.Run, Abandon: true}); serr != nil {
@@ -312,6 +312,9 @@ func (s *story) reset(v journal.View, req journal.ResetRequest) bool {
 		return false
 	}
 	s.note("reset", fmt.Sprintf("%+v", req))
+	if untold != "" {
+		s.die("%s", untold)
+	}
 	if req.DropSignals {
 		s.dropped = true
 	}

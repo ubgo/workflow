@@ -20,24 +20,51 @@ type bank struct {
 	r       *rand.Rand
 	chaos   bool
 	price   int
-	answers map[string]string // by key
-	asked   map[string]string // the request a key named first
-	effects map[string]string // effect id: its request
+	answers map[string]string   // by key
+	asked   map[string]string   // the request a key named first
+	effects map[string]string   // effect id: its request
+	made    map[string][]string // by key: the ids of the effects made under it
 	undone  map[string]bool
-	extra   map[string]int // requests an operator gave a new key while their effect stood
-	said    int            // times it answered that a refund was made already
-	flaky   bool           // it is worse than chaos: one call in three gets nothing done, and the printer is out of paper for the first card
-	hasty   bool           // refunds are tried once
-	byOrder int            // refunds that named the order
-	twice   string         // an effect that a second refund gave back once more
-	broken  string
-	stop    func(childKey, delivery string) error
+	// forgot are the keys that acted and that it no longer knows. Asked again it says
+	// no, or makes the request a second time; the first effect is written off then,
+	// since no library can keep a provider from that.
+	forgot   map[string]bool
+	writeOff map[string]bool // by effect id
+	extra    map[string]int  // requests an operator gave a new key while their effect stood
+	said     int             // times it answered that a refund was made already
+	flaky    bool            // it is worse than chaos: one call in three gets nothing done, and the printer is out of paper for the first card
+	hasty    bool            // refunds are tried once
+	byOrder  int             // refunds that named the order
+	twice    string          // an effect that a second refund gave back once more
+	broken   string
+	stop     func(childKey, delivery string) error
 }
 
 func (b *bank) calm() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.chaos = false
+	for key := range b.forgot {
+		if b.answers[key] == saidNo {
+			delete(b.answers, key)
+		}
+	}
+}
+
+// stands reports whether an effect is there and counts (the bank is locked).
+func (b *bank) stands(id string) bool {
+	_, made := b.effects[id]
+	return made && !b.undone[id] && !b.writeOff[id]
+}
+
+// standing are the effects made under a key that stand (the bank is locked).
+func (b *bank) standing(key string) (ids []string) {
+	for _, id := range b.made[key] {
+		if b.stands(id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 type bankAction struct {
@@ -98,6 +125,10 @@ func (a bankAction) Run(ctx context.Context, in string) (string, error) {
 		}
 		return ans, nil
 	}
+	if b.forgot[key] && b.chaos && b.r.IntN(2) == 0 { // to the bank it is a new request, and the card is refused now
+		b.answers[key] = saidNo
+		return "", workflow.Permanent(errors.New(saidNo))
+	}
 	// Another key for what is undone: a no that undid nothing, and says nothing about the first.
 	if a.name == "refund" && b.chaos && b.undone[strings.Split(b.meant(in), "+")[0]] && b.r.IntN(2) == 0 {
 		b.said++
@@ -144,7 +175,12 @@ func (a bankAction) Run(ctx context.Context, in string) (string, error) {
 		}
 		id = "refunded " + in
 	} else {
+		for _, first := range b.standing(key) {
+			b.writeOff[first] = true
+		}
 		b.effects[id] = req
+		b.made[key] = append(b.made[key], id)
+		delete(b.forgot, key)
 	}
 	b.answers[key] = id
 	if luck >= 74 {
@@ -182,7 +218,7 @@ func (b *bank) meant(in string) string {
 			continue
 		}
 		all = append(all, id)
-		if !b.undone[id] {
+		if b.stands(id) {
 			live = append(live, id)
 		}
 	}
@@ -205,9 +241,12 @@ func (b *bank) wasUndone(id string) bool {
 func (b *bank) allow(prefix string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	for key, id := range b.answers {
-		if req, ok := b.effects[id]; ok && strings.HasPrefix(key, prefix) && !b.undone[id] {
-			b.extra[req]++
+	for key := range b.made {
+		if !strings.HasPrefix(key, prefix) {
+			continue
+		}
+		for _, id := range b.standing(key) {
+			b.extra[b.effects[id]]++
 		}
 	}
 }

@@ -44,10 +44,16 @@ const InteractSeedEnv = "WORKFLOWTEST_INTERACT_SEED"
 //   - nothing is given back twice;
 //   - what a refusal lists is all that stands, so nothing is charged twice by the
 //     new run without a word;
+//   - a plan that is allowed names each effect that stands and that the reset asks for
+//     under another key, or may leave behind in a child, and each of an older attempt
+//     that nobody knows about;
 //   - a finished run, and a finished child, holds no effect that was undone;
 //   - every signal is taken once, in the order it was sent, or still kept;
 //   - no payload of an encrypted run is saved in the clear;
 //   - every refusal is one the contract lists, and every run can be finished.
+//
+// In two stories of five the bank forgets the key of a charge that is long done: asked
+// again under it, it refuses, or charges a second time.
 //
 // Half of the refunds name the order and not the charge, so a refund of a new
 // charge under the key of the old one would give nothing back.
@@ -94,6 +100,7 @@ var interactStories = []string{
 	"refused reset", "next key", "next key of an earlier attempt", "item named", "inside a child", "from the refund", "refused forward",
 	"new order, settled", "new order, accepted", "stopped child", "given back", "rotation",
 	"timed out call", "resets in a row", "refund by order", "spawned refund",
+	"key forgotten", "refused after done", "left with another input",
 }
 
 // step is one line of a random flow.
@@ -143,6 +150,9 @@ type story struct {
 	// older: the operator also names calls of earlier attempts for NextKey. The
 	// seed decides, as for swaps.
 	older bool
+	// forgetful: the bank forgets the key of a charge now and then, long after the
+	// charge was saved as done. The seed decides, as for swaps, and draws of its own.
+	forgetful *rand.Rand // nil: it forgets none
 }
 
 func newStory(t *testing.T, h Harness, seed uint64) *story {
@@ -158,17 +168,23 @@ func newStory(t *testing.T, h Harness, seed uint64) *story {
 		older: seed%4 == 3,
 	}
 	s.bank = &bank{
-		r:       rand.New(rand.NewPCG(seed, 2)),
-		answers: map[string]string{},
-		asked:   map[string]string{},
-		effects: map[string]string{},
-		undone:  map[string]bool{},
-		extra:   map[string]int{},
-		chaos:   true,
-		price:   100,
-		hasty:   s.r.IntN(2) == 0,
+		r:        rand.New(rand.NewPCG(seed, 2)),
+		answers:  map[string]string{},
+		asked:    map[string]string{},
+		effects:  map[string]string{},
+		made:     map[string][]string{},
+		undone:   map[string]bool{},
+		forgot:   map[string]bool{},
+		writeOff: map[string]bool{},
+		extra:    map[string]int{},
+		chaos:    true,
+		price:    100,
+		hasty:    s.r.IntN(2) == 0,
 	}
 	s.bank.stop = s.stopChild
+	if seed%5 < 2 {
+		s.forgetful = rand.New(rand.NewPCG(seed, 4))
+	}
 	if s.r.IntN(2) == 0 {
 		s.vault = newVault(rand.New(rand.NewPCG(seed, 3)))
 	}
@@ -219,6 +235,7 @@ func (s *story) die(f string, a ...any) {
 func (s *story) run() {
 	for range 6 + s.r.IntN(14) {
 		s.act()
+		s.forget()
 		s.check()
 	}
 	s.bad = nil

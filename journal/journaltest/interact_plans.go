@@ -1,0 +1,217 @@
+package journaltest
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/ubgo/workflow/journal"
+)
+
+// newestFirst are the parts of a run's history, the newest first.
+func newestFirst(v journal.View) []journal.Stretch {
+	out := []journal.Stretch{{
+		Instance:   v.Instance,
+		Generation: v.Generation,
+		Attempt:    v.Attempt,
+		Records:    v.Records,
+		Children:   v.Children,
+		Declines:   v.Declines,
+	}}
+	for _, g := range slices.Backward(v.Past) {
+		out = append(out, g)
+	}
+	return out
+}
+
+// forget makes the bank forget the key of a charge that a run has saved as done. One
+// whose answer was never saved is left alone: when the bank refuses that one later, no
+// history can say that the charge is there.
+func (s *story) forget() {
+	if s.forgetful == nil || s.forgetful.IntN(2) == 0 {
+		return
+	}
+	s.bank.mu.Lock()
+	defer s.bank.mu.Unlock()
+	var keys []string
+	for _, v := range s.withAllBelow(s.view(s.name)) {
+		for _, g := range newestFirst(v) {
+			for _, r := range g.Records {
+				key := sentAs(g, r)
+				if r.Kind == journal.KindDo && r.Status == journal.StatusDone && len(s.bank.standing(key)) > 0 && !slices.Contains(keys, key) {
+					keys = append(keys, key)
+				}
+			}
+		}
+	}
+	if len(keys) == 0 {
+		return
+	}
+	slices.Sort(keys)
+	key := keys[s.forgetful.IntN(len(keys))]
+	if s.bank.answers[key] == saidNo { // forgotten and refused already
+		return
+	}
+	delete(s.bank.answers, key)
+	s.bank.forgot[key] = true
+	s.note("key forgotten", key)
+}
+
+// withAllBelow are a run and every run that it or one below it ever called.
+func (s *story) withAllBelow(v journal.View) []journal.View {
+	out, seen := []journal.View{}, map[journal.RunID]bool{}
+	var walk func(v journal.View)
+	walk = func(v journal.View) {
+		if v.Run == "" || seen[v.Run] {
+			return
+		}
+		seen[v.Run] = true
+		out = append(out, v)
+		for _, g := range newestFirst(v) {
+			for _, l := range g.Children {
+				walk(s.view(string(l.Run)))
+			}
+		}
+	}
+	walk(v)
+	return out
+}
+
+// known is what a history says of the calls under one key, against what the bank has.
+type known struct {
+	done    int            // the newest attempt that saved it as done; 0: none
+	newest  journal.Record // the newest call under the key
+	attempt int            // the attempt of newest
+}
+
+// stand reports whether the history can say that the effect stands or may: a later no
+// takes back nothing that was done.
+func (k known) stand() bool { return k.done > 0 || k.newest.Unknown() }
+
+// knownOf is what the history of a run says of a key.
+func knownOf(v journal.View, instance, key string) (k known) {
+	for _, g := range newestFirst(v) {
+		if g.Instance != instance {
+			continue
+		}
+		for _, r := range g.Records {
+			if sentAs(g, r) != key {
+				continue
+			}
+			if k.attempt == 0 {
+				k.newest, k.attempt = r, g.Attempt
+			}
+			if r.Status == journal.StatusDone && k.done == 0 {
+				k.done = g.Attempt
+			}
+		}
+	}
+	return k
+}
+
+// untold holds the plan of a reset to the bank before it is made: it is what the plan
+// should have said and did not, "" when it said all, or when the reset is refused.
+func (s *story) untold(v journal.View, req journal.ResetRequest) string {
+	p, err := journal.PlanReset(v, req, s.read)
+	if err != nil {
+		return ""
+	}
+	s.bank.mu.Lock()
+	defer s.bank.mu.Unlock()
+	says := func(words ...string) bool {
+		return slices.ContainsFunc(slices.Concat(p.Notes, p.Unknown), func(line string) bool {
+			return !slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(line, w) })
+		})
+	}
+	named := func(call string) bool { // by NextKey, itself or an item of it
+		return slices.ContainsFunc(req.NextKey, func(k string) bool { return k == call || strings.HasPrefix(k, call+"/") })
+	}
+	plan := fmt.Sprintf("the plan of %+v for %s says %q and %q", req, v.Run, p.Notes, p.Unknown)
+	for key := range s.bank.made {
+		if !strings.HasPrefix(key, v.Instance+"/") || len(s.bank.standing(key)) == 0 {
+			continue
+		}
+		k := knownOf(v, v.Instance, key)
+		if k.attempt > 0 && k.attempt < v.Attempt && k.newest.Unknown() && !says(fmt.Sprintf("%s of attempt %d", k.newest.Key, k.attempt)) {
+			return fmt.Sprintf("nobody knows what %s of attempt %d did under %s, no later attempt asked under that key, and %s", k.newest.Key, k.attempt, key, plan)
+		}
+	}
+	for _, c := range p.Again {
+		r := callsNamed(v, c.Key)[0]
+		if c.Kind == journal.KindDo && r.Declined() {
+			key := v.SentKey(r)
+			k := knownOf(v, v.Instance, key)
+			if k.done == 0 || len(s.bank.standing(key)) == 0 {
+				continue
+			}
+			s.count["refused after done"]++
+			if c.NewKey != key && !named(c.Key) && !says(c.Key, fmt.Sprintf("attempt %d", k.done)) {
+				return fmt.Sprintf("%s was done in attempt %d under %s and is sent under %s now, and %s", c.Key, k.done, key, c.NewKey, plan)
+			}
+		}
+		if len(c.Children) == 0 {
+			continue
+		}
+		if key := s.leftBelow(c.Children); key != "" && len(c.DependsOn) > 0 {
+			s.count["left with another input"]++
+			if !says(c.Key+" with another ", " leaves ") {
+				return fmt.Sprintf("%s may start another child, what %s did would stay, and %s", c.Key, key, plan)
+			}
+		}
+		for _, l := range c.Children {
+			if missing := s.refusedBelow(s.view(string(l.Run)), req.KeepDone, says); missing != "" && !named(c.Key) {
+				return missing + ", and " + plan
+			}
+		}
+	}
+	return ""
+}
+
+// leftBelow is the key of an effect that stands and that the history of one of these
+// children, or of a run below it, knows of; "" for none (the bank is locked).
+func (s *story) leftBelow(children []journal.ChildLink) string {
+	for _, l := range children {
+		for _, v := range s.withAllBelow(s.view(string(l.Run))) {
+			for _, g := range newestFirst(v) {
+				for _, r := range g.Records {
+					if key := sentAs(g, r); len(s.bank.standing(key)) > 0 && knownOf(v, g.Instance, key).stand() {
+						return key
+					}
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// refusedBelow says which call of a child that starts again was done under a key that got
+// a no later, when the plan does not name it; "" for none (the bank is locked).
+func (s *story) refusedBelow(v journal.View, keepDone bool, says func(...string) bool) string {
+	if v.Run == "" || !v.Status.Stopped() || keepDone && v.Status == journal.RunDone {
+		return ""
+	}
+	seen := map[string]bool{}
+	for _, g := range newestFirst(v) {
+		if seen[g.Instance] { // of each generation the last attempt
+			continue
+		}
+		seen[g.Instance] = true
+		for _, r := range g.Records {
+			key := sentAs(g, r)
+			k := knownOf(v, g.Instance, key)
+			if r.Kind != journal.KindDo || !r.Declined() || k.done == 0 || len(s.bank.standing(key)) == 0 {
+				continue
+			}
+			s.count["refused after done"]++
+			if !says(r.Key, fmt.Sprintf("attempt %d", k.done)) {
+				return fmt.Sprintf("%s of child %s was done in attempt %d under %s, which got a no later", r.Key, v.Run, k.done, key)
+			}
+		}
+		for _, l := range g.Children {
+			if missing := s.refusedBelow(s.view(string(l.Run)), keepDone, says); missing != "" {
+				return missing
+			}
+		}
+	}
+	return ""
+}

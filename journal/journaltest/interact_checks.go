@@ -38,7 +38,7 @@ func (s *story) check() {
 	}
 	live := map[string]int{}
 	for id, req := range s.bank.effects {
-		if !s.bank.undone[id] {
+		if s.bank.stands(id) {
 			live[req]++
 		}
 	}
