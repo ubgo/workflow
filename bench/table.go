@@ -7,17 +7,6 @@ import (
 	"time"
 )
 
-// scenario is one benchmark: the columns of its table and the function that
-// runs it once. A run creates its storage and removes it when it ends, pass
-// or fail.
-type scenario struct {
-	cols []string // after "scenario" and "system"
-	run  runFunc
-	// noRiver says what River lacks that the scenario measures, "" when
-	// River is measured too. On River the row then reads n/a.
-	noRiver string
-}
-
 // result is what one run of a scenario prints: its rows, and notes printed
 // under the table (a query plan). A run that found a fault returns its rows
 // beside the error, so the numbers behind the fault are seen.

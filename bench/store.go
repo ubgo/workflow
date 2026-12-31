@@ -7,7 +7,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
@@ -20,9 +19,6 @@ import (
 	"github.com/ubgo/sqlb"
 	"github.com/ubgo/sqlb/pg"
 	"github.com/ubgo/sqlb/sqlite"
-	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/engine"
-	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/pgnotify"
 	_ "modernc.org/sqlite" // registers "sqlite"
@@ -31,19 +27,6 @@ import (
 // prefix is the table prefix of every bench store: the database or file is
 // the bench's own, so the prefix only names the tables for the seeding SQL.
 const prefix = "bench_"
-
-// Flow names.
-const (
-	flowJob     = "bench-job"     // a plain job: a flow with no saved calls
-	flowBacklog = "bench-backlog" // a plain job no measured worker serves
-	flowHold    = "bench-hold"    // parks on a signal while holding a limit slot
-	flowLimited = "bench-limited" // a plain job under the same limit key
-	flowCalls   = "bench-calls"   // a flow of N saved calls
-	limitKey    = "bench:shared"
-	limitMax    = 10_000_000
-)
-
-var goSignal = workflow.NewSignal[int]("go")
 
 // wfStore is sqlstore on one database: a Postgres database of its own or a
 // SQLite file of its own, removed by close.
@@ -187,137 +170,6 @@ func (w *wfStore) close(ctx context.Context) error {
 	return err
 }
 
-// newEngine is the engine every measured worker runs: the defaults (poll 1 s,
-// lease 30 s) and a node name.
-func (w *wfStore) newEngine(opts ...engine.Option) *engine.Engine {
-	return newEngine(w.store.Backend(), opts...)
-}
-
-func newEngine(be backend.Backend, opts ...engine.Option) *engine.Engine {
-	base := []engine.Option{engine.Node("bench")}
-	if engineLog != nil {
-		base = append(base, engine.Logger(slog.New(slog.NewJSONHandler(engineLog, nil))))
-	}
-	return engine.New(be, append(base, opts...)...)
-}
-
-// worker runs a worker of slots slots serving flows until stop is called.
-type worker struct {
-	cancel context.CancelFunc
-	done   chan error
-}
-
-// fleet is several workers on one database, each with an engine, a store and
-// a pool of its own, as separate processes have; here they share this
-// process, so a job can see what every other worker's jobs do.
-type fleet struct {
-	engs    []*engine.Engine
-	backs   []*timed
-	workers []*worker
-}
-
-func (w *wfStore) startFleet(ctx context.Context, n, slots int, opts []engine.Option, flows ...workflow.Definition) (*fleet, error) {
-	f := &fleet{}
-	for i := range n {
-		s := w.store
-		if i > 0 {
-			var err error
-			if s, err = w.connect(); err != nil {
-				return f, err
-			}
-			w.more = append(w.more, s)
-		}
-		b := &timed{Backend: s.Backend()}
-		eng := newEngine(b, append([]engine.Option{engine.Node("bench" + strconv.Itoa(i))}, opts...)...)
-		wk, err := startWorker(ctx, eng, slots, flows...)
-		if err != nil {
-			return f, err
-		}
-		f.engs, f.backs, f.workers = append(f.engs, eng), append(f.backs, b), append(f.workers, wk)
-	}
-	return f, nil
-}
-
-func (f *fleet) stop() error {
-	for _, w := range f.workers { // all at once: one that still runs would take what the others gave back
-		w.cancel()
-	}
-	var err error
-	for _, w := range f.workers {
-		err = errors.Join(err, w.stop())
-	}
-	return err
-}
-
-func startWorker(ctx context.Context, eng *engine.Engine, slots int, flows ...workflow.Definition) (*worker, error) {
-	w := eng.Worker(engine.Slots(slots))
-	if err := w.Register(flows...); err != nil {
-		return nil, err
-	}
-	ctx, cancel := context.WithCancel(ctx)
-	wk := &worker{cancel: cancel, done: make(chan error, 1)}
-	go func() { wk.done <- w.Start(ctx) }()
-	return wk, nil
-}
-
-func (w *worker) stop() error {
-	w.cancel()
-	select {
-	case err := <-w.done:
-		if errors.Is(err, context.Canceled) {
-			return nil
-		}
-		return err
-	case <-time.After(2 * time.Minute):
-		return errors.New("the worker did not stop within 2 minutes")
-	}
-}
-
-// jobFlow is the plain job: decode, record, return.
-func jobFlow(name string, rec *recorder) workflow.Flow[msg, int] {
-	return workflow.Define(name, func(_ workflow.Ctx, m msg) (int, error) {
-		rec.handle(m)
-		return 0, nil
-	})
-}
-
-// callsFlow runs calls saved calls, then records.
-func callsFlow(rec *recorder, calls int) workflow.Flow[msg, int] {
-	return workflow.Define(flowCalls, func(ctx workflow.Ctx, m msg) (int, error) {
-		sum := 0
-		for i := range calls {
-			v, err := workflow.Run(ctx, "c"+strconv.Itoa(i), func(context.Context) (int, error) { return i, nil })
-			if err != nil {
-				return 0, err
-			}
-			sum += v
-		}
-		rec.handle(m)
-		return sum, nil
-	})
-}
-
-// holdFlow parks on a signal while holding a slot of the shared key.
-func holdFlow(entered func()) workflow.Flow[msg, int] {
-	return workflow.Define(flowHold, func(ctx workflow.Ctx, _ msg) (int, error) {
-		entered()
-		return workflow.Wait(ctx, "w", goSignal)
-	}, workflow.Accepts(goSignal)).LimitBy(limitMax, func(msg) string { return limitKey })
-}
-
-// limitedFlow is the plain job under the shared key.
-func limitedFlow(rec *recorder) workflow.Flow[msg, int] {
-	return jobFlow(flowLimited, rec).LimitBy(limitMax, func(msg) string { return limitKey })
-}
-
-// starter is the enqueue of a flow on a host.
-func starter(fl workflow.Flow[msg, int], h workflow.Host) enqueueFunc {
-	return func(ctx context.Context, m msg) error {
-		_, err := fl.Start(ctx, h, m)
-		return err
-	}
-}
-
 // count reads one integer.
 func (w *wfStore) count(ctx context.Context, q string, args ...any) (int, error) {
 	var n int
@@ -358,6 +210,6 @@ func (w *wfStore) analyze(ctx context.Context) error {
 	return err
 }
 
-// engineStartOnly is a producer engine's options: it starts runs and never
-// works them.
-func engineStartOnly() []engine.Option { return []engine.Option{engine.StartOnly()} }
+func (p params) open(ctx context.Context, pgs *pgServer) (*wfStore, error) {
+	return openStore(ctx, p.system, pgs, storeOpts{sqliteDir: p.sqliteDir})
+}

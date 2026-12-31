@@ -37,8 +37,6 @@ func main() {
 	}
 }
 
-type runFunc func(context.Context, params, *pgServer) (result, error)
-
 // params are the flags of one run.
 type params struct {
 	system    string // postgres, sqlite, river or memory
@@ -282,3 +280,7 @@ func (r *report) println(a ...any) {
 		_, r.err = fmt.Fprintln(r.w, a...)
 	}
 }
+
+// engineLog receives the engine's own log lines (warnings such as a failed
+// admission) when -engine-log names a file; nil discards them.
+var engineLog io.Writer
