@@ -10,6 +10,6 @@
 // The rules of a store (what a reset moves, which signal a wait may take
 // again, when a child's end counts) are written once, in Store, over a small
 // Table that only loads and saves runs. A store that keeps its rows in SQL
-// writes the same rules as statements and proves them with the journal
-// conformance suite in workflowtest.
+// writes the same rules as statements and proves them with the suites of
+// package journaltest.
 package journal

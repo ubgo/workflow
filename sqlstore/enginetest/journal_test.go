@@ -8,15 +8,15 @@ import (
 	"testing"
 
 	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/journal/journaltest"
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
-	"github.com/ubgo/workflow/workflowtest"
 )
 
 // harness opens the store of one engine for the root package's suites.
-func harness(e enginetest.Engine) workflowtest.Harness {
+func harness(e enginetest.Engine) journaltest.Harness {
 	locs := map[journal.InlineStore]string{}
-	return workflowtest.Harness{
+	return journaltest.Harness{
 		New: func(t *testing.T) journal.InlineStore {
 			loc := e.Loc(t)
 			s := e.Open(t, loc)
@@ -41,21 +41,21 @@ func each(t *testing.T, fn func(t *testing.T, e enginetest.Engine)) {
 }
 
 func TestJournal(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) { workflowtest.JournalSuite(t, harness(e)) })
+	each(t, func(t *testing.T, e enginetest.Engine) { journaltest.JournalSuite(t, harness(e)) })
 }
 
 func TestFlows(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) { workflowtest.FlowSuite(t, harness(e)) })
+	each(t, func(t *testing.T, e enginetest.Engine) { journaltest.FlowSuite(t, harness(e)) })
 }
 
 func TestInteract(t *testing.T) {
-	each(t, func(t *testing.T, e enginetest.Engine) { workflowtest.InteractSuite(t, harness(e)) })
+	each(t, func(t *testing.T, e enginetest.Engine) { journaltest.InteractSuite(t, harness(e)) })
 }
 
 // TestKillSQLite kills a process at every write and inside every call, on a
 // SQLite file.
 func TestKillSQLite(t *testing.T) {
-	workflowtest.KillSuite(t, func(dir string) (journal.InlineStore, error) {
+	journaltest.KillSuite(t, func(dir string) (journal.InlineStore, error) {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return nil, err
 		}
@@ -84,7 +84,7 @@ func TestKillPostgres(t *testing.T) {
 			enginetest.DropPrefix(t, dsn, run)
 		})
 	}
-	workflowtest.KillSuite(t, func(dir string) (journal.InlineStore, error) {
+	journaltest.KillSuite(t, func(dir string) (journal.InlineStore, error) {
 		h := sha256.Sum256([]byte(dir))
 		return enginetest.OpenPostgres(dsn, run+hex.EncodeToString(h[:3])+"_")
 	})

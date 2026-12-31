@@ -42,7 +42,7 @@ var longFuncs = map[string]long{}
 // A sleep makes a test slow and, on a loaded machine, wrong: wait for the thing
 // itself, or use clock.Fake. The numbers only go down.
 var sleepsInTests = map[string]int{
-	".": 1, "internal/contracttest": 14, "engine": 3, "engine/backendtest": 4, "examples/determinism": 1, "examples/workers": 1, "filestore": 2, "recorder/sqlrecorder/sqltest": 3, "sqlstore/enginetest": 21, "workflowtest": 7,
+	".": 1, "internal/contracttest": 14, "engine": 3, "engine/backendtest": 4, "examples/determinism": 1, "examples/workers": 1, "filestore": 2, "recorder/sqlrecorder/sqltest": 3, "sqlstore/enginetest": 21,
 }
 
 // ownContexts lists the functions of library packages that make a context of
@@ -56,6 +56,8 @@ var ownContexts = map[string]string{
 	"otel.Instrumentation.runSpan": "as record: the span is a root",
 	"otel.Instrumentation.status":  "as record",
 	"sqlstore/pgxtx.conn.Begin":    "the driver interface gives it no ctx",
+	"workflowtest.Check":           "a test gives it none; the run ends with the call",
+	"workflowtest.ReplayDir":       "as Check",
 }
 
 // source calls fn for each Go file of the repository but what the go tool passes over.
@@ -197,7 +199,7 @@ func TestCodeStaysReadable(t *testing.T) {
 	source(t, func(name string, fset *token.FileSet, f *ast.File) {
 		dir := path.Dir(name)
 		// A suite is a list of cases, each with a *testing.T of its own.
-		suite := dir == "workflowtest" || dir == "engine/backendtest" || dir == "recorder/recordertest"
+		suite := dir == "journal/journaltest" || dir == "engine/backendtest" || dir == "recorder/recordertest"
 		if strings.HasSuffix(name, "_test.go") || suite {
 			sleeps[dir] += calls(f, "time", "Sleep")
 			return

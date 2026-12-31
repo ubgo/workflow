@@ -15,9 +15,9 @@ use (
 	// ./lib holds the stable libraries (ratelimit, guard), apart from the root
 	// so an app downloads them only when it imports them.
 	./lib
-	// ./workflowtest/sqlitetest is test-only: it proves the contract on a real
+	// ./journal/journaltest/sqlitetest is test-only: it proves the contract on a real
 	// SQLite file, so the driver stays out of the root module.
-	./workflowtest/sqlitetest
+	./journal/journaltest/sqlitetest
 	// ./sqlstore is the SQL backend; ./sqlstore/enginetest is its test-only
 	// module, which brings the SQLite and Postgres drivers.
 	./sqlstore

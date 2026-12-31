@@ -1,6 +1,6 @@
 //go:build unix
 
-package workflowtest
+package journaltest
 
 import (
 	"bufio"

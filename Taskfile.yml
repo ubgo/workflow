@@ -66,8 +66,8 @@ tasks:
         t() { d=$1 n=$2; shift 2; cd "$d" && {{.LOCK}} go test -count=1 -timeout 90m -v -run "^$n\$" "$@" . 2>&1 | grep -vE "^=== |^ *--- PASS: .*/seed"; }
         case "{{.RUN}}" in
           interact-memory) t memory TestInteractOnBackendStore;;
-          interact-files) t workflowtest TestInteractOnFiles;;
-          interact-sqlite) t workflowtest/sqlitetest TestInteractOnSQLite;;
+          interact-files) t journal/journaltest TestInteractOnFiles;;
+          interact-sqlite) t journal/journaltest/sqlitetest TestInteractOnSQLite;;
           invariants-memory) t memory TestInvariants -race;;
           invariants-store-sqlite) t sqlstore/enginetest 'TestInvariants$/^sqlite' -race;;
           invariants-store-postgres) [ -n "${WFTEST_PG_DSN:-}" ] && t sqlstore/enginetest 'TestInvariants$/^postgres' -race;;

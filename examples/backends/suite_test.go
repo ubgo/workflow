@@ -9,8 +9,8 @@ import (
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/engine/backendtest"
 	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/journal/journaltest"
 	"github.com/ubgo/workflow/memory"
-	"github.com/ubgo/workflow/workflowtest"
 )
 
 // snippet:suite
@@ -32,12 +32,12 @@ func TestOneFileIsAStore(t *testing.T) {
 		path[s] = p
 		return s
 	}
-	h := workflowtest.Harness{
+	h := journaltest.Harness{
 		New:    func(t *testing.T) journal.InlineStore { return open(filepath.Join(t.TempDir(), "runs.json")) },
 		Reopen: func(t *testing.T, s journal.InlineStore) journal.InlineStore { return open(path[s]) },
 	}
-	t.Run("journal", func(t *testing.T) { workflowtest.JournalSuite(t, h) })
-	t.Run("flows", func(t *testing.T) { workflowtest.FlowSuite(t, h) })
+	t.Run("journal", func(t *testing.T) { journaltest.JournalSuite(t, h) })
+	t.Run("flows", func(t *testing.T) { journaltest.FlowSuite(t, h) })
 }
 
 // snippet:end

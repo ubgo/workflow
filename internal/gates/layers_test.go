@@ -37,6 +37,7 @@ var layers = map[string]layer{
 	"journal":                         contract,
 	"codec":                           contract,
 	"filestore":                       contract,
+	"journal/journaltest":             engines,
 	"workflowtest":                    engines,
 	"engine":                          engines,
 	"engine/backend":                  engines,
@@ -47,7 +48,7 @@ var layers = map[string]layer{
 	"engine/limits":                   engines,
 	"engine/versions":                 engines,
 	"memory":                          engines,
-	"workflowtest/sqlitetest":         repository,
+	"journal/journaltest/sqlitetest":  repository,
 	"sqlstore":                        backends,
 	"sqlstore/internal/decl":          backends,
 	"sqlstore/internal/sqliteconn":    backends,
@@ -222,9 +223,9 @@ func TestImportRulesCheckTests(t *testing.T) {
 	}
 }
 
-// engineSuites are the packages at the engine that are test tools: they import
+// engineSuites are the packages at the engine that are test suites: they import
 // what they test, and hold one file a rule.
-var engineSuites = []string{"engine/backendtest", "engine/libtest", "workflowtest"}
+var engineSuites = []string{"engine/backendtest", "engine/libtest", "journal/journaltest"}
 
 // The engine and the packages beside it import what this table says and nothing
 // else of ours: the layer rule lets packages of one layer import each other, and

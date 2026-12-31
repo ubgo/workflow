@@ -16,10 +16,10 @@ import (
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/journal/journaltest"
 	"github.com/ubgo/workflow/memory"
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
-	"github.com/ubgo/workflow/workflowtest"
 )
 
 // notThroughAWorker are the cases of FlowSuite that a worker cannot run, each
@@ -62,13 +62,13 @@ func TestFlowsThroughAWorker(t *testing.T) {
 	})
 }
 
-func flowsThroughAWorker(t *testing.T, h workflowtest.Harness) {
+func flowsThroughAWorker(t *testing.T, h journaltest.Harness) {
 	used := map[string]bool{}
 	h.Hosted.Skip = func(name string) string {
 		used[name] = true
 		return notThroughAWorker[name]
 	}
-	workflowtest.FlowSuite(t, h)
+	journaltest.FlowSuite(t, h)
 	if strings.Contains(flag.Lookup("test.run").Value.String(), "/") {
 		return // some of the cases only
 	}
@@ -80,28 +80,28 @@ func flowsThroughAWorker(t *testing.T, h workflowtest.Harness) {
 }
 
 // workerHarness is harness with workers in place of RunInline.
-func workerHarness(store func(*testing.T, *workedCase) workedStore) workflowtest.Harness {
+func workerHarness(store func(*testing.T, *workedCase) workedStore) journaltest.Harness {
 	cases := map[journal.InlineStore]*workedCase{}
 	open := func(t *testing.T, c *workedCase) journal.InlineStore {
 		s := store(t, c)
 		cases[&s] = c
 		return &s
 	}
-	return workflowtest.Harness{
+	return journaltest.Harness{
 		Reopen: func(t *testing.T, s journal.InlineStore) journal.InlineStore {
 			if err := s.(*workedStore).close(); err != nil {
 				t.Fatal(err)
 			}
 			return open(t, cases[s])
 		},
-		Hosted: &workflowtest.Hosted{
+		Hosted: &journaltest.Hosted{
 			New: func(t *testing.T, c *clock.Fake) journal.InlineStore {
 				return open(t, &workedCase{clock: c, bodies: map[string]workflow.Definition{}})
 			},
-			Host: func(s journal.InlineStore, c *clock.Fake) workflowtest.Operated {
+			Host: func(s journal.InlineStore, c *clock.Fake) journaltest.Operated {
 				return engine.New(s.(*workedStore).be, engine.Clock(c), engine.Log(nil))
 			},
-			Work: func(ctx context.Context, w workflowtest.Work) error { return cases[w.Store].work(ctx, w) },
+			Work: func(ctx context.Context, w journaltest.Work) error { return cases[w.Store].work(ctx, w) },
 		},
 	}
 }
@@ -261,8 +261,8 @@ func (s learnerStarter) DriveChildren(_ context.Context, req journal.SpawnReques
 	return nil
 }
 
-// work implements workflowtest.Hosted.
-func (c *workedCase) work(ctx context.Context, w workflowtest.Work) error {
+// work implements journaltest.Hosted.
+func (c *workedCase) work(ctx context.Context, w journaltest.Work) error {
 	opts := []engine.Option{engine.Clock(c.clock), engine.Grace(200 * time.Millisecond), engine.Log(nil)}
 	if w.Codes != nil {
 		opts = append(opts, engine.Errors(w.Codes))
@@ -314,7 +314,7 @@ func (f *fleet) stopped(ctx context.Context) {
 // begin starts the run, or has the one that is there go on, as RunInline does:
 // a run with the name and the same input goes on as it stands, one that failed
 // at a call or changed is resumed.
-func begin(ctx context.Context, eng *engine.Engine, w workflowtest.Work) error {
+func begin(ctx context.Context, eng *engine.Engine, w journaltest.Work) error {
 	ref := workflow.RunRef{ID: w.Run}
 	row, err := eng.Get(ctx, ref)
 	switch {
@@ -348,7 +348,7 @@ func begin(ctx context.Context, eng *engine.Engine, w workflowtest.Work) error {
 // RunInline runs a pass of a parked run each time it is asked, and a worker only
 // when something woke it: without this no case would see what new code makes of
 // a run that waits.
-func lookAgain(ctx context.Context, eng *engine.Engine, w workflowtest.Work) error {
+func lookAgain(ctx context.Context, eng *engine.Engine, w journaltest.Work) error {
 	rows, err := withChildren(ctx, eng, w.Store, w.Run)
 	if err != nil {
 		return err
@@ -379,7 +379,7 @@ func lookAgain(ctx context.Context, eng *engine.Engine, w workflowtest.Work) err
 // moveOn does what an idle fleet needs to go on: a worker for a child of an
 // earlier call, or time. It answers false when the run has stopped or only
 // somebody outside can move it.
-func (c *workedCase) moveOn(ctx context.Context, f *fleet, w workflowtest.Work) (bool, error) {
+func (c *workedCase) moveOn(ctx context.Context, f *fleet, w journaltest.Work) (bool, error) {
 	rows, err := withChildren(ctx, f.eng, w.Store, w.Run)
 	if err != nil || rows[0].Status.Stopped() {
 		return false, err

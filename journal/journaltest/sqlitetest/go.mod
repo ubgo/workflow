@@ -1,7 +1,7 @@
 // Module sqlitetest proves the contract on a real SQLite file: the
 // conformance suites, and a process killed at every write. It is test-only and
 // never released, so the SQLite driver stays out of the root module.
-module github.com/ubgo/workflow/workflowtest/sqlitetest
+module github.com/ubgo/workflow/journal/journaltest/sqlitetest
 
 go 1.24.0
 
@@ -23,4 +23,4 @@ require (
 	modernc.org/memory v1.11.0 // indirect
 )
 
-replace github.com/ubgo/workflow => ../../
+replace github.com/ubgo/workflow => ../../../

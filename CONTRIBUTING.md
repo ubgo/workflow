@@ -38,7 +38,7 @@ A guide never holds code of its own. An example marks a region with `// snippet:
 
 **A promise is a test.** "One worker at a time", "nothing runs twice" and "survives a kill" are proven by tests that run several workers on a real database and kill one, never by a sentence.
 
-**Every backend passes the same suite.** A rule of storage gets a case in `engine/backendtest`, and a rule of flows a case in `workflowtest`, so that every backend and every host is held to it.
+**Every backend passes the same suite.** A rule of storage gets a case in `engine/backendtest`, and a rule of flows a case in `journal/journaltest`, so that every backend and every host is held to it.
 
 **Time is given, not read.** Logic takes a `clock.Clock` and never calls `time.Now`. A schedule is worked out in a time zone somebody named, and tested where the clocks change.
 

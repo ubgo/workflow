@@ -7,11 +7,11 @@ import (
 	"testing"
 
 	"github.com/ubgo/workflow/journal"
-	"github.com/ubgo/workflow/workflowtest"
-	"github.com/ubgo/workflow/workflowtest/sqlitetest"
+	"github.com/ubgo/workflow/journal/journaltest"
+	"github.com/ubgo/workflow/journal/journaltest/sqlitetest"
 )
 
-func sqlite() workflowtest.Harness {
+func sqlite() journaltest.Harness {
 	type file struct {
 		path string
 		db   *sql.DB
@@ -26,7 +26,7 @@ func sqlite() workflowtest.Harness {
 		files[s] = file{path, db}
 		return s
 	}
-	return workflowtest.Harness{
+	return journaltest.Harness{
 		New: func(t *testing.T) journal.InlineStore { return open(t, filepath.Join(t.TempDir(), "runs.db")) },
 		Reopen: func(t *testing.T, s journal.InlineStore) journal.InlineStore {
 			if err := files[s].db.Close(); err != nil {
@@ -37,11 +37,11 @@ func sqlite() workflowtest.Harness {
 	}
 }
 
-func TestFlowsOnSQLite(t *testing.T)   { workflowtest.FlowSuite(t, sqlite()) }
-func TestJournalOnSQLite(t *testing.T) { workflowtest.JournalSuite(t, sqlite()) }
+func TestFlowsOnSQLite(t *testing.T)   { journaltest.FlowSuite(t, sqlite()) }
+func TestJournalOnSQLite(t *testing.T) { journaltest.JournalSuite(t, sqlite()) }
 
 func TestKillOnSQLite(t *testing.T) {
-	workflowtest.KillSuite(t, func(dir string) (journal.InlineStore, error) {
+	journaltest.KillSuite(t, func(dir string) (journal.InlineStore, error) {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return nil, err
 		}
@@ -50,4 +50,4 @@ func TestKillOnSQLite(t *testing.T) {
 	})
 }
 
-func TestInteractOnSQLite(t *testing.T) { workflowtest.InteractSuite(t, sqlite()) }
+func TestInteractOnSQLite(t *testing.T) { journaltest.InteractSuite(t, sqlite()) }

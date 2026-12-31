@@ -17,7 +17,7 @@ Closes #
 
 - [ ] `task check` is green.
 - [ ] A change to `sqlstore` was also tested on Postgres (`WFTEST_PG_DSN`).
-- [ ] New logic has a test that fails without it. A rule of storage has a case in `engine/backendtest`, a rule of flows one in `workflowtest`.
+- [ ] New logic has a test that fails without it. A rule of storage has a case in `engine/backendtest`, a rule of flows one in `journal/journaltest`.
 - [ ] The root module still imports only the standard library, and no lower layer imports a higher one.
 - [ ] Time comes from the given clock, and a schedule from a named time zone.
 - [ ] No exported name, table or saved record changed its meaning, or the changelog has an "Upgrade" heading for it.
