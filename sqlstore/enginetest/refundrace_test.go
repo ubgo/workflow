@@ -21,7 +21,8 @@ import (
 
 // cutOff is a store whose renewals fail for some passes for good, as for a
 // worker the network cut off: another worker takes the run over while the first
-// one may still be in the middle of a call.
+// one may still be in the middle of a call. The first pass it renews is one of them, so
+// that a short race has one too.
 type cutOff struct {
 	*sqlstore.Backend
 	mu   sync.Mutex
@@ -35,7 +36,7 @@ func (c *cutOff) Renew(ctx context.Context, run workflow.RunID, l journal.Lease,
 	k := string(run) + "/" + l.Token
 	off, met := c.pass[k]
 	if !met {
-		off = c.r.IntN(3) == 0
+		off = c.r.IntN(3) == 0 || len(c.pass) == 0
 		c.pass[k] = off
 		if off {
 			c.cut++
