@@ -59,13 +59,42 @@ func (a *Admin) Queues(ctx context.Context) (QueueStats, error) {
 	if err := a.need(OpQueues); err != nil {
 		return QueueStats{}, err
 	}
-	q := backend.RunQuery{Statuses: []workflow.RunStatus{workflow.StatusQueued, workflow.StatusRunning, workflow.StatusWaiting,
-		workflow.StatusFailed, workflow.StatusChanged}, Limit: MaxLimit}
+	by := queuesByName{}
+	st, err := a.countQueues(ctx, by)
+	if err != nil {
+		return QueueStats{}, err
+	}
+	if err := a.markPaused(ctx, by); err != nil {
+		return QueueStats{}, err
+	}
+	st.Queues = []Queue{}
+	for _, qu := range by {
+		st.Queues = append(st.Queues, *qu)
+	}
+	slices.SortFunc(st.Queues, func(x, y Queue) int { return cmp.Compare(x.Name, y.Name) })
+	return st, nil
+}
+
+// queuesByName are the queues found so far.
+type queuesByName map[string]*Queue
+
+// queue is the queue of this name, a new one when it was not found before.
+func (by queuesByName) queue(name string) *Queue {
+	if by[name] == nil {
+		by[name] = &Queue{Name: name}
+	}
+	return by[name]
+}
+
+// countQueues adds up to WithQueueScan live runs to the numbers of their
+// queues, and says how many it read and whether more are left.
+func (a *Admin) countQueues(ctx context.Context, by queuesByName) (QueueStats, error) {
 	now, err := a.eng.Backend().Now(ctx)
 	if err != nil {
 		return QueueStats{}, err
 	}
-	by := map[string]*Queue{}
+	q := backend.RunQuery{Statuses: []workflow.RunStatus{workflow.StatusQueued, workflow.StatusRunning, workflow.StatusWaiting,
+		workflow.StatusFailed, workflow.StatusChanged}}
 	st := QueueStats{}
 	for st.Scanned < a.opt.queueScan {
 		q.Limit = min(MaxLimit, a.opt.queueScan-st.Scanned)
@@ -74,41 +103,32 @@ func (a *Admin) Queues(ctx context.Context) (QueueStats, error) {
 			return QueueStats{}, err
 		}
 		for _, r := range p.Runs {
-			qu := by[r.Queue]
-			if qu == nil {
-				qu = &Queue{Name: r.Queue}
-				by[r.Queue] = qu
-			}
-			qu.count(r, now)
+			by.queue(r.Queue).count(r, now)
 		}
 		st.Scanned += len(p.Runs)
 		if p.Next == "" || len(p.Runs) == 0 {
-			break
+			return st, nil
 		}
 		q.After = p.Next
-		if st.Scanned >= a.opt.queueScan {
-			st.Truncated = true
-		}
 	}
-	if ok, _ := a.Supports(OpPause); ok {
-		ps, err := a.eng.Paused(ctx)
-		if err != nil {
-			return QueueStats{}, err
-		}
-		for _, p := range ps {
-			if p.Flow != "" {
-				continue
-			}
-			if by[p.Queue] == nil {
-				by[p.Queue] = &Queue{Name: p.Queue}
-			}
-			by[p.Queue].Paused = true
-		}
-	}
-	st.Queues = []Queue{}
-	for _, qu := range by {
-		st.Queues = append(st.Queues, *qu)
-	}
-	slices.SortFunc(st.Queues, func(x, y Queue) int { return cmp.Compare(x.Name, y.Name) })
+	st.Truncated = true
 	return st, nil
+}
+
+// markPaused marks the queues that are paused, those without a run too. A
+// backend that cannot pause has none.
+func (a *Admin) markPaused(ctx context.Context, by queuesByName) error {
+	if ok, _ := a.Supports(OpPause); !ok {
+		return nil
+	}
+	ps, err := a.eng.Paused(ctx)
+	if err != nil {
+		return err
+	}
+	for _, p := range ps {
+		if p.Flow == "" {
+			by.queue(p.Queue).Paused = true
+		}
+	}
+	return nil
 }

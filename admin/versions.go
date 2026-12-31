@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -37,14 +38,7 @@ func versionsOf(vs []backend.VersionCount) []VersionCount {
 		out = append(out, VersionCount{Flow: v.Flow, Pin: v.Pin, Runs: v.Runs, Served: v.Served, OldestDue: v.OldestDue})
 	}
 	slices.SortFunc(out, func(x, y VersionCount) int {
-		switch {
-		case x.Flow != y.Flow:
-			if x.Flow < y.Flow {
-				return -1
-			}
-			return 1
-		}
-		return x.Pin - y.Pin
+		return cmp.Or(cmp.Compare(x.Flow, y.Flow), cmp.Compare(x.Pin, y.Pin))
 	})
 	return out
 }
