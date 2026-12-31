@@ -16,19 +16,22 @@ type Journal interface {
 
 	// Put creates or replaces records by Key, all or none, while lease is the
 	// run's current lease; otherwise it saves nothing and returns
-	// ErrLeaseLost. A record keeps the Seq of its first save.
+	// ErrLeaseLost, as it does when a record takes a signal the run no longer
+	// has. A record keeps the Seq of its first save.
 	Put(ctx context.Context, run RunID, lease Lease, recs ...Record) error
 
 	// Reset starts the next attempt of the run from one call, in one write
 	// that also ends the operator lease it runs under (see ResetRequest). An
-	// error means nothing changed. It answers the status changes it committed.
+	// error means nothing changed: ErrRunEnded says that the run was cancelled,
+	// which no reset undoes. It answers the status changes it committed.
 	Reset(ctx context.Context, run RunID, lease Lease, req ResetRequest) ([]Change, error)
 
 	// Deliver keeps a signal (Record.ID its name, Output its payload) and, in
 	// the same write, wakes the run: a waiting run becomes due, a running one
 	// is due again when it parks. A delivery id the run already has keeps
-	// nothing and returns nil. It needs no lease: anyone may send. It answers
-	// the status changes it committed.
+	// nothing and returns nil. A run that ended refuses it with ErrRunEnded, but
+	// for the library's own signals, which go to its history. It needs no lease:
+	// anyone may send. It answers the status changes it committed.
 	Deliver(ctx context.Context, run RunID, sig Record) ([]Change, error)
 
 	// Input reads one record's saved input (the run page, undo, the message
@@ -49,13 +52,17 @@ type LeaseJudge interface {
 // Snapshot is what a pass reads: the current records and kept signals in
 // Seq order, and the decline counts by request or child identity.
 type Snapshot struct {
-	Records  []Record
-	Declines map[string]int
+	Records  []Record       // of the current attempt, and the kept signals of the current generation
+	Declines map[string]int // by identity (Record.Request, SpawnItem.Identity, BodyKey), how often it was declined: WithDecline
 }
 
 // Lease is the right to write a run's journal. Its token changes every time
-// the run is taken.
-type Lease struct{ Token string }
+// the run is taken; a write under an older one gets ErrLeaseLost.
+type Lease struct {
+	// Token is a number as text. It is a secret of the host: who knows it can
+	// write the run.
+	Token string
+}
 
 // After reports whether l was given after o, two leases of one run: the token
 // counts up each time the run is taken. Any lease a store gave is after the

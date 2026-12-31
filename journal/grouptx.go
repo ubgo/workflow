@@ -6,13 +6,14 @@ import (
 	"time"
 )
 
-// GroupTx is an optional ability of a Tx: it keeps the
-// ends of a Spawn's group apart from the parent's state, so a child's end
-// saves one end and never loads or rewrites the parent. Without it every end
-// rewrites the parent under its lock, which a fan-out of n children pays
-// O(n²) for. A group is named by the address of the Spawn record that opened
-// it (parent, instance, attempt and key), so an attempt that starts again
-// opens a new group, and ends sent to the old one are history.
+// GroupTx is an optional ability of a Tx: it keeps the ends of a Spawn's group
+// apart from the parent's state, so a child's end saves one end, and only the
+// last one loads the parent. Without it every end rewrites the parent under its
+// lock, which a fan-out of n children pays O(n²) for.
+//
+// A group is named by its parent and the address of the Spawn record that
+// opened it (instance, attempt and key), so an attempt that starts again opens
+// a new group, and ends sent to the old one are history.
 //
 // Its methods run inside the Update that called them and are saved or
 // dropped with it.
@@ -39,9 +40,9 @@ type GroupTx interface {
 
 // GroupChildEnd is one child's end as a GroupTx keeps it.
 type GroupChildEnd struct {
-	Index int
-	From  string // the delivery id of the child's attempt that sent it
-	End   ChildEnd
+	Index int      // the child's place in the group, from 0
+	From  string   // the delivery id of the child's attempt that sent it
+	End   ChildEnd // how the child ended
 }
 
 // errNotApart says the group's ends live in the parent's state: a Tx without
