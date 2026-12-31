@@ -140,7 +140,8 @@ func (p *onePass) claim(ctx context.Context, q backend.ClaimRequest) ([]backend.
 func (p *onePass) run(t *testing.T, kid workflow.Flow[in, out]) {
 	r := p.r
 	par := workflow.Define("par", func(ctx workflow.Ctx, v in) (out, error) { return workflow.Call(ctx, "k", kid, v) })
-	first := r.worker(r.eng, defs(par))
+	first := r.worker0(r.eng, par)
+	ended := begin(r.ctx, first)
 	h, err := par.Start(r.ctx, r.eng, in{ID: "a"})
 	if err != nil {
 		t.Fatal(err)
@@ -149,6 +150,7 @@ func (p *onePass) run(t *testing.T, kid workflow.Flow[in, out]) {
 	if err := first.Drain(r.ctx); err != nil {
 		t.Fatal(err)
 	}
+	_ = stopped(t, ended) // so no timer of it is left on the clock
 	p.kid = r.only("kid").ID
 	if p.ready != nil {
 		p.ready()
@@ -349,7 +351,16 @@ func inThePass() map[string]passOrder {
 			return kidFlow(func(ctx workflow.Ctx) error { p.cancel(); p.stop(); <-ctx.Done(); return ctx.Err() })
 		}, append(slices.Clone(halted), "pass stopped"), slices.Concat(halted, ended)},
 		"its lease ran out in the body": {func(p *onePass) workflow.Flow[in, out] {
-			return kidFlow(func(ctx workflow.Ctx) error { p.r.fk.Advance(lateLease + time.Second); <-ctx.Done(); return ctx.Err() })
+			clk := &armed{fakeClock: p.r.fk, d: lateLease / 3} // the keeper's, which waits that long for a renewal
+			p.clk = clk
+			return kidFlow(func(ctx workflow.Ctx) error {
+				if !within(p.r.ctx, waitMax, func() bool { return clk.set.Load() > 0 }) { // a jump before that is one the keeper does not see
+					return errors.New("the keeper set no timer")
+				}
+				p.r.fk.Advance(lateLease + time.Second)
+				<-ctx.Done()
+				return ctx.Err()
+			})
 		}, []string{"pass running", "pass lease lost"}, nil},
 		"its lease was lost at the settle": {refuse(journal.ErrLeaseLost),
 			[]string{"pass running", "write done, refused", "pass lease lost"}, nil},
@@ -462,7 +473,7 @@ func TestTheEndOfAPassWakesWhoWaits(t *testing.T) {
 				go func() {
 					o, err := eng.Wait(p.r.ctx, workflow.RunRef{ID: p.kid})
 					if err != nil {
-						t.Error(err)
+						o.Status = workflow.RunStatus(err.Error()) // told below: this may outlive the test
 					}
 					ended <- o.Status
 				}()

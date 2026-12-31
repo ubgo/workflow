@@ -221,7 +221,7 @@ var brokenNext = map[string]struct {
 }{
 	"does not call next": {func(context.Context, workflow.StartRequest, startNext) (workflow.RunRef, error) {
 		return workflow.RunRef{}, nil
-	}, false, 0},
+	}, true, 0},
 	"panics before next": {func(context.Context, workflow.StartRequest, startNext) (workflow.RunRef, error) {
 		panic("before next")
 	}, false, 1},
