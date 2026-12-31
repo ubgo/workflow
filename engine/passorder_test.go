@@ -367,6 +367,7 @@ func inThePass() map[string]passOrder {
 			var down atomic.Bool
 			p.onCall = func(method string) error {
 				if method == "Now" && down.Load() {
+					p.r.fk.Advance(lateLease) // it does not come back while the lease lasts
 					return errors.New("the store is down")
 				}
 				return nil

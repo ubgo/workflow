@@ -14,14 +14,15 @@ import (
 
 // pass is one claimed run on its way through one pass.
 type pass struct {
-	w    *Worker
-	e    *Engine
-	c    backend.Claimed
-	def  workflow.Definition
-	id   workflow.RunID
-	pid  string    // this pass's own id, fresh per claim, on every notice it sends
-	sent time.Time // when the claim that leased it was sent
-	body bodyState
+	w     *Worker
+	e     *Engine
+	c     backend.Claimed
+	def   workflow.Definition
+	id    workflow.RunID
+	pid   string    // this pass's own id, fresh per claim, on every notice it sends
+	sent  time.Time // when the claim that leased it was sent
+	lease *keeper   // renews its lease until the pass is over
+	body  bodyState
 }
 
 // bodyState is what a give-back says of the body, in the words of Settlement.
@@ -48,6 +49,8 @@ func (w *Worker) runPass(ctx context.Context, c backend.Claimed, sent time.Time)
 	// a panic that escapes the pass (a Backend method, a host hook the
 	// contract does not catch): give the run back, log it, live on
 	defer w.e.recovered("pass", func() { p.tellOthers(p.giveBack(ctx, w.e.opt.giveBack, nil)) })
+	p.lease = w.e.keep(ctx, p.id, c.Lease, sent)
+	defer p.lease.stop()
 	def, ok := w.bodies.exact(c.Row.Flow, c.Body)
 	if !ok { // the claim named a body this worker did not declare: give it back
 		p.tellBeforePass(p.giveBack(ctx, 0, nil))
@@ -62,11 +65,9 @@ func (w *Worker) runPass(ctx context.Context, c backend.Claimed, sent time.Time)
 	p.run(ctx)
 }
 
-// run admits the run under its limits, keeps its lease, runs the pass and
-// settles it. What is told of the end is told here.
+// run admits the run under its limits, runs the pass and settles it. What is told of the end is told here.
 func (p *pass) run(ctx context.Context) {
-	k := p.e.keep(ctx, p.id, p.c.Lease, p.sent)
-	defer k.stop()
+	k := p.lease
 	// the claim's answer came too late: another worker may have the run by now
 	if k.late() {
 		p.tellBeforePass(p.giveBackLate(ctx))

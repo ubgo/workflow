@@ -37,6 +37,56 @@ func TestAFailedSettleIsSentAgain(t *testing.T) {
 	}
 }
 
+// The write that ends a pass needs the backend's clock. When that fails for a
+// moment it is asked again while the lease holds: a finished job does not run a
+// second time, and a run that is given back does not stay with its worker. The
+// lease is longer than the test, so no other claim could make up for it.
+func TestAFailedClockAtTheEndOfAPassIsAskedAgain(t *testing.T) {
+	unarmed := func() *fault {
+		f := once(fails)
+		f.armed.Store(false)
+		return f
+	}
+	t.Run("a settle", func(t *testing.T) {
+		r, clock := newRig(t), unarmed()
+		eng := r.engineOn(&hooked{Backend: r.be, before: clock.in("Now")}, engine.Lease(time.Hour))
+		var n atomic.Int32
+		fl := workflow.Define("timeless", func(workflow.Ctx, in) (out, error) {
+			clock.armed.Store(true)
+			return out{N: int(n.Add(1))}, nil
+		})
+		r.worker(eng, defs(fl))
+		h, err := fl.Start(r.ctx, eng, in{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := h.Result(r.ctx); err != nil || n.Load() != 1 || !clock.hit.Load() {
+			t.Fatalf("%v; the job ran %d times, want once; the clock failed: %v", err, n.Load(), clock.hit.Load())
+		}
+	})
+	t.Run("a give-back", func(t *testing.T) {
+		r, clock := newRig(t), unarmed()
+		eng := r.engineOn(&hooked{Backend: r.be, before: clock.in("Now")}, engine.Lease(time.Hour), engine.GiveBackDelay(time.Millisecond))
+		var n atomic.Int32
+		fl := plain("back", &n).LimitBy(1, func(in) string { return "back:k" })
+		var asked atomic.Int32
+		r.worker(eng, defs(fl), engine.HeldOutside(func(context.Context, string) (int, error) {
+			if asked.Add(1) == 1 {
+				clock.armed.Store(true)
+				return 0, errors.New("the count is down")
+			}
+			return 0, nil
+		}))
+		h, err := fl.Start(r.ctx, eng, in{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := h.Result(r.ctx); err != nil || !clock.hit.Load() {
+			t.Fatalf("%v; the clock failed: %v", err, clock.hit.Load())
+		}
+	})
+}
+
 // Every way a pass can end tells its Observers exactly once, after the
 // running notice and before the next one: the end has Left and, when the
 // pass settled, the status it wrote.

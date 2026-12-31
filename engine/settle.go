@@ -27,7 +27,7 @@ func (p *pass) settle(ctx context.Context, k *keeper, res journal.PassResult) pa
 	}
 	stopped := ctx.Err() != nil // the host stops the pass: given back due now
 	ctx = context.WithoutCancel(ctx)
-	now, err := p.e.now(ctx)
+	now, err := p.timeOfEnd(ctx, stopped)
 	if err != nil {
 		p.e.logf(slog.LevelWarn, "settle: no clock", "run", p.id, "err", err)
 		return left(journal.PassSettleFailed)
@@ -39,7 +39,7 @@ func (p *pass) settle(ctx context.Context, k *keeper, res journal.PassResult) pa
 	}
 	p.timeoutDue(&set)
 	k.stop()
-	cs, err := p.write(ctx, set, func() bool { return !stopped && !k.past() })
+	cs, err := p.write(ctx, set, stopped)
 	if errors.Is(err, journal.ErrLeaseLost) {
 		return left(journal.PassLeaseLost)
 	}
@@ -93,26 +93,52 @@ func (p *pass) timeoutDue(set *journal.Settlement) {
 	}
 }
 
-// write sends the settlement, and again while a try fails and held says that the
-// lease still has time: the body is over, and a run whose end is not saved runs
-// again, a plain job from its start. A try that was saved and whose answer was
-// lost moved the token, so the next one is refused as a lost lease.
-func (p *pass) write(ctx context.Context, set journal.Settlement, held func() bool) (cs []journal.Change, err error) {
-	for wait := settleAgain; ; wait *= 2 {
+// write sends the settlement, and again while a try fails and the lease has time:
+// the body is over, and a run whose end is not saved runs again, a plain job from
+// its start. A try that was saved and whose answer was lost moved the token, so the
+// next one is refused as a lost lease.
+func (p *pass) write(ctx context.Context, set journal.Settlement, stopped bool) (cs []journal.Change, err error) {
+	err = p.whileHeld(stopped, "settle failed; it is tried again while the lease holds", func() (err error) {
 		cs, err = p.sendSettle(ctx, set)
-		if err == nil || errors.Is(err, journal.ErrLeaseLost) || errors.Is(err, workflow.ErrMisuse) || errors.Is(err, workflow.ErrNotFound) || !held() {
-			return cs, err
+		return err
+	})
+	return cs, err
+}
+
+// timeOfEnd is the backend's clock for the write that ends the pass. It is asked
+// again as that write is sent again, since without it nothing is written.
+func (p *pass) timeOfEnd(ctx context.Context, stopped bool) (now time.Time, err error) {
+	err = p.whileHeld(stopped, "no clock at the end of a pass; it is asked again while the lease holds", func() (err error) {
+		now, err = p.e.now(ctx)
+		return err
+	})
+	return now, err
+}
+
+// settleAgain is the wait before the second try of whileHeld; each one doubles.
+const settleAgain = 100 * time.Millisecond
+
+// whileHeld calls try, and again while it fails, the lease still has time and the
+// host does not stop the pass; again is what the log then says. An error that a
+// second try cannot change is not tried again. The lease is not renewed any more
+// after a failure, so the tries come to an end.
+func (p *pass) whileHeld(stopped bool, again string, try func() error) error {
+	for wait := settleAgain; ; wait *= 2 {
+		err := try()
+		if err == nil || errors.Is(err, journal.ErrLeaseLost) || errors.Is(err, workflow.ErrMisuse) || errors.Is(err, workflow.ErrNotFound) {
+			return err
 		}
-		p.e.logf(slog.LevelWarn, "settle failed; it is tried again while the lease holds", "run", p.id, "err", err)
+		if stopped || p.lease.past() {
+			return err
+		}
+		p.e.logf(slog.LevelWarn, again, "run", p.id, "err", err)
+		p.lease.stop()
 		<-p.e.opt.clock.NewTimer(min(wait, p.e.opt.lease/12)).C()
-		if !held() {
-			return nil, err
+		if p.lease.past() {
+			return err
 		}
 	}
 }
-
-// settleAgain is the wait before a failed settle's second try; each one doubles.
-const settleAgain = 100 * time.Millisecond
 
 // sendSettle is one Settle under the pass's lease.
 func (p *pass) sendSettle(ctx context.Context, set journal.Settlement) ([]journal.Change, error) {
@@ -174,10 +200,12 @@ func (p *pass) giveBackLate(ctx context.Context) passEnd {
 }
 
 // writeGiveBack is giveBack's write: it answers what it changed and tells nobody.
-// A failure is logged here, but for a lease that is another's by now.
+// It asks for the time as settle does, and sends the write once. A failure is logged
+// here, but for a lease that is another's by now.
 func (p *pass) writeGiveBack(ctx context.Context, d time.Duration, needs []string) ([]journal.Change, error) {
+	stopped := ctx.Err() != nil
 	ctx = context.WithoutCancel(ctx)
-	now, err := p.e.now(ctx)
+	now, err := p.timeOfEnd(ctx, stopped)
 	if err != nil {
 		p.e.logf(slog.LevelWarn, "give back failed: no clock", "run", p.id, "err", err)
 		return nil, err
