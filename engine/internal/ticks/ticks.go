@@ -22,31 +22,58 @@ import (
 // all ticks found, however many there are. For the others a tick within grace of
 // now is on time and fires; of the older ones, which are missed, Skip fires none
 // and FireAll each. A Window drops missed ticks older than it. One call answers up
-// to limit ticks; the rest are due at the next.
+// to limit ticks; the rest are due at the next. Ticks that do not fire are not
+// looked at, so a schedule that was paused for a year costs no more than another.
 func Due(r backend.ScheduleRow, now time.Time, grace time.Duration, limit int) ([]time.Time, time.Time, error) {
 	s, err := cron.Parse(r.Def.Spec.Expr)
 	if err != nil {
 		return nil, time.Time{}, err
 	}
-	loc := zone(r.Def.Spec)
+	loc, t := zone(r.Def.Spec), r.Next
+	if t.IsZero() || t.After(now) {
+		return nil, t, nil
+	}
+	oldest := now.Add(-max(grace, r.Def.Window)) // a tick before it does not fire
+	switch {
+	case r.Def.Misfire == workflow.FireOnce:
+		t = newest(s, loc, t, now)
+		if r.Def.Window > 0 && t.Before(oldest) {
+			return nil, s.Next(t, loc), nil
+		}
+		return []time.Time{t}, s.Next(t, loc), nil
+	case r.Def.Misfire == workflow.Skip:
+		oldest = now.Add(-grace)
+	case r.Def.Window <= 0:
+		oldest = t
+	}
+	if t.Before(oldest) {
+		t = s.Next(oldest.Add(-1), loc) // the first at oldest or after
+	}
 	var fires []time.Time
-	t := r.Next
 	for ; !t.IsZero() && !t.After(now); t = s.Next(t, loc) {
-		switch {
-		case now.Sub(t) <= grace:
-			fires = append(fires, t)
-		case r.Def.Window > 0 && now.Sub(t) > r.Def.Window:
-		case r.Def.Misfire != workflow.Skip:
-			fires = append(fires, t)
-		}
-		if n := len(fires); n > 1 && r.Def.Misfire == workflow.FireOnce {
-			fires = fires[n-1:]
-		}
-		if len(fires) >= limit && r.Def.Misfire != workflow.FireOnce {
+		if fires = append(fires, t); len(fires) >= limit {
 			return fires, s.Next(t, loc), nil
 		}
 	}
 	return fires, t, nil
+}
+
+// newest is the last tick up to now, given that tick is one of them. It halves the
+// time in which it looks at each step.
+func newest(s cron.Schedule, loc *time.Location, tick, now time.Time) time.Time {
+	upTo := func(t time.Time) bool { return !t.IsZero() && !t.After(now) }
+	for end := now; ; {
+		next := s.Next(tick, loc)
+		if !upTo(next) {
+			return tick
+		}
+		half := next.Add(end.Sub(next) / 2)
+		if later := s.Next(half, loc); upTo(later) {
+			tick = later
+		} else {
+			tick, end = next, half
+		}
+	}
 }
 
 // Row is a declaration as the backend keeps it, its next fire time the first
