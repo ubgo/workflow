@@ -172,8 +172,8 @@ func (u *unit) signal(e ast.Expr) (signalDef, bool) {
 				if i >= len(v.Values) || u.info.Defs[id] != obj || obj == nil {
 					continue
 				}
-				ast.Inspect(v.Values[i], func(n ast.Node) bool {
-					if c, ok := n.(*ast.CallExpr); ok && u.callee(c) == "NewSignal" {
+				eachCall(v.Values[i], func(c *ast.CallExpr) bool {
+					if u.callee(c) == "NewSignal" {
 						if name, ok := u.constString(c.Args[0]); ok {
 							s.name = name
 						}

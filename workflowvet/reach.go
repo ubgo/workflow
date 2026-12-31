@@ -35,10 +35,8 @@ func (u *unit) reach(body ast.Node) []ast.Node {
 func (u *unit) savesCalls(body ast.Node) bool {
 	found := false
 	for _, n := range u.reach(body) {
-		ast.Inspect(n, func(n ast.Node) bool {
-			if c, ok := n.(*ast.CallExpr); ok && u.saved(c) != "" {
-				found = true
-			}
+		eachCall(n, func(c *ast.CallExpr) bool {
+			found = found || u.saved(c) != ""
 			return !found
 		})
 	}
@@ -51,10 +49,8 @@ func (u *unit) makesCall(n ast.Node) bool { return u.makesCallIn(n, map[ast.Node
 
 func (u *unit) makesCallIn(n ast.Node, seen map[ast.Node]bool) bool {
 	found := false
-	ast.Inspect(n, func(n ast.Node) bool {
-		if c, ok := n.(*ast.CallExpr); ok && !found {
-			found = u.saved(c) != "" || u.helperCalls(c, seen)
-		}
+	eachCall(n, func(c *ast.CallExpr) bool {
+		found = found || u.saved(c) != "" || u.helperCalls(c, seen)
 		return !found
 	})
 	return found

@@ -10,11 +10,7 @@ import (
 // module declares.
 func (u *unit) foreignInputs() {
 	for _, f := range u.files {
-		ast.Inspect(f, func(n ast.Node) bool {
-			c, ok := n.(*ast.CallExpr)
-			if !ok {
-				return true
-			}
+		eachCall(f, func(c *ast.CallExpr) bool {
 			switch u.callee(c) {
 			case "Do", "Call", "Spawn":
 			default:

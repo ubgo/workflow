@@ -34,13 +34,10 @@ func (u *unit) jobs() {
 			continue
 		}
 		for _, n := range u.reach(d.body) {
-			ast.Inspect(n, func(n ast.Node) bool {
-				c, ok := n.(*ast.CallExpr)
-				if k := ""; ok {
-					if k = u.saved(c); k != "" && k != "Event" {
-						u.advise(c.Pos(), "flow "+d.name+" has JobRetry and makes a saved call: from the first one on, the body is never retried as a whole: use Retry on the calls")
-						return false
-					}
+			eachCall(n, func(c *ast.CallExpr) bool {
+				if k := u.saved(c); k != "" && k != "Event" {
+					u.advise(c.Pos(), "flow "+d.name+" has JobRetry and makes a saved call: from the first one on, the body is never retried as a whole: use Retry on the calls")
+					return false
 				}
 				return true
 			})
@@ -168,10 +165,9 @@ func (u *unit) policyLiteral(e ast.Expr) *ast.CompositeLit {
 func (u *unit) retriable(body ast.Node) bool {
 	found := false
 	for _, n := range u.reach(body) {
-		ast.Inspect(n, func(n ast.Node) bool {
-			c, ok := n.(*ast.CallExpr)
-			if !ok || found {
-				return !found
+		eachCall(n, func(c *ast.CallExpr) bool {
+			if found {
+				return false
 			}
 			switch k := u.callee(c); {
 			case k == "Do" || k == "Run":

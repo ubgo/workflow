@@ -79,10 +79,8 @@ func (u *unit) index() {
 	for _, d := range u.flows {
 		if d.body != nil {
 			for _, n := range u.reach(d.body) {
-				ast.Inspect(n, func(n ast.Node) bool {
-					if c, ok := n.(*ast.CallExpr); ok && u.callee(c) == "ContinueAsNew" {
-						d.continues = true
-					}
+				eachCall(n, func(c *ast.CallExpr) bool {
+					d.continues = d.continues || u.callee(c) == "ContinueAsNew"
 					return true
 				})
 			}
@@ -216,8 +214,8 @@ func (u *unit) flowFuncs(fn func(node ast.Node, body *ast.BlockStmt)) {
 // that may read the clock.
 func (u *unit) runLiterals(body ast.Node) map[*ast.FuncLit]bool {
 	out := map[*ast.FuncLit]bool{}
-	ast.Inspect(body, func(n ast.Node) bool {
-		if c, ok := n.(*ast.CallExpr); ok && u.callee(c) == "Run" {
+	eachCall(body, func(c *ast.CallExpr) bool {
+		if u.callee(c) == "Run" {
 			for _, a := range c.Args {
 				if l, ok := astutil.Unparen(a).(*ast.FuncLit); ok {
 					out[l] = true

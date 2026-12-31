@@ -99,10 +99,9 @@ func (u *unit) changesInside(f *types.Func, seen map[*types.Func]bool) (what, by
 	if fd == nil || fd.Body == nil || u.takesCtx(fd.Type) {
 		return "", ""
 	}
-	ast.Inspect(fd.Body, func(n ast.Node) bool {
-		c, ok := n.(*ast.CallExpr)
-		if !ok || what != "" {
-			return what == ""
+	eachCall(fd.Body, func(c *ast.CallExpr) bool {
+		if what != "" {
+			return false
 		}
 		g, _ := typeutil.Callee(u.info, c).(*types.Func)
 		if w := changes(g); w != "" {
@@ -143,10 +142,8 @@ func (u *unit) unordered(e ast.Expr) bool {
 	ast.Inspect(fd.Body, func(n ast.Node) bool {
 		if r, ok := n.(*ast.RangeStmt); ok {
 			if _, ok := u.info.TypeOf(r.X).Underlying().(*types.Map); ok {
-				ast.Inspect(r.Body, func(n ast.Node) bool { // it yields while it ranges, and does not sort first
-					if y, ok := n.(*ast.CallExpr); ok && u.isYield(y) {
-						found = true
-					}
+				eachCall(r.Body, func(c *ast.CallExpr) bool { // it yields while it ranges, and does not sort first
+					found = found || u.isYield(c)
 					return !found
 				})
 			}

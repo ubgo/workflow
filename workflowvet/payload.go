@@ -77,9 +77,8 @@ func (l *payloadList) flow(d *flowDef) {
 func (l *payloadList) calls(who owner, b ast.Node) {
 	l.reached[b] = true
 	fed := l.feeding(b)
-	ast.Inspect(b, func(n ast.Node) bool {
-		c, ok := n.(*ast.CallExpr)
-		if !ok || len(c.Args) < 2 {
+	eachCall(b, func(c *ast.CallExpr) bool {
+		if len(c.Args) < 2 {
 			return true
 		}
 		from := len(l.out)
@@ -120,9 +119,8 @@ func (l *payloadList) helpers() {
 // schedules lists the inputs the package's schedules start their flows with.
 func (l *payloadList) schedules() {
 	for _, f := range l.files {
-		ast.Inspect(f, func(n ast.Node) bool {
-			c, ok := n.(*ast.CallExpr)
-			if !ok || l.callee(c) != "Schedule" {
+		eachCall(f, func(c *ast.CallExpr) bool {
+			if l.callee(c) != "Schedule" {
 				return true
 			}
 			_, flow := l.flowNamed(c.Args[0])
@@ -182,11 +180,7 @@ func (u *unit) feeding(body ast.Node) map[*ast.CallExpr]bool {
 		return true
 	})
 	out := map[*ast.CallExpr]bool{}
-	ast.Inspect(body, func(n ast.Node) bool {
-		c, ok := n.(*ast.CallExpr)
-		if !ok {
-			return true
-		}
+	eachCall(body, func(c *ast.CallExpr) bool {
 		switch u.saved(c) {
 		case "Do", "Call", "Spawn":
 			if len(c.Args) < 4 {

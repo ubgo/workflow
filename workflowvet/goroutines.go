@@ -13,8 +13,8 @@ import (
 // branches that use the Ctx of the flow around them.
 func (u *unit) goroutines(body ast.Node) {
 	raw := func(l *ast.FuncLit, how string) {
-		ast.Inspect(l.Body, func(n ast.Node) bool {
-			if c, ok := n.(*ast.CallExpr); ok && (u.saved(c) != "" || u.helperCalls(c, map[ast.Node]bool{})) {
+		eachCall(l.Body, func(c *ast.CallExpr) bool {
+			if u.saved(c) != "" || u.helperCalls(c, map[ast.Node]bool{}) {
 				u.advise(c.Pos(), "a saved call "+how+": only the flow's own goroutines may make one: use workflow.Go and the Ctx it gives")
 				return false
 			}
