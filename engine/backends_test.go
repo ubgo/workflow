@@ -137,6 +137,7 @@ type hooked struct {
 	create    func(ctx context.Context, runs ...backend.NewRun) ([]backend.Created, error)
 	claim     func(ctx context.Context, q backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error)
 	renew     func(ctx context.Context, run workflow.RunID, l journal.Lease, d time.Duration) (bool, error)
+	put       func(ctx context.Context, run workflow.RunID, l journal.Lease, recs ...journal.Record) error
 	settle    func(ctx context.Context, l journal.Lease, s journal.Settlement) ([]journal.Change, error)
 	reset     func(ctx context.Context, run workflow.RunID, l journal.Lease, req journal.ResetRequest) ([]journal.Change, error)
 	cancel    func(ctx context.Context, run workflow.RunID) ([]journal.Change, error)
@@ -225,6 +226,9 @@ func (h *hooked) Renew(ctx context.Context, run workflow.RunID, l journal.Lease,
 func (h *hooked) Put(ctx context.Context, run workflow.RunID, l journal.Lease, recs ...journal.Record) error {
 	if err := h.ask(ctx, "Put"); err != nil {
 		return err
+	}
+	if h.put != nil {
+		return h.put(ctx, run, l, recs...)
 	}
 	return h.Backend.Put(ctx, run, l, recs...)
 }

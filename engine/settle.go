@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -23,6 +24,9 @@ func (p *pass) settle(ctx context.Context, k *keeper, res journal.PassResult) pa
 		if !p.body.began {
 			return p.giveBackLate(ctx)
 		}
+		if slow := p.slow.Load(); slow != nil && ctx.Err() == nil { // a stopped pass counts nothing
+			return p.settleSlow(context.WithoutCancel(ctx), res, slow.err)
+		}
 		return left(journal.PassLeaseLost)
 	}
 	stopped := ctx.Err() != nil // the host stops the pass: given back due now
@@ -33,6 +37,9 @@ func (p *pass) settle(ctx context.Context, k *keeper, res journal.PassResult) pa
 		return left(journal.PassSettleFailed)
 	}
 	set := res.Settlement(p.id, now)
+	if set.Abandon && !stopped {
+		p.countSlow(&set, res.Err)
+	}
 	set.DueAt = p.retryAt(set, stopped)
 	if set.Abandon && !stopped && res.Err != nil {
 		p.e.logf(slog.LevelWarn, "the pass gave the run back", "run", p.id, "flow", p.c.Row.Flow, "due", set.DueAt, "err", p.e.saved(res.Err).Msg)
@@ -40,6 +47,15 @@ func (p *pass) settle(ctx context.Context, k *keeper, res journal.PassResult) pa
 	p.timeoutDue(&set)
 	k.stop()
 	cs, err := p.write(ctx, set, stopped)
+	if !stopped && p.countSlow(&set, err) { // the end itself was too big
+		set.DueAt = p.retryAt(set, stopped)
+		cs, err = p.sendSettle(ctx, set)
+	}
+	return p.settleEnd(ctx, res, set, cs, err, stopped)
+}
+
+// settleEnd is the end of a pass whose settle answered cs and err.
+func (p *pass) settleEnd(ctx context.Context, res journal.PassResult, set journal.Settlement, cs []journal.Change, err error, stopped bool) passEnd {
 	if errors.Is(err, journal.ErrLeaseLost) {
 		return left(journal.PassLeaseLost)
 	}
@@ -51,6 +67,65 @@ func (p *pass) settle(ctx context.Context, k *keeper, res journal.PassResult) pa
 	}
 	p.e.wake.notify()
 	return p.outcome(res, set, cs, stopped)
+}
+
+// slowPut is a Put that was too big for its time.
+type slowPut struct {
+	err  error
+	call string // the call whose result it had, "" for none: a reset starts from it by default
+}
+
+// actionSaved is the key of the first Run or Do that recs hold a result of, "" for
+// none. The store has such a call already, as running.
+func actionSaved(recs []journal.Record) string {
+	for _, r := range recs {
+		if len(r.Output) > 0 && (r.Kind == journal.KindRun || r.Kind == journal.KindDo) {
+			return r.Key
+		}
+	}
+	return ""
+}
+
+// countSlow reports whether err says that a write was too big for its time, and then
+// makes set the small settlement that counts it: the run goes back, or fails when this
+// is the last of MaxReclaims such passes. An outage has another error and is not
+// counted, and the count is a write itself, so the store must take small ones.
+func (p *pass) countSlow(set *journal.Settlement, err error) bool {
+	if !errors.Is(err, journal.ErrTooSlow) {
+		return false
+	}
+	n := p.c.Begun.SlowWrites + 1
+	small := journal.Settlement{Run: set.Run, Now: set.Now, BodyKeyed: set.BodyKeyed, BodyUnsure: set.BodyUnsure}
+	if n < p.e.opt.maxReclaims {
+		small.Abandon, small.TooSlow = true, true
+	} else {
+		small.Status, small.BodyTries, small.BodySnoozes = journal.RunFailed, set.BodyTries, set.BodySnoozes
+		if slow := p.slow.Load(); slow != nil {
+			small.Anchor = slow.call
+		}
+		small.Err = p.e.saved(fmt.Errorf("engine: %d passes in a row could not save what they had, since it was too big for the time: "+
+			"give the engine a longer Lease, or save the value elsewhere and return a reference to it: %w", n, err))
+	}
+	*set = small
+	p.e.logf(slog.LevelWarn, "a write of the run was too big for its time", "run", p.id, "flow", p.c.Row.Flow,
+		"times", n, "fails_at", p.e.opt.maxReclaims, "err", err)
+	return true
+}
+
+// settleSlow ends a pass that lost its lease during a Put too big for its time: the
+// renewals may have waited behind it. Its token still writes as long as no other
+// worker has the run. It asks for the time once and settles once.
+func (p *pass) settleSlow(ctx context.Context, res journal.PassResult, slow error) passEnd {
+	now, err := p.timeOfEnd(ctx, true)
+	if err != nil {
+		p.e.logf(slog.LevelWarn, "settle: no clock", "run", p.id, "err", err)
+		return left(journal.PassLeaseLost)
+	}
+	set := res.Settlement(p.id, now)
+	p.countSlow(&set, slow)
+	set.DueAt = p.retryAt(set, false)
+	cs, err := p.sendSettle(ctx, set)
+	return p.settleEnd(ctx, res, set, cs, err, false)
 }
 
 // left is the end of a pass that wrote no status and changed no run.
@@ -76,7 +151,7 @@ func (p *pass) outcome(res journal.PassResult, set journal.Settlement, cs []jour
 	case set.Abandon:
 		return passEnd{notice: journal.Observed{Left: journal.PassGaveBack}, changes: cs}
 	case !ok: // a backend that answers nothing: what the pass asked for
-		wrote = journal.Change{Run: p.id, Status: set.Status, Err: res.Saved}
+		wrote = journal.Change{Run: p.id, Status: set.Status, Err: cmp.Or(set.Err, res.Saved)}
 	}
 	return p.settled(wrote, cs)
 }
@@ -128,6 +203,9 @@ func (p *pass) whileHeld(stopped bool, again string, try func() error) error {
 	for wait := settleAgain; ; wait *= 2 {
 		err := try()
 		if err == nil || errors.Is(err, journal.ErrLeaseLost) || errors.Is(err, workflow.ErrMisuse) || errors.Is(err, workflow.ErrNotFound) {
+			return err
+		}
+		if errors.Is(err, journal.ErrTooSlow) { // the lease has less time left than this try had
 			return err
 		}
 		if stopped || p.lease.past() {

@@ -34,7 +34,7 @@ type PassRequest struct {
 	// CheckGoroutines fails a run with ErrMisuse when its flow makes a saved call
 	// from a goroutine of its own. It costs microseconds per call.
 	CheckGoroutines bool
-	MaxReclaims     int      // how often one call may be found running after a crash; 0: five
+	MaxReclaims     int      // how often one call may be found running after a crash; 0: DefaultMaxReclaims
 	Limits          Limits   // of the history; a zero one is its default
 	Observe         Observer // gets each record as it is saved; nil: nobody does
 	Hooks           []Hooks  // the first Before outermost; After in reverse
@@ -61,6 +61,9 @@ const (
 	DefaultMaxRecords = 20_000
 	DefaultMaxBytes   = 32 << 20
 )
+
+// DefaultMaxReclaims is the PassRequest.MaxReclaims of a host that sets none.
+const DefaultMaxReclaims = 5
 
 // PassEnd is how a pass ended.
 type PassEnd string

@@ -36,7 +36,7 @@ func (s *Store) Settle(ctx context.Context, lease Lease, set Settlement) ([]Chan
 		if st.Status.Ended() { // an operator may hold a done run, for a reset
 			return fmt.Errorf("%w: run %s", ErrRunEnded, st.Run)
 		}
-		st.NeedsKey = nil
+		st.NeedsKey, st.SlowWrites = nil, 0
 		st.Token++ // late writes of this pass are refused from here on
 		if !st.Operator {
 			st.LastPass = set.Now
@@ -121,6 +121,9 @@ func (st *RunState) giveBack(tx Tx, set Settlement) error {
 		return nil
 	}
 	st.LastPass = set.Now
+	if set.TooSlow {
+		st.SlowWrites++
+	}
 	st.BodyUnsure = st.BodyUnsure || set.BodyUnsure
 	st.BodyCut = st.BodyCut || set.BodyUnsure || set.BodyKeyed // either says that a plain job's body began
 	if st.CancelAsked {

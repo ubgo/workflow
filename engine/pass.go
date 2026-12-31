@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -23,6 +24,7 @@ type pass struct {
 	sent  time.Time // when the claim that leased it was sent
 	lease *keeper   // renews its lease until the pass is over
 	body  bodyState
+	slow  atomic.Pointer[slowPut] // a Put that was too big for its time; nil: none
 }
 
 // bodyState is what a give-back says of the body, in the words of Settlement.
@@ -175,7 +177,7 @@ func (p *pass) request(k *keeper, now time.Time) journal.PassRequest {
 		Run:             p.id,
 		Pass:            p.pid,
 		Lease:           p.c.Lease,
-		Journal:         leasedJournal{bounding{p.e}, k},
+		Journal:         leasedJournal{bounding{p.e}, k, p},
 		Begun:           begun,
 		Now:             now,
 		Clock:           p.e.now,

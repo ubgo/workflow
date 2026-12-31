@@ -21,6 +21,7 @@ var notInView = map[string]string{
 	"ChangedAt":    "only moves the clocks when the run goes on",
 	"BodySnoozes":  "only the retry policy counts them",
 	"BodyReclaims": "only the pass that begins next reads it",
+	"SlowWrites":   "only the pass that begins next reads it",
 	"BodyStarted":  "BodyEnd shows whether a body began",
 	"BodyNew":      "of the pass that runs now",
 	"BodyUnsure":   "part of BodyKeyed and BodyEnd",

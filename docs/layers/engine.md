@@ -113,7 +113,7 @@ The engine works without any option. These are the ones to know, with what you g
 | [`Codec`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Codec) | plain JSON | payloads must be encrypted, see [Secrets](../concepts/secrets.md) |
 | [`Errors`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Errors) | none | your own error types should survive saving |
 | [`Observe`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Observe), [`Hook`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Hook) | none | you want metrics, traces or a log of your own |
-| [`Logger`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Logger) | JSON on stderr | the lines belong in the log of your app, or in a file |
+| [`Logger`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Logger) | `slog.Default` | the lines belong in a log of their own, or nowhere (nil) |
 | [`InterceptStart`](https://pkg.go.dev/github.com/ubgo/workflow/engine#InterceptStart) | none | every start must pass a check, see [guard](../libraries/guard.md) |
 | [`CheckGoroutines`](https://pkg.go.dev/github.com/ubgo/workflow/engine#CheckGoroutines) | on in tests only | you want the check for calls in a wrong goroutine elsewhere too |
 

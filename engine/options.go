@@ -140,6 +140,12 @@ func GiveBackDelay(d time.Duration) Option { return optionFunc(func(o *options) 
 // worker that lost its lease, such as in an outage of the database, counts as
 // crashed. One that was stopped and gave its runs back, as at a deploy, does not.
 // 0 or less is the default, five: there is no value for "never tried again".
+//
+// It is also how many passes of a run in a row may end because a write was too big
+// for its time: a large result on a slow line. Then the run fails, and its error says
+// the size and the time. Give the engine a longer [Lease], or save the value elsewhere
+// and return a reference to it. A store that is down does not count here, and a store
+// that cannot tell the two apart counts none.
 func MaxReclaims(n int) Option { return optionFunc(func(o *options) { o.maxReclaims = n }) }
 
 // History sets how large the history of a run may grow: how many records it
@@ -217,8 +223,8 @@ func (o *options) fill() {
 	orDefault(&o.lease, 30*time.Second)
 	orDefault(&o.giveBack, 30*time.Second)
 	orDefault(&o.keptKeys, 90*24*time.Hour)
-	orDefault(&o.grace, 0)       // the pass has the default
-	orDefault(&o.maxReclaims, 0) // the pass has the default
+	orDefault(&o.grace, 0) // the pass has the default
+	orDefault(&o.maxReclaims, journal.DefaultMaxReclaims)
 	orDefault(&o.history.Records, 0)
 	orDefault(&o.history.Bytes, 0)
 	orDefault(&o.retention, 0) // never pruned

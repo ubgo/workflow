@@ -102,9 +102,12 @@ type StateOutcome struct {
 // generation, for a plain job above all. A reset, a ContinueAsNew and a start
 // again clear all of it.
 type StateBody struct {
-	BodyTries    int       `json:"bodyTries,omitempty"`    // the tries that ended, without the snoozes
-	BodySnoozes  int       `json:"bodySnoozes,omitempty"`  // how often it asked to run later
-	BodyReclaims int       `json:"bodyReclaims,omitempty"` // how often a pass of it was found dead
+	BodyTries    int `json:"bodyTries,omitempty"`    // the tries that ended, without the snoozes
+	BodySnoozes  int `json:"bodySnoozes,omitempty"`  // how often it asked to run later
+	BodyReclaims int `json:"bodyReclaims,omitempty"` // how often a pass of it was found dead
+	// SlowWrites counts the passes that ended because a write was too big for its
+	// time (Settlement.TooSlow). A pass that settles clears it.
+	SlowWrites   int       `json:"slowWrites,omitempty"`
 	BodyDefinite bool      `json:"bodyDefinite,omitempty"` // its last try failed with a definite no
 	BodyStarted  time.Time `json:"bodyStarted,omitzero"`   // when the first pass that may have begun it took the run; zero: none did
 	// BodyNew: the pass that holds the run set BodyStarted, so it can take it

@@ -134,6 +134,7 @@ type Begun struct {
 	BodyTries     int               // tries of a plain job's body that ended, snoozes not among them
 	BodySnoozes   int               // how often that body snoozed
 	BodyReclaims  int               // how often a worker died or lost the run while it held the job
+	SlowWrites    int               // the passes since the last that settled which a write too big for its time ended (Settlement.TooSlow)
 	BodyStarted   time.Time         // when the first pass of this attempt and generation began: Until counts from it
 	BodyErr       *SavedError       // how the job's last try that ended ended, a snooze too; nil: none did
 	BodyCut       bool              // a try of the job's body began after that one, and nobody saved how it ended
@@ -180,6 +181,9 @@ type Settlement struct {
 	// so no call counts as reclaimed. An operator's lease goes back with the
 	// run as it was.
 	Abandon bool
+	// TooSlow, with Abandon: a write of the pass was too big for the time it had,
+	// and will be again. It is counted for the next pass (Begun.SlowWrites).
+	TooSlow bool
 	// NeedsKey, with Abandon, names what this host lacked to read the run:
 	// "codec:<name>", "seal:<key id>" or "hash:<key id>". The run keeps the
 	// list until a host settles it.

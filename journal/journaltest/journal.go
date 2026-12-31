@@ -48,6 +48,7 @@ var journalCases = slices.Concat(
 		{"the time a run stood changed counts once, and only for the Calls open then", timeStoodChangedCountsOnce},
 		{"labels, the writer and the progress are kept", labelsAndProgressAreKept},
 		{"the errors of a job's tries are kept, and its dead workers counted", jobErrorsAreKept},
+		{"passes with a write too big for its time are counted until one settles", slowWritesAreCounted},
 		{"a done run stays done although a cancel was asked", doneRunStaysDone},
 		{"a cancel asked before the worker died still ends the run", cancelOutlivesTheWorker},
 		{"a new generation cancels its children, never a detached one", newGenerationCancelsItsChildren},
@@ -320,6 +321,22 @@ func labelsAndProgressAreKept(s storeCase) {
 	s.reopen()
 	v := s.view("r")
 	s.equal("kept", fmt.Sprint(v.Labels["team"], v.Writer, string(v.Progress)), "aw15")
+}
+
+func slowWritesAreCounted(s storeCase) {
+	slow := func() {
+		s.settle("r", s.start("r", nil), journal.Settlement{Abandon: true, TooSlow: true})
+	}
+	slow()
+	slow()
+	s.reopen()
+	b := s.start("r", nil)
+	s.equal("two were too slow", b.SlowWrites, 2)
+	s.settle("r", b, journal.Settlement{Abandon: true})
+	b = s.start("r", nil)
+	s.equal("a give-back for another reason leaves the count", b.SlowWrites, 2)
+	s.settle("r", b, journal.Settlement{Status: journal.RunQueued})
+	s.equal("one that settled ends it", s.start("r", nil).SlowWrites, 0)
 }
 
 func jobErrorsAreKept(s storeCase) {

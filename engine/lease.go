@@ -90,6 +90,17 @@ func (k *keeper) late() bool {
 type leasedJournal struct {
 	bounding
 	k *keeper
+	p *pass
+}
+
+// Put saves records. An error that says they were too big for the time is kept for
+// the end of the pass, which comes after every Put.
+func (j leasedJournal) Put(ctx context.Context, run journal.RunID, lease journal.Lease, recs ...journal.Record) error {
+	err := j.bounding.Put(ctx, run, lease, recs...)
+	if errors.Is(err, journal.ErrTooSlow) {
+		j.p.slow.Store(&slowPut{err, actionSaved(recs)})
+	}
+	return err
 }
 
 var _ journal.LeaseJudge = leasedJournal{}

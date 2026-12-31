@@ -356,6 +356,7 @@ These are the stores there are. You can change later without touching a flow, bu
 - **A flow nobody registered.** Its runs stay queued, with no error for the caller. The same goes for a queue that no worker takes. During a change, register both versions: `worker.Register(v1, v2)`. [`Versions`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Versions) counts the runs left on each, see [Changing a flow](../concepts/versions.md).
 - **`Result` in a web handler.** It waits as long as the run takes, unless its ctx ends. Answer the request, and read `Info` later.
 - **A process that dies on every try.** A call that was running at five crashes fails for good. [`MaxReclaims`](https://pkg.go.dev/github.com/ubgo/workflow/engine#MaxReclaims) sets the number.
+- **A large result on a slow line.** What a run saves must reach the store within a [`Lease`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Lease). When it does not for five passes in a row, the run fails, and the error says the size and the time. Give the engine a longer lease, or save the value elsewhere and return a reference to it. An outage of the database does not count.
 - **Finished runs stay for ever**, unless you set [`Retention`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Retention).
 
 ## Next

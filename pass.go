@@ -15,12 +15,9 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-const (
-	// defaultGrace is how long a stopped pass waits for its goroutines before
-	// it abandons them, and how long a new call waits while nothing moves.
-	defaultGrace       = 5 * time.Second
-	defaultMaxReclaims = 5
-)
+// defaultGrace is how long a stopped pass waits for its goroutines before
+// it abandons them, and how long a new call waits while nothing moves.
+const defaultGrace = 5 * time.Second
 
 // pass is one execution of a flow's body from the top, where finished calls
 // return their saved results at once. A call that must wait ends its
@@ -81,7 +78,7 @@ func newPass(ctx context.Context, req journal.PassRequest, s flowSettings) *pass
 		p.grace = defaultGrace
 	}
 	if p.req.MaxReclaims <= 0 {
-		p.req.MaxReclaims = defaultMaxReclaims
+		p.req.MaxReclaims = journal.DefaultMaxReclaims
 	}
 	if p.req.Now.IsZero() {
 		p.req.Now = time.Now()

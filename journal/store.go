@@ -519,6 +519,7 @@ func (st *RunState) begun() Begun {
 		BodyTries:     st.BodyTries,
 		BodySnoozes:   st.BodySnoozes,
 		BodyReclaims:  st.BodyReclaims,
+		SlowWrites:    st.SlowWrites,
 		BodyStarted:   st.BodyStarted,
 		TimeoutFrom:   st.TimeoutFrom,
 		Key:           st.Key,
