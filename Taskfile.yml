@@ -57,9 +57,9 @@ tasks:
     cmds: ['WF_STORIES=all {{.LOCK}} go test -v -timeout 180m -run "^TestMoneyIsGivenBackOnce$" ./undo']
 
   test:plans:
-    desc: Play the tables of what the plan of a reset names (journaltest/lives), without the race detector - PLACE="order|child", "item", "grandchild" or ".*_item" is a part of them; all take about two hours on four cores
+    desc: Play the tables of what the plan of a reset names (journaltest/lives), without the race detector - PART=1/7 is the first of seven shares, which look at each story once; all take about two hours on four cores
     cmds:
-      - 'WF_STORIES=all {{.LOCK}} go test -v -timeout {{.TIMEOUT | default "180m"}} -run "^TestAPlanNamesEachChargeThatIsMadeAgain$/^({{.PLACE | default ".*"}})$" ./journal/journaltest/lives'
+      - 'WF_STORIES=all WF_PART={{.PART | default "1/1"}} {{.LOCK}} go test -v -timeout {{.TIMEOUT | default "180m"}} -run "^TestAPlanNamesEachChargeThatIsMadeAgain$" ./journal/journaltest/lives'
 
   test:onsql:
     desc: Run the tests of the modules above the engine (undo, update, lib, admin, cli, otel, sentry, recorder) on sqlstore, SQLite and, with WFTEST_PG_DSN, Postgres
