@@ -14,6 +14,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/journal/journaltest/lives"
 	"github.com/ubgo/workflow/undo"
 )
 
@@ -37,6 +38,9 @@ type story struct {
 	by      string // who gives back in a flow: "itself", a "child" of it that looks first, or itself after a "look"
 	codec   bool   // the codec may be down when a call is made again
 	retry   bool   // a charge without an answer is tried once more in the same attempt
+	late    bool   // the Call of the parcel times out, and the parcel stops after what the order did then
+	moves   bool   // later attempts charge at another provider, by another action
+	over    *lives.Overtime
 	resets  int
 	base    testStore // the store without a codec
 	small   bool      // without lost answers
@@ -67,10 +71,11 @@ type child struct {
 type payment struct {
 	card     string
 	key      string
-	kid      int   // the child of the order that made it
-	tries    []int // the attempts of the payer that asked for it
-	answered bool  // the payer heard that it was made
-	back     int   // how often it was given back
+	desk     string // the provider that has it: each knows its own keys alone
+	kid      int    // the child of the order that made it
+	tries    []int  // the attempts of the payer that asked for it
+	answered bool   // the payer heard that it was made
+	back     int    // how often it was given back
 }
 
 func (st *story) pick(what string, options ...string) string {
@@ -138,9 +143,13 @@ func (st *story) charge(ctx context.Context, card string) (string, error) {
 	if st.how == "keyed" {
 		key, _ = workflow.CallKey(ctx)
 	}
+	desk := ""
+	if st.moves && try > 1 {
+		desk = newDesk
+	}
 	var known *payment
 	for _, p := range st.payments {
-		if key != "" && p.key == key {
+		if key != "" && p.key == key && p.desk == desk {
 			known = p
 		}
 	}
@@ -163,7 +172,7 @@ func (st *story) charge(ctx context.Context, card string) (string, error) {
 		return "", workflow.Permanent(errors.New("declined"))
 	}
 	if known == nil && answer != "lost and not made" {
-		known = &payment{card: card, key: key, kid: st.kid()}
+		known = &payment{card: card, key: key, desk: desk, kid: st.kid()}
 		st.payments = append(st.payments, known)
 	}
 	if known != nil {
@@ -230,9 +239,14 @@ func (a backAct) Run(ctx context.Context, _ string) (string, error) {
 }
 
 // chargeAct is a charge that undo can give back.
-type chargeAct struct{ st *story }
+type chargeAct struct {
+	st   *story
+	desk string
+}
 
-func (chargeAct) Name() string    { return "charge" }
+const newDesk = "-elsewhere"
+
+func (a chargeAct) Name() string  { return "charge" + a.desk }
 func (a chargeAct) Keyed() bool   { return a.st.how == "keyed" }
 func (a chargeAct) CanUndo() bool { return true }
 func (a chargeAct) Run(ctx context.Context, card string) (string, error) {
@@ -319,7 +333,11 @@ func (st *story) pay(ctx workflow.Ctx) error {
 		if st.retry {
 			opts = append(opts, workflow.Retry(workflow.RetryPolicy{Attempts: 2, Initial: time.Nanosecond}))
 		}
-		_, err := workflow.Do(ctx, card, chargeAct{st}, card, opts...)
+		act := chargeAct{st: st}
+		if st.moves && kid.tries > 1 {
+			act.desk = newDesk
+		}
+		_, err := workflow.Do(ctx, card, act, card, opts...)
 		return err
 	}
 	err := ask("cardA")
@@ -439,6 +457,12 @@ func (st *story) play() string {
 	if st.codec {
 		store = journal.WithCodec(store, storyCodec{st: st})
 	}
+	runs := []workflow.InlineOption{workflow.RunIDOf("o")}
+	var slow []workflow.ChildOption
+	if st.late {
+		st.over = lives.NewOvertime(store)
+		store, slow, runs = st.over, []workflow.ChildOption{workflow.Timeout(lives.CallTime)}, append(runs, workflow.Clock(st.over))
+	}
 	card := workflow.Define("card", func(ctx workflow.Ctx, _ string) (string, error) {
 		kid := st.kids[st.kid()]
 		kid.cardIn = kid.attempt
@@ -448,6 +472,9 @@ func (st *story) play() string {
 		kid := st.kids[st.kid()]
 		kid.attempt = st.attemptOf(ctx)
 		kid.calledIn = st.attempt
+		if st.late {
+			st.over.KeepBack(ctx)
+		}
 		switch st.payer {
 		case "parcel":
 			return "", st.pay(ctx)
@@ -464,7 +491,7 @@ func (st *story) play() string {
 				return "", err
 			}
 		} else {
-			_, err := workflow.Call(ctx, "parcel", parcel, "")
+			_, err := workflow.Call(ctx, "parcel", parcel, "", slow...)
 			if err := st.after(ctx, fmt.Sprintf("order, attempt %d", st.attempt), err); err != nil {
 				return "", err
 			}
@@ -473,7 +500,13 @@ func (st *story) play() string {
 	})
 	run := func(more ...workflow.InlineOption) error {
 		before := st.attempt
-		_, err := workflow.RunInline(ctx, order, "", append(more, workflow.Store(store), workflow.RunIDOf("o"))...)
+		_, err := workflow.RunInline(ctx, order, "", slices.Concat(more, runs, []workflow.InlineOption{workflow.Store(store)})...)
+		if st.late {
+			st.unclear = true
+			if _, serr := st.over.Stop(); serr != nil {
+				panic(serr)
+			}
+		}
 		if st.attempt > before {
 			st.failed = err
 			if workflow.IsPermanent(err) {
@@ -521,11 +554,14 @@ func (st *story) settle(ctx context.Context, store journal.InlineStore) string {
 	if st.lie != "" {
 		return st.lie
 	}
-	charges, ok := undo.Undoable[string, string](chargeAct{st})
-	if !ok {
-		return "the charge has no undo"
+	var acts []undo.Action
+	for _, desk := range []string{"", newDesk} {
+		charges, ok := undo.Undoable[string, string](chargeAct{st, desk})
+		if !ok {
+			return "the charge has no undo"
+		}
+		acts = append(acts, charges)
 	}
-	acts := []undo.Action{charges}
 	byHand := func(names []string) {
 		for _, p := range st.payments {
 			if p.back == 0 && slices.ContainsFunc(st.names(p), func(n string) bool { return slices.Contains(names, n) }) {
@@ -685,6 +721,8 @@ func TestMoneyIsGivenBackOnce(t *testing.T) {
 		how, by string
 		codec   bool
 		retry   bool
+		late    bool
+		moves   bool
 	}
 	var ways []way
 	for _, by := range []string{"itself", "child", "look"} {
@@ -693,7 +731,8 @@ func TestMoneyIsGivenBackOnce(t *testing.T) {
 		}
 	}
 	ways = append(ways, way{how: "keyed", by: "itself", codec: true}, way{how: "unkeyed", by: "itself", codec: true}, // a Run has no input to seal
-		way{how: "keyed", by: "itself", retry: true}, way{how: "unkeyed", by: "itself", retry: true})
+		way{how: "keyed", by: "itself", retry: true}, way{how: "unkeyed", by: "itself", retry: true},
+		way{how: "keyed", by: "itself", late: true}, way{how: "unkeyed", by: "child", late: true}, way{how: "keyed", by: "itself", moves: true})
 	for _, c := range []struct {
 		payer  string
 		resets int
@@ -711,7 +750,10 @@ func TestMoneyIsGivenBackOnce(t *testing.T) {
 			if w.retry && c.small || c.payer == "job" && (w.how != "keyed" || w.by != "itself" || w.retry) { // no answer is lost there; a job has one key and no call
 				continue
 			}
-			if (w.by != "itself" || w.codec) && c.least >= 90000 { // twice as many stories or more, and the smaller tables have every way
+			if w.late && (c.payer == "order" || c.payer == "job") || w.moves && c.payer == "job" { // it calls nobody, and has no action
+				continue
+			}
+			if (w.by != "itself" || w.codec || w.late || w.moves) && c.least >= 90000 { // twice as many stories or more, and the smaller tables have every way
 				continue
 			}
 			name := fmt.Sprintf("%s/%s/%d/%s", c.payer, w.how, c.resets, w.by)
@@ -720,6 +762,12 @@ func TestMoneyIsGivenBackOnce(t *testing.T) {
 			}
 			if w.retry {
 				name += "/retry"
+			}
+			if w.late {
+				name = "late/" + name // first, so that -run finds these rows
+			}
+			if w.moves {
+				name = "moves/" + name
 			}
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
@@ -733,7 +781,8 @@ func TestMoneyIsGivenBackOnce(t *testing.T) {
 				played, wrong := 0, map[string]int{}
 				shortest := map[string][]string{}
 				for want := []int{}; want != nil && (some == nil || played < most); played++ {
-					st := &story{want: want, any: some, payer: c.payer, how: w.how, by: w.by, codec: w.codec, retry: w.retry, resets: c.resets, small: c.small, refunds: map[string][]*payment{}}
+					st := &story{want: want, any: some, payer: c.payer, how: w.how, by: w.by, codec: w.codec, retry: w.retry, late: w.late, moves: w.moves,
+						resets: c.resets, small: c.small, refunds: map[string][]*payment{}}
 					if w := st.play(); w != "" {
 						if wrong[w]++; shortest[w] == nil || len(st.log) < len(shortest[w]) {
 							shortest[w] = st.log

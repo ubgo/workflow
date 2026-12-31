@@ -165,7 +165,7 @@ func (m *wordLife) flow(first *wordBody, path string) workflow.Flow[string, stri
 		}
 		at := m.whereIs(ctx, path)
 		if m.slow[path] {
-			m.over.slow[at.run] = true
+			m.over.KeepBack(ctx)
 		}
 		if b.sold && at.attempt > 1 {
 			return "", workflow.Permanent(errors.New("sold out"))

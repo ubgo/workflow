@@ -76,7 +76,7 @@ type wordLife struct {
 	changed  string            // what an operator did last, "" for nothing
 	saidNo   map[string]bool   // the runs whose last pass ended with a no of its own, by path
 	carried  map[string]string // what the generations before did, as the body carries it on, by path
-	over     *overtime         // the store of a pass, which keeps back the end of a slow child
+	over     *Overtime         // the store of a pass, which keeps back the end of a slow child
 	slow     map[string]bool   // the paths whose child is slow in this attempt
 	prunes   bool              // the first failure is followed by a prune
 	released map[string]bool   // the paths whose action runs the new release
@@ -104,7 +104,7 @@ func (g WordGroup) Words(t testing.TB, st WordStore, run workflow.RunID, seed in
 		saidNo:   map[string]bool{},
 		carried:  map[string]string{},
 		released: map[string]bool{},
-		over:     &overtime{InlineStore: st, slow: map[workflow.RunID]bool{}},
+		over:     NewOvertime(st),
 		slow:     map[string]bool{},
 		prunes:   g.prunes,
 		backIn:   map[string]int{},
