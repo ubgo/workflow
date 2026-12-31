@@ -199,11 +199,10 @@ type Bulk struct {
 
 // CancelMatching cancels up to q.Limit runs the filter matches (0:
 // DefaultLimit, at most MaxLimit) and answers in Bulk.Next where to go on when
-// more may match. A filter
-// without statuses matches the live runs (queued, running, waiting); a
-// filter may also name changed runs, and refuses a status that has ended,
-// since such a run cannot be cancelled and would only take a place in the
-// limit. A dry run counts the same runs the real run would cancel.
+// more may match. A filter without statuses matches the live runs (queued,
+// running, waiting); a filter may also name changed runs, and refuses a status
+// that has ended, since such a run cannot be cancelled and would only take a
+// place in the limit. A dry run counts the same runs the real run would cancel.
 func (a *Admin) CancelMatching(ctx context.Context, q backend.RunQuery, dryRun bool) (Bulk, error) {
 	return a.cancelMatching(ctx, q, dryRun, nil)
 }

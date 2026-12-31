@@ -453,6 +453,7 @@ func TestBulkGoesOnUntilNothingIsLeft(t *testing.T) {
 		if len(after) == 3 {
 			n, next = 7, ""
 		}
+		w.Header().Set("Content-Type", "application/json")
 		_, _ = fmt.Fprintf(w, `{"matched":%d,"changed":%d,"next":%q}`, n, n, next)
 	}))
 	defer srv.Close()
