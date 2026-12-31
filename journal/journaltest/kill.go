@@ -33,9 +33,10 @@ const (
 // KillSuite proves a durable store across real process deaths. A flow with a
 // call of every kind runs in a process of its own, which is killed with
 // SIGKILL at one point: before or after a write, or inside an action. A fresh
-// process then finishes the run. Every point is tried, one run each. No
-// finished call may ever run again, the one that was running may run twice and
-// always under the same key, and the output is that of a run nobody killed.
+// process then finishes the run. Every point is tried, one run each. No call
+// that the store has answered it saved as done may ever run again, the one that was
+// running may run twice and always under the same key, and the output is that of a
+// run nobody killed.
 //
 // open opens the store in a folder; every process calls it.
 func KillSuite(t *testing.T, open func(dir string) (journal.InlineStore, error)) {
@@ -76,6 +77,9 @@ func KillSuite(t *testing.T, open func(dir string) (journal.InlineStore, error))
 				}
 				twice += len(keys) - n
 			}
+			for _, key := range got.again {
+				t.Errorf("a call ran again under %s, and the store had answered that it saved it as done", key)
+			}
 			for name := range want.effects {
 				if len(got.effects[name]) == 0 {
 					t.Errorf("%s never ran", name)
@@ -93,7 +97,12 @@ type killed struct {
 	output  string
 	points  int
 	effects map[string][]string // each call that really ran: the keys it ran under
+	again   []string            // the keys of the calls that ran after the store had saved them as done
 }
+
+// savedAs is what stands for the name of a call in a line that says that the store
+// has answered: the call under this key is saved as done.
+const savedAs = "~saved"
 
 // killRun runs the flow in processes of their own: one that dies at a point,
 // then one that finishes.
@@ -134,8 +143,16 @@ func killRun(t *testing.T, at int) killed {
 		t.Fatal(err)
 	}
 	defer func() { _ = f.Close() }()
+	saved := map[string]bool{}
 	for sc := bufio.NewScanner(f); sc.Scan(); {
 		name, key, _ := strings.Cut(sc.Text(), "\t")
+		if name == savedAs {
+			saved[key] = true
+			continue
+		}
+		if saved[key] {
+			res.again = append(res.again, key)
+		}
 		res.effects[name] = append(res.effects[name], key)
 	}
 	return res
@@ -157,18 +174,41 @@ func (r *reaper) point() {
 // mortal is a store whose writes are points to die at.
 type mortal struct {
 	journal.InlineStore
-	r *reaper
+	r         *reaper
+	e         *effects  // told of each call that is saved as done
+	instances *sync.Map // the instance of each run, by its id
 }
 
 func (m mortal) Put(ctx context.Context, run journal.RunID, l journal.Lease, recs ...journal.Record) error {
 	m.r.point()
 	defer m.r.point()
-	return m.InlineStore.Put(ctx, run, l, recs...)
+	err := m.InlineStore.Put(ctx, run, l, recs...)
+	if err != nil {
+		return err
+	}
+	instance, _ := m.instances.Load(run)
+	for _, r := range recs {
+		if r.Status != journal.StatusDone || r.Kind != journal.KindDo && r.Kind != journal.KindRun {
+			continue
+		}
+		key := r.Request
+		if r.Kind == journal.KindRun {
+			key = fmt.Sprintf("%s/%s~a%d", instance, r.ID, r.Attempt)
+		}
+		if err := m.e.write(savedAs, key); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (m mortal) Begin(ctx context.Context, req journal.BeginRequest) (journal.Begun, error) {
 	defer m.r.point()
-	return m.InlineStore.Begin(ctx, req)
+	b, err := m.InlineStore.Begin(ctx, req)
+	if err == nil {
+		m.instances.Store(req.Run, b.Instance)
+	}
+	return b, err
 }
 
 func (m mortal) Settle(ctx context.Context, l journal.Lease, s journal.Settlement) ([]journal.Change, error) {
@@ -197,7 +237,8 @@ func killedProcess(t *testing.T, dir string, open func(string) (journal.InlineSt
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := workflow.RunInline(context.Background(), killFlow(&effects{log: log, r: r}), "7", workflow.Store(mortal{store, r}), workflow.RunIDOf("kill"),
+	e := &effects{log: log, r: r}
+	out, err := workflow.RunInline(context.Background(), killFlow(e), "7", workflow.Store(mortal{store, r, e, new(sync.Map)}), workflow.RunIDOf("kill"),
 		workflow.Clock(clock.NewFake(epoch)), workflow.Answers(func(context.Context, workflow.Waiting) ([]byte, error) { return []byte(`"yes"`), nil }))
 	if err != nil {
 		t.Fatal(err)
@@ -209,7 +250,8 @@ func killedProcess(t *testing.T, dir string, open func(string) (journal.InlineSt
 	}
 }
 
-// effects is the world outside: one line per call that really ran.
+// effects is the world outside: one line per call that really ran, and one per call
+// that the store answered it saved as done, in the order it happened.
 type effects struct {
 	mu  sync.Mutex
 	log *os.File
@@ -219,10 +261,15 @@ type effects struct {
 func (e *effects) do(ctx context.Context, name string) error {
 	key, _ := workflow.CallKey(ctx)
 	e.r.point()
-	e.mu.Lock()
-	_, err := fmt.Fprintf(e.log, "%s\t%s\n", name, key)
-	e.mu.Unlock()
+	err := e.write(name, key)
 	e.r.point()
+	return err
+}
+
+func (e *effects) write(name, key string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	_, err := fmt.Fprintf(e.log, "%s\t%s\n", name, key)
 	return err
 }
 
