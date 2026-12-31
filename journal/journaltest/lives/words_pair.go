@@ -94,7 +94,8 @@ func (m *wordLife) flightOf(at place, s wordStep) *flight {
 // first try: the process of the old release ends then, or the next try is that of the new one.
 func (m *wordLife) refundInFlight(ctx workflow.Ctx, at place, s wordStep, call workflow.CallRef, of func() []*charge) error {
 	f, path := m.flightOf(at, s), at.at(s.id)
-	if f.isOut || f.linked {
+	m.atWork = f
+	if f.linked || f.isOut && f.after == "" {
 		ctx = workflow.Compensating(ctx, call)
 	}
 	act := func() workflow.Action[string, string] {
@@ -131,17 +132,17 @@ func (m *wordLife) refundInFlight(ctx workflow.Ctx, at place, s wordStep, call w
 }
 
 // takeBack brings the old release back when the run says that the new one does not fit it, as
-// the docs say. It reports whether there was one.
+// the docs say: a refund at work may get no other link, and may not become a look. It reports
+// whether there was one.
 func (m *wordLife) takeBack() bool {
-	for _, f := range m.flights {
-		if f.isOut && !f.linked {
-			f.isOut, f.linked, f.after = false, false, f.before
-			m.count["a release was taken back"]++
-			m.say("the run does not fit the new release, and the old one comes back")
-			return true
-		}
+	f := m.atWork
+	if f == nil || !f.isOut || f.before == f.after || f.linked && f.before != "" {
+		return false
 	}
-	return false
+	f.isOut, f.after = false, f.before
+	m.count["a release was taken back"]++
+	m.say("the run does not fit the new release, and the old one comes back")
+	return true
 }
 
 // isReleased reports whether the body has a refund that a release changes at work.

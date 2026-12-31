@@ -96,6 +96,7 @@ type wordLife struct {
 	whole      *wholeStore                                      // what the history would be had nothing been pruned
 	items      itemScript                                       // what the seed names of a Spawn
 	isScripted bool                                             // the seed names what the first attempts come to
+	atWork     *flight                                          // the refund that was asked for last
 	undoReset  bool                                             // an operator started an undo run again
 	parks      bool                                             // each parked child goes on when chance has it
 	waiting    map[workflow.RunID]workflow.Flow[string, string] // the flows of the children that waited
