@@ -297,6 +297,17 @@ func (r *forwardRace) answered() {
 	}
 }
 
+// early is how often somebody asks before the refund, once one was let through:
+// more asks would keep the refund waiting for its turn to write.
+const early = 6
+
+// pause lets the refund come when enough was asked before it.
+func (r *forwardRace) pause(asked int, through *atomic.Bool) {
+	if asked >= early && through.Load() {
+		r.saved.wait(r.ctx)
+	}
+}
+
 // mayBeDue tells the worker to look; one look finds all that is due.
 func (r *forwardRace) mayBeDue() {
 	select {
@@ -311,7 +322,9 @@ func (r *forwardRace) resetUntilLate(b *sqlstore.Backend, what string, id workfl
 	if r.place() == beforeResets || r.place() == whileHeld && what == "packer-reset" { // a reset of the packer cancels the parcel
 		r.saved.wait(r.ctx)
 	}
+	asked := 0
 	for late := 0; late < 2 && r.ctx.Err() == nil; r.answered() {
+		r.pause(asked, through)
 		l, err := b.AcquireForOperator(r.ctx, id)
 		if err != nil {
 			r.judge("hold", false, err)
@@ -324,6 +337,7 @@ func (r *forwardRace) resetUntilLate(b *sqlstore.Backend, what string, id workfl
 			r.pays.open()
 			r.saved.wait(r.ctx)
 		}
+		asked++
 		before := r.given.Load()
 		if before {
 			late++
@@ -342,7 +356,10 @@ func (r *forwardRace) resumeUntilLate(b *sqlstore.Backend) {
 	if r.place() == beforeResets {
 		r.saved.wait(r.ctx)
 	}
+	asked := 0
 	for late := 0; late < 2 && r.ctx.Err() == nil; r.answered() {
+		r.pause(asked, &r.resumed)
+		asked++
 		before := r.given.Load()
 		if before {
 			late++
@@ -400,13 +417,17 @@ func (r *forwardRace) pack(b *sqlstore.Backend) {
 
 // startUntilLate is the pass of the second packer, which asks for its parcel until
 // it asked twice after the parcel gave its van back and ended. No answer starts it:
-// before that its old attempt still runs. starts opens after a few answers.
-func (r *forwardRace) startUntilLate(b *sqlstore.Backend, starts *gate, ended *atomic.Bool) {
+// before that its old attempt still runs. starts opens after a few
+// answers, over when the parcel has ended.
+func (r *forwardRace) startUntilLate(b *sqlstore.Backend, starts, over *gate, ended *atomic.Bool) {
 	defer starts.open()
 	late := 0
 	for n := 0; late < 2 && r.ctx.Err() == nil; n++ {
-		if n == 1+r.round%3 {
+		switch n {
+		case 1 + r.round%3:
 			starts.open()
+		case 2 * early:
+			over.wait(r.ctx)
 		}
 		before := ended.Load()
 		if before {
@@ -425,12 +446,13 @@ func (r *forwardRace) startUntilLate(b *sqlstore.Backend, starts *gate, ended *a
 }
 
 // giveVanBack is the pass of the second packer's parcel, which was asked to stop.
-func (r *forwardRace) giveVanBack(b *sqlstore.Backend, starts *gate, ended *atomic.Bool) {
+func (r *forwardRace) giveVanBack(b *sqlstore.Backend, starts, over *gate, ended *atomic.Bool) {
 	m := r.id("m")
 	starts.wait(r.ctx)
 	r.want("the van", b.Put(r.ctx, m, r.lease[m], r.call(m, 1, journal.Record{ID: "void", Kind: journal.KindDo, Compensates: "van#0"})))
 	r.want("the end of the parcel", r.fail(b, m, r.lease[m]))
 	ended.Store(true)
+	over.open()
 }
 
 // cancel cancels the order, whose pass may still be about to pay back, and in the
@@ -466,7 +488,7 @@ func (r *forwardRace) work(b *sqlstore.Backend) int {
 
 func (r *forwardRace) race() {
 	var wg sync.WaitGroup
-	var starts gate
+	var starts, over gate
 	var ended atomic.Bool
 	if r.place() == beforeResets {
 		r.pays.open()
@@ -477,8 +499,8 @@ func (r *forwardRace) race() {
 	wg.Go(func() { r.resetUntilLate(bs[2], "parcel-reset", r.id("k"), &r.reset) })
 	wg.Go(func() { r.resumeUntilLate(bs[3]) })
 	wg.Go(func() { r.pack(bs[4]) })
-	wg.Go(func() { r.startUntilLate(bs[5], &starts, &ended) })
-	wg.Go(func() { r.giveVanBack(bs[0], &starts, &ended) })
+	wg.Go(func() { r.startUntilLate(bs[5], &starts, &over, &ended) })
+	wg.Go(func() { r.giveVanBack(bs[0], &starts, &over, &ended) })
 	wg.Go(func() { r.cancel(bs[5]) })
 	var worker sync.WaitGroup
 	worker.Go(func() {

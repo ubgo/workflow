@@ -236,7 +236,7 @@ func TestARefundByAChildInARace(t *testing.T) {
 			bank.calls[fmt.Sprintf("o%d", n)] = &orderBells{}
 		}
 		closed := workflow.NewSignal[string]("closed")
-		payBackNow := workflow.NewSignal[string]("pay back")
+		payBackNow := workflow.NewSignal[string]("pay-back")
 		once := workflow.Retry(workflow.RetryPolicy{Attempts: 1})
 
 		parcel := workflow.Define("parcel", func(ctx workflow.Ctx, in string) (string, error) {
@@ -272,7 +272,7 @@ func TestARefundByAChildInARace(t *testing.T) {
 			if _, err := workflow.Spawn(ctx, "packers", packer, []string{in, "open/" + in}, workflow.Detach()); err != nil {
 				return "", err
 			}
-			if _, err := workflow.Wait(ctx, "until told", payBackNow); err != nil {
+			if _, err := workflow.Wait(ctx, "told", payBackNow); err != nil {
 				return "", err
 			}
 			if _, err := workflow.Call(workflow.Compensating(ctx, paid), "refund", back, in); err != nil {
