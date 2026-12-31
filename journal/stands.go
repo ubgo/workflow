@@ -222,6 +222,8 @@ type Standing struct {
 // and what it could not give back itself. The caller may have given that back, so the
 // Word is UndoneUnknown there, and for all that the runs below it left. For a run that
 // ended done such a compensation says nothing of either, since its caller was not told.
+// But where the call had failed for the caller all the same, since its Timeout passed, the
+// caller heard of a failure, and the Word is UndoneUnknown too.
 //
 // A compensating call, and what is below it, is judged with the effect it undid:
 // it is never yielded.
