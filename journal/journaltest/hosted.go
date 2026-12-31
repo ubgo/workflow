@@ -42,8 +42,9 @@ type Work struct {
 	Clock *clock.Fake         // the only time there is
 	Run   workflow.RunID      // the run to start, or to go on with
 	Flow  workflow.Definition // the flow the worker registers
-	// Start makes the run on the host the workers belong to. It is called only for
-	// a run that is not there yet.
+	// Start starts the run on the host the workers belong to. Called for a run that
+	// is there, with its key, it answers ErrExists, or ErrKeyConflict when the case
+	// changed the input.
 	Start func(ctx context.Context, h workflow.Host, opts ...workflow.StartOption) error
 	Still bool // time stands still: a run that sleeps parks
 	// Waits, when set, is called each time only time can move the run on, with

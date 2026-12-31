@@ -23,8 +23,6 @@ type docs struct {
 var docsOpen = map[string]docs{
 	"admin":                        {noExample: true, unsaid: 173, history: 6},
 	"cli":                          {noExample: true, unsaid: 4},
-	"cron":                         {unsaid: 2},
-	"cron/tzdata":                  {noFile: true, noExample: true},
 	"examples/internal/hosts":      {history: 3},
 	"examples/reference":           {history: 5},
 	"lib/guard":                    {noFile: true, noExample: true},
