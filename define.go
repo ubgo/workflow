@@ -139,6 +139,11 @@ func Define[In, Out any](name string, fn func(ctx Ctx, in In) (Out, error), opts
 // from inside its own body. It starts and addresses runs, and works in Call
 // and Spawn; a worker refuses to register it. A run started through a Ref is
 // pinned to the flow's current version, unless the Ref names one with Version.
+//
+// A Ref that names no version needs a worker that has served the flow once on
+// this storage; before that its Start returns ErrUnsupported. The limits, the
+// queue and the retries are those of the flow's own code: do not repeat them on
+// the Ref.
 func Ref[In, Out any](name string, opts ...DefineOption) Flow[In, Out] {
 	d := &definition[In, Out]{flowSettings: flowSettings{name: name}}
 	for _, o := range opts {
@@ -402,6 +407,11 @@ func SkipWhenFull() LimitOption { return limitFunc(func(s *limitSettings) { s.sk
 // by every flow that computes the same string; a fixed one is a function that
 // returns a constant. A flow that Calls itself under its own limit needs
 // ReleaseWhileWaiting, or the child waits for its parent's slot for ever.
+//
+// A run that ended, failed or stopped as changed gives its slot back: the next
+// one goes on, also when the failed run is resumed later, which then waits its
+// turn. A start through a Ref obeys the limit too: the worker that takes the run
+// reads it from the flow's code.
 func (fl Flow[In, Out]) LimitBy(max int, key func(In) string, opts ...LimitOption) Flow[In, Out] {
 	l := limit[In]{max: max, key: key}
 	for _, o := range opts {

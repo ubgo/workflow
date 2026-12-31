@@ -133,6 +133,40 @@ func TestEarlySignalIsKept(t *testing.T) {
 	}
 }
 
+// The warehouse ships on Sunday evening, twelve hours too late, and no worker
+// ran until Monday. The money is not paid back.
+func TestALateParcelIsNotRefunded(t *testing.T) {
+	friday := time.Date(2026, 3, 6, 9, 0, 0, 0, time.UTC)
+	for name, c := range map[string]struct {
+		at   time.Time
+		want string
+	}{
+		"in time":           {friday.Add(24 * time.Hour), "shipped as parcel-7"},
+		"after the timeout": {friday.Add(60 * time.Hour), "shipped as parcel-7"},
+		"never":             {time.Time{}, "not shipped, paid back"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			deliver := Deliver(provider{"card.charge"}, provider{"card.refund"})
+			store := filestore.Dir(t.TempDir())
+			opts := []workflow.InlineOption{workflow.Store(store), workflow.RunIDOf("r")}
+			if _, err := workflow.RunInline(t.Context(), deliver, "order-42", append(opts, workflow.Clock(stopped{clock.NewFake(friday)}))...); !errors.Is(err, workflow.ErrWaiting) {
+				t.Fatal(err)
+			}
+			if !c.at.IsZero() {
+				kept := journal.Record{ID: "shipped", Output: []byte(`"parcel-7"`), Codec: journal.JSONCodec, At: c.at}
+				if _, err := store.Deliver(t.Context(), "r", kept); err != nil {
+					t.Fatal(err)
+				}
+			}
+			monday := clock.NewFake(friday.Add(72 * time.Hour))
+			out, err := workflow.RunInline(t.Context(), deliver, "order-42", append(opts, workflow.Clock(monday))...)
+			if err != nil || out != c.want {
+				t.Fatalf("%q, %v, want %q", out, err, c.want)
+			}
+		})
+	}
+}
+
 // With SinceReached a second answer to January never counts for February.
 func TestSinceReached(t *testing.T) {
 	store := filestore.Dir(t.TempDir())

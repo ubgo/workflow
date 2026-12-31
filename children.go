@@ -52,6 +52,8 @@ func (detachOption) spawnOpt(s *childSettings) { s.detach = true }
 // Call leaves a detached child running too: the call fails, and the child goes on
 // beside whatever the parent does next. A reset of the call that made the child, or NextKey on a
 // call above it, asks a detached child to stop all the same.
+//
+// Spawn of one input with Detach starts a job and goes on without it.
 func Detach() DetachOption { return detachOption{} }
 
 // identity is what a Call or Spawn of a flow is saved as: the flow's name and
@@ -422,6 +424,9 @@ func childResult[Out any](p *pass, e journal.ChildEnd) (ChildResult[Out], error)
 // is named by its own item, never by its place, so a list that grew or shrank
 // before a reset keeps every other item's child. Two different items need
 // different inputs: put the item's id in it.
+//
+// Children still live when the parent ends are cancelled, unless Detach is given:
+// a flow that starts a job and does not wait for it needs Detach.
 func Spawn[In, Out any](ctx Ctx, id string, child Flow[In, Out], ins []In, opts ...SpawnOption) (Group[Out], error) {
 	var set childSettings
 	for _, o := range opts {

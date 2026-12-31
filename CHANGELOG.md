@@ -96,6 +96,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - A schedule with `FireOnce` that found more than 32 ticks on time made a run for each 32. It makes one, as it says. The docs of `MisfirePolicy` say that `FireOnce` folds ticks on time too.
 - Docs: what `RunInfo.Tick` is for a run of `FireOnce` (the newest tick) and of `TriggerSchedule` (the moment of the call), and that the runs of `FireAll` go on side by side, in no order.
 - `RunInfo.WaitingFor` of a call whose policy has only `Until` says `retry 2` and no longer `retry 2 of 0`.
+- Docs: a signal that comes after the timeout of its `Wait` is kept and `Send` returns nil, but no wait reads it. `Wait`, `Send` and the page on waiting show the way: a second `Wait` with `Timeout(-1)` before you pay back. The texts of the statuses, `RunError`, `KeepKey`, `LimitBy`, `Ref`, `Start` and `Detach` say what they left out.
 - Docs: `KeptKeys` counts from the end of the run, not from its prune, as the code always did. With a `Retention` that is as long, or longer, a key goes with its run.
 - The engine asks the backend's clock again when it fails for a moment at the end of a pass, as it sends the end itself again. Before, the end of a finished job was not saved, and the job ran a second time.
 - `engine`: `Idle` waits a little before each new look while the backend is down. It asked again without a pause and filled the log. When its ctx ends and the worker was never started, the error says so.

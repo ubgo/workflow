@@ -105,7 +105,10 @@ func Key(k string) StartOption {
 
 // KeepKey keeps the key after the run ends, for the store's kept-keys window
 // (90 days by default): a webhook redelivered next week does not start a
-// second run. A send by key needs it.
+// second run: the second Start returns ErrExists with the handle of the first run,
+// also when that one ended long ago, and ErrKeyConflict when the input differs. So
+// a job that shall run again next month needs another key, with the month in it.
+// A send by key needs KeepKey.
 func KeepKey() StartOption { return setStart(func(r *StartRequest) { r.KeepKey = true }) }
 
 // At delays the start until t.
@@ -153,7 +156,13 @@ func (o QueueOption) startOpt(r *StartRequest) error {
 func (o QueueOption) childOpt(s *childSettings) { s.queue = o.name }
 func (o QueueOption) spawnOpt(s *childSettings) { s.queue = o.name }
 
-// Start starts a run on a host and returns its handle.
+// Start starts a run on a host and returns its handle. It does not wait for the
+// run: Handle.Result does. With a flow made by Define no worker needs to be there
+// yet: the run is kept, queued, until one that serves the flow comes. Only a Ref
+// that names no version needs a worker to have been there before.
+//
+// To start a job from inside a flow without waiting for it, use Spawn with one
+// input and Detach.
 //
 // Inside an action or a Run function, a start with no Key gets one made from
 // the call and the input, and kept as with KeepKey: the call run again after a
@@ -404,8 +413,11 @@ type RunID = journal.RunID
 // does not compile, and a call's status never compiles in its place.
 type RunStatus = journal.RunStatus
 
-// The statuses of a run. A failed or changed run has not ended: an operator
-// can resume it, reset it or cancel it.
+// The statuses of a run. A failed or changed run has not ended: it waits for an
+// operator, who has three ways. Reset makes a call again that failed for good, as
+// after an outage. Resume goes on with all that was saved, the failure of a call
+// too: it is for a changed run, or after a fix of the flow's own code. Cancel ends
+// the run.
 const (
 	StatusQueued    = journal.RunQueued
 	StatusRunning   = journal.RunRunning
@@ -439,6 +451,9 @@ func (r RunRef) String() string {
 // its calls, the signals it has kept and the attempts that resets ended, is
 // engine/history.Read.
 //
+// It has no text of the error a run failed with: Handle.Result returns that, at
+// once for a run that stopped.
+//
 // Tick is the planned time of the schedule tick the run stands for, also when the
 // run starts late. Of the ticks that [FireOnce] makes one run for, it is the newest.
 // A run that an operator triggered has the moment of the trigger: no planned time,
@@ -469,7 +484,9 @@ type RunError struct {
 	Ref    RunRef    // the run
 	Status RunStatus // failed, changed, cancelled, or waiting (RunInline only)
 	// Resumable is true for a failed or changed run: it has not ended, and waits
-	// for an operator to resume or reset it. A waiting run (RunInline only) has
+	// for an operator. When Call names a failed call, Reset makes that call again;
+	// Resume alone would fail the run on it once more. Resume is for a run whose
+	// code was at fault, and is fixed. A waiting run (RunInline only) has
 	// not ended either, but needs no operator: run it again.
 	Resumable bool
 	// Err is the flow's error with its codes. A cancelled run's matches

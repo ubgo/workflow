@@ -54,6 +54,75 @@ func Example() {
 	// Output: paid 1999 cents, comes on friday <nil>
 }
 
+// Card is the action of a payment provider. A flow calls it with Do.
+type Card struct{}
+
+func (Card) Name() string { return "card.charge" } // it is saved: never change it
+func (Card) Keyed() bool  { return true }          // it sends its CallKey
+
+// Run sends one request. It tells apart what a retry may change and what not.
+func (Card) Run(ctx context.Context, o Order) (string, error) {
+	key, _ := workflow.CallKey(ctx) // the same at every try of this call
+	switch answer := post(key, o); answer {
+	case 200:
+		return "ch_1", nil
+	case 402:
+		return "", workflow.Permanent(errors.New("the card is declined")) // no retry
+	default:
+		return "", fmt.Errorf("the provider answered %d", answer) // tried again
+	}
+}
+
+// post stands for the request, with key in the header Idempotency-Key.
+func post(_ string, o Order) int {
+	if o.Cents > 100_000 {
+		return 402
+	}
+	return 200
+}
+
+// An action with a key and an error that no retry changes. The flow sees
+// which of the two it was.
+func ExampleDo() {
+	pay := workflow.Define("order.pay", func(ctx workflow.Ctx, o Order) (string, error) {
+		charge, err := workflow.Do(ctx, "charge", Card{}, o)
+		if workflow.IsPermanent(err) {
+			return "ask for another card", nil
+		}
+		return charge, err
+	})
+
+	for _, cents := range []int{1999, 250_000} {
+		result, err := workflow.RunInline(context.Background(), pay, Order{ID: "order-42", Cents: cents})
+		fmt.Println(result, err)
+	}
+	// Output:
+	// ch_1 <nil>
+	// ask for another card <nil>
+}
+
+// A flow starts a job and goes on without it: Spawn of one input, with Detach.
+// The job is a run of its own and may end long after the flow. RunInline has no
+// worker beside it, so here the job is done first.
+func ExampleDetach() {
+	mail := workflow.Define("mail.receipt", func(_ workflow.Ctx, order string) (string, error) {
+		fmt.Println("a receipt for", order)
+		return "", nil
+	})
+	sell := workflow.Define("order.sell", func(ctx workflow.Ctx, order string) (string, error) {
+		if _, err := workflow.Spawn(ctx, "receipt", mail, []string{order}, workflow.Detach()); err != nil {
+			return "", err
+		}
+		return order + " is sold", nil
+	})
+
+	result, err := workflow.RunInline(context.Background(), sell, "order-42")
+	fmt.Println(result, err)
+	// Output:
+	// a receipt for order-42
+	// order-42 is sold <nil>
+}
+
 // A flow stops until a person decides. On an engine the answer comes from Send,
 // days later if need be; here the option Answers gives it.
 func ExampleWait() {

@@ -37,6 +37,10 @@ type Held struct {
 // gives it back. It holds no worker while it waits. Start it with a kept key,
 // so the web app can answer by the report's id.
 //
+// A yes after the 72 hours does not count, and nothing is lost by that. A flow
+// that waits for something that happened, such as a parcel that left, looks once
+// more before it gives money back: see order.deliver in examples/waiting.
+//
 // It is the approval that waits for days: the money is held through all
 // of it. The release names the hold it gives back, as in PlaceOrder: a reset can
 // then never keep a hold that is gone and pay it out.

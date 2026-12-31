@@ -1,5 +1,5 @@
-// Command waiting shows the four ways a run waits: for a person, for the first
-// of several things, for time, and for months. It is the code of
+// Command waiting shows how a run waits: for a person, for the first of several
+// things, for a signal that may come too late, for time, and for months. It is the code of
 // docs/concepts/waiting.md.
 package main
 
@@ -172,6 +172,58 @@ var Figures = workflow.NewSignal[int]("figures")
 
 // snippet:end
 
+// snippet:last-look
+// Shipped comes from the warehouse, with the number of the parcel.
+var Shipped = workflow.NewSignal[string]("shipped")
+
+// Deliver charges, gives the warehouse two days, and pays the money back when
+// nothing was shipped.
+func Deliver(charge, refund workflow.Action[string, string]) workflow.Flow[string, string] {
+	return workflow.Define("order.deliver", func(ctx workflow.Ctx, order string) (string, error) {
+		payment, err := workflow.Do(ctx, "charge", charge, order)
+		if err != nil {
+			return "", err
+		}
+		charged, _ := workflow.LastCall(ctx)
+
+		parcel, err := workflow.Wait(ctx, "shipped", Shipped, workflow.Timeout(48*time.Hour))
+		if errors.Is(err, workflow.ErrTimeout) { // it may have come after the deadline: look once more
+			parcel, err = workflow.Wait(ctx, "last-look", Shipped, workflow.Timeout(-1))
+		}
+		switch {
+		case errors.Is(err, workflow.ErrTimeout):
+			_, err = workflow.Do(workflow.Compensating(ctx, charged), "refund", refund, payment)
+			return "not shipped, paid back", err
+		case err != nil:
+			return "", err
+		}
+		return "shipped as " + parcel, nil
+	}, workflow.Accepts(Shipped))
+}
+
+// snippet:end
+
+// provider stands for the two requests to a payment provider, which knows a
+// request by its key.
+type provider struct{ name string }
+
+func (p provider) Name() string { return p.name }
+func (provider) Keyed() bool    { return true }
+func (p provider) Run(ctx context.Context, of string) (string, error) {
+	key, _ := workflow.CallKey(ctx)
+	return p.request(key, of)
+}
+
+// request stands for the request.
+func (p provider) request(_, of string) (string, error) { return p.name + " " + of, nil }
+
+func runDeliver(ctx context.Context, w io.Writer) error {
+	friday := clock.NewFake(time.Date(2026, 3, 6, 9, 0, 0, 0, time.UTC))
+	out, err := workflow.RunInline(ctx, Deliver(provider{"card.charge"}, provider{"card.refund"}), "order-42", workflow.Clock(friday))
+	fmt.Fprintf(w, "%s: %s\n", friday.Now().Format("Mon 15:04"), out)
+	return err
+}
+
 // snippet:forgot
 // Forgot waits for a signal it does not accept.
 var Forgot = workflow.Define("expense.forgot", func(ctx workflow.Ctx, _ string) (string, error) {
@@ -335,6 +387,9 @@ func run(ctx context.Context, w io.Writer) error {
 		return err
 	}
 	if err := runSelect(ctx, w); err != nil {
+		return err
+	}
+	if err := runDeliver(ctx, w); err != nil {
 		return err
 	}
 	if err := errors.Join(runSleep(ctx, w), runUntil(ctx, w)); err != nil {

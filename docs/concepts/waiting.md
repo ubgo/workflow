@@ -204,6 +204,50 @@ var Report = workflow.Define("figures.quarter", func(ctx workflow.Ctx, months []
 var Figures = workflow.NewSignal[int]("figures")
 ```
 
+### Before you pay back
+
+An answer that comes after the deadline is kept too, but the wait that ended never reads it. For Bob's yes that is fine: too late is too late. For something that **happened** it is not. An order waits two days for the warehouse. The parcel leaves on the third day, and the flow must not pay the money back as if it were still there. So look once more, right before the refund:
+
+<!-- snippet: examples/waiting/main.go#last-look -->
+```go
+// Shipped comes from the warehouse, with the number of the parcel.
+var Shipped = workflow.NewSignal[string]("shipped")
+
+// Deliver charges, gives the warehouse two days, and pays the money back when
+// nothing was shipped.
+func Deliver(charge, refund workflow.Action[string, string]) workflow.Flow[string, string] {
+	return workflow.Define("order.deliver", func(ctx workflow.Ctx, order string) (string, error) {
+		payment, err := workflow.Do(ctx, "charge", charge, order)
+		if err != nil {
+			return "", err
+		}
+		charged, _ := workflow.LastCall(ctx)
+
+		parcel, err := workflow.Wait(ctx, "shipped", Shipped, workflow.Timeout(48*time.Hour))
+		if errors.Is(err, workflow.ErrTimeout) { // it may have come after the deadline: look once more
+			parcel, err = workflow.Wait(ctx, "last-look", Shipped, workflow.Timeout(-1))
+		}
+		switch {
+		case errors.Is(err, workflow.ErrTimeout):
+			_, err = workflow.Do(workflow.Compensating(ctx, charged), "refund", refund, payment)
+			return "not shipped, paid back", err
+		case err != nil:
+			return "", err
+		}
+		return "shipped as " + parcel, nil
+	}, workflow.Accepts(Shipped))
+}
+```
+
+The second wait has a time limit below zero. It takes a signal that is there already, and otherwise ends at once with `ErrTimeout`.
+
+<!-- snippet: examples/waiting/output.txt#last-look -->
+```text
+Sun 09:00: not shipped, paid back
+```
+
+A signal that comes while the refund itself runs is still too late, and the warehouse is not told: `Send` returns nil when a signal is **kept**, not when it is read. If that must never happen, let the warehouse decide. Ask it in a call to stop the parcel, and pay back only when it says that it did. Or let it ask first with [`update.Ask`](https://pkg.go.dev/github.com/ubgo/workflow/update#Ask), which brings back an answer of the flow, and ship only on a yes.
+
 ## How an answer reaches a run
 
 With `RunInline` it is the `Answers` function, as above. When runs live on a server, your web handler calls [`Send`](https://pkg.go.dev/github.com/ubgo/workflow#Send) with the run, the signal and the value. The host keeps the signal, wakes the run, and a worker goes on with it. A [`DeliveryID`](https://pkg.go.dev/github.com/ubgo/workflow#DeliveryID), such as the id of a webhook, makes a second delivery of the same message count once. The run remembers the id as long as [its history](#runs-that-live-for-months) of the time the signal was taken. [Workers and storage](../start/workers.md) shows such a host. The flow does not change.
@@ -364,6 +408,7 @@ With [`Retention`](../start/production.md#retention) the history of a generation
 - **A `defer` that tells somebody.** It runs at each stop. Put the message in a call at the end of the function.
 - **A lock held over a wait.** Unlock with `defer`, or the next pass finds it locked.
 - **One signal name for two questions.** A second answer to the first question is taken by the second one. Use two names, or `SinceReached`.
+- **A refund right after `ErrTimeout`.** The signal may have come a little late. [Look once more](#before-you-pay-back) first.
 - **Waiting in a `Go` branch.** It is refused. Work that waits beside other work is a [child run](children.md).
 - **A year of work in one generation.** Use `ContinueAsNew` after a number of rounds you choose, and call it at the end of a round, after every call of that round.
 

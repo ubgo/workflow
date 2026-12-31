@@ -15,6 +15,9 @@ Sun 09:00: nobody answered in time
 ship order-42, receipt r-1
 drop order-42: not paid in three days
 # snippet:end
+# snippet:last-look
+Sun 09:00: not shipped, paid back
+# snippet:end
 # snippet:sleep
 2026-03-09: how is it going, maria?
 # snippet:end

@@ -63,6 +63,12 @@ func SinceReached() WaitOption { return sinceReached{} }
 // signal kept at or after the deadline never decides the wait, however late
 // the pass runs. The flow lists the signal in Accepts. What the wait took, or
 // that it timed out, is saved: every later pass gets the same answer.
+//
+// A signal that comes after the deadline is kept, but this wait never reads it.
+// Before you undo something because nobody answered, look once more, with a second
+// Wait of the same signal and Timeout(-1): it takes a signal that is there and
+// otherwise returns ErrTimeout at once. ErrTimeout of the first wait says only that
+// nothing came in time.
 func Wait[T any](ctx Ctx, id string, s Signal[T], opts ...WaitOption) (T, error) {
 	var zero T
 	var set waitSettings
@@ -370,8 +376,15 @@ func delivery[T any](s Signal[T], v T, opts []SendOption) (Delivery, error) {
 }
 
 // Send delivers a signal to one run, from outside a flow: a handler, a CLI,
-// an action. A signal that arrives before the flow waits for it is kept. A
-// run that ended refuses it with ErrRunEnded. To address a run by key, start
+// an action. A signal that arrives before the flow waits for it is kept.
+//
+// Nil means that the signal is kept, not that the flow read it. A flow whose wait
+// timed out already may never read it (Wait says how it looks once more). A sender
+// that has to know what the flow did asks with update.Ask, which returns the
+// flow's reply.
+//
+// A run that ended refuses the signal with ErrRunEnded, unless it has one with the
+// same DeliveryID already. To address a run by key, start
 // it with KeepKey: without it the send is refused with ErrMisuse, since a key
 // that is freed may already name a later run. Keep it at every start of the
 // flow: a start that does not, or a later one that does, still leaves the key to
