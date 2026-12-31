@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"os"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -43,7 +42,7 @@ type Engine struct {
 // module sqlstore. It starts nothing: no goroutine runs before Worker.Start. A
 // nil option is skipped.
 func New(be backend.Backend, opts ...Option) *Engine {
-	o := options{clock: clock.Real{}, codec: hostkit.JSON, log: slog.New(slog.NewJSONHandler(os.Stderr, nil))}
+	o := options{clock: clock.Real{}, codec: hostkit.JSON, log: slog.Default()}
 	for _, op := range opts {
 		if op != nil {
 			op.engineOpt(&o)

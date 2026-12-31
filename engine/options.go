@@ -153,7 +153,7 @@ func History(records int, bytes int64) Option {
 
 // Logger sets where the engine writes its own log lines: failed claims and
 // renewals, runs that no worker can run, panics in hooks. Without it they go to
-// stderr as JSON. nil discards them.
+// [slog.Default], as New finds it. nil discards them.
 func Logger(l *slog.Logger) Option {
 	return optionFunc(func(o *options) {
 		if l == nil {

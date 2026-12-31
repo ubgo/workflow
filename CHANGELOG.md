@@ -48,6 +48,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `admin`: a queue counts a run that is to start later in `Queue.Delayed`, no longer in `Queued`, and `OldestDue` is that of a run that is due. The queues page and `workflow queues` have a column for it.
 - `engine`: `PauseSchedule(ctx, flow, name)` pauses a schedule and `ResumeSchedule(ctx, flow, name)`, which is new, lets it go on. Before, `PauseSchedule` with `false` meant resume. In a backend of your own, `Scheduler.PauseSchedule` is now `SetSchedulePaused`.
 - `engine`: `Log(w)` is gone. `Logger(slog.New(slog.NewJSONHandler(w, nil)))` does the same.
+- `engine`: without `Logger` the log lines go to `slog.Default`, as those of the stores do. They went to stderr as JSON; `Logger(slog.New(slog.NewJSONHandler(os.Stderr, nil)))` keeps that.
 - `engine/backend`: `NodeInfo.Flows` is gone. `NodeInfo.Versions(flow)` gives the versions, and `Bodies` says more of each. A `Heartbeat` reads `Bodies` alone.
 - `engine`, `memory`: a nil option is passed over, as in `engine/history` and `engine/versions`. `memory.Option` is an interface now; the options are made as before.
 - The log line about unserved runs counts the runs that the metric `workflow.runs.unserved` counts: failed and changed runs are left out.
