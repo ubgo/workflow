@@ -76,7 +76,9 @@ func (v View) Stands() []Stand {
 	v = v.withUndone()
 	var out []Stand
 	no := declinedKeys{}
-	later := map[string]bool{} // the effects (effectKey) of what newer stretches did, or may have: a no settles nothing that was done. True: asked for under the key
+	// The effects (effectKey) of what newer stretches did, or may have: a no settles nothing
+	// that was done. True: asked for under the key.
+	later := map[string]bool{}
 	bodies := reachedBodies{}
 	all := v.stretches()
 	for i, s := range all {

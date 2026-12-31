@@ -98,7 +98,7 @@ func oldgensAttempts(t *testing.T, h Harness) {
 	if len(past) != 2 {
 		t.Fatalf("the history has %d stretches, want one line for each attempt", len(past))
 	}
-	f.wantLine(past[0], 1, 1, journal.PrunedStretch{Stood: true}) // nobody knows whether a#0 happened
+	f.wantLine(past[0], 1, 1, journal.PrunedStretch{Stood: true, Doubt: true}) // nobody knows whether a#0 happened
 	f.wantLine(past[1], 1, 2, journal.PrunedStretch{})
 }
 
@@ -211,7 +211,7 @@ func oldgensBelow(t *testing.T, h Harness) {
 	if len(past) != 2 {
 		t.Fatalf("the history is %+v, want two lines: the child's late end went with its generation", past)
 	}
-	f.wantLine(past[0], 1, 1, journal.PrunedStretch{Stood: true, Children: 1})
+	f.wantLine(past[0], 1, 1, journal.PrunedStretch{Stood: true, Children: 1, Doubt: true}) // its call never got the child's end
 }
 
 // oldgensLetGo: the children that only a pruned generation names are let go in

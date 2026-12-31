@@ -217,7 +217,8 @@ func keysOfALongRun(t *testing.T, h Harness) {
 	if r := f.get(old.Ref().ID); r.KeyHash != "hmac-sha256/h1" {
 		t.Errorf("in generation 3 the run has the key hash %q, want that of h1", r.KeyHash)
 	}
-	if again, err := car.Start(f.ctx, eng, 0, workflow.Key("before")); !errors.Is(err, workflow.ErrExists) || errors.Is(err, workflow.ErrKeyConflict) || again.Ref().ID != old.Ref().ID {
+	again, err := car.Start(f.ctx, eng, 0, workflow.Key("before"))
+	if same := errors.Is(err, workflow.ErrExists) && !errors.Is(err, workflow.ErrKeyConflict); !same || again.Ref().ID != old.Ref().ID {
 		t.Errorf("the same start without the old key gives run %s and %v, want run %s and ErrExists", again.Ref().ID, err, old.Ref().ID)
 	}
 	send(eng, "take the kept one", old.Ref())

@@ -399,6 +399,7 @@ func savedTimes(t *testing.T, h Harness) {
 			journal.Record{Key: "pay#0", ID: "pay", Kind: journal.KindCall, Action: "child", Request: "kid", Child: "kid", Status: journal.StatusFailed, Attempt: r.Attempt},
 			journal.Record{Key: "refund#0", ID: "refund", Kind: journal.KindDo, Action: "refund", Keyed: true, Definite: true, Status: journal.StatusDone, Attempt: r.Attempt,
 				Request: r.Instance + "/refund~h1#0", Compensates: "pay#0"}))
+		f.wait(5 * time.Millisecond) // what comes now is later than the refund
 		if !order.charged {
 			charge()
 		}
