@@ -67,7 +67,7 @@ func (x *sqlTx) lockTrees(roots ...journal.RunID) (bool, error) {
 	for i, id := range roots {
 		top[i], seen[string(id)] = string(id), true
 	}
-	x.trees = append(x.trees, roots...)
+	x.locks.trees = append(x.locks.trees, roots...)
 	levels := map[int][]string{0: top}
 	walked := map[int][]string{0: top} // the runs whose children the walk read
 	deepest := 0
@@ -268,7 +268,7 @@ func (x *sqlTx) lockRuns(ids []journal.RunID) error {
 	}
 	names := make([]string, len(ids))
 	for i, id := range ids {
-		names[i], x.locked[id] = string(id), true
+		names[i], x.locks.locked[id] = string(id), true
 	}
 	return x.lockIDs("SELECT id FROM {runs} WHERE id IN (%s) ORDER BY id"+x.s.forUpdate(), names)
 }

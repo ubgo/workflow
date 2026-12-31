@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"reflect"
 	"strconv"
 	"strings"
 
@@ -14,62 +13,62 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// rowMeta is what a transaction knows of a run row beyond the state: the
-// columns the backend keeps beside it, as read, changed by the backend's
-// statements before the save writes them back.
-type rowMeta struct {
-	created  bool
-	peeked   bool // read without a lock (sqlTx.peeks)
-	keepKey  bool
-	library  bool
-	queue    string
-	priority int64
-	paused   bool
-	blocked  string // the limit key hash the run waits for; "" none
-	// wasBlocked is blocked as last read or written: a write that is not a
-	// claim of a run that waited for a key lets the next waiters be woken
-	// (wakeBlocked), since this one may have been among those made
-	// claimable and leaves them now. taken marks the claim's own write.
-	wasBlocked string
-	taken      bool
+// runCols are the columns of a run's row that the state does not hold. They
+// can be compared with ==.
+type runCols struct {
+	keepKey    bool
+	library    bool
+	queue      string
+	priority   int64
+	paused     bool
+	blocked    string // the hash of the limit key the run waits for; "" none
 	woken      string // the key the run was woken for, until the wake is passed on; "" none
 	recheck    int64  // when a blocked run is claimable anyway (Admission.RecheckAt); 0 none
 	outside    int64  // the HeldOutside count of blocked at the refusal
-	claimAt    int64  // the claim_at column as read; 0 none
 	leaseUntil int64
-	deadAt     int64 // the dead_at column (deadAt); 0 none
+	deadAt     int64 // see deadAt; 0 none
 	holder     string
-	holds      int64 // limit slots held
-	named      bool  // the run named a limit key once (the named column)
-	stale      bool  // and its version or its generation is another since (namedStale)
-	pin        int   // the state's, as last read or written, for stale
-	generation int
-	source     string
-	letGo      bool   // the let_go column (journal.RunState.LetGo)
-	madeBy     string // the run whose call or body made this one; "" none
+	holds      int64  // limit slots held
+	named      bool   // the run named a limit key once
+	stale      bool   // and its version or its generation is another since (namedStale)
+	source     string // the schedule that started it; "" none
 	tick       int64
-	ended      bool             // the run had stopped (ended, failed, changed) when its row was read
-	recs       map[int64][]byte // the record rows as read, by rev
-	read       *rowRead         // the row as read, while nothing was written since
-	written    []any            // the columns this transaction last wrote, in runRow's order
+	letGo      bool   // see journal.RunState.LetGo
+	madeBy     string // the run whose call or body made this one; "" none
 }
 
-// rowRead is what a run's row held when it was read, so a run a transaction
-// only looked at is not written back.
+// rowRead is a run's row as it was read, so that a run which a transaction only
+// looked at is not written back.
 type rowRead struct {
 	blob []byte
-	meta rowMeta
+	cols runCols
+}
+
+// rowMeta is what a transaction knows of a run beside its state: the columns as
+// they will be written, the row as it was read, and what this transaction did
+// with it.
+type rowMeta struct {
+	runCols
+
+	read    *rowRead         // nil once something was written, and for a run made here
+	recs    map[int64][]byte // the record rows as read, by rev
+	claimAt int64            // the claim_at column as read; 0 none
+
+	// As last read or written.
+	ended      bool   // the run had stopped (ended, failed, changed)
+	wasBlocked string // blocked: a run that leaves a key's line lets the next one be woken (writeRow)
+	pin        int    // with generation, tells whether the named keys are stale
+	generation int
+
+	created bool  // made by this transaction, not inserted yet
+	peeked  bool  // read without a lock (lockSet)
+	taken   bool  // leased by a claim, whose admission passes the wake on
+	written []any // the columns this transaction last wrote, in runRow's order
 }
 
 // untouched reports whether the run would be written as it was read.
 func (m *rowMeta) untouched(blob []byte) bool {
-	if m.created || m.read == nil || !bytes.Equal(blob, m.read.blob) {
-		return false
-	}
-	now := *m
-	now.read, now.recs, now.written = nil, nil, nil
-	now.pin, now.generation = m.read.meta.pin, m.read.meta.generation // in the blob
-	return reflect.DeepEqual(now, m.read.meta)
+	return !m.created && !m.taken && m.read != nil && m.runCols == m.read.cols && bytes.Equal(blob, m.read.blob)
 }
 
 // The values of the named column beside 0 (tables.go).

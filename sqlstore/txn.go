@@ -19,21 +19,10 @@ type sqlTx struct {
 	runs  map[journal.RunID]*journal.RunState
 	rows  map[journal.RunID]*rowMeta
 	order []journal.RunID
-	// peeks: a run found below one this transaction read is read without a lock
-	// when it was not locked ahead (locked), since a lock taken down the tree is
-	// out of order (design 6.5). So is one above top, the parent the write goes up
-	// to: it is only asked about, and may be busy. A write that changes such a run is run again,
-	// with it locked first (relockError). Only for a write that can be.
-	peeks  bool
-	below  map[journal.RunID]bool // the runs to read so: children of the ones it read, ended generations' too, and runs above top
-	top    map[journal.RunID]bool
-	locked map[journal.RunID]bool
-	relock []journal.RunID  // the ones read without a lock that it changed
-	trees  []journal.RunID  // the ones it locked with their live subtree
-	held   []journal.RunID  // the ones it locked as it read them
-	wake   map[string]bool  // limit keys whose free slots or waiters this write changed; true: one may be offered too many (offer)
-	given  map[string]int64 // slots this write gave back whose key does not count them yet (takeCount)
-	due    bool             // the write made a run claimable now, or ended one: notify at commit
+	locks lockSet          // which run rows it locked, and which it read without a lock
+	wake  map[string]bool  // limit keys whose free slots or waiters this write changed; true: one may be offered too many (offer)
+	given map[string]int64 // slots this write gave back whose key does not count them yet (takeCount)
+	due   bool             // the write made a run claimable now, or ended one: notify at commit
 	// readOnly: a read (Snapshot, Input, View) in a transaction of its own
 	// that locks nothing, writes nothing and is rolled back.
 	readOnly bool
@@ -55,7 +44,7 @@ type sqlTx struct {
 
 func newTx(ctx context.Context, s *Store, tx *sql.Tx) *sqlTx {
 	return &sqlTx{ctx: ctx, s: s, tx: tx, runs: map[journal.RunID]*journal.RunState{}, rows: map[journal.RunID]*rowMeta{}, wake: map[string]bool{}, given: map[string]int64{},
-		below: map[journal.RunID]bool{}, top: map[journal.RunID]bool{}, locked: map[journal.RunID]bool{}}
+		locks: newLockSet()}
 }
 
 // table is the journal.Table of a Store: each Update one transaction that
@@ -156,8 +145,8 @@ func (s *Store) again(ctx context.Context, l lane, may func(error) bool, fn func
 		})
 		var re *relockError
 		if errors.As(err, &re) {
-			trees = append(append(trees, re.ids...), try.trees...)
-			alone = append(append(alone, re.moved...), try.held...)
+			trees = append(append(trees, re.ids...), try.locks.trees...)
+			alone = append(append(alone, re.moved...), try.locks.held...)
 		}
 		return err
 	})

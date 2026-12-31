@@ -14,7 +14,7 @@ import (
 // whichever write stopped it; the runs waiting for those slots are made
 // due last, after every row of the transaction is written.
 func (x *sqlTx) save() error {
-	if err := x.saveFrom(0); err != nil || len(x.relock) > 0 {
+	if err := x.saveFrom(0); err != nil || len(x.locks.relock) > 0 {
 		return err // asOne says which runs come first
 	}
 	return x.wakeBlocked()
@@ -35,7 +35,7 @@ func (x *sqlTx) saveFrom(i int) error {
 				return err
 			}
 			if !same {
-				x.relock = append(x.relock, id)
+				x.locks.relock = append(x.locks.relock, id)
 			}
 			continue
 		}

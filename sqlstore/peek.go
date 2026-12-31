@@ -43,23 +43,8 @@ func (x *sqlTx) peek(id journal.RunID) ([]byte, *rowMeta, map[int64]*journal.Sto
 	if err := rows.Err(); err != nil || blob == nil {
 		return nil, nil, nil, err
 	}
-	m.read = &rowRead{blob: blob, meta: *m}
+	m.read = &rowRead{blob: blob, cols: m.runCols}
 	return blob, m, recs, nil
-}
-
-// peekDown lets the transaction read runs down the tree without a lock, and with
-// upTo the ones above the run's parent.
-func (x *sqlTx) peekDown() {
-	if x.s.pg() && !x.readOnly {
-		x.peeks = true
-	}
-}
-
-// upTo says that the write changes nothing above the parent p names.
-func (x *sqlTx) upTo(p *journal.Parent) {
-	if p != nil {
-		x.top[p.Run] = true
-	}
 }
 
 // asOne is a write's answer err, unless the runs it read without a lock must be
@@ -68,8 +53,8 @@ func (x *sqlTx) upTo(p *journal.Parent) {
 // still as they were read, in one statement at the end. That holds for a refusal
 // too: it may rest on a mix no moment had.
 func (x *sqlTx) asOne(err error) error {
-	if len(x.relock) > 0 {
-		return &relockError{ids: x.relock}
+	if len(x.locks.relock) > 0 {
+		return &relockError{ids: x.locks.relock}
 	}
 	var ids []string
 	for _, id := range x.order {

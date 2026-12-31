@@ -200,7 +200,7 @@ func (b *Backend) byKey(x *sqlTx, nr backend.NewRun) (backend.Created, bool, err
 		}
 		return backend.Created{ID: rid, Existing: true, Pruned: true, Status: journal.RunStatus(status)}, true, nil
 	}
-	x.locked[rid] = true
+	x.locks.locked[rid] = true
 	st, err := x.Run(rid)
 	if err != nil {
 		return backend.Created{}, false, err

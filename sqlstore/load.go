@@ -20,7 +20,7 @@ func (x *sqlTx) Run(id journal.RunID) (*journal.RunState, error) {
 	}
 	var st *journal.RunState
 	var m *rowMeta
-	if x.peeks && x.below[id] && !x.locked[id] {
+	if x.locks.unlocked(id) {
 		blob, meta, recs, err := x.peek(id)
 		if err != nil || meta == nil {
 			return nil, err
@@ -34,7 +34,7 @@ func (x *sqlTx) Run(id journal.RunID) (*journal.RunState, error) {
 		if err != nil || meta == nil {
 			return nil, err
 		}
-		x.held, m = append(x.held, id), meta
+		x.locks.held, m = append(x.locks.held, id), meta
 		c := x.ahead[id].decoded()
 		if c == nil {
 			if c, err = decode(blob); err != nil {
@@ -116,7 +116,7 @@ func scanLocked(scan func(...any) error, first ...any) ([]byte, *rowMeta, error)
 	m.blocked, m.holder, m.source, m.recheck = blocked.String, holder.String, source.String, recheck.Int64
 	m.deadAt, m.letGo = dead.Int64, letGo.Int64 == 1
 	m.wasBlocked, m.woken, m.madeBy, m.claimAt = m.blocked, woken.String, madeBy.String, claim.Int64
-	m.read = &rowRead{blob: blob, meta: m}
+	m.read = &rowRead{blob: blob, cols: m.runCols}
 	return blob, &m, nil
 }
 
@@ -161,18 +161,5 @@ func (x *sqlTx) loadRecords(id journal.RunID, m *rowMeta, saved bool) (map[int64
 func (x *sqlTx) track(id journal.RunID, st *journal.RunState, m *rowMeta) {
 	x.runs[id], x.rows[id] = st, m
 	x.order = append(x.order, id)
-	if !x.peeks {
-		return
-	}
-	if st.Parent != nil && (x.top[id] || x.below[id]) {
-		x.below[st.Parent.Run] = true
-	}
-	for _, l := range st.Children {
-		x.below[l.Run] = true
-	}
-	for _, p := range st.Past {
-		for _, l := range p.Children {
-			x.below[l.Run] = true
-		}
-	}
+	x.locks.follow(id, st)
 }
