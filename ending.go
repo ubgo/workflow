@@ -136,10 +136,12 @@ func (e *ending) stoppedAt(out journal.PassResult, fault error) journal.PassResu
 	p := e.p
 	res, _ := readSafely(fault, "in the run's error", func(err error, _ bool) journal.PassResult {
 		res := out
-		f := classify(err)
-		res.End, res.NeedsKey = f.end, f.needsKey
+		res.End = classify(err).end
 		if res.End == journal.PassFailed && p.flowCall != "" {
 			res.Anchor = e.anchor(err)
+		}
+		if res.End == journal.PassLost { // asked only here: whoever waits for calls in flight needs no answer to it
+			res.NeedsKey = missingKeys(err)
 		}
 		res.Err, res.Saved = err, p.save(err)
 		return res

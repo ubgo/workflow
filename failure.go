@@ -251,9 +251,8 @@ func (e retryAfterError) Unwrap() error { return e.err }
 
 // failure is what an error that stopped a pass means for its run.
 type failure struct {
-	end      journal.PassEnd // how the pass ends
-	waits    bool            // the run is given back and its lease holds, so its calls in flight are waited for
-	needsKey []string        // the keys a host must have to take the run (missingKeys); only of a run given back
+	end   journal.PassEnd // how the pass ends
+	waits bool            // the run is given back and its lease holds, so its calls in flight are waited for
 }
 
 // classify is the one place that decides what a fault means. The first that
@@ -269,7 +268,7 @@ func classify(err error) failure {
 	case errors.As(err, &ie) && errors.Is(ie.cause, ErrCancelled):
 		return failure{end: journal.PassCancelled}
 	case errors.As(err, &ie), errors.As(err, &se), isGiveBack(err), errors.Is(err, journal.ErrLeaseLost), errors.As(err, new(hookPanic)):
-		return failure{end: journal.PassLost, waits: !errors.Is(err, journal.ErrLeaseLost), needsKey: missingKeys(err)}
+		return failure{end: journal.PassLost, waits: !errors.Is(err, journal.ErrLeaseLost)}
 	case errors.As(err, &re):
 		return failure{end: journal.PassReplayed}
 	case errors.Is(err, ErrChanged):

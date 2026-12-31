@@ -20,13 +20,13 @@ import (
 //
 // The pass's lock (pass.mu) guards every field but the two that count by
 // themselves, inflight and branches. A method that says so is called with it
-// held; every other one takes it.
+// held; every other one takes it, but for waitOrGrace, which reads no such field.
 type crew struct {
 	p        *pass
 	inflight atomic.Int32   // calls running now
 	branches sync.WaitGroup // branches started and not over
 
-	cond      *sync.Cond     // on the pass's lock; told when the last record is reached, and when the pass stops
+	cond      *sync.Cond     // on the pass's lock; told when the last record is reached, a goroutine parks, the host cancels or the pass stops
 	owners    map[int64]bool // goroutines the pass started
 	active    int            // of those, the ones that can still reach a record
 	waiters   int            // new calls waiting for records
