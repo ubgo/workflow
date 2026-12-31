@@ -200,22 +200,6 @@ func saveError(codes *ErrorCodes, err error) *journal.SavedError {
 	return s
 }
 
-// undecodedIn adds every decoder's failure inside err to us: a flow may join the
-// errors of two calls.
-func undecodedIn(err error, us []undecoded) []undecoded {
-	switch e := err.(type) {
-	case undecoded:
-		return append(us, e)
-	case interface{ Unwrap() error }:
-		return undecodedIn(e.Unwrap(), us)
-	case interface{ Unwrap() []error }:
-		for _, x := range e.Unwrap() {
-			us = undecodedIn(x, us)
-		}
-	}
-	return us
-}
-
 // unreadable is how the pass ends when saved bytes do not open or decode. A
 // codec that fails while the pass is being stopped says nothing, and one that
 // cannot work now gives the run back; anything else is a mismatch of code and
@@ -353,14 +337,6 @@ func panicText(v any) (s string) {
 	}()
 	return fmt.Sprint(v)
 }
-
-// interruption is a pass its host cancelled: the run was cancelled, its lease
-// was lost, or the host is stopping. A call that fails meanwhile failed
-// because of it, so its error is not saved.
-type interruption struct{ cause error }
-
-func (e interruption) Error() string { return "workflow: the pass was stopped: " + e.cause.Error() }
-func (e interruption) Unwrap() error { return e.cause }
 
 // interruptedOr is a codec's failure to write, unless the pass is being stopped: that
 // then says why.

@@ -6,7 +6,6 @@ import (
 	"encoding"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -82,43 +81,6 @@ func codecNamed(host Codec, name string) (Codec, error) {
 	return nil, &journal.MissingKeyError{Need: "codec:" + name}
 }
 
-// giveBack is a codec that cannot work now, or not on this host: the run is
-// given back, for later or for another host, and nothing about it is saved.
-type giveBack struct {
-	err     error
-	sealing bool // the codec was asked to write
-}
-
-func (e giveBack) Error() string { return "workflow: the codec cannot work now: " + e.err.Error() }
-func (e giveBack) Unwrap() error { return e.err }
-
-// codecFailure sorts a codec's error: a giveBack, or the error as it is, which
-// no wait and no other host mends.
-func codecFailure(err error) error {
-	var missing *journal.MissingKeyError
-	if journal.Temporary(err) || errors.As(err, &missing) {
-		return giveBack{err: err}
-	}
-	return err
-}
-
-func isGiveBack(err error) bool {
-	var g giveBack
-	return errors.As(err, &g)
-}
-
-// missingKeys is what this host lacked to read or match the run, so it waits for a
-// host that has it. A key for sealing is none of that: each host seals under its
-// own, so one without this key can go on with the run.
-func missingKeys(err error) []string {
-	var back giveBack
-	var missing *journal.MissingKeyError
-	if errors.As(err, &back) && back.sealing || !errors.As(err, &missing) {
-		return nil
-	}
-	return []string{missing.Need}
-}
-
 // sealPayload passes plain JSON through a codec.
 func sealPayload(ctx context.Context, c Codec, info CodecInfo, plain []byte) ([]byte, error) {
 	b, err := c.Marshal(ctx, info, json.RawMessage(plain))
@@ -149,14 +111,6 @@ func openPayload(ctx context.Context, host Codec, name string, info CodecInfo, b
 	}
 	return plain, nil
 }
-
-// unopened is a payload its codec refuses: bytes of another run, changed bytes,
-// or a key that is not the one it was sealed with. No change of the code is
-// behind it.
-type unopened struct{ err error }
-
-func (e unopened) Error() string { return "the payload does not open: " + e.err.Error() }
-func (e unopened) Unwrap() error { return e.err }
 
 // The hash schemes of keys and fingerprints: plain, or keyed by the host's
 // codec, followed by the id of the hash key.

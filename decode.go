@@ -5,12 +5,10 @@ import (
 	"cmp"
 	"encoding"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"unicode"
@@ -515,10 +513,6 @@ func valuesOf(m map[string]json.RawMessage, fields []jsonField) (found [][]json.
 	return found, shared
 }
 
-type requiredError struct{ path string }
-
-func (e requiredError) Error() string { return "required field " + e.path + " is missing" }
-
 // fieldNames are the names a struct type gives its object; none for another
 // type, or one that encodes itself. They come from the type, so a message may
 // show them.
@@ -538,38 +532,6 @@ func fieldNames(t reflect.Type) map[string]bool {
 	return out
 }
 
-// undecoded is a decoder's failure inside an error that will be saved. Its text
-// may quote the value, and its cause says nothing about the call, so it is not
-// unwrapped.
-type undecoded struct{ err error }
-
-func (e undecoded) Error() string { return e.err.Error() }
-
-// withoutValue is what a saved error says of the failure: the types, never the
-// value.
-func (e undecoded) withoutValue() string {
-	var mismatch *json.UnmarshalTypeError
-	var syntax *json.SyntaxError
-	var missing requiredError
-	switch {
-	case errors.As(e.err, &unopened{}):
-		return "the payload does not open: it is another run's, or it was changed"
-	case errors.As(e.err, &mismatch):
-		kind, _, _ := strings.Cut(mismatch.Value, " ") // "number 300": the rest is the value
-		in := ""
-		if mismatch.Struct != "" { // the type's name; the path to the field may hold a map's key
-			in = " in " + mismatch.Struct
-		}
-		return fmt.Sprintf("a JSON %s does not fit %s%s", kind, mismatch.Type, in)
-	case errors.As(e.err, &syntax):
-		return "it is not JSON"
-	case errors.As(e.err, &missing):
-		path, _, _ := strings.Cut(missing.path, "[") // what follows may be a map's key
-		return "a required field is missing at " + strconv.Quote(path)
-	}
-	return "it does not fit the type"
-}
-
 // decodeError names what could not be read, who wrote it and who read it.
 func decodeError(what, writer, reader string, err error) error {
 	if writer == "" {
@@ -577,21 +539,6 @@ func decodeError(what, writer, reader string, err error) error {
 	}
 	return fmt.Errorf("%w: %s, written by %s, read by %s: %w", ErrDecode, what, writer, reader, undecoded{err})
 }
-
-// changedBy is ErrChanged with why, whose text says "workflow: " once: a
-// decode error inside starts with the same prefix.
-func changedBy(why error) error {
-	text := strings.Replace(why.Error(), ErrDecode.Error(), strings.TrimPrefix(ErrDecode.Error(), "workflow: "), 1)
-	return changed{text: ErrChanged.Error() + ": " + text, why: why}
-}
-
-type changed struct {
-	text string
-	why  error
-}
-
-func (e changed) Error() string   { return e.text }
-func (e changed) Unwrap() []error { return []error{ErrChanged, e.why} }
 
 // writerOf names the version and Go type that built or reads some bytes:
 // "ticket v2 (app.TicketState)".

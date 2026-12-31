@@ -389,22 +389,3 @@ func quoteOr(s, or string) string {
 	}
 	return strconv.Quote(s)
 }
-
-// storeError is the store's or the host's failure during a pass
-// (a dropped connection, a full disk). It is never the flow's: the pass ends
-// with nothing settled and no try counted, and the run comes back.
-type storeError struct{ err error }
-
-func (e storeError) Error() string {
-	return "workflow: the store failed during the pass: " + e.err.Error()
-}
-func (e storeError) Unwrap() error { return e.err }
-
-// asStoreError keeps the contract's own errors and the lost lease, and marks
-// anything else as the store's.
-func asStoreError(err error) error {
-	if isGiveBack(err) || errors.Is(err, journal.ErrLeaseLost) || errors.Is(err, ErrKeyConflict) || errors.Is(err, ErrMisuse) || errors.Is(err, ErrNotFound) {
-		return err
-	}
-	return storeError{err}
-}

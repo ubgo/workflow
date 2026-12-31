@@ -172,33 +172,6 @@ func unsealedError(err error) error {
 	return errors.New("the call ran and its result could not be sealed: " + err.Error())
 }
 
-// givesBack reports whether a pass that stopped at this fault gives its run
-// back, so it waits for its calls in flight. A lost lease does not wait.
-func givesBack(fault error) bool {
-	back, _ := readSafely(fault, "in the run's error", func(err error, _ bool) bool {
-		return faultEnd(err) == journal.PassLost && !errors.Is(err, journal.ErrLeaseLost)
-	})
-	return back
-}
-
-// faultEnd is how a pass that stopped at a fault ends.
-func faultEnd(err error) journal.PassEnd {
-	var ie interruption
-	var se storeError
-	var re *journal.ReplayEnd
-	switch {
-	case errors.As(err, &ie) && errors.Is(ie.cause, ErrCancelled):
-		return journal.PassCancelled
-	case errors.As(err, &ie), errors.As(err, &se), isGiveBack(err), errors.Is(err, journal.ErrLeaseLost), errors.As(err, new(hookPanic)):
-		return journal.PassLost // nothing is settled: the run comes back
-	case errors.As(err, &re):
-		return journal.PassReplayed
-	case errors.Is(err, ErrChanged):
-		return journal.PassChanged
-	}
-	return journal.PassFailed
-}
-
 // jobFailed applies JobRetry to a body that saved nothing that runs or waits.
 // The body's error is read only under readSafely, after the store's clock.
 func (p *pass) jobFailed(out journal.PassResult, err error) journal.PassResult {

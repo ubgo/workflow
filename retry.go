@@ -87,14 +87,6 @@ func (p RetryPolicy) delay(tries int, err error) time.Duration {
 	return max(d, 0)
 }
 
-type permanentError struct{ err error }
-
-func (e permanentError) Error() string        { return e.err.Error() }
-func (e permanentError) Unwrap() error        { return e.err }
-func (e permanentError) Is(target error) bool { return target == errPermanent }
-
-var errPermanent = errors.New("workflow: permanent")
-
 // Permanent marks a definite answer: the provider refused, and no retry will
 // change it. The call fails at once, and a reset that runs it again sends a
 // new key. Mark a declined card with it; leave a timeout unmarked.
@@ -114,50 +106,6 @@ func IsPermanent(err error) bool {
 	var p interface{ Permanent() bool }
 	return errors.As(err, &p) && p.Permanent()
 }
-
-// isDefinite reports whether a failure is the provider's own no, after which a
-// request made again needs a new key. The failure of another run, which an
-// action started and returns, is permanent when that run's was, and it says
-// nothing about what the action itself did: only a mark around it does.
-func isDefinite(err error) bool {
-	switch e := err.(type) {
-	case nil, *CallError, *RunError, unsavedError:
-		return false
-	case unsentError, permanentError:
-		var u unsavedError
-		return !errors.As(err, &u)
-	case interface{ Permanent() bool }:
-		return e.Permanent()
-	}
-	switch e := err.(type) {
-	case interface{ Unwrap() error }:
-		return isDefinite(e.Unwrap())
-	case interface{ Unwrap() []error }:
-		var u unsavedError
-		return slices.ContainsFunc(e.Unwrap(), isDefinite) && !errors.As(err, &u)
-	}
-	return false
-}
-
-// unsentError is a call that failed before anything was sent: its input could
-// not be encoded or hashed. A definite no, which its policy may still retry.
-type unsentError struct{ err error }
-
-func (e unsentError) Error() string { return "nothing was sent: " + e.err.Error() }
-func (e unsentError) Unwrap() error { return e.err }
-
-func isUnsent(err error) bool {
-	var u unsentError
-	return errors.As(err, &u)
-}
-
-// unsavedError is a result that cannot be saved: the work ran, so no retry
-// follows, and its effect may stand, so it is not a definite no either.
-type unsavedError struct{ err error }
-
-func (e unsavedError) Error() string   { return e.err.Error() }
-func (e unsavedError) Unwrap() error   { return e.err }
-func (e unsavedError) Permanent() bool { return true }
 
 // tooLateError is the failure of a call or job whose next try would start past its
 // policy's Until (design 4.6): its last error, or for a snooze that it ended
@@ -185,36 +133,12 @@ func snoozeCode(s *journal.SavedError) bool {
 	return s != nil && slices.Contains(strings.Split(s.Code, "+"), codeSnooze)
 }
 
-type snoozeError struct{ d time.Duration }
-
-func (e snoozeError) Error() string { return "workflow: snooze for " + e.d.String() }
-
-// Is gives a Snooze the built-in code snooze.
-func (e snoozeError) Is(target error) bool { return target == errSnooze }
-
 // Snooze, returned from an action, a Run function or a job's body, tries
 // again after d without counting a try. A call snoozes at most 100 times and
 // never past its policy's Until.
 func Snooze(d time.Duration) error { return snoozeError{max(d, 0)} }
 
 const maxSnoozes = 100
-
-// snoozeDelay returns the delay err asks for when it is a Snooze.
-func snoozeDelay(err error) (time.Duration, bool) {
-	var s snoozeError
-	if errors.As(err, &s) {
-		return s.d, true
-	}
-	return 0, false
-}
-
-type retryAfterError struct {
-	d   time.Duration
-	err error
-}
-
-func (e retryAfterError) Error() string { return e.err.Error() }
-func (e retryAfterError) Unwrap() error { return e.err }
 
 // RetryAfter is a failed try whose next one waits d instead of the backoff:
 // a provider's Retry-After header. It counts as a try, so without a policy
