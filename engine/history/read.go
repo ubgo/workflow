@@ -15,6 +15,9 @@ import (
 // history as a file for workflowtest.Replay. Of a run that continued as new it
 // has the current generation; All has the others.
 //
+// Its Records hold rows of the library too. To print the calls, pass over the records of
+// journal.KindSignal, and do not show an Action or a signal's name that has a "~" in it.
+//
 // It returns ErrNotFound when there is no such run, ErrMisuse for a ref with
 // neither an id nor a flow and key, and ErrUnsupported when the backend cannot
 // show histories (backend.CapView).

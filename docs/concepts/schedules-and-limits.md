@@ -229,7 +229,10 @@ Many waiting runs of one key do not hold up a run of another key. A run that fou
 
 **A key is shared by every flow that makes the same text.** That is useful when two flows call the same bank. It is a surprise when two flows both use the bare number of a customer. Put a word in front, as in `"seller:"`.
 
-The order in which waiting runs get a free place is roughly the order in which they were due. Do not build on it. If payouts must happen in a strict order, put them into one flow, one after the other.
+Waiting runs of one flow get a free place by [`Priority`](https://pkg.go.dev/github.com/ubgo/workflow#Priority), and then in the order in which they were due. This is not strict. A worker takes several runs at once, ten by default, and they ask for a place side by side. So a run of low priority can get one before an urgent run that was taken with it. There are two ways out:
+
+- **Urgent runs first:** give the flow a [`Queue`](https://pkg.go.dev/github.com/ubgo/workflow#Queue) of its own and one worker for it, with no more [`Slots`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Slots) than the limit. Then it takes only runs that have a place.
+- **A strict order**, such as payouts one after the other: put them into one flow.
 
 ## Skip instead of wait
 

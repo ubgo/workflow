@@ -448,6 +448,12 @@ func SkipWhenFull() LimitOption { return limitFunc(func(s *limitSettings) { s.sk
 // turn. A start through a Ref obeys the limit too: the worker that takes the run
 // reads it from the flow's code.
 //
+// The runs of one flow that wait for a key get a free slot by [Priority], and then in the
+// order they were due; between two flows with the same key there is no order. A worker
+// takes up to its Slots runs at once, 10 by default, and those ask for the key side by
+// side, so among them a lower priority may come first. Where that matters, give the flow
+// a [Queue] and one worker of its own, with no more Slots than max.
+//
 // It counts runs, not calls. To limit the calls to one service, put the Do in a
 // small flow of its own, give that flow the limit, and Call it. The action must
 // then obey its context: one that goes on after its Timeout is counted no more.

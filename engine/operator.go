@@ -320,7 +320,9 @@ func (e *Engine) CancelMatching(ctx context.Context, q backend.RunQuery) (int, e
 
 // Pause keeps workers from taking runs of a queue or a flow until Unpause. Use
 // it when a service those runs need is down. Runs can still be started, and
-// passes that run already finish. It holds for every process and stays after a
+// passes that run already finish. A run that waits, for a signal or a child, is not taken
+// again either until then: to hold only new work, put the place where it begins into a
+// small flow of its own, and pause that one. It holds for every process and stays after a
 // restart. Pausing twice is no error. It returns ErrMisuse for a target that
 // names both a queue and a flow or that no run can have, and ErrUnsupported when the backend cannot
 // pause (backend.CapPause).

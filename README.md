@@ -115,7 +115,7 @@ go get github.com/ubgo/workflow/sqlstore@v0.3   # only for SQLite or Postgres
 
 The first module needs Go 1.24 and imports the standard library only. `sqlstore` needs Go 1.25. It brings no driver: you give it your own `*sql.DB`. The file store needs Linux, macOS or another Unix.
 
-Then follow the [Quickstart](docs/start/quickstart.md). It needs no database.
+Then follow the [Quickstart](docs/start/quickstart.md). It needs no database. Offline, `go doc github.com/ubgo/workflow` has a list, "Which one do I need", with the function for each task.
 
 ## What you get
 

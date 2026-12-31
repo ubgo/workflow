@@ -164,7 +164,7 @@ The value is JSON, so a text needs its own quotes. With a delivery id the same m
 
 ## Pause
 
-A pause keeps the runs of a flow, or of a queue, from being taken. Runs that a worker executes at this moment go on to their next wait or end. New runs can start, and they queue.
+A pause keeps the runs of a flow, or of a queue, from being taken. Runs that a worker executes at this moment go on to their next wait or end. New runs can start, and they queue. A run that waits for a signal or a child is not taken again either, so a pause of the order flow also stops the parcels on their way. To hold only new work, put the step where it begins into a small flow of its own, and pause that one.
 
 <!-- snippet: examples/operations/output.txt#pause -->
 ```text
