@@ -350,15 +350,15 @@ func init() {
 	}
 	hostkit.GaveBack = isGiveBack
 	hostkit.WatchHooks = watchHooks
-	hostkit.Save = func(codes any, err error) *journal.SavedError {
+	hostkit.Save = func(codes journal.Codes, err error) *journal.SavedError {
 		t, _ := codes.(*ErrorCodes)
 		return saveError(t, err)
 	}
-	hostkit.Shown = func(codes any, status journal.RunStatus, s *journal.SavedError) error {
+	hostkit.Shown = func(codes journal.Codes, status journal.RunStatus, s *journal.SavedError) error {
 		t, _ := codes.(*ErrorCodes)
 		return errorFromSaved(t, status, s)
 	}
-	hostkit.Failure = func(codes any, err error) (string, string) {
+	hostkit.Failure = func(codes journal.Codes, err error) (string, string) {
 		t, _ := codes.(*ErrorCodes)
 		return callAndCode(t, err)
 	}

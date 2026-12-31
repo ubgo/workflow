@@ -1,6 +1,9 @@
 package journal
 
-import "sort"
+import (
+	"cmp"
+	"slices"
+)
 
 // ChildRef addresses a child run; its JSON is a workflow.RunRef's.
 type ChildRef struct {
@@ -47,7 +50,7 @@ type GroupEnd struct {
 // children's outputs out (CountsOnly).
 func GroupOf(ends []ChildEnd, counts bool) GroupEnd {
 	g := GroupEnd{Children: append([]ChildEnd{}, ends...)}
-	sort.Slice(g.Children, func(i, j int) bool { return g.Children[i].Index < g.Children[j].Index })
+	slices.SortFunc(g.Children, func(a, b ChildEnd) int { return cmp.Compare(a.Index, b.Index) })
 	for i, e := range g.Children {
 		switch e.Status {
 		case RunDone:

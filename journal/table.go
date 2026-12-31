@@ -2,6 +2,7 @@ package journal
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strconv"
 	"time"
@@ -279,7 +280,7 @@ func (st *RunState) declinesOf(recs []*Stored) map[string]int {
 // stretch is the history of one attempt's part of a generation as it is read.
 func (p *PastState) stretch() Stretch {
 	x := Stretch{Instance: p.Instance, Generation: p.Generation, Attempt: p.Attempt, Children: slices.Clone(p.Children), Continued: p.Offerable,
-		BodyKey: p.BodyKey, BodyEnd: p.BodyEnd, BodyKeyed: p.BodyKeyed, Called: p.Called, Declines: copyMap(p.Declines)}
+		BodyKey: p.BodyKey, BodyEnd: p.BodyEnd, BodyKeyed: p.BodyKeyed, Called: p.Called, Declines: maps.Clone(p.Declines)}
 	for _, r := range p.Records {
 		rec := r.Record
 		rec.Input = r.Input

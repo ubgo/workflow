@@ -2,12 +2,12 @@ package journal
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
 	"math/rand/v2"
 	"slices"
-	"sort"
 	"strconv"
 	"sync"
 	"time"
@@ -94,7 +94,7 @@ func (s *Store) Snapshot(ctx context.Context, run RunID) (Snapshot, error) {
 		if err != nil {
 			return err
 		}
-		out = Snapshot{Records: st.records(), Declines: copyMap(st.Declines)}
+		out = Snapshot{Records: st.records(), Declines: maps.Clone(st.Declines)}
 		return nil
 	})
 	return out, err
@@ -114,7 +114,7 @@ func (st *RunState) records() []Record {
 }
 
 func sortBySeq(recs []Record) {
-	sort.Slice(recs, func(i, j int) bool { return recs[i].Seq < recs[j].Seq })
+	slices.SortFunc(recs, func(a, b Record) int { return cmp.Compare(a.Seq, b.Seq) })
 }
 
 // Put implements Journal.
@@ -240,7 +240,7 @@ func (st *RunState) view() View {
 		Flow:          st.Flow,
 		Key:           st.Key,
 		Label:         st.Label,
-		Labels:        copyMap(st.Labels),
+		Labels:        maps.Clone(st.Labels),
 		Dry:           st.Dry,
 		Status:        st.Status,
 		Pin:           st.Pin,
@@ -274,7 +274,7 @@ func (st *RunState) view() View {
 		BodyTries:     st.BodyTries,
 		BodyDefinite:  st.BodyDefinite,
 		BodyErrs:      slices.Clone(st.BodyErrs),
-		Declines:      copyMap(st.Declines),
+		Declines:      maps.Clone(st.Declines),
 		Children:      slices.Clone(st.Children),
 		Records:       st.records(),
 		Inputs:        map[string][]byte{},
@@ -296,17 +296,6 @@ func (st *RunState) view() View {
 		v.Past = append(v.Past, p.stretch())
 	}
 	return v
-}
-
-func copyMap[V any](m map[string]V) map[string]V {
-	if m == nil {
-		return nil
-	}
-	out := make(map[string]V, len(m))
-	for k, v := range m {
-		out[k] = v
-	}
-	return out
 }
 
 // Begin implements RunLock.
@@ -448,7 +437,7 @@ func newRun(req BeginRequest) *RunState {
 		Flow:          req.Flow,
 		Key:           req.Key,
 		Label:         req.Label,
-		Labels:        copyMap(req.Labels),
+		Labels:        maps.Clone(req.Labels),
 		Dry:           req.Dry,
 		StartInput:    req.Input,
 		StartFP:       req.InputFP,
@@ -509,7 +498,7 @@ func (st *RunState) begun() Begun {
 		Status:        st.Status,
 		DueAt:         st.DueAt,
 		Count:         len(st.Calls) + len(st.Signals),
-		Declines:      copyMap(st.Declines),
+		Declines:      maps.Clone(st.Declines),
 		Instance:      st.Instance,
 		FirstInstance: st.FirstInstance,
 		Generation:    st.Generation,
@@ -523,7 +512,7 @@ func (st *RunState) begun() Begun {
 		Writer:        st.Writer,
 		OutputCodec:   st.OutputCodec,
 		Dry:           st.Dry,
-		Labels:        copyMap(st.Labels),
+		Labels:        maps.Clone(st.Labels),
 		BodyTries:     st.BodyTries,
 		BodySnoozes:   st.BodySnoozes,
 		BodyReclaims:  st.BodyReclaims,
