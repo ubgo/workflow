@@ -55,8 +55,10 @@ type payloadOpener interface {
 // acted on twice.
 //
 // A flow that calls Reply for each request it takes never took this one when its run is
-// done, was not reset, and keeps its generations (engine.Retention): the answer is then a
-// sure no. Only a later reset of the run could still take the request.
+// done, was not reset, and never went on with ContinueAsNew: the answer is then a sure no.
+// It is one after ContinueAsNew too when the run keeps its generations (engine.Retention)
+// and the host reads them, as history.Of does. Only a later reset of the run could still
+// take the request.
 var ErrNoReply = errors.New("update: the run ended without a reply")
 
 // ErrReplyFailed means that the flow answered the request with an error. The
