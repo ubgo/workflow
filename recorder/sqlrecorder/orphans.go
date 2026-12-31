@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/recorder/sqlrecorder/internal/dbconn"
 )
 
 // orphans deletes the calls of runs the store holds no row for, once none is
@@ -30,7 +31,7 @@ func (p *pruning) orphans(ctx context.Context) error {
 // orphans looked keeps every call.
 func (p *pruning) dropOrphan(ctx context.Context, run workflow.RunID, cut int64) error {
 	s, deleted := p.s, 0
-	err := s.write(ctx, "prune orphan "+string(run), func(ctx context.Context, tx *conn) error {
+	err := s.pool.Write(ctx, "prune orphan "+string(run), func(ctx context.Context, tx *dbconn.Conn) error {
 		deleted = 0
 		// a write that has not committed is waited for: one of calls alone (on
 		// Postgres here, on MySQL by the locking read), and a run's first row,
@@ -60,9 +61,9 @@ func (p *pruning) dropOrphan(ctx context.Context, run workflow.RunID, cut int64)
 
 // hasRun reports whether the run has a row, without a lock: the prune that
 // asks holds its calls, and a write that holds the row may want those.
-func (s *Store) hasRun(ctx context.Context, tx *conn, run workflow.RunID) (bool, error) {
+func (s *Store) hasRun(ctx context.Context, tx *dbconn.Conn, run workflow.RunID) (bool, error) {
 	var got string
-	err := tx.row(ctx, "SELECT id FROM "+s.table("runs")+" WHERE id = ?", string(run)).Scan(&got)
+	err := tx.Row(ctx, "SELECT id FROM "+s.table("runs")+" WHERE id = ?", string(run)).Scan(&got)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}

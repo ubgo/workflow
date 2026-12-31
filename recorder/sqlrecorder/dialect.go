@@ -3,6 +3,8 @@ package sqlrecorder
 import (
 	"strconv"
 	"strings"
+
+	"github.com/ubgo/workflow/recorder/sqlrecorder/internal/dbconn"
 )
 
 // Dialect is the SQL a database speaks. The app opens the *sql.DB with its
@@ -25,10 +27,10 @@ type Dialect struct {
 
 // The dialects this module speaks.
 var (
-	SQLite = Dialect{name: "sqlite", key: "TEXT", text: "TEXT", blob: "BLOB",
+	SQLite = Dialect{name: dbconn.SQLite, key: "TEXT", text: "TEXT", blob: "BLOB",
 		object: "SELECT 1 FROM sqlite_master WHERE name = ?",
 		column: "SELECT 1 FROM pragma_table_info(?) WHERE name = ?"}
-	Postgres = Dialect{name: "postgres", dollar: true, key: "TEXT", text: "TEXT", blob: "BYTEA", forUpdate: " FOR UPDATE",
+	Postgres = Dialect{name: dbconn.Postgres, dollar: true, key: "TEXT", text: "TEXT", blob: "BYTEA", forUpdate: " FOR UPDATE",
 		// in the schema a CREATE goes to; a name is cut as the database cuts it
 		object: "SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace " +
 			"WHERE n.nspname = current_schema() AND c.relname = CAST(CAST(? AS text) AS name)",
@@ -38,7 +40,7 @@ var (
 	// MySQL keys are VARBINARY: compared byte for byte, never by a
 	// collation that would fold case, and short enough for InnoDB's index
 	// limit with every key of the calls table together.
-	MySQL = Dialect{name: "mysql", key: "VARBINARY(512)", text: "LONGTEXT", blob: "LONGBLOB", forUpdate: " FOR UPDATE", inlineIdx: true,
+	MySQL = Dialect{name: dbconn.MySQL, key: "VARBINARY(512)", text: "LONGTEXT", blob: "LONGBLOB", forUpdate: " FOR UPDATE", inlineIdx: true,
 		// else a database of another character set refuses text it lacks
 		table: " DEFAULT CHARACTER SET utf8mb4",
 		// else MySQL reads a small table whole, and locks, or waits for, the

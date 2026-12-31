@@ -8,6 +8,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/recorder"
+	"github.com/ubgo/workflow/recorder/sqlrecorder/internal/dbconn"
 )
 
 // runs deletes the runs due for it, handing each batch to the retention's
@@ -23,7 +24,7 @@ func (p *pruning) runs(ctx context.Context) error {
 		}
 		// what the archive took is deleted though ctx ended, so it is not
 		// handed over again
-		ctx, cancel := p.s.outlive(ctx)
+		ctx, cancel := p.s.pool.Outlive(ctx)
 		defer cancel()
 		return p.each(ctx, ids, func(ctx context.Context, id workflow.RunID) error {
 			if r, ok := handed[id]; ok {
@@ -40,7 +41,7 @@ func (p *pruning) hand(ctx context.Context, ids []workflow.RunID) (map[workflow.
 	var runs []recorder.Run
 	if err := p.each(ctx, ids, func(ctx context.Context, id workflow.RunID) error {
 		var r recorder.Run
-		err := p.s.bounded(ctx, "load run "+string(id), reading, func(ctx context.Context, tx *conn) (err error) {
+		err := p.s.pool.Bounded(ctx, "load run "+string(id), dbconn.Reading, func(ctx context.Context, tx *dbconn.Conn) (err error) {
 			r, err = p.s.run(ctx, tx, id)
 			return err
 		})
@@ -70,7 +71,7 @@ func (p *pruning) hand(ctx context.Context, ids []workflow.RunID) (map[workflow.
 // did, and counts it.
 func (p *pruning) drop(ctx context.Context, id workflow.RunID, handed *recorder.Run) error {
 	s, dropped := p.s, false
-	err := s.write(ctx, "prune run "+string(id), func(ctx context.Context, tx *conn) error {
+	err := s.pool.Write(ctx, "prune run "+string(id), func(ctx context.Context, tx *dbconn.Conn) error {
 		dropped = false
 		r, err := s.lockRun(ctx, tx, id)
 		if err != nil || r == nil {
@@ -109,7 +110,7 @@ func (p *pruning) drop(ctx context.Context, id workflow.RunID, handed *recorder.
 			return err
 		}
 		dropped = true
-		return tx.of(ctx, id, s.deleteOf("labels"), "DELETE FROM "+s.table("runs")+" WHERE id = ?")
+		return tx.Of(ctx, id, s.deleteOf("labels"), "DELETE FROM "+s.table("runs")+" WHERE id = ?")
 	})
 	if err == nil && dropped {
 		p.res.Deleted++
@@ -132,7 +133,7 @@ func (p *pruning) trim(ctx context.Context, id workflow.RunID) error {
 	s, more := p.s, true
 	for more {
 		trimmed := false
-		if err := s.write(ctx, "trim run "+string(id), func(ctx context.Context, tx *conn) (err error) {
+		if err := s.pool.Write(ctx, "trim run "+string(id), func(ctx context.Context, tx *dbconn.Conn) (err error) {
 			trimmed, more, err = p.trimSome(ctx, tx, id)
 			return err
 		}); err != nil {
@@ -146,7 +147,7 @@ func (p *pruning) trim(ctx context.Context, id workflow.RunID) error {
 }
 
 // trimSome drops up to trimPart calls, and marks the run once none is left.
-func (p *pruning) trimSome(ctx context.Context, tx *conn, id workflow.RunID) (trimmed, more bool, err error) {
+func (p *pruning) trimSome(ctx context.Context, tx *dbconn.Conn, id workflow.RunID) (trimmed, more bool, err error) {
 	s := p.s
 	r, err := s.lockRun(ctx, tx, id)
 	if err != nil || r == nil {
@@ -171,7 +172,7 @@ func (p *pruning) trimSome(ctx context.Context, tx *conn, id workflow.RunID) (tr
 	if err := s.noneLeft(ctx, tx, id); err != nil {
 		return false, false, err
 	}
-	return true, false, tx.of(ctx, id, "UPDATE "+s.table("runs")+" SET trimmed = 1 WHERE id = ?")
+	return true, false, tx.Of(ctx, id, "UPDATE "+s.table("runs")+" SET trimmed = 1 WHERE id = ?")
 }
 
 // deleteOf is the SQL that deletes a run's rows of calls or labels.

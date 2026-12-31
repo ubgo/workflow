@@ -83,7 +83,7 @@ func (p *pruning) each(ctx context.Context, ids []workflow.RunID, work func(ctx 
 		if err == nil {
 			continue
 		}
-		if ctx.Err() != nil || !p.s.answers(ctx) {
+		if ctx.Err() != nil || !p.s.pool.Answers(ctx) {
 			return err
 		}
 		if len(p.kept) < maxNamed {

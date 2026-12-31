@@ -10,6 +10,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/recorder"
+	"github.com/ubgo/workflow/recorder/sqlrecorder/internal/dbconn"
 )
 
 // fitRetention names the flows of a retention as the rows do.
@@ -63,11 +64,11 @@ func (p *pruning) due(ctx context.Context, trim bool, after mark) ([]mark, error
 
 // find reads the batch a query finds.
 func (p *pruning) find(ctx context.Context, op, query string, args ...any) (found []mark, err error) {
-	until, cancel := p.s.limit(ctx)
+	until, cancel := p.s.pool.Limit(ctx)
 	defer cancel()
-	err = p.s.read(ctx, until, op, func(ctx context.Context, tx *conn) error {
+	err = p.s.pool.Read(ctx, until, op, func(ctx context.Context, tx *dbconn.Conn) error {
 		found = nil
-		return tx.rows(ctx, func(r scanner) error {
+		return tx.Rows(ctx, func(r dbconn.Scanner) error {
 			var m mark
 			var id string
 			err := r.Scan(&m.at, &id)

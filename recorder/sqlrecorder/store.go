@@ -8,11 +8,12 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/recorder"
+	"github.com/ubgo/workflow/recorder/sqlrecorder/internal/dbconn"
 )
 
 // Store is a recorder.Store in a SQL database.
 type Store struct {
-	db           *sql.DB
+	pool         *dbconn.Pool
 	d            Dialect
 	prefix       string
 	retries      int
@@ -70,7 +71,7 @@ func New(db *sql.DB, d Dialect, opts ...Option) (*Store, error) {
 	if db == nil || d.name == "" {
 		return nil, fmt.Errorf("%w: sqlrecorder: a store needs a database and a dialect", workflow.ErrMisuse)
 	}
-	s := &Store{db: db, d: d, prefix: DefaultPrefix, retries: DefaultRetries, timeout: DefaultWriteTimeout}
+	s := &Store{d: d, prefix: DefaultPrefix, retries: DefaultRetries, timeout: DefaultWriteTimeout}
 	for _, o := range opts {
 		o(s)
 	}
@@ -83,6 +84,9 @@ func New(db *sql.DB, d Dialect, opts ...Option) (*Store, error) {
 	if s.timeout < 0 {
 		return nil, fmt.Errorf("%w: sqlrecorder: write timeout %s", workflow.ErrMisuse, s.timeout)
 	}
+	s.pool = dbconn.New(db, dbconn.Settings{
+		Dialect: d.name, Bind: d.bind, Prefix: s.prefix, OpenTables: s.openTables(), Retries: s.retries, Timeout: s.timeout,
+	})
 	return s, nil
 }
 

@@ -433,7 +433,12 @@ func TestMatrixHasEveryOperation(t *testing.T) {
 	if err != nil || len(files) < 10 {
 		t.Fatal(files, err)
 	}
-	re := regexp.MustCompile(`\.(read|write|bounded|again|find)\((?:(?:ctx|until), )+("([^"]*)"|\w+)`)
+	inner, err := filepath.Glob("../internal/dbconn/*.go")
+	if err != nil || len(inner) < 4 {
+		t.Fatal(inner, err)
+	}
+	files = append(files, inner...)
+	re := regexp.MustCompile(`\.(Read|Write|Bounded|Again|find)\((?:(?:ctx|until), )+("([^"]*)"|\w+)`)
 	var found, rows []string
 	for _, f := range files {
 		src, err := os.ReadFile(f)

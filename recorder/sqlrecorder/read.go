@@ -11,6 +11,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/recorder"
+	"github.com/ubgo/workflow/recorder/sqlrecorder/internal/dbconn"
 )
 
 // headChunk bounds the ids of one Heads read.
@@ -22,14 +23,14 @@ func (s *Store) Heads(ctx context.Context, ids []workflow.RunID) (map[workflow.R
 	if len(ids) == 0 {
 		return out, nil
 	}
-	err := s.read(ctx, ctx, "read heads", func(ctx context.Context, tx *conn) error {
+	err := s.pool.Read(ctx, ctx, "read heads", func(ctx context.Context, tx *dbconn.Conn) error {
 		clear(out)
 		for part := range slices.Chunk(ids, headChunk) {
 			args := make([]any, len(part))
 			for i, id := range part {
 				args[i] = string(id)
 			}
-			if err := tx.rows(ctx, func(r scanner) error {
+			if err := tx.Rows(ctx, func(r dbconn.Scanner) error {
 				var id, status string
 				var h recorder.Head
 				var seen int64
@@ -53,7 +54,7 @@ func (s *Store) Heads(ctx context.Context, ids []workflow.RunID) (map[workflow.R
 // Run implements recorder.Store.
 func (s *Store) Run(ctx context.Context, id workflow.RunID) (recorder.Run, error) {
 	var r recorder.Run
-	err := s.read(ctx, ctx, "read a run", func(ctx context.Context, tx *conn) (err error) {
+	err := s.pool.Read(ctx, ctx, "read a run", func(ctx context.Context, tx *dbconn.Conn) (err error) {
 		r, err = s.run(ctx, tx, id)
 		return err
 	})
@@ -63,8 +64,8 @@ func (s *Store) Run(ctx context.Context, id workflow.RunID) (recorder.Run, error
 	return r, nil
 }
 
-func (s *Store) run(ctx context.Context, tx *conn, id workflow.RunID) (recorder.Run, error) {
-	r, err := scanRun(tx.row(ctx, "SELECT "+runColumns.list()+" FROM "+s.table("runs")+" WHERE id = ?", string(id)))
+func (s *Store) run(ctx context.Context, tx *dbconn.Conn, id workflow.RunID) (recorder.Run, error) {
+	r, err := scanRun(tx.Row(ctx, "SELECT "+runColumns.list()+" FROM "+s.table("runs")+" WHERE id = ?", string(id)))
 	if errors.Is(err, sql.ErrNoRows) {
 		return recorder.Run{}, fmt.Errorf("%w: run %s", workflow.ErrNotFound, id)
 	}
@@ -76,20 +77,20 @@ func (s *Store) run(ctx context.Context, tx *conn, id workflow.RunID) (recorder.
 }
 
 // calls reads a run's calls, in order.
-func (s *Store) calls(ctx context.Context, tx *conn, id workflow.RunID) ([]recorder.Call, error) {
+func (s *Store) calls(ctx context.Context, tx *dbconn.Conn, id workflow.RunID) ([]recorder.Call, error) {
 	return s.callsOf(ctx, tx, id, "")
 }
 
 // lockedCalls is calls for a prune: it locks them, in the order every write
 // does (byKey), so what it read is what is there until the transaction ends.
-func (s *Store) lockedCalls(ctx context.Context, tx *conn, id workflow.RunID) ([]recorder.Call, error) {
+func (s *Store) lockedCalls(ctx context.Context, tx *dbconn.Conn, id workflow.RunID) ([]recorder.Call, error) {
 	o := s.d.collate
 	return s.callsOf(ctx, tx, id, " ORDER BY instance"+o+", attempt, ckey"+o+s.d.forUpdate)
 }
 
-func (s *Store) callsOf(ctx context.Context, tx *conn, id workflow.RunID, how string) ([]recorder.Call, error) {
+func (s *Store) callsOf(ctx context.Context, tx *dbconn.Conn, id workflow.RunID, how string) ([]recorder.Call, error) {
 	calls := []recorder.Call{}
-	err := tx.rows(ctx, func(r scanner) error {
+	err := tx.Rows(ctx, func(r dbconn.Scanner) error {
 		c, err := scanCall(r)
 		calls = append(calls, c)
 		return err
@@ -116,9 +117,9 @@ func (s *Store) Runs(ctx context.Context, q recorder.Query) (recorder.Page, erro
 	}
 	stmt += fmt.Sprintf(" ORDER BY created DESC, id DESC LIMIT %d", limit+1)
 	var p recorder.Page
-	if err := s.read(ctx, ctx, "read runs", func(ctx context.Context, tx *conn) error {
+	if err := s.pool.Read(ctx, ctx, "read runs", func(ctx context.Context, tx *dbconn.Conn) error {
 		p.Runs = nil
-		return tx.rows(ctx, func(r scanner) error {
+		return tx.Rows(ctx, func(r dbconn.Scanner) error {
 			run, err := scanRun(r)
 			p.Runs = append(p.Runs, run)
 			return err

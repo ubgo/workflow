@@ -11,6 +11,7 @@ import (
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/recorder"
 	"github.com/ubgo/workflow/recorder/internal/storable"
+	"github.com/ubgo/workflow/recorder/sqlrecorder/internal/dbconn"
 )
 
 // Times are kept as Unix nanoseconds, 0 for the zero time, so every dialect
@@ -119,7 +120,7 @@ func boolInt(b bool) int64 {
 }
 
 // scanRun reads the values of runColumns.
-func scanRun(sc scanner) (recorder.Run, error) {
+func scanRun(sc dbconn.Scanner) (recorder.Run, error) {
 	var r recorder.Run
 	var id, status string
 	var labels, msg, code sql.NullString
@@ -142,7 +143,7 @@ func scanRun(sc scanner) (recorder.Run, error) {
 }
 
 // scanCall reads the values of callColumns.
-func scanCall(sc scanner) (recorder.Call, error) {
+func scanCall(sc dbconn.Scanner) (recorder.Call, error) {
 	var c recorder.Call
 	var run, kind, status string
 	var msg, code sql.NullString

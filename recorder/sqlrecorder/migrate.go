@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+
+	"github.com/ubgo/workflow/recorder/sqlrecorder/internal/dbconn"
 )
 
 // Migrate creates the store's tables, and adds the columns a table made by
@@ -14,20 +16,20 @@ import (
 // change waits for the writes and reads under way for a moment at a time,
 // letting others pass in between, until ctx ends.
 func (s *Store) Migrate(ctx context.Context) error {
-	return s.again(ctx, "migrate", 0, lockWait, func() error {
+	return s.pool.Again(ctx, "migrate", 0, dbconn.LockWait, func() error {
 		var stmts []string
-		look := func(ctx context.Context, c *conn) (err error) {
+		look := func(ctx context.Context, c *dbconn.Conn) (err error) {
 			stmts, err = s.missing(ctx, c)
 			return err
 		}
-		if err := s.transact(ctx, reading, look); err != nil || len(stmts) == 0 {
+		if err := s.pool.Transact(ctx, dbconn.Reading, look); err != nil || len(stmts) == 0 {
 			return err
 		}
-		return s.transact(ctx, changing, func(ctx context.Context, c *conn) error {
+		return s.pool.Transact(ctx, dbconn.Changing, func(ctx context.Context, c *dbconn.Conn) error {
 			if err := look(ctx, c); err != nil { // again: the holder before may have made it
 				return err
 			}
-			return c.all(ctx, stmts...)
+			return c.All(ctx, stmts...)
 		})
 	})
 }
@@ -36,7 +38,7 @@ func (s *Store) Migrate(ctx context.Context) error {
 // columns of tables an earlier version made, then indexes. What exists is
 // left out, since IF NOT EXISTS is not free: on Postgres, CREATE INDEX locks
 // its table against writes first and looks after.
-func (s *Store) missing(ctx context.Context, c *conn) ([]string, error) {
+func (s *Store) missing(ctx context.Context, c *dbconn.Conn) ([]string, error) {
 	var stmts []string
 	made := map[string]bool{} // the tables that exist
 	tables, indexes := s.schema()
@@ -96,9 +98,9 @@ func (s *Store) Upgrades() []string {
 }
 
 // has reports whether a catalog query finds a row.
-func (s *Store) has(ctx context.Context, c *conn, query string, args ...any) (bool, error) {
+func (s *Store) has(ctx context.Context, c *dbconn.Conn, query string, args ...any) (bool, error) {
 	var one int
-	err := c.row(ctx, query, args...).Scan(&one)
+	err := c.Row(ctx, query, args...).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}

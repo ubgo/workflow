@@ -112,3 +112,19 @@ func (s *Store) schema() (tables, indexes []object) {
 	}
 	return tables, indexes
 }
+
+// openTables takes the metadata lock of each table a write may use, before
+// the write holds any row. MySQL looks for deadlocks among row locks and
+// among metadata locks, never across the two: a write that held a row and
+// then came to its next table could wait there behind an ALTER TABLE, the
+// ALTER for another write, and that one for the row. FOR UPDATE makes it the
+// lock a change needs (one for reading would have to be raised later, which
+// an ALTER under way refuses as a deadlock); no row matches, so none is
+// locked.
+func (s *Store) openTables() string {
+	q := "SELECT 1 FROM " + s.table("runs") + ", " + s.table("calls") + ", " + s.table("labels")
+	if s.archiveTable {
+		q += ", " + s.table("archive")
+	}
+	return q + " WHERE 1 = 0 FOR UPDATE"
+}

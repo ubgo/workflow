@@ -12,6 +12,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/recorder"
 	"github.com/ubgo/workflow/recorder/internal/storable"
+	"github.com/ubgo/workflow/recorder/sqlrecorder/internal/dbconn"
 )
 
 // PutRun implements recorder.Store: the row is read under a lock, merged by
@@ -24,7 +25,7 @@ func (s *Store) PutRun(ctx context.Context, w recorder.RunWrite) error {
 		return err
 	}
 	w.Run = fitRun(w.Run)
-	return s.write(ctx, "put run", func(ctx context.Context, tx *conn) error {
+	return s.pool.Write(ctx, "put run", func(ctx context.Context, tx *dbconn.Conn) error {
 		old, err := s.lockRun(ctx, tx, w.ID)
 		if err != nil {
 			return err
@@ -35,7 +36,7 @@ func (s *Store) PutRun(ctx context.Context, w recorder.RunWrite) error {
 			return err
 		}
 		if old == nil {
-			if _, err := tx.exec(ctx, runColumns.insert(s.table("runs")), args...); err != nil {
+			if _, err := tx.Do(ctx, runColumns.insert(s.table("runs")), args...); err != nil {
 				return err
 			}
 			// then lock the calls written before the run: an orphan prune
@@ -45,7 +46,7 @@ func (s *Store) PutRun(ctx context.Context, w recorder.RunWrite) error {
 			err = s.lockCalls(ctx, tx, w.ID)
 		} else {
 			stmt, args := runColumns.update(s.table("runs"), args)
-			_, err = tx.exec(ctx, stmt, args...)
+			_, err = tx.Do(ctx, stmt, args...)
 		}
 		if err != nil {
 			return err
@@ -58,8 +59,8 @@ func (s *Store) PutRun(ctx context.Context, w recorder.RunWrite) error {
 }
 
 // lockRun reads a run row for a write; nil when there is none.
-func (s *Store) lockRun(ctx context.Context, tx *conn, id workflow.RunID) (*recorder.Run, error) {
-	row := tx.row(ctx, "SELECT "+runColumns.list()+" FROM "+s.table("runs")+" WHERE "+runColumns.byKeys()+s.d.forUpdate, string(id))
+func (s *Store) lockRun(ctx context.Context, tx *dbconn.Conn, id workflow.RunID) (*recorder.Run, error) {
+	row := tx.Row(ctx, "SELECT "+runColumns.list()+" FROM "+s.table("runs")+" WHERE "+runColumns.byKeys()+s.d.forUpdate, string(id))
 	r, err := scanRun(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -71,27 +72,27 @@ func (s *Store) lockRun(ctx context.Context, tx *conn, id workflow.RunID) (*reco
 }
 
 // lockCalls locks the calls of a run, in the order PutCalls does (byKey).
-func (s *Store) lockCalls(ctx context.Context, tx *conn, run workflow.RunID) error {
+func (s *Store) lockCalls(ctx context.Context, tx *dbconn.Conn, run workflow.RunID) error {
 	o := s.d.collate
-	return tx.rows(ctx, func(scanner) error { return nil }, "SELECT ckey FROM "+s.table("calls")+s.d.byRun+" WHERE run_id = ? ORDER BY instance"+
+	return tx.Rows(ctx, func(dbconn.Scanner) error { return nil }, "SELECT ckey FROM "+s.table("calls")+s.d.byRun+" WHERE run_id = ? ORDER BY instance"+
 		o+", attempt, ckey"+o+s.d.forUpdate, string(run))
 }
 
 // lockRunless makes the writes of calls whose run has no row, and the prune
 // of such calls, take turns, one run at a time. Only Postgres needs it:
 // there a read does not show, or wait for, a call that is not committed.
-func (s *Store) lockRunless(ctx context.Context, tx *conn, run workflow.RunID) error {
+func (s *Store) lockRunless(ctx context.Context, tx *dbconn.Conn, run workflow.RunID) error {
 	if s.d.name != Postgres.name {
 		return nil
 	}
-	return s.advisory(ctx, tx, "calls:"+s.prefix+string(run))
+	return s.pool.Advisory(ctx, tx, "calls:"+s.prefix+string(run))
 }
 
 // lockRunID locks a run row without reading it, and reports whether there is
 // one.
-func (s *Store) lockRunID(ctx context.Context, tx *conn, id workflow.RunID) (bool, error) {
+func (s *Store) lockRunID(ctx context.Context, tx *dbconn.Conn, id workflow.RunID) (bool, error) {
 	var got string
-	err := tx.row(ctx, "SELECT id FROM "+s.table("runs")+" WHERE id = ?"+s.d.forUpdate, string(id)).Scan(&got)
+	err := tx.Row(ctx, "SELECT id FROM "+s.table("runs")+" WHERE id = ?"+s.d.forUpdate, string(id)).Scan(&got)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -99,9 +100,9 @@ func (s *Store) lockRunID(ctx context.Context, tx *conn, id workflow.RunID) (boo
 }
 
 // putLabels writes a run's labels, once: they name the run for good.
-func (s *Store) putLabels(ctx context.Context, tx *conn, id workflow.RunID, labels map[string]string) error {
+func (s *Store) putLabels(ctx context.Context, tx *dbconn.Conn, id workflow.RunID, labels map[string]string) error {
 	for _, k := range slices.Sorted(maps.Keys(labels)) {
-		if _, err := tx.exec(ctx, "INSERT INTO "+s.table("labels")+" (run_id, kh, vh, k, v) VALUES (?, ?, ?, ?, ?)",
+		if _, err := tx.Do(ctx, "INSERT INTO "+s.table("labels")+" (run_id, kh, vh, k, v) VALUES (?, ?, ?, ?, ?)",
 			string(id), digest(k), digest(labels[k]), storable.Text(k), storable.Text(labels[k])); err != nil {
 			return err
 		}
@@ -130,17 +131,17 @@ func (s *Store) PutCalls(ctx context.Context, run workflow.RunID, calls []record
 		}
 	}
 	slices.SortStableFunc(calls, byKey)
-	ctx, cancel := s.limit(ctx)
+	ctx, cancel := s.pool.Limit(ctx)
 	defer cancel()
 	for part := range slices.Chunk(calls, callsPerWrite) {
-		if err := s.write(ctx, "put calls", func(ctx context.Context, tx *conn) error { return s.putCalls(ctx, tx, run, part) }); err != nil {
+		if err := s.pool.Write(ctx, "put calls", func(ctx context.Context, tx *dbconn.Conn) error { return s.putCalls(ctx, tx, run, part) }); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (s *Store) putCalls(ctx context.Context, tx *conn, run workflow.RunID, calls []recorder.Call) error {
+func (s *Store) putCalls(ctx context.Context, tx *dbconn.Conn, run workflow.RunID, calls []recorder.Call) error {
 	// The run row is locked first, when there is one, as every write does.
 	untrim := "UPDATE " + s.table("runs") + " SET trimmed = 0 WHERE id = ? AND trimmed <> 0"
 	has, err := s.lockRunID(ctx, tx, run)
@@ -150,7 +151,7 @@ func (s *Store) putCalls(ctx context.Context, tx *conn, run workflow.RunID, call
 	if has {
 		// calls came back to a trimmed run (it ran again, or was copied
 		// again): a later prune trims them again.
-		_, err = tx.exec(ctx, untrim, string(run))
+		_, err = tx.Do(ctx, untrim, string(run))
 	} else {
 		err = s.lockRunless(ctx, tx, run)
 	}
@@ -172,7 +173,7 @@ func (s *Store) putCalls(ctx context.Context, tx *conn, run workflow.RunID, call
 	if has, err = s.lockRunID(ctx, tx, run); err != nil || !has {
 		return err
 	}
-	_, err = tx.exec(ctx, untrim, string(run))
+	_, err = tx.Do(ctx, untrim, string(run))
 	return err
 }
 
@@ -183,18 +184,18 @@ func byKey(a, b recorder.Call) int {
 	return cmp.Or(cmp.Compare(a.Instance, b.Instance), cmp.Compare(a.Attempt, b.Attempt), cmp.Compare(a.Key, b.Key))
 }
 
-func (s *Store) putCall(ctx context.Context, tx *conn, w recorder.Call) error {
-	row := tx.row(ctx, "SELECT "+callColumns.list()+" FROM "+s.table("calls")+" WHERE "+callColumns.byKeys()+s.d.forUpdate,
+func (s *Store) putCall(ctx context.Context, tx *dbconn.Conn, w recorder.Call) error {
+	row := tx.Row(ctx, "SELECT "+callColumns.list()+" FROM "+s.table("calls")+" WHERE "+callColumns.byKeys()+s.d.forUpdate,
 		string(w.Run), w.Instance, w.Attempt, w.Key)
 	old, err := scanCall(row)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		_, err = tx.exec(ctx, callColumns.insert(s.table("calls")), callArgs(w)...)
+		_, err = tx.Do(ctx, callColumns.insert(s.table("calls")), callArgs(w)...)
 		return err
 	case err != nil:
 		return err
 	}
 	stmt, args := callColumns.update(s.table("calls"), callArgs(recorder.MergeCall(&old, w)))
-	_, err = tx.exec(ctx, stmt, args...)
+	_, err = tx.Do(ctx, stmt, args...)
 	return err
 }
