@@ -2,7 +2,6 @@ package cli
 
 import (
 	"encoding/json"
-	"io"
 	"time"
 )
 
@@ -272,25 +271,4 @@ type forwardJSON struct {
 	Effects []effectJSON `json:"effects"`
 	Ways    []string     `json:"ways"`
 	Hidden  int          `json:"hidden"`
-}
-
-// printEffects writes what a run did, one line each.
-func printEffects(w io.Writer, es []effectJSON, hidden int) {
-	for _, x := range es {
-		fprintf(w, "did: %s\n", x)
-	}
-	if hidden > 0 {
-		fprintf(w, "did: %d more, in runs you may not see\n", hidden)
-	}
-}
-
-// printForward writes a refusal's whole list, one line each.
-func printForward(w io.Writer, f *forwardJSON) {
-	for _, s := range f.Why {
-		fprintf(w, "in the way: %s\n", s)
-	}
-	printEffects(w, f.Effects, f.Hidden)
-	for _, s := range f.Ways {
-		fprintf(w, "way on: %s\n", s)
-	}
 }
