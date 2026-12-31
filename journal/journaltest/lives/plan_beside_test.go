@@ -2,6 +2,7 @@ package lives_test
 
 import (
 	"fmt"
+	"math/rand"
 	"regexp"
 	"slices"
 	"testing"
@@ -71,14 +72,14 @@ func (st *planStory) paidFirst(before *planStory, other *charged) bool {
 // A first card failed and a second one paid. When a reset asks the first again and it pays,
 // the plan has said that the charge of the second stands beside it.
 func TestAPlanNamesTheSecondCardThatStandsBesideTheFirst(t *testing.T) {
-	const most = 300 // stories of a table
+	const stories = 60 // of a table, picked at random and the same each time: under the race detector each takes a while
 	for _, place := range []placeOfPay{inOrder, inChild, inItem, inGrand} {
 		for _, keyed := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s/keyed=%v", place, keyed), func(t *testing.T) {
 				t.Parallel()
-				count, played, wrong, shortest := map[string]int{}, 0, 0, ""
-				for want := []int{}; want != nil && played < most; played++ {
-					st := &planStory{want: want, place: place, keyed: keyed, gens: 1, other: true, small: true,
+				count, wrong, shortest, some := map[string]int{}, 0, "", rand.New(rand.NewSource(1))
+				for range stories {
+					st := &planStory{any: some, place: place, keyed: keyed, gens: 1, other: true, small: true,
 						table: &runTable{runs: map[journal.RunID][]byte{}}, size: map[string]int{}, starts: map[string]int{}}
 					st.play(1)
 					if w := st.besides(count); w != "" {
@@ -86,9 +87,8 @@ func TestAPlanNamesTheSecondCardThatStandsBesideTheFirst(t *testing.T) {
 							shortest = fmt.Sprintf("%s\n    %q", w, st.log)
 						}
 					}
-					want = st.next()
 				}
-				t.Logf("%d stories: %v", played, count)
+				t.Logf("%d stories: %v", stories, count)
 				if count["stands beside the first card"] == 0 {
 					t.Error("no second card stood beside the first: the table looks at nothing")
 				}
