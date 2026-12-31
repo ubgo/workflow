@@ -69,7 +69,8 @@ type lackedWalk struct {
 	ended   func() error // the error of the caller's ctx once it has ended
 	late    func() bool
 	found   func(flow, need string, c candidate)
-	partial bool // it passed over some priorities
+	paused  map[string]bool // the flows that are paused
+	partial bool            // it passed over some priorities
 }
 
 // goOn is asked before each part: an error ends the walk.
@@ -86,11 +87,19 @@ func (w *lackedWalk) goOn() error {
 // walk looks at each queue and needs value whose runs need something the caller
 // lacks.
 func (w *lackedWalk) walk(x *sqlTx) error {
+	pausedQueues, pausedFlows, err := x.pausesNow() // their runs may not be marked yet
+	if err != nil {
+		return err
+	}
+	w.paused = pausedFlows
 	queues, err := x.distinct("queue", claimable, nil)
 	if err != nil {
 		return err
 	}
 	for _, queue := range queues {
+		if pausedQueues[queue] {
+			continue
+		}
 		needs, err := x.distinct("needs", claimable+" AND queue = ?", []any{queue})
 		if err != nil {
 			return err
@@ -120,6 +129,9 @@ func (w *lackedWalk) eachFlow(x *sqlTx, queue, needs string, lacks []string) (er
 		}
 	}
 	for _, f := range flows {
+		if w.paused[f] {
+			continue
+		}
 		if err := w.goOn(); err != nil {
 			return err
 		}

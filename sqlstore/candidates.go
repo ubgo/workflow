@@ -54,7 +54,8 @@ type claimPart struct {
 
 // eachPart calls fn with each part of the claim index the request may take runs
 // of, the ranks of a flow in order; stop passes over the later ranks of that flow.
-// A queue, a needs value or a flow the worker does not serve is never read.
+// A queue, a needs value or a flow the worker does not serve is never read, and neither
+// is a paused one: SetPaused takes a while to mark its runs, or may have been cut off.
 func (x *sqlTx) eachPart(req backend.ClaimRequest, fn func(claimPart) (stop bool, err error)) error {
 	queues := slices.Clone(req.Queues)
 	if len(queues) == 0 { // it names none: it serves all
@@ -63,9 +64,13 @@ func (x *sqlTx) eachPart(req backend.ClaimRequest, fn func(claimPart) (stop bool
 			return err
 		}
 	}
+	pausedQueues, pausedFlows, err := x.pausesNow()
+	if err != nil {
+		return err
+	}
 	slices.Sort(queues)
-	queues = slices.Compact(queues)
-	flows := servedFlows(req)
+	queues = slices.DeleteFunc(slices.Compact(queues), func(q string) bool { return pausedQueues[q] })
+	flows := slices.DeleteFunc(servedFlows(req), func(f servedFlow) bool { return pausedFlows[f.name] })
 	for _, q := range queues {
 		needs, err := x.distinct("needs", claimable+" AND queue = ?", []any{q})
 		if err != nil {

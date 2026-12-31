@@ -85,7 +85,7 @@ func parentAndKid(t *testing.T, r *rig) (parent, kid workflow.RunID) {
 // child before its parent, as the end of the child does. Here another transaction holds
 // the child's row. While the write waits for it, it must not have the parent's row, or
 // the two could wait for each other. The parent has the lower id.
-// The pause of a queue locks its runs with the statement that a pause of a flow has.
+// A pause comes to the child's row in no order, and holds no other by then.
 func TestWritesOfManyRunsLockTheDeepestFirst(t *testing.T) {
 	e := enginetest.PostgresOnly(t)
 	for what, write := range map[string]func(ctx context.Context, r *rig) error{
@@ -119,21 +119,24 @@ func TestWritesOfManyRunsLockTheDeepestFirst(t *testing.T) {
 	}
 }
 
-// TestAStartOfAChildLocksNoRowBeforeThePause (Postgres): a pause of the default queue
-// has its lock and waits for a row. The start of a child in that queue waits for the
-// pause, and must not have its parent's row by then, which the pause may want next.
+// TestAStartOfAChildLocksNoRowBeforeThePause (Postgres): the app has started a run in the
+// default queue and not committed it, and a pause of that queue waits for the app. The
+// start of a child in the queue waits for the pause, and must not have its parent's row
+// by then, which the app may want next.
 func TestAStartOfAChildLocksNoRowBeforeThePause(t *testing.T) {
 	r := newRig(t, limited(t, time.Minute), enginetest.PostgresOnly(t), nil)
-	_, deep := parentAndKid(t, &r) // a pause takes the row of a child first
 	p := planRun()
 	r.add(p)
 	c := claimID(t, r.ctx, r.be, p.ID)[p.ID]
 	putChildCall(t, r.ctx, r.be, c, "kid#0", journal.KindCall)
 
-	held := holdRun(t, &r, deep)
+	held := holdRun(t, &r, "") // no row, but the pause lock of a start
+	if _, err := r.be.StartTx(r.ctx, held.tx, planRun()); err != nil {
+		t.Fatal(err)
+	}
 	paused, started := make(chan error, 1), make(chan error, 1)
 	go func() { paused <- r.be.SetPaused(r.ctx, backend.PauseTarget{}, true) }()
-	pause := held.waiter("the pause to wait for the held row", held.pid)
+	pause := held.waiter("the pause to wait for the open start", held.pid)
 	go func() {
 		_, err := r.be.Create(r.ctx, childRun(c, "kid#0", "late", 0, 0))
 		started <- err

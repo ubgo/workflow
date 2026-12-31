@@ -222,10 +222,10 @@ func TestAPauseHoldsUpOnlyItsOwnStarts(t *testing.T) {
 }
 
 // TestAPauseOfManyRuns (Postgres): the default queue is paused and unpaused over 20,000
-// live runs, while trees of runs in it end from below and are cancelled from above: half
-// of them beside the first pause, the others from its end on, beside the unpause. None
-// of them fails, and the log says how long a pause takes. The order of the locks is
-// shown by TestWritesOfManyRunsLockTheDeepestFirst.
+// live runs. One of them runs, and renews its lease all the while. Trees of runs in the
+// queue end from below and are cancelled from above: half of them beside the first pause,
+// the others from its end on, beside the unpause. None of them fails, and the log says how
+// long a pause and a renewal take.
 func TestAPauseOfManyRuns(t *testing.T) {
 	e := enginetest.PostgresOnly(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
@@ -239,6 +239,9 @@ func TestAPauseOfManyRuns(t *testing.T) {
 	for i := range trees {
 		trees[i] = newOldTree(&r)
 	}
+	runner := planRun()
+	r.add(runner)
+	running := claimID(t, ctx, r.be, runner.ID)[runner.ID]
 	before := enginetest.Deadlocks()
 	over, unpausing := make(chan struct{}), make(chan struct{})
 	pausedOnce := sync.OnceFunc(func() { close(unpausing) })
@@ -246,6 +249,22 @@ func TestAPauseOfManyRuns(t *testing.T) {
 	var ends, cancels atomic.Int64
 	var longest time.Duration
 	changed := 0
+	var slowest time.Duration
+	pauses.Go(func() { // the running run
+		for {
+			began := time.Now()
+			if _, err := r.be.Renew(ctx, running.Row.ID, running.Lease, time.Minute); err != nil {
+				t.Errorf("a renewal beside the pauses: %v", err)
+				return
+			}
+			slowest = max(slowest, time.Since(began))
+			select {
+			case <-over:
+				return
+			default:
+			}
+		}
+	})
 	pauses.Go(func() {
 		defer pausedOnce() // also after an error
 		for on := true; ; on = !on {
@@ -296,12 +315,12 @@ func TestAPauseOfManyRuns(t *testing.T) {
 	writes.Wait()
 	close(over)
 	pauses.Wait()
-	t.Logf("%d changes of the pause over 20,000 live runs, the longest took %v; %d ends and %d cancels went through",
-		changed, longest.Round(time.Millisecond), ends.Load(), cancels.Load())
+	t.Logf("%d changes of the pause over 20,000 live runs, the longest took %v; the slowest renewal took %v; %d ends and %d cancels went through",
+		changed, longest.Round(time.Millisecond), slowest.Round(time.Millisecond), ends.Load(), cancels.Load())
 	if ends.Load() == 0 || cancels.Load() == 0 {
 		t.Errorf("%d ends and %d cancels went through beside the pauses, want some of each", ends.Load(), cancels.Load())
 	}
 	if n := enginetest.Deadlocks() - before; n != 0 {
-		t.Fatalf("%d deadlocks: a pause does not lock its runs in the lock order", n)
+		t.Fatalf("%d deadlocks: a pause waits for a run while it holds another", n)
 	}
 }

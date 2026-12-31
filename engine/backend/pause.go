@@ -16,7 +16,10 @@ type PauseTarget struct {
 type Pauser interface {
 	// SetPaused pauses a target (paused true) or ends the pause. Claims pass over
 	// the runs of a paused target; runs can still be started, and passes that run
-	// finish. Setting what is set already is no error.
+	// finish: it never keeps them from renewing their leases, however many runs it
+	// covers. When it returns, the claims that had begun before are over too. After
+	// an error it may have done a part: Paused tells, and the same call again does
+	// the rest. Setting what is set already is no error.
 	SetPaused(ctx context.Context, t PauseTarget, paused bool) error
 	// Paused lists the paused targets.
 	Paused(ctx context.Context) ([]PauseTarget, error)

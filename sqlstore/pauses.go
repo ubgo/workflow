@@ -12,94 +12,167 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// SetPaused implements backend.Pauser: it writes the pause and marks every live
-// run it covers, in one transaction. A target that names both a queue and a flow
-// is kept, and covers no run.
+// pauseChunk bounds the runs one transaction of SetPaused marks, and waitChunk those that
+// wait for a limit: each of these can bring the key of another limit, whose row the
+// transaction holds until it ends.
+const (
+	pauseChunk = 500
+	waitChunk  = 100
+)
+
+// SetPaused implements backend.Pauser. It writes the row of the pause and commits it.
+// From then on no claim takes a run of the target (eachPart), and what is started reads
+// the pause itself. Then it marks the live runs there are, a part to a transaction, and
+// holds no run while it waits for another: a running one can renew its lease meanwhile.
+//
+// An unpause that ends in the middle must not be lost: its row stays until every run is
+// marked, with a time below 0. Such a pause covers nothing, and Paused still lists it.
+//
+// A target that names both a queue and a flow is kept, and covers no run.
 func (b *Backend) SetPaused(ctx context.Context, t backend.PauseTarget, paused bool) error {
-	return b.s.inTx(ctx, func(x *sqlTx) error {
+	var ending int64 // the time in the row of a pause that ends
+	err := b.s.inTx(ctx, func(x *sqlTx) error {
 		if err := x.lockPauses(t); err != nil {
+			return err
+		}
+		now, err := x.now()
+		if err != nil {
+			return err
+		}
+		if !paused {
+			ending = -max(nanos(now), 1)
+			_, err := x.exec("UPDATE {pauses} SET at = ? WHERE queue = ? AND flow = ?", ending, t.Queue, t.Flow)
 			return err
 		}
 		if _, err := x.exec("DELETE FROM {pauses} WHERE queue = ? AND flow = ?", t.Queue, t.Flow); err != nil {
 			return err
 		}
-		if paused {
-			now, err := x.now()
-			if err != nil {
-				return err
-			}
-			_, err = x.exec("INSERT INTO {pauses} (queue, flow, at) VALUES (?, ?, ?)", t.Queue, t.Flow, nanos(now))
-			if err != nil {
-				return err
-			}
-		}
-		var (
-			cover string
-			arg   string
-		)
-		switch {
-		case t.Flow != "" && t.Queue == "":
-			cover, arg = "flow = ?", t.Flow
-		case t.Flow == "":
-			cover, arg = "queue = ?", t.Queue
-		default:
-			return nil
-		}
-		// Only live runs are written, so a pause does not cost the history of the
-		// flow. No claim takes a stopped run, and one that is resumed or reset
-		// reads the pauses again when it is saved.
-		cover += " AND status IN " + liveStatuses
-		if x.s.pg() {
-			var n int64
-			if err := x.queryRow(lockCoveredSQL(cover), arg, arg).Scan(&n); err != nil {
-				return err
-			}
-		}
-		wrote, err := x.exec("UPDATE {runs} SET paused = CASE WHEN "+pauseCovers+" THEN 1 ELSE 0 END, claim_at = "+claimAfterPauseSQL+" WHERE "+cover, arg)
-		if err != nil {
+		_, err = x.exec("INSERT INTO {pauses} (queue, flow, at) VALUES (?, ?, ?)", t.Queue, t.Flow, max(nanos(now), 0))
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if t.Queue == "" || t.Flow == "" {
+		if err := b.markCovered(ctx, t, paused); err != nil {
 			return err
 		}
-		if !paused {
-			// The save offers the free slots of each key to its first waiters,
-			// under the key's lock.
-			keys, err := x.strings("SELECT DISTINCT blocked FROM {runs} WHERE "+cover+" AND blocked IS NOT NULL", arg)
-			if err != nil {
-				return err
-			}
-			for _, k := range keys {
-				x.limits.changed(k)
-			}
-			x.due = x.due || wrote > 0 // work may be due now: wake the listeners
-		}
+	}
+	if paused {
 		return nil
+	}
+	return b.s.inTx(ctx, func(x *sqlTx) error { // not the row of a pause that came after
+		_, err := x.exec("DELETE FROM {pauses} WHERE queue = ? AND flow = ? AND at = ?", t.Queue, t.Flow, ending)
+		return err
 	})
 }
 
-// lockCoveredSQL locks the runs a change of a pause is about to write in the lock order
-// (lockorder.go), the deepest of a tree first and by id within a depth. An UPDATE alone
-// takes them in the order of an index, and could meet a write to a tree in a circle. It
-// counts how many runs are above each by probing one parent after the other: a join
-// could read the whole table. A run without a parent costs no probe. cover is there
-// twice, with its argument.
-func lockCoveredSQL(cover string) string {
-	return `WITH RECURSIVE up(id, above, depth) AS (
-		SELECT id, parent, 0 FROM {runs} WHERE ` + cover + `
-		UNION ALL
-		SELECT id, (SELECT p.parent FROM {runs} p WHERE p.id = up.above), depth + 1
-		FROM up
-		WHERE above IS NOT NULL
-	), depths(run, depth) AS (SELECT id, MAX(depth) FROM up GROUP BY id)
-	SELECT COUNT(*) FROM (
-		SELECT r.id
-		FROM {runs} r
-		JOIN depths d ON d.run = r.id
-		WHERE ` + cover + `
-		ORDER BY d.depth DESC, r.id
-		FOR UPDATE OF r
-	) locked`
+// markCovered writes the paused column of the live runs of t, from the pauses there are
+// when it comes to each run. Only live runs are written, so a pause does not cost the
+// history of the flow: no claim takes a stopped run, and one that is resumed or reset
+// reads the pauses when it is saved, as a new one does. So the ids are read once.
+func (b *Backend) markCovered(ctx context.Context, t backend.PauseTarget, paused bool) error {
+	cover, arg := "queue = ?", t.Queue
+	if t.Flow != "" {
+		cover, arg = "flow = ?", t.Flow
+	}
+	var free, waiting []string
+	q := "SELECT id, CASE WHEN blocked IS NULL THEN 0 ELSE 1 END FROM {runs} WHERE " + cover + " AND status IN " + liveStatuses
+	err := b.s.query(ctx, q, []any{arg}, func(rows *sql.Rows) error {
+		var (
+			id    string
+			waits int
+		)
+		if err := rows.Scan(&id, &waits); err != nil {
+			return err
+		}
+		if waits == 1 && !paused {
+			waiting = append(waiting, id)
+		} else {
+			free = append(free, id)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	// An unpause offers the free slots of a limit to the runs that wait for it, and waits
+	// for the row of the limit. It holds no running run then: none waits for a limit.
+	cond := " AND blocked IS NULL"
+	if paused {
+		cond = ""
+	}
+	var left []string // held by another write, or changed since they were read
+	for _, c := range []struct {
+		ids  []string
+		cond string
+		n    int
+	}{{free, cond, pauseChunk}, {waiting, " AND blocked IS NOT NULL", waitChunk}} {
+		for part := range slices.Chunk(c.ids, c.n) {
+			got, err := b.markPaused(ctx, part, c.cond+b.s.skipLocked(), paused)
+			if err != nil {
+				return err
+			}
+			left = append(left, without(part, got)...)
+		}
+	}
+	for part := range slices.Chunk(left, lockChunk) {
+		var live []string
+		q := "SELECT id FROM {runs} WHERE id IN (" + marks(len(part)) + ") AND status IN " + liveStatuses
+		err := b.s.query(ctx, q, stringArgs(part), func(rows *sql.Rows) error {
+			var id string
+			err := rows.Scan(&id)
+			live = append(live, id)
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		for _, id := range live { // each waits for its row, and holds no other
+			if _, err := b.markPaused(ctx, []string{id}, b.s.forUpdate(), paused); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
-// Paused implements backend.Pauser: every pause, by flow and queue.
+// markPaused writes the paused column of the live ones among ids in a transaction of its
+// own, and answers the runs it locked for that. which ends the statement that locks them.
+func (b *Backend) markPaused(ctx context.Context, ids []string, which string, paused bool) (got []string, err error) {
+	err = b.s.inTx(ctx, func(x *sqlTx) (err error) {
+		got, err = x.strings("SELECT id FROM {runs} WHERE id IN ("+marks(len(ids))+") AND status IN "+liveStatuses+which, stringArgs(ids)...)
+		if err != nil || len(got) == 0 {
+			return err
+		}
+		// A statement of its own: it sees every pause committed before the rows were locked.
+		in, args := " WHERE id IN ("+marks(len(got))+")", stringArgs(got)
+		const now = "CASE WHEN " + pauseCovers + " THEN 1 ELSE 0 END"
+		wrote, err := x.exec("UPDATE {runs} SET paused = "+now+", claim_at = "+claimAfterPauseSQL+in+" AND paused <> "+now, args...)
+		if err != nil || wrote == 0 || paused {
+			return err
+		}
+		x.due = true // work may be due now: wake the listeners
+		keys, err := x.strings("SELECT DISTINCT blocked FROM {runs}"+in+" AND blocked IS NOT NULL", args...)
+		for _, k := range keys {
+			x.limits.changed(k) // the save offers its free slots, under the key's lock
+		}
+		return err
+	})
+	return got, err
+}
+
+// without is the ids that are not in got.
+func without(ids, got []string) []string {
+	in := make(map[string]bool, len(got))
+	for _, id := range got {
+		in[id] = true
+	}
+	return slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return in[id] })
+}
+
+// Paused implements backend.Pauser: every pause, by flow and queue, also one whose end
+// was cut off (SetPaused).
 func (b *Backend) Paused(ctx context.Context) ([]backend.PauseTarget, error) {
 	var out []backend.PauseTarget
 	err := b.s.query(ctx, "SELECT queue, flow FROM {pauses}", nil, func(rows *sql.Rows) error {
@@ -124,18 +197,33 @@ func (b *Backend) Paused(ctx context.Context) ([]backend.PauseTarget, error) {
 const pauseCovers = `EXISTS (
 			SELECT 1
 			FROM {pauses} p
-			WHERE (p.queue = '' AND p.flow = {runs}.flow) OR (p.flow = '' AND p.queue = {runs}.queue))`
+			WHERE p.at >= 0 AND ((p.queue = '' AND p.flow = {runs}.flow) OR (p.flow = '' AND p.queue = {runs}.queue)))`
 
 // pausesOf is the condition for the pauses that cover a run not written yet. Its
 // arguments are the run's flow and its queue.
-const pausesOf = "(queue = '' AND flow = ?) OR (flow = '' AND queue = ?)"
+const pausesOf = "at >= 0 AND ((queue = '' AND flow = ?) OR (flow = '' AND queue = ?))"
+
+// pausesNow reads the queues and the flows that are paused now.
+func (x *sqlTx) pausesNow() (queues, flows map[string]bool, err error) {
+	queues, flows = map[string]bool{}, map[string]bool{}
+	ps, err := queryAll(x, scanTwo, "SELECT queue, flow FROM {pauses} WHERE at >= 0 AND (queue = '' OR flow = '')")
+	for _, p := range ps {
+		if p[1] != "" {
+			flows[p[1]] = true
+		} else {
+			queues[p[0]] = true
+		}
+	}
+	return queues, flows, err
+}
 
 // The pause locks, on Postgres. An UPDATE there does not see a row that another
 // transaction inserts after it began: without a lock a run started while a pause
 // changed would keep the old pause state for good. So a write that makes a run, or
 // makes a stopped one live again, holds the lock of the run's flow and that of its
 // queue shared until it ends, and SetPaused holds the lock of its target alone. Then
-// a pause waits for the starts it covers, and only those wait for it.
+// a pause waits for the starts it covers, and only those wait for it. It has let the locks go
+// when it marks the runs.
 //
 // The locks come before every row in the lock order (lockorder.go), the flows first.
 
@@ -143,23 +231,18 @@ const pausesOf = "(queue = '' AND flow = ?) OR (flow = '' AND queue = ?)"
 func flowPause(flow string) string   { return "flow:" + flow }
 func queuePause(queue string) string { return "queue:" + queue }
 
-// lockPauses takes the locks for a change of the pause of t. The second is one for the
-// store: two pauses that cover the same run write its row one after the other, the
-// later one with both pauses in sight. It comes last, so a pause that waits for a start
-// holds up no pause of another target.
+// lockPauses takes the lock for a change of the pause of t. Two changes that cover the
+// same run need no order between them: each marks it after its own row is there, one
+// after the other, and the later one sees both rows.
 func (x *sqlTx) lockPauses(t backend.PauseTarget) error {
 	if !x.s.pg() {
 		return nil
 	}
-	const lock = "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))"
 	target := queuePause(t.Queue)
 	if t.Flow != "" {
 		target = flowPause(t.Flow)
 	}
-	if _, err := x.exec(lock, x.pauseLock(target)); err != nil {
-		return err
-	}
-	_, err := x.exec(lock, x.s.name(tblPauses))
+	_, err := x.exec("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", x.pauseLock(target))
 	return err
 }
 

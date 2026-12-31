@@ -141,7 +141,8 @@ func runLimitsTable() decl.Table {
 }
 
 // pausesTable: one row is one pause, of a flow (queue is "") or of a queue (flow is "").
-// The same write sets the paused column of the runs it covers.
+// SetPaused marks the runs it covers after that, in their paused column. at is when it
+// began; below 0 it is over, and the runs are being marked.
 func pausesTable() decl.Table {
 	return decl.Table{
 		Stem: tblPauses,
