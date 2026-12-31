@@ -50,13 +50,17 @@ func TestADeletedRunStopsNoOther(t *testing.T) {
 			dir := cutWrite(t, false)
 			s := Dir(dir)
 			t.Cleanup(func() { _ = s.Close() })
+			var old index
+			if err := json.Unmarshal(must[[]byte](t)(os.ReadFile(filepath.Join(s.t.runDir("a"), indexFile))), &old); err != nil {
+				t.Fatal(err)
+			}
 			if err := os.RemoveAll(s.t.runDir("a")); err != nil {
 				t.Fatal(err)
 			}
 			if first == "b" {
 				must[journal.View](t)(s.View(ctx, "b"))
-			} else {
-				must[journal.Begun](t)(s.Begin(ctx, begin(first)))
+			} else if b := must[journal.Begun](t)(s.Begin(ctx, begin(first))); b.Instance == old.Instance {
+				t.Error("the deleted run came back")
 			}
 			if _, err := s.View(ctx, "a"); first != "a" && !errors.Is(err, journal.ErrNotFound) {
 				t.Errorf("the deleted run: %v, want ErrNotFound", err)
