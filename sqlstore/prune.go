@@ -248,12 +248,17 @@ func (x *sqlTx) mark(ids []string) error {
 // victims reads and locks the oldest runs of a final status that ended before the
 // time and wait for no parent. One that another write holds is passed over.
 func (x *sqlTx) victims(status journal.RunStatus, before time.Time) ([]victim, error) {
+	now, err := x.now()
+	if err != nil {
+		return nil, err
+	}
+	// Only an operator has a lease on a final run: the reset that follows must find it.
 	q := `SELECT id, parent, made_by, keep_key, library, let_go, key_ref, ended_at
 		FROM {runs}
-		WHERE pruned = 0 AND status = ? AND prune_wait IS NULL AND ended_at > 0 AND ended_at < ?
+		WHERE pruned = 0 AND status = ? AND prune_wait IS NULL AND ended_at > 0 AND ended_at < ? AND lease_until <= ?
 		ORDER BY prune_wait, ended_at, id
 		LIMIT ?` + x.s.skipLocked()
-	return queryAll(x, scanVictim, q, string(status), nanos(before), pruneRead)
+	return queryAll(x, scanVictim, q, string(status), nanos(before), nanos(now), pruneRead)
 }
 
 // scanVictim reads a row of victims.
