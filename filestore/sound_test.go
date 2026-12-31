@@ -171,23 +171,31 @@ func TestAnEditedFileIsNamed(t *testing.T) {
 		"an empty old attempt":          {"p/run.json", `"past":[{`, `"past":[null],"was":[{`, "run p: its old attempt 1 is empty"},
 		"an empty group":                {"p/run.json", `"groups":{"c#0":`, `"groups":{"c#0":null},"was":{"c#0":`, "run p: the group of call c#0 is empty"},
 		"no such status":                {"p/run.json", `"status":"waiting"`, `"status":"wating"`, `run p: there is no status "wating"`},
-		"another record in its place":   {"p/records/1.json", `"rev":1,`, `"rev":2,`, "run p, record file 1: it holds record 2"},
+		"another record in its place":   {"p/records/*.json", `"rev":`, `"rev":9`, "it holds record 9"},
 		"an empty commit":               {".commit", "", "null", "finishing an earlier write"},
 		"a commit of an empty run":      {".commit", "", `{"indexes":{"p":null}}`, `under run p it has run ""`},
 	} {
 		dir := t.TempDir()
 		aRunOfEveryShape(t, dir)
-		path := filepath.Join(dir, c.file)
-		was, err := os.ReadFile(path)
-		if err != nil && c.from != "" {
-			t.Fatal(err)
+		paths := []string{filepath.Join(dir, c.file)}
+		if strings.Contains(c.file, "*") { // which numbers are left depends on what was saved since
+			var err error
+			if paths, err = filepath.Glob(paths[0]); err != nil || len(paths) == 0 {
+				t.Fatalf("%s: setting: files %v, %v", name, paths, err)
+			}
 		}
-		edited := strings.Replace(string(was), c.from, c.to, 1)
-		if edited == string(was) {
-			t.Fatalf("%s: setting: no %s in %s", name, c.from, was)
-		}
-		if err := os.WriteFile(path, []byte(edited), 0o600); err != nil {
-			t.Fatal(err)
+		for _, path := range paths {
+			was, err := os.ReadFile(path)
+			if err != nil && c.from != "" {
+				t.Fatal(err)
+			}
+			edited := strings.Replace(string(was), c.from, c.to, 1)
+			if edited == string(was) {
+				t.Fatalf("%s: setting: no %s in %s", name, c.from, was)
+			}
+			if err := os.WriteFile(path, []byte(edited), 0o600); err != nil {
+				t.Fatal(err)
+			}
 		}
 		s := Dir(dir)
 		if _, err := s.View(t.Context(), "p"); err == nil || !strings.Contains(err.Error(), c.says) {
