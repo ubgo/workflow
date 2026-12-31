@@ -150,15 +150,11 @@ func (p *pass) place(ctx Ctx, sc *scope, c call) (match, error) {
 		p.history.reach(m.key) // it has no record, so no call waits for it
 	}
 	if ref := (CallRef{
-		run:     p.req.Run,
-		key:     m.key,
-		attempt: p.run.Attempt,
-		kind:    c.kind,
-		undoes:  compensates(ctx),
+		run:    p.req.Run,
+		key:    m.key,
+		kind:   c.kind,
+		undoes: compensates(ctx),
 	}); c.kind == journal.KindDo || c.kind == journal.KindRun || c.kind == journal.KindCall || c.kind == journal.KindSpawn {
-		if m.found {
-			ref.attempt = m.rec.Attempt
-		}
 		sc.last = &ref
 	}
 	full := !m.found && p.history.isFull()

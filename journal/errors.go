@@ -20,7 +20,7 @@ var (
 	// store never returns it for an outage: a write that failed because the store did
 	// not answer may well get through later. One that cannot tell the two apart leaves it
 	// out, and so does one whose write may have waited for a lock.
-	ErrTooSlow = errors.New("the write is too big for the time it had")
+	ErrTooSlow = errors.New("workflow: the write is too big for the time it had")
 	// ErrPinned: the run is pinned to a version this body does not run.
 	ErrPinned = errors.New("workflow: the run is pinned to another version of this flow")
 

@@ -34,18 +34,31 @@ type checkFunc func(*checkSettings)
 func (f checkFunc) checkOpt(s *checkSettings) { f(s) }
 
 // Answers sends these values, one at a time, whenever the flow waits for the
-// signal. When they are used up the wait runs into its deadline.
+// signal. When they are used up the wait runs into its deadline. A value that
+// [workflow.Send] refuses, such as a secret, fails the test.
 func Answers[T any](sig workflow.Signal[T], values ...T) CheckOption {
 	return checkFunc(func(s *checkSettings) {
 		for _, v := range values {
-			b, err := json.Marshal(v)
-			if err != nil {
+			var sent payloadOnly
+			if err := workflow.Send(context.Background(), &sent, workflow.RunRef{ID: "check"}, sig, v); err != nil {
 				s.bad = fmt.Errorf("the answer to %s: %w", sig.Name(), err)
 				return
 			}
-			s.answers[sig.Name()] = append(s.answers[sig.Name()], b)
+			s.answers[sig.Name()] = append(s.answers[sig.Name()], json.RawMessage(sent.payload))
 		}
 	})
+}
+
+// payloadOnly is a host that takes one signal and keeps its payload, as Send encoded it.
+type payloadOnly struct {
+	workflow.Host
+	payload []byte
+}
+
+// Deliver implements workflow.Host.
+func (h *payloadOnly) Deliver(_ context.Context, _ workflow.RunRef, d workflow.Delivery) error {
+	h.payload = d.Payload
+	return nil
 }
 
 // AllowEqual says that calls with these ids are meant to repeat a request with

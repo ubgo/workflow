@@ -346,14 +346,12 @@ func hostCall(ctx context.Context, what string, job bool) (*callState, error) {
 	return cs, nil
 }
 
-// CallRef names one saved call of this run: its key and the attempt that made
-// it. Only the library makes one.
+// CallRef names one saved call of this run. Only the library makes one.
 type CallRef struct {
-	run     RunID
-	key     string
-	attempt int
-	kind    journal.Kind
-	undoes  string // the call it was made to undo, "" for none
+	run    RunID
+	key    string
+	kind   journal.Kind
+	undoes string // the call it was made to undo, "" for none
 }
 
 // Key is the call's key, "charge#0".

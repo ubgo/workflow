@@ -86,7 +86,8 @@ func TestCheck(t *testing.T) {
 			v, err := workflow.Wait(ctx, "w", yes)
 			return x + y + v, err
 		}), []workflowtest.CheckOption{workflowtest.Answers(yes, "ok")}, ""},
-		"a wait with no answer": {flow(func(ctx workflow.Ctx, _ string) (string, error) { return workflow.Wait(ctx, "w", yes) }), nil, "has no answer"},
+		"a wait with no answer":       {flow(func(ctx workflow.Ctx, _ string) (string, error) { return workflow.Wait(ctx, "w", yes) }), nil, "has no answer"},
+		"an answer that Send refuses": {waits, []workflowtest.CheckOption{workflowtest.Answers(yes, "\xff")}, "not valid UTF-8"},
 		"a decision that changes": {flow(func(ctx workflow.Ctx, in string) (string, error) {
 			calls++
 			return send(ctx, fmt.Sprintf("send-%d", calls), in)

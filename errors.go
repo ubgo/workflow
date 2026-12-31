@@ -429,7 +429,7 @@ func (t *ErrorCodes) save(err error) *journal.SavedError {
 // registered with [RegisterErrorType]. Any other error of the action is its text
 // here: its value is seen only inside the action.
 //
-// [CallError.Code] has two codes that no exported error stands for. "abandoned":
+// [CallError.Code] has three codes that no exported error stands for. "abandoned":
 // the worker died during the call as often as the engine allows (its MaxReclaims),
 // or one try was cut off, by a crash or a stop, and could not start again before
 // its policy's Until. Nobody knows whether it was done: look at the provider before

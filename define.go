@@ -413,6 +413,9 @@ func ReleaseWhileWaiting() LimitOption {
 
 // SkipWhenFull creates no run when the limit is full: Start returns
 // ErrSkipped. By default the run is queued.
+//
+// Only a Start is skipped. The run of a schedule's tick and a child of Call or Spawn
+// wait in the queue all the same: for a schedule use [SkipIfRunning].
 func SkipWhenFull() LimitOption { return limitFunc(func(s *limitSettings) { s.skip = true }) }
 
 // LimitBy returns a copy of the flow with a concurrency limit: at most max

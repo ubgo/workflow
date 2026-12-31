@@ -255,7 +255,7 @@ fmt.Fprintln(w, "skipped:", errors.Is(err, workflow.ErrSkipped))
 skipped: true
 ```
 
-With [`SkipWhenFull`](https://pkg.go.dev/github.com/ubgo/workflow#SkipWhenFull) no run is made, and `Start` says so with [`ErrSkipped`](https://pkg.go.dev/github.com/ubgo/workflow#pkg-variables). Runs that are queued count here too. Do not use it for work that must be done: the first run may have read its data before the change that the second one was about.
+With [`SkipWhenFull`](https://pkg.go.dev/github.com/ubgo/workflow#SkipWhenFull) no run is made, and `Start` says so with [`ErrSkipped`](https://pkg.go.dev/github.com/ubgo/workflow#pkg-variables). Runs that are queued count here too. Only a `Start` is skipped: the run of a schedule's tick and a child of `Call` or `Spawn` wait in the queue all the same. For a schedule use [`SkipIfRunning`](https://pkg.go.dev/github.com/ubgo/workflow#SkipIfRunning). Do not use it for work that must be done: the first run may have read its data before the change that the second one was about.
 
 ## Another number for each customer
 

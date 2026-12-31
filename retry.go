@@ -23,7 +23,7 @@ import (
 type RetryPolicy struct {
 	Attempts int           // tries in all, the first included; 1: no retry
 	Initial  time.Duration // the first delay, doubled up to Max; 0: the next try is due at once
-	Max      time.Duration // the longest delay; 0: no bound
+	Max      time.Duration // the longest delay of the backoff; 0: no bound. It does not cut one from RetryAfter or DelayFor
 	Jitter   float64       // 0.2 moves each delay by up to 20% either way, never past Max
 	// No try starts this long after the first one, also when the run was stopped or
 	// waited in a queue meanwhile. Set it well above the worker's poll; 0: no end.
@@ -214,7 +214,7 @@ func Snooze(d time.Duration) error { return snoozeError{max(d, 0)} }
 const maxSnoozes = 100
 
 // RetryAfter is a failed try whose next one waits d instead of the backoff:
-// a provider's Retry-After header. It counts as a try, so without a policy
+// a provider's Retry-After header. The policy's Max does not cut it. It counts as a try, so without a policy
 // that allows another it fails like any error.
 func RetryAfter(d time.Duration, err error) error {
 	if err == nil {
