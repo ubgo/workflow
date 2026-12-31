@@ -71,6 +71,15 @@ type rig struct {
 // newRig opens a store, starts a worker on an engine over it and migrates
 // the outbox beside it, under the store's prefix.
 func newRig(t *testing.T, e enginetest.Engine) *rig {
+	t.Cleanup(func() { // last of all, so that the same test in another round (-count) counts from none
+		runs.Range(func(key, _ any) bool {
+			if strings.HasPrefix(key.(string), t.Name()+"/") {
+				runs.Delete(key)
+			}
+			return true
+		})
+		held.Delete(t.Name())
+	})
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	t.Cleanup(cancel)
 	loc := e.Loc(t)
