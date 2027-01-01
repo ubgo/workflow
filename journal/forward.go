@@ -710,7 +710,9 @@ func (c *childStart) checkForwardOnly() error {
 }
 
 // checkResume refuses to let a run go on after a run above it gave back, or may
-// have given back, what it did, or after an undo of it began.
+// have given back, what it did, or after an undo of it began. It is the one answer to
+// whether a run that stopped may go on as it stands: a resume asks it, and so does what
+// frees the runs above a changed child (freedBy).
 func (st *RunState) checkResume(read ReadRun) error {
 	c := forwardCheck{v: st.view(), read: read}
 	if err := c.v.checkResumeUndone(read); err != nil {

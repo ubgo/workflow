@@ -151,29 +151,34 @@ func (st *RunState) forgetUndoneAbove(tx Tx) error {
 }
 
 // freedBy are the calls above st whose runs go on when st stops them no longer, the nearest
-// first, and the one after them, which st did not stop. undone is a run above, the highest,
-// that an undo touched so that none of them may go on: an undo holds one of them, or gave a run
-// above back with all below it. The call that leads to st counts too, unlike in
-// refuseUndoneAbove: a cancel makes nothing anew, and a reset took it out of the marks before
-// it asks (forgetUndoneAbove).
-func (st *RunState) freedBy(tx Tx) (ups []*caller, undone RunID, err error) {
-	goesOn := true
-	for child := st; ; {
+// first, and the one after them, which st did not stop. Each of those runs is asked what a
+// resume of it is asked (checkResume), the highest first. held is the first refusal: then
+// none of them goes on.
+func (st *RunState) freedBy(tx Tx) (ups []*caller, held, err error) {
+	var freed []*RunState
+	for child := st; ; child = freed[len(freed)-1] {
 		up, err := callerOf(tx, child)
-		if err != nil || up == nil {
-			return ups, undone, err
+		if err != nil {
+			return nil, nil, err
 		}
-		if goesOn {
-			ups, goesOn = append(ups, up), up.isStoppedBy(child.Run)
-			if !goesOn && len(ups) == 1 { // no run goes on by this
-				return ups, "", nil
-			}
+		if up != nil {
+			ups = append(ups, up)
 		}
-		if m := up.run.Undone; m != nil && (m.Whole || goesOn && len(m.held(up.run.Declines)) > 0) {
-			undone = up.run.Run
+		if up == nil || !up.isStoppedBy(child.Run) {
+			break
 		}
-		child = up.run
+		freed = append(freed, up.run)
 	}
+	for _, run := range slices.Backward(freed) {
+		err := run.checkResume(readerOf(tx))
+		if errors.Is(err, ErrMisuse) {
+			return ups, err, nil
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	return ups, nil, nil
 }
 
 // refuseUndoneAbove refuses to start v again alone when it would build on what an undo gave
@@ -239,7 +244,10 @@ func (v View) checkResumeUndone(read ReadRun) error {
 	if err != nil {
 		return err
 	}
-	why := Blocker{Text: "an undo of this run began, and may have given back " + v.undoneCalls(calls) + ", which a resume would build on"}
+	why := Blocker{
+		Text: fmt.Sprintf("an undo of run %s began, and may have given back %s, which a resume would build on", v.Run, v.undoneCalls(calls)),
+		Runs: []RunID{v.Run},
+	}
 	return v.refuseUndone(top.Run, []Blocker{why})
 }
 

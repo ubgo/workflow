@@ -385,16 +385,17 @@ func (st *RunState) stopFor(tx Tx, child RunID, why string, now time.Time) error
 
 // unmark clears a child's changed mark and makes the runs above that it stopped due: the
 // child was resumed, reset alone or cancelled. It is the one place where what becomes of a
-// run starts another one that had stopped, so none goes on that an undo touched (freedBy).
+// run starts another one that had stopped, so none goes on that a resume would be refused
+// (freedBy).
 func unmark(tx Tx, st *RunState, now time.Time) error {
-	ups, undone, err := st.freedBy(tx)
+	ups, held, err := st.freedBy(tx)
 	if err != nil || len(ups) == 0 {
 		return err
 	}
-	if undone != "" {
+	if held != nil {
 		ups[0].forgetChanged(st.Run)
-		ups[0].run.note(now, fmt.Sprintf("child %s stops this run no longer, and yet it does not go on: an undo of run %s began, and may have given back what it would build on."+
-			" Cancel this run, or reset run %s with NextKey for each call that was given back", st.Run, undone, undone))
+		ups[0].run.note(now, fmt.Sprintf("child %s stops this run no longer, and yet it does not go on: %s. Cancel this run, or ask for a resume of it, whose refusal names the other ways on",
+			st.Run, whyHeld(held)))
 		return nil
 	}
 	child := st.Run
@@ -406,6 +407,15 @@ func unmark(tx Tx, st *RunState, now time.Time) error {
 		child = up.run.Run
 	}
 	return nil
+}
+
+// whyHeld is what a refused resume says stands in its way, without the ways on.
+func whyHeld(refused error) string {
+	var forward *ForwardError
+	if errors.As(refused, &forward) {
+		return joinSome(textsOf(forward.Why), "; ")
+	}
+	return refused.Error()
 }
 
 // isStoppedBy reports whether the run stands changed because of that child.

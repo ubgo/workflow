@@ -114,7 +114,8 @@
 //     Call [Run], and never give it back by hand: only Run asks again under the same key.
 //     To keep it and finish the work, reset the run. That is refused when an undo of it began.
 //   - In Effects, with Stuck: Run stops there, and Stuck says what to do.
-//   - In Effects and Undone, or in GivenBack: it is back. Do nothing.
+//   - In Effects and Undone, or in GivenBack: it is back. Do nothing, but where GivenBack has a
+//     Doubt: then it may be back twice, so ask the provider.
 //   - In NotCovered: nobody knows, or no action of the list can undo it. Its Why says what
 //     to do: mostly ask the provider, settle it by hand, and name it in [Skip].
 //   - In Passed: the work of a workflow.Run. Look yourself.

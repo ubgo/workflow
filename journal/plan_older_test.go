@@ -62,6 +62,23 @@ func TestPlanUnknownOfAnotherInput(t *testing.T) {
 	}
 }
 
+// Who asks the provider about that call sees a refund, when the flow made one that may have been
+// for it. So the list says so.
+func TestPlanUnknownNamesARefundInDoubt(t *testing.T) {
+	v := view(rec(1, "charge#0", StatusFailed, keyed, definite, request("i/charge~hB#0"), attempt(2)),
+		rec(2, "refund#0", StatusFailed, keyed, undoes("charge#0"), attempt(2)),
+		rec(3, "ship#0", StatusFailed, keyed, attempt(2)))
+	v.Attempt, v.Past = 2, []Stretch{{Instance: "i", Generation: 1, Attempt: 1, Called: true,
+		Records: []Record{rec(4, "charge#0", StatusFailed, keyed, request("i/charge~hA#0"))}}}
+	p, err := PlanReset(v, ResetRequest{From: "ship#0"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "charge#0 of attempt 1" + DoubtRefund.aside(); !slices.Contains(p.Unknown, want) {
+		t.Errorf("the plan lists %q, want %q in it", p.Unknown, want)
+	}
+}
+
 // The plan has to leave out one that a later attempt settled.
 func TestPlanUnknownThatWasSettled(t *testing.T) {
 	v := view(rec(1, "a#0", StatusFailed, keyed, attempt(3)))

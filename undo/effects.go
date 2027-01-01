@@ -257,6 +257,9 @@ func keyedEffectID(first callRecord, tries []callRecord) string {
 	return cmp.Or(first.Request, first.instance+"/"+first.Key) + "\x00@" + strconv.FormatInt(oldest, 10)
 }
 
+// codeUnsaved is the code that workflow.ErrUnsaved is saved under.
+const codeUnsaved = "unsaved"
+
 // planTry plans one success, or one try whose outcome is unknown. covered is
 // the compensation that covers it.
 func (w *runPlanner) planTry(r callRecord, covered compensation) error {
@@ -273,6 +276,9 @@ func (w *runPlanner) planTry(r callRecord, covered compensation) error {
 			out = "reset the run from there, so that it asks again under the same key, while the provider still knows that key, or " + w.byHand()
 		}
 		why := r.Action + ", " + string(r.Status) + ": nobody knows whether it happened"
+		if r.Err != nil && slices.Contains(strings.Split(r.Err.Code, "+"), codeUnsaved) {
+			why = r.Action + ": it was done, and its result was not saved"
+		}
 		return w.refuseEffect(r, covered, why, out)
 	case covered.state == journal.UndoneUnknown && r.Unsure:
 		return w.refuseEffect(r, compensation{}, r.Action+": an earlier try got no answer and may have made an effect too, since the action is not keyed, and "+

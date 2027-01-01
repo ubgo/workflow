@@ -199,7 +199,7 @@ func (p *planner) unknownBefore() []string {
 		if !s.isOf(p.view.Instance) || s.Attempt == p.view.Attempt || s.happened() || s.Reached || s.GivenBack {
 			continue
 		}
-		out = append(out, fmt.Sprintf("%s of attempt %d", cmp.Or(s.Record.Key, "the body"), s.Attempt))
+		out = append(out, fmt.Sprintf("%s of attempt %d", cmp.Or(s.Record.Key, "the body"), s.Attempt)+s.doubt().aside())
 	}
 	return out
 }

@@ -23,6 +23,7 @@ func undoneCases() []journalCase {
 		{"a child reset alone leaves the marks of other undos above it", otherMarksAboveStay},
 		{"a changed child does not free a run with another call that was given back", changedChildDoesNotFreeAnUndoneRun},
 		{"a cancel of a changed child frees no run above that an undo touched", cancelFreesNoUndoneRun},
+		{"a cancel of a changed child frees no run above that a run further up gave back", cancelFreesNoRefundedRun},
 	}
 }
 
@@ -309,6 +310,56 @@ func cancelFreesNoUndoneRun(s storeCase) {
 		page := s.view(mid).Page
 		if len(page) == 0 || !strings.Contains(string(page[len(page)-1].Output), "an undo of run "+name+"-"+c.names) {
 			s.Errorf("%s: the page of the run above does not say why it stays: %v", name, page)
+		}
+	}
+}
+
+// The top run calls the middle one, which lives on beside it and calls the lowest. The top one
+// gives something back and fails. Then the lowest stops as changed, and the middle one with it.
+// A resume of the middle one is refused when what led to it is back, and then a cancel of the
+// lowest may not start it either: its own saga would give the same money back once more.
+func cancelFreesNoRefundedRun(s storeCase) {
+	for name, c := range map[string]struct {
+		gives      string // the call that the top run gives back, "" for none
+		beforeCall bool   // it did so before it called the middle one, which it then called knowing that
+		stays      bool
+	}{
+		"none":   {},
+		"call":   {gives: "mid#0", stays: true},
+		"charge": {gives: "pay#0", stays: true},
+		"before": {gives: "pay#0", beforeCall: true},
+	} {
+		top, mid, low := name+"-top", name+"-mid", name+"-low"
+		refund := doRecord("refund#0", journal.StatusDone)
+		refund.Compensates = c.gives
+		t := s.start(top, nil)
+		s.put(top, t, doRecord("pay#0", journal.StatusDone))
+		if c.beforeCall {
+			s.put(top, t, refund)
+		}
+		m := s.start(mid, s.call(top, t, "mid#0"))
+		if c.gives != "" && !c.beforeCall {
+			s.put(top, t, refund)
+		}
+		s.settle(top, t, journal.Settlement{Status: journal.RunFailed, Err: &journal.SavedError{Msg: "no stock"}})
+		l := s.start(low, s.call(mid, m, "low#0"))
+		s.waitsOn(mid, m, "low#0")
+		s.settle(low, l, journal.Settlement{Status: journal.RunChanged, Err: &journal.SavedError{Msg: "x#0 differs", Code: "changed"}})
+		s.equal(name+": setting", s.view(mid).Status, journal.RunChanged)
+		want := journal.RunQueued
+		if c.stays {
+			want = journal.RunChanged
+			s.wantUndone(name+": a resume of the middle one", s.goOn(mid), "refund#0")
+		}
+		s.cancel(low)
+		s.reopen()
+		s.equal(name+": the middle run", s.view(mid).Status, want)
+		if !c.stays {
+			continue
+		}
+		page := s.view(mid).Page
+		if len(page) == 0 || !strings.Contains(string(page[len(page)-1].Output), "refund#0 of run "+top) {
+			s.Errorf("%s: the page of the middle run does not say why it stays: %v", name, page)
 		}
 	}
 }

@@ -88,6 +88,8 @@ func planFor(ctx context.Context, store journal.InlineStore, target workflow.Run
 		planned:       map[journal.RunID]bool{target: true},
 		digests:       digests,
 		runNames:      map[journal.RunID]runNames{},
+
+		mayHaveRunTwice: map[string]bool{},
 	}
 	effects, err := p.walk(v, "")
 	if err != nil {
@@ -187,6 +189,8 @@ type planner struct {
 	locked        []lockedEffect        // those whose payloads the codec could not open now
 	passed        []string              // the Runs passed over
 	givenBack     []GivenBack           // what the flow gave back itself
+	// the refunds of the runs walked so far of which an earlier try may have worked too, by their names
+	mayHaveRunTwice map[string]bool
 }
 
 // refuse notes why the effect at path is not covered, and the way out, unless Skip names it. The
@@ -246,11 +250,15 @@ func (p *planner) walk(v journal.View, prefix string) ([]effect, error) {
 	p.refuseMissingGenerations(v, prefix)
 	w := &runPlanner{planner: p, view: v, prefix: prefix, calls: p.records(v)}
 	w.noteNames()
+	w.noteUnsureRefunds()
 	for _, b := range p.bodiesOutsideCalls(v) {
 		p.refuse(prefix+b.name, "", b.covered, "the body of run "+string(v.Run)+" did its work, or may have, outside any saved call", p.byHand())
 	}
 	for _, r := range p.passedRuns(v) {
-		if !p.skip[prefix+r.name] {
+		switch {
+		case r.covered.state == journal.UndoneUnknown: // who looks has to hear of that refund
+			p.refuse(prefix+r.name, "", r.covered, "the work of a workflow.Run is done, or may be", p.byHand())
+		case !p.skip[prefix+r.name]:
 			p.passed = append(p.passed, prefix+r.name)
 		}
 	}
