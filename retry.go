@@ -167,7 +167,8 @@ func Permanent(err error) error {
 // RunInline), but only when nothing the run did stands, or all of it was given back.
 // A child that charged and was then refused a parcel gives false, and its text says
 // "not given back: charge#0". A call counts as work unless its action is ReadOnly or
-// NoEffect. An error of Result or RunInline that is no *RunError is never permanent.
+// NoEffect. Of Result, Final and RunInline an error that is no
+// *RunError is never permanent, nor is that of a run that stopped as changed.
 //
 // It is false too for a call whose last try was refused while an attempt before a reset
 // did the work, or while an earlier try or attempt may have: only a refusal under the
@@ -228,8 +229,11 @@ func readNo(err error, own bool) noAnswer {
 			return saved(e.code)
 		}
 	case *RunError:
-		if own {
+		switch {
+		case own:
 			return saysNothing
+		case e.Status == StatusChanged: // it stopped for its code or its input, and may have done work
+			return saysDoubt
 		}
 	case interface{ Permanent() bool }:
 		return answerOf(e.Permanent())

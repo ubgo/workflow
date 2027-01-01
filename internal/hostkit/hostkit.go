@@ -51,6 +51,9 @@ var (
 	WatchHooks func(hooks []journal.Hooks, report func(what string, c journal.CallInfo, v any)) []journal.Hooks
 	// GaveBack reports a codec error after which a run is given back.
 	GaveBack func(err error) bool
+	// Untold is an error that says nothing of what a run did, as the one who asked gets it: not
+	// permanent, whoever marked it. A *workflow.RunError is returned as it is.
+	Untold func(err error) error
 	// Save is err as the journal keeps it, under a host's *workflow.ErrorCodes
 	// (nil: the built-in codes). It leaves out a decoder's text, which may
 	// quote the payload.

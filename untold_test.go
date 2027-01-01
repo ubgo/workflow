@@ -50,6 +50,41 @@ func TestAnActionGetsNoNoFromACodecBelow(t *testing.T) {
 	}
 }
 
+// failedHost has a run that failed and that nobody repairs.
+type failedHost struct {
+	Host
+	giveUp func()
+}
+
+func (h failedHost) Wait(context.Context, RunRef) (Outcome, error) {
+	h.giveUp()
+	return Outcome{Status: StatusFailed, Error: "no courier"}, nil
+}
+
+// Who waits with Final gives up, for a reason that is marked permanent. The run may have charged.
+func TestFinalThatIsGivenUpIsNoNo(t *testing.T) {
+	closing := errors.New("the shop closes")
+	ctx, stop := context.WithCancelCause(t.Context())
+	h := failedHost{giveUp: func() { stop(Permanent(closing)) }}
+	fl := Define("order", func(Ctx, int) (int, error) { return 0, nil })
+	if _, err := fl.Attach(h, RunRef{ID: "r"}).Final(ctx); !errors.Is(err, closing) || IsPermanent(err) {
+		t.Errorf("%v, permanent: %v; want why the ctx ended, and no no", err, IsPermanent(err))
+	}
+}
+
+// The codec refuses for good to open the input of a run that goes on, so the run stops as
+// changed. What it did before stands.
+func TestAChangedRunIsNoNo(t *testing.T) {
+	saved := (*ErrorCodes)(nil).save(changedBy(unopened{Permanent(errNoKey)}))
+	err := runError(nil, RunRef{ID: "r"}, StatusChanged, saved.Msg, saved.Code, nil, "")
+	if !isSavedPermanent(saved.Code) || !errors.Is(err, ErrChanged) || IsPermanent(err) {
+		t.Errorf("%v with the code %q, permanent: %v; want it changed, and no no", err, saved.Code, IsPermanent(err))
+	}
+	if code := (*ErrorCodes)(nil).Code(err); isSavedPermanent(code) {
+		t.Errorf("an action that returns it is saved with %q", code)
+	}
+}
+
 // What somebody marked, and is no *RunError, is not permanent at the doors RunInline and
 // Result. It keeps its text and all that can be found in it. An error without a mark stays as
 // it is.

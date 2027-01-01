@@ -379,6 +379,7 @@ func init() {
 	hostkit.CheckSignalName = func(name string) error { return validID("signal name", name) }
 	hostkit.CheckDeliveryID = func(id string) error { return validRunKey("delivery id", id) }
 	hostkit.GaveBack = isGiveBack
+	hostkit.Untold = untold
 	hostkit.WatchHooks = watchHooks
 	hostkit.Save = func(codes journal.Codes, err error) *journal.SavedError {
 		t, _ := codes.(*ErrorCodes)

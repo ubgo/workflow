@@ -418,7 +418,8 @@ const finalPoll = time.Second
 // or reset. It sets no limit of its own, so a run that nobody repairs keeps it until
 // ctx ends. A *RunError says that the run was cancelled. Any other error is returned at
 // once and does not mean that the run ended: after a lost connection to the database,
-// for example, call Final again. It reads the output as Result does.
+// for example, call Final again. It reads the output as Result does, and IsPermanent is false
+// for an error that is no *RunError.
 func (h Handle[Out]) Final(ctx context.Context) (Out, error) {
 	for {
 		out, err := h.Result(ctx)
@@ -428,7 +429,7 @@ func (h Handle[Out]) Final(ctx context.Context) (Out, error) {
 		}
 		select {
 		case <-ctx.Done():
-			return out, context.Cause(ctx)
+			return out, untold(context.Cause(ctx))
 		case <-time.After(finalPoll):
 		}
 	}

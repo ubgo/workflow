@@ -269,6 +269,22 @@ func TestAskSaysWhyItsCtxEnded(t *testing.T) {
 	}
 }
 
+// The request was sent, and then nobody waits for the reply any more, for a reason that is
+// marked permanent. The run may act on the request all the same.
+func TestAskThatIsGivenUpIsNoNo(t *testing.T) {
+	h, closing := newHost(), errors.New("the shop closes")
+	done := start(t, h, cart, 1, "cart-2")
+	ctx, stop := context.WithCancelCause(context.Background())
+	_, err := update.Ask[int, int](ctx, muteHost{h, func() { stop(workflow.Permanent(closing)) }}, workflow.RunRef{Flow: "cart", ID: "cart-2"}, add, 3)
+	if !errors.Is(err, closing) || workflow.IsPermanent(err) {
+		t.Errorf("%v, permanent: %v; want why the ctx ended, and no no", err, workflow.IsPermanent(err))
+	}
+	h.ch <- []byte(`{"id":"x","body":1}`)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A host that cannot read ended generations makes Ask stop, never poll on.
 func TestAskStopsWhereItCannotFollow(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

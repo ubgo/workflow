@@ -132,11 +132,12 @@ func replyID(request string) string { return "reply-" + request }
 // That needs a call that was cut off and goes on later than the retention.
 //
 // When ctx ends first, the error names the cause of ctx, and the run may still act on the
-// request.
+// request. No error of Ask is workflow.IsPermanent, whoever marked it, since an earlier try may
+// have sent the request: an action that is sure of its no puts workflow.Permanent around it.
 func Ask[Q, A any](ctx context.Context, h Asker, to workflow.RunRef, sig workflow.Signal[Request[Q]], q Q, opts ...AskOption) (A, error) {
 	a, err := ask[Q, A](ctx, h, to, sig, q, settingsOf(opts).poll)
-	return a, hostkit.WhyEnded(context.Cause(ctx), err, ErrNoReply, ErrReplyFailed, workflow.ErrNotFound, workflow.ErrRunEnded,
-		workflow.ErrMisuse, workflow.ErrUnsupported, workflow.ErrDecode)
+	return a, hostkit.Untold(hostkit.WhyEnded(context.Cause(ctx), err, ErrNoReply, ErrReplyFailed, workflow.ErrNotFound, workflow.ErrRunEnded,
+		workflow.ErrMisuse, workflow.ErrUnsupported, workflow.ErrDecode))
 }
 
 // ask is Ask, with the error of a read that ctx cut off as the store gave it.
