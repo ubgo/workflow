@@ -20,7 +20,8 @@ type ResetPlan struct {
 	// Kept are the keys of the calls that stay.
 	Kept []string
 	// Effects are all that was done, was given back, still stands or still runs,
-	// over the run and every run below it, when the run gave something back.
+	// over the run and every run below it, when the run gave something back in the
+	// generation it is in: a reset makes nothing of an older one again.
 	Effects []Effect
 	// Notes are what else an operator should know: the effects inside the
 	// children that start again that are sent again with nothing to dedupe
