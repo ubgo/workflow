@@ -148,16 +148,6 @@ func (st *RunState) openCall(a Address) *Record {
 	return nil
 }
 
-// takerOf returns the current record that took a signal, nil when none did.
-func (st *RunState) takerOf(signal string) *Record {
-	for _, s := range st.Calls {
-		if s.Record.Took == signal {
-			return &s.Record
-		}
-	}
-	return nil
-}
-
 // stretchFor is the history of one attempt in one generation, made empty when there is
 // none yet. There is never a second one: who looks for what an attempt did finds all of
 // it in one place, with the keys it ran under. The history of the current attempt may hold
