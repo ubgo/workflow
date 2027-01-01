@@ -42,8 +42,8 @@ type RetryPolicy struct {
 	// once with the last error and does not wait for the time to pass. So a failure does not say
 	// that the time is over. Set it well above the worker's poll; 0: no end.
 	// For a time you compute for one call, as with time.Until, give -1 when it is exactly 0.
-	// Below 0 the time is over already, as with a Timeout below 0: a call that was not tried yet
-	// fails at once with ErrTimeout, and nothing is called. Define refuses it.
+	// Below 0 the time is over already: the first try is made, as with any Until, and no second
+	// one. For no try at all give the call a Timeout below 0. Define refuses an Until below 0.
 	// Alone, with Initial 0, the tries follow each other with no pause until then:
 	// give it a delay.
 	Until time.Duration

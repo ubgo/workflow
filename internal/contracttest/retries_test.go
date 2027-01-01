@@ -490,33 +490,35 @@ func TestAPolicyThatNeverRetriesIsRefused(t *testing.T) {
 	}
 }
 
-// The rest of a time may be over when the call is reached. The call then fails at once, as with a
-// Timeout below 0, and the flow goes on, so that it can give back what it did. The record is a
-// definite no, for nothing was sent. A flow's own policy is not computed: Define refuses it.
-func TestAnUntilBelowZeroIsOver(t *testing.T) {
-	over := workflow.RetryPolicy{Initial: time.Second, Until: -time.Minute}
+// The rest of a time may be over when the call is reached. The call has its one try, as with any
+// Until, and no second one, and the flow goes on, so that it can give back what it did. A flow's
+// own policy is not computed: Define refuses it.
+func TestAnUntilBelowZeroAllowsNoSecondTry(t *testing.T) {
+	over := workflow.RetryPolicy{Attempts: 5, Initial: time.Second, Until: -time.Minute}
 	if err := workflow.Define("f", func(workflow.Ctx, int) (int, error) { return 0, nil }, workflow.Retry(over)).Err(); !errors.Is(err, workflow.ErrMisuse) {
 		t.Errorf("on Define: %v, want ErrMisuse", err)
 	}
-	for name, opts := range map[string][]workflow.CallOption{
-		"alone": {workflow.Retry(over)}, "with a Timeout": {workflow.Timeout(time.Hour), workflow.Retry(over)},
-	} {
-		called, back := 0, 0
-		fl := workflow.Define("f", func(ctx workflow.Ctx, _ int) (int, error) {
-			_, err := workflow.Run(ctx, "pay", func(context.Context) (int, error) { called++; return 1, nil }, opts...)
-			if !errors.Is(err, workflow.ErrTimeout) {
-				return 0, fmt.Errorf("the call: %w, want ErrTimeout", err)
+	for _, works := range []bool{true, false} {
+		tries, back := 0, 0
+		fl := workflow.Define("f", func(ctx workflow.Ctx, _ int) (string, error) {
+			_, err := workflow.Run(ctx, "pay", func(context.Context) (int, error) {
+				if tries++; works {
+					return 1, nil
+				}
+				return 0, errors.New("down")
+			}, workflow.Retry(over))
+			if err == nil {
+				return "paid", nil
 			}
-			return workflow.Run(ctx, "give-back", func(context.Context) (int, error) { back++; return 7, nil })
+			return workflow.Run(ctx, "give-back", func(context.Context) (string, error) { back++; return "given back after " + err.Error(), nil })
 		})
-		st := journal.NewMemoryJournal()
-		out, err := workflow.RunInline(bg, fl, 0, workflow.Store(st), workflow.RunIDOf("r"))
-		if err != nil || out != 7 || called != 0 || back != 1 {
-			t.Errorf("%s: %d, %v; %d calls and %d given back, want 7, none and 1", name, out, err, called, back)
+		clk, want := clock.NewFake(startOf2026), "paid"
+		if !works {
+			want = "given back after pay#0: down"
 		}
-		v, err := st.View(bg, "r")
-		if err != nil || len(v.Records) != 2 || v.Records[0].Status != journal.StatusFailed || !v.Records[0].Definite {
-			t.Errorf("%s: the records are %+v, %v; want the first a definite no", name, v.Records, err)
+		out, err := workflow.RunInline(bg, fl, 0, workflow.Clock(clk))
+		if err != nil || out != want || tries != 1 || !clk.Now().Equal(startOf2026) {
+			t.Errorf("a first try that works %v: %q, %v after %d tries and %v; want %q after 1 and at once", works, out, err, tries, clk.Now().Sub(startOf2026), want)
 		}
 	}
 }

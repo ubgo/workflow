@@ -52,7 +52,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Changed
 
-- `Retry` on a call takes an `Until` below 0: the time is over already, as with `Timeout`, so the call fails at once with `ErrTimeout` and the flow goes on. It stopped the run with `ErrMisuse`, before the flow could give anything back.
+- `Retry` on a call takes an `Until` below 0: the time is over already, so the call has one try and no second one, and the flow goes on. It stopped the run with `ErrMisuse`, before the flow could give anything back.
 - `Schedule` refuses `FireAll` with `SkipIfRunning`. Of several missed ticks one ran, and the others were skipped for good.
 - `CallError.Message` is now `CallError.Msg`, the name that `journal.SavedError` has for the same text. What is saved does not change.
 - `RetryPolicy` refuses a `Jitter` above 1 or NaN with `ErrMisuse`. A 20 meant for 20% made about half of the delays 0.
