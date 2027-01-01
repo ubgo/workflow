@@ -28,6 +28,11 @@ func (m *wordLife) holdReaders() {
 	if err != nil {
 		m.Fatal(err, m.log)
 	}
+	page, err := m.st.page(m.id)
+	if err != nil {
+		m.Fatal(err, m.log)
+	}
+	report.Found, report.Asked = append(report.Found, page.Found...), append(report.Asked, page.Asked...)
 	for _, c := range report.Found {
 		kind := c.Kind
 		if m.changed != "" {

@@ -389,7 +389,11 @@ func (m *replacedLife) agrees() {
 		if err != nil {
 			m.Fatal(err, m.log)
 		}
-		for _, c := range rep.Found {
+		page, err := m.st.page(run)
+		if err != nil {
+			m.Fatal(err, m.log)
+		}
+		for _, c := range append(rep.Found, page.Found...) {
 			m.lie(c.Kind, "of run %d: %s", m.number(run), c.How)
 		}
 	}

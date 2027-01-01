@@ -185,6 +185,17 @@ type WordStore struct {
 	// Move pins a run that has not ended to another version of its flow. nil: the store has
 	// no such call.
 	Move func(run workflow.RunID, version int) error
+	// Page is another one that tells a person of a run, and holds itself to the history.
+	// nil: nobody does.
+	Page func(run workflow.RunID) (agree.Report, error)
+}
+
+// page is what Page says, nothing when there is none.
+func (s WordStore) page(run workflow.RunID) (agree.Report, error) {
+	if s.Page == nil {
+		return agree.Report{}, nil
+	}
+	return s.Page(run)
 }
 
 // wordLife is one life of a random order.
