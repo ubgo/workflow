@@ -353,7 +353,7 @@ func sortedKeys(of map[string]bool) (out []string) {
 // holdSkips gives each name of the list to undo.Skip, as a person does who gave that back by hand. Undo takes
 // it for just what the name leads to, or refuses it and offers the names that settle that.
 func (q Readers) holdSkips(ctx context.Context, h *history, leads map[string]*led, say func(kind, name string)) {
-	all, err := q.asksFor(ctx)
+	all, _, err := q.asksFor(ctx)
 	if err != nil {
 		return // another check holds that undo can plan
 	}
@@ -379,22 +379,36 @@ func (q Readers) holdSkips(ctx context.Context, h *history, leads map[string]*le
 		if len(of) == 0 {
 			continue
 		}
-		left, err := q.asksFor(ctx, name)
+		left, isBack, err := q.asksFor(ctx, name)
 		if err != nil {
 			if offers, isSaid := offeredBy(err); isSaid && slices.ContainsFunc(sortedKeys(of), func(x string) bool { return !slices.Contains(offers, x) }) {
 				say(skipHidesName, name)
 			}
 			continue
 		}
-		for _, x := range all {
-			switch isLeft := slices.Contains(left, x); {
-			case of[x] && isLeft:
-				say(skipLeavesThing, name+" leaves "+x)
-			case !of[x] && !isLeft:
-				say(skipTakesOther, name+" takes "+x)
-			}
+		leaves, takes := skipped(of, all, left, isBack)
+		for _, x := range leaves {
+			say(skipLeavesThing, name+" leaves "+x)
+		}
+		for _, x := range takes {
+			say(skipTakesOther, name+" takes "+x)
 		}
 	}
+}
+
+// skipped compares what undo asks about before and after a Skip whose name leads to the things of: it
+// leaves some of these, or takes others. What undo shows as given back, now that it has no question
+// about it, is not taken.
+func skipped(of map[string]bool, before, after, isBack []string) (leaves, takes []string) {
+	for _, x := range before {
+		switch isLeft := slices.Contains(after, x); {
+		case of[x] && isLeft:
+			leaves = append(leaves, x)
+		case !of[x] && !isLeft && !slices.Contains(isBack, x):
+			takes = append(takes, x)
+		}
+	}
+	return leaves, takes
 }
 
 // offeredBy are the names that the refusal of undo.Skip offers, when it names them all.
@@ -403,8 +417,9 @@ func offeredBy(err error) ([]string, bool) {
 	return strings.Split(list, ", "), isSaid && !moreLeft.MatchString(" "+list) && !strings.Contains(list, ", and ")
 }
 
-// asksFor are the names of all that undo would give back or asks a person about, when that person skips these.
-func (q Readers) asksFor(ctx context.Context, skip ...string) (out []string, err error) {
+// asksFor are the names of all that undo would give back or asks a person about, when that person skips these,
+// and of what it shows as given back already.
+func (q Readers) asksFor(ctx context.Context, skip ...string) (out, isBack []string, err error) {
 	plan, err := undo.Plan(ctx, q.Store, q.Run, q.Actions, undo.Skip(skip...))
 	var left *undo.NotCoveredError
 	switch {
@@ -412,15 +427,17 @@ func (q Readers) asksFor(ctx context.Context, skip ...string) (out []string, err
 		out = slices.Clone(left.Keys)
 		plan, err = undo.Plan(ctx, q.Store, q.Run, q.Actions, undo.Skip(append(slices.Clone(left.Keys), skip...)...))
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	case err != nil:
-		return nil, err
+		return nil, nil, err
 	}
 	for _, e := range plan.Effects {
-		if !e.Undone {
+		if e.Undone {
+			isBack = append(isBack, e.Key)
+		} else {
 			out = append(out, e.Key)
 		}
 	}
-	return out, nil
+	return out, isBack, nil
 }
