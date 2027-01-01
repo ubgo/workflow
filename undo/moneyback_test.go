@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"math/rand"
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -804,7 +804,7 @@ const storiesOnSQL = 15
 
 // Whoever charged, whatever came after it and whoever gave it back: undo never gives back
 // what was given back, and names what it does not give back.
-// A share (WF_PART) plays the tables of its own.
+// A share (WF_PART) plays the tables, or the pieces of them, of its own.
 func TestMoneyIsGivenBackOnce(t *testing.T) {
 	share, err := shares.Env()
 	if err != nil {
@@ -864,44 +864,43 @@ func TestMoneyIsGivenBackOnce(t *testing.T) {
 			if w.moves {
 				name = "moves/" + name
 			}
-			tables++
-			if !share.Has(tables - 1) {
+			pieces := 1
+			if os.Getenv("WF_STORIES") == "all" && os.Getenv("WFTEST_ONSQL_DIR") == "" && c.least > someStories {
+				pieces = tablePieces
+			}
+			var has []int // the pieces of this share
+			for i := range pieces {
+				if share.Has(tables + i) {
+					has = append(has, i)
+				}
+			}
+			tables += pieces
+			if mine += len(has); len(has) == 0 {
 				continue
 			}
-			mine++
+			begin := func(want []int, some *rand.Rand) *story {
+				return &story{want: want, any: some, payer: c.payer, how: w.how, by: w.by, codec: w.codec, retry: w.retry, late: w.late, moves: w.moves,
+					resets: c.resets, small: c.small, refunds: map[string][]*payment{}}
+			}
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
-				var some *rand.Rand // nil: every story is played
-				most := someStories
-				if os.Getenv("WFTEST_ONSQL_DIR") != "" {
-					most, some = storiesOnSQL, rand.New(rand.NewSource(1))
-				} else if os.Getenv("WF_STORIES") != "all" && c.least > someStories {
-					some = rand.New(rand.NewSource(1))
+				if pieces == 1 {
+					playTable(t, begin, c.least)
+					return
 				}
-				played, wrong := 0, map[string]int{}
-				shortest := map[string][]string{}
-				for want := []int{}; want != nil && (some == nil || played < most); played++ {
-					st := &story{want: want, any: some, payer: c.payer, how: w.how, by: w.by, codec: w.codec, retry: w.retry, late: w.late, moves: w.moves,
-						resets: c.resets, small: c.small, refunds: map[string][]*payment{}}
-					if w := st.play(); w != "" {
-						if wrong[w]++; shortest[w] == nil || len(st.log) < len(shortest[w]) {
-							shortest[w] = st.log
-						}
+				var played atomic.Int64
+				t.Cleanup(func() { // after the pieces
+					if n := played.Load(); len(has) == pieces && !t.Failed() && n < int64(c.least) {
+						t.Errorf("%d stories, want at least %d", n, c.least)
 					}
-					if some == nil {
-						want = st.next()
-					}
-				}
-				if some == nil {
-					t.Logf("%d stories, the whole table", played)
-				} else {
-					t.Logf("%d stories, a random share of %d or more: task test:money plays each", played, c.least)
-				}
-				if some == nil && played < c.least {
-					t.Errorf("%d stories, want at least %d", played, c.least)
-				}
-				for _, w := range slices.Sorted(maps.Keys(wrong)) {
-					t.Errorf("%d stories: %s; the shortest:\n  %s", wrong[w], w, strings.Join(shortest[w], "\n  "))
+				})
+				for _, i := range has {
+					t.Run(fmt.Sprintf("piece %d of %d", i+1, pieces), func(t *testing.T) {
+						t.Parallel()
+						n := playPiece(t, begin, i, pieces)
+						played.Add(int64(n))
+						t.Logf("%d stories of %s, which has %d or more", n, name, c.least)
+					})
 				}
 			})
 		}
