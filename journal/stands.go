@@ -385,7 +385,7 @@ func (v View) Compensating() map[RunID]bool {
 // attempt and generation, each by its place: those with a link (Record.Compensates), and any
 // other try of the same effect. Code that forgot the link may have sent a refund before a
 // reset, or after one: with one key and one action it is one refund, and it is enough that one
-// try that did it, or may have (mayHaveUndone), has the link. Compensating says the same of children. A
+// try that did it, or may have, has the link. Compensating says the same of children. A
 // refund under another key, or by another action, may be a second one, and only its own link
 // counts.
 func (v View) CompensatingCalls() map[CallPlace]bool {
