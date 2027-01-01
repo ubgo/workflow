@@ -118,7 +118,7 @@ func (v View) refuseUndone(top RunID, why []Blocker, again *ResetRequest) error 
 	if again != nil {
 		ways = append(ways, newResetWay(*again, "makes what was given back anew, under new keys: see first that the undo ended, or it stands twice"))
 	}
-	text, runs := "finish the undo with undo.Run, and start a new run", []RunID(nil)
+	text, runs := "call undo.Run once more, which finishes the undo, also one that stopped before it gave anything back, and start a new run", []RunID(nil)
 	if top != v.Run {
 		text, runs = text+" in the place of run "+string(top), []RunID{top}
 	}

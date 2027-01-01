@@ -19,11 +19,16 @@ func markRuns(ctx context.Context, store journal.InlineStore, target journal.Run
 	if len(effects) == 0 {
 		return nil
 	}
-	marks, err := marksFor(readOnce(ctx, store), target, effects)
+	read := readOnce(ctx, store)
+	marks, err := marksFor(read, target, effects)
 	if err != nil {
 		return err
 	}
-	for _, run := range slices.Sorted(maps.Keys(marks)) {
+	runs, err := topFirst(read, slices.Sorted(maps.Keys(marks)))
+	if err != nil {
+		return err
+	}
+	for _, run := range runs {
 		b, err := store.Begin(ctx, journal.BeginRequest{Run: run, Operator: true, Undone: marks[run]})
 		switch {
 		case errors.Is(err, journal.ErrLeaseLost):
@@ -67,4 +72,23 @@ func marksFor(read journal.ReadRun, target journal.RunID, effects []effect) (map
 		}
 	}
 	return marks, nil
+}
+
+// topFirst puts a run before those below it. The one at the top starts the others, so when
+// somebody had the work go on meanwhile, the first mark is refused, and no run keeps one of
+// an undo that gave nothing back.
+func topFirst(read journal.ReadRun, runs []journal.RunID) ([]journal.RunID, error) {
+	depth := map[journal.RunID]int{}
+	for _, run := range runs {
+		v, err := read(run)
+		for err == nil && v.Parent != nil {
+			depth[run]++
+			v, err = v.Above(read)
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	slices.SortStableFunc(runs, func(a, b journal.RunID) int { return depth[a] - depth[b] })
+	return runs, nil
 }

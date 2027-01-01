@@ -241,3 +241,58 @@ func TestTwoUndosOfOneFamilyAtOnce(t *testing.T) {
 		t.Errorf("given back %v, want the charge and the fee once", got)
 	}
 }
+
+// goesOn has the order go on, as a resume does, when the undo comes to mark its first run.
+type goesOn struct {
+	journal.InlineStore
+	before func()
+	marked *[]journal.RunID
+}
+
+func (s goesOn) Begin(ctx context.Context, req journal.BeginRequest) (journal.Begun, error) {
+	if req.Undone != nil && len(*s.marked) == 0 {
+		s.before()
+	}
+	b, err := s.InlineStore.Begin(ctx, req)
+	if req.Undone != nil {
+		*s.marked = append(*s.marked, req.Run)
+	}
+	return b, err
+}
+
+// An undo of the child alone comes too late: the order above it was started again just
+// before. No run keeps a mark, since nothing was given back.
+func TestAnUndoThatComesTooLateLeavesNoMark(t *testing.T) {
+	ctx, store, b := context.Background(), newStore(), &book{}
+	charge := act{name: "charge", keyed: true, book: b}
+	pay := workflow.Define("pay", func(ctx workflow.Ctx, in string) (string, error) {
+		return workflow.Do(ctx, "card", sendsKey{charge}, in)
+	})
+	order := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Call(ctx, "pay", pay, in); err != nil {
+			return "", err
+		}
+		return "", errors.New("no stock")
+	})
+	const top = "z-order" // its id comes after that of its child
+	if _, err := workflow.RunInline(ctx, order, "10", workflow.Store(store), workflow.RunIDOf(top)); err == nil {
+		t.Fatal("setting: the order failed")
+	}
+	v, err := store.View(ctx, top)
+	if err != nil || len(v.Children) != 1 {
+		t.Fatalf("setting: %v, %v", v.Children, err)
+	}
+	child, marked := v.Children[0].Run, []journal.RunID{}
+	late := goesOn{store, func() { operatorReset(t, store, top, journal.ResetRequest{From: journal.FromStart, KeepDone: true}) }, &marked}
+	if _, err := undo.Run(ctx, late, child, actions(t, charge)); !errors.Is(err, undo.ErrNotStopped) || len(b.list()) != 0 {
+		t.Fatalf("given back %v: %v", b.list(), err)
+	}
+	if !slices.Equal(marked, []journal.RunID{top}) {
+		t.Errorf("asked to mark %v, want the order first and then nobody", marked)
+	}
+	for _, run := range []journal.RunID{top, child} {
+		if v, err := store.View(ctx, run); err != nil || v.Undone != nil {
+			t.Errorf("run %s has the mark %+v, %v", run, v.Undone, err)
+		}
+	}
+}
