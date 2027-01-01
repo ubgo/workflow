@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow/clock"
+	"github.com/ubgo/workflow/sqlstore/internal/dbx"
 )
 
 // Lease ends and due times are the database's: the processes that share it may have
@@ -57,7 +58,7 @@ func (s *Store) Now(ctx context.Context) (time.Time, error) {
 
 // readClock takes a reading through the gate, in lane l, and keeps it.
 func (s *Store) readClock(ctx context.Context, l lane) (t time.Time, err error) {
-	err = s.single(ctx, l, func(ctx context.Context, q pooled) error {
+	err = s.single(ctx, l, func(ctx context.Context, q dbx.Conn) error {
 		t, err = s.readClockOn(ctx, q)
 		return err
 	})

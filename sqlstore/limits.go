@@ -11,6 +11,7 @@ import (
 
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/sqlstore/internal/dbx"
 )
 
 // A limit key's row (limitsTable) holds its cap and the count of slots held; a
@@ -234,13 +235,13 @@ func (b *Backend) Holding(ctx context.Context, key string) (int, backend.Limit, 
 	s := b.s
 	h := hashKey(key)
 	var n int
-	if err := s.single(ctx, laneWork, func(ctx context.Context, q pooled) error {
+	if err := s.single(ctx, laneWork, func(ctx context.Context, q dbx.Conn) error {
 		return q.QueryRowContext(ctx, s.sql(holdingSQL), h).Scan(&n)
 	}); err != nil {
 		return 0, backend.Limit{}, err
 	}
 	var maxRuns, none int64
-	err := s.single(ctx, laneWork, func(ctx context.Context, q pooled) error {
+	err := s.single(ctx, laneWork, func(ctx context.Context, q dbx.Conn) error {
 		return q.QueryRowContext(ctx, s.sql("SELECT max_runs, no_limit FROM {limits} WHERE key_hash = ?"), h).Scan(&maxRuns, &none)
 	})
 	switch {

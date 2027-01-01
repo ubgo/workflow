@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/ubgo/sqlb/contrib/migrate"
+	"github.com/ubgo/workflow/sqlstore/internal/dbx"
 	"github.com/ubgo/workflow/sqlstore/internal/decl"
 )
 
@@ -45,7 +46,11 @@ func (s *Store) Migrate(ctx context.Context) error {
 		return fmt.Errorf("sqlstore: migrate: %w", err)
 	}
 	q := s.sql("INSERT INTO {meta} (id, n) VALUES (1, 0) ON CONFLICT (id) DO NOTHING")
-	if _, err := s.db.ExecContext(s.whole(ctx), q); err != nil {
+	err := s.base.Single(ctx, s.db, func(ctx context.Context, db dbx.Conn) error {
+		_, err := db.ExecContext(ctx, q)
+		return err
+	})
+	if err != nil {
 		return fmt.Errorf("sqlstore: migrate: %w", err)
 	}
 	return nil

@@ -3,7 +3,6 @@ package outbox
 import (
 	"cmp"
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"slices"
@@ -79,19 +78,15 @@ func (r *Relay) claim(ctx context.Context) (c claimed, err error) {
 	for i := 0; i < len(r.flows) && left > 0; i++ {
 		flow := r.flows[(first+i)%len(r.flows)]
 		place[flow] = i
-		var res sql.Result
+		var n int64
 		err := r.ask(ctx, func(ctx context.Context) (err error) {
-			res, err = o.db.ExecContext(o.base.Whole(ctx), o.claimSQL(),
+			n, err = o.exec(ctx, o.claimSQL(),
 				taken, until, // SET
 				statusPending, flow, now, now, left)
 			return err
 		})
 		if err != nil {
 			return claimed{}, fmt.Errorf("outbox: claim: %w", err)
-		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return claimed{}, fmt.Errorf("outbox: claim: rows affected: %w", err)
 		}
 		left -= n
 	}
@@ -102,9 +97,11 @@ func (r *Relay) claim(ctx context.Context) (c claimed, err error) {
 	var e entry
 	q := o.base.SQL("SELECT " + entryCols + " FROM {outboxes} WHERE lease_token = ? ORDER BY due, seq")
 	err = r.ask(ctx, func(ctx context.Context) error {
-		return sqlb.Each(o.base.Whole(ctx), o.db, sqlb.NewQuery(q, []any{taken}, e.targets()), func() error {
-			c.entries = append(c.entries, e.row())
-			return nil
+		return o.single(ctx, func(ctx context.Context, db dbx.Conn) error {
+			return sqlb.Each(ctx, db, sqlb.NewQuery(q, []any{taken}, e.targets()), func() error {
+				c.entries = append(c.entries, e.row())
+				return nil
+			})
 		})
 	})
 	if err != nil {
@@ -370,11 +367,7 @@ func (r *Relay) giveBack(ctx context.Context, token string) error {
 func (r *Relay) write(ctx context.Context, q string, args ...any) (int64, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), writeTimeout)
 	defer cancel()
-	res, err := r.o.db.ExecContext(r.o.base.Whole(ctx), r.o.base.SQL(q), args...)
-	if err != nil {
-		return 0, err
-	}
-	return res.RowsAffected()
+	return r.o.exec(ctx, r.o.base.SQL(q), args...)
 }
 
 // writeTimeout bounds each write of a relay about the entries it has.

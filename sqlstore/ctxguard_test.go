@@ -10,13 +10,16 @@ import (
 )
 
 // TestNoStatementIsCancelledOnSQLite reads the code of the store and the
-// outbox and fails on a statement sent to the *sql.DB under a ctx other than
-// whole's or dbx.DB.Whole's (Store.whole says what a cancelled statement does to the pool), or
-// a transaction begun anywhere but in the places below, which use whole's
-// rule themselves. Store.single hands its statement a connection and whole's ctx,
-// so that one is not read here.
+// outbox and fails on a statement sent to the *sql.DB itself. On SQLite such a
+// statement is wrong under either ctx: under the caller's it may be cut short
+// (Store.whole says what that does to the pool), and under whole's it waits
+// for a connection without an end. dbx.DB.Single takes the connection under the
+// first and runs the statement under the second. A transaction is begun only in
+// the places below, which do the same themselves.
 func TestNoStatementIsCancelledOnSQLite(t *testing.T) {
 	begins := map[string]bool{"read": true, "begin": true}
+	onPostgres := map[string]bool{"judgeSlow": true} // never runs on SQLite
+	single := map[string]bool{"single": true, "Single": true, "exec": true}
 	seen := 0
 	for _, dir := range []string{".", "outbox"} {
 		files, err := filepath.Glob(filepath.Join(dir, "*.go"))
@@ -39,15 +42,22 @@ func TestNoStatementIsCancelledOnSQLite(t *testing.T) {
 				}
 				ast.Inspect(fn.Body, func(n ast.Node) bool {
 					call, ok := n.(*ast.CallExpr)
-					if !ok || !onDB(call) || len(call.Args) == 0 {
+					if !ok || len(call.Args) == 0 {
 						return true
 					}
-					seen++
-					name := call.Fun.(*ast.SelectorExpr).Sel.Name
-					if name == "BeginTx" && begins[fn.Name.Name] || wholeCtx(call.Args[0]) {
+					sel, ok := call.Fun.(*ast.SelectorExpr)
+					if !ok {
 						return true
 					}
-					t.Errorf("%s: %s in %s may be cancelled: give it whole(ctx)", fset.Position(call.Pos()), name, fn.Name.Name)
+					name := sel.Sel.Name
+					if single[name] {
+						seen++
+						return true
+					}
+					if !onDB(call) || name == "BeginTx" && begins[fn.Name.Name] || onPostgres[fn.Name.Name] {
+						return true
+					}
+					t.Errorf("%s: %s in %s goes to the pool itself: send it through Single", fset.Position(call.Pos()), name, fn.Name.Name)
 					return true
 				})
 			}
@@ -76,13 +86,4 @@ func onDB(call *ast.CallExpr) bool {
 func isDB(e ast.Expr) bool {
 	sel, ok := e.(*ast.SelectorExpr)
 	return ok && sel.Sel.Name == "db"
-}
-
-func wholeCtx(e ast.Expr) bool {
-	call, ok := e.(*ast.CallExpr)
-	if !ok {
-		return false
-	}
-	sel, ok := call.Fun.(*ast.SelectorExpr)
-	return ok && (sel.Sel.Name == "whole" || sel.Sel.Name == "Whole" || sel.Sel.Name == "WithoutCancel")
 }

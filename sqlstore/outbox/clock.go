@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow/internal/storable"
+	"github.com/ubgo/workflow/sqlstore/internal/dbx"
 )
 
 // nowSQL is the time as a SQL expression, in Unix nanoseconds, with its arguments:
@@ -28,6 +29,24 @@ func (o *Outbox) laterSQL(d time.Duration) (string, []any) {
 	return "CASE WHEN " + now + " < ? THEN " + now + " + ? ELSE ? END", []any{last - int64(d), int64(d), last}
 }
 
+// single runs one statement on the database of the outbox (dbx.DB.Single).
+func (o *Outbox) single(ctx context.Context, fn func(ctx context.Context, db dbx.Conn) error) error {
+	return o.base.Single(ctx, o.db, fn)
+}
+
+// exec runs one statement that changes rows, and returns how many.
+func (o *Outbox) exec(ctx context.Context, q string, args ...any) (n int64, err error) {
+	err = o.single(ctx, func(ctx context.Context, db dbx.Conn) error {
+		res, err := db.ExecContext(ctx, q, args...)
+		if err != nil {
+			return err
+		}
+		n, err = res.RowsAffected()
+		return err
+	})
+	return n, err
+}
+
 // now reads the time once, in Unix nanoseconds, for a statement that needs the
 // same time in several places.
 func (o *Outbox) now(ctx context.Context) (int64, error) {
@@ -36,7 +55,8 @@ func (o *Outbox) now(ctx context.Context) (int64, error) {
 	}
 	q, _ := o.nowSQL()
 	var n int64
-	if err := o.db.QueryRowContext(o.base.Whole(ctx), "SELECT "+q).Scan(&n); err != nil {
+	err := o.single(ctx, func(ctx context.Context, db dbx.Conn) error { return db.QueryRowContext(ctx, "SELECT "+q).Scan(&n) })
+	if err != nil {
 		return 0, fmt.Errorf("outbox: read the database clock: %w", err)
 	}
 	return n, nil

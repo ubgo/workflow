@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/sqlstore/internal/dbx"
 )
 
 const (
@@ -38,7 +39,7 @@ func (b *Backend) finishOthers(ctx context.Context) ([]journal.Change, error) {
 		return nil, err
 	}
 	var wakes, dead int
-	err := s.single(ctx, laneClaim, func(ctx context.Context, q pooled) error {
+	err := s.single(ctx, laneClaim, func(ctx context.Context, q dbx.Conn) error {
 		return q.QueryRowContext(ctx, s.sql(`SELECT
 	(SELECT COUNT(*) FROM (SELECT 1 FROM {limits} WHERE rewake = 1 LIMIT 1) w),
 	(SELECT COUNT(*) FROM (SELECT 1 FROM {runs} WHERE dead_at <= ? ORDER BY dead_at LIMIT 1) d)`), nanos(s.clock.now())).Scan(&wakes, &dead)

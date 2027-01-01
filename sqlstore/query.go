@@ -85,23 +85,12 @@ func (s *Store) forUpdate() string {
 // the rest. It is empty on SQLite.
 func (s *Store) skipLocked() string { return s.base.SkipLocked() }
 
-// pooled is the pool, or one connection of it.
-type pooled interface {
-	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-}
-
 // single runs one statement through the gate, in lane l, with the ctx it hands to fn. On
 // SQLite only writes wait at the gate, and none is a single statement: ctx ends the wait
 // for a connection there, not the statement (whole).
-func (s *Store) single(ctx context.Context, l lane, fn func(ctx context.Context, q pooled) error) error {
+func (s *Store) single(ctx context.Context, l lane, fn func(ctx context.Context, q dbx.Conn) error) error {
 	if !s.pg() {
-		conn, err := s.db.Conn(ctx)
-		if err != nil {
-			return err
-		}
-		defer conn.Close()
-		return fn(s.whole(ctx), conn)
+		return s.base.Single(ctx, s.db, fn)
 	}
 	if err := s.gate.enter(ctx, l); err != nil {
 		return err
@@ -112,7 +101,7 @@ func (s *Store) single(ctx context.Context, l lane, fn func(ctx context.Context,
 
 // query runs a read of many rows through the gate; scan reads one row.
 func (s *Store) query(ctx context.Context, q string, args []any, scan func(*sql.Rows) error) error {
-	return s.single(ctx, laneWork, func(ctx context.Context, p pooled) error {
+	return s.single(ctx, laneWork, func(ctx context.Context, p dbx.Conn) error {
 		rows, err := p.QueryContext(ctx, s.sql(q), args...)
 		if err != nil {
 			return err

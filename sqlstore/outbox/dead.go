@@ -12,6 +12,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/internal/hostkit"
+	"github.com/ubgo/workflow/sqlstore/internal/dbx"
 )
 
 // DeadEntry is an entry as ListDead, a DeadFunc and a DropFunc see it. A dead one
@@ -72,7 +73,9 @@ func (o *Outbox) ListDead(ctx context.Context, q DeadQuery) ([]DeadEntry, error)
 	if q.After != "" {
 		var seq int64
 		find := o.base.SQL("SELECT seq FROM {outboxes} WHERE id = ? AND status = ?")
-		err := sqlb.One(o.base.Whole(ctx), o.db, sqlb.NewQuery(find, []any{q.After, statusDead}, []any{&seq}))
+		err := o.single(ctx, func(ctx context.Context, db dbx.Conn) error {
+			return sqlb.One(ctx, db, sqlb.NewQuery(find, []any{q.After, statusDead}, []any{&seq}))
+		})
 		if errors.Is(err, sqlb.ErrNoRows) {
 			return nil, fmt.Errorf("%w: dead entry %q", workflow.ErrNotFound, q.After)
 		}
@@ -88,7 +91,7 @@ func (o *Outbox) ListDead(ctx context.Context, q DeadQuery) ([]DeadEntry, error)
 	var e entry
 	var lastErr sql.NullString
 	var damaged backend.DamagedError
-	err := sqlb.Each(o.base.Whole(ctx), o.db, sqlb.NewQuery(page, args, append(e.targets(), &lastErr)), func() error {
+	read := func() error {
 		row := e.row()
 		if row.bad != nil {
 			damaged.Names = append(damaged.Names, row.id)
@@ -97,6 +100,9 @@ func (o *Outbox) ListDead(ctx context.Context, q DeadQuery) ([]DeadEntry, error)
 		}
 		out = append(out, row.dead(row.attempts, lastErr.String))
 		return nil
+	}
+	err := o.single(ctx, func(ctx context.Context, db dbx.Conn) error {
+		return sqlb.Each(ctx, db, sqlb.NewQuery(page, args, append(e.targets(), &lastErr)), read)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("outbox: list dead entries: %w", err)
@@ -117,16 +123,12 @@ func (o *Outbox) Requeue(ctx context.Context, id string) error {
 	}
 	now, nowArgs := o.nowSQL() // due at once by the database's clock (or WithClock's)
 	args := slices.Concat([]any{statusPending}, nowArgs, []any{id, statusDead})
-	res, err := o.db.ExecContext(o.base.Whole(ctx), o.base.SQL(`
+	n, err := o.exec(ctx, o.base.SQL(`
 		UPDATE {outboxes}
 		SET status = ?, attempts = 0, due = `+now+`, lease_token = NULL, lease_until = 0
 		WHERE id = ? AND status = ?`), args...)
 	if err != nil {
 		return fmt.Errorf("outbox: requeue %q: %w", id, err)
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("outbox: requeue %q: rows affected: %w", id, err)
 	}
 	if n == 0 {
 		return fmt.Errorf("%w: dead entry %q", workflow.ErrNotFound, id)

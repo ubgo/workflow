@@ -10,12 +10,13 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/sqlstore/internal/dbx"
 )
 
 // Get implements backend.Backend: ErrNotFound when no run has the id or the key.
 func (b *Backend) Get(ctx context.Context, ref workflow.RunRef) (r backend.RunRow, err error) {
 	s := b.s
-	err = s.single(ctx, laneWork, func(ctx context.Context, q pooled) error {
+	err = s.single(ctx, laneWork, func(ctx context.Context, q dbx.Conn) error {
 		r, err = b.get(ctx, q, ref)
 		return err
 	})

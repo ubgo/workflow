@@ -6,6 +6,7 @@ package dbx
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"fmt"
 	"regexp"
@@ -79,6 +80,27 @@ func (db DB) Whole(ctx context.Context) context.Context {
 		return ctx
 	}
 	return context.WithoutCancel(ctx)
+}
+
+// Conn is a pool, or one connection of it.
+type Conn interface {
+	sqlb.DBTX
+	QueryRowContext(ctx context.Context, q string, args ...any) *sql.Row
+}
+
+// Single runs one statement, which fn sends to q under the ctx it is handed. On SQLite
+// that is Whole's, and q is one connection: ctx ends the wait for it, which may be long when
+// the app holds the only one, and not the statement.
+func (db DB) Single(ctx context.Context, pool *sql.DB, fn func(ctx context.Context, q Conn) error) error {
+	if db.PG() {
+		return fn(ctx, pool)
+	}
+	conn, err := pool.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	return fn(db.Whole(ctx), conn)
 }
 
 // SkipLocked ends a read that takes the rows no other write holds and passes
