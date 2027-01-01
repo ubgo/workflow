@@ -62,9 +62,11 @@ func WithSchema(s string) Option {
 	}
 }
 
-// IDGenerator returns a new entry ID of 1 to 64 bytes. No two writers of the table may
-// ever make the same one: it names the entry, and is the run's key when Write was
-// given none.
+// IDGenerator returns a new entry ID of 1 to 64 bytes. No two may ever be the same, also
+// not in two outboxes whose relays start runs on one engine: the ID names the entry, its
+// run has an ID made from it, and it is the run's key when Write was given none. When two
+// services count 1, 2, 3, the relay finds the run of the other one's entry 1, takes it for
+// its own, and the second start is lost without a word.
 type IDGenerator func() (string, error)
 
 // DefaultIDGenerator returns "obx_" and 16 random bytes in hex.

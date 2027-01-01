@@ -115,8 +115,14 @@ func (b *Backend) Resume(ctx context.Context, id workflow.RunID) (cs []journal.C
 func (b *Backend) Cancel(ctx context.Context, id workflow.RunID) (cs []journal.Change, err error) {
 	err = b.s.inTx(ctx, func(x *sqlTx) error {
 		x.peekDown()
-		if _, err := x.lockDown(id); err != nil { // the lock order
+		st, err := x.lockDown(id) // the lock order
+		if err != nil {
 			return err
+		}
+		if st != nil {
+			if err := x.lockAbove(st); err != nil {
+				return err
+			}
 		}
 		now, err := x.now() // after the locks: the wait for them is not in it
 		if err != nil {

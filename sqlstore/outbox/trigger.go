@@ -130,7 +130,12 @@ const maxTriggerName = dbx.MaxName - len("_ins")
 // that statement. On Postgres it runs with the rights of whoever changes the row, so
 // each role that may change the table needs INSERT on the outbox table, and USAGE on
 // the sequence of its column seq. The outbox table is looked for in the schema of
-// WithSchema, else on the search_path that the session had when it ran Create.
+// WithSchema, else in the schemas that the search_path of the session stood for when it
+// ran Create, "$user" among them.
+//
+// On Postgres the entry takes a number from the sequence of the outbox table, so lastval()
+// in the writer's session gives that one afterwards. A program that asks for the id of its
+// new row has to use RETURNING or currval.
 //
 // Nothing compares the input with what the flow reads, as Outbox.Write does. An entry
 // whose input the flow cannot read is tried again and again, and never starts a run.
@@ -317,6 +322,11 @@ func (o *Outbox) pgTrigger(spec TriggerSpec) TriggerSQL {
 		"\t\tWHERE t.tgrelid = '" + table + "'::regclass AND t.tgname = '" + spec.Name + "' AND (" +
 		o.isOther(spec, func(text string) string { return "position('" + text + "' IN p.prosrc)" }) + ")) THEN\n" +
 		"\t\tRAISE EXCEPTION 'trigger " + spec.Name + whyRefused + "';\n\tEND IF;\nEND\n$ubgo_outbox$"
+	// What FROM CURRENT saves is the text of the setting, and a "$user" in it is the schema
+	// of whoever changes a row. So the function gets the schemas it stands for now.
+	path := "DO $ubgo_outbox$\nBEGIN\n\tEXECUTE 'ALTER FUNCTION " + strings.ReplaceAll(fn, "'", "''") + "() SET search_path = ' ||\n" +
+		"\t\tcoalesce((SELECT string_agg(quote_ident(s), ', ' ORDER BY i) FROM unnest(current_schemas(false)) WITH ORDINALITY AS p(s, i)), 'pg_catalog');\n" +
+		"END\n$ubgo_outbox$"
 	ops := make([]string, len(spec.Ops))
 	for i, op := range spec.Ops {
 		ops[i] = string(op)
@@ -325,6 +335,7 @@ func (o *Outbox) pgTrigger(spec TriggerSpec) TriggerSQL {
 		Create: []string{
 			check,
 			body,
+			path,
 			"DROP TRIGGER IF EXISTS " + trg + " ON " + table,
 			"CREATE TRIGGER " + trg + " AFTER " + strings.Join(ops, " OR ") + " ON " + table + " FOR EACH ROW EXECUTE FUNCTION " + fn + "()",
 		},

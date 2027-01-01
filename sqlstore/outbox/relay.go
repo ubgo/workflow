@@ -113,9 +113,10 @@ func WithMaxAttempts(n int) RelayOption {
 // DeadFunc hears of an entry that has just become dead, and why its last start failed.
 // It hears once of each: a relay whose lease ended before it was through says nothing, and
 // the relay that has the entry then does.
-// It runs on the relay's goroutine: hand slow work to another. Stop does not cancel
-// ctx. A relay that dies just before the call tells nobody; ListDead has the entry. A
-// panic in it is logged.
+// It runs on the relay's goroutine: hand slow work to another, and never call Relay.Stop in
+// it, which waits for that goroutine. Stop does not cancel ctx. A relay that dies just
+// before the call tells nobody, nor does one that got no answer in time when it saved that
+// the entry is dead; ListDead has the entry. A panic in it is logged.
 type DeadFunc func(ctx context.Context, e DeadEntry, cause error)
 
 // DropFunc hears of an entry that is done and started no run: cause is
@@ -239,7 +240,8 @@ func (r *Relay) Start(ctx context.Context) error {
 
 // Stop ends the relay and waits until it has. Entries it had claimed and not started
 // are free for other relays at once. It may be called again, and before Start,
-// where it does nothing.
+// where it does nothing. A DeadFunc and a DropFunc run on the relay's goroutine: one that
+// calls Stop waits for itself for ever, so call it in another goroutine there.
 func (r *Relay) Stop() {
 	r.mu.Lock()
 	cancel, done := r.cancel, r.done
@@ -289,7 +291,8 @@ func (r *Relay) loop(ctx context.Context) {
 // started, or was there already, or is not wanted (DropFunc). A start that fails, or
 // panics, is not an error here: the entry is tried again later. Flush ends when nothing
 // is due any more, or when no entry got done in as many claims in a row as the relay has
-// flows, so that each flow had the first place once. An error is one of the database.
+// flows, so that each flow had the first place once. An error is one of the database, or
+// why ctx ended: entries that are due may be left then.
 func (r *Relay) Flush(ctx context.Context) (int, error) {
 	total, idle, said := 0, 0, false
 	for {
@@ -310,8 +313,10 @@ func (r *Relay) Flush(ctx context.Context) (int, error) {
 			idle = 0
 		}
 		switch {
-		case err != nil, ctx.Err() != nil:
+		case err != nil:
 			return total, err
+		case ctx.Err() != nil: // it came to an end before it was through
+			return total, context.Cause(ctx)
 		case c.taken < r.batch && all: // there was no more
 			return total, nil
 		case len(c.entries) > 0 && idle >= len(r.flows):

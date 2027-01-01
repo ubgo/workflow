@@ -25,6 +25,37 @@ func (h *refusing) Start(ctx context.Context, req workflow.StartRequest) (workfl
 	return h.Host.Start(ctx, req)
 }
 
+// stopping is a host whose first start ends the ctx of the relay.
+type stopping struct {
+	workflow.Host
+	stop context.CancelFunc
+}
+
+func (h *stopping) Start(ctx context.Context, req workflow.StartRequest) (workflow.RunRef, error) {
+	ref, err := h.Host.Start(ctx, req)
+	h.stop()
+	return ref, err
+}
+
+// A Flush whose ctx ends before it is through says so: entries that are due are left.
+func TestAFlushThatWasCutOffSaysSo(t *testing.T) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
+		r := newRig(t, e)
+		for _, id := range []string{"first", "second"} {
+			r.write(t, true, ship, order{Test: t.Name(), ID: id})
+		}
+		ctx, stop := context.WithCancel(r.ctx)
+		defer stop()
+		relay, err := r.ob.NewRelay(&stopping{Host: r.eng, stop: stop}, []outbox.Route{outbox.Target(ship)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, err := relay.Flush(ctx); n != 1 || !errors.Is(err, context.Canceled) || r.pending(t) != 1 {
+			t.Errorf("the flush: %d entries done, %v, %d left; want 1, that the ctx ended, and 1", n, err, r.pending(t))
+		}
+	})
+}
+
 // besideABadOne writes an entry whose start fails on host and a good one behind it, and
 // flushes once. The good one must be gone, and the bad one dead with a text that has want.
 func besideABadOne(t *testing.T, r *rig, host workflow.Host, want string, opts ...outbox.RelayOption) {

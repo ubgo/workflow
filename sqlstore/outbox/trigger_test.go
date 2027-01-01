@@ -101,8 +101,8 @@ func TestChangeTriggerShape(t *testing.T) {
 		t.Fatalf("postgres trigger:\n%s", pg.Create[len(pg.Create)-1])
 	}
 	trg, fn := names[1], names[2]
-	if len(pg.Create) != 4 || len(pg.Drop) != 2 {
-		t.Fatalf("postgres: %d create and %d drop statements, want 4 and 2", len(pg.Create), len(pg.Drop))
+	if len(pg.Create) != 5 || len(pg.Drop) != 2 {
+		t.Fatalf("postgres: %d create and %d drop statements, want 5 and 2", len(pg.Create), len(pg.Drop))
 	}
 	for _, want := range []string{
 		`INSERT INTO jobs.app_outboxes`,
@@ -116,8 +116,8 @@ func TestChangeTriggerShape(t *testing.T) {
 		}
 	}
 	want := "CREATE TRIGGER " + trg + ` AFTER INSERT OR DELETE ON "accounts" FOR EACH ROW EXECUTE FUNCTION ` + fn
-	if pg.Create[3] != want {
-		t.Errorf("postgres trigger:\n%s\nwant:\n%s", pg.Create[3], want)
+	if pg.Create[4] != want {
+		t.Errorf("postgres trigger:\n%s\nwant:\n%s", pg.Create[4], want)
 	}
 
 	lite, err := ChangeTrigger(sqlb.SQLiteDialect{}, spec)

@@ -318,12 +318,16 @@ func (r *Relay) fail(ctx context.Context, e *entry, token string, cause error, f
 	}
 	text := storable.Text(cause.Error())
 	n, err := save(text)
-	if err != nil && !errors.Is(err, context.DeadlineExceeded) { // it answers, so it may be the text
-		text = unsavedText
-		again, aerr := save(text)
-		if aerr == nil {
-			o.log.Warn("outbox: the text of a failed start was refused", "entry", e.id, "error", err)
-			n, err = again, nil
+	if answers(err) { // the connection may have broken, before the write or after it
+		if n, err = save(text); answers(err) { // twice, so it may be the text
+			refused := err
+			if n, err = save(unsavedText); n > 0 {
+				text = unsavedText
+				o.log.Warn("outbox: the text of a failed start was refused", "entry", e.id, "error", refused)
+			}
+		}
+		if err == nil && n == 0 && dead {
+			n, err = r.deadAfter(ctx, e.id, attempts)
 		}
 	}
 	if err != nil {
@@ -341,6 +345,23 @@ func (r *Relay) fail(ctx context.Context, e *entry, token string, cause error, f
 		r.tell(ctx, "OnDead", r.onDead, e.dead(attempts, text), cause)
 	}
 	return nil
+}
+
+// answers reports whether err is the answer of a database that is there. One that said
+// nothing in its time is not asked again at once.
+func answers(err error) bool { return err != nil && !errors.Is(err, context.DeadlineExceeded) }
+
+// deadAfter is 1 when the entry is dead after that many attempts, else 0: a save that
+// changed no row behind one that answered with an error may have been the second of the two
+// to go through. The first took the token away then, and nobody else tells of the entry.
+func (r *Relay) deadAfter(ctx context.Context, id string, attempts int64) (n int64, err error) {
+	q := r.o.base.SQL("SELECT COUNT(*) FROM {outboxes} WHERE id = ? AND status = ? AND attempts = ?")
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), writeTimeout) // as write does
+	defer cancel()
+	err = r.o.single(ctx, func(ctx context.Context, db dbx.Conn) error {
+		return sqlb.One(ctx, db, sqlb.NewQuery(q, []any{id, statusDead, attempts}, []any{&n}))
+	})
+	return n, err
 }
 
 // release gives back the rest of a batch.

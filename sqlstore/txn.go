@@ -172,7 +172,8 @@ func (s *Store) again(ctx context.Context, l lane, may func(error) bool, fn func
 // transaction is short; a ctx cancelled before it begins still stops it,
 // its waits at the gate and for a connection included, and its deadline still bounds the wait for
 // the write lock (lockWrite), so a lease renewal never waits past the fence
-// its caller set.
+// its caller set. Not so with _txlock=immediate: there the BEGIN itself waits, for up to the
+// busy timeout. The engine stops the pass at its fence all the same.
 func (s *Store) once(ctx context.Context, l lane, fn func(x *sqlTx) error) (err error) {
 	// In until it has committed or rolled back: the rollback is deferred later, so it runs first.
 	if err := s.gate.enter(ctx, l); err != nil {

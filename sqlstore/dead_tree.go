@@ -26,8 +26,9 @@ import (
 //     as it does for runs that another call started since. A claim goes on so for
 //     deadBudget, and the next one begins again: with very many of them some stay unseen.
 //
-// So runs are cancelled before the ones above them. That shows nowhere: no claim
-// takes the dead run, nor one held down. And it loses nothing: a worker that was only
+// So runs are cancelled before the ones above them. No claim takes the dead run, nor one
+// held down. A list, and an observer, may see one that waited for its children queued for
+// a moment, before it is cancelled too. And it loses nothing: a worker that was only
 // slow, and renews now, can end the run in no way that keeps these.
 
 // deadFamily is the end of one dead run and of what its end cancels.
@@ -266,6 +267,9 @@ func (f *deadFamily) endAll(ctx context.Context, t *deadTree) (done bool, err er
 		if st == nil || !st.CancelAsked || !x.leaseOver(f.root, now) {
 			done = true // it ended, or its worker was only slow
 			return nil
+		}
+		if err := x.lockAbove(st); err != nil {
+			return err
 		}
 		locked := map[string]bool{}
 		for _, ids := range t.byDepth {

@@ -17,7 +17,8 @@ const (
 	deadPart = 200
 	// deadBudget is how long one claim works on them. When it is spent no part
 	// begins, unless the part before it saved nothing: then the next claim would
-	// begin where this one did.
+	// begin where this one did. The walk of a large family, and the writes that hold its
+	// runs down, one for each depth, are not stopped by it: only the ctx ends those.
 	deadBudget = time.Second
 	// deadWait is how long one of those writes waits for a row another write
 	// holds, on Postgres.

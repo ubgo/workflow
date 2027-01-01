@@ -514,6 +514,39 @@ func TestACancelledChildEndsInOneOrder(t *testing.T) {
 	}
 }
 
+// TestADeadChildEndsInOneOrder (Postgres): the worker of such a child is dead, and a claim or
+// another Cancel ends it. Each waits for the parent's group before it locks the parent.
+func TestADeadChildEndsInOneOrder(t *testing.T) {
+	for what, end := range map[string]func(r *deadRig, kid workflow.RunID) error{
+		"the claim that ends a dead child": func(r *deadRig, _ workflow.RunID) error {
+			_, _, err := r.be.Claim(r.ctx, planClaim(0))
+			return err
+		},
+		"the cancel of a dead child": func(r *deadRig, kid workflow.RunID) error {
+			_, err := r.be.Cancel(r.ctx, kid)
+			return err
+		},
+	} {
+		t.Run(what, func(t *testing.T) {
+			r := newDeadRig(t, enginetest.PostgresOnly(t))
+			top := r.running(nil)
+			kid := r.take(r.spawn(top, "m#0", 2, nil)...)[0]
+			r.die(kid.Row.ID)
+			r.askedBy(kid.Row.ID, top.Row.ID)
+			release := r.holdRows("group_parts", top.Row.ID)
+			defer release()
+			done := make(chan error, 1)
+			go func() { done <- end(r, kid.Row.ID) }()
+			r.blocked(1)
+			r.free(what, top.Row.ID)
+			release()
+			if err := <-done; err != nil {
+				t.Error(err)
+			}
+		})
+	}
+}
+
 // askedBy makes the saved state of a run say that another waits for its attempt to end.
 func (r *rig) askedBy(id, caller workflow.RunID) {
 	r.t.Helper()

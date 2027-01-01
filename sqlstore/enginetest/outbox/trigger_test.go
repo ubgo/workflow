@@ -182,6 +182,53 @@ func TestATriggerFiresForAnyWriter(t *testing.T) {
 	})
 }
 
+// TestATriggerFiresForAnotherRole (Postgres): the search_path names the schema "$user", as it
+// does by default, and another role than the one that made the trigger changes a row. The
+// entry goes to the outbox of the one that made it. All of it is rolled back: a schema with
+// the name of the role would be the first one of every other session of it.
+func TestATriggerFiresForAnotherRole(t *testing.T) {
+	r := newRig(t, enginetest.PostgresOnly(t))
+	trg, err := outbox.ChangeTrigger(r.e.Dialect(), outbox.TriggerSpec{Table: r.loc + "members", Ops: []outbox.ChangeOp{outbox.OnInsert}, Flow: changes.Name(),
+		Columns: []string{"id"}}, outbox.WithTablePrefix(r.loc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := r.st.DB().BeginTx(r.ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	var role, public string
+	if err := tx.QueryRowContext(r.ctx, "SELECT quote_ident(current_user), quote_ident(current_schema())").Scan(&role, &public); err != nil {
+		t.Fatal(err)
+	}
+	const other = "pg_monitor" // a role that every server has
+	box, members := r.loc+"outboxes", r.loc+"members"
+	todo := []string{
+		"CREATE SCHEMA " + role,
+		"CREATE TABLE " + role + "." + box + " (LIKE " + public + "." + box + " INCLUDING ALL)",
+		`SET LOCAL search_path = "$user", ` + public,
+		"CREATE TABLE " + members + " (id INTEGER PRIMARY KEY)",
+	}
+	todo = append(todo, trg.Create...)
+	todo = append(todo,
+		"GRANT USAGE ON SCHEMA "+role+" TO "+other,
+		"GRANT INSERT ON "+members+", "+box+" TO "+other,
+		"GRANT USAGE ON ALL SEQUENCES IN SCHEMA "+public+" TO "+other, // the copied table counts with that one
+		"SET LOCAL ROLE "+other,
+		"INSERT INTO "+role+"."+members+" (id) VALUES (1)",
+		"RESET ROLE")
+	for _, q := range todo {
+		if _, err := tx.ExecContext(r.ctx, q); err != nil {
+			t.Fatalf("%v\n%s", err, q)
+		}
+	}
+	n := 0
+	if err := tx.QueryRowContext(r.ctx, "SELECT COUNT(*) FROM "+role+"."+box).Scan(&n); err != nil || n != 1 {
+		t.Errorf("the outbox of the role that made the trigger has %d entries, %v; want that of the change", n, err)
+	}
+}
+
 // startOrder is a host that keeps in which order it was asked for starts.
 type startOrder struct {
 	workflow.Host
