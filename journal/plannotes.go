@@ -66,8 +66,8 @@ func (p *planner) plannedCalls() []PlannedCall {
 		switch r.Kind {
 		case KindDo:
 			request := r.Request
-			if r.isUnasked() { // with the input of the attempt that sent it, it sends that request
-				request = p.named[r.Key].Request
+			if r.isUnasked() { // with the input it had now, or that of the attempt that sent it, it sends that request
+				request = cmp.Or(r.Meant, p.named[r.Key].Request)
 			}
 			n := p.view.Declines[request]
 			if c.RaisesKey = p.raise[request]; c.RaisesKey {
@@ -308,9 +308,13 @@ func (p *planner) notesOnEarlier() (notes []string) {
 			continue
 		}
 		for _, s := range p.view.Past {
-			if r := s.record(k); s.Instance == p.view.Instance && r.Kind == KindDo && r.Request == p.named[k].Request {
-				at, done := p.view.doneUnder(s.Instance, k, r)
-				note := fmt.Sprintf("NextKey gives %s of attempt %d a new key: it is sent when the call is made again with the input it had there", k, at)
+			if r, ok := s.asking(p.named[k]); ok && s.Instance == p.view.Instance && r.Kind == KindDo {
+				by, done := p.view.doneUnder(s.Instance, k, r)
+				name := k
+				if by.Key != k { // that attempt made the calls in another order
+					name += ", there " + by.Key + ","
+				}
+				note := fmt.Sprintf("NextKey gives %s of attempt %d a new key: it is sent when the call is made again with the input it had there", name, by.Attempt)
 				if done {
 					note += ", and the call is done already, so that makes a second one"
 				}
@@ -322,19 +326,28 @@ func (p *planner) notesOnEarlier() (notes []string) {
 	return notes
 }
 
-// doneUnder is the attempt that is known to have done what call r of a generation asks
-// for, under the newest key that it stands under. Not done: the attempt that made r.
-func (v View) doneUnder(instance, call string, r Record) (attempt int, done bool) {
-	attempt, sent := r.Attempt, ""
+// asking is the call of the stretch that made the request of r, at whichever place.
+func (s Stretch) asking(r Record) (Record, bool) {
+	i := slices.IndexFunc(s.Records, func(o Record) bool { return r.Request != "" && o.Kind == r.Kind && o.Request == r.Request })
+	if i < 0 {
+		return Record{}, false
+	}
+	return s.Records[i], true
+}
+
+// doneUnder is the call that is known to have done what call r of a generation asks
+// for, under the newest key that it stands under. Not done: r.
+func (v View) doneUnder(instance, call string, r Record) (by Record, done bool) {
+	by, sent := r, ""
 	for _, s := range v.Stands() {
 		if s.GivenBack || !s.happened() || !s.isAskedFor(instance, call, r) || done && s.sent != sent {
 			continue
 		}
 		if done, sent = true, s.sent; s.Done {
-			return s.Record.Attempt, true
+			return s.Record, true
 		}
 	}
-	return attempt, done
+	return by, done
 }
 
 // notesOnNoKey say what a child that starts again does once more with nothing
@@ -628,12 +641,21 @@ func (p *planner) notesOnLeft() (notes []string, err error) {
 	now := p.view.stretches()[0]
 	for _, r := range p.view.childCalls(now) {
 		goes := func(ChildLink) bool { return true }
+		look := func(goes func(ChildLink) bool) (leftBehind, error) {
+			return p.view.childrenLeftBehind(p.read, r.Key, goes)
+		}
 		if cur, current := p.call(r.Key); !p.asked(r.Key) { // only an older attempt came to it, and the next one may
 			if current && !p.runsAgain(cur) {
 				continue
 			}
-			if !p.view.stretchWith(now, r).hasAnswerBefore(r) {
+			of := p.view.stretchWith(now, r)
+			if !of.hasAnswerBefore(r) {
 				continue
+			}
+			if old, ok := of.asking(r); ok && old.Key != r.Key { // it has moved, and its child stands under the older place
+				look = func(goes func(ChildLink) bool) (leftBehind, error) {
+					return p.view.childrenLeftIn(of, p.read, old.Key, goes)
+				}
 			}
 			goes = func(l ChildLink) bool { // notesOnReplaced tells of the others
 				c, err := p.read(l.Run)
@@ -642,7 +664,7 @@ func (p *planner) notesOnLeft() (notes []string, err error) {
 		} else if !p.runsAgain(r) || !p.hasAnswerBefore(r) {
 			continue
 		}
-		left, err := p.view.childrenLeftBehind(p.read, r.Key, goes)
+		left, err := look(goes)
 		switch {
 		case err != nil:
 			return notes, err
@@ -667,7 +689,7 @@ func (p *planner) hasAnswerBefore(r Record) bool {
 func (v View) stretchWith(g Stretch, r Record) Stretch {
 	for _, s := range v.stretches() {
 		if s.Instance == g.Instance && s.Attempt <= g.Attempt {
-			if o, ok := s.has(r.Key); ok && o.Seq == r.Seq {
+			if slices.ContainsFunc(s.Records, func(o Record) bool { return o.Seq == r.Seq && o.Kind == r.Kind }) { // its key may be another there: standIn
 				return s
 			}
 		}
@@ -711,35 +733,39 @@ type leftBehind struct {
 // request, so nobody is asked about them.
 func (v View) childrenLeftBehind(read ReadRun, call string, goes func(ChildLink) bool) (leftBehind, error) {
 	for _, s := range v.stretches() {
-		if s.Instance != v.Instance || !slices.ContainsFunc(s.Children, func(l ChildLink) bool { return l.Record == call }) {
-			continue
+		if s.Instance == v.Instance && slices.ContainsFunc(s.Children, func(l ChildLink) bool { return l.Record == call }) {
+			return v.childrenLeftIn(s, read, call, goes)
 		}
-		out := leftBehind{attempt: s.Attempt}
-		r := s.record(call)
-		for _, l := range s.Children {
-			if l.Record != call || !goes(l) {
-				continue
-			}
-			left, err := whatStands(read, l, v.claimOn(r, s))
-			if err != nil {
-				return leftBehind{}, err
-			}
-			if left == "" {
-				continue
-			}
-			if len(out.kids) == 3 {
-				out.more = true
-				return out, nil
-			}
-			c := leftChild{run: l.Run, left: left}
-			if r.Kind == KindSpawn {
-				c.item = shortItem(v.atStretch(s).childrenOf(r), l.Identity)
-			}
-			out.kids = append(out.kids, c)
-		}
-		return out, nil
 	}
 	return leftBehind{}, nil
+}
+
+// childrenLeftIn is childrenLeftBehind for the children that the call had in stretch s.
+func (v View) childrenLeftIn(s Stretch, read ReadRun, call string, goes func(ChildLink) bool) (leftBehind, error) {
+	out := leftBehind{attempt: s.Attempt}
+	r := s.record(call)
+	for _, l := range s.Children {
+		if l.Record != call || !goes(l) {
+			continue
+		}
+		left, err := whatStands(read, l, v.claimOn(r, s))
+		if err != nil {
+			return leftBehind{}, err
+		}
+		if left == "" {
+			continue
+		}
+		if len(out.kids) == 3 {
+			out.more = true
+			return out, nil
+		}
+		c := leftChild{run: l.Run, left: left}
+		if r.Kind == KindSpawn {
+			c.item = shortItem(v.atStretch(s).childrenOf(r), l.Identity)
+		}
+		out.kids = append(out.kids, c)
+	}
+	return out, nil
 }
 
 // items names the items of an older list and what stands of each.

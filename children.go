@@ -185,7 +185,7 @@ func (p *pass) notStarted(r journal.Record, err error) error {
 	}
 	saved, no := p.finalError(r, unsentError{err}) // while r still names its request
 	r.InputFP = ""
-	r.Request = ""
+	r.Request, r.Meant = "", r.Request
 	r.Child = ""
 	r.Tries = 1
 	return p.failSaved(r, saved, no)

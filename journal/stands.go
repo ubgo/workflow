@@ -63,6 +63,8 @@ func (s Stand) isAskedFor(instance, key string, r Record) bool {
 		return s.Body()
 	case r.Request != "":
 		return s.Record.Request == r.Request
+	case r.Meant != "": // nobody has sent that request yet
+		return false
 	}
 	return r.Key != "" && s.Record.Key == r.Key
 }

@@ -391,7 +391,7 @@ func execute[T any](ctx Ctx, w work[T]) (T, error) {
 	if w.canon != nil && r.Canon == nil { // new, or failed before anything was sent
 		err := m.bad
 		if err == nil {
-			r.InputFP, r.Request = m.fp, requestKey(p.run.Instance, w.id, m.hash[:hashDigits], m.n)
+			r.InputFP, r.Request, r.Meant = m.fp, requestKey(p.run.Instance, w.id, m.hash[:hashDigits], m.n), ""
 			r.Codec = p.codec.Name() // of this host, whichever made the record
 			r.Canon, err = p.seal(m.key, journal.PayloadInput, w.canon, w.timeout)
 		}
@@ -405,7 +405,7 @@ func execute[T any](ctx Ctx, w work[T]) (T, error) {
 			}
 			r.KeyUse = keyUseAfter(r, false)
 			v := p.judge(r, w.retry, now, unsentError{err}) // while r still names its request
-			r.InputFP, r.Request = "", ""
+			r.InputFP, r.Request, r.Meant = "", "", r.Request
 			return zero, p.failedTry(m.sc, r, w.retry, v, now)
 		}
 		r.Input = r.Canon

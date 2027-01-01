@@ -148,8 +148,9 @@ func (v View) runsFor(identity string) []childRun {
 }
 
 // childCalls are the calls of a stretch that have children, and those an earlier
-// attempt of its generation made and it has not, or not as far as a request (isUnasked),
-// whose next attempt may.
+// attempt of its generation made and it has not, whose next attempt may. One that sent
+// nothing gives way to the older one it stands for (standIn), or where nobody can say which
+// that is (isUnnamed) to the one at its place.
 func (v View) childCalls(s Stretch) []Record {
 	var out []Record
 	for _, x := range v.stretches() {
@@ -161,10 +162,10 @@ func (v View) childCalls(s Stretch) []Record {
 				continue
 			}
 			i := slices.IndexFunc(out, func(o Record) bool { return o.Key == r.Key })
-			asked := func(o Record) bool { return o.Key == r.Key && !o.isUnasked() }
+			asked := func(o Record) bool { return o.Key == r.Key && !o.isUnnamed() }
 			switch {
 			case i >= 0:
-				if out[i].isUnasked() && r.isAsked() {
+				if out[i].isUnnamed() && r.isNamed() {
 					out[i] = r
 				}
 			case x.Attempt == s.Attempt || !slices.ContainsFunc(s.Records, asked):
@@ -172,7 +173,13 @@ func (v View) childCalls(s Stretch) []Record {
 			}
 		}
 	}
-	return out
+	late := map[string]string{} // the place now of each older call that one which sent nothing stands for
+	for i, r := range out {
+		if out[i] = v.standIn(s.Instance, r); r.isUnasked() && !out[i].isUnasked() {
+			late[out[i].Request] = r.Key
+		}
+	}
+	return slices.DeleteFunc(out, func(r Record) bool { at, is := late[r.Request]; return is && at != r.Key }) // it is listed there
 }
 
 // isAskedAbout reports whether an item of a Spawn is one to ask about: one the

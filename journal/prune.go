@@ -78,6 +78,11 @@ func (st *RunState) isNeededByOlder(gen []int) bool {
 	}
 	for _, j := range gen {
 		each(st.Past[j], func(k string) { keys[k] = k != "" })
+		for _, r := range st.Past[j].Records { // it sent nothing, and a refund linked to it is of the older one
+			if r.Record.Meant != "" {
+				keys[r.Record.Meant] = true
+			}
+		}
 	}
 	refused := map[string]bool{} // by place
 	for _, j := range gen {

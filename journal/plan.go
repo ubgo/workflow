@@ -168,8 +168,9 @@ func newPlanner(v View, req ResetRequest, read ReadRun) (*planner, error) {
 }
 
 // callsByKey are the calls of the run's generation by their key, each from the
-// newest attempt that asked for it (isUnasked): the next attempt may make one again that
-// the current one never reached, or ended before it sent anything.
+// newest attempt that says what it asked for (isUnnamed): the next attempt may make one
+// again that the current one never reached. One that ended before it sent anything gives
+// way to the older one it stands for (standIn).
 func (v View) callsByKey() map[string]Record {
 	out := map[string]Record{}
 	for _, s := range v.stretches() {
@@ -178,12 +179,36 @@ func (v View) callsByKey() map[string]Record {
 		}
 		for _, r := range s.Records {
 			newer, found := out[r.Key]
-			if (!found || newer.isUnasked() && r.isAsked()) && r.Kind != KindSignal {
+			if (!found || newer.isUnnamed() && r.isNamed()) && r.Kind != KindSignal {
 				out[r.Key] = r
 			}
 		}
 	}
+	for key, r := range out {
+		out[key] = v.standIn(v.Instance, r)
+	}
 	return out
+}
+
+// standIn is the call that speaks for call r of a generation where r sent nothing: the newest
+// one that made the request r would have made, at whichever place, as a call at the place of r.
+// With none it is r: nobody has used that key yet.
+func (v View) standIn(instance string, r Record) Record {
+	if !r.isUnasked() || r.Meant == "" {
+		return r
+	}
+	for _, s := range v.stretches() {
+		if s.Instance != instance || s.Attempt > r.Attempt {
+			continue
+		}
+		for _, o := range s.Records {
+			if o.Kind == r.Kind && o.Request == r.Meant {
+				o.Key = r.Key
+				return o
+			}
+		}
+	}
+	return r
 }
 
 // setResetPoint finds the call the reset goes back to. job says that the current

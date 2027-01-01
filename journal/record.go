@@ -87,7 +87,13 @@ type Record struct {
 	// Request is the identity the call's decline count is kept under: a Do's
 	// "<instance>/<id>~h<h>#<k>", or a Call child's key without its own
 	// decline suffix. "" where no count is kept.
-	Request  string `json:"request,omitempty"`
+	Request string `json:"request,omitempty"`
+	// Meant is the Request that a Do or a Call would have had that ended before it sent
+	// anything: its input could not be saved, or the time of the child was over. It was never
+	// sent and no key is made of it. It says which work of an older attempt the call stands
+	// for, since a reset may bring the calls in another order. "" for every other call, and
+	// where the input could not be hashed.
+	Meant    string `json:"meant,omitempty"`
 	Child    string `json:"child,omitempty"`    // a Call's child run key
 	Definite bool   `json:"definite,omitempty"` // the last outcome was an answer: a success, a failure marked Permanent, or a try that was never sent
 	// Unsure: an earlier try of a call that sends no key may have acted. No
@@ -180,14 +186,18 @@ func (r Record) OutputCodec() string { return cmp.Or(r.OutCodec, r.Codec, JSONCo
 // isUnasked reports whether the call ended before it had a request: its input could not be
 // saved, or the time of a child was over before it was started. A Do whose time was over
 // before it was reached has its request all the same. An unasked call sent nothing and says
-// nothing of what its place asked for, so where the newest attempt has such a call an older
-// one tells it.
+// nothing of what its place asked for. What it would have asked for is its Meant.
 func (r Record) isUnasked() bool {
 	return (r.Kind == KindDo || r.Kind == KindCall) && r.Request == ""
 }
 
-// isAsked reports whether the call has a request, or may have children without one.
-func (r Record) isAsked() bool { return r.Request != "" || r.Kind == KindSpawn }
+// isUnnamed reports whether nobody can say what an unasked call would have asked for. Then
+// only its place is left, and an older call at that place tells it.
+func (r Record) isUnnamed() bool { return r.isUnasked() && r.Meant == "" }
+
+// isNamed reports whether the call says what it asked for, or would have, or may have
+// children without that.
+func (r Record) isNamed() bool { return r.Request != "" || r.Meant != "" || r.Kind == KindSpawn }
 
 // Finished reports whether the call will not run again on its own.
 func (r Record) Finished() bool { return r.Status == StatusDone || r.Status == StatusFailed }

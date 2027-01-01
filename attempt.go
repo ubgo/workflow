@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -271,25 +272,38 @@ func (p *pass) besideOlderWork(r journal.Record, no *journal.SavedError) *journa
 // that a child of r answered: it does so for all that it ever did.
 func (p *pass) olderWork(r journal.Record, byChild bool) string {
 	settles := r.Keyed && r.SpeaksForKey()
-	var found *journal.StoodCall
+	r.Request = cmp.Or(r.Request, r.Meant)
+	var itself, other *journal.StoodCall // the same request, and another one at its place
 	for i, s := range p.run.Stood {
 		same := s.Request == r.Request && (r.Request != "" || s.Key == r.Key)
+		found := &other
+		if same {
+			found = &itself
+		}
 		switch {
 		case same && (byChild || settles && !s.Done && !s.NoKey && s.Action == r.Action):
 			continue
 		case !same && (s.Key != r.Key || s.Request != "" && p.isAnswered(s)):
 			continue
 		}
-		if found == nil || s.Done && !found.Done {
-			found = &p.run.Stood[i]
+		if *found == nil || s.Done && !(*found).Done {
+			*found = &p.run.Stood[i]
 		}
 	}
-	if found == nil {
-		if p.run.StoodPruned {
-			return ", whose history was deleted, may have done it"
-		}
-		return ""
+	switch {
+	case itself != nil && other != nil:
+		return howItStood(r, itself) + ", and one" + howItStood(r, other)
+	case itself != nil || other != nil:
+		return howItStood(r, cmp.Or(itself, other))
+	case p.run.StoodPruned:
+		return ", whose history was deleted, may have done it"
 	}
+	return ""
+}
+
+// howItStood says what an earlier attempt did in the place of call r: the words after "an
+// earlier attempt".
+func howItStood(r journal.Record, found *journal.StoodCall) string {
 	how := ""
 	switch {
 	case r.Request == "" && r.Kind != journal.KindRun: // it had no input to compare

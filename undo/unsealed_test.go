@@ -11,14 +11,15 @@ import (
 	"github.com/ubgo/workflow/undo"
 )
 
-// closedVault is a codec that seals no input of the call "pay#0" while closed is set.
+// closedVault is a codec that seals no input of the call at while closed is set.
 type closedVault struct {
 	sealed
 	closed *error
+	at     string
 }
 
 func (c closedVault) Marshal(ctx context.Context, info journal.CodecInfo, v any) ([]byte, error) {
-	if *c.closed != nil && info.Payload == journal.PayloadInput && info.Key == "pay#0" {
+	if *c.closed != nil && info.Payload == journal.PayloadInput && info.Key == c.at {
 		return nil, *c.closed
 	}
 	return c.sealed.Marshal(ctx, info, v)
@@ -58,7 +59,7 @@ func TestAnInputThatCannotBeSealedLeavesTheOlderPayment(t *testing.T) {
 					_, rerr := workflow.Do(workflow.Compensating(ctx, paid), "refund", refund, in)
 					return "", errors.Join(err, rerr)
 				})
-				store := journal.WithCodec(newStore(), closedVault{closed: &closed})
+				store := journal.WithCodec(newStore(), closedVault{closed: &closed, at: "pay#0"})
 				run := func(more ...workflow.InlineOption) error {
 					_, err := workflow.RunInline(ctx, fl, "o1", append(more, workflow.Store(store), workflow.RunIDOf("order-1"))...)
 					return err

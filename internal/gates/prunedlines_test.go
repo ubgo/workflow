@@ -63,6 +63,7 @@ var historyReaders = map[string]string{
 	"undo/plan.go records":                     "refuseMissingGenerations refuses a line that did something",
 	"journal/plan.go hasFamily":                "asks for a way to read children, and those of a line are not read",
 	"journal/plan.go callsByKey":               "what NextKey can name: a call that is gone cannot be named, and that is refused",
+	"journal/plan.go standIn":                  "what NextKey can name: a call that is gone cannot be named, and that is refused",
 	"journal/plan.go setResetPoint":            "a call that is gone is no point to go back to, and that is refused",
 	"journal/plannotes.go stretchWith":         "looks for a call it already has",
 	"journal/plan.go generations":              "a line has no calls that run again",

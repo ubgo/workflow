@@ -108,6 +108,39 @@ func TestARefusedChargeOfAnotherAmountIsNoPlainNo(t *testing.T) {
 	}
 }
 
+// An order charged 10 and then 20. After a reset it asks for the 20 first, where the 10 were,
+// and the bank has forgotten the key and refuses. Both stand, so the flow hears of both: it
+// heard of the 10 alone.
+func TestAnErrorNamesTheSameRequestAndTheOneAtItsPlace(t *testing.T) {
+	st, amounts, isForgotten := journal.NewMemoryJournal(), []string{"10", "20"}, false
+	var heard error
+	bank := keyedAct("bank", func(ctx context.Context, _ string) (string, error) {
+		_ = callKey(ctx)
+		if isForgotten {
+			return "", errNo
+		}
+		return "charged", nil
+	})
+	fl := workflow.Define("order", func(ctx workflow.Ctx, _ string) (string, error) {
+		for _, amount := range amounts {
+			if _, err := workflow.Do(ctx, "charge", bank, amount); err != nil {
+				heard = err
+				return "", err
+			}
+		}
+		return "", errors.New("the parcel is lost")
+	})
+	if _, err := workflow.RunInline(bg, fl, "o", workflow.Store(st), workflow.RunIDOf("r")); err == nil {
+		t.Fatal("setting: attempt 1 fails")
+	}
+	amounts, isForgotten = []string{"20"}, true
+	_, _ = workflow.RunInline(bg, fl, "o", workflow.Store(st), workflow.RunIDOf("r"), workflow.ResetFrom("charge#0"))
+	const both = "an earlier attempt did it under the same key, and one did it with another input"
+	if heard == nil || workflow.IsPermanent(heard) || !strings.Contains(heard.Error(), both) {
+		t.Errorf("the flow hears %v, want %q", heard, both)
+	}
+}
+
 // The first child took 10. After a reset the child of the 20 charges a fee, and is refused
 // after that: the error names the fee and the 10, each once, however often it is reset.
 func TestAChildThatLeftSomethingDoesNotHideTheOneBeforeIt(t *testing.T) {

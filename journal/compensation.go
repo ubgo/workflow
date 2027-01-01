@@ -211,8 +211,9 @@ type workTries []tryOf
 // said of e too. This is the one test of how far a compensation reaches back over a
 // reset. A later try is one when both had the same key, so they are one effect; or when
 // no key matches them and the later one ended on a definite no, since the flow was then
-// told of the older one; or when the later one, at the same place, ended before it had a
-// request, since its input could not be sealed; or when the later one asked at that place
+// told of the older one; or when the later one ended before it sent anything and would have
+// asked for the very same (Meant), at whichever place, or was at the same place where nobody
+// can say what it would have asked for; or when the later one asked at that place
 // for something else and was refused, since the flow was told of the older one then too
 // (isToldBy). A later try with another action stands for the work too, and is never sure. If the flow could mean another try as
 // well, or other work, it is not sure. Nor is anything about work that is done after an
@@ -246,8 +247,8 @@ func (v View) sameWork(e Record, s Stretch) (out workTries) {
 			if !e.isEffect() || r.Attempt <= e.Attempt {
 				continue
 			}
-			if r.isUnasked() && !e.isUnasked() { // it failed before it had one: only its place says what it was
-				if r.Key == e.Key {
+			if r.isUnasked() && !e.isUnasked() {
+				if x.isUnsentFor(r, e, s) {
 					out = append(out, tryOf{call: r, in: x})
 				}
 				continue
@@ -270,6 +271,16 @@ func (v View) sameWork(e Record, s Stretch) (out workTries) {
 		}
 	}
 	return out
+}
+
+// isUnsentFor reports whether call r of stretch x, which sent nothing, stands for work e of
+// the older stretch s: it would have made that very request, or the flow was told of e by it
+// (isToldBy). Where nobody can say what r would have asked for, its place says it.
+func (x Stretch) isUnsentFor(r, e Record, s Stretch) bool {
+	if r.isUnnamed() {
+		return r.Key == e.Key
+	}
+	return r.Kind == e.Kind && r.Meant == e.Request || x.isToldBy(r, e, s)
 }
 
 // isToldBy reports whether the error of call r of stretch x named work e of the older

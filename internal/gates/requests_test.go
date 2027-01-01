@@ -14,15 +14,18 @@ import (
 var requestReaders = map[string]string{
 	"match.go isMadeBy":                   "compares the action too, and whether the key is sent",
 	"match.go whyNotMade":                 "says that the action is another one",
-	"attempt.go olderWork":                "compares the action too, and names it",
+	"attempt.go olderWork":                "compares the action too",
+	"attempt.go howItStood":               "names the action too",
 	"attempt.go isAnswered":               "compares the action too, and whether the older one had a key",
 	"history.go asksAnew":                 "one record before and after a write",
+	"journal/compensation.go isUnsentFor": "never sure, so a person looks whatever the action was",
 	"journal/compensation.go isToldBy":    "compares the action too, and whether the older one had a key",
 	"journal/forward.go owed":             "compares the action too",
 	"journal/plan.go newKeys":             "refuses NextKey for what any action gave back, or may have",
 	"journal/plan.go childrenOf":          "a child, whose flow is in its request",
 	"journal/plannotes.go tellsEarlier":   "a line for a person on what NextKey names, whoever sent it",
-	"journal/plannotes.go notesOnEarlier": "a line for a person on what NextKey names, whoever sent it",
+	"journal/plan.go standIn":             "what NextKey names, whoever sent it",
+	"journal/plannotes.go asking":         "a line for a person on what NextKey names, whoever sent it",
 	"journal/stands.go isAskedFor":        "NextKey gives the request a new key, whoever sent it",
 }
 
