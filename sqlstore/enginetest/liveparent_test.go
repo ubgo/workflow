@@ -22,6 +22,10 @@ func (r *deadRig) stoppedByKid() (parent backend.NewRun, kid workflow.RunID) {
 	nr := childRun(p, "a#0", "top/a", 0, 0)
 	r.add(nr)
 	c := r.claim(1, "plan")[0]
+	if err := r.be.Put(r.ctx, c.Row.ID, c.Lease, journal.Record{Key: "card#0", ID: "card", Kind: journal.KindDo, Action: "x",
+		Status: journal.StatusDone, Attempt: 1}); err != nil { // a run with no call cannot be resumed
+		r.t.Fatal(err)
+	}
 	at := journal.Address{Instance: p.Begun.Instance, Attempt: p.Begun.Attempt, Key: "a#0"}
 	r.settle(p, journal.Settlement{Status: journal.RunWaiting,
 		Waits: []journal.Waiting{{Kind: journal.KindCall, Key: "a#0", Child: nr.Key, Signal: at.EndSignal()}}})
@@ -48,7 +52,7 @@ func TestAWriteHoldsNoRowWhileAPauseKeepsItWaiting(t *testing.T) {
 		"Reset": func(r *deadRig, kid workflow.RunID) error {
 			lease, err := r.be.AcquireForOperator(r.ctx, kid)
 			if err == nil {
-				_, err = r.be.Reset(r.ctx, kid, lease, journal.ResetRequest{From: journal.FromBody})
+				_, err = r.be.Reset(r.ctx, kid, lease, journal.ResetRequest{From: "card#0"})
 			}
 			return err
 		},
@@ -76,7 +80,14 @@ func TestAWriteHoldsNoRowWhileAPauseKeepsItWaiting(t *testing.T) {
 			go func() { paused <- r.be.SetPaused(r.ctx, backend.PauseTarget{Flow: "top"}, true) }()
 			pause := app.waiter("the pause to wait for the open start", app.pid)
 			go func() { wrote <- write(r, kid) }()
-			app.waiter("the write to wait for the pause", pause)
+			until(t, r.ctx, "the write to wait for the pause, or to fail", func() bool {
+				n := 0
+				const q = "SELECT COUNT(*) FROM pg_stat_activity WHERE $1::int = ANY(pg_blocking_pids(pid))"
+				return len(wrote) > 0 || r.s.DB().QueryRowContext(r.ctx, q, pause).Scan(&n) == nil && n > 0
+			})
+			if len(wrote) > 0 {
+				t.Fatalf("setting: the write did not wait for the pause: %v", <-wrote)
+			}
 
 			app.free("the parent's row, while the write waits for the pause", parent.ID)
 			app.free("the child's row, while the write waits for the pause", kid)
