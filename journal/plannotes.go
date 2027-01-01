@@ -9,6 +9,33 @@ import (
 	"time"
 )
 
+// Who says what of a thing that stands, or may, and that a reset may do a second time.
+// A new case goes to the builder whose line it fits, so that nothing is told twice.
+//
+// Of the run itself:
+//
+//	a call of the current attempt that runs again    plannedCalls (ResetPlan.Again)
+//	the newest body of a plain job                   noteOnBody
+//	older attempts of this generation: it is done    notesOnDone
+//	the same, and nobody knows whether it is done    unknownBefore (ResetPlan.Unknown)
+//	a Do of an older attempt that NextKey names      notesOnEarlier
+//	later generations, when the parent began again   notesOnOlder
+//	what the body did after a call that failed       notesOnBeside (plan_beside.go)
+//	a key that got a no after it may have worked     heldKey.says, which planner.run calls
+//
+// Of its children, and of theirs (childWalk in questions.go):
+//
+//	one that starts again: its calls and bodies      notesOnNoKey, for the newest attempt of each generation
+//	the same: what only its older attempts did       notesOnOlder, which notesOnNoKey calls
+//	one that gets a new run in its place             askAbout: a question, and no note (madeAgain has the words)
+//	one that was replaced before this reset          notesOnReplaced
+//	one left behind if its call gets another input   notesOnLeft
+//	one that may still act                           visit (questions.live)
+//
+// Two rules keep them apart. What is known to be given back gets no note. And told, where a
+// builder has it, holds what is said already: a line that says "is done" stands for one that
+// says nobody knows, never the other way (isTold).
+
 // PlannedCall is one call a reset runs again.
 type PlannedCall struct {
 	Key    string // the call's key in the history, "charge#0"
