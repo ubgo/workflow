@@ -68,6 +68,7 @@ var layers = map[string]layer{
 	"workflowvet/cmd/workflowvet":          operations,
 	"undo":                                 libraries,
 	"update":                               libraries,
+	"internal/agree":                       libraries, // for tests, and it reads what undo says
 	"lib/ratelimit":                        libraries,
 	"lib/guard":                            libraries,
 	"engine/libtest":                       repository,

@@ -180,6 +180,7 @@ func (m *wordLife) resetUndo() {
 	}
 	m.count["an undo run was reset"]++
 	m.undoReset = true
+	clear(m.undone) // it may be at it once more
 	if len(req.NextKey) > 0 {
 		m.count["an undo run got a new key"]++
 	}

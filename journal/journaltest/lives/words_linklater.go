@@ -15,6 +15,7 @@ const (
 	withoutLink       = "a refund without its link"
 	linkedNow         = "a refund had its link only after a reset"
 	linkForgotten     = "a refund had no link any more after a reset"
+	linkOnCall        = "a child asked for the refund whose link comes or goes"
 	linkRefuses       = "a reset over a refund that had its link later was refused"
 )
 
@@ -30,17 +31,18 @@ type linkLater struct {
 	hasUndo  bool   // the refund has an Undo, which undo may use while it knows of no link
 	isLinked bool   // a try with the link gave the money back, or may have
 	isNo     bool   // the bank said no to the last refund
+	byChild  bool   // a child asks for the refund, and the link is on its Call
 	key      string // of the last refund: one under another key is another refund
 }
 
 // linkRefundLater makes the order, or its child, a charge that is given back. The seed names what
 // the bank says to the charge and to the refunds, which attempts have the link, from where the order
-// is started again, and whether the refund has an Undo. That makes 1536 orders.
-func (m *wordLife) linkRefundLater(seed int64) {
+// is started again, and whether the refund has an Undo. That makes 1536 orders. byChild says that a child asks for the refund.
+func (m *wordLife) linkRefundLater(seed int64, byChild bool) {
 	const orders = 2 * 4 * 4 * 2 * 3 * 2 * 2 * 2
 	draw := seedDraw(spread(seed, orders))
 	s := &m.top.steps[0]
-	l := &linkLater{path: s.id}
+	l := &linkLater{path: s.id, byChild: byChild}
 	m.next = map[int]int{1: []int{answers, madeUnheard}[draw(2)]}
 	first, last := allRefundAnswers[draw(4)], allRefundAnswers[draw(4)]
 	l.from = 2 + draw(2)
@@ -84,13 +86,23 @@ func (m *wordLife) refundLinked(ctx workflow.Ctx, at place, s wordStep, call wor
 	} else { // to the library the charge stands
 		m.doubt(path, withoutLink)
 	}
-	_, err := workflow.Do(ctx, s.id+"-back", bankAct{name: refundLinkedLater, provider: provider{true, func(ctx context.Context, _ string) (string, error) {
+	refund := bankAct{name: refundLinkedLater, provider: provider{true, func(ctx context.Context, _ string) (string, error) {
 		back, said := m.giveBack(s.id+" "+callKey(ctx), path, of)
 		l.isNo = errors.Is(said, errNo)
 		l.isLinked = !l.isNo && (hasLink || l.isLinked && callKey(ctx) == l.key)
 		l.key = callKey(ctx)
 		return back, said
-	}}}, "")
+	}}}
+	var err error
+	if l.byChild {
+		m.count[linkOnCall]++
+		fl := workflow.Define("give-back-later", func(ctx workflow.Ctx, _ string) (string, error) {
+			return workflow.Do(ctx, "refund", refund, "")
+		})
+		_, err = workflow.Call(ctx, s.id+"-back", fl, "")
+	} else {
+		_, err = workflow.Do(ctx, s.id+"-back", refund, "")
+	}
 	if l.isLinked || l.isNo {
 		delete(m.doubts, path+"-back")
 	} else { // to the library the refund is work beside the charge

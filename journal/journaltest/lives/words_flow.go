@@ -378,7 +378,7 @@ func (m *wordLife) step(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 		return passOn(ctx)
 	}
 	m.setWay(at, s)
-	s.back = m.isGivenBack(at, s) && !m.again.waits(m, at, s)
+	s.back = m.isGivenBack(at, s) && !m.again.waits(m, at, s) && !m.above.waits(at)
 	var ids string
 	var err error
 	switch s.what {

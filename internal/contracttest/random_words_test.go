@@ -35,6 +35,10 @@ func holdWords(t *testing.T, n int64, deaths bool) {
 					_, err := db.Prune(bg, backend.PruneRequest{Before: before, N: 1000})
 					return err
 				}}
+				st.Cancel = func(run workflow.RunID) error {
+					_, err := db.Cancel(bg, run)
+					return err
+				}
 				st.Move = func(run workflow.RunID, version int) error { return db.Move(bg, run, version) }
 				if deaths {
 					st.Forget = st.InlineStore.(interface{ Forget() }).Forget

@@ -31,6 +31,10 @@ func TestEveryWordOfRandomOrdersIsTrue(t *testing.T) {
 					InlineStore: throughBackend{s, s.Backend(), &sync.Map{}},
 					Forget:      s.Forget,
 					Clock:       clk,
+					Cancel: func(run workflow.RunID) error {
+						_, err := s.Backend().Cancel(context.Background(), run)
+						return err
+					},
 					Move: func(run workflow.RunID, version int) error {
 						return s.Backend().Move(context.Background(), run, version)
 					},

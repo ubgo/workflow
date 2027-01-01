@@ -12,7 +12,7 @@ import (
 	"strings"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/internal/agree"
 )
 
 // charge is one charge as the bank has it.
@@ -76,6 +76,8 @@ type wordBank struct {
 	refunded string               // the path of the last refund that it told of
 	paid     []*charge            // and what that one gave back
 	pruned   bool                 // the store was asked to forget what it may
+	open     map[string]bool      // the keys whose last request got no answer, and no other one a yes
+	saidYes  map[string]bool      // the keys that got a yes
 }
 
 func (b *wordBank) say(format string, a ...any) { b.log = append(b.log, fmt.Sprintf(format, a...)) }
@@ -175,10 +177,22 @@ func (b *wordBank) whyEverAt(path string) string {
 	return ""
 }
 
-func isBelow(path, at string) bool { return at == "" || strings.HasPrefix(path, at+"/") }
+func isBelow(path, at string) bool { return agree.IsBelow(path, at) }
 
 // ask is a request for a charge: c says who asks. It returns the id of the charge.
 func (b *wordBank) ask(c charge) (string, error) {
+	id, err := b.answerTo(c)
+	switch {
+	case c.key == "":
+	case err == nil: // whatever comes after it, the charge of this key was made
+		b.open[c.key], b.saidYes[c.key] = false, true
+	default:
+		b.open[c.key] = errors.Is(err, errLost) && !b.saidYes[c.key]
+	}
+	return id, err
+}
+
+func (b *wordBank) answerTo(c charge) (string, error) {
 	n := slices.IndexFunc(b.charges, func(o *charge) bool { return c.key != "" && o.key == c.key && o.desk == c.desk })
 	x := b.r.Intn(100)
 	if told, ok := b.next[c.try]; ok && c.gen == 1 {
@@ -321,33 +335,15 @@ func (u bankUndo) Undo(ctx context.Context, _, id string) error {
 	return err
 }
 
-// attemptOrGeneration is the part of a name that says which attempt or generation did it.
-var attemptOrGeneration = regexp.MustCompile(`^[ag][0-9]+$`)
-
-// itemHash is the part of a name that says which item of a Spawn did it.
-var itemHash = regexp.MustCompile(`^[0-9a-f]{5,}$`)
-
 // pathOf is the path that a name of undo or of Standings speaks of.
-func pathOf(name string) string {
-	var path []string
-	for p := range strings.SplitSeq(name, "/") {
-		if !attemptOrGeneration.MatchString(p) && p != journal.FromBody && p != "" {
-			p = strings.TrimSuffix(p, "#0")
-			if itemHash.MatchString(p) { // Standings cuts it, and undo does not
-				p = p[:4]
-			}
-			path = append(path, p)
-		}
-	}
-	return strings.Join(path, "/")
-}
+func pathOf(name string) string { return agree.PathOf(name) }
 
 // isNamed reports whether undo names the charge with one of the names: its call or the
 // body of its plain job, of whichever attempt, or a generation that was pruned.
 func (c *charge) isNamed(names []string) bool {
 	return slices.ContainsFunc(names, func(name string) bool {
 		at := pathOf(name)
-		if attemptOrGeneration.MatchString(name[strings.LastIndex(name, "/")+1:]) { // a pruned generation, with all below it
+		if agree.IsAttempt(name[strings.LastIndex(name, "/")+1:]) { // a pruned generation, with all below it
 			return at == "" || strings.HasPrefix(c.path, at+"/")
 		}
 		if older := olderCall.FindStringSubmatch(name); older != nil && slices.Contains(c.at, "a"+older[1]+"/"+at) {
