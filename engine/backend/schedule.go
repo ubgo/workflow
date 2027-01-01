@@ -35,7 +35,8 @@ type Scheduler interface {
 	//
 	// A schedule that is due at the time of the write keeps its Next, so that a
 	// tick missed during a deploy still follows the misfire policy. Each write raises
-	// ScheduleRow.Writes.
+	// ScheduleRow.Writes. Paused, LastTick and LastRun of a schedule that is there stay as
+	// they are, whoever writes: the row that comes does not know them.
 	PutSchedule(ctx context.Context, row ScheduleRow, byOperator bool) error
 	// DeleteSchedule removes a schedule. It returns ErrNotFound when there is none.
 	DeleteSchedule(ctx context.Context, flow, name string) error

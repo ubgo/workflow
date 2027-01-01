@@ -111,6 +111,7 @@ var cases = slices.Concat(
 	workerCases,
 	countCases,
 	inlineCases,
+	promiseCases,
 )
 
 // newBackend makes a backend on a fake clock and returns both.

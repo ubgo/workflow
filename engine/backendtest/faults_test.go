@@ -66,6 +66,7 @@ var faults = slices.Concat(
 	workerFaults,
 	countFaults,
 	inlineFaults,
+	promiseFaults,
 )
 
 // faultEnv names the fault a child process runs.
@@ -74,10 +75,16 @@ const faultEnv = "WF_BACKEND_FAULT"
 func suiteOf(t *testing.T, f fault) {
 	backendtest.Suite(t, backendtest.Harness{New: func(_ *testing.T, c clock.Clock) backend.Backend {
 		b := memory.New(memory.WithClock(c))
-		return &faulty{Backend: b, on: f.on(b)}
+		o := f.on(b)
+		if o.store != nil {
+			return o.store
+		}
+		return &faulty{Backend: b, on: o}
 	}, Inline: func(be backend.Backend) journal.InlineStore {
-		w := be.(*faulty)
-		return faultyInline{w.Inline(), w.on}
+		if w, ok := be.(*faulty); ok {
+			return faultyInline{w.Inline(), w.on}
+		}
+		return be.(interface{ Inline() journal.InlineStore }).Inline()
 	}})
 }
 

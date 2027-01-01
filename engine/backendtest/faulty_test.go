@@ -56,6 +56,9 @@ type on struct {
 	// begun comes after a Begin of the inline store that gave the run out.
 	begun func(ctx context.Context, req journal.BeginRequest, l journal.Lease)
 
+	// store is the whole store, with its one mistake, for a fault that one method cannot make.
+	store backend.Backend
+
 	claims backend.Capability // an ability the backend says it has
 
 	// instead of the call

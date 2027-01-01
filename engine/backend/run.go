@@ -49,8 +49,11 @@ type NewRun struct {
 	Label        string            // the name of a rehearsal
 	Labels       map[string]string // of the app, for queries: names up to 128 bytes, values up to 1,000
 	Source       string            // who started it, such as "webhook"
-	DueAt        time.Time         // when it may start; zero: now
-	Tick         time.Time         // the tick of the schedule that starts it; zero: none
+	// DueAt is when it may start; zero: now. Its whole-run timeout counts from then
+	// (RunState.TimeoutFrom), and the backend sets that: journal.Store.Create, which does not
+	// know DueAt, counts from the start.
+	DueAt time.Time
+	Tick  time.Time // the tick of the schedule that starts it; zero: none
 
 	// Signal is delivered to the new run in the same write. nil: none.
 	Signal *journal.Record
