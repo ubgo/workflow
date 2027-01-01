@@ -212,22 +212,10 @@ func (m *replacedLife) buildsOn(run workflow.RunID) int {
 	return -1
 }
 
-// isTouched reports whether an undo gave back anything that the payment of the run made, in the
-// child of now or below it, or under the key of now.
-func (m *replacedLife) isTouched(run workflow.RunID) bool {
-	kid := kidOf(m.view(run))
-	if kid == "" {
-		i := m.buildsOn(run)
-		return i < 0 || m.paid[i].byUndo
-	}
-	return slices.ContainsFunc(m.paid, func(c *treePaid) bool {
-		for at := c.by; c.byUndo && at != ""; at = m.above[at] {
-			if at == kid {
-				return true
-			}
-		}
-		return false
-	})
+// isBack reports whether undo gave back the charge that the run builds on.
+func (m *replacedLife) isBack(run workflow.RunID) bool {
+	i := m.buildsOn(run)
+	return i >= 0 && m.paid[i].byUndo
 }
 
 // role is what the run is to the order now.
@@ -255,7 +243,7 @@ func (m *replacedLife) does(deed string, run workflow.RunID) {
 			m.lie("undo of a run that stopped does not go through", "%v", err)
 		}
 		m.note(run, res.Undone)
-		if role == isReplaced && len(res.Undone) > 0 && !m.isTouched(m.id) {
+		if role == isReplaced && len(res.Undone) > 0 && !m.isBack(m.id) {
 			m.count["undo of a replaced child alone"]++
 		}
 	case onResume:
@@ -303,9 +291,9 @@ func (m *replacedLife) goesOn(deed string, run workflow.RunID, opts ...workflow.
 	for at := m.above[run]; at != ""; at = m.above[at] {
 		n--
 	}
-	builds, isTouched := -1, false
+	builds, isBack := -1, false
 	if !isFirst {
-		builds, isTouched = m.buildsOn(run), m.isTouched(run)
+		builds, isBack = m.buildsOn(run), m.isBack(run)
 	}
 	isNew := len(opts) > 1
 	wasUndone := slices.ContainsFunc(m.paid, func(c *treePaid) bool { return c.byUndo })
@@ -321,15 +309,14 @@ func (m *replacedLife) goesOn(deed string, run workflow.RunID, opts ...workflow.
 	if deed == onResume {
 		m.count[onResume+" of "+role]++
 	}
-	isBack := builds >= 0 && m.paid[builds].byUndo
 	switch {
-	case isHeld && role == isOrder && !isTouched:
+	case isHeld && role == isOrder && builds >= 0 && !isBack:
 		m.lie("the order is held for an undo of a run that it does not build on", "it builds on charge %d", builds)
 	case isHeld && isBack:
 		m.count[heldOverRefunded]++
 	case !isHeld && isBack && !isNew && m.fault == "" && role == isOrder:
 		m.lie("the order goes on over a charge that undo gave back", "charge %d", builds)
-	case !isHeld && !isTouched && wasUndone && role == isOrder:
+	case !isHeld && builds >= 0 && !isBack && wasUndone && role == isOrder:
 		m.count[goesOnOverOther]++
 	}
 }
