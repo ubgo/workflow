@@ -36,7 +36,7 @@ type story struct {
 	sizes []int
 	log   []string
 
-	payer   string // who charges: "order", its child "parcel", "job" for a parcel that is a plain job, or "card", a child of the parcel
+	payer   string // who charges: "order", its child "parcel", "job" for a parcel that is a plain job, "card", a child of the parcel, or "item", the same as the only item of a Spawn of it
 	how     string // "keyed", "unkeyed" or "run"
 	by      string // who gives back in a flow: "itself", a "child" of it that looks first, or itself after a "look"
 	codec   bool   // the codec may be down when a call is made again
@@ -65,6 +65,7 @@ type child struct {
 	calledIn int               // the attempt of the order that started it last
 	attempt  int               // its own, when it is a parcel
 	cardIn   int               // the attempt of it that started the card last
+	item     string            // the name that undo has for it, when it is an item
 	tries    int               // the last attempt of the payer: itself, the card below it, or the order
 	picked   map[string]string // what the payer picked in that attempt
 	first    []*payment        // what it was told of the first card in that attempt; nil: no answer came yet
@@ -277,7 +278,7 @@ type storyCodec struct {
 }
 
 func (c storyCodec) Marshal(ctx context.Context, info journal.CodecInfo, v any) ([]byte, error) {
-	if c.st.codec && info.Payload == journal.PayloadInput && c.st.attempt > 1 && slices.Contains([]string{"cardA#0", "card#0", "parcel#0"}, info.Key) {
+	if c.st.codec && info.Payload == journal.PayloadInput && c.st.attempt > 1 && slices.Contains([]string{"cardA#0", "card#0", "cards#0", "parcel#0"}, info.Key) {
 		switch c.st.pick("the codec at "+info.Key, "seals", "is down", "is down and says for good") {
 		case "is down":
 			return nil, errors.New("the codec is down")
@@ -415,6 +416,27 @@ func (st *story) job(ctx workflow.Ctx) error {
 	return nil
 }
 
+// spawnCard is the body of a parcel that pays with an item of a Spawn. No refund can be linked to
+// that, and the parcel may go on when the item failed: it then tells its caller of nothing.
+func (st *story) spawnCard(ctx workflow.Ctx, card workflow.Flow[string, string]) error {
+	group, err := workflow.Spawn(ctx, "cards", card, []string{"the card"})
+	if err != nil {
+		return err
+	}
+	all, err := workflow.Wait(ctx, "all", group.Done())
+	if err != nil {
+		return err
+	}
+	if all.Succeeded == group.Size() {
+		return nil
+	}
+	st.unclear, st.told = true, nil
+	if st.pick("parcel, over an item that failed", "goes on", "fails") == "goes on" {
+		return nil
+	}
+	return errors.New("the card: " + all.Children[0].Err)
+}
+
 // after is what a caller does once the call below it ended: it may give back what it was
 // told of, all that is left there or only what the last attempt did.
 func (st *story) after(ctx workflow.Ctx, who string, err error) error {
@@ -475,6 +497,13 @@ func (st *story) play() string {
 	card := workflow.Define("card", func(ctx workflow.Ctx, _ string) (string, error) {
 		kid := st.kids[st.kid()]
 		kid.cardIn = kid.attempt
+		if st.payer == "item" {
+			v, err := st.base.View(ctx, workflow.Info(ctx).Ref.ID)
+			if err != nil {
+				panic(err)
+			}
+			kid.item = journal.ItemName(v.Parent.Identity)
+		}
 		return "", st.pay(ctx)
 	})
 	parcel := workflow.Define("parcel", func(ctx workflow.Ctx, _ string) (string, error) {
@@ -489,6 +518,8 @@ func (st *story) play() string {
 			return "", st.pay(ctx)
 		case "job":
 			return "", st.job(ctx)
+		case "item":
+			return "", st.spawnCard(ctx, card)
 		}
 		_, err := workflow.Call(ctx, "card", card, "")
 		return "", st.after(ctx, "parcel", err)
@@ -749,6 +780,9 @@ func (st *story) names(p *payment) (out []string) {
 	if st.payer == "card" {
 		prefix += older(kid.cardIn, kid.attempt) + "card#0/"
 	}
+	if st.payer == "item" {
+		prefix += older(kid.cardIn, kid.attempt) + "cards#0/" + kid.item + "/"
+	}
 	call := p.card + "#0"
 	if st.payer == "job" {
 		call = journal.FromBody
@@ -804,6 +838,7 @@ func TestMoneyIsGivenBackOnce(t *testing.T) {
 		{"parcel", 1, false, 25000},
 		{"parcel", 2, true, 90000},
 		{"card", 1, true, 18000},
+		{"item", 1, false, 5000},
 		{"job", 1, false, 1000},
 	} {
 		for _, w := range ways {
@@ -857,7 +892,11 @@ func TestMoneyIsGivenBackOnce(t *testing.T) {
 						want = st.next()
 					}
 				}
-				t.Logf("%d stories", played)
+				if some == nil {
+					t.Logf("%d stories, the whole table", played)
+				} else {
+					t.Logf("%d stories, a random share of %d or more: task test:money plays each", played, c.least)
+				}
 				if some == nil && played < c.least {
 					t.Errorf("%d stories, want at least %d", played, c.least)
 				}

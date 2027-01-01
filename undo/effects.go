@@ -174,7 +174,7 @@ func (w *runPlanner) planKey(first callRecord, sent []callRecord) error {
 		}
 		others := strings.Join(slices.DeleteFunc(slices.Clone(actions), func(b string) bool { return b == a }), " and ")
 		why := r.Action + ", " + string(r.Status) + ": the same key was sent with action " + others +
-			" too, so nobody knows whether that is one effect or two"
+			" too, so nobody knows whether that is one effect or two" + w.mayBeBack(", and ", r, coverOf(tries))
 		if err := w.refuseEffect(r, why, w.byHand()); err != nil {
 			return err
 		}
@@ -263,15 +263,18 @@ func (w *runPlanner) planTry(r callRecord, covered compensation) error {
 		w.noteGivenBack(path, r.Action, covered)
 	case r.Status != journal.StatusDone:
 		out := w.byHand()
-		if r.Keyed && r.oldAttempt == 0 && w.takesReset(r.Key) { // without a key, asking again could do it twice
+		// Without a key, asking again could do it twice. After a refund that may have worked, a yes
+		// under the same key is about a charge that is back.
+		if r.Keyed && r.oldAttempt == 0 && covered.state == "" && w.takesReset(r.Key) {
 			out = "reset the run from there, so that it asks again under the same key, or " + w.byHand()
 		}
-		return w.refuseEffect(r, r.Action+", "+string(r.Status)+": nobody knows whether it happened", out)
+		why := r.Action + ", " + string(r.Status) + ": nobody knows whether it happened" + w.mayBeBack(", and ", r, covered)
+		return w.refuseEffect(r, why, out)
 	case covered.state == journal.UndoneUnknown && r.Unsure:
 		return w.refuseEffect(r, r.Action+": an earlier try got no answer and may have made an effect too, since the action is not keyed, and "+
 			covered.by+" gave back one of the two, or nobody knows", w.byHand())
 	case covered.state == journal.UndoneUnknown:
-		return w.refuseEffect(r, r.Action+": "+w.refusedOf(r)+covered.by+" may have given it back, or not", w.byHand())
+		return w.refuseEffect(r, r.Action+w.mayBeBack(": ", r, covered), w.byHand())
 	case !r.Keyed && r.Unsure:
 		// A try that failed or whose worker crashed may have made an effect
 		// of its own, and without a key nothing ties it to this success.
@@ -296,6 +299,15 @@ func (w *runPlanner) takesReset(call string) bool {
 	}
 	_, err := journal.PlanReset(w.view, journal.ResetRequest{From: call}, w.read)
 	return err == nil
+}
+
+// mayBeBack says behind sep which compensation may have given effect r back, "" when none may: who
+// looks at the provider has to look for that one too, or gives the money back twice.
+func (w *runPlanner) mayBeBack(sep string, r callRecord, covered compensation) string {
+	if covered.state != journal.UndoneUnknown {
+		return ""
+	}
+	return sep + w.refusedOf(r) + covered.by + " may have given it back, or not"
 }
 
 // refusedOf says which compensation in the run's own flow was refused for effect r, ""
