@@ -27,7 +27,7 @@ import (
 // On Postgres a pause or an unpause of the run's flow, or of its queue, waits for the
 // transaction to end, and other starts of that flow or queue then wait for the pause.
 // Starts of other flows in other queues wait for neither, as long as the process has
-// connections left: a start that waits keeps one of those for its work (gate). The ticks of schedules and the
+// connections left: a start that waits keeps one of those for its work. The ticks of schedules and the
 // children that a worker starts in that flow or queue wait too, up to its lease for each try:
 // commit soon, above all where flows and queues are paused while the app runs.
 func (b *Backend) StartTx(ctx context.Context, tx *sql.Tx, runs ...backend.NewRun) (out []backend.Created, err error) {

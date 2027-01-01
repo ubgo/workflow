@@ -73,7 +73,7 @@ func (x *sqlTx) ofPin(statuses []string, flow string, pin int, cond, after strin
 // it commits, running ones too, whose renewals wait for it. On SQLite every write waits.
 const moveChunk = 500
 
-// MoveMatching implements backend.BulkMover: up to n runs, by id, moveChunk to a
+// MoveMatching implements backend.BulkMover: up to n runs, by id, 500 to a
 // transaction; none for an n of 0 or below. An error after a part that committed comes with
 // what was moved before it. The runs it cannot read are told beside the number, and stop
 // none of the others.
