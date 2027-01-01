@@ -35,6 +35,7 @@ func (t table) Create(st *journal.RunState) error {
 			m.library, m.madeBy = true, st.Parent.Run
 		}
 		t.b.meta[st.Run] = m
+		t.b.nameKey(st.Flow, st.Key, st.Run) // also of a child that RunInline starts
 	}
 	return nil
 }

@@ -66,6 +66,8 @@
 //     write; the app's own statement or transaction is the app's to begin again.
 //   - SQLite: a file on a local disk, opened with a busy timeout and in WAL mode,
 //     and all processes on one machine. One process writes at a time.
+//     The driver's errors need a Code() int method that gives the code of SQLite, or a
+//     busy file is not tried again; modernc.org/sqlite is the tested one.
 //
 // With modernc.org/sqlite use v1.46.1 or later. Before it, a COMMIT refused
 // because a reader outlasted busy_timeout (in any journal mode but WAL) leaves its

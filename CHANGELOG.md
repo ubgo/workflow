@@ -477,6 +477,8 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - sqlstore: on SQLite, `MoveMatching` read every run of a status, of whatever flow, and after an `ANALYZE` made before any run had a parent or a key, the store read all runs to find the children of one.
 - `sqlstore`: a claim whose look for the runs of dead workers took more than a quarter of the lease took no due run and returned no error, so `Engine.Idle` said that all work was done while a run was due. It returns an error, and `Idle` looks again.
 - `sqlstore`: a run that `RunInline` went on with after its worker had died kept the lease of that worker. A worker that came up later took the run beside the inline pass, and a call without a key was made twice. An inline pass has no lease that ends now, as on `memory`.
+- `sqlstore`: `Store.View`, `Snapshot` and `Input` waited for an open write on the run, and failed beside a long one. They read what is committed. `Engine.Query` with a `Limit` near the largest int never ended on SQLite. A refund that was put back once before its action ran has the time of its own write.
+- `memory`: a free key names the newest run that had it, also after a reset of an older one; a reset is timed by the clock of the store; a child that `RunInline` started is found by its key, so a second start makes no second run; a run that `RunInline` is at shows no worker. All as on SQL.
 
 ## [0.3.0, every module] - not released yet
 

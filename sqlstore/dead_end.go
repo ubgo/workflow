@@ -77,6 +77,7 @@ func (b *Backend) endDead(ctx context.Context) ([]journal.Change, error) {
 	s := b.s
 	var ids, offered []string
 	err := s.inTxLane(ctx, laneClaim, func(x *sqlTx) error {
+		ids, offered = nil, nil // of a try that starts over
 		now, err := x.now()
 		if err != nil {
 			return err

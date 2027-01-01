@@ -126,6 +126,12 @@ func (b *Backend) Put(ctx context.Context, run workflow.RunID, lease journal.Lea
 func (b *Backend) Reset(ctx context.Context, run workflow.RunID, lease journal.Lease, req journal.ResetRequest) ([]journal.Change, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	req.Now = b.clock.Now() // the time of the write, as in Settle
+	return b.reset(ctx, run, lease, req)
+}
+
+// reset is Reset at the time that req has, for a caller that holds the lock.
+func (b *Backend) reset(ctx context.Context, run workflow.RunID, lease journal.Lease, req journal.ResetRequest) ([]journal.Change, error) {
 	if err := b.fence(run, lease); err != nil {
 		return nil, err
 	}

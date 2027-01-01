@@ -15,19 +15,19 @@ import (
 
 var _ journal.Journal = (*Store)(nil)
 
-// Snapshot is journal.Store's Snapshot.
+// Snapshot is journal.Store's Snapshot. Like Input and View it waits for no writer.
 func (s *Store) Snapshot(ctx context.Context, run workflow.RunID) (journal.Snapshot, error) {
-	return s.rules.Snapshot(ctx, run)
+	return s.rules.Snapshot(reading(ctx), run)
 }
 
 // Input is journal.Store's Input.
 func (s *Store) Input(ctx context.Context, run workflow.RunID, key string) ([]byte, error) {
-	return s.rules.Input(ctx, run, key)
+	return s.rules.Input(reading(ctx), run, key)
 }
 
 // View is journal.Store's View.
 func (s *Store) View(ctx context.Context, run workflow.RunID) (journal.View, error) {
-	return s.rules.View(ctx, run)
+	return s.rules.View(reading(ctx), run)
 }
 
 // Forget is journal.Store's Forget: this process holds no run any more.
@@ -60,7 +60,7 @@ func (s *Store) Put(ctx context.Context, run workflow.RunID, lease journal.Lease
 		}
 		for key, was := range before {
 			is := &st.Calls[key].Record
-			if was.Key == "" {
+			if was.Kept.IsZero() && !is.Kept.IsZero() { // new, or put back before its action ran (journal.Store.stamp)
 				is.Started = now
 			}
 			if !is.Ended.IsZero() && !is.Ended.Equal(was.Ended) {
@@ -74,6 +74,7 @@ func (s *Store) Put(ctx context.Context, run workflow.RunID, lease journal.Lease
 // Settle is journal.Store's Settle, at the time of this transaction when set has none.
 func (s *Store) Settle(ctx context.Context, lease journal.Lease, set journal.Settlement) (cs []journal.Change, err error) {
 	err = s.inTx(ctx, func(x *sqlTx) error {
+		set := set // a try that starts over reads the time anew
 		now, err := x.now()
 		if err != nil {
 			return err
@@ -124,6 +125,7 @@ func (s *Store) Reset(ctx context.Context, run workflow.RunID, lease journal.Lea
 // in the delivery's own transaction, when it has none.
 func (s *Store) Deliver(ctx context.Context, run workflow.RunID, sig journal.Record) (cs []journal.Change, err error) {
 	err = s.inTx(ctx, func(x *sqlTx) error {
+		sig := sig                            // a try that starts over reads the time anew
 		if _, err := x.Run(run); err != nil { // locked first: the wait for it is not the arrival
 			return err
 		}

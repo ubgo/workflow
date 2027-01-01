@@ -11,7 +11,7 @@ import (
 )
 
 // Get implements backend.Backend: a run's row by id, or by flow and key: the
-// run that holds the key, else the last one it named. A pruned run whose key
+// run that holds the key, else the newest that had it. A pruned run whose key
 // is kept reads as a row with its id, flow, key, input fingerprint and final
 // status alone; any other that is gone is ErrNotFound.
 func (b *Backend) Get(_ context.Context, ref workflow.RunRef) (backend.RunRow, error) {
@@ -20,8 +20,8 @@ func (b *Backend) Get(_ context.Context, ref workflow.RunRef) (backend.RunRow, e
 	id := ref.ID
 	if id == "" {
 		var ok bool
-		if id, ok = b.holder(ref.Flow, ref.Key); !ok { // free: the last run it named
-			id, ok = b.keys[keyOf(ref.Flow, ref.Key)]
+		if id, ok = b.holder(ref.Flow, ref.Key); !ok { // free
+			id, ok = b.newest(ref.Flow, ref.Key)
 		}
 		if !ok {
 			return backend.RunRow{}, fmt.Errorf("%w: run %s", journal.ErrNotFound, ref)
@@ -34,6 +34,18 @@ func (b *Backend) Get(_ context.Context, ref workflow.RunRef) (backend.RunRow, e
 		return backend.RunRow{ID: id, Flow: p.flow, Key: p.key, InputFP: p.inputFP, Status: p.status}, nil
 	}
 	return backend.RunRow{}, fmt.Errorf("%w: run %s", journal.ErrNotFound, ref)
+}
+
+// newest is the newest run that had a key which is free. That need not be the last one the
+// key named: a reset gives the key back to an older run for a while.
+func (b *Backend) newest(flow, key string) (id workflow.RunID, ok bool) {
+	id, ok = b.keys[keyOf(flow, key)] // also of one that is pruned
+	for _, st := range b.runs {
+		if st.Flow == flow && st.Key == key && (b.meta[id] == nil || b.meta[st.Run].seq > b.meta[id].seq) {
+			id, ok = st.Run, true
+		}
+	}
+	return id, ok
 }
 
 // Resume implements backend.Backend: it makes a failed or changed run due

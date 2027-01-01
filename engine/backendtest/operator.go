@@ -300,6 +300,9 @@ func operatorOlder(t *testing.T, h Harness) {
 		t.Fatalf("acquire of a done run whose key the reset run holds: %v, want ErrExists", err)
 	}
 	f.done(f.claimOne("oo", old))
+	if r, err := f.be.Get(f.ctx, workflow.RunRef{Flow: "oo", Key: "order-1"}); err != nil || r.ID != later {
+		t.Fatalf("the free key names run %s (%v), want its newest run %s and not the one that was reset", r.ID, err, later)
+	}
 	run(true) // it keeps the key for good
 	if _, err := f.be.AcquireForOperator(f.ctx, old); !errors.Is(err, journal.ErrExists) {
 		t.Fatalf("acquire of a done run whose key a kept run holds: %v, want ErrExists", err)

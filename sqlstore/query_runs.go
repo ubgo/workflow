@@ -50,6 +50,9 @@ func (d damagedRuns) err() error {
 	return e
 }
 
+// maxChunk bounds the runs that one statement of a query reads.
+const maxChunk = 1000
+
 // query reads a page of matching runs in chunks, without a lock, and the runs among
 // them it cannot read, which do not count for the limit. only are more conditions on
 // the run row, which take no arguments.
@@ -57,7 +60,7 @@ func (x *sqlTx) query(q backend.RunQuery, only ...string) (page backend.RunPage,
 	read := x.reader(q, only)
 	chunk := 200
 	if q.Limit > 0 {
-		chunk = q.Limit + 1
+		chunk = min(q.Limit, maxChunk) + 1
 	}
 	after := string(q.After)
 	for {

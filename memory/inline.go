@@ -29,9 +29,16 @@ func (s inlineStore) Begin(ctx context.Context, req journal.BeginRequest) (journ
 	case req.Operator:
 		s.meta[req.Run].leaseEnd = s.clock.Now().Add(journal.OperatorLease)
 	default: // a pass in this process has no lease that ends, whoever held the run before
-		s.meta[req.Run].leaseEnd = time.Time{}
+		s.meta[req.Run].leaseEnd, s.meta[req.Run].node = time.Time{}, ""
 	}
 	return clone(bg), err
+}
+
+// Reset implements journal.Journal, at the time of the caller, as its Begin and Settle are.
+func (s inlineStore) Reset(ctx context.Context, run journal.RunID, lease journal.Lease, req journal.ResetRequest) ([]journal.Change, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.reset(ctx, run, lease, req)
 }
 
 // Settle implements journal.RunLock: the end of a pass, by the journal's rules

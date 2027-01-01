@@ -171,14 +171,19 @@ func (b *Backend) insert(ctx context.Context, nr backend.NewRun, now time.Time) 
 
 // nameRun makes the key of a new run name it, when it has one.
 func (b *Backend) nameRun(nr backend.NewRun) {
-	if nr.Key == "" {
+	b.nameKey(nr.Flow, nr.Key, nr.ID)
+}
+
+// nameKey lets a key name a run; "" is no key.
+func (b *Backend) nameKey(flow, key string, id workflow.RunID) {
+	if key == "" {
 		return
 	}
-	k := keyOf(nr.Flow, nr.Key)
+	k := keyOf(flow, key)
 	if b.undo != nil {
 		b.undo.key(b, k)
 	}
-	b.keys[k] = nr.ID
+	b.keys[k] = id
 }
 
 // childAgain is the create of a child whose key names the run id.
