@@ -66,8 +66,9 @@ type ResetPlan struct {
 type ReadRun func(RunID) (View, error)
 
 // PlanReset works out a reset of the run v shows. It changes nothing. It does not know of
-// package undo: what undo.Run gave back counts as done, and a call that the reset keeps is not
-// made again.
+// package undo, so do not reset a run after undo.Run: what that gave back counts as done. A call
+// that the reset keeps is not made again, and one that it makes again under its old key gets
+// the old answer, for a payment that is back by now.
 // It refuses what the reset would: a cancelled run (ErrRunEnded), a child whose end
 // the run above it took (ErrMisuse), and a reset with a compensation in its way
 // (*ForwardError). A View does not say whether a running run still has its

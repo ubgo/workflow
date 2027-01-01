@@ -159,7 +159,8 @@ type ForwardError struct {
 	// read: Run itself, unless a call started it.
 	Top RunID
 	// Effects are all that was done, was given back, still stands or still runs,
-	// over Top and every run below it.
+	// over Top and every run below it. What package undo gave back counts as standing:
+	// see Standings.
 	Effects []Effect
 	Ways    []Way // how to go on
 
