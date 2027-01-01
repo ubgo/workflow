@@ -1,12 +1,14 @@
 package lives
 
 import (
+	"cmp"
 	"errors"
 	"maps"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/internal/agree"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/undo"
@@ -71,7 +73,10 @@ func (m *wordLife) holdOneChild() {
 	if len(paths) == 0 {
 		return
 	}
-	kids := slices.Sorted(maps.Keys(paths))
+	// By path: the ids are random, and a seed has to ask about the same run again.
+	kids := slices.SortedFunc(maps.Keys(paths), func(a, b workflow.RunID) int {
+		return cmp.Or(strings.Compare(paths[a], paths[b]), strings.Compare(string(a), string(b)))
+	})
 	readers := m.readers()
 	readers.Run = kids[m.askChild.Intn(len(kids))]
 	report, err := readers.Contradict(bg)
