@@ -11,6 +11,18 @@ import (
 type errorJSON struct {
 	Message string `json:"message"`
 	Code    string `json:"code"`
+	Since   string `json:"since"` // what the text does not know, from the server
+}
+
+// text is the error for a person, "-" for none.
+func (e *errorJSON) text() string {
+	switch {
+	case e == nil:
+		return "-"
+	case e.Since == "":
+		return e.Message
+	}
+	return e.Message + " (" + e.Since + ")"
 }
 
 type runJSON struct {

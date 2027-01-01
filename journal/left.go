@@ -172,6 +172,12 @@ const notGivenBack = "not given back: "
 // is left names that, or counts it.
 const notAllOfIt = " (but not all of it)"
 
+// ListsWhatIsLeft reports whether the text names things that were not given back. That was so when
+// the run ended which wrote it: a run above it, or an undo, may have given some of them back since.
+func (e *SavedError) ListsWhatIsLeft() bool {
+	return e != nil && strings.Contains(e.Msg, notGivenBack)
+}
+
 // sayWhatIsLeft takes the mark "permanent" from the error of a failed run that left
 // something: who reads it would take the whole run for refused, and pay another way
 // for what was paid. Its text names a few of the things that are left. The last word about

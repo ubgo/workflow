@@ -52,7 +52,16 @@ type Error struct {
 	Code    string    `json:"code,omitempty"` // the codes, joined with "+"
 	Try     int       `json:"try,omitempty"`  // which try of the call it came from; 0 for a final error
 	At      time.Time `json:"at,omitzero"`    // when that try failed
+	// Since stands beside a text that names what was not given back, which was so when the run
+	// ended: what came after is not in it. Whoever shows the text shows this too, or a person
+	// gives the same money back twice.
+	Since string `json:"since,omitempty"`
 }
+
+// maybeBack is Error.Since. The page reads none of the runs above, so it says that something
+// may be back, and not what.
+const maybeBack = "That was so when the run ended, and some of it may be back since. Before you pay or give back by hand, let the topmost run stop " +
+	"(this one, or the one that its parents lead to), since it may still give things back itself. Then ask undo.Plan of it what stands."
 
 // Call is one saved record of a run: a call, a wait, a child, a kept signal.
 type Call struct {
@@ -192,7 +201,11 @@ func errorOf(e *journal.SavedError) *Error {
 	if e == nil {
 		return nil
 	}
-	return &Error{Message: e.Msg, Code: e.Code, Try: e.Try, At: e.At}
+	out := &Error{Message: e.Msg, Code: e.Code, Try: e.Try, At: e.At}
+	if e.ListsWhatIsLeft() {
+		out.Since = maybeBack
+	}
+	return out
 }
 
 // runOf is a run row as shown.

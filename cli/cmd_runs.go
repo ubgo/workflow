@@ -51,11 +51,7 @@ func listCmd(path string, withStatus bool) flagsFunc {
 func printRuns(inv *invocation, page pageJSON) error {
 	t := newTable(inv.stdout, "RUN", "FLOW", "STATUS", "PIN", "ATTEMPT", "DUE", "ERROR")
 	for _, r := range page.Runs {
-		msg := "-"
-		if r.Error != nil {
-			msg = r.Error.Message
-		}
-		t.row(r.ID, r.Flow, r.Status, strconv.Itoa(r.Pin), strconv.Itoa(r.Attempt), formatTime(r.DueAt), msg)
+		t.row(r.ID, r.Flow, r.Status, strconv.Itoa(r.Pin), strconv.Itoa(r.Attempt), formatTime(r.DueAt), r.Error.text())
 	}
 	if err := t.flush(); err != nil {
 		return err
@@ -155,7 +151,7 @@ func printDetail(inv *invocation, d detailJSON) error {
 		return err
 	}
 	if d.Error != nil {
-		fprintf(inv.stdout, "\nerror (%s): %s\n", orDash(d.Error.Code), d.Error.Message)
+		fprintf(inv.stdout, "\nerror (%s): %s\n", orDash(d.Error.Code), d.Error.text())
 	}
 	if d.Advice != nil {
 		fprintf(inv.stdout, "\nwhat to do: %s\n", d.Advice.Summary)
@@ -181,11 +177,7 @@ func printDetail(inv *invocation, d detailJSON) error {
 	fprintln(inv.stdout)
 	t := newTable(inv.stdout, "CALL", "KIND", "STATUS", "TRIES", "ENDED", "ERROR")
 	for _, c := range d.Calls {
-		msg := "-"
-		if c.Error != nil {
-			msg = c.Error.Message
-		}
-		t.row(c.Key, c.Kind, c.outcome(), strconv.Itoa(c.Tries), formatTime(c.Ended), msg)
+		t.row(c.Key, c.Kind, c.outcome(), strconv.Itoa(c.Tries), formatTime(c.Ended), c.Error.text())
 	}
 	if err := t.flush(); err != nil {
 		return err

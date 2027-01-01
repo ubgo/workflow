@@ -8,6 +8,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/admin"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -50,5 +51,61 @@ func TestThePageOfARunTellsOfAnUndo(t *testing.T) {
 	}
 	if err := a.Resume(wd.ctx, id); err == nil {
 		t.Error("the run was resumed behind the undo")
+	}
+}
+
+// A parcel failed, and its error names the charge that it left. Then the order gave the charge
+// back. The saved error of the parcel stays as it is, so its page, the list of runs and the row of
+// the call say beside it that some of it may be back. An error without such a list says no more.
+func TestAnOldListOfWhatIsLeftIsShownWithADoubt(t *testing.T) {
+	wd := newWorld(t)
+	once := workflow.Retry(workflow.RetryPolicy{Attempts: 1})
+	parcel := workflow.Define("parcel", func(ctx workflow.Ctx, o order) (receipt, error) {
+		if _, err := workflow.Do(ctx, "card", payCard{}, o); err != nil {
+			return receipt{}, err
+		}
+		return receipt{}, workflow.Permanent(errors.New("no courier goes there"))
+	}, once)
+	buy := workflow.Define("order", func(ctx workflow.Ctx, o order) (receipt, error) {
+		_, err := workflow.Call(ctx, "parcel", parcel, o)
+		if err == nil {
+			return receipt{}, errors.New("the parcel went out")
+		}
+		sent, _ := workflow.LastCall(ctx)
+		if _, err := workflow.Do(workflow.Compensating(ctx, sent), "refund", payCard{}, o); err != nil {
+			return receipt{}, err
+		}
+		return receipt{}, errors.New("closed")
+	}, once)
+	eng := wd.serve(parcel, buy)
+	h, err := buy.Start(wd.ctx, eng, order{ID: "o1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wd.idle()
+	a := admin.New(eng)
+	page, err := a.Runs(wd.ctx, backend.RunQuery{})
+	if err != nil || len(page.Runs) != 2 {
+		t.Fatalf("setting: %d runs, %v", len(page.Runs), err)
+	}
+	for _, r := range page.Runs {
+		d, err := a.Run(wd.ctx, r.ID)
+		if err != nil || d.Error == nil || r.Error == nil {
+			t.Fatalf("setting: %s: %+v, %v", r.Flow, d.Error, err)
+		}
+		isOld := r.ID != h.Ref().ID
+		if isOld != strings.Contains(d.Error.Message, "not given back: card#0") {
+			t.Fatalf("setting: the error of %s is %s", r.Flow, d.Error.Message)
+		}
+		for where, e := range map[string]*admin.Error{"its page": d.Error, "the list": r.Error} {
+			if says := strings.Contains(e.Since, "may be back since"); says != isOld {
+				t.Errorf("%s, %s: beside %q stands %q", r.Flow, where, e.Message, e.Since)
+			}
+		}
+		for _, c := range d.Calls {
+			if c.Key == "parcel#0" && (c.Error == nil || !strings.Contains(c.Error.Since, "may be back since")) {
+				t.Errorf("the row of the call says %+v", c.Error)
+			}
+		}
 	}
 }

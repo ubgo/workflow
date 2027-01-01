@@ -90,9 +90,14 @@
     return b;
   }
 
+  // errorText is the text of an error in a row, and what it does not know.
+  function errorText(err) {
+    return err ? [el('span', { class: 'err-text' }, err.message), err.since ? el('span', { class: 'small muted' }, err.since) : ''] : '';
+  }
+
   function errorBox(title, err) {
     return el('div', { class: 'error-box' }, el('div', { class: 'title' }, title),
-      el('pre', { class: 'mono' }, err.message), err.code ? el('div', { class: 'small muted' }, 'codes: ' + err.code) : null);
+      el('pre', { class: 'mono' }, err.message), err.since ? el('div', {}, err.since) : null, err.code ? el('div', { class: 'small muted' }, 'codes: ' + err.code) : null);
   }
 
   // effectsTable is what a run and its family did, and what is known of each.
@@ -174,7 +179,7 @@
     };
     const filters = el('div', { class: 'row' }, flow, kind === 'runs' ? status : null, label, button('Filter', async () => apply()));
     const rows = page.runs.map((r) => [runLink(r.id), r.flow, badge(r.status), 'v' + r.pin, String(r.attempt), r.waitingFor || '',
-      r.error ? el('span', { class: 'err-text' }, r.error.message) : '', time(r.created)]);
+      errorText(r.error), time(r.created)]);
     const pager = el('div', { class: 'pager' });
     if (q.get('after')) {
       const f = new URLSearchParams(q); f.delete('after');
@@ -268,7 +273,7 @@
   function callsTable(calls) {
     return table(['Key', 'Kind', 'Action', 'Status', 'Attempt', 'Tries', 'Error', 'Started', 'Ended'],
       calls.map((c) => [el('span', { class: 'mono key' }, c.key), c.kind, c.action || '', [badge(c.status), c.doubt ? el('span', { class: 'err-text small' }, ' ' + c.doubt) : ''], String(c.attempt), c.tries ? String(c.tries) : '',
-        c.error ? el('span', { class: 'err-text' }, c.error.message) : '', time(c.started || c.at), time(c.ended)]));
+        errorText(c.error), time(c.started || c.at), time(c.ended)]));
   }
 
   // callsPager shows the first page of a run's calls and fetches the next
