@@ -238,6 +238,7 @@ type wordLife struct {
 	isBlurred   bool                                             // money went back in a way that the library cannot know
 	tookNewKey  bool                                             // an operator gave a call a new key
 	codecs      *codecs                                          // the codec of the store, nil in other groups
+	refunding   string                                           // the path that the flow gives back now
 	linkLater   *linkLater                                       // the refund whose link comes later, nil in other groups
 	joined      *joined                                          // how errors are joined, nil in other groups
 	tidies      *rand.Rand                                       // of who cancels undo runs; another one, so that the rest of a life stays as it was
@@ -401,7 +402,7 @@ func (m *wordLife) play(more ...workflow.InlineOption) error {
 			}
 		}
 		m.process, _ = st.(*dyingStore)
-		m.last, m.began = "", ""
+		m.last, m.began, m.refunding = "", "", ""
 		opts := []workflow.InlineOption{
 			workflow.Store(m.coded(st)), workflow.Clock(m.host()), workflow.RunIDOf(m.id), workflow.Answers(m.ready), workflow.WithErrors(m.joined.codes()),
 		}
@@ -557,6 +558,10 @@ func (m *wordLife) takeOrder() (journal.Begun, error) {
 func (m *wordLife) holdError(err error) {
 	if err == nil {
 		return
+	}
+	if m.began == "" && errors.Is(err, errRefused) { // the codec ended the attempt before the body began: the no is that of an older one
+		delete(m.saidNo, "")
+		delete(m.noOf, "")
 	}
 	stand, own := m.standing(""), err.Error()
 	own = own[strings.LastIndex(own, "\n")+1:] // above it may stand what a child had left, and the order gave back

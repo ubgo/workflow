@@ -71,7 +71,9 @@ func (m *wordLife) finishUndo(opts ...undo.Option) (undo.Result, error) {
 		if err == nil || !m.undos {
 			return res, err
 		}
-		isOld := strings.Contains(err.Error(), errLost.Error()) && old < len(m.charges) // the bank answers all by now
+		said := err.Error()
+		isCut := m.codecs != nil && strings.Contains(said, errRefused.Error())              // the codec opens and seals all by now
+		isOld := (isCut || strings.Contains(said, errLost.Error())) && old < len(m.charges) // and the bank answers all
 		if isOld {
 			old++
 		}

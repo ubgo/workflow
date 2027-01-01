@@ -26,6 +26,9 @@ type stray struct {
 	why     error // what it fails with
 }
 
+// mayStop reports whether the codec may have ended an attempt before the order came to its last call.
+func (c *codecs) mayStop() bool { return c != nil && c.stray != nil }
+
 // begins draws what fails in this attempt: nothing, in half of them.
 func (s *stray) begins(attempt int) {
 	if s == nil || attempt == s.attempt {
@@ -74,6 +77,9 @@ func (s *stray) fails(m *wordLife, info journal.CodecInfo, seals bool) error {
 	case said == saidRefund:
 		story = strayMoney
 		m.unheardRefund()
+	}
+	if m.refunding != "" && seals && (isForGood || !isInput) { // the history has a refund that did not end well
+		m.doubt(m.refunding, "a refund that the codec stopped")
 	}
 	m.count[story]++
 	m.say("  the codec fails at the %s of %q of run %s: %v", info.Payload, info.Key, info.Run, s.why)

@@ -94,6 +94,10 @@ func (m *wordLife) resume() {
 		m.lie("a resume began an attempt", "%d, and it was %d", v.Attempt, attempt)
 	}
 	for _, c := range m.charges[before:] {
+		isFirst := !slices.ContainsFunc(m.charges[:before], func(o *charge) bool { return o.path == c.path })
+		if m.codecs.mayStop() && isFirst { // the order had not come there, or heard a no there
+			continue
+		}
 		if !moved || c.path != moreStep {
 			m.lie("a resume made a "+c.what+" again", "%s", c.path)
 		}
