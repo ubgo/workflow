@@ -270,7 +270,7 @@ func (w *runPlanner) planTry(r callRecord, covered compensation) error {
 		// Without a key, asking again could do it twice. After a refund that may have worked, a yes
 		// under the same key is about a charge that is back.
 		if r.Keyed && r.oldAttempt == 0 && covered.state == "" && w.takesReset(r.Key) {
-			out = "reset the run from there, so that it asks again under the same key, or " + w.byHand()
+			out = "reset the run from there, so that it asks again under the same key, while the provider still knows that key, or " + w.byHand()
 		}
 		why := r.Action + ", " + string(r.Status) + ": nobody knows whether it happened"
 		return w.refuseEffect(r, covered, why, out)

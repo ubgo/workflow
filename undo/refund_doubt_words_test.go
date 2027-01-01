@@ -38,7 +38,7 @@ func TestUndoNamesTheRefundThatMayHaveWorked(t *testing.T) {
 		"two actions under one key": {charges: []act{{name: "charge", keyed: true}, {name: "newcharge", keyed: true}},
 			want: "nobody knows whether that is one effect or two" + mayBe},
 		"no refund was made": {charges: []act{{name: "charge", keyed: true, fail: noReply}}, noGives: true, resets: true,
-			want: unknown + ": reset the run from there, so that it asks again under the same key"},
+			want: unknown + ": reset the run from there, so that it asks again under the same key, while the provider still knows that key"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx, store := context.Background(), newStore()
