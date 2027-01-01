@@ -57,7 +57,7 @@ type StartRequest struct {
 	Key      string            // "": the run is keyed by its own id
 	KeepKey  bool              // the key stays taken after the run ended
 	At       time.Time         // zero: now; to the end of the year 9999 (UTC)
-	Queue    string            // "": the flow's own queue
+	Queue    string            // "": the queue without a name; with Version 0 or FlowDefaults the flow's own
 	Priority int               // a higher one is claimed first
 	Labels   map[string]string // kept on the run, for search
 	Source   string            // who started it ("webhook", "cli")
