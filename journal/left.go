@@ -66,7 +66,7 @@ func (v View) notEmptied(stands []Stand) []Stand {
 		if s.Pruned {
 			return !s.in.Pruned.mayStand()
 		}
-		return v.toldBelow(s.Record, *s.in).nothing || emptied[callAt{s.Generation, s.Attempt, s.Record.Key}]
+		return v.toldBelow(s.Record, *s.in).nothing || emptied[s.at()]
 	})
 }
 
@@ -75,6 +75,8 @@ type callAt struct {
 	generation, attempt int
 	key                 string
 }
+
+func (s Stand) at() callAt { return callAt{s.Generation, s.Attempt, s.Record.Key} }
 
 // emptiedCalls are the calls of which nothing is left, by what later calls of the same
 // children told: a child tells at each end of all its attempts, so its last word stands.
@@ -159,27 +161,80 @@ func (v View) leftByGroup(at Address) (left leftBelow, ok bool) {
 	return left, false
 }
 
+// notGivenBack begins the list of what a run left, in its error. An error that has it may quote
+// the list of a run below.
+const notGivenBack = "not given back: "
+
 // sayWhatIsLeft takes the mark "permanent" from the error of a failed run that left
 // something: who reads it would take the whole run for refused, and pay another way
-// for what was paid. Its text names a few of the things that are left.
+// for what was paid. Its text names a few of the things that are left. The last word about
+// that is the run's own: where the error quotes what a run below left, and something spoke of
+// that since, the run says so behind it, whatever the code.
 func (st *RunState) sayWhatIsLeft() {
-	if st.Err == nil || !hasCode(st.Err.Code, codePermanent) {
+	if st.Err == nil {
+		return
+	}
+	permanent, quotes := hasCode(st.Err.Code, codePermanent), strings.Contains(st.Err.Msg, notGivenBack)
+	if !permanent && !quotes {
 		return
 	}
 	v := st.view()
-	left := v.left(v.Stands())
-	if len(left) == 0 {
+	stands := v.Stands()
+	left := v.left(stands)
+	said, outdated := "", false
+	if quotes {
+		said, outdated = v.givenBackSince(stands, left)
+	}
+	if len(left) > 0 && (permanent || outdated) {
+		names, more := v.namesOf(left)
+		said += "; " + notGivenBack + someOf(names, more)
+	}
+	if said == "" {
 		return
 	}
-	names, more := v.namesOf(left)
+	err := *st.Err // the caller's own stays as it is
+	if len(left) > 0 {
+		err.Code = AsPartial(err.Code)
+	}
+	err.Msg += said
+	st.Err = &err
+}
+
+// someOf are the names, and how many more there are.
+func someOf(names []string, more int) string {
 	said := strings.Join(names, ", ")
 	if more > 0 {
 		said += fmt.Sprintf(" and %d more", more)
 	}
-	err := *st.Err // the caller's own stays as it is
-	err.Code = AsPartial(err.Code)
-	err.Msg += "; not given back: " + said
-	st.Err = &err
+	return said
+}
+
+// givenBackSince names the calls that are given back, of those whose own error told what they
+// left: an error of the run that quotes one of these would send a person to give it back once
+// more. outdated reports whether anything spoke of one since, also when something of it is left.
+// Which one is quoted it does not ask, since the flow may have written the text anew.
+func (v View) givenBackSince(stands []Stand, left []remains) (said string, outdated bool) {
+	isLeft := map[callAt]bool{}
+	for _, x := range left {
+		isLeft[x.at()] = true
+	}
+	var names []string
+	for _, s := range stands {
+		r := s.Record
+		if r.Err == nil || !strings.Contains(r.Err.Msg, notGivenBack) || s.Reached || s.doubt() == NoDoubt {
+			continue
+		}
+		outdated = true
+		name := ofAttempt(CallName(v.highestGeneration(), s.Generation, r.Key), v.attemptBefore(s))
+		if !isLeft[s.at()] && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	if len(names) == 0 {
+		return "", outdated
+	}
+	some := min(len(names), mostLeft)
+	return "; given back since: " + someOf(names[:some], len(names)-some), true
 }
 
 // leftName is the name of something that is left.

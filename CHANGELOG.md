@@ -146,6 +146,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Fixed
 
+- A flow that gave back what its child left, and then returned the error of the child, ended with "not given back: charge#0" as its last word, so a person paid the money back once more. The run adds its own word now: "; given back since: parcel#0", or its own list with "(it may have been given back)" when nobody knows. It does so at each level, for any code, and however the flow wrapped the text.
 - The error of a failed run said flatly "not given back: charge#0" of a charge whose refund got no answer, and of one that its child was refused to give back while the run above gave back the child. A person who read it paid the money back once more. Behind the name stands "(it may have been given back)" now, also for a call whose child did not tell how it ended and for a deleted history. The notes of a reset, its questions and the refusal of a call without a key say the same, from one place.
 - `undo` said to reset a run from a call of which nobody knows whether it happened, also when the run was cancelled, which no reset takes. It says so only where a reset is taken, and for a cancelled run each refusal offers a new run alone.
 - The error of a call says once what an earlier attempt did. It said it twice when nothing could be sent until the `Until` of its policy was over.
