@@ -126,6 +126,7 @@ func TestNoTryStartsPastUntil(t *testing.T) {
 // time is over: here 40 minutes after the first try, with an hour given.
 func TestATryThatWouldStartTooLateFailsTheCallAtOnce(t *testing.T) {
 	broke := errors.New("the connection broke")
+	codes := workflow.NewErrorCodes().MustRegister("shop/broke", broke)
 	policy := workflow.RetryPolicy{Initial: 40 * time.Minute, Until: time.Hour}
 	var tries []time.Time
 	clk := clock.NewFake(time.Date(2026, 3, 6, 9, 0, 0, 0, time.UTC))
@@ -138,7 +139,7 @@ func TestATryThatWouldStartTooLateFailsTheCallAtOnce(t *testing.T) {
 	} {
 		tries = nil
 		start := clk.Now()
-		_, err := workflow.RunInline(bg, fl, 1, workflow.Clock(clk))
+		_, err := workflow.RunInline(bg, fl, 1, workflow.Clock(clk), workflow.WithErrors(codes))
 		if !errors.Is(err, broke) || len(tries) != 2 || tries[1].Sub(start) != 40*time.Minute {
 			t.Errorf("%s: %v after the tries at %v, want the last error of two", what, err, tries)
 		}
