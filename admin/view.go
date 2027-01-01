@@ -179,9 +179,9 @@ type RunDetail struct {
 	failed      string
 	undone      bool // an undo of its current attempt began
 	failedLater bool
-	// notBack are the calls of undos that are done, and of which something is not known to be
-	// given back all the same.
-	notBack map[string]bool
+	// notBack are the calls of which a refund is done, and something is not known to be given
+	// back all the same: what the library says of it (nobodyKnows, stillRuns, someStands).
+	notBack map[string]string
 	// fromStart says what came of planning a reset from the start, for a run with undos: nil
 	// when it is allowed, and a *journal.ForwardError lists the ways on.
 	fromStart error

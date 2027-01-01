@@ -26,6 +26,7 @@ const (
 	pageHidesUndo   = "the page advises on a run whose undo began, and hides that"
 	pageResumes     = "the page offers a resume of a run whose undo began"
 	pageHidesDoubt  = "the page says that nobody knows whether a call was given back, and Standings says that it stands"
+	pageHalf        = "the page says what is left of a call whose refund is done, and Standings says something else"
 	pageHidesStands = "the page says that a call was given back, and Standings says that it stands or may"
 	pageResets      = "the page offers a reset from a call that is refused for a refund of the run itself"
 	pageNoPoint     = "the page offers a reset from a call that is none to reset from"
@@ -48,6 +49,8 @@ var (
 	gaveBack   = regexp.MustCompile(`[(,] ?(?:\S+) gave back ([^\s,).]+)[,)]`)
 	mayBeBack  = regexp.MustCompile(`(?:Nobody knows|, or) whether \S+ gave back ([^\s,).]+)`)
 	halfBack   = regexp.MustCompile(`nobody knows whether all of (\S+) is back`)
+	stillRuns  = regexp.MustCompile(`but (\S+) still runs, and what it does`)
+	someStands = regexp.MustCompile(`did not give back all of (\S+): some`)
 	sentToList = "preview a reset first, its refusal lists that"
 )
 
@@ -149,6 +152,7 @@ func holdPage(ctx context.Context, eng *engine.Engine, run workflow.RunID) (repo
 	}
 	p.holdUndo(d.Advice)
 	p.holdCalls()
+	p.holdHalf()
 	p.holdResets(d.Advice)
 	return p.report, nil
 }
@@ -207,8 +211,26 @@ func (p *page) holdCalls() {
 	for _, m := range append(mayBeBack.FindAllStringSubmatch(p.text, -1), halfBack.FindAllStringSubmatch(p.text, -1)...) {
 		p.report.Asked = append(p.report.Asked, pageDoubts)
 		at := p.standsAt(m[1])
-		if len(at) > 0 && !slices.ContainsFunc(at, func(x journal.Standing) bool { return x.Word != "" }) {
+		if len(at) > 0 && !slices.ContainsFunc(at, func(x journal.Standing) bool { return x.Word != "" || x.Gone }) {
 			p.say(pageHidesDoubt, m[1])
+		}
+	}
+}
+
+// holdHalf holds what the page says of a call whose refund is done, when the history says more.
+func (p *page) holdHalf() {
+	for _, c := range []struct {
+		words *regexp.Regexp
+		isSo  func(x journal.Standing) bool
+	}{
+		{stillRuns, func(x journal.Standing) bool { return x.Live }},
+		{someStands, func(x journal.Standing) bool { return x.Word == "" && !x.Live && !x.Gone }},
+	} {
+		for _, m := range c.words.FindAllStringSubmatch(p.text, -1) {
+			p.report.Asked = append(p.report.Asked, pageDoubts)
+			if !slices.ContainsFunc(p.standsAt(m[1]), c.isSo) {
+				p.say(pageHalf, m[1])
+			}
 		}
 	}
 }
@@ -236,6 +258,10 @@ func (p *page) holdResets(a *admin.Advice) {
 		_, err := journal.PlanReset(p.v, journal.ResetRequest{From: m[1]}, p.read)
 		switch isQuestion := strings.Contains(fmt.Sprint(err), "makes a new child that does everything again"); {
 		case err == nil || isQuestion:
+		case strings.Contains(err.Error(), " took the end of child "):
+			if !strings.Contains(a.Summary, "once the run above took the end of this one") {
+				p.say(pageNoPoint, m[1]+": "+err.Error())
+			}
 		case !errors.As(err, &no):
 			p.say(pageNoPoint, m[1]+": "+err.Error())
 		case p.v.Parent == nil && !strings.Contains(s.Detail, "It is refused when a child it would start again gave something back"):

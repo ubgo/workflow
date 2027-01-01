@@ -98,33 +98,51 @@ func (a *Admin) RunWith(ctx context.Context, id workflow.RunID, page CallPage) (
 	return d, nil
 }
 
+// What the library says of a call that a refund was to give back, %s, from the least to the
+// most.
+const (
+	nobodyKnows = "and all the same nobody knows whether all of %s is back"
+	stillRuns   = "but %s still runs, and what it does from then on is not given back"
+	someStands  = "but it did not give back all of %s: some of it stands, or may"
+)
+
 // notBack are the calls that a refund of the run gave back, by the run's own word, and of
-// which the library says of something that nobody knows, or that it is not back. All of them,
-// when the history cannot be read whole.
-func (a *Admin) notBack(ctx context.Context, d RunDetail) map[string]bool {
-	out := map[string]bool{}
+// which the library says something else. All of them, when the history cannot be read whole.
+func (a *Admin) notBack(ctx context.Context, d RunDetail) map[string]string {
+	out := map[string]string{}
 	read := func(id journal.RunID) (journal.View, error) {
 		return history.Read(ctx, a.eng.Backend(), workflow.RunRef{ID: id})
 	}
 	err := journal.Standings(read, d.ID, func(x journal.Standing) error {
 		for _, r := range d.undos {
-			named := fmt.Sprintf("g%d/%s", d.Generation, r.Compensates)
-			isIt := x.Path == "" && x.Generation == d.Generation && x.Attempt == d.Attempt && x.Record.Key == r.Compensates
-			for _, at := range []string{r.Compensates, named} { // what a child did, or one below it
-				isIt = isIt || x.Path == at || strings.HasPrefix(x.Path, at+"/")
-			}
-			if isIt && x.Word != journal.UndoneDone {
-				out[r.Compensates] = true
+			was := out[r.Compensates]
+			switch {
+			case x.Word == journal.UndoneDone || !d.isOf(x, r.Compensates):
+			case x.Live && was != someStands:
+				out[r.Compensates] = stillRuns
+			case x.Word == "" && !x.Live && !x.Gone:
+				out[r.Compensates] = someStands
+			case was == "":
+				out[r.Compensates] = nobodyKnows
 			}
 		}
 		return nil
 	})
 	if err != nil {
 		for _, r := range d.undos {
-			out[r.Compensates] = true
+			out[r.Compensates] = nobodyKnows
 		}
 	}
 	return out
+}
+
+// isOf reports whether the call of the run's newest attempt did x, by itself or by a run below.
+func (d RunDetail) isOf(x journal.Standing, call string) bool {
+	if x.Path == "" {
+		return x.Generation == d.Generation && x.Attempt == d.Attempt && x.Record.Key == call
+	}
+	path := strings.TrimPrefix(x.Path, fmt.Sprintf("g%d/", d.Generation))
+	return path == call || strings.HasPrefix(path, call+"/")
 }
 
 // isStranger reports whether the run that has the id of row's parent now is a later one, as

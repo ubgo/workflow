@@ -169,10 +169,10 @@ func (ad adviser) forward(from, fresh string) Step {
 		case r.Status != journal.StatusDone:
 			open = append(open, r)
 			may = append(may, r.Key+" gave back "+r.Compensates)
-		case !d.notBack[r.Compensates]:
+		case d.notBack[r.Compensates] == "":
 			gave = append(gave, r.Key+" gave back "+r.Compensates)
 		default:
-			half = append(half, r.Key+" is done, and all the same nobody knows whether all of "+r.Compensates+" is back. ")
+			half = append(half, r.Key+" is done, "+fmt.Sprintf(d.notBack[r.Compensates], r.Compensates)+". ")
 		}
 	}
 	halfKnown := strings.Join(half, "")
@@ -217,7 +217,8 @@ func (ad adviser) below() string {
 	if ad.d.Parent == "" {
 		return ""
 	}
-	return " It is a child: a resume or a reset of it is refused when a run above it gave something back since it made the call that leads here, unless this child is itself part of giving something back. The refusal lists what was given back."
+	return " It is a child: a resume or a reset of it is refused when a run above it gave something back since it made the call that leads here, unless this child is itself part of giving something back. The refusal lists what was given back." +
+		" It is also refused once the run above took the end of this one, as it does when its call returns: reset that run instead, from that call."
 }
 
 // unsettled reports whether the run stopped with a question about a child it
