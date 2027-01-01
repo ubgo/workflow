@@ -195,7 +195,7 @@ func (v View) refuseUndoneAbove(read ReadRun) error {
 		if err != nil {
 			return err
 		}
-		freed = freed && up.Status == RunChanged
+		freed = freed && up.Status == RunChanged && up.changedBy == child.Run
 		if m := up.Undone; m != nil {
 			others := slices.DeleteFunc(m.held(up.Declines), func(c UndoneCall) bool { return c.isOf(child.Parent.Identity, child.Key) })
 			switch {

@@ -24,6 +24,7 @@ func undoneCases() []journalCase {
 		{"a changed child does not free a run with another call that was given back", changedChildDoesNotFreeAnUndoneRun},
 		{"a cancel of a changed child frees no run above that an undo touched", cancelFreesNoUndoneRun},
 		{"a cancel of a changed child frees no run above that a run further up gave back", cancelFreesNoRefundedRun},
+		{"a run goes on below one that its own code stopped, whatever an undo gave back there", goesOnBelowAStoppedRun},
 	}
 }
 
@@ -361,5 +362,33 @@ func cancelFreesNoRefundedRun(s storeCase) {
 		if len(page) == 0 || !strings.Contains(string(page[len(page)-1].Output), "refund#0 of run "+top) {
 			s.Errorf("%s: the page of the middle run does not say why it stays: %v", name, page)
 		}
+	}
+}
+
+// The top run stopped as changed by its own code, and an undo gave its payment back. The middle
+// run, which it called, stopped later since the lowest did. Whatever becomes of that one, the top
+// run stays, so nothing holds the middle one.
+func goesOnBelowAStoppedRun(s storeCase) {
+	differs := func(what string) journal.Settlement {
+		return journal.Settlement{Status: journal.RunChanged, Err: &journal.SavedError{Msg: what + " differs", Code: "changed"}}
+	}
+	for _, how := range []string{"cancel", "resume"} {
+		top, mid, low := how+"-top", how+"-mid", how+"-low"
+		t := s.start(top, nil)
+		s.put(top, t, doRecord("pay#0", journal.StatusDone))
+		m := s.start(mid, s.call(top, t, "mid#0"))
+		l := s.start(low, s.call(mid, m, "low#0"))
+		s.settle(top, t, differs("pay#0"))
+		s.mark(top, journal.UndoMark{Calls: undoneCalls("i/pay#0")})
+		s.waitsOn(mid, m, "low#0")
+		s.settle(low, l, differs("x#0"))
+		s.equal(how+": setting", s.view(mid).Status, journal.RunChanged)
+		if how == "cancel" {
+			s.cancel(low)
+			s.equal("after a cancel of the lowest the middle run", s.view(mid).Status, journal.RunQueued)
+		} else if err := s.goOn(mid); err != nil {
+			s.Errorf("a resume of the middle run: %v", err)
+		}
+		s.equal(how+": the top run", s.view(top).Status, journal.RunChanged)
 	}
 }

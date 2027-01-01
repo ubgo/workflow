@@ -200,6 +200,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - A branch that woke in the very moment in which its parked pass gave it up could begin an action, while another worker already had the run. It begins nothing and saves nothing now.
 - A cancel of a child that had stopped as changed started the runs above it again, also after `undo.Run` had given back what they did: the order handed out the goods for money that was back, or its saga gave the money back a second time. They stay stopped now, and their page says what to do. The cancel itself is allowed as before.
 - A cancel of a child that had stopped as changed started the run above it too when a flow higher up had given that run back, though a resume of it was refused. Its saga could give the same money back a second time. What frees a run now asks the same as a resume of it.
+- `journal`: a resume of a child was refused with "run X, above this one, would go on by this" when that run had stopped for a reason of its own, so that it stays whatever the child does.
 - `undo`: a charge made in a `workflow.Run` was in `Passed`, "look yourself", with no word of a refund that may have worked. It is in `NotCovered` now, which names that refund, as for a `Do`.
 - `undo`: a charge that is done, and whose result could not be saved, was called "nobody knows whether it happened". The reason says that it was done.
 - `journal`: `ResetPlan.Unknown` says of an earlier call that a refund of it may have worked.

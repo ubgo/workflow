@@ -26,7 +26,8 @@
 // # What it cannot undo
 //
 // Only a Do has an action, so only a Do can be undone. Run passes over each
-// workflow.Run and names it in Result.Passed. Read that list.
+// workflow.Run and names it in Result.Passed. Read that list. It refuses one of which a
+// refund may have worked, or not, and names that refund.
 //
 // Give an action whose effect stays, such as a mail, an Undo that returns nil: it says
 // that you thought of it. Otherwise each of its calls has to be named in [Skip].

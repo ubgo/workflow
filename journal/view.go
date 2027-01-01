@@ -74,6 +74,8 @@ type View struct {
 	Past          []Stretch         `json:"past,omitempty"`          // ended attempts and generations, oldest first
 	Page          []Record          `json:"page,omitempty"`          // events the library wrote on the run's page
 
+	changedBy RunID // the child that stopped the run as changed, "" when its own code did
+
 	undone map[string]bool               // the calls that a compensation of the run names, as withUndone found them; nil: nobody looked
 	ends   map[Address]map[RunID]bool    // what endsTaken found, of each Spawn that was asked about; nil: not kept
 	asked  map[childAsked][]startingCall // what callsOf found, once somebody asked; nil: not kept

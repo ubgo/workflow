@@ -298,6 +298,7 @@ func (st *RunState) view() View {
 		Created:       st.Created,
 		UndoOf:        st.UndoOf,
 		Undone:        st.Undone.clone(),
+		changedBy:     st.ChangedBy,
 		Ended:         st.Ended,
 		LastPass:      st.LastPass,
 		CancelAsked:   st.CancelAsked,

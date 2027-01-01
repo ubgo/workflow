@@ -67,13 +67,13 @@ func TestARefundOfOneTryDoesNotSpeakForTheOther(t *testing.T) {
 					t.Errorf("the order's error is %q, permanent %v", failed, workflow.IsPermanent(failed))
 				}
 				plan, err := undo.Plan(ctx, store, "o", actions(t, charge))
-				if how == "a Run" { // which undo cannot give back, so it says that it passes it by
+				if how == "a Run" && !(c.lost && c.refunds) { // which undo cannot give back, so it says that it passes it by
 					if passed := slices.Equal(plan.Passed, []string{"charge#0"}); err != nil || passed != c.lost {
 						t.Errorf("undo passes by %q, %v", plan.Passed, err)
 					}
 					return
 				}
-				at := map[string]string{"a Do": "charge#0", "a Do in a child": "pay#0/charge#0", "a child that is a plain job": "pay#0/~body"}[how]
+				at := map[string]string{"a Do": "charge#0", "a Run": "charge#0", "a Do in a child": "pay#0/charge#0", "a child that is a plain job": "pay#0/~body"}[how]
 				var not *undo.NotCoveredError
 				if refused := errors.As(err, &not) && slices.Equal(not.Keys, []string{at}); refused != c.lost {
 					t.Errorf("undo.Plan: %v; a lost try %v", err, c.lost)
