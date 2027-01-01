@@ -656,9 +656,9 @@ func (n noting) Deliver(ctx context.Context, to workflow.RunRef, d workflow.Deli
 }
 
 // Equal questions of one call to two runs are two requests, also when the runs are named
-// by their keys. A ref with an id names one run, whatever its key says.
+// by their keys. A ref with an id names one run, whatever its key and its flow say.
 func TestRequestsInACallToTwoRunsHaveTwoIDs(t *testing.T) {
-	refs := []workflow.RunRef{{Flow: "cart", Key: "a"}, {Flow: "cart", Key: "b"}, {Flow: "cart", ID: "a"}, {Flow: "cart", Key: "a"}, {Flow: "cart", ID: "a", Key: "b"}}
+	refs := []workflow.RunRef{{Flow: "cart", Key: "a"}, {Flow: "cart", Key: "b"}, {Flow: "cart", ID: "a"}, {Flow: "cart", Key: "a"}, {Flow: "cart", ID: "a", Key: "b"}, {ID: "a"}}
 	var ids []string
 	caller := workflow.Define("caller", func(ctx workflow.Ctx, _ int) (int, error) {
 		return workflow.Run(ctx, "ask", func(ctx context.Context) (int, error) {
@@ -673,7 +673,7 @@ func TestRequestsInACallToTwoRunsHaveTwoIDs(t *testing.T) {
 	if n, err := workflow.RunInline(t.Context(), caller, 1, workflow.Store(newStore()), workflow.RunIDOf("caller-1")); err != nil || n != len(refs) {
 		t.Fatal(n, err)
 	}
-	if len(ids) != 5 || ids[0] == ids[1] || ids[0] == ids[2] || ids[1] == ids[2] || ids[3] != ids[0] || ids[4] != ids[2] {
+	if len(ids) != 6 || ids[0] == ids[1] || ids[0] == ids[2] || ids[1] == ids[2] || ids[3] != ids[0] || ids[4] != ids[2] || ids[5] != ids[2] {
 		t.Errorf("the requests to %v have the ids %v", refs, ids)
 	}
 }

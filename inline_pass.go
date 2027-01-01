@@ -160,7 +160,7 @@ func (r *inlineRun) pass(ctx context.Context, d Definition, req journal.BeginReq
 	if !by.kill.IsZero() {
 		left := by.kill.Sub(r.clock.Now())
 		if left <= 0 {
-			return journal.PassResult{End: journal.PassCancelled, Err: cause, Saved: r.codes.save(cause)}
+			return journal.PassResult{End: journal.PassCancelled, Err: cause, Saved: saveError(r.codes, cause)}
 		}
 		t := r.clock.NewTimer(left)
 		defer t.Stop()

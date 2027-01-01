@@ -286,7 +286,7 @@ func (p *pass) childTimedOut(r journal.Record, flow string, detached bool, now t
 	r.Status = journal.StatusFailed
 	r.Ended = now
 	r.Tries = 1
-	r.Err = p.codes.save(fmt.Errorf("%w: child %s did not end in time", ErrTimeout, r.Child))
+	r.Err = p.save(fmt.Errorf("%w: child %s did not end in time", ErrTimeout, r.Child))
 	if err := p.put(r); err != nil {
 		return err
 	}

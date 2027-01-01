@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ubgo/workflow/internal/hostkit"
 	"github.com/ubgo/workflow/journal"
@@ -145,10 +146,11 @@ func (p *pass) save(err error) *journal.SavedError { return saveError(p.codes, e
 // pass and for the engine alike. A saved text goes where payloads do not: to
 // logs, traces and admin pages. So it quotes none that did not decode.
 func saveError(codes *ErrorCodes, err error) *journal.SavedError {
-	s := codes.save(err)
-	if s == nil {
+	if err == nil {
 		return nil
 	}
+	s := &journal.SavedError{Msg: err.Error(), Call: callKey(err)}
+	s.Code, s.Type = codes.encode(err)
 	us := undecodedIn(err, nil)
 	// The longest first: a short text may be a part of a longer one.
 	slices.SortStableFunc(us, func(a, b undecoded) int { return len(b.Error()) - len(a.Error()) })
@@ -157,7 +159,17 @@ func saveError(codes *ErrorCodes, err error) *journal.SavedError {
 			s.Msg = strings.ReplaceAll(s.Msg, text, u.withoutValue())
 		}
 	}
+	s.Msg = readableText(s.Msg) // last: the texts to cut out are found as they are
 	return s
+}
+
+// readableText is s as a store gives it back: JSON makes each byte that is not UTF-8
+// U+FFFD. The pass that saves an error reads it so too, and not as the provider sent it.
+func readableText(s string) string {
+	if utf8.ValidString(s) {
+		return s
+	}
+	return string([]rune(s))
 }
 
 // unreadable is how the pass ends when saved bytes do not open or decode. A

@@ -363,11 +363,10 @@ func requestID[Q any](ctx context.Context, to workflow.RunRef, sig string, q Q) 
 	if err != nil {
 		return "", nil, fmt.Errorf("%w: update: the request: %v", workflow.ErrMisuse, err)
 	}
-	runKey := to.Key
-	if to.ID != "" { // the id names the run, whatever the key says
-		runKey = ""
+	if to.ID != "" { // the id names the run, whatever the rest says
+		to.Flow, to.Key = "", ""
 	}
-	hash, err := hostkit.HashInCall(ctx, []byte(strings.Join([]string{key, to.Flow, string(to.ID), runKey, sig, string(body)}, "\x00")))
+	hash, err := hostkit.HashInCall(ctx, []byte(strings.Join([]string{key, to.Flow, string(to.ID), to.Key, sig, string(body)}, "\x00")))
 	if err != nil {
 		return "", nil, err
 	}

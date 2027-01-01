@@ -153,6 +153,8 @@ func (s Step) DryRun(ctx context.Context, version string) (string, error) {
 
 The flow gets the value that `DryRun` returns and goes on with it, so return something that looks real. An action with no such method that does not say it only reads fails the rehearsal with [`ErrNoDryRun`](https://pkg.go.dev/github.com/ubgo/workflow#pkg-variables), and its work is not done. A small [`workflow.Run`](https://pkg.go.dev/github.com/ubgo/workflow#Run) that only reads joins in with the option [`workflow.ReadOnly`](https://pkg.go.dev/github.com/ubgo/workflow#ReadOnly).
 
+A rehearsal sleeps for nothing and waits for nobody. At a wait for a signal it ends with `ErrWaiting`, whatever the `Timeout` of the wait is, unless [`workflow.Answers`](https://pkg.go.dev/github.com/ubgo/workflow#Answers) gives an answer. So answer each signal to rehearse what comes after it.
+
 A rehearsal is always a run of its own. The real run never finds it. Leave the store out, as Bob's tool does: with a store, every rehearsal adds a sub-folder.
 
 ## A person at the prompt

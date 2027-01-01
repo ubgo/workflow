@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/ubgo/workflow/internal/seal"
 	"github.com/ubgo/workflow/journal"
@@ -100,8 +101,8 @@ func NewErrorCodes() *ErrorCodes { return &ErrorCodes{} }
 
 // Register keeps a sentinel under a code, so errors.Is(err, sentinel) is true
 // on every pass. A code names its package, "payments/declined"; a bare code,
-// one with "+", a nil sentinel and a code already taken are refused with
-// ErrMisuse.
+// one with "+", one that is not UTF-8, a nil sentinel and a code already taken are
+// refused with ErrMisuse.
 func (t *ErrorCodes) Register(code string, sentinel error) error {
 	if sentinel == nil {
 		return fmt.Errorf("%w: error code %q for a nil error", ErrMisuse, code)
@@ -121,7 +122,7 @@ func (t *ErrorCodes) Register(code string, sentinel error) error {
 // checkFree checks a new code (t.mu held).
 func (t *ErrorCodes) checkFree(code string) error {
 	ns, name, ok := strings.Cut(code, "/")
-	if !ok || ns == "" || name == "" || strings.Contains(code, "+") {
+	if !ok || ns == "" || name == "" || strings.Contains(code, "+") || !utf8.ValidString(code) {
 		return fmt.Errorf("%w: error code %q: want \"<namespace>/<name>\"", ErrMisuse, code)
 	}
 	if t.codes[code] != nil || t.types[code] != nil {
@@ -413,16 +414,6 @@ func (t *ErrorCodes) savedAs(code string, typed []byte, target any) bool {
 	}
 	reflect.ValueOf(target).Elem().Set(v.Elem())
 	return true
-}
-
-// save is err as the journal keeps it.
-func (t *ErrorCodes) save(err error) *journal.SavedError {
-	if err == nil {
-		return nil
-	}
-	s := &journal.SavedError{Msg: err.Error(), Call: callKey(err)}
-	s.Code, s.Type = t.encode(err)
-	return s
 }
 
 // CallError is what a failed call returns, the same on the pass that ran it

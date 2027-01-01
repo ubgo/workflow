@@ -2,6 +2,8 @@ package journal
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"sync"
 )
 
@@ -9,12 +11,60 @@ import (
 // given none. A second pass of RunInline of a running run is refused while
 // the first lives; any other Begin of it takes it over,
 // as another worker does after a lease ran out: the first holder's writes are
-// refused.
+// refused. It keeps what JSON makes of a record, as the stores on disk do, so a test
+// with it reads what production reads.
 type MemoryJournal struct{ *Store }
 
 // NewMemoryJournal returns an empty in-memory journal.
 func NewMemoryJournal() *MemoryJournal {
 	return &MemoryJournal{Store: NewStore(&memTable{runs: map[RunID]*RunState{}}, StoreOptions{})}
+}
+
+// Put implements Journal.
+func (m *MemoryJournal) Put(ctx context.Context, run RunID, lease Lease, recs ...Record) error {
+	saved := make([]Record, len(recs))
+	for i, r := range recs {
+		var err error
+		if saved[i], err = readBack(r); err != nil {
+			return err
+		}
+		saved[i].Input = r.Input // kept apart from the record
+	}
+	return m.Store.Put(ctx, run, lease, saved...)
+}
+
+// Settle implements RunLock.
+func (m *MemoryJournal) Settle(ctx context.Context, lease Lease, set Settlement) ([]Change, error) {
+	var err error
+	if set.Err, err = readBack(set.Err); err != nil {
+		return nil, err
+	}
+	if set.BodyErr, err = readBack(set.BodyErr); err != nil {
+		return nil, err
+	}
+	return m.Store.Settle(ctx, lease, set)
+}
+
+// Deliver implements InlineStore.
+func (m *MemoryJournal) Deliver(ctx context.Context, run RunID, sig Record) ([]Change, error) {
+	saved, err := readBack(sig)
+	if err != nil {
+		return nil, err
+	}
+	saved.Input = sig.Input
+	return m.Store.Deliver(ctx, run, saved)
+}
+
+// readBack is v after it was written as JSON and read.
+func readBack[T any](v T) (out T, err error) {
+	b, err := json.Marshal(v)
+	if err == nil {
+		err = json.Unmarshal(b, &out)
+	}
+	if err != nil {
+		return out, fmt.Errorf("workflow: a %T that cannot be saved: %w", v, err)
+	}
+	return out, nil
 }
 
 type memTable struct {

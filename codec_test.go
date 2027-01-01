@@ -540,7 +540,7 @@ func TestFinalThatIsGivenUpIsNoNo(t *testing.T) {
 // The codec refuses for good to open the input of a run that goes on, so the run stops as
 // changed. What it did before stands.
 func TestAChangedRunIsNoNo(t *testing.T) {
-	saved := (*ErrorCodes)(nil).save(changedBy(unopened{Permanent(errNoKey)}))
+	saved := saveError(nil, changedBy(unopened{Permanent(errNoKey)}))
 	err := runError(nil, RunRef{ID: "r"}, StatusChanged, saved.Msg, saved.Code, nil, "")
 	if !isSavedPermanent(saved.Code) || !errors.Is(err, ErrChanged) || IsPermanent(err) {
 		t.Errorf("%v with the code %q, permanent: %v; want it changed, and no no", err, saved.Code, IsPermanent(err))

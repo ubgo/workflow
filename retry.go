@@ -327,12 +327,12 @@ func (t *ErrorCodes) tooLateError(what string, cut bool, last *journal.SavedErro
 		if last != nil {
 			err = fmt.Errorf("%w (the last error: %s)", err, last.Msg)
 		}
-		return t.save(err)
+		return saveError(t, err)
 	case snoozeCode(last):
-		return t.save(snoozeLimit(fmt.Sprintf("the %s's snooze ended past its policy's Until", what)))
+		return saveError(t, snoozeLimit(fmt.Sprintf("the %s's snooze ended past its policy's Until", what)))
 	}
 	if last == nil || last.Msg == "" && last.Code == "" && last.Type == nil && last.End == nil { // it says nothing
-		return t.save(fmt.Errorf("workflow: no other try of the %s may start past its policy's Until, and nobody saved why the last one failed", what))
+		return saveError(t, fmt.Errorf("workflow: no other try of the %s may start past its policy's Until, and nobody saved why the last one failed", what))
 	}
 	return last
 }

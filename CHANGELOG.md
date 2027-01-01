@@ -151,6 +151,10 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Fixed
 
+- The text of an error is the one that the store gives back from the first pass on: each byte that is not UTF-8 is U+FFFD. The pass that ran a call read the text as the provider sent it, and a later pass read it changed. A flow that handed the text of a declined payment to its next call was halted with `ErrMisuse`, or stopped as changed. `ErrorCodes.Register` and `RegisterErrorType` refuse a code that is not UTF-8.
+- `journal`: `MemoryJournal` keeps what JSON makes of each record, as the stores on disk do, so a test with it sees such a difference.
+- `RunInline` with `DryRun` and without a store slept at a wait that nobody answered until its `Timeout`, or that of the run, was over, also for days. It ends with `ErrWaiting` at once, as it does with a store.
+- `update`: `Ask` in an action that named a run once by its id and once by its id and its flow sent two requests. The id alone names the run.
 - `cli`, `admin`: `workflow inspect` says how many older attempts or generations and how many child runs there are whose calls it does not show, since what they did may still stand, and the table of calls says of a compensation what it gives back.
 - A run of a `Spawn` paid and then failed or was cancelled, in a child that ended done, and the run above gave the child back: `undo`, `journal.Standings` and the error of that run took the payment for given back for sure, and it never was. Nobody knows that, and they say so now, as they did for a run started with `Call`. A run whose end the child did not wait for reads so too.
 - The refusal of `undo` over a pruned generation says when an undo of the run began before, which may have given back a part of it.
