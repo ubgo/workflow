@@ -28,7 +28,7 @@ type bank struct {
 	// together are the effects that one refund of an order gave back with others of it, or
 	// instead of the one it was for: an operator had given the charge a new key.
 	together map[string]bool
-	last     map[string]string // the newest key that each request was asked under
+	last     map[string]string // the newest key that each request was asked under, "" since an operator gave it another
 	unmade   map[string]bool   // the effects that package undo gave back
 	nothing  int               // refunds of an order that this run never charged
 	// forgot are the keys that acted and that it no longer knows. Asked again it says
@@ -450,6 +450,7 @@ func (b *bank) allow(prefix string) {
 		}
 		for _, id := range b.standing(key) {
 			b.extra[b.effects[id]]++
+			b.last[b.effects[id]] = "" // it is to be asked under a new key, and no request may ever come with that one
 		}
 	}
 }
