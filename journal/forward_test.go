@@ -294,6 +294,17 @@ func TestForwardEffects(t *testing.T) {
 		t.Error(err)
 	}
 	kid.Parent = nil
+	for _, isRefund := range []bool{false, true} { // the run above it is gone: undo.Run refuses it, and a refund is never undone
+		under := v
+		under.Parent = &Parent{Run: "gone", Undoing: isRefund}
+		_, err = PlanReset(under, ResetRequest{From: "a#0"}, reader(map[RunID]View{"kid": kid}))
+		if !errors.As(err, &f) {
+			t.Fatal(err)
+		}
+		if w := strings.Join(textsOf(f.Ways), "; "); !strings.Contains(w, "sends again what still stands") || strings.Contains(w, "undo.Run") {
+			t.Errorf("under a run that is gone, a refund %v: %s", isRefund, w)
+		}
+	}
 	p, err := PlanReset(v, ResetRequest{From: "c#0"}, reader(map[RunID]View{"kid": kid}))
 	if err != nil || fmt.Sprint(p.Effects) != list {
 		t.Errorf("the plan lists %v, %v", p.Effects, err)

@@ -407,7 +407,7 @@ func (c forwardCheck) newRunAdvice(f family) Way {
 	}
 	if len(stands) > 0 {
 		s += "; a new run sends again what still stands, or may: " + list(stands)
-		if top.UndoOf == "" && !top.Dry {
+		if top.Parent == nil && !top.givesBack() && !top.Dry { // undo.Run refuses a run whose parent is gone
 			s += ". To give that back instead, call undo.Run on " + one + ": it passes over what was given back, and asks about what nobody knows"
 		}
 	}
