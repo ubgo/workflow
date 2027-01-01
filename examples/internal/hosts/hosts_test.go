@@ -99,6 +99,7 @@ func eachEngine(t *testing.T, fn func(t *testing.T, h *engines)) {
 	})
 	for _, e := range enginetest.Engines() {
 		t.Run(e.Name, func(t *testing.T) {
+			e.Need(t)
 			t.Parallel()
 			clk, loc := clock.NewFake(monday), e.Loc(t)
 			fn(t, &engines{clk: clk, open: func(t *testing.T) backend.Backend { return e.Open(t, loc, sqlstore.WithClock(clk)).Backend() }})

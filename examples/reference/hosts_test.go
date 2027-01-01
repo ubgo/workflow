@@ -41,6 +41,9 @@ func onHosts(t *testing.T, fn func(t *testing.T, open func(defs []workflow.Defin
 	}
 	for name, backend := range backends {
 		t.Run(name, func(t *testing.T) {
+			if name == "postgres" {
+				enginetest.PostgresDSN(t)
+			}
 			t.Parallel()
 			fn(t, func(defs []workflow.Definition, schedules ...workflow.ScheduleDef) host {
 				h := host{clk: clock.NewFake(monday)}

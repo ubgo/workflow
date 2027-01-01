@@ -42,20 +42,29 @@ type Engine struct {
 	Loc func(t testing.TB) string
 }
 
-// Engines are SQLite always, and Postgres when EnvPostgres is set.
+// Engines are SQLite and Postgres. A test that loops over them runs each in a subtest and asks
+// Need first, so that the output says when Postgres was left out.
 func Engines() []Engine {
-	out := []Engine{SQLite()}
-	if dsn := os.Getenv(EnvPostgres); dsn != "" {
-		out = append(out, Postgres(dsn))
-	}
-	return out
+	return []Engine{SQLite(), Postgres(os.Getenv(EnvPostgres))}
 }
 
-// Each runs fn on every engine of Engines, in a subtest of the engine's name.
+// Need skips the test when the engine is Postgres and EnvPostgres names none.
+func (e Engine) Need(t testing.TB) {
+	t.Helper()
+	if e.Name == "postgres" {
+		PostgresDSN(t)
+	}
+}
+
+// Each runs fn on every engine of Engines, in a subtest of the engine's name. Without a
+// Postgres its subtest is there and skips.
 func Each(t *testing.T, fn func(t *testing.T, e Engine)) {
 	t.Helper()
 	for _, e := range Engines() {
-		t.Run(e.Name, func(t *testing.T) { fn(t, e) })
+		t.Run(e.Name, func(t *testing.T) {
+			e.Need(t)
+			fn(t, e)
+		})
 	}
 }
 

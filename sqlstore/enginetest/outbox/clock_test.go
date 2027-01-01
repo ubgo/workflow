@@ -76,6 +76,7 @@ func TestRelayDatabaseClock(t *testing.T) {
 			continue
 		}
 		t.Run(e.Name, func(t *testing.T) {
+			e.Need(t)
 			r := newRig(t, e)
 			test := t.Name()
 			db := skewedDB(t, r)
