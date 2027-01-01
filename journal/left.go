@@ -113,10 +113,12 @@ type toldBelow struct {
 // toldBelow reads what the children of call r, a record of stretch s, told. Any other
 // call or a body has none below it.
 func (v View) toldBelow(r Record, s Stretch) toldBelow {
-	switch r.Kind {
-	case KindCall:
+	switch {
+	case r.wentOn:
+		return toldBelow{}
+	case r.Kind == KindCall:
 		return toldBelow{all: r.heardEnd(), nothing: r.NothingLeft, but: r.Untold, more: r.UntoldMore}
-	case KindSpawn:
+	case r.Kind == KindSpawn:
 		g, ok := v.leftByGroup(Address{Instance: s.Instance, Attempt: r.Attempt, Key: r.Key})
 		return toldBelow{all: ok, nothing: g.NothingLeft, but: g.Untold, more: g.UntoldMore}
 	}
@@ -248,7 +250,10 @@ func (s Stand) words(generations, older int) string {
 		what = CallName(generations, s.Generation, "the work of the body")
 	}
 	what = ofAttempt(what, older)
-	if !s.happened() {
+	switch {
+	case s.Record.wentOn:
+		what += " (a run below it was started again alone since: undo.Plan says what stands)"
+	case !s.happened():
 		what += " (nobody knows whether it was done)"
 	}
 	return what

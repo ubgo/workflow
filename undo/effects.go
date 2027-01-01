@@ -290,7 +290,7 @@ func (w *runPlanner) planTry(r callRecord, covered compensation) error {
 // when none was: who looks at the provider wants to know what was tried.
 func (w *runPlanner) refusedOf(r callRecord) string {
 	for _, c := range slices.Backward(w.calls) {
-		if c.Compensates == r.Key && c.instance == r.instance && c.oldAttempt == r.oldAttempt && c.Declined() && !c.OnlyLooks() {
+		if c.Compensates == r.Key && c.instance == r.instance && c.oldAttempt == r.oldAttempt && c.Declined() && !c.OnlyLooks() && !c.gaveBack {
 			return w.path(c.name) + " was refused, and "
 		}
 	}

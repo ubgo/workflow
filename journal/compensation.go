@@ -128,6 +128,8 @@ func (v View) compensations(count func(Record, Stretch) bool) []compensation {
 // its context. Record.Ended says then when the wait was over.
 func (r Record) isKnownToBeOver() bool {
 	switch {
+	case r.wentOn:
+		return false
 	case r.Status == StatusDone:
 		return true
 	case r.Kind == KindCall:
@@ -137,10 +139,10 @@ func (r Record) isKnownToBeOver() bool {
 	return (r.Err == nil || !late(*r.Err)) && !slices.ContainsFunc(r.TryErrs, late)
 }
 
-// heardEnd reports whether a Call got the end of its child. One whose Timeout passed did
-// not, and the child may have gone on since.
+// heardEnd reports whether a Call got the end of its child, and the child did nothing since.
+// One whose Timeout passed did not, and the child may have gone on.
 func (r Record) heardEnd() bool {
-	return r.Status == StatusDone || r.Err != nil && r.Err.End != nil
+	return !r.wentOn && (r.Status == StatusDone || r.Err != nil && r.Err.End != nil)
 }
 
 // lastAtWork is the latest that a try of call r of the run can have been at work, when it is

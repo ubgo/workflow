@@ -81,6 +81,8 @@ var historyReaders = map[string]string{
 	"journal/reset.go refusedKeys":             "the current attempt; heldIn asks a line",
 	"journal/stands.go stretches":              "gives every line to its caller",
 	"journal/store.go view":                    "copies every line",
+	"journal/view.go calls":                    "the current attempt",
+	"journal/wenton.go noteWentOn":             "a line of the generation says from then on that something may stand",
 	"journal/table.go stretchFor":              "its caller asks whether it is a line",
 	"journal/store.go generationOf":            "a late end for a generation that is gone is kept by its number alone",
 	"journal/delivered.go hasDelivery":         "a prune forgets the ids of deliveries, and its doc says so",

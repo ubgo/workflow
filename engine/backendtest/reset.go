@@ -3,6 +3,7 @@ package backendtest
 import (
 	"testing"
 
+	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
@@ -12,6 +13,7 @@ var resetCases = []testCase{
 	{"reset/counts-a-declined-body", resetDeclines},
 	{"reset/ends-the-lease-it-ran-under", resetFenced},
 	{"reset/child-alone-withdraws-its-end", resetChildAlone},
+	{"reset/child-alone-makes-its-old-word-old", resetChildOfACancelled},
 	{"reset/does-only-what-was-seen", resetSeen},
 }
 
@@ -132,6 +134,48 @@ func resetChildAlone(t *testing.T, h Harness) {
 			f.wantErr(name+" after the parent took the end", act(f, c), journal.ErrMisuse)
 			if r := f.get(child); r.Status != journal.RunFailed || r.Attempt != was.Attempt {
 				t.Fatalf("the refused %s left the child %s at attempt %d, want failed at %d", name, r.Status, r.Attempt, was.Attempt)
+			}
+		})
+	}
+}
+
+// resetChildOfACancelled: nobody takes the end of a detached child any more, since its parent
+// was cancelled. A reset or a resume of the child alone is let through then, and marks the link
+// to it in the same write, and the link of the run above to the parent, which told its own end
+// already.
+func resetChildOfACancelled(t *testing.T, h Harness) {
+	acts := map[string]func(f *fixture, child workflow.RunID){
+		"Resume": func(f *fixture, id workflow.RunID) { f.noErr("resume", errOf(f.be.Resume(f.ctx, id))) },
+		"Reset":  func(f *fixture, id workflow.RunID) { f.reset(id, journal.ResetRequest{From: journal.FromStart}) },
+	}
+	for name, act := range acts {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, h)
+			top := f.createRun("top")
+			tc := f.claimOne("top", top)
+			parent := f.callTo(tc, "sell#0", "parent", "shop", nil).ID
+			f.park(tc, "sell#0", "shop")
+			pc := f.claimOne("parent", parent)
+			child := f.callTo(pc, "pay#0", "child", "kid", func(nr *backend.NewRun) { nr.Parent.Detached = true }).ID
+			f.park(pc, "pay#0", "kid")
+			c := f.claimOne("child", child)
+			f.noErr("put", f.be.Put(f.ctx, child, c.Lease, rec("step#0", journal.StatusDone)))
+			f.settle(c, journal.Settlement{Status: journal.RunFailed, Err: &journal.SavedError{Msg: "no"}})
+			f.cancel("the parent", parent, true, nil)
+			isMarked := func(id workflow.RunID) bool {
+				v, err := f.viewer().View(f.ctx, id)
+				f.noErr("view", err)
+				if len(v.Children) != 1 {
+					t.Fatalf("setting: run %s has the children %+v, want one", id, v.Children)
+				}
+				return v.Children[0].WentOn
+			}
+			if isMarked(parent) || isMarked(top) {
+				t.Fatal("a link is marked before the child went on")
+			}
+			act(f, child)
+			if !isMarked(parent) || !isMarked(top) {
+				t.Fatalf("after the %s the link to the child is marked %v, and the one to its parent %v; want both", name, isMarked(parent), isMarked(top))
 			}
 		})
 	}

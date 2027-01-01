@@ -327,7 +327,7 @@ your poster takes longer
 
 `Detach` also matters when the parent ends first, or goes on with `ContinueAsNew`. A child still running is cancelled then, because nobody is left to hear from it. With `Detach`, on a `Call` or a `Spawn`, it goes on. `Preview` above uses it: it returns after two photos, and the others still get their small copies.
 
-`Detach` does not make the child free of its parent. When the poster fails, nobody can reset the poster alone: the reset goes through the parent, from the call that started it, also when the parent is done. What the parent did after that call is made again too. Only when the parent was cancelled, went on with `ContinueAsNew` or was deleted by the retention is the child reset alone.
+`Detach` does not make the child free of its parent. When the poster fails, nobody can reset the poster alone: the reset goes through the parent, from the call that started it, also when the parent is done. What the parent did after that call is made again too. Only when the parent was cancelled, went on with `ContinueAsNew` or was deleted by the retention is the child reset alone. It may then pay, or give back, what it had told its parent nothing of. So the error of a parent that failed stops saying "permanent", and says that you ask `undo.Plan` before you pay or give back by hand.
 
 Some work must be repaired without the parent, such as a letter that goes out beside a membership of many years. [Start](https://pkg.go.dev/github.com/ubgo/workflow#Flow.Start) its flow inside an action, without a `Key`. The start gets its key from the call, so the action made twice starts one run. That run has no parent: a person can reset it alone, nothing cancels it with the member's run, and the member's run does not hear how it ended.
 

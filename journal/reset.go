@@ -38,35 +38,17 @@ func (s *Store) Reset(ctx context.Context, run RunID, lease Lease, req ResetRequ
 				return notSeen(run)
 			}
 		}
-		if _, err := takeBack(tx, st); err != nil {
+		if up, err := takeBack(tx, st); err != nil {
 			return err
+		} else if up == nil {
+			if err := st.markWentOn(tx, now); err != nil {
+				return err
+			}
 		}
 		was := st.Status // a child's end, delivered by its cancel, may change it
-		var again, kept []ChildLink
-		for _, l := range st.Children {
-			if c := st.Calls[l.Record]; c != nil && c.Record.Seq < steps.fromSeq {
-				kept = append(kept, l)
-			} else {
-				again = append(again, l)
-			}
-		}
-		if err := cancelAll(tx, st, st.Instance, again, EventLine{Msg: "cancelled: its call runs again"}, now); err != nil {
+		kept, again := st.splitChildren(steps.fromSeq)
+		if err := s.stopBelow(tx, st, again, steps.stop, req); err != nil {
 			return err
-		}
-		if req.Inline {
-			if err := s.endDead(tx, again, now); err != nil {
-				return err
-			}
-		}
-		for _, id := range steps.stop { // a detached run below a child that NextKey replaces
-			below, err := find(tx, id)
-			if err != nil {
-				return err
-			}
-			if err := cancelRun(tx, below, now); err != nil {
-				return err
-			}
-			st.note(now, fmt.Sprintf("run %s cancelled: the child it belongs to becomes a new one", id))
 		}
 		if err := st.saveAcceptance(readerOf(tx), steps.replaced); err != nil {
 			return err
@@ -87,6 +69,42 @@ func (s *Store) Reset(ctx context.Context, run RunID, lease Lease, req ResetRequ
 		}
 		return nil
 	})
+}
+
+// splitChildren are the links of the calls before seq, which a reset keeps, and the others.
+func (st *RunState) splitChildren(seq int64) (kept, again []ChildLink) {
+	for _, l := range st.Children {
+		if c := st.Calls[l.Record]; c != nil && c.Record.Seq < seq {
+			kept = append(kept, l)
+		} else {
+			again = append(again, l)
+		}
+	}
+	return kept, again
+}
+
+// stopBelow cancels the children of the calls that a reset makes again, and the detached runs
+// below a child that NextKey replaces.
+func (s *Store) stopBelow(tx Tx, st *RunState, again []ChildLink, detached []RunID, req ResetRequest) error {
+	if err := cancelAll(tx, st, st.Instance, again, EventLine{Msg: "cancelled: its call runs again"}, req.Now); err != nil {
+		return err
+	}
+	if req.Inline {
+		if err := s.endDead(tx, again, req.Now); err != nil {
+			return err
+		}
+	}
+	for _, id := range detached {
+		below, err := find(tx, id)
+		if err != nil {
+			return err
+		}
+		if err := cancelRun(tx, below, req.Now); err != nil {
+			return err
+		}
+		st.note(req.Now, fmt.Sprintf("run %s cancelled: the child it belongs to becomes a new one", id))
+	}
+	return nil
 }
 
 // endDead ends the runs of links, and those below them, that were asked to stop

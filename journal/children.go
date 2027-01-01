@@ -406,7 +406,11 @@ func resume(tx Tx, st *RunState, now time.Time) error {
 		if err != nil {
 			return err
 		}
-		if up != nil {
+		if up == nil {
+			if err := st.markWentOn(tx, now); err != nil {
+				return err
+			}
+		} else {
 			for _, kind := range []string{"end", "ended"} { // the attempt goes on, so its next end has the same id
 				delete(up.run.Delivered, st.endDelivery(up.at, kind))
 			}

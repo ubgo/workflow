@@ -141,6 +141,8 @@ type Record struct {
 	// made is this, since Started comes from the clock of the host. Zero from a store
 	// without a clock of its own.
 	Kept time.Time `json:"kept,omitzero"`
+
+	wentOn bool // a Call or Spawn with a child that went on since it told (Stretch.sinceWentOn); never saved
 }
 
 // began is the earliest the call can have acted, by the clock that refunds and the ends

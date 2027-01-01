@@ -263,16 +263,7 @@ func (p *planner) notesOnDone() (notes []string) {
 		if p.raise[request] {
 			n++
 		}
-		how := "with the input it had it sends the same key, and with another it is made beside this one"
-		switch {
-		case s.sent == "":
-			how = "it had no key, so made again it happens a second time"
-		case WithDecline(request, n) != s.sent:
-			how = "made again, it goes out under another key and happens a second time"
-		case v.laterAction(s) != "":
-			how = v.laterAction(s)
-		}
-		notes = append(notes, fmt.Sprintf("%s of attempt %d %s: %s", cmp.Or(r.Key, "the body"), s.Attempt, v.stateOf(s), how))
+		notes = append(notes, fmt.Sprintf("%s of attempt %d %s: %s", cmp.Or(r.Key, "the body"), s.Attempt, v.stateOf(s), v.madeAgain(s, WithDecline(request, n))))
 	}
 	return append(notes, olders.notes()...)
 }
@@ -473,20 +464,28 @@ func (v View) notesOnOlder(told map[string]bool, skip func(Stand) bool) (notes [
 			continue
 		}
 		told[id] = s.happened()
-		how := "with the input it had it sends the same key, and with another it is made beside this one"
-		switch {
-		case r.Kind == KindSpawn:
-			how = "with the list it had it starts the same children, and another item makes another child"
-		case s.sent == "":
-			how = "it had no key, so made again it happens a second time"
-		case WithDecline(request, v.Declines[request]) != s.sent:
-			how = "made again, it goes out under another key and happens a second time"
-		case v.laterAction(s) != "":
-			how = v.laterAction(s)
+		how := "with the list it had it starts the same children, and another item makes another child"
+		if r.Kind != KindSpawn {
+			how = v.madeAgain(s, WithDecline(request, v.Declines[request]))
 		}
 		notes = append(notes, fmt.Sprintf("%s of attempt %d %s: %s", name, s.Attempt, v.stateOf(s), how))
 	}
 	return append(notes, olders.notes()...)
+}
+
+// madeAgain says what becomes of s, which stands or may, when its place is reached again and
+// the same request goes out under the key next.
+func (v View) madeAgain(s Stand, next string) string {
+	later := v.laterAction(s)
+	switch {
+	case s.sent == "":
+		return "it had no key, so made again it happens a second time"
+	case next != s.sent:
+		return "made again, it goes out under another key and happens a second time"
+	case later != "":
+		return later
+	}
+	return "with the input it had it sends the same key, and with another it is made beside this one"
 }
 
 // stateOf says in words how much is known of something that is not known to be given back.

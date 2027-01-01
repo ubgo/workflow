@@ -687,6 +687,9 @@ func (v View) stretches() []Stretch {
 	for _, s := range slices.Backward(v.Past) {
 		out = append(out, s)
 	}
+	for i := range out {
+		out[i] = out[i].sinceWentOn()
+	}
 	return out
 }
 

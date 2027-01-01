@@ -145,12 +145,15 @@ type ChildLink struct {
 	Record   string `json:"record"`             // the key of the Call or Spawn
 	Identity string `json:"identity"`           // the child's key without a decline suffix
 	Detached bool   `json:"detached,omitempty"` // a cancel or the end of the parent leaves it alone
+	// WentOn: the child was reset or resumed alone after this run could take its end, so what
+	// the call heard of it, if anything, may not hold any more. Ask the child, or undo.Plan.
+	WentOn bool `json:"wentOn,omitempty"`
 }
 
 // calls are the calls of the current attempt, without the kept signals.
 func (v View) calls() []Record {
 	var out []Record
-	for _, r := range v.Records {
+	for _, r := range v.stretches()[0].Records {
 		if r.Kind != KindSignal {
 			out = append(out, r)
 		}

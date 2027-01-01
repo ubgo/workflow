@@ -28,5 +28,10 @@ var resetFaults = []fault{
 		}}
 	}},
 	{"a reset does not compare the plan that was seen", []string{"reset/does-only-what-was-seen"}, always(on{resetting: func(r *journal.ResetRequest) { r.Seen = "" }})},
+	{"a link does not say that its child went on", []string{"reset/child-alone-makes-its-old-word-old"}, always(on{view: func(v *journal.View) {
+		for i := range v.Children {
+			v.Children[i].WentOn = false
+		}
+	}})},
 	{"a resume refused for a taken end says nothing", []string{"reset/child-alone-withdraws-its-end", "resume/failed-and-changed-only", "child/is-not-resumed-after-a-refund-above"}, always(on{forgives: "Resume"})},
 }
