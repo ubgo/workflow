@@ -3,6 +3,7 @@ package undo
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -89,18 +90,26 @@ func planFor(ctx context.Context, store journal.InlineStore, target workflow.Run
 	}
 	// Every payload is opened now, so one a codec can no longer read (a
 	// retired key, a changed type) is refused before anything is undone.
-	for _, e := range effects {
-		if err := byName[e.Action].check(ctx, decoder{store, e}, e.Input, e.Output); err != nil {
-			undone, readErr := p.isUndone(e)
-			if readErr != nil {
-				return plan{}, readErr
-			}
-			out := byHand
-			if undone {
-				out = undoneBefore
-			}
-			p.refuse(e.Path, e.Action+": its payloads cannot be opened ("+err.Error()+"): "+out)
+	for i, e := range effects {
+		effects[i], err = e.opened(ctx, journal.CodecOf(store), byName[e.Action])
+		if err == nil {
+			continue
 		}
+		if err := e.notNow(ctx, err); err != nil {
+			return plan{}, err
+		}
+		if missing := (*journal.MissingKeyError)(nil); errors.As(err, &missing) {
+			p.missing = append(p.missing, missing)
+		}
+		undone, readErr := p.isUndone(e)
+		if readErr != nil {
+			return plan{}, readErr
+		}
+		why, out := e.unopened(err)
+		if undone {
+			out = undoneBefore
+		}
+		p.refuse(e.Path, why+": "+out)
 	}
 	out := plan{effects: effects, passed: p.passed, givenBack: p.givenBack, digests: digests}
 	if len(p.problems) > 0 {
@@ -108,7 +117,7 @@ func planFor(ctx context.Context, store journal.InlineStore, target workflow.Run
 		for _, name := range slices.Sorted(maps.Keys(p.problems)) {
 			out.notCovered = append(out.notCovered, NotCovered{Key: name, Why: p.problems[name]})
 		}
-		return out, notCoveredError(out.notCovered)
+		return out, notCoveredError(out.notCovered, p.missing)
 	}
 	return out, p.checkSkips(effects)
 }
@@ -142,6 +151,7 @@ type planner struct {
 	planned       map[journal.RunID]bool     // the target and each child reached so far
 	digests       runDigests
 	problems      map[string]string // why each effect is not covered, by its name
+	missing       []error           // the keys and codecs that this host lacks (journal.MissingKeyError)
 	passed        []string          // the Runs passed over
 	givenBack     []GivenBack       // what the flow gave back itself
 }

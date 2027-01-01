@@ -65,6 +65,9 @@
 //     It is also the answer for a run that a compensation made, or that
 //     is under one: what gives back is never undone. And for a child run of which a
 //     run above it may have given something back: undo the topmost run.
+//   - An error for which journal.Temporary is true, and which is no ErrNotCovered: the
+//     codec could not open a payload now, since its key service does not answer. Nothing
+//     was undone. Call [Run] again later, and give nothing back by hand.
 //   - Any other error is from the store, or the error of an Undo that failed.
 //     Result.Undone lists what was undone before it.
 //

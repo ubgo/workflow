@@ -31,7 +31,7 @@ type stepInput struct {
 func undoEffect(ctx context.Context, store journal.InlineStore, action Action, e effect) error {
 	in := stepInput{Action: e.Action, Run: e.Run, Effect: e.ID}
 	fl := workflow.Define(FlowName, func(ctx workflow.Ctx, in stepInput) (bool, error) {
-		return workflow.Do(ctx, undoID, undoCall{action: action, store: store, effect: e}, in)
+		return workflow.Do(ctx, undoID, undoCall{action: action, effect: e}, in)
 	})
 	id := undoRunID(e)
 	read := func(run journal.RunID) (journal.View, error) { return store.View(ctx, run) }
@@ -109,14 +109,13 @@ func (s undoRuns) Codec() journal.Codec { return journal.CodecOf(s.InlineStore) 
 // undo said a definite no.
 type undoCall struct {
 	action Action
-	store  journal.InlineStore
 	effect effect
 }
 
 func (c undoCall) Name() string { return "undo:" + c.effect.Action }
 func (undoCall) Keyed() bool    { return true }
 func (c undoCall) Run(ctx context.Context, _ stepInput) (bool, error) {
-	return true, c.action.undo(ctx, decoder{store: c.store, effect: c.effect}, c.effect.Input, c.effect.Output)
+	return true, c.action.undo(ctx, c.effect)
 }
 
 // undoRunState is what became of an undo run so far; the zero value: it is not there.

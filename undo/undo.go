@@ -29,8 +29,8 @@ type Undoer[In, Out any] interface {
 type Action interface {
 	// Name is the name of the workflow.Action whose calls it undoes.
 	Name() string
-	undo(ctx context.Context, d decoder, in, out []byte) error
-	check(ctx context.Context, d decoder, in, out []byte) error
+	undo(ctx context.Context, e effect) error // e is opened
+	check(e effect) error                     // whether undo can read the payloads of e, which is opened
 }
 
 type undoable[In, Out any] struct {
@@ -40,26 +40,26 @@ type undoable[In, Out any] struct {
 
 func (a undoable[In, Out]) Name() string { return a.name }
 
-func (a undoable[In, Out]) undo(ctx context.Context, d decoder, in, out []byte) error {
-	input, output, err := a.decode(ctx, d, in, out)
+func (a undoable[In, Out]) undo(ctx context.Context, e effect) error {
+	input, output, err := a.decode(e)
 	if err != nil {
 		return err
 	}
 	return a.undoer.Undo(ctx, input, output)
 }
 
-func (a undoable[In, Out]) check(ctx context.Context, d decoder, in, out []byte) error {
-	_, _, err := a.decode(ctx, d, in, out)
+func (a undoable[In, Out]) check(e effect) error {
+	_, _, err := a.decode(e)
 	return err
 }
 
-func (a undoable[In, Out]) decode(ctx context.Context, d decoder, in, out []byte) (In, Out, error) {
+func (a undoable[In, Out]) decode(e effect) (In, Out, error) {
 	var input In
 	var output Out
-	if err := d.input(ctx, in, &input); err != nil {
+	if err := e.decode(journal.PayloadInput, e.Input, &input); err != nil {
 		return input, output, err
 	}
-	err := d.output(ctx, out, &output)
+	err := e.decode(journal.PayloadOutput, e.Output, &output)
 	return input, output, err
 }
 
@@ -134,7 +134,9 @@ const FlowName = "workflow.undo"
 //
 // Run refuses with ErrNotCovered, before undoing anything, a success of an action that is
 // not keyed after a try that failed or whose worker crashed (that try may have made an
-// effect too), and a payload its action cannot open. It refuses with ErrNotStopped a
+// effect too), and a payload its action cannot open. But when a key service only does not
+// answer now, the error is another one, for which journal.Temporary is true: call Run again
+// later, and give nothing back by hand. It refuses with ErrNotStopped a
 // target that has not stopped, a run below it or above it that has not, and one that a
 // reset or resume moves while Run undoes it, checked before each effect and once more at
 // the end: wait, and call Run again. A child run undone alone is refused with

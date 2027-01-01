@@ -30,18 +30,20 @@ type NotCoveredError struct {
 	// none when no Skip passes over the reason.
 	Keys []string
 
-	msg string
+	msg     string
+	missing []error // each a journal.MissingKeyError
 }
 
 // Error implements error.
 func (e *NotCoveredError) Error() string { return ErrNotCovered.Error() + ": " + e.msg }
 
-// Unwrap makes the error match ErrNotCovered.
-func (e *NotCoveredError) Unwrap() error { return ErrNotCovered }
+// Unwrap makes the error match ErrNotCovered, and a *journal.MissingKeyError for each key or
+// codec that this host lacks to open a payload: another host may have it, and undo it there.
+func (e *NotCoveredError) Unwrap() []error { return append([]error{ErrNotCovered}, e.missing...) }
 
-// notCoveredError is the error for what is not covered.
-func notCoveredError(all []NotCovered) error {
-	e := &NotCoveredError{}
+// notCoveredError is the error for what is not covered, and for the keys that are missing.
+func notCoveredError(all []NotCovered, missing []error) error {
+	e := &NotCoveredError{missing: missing}
 	var each []string
 	for _, n := range all {
 		e.Keys = append(e.Keys, n.Key)

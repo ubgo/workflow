@@ -282,6 +282,11 @@ func (w *runPlanner) planTry(r callRecord, covered compensation) error {
 	case len(r.Input) == 0 || len(r.Output) == 0:
 		return w.refuseEffect(r, r.Action+": its saved input or result is no longer kept", byHand)
 	case !w.canOpen(r.Codec) || !w.canOpen(r.OutputCodec()):
+		for _, name := range []string{r.Codec, r.OutputCodec()} {
+			if !w.canOpen(name) {
+				w.missing = append(w.missing, &journal.MissingKeyError{Need: journal.NeedCodec(name)})
+			}
+		}
 		w.refuse(path, r.Action+": its payloads are sealed by a codec this store does not have: give Run the store with it (journal.WithCodec)")
 	default:
 		w.placed = append(w.placed, placedEffects{seq: r.Seq, effects: []effect{w.effectOf(r)}})
@@ -301,7 +306,7 @@ func (w *runPlanner) refusedOf(r callRecord) string {
 }
 
 // canOpen reports whether the undo can open payloads saved with the codec
-// name, as decoder does: checked while planning, so no undo starts that would
+// name, as effect.open does: checked while planning, so no undo starts that would
 // stop halfway.
 func (p *planner) canOpen(name string) bool {
 	if name == "" || name == journal.JSONCodec {
