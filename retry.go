@@ -17,8 +17,7 @@ import (
 //
 // The policy that [Retry] gives to a call may be computed in the body, from the input and
 // from what calls returned, such as an Until that is the rest of a customer's half hour.
-// A rest that is 0 or less is none: then go on without the call, for a field below 0 stops the
-// run, and with Attempts an Until of 0 is no end. Every pass computes the same one. Do not make it from the clock or from a variable
+// Then every pass computes the same one. Do not make it from the clock or from a variable
 // of the process: each pass asks the policy that it has itself, and nobody is told that
 // two of them differ.
 //

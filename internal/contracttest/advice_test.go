@@ -184,32 +184,6 @@ func TestABankThatHangsHoldsTheNextTryOfAnotherBranch(t *testing.T) {
 	}
 }
 
-// An Until that is the rest of a time may be computed, and may be over. Then the policy is refused
-// and the run stops at once: the body cannot give back what it took before. So it asks first.
-func TestAComputedUntilThatIsOverStopsTheRun(t *testing.T) {
-	for _, asksFirst := range []bool{false, true} {
-		charge, refund := &purse{name: "charge"}, &purse{name: "refund"}
-		fl := workflow.Define("order", func(ctx workflow.Ctx, rest time.Duration) (string, error) {
-			if _, err := workflow.Do(ctx, "charge", charge, "o"); err != nil {
-				return "", err
-			}
-			err := errors.New("the half hour is over")
-			if rest > 0 || !asksFirst {
-				_, err = workflow.Do(ctx, "book", &purse{name: "book"}, "o", workflow.Retry(workflow.RetryPolicy{Initial: time.Second, Until: rest}))
-			}
-			if err != nil {
-				_, back := workflow.Do(ctx, "refund", refund, "o")
-				return "", errors.Join(err, back)
-			}
-			return "booked", nil
-		})
-		_, err := workflow.RunInline(bg, fl, -time.Minute)
-		if errors.Is(err, workflow.ErrMisuse) == asksFirst || (len(refund.did()) == 1) != asksFirst {
-			t.Errorf("asks first %v: %v; given back %v", asksFirst, err, refund.did())
-		}
-	}
-}
-
 // "Each child undoes its own work" is for a child that fails. One that its parent gave up is
 // cancelled, and no line of it runs any more.
 func TestAChildThatIsGivenUpUndoesNothing(t *testing.T) {

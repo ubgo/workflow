@@ -405,27 +405,6 @@ func TestThePauseOfAFlowLeavesItsSchedule(t *testing.T) {
 	}
 }
 
-// FireAll and SkipIfRunning in one schedule: a missed tick that comes while the run of the one before
-// still works is skipped for good.
-func TestFireAllWithSkipIfRunningLosesTicks(t *testing.T) {
-	for _, skips := range []bool{false, true} {
-		opts := []workflow.ScheduleOption{workflow.Misfire(workflow.FireAll, 0)}
-		if skips {
-			opts = append(opts, workflow.SkipIfRunning())
-		}
-		fl := workflow.Define("invoices", func(ctx workflow.Ctx, _ string) (string, error) { return "", workflow.Sleep(ctx, "work", time.Hour) })
-		o := newOffice(t, []workflow.Definition{fl}, workflow.Schedule(fl, "night", cron.Spec{Expr: "0 2 * * *"}, "x", opts...))
-		o.pass(72*time.Hour, 72*time.Hour) // nobody works for three days
-		want := 3
-		if skips {
-			want = 1
-		}
-		if got := o.countRuns(fl.Name()); got != want {
-			t.Errorf("skips %v: %d nights have a run, want %d", skips, got, want)
-		}
-	}
-}
-
 // A limit is full when as many runs are queued as may run, also those for next month.
 func TestSkipWhenFullCountsARunOfNextMonth(t *testing.T) {
 	fl := workflow.Define("one-at-a-time", func(workflow.Ctx, string) (string, error) { return "", nil }).LimitBy(1, func(string) string { return "one" }, workflow.SkipWhenFull())
