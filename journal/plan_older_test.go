@@ -277,6 +277,34 @@ func TestNextKeyWarnsOfAReferenceThatBothHave(t *testing.T) {
 	}
 }
 
+// Attempt 1 charged and got no answer, and attempt 2 asked again under the same key, heard that it
+// is done, and gave it back. Nothing of it stands, so NextKey makes no second one. An undo that
+// began may have given it back: the warning says that too.
+func TestNextKeyWarnsOfNoChargeThatIsBack(t *testing.T) {
+	was, again := rec(1, "charge#0", StatusFailed, keyed), rec(2, "charge#0", StatusDone, keyed, attempt(2))
+	for name, c := range map[string]struct {
+		change func(v *View)
+		want   string
+	}{
+		"it stands": {func(*View) {}, ", and the call is done already, so that makes a second one"},
+		"it is back": {func(v *View) {
+			v.Records = append(v.Records, rec(3, "refund#0", StatusDone, keyed, attempt(2), undoes("charge#0")))
+		}, ""},
+		"an undo began": {func(v *View) {
+			v.Undone = &UndoMark{Calls: []UndoneCall{{Identity: again.Request, Key: again.Request}}}
+		}, ", and the call is done already (an undo of that began: undo.Plan says what came of it), so that makes a second one"},
+	} {
+		v := view(again)
+		v.Attempt, v.Past = 2, []Stretch{older(1, was)}
+		c.change(&v)
+		p := &planner{view: v.withUndone(), calls: v.calls()}
+		got := p.secondOne("charge#0", again)
+		if c.want == "" && got != "" || c.want != "" && got != c.want+bothHaveIt {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+}
+
 // NextKey gave a call of attempt 1 a new child. What the first child did stands, and the
 // notes on the children that start again look into the new one only: so the plan has a line
 // about the child left behind, also for one item of a Spawn, and for a call of a child.

@@ -327,19 +327,16 @@ const bothHaveIt = ". The old and the new one have the same reference if it is m
 // secondOne says of the Do that NextKey names as k, which was call r, that some attempt did it,
 // or may have, so that the new key makes a second one. "" when nothing of it stands.
 func (p *planner) secondOne(k string, r Record) string {
-	isDone, mayBe := false, false
-	for _, s := range p.view.Stands() {
-		if !s.GivenBack && s.isAskedFor(p.view.Instance, k, r) {
-			isDone, mayBe = isDone || s.happened(), true
-		}
+	stands := slices.DeleteFunc(p.view.Stands(), func(s Stand) bool {
+		return s.GivenBack || s.Reached || !s.isAskedFor(p.view.Instance, k, r) // of one Reached a later try says it
+	})
+	if len(stands) == 0 {
+		return ""
 	}
-	switch {
-	case isDone:
-		return ", and the call is done already, so that makes a second one" + bothHaveIt
-	case mayBe:
-		return ", and nobody knows whether the call is done: if it is, that makes a second one" + bothHaveIt
+	if i := slices.IndexFunc(stands, Stand.happened); i >= 0 {
+		return ", and the call is done already" + stands[i].doubt().aside() + ", so that makes a second one" + bothHaveIt
 	}
-	return ""
+	return ", and nobody knows whether the call is done" + stands[0].doubt().aside() + ": if it is, that makes a second one" + bothHaveIt
 }
 
 // notesOnCharged say of each Do that NextKey names, and that the current attempt asked for,
