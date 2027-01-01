@@ -19,6 +19,11 @@ import (
 // notice that lands clears Synced, Generation and Attempt, so the next pass of
 // the Reconciler copies the run again; Trimmed is the store's.
 //
+// An id may be used again once the engine has pruned its run. A copy that was created at
+// another time than the copy the row took is of such a later run: when it is ahead it
+// replaces what names the run too, and the input, and when it is not it changes nothing.
+// The calls of the first run stay until retention drops them, each with its own Instance.
+//
 // A copy is the engine's state, so its output replaces the row's even when it
 // is empty; a done notice, which never has one, keeps the row's. The engine
 // keeps no end time for a failed or changed run, so a copy that stopped with
@@ -62,6 +67,13 @@ func MergeRun(old *Run, w RunWrite) Run {
 	}
 	r := *old
 	r.Calls = nil
+	if isLater(r, w) {
+		if !ahead(w, r) {
+			return r
+		}
+		r.Flow, r.Key, r.Source, r.Labels, r.Created = "", "", "", nil, time.Time{}
+		r.Input, r.InputSize, r.InputCodec = nil, 0, ""
+	}
 	once(&r.Flow, w.Flow)
 	once(&r.Key, w.Key)
 	once(&r.Source, w.Source)
@@ -91,6 +103,12 @@ func MergeRun(old *Run, w RunWrite) Run {
 		r.Output, r.OutputSize, r.OutputCodec = w.Output, w.OutputSize, w.OutputCodec
 	}
 	return r
+}
+
+// isLater reports whether the copy w is of another run than the one the row r took a copy
+// of. Only a copy has the engine's time of creation, which a run keeps for good.
+func isLater(r Run, w RunWrite) bool {
+	return w.Kind == FromCopy && !r.Copied.IsZero() && !w.Created.IsZero() && !r.Created.IsZero() && !w.Created.Equal(r.Created)
 }
 
 // sameStop reports whether the copy w is of the stop the row r holds.

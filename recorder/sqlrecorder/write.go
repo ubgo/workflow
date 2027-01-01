@@ -51,6 +51,12 @@ func (s *Store) PutRun(ctx context.Context, w recorder.RunWrite) error {
 		if err != nil {
 			return err
 		}
+		if old != nil && len(old.Labels) > 0 && !maps.Equal(old.Labels, r.Labels) { // a later run has the id
+			if err := tx.Of(ctx, r.ID, s.deleteOf("labels")); err != nil {
+				return err
+			}
+			old.Labels = nil
+		}
 		if r.Labels != nil && (old == nil || old.Labels == nil) {
 			return s.putLabels(ctx, tx, r.ID, r.Labels)
 		}
@@ -99,7 +105,8 @@ func (s *Store) lockRunID(ctx context.Context, tx *dbconn.Conn, id workflow.RunI
 	return err == nil, err
 }
 
-// putLabels writes a run's labels, once: they name the run for good.
+// putLabels writes a run's labels, once: they name the run for good. Only a later run with
+// its id has others.
 func (s *Store) putLabels(ctx context.Context, tx *dbconn.Conn, id workflow.RunID, labels map[string]string) error {
 	for _, k := range slices.Sorted(maps.Keys(labels)) {
 		if _, err := tx.Do(ctx, "INSERT INTO "+s.table("labels")+" (run_id, kh, vh, k, v) VALUES (?, ?, ?, ?, ?)",

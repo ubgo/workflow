@@ -21,6 +21,7 @@ func StoreSuite(t *testing.T, newStore func(t *testing.T) recorder.Store) {
 		fn   func(t *testing.T, s recorder.Store)
 	}{
 		{"run-merge", runMerge},
+		{"run-id-used-again", runIDUsedAgain},
 		{"run-stale-status", runStaleStatus},
 		{"run-skewed-clocks", runSkewedClocks},
 		{"run-copies-converge", runCopiesConverge},
@@ -79,6 +80,43 @@ func get(t *testing.T, s recorder.Store, id workflow.RunID) recorder.Run {
 		t.Fatalf("Run %s: %v", id, err)
 	}
 	return r
+}
+
+// An id is used again after the engine pruned its run. The row is then all of the later
+// run, and a late copy of the first one changes nothing.
+func runIDUsedAgain(t *testing.T, s recorder.Store) {
+	first := recorder.RunWrite{Kind: recorder.FromCopy, Run: recorder.Run{ID: "r1", Flow: "order", Key: "k", Labels: map[string]string{"shop": "oslo", "old": "1"}, Source: "api",
+		Created: t0, Status: workflow.StatusDone, Instance: "i1", Generation: 1, Attempt: 1, At: t0.Add(time.Second), Copied: t0.Add(time.Second), Ended: t0.Add(time.Second),
+		Input: []byte(`1`), InputSize: 1, InputCodec: "json", Output: []byte(`2`), OutputSize: 1, OutputCodec: "json", Synced: "fp1"}}
+	put(t, s, first)
+	born := t0.Add(time.Hour)
+	later := recorder.RunWrite{Kind: recorder.FromCopy, Run: recorder.Run{ID: "r1", Flow: "order", Labels: map[string]string{"shop": "rome"}, Source: "cron",
+		Created: born, Status: workflow.StatusWaiting, Instance: "i2", Generation: 1, Attempt: 1, At: born.Add(time.Second), Copied: born.Add(time.Second)}}
+	put(t, s, later) // a live run is copied without its input
+	check := func(when, input string) {
+		t.Helper()
+		r := get(t, s, "r1")
+		if r.Key != "" || r.Source != "cron" || len(r.Labels) != 1 || r.Labels["shop"] != "rome" || !r.Created.Equal(born) || r.Instance != "i2" ||
+			string(r.Input) != input || r.InputSize != len(input) || r.Output != nil || !r.Ended.IsZero() {
+			t.Fatalf("%s: %+v", when, r)
+		}
+		for v, want := range map[string]int{"oslo": 0, "rome": 1} {
+			p, err := s.Runs(context.Background(), recorder.Query{Labels: map[string]string{"shop": v}})
+			if err != nil || len(p.Runs) != want {
+				t.Fatalf("%s: %d runs with the label %s, %v; want %d", when, len(p.Runs), v, err, want)
+			}
+		}
+	}
+	check("the later run", "")
+	later.Input, later.InputSize, later.At, later.Copied = []byte(`3`), 1, born.Add(2*time.Second), born.Add(2*time.Second)
+	put(t, s, later)
+	check("its input", "3")
+	later.Input, later.InputSize, later.At, later.Copied = nil, 0, born.Add(3*time.Second), born.Add(3*time.Second)
+	put(t, s, later)
+	check("the same run without the input", "3")
+	first.Wrote = born.Add(time.Minute)
+	put(t, s, first)
+	check("a late copy of the first run", "3")
 }
 
 func runMerge(t *testing.T, s recorder.Store) {
