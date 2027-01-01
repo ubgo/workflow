@@ -90,6 +90,10 @@ type Backend interface {
 	//
 	// The changes it returns are those of the runs it ended this way, and what
 	// their end changed in other runs.
+	//
+	// No run, no change and no error say that it looked and found nothing due that it
+	// may take. A claim that did not come to the due runs, such as on a slow database,
+	// returns an error: Engine.Idle takes an empty answer for the end of the work.
 	Claim(ctx context.Context, req ClaimRequest) ([]Claimed, []journal.Change, error)
 
 	// Versions counts the runs that have not ended by flow and pinned version,

@@ -265,7 +265,7 @@ Several workers may do this at the same time on one database. A tick of a schedu
 
 ## In a test
 
-Give the backend and the engine the same fake clock, as in the example, and move it. [`Idle`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Idle) waits until nothing is left to do at the clock's time. A test of thirty days takes milliseconds. For most tests `RunInline` is enough, see [Testing flows](../start/testing.md).
+Give the backend and the engine the same fake clock, as in the example, and move it. [`Idle`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Idle) waits until nothing is left to do at the clock's time. A test of thirty days takes milliseconds. A retry that waits, or a run that the store refused to save, goes on only when you move the clock: move it in small steps where that may happen. For most tests `RunInline` is enough, see [Testing flows](../start/testing.md).
 
 ## Pitfalls
 

@@ -1,6 +1,7 @@
 package backendtest
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"slices"
@@ -33,6 +34,7 @@ var claimCases = []testCase{
 	{"claim/begun-says-where-the-run-is", claimBegun},
 	{"claim/job-reclaims", claimReclaimsJob},
 	{"claim/body-that-upgrades", claimUpgrade},
+	{"claim/no-silence-beside-a-due-run", claimNotSilent},
 }
 
 // claimStaleLease: after a pass settles, its lease writes nothing: Put and
@@ -600,5 +602,22 @@ func claimUpgrade(t *testing.T, h Harness) {
 	cs = f.claimAs("n1", "up", 10, backend.ServedVersion{Version: 1}, upgrades)
 	if len(cs) != 1 || cs[0].Body != 1 {
 		t.Fatalf("a worker with bodies 1 and 3 took %+v, want body 1", cs)
+	}
+}
+
+// claimNotSilent: a claim that cannot look for due runs, here since its ctx is over, hands out
+// the run or says what went wrong. Nothing and no error means that no run is due, and
+// Engine.Idle ends by it.
+func claimNotSilent(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	id := f.createRun("due")
+	over, cancel := context.WithCancel(f.ctx)
+	cancel()
+	cs, _, err := f.be.Claim(over, f.request("n1", 1, "due"))
+	if err == nil && len(cs) != 1 {
+		t.Fatalf("a run is due, and the claim answered %d runs and no error", len(cs))
+	}
+	if err != nil {
+		f.claimOne("due", id)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -64,8 +65,13 @@ func (b *Backend) Claim(ctx context.Context, req backend.ClaimRequest) ([]backen
 		return nil, ended, nil
 	}
 	if took > max(2*deadBudget, req.Lease/4) {
-		b.s.log.LogAttrs(ctx, slog.LevelWarn, "sqlstore: a claim took no run, since too much of the lease was over when it came to them; the next claim tries again",
-			slog.Duration("took", took), slog.Duration("lease", req.Lease))
+		err := fmt.Errorf("sqlstore: a claim took no run, since too much of the lease was over when it came to them (%v of %v); the next claim tries again",
+			took.Round(time.Millisecond), req.Lease)
+		if len(ended) == 0 { // never silent: an empty answer says that no run is due
+			return nil, nil, err
+		}
+		b.s.log.LogAttrs(ctx, slog.LevelWarn, "sqlstore: a claim ended the runs of dead workers and took none",
+			slog.String("error", err.Error()))
 		return nil, ended, nil
 	}
 	req.Max = min(req.Max, claimMax)

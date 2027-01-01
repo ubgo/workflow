@@ -12,7 +12,8 @@ import (
 
 // TestAClaimThatTookTooLongSaysSo (Postgres, whose lock of a table holds up a read too):
 // what a claim does first waits for a lock until nearly half of the lease is over. It takes
-// no run, and the log says why; the next claim has it.
+// no run and returns an error that says why: without one, Engine.Idle would take the empty
+// answer for the end of the work. The next claim has the run.
 func TestAClaimThatTookTooLongSaysSo(t *testing.T) {
 	var log bytes.Buffer // read when no claim runs
 	r := newRig(t, limited(t, time.Minute), enginetest.PostgresOnly(t), nil, logged(&log))
@@ -50,11 +51,10 @@ func TestAClaimThatTookTooLongSaysSo(t *testing.T) {
 	if err := tx.Rollback(); err != nil {
 		t.Fatal(err)
 	}
-	if a := <-claimed; a.err != nil || len(a.runs) != 0 {
-		t.Fatalf("setting: the slow claim took %d runs, %v; want none and no error", len(a.runs), a.err)
-	}
-	if got := log.String(); !strings.Contains(got, "took no run") || !strings.Contains(got, "lease=5s") {
-		t.Errorf("the log does not say why the claim took nothing: %q", got)
+	if a := <-claimed; len(a.runs) != 0 {
+		t.Fatalf("setting: the slow claim took %d runs, want none", len(a.runs))
+	} else if a.err == nil || !strings.Contains(a.err.Error(), "took no run") || !strings.Contains(a.err.Error(), "of 5s") {
+		t.Errorf("a run is due, and the claim that did not come to it says %v", a.err)
 	}
 	if cs := r.claim(1, "slow"); len(cs) != 1 || cs[0].Row.ID != id {
 		t.Errorf("the next claim took %d runs, want the one that is due", len(cs))

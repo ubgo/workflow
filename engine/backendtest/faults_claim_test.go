@@ -164,5 +164,13 @@ var claimFaults = []fault{
 	{"a dead worker's job counts no reclaim", []string{"claim/job-reclaims"}, always(on{claimed: func(c *backend.Claimed) { c.Begun.BodyReclaims = 0 }})},
 	{"a pass is not told how its job's last try ended", []string{"claim/job-reclaims"}, always(on{claimed: func(c *backend.Claimed) { c.Begun.BodyErr = nil }})},
 	{"a pass is not told that its job was cut off", []string{"claim/job-reclaims"}, always(on{claimed: func(c *backend.Claimed) { c.Begun.BodyCut = false }})},
+	{"a claim that could not look says nothing", []string{"claim/no-silence-beside-a-due-run"}, func(b *memory.Backend) on {
+		return on{claim: func(ctx context.Context, r backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
+			if ctx.Err() != nil {
+				return nil, nil, nil
+			}
+			return b.Claim(ctx, r)
+		}}
+	}},
 	{"UpgradeFrom is ignored", []string{"claim/body-that-upgrades"}, served(func(v *backend.ServedVersion) { v.UpgradeFrom = 0 })},
 }

@@ -20,10 +20,17 @@ import (
 // It does not wait for a run that no worker serves, nor for a schedule of a flow that has
 // no version yet, nor for a run that is paused or waits for a limit. When the worker
 // cannot reach the backend it keeps waiting, with a short pause before each new try; when
-// ctx ends, its error names what failed. A worker that was not started yet is waited for
-// too, so give a ctx that ends: the error then says that nobody started it. Do not move
-// the clock during the call: a jump past the lease of a run just claimed takes that lease
-// away. With several workers use Engine.Idle.
+// ctx ends, its error names what failed.
+//
+// Work that has to wait for its time is not due now. That is so for a call that failed and
+// has a Retry, and for a run that the worker gave back, since the store refused a write, say:
+// it is due after GiveBackDelay. On a fake clock that time comes only when the test moves the
+// clock. So where such a thing may happen, move the clock in small steps, with an Idle after
+// each: after one long jump a retry is late, and a timeout may be over.
+//
+// A worker that was not started yet is waited for too, so give a ctx that ends: the error
+// then says that nobody started it. Do not move the clock during the call: a jump past the
+// lease of a run just claimed takes that lease away. With several workers use Engine.Idle.
 func (w *Worker) Idle(ctx context.Context) error {
 	w.e.wake.notify()
 	_, err := w.idle(ctx)
