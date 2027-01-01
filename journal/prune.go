@@ -185,16 +185,18 @@ func PruneOld(st *RunState, before time.Time, runs Below) (PrunedPast, error) {
 
 // stood says what of one attempt of one generation stood: something, whether something is
 // left of it, and whether a compensation of the run would leave doubt about it, as the run
-// is now and if it ends done. view is the run as it was read.
+// is now and if it ends done. wentOn: a child of it went on alone, and told of less than it may
+// have done by now. view is the run as it was read.
 type stood struct {
-	any, left, doubt, doubtIfDone map[[2]int]bool
-	view                          View
+	any, left, doubt, doubtIfDone, wentOn map[[2]int]bool
+	view                                  View
 }
 
-// whatStood reads it before anything is pruned.
+// whatStood reads it before anything is pruned, by what the children told: askBelow asks them.
 func (st *RunState) whatStood() stood {
-	v := st.view().withUndone() // once, for all its children
-	out, stands := stood{map[[2]int]bool{}, map[[2]int]bool{}, map[[2]int]bool{}, map[[2]int]bool{}, v}, v.Stands()
+	out := stood{map[[2]int]bool{}, map[[2]int]bool{}, map[[2]int]bool{}, map[[2]int]bool{}, map[[2]int]bool{}, st.view().withUndone()}
+	v := out.view.asTold(func(s Stretch) { out.wentOn[[2]int{s.Generation, s.Attempt}] = true })
+	stands := v.Stands()
 	for _, s := range stands {
 		out.any[[2]int{s.Generation, s.Attempt}] = true
 	}
@@ -308,7 +310,7 @@ func (st *RunState) leaveLines(i int, gen []int, was stood, below Below) (err er
 			if err != nil {
 				return err
 			}
-			if left && !was.left[made] { // the children did more than they told
+			if left && (!was.left[made] || was.wentOn[made]) { // the children did more than they told, or may have
 				was.any[made], was.left[made], was.doubt[made] = true, true, true
 			}
 			if refunded && !gave { // and the run does not know of what it gave back

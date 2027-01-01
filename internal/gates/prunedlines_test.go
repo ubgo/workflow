@@ -83,6 +83,7 @@ var historyReaders = map[string]string{
 	"journal/store.go view":                    "copies every line",
 	"journal/view.go calls":                    "the current attempt",
 	"journal/wenton.go noteWentOn":             "a line of the generation says from then on that something may stand",
+	"journal/wenton.go asTold":                 "copies every line: it has no child and no mark",
 	"journal/table.go stretchFor":              "its caller asks whether it is a line",
 	"journal/store.go generationOf":            "a late end for a generation that is gone is kept by its number alone",
 	"journal/delivered.go hasDelivery":         "a prune forgets the ids of deliveries, and its doc says so",
