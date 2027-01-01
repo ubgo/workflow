@@ -276,7 +276,8 @@ func (p *page) holdResets(a *admin.Advice) {
 // which names what is in doubt.
 func (p *page) pointsOn(a *admin.Advice) bool {
 	_, holds := p.v.UndoHolds()
-	return holds || strings.Contains(p.text, sentToList) || strings.Contains(p.text, "Preview the reset first") ||
+	says := func(words string) bool { return strings.Contains(p.text, words) }
+	return holds || says(sentToList) || says("The refusal lists what was given back") || says("Preview the reset first") ||
 		slices.ContainsFunc(a.Steps, func(s admin.Step) bool { return strings.HasPrefix(s.Title, "Read the error") })
 }
 

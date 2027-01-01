@@ -3,6 +3,7 @@ package admin
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -180,7 +181,11 @@ func (ad adviser) forward(from, fresh string) Step {
 		return ad.step("", fresh, "This run gave something back ("+strings.Join(gave, ", ")+"), so it is not reset to a call before that. "+after)
 	}
 	if len(open) == 0 {
-		return ad.step("", "Check what was given back", halfKnown+"Look at the provider, and finish it by hand. "+after)
+		first := "Look at the provider, and finish it by hand. "
+		if slices.Contains(slices.Collect(maps.Values(d.notBack)), stillRuns) {
+			first = "Let what still runs end, or cancel it, and then call undo.Run, which gives back what stands. "
+		}
+		return ad.step("", "Check what was given back", halfKnown+first+after)
 	}
 	unknown := "Nobody knows whether " + strings.Join(may, ", or whether ") + ". " + halfKnown
 	if key := again(refused, open); key != "" {
