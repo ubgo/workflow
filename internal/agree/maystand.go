@@ -305,7 +305,7 @@ func (h *history) holdError(v journal.View, s *said, say func(kind, name string)
 		}
 		hidden = slices.DeleteFunc(hidden, isOf)
 	}
-	missing := map[string]bool{}
+	missing, calls := map[string]bool{}, map[any]bool{}
 	for _, x := range hidden {
 		switch t := thingAt[atOf(x)]; {
 		case t != nil && isCovered[t]:
@@ -313,9 +313,10 @@ func (h *history) holdError(v journal.View, s *said, say func(kind, name string)
 			out.later = true
 		default:
 			missing[cmp.Or(PathOf(x.Path+"/"+x.Record.Key), "the run itself")] = true
+			calls[ownCall(x, t)] = true
 		}
 	}
-	if len(missing) > word.more {
+	if len(calls) > word.more {
 		kind := errorMisses
 		if isForGood {
 			kind = errorForGood
@@ -323,6 +324,22 @@ func (h *history) holdError(v journal.View, s *said, say func(kind, name string)
 		say(kind, strings.Join(sortedKeys(missing), ", "))
 	}
 	return out
+}
+
+// ownCall is the call of the run itself that the thing t, of which x speaks, belongs to. The list counts
+// these: a name on it is that of a call, with all that the runs below it did.
+func ownCall(x journal.Standing, t *thing) any {
+	if x.Path == "" {
+		if t != nil {
+			return t
+		}
+		return atOf(x)
+	}
+	parts := strings.Split(x.Path, "/")
+	if inGeneration.MatchString(parts[0]) {
+		return parts[0] + "/" + parts[1]
+	}
+	return parts[0]
 }
 
 func sortedKeys(of map[string]bool) (out []string) {
