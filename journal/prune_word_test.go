@@ -10,6 +10,7 @@ import (
 func TestAPruneAsksTheChildrenAndNotTheirWord(t *testing.T) {
 	noon := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 	refused := func(r *Record) { r.Status, r.NoEffect, r.NothingLeft = StatusFailed, true, true }
+	more := does("more#0", "k/more", keyed)
 	charge, refund := does("charge#0", "k/charge", keyed), does("refund#0", "k/refund", keyed, undoes("charge#0"))
 	worked := func(at time.Time) func(*Record) { return func(r *Record) { r.Started = at } }
 	for name, c := range map[string]struct {
@@ -18,6 +19,7 @@ func TestAPruneAsksTheChildrenAndNotTheirWord(t *testing.T) {
 		more  []Record      // other calls of the parent
 		did   []Record      // what the child did by now
 		gone  bool
+		alone bool // the child was started again alone since the parent heard of it
 		isOld bool // the child worked on after the refund that the parent made
 		want  PrunedStretch
 	}{
@@ -33,6 +35,9 @@ func TestAPruneAsksTheChildrenAndNotTheirWord(t *testing.T) {
 		"the parent gave it back, and then it charged": {call: func(*Record) {}, did: []Record{charge}, isOld: true,
 			more: []Record{does("back#0", "i/back", keyed, undoes("pay#0"), worked(noon.Add(-time.Minute)))},
 			want: PrunedStretch{Stood: true, Doubt: true, GaveBack: true}},
+		"it told all that it left": {call: func(*Record) {}, did: []Record{charge}, want: PrunedStretch{Stood: true, SureIfDone: true}},
+		"it told all that it left, and then did more": {call: func(*Record) {}, did: []Record{charge, more}, alone: true,
+			want: PrunedStretch{Stood: true, Doubt: true}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			kid := &RunState{}
@@ -52,7 +57,8 @@ func TestAPruneAsksTheChildrenAndNotTheirWord(t *testing.T) {
 			for _, r := range c.more {
 				records = append(records, &Stored{Record: r})
 			}
-			st.Past = []*PastState{{Instance: "i", Generation: 1, Attempt: 1, Records: records, Children: []ChildLink{{Run: "k", Record: "pay#0", Identity: "kid"}},
+			links := []ChildLink{{Run: "k", Record: "pay#0", Identity: "kid", WentOn: c.alone}}
+			st.Past = []*PastState{{Instance: "i", Generation: 1, Attempt: 1, Records: records, Children: links,
 				Offerable: true, Called: true, Ended: noon.Add(-time.Minute)}}
 			_, err := PruneOld(st, noon, Below{
 				Final:    func([]RunID) (bool, error) { return true, nil },
