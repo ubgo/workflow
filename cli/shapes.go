@@ -58,6 +58,16 @@ type callJSON struct {
 	Tries   int        `json:"tries"`
 	Error   *errorJSON `json:"error"`
 	Ended   time.Time  `json:"ended"`
+	// Compensates is the key of the call that this one gives back.
+	Compensates string `json:"compensates"`
+}
+
+// kind is the call's kind, and what it gives back.
+func (c callJSON) kind() string {
+	if c.Compensates == "" {
+		return c.Kind
+	}
+	return c.Kind + ", to give back " + c.Compensates
 }
 
 // outcome is the call's status with what the status leaves out: a no that is
@@ -94,7 +104,10 @@ type detailJSON struct {
 	CallsTotal  int        `json:"callsTotal"`
 	CallsFrom   int        `json:"callsFrom"`
 	CallsNext   int        `json:"callsNext"`
-	Advice      *struct {
+	// PastTotal counts the older attempts and generations, ChildrenTotal the children.
+	PastTotal     int `json:"pastTotal"`
+	ChildrenTotal int `json:"childrenTotal"`
+	Advice        *struct {
 		Summary string     `json:"summary"`
 		Steps   []stepJSON `json:"steps"`
 	} `json:"advice"`

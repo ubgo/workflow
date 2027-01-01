@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -177,7 +178,7 @@ func printDetail(inv *invocation, d detailJSON) error {
 	fprintln(inv.stdout)
 	t := newTable(inv.stdout, "CALL", "KIND", "STATUS", "TRIES", "ENDED", "ERROR")
 	for _, c := range d.Calls {
-		t.row(c.Key, c.Kind, c.outcome(), strconv.Itoa(c.Tries), formatTime(c.Ended), c.Error.text())
+		t.row(c.Key, c.kind(), c.outcome(), strconv.Itoa(c.Tries), formatTime(c.Ended), c.Error.text())
 	}
 	if err := t.flush(); err != nil {
 		return err
@@ -188,7 +189,28 @@ func printDetail(inv *invocation, d detailJSON) error {
 	if d.CallsNext > 0 {
 		fprintf(inv.stdout, "more calls: --calls-from %d\n", d.CallsNext)
 	}
+	printNotShown(inv, d)
 	return nil
+}
+
+// printNotShown says what else belongs to the run: a charge of an older attempt or of a child is in no
+// line above, and may stand all the same.
+func printNotShown(inv *invocation, d detailJSON) {
+	var parts []string
+	for _, p := range []struct {
+		n         int
+		one, many string
+	}{{d.PastTotal, "older attempt", "older attempts"}, {d.ChildrenTotal, "child run", "child runs"}} {
+		switch {
+		case p.n == 1:
+			parts = append(parts, "1 "+p.one)
+		case p.n > 1:
+			parts = append(parts, fmt.Sprintf("%d %s", p.n, p.many))
+		}
+	}
+	if len(parts) > 0 {
+		fprintf(inv.stdout, "not shown: the calls of %s. What they did may still stand: undo.Plan tells\n", strings.Join(parts, " and "))
+	}
 }
 
 // changeRunsCmd is the command op, cancel or resume: one run by id, or --all
