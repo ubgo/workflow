@@ -173,7 +173,7 @@ func TestARefusalSpeaksForTheWholeRun(t *testing.T) {
 		"children of a done child, given back":                   {refunds("back-each", spawning("each-paid-back", paidBack)), ""},
 		"children of a done child that left more than they told": {refunds("back-each-told", spawning("each-changed", changedCard)), "not given back: below#0/each#0/card-a#0"},
 		"a done child that left more than it names": {refunds("back-many", cards("five-cards", 5)),
-			"not given back: below#0/card-0#0, below#0/card-1#0, below#0/card-2#0 and 2 more"},
+			"not given back: below#0/card-0#0 (it may have been given back), below#0/card-1#0 (it may have been given back), below#0/card-2#0 (it may have been given back) and 2 more"},
 		"a child of a done child that left more than it names":   {refunds("back-many-deep", over("over-many", cards("deep-cards", 5))), " and 2 more"},
 		"children of a done child that left more than they name": {refunds("back-each-many", spawning("each-many", cards("each-cards", 4))), " and 5 more"},
 		"a done child that gave its own work back": {after("nothing-to-do", func(ctx workflow.Ctx) error {
@@ -309,7 +309,7 @@ func TestWhatAChildLeftIsCountedOnce(t *testing.T) {
 	if began != 2 {
 		t.Fatalf("setting: the child began %d times, want 2: %v", began, err)
 	}
-	if want := "not given back: below#0/card#0, below#0/card#1, below#0/card#2 and 2 more"; err == nil || !strings.HasSuffix(err.Error(), want) {
+	if want := "not given back: below#0/card#0 (it may have been given back), below#0/card#1 (it may have been given back), below#0/card#2 (it may have been given back) and 2 more"; err == nil || !strings.HasSuffix(err.Error(), want) {
 		t.Errorf("the run ended with %v, want %q at the end", err, want)
 	}
 }
