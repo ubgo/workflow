@@ -72,6 +72,15 @@
 // guards its own statements against both; an app that must stay on an older version
 // gives the store a *sql.DB of its own.
 //
+// SQLite has one write lock for a file, and no line for it: who finds it taken sleeps and
+// tries again. A busy worker takes it many times a second, each time for a moment, so a
+// write of the app's own on the same file may wait long for its turn. When busy_timeout is
+// over, it fails with SQLITE_BUSY. Give it more time, or roll its transaction back and do
+// the whole of it again: nothing of it was saved. An app with many writes of its own beside
+// a busy worker keeps its tables in another SQLite file, or uses Postgres, where a write
+// waits only for the rows it shares with others. With two files a run can no longer start
+// in the app's own transaction: package outbox does that job.
+//
 // Lease ends and due times are read from the database's clock, so workers whose
 // own clocks differ do not take each other's runs.
 //
