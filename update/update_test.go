@@ -630,8 +630,8 @@ func TestARequestInACallKeepsItsID(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	sum := sha256.Sum256([]byte(key + "\x00cart\x00cart-1\x00\x00add\x003"))
-	id := hex.EncodeToString(sum[:16])
+	sum := sha256.Sum256([]byte(key + "\x00\x00cart-1\x00\x00add\x003"))
+	id := hex.EncodeToString(sum[:16]) // no flow in it: the id alone names the run
 	if len(seen) != 1 || !seen["update-"+id] {
 		t.Errorf("delivered as %v, want update-%s", seen, id)
 	}

@@ -61,7 +61,7 @@ func TestAQuestionCannotBeGuessedFromItsDeliveryID(t *testing.T) {
 	}
 	guess := func(id, callKey, email string) bool { // with nothing but what is readable in the store
 		body, _ := json.Marshal(question{Email: email})
-		sum := sha256.Sum256([]byte(strings.Join([]string{callKey, to.Flow, string(to.ID), "", sig.Name(), string(body)}, "\x00")))
+		sum := sha256.Sum256([]byte(strings.Join([]string{callKey, "", string(to.ID), "", sig.Name(), string(body)}, "\x00")))
 		return strings.HasSuffix(id, hex.EncodeToString(sum[:16]))
 	}
 	// Without encryption the question can be read anyway, and the hash of the readable parts
