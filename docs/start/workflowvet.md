@@ -76,6 +76,7 @@ Most findings are **advice**. They are printed, and the exit code is 0, because 
 - saved calls in a loop over a map
 - a saved call in a `go` statement, which needs [`Go`](https://pkg.go.dev/github.com/ubgo/workflow#Go) or a [child](../concepts/children.md)
 - a branch that uses the `Ctx` of the flow instead of its own, or a `Ctx` kept for later
+- a `Timeout` on the `Define` of a flow that gives work back: the run is [cancelled in the middle of it](../concepts/giving-back.md#a-run-that-is-cancelled-gives-nothing-back)
 - a branch whose `Future` is thrown away: its error is lost, and the run ends done. A race that reads the first result and leaves the others is fine
 - a mail or a request in a `defer`, which runs at every pause
 - a mutex that stays locked across a saved call

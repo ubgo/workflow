@@ -40,7 +40,9 @@ func (u *unit) option(d *flowDef, use, e ast.Expr) {
 	switch optionType(u.info.TypeOf(e)) { // its type alone says what it is
 	case "RetryOption":
 		d.retry = use
-	case "TimeoutOption", "QueueOption":
+	case "TimeoutOption":
+		d.timeout = use
+	case "QueueOption":
 	default:
 		u.unreadOption(use, e)
 	}
@@ -68,6 +70,8 @@ func (u *unit) optionCall(d *flowDef, use ast.Expr, c *ast.CallExpr) {
 		d.jobRetry = true
 	case "Retry":
 		d.retry = use
+	case "Timeout":
+		d.timeout = use
 	case "Accepts":
 		for _, s := range c.Args {
 			if sd, ok := u.signal(s); ok {

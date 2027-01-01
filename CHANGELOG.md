@@ -37,6 +37,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `engine/backend`: the rules that every backend applies alike are functions now: `LiveNode`, `FleetVersion`, `FlowVersions.VersionFor`, `RampShare`, `ContinueFrom`, `LogVersion`, `Needs`, `Opens` and `ReservedLimit`. `memory` and `sqlstore` call them; a backend of your own need not copy them.
 - `journal.EventLine.Code` says what a line of the library on a run's page is about, and `journal.ChangedCallError` names the call that the code no longer makes as it was saved.
 - `admin`: a call says in words what its status leaves out, such as "may have happened twice": `Call.Doubt`, and `doubt` in the JSON.
+- `workflowvet` advises on a `Timeout` on the `Define` of a flow that makes calls with `Compensating`: when the time is over the run is cancelled in the middle of giving back.
 - `workflowvet` advises on a `Go` branch whose `Future` is thrown away: its error is lost, and the run ends done.
 - `engine/backend`: `UpTo` is the rule for a count of 0 or below: a method that reads or changes up to n things then does nothing. `memory` and `sqlstore` call it, and `engine/backendtest` has cases for it.
 - `journal`: `ErrTooSlow` is in the error of a write that was too big for the time it had while the database answered others. `sqlstore` returns it on Postgres when it saves a result of 1 MiB or more, or starts a child with such an input, never in an outage or after a wait for a lock.

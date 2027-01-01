@@ -172,3 +172,32 @@ var Mailer = workflow.Define("mailer", func(ctx workflow.Ctx, in string) (string
 var Parent = workflow.Define("parent", func(ctx workflow.Ctx, in string) (string, error) {
 	return workflow.Call(ctx, "child", Mailer, in)
 }, workflow.Retry(workflow.RetryPolicy{Attempts: 3})) // want "nothing is retried: it is the policy of Do and Run only"
+
+// A Timeout of the whole run may come while the refund is between two tries.
+var Refunds = workflow.Define("refunds", func(ctx workflow.Ctx, in string) (string, error) {
+	if _, err := workflow.Do(ctx, "charge", act{}, in); err != nil {
+		return "", err
+	}
+	return "", giveBack(ctx, in)
+}, workflow.Timeout(24*time.Hour)) // want "flow refunds gives work back and has a Timeout"
+
+func giveBack(ctx workflow.Ctx, in string) error {
+	c, _ := workflow.LastCall(ctx)
+	_, err := workflow.Do(workflow.Compensating(ctx, c), "refund", act{}, in)
+	return err
+}
+
+var shared = []workflow.DefineOption{workflow.Timeout(time.Hour)}
+
+// The time in an option that flows share is read too.
+var Shared = workflow.Define("shared", func(ctx workflow.Ctx, in string) (string, error) {
+	return "", giveBack(ctx, in)
+}, shared...) // want "flow shared gives work back and has a Timeout"
+
+// A flow that gives nothing back may have a Timeout, and one that does may have none.
+var (
+	OnlyTime = workflow.Define("only-time", func(ctx workflow.Ctx, in string) (string, error) {
+		return workflow.Do(ctx, "a", act{}, in)
+	}, workflow.Timeout(time.Hour))
+	OnlyBack = workflow.Define("only-back", func(ctx workflow.Ctx, in string) (string, error) { return "", giveBack(ctx, in) })
+)

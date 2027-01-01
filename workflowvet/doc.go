@@ -9,7 +9,7 @@
 // Ctx, or whose Future is thrown away; a Ctx kept past its pass; a side effect
 // in a defer; a lock held across a saved call; an id that names a place in a
 // list; a RetryPolicy that never retries; a Retry on a flow with no call to
-// retry. In a defer it sees a function that takes a context and, where it sees
+// retry; a Timeout on a flow that gives work back. In a defer it sees a function that takes a context and, where it sees
 // the saved calls of the function around it, a few of the standard library that
 // take none: a net/http request, smtp.SendMail, a line of log or slog,
 // fmt.Print, Exec of database/sql, a program run by os/exec. It is silent about

@@ -19,6 +19,7 @@ type flowDef struct {
 	carries      bool     // ContinueFrom
 	jobRetry     bool
 	retry        ast.Expr // the Retry option as the Define names it, nil without one
+	timeout      ast.Expr // the Timeout option as the Define names it, nil without one
 	signals      []signalDef
 	continues    bool // the body calls ContinueAsNew
 	bodyIdentity types.Object
