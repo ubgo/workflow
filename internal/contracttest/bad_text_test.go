@@ -2,6 +2,7 @@ package contracttest
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"strings"
@@ -52,6 +53,17 @@ func TestTextThatIsNotUTF8IsNeverChangedInSilence(t *testing.T) {
 		}
 		if got, err := run(wait, answer(good)); err != nil || got != good {
 			t.Errorf("%q, %v", got, err)
+		}
+	})
+	// The work was done, so its answer is not lost for half of an emoji in it.
+	t.Run("raw JSON in a result", func(t *testing.T) {
+		const half = `{"note":"hi \ud83d"}`
+		got, err := run(func(ctx workflow.Ctx) (string, error) {
+			raw, err := workflow.Run(ctx, "read", func(context.Context) (json.RawMessage, error) { return json.RawMessage(half), nil })
+			return string(raw), err
+		})
+		if err != nil || got != half {
+			t.Errorf("the flow read %s, %v; want %s as it was sent", got, err, half)
 		}
 	})
 	// The text of an error is for people, and a provider's may hold any byte.
