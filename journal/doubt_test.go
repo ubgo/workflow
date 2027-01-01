@@ -19,7 +19,7 @@ func TestEveryTextTellsOfADoubt(t *testing.T) {
 		"a call of which nobody knows":      {Stand{Record: does("charge#0", "i/charge", keyed, func(r *Record) { r.Status = StatusFailed })}, ""},
 		"a child":                           {Stand{Record: parcel, Done: true}, ""},
 		"the work of a body":                {Stand{}, ""},
-		"a generation that was deleted":     {Stand{Pruned: true}, ""},
+		"a generation that was deleted":     {Stand{Pruned: true, in: &Stretch{Pruned: &PrunedStretch{}}}, ""},
 		"a call whose child told of a part": {Stand{Record: parcel, Done: true}, "the error, of what a child told"},
 	}
 	states := map[string]struct {
@@ -91,8 +91,8 @@ func TestEveryTextTellsOfADoubt(t *testing.T) {
 // name is said once, with the doubt, whichever of the two has it.
 func TestANameThatIsSaidOnceKeepsTheDoubt(t *testing.T) {
 	spawn := does("ship#0", "", kind(KindSpawn))
-	sure := remains{Stand: Stand{Record: spawn, Generation: 1, Attempt: 2, Done: true}}
-	unsure := remains{Stand: Stand{Record: spawn, Generation: 1, Attempt: 1, Done: true, word: word{state: UndoneUnknown}}}
+	sure := remains{Stand: Stand{Record: spawn, Generation: 1, Attempt: 2, Done: true, in: &Stretch{}}}
+	unsure := remains{Stand: Stand{Record: spawn, Generation: 1, Attempt: 1, Done: true, in: &Stretch{}, word: word{state: UndoneUnknown}}}
 	for _, left := range [][]remains{{sure, unsure}, {unsure, sure}} {
 		names, more := View{Instance: "i", Attempt: 2, Generation: 1}.namesOf(left)
 		if len(names) != 1 || more != 0 || !strings.HasSuffix(names[0], "ship#0 (it may have been given back)") && !strings.HasSuffix(names[0], "ship#0 of attempt 1 (it may have been given back)") {

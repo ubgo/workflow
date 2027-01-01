@@ -18,10 +18,10 @@ type remains struct {
 	// child had not told of all that it left, and more is how many it does not name.
 	below []string
 	more  int
-	// belowDoubt is the doubt about all of these, beside what each says of itself.
-	belowDoubt Doubt
-	// whole is the doubt about the thing with all below it (doubtOf). It is for its own name.
-	whole Doubt
+	// told is all that the runs below it told, and rest the doubt about what its refund does
+	// not speak for (restDoubt): each of below has it, beside what it says of itself.
+	told toldBelow
+	rest Doubt
 }
 
 // left is what of the run and of the runs below it stands or may and was not given
@@ -52,16 +52,15 @@ func (v View) leftUnder(stands []Stand, above compensationClaim) []remains {
 		if compensating[s.place(v.Run)] || s.Reached && isSpoken { // Reached: the attempt that did it again speaks for it
 			continue
 		}
-		told, rest := v.toldBelow(s.Record, *s.in), v.restDoubt(s, above)
-		x := remains{Stand: s}
-		x.whole = x.doubtOf(told, rest)
+		told := v.toldBelow(s.Record, *s.in)
+		x := remains{Stand: s, told: told, rest: v.restDoubt(s, above)}
 		switch {
 		case s.word.state != UndoneDone:
 			out = append(out, x)
 			named[s.effect] = true
 		case s.Reached: // the later call of the same child is in the list, or its child told that nothing is left: each end tells of every attempt
 		case !told.all || len(told.but) > 0 || s.Pruned && !s.GivenBack && s.in.Pruned.Children > 0: // a line does not say what the children told
-			x.below, x.more, x.belowDoubt = told.but, told.more, rest
+			x.below, x.more = told.but, told.more
 			out = append(out, x)
 		}
 	}
@@ -299,11 +298,11 @@ func (v View) namesIn(x remains) (out []leftName) {
 		out = append(out, n)
 	}
 	if len(x.below) == 0 {
-		add(func(older int) string { return x.name(generations, older) }, x.whole.aside())
+		add(func(older int) string { return x.name(generations, older) }, x.whole().aside())
 	}
 	for _, told := range x.below {
 		name, aside := cutAside(told)
-		aside = cmp.Or(aside, x.belowDoubt.aside())
+		aside = cmp.Or(aside, x.rest.aside())
 		add(func(older int) string {
 			return ofAttempt(CallName(generations, x.Generation, x.Record.Key), older) + "/" + name
 		}, aside)

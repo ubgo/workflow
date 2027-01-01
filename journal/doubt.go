@@ -16,23 +16,24 @@ const (
 // about a call whose child told of both (ChildEnd.Left), and no word for one thing.
 const doubtPart Doubt = "part"
 
-// doubtOf is the doubt about x, one of the things that are left, with all that the runs below
-// it told. What nobody told is a doubt too: a person who gives back for a flat word pays twice.
+// whole is the doubt about a thing that is left, with all that the runs below it told. It is
+// for the thing's own name. What nobody told is a doubt too: a person who gives back for a
+// flat word pays twice.
 // Of a Call that never heard the end of its child the name says already that nobody knows.
 // Its refund, when one is in doubt, may not speak for all of it: the rest, of which told has
-// the names and restDoubt the doubt, then stands.
-func (x remains) doubtOf(told toldBelow, restDoubt Doubt) Doubt {
+// the names, then stands.
+func (x remains) whole() Doubt {
 	isParent := x.Record.Kind == KindCall || x.Record.Kind == KindSpawn
 	switch d := x.doubt(); {
-	case d == DoubtRefund && x.word.state == UndoneUnknown && restDoubt == NoDoubt && slices.ContainsFunc(told.but, isFlat):
+	case d == DoubtRefund && x.word.state == UndoneUnknown && x.rest == NoDoubt && slices.ContainsFunc(x.told.but, isFlat):
 		return doubtPart
 	case d != NoDoubt:
 		return d
 	case x.Pruned && x.in.Pruned.GaveBack:
 		return DoubtRefund
-	case !isParent, x.Record.wentOn, !told.all && x.Record.Kind == KindCall, told.left == LeftStands:
+	case !isParent, x.Record.wentOn, !x.told.all && x.Record.Kind == KindCall, x.told.left == LeftStands:
 		return NoDoubt
-	case told.left == LeftPart:
+	case x.told.left == LeftPart:
 		return doubtPart
 	}
 	return DoubtRefund
@@ -62,13 +63,13 @@ func (v View) stateOf(stands []Stand, left []remains) LeftState {
 	for _, x := range left {
 		isLeft[x.at()] = true
 		if len(x.below) == 0 {
-			fold.add(x.whole.leftState())
+			fold.add(x.whole().leftState())
 			continue
 		}
 		fold.back = true // but for these
 		for _, name := range x.below {
 			if isFlat(name) {
-				fold.add(x.belowDoubt.leftState())
+				fold.add(x.rest.leftState())
 				continue
 			}
 			fold.add(LeftDoubt)
