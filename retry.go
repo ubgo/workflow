@@ -16,9 +16,10 @@ import (
 // code, never data: it is not saved with a run.
 //
 // The policy that [Retry] gives to a call may be computed in the body, from the input and
-// from what calls returned, such as an Until that is the rest of a customer's half hour. Then every pass computes the same
-// one. Do not make it from the clock or from a variable of the process: each pass asks the
-// policy that it has itself, and nobody is told that two of them differ.
+// from what calls returned, such as an Until that is the rest of a customer's half hour.
+// Then every pass computes the same one. Do not make it from the clock or from a variable
+// of the process: each pass asks the policy that it has itself, and nobody is told that
+// two of them differ.
 //
 // The zero policy is no retry: a try that failed is the last. One that a crash or a
 // stop of the worker cut off did not fail, and is made again all the same, so an
