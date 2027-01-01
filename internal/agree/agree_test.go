@@ -297,3 +297,35 @@ func (e endedLater) View(ctx context.Context, run journal.RunID) (journal.View, 
 	}
 	return v, err
 }
+
+// The second attempt makes one of two calls again, at the place where the other one was. The error
+// may name it by its older place, and is held to what it says there.
+func TestALieAboutACallThatMovedIsHeard(t *testing.T) {
+	ctx, store := context.Background(), journal.NewMemoryJournal()
+	items := []string{"b", "a"}
+	order := workflow.Define("order", func(ctx workflow.Ctx, _ string) (string, error) {
+		for _, item := range items {
+			if _, err := workflow.Do(ctx, "charge", act("charge"), item); err != nil {
+				return "", err
+			}
+		}
+		return "", workflow.Permanent(errors.New("no parcel"))
+	})
+	opts := []workflow.InlineOption{workflow.Store(store), workflow.RunIDOf("o")}
+	_, first := workflow.RunInline(ctx, order, "o1", opts...)
+	items = []string{"a"}
+	_, second := workflow.RunInline(ctx, order, "o1", append(opts, workflow.ResetFrom("charge#0"))...)
+	if first == nil || second == nil {
+		t.Fatalf("setting: the order did not fail: %v, %v", first, second)
+	}
+	if got := kinds(ctx, t, store); len(got) > 0 {
+		t.Errorf("the error is as the library wrote it, and the check says %q: %v", got, second)
+	}
+	if got := kinds(ctx, t, liar{store, journal.CodePartial, "charge#0, charge#1"}); len(got) > 0 {
+		t.Errorf("both are named, one by its older place, and the check says %q", got)
+	}
+	want := "the error of the run and Standings contradict one another"
+	if got := kinds(ctx, t, liar{store, journal.CodePartial, "charge#0, charge#1 (nobody knows whether it was done)"}); !slices.Contains(got, want) {
+		t.Errorf("charge#1 was done, the error says that nobody knows, and the check says %q", got)
+	}
+}

@@ -365,7 +365,7 @@ func (t *thing) isAt(path string) bool {
 }
 
 func (t *thing) isIn(path string) bool {
-	return t.path == path || IsBelow(t.path, path) || t.has(func(x try) bool { return IsBelow(PathOf(x.name), path) })
+	return t.isAt(path) || IsBelow(t.path, path) || t.has(func(x try) bool { return IsBelow(PathOf(x.name), path) })
 }
 
 // has reports whether one of the tries is there.
