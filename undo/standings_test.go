@@ -78,6 +78,7 @@ func TestUndoFollowsWhatAWordSpeaksFor(t *testing.T) {
 		undone []string
 		keys   []string // what a refusal with ErrNotCovered names
 		misuse string   // part of a refusal with ErrMisuse
+		untold bool     // the caller was told nothing of it, so its refund is not of it
 	}{
 		"no refund": {
 			set:    func(x *tree) { x.card.Records = append(x.card.Records, did("card", "charge", "done", 1)) },
@@ -195,6 +196,7 @@ func TestUndoFollowsWhatAWordSpeaksFor(t *testing.T) {
 			},
 		},
 		"an earlier attempt that may have charged": {
+			untold: true, // the child ended done, and its last attempt did not come to it
 			refund: "done",
 			set: func(x *tree) {
 				past(&x.pay, did("pay", "charge", "?", 1))
@@ -408,8 +410,8 @@ func TestUndoFollowsWhatAWordSpeaksFor(t *testing.T) {
 				if !errors.As(err, &nc) || !slices.Equal(nc.Keys, c.keys) {
 					t.Fatalf("got %v, want a refusal that names %v", err, c.keys)
 				}
-				if c.refund == "done" && !strings.Contains(err.Error(), "may have given it back") {
-					t.Errorf("who looks at the provider does not hear of the refund: %v", err)
+				if c.refund == "done" && c.untold == strings.Contains(err.Error(), "may have given it back") {
+					t.Errorf("the refund may be of it: %v; who looks at the provider reads: %v", !c.untold, err)
 				}
 			default:
 				var got []string
