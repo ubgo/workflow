@@ -838,7 +838,7 @@ func TestACallErrorOfAnAppIsNotTrusted(t *testing.T) {
 	}
 	const email = "customer-4411" // app text, as an email would be
 	spoof := func(in string) error {
-		return fmt.Errorf("charging: %w", &workflow.CallError{Message: in + "#0: declined"}) // the most an app can build: no key, no codes
+		return fmt.Errorf("charging: %w", &workflow.CallError{Msg: in + "#0: declined"}) // the most an app can build: no key, no codes
 	}
 	if got := codes.Code(spoof(email)); got != "" {
 		t.Fatalf("the live spoof reads code %q", got)

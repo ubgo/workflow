@@ -501,7 +501,7 @@ func (e ownWord) Unwrap() error   { return e.err }
 // error of the app that says it is not permanent. Only after that one a policy may try again.
 func TestANoDoesNotSpeakForTheErrorsBesideIt(t *testing.T) {
 	refused := Permanent(errors.New("declined"))
-	call := func(code string) error { return &CallError{Message: "x", code: code, call: "x#0"} }
+	call := func(code string) error { return &CallError{Msg: "x", code: code, call: "x#0"} }
 	run := func(code string) error { return &RunError{Err: endError(nil, StatusFailed, "x", code, nil, "")} }
 	partial, no, lost := call("partial"), call("permanent"), call("")
 	isNot := ownWord{false, errors.New("no reply")}

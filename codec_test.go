@@ -92,7 +92,7 @@ func TestARecordMatchesUnderACodecAddedLater(t *testing.T) {
 // TestDefinite: only a mark on the call's own failure is the provider's no.
 func TestDefinite(t *testing.T) {
 	no := Permanent(errors.New("declined"))
-	other := &RunError{Err: &CallError{Message: "no such address", code: "permanent"}} // as the library builds it
+	other := &RunError{Err: &CallError{Msg: "no such address", code: "permanent"}} // as the library builds it
 	if !IsPermanent(other) {
 		t.Fatal("the other run's failure is permanent")
 	}
@@ -114,7 +114,7 @@ func TestDefinite(t *testing.T) {
 		"another run's, wrapped":      {fmt.Errorf("receipt: %w", other), false},
 		"another run's, marked here":  {Permanent(other), true},
 		"another run's beside a no":   {errors.Join(other, no), true},
-		"a lost reply beside a no":    {errors.Join(&RunError{Err: &CallError{Message: "timeout"}}, no), false},
+		"a lost reply beside a no":    {errors.Join(&RunError{Err: &CallError{Msg: "timeout"}}, no), false},
 	} {
 		if got := isDefinite(c.err); got != c.want {
 			t.Errorf("%s: %v, want %v", name, got, c.want)

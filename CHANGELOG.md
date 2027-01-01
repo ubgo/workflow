@@ -52,6 +52,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Changed
 
+- `CallError.Message` is now `CallError.Msg`, the name that `journal.SavedError` has for the same text. What is saved does not change.
 - `RetryPolicy` refuses a `Jitter` above 1 or NaN with `ErrMisuse`. A 20 meant for 20% made about half of the delays 0.
 - `Event` keeps the attributes of a group without a key beside the others, as `log/slog` does. They went under the key "", where a second such group replaced the first. A float that is NaN or infinite is saved as its text, where it stopped the run.
 - The refusal of a reset that would go back over something given back names `undo.Run` too, where something still stands or may. It is the one way to finish a child of a `Spawn` that failed in the middle of giving back and whose siblings have ended.

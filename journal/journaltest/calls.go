@@ -90,7 +90,7 @@ func callWithoutPolicyFailsAtFirstTry(s *suite) {
 	fl := workflow.Define("once", func(ctx workflow.Ctx, in string) (string, error) {
 		_, err := do(ctx, "pay", s.plain("pay"), in)
 		var ce *workflow.CallError
-		if !errors.As(err, &ce) || ce.Call() != "pay#0" || ce.Attempts != 1 || ce.Message != "boom" {
+		if !errors.As(err, &ce) || ce.Call() != "pay#0" || ce.Attempts != 1 || ce.Msg != "boom" {
 			s.Errorf("the body got %#v", err)
 		}
 		return "", err

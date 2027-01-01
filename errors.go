@@ -434,7 +434,7 @@ func (t *ErrorCodes) savedAs(code string, typed []byte, target any) bool {
 // in this place did something, or may have. Of another call: an earlier try, or an attempt before a
 // reset, did the work, or may have.
 type CallError struct {
-	Message  string // the text of the last try's error, as it was saved
+	Msg      string // the text of the last try's error, as it was saved
 	Attempts int    // the tries the call made
 
 	// call and code are set only where the library builds the error, so an
@@ -453,7 +453,7 @@ func (e *CallError) Call() string { return e.call }
 func (e *CallError) Code() string { return e.code }
 
 // Error names the call and says what went wrong.
-func (e *CallError) Error() string { return e.call + ": " + e.Message }
+func (e *CallError) Error() string { return e.call + ": " + e.Msg }
 
 // SavedCode is the code the call's error was saved under.
 func (e *CallError) SavedCode() string { return e.code }
@@ -533,7 +533,7 @@ func callError(t *ErrorCodes, r journal.Record) *CallError {
 	if r.Err == nil {
 		return e
 	}
-	e.Message, e.code, e.typed = r.Err.Msg, r.Err.Code, r.Err.Type
+	e.Msg, e.code, e.typed = r.Err.Msg, r.Err.Code, r.Err.Type
 	c, partial := r.Err.End, r.IsPartial()
 	if partial {
 		e.code = journal.AsPartial(e.code)
