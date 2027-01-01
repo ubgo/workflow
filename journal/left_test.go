@@ -263,6 +263,10 @@ func TestAnEndThatDoesNotSayLeavesADoubt(t *testing.T) {
 		{[]ChildEnd{{Status: RunFailed, NothingLeft: true}, {Status: RunDone, Left: LeftStands}}, LeftPart},
 		{[]ChildEnd{{Status: RunFailed, NoEffect: true, NothingLeft: true}, {Status: RunDone, Left: LeftStands}}, LeftStands},
 		{[]ChildEnd{{Status: RunFailed, NothingLeft: true}}, ""},
+		{[]ChildEnd{{Status: RunDone, Left: LeftUnknown}}, LeftUnknown},
+		{[]ChildEnd{{Status: RunDone, Left: LeftUnknown}, {Status: RunDone, Left: LeftStands}}, LeftSome},
+		{[]ChildEnd{{Status: RunDone, Left: LeftUnknown}, {Status: RunDone, Left: LeftDoubt}}, LeftDoubt},
+		{[]ChildEnd{{Status: RunDone, Left: LeftSome}, {Status: RunDone, Left: LeftDoubt}}, LeftPart},
 	} {
 		if g := GroupOf(c.ends, false); g.Left != c.want || g.NothingLeft != (c.want == "") {
 			t.Errorf("%+v: left %q, nothing left %v, want %q", c.ends, g.Left, g.NothingLeft, c.want)
@@ -270,7 +274,8 @@ func TestAnEndThatDoesNotSayLeavesADoubt(t *testing.T) {
 	}
 	st := &RunState{}
 	st.Run, st.Status, st.Attempt, st.Instance, st.Generation = "r", RunFailed, 1, "i", 1
-	for left, want := range map[LeftState]string{"": " (it may have been given back)", LeftStands: "", LeftPart: " (a part of it may have been given back)"} {
+	for left, want := range map[LeftState]string{"": " (it may have been given back)", LeftStands: "", LeftPart: " (a part of it may have been given back)",
+		LeftSome: " (nobody knows whether all of it was done)", LeftUnknown: " (nobody knows whether all of it was done)"} {
 		st.Calls = map[string]*Stored{"pay#0": {Record: does("pay#0", "kid", kind(KindCall), func(r *Record) { r.Left = left })}}
 		if msg := refused(st).Msg; !strings.HasSuffix(msg, "; not given back: pay#0"+want) {
 			t.Errorf("the child told %q, and the error is %q, want it to end with %q", left, msg, want)

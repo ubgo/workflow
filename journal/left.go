@@ -280,7 +280,7 @@ func (v View) givenBackSince(stands []Stand, left []remains) (said string, outda
 type leftName struct {
 	text  string // as a person reads it, without the doubt
 	same  string // what makes it one with another: calls of a child have one name in each attempt
-	aside string // the words of its doubt (Doubt.aside)
+	aside string // what is not known of it: unknownBelow, and the words of its doubt (Doubt.aside)
 }
 
 // namesIn are the names of what x left: its own, or those that its child told of.
@@ -298,7 +298,7 @@ func (v View) namesIn(x remains) (out []leftName) {
 		out = append(out, n)
 	}
 	if len(x.below) == 0 {
-		add(func(older int) string { return x.name(generations, older) }, x.whole().aside())
+		add(func(older int) string { return x.name(generations, older) }, x.unknownBelow()+x.whole().aside())
 	}
 	for _, told := range x.below {
 		name, aside := cutAside(told)
@@ -362,6 +362,23 @@ func ofAttempt(name string, older int) string {
 	return fmt.Sprintf("%s of attempt %d", name, older)
 }
 
+// What stands behind the name of a thing of which nobody knows whether it was done, or of a call
+// when that is so of something below it.
+const (
+	nobodyKnows = " (nobody knows whether it was done)"
+	notAllKnown = " (nobody knows whether all of it was done)"
+)
+
+// unknownBelow is what stands behind the name of a call when its children told of something of
+// which nobody knows whether it was done: a person who gives all of it back may give back what
+// was never taken.
+func (x remains) unknownBelow() string {
+	if x.isParent() && !x.Record.wentOn && x.happened() && (x.told.left == LeftSome || x.told.left == LeftUnknown) {
+		return notAllKnown
+	}
+	return ""
+}
+
 // name is the thing for a person who reads that it was not given back, without its doubt. An
 // older attempt, 0 for none, is named: the call of that name in the newest one may have been
 // given back.
@@ -378,7 +395,7 @@ func (s Stand) name(generations, older int) string {
 	case s.Record.wentOn:
 		what += " (a run below it was started again alone since: undo.Plan says what stands)"
 	case !s.happened():
-		what += " (nobody knows whether it was done)"
+		what += nobodyKnows
 	}
 	return what
 }

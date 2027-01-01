@@ -44,7 +44,7 @@ func (v View) besideFailed(s Stretch, from int64, left func(call string) (bool, 
 		case some && sure[r.Key]:
 			stands = append(stands, r.Key+doubt[r.Key])
 		case some:
-			stands = append(stands, r.Key+" (nobody knows whether it was done)"+doubt[r.Key])
+			stands = append(stands, r.Key+nobodyKnows+doubt[r.Key])
 		case r.isFailedEffect():
 			waits = append(waits, r.Key)
 			continue

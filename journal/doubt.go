@@ -1,6 +1,6 @@
 package journal
 
-import "slices"
+import "strings"
 
 // Doubt is why something that stands, or may, is perhaps given back already. Who shows such a
 // thing to a person says it too, or that person gives it back once more by hand.
@@ -17,21 +17,20 @@ const (
 const doubtPart Doubt = "part"
 
 // whole is the doubt about a thing that is left, with all that the runs below it told. The name
-// of the thing has its words, and what the run tells at its end is made of it (stateOf), so the
-// two cannot differ. What nobody told is a doubt too: a child whose end was not heard, or that
-// went on since, may have given something back itself, and a person who gives back for a flat
-// word pays twice. The refund of a thing, when one is in doubt, may not speak for all of it: the
-// rest then stands.
+// of the thing has its words, and what the run tells at its end is made of it (leftState), so
+// the two cannot differ. What nobody told is a doubt too: a child whose end was not heard, or
+// that went on since, may have given something back itself, and a person who gives back for a
+// flat word pays twice. The refund of a thing, when one is in doubt, may not speak for all of
+// it: the rest then stands.
 func (x remains) whole() Doubt {
-	isParent := x.Record.Kind == KindCall || x.Record.Kind == KindSpawn
 	switch d := x.doubt(); {
-	case d == DoubtRefund && x.word.state == UndoneUnknown && x.rest == NoDoubt && x.told.restStands():
+	case d == DoubtRefund && x.word.state == UndoneUnknown && x.rest == NoDoubt && x.told.rest().hasStanding():
 		return doubtPart
 	case d != NoDoubt:
 		return d
 	case x.Pruned && (x.in.Pruned.GaveBack || x.in.Pruned.WentOn):
 		return DoubtRefund
-	case !isParent, x.told.left == LeftStands:
+	case !x.isParent(), x.told.left == LeftStands, x.told.left == LeftSome, x.told.left == LeftUnknown:
 		return NoDoubt
 	case x.told.left == LeftPart:
 		return doubtPart
@@ -39,28 +38,53 @@ func (x remains) whole() Doubt {
 	return DoubtRefund
 }
 
-// restStands reports whether something stands of what a refund of the call does not speak for,
-// as far as the children told: a thing that is named without a doubt. When each name has one and
-// there are more things than names, it may be one of those, if anything stands at all.
-func (t toldBelow) restStands() bool {
-	return slices.ContainsFunc(t.but, isFlat) || t.more > 0 && (t.left == LeftStands || t.left == LeftPart)
-}
+func (x remains) isParent() bool { return x.Record.Kind == KindCall || x.Record.Kind == KindSpawn }
 
-// isFlat reports whether a name has no aside: the thing stands, as far as anybody knows.
-func isFlat(name string) bool {
-	_, aside := cutAside(name)
-	return aside == ""
-}
-
-// leftState is the doubt as a run tells it at its end.
-func (d Doubt) leftState() LeftState {
-	switch d {
-	case NoDoubt:
-		return LeftStands
-	case doubtPart:
+// leftState is what the run tells of the thing: whether it may be back, and if not, whether it
+// was done at all. The name says both.
+func (x remains) leftState() LeftState {
+	switch d := x.whole(); {
+	case d == doubtPart:
 		return LeftPart
+	case d != NoDoubt:
+		return LeftDoubt
+	case x.isParent():
+		return x.told.left
+	case !x.Pruned && !x.happened():
+		return LeftUnknown
 	}
-	return LeftDoubt
+	return LeftStands
+}
+
+// hasStanding reports whether something of what was told stands for sure.
+func (s LeftState) hasStanding() bool { return s == LeftStands || s == LeftSome || s == LeftPart }
+
+// rest is what is known of the things that a refund of the call does not speak for, by their
+// names. When there are more things than names, one that stands may be among those, if the
+// children told of any.
+func (t toldBelow) rest() LeftState {
+	var fold leftFold
+	for _, name := range t.but {
+		fold.add(stateIn(name))
+	}
+	if t.more > 0 && !fold.stands && t.left.hasStanding() {
+		fold.stands = true
+	}
+	return fold.state()
+}
+
+// stateIn reads the words behind the name of a thing that a child told of.
+func stateIn(name string) LeftState {
+	bare, aside := cutAside(name)
+	switch {
+	case aside == doubtPart.aside():
+		return LeftPart
+	case aside != "":
+		return LeftDoubt
+	case strings.HasSuffix(bare, nobodyKnows), strings.HasSuffix(bare, notAllKnown):
+		return LeftUnknown
+	}
+	return LeftStands
 }
 
 // stateOf is what the run tells of left, those of its stands that are left.
@@ -70,15 +94,15 @@ func (v View) stateOf(stands []Stand, left []remains) LeftState {
 	for _, x := range left {
 		isLeft[x.at()] = true
 		if len(x.below) == 0 {
-			fold.add(x.whole().leftState())
+			fold.add(x.leftState())
 			continue
 		}
 		fold.back = true // but for the rest
-		if x.told.restStands() {
-			fold.add(x.rest.leftState())
+		if x.rest != NoDoubt {
+			fold.add(LeftDoubt)
 			continue
 		}
-		fold.add(LeftDoubt)
+		fold.add(x.told.rest())
 	}
 	for _, s := range stands {
 		fold.back = fold.back || !isLeft[s.at()] && !s.Reached && !givesBack[s.place(v.Run)]

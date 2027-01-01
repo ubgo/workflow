@@ -33,6 +33,15 @@ func TestARunTellsNoDoubtAsAThingThatStands(t *testing.T) {
 				}),
 				does("refund#0", "back", keyed, undoes("pay#0")),
 			}, want: LeftPart},
+		"nobody knows whether the charge was made, and no refund was": {
+			calls: []Record{does("charge#0", "i/charge", keyed, func(r *Record) { r.Status, r.Definite = StatusFailed, false })}, want: LeftUnknown},
+		"the run below told that nobody knows of its charge": {
+			calls: []Record{does("pay#0", "", kind(KindCall), func(r *Record) { r.Left = LeftUnknown })}, want: LeftUnknown},
+		"the call was given back, and nobody knows of the one thing that the refund does not speak for": {
+			calls: []Record{
+				does("pay#0", "", kind(KindCall), func(r *Record) { r.Untold, r.Left = []string{"a#0" + nobodyKnows}, LeftSome }),
+				does("refund#0", "back", keyed, undoes("pay#0")),
+			}, want: LeftUnknown},
 	} {
 		t.Run(name, func(t *testing.T) {
 			st := &RunState{}
@@ -62,7 +71,7 @@ func TestARunTellsNoDoubtAsAThingThatStands(t *testing.T) {
 			}
 
 			st.Status = RunFailed
-			if own := refused(st).Msg; strings.Contains(own, "may have been given back)") != (c.want != LeftStands) {
+			if own := refused(st).Msg; (strings.Contains(own, "may have been given back)") || strings.Contains(own, "nobody knows")) != (c.want != LeftStands) {
 				t.Errorf("the run itself ends with %q, and tells %q", own, c.want)
 			}
 

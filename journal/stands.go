@@ -425,11 +425,11 @@ func (v View) claimOnCalls(l ChildLink, calls []startingCall, above compensation
 }
 
 // claimUnder is the claim on what thing s of the run did, for who reads the run alone. That on
-// a Spawn is joined from those on its children, by the same rule as Standings has for each: it
-// is sure when each of them is. A child that a later call asked for the same is that one's;
+// a Call or a Spawn is joined from those on its children, by the same rule as Standings has for
+// each, over every call that asked for it: it is sure when each of them is. A child that a later call asked for the same is that one's;
 // isPartly reports whether there is one beside others.
 func (v View) claimUnder(s Stand, above compensationClaim) (claim compensationClaim, isPartly bool) {
-	if s.Record.Kind != KindSpawn || s.Reached {
+	if s.Record.Kind != KindCall && s.Record.Kind != KindSpawn || s.Reached {
 		return v.claimBelow(s.Record, *s.in, nil, "", above), false
 	}
 	some := false

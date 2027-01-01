@@ -55,22 +55,35 @@ type ChildEnd struct {
 type LeftState string
 
 const (
-	LeftStands LeftState = "stands" // all of it stands, as far as the run knows
-	LeftPart   LeftState = "part"   // something stands, and something else was given back or may have been
-	LeftDoubt  LeftState = "doubt"  // it may all have been given back
+	LeftStands  LeftState = "stands"  // all of it stands, as far as the run knows
+	LeftSome    LeftState = "some"    // something stands, and nobody knows of something else whether it was done
+	LeftUnknown LeftState = "unknown" // nobody knows of any of it whether it was done, and nothing was made to give it back
+	LeftPart    LeftState = "part"    // something stands, and something else was given back or may have been
+	LeftDoubt   LeftState = "doubt"   // it may all have been given back
 )
 
 // leftFold joins what is known of several things that were left into one LeftState.
 type leftFold struct {
-	stands bool // one stands
-	doubt  bool // one may have been given back
-	back   bool // one was, so it is not left
+	stands  bool // one stands
+	unknown bool // nobody knows of one whether it was done
+	doubt   bool // one may have been given back
+	back    bool // one was, so it is not left
 }
 
 // add takes the state of one thing that is left. What is not known is a doubt.
 func (f *leftFold) add(s LeftState) {
-	f.stands = f.stands || s == LeftStands || s == LeftPart
-	f.doubt = f.doubt || s != LeftStands
+	switch s {
+	case LeftStands:
+		f.stands = true
+	case LeftSome:
+		f.stands, f.unknown = true, true
+	case LeftUnknown:
+		f.unknown = true
+	case LeftPart:
+		f.stands, f.doubt = true, true
+	default:
+		f.doubt = true
+	}
 }
 
 // state is "" when nothing is left.
@@ -78,10 +91,14 @@ func (f leftFold) state() LeftState {
 	switch {
 	case f.stands && (f.doubt || f.back):
 		return LeftPart
-	case f.stands:
-		return LeftStands
 	case f.doubt:
 		return LeftDoubt
+	case f.stands && f.unknown:
+		return LeftSome
+	case f.stands:
+		return LeftStands
+	case f.unknown:
+		return LeftUnknown
 	}
 	return ""
 }

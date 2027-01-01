@@ -218,3 +218,103 @@ func TestSkipAnswersTheNameOfAnOlderAttemptWithItsOwn(t *testing.T) {
 		}
 	}
 }
+
+// Nobody knows whether a parcel's payment was made: no answer came, and nobody made a refund.
+// The parcel ends done, and the order fails. Its error may not say flatly that the parcel was
+// not given back: a person would give back what was perhaps never taken.
+func TestAnErrorSaysThatNobodyKnowsOfAChargeBelow(t *testing.T) {
+	for name, c := range map[string]struct {
+		paysToo bool // another payment of the parcel is made
+		isDeep  bool // one run more lies between
+		want    string
+	}{
+		"the one payment":      {want: "parcel#0"},
+		"beside one that is":   {paysToo: true, want: "parcel#0"},
+		"two levels above":     {isDeep: true, want: "van#0"},
+		"both, and two levels": {paysToo: true, isDeep: true, want: "van#0"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, store := context.Background(), newStore()
+			lost := act{name: "lost", keyed: true, fail: func(string) error { return errors.New("no reply") }}
+			parcel := workflow.Define("parcel", func(ctx workflow.Ctx, in string) (string, error) {
+				_, _ = workflow.Do(ctx, "lost", sendsKey{lost}, in)
+				if c.paysToo {
+					return workflow.Do(ctx, "pay", sendsKey{act{name: "pay", keyed: true}}, in)
+				}
+				return "sent", nil
+			})
+			van := workflow.Define("van", func(ctx workflow.Ctx, in string) (string, error) { return workflow.Call(ctx, "parcel", parcel, in) })
+			order := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+				id, flow := "parcel", parcel
+				if c.isDeep {
+					id, flow = "van", van
+				}
+				if _, err := workflow.Call(ctx, id, flow, in); err != nil {
+					return "", err
+				}
+				return "", workflow.Permanent(errors.New("no courier"))
+			})
+			_, failed := workflow.RunInline(ctx, order, "o1", workflow.Store(store), workflow.RunIDOf("o"))
+			if want := "no courier; not given back: " + c.want + " (nobody knows whether all of it was done)"; failed == nil || failed.Error() != want {
+				t.Errorf("the error is %q, want %q", failed, want)
+			}
+		})
+	}
+}
+
+// The card of a parcel was refused, and ended done with nothing made. The parcel gave it back
+// all the same, and that was refused. After a reset the card paid, and the order gave the
+// parcel back. Standings does not take that for sure, since the parcel had tried to give the
+// card back itself: so the order may not say flatly that the parcel was given back.
+func TestGivenBackSinceAsksOverEveryAttempt(t *testing.T) {
+	ctx, store, attempt := context.Background(), newStore(), 1
+	refused := func(string) error { return workflow.Permanent(errors.New("no")) }
+	refund := func(ctx workflow.Ctx, id string, fail func(string) error, in string) {
+		call, _ := workflow.LastCall(ctx)
+		_, _ = workflow.Do(workflow.Compensating(ctx, call), id, sendsKey{act{name: "refund", keyed: true, fail: fail}}, in)
+	}
+	card := workflow.Define("card", func(ctx workflow.Ctx, in string) (string, error) {
+		if attempt == 1 {
+			_, _ = workflow.Do(ctx, "card-a", sendsKey{act{name: "pay", keyed: true, fail: refused}}, in)
+			return "done", nil
+		}
+		if _, err := workflow.Do(ctx, "card-b", sendsKey{act{name: "pay", keyed: true}}, in); err != nil {
+			return "", err
+		}
+		return "", workflow.Permanent(errors.New("given up"))
+	})
+	parcel := workflow.Define("parcel", func(ctx workflow.Ctx, in string) (string, error) {
+		_, err := workflow.Call(ctx, "card", card, in)
+		if attempt == 1 {
+			refund(ctx, "card-back", refused, in)
+			return "", workflow.Permanent(errors.New("no van"))
+		}
+		return "", err
+	})
+	order := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+		_, err := workflow.Call(ctx, "parcel", parcel, in)
+		if attempt == 2 {
+			refund(ctx, "all-back", nil, in)
+		}
+		return "", err
+	})
+	opts := []workflow.InlineOption{workflow.Store(store), workflow.RunIDOf("o")}
+	if _, err := workflow.RunInline(ctx, order, "o1", opts...); err == nil {
+		t.Fatal("setting: the order did not fail")
+	}
+	attempt = 2
+	_, failed := workflow.RunInline(ctx, order, "o1", append(opts, workflow.ResetFrom("parcel#0"))...)
+	var word journal.Undone
+	if err := journal.Standings(func(id journal.RunID) (journal.View, error) { return store.View(ctx, id) }, "o", func(s journal.Standing) error {
+		if s.Record.Key == "card-b#0" {
+			word = s.Word
+		}
+		return nil
+	}); err != nil || word != journal.UndoneUnknown {
+		t.Fatalf("setting: Standings says %q of the payment, want unknown: %v", word, err)
+	}
+	const want = "; given back since: parcel#0 (but not all of it); not given back: parcel#0/card#0" + maybeBack
+	if failed == nil || !strings.HasSuffix(failed.Error(), want) {
+		t.Errorf("the error is %v, want it to end with %q", failed, want)
+	}
+}
