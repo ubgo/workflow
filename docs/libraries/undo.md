@@ -247,7 +247,7 @@ The run's own error may name fewer attempts than `undo` does: it leaves out one 
 
 A call in a child has a longer name, such as `pay#0/charge#0`: the parent's call first. A child of a `Spawn` has its item in between, and a run that used `ContinueAsNew` has the generation in front: `g3/month#0/<hash>#0/charge#0`. Take names from the refusal, not from memory. A reset can change them.
 
-**A child of a `Spawn` that fails while it gives back** has no reset left once the parent knows that all children ended: neither the child nor the parent can start again, since something was given back already. So give these calls a `Retry` with a long `Until`. If the child failed all the same, call `undo.Run` on the parent or on that child, when all of them have stopped: it gives back what is left, and only that.
+**A child of a `Spawn` that fails while it gives back** may have no reset left. Once the parent knows that all children ended, neither the child nor the parent can start it again if it gave something back already, or may have. So give these calls a `Retry` with a long `Until`. If the child failed all the same, call `undo.Run` when all of them have stopped: on that child for its work alone, or on the parent, which also gives back what the parent did. It passes over what was given back. While nobody knows whether the failed one worked, `Run` undoes nothing and names it: ask the provider, give it back by hand if it still stands, and then `Skip` it.
 
 ## Many runs
 

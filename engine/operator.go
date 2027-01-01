@@ -104,8 +104,8 @@ func (e *Engine) Resume(ctx context.Context, ref workflow.RunRef) error {
 // earliest that has a failed child. ExampleEngine_Reset_failedChild shows it.
 //
 // A failed child that gave something back, or may have, cannot start again: the reset is
-// refused with a [journal.ForwardError]. To give back the rest, call undo.Run on the parent
-// or on that child (ExampleRun_childHalfGivenBack of package undo).
+// refused with a [journal.ForwardError]. To give back the rest, call undo.Run, as
+// [workflow.Compensating] says.
 //
 // A reset stays inside the current generation. What those before a ContinueAsNew did
 // is not done again, also not from FromStart.
