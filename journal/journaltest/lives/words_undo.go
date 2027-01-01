@@ -33,7 +33,7 @@ func (m *wordLife) runUndo(opts ...undo.Option) (undo.Result, error) {
 			}
 		}
 	}
-	res, err := undo.Run(bg, st, m.id, m.actions(), opts...)
+	res, err := undo.Run(bg, m.coded(st), m.id, m.actions(), opts...)
 	m.beside = nil
 	if errors.Is(err, errDied) {
 		m.count["a process died in an undo"]++

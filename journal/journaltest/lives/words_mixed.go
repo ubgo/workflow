@@ -2,6 +2,7 @@ package lives
 
 import (
 	"math/rand"
+	"slices"
 
 	"github.com/ubgo/workflow/journal"
 )
@@ -41,6 +42,33 @@ func (m *wordLife) mix(seed int64) {
 	if x.r.Intn(2) == 0 {
 		m.takeKeys(m.top, x.r)
 	}
+	m.top.oneGivesBack(false)
+}
+
+// oneGivesBack takes the later refund from a child that waits below a call that is given back itself.
+// The order would give the same money back with both, and that is no fault of the library.
+func (b *wordBody) oneGivesBack(isBack bool) {
+	for ; b != nil; b = b.next {
+		for i := range b.steps {
+			s := &b.steps[i]
+			if s.what == stepParked && isBack {
+				s.back = false
+			}
+			if s.kid != nil {
+				s.kid.oneGivesBack(isBack || s.back)
+			}
+		}
+	}
+}
+
+// spawns reports whether the body, or one below it, starts children whose work its result does not name.
+func (b *wordBody) spawns() bool {
+	for ; b != nil; b = b.next {
+		if slices.ContainsFunc(b.steps, func(s wordStep) bool { return s.what == stepSpawn || s.kid.spawns() }) {
+			return true
+		}
+	}
+	return false
 }
 
 // keeps adds to a reset what an operator may ask for besides.

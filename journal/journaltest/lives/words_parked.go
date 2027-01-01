@@ -138,7 +138,12 @@ func (m *wordLife) goOn(v journal.View) {
 	if err != nil {
 		m.Fatal(err, m.log)
 	}
-	_, err = workflow.RunInline(bg, m.waiting[v.Run], "", workflow.Store(m.st), workflow.Clock(m.host()), workflow.RunIDOf(v.Run))
+	for {
+		_, err = workflow.RunInline(bg, m.waiting[v.Run], "", workflow.Store(m.coded(m.st)), workflow.Clock(m.host()), workflow.RunIDOf(v.Run))
+		if !m.codecs.comesBack(err) { // else the next host has all keys
+			break
+		}
+	}
 	m.say("child %s ends: %v", v.Flow, err)
 }
 

@@ -382,6 +382,7 @@ func (m *wordLife) step(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 			if id, err := m.ask(c); err != nil {
 				return id, err
 			}
+			m.answered.told = false // the yes of the bank is lost in the no of the receipt
 		}
 		return passOn(ctx)
 	}
@@ -451,7 +452,10 @@ func (m *wordLife) step(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 		return ids, err
 	}
 	of := func() []*charge { return m.told(ids) }
-	if err != nil { // it asks the bank for what the call did, and of a child for all that its error may name
+	if s.kid.spawns() { // it asks the bank: the result names nothing of the items
+		of = func() []*charge { return m.standing(path) }
+	}
+	if err != nil && !s.kid.spawns() { // it asks the bank for what the call did, and of a child for all that its error may name
 		of = func() []*charge {
 			if strings.Contains(err.Error(), "an earlier attempt") { // it is told of what stands from before
 				return slices.DeleteFunc(m.standing(path), func(c *charge) bool { return c.replaced && c.key != "" })

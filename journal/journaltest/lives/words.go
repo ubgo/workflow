@@ -846,6 +846,7 @@ func (m *wordLife) reset() {
 			case was.desk != c.desk || was.gen != c.gen || was.back > 0 || was.replaced:
 			case was.key != "" && c.key != "":
 				m.lie("a "+c.what+" is charged twice after a reset", "%s: first under %s, then under %s", c.path, was.key, c.key)
+			case was.key != "" && c.key == "" && strings.Contains(c.path, "/"): // a release took the key away, which no plan can know of a call below a child
 			case !strings.Contains(says, call+"#0"):
 				m.lie("the plan does not say that a "+c.what+" is made a second time", "%s; it says %s", c.path, says)
 			case m.lateCall != nil && !m.lateCall.saysAgain(plan, call):
