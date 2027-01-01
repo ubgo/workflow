@@ -7,6 +7,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/internal/shares"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/journal/journaltest/lives"
 	"github.com/ubgo/workflow/memory"
@@ -18,17 +19,26 @@ func TestEveryWordOfRandomOrdersIsTrue(t *testing.T) { holdWords(t, 2000, false)
 // So it is when the process that runs an order dies now and then.
 func TestEveryWordIsTrueAfterAProcessDied(t *testing.T) { holdWords(t, 1000, true) }
 
-// holdWords plays n lives of each group. Every group must have come to each of its stories, also
-// when the full number is played apart (task test:lives) and this is the run with the race
-// detector, which plays half of them.
+// holdWords plays n lives of each group of its share (WF_PART), which must have come to each of
+// its stories. Where the full number is played apart (task test:words) this is the run with the
+// race detector, which plays a few of each.
 func holdWords(t *testing.T, n int64, deaths bool) {
 	if os.Getenv("WF_LIVES") == "apart" {
-		n /= 2
+		n = wordsWithRace
 	}
-	for _, g := range lives.WordGroups {
+	share := shareOf(t)
+	mine := 0
+	for i, g := range lives.WordGroups {
+		if deaths {
+			i += len(lives.WordGroups)
+		}
+		if !share.Has(i) {
+			continue
+		}
+		mine++
 		t.Run(g.Name, func(t *testing.T) {
 			t.Parallel()
-			liveMany(t, n, min(n, 1000), g.Needs(deaths), func(t testing.TB, _ journal.InlineStore, run workflow.RunID, seed int64) lives.Life {
+			liveMany(t, n, 1000, g.Needs(deaths), func(t testing.TB, _ journal.InlineStore, run workflow.RunID, seed int64) lives.Life {
 				clk := &lives.Clock{}
 				db := memory.New(memory.WithClock(clk))
 				st := lives.WordStore{InlineStore: db.Inline(), Clock: clk, Prune: func(before time.Time) error {
@@ -47,6 +57,22 @@ func holdWords(t *testing.T, n int64, deaths bool) {
 			})
 		})
 	}
+	if mine == 0 {
+		t.Fatal("the share has no group")
+	}
+	t.Logf("%d of the %d groups are of this share", mine, len(lives.WordGroups))
+}
+
+// wordsWithRace is how many lives of a group the run with the race detector plays.
+const wordsWithRace = 200
+
+func shareOf(t *testing.T) shares.Share {
+	t.Helper()
+	share, err := shares.Env()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return share
 }
 
 // Every wait of a run hears what it must, over resets that drop its signals or not, and gets
@@ -79,6 +105,13 @@ func TestBranchesAtOneTimeAreToldApartAfterAProcessDied(t *testing.T) { holdBran
 // steps, so that half has some of each.
 func holdBranches(t *testing.T, deaths bool) {
 	t.Parallel()
+	table := 0
+	if deaths {
+		table = 1
+	}
+	if share := shareOf(t); !share.Has(table) {
+		t.Skip("another share plays this table")
+	}
 	n := int64(3888)
 	if os.Getenv("WF_LIVES") == "apart" {
 		n /= 2
