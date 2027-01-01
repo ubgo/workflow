@@ -225,7 +225,7 @@ friday
   refund: key refund~h1079#0, done: refund-1
   => courier#0: no driver today
 monday, reset from the courier
-  => workflow: misuse: a run only goes forward once something of it was given back: refund#0 gave back charge#0, and this reset would give it back a second time or forget that it was. What the run did: charge#0 given back by refund#0, courier#0 may stand. Ways on: start a new run, with a new RunIDOf; a new run sends again what still stands, or may: courier#0
+  => workflow: misuse: a run only goes forward once something of it was given back: refund#0 gave back charge#0, and this reset would give it back a second time or forget that it was. What the run did: charge#0 given back by refund#0, courier#0 may stand. Ways on: start a new run, with a new RunIDOf; a new run sends again what still stands, or may: courier#0. To give that back instead, call undo.Run on this one: it passes over what was given back, and asks about what nobody knows
 a new run
   charge: key charge~h1079#0, done: charge-2
   courier: key courier~h1079#0, done: courier-1
@@ -257,7 +257,7 @@ friday
   refund: key refund~h1079#0, NO: the connection broke
   => courier#0: no driver today, and refund#0: the connection broke
 monday, reset from the courier
-  => workflow: misuse: a run only goes forward once something of it was given back: refund#0 may have given back charge#0, and this reset would forget that. What the run did: charge#0 may have been given back by refund#0, courier#0 may stand. Ways on: reset from refund#0, which sends it again under its own key; or start a new run, with a new RunIDOf, but first ask the provider what became of charge#0; a new run sends again what still stands, or may: charge#0, courier#0
+  => workflow: misuse: a run only goes forward once something of it was given back: refund#0 may have given back charge#0, and this reset would forget that. What the run did: charge#0 may have been given back by refund#0, courier#0 may stand. Ways on: reset from refund#0, which sends it again under its own key; or start a new run, with a new RunIDOf, but first ask the provider what became of charge#0; a new run sends again what still stands, or may: charge#0, courier#0. To give that back instead, call undo.Run on this one: it passes over what was given back, and asks about what nobody knows
 ```
 
 The refund *may* have been done, so the rule holds. But one more reset is allowed, as long as no later undo is done: **from the refund itself**. It goes out again under its own key, so a provider that did it the first time only repeats its answer:

@@ -41,6 +41,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Changed
 
+- The refusal of a reset that would go back over something given back names `undo.Run` too, where something still stands or may. It is the one way to finish a child of a `Spawn` that failed in the middle of giving back and whose siblings have ended.
 - `admin`: `POST /runs/{id}/reset` needs `seen`, the `mark` of its preview, and answers 400 without one. The page sends it. `cli`: `reset` needs `--seen`, which `reset --preview` prints. The flags `--attempt` and `--generation` are gone, since they looked at the run alone: a script takes `mark` from `reset --preview --json` and passes it as `--seen`.
 - `engine`: a child of `Call` or `Spawn` has the priority of its parent. It had 0, so the children of an urgent run waited behind all others.
 - `engine`: a schedule that is paused, deleted or changed while a worker fires a round of schedules starts nothing more in that round. The worker had read it before, so one more run came after the pause, and with `FireAll` and many late ticks up to 32. Only a tick whose start is under way at that moment may still make its run. A backend of your own needs the new method `AsSeen` of `backend.Scheduler`.

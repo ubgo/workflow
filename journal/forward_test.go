@@ -279,7 +279,7 @@ func TestForwardEffects(t *testing.T) {
 	if !errors.As(err, &f) || fmt.Sprint(f.Effects) != list {
 		t.Fatalf("%v\nwant %s", err, list)
 	}
-	if w := strings.Join(textsOf(f.Ways), "; "); !strings.Contains(w, "but first let end what still runs, or cancel it if you cannot wait: pay#0 (run kid)") || !strings.Contains(w, "sends again what still stands, or may: b#0 (attempt 3), b#0 (attempt 2), pay#0/x#0") {
+	if w := strings.Join(textsOf(f.Ways), "; "); !strings.Contains(w, "but first let end what still runs, or cancel it if you cannot wait: pay#0 (run kid)") || !strings.Contains(w, "sends again what still stands, or may: b#0 (attempt 3), b#0 (attempt 2), pay#0/x#0. To give that back instead, call undo.Run on this one") {
 		t.Error(w)
 	}
 	v.Key = "o1"

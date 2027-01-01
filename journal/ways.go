@@ -339,7 +339,9 @@ func tookEnd(parent, child RunID, call string) error {
 	return fmt.Errorf("%w: run %s took the end of child %s at %s: reset the parent from %s instead", ErrMisuse, parent, child, call, call)
 }
 
-// newRunAdvice is the way on that is always there, and its price.
+// newRunAdvice is the way on that is always there, and its price. What still stands can also
+// be given back: that is how a run that stopped in the middle of giving back is finished when
+// no reset can do it, as with a child of a Spawn whose siblings have ended.
 func (c forwardCheck) newRunAdvice(f family) Way {
 	w, top := Way{NewRun: true}, f.top
 	var stands, runs, gives, half, unsure []effectName
@@ -405,6 +407,9 @@ func (c forwardCheck) newRunAdvice(f family) Way {
 	}
 	if len(stands) > 0 {
 		s += "; a new run sends again what still stands, or may: " + list(stands)
+		if top.UndoOf == "" && !top.Dry {
+			s += ". To give that back instead, call undo.Run on " + one + ": it passes over what was given back, and asks about what nobody knows"
+		}
 	}
 	w.Text = s
 	return w
