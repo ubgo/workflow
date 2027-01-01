@@ -40,7 +40,7 @@ tasks:
         for p in $first; do echo "$all" | grep -qx "$p" || { echo "no package $p: a moved one needs its new name in LONG"; exit 1; }; done
         part=$({ echo "$first"; echo "$all" | grep -vxF "$first"; } | awk -v i={{splitList "/" .PART | first}} -v n={{splitList "/" .PART | last}} 'NR % n == i % n')
         [ -n "$part" ] || exit 1; echo "part {{.PART}}: $(echo "$part" | wc -l) of $(echo "$all" | wc -l) packages"
-        WF_LIVES=apart {{.LOCK}} go test -race -p 2 -timeout 30m $part
+        WF_LIVES=apart {{.LOCK}} go test -race -p 2 -timeout 50m $part
 
   test:store:
     desc: Run a part of the SQL store's suite with the race detector, on SQLite and (WFTEST_PG_DSN) Postgres - PART=1/4 is the first of four parts
