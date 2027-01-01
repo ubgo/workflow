@@ -156,6 +156,9 @@ func TestACompensatedChildThatContinued(t *testing.T) {
 		if !errors.As(re, &no) {
 			t.Fatalf("continued=%v: a reset over a refund: %v", cont, re)
 		}
+		if len(no.Effects) == 0 {
+			t.Errorf("continued=%v: the refusal does not list what was given back", cont)
+		}
 		for _, e := range no.Effects {
 			if e.State != journal.EffectGivenBack {
 				t.Errorf("continued=%v: the child was fully compensated by its parent, and the list says %v", cont, e)
@@ -223,10 +226,15 @@ func TestAnUnknownTryThenANo(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, e1 := h.Result(r.ctx)
-			snap, _ := r.be.Snapshot(r.ctx, r.runsOf("ru-order")[0].ID)
+			snap, err := r.be.Snapshot(r.ctx, h.Ref().ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			refunds := 0
 			for _, rc := range snap.Records {
 				t.Logf("record %s status=%v definite=%v compensates=%q", rc.Key, rc.Status, rc.Definite, rc.Compensates)
 				if strings.HasPrefix(rc.Key, "refund") {
+					refunds++
 					definite.Store(rc.Declined())
 				}
 			}
@@ -239,6 +247,12 @@ func TestAnUnknownTryThenANo(t *testing.T) {
 			t.Logf("%s: %v; reset %v; %v; definite=%v tries=%d acted=%d shipped=%d charges=%v", way, e1, re, e2, definite.Load(), lo.n.Load(), lo.acted.Load(), shipped.Load(), card.charges)
 			if lo.n.Load() < 2 {
 				t.Fatal("no second try: the story did not happen")
+			}
+			if refunds != 1 {
+				t.Errorf("the order has %d records of its refund, want 1", refunds)
+			}
+			if re != nil && !errors.As(re, new(*journal.ForwardError)) {
+				t.Errorf("the reset is refused for another reason: %v", re)
 			}
 			if definite.Load() {
 				t.Errorf("a refund that may have happened is told as a definite no")
@@ -356,8 +370,9 @@ func TestThePlanTellsWhatNextKeyRepeats(t *testing.T) {
 			_, _ = h.Result(r.ctx)
 			p, err := r.eng.PlanReset(r.ctx, h.Ref(), journal.ResetRequest{From: "pay#0", NextKey: []string{"pay#0"}})
 			t.Logf("notes %v err %v", p.Notes, err)
-			if len(p.Notes) == 0 || !strings.Contains(strings.Join(p.Notes, " "), "pay") {
-				t.Errorf("the plan does not say that the charge in pay stands and is made again")
+			what := map[string]string{"do": "charge#0", "job": "what its body did"}[way]
+			if says := what + " of it is done, and is made again under a new key"; err != nil || !strings.Contains(strings.Join(p.Notes, "\n"), says) {
+				t.Errorf("the plan says %q, %v; want %q", p.Notes, err, says)
 			}
 		})
 	}
@@ -403,8 +418,8 @@ func TestThePlanTellsOfUnknownAndEarlierCharges(t *testing.T) {
 			}
 			p, err := r.eng.PlanReset(r.ctx, h.Ref(), journal.ResetRequest{From: "pay#0", NextKey: []string{"pay#0"}})
 			t.Logf("notes %v err %v", p.Notes, err)
-			if len(p.Notes) == 0 {
-				t.Errorf("the plan of NextKey(pay#0) says nothing of the charge that stands or may")
+			if notes := strings.Join(p.Notes, "\n"); err != nil || !strings.Contains(notes, "charge#0") || !strings.Contains(notes, "under a new key") {
+				t.Errorf("the plan of NextKey(pay#0) says %q, %v; want what becomes of the charge that stands or may", notes, err)
 			}
 		})
 	}

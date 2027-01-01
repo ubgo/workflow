@@ -193,7 +193,9 @@ func TestStoppingChildIsAskedToStop(t *testing.T) {
 				t.Fatal(err)
 			}
 			r.eventually("p parks", func() bool { return r.runsOf("rr-p")[0].Status == journal.RunWaiting })
-			t.Logf("child asked to cancel: %v", r.runsOf("rr-c")[0].CancelAsked)
+			if !r.runsOf("rr-c")[0].CancelAsked {
+				t.Error("p waits for the child of before, and nobody asked that one to stop")
+			}
 			close(release)
 			ctx, cancel := context.WithTimeout(r.ctx, 3*time.Second)
 			defer cancel()

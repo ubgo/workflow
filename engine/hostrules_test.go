@@ -163,8 +163,8 @@ func TestDerivedStartAgainUnderSkipWhenFull(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.Result(r.ctx); err != nil {
-		t.Errorf("the second try did not find the run the first made: %v (%d kids)", err, len(r.runsOf("rv-dk")))
+	if id, err := h.Result(r.ctx); err != nil || id != string(r.only("rv-dk").ID) {
+		t.Errorf("the second try found %q, %v; want the run that the first made", id, err)
 	}
 }
 
@@ -239,7 +239,13 @@ func TestStopDuringAdmissionIsDueNow(t *testing.T) {
 	c, cancel := context.WithCancel(r.ctx)
 	cancel()
 	_ = w.Drain(c)
-	row, _ := r.eng.Get(r.ctx, h.Ref())
+	var row backend.RunRow
+	r.eventually("the run to be given back", func() bool {
+		if row, err = r.eng.Get(r.ctx, h.Ref()); err != nil {
+			t.Fatal(err)
+		}
+		return row.Status == journal.RunQueued
+	})
 	if d := row.DueAt.Sub(r.fk.Now()); d > 0 {
 		t.Errorf("a run given back by a shutdown is due in %s, want now", d)
 	}
@@ -259,6 +265,13 @@ func TestTwoWorkersOfOneEngineAreTwoNodes(t *testing.T) {
 	fv, err := versions.Read(r.ctx, r.eng.Backend(), "rv-v")
 	if err != nil {
 		t.Fatal(err)
+	}
+	var nodes []string
+	for _, n := range fv.Nodes {
+		nodes = append(nodes, n.Node)
+	}
+	if len(nodes) != 2 || nodes[0] == nodes[1] {
+		t.Errorf("the nodes %q serve the flow, want the two workers", nodes)
 	}
 	if len(fv.Log) > 3 {
 		t.Errorf("the current version flapped %d times in %d looks", len(fv.Log), rounds)

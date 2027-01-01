@@ -173,7 +173,7 @@ func TestAScheduleThatFailsTakesItsTurnBehindTheOthers(t *testing.T) {
 // does Start.
 func TestATickUnderWayIsWaitedFor(t *testing.T) {
 	const moment = 50 * time.Millisecond
-	held := func(t *testing.T, opts ...engine.Option) (r *rig, w *engine.Worker, began chan struct{}, release func(), done <-chan error, stop func()) {
+	held := func(t *testing.T, others ...string) (r *rig, w *engine.Worker, began chan struct{}, release func(), done <-chan error, stop func()) {
 		began, free := make(chan struct{}), make(chan struct{})
 		release = sync.OnceFunc(func() { close(free) })
 		var once sync.Once
@@ -187,6 +187,11 @@ func TestATickUnderWayIsWaitedFor(t *testing.T) {
 		w = r.eng.Worker()
 		if err := errors.Join(w.Register(fl), w.Schedule(workflow.Schedule(fl, "beat", everyMinute, in{ID: "x"}))); err != nil {
 			t.Fatal(err)
+		}
+		for _, name := range others { // due at the same minute
+			if err := w.Schedule(workflow.Schedule(fl, name, everyMinute, in{ID: name})); err != nil {
+				t.Fatal(err)
+			}
 		}
 		ctx, cancel := context.WithCancel(r.ctx)
 		done = begin(ctx, w)
@@ -214,7 +219,7 @@ func TestATickUnderWayIsWaitedFor(t *testing.T) {
 		_ = stopped(t, done)
 	})
 	t.Run("Drain", func(t *testing.T) {
-		r, w, _, release, done, _ := held(t)
+		r, w, _, release, done, _ := held(t, "another")
 		drained := make(chan error, 1)
 		go func() { drained <- w.Drain(r.ctx) }()
 		stays(t, drained, moment, "Drain")
@@ -223,7 +228,7 @@ func TestATickUnderWayIsWaitedFor(t *testing.T) {
 			t.Error(err)
 		}
 		if n := len(r.runsOf("uw-tick")); n != 1 {
-			t.Errorf("%d runs", n)
+			t.Errorf("%d runs, want that of the tick under way: a worker that drains begins no other", n)
 		}
 		if err := stopped(t, done); err != nil {
 			t.Error(err)
@@ -266,9 +271,10 @@ func TestACodecThatHangsInAPassLetsTheRunGo(t *testing.T) {
 			ready := atomic.Bool{} // the start of the run itself is sealed under the ctx of the test
 			c := hangingCodec{codec.JSON(), s, func(i journal.CodecInfo) bool { return ready.Load() && s.asked.Load() == 0 && hangs(i) }}
 			r := newRig(t, engine.Lease(hangLease), engine.GiveBackDelay(20*time.Millisecond), engine.Codec(c))
+			var worked atomic.Int32
 			kid := tickFlow("ch-kid")
 			fl := workflow.Define("ch-job", func(ctx workflow.Ctx, v in) (out, error) {
-				if _, err := workflow.Run(ctx, "work", func(context.Context) (out, error) { return out{N: 1}, nil }, twice); err != nil {
+				if _, err := workflow.Run(ctx, "work", func(context.Context) (out, error) { worked.Add(1); return out{N: 1}, nil }, twice); err != nil {
 					return out{}, err
 				}
 				if v.ID == "first" {
@@ -285,6 +291,13 @@ func TestACodecThatHangsInAPassLetsTheRunGo(t *testing.T) {
 			r.eventually("the run to be done", func() bool { return r.status(h.Ref()) == journal.RunDone })
 			if s.asked.Load() != 1 {
 				t.Errorf("the codec hung %d times", s.asked.Load())
+			}
+			want := int32(2) // once in each generation
+			if name == "the result of a call" {
+				want++ // that try has no result
+			}
+			if n := worked.Load(); n != want {
+				t.Errorf("the call ran %d times, want %d: what is saved is not done again", n, want)
 			}
 		})
 	}
@@ -317,8 +330,8 @@ func TestDrainEndsWhileTheCodecHangs(t *testing.T) {
 	}
 }
 
-// And so can one whose ticks all hang: it waits for the one under way, and begins no
-// other, though its loop goes on to look for work.
+// And so can one whose ticks all hang: it waits for the one under way, though its loop goes
+// on to look for work.
 func TestDrainEndsWhileTheTicksHang(t *testing.T) {
 	s := &silent{}
 	r := newRig(t, engine.Lease(hangLease), asksFor("dt-tick", s, always))

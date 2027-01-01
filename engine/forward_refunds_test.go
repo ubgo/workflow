@@ -71,7 +71,9 @@ func TestForwardRefundBelowAnOrderWhoseTripWasCancelled(t *testing.T) {
 		up.Store(true)
 		if err := r.eng.Reset(r.ctx, kid, journal.ResetRequest{From: "back#0"}); err != nil {
 			t.Errorf("hotel given back %v: the refund cannot be finished: %v", h, err)
+			continue
 		}
+		r.eventually("the part of the refund to be done", func() bool { return r.status(kid) == workflow.StatusDone })
 	}
 }
 
@@ -206,6 +208,9 @@ func TestForwardParcelResetAloneAfterTheRefund(t *testing.T) {
 	t.Log("the order:", err, b.text())
 	up.Store(true)
 	if err := r.eng.Reset(r.ctx, kid, journal.ResetRequest{From: "label#0"}); err != nil {
+		if !errors.As(err, new(*journal.ForwardError)) {
+			t.Errorf("the reset is refused for another reason: %v", err)
+		}
 		return // the card was given back after the parcels were made
 	}
 	r.eventually("the parcel ends", func() bool { return r.status(kid) == workflow.StatusDone })
@@ -239,6 +244,9 @@ func TestForwardWayOnOfAChildWhoseEndWasTaken(t *testing.T) {
 	var no *journal.ForwardError
 	if !errors.As(err, &no) {
 		t.Fatal(err)
+	}
+	if len(no.Ways) == 0 {
+		t.Errorf("the refusal names no way on: %v", no)
 	}
 	for _, w := range no.Ways {
 		if w.Reset != nil {

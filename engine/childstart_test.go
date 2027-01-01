@@ -154,7 +154,7 @@ func TestResetWhileTheChildRuns(t *testing.T) {
 		for way, start := range startWays {
 			t.Run(map[bool]string{true: "honours its ctx/", false: "ignores its ctx/"}[honours]+way, func(t *testing.T) {
 				t.Parallel()
-				r := newRig(t, engine.Lease(300*time.Millisecond))
+				r := newRig(t, engine.Lease(2*time.Second)) // the ask to stop comes with a renewal
 				entered, release := make(chan struct{}, 9), make(chan struct{})
 				var tries atomic.Int32
 				kid := workflow.Define("cs-slow", func(ctx workflow.Ctx, v in) (out, error) {

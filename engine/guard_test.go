@@ -239,6 +239,7 @@ func childMisbehaves(t *testing.T, method string, how misbehaviour) {
 	var effects atomic.Int32
 	name := "gc-" + method + "-" + how.String()
 	child := plain(name+"-child", &effects)
+	goOn := workflow.NewSignal[string]("go on")
 	slow := workflow.Define(name+"-slow", func(ctx workflow.Ctx, v in) (out, error) {
 		return out{}, workflow.Sleep(ctx, "long", time.Hour)
 	})
@@ -256,14 +257,24 @@ func childMisbehaves(t *testing.T, method string, how misbehaviour) {
 			if err == nil {
 				return out{}, errors.New("the slow child did not time out")
 			}
-			return out{N: 6}, nil
+			_, err = workflow.Wait(ctx, "rest", goOn) // its end would cancel the child too
+			return out{N: 6}, err
 		}
 		return workflow.Call(ctx, "child", child, v)
-	})
+	}, workflow.Accepts(goOn))
 	r.worker(r.eng, defs(parent, child, slow))
 	h, err := parent.Start(r.ctx, r.eng, in{ID: "a"})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if method == "Cancel" {
+		r.eventually("the slow child cancelled, while its parent goes on", func() bool {
+			kids := r.runsOf(name + "-slow")
+			return len(kids) == 1 && kids[0].Status == journal.RunCancelled
+		})
+		if err := workflow.Send(r.ctx, r.eng, h.Ref(), goOn, "yes"); err != nil {
+			t.Fatal(err)
+		}
 	}
 	got, err := h.Result(r.ctx)
 	if err != nil {
@@ -275,12 +286,6 @@ func childMisbehaves(t *testing.T, method string, how misbehaviour) {
 	}
 	if method == "Create" && effects.Load() != 1 {
 		t.Fatalf("%d child effects, want 1", effects.Load())
-	}
-	if method == "Cancel" {
-		r.eventually("the slow child cancelled", func() bool {
-			kids := r.runsOf(name + "-slow")
-			return len(kids) == 1 && kids[0].Status == journal.RunCancelled
-		})
 	}
 	if !f.hit.Load() {
 		t.Fatalf("%s was never called by a pass", method)

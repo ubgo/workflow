@@ -198,6 +198,43 @@ func TestMaxOf(t *testing.T) {
 	}
 }
 
+// A maximum that MaxOf once gave stays when it gives none any more. Of two whose prefix
+// fits a key the first answers alone.
+func TestMaxOfStaysAndTheFirstAnswersAlone(t *testing.T) {
+	r := newRig(t)
+	entered, release := make(chan struct{}, 9), make(chan struct{})
+	fl := workflow.Define("lim-stays", func(ctx workflow.Ctx, v in) (out, error) {
+		return workflow.Run(ctx, "work", func(context.Context) (out, error) {
+			entered <- struct{}{}
+			hold(t, release)
+			return out{}, nil
+		})
+	}).LimitBy(1, func(in) string { return "a:b:c" })
+	var asked, other atomic.Int32
+	first := engine.MaxOf("a:b:", func(context.Context, string) (backend.Limit, error) {
+		if asked.Add(1) == 1 {
+			return backend.MaxRuns(3), nil
+		}
+		return backend.Limit{}, errors.New("settings table down")
+	})
+	second := engine.MaxOf("a:", func(context.Context, string) (backend.Limit, error) {
+		other.Add(1)
+		return backend.MaxRuns(1), nil
+	})
+	r.worker(r.eng, defs(fl), first, second)
+	hs := startAll(r, fl, "1")
+	recv(t, entered, "the run that MaxOf answered for")
+	hs = append(hs, startAll(r, fl, "2", "3")...)
+	for range 2 {
+		recv(t, entered, "a run beside it, under the maximum that stays")
+	}
+	if asked.Load() < 2 || other.Load() != 0 {
+		t.Errorf("the first was asked %d times and the second %d, want the first for each run and the second never", asked.Load(), other.Load())
+	}
+	close(release)
+	allDone(r, hs)
+}
+
 // waiter waits for a signal when its input says so, and ends at once
 // otherwise; under a limit of 1 on one key.
 func waiter(name string, approve workflow.Signal[string], opts ...workflow.LimitOption) workflow.Flow[in, out] {

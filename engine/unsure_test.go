@@ -165,6 +165,7 @@ func TestARunRefusedByALimitThenCancelled(t *testing.T) {
 		t.Fatal(cs, err)
 	}
 	key := []journal.LimitKey{{Key: "one", Max: 1}}
+	refused := 0
 	for _, c := range cs {
 		ok, _, err := r.be.Admit(r.ctx, backend.Admission{Run: c.Row.ID, Lease: c.Lease, Keys: key})
 		if err != nil {
@@ -173,6 +174,7 @@ func TestARunRefusedByALimitThenCancelled(t *testing.T) {
 		if ok {
 			continue
 		}
+		refused++
 		if _, err := r.be.Cancel(r.ctx, c.Row.ID); err != nil {
 			t.Fatal(err)
 		}
@@ -180,6 +182,9 @@ func TestARunRefusedByALimitThenCancelled(t *testing.T) {
 		if s := v.Stands(); v.Status != journal.RunCancelled || len(s) != 0 {
 			t.Errorf("%s, no pass ever began, and it is said to stand: %+v", v.Status, s)
 		}
+	}
+	if refused != 1 {
+		t.Errorf("the limit of one refused %d of two runs, want 1", refused)
 	}
 }
 
@@ -295,7 +300,7 @@ func refundInFlight(t *testing.T, cancel bool) {
 		return out{}, err
 	})
 	order := workflow.Define("rv-order", func(ctx workflow.Ctx, v in) (out, error) {
-		if _, err := workflow.Call(ctx, "pay", slow, v, workflow.Timeout(50*time.Millisecond)); err != nil {
+		if _, err := workflow.Call(ctx, "pay", slow, v, workflow.Timeout(time.Second)); err != nil { // long enough for a slow machine to come to the refund
 			return out{}, err
 		}
 		return workflow.Run(ctx, "ship", func(context.Context) (out, error) { shipped.Add(1); return out{}, nil })

@@ -271,7 +271,11 @@ func TestForwardRefundWaitsBelowAChild(t *testing.T) {
 			if !errors.As(err, new(*journal.ForwardError)) {
 				t.Fatalf("the payment is made again beside its refund: %v", err)
 			}
-			if live := !r.status(ref).Ended(); live != strings.Contains(err.Error(), "which still gives something back: pay#0/back#0") {
+			live := !r.status(ref).Ended()
+			if live != detach {
+				t.Errorf("the refund runs %v, want %v: the end of the time of its call ends it, unless it is detached", live, detach)
+			}
+			if live != strings.Contains(err.Error(), "which still gives something back: pay#0/back#0") {
 				t.Errorf("the refund runs %v, and the refusal says: %v", live, err)
 			}
 		})
@@ -324,15 +328,18 @@ func TestForwardOtherInputLeavesALiveRun(t *testing.T) {
 	plan, perr := r.eng.PlanReset(r.ctx, h.Ref(), req)
 	t.Logf("plan: %q %v", plan.Notes, perr)
 	if err := r.eng.Reset(r.ctx, h.Ref(), req); err != nil {
-		t.Log("refused", err)
+		if t.Log("refused", err); !errors.As(err, new(*journal.ForwardError)) {
+			t.Errorf("the reset is refused for another reason: %v", err)
+		}
 		return
 	}
 	if _, err := h.Result(r.ctx); err != nil {
 		t.Fatal(err)
 	}
-	pg, _ := r.eng.Query(r.ctx, backend.RunQuery{Flow: "rd-capture"})
-	for _, x := range pg.Runs {
-		_ = workflow.Send(r.ctx, r.eng, workflow.RunRef{Flow: "rd-capture", ID: x.ID}, sig, in{})
+	for _, x := range r.runsOf("rd-capture") {
+		if err := workflow.Send(r.ctx, r.eng, workflow.RunRef{Flow: "rd-capture", ID: x.ID}, sig, in{}); err != nil && !errors.Is(err, workflow.ErrRunEnded) {
+			t.Error(err)
+		}
 	}
 	r.idle(r.eng)
 	told := strings.Contains(strings.Join(plan.Notes, "\n"), "pay#0")

@@ -199,3 +199,24 @@ func TestCancelMatchingLimit(t *testing.T) {
 		t.Fatalf("a limit of 0 cancelled %d runs, %v; want both", n, err)
 	}
 }
+
+// CancelMatching works in parts of 500, and a Limit counts over all of them.
+func TestCancelMatchingInParts(t *testing.T) {
+	r := newRig(t)
+	const runs, limit = 1150, 700
+	fl := tickFlow("cr-parts") // no worker serves it
+	for range runs {
+		if _, err := fl.Start(r.ctx, r.eng, in{ID: "x"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for what, want := range []int{limit, runs - limit, 0} {
+		q := backend.RunQuery{Flow: "cr-parts"}
+		if what == 0 {
+			q.Limit = limit
+		}
+		if n, err := r.eng.CancelMatching(r.ctx, q); n != want || err != nil {
+			t.Errorf("with a Limit of %d it cancelled %d runs, %v; want %d", q.Limit, n, err, want)
+		}
+	}
+}

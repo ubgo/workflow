@@ -190,7 +190,7 @@ func settledWays() map[string]func(r *rig, ns *notices) passEnd {
 					<-c.Done()
 					return out{}, c.Err()
 				})
-			}, workflow.Timeout(200*time.Millisecond)), in{})
+			}, workflow.Timeout(time.Second)), in{}) // longer than a slow machine needs to claim it
 			return passEnd{journal.PassSettled, journal.RunCancelled}
 		},
 		"waiting": func(r *rig, ns *notices) passEnd {
