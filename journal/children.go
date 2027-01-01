@@ -238,13 +238,19 @@ func (st *RunState) childEnd() ChildEnd {
 		v := ran.view()
 		stands := v.Stands()
 		e.NoEffect = len(stands) == 0
-		e.NothingLeft = len(v.left(stands)) == 0
+		left := v.left(stands)
+		e.NothingLeft, e.Left = len(left) == 0, v.stateOf(stands, left)
 		if names, more := v.namesOf(v.untold(stands)); len(names) > 0 {
 			some := min(len(names), mostLeft) // each level adds its own name, and none more of them
 			e.Untold, e.UntoldMore = names[:some], len(names)-some+more
 		}
 	case st.stub.run != "": // what it did before stays, and nobody can say what that was
-		e.Untold = []string{workOfGone(st.stub.run)}
+		e.Untold, e.Left = []string{workOfGone(st.stub.run)}, LeftDoubt
+	}
+	if st.Parent.Size > 0 { // the call above does not say which of its items it was
+		for i, name := range e.Untold {
+			e.Untold[i] = ItemName(st.Parent.Identity) + "/" + name
+		}
 	}
 	if st.Status == RunDone {
 		e.Out = st.Output

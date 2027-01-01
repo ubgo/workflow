@@ -1,5 +1,7 @@
 package journal
 
+import "slices"
+
 // Doubt is why something that stands, or may, is perhaps given back already. Who shows such a
 // thing to a person says it too, or that person gives it back once more by hand.
 type Doubt string
@@ -9,6 +11,74 @@ const (
 	DoubtRefund Doubt = "refund" // a compensation speaks of it, and nobody knows whether it gave it back
 	DoubtUndo   Doubt = "undo"   // an undo that was to give it back began: undo.Plan says what came of it
 )
+
+// doubtPart: something of it stands, and another part was given back, or may have been. It is
+// about a call whose child told of both (ChildEnd.Left), and no word for one thing.
+const doubtPart Doubt = "part"
+
+// doubtOf is the doubt about x, one of the things that are left, with all that the runs below
+// it told. What nobody told is a doubt too: a person who gives back for a flat word pays twice.
+// Of a Call that never heard the end of its child the name says already that nobody knows.
+// Its refund, when one is in doubt, may not speak for all of it: the rest, of which told has
+// the names and restDoubt the doubt, then stands.
+func (x remains) doubtOf(told toldBelow, restDoubt Doubt) Doubt {
+	isParent := x.Record.Kind == KindCall || x.Record.Kind == KindSpawn
+	switch d := x.doubt(); {
+	case d == DoubtRefund && x.word.state == UndoneUnknown && restDoubt == NoDoubt && slices.ContainsFunc(told.but, isFlat):
+		return doubtPart
+	case d != NoDoubt:
+		return d
+	case x.Pruned && x.in.Pruned.GaveBack:
+		return DoubtRefund
+	case !isParent, x.Record.wentOn, !told.all && x.Record.Kind == KindCall, told.left == LeftStands:
+		return NoDoubt
+	case told.left == LeftPart:
+		return doubtPart
+	}
+	return DoubtRefund
+}
+
+// isFlat reports whether a name has no aside: the thing stands, as far as anybody knows.
+func isFlat(name string) bool {
+	_, aside := cutAside(name)
+	return aside == ""
+}
+
+// leftState is the doubt as a run tells it at its end.
+func (d Doubt) leftState() LeftState {
+	switch d {
+	case NoDoubt:
+		return LeftStands
+	case doubtPart:
+		return LeftPart
+	}
+	return LeftDoubt
+}
+
+// stateOf is what the run tells of left, those of its stands that are left.
+func (v View) stateOf(stands []Stand, left []remains) LeftState {
+	var fold leftFold
+	isLeft, givesBack := map[callAt]bool{}, v.CompensatingCalls()
+	for _, x := range left {
+		isLeft[x.at()] = true
+		if len(x.below) == 0 {
+			fold.add(x.whole.leftState())
+			continue
+		}
+		fold.back = true // but for these
+		for _, name := range x.below {
+			if isFlat(name) {
+				fold.add(x.belowDoubt.leftState())
+				continue
+			}
+			fold.add(LeftDoubt)
+		}
+	}
+	for _, s := range stands {
+		fold.back = fold.back || !isLeft[s.at()] && !s.Reached && !givesBack[s.place(v.Run)]
+	}
+	return fold.state()
+}
 
 // doubt is the one answer for every text that names something that stands. It takes all that is
 // known of the thing, so no caller can leave a part of it out. An undo goes first: undo.Plan
@@ -44,6 +114,7 @@ func (s Stand) state() EffectState {
 var asides = map[Doubt]string{
 	DoubtUndo:   " (an undo of that began: undo.Plan says what came of it)",
 	DoubtRefund: " (it may have been given back)",
+	doubtPart:   " (a part of it may have been given back)",
 }
 
 // aside is what stands behind the name of a thing in a list, "" without a doubt.

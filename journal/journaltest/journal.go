@@ -205,6 +205,7 @@ func everyRecordFieldComesBack(s storeCase) {
 		Keyed:       true,
 		NoEffect:    true,
 		Detached:    true,
+		Left:        journal.LeftPart,
 		Compensates: "a#0",
 		Reclaims:    2,
 		Codec:       "json",

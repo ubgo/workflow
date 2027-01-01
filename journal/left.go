@@ -20,6 +20,8 @@ type remains struct {
 	more  int
 	// belowDoubt is the doubt about all of these, beside what each says of itself.
 	belowDoubt Doubt
+	// whole is the doubt about the thing with all below it (doubtOf). It is for its own name.
+	whole Doubt
 }
 
 // left is what of the run and of the runs below it stands or may and was not given
@@ -41,27 +43,40 @@ func (v View) leftUnder(stands []Stand, above compensationClaim) []remains {
 	named := map[string]bool{} // the effects (Stand.effect) that are in out
 	compensating := v.CompensatingCalls()
 	var out []remains
-	claimOn := func(s Stand) compensationClaim { claim, _ := v.claimUnder(s, above); return claim }
+	claimOn := func(s Stand) compensationClaim {
+		claim, _ := v.claimUnder(s, above)
+		return claim
+	}
 	for _, s := range v.notEmptied(withWords(stands, claimOn)) {
-		if compensating[s.place(v.Run)] || s.Reached && (s.Body() || s.Record.Kind == KindSpawn || named[s.effect] || s.word.state == "") { // Reached: the attempt that did it again speaks for it
+		isSpoken := s.Body() || s.Record.Kind == KindSpawn || named[s.effect] || s.word.state == ""
+		if compensating[s.place(v.Run)] || s.Reached && isSpoken { // Reached: the attempt that did it again speaks for it
 			continue
 		}
-		told := v.toldBelow(s.Record, *s.in)
+		told, rest := v.toldBelow(s.Record, *s.in), v.restDoubt(s, above)
+		x := remains{Stand: s}
+		x.whole = x.doubtOf(told, rest)
 		switch {
 		case s.word.state != UndoneDone:
-			out = append(out, remains{Stand: s})
+			out = append(out, x)
 			named[s.effect] = true
 		case s.Reached: // the later call of the same child is in the list, or its child told that nothing is left: each end tells of every attempt
 		case !told.all || len(told.but) > 0 || s.Pruned && !s.GivenBack && s.in.Pruned.Children > 0: // a line does not say what the children told
-			claim, isPartly := v.claimUnder(s, above)
-			rest := Stand{word: claim.wordOfRest()}
-			if isPartly { // what a child told here is old when a later call asked it again
-				rest.word = word{UndoneUnknown, claim.by}
-			}
-			out = append(out, remains{Stand: s, below: told.but, more: told.more, belowDoubt: rest.doubt()})
+			x.below, x.more, x.belowDoubt = told.but, told.more, rest
+			out = append(out, x)
 		}
 	}
 	return out
+}
+
+// restDoubt is the doubt about what the runs below call s left and its refund does not speak
+// for. What a child told here is old when a later call asked it again.
+func (v View) restDoubt(s Stand, above compensationClaim) Doubt {
+	claim, isPartly := v.claimUnder(s, above)
+	rest := Stand{word: claim.wordOfRest()}
+	if isPartly {
+		rest.word = word{UndoneUnknown, claim.by}
+	}
+	return rest.doubt()
 }
 
 // notEmptied are those of the stands of which something is left, or may be: not a call
@@ -115,10 +130,11 @@ func (v View) emptiedCalls() map[callAt]bool {
 
 // toldBelow is what the runs that a call started told of what they left.
 type toldBelow struct {
-	all     bool     // each of them told
-	nothing bool     // nothing is left in any
-	but     []string // what a compensation of the call does not speak for, a few by name
-	more    int      // how many more of these there are
+	all     bool      // each of them told
+	nothing bool      // nothing is left in any
+	but     []string  // what a compensation of the call does not speak for, a few by name
+	more    int       // how many more of these there are
+	left    LeftState // of what is left, "" when nobody told
 }
 
 // toldBelow reads what the children of call r, a record of stretch s, told. Any other
@@ -128,10 +144,10 @@ func (v View) toldBelow(r Record, s Stretch) toldBelow {
 	case r.wentOn:
 		return toldBelow{}
 	case r.Kind == KindCall:
-		return toldBelow{all: r.heardEnd(), nothing: r.NothingLeft, but: r.Untold, more: r.UntoldMore}
+		return toldBelow{all: r.heardEnd(), nothing: r.NothingLeft, but: r.Untold, more: r.UntoldMore, left: r.Left}
 	case r.Kind == KindSpawn:
 		g, ok := v.leftByGroup(Address{Instance: s.Instance, Attempt: r.Attempt, Key: r.Key})
-		return toldBelow{all: ok, nothing: g.NothingLeft, but: g.Untold, more: g.UntoldMore}
+		return toldBelow{all: ok, nothing: g.NothingLeft, but: g.Untold, more: g.UntoldMore, left: g.Left}
 	}
 	return toldBelow{all: true}
 }
@@ -142,6 +158,7 @@ type leftBelow struct {
 	NothingLeft                  bool
 	Untold                       []string
 	UntoldMore                   int
+	Left                         LeftState
 	Succeeded, Failed, Cancelled int
 }
 
@@ -272,13 +289,17 @@ func (v View) namesIn(x remains) (out []leftName) {
 	generations, older := v.highestGeneration(), v.attemptBefore(x.Stand)
 	add := func(name func(older int) string, aside string) {
 		n := leftName{text: name(older), same: name(older), aside: aside}
-		if x.Record.Kind == KindCall || x.Record.Kind == KindSpawn {
+		switch { // the tries of one effect are one thing, and two runs under one name are two
+		case x.Record.Kind == KindCall && x.effect != "":
+			n.same = x.effect + "/" + name(0)
+		case x.Record.Kind == KindSpawn && len(x.in.Children) > 0:
+		case x.Record.Kind == KindCall, x.Record.Kind == KindSpawn:
 			n.same = name(0)
 		}
 		out = append(out, n)
 	}
 	if len(x.below) == 0 {
-		add(func(older int) string { return x.name(generations, older) }, x.doubt().aside())
+		add(func(older int) string { return x.name(generations, older) }, x.whole.aside())
 	}
 	for _, told := range x.below {
 		name, aside := cutAside(told)

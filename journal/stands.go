@@ -278,9 +278,10 @@ type Standing struct {
 	Stand       // zero with Live or Gone
 	Run   RunID // the run it is of
 	// Path is the calls that lead to the run, as people name them: "" for the run asked
-	// about, "pay#0" for the child of a Call, "supply#0/5048#0" for one of a Spawn. It has no
-	// "/" at its end, and the hash of a Spawn's item is cut short, so it is for reading:
-	// undo.Skip takes the names that undo.Plan and a refusal of undo.Run give.
+	// about, "pay#0" for the child of a Call, "supply#0/<hash>#0" for one of a Spawn, with the
+	// whole hash of the item (ItemName). It has no "/" at its end. With "/" and the key of a
+	// call of the current attempt behind it, it is the name that undo.Skip takes; a call of an
+	// older attempt has another name there, which undo.Plan gives.
 	Path string
 	// Generations is how many the run had: with more than one, a name of its
 	// calls says which.
@@ -784,7 +785,7 @@ func (v View) pathTo(at string, s Stretch, l ChildLink) string {
 	r := s.record(l.Record)
 	name := CallName(v.highestGeneration(), s.Generation, r.Key)
 	if r.Kind == KindSpawn {
-		name += "/" + shortItem(v.atStretch(s).childrenOf(r), l.Identity)
+		name += "/" + ItemName(l.Identity)
 	}
 	if at != "" {
 		name = at + "/" + name

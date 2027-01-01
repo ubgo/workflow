@@ -88,7 +88,7 @@ func (s Stretch) sinceWentOn() Stretch {
 
 // sinceWentOn is the record of a call whose child went on.
 func (r Record) sinceWentOn() Record {
-	r.wentOn, r.NoEffect, r.NothingLeft, r.Untold, r.UntoldMore = true, false, false, nil, 0
+	r.wentOn, r.NoEffect, r.NothingLeft, r.Untold, r.UntoldMore, r.Left = true, false, false, nil, 0, ""
 	if r.Status == StatusFailed {
 		r.Definite = false
 		if r.Err != nil {
