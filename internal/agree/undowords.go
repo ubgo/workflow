@@ -36,7 +36,7 @@ func (q Readers) holdUndoWords(h *history, s *said, read journal.ReadRun) (found
 		found = append(found, Contradiction{kind, name + ": " + text})
 	}
 	const inNote = "a note of a reset's plan names a charge without the undo of it that began"
-	h.holdQuestions(v, s, read, say)
+	holdQuestions(v, s, read, say)
 	for _, plan := range plansOf(v, read) {
 		holdNoteDoubt(v, s, plan, say)
 		for _, note := range plan.Notes {
