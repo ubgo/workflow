@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -272,6 +273,9 @@ func (p *pass) put(r journal.Record) error {
 	}
 	p.mu.Unlock()
 	if err != nil {
+		if errors.Is(err, journal.ErrLeaseLost) && !errors.Is(err, journal.ErrWithdrawn) { // a withdrawn signal leaves the pass its lease
+			p.isLost.Store(true)
+		}
 		return p.halt(asStoreError(err))
 	}
 	if p.req.Observe != nil {

@@ -407,8 +407,10 @@ func (c *crew) waitParked(settled <-chan struct{}) {
 // returns nobody may make it again or give it back, and a run that failed or changed can be
 // resumed, reset or compensated by its parent at once. So an action with no Timeout that never
 // returns, such as one that waits for the branch that broke, holds its run until the run's own
-// Timeout or a cancel ends the call's ctx. Only a pass that lost its lease does not wait for
-// them on its own account: others may make them already.
+// Timeout or a cancel ends the call's ctx. Only a pass whose own record was refused, since
+// another worker has the run, does not wait for them on its own account: others may make them
+// already. ErrLeaseLost alone does not say that: a child that another process holds has it too,
+// and a take of a signal that was withdrawn.
 func (c *crew) waitOrGrace(done <-chan struct{}) {
 	p := c.p
 	select {
@@ -417,8 +419,7 @@ func (c *crew) waitOrGrace(done <-chan struct{}) {
 	case <-p.faulted:
 	case <-p.base.Done():
 	}
-	f := p.fault.Load()
-	if p.base.Err() != nil || f != nil && classifyFault(*f).waits {
+	if p.base.Err() != nil || !p.isLost.Load() {
 		tick := time.NewTicker(5 * time.Millisecond)
 		defer tick.Stop()
 		for c.inflight.Load() > 0 {

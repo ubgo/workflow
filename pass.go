@@ -48,6 +48,7 @@ type pass struct {
 	hooked  atomic.Pointer[hookPanic] // host code panicked: nothing more is saved (hook.go)
 	faulted chan struct{}
 	closed  atomic.Bool // the pass is over: nothing more is saved, and no call begins
+	isLost  atomic.Bool // the store refused a record of this pass, since another worker has the run
 
 	mu       sync.Mutex // guards what follows; each of the three types says what it does not
 	crew     crew       // the goroutines

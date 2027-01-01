@@ -304,39 +304,33 @@ type retryAfterError struct {
 func (e retryAfterError) Error() string { return e.err.Error() }
 func (e retryAfterError) Unwrap() error { return e.err }
 
-// failure is what an error that stopped a pass means for its run.
-type failure struct {
-	end   journal.PassEnd // how the pass ends
-	waits bool            // the lease holds, so the calls in flight are waited for
-}
-
-// classify is the one place that decides what a fault means. The first that
+// classify is the one place that decides what a fault means: how the pass ends. The first that
 // holds wins: the run's own cancel, whatever gives the run back with nothing
 // settled, the end of a replay, code that changed; any other error fails the run.
 // It runs the error's own methods, so an error app code may have made is
 // classified under readSafely (classifyFault).
-func classify(err error) failure {
+func classify(err error) journal.PassEnd {
 	var ie interruption
 	var se storeError
 	var re *journal.ReplayEnd
 	switch {
 	case errors.As(err, &ie) && errors.Is(ie.cause, ErrCancelled):
-		return failure{end: journal.PassCancelled}
+		return journal.PassCancelled
 	case errors.As(err, &ie), errors.As(err, &se), isGiveBack(err), errors.Is(err, journal.ErrLeaseLost), errors.As(err, new(hookPanic)):
-		return failure{end: journal.PassLost, waits: !errors.Is(err, journal.ErrLeaseLost)}
+		return journal.PassLost
 	case errors.As(err, &re):
-		return failure{end: journal.PassReplayed}
+		return journal.PassReplayed
 	case errors.Is(err, ErrChanged):
-		return failure{end: journal.PassChanged, waits: true}
+		return journal.PassChanged
 	}
-	return failure{end: journal.PassFailed, waits: true}
+	return journal.PassFailed
 }
 
 // classifyFault classifies an error whose own methods may panic: the plain error
 // that then stands in for it decides.
-func classifyFault(err error) failure {
-	f, _ := readSafely(err, "in the run's error", func(err error, _ bool) failure { return classify(err) })
-	return f
+func classifyFault(err error) journal.PassEnd {
+	end, _ := readSafely(err, "in the run's error", func(err error, _ bool) journal.PassEnd { return classify(err) })
+	return end
 }
 
 // readSafely is the one place the core reads an error app code made, and
