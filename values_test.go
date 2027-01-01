@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/rand/v2"
@@ -122,6 +123,9 @@ func TestCanonicalInput(t *testing.T) {
 		{z{}, `{"T":"0001-01-01T00:00:00Z"}`}, // omitempty keeps a struct's zero, omitzero does not
 		{"\uFFFD", "\"\uFFFD\""},              // a real replacement character is a character
 		{[]byte{0xff}, `"/w=="`},
+		{json.RawMessage(`"\ud83d\uDE00 \u00e9"`), `"😀 é"`},             // both halves are one character
+		{json.RawMessage(`"\\ud83d \\\\ud83d"`), `"\\ud83d \\\\ud83d"`}, // the text of an escape is no escape
+		{`\ud83d`, `"\\ud83d"`},
 	} {
 		if b, err := canonical(c.v); err != nil || string(b) != c.want {
 			t.Errorf("%v: %s %v, want %s", c.v, b, err, c.want)
@@ -130,6 +134,14 @@ func TestCanonicalInput(t *testing.T) {
 	for _, bad := range []any{make(chan int), map[string]string{"k": "a\xff"}, []any{struct{ S string }{"\xc0"}}} {
 		if _, err := canonical(bad); !errors.Is(err, ErrMisuse) {
 			t.Errorf("%v: %v", bad, err)
+		}
+	}
+	// Half of an emoji would be saved as U+FFFD, so that two texts would be one input.
+	for _, half := range []string{`\ud83d`, `\uDE00`, `\ud83d\ud83d\ude00`, `\ud83d\u0041`, `\ud83d\n`, `\ud83d \ude00`, `\\\ud83d`} {
+		for _, raw := range []string{`"` + half + `"`, `{"` + half + `":1}`} {
+			if _, err := canonical(json.RawMessage(raw)); !errors.Is(err, ErrMisuse) {
+				t.Errorf("%s: %v, want ErrMisuse", raw, err)
+			}
 		}
 	}
 }

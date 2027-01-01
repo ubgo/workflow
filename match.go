@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/ubgo/workflow/journal"
@@ -315,7 +316,8 @@ func (p *pass) becomeFlow(what string) error {
 // encoding/json, then put in one form, with object keys sorted, no space, and
 // every number kept as the digits written. A value that does not encode, or
 // holds a string that is not valid UTF-8, is ErrMisuse: every bad byte would
-// be saved as U+FFFD, so two different strings would read as one input.
+// be saved as U+FFFD, so two different strings would read as one input. So is raw
+// JSON with half of a surrogate pair, which the decoder changes in the same way.
 func canonical(v any) ([]byte, error) {
 	if err := refuseSecret(v); err != nil {
 		return nil, err
@@ -327,7 +329,42 @@ func canonical(v any) ([]byte, error) {
 	if hasBadUTF8(v, b) {
 		return nil, fmt.Errorf("%w: a string in the input is not valid UTF-8 (put binary in a []byte)", ErrMisuse)
 	}
+	if half := halfPair(b); half != "" {
+		return nil, fmt.Errorf("%w: a string in the raw JSON of the input holds %s, half of a character: cut the text between two characters", ErrMisuse, half)
+	}
 	return canonicalJSON(b)
+}
+
+// halfPair is the first \u escape of the JSON that is half of a surrogate pair without its
+// other half, such as JavaScript writes for a text cut in the middle of an emoji; "" for
+// none. encoding/json writes none for a Go string, so only raw JSON can hold one.
+func halfPair(enc []byte) string {
+	const size = len(`\u0000`)
+	unit := func(at int) rune { // of the escape that begins there
+		if at+size > len(enc) || enc[at] != '\\' || enc[at+1] != 'u' {
+			return 0
+		}
+		n, err := strconv.ParseUint(string(enc[at+2:at+size]), 16, 16)
+		if err != nil {
+			return 0
+		}
+		return rune(n)
+	}
+	for at := 0; ; {
+		next := bytes.IndexByte(enc[at:], '\\')
+		if next < 0 || at+next+1 >= len(enc) {
+			return ""
+		}
+		at += next
+		switch r := unit(at); {
+		case !utf16.IsSurrogate(r):
+			at += 2 // past the escaped character, which may be a backslash
+		case utf16.DecodeRune(r, unit(at+size)) != utf8.RuneError:
+			at += 2 * size
+		default:
+			return string(enc[at : at+size])
+		}
+	}
 }
 
 func canonicalJSON(b []byte) ([]byte, error) {

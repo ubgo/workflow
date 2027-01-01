@@ -47,6 +47,9 @@ func TestTextThatIsNotUTF8IsNeverChangedInSilence(t *testing.T) {
 		if _, err := run(wait, answer(bad)); !errors.Is(err, workflow.ErrDecode) {
 			t.Errorf("%v, want ErrDecode", err)
 		}
+		if _, err := run(wait, answer(`\ud83d`)); !errors.Is(err, workflow.ErrDecode) {
+			t.Errorf("half of an emoji: %v, want ErrDecode", err)
+		}
 		if got, err := run(wait, answer(good)); err != nil || got != good {
 			t.Errorf("%q, %v", got, err)
 		}

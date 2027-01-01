@@ -474,6 +474,9 @@ func (r *inlineRun) answer(ctx context.Context, d Definition, v journal.View) (b
 		if !utf8.Valid(b) { // decoding would put U+FFFD in its place, and Send refuses it
 			return false, fmt.Errorf("%w: the answer to %s is not valid UTF-8", ErrDecode, w.Key)
 		}
+		if half := halfPair(b); half != "" {
+			return false, fmt.Errorf("%w: the answer to %s holds %s, half of a character", ErrDecode, w.Key, half)
+		}
 		if b, err = canonicalJSON(b); err != nil {
 			return false, fmt.Errorf("%w: the answer to %s is not JSON: %w", ErrDecode, w.Key, err)
 		}
