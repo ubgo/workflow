@@ -17,7 +17,7 @@ func (b *Backend) Lacked(_ context.Context, q backend.LackedQuery) (backend.Lack
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	now := b.clock.Now()
-	waits := b.waiters(now)
+	waits := b.waiters(b.usersByKey(), now)
 	type flowNeed struct{ flow, need string }
 	oldest := map[flowNeed]backend.LackedRuns{}
 	for id, st := range b.runs {

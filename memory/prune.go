@@ -15,7 +15,7 @@ import (
 // the runs it deleted. A kept key keeps its final status and what tells a
 // repeat of its start from another request, until KeysBefore. A child stays
 // while its parent may ask for it again, and the undo of a run while that run is
-// there, so the runs are gone over again as long as a deleted run has freed others.
+// there, so each deleted run has those looked at again that it kept.
 // The backend prunes nothing by itself: without a call the runs stay in memory. With an
 // N of 0 or below it deletes nothing, no kept key either.
 func (b *Backend) Prune(_ context.Context, req backend.PruneRequest) (int, error) {
@@ -24,22 +24,26 @@ func (b *Backend) Prune(_ context.Context, req backend.PruneRequest) (int, error
 	if req.N = backend.UpTo(req.N); req.N == 0 {
 		return 0, nil
 	}
-	if err := b.pruneOld(req); err != nil {
+	tied := b.ties()
+	if err := b.pruneOld(req, tied); err != nil {
 		return 0, err
 	}
 	pruned, named := 0, map[string]bool{}
-	for more := true; more && pruned < req.N; {
-		more = false
-		for _, id := range b.sortedIDs() {
-			if pruned < req.N && b.mayGo(b.runs[id], req.Before) {
-				for _, k := range slices.Concat(b.meta[id].limits, b.meta[id].reserved) {
-					named[k.Key] = true
-				}
-				b.drop(b.runs[id])
-				pruned++
-				more = true
+	for look := b.sortedIDs(); len(look) > 0 && pruned < req.N; {
+		var freed []workflow.RunID
+		for _, id := range look {
+			if pruned == req.N || b.runs[id] == nil || !b.mayGo(b.runs[id], tied, req.Before) {
+				continue
 			}
+			for _, k := range slices.Concat(b.meta[id].limits, b.meta[id].reserved) {
+				named[k.Key] = true
+			}
+			freed = append(freed, tied.kept[id]...)
+			b.drop(b.runs[id], tied)
+			pruned++
 		}
+		slices.Sort(freed)
+		look = freed
 	}
 	b.forgetLimits(named)
 	if !req.KeysBefore.IsZero() {
@@ -70,30 +74,80 @@ func (b *Backend) forgetLimits(keys map[string]bool) {
 	}
 }
 
+// ties are what one Prune asks about each run it deletes. They are found in one walk over all
+// runs, and not in one for each of them: the lock is held meanwhile, and a lease that is not
+// renewed in time is lost.
+type ties struct {
+	kept    map[workflow.RunID][]workflow.RunID        // by a run: its children and its undo runs, which stay while it is there
+	made    map[workflow.RunID][]workflow.RunID        // by a run: those it made, pruned ones with a kept key too
+	groups  map[workflow.RunID][]groupID               // by the parent
+	started map[workflow.RunID]map[workflow.RunID]bool // by a parent that is there: the children it names (names)
+}
+
+func (b *Backend) ties() *ties {
+	t := &ties{
+		kept:    map[workflow.RunID][]workflow.RunID{},
+		made:    map[workflow.RunID][]workflow.RunID{},
+		groups:  map[workflow.RunID][]groupID{},
+		started: map[workflow.RunID]map[workflow.RunID]bool{},
+	}
+	for id, st := range b.runs {
+		if st.Parent != nil {
+			t.kept[st.Parent.Run] = append(t.kept[st.Parent.Run], id)
+		}
+		if st.UndoOf != "" {
+			t.kept[st.UndoOf] = append(t.kept[st.UndoOf], id)
+		}
+		if by := b.meta[id].madeBy; by != "" {
+			t.made[by] = append(t.made[by], id)
+		}
+	}
+	for id, p := range b.pruned {
+		if p.madeBy != "" {
+			t.made[p.madeBy] = append(t.made[p.madeBy], id)
+		}
+	}
+	for g := range b.groups {
+		t.groups[g.parent] = append(t.groups[g.parent], g)
+	}
+	return t
+}
+
 // mayGo reports whether a run ended before the time, no parent is left that may
 // ask for it again, the run it is the undo of is gone, and no operator holds it, who may
 // be about to reset it.
-func (b *Backend) mayGo(st *journal.RunState, before time.Time) bool {
+func (b *Backend) mayGo(st *journal.RunState, tied *ties, before time.Time) bool {
 	return st.Status.Ended() && !st.Ended.IsZero() && st.Ended.Before(before) &&
-		(st.Parent == nil || !b.names(st.Parent.Run, st.Run)) && b.runs[st.UndoOf] == nil && !b.operatorHolds(st)
+		(st.Parent == nil || !b.names(tied, st.Parent.Run, st.Run)) && b.runs[st.UndoOf] == nil && !b.operatorHolds(st)
 }
 
 // names reports whether a run is there and a generation or attempt it still
 // keeps started the child.
-func (b *Backend) names(parent, child workflow.RunID) bool {
+func (b *Backend) names(tied *ties, parent, child workflow.RunID) bool {
 	st := b.runs[parent]
 	if st == nil {
 		return false
 	}
-	is := func(l journal.ChildLink) bool { return l.Run == child }
-	return slices.ContainsFunc(st.Children, is) ||
-		slices.ContainsFunc(st.Past, func(p *journal.PastState) bool { return slices.ContainsFunc(p.Children, is) })
+	kids := tied.started[parent]
+	if kids == nil {
+		kids = map[workflow.RunID]bool{}
+		for _, l := range st.Children {
+			kids[l.Run] = true
+		}
+		for _, p := range st.Past {
+			for _, l := range p.Children {
+				kids[l.Run] = true
+			}
+		}
+		tied.started[parent] = kids
+	}
+	return kids[child]
 }
 
 // drop deletes a run, but what its kept key still says of it.
-func (b *Backend) drop(st *journal.RunState) {
+func (b *Backend) drop(st *journal.RunState, tied *ties) {
 	id, m := st.Run, b.meta[st.Run]
-	b.makerGone(id, st.Ended)
+	b.makerGone(tied.made[id], st.Ended)
 	if m.keepKey || m.library {
 		p := prunedRun{
 			flow:    st.Flow,
@@ -112,18 +166,20 @@ func (b *Backend) drop(st *journal.RunState) {
 	}
 	delete(b.runs, id)
 	if st.LetGo {
-		for _, kid := range b.runs {
-			if kid.Parent != nil && kid.Parent.Run == id {
+		for _, k := range tied.kept[id] {
+			if kid := b.runs[k]; kid != nil && kid.Parent != nil && kid.Parent.Run == id {
 				kid.LetGo = true
 			}
 		}
 	}
-	b.pruneGroups(id)
+	for _, g := range tied.groups[id] {
+		delete(b.groups, g)
+	}
 	delete(b.meta, id)
 }
 
 // pruneOld prunes the old generations of up to N live runs, the oldest first.
-func (b *Backend) pruneOld(req backend.PruneRequest) error {
+func (b *Backend) pruneOld(req backend.PruneRequest, tied *ties) error {
 	n := 0
 	ids := b.sortedIDs()
 	kids := map[workflow.RunID][]workflow.RunID{} // by the run that made them: a child let go has no link
@@ -163,8 +219,8 @@ func (b *Backend) pruneOld(req backend.PruneRequest) error {
 				st.LetGo = true
 			}
 		}
-		for k := range b.groups {
-			if a, ok := journal.ParseAddress(k.group); ok && k.parent == id && slices.Contains(got.Instances, a.Instance) {
+		for _, k := range tied.groups[id] {
+			if a, ok := journal.ParseAddress(k.group); ok && slices.Contains(got.Instances, a.Instance) {
 				delete(b.groups, k)
 			}
 		}

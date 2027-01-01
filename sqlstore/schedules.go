@@ -113,14 +113,14 @@ func schedNotFound(flow, name string) error {
 
 // lockSched reads and locks one schedule row; nil when there is none. Its Def has
 // the flow, the name and the revision alone, so a row whose def cannot be read can
-// still be replaced.
+// still be replaced. So can one with a number column that holds none, which counts as 0.
 func (x *sqlTx) lockSched(flow, name string) (*backend.ScheduleRow, error) {
 	q := "SELECT " + schedCols + " FROM {schedules} WHERE flow = ? AND name = ?" + x.forUpdate()
 	r, _, err := scanSched(x.queryRow(q, flow, name))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
-	if err != nil {
+	if unread := (unreadSched{}); err != nil && !errors.As(err, &unread) {
 		return nil, err
 	}
 	return &r, nil

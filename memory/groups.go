@@ -107,12 +107,3 @@ func (t groupTable) GroupEnds(parent workflow.RunID, group string) ([]journal.Ch
 	}
 	return out, nil
 }
-
-// pruneGroups drops the groups of a run that is pruned.
-func (b *Backend) pruneGroups(id workflow.RunID) {
-	for k := range b.groups {
-		if k.parent == id {
-			delete(b.groups, k)
-		}
-	}
-}

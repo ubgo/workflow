@@ -86,7 +86,8 @@ type Querier interface {
 	// that has ended, or that was asked already, does not count, so 0 means that
 	// nothing is left to cancel. With a Limit below 0 it cancels none and returns 0.
 	// A run it cannot read, or that has such a parent or child, stays as it is and
-	// stops no other: the count and the changes then come with a *DamagedError.
+	// stops no other: the count and the changes then come with a *DamagedError. Any other
+	// error comes with those of the runs it cancelled before it.
 	CancelMatching(ctx context.Context, q RunQuery) (int, []journal.Change, error)
 }
 

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -21,8 +22,8 @@ import (
 // slot and its time to ask again has not come. asks: since when it may ask
 // again, once that time has come. The function works out the offers of a key
 // once, however many runs wait for it, so it is good for one call under one
-// lock.
-func (b *Backend) waiters(now time.Time) func(workflow.RunID) (waits bool, asks time.Time) {
+// lock. users are those of every key (usersByKey).
+func (b *Backend) waiters(users keyUsers, now time.Time) func(workflow.RunID) (waits bool, asks time.Time) {
 	offers := map[string]map[workflow.RunID]bool{}
 	return func(id workflow.RunID) (bool, time.Time) {
 		m := b.meta[id]
@@ -30,7 +31,7 @@ func (b *Backend) waiters(now time.Time) func(workflow.RunID) (waits bool, asks 
 			return false, time.Time{}
 		}
 		if _, ok := offers[m.blocked]; !ok {
-			offers[m.blocked] = b.offers(m.blocked, now)
+			offers[m.blocked] = b.offers(m.blocked, users()[m.blocked], now)
 		}
 		if offers[m.blocked][id] {
 			return false, time.Time{}
@@ -39,12 +40,56 @@ func (b *Backend) waiters(now time.Time) func(workflow.RunID) (waits bool, asks 
 	}
 }
 
+// keyUsers are the runs that hold, wait for or were offered each limit key.
+type keyUsers func() map[string][]workflow.RunID
+
+// usersByKey finds the users of all keys in one walk over the runs, at the first question:
+// a claim asks about each full key, and a walk for each would hold the lock for a time that
+// goes with the number of keys times that of all runs. Under one lock a claim makes no run
+// a new user of a key, so the lists stay good, and who reads one looks at each run again.
+func (b *Backend) usersByKey() keyUsers {
+	return sync.OnceValue(func() map[string][]workflow.RunID {
+		users := map[string][]workflow.RunID{}
+		for id, m := range b.meta {
+			for _, key := range m.keysInUse() {
+				users[key] = append(users[key], id)
+			}
+		}
+		return users
+	})
+}
+
+// usersOf are the users of one key, for a call that asks about no other.
+func (b *Backend) usersOf(key string) (users []workflow.RunID) {
+	for id, m := range b.meta {
+		if m.held[key] || m.blocked == key || m.offered == key {
+			users = append(users, id)
+		}
+	}
+	return users
+}
+
+// keysInUse are the keys that the run holds, waits for or was offered, each once.
+func (m *meta) keysInUse() []string {
+	if len(m.held) == 0 && m.blocked == "" && m.offered == "" {
+		return nil
+	}
+	keys := slices.Collect(maps.Keys(m.held))
+	for _, key := range []string{m.blocked, m.offered} {
+		if key != "" && !slices.Contains(keys, key) {
+			keys = append(keys, key)
+		}
+	}
+	return keys
+}
+
 // offers are the runs waiting for a key that its free slots are for: in each
 // claimGroup (so waiters no worker serves hide no other) the first ones, by
 // priority and then due time, as many as the key has free slots, less the runs
 // of that group a claim took for one and whose admission has not come yet. One
-// more would be claimed only to be refused. A key without a cap has room for all.
-func (b *Backend) offers(key string, now time.Time) map[workflow.RunID]bool {
+// more would be claimed only to be refused. A key without a cap has room for all. users are
+// the runs that use the key, or may.
+func (b *Backend) offers(key string, users []workflow.RunID, now time.Time) map[workflow.RunID]bool {
 	if key == "" {
 		return nil
 	}
@@ -52,11 +97,11 @@ func (b *Backend) offers(key string, now time.Time) map[workflow.RunID]bool {
 	if row := b.limits[key]; row != nil && row.set {
 		n, capped = row.max.N()
 	}
-	held := b.holders(key)
+	held := b.holders(key, users)
 	waiting := map[claimGroup][]*journal.RunState{}
 	taken := map[claimGroup]int{}
-	for id, m := range b.meta {
-		st := b.runs[id]
+	for _, id := range users {
+		st, m := b.runs[id], b.meta[id]
 		switch {
 		case st == nil:
 		case st.Status == journal.RunRunning && m.offered == key:

@@ -19,9 +19,9 @@ const cancelChunk = 500
 
 // CancelMatching implements backend.Querier: it cancels up to q.Limit matching
 // runs, every one when 0 and none below 0, a page to a transaction. It answers how many; 0 means
-// that none is left to cancel. An error after a page that committed is not told:
-// the answer is what was cancelled, and the next call meets the error again. The runs it
-// cannot read are told, beside the number: they stop none of the others.
+// that none is left to cancel. An error after a page that committed comes with what was
+// cancelled before it. The runs it cannot read are told, beside the number: they stop none
+// of the others.
 func (b *Backend) CancelMatching(ctx context.Context, q backend.RunQuery) (int, []journal.Change, error) {
 	if q.Limit < 0 {
 		return 0, nil, nil
@@ -37,9 +37,6 @@ func (b *Backend) CancelMatching(ctx context.Context, q backend.RunQuery) (int, 
 		p, err := b.cancelPage(ctx, q)
 		total, changes, bad = total+p.n, append(changes, p.changes...), append(bad, p.bad...)
 		if err != nil {
-			if total > 0 {
-				err = bad.err()
-			}
 			return total, changes, err
 		}
 		if p.next == "" || limit > 0 && total >= limit {
@@ -107,12 +104,17 @@ func (b *Backend) cancelRuns(ctx context.Context, q backend.RunQuery, ids []jour
 	err = b.s.inTx(ctx, func(x *sqlTx) error {
 		n, changes = 0, nil
 		// The page has runs of any depth, in the order of their ids: it is locked in
-		// one walk with the parents its ends go to, or two writes could deadlock.
+		// one walk with the parents its ends go to and the runs whose calls wait for
+		// one of them to end, or two writes could deadlock.
 		up, err := x.byParent(ids)
 		if err != nil {
 			return err
 		}
-		if err := x.lockFirst(ids, runIDs(slices.Collect(maps.Keys(up)))); err != nil {
+		asked, err := x.askedBy(ids)
+		if err != nil {
+			return err
+		}
+		if err := x.lockFirst(ids, append(asked, runIDs(slices.Collect(maps.Keys(up)))...)); err != nil {
 			return err
 		}
 		for _, id := range ids {

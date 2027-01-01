@@ -34,17 +34,15 @@ func (b *Backend) forgetKeys(before time.Time) {
 	}
 }
 
-// makerGone notes, on every run that a pruned run made, when that run ended.
-func (b *Backend) makerGone(id workflow.RunID, ended time.Time) {
-	for _, m := range b.meta {
-		if m.madeBy == id {
+// makerGone notes, on every run that a pruned run made, when that run ended. One of made
+// that was pruned since is among the kept keys.
+func (b *Backend) makerGone(made []workflow.RunID, ended time.Time) {
+	for _, id := range made {
+		if m := b.meta[id]; m != nil {
 			m.keyUntil = ended
-		}
-	}
-	for k, p := range b.pruned {
-		if p.madeBy == id && p.ended.Before(ended) {
+		} else if p, ok := b.pruned[id]; ok && p.ended.Before(ended) {
 			p.ended = ended
-			b.pruned[k] = p
+			b.pruned[id] = p
 		}
 	}
 }

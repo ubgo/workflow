@@ -155,6 +155,27 @@ func (x *sqlTx) byParent(ids []journal.RunID) (map[string][]string, error) {
 	return out, err
 }
 
+// askedBy are the runs whose calls wait for one of ids to end (journal.RunState.AskedBy).
+// They are read before the locks are taken, so one that asks a moment later is missed, and
+// then locked late: that may end in a deadlock, which the database breaks, and the write runs
+// again. SQLite has one lock for all, and needs none of this.
+func (x *sqlTx) askedBy(ids []journal.RunID) (asked []journal.RunID, err error) {
+	if !x.s.pg() {
+		return nil, nil
+	}
+	err = inChunks(ids, func(in string, args []any) error {
+		q := "SELECT id, state FROM {runs} WHERE id IN (" + in + ") AND position(CAST(? AS bytea) in state) > 0"
+		states, err := queryAll(x, scanTwo, q, append(args, []byte(`"askedBy":`))...)
+		for _, r := range states {
+			if c, err := decode([]byte(r[1])); err == nil { // Run says what is wrong with one that does not
+				asked = append(asked, c.State.AskedBy...)
+			}
+		}
+		return err
+	})
+	return asked, err
+}
+
 // eachChild calls fn with every live child of parents. It is one statement
 // per level of the tree whose parents are parameters, not one recursive
 // statement: joined to the recursion, the planner guesses a run's children

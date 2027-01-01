@@ -85,11 +85,15 @@ func (b *Backend) Admit(ctx context.Context, a backend.Admission) (bool, []journ
 		}
 		row := b.limits[k.Key]
 		n, capped := row.max.N()
-		if capped && b.holders(k.Key)+a.Outside[k.Key] >= n {
+		if !capped {
+			continue
+		}
+		users := b.usersOf(k.Key)
+		if b.holders(k.Key, users)+a.Outside[k.Key] >= n {
 			// full: the run goes back queued, no try counted, and the claim
 			// passes over it until a slot of the key is given back
 			giveAll := b.refusedHolder(k.Key)
-			offers := b.offers(k.Key, b.clock.Now())
+			offers := b.offers(k.Key, users, b.clock.Now())
 			cs, err := b.unadmitted(ctx, a)
 			if err != nil {
 				return false, nil, err
@@ -149,12 +153,12 @@ func (b *Backend) release(id workflow.RunID, parked bool) {
 	}
 }
 
-// holders counts the runs that hold a key's slot now. A stopped run holds
+// holders counts the users of a key that hold a slot of it now. A stopped run holds
 // none: the write that stopped it took them (update).
-func (b *Backend) holders(key string) int {
+func (b *Backend) holders(key string, users []workflow.RunID) int {
 	n := 0
-	for _, m := range b.meta {
-		if m.held[key] {
+	for _, id := range users {
+		if m := b.meta[id]; m != nil && m.held[key] {
 			n++
 		}
 	}
