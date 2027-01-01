@@ -243,27 +243,22 @@ func (p *planner) notesOnDone() (notes []string) {
 		switch {
 		case !s.isOf(v.Instance) || s.GivenBack || !s.happened():
 			continue
-		case told[id]:
-			if s.Attempt != v.Attempt {
-				olders.add(id, cmp.Or(r.Key, "the body"), s)
-			}
-			continue
 		case s.Attempt == v.Attempt: // PlannedCall shows it, but not what an older try of its effect did
-			told[id] = s.Done
+			told[id] = told[id] || s.Done
 			continue
 		case r.Kind == KindSpawn, r.Kind == KindCall: // the notes on the children tell it
 			continue
-		case s.Reached && !p.next[request]:
-			continue
-		}
-		if told[id] = true; p.tellsEarlier(request) && s.sent == newest[request] {
+		case s.Reached && !p.next[request] && !told[id]:
 			continue
 		}
 		n := v.Declines[request]
 		if p.raise[request] {
 			n++
 		}
-		notes = append(notes, fmt.Sprintf("%s of attempt %d %s: %s", cmp.Or(r.Key, "the body"), s.Attempt, s.known(), v.madeAgain(s, WithDecline(request, n))))
+		line := olders.line(v, told, id, cmp.Or(r.Key, "the body"), s, WithDecline(request, n))
+		if line != "" && !(p.tellsEarlier(request) && s.sent == newest[request]) {
+			notes = append(notes, line)
+		}
 	}
 	return append(notes, olders.notes()...)
 }
@@ -274,6 +269,19 @@ type olderTries struct {
 	ids      []string // in the order they were found
 	names    map[string]string
 	attempts map[string][]string
+}
+
+// line is what a plan says of s, which stands or may: what becomes of it when its place is
+// reached again and the same request goes out under the key next. It is "" when told has the
+// id already (isTold): then s is only counted, for notes. Who calls it passes over what has
+// its line elsewhere.
+func (o *olderTries) line(v View, told map[string]bool, id, name string, s Stand, next string) string {
+	if isTold(told, id, s.happened()) {
+		o.add(id, name, s)
+		return ""
+	}
+	told[id] = s.happened()
+	return fmt.Sprintf("%s of attempt %d %s: %s", name, s.Attempt, s.known(), v.madeAgain(s, next))
 }
 
 // add counts s, which stands, under id, when it had no key. name is what a note calls it.
@@ -454,16 +462,9 @@ func (v View) notesOnOlder(told map[string]bool, skip func(Stand) bool) (notes [
 			name, request = CallName(most, s.Generation, "the body"), BodyKey(g.Instance)
 		}
 		id := cmp.Or(s.effect, g.withoutKey(r))
-		if isTold(told, id, s.happened()) {
-			olders.add(id, name, s)
-			continue
+		if line := olders.line(v, told, id, name, s, WithDecline(request, v.Declines[request])); line != "" {
+			notes = append(notes, line)
 		}
-		told[id] = s.happened()
-		how := "with the list it had it starts the same children, and another item makes another child"
-		if r.Kind != KindSpawn {
-			how = v.madeAgain(s, WithDecline(request, v.Declines[request]))
-		}
-		notes = append(notes, fmt.Sprintf("%s of attempt %d %s: %s", name, s.Attempt, s.known(), how))
 	}
 	return append(notes, olders.notes()...)
 }
@@ -473,6 +474,8 @@ func (v View) notesOnOlder(told map[string]bool, skip func(Stand) bool) (notes [
 func (v View) madeAgain(s Stand, next string) string {
 	later := v.laterAction(s)
 	switch {
+	case s.Record.Kind == KindSpawn:
+		return "with the list it had it starts the same children, and another item makes another child"
 	case s.sent == "":
 		return "it had no key, so made again it happens a second time"
 	case next != s.sent:
