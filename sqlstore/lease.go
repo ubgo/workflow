@@ -35,6 +35,7 @@ func (b *Backend) Renew(ctx context.Context, run workflow.RunID, lease journal.L
 		cancel int64
 		flow   string
 		holder sql.NullString
+		listed bool // the node has a row
 	)
 	err = s.inTxLane(ctx, laneRenew, func(x *sqlTx) error {
 		now, err := x.now()
@@ -49,12 +50,13 @@ func (b *Backend) Renew(ctx context.Context, run workflow.RunID, lease journal.L
 		if err != nil {
 			return err
 		}
-		return b.renewed(x, now, flow, holder.String) // the node's time, in the same write
+		listed, err = b.renewed(x, now, flow, holder.String) // the node's time, in the same write
+		return err
 	})
 	if err != nil {
 		return false, err
 	}
-	b.renewedAt(flow, holder.String)
+	b.renewedAt(flow, holder.String, listed)
 	return cancel == 1, nil
 }
 

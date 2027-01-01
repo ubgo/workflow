@@ -211,18 +211,24 @@ func emptyBy(level, leak float64, at time.Time) int64 {
 	return storable.Later(empty, time.Hour-1) / int64(time.Hour) * int64(time.Hour)
 }
 
-// pruneBuckets deletes up to n rows of buckets that have drained, those empty for longest
-// first: such a bucket is the same as none. One that a call has now is passed over.
-func (b *Backend) pruneBuckets(ctx context.Context, n int) error {
-	for n > 0 {
+// pruneBuckets deletes the rows of buckets that have drained, those empty for longest
+// first: such a bucket is the same as none. One that a call has now is passed over. It goes
+// on for a quarter of the time the call has, and not to a number of rows: the answer of a
+// Prune counts runs alone, so nobody would call again for the rest.
+func (b *Backend) pruneBuckets(ctx context.Context) error {
+	spent := func() bool { return false }
+	if end, ok := ctx.Deadline(); ok {
+		stop := time.Now().Add(time.Until(end) / 4)
+		spent = func() bool { return !time.Now().Before(stop) }
+	}
+	for {
 		var empty []string
 		err := b.s.inTx(ctx, func(x *sqlTx) error {
 			now, err := x.now()
 			if err != nil {
 				return err
 			}
-			empty, err = x.strings("SELECT key_hash FROM {buckets} WHERE empty_by <= ? ORDER BY empty_by LIMIT ?"+x.s.skipLocked(),
-				nanos(now), min(n, pruneRead))
+			empty, err = x.strings("SELECT key_hash FROM {buckets} WHERE empty_by <= ? ORDER BY empty_by LIMIT ?"+x.s.skipLocked(), nanos(now), pruneRead)
 			if err != nil {
 				return err
 			}
@@ -231,10 +237,8 @@ func (b *Backend) pruneBuckets(ctx context.Context, n int) error {
 				return err
 			})
 		})
-		if err != nil || len(empty) < pruneRead {
+		if err != nil || len(empty) < pruneRead || spent() {
 			return err
 		}
-		n -= len(empty)
 	}
-	return nil
 }

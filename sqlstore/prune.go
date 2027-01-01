@@ -41,8 +41,8 @@ import (
 const pruneRead = 500
 
 // Prune implements backend.Pruner: it deletes up to N final runs that ended before
-// Before, the old generations of up to N live runs, up to N rate limit buckets that have
-// drained, and up to N kept keys that ended before KeysBefore. A child stays while its
+// Before, the old generations of up to N live runs, the rate limit buckets that have
+// drained, for a quarter of its time, and up to N kept keys that ended before KeysBefore. A child stays while its
 // parent is there, and the undo of a run while that run is there. The answer counts whole
 // runs alone; with an error it is what was pruned until then. With an N of 0 or below it
 // deletes nothing.
@@ -53,7 +53,7 @@ func (b *Backend) Prune(ctx context.Context, req backend.PruneRequest) (int, err
 	if err := b.pruneOld(ctx, req); err != nil {
 		return 0, err
 	}
-	if err := b.pruneBuckets(ctx, req.N); err != nil {
+	if err := b.pruneBuckets(ctx); err != nil {
 		return 0, err
 	}
 	pruned, err := b.pruneWhole(ctx, req)

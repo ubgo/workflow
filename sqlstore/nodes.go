@@ -291,27 +291,33 @@ func (x *sqlTx) upsertNode(flow, node string, now time.Time, served string, live
 }
 
 // renewed writes the node's time in the transaction that renews a lease, when
-// that is due. The caller calls renewedAt after the commit.
-func (b *Backend) renewed(x *sqlTx, now time.Time, flow, node string) error {
+// that is due; there is false when the node has no row to write it in. The caller calls
+// renewedAt after the commit.
+func (b *Backend) renewed(x *sqlTx, now time.Time, flow, node string) (there bool, err error) {
 	if node == "" {
-		return nil
+		return true, nil
 	}
 	if _, due := b.renewalDue(nodeKey{flow, node}); !due {
-		return nil
+		return true, nil
 	}
-	_, err := x.exec("UPDATE {flow_nodes} SET seen = ? WHERE flow = ? AND node = ?", nanos(now), flow, node)
-	return err
+	n, err := x.exec("UPDATE {flow_nodes} SET seen = ? WHERE flow = ? AND node = ?", nanos(now), flow, node)
+	return n > 0, err
 }
 
 // renewedAt notes, after the commit, that a renewal wrote its node's time. A node
 // for which this process has not claimed yet is noted too, so it
-// writes no more often than renewalDue says.
-func (b *Backend) renewedAt(flow, node string) {
+// writes no more often than renewalDue says. So is one whose row is not there, since
+// another worker forgot it (upsertNode), but as one that serves nothing: the next heartbeat
+// or claim then writes the row again.
+func (b *Backend) renewedAt(flow, node string, there bool) {
 	if node == "" {
 		return
 	}
 	k := nodeKey{flow, node}
 	if last, due := b.renewalDue(k); due {
+		if !there {
+			last.served = ""
+		}
 		b.noteWrite(k, last.served, last.within)
 	}
 }

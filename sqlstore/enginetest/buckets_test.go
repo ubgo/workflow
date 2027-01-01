@@ -383,7 +383,7 @@ func TestBucketStoresAgree(t *testing.T) {
 }
 
 // TestPruneDeletesEmptyBuckets: a prune deletes the rows of buckets that have drained, by
-// the store's clock, however many, and up to its number. One that still holds something
+// the store's clock, however many, and whatever number of runs it is given. One that still holds something
 // stays, and so does its wait. A key whose row is gone begins anew.
 func TestPruneDeletesEmptyBuckets(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
@@ -415,8 +415,7 @@ func TestPruneDeletesEmptyBuckets(t *testing.T) {
 		}
 		prune(10, 6)
 		fk.Advance(time.Hour)
-		prune(2, 4)
-		prune(10, 1)
+		prune(2, 1)
 		full()
 		if w, err := b.Take(r.ctx, "shop 1", 2, 1, 2); err != nil || w != 0 {
 			t.Fatalf("a key whose row is gone waits %v, %v; want an empty bucket", w, err)
@@ -472,6 +471,37 @@ func TestBucketsRefuseAKeyThatIsNoText(t *testing.T) {
 					}
 				}
 			}
+		}
+	})
+}
+
+// TestAPruneRoundLeavesNoDrainedBuckets calls Prune as a round of a worker does, 500 runs at
+// a time and not again once fewer were deleted: no drained bucket waits for the next round.
+func TestAPruneRoundLeavesNoDrainedBuckets(t *testing.T) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
+		fk := clock.NewFake(time.Date(2027, 1, 4, 9, 0, 0, 0, time.UTC))
+		r := newRig(t, limited(t, 2*time.Minute), e, fk)
+		table := e.Table(r.loc, "buckets")
+		q := "INSERT INTO " + table + " (key_hash, bkey, level, at, empty_by) WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000) " +
+			"SELECT 'k' || i, 'k' || i, 1, 1, " + fmt.Sprint(fk.Now().Add(-time.Hour).UnixNano()) + " FROM n"
+		if _, err := r.s.DB().ExecContext(r.ctx, q); err != nil {
+			t.Fatal(err)
+		}
+		if n := r.count("SELECT COUNT(*) FROM " + table); n != 2000 {
+			t.Fatalf("setting: %d buckets, want 2000", n)
+		}
+		const chunk, chunks = 500, 20
+		for range chunks {
+			n, err := r.be.Prune(r.ctx, backend.PruneRequest{Before: fk.Now(), N: chunk})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n < chunk {
+				break
+			}
+		}
+		if n := r.count("SELECT COUNT(*) FROM " + table); n != 0 {
+			t.Errorf("%d drained buckets are left after a round; the next one is 5 minutes later", n)
 		}
 	})
 }
