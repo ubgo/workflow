@@ -160,3 +160,33 @@ func TestAPromiseTakenBackIsHeldAgainstWhatIsOwed(t *testing.T) {
 		})
 	}
 }
+
+// A refund with a key is at work when the process dies, so nobody knows whether it worked.
+// The next release no longer sends the key. The doc of Compensating says that only the same
+// refund, still Keyed, may be sent again, and that the run stops as changed before anything
+// is sent. With no reset between the two tries, that must hold too.
+func TestARefundInFlightThatLostItsKeyIsNotSentAgain(t *testing.T) {
+	for name, c := range map[string]struct {
+		keyed bool
+		tries int
+	}{"it sends its key still": {true, 2}, "it sends no key now": {false, 1}} {
+		t.Run(name, func(t *testing.T) {
+			ctx, stop := context.WithCancel(bg)
+			defer stop()
+			o := &refunding{now: says{keyed: true}, linked: true, stop: stop}
+			fl, st := o.flow(), journal.NewMemoryJournal()
+			opts := []workflow.InlineOption{workflow.Store(st), workflow.RunIDOf("r")}
+			if _, err := workflow.RunInline(ctx, fl, "o", opts...); err == nil || o.tries != 1 {
+				t.Fatalf("setting: the first pass is cut off: %v, %d tries", err, o.tries)
+			}
+			if r := refundIn(t, st); r.Status != journal.StatusRunning || !r.Keyed || r.Compensates != "pay#0" {
+				t.Fatalf("setting: the keyed refund is at work: %+v", r)
+			}
+			o.now = says{keyed: c.keyed}
+			_, err := workflow.RunInline(bg, fl, "o", opts...)
+			if o.tries != c.tries || errors.Is(err, workflow.ErrChanged) == c.keyed {
+				t.Errorf("the run ended with %v after %d tries of the refund, want %d, and ErrChanged only when the key is gone", err, o.tries, c.tries)
+			}
+		})
+	}
+}

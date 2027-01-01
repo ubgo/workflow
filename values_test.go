@@ -606,3 +606,42 @@ func TestAHistoryHasAnUpperBound(t *testing.T) {
 		}
 	}
 }
+
+// A call that gives something back is at work, or waits for its next try, when new code sends
+// it without its key. It may have worked, and the provider could not tell the next one from it.
+func TestARefundInFlightKeepsItsKey(t *testing.T) {
+	sent := journal.Record{Key: "refund#0", Kind: journal.KindDo, Status: journal.StatusRunning, Compensates: "pay#0", Keyed: true, Canon: []byte(`1`)}
+	with := func(change func(*journal.Record)) journal.Record {
+		r := sent
+		change(&r)
+		return r
+	}
+	plain := with(func(r *journal.Record) { r.Compensates = "" })
+	for name, c := range map[string]struct {
+		r       journal.Record
+		below   bool // the run gives something back for a run above
+		now     call
+		changed bool
+	}{
+		"it sends its key still":   {r: sent, now: call{keyed: true}},
+		"it sends no key now":      {r: sent, changed: true},
+		"it waits for its try":     {r: with(func(r *journal.Record) { r.Status = journal.StatusRetry }), changed: true},
+		"it snoozed":               {r: with(func(r *journal.Record) { r.Status = journal.StatusSnooze }), changed: true},
+		"nothing was sent yet":     {r: with(func(r *journal.Record) { r.Status, r.Definite = journal.StatusRetry, true })},
+		"its input was not saved":  {r: with(func(r *journal.Record) { r.Status, r.Canon = journal.StatusRetry, nil })},
+		"it is over":               {r: with(func(r *journal.Record) { r.Status = journal.StatusDone })},
+		"it never sent a key":      {r: with(func(r *journal.Record) { r.Keyed = false })},
+		"it only looked":           {r: with(func(r *journal.Record) { r.ReadOnly = true })},
+		"it gives nothing back":    {r: plain},
+		"in a run that gives back": {r: plain, below: true, changed: true},
+		"with its key, there":      {r: plain, below: true, now: call{keyed: true}},
+		"it only looks now, there": {r: plain, below: true, now: call{looks: true}, changed: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := &pass{run: journal.Begun{GivesBack: c.below}}
+			if err := p.sameLink(c.r, c.now, c.r.Compensates); errors.Is(err, ErrChanged) != c.changed {
+				t.Errorf("%v, want ErrChanged: %v", err, c.changed)
+			}
+		})
+	}
+}

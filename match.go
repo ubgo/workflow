@@ -35,6 +35,7 @@ type call struct {
 	canon []byte       // the canonical input; nil where a call has none
 	in    reflect.Type // of the input
 	looks bool         // the code says now that it changes nothing outside the run
+	keyed bool         // the code says now that it sends its key
 }
 
 // match is a call's place in the history.
@@ -73,7 +74,7 @@ func resolveCall(ctx Ctx, c call) (match, error) {
 		if err := p.sameCall(m, c); err != nil {
 			return m, p.halt(err)
 		}
-		if err := sameLink(m.rec, c, compensates(ctx)); err != nil {
+		if err := p.sameLink(m.rec, c, compensates(ctx)); err != nil {
 			return m, p.halt(err)
 		}
 	} else if p.req.Replay { // the code needs more than the history holds
@@ -223,20 +224,27 @@ func (p *pass) sameCall(m match, c call) error {
 // reset read. One that is over keeps its link, whatever the code says, and the link of one
 // that only looked says nothing as long as it only looks now too. One that gives something
 // back and only looks now is refused with the same link: a look that is done would count as
-// a refund that is, and an earlier try may have been refused.
-func sameLink(r journal.Record, c call, undoes string) error {
+// a refund that is, and an earlier try may have been refused. Nor is one sent again that
+// sends its key no more, unless no try sent anything: the provider could not tell it from
+// another one. In a run that gives something back for a run above, each call does.
+func (p *pass) sameLink(r journal.Record, c call, undoes string) error {
 	links := r.Kind == journal.KindDo || r.Kind == journal.KindRun || r.Kind == journal.KindCall
+	gives := (r.Compensates != "" || p.run.GivesBack) && !r.OnlyLooks()
+	of := cmp.Or(r.Compensates, "something for a run above")
 	switch {
 	case !links || r.Finished() || r.OnlyLooks() && c.looks:
 		return nil
-	case r.Compensates != "" && !r.OnlyLooks() && c.looks:
+	case gives && c.looks:
 		return &journal.ChangedCallError{Key: r.Key, Err: fmt.Errorf("%w: %s runs, and was saved as one that gives back %s, the code now says that it changes nothing (%s)",
-			ErrChanged, r.Key, r.Compensates, howToBump)}
-	case r.Compensates == undoes:
-		return nil
+			ErrChanged, r.Key, of, howToBump)}
+	case r.Compensates != undoes:
+		return &journal.ChangedCallError{Key: r.Key, Err: fmt.Errorf("%w: %s runs, and was saved as one that gives back %s, the code now says %s (%s)",
+			ErrChanged, r.Key, cmp.Or(r.Compensates, "nothing"), cmp.Or(undoes, "nothing"), howToBump)}
+	case gives && r.Keyed && !c.keyed && r.Canon != nil && !isUnsentSoFar(r):
+		return &journal.ChangedCallError{Key: r.Key, Err: fmt.Errorf("%w: %s runs, gives back %s, and may have done it: %s now sends the same request without its key, since its action is not Keyed any more, and the provider could do it twice (%s)",
+			ErrChanged, r.Key, of, r.Key, howToBump)}
 	}
-	return &journal.ChangedCallError{Key: r.Key, Err: fmt.Errorf("%w: %s runs, and was saved as one that gives back %s, the code now says %s (%s)",
-		ErrChanged, r.Key, cmp.Or(r.Compensates, "nothing"), cmp.Or(undoes, "nothing"), howToBump)}
+	return nil
 }
 
 // duplicateWarning warns that another input is another request: made again by a
@@ -478,7 +486,9 @@ func textOf(v reflect.Value) ([]byte, bool) {
 
 // encodeResult is a result as it is saved: plain JSON, no secret in it, and no
 // string that JSON would change without a word, such as an id with a byte that is
-// not UTF-8.
+// not UTF-8. Half of a surrogate pair in raw JSON is kept as it was sent, where an input
+// with one is refused: the work was done, and a refusal would lose its answer. A
+// json.RawMessage reads it back as it was, and a string has U+FFFD in its place.
 func encodeResult(v any) ([]byte, error) {
 	if err := refuseSecret(v); err != nil {
 		return nil, err

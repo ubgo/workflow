@@ -542,6 +542,7 @@ func (st *RunState) begun() Begun {
 		last = &e
 	}
 	return Begun{
+		GivesBack:     st.givesBack(),
 		Owed:          st.owed(),
 		Stood:         st.stood(),
 		StoodPruned:   st.mayHaveStoodPruned(),

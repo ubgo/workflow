@@ -100,3 +100,23 @@ func TestWhichOfSeveralTriesAPrunedOneMayBe(t *testing.T) {
 		}
 	}
 }
+
+// A pass is told whether its whole run gives back what a run above it did.
+func TestAPassIsToldThatItsRunGivesBack(t *testing.T) {
+	for name, c := range map[string]struct {
+		undoOf RunID
+		parent *Parent
+		want   bool
+	}{
+		"an undo":                    {undoOf: "r", want: true},
+		"a child of a compensation":  {parent: &Parent{Undoing: true}, want: true},
+		"a child":                    {parent: &Parent{}},
+		"a run that no call started": {},
+	} {
+		var st RunState
+		st.UndoOf, st.Parent = c.undoOf, c.parent
+		if got := st.begun().GivesBack; got != c.want {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
+	}
+}

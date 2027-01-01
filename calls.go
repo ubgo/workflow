@@ -178,7 +178,6 @@ func ReadOnly() CallOption { return readOnlyOption{} }
 type work[T any] struct {
 	call
 	input    []byte // for the run page and undo
-	keyed    bool
 	readOnly bool
 	noEffect bool
 	run      func(context.Context) (T, error)
@@ -242,9 +241,8 @@ func Do[In, Out any](ctx Ctx, id string, a Action[In, Out], in In, opts ...CallO
 		return zero, misuse(ctx, err)
 	}
 	w := work[Out]{
-		call:     call{id: id, kind: journal.KindDo, what: name, canon: canon, in: reflect.TypeFor[In]()},
+		call:     call{id: id, kind: journal.KindDo, what: name, canon: canon, in: reflect.TypeFor[In](), keyed: isKeyed(a)},
 		input:    canon,
-		keyed:    isKeyed(a),
 		readOnly: isReadOnly(a),
 		noEffect: isNoEffect(a),
 	}

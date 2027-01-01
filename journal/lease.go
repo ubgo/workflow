@@ -197,6 +197,7 @@ type Begun struct {
 	Output        []byte            // when done
 	OutputCodec   string            // the name of the codec that wrote Output
 	Err           *SavedError       // why the run failed or stopped as changed; a cancelled one may have it too
+	GivesBack     bool              // the whole run gives back what a run above it did: an undo, or a child below a compensation
 	Owed          []OwedCall        // what earlier attempts gave back, which this one makes again first
 	// Stood are the Do, Run and Call calls that an earlier attempt of the generation made
 	// and that stand, or may, the newest first. One that is Keyed is here only while it has
