@@ -87,9 +87,9 @@ func (m *wordLife) isUndoneNow() bool { return m.undoneIn > 0 && m.undoneIn == m
 const overOlderBack = "a reset without a new key after an undo of what older attempts did"
 
 // buildsOnBack reports whether the current attempt of the run, or of one that it started, asked for
-// a charge which is back, or kept the call that did. An undo that gave back what older attempts did
-// alone, under keys that an operator replaced since, holds nobody: nothing of it is kept or asked for
-// again.
+// a charge which undo gave back, or kept the call that did. An undo that gave back what older attempts
+// did alone, under keys that an operator replaced since, holds nobody: nothing of it is kept or asked
+// for again. What the order gave back itself holds nobody either: that is its own history.
 func (m *wordLife) buildsOnBack(run workflow.RunID) bool {
 	v, err := m.st.View(bg, run)
 	if err != nil { // pruned
@@ -99,7 +99,7 @@ func (m *wordLife) buildsOnBack(run workflow.RunID) bool {
 		isKept := func(r journal.Record) bool {
 			return r.Attempt == c.try && pathOf(r.Key) == c.path[strings.LastIndex(c.path, "/")+1:]
 		}
-		if c.run == run && c.gen == v.Generation && c.back > 0 && (c.try == v.Attempt || slices.ContainsFunc(v.Records, isKept)) {
+		if c.run == run && c.gen == v.Generation && c.byUndo && (c.try == v.Attempt || slices.ContainsFunc(v.Records, isKept)) {
 			return true
 		}
 	}

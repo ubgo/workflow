@@ -381,8 +381,9 @@ func (u bankUndo) Undo(ctx context.Context, _, id string) error {
 		u.bank.beside = nil
 		other()
 	}
+	before := c.back
 	_, err := u.bank.giveBack(callKey(ctx), c.path+" by undo", func() []*charge { return []*charge{c} })
-	c.byUndo = c.byUndo || c.back > 0
+	c.byUndo = c.byUndo || c.back > before // the order may have given it back before
 	return err
 }
 
