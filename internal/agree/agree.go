@@ -808,7 +808,8 @@ func (h *history) holdNotes(s *said, say func(t *thing, kind, how string)) {
 			}
 			isWrong := func(t *thing) bool {
 				word := s.standings[t]
-				return word == givenBack || word == nothing || m[2] == "stands" && (word != stands || s.began[t])
+				return word == givenBack || word == nothing || m[2] == "stands" && (word != stands || s.began[t]) ||
+					m[2] == "may stand" && (word == mayBeBack || s.began[t])
 			}
 			if len(of) > 0 && !slices.ContainsFunc(of, func(t *thing) bool { return !isWrong(t) }) {
 				say(of[0], "a note of a reset and Standings contradict one another", note)

@@ -185,6 +185,7 @@ func holdNoteDoubt(v journal.View, s *said, plan journal.ResetPlan, say func(kin
 		return isDoubted(tries) && !speaksOfDoubt(text)
 	}
 	for _, note := range plan.Notes {
+		holdNoteWords(s, note, say)
 		if m := olderNote.FindStringSubmatch(note); m != nil {
 			for part := range strings.SplitSeq(m[2], " and ") {
 				number, _, _ := strings.Cut(part, " ")
