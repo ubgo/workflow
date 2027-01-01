@@ -743,3 +743,61 @@ func spawnAfterARefusal(t *testing.T, bad int) {
 		t.Fatalf("the group's child has not one name on two passes or more: %v", refs)
 	}
 }
+
+// lostHash refuses to seal the input of charge#0, and hashes nothing after that if isGone.
+type lostHash struct {
+	*xorCodec
+	isGone, refused bool
+}
+
+func (c *lostHash) Marshal(ctx context.Context, info journal.CodecInfo, v any) ([]byte, error) {
+	if info.Key == "charge#0" && info.Payload == journal.PayloadInput {
+		c.refused = true
+		return nil, errors.New("seal: access denied")
+	}
+	return c.xorCodec.Marshal(ctx, info, v)
+}
+
+func (c *lostHash) KeyHash(ctx context.Context, id string, b []byte) ([]byte, error) {
+	if c.isGone && c.refused {
+		return nil, errors.New("hash: access denied")
+	}
+	return c.xorCodec.KeyHash(ctx, id, b)
+}
+
+// A call whose first try hashed its input and could not seal it knows which request it
+// stands for. A later try that cannot hash does not forget that: a plan would then take the
+// call for whatever an older attempt did at its place.
+func TestALaterTryKeepsWhatACallMeant(t *testing.T) {
+	for second, isGone := range map[string]bool{"seal: access denied": false, "hash: access denied": true} {
+		t.Run(second, func(t *testing.T) {
+			st := journal.WithCodec(journal.NewMemoryJournal(), &lostHash{xorCodec: &xorCodec{key: 3, hash: "k"}, isGone: isGone})
+			fl := workflow.Define("order", func(ctx workflow.Ctx, in int) (int, error) {
+				return workflow.Do(ctx, "charge", neverRun{t}, in, workflow.Retry(workflow.RetryPolicy{Attempts: 2, Initial: time.Millisecond}))
+			})
+			if _, err := workflow.RunInline(t.Context(), fl, 7, workflow.Store(st), workflow.RunIDOf("r")); err == nil {
+				t.Fatal("setting: the run is done")
+			}
+			v, err := st.View(t.Context(), "r")
+			if err != nil || len(v.Records) != 1 || len(v.Records[0].TryErrs) != 2 {
+				t.Fatalf("setting: records %+v, %v; want one with two tries that failed", v.Records, err)
+			}
+			r := v.Records[0]
+			if last := r.TryErrs[1].Msg; !strings.Contains(last, second) || r.Request != "" {
+				t.Fatalf("setting: the last try failed with %q, request %q; want %q and nothing sent", last, r.Request, second)
+			}
+			if r.Meant == "" {
+				t.Error("the call forgot which request it stands for")
+			}
+		})
+	}
+}
+
+type neverRun struct{ t *testing.T }
+
+func (neverRun) Name() string { return "charge" }
+
+func (n neverRun) Run(context.Context, int) (int, error) {
+	n.t.Error("the action ran, though its input could not be saved")
+	return 0, nil
+}

@@ -92,7 +92,7 @@ type Record struct {
 	// anything: its input could not be saved, or the time of the child was over. It was never
 	// sent and no key is made of it. It says which work of an older attempt the call stands
 	// for, since a reset may bring the calls in another order. "" for every other call, and
-	// where the input could not be hashed.
+	// where no try could hash the input.
 	Meant    string `json:"meant,omitempty"`
 	Child    string `json:"child,omitempty"`    // a Call's child run key
 	Definite bool   `json:"definite,omitempty"` // the last outcome was an answer: a success, a failure marked Permanent, or a try that was never sent

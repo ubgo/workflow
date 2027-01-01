@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -404,8 +405,8 @@ func execute[T any](ctx Ctx, w work[T]) (T, error) {
 				return zero, cerr
 			}
 			r.KeyUse = keyUseAfter(r, false)
-			v := p.judge(r, w.retry, now, unsentError{err}) // while r still names its request
-			r.InputFP, r.Request, r.Meant = "", "", r.Request
+			v := p.judge(r, w.retry, now, unsentError{err})                    // while r still names its request
+			r.InputFP, r.Request, r.Meant = "", "", cmp.Or(r.Request, r.Meant) // a try before this one may know it
 			return zero, p.failedTry(m.sc, r, w.retry, v, now)
 		}
 		r.Input = r.Canon
