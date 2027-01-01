@@ -41,7 +41,7 @@ func (v View) leftUnder(stands []Stand, above compensationClaim) []remains {
 	named := map[string]bool{} // the effects (Stand.effect) that are in out
 	compensating := v.CompensatingCalls()
 	var out []remains
-	for _, s := range v.notEmptied(withWords(stands, func(s Stand) compensationClaim { return v.claimBelow(s.Record, *s.in, "", above) })) {
+	for _, s := range v.notEmptied(withWords(stands, func(s Stand) compensationClaim { return v.claimBelow(s.Record, *s.in, nil, "", above) })) {
 		if compensating[s.place(v.Run)] || s.Reached && (s.Body() || named[s.effect] || s.word.state == "") { // Reached: the attempt that did it again speaks for it
 			continue
 		}
@@ -52,7 +52,7 @@ func (v View) leftUnder(stands []Stand, above compensationClaim) []remains {
 			named[s.effect] = true
 		case s.Reached: // the later call of the same child is in the list, or its child told that nothing is left: each end tells of every attempt
 		case !told.all || len(told.but) > 0 || s.Pruned && !s.GivenBack && s.in.Pruned.Children > 0: // a line does not say what the children told
-			rest := Stand{word: v.claimBelow(s.Record, *s.in, "", above).wordOfRest()}
+			rest := Stand{word: v.claimBelow(s.Record, *s.in, nil, "", above).wordOfRest()}
 			out = append(out, remains{Stand: s, below: told.but, more: told.more, belowDoubt: rest.doubt()})
 		}
 	}

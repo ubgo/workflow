@@ -148,3 +148,32 @@ func TestAChildLinkedAfterAResetIsACompensation(t *testing.T) {
 		})
 	}
 }
+
+// The only history of a charge is the line of a pruned generation, and an undo gave it back while
+// that was there. A person who is sent to the provider hears that first.
+func TestTheRefusalOverAPrunedGenerationTellsOfAnUndo(t *testing.T) {
+	const before = "an undo of this run began before"
+	for name, c := range map[string]struct {
+		undone int // the attempt that an undo touched, 0 for none
+		says   bool
+	}{"none": {0, false}, "in that attempt": {2, true}, "in one before it": {1, false}} {
+		v := ended("order")
+		v.Generation, v.Attempt = 2, 3
+		v.Past = []journal.Stretch{{Instance: "order1", Generation: 1, Attempt: 2, Continued: true, Pruned: &journal.PrunedStretch{Stood: true}}}
+		for n := 1; n < v.Attempt; n++ {
+			end := journal.AttemptEnd{N: n}
+			if n == c.undone {
+				end.Undone = &journal.UndoMark{Whole: true}
+			}
+			v.Attempts = append(v.Attempts, end)
+		}
+		store := views{runs: map[journal.RunID]journal.View{"order": v}}
+		_, err := undo.Plan(context.Background(), store, "order", actions(t, act{name: "charge", keyed: true, book: &book{}}))
+		if err == nil || !strings.Contains(err.Error(), "was pruned") {
+			t.Fatalf("setting: %s: %v", name, err)
+		}
+		if got := strings.Contains(err.Error(), before); got != c.says {
+			t.Errorf("%s: %v, want it to tell of the undo: %v", name, err, c.says)
+		}
+	}
+}

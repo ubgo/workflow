@@ -1,6 +1,7 @@
 package journal
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"time"
@@ -361,6 +362,64 @@ func (t tryOf) isNamedBy(c Record, x Stretch) bool {
 // isDone reports whether the try is known to have done its work.
 func (t tryOf) isDone() bool {
 	return t.call.Status == StatusDone || t.call.Key == "" && t.in.Trace() == BodyDone
+}
+
+// isHeardDone reports whether the flow was told that the work of the try is done: of child alone,
+// or with nil of all that the try did. The record of a Spawn is done once its runs exist, so of
+// these only the ends say it that the flow took. A run that left nothing counts as done.
+func (v View) isHeardDone(t tryOf, child *ChildLink) bool {
+	if t.call.Kind != KindSpawn || !t.isDone() {
+		return t.isDone()
+	}
+	if t.call.wentOn && (child == nil || child.WentOn) { // it was started again alone since
+		return false
+	}
+	took := v.endsTaken(t)
+	if child != nil {
+		return took[child.Run]
+	}
+	return !slices.ContainsFunc(t.in.Children, func(l ChildLink) bool { return l.Record == t.call.Key && !took[l.Run] })
+}
+
+// endsTaken are the runs of Spawn t of which the flow took an end that says that they are done,
+// or left nothing. What was kept and not taken told the flow nothing.
+func (v View) endsTaken(t tryOf) map[RunID]bool {
+	at := Address{Instance: t.in.Instance, Attempt: t.call.Attempt, Key: t.call.Key}
+	if out, known := v.ends[at]; known {
+		return out
+	}
+	took := map[string]bool{}
+	for _, r := range t.in.Records {
+		took[r.Took] = true
+	}
+	out := map[RunID]bool{}
+	for _, r := range t.in.Records {
+		if r.Kind != KindSignal || !took[r.Key] {
+			continue
+		}
+		var ends []ChildEnd
+		switch r.ID {
+		case at.GroupSignal():
+			var g GroupEnd
+			if json.Unmarshal(r.Output, &g) == nil {
+				ends = g.Children
+			}
+		case at.EndedSignal():
+			var e ChildEnd
+			if json.Unmarshal(r.Output, &e) == nil {
+				ends = []ChildEnd{e}
+			}
+		}
+		for _, e := range ends {
+			if e.Status == RunDone || e.NothingLeft || e.NoEffect || e.Definite {
+				out[e.Ref.ID] = true
+			}
+		}
+	}
+	if v.ends != nil {
+		v.ends[at] = out
+	}
+	return out
 }
 
 // compensationClaim is what the compensations of a call say of what the call

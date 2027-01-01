@@ -374,12 +374,12 @@ func (w standingWalk) run(id RunID, at string, above compensationClaim, stopping
 // one of an older call may be for what the child did before, so nobody knows; what is known to
 // have begun after that one is outside of it.
 func (v View) claimOnChild(c startedRun, at string, above compensationClaim) compensationClaim {
-	newest := v.claimBelow(c.starter, c.in, at, above)
+	newest := v.claimBelow(c.starter, c.in, &c.ChildLink, at, above)
 	if newest.uncertain || newest.inherited {
 		return newest
 	}
 	for _, o := range c.older {
-		switch older := v.claimBelow(o.in.record(o.key), o.in, at, above); {
+		switch older := v.claimBelow(o.in.record(o.key), o.in, &c.ChildLink, at, above); {
 		case !newest.made && older.made:
 			older.uncertain = true
 			return older
@@ -554,7 +554,7 @@ func (w standingWalk) own(id RunID, v View, at string, above compensationClaim) 
 	stands := slices.DeleteFunc(v.Stands(), func(s Stand) bool {
 		return s.Record.Kind == KindCall || s.Record.Kind == KindSpawn || compensating[s.place(v.Run)]
 	})
-	for _, s := range withWords(stands, func(s Stand) compensationClaim { return v.claimBelow(s.Record, *s.in, at, above.forEffect(v, s)) }) {
+	for _, s := range withWords(stands, func(s Stand) compensationClaim { return v.claimBelow(s.Record, *s.in, nil, at, above.forEffect(v, s)) }) {
 		x := Standing{Stand: s, Run: id, Path: at, Generations: v.highestGeneration(), Word: s.word.state, By: s.word.by.path, ByCall: s.word.by.at}
 		if err := w.yield(x); err != nil {
 			return err
@@ -627,11 +627,12 @@ func joinWords(stands []Stand) {
 // claimBelow is the claim on what call r of stretch s did, when above is the
 // claim on the run, which is at the path at: the run's own compensation of the
 // call, or else what the one above says of it. Behind the run's own compensation stands
-// the one above, when whoever made that may have been told of what this one left.
-func (v View) claimBelow(r Record, s Stretch, at string, above compensationClaim) compensationClaim {
+// the one above, when whoever made that may have been told of what this one left. child is the
+// run that is asked about, when the call started it; nil: all that the call did.
+func (v View) claimBelow(r Record, s Stretch, child *ChildLink, at string, above compensationClaim) compensationClaim {
 	last, sure := false, false
 	if above.made {
-		last, sure = v.isOfLastAttempt(r, s)
+		last, sure = v.isOfLastAttempt(r, s, child)
 	}
 	own := v.claimOn(r, s)
 	above.ofFailed = above.ofFailed || v.Status != RunDone
@@ -667,10 +668,11 @@ func (v View) claimBelow(r Record, s Stretch, at string, above compensationClaim
 // (sameWork). It is not sure when the last attempt was refused without asking for that
 // very effect: the caller may have given back only what that attempt did, which is
 // nothing. Nor when the run ended done though its last attempt got a no here, or no
-// answer: its caller was told of what the run did, not of what it left. The line of a
+// answer: its caller was told of what the run did, not of what it left. So it is with a run of
+// a Spawn whose end the last attempt did not take, or took as a failure (isHeardDone). The line of a
 // pruned generation says whether that holds for it (PrunedStretch.SureIfDone). Nor when the run
 // could not give it back itself, after the last time that it did it.
-func (v View) isOfLastAttempt(r Record, s Stretch) (last, sure bool) {
+func (v View) isOfLastAttempt(r Record, s Stretch, child *ChildLink) (last, sure bool) {
 	if p := s.Pruned; p != nil && (p.Doubt || p.GaveBack && !p.NothingLeft && !p.SureIfDone) {
 		return s.Attempt == v.Attempt || s.Continued, false // what it could not give back for sure
 	}
@@ -680,8 +682,8 @@ func (v View) isOfLastAttempt(r Record, s Stretch) (last, sure bool) {
 	itself := slices.DeleteFunc(work, func(t tryOf) bool { return !t.same })
 	for _, t := range append(itself, told...) {
 		if t.in.Attempt == v.Attempt || t.in.Continued { // or a generation before the one it is in
-			sure = t.sure && t.same && (v.Status != RunDone || t.isDone() || s.Pruned != nil && s.Pruned.SureIfDone)
-			if sure && t.isDone() { // it did the work once more, whatever became of a refund before that
+			sure = t.sure && t.same && (v.Status != RunDone || v.isHeardDone(t, child) || s.Pruned != nil && s.Pruned.SureIfDone)
+			if sure && v.isHeardDone(t, child) { // it did the work once more, whatever became of a refund before that
 				r, s = t.call, t.in
 			}
 			return true, sure && !v.hasTriedToUndo(r, s)

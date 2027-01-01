@@ -288,7 +288,7 @@ func (p *planner) refuseMissingGenerations(v journal.View, prefix string) {
 		case left.Children == 0 && c.state == journal.UndoneDone:
 			p.noteGivenBack(path, "", c)
 		default:
-			p.refuse(path, "generation "+strconv.Itoa(s.Generation)+" of run "+string(v.Run)+" was pruned, so its effects cannot be told: "+p.byHandOf(v, s))
+			p.refuse(path, "generation "+strconv.Itoa(s.Generation)+" of run "+string(v.Run)+" was pruned, so its effects cannot be told: "+hadUndo(v, s)+p.byHandOf(v, s))
 		}
 	}
 	for g := 1; g <= names.generations; g++ {
@@ -296,6 +296,16 @@ func (p *planner) refuseMissingGenerations(v journal.View, prefix string) {
 			p.refuse(prefix+"g"+strconv.Itoa(g), "generation "+strconv.Itoa(g)+" of run "+string(v.Run)+" is not kept, so its effects cannot be told: "+p.byHand())
 		}
 	}
+}
+
+// hadUndo says of a pruned generation that an undo of the run began while it was there, ""
+// when none did. Its line does not say which calls that was to give back.
+func hadUndo(v journal.View, line journal.Stretch) string {
+	began := v.Undone != nil || slices.ContainsFunc(v.Attempts, func(a journal.AttemptEnd) bool { return a.N >= line.Attempt && a.Undone != nil })
+	if !began {
+		return ""
+	}
+	return "an undo of this run began before, and may have given back a part of it or all: "
 }
 
 // byHandOf is the way out of the refusal of a pruned generation. When a later attempt asked
