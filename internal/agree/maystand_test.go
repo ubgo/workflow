@@ -3,6 +3,7 @@ package agree_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -128,37 +129,65 @@ func (s otherRun) View(ctx context.Context, run journal.RunID) (journal.View, er
 	return v, err
 }
 
-// A parcel was started again alone and charged. When the order had failed before that, no error can know
-// it, and the check counts it. When the order failed after it, the error has to list the parcel.
+// A child that had left nothing was started again alone, and pays. Only when the first such restart came
+// after the error of the order was written can the error not know of it.
 func TestOnlyWhatCameAfterTheErrorIsExcused(t *testing.T) {
-	ctx, store := context.Background(), journal.NewMemoryJournal()
-	parcel := workflow.Define("parcel", func(ctx workflow.Ctx, in string) (string, error) {
-		return workflow.Do(ctx, "charge", act("charge"), in)
-	})
-	order := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
-		if _, err := workflow.Call(ctx, "parcel", parcel, in); err != nil {
-			return "", err
-		}
-		return "", workflow.Permanent(errors.New("no courier goes there"))
-	})
-	if _, failed := workflow.RunInline(ctx, order, "o1", workflow.Store(store), workflow.RunIDOf("o")); failed == nil {
-		t.Fatal("setting: the order ended done")
-	}
-	after := liar{wentOn{store, time.Hour, 2 * time.Hour}, "permanent", ""}
-	if got := kindsOf(ctx, t, after, agree.ErrorLater); len(got) > 0 {
-		t.Errorf("the parcel went on after the error, and the check says %q", got)
-	}
-	before := liar{wentOn{store, time.Hour, -time.Hour}, "permanent", ""}
-	if got := kinds(ctx, t, before); !slices.Equal(got, []string{forGood}) {
-		t.Errorf("the parcel went on before the error, and the check says %q, want %q", got, forGood)
+	ctx := context.Background()
+	for name, c := range map[string]struct {
+		leaves   bool // the child paid before the order failed too
+		restarts []time.Duration
+		pays     time.Duration
+		isLater  bool
+	}{
+		"after the error":                        {restarts: []time.Duration{time.Hour}, pays: time.Hour + 1, isLater: true},
+		"twice after the error":                  {restarts: []time.Duration{time.Hour, 2 * time.Hour}, pays: 2*time.Hour + 1, isLater: true},
+		"before the error":                       {restarts: []time.Duration{-time.Hour}, pays: 1 - time.Hour},
+		"before the error, and after it":         {restarts: []time.Duration{-time.Hour, time.Hour}, pays: time.Hour + 1},
+		"after the error, and it paid before it": {restarts: []time.Duration{time.Hour}, pays: 1 - time.Hour},
+		"nobody said that it was":                {pays: time.Hour},
+		"it had paid, and the order heard it":    {leaves: true, restarts: []time.Duration{time.Hour}, pays: time.Hour + 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := journal.NewMemoryJournal()
+			parcel := workflow.Define("parcel", func(ctx workflow.Ctx, in string) (string, error) {
+				if !c.leaves {
+					return "", nil
+				}
+				return workflow.Do(ctx, "charge", act("charge"), in)
+			})
+			order := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+				if _, err := workflow.Call(ctx, "parcel", parcel, in); err != nil {
+					return "", err
+				}
+				return "", workflow.Permanent(errors.New("no courier goes there"))
+			})
+			if _, failed := workflow.RunInline(ctx, order, "o1", workflow.Store(store), workflow.RunIDOf("o")); failed == nil {
+				t.Fatal("setting: the order ended done")
+			}
+			went, want := liar{wentOn{store, 24 * time.Hour, c.restarts, c.pays}, "permanent", ""}, forGood
+			if c.leaves { // its list has the old charge, so it hides the new one alone
+				went.code, went.left, want = "partial", "parcel#0/charge#0", leavesOut
+			}
+			if c.isLater {
+				if got := kindsOf(ctx, t, went, agree.ErrorLater); len(got) > 0 {
+					t.Errorf("no error can know of it, and the check says %q", got)
+				}
+				return
+			}
+			if got := kinds(ctx, t, went); !slices.Equal(got, []string{want}) {
+				t.Errorf("the check says %q, want %q", got, want)
+			}
+		})
 	}
 }
 
-// wentOn is a store in which each child had an attempt that ended so long after the last one, and the order
-// failed so long before the end of that, or after it when it is negative.
+// wentOn is a store in which the child of the order paid so long after the order failed. The page of the
+// order has a line for each restart of it, so long after that. The order had a day before it failed.
 type wentOn struct {
 	journal.InlineStore
-	later, before time.Duration
+	day      time.Duration
+	restarts []time.Duration
+	pays     time.Duration
 }
 
 func (w wentOn) View(ctx context.Context, run journal.RunID) (journal.View, error) {
@@ -167,11 +196,19 @@ func (w wentOn) View(ctx context.Context, run journal.RunID) (journal.View, erro
 		return v, err
 	}
 	if run == "o" {
-		v.LastPass = v.LastPass.Add(w.later - w.before)
+		v.LastPass = v.LastPass.Add(w.day)
+		for _, at := range w.restarts {
+			line := fmt.Sprintf("{\"msg\":\"run %s, below this one, was started again alone: what this run heard of it may not hold any more\"}", v.Children[0].Run)
+			v.Page = append(slices.Clone(v.Page), journal.Record{Kind: journal.KindEvent, Ended: v.LastPass.Add(at), Output: []byte(line)})
+		}
 		return v, nil
 	}
-	v.Ended = v.Ended.Add(w.later)
-	v.LastPass = v.Ended
-	v.Attempts = append(slices.Clone(v.Attempts), journal.AttemptEnd{Ended: v.Ended})
-	return v, nil
+	up, err := w.InlineStore.View(ctx, "o")
+	at := up.LastPass.Add(w.day + w.pays)
+	v.LastPass, v.Ended = at, at
+	v.Records = append(slices.Clone(v.Records), journal.Record{
+		Key: "again#0", Kind: journal.KindDo, Action: "charge", Status: journal.StatusDone, Attempt: v.Attempt, Seq: 1000,
+		Started: at, Ended: at, Request: "again", Keyed: true,
+	})
+	return v, err
 }

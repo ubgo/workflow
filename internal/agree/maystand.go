@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/undo"
@@ -200,15 +201,44 @@ func (h *history) isOwnCall(run journal.RunID, to *led) bool {
 	return false
 }
 
-// isLater reports whether the thing belongs to a run that an operator started again alone after the error
-// was written, when the run with the error had heard how it ended: no error can know that.
-func (h *history) isLater(x journal.Standing) bool {
-	for run, isCalled := x.Run, true; isCalled; run, isCalled = h.up[run] {
-		if h.unheard[run] && !h.untold[run] {
-			return true
+// isLater reports whether no error could know of the thing: the run had heard of its child that nothing of
+// it is left, the FIRST restart of the child, or of a run below it, that came after that is one from
+// after the error was written, by the line that each leaves on the page of the run, and the thing was
+// done since. What the run had not heard, what it heard to be left, and a restart before the error are
+// no excuse.
+func (h *history) isLater(v journal.View, x journal.Standing, t *thing) bool {
+	child := x.Run
+	for h.up[child] != v.Run {
+		up, isCalled := h.up[child]
+		if !isCalled {
+			return false
+		}
+		child = up
+	}
+	told := h.told[child]
+	wrote := writtenAt(v)
+	if !told.nothing || t == nil || !t.has(func(y try) bool { return y.record.Started.After(wrote) }) {
+		return false
+	}
+	for _, line := range v.Page {
+		if line.Ended.After(told.at) && strings.Contains(string(line.Output), startedAgain(child)) {
+			return line.Ended.After(wrote)
 		}
 	}
 	return false
+}
+
+// startedAgain is what the page of a run says when a run below its child, or that itself, is started again alone.
+func startedAgain(child journal.RunID) string {
+	return "run " + string(child) + ", below this one, was started again alone"
+}
+
+// writtenAt is when the error of the run was written: that of a run that failed in its last pass.
+func writtenAt(v journal.View) time.Time {
+	if v.Ended.IsZero() {
+		return v.LastPass
+	}
+	return v.Ended
 }
 
 // thingsAt are the things whose tries Standings speaks of one by one: several tries under one key are one.
@@ -310,7 +340,7 @@ func (h *history) holdError(v journal.View, s *said, say func(kind, name string)
 	for _, x := range hidden {
 		switch t := thingAt[atOf(x)]; {
 		case t != nil && isCovered[t]:
-		case h.isLater(x):
+		case h.isLater(v, x, t):
 			out.later = true
 		default:
 			missing[cmp.Or(PathOf(x.Path+"/"+x.Record.Key), "the run itself")] = true

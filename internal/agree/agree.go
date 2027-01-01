@@ -6,6 +6,7 @@ package agree
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -106,16 +107,12 @@ const (
 type history struct {
 	things []*thing
 	views  map[journal.RunID]journal.View
-	gone   bool                     // a run of it is not there any more
-	pruned []prunedLine             // the stretches whose history was deleted
-	bodies []try                    // the body of each attempt that is kept
-	live   bool                     // some run may still act
-	paths  map[journal.RunID]string // the calls that lead to each run
-	// unheard are the runs of which the run above cannot tell how they ended: its newest call of them
-	// was over before they told, or they went on after they had.
-	unheard map[journal.RunID]bool
-	// untold are those of the unheard of which the run above knew, before it ended, that it cannot tell.
-	untold map[journal.RunID]bool
+	gone   bool                            // a run of it is not there any more
+	pruned []prunedLine                    // the stretches whose history was deleted
+	bodies []try                           // the body of each attempt that is kept
+	live   bool                            // some run may still act
+	paths  map[journal.RunID]string        // the calls that lead to each run
+	told   map[journal.RunID]toldEnd       // the last end of each run that the run above it heard
 	isBack map[journal.RunID]bool          // the runs that give something back
 	up     map[journal.RunID]journal.RunID // the run that called each run first, also one that is gone
 	sent   map[string][]*thing             // the things whose calls carry the request, as the history keeps it
@@ -173,13 +170,12 @@ type caller struct {
 	record journal.Record
 	asked  string // what it asked of the child
 	name   string
-	over   time.Time // when it heard the end of its child, or gave up
-	gaveUp bool      // it never heard the end, as when its time was up
+	told   toldEnd
 }
 
 // read walks the run and those below it.
 func (q Readers) read(ctx context.Context) (*history, error) {
-	h := &history{views: map[journal.RunID]journal.View{}, paths: map[journal.RunID]string{}, unheard: map[journal.RunID]bool{}, untold: map[journal.RunID]bool{},
+	h := &history{views: map[journal.RunID]journal.View{}, paths: map[journal.RunID]string{}, told: map[journal.RunID]toldEnd{},
 		isBack: map[journal.RunID]bool{}, up: map[journal.RunID]journal.RunID{}, sent: map[string][]*thing{}}
 	return h, h.walk(ctx, q.Store, q.Run, "", false)
 }
@@ -237,8 +233,7 @@ func (h *history) walk(ctx context.Context, st journal.InlineStore, run journal.
 			if callers[l.Run] == nil {
 				order = append(order, l.Run)
 			}
-			over, heard := heardEnd(v, s, s.Records[at])
-			callers[l.Run] = append(callers[l.Run], caller{s.Records[at], l.Identity, who, over, !heard})
+			callers[l.Run] = append(callers[l.Run], caller{s.Records[at], l.Identity, who, toldBy(v, s, s.Records[at])})
 		}
 	}
 	h.markMixed(byID)
@@ -252,28 +247,9 @@ func (h *history) walk(ctx context.Context, st journal.InlineStore, run journal.
 		if err := h.walk(ctx, st, child, by[0].name+"/", gives); err != nil {
 			return err
 		}
-		h.noteEnd(v, child, by[0])
+		h.told[child] = by[0].told // the last end of a child speaks for the older calls of it too
 	}
 	return nil
-}
-
-// noteEnd keeps whether the run v can tell how its child ended. The last end of a child speaks for its
-// older calls too, so newest, the newest call of it, alone counts. A run that failed has its error
-// from its last pass: Ended is of one that is done or cancelled.
-func (h *history) noteEnd(v journal.View, child journal.RunID, newest caller) {
-	wrote := v.Ended
-	if wrote.IsZero() {
-		wrote = v.LastPass
-	}
-	switch below := h.views[child]; {
-	case newest.gaveUp:
-		h.unheard[child], h.untold[child] = true, true
-	case below.LastPass.After(newest.over) || below.Ended.After(newest.over):
-		h.unheard[child] = true
-		h.untold[child] = slices.ContainsFunc(below.Attempts, func(a journal.AttemptEnd) bool {
-			return a.Ended.After(newest.over) && a.Ended.Before(wrote)
-		})
-	}
 }
 
 // noteBodies keeps the name of the body of each attempt.
@@ -301,23 +277,31 @@ func (h *history) notePruned(v journal.View, prefix string, last map[int]int, is
 	}
 }
 
-// heardEnd reports whether the call heard the end of its child, and when. A Spawn is done once its
-// children are started, and hears in a signal that all ended. One that comes after the last pass of
-// its run is heard by nobody.
-func heardEnd(v journal.View, s journal.Stretch, r journal.Record) (at time.Time, heard bool) {
+// toldEnd is what a call heard of the end of its child, and when: the zero value when it heard nothing.
+type toldEnd struct {
+	at      time.Time
+	nothing bool // it said that nothing of the child is left
+}
+
+// toldBy reads what the call heard. A Spawn is done once its children are started, and hears in a signal
+// that all ended. One that comes after the last pass of its run is heard by nobody.
+func toldBy(v journal.View, s journal.Stretch, r journal.Record) toldEnd {
 	if r.Kind != journal.KindSpawn {
-		return r.Ended, r.Status == journal.StatusDone || r.Err != nil && r.Err.End != nil
+		if r.Status != journal.StatusDone && (r.Err == nil || r.Err.End == nil) {
+			return toldEnd{}
+		}
+		return toldEnd{r.Ended, r.NothingLeft || r.NoEffect || r.Status != journal.StatusDone && r.Definite}
 	}
-	instance := cmp.Or(s.Instance, v.Instance)
-	name := journal.Address{Instance: instance, Attempt: r.Attempt, Key: r.Key}.GroupSignal()
-	for _, part := range append([]journal.Stretch{{Records: v.Records}}, v.Past...) {
+	name := journal.Address{Instance: cmp.Or(s.Instance, v.Instance), Attempt: r.Attempt, Key: r.Key}.GroupSignal()
+	for _, part := range stretchesOf(v) {
 		for _, x := range part.Records {
-			if x.Kind == journal.KindSignal && x.ID == name {
-				return x.At, !x.At.After(v.LastPass)
+			var g journal.GroupEnd
+			if x.Kind == journal.KindSignal && x.ID == name && !x.At.After(v.LastPass) && json.Unmarshal(x.Output, &g) == nil {
+				return toldEnd{x.At, g.NothingLeft}
 			}
 		}
 	}
-	return time.Time{}, false
+	return toldEnd{}
 }
 
 // givesBack reports whether a child gives something back, by the calls that started it, the newest
