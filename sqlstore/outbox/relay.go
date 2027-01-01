@@ -94,7 +94,8 @@ func WithBackoff(initial, max time.Duration) RelayOption {
 // WithMaxAttempts makes an entry dead after n failed starts: no relay tries it again
 // until Requeue. Zero, the default, tries for ever. An entry whose key no run may have
 // (TriggerSpec.KeyColumn) is dead at its first start, whatever n is, and so is one whose input
-// gives a limit key that no run may have ([workflow.Flow.LimitBy]).
+// gives a limit key that no run may have ([workflow.Flow.LimitBy]), once the host says that
+// it has no run of the entry.
 func WithMaxAttempts(n int) RelayOption {
 	return func(r *Relay) error {
 		if n < 0 {

@@ -193,6 +193,8 @@ func (r *Relay) start(ctx context.Context, e *entry) (dropped, err error) {
 		return err, nil
 	case noRun: // whether its run is there is not known, so the entry stays
 		return nil, fmt.Errorf("%w; and its run could not be read: %w", err, ierr)
+	case hostkit.IsLimitKeyError(err) && !errors.Is(ierr, workflow.ErrNotFound): // nor here, and with %v the entry is not dead for it
+		return nil, fmt.Errorf("%v; and its run could not be read: %w", err, ierr)
 	}
 	return nil, err
 }

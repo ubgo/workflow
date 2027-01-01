@@ -42,7 +42,7 @@ type Admission struct {
 	// Keys are the keys LimitBy names for the run now. A key the library keeps
 	// for itself (ReservedLimit), such as the slot of a schedule with
 	// SkipIfRunning, is not in it: the backend knows it from NewRun.Limits and
-	// adds it to every Admission of the run. No key is in it twice.
+	// adds it to every Admission of the run. No key is in it twice, and none is empty.
 	Keys []journal.LimitKey
 	// Max has the answers of engine.MaxOf, by key. They are saved before the
 	// backend looks for room. For a key that is not in it, the maximum that
