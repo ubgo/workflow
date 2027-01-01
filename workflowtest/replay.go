@@ -431,13 +431,14 @@ func LoadHistories(dir string) ([]History, error) {
 
 // WriteHistory writes one history into dir, named by its flow, version and
 // instance id, so two stores' runs of one name never overwrite each other. The
-// run's older attempts are left out: a replay never reads them.
+// run's older attempts are left out: a replay never reads them. A write that fails
+// leaves the file that was there as it is.
 //
 // The file has the real input and results of the run, so only the user who runs
 // this can read it: it has the mode 0600, and a new dir 0700. Look at it before
 // you commit it.
 func WriteHistory(dir string, h History) error {
-	return writeHistory(dir, string(h.Instance), h, os.O_TRUNC)
+	return hostkit.SaveHistory(dir, string(h.Instance), h, false)
 }
 
 // savePath is WriteHistory under a name that is the same each time the same
@@ -453,30 +454,5 @@ func savePath(dir string, h History) error {
 		name = strings.ReplaceAll(name, string(h.Instance), "")
 	}
 	path := sha256.Sum256([]byte(name))
-	err := writeHistory(dir, hex.EncodeToString(path[:8]), h, os.O_EXCL)
-	if errors.Is(err, fs.ErrExist) {
-		return nil
-	}
-	return err
-}
-
-func writeHistory(dir, name string, h History, how int) error {
-	h.Past, h.Page = nil, nil
-	b, err := json.MarshalIndent(h, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	file := filepath.Join(dir, hostkit.HistoryFile(h, name))
-	f, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|how, 0o600)
-	if err != nil {
-		return err
-	}
-	_, err = f.Write(append(b, '\n'))
-	if err = errors.Join(err, f.Close()); err != nil {
-		return errors.Join(err, os.Remove(file)) // half a history would be kept as the saved one
-	}
-	return nil
+	return hostkit.SaveHistory(dir, hex.EncodeToString(path[:8]), h, true)
 }

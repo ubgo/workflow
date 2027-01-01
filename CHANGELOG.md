@@ -120,7 +120,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `lib/ratelimit`: the function `Take` that a flow calls is `Hold`, and the method `Limit.Wait`, which never waited, is `Limit.TryTake`. A run under way goes on: the ids of its saved calls are the same. `Option` is a `func(*Limit)`.
 - `cron`: the readers that a schedule never used moved to `x/cronext`, a new module of experiments: `ParseExtended`, `ParseSeconds`, `ParseYear`, `Hash`, `Fields`, `FieldsOf`, `DescribeSeconds` and `Parser`. `Extended` is `cronext.ParseExtended`. `cron.Describe` reads what `cron.Parse` reads; `cronext.Describe` also reads L, W and #.
 - `undo`: `UndoPlan` is `Preview`.
-- `filestore` and `workflowtest.WriteHistory` make files that only their user can read (0600, folders 0700), since they hold real inputs and results. What is there already keeps its mode.
+- `filestore` and `workflowtest.WriteHistory` make files that only their user can read (0600, folders 0700), since they hold real inputs and results. A folder that is there keeps its mode, and so does a file of `filestore`.
 - `journal/journaltest`: `Hosted.Skip` is a map of a case's name to the reason, and `FlowSuite` fails for a name that is no case. It was a function.
 - Renamed: `journal.SpawnRequest.DropTaken` -> `DropSignals`, `journal.Of` -> `journal.ChangeOf`.
 - `journal.ForwardError`: `Why` is a list of `journal.Blocker` and `Ways` a list of `journal.Way`, no longer of strings. `Text` has the same words. `Way.Reset` is the reset that a way offers, and `Runs` are the runs that the words name.
@@ -131,7 +131,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `engine/backendtest`: `Suite` fails for a name in `Harness.Skip` that is no case. It passed it over, so a skip stayed after its case was renamed.
 - `engine`: `MoveMatching` to the version that its filter names is `ErrMisuse`. The runs moved matched again, so a loop until it returns 0 never ended.
 - `engine`: `CancelMatching` with a `Limit` below 0 is `ErrMisuse`. It cancelled every run that matched. 0 still means all. In a backend `Query` and `CancelMatching` with such a `Limit` list and cancel none.
-- `history.WriteLive` writes its files for the user who runs it alone (0600, in a directory with 0700): they hold real inputs and results. A directory or a file that is there keeps its mode, so delete an old directory once.
+- `history.WriteLive` writes its files for the user who runs it alone (0600, in a directory with 0700): they hold real inputs and results. A directory that is there keeps its mode, so delete an old one once.
 
 - `journal.RunState` has its fields in embedded groups, such as `StateIdentity` and `StateAttempt`, which say what a reset clears. `st.Run` and what is saved stay the same; a literal of a `RunState` names the groups.
 - A run that goes on with `ContinueAsNew` on an engine with `Retention` remembers a `DeliveryID` as long as the history of the generation whose wait took the signal. It kept every id for its whole life, so each write of a run that lives for months grew with every signal and every end of a child. The same id sent after that is a new signal. No table changes, and saved runs are read as before.
@@ -434,7 +434,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `versions`: the refusal of a version that nobody serves says that no running worker serves it, not "in the last minute": the `LiveWithin` of the workers decides. It is made without a second read.
 - `filestore` builds on Solaris and AIX. Those systems have no `flock`, so each call returns an error there, as on Windows; the whole program did not build.
 - `sqlstore/outbox`: a start interceptor, a codec or a `DeadFunc` that ends its goroutine with `runtime.Goexit` no longer ends the relay without a word. The start counts as failed and the relay goes on, as after a panic.
-- `sqlstore/outbox`: a relay whose batch is too large to be read in 30 seconds halves its next claims until they fit, down to one entry, and names `WithBatchSize` in the log. It claimed the same batch again for ever, and no entry started.
+- `sqlstore/outbox`: a relay whose batch is too large to be read in 30 seconds halves its next claims until they fit, and names `WithBatchSize` in the log. It claimed the same batch again for ever, and no entry started.
 
 ## [0.3.0, every module] - not released yet
 

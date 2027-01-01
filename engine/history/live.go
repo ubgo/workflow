@@ -3,11 +3,9 @@ package history
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 
 	"github.com/ubgo/workflow"
@@ -50,12 +48,13 @@ func DoneSample(n int) LiveOption { return liveFunc(func(o *liveOptions) { o.don
 // It returns ErrUnsupported when the backend cannot list runs or show histories
 // (backend.CapLive, backend.CapView), before it makes anything. A run that cannot be
 // read stops no other: the count of the files then comes with a
-// *backend.DamagedError that names such runs. After any other error the files written
-// so far are complete.
+// *backend.DamagedError that names such runs. After any other error every file is
+// complete, also one from before whose run it was about to write again.
 //
 // The files hold the real inputs and results of the runs, so only the user who
-// runs this can read them: a new file has the mode 0600 and a new directory 0700.
-// A file or directory that is there already keeps its own.
+// runs this can read them: a file has the mode 0600 and a new directory 0700.
+// A process that is killed in the middle of one leaves it as .history-*, which no replay
+// reads: delete it.
 func WriteLive(ctx context.Context, be backend.Backend, dir string, flows []workflow.Definition, opts ...LiveOption) (int, error) {
 	if flows == nil {
 		return 0, fmt.Errorf("%w: WriteLive without flows: give it all the flows the program registers with its worker, or an empty slice for a program that has none", workflow.ErrMisuse)
@@ -127,11 +126,5 @@ func writeOne(ctx context.Context, be backend.Backend, dir string, id workflow.R
 	if err != nil {
 		return err
 	}
-	h.Past, h.Page = nil, nil // a replay never reads older attempts
-	b, err := json.MarshalIndent(h, "", "  ")
-	if err != nil {
-		return err
-	}
-	// The file has real inputs and results, which are for no other user.
-	return os.WriteFile(filepath.Join(dir, hostkit.HistoryFile(h, string(h.Instance))), append(b, '\n'), 0o600)
+	return hostkit.SaveHistory(dir, string(h.Instance), h, false)
 }
