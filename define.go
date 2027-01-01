@@ -83,7 +83,8 @@ func UpgradeFrom(n int) DefineOption {
 // version n or later, below this body's, start on this body. Without it a
 // generation keeps its run's pin. The body converts older state when Info(ctx).Version is
 // its own version and the state itself says that it is old, such as by a field that the
-// new form leaves empty.
+// new form leaves empty. A field of the old state that the new type no longer has is dropped
+// without an error, so keep it in the type for as long as such a state may come.
 //
 // The next generation gets its version at the moment of ContinueAsNew, also when it first
 // waits for weeks. One that began a day before the deploy keeps the old version to its end,

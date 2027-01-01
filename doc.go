@@ -54,7 +54,8 @@
 //   - Long work that a person must be able to repair alone: [Flow.Start] in a [Run], and
 //     not Spawn. It reports back with [Send]. See [Detach].
 //   - At most n runs at work at once, or n a day: [Flow.LimitBy]. At most n calls a minute:
-//     package lib/ratelimit.
+//     package lib/ratelimit, in the module github.com/ubgo/workflow/lib (go get it first, and
+//     go doc shows it too).
 //   - At most n places that stay taken when the run fails (a shelf, a seat, a room): rows in
 //     a table of your own. LimitBy counts runs that work or wait, and gives the place of a
 //     failed or changed run to the next. See Example_placesInATable of package engine.

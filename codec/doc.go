@@ -76,6 +76,20 @@
 //
 // A seal key is good for 2^32 payloads.
 //
+// # Keys from a key service
+//
+// To take the keys from a service, wrap this codec in one of your own. The
+// example KeyService of this package is one. Three things go wrong easily:
+//
+//   - While the service is away, return an error that has a method Temporary() bool and says
+//     true: the run is then tried again later. Any other error is final and stops the run
+//     ([journal.Codec]).
+//   - Hand on KeyHashID, KeyHash and Holds too ([journal.KeyHasher], [journal.KeyHolder]).
+//     Without the first two the inputs are hashed with no key, and without Holds no worker
+//     takes a run under an older key.
+//   - Holds answers from memory. So fetch the keys every few minutes, also when nobody asks
+//     for one: a run under a key that is new here waits until then.
+//
 // # What goes wrong
 //
 // [Encrypted] refuses a key of the wrong size, an id used twice, and one secret
