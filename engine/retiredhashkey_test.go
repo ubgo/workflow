@@ -241,3 +241,48 @@ func TestTheRunUnderTheHashKeyBeforeEndsBetween(t *testing.T) {
 		})
 	}
 }
+
+// The read of the run that refused a start fails, or finds that run pruned. The first is the
+// error of the start, which may be made again: ErrKeyConflict would be final, and the input
+// was the same. The second is a free key.
+func TestTheRunThatRefusedAStartCannotBeRead(t *testing.T) {
+	errAway := errors.New("the database is away")
+	for name, c := range map[string]struct{ read, want error }{"away": {errAway, errAway}, "pruned": {workflow.ErrNotFound, nil}} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			start := func(eng *engine.Engine) (workflow.RunRef, error) {
+				h, err := shFlow.Start(r.ctx, eng, in{ID: "x"}, workflow.Key("k"))
+				return h.Ref(), err
+			}
+			first, err := start(r.engineOn(r.be, hashedWith(t, "h1")))
+			if err != nil {
+				t.Fatal(err)
+			}
+			refused := 0
+			be := &hooked{Backend: r.be}
+			be.create = func(ctx context.Context, runs ...backend.NewRun) ([]backend.Created, error) {
+				cs, err := r.be.Create(ctx, runs...)
+				if errors.Is(err, journal.ErrKeyConflict) {
+					refused++
+				}
+				return cs, err
+			}
+			be.get = func(ctx context.Context, ref workflow.RunRef) (backend.RunRow, error) {
+				if ref.ID != "" || refused != 1 {
+					return r.be.Get(ctx, ref)
+				}
+				if _, err := r.be.Cancel(ctx, first.ID); err != nil {
+					t.Errorf("setting: %v", err)
+				}
+				return backend.RunRow{}, c.read
+			}
+			ref, err := start(r.engineOn(be, hashedWith(t, "h2", "h1")))
+			if !errors.Is(err, c.want) || errors.Is(err, workflow.ErrKeyConflict) || refused != 1 {
+				t.Errorf("run %v, %v after %d refusals; want %v after one", ref, err, refused, c.want)
+			}
+			if c.want == nil {
+				r.hashed("the new run", ref.ID, "h2")
+			}
+		})
+	}
+}

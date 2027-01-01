@@ -77,7 +77,7 @@ func (e *Engine) startWith(ctx context.Context, req workflow.StartRequest, origi
 	var ended workflow.RunID
 	for again := 0; ; again++ {
 		ref, late, err := e.startOnce(ctx, req, origin, get, create)
-		if !late || ref.ID == ended || again == startAgain {
+		if !late || ref.ID != "" && ref.ID == ended || again == startAgain {
 			return ref, err
 		}
 		ended = ref.ID
@@ -219,14 +219,18 @@ func holdsKey(row backend.RunRow) bool {
 // would live on in it, and nothing would say so.
 //
 // The run is read after the refusal, so it is the one that has the key now. free says that
-// it gave the key up by then: the start may be made again. When the error stays, the ID is
-// that of the run that holds the key, or "" when none does or it cannot be read.
+// it gave the key up by then: the start may be made again. When the refusal stays, the ID is
+// that of the run that holds the key, or "" when none does. A read that fails is the error
+// of the start: the refusal is final for a caller, and nobody knows yet whether it is right.
 func (e *Engine) refusedStart(
 	ctx context.Context, get getRun, nr backend.NewRun, input []byte, refused error,
 ) (c backend.Created, free bool, err error) {
 	row, err := get(ctx, workflow.RunRef{Flow: nr.Flow, Key: nr.Key})
-	if err != nil {
-		return backend.Created{}, false, refused
+	switch {
+	case errors.Is(err, workflow.ErrNotFound): // it ended, and was pruned already
+		return backend.Created{}, true, refused
+	case err != nil:
+		return backend.Created{}, false, fmt.Errorf("engine: read the run that has the key %q: %w", nr.Key, err)
 	}
 	c = backend.Created{ID: row.ID, Existing: true, Status: row.Status, Pruned: row.Instance == ""}
 	holds := holdsKey(row)
