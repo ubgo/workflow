@@ -77,6 +77,7 @@ type thing struct {
 	tries    []try // the newest first
 	isRefund bool  // it gave something back
 	isMixed  bool  // its request was sent by several actions, or with a key and without
+	isHalf   bool  // its request went out with a key and without: undo asks about each try of it by itself
 	deleted  int   // it is no call: all that this generation did, whose history was deleted
 }
 
@@ -383,7 +384,8 @@ func (h *history) markMixed(byID map[string]*thing) {
 	}
 	for _, same := range of {
 		for _, t := range same {
-			t.isMixed = t.isMixed || slices.ContainsFunc(same, func(o *thing) bool { return o.action != t.action || (o.key == "") != (t.key == "") })
+			t.isHalf = t.isHalf || slices.ContainsFunc(same, func(o *thing) bool { return (o.key == "") != (t.key == "") })
+			t.isMixed = t.isMixed || t.isHalf || slices.ContainsFunc(same, func(o *thing) bool { return o.action != t.action })
 		}
 	}
 }

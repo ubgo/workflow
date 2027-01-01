@@ -357,23 +357,20 @@ func (q Readers) holdSkips(ctx context.Context, h *history, leads map[string]*le
 	if err != nil {
 		return // another check holds that undo can plan
 	}
-	isOpenIn := map[string]bool{} // what undo asks about or would give back, by its name
-	for _, name := range all {
-		isOpenIn[name] = true
+	thingOf := map[string]*thing{}
+	for _, t := range h.things {
+		for _, x := range t.tries {
+			thingOf[x.name] = t
+		}
 	}
 	for name, to := range leads {
 		if strings.Contains(name, deletedMark) {
 			continue // undo has a name of its own for a deleted history
 		}
-		of := map[string]bool{}
-		for _, t := range h.things { // undo settles a thing by the name of any of its tries
-			if !t.has(func(x try) bool { return h.covers(to, standingOf(x.id)) }) {
-				continue
-			}
-			for _, x := range t.tries {
-				if isOpenIn[x.name] {
-					of[x.name] = true
-				}
+		of := map[string]bool{} // what undo asks about or would give back, of what the name leads to
+		for _, x := range all { // undo settles a thing by the name of any of its tries
+			if t := thingOf[x]; t != nil && t.has(func(x try) bool { return h.covers(to, standingOf(x.id)) }) {
+				of[x] = true
 			}
 		}
 		if len(of) == 0 {
@@ -386,7 +383,7 @@ func (q Readers) holdSkips(ctx context.Context, h *history, leads map[string]*le
 			}
 			continue
 		}
-		leaves, takes := skipped(of, all, left, isBack)
+		leaves, takes := skipped(of, all, left, isBack, thingOf)
 		for _, x := range leaves {
 			say(skipLeavesThing, name+" leaves "+x)
 		}
@@ -398,13 +395,18 @@ func (q Readers) holdSkips(ctx context.Context, h *history, leads map[string]*le
 
 // skipped compares what undo asks about before and after a Skip whose name leads to the things of: it
 // leaves some of these, or takes others. What undo shows as given back, now that it has no question
-// about it, is not taken.
-func skipped(of map[string]bool, before, after, isBack []string) (leaves, takes []string) {
+// about it, is not taken, nor is a thing that has the name of another try now. Of a request that went
+// out with a key and without, undo asks about each try by itself, so that a Skip of one passes over no
+// other: such a thing may be left.
+func skipped(of map[string]bool, before, after, isBack []string, thingOf map[string]*thing) (leaves, takes []string) {
+	isIn := func(names []string, x string) bool {
+		return slices.ContainsFunc(names, func(n string) bool { return n == x || thingOf[n] != nil && thingOf[n] == thingOf[x] })
+	}
 	for _, x := range before {
-		switch isLeft := slices.Contains(after, x); {
-		case of[x] && isLeft:
+		switch {
+		case of[x] && isIn(after, x) && !thingOf[x].isHalf:
 			leaves = append(leaves, x)
-		case !of[x] && !isLeft && !slices.Contains(isBack, x):
+		case !of[x] && !isIn(after, x) && !isIn(isBack, x):
 			takes = append(takes, x)
 		}
 	}
