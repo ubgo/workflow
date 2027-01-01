@@ -2,6 +2,7 @@ package agree_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"testing"
@@ -28,10 +29,31 @@ func (d deadLine) Undo(ctx context.Context, _, _ string) error {
 	return nil
 }
 
+// boxed saves each payload in a box, which plain JSON does not open.
+type boxed struct{}
+
+func (boxed) Name() string { return "boxed" }
+
+func (boxed) Marshal(_ context.Context, _ journal.CodecInfo, v any) ([]byte, error) {
+	return json.Marshal(map[string]any{"box": v})
+}
+
+func (boxed) Unmarshal(_ context.Context, _ journal.CodecInfo, b []byte, v any) error {
+	return json.Unmarshal(b, &struct {
+		Box any `json:"box"`
+	}{v})
+}
+
 // An undo that was cut off leaves its mark and has given nothing back for sure. The next one
 // plans the same refund, which contradicts nobody, before it and after it went through.
 func TestACutOffUndoContradictsNobody(t *testing.T) {
-	ctx, store, isDown := context.Background(), journal.NewMemoryJournal(), true
+	t.Run("plain JSON", func(t *testing.T) { holdCutOff(t, journal.NewMemoryJournal()) })
+	t.Run("a codec", func(t *testing.T) { holdCutOff(t, journal.WithCodec(journal.NewMemoryJournal(), boxed{})) })
+}
+
+func holdCutOff(t *testing.T, store journal.InlineStore) {
+	t.Helper()
+	ctx, isDown := context.Background(), true
 	charge := deadLine{"charge", &isDown}
 	refunds, ok := undo.Undoable[string, string](charge)
 	if !ok {

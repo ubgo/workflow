@@ -582,6 +582,8 @@ func (q Readers) askUndo(ctx context.Context, h *history, s *said, say func(kind
 // undo that has nothing to do writes its marks again, and so mends one that was lost.
 type unmarking struct{ journal.InlineStore }
 
+func (s unmarking) Codec() journal.Codec { return journal.CodecOf(s.InlineStore) }
+
 func (s unmarking) Begin(ctx context.Context, req journal.BeginRequest) (journal.Begun, error) {
 	if req.Undone != nil {
 		return journal.Begun{}, nil
