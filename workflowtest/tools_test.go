@@ -644,18 +644,27 @@ func TestWithRefusesWhatIsChecksOwn(t *testing.T) {
 // A refund is in flight when a release takes Keyed off its action. Production stops an undo run
 // then, so the replay of one says so.
 func TestReplayOfARunThatGivesBackHoldsItsKeys(t *testing.T) {
-	fl := flow(func(ctx workflow.Ctx, in string) (string, error) { return send(ctx, "refund", in) })
-	h := history(t, fl)
-	if len(h.Records) != 1 {
-		t.Fatalf("setting: %d records", len(h.Records))
+	refund := func(keyed bool) workflow.Flow[string, string] {
+		return flow(func(ctx workflow.Ctx, in string) (string, error) { return workflow.Do(ctx, "refund", sender{keyed}, in) })
 	}
-	h.Status = journal.RunWaiting
-	h.Records[0].Status, h.Records[0].Keyed = journal.StatusRunning, true
-	for undoOf, want := range map[workflow.RunID]int{"": 0, "order": 1} {
-		h.UndoOf = undoOf
-		got := workflowtest.Replay(t.Context(), []workflow.Definition{fl}, []workflowtest.History{h})
-		if len(got) != want || want == 1 && !strings.Contains(fmt.Sprint(got), "without its key") {
-			t.Errorf("a run that undoes %q: %v, want %d that names the key", undoOf, got, want)
+	h := history(t, refund(true))
+	if len(h.Records) != 1 || !h.Records[0].Keyed {
+		t.Fatalf("setting: want one call with a key: %+v", h.Records)
+	}
+	h.Status, h.Records[0].Status = journal.RunWaiting, journal.StatusRunning
+	for name, c := range map[string]struct {
+		undoOf workflow.RunID
+		keyed  bool // what the action says in the new release
+		stops  bool
+	}{
+		"an undo run that sends its key still": {"order", true, false},
+		"an undo run that sends none now":      {"order", false, true},
+		"another run that sends none now":      {"", false, false},
+	} {
+		h.UndoOf = c.undoOf
+		got := workflowtest.Replay(t.Context(), []workflow.Definition{refund(c.keyed)}, []workflowtest.History{h})
+		if stops := len(got) == 1 && strings.Contains(fmt.Sprint(got), "without its key"); stops != c.stops || !c.stops && len(got) != 0 {
+			t.Errorf("%s: %v, want a divergence that names the key: %v", name, got, c.stops)
 		}
 	}
 }
