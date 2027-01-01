@@ -74,6 +74,7 @@ type thing struct {
 	isRefund bool  // it gave something back
 	isBody   bool  // it is no call: the body of a plain job did it
 	isMixed  bool  // its request was sent by several actions, or with a key and without
+	deleted  int   // it is no call: all that this generation did, whose history was deleted
 }
 
 type try struct {
@@ -101,7 +102,7 @@ type history struct {
 	things []*thing
 	views  map[journal.RunID]journal.View
 	gone   bool                     // a run of it is not there any more
-	pruned map[generation]bool      // the generations whose history was deleted
+	pruned []prunedLine             // the stretches whose history was deleted
 	live   bool                     // some run may still act
 	late   []string                 // the paths of the runs that went on after the call that started them
 	gaveUp []string                 // the paths of the runs whose newest call was over before they told how they ended
@@ -115,12 +116,28 @@ type generation struct {
 	n    int
 }
 
-// isPruned reports whether the name leads through a generation whose history was deleted.
+// prunedLine is what is kept of a stretch whose history was deleted.
+type prunedLine struct {
+	generation
+	run      journal.RunID
+	attempt  int
+	name     string // what undo calls it
+	isRefund bool   // the run gives something back
+	left     bool   // something of it stood when it was deleted, or may have
+}
+
+// isPruned reports whether the name leads through a generation whose history was deleted. A run
+// that started again may have two generations of one number: a name of the one that is still there
+// is then taken for one of the other, and is not held to anything.
 func (h *history) isPruned(name string) bool {
 	parts := strings.Split(name, "/")
-	return slices.ContainsFunc(slices.Collect(maps.Keys(h.pruned)), func(g generation) bool {
-		i := slices.IndexFunc(parts, func(p string) bool { return p == fmt.Sprintf("g%d", g.n) })
-		return i >= 0 && PathOf(strings.Join(parts[:i], "/")) == g.path
+	return slices.ContainsFunc(h.pruned, func(l prunedLine) bool {
+		for i, p := range parts {
+			if p == fmt.Sprintf("g%d", l.n) && PathOf(strings.Join(parts[:i], "/")) == l.path {
+				return true
+			}
+		}
+		return false
 	})
 }
 
@@ -165,7 +182,7 @@ type caller struct {
 
 // read walks the run and those below it.
 func (q Readers) read(ctx context.Context) (*history, error) {
-	h := &history{views: map[journal.RunID]journal.View{}, paths: map[journal.RunID]string{}, sent: map[string][]*thing{}, pruned: map[generation]bool{}}
+	h := &history{views: map[journal.RunID]journal.View{}, paths: map[journal.RunID]string{}, sent: map[string][]*thing{}}
 	return h, h.walk(ctx, q.Store, q.Run, "", false)
 }
 
@@ -185,9 +202,6 @@ func (h *history) walk(ctx context.Context, st journal.InlineStore, run journal.
 	h.live = h.live || !v.Status.Stopped()
 	parts := []journal.Stretch{{Generation: v.Generation, Attempt: v.Attempt, Records: v.Records, Children: v.Children, Declines: v.Declines}}
 	for _, s := range slices.Backward(v.Past) {
-		if s.Pruned != nil {
-			h.pruned[generation{PathOf(prefix), s.Generation}] = true
-		}
 		parts = append(parts, s)
 	}
 	generations, last := 0, map[int]int{}
@@ -202,6 +216,16 @@ func (h *history) walk(ctx context.Context, st journal.InlineStore, run journal.
 			key = fmt.Sprintf("g%d/%s", s.Generation, key)
 		}
 		return prefix + key
+	}
+	for _, s := range v.Past {
+		if s.Pruned == nil {
+			continue
+		}
+		at := fmt.Sprintf("%sg%d", prefix, s.Generation)
+		if s.Attempt < last[s.Generation] {
+			at += fmt.Sprintf("/a%d", s.Attempt)
+		}
+		h.pruned = append(h.pruned, prunedLine{generation{PathOf(prefix), s.Generation}, run, s.Attempt, at, isRefund, s.Pruned.Stood && !s.Pruned.NothingLeft})
 	}
 	byID := map[string]*thing{}
 	callers, order := map[journal.RunID][]caller{}, []journal.RunID{}
@@ -388,6 +412,7 @@ func (q Readers) Contradict(ctx context.Context) (Report, error) {
 			say(t, "the list of a reset and Standings contradict one another", "")
 		}
 	}
+	h.holdPruned(&s, isAsked, say)
 	h.holdNotes(&s, say)
 	isHeld := h.holdError(h.views[q.Run], &s, say)
 	var asked []string
@@ -532,6 +557,28 @@ func (q Readers) holdStandings(h *history, t *thing, s *said, say func(t *thing,
 	}
 	if q.isHidden(h, t, s.standings, stands, nothing) && !slices.ContainsFunc(h.sent[t.request], s.isMarkedUnsure) {
 		say(t, "the bank gave no answer, and Standings says it is clear", "")
+	}
+}
+
+// holdPruned holds Standings and undo to the line that is kept of a deleted history: when it says
+// that something was left, neither may say that all is clear, but for a compensation above it.
+func (h *history) holdPruned(s *said, isAsked bool, say func(t *thing, kind, how string)) {
+	for _, l := range h.pruned {
+		if !l.left || l.isRefund {
+			continue
+		}
+		t := deletedAt(l.path, l.n)
+		at := slices.IndexFunc(s.all, func(x journal.Standing) bool {
+			return x.Pruned && x.Run == l.run && x.Generation == l.n && x.Attempt == l.attempt
+		})
+		if at < 0 || s.all[at].Word == journal.UndoneDone && s.all[at].By == "" {
+			say(t, "Standings hides what a deleted history left", l.name)
+			continue
+		}
+		isNamed := func(name string) bool { return name == l.name || strings.HasPrefix(l.name, name+"/") }
+		if isAsked && s.all[at].Word != journal.UndoneDone && !slices.ContainsFunc(slices.Collect(maps.Keys(s.reasons)), isNamed) {
+			say(t, "undo hides what a deleted history left", l.name)
+		}
 	}
 }
 
@@ -700,6 +747,12 @@ func (s *said) words() (out []string) {
 // moreLeft ends the list of the error when there are too many to name.
 var moreLeft = regexp.MustCompile(` and \d+ more\b`)
 
+// deletedWords are what the error says of a generation whose history was deleted.
+var deletedWords = regexp.MustCompile(`what generation (\d+) did, whose history was deleted`)
+
+// deletedMark stands for those words while the list is cut at its commas.
+const deletedMark = "deleted:"
+
 const nobodyKnows = " (nobody knows whether it was done)"
 
 // holdError holds what the error of the failed run says of what is left: a permanent one says that
@@ -733,8 +786,19 @@ func (h *history) holdError(v journal.View, s *said, say func(t *thing, kind, ho
 	isWhole := more == nil      // the list names all that is left
 	unsure := map[string]bool{} // by path, whether it says that nobody knows
 	bodies := map[string]bool{} // the paths of the jobs whose body it names
-	for name := range strings.SplitSeq(list, ", ") {
+	deleted := map[generation]bool{}
+	for name := range strings.SplitSeq(deletedWords.ReplaceAllString(list, deletedMark+"$1"), ", ") {
 		bare := strings.TrimSuffix(name, nobodyKnows)
+		if of, n, isDeleted := strings.Cut(bare, deletedMark); isDeleted {
+			number, _ := strconv.Atoi(n)
+			g := generation{PathOf(of), number}
+			words := s.deletedAt(g)
+			deleted[g], isWhole = true, isWhole && len(words) > 0 // else the words of a run below, of its own
+			if len(words) > 0 && !slices.ContainsFunc(words, isOpen) && !isAround(g.path, slices.Concat(h.late, h.gaveUp)...) {
+				say(deletedAt(g.path, g.n), "the error of the run names a deleted history that Standings says is given back", v.Err.Msg[at:])
+			}
+			continue
+		}
 		if of, isBody := strings.CutSuffix(bare, "the work of the body"); isBody {
 			if words := s.bodyAt(PathOf(of)); len(words) > 0 {
 				bodies[PathOf(of)] = true
@@ -746,7 +810,7 @@ func (h *history) holdError(v journal.View, s *said, say func(t *thing, kind, ho
 		}
 		path := PathOf(bare)
 		if strings.Contains(bare, " ") || !h.isPlace(path, s) || h.isPruned(bare) {
-			isWhole = false // a generation that is gone, or the words of a run below, of its own calls
+			isWhole = false // of a generation that is gone, or the words of a run below, of its own calls
 			continue
 		}
 		unsure[path] = bare != name
@@ -758,7 +822,7 @@ func (h *history) holdError(v journal.View, s *said, say func(t *thing, kind, ho
 	}
 	for _, t := range left {
 		isNamed := slices.ContainsFunc(slices.Collect(maps.Keys(unsure)), func(path string) bool { return t.path == path || IsBelow(t.path, path) })
-		if isWhole && !isNamed && !(t.isBody && bodies[t.path]) {
+		if isWhole && !isNamed && !(t.isBody && bodies[t.path]) && !deleted[generation{t.path, t.deleted}] {
 			say(t, "the error of the run leaves out what Standings says is left", v.Err.Msg[at:])
 		}
 	}
@@ -774,15 +838,33 @@ func (h *history) allLeft(s *said) (left []*thing) {
 		}
 	}
 	for _, x := range s.all {
-		if at := PathOf(x.Path); x.Record.Key == "" && isOpen(x) && !isAround(at, h.late...) {
-			t := bodyOf(at)
-			if x.Pruned {
-				t.action, t.isBody = fmt.Sprintf("what generation %d did, whose history was deleted", x.Generation), false
+		switch at := PathOf(x.Path); {
+		case x.Record.Key != "" || !isOpen(x):
+		case x.Pruned:
+			// What went on below it belongs to a generation that is still there.
+			if !slices.ContainsFunc(h.late, func(late string) bool { return late == at || IsBelow(at, late) }) {
+				left = append(left, deletedAt(at, x.Generation))
 			}
-			left = append(left, t)
+		case !isAround(at, h.late...):
+			left = append(left, bodyOf(at))
 		}
 	}
 	return left
+}
+
+// deletedAt is what Standings says of the generation whose history was deleted.
+func (s *said) deletedAt(g generation) (words []journal.Standing) {
+	for _, x := range s.all {
+		if x.Pruned && x.Generation == g.n && PathOf(x.Path) == g.path {
+			words = append(words, x)
+		}
+	}
+	return words
+}
+
+// deletedAt is all that a generation did whose history was deleted, for a report.
+func deletedAt(path string, n int) *thing {
+	return &thing{path: path, action: fmt.Sprintf("what generation %d did, whose history was deleted", n), deleted: n}
 }
 
 // bodyOf is the body of the plain job at the path, for a report.

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/internal/agree"
@@ -148,12 +149,18 @@ func TestALieInTheErrorOfARunIsHeard(t *testing.T) {
 // kinds are the contradictions that the check finds in the order.
 func kinds(ctx context.Context, t *testing.T, store journal.InlineStore) (kinds []string) {
 	t.Helper()
+	return kindsOf(ctx, t, store, agree.AskedError)
+}
+
+// kindsOf are the kinds of contradictions that the check finds, when who was asked.
+func kindsOf(ctx context.Context, t *testing.T, store journal.InlineStore, who string) (kinds []string) {
+	t.Helper()
 	report, err := agree.Readers{Store: store, Run: "o"}.Contradict(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(report.Asked, agree.AskedError) {
-		t.Errorf("the error was not held to the history: %q", report.Asked)
+	if !slices.Contains(report.Asked, who) {
+		t.Errorf("want %q, and asked were only %q", who, report.Asked)
 	}
 	for _, c := range report.Found {
 		kinds = append(kinds, c.Kind)
@@ -191,4 +198,101 @@ func TestADeletedGenerationIsHeldToTheErrorOfARun(t *testing.T) {
 	if got := kinds(ctx, t, older{store, journal.PrunedStretch{Stood: true, Instance: "before"}}); !slices.Contains(got, want) {
 		t.Errorf("something of it stands, and the check says %q, want %q", got, want)
 	}
+}
+
+// forgetful shows the line that says something is left to the first reads, and then one that says
+// nothing is: each reader after them is told that all is clear.
+type forgetful struct {
+	journal.InlineStore
+	reads *int
+}
+
+func (f forgetful) View(ctx context.Context, run journal.RunID) (journal.View, error) {
+	line := journal.PrunedStretch{Stood: true, Instance: "before"}
+	if run == "o" {
+		line.NothingLeft = *f.reads <= 0
+		*f.reads--
+	}
+	return older{f.InlineStore, line}.View(ctx, run)
+}
+
+// What is kept of a deleted history says that something was left: a reader that calls it clear is heard.
+func TestADeletedHistoryIsHiddenByNobody(t *testing.T) {
+	ctx, store := context.Background(), journal.NewMemoryJournal()
+	order := workflow.Define("order", func(workflow.Ctx, string) (string, error) { return "sent", nil })
+	if _, err := workflow.RunInline(ctx, order, "o1", workflow.Store(store), workflow.RunIDOf("o")); err != nil {
+		t.Fatal(err)
+	}
+	if got := kindsOf(ctx, t, older{store, journal.PrunedStretch{Stood: true, Instance: "before"}}, agree.AskedPruned); len(got) > 0 {
+		t.Errorf("all say that something is left, and the check says %q", got)
+	}
+	for reads, want := range map[int]string{1: "Standings hides what a deleted history left", 2: "undo hides what a deleted history left"} {
+		if got := kindsOf(ctx, t, forgetful{store, &reads}, agree.AskedPruned); !slices.Contains(got, want) {
+			t.Errorf("the check says %q, want %q", got, want)
+		}
+	}
+}
+
+// The error of a run names a deleted history only when something of it is left, and beside it all else
+// that is left.
+func TestTheErrorNamesADeletedHistoryThatLeftSomething(t *testing.T) {
+	const words = "what generation 1 did, whose history was deleted"
+	ctx, store := context.Background(), journal.NewMemoryJournal()
+	order := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Do(ctx, "charge", act("charge"), in); err != nil {
+			return "", err
+		}
+		return "", workflow.Permanent(errors.New("no parcel"))
+	})
+	if _, err := workflow.RunInline(ctx, order, "o1", workflow.Store(store), workflow.RunIDOf("o")); err == nil {
+		t.Fatal("setting: the order did not fail")
+	}
+	for _, c := range []struct {
+		says        string
+		nothingLeft bool
+		left, want  string
+	}{
+		{"both are left and named", false, "g2/charge#0, " + words, ""},
+		{"only the charge is left and named", true, "g2/charge#0", ""},
+		{"the charge is missing", false, words, "the error of the run leaves out what Standings says is left"},
+		{"the deleted history is missing", false, "g2/charge#0", "the error of the run leaves out what Standings says is left"},
+		{"nothing of the deleted history is left", true, "g2/charge#0, " + words, "the error of the run names a deleted history that Standings says is given back"},
+	} {
+		line := journal.PrunedStretch{Stood: true, NothingLeft: c.nothingLeft, Instance: "before"}
+		got := kinds(ctx, t, liar{older{store, line}, journal.CodePartial, c.left})
+		if c.want == "" && len(got) > 0 || c.want != "" && !slices.Equal(got, []string{c.want}) {
+			t.Errorf("%s: the check says %q, want %q", c.says, got, c.want)
+		}
+	}
+}
+
+// A child that an operator started again excuses what the child left, and not what a deleted
+// generation of the order did.
+func TestALateChildExcusesNoDeletedHistory(t *testing.T) {
+	ctx, store := context.Background(), journal.NewMemoryJournal()
+	month := workflow.Define("month", func(workflow.Ctx, string) (string, error) { return "sent", nil })
+	order := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Call(ctx, "month", month, in); err != nil {
+			return "", err
+		}
+		return "", workflow.Permanent(errors.New("no parcel"))
+	})
+	if _, err := workflow.RunInline(ctx, order, "o1", workflow.Store(store), workflow.RunIDOf("o")); !workflow.IsPermanent(err) {
+		t.Fatalf("setting: %v", err)
+	}
+	want := "the error of the run is permanent, and Standings says that something is left"
+	if got := kinds(ctx, t, endedLater{older{store, journal.PrunedStretch{Stood: true, Instance: "before"}}}); !slices.Contains(got, want) {
+		t.Errorf("the check says %q, want %q", got, want)
+	}
+}
+
+// endedLater is a store in which each child went on after the order had ended.
+type endedLater struct{ journal.InlineStore }
+
+func (e endedLater) View(ctx context.Context, run journal.RunID) (journal.View, error) {
+	v, err := e.InlineStore.View(ctx, run)
+	if err == nil && run != "o" {
+		v.Ended = v.Ended.Add(time.Hour)
+	}
+	return v, err
 }
