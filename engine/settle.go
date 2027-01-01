@@ -40,7 +40,7 @@ func (p *pass) settle(ctx context.Context, k *keeper, res journal.PassResult) pa
 	if set.Abandon && !stopped {
 		p.countSlow(&set, res.Err)
 	}
-	if set.DueAt = p.retryAt(set, stopped); errors.Is(res.Err, journal.ErrWithdrawn) {
+	if set.DueAt = p.retryAt(set, stopped); set.Abandon && errors.Is(res.Err, journal.ErrWithdrawn) {
 		set.DueAt = set.Now // the next pass reads the signals anew, so it cannot meet the same one
 	}
 	if set.Abandon && !stopped && res.Err != nil {

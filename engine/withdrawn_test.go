@@ -3,9 +3,11 @@ package engine_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/journal"
@@ -116,5 +118,28 @@ func TestARefusedTakeOfAWithdrawnEndIsTriedAgainAtOnce(t *testing.T) {
 	}
 	if !strings.Contains(r.log.String(), journal.ErrWithdrawn.Error()) {
 		t.Errorf("setting: no take was refused as withdrawn:\n%s", r.log.String())
+	}
+}
+
+// A job whose own work met a withdrawn end, as with a RunInline inside it, failed a try
+// like any other: the next one waits as the job's policy says.
+func TestAWithdrawnEndInTheErrorOfAJobKeepsItsBackoff(t *testing.T) {
+	r := newFakeRig(t)
+	policy := workflow.RetryPolicy{Attempts: 2, Initial: time.Hour}
+	job := workflow.Define("meets-one", func(workflow.Ctx, in) (out, error) {
+		return out{}, fmt.Errorf("the inner run: %w", journal.ErrWithdrawn)
+	}, workflow.Retry(policy))
+	r.worker(r.eng, defs(job))
+	h, err := job.Start(r.ctx, r.eng, in{ID: "j"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.idle(r.eng)
+	row, err := r.eng.Get(r.ctx, h.Ref())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := row.DueAt.Sub(r.fk.Now()); row.Status != journal.RunQueued || d != time.Hour {
+		t.Errorf("after its first try the job is %s and due in %v, want queued and due in an hour", row.Status, d)
 	}
 }
