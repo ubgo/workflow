@@ -382,3 +382,20 @@ func TestAStringParsesBackToItsSpec(t *testing.T) {
 		}
 	}
 }
+
+// "@every" counts from 1970 in UTC, in any zone and from any moment on, as the package doc says.
+func TestAnIntervalCountsFromTheEpoch(t *testing.T) {
+	berlin, err := time.LoadLocation("Europe/Berlin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	made := time.Date(2027, 3, 1, 15, 0, 0, 0, berlin) // a Monday
+	for expr, want := range map[string]time.Time{
+		"@every 24h":  time.Date(2027, 3, 2, 0, 0, 0, 0, time.UTC),
+		"@every 168h": time.Date(2027, 3, 4, 0, 0, 0, 0, time.UTC), // a Thursday
+	} {
+		if got := mustParse(t, expr).Next(made, berlin); !got.Equal(want) {
+			t.Errorf("%s made at %v fires at %v, want %v", expr, made, got, want)
+		}
+	}
+}

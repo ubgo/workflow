@@ -26,7 +26,9 @@
 // These words stand for a whole expression: @yearly and @annually
 // ("0 0 1 1 *"), @monthly ("0 0 1 * *"), @weekly ("0 0 * * 0"), @daily and
 // @midnight ("0 0 * * *"), @hourly ("0 * * * *"). "@every 90s" is a fixed
-// interval.
+// interval. It fires at the multiples of the interval since 1970-01-01 00:00 UTC, whatever
+// the time zone and whenever the schedule was made: "@every 24h" at midnight UTC, "@every
+// 168h" on Thursdays. For a time of day use @daily or five fields.
 //
 // Package x/cronext reads more, such as seconds and the last day of a month. It is
 // an experiment, for code that asks for the fire times itself: workflow.Schedule

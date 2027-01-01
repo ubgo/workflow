@@ -499,6 +499,28 @@ func TestSaveHistoryKeepsOneFilePerPath(t *testing.T) {
 	workflowtest.ReplayDir(t, dir, []workflow.Definition{fl})
 }
 
+// A later generation has the name of its start input, so one that begins with another input in each
+// run of the test, such as an id it was given, adds no file.
+func TestSaveHistoryNamesAGenerationByTheStartInput(t *testing.T) {
+	dir := t.TempDir()
+	for round := range 3 {
+		var fl workflow.Flow[string, string]
+		fl = workflow.Define("each-month", func(ctx workflow.Ctx, in string) (string, error) {
+			out, err := send(ctx, "bill", in)
+			if err != nil || in != "start" {
+				return out, err
+			}
+			return "", fl.ContinueAsNew(ctx, fmt.Sprint("month ", round))
+		})
+		if _, err := workflowtest.Check(t, fl, "start", workflowtest.SaveHistory(dir)); err != nil {
+			t.Fatal(err)
+		}
+		if hs, err := workflowtest.LoadHistories(dir); err != nil || len(hs) != 2 {
+			t.Fatalf("round %d: %d files, want one for each generation (%v)", round, len(hs), err)
+		}
+	}
+}
+
 // New code that breaks one of two scenarios of one path fails the gate, and
 // does not replace what the released code saved.
 func TestTheGateKeepsBothScenariosOfOnePath(t *testing.T) {

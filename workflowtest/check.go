@@ -76,8 +76,9 @@ func AllowEqual(ids ...string) CheckOption {
 // histories of a released version in the repository: they are how the gate
 // sees a call added after a flow's last wait.
 //
-// A file is named by the flow, its version, the run's input and the path it
-// took: its calls and how each ended. What has a file writes none, so a test
+// A file is named by the flow, its version, the input the run was started with and the path
+// it took: its calls and how each ended. A later generation is named so too, with its number
+// and not with its own input, which may hold what differs in each run. What has a file writes none, so a test
 // with a fixed input may run again and again, and new code never replaces what
 // the released code saved. A run that Check finds a fault in is not saved.
 // Delete the file of a version you did not release yet to save it anew.

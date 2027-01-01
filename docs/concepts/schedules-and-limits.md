@@ -8,7 +8,7 @@ A **schedule** decides when a run starts. A **limit** decides how many runs go o
 
 A schedule has a flow, a name, a time and an input. Each time it is due is a **tick**, and a tick starts one run. The run's key is made from the schedule's name and the tick, so ten workers that see the same tick start one run between them.
 
-The time is a [cron expression](https://pkg.go.dev/github.com/ubgo/workflow/cron#Parse) with five fields, or `@hourly`, `@daily` and the like, or `@every 90m`. If you do not want to write the fields yourself, [`cron.DailyAt("02:30")`](https://pkg.go.dev/github.com/ubgo/workflow/cron#DailyAt) does it, and [`cron.Describe`](https://pkg.go.dev/github.com/ubgo/workflow/cron#Describe) says an expression in words.
+The time is a [cron expression](https://pkg.go.dev/github.com/ubgo/workflow/cron#Parse) with five fields, or `@hourly`, `@daily` and the like, or `@every 90m`. An `@every` counts from the start of 1970 in UTC, not from the moment you make the schedule: `@every 24h` fires at midnight UTC in every time zone, and the first run of `@every 90m` may come after a minute. If you do not want to write the fields yourself, [`cron.DailyAt("02:30")`](https://pkg.go.dev/github.com/ubgo/workflow/cron#DailyAt) does it, and [`cron.Describe`](https://pkg.go.dev/github.com/ubgo/workflow/cron#Describe) says an expression in words.
 
 <!-- snippet: examples/schedules-and-limits/main.go#schedules -->
 ```go
