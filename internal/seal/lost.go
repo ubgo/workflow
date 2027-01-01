@@ -1,6 +1,8 @@
 package seal
 
 import (
+	"encoding"
+	"encoding/json"
 	"fmt"
 	"reflect"
 )
@@ -8,7 +10,13 @@ import (
 // Lost compares a call's live result with its decoded copy, and names the
 // first field that is not the same ("Items[2].note"; "" is the value itself).
 // A type with an Equal method decides for itself, so a time.Time that only
-// lost its monotonic reading is the same.
+// lost its monotonic reading is the same. So does a type that writes its own
+// JSON and has a Cmp method, such as a big.Int: how it keeps a number inside is
+// its own affair.
+//
+// In an unexported field a nil list or map is the same as an empty one. An
+// unexported field whose own type has Equal is still compared field by field,
+// since nothing may call it there: give the type around it an Equal.
 func Lost(live, saved any) (field string, lost bool) {
 	return comparison{}.differ(reflect.ValueOf(live), reflect.ValueOf(saved), "")
 }
@@ -41,7 +49,7 @@ func (c comparison) differ(a, b reflect.Value, at string) (string, bool) {
 	if !a.IsValid() || !b.IsValid() || a.Type() != b.Type() {
 		return at, a.IsValid() != b.IsValid() || a.IsValid()
 	}
-	if same, ok := equalMethod(a, b); ok {
+	if same, ok := ownAnswer(a, b); ok {
 		return at, !same
 	}
 	switch a.Kind() {
@@ -65,7 +73,7 @@ func (c comparison) differ(a, b reflect.Value, at string) (string, bool) {
 		}
 		return "", false
 	case reflect.Slice, reflect.Array:
-		if a.Kind() == reflect.Slice && a.IsNil() != b.IsNil() || a.Len() != b.Len() {
+		if a.Kind() == reflect.Slice && oneNil(a, b) || a.Len() != b.Len() {
 			return at, true
 		}
 		if a.Kind() == reflect.Slice && c.met(a, b) {
@@ -78,7 +86,7 @@ func (c comparison) differ(a, b reflect.Value, at string) (string, bool) {
 		}
 		return "", false
 	case reflect.Map:
-		if a.IsNil() != b.IsNil() || a.Len() != b.Len() {
+		if oneNil(a, b) || a.Len() != b.Len() {
 			return at, true
 		}
 		if c.met(a, b) {
@@ -101,10 +109,21 @@ func (c comparison) differ(a, b reflect.Value, at string) (string, bool) {
 	return at, !a.Equal(b)
 }
 
-// equalMethod asks a type's own Equal(T) bool. ok is false when it has none,
-// when the value sits in an unexported field, which nothing may call, or when
-// it panics: the values are then compared field by field.
-func equalMethod(a, b reflect.Value) (same, ok bool) {
+// oneNil reports whether one of two lists or maps is nil and the other is not, where the
+// flow can see that: not in an unexported field, in which a computed big.Int of 0 keeps an
+// empty list, and one that was read keeps none.
+func oneNil(a, b reflect.Value) bool { return a.CanInterface() && a.IsNil() != b.IsNil() }
+
+var (
+	jsonWriter = reflect.TypeFor[json.Marshaler]()
+	textWriter = reflect.TypeFor[encoding.TextMarshaler]()
+)
+
+// ownAnswer asks a type's own Equal(T) bool, or the Cmp(T) int of one that writes its own
+// JSON. Another type may have a Cmp that only sorts, and looks at one field. ok is false when
+// it has neither, when the value sits in an unexported field, which nothing may call, or when
+// the method panics: the values are then compared field by field.
+func ownAnswer(a, b reflect.Value) (same, ok bool) {
 	defer func() {
 		if recover() != nil {
 			same, ok = false, false
@@ -113,9 +132,36 @@ func equalMethod(a, b reflect.Value) (same, ok bool) {
 	if !a.CanInterface() || !b.CanInterface() || a.Kind() == reflect.Interface || a.Kind() == reflect.Pointer && (a.IsNil() || b.IsNil()) {
 		return false, false
 	}
-	m := a.MethodByName("Equal")
-	if !m.IsValid() || m.Type().NumIn() != 1 || m.Type().In(0) != a.Type() || m.Type().NumOut() != 1 || m.Type().Out(0).Kind() != reflect.Bool {
+	if r, ok := ask(a, b, "Equal", reflect.Bool); ok {
+		return r.Bool(), true
+	}
+	if !writesItself(a.Type()) {
 		return false, false
 	}
-	return m.Call([]reflect.Value{b})[0].Bool(), true
+	if r, ok := ask(a, b, "Cmp", reflect.Int); ok {
+		return r.Int() == 0, true
+	}
+	return false, false
+}
+
+// writesItself reports whether t, or a pointer to it, writes its own JSON.
+func writesItself(t reflect.Type) bool {
+	p := reflect.PointerTo(t)
+	return t.Implements(jsonWriter) || t.Implements(textWriter) || p.Implements(jsonWriter) || p.Implements(textWriter)
+}
+
+// ask calls a's method name with b, when it takes one value of a's type and returns one
+// result of the kind out. A method that only the pointer has is called on a copy.
+func ask(a, b reflect.Value, name string, out reflect.Kind) (reflect.Value, bool) {
+	m := a.MethodByName(name)
+	if !m.IsValid() && a.Kind() != reflect.Pointer {
+		pa, pb := reflect.New(a.Type()), reflect.New(b.Type())
+		pa.Elem().Set(a)
+		pb.Elem().Set(b)
+		return ask(pa, pb, name, out)
+	}
+	if !m.IsValid() || m.Type().NumIn() != 1 || m.Type().In(0) != a.Type() || m.Type().NumOut() != 1 || m.Type().Out(0).Kind() != out {
+		return reflect.Value{}, false
+	}
+	return m.Call([]reflect.Value{b})[0], true
 }

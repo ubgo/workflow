@@ -116,8 +116,10 @@ const replays = 10
 //   - a later pass makes other calls, those it makes after a failure to give
 //     things back included, or the output depends on the order of the branches;
 //   - a call's result, or the input a Do gives its action, is not the same
-//     after it was saved and read back: a field outside the JSON is lost. A
-//     time.Time is compared as its JSON;
+//     after it was saved and read back: a field outside the JSON is lost. A type
+//     with an Equal method decides for itself, such as a time.Time, and so does
+//     one that writes its own JSON and has a Cmp, such as a big.Int. Give your
+//     own type an Equal when it keeps something inside that nobody needs back;
 //   - a call was made from a goroutine the flow did not start, before Check
 //     returned;
 //   - two calls of an action that sends its CallKey have one id and an equal

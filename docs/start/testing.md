@@ -241,7 +241,7 @@ workflowtest: the flow does not repeat its own calls: workflow: the code no long
 `Check` also fails the test when:
 
 - the function decides on the clock, a random number or a variable its branches share, and that changed the calls or the output;
-- a field is lost when a result or an input is saved, for example one that is not exported;
+- a field is lost when a result or an input is saved, for example one that is not exported. Give a type of your own an `Equal` method when what it keeps inside need not come back, such as a cache;
 - a saved call is made from a goroutine the flow did not start with `workflow.Go`;
 - two calls with one id send an equal request that carries an idempotency key: put the item's id in the input, or say that you mean it with [`AllowEqual`](https://pkg.go.dev/github.com/ubgo/workflow/workflowtest#AllowEqual);
 - the flow ends and cancels children it started and never waited for.
