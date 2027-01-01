@@ -136,6 +136,15 @@ func (st *RunState) isPlainJob() bool {
 	return true
 }
 
+// instances are those of every generation the run had, the current one first.
+func (st *RunState) instances() []string {
+	out := []string{st.Instance}
+	for _, p := range st.Past {
+		out = append(out, instanceOf(p.Instance, p.Pruned))
+	}
+	return out
+}
+
 // openCall returns the current Call or Spawn record an address names, nil when a
 // reset or a new generation closed it.
 func (st *RunState) openCall(a Address) *Record {

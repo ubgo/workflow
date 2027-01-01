@@ -72,6 +72,8 @@ var historyReaders = map[string]string{
 	"journal/children.go offerPast":            "childstart refuses a line that took signals before",
 	"journal/forward.go family":                "goes into children, and the line above says what they came to",
 	"journal/ways.go callAbove":                "the current attempt of the run above",
+	"journal/lease.go Above":                   "a line has the instance of its generation (instanceOf)",
+	"journal/table.go instances":               "a line has the instance of its generation (instanceOf)",
 	"journal/childstart.go missing":            "the current attempt",
 	"journal/judge.go judge":                   "the current attempt",
 	"journal/judge.go replacementAdvice":       "the current attempt",

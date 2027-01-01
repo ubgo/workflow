@@ -575,7 +575,7 @@ func (c forwardCheck) blockersAbove() (blocked, error) {
 		if read == nil {
 			return blocked{}, fmt.Errorf("%w: a plan of a child needs a way to read the run above it", ErrMisuse)
 		}
-		up, err := read(v.Parent.Run)
+		up, err := v.Above(read)
 		if errors.Is(err, ErrNotFound) {
 			note := fmt.Sprintf("run %s, which called %s, is gone: nobody can say whether it gave back what this run did", v.Parent.Run, v.Run)
 			out.notes = append(out.notes, note)

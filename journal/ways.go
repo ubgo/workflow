@@ -69,7 +69,7 @@ func (v View) family(read ReadRun) (f family, err error) {
 // read.
 func (v View) top(read ReadRun) (View, error) {
 	for v.Parent != nil && read != nil {
-		up, err := read(v.Parent.Run)
+		up, err := v.Above(read)
 		if errors.Is(err, ErrNotFound) {
 			break
 		}
@@ -275,7 +275,7 @@ func (v View) callAbove(read ReadRun) (*startedBy, error) {
 	if v.Parent == nil || read == nil {
 		return nil, nil
 	}
-	up, err := read(v.Parent.Run)
+	up, err := v.Above(read)
 	if errors.Is(err, ErrNotFound) {
 		return nil, nil
 	}

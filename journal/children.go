@@ -20,7 +20,7 @@ type caller struct {
 }
 
 // callerOf finds the call that started st. It is nil when nobody above can hear
-// of it: no run started st, or the one that did is gone.
+// of it: no run started st, or the one that did is gone, also when another run has its id.
 func callerOf(tx Tx, st *RunState) (*caller, error) {
 	if st.Parent == nil {
 		return nil, nil
@@ -30,7 +30,7 @@ func callerOf(tx Tx, st *RunState) (*caller, error) {
 		return nil, err
 	}
 	at, ok := ParseAddress(st.Parent.Address)
-	if !ok {
+	if !ok || !st.Parent.isIn(run.instances()) {
 		return nil, nil
 	}
 	return &caller{run: run, at: at, call: run.openCall(at), group: run.Groups[at.Key]}, nil

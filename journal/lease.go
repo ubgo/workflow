@@ -2,6 +2,8 @@ package journal
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"time"
 )
 
@@ -116,6 +118,43 @@ func (st *RunState) givesBack() bool { return st.UndoOf != "" || st.Parent.isUnd
 // Answers reports whether the child was started by the call at this address: a
 // parent's later attempt starts the child again under another one.
 func (p *Parent) Answers(call Address) bool { return p != nil && p.Address == call.String() }
+
+// isIn reports whether the call that started the child was made in a run with these
+// instances. A run id may be used again once its run is gone, and an instance never is. An
+// address that cannot be read says nothing against it.
+func (p *Parent) isIn(instances []string) bool {
+	at, ok := ParseAddress(p.Address)
+	return !ok || slices.Contains(instances, at.Instance)
+}
+
+// instanceOf is the instance of a generation, which a line that a prune left keeps apart.
+func instanceOf(instance string, line *PrunedStretch) string {
+	if line != nil {
+		return line.Instance
+	}
+	return instance
+}
+
+// Above reads the run whose call started this one. It is ErrNotFound when that run is gone,
+// also when a later run has its id by now: what that one did says nothing of this run. A
+// run that no call started is ErrMisuse.
+func (v View) Above(read ReadRun) (View, error) {
+	if v.Parent == nil || read == nil {
+		return View{}, fmt.Errorf("%w: no call started run %s, or there is no way to read the run above it", ErrMisuse, v.Run)
+	}
+	up, err := read(v.Parent.Run)
+	if err != nil {
+		return View{}, err
+	}
+	instances := make([]string, 0, 1+len(up.Past))
+	for _, s := range up.stretches() {
+		instances = append(instances, instanceOf(s.Instance, s.Pruned))
+	}
+	if !v.Parent.isIn(instances) {
+		return View{}, fmt.Errorf("%w: run %s, which called %s: another run has its id now", ErrNotFound, up.Run, v.Run)
+	}
+	return up, nil
+}
 
 // Begun is what a pass is told about its run.
 type Begun struct {
