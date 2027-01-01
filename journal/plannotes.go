@@ -67,8 +67,8 @@ type PlannedCall struct {
 	// Children are the children the call starts again.
 	Children []ChildLink
 	// Signal is the kept signal that a Wait or a Select would take at once, if
-	// the calls before it go as they did. A wait with SinceReached passes over
-	// what was kept before it, which the plan does not know.
+	// the calls before it go as they did. A wait with SinceReached passes over what was
+	// kept before it, but for what the reset offers again: the plan does not know that.
 	Signal string
 }
 

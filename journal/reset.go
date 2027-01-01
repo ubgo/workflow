@@ -345,9 +345,10 @@ func (r Record) isOfferedTo(wait Record) bool { return r.Offered || r.Seq > wait
 
 // offerUntaken marks the signals that the moved waits would have taken, had a pass come to them
 // before the reset: each open wait has the first one of its names that came after it was reached
-// and before its deadline. So an answer counts alike, however soon a worker read it. Signals has
-// the kept signals in the store's order.
-func (st *RunState) offerUntaken(moved []*Stored) {
+// and before its deadline. So an answer counts alike, however soon a worker read it. took has the
+// signals that a moved wait took: those are no open wait's, as those of the waits that stay.
+// Signals has the kept signals in the store's order.
+func (st *RunState) offerUntaken(moved []*Stored, took map[string]Record) {
 	var open []Record
 	for _, c := range moved {
 		if r := c.Record; r.Status == StatusWaiting && (r.Kind == KindWait || r.Kind == KindSelect) {
@@ -356,6 +357,12 @@ func (st *RunState) offerUntaken(moved []*Stored) {
 	}
 	slices.SortFunc(open, func(a, b Record) int { return cmp.Compare(a.Seq, b.Seq) })
 	has := map[string]bool{} // the signals that a wait has already
+	for key := range took {
+		has[key] = true
+	}
+	for _, c := range st.Calls {
+		has[c.Record.Took] = true
+	}
 	for _, wait := range open {
 		names := wait.signalNames()
 		for i, s := range st.Signals {
@@ -414,7 +421,7 @@ func (st *RunState) moveFrom(o archiveOptions, now time.Time) {
 		st.sortSignals()
 	}
 	if !o.DropSignals {
-		st.offerUntaken(moved)
+		st.offerUntaken(moved, took)
 	}
 	key, end := st.bodyOutcome()
 	if len(moved)+len(o.Children) == 0 && end == "" { // nothing to keep

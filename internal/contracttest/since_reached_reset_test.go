@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -117,6 +118,59 @@ func TestAResetOffersOnlyWhatTheOpenWaitWouldHaveTaken(t *testing.T) {
 			}
 			if c.want != "" && (out != c.want || err != nil) {
 				t.Errorf("after the reset the run has %q, %v, want %q", out, err, c.want)
+			}
+		})
+	}
+}
+
+// Two waits for one signal: the first has its answer, and the second one came and was not read.
+// A reset from before both, or from between them, offers the second wait its own answer.
+func TestASecondAnswerThatNobodyReadOutlivesAReset(t *testing.T) {
+	ok := workflow.NewSignal[string]("ok")
+	look := plainAct("look", func(_ context.Context, in string) (string, error) { return in, nil })
+	fl := workflow.Define("ask", func(ctx workflow.Ctx, in string) (string, error) {
+		var heard []string
+		for _, n := range []string{"1", "2"} {
+			if _, err := workflow.Do(ctx, "look-"+n, look, in); err != nil {
+				return "", err
+			}
+			v, err := workflow.Wait(ctx, "wait-"+n, ok, workflow.SinceReached())
+			if err != nil {
+				return "", err
+			}
+			heard = append(heard, v)
+		}
+		return strings.Join(heard, ", "), nil
+	}, workflow.Accepts(ok))
+	for name, resets := range map[string][]string{
+		"from before both":          {"look-1#0"},
+		"from between them":         {"look-2#0"},
+		"both, one after the other": {"look-1#0", "look-2#0"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			st := journal.NewMemoryJournal()
+			run := func(more ...workflow.InlineOption) (string, error) {
+				return workflow.RunInline(bg, fl, "x", append(more, workflow.Store(st), workflow.RunIDOf("r"))...)
+			}
+			send := func(says string) {
+				if _, err := st.Deliver(bg, "r", journal.Record{ID: "ok", Output: []byte(strconv.Quote(says)), Codec: journal.JSONCodec, DeliveryID: says}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			waits := func(more ...workflow.InlineOption) {
+				if out, err := run(more...); !errors.Is(err, workflow.ErrWaiting) {
+					t.Fatalf("setting: the run waits, and ended with %q, %v", out, err)
+				}
+			}
+			waits()
+			send("one")
+			waits()
+			for _, from := range resets[:len(resets)-1] { // the first answer is offered from then on
+				waits(workflow.ResetFrom(from))
+			}
+			send("two")
+			if out, err := run(workflow.ResetFrom(resets[len(resets)-1])); out != "one, two" || err != nil {
+				t.Errorf("after the reset the run has %q, %v: an answer is lost", out, err)
 			}
 		})
 	}
