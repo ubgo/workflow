@@ -248,13 +248,14 @@ func TestNextKeyWarnsOfAReferenceThatBothHave(t *testing.T) {
 	charge := func(n int, status Status, more ...func(*Record)) Record {
 		return rec(int64(n), "charge#0", status, append([]func(*Record){keyed, attempt(n)}, more...)...)
 	}
+	use := func(u KeyUse) func(*Record) { return func(r *Record) { r.KeyUse = u } }
 	other := rec(2, "a#0", StatusFailed, keyed, attempt(2))
 	for name, c := range map[string]struct {
 		was, now Record
 		want     string
 	}{
 		"done, then a no":               {charge(1, StatusDone), charge(2, StatusFailed, definite), done},
-		"no answer, then a no":          {charge(1, StatusFailed), charge(2, StatusFailed, definite, func(r *Record) { r.KeyUse = KeyUnread }), maybe},
+		"no answer, then a no":          {charge(1, StatusFailed, use(KeyOpen)), charge(2, StatusFailed, definite, use(KeyUnread)), maybe},
 		"no answer, and not made again": {charge(1, StatusFailed), other, maybe},
 		"done, and not made again":      {charge(1, StatusDone), other, done},
 		"a no, then no answer":          {charge(1, StatusFailed, definite), charge(2, StatusFailed), maybe},
