@@ -2,7 +2,6 @@ package undo
 
 import (
 	"context"
-	"errors"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/journal"
@@ -14,7 +13,7 @@ type Preview struct {
 	Passed    []string        `json:"passed,omitempty"`    // as Result.Passed
 	GivenBack []GivenBack     `json:"givenBack,omitempty"` // as Result.GivenBack
 	// NotCovered is what undo cannot cover, each with the reason. Nobody knows here what of it
-	// stands. Empty unless Plan returned ErrNotCovered.
+	// stands. Empty unless Plan returned a NotCoveredError with Keys.
 	NotCovered []NotCovered `json:"notCovered,omitempty"`
 	Mark       string       `json:"mark"` // stands for the plan: give it to Run as Seen, and Run undoes nothing else
 }
@@ -45,14 +44,16 @@ type PlannedEffect struct {
 // NotCovered names that. So a page shows both, and needs no Skip for it, also after an undo
 // that was run with Skip: never fall back to journal.Standings there, which has what Run gave
 // back as standing. Run undoes none of it before each of NotCovered has its action or is named
-// in Skip. With any other error the Preview is empty.
+// in Skip. With any other error the Preview is empty, and so it is with a NotCoveredError
+// without Keys: what a run above the target did is not kept, so nobody can tell what is back.
+// An empty Preview beside an error never says that there is nothing to undo.
 //
 // For a run that has stopped, Plan is the one answer to "what of it still stands": Undone says
 // what an earlier Run gave back. journal.Standings, the plan of a reset and the pages of
 // package admin say at most that an undo began, and the run's own error not even that.
 func Plan(ctx context.Context, store journal.InlineStore, target workflow.RunID, actions []Action, opts ...Option) (Preview, error) {
 	p, _, err := prepare(ctx, store, target, actions, opts)
-	if err != nil && !errors.Is(err, ErrNotCovered) {
+	if err != nil && len(p.notCovered) == 0 {
 		return Preview{}, err
 	}
 	notCovered := err

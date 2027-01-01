@@ -82,4 +82,11 @@ func TestARefusedPlanShowsNothingTwice(t *testing.T) {
 	if !errors.Is(err, workflow.ErrMisuse) || !reflect.DeepEqual(p, undo.Preview{}) {
 		t.Errorf("two actions with one name: %+v, %v; want ErrMisuse and no plan", p, err)
 	}
+	child := ended("kid", did("kid", "card", string(journal.StatusDone), 1))
+	child.Parent = &journal.Parent{Run: "gone", Address: "gone@a1/pay#0", Identity: "kid"}
+	p, err = undo.Plan(ctx, views{runs: map[journal.RunID]journal.View{"kid": child}}, "kid", actions(t, charge))
+	var open *undo.NotCoveredError
+	if !errors.As(err, &open) || len(open.Keys) != 0 || !reflect.DeepEqual(p, undo.Preview{}) {
+		t.Errorf("a child whose parent is gone: %+v, %v; want a refusal without names and no plan", p, err)
+	}
 }
