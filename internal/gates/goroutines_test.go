@@ -15,9 +15,10 @@ var goroutines = map[string]int{
 	"attempt.go":                 1, // exec recovers
 	"branch.go":                  3, // the branch recovers; watchStall runs no code of the app
 	"clock/wake.go":              1, // looks at the clock alone
-	"engine/housekeep.go":        1, // recovered
-	"engine/lease.go":            2, // recovered; guard
-	"engine/loop.go":             2, // guard; the pass recovers
+	"engine/guard.go":            1, // apart raises it at the caller
+	"engine/housekeep.go":        1, // lives
+	"engine/lease.go":            2, // lives; guard
+	"engine/loop.go":             2, // guard; lives
 	"engine/pass.go":             1, // runs no code of the app
 	"engine/schedule.go":         1, // guard
 	"inline_pass.go":             1, // runs no code of the app

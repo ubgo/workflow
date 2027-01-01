@@ -22,26 +22,53 @@ import (
 // StartInterceptor in Start, is raised to that caller); a call that hangs is
 // bounded by one lease when it honours its ctx (what has no ctx cannot be, and its
 // docs say so); a second entry of an
-// interceptor's next finds the first's result. Every such call in a worker
-// goroutine goes through guard or bounded, and a loop over runs or schedules guards
+// interceptor's next finds the first's result; one that ends its goroutine
+// (runtime.Goexit) is treated as one that panics. Every such call in a worker
+// goroutine goes through guard or apart, and a loop over runs or schedules guards
 // each of them on its own, so one that panics never stops those behind it.
 
 // errPanicked marks a panic turned into an error.
 var errPanicked = errors.New("engine: a call panicked")
 
-// guard runs fn and turns a panic into an error wrapping errPanicked.
+// errExited is what apart raises for a call that ended its goroutine.
+var errExited = errors.New("it ended its goroutine (runtime.Goexit)")
+
+// apart calls fn on a goroutine of its own and waits for it: one that ends its
+// goroutine, as FailNow of a test does, would end a loop of the worker without a
+// word. That is a panic with errExited here, and a panic of fn is raised here.
+func apart(fn func()) {
+	var v any = errExited
+	over := make(chan struct{})
+	go func() {
+		defer close(over)
+		defer func() {
+			if r := recover(); r != nil {
+				v = r
+			}
+		}()
+		fn()
+		v = nil
+	}()
+	<-over
+	if v != nil {
+		panic(v)
+	}
+}
+
+// guard runs fn apart and turns a panic into an error wrapping errPanicked.
 func guard(what string, fn func() error) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("%w: %s: %v", errPanicked, what, r)
 		}
 	}()
-	return fn()
+	apart(func() { err = fn() })
+	return err
 }
 
 // bounded is ctx cut off one lease from now: a backend call that hangs and
 // honours its ctx is given up within one lease. A call that ignores its ctx
-// is not cut off (the call runs in the caller's goroutine); the lease's own
+// is not cut off (the caller waits for it); the lease's own
 // fence still stops the pass it belongs to, and every write it may make late
 // is fenced by its lease token.
 func (e *Engine) bounded(ctx context.Context) (context.Context, context.CancelFunc) {
@@ -78,14 +105,14 @@ func (e *Engine) write(ctx context.Context, what string, fn func(context.Context
 	return cs, nil
 }
 
-// recovered ends a worker goroutine that panicked: it logs the panic, runs
-// then (a give-back, a fence), and the worker continues.
-func (e *Engine) recovered(what string, then func()) {
-	r := recover()
-	if r == nil {
+// lives runs fn, a part of a worker. When it panics, that is logged, then runs (a
+// give-back, a fence), and the worker continues.
+func (e *Engine) lives(what string, fn, then func()) {
+	err := guard(what, func() error { fn(); return nil })
+	if err == nil {
 		return
 	}
-	e.logf(slog.LevelError, "a call panicked; the worker lives on", "where", what, "panic", r)
+	e.logf(slog.LevelError, "a call panicked; the worker lives on", "where", what, "err", err)
 	if then != nil {
 		_ = guard(what+": after a panic", func() error { then(); return nil })
 	}
@@ -218,7 +245,9 @@ func (b boundedHasher) KeyHash(ctx context.Context, keyID string, p []byte) (out
 func within(ctx context.Context, d time.Duration, fn func(context.Context) error) error {
 	bctx, cancel := context.WithTimeout(ctx, d)
 	defer cancel()
-	return outOfTime(ctx, bctx, fn(bctx))
+	var err error
+	apart(func() { err = fn(bctx) })
+	return outOfTime(ctx, bctx, err)
 }
 
 // errOutOfTime is code of the app that used up its time. It is a deadline, so a pass

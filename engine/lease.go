@@ -121,12 +121,17 @@ var _ journal.LeaseJudge = leasedJournal{}
 // JudgeLease answers false, the pass's ctx cancelled, when the fence has come.
 func (j leasedJournal) JudgeLease() (held bool) { return !j.k.late() }
 
-// loop renews at ok + lease/3 and, after a failed renewal, again every
-// lease/12, never past the fence: a store that refuses at once is not sent a
-// renewal in a tight loop.
+// loop is renewals, and closes done when they are over. A panic there stops the
+// pass: a lease that nobody renews must not be worked under.
 func (k *keeper) loop(e *Engine, run workflow.RunID, lease journal.Lease, ok time.Time) {
 	defer close(k.done)
-	defer e.recovered("lease renewal", func() { k.lose(errLeaseFenced) }) // fail closed: stop the pass
+	e.lives("lease renewal", func() { k.renewals(e, run, lease, ok) }, func() { k.lose(errLeaseFenced) })
+}
+
+// renewals renews at ok + lease/3 and, after a failed renewal, again every
+// lease/12, never past the fence: a store that refuses at once is not sent a
+// renewal in a tight loop.
+func (k *keeper) renewals(e *Engine, run workflow.RunID, lease journal.Lease, ok time.Time) {
 	d := e.opt.lease
 	next := ok.Add(d / 3)
 	for {

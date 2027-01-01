@@ -185,7 +185,9 @@ func (w *Worker) caps(ctx context.Context, keys []journal.LimitKey) map[string]b
 			if !strings.HasPrefix(k.Key, m.prefix) {
 				continue
 			}
-			l, err := m.fn(ctx, k.Key)
+			var l backend.Limit
+			var err error
+			apart(func() { l, err = m.fn(ctx, k.Key) })
 			if err != nil || !l.Valid() {
 				w.e.logf(slog.LevelWarn, "MaxOf gave no cap; the stored cap stays", "key", k.Key, "err", err)
 				break
@@ -218,7 +220,9 @@ func (w *Worker) outside(ctx context.Context, keys []journal.LimitKey) (map[stri
 	defer cancel()
 	out := map[string]int{}
 	for _, k := range keys {
-		n, err := w.opt.outside(ctx, k.Key)
+		var n int
+		var err error
+		apart(func() { n, err = w.opt.outside(ctx, k.Key) })
 		if err != nil {
 			return nil, fmt.Errorf("HeldOutside(%s): %w", k.Key, err)
 		}

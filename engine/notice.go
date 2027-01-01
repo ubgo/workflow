@@ -1,7 +1,9 @@
 package engine
 
 import (
+	"context"
 	"log/slog"
+	"slices"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
@@ -99,10 +101,10 @@ func (e *Engine) observer() journal.Observer {
 	}
 }
 
-// panicOf calls an observer and returns the value it panicked with, or nil.
+// panicOf calls an observer apart and returns the value it panicked with, or nil.
 func panicOf(f journal.Observer, o journal.Observed) (v any) {
 	defer func() { v = recover() }()
-	f(o)
+	apart(func() { f(o) })
 	return nil
 }
 
@@ -114,7 +116,21 @@ func (e *Engine) hooksOf() []journal.Hooks {
 	if len(e.opt.hooks) == 0 {
 		return nil
 	}
-	return hostkit.WatchHooks(e.opt.hooks, func(what string, c journal.CallInfo, v any) {
+	hs := slices.Clone(e.opt.hooks)
+	for i, h := range hs {
+		if before := h.Before; before != nil {
+			hs[i].Before = func(ctx context.Context, c journal.CallInfo) (next context.Context) {
+				apart(func() { next = before(ctx, c) })
+				return next
+			}
+		}
+		if after := h.After; after != nil {
+			hs[i].After = func(ctx context.Context, c journal.CallInfo, res journal.CallResult) {
+				apart(func() { after(ctx, c, res) })
+			}
+		}
+	}
+	return hostkit.WatchHooks(hs, func(what string, c journal.CallInfo, v any) {
 		e.logf(slog.LevelError, "a hook panicked", "hook", what, "run", c.Run, "pass", c.Pass, "call", c.Key, "panic", v)
 	})
 }

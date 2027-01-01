@@ -52,7 +52,7 @@ var hostCalls = map[string]hostCall{
 	}},
 	"journal.PassRequest.Observe": {noCtx, []string{"history.go put", "hook.go guardHost"}},
 	"journal.Hooks": {noCtx + "; that of Before is the try's, which nobody ends for it", []string{
-		"hook.go before", "hook.go after", "hook.go watchHooks",
+		"hook.go before", "hook.go after", "hook.go watchHooks", "engine/notice.go hooksOf",
 	}},
 	"slog.Logger":  {noCtx, []string{"engine/engine.go logf"}},
 	"clock.Clock":  {atOnce, nil},

@@ -454,6 +454,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - sqlstore: on Postgres, a resume, a reset or a cancel of a changed child no longer holds the row of its parent while it waits for a pause. With an open transaction of the app that also started runs, the three could wait for each other until Postgres ended one of them.
 - `workflowtest.Check` no longer says that a `*big.Int` which was computed as 0, or a `big.Rat` that was never set, is lost when it is saved. A type that writes its own JSON and has a `Cmp` method decides for itself now, as one with `Equal` does, and a nil list in an unexported field is the same as an empty one.
 - A run that waits for a full limit key is ended when its own `Timeout` is over. A younger run of the same flow that was refused beside it put that end off by up to a whole timeout, again with each new run. `backend.Admission` has a new field `Timeout` for it, which each run counts from its own start; a backend asks `Admission.AskAgainAt`.
+- An observer, a hook, a start interceptor, `MaxOf`, `HeldOutside`, a codec or a log handler that ends its goroutine (`runtime.Goexit`, as `FailNow` of a test does) no longer stops the worker without a word. It is treated as one that panics. A log handler that panics loses its line and no longer ends the process.
 
 ## [0.3.0, every module] - not released yet
 

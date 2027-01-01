@@ -50,10 +50,14 @@ func (w *Worker) runPass(ctx context.Context, c backend.Claimed, sent time.Time)
 	p := &pass{w: w, e: w.e, c: c, id: c.Row.ID, pid: journal.NewPassID(), sent: sent}
 	// a panic that escapes the pass (a Backend method, a host hook the
 	// contract does not catch): give the run back, log it, live on
-	defer w.e.recovered("pass", func() { p.tellOthers(p.giveBack(ctx, w.e.opt.giveBack, nil)) })
-	p.lease = w.e.keep(ctx, p.id, c.Lease, sent)
+	w.e.lives("pass", func() { p.begin(ctx) }, func() { p.tellOthers(p.giveBack(ctx, w.e.opt.giveBack, nil)) })
+}
+
+// begin keeps the lease of the run while its pass runs, and finds the body.
+func (p *pass) begin(ctx context.Context) {
+	p.lease = p.e.keep(ctx, p.id, p.c.Lease, p.sent)
 	defer p.lease.end()
-	def, ok := w.bodies.exact(c.Row.Flow, c.Body)
+	def, ok := p.w.bodies.exact(p.c.Row.Flow, p.c.Body)
 	if !ok { // the claim named a body this worker did not declare: give it back
 		p.tellBeforePass(p.giveBack(ctx, 0, nil))
 		return

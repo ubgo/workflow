@@ -135,7 +135,11 @@ func (w *Worker) begin(ctx context.Context) error {
 // of the due schedules. It reports whether it found work, so the loop looks again at
 // once.
 func (w *Worker) step(ctx context.Context) (found bool) {
-	defer w.e.recovered("loop step", nil) // a panic finds nothing: the loop waits a poll
+	w.e.lives("loop step", func() { found = w.turn(ctx) }, nil) // a panic finds nothing: the loop waits a poll
+	return found
+}
+
+func (w *Worker) turn(ctx context.Context) (found bool) {
 	w.mu.Lock()
 	// before the claim: a pass that ends after it may have made work due that the
 	// claim did not see

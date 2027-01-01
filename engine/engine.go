@@ -112,9 +112,10 @@ func (e *Engine) now(ctx context.Context) (time.Time, error) {
 	return t, nil
 }
 
-// logf writes one line of the engine's log.
+// logf writes one line of the engine's log. A handler that panics loses the line: it
+// must not end a worker, and there is nowhere to say so.
 func (e *Engine) logf(level slog.Level, msg string, args ...any) {
-	e.opt.log.Log(context.Background(), level, msg, args...)
+	_ = guard("the log handler", func() error { e.opt.log.Log(context.Background(), level, msg, args...); return nil })
 }
 
 // bodies are the flow bodies a program registered, by flow and version. It has

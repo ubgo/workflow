@@ -104,7 +104,12 @@ func (w *Worker) housekeepingRound(ctx context.Context, hk *housekeeping, whole 
 		w.mu.Unlock()
 		w.rounds.Done()
 	}()
-	defer w.e.recovered("housekeeping", nil) // a panic skips the round: the next comes as usual
+	w.e.lives("housekeeping", func() { w.keepHouse(ctx, hk, whole, &more) }, nil) // a panic skips the round: the next comes as usual
+}
+
+// keepHouse is the work of one round. It sets more to when to prune again, before what
+// comes after the prune, which may panic.
+func (w *Worker) keepHouse(ctx context.Context, hk *housekeeping, whole bool, more *time.Time) {
 	began := w.e.opt.clock.Now()
 	left, ok := w.prune(ctx)
 	if ok { // one that failed says nothing of what is left
@@ -112,7 +117,7 @@ func (w *Worker) housekeepingRound(ctx context.Context, hk *housekeeping, whole 
 	}
 	if left {
 		now := w.e.opt.clock.Now()
-		more = now.Add(max(pruneAgain, now.Sub(began)))
+		*more = now.Add(max(pruneAgain, now.Sub(began)))
 	}
 	if !whole {
 		return
