@@ -38,9 +38,9 @@ func TestEveryTextTellsOfADoubt(t *testing.T) {
 		return strings.Join(names, ", ")
 	}
 	texts := map[string]func(s Stand) string{
-		"the error": func(s Stand) string { return inList(remains{Stand: s}) },
+		"the error": func(s Stand) string { return inList(remains{Stand: s, told: toldBelow{all: true, left: LeftStands}}) },
 		"the error, of what a child told": func(s Stand) string {
-			told := inList(remains{Stand: s})
+			told := inList(remains{Stand: s, told: toldBelow{all: true, left: LeftStands}})
 			return inList(remains{Stand: Stand{Record: parcel, Generation: 1, Attempt: 1, Done: true}, below: []string{told}})
 		},
 		"the note on older tries": func(s Stand) string {

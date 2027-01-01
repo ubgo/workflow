@@ -31,7 +31,8 @@ func (st *RunState) markWentOn(tx Tx, now time.Time) error {
 }
 
 // noteWentOn marks every link of the run to the child: it may hang on several calls. Where the
-// generation with that instance was pruned, its line says from now on that something may stand.
+// generation with that instance was pruned, its line says from now on that something may stand,
+// and that it may have been given back.
 func (st *RunState) noteWentOn(child RunID, instance string, now time.Time) {
 	isMarked := false
 	mark := func(links []ChildLink) {
@@ -47,7 +48,7 @@ func (st *RunState) noteWentOn(child RunID, instance string, now time.Time) {
 	}
 	for _, p := range st.Past {
 		if l := p.Pruned; !isMarked && l != nil && l.Instance == instance && l.Children > 0 {
-			l.Stood, l.NothingLeft, l.Doubt, l.SureIfDone = true, false, true, false
+			l.Stood, l.NothingLeft, l.WentOn, l.Doubt, l.SureIfDone = true, false, true, true, false
 		}
 	}
 	st.note(now, fmt.Sprintf("run %s, below this one, was started again alone: what this run heard of it may not hold any more", child))

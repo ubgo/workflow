@@ -16,27 +16,34 @@ const (
 // about a call whose child told of both (ChildEnd.Left), and no word for one thing.
 const doubtPart Doubt = "part"
 
-// whole is the doubt about a thing that is left, with all that the runs below it told. It is
-// for the thing's own name. What nobody told is a doubt too: a person who gives back for a
-// flat word pays twice.
-// Of a Call that never heard the end of its child the name says already that nobody knows.
-// Its refund, when one is in doubt, may not speak for all of it: the rest, of which told has
-// the names, then stands.
+// whole is the doubt about a thing that is left, with all that the runs below it told. The name
+// of the thing has its words, and what the run tells at its end is made of it (stateOf), so the
+// two cannot differ. What nobody told is a doubt too: a child whose end was not heard, or that
+// went on since, may have given something back itself, and a person who gives back for a flat
+// word pays twice. The refund of a thing, when one is in doubt, may not speak for all of it: the
+// rest then stands.
 func (x remains) whole() Doubt {
 	isParent := x.Record.Kind == KindCall || x.Record.Kind == KindSpawn
 	switch d := x.doubt(); {
-	case d == DoubtRefund && x.word.state == UndoneUnknown && x.rest == NoDoubt && slices.ContainsFunc(x.told.but, isFlat):
+	case d == DoubtRefund && x.word.state == UndoneUnknown && x.rest == NoDoubt && x.told.restStands():
 		return doubtPart
 	case d != NoDoubt:
 		return d
-	case x.Pruned && x.in.Pruned.GaveBack:
+	case x.Pruned && (x.in.Pruned.GaveBack || x.in.Pruned.WentOn):
 		return DoubtRefund
-	case !isParent, x.Record.wentOn, !x.told.all && x.Record.Kind == KindCall, x.told.left == LeftStands:
+	case !isParent, x.told.left == LeftStands:
 		return NoDoubt
 	case x.told.left == LeftPart:
 		return doubtPart
 	}
 	return DoubtRefund
+}
+
+// restStands reports whether something stands of what a refund of the call does not speak for,
+// as far as the children told: a thing that is named without a doubt. When each name has one and
+// there are more things than names, it may be one of those, if anything stands at all.
+func (t toldBelow) restStands() bool {
+	return slices.ContainsFunc(t.but, isFlat) || t.more > 0 && (t.left == LeftStands || t.left == LeftPart)
 }
 
 // isFlat reports whether a name has no aside: the thing stands, as far as anybody knows.
@@ -66,14 +73,12 @@ func (v View) stateOf(stands []Stand, left []remains) LeftState {
 			fold.add(x.whole().leftState())
 			continue
 		}
-		fold.back = true // but for these
-		for _, name := range x.below {
-			if isFlat(name) {
-				fold.add(x.rest.leftState())
-				continue
-			}
-			fold.add(LeftDoubt)
+		fold.back = true // but for the rest
+		if x.told.restStands() {
+			fold.add(x.rest.leftState())
+			continue
 		}
+		fold.add(LeftDoubt)
 	}
 	for _, s := range stands {
 		fold.back = fold.back || !isLeft[s.at()] && !s.Reached && !givesBack[s.place(v.Run)]
