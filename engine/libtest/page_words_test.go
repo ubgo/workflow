@@ -40,6 +40,7 @@ const (
 	pageDoubts  = "the page spoke of a refund without an answer"
 	pagePoint   = "the page named a call to reset from"
 	pageForward = "the page sent a person to the refusal of a reset"
+	pageBelow   = "the page of a child spoke of a refund"
 )
 
 var (
@@ -56,7 +57,7 @@ func TestWhatThePageAdvisesIsSo(t *testing.T) {
 	ctx := context.Background()
 	var asked []string
 	t.Run("groups", func(t *testing.T) {
-		heard := make(chan string, len(lives.WordGroups)*8)
+		heard := make(chan string, len(lives.WordGroups)*9)
 		for _, g := range lives.WordGroups {
 			t.Run(g.Name, func(t *testing.T) {
 				t.Parallel()
@@ -72,7 +73,7 @@ func TestWhatThePageAdvisesIsSo(t *testing.T) {
 					all.Add(life)
 				}
 				all.Report(t, nil)
-				for _, who := range []string{pageUndone, pageGave, pageDoubts, pagePoint, pageForward} {
+				for _, who := range []string{pageUndone, pageGave, pageDoubts, pagePoint, pageForward, pageBelow} {
 					if said[who] {
 						heard <- who
 					}
@@ -86,7 +87,7 @@ func TestWhatThePageAdvisesIsSo(t *testing.T) {
 			}
 		})
 	})
-	for _, who := range []string{pageUndone, pageGave, pageDoubts, pagePoint, pageForward} {
+	for _, who := range []string{pageUndone, pageGave, pageDoubts, pagePoint, pageForward, pageBelow} {
 		if !slices.Contains(asked, who) {
 			t.Errorf("no life had %q, so nothing was proven about it", who)
 		}
@@ -112,11 +113,21 @@ func pageStore(ctx context.Context, db *memory.Backend, clk *lives.Clock) lives.
 	}
 }
 
-// holdPage holds the advice on the page of the run to its history.
+// holdPage holds the advice on the page of the run, and of each run below it, to their history.
 func holdPage(ctx context.Context, eng *engine.Engine, run workflow.RunID) (report agree.Report, err error) {
 	d, err := admin.New(eng).Run(ctx, run)
-	if err != nil || d.Advice == nil {
+	if err != nil {
 		return report, err
+	}
+	for _, c := range d.Children {
+		below, err := holdPage(ctx, eng, c.Run)
+		if err != nil && !errors.Is(err, workflow.ErrNotFound) { // a prune took it
+			return report, err
+		}
+		report.Found, report.Asked = append(report.Found, below.Found...), append(report.Asked, below.Asked...)
+	}
+	if d.Advice == nil {
+		return report, nil
 	}
 	read := func(id journal.RunID) (journal.View, error) {
 		return history.Read(ctx, eng.Backend(), workflow.RunRef{ID: id})
@@ -132,7 +143,7 @@ func holdPage(ctx context.Context, eng *engine.Engine, run workflow.RunID) (repo
 	}); err != nil {
 		return report, err
 	}
-	p := page{v: v, read: read, all: all, text: d.Advice.Summary}
+	p := page{v: v, read: read, all: all, text: d.Advice.Summary, report: report}
 	for _, s := range d.Advice.Steps {
 		p.text += "\n" + s.Title + ". " + s.Detail
 	}
@@ -152,14 +163,15 @@ type page struct {
 }
 
 func (p *page) say(kind, how string) {
-	p.report.Found = append(p.report.Found, agree.Contradiction{Kind: kind, How: how + "\nthe page: " + p.text})
+	p.report.Found = append(p.report.Found, agree.Contradiction{Kind: kind, How: how + "\nthe page of " + string(p.v.Run) + ": " + p.text})
 }
 
 // standsAt are the calls of the newest attempt under the key, and all that is below them.
 func (p *page) standsAt(key string) (out []journal.Standing) {
+	path := agree.PathOf(key)
 	for _, x := range p.all {
 		own := x.Generation == p.v.Generation && x.Attempt == p.v.Attempt
-		if at := agree.PathOf(x.Path); x.Path == "" && own && x.Record.Key == key || at == key || agree.IsBelow(at, key) {
+		if at := agree.PathOf(x.Path); x.Path == "" && own && x.Record.Key == key || at == path || agree.IsBelow(at, path) {
 			out = append(out, x)
 		}
 	}
@@ -181,6 +193,9 @@ func (p *page) holdUndo(a *admin.Advice) {
 
 // holdCalls holds what the page says of single calls.
 func (p *page) holdCalls() {
+	if p.v.Parent != nil && (strings.Contains(p.text, "This run gave something back (") || strings.Contains(p.text, "obody knows whether ")) {
+		p.report.Asked = append(p.report.Asked, pageBelow)
+	}
 	for _, m := range gaveBack.FindAllStringSubmatch(p.text, -1) {
 		p.report.Asked = append(p.report.Asked, pageGave)
 		for _, x := range p.standsAt(m[1]) {

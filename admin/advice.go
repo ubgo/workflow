@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -100,7 +101,7 @@ const (
 // to the call it starts at; fresh is the title when only a new run is left.
 func (ad adviser) reset(from, fresh string) Step {
 	d := ad.d
-	if d.refused != nil && len(d.undos) > 0 && !d.failedLater {
+	if len(d.undos) > 0 && !d.failedLater && d.fromStart != nil {
 		return ad.forward(from, fresh)
 	}
 	call := "the call that differs, or from the start"
@@ -150,11 +151,17 @@ func (ad adviser) failedCall(a *Advice) {
 
 // forward is the way on for a run that gave something back, or may have: after
 // that it only goes forward, so it is never reset to a call before it. What
-// became of it, and where a reset may begin, the refusal of a reset from the
-// start says. The titles are those of reset.
+// became of it, and where a reset may begin, the library says. The titles are
+// those of reset.
 func (ad adviser) forward(from, fresh string) Step {
 	d := ad.d
-	after := "To do the work after all, cancel this run and start a new one. A new run sends again what still stands of this one: preview a reset first, its refusal lists that."
+	after := "To do the work after all, cancel this run and start a new one. A new run sends again what still stands of this one: "
+	var refused *journal.ForwardError
+	if errors.As(d.fromStart, &refused) {
+		after += "preview a reset first, its refusal lists that."
+	} else {
+		after += "undo.Plan lists that."
+	}
 	var gave, may, half []string
 	var open []journal.Record // the refunds that nobody knows of, in the order they were made
 	for _, r := range d.undos {
@@ -162,7 +169,7 @@ func (ad adviser) forward(from, fresh string) Step {
 		case r.Status != journal.StatusDone:
 			open = append(open, r)
 			may = append(may, r.Key+" gave back "+r.Compensates)
-		case ad.isBack(r.Compensates):
+		case !d.notBack[r.Compensates]:
 			gave = append(gave, r.Key+" gave back "+r.Compensates)
 		default:
 			half = append(half, r.Key+" is done, and all the same nobody knows whether all of "+r.Compensates+" is back. ")
@@ -176,8 +183,8 @@ func (ad adviser) forward(from, fresh string) Step {
 		return ad.step("", "Check what was given back", halfKnown+"Look at the provider, and finish it by hand. "+after)
 	}
 	unknown := "Nobody knows whether " + strings.Join(may, ", or whether ") + ". " + halfKnown
-	if again := ad.again(open); again != "" {
-		return ad.step(OpReset, from+again, unknown+"A reset from "+again+" sends it again under the same key, and nothing before it. An earlier point is refused. "+after)
+	if key := again(refused, open); key != "" {
+		return ad.step(OpReset, from+key, unknown+"A reset from "+key+" sends it again under the same key, and nothing before it. An earlier point is refused. "+after)
 	}
 	u, why := open[0], "No reset that sends it again is allowed"
 	switch {
@@ -189,24 +196,13 @@ func (ad adviser) forward(from, fresh string) Step {
 	return ad.step("", "Check whether "+u.Key+" happened", unknown+why+": look at the provider, and finish it by hand. "+after)
 }
 
-// isBack reports whether the refusal of a reset lists all that the call of this
-// attempt did as given back. What it does not list did nothing.
-func (ad adviser) isBack(call string) bool {
-	d := ad.d
-	named := fmt.Sprintf("g%d/%s", d.Generation, call)
-	return !slices.ContainsFunc(ad.d.refused.Effects, func(e journal.Effect) bool {
-		isIt := e.Path == "" && e.Attempt == d.Attempt && (e.Key == call || e.Key == named)
-		for _, at := range []string{call, named} { // what a child did, or one below it
-			isIt = isIt || e.Path == at || strings.HasPrefix(e.Path, at+"/")
-		}
-		return isIt && e.State != journal.EffectGivenBack
-	})
-}
-
-// again is the refund among these that the library allows a reset from, "" when
+// again is the refund among these that the refusal offers a reset from, "" when
 // there is none.
-func (ad adviser) again(open []journal.Record) string {
-	for _, w := range ad.d.refused.Ways {
+func again(refused *journal.ForwardError, open []journal.Record) string {
+	if refused == nil {
+		return ""
+	}
+	for _, w := range refused.Ways {
 		if w.Reset != nil && slices.ContainsFunc(open, func(r journal.Record) bool { return r.Key == w.Reset.From }) {
 			return w.Reset.From
 		}

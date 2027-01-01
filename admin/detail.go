@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
@@ -84,8 +85,8 @@ func (a *Admin) RunWith(ctx context.Context, id workflow.RunID, page CallPage) (
 			return RunDetail{}, err
 		}
 		if len(d.undos) > 0 { // what came of them is for the library to say
-			_, err := a.eng.PlanReset(ctx, ref, journal.ResetRequest{From: journal.FromStart})
-			errors.As(err, &d.refused)
+			_, d.fromStart = a.eng.PlanReset(ctx, ref, journal.ResetRequest{From: journal.FromStart})
+			d.notBack = a.notBack(ctx, d)
 		}
 		d.Advice = adviceFor(d, vs, a.Features())
 		if row.Status == workflow.StatusChanged {
@@ -95,6 +96,35 @@ func (a *Admin) RunWith(ctx context.Context, id workflow.RunID, page CallPage) (
 		}
 	}
 	return d, nil
+}
+
+// notBack are the calls that a refund of the run gave back, by the run's own word, and of
+// which the library says of something that nobody knows, or that it is not back. All of them,
+// when the history cannot be read whole.
+func (a *Admin) notBack(ctx context.Context, d RunDetail) map[string]bool {
+	out := map[string]bool{}
+	read := func(id journal.RunID) (journal.View, error) {
+		return history.Read(ctx, a.eng.Backend(), workflow.RunRef{ID: id})
+	}
+	err := journal.Standings(read, d.ID, func(x journal.Standing) error {
+		for _, r := range d.undos {
+			named := fmt.Sprintf("g%d/%s", d.Generation, r.Compensates)
+			isIt := x.Path == "" && x.Generation == d.Generation && x.Attempt == d.Attempt && x.Record.Key == r.Compensates
+			for _, at := range []string{r.Compensates, named} { // what a child did, or one below it
+				isIt = isIt || x.Path == at || strings.HasPrefix(x.Path, at+"/")
+			}
+			if isIt && x.Word != journal.UndoneDone {
+				out[r.Compensates] = true
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		for _, r := range d.undos {
+			out[r.Compensates] = true
+		}
+	}
+	return out
 }
 
 // isStranger reports whether the run that has the id of row's parent now is a later one, as

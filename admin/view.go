@@ -179,9 +179,12 @@ type RunDetail struct {
 	failed      string
 	undone      bool // an undo of its current attempt began
 	failedLater bool
-	// refused is the refusal of a reset from the start, for a run that gave
-	// something back: it lists what was done, and the ways on.
-	refused *journal.ForwardError
+	// notBack are the calls of undos that are done, and of which something is not known to be
+	// given back all the same.
+	notBack map[string]bool
+	// fromStart says what came of planning a reset from the start, for a run with undos: nil
+	// when it is allowed, and a *journal.ForwardError lists the ways on.
+	fromStart error
 }
 
 // errorOf is a saved error as shown.
