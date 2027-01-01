@@ -288,17 +288,19 @@ func (v View) callAbove(read ReadRun) (*startedBy, error) {
 }
 
 // endTaken reports whether the run above v took v's end, so v is not reset or
-// resumed alone. Whether it took the end of an item of a Spawn is known only when
-// that is asked: unless is then the run above.
+// resumed alone. Of an item of a Spawn only the write may know it: unless is then the
+// run above.
 func (v View) endTaken(read ReadRun) (taken bool, unless RunID, err error) {
 	up, err := v.callAbove(read)
 	switch {
 	case err != nil || up == nil:
 		return false, "", err
+	case up.tookEndOf(v, false):
+		return true, "", nil
 	case v.Parent.Size > 0:
 		return false, up.run.Run, nil
 	}
-	return up.call.Finished(), "", nil
+	return false, "", nil
 }
 
 // handedOver refuses a reset of a child alone when the run above it took its end,

@@ -80,3 +80,51 @@ func TestNoWayOnIsOneThatAnUndoRefuses(t *testing.T) {
 		}
 	}
 }
+
+// A reset that is refused for an undo names one with new keys. The run above refuses that too
+// once it took this run's end, so it is named only until then. Of an item of a Spawn only the
+// write may know that, and the way says so.
+func TestNoWayOnIsOneThatTheRunAboveRefuses(t *testing.T) {
+	at := Address{Instance: "i", Attempt: 1, Key: "pay#0"}
+	kid := view(rec(1, "charge#0", StatusDone, keyed))
+	kid.Run = "kid"
+	kid.Undone = &UndoMark{Whole: true, Calls: []UndoneCall{{Identity: kid.Records[0].Request, Key: kid.Records[0].Request}}}
+	ended := Record{Seq: 2, Key: "signal~1", Kind: KindSignal, ID: at.GroupSignal()}
+	for name, c := range map[string]struct {
+		call Record
+		size int
+		more []Record
+		want string // of the reset, "" when none is open
+	}{
+		"the call waits":     {rec(1, "pay#0", StatusWaiting, kind(KindCall)), 0, nil, "under new keys: see first"},
+		"the call took it":   {rec(1, "pay#0", StatusFailed, kind(KindCall)), 0, nil, ""},
+		"an item":            {rec(1, "pay#0", StatusDone, kind(KindSpawn)), 2, nil, "under new keys, unless run top took the end of this one: see first"},
+		"each item was told": {rec(1, "pay#0", StatusDone, kind(KindSpawn)), 2, []Record{ended}, ""},
+	} {
+		top := view(append([]Record{c.call}, c.more...)...)
+		top.Run, top.Children = "top", []ChildLink{{Run: "kid", Record: "pay#0", Identity: "id"}}
+		at.Instance, at.Attempt = top.Instance, top.Attempt
+		kid.Parent = &Parent{Run: "top", Size: c.size, Address: at.String(), Identity: "id"}
+		read := reader(map[RunID]View{"top": top})
+		_, err := PlanReset(kid, ResetRequest{From: FromStart}, read)
+		var no *ForwardError
+		if !errors.As(err, &no) {
+			t.Fatalf("setting: %s: %v", name, err)
+		}
+		i := slices.IndexFunc(no.Ways, func(w Way) bool { return w.Reset != nil })
+		if c.want == "" {
+			if i >= 0 {
+				_, err := PlanReset(kid, *no.Ways[i].Reset, read)
+				t.Errorf("%s: it offers %q, and that is refused: %v", name, no.Ways[i], err)
+			}
+			continue
+		}
+		if i < 0 || !strings.Contains(no.Ways[i].Text, c.want) {
+			t.Errorf("%s: ways %q, want %q", name, no.Ways, c.want)
+			continue
+		}
+		if _, err := PlanReset(kid, *no.Ways[i].Reset, read); err != nil {
+			t.Errorf("%s: the reset it offers is refused: %v", name, err)
+		}
+	}
+}

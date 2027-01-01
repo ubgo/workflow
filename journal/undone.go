@@ -190,18 +190,15 @@ func (v View) refuseUndoneAbove(read ReadRun) error {
 		}
 		child, top = up, up
 	}
-	return v.refuseUndone(top.Run, why, nil)
+	return v.refuseUndone(top.Run, why)
 }
 
 // refuseUndone is the refusal for the undos in why, nil when there is none. The effects are
-// not listed: the journal knows that an undo began, and not what it came to.
-func (v View) refuseUndone(top RunID, why []Blocker, again *ResetRequest) error {
+// not listed: the journal knows that an undo began, and not what it came to. ways are those
+// beside the new run.
+func (v View) refuseUndone(top RunID, why []Blocker, ways ...Way) error {
 	if len(why) == 0 {
 		return nil
-	}
-	var ways []Way
-	if again != nil {
-		ways = append(ways, newResetWay(*again, "makes what was given back anew, under new keys: see first that the undo ended, or it stands twice"))
 	}
 	text, runs := "call undo.Run once more, which finishes the undo, also one that stopped before it gave anything back, and start a new run", []RunID(nil)
 	if top != v.Run {
@@ -225,7 +222,7 @@ func (v View) checkResumeUndone(read ReadRun) error {
 		return err
 	}
 	why := Blocker{Text: "an undo of this run began, and may have given back " + v.undoneCalls(calls) + ", which a resume would build on"}
-	return v.refuseUndone(top.Run, []Blocker{why}, nil)
+	return v.refuseUndone(top.Run, []Blocker{why})
 }
 
 // checkUndone refuses a reset that would build on what an undo gave back: a marked call
@@ -248,7 +245,26 @@ func (p *planner) checkUndone() error {
 		return err
 	}
 	why := Blocker{Text: "an undo of this run began, and may have given back " + v.undoneCalls(old) + ", which this reset would keep, or ask for under the old key"}
-	return v.refuseUndone(top.Run, []Blocker{why}, p.anewAfterUndo(held))
+	ways, err := p.wayAfterUndo(held)
+	if err != nil {
+		return err
+	}
+	return v.refuseUndone(top.Run, []Blocker{why}, ways...)
+}
+
+// wayAfterUndo is the way of anewAfterUndo, none when the run above took this run's end.
+func (p *planner) wayAfterUndo(held []UndoneCall) ([]Way, error) {
+	taken, unless, err := p.view.endTaken(p.read)
+	if err != nil || taken {
+		return nil, err
+	}
+	again := p.anewAfterUndo(held)
+	if again == nil {
+		return nil, nil
+	}
+	w := newResetWay(*again, "makes what was given back anew, under new keys").unlessTaken(unless)
+	w.Text += ": see first that the undo ended, or it stands twice"
+	return []Way{w}, nil
 }
 
 // anewAfterUndo is the reset nearest to the one asked for that makes every call an undo gave
