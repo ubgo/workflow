@@ -443,6 +443,7 @@ func LastCall(ctx Ctx) (CallRef, bool) {
 // The body has no receipt then, and cannot read the [CallKey] of that call. So put a reference
 // of your own into the input of the charge and send it along: the refund asks the provider by
 // it. Take it from the flow's input or a saved call: one made in the body is new at each pass.
+// After a [NextKey] two charges have that reference: see there.
 //
 // Never change a compensation of which nobody knows what became: only the same one may be
 // sent again, with the same input, the same action by name, and still Keyed. Another

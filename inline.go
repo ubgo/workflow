@@ -145,7 +145,11 @@ func ResetFrom(key string) InlineOption {
 // that a new one replaces is asked to stop first, one started with Detach too.
 //
 // A no to the new request says nothing of what the replaced key did: the flow may hear
-// IsPermanent while the older charge stands.
+// IsPermanent while the older charge stands. So settle that one before the reset.
+// A reference of your own that is made from the flow's input is the same for both: a refund
+// that asks the provider by it may give both back, the run knows of one, and undo.Run then
+// gives the older one back once more. If that may have happened, ask the provider, and name
+// the older one in undo.Skip.
 func NextKey(calls ...string) InlineOption {
 	return notInCheck{func(r *inlineRun) { r.nextKey = append(r.nextKey, calls...) }, "NextKey: " + checksRun}
 }

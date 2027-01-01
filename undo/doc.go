@@ -33,7 +33,9 @@
 //
 // Run passes over what the flow gave back itself with workflow.Compensating, and names
 // it in Result.GivenBack. The link means all of it: see there what to do for a refund of
-// a part.
+// a part. It means the charge that the refund is linked to, and none that workflow.NextKey
+// had replaced before: Run gives that one back. When the refund went by a reference that both
+// have, ask the provider whether the older one is back too, and name it in [Skip] if so.
 //
 // A give-back without that link, such as one for the work of a Spawn's children, is work
 // like any other to it. There are two ways to deal with it:

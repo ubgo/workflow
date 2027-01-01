@@ -18,7 +18,8 @@ import (
 //	the newest body of a plain job                   noteOnBody
 //	older attempts of this generation: it is done    notesOnDone
 //	the same, and nobody knows whether it is done    unknownBefore (ResetPlan.Unknown)
-//	a Do of an older attempt that NextKey names      notesOnEarlier
+//	a Do that NextKey names, and that stands or may   notesOnCharged
+//	the same, when only an older attempt made it     notesOnEarlier
 //	later generations, when the parent began again   notesOnOlder
 //	what the body did after a call that failed       notesOnBeside (plan_beside.go)
 //	a key that got a no after it may have worked     heldKey.says, which planner.run calls
@@ -319,6 +320,27 @@ func (p *planner) tellsEarlier(request string) bool {
 	})
 }
 
+// bothHaveIt warns of a refund that cannot tell the old work from the new.
+const bothHaveIt = ". The old and the new one have the same reference if it is made from the input, such as the order's id: " +
+	"a refund by it may give both back, and undo gives the old one back once more. So settle the old one before this reset"
+
+// notesOnCharged say of each Do that NextKey names, and that the current attempt made, that
+// it is done, or may be, and is made beside that.
+func (p *planner) notesOnCharged() (notes []string) {
+	for _, s := range p.view.Stands() {
+		r := s.Record
+		if r.Kind != KindDo || s.Attempt != p.view.Attempt || s.Generation != p.view.Generation || s.GivenBack || s.sent == "" || !slices.Contains(p.req.NextKey, r.Key) {
+			continue
+		}
+		note := "NextKey gives " + r.Key + " a new key, and nobody knows whether the call is done: if it is, that makes a second one"
+		if s.happened() {
+			note = "NextKey gives " + r.Key + " a new key, and the call is done already, so that makes a second one"
+		}
+		notes = append(notes, note+bothHaveIt)
+	}
+	return notes
+}
+
 // notesOnEarlier say of each Do that NextKey names and the current attempt has
 // not made which attempt made it: the new key belongs to the input it had there. It is
 // the attempt that is known to have done it, when there is one. What stands under an
@@ -337,7 +359,7 @@ func (p *planner) notesOnEarlier() (notes []string) {
 				}
 				note := fmt.Sprintf("NextKey gives %s of attempt %d a new key: it is sent when the call is made again with the input it had there", name, by.Attempt)
 				if done {
-					note += ", and the call is done already, so that makes a second one"
+					note += ", and the call is done already, so that makes a second one" + bothHaveIt
 				}
 				notes = append(notes, note)
 				break
