@@ -11,6 +11,10 @@ import (
 // quotes the list of the run below.
 const sinceMark = "; given back since: "
 
+// notAllOfIt stands behind a call that was given back but for a part, which the list of what is left
+// has to name or to count.
+const notAllOfIt = " (but not all of it)"
+
 // errorText is the error of a failed run, cut into what it quotes and what the run says itself.
 type errorText struct {
 	quoted string   // the error of a run below, with the list of that one; "" when there is none
@@ -68,10 +72,14 @@ func (t errorText) leavesOlder(key string) bool {
 	})
 }
 
-// holdSince holds what the error says was given back since to Standings: nothing of it may be left.
+// holdSince holds what the error says was given back since to Standings: nothing of it may be left, but for
+// a part that the error speaks of.
 func (h *history) holdSince(t errorText, s *said, say func(kind, name, text string), text string) {
 	for _, name := range t.since {
 		n := readNamed(name)
+		if strings.HasSuffix(name, notAllOfIt) && t.isList {
+			continue // holdErrorDoubt holds what the list says of the part
+		}
 		if n.attempt > 0 || t.leavesOlder(n.key) || isAround(PathOf(n.key), slices.Concat(h.late, h.gaveUp)...) {
 			continue // Standings tells the attempts of a child apart, and not those of its caller
 		}

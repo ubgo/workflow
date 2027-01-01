@@ -148,9 +148,6 @@ func (h *history) holdQuoted(v journal.View, t errorText, s *said, say func(kind
 	if t.isList {
 		says = append(slices.Clone(says), strings.Split(withoutMore(t.list), ", ")...)
 	}
-	if slices.ContainsFunc(says, func(name string) bool { return isAround(PathOf(readNamed(name).key), root) }) {
-		return // holdSince and holdErrorDoubt hold what it says there
-	}
 	list := withoutMore(t.quoted[at+len(listMark):])
 	within := said{} // with the paths as the owner sees them
 	for _, x := range s.all {
@@ -160,8 +157,15 @@ func (h *history) holdQuoted(v journal.View, t errorText, s *said, say func(kind
 		}
 	}
 	for name := range strings.SplitSeq(deletedWords.ReplaceAllString(list, deletedMark+"$1"), ", ") {
+		at := PathOf(root + "/" + readNamed(name).key)
+		if slices.ContainsFunc(says, func(own string) bool { return isAround(PathOf(readNamed(own).key), at) }) {
+			continue // holdSince and holdErrorDoubt hold what it says there
+		}
 		isBack := func(x journal.Standing) bool { return !x.Live && !x.Gone && x.Word != "" }
 		tries := within.triesOf(owner, readNamed(name))
+		if moreLeft.MatchString(t.list) && slices.ContainsFunc(tries, isUnsure) {
+			continue // it may be one of those that the run only counts
+		}
 		if len(tries) > 0 && !slices.ContainsFunc(tries, func(x journal.Standing) bool { return !isBack(x) }) && !speaksOfDoubt(name) {
 			say(quoteHidesRefund, root+"/"+name, v.Err.Msg)
 		}

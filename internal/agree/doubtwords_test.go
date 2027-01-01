@@ -120,6 +120,12 @@ func TestAQuotedListHidesNoRefund(t *testing.T) {
 		"a call of an older one is left":  {nil, false, "; given back since: parcel#0; not given back: parcel#0 of attempt 1/charge#0", nil},
 		"an older one of another is left": {nil, false, "; given back since: parcel#0; not given back: box#0 of attempt 1", []string{sinceIsLeft}},
 
+		"a part is left, and named":         {nil, false, "; given back since: parcel#0 (but not all of it); not given back: parcel#0/charge#0", nil},
+		"a part is left, and not spoken of": {nil, false, "; given back since: parcel#0 (but not all of it)", []string{sinceIsLeft}},
+		"all is left, and a part is named":  {nil, false, "; given back since: parcel#0; not given back: parcel#0/charge#0", []string{sinceIsLeft}},
+
+		"back, and only another is named": {nil, true, "; not given back: parcel#0/hold#0 (it may have been given back)", []string{hides}},
+
 		"the flow put words behind": {nil, true, "\nthe shop is closed", []string{hides}},
 	} {
 		t.Run(name, func(t *testing.T) {
