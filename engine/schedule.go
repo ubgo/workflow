@@ -227,6 +227,8 @@ func (e *Engine) DeleteSchedule(ctx context.Context, flow, name string) error {
 //
 // A second is the finest instant of a schedule: two calls in one second start one
 // run, and a call in the second of a tick that is due takes that tick's place.
+// So an action or a Run that triggers and is made again a second later starts a second run.
+// Start the flow there in place of the schedule: a start inside a call is made once.
 func (e *Engine) TriggerSchedule(ctx context.Context, flow, name string) (workflow.RunRef, error) {
 	if err := hostkit.HostCall(ctx, "TriggerSchedule"); err != nil {
 		return workflow.RunRef{}, err
