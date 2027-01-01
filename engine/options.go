@@ -146,7 +146,8 @@ func InterceptStart(fns ...workflow.StartInterceptor) Option {
 // deploy, call [Worker.Drain] with a later deadline: when that is over, the ctx of each call
 // ends at once, and no Grace puts that off. For the body of a plain job too the ctx ends
 // then, and Grace is the time it has left. One that works on after it is left working while
-// another worker may run the job again: let it obey its ctx, or put the work in a call.
+// another worker may run the job again, and this worker logs a warning: let the job obey its
+// ctx, or put the work in a call.
 func Grace(d time.Duration) Option { return optionFunc(func(o *options) { o.grace = d }) }
 
 // GiveBackDelay is how long a run waits before the next try when a worker had to
