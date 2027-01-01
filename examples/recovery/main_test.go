@@ -43,7 +43,7 @@ func TestCheck(t *testing.T) {
 	}
 	courier := open(&w, "courier")
 	courier.down = errors.New("no driver today")
-	refund := open(&w, "refund")
+	refund := openFor[Refund](&w, "refund")
 	if _, err := workflowtest.Check(t, PlaceOrUndo(open(&w, "charge"), courier, refund), o); err == nil || refund.did != 1 {
 		t.Errorf("%v, %d refunds", err, refund.did)
 	}
@@ -115,7 +115,7 @@ func TestAFixedBodyGoesOn(t *testing.T) {
 func TestTheLinkMatters(t *testing.T) {
 	for _, linked := range []bool{true, false} {
 		var w bytes.Buffer
-		charge, courier, refund := open(&w, "charge"), open(&w, "courier"), open(&w, "refund")
+		charge, courier, refund := open(&w, "charge"), open(&w, "courier"), openFor[Refund](&w, "refund")
 		courier.down = errors.New("no driver today")
 		fl := workflow.Define("link", func(ctx workflow.Ctx, o Order) (string, error) {
 			if _, err := workflow.Do(ctx, "charge", charge, o); err != nil {
@@ -128,7 +128,7 @@ func TestTheLinkMatters(t *testing.T) {
 				if linked {
 					c = workflow.Compensating(ctx, charged)
 				}
-				_, undone := workflow.Do(c, "refund", refund, o)
+				_, undone := workflow.Do(c, "refund", refund, Refund{"charge-1", o.Cents})
 				return "", errors.Join(err, undone)
 			}
 			return label, nil
@@ -155,7 +155,7 @@ func TestOnlyForwardAfterARefund(t *testing.T) {
 	for name, unknown := range map[string]bool{"done": false, "unknown": true} {
 		t.Run(name, func(t *testing.T) {
 			var w bytes.Buffer
-			charge, courier, refund := open(&w, "charge"), open(&w, "courier"), open(&w, "refund")
+			charge, courier, refund := open(&w, "charge"), open(&w, "courier"), openFor[Refund](&w, "refund")
 			courier.down = errors.New("no driver today")
 			if unknown {
 				refund.down = errors.New("the connection broke")

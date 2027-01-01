@@ -368,7 +368,7 @@ func ExampleCompensating() {
 		var refunds []*workflow.Future[string]
 		for i, part := range parts {
 			refunds = append(refunds, workflow.Go(ctx, func(ctx workflow.Ctx) (string, error) {
-				return workflow.Do(workflow.Compensating(ctx, paid[i]), "refund-"+part, desk, part, patient)
+				return workflow.Do(workflow.Compensating(ctx, paid[i]), "refund-"+part, desk, part, patient) // a real one sends the receipt of the charge
 			}))
 		}
 		var failed error

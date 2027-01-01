@@ -57,7 +57,8 @@ func (courier) Run(_ context.Context, o Order) (string, error) {
 // order takes the money and sends the parcel. When the courier says a clear
 // no, it gives the money back.
 var order = workflow.Define("order", func(ctx workflow.Ctx, o Order) (string, error) {
-	if _, err := workflow.Do(ctx, "charge", bank{"bank.charge"}, o); err != nil {
+	receipt, err := workflow.Do(ctx, "charge", bank{"bank.charge"}, o)
+	if err != nil {
 		return "", err
 	}
 	charged, _ := workflow.LastCall(ctx)
@@ -66,7 +67,7 @@ var order = workflow.Define("order", func(ctx workflow.Ctx, o Order) (string, er
 	}
 	parcel, err := workflow.Do(ctx, "courier", courier{}, o)
 	if workflow.IsPermanent(err) {
-		if _, rerr := workflow.Do(workflow.Compensating(ctx, charged), "refund", bank{"bank.refund"}, o); rerr != nil {
+		if _, rerr := workflow.Do(workflow.Compensating(ctx, charged), "refund", bank{"bank.refund"}, Order{ID: receipt, Shop: o.Shop, Euros: o.Euros}); rerr != nil {
 			return "", errors.Join(err, rerr)
 		}
 	}

@@ -185,17 +185,24 @@ Sometimes the flow should give the money back itself. For each step that worked,
 
 <!-- snippet: examples/recovery/main.go#saga -->
 ```go
+// Refund says which charge goes back, by its receipt: an order may have more than one.
+type Refund struct {
+	Charge string `json:"charge"`
+	Cents  int64  `json:"cents"`
+}
+
 // PlaceOrUndo gives the money back when no courier comes.
-func PlaceOrUndo(charge, courier, refund workflow.Action[Order, string]) workflow.Flow[Order, string] {
+func PlaceOrUndo(charge, courier workflow.Action[Order, string], refund workflow.Action[Refund, string]) workflow.Flow[Order, string] {
 	return workflow.Define("order.undo", func(ctx workflow.Ctx, o Order) (string, error) {
 		var undo []func() error // newest last
 
-		if _, err := workflow.Do(ctx, "charge", charge, o); err != nil {
+		receipt, err := workflow.Do(ctx, "charge", charge, o)
+		if err != nil {
 			return "", err // nothing to undo yet
 		}
 		charged, _ := workflow.LastCall(ctx)
 		undo = append(undo, func() error {
-			_, err := workflow.Do(workflow.Compensating(ctx, charged), "refund", refund, o)
+			_, err := workflow.Do(workflow.Compensating(ctx, charged), "refund", refund, Refund{receipt, o.Cents})
 			return err
 		})
 
@@ -222,7 +229,7 @@ On Monday there is a driver again. A reset from the courier would keep the charg
 friday
   charge: key charge~h1079#0, done: charge-1
   courier: key courier~h1079#0, NO: no driver today
-  refund: key refund~h1079#0, done: refund-1
+  refund: key refund~habef#0, done: refund-1
   => courier#0: no driver today
 monday, reset from the courier
   => workflow: misuse: a run only goes forward once something of it was given back: refund#0 gave back charge#0, and this reset would give it back a second time or forget that it was. What the run did: charge#0 given back by refund#0, courier#0 may stand. Ways on: start a new run, with a new RunIDOf; a new run sends again what still stands, or may: courier#0. To give that back instead, call undo.Run on this one: it passes over what was given back, and asks about what nobody knows
@@ -254,7 +261,7 @@ Here the connection broke while the refund was sent. Perhaps Alice has her money
 friday
   charge: key charge~h1079#0, done: charge-1
   courier: key courier~h1079#0, NO: no driver today
-  refund: key refund~h1079#0, NO: the connection broke
+  refund: key refund~habef#0, NO: the connection broke
   => courier#0: no driver today, and refund#0: the connection broke
 monday, reset from the courier
   => workflow: misuse: a run only goes forward once something of it was given back: refund#0 may have given back charge#0, and this reset would forget that. What the run did: charge#0 may have been given back by refund#0, courier#0 may stand. Ways on: reset from refund#0, which sends it again under its own key; or start a new run, with a new RunIDOf, but first ask the provider what became of charge#0; a new run sends again what still stands, or may: charge#0, courier#0. To give that back instead, call undo.Run on this one: it passes over what was given back, and asks about what nobody knows
@@ -265,7 +272,7 @@ The refund *may* have been done, so the rule holds. But one more reset is allowe
 <!-- snippet: examples/recovery/output.txt#settled -->
 ```text
 reset from the refund
-  refund: key refund~h1079#0, done: refund-1
+  refund: key refund~habef#0, done: refund-1
   => courier#0: no driver today
 a new run
   charge: key charge~h1079#0, done: charge-2

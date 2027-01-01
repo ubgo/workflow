@@ -47,12 +47,13 @@ func CallOff(charge, refund workflow.Action[string, string], back func(workflow.
 	return workflow.Define("trip.off", func(ctx workflow.Ctx, parts []string) (string, error) {
 		var undo []func(workflow.Ctx) error
 		for _, part := range parts {
-			if _, err := workflow.Do(ctx, "charge-"+part, charge, part); err != nil {
+			receipt, err := workflow.Do(ctx, "charge-"+part, charge, part)
+			if err != nil {
 				return "", err
 			}
 			charged, _ := workflow.LastCall(ctx)
 			undo = append(undo, func(ctx workflow.Ctx) error { // the Ctx of the branch it runs in
-				_, err := workflow.Do(workflow.Compensating(ctx, charged), "refund-"+part, refund, part, patient)
+				_, err := workflow.Do(workflow.Compensating(ctx, charged), "refund-"+part, refund, receipt, patient) // the receipt says which charge
 				return err
 			})
 		}
@@ -62,7 +63,7 @@ func CallOff(charge, refund workflow.Action[string, string], back func(workflow.
 
 // snippet:end
 
-// bank is asked by several branches at once. The account of one part is closed until a time.
+// bank is asked by several branches at once. It does not answer for one of them until a time.
 type bank struct {
 	name   string
 	clk    clock.Clock
@@ -70,31 +71,31 @@ type bank struct {
 	until  time.Time
 
 	mu   sync.Mutex
-	done map[string]time.Time // by part
+	done map[string]time.Time // by what it was asked for
 }
 
 func (b *bank) Name() string { return b.name }
 func (b *bank) Keyed() bool  { return true }
 
-func (b *bank) Run(ctx context.Context, part string) (string, error) {
+func (b *bank) Run(ctx context.Context, what string) (string, error) {
 	key, ok := workflow.CallKey(ctx)
 	if !ok {
 		return "", errors.New(b.name + ": called outside a flow, so there is no key")
 	}
-	return b.post(key, part)
+	return b.post(key, what)
 }
 
 // post stands for the request to the bank, with its key.
-func (b *bank) post(_, part string) (string, error) {
-	if part == b.closed && b.clk.Now().Before(b.until) {
+func (b *bank) post(_, what string) (string, error) {
+	if what == b.closed && b.clk.Now().Before(b.until) {
 		return "", errors.New("the bank does not answer")
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.done[part].IsZero() {
-		b.done[part] = b.clk.Now()
+	if b.done[what].IsZero() {
+		b.done[what] = b.clk.Now()
 	}
-	return b.name + "-" + part, nil
+	return b.name + "-" + what, nil
 }
 
 func runBranches(ctx context.Context, w io.Writer) error {
@@ -106,14 +107,14 @@ func runBranches(ctx context.Context, w io.Writer) error {
 	}{{"one after another", oneByOne}, {"each in a branch", giveBack}} {
 		clk := clock.NewFake(storm)
 		charge := &bank{name: "charge", clk: clk, done: map[string]time.Time{}}
-		refund := &bank{name: "refund", clk: clk, done: map[string]time.Time{}, closed: "hotel", until: storm.Add(48 * time.Hour)}
+		refund := &bank{name: "refund", clk: clk, done: map[string]time.Time{}, closed: "charge-hotel", until: storm.Add(48 * time.Hour)}
 		out, err := workflow.RunInline(ctx, CallOff(charge, refund, way.back), parts, workflow.Clock(clk))
 		if err != nil {
 			return err
 		}
 		fmt.Fprintf(w, "%s, %s:\n", out, way.name)
 		for _, part := range parts {
-			fmt.Fprintf(w, "  %s is paid back after %v\n", part, refund.done[part].Sub(storm))
+			fmt.Fprintf(w, "  %s is paid back after %v\n", part, refund.done["charge-"+part].Sub(storm))
 		}
 	}
 	return nil

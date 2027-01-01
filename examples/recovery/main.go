@@ -24,7 +24,7 @@ type Order struct {
 
 // service stands for a company on the internet: a bank, a courier. Like a real
 // payment provider it gives a key it knows its first answer again.
-type service struct {
+type service[In any] struct {
 	w       io.Writer
 	name    string
 	down    error             // what it answers instead of working
@@ -32,11 +32,11 @@ type service struct {
 	answers map[string]string // by key; nil: it takes no keys, as a mail server
 }
 
-func (s *service) Name() string { return s.name }
-func (s *service) Keyed() bool  { return s.answers != nil }
+func (s *service[In]) Name() string { return s.name }
+func (s *service[In]) Keyed() bool  { return s.answers != nil }
 
 // Run implements workflow.Action.
-func (s *service) Run(ctx context.Context, o Order) (string, error) {
+func (s *service[In]) Run(ctx context.Context, _ In) (string, error) {
 	key, ok := "none", true
 	if s.Keyed() {
 		key, ok = workflow.CallKey(ctx)
@@ -67,8 +67,10 @@ var longHash = regexp.MustCompile("^.*/|(~h.{4})[0-9a-f]*")
 // digits of its hash.
 func short(key string) string { return longHash.ReplaceAllString(key, "$1") }
 
-func open(w io.Writer, name string) *service {
-	return &service{w: w, name: name, answers: map[string]string{}}
+func open(w io.Writer, name string) *service[Order] { return openFor[Order](w, name) }
+
+func openFor[In any](w io.Writer, name string) *service[In] {
+	return &service[In]{w: w, name: name, answers: map[string]string{}}
 }
 
 // snippet:order
@@ -153,17 +155,24 @@ func runJob(ctx context.Context, w io.Writer, dir string) error {
 }
 
 // snippet:saga
+// Refund says which charge goes back, by its receipt: an order may have more than one.
+type Refund struct {
+	Charge string `json:"charge"`
+	Cents  int64  `json:"cents"`
+}
+
 // PlaceOrUndo gives the money back when no courier comes.
-func PlaceOrUndo(charge, courier, refund workflow.Action[Order, string]) workflow.Flow[Order, string] {
+func PlaceOrUndo(charge, courier workflow.Action[Order, string], refund workflow.Action[Refund, string]) workflow.Flow[Order, string] {
 	return workflow.Define("order.undo", func(ctx workflow.Ctx, o Order) (string, error) {
 		var undo []func() error // newest last
 
-		if _, err := workflow.Do(ctx, "charge", charge, o); err != nil {
+		receipt, err := workflow.Do(ctx, "charge", charge, o)
+		if err != nil {
 			return "", err // nothing to undo yet
 		}
 		charged, _ := workflow.LastCall(ctx)
 		undo = append(undo, func() error {
-			_, err := workflow.Do(workflow.Compensating(ctx, charged), "refund", refund, o)
+			_, err := workflow.Do(workflow.Compensating(ctx, charged), "refund", refund, Refund{receipt, o.Cents})
 			return err
 		})
 
@@ -183,7 +192,7 @@ func PlaceOrUndo(charge, courier, refund workflow.Action[Order, string]) workflo
 func runSaga(ctx context.Context, w io.Writer, dir string) error {
 	order := Order{ID: "44", Cents: 5000}
 	for _, refundErr := range []error{nil, errors.New("the connection broke")} {
-		charge, courier, refund := open(w, "charge"), open(w, "courier"), open(w, "refund")
+		charge, courier, refund := open(w, "charge"), open(w, "courier"), openFor[Refund](w, "refund")
 		place := PlaceOrUndo(charge, courier, refund)
 		try := func(what string, id workflow.RunID, opts ...workflow.InlineOption) {
 			fmt.Fprintln(w, what)
