@@ -58,6 +58,9 @@ on:
 permissions:
   contents: read
 
+env:
+  WFTEST_NEED_PG: 1 # a test that finds no Postgres fails here, and does not skip
+
 jobs:
   # A full run has 20 jobs, as many as run at one time in this account: a new one waits for
   # another to end, so small suites share a job and long ones are cut into parts.
@@ -226,6 +229,7 @@ jobs:
       COUNT: ${{ inputs.count }}
       TIMEOUT: ${{ inputs.timeout }}
       DATABASE: ${{ inputs.database }}
+      WFTEST_NEED_PG: ${{ inputs.database == 'postgres' && '1' || '' }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-go@v6

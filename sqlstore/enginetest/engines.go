@@ -30,6 +30,10 @@ import (
 // EnvPostgres names the Postgres the tests run on; unset, they skip it.
 const EnvPostgres = "WFTEST_PG_DSN"
 
+// EnvNeedPostgres, when it is set, makes a test fail that would skip since EnvPostgres is
+// unset, as on GitHub, where a skip would be read by nobody.
+const EnvNeedPostgres = "WFTEST_NEED_PG"
+
 // Engine opens stores on one database engine.
 type Engine struct {
 	// Name is "sqlite" or "postgres", as the subtests of Each are called.
@@ -75,10 +79,14 @@ func PostgresOnly(t testing.TB) Engine {
 	return Postgres(PostgresDSN(t))
 }
 
-// PostgresDSN is the value of EnvPostgres. It skips the test when that is unset.
+// PostgresDSN is the value of EnvPostgres. It skips the test when that is unset, or fails it
+// with EnvNeedPostgres.
 func PostgresDSN(t testing.TB) string {
 	t.Helper()
 	dsn := os.Getenv(EnvPostgres)
+	if dsn == "" && os.Getenv(EnvNeedPostgres) != "" {
+		t.Fatal(EnvNeedPostgres + " is set, and " + EnvPostgres + " is not")
+	}
 	if dsn == "" {
 		t.Skip("needs Postgres (" + EnvPostgres + ")")
 	}

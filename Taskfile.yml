@@ -205,7 +205,7 @@ tasks:
       - for: ['v1.39.0', 'v1.46.1', 'v1.64.0']
         cmd: |
           d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
-          export GOWORK=off WFTEST_PG_DSN=
+          export GOWORK=off WFTEST_PG_DSN= WFTEST_NEED_PG=
           cp go.mod go.sum "$d"
           go get -modfile="$d/go.mod" modernc.org/sqlite@{{.ITEM}}
           go test -c -mod=mod -modfile="$d/go.mod" -o "$d/tests" .

@@ -14,6 +14,9 @@ import (
 // pool opens the Postgres the tests run on (WFTEST_PG_DSN), or skips.
 func pool(t *testing.T) *sql.DB {
 	dsn := os.Getenv("WFTEST_PG_DSN")
+	if dsn == "" && os.Getenv("WFTEST_NEED_PG") != "" {
+		t.Fatal("WFTEST_NEED_PG is set, and WFTEST_PG_DSN is not")
+	}
 	if dsn == "" {
 		t.Skip("WFTEST_PG_DSN is not set")
 	}

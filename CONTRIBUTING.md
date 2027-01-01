@@ -12,7 +12,7 @@ It must be green before you propose a change. It formats, vets and tests every m
 
 - Go 1.21 or later. `go.work` names the release that builds and formats this repository, and the `go` command downloads it if yours is older.
 - [Task](https://taskfile.dev) v3.
-- Postgres only for the tests that need it. They read its address from `WFTEST_PG_DSN` and skip without it. Each test uses tables of its own and drops them. Use a database you can lose.
+- Postgres only for the tests that need it. They read its address from `WFTEST_PG_DSN` and skip without it, or fail when `WFTEST_NEED_PG` is set, as it is on GitHub. Each test uses tables of its own and drops them. Use a database you can lose.
 - Some tasks take a machine-wide lock with a tool named `testlock` when it is on your `PATH`. Without it they run as they are.
 
 ## While you work

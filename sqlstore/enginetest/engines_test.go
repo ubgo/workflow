@@ -10,6 +10,7 @@ import (
 // Without a Postgres its subtest is there, and skips: the output of go test -v says what did not run.
 func TestEachSaysThatPostgresWasLeftOut(t *testing.T) {
 	t.Setenv(enginetest.EnvPostgres, "")
+	t.Setenv(enginetest.EnvNeedPostgres, "")
 	var names, ran []string
 	for _, e := range enginetest.Engines() {
 		names = append(names, e.Name)
