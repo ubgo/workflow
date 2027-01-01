@@ -14,20 +14,20 @@
 //	Crashes, and machines that stop       kill groupkill lostlink stopped takeover leftdeadline
 //	                                      clockback skew hostclock
 //	Claims                                claim claimtime slowclaim lateclaim holds lacked backlog
-//	                                      childpriority busytop
+//	                                      childpriority
 //	Leases, renewals and late writes      renew gate leaserace latewrite takeback operator lostnode
 //	                                      noderows
 //	Dead workers and cancelled runs       dead deadtree cancel cancelfilter cancelledread manychildren
-//	                                      liveparent
 //	Limits of runs, and who gets a slot   limitorder limitwake firstkey swapkeys fiftyworkers live scale
 //	Buckets of package ratelimit          buckets observe
 //	Children and groups                   fanout groups groupparts spawnlease startagain replaced
 //	                                      endedkids keptstart
 //	Resets and giving back                forwardrace refundrace forwardfault seenrace undomark
 //	Prune                                 prune prunekeys prunerace prunesteps pruned_child oldgens
-//	Pauses                                pause pausemark unpause
+//	Pauses                                pause pausemark unpause liveparent
 //	Schedules and versions                schedulerelease versions checksends
 //	Order of locks                        childlock lockdepth lockorder onewalk apptxlocks samekey
+//	                                      busytop
 //	The app's transactions, and notices   apptx notify resultnotice commitbusy
 //	Damaged rows                          anynumber damagedcount damagedparent damagedrows damagedstart
 //	                                      textnumbers
