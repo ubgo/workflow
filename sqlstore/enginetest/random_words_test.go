@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal/journaltest/lives"
 	"github.com/ubgo/workflow/sqlstore"
@@ -106,5 +107,22 @@ func TestBranchesAtOneTimeAreToldApart(t *testing.T) {
 			all.Add(lives.Branches(t, st, workflow.RunID("b"+strconv.FormatInt(seed, 10)), seed))
 		}
 		all.Report(t, []string{"two charges at work at one time", "a process died", "a reset kept the charge of the other branch", "undone at the end"})
+	})
+}
+
+// A call that tells several runs something tells each of them once on each engine too, however
+// often it runs and in whatever order (lives.Tells).
+func TestACallThatTellsSeveralRunsTellsEachOnce(t *testing.T) {
+	const each = 300
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
+		t.Parallel()
+		clk := &lives.Clock{}
+		s := e.Open(t, e.Loc(t), sqlstore.WithClock(clk))
+		st, host := wordStore(s, clk), engine.New(s.Backend(), engine.Clock(clk))
+		var all lives.Tally
+		for seed := range int64(each) {
+			all.Add(lives.Tells(t, st, host, workflow.RunID("t"+strconv.FormatInt(seed, 10)), seed))
+		}
+		all.Report(t, lives.TellStories())
 	})
 }

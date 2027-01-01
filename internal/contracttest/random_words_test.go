@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/internal/shares"
 	"github.com/ubgo/workflow/journal"
@@ -147,5 +148,21 @@ func holdBranches(t *testing.T, deaths bool) {
 			st.Forget = st.InlineStore.(interface{ Forget() }).Forget
 		}
 		return lives.Branches(t, st, run, seed)
+	})
+}
+
+// A call that tells several runs something, and runs again with its list in another order or with a
+// shorter one, tells each of them once (lives.Tells).
+func TestACallThatTellsSeveralRunsTellsEachOnce(t *testing.T) {
+	t.Parallel()
+	liveMany(t, 4000, 1000, lives.TellStories(), func(t testing.TB, _ journal.InlineStore, run workflow.RunID, seed int64) lives.Life {
+		clk := &lives.Clock{}
+		db := memory.New(memory.WithClock(clk))
+		st := lives.WordStore{InlineStore: db.Inline(), Clock: clk, Cancel: func(run workflow.RunID) error {
+			_, err := db.Cancel(bg, run)
+			return err
+		}}
+		st.Forget = st.InlineStore.(interface{ Forget() }).Forget
+		return lives.Tells(t, st, engine.New(db, engine.Clock(clk)), run, seed)
 	})
 }
