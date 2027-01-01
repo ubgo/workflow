@@ -37,6 +37,7 @@ var historyReaders = map[string]string{
 	"undo/names.go namerFor":                   "a line has its numbers",
 	"journal/plan.go highestGeneration":        "a line has its number",
 	"journal/left.go sayWhatIsLeft":            "reads Stands, which lists a line",
+	"journal/left.go attemptBefore":            "counts attempts, and a line keeps the number of its own",
 	"journal/children.go childEnd":             "reads Stands, which lists a line",
 	"undo/compensations.go namesOfStanding":    "a line is neither a body nor a Run: refuseMissingGenerations tells of it",
 	"journal/forward.go stood":                 "names calls, and Begun.StoodPruned tells of a line",
