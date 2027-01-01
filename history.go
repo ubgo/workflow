@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"time"
@@ -175,16 +176,12 @@ func (h *history) hasMade(o journal.OwedCall, but string) bool {
 	return false
 }
 
-// addSignal adds a kept signal, in the store's order: by when it was kept, then by
-// the store's own order of keeping.
+// addSignal adds a kept signal, in the store's order. Only its number says that: the time
+// of a signal is read before its write has the run, so of two that meet, the one kept later
+// may have the earlier time.
 func (h *history) addSignal(r journal.Record, taken bool) {
 	h.signals = append(h.signals, keptSignal{rec: r, taken: taken})
-	slices.SortStableFunc(h.signals, func(a, b keptSignal) int {
-		if c := a.rec.At.Compare(b.rec.At); c != 0 {
-			return c
-		}
-		return int(a.rec.Seq - b.rec.Seq)
-	})
+	slices.SortStableFunc(h.signals, func(a, b keptSignal) int { return cmp.Compare(a.rec.Seq, b.rec.Seq) })
 }
 
 // takeSignal marks and returns the first kept signal of any of the sources, kept

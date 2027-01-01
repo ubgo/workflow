@@ -133,8 +133,8 @@ type Record struct {
 	DeliveryID  string       `json:"delivery,omitempty"`    // a kept signal: the id it was sent with; a second one with it is dropped
 	Writer      string       `json:"writer,omitempty"`      // who built Output, named when it does not decode: a version and Go type, or a signal's sender
 	Offered     bool         `json:"offered,omitempty"`     // a kept signal that came after its wait was reached: an answer, or one a reset kept again. It passes every SinceReached
-	At          time.Time    `json:"at,omitzero"`           // a kept signal: when it was kept, by the store's clock or its sender's; one ahead wakes now too
-	Seq         int64        `json:"seq"`                   // the store's order of creation: what a reset splits by; never for matching
+	At          time.Time    `json:"at,omitzero"`           // a kept signal: when it was kept, by the store's clock or its sender's, for deadlines; Seq says which came first
+	Seq         int64        `json:"seq"`                   // the store's order of creation: a reset splits by it, signals are taken in it; never for matching
 	Started     time.Time    `json:"started,omitzero"`      // when its first try began; for a call that has none, when it was reached
 	Ended       time.Time    `json:"ended,omitzero"`        // when it was done, or failed for good; of a compensation by the store's clock, when it has one
 	// Kept is when the store first saved a call with an effect, before it began, by the

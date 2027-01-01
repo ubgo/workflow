@@ -21,12 +21,14 @@ func TestPlanNamesTheSignalASelectTakes(t *testing.T) {
 	signal := func(seq int64, name string, at int64) Record {
 		return Record{Key: "~in/" + name + "#0", ID: name, Kind: KindSignal, Seq: seq, At: time.Unix(at, 0)}
 	}
-	p, err := PlanReset(view(sel, signal(4, "reject", 100), signal(5, "approve", 200)), ResetRequest{From: "answer#0"}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := p.Again[0].Signal; got != "~in/reject#0" {
-		t.Errorf("the plan says the Select takes %q; the run takes ~in/reject#0, the oldest", got)
+	for _, later := range []int64{200, 50} { // the time of the later one may be the earlier
+		p, err := PlanReset(view(sel, signal(4, "reject", 100), signal(5, "approve", later)), ResetRequest{From: "answer#0"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := p.Again[0].Signal; got != "~in/reject#0" {
+			t.Errorf("with the times 100 and %d the plan says the Select takes %q; the run takes ~in/reject#0, the one kept first", later, got)
+		}
 	}
 }
 

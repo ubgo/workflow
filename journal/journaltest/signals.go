@@ -33,6 +33,7 @@ var signalCases = []suiteCase{
 	{"SinceReached leaves an older signal for another wait", sinceReachedLeavesOlderSignals},
 	{"a signal that arrives during a pass is not lost", signalDuringAPassIsNotLost},
 	{"Select takes the first by the store's order and keeps the rest", selectTakesTheFirstSignal},
+	{"the store's order and not the times says which signal is first", placeAndNotTimeOrdersSignals},
 	{"a payload that does not decode stops the run with the signal kept", payloadThatDoesNotDecodeStopsTheRun},
 	{"who may be sent to", onlyAcceptingRunsAreSentTo},
 	{"Answers are asked with what the run last said", answersSeeTheLastProgress},
@@ -256,6 +257,35 @@ func selectTakesTheFirstSignal(s *suite) {
 	s.equal("kept", len(s.view("r").Untaken()), 1)
 	s.equal("timeout", done(s, fl, "r2", ""), "late")
 	s.equal("identity", s.record("r2", "decide#0").Action, "approve | reject | ~timeout")
+}
+
+// placeAndNotTimeOrdersSignals: two writes that meet may be kept in the other order than that
+// of the times they read. The plan of a reset says the same as the run.
+func placeAndNotTimeOrdersSignals(s *suite) {
+	out := func(_ workflow.Ctx, v string) (string, error) { return v, nil }
+	fl := workflow.Define("order", func(ctx workflow.Ctx, _ string) (string, error) {
+		one, err := workflow.Select(ctx, "one", workflow.On(approve, out), workflow.On(reject, out))
+		if err != nil {
+			return "", err
+		}
+		two, err := workflow.Select(ctx, "two", workflow.On(approve, out), workflow.On(reject, out))
+		return one + two, err
+	}, workflow.Accepts(approve, reject))
+	stops(s, fl, "r", "", workflow.StatusWaiting)
+	for _, sig := range []journal.Record{
+		{ID: "reject", Output: []byte(`"first"`), At: epoch.Add(time.Second)},
+		{ID: "approve", Output: []byte(`"second"`), At: epoch},
+	} {
+		if _, err := s.store.Deliver(context.Background(), "r", sig); err != nil {
+			s.Fatal(err)
+		}
+	}
+	s.equal("output", done(s, fl, "r", ""), "firstsecond")
+	p, err := journal.PlanReset(s.view("r"), journal.ResetRequest{From: "one#0"}, s.read)
+	if err != nil {
+		s.Fatal(err)
+	}
+	s.equal("the plan", p.Again[0].Signal+" "+p.Again[1].Signal, s.record("r", "one#0").Took+" "+s.record("r", "two#0").Took)
 }
 
 func payloadThatDoesNotDecodeStopsTheRun(s *suite) {
