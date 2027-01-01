@@ -90,6 +90,12 @@ func (m *wordLife) chargeNow(ctx workflow.Ctx, at place, s wordStep, opts []work
 			m.process.kill()
 			return id, err
 		}
+		if now.promise == "" { // whatever the bank said, the call hears nothing of it
+			for _, c := range m.standing(path) {
+				c.told = false
+			}
+			m.lose(path, key)
+		}
 		return "", errors.Join(errLost, err)
 	}}
 	return workflow.Do(ctx, s.id, act, "", opts...)

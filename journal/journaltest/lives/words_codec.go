@@ -410,7 +410,7 @@ func (m *wordLife) holdUnread(stand []*charge) {
 			return
 		}
 		for _, c := range stand {
-			if !c.isNamed(names) {
+			if !m.isNamed(c, names) {
 				m.lie("undo does not name a "+c.what+" that nobody can read", "charge %d of %s, and %v; it names %v", slices.Index(m.charges, c), c.path, why, names)
 				return
 			}

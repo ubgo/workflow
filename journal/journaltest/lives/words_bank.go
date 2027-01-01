@@ -9,6 +9,7 @@ import (
 	"math/rand"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/ubgo/workflow"
@@ -84,6 +85,7 @@ type wordBank struct {
 	answered *charge              // the last one that the bank told of
 	refunded string               // the path of the last refund that it told of
 	paid     []*charge            // and what that one gave back
+	asked    map[string]*charge   // by attempt and path: what the last request there came to, nil for no charge
 	unsealed string               // what it told of last, until the next payload is sealed
 	pruned   bool                 // the store was asked to forget what it may
 	open     map[string]bool      // the keys whose last request got no answer, and no other one a yes
@@ -114,7 +116,11 @@ func (b *wordBank) doubt(path, why string) { b.doubtUntil(path, why, "") }
 func (b *wordBank) doubtUntil(path, why, key string) {
 	b.unclear = true
 	b.ever[path] = why
-	if _, ok := b.doubts[path]; !ok || key == "" { // one that nothing settles outlasts the others
+	was, ok := b.doubts[path]
+	if ok && was.key == "" && was.why != aRefusedRefund && why == aRefusedRefund { // a later answer may end that one (whyMaybeAt), and this one never
+		return
+	}
+	if !ok || key == "" { // one that nothing settles outlasts the others
 		b.doubts[path] = doubt{why, key, len(b.log)}
 	}
 }
@@ -213,6 +219,8 @@ func (b *wordBank) answerTo(c charge) (string, error) {
 		delete(b.next, c.try)
 	}
 	b.last = c.path
+	here := attemptPath(c.try, c.path)
+	b.note(here, nil)
 	for _, o := range b.standing(c.path) { // a prune deleted the run that asked before: the new one knows nothing of it
 		o.replaced = o.replaced || b.pruned && o.path == c.path && o.run != c.run
 	}
@@ -239,7 +247,8 @@ func (b *wordBank) answerTo(c charge) (string, error) {
 		b.charges[n].replaced = false
 	}
 	b.charges[n].try, b.charges[n].path = c.try, c.path // a release may have moved the call
-	b.charges[n].at = append(b.charges[n].at, attemptPath(c.try, c.path))
+	b.charges[n].at = append(b.charges[n].at, here)
+	b.note(here, b.charges[n])
 	if x >= 66 {
 		b.say("  %s %s at %s: charge %d made, and no answer", c.what, c.path, c.desk, n)
 		return "", b.lose(c.path, c.askedAs())
@@ -367,6 +376,33 @@ func (c *charge) isNamed(names []string) bool {
 			return true // the call that asked for it then, wherever it is now
 		}
 		return c.path == at
+	})
+}
+
+// note says what the last request at the place came to.
+func (b *wordBank) note(place string, c *charge) {
+	if b.asked == nil {
+		b.asked = map[string]*charge{}
+	}
+	b.asked[place] = c
+}
+
+// isNamed reports whether undo names the charge. A reset keeps the calls before the one that it
+// begins at, and the next attempt asks nothing there: the name of its call is that of what the last
+// attempt asked that did.
+func (b *wordBank) isNamed(c *charge, names []string) bool {
+	return c.isNamed(names) || slices.ContainsFunc(names, func(name string) bool {
+		older := olderCall.FindStringSubmatch(name)
+		if older == nil {
+			return false
+		}
+		attempt, err := strconv.Atoi(older[1])
+		for ; err == nil && attempt > 0; attempt-- {
+			if o, ok := b.asked[attemptPath(attempt, pathOf(name))]; ok {
+				return o == c
+			}
+		}
+		return false
 	})
 }
 

@@ -695,7 +695,7 @@ func (m *wordLife) holdAnswers() {
 		return
 	}
 	for _, c := range stand {
-		if !c.isNamed(names) {
+		if !m.isNamed(c, names) {
 			m.lie("undo does not name a "+c.what+" that stands", "charge %d of %s; it names %v", slices.Index(m.charges, c), c.path, names)
 		}
 	}
@@ -937,7 +937,7 @@ func (m *wordLife) holdUndone(names []string) {
 				kind += ", after its run was reset"
 			}
 			m.lie(kind, "charge %d of %s", i, c.path)
-		case c.back == 0 && !c.isNamed(names):
+		case c.back == 0 && !m.isNamed(c, names):
 			m.lie("undo is through, and a "+c.what+" stands that it does not name", "charge %d of %s", i, c.path)
 		}
 	}
