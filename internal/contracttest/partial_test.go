@@ -168,8 +168,8 @@ func TestARefusalSpeaksForTheWholeRun(t *testing.T) {
 			return err
 		}), ""},
 		"a done child, given back":                            {refunds("back-done", paidBack), ""},
-		"a done child that left more than it told":            {refunds("back-told", changedCard), "not given back: below#0/card-a#0"},
-		"a child of a done child that left more than it told": {refunds("back-deep", over("over-changed", changedCard)), "not given back: below#0/below#0/card-a#0"},
+		"a done child that left more than it told":            {refunds("back-told", changedCard), "not given back: below#0/card-a#0 (it may have been given back)"},
+		"a child of a done child that left more than it told": {refunds("back-deep", over("over-changed", changedCard)), "not given back: below#0/below#0/card-a#0 (it may have been given back)"},
 		"children of a done child, given back":                {refunds("back-each", spawning("each-paid-back", paidBack)), ""},
 		"children of a done child that left more than they told": {refunds("back-each-told", spawning("each-changed", changedCard)),
 			"not given back: below#0/each#0/6b86b273ff34fce1#0/card-a#0 (it may have been given back), below#0/each#0/d4735e3a265e16ee#0/card-a#0 (it may have been given back)"},
