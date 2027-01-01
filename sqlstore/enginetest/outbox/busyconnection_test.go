@@ -2,6 +2,7 @@ package outboxtest
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"testing"
 	"time"
@@ -11,39 +12,49 @@ import (
 	"github.com/ubgo/workflow/sqlstore/outbox"
 )
 
-// TestAnOutboxDoesNotWaitForAConnectionForEver (SQLite): the app holds the only connection of
-// the pool. Each call of the outbox ends with its ctx all the same, and Stop ends a relay
-// that waits. On SQLite a statement is never cut short, and the wait for a connection
-// was under the same ctx, without an end. Once the connection is free, all goes on.
-func TestAnOutboxDoesNotWaitForAConnectionForEver(t *testing.T) {
+// stillWaits is how long after its end a call may take before a test says that it waits for ever.
+const stillWaits = 15 * time.Second
+
+// oneConnection is an outbox on SQLite whose app holds the only connection of the pool, until
+// release or the end of the test.
+func oneConnection(t *testing.T) (ctx context.Context, db *sql.DB, ob *outbox.Outbox, release func()) {
+	t.Helper()
 	e := enginetest.SQLite()
-	st := e.Open(t, e.Loc(t))
-	db := st.DB()
+	db = e.Open(t, e.Loc(t)).DB()
 	db.SetMaxOpenConns(1)
-	all, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	t.Cleanup(cancel)
 	ob, err := outbox.New(db, e.Dialect())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := ob.Migrate(all); err != nil {
+	if err := ob.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	relay := func() *outbox.Relay {
-		t.Helper()
-		rl, err := ob.NewRelay(down{}, []outbox.Route{outbox.Target(ship)})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return rl
-	}
-	held, err := db.Conn(all)
+	held, err := db.Conn(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer held.Close() // before the store closes, or a call that still waits would keep it
+	release = func() { _ = held.Close() } // again does nothing
+	t.Cleanup(release)                    // before the store closes, or a call that still waits would keep it
+	return ctx, db, ob, release
+}
 
-	const most = 15 * time.Second
+func relayOf(t *testing.T, ob *outbox.Outbox) *outbox.Relay {
+	t.Helper()
+	rl, err := ob.NewRelay(down{}, []outbox.Route{outbox.Target(ship)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rl
+}
+
+// TestAnOutboxDoesNotWaitForAConnectionForEver (SQLite): the app holds the only connection of
+// the pool. Each call of the outbox ends with its ctx all the same. On SQLite a
+// statement is never cut short, and the wait for a connection was under the same ctx, without
+// an end. Once the connection is free, all goes on.
+func TestAnOutboxDoesNotWaitForAConnectionForEver(t *testing.T) {
+	all, _, ob, release := oneConnection(t)
 	for name, call := range map[string]func(context.Context) error{
 		"Requeue":  func(ctx context.Context) error { return ob.Requeue(ctx, "none") },
 		"ListDead": func(ctx context.Context) error { _, err := ob.ListDead(ctx, outbox.DeadQuery{}); return err },
@@ -51,7 +62,7 @@ func TestAnOutboxDoesNotWaitForAConnectionForEver(t *testing.T) {
 			_, err := ob.ListDead(ctx, outbox.DeadQuery{After: "none"})
 			return err
 		},
-		"Flush": func(ctx context.Context) error { _, err := relay().Flush(ctx); return err },
+		"Flush": func(ctx context.Context) error { _, err := relayOf(t, ob).Flush(ctx); return err },
 	} {
 		ctx, cancel := context.WithTimeout(all, 50*time.Millisecond)
 		done := make(chan error, 1)
@@ -61,13 +72,22 @@ func TestAnOutboxDoesNotWaitForAConnectionForEver(t *testing.T) {
 			if !errors.Is(err, context.DeadlineExceeded) {
 				t.Errorf("%s with no connection free: %v, want the end of its ctx", name, err)
 			}
-		case <-time.After(most):
-			t.Errorf("%s still waits for a connection %v after its ctx ended", name, most)
+		case <-time.After(stillWaits):
+			t.Errorf("%s still waits for a connection %v after its ctx ended", name, stillWaits)
 		}
 		cancel()
 	}
 
-	rl := relay()
+	release()
+	if err := ob.Requeue(all, "none"); !errors.Is(err, workflow.ErrNotFound) {
+		t.Errorf("Requeue with the connection free again: %v, want ErrNotFound", err)
+	}
+}
+
+// Stop ends a relay that waits for a connection, as the calls end with their ctx.
+func TestARelayStopsWhileItWaitsForAConnection(t *testing.T) {
+	all, db, ob, _ := oneConnection(t)
+	rl := relayOf(t, ob)
 	before := db.Stats().WaitCount
 	if err := rl.Start(all); err != nil {
 		t.Fatal(err)
@@ -83,14 +103,7 @@ func TestAnOutboxDoesNotWaitForAConnectionForEver(t *testing.T) {
 	go func() { rl.Stop(); close(stopped) }()
 	select {
 	case <-stopped:
-	case <-time.After(most):
-		t.Errorf("Stop still waits %v after the relay was to end", most)
-	}
-
-	if err := held.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := ob.Requeue(all, "none"); !errors.Is(err, workflow.ErrNotFound) {
-		t.Errorf("Requeue with the connection free again: %v, want ErrNotFound", err)
+	case <-time.After(stillWaits):
+		t.Errorf("Stop still waits %v after the relay was to end", stillWaits)
 	}
 }
