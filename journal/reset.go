@@ -64,7 +64,10 @@ func (s *Store) Reset(ctx context.Context, run RunID, lease Lease, req ResetRequ
 		if err := st.forgetUndoneAbove(tx); err != nil {
 			return err
 		}
-		return unmark(tx, st, now) // also of one that was cancelled when an undo kept the runs above it stopped
+		if was == RunChanged {
+			return unmark(tx, st, now)
+		}
+		return nil
 	})
 }
 
