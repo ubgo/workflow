@@ -1,6 +1,7 @@
 package contracttest
 
 import (
+	"context"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -21,6 +22,9 @@ func TestARunWithSlowBranchesForgetsNothing(t *testing.T) {
 	for seed := range int64(7000) {
 		synctest.Test(t, func(t *testing.T) {
 			all.Add(lives.SlowBranches(t, journal.NewMemoryJournal(), "o", seed, 5*time.Second, lives.SlowPoints()))
+			over, cancel := context.WithTimeout(t.Context(), time.Minute) // the watchers of a pass see its end at their next tick
+			defer cancel()
+			<-over.Done()
 		})
 	}
 	all.Report(t, lives.SlowStories(lives.SlowPoints()))
