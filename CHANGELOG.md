@@ -155,6 +155,8 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Fixed
 
+- A run that stops as changed since its body panicked or returned an error before a saved call says what the body said, with the stack of the panic. The error only asked for a new version, and the cause was nowhere.
+- The error of `RunInline` for a child that waits under another version of its flow no longer says that the store failed.
 - An answer that came in time is offered again after a reset also when no worker had read it yet. A `Wait` with `SinceReached` passed over it in the new attempt, so an approval was lost by how soon a worker ran. Of several answers the first counts, as it would have.
 - A charge at work in a `Go` branch is no longer made twice when an operator resets a failed child in that moment. The run was about to take the end of that child, the store refused it, and the run took that for a lost lease: after the grace it was given back while the charge was still at work, and the next pass made it again. A run now leaves its calls behind only when another worker has the run itself, also beside a child that another process holds.
 - A slow codec no longer stops a run as changed. A branch that read a saved result through a key service for longer than the grace counted as stuck, and a new call of the body then ended the run as `changed` though the code was the same. The codec, the clock, the store, the starter and the observer count as work now.

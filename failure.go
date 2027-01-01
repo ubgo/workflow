@@ -30,6 +30,9 @@ func (e interruption) Unwrap() error { return e.cause }
 type storeError struct{ err error }
 
 func (e storeError) Error() string {
+	if errors.Is(e.err, ErrPinned) { // a child that this program has in another version
+		return "workflow: this program cannot go on with the run: " + e.err.Error()
+	}
 	return "workflow: the store failed during the pass: " + e.err.Error()
 }
 func (e storeError) Unwrap() error { return e.err }

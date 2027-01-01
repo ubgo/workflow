@@ -109,7 +109,7 @@ func (e *ending) decide(end bodyEnd) journal.PassResult {
 	}
 	switch {
 	case e.parked > 0 && !p.history.isAllReached() && !p.crew.abandoned:
-		return e.endedAs(out, journal.PassChanged, p.history.unreachedError("the flow parked while"))
+		return e.endedAs(out, journal.PassChanged, e.unreached("parked", end))
 	case e.parked > 0 && !end.panicked: // one in a defer, after the park or a ContinueAsNew, fails the run
 		return e.waiting(out)
 	case !end.returned && e.next == nil:
@@ -118,7 +118,7 @@ func (e *ending) decide(end bodyEnd) journal.PassResult {
 		}
 		return e.endedAs(out, journal.PassFailed, errors.New("workflow: the flow's body ended its own goroutine"))
 	case !p.history.isAllReached():
-		return e.endedAs(out, journal.PassChanged, p.history.unreachedError("the flow returned while"))
+		return e.endedAs(out, journal.PassChanged, e.unreached("returned", end))
 	case e.next != nil && !end.panicked:
 		if err := p.checkAllOwedMade(); err != nil {
 			return e.endedAs(out, journal.PassChanged, err)
@@ -131,6 +131,22 @@ func (e *ending) decide(end bodyEnd) journal.PassResult {
 		return e.flowFailed(out, end.err)
 	}
 	return e.returned(out, end.out)
+}
+
+// unreached is the error of a body that parked or returned before it came to each saved call
+// (p.mu held). When it failed by itself, the code may be the same and its data wrong, so what it
+// said is told too, as text: a mark of that error says nothing of the run.
+func (e *ending) unreached(how string, end bodyEnd) error {
+	failed := end.panicked || end.err != nil && e.parked == 0 && e.next == nil
+	if !failed {
+		return e.p.history.unreachedError("the flow " + how + " while")
+	}
+	how = "returned an error"
+	if end.panicked {
+		how = "panicked"
+	}
+	said, _ := readSafely(end.err, "in the flow's error", func(err error, _ bool) string { return err.Error() })
+	return fmt.Errorf("%w; look first at what the flow said: %s", e.p.history.unreachedError("the flow "+how+" while"), said)
 }
 
 // waiting is the end of a pass that parked (p.mu held).

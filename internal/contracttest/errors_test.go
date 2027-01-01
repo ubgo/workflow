@@ -577,6 +577,27 @@ func TestErrPinned(t *testing.T) {
 	}
 }
 
+// A child that waits and that this program has in another version is no failure of the store:
+// the error sends nobody there.
+func TestAChildOfAnotherVersionIsNoFailureOfTheStore(t *testing.T) {
+	st := journal.NewMemoryJournal()
+	never := workflow.NewSignal[string]("never")
+	run := func(version int) error {
+		kid := workflow.Define("kid", func(ctx workflow.Ctx, _ string) (string, error) {
+			return workflow.Wait(ctx, "never", never)
+		}, workflow.Version(version), workflow.Accepts(never))
+		fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) { return workflow.Call(ctx, "kid", kid, in) })
+		_, err := workflow.RunInline(bg, fl, "x", workflow.Store(st), workflow.RunIDOf("r"))
+		return err
+	}
+	if err := run(1); !errors.Is(err, workflow.ErrWaiting) {
+		t.Fatalf("setting: the run waits for its child, and ended with %v", err)
+	}
+	if err := run(2); !errors.Is(err, workflow.ErrPinned) || strings.Contains(err.Error(), "the store") {
+		t.Errorf("the child is pinned to version 1, and the error is: %v", err)
+	}
+}
+
 // A run stopped by bytes that do not decode says "workflow: " once, and still
 // matches both errors.
 func TestADecodeErrorHasOnePrefix(t *testing.T) {
