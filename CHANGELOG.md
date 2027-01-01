@@ -137,6 +137,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Fixed
 
+- A run that fails on a panic or a misuse, or stops as changed, waits for the calls that other branches have at work before it ends. It waited for the grace only. A resume, a reset or the refund of a parent could then come while a call was still at work: a charge was made twice, or not given back. A call without a `Timeout` that never returns now holds such a run until the run's own `Timeout` or a cancel ends it.
 - A `Call` whose `Timeout` was over, and whose process died before it saved that, could fail as "the child was cancelled" in place of `ErrTimeout` when the run was stopped as changed in between. A time that was over before the stop is not moved on any more.
 - `At` with a time after the year 9999, or before the year 0, is `ErrMisuse` at `Start`, on every backend alike, and in `outbox.Write`. `memory` took such a run, and `sqlstore` failed with an error of the JSON package.
 - `sqlstore/outbox`: a relay whose claim took so long that the lease had no time left for a start gave every entry back, at each poll, with no error and nothing in the log. It starts the first entry of each claim now, and one warning for each `Flush` names the lease, the start timeout and the time of the claim. `sqlstore` logs it too when a claim takes no run since what it did first took too long.

@@ -362,10 +362,13 @@ func (c *crew) waitParked(settled <-chan struct{}) {
 	}
 }
 
-// waitOrGrace waits for done. After a fault it waits up to the grace and
-// abandons what is left. A pass that was cancelled, or that gives its run back,
-// first waits for its calls in flight, however long they take: until they
-// return, nobody else may make them.
+// waitOrGrace waits for done. After a fault it first waits for the calls in flight, however
+// long they take, and then up to the grace for the rest, which it abandons. Until a call
+// returns nobody may make it again or give it back, and a run that failed or changed can be
+// resumed, reset or compensated by its parent at once. So an action with no Timeout that never
+// returns, such as one that waits for the branch that broke, holds its run until the run's own
+// Timeout or a cancel ends the call's ctx. Only a pass that lost its lease does not wait for
+// them on its own account: others may make them already.
 func (c *crew) waitOrGrace(done <-chan struct{}) {
 	p := c.p
 	select {
