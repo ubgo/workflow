@@ -181,6 +181,8 @@ Each rule below is right, and some of them are wrong beside each other. So look 
 | `undo.Run` from a flow of its own | a `Retry` of an hour | **a `Retry` of weeks**. When `undo` needs a person, it says so at each try, and nobody reads it until the last one |
 | a new run for the same order | [clear up each unknown call](../libraries/undo.md#before-you-undo) of the old one, since a cancelled run takes no reset. Then cancel it, and take another key, such as `order-45/2` | **the same key with [`KeepKey`](https://pkg.go.dev/github.com/ubgo/workflow#KeepKey)**. A cancelled run keeps it, so `Start` returns `ErrExists` with that run, which looks as if all were well |
 
+On an engine, the preview of a reset names each payment of the run that would go out again under a key first sent a day ago or more. It does not name those of child runs: look at their own pages. No such note is no promise, since some providers forget a key sooner.
+
 ### A run that is cancelled gives nothing back
 
 A cancel stops a run where it is, and no line of it runs any more. It does not matter who cancels: a person, its own `Timeout` on `Define`, the `Timeout` of a `Call`, or a parent that ended. So a refund that was between two tries is never tried again. The run takes no reset, and it is in no list of failures. What is left is [`undo.Run`](../libraries/undo.md), and for a refund of which nobody knows, a look at the bank.
