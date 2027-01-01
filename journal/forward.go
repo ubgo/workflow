@@ -505,19 +505,20 @@ func (b goingBack) movedItems() (notes []string, err error) {
 	if b.read == nil {
 		return nil, nil
 	}
+	told := map[RunID]bool{} // two earlier attempts may both have had the item
 	for _, s := range b.v.stretches() {
 		for _, l := range s.Children {
 			id, _, _ := strings.Cut(l.Record, "#")
 			again := slices.IndexFunc(b.calls, func(r Record) bool { return r.Seq >= b.from.Seq && r.Kind == KindSpawn && r.ID == id })
 			has := slices.ContainsFunc(b.v.Children, func(now ChildLink) bool { return now.Identity == l.Identity })
-			if s.Instance != b.v.Instance || again < 0 || has || !b.isKept(l.Record) || b.asksFor(l.Identity) {
+			if s.Instance != b.v.Instance || again < 0 || has || told[l.Run] || !b.isKept(l.Record) || b.asksFor(l.Identity) {
 				continue
 			}
 			what, err := findGivenBack(b.read, l.Run, b.v.pathTo("", s, l))
 			if err != nil {
 				return nil, err
 			}
-			if what.Text != "" {
+			if told[l.Run] = true; what.Text != "" {
 				notes = append(notes, fmt.Sprintf("%s: if %s asks for that item now, the start of its child is refused and the run stops", what.Text, b.calls[again].Key))
 			}
 		}
