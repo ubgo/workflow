@@ -97,8 +97,9 @@ func (s replaySettings) open(ctx context.Context, h History, codec string, what 
 //     needs a new version, even one added at the end;
 //   - a saved input, result or signal does not decode into today's type.
 //
-// A failed run is compared up to the call it failed on, whatever order its branches run
-// in. What a body returns after its last saved call is never compared.
+// A failed run is compared up to the call it failed on, in whatever order its branches run.
+// What it did after that call is not compared, since code may do something else about a
+// failure. What a body returns after its last saved call is never compared.
 //
 // A replay has no list of the compensations that a run owes from its earlier
 // attempts, nor those attempts, so code that no longer makes an owed refund

@@ -101,6 +101,27 @@ func TestReplayReportsAChangedCallInAnotherBranch(t *testing.T) {
 	}
 }
 
+// Why the gate has to report it: a reset from y, the normal repair, keeps x, and the new code
+// stops as changed on it.
+func TestACallThatTheGateReportsStopsTheRunAfterAReset(t *testing.T) {
+	ctx, store, id := context.Background(), journal.NewMemoryJournal(), workflow.RunID("two")
+	if _, err := workflow.RunInline(ctx, twoBranches(true, payX("10")), "", workflow.Store(store), workflow.RunIDOf(id)); err == nil {
+		t.Fatal("setting: the run has to fail")
+	}
+	h, err := store.View(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failedOn(t, h, "y#0")
+	if says := replayed(h, twoBranches(false, payX("11"))); !strings.Contains(says, "x#0") {
+		t.Errorf("the gate says %q, want x#0 in it", says)
+	}
+	_, err = workflow.RunInline(ctx, twoBranches(true, payX("11")), "", workflow.Store(store), workflow.RunIDOf(id), workflow.ResetFrom("y#0"))
+	if !errors.Is(err, workflow.ErrChanged) || !strings.Contains(err.Error(), "x#0") {
+		t.Errorf("a reset from y#0 with the new code: %v, want ErrChanged on x#0", err)
+	}
+}
+
 // A taken signal that no longer decodes names no call, and is reported all the same.
 func TestReplayReportsASignalThatABranchCameBefore(t *testing.T) {
 	refused := func(ctx workflow.Ctx) (string, error) { return workflow.Do(ctx, "y", pays{}, "no") }
