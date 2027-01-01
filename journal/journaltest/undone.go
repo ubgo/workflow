@@ -134,7 +134,7 @@ func standingsTellOfAnUndo(s storeCase) {
 		var out []string
 		err := journal.Standings(s.read, "r", func(x journal.Standing) error {
 			if !x.Live {
-				out = append(out, fmt.Sprint(x.Attempt, x.Record.Key, x.UndoBegan))
+				out = append(out, fmt.Sprintf("%d %s %t", x.Attempt, x.Record.Key, x.UndoBegan))
 			}
 			return nil
 		})
@@ -146,16 +146,16 @@ func standingsTellOfAnUndo(s storeCase) {
 	b := s.start("r", nil)
 	s.put("r", b, doRecord("charge#0", journal.StatusDone), doRecord("mail#0", journal.StatusDone))
 	s.settle("r", b, failedRun)
-	s.equal("before", all(), "1 mail#0 false, 1 charge#0 false")
+	s.equal("before", all(), "1 charge#0 false, 1 mail#0 false")
 	s.mark("r", journal.UndoMark{Whole: true, Calls: []string{"i/charge#0"}}) // the mail was skipped
-	s.equal("after the undo", all(), "1 mail#0 false, 1 charge#0 true")
+	s.equal("after the undo", all(), "1 charge#0 true, 1 mail#0 false")
 	s.mustReset("r", journal.ResetRequest{From: "charge#0", NextKey: []string{"charge#0"}})
 	b = s.start("r", nil)
 	anew := doRecord("charge#0", journal.StatusDone)
 	s.put("r", b, anew)
 	s.settle("r", b, failedRun)
 	s.reopen()
-	s.equal("charged anew", all(), "2 charge#0 false, 1 mail#0 false, 1 charge#0 true")
+	s.equal("charged anew", all(), "2 charge#0 false, 1 charge#0 true, 1 mail#0 false")
 	s.equal("the run was undone once", s.view("r").UndoBegan(), true)
 }
 
