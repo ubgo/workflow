@@ -34,7 +34,7 @@ func TestAClaimThatTookTooLongSaysSo(t *testing.T) {
 		}
 		const lease = 5 * time.Second
 		go func() {
-			time.Sleep(lease / 2)
+			time.Sleep(lease / 2) // real time has to pass here: the claim measures how long it waited for the database
 			_, _ = tx.ExecContext(context.Background(), "ROLLBACK")
 		}()
 		cs, _, err := r.be.Claim(r.ctx, claimBy("n1", lease, 1, "slow"))
