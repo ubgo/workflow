@@ -234,7 +234,7 @@ func (st *RunState) childEnd() ChildEnd {
 		stands := v.Stands()
 		e.NoEffect = len(stands) == 0
 		e.NothingLeft = len(v.left(stands)) == 0
-		if names, more := namesOf(v.untold(stands), v.highestGeneration()); len(names) > 0 {
+		if names, more := v.namesOf(v.untold(stands)); len(names) > 0 {
 			some := min(len(names), mostLeft) // each level adds its own name, and none more of them
 			e.Untold, e.UntoldMore = names[:some], len(names)-some+more
 		}

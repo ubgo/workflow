@@ -168,7 +168,7 @@ func (st *RunState) sayWhatIsLeft() {
 	if len(left) == 0 {
 		return
 	}
-	names, more := namesOf(left, v.highestGeneration())
+	names, more := v.namesOf(left)
 	said := strings.Join(names, ", ")
 	if more > 0 {
 		said += fmt.Sprintf(" and %d more", more)
@@ -183,12 +183,13 @@ func (st *RunState) sayWhatIsLeft() {
 // did not name. Two attempts may have left the same by name, as a Spawn that was made again
 // does: that is said once, and what the second one did not name is not counted. So there are
 // at least so many more.
-func namesOf(left []remains, generations int) (names []string, more int) {
+func (v View) namesOf(left []remains) (names []string, more int) {
+	generations := v.highestGeneration()
 	said, things := map[string]bool{}, 0
 	for _, x := range left {
 		var of []string
 		if len(x.below) == 0 {
-			of = append(of, x.words(generations))
+			of = append(of, x.words(generations, 0))
 		}
 		for _, name := range x.below {
 			of = append(of, CallName(generations, x.Generation, x.Record.Key)+"/"+name)
@@ -196,6 +197,9 @@ func namesOf(left []remains, generations int) (names []string, more int) {
 		of = slices.DeleteFunc(of, func(name string) bool { return said[name] })
 		for _, name := range of {
 			said[name] = true
+		}
+		if len(x.below) == 0 && len(of) > 0 {
+			of[0] = x.words(generations, v.attemptBefore(x.Stand))
 		}
 		switch {
 		case len(of) == 0:
@@ -210,14 +214,27 @@ func namesOf(left []remains, generations int) (names []string, more int) {
 	return names, more
 }
 
-// words name the thing for a person who reads that it was not given back.
-func (s Stand) words(generations int) string {
+// attemptBefore is the attempt that made s, when the run started again since in the same
+// generation, else 0.
+func (v View) attemptBefore(s Stand) int {
+	if s.Generation != v.Generation || s.Attempt == v.Attempt {
+		return 0
+	}
+	return s.Attempt
+}
+
+// words name the thing for a person who reads that it was not given back. An older attempt,
+// 0 for none, is named: the call of that name in the newest one may have been given back.
+func (s Stand) words(generations, older int) string {
 	what := CallName(generations, s.Generation, s.Record.Key)
 	switch {
 	case s.Pruned:
 		return fmt.Sprintf("what generation %d did, whose history was deleted", s.Generation)
 	case s.Body():
 		what = CallName(generations, s.Generation, "the work of the body")
+	}
+	if older > 0 {
+		what += fmt.Sprintf(" of attempt %d", older)
 	}
 	if !s.happened() {
 		what += " (nobody knows whether it was done)"

@@ -129,6 +129,22 @@ func TestChildrenThatGoOnCountAsLeft(t *testing.T) {
 	}
 }
 
+// What an older attempt left is named with its attempt: the call of that name in the newest
+// one is another, and may have been given back.
+func TestAnErrorNamesTheAttemptThatLeftSomething(t *testing.T) {
+	charge := func(attempt int, seq int64, request string) *Stored {
+		return &Stored{Record: does("charge#0", request, keyed, func(r *Record) { r.Attempt, r.Seq = attempt, seq })}
+	}
+	st := &RunState{}
+	st.Run, st.Status, st.Attempt, st.Instance, st.Generation = "r", RunFailed, 2, "i", 1
+	st.Past = []*PastState{{Instance: "i", Generation: 1, Attempt: 1, Records: []*Stored{charge(1, 1, "i/old")}}}
+	st.Calls = map[string]*Stored{"refund#0": {Record: does("refund#0", "i/refund", keyed, undoes("charge#0"), func(r *Record) { r.Attempt, r.Seq = 2, 9 })}}
+	st.Calls["charge#0"] = charge(2, 8, "i/new")
+	if msg := refused(st).Msg; !strings.HasSuffix(msg, "; not given back: charge#0 of attempt 1") {
+		t.Errorf("%q, want it to name the charge of attempt 1 alone", msg)
+	}
+}
+
 // A Spawn was made again in the next attempt, and its children are left in both. The error
 // says its name once, so that it hides nothing else, and counts what it does not name.
 func TestAnErrorNamesEachThingOnce(t *testing.T) {
