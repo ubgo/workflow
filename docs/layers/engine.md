@@ -168,7 +168,10 @@ for _, row := range page.Runs {
 	run := workflow.RunRef{ID: row.ID}
 	points, err := history.ResetPoints(ctx, eng.Backend(), run)
 	if err == nil && (len(points) == 0 || points[0].IsGuess) {
-		continue // the error comes from no call and no child: the flow's code failed
+		// The flow's own code failed, or somebody went on with the run since we read it.
+		fmt.Fprintf(w, "%s is left alone: no call of it is known to have failed\n", row.Key)
+		left++
+		continue
 	}
 	var from journal.ResetRequest
 	var plan journal.ResetPlan
