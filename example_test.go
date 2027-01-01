@@ -171,6 +171,47 @@ type Verdict struct {
 	OK   bool
 }
 
+// Two lists of parts are ordered, each by a Spawn of its own. The loop waits with one case
+// for each list that is still out, and the case remembers which list it is of.
+func ExampleSelect_oneCaseForEach() {
+	order := workflow.Define("order-part", func(_ workflow.Ctx, part string) (string, error) {
+		return part + " is here", nil
+	})
+	repair := workflow.Define("repair", func(ctx workflow.Ctx, lists [][]string) ([]int, error) {
+		out := make([]*workflow.Group[string], len(lists)) // nil once all of the list is here
+		for i, parts := range lists {
+			g, err := workflow.Spawn(ctx, "parts", order, parts)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = &g
+		}
+		arrived := make([]int, len(lists))
+		for range lists {
+			var cases []workflow.Case[int]
+			for i, g := range out {
+				if g == nil {
+					continue
+				}
+				cases = append(cases, workflow.On(g.Done(), func(_ workflow.Ctx, r workflow.GroupResult[string]) (int, error) {
+					arrived[i] = r.Succeeded
+					return i, nil
+				}))
+			}
+			i, err := workflow.Select(ctx, "next", cases...)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = nil
+		}
+		return arrived, nil
+	})
+
+	arrived, err := workflow.RunInline(context.Background(), repair, [][]string{{"plank", "mast"}, {"sail"}})
+	fmt.Println(arrived, err)
+	// Output: [2 1] <nil>
+}
+
 // verdict carries it to the run that asked.
 var verdict = workflow.NewSignal[Verdict]("verdict")
 

@@ -186,7 +186,7 @@ deploy 2: "printed for maria" <nil>
 old key dropped: "" the output of run letter-1: workflow: the codec cannot work now: workflow: this host does not hold seal:seal-1
 ```
 
-The run is not damaged: put the key back and it works again. The same steps hold for a `Hash` key. In a fleet of workers, one without the key leaves the run to a worker that has it. A codec of your own says which keys it has in [`KeyHolder`](https://pkg.go.dev/github.com/ubgo/workflow/journal#KeyHolder); without it, no worker takes the runs under a retired key. When runs of its flows are due for more than five minutes ([`UnservedAfter`](https://pkg.go.dev/github.com/ubgo/workflow/engine#UnservedAfter)) and need a key it lacks, a worker writes a warning with the flow and the id of the key, and [`Lacked`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Lacked) lists them for a check of your own. Drop an old key only when no saved run that used it will be read again; the library cannot know when that is. Never use an id again for another secret.
+The run is not damaged: put the key back and it works again. The same steps hold for a `Hash` key. In a fleet of workers, one without the key leaves the run to a worker that has it. A codec of your own says which keys it has in [`KeyHolder`](https://pkg.go.dev/github.com/ubgo/workflow/journal#KeyHolder); without it, no worker takes the runs under a retired key. When runs of its flows are due for more than five minutes ([`UnservedAfter`](https://pkg.go.dev/github.com/ubgo/workflow/engine#UnservedAfter)) and need a key it lacks, a worker writes a warning with the flow and the id of the key, and [`Lacked`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Lacked) lists them for a check of your own. Drop an old key only when no saved run that used it will be read again. Never use an id again for another secret.
 
 **A run that lives for years** moves to the new `Seal` key at its next [`ContinueAsNew`](waiting.md#runs-that-live-for-months). Workers without the old key run it from then on. But not all of it moves:
 
@@ -197,7 +197,7 @@ The run is not damaged: put the key back and it works again. The same steps hold
 | the input the run was started with, as long as the run is there | a page that shows it |
 | that input, and the signals the run took | a child that starts again because its parent was reset. Without the key that child waits |
 
-So the safe answer is to keep the old key while such a run is there. `Lacked` does not help to decide: it lists the runs that wait for a key now, and not those that will need one later. A `Hash` key never moves. A run needs the one it was started under in every generation.
+So keep the old `Seal` key while such a run is there. To find out, page through [`Query`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Query) over all runs: when none was `Created` before the last host began to seal with the new key, nothing in the store is under the old one. A backup is as old as its day. `Lacked` does not help to decide: it lists the runs that wait for a key now, and not those that will need one later. **If a key must be destroyed on a date**, keep the data in a table of your own, where you can seal it again, and give the flow its id. A `Hash` key never moves. A run needs the one it was started under in every generation.
 
 ### What encryption does not cover
 

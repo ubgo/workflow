@@ -93,7 +93,7 @@ const idleAgain = 10 * time.Millisecond
 // Idle is Worker.Idle for all workers of the engine: it returns when every one
 // of them has nothing to do at the same moment, so work that one worker makes
 // for another is included. It waits also for a worker that was made and not
-// started yet.
+// started yet. With no worker made yet it returns at once, so make them before you call it.
 func (e *Engine) Idle(ctx context.Context) error {
 	e.mu.Lock()
 	for _, w := range e.workers {

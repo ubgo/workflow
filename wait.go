@@ -135,7 +135,9 @@ const timeoutCase = "~timeout"
 // Select waits for the first of several signals, of different types if need be, and runs
 // its case. It is one saved decision, so every later pass runs the same case; the signals
 // that lost stay kept. Its identity is the list of its signals, in order, and whether it
-// has an OnTimeout. The id may repeat in a loop, and each Select decides anew.
+// has an OnTimeout. The id may repeat in a loop, and each Select decides anew. The list may
+// differ from round to round, such as one case for each group still at work, when it follows
+// from saved results: see ExampleSelect_oneCaseForEach.
 //
 // When several are kept already, as after a time with no worker, it takes the one that was
 // kept first, whatever the order of the cases. A signal kept at the deadline of its OnTimeout

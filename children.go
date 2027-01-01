@@ -408,9 +408,11 @@ func (g Group[Out]) Size() int { return len(g.refs) }
 
 // Child is the ref of the i-th child, to send it a signal or hand it on
 // through a saved call. It names the child by Flow and Key, and its ID is empty: keep
-// the whole ref, which is JSON, and not its ID. Send, update.Ask and the methods of an
-// engine take it as it is. What takes a run id alone, such as undo.Plan, gets it from
-// the Ref of Engine.Info. Never rebuild the key from its format.
+// the whole ref, which is JSON, and not its ID. So it is not == to ChildResult.Ref, which
+// has the ID: tell children apart by their index, and groups of one Select by the case that
+// ran. Send, update.Ask and the methods of an engine take the ref as it is. What takes a
+// run id alone, such as undo.Plan, gets it from the Ref of Engine.Info. Never rebuild the
+// key from its format.
 func (g Group[Out]) Child(i int) RunRef { return g.refs[i] }
 
 // Done is the signal sent once, when every child is done, failed or cancelled. A

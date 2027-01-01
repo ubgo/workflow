@@ -69,6 +69,14 @@
 // So keep an old seal key while such a run is there. engine.Engine.Lacked lists the
 // runs that wait for a key now, and not those that will need one later.
 //
+// To find out whether an old seal key is still needed, page through engine.Engine.Query over
+// all runs. When none has a backend.RunRow.Created before the time at which the last host
+// began to seal with the new key, no payload in the store is under the old one. So it takes
+// as long as the oldest run is kept. A backup is as old as its day.
+//
+// When a key must be destroyed on a date, do not put the data in a run at all: keep it in
+// a table of your own, where you can seal it again, and give the flow its id.
+//
 // A run keeps the hash key it was started under in every generation. An old one is
 // needed longer still, as long as the engine remembers the keys of deleted runs (its
 // KeptKeys): without it, a start under such a key fails with a
