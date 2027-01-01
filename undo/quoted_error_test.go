@@ -148,3 +148,66 @@ func TestARefundOfAllButOneThingIsSaid(t *testing.T) {
 		t.Errorf("the order ended with %v, want %q at the end", failed, want)
 	}
 }
+
+// The call of a Spawn has no error of its own. What its items left the flow reads in their ends, and
+// the run that gives the Spawn back says so all the same.
+func TestARefundOfAListIsSaidBehindTheErrorOfAnItem(t *testing.T) {
+	parcel := workflow.Define("parcel", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Do(ctx, "charge", act{name: "charge", keyed: true}, in); err != nil {
+			return "", err
+		}
+		return "", workflow.Permanent(errors.New("no courier goes there"))
+	})
+	type group = workflow.Group[string]
+	for name, c := range map[string]struct {
+		opts []workflow.SpawnOption
+		read func(ctx workflow.Ctx, g group) (string, error) // the error of an item
+	}{
+		"when all have ended": {nil, func(ctx workflow.Ctx, g group) (string, error) {
+			all, err := workflow.Wait(ctx, "all", g.Done())
+			if err != nil {
+				return "", err
+			}
+			return all.Children[1].Err, nil
+		}},
+		"as each one ends": {[]workflow.SpawnOption{workflow.ReportEach()}, func(ctx workflow.Ctx, g group) (string, error) {
+			var said string
+			for range g.Size() {
+				one, err := workflow.Wait(ctx, "one", g.Ended())
+				if err != nil {
+					return "", err
+				}
+				said = one.Err
+			}
+			return said, nil
+		}},
+	} {
+		for _, isRefunded := range []bool{false, true} {
+			ctx, store := context.Background(), newStore()
+			order := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+				g, err := workflow.Spawn(ctx, "parcels", parcel, []string{in, in + "0"}, c.opts...)
+				if err != nil {
+					return "", err
+				}
+				sent, _ := workflow.LastCall(ctx)
+				said, err := c.read(ctx, g)
+				if err != nil {
+					return "", err
+				}
+				if isRefunded {
+					if _, err := workflow.Do(workflow.Compensating(ctx, sent), "refund", act{name: "refund", keyed: true}, in); err != nil {
+						return "", err
+					}
+				}
+				return "", fmt.Errorf("a parcel failed: %s", said)
+			})
+			_, failed := workflow.RunInline(ctx, order, "10", workflow.Store(store), workflow.RunIDOf("o"))
+			if failed == nil || !strings.Contains(failed.Error(), "not given back: charge#0") {
+				t.Fatalf("setting: %s: the error quotes no list: %v", name, failed)
+			}
+			if isSaid := strings.HasSuffix(failed.Error(), "; given back since: parcels#0"); isSaid != isRefunded {
+				t.Errorf("%s, refunded %v: the order ended with %v", name, isRefunded, failed)
+			}
+		}
+	}
+}

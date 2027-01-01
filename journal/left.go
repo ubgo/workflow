@@ -227,7 +227,7 @@ func (v View) givenBackSince(stands []Stand, left []remains) (said string, outda
 	var names []string
 	for _, s := range stands {
 		r := s.Record
-		if r.Err == nil || !strings.Contains(r.Err.Msg, notGivenBack) || s.Reached || s.doubt() == NoDoubt {
+		if s.Reached || s.doubt() == NoDoubt || !v.hasToldList(r, *s.in) {
 			continue
 		}
 		outdated = true
@@ -244,6 +244,23 @@ func (v View) givenBackSince(stands []Stand, left []remains) (said string, outda
 	}
 	some := min(len(names), mostLeft)
 	return "; given back since: " + someOf(names[:some], len(names)-some), true
+}
+
+// hasToldList reports whether the flow got a list of what was left from r, a call of stretch s: in
+// its error, or for a Spawn, which has none of its own, in the end of an item.
+func (v View) hasToldList(r Record, s Stretch) bool {
+	if r.Kind != KindSpawn {
+		return r.Err != nil && strings.Contains(r.Err.Msg, notGivenBack)
+	}
+	at := Address{Instance: s.Instance, Attempt: r.Attempt, Key: r.Key}
+	for _, in := range v.stretches() {
+		for _, e := range in.Records { // the words are the same in JSON
+			if e.Kind == KindSignal && (e.ID == at.GroupSignal() || e.ID == at.EndedSignal()) && strings.Contains(string(e.Output), notGivenBack) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // leftName is the name of something that is left.
