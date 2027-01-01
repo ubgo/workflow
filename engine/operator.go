@@ -325,7 +325,9 @@ func (e *Engine) Query(ctx context.Context, q backend.RunQuery) (backend.RunPage
 const cancelChunk = 500
 
 // CancelMatching cancels the runs that match q, up to q.Limit of them, or all
-// when it is 0, and returns how many it cancelled or asked to stop. Each one
+// when it is 0, and returns how many it cancelled or asked to stop. Runs that are started
+// while it works are among them, so without a Limit it may go on as long as new ones come:
+// stop what starts them first (PauseSchedule for a schedule). Each one
 // ends as with Cancel, so it gives nothing back. Name the flow: a query for all failed runs
 // takes the undos that failed too (undo.FlowName), and those are never made again. It works in parts of 500, so when it returns an error,
 // the runs counted so far are cancelled and calling it again continues. Runs that
@@ -511,7 +513,8 @@ func (e *Engine) Move(ctx context.Context, ref workflow.RunRef, version int) err
 }
 
 // MoveMatching moves up to n runs of one flow and version, each as Move does,
-// and returns how many. Call it until it returns 0; an n of 0 or below moves none
+// and returns how many. Call it until it returns 0, which may not come while new runs are
+// started on that version; an n of 0 or below moves none
 // and returns 0 at once. With MoveFilter.NoRecords it
 // moves only runs that fit every version: they never saved a call, and no worker has them.
 // A run that a worker has is left, so 0 says that none fits now. It returns

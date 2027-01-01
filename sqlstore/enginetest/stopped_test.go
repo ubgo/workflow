@@ -109,6 +109,41 @@ func TestAFrozenWriteLosesItsRun(t *testing.T) {
 	}
 }
 
+// A reader that stops dead between two statements holds no row, but its snapshot keeps
+// vacuum from each row that changed since, in the whole database. Postgres ends it too.
+func TestAFrozenReadLetsGoOfItsSnapshot(t *testing.T) {
+	dsn := enginetest.PostgresDSN(t)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	direct := enginetest.Postgres(dsn)
+	loc := direct.Loc(t)
+	db := direct.Open(t, loc).DB()
+	link, through := newProxy(t, dsn)
+	be := through.Open(t, loc).Backend()
+	stopped, goOn := link.stopAt("WHERE blocked > ")
+	defer goOn()
+	over := make(chan error, 1)
+	go func() { _, err := be.Waiters(ctx, "", 10); over <- err }()
+	select {
+	case <-stopped:
+	case err := <-over:
+		t.Fatalf("the read never came to its second statement: %v", err)
+	}
+	open := func() (n int) {
+		const q = "SELECT COUNT(*) FROM pg_stat_activity WHERE application_name = $1 AND state LIKE 'idle in transaction%'"
+		if err := db.QueryRowContext(ctx, q, link.session()).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	until(t, ctx, "the read to stand open", func() bool { return open() == 1 })
+	soon, stop := context.WithTimeout(ctx, 25*time.Second)
+	defer stop()
+	until(t, soon, "Postgres to end the silent read", func() bool { return open() == 0 })
+	goOn()
+	<-over
+}
+
 // The same in the first step of a claim, which holds the flow's row: the claims
 // of the other workers that serve the flow wait for it, and go on once the
 // silent session was ended.

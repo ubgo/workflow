@@ -3,6 +3,7 @@ package enginetest_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"log/slog"
 	"sync"
 	"testing"
@@ -149,6 +150,25 @@ func TestPruneBesideHeldRuns(t *testing.T) {
 		quick(t, r, backend.PruneRequest{Before: r.clk.Now(), KeysBefore: first.Add(time.Minute), N: 10})
 		if _, err := r.be.Get(r.ctx, workflow.RunRef{Flow: "pr", Key: "order-9"}); err != nil {
 			t.Fatalf("the key is forgotten before its maker's end is past the cut-off: %v", err)
+		}
+	})
+	t.Run("a kept run, while the maker of another goes", func(t *testing.T) {
+		r := newPruneRig(t, e)
+		r.done("order-7", true)
+		run := r.done("order-9", true)
+		maker := r.done("", false)
+		r.madeBy(maker, run)
+		r.clk.Advance(time.Hour)
+		release := r.hold(run)
+		defer release()
+		quick(t, r, backend.PruneRequest{Before: r.clk.Now(), N: 10})
+		if r.count("SELECT COUNT(*) FROM "+r.loc+"gone") != 1 {
+			t.Fatal("setting: no note of the maker, whose run is held")
+		}
+		r.clk.Advance(time.Hour)
+		quick(t, r, backend.PruneRequest{Before: r.clk.Now(), KeysBefore: r.clk.Now(), N: 10})
+		if _, err := r.be.Get(r.ctx, workflow.RunRef{Flow: "pr", Key: "order-7"}); !errors.Is(err, journal.ErrNotFound) {
+			t.Fatalf("a key that has nothing to do with the maker is not forgotten: %v", err)
 		}
 	})
 }

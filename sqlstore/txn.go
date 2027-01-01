@@ -276,10 +276,8 @@ func (s *Store) read(ctx context.Context, l lane, fn func(x *sqlTx) error) (err 
 		}
 		err = cutShort(ctx, err)
 	}()
-	if s.pg() {
-		if _, err := tx.ExecContext(ctx, "SELECT "+serialPlans); err != nil {
-			return err
-		}
+	if err := s.endWhenSilent(ctx, tx); err != nil { // or vacuum waits for a reader that died
+		return err
 	}
 	return fn(x)
 }

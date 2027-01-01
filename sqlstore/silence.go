@@ -13,7 +13,7 @@ import (
 	"github.com/ubgo/workflow/sqlstore/internal/dbx"
 )
 
-// silentFor is how long a write transaction on Postgres may stand open with no
+// silentFor is how long a transaction on Postgres may stand open with no
 // statement running: far longer than the work between two of its statements, and
 // than a small statement needs to be sent.
 const silentFor = 10 * time.Second
@@ -40,7 +40,8 @@ func silenceIs(d time.Duration) string {
 // after the lease; stopped in the first step of a claim, it would hold up every
 // claim of the flow. A statement that runs or waits for a lock is not silence, but
 // one that is still on its way to the server is: a big one gets more time (allow).
-// A transaction of the app's own keeps the app's setting. SQLite has no session
+// A read holds no lock, but its snapshot keeps vacuum from every row that changed
+// since. A transaction of the app's own keeps the app's setting. SQLite has no session
 // to end: a process stopped inside a write holds the file's one write lock.
 // The same statement sets serialPlans.
 func (s *Store) endWhenSilent(ctx context.Context, tx *sql.Tx) error {

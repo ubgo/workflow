@@ -108,7 +108,7 @@ func (x *sqlTx) tell(after string) (gone string, n int, err error) {
 // forgetKeptKeys deletes up to n rows of pruned runs that ended before the time,
 // the oldest first: their keys are free again. The row of a key another run made
 // waits while that run is there, and then counts from the later of the two ends. So
-// none is deleted while a pruned run has yet to tell the ones it made, which the
+// none is deleted while the pruned run that made it has yet to tell it, which the
 // statement itself checks.
 func (x *sqlTx) forgetKeptKeys(before time.Time, n int) (int, error) {
 	q := `SELECT id
@@ -126,7 +126,7 @@ func (x *sqlTx) forgetKeptKeys(before time.Time, n int) (int, error) {
 			return gone, err
 		}
 		err = inChunks(ids, func(in string, args []any) error {
-			k, err := x.exec("DELETE FROM {runs} WHERE id IN ("+in+") AND NOT EXISTS (SELECT 1 FROM {gone})", args...)
+			k, err := x.exec("DELETE FROM {runs} WHERE id IN ("+in+") AND NOT EXISTS (SELECT 1 FROM {gone} g WHERE g.run = made_by)", args...)
 			gone += int(k)
 			return err
 		})

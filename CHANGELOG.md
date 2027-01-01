@@ -506,6 +506,8 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - **`MoveMatching` of many runs lets the workers go on.** `sqlstore` moved all of them in one transaction, which kept the running ones from renewing their leases, and on SQLite stopped every worker. It now moves 500 at a time. When it fails after a part, it returns the number moved so far beside the error.
 - **A worker that is stopped while it claims gives those runs back.** The stop could cut the claim off while it was saved. The runs then waited until the lease ended, and counted as taken by a worker that died. The claim now has five seconds to answer.
 - `sqlstore`, `memory`: a start with `SkipWhenFull` was judged by the saved maximum, which only the admission of a run renews. After a `MaxOf` had answered 0 for a key and its last run had ended, every `Start` of that key returned `ErrSkipped` for good, also when the answer was 5 again. Such a start makes its run now, and that run asks. And a release that changes the number in `LimitBy` counts for starts at once. Before, they went by the old one until a run of the key was let in.
+- `engine`: `Engine.Wait`, and with it `Result`, gives up a look at the run that gets no answer within one `Lease`, and looks again. On a connection that had died without a word it waited for the operating system to notice, which can take many minutes.
+- `sqlstore` on Postgres: a read that stops between two statements is ended after 10 seconds, as a write is. The snapshot of a dead worker kept vacuum from its work for hours. And a prune forgets old kept keys also while the children of some other pruned run have still to hear of it.
 
 ## [0.3.0, every module] - not released yet
 

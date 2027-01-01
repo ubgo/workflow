@@ -126,7 +126,8 @@ func lookGap(waited time.Duration) time.Duration { return min(waited/8, maxLookG
 // it returns the cause of ctx, and the run goes on.
 //
 // It hears of an end at once when a worker of this process made it, or one of
-// another process on a backend that notifies; else it looks at every Poll. It
+// another process on a backend that notifies; else it looks at every Poll. A look that
+// gets no answer within one Lease is given up, and it looks again. It
 // returns ErrNotFound when there is no such run, ErrRunEnded when only the run's
 // kept key is left, and ErrMisuse for a ref by a key that is not kept: a later
 // run may hold it.
@@ -135,17 +136,20 @@ func (e *Engine) Wait(ctx context.Context, ref workflow.RunRef) (workflow.Outcom
 	began := time.Now()
 	for {
 		wake, looked := e.wake.changed(), time.Now()
-		row, err := e.target(ctx, ref, "wait for the result")
-		if err != nil && ctx.Err() != nil { // the read was cut off: err may be the driver's own
+		look, cancel := e.bounded(ctx)
+		row, err := e.target(look, ref, "wait for the result")
+		late := err != nil && look.Err() != nil // the read was cut off: err may be the driver's own
+		cancel()
+		switch {
+		case late && ctx.Err() != nil:
 			return workflow.Outcome{}, context.Cause(ctx)
-		}
-		if err != nil {
+		case late: // a connection that died without a word: the next look takes another
+			e.logf(slog.LevelWarn, "waiting for a run: no answer within one lease; looking again", "run", ref.ID, "flow", ref.Flow, "err", err)
+		case err != nil:
 			return workflow.Outcome{}, err
-		}
-		if row.Instance == "" {
+		case row.Instance == "":
 			return workflow.Outcome{Status: row.Status}, prunedRun(row)
-		}
-		if row.Status.Stopped() {
+		case row.Status.Stopped():
 			o, err := e.outcomeOf(ctx, row)
 			return o, hostkit.WhyEnded(context.Cause(ctx), err, workflow.ErrDecode)
 		}

@@ -384,3 +384,24 @@ func TestLimitsThatHangLetTheRunGo(t *testing.T) {
 		})
 	}
 }
+
+// A look at the run that gets no answer is given up after one lease, and the next one
+// finds the result.
+func TestAWaitWhoseReadHangsLooksAgain(t *testing.T) {
+	r := newRig(t, engine.Lease(hangLease))
+	h, err := tickFlow("hw-job").Start(r.ctx, r.eng, in{ID: "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.worker(r.eng, defs(tickFlow("hw-job")))
+	if _, err := h.Result(r.ctx); err != nil {
+		t.Fatal(err)
+	}
+	f := once(hangs)
+	eng := engine.New(&hooked{Backend: r.be, before: f.in("Get")}, engine.Lease(hangLease))
+	ctx, cancel := context.WithTimeout(r.ctx, 20*time.Second)
+	defer cancel()
+	if o, err := eng.Wait(ctx, h.Ref()); err != nil || o.Status != workflow.StatusDone || !f.hit.Load() {
+		t.Errorf("%+v, %v after a read that hung (%v), want the run done", o, err, f.hit.Load())
+	}
+}
