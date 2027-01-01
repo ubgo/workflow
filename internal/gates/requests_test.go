@@ -20,6 +20,7 @@ var requestReaders = map[string]string{
 	"history.go asksAnew":                 "one record before and after a write",
 	"journal/compensation.go isUnsentFor": "never sure, so a person looks whatever the action was",
 	"journal/compensation.go isToldBy":    "compares the action too, and whether the older one had a key",
+	"journal/forward.go asksFor":          "a child, whose flow is in its request",
 	"journal/forward.go owed":             "compares the action too",
 	"journal/plan.go newKeys":             "refuses NextKey for what any action gave back, or may have",
 	"journal/plan.go childrenOf":          "a child, whose flow is in its request",
