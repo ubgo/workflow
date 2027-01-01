@@ -3,6 +3,7 @@ package undo_test
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -95,6 +96,9 @@ func (st *story) holdRow(ctx context.Context, store journal.InlineStore) string 
 	// Nobody passes over anything here, so undo gives back what is clear, and asks about the rest.
 	res, err := undo.Run(ctx, store, "o", st.acts())
 	st.log = append(st.log, fmt.Sprintf("undone %v, passed %v, %v", res.Undone, res.Passed, err))
+	if left := new(*undo.NotCoveredError); err != nil && !errors.As(err, left) {
+		w = cmp.Or(w, "undo does not go through: "+err.Error())
+	}
 	for i, p := range st.payments {
 		if p.back > 1 {
 			w = strings.TrimPrefix(fmt.Sprintf("%s; payment %d was given back %d times, and nobody was asked", w, i, p.back), "; ")

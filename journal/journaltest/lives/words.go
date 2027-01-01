@@ -120,6 +120,7 @@ var WordGroups = []WordGroup{
 // WordStories are what some life of a thousand of each group must have come to.
 var WordStories = []string{
 	"reset", "a pruned generation", "undone in between", "a new generation", allClear, "something stands", "undone at the end",
+	agree.AskedUndo, agree.AskedReset, agree.AskedError,
 }
 
 const allClear = "all is clear and nothing stands"

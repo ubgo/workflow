@@ -24,11 +24,11 @@ func (m *wordLife) readers() agree.Readers {
 // holdReaders asks all who read the history about each charge and each refund: no two may
 // contradict one another. It keeps one life of each kind, and the life goes on.
 func (m *wordLife) holdReaders() {
-	found, err := m.readers().Contradict(bg)
+	report, err := m.readers().Contradict(bg)
 	if err != nil {
 		m.Fatal(err, m.log)
 	}
-	for _, c := range found {
+	for _, c := range report.Found {
 		kind := c.Kind
 		if m.changed != "" {
 			kind += ", after " + m.changed
@@ -37,7 +37,9 @@ func (m *wordLife) holdReaders() {
 			m.contradicts[kind] = c.How + "\n" + m.top.String() + "\n" + strings.Join(m.log, "\n")
 		}
 	}
-	m.count["all who read a history were asked"]++
+	for _, who := range report.Asked {
+		m.count[who]++
+	}
 }
 
 // noteUndone keeps which calls an undo gave back, by their place in the history: their names

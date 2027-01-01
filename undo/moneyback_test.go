@@ -622,6 +622,14 @@ func (st *story) settle(ctx context.Context, store journal.InlineStore) string {
 	if left != nil {
 		skip = append(skip, undo.Skip(left.Keys...))
 	}
+	undone, err := readers.Tries(ctx, res.Undone)
+	if err != nil {
+		return "the history cannot be read: " + err.Error()
+	}
+	readers.Undone = map[agree.TryID]bool{}
+	for _, id := range undone {
+		readers.Undone[id] = true
+	}
 	if w := st.contradicts(ctx, readers); w != "" {
 		return "after the undo, " + w
 	}
@@ -641,17 +649,17 @@ func (st *story) acts() (acts []undo.Action) {
 
 // contradicts asks all who read the history about each payment and each refund.
 func (st *story) contradicts(ctx context.Context, readers agree.Readers) string {
-	found, err := readers.Contradict(ctx)
+	report, err := readers.Contradict(ctx)
 	if err != nil {
 		return "the history cannot be read: " + err.Error()
 	}
-	if len(found) == 0 {
+	if len(report.Found) == 0 {
 		return ""
 	}
-	for _, c := range found {
+	for _, c := range report.Found {
 		st.log = append(st.log, c.Kind+": "+c.How)
 	}
-	return found[0].Kind
+	return report.Found[0].Kind
 }
 
 // sameWord holds what the order said when it failed to what the plan of its undo says: both
