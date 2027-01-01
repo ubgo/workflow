@@ -52,11 +52,8 @@ func (v View) leftUnder(stands []Stand, above compensationClaim) []remains {
 			named[s.effect] = true
 		case s.Reached: // the later call of the same child is in the list, or its child told that nothing is left: each end tells of every attempt
 		case !told.all || len(told.but) > 0 || s.Pruned && !s.GivenBack && s.in.Pruned.Children > 0: // a line does not say what the children told
-			x := remains{Stand: s, below: told.but, more: told.more}
-			if v.claimBelow(s.Record, *s.in, "", above).mayCoverRest() {
-				x.belowDoubt = DoubtRefund
-			}
-			out = append(out, x)
+			rest := Stand{word: v.claimBelow(s.Record, *s.in, "", above).wordOfRest()}
+			out = append(out, remains{Stand: s, below: told.but, more: told.more, belowDoubt: rest.doubt()})
 		}
 	}
 	return out
