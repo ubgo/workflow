@@ -17,17 +17,19 @@ const (
 	looseLeaves          // it pays and then fails, and pays under the same key later
 	looseReturns         // it pays and then fails, and gives that back later
 	looseWays
+	looseRefund = looseWays // it is the refund of a charge of its parent, which the bank refuses first
 )
 
 const (
 	startedAlone = "a detached child was started again alone"
 	paidAlone    = "a detached child that had left nothing paid as it was started again alone"
 	backAlone    = "a detached child gave back what it had left as it was started again alone"
+	refundAlone  = "a refund by a detached child was refused, and made as the child was started again alone"
 	aloneBehind  = "a detached child was started again alone, and then its parent's old generation was pruned"
 	aloneCancel  = "a detached child was started again alone after the order was cancelled"
 )
 
-var aloneStories = []string{startedAlone, paidAlone, backAlone, aloneBehind, aloneCancel}
+var aloneStories = []string{startedAlone, paidAlone, backAlone, refundAlone, aloneBehind, aloneCancel}
 
 // loose is a detached child that fails until it is started again alone.
 type loose struct {
@@ -64,6 +66,48 @@ func (m *wordLife) callLoose(ctx workflow.Ctx, path string, s wordStep) (string,
 	}
 	_, err = workflow.Wait(ctx, s.id+"-all", group.Done())
 	return m.paidByLoose(ctx, s), err
+}
+
+// chargeAndRefundLoose charges, and gives that back with a detached child that the bank refuses first.
+func (m *wordLife) chargeAndRefundLoose(ctx workflow.Ctx, at place, s wordStep) (string, error) {
+	path := at.at(s.id)
+	id, err := workflow.Do(ctx, s.id, bankAct{name: stepLooseBack, provider: provider{true, func(ctx context.Context, _ string) (string, error) {
+		return m.ask(charge{path: path, run: at.run, what: stepLooseBack, desk: s.id, key: callKey(ctx), gen: at.gen, try: at.attempt})
+	}}}, "")
+	call, ok := workflow.LastCall(ctx)
+	if err != nil || !ok {
+		return id, err
+	}
+	var fl workflow.Flow[string, string]
+	fl = workflow.Define("loose-back-"+s.id, func(ctx workflow.Ctx, _ string) (string, error) {
+		kid := m.whereIsChild(ctx, path)
+		l, ok := m.loose[kid.run]
+		if !ok {
+			l = &loose{flow: fl, path: path, way: looseRefund}
+			m.loose[kid.run] = l
+		}
+		l.passes++
+		return workflow.Do(ctx, looseCall(l), bankAct{name: "refund", provider: provider{true, func(ctx context.Context, _ string) (string, error) {
+			if !l.isMended {
+				m.say("  refund of %s by a detached child: refused", path)
+				m.doubt(path, aRefusedRefund)
+				return "", errNo
+			}
+			return m.giveBack(s.id+" "+callKey(ctx), path, func() []*charge { return m.told(id) })
+		}}}, "")
+	})
+	if _, err := workflow.Call(workflow.Compensating(ctx, call), s.id+"-back", fl, "", workflow.Detach()); err != nil {
+		return id, nil // it stands, and the body goes on: the error is that of the refund
+	}
+	return "", nil
+}
+
+// looseCall is the call that such a child starts again from.
+func looseCall(l *loose) string {
+	if l.way == looseRefund {
+		return "refund"
+	}
+	return "charge"
 }
 
 // paidByLoose names what the child of the step did in its last attempt and what stands of it, also
@@ -138,8 +182,8 @@ func (m *wordLife) startOneAlone(v journal.View, l *loose) bool {
 	l.isMended = true
 	opts := []workflow.InlineOption{workflow.Store(m.st), workflow.Clock(m.host()), workflow.RunIDOf(v.Run)}
 	how := "resumed"
-	if l.way == looseDeclined || m.tidies.Intn(3) > 0 { // a no that is saved stays one in a resume
-		how, opts = "reset", append(opts, workflow.ResetFrom("charge#0"))
+	if l.way == looseDeclined || l.way == looseRefund || m.tidies.Intn(3) > 0 { // a no that is saved stays one in a resume
+		how, opts = "reset", append(opts, workflow.ResetFrom(looseCall(l)+"#0"))
 	}
 	m.say("the child %s is %s alone", l.path, how)
 	_, err := workflow.RunInline(bg, l.flow, m.inputOf(v), opts...)
@@ -159,6 +203,8 @@ func (m *wordLife) startOneAlone(v journal.View, l *loose) bool {
 	switch of := m.standing(l.path); {
 	case len(m.charges) > n && len(of) > 0 && l.way == looseDeclined:
 		m.count[paidAlone]++
+	case l.way == looseRefund && len(of) == 0:
+		m.count[refundAlone]++
 	case l.way == looseReturns && len(of) == 0:
 		m.count[backAlone]++
 	}

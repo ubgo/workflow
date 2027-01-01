@@ -25,23 +25,24 @@ const (
 	stepChanged = "changed-promise" // a Do whose action says something else of itself since a release that came between its tries
 	// An overtime child is one whose Call times out, and which stops after what its parent
 	// did then.
-	stepOvertime = "child-overtime"
-	stepReplaced = "replaced-action"                // a keyed Do whose later attempts ask another provider
-	stepRenamed  = "renamed-action"                 // a keyed Do whose action has another name in later attempts
-	stepDrawn    = "drawn-action"                   // a Do whose action, promises and answer each attempt draws anew, and its refund too
-	stepReleased = "refund-released"                // a keyed Do whose refund changes with a release while it is at work
-	stepParked   = "charge-of-a-child-that-waited"  // a Call with a Timeout of a child that waits before it charges
-	stepSpawn    = "charge-of-an-item"              // a Spawn of two children that pay, and a wait for both
-	stepPriced   = "priced-charge"                  // a keyed Do whose input is another one in some attempts
-	stepScripted = "scripted-charge"                // a Do whose tries end with no answer that the flow can have
-	stepTries    = "charge-tried-three-times"       // a Do with three tries
-	stepLaid     = "charge-of-many"                 // some keyed Do calls of one action under one id
-	stepInFlight = "charge-in-flight"               // a Do that a release changes while it is at work
-	stepRefunds  = "charge-given-back-in-many-ways" // a keyed Do, whose refund is made as the seed names
-	stepLoose    = "charge-of-a-detached-child"     // a Call or a Spawn with Detach of a child that fails, and is started again alone
-	stepJoined   = "charge-with-joined-error"       // two keyed Do calls, whose errors are joined
-	partOfJob    = "part-of-a-job"                  // one of the things a plain job does under its one key
-	jobPasses    = "job-passes-on-no"               // a plain job that ends with the no of a run it started
+	stepOvertime  = "child-overtime"
+	stepReplaced  = "replaced-action"                // a keyed Do whose later attempts ask another provider
+	stepRenamed   = "renamed-action"                 // a keyed Do whose action has another name in later attempts
+	stepDrawn     = "drawn-action"                   // a Do whose action, promises and answer each attempt draws anew, and its refund too
+	stepReleased  = "refund-released"                // a keyed Do whose refund changes with a release while it is at work
+	stepParked    = "charge-of-a-child-that-waited"  // a Call with a Timeout of a child that waits before it charges
+	stepSpawn     = "charge-of-an-item"              // a Spawn of two children that pay, and a wait for both
+	stepPriced    = "priced-charge"                  // a keyed Do whose input is another one in some attempts
+	stepScripted  = "scripted-charge"                // a Do whose tries end with no answer that the flow can have
+	stepTries     = "charge-tried-three-times"       // a Do with three tries
+	stepLaid      = "charge-of-many"                 // some keyed Do calls of one action under one id
+	stepInFlight  = "charge-in-flight"               // a Do that a release changes while it is at work
+	stepRefunds   = "charge-given-back-in-many-ways" // a keyed Do, whose refund is made as the seed names
+	stepLoose     = "charge-of-a-detached-child"     // a Call or a Spawn with Detach of a child that fails, and is started again alone
+	stepLooseBack = "charge-with-a-detached-refund"  // a keyed Do that a Call with Detach gives back, which is refused and then started again alone
+	stepJoined    = "charge-with-joined-error"       // two keyed Do calls, whose errors are joined
+	partOfJob     = "part-of-a-job"                  // one of the things a plain job does under its one key
+	jobPasses     = "job-passes-on-no"               // a plain job that ends with the no of a run it started
 )
 
 // wordStep is one step of a random body. It does the same on every pass.
@@ -161,6 +162,8 @@ func (w *wordWriter) body(depth, generations int) *wordBody {
 			if w.oneIn(2) {
 				s.backBy = "child"
 			}
+		case s.what == stepLooseBack:
+			s.back, s.goesOn = false, true
 		case s.what == stepLoose:
 			s.back, s.goesOn, s.bySpawn = false, true, w.oneIn(2)
 		case s.what == stepLaid: // it gives back by itself
@@ -404,6 +407,8 @@ func (m *wordLife) step(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 		return m.laidCalls(ctx, at, s)
 	case stepLoose:
 		ids, err = m.callLoose(ctx, path, s)
+	case stepLooseBack:
+		ids, err = m.chargeAndRefundLoose(ctx, at, s)
 	case stepJoined:
 		return m.joinedCalls(ctx, at, s)
 	case stepMoved:

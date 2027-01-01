@@ -132,7 +132,8 @@ var WordGroups = []WordGroup{
 	{Name: "every event, and an undo that is cut off or taken over", kinds: everyCall, mixed: true, undos: true, Stories: mixedStories},
 	{Name: "a prune between a refund and the undo", kinds: []string{stepKeyed, stepChild, stepChild}, prunes: true,
 		Stories: []string{byPerson, deletedByPerson, chargedAgain, leftToUndo, namedByPerson}},
-	{Name: "a detached child that is started again alone", kinds: []string{stepLoose, stepLoose, stepLoose, stepChild, stepKeyed}, alone: true, Stories: aloneStories},
+	{Name: "a detached child that is started again alone", kinds: []string{stepLoose, stepLoose, stepLooseBack, stepLooseBack, stepChild, stepKeyed}, alone: true,
+		Stories: aloneStories},
 	{Name: "an id that another order had", kinds: []string{stepKeyed, stepUnkeyed, stepRun, stepChild}, reuses: true,
 		Stories: []string{idAgain, undoneIDAgain, oldChildAlone, oldParentGave}, OnSQL: []string{idAgain, oldChildAlone}},
 }
@@ -605,7 +606,7 @@ func (m *wordLife) actions() (out []undo.Action) {
 	names := []string{
 		stepKeyed, stepUnkeyed, stepLate, stepChanged, stepReleased, stepParked, stepSpawn, stepKeyUse, stepTries, stepCancelled,
 		stepReplaced, stepReplaced + newAction, stepRenamed, stepRenamed + newAction, stepDrawn, stepDrawn + newAction, stepDrawn + movedAction,
-		stepPriced, stepScripted, stepLaid, stepInFlight, stepOption, stepJoined, stepMoved, stepLoose,
+		stepPriced, stepScripted, stepLaid, stepInFlight, stepOption, stepJoined, stepMoved, stepLoose, stepLooseBack,
 	}
 	for _, name := range names {
 		a, ok := undo.Undoable[string, string](bankUndo{name, m.wordBank})
