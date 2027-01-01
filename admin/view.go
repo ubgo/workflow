@@ -179,6 +179,9 @@ type RunDetail struct {
 	failed      string
 	undone      bool // an undo of its current attempt began
 	failedLater bool
+	// refused is the refusal of a reset from the start, for a run that gave
+	// something back: it lists what was done, and the ways on.
+	refused *journal.ForwardError
 }
 
 // errorOf is a saved error as shown.

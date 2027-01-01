@@ -83,6 +83,10 @@ func (a *Admin) RunWith(ctx context.Context, id workflow.RunID, page CallPage) (
 		if err != nil {
 			return RunDetail{}, err
 		}
+		if len(d.undos) > 0 { // what came of them is for the library to say
+			_, err := a.eng.PlanReset(ctx, ref, journal.ResetRequest{From: journal.FromStart})
+			errors.As(err, &d.refused)
+		}
 		d.Advice = adviceFor(d, vs, a.Features())
 		if row.Status == workflow.StatusChanged {
 			if child, ok := a.changedChild(ctx, d.Children); ok {

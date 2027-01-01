@@ -30,7 +30,7 @@ const (
 	pageResets      = "the page offers a reset from a call that is refused for a refund of the run itself"
 	pageNoPoint     = "the page offers a reset from a call that is none to reset from"
 	pageNoList      = "the page sends a person to the refusal of a reset, and the reset is not refused"
-	pageHidesRefund = "the page says nothing of a refund without an answer that holds the run"
+	pageHidesRefund = "the page says that a run gave something back, and hides that nobody knows of another call"
 )
 
 // What a page said in some life.
@@ -44,8 +44,9 @@ const (
 
 var (
 	resetFrom  = regexp.MustCompile(`[Rr]eset it from (\S*[^\s,])`)
-	gaveBack   = regexp.MustCompile(`\S+ gave back ([^\s,).]+)[,)]`)
-	mayBeBack  = regexp.MustCompile(`Nobody knows whether \S+ gave back ([^\s,).]+)\.`)
+	gaveBack   = regexp.MustCompile(`[(,] ?(?:\S+) gave back ([^\s,).]+)[,)]`)
+	mayBeBack  = regexp.MustCompile(`(?:Nobody knows|, or) whether \S+ gave back ([^\s,).]+)`)
+	halfBack   = regexp.MustCompile(`nobody knows whether all of (\S+) is back`)
 	sentToList = "preview a reset first, its refusal lists that"
 )
 
@@ -188,7 +189,7 @@ func (p *page) holdCalls() {
 			}
 		}
 	}
-	for _, m := range mayBeBack.FindAllStringSubmatch(p.text, -1) {
+	for _, m := range append(mayBeBack.FindAllStringSubmatch(p.text, -1), halfBack.FindAllStringSubmatch(p.text, -1)...) {
 		p.report.Asked = append(p.report.Asked, pageDoubts)
 		at := p.standsAt(m[1])
 		if len(at) > 0 && !slices.ContainsFunc(at, func(x journal.Standing) bool { return x.Word != "" }) {
@@ -208,9 +209,11 @@ func (p *page) holdResets(a *admin.Advice) {
 			p.say(pageNoList, fmt.Sprint(refused))
 		}
 	}
-	if isRefused && !strings.Contains(p.text, "Nobody knows whether ") && !strings.Contains(p.text, "Preview the reset first") {
+	if isRefused && strings.Contains(p.text, "This run gave something back (") {
 		for _, e := range no.Effects {
-			if e.State == journal.EffectMayBeGivenBack && e.Path == "" {
+			_, key, hasOne := strings.Cut(e.Key, "/")
+			isOwn := e.Path == "" && e.Attempt == p.v.Attempt && (!hasOne || e.Key == fmt.Sprintf("g%d/%s", p.v.Generation, key))
+			if isOwn && e.State == journal.EffectMayBeGivenBack {
 				p.say(pageHidesRefund, e.Name()+": "+no.Error())
 			}
 		}
