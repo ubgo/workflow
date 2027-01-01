@@ -529,7 +529,7 @@ type RunInfo struct {
 	Tick       time.Time         // body: the schedule tick that started it, in UTC; zero when no schedule did
 	Labels     map[string]string // body
 	Generation int               // body: 1 as created, one more at each ContinueAsNew
-	PrevPin    int               // body: the version the generation before was pinned to; 0 in generation 1. It does not say which form the state has, see ContinueFrom
+	PrevPin    int               // body: the version the generation before was pinned to; 0 in generation 1. No ground to convert: see ContinueFrom
 	Instance   string            // the current generation's instance id, the base of its keys
 	Attempt    int               // 1 as created, one more at each reset
 	Pin        int               // the version the run is pinned to
