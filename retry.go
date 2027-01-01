@@ -15,8 +15,8 @@ import (
 // RetryPolicy says how a call, or a job's whole body, tries again. It is
 // code, never data: it is not saved with a run.
 //
-// A policy may be computed in the body, from the input and from what calls returned, such
-// as an Until that is the rest of a customer's half hour. Then every pass computes the same
+// The policy that [Retry] gives to a call may be computed in the body, from the input and
+// from what calls returned, such as an Until that is the rest of a customer's half hour. Then every pass computes the same
 // one. Do not make it from the clock or from a variable of the process: each pass asks the
 // policy that it has itself, and nobody is told that two of them differ.
 //
