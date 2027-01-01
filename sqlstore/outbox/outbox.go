@@ -45,7 +45,8 @@ func WithClock(c clock.Clock) Option {
 
 // WithTablePrefix sets how the names of the table and of its ledger of migrations
 // begin (default sqlstore.DefaultTablePrefix). Beside a store in the same database,
-// give the store's own prefix. Lower-case letters, digits and _, at most 31.
+// give the store's own prefix. Of two prefixes the rule of sqlstore.WithTablePrefix holds.
+// Lower-case letters, digits and _, at most 31.
 func WithTablePrefix(p string) Option {
 	return func(o *Outbox) error {
 		o.base.Prefix = p

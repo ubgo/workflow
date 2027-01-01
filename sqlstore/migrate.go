@@ -43,7 +43,7 @@ func (s *Store) MigrateConfig() migrate.Config { return s.base.MigrateConfig() }
 // ErrSchemaTooNew.
 func (s *Store) Migrate(ctx context.Context) error {
 	if _, err := migrate.Auto(ctx, s.db, s.MigrateConfig(), s.Contribution()); err != nil {
-		return fmt.Errorf("sqlstore: migrate: %w", err)
+		return fmt.Errorf("sqlstore: migrate: %w", s.base.MigrateError(err))
 	}
 	q := s.sql("INSERT INTO {meta} (id, n) VALUES (1, 0) ON CONFLICT (id) DO NOTHING")
 	err := s.base.Single(ctx, s.db, func(ctx context.Context, db dbx.Conn) error {

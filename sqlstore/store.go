@@ -101,8 +101,10 @@ func Open(db *sql.DB, d sqlb.Dialect, opts ...Option) (*Store, error) {
 func (s *Store) DB() *sql.DB { return s.db }
 
 // WakeChannel is the Postgres channel the store notifies when a write made a run due or
-// ended one. Each schema and table prefix has its own. A name too long for Postgres
-// is cut, and ends in a hash of the whole.
+// ended one. It is made of the schema and the table prefix. Two stores may share one, such
+// as the prefix eu_flow_ in the schema shop and flow_ in shop_eu: each then wakes the
+// workers of the other too, which find nothing. A name too long for Postgres is cut, and
+// ends in a hash of the whole.
 func (s *Store) WakeChannel() string {
 	name := s.base.Prefix + "wake"
 	if s.base.Schema != "" {

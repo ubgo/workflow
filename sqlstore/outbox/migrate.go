@@ -47,7 +47,7 @@ func (o *Outbox) MigrateConfig() migrate.Config { return o.base.MigrateConfig() 
 // ErrSchemaTooNew.
 func (o *Outbox) Migrate(ctx context.Context) error {
 	if _, err := migrate.Auto(ctx, o.db, o.MigrateConfig(), o.Contribution()); err != nil {
-		return fmt.Errorf("outbox: migrate: %w", err)
+		return fmt.Errorf("outbox: migrate: %w", o.base.MigrateError(err))
 	}
 	return nil
 }

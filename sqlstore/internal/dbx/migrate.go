@@ -1,6 +1,9 @@
 package dbx
 
 import (
+	"errors"
+	"fmt"
+
 	"github.com/ubgo/sqlb/contrib/migrate"
 )
 
@@ -36,4 +39,15 @@ func (db DB) MigrateConfig() migrate.Config {
 		},
 		Newer: migrate.NewerRefuse,
 	}
+}
+
+// MigrateError is err, what migrate.Auto returned for tables of db, with the table prefix
+// when the plan was refused. Two stores whose prefixes are nearly alike want tables or
+// indexes of one name, and the refusal names only those.
+func (db DB) MigrateError(err error) error {
+	if !errors.Is(err, migrate.ErrRefused) {
+		return err
+	}
+	return fmt.Errorf("the table prefix is %q, and when another store in this database has one that is nearly the same, "+
+		"take another (WithTablePrefix): %w", db.Prefix, err)
 }
