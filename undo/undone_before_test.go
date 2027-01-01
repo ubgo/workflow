@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/journal"
@@ -70,7 +69,7 @@ func TestAnUndoRunCancelledAfterItsWorkIsDone(t *testing.T) {
 		t.Fatalf("setting: %+v, %v", res, err)
 	}
 	id := res.Runs[0].ID
-	if _, err := plain.Cancel(ctx, id, time.Now(), false); err != nil {
+	if err := cancelRun(ctx, plain, id); err != nil {
 		t.Fatalf("setting: %v", err)
 	}
 	if v, err := store.View(ctx, id); err != nil || v.Status != journal.RunCancelled || len(b.list()) != 1 {

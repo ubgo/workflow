@@ -66,6 +66,12 @@ func PruneAll(s journal.InlineStore) error {
 	return err
 }
 
+// CancelRun cancels a run that no worker has.
+func CancelRun(ctx context.Context, s journal.InlineStore, run journal.RunID) error {
+	_, err := s.(*sqlstore.Store).Backend().Cancel(ctx, run)
+	return err
+}
+
 // CloseStore closes the SQLite file of a store Inline gave. On Postgres it does
 // nothing, for there the stores share one pool.
 func CloseStore(s journal.InlineStore) {
