@@ -77,6 +77,7 @@ type wordBank struct {
 	// does, but "maybe" is an honest answer.
 	unclear  bool
 	doubts   map[string]doubt     // why nobody can know what was done at a path
+	waiting  map[string][]doubt   // those of the other requests at it, as of a second child at the same place
 	ever     map[string]string    // the same, but nothing settles it: what an earlier attempt says stays unclear
 	replies  map[string]int       // when a request with a key was last answered, by path
 	lost     map[string]bool      // the paths where a reply was ever lost
@@ -121,19 +122,34 @@ func (b *wordBank) doubtUntil(path, why, key string) {
 	if ok && was.key == "" && was.why != aRefusedRefund && why == aRefusedRefund { // a later answer may end that one (whyMaybeAt), and this one never
 		return
 	}
-	if !ok || key == "" { // one that nothing settles outlasts the others
-		b.doubts[path] = doubt{why, key, len(b.log)}
+	now := doubt{why, key, len(b.log)}
+	switch {
+	case !ok || key == "": // one that nothing settles outlasts the others
+		b.doubts[path] = now
+	case was.key != "" && was.key != key:
+		b.waiting[path] = append(b.without(path, key), now)
 	}
+}
+
+// without are the doubts of the other requests at the path, but for that of the key.
+func (b *wordBank) without(path, key string) []doubt {
+	return slices.DeleteFunc(b.waiting[path], func(d doubt) bool { return d.key == key })
 }
 
 // answers settles the doubt about a request that is answered now.
 func (b *wordBank) answers(c charge) {
-	if c.key != "" {
-		b.replies[c.path] = len(b.log)
+	if c.key == "" {
+		return
 	}
-	if d := b.doubts[c.path]; c.key != "" && d.key == c.key {
+	b.replies[c.path] = len(b.log)
+	left := b.without(c.path, c.key)
+	if b.doubts[c.path].key == c.key {
 		delete(b.doubts, c.path)
+		if len(left) > 0 {
+			b.doubts[c.path], left = left[0], left[1:]
+		}
 	}
+	b.waiting[c.path] = left
 }
 
 // lose notes that the reply of a request got lost.

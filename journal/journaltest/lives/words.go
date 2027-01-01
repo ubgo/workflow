@@ -290,7 +290,7 @@ func (g WordGroup) life(t testing.TB, st WordStore, run workflow.RunID, seed int
 	m := &wordLife{
 		wordBank: &wordBank{
 			r: r, strict: g.strict, forgets: g.late, mute: g.prunes, drops: g.drops, refunds: map[string]bool{}, undos: g.undos, refused: map[string]bool{},
-			doubts: map[string]doubt{}, ever: map[string]string{}, replies: map[string]int{},
+			doubts: map[string]doubt{}, waiting: map[string][]doubt{}, ever: map[string]string{}, replies: map[string]int{},
 			lost: map[string]bool{}, owed: map[string][]*charge{}, open: map[string]bool{}, saidYes: map[string]bool{},
 		},
 		TB:         t,
