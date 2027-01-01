@@ -466,7 +466,8 @@ func (m *wordLife) step(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 	if err != nil && strings.Contains(err.Error(), "with another input") { // the refund may be of that one: a person is asked
 		m.doubt(path, "a refund after a no to another input")
 	}
-	if m.codecs.isOfOlder(err) {
+	if back := m.olderBack(at, path); len(back) > 0 && m.codecs.isOfOlder(err) {
+		m.linked = append(m.linked, back...)
 		m.doubt(path, "a refund of what an older call did")
 	}
 	if s.isCall() && at.attempt > 1 && len(m.standing(path)) > 0 {

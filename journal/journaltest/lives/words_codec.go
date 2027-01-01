@@ -314,13 +314,42 @@ func (c *codecs) playing() (over func()) {
 }
 
 // isOfOlder reports whether a refund went out for a call that failed and named what an older
-// attempt did, though nothing ties the two: the call was never sent, or it has no key. The
-// refund gave that back, and nobody can tell from the history.
+// attempt did, though the provider tied the two by nothing: the call was never sent, or it has no
+// key. The refund gave that back, and the history cannot be sure of it, so "maybe" is an honest
+// word there. That it stands is not (holdGivenBack).
 func (c *codecs) isOfOlder(err error) bool {
 	if c == nil || err == nil || !strings.Contains(err.Error(), "an earlier attempt") {
 		return false
 	}
 	return c.isUnkeyed || strings.Contains(err.Error(), "nothing was sent")
+}
+
+// olderBack are the charges of earlier attempts at the path that are back.
+func (m *wordLife) olderBack(at place, path string) (out []*charge) {
+	for _, c := range m.charges {
+		if c.back > 0 && (c.path == path || isBelow(c.path, path)) && (c.run != at.run || c.try < at.attempt) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// holdGivenBack holds Standings to what the life knows by itself: the flow was told of these charges,
+// gave them back and linked that to its call. Nobody may say that one of them simply stands, for then
+// undo gives it back once more.
+func (m *wordLife) holdGivenBack(all []journal.Standing) {
+	for _, s := range all {
+		if s.Pruned || s.Live || s.Gone || s.Word != "" {
+			continue
+		}
+		at := attemptPath(s.Attempt, pathOf(s.Path+"/"+s.Record.Key))
+		for _, c := range m.linked {
+			if c.run == s.Run && c.gen == s.Generation && (c.run != m.id || slices.Contains(c.at, at)) {
+				m.lie("Standings says that a charge stands that the flow gave back, with a link to its call", "%s; it says %s", c.path, wordsOn(all))
+				return
+			}
+		}
+	}
 }
 
 // coded is the store with the codec of the life, if it has one.

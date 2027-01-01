@@ -200,6 +200,7 @@ type wordLife struct {
 	backIn      map[string]int                                   // the attempt that first gave the path back
 	keyUse      *keyUse                                          // which tries read their key, nil in other groups
 	lateCall    *lateCall                                        // which attempts call too late, nil in other groups
+	linked      []*charge                                        // what the flow gave back by a link to a call that says nothing of it
 	moved       *moved                                           // the payment that is never sent, nil in other groups
 	operated    *operated                                        // what an operator does, nil in other groups
 	named       int                                              // with isScripted: how many attempts that is, when it is more than two
@@ -616,6 +617,7 @@ func (m *wordLife) holdAnswers() {
 			m.lie("Standings does not say that a "+c.what+" stands", "charge %d of %s; it says %s", slices.Index(m.charges, c), c.path, wordsOn(all))
 		}
 	}
+	m.holdGivenBack(all)
 	m.holdMaybes(all)
 	if len(m.stragglers()) > 0 { // undo waits for them
 		return

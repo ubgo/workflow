@@ -206,8 +206,15 @@ func (v *moved) hears(ctx workflow.Ctx, at place, one string, err error) error {
 		m.refundSays = &yes
 		return m.giveBack(v.desk()+" "+callKey(ctx), at.at(one), v.standing)
 	}}
-	_, err = workflow.Do(workflow.Compensating(ctx, call), v.id+"-back", bankAct{name: "refund", provider: refund}, unsentItem)
-	return err
+	if _, err := workflow.Do(workflow.Compensating(ctx, call), v.id+"-back", bankAct{name: "refund", provider: refund}, unsentItem); err != nil {
+		return err
+	}
+	for _, c := range m.charges {
+		if c.desk == v.desk() && c.back > 0 && !slices.Contains(m.linked, c) {
+			m.linked = append(m.linked, c)
+		}
+	}
+	return nil
 }
 
 func (v *moved) desk() string { return fmt.Sprintf("%s, item %s", v.id, unsentItem) }
