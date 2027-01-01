@@ -57,7 +57,7 @@ const (
 )
 
 var codecStories = append(troubleStories(), keysChange, keysMissing,
-	"the codec fails in an undo", "undo names a charge that nobody can read")
+	"the codec fails in an undo", "undo names a charge that nobody can read", "undo waits for a key service that is away")
 
 func troubleStories() (out []string) {
 	for _, t := range allTroubles()[1:] {
@@ -405,7 +405,12 @@ func (m *wordLife) holdUnread(stand []*charge) {
 		m.codecs.closed = why
 		names, err := m.namesOn(m.st, nil) // each question is one that nothing but the codec asks
 		m.codecs.closed = nil
-		if err != nil {
+		var closed *undo.NotOpenedError
+		switch isOutage := journal.Temporary(why); {
+		case errors.As(err, &closed) && isOutage && journal.Temporary(err): // later it opens: no work for a person
+			names = append(names, closed.Keys...)
+			m.count["undo waits for a key service that is away"]++
+		case err != nil:
 			m.lie("undo cannot plan while nothing opens", "%v: %v", why, err)
 			return
 		}

@@ -2,6 +2,7 @@ package lives
 
 import (
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/ubgo/workflow"
@@ -82,6 +83,28 @@ func (m *wordLife) marks(attempt int) {
 }
 
 func (m *wordLife) isUndoneNow() bool { return m.undoneIn > 0 && m.undoneIn == m.attempts() }
+
+const overOlderBack = "a reset without a new key after an undo of what older attempts did"
+
+// buildsOnBack reports whether the current attempt of the run, or of one that it started, asked for
+// a charge which is back, or kept the call that did. An undo that gave back what older attempts did
+// alone, under keys that an operator replaced since, holds nobody: nothing of it is kept or asked for
+// again.
+func (m *wordLife) buildsOnBack(run workflow.RunID) bool {
+	v, err := m.st.View(bg, run)
+	if err != nil { // pruned
+		return false
+	}
+	for _, c := range m.charges {
+		isKept := func(r journal.Record) bool {
+			return r.Attempt == c.try && pathOf(r.Key) == c.path[strings.LastIndex(c.path, "/")+1:]
+		}
+		if c.run == run && c.gen == v.Generation && c.back > 0 && (c.try == v.Attempt || slices.ContainsFunc(v.Records, isKept)) {
+			return true
+		}
+	}
+	return slices.ContainsFunc(v.Children, func(l journal.ChildLink) bool { return m.buildsOnBack(l.Run) })
+}
 
 // holdRefused asks the store for what it has to refuse: nothing moves by it.
 func (m *wordLife) holdRefused(what string, opts ...workflow.InlineOption) {

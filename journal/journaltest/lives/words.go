@@ -638,6 +638,9 @@ func (m *wordLife) namesOn(st journal.InlineStore, asked func(*undo.NotCoveredEr
 		p, err = undo.Plan(bg, st, m.id, m.actions(), undo.Skip(left.Keys...))
 		m.holdBeside(beside, left, p, err)
 	}
+	for _, n := range p.NotCovered { // beside an undo.ErrNotOpened
+		names = append(names, n.Key)
+	}
 	for _, e := range p.Effects {
 		if !e.Undone {
 			names = append(names, e.Key)
@@ -823,7 +826,11 @@ func (m *wordLife) reset() {
 		m.holdNewKey(v, req.From, err)
 	}
 	holdAfter := m.holdNamedReset(v, req, plan, err)
-	if m.isUndoneNow() && (err != nil || len(req.NextKey) == 0) {
+	isHeld := m.buildsOnBack(m.id)
+	if m.isUndoneNow() && err == nil && !isHeld && len(req.NextKey) == 0 {
+		m.count[overOlderBack]++
+	}
+	if m.isUndoneNow() && (err != nil || isHeld && len(req.NextKey) == 0) {
 		if err == nil {
 			m.lie("the plan takes a reset over what an undo gave back", "from %s", req.From)
 		}
