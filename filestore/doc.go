@@ -37,7 +37,7 @@
 // the wait.
 //
 // The store needs the file locks of a Unix system, such as Linux or macOS. On
-// Windows it takes no run and saves none: both return an error.
+// Windows, Solaris and AIX it takes no run and saves none: both return an error.
 //
 // Two run ids that differ only in capitals, such as Order-1 and order-1, share a folder
 // on a disk that ignores case, usual on macOS: nothing is mixed, but the second run is

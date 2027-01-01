@@ -110,7 +110,7 @@ Each run gets a sub-folder named by its id. It holds the input, the result or er
 - **One process runs a run at a time.** A second one with the same id gets an error that says the run is in use by another process. The system frees the lock when a process dies, so a kill leaves nothing to clean up. While a run waits for an answer it is free: two terminals can ask the same question. The first answer counts. A later one is not kept, neither for this question nor for the next one, and that terminal asks again if the run still has a question.
 - **Nothing is deleted for you.** To forget a finished run, remove its sub-folder while no program uses it, and with it those of its undo runs, if you [undid](../libraries/undo.md) it: their names begin with its id and `%2Fundo-`. One that you leave behind does no harm, it is never taken for the undo of a later run. The same id then begins a new run, and its calls send **new** keys: a charge is made a second time. So remove only what nobody will start again.
 
-The file store needs the file locks of Linux, macOS or another Unix. On Windows it returns an error at the first use.
+The file store needs the file locks of Linux, macOS or a BSD. On Windows, Solaris and AIX it returns an error at the first use.
 
 ## After a kill
 

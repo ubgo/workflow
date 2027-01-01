@@ -434,7 +434,9 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `versions`: the refusal of a version that nobody serves says that no running worker serves it, not "in the last minute": the `LiveWithin` of the workers decides. It is made without a second read.
 - `filestore` builds on Solaris and AIX. Those systems have no `flock`, so each call returns an error there, as on Windows; the whole program did not build.
 - `sqlstore/outbox`: a start interceptor, a codec or a `DeadFunc` that ends its goroutine with `runtime.Goexit` no longer ends the relay without a word. The start counts as failed and the relay goes on, as after a panic.
-- `sqlstore/outbox`: a relay whose batch is too large to be read in 30 seconds halves its next claims until they fit, and names `WithBatchSize` in the log. It claimed the same batch again for ever, and no entry started.
+- `sqlstore/outbox`: a relay whose batch is too large to be read in 30 seconds halves its next claims until they fit, down to one entry, and names `WithBatchSize` in the log. It claimed the same batch again for ever, and no entry started.
+- `history.WriteLive` and `workflowtest.WriteHistory` write a history beside its name and then rename it. A write that failed, on a full disk for one, left half a file that stopped the replay gate, or lost the whole one that was there. A file that is written again has the mode 0600 now; it kept the mode it had.
+- `sqlstore`, `sqlstore/outbox`: when a migration is refused, `Migrate` names the table prefix. Two stores in one database whose prefixes are nearly alike, such as `app1_` and `app_1_`, or `app_` and `app_run_`, want an index or a table of one name; the error named only that one. `WithTablePrefix` says which prefixes do not go together.
 
 ## [0.3.0, every module] - not released yet
 
