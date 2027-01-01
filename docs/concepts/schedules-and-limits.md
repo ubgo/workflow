@@ -234,7 +234,7 @@ Many waiting runs of one key do not hold up a run of another key. A run that fou
 Waiting runs of one flow and version get a free place by [`Priority`](https://pkg.go.dev/github.com/ubgo/workflow#Priority), and then in the order in which they were due. This is not strict. A worker takes several runs at once, ten by default, and they ask for a place side by side. So a run of low priority can get one before an urgent run that was taken with it. There are two ways out:
 
 - **Urgent runs first:** give the flow a [`Queue`](https://pkg.go.dev/github.com/ubgo/workflow#Queue) of its own and one worker for it, in one process. How many [`Slots`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Slots) it may have depends on your runs:
-  - **They never sleep or wait, or they give the place back** while they do, with [`ReleaseWhileWaiting`](https://pkg.go.dev/github.com/ubgo/workflow#ReleaseWhileWaiting): no more slots than the limit.
+  - **They never wait, or they give the place back** while they do (a sleep, a child and the pause before a retry are waiting too), with [`ReleaseWhileWaiting`](https://pkg.go.dev/github.com/ubgo/workflow#ReleaseWhileWaiting): no more slots than the limit.
   - **They keep the place while they wait**, as a house does while the fitters are on its roof: one slot, and no `ReleaseWhileWaiting`. Such a run frees its slot in the worker, but keeps the place. So with one slot the runs ask for a place one after the other. Long work in one of them holds up the others: put it in a child with a queue of its own.
 
   With that worker in two processes the limit still holds, but a run of low priority may be first again.

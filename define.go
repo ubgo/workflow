@@ -469,7 +469,8 @@ func SkipWhenFull() LimitOption { return limitFunc(func(s *limitSettings) { s.sk
 // the flow a [Queue] and one worker of its own, in one process. How many Slots that worker
 // may have depends on what a run does with its place while it waits:
 //
-//   - It gives the place back (ReleaseWhileWaiting), or never waits: no more Slots than max.
+//   - It gives the place back (ReleaseWhileWaiting), or never waits, not for a child or for
+//     the next try of a call either: no more Slots than max.
 //   - It keeps the place, as a house does while the fitters are on its roof: one Slot, and no
 //     ReleaseWhileWaiting. A waiting run keeps the key and not the worker's Slot, so the next
 //     run asks, and with one Slot the runs ask one after the other. Long work of one then
