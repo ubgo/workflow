@@ -61,3 +61,13 @@ a new run
   courier: key courier~h1079#0, done: courier-1
   => courier-1
 # snippet:end
+# snippet:branches
+called off, one after another:
+  ferry is paid back after 49h0m0s
+  cabin is paid back after 49h0m0s
+  hotel is paid back after 49h0m0s
+called off, each in a branch:
+  ferry is paid back after 0s
+  cabin is paid back after 0s
+  hotel is paid back after 49h0m0s
+# snippet:end

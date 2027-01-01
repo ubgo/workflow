@@ -219,6 +219,7 @@ func run(ctx context.Context, w io.Writer) error {
 		runDeclined(ctx, w, dir+"/declined"),
 		runJob(ctx, w, dir+"/job"),
 		runSaga(ctx, w, dir+"/saga"),
+		runBranches(ctx, w),
 	)
 }
 

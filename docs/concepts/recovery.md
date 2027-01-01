@@ -2,7 +2,7 @@
 
 On Friday Alice buys a lamp for 50.00. Her card is charged, she gets a mail, and then no courier has a driver. The run fails. On Monday there is a driver again. Somebody should finish Alice's order. They should not take her money twice.
 
-A failed run keeps everything it did: the charge, the mail, and the answer of the courier. You fix the cause and start the run again **from the call you choose**. What came before that call stays as it is.
+A failed run keeps everything it did: the charge, the mail, and the answer of the courier. You fix the cause and start the run again **from the call you choose**. What came before stays.
 
 <!-- snippet: examples/recovery/main.go#order -->
 ```go
@@ -22,7 +22,7 @@ func PlaceOrder(charge, mail, courier workflow.Action[Order, string]) workflow.F
 
 ## The story
 
-The bank and the courier of this example print each request, with the key they got: the action reads it with `key, ok := workflow.CallKey(ctx)` and sends it along, or returns an error when `ok` is false, since outside a flow there is no key. `courier.down` is what the courier answers instead of working. We run the order on Friday, and twice on Monday. Every run has the same store and the same id, so it is the same run each time.
+The bank and the courier of this example print each request, with the key they got from `workflow.CallKey(ctx)`. `courier.down` is what the courier answers instead of working. We run the order on Friday, and twice on Monday, each time with the same store and id, so it is one run.
 
 <!-- snippet: examples/recovery/main.go#story -->
 ```go
@@ -61,7 +61,7 @@ The full program is in [examples/recovery](../../examples/recovery/main.go).
 
 **Friday.** The courier call failed, and it has no `Retry`, so the run failed. The message begins with the name of the call: `courier#0` is the first call with the id `courier`. The same name is in the [`RunError`](https://pkg.go.dev/github.com/ubgo/workflow#RunError), as `Call`.
 
-**Monday, run it again.** Nothing was sent. The failure of a call is saved like a result, so the function gets the same failure again. This is called a **resume**: the run goes on over what it has. It is right in two cases: after you fixed an error in the flow's own code, after its last call, and for a run that [stopped as changed](versions.md#a-changed-run).
+**Monday, run it again.** Nothing was sent. The failure of a call is saved like a result, so the function gets the same failure again. This is a **resume**. It is right in two cases: after you fixed an error in the flow's own code, after its last call, and for a run that [stopped as changed](versions.md#a-changed-run).
 
 **Monday, reset.** [`ResetFrom`](https://pkg.go.dev/github.com/ubgo/workflow#ResetFrom)`("courier#0")` starts the next **attempt** of the run. The charge and the mail are kept, and the courier is asked again. Take the option away afterwards: a program that always passes it starts one more attempt each time it runs.
 
@@ -181,7 +181,7 @@ This is safe for a job that makes one request. A plain job has one key and one a
 
 ## Undo what was done
 
-Sometimes nobody wants to wait until Monday. The flow should give the money back by itself. For each step that worked, remember how to undo it. When a later step fails, run those undos, newest first. This is known as a **saga**.
+Sometimes the flow should give the money back itself. For each step that worked, remember its undo. When a later step fails, run those undos, newest first: a **saga**.
 
 <!-- snippet: examples/recovery/main.go#saga -->
 ```go
@@ -211,7 +211,7 @@ func PlaceOrUndo(charge, courier, refund workflow.Action[Order, string]) workflo
 }
 ```
 
-Two calls make the link between a refund and its charge. [`LastCall`](https://pkg.go.dev/github.com/ubgo/workflow#LastCall) names the call that was just made. [`Compensating`](https://pkg.go.dev/github.com/ubgo/workflow#Compensating) gives a `ctx` whose calls are saved as "this gives that back". Both work for a `Do`, a `Run` and a `Call`. They do not work for a `Spawn`: each of its children undoes its own work. The link changes nothing about how the refund runs. It matters later, when somebody wants to reset this run.
+Two calls link a refund to its charge. [`LastCall`](https://pkg.go.dev/github.com/ubgo/workflow#LastCall) names the call that was just made. [`Compensating`](https://pkg.go.dev/github.com/ubgo/workflow#Compensating) gives a `ctx` whose calls are saved as "this gives that back". Both work for a `Do`, a `Run` and a `Call`, but not for a `Spawn`: each of its children undoes its own work. The link matters when somebody wants to reset this run.
 
 ### After a refund, a run only goes forward
 
@@ -234,7 +234,7 @@ a new run
 
 The rule has two halves. A run in which something was given back, or may have been, takes no reset that would **do the given-back thing again**, and none that would **forget that it was given back**. So neither the courier nor the charge is a place to start from any more. The refused reset changed nothing. The message says what was given back, what may still stand, and how to go on. In code, [`errors.As`](https://pkg.go.dev/errors#As) with a [`*journal.ForwardError`](https://pkg.go.dev/github.com/ubgo/workflow/journal#ForwardError) gives you the same as fields.
 
-If Alice still wants the lamp, **start a new run**, with an id of its own. It charges her again, and that is right, because her first payment went back. The keys on this page are printed without the part that belongs to the run. In full, the two charges have different keys, so the bank saw a new request and answered `charge-2`.
+If Alice still wants the lamp, **start a new run**, with an id of its own. It rightly charges her again: her first payment went back. The full keys, which this page cuts, name the run, so the bank saw a new request and answered `charge-2`.
 
 Look at the whole old run first. **A new run does everything again, also what still stands.** The end of the message lists it. Here it names the courier, because a call that failed without a clear no may have booked something. When a run's error says `may still stand`, [ask `undo.Plan` first](../libraries/undo.md#an-error-says-may-still-stand). Say an order pays three sellers, and only the third payment was given back. A new run pays the first two a second time. Two things protect you:
 
@@ -243,7 +243,7 @@ Look at the whole old run first. **A new run does everything again, also what st
 
 On a [worker](../start/workers.md), a failed run also keeps the `Key` it was started with. Cancel it first, and then start the new one under that key.
 
-The rule is about every effect, not only money: a run that only released a seat goes forward too. You can still **resume** such a run, reset it from a call that came after the last undo, and reset a run whose undo never started.
+The rule is about every effect, not only money. You can still **resume** such a run, reset it from a call that came after the last undo, and reset a run whose undo never started.
 
 ### Nobody knows whether the money went back
 
@@ -288,14 +288,49 @@ Say an order holds a seat and charges a card, and both must go back. The bank is
 
 | The loop | When a refund failed | Good when |
 |---|---|---|
-| goes on and joins the errors, as above | no reset can repair the run once a later undo is done, because the reset would do that one twice. Cancel the run and let [`undo.Run`](../libraries/undo.md) finish it: it gives back what is left, and only that | one provider that is down must not hold up the others |
+| goes on and joins the errors, as above | no reset can repair the run once a later undo is done, because the reset would do that one twice. Cancel the run and let [`undo.Run`](../libraries/undo.md) finish it: it gives back what is left, and only that | what comes next can do without the failed one |
 | stops at the first error and returns it | reset from the failed refund: it goes out again, and then the rest | the order of the undos matters, or you have no undo actions |
+
+Both loops wait while a refund is **tried again**: one bank that is down holds up all behind it, for days with a long `Until`. When nobody may wait for another, give each refund a branch of [`Go`](children.md#two-things-side-by-side-go):
+
+<!-- snippet: examples/recovery/branches.go#branches -->
+```go
+// giveBack makes every undo in a branch of its own, so none waits for another.
+func giveBack(ctx workflow.Ctx, undo []func(workflow.Ctx) error) error {
+	var branches []*workflow.Future[bool]
+	for _, u := range undo {
+		branches = append(branches, workflow.Go(ctx, func(ctx workflow.Ctx) (bool, error) { return true, u(ctx) }))
+	}
+	var err error
+	for _, b := range branches { // only when all have begun
+		_, failed := b.Get(ctx)
+		err = errors.Join(err, failed)
+	}
+	return err
+}
+```
+
+Here the hotel's bank is down for two days:
+
+<!-- snippet: examples/recovery/output.txt#branches -->
+```text
+called off, one after another:
+  ferry is paid back after 49h0m0s
+  cabin is paid back after 49h0m0s
+  hotel is paid back after 49h0m0s
+called off, each in a branch:
+  ferry is paid back after 0s
+  cabin is paid back after 0s
+  hotel is paid back after 49h0m0s
+```
+
+Each undo passes the `ctx` of its branch to `Compensating`, and each refund has an id of its own, such as `refund-hotel`. A branch makes no `Call`, so children stay in a loop. The order is chance, so when one has failed for good, do not count on a reset: take `undo.Run`. It goes one by one and stops at an undo that fails. To do the others first, name that charge in `Skip`. It stands until you call again without.
 
 When nobody knows whether the refund worked, `undo.Run` refuses and names the charge. Ask the bank. If the money is back, name the charge in [`undo.Skip`](https://pkg.go.dev/github.com/ubgo/workflow/undo#Skip) and call it again. If it is not, send the refund by hand first, and then do the same.
 
 **The work of a `Spawn`** cannot be linked. To give back what a finished child did, make an ordinary `Call` or `Do` with a reference of your own in its input. The run does not know what this call is for. So three things are up to you. The error of the run still says that the work may still stand. A reset may go back over the refund, so make its key [from the id of the charge](../libraries/update.md#while-slow-work-goes-on). And before `undo.Run`, name both the refund and the charge in `undo.Skip`: with the refund alone, the money is paid back a second time.
 
-To see what a reset would do before you do it, and to undo a run that is already done, see [Operations](../guides/operations.md).
+To look before a reset, and to undo a run that is done, see [Operations](../guides/operations.md).
 
 ## Pitfalls
 
@@ -304,9 +339,8 @@ To see what a reset would do before you do it, and to undo a run that is already
 - **`Permanent` on a lost connection.** The next key is new, and the customer may pay twice.
 - **An undo with no link.** The run does not know that the money went back. A reset from the courier is allowed, and the lamp is free.
 - **A new run while the old one still works.** A child that it left behind, with `Detach` or after a time limit, may still charge. Wait until it ends, or cancel it.
-- **A reset from the start to be safe.** Start from the call that failed.
 - **An undo after an unknown failure.** A courier whose reply was lost may be on its way, and the refund would make its parcel a present. A charge can land after its refund too, when its try ran out of time: the refund must also stop it, say by the order's id. Where that matters, undo only when [`IsPermanent`](https://pkg.go.dev/github.com/ubgo/workflow#IsPermanent)`(err)` says that nothing was done, and otherwise return the error. [The payment guide](../guides/payment-provider.md#the-refund) shows it.
-- **An undo that fails.** The money is still owed. Give refunds a generous `Retry`, and join the errors as above. [What to do then](#one-refund-fails-and-the-next-one-works) depends on whether another undo worked after it.
+- **An undo that fails.** The money is still owed. Give refunds a generous `Retry`, each in [a branch of its own](#one-refund-fails-and-the-next-one-works), and join the errors.
 
 ## Next
 

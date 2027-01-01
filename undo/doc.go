@@ -70,7 +70,11 @@
 //     where the key is held, and give nothing back by hand. Only when the key is gone for
 //     good deal with the calls by hand, and name them with [Skip].
 //   - Any other error is from the store, or the error of an Undo that failed.
-//     Result.Undone lists what was undone before it.
+//     Result.Undone lists what was undone before it. Run stops there, so what comes after it
+//     waits. When that provider stays down, name its effects in [Skip] to go on with the
+//     others, and call Run again without the Skip later: what is undone is passed by. Until
+//     then what you skipped still stands, and Result.Skipped names it. Older things are given
+//     back before a newer one then, so do it only where that order does not matter.
 //
 // # Before you undo
 //

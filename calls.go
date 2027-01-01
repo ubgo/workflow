@@ -122,7 +122,8 @@ type RetryOption struct{ p RetryPolicy }
 // flow's calls. A failed try is retried inside the call, under the same
 // CallKey, and the body sees only the last outcome. A loop around the call does not
 // do that: each round is a new request with a new key. Without a policy a call fails
-// at its first failed try.
+// at its first failed try. What the body does after the call waits until its last try is
+// over, which a long Until puts off for days: give work that need not wait a branch of [Go].
 //
 // A try that failed may have done its work: the reply was lost, or the codec could not
 // take the result. So give a policy to an action that sends its key, or whose work may

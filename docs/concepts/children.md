@@ -386,7 +386,7 @@ Do not use Go's own `go` statement or an `errgroup` to make saved calls. Only th
 | a job to start, and no need to wait for it | `Spawn` of one item, with `Detach` | it goes on when the parent has ended, but is [reset through the parent](#a-child-that-takes-too-long) |
 | a job that a person must be able to reset alone | `Start` of a flow inside a `Do` | that run has no parent |
 | two different flows at the same time | a `Spawn` of one item for each, then a wait for each `Done` | `Go` cannot make a `Call`. The parent cannot undo a `Spawn`, so each child undoes its own work |
-| a few short steps, one after another | a loop with `Do` | the simplest: the same id each time, and the item's id in the input |
+| a few short steps, one after another | a loop with `Do` | the simplest: the same id each time, and the item's id in the input. While one is tried again, the next ones wait |
 | a list whose items must go one at a time | a loop with `Do`, or with `Call` when an item waits | the next one starts when the last one ended |
 
 If a loop has hundreds of rounds, the run's own history grows with it. Use `Spawn`, or see `ContinueAsNew` in [Waiting](waiting.md#runs-that-live-for-months).

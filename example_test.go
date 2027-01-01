@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -320,4 +321,73 @@ func ExampleRetry() {
 	// Output:
 	// 1999 <nil>
 	// 3 tries in 3s
+}
+
+// refundDesk pays back. The bank of one part of the trip answers again only later.
+type refundDesk struct {
+	clk   clock.Clock
+	start time.Time
+	later map[string]time.Duration
+
+	mu    sync.Mutex // branches ask side by side
+	after map[string]time.Duration
+}
+
+func (*refundDesk) Name() string { return "refund" }
+func (*refundDesk) Keyed() bool  { return true } // a real one sends its CallKey
+
+func (d *refundDesk) Run(_ context.Context, part string) (string, error) {
+	now := d.clk.Now().Sub(d.start)
+	if now < d.later[part] {
+		return "", errors.New("the bank does not answer")
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.after[part] = now
+	return "back", nil
+}
+
+// Several payments go back, and one bank is down for two days. Each refund has a branch of its
+// own, so nobody else waits for that bank. In a loop, the refunds after it would wait too, for
+// as long as it is tried again.
+func ExampleCompensating() {
+	patient := workflow.Retry(workflow.RetryPolicy{Initial: time.Hour, Max: 6 * time.Hour, Until: 30 * 24 * time.Hour})
+	start := time.Date(2030, 1, 1, 9, 0, 0, 0, time.UTC)
+	clk := clock.NewFake(start)
+	desk := &refundDesk{clk: clk, start: start, later: map[string]time.Duration{"ferry": 48 * time.Hour}, after: map[string]time.Duration{}}
+
+	trip := workflow.Define("trip", func(ctx workflow.Ctx, parts []string) (string, error) {
+		paid := make([]workflow.CallRef, len(parts))
+		for i, part := range parts {
+			if _, err := workflow.Do(ctx, "charge-"+part, Charge{}, Order{ID: part, Cents: 1000}); err != nil {
+				return "", err
+			}
+			paid[i], _ = workflow.LastCall(ctx)
+		}
+		// A storm comes, and all of it has to go back.
+		var refunds []*workflow.Future[string]
+		for i, part := range parts {
+			refunds = append(refunds, workflow.Go(ctx, func(ctx workflow.Ctx) (string, error) {
+				return workflow.Do(workflow.Compensating(ctx, paid[i]), "refund-"+part, desk, part, patient)
+			}))
+		}
+		var failed error
+		for _, r := range refunds {
+			_, err := r.Get(ctx)
+			failed = errors.Join(failed, err)
+		}
+		return "called off", failed
+	})
+
+	parts := []string{"ferry", "cabin", "hotel"}
+	out, err := workflow.RunInline(context.Background(), trip, parts, workflow.Clock(clk))
+	fmt.Println(out, err)
+	for _, part := range parts {
+		fmt.Println(part, "is paid back after", desk.after[part])
+	}
+	// Output:
+	// called off <nil>
+	// ferry is paid back after 49h0m0s
+	// cabin is paid back after 0s
+	// hotel is paid back after 0s
 }

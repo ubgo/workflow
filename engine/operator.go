@@ -325,7 +325,10 @@ func (e *Engine) CancelMatching(ctx context.Context, q backend.RunQuery) (int, e
 // service those runs need is down. Runs can still be started, and passes that run already
 // finish. A run that waits, for a signal or a child, is not taken again either until then:
 // to hold only new work, put the place where it begins into a small flow of its own, and
-// pause that one. Time limits go on meanwhile, those of waits and the Timeout of the whole
+// pause that one. To hold the work of one customer or campaign and not of all, give the flow
+// a LimitBy with a key for each, and call SetLimit with that key and backend.MaxRuns(0): a
+// run that has its place already goes on. It stays so until the next SetLimit for the key,
+// such as one with the number it had. Time limits go on meanwhile, those of waits and the Timeout of the whole
 // run: a run whose Timeout passed is cancelled after the Unpause, before it does anything
 // more, and a cancelled run cannot be reset. It holds for every process and stays after a
 // restart. Pausing twice is no error. It returns ErrMisuse for a target that names both a

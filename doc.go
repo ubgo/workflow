@@ -62,8 +62,9 @@
 //   - Waiting work in an order of your own, such as one that moves up what has waited for
 //     long: rows in a table too, as in that example, where your query picks the next one. The
 //     [Priority] of a run never changes.
-//   - Give back what was done: calls of the body made with [Compensating]. A run that has
-//     stopped gives nothing back by itself: package undo does it from outside.
+//   - Give back what was done: calls of the body made with [Compensating], one after another,
+//     or each in a branch of [Go] when a provider that is down may not hold up the others. A
+//     run that has stopped gives nothing back by itself: package undo does it from outside.
 //   - Go on for years: [Flow.ContinueAsNew]. Change the code of waiting runs: [Version].
 //   - Repair a failed run: Engine.PlanReset, then Engine.Reset. When only the flow's own
 //     code was wrong: Engine.Resume.

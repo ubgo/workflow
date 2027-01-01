@@ -33,7 +33,8 @@
 //
 // A flow started on eng.Tx(tx) is written with the app's own rows: it exists when
 // tx commits, and never when it rolls back. The app begins and commits tx on the
-// store's database:
+// store's database. That may be a *sql.DB of its own, such as a second one on the same
+// SQLite file with _txlock=immediate, but for a database in memory:
 //
 //	tx, err := db.BeginTx(ctx, nil)
 //	// ... the app's own writes on tx ...
@@ -96,7 +97,8 @@
 // # In a test
 //
 // A test on a real file or database moves the time by hand as one on package memory
-// does. The store and the engine get the same fake clock:
+// does: how to go over days and years is in its doc, under "Tests with a clock that jumps".
+// The store and the engine get the same fake clock:
 //
 //	clk := clock.NewFake(start)
 //	store, err := sqlstore.Open(db, sqlite.Dialect{}, sqlstore.WithClock(clk))

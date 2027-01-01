@@ -456,3 +456,34 @@ func TestAFailedSettleTxLeavesNothing(t *testing.T) {
 		}
 	})
 }
+
+// A start in a transaction of another *sql.DB on the same database, as an app has with settings of
+// its own, is there after the commit and never after a rollback.
+func TestStartTxOnAnotherHandle(t *testing.T) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		loc := e.Loc(t)
+		be, other := e.Open(t, loc).Backend(), e.Open(t, loc).DB()
+		for _, commits := range []bool{true, false} {
+			tx, err := other.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			nr := planRun()
+			if _, err := be.StartTx(ctx, tx, nr); err != nil {
+				t.Fatal(err)
+			}
+			end := tx.Rollback
+			if commits {
+				end = tx.Commit
+			}
+			if err := end(); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := be.Get(ctx, workflow.RunRef{ID: nr.ID}); (err == nil) != commits {
+				t.Errorf("committed %v: %v", commits, err)
+			}
+		}
+	})
+}

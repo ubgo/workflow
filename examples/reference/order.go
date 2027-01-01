@@ -98,7 +98,9 @@ func (u *undoStack) after(ctx workflow.Ctx, cause error) error {
 }
 
 // run undoes everything and returns the failure that started it, joined with
-// any undo that failed.
+// any undo that failed. It goes one by one: while one is tried again, for some ten minutes
+// here (owed), those after it wait. Where that is too long, give each a branch of
+// workflow.Go, as giveBack of examples/recovery does.
 func (u *undoStack) run(ctx workflow.Ctx, cause error) error {
 	for i := len(u.steps) - 1; i >= 0; i-- {
 		if err := u.steps[i](workflow.Compensating(ctx, u.calls[i])); err != nil {

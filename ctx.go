@@ -465,12 +465,19 @@ func LastCall(ctx Ctx) (CallRef, bool) {
 //     that one and those after it. When nobody knows what became of the failed one, a
 //     reset makes it again only if its action is Keyed. Until then nothing more is
 //     given back. In a child of a [Spawn] no such reset may be left, see below.
-//   - It goes on with the others and joins the errors, so that one provider that is
-//     down does not keep the rest. When a later one is done, no reset can repair the
-//     run, since it would give that one back twice. Cancel the run and call undo.Run
-//     (package undo): it gives back what is left, and passes over what a linked call
-//     gave back. While nobody knows what became of the failed one, it refuses: ask the
+//   - It goes on with the others and joins the errors. When a later one is done, no reset
+//     can repair the run, since it would give that one back twice. Cancel the run and call
+//     undo.Run (package undo): it gives back what is left, and passes over what a linked
+//     call gave back. While nobody knows what became of the failed one, it refuses: ask the
 //     provider, and name the effect in undo.Skip when it is back.
+//
+// A loop goes on only when a call has failed for good. While a call is tried again the loop
+// waits at it, so one provider that is down keeps the rest for as long as the [Retry] lasts,
+// 30 days with such an Until. To let none wait for another, give each its own branch of [Go],
+// make Compensating from the Ctx of that branch (a [CallRef] from outside it is right there),
+// then Get them all and join the errors: see the example. They go out in any order, so which
+// of them a reset takes for later is chance: when one has failed, take undo.Run. A branch
+// makes no [Call], so for children the loop is all there is.
 //
 // To charge again after a refund, make an ordinary call: a CallRef of a call that was
 // itself made on such a Ctx fails the run with ErrMisuse, since an effect and what undid
