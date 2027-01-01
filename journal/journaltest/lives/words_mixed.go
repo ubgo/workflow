@@ -2,7 +2,6 @@ package lives
 
 import (
 	"math/rand"
-	"slices"
 
 	"github.com/ubgo/workflow/journal"
 )
@@ -59,16 +58,6 @@ func (b *wordBody) oneGivesBack(isBack bool) {
 			}
 		}
 	}
-}
-
-// spawns reports whether the body, or one below it, starts children whose work its result does not name.
-func (b *wordBody) spawns() bool {
-	for ; b != nil; b = b.next {
-		if slices.ContainsFunc(b.steps, func(s wordStep) bool { return s.what == stepSpawn || s.kid.spawns() }) {
-			return true
-		}
-	}
-	return false
 }
 
 // keeps adds to a reset what an operator may ask for besides.

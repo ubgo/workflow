@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -92,13 +93,38 @@ func (m *wordLife) spawnItems(ctx workflow.Ctx, path string, s wordStep) (string
 	}
 	if res.Failed+res.Cancelled > 0 {
 		m.count["a Spawn of which an item failed"]++
-		return "", fmt.Errorf("%d of %d items failed", res.Failed+res.Cancelled, group.Size())
+		return m.paidByItems(ctx, s), fmt.Errorf("%d of %d items failed", res.Failed+res.Cancelled, group.Size())
 	}
 	var ids []string
 	for _, c := range res.Children {
 		ids = append(ids, c.Out)
 	}
 	return strings.Join(ids, " "), nil
+}
+
+// paidByItems names what the items of the Spawn just made did in their last attempt, one that failed
+// too: the body asks the bank, or its caller would give the call back and not that.
+func (m *wordLife) paidByItems(ctx workflow.Ctx, s wordStep) string {
+	v, err := m.read(workflow.Info(ctx).Ref.ID)
+	if err != nil {
+		m.Fatal(err, m.log)
+	}
+	var ids []string
+	for _, l := range v.Children {
+		if pathOf(l.Record) != s.id {
+			continue
+		}
+		item, err := m.read(l.Run)
+		if err != nil {
+			m.Fatal(err, m.log)
+		}
+		for i, c := range m.charges {
+			if c.run == l.Run && c.back == 0 && c.try == item.Attempt {
+				ids = append(ids, strconv.Itoa(i))
+			}
+		}
+	}
+	return strings.Join(ids, " ")
 }
 
 // itemsOf is the list of the Spawn in the attempt that made it: one that a reset kept has the list it had.

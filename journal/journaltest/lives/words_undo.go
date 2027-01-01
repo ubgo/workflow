@@ -41,7 +41,7 @@ func (m *wordLife) runUndo(opts ...undo.Option) (undo.Result, error) {
 	if errors.Is(err, errDied) || dying.isDead() { // without an error it died after the money was back
 		m.st.Forget()
 	}
-	m.lostNo = m.lostNo || errors.Is(err, journal.ErrLeaseLost)
+	m.lostNo = m.lostNo || errors.Is(err, journal.ErrLeaseLost) || errors.Is(err, errDied) // nobody saved what the bank said last
 	m.noteUndone(res)
 	m.endCancelled()
 	if m.tidies.Intn(2) == 0 {
