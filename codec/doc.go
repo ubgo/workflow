@@ -71,8 +71,11 @@
 //
 // To find out whether an old seal key is still needed, page through engine.Engine.Query over
 // all runs. When none has a backend.RunRow.Created before the time at which the last host
-// began to seal with the new key, no payload in the store is under the old one. So it takes
-// as long as the oldest run is kept. A backup is as old as its day.
+// began to seal with the new key, no payload in the store is under the old one. Created is
+// by the clock of a host, so leave an hour or more between them. It takes as long as the
+// oldest run is kept. Copies outside the store are not in that answer: a recorder that keeps
+// payloads (package recorder) has them as they were sealed, in its archive too, for longer
+// than the run is there, and a backup is as old as its day.
 //
 // When a key must be destroyed on a date, do not put the data in a run at all: keep it in
 // a table of your own, where you can seal it again, and give the flow its id.
