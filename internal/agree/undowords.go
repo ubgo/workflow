@@ -28,14 +28,17 @@ func speaksOfUndo(text string) bool { return strings.Contains(text, "undo") }
 
 // holdUndoWords holds every text that names a charge of the run as standing, or as not given back,
 // to what Standings knows: where an undo of it began, the text has to say so, or a person who reads
-// it gives the charge back by hand once more.
+// it gives the charge back by hand once more. The same holds of a refund that nobody knows the end of
+// (doubtwords.go).
 func (q Readers) holdUndoWords(h *history, s *said, read journal.ReadRun) (found []Contradiction) {
 	v := h.views[q.Run]
 	say := func(kind, name, text string) {
 		found = append(found, Contradiction{kind, name + ": " + text})
 	}
 	const inNote = "a note of a reset's plan names a charge without the undo of it that began"
+	h.holdQuestions(v, s, read, say)
 	for _, plan := range plansOf(v, read) {
+		holdNoteDoubt(v, s, plan, say)
 		for _, note := range plan.Notes {
 			if m := olderNote.FindStringSubmatch(note); m != nil {
 				for part := range strings.SplitSeq(m[2], " and ") {
@@ -74,6 +77,7 @@ func (q Readers) holdUndoWords(h *history, s *said, read journal.ReadRun) (found
 	if err != nil || at < 0 {
 		return found
 	}
+	h.holdErrorDoubt(v, &said{all: all}, say)
 	for name := range strings.SplitSeq(v.Err.Msg[at+len(listMark):], ", ") {
 		key, _, _ := strings.Cut(name, " ")
 		attempt := v.Attempt

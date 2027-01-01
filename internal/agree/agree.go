@@ -920,7 +920,8 @@ func (h *history) holdError(v journal.View, s *said, say func(t *thing, kind, ho
 	if at < 0 || h.isQuoted(v) {
 		return false
 	}
-	list := undoWords.ReplaceAllString(v.Err.Msg[at+len(listMark):], "") // holdUndoWords asks for them
+	list := undoWords.ReplaceAllString(v.Err.Msg[at+len(listMark):], "") // holdUndoWords asks for these words, and for the next
+	list = mayBeBackWords.ReplaceAllString(list, "")
 	more := moreLeft.FindStringIndex(list)
 	if more != nil {
 		list = list[:more[0]]

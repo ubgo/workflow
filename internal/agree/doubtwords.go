@@ -1,0 +1,208 @@
+package agree
+
+import (
+	"cmp"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/ubgo/workflow/journal"
+)
+
+// mayBeBackText is what a text says of something when a refund went out for it, and nobody knows
+// whether that worked.
+const mayBeBackText = "may have been given back"
+
+// mayBeBackWords are what the error of a run says of that behind a name.
+var mayBeBackWords = regexp.MustCompile(` \(it ` + mayBeBackText + `[^()]*\)`)
+
+// The kinds of a text that hides such a doubt, or has one of its own.
+const (
+	errorHidesDoubt    = "the error of the run says that something was not given back, and nobody knows whether it was"
+	errorHidesRefund   = "the error of the run says that a call was not given back, and hides the refund of it"
+	errorDoubts        = "the error of the run says that something may have been given back, and Standings says that it was not"
+	noteHidesDoubt     = "a note of a reset's plan says that something stands, and nobody knows whether it was given back"
+	questionHidesDoubt = "the question of a reset says that nothing gave something back, and nobody knows whether it was"
+)
+
+// speaksOfDoubt reports whether a text says that something may be back: by a refund that nobody
+// knows the end of, or by an undo that began.
+func speaksOfDoubt(text string) bool {
+	return speaksOfUndo(text) || strings.Contains(text, mayBeBackText)
+}
+
+// isUnsure reports whether Standings says that it may have been given back.
+func isUnsure(x journal.Standing) bool { return x.Word == journal.UndoneUnknown }
+
+// isDoubted reports whether Standings says of each of the tries that are open that it may have been
+// given back. It is false when there is none.
+func isDoubted(tries []journal.Standing) bool {
+	isOne := false
+	for _, x := range tries {
+		if !isOpen(x) {
+			continue
+		}
+		if !isUnsure(x) {
+			return false
+		}
+		isOne = true
+	}
+	return isOne
+}
+
+// namedInError is one name of the list in the error of a run.
+type namedInError struct {
+	key     string // the call, or the calls that lead to it: "parcel#0/charge#0"
+	attempt int    // 0 when it names none
+	deleted int    // the generation whose history was deleted, 0 for a call
+}
+
+// readNamed reads a name of the list, in which deletedMark stands for the words of a deleted history.
+func readNamed(name string) (n namedInError) {
+	name, _, _ = strings.Cut(name, " (")
+	if of := ofAttempt.FindStringSubmatch(name); of != nil {
+		n.attempt, _ = strconv.Atoi(of[1])
+		name = ofAttempt.ReplaceAllString(name, "")
+	}
+	if of, number, is := strings.Cut(name, deletedMark); is {
+		name = of
+		n.deleted, _ = strconv.Atoi(number)
+	}
+	n.key = strings.TrimSuffix(name, "/")
+	return n
+}
+
+// triesOf are what Standings says of the calls with the name. One of the run itself is known by its
+// attempt: the newest when the name tells none. Of one below it every try counts.
+func (s *said) triesOf(v journal.View, n namedInError) (out []journal.Standing) {
+	const ofBody = "the work of the body"
+	if n.deleted > 0 {
+		return s.deletedAt(generation{PathOf(n.key), n.deleted})
+	}
+	if body, is := strings.CutSuffix(n.key, ofBody); is && strings.Contains(n.key, "/") {
+		return s.bodyAt(PathOf(body))
+	}
+	own := strings.TrimPrefix(n.key, fmt.Sprintf("g%d/", v.Generation))
+	for _, x := range s.all {
+		switch {
+		case x.Pruned:
+		case strings.Contains(own, "/"):
+			if x.Record.Key != "" && PathOf(x.Path+"/"+x.Record.Key) == PathOf(own) {
+				out = append(out, x)
+			}
+		case x.Path != "" || x.Generation != v.Generation || x.Attempt != cmp.Or(n.attempt, v.Attempt):
+		case x.Record.Key == own && own != "", x.Body() && own == ofBody:
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+// holdErrorDoubt holds each name in the error of the failed run to what Standings says: of what may
+// have been given back the error has to say so, or a person who reads it gives it back by hand once
+// more. s is what Standings says of the run as it knew itself when it failed.
+func (h *history) holdErrorDoubt(v journal.View, s *said, say func(kind, name, text string)) {
+	at := strings.LastIndex(v.Err.Msg, listMark)
+	if at < 0 {
+		return
+	}
+	list := v.Err.Msg[at+len(listMark):]
+	if more := moreLeft.FindStringIndex(list); more != nil {
+		list = list[:more[0]]
+	}
+	for name := range strings.SplitSeq(deletedWords.ReplaceAllString(list, deletedMark+"$1"), ", ") {
+		n := readNamed(name)
+		tries := s.triesOf(v, n)
+		switch {
+		case !speaksOfDoubt(name) && isRefunded(v, n):
+			say(errorHidesRefund, name, v.Err.Msg)
+		case isAround(PathOf(n.key), slices.Concat(h.late, h.gaveUp)...): // what came after the end of the call the error does not know
+		case !speaksOfDoubt(name) && isDoubted(tries):
+			say(errorHidesDoubt, name, v.Err.Msg)
+		case mayBeBackWords.MatchString(name) && slices.ContainsFunc(tries, isOpen) && !slices.ContainsFunc(tries, isUnsure):
+			say(errorDoubts, name, v.Err.Msg)
+		}
+	}
+}
+
+// isRefunded reports whether the newest attempt of the run has the call that is named, and a refund
+// of it that worked, or may have, by the saved calls of the run alone.
+func isRefunded(v journal.View, n namedInError) bool {
+	own := strings.TrimPrefix(n.key, fmt.Sprintf("g%d/", v.Generation))
+	if n.deleted > 0 || n.attempt != 0 && n.attempt != v.Attempt {
+		return false
+	}
+	return slices.ContainsFunc(v.Records, func(r journal.Record) bool { return r.Compensates == own && own != "" && !r.NothingLeft && acted(r) })
+}
+
+// holdNoteDoubt holds the notes of a reset's plan that name a call of the run as standing.
+func holdNoteDoubt(v journal.View, s *said, plan journal.ResetPlan, say func(kind, name, text string)) {
+	isHidden := func(key string, attempt int, text string) bool {
+		var tries []journal.Standing
+		for _, x := range s.all {
+			if x.Path == "" && !x.Pruned && x.Generation == v.Generation && x.Record.Key == key && cmp.Or(attempt, x.Attempt) == x.Attempt {
+				tries = append(tries, x)
+			}
+		}
+		return isDoubted(tries) && !speaksOfDoubt(text)
+	}
+	for _, note := range plan.Notes {
+		if m := olderNote.FindStringSubmatch(note); m != nil {
+			for part := range strings.SplitSeq(m[2], " and ") {
+				number, _, _ := strings.Cut(part, " ")
+				if attempt, _ := strconv.Atoi(number); isHidden(strings.TrimPrefix(m[1], "the body"), attempt, part) {
+					say(noteHidesDoubt, m[1], note)
+				}
+			}
+		}
+		if m := besideNote.FindStringSubmatch(note); m != nil {
+			for part := range strings.SplitSeq(m[1], ", ") {
+				if key, _, _ := strings.Cut(part, " "); isHidden(key, 0, part) {
+					say(noteHidesDoubt, key, note)
+				}
+			}
+		}
+	}
+}
+
+// The words of a text that asks about a child, or tells what a new one makes again: the run of the
+// child, the call in it, and the attempt where that is told.
+var (
+	askedOf   = regexp.MustCompile(`child \S+ \((\S+)\) made (\S+#\d+) in attempt (\d+)([^;]*?)(?:, and child|, which stands or may)`)
+	bodyOfRun = regexp.MustCompile(`the body of child \S+ \((\S+)\) ran in attempt (\d+) and saved no call([^;]*?)(?:, and child|, which stands or may)`)
+)
+
+// holdQuestions asks for a reset that makes each child of the run anew, and holds the question that
+// refuses it: it says that nothing is known to have given back what the child did.
+func (h *history) holdQuestions(v journal.View, s *said, read journal.ReadRun, say func(kind, name, text string)) {
+	for _, r := range v.Records {
+		if r.Kind != journal.KindCall && r.Kind != journal.KindSpawn {
+			continue
+		}
+		_, err := journal.PlanReset(v, journal.ResetRequest{From: r.Key, NextKey: []string{r.Key}}, read)
+		if err == nil || errors.As(err, new(*journal.ForwardError)) {
+			continue
+		}
+		hold := func(run, key, attempt, text string) {
+			var tries []journal.Standing
+			for _, x := range s.all {
+				isIt := x.Body() && key == "" || x.Record.Key != "" && journal.CallName(x.Generations, x.Generation, x.Record.Key) == key
+				if isIt && string(x.Run) == run && strconv.Itoa(x.Attempt) == attempt && !x.Pruned {
+					tries = append(tries, x)
+				}
+			}
+			if isDoubted(tries) && !speaksOfDoubt(text) {
+				say(questionHidesDoubt, cmp.Or(key, "the body")+" of run "+run, err.Error())
+			}
+		}
+		for _, m := range askedOf.FindAllStringSubmatch(err.Error(), -1) {
+			hold(m[1], m[2], m[3], m[4])
+		}
+		for _, m := range bodyOfRun.FindAllStringSubmatch(err.Error(), -1) {
+			hold(m[1], "", m[2], m[3])
+		}
+	}
+}
