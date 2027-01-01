@@ -83,6 +83,12 @@ func TestAChangedRunIsNoNo(t *testing.T) {
 	if code := (*ErrorCodes)(nil).Code(err); isSavedPermanent(code) {
 		t.Errorf("an action that returns it is saved with %q", code)
 	}
+	if both := errors.Join(Permanent(errors.New("declined")), err); IsPermanent(both) || isDefinite(both) {
+		t.Errorf("%v: a refusal beside it does not speak for it", both)
+	}
+	if !isDefinite(Permanent(err)) {
+		t.Error("an action that knows that nothing was done may say so around it")
+	}
 }
 
 // What somebody marked, and is no *RunError, is not permanent at the doors RunInline and

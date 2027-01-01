@@ -290,7 +290,7 @@ func isInDoubt(err error, marked bool) bool {
 	case *savedError:
 		return !marked && !isSavedPermanent(e.code)
 	case *RunError:
-		return !marked && !IsPermanent(e.Err)
+		return !marked && (e.Status == StatusChanged || !IsPermanent(e.Err))
 	case permanentError:
 		return isInDoubt(e.err, true)
 	case interface{ Permanent() bool }:
