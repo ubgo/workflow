@@ -158,7 +158,7 @@ func inTest() bool { return flag.Lookup("test.v") != nil }
 //
 // A sleep holds the calling goroutine, unless the run has a Store: then it
 // parks, and a later RunInline with its id continues it. A retry's backoff is
-// always waited for.
+// always waited for, and with it a sleep that is over before it.
 //
 // When ctx ends, the pass stops, and the run still saves where it stands: that write
 // does not end with ctx. So on a store that does not answer RunInline does not return
@@ -426,7 +426,7 @@ func (r *inlineRun) wait(ctx context.Context, d Definition, v journal.View, by d
 		return answered, err
 	}
 	due := v.DueAt
-	backoff := v.Status == StatusQueued || slices.ContainsFunc(v.Waits, func(w journal.Waiting) bool { return w.Until.Equal(due) && isBackoff(w) })
+	backoff := v.Status == StatusQueued || slices.ContainsFunc(v.Waits, isBackoff)
 	if limit := d.definition().timeout; limit > 0 {
 		if end := v.TimeoutFrom.Add(limit); due.IsZero() || end.Before(due) {
 			due = end
@@ -445,7 +445,8 @@ func (r *inlineRun) wait(ctx context.Context, d Definition, v journal.View, by d
 }
 
 // isBackoff reports whether a wait is a call between tries, which is waited for
-// here, and not a sleep, a signal or a child, which may last for days.
+// here, and not a sleep, a signal or a child, which may last for days. Beside a backoff
+// those are waited for too, when they are over first: the pass goes on with both.
 func isBackoff(w journal.Waiting) bool { return w.Kind == journal.KindDo || w.Kind == journal.KindRun }
 
 // answer asks Answers for each signal the run waits for, and keeps the first
