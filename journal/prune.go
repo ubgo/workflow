@@ -1,6 +1,7 @@
 package journal
 
 import (
+	"errors"
 	"slices"
 	"time"
 )
@@ -116,6 +117,9 @@ func (st *RunState) GaveBack() bool {
 type Below struct {
 	Final    func([]RunID) (bool, error) // each is final or gone
 	GaveBack func([]RunID) (bool, error) // one that is there gave something back, or may have (RunState.GaveBack)
+	// Open reads the runs and every run below them as they are now: the answer gives each, nil
+	// for one that is gone. It is asked for a part of them at a time.
+	Open func([]RunID) (func(RunID) (*RunState, error), error)
 }
 
 // PruneOld leaves a line in place of each generation of a live run that ended
@@ -155,7 +159,7 @@ func PruneOld(st *RunState, before time.Time, runs Below) (PrunedPast, error) {
 		}
 		links = append(links, below...)
 		out.Instances = append(out.Instances, end.Instance)
-		if err := st.leaveLines(i, gen, was, runs.GaveBack); err != nil {
+		if err := st.leaveLines(i, gen, was, runs); err != nil {
 			return out, err
 		}
 	}
@@ -181,13 +185,16 @@ func PruneOld(st *RunState, before time.Time, runs Below) (PrunedPast, error) {
 
 // stood says what of one attempt of one generation stood: something, whether something is
 // left of it, and whether a compensation of the run would leave doubt about it, as the run
-// is now and if it ends done.
-type stood struct{ any, left, doubt, doubtIfDone map[[2]int]bool }
+// is now and if it ends done. view is the run as it was read.
+type stood struct {
+	any, left, doubt, doubtIfDone map[[2]int]bool
+	view                          View
+}
 
 // whatStood reads it before anything is pruned.
 func (st *RunState) whatStood() stood {
 	v := st.view()
-	out, stands := stood{map[[2]int]bool{}, map[[2]int]bool{}, map[[2]int]bool{}, map[[2]int]bool{}}, v.Stands()
+	out, stands := stood{map[[2]int]bool{}, map[[2]int]bool{}, map[[2]int]bool{}, map[[2]int]bool{}, v}, v.Stands()
 	for _, s := range stands {
 		out.any[[2]int{s.Generation, s.Attempt}] = true
 	}
@@ -204,9 +211,82 @@ func (st *RunState) whatStood() stood {
 	return out
 }
 
+// openAtOnce is how many children of a generation a prune opens at a time.
+const openAtOnce = 200
+
+// errFound ends a walk at the first thing that stands.
+var errFound = errors.New("journal: something stands")
+
+// askBelow opens the runs that the attempt made started, and those below them: what a child
+// told at its end is old once it was reset or resumed alone, which it may be when this run has
+// gone on. left: something in them stands, or may, and no compensation above gave it back. gave:
+// a child that is a compensation did something, or may have, whatever it told. A run that is
+// gone may have done anything. A child that a later attempt asked again is that one's. What is
+// known to be true is given, and no run is opened for it.
+func (was stood) askBelow(made [2]int, left, gave bool, runs Below) (isLeft, hasGiven bool, err error) {
+	var started []startedRun
+	for c := range was.view.startedRuns() {
+		if made == [2]int{c.in.Generation, c.in.Attempt} {
+			started = append(started, c)
+		}
+	}
+	isKnown := func(c startedRun) bool { return c.compensates && gave || !c.compensates && left }
+	for part := range slices.Chunk(started, openAtOnce) {
+		if part = slices.DeleteFunc(part, isKnown); len(part) == 0 {
+			continue
+		}
+		ids := make([]RunID, 0, len(part))
+		for _, c := range part {
+			ids = append(ids, c.Run)
+		}
+		open, err := runs.Open(ids)
+		if err != nil {
+			return false, false, err
+		}
+		for _, c := range part {
+			found, claim := &left, was.view.claimOnChild(c, "", compensationClaim{})
+			if c.compensates {
+				found, claim = &gave, compensationClaim{}
+			}
+			if isKnown(c) {
+				continue
+			}
+			if *found, err = standsBelow(c.Run, claim, open); err != nil {
+				return false, false, err
+			}
+		}
+	}
+	return left, gave, nil
+}
+
+// standsBelow reports whether something in the run, on which claim is the claim, or in one
+// below it stands or may.
+func standsBelow(id RunID, claim compensationClaim, open func(RunID) (*RunState, error)) (bool, error) {
+	read := func(id RunID) (View, error) {
+		st, err := open(id)
+		if err != nil {
+			return View{}, err
+		}
+		if st == nil {
+			return View{}, ErrNotFound
+		}
+		return st.view(), nil
+	}
+	err := standingWalk{read, func(s Standing) error {
+		if s.Word == UndoneDone || s.Reached { // Reached: a later try of the same speaks for it
+			return nil
+		}
+		return errFound
+	}}.run(id, "", claim, false)
+	if errors.Is(err, errFound) {
+		return true, nil
+	}
+	return false, err
+}
+
 // leaveLines leaves one line for each attempt of the generation that the i-th
 // stretch ended.
-func (st *RunState) leaveLines(i int, gen []int, was stood, below func([]RunID) (bool, error)) (err error) {
+func (st *RunState) leaveLines(i int, gen []int, was stood, below Below) (err error) {
 	took := st.Past[i].hasTakenSignals()
 	v := st.view() // before any line replaces what it says
 	for _, j := range gen {
@@ -219,8 +299,20 @@ func (st *RunState) leaveLines(i int, gen []int, was stood, below func([]RunID) 
 		made, runs := [2]int{p.Generation, p.Attempt}, runsOf(p.Children)
 		gave := len(v.compensations(func(_ Record, s Stretch) bool { return s.Generation == p.Generation && s.Attempt == p.Attempt })) > 0
 		if !gave && len(runs) > 0 {
-			if gave, err = below(runs); err != nil {
+			if gave, err = below.GaveBack(runs); err != nil {
 				return err
+			}
+		}
+		if len(runs) > 0 {
+			left, refunded, err := was.askBelow(made, was.left[made], gave, below)
+			if err != nil {
+				return err
+			}
+			if left && !was.left[made] { // the children did more than they told
+				was.any[made], was.left[made], was.doubt[made] = true, true, true
+			}
+			if refunded && !gave { // and the run does not know of what it gave back
+				gave, was.doubt[made] = true, true
 			}
 		}
 		st.Past[j] = &PastState{Generation: p.Generation, Attempt: p.Attempt, Offerable: p.Offerable, Ended: p.Ended,

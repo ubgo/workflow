@@ -90,6 +90,7 @@ var cases = slices.Concat(
 	savedCases,
 	oldgenCases,
 	oldgenAttemptCases,
+	oldgenWordCases,
 	pruneCases,
 	limitCases,
 	limitWaitCases,

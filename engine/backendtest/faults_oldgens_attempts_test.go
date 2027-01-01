@@ -15,6 +15,11 @@ var oldgenAttemptFaults = []fault{
 			r.Instance = ""
 		}
 	})},
+	{"a line goes by what a child told", []string{"oldgens/a-line-says-what-a-child-did-after-it-told"}, eachStretch(func(_ *journal.View, s *journal.Stretch) {
+		if s.Pruned != nil && s.Pruned.Children > 0 {
+			s.Pruned.Stood, s.Pruned.Doubt, s.Pruned.NothingLeft = false, false, true
+		}
+	})},
 	{"an attempt stays whole for good", []string{"oldgens/every-attempt-whatever-came-between"}, eachStretch(func(_ *journal.View, s *journal.Stretch) {
 		if s.Generation == 2 && s.Attempt == 1 {
 			s.Pruned = nil

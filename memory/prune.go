@@ -147,6 +147,9 @@ func (b *Backend) pruneOld(req backend.PruneRequest) error {
 			GaveBack: func(ids []workflow.RunID) (bool, error) {
 				return b.anyBelow(kids, ids, map[workflow.RunID]bool{}, (*journal.RunState).GaveBack), nil
 			},
+			Open: func([]workflow.RunID) (func(workflow.RunID) (*journal.RunState, error), error) {
+				return func(id workflow.RunID) (*journal.RunState, error) { return b.runs[id], nil }, nil
+			},
 		})
 		if err != nil {
 			return err

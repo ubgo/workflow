@@ -130,7 +130,7 @@ func (x *sqlTx) pruneGenerations(id journal.RunID, before time.Time) (bool, erro
 	if err != nil || st == nil {
 		return false, err
 	}
-	got, err := journal.PruneOld(st, before, journal.Below{Final: x.allFinal, GaveBack: x.gaveBack})
+	got, err := journal.PruneOld(st, before, journal.Below{Final: x.allFinal, GaveBack: x.gaveBack, Open: x.openBelow})
 	if err != nil || len(got.Instances) == 0 {
 		return false, err
 	}
@@ -289,4 +289,58 @@ func (x *sqlTx) gaveBack(ids []journal.RunID) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+// openBelow reads the runs, and every run below them, in one statement each part, so that a
+// generation with very many children is not read run by run. It locks none.
+func (x *sqlTx) openBelow(ids []journal.RunID) (func(journal.RunID) (*journal.RunState, error), error) {
+	blobs, recs := map[journal.RunID][]byte{}, map[journal.RunID]map[int64]*journal.Stored{}
+	for part := range slices.Chunk(ids, lockChunk) {
+		q := x.belowAll(len(part)) + `
+		SELECT b.id, -1, r.state
+		FROM below b
+		JOIN {runs} r ON r.id = b.id
+		UNION ALL
+		SELECT b.id, c.rev, c.data
+		FROM below b
+		JOIN {records} c ON c.run = b.id`
+		if err := x.readBelow(q, stringArgs(part), blobs, recs); err != nil {
+			return nil, err
+		}
+	}
+	return func(id journal.RunID) (*journal.RunState, error) {
+		if blobs[id] == nil {
+			return nil, nil
+		}
+		return join(blobs[id], recs[id])
+	}, nil
+}
+
+// readBelow puts what q finds into blobs, and the records, by run and rev, into recs.
+func (x *sqlTx) readBelow(q string, args []any, blobs map[journal.RunID][]byte, recs map[journal.RunID]map[int64]*journal.Stored) error {
+	rows, err := x.queryRows(q, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var rev int64
+		var data []byte
+		if err := rows.Scan(&id, &rev, &data); err != nil {
+			return err
+		}
+		run := journal.RunID(id)
+		if rev < 0 {
+			blobs[run] = data
+			continue
+		}
+		if recs[run] == nil {
+			recs[run] = map[int64]*journal.Stored{}
+		}
+		if recs[run][rev], err = record(run, rev, data); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
 }
