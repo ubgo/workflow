@@ -254,12 +254,14 @@ func TestGroupsCloseOnceUnderRaces(t *testing.T) {
 					ref := v.(workflow.RunRef)
 					results[i].ref = ref
 					var looked error
+					var last workflow.RunStatus
 					if err := told.wait(ctx, func() bool {
 						info, err := eng.Info(ctx, ref)
-						looked = err
-						return err != nil || info.Status == workflow.StatusFailed
+						looked, last = err, info.Status
+						// Cancelled: its parent got Done and ended before this look, so the resume is refused.
+						return err != nil || last == workflow.StatusFailed || last == workflow.StatusCancelled
 					}); err != nil || looked != nil {
-						t.Errorf("child %d never read as failed: %v, %v", i, err, looked)
+						t.Errorf("child %d never read as failed, but as %q: %v, %v", i, last, err, looked)
 						return
 					}
 					fixed.Store(i, true)
