@@ -655,3 +655,41 @@ func ledger(r *rig) string {
 	}
 	return sqlstore.DefaultTablePrefix + "migrations"
 }
+
+// An action that writes an entry and dies before its call is saved writes it again. The same key finds
+// the first run while that one works. Once it has ended, only a kept key does: without KeepKey the
+// work is done twice.
+func TestAnEntryWrittenAgainNeedsAKeptKey(t *testing.T) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
+		r := newRig(t, e)
+		relay, err := r.ob.NewRelay(r.eng, []outbox.Route{outbox.Target(ship)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for kept, want := range map[bool]int64{true: 1, false: 2} {
+			in := order{Test: t.Name(), ID: fmt.Sprint("kept-", kept)}
+			opts := []outbox.WriteOption{outbox.Key(in.ID)}
+			if kept {
+				opts = append(opts, outbox.KeepKey())
+			}
+			for range 2 { // the action, and the action again
+				id := r.write(t, true, ship, in, opts...)
+				if n, err := relay.Flush(r.ctx); err != nil || n != 1 {
+					t.Fatalf("entry %s: %d relayed, %v", id, n, err)
+				}
+				r.ended(t, in.ID)
+			}
+			if n := ran(t.Name() + "/" + in.ID); n != want {
+				t.Errorf("kept %v: the work was done %d times, want %d", kept, n, want)
+			}
+		}
+	})
+}
+
+// ended waits until no run of ship under the key works.
+func (r *rig) ended(t *testing.T, key string) {
+	t.Helper()
+	if _, err := ship.Attach(r.eng, ship.Key(key)).Result(r.ctx); err != nil {
+		t.Fatal(err)
+	}
+}
