@@ -110,10 +110,10 @@ var unboundedBackend = map[string]string{
 	"engine/schedule.go fireOne":           "a boundedScheduler",
 	"engine/schedule.go putSchedules":      "a boundedScheduler",
 	"engine/schedule.go setSchedulePaused": "a boundedScheduler",
-	"engine/signal.go Deliver":             callers,
+	"engine/signal.go deliver":             callers,
 	"engine/start.go StartTx":              callers,
 	"engine/start.go start":                callers,
-	"engine/start.go startOnce":            callers,
+	"engine/start.go signalHolder":         callers,
 	"engine/versions.go Versions":          callers + "; the worker asks it through call",
 	"engine/versions.go lacked":            callers + "; the worker asks it through call",
 }
