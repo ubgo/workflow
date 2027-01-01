@@ -35,7 +35,14 @@ type itemScript struct {
 // spawnScripts are all orders that spawnScript makes.
 const spawnScripts = 400
 
-var itemsOfSpawn = []string{"x", "y"}
+var itemsOfSpawn = []string{"x", "y", "z"}
+
+// What a Spawn can have in its list, besides two items.
+const (
+	spawnOfNone = "a Spawn of an empty list"
+	spawnOfOne  = "a Spawn of one item"
+	otherList   = "a Spawn whose list is another one in a later attempt"
+)
 
 // spawnScript makes the order one Spawn. Every pair of what its two items come to is met by
 // every way on, and by every pair of a yes and a no after it.
@@ -44,11 +51,11 @@ func (m *wordLife) spawnScript(seed int64) {
 	next := []int{answers, declines}
 	b := m.top
 	b.steps, b.next, b.job, b.end = b.steps[:1], nil, false, "no"
-	b.steps[0].goesOn = false
+	b.steps[0].goesOn, b.steps[0].lists = false, [2]int{2, 2}
 	m.items = itemScript{said: map[string][]int{}, fails: map[string]bool{}}
 	m.isScripted = true
 	n := int(spread(seed, spawnScripts))
-	for _, item := range itemsOfSpawn {
+	for _, item := range itemsOfSpawn[:2] {
 		said := first[n%len(first)]
 		n /= len(first)
 		m.items.fails[item] = said == paidThenFailed
@@ -56,7 +63,7 @@ func (m *wordLife) spawnScript(seed int64) {
 	}
 	m.items.again = n % waysAgain
 	n /= waysAgain
-	for _, item := range itemsOfSpawn {
+	for _, item := range itemsOfSpawn[:2] {
 		m.items.said[item] = append(m.items.said[item], next[n%len(next)])
 		n /= len(next)
 	}
@@ -75,7 +82,7 @@ func (m *wordLife) spawnItems(ctx workflow.Ctx, path string, s wordStep) (string
 		}
 		return id, err
 	})
-	group, err := workflow.Spawn(ctx, s.id, pay, itemsOfSpawn)
+	group, err := workflow.Spawn(ctx, s.id, pay, m.itemsOf(ctx, s))
 	if err != nil {
 		return "", err
 	}
@@ -92,6 +99,31 @@ func (m *wordLife) spawnItems(ctx workflow.Ctx, path string, s wordStep) (string
 		ids = append(ids, c.Out)
 	}
 	return strings.Join(ids, " "), nil
+}
+
+// itemsOf is the list of the Spawn in the attempt that made it: one that a reset kept has the list it had.
+func (m *wordLife) itemsOf(ctx workflow.Ctx, s wordStep) []string {
+	v, err := m.read(workflow.Info(ctx).Ref.ID)
+	if err != nil {
+		m.Fatal(err, m.log)
+	}
+	attempt := v.Attempt
+	for _, r := range v.Records {
+		if r.Kind == journal.KindSpawn && pathOf(r.Key) == s.id {
+			attempt = r.Attempt
+		}
+	}
+	n := s.lists[min(attempt, 2)-1]
+	if attempt > 1 && n != s.lists[0] {
+		m.count[otherList]++
+	}
+	switch n {
+	case 0:
+		m.count[spawnOfNone]++
+	case 1:
+		m.count[spawnOfOne]++
+	}
+	return itemsOfSpawn[:n]
 }
 
 // whereIsItem is where the child of an item runs. Its path has the item as undo names it.

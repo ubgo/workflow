@@ -58,6 +58,7 @@ type wordStep struct {
 	slowOnce   bool      // a child stops too late in the first attempt alone
 	byChild    bool      // one of two charges: a child makes it
 	promise    string    // what only the old release said of a changed action
+	lists      [2]int    // how many items a Spawn has in the first attempt, and in the later ones
 }
 
 // wordBody is the body of a random run.
@@ -85,6 +86,9 @@ func (b *wordBody) String() string {
 			if x.is {
 				say += x.word
 			}
+		}
+		if s.what == stepSpawn {
+			say += fmt.Sprintf(" %d items, later %d", s.lists[0], s.lists[1])
 		}
 		if s.kid != nil {
 			say += " " + s.kid.String()
@@ -162,6 +166,10 @@ func (w *wordWriter) body(depth, generations int) *wordBody {
 			s.backBy, s.backDone, s.backOnce = "", false, false
 		case s.what == stepSpawn: // a refund cannot be linked to it
 			s.back = false
+			s.lists = [2]int{w.r.Intn(4), w.r.Intn(4)}
+			if w.oneIn(2) {
+				s.lists[1] = s.lists[0]
+			}
 		case s.what == stepPriced, s.what == stepScripted:
 			s.backBy, s.backOnce, s.backDone = "", false, false
 		case s.what == stepRefunds:

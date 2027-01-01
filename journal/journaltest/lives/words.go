@@ -112,7 +112,8 @@ var WordGroups = []WordGroup{
 	}},
 	{Name: "a release while a refund is at work", kinds: []string{stepReleased, stepKeyed}},
 	{Name: "children that go on after their call", kinds: []string{stepParked, stepParked, stepKeyed}, parks: true},
-	{Name: "a Spawn whose items pay", kinds: []string{stepSpawn, stepSpawn, stepKeyed}, items: true},
+	{Name: "a Spawn whose items pay", kinds: []string{stepSpawn, stepSpawn, stepKeyed}, items: true,
+		Stories: []string{spawnOfNone, spawnOfOne, otherList}},
 	{Name: "an undo that is cut off or taken over", kinds: []string{stepKeyed, stepKeyed, stepUnkeyed, stepChild}, undos: true},
 	{Name: "a child that is given back after it ran again", kinds: []string{stepKeyed}, above: true, Stories: []string{startedBelow}},
 	{Name: "another action after an undo", kinds: []string{stepDrawn}, undone: true, Stories: []string{undoneFirst}},
@@ -284,8 +285,8 @@ func (g WordGroup) Words(t testing.TB, st WordStore, run workflow.RunID, seed in
 		m.pair(seed)
 	case g.parks && seed < lateScripts:
 		m.lateScript(seed)
-	case g.items && seed < spawnScripts:
-		m.spawnScript(seed)
+	case g.items && seed%4 != 3 && seed-seed/4 < spawnScripts: // each fourth has lists of any length
+		m.spawnScript(seed - seed/4)
 	case g.keyUse:
 		m.useKey(seed)
 	case g.acts:
