@@ -46,6 +46,7 @@ var journalCases = slices.Concat(
 		{"a failed child resumed before its end is taken sends its new end", resumedChildSendsItsNewEnd},
 		{"a child that starts again keeps what it was, not what its own children made it", childStartedAgainKeepsItsOldStatus},
 		{"the time a run stood changed counts once, and only for the Calls open then", timeStoodChangedCountsOnce},
+		{"a time that was over before the run stood changed stays over", timeOverBeforeChangedStaysOver},
 		{"labels, the writer and the progress are kept", labelsAndProgressAreKept},
 		{"the errors of a job's tries are kept, and its dead workers counted", jobErrorsAreKept},
 		{"passes with a write too big for its time are counted until one settles", slowWritesAreCounted},
@@ -329,6 +330,33 @@ func timeStoodChangedCountsOnce(s storeCase) {
 	next.Resume = true
 	s.begin(next)
 	s.equal("the later Call's deadline", s.view("r").Records[0].WakeAt.Equal(wake), true)
+}
+
+// timeOverBeforeChangedStaysOver: a Call ran out of time and asked for the cancel of its
+// child, and the pass died before it saved that. The child's end came after the deadline,
+// and it does so still when the run stood changed and goes on. What had time left gets the
+// time it stood.
+func timeOverBeforeChangedStaysOver(s storeCase) {
+	b := s.start("r", nil)
+	over := s.clock.Now().Add(time.Hour)
+	open := over.Add(2 * time.Hour)
+	waiting := func(key string, kind journal.Kind, wake time.Time) journal.Record {
+		return journal.Record{Key: key, Kind: kind, Action: "f", Status: journal.StatusWaiting, WakeAt: wake, OnChildren: kind == journal.KindWait}
+	}
+	s.put("r", b, waiting("c#0", journal.KindCall, over), waiting("w#0", journal.KindWait, over), waiting("d#0", journal.KindCall, open))
+	s.clock.Advance(2 * time.Hour)
+	s.settle("r", b, journal.Settlement{Status: journal.RunChanged, Err: &journal.SavedError{Msg: "a#0 differs", Code: "changed"}})
+	s.clock.Advance(72 * time.Hour)
+	next := s.request("r", nil)
+	next.Resume = true
+	s.begin(next)
+	for key, want := range map[string]time.Time{"c#0": over, "w#0": over, "d#0": open.Add(72 * time.Hour)} {
+		recs := s.view("r").Records
+		i := slices.IndexFunc(recs, func(r journal.Record) bool { return r.Key == key })
+		if got := recs[i].WakeAt; !got.Equal(want) {
+			s.Errorf("the deadline of %s is %v, want %v", key, got, want)
+		}
+	}
 }
 
 func labelsAndProgressAreKept(s storeCase) {

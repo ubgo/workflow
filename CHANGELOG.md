@@ -135,6 +135,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Fixed
 
+- A `Call` whose `Timeout` was over, and whose process died before it saved that, could fail as "the child was cancelled" in place of `ErrTimeout` when the run was stopped as changed in between. A time that was over before the stop is not moved on any more.
 - The list of a refused reset said `given back` of a charge that `undo` and the error of the run were not sure of: an older attempt had charged, and nobody knew whether the refund was for that. All of them take one word for one effect now, also what a plan says and asks of the children it leaves behind or replaces. When a charge is asked for again under the same key after it was given back, it is `may have been given back`. So is what a child did when that is not sure of an older attempt that started the same child.
 - The error of a run said "not given back" with a few names of what a child had left, and not that there was more. It counts the rest now, "and 2 more": `ChildEnd.UntoldMore` and `GroupEnd.UntoldMore` tell it.
 - An action whose name is empty or is not UTF-8 is refused with `ErrMisuse` before it acts. It acted before, and the next pass stopped the run as changed, since the store gave the name back as another text. The same check holds for `Signal.TypeName`, for the name of a codec, and for an undo action with no name. The hash key id of a codec has to be UTF-8 too, and may be empty.

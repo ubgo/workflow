@@ -77,7 +77,9 @@ func (st *RunState) startFresh(now time.Time) {
 // restartClocks moves the deadline of each open Call, and of each open wait for the
 // children of a Spawn, on by the time the run stood changed: the children could not go on
 // then, or nobody could hear them, so no timeout ran either. A wait for signals from outside
-// alone keeps its deadline, which is often a date: they could be sent all the time.
+// alone keeps its deadline, which is often a date: they could be sent all the time. So does
+// one whose time was over before the run stood changed: a Call may have asked for the cancel
+// of its child by then, and would take that end, now in time, for its answer.
 func (st *RunState) restartClocks(now time.Time) {
 	since := st.ChangedAt
 	st.ChangedAt = time.Time{}
@@ -86,7 +88,7 @@ func (st *RunState) restartClocks(now time.Time) {
 		return
 	}
 	for k, c := range st.Calls {
-		if r := c.Record; (r.Kind == KindCall || r.OnChildren) && !r.Finished() && !r.WakeAt.IsZero() {
+		if r := c.Record; (r.Kind == KindCall || r.OnChildren) && !r.Finished() && r.WakeAt.After(since) {
 			r.WakeAt = r.WakeAt.Add(stood)
 			st.Calls[k] = st.stored(r, c.Input)
 		}
