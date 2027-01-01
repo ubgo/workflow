@@ -21,6 +21,16 @@ const (
 	namedByPerson   = "a person gave that back too, and named it"
 )
 
+// chargeAgain puts a child before the rest of the order that charges, goes on as a second generation
+// and fails there. A prune may delete its first one, and a reset starts the child again from there, so it
+// asks for the same charge under the same key.
+func (m *wordLife) chargeAgain() {
+	second := &wordBody{steps: []wordStep{{id: "second", what: stepKeyed, goesOn: true}}, end: pick(m.r, "no", "later")}
+	first := &wordBody{name: "flow-again", steps: []wordStep{{id: "first", what: stepKeyed, retry: m.r.Intn(2) == 0, goesOn: m.r.Intn(2) == 0}}, end: "done", next: second}
+	m.top.steps = slices.Insert(m.top.steps, 0, wordStep{id: "again", what: stepChild, kid: first, goesOn: m.r.Intn(2) == 0})
+	m.top.end = "no"
+}
+
 // giveBackByHand is the person who reads why undo refuses, and does word for word what it says:
 // where it says so, they look at the bank and give back by hand what still stands of the name. They
 // pass each name to Skip then, and undo goes on with the rest. What the two gave back is held to

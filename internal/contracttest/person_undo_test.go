@@ -146,7 +146,7 @@ func holdPerson(t *testing.T, b *till, goesOn, deep, namesMore bool) {
 			return "", workflow.Permanent(errNoCourier)
 		}
 		return "", pay.ContinueAsNew(ctx, n+1)
-	})
+	}, workflow.Accepts(wait))
 	call := func(ctx workflow.Ctx, _ string) (string, error) { return workflow.Call(ctx, "pay", pay, 1) }
 	parcel := workflow.Define("parcel", call)
 	order := workflow.Define("order", call)

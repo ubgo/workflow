@@ -325,6 +325,8 @@ func (g WordGroup) Words(t testing.TB, st WordStore, run workflow.RunID, seed in
 		m.joinErrors(seed)
 	case g.moves:
 		m.moveUnsent(seed)
+	case g.prunes && seed%2 == 1:
+		m.chargeAgain()
 	}
 	m.top.name = "order"
 	m.say("seed %d: %v", seed, m.top)
