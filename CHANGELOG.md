@@ -7,6 +7,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 ### Added
 
 - A reset does only what was seen. `journal.ResetPlan.Mark` stands for all that a plan showed, and `journal.ResetRequest.Seen` takes it back: when the run or one of its children has changed since, the reset returns `journal.ErrPlanChanged` and changes nothing. A child could charge between the plan and the reset, and was charged for again without a question.
+- `undo`: `PlannedEffect.Stuck` says that `Run` would stop at an effect, since its undo run was cancelled or stopped as changed before it gave it back, and what to do.
 - `undo`: `Preview.Mark` and the option `Seen` do the same for `Run`.
 - `journal`: `OwedCall` has the `Kind`, the `Action` and `Keyed` of the call that has to be made again.
 - `undo`: `Result.GivenBack` and `Preview.GivenBack` name each effect that the flow gave back itself, with the call that did it, both by the names that `Skip` takes. Before, a charge of which a linked refund gave back a part was passed over in silence.

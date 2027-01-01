@@ -21,6 +21,10 @@ type PlannedEffect struct {
 	Action string          `json:"action"` // the name of the action that made it
 	Undo   workflow.RunRef `json:"undo"`   // its undo run, whether or not it exists yet
 	Undone bool            `json:"undone"` // it was undone by an earlier Run, and this one would pass it by
+	// Stuck says why Run stops at this effect, which leaves those after it as they are, and
+	// what to do: its undo run was cancelled, or stopped as changed, before it gave the
+	// effect back. "" when it did not.
+	Stuck string `json:"stuck,omitempty"`
 }
 
 // Plan makes the plan Run makes for the same arguments and undoes nothing. It returns the
@@ -38,7 +42,7 @@ func Plan(ctx context.Context, store journal.InlineStore, target workflow.RunID,
 		if err != nil {
 			return Preview{}, err
 		}
-		out.Effects = append(out.Effects, PlannedEffect{Key: e.Path, Action: e.Action, Undo: e.undoRun(), Undone: run.undone})
+		out.Effects = append(out.Effects, PlannedEffect{Key: e.Path, Action: e.Action, Undo: e.undoRun(), Undone: run.undone, Stuck: run.stuck()})
 	}
 	return out, nil
 }

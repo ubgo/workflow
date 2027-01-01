@@ -169,7 +169,8 @@ const FlowName = "workflow.undo"
 // again. One stops as changed when this package saves
 // other calls than the version that began it: finish it with that version. For a cancelled
 // one, look at the provider, since its call may have been cut off. Give back by hand what still
-// stands and name it in Skip, and Run goes on with the others.
+// stands and name it in Skip, and Run goes on with the others. Plan says it before, in
+// PlannedEffect.Stuck.
 //
 // Never delete an undo run by hand: the undo runs are all that says what was undone. A
 // prune keeps each as long as the run whose effect it undid. When one is gone all the

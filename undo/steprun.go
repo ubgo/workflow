@@ -121,8 +121,9 @@ func (c undoCall) Run(ctx context.Context, _ stepInput) (bool, error) {
 
 // undoRunState is what became of an undo run so far; the zero value: it is not there.
 type undoRunState struct {
-	undone  bool   // the effect was undone: the run is done, or its call is, whatever the run came to after it
-	stopped bool   // no pass runs it any more
+	undone  bool // the effect was undone: the run is done, or its call is, whatever the run came to after it
+	stopped bool // no pass runs it any more
+	status  journal.RunStatus
 	from    string // the call it failed at, to resume it from there; "" when it did not fail at one
 	attempt int    // the attempt that failed
 }
@@ -139,7 +140,7 @@ func readUndoRun(read journal.ReadRun, id workflow.RunID) (undoRunState, error) 
 		return undoRunState{}, err
 	}
 	failed := v.Status == journal.RunFailed
-	out := undoRunState{undone: v.Status == journal.RunDone, stopped: v.Status.Stopped()}
+	out := undoRunState{undone: v.Status == journal.RunDone, stopped: v.Status.Stopped(), status: v.Status}
 	if failed {
 		out.attempt = v.Attempt
 	}
@@ -151,6 +152,19 @@ func readUndoRun(read journal.ReadRun, id workflow.RunID) (undoRunState, error) 
 		}
 	}
 	return out, nil
+}
+
+// stuck says why Run cannot bring the undo run to its end, and the way out, "" when it can.
+func (s undoRunState) stuck() string {
+	const byHand = "ask the provider what became of it, since its call may have been cut off, give back by hand what still stands, and name this effect in Skip"
+	switch {
+	case s.undone:
+	case s.status == journal.RunCancelled:
+		return "its undo run was cancelled before it gave this back, and Run stops here with that error: " + byHand
+	case s.status == journal.RunChanged:
+		return "its undo run stopped as changed before it gave this back, and Run stops here: finish it with the version of package undo that began it, or " + byHand
+	}
+	return ""
 }
 
 // maxRunKey is the longest run id that package workflow takes from an author.
