@@ -21,6 +21,7 @@ func oldgensOldWord(t *testing.T, h Harness) {
 	}
 	again := func(r journal.Record) journal.Record { r.Attempt = 2; return r }
 	charge, refund := again(do("charge#0", "", journal.StatusDone)), again(do("refund#0", "charge#0", journal.StatusDone))
+	look := journal.Record{Key: "look#0", ID: "look", Kind: journal.KindRun, ReadOnly: true, Attempt: 2, Status: journal.StatusDone}
 	f := newFixture(t, h)
 	f.pruner()
 	for _, tc := range []struct {
@@ -30,7 +31,8 @@ func oldgensOldWord(t *testing.T, h Harness) {
 		isBelow bool // a run below the child did it
 		want    journal.PrunedStretch
 	}{
-		{"it only read", "", nil, false, journal.PrunedStretch{Children: 1, NothingLeft: true}},
+		{"it only read", "", []journal.Record{look}, false, journal.PrunedStretch{Children: 1, NothingLeft: true}},
+		{"its body did it all, and saved no call", "", nil, false, journal.PrunedStretch{Stood: true, Children: 1, Doubt: true}},
 		{"it charged", "", []journal.Record{charge}, false, journal.PrunedStretch{Stood: true, Children: 1, Doubt: true}},
 		{"it charged, and gave it back", "", []journal.Record{charge, refund}, false,
 			journal.PrunedStretch{Children: 1, NothingLeft: true, GaveBack: true}},
