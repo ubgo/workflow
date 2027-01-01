@@ -56,10 +56,10 @@ type GroupEnd struct {
 	Children  []ChildEnd `json:"Children"`  // one for each item, by Index
 	// NothingLeft: each of them left nothing (ChildEnd.NothingLeft, NoEffect or Definite).
 	NothingLeft bool `json:"NothingLeft,omitempty"`
-	// Untold names a few of all the things that are Untold in their ends, and UntoldMore
-	// is how many more there are.
-	Untold     []string `json:"Untold,omitempty"`
-	UntoldMore int      `json:"UntoldMore,omitempty"`
+	// Untold names a few of all the things that are Untold in their ends.
+	Untold []string `json:"Untold,omitempty"`
+	// UntoldMore is how many such things there are, at least, beside those that Untold names.
+	UntoldMore int `json:"UntoldMore,omitempty"`
 }
 
 // GroupOf counts ends into a group's Done payload; counts leaves the
