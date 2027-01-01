@@ -60,6 +60,7 @@ type WordGroup struct {
 	kidLinks  bool // the refund of links is a child
 	links     bool // the seed names a refund that is sent without its link, and later with it
 	joins     bool // the seed names how the errors of two calls are joined
+	moves     bool // the seed names a payment that the second attempt never sends, at another place than before
 }
 
 // WordGroups are all of them.
@@ -85,6 +86,7 @@ var WordGroups = []WordGroup{
 	{Name: "children that are called too late", kinds: []string{stepLateCall}, lateBy: true, Stories: []string{
 		"a child was called too late", "a new key for a call that came too late",
 	}},
+	{Name: "payments in another order, one of them never sent", kinds: []string{stepKeyed}, moves: true, Stories: movedStories},
 	{Name: "three tries of one call", kinds: []string{stepTries}, tries: true, Stories: []string{"a third try"}},
 	{Name: "a plain job that is tried again", kinds: []string{stepKeyed}, jobs3: true, Stories: []string{"a try of a job"}},
 	{Name: "children that are cancelled after they paid", kinds: []string{stepCancelled, stepCancelled, stepKeyed}, Stories: []string{
@@ -198,6 +200,7 @@ type wordLife struct {
 	backIn      map[string]int                                   // the attempt that first gave the path back
 	keyUse      *keyUse                                          // which tries read their key, nil in other groups
 	lateCall    *lateCall                                        // which attempts call too late, nil in other groups
+	moved       *moved                                           // the payment that is never sent, nil in other groups
 	operated    *operated                                        // what an operator does, nil in other groups
 	named       int                                              // with isScripted: how many attempts that is, when it is more than two
 	prices      *prices                                          // of a group whose calls have a price
@@ -319,6 +322,8 @@ func (g WordGroup) Words(t testing.TB, st WordStore, run workflow.RunID, seed in
 		m.undoAndAsk(seed)
 	case g.joins:
 		m.joinErrors(seed)
+	case g.moves:
+		m.moveUnsent(seed)
 	}
 	m.top.name = "order"
 	m.say("seed %d: %v", seed, m.top)
@@ -539,7 +544,7 @@ func (m *wordLife) actions() (out []undo.Action) {
 	names := []string{
 		stepKeyed, stepUnkeyed, stepLate, stepChanged, stepReleased, stepParked, stepSpawn, stepKeyUse, stepTries, stepCancelled,
 		stepReplaced, stepReplaced + newAction, stepRenamed, stepRenamed + newAction, stepDrawn, stepDrawn + newAction, stepDrawn + movedAction,
-		stepPriced, stepScripted, stepLaid, stepInFlight, stepOption, stepJoined,
+		stepPriced, stepScripted, stepLaid, stepInFlight, stepOption, stepJoined, stepMoved,
 	}
 	for _, name := range names {
 		a, ok := undo.Undoable[string, string](bankUndo{name, m.wordBank})
@@ -632,6 +637,7 @@ func (m *wordLife) holdAnswers() {
 	}
 	m.holdUnread(stand)
 	m.holdLinked(all, names)
+	m.moved.holdClear(all)
 	m.holdReaders()
 }
 
@@ -747,6 +753,7 @@ func (m *wordLife) reset() {
 			m.leftBehind[l.Run] = m.leftBehind[l.Run] || slices.Contains(req.NextKey, l.Record)
 		}
 	}
+	m.moved.replaces(req)
 	m.codecs.changeKeys()
 	before, n := m.current(""), len(m.charges)
 	if req.KeepDone || req.DropSignals {
@@ -768,7 +775,7 @@ func (m *wordLife) reset() {
 		for _, was := range before {
 			call := c.path[strings.LastIndex(c.path, "/")+1:]
 			switch {
-			case was.path != c.path && c.what != stepLaid: // the desk of that one names the request, wherever a release moved it
+			case was.path != c.path && c.what != stepLaid && c.what != stepMoved: // the desk of those names the request, wherever it was moved
 			case was.desk != c.desk || was.gen != c.gen || was.back > 0 || was.replaced:
 			case was.key != "" && c.key != "":
 				m.lie("a "+c.what+" is charged twice after a reset", "%s: first under %s, then under %s", c.path, was.key, c.key)
@@ -786,6 +793,8 @@ func (m *wordLife) namedReset(v journal.View) (journal.ResetRequest, bool) {
 	switch {
 	case m.linkLater != nil:
 		return m.linkLater.request(v)
+	case m.moved != nil:
+		return m.moved.request(v)
 	case m.childPrice != nil:
 		return m.childPrice.request(v)
 	case m.options != nil:
@@ -805,6 +814,8 @@ func (m *wordLife) holdNamedReset(v journal.View, req journal.ResetRequest, plan
 		after = m.holdOptions(v, req, plan, err)
 	case m.again != nil && v.Generation == 1 && req.From == m.top.steps[0].id+"-back#0" && m.again.isNow():
 		after = m.again.hold(m, req, err)
+	case m.moved != nil && m.moved.isAsked && v.Attempt == 2 && len(req.NextKey) == 1:
+		after = m.moved.hold(req, err)
 	}
 	if after == nil {
 		return func() {}

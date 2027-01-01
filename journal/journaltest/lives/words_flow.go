@@ -390,6 +390,8 @@ func (m *wordLife) step(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 		return m.laidCalls(ctx, at, s)
 	case stepJoined:
 		return m.joinedCalls(ctx, at, s)
+	case stepMoved:
+		return m.moved.payItems(ctx, at, s)
 	case stepInFlight:
 		if ids, err = m.chargeNow(ctx, at, s, opts); ids == "" { // a look has nothing to give back
 			s.back = false

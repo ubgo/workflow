@@ -325,6 +325,9 @@ func (c *codecs) isOfOlder(err error) bool {
 
 // coded is the store with the codec of the life, if it has one.
 func (m *wordLife) coded(st journal.InlineStore) journal.InlineStore {
+	if m.moved != nil {
+		return journal.WithCodec(st, m.moved)
+	}
 	if m.codecs == nil {
 		return st
 	}
