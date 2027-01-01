@@ -635,7 +635,8 @@ func TestWithRefusesWhatIsChecksOwn(t *testing.T) {
 	}
 	clk := clock.NewFake(time.Date(2027, 1, 4, 9, 0, 0, 0, time.UTC))
 	fl := flow(func(ctx workflow.Ctx, in string) (string, error) { return send(ctx, "a", in) })
-	if _, err := workflowtest.Check(t, fl, "x", workflowtest.With(nil, workflow.Clock(clk), workflow.Grace(time.Second), workflow.Hook(workflow.Hooks{}))); err != nil {
+	with := workflowtest.With(nil, workflow.Clock(clk), workflow.Grace(time.Second), workflow.Hook(workflow.Hooks{}))
+	if _, err := workflowtest.Check(t, fl, "x", with); err != nil {
 		t.Error("the other options:", err)
 	}
 }
