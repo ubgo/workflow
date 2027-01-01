@@ -4,14 +4,18 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/undo"
 )
 
 // runUndo undoes the order. In a group of undos its process may die half way, or it may be so
-// slow that another process takes the undo over while the bank has its request. No order is started
-// again meanwhile: docs/libraries/undo.md says never to, since the run knows nothing of an undo.
+// slow that another process takes the undo over while the bank has its request, or that somebody
+// starts the order again meanwhile.
 func (m *wordLife) runUndo(opts ...undo.Option) (undo.Result, error) {
+	m.isUndone = false
+	of := m.attempts()
+	defer m.marks(of)
 	if m.codecs.failsInUndo(); !m.undos {
 		res, err := undo.Run(bg, m.coded(m.st), m.id, m.actions(), opts...)
 		m.noteUndone(res)
@@ -26,6 +30,11 @@ func (m *wordLife) runUndo(opts ...undo.Option) (undo.Result, error) {
 		}
 		if m.deaths.Intn(2) == 0 {
 			m.beside = func() {
+				if m.isBetween && m.tidies.Intn(2) == 0 { // nobody tells an operator that an undo is at work
+					m.marks(of)
+					m.startAgainBeside()
+					return
+				}
 				m.st.Forget() // the lease of the slow one is over
 				res, err := undo.Run(bg, m.coded(m.st), m.id, m.actions(), opts...)
 				m.count["an undo was taken over by another"]++
@@ -48,6 +57,46 @@ func (m *wordLife) runUndo(opts ...undo.Option) (undo.Result, error) {
 		m.cancelUndone()
 	}
 	return res, err
+}
+
+const againBeside = "an order was started again while an undo was at work"
+
+// startAgainBeside is an operator who knows nothing of the undo that is at work.
+func (m *wordLife) startAgainBeside() {
+	m.count[againBeside]++
+	m.say("the order is started again while an undo is at work")
+	if m.tidies.Intn(2) == 0 {
+		m.resume()
+	} else {
+		m.reset()
+	}
+	m.say("the undo goes on")
+}
+
+// marks notes that an undo asked the bank for a refund of this attempt: from then on nobody may
+// build on what the attempt did.
+func (m *wordLife) marks(attempt int) {
+	if m.isUndone {
+		m.undoneIn = attempt
+	}
+}
+
+func (m *wordLife) isUndoneNow() bool { return m.undoneIn > 0 && m.undoneIn == m.attempts() }
+
+// holdRefused asks the store for what it has to refuse: nothing moves by it.
+func (m *wordLife) holdRefused(what string, opts ...workflow.InlineOption) {
+	attempt, n := m.attempts(), len(m.charges)
+	err := m.play(opts...)
+	m.count[what+" was refused after an undo"]++
+	var forward *journal.ForwardError
+	switch {
+	case m.attempts() != attempt || len(m.charges) != n:
+		m.lie(what+" goes on over what an undo gave back", "attempt %d, %d charges more: %v", m.attempts(), len(m.charges)-n, err)
+	case len(opts) == 0 && !errors.As(err, &forward):
+		m.lie(what+" after an undo is not refused as one that goes back", "%v", err)
+	case err == nil:
+		m.lie(what+" after an undo is not refused", "attempt %d", attempt)
+	}
 }
 
 // finishUndo undoes the order for good: who died is started again. A process may have died

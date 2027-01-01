@@ -86,6 +86,7 @@ type wordBank struct {
 	refunded string               // the path of the last refund that it told of
 	paid     []*charge            // and what that one gave back
 	asked    map[string]*charge   // by attempt and path: what the last request there came to, nil for no charge
+	isUndone bool                 // the undo of now asked for a refund
 	unsealed string               // what it told of last, until the next payload is sealed
 	pruned   bool                 // the store was asked to forget what it may
 	open     map[string]bool      // the keys whose last request got no answer, and no other one a yes
@@ -353,6 +354,7 @@ func (u bankUndo) Undo(ctx context.Context, _, id string) error {
 		return errors.New("there is no charge to give back: the call only looked")
 	}
 	c := u.bank.charge(id)
+	u.bank.isUndone = true
 	if other := u.bank.beside; other != nil {
 		u.bank.beside = nil
 		other()

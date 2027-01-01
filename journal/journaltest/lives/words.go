@@ -152,7 +152,7 @@ const allClear = "all is clear and nothing stands"
 func (g WordGroup) Needs(deaths bool) []string {
 	all := slices.Concat(WordStories, g.Stories)
 	if deaths && g.undos {
-		all = append(all, undoCancelled)
+		all = append(all, undoCancelled, againBeside)
 	}
 	if deaths && g.flies || g.links || g.above || g.undone {
 		all = slices.DeleteFunc(all, func(story string) bool { return story == allClear })
@@ -238,6 +238,8 @@ type wordLife struct {
 	isBlurred   bool                                             // money went back in a way that the library cannot know
 	tookNewKey  bool                                             // an operator gave a call a new key
 	codecs      *codecs                                          // the codec of the store, nil in other groups
+	isBetween   bool                                             // the undo of now is not the last thing that happens
+	undoneIn    int                                              // the attempt of the order that an undo gave something back of, 0 for none
 	refunding   string                                           // the path that the flow gives back now
 	linkLater   *linkLater                                       // the refund whose link comes later, nil in other groups
 	joined      *joined                                          // how errors are joined, nil in other groups
@@ -805,6 +807,15 @@ func (m *wordLife) reset() {
 		m.holdNewKey(v, req.From, err)
 	}
 	holdAfter := m.holdNamedReset(v, req, plan, err)
+	if m.isUndoneNow() && (err != nil || len(req.NextKey) == 0) {
+		if err == nil {
+			m.lie("the plan takes a reset over what an undo gave back", "from %s", req.From)
+		}
+		if !req.KeepDone && !req.DropSignals {
+			m.holdRefused("a reset", workflow.ResetFrom(req.From), workflow.NextKey(req.NextKey...))
+		}
+		return
+	}
 	if err != nil {
 		return
 	}
@@ -918,7 +929,9 @@ func (m *wordLife) prune() {
 
 // undoInBetween undoes the order, which may be reset afterwards.
 func (m *wordLife) undoInBetween() {
+	m.isBetween = true
 	res, err := m.runUndo()
+	m.isBetween = false
 	m.say("undo: %v, passed %v, %v", res.Undone, res.Passed, err)
 	if err != nil {
 		m.cancelUndone()

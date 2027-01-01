@@ -86,6 +86,10 @@ func (m *wordLife) operates() bool {
 
 // resume lets the order go on over all that it saved: what it did is not done again.
 func (m *wordLife) resume() {
+	if m.isUndoneNow() {
+		m.holdRefused("a resume")
+		return
+	}
 	before := len(m.charges)
 	attempt, moved := m.view().Attempt, m.top.version == 2 && !m.hasCall(moreStep)
 	m.changed = "a resume"
