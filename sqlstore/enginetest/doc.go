@@ -24,13 +24,13 @@
 //	                                      endedkids keptstart
 //	Resets and giving back                forwardrace refundrace forwardfault seenrace undomark
 //	Prune                                 prune prunekeys prunerace prunesteps pruned_child oldgens
-//	Pauses                                pause pausemark unpause liveparent
+//	Pauses                                pause pausemark unpause liveparent cancelpages
 //	Schedules and versions                schedulerelease versions checksends
 //	Order of locks                        childlock lockdepth lockorder onewalk apptxlocks samekey
 //	                                      busytop
 //	The app's transactions, and notices   apptx notify resultnotice commitbusy
 //	Damaged rows                          anynumber damagedcount damagedparent damagedrows damagedstart
-//	                                      textnumbers
+//	                                      textnumbers schedmend
 //	Long texts and big writes             bigwrite longtexts toobig
 //	What a statement reads, and its plan  plans planscale serialplans query statuslist endedthings
 //	                                      measure
