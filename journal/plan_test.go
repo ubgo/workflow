@@ -92,11 +92,12 @@ func TestGroupAndDeclines(t *testing.T) {
 func TestNextKeyOfAHalfStartedSpawn(t *testing.T) {
 	spawn, other := rec(1, "s#0", StatusRunning), rec(2, "s#1", StatusDone)
 	spawn.Kind, other.Kind = KindSpawn, KindSpawn
+	child := func(call, name string) ChildLink { return ChildLink{Run: RunID("r-" + name), Record: call, Identity: name} }
 	v := view(spawn, other)
-	v.Children = []ChildLink{{Record: "s#0", Identity: "one"}, {Record: "s#1", Identity: "moved"}}
+	v.Children = []ChildLink{child("s#0", "one"), child("s#1", "moved")}
 	v.Past = []Stretch{
-		{Instance: v.Instance, Children: []ChildLink{{Record: "s#0", Identity: "one"}, {Record: "s#0", Identity: "two"}, {Record: "s#0", Identity: "moved"}, {Record: "x#0", Identity: "x"}}},
-		{Instance: "i_other", Children: []ChildLink{{Record: "s#0", Identity: "older"}}},
+		{Instance: v.Instance, Children: []ChildLink{child("s#0", "one"), child("s#0", "two"), child("s#0", "moved"), child("x#0", "x")}},
+		{Instance: "i_other", Children: []ChildLink{child("s#0", "older")}},
 	}
 	raises := func() string {
 		p, err := PlanReset(v, ResetRequest{From: "s#0", NextKey: []string{"s#0"}}, gone)
