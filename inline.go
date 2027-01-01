@@ -22,6 +22,17 @@ type inlineFunc func(*inlineRun)
 
 func (f inlineFunc) inlineOpt(r *inlineRun) { f(r) }
 
+// notInCheck is an option that workflowtest.Check cannot run a flow with.
+type notInCheck struct {
+	inlineFunc
+	why string
+}
+
+// NotInCheck says what the option is and what to do. Check asks for it by this method.
+func (o notInCheck) NotInCheck() string { return o.why }
+
+const checksRun = "the run and its store are Check's own: use RunInline"
+
 // Store keeps the run's journal in s, a filestore for example, so a later
 // RunInline with the same RunIDOf continues it. Without it the journal is in
 // memory and gone when RunInline returns.
@@ -29,20 +40,22 @@ func (f inlineFunc) inlineOpt(r *inlineRun) { f(r) }
 // Payloads go through the store's codec: JSON, or the one journal.WithCodec
 // gave it. A nil store is ErrMisuse: the run would be gone, and look kept.
 func Store(s journal.InlineStore) InlineOption {
-	return inlineFunc(func(r *inlineRun) {
+	return notInCheck{func(r *inlineRun) {
 		if s == nil {
 			r.bad = fmt.Errorf("%w: Store with no store: leave it out to keep the run in memory", ErrMisuse)
 			return
 		}
 		r.store, r.durable, r.codec = s, true, codecOr(journal.CodecOf(s))
-	})
+	}, "Store: " + checksRun}
 }
 
 // DryRun rehearses the flow: Do runs the action's own DryRun, or the action
 // itself when it only reads, and anything else fails with ErrNoDryRun. A
 // rehearsal is always a run of its own, never resumed and never found by a
 // real run; with RunIDOf, the name is only its label.
-func DryRun() InlineOption { return inlineFunc(func(r *inlineRun) { r.dry = true }) }
+func DryRun() InlineOption {
+	return notInCheck{func(r *inlineRun) { r.dry = true }, "DryRun: " + checksRun}
+}
 
 // Answers is asked what a parked run waits for: a prompt in a terminal, a
 // fixed answer in a test. It returns the signal's payload as JSON, or
@@ -83,7 +96,9 @@ func Hook(h Hooks) InlineOption {
 }
 
 // WithErrors gives the run the host's error codes. nil is no table.
-func WithErrors(t *ErrorCodes) InlineOption { return inlineFunc(func(r *inlineRun) { r.codes = t }) }
+func WithErrors(t *ErrorCodes) InlineOption {
+	return notInCheck{func(r *inlineRun) { r.codes = t }, "WithErrors: give the table with workflowtest.Errors, which the replays read too"}
+}
 
 // Grace is how long a stopped pass waits for code that is in no call: the body of a plain
 // job, or a branch of [Go] that computes or is blocked. A call is waited for until it
@@ -101,7 +116,9 @@ func Grace(d time.Duration) InlineOption { return inlineFunc(func(r *inlineRun) 
 // "invoice-7", and a [Store] that is still there at the next try. With one of them missing
 // each try is a new run whose calls send new keys, and what the first try charged is
 // charged again. A [Call] of the flow needs neither.
-func RunIDOf(id RunID) InlineOption { return inlineFunc(func(r *inlineRun) { r.id = id }) }
+func RunIDOf(id RunID) InlineOption {
+	return notInCheck{func(r *inlineRun) { r.id = id }, "RunIDOf: " + checksRun}
+}
 
 // ResetFrom starts the next attempt of the run RunIDOf names from one of its
 // calls ("charge#0"), from "~start", or from "~body" for a plain job: what
@@ -113,7 +130,9 @@ func RunIDOf(id RunID) InlineOption { return inlineFunc(func(r *inlineRun) { r.i
 // Once something of the run was given back, or may have been (a charge and its
 // refund), a reset that would go back over it changes nothing and returns ErrMisuse, a
 // *journal.ForwardError whose Ways say how to go on.
-func ResetFrom(key string) InlineOption { return inlineFunc(func(r *inlineRun) { r.reset = key }) }
+func ResetFrom(key string) InlineOption {
+	return notInCheck{func(r *inlineRun) { r.reset = key }, "ResetFrom: " + checksRun}
+}
 
 // NextKey gives the named calls of a ResetFrom a new key, so what they did is
 // done again: once a provider shows that a charge was given back, or to accept
@@ -124,7 +143,7 @@ func ResetFrom(key string) InlineOption { return inlineFunc(func(r *inlineRun) {
 // A no to the new request says nothing of what the replaced key did: the flow may hear
 // IsPermanent while the older charge stands.
 func NextKey(calls ...string) InlineOption {
-	return inlineFunc(func(r *inlineRun) { r.nextKey = append(r.nextKey, calls...) })
+	return notInCheck{func(r *inlineRun) { r.nextKey = append(r.nextKey, calls...) }, "NextKey: " + checksRun}
 }
 
 // inlineRun is RunInline's host: one process, children one after another.

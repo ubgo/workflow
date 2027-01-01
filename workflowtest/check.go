@@ -87,9 +87,21 @@ func SaveHistory(dir string) CheckOption {
 
 // With passes options on to workflow.RunInline: a Hook, an Observer. When your
 // actions read the time, give both one clock, a clock.Fake, with
-// With(workflow.Clock(c)): Check moves it over every sleep.
+// With(workflow.Clock(c)): Check moves it over every sleep. A workflow.Answers given here
+// is asked in place of the values of [Answers].
+//
+// The run and its store are Check's own, so it refuses Store, RunIDOf, DryRun, ResetFrom and
+// NextKey. It refuses WithErrors too: give the error codes with [Errors].
 func With(opts ...workflow.InlineOption) CheckOption {
-	return checkFunc(func(s *checkSettings) { s.inline = append(s.inline, opts...) })
+	return checkFunc(func(s *checkSettings) {
+		for _, o := range opts {
+			if no, ok := o.(interface{ NotInCheck() string }); ok {
+				s.bad = fmt.Errorf("%w: With of %s", workflow.ErrMisuse, no.NotInCheck())
+				return
+			}
+			s.inline = append(s.inline, o)
+		}
+	})
 }
 
 // replays is how often Check runs the body again over its own history.

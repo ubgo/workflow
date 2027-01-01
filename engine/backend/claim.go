@@ -59,19 +59,16 @@ type ServedVersion struct {
 }
 
 // Body says which of the served versions runs a run pinned to version pin: that
-// version itself, else the lowest one that upgrades from it. It is false when
-// none does.
+// version itself, else the lowest one that upgrades from it (journal.BodyFor). It is
+// false when none does.
 func (f ServedFlow) Body(pin int) (int, bool) {
-	best, ok := 0, false
-	for _, v := range f.Versions {
-		if v.Version == pin {
-			return pin, true
+	return journal.BodyFor(pin, func(yield func(int, int) bool) {
+		for _, v := range f.Versions {
+			if !yield(v.Version, v.UpgradeFrom) {
+				return
+			}
 		}
-		if journal.Takes(pin, v.Version, v.UpgradeFrom) && (!ok || v.Version < best) {
-			best, ok = v.Version, true
-		}
-	}
-	return best, ok
+	})
 }
 
 // Claimed is a run that a worker holds now.

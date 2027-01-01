@@ -13,6 +13,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/cron"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/filestore"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/workflowtest"
@@ -574,5 +575,67 @@ func TestWithAndWriteHistory(t *testing.T) {
 	edited := flow(func(ctx workflow.Ctx, in string) (string, error) { return send(ctx, "b", in) })
 	if workflowtest.ReplayDir(rec, dir, []workflow.Definition{edited}); len(rec.errs) != 1 {
 		t.Fatalf("a body with another call: %q", rec.errs)
+	}
+}
+
+// Two newer bodies take the runs of version 1. A worker runs them on the lowest one
+// (backend.ServedFlow.Body), so the gate replays them on that one, in whatever order the
+// bodies are given.
+func TestReplayTakesTheBodyAWorkerTakes(t *testing.T) {
+	act := func(id string, opts ...workflow.DefineOption) workflow.Flow[string, string] {
+		return flow(func(ctx workflow.Ctx, in string) (string, error) {
+			if _, err := send(ctx, id, in); err != nil {
+				return "", err
+			}
+			return workflow.Wait(ctx, "w", yes)
+		}, opts...)
+	}
+	h := history(t, act("old"))
+	version := func(id string, v int) workflow.Definition {
+		return act(id, workflow.Version(v), workflow.UpgradeFrom(1))
+	}
+	for name, tc := range map[string]struct {
+		defs []workflow.Definition
+		says string // "" when the gate passes
+	}{
+		"2 does not fit, 3 does":             {[]workflow.Definition{version("new", 2), version("old", 3)}, "old#0"},
+		"3 does, 2 does not fit":             {[]workflow.Definition{version("old", 3), version("new", 2)}, "old#0"},
+		"2 fits, 3 does not":                 {[]workflow.Definition{version("old", 2), version("new", 3)}, ""},
+		"3 does not fit, 2 does":             {[]workflow.Definition{version("new", 3), version("old", 2)}, ""},
+		"its own version, after a lower":     {[]workflow.Definition{version("new", 2), act("old")}, ""},
+		"two bodies of one version":          {[]workflow.Definition{act("old"), act("old")}, "version 1 is given twice"},
+		"two bodies of a version it has not": {[]workflow.Definition{act("old"), version("old", 2), version("new", 2)}, "version 2 is given twice"},
+	} {
+		served := backend.ServedFlow{}
+		for _, d := range tc.defs {
+			served.Versions = append(served.Versions, backend.ServedVersion{Version: d.Version(), UpgradeFrom: d.UpgradeFrom()})
+		}
+		ds := workflowtest.Replay(t.Context(), tc.defs, []workflowtest.History{h})
+		if (len(ds) == 0) != (tc.says == "") || len(ds) > 0 && !strings.Contains(ds[0].Reason, tc.says) {
+			body, _ := served.Body(h.Pin)
+			t.Errorf("%s: the gate says %v, want %q; a worker takes body %d", name, ds, tc.says, body)
+		}
+	}
+}
+
+// With refuses what Check cannot run a flow with, and says what to use.
+func TestWithRefusesWhatIsChecksOwn(t *testing.T) {
+	codes := workflow.NewErrorCodes().MustRegister("app/gone", errors.New("gone"))
+	for name, o := range map[string]workflow.InlineOption{
+		"WithErrors": workflow.WithErrors(codes), "Store": workflow.Store(journal.NewMemoryJournal()), "RunIDOf": workflow.RunIDOf("x"),
+		"DryRun": workflow.DryRun(), "ResetFrom": workflow.ResetFrom("a#0"), "NextKey": workflow.NextKey("a#0"),
+	} {
+		ran := false
+		fl := flow(func(_ workflow.Ctx, in string) (string, error) { ran = true; return in, nil })
+		rec := &tb{}
+		_, err := workflowtest.Check(rec, fl, "x", workflowtest.With(nil, o))
+		if !errors.Is(err, workflow.ErrMisuse) || !strings.Contains(err.Error(), name) || len(rec.errs) != 1 || ran {
+			t.Errorf("%s: %v, faults %q, the flow ran: %v", name, err, rec.errs, ran)
+		}
+	}
+	clk := clock.NewFake(time.Date(2027, 1, 4, 9, 0, 0, 0, time.UTC))
+	fl := flow(func(ctx workflow.Ctx, in string) (string, error) { return send(ctx, "a", in) })
+	if _, err := workflowtest.Check(t, fl, "x", workflowtest.With(nil, workflow.Clock(clk), workflow.Grace(time.Second), workflow.Hook(workflow.Hooks{}))); err != nil {
+		t.Error("the other options:", err)
 	}
 }

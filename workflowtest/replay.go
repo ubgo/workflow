@@ -83,13 +83,13 @@ func (s replaySettings) open(ctx context.Context, h History, codec string, what 
 }
 
 // Replay runs saved histories against the current code: each on the body that
-// serves its version, over saved results only, so no action runs and nothing
+// a worker with defs would take for its version, over saved results only, so no action runs and nothing
 // is written. A plain job's body is not run, since its work is in it: for a
 // history that saved no call, Replay checks only that a body serves its version
 // and reads its input. It returns the histories a deploy of this code would
 // stop, or whose version the change should have bumped:
 //
-//   - no body serves the history's version;
+//   - no body serves the history's version, or defs has one version twice;
 //   - the code makes a call the history has not got while it still holds
 //     others, leaves a saved call unreached, or makes another one in its place
 //     (another kind, action, signal, child flow or input);
@@ -119,26 +119,36 @@ func Replay(ctx context.Context, defs []workflow.Definition, histories []History
 	return out
 }
 
-// bodyFor is the body that serves a version: its own, or the one that
-// upgrades from it.
-func bodyFor(defs []workflow.Definition, flow string, pin int) workflow.Definition {
-	var up workflow.Definition
+// bodyFor is the body that a worker with defs would run a run of the flow on, or why there
+// is none.
+func bodyFor(defs []workflow.Definition, flow string, pin int) (d workflow.Definition, why string) {
+	bodies := map[int]workflow.Definition{}
 	for _, d := range defs {
-		switch {
-		case d.Name() != flow:
-		case d.Version() == pin:
-			return d
-		case journal.Takes(pin, d.Version(), d.UpgradeFrom()):
-			up = d
+		if d.Name() != flow {
+			continue
 		}
+		if bodies[d.Version()] != nil {
+			return nil, fmt.Sprintf("version %d is given twice, which a worker refuses: give each version once", d.Version())
+		}
+		bodies[d.Version()] = d
 	}
-	return up
+	v, ok := journal.BodyFor(pin, func(yield func(int, int) bool) {
+		for v, d := range bodies {
+			if !yield(v, d.UpgradeFrom()) {
+				return
+			}
+		}
+	})
+	if !ok {
+		return nil, fmt.Sprintf("no body serves version %d: keep it registered until its runs are gone", pin)
+	}
+	return bodies[v], ""
 }
 
 func replayOne(ctx context.Context, defs []workflow.Definition, h History, set replaySettings) string {
-	d := bodyFor(defs, h.Flow, h.Pin)
-	if d == nil {
-		return fmt.Sprintf("no body serves version %d: keep it registered until its runs are gone", h.Pin)
+	d, why := bodyFor(defs, h.Flow, h.Pin)
+	if why != "" {
+		return why
 	}
 	for _, r := range h.Untaken() {
 		if _, own := journal.AddressOf(r.ID); own || h.Status.Ended() {
