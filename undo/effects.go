@@ -160,14 +160,17 @@ func (w *runPlanner) planKey(first callRecord, sent []callRecord) error {
 	}
 	for _, a := range actions {
 		tries := byAction[a]
+		// Nobody is asked about it, so it has the name it has where the others are skipped.
+		if coverOf(tries).state == journal.UndoneDone {
+			if err := w.planEffect(first, tries); err != nil {
+				return err
+			}
+			continue
+		}
 		r := lastToSpeak(tries)
 		if i := slices.IndexFunc(tries, func(r callRecord) bool { return r.Status == journal.StatusDone }); i >= 0 {
 			r = tries[i]
 			r.keyedID = keyedEffectID(first, tries)
-		}
-		if c := coverOf(tries); c.state == journal.UndoneDone {
-			w.noteGivenBack(w.path(r.name), r.Action, c)
-			continue
 		}
 		others := strings.Join(slices.DeleteFunc(slices.Clone(actions), func(b string) bool { return b == a }), " and ")
 		why := r.Action + ", " + string(r.Status) + ": the same key was sent with action " + others +

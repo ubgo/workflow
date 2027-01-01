@@ -114,6 +114,45 @@ func TestOneKeyAtTwoActions(t *testing.T) {
 	}
 }
 
+// A charge was made by one action, then twice under the same key by another one, and the flow
+// gave that back. It has one name in the plan that refuses for the first charge, and in the one
+// that passes over it: a person compares the two.
+func TestWhatWasGivenBackHasOneNameWithSkipAndWithout(t *testing.T) {
+	ctx, store, b := context.Background(), newStore(), &book{}
+	stripe, adyen := act{name: "stripe", keyed: true, book: b}, act{name: "adyen", keyed: true, book: b}
+	for attempt, pay := range []act{stripe, adyen, adyen} {
+		fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+			out, err := workflow.Do(ctx, "charge", sendsKey{pay}, in)
+			if err != nil {
+				return "", err
+			}
+			if charge, _ := workflow.LastCall(ctx); attempt == 2 {
+				if _, err := workflow.Do(workflow.Compensating(ctx, charge), "refund", act{name: "refund", keyed: true}, out); err != nil {
+					return "", err
+				}
+			}
+			return "", errors.New("no carrier")
+		})
+		opts := []workflow.InlineOption{workflow.Store(store), workflow.RunIDOf("o")}
+		if attempt > 0 {
+			opts = append(opts, workflow.ResetFrom("charge#0"))
+		}
+		if _, err := workflow.RunInline(ctx, fl, "o1", opts...); err == nil {
+			t.Fatal("setting: the attempt did not fail")
+		}
+	}
+	want := []undo.GivenBack{{Key: "charge#0", Action: "adyen", By: "refund#0"}}
+	refused, err := undo.Plan(ctx, store, "o", actions(t, stripe, adyen))
+	var open *undo.NotCoveredError
+	if !errors.As(err, &open) || !slices.Equal(open.Keys, []string{"a1/charge#0"}) || !slices.Equal(refused.GivenBack, want) {
+		t.Errorf("without Skip: given back %v, %v; want %v, and a question about the first charge", refused.GivenBack, err, want)
+	}
+	skipped, err := undo.Plan(ctx, store, "o", actions(t, stripe, adyen), undo.Skip("a1/charge#0"))
+	if err != nil || !slices.Equal(skipped.GivenBack, want) {
+		t.Errorf("with Skip: given back %v, %v; want %v", skipped.GivenBack, err, want)
+	}
+}
+
 // The bank gives no answer, and says no when it is asked again under the same key: so it never
 // charged. What another attempt charged after or before that is undone, and undo asks a person
 // about nothing, whether that one went out with no key or by another action.
