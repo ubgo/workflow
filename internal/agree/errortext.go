@@ -59,11 +59,20 @@ func withoutMore(list string) string {
 	return list
 }
 
+// leavesOlder reports whether the error says that an older attempt's call of that name left something,
+// or may with one of those that it only counts. What Standings says at the path may be of that one.
+func (t errorText) leavesOlder(key string) bool {
+	return t.isList && moreLeft.MatchString(t.list) || t.isList && slices.ContainsFunc(strings.Split(withoutMore(t.list), ", "), func(name string) bool {
+		n := readNamed(name)
+		return n.attempt > 0 && (PathOf(n.key) == PathOf(key) || IsBelow(PathOf(n.key), PathOf(key)))
+	})
+}
+
 // holdSince holds what the error says was given back since to Standings: nothing of it may be left.
 func (h *history) holdSince(t errorText, s *said, say func(kind, name, text string), text string) {
 	for _, name := range t.since {
 		n := readNamed(name)
-		if n.attempt > 0 || isAround(PathOf(n.key), slices.Concat(h.late, h.gaveUp)...) {
+		if n.attempt > 0 || t.leavesOlder(n.key) || isAround(PathOf(n.key), slices.Concat(h.late, h.gaveUp)...) {
 			continue // Standings tells the attempts of a child apart, and not those of its caller
 		}
 		if slices.ContainsFunc(s.all, func(x journal.Standing) bool {

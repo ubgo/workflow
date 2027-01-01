@@ -115,7 +115,12 @@ func TestAQuotedListHidesNoRefund(t *testing.T) {
 		"done, and another is said":   {nil, true, "; given back since: parcel#1/charge#0", []string{hides}},
 		"none, and said to be done":   {nil, false, "; given back since: parcel#0/charge#0", []string{sinceIsLeft}},
 		"no answer, and said as done": {errors.New("no reply"), true, "; given back since: parcel#0/charge#0", []string{sinceIsLeft}},
-		"the flow put words behind":   {nil, true, "\nthe shop is closed", []string{hides}},
+
+		"an older attempt is left":        {nil, false, "; given back since: parcel#0; not given back: parcel#0 of attempt 1", nil},
+		"a call of an older one is left":  {nil, false, "; given back since: parcel#0; not given back: parcel#0 of attempt 1/charge#0", nil},
+		"an older one of another is left": {nil, false, "; given back since: parcel#0; not given back: box#0 of attempt 1", []string{sinceIsLeft}},
+
+		"the flow put words behind": {nil, true, "\nthe shop is closed", []string{hides}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx, store := context.Background(), journal.NewMemoryJournal()
