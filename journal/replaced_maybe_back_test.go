@@ -24,7 +24,7 @@ func TestWhatAReplacedChildMayHaveGivenBack(t *testing.T) {
 	v := view(rec(1, "pay#0", StatusFailed, kind(KindCall), request("i/pay~hA#0")))
 	v.Children = []ChildLink{{Run: "kid", Record: "pay#0", Identity: "i/pay~hA#0"}}
 	asks, err := childWalk{read: read, call: "pay#0"}.askAbout("kid", "pay#0", compensationClaim{})
-	if err != nil || len(asks.asks) != 1 || !strings.Contains(asks.asks[0].what, "made charge#0 in attempt 1, which may have been given back") {
+	if err != nil || len(asks.asks) != 1 || !strings.Contains(asks.asks[0].what, "made charge#0 in attempt 1 (it may have been given back)") {
 		t.Errorf("the question is %+v, %v", asks.asks, err)
 	}
 	p, err := PlanReset(v, ResetRequest{From: "pay#0", NextKey: []string{"pay#0"}}, read)

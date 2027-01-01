@@ -361,7 +361,7 @@ func (w childWalk) askAbout(run RunID, at string, above compensationClaim) (ques
 			q.what = fmt.Sprintf("%s made %s in attempt %d", where, CallName(s.Generations, s.Generation, s.Record.Key), s.Attempt)
 		}
 		if s.Word == UndoneUnknown {
-			q.what += ", which may have been given back"
+			q.what += " (it may have been given back)"
 		}
 		found.asks = append(found.asks, q)
 		return nil
