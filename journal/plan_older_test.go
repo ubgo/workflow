@@ -241,6 +241,42 @@ func TestAPlanNamesWhatAnOlderAttemptDid(t *testing.T) {
 	}
 }
 
+// The charge that NextKey replaces stands, or may, whichever attempt made it: the plan says so
+// once, and warns of a refund that finds both charges by one reference.
+func TestNextKeyWarnsOfAReferenceThatBothHave(t *testing.T) {
+	const done, maybe, none = "the call is done already", "nobody knows whether the call is done", ""
+	charge := func(n int, status Status, more ...func(*Record)) Record {
+		return rec(int64(n), "charge#0", status, append([]func(*Record){keyed, attempt(n)}, more...)...)
+	}
+	other := rec(2, "a#0", StatusFailed, keyed, attempt(2))
+	for name, c := range map[string]struct {
+		was, now Record
+		want     string
+	}{
+		"done, then a no":               {charge(1, StatusDone), charge(2, StatusFailed, definite), done},
+		"no answer, then a no":          {charge(1, StatusFailed), charge(2, StatusFailed, definite, func(r *Record) { r.KeyUse = KeyUnread }), maybe},
+		"no answer, and not made again": {charge(1, StatusFailed), other, maybe},
+		"done, and not made again":      {charge(1, StatusDone), other, done},
+		"a no, then no answer":          {charge(1, StatusFailed, definite), charge(2, StatusFailed), maybe},
+		"a no, and then done":           {charge(1, StatusFailed, definite), charge(2, StatusDone), done},
+		"a no, twice":                   {charge(1, StatusFailed, definite), charge(2, StatusFailed, definite), none},
+	} {
+		v := view(c.now)
+		v.Attempt, v.Past = 2, []Stretch{older(1, c.was)}
+		p, err := PlanReset(v, ResetRequest{From: c.now.Key, NextKey: []string{"charge#0"}}, nil)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		notes, times := strings.Join(p.Notes, "\n"), 1
+		if c.want == none {
+			times = 0
+		}
+		if strings.Count(notes, bothHaveIt) != times || !strings.Contains(notes, c.want) {
+			t.Errorf("%s: notes %q, want the warning %d times, with %q", name, p.Notes, times, c.want)
+		}
+	}
+}
+
 // NextKey gave a call of attempt 1 a new child. What the first child did stands, and the
 // notes on the children that start again look into the new one only: so the plan has a line
 // about the child left behind, also for one item of a Spawn, and for a call of a child.

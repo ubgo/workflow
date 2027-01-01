@@ -18,7 +18,7 @@ import (
 //	the newest body of a plain job                   noteOnBody
 //	older attempts of this generation: it is done    notesOnDone
 //	the same, and nobody knows whether it is done    unknownBefore (ResetPlan.Unknown)
-//	a Do that NextKey names, and that stands or may   notesOnCharged
+//	a Do that NextKey names, and that stands or may  notesOnCharged
 //	the same, when only an older attempt made it     notesOnEarlier
 //	later generations, when the parent began again   notesOnOlder
 //	what the body did after a call that failed       notesOnBeside (plan_beside.go)
@@ -324,19 +324,35 @@ func (p *planner) tellsEarlier(request string) bool {
 const bothHaveIt = ". The old and the new one have the same reference if it is made from the input, such as the order's id: " +
 	"a refund by it may give both back, and undo gives the old one back once more. So settle the old one before this reset"
 
-// notesOnCharged say of each Do that NextKey names, and that the current attempt made, that
-// it is done, or may be, and is made beside that.
-func (p *planner) notesOnCharged() (notes []string) {
+// secondOne says of the Do that NextKey names as k, which was call r, that some attempt did it,
+// or may have, so that the new key makes a second one. "" when nothing of it stands.
+func (p *planner) secondOne(k string, r Record) string {
+	isDone, mayBe := false, false
 	for _, s := range p.view.Stands() {
-		r := s.Record
-		if r.Kind != KindDo || s.Attempt != p.view.Attempt || s.Generation != p.view.Generation || s.GivenBack || s.sent == "" || !slices.Contains(p.req.NextKey, r.Key) {
+		if !s.GivenBack && s.isAskedFor(p.view.Instance, k, r) {
+			isDone, mayBe = isDone || s.happened(), true
+		}
+	}
+	switch {
+	case isDone:
+		return ", and the call is done already, so that makes a second one" + bothHaveIt
+	case mayBe:
+		return ", and nobody knows whether the call is done: if it is, that makes a second one" + bothHaveIt
+	}
+	return ""
+}
+
+// notesOnCharged say of each Do that NextKey names, and that the current attempt asked for,
+// that it is done, or may be, in this attempt or in an older one.
+func (p *planner) notesOnCharged() (notes []string) {
+	for _, k := range p.req.NextKey {
+		r := p.named[k]
+		if r.Kind != KindDo || !p.asked(k) {
 			continue
 		}
-		note := "NextKey gives " + r.Key + " a new key, and nobody knows whether the call is done: if it is, that makes a second one"
-		if s.happened() {
-			note = "NextKey gives " + r.Key + " a new key, and the call is done already, so that makes a second one"
+		if second := p.secondOne(k, r); second != "" {
+			notes = append(notes, "NextKey gives "+k+" a new key"+second)
 		}
-		notes = append(notes, note+bothHaveIt)
 	}
 	return notes
 }
@@ -352,16 +368,13 @@ func (p *planner) notesOnEarlier() (notes []string) {
 		}
 		for _, s := range p.view.Past {
 			if r, ok := s.asking(p.named[k]); ok && s.Instance == p.view.Instance && r.Kind == KindDo {
-				by, done := p.view.doneUnder(s.Instance, k, r)
+				by := p.view.doneUnder(s.Instance, k, r)
 				name := k
 				if by.Key != k { // that attempt made the calls in another order
 					name += ", there " + by.Key + ","
 				}
 				note := fmt.Sprintf("NextKey gives %s of attempt %d a new key: it is sent when the call is made again with the input it had there", name, by.Attempt)
-				if done {
-					note += ", and the call is done already, so that makes a second one" + bothHaveIt
-				}
-				notes = append(notes, note)
+				notes = append(notes, note+p.secondOne(k, r))
 				break
 			}
 		}
@@ -380,17 +393,17 @@ func (s Stretch) asking(r Record) (Record, bool) {
 
 // doneUnder is the call that is known to have done what call r of a generation asks
 // for, under the newest key that it stands under. Not done: r.
-func (v View) doneUnder(instance, call string, r Record) (by Record, done bool) {
-	by, sent := r, ""
+func (v View) doneUnder(instance, call string, r Record) Record {
+	by, sent, done := r, "", false
 	for _, s := range v.Stands() {
 		if s.GivenBack || !s.happened() || !s.isAskedFor(instance, call, r) || done && s.sent != sent {
 			continue
 		}
-		if done, sent = true, s.sent; s.Done {
-			return s.Record, true
+		if by, done, sent = s.Record, true, s.sent; s.Done {
+			break
 		}
 	}
-	return by, done
+	return by
 }
 
 // notesOnNoKey say what a child that starts again does once more with nothing
