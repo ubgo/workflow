@@ -114,13 +114,16 @@ func (h *history) holdErrorDoubt(v journal.View, list string, s *said, say func(
 		case !speaksOfDoubt(name) && isRefunded(v, n):
 			say(errorHidesRefund, name, v.Err.Msg)
 		case isAround(PathOf(n.key), slices.Concat(h.late, h.gaveUp)...): // what came after the end of the call the error does not know
-		case !speaksOfDoubt(name) && isDoubted(tries):
+		case !speaksOfDoubt(name) && isDoubted(tries) && !strings.HasSuffix(v.Err.Msg, askUndo): // it says itself that it may be old
 			say(errorHidesDoubt, name, v.Err.Msg)
 		case mayBeBackWords.MatchString(name) && slices.ContainsFunc(tries, isOpen) && !slices.ContainsFunc(tries, isUnsure):
 			say(errorDoubts, name, v.Err.Msg)
 		}
 	}
 }
+
+// askUndo ends the error of a run when something below it went on alone since.
+const askUndo = "ask undo.Plan what stands before you pay or give back by hand"
 
 // holdQuoted holds the list that the error of the failed run only quotes, from the error of a run below:
 // that was true when the run below ended. When the order gave it back since, or may have, its own
