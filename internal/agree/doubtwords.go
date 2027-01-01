@@ -24,6 +24,7 @@ const (
 	errorHidesDoubt    = "the error of the run says that something was not given back, and nobody knows whether it was"
 	errorHidesRefund   = "the error of the run says that a call was not given back, and hides the refund of it"
 	errorDoubts        = "the error of the run says that something may have been given back, and Standings says that it was not"
+	quoteHidesRefund   = "the error of the run quotes that a run below left something, and hides that it was given back, or may have been"
 	noteHidesDoubt     = "a note of a reset's plan says that something stands, and nobody knows whether it was given back"
 	questionHidesDoubt = "the question of a reset says that nothing gave something back, and nobody knows whether it was"
 )
@@ -124,6 +125,40 @@ func (h *history) holdErrorDoubt(v journal.View, s *said, say func(kind, name, t
 			say(errorHidesDoubt, name, v.Err.Msg)
 		case mayBeBackWords.MatchString(name) && slices.ContainsFunc(tries, isOpen) && !slices.ContainsFunc(tries, isUnsure):
 			say(errorDoubts, name, v.Err.Msg)
+		}
+	}
+}
+
+// holdQuoted holds the list that the error of the failed run only quotes, from the error of a run below:
+// that was true when the run below ended. When the order gave it back since, or may have, the last
+// words of its own error send a person to give it back by hand once more.
+func (h *history) holdQuoted(v journal.View, s *said, say func(kind, name, text string)) {
+	owner := v // the run that wrote the list: the one with the shortest error that ends the same
+	for _, below := range h.views {
+		if below.Err != nil && strings.Contains(below.Err.Msg, listMark) && len(below.Err.Msg) < len(owner.Err.Msg) && strings.HasSuffix(v.Err.Msg, below.Err.Msg) {
+			owner = below
+		}
+	}
+	root := h.paths[owner.Run]
+	if owner.Run == v.Run || isAround(root, slices.Concat(h.late, h.gaveUp)...) {
+		return
+	}
+	list := owner.Err.Msg[strings.LastIndex(owner.Err.Msg, listMark)+len(listMark):]
+	if more := moreLeft.FindStringIndex(list); more != nil {
+		list = list[:more[0]]
+	}
+	within := said{} // with the paths as the owner sees them
+	for _, x := range s.all {
+		if at := PathOf(x.Path); at == root || IsBelow(at, root) {
+			x.Path = strings.TrimPrefix(strings.TrimPrefix(at, root), "/")
+			within.all = append(within.all, x)
+		}
+	}
+	for name := range strings.SplitSeq(deletedWords.ReplaceAllString(list, deletedMark+"$1"), ", ") {
+		isBack := func(x journal.Standing) bool { return !x.Live && !x.Gone && x.Word != "" }
+		tries := within.triesOf(owner, readNamed(name))
+		if len(tries) > 0 && !slices.ContainsFunc(tries, func(x journal.Standing) bool { return !isBack(x) }) && !speaksOfDoubt(name) {
+			say(quoteHidesRefund, root+"/"+name, v.Err.Msg)
 		}
 	}
 }

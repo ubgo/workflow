@@ -58,7 +58,7 @@ func (q Readers) holdUndoWords(h *history, s *said, read journal.ReadRun) (found
 			}
 		}
 	}
-	if v.Status != journal.RunFailed || v.Err == nil || h.isQuoted(v) {
+	if v.Status != journal.RunFailed || v.Err == nil {
 		return found
 	}
 	before := v // as the run knew itself when it failed: an undo of its last attempt began later
@@ -75,6 +75,10 @@ func (q Readers) holdUndoWords(h *history, s *said, read journal.ReadRun) (found
 	})
 	at := strings.LastIndex(v.Err.Msg, listMark)
 	if err != nil || at < 0 {
+		return found
+	}
+	if h.isQuoted(v) {
+		h.holdQuoted(v, &said{all: all}, say)
 		return found
 	}
 	h.holdErrorDoubt(v, &said{all: all}, say)

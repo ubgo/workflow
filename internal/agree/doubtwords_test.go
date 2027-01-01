@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/internal/agree"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -86,4 +87,79 @@ func TestADoubtThatTheErrorHidesIsHeard(t *testing.T) {
 			}
 		})
 	}
+}
+
+// An order gives back what its child left, or tries to, and then returns the error of the child. That
+// error ends with the list of what the child left, which was true when the child ended.
+func TestAQuotedListHidesNoRefund(t *testing.T) {
+	const hides = "the error of the run quotes that a run below left something, and hides that it was given back, or may have been"
+	parcel := workflow.Define("parcel", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Do(ctx, "charge", act("charge"), in); err != nil {
+			return "", err
+		}
+		return "", workflow.Permanent(errors.New("no courier goes there"))
+	})
+	for name, c := range map[string]struct {
+		refund error
+		isMade bool // the order makes a refund
+		want   []string
+	}{
+		"nobody gave it back":      {nil, false, nil},
+		"the refund is done":       {nil, true, []string{hides}},
+		"the refund was refused":   {workflow.Permanent(errors.New("the bank is closed")), true, nil},
+		"the refund got no answer": {errors.New("no reply"), true, []string{hides}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, store := context.Background(), journal.NewMemoryJournal()
+			order := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+				_, err := workflow.Call(ctx, "parcel", parcel, in)
+				if sent, _ := workflow.LastCall(ctx); c.isMade {
+					_, _ = workflow.Do(workflow.Compensating(ctx, sent), "refund", refund{c.refund}, in)
+				}
+				return "", err
+			})
+			_, failed := workflow.RunInline(ctx, order, "o1", workflow.Store(store), workflow.RunIDOf("o"))
+			if failed == nil || !strings.Contains(failed.Error(), "parcel#0: no courier goes there; not given back: charge#0") {
+				t.Fatalf("setting: the order ended with %v", failed)
+			}
+			report, err := agree.Readers{Store: store, Run: "o"}.Contradict(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(report.Found) > 0 {
+				t.Errorf("the error is as the library wrote it, and the check says %q:\n%v", report.Found, failed)
+			}
+			var got []string
+			for _, x := range quoted(ctx, t, store) {
+				got = append(got, x.Kind)
+			}
+			if !slices.Equal(got, c.want) {
+				t.Errorf("of an error that ends with the list of the child the check says %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+// quoted is what the check says of the order when its error is that of the child alone.
+func quoted(ctx context.Context, t *testing.T, store journal.InlineStore) []agree.Contradiction {
+	t.Helper()
+	report, err := agree.Readers{Store: endsAsChild{store}, Run: "o"}.Contradict(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return report.Found
+}
+
+// endsAsChild is a store in which the error of the order ends with that of its child, whatever the
+// library adds behind it.
+type endsAsChild struct{ journal.InlineStore }
+
+func (e endsAsChild) View(ctx context.Context, run journal.RunID) (journal.View, error) {
+	v, err := e.InlineStore.View(ctx, run)
+	if err != nil || run != "o" || v.Err == nil {
+		return v, err
+	}
+	said := *v.Err
+	said.Msg, v.Err = "parcel#0: no courier goes there; not given back: charge#0", &said
+	return v, nil
 }
