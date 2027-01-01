@@ -79,7 +79,7 @@ func (w *runPlanner) refuseTries(tries []callRecord) error {
 				}))
 			}
 			why := r.Action + ", " + string(r.Status) + ": keyed in some tries and not in others, so its effects cannot be counted"
-			if err := w.refuseEffect(r, why, byHand); err != nil {
+			if err := w.refuseEffect(r, why, w.byHand()); err != nil {
 				return err
 			}
 		}
@@ -175,7 +175,7 @@ func (w *runPlanner) planKey(first callRecord, sent []callRecord) error {
 		others := strings.Join(slices.DeleteFunc(slices.Clone(actions), func(b string) bool { return b == a }), " and ")
 		why := r.Action + ", " + string(r.Status) + ": the same key was sent with action " + others +
 			" too, so nobody knows whether that is one effect or two"
-		if err := w.refuseEffect(r, why, byHand); err != nil {
+		if err := w.refuseEffect(r, why, w.byHand()); err != nil {
 			return err
 		}
 	}
@@ -262,25 +262,25 @@ func (w *runPlanner) planTry(r callRecord, covered compensation) error {
 	case covered.state == journal.UndoneDone:
 		w.noteGivenBack(path, r.Action, covered)
 	case r.Status != journal.StatusDone:
-		out := byHand
+		out := w.byHand()
 		if r.Keyed && r.oldAttempt == 0 && w.takesReset(r.Key) { // without a key, asking again could do it twice
-			out = "reset the run from there, so that it asks again under the same key, or " + byHand
+			out = "reset the run from there, so that it asks again under the same key, or " + w.byHand()
 		}
 		return w.refuseEffect(r, r.Action+", "+string(r.Status)+": nobody knows whether it happened", out)
 	case covered.state == journal.UndoneUnknown && r.Unsure:
 		return w.refuseEffect(r, r.Action+": an earlier try got no answer and may have made an effect too, since the action is not keyed, and "+
-			covered.by+" gave back one of the two, or nobody knows", byHand)
+			covered.by+" gave back one of the two, or nobody knows", w.byHand())
 	case covered.state == journal.UndoneUnknown:
-		return w.refuseEffect(r, r.Action+": "+w.refusedOf(r)+covered.by+" may have given it back, or not", byHand)
+		return w.refuseEffect(r, r.Action+": "+w.refusedOf(r)+covered.by+" may have given it back, or not", w.byHand())
 	case !r.Keyed && r.Unsure:
 		// A try that failed or whose worker crashed may have made an effect
 		// of its own, and without a key nothing ties it to this success.
-		w.refuse(path, r.Action+": an earlier try failed or its worker crashed, and the action is not keyed, so that try may have made an effect too: "+byHand)
+		w.refuse(path, r.Action+": an earlier try failed or its worker crashed, and the action is not keyed, so that try may have made an effect too: "+w.byHand())
 	case w.skip[path]:
 	case w.byName[r.Action] == nil:
-		return w.refuseEffect(r, r.Action+", finished", "pass its undo action, or give it back by hand and pass its name to undo.Skip. "+notAgain)
+		return w.refuseEffect(r, r.Action+", finished", "pass its undo action, or give it back by hand and pass its name to undo.Skip. "+w.notAgain())
 	case len(r.Input) == 0 || len(r.Output) == 0:
-		return w.refuseEffect(r, r.Action+": its saved input or result is no longer kept", byHand)
+		return w.refuseEffect(r, r.Action+": its saved input or result is no longer kept", w.byHand())
 	default:
 		w.placed = append(w.placed, placedEffects{seq: r.Seq, effects: []effect{w.effectOf(r)}})
 	}
@@ -288,8 +288,12 @@ func (w *runPlanner) planTry(r callRecord, covered compensation) error {
 }
 
 // takesReset reports whether the run takes a reset from that call: a cancelled one takes none,
-// nor does one that only goes forward.
+// nor does one that only goes forward. Below a cancelled target a reset helps nobody: no run takes
+// the answer.
 func (w *runPlanner) takesReset(call string) bool {
+	if w.cancelled {
+		return false
+	}
 	_, err := journal.PlanReset(w.view, journal.ResetRequest{From: call}, w.read)
 	return err == nil
 }

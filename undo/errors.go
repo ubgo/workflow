@@ -95,20 +95,31 @@ func notOpenedError(locked []lockedEffect, whys map[string]string) error {
 }
 
 // openLater is the way out of a payload that is closed now.
-const openLater = "give back nothing by hand for it yet, and call undo again later, or where the key is held. " +
-	"Only when the key is gone for good: " + byHand
+func (p *planner) openLater() string {
+	return "give back nothing by hand for it yet, and call undo again later, or where the key is held. " +
+		"Only when the key is gone for good: " + p.byHand()
+}
 
 // byHand is the way out of a refusal that no undo action can settle: each reason ends
 // with what to do about it.
-const byHand = "look at the provider, give back by hand what still stands, and then pass its name to undo.Skip. " + notAgain
+func (p *planner) byHand() string {
+	return "look at the provider, give back by hand what still stands, and then pass its name to undo.Skip. " + p.notAgain()
+}
 
 // notAgain is what to leave alone after that: Skip marks nothing, so nobody stops a resume
-// that builds on what a person gave back.
-const notAgain = "If you gave it back, do not resume this run: start a new one, or, unless it was cancelled, reset with NextKey"
+// that builds on what a person gave back. A cancelled run takes neither a resume nor a reset.
+func (p *planner) notAgain() string {
+	if p.cancelled {
+		return "To do the work after all, start a new run"
+	}
+	return "If you gave it back, do not resume this run: start a new one, or reset with NextKey"
+}
 
 // onlyTheRest is byHand for what may be one thing with an effect that has a name of its own.
-const onlyTheRest = "give back by hand only what is none of that, and then pass the name of this generation to undo.Skip. " +
-	"If you gave that back by hand too, pass its name as well, or it is given back twice. " + notAgain
+func (p *planner) onlyTheRest() string {
+	return "give back by hand only what is none of that, and then pass the name of this generation to undo.Skip. " +
+		"If you gave that back by hand too, pass its name as well, or it is given back twice. " + p.notAgain()
+}
 
 // undoneBefore is the way out of a refusal of an effect that undo gave back before.
 const undoneBefore = "undo gave this one back already, so give back nothing for it, and pass its name to undo.Skip"

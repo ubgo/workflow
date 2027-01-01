@@ -72,7 +72,7 @@ func TestAChildThatCannotStartAgainTellsWhatItLeft(t *testing.T) {
 			}{
 				"it only read": {[]Record{does("look#0", "i/look", func(r *Record) { r.NoEffect = true })}, nil},
 				"it could not give it back": {[]Record{does("ten#0", "i/ten", keyed),
-					does("back#0", "i/back", keyed, undoes("ten#0"), func(r *Record) { r.Status = StatusFailed })}, []string{"g2/ten#0"}},
+					does("back#0", "i/back", keyed, undoes("ten#0"), func(r *Record) { r.Status = StatusFailed })}, []string{"g2/ten#0 (it may have been given back)"}},
 			} {
 				w := newWorld(t, sh)
 				w.create(w.req)
@@ -95,7 +95,7 @@ func TestAChildThatCannotStartAgainTellsWhatItLeft(t *testing.T) {
 			w := newWorld(t, sh)
 			wasPruned(w)
 			w.create(w.req)
-			if ends := w.ends(); len(ends) != 1 || ends[0].NothingLeft || !slices.Equal(ends[0].Untold, []string{"the work of run gone"}) {
+			if ends := w.ends(); len(ends) != 1 || ends[0].NothingLeft || !slices.Equal(ends[0].Untold, []string{"the work of run gone (it may have been given back)"}) {
 				t.Errorf("a run that is gone: %+v", ends)
 			}
 		})

@@ -78,6 +78,7 @@ func planFor(ctx context.Context, store journal.InlineStore, target workflow.Run
 		read:          read,
 		compensations: compensations,
 		store:         store,
+		cancelled:     v.Status == journal.RunCancelled,
 		byName:        byName,
 		skip:          skip,
 		names:         map[string]bool{},
@@ -134,9 +135,9 @@ func (p *planner) openAll(ctx context.Context, effects []effect) error {
 		if readErr != nil {
 			return readErr
 		}
-		why, out := e.Action+": its payloads cannot be opened ("+err.Error()+")", byHand
+		why, out := e.Action+": its payloads cannot be opened ("+err.Error()+")", p.byHand()
 		if isLocked(err) {
-			out = openLater
+			out = p.openLater()
 			p.locked = append(p.locked, lockedEffect{e.Path, err})
 		}
 		if undone {
@@ -172,6 +173,7 @@ type planner struct {
 	read          journal.ReadRun
 	compensations compensations
 	store         journal.InlineStore
+	cancelled     bool // the target was cancelled, so it takes no resume and no reset
 	byName        map[string]Action
 	skip          map[string]bool
 	names         map[string]bool            // the names found so far; true: Skip may name it, since it settles something
@@ -233,7 +235,7 @@ func (p *planner) walk(v journal.View, prefix string) ([]effect, error) {
 	w := &runPlanner{planner: p, view: v, prefix: prefix, calls: p.records(v)}
 	w.noteNames()
 	for _, name := range p.bodiesOutsideCalls(v) {
-		p.refuse(prefix+name, "the body of run "+string(v.Run)+" did its work, or may have, outside any saved call: "+byHand)
+		p.refuse(prefix+name, "the body of run "+string(v.Run)+" did its work, or may have, outside any saved call: "+p.byHand())
 	}
 	for _, name := range p.passedRuns(v) {
 		if !p.skip[prefix+name] {
@@ -291,7 +293,7 @@ func (p *planner) refuseMissingGenerations(v journal.View, prefix string) {
 	}
 	for g := 1; g <= names.generations; g++ {
 		if g != v.Generation && !kept[g] {
-			p.refuse(prefix+"g"+strconv.Itoa(g), "generation "+strconv.Itoa(g)+" of run "+string(v.Run)+" is not kept, so its effects cannot be told: "+byHand)
+			p.refuse(prefix+"g"+strconv.Itoa(g), "generation "+strconv.Itoa(g)+" of run "+string(v.Run)+" is not kept, so its effects cannot be told: "+p.byHand())
 		}
 	}
 }
@@ -305,14 +307,14 @@ func (p *planner) byHandOf(v journal.View, line journal.Stretch) string {
 		again = append(again, p.nameOf(c))
 	}
 	if len(again) == 0 {
-		return byHand
+		return p.byHand()
 	}
 	const most = 20
 	if n := len(again) - most; n > 0 {
 		again = append(again[:most], fmt.Sprintf("%d more", n))
 	}
 	return "a later attempt asked again under the same keys, so what the provider shows may be " + strings.Join(again, ", ") +
-		", or of a run below it, which undo knows by that name: " + onlyTheRest
+		", or of a run below it, which undo knows by that name: " + p.onlyTheRest()
 }
 
 // records lists the run's calls in every kept attempt and generation, in the

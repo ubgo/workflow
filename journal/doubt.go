@@ -49,6 +49,10 @@ var asides = map[Doubt]string{
 // aside is what stands behind the name of a thing in a list, "" without a doubt.
 func (d Doubt) aside() string { return asides[d] }
 
+// workOfGone names what a run did that nobody can read any more, for the end that its parent
+// hears. The parent names it only once it gave the call back: that may have covered it.
+func workOfGone(run RunID) string { return "the work of run " + string(run) + DoubtRefund.aside() }
+
 // cutAside takes the aside from the end of a name.
 func cutAside(name string) (bare, aside string) {
 	for _, a := range asides {

@@ -244,7 +244,7 @@ func (st *RunState) childEnd() ChildEnd {
 			e.Untold, e.UntoldMore = names[:some], len(names)-some+more
 		}
 	case st.stub.run != "": // what it did before stays, and nobody can say what that was
-		e.Untold = []string{"the work of run " + string(st.stub.run)}
+		e.Untold = []string{workOfGone(st.stub.run)}
 	}
 	if st.Status == RunDone {
 		e.Out = st.Output

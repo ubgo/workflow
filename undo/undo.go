@@ -110,7 +110,8 @@ func (s skipOption) undoOpt(c *settings) {
 //
 // A skipped effect is not marked as given back, since you may have kept it. So when you gave
 // it back by hand, do not resume the run, and do not reset it under the old key: the run would
-// go on with what you gave back. Start a new run, or reset with its call in NextKey.
+// go on with what you gave back. Start a new run, or reset with its call in NextKey;
+// a cancelled run takes no reset.
 //
 // A name that settles nothing is refused with workflow.ErrMisuse, before anything is
 // undone: the effect that was meant would be given back a second time. It is one that the
