@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/journal"
@@ -241,7 +242,7 @@ func (p *planner) refuseMissingGenerations(v journal.View, prefix string) {
 		case left.Children == 0 && c.state == journal.UndoneDone:
 			p.noteGivenBack(path, "", c)
 		default:
-			p.refuse(path, "generation "+strconv.Itoa(s.Generation)+" of run "+string(v.Run)+" was pruned, so its effects cannot be told: "+byHand)
+			p.refuse(path, "generation "+strconv.Itoa(s.Generation)+" of run "+string(v.Run)+" was pruned, so its effects cannot be told: "+p.byHandOf(v, s))
 		}
 	}
 	for g := 1; g <= names.generations; g++ {
@@ -249,6 +250,25 @@ func (p *planner) refuseMissingGenerations(v journal.View, prefix string) {
 			p.refuse(prefix+"g"+strconv.Itoa(g), "generation "+strconv.Itoa(g)+" of run "+string(v.Run)+" is not kept, so its effects cannot be told: "+byHand)
 		}
 	}
+}
+
+// byHandOf is the way out of the refusal of a pruned generation. When a later attempt asked
+// for the same again, a provider shows one payment for both, and undo has the later one under
+// a name of its own: a person who gave it back for the pruned one would give it back twice.
+func (p *planner) byHandOf(v journal.View, line journal.Stretch) string {
+	var again []string
+	for _, c := range v.AskedAgain(line) {
+		again = append(again, p.nameOf(c))
+	}
+	if len(again) == 0 {
+		return byHand
+	}
+	const most = 20
+	if n := len(again) - most; n > 0 {
+		again = append(again[:most], fmt.Sprintf("%d more", n))
+	}
+	return "a later attempt asked again under the same keys, so what the provider shows may be " + strings.Join(again, ", ") +
+		", or of a run below it, which undo knows by that name: " + onlyTheRest
 }
 
 // records lists the run's calls in every kept attempt and generation, in the

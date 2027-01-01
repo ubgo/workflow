@@ -3,6 +3,7 @@ package journal
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -359,21 +360,37 @@ func (w childWalk) askAbout(run RunID, at string, above compensationClaim) (ques
 		default:
 			q.what = fmt.Sprintf("%s made %s in attempt %d", where, CallName(s.Generations, s.Generation, s.Record.Key), s.Attempt)
 		}
+		if s.Word == UndoneUnknown {
+			q.what += ", which may have been given back"
+		}
 		found.asks = append(found.asks, q)
 		return nil
 	}}.run(run, at, above, !w.write)
 	return found, err
 }
 
+// standingFacts is what counts of a Standing when somebody said yes to it: what was done, and
+// what became of it.
+type standingFacts struct {
+	Run                                       RunID
+	Live, Gone, Done, GivenBack, Reached, Cut bool
+	Word                                      Undone
+	Generation, Attempt                       int
+	Key, Request                              string
+}
+
+func (s Standing) facts() standingFacts {
+	return standingFacts{s.Run, s.Live, s.Gone, s.Done, s.GivenBack, s.Reached, s.Pruned, s.Word, s.Generation, s.Attempt, s.Record.Key, s.Record.Request}
+}
+
 // standsNow is a digest of all that stands of a run and of those below it, ""
 // while one of them may still act: nobody can say yes to what it does next.
 func standsNow(read ReadRun, run RunID) (string, error) {
 	h, live := sha256.New(), false
+	enc := json.NewEncoder(h)
 	err := Standings(read, run, func(s Standing) error {
 		live = live || s.Live
-		_, err := fmt.Fprintf(h, "%s %v %d %d %q %q %v %v %v %v\n",
-			s.Run, s.Gone, s.Generation, s.Attempt, s.Record.Key, s.Record.Request, s.Done, s.GivenBack, s.Reached, s.Pruned)
-		return err
+		return enc.Encode(s.facts())
 	})
 	if err != nil || live {
 		return "", err

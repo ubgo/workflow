@@ -490,12 +490,15 @@ func (v View) notesOnOlder(told map[string]bool, skip func(Stand) bool) (notes [
 }
 
 // stateOf says in words how much is known of something that is not known to be given back.
-func (v View) stateOf(s Stand) string {
-	back := v.mayBeGivenBack(s)
+func (v View) stateOf(s Stand) string { return stateWords(s.happened(), v.mayBeGivenBack(s)) }
+
+// stateWords are the words for it: whether it is known to have happened, and whether it may
+// have been given back.
+func stateWords(happened, back bool) string {
 	switch {
-	case s.happened() && back:
+	case happened && back:
 		return "is done, and may have been given back"
-	case s.happened():
+	case happened:
 		return "is done and stands"
 	case back:
 		return "may have happened, and may have been given back"
@@ -649,6 +652,9 @@ func (s Standing) madeAgain(told map[string]bool) string {
 		return ""
 	}
 	told[id] = s.happened()
+	if s.Word == UndoneUnknown {
+		return what + " of it " + stateWords(s.happened(), true) + ", and is made again under a new key"
+	}
 	if s.happened() {
 		return what + " of it is done, and is made again under a new key"
 	}

@@ -55,5 +55,9 @@ func notCovered(problems map[string]string) error {
 // with what to do about it.
 const byHand = "look at the provider, give back by hand what still stands, and then pass its name to undo.Skip"
 
+// onlyTheRest is byHand for what may be one thing with an effect that has a name of its own.
+const onlyTheRest = "give back by hand only what is none of that, and then pass the name of this generation to undo.Skip. " +
+	"If you gave that back by hand too, pass its name as well, or it is given back twice"
+
 // undoneBefore is the way out of a refusal of an effect that undo gave back before.
 const undoneBefore = "undo gave this one back already, so give back nothing for it, and pass its name to undo.Skip"

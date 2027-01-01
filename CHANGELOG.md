@@ -6,6 +6,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Added
 
+- `journal`: `View.AskedAgain` names the calls of later attempts that may be the same work as what a pruned attempt did.
 - A reset does only what was seen. `journal.ResetPlan.Mark` stands for all that a plan showed, and `journal.ResetRequest.Seen` takes it back: when the run or one of its children has changed since, the reset returns `journal.ErrPlanChanged` and changes nothing. A child could charge between the plan and the reset, and was charged for again without a question.
 - `undo`: `PlannedEffect.Stuck` says that `Run` would stop at an effect, since its undo run was cancelled or stopped as changed before it gave it back, and what to do.
 - `undo`: `Preview.Mark` and the option `Seen` do the same for `Run`.
@@ -139,6 +140,8 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 ### Fixed
 
 - A run that fails on a panic or a misuse, or stops as changed, waits for the calls that other branches have at work before it ends. It waited for the grace only. A resume, a reset or the refund of a parent could then come while a call was still at work: a charge was made twice, or not given back. A call without a `Timeout` that never returns now holds such a run until the run's own `Timeout` or a cancel ends it.
+- `undo`: the refusal over a pruned generation says when a later attempt asked for the same again under the same keys, and names those calls. It told a person to give back by hand what `Run` then gave back itself.
+- `journal`: the plan of a reset with `NextKey`, and its question, say of the work of the child that it may have been given back when nobody knows. It said only that it is done. A saved yes to making a child again no longer holds once that changed.
 - A `Call` whose `Timeout` was over, and whose process died before it saved that, could fail as "the child was cancelled" in place of `ErrTimeout` when the run was stopped as changed in between. A time that was over before the stop is not moved on any more.
 - `At` with a time after the year 9999, or before the year 0, is `ErrMisuse` at `Start`, on every backend alike, and in `outbox.Write`. `memory` took such a run, and `sqlstore` failed with an error of the JSON package.
 - `sqlstore/outbox`: a relay whose claim took so long that the lease had no time left for a start gave every entry back, at each poll, with no error and nothing in the log. It starts the first entry of each claim now, and one warning for each `Flush` names the lease, the start timeout and the time of the claim. `sqlstore` logs it too when a claim takes no run since what it did first took too long.

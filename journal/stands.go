@@ -1,6 +1,7 @@
 package journal
 
 import (
+	"cmp"
 	"errors"
 	"iter"
 	"slices"
@@ -130,6 +131,25 @@ func (v View) Stands() []Stand {
 			done[x.effect] = true
 		}
 		out[i].doneBefore = !x.Done && x.effect != "" && done[x.effect]
+	}
+	return out
+}
+
+// AskedAgain are the calls and the bodies of later attempts that may be the same work as
+// what line, the line that a prune left of an older attempt, speaks for: they were asked for
+// in the same generation, so under the same keys. A body has the Key FromBody. With a Call or
+// a Spawn goes all that the runs below it did. Who gives back what line speaks for is not to
+// give these back with it, or they are given back twice.
+func (v View) AskedAgain(line Stretch) []CallPlace {
+	var out []CallPlace
+	givesBack := v.CompensatingCalls()
+	for _, s := range v.Stands() {
+		if s.Pruned || givesBack[s.place(v.Run)] || s.Reached || !line.isLineBefore(*s.in) || s.sent == "" && s.Record.Kind != KindSpawn {
+			continue
+		}
+		at := s.place(v.Run)
+		at.Key = cmp.Or(at.Key, FromBody)
+		out = append(out, at)
 	}
 	return out
 }

@@ -37,15 +37,11 @@ func markOf(v View, req ResetRequest, plan ResetPlan, steps resetSteps, read Rea
 		}
 		seen[run] = true
 		if err := Standings(read, run, func(s Standing) error {
-			r := s.Record
-			return enc.Encode(struct {
-				Run                                       RunID
-				Live, Gone, Done, GivenBack, Reached, Cut bool
-				Word                                      Undone
-				Generation, Attempt, Tries                int
-				Key, Request                              string
-				Ended                                     time.Time
-			}{s.Run, s.Live, s.Gone, s.Done, s.GivenBack, s.Reached, s.Pruned, s.Word, s.Generation, s.Attempt, r.Tries, r.Key, r.Request, r.Ended})
+			return enc.Encode(struct { // who looks at a plan looks at each try too
+				Facts standingFacts
+				Tries int
+				Ended time.Time
+			}{s.facts(), s.Record.Tries, s.Record.Ended})
 		}); err != nil {
 			return "", err
 		}
