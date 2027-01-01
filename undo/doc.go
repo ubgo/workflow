@@ -85,6 +85,10 @@
 //     it is done by now. Undo does not change it, and a run that somebody continues
 //     after the undo takes what was given back as still done.
 //
+// Since the run is not changed, its error and its page in package admin go on to say
+// that the charge stands, and so does journal.Standings. Ask [Plan] before you give
+// anything back by hand.
+//
 // # Encrypted payloads and limits
 //
 // Run gets a store, not an engine, so it does not know the engine's codec. Give it

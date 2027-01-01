@@ -12,6 +12,10 @@
 // workflow.ErrNotFound, and a request that makes no sense is
 // workflow.ErrMisuse.
 //
+// Admin does not know of package undo. What undo.Run gave back is shown as done, and
+// stays in the text of the run's error. For a run that has stopped ask undo.Plan, in
+// the program that has the actions.
+//
 // # The API and the page
 //
 // NewHandler serves both under any prefix. They are closed until you say who is

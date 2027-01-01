@@ -5,6 +5,9 @@
 // operator's laptop installs it without the library, and one binary works
 // with any server that serves the same API.
 //
+// It does not know of package undo either: inspect shows what undo.Run gave back as
+// done. For a run that has stopped ask undo.Plan, in the program that has the actions.
+//
 // The admin URL comes from --url or WORKFLOW_ADMIN_URL; a bearer token
 // from --token or WORKFLOW_ADMIN_TOKEN; any other header (a session
 // cookie) from --header or WORKFLOW_ADMIN_HEADER. --json prints the

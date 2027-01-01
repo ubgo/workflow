@@ -65,7 +65,9 @@ type ResetPlan struct {
 // none.
 type ReadRun func(RunID) (View, error)
 
-// PlanReset works out a reset of the run v shows. It changes nothing.
+// PlanReset works out a reset of the run v shows. It changes nothing. It does not know of
+// package undo: what undo.Run gave back counts as done, and a call that the reset keeps is not
+// made again.
 // It refuses what the reset would: a cancelled run (ErrRunEnded), a child whose end
 // the run above it took (ErrMisuse), and a reset with a compensation in its way
 // (*ForwardError). A View does not say whether a running run still has its

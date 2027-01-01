@@ -30,6 +30,7 @@ type Stand struct {
 	// doubt. One that was refused does not count, so it says nothing of a part. Of a
 	// pruned generation: nothing of it was left when it was pruned. It speaks for this try
 	// alone, by the compensations of its own run; Standing.Word speaks for the whole effect.
+	// It is false for what package undo gave back: see Standings.
 	GivenBack bool
 	// Reached: a later attempt sent the same request again under the same key with the
 	// same action, and did it or may have, so it speaks for this one, or it ran the same body
@@ -77,7 +78,7 @@ func (s Stand) happened() bool { return s.Done || s.doneBefore }
 // Stands lists what of this run stands or may, the newest attempt first. A run below is
 // not looked into: the record of the call that started it is listed, unless the child told
 // that nothing of it does, or it is a Spawn of no items. For a list of what is to give back, pass over those with
-// GivenBack or Reached.
+// GivenBack or Reached. What package undo gave back is listed as if it stood: see Standings.
 func (v View) Stands() []Stand {
 	v = v.withUndone()
 	var out []Stand
@@ -272,15 +273,22 @@ type Standing struct {
 	Stopping    bool // Live: it was asked to stop
 	// Word is what the compensation that covers it did, its own or one of a call
 	// above: UndoneDone (it was given back), UndoneUnknown (nobody knows), or ""
-	// when none covers it. Tries under one key with one action are one effect, so each of
-	// them has the same Word: UndoneUnknown when nobody knows it of one of them.
+	// when none covers it, also when undo.Run gave it back. Tries under one key with one
+	// action are one effect, so each of them has the same Word: UndoneUnknown when nobody
+	// knows it of one of them.
 	Word   Undone
 	By     string    // the call that is that compensation, by its path; "" without a Word, and for a pruned generation of which nothing was left
 	ByCall CallPlace // where the call By is, zero when By is ""
 }
 
 // Standings calls yield for all that stands or may in the run and in every run
-// below it, the run's own first. A compensation of a call covers what the last
+// below it, the run's own first.
+//
+// It does not know of package undo: what undo.Run gave back is yielded as standing, without a
+// Word. Who shows that to a person as money still held has it given back twice. So for a run
+// that has stopped ask undo.Plan, whose PlannedEffect.Undone says it.
+//
+// A compensation of a call covers what the last
 // attempt of its child did, in every generation, and what the last attempt of
 // each run that attempt called did, but never an effect that its own run gave back, or may
 // have. It is sure only in runs that ended before it was made. In one that worked on after

@@ -575,7 +575,8 @@ type RunError struct {
 	// not ended either, but needs no operator: run it again.
 	Resumable bool
 	// Err is the flow's error with its codes. A cancelled run's matches
-	// ErrCancelled, and ErrTimeout too when its whole-run Timeout ended it.
+	// ErrCancelled, and ErrTimeout too when its whole-run Timeout ended it. It is as it was
+	// when the run stopped: "not given back: charge#0" stays in it after undo.Run gave that back.
 	Err error
 	// Call is the key of the failed call that ended the run ("charge#0"), ""
 	// when the flow's own error or a panic did. It is read from the saved error,
