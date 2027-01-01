@@ -277,11 +277,12 @@ func TestALateChildExcusesNoDeletedHistory(t *testing.T) {
 		}
 		return "", workflow.Permanent(errors.New("no parcel"))
 	})
-	if _, err := workflow.RunInline(ctx, order, "o1", workflow.Store(store), workflow.RunIDOf("o")); !workflow.IsPermanent(err) {
-		t.Fatalf("setting: %v", err)
+	if _, err := workflow.RunInline(ctx, order, "o1", workflow.Store(store), workflow.RunIDOf("o")); err == nil {
+		t.Fatal("setting: the order did not fail")
 	}
 	want := "the error of the run is permanent, and Standings says that something is left"
-	if got := kinds(ctx, t, endedLater{older{store, journal.PrunedStretch{Stood: true, Instance: "before"}}}); !slices.Contains(got, want) {
+	late := endedLater{older{store, journal.PrunedStretch{Stood: true, Instance: "before"}}}
+	if got := kinds(ctx, t, liar{late, "permanent", ""}); !slices.Equal(got, []string{want}) {
 		t.Errorf("the check says %q, want %q", got, want)
 	}
 }

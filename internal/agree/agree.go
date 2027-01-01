@@ -736,6 +736,12 @@ func isAround(path string, runs ...string) bool {
 	return slices.ContainsFunc(runs, func(at string) bool { return at == path || IsBelow(at, path) || IsBelow(path, at) })
 }
 
+// isFrom reports whether one of the runs is at the path or above it. A deleted history is excused
+// by those alone: what went on below it belongs to a generation that is still there.
+func isFrom(path string, runs ...string) bool {
+	return slices.ContainsFunc(runs, func(at string) bool { return at == path || IsBelow(path, at) })
+}
+
 // words are all that Standings says, for a report.
 func (s *said) words() (out []string) {
 	for _, x := range s.all {
@@ -794,7 +800,7 @@ func (h *history) holdError(v journal.View, s *said, say func(t *thing, kind, ho
 			g := generation{PathOf(of), number}
 			words := s.deletedAt(g)
 			deleted[g], isWhole = true, isWhole && len(words) > 0 // else the words of a run below, of its own
-			if len(words) > 0 && !slices.ContainsFunc(words, isOpen) && !isAround(g.path, slices.Concat(h.late, h.gaveUp)...) {
+			if len(words) > 0 && !slices.ContainsFunc(words, isOpen) && !isFrom(g.path, slices.Concat(h.late, h.gaveUp)...) {
 				say(deletedAt(g.path, g.n), "the error of the run names a deleted history that Standings says is given back", v.Err.Msg[at:])
 			}
 			continue
@@ -841,8 +847,7 @@ func (h *history) allLeft(s *said) (left []*thing) {
 		switch at := PathOf(x.Path); {
 		case x.Record.Key != "" || !isOpen(x):
 		case x.Pruned:
-			// What went on below it belongs to a generation that is still there.
-			if !slices.ContainsFunc(h.late, func(late string) bool { return late == at || IsBelow(at, late) }) {
+			if !isFrom(at, h.late...) {
 				left = append(left, deletedAt(at, x.Generation))
 			}
 		case !isAround(at, h.late...):
