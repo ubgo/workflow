@@ -68,7 +68,7 @@ Skip: report for 2027-01-12
 
 The second value is a window. With 48 hours, only ticks of the last two days are made up. For `FireAll` always think about it: a schedule that fires each minute missed about 3,700 ticks from Friday to Monday.
 
-The one run of `FireOnce` has the newest of the ticks as its `Tick`. The runs of `FireAll` are all due at once and go on side by side, in no order: Sunday's report may be done before Saturday's. If two of them must not run at a time, give the flow a [`LimitBy`](https://pkg.go.dev/github.com/ubgo/workflow#Flow.LimitBy) of one, and not `SkipIfRunning`: that would leave out all missed days but one. Work that needs the day before to be finished belongs in one flow, not in ticks.
+The one run of `FireOnce` has the newest of the ticks as its `Tick`. The runs of `FireAll` are all due at once and go on side by side, in no order: Sunday's report may be done before Saturday's. If two of them must not run at a time, give the flow a [`LimitBy`](https://pkg.go.dev/github.com/ubgo/workflow#Flow.LimitBy) of one, and not `SkipIfRunning`: that leaves out each missed day that comes while the run of the day before still works, most often all but the first. Work that needs the day before to be finished belongs in one flow, not in ticks.
 
 Such a flow takes `FireOnce`, and its one run does every day up to its `Tick` that is not done yet. After a long gap these are many calls, and [a long history is slow](../reference/limits.md#calls-and-time). So go on with [`ContinueAsNew`](waiting.md#runs-that-live-for-months) after each hundred days: the next generation has the same `Tick`. If the order does not matter, [`Spawn`](children.md#many-children-spawn) a child for each day, with the day in its input.
 

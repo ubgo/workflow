@@ -5,6 +5,8 @@ package outboxtest
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
@@ -693,3 +695,61 @@ func (r *rig) ended(t *testing.T, key string) {
 		t.Fatal(err)
 	}
 }
+
+// An action has no key of the work: a hash of its CallKey is the same at each try. The CallKey
+// itself holds characters that no run key may have.
+func TestAnActionWritesUnderAHashOfItsCallKey(t *testing.T) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
+		r := newRig(t, e)
+		relay, err := r.ob.NewRelay(r.eng, []outbox.Route{outbox.Target(ship)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		in, tries := order{Test: t.Name(), ID: "hashed"}, 0
+		fl := workflow.Define("writes", func(ctx workflow.Ctx, _ string) (string, error) {
+			return workflow.Do(ctx, "write", writer(func(ctx context.Context) error {
+				callKey, _ := workflow.CallKey(ctx)
+				sum := sha256.Sum256([]byte(callKey))
+				write := func(key string) error {
+					tx, err := r.st.DB().BeginTx(ctx, nil)
+					if err != nil {
+						return err
+					}
+					defer func() { _ = tx.Rollback() }()
+					if _, err := outbox.Write(ctx, r.ob, tx, ship, in, outbox.Key(key), outbox.KeepKey()); err != nil {
+						return err
+					}
+					return tx.Commit()
+				}
+				if err := write(callKey); !errors.Is(err, workflow.ErrMisuse) {
+					t.Errorf("the CallKey itself: %v, want ErrMisuse", err)
+				}
+				key := hex.EncodeToString(sum[:])
+				if err := write(key); err != nil {
+					return err
+				}
+				if n, err := relay.Flush(r.ctx); err != nil || n != 1 {
+					t.Errorf("%d relayed, %v", n, err)
+				}
+				r.ended(t, key)
+				if tries++; tries == 1 {
+					return errors.New("the reply is lost after the commit")
+				}
+				return nil
+			}), "x", workflow.Retry(workflow.RetryPolicy{Attempts: 2}))
+		})
+		if _, err := workflow.RunInline(r.ctx, fl, "x"); err != nil {
+			t.Fatal(err)
+		}
+		if n := ran(t.Name() + "/" + in.ID); n != 1 || tries != 2 {
+			t.Errorf("the work was done %d times in %d tries, want once in 2", n, tries)
+		}
+	})
+}
+
+// writer is an action made of a function.
+type writer func(context.Context) error
+
+func (writer) Name() string                                        { return "write" }
+func (writer) Keyed() bool                                         { return true }
+func (w writer) Run(ctx context.Context, _ string) (string, error) { return "", w(ctx) }

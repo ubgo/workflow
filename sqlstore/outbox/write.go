@@ -75,9 +75,10 @@ func insertSQL(now string) string {
 // entry again. Write it inside an action, and give it [Key] and [KeepKey] there. Unlike
 // Start, Write makes no key from the call, so an action that is tried again after a crash
 // writes a second entry. With both it starts nothing; with Key alone it starts a second run
-// when the first has ended by then. Take the key from the work, such as the order's id, or in
-// a Do from workflow.CallKey. In a workflow.Run that one is new after a reset. A key of the
-// work with another input is workflow.ErrKeyConflict when it is relayed, and is tried again
+// when the first has ended by then. Take the key from the work, such as the order's id. In a
+// Do a hash of workflow.CallKey in hex does too, with a suffix for each entry when the action
+// writes several. The CallKey itself is refused, and in a workflow.Run it is new after a
+// reset. A key of the work with another input is workflow.ErrKeyConflict when it is relayed, and is tried again
 // until [WithMaxAttempts]. After any error of the database, roll tx back.
 func Write[In, Out any](ctx context.Context, o *Outbox, tx *sql.Tx, fl workflow.Flow[In, Out], in In, opts ...WriteOption) (string, error) {
 	if o == nil || tx == nil {
