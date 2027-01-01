@@ -344,9 +344,9 @@ func MaxOf(prefix string, fn func(ctx context.Context, key string) (backend.Limi
 // worker has one such function: of several HeldOutside the last one counts, so
 // count everything in it. A nil fn is skipped.
 //
-// It does not keep the place of a failed run: a run of that kind which is resumed would be
-// counted as an outsider to itself, and wait for its own place. A place that stays taken
-// is a row in a table of your own: see workflow.Flow.LimitBy.
+// It does not keep the place of a failed run: once that run is resumed it waits like any
+// other, and another may take its place first, or it waits for the place that it is itself
+// counted for. A place that stays taken is a row in a table of your own: see workflow.Flow.LimitBy.
 func HeldOutside(fn func(ctx context.Context, key string) (int, error)) WorkerOption {
 	return workerFunc(func(o *workerOptions) {
 		if fn != nil {

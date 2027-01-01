@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -42,35 +43,56 @@ func (s *shelf) take(b box) (bool, error) {
 		s.on[b.Name] = true
 		return true, nil
 	}
-	for _, q := range s.queue {
-		if q.Name == b.Name {
-			return false, nil
-		}
+	if slices.ContainsFunc(s.queue, func(q box) bool { return q.Name == b.Name }) {
+		return false, nil
 	}
 	s.queue = append(s.queue, b)
 	s.full <- b.Name
 	return false, nil
 }
 
-// free takes the box off the shelf and hands its place to the first in the queue. That one
-// leaves the queue only after the signal is kept, so a try that comes after a crash tells it
-// again. A DeliveryID keeps the second signal from counting.
+// free takes the box off the shelf and out of the queue, and hands the places that are free
+// to the first ones in the queue. Then it tells them. A box leaves the queue only after the
+// signal is kept, so a try that comes after a crash tells it again, and its DeliveryID keeps
+// the second signal from counting.
 func (s *shelf) free(ctx context.Context, h workflow.Host, name string) error {
+	for _, b := range s.handOn(name) {
+		err := workflow.Send(ctx, h, b.Run, placeIsYours, true, workflow.DeliveryID("place"))
+		switch {
+		case errors.Is(err, workflow.ErrRunEnded), errors.Is(err, workflow.ErrNotFound):
+			err = s.free(ctx, h, b.Name) // it was cancelled while it waited: the next one gets the place
+		case err == nil:
+			s.told(b.Name)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// handOn returns the boxes that have a place and were not told so yet. It is a transaction
+// that is over before anything is sent: in SQLite a Send inside it would wait for its lock.
+func (s *shelf) handOn(name string) (tell []box) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.on, name)
-	for len(s.queue) > 0 && len(s.on) < s.places {
-		next := s.queue[0]
-		err := workflow.Send(ctx, h, next.Run, placeIsYours, true, workflow.DeliveryID("place"))
-		if err != nil && !errors.Is(err, workflow.ErrRunEnded) { // one that was cancelled needs no place
-			return err
+	s.queue = slices.DeleteFunc(s.queue, func(b box) bool { return b.Name == name })
+	for _, b := range s.queue {
+		if len(s.on) < s.places {
+			s.on[b.Name] = true
 		}
-		if err == nil {
-			s.on[next.Name] = true
+		if s.on[b.Name] {
+			tell = append(tell, b)
 		}
-		s.queue = s.queue[1:]
 	}
-	return nil
+	return tell
+}
+
+func (s *shelf) told(name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.queue = slices.DeleteFunc(s.queue, func(b box) bool { return b.Name == name })
 }
 
 var (
@@ -82,7 +104,8 @@ var (
 // blue one still waits: with LimitBy(1) in place of the table it would be let in now. When
 // the red run is repaired and its box is fetched, the blue box gets the place.
 //
-// A cancelled run frees nothing either. Free its place where you cancel it.
+// A cancelled run frees nothing either. Free its place, or its turn in the queue, where you
+// cancel it.
 func Example_placesInATable() {
 	store := &shelf{places: 1, on: map[string]bool{}, full: make(chan string, 1)}
 	eng := engine.New(memory.New())
