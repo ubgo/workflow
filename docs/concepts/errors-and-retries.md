@@ -82,7 +82,7 @@ The library never says `Permanent` for you. When an action starts another run, w
 
 When an action did its work and its result cannot be saved, for example a number that is `NaN` or text that is not valid UTF-8, the call fails with [`ErrUnsaved`](https://pkg.go.dev/github.com/ubgo/workflow#pkg-variables) and `IsPermanent` is false: the money was taken.
 
-A no speaks for its own call, not for the whole run. When a run was refused after it did other work that stands, `IsPermanent` is false for the error that `Call`, `Result` or `RunInline` gives, and the text says what was not given back. [Children](children.md#a-child-that-did-part-of-its-work) shows what a parent does then.
+A no speaks for its own call, not for the whole run. When a run was refused after it did other work that stands, `IsPermanent` is false for the error that `Call`, `Result` or `RunInline` gives, and the text says what was not given back. An error of `Result` or `RunInline` that is no `*RunError`, such as one of the store or of the codec, says nothing of the run, and `IsPermanent` is false for it too. [Children](children.md#a-child-that-did-part-of-its-work) shows what a parent does then.
 
 The same holds when you join two errors with `errors.Join`. `IsPermanent` is true only when no failed call or run among them did work that stands, or may have. A plain error of your own beside the no changes nothing.
 

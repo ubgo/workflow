@@ -204,6 +204,32 @@ func (e unsavedError) As(target any) bool {
 	return errors.As(e.err, target)
 }
 
+// untoldError is an error that somebody marked permanent and that says nothing of what its run
+// did: the store's, the codec's, or why a ctx ended. A charge may stand, so nobody said no.
+// It has no Unwrap, which would show the mark.
+type untoldError struct{ err error }
+
+func (e untoldError) Error() string   { return e.err.Error() }
+func (e untoldError) Permanent() bool { return false }
+
+// Is matches what the error inside matches, but for the mark.
+func (e untoldError) Is(target error) bool { return target != errPermanent && errors.Is(e.err, target) }
+
+// As finds what the error inside holds. What asks for Permanent has found this error itself.
+func (e untoldError) As(target any) bool { return errors.As(e.err, target) }
+
+// untold is err as RunInline and Result return it. A *RunError says itself what the run did.
+func untold(err error) error {
+	if _, ok := err.(*RunError); ok || err == nil {
+		return err
+	}
+	isMarked, err := readSafely(err, "in the error of a run", func(err error, _ bool) bool { return isMarkedPermanent(err) })
+	if isMarked {
+		return untoldError{err}
+	}
+	return err
+}
+
 // unsealedError is a result the codec did not take: the work ran, and nobody has its
 // answer. Its policy may try again, since the codec may work later. Of the codec's
 // error it keeps the text alone, so it is neither permanent nor a definite no.

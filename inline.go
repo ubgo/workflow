@@ -186,8 +186,16 @@ func inTest() bool { return flag.Lookup("test.v") != nil }
 // does not end with ctx. So on a store that does not answer RunInline does not return
 // either; a database driver with a time limit of its own ends it.
 //
+// Any other error says nothing of what the run did, such as one of the store, of the codec
+// or of ctx: a charge may stand. So IsPermanent is false for it, whoever marked it.
+//
 // A nil option is skipped, here and in every other call of this package.
 func RunInline[In, Out any](ctx context.Context, fl Flow[In, Out], in In, opts ...InlineOption) (Out, error) {
+	out, err := runInline(ctx, fl, in, opts)
+	return out, untold(err)
+}
+
+func runInline[In, Out any](ctx context.Context, fl Flow[In, Out], in In, opts []InlineOption) (Out, error) {
 	var zero Out
 	r := &inlineRun{clock: clock.Real{}, codec: jsonCodec{}}
 	for o := range given(opts) {

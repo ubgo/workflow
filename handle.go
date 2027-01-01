@@ -390,7 +390,8 @@ func (h Handle[Out]) Cancel(ctx context.Context) error {
 
 // Result waits until the run is done, cancelled, failed or changed, and
 // returns its output or a *RunError. A failed or changed run has not ended, but
-// Result does not block for days on an operator; Final does.
+// Result does not block for days on an operator; Final does. Any other error says nothing of
+// what the run did, and IsPermanent is false for it, whoever marked it.
 //
 // It reads an output leniently, so that a web server one release behind or ahead keeps
 // working: a field the saved output lacks is its zero, also one with the tag
@@ -403,9 +404,10 @@ func (h Handle[Out]) Result(ctx context.Context) (Out, error) {
 		o, err = h.h.Wait(ctx, ref)
 	}
 	if err != nil {
-		return zero, hostkit.WhyEnded(context.Cause(ctx), err, ErrNotFound, ErrRunEnded, ErrMisuse, ErrUnsupported, ErrDecode)
+		return zero, untold(hostkit.WhyEnded(context.Cause(ctx), err, ErrNotFound, ErrRunEnded, ErrMisuse, ErrUnsupported, ErrDecode))
 	}
-	return decodeOutcome[Out](ref, o)
+	out, err := decodeOutcome[Out](ref, o)
+	return out, untold(err)
 }
 
 // finalPoll is how often Final asks again about a run that waits for an
