@@ -38,6 +38,7 @@ const (
 	stepLaid     = "charge-of-many"                 // some keyed Do calls of one action under one id
 	stepInFlight = "charge-in-flight"               // a Do that a release changes while it is at work
 	stepRefunds  = "charge-given-back-in-many-ways" // a keyed Do, whose refund is made as the seed names
+	stepLoose    = "charge-of-a-detached-child"     // a Call or a Spawn with Detach of a child that fails, and is started again alone
 	stepJoined   = "charge-with-joined-error"       // two keyed Do calls, whose errors are joined
 	partOfJob    = "part-of-a-job"                  // one of the things a plain job does under its one key
 	jobPasses    = "job-passes-on-no"               // a plain job that ends with the no of a run it started
@@ -57,6 +58,7 @@ type wordStep struct {
 	goesOn     bool      // the body goes on when the step or its refund failed
 	slowOnce   bool      // a child stops too late in the first attempt alone
 	byChild    bool      // one of two charges: a child makes it
+	bySpawn    bool      // a detached child is the item of a Spawn
 	promise    string    // what only the old release said of a changed action
 	lists      [2]int    // how many items a Spawn has in the first attempt, and in the later ones
 }
@@ -82,7 +84,8 @@ func (b *wordBody) String() string {
 			word string
 			is   bool
 		}{{" charges", s.charges}, {" retry", s.retry}, {" back", s.back}, {" once", s.backOnce}, {" when done", s.backDone},
-			{" by a " + s.backBy, s.backBy != ""}, {" looks first", s.looksFirst}, {" goes on", s.goesOn}, {" the first time", s.slowOnce}, {" made by a child", s.byChild}} {
+			{" by a " + s.backBy, s.backBy != ""}, {" looks first", s.looksFirst}, {" goes on", s.goesOn}, {" the first time", s.slowOnce}, {" made by a child", s.byChild},
+			{" by a Spawn", s.bySpawn}} {
 			if x.is {
 				say += x.word
 			}
@@ -158,6 +161,8 @@ func (w *wordWriter) body(depth, generations int) *wordBody {
 			if w.oneIn(2) {
 				s.backBy = "child"
 			}
+		case s.what == stepLoose:
+			s.back, s.goesOn, s.bySpawn = false, true, w.oneIn(2)
 		case s.what == stepLaid: // it gives back by itself
 			s.back, s.goesOn = false, true
 		case s.what == stepInFlight:
@@ -202,7 +207,7 @@ func (w *wordWriter) body(depth, generations int) *wordBody {
 
 // isCall reports whether the step is a call of a child.
 func (s wordStep) isCall() bool {
-	return s.kid != nil || s.what == stepParked || s.what == stepCancelled || s.byChild
+	return s.kid != nil || s.what == stepParked || s.what == stepCancelled || s.what == stepLoose || s.byChild
 }
 
 // flow is the flow of a body. Its result names the charges its caller is told of.
@@ -397,6 +402,8 @@ func (m *wordLife) step(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 		return m.spawnItems(ctx, path, s)
 	case stepLaid:
 		return m.laidCalls(ctx, at, s)
+	case stepLoose:
+		ids, err = m.callLoose(ctx, path, s)
 	case stepJoined:
 		return m.joinedCalls(ctx, at, s)
 	case stepMoved:

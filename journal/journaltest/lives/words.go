@@ -61,6 +61,7 @@ type WordGroup struct {
 	kidLinks  bool // the refund of links is a child
 	links     bool // the seed names a refund that is sent without its link, and later with it
 	joins     bool // the seed names how the errors of two calls are joined
+	alone     bool // detached children that failed are started again alone
 	reuses    bool // the order is undone and deleted, and another one begins under its id
 	mixed     bool // any order meets the events that other groups make orders for
 	plain     bool // half of the refunds have no key
@@ -131,6 +132,7 @@ var WordGroups = []WordGroup{
 	{Name: "every event, and an undo that is cut off or taken over", kinds: everyCall, mixed: true, undos: true, Stories: mixedStories},
 	{Name: "a prune between a refund and the undo", kinds: []string{stepKeyed, stepChild, stepChild}, prunes: true,
 		Stories: []string{byPerson, deletedByPerson, chargedAgain, leftToUndo, namedByPerson}},
+	{Name: "a detached child that is started again alone", kinds: []string{stepLoose, stepLoose, stepLoose, stepChild, stepKeyed}, alone: true, Stories: aloneStories},
 	{Name: "an id that another order had", kinds: []string{stepKeyed, stepUnkeyed, stepRun, stepChild}, reuses: true,
 		Stories: []string{idAgain, undoneIDAgain, oldChildAlone, oldParentGave}, OnSQL: []string{idAgain, oldChildAlone}},
 }
@@ -188,74 +190,78 @@ type WordStore struct {
 type wordLife struct {
 	*wordBank
 	testing.TB
-	st          WordStore
-	id          workflow.RunID
-	deaths      *rand.Rand // of the processes; another one, so that a life without them goes the same way
-	top         *wordBody
-	changed     string                                           // what an operator did last, "" for nothing
-	saidNo      map[string]bool                                  // the runs whose last pass ended with a no of its own, by path
-	carried     map[string]string                                // what the generations before did, as the body carries it on, by path
-	over        *overtime.Store                                  // the store of a pass, which keeps back the end of a slow child
-	slow        map[string]time.Duration                         // the paths whose child is slow in this attempt, and the time of the call
-	prunes      bool                                             // the first failure is followed by a prune, and children wait in their later generations
-	released    map[string]bool                                  // the paths whose action runs the new release
-	whole       *wholeStore                                      // what the history would be had nothing been pruned
-	items       itemScript                                       // what the seed names of a Spawn
-	isScripted  bool                                             // the seed names what the first attempts come to
-	late        *lateFacts                                       // when the children of the first attempt go on, when the seed names it
-	began       string                                           // the path of the body that began last
-	atWork      *flight                                          // the refund that was asked for last
-	undoReset   bool                                             // an operator started an undo run again
-	parks       bool                                             // each parked child goes on when chance has it
-	leftBehind  map[workflow.RunID]bool                          // the children that a new key replaced
-	waiting     map[workflow.RunID]workflow.Flow[string, string] // the flows of the children that waited
-	flights     map[string]*flight                               // the refunds that a release may change while they are at work
-	process     *dyingStore                                      // the store of the process that runs the order, nil when it cannot die
-	isHeld      bool                                             // an operator died in a reset, and may hold the run still
-	unkeyed     map[string]int                                   // of each attempt that sent a refund without a key: the processes that had died
-	draws       map[string]drawn                                 // what each attempt has behind a call
-	behind      map[int]drawn                                    // by attempt: what it has, when the seed names it
-	backIn      map[string]int                                   // the attempt that first gave the path back
-	keyUse      *keyUse                                          // which tries read their key, nil in other groups
-	lateCall    *lateCall                                        // which attempts call too late, nil in other groups
-	linked      []*charge                                        // what the flow gave back by a link to a call that says nothing of it
-	moved       *moved                                           // the payment that is never sent, nil in other groups
-	operated    *operated                                        // what an operator does, nil in other groups
-	named       int                                              // with isScripted: how many attempts that is, when it is more than two
-	prices      *prices                                          // of a group whose calls have a price
-	scripts     *scripts                                         // of a group whose tries end as a script says
-	tries       *callTries                                       // of a group whose call has three tries
-	jobTries    *jobTries                                        // of a group whose job is tried again
-	layout      *layouts                                         // which calls a step makes, nil in other groups
-	charging    *chargeInFlight                                  // the charge that a release changes, nil in other groups
-	refunders   *refunders                                       // how each attempt gives back, nil in other groups
-	mixed       *mixed                                           // what comes to any order, nil in other groups
-	options     *resetOptions                                    // the reset with all its options, nil in other groups
-	again       *refundAgain                                     // the refund that is started again, nil in other groups
-	childPrice  *childPrice                                      // of a group whose child has a price, nil in other groups
-	noOf        map[string]bool                                  // the runs whose last pass ended with a permanent error, by path
-	callsBack   map[string]bool                                  // the calls of a child that their caller gave back, by path
-	isBlurred   bool                                             // money went back in a way that the library cannot know
-	tookNewKey  bool                                             // an operator gave a call a new key
-	codecs      *codecs                                          // the codec of the store, nil in other groups
-	isBetween   bool                                             // the undo of now is not the last thing that happens
-	undoneIn    int                                              // the attempt of the order that an undo gave something back of, 0 for none
-	refunding   string                                           // the path that the flow gives back now
-	linkLater   *linkLater                                       // the refund whose link comes later, nil in other groups
-	joined      *joined                                          // how errors are joined, nil in other groups
-	tidies      *rand.Rand                                       // of who cancels undo runs; another one, so that the rest of a life stays as it was
-	reuses      bool                                             // the order ends for good, and is deleted alone
-	endedBy     time.Time                                        // with reuses: a time when the order had ended and its undo had not begun, or both had
-	hosts       *rand.Rand                                       // the clock of each host
-	isAsked     map[journal.RunID]bool                           // the undo runs that somebody cancelled after their work, and that have not ended
-	lostNo      bool                                             // a worker without its lease may have heard a no of the bank to an undo
-	undone      map[agree.TryID]bool                             // the calls that an undo gave back
-	above       *backAbove                                       // the child that the order gives back later, nil in other groups
-	contradicts map[string]string                                // where two readers contradict one another, by the kind
-	fault       string                                           // the first untrue word
-	how         string
-	asked       int // how often the history was held
-	count       map[string]int
+	st           WordStore
+	id           workflow.RunID
+	deaths       *rand.Rand // of the processes; another one, so that a life without them goes the same way
+	top          *wordBody
+	changed      string                                           // what an operator did last, "" for nothing
+	saidNo       map[string]bool                                  // the runs whose last pass ended with a no of its own, by path
+	carried      map[string]string                                // what the generations before did, as the body carries it on, by path
+	over         *overtime.Store                                  // the store of a pass, which keeps back the end of a slow child
+	slow         map[string]time.Duration                         // the paths whose child is slow in this attempt, and the time of the call
+	prunes       bool                                             // the first failure is followed by a prune, and children wait in their later generations
+	released     map[string]bool                                  // the paths whose action runs the new release
+	whole        *wholeStore                                      // what the history would be had nothing been pruned
+	items        itemScript                                       // what the seed names of a Spawn
+	isScripted   bool                                             // the seed names what the first attempts come to
+	late         *lateFacts                                       // when the children of the first attempt go on, when the seed names it
+	began        string                                           // the path of the body that began last
+	atWork       *flight                                          // the refund that was asked for last
+	undoReset    bool                                             // an operator started an undo run again
+	parks        bool                                             // each parked child goes on when chance has it
+	leftBehind   map[workflow.RunID]bool                          // the children that a new key replaced
+	waiting      map[workflow.RunID]workflow.Flow[string, string] // the flows of the children that waited
+	flights      map[string]*flight                               // the refunds that a release may change while they are at work
+	process      *dyingStore                                      // the store of the process that runs the order, nil when it cannot die
+	isHeld       bool                                             // an operator died in a reset, and may hold the run still
+	unkeyed      map[string]int                                   // of each attempt that sent a refund without a key: the processes that had died
+	draws        map[string]drawn                                 // what each attempt has behind a call
+	behind       map[int]drawn                                    // by attempt: what it has, when the seed names it
+	backIn       map[string]int                                   // the attempt that first gave the path back
+	keyUse       *keyUse                                          // which tries read their key, nil in other groups
+	lateCall     *lateCall                                        // which attempts call too late, nil in other groups
+	linked       []*charge                                        // what the flow gave back by a link to a call that says nothing of it
+	moved        *moved                                           // the payment that is never sent, nil in other groups
+	operated     *operated                                        // what an operator does, nil in other groups
+	named        int                                              // with isScripted: how many attempts that is, when it is more than two
+	prices       *prices                                          // of a group whose calls have a price
+	scripts      *scripts                                         // of a group whose tries end as a script says
+	tries        *callTries                                       // of a group whose call has three tries
+	jobTries     *jobTries                                        // of a group whose job is tried again
+	layout       *layouts                                         // which calls a step makes, nil in other groups
+	charging     *chargeInFlight                                  // the charge that a release changes, nil in other groups
+	refunders    *refunders                                       // how each attempt gives back, nil in other groups
+	mixed        *mixed                                           // what comes to any order, nil in other groups
+	options      *resetOptions                                    // the reset with all its options, nil in other groups
+	again        *refundAgain                                     // the refund that is started again, nil in other groups
+	childPrice   *childPrice                                      // of a group whose child has a price, nil in other groups
+	noOf         map[string]bool                                  // the runs whose last pass ended with a permanent error, by path
+	callsBack    map[string]bool                                  // the calls of a child that their caller gave back, by path
+	isBlurred    bool                                             // money went back in a way that the library cannot know
+	tookNewKey   bool                                             // an operator gave a call a new key
+	codecs       *codecs                                          // the codec of the store, nil in other groups
+	isBetween    bool                                             // the undo of now is not the last thing that happens
+	undoneIn     int                                              // the attempt of the order that an undo gave something back of, 0 for none
+	refunding    string                                           // the path that the flow gives back now
+	linkLater    *linkLater                                       // the refund whose link comes later, nil in other groups
+	joined       *joined                                          // how errors are joined, nil in other groups
+	tidies       *rand.Rand                                       // of who cancels undo runs; another one, so that the rest of a life stays as it was
+	reuses       bool                                             // the order ends for good, and is deleted alone
+	endedBy      time.Time                                        // with reuses: a time when the order had ended and its undo had not begun, or both had
+	hosts        *rand.Rand                                       // the clock of each host
+	isAsked      map[journal.RunID]bool                           // the undo runs that somebody cancelled after their work, and that have not ended
+	lostNo       bool                                             // a worker without its lease may have heard a no of the bank to an undo
+	undone       map[agree.TryID]bool                             // the calls that an undo gave back
+	above        *backAbove                                       // the child that the order gives back later, nil in other groups
+	contradicts  map[string]string                                // where two readers contradict one another, by the kind
+	fault        string                                           // the first untrue word
+	how          string
+	asked        int // how often the history was held
+	count        map[string]int
+	alone        bool                      // detached children that failed are started again alone
+	loose        map[workflow.RunID]*loose // those children
+	hasWaited    bool                      // the order waited once for its signal, and such a child could go on meanwhile
+	isLeftToWait bool                      // it waits for that now
 }
 
 // spread is the order of a table of so many that the seed names. It takes them in steps of a
@@ -279,7 +285,7 @@ func (g WordGroup) Words(t testing.TB, st WordStore, run workflow.RunID, seed in
 // life is that life before anything happened.
 func (g WordGroup) life(t testing.TB, st WordStore, run workflow.RunID, seed int64) *wordLife {
 	r := rand.New(rand.NewSource(seed))
-	w := &wordWriter{r: r, kinds: g.kinds, jobs: g.jobs, strict: g.strict, late: g.late || g.prunes, backs: g.prunes || g.drops}
+	w := &wordWriter{r: r, kinds: g.kinds, jobs: g.jobs, strict: g.strict, late: g.late || g.prunes || g.alone, backs: g.prunes || g.drops}
 	m := &wordLife{
 		wordBank: &wordBank{
 			r: r, strict: g.strict, forgets: g.late, mute: g.prunes, drops: g.drops, refunds: map[string]bool{}, undos: g.undos, refused: map[string]bool{},
@@ -302,6 +308,8 @@ func (g WordGroup) life(t testing.TB, st WordStore, run workflow.RunID, seed int
 		slow:       map[string]time.Duration{},
 		prunes:     g.prunes,
 		reuses:     g.reuses,
+		alone:      g.alone,
+		loose:      map[workflow.RunID]*loose{},
 		backIn:     map[string]int{},
 		draws:      map[string]drawn{},
 		parks:      g.parks,
@@ -411,7 +419,7 @@ func (m *wordLife) play(more ...workflow.InlineOption) error {
 		over := m.codecs.playing()
 		_, err = workflow.RunInline(bg, m.flow(m.top, ""), "", append(more, opts...)...)
 		over()
-		if errors.Is(err, workflow.ErrWaiting) && m.passTime() {
+		if errors.Is(err, workflow.ErrWaiting) && (m.goesOnAlone() || m.passTime()) {
 			more = nil
 			continue
 		}
@@ -478,6 +486,11 @@ func (m *wordLife) ready(_ context.Context, w workflow.Waiting) ([]byte, error) 
 	if w.Signal == isPrice.Name() {
 		return m.options.says(), nil
 	}
+	if m.alone && !m.hasWaited { // the order stops as one that waits
+		m.hasWaited, m.isLeftToWait = true, true
+		return nil, workflow.ErrWaiting
+	}
+	m.hasWaited = false
 	if m.r.Intn(2) == 0 {
 		m.prune()
 		if m.prunes { // a pruned generation may be spoken of with more care than its history would need
@@ -523,12 +536,14 @@ func (m *wordLife) live() {
 		if m.deaths.Intn(2) == 0 {
 			m.endStragglers()
 		}
+		m.startAlone()
 		m.holdHistory()
 	}
 	if m.fault == "" {
 		for len(m.stragglers()) > 0 {
 			m.endStragglers()
 		}
+		m.cancelAndStartAlone()
 		m.settle()
 	}
 }
@@ -590,7 +605,7 @@ func (m *wordLife) actions() (out []undo.Action) {
 	names := []string{
 		stepKeyed, stepUnkeyed, stepLate, stepChanged, stepReleased, stepParked, stepSpawn, stepKeyUse, stepTries, stepCancelled,
 		stepReplaced, stepReplaced + newAction, stepRenamed, stepRenamed + newAction, stepDrawn, stepDrawn + newAction, stepDrawn + movedAction,
-		stepPriced, stepScripted, stepLaid, stepInFlight, stepOption, stepJoined, stepMoved,
+		stepPriced, stepScripted, stepLaid, stepInFlight, stepOption, stepJoined, stepMoved, stepLoose,
 	}
 	for _, name := range names {
 		a, ok := undo.Undoable[string, string](bankUndo{name, m.wordBank})
@@ -933,6 +948,7 @@ func (m *wordLife) undoInBetween() {
 	res, err := m.runUndo()
 	m.isBetween = false
 	m.say("undo: %v, passed %v, %v", res.Undone, res.Passed, err)
+	m.alone = false // docs/libraries/undo.md: nothing of an undone order goes on
 	if err != nil {
 		m.cancelUndone()
 		isBack := m.undos || m.codecs != nil && !errors.Is(err, undo.ErrNotCovered) // some of it may be; a refusal moved nothing
