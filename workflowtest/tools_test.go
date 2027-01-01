@@ -645,7 +645,9 @@ func TestWithRefusesWhatIsChecksOwn(t *testing.T) {
 // then, so the replay of one says so.
 func TestReplayOfARunThatGivesBackHoldsItsKeys(t *testing.T) {
 	refund := func(keyed bool) workflow.Flow[string, string] {
-		return flow(func(ctx workflow.Ctx, in string) (string, error) { return workflow.Do(ctx, "refund", sender{keyed}, in) })
+		return flow(func(ctx workflow.Ctx, in string) (string, error) {
+			return workflow.Do(ctx, "refund", sender{keyed}, in)
+		})
 	}
 	h := history(t, refund(true))
 	if len(h.Records) != 1 || !h.Records[0].Keyed {
