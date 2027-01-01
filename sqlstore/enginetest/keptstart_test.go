@@ -196,8 +196,10 @@ func TestARunStartsARunInATransaction(t *testing.T) {
 		}
 		eng := engine.New(s.Backend(), engine.Poll(20*time.Millisecond))
 		kid := workflow.Define("sleeper", func(_ workflow.Ctx, in int) (int, error) { return in, nil })
+		const studies = 6 // at one time, each with a transaction of its own beside the worker's writes
 		var found atomic.Int32
-		one := func(ctx context.Context, in, try int) (run workflow.RunID, err error) {
+		var tries [studies]atomic.Int32 // out of the body: a try after a wait may be in a new pass
+		one := func(ctx context.Context, in int, try int32) (run workflow.RunID, err error) {
 			tx, err := db.BeginTx(ctx, nil)
 			if err != nil {
 				return "", err
@@ -230,10 +232,8 @@ func TestARunStartsARunInATransaction(t *testing.T) {
 			return h.Ref().ID, nil
 		}
 		study := workflow.Define("study", func(ctx workflow.Ctx, in int) (workflow.RunID, error) {
-			try := 0
 			return workflow.Run(ctx, "seat", func(ctx context.Context) (workflow.RunID, error) {
-				try++
-				return one(ctx, in, try)
+				return one(ctx, in, tries[in].Add(1))
 			}, workflow.Retry(workflow.RetryPolicy{Attempts: 4, Initial: time.Millisecond}))
 		})
 		w := eng.Worker()
@@ -241,7 +241,6 @@ func TestARunStartsARunInATransaction(t *testing.T) {
 			t.Fatal(err)
 		}
 		runWorker(t, ctx, w)
-		const studies = 6 // at one time, each with a transaction of its own beside the worker's writes
 		var all []workflow.Handle[workflow.RunID]
 		for i := range studies {
 			h, err := study.Start(ctx, eng, i)
