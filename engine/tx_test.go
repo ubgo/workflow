@@ -203,6 +203,15 @@ func (u *usedUp) Create(context.Context, ...backend.NewRun) ([]backend.Created, 
 func (u *usedUp) Deliver(context.Context, journal.RunID, journal.Record) ([]journal.Change, error) {
 	return nil, u.blocked("Deliver")
 }
+func (u *usedUp) Query(context.Context, backend.RunQuery) (backend.RunPage, error) {
+	return backend.RunPage{}, u.blocked("Query")
+}
+func (u *usedUp) Snapshot(context.Context, journal.RunID) (journal.Snapshot, error) {
+	return journal.Snapshot{}, u.blocked("Snapshot")
+}
+func (u *usedUp) FlowVersion(context.Context, backend.FlowVersionOp) (backend.FlowVersions, error) {
+	return backend.FlowVersions{}, u.blocked("FlowVersion")
+}
 
 // A start in the app's transaction, of any kind, reads and writes through
 // that transaction alone, so a pool of one connection is enough.
@@ -216,6 +225,8 @@ func TestStartTxUsesOneConnection(t *testing.T) {
 	}
 	host, ctx := eng.Tx(nopTxFor(t)), context.Background()
 	limited := txFlow.LimitBy(1, func(in) string { return "k" })
+	skips := txFlow.LimitBy(1, func(in) string { return "s" }, workflow.SkipWhenFull())
+	byName := workflow.Ref[in, out]("tx-flow")
 	for name, start := range map[string]func() error{
 		"plain": func() error { _, err := txFlow.Start(ctx, host, in{ID: "a"}); return err },
 		"keyed": func() error { _, err := txFlow.Start(ctx, host, in{ID: "a"}, workflow.Key("k1")); return err },
@@ -235,6 +246,23 @@ func TestStartTxUsesOneConnection(t *testing.T) {
 			}
 			return nil
 		},
+		"the key with another input": func() error {
+			_, _ = txFlow.Start(ctx, host, in{ID: "a"}, workflow.Key("k4"))
+			if _, err := txFlow.Start(ctx, host, in{ID: "b"}, workflow.Key("k4")); !errors.Is(err, workflow.ErrKeyConflict) {
+				return errors.New("want ErrKeyConflict")
+			}
+			return nil
+		},
+		"skipped when full": func() error {
+			if _, err := skips.Start(ctx, host, in{ID: "a"}); err != nil {
+				return err
+			}
+			if _, err := skips.Start(ctx, host, in{ID: "b"}); !errors.Is(err, workflow.ErrSkipped) {
+				return errors.New("want ErrSkipped")
+			}
+			return nil
+		},
+		"a flow known by its name": func() error { _, err := byName.Start(ctx, host, in{ID: "a"}); return err },
 	} {
 		if err := start(); err != nil {
 			t.Errorf("%s: %v", name, err)

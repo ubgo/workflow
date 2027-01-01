@@ -597,3 +597,12 @@ func TestAnOldReadForgetsNoSignalThatCameSince(t *testing.T) {
 		t.Errorf("the pass knows the signals %v, want %v", got, want)
 	}
 }
+
+// The place of a call keeps five digits for its count, so no host may allow more records.
+func TestAHistoryHasAnUpperBound(t *testing.T) {
+	for given, want := range map[int]int{0: journal.DefaultMaxRecords, 5: 5, 99_999: 99_999, 100_000: 99_999} {
+		if got := newHistory(journal.Limits{Records: given}).limits.Records; got != want {
+			t.Errorf("a limit of %d records counts as %d, want %d", given, got, want)
+		}
+	}
+}

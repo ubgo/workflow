@@ -165,6 +165,29 @@ func TestVersionTools(t *testing.T) {
 	}
 }
 
+// An alert on runs that nothing serves is about those that waited for the given time.
+func TestUnservedCountsFromTheOldestDueRun(t *testing.T) {
+	r := newFakeRig(t)
+	if _, err := verFlow(1).Start(r.ctx, r.eng, in{ID: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	unserved := func() int {
+		vs, err := r.eng.Unserved(r.ctx, time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(vs)
+	}
+	r.fk.Advance(time.Hour - time.Second)
+	if n := unserved(); n != 0 {
+		t.Errorf("%d versions are told of before the hour is over", n)
+	}
+	r.fk.Advance(time.Second)
+	if n := unserved(); n != 1 {
+		t.Errorf("%d versions are told of after an hour, want 1", n)
+	}
+}
+
 // A Ref start is pinned to the flow's current version: the newest the fleet
 // serves, or what versions.SetCurrent set.
 func TestRefStartPinnedToCurrent(t *testing.T) {
