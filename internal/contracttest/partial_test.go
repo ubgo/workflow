@@ -3,6 +3,7 @@ package contracttest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -74,6 +75,20 @@ func TestARefusalSpeaksForTheWholeRun(t *testing.T) {
 		_, _ = act(workflow.Compensating(ctx, paid), "refund-a", workflow.Permanent(errors.New("too late")))
 		return act(ctx, "card-b", nil)
 	})
+	cards := func(name string, n int) workflow.Flow[int, int] {
+		return workflow.Define(name, func(ctx workflow.Ctx, _ int) (int, error) {
+			for i := range n {
+				if _, err := act(ctx, "card", nil); err != nil {
+					return 0, err
+				}
+				paid, _ := workflow.LastCall(ctx)
+				if _, err := act(workflow.Compensating(ctx, paid), "refund", workflow.Permanent(errors.New("too late"))); err == nil {
+					return 0, fmt.Errorf("the refund of card %d was not refused", i)
+				}
+			}
+			return 0, nil
+		})
+	}
 	paidBack := workflow.Define("paid-back-done", func(ctx workflow.Ctx, _ int) (int, error) {
 		if _, err := act(ctx, "charge", nil); err != nil {
 			return 0, err
@@ -149,6 +164,10 @@ func TestARefusalSpeaksForTheWholeRun(t *testing.T) {
 		"a child of a done child that left more than it told":    {refunds("back-deep", over("over-changed", changedCard)), "not given back: below#0/below#0/card-a#0"},
 		"children of a done child, given back":                   {refunds("back-each", spawning("each-paid-back", paidBack)), ""},
 		"children of a done child that left more than they told": {refunds("back-each-told", spawning("each-changed", changedCard)), "not given back: below#0/each#0/card-a#0"},
+		"a done child that left more than it names": {refunds("back-many", cards("five-cards", 5)),
+			"not given back: below#0/card#0, below#0/card#1, below#0/card#2 and 2 more"},
+		"a child of a done child that left more than it names":   {refunds("back-many-deep", over("over-many", cards("deep-cards", 5))), " and 2 more"},
+		"children of a done child that left more than they name": {refunds("back-each-many", spawning("each-many", cards("each-cards", 4))), " and 5 more"},
 		"a done child that gave its own work back": {after("nothing-to-do", func(ctx workflow.Ctx) error {
 			_, err := workflow.Call(ctx, "below", paidBack, 0)
 			return err

@@ -38,6 +38,8 @@ type ChildEnd struct {
 	// compensation of the call does not speak for: a done child tells its result, and not
 	// that it could not give something back. Empty: there is none.
 	Untold []string `json:"Untold,omitempty"`
+	// UntoldMore is how many such things there are beside those that Untold names.
+	UntoldMore int `json:"UntoldMore,omitempty"`
 	// What Out is opened with: the child's own key, labels and codec.
 	RunKey string            `json:"RunKey,omitempty"`
 	Labels map[string]string `json:"Labels,omitempty"` // left out, like Out, with CountsOnly
@@ -54,8 +56,10 @@ type GroupEnd struct {
 	Children  []ChildEnd `json:"Children"`  // one for each item, by Index
 	// NothingLeft: each of them left nothing (ChildEnd.NothingLeft, NoEffect or Definite).
 	NothingLeft bool `json:"NothingLeft,omitempty"`
-	// Untold names a few of all the things that are Untold in their ends.
-	Untold []string `json:"Untold,omitempty"`
+	// Untold names a few of all the things that are Untold in their ends, and UntoldMore
+	// is how many more there are.
+	Untold     []string `json:"Untold,omitempty"`
+	UntoldMore int      `json:"UntoldMore,omitempty"`
 }
 
 // GroupOf counts ends into a group's Done payload; counts leaves the
@@ -66,7 +70,9 @@ func GroupOf(ends []ChildEnd, counts bool) GroupEnd {
 	g.NothingLeft = true
 	for i, e := range g.Children {
 		g.NothingLeft = g.NothingLeft && (e.NothingLeft || e.NoEffect || e.Definite)
-		g.Untold = append(g.Untold, e.Untold[:min(len(e.Untold), mostLeft-len(g.Untold))]...)
+		some := min(len(e.Untold), mostLeft-len(g.Untold))
+		g.Untold = append(g.Untold, e.Untold[:some]...)
+		g.UntoldMore += len(e.Untold) - some + e.UntoldMore
 		switch e.Status {
 		case RunDone:
 			g.Succeeded++

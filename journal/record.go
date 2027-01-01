@@ -105,6 +105,7 @@ type Record struct {
 	NoEffect    bool         `json:"noEffect,omitempty"`
 	NothingLeft bool         `json:"nothingLeft,omitempty"` // a Call whose child told so: ChildEnd.NothingLeft
 	Untold      []string     `json:"untold,omitempty"`      // a Call: what its child told as ChildEnd.Untold
+	UntoldMore  int          `json:"untoldMore,omitempty"`  // a Call: what its child told as ChildEnd.UntoldMore
 	Detached    bool         `json:"detached,omitempty"`    // a Call or Spawn whose children outlive the parent
 	Compensates string       `json:"compensates,omitempty"` // the key of the call this one undoes
 	Reclaims    int          `json:"reclaims,omitempty"`    // how often a claim found it running after a lost lease

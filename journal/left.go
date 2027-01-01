@@ -14,8 +14,9 @@ const mostLeft = 3
 type remains struct {
 	Stand
 	// below names what is left, when the thing is a call that was given back and its
-	// child had not told of all that it left.
+	// child had not told of all that it left, and more is how many it does not name.
 	below []string
+	more  int
 }
 
 // left is what of the run and of the runs below it stands or may and was not given
@@ -48,7 +49,7 @@ func (v View) leftUnder(stands []Stand, above compensationClaim) []remains {
 			named[s.effect] = true
 		case s.Reached: // the later call of the same child is in the list, or its child told that nothing is left: each end tells of every attempt
 		case !told.all || len(told.but) > 0 || s.Pruned && !s.GivenBack && s.in.Pruned.Children > 0: // a line does not say what the children told
-			out = append(out, remains{Stand: s, below: told.but})
+			out = append(out, remains{Stand: s, below: told.but, more: told.more})
 		}
 	}
 	return out
@@ -106,6 +107,7 @@ type toldBelow struct {
 	all     bool     // each of them told
 	nothing bool     // nothing is left in any
 	but     []string // what a compensation of the call does not speak for, a few by name
+	more    int      // how many more of these there are
 }
 
 // toldBelow reads what the children of call r, a record of stretch s, told. Any other
@@ -113,10 +115,10 @@ type toldBelow struct {
 func (v View) toldBelow(r Record, s Stretch) toldBelow {
 	switch r.Kind {
 	case KindCall:
-		return toldBelow{all: r.heardEnd(), nothing: r.NothingLeft, but: r.Untold}
+		return toldBelow{all: r.heardEnd(), nothing: r.NothingLeft, but: r.Untold, more: r.UntoldMore}
 	case KindSpawn:
 		g, ok := v.leftByGroup(Address{Instance: s.Instance, Attempt: r.Attempt, Key: r.Key})
-		return toldBelow{all: ok, nothing: g.NothingLeft, but: g.Untold}
+		return toldBelow{all: ok, nothing: g.NothingLeft, but: g.Untold, more: g.UntoldMore}
 	}
 	return toldBelow{all: true}
 }
@@ -126,6 +128,7 @@ func (v View) toldBelow(r Record, s Stretch) toldBelow {
 type leftBelow struct {
 	NothingLeft bool
 	Untold      []string
+	UntoldMore  int
 }
 
 // leftByGroup is what the children of the Spawn at that address left, once all ended.
@@ -165,8 +168,9 @@ func (st *RunState) sayWhatIsLeft() {
 	st.Err = &err
 }
 
-// namesOf name the first few things, and count the others. Two attempts may have left the
-// same by name, as a Spawn that was made again does: that is said once.
+// namesOf name the first few things, and count the others, those too that a child left and
+// did not name. Two attempts may have left the same by name, as a Spawn that was made again
+// does: that is said once.
 func namesOf(left []remains, generations int) (names []string, more int) {
 	said, things := map[string]bool{}, 0
 	for _, x := range left {
@@ -184,10 +188,11 @@ func namesOf(left []remains, generations int) (names []string, more int) {
 		switch {
 		case len(of) == 0:
 		case things == mostLeft:
-			more++
+			more += len(of) + x.more
 		default:
 			things++
 			names = append(names, of...)
+			more += x.more
 		}
 	}
 	return names, more
