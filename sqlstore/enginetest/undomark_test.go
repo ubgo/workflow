@@ -62,7 +62,7 @@ func TestAResetOfAChildClearsTheMarksAboveIt(t *testing.T) {
 				}
 				said := "-"
 				if v.Undone != nil {
-					said = fmt.Sprint(len(v.Undone.Calls), " ", v.Undone.Calls[0])
+					said = fmt.Sprint(len(v.Undone.Calls), " ", v.Undone.Calls[0].Identity)
 				}
 				out = append(out, said)
 			}
