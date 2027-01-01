@@ -376,3 +376,119 @@ func TestNoReplyOfADoneRunWasNeverActedOn(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// twice is an action that asks one question two times, as a try that runs again does.
+type twice struct {
+	h       update.Asker
+	ref     workflow.RunRef
+	between func() error
+	second  *error
+}
+
+func (twice) Name() string { return "ask.twice" }
+func (a twice) Run(ctx context.Context, q int) (int, error) {
+	first, err := update.Ask[int, int](ctx, a.h, a.ref, add, q, update.Poll(time.Millisecond))
+	if err != nil {
+		return 0, err
+	}
+	if err := a.between(); err != nil {
+		return 0, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	_, *a.second = update.Ask[int, int](ctx, a.h, a.ref, add, q, update.Poll(time.Millisecond))
+	return first, nil
+}
+
+// A child answers, in its second generation or in its first before it goes on. Then a reset
+// of its parent starts it again from the first one, without the signals. It keeps the id of the
+// request and never takes it again, so the next try of the same Ask ends at once.
+func TestAskOfAChildThatStartedAgainSaysNoReply(t *testing.T) {
+	proceed := workflow.NewSignal[int]("proceed")
+	for name, answersIn := range map[string]int{"in its first generation": 1, "in its second generation": 2} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			eng := engine.New(memory.New(), engine.Poll(5*time.Millisecond))
+			var kid workflow.Flow[int, int]
+			kid = workflow.Define("kid", func(ctx workflow.Ctx, gen int) (int, error) {
+				if _, err := workflow.Wait(ctx, "proceed", proceed); err != nil {
+					return 0, err
+				}
+				if gen == answersIn {
+					req, err := workflow.Wait(ctx, "add", add)
+					if err != nil {
+						return 0, err
+					}
+					if _, err := update.Reply(ctx, req, func(_ context.Context, q int) (int, error) { return q * 10, nil }); err != nil {
+						return 0, err
+					}
+				}
+				if gen == 1 {
+					return 0, kid.ContinueAsNew(ctx, 2)
+				}
+				return gen, nil
+			}, workflow.Accepts(proceed, add))
+			parent := workflow.Define("parent", func(ctx workflow.Ctx, _ int) (int, error) { return workflow.Call(ctx, "kid", kid, 1) })
+			w := eng.Worker()
+			if err := w.Register(kid, parent); err != nil {
+				t.Fatal(err)
+			}
+			ended := make(chan error, 1)
+			go func() { ended <- w.Start(ctx) }()
+			defer func() { cancel(); <-ended }()
+			run, err := parent.Start(ctx, eng, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := eng.Idle(ctx); err != nil {
+				t.Fatal(err)
+			}
+			h := history.Of(eng)
+			view, err := h.Export(ctx, run.Ref())
+			if err != nil || len(view.Children) != 1 {
+				t.Fatalf("the parent has the children %v, %v", view.Children, err)
+			}
+			ref := workflow.RunRef{Flow: "kid", ID: view.Children[0].Run}
+			step := func() error {
+				return errors.Join(workflow.Send(ctx, eng, ref, proceed, 0), eng.Idle(ctx))
+			}
+			for range answersIn { // it waits for the request then
+				if err := step(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var second error
+			ask := twice{h: h, ref: ref, second: &second, between: func() error {
+				if answersIn == 1 {
+					if err := step(); err != nil {
+						return err
+					}
+				}
+				if _, err := run.Result(ctx); err != nil {
+					return err
+				}
+				if err := eng.Reset(ctx, run.Ref(), journal.ResetRequest{From: "kid#0", DropSignals: true}); err != nil {
+					return err
+				}
+				if err := eng.Idle(ctx); err != nil {
+					return err
+				}
+				v, err := h.Export(ctx, ref)
+				if err == nil && (v.Generation != 1 || v.Status != journal.RunWaiting || len(v.Past) != 2) {
+					err = fmt.Errorf("the child is %s in generation %d with %d stretches; want it waiting in its first, with 2", v.Status, v.Generation, len(v.Past))
+				}
+				return err
+			}}
+			asker := workflow.Define("asker", func(ctx workflow.Ctx, q int) (int, error) {
+				return workflow.Do(ctx, "ask", ask, q, workflow.Retry(workflow.RetryPolicy{Attempts: 1}))
+			})
+			if first, err := workflow.RunInline(ctx, asker, 5); err != nil || first != 50 {
+				t.Fatalf("the first try: %d, %v", first, err)
+			}
+			if !errors.Is(second, update.ErrNoReply) {
+				t.Errorf("the next try: %v, want ErrNoReply", second)
+			}
+		})
+	}
+}

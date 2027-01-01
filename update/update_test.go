@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -710,5 +711,51 @@ func TestAskRefusesAReplyWithoutARequiredField(t *testing.T) {
 	}
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+// pastHost shows a run in its first generation until a request came, and then in its
+// third. The first was reset after it had replied, and its next attempt replied anew.
+type pastHost struct {
+	*host
+	reply string // the id of the reply, once the request came
+}
+
+func (h *pastHost) Deliver(_ context.Context, _ workflow.RunRef, d workflow.Delivery) error {
+	var q update.Request[int]
+	err := json.Unmarshal(d.Payload, &q)
+	h.reply = "reply-" + q.ID
+	return err
+}
+
+func (h *pastHost) Export(ctx context.Context, ref workflow.RunRef) (journal.View, error) {
+	vs, err := h.ExportAll(ctx, ref)
+	return vs[0], err
+}
+
+func (h *pastHost) ExportAll(_ context.Context, ref workflow.RunRef) ([]journal.View, error) {
+	if h.reply == "" {
+		return []journal.View{{Run: ref.ID, Generation: 1, Attempt: 1, Status: journal.RunWaiting}}, nil
+	}
+	said := func(answer string) []journal.Record {
+		return []journal.Record{{Key: h.reply + "#0", ID: h.reply, Kind: journal.KindRun, Status: journal.StatusDone, Output: []byte(answer)}}
+	}
+	reset := journal.Stretch{Generation: 1, Attempt: 1, Records: said("1")}
+	last := journal.Stretch{Generation: 1, Attempt: 2, Records: said("2"), Continued: true}
+	return []journal.View{
+		{Run: ref.ID, Generation: 3, Attempt: 1, Status: journal.RunWaiting, Past: []journal.Stretch{reset, last, {Generation: 2, Attempt: 1, Continued: true}}},
+		{Run: ref.ID, Generation: 2, Attempt: 1, Status: journal.RunContinued},
+		{Run: ref.ID, Generation: 1, Attempt: 2, Status: journal.RunContinued, Records: last.Records, Past: []journal.Stretch{reset}},
+	}, nil
+}
+
+// A reply that a reset ended does not hide the one that the next attempt gave, when the run
+// has gone on to later generations since.
+func TestAskFindsTheReplyAfterTheResetOfAnEndedGeneration(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	got, err := update.Ask[int, int](ctx, &pastHost{host: newHost()}, workflow.RunRef{Flow: "cart", ID: "r"}, add, 3, update.Poll(time.Millisecond))
+	if err != nil || got != 2 {
+		t.Fatalf("%d, %v; want 2, the answer of the attempt that stands", got, err)
 	}
 }

@@ -292,10 +292,13 @@ func (p pendingRequest[A]) readReply(ctx context.Context) (A, bool, error) {
 		if a, found, err := findReply[A](ctx, p.h, g, p.reply); found || err != nil {
 			return a, found, err
 		}
-		// A reply an attempt saved before a reset ended it is history.
-		// The new attempt may take the request again (a reset keeps it
-		// unless it drops signals) and reply anew, so asking again may
-		// act on it twice: the caller decides.
+	}
+	// A reply an attempt saved before a reset ended it is history.
+	// The new attempt may take the request again (a reset keeps it
+	// unless it drops signals) and reply anew, so asking again may
+	// act on it twice: the caller decides. This comes after the loop: a
+	// later attempt may have given the reply in an ended generation.
+	for _, g := range views {
 		if repliedBeforeReset(g, p.reply) {
 			return zero, false, fmt.Errorf("%w: run %s answered in an attempt a reset ended", ErrNoReply, g.Run)
 		}
@@ -369,11 +372,12 @@ func requestID[Q any](ctx context.Context, to workflow.RunRef, sig string, q Q) 
 	return id, []workflow.SendOption{workflow.DeliveryID("update-" + id)}, nil
 }
 
-// repliedBeforeReset reports whether an attempt of v's generation that a reset ended
-// saved the reply. A reply that was still to be tried again had not answered.
+// repliedBeforeReset reports whether an attempt that a reset ended saved the reply, also
+// one of another generation: a child that a reset of its parent starts again is in its first
+// generation once more. A reply that was still to be tried again had not answered.
 func repliedBeforeReset(v journal.View, want string) bool {
 	for _, st := range v.Past {
-		if st.Generation != v.Generation { // an ended generation, not a reset
+		if st.Continued { // an ended generation, not a reset: its reply is found where it is
 			continue
 		}
 		for _, r := range st.Records {
