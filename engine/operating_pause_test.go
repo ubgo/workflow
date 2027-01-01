@@ -171,3 +171,35 @@ func TestALimitSetByHandStays(t *testing.T) {
 	r.idle(r.eng)
 	r.is("somebody set 2", hs[4].Ref(), journal.RunWaiting)
 }
+
+// The Timeout of a whole run goes on during a pause too. A run whose time passed is
+// cancelled when the pause is lifted, before it does anything, and cannot be reset.
+func TestTheTimeoutOfARunGoesOnInAPause(t *testing.T) {
+	r := newFakeRig(t)
+	var charged atomic.Int32
+	fl := workflow.Define("ops-whole", func(ctx workflow.Ctx, _ in) (out, error) {
+		return workflow.Run(ctx, "charge", func(context.Context) (out, error) {
+			charged.Add(1)
+			return out{N: 1}, nil
+		})
+	}, workflow.Timeout(2*time.Hour))
+	r.deploy(fl)
+	target := backend.PauseTarget{Flow: "ops-whole"}
+	if err := r.eng.Pause(r.ctx, target); err != nil {
+		t.Fatal(err)
+	}
+	h := startAll(r, fl, "a")[0]
+	r.advance(3 * time.Hour)
+	r.is("paused, its time over", h.Ref(), journal.RunQueued)
+	if err := r.eng.Unpause(r.ctx, target); err != nil {
+		t.Fatal(err)
+	}
+	r.idle(r.eng)
+	r.is("lifted", h.Ref(), journal.RunCancelled)
+	if n := charged.Load(); n != 0 {
+		t.Errorf("%d charges, want none", n)
+	}
+	if err := r.eng.Reset(r.ctx, h.Ref(), journal.ResetRequest{From: journal.FromStart}); !errors.Is(err, workflow.ErrRunEnded) {
+		t.Errorf("the reset: %v, want ErrRunEnded", err)
+	}
+}

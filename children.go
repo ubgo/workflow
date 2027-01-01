@@ -60,13 +60,13 @@ func (detachOption) spawnOpt(s *childSettings) { s.detach = true }
 //
 // The Done of a detached group is sent as for any other, to the generation that made it.
 //
-// Spawn of one input with Detach starts a job and goes on without it. When that job
-// fails, only a reset of its parent repairs it, also after the parent is done: Resume and
-// Reset of the child alone are refused, and what the parent did after the call is made
-// again too. The child can be reset alone only once the parent was cancelled, went on
-// with ContinueAsNew or is pruned. For work that a person must be able to repair
-// without the parent, start a flow in an action or a Run function ([Flow.Start]): that run has no
-// parent. Nothing cancels it with this one, and no Done tells how it ended.
+// Spawn of one input with Detach starts a job and goes on without it. When that job fails,
+// only a reset of its parent repairs it, also after the parent is done: Resume and Reset of
+// the child alone are refused, and what the parent did after the call is made again too. The
+// child can be reset alone only once the parent was cancelled, went on with ContinueAsNew or
+// is pruned. For work that a person must be able to repair without the parent, start a flow
+// in an action ([Flow.Start] in a [Do]): that run has no parent. Nothing cancels it with
+// this one, and no Done tells how it ended.
 func Detach() DetachOption { return detachOption{} }
 
 // identity is what a Call or Spawn of a flow is saved as: the flow's name and

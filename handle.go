@@ -185,9 +185,10 @@ func Labels(m map[string]string) StartOption {
 // that run already has the DeliveryID.
 //
 // A Start inside a call, with no Key, that runs again finds the run it created with the
-// signal. It succeeds also when that run has ended, or its history was pruned since. It
-// returns ErrRunEnded only when the run has ended without this signal, which is so when
-// the call now sends another value than in its earlier try.
+// signal, but not in a Run function after a reset: see [Flow.Start]. It succeeds also when
+// that run has ended, or its history was pruned since. It returns ErrRunEnded only when the
+// run has ended without this signal, which is so when the call now sends another value than
+// in its earlier try.
 //
 // With another input Start returns ErrKeyConflict, and nobody got the signal. That error
 // matches ErrExists too, so ask for it first: see [Key].
@@ -206,13 +207,12 @@ type QueueOption struct{ name string }
 // Start and Call, the children on Spawn. The name has at most 128 bytes, UTF-8 without
 // a zero byte; any other is ErrMisuse.
 //
-// It is fixed when the run is started. ContinueAsNew and a reset keep it, and so does a
-// move to a version whose Define names another queue: some worker with the code of that
-// version must serve the old queue too, or the run waits for ever. A child that a reset of
-// its parent starts again stays in its queue as well. To move work that waits, let a
-// worker of the new group serve the old queue beside its own (engine.Queues). Or let the
-// flow take a signal, start its successor in the other queue with [Flow.Start] in a [Run],
-// and end.
+// It is fixed when the run is started. ContinueAsNew and a reset keep it, and so does a move
+// to a version whose Define names another queue: some worker with the code of that version
+// must serve the old queue too, or the run waits for ever. A child that a reset of its
+// parent starts again stays in its queue as well. To move work that waits, let a worker of
+// the new group serve the old queue beside its own (engine.Queues). Or let the flow take a
+// signal, start its successor in the other queue with [Flow.Start] in a [Do], and end.
 func Queue(name string) QueueOption { return QueueOption{name: name} }
 
 func (o QueueOption) defineOpt(s *flowSettings) { s.queue = o.name }
@@ -236,12 +236,15 @@ func (o QueueOption) spawnOpt(s *childSettings) { s.queue = o.name }
 // input and Detach. If a person must be able to repair that job alone when it fails,
 // start it in an action instead: see [Detach].
 //
-// Inside an action or a Run function, a start with no Key gets one made from
-// the call and the input, and kept as with KeepKey: the call run again after a
-// crash finds the run it started. Of two starts in one call with the same flow and input,
-// it finds them in the order they are made, so give each a [Key] when they differ in
-// anything else, such as their signal. A flow's own Ctx is refused, since a start is not
-// a saved call (use Spawn or Call); the one exception is a plain job's body.
+// Inside an action or a Run function, a start with no Key gets one made from the call and
+// the input, and kept as with KeepKey: the call made again, by a retry or after a crash,
+// finds the run it started. So does an action that a reset makes again with the same input.
+// A Run function has a new key at each reset (see [CallKey]), so the start makes a second
+// run then, which does all its work again: start a flow in a [Do], or give a [Key] with
+// [KeepKey]. Of two starts in one call with the same flow and input, it finds them in the
+// order they are made, so give each a [Key] when they differ in anything else, such as their
+// signal. A flow's own Ctx is refused, since a start is not a saved call (use Spawn or
+// Call); the one exception is a plain job's body.
 func (fl Flow[In, Out]) Start(ctx context.Context, h Host, in In, opts ...StartOption) (Handle[Out], error) {
 	cs, err := hostCall(ctx, "Start", true)
 	if err != nil {

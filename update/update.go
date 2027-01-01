@@ -123,13 +123,15 @@ func replyID(request string) string { return "reply-" + request }
 // service that does not answer before the send is an error at once. Once the
 // request is sent, Ask asks that service again until ctx ends.
 //
-// Inside a call, a try that runs again asks the same request and gets its reply,
-// in whichever generation answered it. Two equal questions to one run in one call
-// are one request. A run past its first generation, on a host that cannot read
-// ended generations, gives ErrNoReply without a send. When the generation that
-// answered was pruned (engine.Retention), the run remembers neither the reply nor
-// the request, so a try that comes after that asks anew and the run may act twice.
-// That needs a call that was cut off and goes on later than the retention.
+// Inside a call, a try that runs again asks the same request and gets its reply, in
+// whichever generation answered it. So does an action that a reset makes again with the same
+// input. A workflow.Run that a reset makes again asks anew, and the run may act twice: ask
+// in a workflow.Do. Two equal questions to one run in one call are one request. A run past
+// its first generation, on a host that cannot read ended generations, gives ErrNoReply
+// without a send. When the generation that answered was pruned (engine.Retention), the run
+// remembers neither the reply nor the request, so a try that comes after that asks anew and
+// the run may act twice. That needs a call that was cut off and goes on later than the
+// retention.
 //
 // When ctx ends first, the error names the cause of ctx, and the run may still act on the
 // request. No error of Ask is workflow.IsPermanent, whoever marked it, since an earlier try may

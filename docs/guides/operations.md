@@ -175,7 +175,7 @@ QUEUE  QUEUED  DELAYED  RUNNING  WAITING  FAILED  CHANGED  OLDEST DUE           
        1       0        0        0        0       0        2027-01-04T11:00:00Z  false
 ```
 
-Pause a queue with `--queue mail`, and the default queue, the one without a name, with `--default`. The column `PAUSED` is about the queue, so it says `false` here: it is the flow that is paused. `workflow pauses` lists all of them. `QUEUED` counts runs that are due and wait for a worker. A run that is to start later is under `DELAYED`. A pause stays until somebody lifts it, also over restarts and deploys. The time limits of waits go on meanwhile.
+Pause a queue with `--queue mail`, and the default queue, the one without a name, with `--default`. The column `PAUSED` is about the queue, so it says `false` here: it is the flow that is paused. `workflow pauses` lists all of them. `QUEUED` counts runs that are due and wait for a worker. A run that is to start later is under `DELAYED`. A pause stays until somebody lifts it, also over restarts and deploys. Time limits go on meanwhile, those of waits and the [`Timeout`](https://pkg.go.dev/github.com/ubgo/workflow#Timeout) of a whole run. A run whose `Timeout` passed is cancelled when the pause is lifted, and a cancelled run cannot be reset.
 
 One schedule is paused with `workflow schedule report nightly pause`, and `workflow trigger report nightly` starts its run now. See [Schedules and limits](../concepts/schedules-and-limits.md#change-a-schedule-while-it-runs).
 

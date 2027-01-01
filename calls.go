@@ -155,10 +155,10 @@ type TimeoutOption struct{ d time.Duration }
 // still, and so does that of a Wait or Select for the children of a Spawn (Done, Ended). That
 // of a wait for signals from outside alone goes on, since it is often a date.
 //
-// On Define it bounds the whole run, every generation of it, and ends it cancelled;
-// there a time below 0 is refused with ErrMisuse. That time starts with the run, or
-// at its At, so the wait in a queue counts. It starts again at a resume, at a reset,
-// and when a parent starts the child again.
+// On Define it bounds the whole run, every generation of it, and ends it cancelled; there a
+// time below 0 is refused with ErrMisuse. That time starts with the run, or at its At, so
+// the wait in a queue counts, and a pause does too (Engine.Pause). It starts again at a
+// resume, at a reset, and when a parent starts the child again.
 func Timeout(d time.Duration) TimeoutOption { return TimeoutOption{d} }
 
 func (o TimeoutOption) defineOpt(s *flowSettings) { s.timeout = o.d }

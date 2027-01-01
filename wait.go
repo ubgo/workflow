@@ -454,10 +454,12 @@ func delivery[T any](s Signal[T], v T, opts []SendOption) (Delivery, error) {
 // flow: a start that does not, or a later one that does, still leaves the key to
 // name another run.
 //
-// A Send made inside a call with no DeliveryID gets one made from the call, the run
-// as to names it, and the payload. So a call that runs again sends it once to each run,
-// in whatever order. Name a run the same way each time: by its ID and by its key are two
-// sends. Two equal sends to one run in the same call are two signals.
+// A Send made inside a call with no DeliveryID gets one made from the call, the run as to
+// names it, and the payload. So a call that runs again sends it once to each run, in
+// whatever order. A reset that goes back over a [Run] sends it a second time, since a Run
+// has a new key then: send in a [Do], or give a DeliveryID. Name a run the same way each
+// time: by its ID and by its key are two sends. Two equal sends to one run in the same call
+// are two signals.
 func Send[T any](ctx context.Context, h Host, to RunRef, s Signal[T], v T, opts ...SendOption) error {
 	cs, err := hostCall(ctx, "Send", true)
 	if err != nil {
