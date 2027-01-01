@@ -167,11 +167,12 @@ func TestARefusalSpeaksForTheWholeRun(t *testing.T) {
 			_, err := act(workflow.Compensating(ctx, below), "refund", nil)
 			return err
 		}), ""},
-		"a done child, given back":                               {refunds("back-done", paidBack), ""},
-		"a done child that left more than it told":               {refunds("back-told", changedCard), "not given back: below#0/card-a#0"},
-		"a child of a done child that left more than it told":    {refunds("back-deep", over("over-changed", changedCard)), "not given back: below#0/below#0/card-a#0"},
-		"children of a done child, given back":                   {refunds("back-each", spawning("each-paid-back", paidBack)), ""},
-		"children of a done child that left more than they told": {refunds("back-each-told", spawning("each-changed", changedCard)), "not given back: below#0/each#0/card-a#0"},
+		"a done child, given back":                            {refunds("back-done", paidBack), ""},
+		"a done child that left more than it told":            {refunds("back-told", changedCard), "not given back: below#0/card-a#0"},
+		"a child of a done child that left more than it told": {refunds("back-deep", over("over-changed", changedCard)), "not given back: below#0/below#0/card-a#0"},
+		"children of a done child, given back":                {refunds("back-each", spawning("each-paid-back", paidBack)), ""},
+		"children of a done child that left more than they told": {refunds("back-each-told", spawning("each-changed", changedCard)),
+			"not given back: below#0/each#0/6b86b273ff34fce1#0/card-a#0 (it may have been given back), below#0/each#0/d4735e3a265e16ee#0/card-a#0 (it may have been given back)"},
 		"a done child that left more than it names": {refunds("back-many", cards("five-cards", 5)),
 			"not given back: below#0/card-0#0 (it may have been given back), below#0/card-1#0 (it may have been given back), below#0/card-2#0 (it may have been given back) and 2 more"},
 		"a child of a done child that left more than it names":   {refunds("back-many-deep", over("over-many", cards("deep-cards", 5))), " and 2 more"},

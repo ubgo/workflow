@@ -66,13 +66,17 @@ func TestARefundOfACallNobodyHeardOfMayBeTooEarly(t *testing.T) {
 func TestAChildThatCannotStartAgainTellsWhatItLeft(t *testing.T) {
 	for _, sh := range shapes {
 		t.Run(sh.name, func(t *testing.T) {
+			item := "" // a Spawn tells of which of its children it speaks
+			if sh.size > 0 {
+				item = "key/"
+			}
 			for name, c := range map[string]struct {
 				did    []Record
 				untold []string
 			}{
 				"it only read": {[]Record{does("look#0", "i/look", func(r *Record) { r.NoEffect = true })}, nil},
 				"it could not give it back": {[]Record{does("ten#0", "i/ten", keyed),
-					does("back#0", "i/back", keyed, undoes("ten#0"), func(r *Record) { r.Status = StatusFailed })}, []string{"g2/ten#0 (it may have been given back)"}},
+					does("back#0", "i/back", keyed, undoes("ten#0"), func(r *Record) { r.Status = StatusFailed })}, []string{item + "g2/ten#0 (it may have been given back)"}},
 			} {
 				w := newWorld(t, sh)
 				w.create(w.req)
@@ -95,7 +99,7 @@ func TestAChildThatCannotStartAgainTellsWhatItLeft(t *testing.T) {
 			w := newWorld(t, sh)
 			wasPruned(w)
 			w.create(w.req)
-			if ends := w.ends(); len(ends) != 1 || ends[0].NothingLeft || !slices.Equal(ends[0].Untold, []string{"the work of run gone (it may have been given back)"}) {
+			if ends := w.ends(); len(ends) != 1 || ends[0].NothingLeft || !slices.Equal(ends[0].Untold, []string{item + "the work of run gone (it may have been given back)"}) {
 				t.Errorf("a run that is gone: %+v", ends)
 			}
 		})
@@ -172,6 +176,13 @@ func TestAnErrorNamesEachThingOnce(t *testing.T) {
 		}
 		msg := refused(st).Msg
 		names := strings.Split(strings.TrimSuffix(msg[strings.LastIndex(msg, ": ")+2:], " and 1 more"), ", ")
+		for i, name := range names { // nobody heard of the children of ship#0, so it may be back
+			bare, aside := cutAside(name)
+			if (aside != "") != (bare == "ship#0") {
+				t.Errorf("%q, want a doubt about ship#0 alone", msg)
+			}
+			names[i] = bare
+		}
 		slices.Sort(names)
 		if len(slices.Compact(slices.Clone(names))) != len(names) || len(names) != min(1+len(others), mostLeft) || !slices.Contains(names, "ship#0") && len(others) == 1 ||
 			strings.HasSuffix(msg, " and 1 more") != (len(others) == 3) {
