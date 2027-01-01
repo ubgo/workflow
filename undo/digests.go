@@ -12,15 +12,16 @@ import (
 )
 
 // runDigests holds, for the target and every child the plan read, a digest of
-// what the run held then: its status, generation and attempt, and every
-// record's key, status, order and tries. A resume that ends where it began
+// what the run held then: its first instance, which a new run with an old id does
+// not have, its status, generation and attempt, and every record's key, status,
+// order and tries. A resume that ends where it began
 // still adds or changes records, so it changes the digest.
 type runDigests map[journal.RunID]string
 
 // digestOf is the digest of one run.
 func digestOf(v journal.View) string {
 	h := sha256.New()
-	fmt.Fprintf(h, "%s|%d|%d|%d|%d|%s|%s|%d|%d\n", v.Status, v.Generation, v.Attempt, len(v.Past), len(v.Children), v.BodyKey, v.BodyEnd, v.BodyTries, v.LastPass.UnixNano())
+	fmt.Fprintf(h, "%s|%s|%d|%d|%d|%d|%s|%s|%d|%d\n", v.FirstInstance, v.Status, v.Generation, v.Attempt, len(v.Past), len(v.Children), v.BodyKey, v.BodyEnd, v.BodyTries, v.LastPass.UnixNano())
 	put := func(rs []journal.Record) {
 		fmt.Fprintf(h, "%d\n", len(rs))
 		for _, r := range rs {

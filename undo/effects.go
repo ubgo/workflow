@@ -309,9 +309,12 @@ func (p *planner) canOpen(name string) bool {
 }
 
 // effectOf is the effect of one success. Its ID may never change for a run that
-// exists: an effect that was undone under another ID is undone again.
+// exists: an effect that was undone under another ID is undone again. And no later run may
+// make the same one: an id of the app can name a new run once the old one is gone, and its
+// undo runs may still be there. So the instance of the generation that made the effect is in
+// it: a request holds it too (keyedEffectID).
 func (w *runPlanner) effectOf(r callRecord) effect {
-	id := "s\x00" + r.Key + "\x00" + strconv.FormatInt(r.Seq, 10) // one success
+	id := "s\x00" + r.instance + "\x00" + r.Key + "\x00" + strconv.FormatInt(r.Seq, 10) // one success
 	if r.keyedID != "" {
 		id = "k\x00" + r.keyedID // every success under one key
 	}

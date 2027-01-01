@@ -115,9 +115,10 @@ func (s skipOption) undoOpt(c *settings) {
 func Skip(keys ...string) Option { return skipOption(keys) }
 
 // FlowName is the name of the flow that undoes one effect. Its run id is the
-// id of the run that made the effect, then "/undo-" and a hash of the
-// effect's key and record ("order-1/undo-3f9a..."), or "undo-" and a longer
-// hash when that is over 255 characters.
+// id of the run that made the effect, then "/undo-" and a hash of the generation
+// that made it, the effect's key and its record ("order-1/undo-3f9a..."), or "undo-"
+// and a longer hash when that is over 255 characters. So a new run that gets the id of
+// one that is gone never takes over an undo run of that one.
 const FlowName = "workflow.undo"
 
 // Run undoes the effects of target on store, newest first. Calling it again is safe: after

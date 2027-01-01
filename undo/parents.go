@@ -16,7 +16,7 @@ import (
 func checkParents(read journal.ReadRun, v journal.View, digests runDigests) (journal.RunID, error) {
 	current := v
 	for current.Parent != nil {
-		parent, err := read(current.Parent.Run)
+		parent, err := current.Above(read)
 		if errors.Is(err, journal.ErrNotFound) {
 			return "", &NotCoveredError{msg: fmt.Sprintf("run %s is under run %s, which is no longer kept: its compensations cannot be told", v.Run, current.Parent.Run)}
 		}
@@ -54,9 +54,12 @@ func checkParentLink(target, child journal.RunID, parent journal.View) error {
 	if undoes {
 		return fmt.Errorf("%w: run %s is under a compensation run %s made: it is never undone", workflow.ErrMisuse, target, parent.Run)
 	}
-	pruned := slices.ContainsFunc(parent.Past, func(s journal.Stretch) bool { return s.Pruned != nil && s.Pruned.Children > 0 })
-	if !linked && pruned {
-		return &NotCoveredError{msg: fmt.Sprintf("run %s is under run %s, whose generation that started it was pruned: its compensations cannot be told", target, parent.Run)}
+	if linked {
+		return nil
 	}
-	return nil
+	why := "has no call that started it"
+	if slices.ContainsFunc(parent.Past, func(s journal.Stretch) bool { return s.Pruned != nil && s.Pruned.Children > 0 }) {
+		why = "had its generation that started it pruned"
+	}
+	return &NotCoveredError{msg: fmt.Sprintf("run %s is under run %s, which %s: its compensations cannot be told", target, parent.Run, why)}
 }

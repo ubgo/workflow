@@ -139,9 +139,9 @@ func TestUndoNeverUndoesTwiceAcrossCalls(t *testing.T) {
 	}
 }
 
-// The id of an undo run is made from the effect alone, and says that the effect
-// was undone: with other ids, what an earlier release undid would be undone a
-// second time.
+// The id of an undo run is made from the effect alone, with the instance of its run, and
+// says that the effect was undone: with other ids, what an earlier release undid would be
+// undone a second time.
 func TestUndoRunsKeepTheirIDs(t *testing.T) {
 	long := strings.Repeat("o", 240)
 	mail := did("order", "mail", "done", 2)
@@ -153,7 +153,7 @@ func TestUndoRunsKeepTheirIDs(t *testing.T) {
 	b := &book{}
 	as := actions(t, act{name: "charge", keyed: true, book: b}, act{name: "mail", book: b})
 	for run, want := range map[workflow.RunID][]workflow.RunID{
-		"order":              {"order/undo-81805af544034c48", "order/undo-a69003ed07ac5a83"},
+		"order":              {"order/undo-8ba801e4f57912c6", "order/undo-a69003ed07ac5a83"},
 		workflow.RunID(long): {"undo-5bd6a40cfcd0cd5b41a903b86e6685f7"},
 	} {
 		p, err := undo.Plan(context.Background(), store, run, as)
