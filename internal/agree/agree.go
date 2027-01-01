@@ -401,6 +401,7 @@ type said struct {
 	reset     map[*thing]string // nil: no reset lists what was done
 	plan      *journal.ResetPlan
 	isPlanned bool // a reset was planned, or refused because something was given back
+	isUndone  bool // it was refused because an undo began
 }
 
 // Contradict asks all of them. A run that may still act, or one that is gone, is not asked about:
@@ -414,44 +415,78 @@ func (q Readers) Contradict(ctx context.Context) (Report, error) {
 	}
 	s := said{standings: map[*thing]string{}, undo: map[*thing]string{}, plans: map[string]bool{}, reasons: map[string]string{}}
 	read := func(id journal.RunID) (journal.View, error) { return q.Store.View(ctx, id) }
-	err = journal.Standings(read, q.Run, func(x journal.Standing) error { s.all = append(s.all, x); return nil })
-	if err != nil {
+	if err := q.askStandings(h, &s, read); err != nil {
 		return Report{}, err
 	}
-	say := func(t *thing, kind, how string) {
-		found = append(found, Contradiction{kind, fmt.Sprintf("%s (%s, key %q): %s; the saved calls: %s; Standings: %s; undo: %s; the list of a reset: %s",
-			t.path, t.action, t.key, how, t.did(), s.standings[t], s.undo[t], s.reset[t])})
+	sayBy := func(s *said) func(t *thing, kind, how string) {
+		return func(t *thing, kind, how string) {
+			found = append(found, Contradiction{kind, fmt.Sprintf("%s (%s, key %q): %s; the saved calls: %s; Standings: %s; undo: %s; the list of a reset: %s",
+				t.path, t.action, t.key, how, t.did(), s.standings[t], s.undo[t], s.reset[t])})
+		}
 	}
-	for _, t := range h.things {
-		s.standings[t] = foldStandings(t, s.all)
-	}
+	say := sayBy(&s)
 	isAsked, err := q.askUndo(ctx, h, &s, func(kind, how string) { found = append(found, Contradiction{kind, how}) })
 	if err != nil {
 		return Report{}, err
 	}
 	q.askReset(h, &s, read)
+	listed := &s
+	if s.isUndone { // the refusal for an undo has no list: hold the one that it came before
+		listed = &said{standings: map[*thing]string{}, undo: s.undo}
+		if err := q.askStandings(h, listed, unmarked(read)); err != nil {
+			return Report{}, err
+		}
+		if q.askReset(h, listed, unmarked(read)); listed.isUndone {
+			return Report{}, errors.New("the history without its marks is refused for an undo")
+		}
+	}
+	sayListed := sayBy(listed)
+	if v := h.views[q.Run]; v.Undone != nil && len(v.Undone.Calls) > 0 && !s.isUndone && s.isPlanned {
+		found = append(found, Contradiction{"a reset would build on what an undo gave back", strings.Join(v.Undone.Calls, ", ")})
+	}
 	for _, t := range h.things {
 		q.holdStandings(h, t, &s, say)
 		if isAsked {
 			q.holdUndo(h, t, &s, say)
 		}
-		if s.reset == nil && s.isPlanned && s.standings[t] == givenBack && h.isCurrent(q.Run, t) {
-			say(t, "the run gave something back, and the plan of a reset has no list", "")
+		if listed.reset == nil && listed.isPlanned && listed.standings[t] == givenBack && h.isCurrent(q.Run, t) {
+			sayListed(t, "the run gave something back, and the plan of a reset has no list", "")
 		}
-		if state, ok := s.reset[t]; s.reset != nil && (ok || s.standings[t] != nothing) && cmp.Or(state, nothing) != s.standings[t] {
-			say(t, "the list of a reset and Standings contradict one another", "")
+		if state, ok := listed.reset[t]; listed.reset != nil && (ok || listed.standings[t] != nothing) && cmp.Or(state, nothing) != listed.standings[t] {
+			sayListed(t, "the list of a reset and Standings contradict one another", "")
 		}
 	}
 	h.holdPruned(&s, isAsked, say)
-	h.holdNotes(&s, say)
+	h.holdNotes(listed, sayListed)
 	isHeld := h.holdError(h.views[q.Run], &s, say)
 	var asked []string
-	for who, is := range map[string]bool{AskedUndo: isAsked, AskedReset: s.isPlanned, AskedError: isHeld, AskedPruned: isAsked && len(h.pruned) > 0} {
+	for who, is := range map[string]bool{AskedUndo: isAsked, AskedReset: listed.isPlanned, AskedError: isHeld, AskedPruned: isAsked && len(h.pruned) > 0} {
 		if is {
 			asked = append(asked, who)
 		}
 	}
 	return Report{found, asked}, nil
+}
+
+// askStandings asks for all that stands, and folds it for each thing.
+func (q Readers) askStandings(h *history, s *said, read journal.ReadRun) error {
+	err := journal.Standings(read, q.Run, func(x journal.Standing) error { s.all = append(s.all, x); return nil })
+	for _, t := range h.things {
+		s.standings[t] = foldStandings(t, s.all)
+	}
+	return err
+}
+
+// unmarked reads the runs without the marks of their undos.
+func unmarked(read journal.ReadRun) journal.ReadRun {
+	return func(id journal.RunID) (journal.View, error) {
+		v, err := read(id)
+		v.Undone, v.Attempts = nil, slices.Clone(v.Attempts)
+		for i := range v.Attempts {
+			v.Attempts[i].Undone = nil
+		}
+		return v, err
+	}
 }
 
 // foldStandings is what Standings says of a thing over all its tries: a doubt wins.
@@ -574,13 +609,18 @@ var resetStates = map[journal.EffectState]string{
 
 // askReset asks for the plan of a reset from the start. It may be refused with a list.
 func (q Readers) askReset(h *history, s *said, read journal.ReadRun) {
-	plan, err := journal.PlanReset(h.views[q.Run], journal.ResetRequest{From: journal.FromStart}, read)
+	view, err := read(q.Run)
+	if err != nil {
+		return
+	}
+	plan, err := journal.PlanReset(view, journal.ResetRequest{From: journal.FromStart}, read)
 	effects := plan.Effects
 	var refused *journal.ForwardError
 	switch {
 	case errors.As(err, &refused):
-		if effects = refused.Effects; len(effects) == 0 && h.views[q.Run].Undone != nil {
-			return // refused for the undo alone, which comes before any list
+		if effects = refused.Effects; len(effects) == 0 && view.Undone != nil {
+			s.isUndone = true // refused for the undo alone, which comes before any list
+			return
 		}
 	case err != nil:
 		return
