@@ -185,7 +185,9 @@ func (e *Engine) giveBackOperator(ctx context.Context, run workflow.RunID, lease
 
 // PlanReset says what a Reset with the same request would do, and changes
 // nothing: which calls run again, and which of them have an effect outside that
-// has no key. Show it to the person who decides. It needs a backend that can
+// has no key. It names each Do of the run itself that goes out again under a key first sent a
+// day ago or more, since a provider may have forgotten it; for those of its children look at
+// their own pages. Show it to the person who decides. It needs a backend that can
 // show histories (ErrUnsupported, backend.CapView). Where Reset would refuse, it
 // returns the same error: for a running run (journal.ErrLeaseLost), a cancelled
 // one (ErrRunEnded), a done one whose key another run has now (ErrExists), and a
@@ -207,7 +209,50 @@ func (e *Engine) PlanReset(ctx context.Context, ref workflow.RunRef, req journal
 	if err != nil {
 		return journal.ResetPlan{}, err
 	}
-	return journal.PlanReset(v, req, func(id workflow.RunID) (journal.View, error) { return vw.View(ctx, id) })
+	plan, err := journal.PlanReset(v, req, func(id workflow.RunID) (journal.View, error) { return vw.View(ctx, id) })
+	if err != nil {
+		return plan, err
+	}
+	now, err := e.now(ctx)
+	if err != nil {
+		return journal.ResetPlan{}, err
+	}
+	plan.Notes = append(plan.Notes, notesOnOldKeys(v, plan, now)...)
+	return plan, nil
+}
+
+// notesOnOldKeys name the calls of the run's own that go out again under a key first sent a day ago
+// or more, by whichever attempt: a provider counts from the first request. Nobody here knows how
+// long it keeps a key, so a note says how old the key is, and no more.
+func notesOnOldKeys(v journal.View, plan journal.ResetPlan, now time.Time) (notes []string) {
+	const day = 24 * time.Hour // many providers keep a key about that long
+	first := map[string]time.Time{}
+	add := func(r journal.Record, key string) {
+		acted := r.Status == journal.StatusDone || r.Unknown()
+		if !r.Keyed || !acted || r.OnlyLooks() || r.Started.IsZero() {
+			return
+		}
+		if t, ok := first[key]; !ok || r.Started.Before(t) {
+			first[key] = r.Started
+		}
+	}
+	for _, r := range v.Records {
+		add(r, v.SentKey(r))
+	}
+	for _, s := range v.Past {
+		for _, r := range s.Records {
+			add(r, s.SentKey(r))
+		}
+	}
+	for _, c := range plan.Again {
+		t, sent := first[c.NewKey]
+		if !sent || c.Kind != journal.KindDo || now.Sub(t) < day {
+			continue
+		}
+		notes = append(notes, fmt.Sprintf("%s was first sent %d hours ago, and with the input it had it goes out again under the same key: "+
+			"a provider that forgot the key since then does it a second time, so ask there first", c.Key, int(now.Sub(t).Hours())))
+	}
+	return notes
 }
 
 // resettable refuses the runs that a backend gives to no operator, for what the
