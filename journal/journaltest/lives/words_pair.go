@@ -45,6 +45,8 @@ func allFacts() (out []facts) {
 	return out
 }
 
+const pairedNewKey = "the second attempt got a new key"
+
 // pair makes the order one call, whose first two attempts are the pair that the seed names of
 // all that there are: chance alone comes by some of them once in many thousand lives. Each
 // pair comes twice, once with the call given back.
@@ -60,7 +62,7 @@ func (m *wordLife) pair(seed int64) {
 	b.steps, b.job, b.end = b.steps[:1], false, "no"
 	b.steps[0].goesOn, b.steps[0].retry, b.steps[0].back = false, false, seed/(n*n)%2 == 1
 	if first.hears == answers { // the first attempt has to fail, or there is no second
-		b.next = nil
+		b.failsUntil(2)
 	}
 }
 

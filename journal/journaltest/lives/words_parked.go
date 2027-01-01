@@ -226,7 +226,8 @@ func (m *wordLife) lateScript(seed int64) {
 	}
 	m.late = &lateFacts{pay: draw(waysToPay), backInTime: draw(2) == 0}
 	b := m.top
-	b.steps, b.next, b.job = b.steps[:1], nil, false
+	b.steps, b.job = b.steps[:1], false
+	b.failsUntil(2)
 	s := &b.steps[0]
 	s.what, s.kid, s.back, s.backBy, s.goesOn, s.looksFirst = stepParked, nil, true, "child", true, draw(2) == 1
 	says := []int{answers, refundUnheard, refundRefused}[draw(3)]

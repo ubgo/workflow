@@ -51,7 +51,8 @@ func (m *wordLife) spawnScript(seed int64) {
 	first := []int{answers, paidThenFailed, madeUnheard, neverMade, declines}
 	next := []int{answers, declines}
 	b := m.top
-	b.steps, b.next, b.job, b.end = b.steps[:1], nil, false, "no"
+	b.steps, b.job, b.end = b.steps[:1], false, "no"
+	b.failsUntil(2)
 	b.steps[0].goesOn, b.steps[0].lists = false, [2]int{2, 2}
 	m.items = itemScript{said: map[string][]int{}, fails: map[string]bool{}}
 	m.isScripted = true

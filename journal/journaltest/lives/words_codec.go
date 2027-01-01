@@ -336,6 +336,8 @@ func (c *codecs) isOfOlder(err error) bool {
 	return c.isUnkeyed || strings.Contains(err.Error(), "nothing was sent")
 }
 
+const backAsTold = "a flow gave back what a failed call told it of an earlier attempt"
+
 // olderBack are the charges of earlier attempts at the path that are back.
 func (m *wordLife) olderBack(at place, path string) (out []*charge) {
 	for _, c := range m.charges {

@@ -82,8 +82,11 @@ func (m *wordLife) resetWithOptions(seed int64) {
 	m.prices = &prices{sent: map[string]string{}, open: map[string]map[string]bool{}}
 	// The first attempt has to fail, or there is no second. In every other life of the rest the
 	// order goes on as another generation once both charges are made.
-	if second == answers || (seed+seed/orders)%2 == 0 {
+	switch {
+	case (seed+seed/orders)%2 == 0:
 		b.next = nil
+	case second == answers:
+		b.failsUntil(2)
 	}
 }
 

@@ -26,13 +26,16 @@ type prices struct {
 	open   map[string]map[string]bool // by path: the keys of the requests that got no answer yet
 }
 
+const pricedOrders = 2 * 2 * 4 * 4 * 4 * 4 * 2
+
 // pricedAttempts makes the order one call that three attempts make, each with a price and an
 // answer. The seed names them: what the first hears, and of the others the price too. So the
-// price stays, changes, and comes back, each beside each answer. There are 1536 of them: the
-// lives without a death meet all, those with deaths two of three.
+// price stays, changes, and comes back, each beside each answer. There are 2048 of them: the
+// lives without a death meet nearly all, those with deaths a half.
 func (m *wordLife) pricedAttempts(seed int64) {
 	said := []int{answers, madeUnheard, neverMade, declines}
-	seed = spread(seed, 1536)
+	parity := (seed + seed/pricedOrders) % 2
+	seed = spread(seed, pricedOrders)
 	draw := func(n int) int {
 		x := int(seed % int64(n))
 		seed /= int64(n)
@@ -43,16 +46,19 @@ func (m *wordLife) pricedAttempts(seed int64) {
 	m.next = map[int]int{1: said[draw(4)], 2: said[draw(4)], 3: said[draw(4)]}
 	m.prices = &prices{
 		of:     map[int]string{1: firstPrice, 2: price(), 3: price()},
-		backAt: []int{0, 2, 3}[draw(3)],
+		backAt: draw(4),
 		asks:   draw(2) == 1,
 		sent:   map[string]string{},
 		open:   map[string]map[string]bool{},
 	}
 	b := m.top
 	b.steps, b.job, b.end = b.steps[:1], false, "no"
-	b.steps[0].goesOn, b.steps[0].retry = false, false
-	if m.next[1] == answers || m.next[2] == answers { // those attempts have to fail, or there is no third
-		b.next = nil
+	b.steps[0].goesOn, b.steps[0].retry = parity == 1, false
+	if m.prices.backAt == 3 && m.prices.asks { // what the last one gave back is history then
+		b.steps[0].goesOn = true
+		b.goesOnFrom(3)
+	} else if m.next[1] == answers || m.next[2] == answers { // those attempts have to fail, or there is no third
+		b.failsUntil(3)
 	}
 }
 

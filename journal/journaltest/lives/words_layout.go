@@ -51,7 +51,7 @@ func (m *wordLife) layCalls(seed int64) {
 	}
 	m.layout.backs = draw(2) == 1
 	if m.r.Intn(8) > 0 { // in the others the resets come in the second generation
-		b.next = nil
+		b.failsUntil(2)
 	}
 }
 

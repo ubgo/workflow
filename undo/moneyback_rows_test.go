@@ -50,7 +50,7 @@ func (r *row) next(what string, options []string) int {
 }
 
 func (st *story) readers(store journal.InlineStore) agree.Readers {
-	return agree.Readers{Store: store, Run: "o", Actions: st.acts(), Undone: st.row.undone}
+	return agree.Readers{Store: store, Run: "o", Actions: st.acts(), Undone: st.row.undone, Open: st.isOpen}
 }
 
 // undoFirst undoes the order, and notes which calls that gave back.

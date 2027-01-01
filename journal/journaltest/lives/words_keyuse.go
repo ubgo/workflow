@@ -78,7 +78,7 @@ func (m *wordLife) useKey(seed int64) {
 	b := m.top
 	b.steps, b.job, b.end = b.steps[:1], false, "no"
 	if first := u.tries[1]; first[len(first)-1].says == answers { // the first attempt has to fail, or there is no second
-		b.next = nil
+		b.failsUntil(2)
 	}
 	s := &b.steps[0]
 	s.goesOn, s.retry, s.back, s.backBy, s.backOnce = false, true, seed/all%2 == 1, "", false

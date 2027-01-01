@@ -76,7 +76,7 @@ func (m *wordLife) scriptedAttempts(seed int64) {
 	b.steps, b.job, b.end = b.steps[:1], false, "no"
 	b.steps[0].goesOn, b.steps[0].back = false, seed/(n*n)%2 == 1
 	if first := m.scripts.of[1]; first.last == answers && first.first != isUnsaved && first.first != isLate { // it has to fail, or there is no second
-		b.next = nil
+		b.failsUntil(2)
 	}
 }
 

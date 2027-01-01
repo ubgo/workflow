@@ -58,8 +58,11 @@ func (m *wordLife) refundTwoTimes(seed int64) {
 	}
 	// The first attempt has to fail, or there is no second. In every other life of the rest the
 	// order goes on as another generation once the refund is made.
-	if a.later && m.next[1] == answers || (seed+seed/orders)%2 == 0 {
+	switch {
+	case (seed+seed/orders)%2 == 0:
 		b.next = nil
+	case a.later && m.next[1] == answers:
+		b.failsUntil(2)
 	}
 }
 

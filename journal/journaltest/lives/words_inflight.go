@@ -54,7 +54,7 @@ func (m *wordLife) changeInFlight(seed int64) {
 	b.steps, b.job, b.end = b.steps[:1], false, "no"
 	b.steps[0].goesOn, b.steps[0].back = false, draw(2) == 1
 	if m.charging.next == answers && !m.charging.upgrades { // the first attempt has to fail, or there is no second
-		b.next = nil
+		b.failsUntil(2)
 	}
 }
 

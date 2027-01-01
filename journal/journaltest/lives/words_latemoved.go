@@ -83,7 +83,7 @@ func (m *wordLife) moveUnsent(seed int64) {
 	}
 	m.isScripted, m.named, m.next = true, 3, map[int]int{}
 	if m.r.Intn(8) > 0 { // in the others the resets come in the second generation
-		b.next = nil
+		b.failsUntil(3)
 	}
 	m.say("payments: %v, then %v, by %s, which is given back %v, or gets a new key %v", m.moved.of[1], m.moved.of[2], m.moved.way, m.moved.backs, m.moved.newKey)
 }

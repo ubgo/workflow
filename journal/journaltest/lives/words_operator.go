@@ -42,7 +42,7 @@ func (m *wordLife) operate(seed int64) {
 	b := m.top
 	b.steps, b.job, b.end = b.steps[:1], false, "no"
 	if m.r.Intn(8) > 0 { // in the others the operator comes in the second generation
-		b.next = nil
+		b.failsUntil(2)
 	} else if b.next != nil {
 		b.next.end = "no"
 	}

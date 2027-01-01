@@ -454,6 +454,9 @@ func (q Readers) Contradict(ctx context.Context) (Report, error) {
 		}
 	}
 	h.holdPruned(&s, isAsked, say)
+	if isAsked {
+		found = append(found, h.holdOutsideCalls(&s)...)
+	}
 	h.holdNotes(listed, sayListed)
 	found = append(found, q.holdUndoWords(h, &s, read)...)
 	knew, err := knewAtEnd(h.views[q.Run], read)
@@ -477,17 +480,30 @@ func (q Readers) Contradict(ctx context.Context) (Report, error) {
 	return Report{found, asked}, nil
 }
 
-// contradictOpen holds the error of a failed run of which another run may still act, or is gone.
+// contradictOpen holds the error of a failed run of which another run may still act, or is gone, and what undo
+// says of one that is gone.
 func (q Readers) contradictOpen(ctx context.Context, h *history) (Report, error) {
 	v, isThere := h.views[q.Run]
-	if !isThere || v.Status != journal.RunFailed || v.Err == nil {
-		return Report{}, nil
+	read := func(id journal.RunID) (journal.View, error) { return q.Store.View(ctx, id) }
+	var found []Contradiction
+	if h.gone && !h.live && isThere {
+		var all []journal.Standing
+		if err := journal.Standings(read, q.Run, func(x journal.Standing) error { all = append(all, x); return nil }); err != nil {
+			return Report{}, err
+		}
+		var left *undo.NotCoveredError
+		if _, err := undo.Plan(ctx, q.Store, q.Run, q.Actions); errors.As(err, &left) {
+			found = holdGone(all, Reasons(left))
+		}
 	}
-	knew, err := knewAtEnd(v, func(id journal.RunID) (journal.View, error) { return q.Store.View(ctx, id) })
+	if !isThere || v.Status != journal.RunFailed || v.Err == nil {
+		return Report{Found: found}, nil
+	}
+	knew, err := knewAtEnd(v, read)
 	if err != nil {
 		return Report{}, err
 	}
-	out := Report{Asked: []string{AskedOpen}}
+	out := Report{Found: found, Asked: []string{AskedOpen}}
 	held := h.holdError(v, knew, func(kind, name string) {
 		out.Found = append(out.Found, Contradiction{kind, name + ": " + v.Err.Msg})
 	})
@@ -826,8 +842,7 @@ func (q Readers) holdUndo(h *history, t *thing, s *said, say func(t *thing, kind
 		if word == givenBack || word == nothing || word == stands && !q.mayAsk(t) {
 			say(t, "undo asks a person, and Standings says it is clear", s.reasonFor(t))
 		}
-		// Of a request that several actions sent, the doubt may be about the effect of another one.
-		if word == mayBeBack && !t.isMixed && !t.has(func(x try) bool { return q.Undone[x.id] }) && !refundInDoubt.MatchString(s.reasonFor(t)) {
+		if word == mayBeBack && !t.has(func(x try) bool { return q.Undone[x.id] }) && !refundInDoubt.MatchString(s.reasonFor(t)) {
 			say(t, "undo asks a person about it, and hides that it may have been given back", s.reasonFor(t))
 		}
 	}
@@ -960,6 +975,25 @@ func (q Readers) TriesFrom(ctx context.Context, name string) ([]TryID, error) {
 		}
 	}
 	return out, nil
+}
+
+// Effects are the numbers, from 1 on, of all that the history of a run and of the runs below it did: the tries
+// of one effect have one number, each by its place and by the name that undo has for it.
+type Effects struct {
+	ByTry  map[TryID]int
+	ByName map[string]int
+}
+
+// Effects reads them.
+func (q Readers) Effects(ctx context.Context) (Effects, error) {
+	h, err := q.read(ctx)
+	out := Effects{map[TryID]int{}, map[string]int{}}
+	for i, t := range h.things {
+		for _, x := range t.tries {
+			out.ByTry[x.id], out.ByName[x.name] = i+1, i+1
+		}
+	}
+	return out, err
 }
 
 // Runs are the run and those below it, each with the path that leads to it.

@@ -55,8 +55,10 @@ type story struct {
 	asked    []*payment // what the payer asked for in its last attempt, and stands or may
 	told     []*payment // what it told its caller that it did, when it ended done
 	refunds  map[string][]*payment
-	failed   error  // what the last run of the order ended with
-	lie      string // the first untrue word that somebody was told
+	failed   error           // what the last run of the order ended with
+	open     map[string]bool // the keys whose last request got no answer, and no other one a yes
+	yes      map[string]bool // the keys that got a yes
+	lie      string          // the first untrue word that somebody was told
 }
 
 // child is one child of the order as it ran: a call that was never sent, since the codec was
@@ -173,6 +175,7 @@ func (st *story) charge(ctx context.Context, card string) (string, error) {
 		options = append(options, "lost", "lost and not made", "no")
 	}
 	answer := st.pick(who, options...)
+	st.hearsOf(key, answer)
 	if answer == "no" {
 		if known != nil {
 			known.tries = append(known.tries, try)
@@ -195,6 +198,17 @@ func (st *story) charge(ctx context.Context, card string) (string, error) {
 	known.answered = true
 	return fmt.Sprint(slices.Index(st.payments, known)), nil
 }
+
+// hearsOf notes whether anybody knows now what became of the requests under the key.
+func (st *story) hearsOf(key, answer string) {
+	if st.open == nil {
+		st.open, st.yes = map[string]bool{}, map[string]bool{}
+	}
+	st.yes[key] = st.yes[key] || answer == "made"
+	st.open[key] = !st.yes[key] && answer != "no"
+}
+
+func (st *story) isOpen(key string) bool { return st.open[key] }
 
 // giveBack is the till's side of a refund of what the list names when it is asked.
 func (st *story) giveBack(who string, of func() []*payment) backAct {
@@ -613,7 +627,7 @@ func (st *story) settle(ctx context.Context, store journal.InlineStore) string {
 			}
 		}
 	}
-	readers := agree.Readers{Store: store, Run: "o", Actions: acts}
+	readers := agree.Readers{Store: store, Run: "o", Actions: acts, Open: st.isOpen}
 	if w := st.contradicts(ctx, readers); w != "" {
 		return w
 	}

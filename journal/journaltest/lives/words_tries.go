@@ -56,7 +56,7 @@ func (m *wordLife) tryThrice(seed int64) {
 	s := &b.steps[0]
 	s.goesOn, s.back, s.backBy, s.backOnce, s.backDone = false, draw(2) == 1, "", false, false
 	if m.tries.first[len(m.tries.first)-1] == answers { // the first attempt has to fail, or there is no second
-		b.next = nil
+		b.failsUntil(2)
 	}
 }
 

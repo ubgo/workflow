@@ -43,6 +43,7 @@ type WordGroup struct {
 	above     bool // the order gives a child back whose own refund failed
 	undone    bool // undo gives the charge back before the second attempt has another action
 	pairs     bool // the seed names what the first two attempts of one call have behind it, and what they hear
+	newKeys   bool // with pairs: the second attempt has a new key
 	keyUse    bool // the seed names which tries of one call read their key
 	acts      bool // the seed names what an operator does after the first failure
 	priced    bool // the seed names the input of the first three attempts of one call, and what they hear
@@ -84,7 +85,9 @@ var WordGroups = []WordGroup{
 	{Name: "children that stop after a refund", kinds: []string{stepOvertime, stepKeyed}},
 	{Name: "an action that is replaced or renamed", kinds: []string{stepReplaced, stepRenamed, stepKeyed}, drops: true},
 	{Name: "attempts that each draw their action", kinds: []string{stepDrawn, stepDrawn, stepKeyed}, drops: true},
-	{Name: "each attempt beside the one before", kinds: []string{stepDrawn}, pairs: true},
+	{Name: "each attempt beside the one before", kinds: []string{stepDrawn}, pairs: true, Stories: []string{backAsTold}},
+	{Name: "each attempt beside the one before, under a new key", kinds: []string{stepDrawn}, pairs: true, newKeys: true,
+		Stories: []string{pairedNewKey, backAsTold}},
 	{Name: "tries that do not read their key", kinds: []string{stepKeyUse}, keyUse: true},
 	{Name: "an operator between two attempts", kinds: []string{stepKeyed}, acts: true},
 	{Name: "each attempt with an input of its own", kinds: []string{stepPriced}, priced: true, Stories: []string{"a call with another input"}},
@@ -236,6 +239,7 @@ type wordLife struct {
 	lateCall     *lateCall                                        // which attempts call too late, nil in other groups
 	linked       []*charge                                        // what the flow gave back by a link to a call that says nothing of it
 	moved        *moved                                           // the payment that is never sent, nil in other groups
+	newKeyNext   bool                                             // the next reset asks for a new key of the first call
 	operated     *operated                                        // what an operator does, nil in other groups
 	named        int                                              // with isScripted: how many attempts that is, when it is more than two
 	prices       *prices                                          // of a group whose calls have a price
@@ -263,6 +267,7 @@ type wordLife struct {
 	reuses       bool                                             // the order ends for good, and is deleted alone
 	endedBy      time.Time                                        // with reuses: a time when the order had ended and its undo had not begun, or both had
 	onlyHeard    *rand.Rand                                       // which bodies tell only of what they heard
+	askChild     *rand.Rand                                       // which run below the order is asked about by itself
 	hosts        *rand.Rand                                       // the clock of each host
 	isAsked      map[journal.RunID]bool                           // the undo runs that somebody cancelled after their work, and that have not ended
 	lostNo       bool                                             // a worker without its lease may have heard a no of the bank to an undo
@@ -316,6 +321,7 @@ func (g WordGroup) life(t testing.TB, st WordStore, run workflow.RunID, seed int
 		deaths:     rand.New(rand.NewSource(seed)),
 		tidies:     rand.New(rand.NewSource(seed + 1)),
 		hosts:      rand.New(rand.NewSource(seed + 2)),
+		askChild:   rand.New(rand.NewSource(seed + 7)),
 		onlyHeard:  rand.New(rand.NewSource(seed + 6)),
 		top:        w.body(0, 1+r.Intn(2)),
 		saidNo:     map[string]bool{},
@@ -346,6 +352,7 @@ func (g WordGroup) life(t testing.TB, st WordStore, run workflow.RunID, seed int
 	switch {
 	case g.pairs:
 		m.pair(seed)
+		m.newKeyNext = g.newKeys
 	case g.parks && seed < lateScripts:
 		m.lateScript(seed)
 	case g.items && seed%4 != 3 && seed-seed/4 < spawnScripts: // each fourth has lists of any length
@@ -769,6 +776,7 @@ func (m *wordLife) holdAnswers() {
 			m.lie("undo does not name a "+c.what+" that stands", "charge %d of %s; it names %v", slices.Index(m.charges, c), c.path, names)
 		}
 	}
+	m.holdEach(stand, all, names)
 	forNothing := slices.ContainsFunc(names, func(name string) bool { return !m.careful[name] })
 	if !m.unclear && len(stand) == 0 && forNothing {
 		m.lie("undo names something, and nothing stands", "%v", names)
@@ -954,6 +962,10 @@ func (m *wordLife) reset() {
 // namedReset is the reset that a group names for itself, if it does. It is asked for once.
 func (m *wordLife) namedReset(v journal.View) (journal.ResetRequest, bool) {
 	switch {
+	case m.newKeyNext:
+		m.newKeyNext = false
+		m.count[pairedNewKey]++
+		return journal.ResetRequest{From: m.firstCall(), NextKey: []string{m.firstCall()}}, true
 	case m.linkLater != nil:
 		return m.linkLater.request(v)
 	case m.moved != nil:

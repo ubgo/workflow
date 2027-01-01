@@ -117,7 +117,7 @@ func (m *wordLife) scriptRefunds(ways []string, draw func(int) int) *wordBody {
 	b := m.top
 	b.steps, b.job, b.end = b.steps[:1], false, "no"
 	if m.r.Intn(8) > 0 { // in the others the attempts come in the second generation, with ways of their own
-		b.next = nil
+		b.failsUntil(2)
 	} else if b.next != nil {
 		b.next.end = "no"
 	}

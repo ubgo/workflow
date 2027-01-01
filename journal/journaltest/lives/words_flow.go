@@ -75,6 +75,19 @@ type wordBody struct {
 	end      string    // "done", "no" or "later"
 	sold     bool      // in every attempt after the first it says no before its first step
 	next     *wordBody // the generation after this one
+	nextFrom int       // the first attempt that goes on to it: those before it end as end says
+}
+
+// failsUntil keeps the next generation for the attempts from this one on: the seed names what the ones
+// before it come to, and they have to fail.
+func (b *wordBody) failsUntil(attempt int) { b.nextFrom = attempt }
+
+// goesOnFrom is the same for a body that must have a next generation.
+func (b *wordBody) goesOnFrom(attempt int) {
+	if b.next == nil {
+		b.next = &wordBody{steps: []wordStep{{id: "later", what: stepKeyed, goesOn: true}}, end: "no"}
+	}
+	b.failsUntil(attempt)
 }
 
 func (b *wordBody) String() string {
@@ -107,7 +120,11 @@ func (b *wordBody) String() string {
 		say += "; later attempts are sold out"
 	}
 	if b.next != nil {
-		say += "; goes on as " + b.next.String()
+		say += "; goes on "
+		if b.nextFrom > 1 {
+			say += fmt.Sprintf("from attempt %d ", b.nextFrom)
+		}
+		say += "as " + b.next.String()
 	}
 	return say + "}"
 }
@@ -274,7 +291,7 @@ func (m *wordLife) flow(first *wordBody, path string) workflow.Flow[string, stri
 			m.doubt(path, "a job that failed after it did something")
 		}
 		switch {
-		case b.next != nil:
+		case b.next != nil && at.attempt >= b.nextFrom:
 			m.carried[path] = strings.Join(ids, " ")
 			return "", workflow.Ref[string, string](first.name).ContinueAsNew(ctx, generation+"+")
 		case b.end == "done":
@@ -486,8 +503,17 @@ func (m *wordLife) step(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 			return slices.DeleteFunc(all(), func(c *charge) bool { return m.prunes && c.mute })
 		}
 	}
+	wereBack := m.olderBack(at, path)
 	if berr := m.refund(ctx, at, s, of); berr != nil {
 		return ids, errors.Join(err, berr)
+	}
+	if err != nil && s.what != stepRefunds && strings.Contains(err.Error(), "an earlier attempt") {
+		for _, c := range m.olderBack(at, path) { // the flow was told of it, and its refund has a link to that call
+			if !slices.Contains(wereBack, c) && !slices.Contains(m.linked, c) {
+				m.linked = append(m.linked, c)
+				m.count[backAsTold]++
+			}
+		}
 	}
 	if err != nil && strings.Contains(err.Error(), "with another input") { // the refund may be of that one: a person is asked
 		m.doubt(path, "a refund after a no to another input")

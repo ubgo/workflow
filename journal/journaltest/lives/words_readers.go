@@ -4,6 +4,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/ubgo/workflow/internal/agree"
@@ -34,8 +35,17 @@ func (m *wordLife) holdReaders() {
 		m.Fatal(err, m.log)
 	}
 	report.Found, report.Asked = append(report.Found, page.Found...), append(report.Asked, page.Asked...)
-	for _, c := range report.Found {
-		kind := c.Kind
+	m.keepContradictions(report.Found, "")
+	m.holdOneChild()
+	for _, who := range report.Asked {
+		m.count[who]++
+	}
+}
+
+// keepContradictions keeps one life of each kind. of says which run was asked, "" for the order.
+func (m *wordLife) keepContradictions(found []agree.Contradiction, of string) {
+	for _, c := range found {
+		kind := c.Kind + of
 		if m.changed != "" {
 			kind += ", after " + m.changed
 		}
@@ -43,9 +53,86 @@ func (m *wordLife) holdReaders() {
 			m.contradicts[kind] = c.How + "\n" + m.top.String() + "\n" + strings.Join(m.log, "\n")
 		}
 	}
-	for _, who := range report.Asked {
-		m.count[who]++
+}
+
+const childAlone = "a run below the order was asked about by itself"
+
+// holdOneChild asks the same of one run below the order, now and then: whoever opens the page of a child, or
+// undoes it alone, reads the same words of it.
+func (m *wordLife) holdOneChild() {
+	if m.askChild.Intn(3) > 0 {
+		return
 	}
+	paths, err := m.readers().Runs(bg)
+	if err != nil {
+		m.Fatal(err, m.log)
+	}
+	delete(paths, m.id)
+	if len(paths) == 0 {
+		return
+	}
+	kids := slices.Sorted(maps.Keys(paths))
+	readers := m.readers()
+	readers.Run = kids[m.askChild.Intn(len(kids))]
+	report, err := readers.Contradict(bg)
+	if err != nil {
+		m.Fatal(err, m.log)
+	}
+	m.count[childAlone]++
+	m.keepContradictions(report.Found, ", of a child asked about alone")
+}
+
+// holdEach holds Standings and undo to each charge that stands by its place in the history: another request
+// at the same place, of another attempt, does not speak for it.
+func (m *wordLife) holdEach(stand []*charge, all []journal.Standing, names []string) {
+	if len(stand) == 0 || m.fault != "" {
+		return
+	}
+	effects, err := m.readers().Effects(bg)
+	if err != nil {
+		m.Fatal(err, m.log)
+	}
+	named, isSaid := map[int]bool{}, map[int]bool{}
+	for _, name := range names {
+		named[effects.ByName[name]] = true
+	}
+	for _, s := range all {
+		if s.Word != journal.UndoneDone && !s.Pruned && !s.Live && !s.Gone {
+			isSaid[effects.ByTry[agree.TryID{Run: s.Run, Generation: s.Generation, Attempt: s.Attempt, Key: s.Record.Key}]] = true
+		}
+	}
+	for _, c := range stand {
+		of := m.effectsOf(c, effects)
+		if len(of) == 0 { // the body of a job, or what was deleted
+			continue
+		}
+		m.count[heldByPlace]++
+		if !slices.ContainsFunc(of, func(n int) bool { return isSaid[n] }) {
+			m.lie("Standings says of another attempt alone that a "+c.what+" stands", "charge %d of %s; it says %s", slices.Index(m.charges, c), c.path, wordsOn(all))
+		}
+		if !slices.ContainsFunc(of, func(n int) bool { return named[n] }) {
+			m.lie("undo names another attempt alone for a "+c.what+" that stands", "charge %d of %s; it names %v", slices.Index(m.charges, c), c.path, names)
+		}
+	}
+}
+
+const heldByPlace = "a charge was held by its place in the history"
+
+// effectsOf are the numbers of what the history has of the charge: more than one when two actions asked
+// for it under one key.
+func (m *wordLife) effectsOf(c *charge, effects agree.Effects) (out []int) {
+	for _, at := range c.at {
+		attempt, path, _ := strings.Cut(strings.TrimPrefix(at, "a"), "/")
+		id := agree.TryID{Run: c.run, Generation: c.gen, Key: path[strings.LastIndex(path, "/")+1:]}
+		id.Attempt, _ = strconv.Atoi(attempt)
+		if !strings.Contains(id.Key, "#") {
+			id.Key += "#0"
+		}
+		if n := effects.ByTry[id]; n > 0 && !slices.Contains(out, n) {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 // noteUndone keeps which calls an undo gave back, by their place in the history: their names
