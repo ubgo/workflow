@@ -84,7 +84,9 @@
 // over, it fails with SQLITE_BUSY. Give it more time, or roll its transaction back and do
 // the whole of it again: nothing of it was saved. An app with many writes of its own beside
 // a busy worker keeps its tables in another SQLite file, or uses Postgres, where a write
-// waits only for the rows it shares with others. With two files a run can no longer start
+// waits only for the rows it shares with others. With _txlock=immediate the store's own reads
+// take that lock too. When one is refused, the pass ends, and its run goes on after the
+// engine's GiveBackDelay. With two files a run can no longer start
 // in the app's own transaction: package outbox does that job.
 //
 // Lease ends and due times are read from the database's clock, so workers whose

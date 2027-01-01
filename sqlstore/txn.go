@@ -235,9 +235,11 @@ func (s *Store) once(ctx context.Context, l lane, fn func(x *sqlTx) error) (err 
 // blocks one, and never rewrites a row.
 //
 // Not so on SQLite when the app opened the file with _txlock=immediate: then each read takes
-// the write lock as it begins. sql.TxOptions.ReadOnly would spare that with modernc.org/sqlite
-// (mattn/go-sqlite3 ignores it), but it made a busy run slower: with 200 signals sent to one
-// run the whole took 26 to 31 % longer, though the longest wait of the app's own writes halved.
+// the write lock as it begins, and a file that is busy for the whole busy timeout refuses it:
+// the pass ends, and its run is given back. sql.TxOptions.ReadOnly would spare that with
+// modernc.org/sqlite (mattn/go-sqlite3 ignores it), but then the app's own writes wait longer
+// for the lock: in 20 pairs of runs of an app under load their longest wait was 4.8 s in the
+// middle, not 0.9 s. With 200 signals sent to one run the whole took 26 to 31 % longer too.
 func (s *Store) read(ctx context.Context, l lane, fn func(x *sqlTx) error) (err error) {
 	if err := ctx.Err(); err != nil {
 		return err
