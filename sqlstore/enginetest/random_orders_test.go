@@ -40,7 +40,7 @@ type throughBackend struct {
 }
 
 func (b throughBackend) Begin(ctx context.Context, req journal.BeginRequest) (journal.Begun, error) {
-	if !req.Operator {
+	if !req.Operator || req.Undone != nil { // the mark of an undo takes no lease, and only the store writes it
 		return b.Store.Begin(ctx, req)
 	}
 	lease, err := b.be.AcquireForOperator(ctx, req.Run)
