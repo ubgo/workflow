@@ -38,7 +38,11 @@ func (w *Worker) Start(ctx context.Context) error {
 	}
 	w.mu.Unlock()
 	defer stop(nil)
-	go w.listen(ctx) // the backend's notifier, when it has one; ends with ctx
+	silent := make(chan struct{})
+	go func() { // the backend's notifier, when it has one; ends with ctx
+		defer close(silent)
+		w.listen(ctx)
+	}()
 	defer func() {
 		w.mu.Lock()
 		w.state.ended = true
@@ -55,7 +59,7 @@ func (w *Worker) Start(ctx context.Context) error {
 		if ctx.Err() != nil {
 			w.passes.Wait()
 			w.rounds.Wait()
-			w.leave(ctx)
+			w.leave(ctx, silent)
 			if errors.Is(context.Cause(ctx), errDrained) {
 				return nil
 			}

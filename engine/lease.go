@@ -263,19 +263,36 @@ func (w *Worker) beat(ctx context.Context) {
 	}
 }
 
-// leaveWithin bounds how long a clean stop waits for a backend that is down.
+// leaveWithin bounds how long a clean stop waits for a backend that is down, or for a
+// notifier that does not return.
 const leaveWithin = 5 * time.Second
 
-// leave takes a worker that stopped cleanly, its passes ended, off the backend's
-// list, so it holds no flow's version back. When that fails its time leaves the
-// window by itself.
-func (w *Worker) leave(ctx context.Context) {
+// leave ends the worker's use of the backend, once its passes ended: it takes the worker
+// off the list of the living, and waits until the notifier has returned, which closes
+// silent. Start returns next, and the app may then close the database.
+func (w *Worker) leave(ctx context.Context, silent <-chan struct{}) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), leaveWithin)
+	defer cancel()
+	w.unlist(ctx)
+	select {
+	case <-silent: // also when the time is up too
+		return
+	default:
+	}
+	select {
+	case <-silent:
+	case <-ctx.Done():
+		w.e.logf(slog.LevelWarn, "the backend's notifier has not returned; Start does not wait for it any longer", "node", w.node)
+	}
+}
+
+// unlist takes a worker that stopped cleanly off the backend's list, so it holds no
+// flow's version back. When that fails its time leaves the window by itself.
+func (w *Worker) unlist(ctx context.Context) {
 	nk, err := backend.As[backend.NodeKeeper](w.e.be, backend.CapNodes)
 	if err != nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), leaveWithin)
-	defer cancel()
 	err = w.e.backend(ctx, "Leave", func(ctx context.Context) error { return nk.Leave(ctx, w.node) })
 	if err != nil {
 		w.e.logf(slog.LevelWarn, "a stopped worker stays listed until its last sign of life is old", "node", w.node, "err", err)
