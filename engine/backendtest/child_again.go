@@ -156,10 +156,11 @@ func againRamp(t *testing.T, h Harness) {
 }
 
 // deadEnds: a run that was asked to cancel and whose worker died ends at the
-// next claim of any worker, also of one that has no body for it or no free slot,
-// and also when its flow is paused. Without that a parent that waits for the
+// next claim of any worker, also of one that has no body for it, no free slot, no key of
+// it or another queue, and also when its flow is paused. Without that a parent that waits for the
 // child to stop would wait for ever.
 func deadEnds(t *testing.T, h Harness) {
+	const lacksKey = "lacks its key"
 	serves := func(flow string, version, max int) func(*backend.ClaimRequest) {
 		return func(r *backend.ClaimRequest) {
 			r.Max, r.Flows = max, map[string]backend.ServedFlow{flow: {Versions: []backend.ServedVersion{{Version: version}}}}
@@ -168,6 +169,7 @@ func deadEnds(t *testing.T, h Harness) {
 	for name, change := range map[string]func(*backend.ClaimRequest){
 		"serves another version": serves("child", 2, 10), "serves another flow": serves("other", 1, 10),
 		"has no free slot": serves("child", 1, 0), "finds the flow paused": nil,
+		"takes another queue": func(r *backend.ClaimRequest) { r.Queues = []string{"other"} }, lacksKey: func(*backend.ClaimRequest) {},
 	} {
 		f := newFixture(t, h)
 		req := f.request("n2", 10, "child")
@@ -181,10 +183,18 @@ func deadEnds(t *testing.T, h Harness) {
 			f.noErr("pause", p.SetPaused(f.ctx, backend.PauseTarget{Flow: "child"}, true))
 			f.noErr("unpause", p.SetPaused(f.ctx, backend.PauseTarget{Flow: "child"}, false))
 		}
-		fam := f.family(nil)
-		old := f.claimOne("child", fam.child)
+		var sealed func(*backend.NewRun)
+		if name == lacksKey {
+			sealed = func(r *backend.NewRun) { r.KeyHash = "hmac-sha256/h1" }
+		}
+		fam := f.family(sealed)
+		cs := f.claimWith("child", holding("hash:h1"))
+		if len(cs) != 1 {
+			t.Fatalf("%s: the claim of the child took %v", name, ids(cs))
+		}
+		old := cs[0]
 		c := f.resetToCall(fam)
-		if cr, err := f.callAgain(c, nil); err != nil || !cr.Stopping {
+		if cr, err := f.callAgain(c, sealed); err != nil || !cr.Stopping {
 			t.Fatalf("%s: the call made again while its child runs: %+v, %v; want it stopping", name, cr, err)
 		}
 		f.park(c, "pay#0", "kid")

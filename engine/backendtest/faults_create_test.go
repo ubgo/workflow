@@ -3,6 +3,7 @@ package backendtest_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -53,6 +54,23 @@ func fullNow(ctx context.Context, b *memory.Backend, runs []backend.NewRun) erro
 }
 
 var createFaults = []fault{
+	{"a free key names no run", []string{"create/a-free-key-names-its-newest-run"}, row(func(r *backend.RunRow) {
+		if r.Key != "" && r.Status.Ended() {
+			*r = backend.RunRow{}
+		}
+	})},
+	{"a big create is made in parts", []string{"create/many-runs-in-one-call"}, func(b *memory.Backend) on {
+		return on{create: func(ctx context.Context, runs []backend.NewRun) (out []backend.Created, err error) {
+			for part := range slices.Chunk(runs, 100) {
+				cs, err := b.Create(ctx, part...)
+				if err != nil {
+					return nil, err
+				}
+				out = append(out, cs...)
+			}
+			return out, nil
+		}}
+	}},
 	{"a create makes its runs one by one", []string{"create/several-runs-all-or-none", "create/a-group-all-or-none"}, func(b *memory.Backend) on {
 		return on{create: func(ctx context.Context, runs []backend.NewRun) (out []backend.Created, err error) {
 			for _, r := range runs {

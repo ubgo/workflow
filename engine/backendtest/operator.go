@@ -83,15 +83,18 @@ func operatorKey(t *testing.T, h Harness) {
 }
 
 // operatorCancelled: a run cancelled while an operator holds it has ended, so
-// its key is free at once: only a done run's key is held for a reset.
+// its key is free at once: only a done run's key is held for a reset. And the operator
+// writes nothing any more: a reset would bring it back beside the new run of its key.
 func operatorCancelled(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	id := f.create(newRun("oc", "order-1"))[0]
-	f.operatorLease(id)
+	l := f.operatorLease(id)
 	f.cancel("a run an operator holds", id, true, nil)
 	if c, err := f.tryCreate(newRun("oc", "order-1")); err != nil || c.Existing || c.ID == id {
 		t.Fatalf("a start of the cancelled run's key: %+v, %v; want a new run", c, err)
 	}
+	f.wantLeaseLost("Reset", errOf(f.be.Reset(f.ctx, id, l, journal.ResetRequest{From: journal.FromBody})))
+	f.wantStatus(id, journal.RunCancelled)
 }
 
 // operatorLeaseEnds: an operator that never came back holds nothing after its

@@ -2,6 +2,7 @@ package backendtest_test
 
 import (
 	"context"
+	"slices"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
@@ -45,6 +46,13 @@ var childAgainFaults = []fault{
 		return ok
 	})},
 	{"a dead run asked to cancel waits for a free slot", []string{"child/dead-and-cancelled-ends-at-any-claim"}, deadWaits(func(r backend.ClaimRequest) bool { return r.Max > 0 })},
+	{"a dead run asked to cancel waits for a worker of its queue", []string{"child/dead-and-cancelled-ends-at-any-claim"}, deadWaits(func(r backend.ClaimRequest) bool { return r.Queues == nil })},
+	{"a dead run asked to cancel waits for a worker with its key", []string{"child/dead-and-cancelled-ends-at-any-claim"}, func(b *memory.Backend) on {
+		return deadWaits(func(r backend.ClaimRequest) bool {
+			p, _ := b.Query(context.Background(), backend.RunQuery{Flow: "child"})
+			return !slices.ContainsFunc(p.Runs, func(x backend.RunRow) bool { return !backend.Opens(r.Holds, backend.Needs(x.KeyHash, x.NeedsKey)) })
+		})(b)
+	}},
 	{"a dead run asked to cancel waits for the end of a pause", []string{"child/dead-and-cancelled-ends-at-any-claim"}, func(b *memory.Backend) on {
 		return deadWaits(func(backend.ClaimRequest) bool { ts, _ := b.Paused(context.Background()); return len(ts) == 0 })(b)
 	}},

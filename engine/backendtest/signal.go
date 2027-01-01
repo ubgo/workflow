@@ -12,6 +12,7 @@ var signalCases = []testCase{
 	{"signal/race-sets-the-wake-flag", signalRace},
 	{"signal/no-signal-stays-waiting", signalQuiet},
 	{"signal/is-stamped-when-it-is-kept", signalStamped},
+	{"signal/sent-while-the-pass-settles", signalBeside},
 	{"signal/an-answer-counts-for-its-own-wait", signalAnswer},
 	{"signal/one-dated-ahead-wakes-now", signalAhead},
 }
@@ -62,6 +63,24 @@ func signalRace(t *testing.T, h Harness) {
 			t.Fatal(err)
 		}
 	})
+}
+
+// signalBeside: a signal and the settle of the pass that waits for it are written at one
+// time. Whichever comes first, the run is due.
+func signalBeside(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	for range 50 {
+		id := f.createRun("sb")
+		c := f.claimOne("sb", id)
+		sent := make(chan error, 1)
+		go func() {
+			sent <- errOf(f.be.Deliver(f.ctx, id, journal.Record{ID: "ok", Output: []byte(`true`), DeliveryID: "d1"}))
+		}()
+		f.settle(c, journal.Settlement{Status: journal.RunWaiting, Waits: []journal.Waiting{{Kind: journal.KindWait, Key: "ok#0", Signal: "ok"}}})
+		f.noErr("deliver", <-sent)
+		f.wantStatus(id, journal.RunQueued)
+		f.done(f.claimOne("sb", id))
+	}
 }
 
 // signalQuiet: with no signal the same settle leaves the run waiting and no

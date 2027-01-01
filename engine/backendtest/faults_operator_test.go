@@ -79,6 +79,7 @@ var operatorFaults = []fault{
 			return b.Create(ctx, runs...)
 		}}
 	}},
+	{"a reset of a cancelled run says nothing", []string{"operator/a-cancelled-run-it-holds-frees-the-key"}, always(on{forgives: "Reset"})},
 	{"a dead operator holds the key for good", []string{"operator/lease-ends-by-itself"}, func(b *memory.Backend) on {
 		h := holds{}
 		return on{acquire: h.acquire(b), create: func(ctx context.Context, runs []backend.NewRun) ([]backend.Created, error) {

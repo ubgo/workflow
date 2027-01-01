@@ -271,6 +271,7 @@ func keysLacked(t *testing.T, h Harness) {
 	f.settle(claimed("waiting"), journal.Settlement{Status: journal.RunWaiting})
 	f.done(claimed("ended"))
 	working := claimed("working").Row.ID
+	f.operatorLease(under("lk", "held", 0))
 	if backend.Has(f.be, backend.CapLimits) {
 		full := journal.LimitKey{Key: "acct:lk", Max: 1}
 		f.holdAndPark("lkh", full)

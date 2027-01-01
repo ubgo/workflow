@@ -170,7 +170,8 @@ func queryCancel(t *testing.T, h Harness) {
 
 // queryCancelResumed: a run is judged by the whole query at the moment of its cancel.
 // Somebody resumes failed runs while another cancels the failed ones: a run whose
-// Resume went through is queued, and no such cancel ends it any more.
+// Resume went through is queued, and no such cancel ends it any more. Some are resumed
+// before the cancel, some beside it, and some are not.
 func queryCancelResumed(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	qr := f.querier()
@@ -182,17 +183,23 @@ func queryCancelResumed(t *testing.T, h Harness) {
 		f.settle(c, journal.Settlement{Status: journal.RunFailed})
 		ids = append(ids, id)
 	}
+	const left, before = 10, 10 // the first ones stay failed; the last ones are resumed before the cancel
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		q := backend.RunQuery{Flow: "qr", Statuses: []workflow.RunStatus{journal.RunFailed}}
-		if _, _, err := qr.CancelMatching(f.ctx, q); err != nil {
-			t.Errorf("cancel matching: %v", err)
-		}
-	}()
 	var resumed []workflow.RunID
-	for _, id := range slices.Backward(ids) { // the cancel comes to the last one last
+	for i, id := range slices.Backward(ids) { // the cancel comes to the last one last
+		if i == len(ids)-1-before {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				q := backend.RunQuery{Flow: "qr", Statuses: []workflow.RunStatus{journal.RunFailed}}
+				if _, _, err := qr.CancelMatching(f.ctx, q); err != nil {
+					t.Errorf("cancel matching: %v", err)
+				}
+			}()
+		}
+		if i < left {
+			break
+		}
 		switch _, err := f.be.Resume(f.ctx, id); {
 		case err == nil:
 			resumed = append(resumed, id)
@@ -201,6 +208,12 @@ func queryCancelResumed(t *testing.T, h Harness) {
 		}
 	}
 	wg.Wait()
+	if len(resumed) < before {
+		t.Errorf("%d runs were resumed, want the %d before the cancel at least", len(resumed), before)
+	}
+	for _, id := range ids[:left] {
+		f.wantStatus(id, journal.RunCancelled)
+	}
 	for _, id := range resumed {
 		if r := f.get(id); r.Status != journal.RunQueued {
 			t.Errorf("run %s is %s: its resume went through, and then a cancel of the failed runs ended it", id, r.Status)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"maps"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -58,6 +59,7 @@ var getFaults = []fault{
 	}},
 	{"CancelMatching does not judge a run again", []string{"query/cancel-matching-leaves-what-was-resumed"}, func(b *memory.Backend) on {
 		var found, resumed meet
+		var resumes atomic.Int32
 		return on{
 			cancels: func(ctx context.Context, q backend.RunQuery) (n int, cs []journal.Change, err error) {
 				p, err := b.Query(ctx, q)
@@ -71,6 +73,9 @@ var getFaults = []fault{
 				return n, nil, err
 			},
 			resume: func(ctx context.Context, id workflow.RunID) ([]journal.Change, error) {
+				if resumes.Add(1) <= 10 { // the case begins the cancel after these
+					return b.Resume(ctx, id)
+				}
 				found.wait()
 				defer resumed.wait() // the first one is done before the first cancel
 				return b.Resume(ctx, id)

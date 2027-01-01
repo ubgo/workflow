@@ -17,12 +17,15 @@ var claimCases = []testCase{
 	{"claim/stale-lease-writes-nothing", claimStaleLease},
 	{"claim/two-claimers-race", claimRace},
 	{"claim/stalled-lease", claimStalled},
+	{"claim/a-late-pass-goes-on-when-nobody-took-the-run", claimLate},
 	{"claim/row-holds-the-lease", claimRow},
 	{"claim/renew-moves-the-lease-end", claimRenewMoves},
 	{"claim/holds-key-hash-and-needs-key", claimHolds},
 	{"claim/a-need-nobody-has-hides-no-run", claimBehind},
 	{"claim/queue-filter", claimQueue},
 	{"claim/paused-queue-and-flow", claimPaused},
+	{"claim/a-pause-lets-a-pass-finish", claimPausedPass},
+	{"claim/none-goes-on-after-a-pause", claimPauseRace},
 	{"claim/priority-order", claimPriority},
 	{"claim/far-priorities", claimFarPriorities},
 	{"claim/oldest-due-first", claimOrder},
@@ -114,6 +117,47 @@ func claimStalled(t *testing.T, h Harness) {
 	}
 	f.done(b)
 	f.wantStatus(id, journal.RunDone)
+}
+
+// claimLate: the process of a pass stood still until its lease was over, and no other
+// worker asked for the run since. The lease is the current one still, so the pass writes
+// on and ends: a refusal would throw its work away, and the next claim would do it again.
+func claimLate(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	late := func() backend.Claimed {
+		t.Helper()
+		c := f.claimOne("lt", f.createRun("lt"))
+		f.wait(f.lease + f.lease/4)
+		return c
+	}
+	c := late()
+	f.noErr("a late Put", f.be.Put(f.ctx, c.Row.ID, c.Lease, rec("charge#0", journal.StatusDone)))
+	f.settle(c, journal.Settlement{Status: journal.RunDone})
+	if s, err := f.be.Snapshot(f.ctx, c.Row.ID); err != nil || len(s.Records) != 1 {
+		t.Fatalf("after a late Put and Settle: %+v, %v; want the run done with its record", s.Records, err)
+	}
+	f.wantStatus(c.Row.ID, journal.RunDone)
+
+	c = late()
+	if cr := f.callTo(c, "pay#0", "kid", "k", nil); cr.Existing {
+		t.Fatalf("a late start of a child answers %+v, want a new run", cr)
+	}
+	f.done(c)
+
+	c = late()
+	if backend.Has(f.be, backend.CapLimits) && !f.admit(c, nil, journal.LimitKey{Key: "acct:late", Max: 1}) {
+		t.Fatal("a late Admit under a key with room was refused")
+	}
+	f.done(c)
+
+	c = late()
+	if stop, err := f.be.Renew(f.ctx, c.Row.ID, c.Lease, f.lease); err != nil || stop {
+		t.Fatalf("a late Renew: cancel %v, %v; want false, nil", stop, err)
+	}
+	if cs := f.claim("n2", 10, "lt"); len(cs) != 0 {
+		t.Fatalf("a run whose lease was renewed late was claimed: %v", ids(cs))
+	}
+	f.done(c)
 }
 
 // claimRow: a claimed run is running, and its row names the node and the
@@ -288,6 +332,86 @@ func claimPaused(t *testing.T, h Harness) {
 		t.Fatalf("Paused after both were resumed: %v", got)
 	}
 	f.claimOne("pz", slow)
+}
+
+// claimPausedPass: a pause keeps nobody from ending what has begun. The pass of a paused
+// flow in a paused queue renews its lease, saves and ends.
+func claimPausedPass(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	p := f.pauser()
+	id := f.createRun("pp")
+	c := f.claimOne("pp", id)
+	f.noErr("pause the flow", p.SetPaused(f.ctx, backend.PauseTarget{Flow: "pp"}, true))
+	f.noErr("pause the queue", p.SetPaused(f.ctx, backend.PauseTarget{}, true))
+	f.wait(f.lease / 2)
+	stop, err := f.be.Renew(f.ctx, id, c.Lease, f.lease)
+	if err != nil || stop {
+		t.Fatalf("a renewal under a pause: cancel %v, %v; want false, nil", stop, err)
+	}
+	f.wait(f.lease * 3 / 4) // past the first end, before the renewed one
+	f.noErr("unpause the flow", p.SetPaused(f.ctx, backend.PauseTarget{Flow: "pp"}, false))
+	f.noErr("unpause the queue", p.SetPaused(f.ctx, backend.PauseTarget{}, false))
+	if cs := f.claim("n2", 10, "pp"); len(cs) != 0 {
+		t.Fatal("the run was claimed again: its renewal under the pause did not count")
+	}
+	f.noErr("pause the flow", p.SetPaused(f.ctx, backend.PauseTarget{Flow: "pp"}, true))
+	f.noErr("a put under a pause", f.be.Put(f.ctx, id, c.Lease, rec("step#0", journal.StatusDone)))
+	f.done(c)
+	f.wantStatus(id, journal.RunDone)
+}
+
+// claimPauseRace: when SetPaused has returned, no claim that began before it takes a run
+// any more. An operator who paused a flow believes that nothing of it starts.
+func claimPauseRace(t *testing.T, h Harness) {
+	const claimers, runs, more = 3, 300, 5
+	for range 10 {
+		f := newFixture(t, h)
+		p, qr := f.pauser(), f.querier()
+		all := make([]backend.NewRun, runs)
+		for i := range all {
+			all[i] = newRun("pr", "")
+		}
+		f.create(all...)
+		var wg sync.WaitGroup
+		var once sync.Once
+		first, looked := make(chan struct{}), make(chan struct{})
+		for i := range claimers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				defer once.Do(func() { close(first) })
+				for left := more; left > 0; {
+					select {
+					case <-looked:
+						left--
+					default:
+					}
+					if _, _, err := f.be.Claim(f.ctx, f.request(fmt.Sprint("n", i), 1, "pr")); err != nil {
+						t.Errorf("claim: %v", err)
+						return
+					}
+					once.Do(func() { close(first) })
+				}
+			}()
+		}
+		<-first
+		err := p.SetPaused(f.ctx, backend.PauseTarget{Flow: "pr"}, true)
+		q := backend.RunQuery{Flow: "pr", Statuses: []workflow.RunStatus{journal.RunRunning}, Limit: runs}
+		was, qerr := qr.Query(f.ctx, q)
+		close(looked)
+		wg.Wait()
+		f.noErr("pause", err)
+		f.noErr("query", qerr)
+		is, err := qr.Query(f.ctx, q)
+		f.noErr("query", err)
+		if len(is.Runs) != len(was.Runs) {
+			t.Fatalf("%d runs had begun when the pause was set, and %d once the claims were over", len(was.Runs), len(is.Runs))
+		}
+		if len(was.Runs) < runs {
+			return
+		}
+	}
+	t.Fatalf("each time every one of %d runs was claimed before the pause: the case shows nothing", runs)
 }
 
 // claimPriority: a claim takes the higher priority first, whatever the

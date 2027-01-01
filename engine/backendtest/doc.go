@@ -15,7 +15,10 @@
 // run by an engine on the backend. The cases of an optional ability, such as
 // limits or queries, run only when the backend says that it has it
 // (backend.Abilities). A backend that leaves cases out with Harness.Skip does
-// not keep those promises.
+// not keep those promises. Of two abilities the suite sees only that their methods are
+// there, so test them yourself: backend.CapTx, where a run has to come, end and be read
+// with the transaction of the app and go with its rollback, and backend.CapNotify, where a
+// waiting worker has to hear of work.
 //
 // Two more tests are for a backend that passes the suite. [Invariants] runs
 // several workers while runs start, stop and stall at random. [SignalRace] sends

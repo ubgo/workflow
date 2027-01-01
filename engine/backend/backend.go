@@ -147,8 +147,8 @@ type Backend interface {
 	Settle(ctx context.Context, lease journal.Lease, s journal.Settlement) ([]journal.Change, error)
 
 	// Get reads the row of a run, by its id, or by flow and key: the run that
-	// holds the key now, or the run of a kept key. It returns ErrNotFound when
-	// there is none. When the run of a kept key was pruned, the row has only the
+	// holds the key now, or the run of a kept key. When the key is free, it is the
+	// newest run that had it. It returns ErrNotFound when there is none. When the run of a kept key was pruned, the row has only the
 	// id, flow, key, InputFP and the final status.
 	Get(ctx context.Context, ref workflow.RunRef) (RunRow, error)
 

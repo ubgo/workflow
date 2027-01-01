@@ -22,6 +22,8 @@ var createCases = []testCase{
 	{"create/library-key-holds-its-identity", createLibraryKey},
 	{"create/key-after-the-end", createKeyAfterEnd},
 	{"create/an-old-id-leaves-the-key", createOldIDKey},
+	{"create/a-free-key-names-its-newest-run", createFreeKey},
+	{"create/many-runs-in-one-call", createMany},
 	{"create/keeps-every-field", createKeepsFields},
 	{"create/keeps-the-longest-names", createLongestNames},
 	{"create/delayed-start-waits-for-its-time", createDelayed},
@@ -561,3 +563,51 @@ func createOldIDKey(t *testing.T, h Harness) {
 		t.Fatalf("the key names %s, %v; want the newest run %s", r.ID, err, y.ID)
 	}
 }
+
+// createFreeKey: a key that no run holds any more names the newest run that had it, and a
+// key that no run ever had names none.
+func createFreeKey(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	f.wantGone("a key no run had", workflow.RunRef{Flow: "fk", Key: "k"})
+	for _, end := range []workflow.RunStatus{journal.RunDone, journal.RunCancelled, journal.RunDone} {
+		id := f.create(newRun("fk", "k"))[0]
+		f.settle(f.claimOne("fk", id), journal.Settlement{Status: end})
+		if r, err := f.be.Get(f.ctx, workflow.RunRef{Flow: "fk", Key: "k"}); err != nil || r.ID != id || r.Status != end {
+			t.Fatalf("a free key names %s, %s, %v; want its newest run %s, %s", r.ID, r.Status, err, id, end)
+		}
+		f.wait(time.Second)
+	}
+}
+
+// createMany: one call makes up to 500 runs, and it is one transaction as with a few: a
+// last run that is refused leaves none of the others.
+func createMany(t *testing.T, h Harness) {
+	const most = 500
+	f := newFixture(t, h)
+	f.create(newRun("cm", "taken"))
+	runs := make([]backend.NewRun, most)
+	for i := range runs {
+		runs[i] = newRun("cm", fmt.Sprint("k", i))
+	}
+	good := runs[most-1]
+	runs[most-1] = newRun("cm", "taken")
+	runs[most-1].Input, runs[most-1].InputFP = []byte(`{"n":2}`), "sha256:other"
+	f.wantErr("a create whose last run is refused", errOfCreate(f.be.Create(f.ctx, runs...)), journal.ErrKeyConflict)
+	if v := f.versionCount("cm", 1); v.Runs != 1 {
+		t.Fatalf("a refused create of %d runs left %d, want the one that was there", most, v.Runs)
+	}
+	runs[most-1] = good
+	cs, err := f.be.Create(f.ctx, runs...)
+	f.noErr("a create of many runs", err)
+	for i, c := range cs {
+		if c.ID != runs[i].ID || c.Existing {
+			t.Fatalf("run %d of %d is answered as %+v, want %s, new", i, most, c, runs[i].ID)
+		}
+	}
+	if v := f.versionCount("cm", 1); len(cs) != most || v.Runs != most+1 {
+		t.Fatalf("a create of %d runs answered %d, and the flow has %d; want them all and the one before", most, len(cs), v.Runs)
+	}
+}
+
+// errOfCreate is the error of a Create alone.
+func errOfCreate(_ []backend.Created, err error) error { return err }

@@ -3,6 +3,7 @@ package backendtest_test
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -11,7 +12,93 @@ import (
 	"github.com/ubgo/workflow/memory"
 )
 
+// lateRefused refuses a write of a pass whose lease is over though nobody took the run.
+func lateRefused(b *memory.Backend, id workflow.RunID) error {
+	r, err := b.Get(context.Background(), workflow.RunRef{ID: id})
+	if err != nil {
+		return err
+	}
+	if now, _ := b.Now(context.Background()); !r.LeaseEnd.IsZero() && !r.LeaseEnd.After(now) {
+		return journal.ErrLeaseLost
+	}
+	return nil
+}
+
+const lateCase = "claim/a-late-pass-goes-on-when-nobody-took-the-run"
+
 var claimFaults = []fault{
+	{"a late put is refused", []string{lateCase}, func(b *memory.Backend) on {
+		return on{put: func(ctx context.Context, id workflow.RunID, l journal.Lease, recs []journal.Record) error {
+			if err := lateRefused(b, id); err != nil {
+				return err
+			}
+			return b.Put(ctx, id, l, recs...)
+		}}
+	}},
+	{"a late settle is refused", []string{lateCase}, func(b *memory.Backend) on {
+		return on{settle: func(ctx context.Context, l journal.Lease, s journal.Settlement) ([]journal.Change, error) {
+			if err := lateRefused(b, s.Run); err != nil {
+				return nil, err
+			}
+			return b.Settle(ctx, l, s)
+		}}
+	}},
+	{"a late renewal is refused", []string{lateCase}, func(b *memory.Backend) on {
+		return on{renew: func(ctx context.Context, id workflow.RunID, l journal.Lease, d time.Duration) (bool, error) {
+			if err := lateRefused(b, id); err != nil {
+				return false, err
+			}
+			return b.Renew(ctx, id, l, d)
+		}}
+	}},
+	{"a late admission is refused", []string{lateCase}, func(b *memory.Backend) on {
+		return on{admit: func(ctx context.Context, a backend.Admission) (bool, []journal.Change, error) {
+			if err := lateRefused(b, a.Run); err != nil {
+				return false, nil, err
+			}
+			return b.Admit(ctx, a)
+		}}
+	}},
+	{"a late start of a child is refused", []string{lateCase}, func(b *memory.Backend) on {
+		return on{create: func(ctx context.Context, runs []backend.NewRun) ([]backend.Created, error) {
+			if p := runs[0].Parent; p != nil {
+				if err := lateRefused(b, p.Run); err != nil {
+					return nil, err
+				}
+			}
+			return b.Create(ctx, runs...)
+		}}
+	}},
+	{"a pause keeps a pass from renewing", []string{"claim/a-pause-lets-a-pass-finish"}, func(b *memory.Backend) on {
+		return on{renew: func(ctx context.Context, id workflow.RunID, l journal.Lease, d time.Duration) (bool, error) {
+			if ts, _ := b.Paused(ctx); len(ts) > 0 {
+				return false, journal.ErrLeaseLost
+			}
+			return b.Renew(ctx, id, l, d)
+		}}
+	}},
+	{"a renewal under a pause does not count", []string{"claim/a-pause-lets-a-pass-finish"}, func(b *memory.Backend) on {
+		return on{renew: func(ctx context.Context, id workflow.RunID, l journal.Lease, d time.Duration) (bool, error) {
+			if ts, _ := b.Paused(ctx); len(ts) > 0 {
+				return false, nil
+			}
+			return b.Renew(ctx, id, l, d)
+		}}
+	}},
+	{"a pause returns before the claims are over", []string{"claim/none-goes-on-after-a-pause"}, func(b *memory.Backend) on {
+		var looked atomic.Bool
+		var after atomic.Int32 // claims since the case looked which runs had begun
+		return on{
+			pause: func(context.Context, backend.PauseTarget, bool) error { return nil },
+			page:  func(*backend.RunPage) { looked.Store(true) },
+			claim: func(ctx context.Context, r backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
+				if looked.Load() && after.Add(1) == 4 {
+					_ = b.SetPaused(ctx, backend.PauseTarget{Flow: "pr"}, true)
+				}
+				return b.Claim(ctx, r)
+			},
+		}
+	}},
 	{"a stale settle says nothing", []string{"claim/stale-lease-writes-nothing"}, always(on{forgives: "Settle"})},
 	{"two claimers get one run", []string{"claim/two-claimers-race"}, func(b *memory.Backend) on {
 		var mu sync.Mutex
