@@ -159,8 +159,8 @@ func TestOnlyWhatCameAfterTheErrorIsExcused(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			store := journal.NewMemoryJournal()
 			parcel := workflow.Define("parcel", func(ctx workflow.Ctx, in string) (string, error) {
-				if !c.leaves {
-					return "", nil
+				if !c.leaves { // with no call at all its body may have worked, and the order would have to name it
+					return workflow.Do(ctx, "stock", act("stock"), in, workflow.ReadOnly())
 				}
 				return workflow.Do(ctx, "charge", act("charge"), in)
 			})
@@ -175,6 +175,12 @@ func TestOnlyWhatCameAfterTheErrorIsExcused(t *testing.T) {
 			})
 			if _, failed := workflow.RunInline(ctx, order, "o1", workflow.Store(store), workflow.RunIDOf("o")); failed == nil {
 				t.Fatal("setting: the order ended done")
+			}
+			if got := kinds(ctx, t, store); len(got) > 0 {
+				t.Fatalf("setting: before the restart the check says %q", got)
+			}
+			if v, err := store.View(ctx, "o"); err != nil || (v.Err.Code == "permanent") == c.leaves {
+				t.Fatalf("setting: the order failed with %+v, %v", v.Err, err)
 			}
 			lie, want := liar{store, "permanent", ""}, forGood
 			if c.leaves { // its list has the old charge, so it hides the new one alone
