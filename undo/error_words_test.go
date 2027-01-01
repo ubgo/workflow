@@ -3,6 +3,7 @@ package undo_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -180,42 +181,59 @@ func TestSkipTakesTheNamesThatAPersonReads(t *testing.T) {
 
 // The order paid twice, the second time after a reset with a new key, and its error names
 // "pay#0 of attempt 1", which is no name that Skip takes. A person who copies it undoes
-// nothing, and the refusal has the right name.
+// nothing, and the refusal has the right name. So it is in a generation that has ended.
 func TestSkipAnswersTheNameOfAnOlderAttemptWithItsOwn(t *testing.T) {
-	ctx, store, pay := context.Background(), newStore(), act{name: "pay", keyed: true, book: &book{}}
-	order := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
-		if _, err := workflow.Do(ctx, "pay", sendsKey{pay}, in); err != nil {
-			return "", err
-		}
-		return "", workflow.Permanent(errors.New("no courier"))
-	})
-	opts := []workflow.InlineOption{workflow.Store(store), workflow.RunIDOf("o")}
-	if _, err := workflow.RunInline(ctx, order, "o1", opts...); err == nil {
-		t.Fatal("setting: the order did not fail")
-	}
-	_, failed := workflow.RunInline(ctx, order, "o1", append(opts, workflow.ResetFrom("pay#0"), workflow.NextKey("pay#0"))...)
-	if failed == nil {
-		t.Fatal("setting: the order did not fail after the reset")
-	}
-	_, list, _ := strings.Cut(failed.Error(), "; not given back: ")
-	names := strings.Split(list, ", ")
-	if len(names) != 2 || !strings.HasSuffix(names[1], " of attempt 1") {
-		t.Fatalf("setting: the error names %q, want an older attempt as the second", names)
-	}
-	_, err := undo.Run(ctx, store, "o", actions(t, pay), undo.Skip(names[1]))
-	if !errors.Is(err, workflow.ErrMisuse) || len(pay.book.list()) != 0 {
-		t.Fatalf("Run with the name %q: %v, and it gave back %v", names[1], err, pay.book.list())
-	}
-	_, known, _ := strings.Cut(err.Error(), "The names that settle something: ")
-	if takes := strings.Split(known, ", "); len(takes) != 2 || takes[0] != names[0] || takes[1] != "a1/pay#0" {
-		t.Fatalf("the refusal offers %q, want %q and a1/pay#0", takes, names[0])
-	}
-	// Without " of attempt 1" the name is that of the newer payment: the older one stays open.
-	for skipped, open := range map[string]string{"a1/pay#0": "pay#0", "pay#0": "a1/pay#0"} {
-		p, err := undo.Plan(ctx, store, "o", actions(t, pay), undo.Skip(skipped))
-		if err != nil || len(p.Effects) != 1 || p.Effects[0].Key != open || p.Effects[0].Undone {
-			t.Errorf("with %s skipped the plan undoes %+v (%v), want %s alone", skipped, p.Effects, err, open)
-		}
+	for name, c := range map[string]struct {
+		goesOn       bool   // the order continues as new after it paid the second time, and fails there
+		newer, older string // the payments, as Skip takes them
+	}{
+		"the generation that failed": {newer: "pay#0", older: "a1/pay#0"},
+		"one that has ended":         {goesOn: true, newer: "g1/pay#0", older: "g1/a1/pay#0"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, store, pay, again := context.Background(), newStore(), act{name: "pay", keyed: true, book: &book{}}, false
+			var order workflow.Flow[string, string]
+			order = workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+				if in != "next" {
+					if _, err := workflow.Do(ctx, "pay", sendsKey{pay}, in); err != nil {
+						return "", err
+					}
+				}
+				if c.goesOn && again && in != "next" {
+					return "", order.ContinueAsNew(ctx, "next")
+				}
+				return "", workflow.Permanent(errors.New("no courier"))
+			})
+			opts := []workflow.InlineOption{workflow.Store(store), workflow.RunIDOf("o")}
+			if _, err := workflow.RunInline(ctx, order, "o1", opts...); err == nil {
+				t.Fatal("setting: the order did not fail")
+			}
+			again = true
+			_, failed := workflow.RunInline(ctx, order, "o1", append(opts, workflow.ResetFrom("pay#0"), workflow.NextKey("pay#0"))...)
+			if failed == nil {
+				t.Fatal("setting: the order did not fail after the reset")
+			}
+			_, list, _ := strings.Cut(failed.Error(), "; not given back: ")
+			names := strings.Split(list, ", ")
+			if want := []string{c.newer, c.newer + " of attempt 1"}; !slices.Equal(names, want) {
+				t.Fatalf("the error names %q, want %q", names, want)
+			}
+			_, err := undo.Run(ctx, store, "o", actions(t, pay), undo.Skip(names[1]))
+			if !errors.Is(err, workflow.ErrMisuse) || len(pay.book.list()) != 0 {
+				t.Fatalf("Run with the name %q: %v, and it gave back %v", names[1], err, pay.book.list())
+			}
+			_, known, _ := strings.Cut(err.Error(), "The names that settle something: ")
+			if takes := strings.Split(known, ", "); !slices.Equal(takes, []string{c.newer, c.older}) {
+				t.Fatalf("the refusal offers %q, want %q and %q", takes, c.newer, c.older)
+			}
+			// Without " of attempt 1" the name is that of the newer payment: the older one stays open.
+			for skipped, open := range map[string]string{c.older: c.newer, c.newer: c.older} {
+				p, err := undo.Plan(ctx, store, "o", actions(t, pay), undo.Skip(skipped))
+				if err != nil || len(p.Effects) != 1 || p.Effects[0].Key != open || p.Effects[0].Undone {
+					t.Errorf("with %s skipped the plan undoes %+v (%v), want %s alone", skipped, p.Effects, err, open)
+				}
+			}
+		})
 	}
 }
 

@@ -346,9 +346,18 @@ func (v View) namesOf(left []remains) (names []string, more int) {
 }
 
 // attemptBefore is the attempt that made s, when the run started again since in the same
-// generation, else 0.
+// generation, else 0. That may be a generation that has ended: undo names its calls the same way.
 func (v View) attemptBefore(s Stand) int {
-	if s.Generation != v.Generation || s.Attempt == v.Attempt {
+	newest := 0
+	if s.Generation == v.Generation {
+		newest = v.Attempt
+	}
+	for _, p := range v.Past {
+		if p.Generation == s.Generation {
+			newest = max(newest, p.Attempt)
+		}
+	}
+	if s.Attempt >= newest {
 		return 0
 	}
 	return s.Attempt
