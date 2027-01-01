@@ -1,17 +1,20 @@
 package outbox
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/ubgo/sqlb"
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/internal/hostkit"
 )
 
 // ctxDriver is a database without a server: it keeps what the ctx of each
@@ -184,6 +187,55 @@ func TestARelayWithoutTheLeaseTellsNobody(t *testing.T) {
 			})
 		}
 	}
+}
+
+// A limit key that no run may have makes an entry dead at its first start, but only when
+// the host says that it has no run of it: an earlier relay may have started one.
+func TestABadLimitKeyIsNoEndWhileItsRunIsNotKnown(t *testing.T) {
+	refused := fmt.Errorf("the start: %w", hostkit.CheckLimitKey(""))
+	for _, c := range []struct {
+		name string
+		host workflow.Host
+		told int
+		says []string
+	}{
+		{"no run", noRuns{}, 1, []string{"the limit key is empty"}},
+		{"nobody can say", brokenInfo{}, 0, []string{"the limit key is empty", "its run could not be read", "the database is away"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			db := sql.OpenDB(&ctxDriver{})
+			defer db.Close()
+			var log bytes.Buffer
+			o, err := New(db, sqlb.PostgresDialect{}, WithLogger(slog.New(slog.NewTextHandler(&log, nil))))
+			if err != nil {
+				t.Fatal(err)
+			}
+			start := func(context.Context, workflow.Host, []byte, []workflow.StartOption) (workflow.RunRef, error) {
+				return workflow.RunRef{}, refused
+			}
+			told, text := 0, ""
+			dead := func(_ context.Context, _ DeadEntry, cause error) { told, text = told+1, cause.Error() }
+			r := &Relay{o: o, timeout: time.Second, host: c.host, onDead: dead, routes: map[string]Route{"f": {start: start}}}
+			if _, _, err := r.deliver(t.Context(), []*entry{{id: "a", flow: "f", labels: "{}"}}, "token", time.Now().Add(time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+			if told != c.told {
+				t.Errorf("OnDead was called %d times, want %d", told, c.told)
+			}
+			for _, w := range c.says {
+				if !strings.Contains(text+log.String(), w) {
+					t.Errorf("nothing says %q: %s%s", w, text, log.String())
+				}
+			}
+		})
+	}
+}
+
+// brokenInfo is a host that cannot say which runs it has.
+type brokenInfo struct{ workflow.Host }
+
+func (brokenInfo) Info(context.Context, workflow.RunRef) (workflow.RunInfo, error) {
+	return workflow.RunInfo{}, errors.New("the database is away")
 }
 
 // noRuns is a host that has no run.
