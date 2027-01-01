@@ -105,3 +105,20 @@ func TestResetPointsNeedTheChildren(t *testing.T) {
 		t.Errorf("the store failed: %v, want its error", err)
 	}
 }
+
+// After an undo a reset is refused unless it makes anew what was given back. Each point says
+// that there was one, and a later attempt without a mark says nothing of it.
+func TestResetPointsTellOfAnUndo(t *testing.T) {
+	plain := View{Status: RunFailed}
+	order := View{Status: RunFailed, Instance: "i", Anchor: "ship#0", Err: &SavedError{Call: "ship#0"}, Records: []Record{
+		{Key: "charge#0", Kind: KindDo, Status: StatusDone, Seq: 1}, {Key: "ship#0", Kind: KindDo, Status: StatusFailed, Seq: 2}}}
+	for _, v := range []View{plain, order} {
+		for _, mark := range []*UndoMark{nil, {Whole: true}} {
+			v.Undone = mark
+			ps, err := v.ResetPoints(nil)
+			if err != nil || len(ps) != 1 || strings.Contains(ps[0].Why, "An undo of this run began") != (mark != nil) {
+				t.Errorf("with the mark %v: %+v, %v", mark, ps, err)
+			}
+		}
+	}
+}

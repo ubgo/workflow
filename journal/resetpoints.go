@@ -40,7 +40,7 @@ type ResetPoint struct {
 // not failed has none either: one that is done or waits can be reset from any call.
 //
 // A point is no promise that the reset is allowed. PlanReset says so, and refuses one
-// that would go back over what was given back.
+// that would go back over what was given back. Once an undo of the run began, each Why says so.
 //
 // read reads the children of each Spawn until the first that failed, and nothing else. Only
 // the Status of what it returns counts. A child that is gone (ErrNotFound) is passed over. read
@@ -51,7 +51,7 @@ func (v View) ResetPoints(read ReadRun) ([]ResetPoint, error) {
 	}
 	calls := v.calls()
 	if !slices.ContainsFunc(calls, Record.RunsOrWaits) {
-		return []ResetPoint{{From: FromBody, Why: "it is a plain job, which starts again as a whole"}}, nil
+		return v.warnOfUndo([]ResetPoint{{From: FromBody, Why: "it is a plain job, which starts again as a whole"}}), nil
 	}
 	slices.SortStableFunc(calls, func(a, b Record) int { return cmp.Compare(a.Seq, b.Seq) })
 	isWrapped := v.Err != nil && v.Err.Call != "" && slices.ContainsFunc(calls, func(r Record) bool {
@@ -85,7 +85,17 @@ func (v View) ResetPoints(read ReadRun) ([]ResetPoint, error) {
 		seq := v.seqOf(guess[0].From)
 		guess[0].KeepDone = slices.ContainsFunc(out, func(p ResetPoint) bool { return v.seqOf(p.From) > seq })
 	}
-	return append(out, guess...), nil
+	return v.warnOfUndo(append(out, guess...)), nil
+}
+
+// warnOfUndo adds to each point that the calls of the attempt may be given back by now.
+func (v View) warnOfUndo(points []ResetPoint) []ResetPoint {
+	if v.Undone != nil {
+		for i := range points {
+			points[i].Why += ". An undo of this run began, so a reset may be refused: the refusal names the ways on"
+		}
+	}
+	return points
 }
 
 // seqOf is the place of a current call, 0 when there is none with the key.
