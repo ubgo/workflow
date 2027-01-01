@@ -222,7 +222,11 @@ func (e Ends) See(v journal.View) {
 		return
 	}
 	now := seenEnd{generation: v.Generation, attempt: v.Attempt, pass: v.LastPass, words: withoutRestart(v.Err.Msg)}
-	for _, r := range slices.Concat(v.Records, v.Page) {
+	all := slices.Concat(v.Records, v.Page)
+	for _, s := range v.Past { // a generation may fail before it saved anything
+		all = append(all, s.Records...)
+	}
+	for _, r := range all {
 		now.last = max(now.last, r.Seq)
 	}
 	e[v.Run] = now
