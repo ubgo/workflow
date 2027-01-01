@@ -496,8 +496,12 @@ func childResult[Out any](p *pass, e journal.ChildEnd) (ChildResult[Out], error)
 // Children still at work when the parent ends, or goes on with ContinueAsNew, are
 // cancelled, unless Detach is given:
 // a flow that starts a job and does not wait for it needs Detach. A child that
-// failed is cancelled then too: see [Group.Done]. One that is cancelled gives nothing back. What a child gets from its parent is
-// said at [Call].
+// failed is cancelled then too: see [Group.Done]. One that is cancelled gives nothing back.
+// What a child gets from its parent is said at [Call].
+//
+// A flow has no call that cancels one child. To leave one behind, let its own actions ask
+// whether they are still wanted, or cancel it in a [Do] with Engine.Cancel of its
+// [Group.Child]. Done still waits for it, and counts it as cancelled.
 func Spawn[In, Out any](ctx Ctx, id string, child Flow[In, Out], ins []In, opts ...SpawnOption) (Group[Out], error) {
 	var set childSettings
 	for o := range given(opts) {

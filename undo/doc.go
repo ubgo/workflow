@@ -33,8 +33,8 @@
 // that you thought of it. Otherwise each of its calls has to be named in [Skip].
 //
 // Run passes over what the flow gave back itself with workflow.Compensating, and names
-// it in Result.GivenBack. The link means all of it: see there what to do for a refund of
-// a part. It means the charge that the refund is linked to, and none that workflow.NextKey
+// it in Result.GivenBack. The link means all of it, so a refund of a part has none: see the
+// two ways below. It means the charge that the refund is linked to, and none that workflow.NextKey
 // had replaced before: Run gives that one back. When the refund went by a reference that both
 // have, ask the provider whether the older one is back too, and name it in [Skip] if so.
 //

@@ -169,7 +169,8 @@ func Priority(p int) StartOption {
 // Start only the second counts, so a helper that adds labels puts them into the one map.
 //
 // They are fixed when the run is started. What changes while it works, such as its state,
-// goes in a row of your own or in [Progress].
+// goes in a row of your own or in [Progress]. A child of [Call] or [Spawn] gets them too, so
+// one query by a label finds a run with all below it.
 func Labels(m map[string]string) StartOption {
 	return startFunc(func(r *StartRequest) error {
 		r.Labels = make(map[string]string, len(m))

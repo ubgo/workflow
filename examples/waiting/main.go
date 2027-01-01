@@ -150,7 +150,7 @@ func runSelect(ctx context.Context, w io.Writer) error {
 
 // snippet:monthly
 // Report asks for the figures of each month, and takes only figures that came
-// after it asked.
+// after it asked. They come within five days or not at all.
 var Report = workflow.Define("figures.quarter", func(ctx workflow.Ctx, months []string) (string, error) {
 	got := ""
 	for _, m := range months {

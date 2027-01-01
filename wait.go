@@ -66,7 +66,8 @@ func (sinceReached) waitOpt(s *waitSettings) { s.sinceReached = true }
 // takes nothing and ends with ErrTimeout at once: what is there already came before it.
 //
 // A flow that waits again after a reminder has a second wait: with SinceReached that one
-// passes over an answer that came while the reminder was sent. Put what is answered, such
+// passes over an answer that came while the reminder was sent. And it takes an answer to the
+// question before when that one comes after this wait began. Put what is answered, such
 // as the number of the offer, in the signal instead, and wait again when it is another.
 func SinceReached() WaitOption { return sinceReached{} }
 
@@ -402,6 +403,13 @@ func (f sendFunc) sendOpt(d *Delivery) error { return f(d) }
 // redelivered webhook is kept once. It follows the run key rules, and is saved as
 // readable text, as a run key is.
 //
+// An id names one answer and not one question, and never the name of the signal alone. When
+// a run asks again, in a second wait for the name or after a reset, a new answer under the id
+// of the old one is dropped with nil, and the reset offers the old answer to the new wait. So
+// when your own program answers, give each asking a number, put it in the id and in the value,
+// and have the flow wait again when the number is another: see Example_placesInATable of
+// package engine.
+//
 // The run remembers the id while it keeps the signal, and then for as long as
 // the history of the generation whose wait took it. Only a run that goes on with
 // ContinueAsNew on an engine with a Retention forgets one: when that generation
@@ -447,6 +455,8 @@ func delivery[T any](s Signal[T], v T, opts []SendOption) (Delivery, error) {
 // a page shows a person one question, and the run may ask another under the same name
 // before the answer comes, put what was asked into the value, such as the number of the
 // bill, and have the flow wait again when it is another, as ExampleSend_lateAnswer does.
+// A reset does the same: it offers the answers that waits took to the waits that are made
+// again, unless journal.ResetRequest.DropSignals is set.
 // Each wait counts its Timeout anew: for one end for all of them see ExampleTimeout_untilADate.
 //
 // A run that ended refuses the signal with ErrRunEnded, unless it has one with the

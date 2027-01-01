@@ -3,6 +3,7 @@ package engine_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/ubgo/workflow"
@@ -23,7 +24,7 @@ func TestAPlaceIsNotLostWhenFreeIsCutOff(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return box{name, h.Ref()}
+		return box{Name: name, Run: h.Ref()}
 	}
 	s := &shelf{places: 1, on: map[string]bool{}, full: make(chan string, 9)}
 	blue, green, black := start("blue"), start("green"), start("black")
@@ -35,7 +36,7 @@ func TestAPlaceIsNotLostWhenFreeIsCutOff(t *testing.T) {
 
 	// red goes, blue is told, and the process dies before it notes so
 	for _, b := range s.handOn("red") {
-		if err := workflow.Send(r.ctx, r.eng, b.Run, placeIsYours, true, workflow.DeliveryID("place")); err != nil {
+		if err := workflow.Send(r.ctx, r.eng, b.Run, placeIsYours, b.Ticket, workflow.DeliveryID(fmt.Sprint("place-", b.Ticket))); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -55,7 +56,7 @@ func TestAPlaceIsNotLostWhenFreeIsCutOff(t *testing.T) {
 		t.Fatalf("on the shelf: %v, in the queue: %v; want nothing", s.on, s.queue)
 	}
 
-	gone := box{"gone", workflow.RunRef{ID: "no-such-run"}}
+	gone := box{Name: "gone", Run: workflow.RunRef{ID: "no-such-run"}}
 	for _, b := range []box{{Name: "red"}, green, gone, black} {
 		if _, err := s.take(b); err != nil {
 			t.Fatal(err)

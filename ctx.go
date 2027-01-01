@@ -430,7 +430,8 @@ func LastCall(ctx Ctx) (CallRef, bool) {
 // for the whole effect, also when another one for it was refused. So with the link,
 // undo.Run takes the whole charge for given back, and the other half stays with you.
 // Without it, let the Undo of the charge give back what is left of it, and let the Undo of
-// the refund return nil: the program in examples/undo does. A refund of all in several
+// the refund return nil: the program in examples/undo does. For a refund that one run made by
+// way of exception, "What it cannot undo" of package undo names undo.Skip. A refund of all in several
 // parts belongs in one action, which returns an error until all of it is back.
 //
 // The cancel of a booking whose seller keeps a fee by a rule of its own is a compensation:
@@ -480,10 +481,17 @@ func LastCall(ctx Ctx) (CallRef, bool) {
 // later is chance: when one has failed, take undo.Run. A branch makes no [Call], so for
 // children the loop is all there is.
 //
-// How long a refund may be tried, under which key, and what a Timeout of the run does to it is
-// in the table "What goes together" of docs/concepts/giving-back.md. In short: a long Until
-// needs an action that looks first what is back already, since a provider forgets a key, and a
-// run that is cancelled, also by its own Timeout or by a parent that ends, gives nothing back.
+// Some settings are right alone and wrong together. The table "What goes together" of
+// docs/concepts/giving-back.md has them. Those that lose money:
+//
+//   - A long Until needs an action that looks first what is back already: a provider forgets a
+//     key, often after a day, and then the same key pays again.
+//   - A run that is cancelled gives nothing back, also by its own [Timeout], by that of a [Call]
+//     or by a parent that ends. So give a time limit to each Wait and each Do, not to the run.
+//   - LimitBy needs [ReleaseWhileWaiting] beside a long Until: a few refunds that fail would
+//     keep all others out.
+//   - An Until that is worked out as a rest of a time must not be 0, which means no limit with
+//     Attempts and is refused without them: give -1.
 //
 // To charge again after a refund, make an ordinary call: a CallRef of a call that was
 // itself made on such a Ctx fails the run with ErrMisuse, since an effect and what undid

@@ -187,7 +187,7 @@ Sometimes an old answer must not count. This flow asks for the sales figures of 
 <!-- snippet: examples/waiting/main.go#monthly -->
 ```go
 // Report asks for the figures of each month, and takes only figures that came
-// after it asked.
+// after it asked. They come within five days or not at all.
 var Report = workflow.Define("figures.quarter", func(ctx workflow.Ctx, months []string) (string, error) {
 	got := ""
 	for _, m := range months {
@@ -207,6 +207,8 @@ var Report = workflow.Define("figures.quarter", func(ctx workflow.Ctx, months []
 // Figures are one month's sales.
 var Figures = workflow.NewSignal[int]("figures")
 ```
+
+It does not help against a January that comes **late**. When its five days are over, the flow asks for February, and takes the next figure for it. If that can happen, put the month in the value, and wait again when it is another. [`Send`](https://pkg.go.dev/github.com/ubgo/workflow#Send) has an example. A reset needs the same, since it offers the old answers again.
 
 ### Before you pay back
 

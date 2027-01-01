@@ -132,7 +132,7 @@ func BuildFeature(agent workflow.Action[Prompt, Turn]) workflow.Flow[string, str
 			if err := workflow.Event(ctx, "asked", turn.Question); err != nil { // what the run page shows
 				return "", err
 			}
-			answer, err := workflow.Wait(ctx, "answer", Reply, workflow.SinceReached()) // no second answer to the question before
+			answer, err := workflow.Wait(ctx, "answer", Reply, workflow.SinceReached()) // no second answer to the question before, if it came before this one
 			if err != nil {
 				return "", err
 			}

@@ -65,6 +65,9 @@ func (f defineFunc) defineOpt(s *flowSettings) { f(s) }
 // version that started it: raise it for any change to the calls a flow makes,
 // and keep the old body registered until its runs are gone, or let the new body
 // serve them too, with UpgradeFrom.
+//
+// Two versions are two values of Define with one name, both given to the worker. Their input
+// types may differ: each run reads its saved input as the type of the body that runs it.
 func Version(n int) DefineOption {
 	return defineFunc(func(s *flowSettings) { s.version, s.versionSet = n, true })
 }
