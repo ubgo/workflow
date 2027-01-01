@@ -283,7 +283,7 @@ func effectBelowWithoutKey(read ReadRun, run RunID, at string) (Blocker, error) 
 				return Blocker{Text: fmt.Sprintf("generation %d of %s was pruned", s.Generation, x.Path)}, nil
 			case why != "":
 				return Blocker{Text: x.Path + "/" + why}, nil
-			case s.Instance != x.FirstInstance && s.mayHaveActed():
+			case s.Instance != x.FirstInstance && x.mayHaveActed(s):
 				return Blocker{Text: x.Path + " continued as new after it did something, and may ask for that in another generation, under another key"}, nil
 			}
 		}
@@ -291,13 +291,13 @@ func effectBelowWithoutKey(read ReadRun, run RunID, at string) (Blocker, error) 
 	return Blocker{}, nil
 }
 
-// mayHaveActed reports whether a call of the stretch, or its body, has an effect
+// mayHaveActed reports whether a call of stretch s, or its body, has an effect
 // that stands or may, or there is a child whose call is not in it.
-func (s Stretch) mayHaveActed() bool {
+func (v View) mayHaveActed(s Stretch) bool {
 	if end := s.Trace(); end == BodyDone || end == BodyUnknown {
 		return true
 	}
-	return slices.ContainsFunc(s.Records, Record.isStandingEffect) ||
+	return slices.ContainsFunc(s.Records, func(r Record) bool { return r.isStandingEffect() && !v.startedNone(r, s) }) ||
 		slices.ContainsFunc(s.Children, func(l ChildLink) bool {
 			return !slices.ContainsFunc(s.Records, func(r Record) bool { return r.Key == l.Record })
 		})

@@ -355,6 +355,13 @@ func TestForwardOwed(t *testing.T) {
 	}
 }
 
+// groupDone is the Done that the group of a Spawn of the run "k" sent. An older release
+// saved one of no items with no counts.
+func groupDone(key, end string) Record {
+	at := Address{Instance: "k", Attempt: 1, Key: key}
+	return Record{Key: "~in/" + at.GroupSignal(), ID: at.GroupSignal(), Kind: KindSignal, Status: StatusDone, Seq: 2, Output: []byte(end)}
+}
+
 // TestForwardUnrepeatable: a compensating call that nobody knows about is made
 // again from itself only while everything its run did, and all below it, can be
 // matched by a key. The run that gives something back is held to the same.
@@ -365,12 +372,18 @@ func TestForwardUnrepeatable(t *testing.T) {
 		gone   bool
 		no     string
 	}{
-		"all of it has a key":        {func(*View) {}, false, ""},
-		"one has none":               {func(k *View) { k.Records = []Record{rec(1, "bank#0", StatusFailed)} }, false, "back#0/bank#0 has no key"},
-		"its run is gone":            {func(*View) {}, true, "back#0 (run kid) is gone"},
-		"a generation was pruned":    {func(k *View) { k.Past = []Stretch{{Generation: 1, Pruned: &PrunedStretch{Stood: true}}} }, false, "generation 1 of back#0 was pruned"},
-		"one that did nothing was":   {func(k *View) { k.Past = []Stretch{{Generation: 1, Pruned: &PrunedStretch{}}} }, false, ""},
-		"it went on as another one":  {func(k *View) { k.FirstInstance = "first" }, false, "back#0 continued as new after it did something"},
+		"all of it has a key":       {func(*View) {}, false, ""},
+		"one has none":              {func(k *View) { k.Records = []Record{rec(1, "bank#0", StatusFailed)} }, false, "back#0/bank#0 has no key"},
+		"its run is gone":           {func(*View) {}, true, "back#0 (run kid) is gone"},
+		"a generation was pruned":   {func(k *View) { k.Past = []Stretch{{Generation: 1, Pruned: &PrunedStretch{Stood: true}}} }, false, "generation 1 of back#0 was pruned"},
+		"one that did nothing was":  {func(k *View) { k.Past = []Stretch{{Generation: 1, Pruned: &PrunedStretch{}}} }, false, ""},
+		"it went on as another one": {func(k *View) { k.FirstInstance = "first" }, false, "back#0 continued as new after it did something"},
+		"that one did a Spawn of no items": {func(k *View) {
+			k.FirstInstance, k.Records = "first", []Record{rec(1, "each#0", StatusDone, kind(KindSpawn)), groupDone("each#0", `{"Children":[]}`)}
+		}, false, ""},
+		"that one did a Spawn of an item": {func(k *View) {
+			k.FirstInstance, k.Records = "first", []Record{rec(1, "each#0", StatusDone, kind(KindSpawn)), groupDone("each#0", `{"Succeeded":1,"Children":[{}]}`)}
+		}, false, "back#0 continued as new after it did something"},
 		"its body never read a key":  {func(k *View) { k.Records, k.BodyKey, k.BodyEnd = nil, BodyKey("k"), BodyUnknown }, false, "back#0/~body never read its key"},
 		"its body did, for its work": {func(k *View) { k.Records, k.BodyKey, k.BodyEnd, k.BodyKeyed = nil, BodyKey("k"), BodyUnknown, true }, false, ""},
 	} {

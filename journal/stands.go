@@ -76,7 +76,7 @@ func (s Stand) happened() bool { return s.Done || s.doneBefore }
 
 // Stands lists what of this run stands or may, the newest attempt first. A run below is
 // not looked into: the record of the call that started it is listed, unless the child told
-// that nothing of it does. For a list of what is to give back, pass over those with
+// that nothing of it does, or it is a Spawn of no items. For a list of what is to give back, pass over those with
 // GivenBack or Reached.
 func (v View) Stands() []Stand {
 	v = v.withUndone()
@@ -99,7 +99,7 @@ func (v View) Stands() []Stand {
 		no.add(s)
 		sent := map[string]bool{}
 		for _, r := range s.Records {
-			if !r.isStandingEffect() || r.Status != StatusDone && no.answers(r, s) {
+			if !r.isStandingEffect() || r.Status != StatusDone && no.answers(r, s) || v.startedNone(r, s) {
 				continue
 			}
 			x := at

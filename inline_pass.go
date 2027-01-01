@@ -322,12 +322,9 @@ func (r *inlineRun) StartChildren(ctx context.Context, req journal.SpawnRequest)
 		return fmt.Errorf("%w: child %s is not a flow", ErrMisuse, req.Child.Name())
 	}
 	if len(req.Items) == 0 {
-		_, err := r.store.Deliver(ctx, req.Parent, journal.Record{
-			ID:         req.Address.GroupSignal(),
-			Output:     []byte(`{"Children":[]}`),
-			DeliveryID: req.Address.DoneDelivery(),
-			At:         r.clock.Now(),
-		})
+		done := journal.EmptyGroup(req.Address)
+		done.At = r.clock.Now()
+		_, err := r.store.Deliver(ctx, req.Parent, done)
 		return err
 	}
 	order, unfit := r.unfitFirst(d, req)

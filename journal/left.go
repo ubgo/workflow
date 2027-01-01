@@ -126,9 +126,20 @@ func (v View) toldBelow(r Record, s Stretch) toldBelow {
 // leftBelow is what a GroupEnd tells of what the children left, without the children:
 // there may be very many.
 type leftBelow struct {
-	NothingLeft bool
-	Untold      []string
-	UntoldMore  int
+	NothingLeft                  bool
+	Untold                       []string
+	UntoldMore                   int
+	Succeeded, Failed, Cancelled int
+}
+
+// startedNone reports whether r, a call of stretch s, is a Spawn of an empty list: it
+// started no run, so it did nothing. The counts of its group tell.
+func (v View) startedNone(r Record, s Stretch) bool {
+	if r.Kind != KindSpawn {
+		return false
+	}
+	g, ok := v.leftByGroup(Address{Instance: s.Instance, Attempt: r.Attempt, Key: r.Key})
+	return ok && g.Succeeded+g.Failed+g.Cancelled == 0
 }
 
 // leftByGroup is what the children of the Spawn at that address left, once all ended.

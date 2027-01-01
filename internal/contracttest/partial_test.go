@@ -146,6 +146,14 @@ func TestARefusalSpeaksForTheWholeRun(t *testing.T) {
 			_, err := workflow.Spawn(ctx, "mail", refusedAlone, []int{1}, workflow.Detach())
 			return err
 		}), ""},
+		"a Spawn of no items": {after("spawns-none", func(ctx workflow.Ctx) error {
+			g, err := workflow.Spawn(ctx, "mail", paidThenRefused, []int{})
+			if err != nil {
+				return err
+			}
+			_, err = workflow.Wait(ctx, "all", g.Done())
+			return err
+		}), ""},
 		"a child that charged":          {over("over-paid", paidThenRefused), "not given back: charge#0"},
 		"a child that gave all back":    {over("over-paid-back", paidBackThenRefused), ""},
 		"a child that only was refused": {over("over-refused", refusedAlone), ""},

@@ -338,6 +338,36 @@ func TestSiblingsShareNoLabels(t *testing.T) {
 	}
 }
 
+// A Spawn of no items starts nothing. A run that is refused for good after one has left
+// nothing, so its parent hears a plain no and may take another way to pay.
+func TestASpawnOfNoItemsLeavesNothing(t *testing.T) {
+	r := newRig(t)
+	kid := workflow.Define("none-kid", func(workflow.Ctx, int) (int, error) { return 0, nil })
+	pay := workflow.Define("none-pay", func(ctx workflow.Ctx, _ int) (int, error) {
+		g, err := workflow.Spawn(ctx, "parcels", kid, []int{})
+		if err != nil {
+			return 0, err
+		}
+		if _, err := workflow.Wait(ctx, "all", g.Done()); err != nil {
+			return 0, err
+		}
+		return workflow.Run(ctx, "charge", func(context.Context) (int, error) { return 0, workflow.Permanent(errors.New("declined")) })
+	})
+	order := workflow.Define("none-order", func(ctx workflow.Ctx, _ int) (string, error) {
+		_, err := workflow.Call(ctx, "pay", pay, 1)
+		return fmt.Sprintf("permanent %v: %v", workflow.IsPermanent(err), err), nil
+	})
+	r.worker(r.eng, defs(kid, pay, order))
+	h, err := order.Start(r.ctx, r.eng, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	heard, err := h.Result(r.ctx)
+	if err != nil || !strings.HasPrefix(heard, "permanent true: ") || !strings.Contains(heard, "declined") {
+		t.Errorf("the order heard %q, %v; want the bank's no, permanent", heard, err)
+	}
+}
+
 // A limit key function that panics fails the run; it never runs in circles.
 func TestLimitKeyPanicFailsTheRun(t *testing.T) {
 	r := newRig(t, engine.GiveBackDelay(20*time.Millisecond))

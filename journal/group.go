@@ -87,3 +87,9 @@ func GroupOf(ends []ChildEnd, counts bool) GroupEnd {
 	}
 	return g
 }
+
+// EmptyGroup is the delivery that ends the group of a Spawn of no items, whose call is at
+// that address, at once. A host sends it in place of starting children.
+func EmptyGroup(at Address) Record {
+	return Record{ID: at.GroupSignal(), Output: mustJSON(GroupOf(nil, false)), DeliveryID: at.DoneDelivery()}
+}
