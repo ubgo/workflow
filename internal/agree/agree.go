@@ -124,6 +124,7 @@ type prunedLine struct {
 	name     string // what undo calls it
 	isRefund bool   // the run gives something back
 	left     bool   // something of it stood when it was deleted, or may have
+	children int    // how many children it had started
 }
 
 // isPruned reports whether the name leads through a generation whose history was deleted. A run
@@ -272,7 +273,8 @@ func (h *history) notePruned(v journal.View, prefix string, last map[int]int, is
 		if s.Attempt < last[s.Generation] {
 			at += fmt.Sprintf("/a%d", s.Attempt)
 		}
-		h.pruned = append(h.pruned, prunedLine{generation{PathOf(prefix), s.Generation}, v.Run, s.Attempt, at, isRefund, s.Pruned.Stood && !s.Pruned.NothingLeft})
+		left := s.Pruned.Stood && !s.Pruned.NothingLeft
+		h.pruned = append(h.pruned, prunedLine{generation{PathOf(prefix), s.Generation}, v.Run, s.Attempt, at, isRefund, left, s.Pruned.Children})
 	}
 }
 
@@ -785,6 +787,9 @@ const nobodyKnows = " (nobody knows whether it was done)"
 // may have acted after the refund: the error may name it, whatever became of the child. And of a
 // child that went on after its call was over, as when an operator started it again, the error
 // knows nothing.
+//
+// A third one is of a deleted history that had started children: its line does not keep what they
+// told, so the error may name it though the call above it was given back.
 func (h *history) holdError(v journal.View, s *said, say func(t *thing, kind, how string)) bool {
 	if v.Status != journal.RunFailed || v.Err == nil {
 		return false
@@ -796,11 +801,11 @@ func (h *history) holdError(v journal.View, s *said, say func(t *thing, kind, ho
 		}
 		return true
 	}
-	at := strings.LastIndex(v.Err.Msg, "; not given back: ")
-	if at < 0 {
+	at := strings.LastIndex(v.Err.Msg, listMark)
+	if at < 0 || h.isQuoted(v) {
 		return false
 	}
-	list := v.Err.Msg[at+len("; not given back: "):]
+	list := v.Err.Msg[at+len(listMark):]
 	more := moreLeft.FindStringIndex(list)
 	if more != nil {
 		list = list[:more[0]]
@@ -816,7 +821,7 @@ func (h *history) holdError(v journal.View, s *said, say func(t *thing, kind, ho
 			g := generation{PathOf(of), number}
 			words := s.deletedAt(g)
 			deleted[g], isWhole = true, isWhole && len(words) > 0 // else the words of a run below, of its own
-			if len(words) > 0 && !slices.ContainsFunc(words, isOpen) && !isFrom(g.path, slices.Concat(h.late, h.gaveUp)...) {
+			if len(words) > 0 && !slices.ContainsFunc(words, isOpen) && !h.isCareful(g, words) && !isFrom(g.path, slices.Concat(h.late, h.gaveUp)...) {
 				say(deletedAt(g.path, g.n), "the error of the run names a deleted history that Standings says is given back", v.Err.Msg[at:])
 			}
 			continue
@@ -849,6 +854,37 @@ func (h *history) holdError(v journal.View, s *said, say func(t *thing, kind, ho
 		}
 	}
 	return true
+}
+
+// listMark begins the list of what is left, at the end of an error.
+const listMark = "; not given back: "
+
+// isQuoted reports whether the list in the error is that of a run below, which the error only
+// quotes: it ends with the whole error of that run, behind the name of a call. The names in it are
+// those of the run below, and it was true when that one ended.
+func (h *history) isQuoted(v journal.View) bool {
+	ends := func(msg string) bool {
+		before, is := strings.CutSuffix(v.Err.Msg, msg)
+		return is && strings.Contains(msg, listMark) && strings.HasSuffix(before, ": ")
+	}
+	for _, r := range v.Records {
+		if r.Err != nil && ends(r.Err.Msg) {
+			return true
+		}
+	}
+	for run, below := range h.views {
+		if run != v.Run && below.Err != nil && ends(below.Err.Msg) {
+			return true
+		}
+	}
+	return false
+}
+
+// isCareful reports whether a compensation of a call above gave the deleted generation back, and its
+// line does not say what the children that it had started told.
+func (h *history) isCareful(g generation, words []journal.Standing) bool {
+	hadChildren := slices.ContainsFunc(h.pruned, func(l prunedLine) bool { return l.generation == g && l.children > 0 })
+	return hadChildren && slices.ContainsFunc(words, func(x journal.Standing) bool { return x.By != "" })
 }
 
 // allLeft are the things, the bodies of plain jobs and the deleted generations of which Standings

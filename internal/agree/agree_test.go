@@ -287,6 +287,77 @@ func TestALateChildExcusesNoDeletedHistory(t *testing.T) {
 	}
 }
 
+// An error that quotes that of a run below speaks of the calls of that run, and the order has a
+// deleted generation of the same number. Its own list, behind the same words, is held.
+func TestAQuotedListIsNotThatOfTheRun(t *testing.T) {
+	const list = "; not given back: what generation 1 did, whose history was deleted"
+	ctx, store := context.Background(), journal.NewMemoryJournal()
+	parcel := workflow.Define("parcel", func(workflow.Ctx, string) (string, error) {
+		return "", errors.New("no courier" + list)
+	})
+	order := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) { return workflow.Call(ctx, "parcel", parcel, in) })
+	if _, err := workflow.RunInline(ctx, order, "o1", workflow.Store(store), workflow.RunIDOf("o")); err == nil {
+		t.Fatal("setting: the order did not fail")
+	}
+	given := older{store, journal.PrunedStretch{Stood: true, NothingLeft: true, Instance: "before"}}
+	if got := kindsOf(ctx, t, given, agree.AskedPruned); len(got) > 0 {
+		t.Errorf("the order quotes its parcel, and the check says %q", got)
+	}
+	want := "the error of the run names a deleted history that Standings says is given back"
+	if got := kinds(ctx, t, liar{given, journal.CodePartial, "what generation 1 did, whose history was deleted"}); !slices.Equal(got, []string{want}) {
+		t.Errorf("the order says it itself: the check says %q, want %q", got, want)
+	}
+}
+
+// A deleted generation of a child was given back with the child. The child may still name it when it
+// had started children, for its line does not say what they told, and not when it had none.
+func TestADeletedHistoryWithChildrenIsNamedWithCare(t *testing.T) {
+	ctx, store := context.Background(), journal.NewMemoryJournal()
+	parcel := workflow.Define("parcel", func(ctx workflow.Ctx, in string) (string, error) {
+		return workflow.Do(ctx, "charge", act("charge"), in)
+	})
+	order := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Call(ctx, "parcel", parcel, in); err != nil {
+			return "", err
+		}
+		sent, _ := workflow.LastCall(ctx)
+		if _, err := workflow.Do(workflow.Compensating(ctx, sent), "refund", act("refund"), in); err != nil {
+			return "", err
+		}
+		return "", workflow.Permanent(errors.New("no parcel"))
+	})
+	if _, err := workflow.RunInline(ctx, order, "o1", workflow.Store(store), workflow.RunIDOf("o")); err == nil {
+		t.Fatal("setting: the order did not fail")
+	}
+	const kind = "the error of the run names a deleted history that Standings says is given back"
+	for children, want := range [][]string{{kind}, nil} {
+		line := journal.PrunedStretch{Stood: true, SureIfDone: true, Children: children, Instance: "before"}
+		below := olderBelow{store, line}
+		if got := kinds(ctx, t, liar{below, journal.CodePartial, "parcel#0/what generation 1 did, whose history was deleted"}); !slices.Equal(got, want) {
+			t.Errorf("%d children: the check says %q, want %q", children, got, want)
+		}
+	}
+}
+
+// olderBelow is a store in which each run below the order had a generation before, whose history was
+// deleted.
+type olderBelow struct {
+	journal.InlineStore
+	line journal.PrunedStretch
+}
+
+func (o olderBelow) View(ctx context.Context, run journal.RunID) (journal.View, error) {
+	if run == "o" {
+		return o.InlineStore.View(ctx, run)
+	}
+	v, err := o.InlineStore.View(ctx, run)
+	if err == nil {
+		v.Generation = 2
+		v.Past = append(slices.Clone(v.Past), journal.Stretch{Instance: "before", Generation: 1, Attempt: 1, Continued: true, Pruned: &o.line})
+	}
+	return v, err
+}
+
 // endedLater is a store in which each child went on after the order had ended.
 type endedLater struct{ journal.InlineStore }
 
