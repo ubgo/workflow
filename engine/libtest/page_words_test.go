@@ -49,7 +49,7 @@ var (
 	gaveBack   = regexp.MustCompile(`[(,] ?(?:\S+) gave back ([^\s,).]+)[,)]`)
 	mayBeBack  = regexp.MustCompile(`(?:Nobody knows|, or) whether \S+ gave back ([^\s,).]+)`)
 	halfBack   = regexp.MustCompile(`nobody knows whether all of (\S+) is back`)
-	stillRuns  = regexp.MustCompile(`but (\S+) still runs, and what it does`)
+	stillRuns  = regexp.MustCompile(`(\S+) still runs, and what it does`)
 	someStands = regexp.MustCompile(`did not give back all of (\S+): some`)
 	sentToList = "preview a reset first, its refusal lists that"
 )
@@ -211,7 +211,10 @@ func (p *page) holdCalls() {
 	for _, m := range append(mayBeBack.FindAllStringSubmatch(p.text, -1), halfBack.FindAllStringSubmatch(p.text, -1)...) {
 		p.report.Asked = append(p.report.Asked, pageDoubts)
 		at := p.standsAt(m[1])
-		if len(at) > 0 && !slices.ContainsFunc(at, func(x journal.Standing) bool { return x.Word != "" || x.Gone }) {
+		isMore := slices.ContainsFunc([]*regexp.Regexp{stillRuns, someStands}, func(words *regexp.Regexp) bool { // holdHalf holds it
+			return slices.ContainsFunc(words.FindAllStringSubmatch(p.text, -1), func(said []string) bool { return said[1] == m[1] })
+		})
+		if len(at) > 0 && !isMore && !slices.ContainsFunc(at, func(x journal.Standing) bool { return x.Word != "" || x.Gone }) {
 			p.say(pageHidesDoubt, m[1])
 		}
 	}

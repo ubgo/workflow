@@ -170,6 +170,9 @@ func (ad adviser) forward(from, fresh string) Step {
 		case r.Status != journal.StatusDone:
 			open = append(open, r)
 			may = append(may, r.Key+" gave back "+r.Compensates)
+			if more := d.notBack[r.Compensates]; more == stillRuns || more == someStands {
+				half = append(half, "Whatever came of "+r.Key+", "+strings.TrimPrefix(fmt.Sprintf(more, r.Compensates), "but ")+". ")
+			}
 		case d.notBack[r.Compensates] == "":
 			gave = append(gave, r.Key+" gave back "+r.Compensates)
 		default:
