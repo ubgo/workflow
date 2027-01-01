@@ -304,7 +304,7 @@ func TestAQuotedListIsNotThatOfTheRun(t *testing.T) {
 		t.Errorf("the order quotes its parcel, and the check says %q", got)
 	}
 	want := "the error of the run names a deleted history that Standings says is given back"
-	if got := kinds(ctx, t, liar{given, journal.CodePartial, "what generation 1 did, whose history was deleted"}); !slices.Contains(got, want) {
+	if got := kinds(ctx, t, liar{given, journal.CodePartial, "parcel#0, what generation 1 did, whose history was deleted"}); !slices.Contains(got, want) {
 		t.Errorf("the order says it itself: the check says %q, want %q among them", got, want)
 	}
 }
