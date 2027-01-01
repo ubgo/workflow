@@ -1,7 +1,6 @@
 package lives
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,6 +13,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/internal/agree"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/undo"
 )
@@ -71,6 +71,7 @@ type link struct {
 // chainPaid is one charge of the chain.
 type chainPaid struct {
 	key    string
+	path   string // of the call that made it
 	byUndo bool
 	back   int
 }
@@ -85,7 +86,8 @@ type changedLife struct {
 	chain    []*link
 	paid     []*chainPaid
 	refunds  map[string]bool // by key
-	aloneOf  workflow.RunID  // the run below the first that was undone by itself last
+	undone   map[agree.TryID]bool
+	aloneOf  workflow.RunID // the run below the first that was undone by itself last
 	isPruned bool
 	log      []string
 	fault    string
@@ -97,7 +99,7 @@ type changedLife struct {
 // run yet.
 func Changed(t testing.TB, st WordStore, run workflow.RunID, seed int64) Life {
 	r := rand.New(rand.NewSource(seed))
-	m := &changedLife{TB: t, st: st, r: r, id: run, refunds: map[string]bool{}, count: map[string]int{}}
+	m := &changedLife{TB: t, st: st, r: r, id: run, refunds: map[string]bool{}, undone: map[agree.TryID]bool{}, count: map[string]int{}}
 	for range 2 + r.Intn(2) {
 		m.chain = append(m.chain, &link{
 			pays: r.Intn(3) > 0, reacts: pick(r, reactsNot, reactsOther, reactsOwnBack, reactsKidsBack), label: "label", version: 1,
@@ -208,7 +210,7 @@ func (m *changedLife) flow(i int) workflow.Flow[string, string] {
 		var own workflow.CallRef
 		paid := above // the charges that this run builds on
 		if l.pays {
-			id, err := workflow.Do(ctx, "card", m.act("charge", m.charge), above)
+			id, err := workflow.Do(ctx, "card", m.act("charge", m.chargeOf(strings.Repeat("next/", i)+"card")), above)
 			if err != nil {
 				return "", err
 			}
@@ -262,12 +264,17 @@ func (m *changedLife) holdPaid(what, paid string) {
 	}
 }
 
-func (m *changedLife) charge(ctx context.Context, above string) (string, error) {
+// chargeOf is the charge that the call at the path makes.
+func (m *changedLife) chargeOf(path string) func(context.Context, string) (string, error) {
+	return func(ctx context.Context, above string) (string, error) { return m.charge(ctx, path, above) }
+}
+
+func (m *changedLife) charge(ctx context.Context, path, above string) (string, error) {
 	m.holdPaid("a charge", above)
 	key := callKey(ctx)
 	i := slices.IndexFunc(m.paid, func(c *chainPaid) bool { return c.key == key })
 	if i < 0 {
-		i, m.paid = len(m.paid), append(m.paid, &chainPaid{key: key})
+		i, m.paid = len(m.paid), append(m.paid, &chainPaid{key: key, path: path})
 	}
 	m.say("  charge %d", i)
 	m.holdPaid("the same charge", strconv.Itoa(i))
@@ -343,8 +350,7 @@ func (u chainUndo) Undo(ctx context.Context, _, id string) error {
 	return nil
 }
 
-func (m *changedLife) undoes(run workflow.RunID, opts ...undo.Option) (undo.Result, error) {
-	var actions []undo.Action
+func (m *changedLife) actions() (actions []undo.Action) {
 	for _, name := range []string{"charge", "pickup"} {
 		a, ok := undo.Undoable[string, string](chainUndo{name, m})
 		if !ok {
@@ -352,7 +358,41 @@ func (m *changedLife) undoes(run workflow.RunID, opts ...undo.Option) (undo.Resu
 		}
 		actions = append(actions, a)
 	}
-	return undo.Run(bg, m.st, run, actions, opts...)
+	return actions
+}
+
+func (m *changedLife) undoes(run workflow.RunID, opts ...undo.Option) (undo.Result, error) {
+	res, err := undo.Run(bg, m.st, run, m.actions(), opts...)
+	if len(res.Undone) > 0 {
+		readers := m.readers()
+		readers.Run = run
+		tries, err := readers.Tries(bg, res.Undone)
+		if err != nil {
+			m.Fatal(err, m.log)
+		}
+		for _, id := range tries {
+			m.undone[id] = true
+		}
+	}
+	return res, err
+}
+
+func (m *changedLife) readers() agree.Readers {
+	return agree.Readers{Store: m.st, Run: m.id, Actions: m.actions(), Undone: m.undone}
+}
+
+// holdReaders asks all who read the history of the chain: no two may contradict one another.
+func (m *changedLife) holdReaders() {
+	report, err := m.readers().Contradict(bg)
+	if err != nil {
+		m.Fatal(err, m.log)
+	}
+	for _, c := range report.Found {
+		m.lie(c.Kind, "%s", c.How)
+	}
+	for _, who := range report.Asked {
+		m.count[who]++
+	}
 }
 
 // does is one deed, to run i of the chain. changed is the one that the release changed.
@@ -480,14 +520,26 @@ func (m *changedLife) holdMarks() {
 	}
 }
 
+// isUnder reports whether undo names the charge: its call, or a run above it that is gone.
+func (c *chainPaid) isUnder(name string) bool {
+	at := pathOf(name)
+	return c.path == at || agree.IsBelow(c.path, at)
+}
+
 // settle undoes the whole chain in the end, when it stopped. A person gives back what undo names.
 func (m *changedLife) settle() {
-	if m.fault != "" || m.isPruned {
+	if m.fault != "" || m.view(m.id).Run == "" { // pruned, with all below it
 		return
+	}
+	if m.isPruned {
+		m.count["a chain of which a prune left something was undone in the end"]++
 	}
 	if !m.view(m.id).Status.Stopped() {
 		m.say("the first run is cancelled: %v", m.st.Cancel(m.id))
 		m.play()
+	}
+	if m.holdReaders(); m.fault != "" {
+		return
 	}
 	res, err := m.undoes(m.id)
 	var left *undo.NotCoveredError
@@ -507,8 +559,9 @@ func (m *changedLife) settle() {
 	}
 	m.count["a chain was undone in the end"]++
 	for i, c := range m.paid {
-		if c.back == 0 && cmp.Or(len(names), len(res.Passed)) == 0 {
-			m.lie("undo is through, and a charge of the chain stands that it does not name", "charge %d", i)
+		if c.back == 0 && !slices.ContainsFunc(names, func(name string) bool { return c.isUnder(name) }) {
+			m.lie("undo is through, and a charge of the chain stands that it does not name",
+				"charge %d of %s; by hand %v, given back before %v", i, c.path, names, res.GivenBack)
 		}
 	}
 }

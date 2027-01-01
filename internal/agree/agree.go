@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/undo"
 )
@@ -590,7 +591,10 @@ func (q Readers) askUndo(ctx context.Context, h *history, s *said, say func(kind
 		plan, err = undo.Plan(ctx, st, q.Run, q.Actions, opts...)
 	}
 	if err != nil {
-		return false, nil // another check holds that undo can plan
+		if h.views[q.Run].Parent == nil || !errors.Is(err, workflow.ErrMisuse) { // a run below another one may be undone with that one only
+			say("undo has no plan, though a person named all that it asked about", err.Error())
+		}
+		return false, nil
 	}
 	open := 0
 	var done []string

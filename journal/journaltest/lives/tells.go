@@ -393,6 +393,9 @@ func (m *tellLife) hold() {
 				m.lie("a call that runs again starts another number of runs than one try does", "%s: %d, want %d", l.name, runs, n)
 			}
 		}
+		if len(l.runs) > 1 && l.way != byStart && l.way != byNoSignal {
+			m.lie("a key that is kept names more than one run", "%s: %v", l.name, l.runs)
+		}
 		heard := 0
 		for _, run := range l.runs {
 			for _, r := range m.view(run).Records {

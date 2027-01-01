@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/internal/agree"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/undo"
 )
@@ -658,15 +659,39 @@ func (u branchUndo) Undo(ctx context.Context, _, number string) error {
 	return nil
 }
 
-// settle undoes the run: each charge that stands is back once, or a person is told of it.
-func (m *branchLife) settle() {
-	var actions []undo.Action
+func (m *branchLife) actions() (actions []undo.Action) {
 	for _, id := range branchIDs {
 		a, ok := undo.Undoable[string, string](branchUndo{id, m})
 		if !ok {
 			m.Fatal("the charge has no undo")
 		}
 		actions = append(actions, a)
+	}
+	return actions
+}
+
+// holdReaders asks all who read the history of the run: no two may contradict one another.
+func (m *branchLife) holdReaders(actions []undo.Action) {
+	isOpen := func(key string) bool {
+		return m.lost[key] != "" && slices.ContainsFunc(m.charges, func(c *branchCharge) bool { return c.key == key })
+	}
+	report, err := agree.Readers{Store: m.st, Run: m.id, Actions: actions, Open: isOpen}.Contradict(bg)
+	if err != nil {
+		m.Fatal(err, m.log)
+	}
+	for _, c := range report.Found {
+		m.lie(c.Kind, "%s", c.How)
+	}
+	for _, who := range report.Asked {
+		m.count[who]++
+	}
+}
+
+// settle undoes the run: each charge that stands is back once, or a person is told of it.
+func (m *branchLife) settle() {
+	actions := m.actions()
+	if m.holdReaders(actions); m.fault != "" {
+		return
 	}
 	res, err := undo.Run(bg, m.st, m.id, actions)
 	var asks []string
