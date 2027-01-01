@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/ubgo/workflow/journal"
 )
@@ -81,7 +83,8 @@ func (x *tx) Run(id journal.RunID) (*journal.RunState, error) {
 	st := ix.RunState
 	x.t.of(&st)
 	st.Calls = make(map[string]*journal.Stored, len(ix.CallRevs))
-	for k, rev := range ix.CallRevs {
+	for _, k := range slices.Sorted(maps.Keys(ix.CallRevs)) { // the same damage is the same error each time
+		rev := ix.CallRevs[k]
 		if st.Calls[k], err = x.t.record(id, rev); err != nil {
 			return nil, err
 		}

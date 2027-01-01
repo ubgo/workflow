@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -46,7 +48,7 @@ func New(hub *sentrygo.Hub, opts ...Option) (*Reporter, error) {
 			o(&cfg)
 		}
 	}
-	for k := range cfg.keys {
+	for _, k := range slices.Sorted(maps.Keys(cfg.keys)) {
 		if !tagKey(k) {
 			return nil, fmt.Errorf("%w: %q makes the tag %q", ErrLabelKey, k, TagLabelPrefix+k)
 		}

@@ -3,6 +3,8 @@ package recorder
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -66,8 +68,8 @@ func (r Retention) BatchSize() (int, error) {
 	if err := check("rule", r.Rule); err != nil {
 		return 0, err
 	}
-	for flow, rule := range r.PerFlow {
-		if err := check("of "+flow, rule); err != nil {
+	for _, flow := range slices.Sorted(maps.Keys(r.PerFlow)) {
+		if err := check("of "+flow, r.PerFlow[flow]); err != nil {
 			return 0, err
 		}
 	}

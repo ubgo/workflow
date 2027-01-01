@@ -190,11 +190,13 @@ func (s *flowSettings) check() {
 	if s.timeout < 0 {
 		s.refuse(fmt.Errorf("%w: flow %s: Timeout(%v): every run would be over before it began; 0 is no limit", ErrMisuse, s.name, s.timeout))
 	}
-	for what, n := range map[string]int{"UpgradeFrom": s.upgrade, "ContinueFrom": s.carry} {
+	older := func(what string, n int) {
 		if n != 0 && (n < 1 || n >= max(s.version, 1)) {
 			s.refuse(fmt.Errorf("%w: flow %s: %s(%d) on version %d: it must be 1 or more and below the version", ErrMisuse, s.name, what, n, max(s.version, 1)))
 		}
 	}
+	older("UpgradeFrom", s.upgrade)
+	older("ContinueFrom", s.carry)
 }
 
 // settings are a flow's; the zero Flow's carry errUndefined.

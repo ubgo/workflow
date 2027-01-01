@@ -141,14 +141,17 @@ func (h *handler[P]) showRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var page CallPage
-	for k, dst := range map[string]*int{"calls_from": &page.From, "calls_limit": &page.Limit} {
-		if v := r.URL.Query().Get(k); v != "" {
+	for _, p := range []struct {
+		name string
+		to   *int
+	}{{"calls_from", &page.From}, {"calls_limit", &page.Limit}} {
+		if v := r.URL.Query().Get(p.name); v != "" {
 			n, err := strconv.Atoi(v)
 			if err != nil || n < 0 {
-				badRequest(w, k+" is not a count")
+				badRequest(w, p.name+" is not a count")
 				return
 			}
-			*dst = n
+			*p.to = n
 		}
 	}
 	d, err := h.a.RunWith(r.Context(), id, page)

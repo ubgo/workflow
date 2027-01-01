@@ -108,6 +108,34 @@ func TestDecodeRule(t *testing.T) {
 	}
 }
 
+// A mistake in more than one place is told in the same words each time: two stops of one
+// run are one problem, and an alert groups by the text.
+func TestTheSameMistakeHasTheSameText(t *testing.T) {
+	type item struct {
+		Shop  string `workflow:"required"`
+		Price int    `workflow:"required"`
+	}
+	for name, c := range map[string]struct {
+		fails func() error
+		want  string
+	}{
+		"required fields in two entries of a map": {func() error {
+			var v map[string]item
+			return decodeSaved([]byte(`{"b":{"Shop":"s"},"a":{"Price":1},"c":{}}`), &v)
+		}, "[a].Shop"},
+		"two versions that are not older": {func() error {
+			return Define("f", func(Ctx, int) (int, error) { return 0, nil }, Version(2), UpgradeFrom(3), ContinueFrom(4)).Err()
+		}, "UpgradeFrom(3)"},
+	} {
+		for range 50 { // a map is walked in another order each time
+			if err := c.fails(); err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("%s: %v, want it to name %s", name, err, c.want)
+				break
+			}
+		}
+	}
+}
+
 func TestCanonicalInput(t *testing.T) {
 	type z struct {
 		T time.Time `json:",omitempty"`

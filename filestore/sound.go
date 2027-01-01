@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/ubgo/workflow/journal"
 )
@@ -32,8 +34,8 @@ func readIndex(b []byte) (index, error) {
 			return ix, fmt.Errorf("its old attempt %d is empty", i+1)
 		}
 	}
-	for call, g := range ix.Groups {
-		if g == nil {
+	for _, call := range slices.Sorted(maps.Keys(ix.Groups)) {
+		if ix.Groups[call] == nil {
 			return ix, fmt.Errorf("the group of call %s is empty", call)
 		}
 	}
@@ -62,11 +64,11 @@ func readCommit(b []byte) (commit, error) {
 	if len(c.Indexes) == 0 {
 		return c, errors.New("it names no run")
 	}
-	for id, raw := range c.Indexes {
+	for _, id := range slices.Sorted(maps.Keys(c.Indexes)) {
 		var of struct {
 			Run journal.RunID `json:"run"`
 		}
-		if err := json.Unmarshal(raw, &of); err != nil {
+		if err := json.Unmarshal(c.Indexes[id], &of); err != nil {
 			return c, fmt.Errorf("run %s: %w", id, err)
 		}
 		if of.Run != id {

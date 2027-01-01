@@ -92,8 +92,8 @@ func missingRequired(b []byte, t reflect.Type, path string) string {
 		if unmarshal(b, &m) != nil {
 			return ""
 		}
-		for k, it := range m {
-			if p := missingRequired(it, t.Elem(), path+"["+k+"]"); p != "" {
+		for _, k := range slices.Sorted(maps.Keys(m)) { // so that each pass names the same field
+			if p := missingRequired(m[k], t.Elem(), path+"["+k+"]"); p != "" {
 				return p
 			}
 		}

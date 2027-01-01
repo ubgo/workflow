@@ -994,3 +994,14 @@ func TestANilOptionIsPassedOver(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Of two flows with a bad retention the same one is named each time.
+func TestABadRetentionNamesTheSameFlow(t *testing.T) {
+	bad := recorder.Rule{Runs: -1}
+	for range 50 {
+		_, err := recorder.Retention{PerFlow: map[string]recorder.Rule{"b": bad, "a": bad}}.BatchSize()
+		if err == nil || !strings.Contains(err.Error(), "of a has a negative age") {
+			t.Fatalf("%v, want it to name flow a", err)
+		}
+	}
+}

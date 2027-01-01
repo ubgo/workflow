@@ -204,3 +204,15 @@ func TestAnEditedFileIsNamed(t *testing.T) {
 		_ = s.Close()
 	}
 }
+
+// Of two damaged groups, and of two indexes under a wrong run, the same one is named each time.
+func TestTheSameDamageHasTheSameText(t *testing.T) {
+	for range 50 {
+		if _, err := readIndex([]byte(`{"run":"r","instance":"i","firstInstance":"i","generation":1,"attempt":1,"status":"queued","groups":{"b#0":null,"a#0":null}}`)); err == nil || !strings.Contains(err.Error(), "call a#0 is empty") {
+			t.Fatalf("two empty groups: %v, want a#0", err)
+		}
+		if _, err := readCommit([]byte(`{"indexes":{"b":{"run":"x"},"a":{"run":"x"}}}`)); err == nil || !strings.Contains(err.Error(), "under run a ") {
+			t.Fatalf("two wrong indexes: %v, want that of a", err)
+		}
+	}
+}

@@ -122,6 +122,11 @@ func TestCallsPaged(t *testing.T) {
 	if rec := do(t, h, "GET", "/runs/"+string(id)+"?calls_from=-1", ""); rec.Code != http.StatusBadRequest {
 		t.Fatalf("a negative page answered %d", rec.Code)
 	}
+	for range 50 { // of two bad values the same one is named each time
+		if rec := do(t, h, "GET", "/runs/"+string(id)+"?calls_limit=x&calls_from=x", ""); !strings.Contains(rec.Body.String(), "calls_from is not a count") {
+			t.Fatalf("two bad values: %s", rec.Body)
+		}
+	}
 	if d := get("?calls_from=999"); len(d.Calls) != 0 || d.CallsTotal != full.CallsTotal {
 		t.Fatalf("past the end: %+v", d.Calls)
 	}

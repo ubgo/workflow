@@ -2,6 +2,7 @@ package sentry_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	sentrygo "github.com/getsentry/sentry-go"
@@ -45,6 +46,11 @@ func TestLabelKeys(t *testing.T) {
 	for _, k := range []string{"team/name", "a-key-of-18-chars-", "with space"} {
 		if _, err := sentry.New(hub, sentry.WithLabels(fixedLabels{}, k)); !errors.Is(err, sentry.ErrLabelKey) {
 			t.Errorf("key %q: %v, want ErrLabelKey", k, err)
+		}
+	}
+	for range 50 { // of two bad keys the same one is named each time
+		if _, err := sentry.New(hub, sentry.WithLabels(fixedLabels{}, "b b", "a a")); err == nil || !strings.Contains(err.Error(), `"a a"`) {
+			t.Fatalf("two bad keys: %v, want the first by name", err)
 		}
 	}
 	if _, err := sentry.New(hub, sentry.WithLabels(fixedLabels{}, "a-key-of-17-chars")); err != nil {
