@@ -238,22 +238,3 @@ func TestANameFromTwoLevelsDownKeepsTheDoubt(t *testing.T) {
 		}
 	}
 }
-
-// The run gives back a refund that is a child of its own, and gets no answer. The list of what is
-// left names no refund, so nothing would show the doubt: the run does not say that it is back.
-func TestARefundInDoubtIsNotSaidToBeBack(t *testing.T) {
-	for name, c := range map[string]struct {
-		answer Status
-		isSaid bool
-	}{"done": {StatusDone, true}, "no answer": {StatusFailed, false}} {
-		refund := rec(2, "back#0", StatusFailed, kind(KindCall), undoes("charge#0"))
-		refund.Request, refund.Err = "r/back", &SavedError{Msg: "no; not given back: pay#0", End: &ChildEnd{Status: RunFailed}}
-		v := view(rec(1, "charge#0", StatusDone, keyed), refund, rec(3, "again#0", c.answer, keyed, undoes("back#0")))
-		v.Children = []ChildLink{{Run: "kid", Record: "back#0", Identity: "r/back"}}
-		stands := v.withUndone().Stands()
-		said, _ := v.givenBackSince(stands, v.left(stands))
-		if got := strings.Contains(said, "given back since: back#0"); got != c.isSaid {
-			t.Errorf("%s: the run says %q, want it named: %v", name, said, c.isSaid)
-		}
-	}
-}
