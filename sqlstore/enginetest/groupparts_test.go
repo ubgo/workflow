@@ -2,7 +2,9 @@ package enginetest_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -133,7 +135,9 @@ func TestTakeBackFromAFullPart(t *testing.T) {
 // resumed as soon as they fail. In every second group one child works on until the
 // resumes were answered, so those come before the close; in the others they race it.
 // Whichever comes first, every parent gets one Done with an end for every child, and
-// a child's end in it is the resumed one exactly when the resume was accepted.
+// a child's end in it is the resumed one exactly when the resume was accepted. Each
+// group is closed by one write, and its parent keeps one Done: a second close that
+// changes nothing is an error too.
 func TestGroupsCloseOnceUnderRaces(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		const bad = 4
@@ -220,15 +224,21 @@ func TestGroupsCloseOnceUnderRaces(t *testing.T) {
 			return out, nil
 		})
 		var eng *engine.Engine
+		store := openPool(t, e, loc)
+		var stops []func()
 		for i := range 2 {
-			en := engine.New(openPool(t, e, loc).Backend(), engine.Poll(10*time.Millisecond), engine.Node("race"+string(rune('a'+i))), told.ringAt("race-kid"))
+			if i > 0 {
+				store = openPool(t, e, loc)
+			}
+			en := engine.New(store.Backend(), engine.Poll(10*time.Millisecond), engine.Node("race"+string(rune('a'+i))), told.ringAt("race-kid"))
 			w := en.Worker(engine.Slots(parents*partsKids/2 + 50))
 			if err := w.Register(parent, kid); err != nil {
 				t.Fatal(err)
 			}
-			runWorker(t, ctx, w)
+			stops = append(stops, runWorker(t, ctx, w))
 			eng = en
 		}
+		closes := countCloses(t, e, store.DB(), loc)
 		var hs []workflow.Handle[seen]
 		for p := range parents {
 			h, err := parent.Start(ctx, eng, p)
@@ -305,8 +315,67 @@ func TestGroupsCloseOnceUnderRaces(t *testing.T) {
 				t.Errorf("parent %d saw children fail that did not: %v", p, failed)
 			}
 		}
+		for _, stop := range stops {
+			stop() // nothing closes a group after the counts
+		}
+		for p, h := range hs {
+			if n := closes(h.Ref().ID); n != 1 {
+				t.Errorf("%d writes closed the group of parent %d, want 1", n, p)
+			}
+			if n := keptDones(t, store, h.Ref().ID); n != 1 {
+				t.Errorf("parent %d keeps %d Dones of its group, want 1", p, n)
+			}
+		}
 		t.Logf("%d of %d resumes came before the group closed", resumed, parents*bad)
 	})
+}
+
+// countCloses makes the database count each write that closes a group, or closes it again.
+// The answer reads how many did so for the groups of a parent.
+func countCloses(t *testing.T, e enginetest.Engine, db *sql.DB, loc string) func(parent workflow.RunID) int {
+	t.Helper()
+	groups, closes := e.Table(loc, "groups"), e.Table(loc, "closes")
+	insert := "INSERT INTO " + closes + " (parent) VALUES (NEW.parent);"
+	on := "CREATE TRIGGER count_closes AFTER UPDATE ON " + groups + " FOR EACH ROW WHEN (NEW.closed = 1) "
+	steps := []string{"CREATE TABLE " + closes + " (parent TEXT NOT NULL)", on + "BEGIN " + insert + " END"}
+	if e.Name == "postgres" {
+		fn := loc + "count_closes()"
+		steps = []string{steps[0], "CREATE FUNCTION " + fn + " RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN " + insert + " RETURN NEW; END $$",
+			on + "EXECUTE FUNCTION " + fn}
+		t.Cleanup(func() { _, _ = db.ExecContext(context.Background(), "DROP FUNCTION IF EXISTS "+fn+" CASCADE") })
+	}
+	for _, q := range steps {
+		if _, err := db.ExecContext(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return func(parent workflow.RunID) (n int) {
+		t.Helper()
+		if err := db.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM "+closes+" WHERE parent = "+ph(e, 1), string(parent)).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+}
+
+// keptDones counts the Dones of groups that a run keeps, taken or not, and those that came
+// after it had ended.
+func keptDones(t *testing.T, s *sqlstore.Store, run workflow.RunID) (n int) {
+	t.Helper()
+	v, err := s.Backend().View(t.Context(), run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	records := v.Records
+	for _, p := range v.Past {
+		records = append(records, p.Records...)
+	}
+	for _, r := range records {
+		if r.Kind == journal.KindSignal && strings.HasPrefix(r.ID, "~group/") {
+			n++
+		}
+	}
+	return n
 }
 
 // openPool opens a store whose pool is small enough that SQLite's writers do
