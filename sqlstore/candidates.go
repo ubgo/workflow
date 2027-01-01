@@ -132,7 +132,7 @@ func (x *sqlTx) dueIn(p claimPart, pin int64, now time.Time, n int) ([]candidate
 	LIMIT ?`
 	return queryAll(x, func(sc scanner) (candidate, error) {
 		c, nums := candidate{rank: p.rank}, dbx.Numbers{}
-		return c, sc.Scan(&c.id, nums.Into("claim_at", &c.at)) // one that holds none: leaseRun says so
+		return c, sc.Scan(&c.id, nums.Into("claim_at", &c.at)) // one that holds none is never due, or its place among the others is wrong
 	}, q, p.queue, p.needs, p.flow.name, p.rank, pin, nanos(now), n)
 }
 

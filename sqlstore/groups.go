@@ -187,10 +187,12 @@ func (x *sqlTx) EndChild(parent journal.RunID, group string, e journal.GroupChil
 }
 
 // countPart moves the count of ended children in the part of index by step, "+ 1"
-// or "- 1", and answers the part's size and its new count.
+// or "- 1", and answers the part's size and its new count. A count that holds no number,
+// which SQLite allows, stays as it is and is the error: a text plus one is 1 there, and the
+// ends counted before would be lost.
 func (x *sqlTx) countPart(g groupRow, index int, step string) (size, ended int, err error) {
 	q := `UPDATE {group_parts}
-		SET ended = ended ` + step + `
+		SET ended = CASE WHEN ended + 0 <> ended THEN ended ELSE ended ` + step + ` END
 		WHERE parent = ? AND grp_hash = ? AND part = ?
 		RETURNING size, ended`
 	var (

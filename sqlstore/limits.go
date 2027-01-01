@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"math"
 	"slices"
 
 	"github.com/ubgo/workflow/engine/backend"
@@ -219,6 +220,16 @@ func (x *sqlTx) release(run journal.RunID, m *rowMeta, cond string) error {
 	if err != nil {
 		return err
 	}
+	if missing := m.holds - int64(len(hashes)); cond == "" && missing > 0 {
+		// A row of it holds no number, which SQLite allows. Without this its slot would be
+		// taken for good, from the other runs of the key.
+		const q = "SELECT key_hash FROM {run_limits} WHERE run = ? AND held + 0 <> held ORDER BY key_hash LIMIT ?"
+		more, err := x.strings(q, string(run), missing)
+		if err != nil {
+			return err
+		}
+		hashes = append(hashes, more...)
+	}
 	for _, h := range hashes {
 		if err := x.dropSlot(run, h); err != nil {
 			return err
@@ -229,9 +240,10 @@ func (x *sqlTx) release(run journal.RunID, m *rowMeta, cond string) error {
 	return nil
 }
 
-// giveBack returns one slot a run holds, and lowers the key's count now.
+// giveBack returns one slot a run holds, and lowers the key's count now. One that holds no
+// number stays as it is, as in takeCount, which logs it.
 func (x *sqlTx) giveBack(run journal.RunID, hash string) error {
-	if _, err := x.exec("UPDATE {limits} SET held = held - 1 WHERE key_hash = ? AND held > 0", hash); err != nil {
+	if _, err := x.exec("UPDATE {limits} SET held = held - 1 WHERE key_hash = ? AND held > 0 AND held + 0 = held", hash); err != nil {
 		return err
 	}
 	return x.dropSlot(run, hash)
@@ -348,8 +360,11 @@ func (x *sqlTx) firstWaiter(hash string) (first []backend.RunRow, err error) {
 		}
 		for _, part := range parts {
 			firsts, err := queryAll(x, func(sc scanner) (c candidate, err error) {
-				var nums dbx.Numbers // what holds none only puts it at a wrong place among the first ones
+				var nums dbx.Numbers
 				err = sc.Scan(nums.Into("rank", &c.rank), nums.Into("wake_at", &c.at), &c.id)
+				if nums.Take() != nil { // it is first only when no other waits: limitRuns logs it
+					c.rank = math.MaxInt64
+				}
 				return c, err
 			}, q, hash, paused, part)
 			if err != nil {

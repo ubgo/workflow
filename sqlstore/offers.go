@@ -213,13 +213,15 @@ const wakeWithoutCap = 256
 
 // takeCount locks a key's row, lowers its count by the slots this write gave back,
 // and answers how many are free: wakeWithoutCap for a key without a cap. It leaves
-// out the holders outside this engine: claimSQL counts those of each waiter.
+// out the holders outside this engine: claimSQL counts those of each waiter. A count that
+// holds no number, which SQLite allows, stays as it is: the text minus one is -1 there, a
+// good number that gives out slots nobody has.
 func (x *sqlTx) takeCount(hash string) (free int64, capped bool, err error) {
 	const cols = "lkey, max_runs, no_limit, held"
 	q, args := "SELECT "+cols+" FROM {limits} WHERE key_hash = ?"+x.forUpdate(), []any{hash}
 	if n := x.limits.takeGiven(hash); n > 0 {
 		q = `UPDATE {limits}
-	SET held = CASE WHEN held > ? THEN held - ? ELSE 0 END
+	SET held = CASE WHEN held + 0 <> held THEN held WHEN held > ? THEN held - ? ELSE 0 END
 	WHERE key_hash = ?
 	RETURNING ` + cols
 		args = []any{n, n, hash}
