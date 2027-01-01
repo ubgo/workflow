@@ -10,6 +10,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/engine/history"
 	"github.com/ubgo/workflow/journal/journaltest/lives"
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
@@ -118,7 +119,7 @@ func TestACallThatTellsSeveralRunsTellsEachOnce(t *testing.T) {
 		t.Parallel()
 		clk := &lives.Clock{}
 		s := e.Open(t, e.Loc(t), sqlstore.WithClock(clk))
-		st, host := wordStore(s, clk), engine.New(s.Backend(), engine.Clock(clk))
+		st, host := wordStore(s, clk), history.Of(engine.New(s.Backend(), engine.Clock(clk)))
 		var all lives.Tally
 		for seed := range int64(each) {
 			all.Add(lives.Tells(t, st, host, workflow.RunID("t"+strconv.FormatInt(seed, 10)), seed))

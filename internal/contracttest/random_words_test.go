@@ -8,6 +8,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/engine/history"
 	"github.com/ubgo/workflow/internal/shares"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/journal/journaltest/lives"
@@ -163,6 +164,6 @@ func TestACallThatTellsSeveralRunsTellsEachOnce(t *testing.T) {
 			return err
 		}}
 		st.Forget = st.InlineStore.(interface{ Forget() }).Forget
-		return lives.Tells(t, st, engine.New(db, engine.Clock(clk)), run, seed)
+		return lives.Tells(t, st, history.Of(engine.New(db, engine.Clock(clk))), run, seed)
 	})
 }

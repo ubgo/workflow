@@ -12,6 +12,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/update"
 )
 
 // The code that tells other runs something.
@@ -28,10 +29,12 @@ const (
 	byStart    = "a Start with its signal"
 	byKeyStart = "a Start with a key and its signal"
 	byNoSignal = "a Start without a signal"
+	byAsk      = "an Ask by id"
+	byKeyAsk   = "an Ask by key"
 )
 
 var allTellers = []string{tellsInRun, tellsInAction, tellsInJob}
-var allTells = []string{byID, byKey, byStart, byKeyStart, byNoSignal}
+var allTells = []string{byID, byKey, byStart, byKeyStart, byNoSignal, byAsk, byKeyAsk}
 
 // How a try ends after some of what it tells.
 const (
@@ -66,6 +69,11 @@ type listener struct {
 	runs []workflow.RunID // those that have its name
 }
 
+// isStart reports whether the call that tells starts the run too.
+func (l *listener) isStart() bool {
+	return l.way == byStart || l.way == byKeyStart || l.way == byNoSignal
+}
+
 // told is what one call tells one listener, over all its tries.
 type told struct {
 	call, name string
@@ -77,7 +85,7 @@ type told struct {
 type tellLife struct {
 	testing.TB
 	st      WordStore
-	host    workflow.Host
+	host    update.Asker
 	r       *rand.Rand
 	id      workflow.RunID
 	teller  string
@@ -97,7 +105,7 @@ type tellLife struct {
 
 // Tells is the life that seed names of a call that tells several runs something. host keeps
 // its runs in st and has no worker: what a run was told stays in its history.
-func Tells(t testing.TB, st WordStore, host workflow.Host, run workflow.RunID, seed int64) Life {
+func Tells(t testing.TB, st WordStore, host update.Asker, run workflow.RunID, seed int64) Life {
 	r := rand.New(rand.NewSource(seed))
 	m := &tellLife{
 		TB: t, st: st, host: host, r: r, id: run, teller: pick(r, allTellers...),
@@ -108,7 +116,7 @@ func Tells(t testing.TB, st WordStore, host workflow.Host, run workflow.RunID, s
 		l := &listener{name: fmt.Sprintf("%s-%d", run, i), way: pick(r, allTells...), says: pick(r, "lamp", "lamp", "chair")}
 		m.say("  %s, by %s: %s", l.name, l.way, l.says)
 		m.count[l.way]++
-		if l.way == byID || l.way == byKey {
+		if !l.isStart() {
 			h, err := listens.Start(bg, host, l.name, workflow.Key(l.name), workflow.KeepKey())
 			if err != nil {
 				t.Fatal(err)
@@ -139,7 +147,38 @@ func Tells(t testing.TB, st WordStore, host workflow.Host, run workflow.RunID, s
 // listens is the flow of every run that is told something. No worker runs it.
 var listens = workflow.Define("listens", func(ctx workflow.Ctx, _ string) (string, error) {
 	return workflow.Wait(ctx, "told", isYes)
-}, workflow.Accepts(isYes))
+}, workflow.Accepts(isYes, isAsked))
+
+// isAsked is the signal of an Ask.
+var isAsked = workflow.NewSignal[update.Request[string]]("asked")
+
+// errSent ends an Ask whose request the run has: nobody answers it here.
+var errSent = errors.New("the request is sent")
+
+// sentAsker is a host whose Ask waits for no reply.
+type sentAsker struct {
+	update.Asker
+	sent context.CancelCauseFunc
+}
+
+func (a sentAsker) Deliver(ctx context.Context, to workflow.RunRef, d workflow.Delivery) error {
+	err := a.Asker.Deliver(ctx, to, d)
+	if err == nil {
+		a.sent(errSent)
+	}
+	return err
+}
+
+// asks asks the run what the listener is told.
+func (m *tellLife) asks(ctx context.Context, l *listener, to workflow.RunRef) error {
+	ctx, sent := context.WithCancelCause(ctx)
+	defer sent(nil)
+	_, err := update.Ask[string, string](ctx, sentAsker{m.host, sent}, to, isAsked, l.says)
+	if errors.Is(err, errSent) {
+		return nil
+	}
+	return err
+}
 
 func (m *tellLife) say(format string, a ...any) { m.log = append(m.log, fmt.Sprintf(format, a...)) }
 
@@ -299,11 +338,19 @@ func (m *tellLife) tells(ctx context.Context, call string, l *listener, now map[
 		if errors.Is(err, workflow.ErrExists) && !errors.Is(err, workflow.ErrKeyConflict) {
 			err = nil // the call was made before
 		}
+	case byAsk:
+		err = m.asks(ctx, l, workflow.RunRef{Flow: listens.Name(), ID: l.runs[0]})
+	case byKeyAsk:
+		err = m.asks(ctx, l, workflow.RunRef{Flow: listens.Name(), Key: l.name})
 	case byNoSignal:
 		h, err = listens.Start(ctx, m.host, l.name)
 	}
 	m.say("  tells %s: %v", l.name, err)
 	of := told{call, l.name}
+	isAsk := l.way == byAsk || l.way == byKeyAsk
+	if isAsk && m.isOver[l.name] && errors.Is(err, update.ErrNoReply) { // it ended, and answers nobody
+		return nil
+	}
 	if errors.Is(err, workflow.ErrRunEnded) && m.isOver[l.name] {
 		if now[of] < m.most[of] {
 			m.lie("a call that told a run something is refused when it runs again, since that run has ended", "%s, by %s", l.name, l.way)
@@ -317,7 +364,9 @@ func (m *tellLife) tells(ctx context.Context, call string, l *listener, now map[
 	if m.isOver[l.name] {
 		m.count[tellEnded]++
 	}
-	now[of]++
+	if now[of]++; isAsk {
+		now[of] = 1 // two equal questions of one call are one request
+	}
 	m.most[of] = max(m.most[of], now[of])
 	if run := h.Ref().ID; run != "" {
 		if m.started[of] == nil {
@@ -352,7 +401,13 @@ func (m *tellLife) hold() {
 				}
 				heard++
 				var what string
-				if err := json.Unmarshal(r.Output, &what); err != nil || what != l.says {
+				var asked update.Request[string]
+				err := json.Unmarshal(r.Output, &what)
+				if r.ID == isAsked.Name() {
+					err = json.Unmarshal(r.Output, &asked)
+					what = asked.Body
+				}
+				if err != nil || what != l.says {
 					m.lie("a run hears what was said to another", "%s heard %s: %v", l.name, r.Output, err)
 				}
 			}
