@@ -101,7 +101,7 @@ func (w *runPlanner) refuseEffect(r callRecord, why, out string) error {
 			out = undoneBefore
 		}
 	}
-	w.refuse(w.path(r.name), why+": "+out)
+	w.refuse(w.path(r.name), r.Action, why+": "+out)
 	return nil
 }
 
@@ -275,7 +275,7 @@ func (w *runPlanner) planTry(r callRecord, covered compensation) error {
 	case !r.Keyed && r.Unsure:
 		// A try that failed or whose worker crashed may have made an effect
 		// of its own, and without a key nothing ties it to this success.
-		w.refuse(path, r.Action+": an earlier try failed or its worker crashed, and the action is not keyed, so that try may have made an effect too: "+w.byHand())
+		w.refuse(path, r.Action, r.Action+": an earlier try failed or its worker crashed, and the action is not keyed, so that try may have made an effect too: "+w.byHand())
 	case w.skip[path]:
 	case w.byName[r.Action] == nil:
 		return w.refuseEffect(r, r.Action+", finished", "pass its undo action, or give it back by hand and pass its name to undo.Skip. "+w.notAgain())

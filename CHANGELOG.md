@@ -11,7 +11,8 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `undo`: `PlannedEffect.Stuck` says that `Run` would stop at an effect, since its undo run was cancelled or stopped as changed before it gave it back, and what to do.
 - `journal`: `StoodCall.Doubt` says why an earlier call may be given back already: a refund of it that nobody knows the end of (`journal.DoubtRefund`), or an undo that began (`journal.DoubtUndo`). The error of a refused call without a key says it too.
 - `undo`: `Plan` returns what it can tell beside `ErrNotCovered`, and `Preview.NotCovered` names what is not covered, with the reason. The preview was empty, also after an undo with `Skip`, and a page that fell back to `journal.Standings` showed refunded money as standing.
-- `undo`: `Preview.Mark` and the option `Seen` do the same for `Run`.
+- `undo`: `Preview.Mark` and the option `Seen` do the same for `Run`. A cancel of a run that had failed or changed keeps the mark, so a page can show the plan, cancel the run and then undo.
+- `undo`: `NotCovered.Action` names the action, as `PlannedEffect` and `GivenBack` do.
 - `journal`: `OwedCall` has the `Kind`, the `Action` and `Keyed` of the call that has to be made again.
 - `undo`: `Result.GivenBack` and `Preview.GivenBack` name each effect that the flow gave back itself, with the call that did it, both by the names that `Skip` takes. Before, a charge of which a linked refund gave back a part was passed over in silence.
 - `journal`: `Standing.ByCall` says where the call is that `Standing.By` names: its run, generation, attempt and key.

@@ -82,7 +82,7 @@ func planFor(ctx context.Context, store journal.InlineStore, target workflow.Run
 		byName:        byName,
 		skip:          skip,
 		names:         map[string]bool{},
-		problems:      map[string]string{},
+		problems:      map[string]NotCovered{},
 		planned:       map[journal.RunID]bool{target: true},
 		digests:       digests,
 		runNames:      map[journal.RunID]runNames{},
@@ -96,9 +96,9 @@ func planFor(ctx context.Context, store journal.InlineStore, target workflow.Run
 	}
 	out := plan{effects: effects, passed: p.passed, givenBack: p.givenBack, digests: digests}
 	if len(p.problems) > 0 {
-		out.effects = slices.DeleteFunc(effects, func(e effect) bool { return p.problems[e.Path] != "" })
+		out.effects = slices.DeleteFunc(effects, func(e effect) bool { return p.problems[e.Path].Why != "" })
 		for _, name := range slices.Sorted(maps.Keys(p.problems)) {
-			out.notCovered = append(out.notCovered, NotCovered{Key: name, Why: p.problems[name]})
+			out.notCovered = append(out.notCovered, p.problems[name])
 		}
 		if len(p.locked) > 0 { // first: with these open there may be nothing for a person to do
 			return out, notOpenedError(p.locked, p.problems)
@@ -146,7 +146,7 @@ func (p *planner) openAll(ctx context.Context, effects []effect) error {
 		if journal.Temporary(err) {
 			away = err
 		}
-		p.refuse(e.Path, why+": "+out)
+		p.refuse(e.Path, e.Action, why+": "+out)
 	}
 	return nil
 }
@@ -180,19 +180,19 @@ type planner struct {
 	runNames      map[journal.RunID]runNames // how the calls of each run walked so far are named
 	planned       map[journal.RunID]bool     // the target and each child reached so far
 	digests       runDigests
-	problems      map[string]string // why each effect is not covered, by its name
-	locked        []lockedEffect    // those whose payloads the codec could not open now
-	passed        []string          // the Runs passed over
-	givenBack     []GivenBack       // what the flow gave back itself
+	problems      map[string]NotCovered // each effect that is not covered, by its name
+	locked        []lockedEffect        // those whose payloads the codec could not open now
+	passed        []string              // the Runs passed over
+	givenBack     []GivenBack           // what the flow gave back itself
 }
 
 // refuse notes why the effect at path is not covered, unless Skip names it. The
-// first reason stays.
-func (p *planner) refuse(path, why string) {
+// first reason stays. action made it, "" for what no action did.
+func (p *planner) refuse(path, action, why string) {
 	p.names[path] = true
 	if !p.skip[path] {
 		if _, ok := p.problems[path]; !ok {
-			p.problems[path] = why
+			p.problems[path] = NotCovered{Key: path, Action: action, Why: why}
 		}
 	}
 }
@@ -235,7 +235,7 @@ func (p *planner) walk(v journal.View, prefix string) ([]effect, error) {
 	w := &runPlanner{planner: p, view: v, prefix: prefix, calls: p.records(v)}
 	w.noteNames()
 	for _, name := range p.bodiesOutsideCalls(v) {
-		p.refuse(prefix+name, "the body of run "+string(v.Run)+" did its work, or may have, outside any saved call: "+p.byHand())
+		p.refuse(prefix+name, "", "the body of run "+string(v.Run)+" did its work, or may have, outside any saved call: "+p.byHand())
 	}
 	for _, name := range p.passedRuns(v) {
 		if !p.skip[prefix+name] {
@@ -288,12 +288,12 @@ func (p *planner) refuseMissingGenerations(v journal.View, prefix string) {
 		case left.Children == 0 && c.state == journal.UndoneDone:
 			p.noteGivenBack(path, "", c)
 		default:
-			p.refuse(path, "generation "+strconv.Itoa(s.Generation)+" of run "+string(v.Run)+" was pruned, so its effects cannot be told: "+hadUndo(v, s)+p.byHandOf(v, s))
+			p.refuse(path, "", "generation "+strconv.Itoa(s.Generation)+" of run "+string(v.Run)+" was pruned, so its effects cannot be told: "+hadUndo(v, s)+p.byHandOf(v, s))
 		}
 	}
 	for g := 1; g <= names.generations; g++ {
 		if g != v.Generation && !kept[g] {
-			p.refuse(prefix+"g"+strconv.Itoa(g), "generation "+strconv.Itoa(g)+" of run "+string(v.Run)+" is not kept, so its effects cannot be told: "+p.byHand())
+			p.refuse(prefix+"g"+strconv.Itoa(g), "", "generation "+strconv.Itoa(g)+" of run "+string(v.Run)+" is not kept, so its effects cannot be told: "+p.byHand())
 		}
 	}
 }

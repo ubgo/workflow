@@ -21,7 +21,10 @@ type Preview struct {
 // NotCovered is one thing that the run did, or may have done, and that undo cannot cover.
 type NotCovered struct {
 	Key string `json:"key"` // its name, as Skip takes it and NotCoveredError.Keys has it
-	Why string `json:"why"` // the reason, and what to do about it
+	// Action is the name of the action that did it, "" for a body, a generation and a child
+	// run.
+	Action string `json:"action,omitempty"`
+	Why    string `json:"why"` // the reason, and what to do about it
 }
 
 // PlannedEffect is one effect Run would undo, or find undone already.

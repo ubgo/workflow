@@ -13,7 +13,9 @@ import (
 // Seen makes Run undo only what somebody saw: mark is the Mark of the Preview they looked
 // at. When one of the runs went on since, as after a reset, or when Run would undo other
 // effects, it returns journal.ErrPlanChanged and undoes nothing: call Plan again. What an
-// earlier Run undid is no change, so after a crash the same mark goes on. "" is not checked.
+// earlier Run undid is no change, so after a crash the same mark goes on. Nor is a cancel of a
+// run that had failed or changed, so you can plan, show the plan, cancel the run, and undo
+// with that mark. "" is not checked.
 func Seen(mark string) Option { return seenOption(mark) }
 
 type seenOption string

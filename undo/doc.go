@@ -88,6 +88,9 @@
 //     reset: ask the provider, and name the call in [Skip]. Then cancel the run, unless
 //     it is done by now.
 //
+// A page that shows the plan first calls [Plan] before the cancel, and gives its mark to Run
+// with [Seen]: the cancel of a run that failed or changed is no change of the plan.
+//
 // # After an undo
 //
 // Before Run gives anything back it marks the run, and every run above it

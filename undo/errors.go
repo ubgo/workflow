@@ -80,13 +80,13 @@ func (e *NotOpenedError) Error() string {
 func (e *NotOpenedError) Unwrap() []error { return append([]error{ErrNotOpened}, e.causes...) }
 
 // notOpenedError is the error for the locked effects. whys are the reasons by name.
-func notOpenedError(locked []lockedEffect, whys map[string]string) error {
+func notOpenedError(locked []lockedEffect, whys map[string]NotCovered) error {
 	e := &NotOpenedError{}
 	var each []string
 	for _, l := range locked {
 		e.Keys = append(e.Keys, l.path)
 		e.causes = append(e.causes, hostkit.Untold(l.err)) // a codec knows nothing of the money, whoever marked its error
-		each = append(each, l.path+" ("+whys[l.path]+")")
+		each = append(each, l.path+" ("+whys[l.path].Why+")")
 	}
 	slices.Sort(e.Keys)
 	slices.Sort(each)
