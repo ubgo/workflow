@@ -78,8 +78,8 @@
 //
 // # Keys from a key service
 //
-// To take the keys from a service, wrap this codec in one of your own. The
-// example KeyService of this package is one. Three things go wrong easily:
+// To take the keys from a service, wrap this codec in one of your own, as
+// Example_keyService does. Three things go wrong easily:
 //
 //   - While the service is away, return an error that has a method Temporary() bool and says
 //     true: the run is then tried again later. Any other error, but for a deadline or a
