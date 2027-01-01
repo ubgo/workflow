@@ -92,7 +92,9 @@ func TestGroupAndDeclines(t *testing.T) {
 func TestNextKeyOfAHalfStartedSpawn(t *testing.T) {
 	spawn, other := rec(1, "s#0", StatusRunning), rec(2, "s#1", StatusDone)
 	spawn.Kind, other.Kind = KindSpawn, KindSpawn
-	child := func(call, name string) ChildLink { return ChildLink{Run: RunID("r-" + name), Record: call, Identity: name} }
+	child := func(call, name string) ChildLink {
+		return ChildLink{Run: RunID("r-" + name), Record: call, Identity: name}
+	}
 	v := view(spawn, other)
 	v.Children = []ChildLink{child("s#0", "one"), child("s#1", "moved")}
 	v.Past = []Stretch{
