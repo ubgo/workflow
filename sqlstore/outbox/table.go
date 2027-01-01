@@ -40,7 +40,8 @@ func table() decl.Table {
 			// written, and after a failure when its backoff ends.
 			decl.Col("due", decl.Int),
 			// lease_token names the claim that has the entry, until
-			// lease_until; NULL and 0 when none has it.
+			// lease_until, which is 0 when none has it. A failed entry
+			// keeps the token of its last claim.
 			decl.Null("lease_token", decl.ID),
 			decl.Col("lease_until", decl.Int),
 			decl.Col("created_at", decl.Int),

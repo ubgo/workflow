@@ -41,7 +41,7 @@ func TestAClaimTakesNoMoreThanItsBatch(t *testing.T) {
 			if left >= 0 {
 				return
 			}
-			if err := r.st.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM "+r.table()+" WHERE lease_token IS NOT NULL").Scan(&left); err != nil {
+			if err := r.st.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM "+r.table()+" WHERE lease_until > 0").Scan(&left); err != nil {
 				t.Error(err)
 			}
 		}))

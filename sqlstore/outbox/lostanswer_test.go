@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"errors"
-	"io"
 	"slices"
 	"strings"
 	"testing"
@@ -18,7 +17,7 @@ import (
 type brokenOnce struct {
 	driver.Conn
 	through bool // the first save went through
-	dead    int64
+	taken   bool // another relay has the entry, with a token of its own
 	saves   [][]driver.NamedValue
 }
 
@@ -26,35 +25,15 @@ func (d *brokenOnce) Connect(context.Context) (driver.Conn, error) { return d, n
 func (d *brokenOnce) Driver() driver.Driver                        { return nil }
 func (d *brokenOnce) Close() error                                 { return nil }
 
-func (d *brokenOnce) ExecContext(_ context.Context, _ string, args []driver.NamedValue) (driver.Result, error) {
+func (d *brokenOnce) ExecContext(_ context.Context, q string, args []driver.NamedValue) (driver.Result, error) {
 	d.saves = append(d.saves, args)
 	switch {
 	case len(d.saves) == 1:
 		return nil, errors.New("the connection broke")
-	case d.through: // the first one took the token away
+	case d.taken, d.through && strings.Contains(q, "lease_token = NULL"): // no row has the token of this relay
 		return driver.RowsAffected(0), nil
 	}
 	return driver.RowsAffected(1), nil
-}
-
-func (d *brokenOnce) QueryContext(context.Context, string, []driver.NamedValue) (driver.Rows, error) {
-	return &oneCount{n: d.dead}, nil
-}
-
-// oneCount is the answer to a COUNT.
-type oneCount struct {
-	n    int64
-	told bool
-}
-
-func (c *oneCount) Columns() []string { return []string{"count"} }
-func (c *oneCount) Close() error      { return nil }
-func (c *oneCount) Next(row []driver.Value) error {
-	if c.told {
-		return io.EOF
-	}
-	row[0], c.told = c.n, true
-	return nil
 }
 
 // The connection breaks while a relay saves that an entry is dead. OnDead hears of it once,
@@ -62,16 +41,15 @@ func (c *oneCount) Next(row []driver.Value) error {
 // when another relay has the entry by then.
 func TestADeadEntryWhoseSaveLostItsAnswerIsTold(t *testing.T) {
 	for name, c := range map[string]struct {
-		through bool
-		dead    int64
-		want    int
+		through, taken bool
+		want           int
 	}{
-		"the save went through":       {true, 1, 1},
-		"the save did not go through": {false, 0, 1},
-		"another relay has the entry": {true, 0, 0},
+		"the save went through":       {true, false, 1},
+		"the save did not go through": {false, false, 1},
+		"another relay has the entry": {false, true, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
-			d := &brokenOnce{through: c.through, dead: c.dead}
+			d := &brokenOnce{through: c.through, taken: c.taken}
 			db := sql.OpenDB(d)
 			defer db.Close()
 			o, err := New(db, sqlb.PostgresDialect{})

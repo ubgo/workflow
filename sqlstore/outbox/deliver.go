@@ -300,6 +300,9 @@ const unsavedText = "the start failed; the database refused the text of the erro
 // then. The failure counts whatever its text is: an
 // entry whose failure is not saved would come first again at each poll, and the entries
 // behind it would never start.
+//
+// The entry keeps the token of this lease, which is over, until a claim or a Requeue: a
+// save whose answer was lost so changes the same row when it is sent again.
 func (r *Relay) fail(ctx context.Context, e *entry, token string, cause error, forGood bool) error {
 	o := r.o
 	attempts := e.attempts + 1
@@ -313,7 +316,7 @@ func (r *Relay) fail(ctx context.Context, e *entry, token string, cause error, f
 		args := slices.Concat([]any{status, attempts}, dueArgs, []any{text, e.id, token})
 		return r.write(ctx, `
 			UPDATE {outboxes}
-			SET status = ?, attempts = ?, due = `+due+`, last_err = ?, lease_token = NULL, lease_until = 0
+			SET status = ?, attempts = ?, due = `+due+`, last_err = ?, lease_until = 0
 			WHERE id = ? AND lease_token = ?`, args...)
 	}
 	text := storable.Text(cause.Error())
@@ -325,9 +328,6 @@ func (r *Relay) fail(ctx context.Context, e *entry, token string, cause error, f
 				text = unsavedText
 				o.log.Warn("outbox: the text of a failed start was refused", "entry", e.id, "error", refused)
 			}
-		}
-		if err == nil && n == 0 && dead {
-			n, err = r.deadAfter(ctx, e.id, attempts)
 		}
 	}
 	if err != nil {
@@ -350,19 +350,6 @@ func (r *Relay) fail(ctx context.Context, e *entry, token string, cause error, f
 // answers reports whether err is the answer of a database that is there. One that said
 // nothing in its time is not asked again at once.
 func answers(err error) bool { return err != nil && !errors.Is(err, context.DeadlineExceeded) }
-
-// deadAfter is 1 when the entry is dead after that many attempts, else 0: a save that
-// changed no row behind one that answered with an error may have been the second of the two
-// to go through. The first took the token away then, and nobody else tells of the entry.
-func (r *Relay) deadAfter(ctx context.Context, id string, attempts int64) (n int64, err error) {
-	q := r.o.base.SQL("SELECT COUNT(*) FROM {outboxes} WHERE id = ? AND status = ? AND attempts = ?")
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), writeTimeout) // as write does
-	defer cancel()
-	err = r.o.single(ctx, func(ctx context.Context, db dbx.Conn) error {
-		return sqlb.One(ctx, db, sqlb.NewQuery(q, []any{id, statusDead, attempts}, []any{&n}))
-	})
-	return n, err
-}
 
 // release gives back the rest of a batch.
 func (r *Relay) release(ctx context.Context, rest []*entry, token string) error {

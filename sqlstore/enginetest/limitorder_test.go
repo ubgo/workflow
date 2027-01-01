@@ -515,12 +515,22 @@ func TestACancelledChildEndsInOneOrder(t *testing.T) {
 }
 
 // TestADeadChildEndsInOneOrder (Postgres): the worker of such a child is dead, and a claim or
-// another Cancel ends it. Each waits for the parent's group before it locks the parent.
+// another Cancel ends it. Each waits for the parent's group before it locks the parent. A
+// claim gives up after a short wait and tries again later, so that one claims until the
+// child has ended.
 func TestADeadChildEndsInOneOrder(t *testing.T) {
 	for what, end := range map[string]func(r *deadRig, kid workflow.RunID) error{
-		"the claim that ends a dead child": func(r *deadRig, _ workflow.RunID) error {
-			_, _, err := r.be.Claim(r.ctx, planClaim(0))
-			return err
+		"the claim that ends a dead child": func(r *deadRig, kid workflow.RunID) error {
+			for {
+				if _, _, err := r.be.Claim(r.ctx, planClaim(0)); err != nil {
+					return err
+				}
+				row, err := r.be.Get(r.ctx, workflow.RunRef{ID: kid})
+				if err != nil || row.Status == journal.RunCancelled {
+					return err
+				}
+				r.clk.Advance(2 * time.Minute)
+			}
 		},
 		"the cancel of a dead child": func(r *deadRig, kid workflow.RunID) error {
 			_, err := r.be.Cancel(r.ctx, kid)
