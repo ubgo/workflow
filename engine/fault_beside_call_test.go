@@ -141,6 +141,8 @@ func TestALeaseLostInTheWaitForACallBesideAFaultSettlesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.stays(t, r, h.Ref())
+	r.fk.Advance(26 * time.Second) // the pass stops itself at 25 s, and the run is free at 30 s
+	r.eventually("the first charge to be stopped", f.isOver.Load)
 	r.eventually("the run to be done by a second pass", func() bool {
 		if r.status(h.Ref()) == workflow.StatusDone {
 			return true
