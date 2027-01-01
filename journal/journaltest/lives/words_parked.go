@@ -252,11 +252,12 @@ func (f *lateFacts) goesOn(waiting []journal.View) (journal.View, bool) {
 	return journal.View{}, false
 }
 
-// isNext reports whether the child is the one to go on after the attempt.
+// isNext reports whether the child is one to go on after the attempt: the refunds go first or the charges do, and
+// the others once none of those is left. Each generation may have left some of both.
 func (f *lateFacts) isNext(m *wordLife, v journal.View) bool {
 	if f == nil {
 		return false
 	}
-	first := isRefund(v) == (f.pay == payLast)
-	return first || !slices.ContainsFunc(m.stragglers(), func(o journal.View) bool { return o.Run != v.Run && m.isParked(o.Run) })
+	isFirst := func(o journal.View) bool { return isRefund(o) == (f.pay == payLast) }
+	return isFirst(v) || !slices.ContainsFunc(m.stragglers(), func(o journal.View) bool { return m.isParked(o.Run) && isFirst(o) })
 }

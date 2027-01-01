@@ -3,7 +3,9 @@ package lives
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -58,6 +60,16 @@ func (m *wordLife) stragglers() (out []journal.View) {
 	}
 	walk(m.id)
 	return out
+}
+
+// noEnd says what a life that comes to no end stands at: who still runs and for what it waits, and the last of
+// what happened.
+func (m *wordLife) noEnd() string {
+	say := "the children that still run come to no end: " + m.top.String()
+	for _, v := range m.stragglers() {
+		say += fmt.Sprintf("\n  %s, run %s, is %s: waits %+v, due %v, %d calls saved", v.Flow, v.Run, v.Status, v.Waits, v.DueAt, len(v.Records))
+	}
+	return say + "\nthe last of it:\n" + strings.Join(m.log[max(0, len(m.log)-20):], "\n")
 }
 
 // endStragglers lets them end, each of which tells the run that started it.

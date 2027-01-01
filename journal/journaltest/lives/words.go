@@ -582,7 +582,10 @@ func (m *wordLife) live() {
 		m.holdHistory()
 	}
 	if m.fault == "" {
-		for len(m.stragglers()) > 0 {
+		for n := 0; len(m.stragglers()) > 0; n++ {
+			if n == 1000 { // each goes on in every other round, or is next
+				m.Fatal(m.noEnd())
+			}
 			m.endStragglers()
 		}
 		m.cancelAndStartAlone()
