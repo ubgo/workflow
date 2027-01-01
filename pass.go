@@ -357,10 +357,16 @@ func (p *pass) setFault(err error) {
 }
 
 // setFaultLocked keeps the first fault: from then on no call runs. What a branch that was
-// given up does is no fault of the pass, which ends as it was.
+// given up does is no fault of the pass, which ends as it was. Only the end of a replay
+// gives way, to a saved call that another branch reached before it and that does not match:
+// the replay would else pass over it or not, as the branches happen to run.
 func (p *pass) setFaultLocked(err error) {
-	if !p.closed.Load() && p.fault.CompareAndSwap(nil, &err) {
+	switch {
+	case p.closed.Load():
+	case p.fault.CompareAndSwap(nil, &err):
 		close(p.faulted)
+	case p.req.Replay && errors.As(*p.fault.Load(), new(*journal.ReplayEnd)) && errors.Is(err, ErrChanged):
+		p.fault.Store(&err)
 	}
 	p.crew.cond.Broadcast()
 }

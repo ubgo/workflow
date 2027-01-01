@@ -97,8 +97,8 @@ func (s replaySettings) open(ctx context.Context, h History, codec string, what 
 //     needs a new version, even one added at the end;
 //   - a saved input, result or signal does not decode into today's type.
 //
-// A failed run is compared up to the call it failed on. What a body returns
-// after its last saved call is never compared.
+// A failed run is compared up to the call it failed on, whatever order its branches run
+// in. What a body returns after its last saved call is never compared.
 //
 // A replay has no list of the compensations that a run owes from its earlier
 // attempts, nor those attempts, so code that no longer makes an owed refund
@@ -186,6 +186,9 @@ func replayOne(ctx context.Context, defs []workflow.Definition, h History, set r
 	if set.sameCode {
 		limits = journal.Limits{} // those of the run, or one that failed for its many records would now make one more
 	}
+	if h.Status == journal.RunFailed && h.Anchor != "" && !set.sameCode {
+		h = upToFailure(h)
+	}
 	res := d.Pass(ctx, journal.PassRequest{
 		Run:             h.Run,
 		Lease:           journal.Lease{Token: "replay"},
@@ -271,28 +274,36 @@ func compare(ctx context.Context, h History, res journal.PassResult, set replayS
 	return ""
 }
 
-// compareFailed holds a failed run to its history up to the call it failed on.
-// What the body did about the failure is free to change: a reset from that
-// call sends it to history.
+// upToFailure is a failed run up to the call it failed on, with every signal. What the body did
+// about the failure is free to change: a reset from that call sends it to history. So the
+// replay has none of it: a call there is a new one, which ends the replay, and only after
+// every call before it was made and compared, in whichever order the branches run.
+func upToFailure(h History) History {
+	i := slices.IndexFunc(h.Records, func(r journal.Record) bool { return r.Key == h.Anchor })
+	if i < 0 {
+		return h
+	}
+	last := h.Records[i].Seq
+	h.Records = slices.DeleteFunc(slices.Clone(h.Records), func(r journal.Record) bool {
+		return r.Kind != journal.KindSignal && r.Seq > last
+	})
+	return h
+}
+
+// compareFailed holds the replay of a failed run to its history, which upToFailure cut: every
+// call in it has to be made again as it was.
 func compareFailed(h History, res journal.PassResult) string {
-	var anchor journal.Record
-	for _, r := range h.Records {
-		if r.Key == h.Anchor {
-			anchor = r
-		}
+	if res.End == journal.PassChanged {
+		return res.Err.Error()
 	}
 	for _, r := range h.Records {
-		if r.Kind == journal.KindSignal || r.Seq > anchor.Seq || slices.Contains(res.Reached, r.Key) {
+		if r.Kind == journal.KindSignal || slices.Contains(res.Reached, r.Key) {
 			continue
 		}
 		if res.Err != nil {
 			return res.Err.Error()
 		}
 		return "saved call " + r.Key + " is no longer made"
-	}
-	var changed *journal.ChangedCallError
-	if res.End == journal.PassChanged && errors.As(res.Err, &changed) && (h.Anchor == "" || changed.Key == h.Anchor) {
-		return res.Err.Error() // the call it failed on is now another one
 	}
 	return ""
 }
