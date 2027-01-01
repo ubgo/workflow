@@ -917,11 +917,11 @@ func (h *history) holdError(v journal.View, s *said, say func(t *thing, kind, ho
 		}
 		return true
 	}
-	at := strings.LastIndex(v.Err.Msg, listMark)
-	if at < 0 || h.isQuoted(v) {
+	text := h.textOf(v)
+	if !text.isList {
 		return false
 	}
-	list := undoWords.ReplaceAllString(v.Err.Msg[at+len(listMark):], "") // holdUndoWords asks for these words, and for the next
+	list := undoWords.ReplaceAllString(text.list, "") // holdUndoWords asks for these words, and for the next
 	list = mayBeBackWords.ReplaceAllString(list, "")
 	more := moreLeft.FindStringIndex(list)
 	if more != nil {
@@ -934,7 +934,8 @@ func (h *history) holdError(v journal.View, s *said, say func(t *thing, kind, ho
 	for name := range strings.SplitSeq(deletedWords.ReplaceAllString(list, deletedMark+"$1"), ", ") {
 		bare := strings.TrimSuffix(name, nobodyKnows)
 		if !s.hasLeft(v, bare) {
-			say(&thing{path: PathOf(bare), action: bare}, "the error of the run names an attempt of a call of which Standings says that nothing is left", v.Err.Msg[at:])
+			const isGone = "the error of the run names an attempt of a call of which Standings says that nothing is left"
+			say(&thing{path: PathOf(bare), action: bare}, isGone, listMark+text.list)
 		}
 		name, bare = ofAttempt.ReplaceAllString(name, ""), ofAttempt.ReplaceAllString(bare, "")
 		if of, n, isDeleted := strings.Cut(bare, deletedMark); isDeleted {
@@ -943,7 +944,7 @@ func (h *history) holdError(v journal.View, s *said, say func(t *thing, kind, ho
 			words := s.deletedAt(g)
 			deleted[g], isWhole = true, isWhole && len(words) > 0 // else the words of a run below, of its own
 			if len(words) > 0 && !slices.ContainsFunc(words, isOpen) && !h.isCareful(g, words) && !isFrom(g.path, slices.Concat(h.late, h.gaveUp)...) {
-				say(deletedAt(g.path, g.n), "the error of the run names a deleted history that Standings says is given back", v.Err.Msg[at:])
+				say(deletedAt(g.path, g.n), "the error of the run names a deleted history that Standings says is given back", listMark+text.list)
 			}
 			continue
 		}
@@ -951,7 +952,7 @@ func (h *history) holdError(v journal.View, s *said, say func(t *thing, kind, ho
 			if words := s.bodyAt(PathOf(of)); len(words) > 0 {
 				bodies[PathOf(of)] = true
 				if !slices.ContainsFunc(words, isOpen) && !isAround(PathOf(of), slices.Concat(h.late, h.gaveUp)...) {
-					say(bodyOf(PathOf(of)), "the error of the run names a body that Standings says is given back", v.Err.Msg[at:])
+					say(bodyOf(PathOf(of)), "the error of the run names a body that Standings says is given back", listMark+text.list)
 				}
 				continue
 			}
@@ -965,13 +966,13 @@ func (h *history) holdError(v journal.View, s *said, say func(t *thing, kind, ho
 	}
 	for _, path := range slices.Sorted(maps.Keys(listed)) {
 		h.holdNamed(path, listed[path], s, func(t *thing, kind string) {
-			say(t, kind, fmt.Sprintf("%s; all that Standings says: %q", v.Err.Msg[at:], s.words()))
+			say(t, kind, fmt.Sprintf("%s; all that Standings says: %q", listMark+text.list, s.words()))
 		})
 	}
 	for _, t := range left {
 		isNamed := slices.ContainsFunc(slices.Collect(maps.Keys(listed)), t.isIn)
 		if isWhole && !isNamed && !(t.isBody && bodies[t.path]) && !deleted[generation{t.path, t.deleted}] {
-			say(t, "the error of the run leaves out what Standings says is left", v.Err.Msg[at:])
+			say(t, "the error of the run leaves out what Standings says is left", listMark+text.list)
 		}
 	}
 	return true
@@ -1003,27 +1004,6 @@ func (s *said) hasLeft(v journal.View, name string) bool {
 
 // listMark begins the list of what is left, at the end of an error.
 const listMark = "; not given back: "
-
-// isQuoted reports whether the list in the error is that of a run below, which the error only
-// quotes: it ends with the whole error of that run, behind the name of a call. The names in it are
-// those of the run below, and it was true when that one ended.
-func (h *history) isQuoted(v journal.View) bool {
-	ends := func(msg string) bool {
-		before, is := strings.CutSuffix(v.Err.Msg, msg)
-		return is && strings.Contains(msg, listMark) && strings.HasSuffix(before, ": ")
-	}
-	for _, r := range v.Records {
-		if r.Err != nil && ends(r.Err.Msg) {
-			return true
-		}
-	}
-	for run, below := range h.views {
-		if run != v.Run && below.Err != nil && ends(below.Err.Msg) {
-			return true
-		}
-	}
-	return false
-}
 
 // isCareful reports whether a compensation of a call above gave the deleted generation back, and its
 // line does not say what the children that it had started told.

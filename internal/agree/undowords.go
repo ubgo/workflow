@@ -73,16 +73,17 @@ func (q Readers) holdUndoWords(h *history, s *said, read journal.ReadRun) (found
 		all = append(all, x)
 		return nil
 	})
-	at := strings.LastIndex(v.Err.Msg, listMark)
-	if err != nil || at < 0 {
+	if err != nil {
 		return found
 	}
-	if h.isQuoted(v) {
-		h.holdQuoted(v, &said{all: all}, say)
+	text, knew := h.textOf(v), &said{all: all}
+	h.holdSince(text, knew, say, v.Err.Msg)
+	h.holdQuoted(v, text, knew, say)
+	if !text.isList {
 		return found
 	}
-	h.holdErrorDoubt(v, &said{all: all}, say)
-	for name := range strings.SplitSeq(v.Err.Msg[at+len(listMark):], ", ") {
+	h.holdErrorDoubt(v, text.list, knew, say)
+	for name := range strings.SplitSeq(text.list, ", ") {
 		key, _, _ := strings.Cut(name, " ")
 		attempt := v.Attempt
 		if of := ofAttempt.FindStringSubmatch(name); of != nil {

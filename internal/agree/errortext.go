@@ -1,0 +1,76 @@
+package agree
+
+import (
+	"slices"
+	"strings"
+
+	"github.com/ubgo/workflow/journal"
+)
+
+// sinceMark begins the calls that were given back since a run below ended, in the error of a run that
+// quotes the list of the run below.
+const sinceMark = "; given back since: "
+
+// errorText is the error of a failed run, cut into what it quotes and what the run says itself.
+type errorText struct {
+	quoted string   // the error of a run below, with the list of that one; "" when there is none
+	since  []string // the calls that the run says were given back since
+	list   string   // its own list of what was not given back
+	isList bool     // it has one
+}
+
+// textOf cuts the error of the run. What a run below said of itself ends with a list too, and stands
+// before all that the library adds for the run.
+func (h *history) textOf(v journal.View) (t errorText) {
+	own, end := v.Err.Msg, 0
+	note := func(msg string) {
+		if !strings.Contains(msg, listMark) {
+			return
+		}
+		at := strings.LastIndex(v.Err.Msg, ": "+msg)
+		if to := at + len(": "+msg); at >= 0 && (to > end || to == end && len(msg) > len(t.quoted)) {
+			end, own, t.quoted = to, v.Err.Msg[to:], msg
+		}
+	}
+	for _, r := range v.Records {
+		if r.Err != nil {
+			note(r.Err.Msg)
+		}
+	}
+	for run, below := range h.views {
+		if run != v.Run && below.Err != nil {
+			note(below.Err.Msg)
+		}
+	}
+	if at := strings.LastIndex(own, listMark); at >= 0 {
+		own, t.list, t.isList = own[:at], own[at+len(listMark):], true
+	}
+	if at := strings.LastIndex(own, sinceMark); at >= 0 {
+		t.since = slices.Collect(strings.SplitSeq(withoutMore(own[at+len(sinceMark):]), ", "))
+	}
+	return t
+}
+
+// withoutMore is a list without the words at its end that say how many more there are.
+func withoutMore(list string) string {
+	if more := moreLeft.FindStringIndex(list); more != nil {
+		return list[:more[0]]
+	}
+	return list
+}
+
+// holdSince holds what the error says was given back since to Standings: nothing of it may be left.
+func (h *history) holdSince(t errorText, s *said, say func(kind, name, text string), text string) {
+	for _, name := range t.since {
+		n := readNamed(name)
+		if n.attempt > 0 || isAround(PathOf(n.key), slices.Concat(h.late, h.gaveUp)...) {
+			continue // Standings tells the attempts of a child apart, and not those of its caller
+		}
+		if slices.ContainsFunc(s.all, func(x journal.Standing) bool {
+			at := PathOf(x.Path + "/" + x.Record.Key)
+			return isOpen(x) && (at == PathOf(n.key) || IsBelow(at, PathOf(n.key)))
+		}) {
+			say(sinceIsLeft, name, text)
+		}
+	}
+}

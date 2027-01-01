@@ -25,6 +25,7 @@ const (
 	errorHidesRefund   = "the error of the run says that a call was not given back, and hides the refund of it"
 	errorDoubts        = "the error of the run says that something may have been given back, and Standings says that it was not"
 	quoteHidesRefund   = "the error of the run quotes that a run below left something, and hides that it was given back, or may have been"
+	sinceIsLeft        = "the error of the run says that something was given back since, and Standings says that it stands or may"
 	noteHidesDoubt     = "a note of a reset's plan says that something stands, and nobody knows whether it was given back"
 	questionHidesDoubt = "the question of a reset says that nothing gave something back, and nobody knows whether it was"
 )
@@ -105,16 +106,8 @@ func (s *said) triesOf(v journal.View, n namedInError) (out []journal.Standing) 
 // holdErrorDoubt holds each name in the error of the failed run to what Standings says: of what may
 // have been given back the error has to say so, or a person who reads it gives it back by hand once
 // more. s is what Standings says of the run as it knew itself when it failed.
-func (h *history) holdErrorDoubt(v journal.View, s *said, say func(kind, name, text string)) {
-	at := strings.LastIndex(v.Err.Msg, listMark)
-	if at < 0 {
-		return
-	}
-	list := v.Err.Msg[at+len(listMark):]
-	if more := moreLeft.FindStringIndex(list); more != nil {
-		list = list[:more[0]]
-	}
-	for name := range strings.SplitSeq(deletedWords.ReplaceAllString(list, deletedMark+"$1"), ", ") {
+func (h *history) holdErrorDoubt(v journal.View, list string, s *said, say func(kind, name, text string)) {
+	for name := range strings.SplitSeq(deletedWords.ReplaceAllString(withoutMore(list), deletedMark+"$1"), ", ") {
 		n := readNamed(name)
 		tries := s.triesOf(v, n)
 		switch {
@@ -130,12 +123,17 @@ func (h *history) holdErrorDoubt(v journal.View, s *said, say func(kind, name, t
 }
 
 // holdQuoted holds the list that the error of the failed run only quotes, from the error of a run below:
-// that was true when the run below ended. When the order gave it back since, or may have, the last
-// words of its own error send a person to give it back by hand once more.
-func (h *history) holdQuoted(v journal.View, s *said, say func(kind, name, text string)) {
+// that was true when the run below ended. When the order gave it back since, or may have, its own
+// words behind the quote have to speak of that call, or they send a person to give it back once more.
+func (h *history) holdQuoted(v journal.View, t errorText, s *said, say func(kind, name, text string)) {
+	at := strings.LastIndex(t.quoted, listMark)
+	if at < 0 || strings.Contains(t.quoted[at:], sinceMark) {
+		return
+	}
 	owner := v // the run that wrote the list: the one with the shortest error that ends the same
 	for _, below := range h.views {
-		if below.Err != nil && strings.Contains(below.Err.Msg, listMark) && len(below.Err.Msg) < len(owner.Err.Msg) && strings.HasSuffix(v.Err.Msg, below.Err.Msg) {
+		isShorter := owner.Run == v.Run || below.Err != nil && len(below.Err.Msg) < len(owner.Err.Msg)
+		if below.Run != v.Run && below.Err != nil && isShorter && strings.Contains(below.Err.Msg, listMark) && strings.HasSuffix(t.quoted, below.Err.Msg) {
 			owner = below
 		}
 	}
@@ -143,10 +141,14 @@ func (h *history) holdQuoted(v journal.View, s *said, say func(kind, name, text 
 	if owner.Run == v.Run || isAround(root, slices.Concat(h.late, h.gaveUp)...) {
 		return
 	}
-	list := owner.Err.Msg[strings.LastIndex(owner.Err.Msg, listMark)+len(listMark):]
-	if more := moreLeft.FindStringIndex(list); more != nil {
-		list = list[:more[0]]
+	says := t.since
+	if t.isList {
+		says = append(slices.Clone(says), strings.Split(withoutMore(t.list), ", ")...)
 	}
+	if slices.ContainsFunc(says, func(name string) bool { return isAround(PathOf(readNamed(name).key), root) }) {
+		return // holdSince and holdErrorDoubt hold what it says there
+	}
+	list := withoutMore(t.quoted[at+len(listMark):])
 	within := said{} // with the paths as the owner sees them
 	for _, x := range s.all {
 		if at := PathOf(x.Path); at == root || IsBelow(at, root) {

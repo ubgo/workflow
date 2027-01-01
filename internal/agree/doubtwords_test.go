@@ -92,6 +92,7 @@ func TestADoubtThatTheErrorHidesIsHeard(t *testing.T) {
 // An order gives back what its child left, or tries to, and then returns the error of the child. That
 // error ends with the list of what the child left, which was true when the child ended.
 func TestAQuotedListHidesNoRefund(t *testing.T) {
+	const sinceIsLeft = "the error of the run says that something was given back since, and Standings says that it stands or may"
 	const hides = "the error of the run quotes that a run below left something, and hides that it was given back, or may have been"
 	parcel := workflow.Define("parcel", func(ctx workflow.Ctx, in string) (string, error) {
 		if _, err := workflow.Do(ctx, "charge", act("charge"), in); err != nil {
@@ -101,13 +102,20 @@ func TestAQuotedListHidesNoRefund(t *testing.T) {
 	})
 	for name, c := range map[string]struct {
 		refund error
-		isMade bool // the order makes a refund
+		isMade bool   // the order makes a refund
+		behind string // what the order says behind the error of the child
 		want   []string
 	}{
-		"nobody gave it back":      {nil, false, nil},
-		"the refund is done":       {nil, true, []string{hides}},
-		"the refund was refused":   {workflow.Permanent(errors.New("the bank is closed")), true, nil},
-		"the refund got no answer": {errors.New("no reply"), true, []string{hides}},
+		"nobody gave it back":      {nil, false, "", nil},
+		"the refund is done":       {nil, true, "", []string{hides}},
+		"the refund was refused":   {workflow.Permanent(errors.New("the bank is closed")), true, "", nil},
+		"the refund got no answer": {errors.New("no reply"), true, "", []string{hides}},
+
+		"done, and said":              {nil, true, "; given back since: parcel#0/charge#0", nil},
+		"done, and another is said":   {nil, true, "; given back since: parcel#1/charge#0", []string{hides}},
+		"none, and said to be done":   {nil, false, "; given back since: parcel#0/charge#0", []string{sinceIsLeft}},
+		"no answer, and said as done": {errors.New("no reply"), true, "; given back since: parcel#0/charge#0", []string{sinceIsLeft}},
+		"the flow put words behind":   {nil, true, "\nthe shop is closed", []string{hides}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx, store := context.Background(), journal.NewMemoryJournal()
@@ -130,7 +138,7 @@ func TestAQuotedListHidesNoRefund(t *testing.T) {
 				t.Errorf("the error is as the library wrote it, and the check says %q:\n%v", report.Found, failed)
 			}
 			var got []string
-			for _, x := range quoted(ctx, t, store) {
+			for _, x := range quoted(ctx, t, store, c.behind) {
 				got = append(got, x.Kind)
 			}
 			if !slices.Equal(got, c.want) {
@@ -140,19 +148,22 @@ func TestAQuotedListHidesNoRefund(t *testing.T) {
 	}
 }
 
-// quoted is what the check says of the order when its error is that of the child alone.
-func quoted(ctx context.Context, t *testing.T, store journal.InlineStore) []agree.Contradiction {
+// quoted is what the check says of the order when its error is that of the child and these words.
+func quoted(ctx context.Context, t *testing.T, store journal.InlineStore, behind string) []agree.Contradiction {
 	t.Helper()
-	report, err := agree.Readers{Store: endsAsChild{store}, Run: "o"}.Contradict(ctx)
+	report, err := agree.Readers{Store: endsAsChild{store, behind}, Run: "o"}.Contradict(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return report.Found
 }
 
-// endsAsChild is a store in which the error of the order ends with that of its child, whatever the
-// library adds behind it.
-type endsAsChild struct{ journal.InlineStore }
+// endsAsChild is a store in which the error of the order is that of its child and the words
+// behind it, whatever the library adds.
+type endsAsChild struct {
+	journal.InlineStore
+	behind string
+}
 
 func (e endsAsChild) View(ctx context.Context, run journal.RunID) (journal.View, error) {
 	v, err := e.InlineStore.View(ctx, run)
@@ -160,6 +171,6 @@ func (e endsAsChild) View(ctx context.Context, run journal.RunID) (journal.View,
 		return v, err
 	}
 	said := *v.Err
-	said.Msg, v.Err = "parcel#0: no courier goes there; not given back: charge#0", &said
+	said.Msg, v.Err = "parcel#0: no courier goes there; not given back: charge#0"+e.behind, &said
 	return v, nil
 }
