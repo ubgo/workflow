@@ -242,6 +242,9 @@ func TestPruneReadsNoWholeTable(t *testing.T) {
 			}
 			out[name] = n
 		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
 		return out
 	}
 	before := read()

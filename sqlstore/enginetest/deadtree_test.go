@@ -3,6 +3,7 @@ package enginetest_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -181,7 +182,7 @@ func TestADeadEndPassesOverARestartedChild(t *testing.T) {
 				}
 				states[id] = strings.Replace(string(state), "/m#0", "/x#0", 1)
 			}
-			if err := rows.Close(); err != nil {
+			if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 				t.Fatal(err)
 			}
 			for id, state := range states {

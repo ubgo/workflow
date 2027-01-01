@@ -167,10 +167,14 @@ func otherProcess(t *testing.T, ctx context.Context, prefix string) (running <-c
 	inside, read := make(chan struct{}, 1), make(chan struct{})
 	go func() {
 		defer close(read)
-		for sc := bufio.NewScanner(out); sc.Scan(); {
+		sc := bufio.NewScanner(out)
+		for sc.Scan() {
 			if strings.HasSuffix(sc.Text(), "inside") {
 				inside <- struct{}{}
 			}
+		}
+		if err := sc.Err(); err != nil {
+			t.Errorf("the lines of the other process: %v", err)
 		}
 	}()
 	t.Cleanup(func() {

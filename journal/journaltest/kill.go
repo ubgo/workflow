@@ -144,7 +144,8 @@ func killRun(t *testing.T, at int) killed {
 	}
 	defer func() { _ = f.Close() }()
 	saved := map[string]bool{}
-	for sc := bufio.NewScanner(f); sc.Scan(); {
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
 		name, key, _ := strings.Cut(sc.Text(), "\t")
 		if name == savedAs {
 			saved[key] = true
@@ -154,6 +155,9 @@ func killRun(t *testing.T, at int) killed {
 			res.again = append(res.again, key)
 		}
 		res.effects[name] = append(res.effects[name], key)
+	}
+	if err := sc.Err(); err != nil {
+		t.Fatal(err)
 	}
 	return res
 }

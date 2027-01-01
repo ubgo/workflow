@@ -865,7 +865,6 @@ func (d *diff) dump() {
 			}
 			out = append(out, strings.Join(line, " | "))
 		}
-		rows.Close()
-		d.t.Logf("%s\n%s", q, strings.Join(out, "\n"))
+		d.t.Logf("%s\n%s\n%v", q, strings.Join(out, "\n"), errors.Join(rows.Err(), rows.Close()))
 	}
 }

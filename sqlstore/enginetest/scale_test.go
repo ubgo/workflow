@@ -2,6 +2,7 @@ package enginetest_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"testing"
 	"time"
@@ -124,7 +125,9 @@ func cancelWoken(t *testing.T, ctx context.Context, s *sqlstore.Store, table str
 		_ = rows.Scan(&id)
 		cancelled = append(cancelled, workflow.RunID(id))
 	}
-	_ = rows.Close()
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		t.Fatal(err)
+	}
 	for _, id := range cancelled {
 		if err := by.Cancel(ctx, workflow.RunRef{ID: id}); err != nil {
 			t.Fatal(err)

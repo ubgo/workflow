@@ -505,5 +505,8 @@ func readLines(t testing.TB, dir, name string) []string {
 	for sc.Scan() {
 		out = append(out, sc.Text())
 	}
+	if err := sc.Err(); err != nil {
+		t.Fatal(err)
+	}
 	return out
 }

@@ -43,6 +43,9 @@ func TestNodeRowsAreForgottenAfterTheWindow(t *testing.T) {
 				_ = r.Scan(&n)
 				out = append(out, n)
 			}
+			if err := r.Err(); err != nil {
+				t.Fatal(err)
+			}
 			return out
 		}
 		claim("old-1")

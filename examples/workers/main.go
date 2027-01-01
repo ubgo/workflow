@@ -340,7 +340,8 @@ func killed(ctx context.Context, w io.Writer, path string) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	for in := bufio.NewScanner(lines); in.Scan(); {
+	in := bufio.NewScanner(lines)
+	for in.Scan() {
 		if key, ok := strings.CutPrefix(in.Text(), "key: "); ok {
 			bank.keys[key] = true
 			break
@@ -351,7 +352,7 @@ func killed(ctx context.Context, w io.Writer, path string) error {
 	if err := cmd.Wait(); cmd.ProcessState == nil || cmd.ProcessState.Exited() {
 		return fmt.Errorf("the process ended by itself: %w", err)
 	}
-	return nil
+	return in.Err()
 }
 
 func takeover(ctx context.Context, w io.Writer, path string) error {

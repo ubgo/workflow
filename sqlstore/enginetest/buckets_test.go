@@ -177,7 +177,7 @@ func TestBucketsReserveAcrossProcesses(t *testing.T) {
 						mu.Unlock()
 					}
 				}
-				if err := cmd.Wait(); err != nil {
+				if err := errors.Join(sc.Err(), cmd.Wait()); err != nil {
 					t.Errorf("child %d: %v", c, err)
 				}
 			}()

@@ -262,7 +262,9 @@ func DropPrefix(t testing.TB, dsn, prefix string) {
 		}
 		names = append(names, fmt.Sprintf("%q", n))
 	}
-	_ = rows.Close()
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		t.Error(err)
+	}
 	for some := range slices.Chunk(names, 100) {
 		if _, err := db.Exec("DROP TABLE IF EXISTS " + strings.Join(some, ", ") + " CASCADE"); err != nil {
 			t.Error(err)

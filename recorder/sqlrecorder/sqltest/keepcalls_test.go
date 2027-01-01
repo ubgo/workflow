@@ -57,6 +57,9 @@ func (r rig) callsOf(t *testing.T, id workflow.RunID) (archived, stored []string
 		}
 		stored = append(stored, k)
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	return archived, stored
 }
 

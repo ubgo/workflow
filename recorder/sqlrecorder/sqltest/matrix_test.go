@@ -412,7 +412,9 @@ func (r rig) nobodyLeft(t *testing.T, within time.Duration) {
 			}
 			left = append(left, s)
 		}
-		rows.Close()
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			t.Fatal(err)
+		}
 		return len(left) == 0
 	}) {
 		t.Fatalf("after %s sessions of the store are still at it: %q", within, left)
