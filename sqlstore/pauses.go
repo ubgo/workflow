@@ -276,6 +276,28 @@ func (x *sqlTx) lockPausesShared(targets ...string) error {
 	return nil
 }
 
+// tryPausesShared is lockPausesShared without a wait: a relockError names the locks when
+// another transaction has one of them, or waits for it.
+func (x *sqlTx) tryPausesShared(targets ...string) error {
+	if !x.s.pg() || x.readOnly {
+		return nil
+	}
+	for _, t := range targets {
+		if x.pausesHeld[t] {
+			continue
+		}
+		var got bool
+		if err := x.queryRow("SELECT pg_try_advisory_xact_lock_shared(hashtextextended($1, 0))", x.pauseLock(t)).Scan(&got); err != nil {
+			return err
+		}
+		if !got {
+			return &relockError{pauses: targets}
+		}
+		x.holdPauses(t)
+	}
+	return nil
+}
+
 // holdPauses notes that the transaction has the pause locks of targets.
 func (x *sqlTx) holdPauses(targets ...string) {
 	if x.pausesHeld == nil {
@@ -287,8 +309,8 @@ func (x *sqlTx) holdPauses(targets ...string) {
 }
 
 // lockPausesOf takes the pause locks for a write that may make a stopped run live
-// again, before it locks a row. Another write may move the run to another queue: its
-// save then asks for the lock of that one (pausedFor).
+// again, before it locks a row. Another write may move the run to another queue, and a run
+// above it may go on with it: the save then asks for the locks of those (pausedFor).
 func (x *sqlTx) lockPausesOf(id journal.RunID) error {
 	if !x.s.pg() || x.readOnly {
 		return nil
@@ -307,8 +329,17 @@ func (x *sqlTx) lockPausesOf(id journal.RunID) error {
 // pausedFor reports whether a pause covers a run of the flow and queue that this
 // transaction is about to write. It holds their pause locks from then on: a SetPaused
 // waits until the run is committed, and then its UPDATE sees it.
+//
+// The transaction may hold rows by now, so it does not wait for a lock that it cannot have
+// at once: it runs again and takes that one first (relockError). Only the app's own
+// transaction, which cannot run again, waits.
 func (x *sqlTx) pausedFor(flow, queue string) (bool, error) {
-	if err := x.lockPausesShared(flowPause(flow), queuePause(queue)); err != nil {
+	targets := []string{flowPause(flow), queuePause(queue)}
+	if x.oneTry {
+		if err := x.lockPausesShared(targets...); err != nil {
+			return false, err
+		}
+	} else if err := x.tryPausesShared(targets...); err != nil {
 		return false, err
 	}
 	var n int

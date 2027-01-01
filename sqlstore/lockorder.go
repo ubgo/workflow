@@ -13,7 +13,10 @@ import (
 
 // The lock order. A write that makes a run, or makes a stopped one live again, first
 // takes the pause locks of its flow and its queue (pauses.go), before it locks a row:
-// a pause holds such a lock while it writes its own row. It marks the runs it covers
+// a pause holds such a lock while it writes its own row. A write that finds out late that
+// it makes another run live, a parent that had stopped for its child, asks for the locks
+// without a wait, and runs again with them first when it does not get them (pausedFor).
+// A pause marks the runs it covers
 // after that, and needs no order: it waits for a run only while it holds no other.
 // Then a write that touches several runs of one tree locks them from the bottom up:
 //
@@ -35,13 +38,16 @@ import (
 // a time and locks nothing here.
 
 // relockError ends a try of a write whose locks were not enough. The next try
-// locks the runs it names first (Store.again): ids with what is live below them,
-// for the write changes them; moved alone, for another write changed them after
-// this one had read them without a lock.
-type relockError struct{ ids, moved []journal.RunID }
+// locks what it names first (Store.again): pauses are pause locks; ids are runs to
+// lock with what is live below them, for the write changes them; moved are runs to
+// lock alone, for another write changed them after this one had read them without a lock.
+type relockError struct {
+	pauses     []string
+	ids, moved []journal.RunID
+}
 
 func (e *relockError) Error() string {
-	return fmt.Sprintf("sqlstore: %d runs must be locked first", len(e.ids)+len(e.moved))
+	return fmt.Sprintf("sqlstore: %d pauses and %d runs must be locked first", len(e.pauses), len(e.ids)+len(e.moved))
 }
 
 // lockChunk bounds the ids of one locking statement.

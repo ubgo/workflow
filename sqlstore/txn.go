@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"time"
@@ -127,14 +128,19 @@ func (s *Store) inTxKeyedLane(ctx context.Context, l lane, fn func(x *sqlTx) err
 
 // again runs a transaction until it is through or fails for a reason of its own.
 // The runs a try read without a lock and must not are locked first in the next, in
-// one walk with all it did lock: any of them may be deeper than another.
+// one walk with all it did lock: any of them may be deeper than another. The pause
+// locks of the try come before them.
 func (s *Store) again(ctx context.Context, l lane, may func(error) bool, fn func(x *sqlTx) error) error {
 	var trees, alone []journal.RunID
+	var pauses []string
 	begun := time.Now()
 	return retry(ctx, may, func() error {
 		var try *sqlTx
 		err := s.once(ctx, l, func(x *sqlTx) error {
 			try = x
+			if err := x.lockPausesShared(pauses...); err != nil {
+				return err
+			}
 			if err := x.lockFirst(trees, alone); err != nil {
 				return err
 			}
@@ -143,6 +149,7 @@ func (s *Store) again(ctx context.Context, l lane, may func(error) bool, fn func
 		err = s.judgeSlow(ctx, time.Since(begun), err)
 		var re *relockError
 		if errors.As(err, &re) {
+			pauses = slices.AppendSeq(slices.Clone(re.pauses), maps.Keys(try.pausesHeld))
 			trees = append(slices.Clone(try.locks.trees), re.ids...)
 			alone = append(append(alone, re.moved...), try.locks.held...)
 		}
