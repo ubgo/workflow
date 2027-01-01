@@ -754,8 +754,11 @@ func operate(ctx context.Context, ops *engine.Engine, id workflow.RunID, r *rand
 		// and the order may be reset over it, so after would say nothing. In a later one
 		// nobody knows what it did, and the order needs a person (errNeedsPerson).
 		b, ok := child(order, "refund#0")
-		if !ok || len(b.Records) == 0 {
+		if !ok {
 			return "", false, nil
+		}
+		if len(b.Records) == 0 { // ask for something that gets an answer: once all else is over, nobody wakes who waits
+			return "refund-resume of " + string(b.Run), false, ops.Resume(ctx, workflow.RunRef{ID: b.Run})
 		}
 		return "refund-cancel of " + string(b.Run), false, ops.Cancel(ctx, workflow.RunRef{ID: b.Run})
 	}
