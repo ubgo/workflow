@@ -465,6 +465,9 @@ func (m *wordLife) play(more ...workflow.InlineOption) error {
 	m.dropHeld()
 	m.stop()
 	m.landLate()
+	if m.askedBack != "" {
+		m.lie("a charge goes out again under the key of one that undo gave back", "%s", m.askedBack)
+	}
 	for i, c := range m.charges {
 		if c.back > 1 {
 			m.lie("the order gave a "+c.what+" back twice", "charge %d of %s", i, c.path)

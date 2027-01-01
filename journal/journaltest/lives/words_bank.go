@@ -18,19 +18,20 @@ import (
 
 // charge is one charge as the bank has it.
 type charge struct {
-	path  string         // the calls that lead to it, "s1/s2"; the charges of a plain job have the path of the job
-	run   workflow.RunID // the run that made it
-	what  string         // which kind of step made it
-	key   string         // the bank dedupes by it; "" for a request without one
-	desk  string         // the provider that got it: each has keys of its own
-	gen   int            // the generation of that run
-	back  int            // how often it was given back
-	half  bool           // a half of it is back, by a refund that is no compensation: it stands for the rest
-	try   int            // the last attempt of that run that asked for it
-	first int            // the first one
-	at    []string       // where each attempt asked for it, as undo names the call of an older one: "a1/s1#1"
-	told  bool           // it was answered
-	mute  bool           // the step that made it asked to give it back, and got no answer: it was not
+	path   string         // the calls that lead to it, "s1/s2"; the charges of a plain job have the path of the job
+	run    workflow.RunID // the run that made it
+	what   string         // which kind of step made it
+	key    string         // the bank dedupes by it; "" for a request without one
+	desk   string         // the provider that got it: each has keys of its own
+	gen    int            // the generation of that run
+	back   int            // how often it was given back
+	half   bool           // a half of it is back, by a refund that is no compensation: it stands for the rest
+	try    int            // the last attempt of that run that asked for it
+	first  int            // the first one
+	at     []string       // where each attempt asked for it, as undo names the call of an older one: "a1/s1#1"
+	told   bool           // it was answered
+	mute   bool           // the step that made it asked to give it back, and got no answer: it was not
+	byUndo bool           // undo gave it back
 	// replaced: an operator asked for a new key for it. The request after that is another
 	// one, whose error says nothing of this charge.
 	replaced bool
@@ -58,6 +59,7 @@ type wordBank struct {
 	r          *rand.Rand
 	charges    []*charge
 	older      []*charge       // those of the order that had the id before
+	askedBack  string          // a charge that was asked for under its key after undo had given it back
 	oldKey     string          // a request of this order that had the key of one of them
 	refunds    map[string]bool // by key: a refund asked for again is not made again
 	log        []string
@@ -230,6 +232,10 @@ func (b *wordBank) answerTo(c charge) (string, error) {
 	if slices.ContainsFunc(b.older, func(o *charge) bool { return c.key != "" && o.key == c.key && o.desk == c.desk }) {
 		b.oldKey = c.path
 	}
+	if n >= 0 && b.charges[n].byUndo {
+		b.askedBack = fmt.Sprintf("charge %d of %s, by attempt %d", n, c.path, c.try)
+		b.say("  %s %s at %s: asked for again under the key of charge %d, which undo gave back", c.what, c.path, c.desk, n)
+	}
 	x := b.r.Intn(100)
 	if told, ok := b.next[c.try]; ok && c.gen == 1 {
 		x = told
@@ -376,6 +382,7 @@ func (u bankUndo) Undo(ctx context.Context, _, id string) error {
 		other()
 	}
 	_, err := u.bank.giveBack(callKey(ctx), c.path+" by undo", func() []*charge { return []*charge{c} })
+	c.byUndo = c.byUndo || c.back > 0
 	return err
 }
 
