@@ -145,7 +145,8 @@ func Priority(p int) StartOption {
 
 // Labels are kept on the run for search, and read by interceptors. A name has at most
 // 128 bytes and a value 1,000, both UTF-8 without a zero byte: Start returns ErrMisuse
-// for others, on every backend alike. A longer text goes in the input.
+// for others, on every backend alike. A longer text goes in the input. Given twice to one
+// Start only the second counts, so a helper that adds labels puts them into the one map.
 func Labels(m map[string]string) StartOption {
 	return startFunc(func(r *StartRequest) error {
 		r.Labels = make(map[string]string, len(m))

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"reflect"
 	"strings"
 	"sync"
@@ -366,5 +367,19 @@ func TestTickAgainWhenItsCodecPanicked(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Labels given twice to one start are those of the second, as the doc of Labels says.
+func TestLabelsGivenTwiceAreThoseOfTheSecond(t *testing.T) {
+	r := newFakeRig(t)
+	h, err := tickFlow("labelled").Start(r.ctx, r.eng, in{ID: "a"},
+		workflow.Labels(map[string]string{"shop": "eu", "team": "a"}), workflow.Labels(map[string]string{"shop": "us"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	row, err := r.eng.Get(r.ctx, h.Ref())
+	if err != nil || !maps.Equal(row.Labels, map[string]string{"shop": "us"}) {
+		t.Errorf("the run has the labels %v, %v; want those of the second", row.Labels, err)
 	}
 }

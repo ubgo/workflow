@@ -81,7 +81,8 @@
 // # In a test
 //
 // Without an engine, workflowtest.Answers gives the flow its requests. Make them
-// by hand. The ID is any text, another one for each request:
+// by hand. The ID is at most 122 bytes of letters, digits and "._-:@+=", another one for
+// each request:
 //
 //	workflowtest.Check(t, Cart, "alice", workflowtest.Answers(Add,
 //		update.Request[Item]{ID: "1", Body: Item{Cents: 4000}},

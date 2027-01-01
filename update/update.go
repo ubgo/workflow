@@ -19,7 +19,10 @@ import (
 // Request is the value of the signal that Ask sends. The flow gives it to Reply.
 // Only a test makes one by hand.
 type Request[Q any] struct {
-	ID   string `json:"id"`   // names the request; its reply is saved under it
+	// ID names the request. Its reply is the call "reply-" and the ID, so it is at most
+	// 122 bytes of letters, digits and "._-:@+=": Reply fails with workflow.ErrMisuse for
+	// another.
+	ID   string `json:"id"`
 	Body Q      `json:"body"` // the question
 }
 
