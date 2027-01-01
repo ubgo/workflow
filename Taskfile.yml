@@ -275,7 +275,7 @@ tasks:
       - git ls-files --cached --others --exclude-standard -z -- '*.go' '*.md' ':!*/testdata/*' ':!.lore' ':!CHANGELOG.md' ':!docs/guides/moving-from-v0.2.md' ':!docs/guides/handing-over-from-v0.2.md' ':!docs/guides/leaving-hatchet.md' | xargs -0 go run ./internal/tools/doccheck/retired
 
   docs:names:
-    desc: Fail when a page names something of the library that does not exist, in a link to pkg.go.dev or in a sentence
+    desc: Fail when a page names something of the library that does not exist, in a link to pkg.go.dev or in a sentence; a name that stands alone passes when any package has it, also as a field
     cmds:
       - go run ./internal/tools/doccheck/names -others internal/tools/doccheck/names/others.txt -links docs/guides/moving-from-v0.2.md,docs/guides/handing-over-from-v0.2.md,docs/guides/leaving-hatchet.md docs examples README.md CONTRIBUTING.md SECURITY.md
 
