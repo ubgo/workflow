@@ -110,7 +110,17 @@ func (u *unit) policyArgs() (literals []*ast.CompositeLit, vars map[types.Object
 // policyVars are the variables declared with a policy that nothing changes
 // later, each with its literal.
 func (u *unit) policyVars() map[types.Object]*ast.CompositeLit {
-	value := map[types.Object]*ast.CompositeLit{}
+	out := map[types.Object]*ast.CompositeLit{}
+	for obj, v := range u.setOnce(func(v ast.Expr) bool { return u.policyLiteral(v) != nil }) {
+		out[obj] = u.policyLiteral(v)
+	}
+	return out
+}
+
+// setOnce are the variables declared with a value that keep wants and that nothing in the package
+// changes later, each with that value.
+func (u *unit) setOnce(keep func(ast.Expr) bool) map[types.Object]ast.Expr {
+	value := map[types.Object]ast.Expr{}
 	var changed []types.Object
 	change := func(e ast.Expr) {
 		if id := rootIdent(e); id != nil {
@@ -122,8 +132,8 @@ func (u *unit) policyVars() map[types.Object]*ast.CompositeLit {
 			switch n := n.(type) {
 			case *ast.ValueSpec:
 				for i, v := range n.Values {
-					if l := u.policyLiteral(v); l != nil && len(n.Names) == len(n.Values) {
-						value[u.info.ObjectOf(n.Names[i])] = l
+					if len(n.Names) == len(n.Values) && keep(v) {
+						value[u.info.ObjectOf(n.Names[i])] = v
 					}
 				}
 			case *ast.AssignStmt:
@@ -131,8 +141,8 @@ func (u *unit) policyVars() map[types.Object]*ast.CompositeLit {
 					id, _ := l.(*ast.Ident)
 					if id == nil || u.info.Defs[id] == nil || len(n.Lhs) != len(n.Rhs) {
 						change(l)
-					} else if v := u.policyLiteral(n.Rhs[i]); v != nil {
-						value[u.info.Defs[id]] = v
+					} else if keep(n.Rhs[i]) {
+						value[u.info.Defs[id]] = n.Rhs[i]
 					}
 				}
 			case *ast.IncDecStmt:

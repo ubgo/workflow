@@ -26,6 +26,10 @@ type unit struct {
 	funcs  map[types.Object]*ast.FuncDecl // functions and methods of the package
 	accept map[sourceLine]map[string]bool // file line: the //workflowvet: marks that cover it
 	report func(Finding)
+
+	optionVars map[types.Object]ast.Expr // what the variables hold that are an option, see optionValue
+	unread     map[types.Object]bool     // what unreadOption has named
+	advised    map[Finding]bool          // two flows with one option have one advice about it
 }
 
 // index finds the package's flows, functions and accepted lines.
@@ -111,7 +115,15 @@ func (u *unit) accepted(pos token.Pos, name string) bool {
 }
 
 func (u *unit) advise(pos token.Pos, msg string) {
-	u.report(Finding{Pos: u.fset.Position(pos), Message: msg, Advice: true})
+	f := Finding{Pos: u.fset.Position(pos), Message: msg, Advice: true}
+	if u.advised[f] {
+		return
+	}
+	if u.advised == nil {
+		u.advised = map[Finding]bool{}
+	}
+	u.advised[f] = true
+	u.report(f)
 }
 
 func (u *unit) fail(pos token.Pos, msg string) {

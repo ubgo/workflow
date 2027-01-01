@@ -82,7 +82,7 @@ Most findings are **advice**. They are printed, and the exit code is 0, because 
 - the id of a call made from its place in a list, so that a longer list renames the calls
 - a `RetryPolicy` that never tries again, and a `Retry` on a flow that has no calls
 
-It also says when it cannot read something, for example a flow whose name is not a constant. Then it checks less of that flow.
+It also says when it cannot read something, for example a flow whose name is not a constant. Then it checks less of that flow. Options may be shared: it reads `retry := workflow.Retry(...)`, or a slice of options, when the variable is in the same package and is set once.
 
 ## Errors
 

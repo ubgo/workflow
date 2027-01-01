@@ -12,10 +12,13 @@ func TestUnreadableDefine(t *testing.T) {
 		"cannot read this flow's name": `
 var name = "f"
 var F = workflow.Define(name, func(ctx workflow.Ctx, in string) (string, error) { return "", nil })`,
-		"cannot read this option": `
-var sig = workflow.NewSignal[int]("go")
-var opts = []workflow.DefineOption{workflow.Accepts(sig)}
+		"cannot read the option opts, here and wherever it is used": `
+var opts []workflow.DefineOption
+func init() { opts = append(opts, workflow.Version(2)) }
 var F = workflow.Define("f", func(ctx workflow.Ctx, in string) (string, error) { return "", nil }, opts...)`,
+		"cannot read what usual returns, here and wherever it is used": `
+func usual() workflow.DefineOption { return workflow.Version(2) }
+var F = workflow.Define("f", func(ctx workflow.Ctx, in string) (string, error) { return "", nil }, usual())`,
 		"cannot read this version": `
 var two = 2
 var F = workflow.Define("f", func(ctx workflow.Ctx, in string) (string, error) { return "", nil }, workflow.Version(two))`,
@@ -23,6 +26,76 @@ var F = workflow.Define("f", func(ctx workflow.Ctx, in string) (string, error) {
 		if got := advice(t, s); !strings.Contains(got, want) {
 			t.Errorf("want %q, got %q", want, got)
 		}
+	}
+}
+
+// TestSharedOption: an option in a variable that is set once is read as if it stood in the Define.
+// Each of these holds a JobRetry, and the body makes a saved call, which the check says only when
+// it has read the option.
+func TestSharedOption(t *testing.T) {
+	const body = `func(ctx workflow.Ctx, in string) (string, error) { return in, workflow.Sleep(ctx, "night", time.Hour) }`
+	for name, s := range map[string]string{
+		"a variable of the package": `
+var again = workflow.JobRetry(workflow.RetryPolicy{Attempts: 3})
+var F = workflow.Define("f", ` + body + `, again)`,
+		"a variable of a function": `
+func flows() workflow.Flow[string, string] {
+	again := workflow.JobRetry(workflow.RetryPolicy{Attempts: 3})
+	return workflow.Define("f", ` + body + `, again)
+}`,
+		"a slice": `
+var usual = []workflow.DefineOption{workflow.Version(1), workflow.JobRetry(workflow.RetryPolicy{Attempts: 3})}
+var F = workflow.Define("f", ` + body + `, usual...)`,
+		"a slice and one more": `
+var usual = []workflow.DefineOption{workflow.JobRetry(workflow.RetryPolicy{Attempts: 3})}
+var F = workflow.Define("f", ` + body + `, append(usual, workflow.Version(1))...)`,
+		"a variable with a variable": `
+var again = workflow.JobRetry(workflow.RetryPolicy{Attempts: 3})
+var usual = []workflow.DefineOption{again}
+var F = workflow.Define("f", ` + body + `, usual...)`,
+	} {
+		if got := advice(t, s); !strings.Contains(got, "flow f has JobRetry and makes a saved call") || strings.Contains(got, "cannot read") {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+}
+
+// TestChangedOption: what is changed after it was set, or given to code that may change it, is not
+// read, and the check says so once for all the flows that use it.
+func TestChangedOption(t *testing.T) {
+	const two = `
+var F = workflow.Define("f", func(ctx workflow.Ctx, in string) (string, error) { return "", nil }, usual...)
+var G = workflow.Define("g", func(ctx workflow.Ctx, in string) (string, error) { return "", nil }, usual...)`
+	for name, change := range map[string]string{
+		"set again":     `func init() { usual = nil }`,
+		"one of it set": `func init() { usual[0] = workflow.Version(2) }`,
+		"handed on":     `func set(o []workflow.DefineOption) { o[0] = workflow.Version(2) }; func init() { set(usual) }`,
+		"a second name": `func init() { o := usual; o[0] = workflow.Version(2) }`,
+	} {
+		got := advice(t, "\nvar usual = []workflow.DefineOption{workflow.Version(1)}\n"+change+two)
+		if strings.Count(got, "cannot read") != 1 || !strings.Contains(got, "the option usual") {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+}
+
+// TestOptionKnownByItsType: a Retry, a Timeout and a Queue hold no version and no signal, wherever
+// they come from, so the check is silent about them.
+func TestOptionKnownByItsType(t *testing.T) {
+	got := advice(t, `
+type settings struct {
+	retry workflow.RetryOption
+	limit workflow.TimeoutOption
+	queue workflow.QueueOption
+}
+
+func flows(s settings) workflow.Flow[string, string] {
+	return workflow.Define("f", func(ctx workflow.Ctx, in string) (string, error) {
+		return workflow.Run(ctx, "ask", func(context.Context) (string, error) { return in, nil })
+	}, s.retry, s.limit, s.queue)
+}`)
+	if got != "" {
+		t.Error(got)
 	}
 }
 
