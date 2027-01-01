@@ -193,7 +193,7 @@ type stood struct {
 
 // whatStood reads it before anything is pruned.
 func (st *RunState) whatStood() stood {
-	v := st.view()
+	v := st.view().withUndone() // once, for all its children
 	out, stands := stood{map[[2]int]bool{}, map[[2]int]bool{}, map[[2]int]bool{}, map[[2]int]bool{}, v}, v.Stands()
 	for _, s := range stands {
 		out.any[[2]int{s.Generation, s.Attempt}] = true
