@@ -33,6 +33,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `workflowvet` advises on a `Go` branch whose `Future` is thrown away: its error is lost, and the run ends done.
 - `engine/backend`: `UpTo` is the rule for a count of 0 or below: a method that reads or changes up to n things then does nothing. `memory` and `sqlstore` call it, and `engine/backendtest` has cases for it.
 - `journal`: `ErrTooSlow` is in the error of a write that was too big for the time it had while the database answered others. `sqlstore` returns it on Postgres when it saves a result of 1 MiB or more, or starts a child with such an input, never in an outage or after a wait for a lock.
+- `journal`: `ClockTx` is an optional ability of a `Tx`: it tells the store's own time. The store times the end of a pass with it, as it does refunds. `sqlstore` has it.
 - `journal`: `LiveTx` is an optional ability of a `Tx`: it tells which of many runs have not ended. A run that ends then reads only the children it has to cancel. Without it each child is read, as before.
 
 - `engine`: a worker warns when a pass that was stopped or failed leaves code of the flow at work after the grace, with the run, the flow and the grace: the body of a plain job that ignores its ctx, or a branch blocked on a channel. `journal.PassResult.LeftAfter` tells a host of your own.
@@ -139,6 +140,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Fixed
 
+- `workflow.RunInline` over `memory`, with a `workflow.Clock` other than that of the backend: the end of a pass had the host's time and a refund the store's. With a clock that was behind, a charge that a child made after its refund could count as given back, and `undo` left it. `journal.Store` times both by `StoreOptions.Now`, and so does a store of your own that sets it.
 - `recorder`: when the id of a run is used again after the engine pruned that run, a copy of the later run replaces the key, the source, the labels and the input of the first. They stood beside the status of the later one.
 - `admin`: the page of a run no longer links to a later run that has the id of its gone parent.
 - `workflowtest`: `Replay` and `ReplayDir` take the body that a worker takes when two newer versions have `UpgradeFrom` for the version of a history: the lowest. They took the last one of the list, so the gate could pass on code that no worker would run. Two bodies of one version are a fault now, as they are at `Register`.

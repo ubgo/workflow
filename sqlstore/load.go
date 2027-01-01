@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/ubgo/workflow/journal"
 )
@@ -78,6 +79,11 @@ func (x *sqlTx) Live(ids []journal.RunID) (live []journal.RunID, err error) {
 	})
 	return live, err
 }
+
+var _ journal.ClockTx = (*sqlTx)(nil)
+
+// Now implements journal.ClockTx: the time of this transaction, by which refunds are timed too.
+func (x *sqlTx) Now() (time.Time, error) { return x.now() }
 
 var _ journal.PrunedTx = (*sqlTx)(nil)
 
@@ -203,7 +209,6 @@ func (x *sqlTx) loadRecords(id journal.RunID, m *rowMeta, saved bool) (map[int64
 }
 
 func (x *sqlTx) track(id journal.RunID, st *journal.RunState, m *rowMeta) {
-	m.lastPass = st.LastPass
 	x.runs[id], x.rows[id] = st, m
 	x.order = append(x.order, id)
 	x.locks.follow(id, st)

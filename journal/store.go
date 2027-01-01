@@ -25,15 +25,17 @@ type Store struct {
 
 // StoreOptions are what a Store asks of the code around it.
 type StoreOptions struct {
-	// Now is the store's clock, read when a signal is kept without a time of
-	// its own; nil is the wall clock.
+	// Now is the store's clock. Signals that come without a time get it, and so do the
+	// refunds and the ends of passes, which are compared with each other. With nil a signal
+	// gets the wall clock's time, and the others the time the host sent, so use nil only where
+	// one machine has the store. See ClockTx too.
 	Now func() time.Time
 	// Exclusive says a Begin only reaches the Store when no other holder of
 	// the run is alive (the file store takes a lock file first), so an
 	// operator may take a run its dead worker left running.
 	Exclusive bool
 
-	stamps bool // Now was given: the runs' ends are read from it too, not from the host's clock
+	stamps bool // Now was given: refunds and the ends of passes are timed by it too, not by the host's clock
 }
 
 // NewStore returns the store that keeps its runs in t.
@@ -348,7 +350,7 @@ func (s *Store) Begin(ctx context.Context, req BeginRequest) (b Begun, err error
 			return err
 		}
 		if req.Operator {
-			b, err = s.takeForOperator(st, req)
+			b, err = s.takeForOperator(tx, st, req)
 			return err
 		}
 		if st != nil {
@@ -387,7 +389,7 @@ func (s *Store) Begin(ctx context.Context, req BeginRequest) (b Begun, err error
 
 // takeForOperator gives a run to an operator, for a change and not for a pass:
 // it is never made, resumed or judged due here. st is nil when there is none.
-func (s *Store) takeForOperator(st *RunState, req BeginRequest) (Begun, error) {
+func (s *Store) takeForOperator(tx Tx, st *RunState, req BeginRequest) (Begun, error) {
 	if st == nil {
 		return Begun{}, fmt.Errorf("%w: run %s", ErrNotFound, req.Run)
 	}
@@ -403,7 +405,9 @@ func (s *Store) takeForOperator(st *RunState, req BeginRequest) (Begun, error) {
 		return Begun{}, fmt.Errorf("%w: run %s is running: cancel it, or wait for it to park", ErrLeaseLost, st.Run)
 	}
 	if st.Status == RunRunning { // no pass of this process has it: its worker is dead
-		st.noteDeadPass(req.Now)
+		if err := st.noteDeadPass(tx, req.Now); err != nil {
+			return Begun{}, err
+		}
 	}
 	st.Operator = true
 	return st.giveLease(), nil
@@ -421,7 +425,9 @@ func (s *Store) takeForPass(tx Tx, st *RunState, req BeginRequest) (Begun, error
 		return Begun{}, fmt.Errorf("%w: run %s is running in this process: wait for its pass to end", ErrLeaseLost, st.Run)
 	}
 	if st.Status == RunRunning && st.CancelAsked { // its worker died before it saw the request
-		st.noteDeadPass(req.Now)
+		if err := st.noteDeadPass(tx, req.Now); err != nil {
+			return Begun{}, err
+		}
 		st.Token++ // a worker that only stalled writes nothing on the run it lost
 		if err := end(tx, st, RunCancelled, req.Now); err != nil {
 			return Begun{}, err
@@ -444,7 +450,9 @@ func (s *Store) takeForPass(tx Tx, st *RunState, req BeginRequest) (Begun, error
 	if st.Status == RunQueued && notYet && st.DueAt.After(req.Now) && !req.Overdue {
 		return st.begun(), nil
 	}
-	st.reclaim(again, req.Now)
+	if err := st.reclaim(tx, again, req.Now); err != nil {
+		return Begun{}, err
+	}
 	if st.BodyNew = st.BodyStarted.IsZero(); st.BodyNew {
 		st.BodyStarted = req.Now
 	}
@@ -566,7 +574,7 @@ func (st *RunState) begun() Begun {
 
 // reclaim counts what a dead holder left running, and clears the events of a
 // job's earlier try: the next try writes its own.
-func (st *RunState) reclaim(again bool, now time.Time) {
+func (st *RunState) reclaim(tx Tx, again bool, now time.Time) error {
 	crashed := st.Status == RunRunning
 	if crashed {
 		for k, c := range st.Calls {
@@ -578,11 +586,13 @@ func (st *RunState) reclaim(again bool, now time.Time) {
 		}
 	}
 	if !st.isPlainJob() {
-		return
+		return nil
 	}
 	if crashed {
 		st.BodyReclaims++
-		st.noteDeadPass(now)
+		if err := st.noteDeadPass(tx, now); err != nil {
+			return err
+		}
 	}
 	if len(st.Calls) > 0 && (crashed || again) {
 		var moved []*Stored
@@ -592,6 +602,7 @@ func (st *RunState) reclaim(again bool, now time.Time) {
 		st.archive(moved, nil)
 		st.Calls = nil
 	}
+	return nil
 }
 
 // Deliver implements Journal.

@@ -1,6 +1,9 @@
 package journal
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // Change is one run whose status a committed write changed. A write may change
 // more runs than the one it names: a cancel ends the run's children, a child's
@@ -37,6 +40,9 @@ func (s *Store) change(ctx context.Context, fn func(tx Tx) error) ([]Change, err
 	var w *watchTx
 	err := s.t.Update(ctx, func(tx Tx) error {
 		w = &watchTx{Tx: tx, seen: map[RunID]int{}}
+		if s.opt.stamps {
+			w.now = s.opt.Now
+		}
 		return fn(w)
 	})
 	if err != nil || w == nil {
@@ -51,6 +57,7 @@ type watchTx struct {
 	Tx
 	runs []before
 	seen map[RunID]int
+	now  func() time.Time // the store's clock, nil when it has none (passEnd)
 }
 
 // tableTx is the table's own Tx, which has the optional abilities.

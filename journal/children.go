@@ -89,7 +89,9 @@ func (c *childStart) startAgain() error {
 		}
 	}
 	if st.Status == RunRunning { // its worker is dead
-		st.noteDeadPass(now)
+		if err := st.noteDeadPass(tx, now); err != nil {
+			return err
+		}
 	}
 	raises := st.declined(st.isPlainJob()) // whatever became of the run since: a reset of its parent cancels it first
 	st.moveFrom(archiveOptions{DropSignals: drop, Children: st.Children}, now)

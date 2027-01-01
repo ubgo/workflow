@@ -64,19 +64,7 @@ func (t *table) Update(ctx context.Context, fn func(journal.Tx) error) error {
 	if _, in := ctx.Value(txKey{t.s}).(*sqlTx); !in && ctx.Value(readKey{}) != nil {
 		return t.s.read(ctx, laneWork, func(x *sqlTx) error { return fn(x) })
 	}
-	return t.s.inTx(ctx, func(x *sqlTx) error {
-		if err := fn(x); err != nil {
-			return err
-		}
-		if ctx.Value(passesKey{}) != nil {
-			now, err := x.now()
-			if err != nil {
-				return err
-			}
-			x.passEnds(now)
-		}
-		return nil
-	})
+	return t.s.inTx(ctx, func(x *sqlTx) error { return fn(x) })
 }
 
 // txKey carries a store's open transaction in a ctx, so a journal write

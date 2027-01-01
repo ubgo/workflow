@@ -2,7 +2,6 @@ package sqlstore
 
 import (
 	"context"
-	"time"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/journal"
@@ -72,9 +71,7 @@ func (s *Store) Put(ctx context.Context, run workflow.RunID, lease journal.Lease
 	})
 }
 
-// Settle is journal.Store's Settle. When the run's last pass ended is compared
-// with when refunds were made, so it is the time of this transaction, whatever
-// clock the host of an inline run gives.
+// Settle is journal.Store's Settle, at the time of this transaction when set has none.
 func (s *Store) Settle(ctx context.Context, lease journal.Lease, set journal.Settlement) (cs []journal.Change, err error) {
 	err = s.inTx(ctx, func(x *sqlTx) error {
 		now, err := x.now()
@@ -84,45 +81,20 @@ func (s *Store) Settle(ctx context.Context, lease journal.Lease, set journal.Set
 		if set.Now.IsZero() {
 			set.Now = now
 		}
-		if cs, err = s.rules.Settle(x.ctx, lease, set); err != nil {
-			return err
-		}
-		x.passEnds(now)
-		return nil
+		cs, err = s.rules.Settle(x.ctx, lease, set)
+		return err
 	})
 	return committed(cs, err)
 }
 
-// passEnds gives the passes that this transaction ended its own time, now, in
-// place of the host's: those whose end is not the one that was read.
-func (x *sqlTx) passEnds(now time.Time) {
-	for id, st := range x.runs {
-		if !st.LastPass.Equal(x.rows[id].lastPass) {
-			st.LastPass = now
-		}
-	}
-}
-
-// passesKey marks the ctx of a write that may end passes by the host's clock:
-// table.Update times them (passEnds). Not in a transaction around the
-// journal's: Begin keeps in this process that it holds the run, and takes that
-// back only when its own write fails.
-type passesKey struct{}
-
-// endingPasses is ctx for such a write.
-func endingPasses(ctx context.Context) context.Context {
-	return context.WithValue(ctx, passesKey{}, true)
-}
-
-// Begin is journal.Store's Begin. It may find the run's last pass dead, whose
-// end is timed as in Settle.
+// Begin is journal.Store's Begin.
 func (s *Store) Begin(ctx context.Context, req journal.BeginRequest) (journal.Begun, error) {
-	return s.rules.Begin(endingPasses(ctx), req)
+	return s.rules.Begin(ctx, req)
 }
 
-// Reset is journal.Store's Reset, timed as Begin.
+// Reset is journal.Store's Reset.
 func (s *Store) Reset(ctx context.Context, run workflow.RunID, lease journal.Lease, req journal.ResetRequest) ([]journal.Change, error) {
-	return s.rules.Reset(endingPasses(ctx), run, lease, req)
+	return s.rules.Reset(ctx, run, lease, req)
 }
 
 // Deliver is journal.Store's Deliver with the signal's arrival time read

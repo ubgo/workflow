@@ -61,10 +61,15 @@ func (s Stretch) Trace() BodyEnd {
 }
 
 // noteDeadPass notes a pass whose worker died: nobody knows what a plain job's
-// body did in it, nor whether it read its key.
-func (st *RunState) noteDeadPass(now time.Time) {
-	st.LastPass = now // it may have acted until now
+// body did in it, nor whether it read its key. now is the time the write came with.
+func (st *RunState) noteDeadPass(tx Tx, now time.Time) error {
+	over, err := passEnd(tx, now) // it may have acted until now
+	if err != nil {
+		return err
+	}
+	st.LastPass = over
 	if st.isPlainJob() {
 		st.BodyUnsure, st.BodyCut = true, true
 	}
+	return nil
 }

@@ -21,11 +21,15 @@ func (s *Store) Settle(ctx context.Context, lease Lease, set Settlement) ([]Chan
 		if !st.isLeasedBy(lease) {
 			return ErrLeaseLost
 		}
+		over, err := passEnd(tx, set.Now)
+		if err != nil {
+			return err
+		}
 		if set.Unbegun && st.BodyNew {
 			st.BodyStarted, st.BodyNew = time.Time{}, false
 		}
 		if set.Abandon {
-			return st.giveBack(tx, set)
+			return st.giveBack(tx, set, over)
 		}
 		if !slices.Contains(settles, set.Status) { // before the first change
 			return fmt.Errorf("%w: a run cannot settle %q", ErrMisuse, set.Status)
@@ -39,7 +43,7 @@ func (s *Store) Settle(ctx context.Context, lease Lease, set Settlement) ([]Chan
 		st.NeedsKey, st.SlowWrites = nil, 0
 		st.Token++ // late writes of this pass are refused from here on
 		if !st.Operator {
-			st.LastPass = set.Now
+			st.LastPass = over
 		}
 		st.Operator = false
 		if set.Progress != nil {
@@ -122,14 +126,14 @@ var settles = []RunStatus{RunDone, RunCancelled, RunFailed, RunChanged, RunWaiti
 
 // giveBack ends a pass that settled nothing: the run is due again, and since
 // nobody died its running calls are not counted as reclaimed. An operator
-// gives the run back as it was.
-func (st *RunState) giveBack(tx Tx, set Settlement) error {
+// gives the run back as it was. over is when the pass ended (passEnd).
+func (st *RunState) giveBack(tx Tx, set Settlement, over time.Time) error {
 	st.Token++
 	if st.Operator {
 		st.Operator = false
 		return nil
 	}
-	st.LastPass = set.Now
+	st.LastPass = over
 	if set.TooSlow {
 		st.SlowWrites++
 	}
@@ -209,7 +213,9 @@ func endCancelled(tx Tx, st *RunState, now time.Time) error {
 		st.Err = nil
 	}
 	if st.Status == RunRunning {
-		st.noteDeadPass(now)
+		if err := st.noteDeadPass(tx, now); err != nil {
+			return err
+		}
 	}
 	st.Token++
 	return end(tx, st, RunCancelled, now)

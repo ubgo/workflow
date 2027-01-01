@@ -1,6 +1,7 @@
 package journal
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -139,5 +140,67 @@ func TestLastPass(t *testing.T) {
 		if got := w.runs["k"].LastPass; !got.Equal(at) {
 			t.Errorf("%s: an operator's cancel moved it to %v", name, got)
 		}
+	}
+}
+
+// clockTable is a table whose writes know the store's time (ClockTx).
+type clockTable struct {
+	*memTable
+	now time.Time
+	err error
+}
+
+func (c *clockTable) Update(_ context.Context, fn func(Tx) error) error { return fn(c) }
+
+func (c *clockTable) Now() (time.Time, error) { return c.now, c.err }
+
+// A host's clock may be ahead of the store's or behind it. The end of each pass, and the
+// refunds it is compared with, have the store's time.
+func TestAPassEndsByTheStoresClock(t *testing.T) {
+	store := time.Unix(5000, 0)
+	for name, end := range map[string]func(w *world, l Lease){
+		"it ended": func(w *world, l Lease) {
+			w.settle("k", l, Settlement{Status: RunFailed, Err: &SavedError{Msg: "no"}})
+		},
+		"it was given back": func(w *world, l Lease) { w.settle("k", l, Settlement{Abandon: true}) },
+		"its worker died and the run was cancelled": func(w *world, _ Lease) {
+			_, err := w.st.Cancel(bg, "k", w.now, true)
+			w.no(err)
+		},
+		"its worker died and an operator takes the run": func(w *world, _ Lease) {
+			_, err := w.st.Begin(bg, BeginRequest{Run: "k", Operator: true, Now: w.now})
+			w.no(err)
+		},
+	} {
+		for _, off := range []time.Duration{-time.Minute, time.Minute} {
+			for _, asked := range []bool{false, true} { // whether the table tells the time, or the option
+				w := newWorld(t, shapes[0])
+				tab := &clockTable{memTable: &memTable{runs: w.runs}, now: store}
+				opt := StoreOptions{Exclusive: true}
+				var in Table = tab
+				if !asked {
+					opt.Now, in = func() time.Time { return store }, tab.memTable
+				}
+				w.create(w.req)
+				w.st, w.now = NewStore(in, opt), store.Add(off)
+				end(w, w.work("k"))
+				if got := w.runs["k"].LastPass; !got.Equal(store) {
+					t.Errorf("%s, the host is %v off, a ClockTx %v: its last pass ended at %v, want the store's %v", name, off, asked, got, store)
+				}
+			}
+		}
+	}
+}
+
+// A store that cannot tell its time saves nothing of the end: the time of the host would
+// stand beside times of the store.
+func TestAPassDoesNotEndWithoutTheStoresTime(t *testing.T) {
+	w := newWorld(t, shapes[0])
+	w.create(w.req)
+	no := errors.New("no time")
+	w.st = NewStore(&clockTable{memTable: &memTable{runs: w.runs}, err: no}, StoreOptions{})
+	_, err := w.st.Settle(bg, w.work("k"), Settlement{Run: "k", Status: RunDone, Now: w.now})
+	if st := w.runs["k"]; !errors.Is(err, no) || st.Status != RunRunning || !st.LastPass.IsZero() {
+		t.Errorf("%v, the run is %s and its last pass %v; want the store's error and a run that is as it was", err, w.runs["k"].Status, st.LastPass)
 	}
 }
