@@ -85,7 +85,8 @@ func get(t *testing.T, s recorder.Store, id workflow.RunID) recorder.Run {
 // An id is used again after the engine pruned its run. The row is then all of the later
 // run, and a late copy of the first one changes nothing.
 func runIDUsedAgain(t *testing.T, s recorder.Store) {
-	first := recorder.RunWrite{Kind: recorder.FromCopy, Run: recorder.Run{ID: "r1", Flow: "order", Key: "k", Labels: map[string]string{"shop": "oslo", "old": "1"}, Source: "api",
+	first := recorder.RunWrite{Kind: recorder.FromCopy, Run: recorder.Run{ID: "r1", Flow: "order", Key: "k", Source: "api",
+		Labels:  map[string]string{"shop": "oslo", "old": "1"},
 		Created: t0, Status: workflow.StatusDone, Instance: "i1", Generation: 1, Attempt: 1, At: t0.Add(time.Second), Copied: t0.Add(time.Second), Ended: t0.Add(time.Second),
 		Input: []byte(`1`), InputSize: 1, InputCodec: "json", Output: []byte(`2`), OutputSize: 1, OutputCodec: "json", Synced: "fp1"}}
 	put(t, s, first)
