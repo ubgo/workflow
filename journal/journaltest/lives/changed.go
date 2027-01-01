@@ -72,8 +72,10 @@ type link struct {
 type chainPaid struct {
 	key    string
 	path   string // of the call that made it
+	run    workflow.RunID
 	byUndo bool
 	back   int
+	isGone bool // a prune deleted the run that made it and the first run of that chain: no history tells of it
 }
 
 // changedLife is one life of a chain of runs of which a release changes one. It holds the library
@@ -210,7 +212,7 @@ func (m *changedLife) flow(i int) workflow.Flow[string, string] {
 		var own workflow.CallRef
 		paid := above // the charges that this run builds on
 		if l.pays {
-			id, err := workflow.Do(ctx, "card", m.act("charge", m.chargeOf(strings.Repeat("next/", i)+"card")), above)
+			id, err := workflow.Do(ctx, "card", m.act("charge", m.chargeOf(workflow.Info(ctx).Ref.ID, strings.Repeat("next/", i)+"card")), above)
 			if err != nil {
 				return "", err
 			}
@@ -265,16 +267,16 @@ func (m *changedLife) holdPaid(what, paid string) {
 }
 
 // chargeOf is the charge that the call at the path makes.
-func (m *changedLife) chargeOf(path string) func(context.Context, string) (string, error) {
-	return func(ctx context.Context, above string) (string, error) { return m.charge(ctx, path, above) }
+func (m *changedLife) chargeOf(run workflow.RunID, path string) func(context.Context, string) (string, error) {
+	return func(ctx context.Context, above string) (string, error) { return m.charge(ctx, run, path, above) }
 }
 
-func (m *changedLife) charge(ctx context.Context, path, above string) (string, error) {
+func (m *changedLife) charge(ctx context.Context, run workflow.RunID, path, above string) (string, error) {
 	m.holdPaid("a charge", above)
 	key := callKey(ctx)
 	i := slices.IndexFunc(m.paid, func(c *chainPaid) bool { return c.key == key })
 	if i < 0 {
-		i, m.paid = len(m.paid), append(m.paid, &chainPaid{key: key, path: path})
+		i, m.paid = len(m.paid), append(m.paid, &chainPaid{key: key, path: path, run: run})
 	}
 	m.say("  charge %d", i)
 	m.holdPaid("the same charge", strconv.Itoa(i))
@@ -428,6 +430,7 @@ func (m *changedLife) does(deed string, i, changed int) {
 		if err := m.st.Prune(m.st.Clock.Now().Add(time.Hour), allRuns); err != nil {
 			m.Fatal(err, m.log)
 		}
+		m.noteGone()
 	case onRevert:
 		m.chain[changed].label = "label"
 	}
@@ -435,6 +438,21 @@ func (m *changedLife) does(deed string, i, changed int) {
 	m.count[deed]++
 	if v.Status == journal.RunChanged {
 		m.count["of a changed run: "+deed]++
+	}
+}
+
+// noteGone marks the charges of a chain that a prune just deleted whole. The same start then makes a new run
+// with the id of the first, and an undo of that one cannot know of them. While the first run is there, undo
+// has to name what each run below it did, also when that run is gone.
+func (m *changedLife) noteGone() {
+	if m.view(m.id).Run != "" {
+		return
+	}
+	for i, c := range m.paid {
+		if !c.isGone && m.view(c.run).Run == "" {
+			c.isGone = true
+			m.say("  charge %d is of a chain that is deleted whole", i)
+		}
 	}
 }
 
@@ -559,7 +577,12 @@ func (m *changedLife) settle() {
 	}
 	m.count["a chain was undone in the end"]++
 	for i, c := range m.paid {
-		if c.back == 0 && !slices.ContainsFunc(names, func(name string) bool { return c.isUnder(name) }) {
+		if c.back > 0 || slices.ContainsFunc(names, func(name string) bool { return c.isUnder(name) }) {
+			continue
+		}
+		if c.isGone {
+			m.count["a charge stands of a chain that a prune deleted whole, and a new chain was undone"]++
+		} else {
 			m.lie("undo is through, and a charge of the chain stands that it does not name",
 				"charge %d of %s; by hand %v, given back before %v", i, c.path, names, res.GivenBack)
 		}

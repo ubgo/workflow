@@ -366,6 +366,7 @@ func (b *runsBelow) startAlone(m *wordLife) {
 		if v.Status != journal.RunFailed {
 			continue
 		}
+		m.seeEnds()
 		before := len(m.charges)
 		r.isMended = true
 		_, err = workflow.RunInline(bg, r.flow, r.item, workflow.Store(m.st), workflow.Clock(m.host()), workflow.RunIDOf(id), workflow.ResetFrom("charge#0"))

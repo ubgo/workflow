@@ -205,7 +205,20 @@ func (m *wordLife) startAlone() (any bool) {
 	return any
 }
 
+// seeEnds keeps the error of each failed run of the order as it is before one of them goes on alone, so that the
+// check knows what came after which error.
+func (m *wordLife) seeEnds() {
+	runs, err := newWholeStore(m.st).tree(m.id)
+	if err != nil {
+		m.Fatal(err, m.log)
+	}
+	for _, v := range runs {
+		m.ends.See(v)
+	}
+}
+
 func (m *wordLife) startOneAlone(v journal.View, l *loose) bool {
+	m.seeEnds()
 	was, n, passes := l.isMended, len(m.charges), l.passes
 	l.isMended = true
 	opts := []workflow.InlineOption{workflow.Store(m.st), workflow.Clock(m.host()), workflow.RunIDOf(v.Run)}
