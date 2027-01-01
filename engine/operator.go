@@ -245,9 +245,7 @@ func (e *Engine) resettable(ctx context.Context, row backend.RunRow) error {
 		return err
 	case now.ID == row.ID:
 		return nil
-	case now.Status.Ended() && !now.KeepKey && !now.LibraryKey && now.Instance != "":
-		// the last run of the key, which gave it up. One with no Instance is
-		// pruned, and its key is kept
+	case !holdsKey(now): // the last run of the key, which gave it up
 		return nil
 	}
 	return fmt.Errorf("%w: run %s holds key %q now", workflow.ErrExists, now.ID, row.Key)
