@@ -277,11 +277,16 @@ func (r Record) hasNoEffect() bool { return r.ReadOnly || r.NoEffect }
 func (r Record) OnlyLooks() bool { return r.Kind != KindCall && r.hasNoEffect() }
 
 // mayHaveGivenBack reports whether the call undid the one it Compensates, or may have, by
-// its own answer; mayHaveUndone knows the later ones too. A Call that is done undid it whatever its child did: a child that finds
-// the money back already changes nothing. A call that only reads, by its own options,
-// undoes nothing: a flow may look first and be refused the refund after it.
+// its own answer; mayHaveUndone knows the later ones too. A Call that is done undid it whatever
+// its child did: a child that finds the money back already changes nothing. One that failed
+// undid nothing when its child told that nothing of its work is left: it took its refund back.
+// A call that only reads, by its own options, undoes nothing: a flow may look first and be
+// refused the refund after it.
 func (r Record) mayHaveGivenBack() bool {
-	return r.Compensates != "" && (r.Kind == KindCall && r.Status == StatusDone || r.mayStand())
+	if r.Compensates == "" || r.Kind != KindCall {
+		return r.Compensates != "" && r.mayStand()
+	}
+	return r.Status == StatusDone || r.mayStand() && !r.NothingLeft
 }
 
 // triesToUndo reports whether the call was made to undo the one it Compensates, whatever

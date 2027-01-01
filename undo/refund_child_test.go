@@ -3,6 +3,7 @@ package undo_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/ubgo/workflow"
@@ -172,5 +173,55 @@ func TestSkipTakesTheNameOfARefundByAChild(t *testing.T) {
 	}
 	if _, err := undo.Plan(ctx, store, "o", actions(t, charge), undo.Skip("back#0")); err != nil {
 		t.Errorf("Skip takes no back#0: %v", err)
+	}
+}
+
+// The child that gives a charge back takes its refund back when a later step fails. When it
+// ends failed, and tells that nothing of its work is left, the charge stands for sure, and undo
+// gives it back and asks nobody. When it ends done, the order was told that the charge is back.
+func TestARefundThatItsChildTookBack(t *testing.T) {
+	for name, c := range map[string]struct {
+		done bool
+		back []string // what undo.Run gives back
+	}{
+		"the child failed":     {back: []string{"card#0"}},
+		"the child ended done": {done: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, store := context.Background(), newStore()
+			charge := act{name: "charge", keyed: true, book: &book{}}
+			giver := workflow.Define("giver", func(ctx workflow.Ctx, in string) (string, error) {
+				if _, err := workflow.Do(ctx, "refund", sendsKey{act{name: "refund", keyed: true}}, in); err != nil {
+					return "", err
+				}
+				given, _ := workflow.LastCall(ctx)
+				if _, err := workflow.Do(workflow.Compensating(ctx, given), "again", sendsKey{act{name: "again", keyed: true}}, in); err != nil {
+					return "", err
+				}
+				if c.done {
+					return in, nil
+				}
+				return "", errors.New("the books are closed")
+			})
+			order := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+				if _, err := workflow.Do(ctx, "card", sendsKey{charge}, in); err != nil {
+					return "", err
+				}
+				paid, _ := workflow.LastCall(ctx)
+				_, _ = workflow.Call(workflow.Compensating(ctx, paid), "giver", giver, in)
+				return "", errors.New("no courier")
+			})
+			if _, err := workflow.RunInline(ctx, order, "10", workflow.Store(store), workflow.RunIDOf("o")); err == nil {
+				t.Fatal("setting: the order did not fail")
+			}
+			v, err := store.View(ctx, "o")
+			if err != nil || len(v.Records) != 2 || !v.Records[1].NothingLeft {
+				t.Fatalf("setting: the child told that nothing is left: %+v, %v", v.Records, err)
+			}
+			res, err := undo.Run(ctx, store, "o", actions(t, charge))
+			if err != nil || !slices.Equal(res.Undone, c.back) {
+				t.Errorf("undo gave back %v, %v; want %v", res.Undone, err, c.back)
+			}
+		})
 	}
 }
