@@ -136,7 +136,7 @@ var (
 	fences    = regexp.MustCompile("(?ms)^[ \t]*(?:```|~~~)go\n.*?^[ \t]*(?:```|~~~)")
 	word      = regexp.MustCompile(`\b[A-Z]\w*`)
 	// a name with what stands before it, and not a part of a longer word, a path or a file
-	dotted = regexp.MustCompile(`(^|[^\w./"#@-])([A-Za-z]\w*(?:\.[A-Z]\w*)+)($|[^\w/-])`)
+	dotted = regexp.MustCompile(`(^|[^\w./"#@-])([A-Za-z]\w*(?:\.[A-Z]\w*)+)($|[^\w/.-]|\.(?:\W|$))`)
 	// one exported name alone: a code span that is a name, a call or a literal of it
 	single = regexp.MustCompile("^`[*&]?([A-Z]\\w*[a-z]\\w*)(?:[({\\[].*)?`$")
 )
