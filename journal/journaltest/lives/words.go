@@ -30,6 +30,7 @@ import (
 type WordGroup struct {
 	Name      string
 	Stories   []string // what some of its lives must have come to, besides WordStories
+	OnSQL     []string // the same of the few lives that are played over a database
 	kinds     []string
 	jobs      bool // plain jobs too
 	late      bool // children end late, and the bank forgets
@@ -131,7 +132,7 @@ var WordGroups = []WordGroup{
 	{Name: "a prune between a refund and the undo", kinds: []string{stepKeyed, stepChild, stepChild}, prunes: true,
 		Stories: []string{byPerson, deletedByPerson, chargedAgain, leftToUndo, namedByPerson}},
 	{Name: "an id that another order had", kinds: []string{stepKeyed, stepUnkeyed, stepRun, stepChild}, reuses: true,
-		Stories: []string{idAgain, undoneIDAgain, oldChildAlone, oldParentGave}},
+		Stories: []string{idAgain, undoneIDAgain, oldChildAlone, oldParentGave}, OnSQL: []string{idAgain, oldChildAlone}},
 }
 
 // WordStories are what some life of a thousand of each group must have come to.

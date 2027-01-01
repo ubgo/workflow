@@ -22,6 +22,10 @@ const (
 // allRuns is more than a life has.
 const allRuns = 1000
 
+// fewCuts is how often a prune of one run is asked for before the life gives up: an order whose undo
+// is not over stays for ever.
+const fewCuts = 50
+
 // endForGood cancels the order unless it is over. Who deletes what ended before this time
 // deletes the order, and not the undo that comes after it.
 func (m *wordLife) endForGood() {
@@ -46,14 +50,19 @@ func (m *wordLife) useIDAgain(g WordGroup, seed int64) *wordLife {
 	if m.tidies.Intn(4) == 0 { // all that ended goes
 		before = m.over.Now().Add(time.Hour)
 	}
-	n := allRuns
+	n, cuts := allRuns, 1
 	if m.tidies.Intn(2) == 0 { // the prune is cut off: what the order had started is still there
-		n = 1
+		n, cuts = 1, fewCuts // it takes the oldest run first, and the store may hold those of other lives
 	}
-	if err := m.st.Prune(before, n); err != nil {
-		m.Fatal(err, m.log)
+	isGone := false
+	for ; cuts > 0 && !isGone; cuts-- {
+		if err := m.st.Prune(before, n); err != nil {
+			m.Fatal(err, m.log)
+		}
+		_, err := m.read(m.id)
+		isGone = errors.Is(err, journal.ErrNotFound)
 	}
-	if _, err := m.read(m.id); !errors.Is(err, journal.ErrNotFound) {
+	if !isGone {
 		return m
 	}
 	other := seed // the same order once more, or another one

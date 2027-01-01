@@ -50,7 +50,7 @@ func TestEveryWordOfRandomOrdersIsTrue(t *testing.T) {
 					}
 					all.Add(g.Words(t, st, workflow.RunID("w"+strconv.FormatInt(seed, 10)), seed))
 				}
-				all.Report(t, []string{"reset", "a process died", "a new generation"})
+				all.Report(t, append([]string{"reset", "a process died", "a new generation"}, g.OnSQL...))
 			})
 		}
 	})
