@@ -157,6 +157,7 @@ func signalsOfEveryGenerationComeBack(s storeCase) {
 	p := s.start("p", nil)
 	at := s.call("p", p, "c#0")
 	b := s.start("k", at)
+	s.put("k", b, journal.Record{Key: "w#0", Kind: journal.KindWait, Action: "sig", Status: journal.StatusWaiting})
 	for i := range 3 {
 		s.mustSend("k", "sig", fmt.Sprint(i))
 	}
@@ -178,7 +179,7 @@ func signalsOfEveryGenerationComeBack(s storeCase) {
 	s.mustReset("p", journal.ResetRequest{From: "c#0"})
 	b = s.start("k", s.call("p", s.start("p", nil), "c#0"))
 	s.equal("generation", b.Generation, 1)
-	s.equal("signals", untaken(s), "0true 1true 2false")
+	s.equal("signals, offered when it came after the wait that took it", untaken(s), "0false 1true 2false")
 }
 
 func changedGrandchildStopsTheLine(s storeCase) {
