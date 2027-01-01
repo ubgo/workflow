@@ -268,6 +268,7 @@ type wordLife struct {
 	lostNo       bool                                             // a worker without its lease may have heard a no of the bank to an undo
 	undone       map[agree.TryID]bool                             // the calls that an undo gave back
 	ends         agree.Ends                                       // what the order had saved when it failed
+	careful      map[string]bool                                  // the names that undo asked about last, where it need not be sure
 	below        *runsBelow                                       // the runs of a child that ends done, nil in other groups
 	above        *backAbove                                       // the child that the order gives back later, nil in other groups
 	contradicts  map[string]string                                // where two readers contradict one another, by the kind
@@ -338,6 +339,7 @@ func (g WordGroup) life(t testing.TB, st WordStore, run workflow.RunID, seed int
 		whole:      newWholeStore(st),
 		count:      map[string]int{},
 		undone:     map[agree.TryID]bool{},
+		careful:    map[string]bool{},
 		ends:       agree.Ends{},
 		isAsked:    map[journal.RunID]bool{}, contradicts: map[string]string{},
 	}
@@ -754,6 +756,7 @@ func (m *wordLife) holdAnswers() {
 	if len(m.stragglers()) > 0 { // undo waits for them
 		return
 	}
+	clear(m.careful)
 	names, err := m.names()
 	if err != nil {
 		if s := m.view().Status; s == journal.RunFailed || s.Ended() {
@@ -766,7 +769,8 @@ func (m *wordLife) holdAnswers() {
 			m.lie("undo does not name a "+c.what+" that stands", "charge %d of %s; it names %v", slices.Index(m.charges, c), c.path, names)
 		}
 	}
-	if !m.unclear && len(stand) == 0 && len(names) > 0 {
+	forNothing := slices.ContainsFunc(names, func(name string) bool { return !m.careful[name] })
+	if !m.unclear && len(stand) == 0 && forNothing {
 		m.lie("undo names something, and nothing stands", "%v", names)
 	}
 	m.holdUnread(stand)
@@ -808,6 +812,7 @@ func (m *wordLife) holdQuestions(left *undo.NotCoveredError) {
 		last, why := name[strings.LastIndex(name, "/")+1:], reasons[name]
 		if strings.Contains(why, "may have given it back, or not") && !strings.Contains(why, "nobody knows") && m.isBackUnheard(pathOf(name)) {
 			m.count["undo asks a person, after "+backOverSpawn]++ // as Standings does
+			m.careful[name] = true
 			continue
 		}
 		if gone := strings.Contains(left.Error(), name+" (child run "); !gone && last != journal.FromBody && !agree.IsAttempt(last) {
