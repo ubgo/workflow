@@ -217,16 +217,7 @@ func (h *history) walk(ctx context.Context, st journal.InlineStore, run journal.
 		}
 		return prefix + key
 	}
-	for _, s := range v.Past {
-		if s.Pruned == nil {
-			continue
-		}
-		at := fmt.Sprintf("%sg%d", prefix, s.Generation)
-		if s.Attempt < last[s.Generation] {
-			at += fmt.Sprintf("/a%d", s.Attempt)
-		}
-		h.pruned = append(h.pruned, prunedLine{generation{PathOf(prefix), s.Generation}, run, s.Attempt, at, isRefund, s.Pruned.Stood && !s.Pruned.NothingLeft})
-	}
+	h.notePruned(v, prefix, last, isRefund)
 	byID := map[string]*thing{}
 	callers, order := map[journal.RunID][]caller{}, []journal.RunID{}
 	for i, s := range parts {
@@ -268,6 +259,21 @@ func (h *history) walk(ctx context.Context, st journal.InlineStore, run journal.
 		}
 	}
 	return nil
+}
+
+// notePruned keeps the line of each stretch of the run whose history was deleted. last is the newest
+// attempt of each generation.
+func (h *history) notePruned(v journal.View, prefix string, last map[int]int, isRefund bool) {
+	for _, s := range v.Past {
+		if s.Pruned == nil {
+			continue
+		}
+		at := fmt.Sprintf("%sg%d", prefix, s.Generation)
+		if s.Attempt < last[s.Generation] {
+			at += fmt.Sprintf("/a%d", s.Attempt)
+		}
+		h.pruned = append(h.pruned, prunedLine{generation{PathOf(prefix), s.Generation}, v.Run, s.Attempt, at, isRefund, s.Pruned.Stood && !s.Pruned.NothingLeft})
+	}
 }
 
 // heardEnd reports whether the call heard the end of its child, and when. A Spawn is done once its
