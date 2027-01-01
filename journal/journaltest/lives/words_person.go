@@ -49,6 +49,9 @@ func (m *wordLife) giveBackByHand(left *undo.NotCoveredError) (more []string) {
 		of, isDeleted := m.behindName(name)
 		var known []*charge
 		for _, call := range agree.KnownByName(why) {
+			if tries, err := m.readers().TriesFrom(bg, call); err != nil || len(tries) == 0 {
+				m.Fatalf("undo names the call %q, and the history has none: %v, %s\n%s", call, err, why, m.log)
+			}
 			known = append(known, m.behindCall(call)...)
 		}
 		if len(known) > 0 && m.tidies.Intn(2) == 0 {

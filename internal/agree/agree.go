@@ -530,13 +530,20 @@ func (q Readers) askUndo(ctx context.Context, h *history, s *said, say func(kind
 
 // Reasons are what undo says to a person who reads its refusal, by the name of what it asks about.
 func Reasons(left *undo.NotCoveredError) map[string]string {
-	text, out := left.Error(), map[string]string{}
-	for i, name := range left.Keys {
-		_, why, _ := strings.Cut(text, name+" (")
-		if i+1 < len(left.Keys) {
-			why, _, _ = strings.Cut(why, "; "+left.Keys[i+1]+" (")
+	return reasonsIn(strings.TrimPrefix(left.Error(), undo.ErrNotCovered.Error()+": "), left.Keys)
+}
+
+// reasonsIn reads "name (reason); name (reason)". The names stand there in their order, and each
+// is looked for behind the one before it: the end of one name can be another one.
+func reasonsIn(text string, names []string) map[string]string {
+	out := map[string]string{}
+	for i, name := range names {
+		why := strings.TrimPrefix(text, name+" (")
+		if i+1 < len(names) {
+			why, text, _ = strings.Cut(why, "); "+names[i+1]+" (")
+			text = names[i+1] + " (" + text
 		}
-		out[name] = why
+		out[name] = strings.TrimSuffix(why, ")")
 	}
 	return out
 }
