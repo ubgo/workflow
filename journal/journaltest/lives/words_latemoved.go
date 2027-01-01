@@ -204,7 +204,10 @@ func (v *moved) hears(ctx workflow.Ctx, at place, one string, err error) error {
 	here := slices.Index(v.of[2], unsentItem)
 	if was := v.of[1]; here < len(was) && !slices.Contains(v.of[2][:here], was[here]) {
 		for _, c := range m.charges {
-			v.unsure[c] = v.unsure[c] || c.desk == v.deskOf(was[here])
+			if c.desk == v.deskOf(was[here]) {
+				v.unsure[c] = true
+				m.doubt(c.path, "a refund for a call that was never sent, at the place of this one")
+			}
 		}
 	}
 	m.doubt(at.at(one), "a refund for a call that was never sent")
@@ -292,7 +295,7 @@ func (v *moved) holdClear(all []journal.Standing) {
 	m := v.m
 	of := func(id agree.TryID) *charge {
 		for _, c := range m.charges {
-			if c.back == 0 && !c.replaced && !v.unsure[c] && c.run == id.Run && c.gen == id.Generation &&
+			if c.what == stepMoved && c.back == 0 && !c.replaced && !v.unsure[c] && c.run == id.Run && c.gen == id.Generation &&
 				(strings.HasSuffix(c.path, "/pay") || slices.Contains(c.at, attemptPath(id.Attempt, pathOf(id.Key)))) {
 				return c
 			}

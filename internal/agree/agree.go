@@ -358,6 +358,16 @@ func (h *history) markMixed(byID map[string]*thing) {
 	}
 }
 
+// isAt reports whether one of the tries was made at the path, and isIn there or below it: an older
+// attempt may have made the call at another place than the newest one.
+func (t *thing) isAt(path string) bool {
+	return t.path == path || t.has(func(x try) bool { return PathOf(x.name) == path })
+}
+
+func (t *thing) isIn(path string) bool {
+	return t.path == path || IsBelow(t.path, path) || t.has(func(x try) bool { return IsBelow(PathOf(x.name), path) })
+}
+
 // has reports whether one of the tries is there.
 func (t *thing) has(is func(try) bool) bool { return slices.ContainsFunc(t.tries, is) }
 
@@ -789,9 +799,9 @@ func (h *history) holdError(v journal.View, s *said, say func(t *thing, kind, ho
 	if more != nil {
 		list = list[:more[0]]
 	}
-	isWhole := more == nil      // the list names all that is left
-	unsure := map[string]bool{} // by path, whether it says that nobody knows
-	bodies := map[string]bool{} // the paths of the jobs whose body it names
+	isWhole := more == nil          // the list names all that is left
+	listed := map[string][]string{} // by path, what it says there: the name alone, or that nobody knows. Two calls may have one name
+	bodies := map[string]bool{}     // the paths of the jobs whose body it names
 	deleted := map[generation]bool{}
 	for name := range strings.SplitSeq(deletedWords.ReplaceAllString(list, deletedMark+"$1"), ", ") {
 		bare := strings.TrimSuffix(name, nobodyKnows)
@@ -819,15 +829,15 @@ func (h *history) holdError(v journal.View, s *said, say func(t *thing, kind, ho
 			isWhole = false // of a generation that is gone, or the words of a run below, of its own calls
 			continue
 		}
-		unsure[path] = bare != name
+		listed[path] = append(listed[path], strings.TrimPrefix(name, bare))
 	}
-	for _, path := range slices.Sorted(maps.Keys(unsure)) {
-		h.holdNamed(path, unsure[path], s, func(t *thing, kind string) {
+	for _, path := range slices.Sorted(maps.Keys(listed)) {
+		h.holdNamed(path, listed[path], s, func(t *thing, kind string) {
 			say(t, kind, fmt.Sprintf("%s; all that Standings says: %q", v.Err.Msg[at:], s.words()))
 		})
 	}
 	for _, t := range left {
-		isNamed := slices.ContainsFunc(slices.Collect(maps.Keys(unsure)), func(path string) bool { return t.path == path || IsBelow(t.path, path) })
+		isNamed := slices.ContainsFunc(slices.Collect(maps.Keys(listed)), t.isIn)
 		if isWhole && !isNamed && !(t.isBody && bodies[t.path]) && !deleted[generation{t.path, t.deleted}] {
 			say(t, "the error of the run leaves out what Standings says is left", v.Err.Msg[at:])
 		}
@@ -883,18 +893,20 @@ func isOpen(x journal.Standing) bool { return x.Word != journal.UndoneDone && !x
 // isPlace reports whether anything is known at the path or below it: a call, or the body of a job.
 func (h *history) isPlace(path string, s *said) bool {
 	isIn := func(at string) bool { return at == path || IsBelow(at, path) }
-	return slices.ContainsFunc(h.things, func(t *thing) bool { return isIn(t.path) }) ||
+	return slices.ContainsFunc(h.things, func(t *thing) bool { return t.isIn(path) }) ||
 		slices.ContainsFunc(s.all, func(x journal.Standing) bool { return x.Record.Key == "" && isIn(PathOf(x.Path)) })
 }
 
 // holdNamed holds one name of the list in the error to what Standings says of all at the path.
-func (h *history) holdNamed(path string, unsure bool, s *said, say func(t *thing, kind string)) {
+// words are what stands behind the name, each time that the list has it.
+func (h *history) holdNamed(path string, words []string, s *said, say func(t *thing, kind string)) {
 	var of []*thing
 	for _, t := range h.things {
-		if t.path == path || IsBelow(t.path, path) {
+		if t.isIn(path) {
 			of = append(of, t)
 		}
 	}
+	unsure, sure := slices.Contains(words, nobodyKnows), slices.Contains(words, "")
 	is := func(states ...string) bool {
 		return !slices.ContainsFunc(of, func(t *thing) bool { return !slices.Contains(states, s.standings[t]) })
 	}
@@ -905,7 +917,7 @@ func (h *history) holdNamed(path string, unsure bool, s *said, say func(t *thing
 	case s.hasBody(path): // the body of a plain job below it did something by itself
 	case is(nothing, givenBack):
 		say(of[0], "the error of the run names what Standings says is given back or did nothing")
-	case of[0].path == path && unsure && is(stands), of[0].path == path && !unsure && is(mayStand):
+	case of[0].isAt(path) && unsure && is(stands), of[0].isAt(path) && sure && is(mayStand):
 		say(of[0], "the error of the run and Standings contradict one another")
 	}
 }
