@@ -184,7 +184,8 @@ func TestAChildStartedAgainKeepsItsQueue(t *testing.T) {
 }
 
 // A Run may start a run on Engine.Tx: the row of the app and the run are there together or
-// not at all. When the answer of the commit is lost, the next try finds both.
+// not at all. When the answer of the commit is lost, the next try finds both: with a Key it
+// gets ErrExists, without one the run of the first time and no error.
 func TestARunStartsARunInATransaction(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx := limited(t, time.Minute)
@@ -209,10 +210,21 @@ func TestARunStartsARunInATransaction(t *testing.T) {
 			if _, err := tx.ExecContext(ctx, fmt.Sprintf("INSERT INTO %s (study, run) VALUES (%d, '') ON CONFLICT DO NOTHING", rows, in)); err != nil {
 				return "", err
 			}
-			h, err := kid.Start(ctx, eng.Tx(tx), in)
-			if errors.Is(err, workflow.ErrExists) {
+			var before workflow.RunID // of a try that came as far as the commit
+			if err := tx.QueryRowContext(ctx, fmt.Sprintf("SELECT run FROM %s WHERE study = %d", rows, in)).Scan(&before); err != nil {
+				return "", err
+			}
+			var opts []workflow.StartOption
+			if in%2 == 0 {
+				opts = append(opts, workflow.Key(fmt.Sprintf("sleeper-%d", in)), workflow.KeepKey())
+			}
+			h, err := kid.Start(ctx, eng.Tx(tx), in, opts...)
+			if before != "" {
+				if h.Ref().ID != before || errors.Is(err, workflow.ErrExists) != (len(opts) > 0) {
+					t.Errorf("study %d started again: run %s, %v; the first was %s", in, h.Ref().ID, err, before)
+				}
 				found.Add(1)
-				return h.Ref().ID, nil // the try before came so far
+				return before, nil
 			}
 			if err != nil {
 				return "", err

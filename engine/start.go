@@ -301,7 +301,8 @@ func (e *Engine) StartTx(ctx context.Context, tx *sql.Tx, req workflow.StartRequ
 //
 // It may be used in an action or a Run function too, with a tx that begins and commits
 // inside that call. When the answer of the commit is lost, the call runs again and the start
-// returns ErrExists with the run of the first time, and your own rows are there as well.
+// finds the run of the first time, and your own rows are there as well. A start with a Key
+// says so with ErrExists; one without returns that run and no error, as if it had made it.
 //
 // Every other method works outside tx. Do not keep it after tx ends.
 func (e *Engine) Tx(tx *sql.Tx) workflow.Host { return txHost{Engine: e, tx: tx} }
