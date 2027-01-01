@@ -47,7 +47,8 @@
 //   - When it does not take every hour, as in "30 2 * * *" or "0 */2 * * *", each
 //     of its times fires once on such a day. A time that is left out fires at the
 //     first moment after the gap, and a time that comes twice fires the first time.
-//     So a daily job runs once each day.
+//     So a daily job runs once each day. Times that are left out together fire once
+//     together, and so does a time that falls on the first moment after the gap.
 //   - When it takes every hour, as in "0 * * * *", the schedule follows real
 //     time: nothing fires in the hour that is left out, and the hour that comes
 //     twice fires twice.
