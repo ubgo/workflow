@@ -459,6 +459,7 @@ func (q Readers) Contradict(ctx context.Context) (Report, error) {
 	}
 	h.holdPruned(&s, isAsked, say)
 	h.holdNotes(listed, sayListed)
+	found = append(found, q.holdUndoWords(h, &s, read)...)
 	isHeld := h.holdError(h.views[q.Run], &s, say)
 	var asked []string
 	for who, is := range map[string]bool{AskedUndo: isAsked, AskedReset: listed.isPlanned, AskedError: isHeld, AskedPruned: isAsked && len(h.pruned) > 0} {
@@ -906,7 +907,7 @@ func (h *history) holdError(v journal.View, s *said, say func(t *thing, kind, ho
 	if at < 0 || h.isQuoted(v) {
 		return false
 	}
-	list := v.Err.Msg[at+len(listMark):]
+	list := undoWords.ReplaceAllString(v.Err.Msg[at+len(listMark):], "") // holdUndoWords asks for them
 	more := moreLeft.FindStringIndex(list)
 	if more != nil {
 		list = list[:more[0]]
