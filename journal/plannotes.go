@@ -626,10 +626,11 @@ func (v View) lookIntoReplaced(read ReadRun, identity, at string) (replacedChild
 	return out, nil
 }
 
-// madeAgain says what a new child in the place of this one makes again, "" for
-// nothing. Nothing of it may have been given back: such a reset is refused (childBlockers). told are the keys and requests a newer attempt said it of, true when that one
-// is done; it adds this one. Without a key each try is an effect of its own, so one that is
-// done is said also after a newer one of which nobody knows.
+// madeAgain says what a new child in the place of this one makes again, "" for nothing.
+// Nothing of it may have been given back: such a reset is refused (childBlockers). told are
+// the keys and requests a newer attempt said it of, true when that one is done; it adds this
+// one. Without a key each try is an effect of its own, so one that is done is said also after
+// a newer one of which nobody knows.
 func (s Standing) madeAgain(told map[string]bool) string {
 	what := "what its body did"
 	if !s.Body() {
