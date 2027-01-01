@@ -141,7 +141,7 @@ func (u *unit) sharedSlices() map[types.Object]bool {
 		})
 	}
 	for id, obj := range u.info.Uses {
-		if _, slice := obj.Type().(*types.Slice); slice && !reads[id] {
+		if _, slice := obj.Type().Underlying().(*types.Slice); slice && !reads[id] {
 			out[obj] = true
 		}
 	}

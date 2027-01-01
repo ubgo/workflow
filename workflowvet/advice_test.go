@@ -72,9 +72,14 @@ var G = workflow.Define("g", func(ctx workflow.Ctx, in string) (string, error) {
 		"handed on":     `func set(o []workflow.DefineOption) { o[0] = workflow.Version(2) }; func init() { set(usual) }`,
 		"a second name": `func init() { o := usual; o[0] = workflow.Version(2) }`,
 	} {
-		got := advice(t, "\nvar usual = []workflow.DefineOption{workflow.Version(1)}\n"+change+two)
-		if strings.Count(got, "cannot read") != 1 || !strings.Contains(got, "the option usual") {
-			t.Errorf("%s: %q", name, got)
+		for kind, decl := range map[string]string{
+			"a slice":           "\nvar usual = []workflow.DefineOption{workflow.Version(1)}\n",
+			"a slice by a name": "\ntype named []workflow.DefineOption\nvar usual = named{workflow.Version(1)}\n",
+		} {
+			got := advice(t, decl+change+two)
+			if strings.Count(got, "cannot read") != 1 || !strings.Contains(got, "the option usual") {
+				t.Errorf("%s, %s: %q", name, kind, got)
+			}
 		}
 	}
 }
