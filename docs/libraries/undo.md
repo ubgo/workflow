@@ -247,6 +247,8 @@ The run's own error may name fewer attempts than `undo` does: it leaves out one 
 
 A call in a child has a longer name, such as `pay#0/charge#0`: the parent's call first. A child of a `Spawn` has its item in between, and a run that used `ContinueAsNew` has the generation in front: `g3/month#0/<hash>#0/charge#0`. Take names from the refusal, not from memory. A reset can change them.
 
+**A child of a `Spawn` that fails while it gives back** has no reset left once the parent knows that all children ended: neither the child nor the parent can start again, since something was given back already. So give these calls a `Retry` with a long `Until`. If the child failed all the same, call `undo.Run` on the parent or on that child, when all of them have stopped: it gives back what is left, and only that.
+
 ## Many runs
 
 For the 400 trips of the wrong import, list them with [`Query`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Query), and call `Plan` for each. Read the plans. Then call `Run` for each, and write down which ones returned an error. Because a second round undoes nothing twice, you can repeat the whole list until it is clean. Take the names for `Skip` from each plan: a name that settles nothing in one of the runs is an error for that run.

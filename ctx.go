@@ -441,7 +441,7 @@ func LastCall(ctx Ctx) (CallRef, bool) {
 //   - It stops there and returns the error. A reset from the failed call then makes
 //     that one and those after it. When nobody knows what became of the failed one, a
 //     reset makes it again only if its action is Keyed. Until then nothing more is
-//     given back.
+//     given back. In a child of a [Spawn] no such reset may be left, see below.
 //   - It goes on with the others and joins the errors, so that one provider that is
 //     down does not keep the rest. When a later one is done, no reset can repair the
 //     run, since it would give that one back twice. Cancel the run and call undo.Run
@@ -459,6 +459,14 @@ func LastCall(ctx Ctx) (CallRef, bool) {
 // its input. The run does not know what that call is for: its error still says "not given
 // back", and a reset may go back over it. For undo.Run, name in undo.Skip both that call
 // and the work it gave back: with the call alone, the work is given back a second time.
+//
+// A child of a Spawn that fails in the middle of giving back can be reset alone only until
+// the parent took the end of the group ([Group.Done]). After that no reset finishes its work,
+// neither of the child nor of the parent from the Spawn. So do not let it fail soon: give
+// these calls a [Retry] with a long Until. If it failed all the same, call undo.Run on the
+// parent or on that child alone, when all of them have stopped. It gives back what is left,
+// and passes over what was given back. ExampleRun_childHalfGivenBack of package undo shows
+// it.
 //
 // To give back several items, make each a Call. A Spawn made on it, or on a Ctx derived
 // from it, fails the run with ErrMisuse before anything starts: it is saved as done once

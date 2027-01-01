@@ -414,6 +414,9 @@ func (g Group[Out]) Child(i int) RunRef { return g.refs[i] }
 // else by then can be reset as well, it need not end first; the signals it took since are
 // kept again. After a ContinueAsNew that is no longer possible, since a reset stays inside the
 // current generation: a detached child that failed is then reset alone.
+//
+// That reset is refused when a child that would start again gave something back, or may have.
+// Then undo.Run gives back the rest: see [Compensating].
 func (g Group[Out]) Done() Signal[GroupResult[Out]] {
 	return Signal[GroupResult[Out]]{name: g.at.GroupSignal(), internal: true, decode: func(p *pass, b []byte) (GroupResult[Out], error) {
 		var e journal.GroupEnd
