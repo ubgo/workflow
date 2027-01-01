@@ -2,6 +2,7 @@ package lives
 
 import (
 	"math/rand"
+	"slices"
 
 	"github.com/ubgo/workflow/journal"
 )
@@ -19,7 +20,7 @@ var mixedStories = []string{mixedKeep, mixedKeys, mixedMove, mixedRelease, "a ca
 // everyCall are the kinds of calls that need no order of their own.
 var everyCall = []string{
 	stepKeyed, stepPriced, stepUnkeyed, stepRun, stepChild, stepCancelled, stepPasses, stepLate, stepOvertime, stepChanged, stepReplaced, stepRenamed,
-	stepDrawn, stepReleased, stepParked, stepSpawn,
+	stepDrawn, stepReleased, stepParked, stepSpawn, stepLaid,
 }
 
 // mixed are the events that come to any order, and not only to one that is made for them. They are
@@ -41,7 +42,22 @@ func (m *wordLife) mix(seed int64) {
 	if x.r.Intn(2) == 0 {
 		m.takeKeys(m.top, x.r)
 	}
+	m.layout = &layouts{says: map[string]int{}, backs: x.r.Intn(2) == 0, drawn: map[string][]string{}}
+	if x.r.Intn(3) == 0 {
+		m.fly(x.r)
+	}
 	m.top.oneGivesBack(false)
+}
+
+// fly makes one charge of the order the one that is at work when a release comes.
+func (m *wordLife) fly(r *rand.Rand) {
+	i := slices.IndexFunc(m.top.steps, func(s wordStep) bool { return s.what == stepKeyed || s.what == stepUnkeyed })
+	if m.top.job || i < 0 {
+		return
+	}
+	s := &m.top.steps[i]
+	s.what, s.retry, s.backBy, s.backOnce, s.backDone = stepInFlight, true, "", false, true
+	m.charging = &chargeInFlight{before: pick(r, allFlying...), after: pick(r, allFlying...), next: pick(r, answers, madeUnheard, neverMade, declines)}
 }
 
 // oneGivesBack takes the later refund from a child that waits below a call that is given back itself.

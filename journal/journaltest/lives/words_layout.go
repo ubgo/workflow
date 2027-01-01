@@ -63,9 +63,12 @@ func (m *wordLife) pricesOf(at place, path string) []string {
 	if at.gen == 1 && path == m.layout.path {
 		return m.layout.of[min(at.attempt, 2)]
 	}
-	id := fmt.Sprintf("%s %s %d", at.run, path, at.gen)
+	id, drawn := fmt.Sprintf("%s %s %d", at.run, path, at.gen), layoutsAfter
+	if m.mixed != nil { // there a release may change them in each attempt that makes the first of them
+		id, drawn = fmt.Sprintf("%s %d", id, m.madeIn(at, path[strings.LastIndex(path, "/")+1:])), layoutsBefore
+	}
 	if _, ok := m.layout.drawn[id]; !ok {
-		m.layout.drawn[id] = pick(m.r, layoutsAfter...)
+		m.layout.drawn[id] = pick(m.r, drawn...)
 	}
 	return m.layout.drawn[id]
 }
