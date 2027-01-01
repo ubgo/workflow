@@ -169,6 +169,7 @@ func (v *moved) pay(ctx workflow.Ctx, at place, one, item string, isUnsent bool)
 	if !isUnsent { // a child that is done is not asked again, and is known by its newest call all the same
 		for _, o := range m.charges {
 			if o.desk == c.desk && o.gen == at.gen && !o.replaced {
+				v.takeDoubt(o, c.path)
 				o.path = c.path
 			}
 		}
@@ -183,6 +184,22 @@ func (v *moved) pay(ctx workflow.Ctx, at place, one, item string, isUnsent bool)
 		c.try, c.gen = view.Attempt, view.Generation
 		return workflow.Do(ctx, "pay", act, item)
 	}), item, opts...)
+}
+
+// takeDoubt takes what nobody knows of a payment by a child to its next place: the child has the
+// attempt without an answer still, and is called by that place from now on.
+func (v *moved) takeDoubt(c *charge, to string) {
+	m := v.m
+	if c.path == to {
+		return
+	}
+	if why := m.ever[c.path]; why != "" {
+		m.ever[to] = why
+	}
+	if d, ok := m.doubts[c.path]; ok && d.key != "" && d.key == c.key { // the answer to the same request settles it there
+		m.doubts[to] = d
+		delete(m.doubts, c.path)
+	}
 }
 
 // hears holds what the caller hears of the call that was not sent, and gives back what an
