@@ -254,3 +254,54 @@ func TestARefusalOfACancelledRun(t *testing.T) {
 		t.Errorf("%v: cancelled %v, permanent %v", err, errors.Is(err, workflow.ErrCancelled), workflow.IsPermanent(err))
 	}
 }
+
+// A child left five payments that it could not give back. The caller is reset, and the child
+// runs again and sends each under its old key: they are still five, and the error counts
+// them once.
+func TestWhatAChildLeftIsCountedOnce(t *testing.T) {
+	pay := keyedAct("card", func(_ context.Context, in int) (int, error) { return in, nil })
+	back := keyedAct("bank", func(context.Context, int) (int, error) { return 0, workflow.Permanent(errors.New("too late")) })
+	attempt, began := 1, 0
+	five := workflow.Define("five", func(ctx workflow.Ctx, _ int) (int, error) {
+		began++
+		for i := range 5 {
+			if _, err := workflow.Do(ctx, "card", pay, i); err != nil {
+				return 0, err
+			}
+			paid, _ := workflow.LastCall(ctx)
+			if _, err := workflow.Do(workflow.Compensating(ctx, paid), "refund", back, i); err == nil {
+				t.Errorf("setting: the refund of card %d was not refused", i)
+			}
+		}
+		return 0, nil
+	})
+	order := workflow.Define("order", func(ctx workflow.Ctx, _ int) (int, error) {
+		if _, err := workflow.Call(ctx, "below", five, 0); err != nil {
+			return 0, err
+		}
+		if attempt == 1 {
+			return 0, errors.New("no courier today")
+		}
+		below, _ := workflow.LastCall(ctx)
+		if _, err := act(workflow.Compensating(ctx, below), "refund", nil); err != nil {
+			return 0, err
+		}
+		return refuse(ctx)
+	})
+	st := journal.NewMemoryJournal()
+	run := func(opts ...workflow.InlineOption) error {
+		_, err := workflow.RunInline(bg, order, 0, append(opts, workflow.Store(st), workflow.RunIDOf("r"))...)
+		return err
+	}
+	if err := run(); err == nil {
+		t.Fatal("setting: the first attempt has to fail")
+	}
+	attempt = 2
+	err := run(workflow.ResetFrom("below#0"))
+	if began != 2 {
+		t.Fatalf("setting: the child began %d times, want 2: %v", began, err)
+	}
+	if want := "not given back: below#0/card#0, below#0/card#1, below#0/card#2 and 2 more"; err == nil || !strings.HasSuffix(err.Error(), want) {
+		t.Errorf("the run ended with %v, want %q at the end", err, want)
+	}
+}

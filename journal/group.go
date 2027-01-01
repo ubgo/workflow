@@ -38,7 +38,7 @@ type ChildEnd struct {
 	// compensation of the call does not speak for: a done child tells its result, and not
 	// that it could not give something back. Empty: there is none.
 	Untold []string `json:"Untold,omitempty"`
-	// UntoldMore is how many such things there are beside those that Untold names.
+	// UntoldMore is how many such things there are, at least, beside those that Untold names.
 	UntoldMore int `json:"UntoldMore,omitempty"`
 	// What Out is opened with: the child's own key, labels and codec.
 	RunKey string            `json:"RunKey,omitempty"`

@@ -170,7 +170,8 @@ func (st *RunState) sayWhatIsLeft() {
 
 // namesOf name the first few things, and count the others, those too that a child left and
 // did not name. Two attempts may have left the same by name, as a Spawn that was made again
-// does: that is said once.
+// does: that is said once, and what the second one did not name is not counted. So there are
+// at least so many more.
 func namesOf(left []remains, generations int) (names []string, more int) {
 	said, things := map[string]bool{}, 0
 	for _, x := range left {
