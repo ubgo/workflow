@@ -124,7 +124,7 @@ func (v *moved) payItems(ctx workflow.Ctx, at place, s wordStep) (string, error)
 // pay makes one payment, at the place that is called one.
 func (v *moved) pay(ctx workflow.Ctx, at place, one, item string, isUnsent bool) (string, error) {
 	m := v.m
-	c := charge{path: at.at(one), run: at.run, what: stepMoved, desk: fmt.Sprintf("%s, item %s", v.id, item), gen: at.gen, try: at.attempt}
+	c := charge{path: at.at(one), run: at.run, what: stepMoved, desk: v.deskOf(item), gen: at.gen, try: at.attempt}
 	isChild := v.way == lateChild || v.way == refusedChild
 	act := bankAct{name: stepMoved, provider: provider{true, func(ctx context.Context, _ string) (string, error) {
 		c.key = callKey(ctx)
@@ -199,6 +199,14 @@ func (v *moved) hears(ctx workflow.Ctx, at place, one string, err error) error {
 			m.doubt(c.path, "a refund for a call that was never sent")
 		}
 	}
+	// The flow heard of the payment that was at this place before too, unless this attempt had
+	// come to it already, so the refund may be of that one.
+	here := slices.Index(v.of[2], unsentItem)
+	if was := v.of[1]; here < len(was) && !slices.Contains(v.of[2][:here], was[here]) {
+		for _, c := range m.charges {
+			v.unsure[c] = v.unsure[c] || c.desk == v.deskOf(was[here])
+		}
+	}
 	m.doubt(at.at(one), "a refund for a call that was never sent")
 	m.count["it is given back, for what an earlier attempt did"]++
 	refund := provider{true, func(ctx context.Context, _ string) (string, error) {
@@ -217,7 +225,9 @@ func (v *moved) hears(ctx workflow.Ctx, at place, one string, err error) error {
 	return nil
 }
 
-func (v *moved) desk() string { return fmt.Sprintf("%s, item %s", v.id, unsentItem) }
+// deskOf is where an item is paid, and desk is that of the one that was not sent.
+func (v *moved) deskOf(item string) string { return fmt.Sprintf("%s, item %s", v.id, item) }
+func (v *moved) desk() string              { return v.deskOf(unsentItem) }
 
 // standing are the payments of the item that was not sent.
 func (v *moved) standing() []*charge {

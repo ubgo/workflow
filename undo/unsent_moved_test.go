@@ -100,14 +100,17 @@ func (u unsent) play(t *testing.T, charge act, refund *act, attempts ...[]string
 
 // The flow hears that an earlier attempt paid A, gives that back and links the refund to the call
 // that was never sent. Undo may ask a person about A, and never gives A back once more by
-// itself, nor asks about an item that is clear: wherever attempt 2 came to A.
+// itself, nor asks about an item that is clear: wherever attempt 2 came to A. An item that was at the
+// place of the unsent call before, and that attempt 2 had not come to yet, is not clear: the flow
+// heard of it too.
 func TestARefundForACallThatWasNeverSentIsOfWhatItAskedFor(t *testing.T) {
 	for how, u := range unsentCalls {
+		const heardOfBoth = "before an item that came before"
 		for name, attempts := range map[string][][]string{
-			"at the same place":               {{"A"}, {"A"}},
-			"after an item that is new":       {{"A"}, {"C", "A"}},
-			"after an item that came after":   {{"A", "B"}, {"B", "A"}},
-			"before an item that came before": {{"B", "A"}, {"A", "B"}},
+			"at the same place":             {{"A"}, {"A"}},
+			"after an item that is new":     {{"A"}, {"C", "A"}},
+			"after an item that came after": {{"A", "B"}, {"B", "A"}},
+			heardOfBoth:                     {{"B", "A"}, {"A", "B"}},
 		} {
 			t.Run(how+"/"+name, func(t *testing.T) {
 				b, back := &book{}, []string{}
@@ -120,7 +123,7 @@ func TestARefundForACallThatWasNeverSentIsOfWhatItAskedFor(t *testing.T) {
 				_, err := undo.Run(ctx, store, "o", acts)
 				var asks *undo.NotCoveredError
 				if errors.As(err, &asks) { // a person looks at what it names, and leaves that out
-					if len(asks.Keys) != 1 {
+					if len(asks.Keys) != 1 && name != heardOfBoth {
 						t.Errorf("undo asks about %q, want A alone: %v", asks.Keys, err)
 					}
 					_, err = undo.Run(ctx, store, "o", acts, undo.Skip(asks.Keys...))
@@ -135,7 +138,7 @@ func TestARefundForACallThatWasNeverSentIsOfWhatItAskedFor(t *testing.T) {
 					t.Errorf("the flow gave A back, and undo did it once more: %v; it had asked: %v", b.list(), asks)
 				}
 				for _, item := range slices.Concat(attempts...) {
-					if item != "A" && !gaveBack(item) {
+					if item != "A" && !gaveBack(item) && (asks == nil || name != heardOfBoth) {
 						t.Errorf("%s was paid and stands, and undo did not give it back: %v; it had asked: %v", item, b.list(), asks)
 					}
 				}
