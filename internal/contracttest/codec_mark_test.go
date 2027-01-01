@@ -74,7 +74,7 @@ func TestAPermanentErrorOfTheCodecIsNoWordOnTheRun(t *testing.T) {
 					return 0, err
 				}
 				return 1, x.next(ctx)
-			})
+			}, workflow.Accepts(price))
 			c := &refusing{Codec: &xorCodec{key: 3, hash: "k"}}
 			st := journal.WithCodec(journal.NewMemoryJournal(), c)
 			if x.first {
