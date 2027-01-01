@@ -82,13 +82,14 @@
 // example KeyService of this package is one. Three things go wrong easily:
 //
 //   - While the service is away, return an error that has a method Temporary() bool and says
-//     true: the run is then tried again later. Any other error is final and stops the run
-//     ([journal.Codec]).
+//     true: the run is then tried again later. Any other error, but for a deadline or a
+//     [journal.MissingKeyError], is final and stops the run ([journal.Codec]).
 //   - Hand on KeyHashID, KeyHash and Holds too ([journal.KeyHasher], [journal.KeyHolder]).
 //     Without the first two the inputs are hashed with no key, and without Holds no worker
-//     takes a run under an older key.
+//     takes a run under an older hash key, or one that was given back for a key.
 //   - Holds answers from memory. So fetch the keys every few minutes, also when nobody asks
-//     for one: a run under a key that is new here waits until then.
+//     for one: a run under a hash key that is new here, or one that was given back for a key,
+//     waits until then.
 //
 // # What goes wrong
 //
