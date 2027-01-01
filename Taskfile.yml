@@ -33,14 +33,18 @@ tasks:
     vars: # the packages that take minutes come first, so that they are spread over the parts
       LONG: undo workflowvet internal/contracttest memory journal/journaltest/lives workflowtest journal/journaltest/sqlitetest engine/backendtest recorder/sqlrecorder/sqltest
       PART: '{{.PART | default "1/1"}}'
-    cmds: # WF_STORE=apart leaves out the store's own suite: test:store runs it
+    cmds: # WF_STORE=apart leaves out the store's own suite and undo: test:store and test:undo run them
       - |
-        all=$(go list {{.MODS}} | grep -v "/sqlstore/${WF_STORE:+enginetest}\$")
+        all=$(go list {{.MODS}})
         first=$(for p in {{.LONG}}; do echo "github.com/ubgo/workflow/$p"; done)
         for p in $first; do echo "$all" | grep -qx "$p" || { echo "no package $p: a moved one needs its new name in LONG"; exit 1; }; done
-        part=$({ echo "$first"; echo "$all" | grep -vxF "$first"; } | awk -v i={{splitList "/" .PART | first}} -v n={{splitList "/" .PART | last}} 'NR % n == i % n')
+        part=$({ echo "$first"; echo "$all" | grep -vxF "$first"; } | grep -vxE "${WF_STORE:+github.com/ubgo/workflow/(sqlstore/enginetest|undo)|}none" | awk -v i={{splitList "/" .PART | first}} -v n={{splitList "/" .PART | last}} 'NR % n == i % n')
         [ -n "$part" ] || exit 1; echo "part {{.PART}}: $(echo "$part" | wc -l) of $(echo "$all" | wc -l) packages"
         WF_LIVES=apart {{.LOCK}} go test -race -p 2 -timeout 50m $part
+
+  test:undo:
+    desc: Run the tests of package undo with the race detector - PART=1/3 is the first of three parts, each has its share of the big table of who gives money back, and the first has every other test too
+    cmds: ['WF_PART={{.PART | default "1/1"}} {{.LOCK}} go test -race -timeout 50m -run "{{if ne (.PART | default "1/1" | splitList "/" | first) "1"}}^TestMoneyIsGivenBackOnce${{end}}" ./undo']
 
   test:store:
     desc: Run a part of the SQL store's suite with the race detector, on SQLite and (WFTEST_PG_DSN) Postgres - PART=1/4 is the first of four parts

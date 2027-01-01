@@ -62,18 +62,19 @@ env:
   WFTEST_NEED_PG: 1 # a test that finds no Postgres fails here, and does not skip
 
 jobs:
-  # A full run has 20 jobs, as many as run at one time in this account: a new one waits for
-  # another to end, so small suites share a job and long ones are cut into parts.
+  # This account has places for 20 jobs at one time, and a full run has more: the last ones
+  # wait for others to end. So small suites share a job and long ones are cut into parts.
   #
-  # `task check` in four jobs: its tests in three parts, and all else. The machine-wide test
-  # lock exists only on a developer machine; without it the tasks run their commands directly.
+  # `task check` in seven jobs: its tests in three parts, those of undo in three more, and all
+  # else. The machine-wide test lock exists only on a developer machine; without it the tasks
+  # run their commands directly.
   tests:
     if: ${{ !inputs.rehearsal && !inputs.hours && inputs.packages == '' }}
     name: ${{ matrix.run }}
     strategy:
       fail-fast: false
       matrix:
-        run: ['test PART=1/3', 'test PART=2/3', 'test PART=3/3']
+        run: ['test PART=1/3', 'test PART=2/3', 'test PART=3/3', 'test:undo PART=1/3', 'test:undo PART=2/3', 'test:undo PART=3/3']
     timeout-minutes: 60
     runs-on: ubuntu-latest
     services:

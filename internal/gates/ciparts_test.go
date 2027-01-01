@@ -50,7 +50,7 @@ func TestTheFullRunHasEveryTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, task := range []string{
-		"check:rest", "test PART=1/", "test:store PART=1/", "test:lives", "test:words PART=1/", "test:money PART=1/", "test:plans PART=1/", "test:measure", "test:onsql", "sqlite:drivers",
+		"check:rest", "test PART=1/", "test:undo PART=1/", "test:store PART=1/", "test:lives", "test:words PART=1/", "test:money PART=1/", "test:plans PART=1/", "test:measure", "test:onsql", "sqlite:drivers",
 	} {
 		if !regexp.MustCompile(`(task |')` + regexp.QuoteMeta(task) + `(\d|'|\n)`).Match(b) {
 			t.Errorf("no job runs task %s", task)
