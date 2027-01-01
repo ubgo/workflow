@@ -337,7 +337,10 @@ func (fl Flow[In, Out]) CheckSignal(name string, payload []byte) error {
 // the calls and the waits, and not the signals.
 //
 // It returns an error only for misuse: a call in a Go branch, another flow, an
-// input that does not encode.
+// input that does not encode, or one that the running flow could not read, such as one
+// without a value that is `workflow:"required"`. The run fails then, still in this
+// generation, and can be reset. This holds also when a newer body would take it over with
+// ContinueFrom: without that one the run stays with the version it has.
 func (fl Flow[In, Out]) ContinueAsNew(ctx Ctx, in In) error {
 	sc, err := scopeOf(ctx)
 	if err != nil {
@@ -369,7 +372,11 @@ func (fl Flow[In, Out]) ContinueAsNew(ctx Ctx, in In) error {
 		return p.halt(err)
 	}
 	// Refused here the run can still be reset: the next generation could only fail, with
-	// this input for ever. The code that runs has the limits, also when fl is a Ref.
+	// this input for ever. The code that runs is asked, also when fl is a Ref: whether a
+	// newer one takes over (ContinueFrom) is known only once the generation is saved.
+	if err := p.checkInput(canon); err != nil {
+		return p.halt(fmt.Errorf("%w: ContinueAsNew: the next generation could not read its input: %w", ErrMisuse, err))
+	}
 	if _, err := p.limitKeys(canon); hostkit.IsLimitKeyError(err) {
 		return p.halt(err)
 	}
@@ -398,7 +405,7 @@ func (fl Flow[In, Out]) ContinueAsNew(ctx Ctx, in In) error {
 func (fl Flow[In, Out]) Pass(ctx context.Context, req journal.PassRequest) journal.PassResult {
 	s := fl.settings()
 	p := newPass(ctx, req, s)
-	p.writer, p.limitKeys = writerOf[Out](s.name, s.version), fl.LimitKeys
+	p.writer, p.limitKeys, p.checkInput = writerOf[Out](s.name, s.version), fl.LimitKeys, fl.CheckInput
 	switch {
 	case s.bad != nil:
 		return p.ending.refused(s.bad)
