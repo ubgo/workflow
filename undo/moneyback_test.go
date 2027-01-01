@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/internal/agree"
 	"github.com/ubgo/workflow/internal/overtime"
 	"github.com/ubgo/workflow/internal/shares"
 	"github.com/ubgo/workflow/journal"
@@ -30,6 +31,7 @@ import (
 type story struct {
 	want  []int      // the picks to make, by their order; past the end the first option
 	any   *rand.Rand // picks in the place of want
+	row   *row       // names each pick by its word, in the place of both
 	made  []int
 	sizes []int
 	log   []string
@@ -81,7 +83,9 @@ type payment struct {
 
 func (st *story) pick(what string, options ...string) string {
 	i, n := len(st.made), 0
-	if st.any != nil {
+	if st.row != nil {
+		n = st.row.next(what, options)
+	} else if st.any != nil {
 		n = st.any.Intn(len(options))
 	} else if i < len(st.want) {
 		n = st.want[i]
@@ -105,7 +109,10 @@ func (st *story) attemptOf(ctx workflow.Ctx) int {
 func (st *story) starts(attempt int) *child {
 	kid := st.kids[st.kid()]
 	if kid.tries != attempt {
-		kid.tries, kid.picked, kid.first, st.asked = attempt, map[string]string{}, nil, nil
+		kid.tries, kid.picked, kid.first = attempt, map[string]string{}, nil
+		if st.row == nil || st.row.from == "" { // else the charge is not asked for again
+			st.asked = nil
+		}
 	}
 	st.told = nil
 	return kid
@@ -194,7 +201,7 @@ func (st *story) giveBack(who string, of func() []*payment) backAct {
 		key, _ := workflow.CallKey(ctx)
 		_, again := st.refunds[key]
 		options := []string{"made", "no"}
-		if again {
+		if again && st.row == nil { // in a row the bank may say no to what it did
 			options = []string{"made"}
 		}
 		if !st.small {
@@ -283,8 +290,9 @@ func (c storyCodec) Marshal(ctx context.Context, info journal.CodecInfo, v any) 
 
 // compensate gives back, for the call just made, what the list names.
 func (st *story) compensate(ctx workflow.Ctx, who, id string, of func() []*payment) error {
-	call, _ := workflow.LastCall(ctx)
-	ctx = workflow.Compensating(ctx, call)
+	if call, _ := workflow.LastCall(ctx); st.row == nil || !slices.Contains(st.row.forgets, st.attempt) {
+		ctx = workflow.Compensating(ctx, call)
+	}
 	switch st.by {
 	case "child":
 		_, err := workflow.Call(ctx, id, st.giveBackFlow(who, of), "")
@@ -522,12 +530,20 @@ func (st *story) play() string {
 	if first == "" {
 		first = "parcel#0"
 	}
+	if st.row != nil && st.row.from != "" {
+		first = st.row.from
+	}
 	for range st.resets {
 		how, before := st.pick("operator", "leaves it", "resets", "resets with a new key"), st.attempt
 		if how == "leaves it" {
 			break
 		}
 		st.unclear = true
+		if st.row != nil && st.row.undoes {
+			if w := st.undoFirst(ctx, store); w != "" {
+				return w
+			}
+		}
 		opts := []workflow.InlineOption{workflow.ResetFrom(first)}
 		if how != "resets" {
 			opts = append(opts, workflow.NextKey(first))
@@ -545,6 +561,9 @@ func (st *story) play() string {
 			break
 		}
 	}
+	if st.row != nil {
+		return st.holdRow(ctx, store)
+	}
 	return st.settle(ctx, store)
 }
 
@@ -555,20 +574,17 @@ func (st *story) settle(ctx context.Context, store journal.InlineStore) string {
 	if st.lie != "" {
 		return st.lie
 	}
-	var acts []undo.Action
-	for _, desk := range []string{"", newDesk} {
-		charges, ok := undo.Undoable[string, string](chargeAct{st, desk})
-		if !ok {
-			return "the charge has no undo"
-		}
-		acts = append(acts, charges)
-	}
+	acts := st.acts()
 	byHand := func(names []string) {
 		for _, p := range st.payments {
 			if p.back == 0 && slices.ContainsFunc(st.names(p), func(n string) bool { return slices.Contains(names, n) }) {
 				p.back++
 			}
 		}
+	}
+	readers := agree.Readers{Store: store, Run: "o", Actions: acts}
+	if w := st.contradicts(ctx, readers); w != "" {
+		return w
 	}
 	if w := st.skipped(ctx, store, acts); w != "" {
 		return w
@@ -606,7 +622,36 @@ func (st *story) settle(ctx context.Context, store journal.InlineStore) string {
 	if left != nil {
 		skip = append(skip, undo.Skip(left.Keys...))
 	}
+	if w := st.contradicts(ctx, readers); w != "" {
+		return "after the undo, " + w
+	}
 	return st.afterPrune(ctx, store, acts, res.Undone, skip)
+}
+
+func (st *story) acts() (acts []undo.Action) {
+	for _, desk := range []string{"", newDesk} {
+		charges, ok := undo.Undoable[string, string](chargeAct{st, desk})
+		if !ok {
+			panic("the charge has no undo")
+		}
+		acts = append(acts, charges)
+	}
+	return acts
+}
+
+// contradicts asks all who read the history about each payment and each refund.
+func (st *story) contradicts(ctx context.Context, readers agree.Readers) string {
+	found, err := readers.Contradict(ctx)
+	if err != nil {
+		return "the history cannot be read: " + err.Error()
+	}
+	if len(found) == 0 {
+		return ""
+	}
+	for _, c := range found {
+		st.log = append(st.log, c.Kind+": "+c.How)
+	}
+	return found[0].Kind
 }
 
 // sameWord holds what the order said when it failed to what the plan of its undo says: both
