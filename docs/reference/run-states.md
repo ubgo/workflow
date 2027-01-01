@@ -79,12 +79,12 @@ So look at the failed runs from time to time, and cancel those nobody wants. In 
 | `At` | until the first pass | the run is due at once |
 | `WithSignal` | as any signal | kept until a wait takes it. A reset hands out again what the waits after its place had taken, unless you say `DropSignals` |
 | `Version` | yes, as the pin | `Move` changes it. A new generation takes a newer one only with [`ContinueFrom`](../concepts/versions.md). A reset keeps it |
-| `Retry`, `JobRetry`, `Timeout`, `Accepts` in `Define` | no | those of the code that runs it. The time of a `Timeout` starts again at a reset, and not at a new generation |
+| `Retry`, `JobRetry`, `Timeout`, `Accepts` in `Define` | no | those of the code that runs it. The time of a `Timeout` starts again at a reset and at a resume, and not at a new generation |
 | [`LimitBy`](https://pkg.go.dev/github.com/ubgo/workflow#Flow.LimitBy) | no | the key from the input of this generation, by the code that runs it |
 
-What is not kept with the run comes from the code at each pass. So a deploy that changes a retry policy under the same version changes it for the waiting runs too.
+What is not kept with the run comes from the code at each pass. So a deploy that changes a retry policy under the same version changes it for the waiting runs too, from their next pass. A time that is saved already does not move: the next try of a call, and the end of a `Timeout` of a run that waits. So a shorter `Timeout` reaches such a run only when something else wakes it.
 
-A child that starts again, since its parent was reset, is the same run: it stays in its queue, whatever the parent's code says now. A child with another input is a new run.
+A child that starts again, since its parent was reset, is the same run: it stays in its queue, whatever the parent's code says now. Its version is another matter: it starts again on the one that the call names now, which is that of the flow value, or the current one with a `Ref`. A child with another input is a new run.
 
 ## One more word: continued
 

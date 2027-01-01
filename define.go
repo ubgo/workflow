@@ -52,8 +52,9 @@ type SignalInfo struct {
 // [Timeout], [Accepts], [Flow.LimitBy]) is read from the body that runs the run, at each pass.
 // So a changed value counts for the runs that are under way too, from their next pass: once
 // a deploy has it under their version, and after Engine.Move or a generation that
-// [ContinueFrom] brought to a newer version, as that version has it. A time that a call
-// waits for already, such as its next try, is saved and does not move.
+// [ContinueFrom] brought to a newer version, as that version has it. A time that the run
+// waits for already is saved and does not move: the next try of a call, and the end of a
+// Timeout. A shorter Timeout reaches such a run only when something else wakes it.
 type DefineOption interface{ defineOpt(*flowSettings) }
 
 type defineFunc func(*flowSettings)
