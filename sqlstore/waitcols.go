@@ -50,8 +50,9 @@ package sqlstore
 //	            slot given back is taken off by the save, when it offers the free ones
 //	            (takeCount), or at once when its own write needs the room.
 //	max_runs, no_limit, by_code
-//	            the cap. An admission writes the one its code declares while by_code is
-//	            1. SetLimit and a MaxOf answer write theirs, with by_code 0.
+//	            the cap. An admission, and a start with SkipWhenFull, write the one their
+//	            code declares while by_code is 1. SetLimit writes its own with by_code 0,
+//	            and an admission a MaxOf answer with 2.
 //	rewake      1 when an offer passed over a waiter that another write held (offer).
 //	            Cleared by the claim that offers again (finishWakes).
 //	the row     made by the first admission, start or SetLimit that names the key.

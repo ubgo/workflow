@@ -3,6 +3,7 @@ package backendtest_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -62,7 +63,7 @@ var limitOfferFaults = []fault{
 			},
 		}
 	}},
-	{"a start saves no maximum", []string{"limits/a-start-saves-the-maximum-it-was-judged-by"}, func(b *memory.Backend) on {
+	{"a start saves no maximum", []string{"limits/a-start-is-judged-by-its-own-maximum"}, func(b *memory.Backend) on {
 		admitted := false
 		return on{
 			admit: func(ctx context.Context, a backend.Admission) (bool, []journal.Change, error) {
@@ -75,6 +76,40 @@ var limitOfferFaults = []fault{
 					l = backend.Limit{}
 				}
 				return n, l, err
+			},
+		}
+	}},
+	{"a start goes by the first maximum of its key", []string{"limits/a-start-is-judged-by-its-own-maximum", "limits/a-start-that-raises-the-maximum-frees-the-others"}, func(b *memory.Backend) on {
+		first := map[string]int{}
+		return on{create: func(ctx context.Context, runs []backend.NewRun) ([]backend.Created, error) {
+			for i := range runs {
+				runs[i].Limits = slices.Clone(runs[i].Limits)
+				for j, k := range runs[i].Limits {
+					if _, ok := first[k.Key]; !ok {
+						first[k.Key] = k.Max
+					}
+					runs[i].Limits[j].Max = first[k.Key]
+				}
+			}
+			return b.Create(ctx, runs...)
+		}}
+	}},
+	{"an answer of 0 refuses each later start", []string{"limits/a-start-after-a-maxof-answer"}, func(b *memory.Backend) on {
+		var last map[string]backend.Limit
+		return on{
+			admit: func(ctx context.Context, a backend.Admission) (bool, []journal.Change, error) {
+				last = a.Max
+				return b.Admit(ctx, a)
+			},
+			create: func(ctx context.Context, runs []backend.NewRun) ([]backend.Created, error) {
+				for _, nr := range runs {
+					for _, k := range nr.Limits {
+						if k.SkipWhenFull && last[k.Key] == backend.MaxRuns(0) {
+							return nil, workflow.ErrSkipped
+						}
+					}
+				}
+				return b.Create(ctx, runs...)
 			},
 		}
 	}},

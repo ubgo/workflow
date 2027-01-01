@@ -154,9 +154,9 @@ func (x *sqlTx) lockLimits(keys []journal.LimitKey, most map[string]backend.Limi
 		}
 		for _, i := range at[h] {
 			k := keys[i]
-			c := limitCap{max: backend.MaxRuns(k.Max), byCode: true}
+			c := codeCap(k)
 			if l, ok := most[k.Key]; ok && l.Valid() {
-				c = limitCap{max: l}
+				c = limitCap{max: l, from: capByMaxOf}
 			}
 			var err error
 			if rows[i], err = x.lockLimit(k.Key, c); err != nil {
@@ -410,7 +410,7 @@ func (x *sqlTx) lockSkipped(runs []backend.NewRun) error {
 	want := skipKeys(runs, there)
 	for _, h := range slices.Sorted(maps.Keys(want)) {
 		k := want[h]
-		if x.skipRows[h], err = x.lockLimitKeepingCap(k.Key, limitCap{max: backend.MaxRuns(k.Max), byCode: true}); err != nil {
+		if x.skipRows[h], err = x.lockLimitKeepingCap(k.Key, codeCap(k)); err != nil {
 			return err
 		}
 	}
@@ -463,20 +463,28 @@ func (x *sqlTx) runsByKey(runs []backend.NewRun) (map[string]journal.RunID, erro
 }
 
 // skipWhenFull refuses a new run with ErrSkipped when a SkipWhenFull key it names is
-// full: its queued, running and holding runs fill the stored cap, or the key's
-// LimitBy maximum when none is stored. The key's row is locked first, so starts
-// racing for one free slot make one run. It runs in the write that makes the run.
+// full: its queued, running and holding runs fill the cap that SetLimit or a MaxOf
+// stored, else the start's own LimitBy maximum, which is written as an admission does:
+// a start that is refused takes it back with the rest of its write. An answer of MaxOf
+// refuses no start of a key without such runs: only an admission asks again. The key's
+// row is locked first, so starts racing for one free slot make one run. It runs in the
+// write that makes the run.
 func (x *sqlTx) skipWhenFull(keys []journal.LimitKey) error {
 	for _, k := range keys {
 		if !k.SkipWhenFull {
 			continue
 		}
 		r, locked := x.skipRows[hashKey(k.Key)]
-		if !locked {
-			var err error
-			if r, err = x.lockLimitKeepingCap(k.Key, limitCap{max: backend.MaxRuns(k.Max), byCode: true}); err != nil {
-				return err
+		var err error
+		if locked {
+			if r, err = x.recap(r, codeCap(k)); err == nil {
+				x.skipRows[r.hash] = r
 			}
+		} else {
+			r, err = x.lockLimit(k.Key, codeCap(k))
+		}
+		if err != nil {
+			return err
 		}
 		c, capped := r.max.N()
 		if !capped {
@@ -485,6 +493,9 @@ func (x *sqlTx) skipWhenFull(keys []journal.LimitKey) error {
 		var n int
 		if err := x.queryRow(holdingSQL, r.hash).Scan(&n); err != nil {
 			return err
+		}
+		if n == 0 && r.from == capByMaxOf {
+			continue
 		}
 		if n >= c {
 			return fmt.Errorf("%w: %s holds %d of %d", workflow.ErrSkipped, k.Key, n, c)

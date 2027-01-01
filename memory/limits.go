@@ -14,12 +14,19 @@ import (
 
 // limitRow is one limit key's cap.
 type limitRow struct {
-	max backend.Limit
-	set bool // a cap was stored: by SetLimit, a MaxOf answer, or an admission
-	// byCode: the cap is an admission's LimitBy maximum, not one a person or
-	// a MaxOf chose, so the next admission's maximum replaces it.
-	byCode bool
+	max  backend.Limit
+	set  bool // a cap was stored: by SetLimit, a MaxOf answer, or an admission
+	from capFrom
 }
+
+// capFrom is who chose a cap.
+type capFrom int
+
+const (
+	capByPerson capFrom = iota // SetLimit: it stays until the next SetLimit or MaxOf answer
+	capByCode                  // LimitBy: the next admission or start with SkipWhenFull replaces it
+	capByMaxOf                 // it stays like one of SetLimit, but each admission asks again
+)
 
 // SetLimit implements backend.Limiter: it stores a key's cap, which counts
 // from the next admission and stays until another call or a MaxOf answer. A
@@ -30,7 +37,7 @@ func (b *Backend) SetLimit(_ context.Context, key string, l backend.Limit) error
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.limits[key] = &limitRow{max: l, set: true}
+	b.limits[key] = &limitRow{max: l, set: true, from: capByPerson}
 	return nil
 }
 
@@ -40,13 +47,13 @@ func (b *Backend) SetLimit(_ context.Context, key string, l backend.Limit) error
 // changes LimitBy(1, ...) to LimitBy(5, ...) means it.
 func (b *Backend) capFor(k journal.LimitKey, answers map[string]backend.Limit) {
 	if l, ok := answers[k.Key]; ok && l.Valid() {
-		b.limits[k.Key] = &limitRow{max: l, set: true}
+		b.limits[k.Key] = &limitRow{max: l, set: true, from: capByMaxOf}
 		return
 	}
-	if row := b.limits[k.Key]; row != nil && row.set && !row.byCode {
+	if row := b.limits[k.Key]; row != nil && row.set && row.from != capByCode {
 		return
 	}
-	b.limits[k.Key] = &limitRow{max: backend.MaxRuns(k.Max), set: true, byCode: true}
+	b.limits[k.Key] = &limitRow{max: backend.MaxRuns(k.Max), set: true, from: capByCode}
 }
 
 // Admit implements backend.Limiter: it takes a slot of each key for a claimed
@@ -222,9 +229,10 @@ func (b *Backend) Holders(_ context.Context, key string, n int) ([]backend.RunRo
 }
 
 // skipWhenFull refuses a new run, in Create's write, when a SkipWhenFull
-// key it names is full: its queued, running and holding runs fill the
-// stored cap, else the LimitBy maximum. Starts racing for one free slot
-// make one run. Its error is the one of this package the journal has no name
+// key it names is full: its queued, running and holding runs fill the cap that
+// SetLimit or a MaxOf stored, else the start's own LimitBy maximum. An answer of
+// MaxOf refuses no start of a key without such runs: only an admission asks again.
+// Starts racing for one free slot make one run. Its error is the one of this package the journal has no name
 // for: every other comes from journal.
 func (b *Backend) skipWhenFull(keys []journal.LimitKey) error {
 	for _, k := range keys {
@@ -232,8 +240,11 @@ func (b *Backend) skipWhenFull(keys []journal.LimitKey) error {
 			continue
 		}
 		n, l := b.holding(k.Key)
-		if !l.Valid() {
+		switch row := b.limits[k.Key]; {
+		case row == nil || !row.set || row.from == capByCode:
 			l = backend.MaxRuns(k.Max)
+		case row.from == capByMaxOf && n == 0:
+			continue
 		}
 		if c, capped := l.N(); capped && n >= c {
 			return fmt.Errorf("%w: %s holds %d of %d", workflow.ErrSkipped, k.Key, n, c)
@@ -242,16 +253,16 @@ func (b *Backend) skipWhenFull(keys []journal.LimitKey) error {
 	return nil
 }
 
-// saveSkipMax saves the maximum a SkipWhenFull start was judged by, when its key has
-// none yet: the next start is judged by the same one, until a run is admitted.
+// saveSkipMax saves the LimitBy maximum of a SkipWhenFull start that made its run, as
+// an admission does: also over the one that other code brought.
 func (b *Backend) saveSkipMax(keys []journal.LimitKey) {
 	for _, k := range keys {
-		if row := b.limits[k.Key]; !k.SkipWhenFull || row != nil && row.set {
+		if row := b.limits[k.Key]; !k.SkipWhenFull || row != nil && row.set && row.from != capByCode {
 			continue
 		}
 		if b.undo != nil {
 			b.undo.limit(b, k.Key)
 		}
-		b.limits[k.Key] = &limitRow{max: backend.MaxRuns(k.Max), set: true, byCode: true}
+		b.limits[k.Key] = &limitRow{max: backend.MaxRuns(k.Max), set: true, from: capByCode}
 	}
 }

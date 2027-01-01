@@ -2,6 +2,7 @@ package enginetest_test
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -39,6 +40,7 @@ func TestTheSameWaiterGetsTheSlot(t *testing.T) {
 					oneOf(d.rnd, i, d.calls())
 					if i%25 == 24 { // each claim and admission is compared at once, and a row that differs shows in one
 						d.rows()
+						d.caps()
 					}
 					if t.Failed() {
 						return
@@ -74,6 +76,17 @@ func (d *slotDiff) calls() []op {
 	}
 }
 
+// caps compares how many runs count against each key, and its maximum.
+func (d *slotDiff) caps() {
+	for _, k := range []string{"a", "b", "c", "d"} {
+		a, la, ea := d.mem.Holding(d.ctx, k)
+		b, lb, eb := d.sql.Holding(d.ctx, k)
+		if d.same("holding", ea, eb) {
+			d.eq("holding "+k, [2]any{a, fmt.Sprint(la)}, [2]any{b, fmt.Sprint(lb)})
+		}
+	}
+}
+
 // draw gives the run the keys of its next stage.
 func (d *slotDiff) draw(id workflow.RunID) {
 	var keys []journal.LimitKey
@@ -91,6 +104,12 @@ func (d *slotDiff) create() {
 		Queue: d.pick("", "", "q1"), Priority: d.rnd.IntN(2), Version: 1}
 	if d.rnd.IntN(2) == 0 { // the other half names its keys at its first admission
 		nr.Limits = d.keys[id]
+		if d.rnd.IntN(4) == 0 { // its code is of another release
+			nr.Limits = slices.Clone(nr.Limits)
+			for i := range nr.Limits {
+				nr.Limits[i].SkipWhenFull, nr.Limits[i].Max = true, d.rnd.IntN(4)
+			}
+		}
 	}
 	d.note("create %+v", nr)
 	a, ea := d.mem.Create(d.ctx, nr)
@@ -134,7 +153,10 @@ func (d *slotDiff) admit(id workflow.RunID) {
 			ask.RecheckAt = d.clk.Now().Add(time.Duration(d.rnd.IntN(3000)) * time.Millisecond)
 		}
 	}
-	d.note("admit %s %+v timeout %v recheck %v", id, ask.Keys, ask.Timeout, ask.RecheckAt)
+	if !d.draining && d.rnd.IntN(8) == 0 {
+		ask.Max = map[string]backend.Limit{ask.Keys[0].Key: backend.MaxRuns(d.rnd.IntN(3))}
+	}
+	d.note("admit %s %+v max %v timeout %v recheck %v", id, ask.Keys, ask.Max, ask.Timeout, ask.RecheckAt)
 	x, ca, ea := d.mem.Admit(d.ctx, ask)
 	ask.Lease = d.sqlLease(ask.Lease)
 	y, cb, eb := d.sql.Admit(d.ctx, ask)

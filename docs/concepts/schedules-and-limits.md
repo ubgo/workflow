@@ -297,7 +297,7 @@ acme exports
 globex exports
 ```
 
-It is asked when a run is about to take its place, so a new plan counts from the next run on. Give it to every worker, and keep it fast. If it fails, the last number stays, and it also stays when you take `MaxOf` out of the code. For a single change by hand of a key that no `MaxOf` answers there is [`SetLimit`](../guides/operations.md#change-a-limit).
+It is asked when a run is about to take its place, so a new plan counts from the next run on. A `Start` does not ask: with `SkipWhenFull` it goes by the last answer, and when no run of the customer is there it makes one, which asks. Give it to every worker, and keep it fast. If it fails, the last number stays, and it also stays when you take `MaxOf` out of the code. For a single change by hand of a key that no `MaxOf` answers there is [`SetLimit`](../guides/operations.md#change-a-limit).
 
 ## At most three calls to the bank
 

@@ -329,6 +329,11 @@ func Needs(caps ...backend.Capability) WorkerOption {
 // a Limit that is not valid, the last known maximum stays and the log says so. Of several MaxOf the
 // first one whose prefix fits a key answers for it, alone, so give the longer
 // prefix first. A nil fn is skipped.
+//
+// A Start does not ask it. One with SkipWhenFull goes by the last answer, so a higher
+// number counts for it once a run of the key was let in again. When no run of the key is
+// queued, running or holding a place, the Start makes its run even after an answer of 0:
+// the run waits, and asks again.
 func MaxOf(prefix string, fn func(ctx context.Context, key string) (backend.Limit, error)) WorkerOption {
 	return workerFunc(func(o *workerOptions) {
 		if fn != nil {

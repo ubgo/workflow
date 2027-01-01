@@ -28,7 +28,7 @@ func (b *Backend) SetLimit(ctx context.Context, key string, l backend.Limit) err
 		return fmt.Errorf("%w: limit %q: not a valid Limit", journal.ErrMisuse, key)
 	}
 	return b.s.inTx(ctx, func(x *sqlTx) error {
-		if _, err := x.lockLimit(key, limitCap{max: l}); err != nil {
+		if _, err := x.lockLimit(key, limitCap{max: l, from: capByPerson}); err != nil {
 			return err
 		}
 		x.limits.changed(hashKey(key))
@@ -51,19 +51,40 @@ func (r limitRow) room(outside int) bool {
 	return !capped || r.held+outside < n
 }
 
-// limitCap is the cap of a key. byCode: it is a LimitBy maximum, which never
-// replaces one that a person (SetLimit) or a MaxOf stored.
+// limitCap is the cap of a key, and who chose it.
 type limitCap struct {
-	max    backend.Limit
-	byCode bool
+	max  backend.Limit
+	from capFrom
 }
+
+// codeCap is the cap that a run brings with it: the LimitBy maximum of its key.
+func codeCap(k journal.LimitKey) limitCap {
+	return limitCap{max: backend.MaxRuns(k.Max), from: capByCode}
+}
+
+// capFrom is who chose a cap. It is saved (by_code).
+type capFrom int64
+
+const (
+	capByPerson capFrom = 0 // SetLimit: it stays until the next SetLimit or MaxOf answer
+	capByCode   capFrom = 1 // LimitBy: the next admission or start with SkipWhenFull replaces it
+	capByMaxOf  capFrom = 2 // it stays like one of SetLimit, but each admission asks again
+)
 
 // lockLimit locks a key's row and writes c as its cap, unless c is a LimitBy
 // maximum and the cap was stored by a person or a MaxOf.
 func (x *sqlTx) lockLimit(key string, c limitCap) (limitRow, error) {
 	r, err := x.lockLimitKeepingCap(key, c)
-	if err != nil || c.byCode && !r.byCode || c == r.limitCap {
+	if err != nil {
 		return r, err
+	}
+	return x.recap(r, c)
+}
+
+// recap is lockLimit for a row that the transaction has locked.
+func (x *sqlTx) recap(r limitRow, c limitCap) (limitRow, error) {
+	if c.from == capByCode && r.from != capByCode || c == r.limitCap {
+		return r, nil
 	}
 	if c.max != r.max { // a changed cap may admit waiting runs
 		r.recapped = true
@@ -71,30 +92,30 @@ func (x *sqlTx) lockLimit(key string, c limitCap) (limitRow, error) {
 	}
 	r.limitCap = c
 	n, capped := c.max.N()
-	_, err = x.exec("UPDATE {limits} SET max_runs = ?, no_limit = ?, by_code = ? WHERE key_hash = ?",
-		n, boolInt(!capped), boolInt(c.byCode), r.hash)
+	_, err := x.exec("UPDATE {limits} SET max_runs = ?, no_limit = ?, by_code = ? WHERE key_hash = ?",
+		n, boolInt(!capped), int64(c.from), r.hash)
 	return r, err
 }
 
-// lockLimitKeepingCap locks a key's row and leaves its cap as it is: a start is
-// judged by it and changes nothing. A key without a row gets one with c.
+// lockLimitKeepingCap locks a key's row and leaves its cap as it is. A key without a
+// row gets one with c.
 func (x *sqlTx) lockLimitKeepingCap(key string, c limitCap) (limitRow, error) {
 	r := limitRow{hash: hashKey(key)}
 	n, capped := c.max.N()
 	q := "SELECT max_runs, no_limit, by_code, held FROM {limits} WHERE key_hash = ?" + x.forUpdate()
 	for {
 		var (
-			maxRuns, none, code, held int64
+			maxRuns, none, from, held int64
 			nums                      dbx.Numbers
 		)
 		err := x.queryRow(q, r.hash).Scan(
-			nums.Into("max_runs", &maxRuns), nums.Into("no_limit", &none), nums.Into("by_code", &code), nums.Into("held", &held))
+			nums.Into("max_runs", &maxRuns), nums.Into("no_limit", &none), nums.Into("by_code", &from), nums.Into("held", &held))
 		if err == nil {
 			if err := nums.Take(); err != nil {
 				return r, unreadLimit(key, err)
 			}
 			r.held = int(held)
-			r.limitCap = limitCap{max: backend.MaxRuns(int(maxRuns)), byCode: code == 1}
+			r.limitCap = limitCap{max: backend.MaxRuns(int(maxRuns)), from: capFrom(from)}
 			if none == 1 {
 				r.max = backend.NoLimit
 			}
@@ -108,7 +129,7 @@ func (x *sqlTx) lockLimitKeepingCap(key string, c limitCap) (limitRow, error) {
 		// winner's row once its transaction ends.
 		made, err := x.exec(`INSERT INTO {limits} (key_hash, lkey, max_runs, no_limit, by_code, held, rewake)
 	VALUES (?, ?, ?, ?, ?, 0, 0)
-	ON CONFLICT (key_hash) DO NOTHING`, r.hash, key, n, boolInt(!capped), boolInt(c.byCode))
+	ON CONFLICT (key_hash) DO NOTHING`, r.hash, key, n, boolInt(!capped), int64(c.from))
 		if err != nil {
 			return r, err
 		}

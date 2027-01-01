@@ -463,7 +463,8 @@ func ReleaseWhileWaiting() LimitOption {
 
 // SkipWhenFull creates no run when the limit is full: Start returns
 // ErrSkipped. By default the run is queued. Queued runs count as well, also one that is
-// due next month (At) and those of a paused flow.
+// due next month (At) and those of a paused flow. The limit is the max that this program
+// gives LimitBy, or the number of Engine.SetLimit or engine.MaxOf when there is one.
 //
 // Only a Start is skipped. The run of a schedule's tick and a child of Call or Spawn
 // wait in the queue all the same: for a schedule use [SkipIfRunning].

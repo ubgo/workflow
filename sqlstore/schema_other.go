@@ -103,9 +103,9 @@ func limitsTable() decl.Table {
 			decl.Col("lkey", decl.Text),
 			decl.Col("max_runs", decl.Int),
 			decl.Col("no_limit", decl.Int),
-			// by_code is 1 while the cap is the maximum a flow's LimitBy
-			// declares: the next admission writes its own over it. It is 0 for a
-			// cap that SetLimit stored or a MaxOf answered.
+			// by_code is who chose the cap (capFrom). 1: a flow's LimitBy, and
+			// the next admission writes its own over it. 0: SetLimit. 2: an
+			// answer of MaxOf.
 			decl.Col("by_code", decl.Int),
 			decl.Col("held", decl.Int),
 			// rewake is 1 when a freed slot was not offered to a waiter, since

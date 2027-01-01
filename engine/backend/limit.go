@@ -103,9 +103,11 @@ func (a Admission) AskAgainAt(timeoutFrom time.Time) time.Time {
 //     refused and waits itself: then it gives back all, so no circle of waiters closes.
 //  7. An admission for a version that the run has left takes no slot and lets the run
 //     wait for no key.
-//  8. A start with SkipWhenFull is judged by the maximum saved for the key. When there
-//     is none it is judged by its own, which is saved with the run and counts for the
-//     next starts too, until an admission brings another.
+//  8. A start with SkipWhenFull is judged by the maximum of SetLimit when there is one.
+//     Else by its own, LimitKey.Max, which is saved with the run it makes, as an
+//     admission does. An answer of engine.MaxOf counts as it was last given, but never
+//     refuses a start when no run of the key is queued, running or holding a slot: only
+//     the admission of a run asks again.
 
 // Limiter is the interface of CapLimits: how many runs may use a key at once.
 type Limiter interface {

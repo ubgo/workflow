@@ -68,7 +68,7 @@ func (b *Backend) forgetLimits(keys map[string]bool) {
 		}
 	}
 	for k := range keys {
-		if row := b.limits[k]; row != nil && row.byCode {
+		if row := b.limits[k]; row != nil && row.from == capByCode {
 			delete(b.limits, k)
 		}
 	}

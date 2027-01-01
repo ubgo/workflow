@@ -18,7 +18,9 @@ var limitOfferCases = []testCase{
 	{"limits/one-write-frees-two-slots", limitsTwoFreed},
 	{"limits/a-moved-run-leaves-its-offer", limitsMovedOffer},
 	{"limits/a-moved-run-takes-no-offer-of-its-new-version", limitsMovedInto},
-	{"limits/a-start-saves-the-maximum-it-was-judged-by", limitsStartMax},
+	{"limits/a-start-is-judged-by-its-own-maximum", limitsStartMax},
+	{"limits/a-start-that-raises-the-maximum-frees-the-others", limitsStartRaises},
+	{"limits/a-start-after-a-maxof-answer", limitsStartMaxOf},
 	{"limits/a-run-an-operator-holds-is-offered-nothing", limitsHeldWaiter},
 	{"limits/a-run-whose-operator-died-comes-back", limitsDeadOperator},
 	{"limits/a-run-that-kills-each-worker-lets-others-pass", limitsKiller},
@@ -79,9 +81,9 @@ func limitsMovedInto(t *testing.T, h Harness) {
 	}
 }
 
-// limitsStartMax: a start with SkipWhenFull on a key without a saved maximum saves its
-// own, which judges the next start. One that is refused saves none, nor does a call
-// with it. The first admission brings the maximum of its code.
+// limitsStartMax: a start with SkipWhenFull is judged by the maximum of its own code, and
+// saves it with its run, also over the one that an older release brought. One that is
+// refused saves none, nor does a call with it. The maximum of SetLimit stays.
 func limitsStartMax(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	lim := f.limiter()
@@ -102,17 +104,94 @@ func limitsStartMax(t *testing.T, h Harness) {
 	saved("after a refused call", backend.Limit{})
 	first := f.create(with(1))[0]
 	saved("after a start", backend.MaxRuns(1))
-	if _, err := f.tryCreate(with(5)); !errors.Is(err, workflow.ErrSkipped) {
-		t.Errorf("a start under 5 beside one run, with 1 saved: %v, want ErrSkipped", err)
-	}
-	saved("after a refused start", backend.MaxRuns(1))
-	if !f.admit(f.claimOne("sm", first), nil, with(5).Limits...) {
+	if !f.admit(f.claimOne("sm", first), nil, with(1).Limits...) {
 		t.Fatal("the first run was refused")
 	}
-	saved("after an admission", backend.MaxRuns(5))
-	if _, err := f.tryCreate(with(5)); err != nil {
-		t.Errorf("a start under the raised maximum: %v", err)
+	if _, err := f.tryCreate(with(1)); !errors.Is(err, workflow.ErrSkipped) {
+		t.Errorf("a start under 1 beside one run: %v, want ErrSkipped", err)
 	}
+	_, err := f.tryCreate(with(3))
+	f.noErr("a start of a release that lets 3 in, beside one run that came under 1", err)
+	saved("after that start", backend.MaxRuns(3))
+	if _, err := f.tryCreate(with(2)); !errors.Is(err, workflow.ErrSkipped) {
+		t.Errorf("a start of a release that lets 2 in, beside two runs that came under more: %v, want ErrSkipped", err)
+	}
+	saved("after a refused start", backend.MaxRuns(3))
+	if _, err := f.be.Create(f.ctx, with(4), with(3)); !errors.Is(err, workflow.ErrSkipped) {
+		t.Errorf("two starts in one call beside two runs, the second under 3: %v, want ErrSkipped", err)
+	}
+	saved("after a refused call of two", backend.MaxRuns(3))
+	f.noErr("set limit", lim.SetLimit(f.ctx, "acct:7", backend.MaxRuns(2)))
+	if _, err := f.tryCreate(with(9)); !errors.Is(err, workflow.ErrSkipped) {
+		t.Errorf("a start over the 2 of SetLimit: %v, want ErrSkipped", err)
+	}
+	f.noErr("set limit", lim.SetLimit(f.ctx, "acct:7", backend.MaxRuns(3)))
+	_, err = f.tryCreate(with(1))
+	f.noErr("a start of code that lets 1 in, under the 3 of SetLimit", err)
+	saved("after a start under SetLimit", backend.MaxRuns(3))
+	f.noErr("set limit", lim.SetLimit(f.ctx, "free", backend.MaxRuns(0)))
+	none := with(1)
+	none.Limits[0].Key = "free"
+	if _, err := f.tryCreate(none); !errors.Is(err, workflow.ErrSkipped) {
+		t.Errorf("a start under SetLimit 0, with no other run: %v, want ErrSkipped", err)
+	}
+}
+
+// limitsStartRaises: a start brings a higher maximum than the saved one. The runs that
+// wait for the key have a slot then too, at once.
+func limitsStartRaises(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	f.limiter()
+	key := journal.LimitKey{Key: "acct:7", Max: 1}
+	_, waiters := f.waitersBehind(key, "job", "job")
+	nr := newRun("new", "")
+	nr.Limits = []journal.LimitKey{{Key: key.Key, Max: 4, SkipWhenFull: true}}
+	f.create(nr)
+	got := ids(f.claim("n1", 10, "job"))
+	if len(got) != len(waiters) {
+		t.Fatalf("a start raised the maximum from 1 to 4, and a claim took %v of the waiters %v", got, waiters)
+	}
+}
+
+// limitsStartMaxOf: an answer of MaxOf counts for a start as it was last given. But only an
+// admission asks for the next answer, so a start of a key that no run uses makes its run
+// whatever the last answer was: or a key that was once closed would stay closed for good.
+func limitsStartMaxOf(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	f.limiter()
+	key := journal.LimitKey{Key: "plan:7", Max: 5, SkipWhenFull: true}
+	answer := func(n int) map[string]backend.Limit {
+		return map[string]backend.Limit{key.Key: backend.MaxRuns(n)}
+	}
+	start := func() (backend.Created, error) {
+		nr := newRun("mo", "")
+		nr.Limits = []journal.LimitKey{key}
+		return f.tryCreate(nr)
+	}
+	first, err := start()
+	f.noErr("the first start", err)
+	c := f.claimOne("mo", first.ID)
+	if !f.admit(c, answer(1), key) {
+		t.Fatal("the first run was refused")
+	}
+	_, err = start()
+	f.wantErr("a start beside one run, after the answer 1", err, workflow.ErrSkipped)
+	if !f.admit(c, answer(0), key) { // it has its slot
+		t.Fatal("a run that has its slot was refused")
+	}
+	_, err = start()
+	f.wantErr("a start beside one run, after the answer 0", err, workflow.ErrSkipped)
+	f.done(c)
+
+	second, err := start()
+	f.noErr("a start after the answer 0, with no other run", err)
+	_, err = start()
+	f.wantErr("a start beside the run that will ask", err, workflow.ErrSkipped)
+	if c = f.claimOne("mo", second.ID); !f.admit(c, answer(5), key) {
+		t.Fatal("a run was refused after the answer 5")
+	}
+	_, err = start()
+	f.noErr("a start after the answer 5", err)
 }
 
 // limitsOffered: a claim takes only as many of the waiting runs of a key as it
