@@ -21,6 +21,7 @@ import (
 func (w *runPlanner) noteNames() {
 	note := func(path string, settles bool) { w.names[path] = w.names[path] || settles }
 	for _, r := range w.calls {
+		w.actions[w.path(r.name)] = r.Action
 		if r.Kind == journal.KindDo || r.Kind == journal.KindRun || r.Compensates != "" {
 			ran := r.Kind == journal.KindRun && !r.OnlyLooks() && (r.Status == journal.StatusDone || r.Unknown())
 			otherLinked := r.compensates && r.Compensates == ""                           // only a call that acted is that
@@ -45,6 +46,28 @@ func (w *runPlanner) noteSettling(tries []callRecord, settles func(callRecord) b
 			w.names[w.path(r.name)] = true
 		}
 	}
+}
+
+// Skipped is a name in Skip that settled something, so this undo did not look at it. It does
+// not say that the thing stands: an earlier undo, the flow or a person may have given it back.
+// One payment has two lines when Skip named two tries of it.
+type Skipped struct {
+	// Key is the name that Skip was given: "pay#0", or "a1/pay#0" of an older attempt.
+	Key string `json:"key"`
+
+	// Action is the name of the action of the call that Key names, "" for a Run, a body, a
+	// generation and a child run.
+	Action string `json:"action,omitempty"`
+}
+
+// skipped are the names in Skip that settled something, sorted.
+func (p *planner) skipped() (out []Skipped) {
+	for _, name := range slices.Sorted(maps.Keys(p.skip)) {
+		if p.names[name] {
+			out = append(out, Skipped{Key: name, Action: p.actions[name]})
+		}
+	}
+	return out
 }
 
 // checkSkips refuses a name in Skip that settles nothing, since the run and the runs below

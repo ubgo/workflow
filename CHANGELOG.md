@@ -16,6 +16,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - The error of a run that left something has one careful list: "may still stand: pay#0 (undo.Plan says what does)". It said flatly "not given back: pay#0", also when a refund of it had got no answer, and a person could give it back twice. Nothing that stands, or may, is missing from the list, also not a child whose end nobody heard or that was started again alone. A run that quotes the list of a run below says its own behind it, or "nothing of that is left". `undo.Plan` and `journal.Standings` have the exact answer.
 - `journal`: the error of a run and `Standing.Path` name a thing in an item of a `Spawn` with the whole name of the item, as `undo.Skip` takes it.
 - `undo`: `NotCovered.Action` names the action, as `PlannedEffect` and `GivenBack` do.
+- `undo`: `Preview.Skipped` and `Result.Skipped` name what `Skip` settled, with the action. After a reset `pay#0` and `a1/pay#0` are two payments, and nothing said which of them was skipped.
 - `journal`: `OwedCall` has the `Kind`, the `Action` and `Keyed` of the call that has to be made again.
 - `undo`: `Result.GivenBack` and `Preview.GivenBack` name each effect that the flow gave back itself, with the call that did it, both by the names that `Skip` takes. Before, a charge of which a linked refund gave back a part was passed over in silence.
 - `journal`: `Standing.ByCall` says where the call is that `Standing.By` names: its run, generation, attempt and key.

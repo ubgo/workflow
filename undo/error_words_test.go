@@ -237,6 +237,13 @@ func TestSkipAnswersTheNameOfAnOlderAttemptWithItsOwn(t *testing.T) {
 				if err != nil || len(p.Effects) != 1 || p.Effects[0].Key != open || p.Effects[0].Undone {
 					t.Errorf("with %s skipped the plan undoes %+v (%v), want %s alone", skipped, p.Effects, err, open)
 				}
+				if want := []undo.Skipped{{Key: skipped, Action: "pay"}}; !slices.Equal(p.Skipped, want) {
+					t.Errorf("the plan says that %v was skipped, want %v", p.Skipped, want)
+				}
+			}
+			res, err := undo.Run(ctx, store, "o", actions(t, pay), undo.Skip(c.newer))
+			if want := []undo.Skipped{{Key: c.newer, Action: "pay"}}; err != nil || !slices.Equal(res.Undone, []string{c.older}) || !slices.Equal(res.Skipped, want) {
+				t.Errorf("Run undid %v and skipped %v (%v), want %s and %v", res.Undone, res.Skipped, err, c.older, want)
 			}
 		})
 	}

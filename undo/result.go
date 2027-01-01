@@ -25,4 +25,10 @@ type Result struct {
 	// of the charge here too, and nothing else tells you: see workflow.Compensating. An
 	// error of Run lists what it refuses, and this only when it began to undo.
 	GivenBack []GivenBack `json:"givenBack,omitempty"`
+
+	// Skipped is what Skip named. This undo did not look at it and leaves no mark. That does not
+	// say that it stands: an earlier undo, the flow or a person may have given it back, so refund
+	// nothing by this list alone. Read it to see that you named what you meant: after a reset
+	// "pay#0" is the newest payment, and "a1/pay#0" that of attempt 1.
+	Skipped []Skipped `json:"skipped,omitempty"`
 }

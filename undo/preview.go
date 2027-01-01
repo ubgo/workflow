@@ -12,6 +12,9 @@ type Preview struct {
 	Effects   []PlannedEffect `json:"effects"`             // in the order they would be undone
 	Passed    []string        `json:"passed,omitempty"`    // as Result.Passed
 	GivenBack []GivenBack     `json:"givenBack,omitempty"` // as Result.GivenBack
+	// Skipped is as Result.Skipped. Beside an error, a name of Skip that is not here settled
+	// nothing that was found: look whether it is mistyped.
+	Skipped []Skipped `json:"skipped,omitempty"`
 	// NotCovered is what undo cannot cover, each with the reason. Nobody knows here what of it
 	// stands. Empty unless Plan returned a NotCoveredError with Keys, or a NotOpenedError.
 	NotCovered []NotCovered `json:"notCovered,omitempty"`
@@ -63,7 +66,14 @@ func Plan(ctx context.Context, store journal.InlineStore, target workflow.RunID,
 		return Preview{}, err
 	}
 	notCovered := err
-	out := Preview{Effects: make([]PlannedEffect, 0, len(p.effects)), Passed: p.passed, GivenBack: p.givenBack, NotCovered: p.notCovered, Mark: p.mark()}
+	out := Preview{
+		Effects:    make([]PlannedEffect, 0, len(p.effects)),
+		Passed:     p.passed,
+		GivenBack:  p.givenBack,
+		Skipped:    p.skipped,
+		NotCovered: p.notCovered,
+		Mark:       p.mark(),
+	}
 	read := func(run journal.RunID) (journal.View, error) { return store.View(ctx, run) }
 	for _, e := range p.effects {
 		run, err := readUndoRun(read, undoRunID(e))

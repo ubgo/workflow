@@ -35,12 +35,13 @@ type effect struct {
 }
 
 // plan is what one undo of a target does: its effects newest first, the Runs it
-// passes over, what the flow gave back itself, what undo cannot cover, and a digest of
-// every run it read.
+// passes over, what the flow gave back itself, what Skip named, what undo cannot cover,
+// and a digest of every run it read.
 type plan struct {
 	effects    []effect
 	passed     []string
 	givenBack  []GivenBack
+	skipped    []Skipped
 	notCovered []NotCovered
 	digests    runDigests
 }
@@ -82,6 +83,7 @@ func planFor(ctx context.Context, store journal.InlineStore, target workflow.Run
 		byName:        byName,
 		skip:          skip,
 		names:         map[string]bool{},
+		actions:       map[string]string{},
 		problems:      map[string]NotCovered{},
 		planned:       map[journal.RunID]bool{target: true},
 		digests:       digests,
@@ -94,7 +96,7 @@ func planFor(ctx context.Context, store journal.InlineStore, target workflow.Run
 	if err := p.openAll(ctx, effects); err != nil {
 		return plan{}, err
 	}
-	out := plan{effects: effects, passed: p.passed, givenBack: p.givenBack, digests: digests}
+	out := plan{effects: effects, passed: p.passed, givenBack: p.givenBack, skipped: p.skipped(), digests: digests}
 	if len(p.problems) > 0 {
 		out.effects = slices.DeleteFunc(effects, func(e effect) bool { return p.problems[e.Path].Why != "" })
 		for _, name := range slices.Sorted(maps.Keys(p.problems)) {
@@ -177,6 +179,7 @@ type planner struct {
 	byName        map[string]Action
 	skip          map[string]bool
 	names         map[string]bool            // the names found so far; true: Skip may name it, since it settles something
+	actions       map[string]string          // the action of each call found so far, by its name
 	runNames      map[journal.RunID]runNames // how the calls of each run walked so far are named
 	planned       map[journal.RunID]bool     // the target and each child reached so far
 	digests       runDigests

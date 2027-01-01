@@ -192,7 +192,7 @@ func Run(ctx context.Context, store journal.InlineStore, target workflow.RunID, 
 	if err != nil {
 		return Result{}, err
 	}
-	res := Result{Passed: p.passed, GivenBack: p.givenBack}
+	res := Result{Passed: p.passed, GivenBack: p.givenBack, Skipped: p.skipped}
 	if err := markRuns(ctx, store, target, p.effects); err != nil { // before the check below, so a reset comes before both or finds the mark
 		return res, err
 	}
