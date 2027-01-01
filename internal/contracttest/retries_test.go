@@ -455,7 +455,6 @@ func TestAPolicyThatNeverRetriesIsRefused(t *testing.T) {
 		"only a jitter":     {Jitter: 0.2},
 		"only DelayFor":     {DelayFor: func(error) (time.Duration, bool) { return time.Second, true }},
 		"Attempts below 0":  {Attempts: -1},
-		"Until below 0":     {Attempts: 3, Until: -time.Second},
 		"a delay below 0":   {Attempts: 3, Initial: -time.Second},
 		"a longest below 0": {Attempts: 3, Max: -time.Second},
 		"a jitter below 0":  {Attempts: 3, Initial: time.Second, Jitter: -0.2},
@@ -488,6 +487,55 @@ func TestAPolicyThatNeverRetriesIsRefused(t *testing.T) {
 		if err := workflow.Define("f", func(workflow.Ctx, string) (string, error) { return "", nil }, workflow.Retry(p)).Err(); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// The rest of a time may be over when the call is reached. The call then fails at once, as with a
+// Timeout below 0, and the flow goes on, so that it can give back what it did. The record is a
+// definite no, for nothing was sent. A flow's own policy is not computed: Define refuses it.
+func TestAnUntilBelowZeroIsOver(t *testing.T) {
+	over := workflow.RetryPolicy{Initial: time.Second, Until: -time.Minute}
+	if err := workflow.Define("f", func(workflow.Ctx, int) (int, error) { return 0, nil }, workflow.Retry(over)).Err(); !errors.Is(err, workflow.ErrMisuse) {
+		t.Errorf("on Define: %v, want ErrMisuse", err)
+	}
+	for name, opts := range map[string][]workflow.CallOption{
+		"alone": {workflow.Retry(over)}, "with a Timeout": {workflow.Timeout(time.Hour), workflow.Retry(over)},
+	} {
+		called, back := 0, 0
+		fl := workflow.Define("f", func(ctx workflow.Ctx, _ int) (int, error) {
+			_, err := workflow.Run(ctx, "pay", func(context.Context) (int, error) { called++; return 1, nil }, opts...)
+			if !errors.Is(err, workflow.ErrTimeout) {
+				return 0, fmt.Errorf("the call: %w, want ErrTimeout", err)
+			}
+			return workflow.Run(ctx, "give-back", func(context.Context) (int, error) { back++; return 7, nil })
+		})
+		st := journal.NewMemoryJournal()
+		out, err := workflow.RunInline(bg, fl, 0, workflow.Store(st), workflow.RunIDOf("r"))
+		if err != nil || out != 7 || called != 0 || back != 1 {
+			t.Errorf("%s: %d, %v; %d calls and %d given back, want 7, none and 1", name, out, err, called, back)
+		}
+		v, err := st.View(bg, "r")
+		if err != nil || len(v.Records) != 2 || v.Records[0].Status != journal.StatusFailed || !v.Records[0].Definite {
+			t.Errorf("%s: the records are %+v, %v; want the first a definite no", name, v.Records, err)
+		}
+	}
+}
+
+// The policy of a call that failed once is computed anew for the next pass and says that the time
+// is over: no other try is made, and the call fails with what its try said.
+func TestAnUntilThatIsOverAfterATry(t *testing.T) {
+	down, tries := errors.New("down"), 0
+	until := time.Hour
+	fl := workflow.Define("f", func(ctx workflow.Ctx, _ int) (int, error) {
+		return workflow.Run(ctx, "pay", func(context.Context) (int, error) {
+			tries++
+			until = -time.Minute
+			return 0, down
+		}, workflow.Retry(workflow.RetryPolicy{Initial: time.Second, Until: until}))
+	})
+	_, err := workflow.RunInline(bg, fl, 0, workflow.Clock(clock.NewFake(startOf2026)))
+	if err == nil || !strings.Contains(err.Error(), "down") || errors.Is(err, workflow.ErrMisuse) || tries != 1 {
+		t.Errorf("%v after %d tries, want down after 1", err, tries)
 	}
 }
 

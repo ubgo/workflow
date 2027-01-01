@@ -178,11 +178,11 @@ func TestSchedule(t *testing.T) {
 	type in struct{ Customer int }
 	report := Define("report", func(Ctx, in) (int, error) { return 0, nil }, Version(2))
 	spec := cron.Spec{Expr: cron.DailyAt("02:00").MustExpr()}
-	d := Schedule(report, "nightly", spec, in{17}, Misfire(FireAll, time.Hour), SkipIfRunning(), Jitter(time.Minute), Revision(3))
+	d := Schedule(report, "nightly", spec, in{17}, Misfire(Skip, time.Hour), SkipIfRunning(), Jitter(time.Minute), Revision(3))
 	if d.Err() != nil || d.Flow != "report" || string(d.Input) != `{"Customer":17}` || !strings.HasPrefix(d.Writer, "report v2 (") {
 		t.Fatalf("%+v", d)
 	}
-	if d.Misfire != FireAll || d.Window != time.Hour || !d.SkipIfRunning || d.Jitter != time.Minute || d.Revision != 3 || Schedule(report, "x", spec, in{}).Misfire != FireOnce {
+	if d.Misfire != Skip || d.Window != time.Hour || !d.SkipIfRunning || d.Jitter != time.Minute || d.Revision != 3 || Schedule(report, "x", spec, in{}).Misfire != FireOnce {
 		t.Fatalf("options: %+v", d)
 	}
 	tick := time.Date(2026, 10, 25, 2, 30, 0, 0, time.FixedZone("CEST", 7200))
@@ -191,7 +191,7 @@ func TestSchedule(t *testing.T) {
 		t.Fatal("the hour that comes twice is two ticks:", d.TickKey(tick), d.TickKey(again))
 	}
 	chans := Define("c", func(Ctx, chan int) (int, error) { return 0, nil })
-	for name, bad := range map[string]ScheduleDef{"name": Schedule(report, "a/b", spec, in{}), "expression": Schedule(report, "x", cron.Spec{Expr: "nope"}, in{}), "input": Schedule(chans, "x", spec, make(chan int)), "flow": Schedule(Flow[in, int]{}, "x", spec, in{})} {
+	for name, bad := range map[string]ScheduleDef{"name": Schedule(report, "a/b", spec, in{}), "expression": Schedule(report, "x", cron.Spec{Expr: "nope"}, in{}), "input": Schedule(chans, "x", spec, make(chan int)), "flow": Schedule(Flow[in, int]{}, "x", spec, in{}), "pair of FireAll and SkipIfRunning": Schedule(report, "x", spec, in{}, SkipIfRunning(), Misfire(FireAll, 0))} {
 		if !errors.Is(bad.Err(), ErrMisuse) {
 			t.Errorf("a bad %s: %v", name, bad.Err())
 		}

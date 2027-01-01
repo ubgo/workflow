@@ -36,7 +36,7 @@ A failed try is repeated inside the call, with the same input and the same [Call
 | `Until` | no try starts this long after the first one, also when the run was stopped meanwhile: see [Late tries](#late-tries) |
 | `DelayFor` | a function that chooses the delay for an error: `true` uses its delay, `false` the normal one |
 
-A policy with a delay and neither `Attempts` nor `Until` would never retry, so it is refused with `ErrMisuse`, as is a number below 0. With `Until` alone, there is no limit on the number of tries before the deadline: give it an `Initial`, or they follow each other with no pause. With `Attempts` and `Until`, whichever ends first counts. `DelayFor` chooses a delay only; it cannot stop the retries.
+A policy with a delay and neither `Attempts` nor `Until` would never retry, so it is refused with `ErrMisuse`, as is a number below 0. Only the `Until` of one call may be below 0, when you compute it: the time is over then, and the call fails at once with `ErrTimeout`. With `Until` alone, there is no limit on the number of tries before the deadline: give it an `Initial`, or they follow each other with no pause. With `Attempts` and `Until`, whichever ends first counts. `DelayFor` chooses a delay only; it cannot stop the retries.
 
 ### Late tries
 

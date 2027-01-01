@@ -99,7 +99,7 @@ func (e *Engine) scheduler() (backend.Scheduler, error) {
 // exist is made; code that declares its name later replaces that one at any Revision,
 // also at 0, since no code has declared it before. It returns the error of a schedule that workflow.Schedule
 // refused; ErrMisuse for one with no flow, no name, a misfire policy that does not
-// exist, an expression that does not parse, or a time zone that is time.Local or
+// exist, FireAll with SkipIfRunning, an expression that does not parse, or a time zone that is time.Local or
 // that nobody could load by its name; the error of the flow's body when
 // that is registered here and cannot read the input; and ErrUnsupported when the
 // backend has no schedules (backend.CapSchedules).
@@ -139,6 +139,8 @@ func (e *Engine) checkSchedule(d workflow.ScheduleDef) error {
 		return names
 	case d.Misfire != workflow.FireOnce && d.Misfire != workflow.Skip && d.Misfire != workflow.FireAll:
 		return fmt.Errorf("%w: schedule %s: there is no misfire policy %d", workflow.ErrMisuse, d.Name, d.Misfire)
+	case d.Misfire == workflow.FireAll && d.SkipIfRunning:
+		return fmt.Errorf("%w: schedule %s: FireAll with SkipIfRunning: of several missed ticks one would run, and the others be skipped for good", workflow.ErrMisuse, d.Name)
 	case d.Window < 0 || d.Jitter < 0:
 		return fmt.Errorf("%w: schedule %s: a misfire window of %v and a jitter of %v: neither is below 0", workflow.ErrMisuse, d.Name, d.Window, d.Jitter)
 	case d.Spec.Loc == time.Local:

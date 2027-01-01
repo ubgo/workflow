@@ -665,7 +665,8 @@ const (
 	// the one before: go on with ContinueAsNew after each hundred, which keeps the Tick, or,
 	// when the order does not matter, Spawn a child for each, with its time in the input.
 	// The run of the next tick would do again what this one has not done yet: give the flow
-	// a LimitBy of one, so that it waits, or the schedule SkipIfRunning.
+	// a LimitBy of one, so that it waits. With SkipIfRunning it is refused: of several missed
+	// ticks one would run, and the others be skipped for good.
 	FireAll
 )
 
@@ -680,7 +681,8 @@ func Misfire(p MisfirePolicy, window time.Duration) ScheduleOption {
 }
 
 // SkipIfRunning skips a tick while the run of an earlier one still works or waits. A
-// run that failed or stopped as changed does not count.
+// run that failed or stopped as changed does not count. FireAll, which makes a run for each
+// tick, is refused beside it.
 func SkipIfRunning() ScheduleOption {
 	return scheduleFunc(func(d *ScheduleDef) { d.SkipIfRunning = true })
 }
@@ -738,6 +740,8 @@ func checkFiring(d ScheduleDef) error {
 		return fmt.Errorf("%w: schedule %s: there is no misfire policy %d", ErrMisuse, d.Name, d.Misfire)
 	case d.Window < 0:
 		return fmt.Errorf("%w: schedule %s: Misfire within %v: the window is 0, for no bound, or more", ErrMisuse, d.Name, d.Window)
+	case d.Misfire == FireAll && d.SkipIfRunning:
+		return fmt.Errorf("%w: schedule %s: FireAll with SkipIfRunning: of several missed ticks one would run, and the others be skipped for good; to run each, one after another, give the flow a LimitBy of one, and for the newest alone take FireOnce", ErrMisuse, d.Name)
 	case d.Jitter < 0:
 		return fmt.Errorf("%w: schedule %s: Jitter(%v): it is 0, for no delay, or more", ErrMisuse, d.Name, d.Jitter)
 	}

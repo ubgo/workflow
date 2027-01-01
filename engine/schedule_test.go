@@ -286,6 +286,7 @@ func TestAScheduleThatCannotTickIsRefused(t *testing.T) {
 		"the machine's own zone":      {func(d *workflow.ScheduleDef) { d.Spec.Loc = time.Local }, workflow.ErrMisuse},
 		"no expression":               {func(d *workflow.ScheduleDef) { d.Spec.Expr = "" }, workflow.ErrMisuse},
 		"a window below 0":            {func(d *workflow.ScheduleDef) { d.Window = -time.Hour }, workflow.ErrMisuse},
+		"FireAll with SkipIfRunning":  {func(d *workflow.ScheduleDef) { d.Misfire, d.SkipIfRunning = workflow.FireAll, true }, workflow.ErrMisuse},
 		"a jitter below 0":            {func(d *workflow.ScheduleDef) { d.Jitter = -time.Second }, workflow.ErrMisuse},
 		"an input the body can't use": {func(d *workflow.ScheduleDef) { d.Input = []byte(`{"ID":7}`) }, workflow.ErrDecode},
 	} {

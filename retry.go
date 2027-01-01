@@ -28,7 +28,8 @@ import (
 // With Attempts it ends after that many tries, with
 // Until at that time, and with both at whichever comes first. One that has a delay
 // and neither of the two never retries, and nobody means that: it is refused with
-// ErrMisuse, by Define and by the call, and so is a field below 0 or a Jitter above 1. The backoff
+// ErrMisuse, by Define and by the call, and so is a field below 0 or a Jitter above 1, but for
+// the Until of a call. The backoff
 // doubles; a curve of its own is DelayFor.
 type RetryPolicy struct {
 	Attempts int           // tries in all, the first included, without those a crash cut off; 1: no retry
@@ -40,6 +41,9 @@ type RetryPolicy struct {
 	// time again. When the next try would be due then or later, the call, or the job, fails at
 	// once with the last error and does not wait for the time to pass. So a failure does not say
 	// that the time is over. Set it well above the worker's poll; 0: no end.
+	// For a time you compute for one call, as with time.Until, give -1 when it is exactly 0.
+	// Below 0 the time is over already, as with a Timeout below 0: a call that was not tried yet
+	// fails at once with ErrTimeout, and nothing is called. Define refuses it.
 	// Alone, with Initial 0, the tries follow each other with no pause until then:
 	// give it a delay.
 	Until time.Duration

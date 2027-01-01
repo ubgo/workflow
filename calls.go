@@ -200,6 +200,9 @@ func (w *work[T]) settings(ctx Ctx, opts []CallOption) error {
 	} else if sc, ok := scopeIn(ctx); ok {
 		w.retry = sc.p.retry
 	}
+	if late := w.retry.Until; late < 0 { // as Timeout(late): the time for the call is over already
+		w.timeout, w.retry.Until = min(w.timeout, late), 1 // over at once for a call that was tried before too
+	}
 	if err := w.retry.check(); err != nil {
 		return fmt.Errorf("call %s: %w", w.id, err)
 	}
