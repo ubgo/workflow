@@ -491,7 +491,8 @@ func LastCall(ctx Ctx) (CallRef, bool) {
 //   - LimitBy needs [ReleaseWhileWaiting] beside a long Until: a few refunds that fail would
 //     keep all others out.
 //   - An Until that is worked out as a rest of a time must not be 0, which means no limit with
-//     Attempts and is refused without them: give -1.
+//     Attempts. Without them it is refused, or gives one try when the policy has nothing else.
+//     Give -1.
 //
 // To charge again after a refund, make an ordinary call: a CallRef of a call that was
 // itself made on such a Ctx fails the run with ErrMisuse, since an effect and what undid
