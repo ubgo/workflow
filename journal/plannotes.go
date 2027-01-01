@@ -523,6 +523,7 @@ func (w childWalk) notesOnReplaced(v View, at string, kept func(call string) boo
 	if w.read == nil {
 		return nil, nil
 	}
+	v = v.withUndone()
 	compensating := v.Compensating()
 	for _, s := range v.stretches() {
 		if s.Instance != v.Instance || s.Attempt > v.Attempt {
@@ -534,7 +535,7 @@ func (w childWalk) notesOnReplaced(v View, at string, kept func(call string) boo
 				continue
 			}
 			w.told[l.Run] = true
-			left, err := whatStands(w.read, l, v.claimOn(r, s))
+			left, err := whatStands(w.read, l, v.claimOnRun(l))
 			if err != nil || left == "" {
 				if err != nil {
 					return notes, err
@@ -571,6 +572,7 @@ type replacedChild struct {
 // gives a new key. at is the call as people name it.
 func (v View) lookIntoReplaced(read ReadRun, identity, at string) (replacedChild, error) {
 	var out replacedChild
+	v = v.withUndone()
 	for _, m := range v.runsFor(identity) {
 		out.runs = append(out.runs, m.run)
 		if said, err := v.isAccepted(read, m.run); err != nil {
@@ -593,7 +595,7 @@ func (v View) lookIntoReplaced(read ReadRun, identity, at string) (replacedChild
 			}
 			return nil
 		}}
-		if err := walk.run(m.run, at, v.claimOn(m.call, m.part), true); err != nil {
+		if err := walk.run(m.run, at, v.claimOnRun(ChildLink{Run: m.run, Identity: identity}), true); err != nil {
 			return out, err
 		}
 	}
@@ -745,12 +747,13 @@ func (v View) childrenLeftBehind(read ReadRun, call string, goes func(ChildLink)
 // childrenLeftIn is childrenLeftBehind for the children that the call had in stretch s.
 func (v View) childrenLeftIn(s Stretch, read ReadRun, call string, goes func(ChildLink) bool) (leftBehind, error) {
 	out := leftBehind{attempt: s.Attempt}
+	v = v.withUndone()
 	r := s.record(call)
 	for _, l := range s.Children {
 		if l.Record != call || !goes(l) {
 			continue
 		}
-		left, err := whatStands(read, l, v.claimOn(r, s))
+		left, err := whatStands(read, l, v.claimOnRun(l))
 		if err != nil {
 			return leftBehind{}, err
 		}

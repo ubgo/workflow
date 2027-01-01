@@ -391,6 +391,32 @@ func (v View) claimOnChild(c startedRun, at string, above compensationClaim) com
 	return newest
 }
 
+// claimOnRun is claimOnChild for child l of the run, over every call that started it for the
+// same, in whichever attempt and at whichever place. Who asks about one child takes this and
+// not the claim on the call at hand: the refund may name the call at the place it had before.
+// Whoever asks of many looks with withUndone first.
+func (v View) claimOnRun(l ChildLink) compensationClaim {
+	if v.undone == nil {
+		v = v.withUndone()
+	}
+	if len(v.undone) == 0 {
+		return compensationClaim{}
+	}
+	var calls []startingCall
+	for _, s := range v.stretches() {
+		for _, c := range slices.Backward(s.Children) {
+			if c.Run == l.Run && c.Identity == l.Identity {
+				calls = append(calls, startingCall{c.Record, s})
+			}
+		}
+	}
+	if len(calls) == 0 {
+		return compensationClaim{}
+	}
+	newest := calls[0]
+	return v.claimOnChild(startedRun{ChildLink: l, starter: newest.in.record(newest.key), in: newest.in, older: calls[1:]}, "", compensationClaim{})
+}
+
 // startedRun is a child of a run, with the newest call that started it: the one that the
 // child's last attempt belongs to.
 type startedRun struct {

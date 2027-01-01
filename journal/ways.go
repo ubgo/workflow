@@ -202,7 +202,7 @@ func (b goingBack) wayToRepeat(u compensation, taken bool) (Way, bool, error) {
 		}
 		return newResetWay(*reset, "sends it again under its own key"), true, nil
 	}
-	if v.Status == RunDone || v.Status == RunCancelled || taken {
+	if _, holds := v.UndoHolds(); holds || v.Status == RunDone || v.Status == RunCancelled || taken { // after an undo it is not resumed
 		return Way{}, false, nil
 	}
 	if bare, err := v.whyNotRepeatable(b.read, u); bare.Text != "" || err != nil {
@@ -245,6 +245,9 @@ func (b goingBack) resetAfterLast() (*ResetRequest, error) {
 // asked here (refuseQuestions).
 func (b goingBack) resetFrom(r Record) (*ResetRequest, error) {
 	if r.Key == b.from.Key && r.Seq == b.from.Seq {
+		return nil, nil
+	}
+	if len(b.v.Undone.held(b.v.Declines)) > 0 { // without a new key for each call that undo gave back it is refused (checkUndone)
 		return nil, nil
 	}
 	b.from, b.next = r, nil
