@@ -164,14 +164,13 @@ func serve(ctx context.Context, worker *engine.Worker) error {
 // snippet:giveup
 // giveUp cancels the failed runs that were started before t and that nobody
 // has repaired. t says nothing of when a run failed: leave out a flow that lives for
-// months, whose run may have failed only tonight. Retention deletes them later, like every cancelled run. A run that
-// cannot be read stops no other: the error names it at the end. It leaves a failed undo
+// months, whose run may have failed only tonight. Retention deletes them later. A run that cannot be
+// read stops no other: the error names it. It leaves a failed undo
 // alone: call undo again for it, for a cancelled one is never made again.
 //
 // Run it when nobody repairs runs: one that is reset between the last look and the
 // cancel is cancelled all the same. A cancel gives no money back: call undo for such a run
-// afterwards, before Retention deletes it. It also frees a key without KeepKey, so stop a
-// webhook that repeats before the cancel, and start the work anew only after the undo.
+// afterwards, before Retention deletes it, and only then start its work anew.
 func giveUp(ctx context.Context, eng *engine.Engine, t time.Time) (n int, err error) {
 	var unread error
 	q := backend.RunQuery{Statuses: []workflow.RunStatus{workflow.StatusFailed}, Limit: 200}
