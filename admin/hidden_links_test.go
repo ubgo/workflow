@@ -127,6 +127,7 @@ func TestHiddenRunLinks(t *testing.T) {
 			routes := []route{
 				{"GET", run, "", detail}, {"GET", run + "?calls_from=1", "", detail},
 				{"GET", run + "/reset-plan?from=~start", "", plan}, {"GET", run + "/reset-plan?from=sub%230", "", plan},
+				{"GET", run + "/reset-points", "", func() any { return new(struct{ Points []admin.ResetPoint }) }},
 				{"GET", "/runs?flow=" + flow, "", page}, {"GET", "/failures?flow=" + flow, "", page}, {"GET", "/changed?flow=" + flow, "", page},
 				{"GET", "/runs", "", page}, {"GET", "/runs?limit=1", "", page}, {"GET", "/failures", "", page}, {"GET", "/changed", "", page},
 				{"GET", "/schedules", "", func() any { return new(struct{ Schedules []admin.Schedule }) }},
@@ -149,6 +150,7 @@ func TestHiddenRunLinks(t *testing.T) {
 			missing := do(t, h, "GET", "/runs/r_00000000000000000000000000000000", "")
 			for _, rt := range []route{
 				{"GET", hidden, "", nil}, {"GET", hidden + "/reset-plan?from=~start", "", nil},
+				{"GET", hidden + "/reset-points", "", nil},
 				{"POST", hidden + "/resume", `{}`, nil}, {"POST", hidden + "/cancel", `{}`, nil},
 				{"POST", hidden + "/reset", `{"from":"~start"}`, nil}, {"POST", hidden + "/send", `{"signal":"approve","value":true}`, nil},
 				{"POST", hidden + "/move", `{"version":1}`, nil},

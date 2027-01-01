@@ -58,7 +58,7 @@ func commands() []command {
 		{"inspect", "RUN", "show one run, its error, what to do, and its calls", argumentCount{1, 1, "one run id"}, inspectCmd},
 		{"cancel", "RUN | --all", "cancel a run, or every run a filter matches", runOrFilter, changeRunsCmd("cancel")},
 		{"resume", "RUN | --all", "resume a changed or failed run, or every one a filter matches", runOrFilter, changeRunsCmd("resume")},
-		{"reset", "RUN --from KEY", "start a run again from a call; --preview shows what would run again", argumentCount{1, 1, "one run id"}, resetCmd},
+		{"reset", "RUN [--from KEY]", "start a run again from a call; --preview shows what would run again, and without --from it lists where a failed run may begin", argumentCount{1, 1, "one run id"}, resetCmd},
 		{"move", "RUN VERSION", "pin a run to another served version of its flow", argumentCount{2, 2, "a run id and a version"}, moveCmd},
 		{"send", "RUN SIGNAL [JSON]", "send a signal to a run", argumentCount{2, 3, "a run id, a signal name and an optional JSON value"}, sendCmd},
 		{"prune", "--before TIME", "forget ended runs that ended before a time", noArguments, pruneCmd},

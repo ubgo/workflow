@@ -69,7 +69,7 @@ func adviceFor(d RunDetail, vs []backend.VersionCount, f Features) *Advice {
 	case d.Status == workflow.StatusFailed:
 		a.Summary = "The run's code returned an error it did not handle. The run has not ended: it waits for an operator."
 		a.Steps = append(a.Steps, ad.step(OpResume, "Fix the cause, then resume it",
-			"Fix what made it fail (a service that was down, a wrong setting), then resume: the run goes on as it stands, and no finished call runs again. A call that failed for good returns the same error again: to make it again, reset from it."),
+			"Fix what made it fail (a service that was down, a wrong setting), then resume: the run goes on as it stands, and no finished call runs again. A call or a child that failed for good returns the same error again: to make it again, reset from its call. The form for a reset lists the failed ones, and so does workflow reset with the id of the run alone."),
 			ad.reset(resetIt, orNewRun), ad.cancel())
 	}
 	a.Summary += ad.below()

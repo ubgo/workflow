@@ -14,6 +14,7 @@ import (
 	"github.com/ubgo/workflow/cron"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/engine/history"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 )
@@ -320,7 +321,7 @@ func ExampleEngine_Reset_failedChild() {
 	_, err = run.Result(ctx)
 	fmt.Println("failed:", err != nil)
 
-	points, err := eng.ResetPoints(ctx, run.Ref())
+	points, err := history.ResetPoints(ctx, be, run.Ref())
 	if err != nil {
 		log.Fatal(err)
 	}

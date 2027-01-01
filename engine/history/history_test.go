@@ -74,6 +74,19 @@ func TestRead(t *testing.T) {
 	}
 }
 
+// A queued run has no point, and its errors are those of Read. The rules for a failed run are
+// tested in package journal, and ExampleEngine_Reset_failedChild has one over a store.
+func TestResetPoints(t *testing.T) {
+	be := memory.New()
+	id := create(t, be, 1, time.Time{})
+	if ps, err := history.ResetPoints(t.Context(), be, workflow.RunRef{ID: id}); err != nil || len(ps) != 0 {
+		t.Errorf("of a queued run: %v, %v", ps, err)
+	}
+	if _, err := history.ResetPoints(t.Context(), struct{ backend.Backend }{be}, workflow.RunRef{ID: id}); !errors.Is(err, workflow.ErrUnsupported) {
+		t.Errorf("a backend that shows no history: %v, want ErrUnsupported", err)
+	}
+}
+
 // All splits the attempts of ended generations into a View each, newest
 // first; attempts a reset ended stay in the Past of their own generation, and
 // a pruned generation is left out.

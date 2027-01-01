@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine/history"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -41,6 +42,38 @@ type ResetPlan struct {
 	EffectsHidden int      `json:"effectsHidden,omitempty"` // 0 when every effect is shown
 
 	read []workflow.RunID // the other runs the plan was worked out from
+}
+
+// ResetPoint is one call that a reset of a failed run may begin at.
+type ResetPoint struct {
+	From     string         `json:"from"`               // for ResetRequest.From
+	KeepDone bool           `json:"keepDone,omitempty"` // for ResetRequest.KeepDone: the children that are done stay
+	Child    workflow.RunID `json:"child,omitempty"`    // the failed child of a Spawn; the API leaves out one that the caller may not see
+	IsGuess  bool           `json:"isGuess,omitempty"`  // the error of the run does not say that it comes from this call
+	Why      string         `json:"why"`                // what failed here, in a sentence
+}
+
+// ResetPoints says at which calls a reset of a failed run may begin, the one to take by
+// default first. It is none for a run that is not failed, and for one whose own code failed:
+// resume that one once the code is corrected. history.ResetPoints has the rules. No point is
+// a promise: look at the PlanReset of it, which may refuse.
+func (a *Admin) ResetPoints(ctx context.Context, id workflow.RunID) ([]ResetPoint, error) {
+	if err := a.need(OpPlanReset); err != nil {
+		return nil, err
+	}
+	r, err := ref(id)
+	if err != nil {
+		return nil, err
+	}
+	ps, err := history.ResetPoints(ctx, a.eng.Backend(), r)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ResetPoint, 0, len(ps))
+	for _, p := range ps {
+		out = append(out, ResetPoint(p))
+	}
+	return out, nil
 }
 
 // PlannedCall is one call a reset runs again.

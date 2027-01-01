@@ -85,7 +85,7 @@ courier#0     do      failed (may have happened)  1      2027-01-04T09:00:00Z  n
 
 The money was taken and the lamp is packed. The courier call failed, and `may have happened` is a warning: the error did not say that nothing was done. Perhaps the courier did book the parcel, and only the answer was lost.
 
-`resume` would not help here. It runs the flow again over what is saved, and the failure of a call is saved too, so the run would fail again at the same place. To ask the courier once more, **reset** the run from that call. Look first at what the reset would do:
+`resume` would not help here. It runs the flow again over what is saved, and the failure of a call is saved too, so the run would fail again at the same place. To ask the courier once more, **reset** the run from that call. When you do not know from which one, give `workflow reset` the run's id alone: it lists the failed calls, and the `Spawn` of a failed child, the best one first, and changes nothing. Look first at what the reset would do:
 
 <!-- snippet: examples/operations/output.txt#preview -->
 ```text

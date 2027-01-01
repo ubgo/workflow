@@ -110,7 +110,7 @@ A run that stopped says what to do, best first. Here the courier had no driver:
 
 A run that waits for a signal has a field to answer it. The answer counts for the question on the page. If the run has gone on meanwhile, it is refused, and the page shows what the run waits for now.
 
-**Reset** always begins with a preview. It lists what stays and what runs again. The courier takes no key, so the page warns that a second request may book a second driver:
+**Reset** of a failed run names the calls it may begin at, each with its reason, and has the best one filled in. It always begins with a preview. It lists what stays and what runs again. The courier takes no key, so the page warns that a second request may book a second driver:
 
 ![The preview of a reset from the courier's call. The charge is kept, and the courier's call has a warning.](../screenshots/admin-preview.png)
 

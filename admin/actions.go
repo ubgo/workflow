@@ -21,7 +21,7 @@ const (
 	ActionListFailures    Action = "failures.list"     // list the failed runs
 	ActionListChanged     Action = "changed.list"      // list the changed runs
 	ActionShowRun         Action = "runs.show"         // read a run; it also decides whose links and rows a caller sees
-	ActionPlanReset       Action = "runs.plan_reset"   // preview a reset
+	ActionPlanReset       Action = "runs.plan_reset"   // preview a reset, and list the calls to begin it at
 	ActionResetRun        Action = "runs.reset"        // reset a run
 	ActionCancelRun       Action = "runs.cancel"       // cancel a run
 	ActionResumeRun       Action = "runs.resume"       // resume a failed or changed run

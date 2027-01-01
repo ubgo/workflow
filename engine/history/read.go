@@ -37,6 +37,24 @@ func Read(ctx context.Context, be backend.Backend, ref workflow.RunRef) (journal
 	return v, err
 }
 
+// ResetPoints says at which calls a reset of a failed run may begin, the one to take by
+// default first, each with its reason; [journal.View.ResetPoints] has the rules. Show the
+// PlanReset of a point, an Engine's, to the person who decides.
+//
+// There is none for a run that is not failed, and for one in which no call and no child
+// failed: then the flow's own code did, and Resume of an Engine goes on once that is corrected.
+// Its errors are those of Read.
+func ResetPoints(ctx context.Context, be backend.Backend, ref workflow.RunRef) ([]journal.ResetPoint, error) {
+	v, err := Read(ctx, be, ref)
+	if err != nil {
+		return nil, err
+	}
+	return v.ResetPoints(func(id workflow.RunID) (journal.View, error) { // it asks for the status alone, and a Spawn may have thousands
+		row, err := be.Get(ctx, workflow.RunRef{ID: id})
+		return journal.View{Run: id, Status: row.Status}, err
+	})
+}
+
 // All returns every generation of a run that is still kept, the newest first;
 // the first one is what Read returns. Use it to find something that was saved
 // before ContinueAsNew. The input of an older generation is not kept, so only

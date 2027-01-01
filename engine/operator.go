@@ -81,8 +81,8 @@ func (e *Engine) Resume(ctx context.Context, ref workflow.RunRef) error {
 // time, and only their keys keep the other side from doing it twice. A run that is
 // done can be reset too: from FromStart it does all the work of its generation again.
 //
-// For a failed run, [Engine.ResetPoints] says at which calls to begin, the best one first:
-// a failed call, or a Spawn with a failed child. When it says none, the flow's own
+// For a failed run, ResetPoints of package engine/history says at which calls to begin, the
+// best one first: a failed call, or a Spawn with a failed child. When it says none, the flow's own
 // code failed: correct it and use [Engine.Resume], which keeps all that was saved.
 // FromStart does everything again. ExampleEngine_Reset_failedChild shows it.
 //
@@ -181,27 +181,6 @@ func (e *Engine) giveBackOperator(ctx context.Context, run workflow.RunID, lease
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	_, _ = e.be.Settle(ctx, lease, journal.Settlement{Run: run, Abandon: true})
-}
-
-// ResetPoints says at which calls a Reset of a failed run may begin, the one to take by
-// default first, each with its reason; [journal.View.ResetPoints] has the rules. It
-// changes nothing. Show the PlanReset of a point to the person who decides. There is none
-// for a run that is not failed, and for one in which no call failed: use [Engine.Resume] for
-// that. It needs a backend that can show histories (ErrUnsupported, backend.CapView).
-func (e *Engine) ResetPoints(ctx context.Context, ref workflow.RunRef) ([]journal.ResetPoint, error) {
-	vw, err := backend.As[backend.Viewer](e.be, backend.CapView)
-	if err != nil {
-		return nil, err
-	}
-	row, err := e.target(ctx, ref, "find where to reset")
-	if err != nil {
-		return nil, err
-	}
-	v, err := vw.View(ctx, row.ID)
-	if err != nil {
-		return nil, err
-	}
-	return v.ResetPoints(func(id workflow.RunID) (journal.View, error) { return vw.View(ctx, id) })
 }
 
 // PlanReset says what a Reset with the same request would do, and changes

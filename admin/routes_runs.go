@@ -187,6 +187,24 @@ func (b resetBody) request() journal.ResetRequest {
 	return req
 }
 
+// resetPoints lists the calls at which a reset of a failed run may begin.
+func (h *handler[P]) resetPoints(w http.ResponseWriter, r *http.Request) {
+	id := workflow.RunID(r.PathValue("id"))
+	if _, ok := h.runResource(w, r, id, ActionPlanReset); !ok {
+		return
+	}
+	ps, err := h.a.ResetPoints(r.Context(), id)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	l := h.links(r, id)
+	for i := range ps {
+		ps[i].Why = l.redactIDs(ps[i].Why)
+	}
+	writeJSON(w, http.StatusOK, l.redactLinks(map[string]any{"points": ps}))
+}
+
 // planReset previews a reset; its options are in the URL: from, next_key
 // (repeated), keep_done and drop_signals (1 or true).
 func (h *handler[P]) planReset(w http.ResponseWriter, r *http.Request) {

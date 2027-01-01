@@ -165,14 +165,15 @@ if damaged := (*backend.DamagedError)(nil); errors.As(err, &damaged) {
 }
 left := 0
 for _, row := range page.Runs {
-	if row.Err.Call == "" {
-		continue // no call of its own failed: the flow's code did, or a child of a Spawn
-	}
 	run := workflow.RunRef{ID: row.ID}
-	view, err := history.Read(ctx, eng.Backend(), run)
-	from := journal.ResetRequest{From: view.Anchor} // of two failed branches, the first
+	points, err := history.ResetPoints(ctx, eng.Backend(), run)
+	if err == nil && (len(points) == 0 || points[0].IsGuess) {
+		continue // the error comes from no call and no child: the flow's code failed
+	}
+	var from journal.ResetRequest
 	var plan journal.ResetPlan
 	if err == nil {
+		from = journal.ResetRequest{From: points[0].From, KeepDone: points[0].KeepDone} // the best one
 		plan, err = eng.PlanReset(ctx, run, from)
 	}
 	if err == nil && needsAPerson(plan) {
@@ -214,7 +215,7 @@ a reset keeps [charge#0 packed#0] and makes 1 call again
 
 The charge stays. Only the mail is made again.
 
-The loop starts from the run's `Anchor`, the failed call to begin with. It also reads the plan before it acts. A call that sends no key, or an older try of which nobody knows what became, could be done twice. Such a run is for a person:
+`history.ResetPoints` says where a failed run may begin again, the best place first: the failed call that the error comes from, or a `Spawn` with a failed child. Each has its reason, in `Why`. The loop also reads the plan before it acts. A call that sends no key, or an older try of which nobody knows what became, could be done twice. Such a run is for a person:
 
 <!-- snippet: examples/engine/main.go#person -->
 ```go

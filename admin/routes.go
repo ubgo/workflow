@@ -14,6 +14,7 @@ func (h *handler[P]) routes() {
 	m.HandleFunc("GET /failures", h.list(ActionListFailures, []workflow.RunStatus{workflow.StatusFailed}))
 	m.HandleFunc("GET /changed", h.list(ActionListChanged, []workflow.RunStatus{workflow.StatusChanged}))
 	m.HandleFunc("GET /runs/{id}", h.showRun)
+	m.HandleFunc("GET /runs/{id}/reset-points", h.resetPoints)
 	m.HandleFunc("GET /runs/{id}/reset-plan", h.planReset)
 	m.HandleFunc("POST /runs/{id}/reset", h.resetRun)
 	m.HandleFunc("POST /runs/{id}/cancel", h.runOp(ActionCancelRun, h.a.Cancel))

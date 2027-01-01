@@ -153,14 +153,15 @@ func repair(ctx context.Context, w io.Writer, eng *engine.Engine) error {
 	}
 	left := 0
 	for _, row := range page.Runs {
-		if row.Err.Call == "" {
-			continue // no call of its own failed: the flow's code did, or a child of a Spawn
-		}
 		run := workflow.RunRef{ID: row.ID}
-		view, err := history.Read(ctx, eng.Backend(), run)
-		from := journal.ResetRequest{From: view.Anchor} // of two failed branches, the first
+		points, err := history.ResetPoints(ctx, eng.Backend(), run)
+		if err == nil && (len(points) == 0 || points[0].IsGuess) {
+			continue // the error comes from no call and no child: the flow's code failed
+		}
+		var from journal.ResetRequest
 		var plan journal.ResetPlan
 		if err == nil {
+			from = journal.ResetRequest{From: points[0].From, KeepDone: points[0].KeepDone} // the best one
 			plan, err = eng.PlanReset(ctx, run, from)
 		}
 		if err == nil && needsAPerson(plan) {

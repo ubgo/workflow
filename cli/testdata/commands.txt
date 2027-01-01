@@ -16,7 +16,7 @@ exit 2
 1|  inspect      RUN                    show one run, its error, what to do, and its calls
 1|  cancel       RUN | --all            cancel a run, or every run a filter matches
 1|  resume       RUN | --all            resume a changed or failed run, or every one a filter matches
-1|  reset        RUN --from KEY         start a run again from a call; --preview shows what would run again
+1|  reset        RUN [--from KEY]       start a run again from a call; --preview shows what would run again, and without --from it lists where a failed run may begin
 1|  move         RUN VERSION            pin a run to another served version of its flow
 1|  send         RUN SIGNAL [JSON]      send a signal to a run
 1|  prune        --before TIME          forget ended runs that ended before a time
@@ -66,7 +66,7 @@ exit 0
 1|  inspect      RUN                    show one run, its error, what to do, and its calls
 1|  cancel       RUN | --all            cancel a run, or every run a filter matches
 1|  resume       RUN | --all            resume a changed or failed run, or every one a filter matches
-1|  reset        RUN --from KEY         start a run again from a call; --preview shows what would run again
+1|  reset        RUN [--from KEY]       start a run again from a call; --preview shows what would run again, and without --from it lists where a failed run may begin
 1|  move         RUN VERSION            pin a run to another served version of its flow
 1|  send         RUN SIGNAL [JSON]      send a signal to a run
 1|  prune        --before TIME          forget ended runs that ended before a time
@@ -114,7 +114,7 @@ exit 0
 1|  inspect      RUN                    show one run, its error, what to do, and its calls
 1|  cancel       RUN | --all            cancel a run, or every run a filter matches
 1|  resume       RUN | --all            resume a changed or failed run, or every one a filter matches
-1|  reset        RUN --from KEY         start a run again from a call; --preview shows what would run again
+1|  reset        RUN [--from KEY]       start a run again from a call; --preview shows what would run again, and without --from it lists where a failed run may begin
 1|  move         RUN VERSION            pin a run to another served version of its flow
 1|  send         RUN SIGNAL [JSON]      send a signal to a run
 1|  prune        --before TIME          forget ended runs that ended before a time
@@ -276,14 +276,14 @@ exit 0
 1|  --url        admin API mount point, e.g. https://app.example.com/admin (env WORKFLOW_ADMIN_URL) (default http://server/admin)
 $ workflow help reset
 exit 0
-1|Usage: workflow reset [flags] RUN --from KEY
+1|Usage: workflow reset [flags] RUN [--from KEY]
 1|
-1|start a run again from a call; --preview shows what would run again.
+1|start a run again from a call; --preview shows what would run again, and without --from it lists where a failed run may begin.
 1|
 1|Flags:
 1|  --drop-signals leave the signals that waits at or after --from took as taken in the old attempt (without it they are kept again, in their first order)
 1|  --dry-run    the same as --preview
-1|  --from       the call to start again from: a call key such as charge#0, ~start or ~body
+1|  --from       the call to start again from: a call key such as charge#0, ~start or ~body. Without it, the calls that a failed run may begin at are listed, and nothing changes
 1|  --header     extra request header 'Name: value', repeatable (env WORKFLOW_ADMIN_HEADER holds one)
 1|  --json       print the API's JSON answer instead of a table
 1|  --keep-done  for each call or spawn made again, keep each unchanged child that ended done
@@ -950,6 +950,25 @@ exit 2
 2|run 'workflow help' for usage
 
 # reset
+$ workflow reset r_1
+> GET /runs/r_1/reset-points
+exit 0
+1|FROM      KEEP DONE  WHY
+1|parts#0   yes        child r_3 of parts#0 failed
+1|charge#0  -          a guess: charge#0 is the last call that failed
+1|nothing was changed. Look at the first: workflow reset r_1 --from parts#0 --keep-done --preview
+$ workflow --json reset r_1
+> GET /runs/r_1/reset-points
+exit 0
+1|{"points":[{"from":"parts#0","keepDone":true,"child":"r_3","why":"child r_3 of parts#0 failed"},{"from":"charge#0","isGuess":true,"why":"charge#0 is the last call that failed"}]}
+$ workflow reset r_2
+> GET /runs/r_2/reset-points
+exit 0
+1|no call and no child of this run failed for good, or the run is not failed. When its code failed, correct that and use resume. To do a part of it again, name the call with --from
+$ workflow reset r_4
+> GET /runs/r_4/reset-points
+exit 1
+2|workflow: admin API: HTTP 404 not_found: no such thing
 $ workflow reset r_1 --from charge#0 --preview
 > GET /runs/r_1/reset-plan?from=charge%230
 exit 0
@@ -1003,9 +1022,9 @@ $ workflow reset
 exit 2
 2|workflow: reset takes one run id
 2|run 'workflow help' for usage
-$ workflow reset r_1
+$ workflow reset r_1 --seen m1
 exit 2
-2|workflow: reset needs --from (a call key, ~start or ~body)
+2|workflow: reset needs --from (a call key, ~start or ~body), the one that was previewed
 2|run 'workflow help' for usage
 $ workflow reset r_1 --from ~start
 exit 2

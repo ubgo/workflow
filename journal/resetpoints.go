@@ -42,8 +42,9 @@ type ResetPoint struct {
 // A point is no promise that the reset is allowed. PlanReset says so, and refuses one
 // that would go back over what was given back.
 //
-// read reads the children of each Spawn until the first that failed, and nothing else. A
-// child that is gone is passed over. It may be nil for a run without children.
+// read reads the children of each Spawn until the first that failed, and nothing else. Only
+// the Status of what it returns counts. A child that is gone (ErrNotFound) is passed over. read
+// may be nil for a run without children.
 func (v View) ResetPoints(read ReadRun) ([]ResetPoint, error) {
 	if v.Status != RunFailed {
 		return nil, nil

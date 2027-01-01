@@ -9,9 +9,9 @@ import (
 )
 
 // resetCmd starts a run again from a call, or with --preview shows what that
-// would do.
+// would do. Without --from it lists the calls that a failed run may begin at.
 func resetCmd(fs *flag.FlagSet) runFunc {
-	from := fs.String("from", "", "the call to start again from: a call key such as charge#0, ~start or ~body")
+	from := fs.String("from", "", "the call to start again from: a call key such as charge#0, ~start or ~body. Without it, the calls that a failed run may begin at are listed, and nothing changes")
 	var next repeatedFlag
 	fs.Var(&next, "next-key", "a call that runs again takes a new key, repeatable")
 	keepDone := fs.Bool("keep-done", false, "for each call or spawn made again, keep each unchanged child that ended done")
@@ -21,7 +21,13 @@ func resetCmd(fs *flag.FlagSet) runFunc {
 	fs.BoolVar(preview, "dry-run", false, "the same as --preview")
 	return func(ctx context.Context, inv *invocation, args []string) error {
 		if *from == "" {
-			return usagef("reset needs --from (a call key, ~start or ~body)")
+			if *seen != "" {
+				return usagef("reset needs --from (a call key, ~start or ~body), the one that was previewed")
+			}
+			_, err := getAndPrint(ctx, inv, runPath(args[0], "reset-points"), func(inv *invocation, p resetPointsJSON) error {
+				return printResetPoints(inv, args[0], p)
+			})
+			return err
 		}
 		if *preview {
 			q := url.Values{"from": {*from}}
@@ -46,6 +52,36 @@ func resetCmd(fs *flag.FlagSet) runFunc {
 		}
 		return postAndPrintRun(ctx, inv, runPath(args[0], "reset"), body, "reset")
 	}
+}
+
+// printResetPoints writes at which calls a run may begin again, the best first, and the command
+// that previews the first.
+func printResetPoints(inv *invocation, run string, p resetPointsJSON) error {
+	if len(p.Points) == 0 {
+		fprintf(inv.stdout, "no call and no child of this run failed for good, or the run is not failed. "+
+			"When its code failed, correct that and use resume. To do a part of it again, name the call with --from\n")
+		return nil
+	}
+	t := newTable(inv.stdout, "FROM", "KEEP DONE", "WHY")
+	for _, at := range p.Points {
+		keep, why := "-", at.Why
+		if at.KeepDone {
+			keep = "yes"
+		}
+		if at.IsGuess {
+			why = "a guess: " + why
+		}
+		t.row(at.From, keep, why)
+	}
+	if err := t.flush(); err != nil {
+		return err
+	}
+	keep := ""
+	if p.Points[0].KeepDone {
+		keep = " --keep-done"
+	}
+	fprintf(inv.stdout, "nothing was changed. Look at the first: workflow reset %s --from %s%s --preview\n", run, p.Points[0].From, keep)
+	return nil
 }
 
 // printResetPlan writes a reset preview.

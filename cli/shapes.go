@@ -115,6 +115,15 @@ type plannedCallJSON struct {
 	Signal    string   `json:"signal"`
 }
 
+type resetPointsJSON struct {
+	Points []struct {
+		From     string `json:"from"`
+		KeepDone bool   `json:"keepDone"`
+		IsGuess  bool   `json:"isGuess"`
+		Why      string `json:"why"`
+	} `json:"points"`
+}
+
 type resetPlanJSON struct {
 	Mark        string            `json:"mark"`
 	From        string            `json:"from"`

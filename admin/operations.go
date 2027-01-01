@@ -21,7 +21,7 @@ const (
 	OpResume         Operation = "resume"          // Resume
 	OpResumeMatching Operation = "resume-matching" // ResumeMatching
 	OpReset          Operation = "reset"           // Reset
-	OpPlanReset      Operation = "plan-reset"      // PlanReset
+	OpPlanReset      Operation = "plan-reset"      // PlanReset and ResetPoints
 	OpMove           Operation = "move"            // Move
 	OpSend           Operation = "send"            // Send
 	OpPrune          Operation = "prune"           // Prune

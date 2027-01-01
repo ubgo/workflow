@@ -171,7 +171,7 @@ func TestExitCodes(t *testing.T) {
 		{"inspect"},
 		{"cancel", "--all"},
 		{"cancel", "r_1", "--flow", "order"},
-		{"reset", "r_1"},
+		{"reset", "r_1", "--seen", "m1"},
 		{"reset", "r_1", "--from", "~start"}, // nobody looked at its preview
 		{"move", "r_1", "zero"},
 		{"send", "r_1", "approve", "not json"},

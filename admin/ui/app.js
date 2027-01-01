@@ -309,11 +309,27 @@
     const keepDone = el('input', { type: 'checkbox' });
     const dropSignals = el('input', { type: 'checkbox' });
     const plan = el('div');
+    // Where to begin is the server's word, not that of a person who reads the calls. A point
+    // is filled in only while nobody has touched the form.
+    const points = el('div');
+    let touched = false;
+    const fill = (p) => {
+      if (![...from.options].some((o) => o.value === p.from)) from.append(el('option', { value: p.from }, p.from)); // of a later page
+      from.value = p.from; keepDone.checked = !!p.keepDone; clear();
+    };
+    const showPoints = async () => {
+      const ps = (await api('GET', '/runs/' + enc(r.id) + '/reset-points')).points || [];
+      if (!ps.length) return;
+      if (!touched) fill(ps[0]);
+      put(points, el('p', {}, ps.length > 1 ? 'This run may begin again at one of these, the best first:' : 'This run may begin again here:'),
+        el('ul', {}, ps.map((p) => el('li', {}, button(p.from, () => { touched = true; fill(p); }), ' ', p.why, p.keepDone ? '. Keep done children.' : '.'))));
+    };
+    if (r.status === 'failed') showPoints().catch((e) => put(points, el('p', { class: 'muted small' }, 'Where to begin is not known: ' + e.message)));
     // The request a preview showed is frozen: Reset now sends exactly it,
     // and any change to the form drops the preview, so a reset never acts on
     // options nobody saw the plan of.
     const clear = () => put(plan);
-    for (const f of [from, keepDone, dropSignals]) f.addEventListener('change', clear);
+    for (const f of [from, keepDone, dropSignals]) f.addEventListener('change', () => { touched = true; clear(); });
     const list = (xs) => (xs && xs.length ? xs.join(', ') : '');
     // A refusal can list everything the run did and gave back: it stays on the
     // page, under the form, until the form changes.
@@ -364,7 +380,7 @@
     };
     noteMore();
     return {
-      el: el('div', { class: 'panel' }, el('h2', {}, 'Reset'),
+      el: el('div', { class: 'panel' }, el('h2', {}, 'Reset'), points,
         el('div', { class: 'row' }, 'From', from, el('label', {}, keepDone, ' keep done children'), el('label', {}, dropSignals, ' drop taken signals'), preview), fromNote, plan),
       addCalls,
     };

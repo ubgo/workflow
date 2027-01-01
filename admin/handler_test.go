@@ -36,6 +36,7 @@ func routesFor(id workflow.RunID) []route {
 		{"GET", "/failures", "", admin.ActionListFailures},
 		{"GET", "/changed", "", admin.ActionListChanged},
 		{"GET", r, "", admin.ActionShowRun},
+		{"GET", r + "/reset-points", "", admin.ActionPlanReset},
 		{"GET", r + "/reset-plan?from=~start", "", admin.ActionPlanReset},
 		{"POST", r + "/send", `{"signal":"approve","value":true}`, admin.ActionSend},
 		{"POST", r + "/move", `{"version":1}`, admin.ActionMoveRun},
