@@ -57,7 +57,7 @@ func notCoveredError(all []NotCovered) error {
 // now: its key service does not answer, or this host does not hold the key or the codec.
 // Nothing was undone, and nobody has to give anything back by hand: call Run again later, or
 // where the key is held. Only for a key that is gone for good give back by hand what still
-// stands, and name it in Skip, which needs no key. The error is a *NotOpenedError.
+// stands, and name it in Skip, which needs no key; then do not resume the run. The error is a *NotOpenedError.
 var ErrNotOpened = errors.New("undo: payloads cannot be opened now")
 
 // NotOpenedError names the effects behind ErrNotOpened. In it journal.Temporary finds an outage,
@@ -100,11 +100,15 @@ const openLater = "give back nothing by hand for it yet, and call undo again lat
 
 // byHand is the way out of a refusal that no undo action can settle: each reason ends
 // with what to do about it.
-const byHand = "look at the provider, give back by hand what still stands, and then pass its name to undo.Skip"
+const byHand = "look at the provider, give back by hand what still stands, and then pass its name to undo.Skip. " + notAgain
+
+// notAgain is what to leave alone after that: Skip marks nothing, so nobody stops a resume
+// that builds on what a person gave back.
+const notAgain = "If you gave it back, do not resume this run: start a new one, or reset with NextKey"
 
 // onlyTheRest is byHand for what may be one thing with an effect that has a name of its own.
 const onlyTheRest = "give back by hand only what is none of that, and then pass the name of this generation to undo.Skip. " +
-	"If you gave that back by hand too, pass its name as well, or it is given back twice"
+	"If you gave that back by hand too, pass its name as well, or it is given back twice. " + notAgain
 
 // undoneBefore is the way out of a refusal of an effect that undo gave back before.
 const undoneBefore = "undo gave this one back already, so give back nothing for it, and pass its name to undo.Skip"

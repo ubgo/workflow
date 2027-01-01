@@ -278,7 +278,7 @@ func (w *runPlanner) planTry(r callRecord, covered compensation) error {
 		w.refuse(path, r.Action+": an earlier try failed or its worker crashed, and the action is not keyed, so that try may have made an effect too: "+byHand)
 	case w.skip[path]:
 	case w.byName[r.Action] == nil:
-		return w.refuseEffect(r, r.Action+", finished", "pass its undo action, or give it back by hand and pass its name to undo.Skip")
+		return w.refuseEffect(r, r.Action+", finished", "pass its undo action, or give it back by hand and pass its name to undo.Skip. "+notAgain)
 	case len(r.Input) == 0 || len(r.Output) == 0:
 		return w.refuseEffect(r, r.Action+": its saved input or result is no longer kept", byHand)
 	default:

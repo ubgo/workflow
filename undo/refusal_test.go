@@ -63,6 +63,9 @@ func TestARefusalSaysTheWayOut(t *testing.T) {
 			if !strings.Contains(err.Error(), "undo.Skip") {
 				t.Errorf("the refusal does not say that Skip passes over it: %v", err)
 			}
+			if !strings.Contains(err.Error(), "do not resume this run") {
+				t.Errorf("the refusal does not say that nothing holds the run after a refund by hand: %v", err)
+			}
 		})
 	}
 }
