@@ -466,8 +466,17 @@ func SkipWhenFull() LimitOption { return limitFunc(func(s *limitSettings) { s.sk
 // then in the order they were due; between two flows with the same key there is no order.
 // A worker takes up to its Slots runs at once, 10 by default, and those ask for the key
 // side by side, so among them a lower priority may come first. Where that matters, give
-// the flow a [Queue] and one worker of its own, with no more Slots than max, and
-// ReleaseWhileWaiting if its runs wait: a waiting run keeps the key, not the worker's Slot.
+// the flow a [Queue] and one worker of its own, in one process. How many Slots that worker
+// may have depends on what a run does with its place while it waits:
+//
+//   - It gives the place back (ReleaseWhileWaiting), or never waits: no more Slots than max.
+//   - It keeps the place, as a house does while the fitters are on its roof: one Slot, and no
+//     ReleaseWhileWaiting. A waiting run keeps the key and not the worker's Slot, so the next
+//     run asks, and with one Slot the runs ask one after the other. Long work of one then
+//     holds up all the others: put it in a child with a queue of its own.
+//
+// With such a worker in two processes, as for a moment in a deploy, there are still never
+// more than max, but a lower priority may come first again.
 //
 // It counts runs, not calls. To limit the calls to one service, put the Do in a
 // small flow of its own, give that flow the limit, and Call it. The action must
@@ -476,8 +485,8 @@ func SkipWhenFull() LimitOption { return limitFunc(func(s *limitSettings) { s.sk
 // For many such calls side by side, [Spawn] that small flow: a branch of [Go] cannot
 // Call. The calls that give the work back go to the same service, so give their flow the
 // same key. No [Compensating] can link them to a Spawn, so they send the provider a key
-// made from the id of the work, and package undo is told of both in undo.Skip. The
-// example LimitedAndGivenBack of package engine has all of it.
+// made from the id of the work, and package undo is told of both in undo.Skip.
+// Example_limitedAndGivenBack of package engine has all of it.
 func (fl Flow[In, Out]) LimitBy(max int, key func(In) string, opts ...LimitOption) Flow[In, Out] {
 	l := limit[In]{max: max, key: key}
 	for o := range given(opts) {
