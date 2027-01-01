@@ -224,6 +224,10 @@ func TestStartTxUsesOneConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	host, ctx := eng.Tx(nopTxFor(t)), context.Background()
+	current := backend.FlowVersionOp{Flow: txFlow.Name(), Change: true, Mode: backend.ModeSet, Current: txFlow.Version()}
+	if _, err := tm.FlowVersion(ctx, current); err != nil { // for the start that knows the flow by its name alone
+		t.Fatal(err)
+	}
 	limited := txFlow.LimitBy(1, func(in) string { return "k" })
 	skips := txFlow.LimitBy(1, func(in) string { return "s" }, workflow.SkipWhenFull())
 	byName := workflow.Ref[in, out]("tx-flow")
