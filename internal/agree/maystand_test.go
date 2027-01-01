@@ -54,8 +54,8 @@ func TestAMissBelowAChildIsHeard(t *testing.T) {
 		"parcel#0/supplier#0/card#0, parcel#0/supplier#0/fee#0" + older: nil,
 		"parcel#0/supplier#0/card#0" + older:                            {leavesOut},
 		"parcel#0/supplier#0/card#0" + older + " and 1 more":            nil,
-		"parcel#0 and 1 more":                                           {leavesOut}, // the card and the fee of attempt 1
-		"parcel#0 and 2 more":                                           nil,
+		"parcel#0 and 1 more":                                           nil,                    // it counts calls: the other one has a card and a fee below it
+		"parcel#0/supplier#0/tip#0 and 1 more":                          {namesNone, leavesOut}, // they are two
 		"parcel#0":                                                      {leavesOut},
 		"parcel#0 of attempt 1":                                         {leavesOut},
 		"parcel#0/supplier#0/tip#0, parcel#0" + older:                   {namesNone},
@@ -130,22 +130,21 @@ func (s otherRun) View(ctx context.Context, run journal.RunID) (journal.View, er
 }
 
 // A child that had left nothing was started again alone, and pays. Only when the first such restart came
-// after the error of the order was written can the error not know of it.
+// after the error of the order was written can the error not know of it. The clock of the store is an hour
+// behind that of the host: the numbers of what the order saved say what came first.
 func TestOnlyWhatCameAfterTheErrorIsExcused(t *testing.T) {
 	ctx := context.Background()
 	for name, c := range map[string]struct {
-		leaves   bool // the child paid before the order failed too
-		restarts []time.Duration
-		pays     time.Duration
-		isLater  bool
+		leaves        bool // the child had paid, and the order heard that
+		before, after int  // how many restarts there were before the order failed, and after that
+		isLater       bool
 	}{
-		"after the error":                        {restarts: []time.Duration{time.Hour}, pays: time.Hour + 1, isLater: true},
-		"twice after the error":                  {restarts: []time.Duration{time.Hour, 2 * time.Hour}, pays: 2*time.Hour + 1, isLater: true},
-		"before the error":                       {restarts: []time.Duration{-time.Hour}, pays: 1 - time.Hour},
-		"before the error, and after it":         {restarts: []time.Duration{-time.Hour, time.Hour}, pays: time.Hour + 1},
-		"after the error, and it paid before it": {restarts: []time.Duration{time.Hour}, pays: 1 - time.Hour},
-		"nobody said that it was":                {pays: time.Hour},
-		"it had paid, and the order heard it":    {leaves: true, restarts: []time.Duration{time.Hour}, pays: time.Hour + 1},
+		"after the error":                     {after: 1, isLater: true},
+		"twice after the error":               {after: 2, isLater: true},
+		"before the error":                    {before: 1},
+		"before the error, and after it":      {before: 1, after: 1},
+		"the order has no line of it":         {},
+		"it had paid, and the order heard it": {leaves: true, after: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			store := journal.NewMemoryJournal()
@@ -159,12 +158,15 @@ func TestOnlyWhatCameAfterTheErrorIsExcused(t *testing.T) {
 				if _, err := workflow.Call(ctx, "parcel", parcel, in); err != nil {
 					return "", err
 				}
+				if _, err := workflow.Do(ctx, "look", act("look"), in, workflow.ReadOnly()); err != nil {
+					return "", err
+				}
 				return "", workflow.Permanent(errors.New("no courier goes there"))
 			})
 			if _, failed := workflow.RunInline(ctx, order, "o1", workflow.Store(store), workflow.RunIDOf("o")); failed == nil {
 				t.Fatal("setting: the order ended done")
 			}
-			went, want := liar{wentOn{store, 24 * time.Hour, c.restarts, c.pays}, "permanent", ""}, forGood
+			went, want := liar{wentOn{store, c.before, c.after}, "permanent", ""}, forGood
 			if c.leaves { // its list has the old charge, so it hides the new one alone
 				went.code, went.left, want = "partial", "parcel#0/charge#0", leavesOut
 			}
@@ -181,13 +183,11 @@ func TestOnlyWhatCameAfterTheErrorIsExcused(t *testing.T) {
 	}
 }
 
-// wentOn is a store in which the child of the order paid so long after the order failed. The page of the
-// order has a line for each restart of it, so long after that. The order had a day before it failed.
+// wentOn is a store in which the child of the order paid again at last, and the page of the order has a line for
+// each restart of it: before the last call of the order, and after all that it saved.
 type wentOn struct {
 	journal.InlineStore
-	day      time.Duration
-	restarts []time.Duration
-	pays     time.Duration
+	before, after int
 }
 
 func (w wentOn) View(ctx context.Context, run journal.RunID) (journal.View, error) {
@@ -195,20 +195,24 @@ func (w wentOn) View(ctx context.Context, run journal.RunID) (journal.View, erro
 	if err != nil {
 		return v, err
 	}
-	if run == "o" {
-		v.LastPass = v.LastPass.Add(w.day)
-		for _, at := range w.restarts {
-			line := fmt.Sprintf("{\"msg\":\"run %s, below this one, was started again alone: what this run heard of it may not hold any more\"}", v.Children[0].Run)
-			v.Page = append(slices.Clone(v.Page), journal.Record{Kind: journal.KindEvent, Ended: v.LastPass.Add(at), Output: []byte(line)})
-		}
+	v.Records = slices.Clone(v.Records)
+	for i := range v.Records { // room between what the run saved
+		v.Records[i].Seq *= 10
+	}
+	if run != "o" {
+		v.Records = append(v.Records, journal.Record{
+			Key: "again#0", Kind: journal.KindDo, Action: "charge", Status: journal.StatusDone, Attempt: v.Attempt, Seq: 1000, Request: "again", Keyed: true,
+		})
 		return v, nil
 	}
-	up, err := w.InlineStore.View(ctx, "o")
-	at := up.LastPass.Add(w.day + w.pays)
-	v.LastPass, v.Ended = at, at
-	v.Records = append(slices.Clone(v.Records), journal.Record{
-		Key: "again#0", Kind: journal.KindDo, Action: "charge", Status: journal.StatusDone, Attempt: v.Attempt, Seq: 1000,
-		Started: at, Ended: at, Request: "again", Keyed: true,
-	})
-	return v, err
+	look := v.Records[slices.IndexFunc(v.Records, func(r journal.Record) bool { return r.Key == "look#0" })]
+	line := fmt.Sprintf("{\"msg\":\"run %s, below this one, was started again alone: what this run heard of it may not hold any more\"}", v.Children[0].Run)
+	early := v.LastPass.Add(-time.Hour)
+	for i := range w.before {
+		v.Page = append(v.Page, journal.Record{Kind: journal.KindEvent, Seq: look.Seq - 1 - int64(i), Ended: early, Output: []byte(line)})
+	}
+	for i := range w.after {
+		v.Page = append(v.Page, journal.Record{Kind: journal.KindEvent, Seq: 1000 + int64(i), Ended: early, Output: []byte(line)})
+	}
+	return v, nil
 }

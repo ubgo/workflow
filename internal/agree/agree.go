@@ -14,7 +14,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/undo"
@@ -277,27 +276,29 @@ func (h *history) notePruned(v journal.View, prefix string, last map[int]int, is
 	}
 }
 
-// toldEnd is what a call heard of the end of its child, and when: the zero value when it heard nothing.
+// toldEnd is what a call heard of the end of its child: the zero value when it heard nothing.
 type toldEnd struct {
-	at      time.Time
-	nothing bool // it said that nothing of the child is left
+	seq     int64 // the number that the run gave to what it heard
+	nothing bool  // it said that nothing of the child is left
 }
 
 // toldBy reads what the call heard. A Spawn is done once its children are started, and hears in a signal
 // that all ended. One that comes after the last pass of its run is heard by nobody.
 func toldBy(v journal.View, s journal.Stretch, r journal.Record) toldEnd {
-	if r.Kind != journal.KindSpawn {
-		if r.Status != journal.StatusDone && (r.Err == nil || r.Err.End == nil) {
-			return toldEnd{}
-		}
-		return toldEnd{r.Ended, r.NothingLeft || r.NoEffect || r.Status != journal.StatusDone && r.Definite}
+	isSpawn := r.Kind == journal.KindSpawn
+	if !isSpawn && r.Status != journal.StatusDone && (r.Err == nil || r.Err.End == nil) {
+		return toldEnd{}
 	}
 	name := journal.Address{Instance: cmp.Or(s.Instance, v.Instance), Attempt: r.Attempt, Key: r.Key}.GroupSignal()
 	for _, part := range stretchesOf(v) {
 		for _, x := range part.Records {
 			var g journal.GroupEnd
-			if x.Kind == journal.KindSignal && x.ID == name && !x.At.After(v.LastPass) && json.Unmarshal(x.Output, &g) == nil {
-				return toldEnd{x.At, g.NothingLeft}
+			switch {
+			case x.Kind != journal.KindSignal:
+			case !isSpawn && x.Key == r.Took:
+				return toldEnd{x.Seq, r.NothingLeft || r.NoEffect || r.Status != journal.StatusDone && r.Definite}
+			case isSpawn && x.ID == name && !x.At.After(v.LastPass) && json.Unmarshal(x.Output, &g) == nil:
+				return toldEnd{x.Seq, g.NothingLeft}
 			}
 		}
 	}
