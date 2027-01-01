@@ -433,9 +433,15 @@ func LastCall(ctx Ctx) (CallRef, bool) {
 // the refund return nil: the program in examples/undo does. A refund of all in several
 // parts belongs in one action, which returns an error until all of it is back.
 //
+// The cancel of a booking whose seller keeps a fee by a rule of its own is a compensation:
+// the booking is gone and nothing more will ever come back. The link says that nothing is
+// left to give back, not that all the money came.
+//
 // After a call that failed with nobody knowing, the refund must give back all that its tries
 // may have made, not one of them; the library takes it at its word. A try that ran out of
 // time may still do its work after the refund, so that refund must also stop what comes later.
+// The body has no receipt then, and cannot read the [CallKey] of that call. So put a reference
+// of your own into the input of the charge and send it along: the refund asks the provider by it.
 //
 // Never change a compensation of which nobody knows what became: only the same one may be
 // sent again, with the same input, the same action by name, and still Keyed. Another

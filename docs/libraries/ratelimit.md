@@ -89,7 +89,7 @@ func (u *Upstream) Run(ctx context.Context, product string) (string, error) {
 +20s lamp
 ```
 
-A call may be put off like this 100 times. After that it fails.
+A call may be put off like this 100 times. After that it fails. Where hundreds of calls wait for a small bucket, use `Take` and give the call a `Retry` with an `Until` and no `Attempts`: it then tries until that time is over.
 
 Which one to use:
 

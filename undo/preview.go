@@ -29,7 +29,10 @@ type PlannedEffect struct {
 	Key    string          `json:"key"`    // its name, as Result.Undone and Skip have it
 	Action string          `json:"action"` // the name of the action that made it
 	Undo   workflow.RunRef `json:"undo"`   // its undo run, whether or not it exists yet
-	Undone bool            `json:"undone"` // it was undone by an earlier Run, and this one would pass it by
+	// Undone says that an earlier Run undid it, and this one would pass it by. It is false
+	// also when another run of yours gave it back. Undo does not know of that and calls the
+	// action's Undo, which has to ask what is left. So false does not say that money will move.
+	Undone bool `json:"undone"`
 	// Stuck says why Run stops at this effect, which leaves those after it as they are, and
 	// what to do: its undo run was cancelled, or stopped as changed, before it gave the
 	// effect back. "" when it did not.

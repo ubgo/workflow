@@ -28,6 +28,11 @@
 // ends the time a worker may hold it, as if that worker had died, and the run
 // is taken a second time.
 //
+// A long jump makes all that came due in it late, at the end of it. To let each thing happen
+// at its own time, go from one to the next: the earliest time ahead of the clock among
+// RunRow.DueAt of the queued and waiting runs (Engine.Query) and ScheduleRow.Next of the
+// schedules that are not paused (Engine.Schedules). Call Idle, set the clock to it, and so on.
+//
 // To get past the delay before another try, advance by the longest it can be:
 // the policy's Max, which bounds the Jitter too. Without a Max it is the doubled
 // delay and the share of Jitter more. Max does not bound a delay that the action or
