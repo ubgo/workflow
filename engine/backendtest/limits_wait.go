@@ -27,6 +27,7 @@ var limitWaitCases = []testCase{
 	{"limits/a-refusal-leaves-a-moved-run-alone", limitsMovedAside},
 	{"limits/a-refusal-leaves-a-continued-run-alone", limitsContinuedAside},
 	{"limits/runs-asked-again-let-others-pass", limitsAskedAgain},
+	{"limits/a-refusal-puts-off-no-timeout", limitsTimeouts},
 	{"limits/random-keys-all-end", limitsRandom},
 }
 
@@ -449,6 +450,59 @@ func limitsBacklog(t *testing.T, h Harness) {
 	f.wait(11 * time.Second)
 	if cs := f.claim("n1", waiting, "post"); len(cs) != waiting {
 		t.Fatalf("after the RecheckAt of one refusal a claim took %d runs, want all %d that wait for the key", len(cs), waiting)
+	}
+}
+
+// limitsTimeouts: two runs of a flow with a Timeout of a minute wait for a full key.
+// The minute of the older one is over when a claim takes the younger one first, and
+// that one is refused. A claim finds the older one still, since only a pass can end
+// it, and the younger one when its own minute is over and not before: also when the
+// refusals say that room may come from outside at a later time.
+func limitsTimeouts(t *testing.T, h Harness) {
+	for _, recheck := range []time.Duration{0, 5 * time.Minute} {
+		f := newFixture(t, h)
+		key := journal.LimitKey{Key: "acct:7", Max: 1}
+		holder := f.createRun("holder")
+		if !f.admit(f.claimOne("holder", holder), nil, key) {
+			t.Fatal("the first run was refused")
+		}
+		refuse := func(c backend.Claimed) {
+			t.Helper()
+			a := backend.Admission{Run: c.Row.ID, Lease: c.Lease, Keys: []journal.LimitKey{key}, Timeout: time.Minute}
+			if recheck != 0 {
+				a.RecheckAt = f.now().Add(recheck)
+			}
+			if ok, _, err := f.limiter().Admit(f.ctx, a); err != nil || ok {
+				t.Fatalf("admit at a full key: %v, %v; want refused", ok, err)
+			}
+		}
+		// take claims one run and wants it to be id.
+		take := func(what string, n int, id workflow.RunID) backend.Claimed {
+			t.Helper()
+			cs := f.claim("n1", n, "job")
+			if len(cs) != 1 || cs[0].Row.ID != id {
+				t.Fatalf("recheck in %v: %s: a claim took %d runs, want that one", recheck, what, len(cs))
+			}
+			return cs[0]
+		}
+		create := func() workflow.RunID {
+			r := newRun("job", "")
+			r.Limits = []journal.LimitKey{key}
+			return f.create(r)[0]
+		}
+		older := create()
+		refuse(take("the older run is due", 1, older))
+		f.wait(50 * time.Second)
+		younger := create()
+		f.wait(15 * time.Second)
+		refuse(take("the younger run is due longer than the older one", 1, younger))
+		f.done(take("the minute of the older run is over", 10, older))
+		f.wait(40 * time.Second)
+		if cs := f.claim("n1", 10, "job"); len(cs) != 0 {
+			t.Fatalf("recheck in %v: a claim took %d runs, want none: the minute of the younger run is not over", recheck, len(cs))
+		}
+		f.wait(10 * time.Second)
+		f.done(take("the minute of the younger run is over", 10, younger))
 	}
 }
 

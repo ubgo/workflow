@@ -18,7 +18,7 @@ package sqlstore
 //	            it back (claimTimes). It is the claim's index.
 //	            A save. Renew (claimWhileRunningSQL), SetPaused (claimAfterPauseSQL),
 //	            an offer (claimSQL), an offer taken back (recheckedSQL), a run set aside
-//	            beside a refused one (recheckedAtSQL or NULL), passOver: a minute on.
+//	            beside a refused one (recheckedAtSQL), passOver: a minute on.
 //	            deleteRun: NULL.
 //	paused      1 while a pause covers the run's flow or queue.
 //	            SetPaused, on live runs alone. The save that creates a run, or makes a
@@ -34,7 +34,7 @@ package sqlstore
 //	            beside it (setAside). Cleared by the claim that takes the run, a move,
 //	            the stop of the run, a write that gives back all its slots
 //	            (releaseAll) and passOver.
-//	recheck_at  when it may ask again though the key is full (Admission.RecheckAt).
+//	recheck_at  when it may ask again though the key is full (Admission.AskAgainAt).
 //	outside     the slots of that key that were held outside the engine then.
 //	            Both are written and cleared with blocked.
 //	woken       the key whose free slot a claimed run was offered.

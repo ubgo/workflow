@@ -105,10 +105,14 @@ func runWaitCols() []decl.Column {
 		// that saved none without reading a history.
 		decl.Col("calls", decl.Int),
 		// recheck_at is when a run may be claimed again though its key is
-		// still full, because the cap comes from a MaxOf that may answer more
-		// by then (backend.Admission.RecheckAt). NULL when only a free slot or
-		// a new stored cap helps it.
+		// still full: room may have come that the store does not see, or the
+		// run's own timeout is over (backend.Admission.AskAgainAt). NULL when
+		// only a free slot or a new stored cap helps it.
 		decl.Null("recheck_at", decl.Int),
+		// timeout_from is what the run's whole-run timeout counts from
+		// (journal.StateAttempt.TimeoutFrom), so that a refusal can give each run
+		// it sets aside its own recheck_at without reading the states.
+		decl.Col("timeout_from", decl.Int),
 		// outside is how many slots of the blocked key were held outside this
 		// engine (HeldOutside) when the run was refused. The key is full for
 		// this run while these and the slots held here reach the cap.

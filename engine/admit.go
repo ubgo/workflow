@@ -51,7 +51,8 @@ func (e *Engine) SetLimit(ctx context.Context, key string, l backend.Limit) erro
 // and only before its first renewal is due: after a slower claim the admission
 // is the first to hear that the run was taken away. A run that does not get a
 // slot is given back with no try counted; the backend's claim passes over it
-// until the full key has room or its RecheckAt passes. ok is false for a run that
+// until the full key has room or the time to ask again comes
+// (Admission.AskAgainAt). ok is false for a run that
 // is not admitted, and end is then what is to be told of it.
 func (p *pass) admit(k *keeper) (end passEnd, ok bool) {
 	keys, err := p.limitKeys(k.ctx)
@@ -69,7 +70,8 @@ func (p *pass) admit(k *keeper) (end passEnd, ok bool) {
 	if len(keys) == 0 && p.c.NoLimits && p.e.opt.clock.Now().Before(p.sent.Add(p.e.opt.lease/3)) {
 		return passEnd{}, true // no slot to win, and no renewal due that could tell more
 	}
-	a := backend.Admission{Run: p.id, Lease: p.c.Lease, Pin: p.c.Row.Pin, Keys: keys, Max: p.w.caps(k.ctx, keys)}
+	a := backend.Admission{Run: p.id, Lease: p.c.Lease, Pin: p.c.Row.Pin, Keys: keys, Max: p.w.caps(k.ctx, keys),
+		Timeout: hostkit.SettingsOf(p.def).Timeout}
 	if a.Outside, err = p.w.outside(k.ctx, keys); err != nil {
 		return p.notAdmitted(k, "HeldOutside failed: nothing admitted under the key", err), false
 	}
@@ -103,21 +105,16 @@ func (p *pass) notAdmitted(k *keeper, what string, err error) passEnd {
 // recheckAt is when the claim looks again at a run refused for a full key
 // though no slot is given back: the give-back delay from now, by the
 // backend's clock, when a MaxOf answer or a HeldOutside count, which the
-// backend's own count never sees, may change; and no later than the end of
-// the run's whole-run timeout. Zero when neither applies.
+// backend's own count never sees, may change. Else zero.
 func (p *pass) recheckAt(ctx context.Context, keys []journal.LimitKey, outside map[string]int) (time.Time, error) {
-	var at time.Time
-	if p.w.asksMaxOf(keys) || heldOutside(outside) {
-		now, err := p.e.now(ctx)
-		if err != nil {
-			return time.Time{}, err
-		}
-		at = now.Add(p.e.opt.giveBack)
+	if !p.w.asksMaxOf(keys) && !heldOutside(outside) {
+		return time.Time{}, nil
 	}
-	if end, limited := p.deadline(); limited && (at.IsZero() || end.Before(at)) {
-		at = end
+	now, err := p.e.now(ctx)
+	if err != nil {
+		return time.Time{}, err
 	}
-	return at, nil
+	return now.Add(p.e.opt.giveBack), nil
 }
 
 // heldOutside reports whether HeldOutside counted a holder of a key.

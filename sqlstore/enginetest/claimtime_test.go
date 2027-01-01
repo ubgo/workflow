@@ -295,14 +295,19 @@ func (r *claimTimeRig) offers(c *timedRun) {
 }
 
 // TestClaimTimeOfARunSetAside: a refused admission sets the due run beside it aside
-// with the claim_at that a save of that run writes, for each time to ask again.
+// with the claim_at that a save of that run writes, for each time to ask again: one
+// given with the refusal, and the end of the run's own timeout.
 func TestClaimTimeOfARunSetAside(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		t.Parallel()
 		r := newClaimTimeRig(t, e)
-		for i, recheck := range []time.Duration{0, -2 * time.Hour, 3 * time.Hour} { // none, before the runs were due, later
+		for i, ask := range []struct{ recheck, timeout time.Duration }{
+			{}, {recheck: -2 * time.Hour}, {recheck: 3 * time.Hour}, // none, before the runs were due, later
+			{timeout: 30 * time.Minute}, {timeout: 3 * time.Hour}, {timeout: math.MaxInt64}, // over, still to come, past what a column holds
+			{recheck: 3 * time.Hour, timeout: 2 * time.Hour}, {recheck: time.Hour, timeout: 5 * time.Hour}, // the one first, then the other
+		} {
 			flow, key := "aside-"+strconv.Itoa(i), "full-"+strconv.Itoa(i)
-			name := fmt.Sprintf("a run set aside, recheck in %v", recheck)
+			name := fmt.Sprintf("a run set aside, recheck in %v, timeout %v", ask.recheck, ask.timeout)
 			limit := []journal.LimitKey{{Key: key, Max: 1}}
 			r.must("set limit", r.be.SetLimit(r.ctx, key, backend.MaxRuns(0)))
 			var ids []workflow.RunID
@@ -312,6 +317,7 @@ func TestClaimTimeOfARunSetAside(t *testing.T) {
 				_, err := r.be.Create(r.ctx, nr)
 				r.must("create", err)
 				ids = append(ids, nr.ID)
+				r.clk.Advance(time.Minute) // each has a time of its own
 			}
 			r.clk.Advance(time.Hour)
 			cs, _, err := r.be.Claim(r.ctx, claimOf(flow, 1))
@@ -322,9 +328,9 @@ func TestClaimTimeOfARunSetAside(t *testing.T) {
 			if cs[0].Row.ID == beside {
 				beside = ids[1]
 			}
-			a := backend.Admission{Run: cs[0].Row.ID, Lease: cs[0].Lease, Keys: limit}
-			if recheck != 0 {
-				a.RecheckAt = r.clk.Now().Add(recheck)
+			a := backend.Admission{Run: cs[0].Row.ID, Lease: cs[0].Lease, Keys: limit, Timeout: ask.timeout}
+			if ask.recheck != 0 {
+				a.RecheckAt = r.clk.Now().Add(ask.recheck)
 			}
 			if ok, _, err := r.be.Admit(r.ctx, a); err != nil || ok {
 				t.Fatalf("admitted %v, %v; want a refusal", ok, err)
@@ -335,7 +341,13 @@ func TestClaimTimeOfARunSetAside(t *testing.T) {
 			if !waits {
 				t.Fatalf("%s: it does not wait for the key", name)
 			}
+			v, err := r.be.View(r.ctx, beside)
+			r.must("view", err)
+			want := a.AskAgainAt(v.TimeoutFrom)
 			got := r.claimAt(beside)
+			if due := v.DueAt; !want.IsZero() && ask.timeout != math.MaxInt64 && got != max(want.UnixNano(), due.UnixNano()) {
+				t.Errorf("%s: claim_at is %d, want %v, or its due time %v when that is later", name, got, want, due)
+			}
 			r.same("the refusal", name, got, r.saved(beside))
 		}
 		r.both()

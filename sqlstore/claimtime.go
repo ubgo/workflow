@@ -1,6 +1,9 @@
 package sqlstore
 
 import (
+	"time"
+
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -110,9 +113,40 @@ const recheckedSQL = `CASE
 END`
 
 // recheckedAtSQL is recheckedSQL for a due run that starts to wait for a key in the
-// same statement: its new recheck_at is an argument, given twice. It leaves out the
-// rest: only a run that is due is set aside (setAside).
-const recheckedAtSQL = "CASE WHEN wake_at > ? THEN wake_at ELSE CAST(? AS BIGINT) END"
+// same statement, which gives it the recheck_at of the SQL again (askAgain). It leaves
+// out the rest: only a run that is due is set aside (setAside).
+func recheckedAtSQL(again string) string {
+	return "CASE WHEN wake_at > " + again + " THEN wake_at ELSE " + again + " END"
+}
+
+// sqlArgs is an SQL expression with its arguments.
+type sqlArgs struct {
+	sql  string
+	args []any
+}
+
+// askAgain is Admission.AskAgainAt in SQL: the recheck_at of each row that a statement
+// over the runs table writes, from the row's own timeout_from. NULL for never.
+func askAgain(a backend.Admission) sqlArgs {
+	const (
+		given = "CAST(? AS BIGINT)"
+		ends  = "timeout_from + CAST(? AS BIGINT)"
+	)
+	timeout, at := int64(min(a.Timeout, longestTimeout)), nanos(a.RecheckAt)
+	switch {
+	case a.Timeout <= 0 && a.RecheckAt.IsZero():
+		return sqlArgs{"CAST(NULL AS BIGINT)", nil}
+	case a.Timeout <= 0:
+		return sqlArgs{given, []any{at}}
+	case a.RecheckAt.IsZero():
+		return sqlArgs{ends, []any{timeout}}
+	}
+	return sqlArgs{"CASE WHEN " + ends + " < " + given + " THEN " + ends + " ELSE " + given + " END", []any{timeout, at, timeout, at}}
+}
+
+// longestTimeout bounds what askAgain adds to a time: a column of nanoseconds ends in
+// the year 2262, and a sum past it is an error in Postgres.
+const longestTimeout = 100 * 365 * 24 * time.Hour
 
 // claimAfterPauseSQL is the claim_at of a live run whose paused column the same
 // statement writes (SetPaused), from the pauses that cover it now. A run that is

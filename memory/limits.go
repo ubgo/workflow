@@ -96,12 +96,12 @@ func (b *Backend) Admit(ctx context.Context, a backend.Admission) (bool, []journ
 			}
 			m.offered = ""
 			m.blocked = k.Key
-			m.recheck = a.RecheckAt
+			m.recheck = a.AskAgainAt(st.TimeoutFrom)
 			m.outside = a.Outside[k.Key]
 			if giveAll {
 				clear(m.held)
 			}
-			b.waitToo(k.Key, st, m, offers)
+			b.waitToo(a, k.Key, st, m, offers)
 			return false, cs, nil
 		}
 	}

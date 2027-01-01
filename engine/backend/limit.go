@@ -56,8 +56,27 @@ type Admission struct {
 	// RecheckAt is when Claim may hand out a refused run again although no slot of
 	// the full key was given back and SetLimit changed nothing. Zero: only then.
 	// The engine sets it when room may appear that the backend cannot see: from
-	// MaxOf, from HeldOutside, or because the run's own timeout ends it.
+	// MaxOf or from HeldOutside. It holds for the runs set aside with the run too.
 	RecheckAt time.Time
+	// Timeout is how long a run of this flow may take in all, 0 for no end. Claim
+	// hands out a refused run again when its own time is over, also at a full key,
+	// so that the engine can end it. Each run counts from its own
+	// RunState.TimeoutFrom, those set aside with this one too (AskAgainAt).
+	Timeout time.Duration
+}
+
+// AskAgainAt is when Claim may hand out a run that this admission lets wait, though
+// its key is still full: at RecheckAt, or earlier when the run's own Timeout is over
+// by then. timeoutFrom is that run's RunState.TimeoutFrom. Zero: never.
+func (a Admission) AskAgainAt(timeoutFrom time.Time) time.Time {
+	if a.Timeout <= 0 {
+		return a.RecheckAt
+	}
+	end := timeoutFrom.Add(a.Timeout)
+	if a.RecheckAt.IsZero() || end.Before(a.RecheckAt) {
+		return end
+	}
+	return a.RecheckAt
 }
 
 // How the backends of this module give a free slot of a key to the runs that wait for
@@ -66,8 +85,8 @@ type Admission struct {
 // engine/backendtest, which compares them.
 //
 //  1. A run refused at a full key waits for that one, the first full key in the order
-//     it names them. No claim takes it before it is offered a slot or its RecheckAt
-//     has passed.
+//     it names them. No claim takes it before it is offered a slot or the time
+//     of Admission.AskAgainAt has come.
 //  2. The runs one worker can claim alike (queue, needs, flow and version) are a part.
 //     In each part the first waiters are offered the free slots: by priority, then due
 //     time. So waiters that no worker serves hide no other.
@@ -76,7 +95,8 @@ type Admission struct {
 //  4. An offer ends with the answer of the admission, with a claim that ends without
 //     one, and with a move to another version. The next waiter has it then.
 //  5. The due runs beside a refused one, in its part and of its priority, are set aside:
-//     they wait for the key too, without an admission of their own. Left alone are those
+//     they wait for the key too, without an admission of their own, each until its own
+//     Timeout is over at the latest. Left alone are those
 //     that do not name the key, hold a slot, wait for another key, or whose saved keys
 //     are of another version or generation than the run is.
 //  6. A refused run keeps the slots it holds, unless a run that holds the full key is

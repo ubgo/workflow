@@ -89,4 +89,14 @@ var limitWaitFaults = []fault{
 		}}
 	}},
 	{"a refused run is claimed at every poll", []string{"limits/runs-asked-again-let-others-pass", "limits/refused-admit-waits-for-a-slot"}, admission(func(a *backend.Admission) { a.RecheckAt = time.Unix(1, 0) })},
+	{"the runs beside a refused one wait until its timeout", []string{"limits/a-refusal-puts-off-no-timeout"}, func(b *memory.Backend) on {
+		return on{admit: func(ctx context.Context, a backend.Admission) (bool, []journal.Change, error) {
+			v, err := b.View(ctx, a.Run)
+			if err != nil {
+				return false, nil, err
+			}
+			a.RecheckAt, a.Timeout = a.AskAgainAt(v.TimeoutFrom), 0
+			return b.Admit(ctx, a)
+		}}
+	}},
 }

@@ -109,8 +109,8 @@ func (x *sqlTx) admit(a backend.Admission) (bool, error) {
 		}
 		// The run waits for this key until a claim takes it again.
 		m.blocked, m.recheck, m.outside = rows[i].hash, 0, int64(a.Outside[k.Key])
-		if !a.RecheckAt.IsZero() {
-			m.recheck = nanos(a.RecheckAt)
+		if at := a.AskAgainAt(x.runs[a.Run].TimeoutFrom); !at.IsZero() {
+			m.recheck = nanos(at)
 		}
 		if rows[i].recapped { // the new cap may make waiters due: they are, before setAside gives them this run's outside count
 			if err := x.offer(rows[i].hash, mayBeFewer); err != nil {
@@ -118,7 +118,7 @@ func (x *sqlTx) admit(a backend.Admission) (bool, error) {
 			}
 		}
 		x.limits.changed(rows[i].hash)
-		if err := x.setAside(a.Run, rows[i].hash, m); err != nil {
+		if err := x.setAside(a, rows[i].hash, m); err != nil {
 			return false, err
 		}
 		return false, x.giveWay(a.Run, rows[i].hash, named)
@@ -228,32 +228,33 @@ const takeSlotSQL = `UPDATE {limits}
 	END`
 
 // setAside marks the runs due beside the refused one that name the full key hash as
-// waiting for it, as run is. Beside is the same queue, needs, flow, priority and
+// waiting for it, as that run is. Beside is the same queue, needs, flow, priority and
 // pin: there the next claim looks, and a run of another pin may not name that key.
 // They are read from the claim index, so a refusal costs the same however many
 // runs wait for the key already. The caller holds the key's row.
-func (x *sqlTx) setAside(run journal.RunID, hash string, m *rowMeta) error {
+func (x *sqlTx) setAside(a backend.Admission, hash string, m *rowMeta) error {
 	now, err := x.now()
 	if err != nil {
 		return err
 	}
-	st := x.runs[run]
-	claim, recheck, args := "NULL", any(nil), []any{hash}
-	if m.recheck != 0 {
-		claim, recheck, args = recheckedAtSQL, m.recheck, append(args, m.recheck, m.recheck)
-	}
-	args = append(args, recheck, m.outside)
+	st := x.runs[a.Run]
+	again := askAgain(a)
+	args := []any{hash}
+	args = append(args, again.args...) // twice in the claim time
+	args = append(args, again.args...)
+	args = append(args, again.args...)
+	args = append(args, m.outside)
 	args = append(args, m.queue, needsOf(st), st.Flow, -m.priority, st.Pin, nanos(now), setAsideMax)
 	args = append(args, hash, hash, nanos(now))
-	_, err = x.exec(x.s.setAsideSQL(claim), args...)
+	_, err = x.exec(x.s.setAsideSQL(again.sql), args...)
 	return err
 }
 
-// setAsideSQL is the statement of setAside, with claim the new claim_at. Its
-// arguments are the key, those of claim, recheck_at and outside; then the queue,
+// setAsideSQL is the statement of setAside, with again the new recheck_at. Its
+// arguments are the key, those of again three times, and outside; then the queue,
 // needs, flow, rank and pin of the refused run, now and setAsideMax; then the key
 // twice, and now.
-func (s *Store) setAsideSQL(claim string) string {
+func (s *Store) setAsideSQL(again string) string {
 	// Left as they are: a run that holds a slot (holds), which its own admission
 	// decides (giveWay); one that waits for another key, which may be the one that
 	// key woke (blocked); one whose keys may not be its keys any more (named, see
@@ -264,7 +265,7 @@ func (s *Store) setAsideSQL(claim string) string {
 		lock = " FOR UPDATE OF r SKIP LOCKED"
 	}
 	return `UPDATE {runs}
-	SET blocked = ?, claim_at = ` + claim + `, recheck_at = ?, outside = ?
+	SET blocked = ?, claim_at = ` + recheckedAtSQL(again) + `, recheck_at = ` + again + `, outside = ?
 	WHERE id IN (
 		SELECT r.id
 		FROM (

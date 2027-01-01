@@ -59,6 +59,7 @@ type slotDiff struct {
 	*diff
 	keys              map[workflow.RunID][]journal.LimitKey // of the run's stage, until it ends
 	refused, admitted int
+	draining          bool
 }
 
 func (d *slotDiff) calls() []op {
@@ -127,7 +128,13 @@ func (d *slotDiff) claim(n int) (took int) {
 
 func (d *slotDiff) admit(id workflow.RunID) {
 	ask := backend.Admission{Run: id, Lease: d.leases[id], Keys: d.keys[id]}
-	d.note("admit %s %+v", id, ask.Keys)
+	if !d.draining { // a run whose time is over is ended by the engine; here it would only ask, again and again
+		ask.Timeout = time.Duration(d.rnd.IntN(4)) * time.Second
+		if d.rnd.IntN(4) == 0 {
+			ask.RecheckAt = d.clk.Now().Add(time.Duration(d.rnd.IntN(3000)) * time.Millisecond)
+		}
+	}
+	d.note("admit %s %+v timeout %v recheck %v", id, ask.Keys, ask.Timeout, ask.RecheckAt)
 	x, ca, ea := d.mem.Admit(d.ctx, ask)
 	ask.Lease = d.sqlLease(ask.Lease)
 	y, cb, eb := d.sql.Admit(d.ctx, ask)
@@ -201,6 +208,7 @@ func (d *slotDiff) pause(queue string, on bool) {
 
 // drain opens what is closed and lets every run end, still the same on both.
 func (d *slotDiff) drain() {
+	d.draining = true
 	for _, k := range []string{"a", "b", "c", "d"} {
 		d.setLimit(k, backend.MaxRuns(1))
 	}

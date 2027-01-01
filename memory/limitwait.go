@@ -126,8 +126,9 @@ func (b *Backend) refusedHolder(key string) bool {
 // run that holds a slot is left alone: only its own admission says what it
 // gives back. So is one refused for another key, which a free slot of that key
 // may have just made due, and one whose noted keys may be others now
-// (keysStillHold).
-func (b *Backend) waitToo(key string, run *journal.RunState, refused *meta, offers map[workflow.RunID]bool) {
+// (keysStillHold). Each waits until its own timeout is over at the latest, not
+// until that of the refused run.
+func (b *Backend) waitToo(a backend.Admission, key string, run *journal.RunState, refused *meta, offers map[workflow.RunID]bool) {
 	now := b.clock.Now()
 	group := b.groupOf(run)
 	for id, m := range b.meta {
@@ -141,7 +142,7 @@ func (b *Backend) waitToo(key string, run *journal.RunState, refused *meta, offe
 		if m.blocked == key && !offers[id] && !m.mayAskAgain(now) {
 			continue // it waits already
 		}
-		m.blocked, m.recheck, m.outside = key, refused.recheck, refused.outside
+		m.blocked, m.recheck, m.outside = key, a.AskAgainAt(st.TimeoutFrom), refused.outside
 	}
 }
 

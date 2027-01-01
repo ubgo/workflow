@@ -31,7 +31,7 @@ type meta struct {
 	held     map[string]bool    // the limit keys whose slot it holds
 
 	// blocked is the full key it waits for, "" for none. recheck is when it is
-	// claimed again anyway (Admission.RecheckAt; zero: never), and outside the
+	// claimed again anyway (Admission.AskAgainAt; zero: never), and outside the
 	// HeldOutside count of the key at its refusal, which only an admission reads
 	// again.
 	blocked string

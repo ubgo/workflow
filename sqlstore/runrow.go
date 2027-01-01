@@ -24,7 +24,7 @@ type runCols struct {
 	paused     bool
 	blocked    string // the hash of the limit key the run waits for; "" none
 	woken      string // the key the run was woken for, until the wake is passed on; "" none
-	recheck    int64  // when a blocked run is claimable anyway (Admission.RecheckAt); 0 none
+	recheck    int64  // when a blocked run is claimable anyway (Admission.AskAgainAt); 0 none
 	outside    int64  // the HeldOutside count of blocked at the refusal
 	leaseUntil int64
 	deadAt     int64 // see deadAt; 0 none
@@ -102,7 +102,7 @@ func (m *rowMeta) kept() bool { return m.keepKey || m.library }
 func (m *rowMeta) unblock() { m.blocked, m.recheck, m.outside = "", 0, 0 }
 
 // runRowCols is how many columns runRow has.
-const runRowCols = 41
+const runRowCols = 42
 
 // rowVals are the columns of a run's row and their values, in the same order.
 // The names are an array, which costs no allocation in a write of a run.
@@ -161,6 +161,7 @@ func runRow(st *journal.RunState, m *rowMeta, at rowTimes, blob []byte) rowVals 
 	r.add("calls", len(st.Calls))
 	r.add("made_by", orNull(m.madeBy))
 	r.add("recheck_at", orNull(m.recheck))
+	r.add("timeout_from", nanos(st.TimeoutFrom))
 	r.add("outside", m.outside)
 	r.add("wake_at", at.wake)
 	r.add("claim_at", at.claim)
