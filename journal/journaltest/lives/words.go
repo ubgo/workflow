@@ -156,7 +156,8 @@ type WordStore struct {
 	journal.InlineStore
 	// Prune forgets all that ended before the time. The store holds no other run that
 	// is still needed.
-	Prune func(before time.Time) error
+	// It deletes n runs at most: one that is cut off has deleted an order and not its children.
+	Prune func(before time.Time, n int) error
 	// Forget is called when the process that ran the order died, and its holds with it.
 	// nil: no process dies.
 	Forget func()
@@ -854,7 +855,7 @@ func (m *wordLife) prune() {
 	if err := m.whole.keep(m.id); err != nil {
 		m.Fatal(err, m.log)
 	}
-	err := m.st.Prune(m.over.Now().Add(time.Hour))
+	err := m.st.Prune(m.over.Now().Add(time.Hour), allRuns)
 	m.pruned = true
 	m.say("pruned, %v", err)
 	if err != nil {

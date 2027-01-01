@@ -19,6 +19,9 @@ const (
 	oldParentGave = "the deleted order had given back what that child did"
 )
 
+// allRuns is more than a life has.
+const allRuns = 1000
+
 // endForGood cancels the order unless it is over. Who deletes what ended before this time
 // deletes the order, and not the undo that comes after it.
 func (m *wordLife) endForGood() {
@@ -43,7 +46,11 @@ func (m *wordLife) useIDAgain(g WordGroup, seed int64) *wordLife {
 	if m.tidies.Intn(4) == 0 { // all that ended goes
 		before = m.over.Now().Add(time.Hour)
 	}
-	if err := m.st.Prune(before); err != nil {
+	n := allRuns
+	if m.tidies.Intn(2) == 0 { // the prune is cut off: what the order had started is still there
+		n = 1
+	}
+	if err := m.st.Prune(before, n); err != nil {
 		m.Fatal(err, m.log)
 	}
 	if _, err := m.read(m.id); !errors.Is(err, journal.ErrNotFound) {
@@ -53,35 +60,35 @@ func (m *wordLife) useIDAgain(g WordGroup, seed int64) *wordLife {
 	if m.tidies.Intn(3) == 0 {
 		other += 1 << 20
 	}
-	n := g.life(m.TB, m.st, m.id, other)
-	n.r = rand.New(rand.NewSource(seed + 3))
-	n.older, n.refunds, n.refused = m.charges, m.refunds, m.refused
-	n.log = append(append(m.log, "the order is deleted, and its id begins another one"), n.log...)
+	now := g.life(m.TB, m.st, m.id, other)
+	now.r = rand.New(rand.NewSource(seed + 3))
+	now.older, now.refunds, now.refused = m.charges, m.refunds, m.refused
+	now.log = append(append(m.log, "the order is deleted, and its id begins another one"), now.log...)
 	for story, k := range m.count {
-		n.count[story] += k
+		now.count[story] += k
 	}
-	maps.Copy(n.contradicts, m.contradicts)
-	n.count[idAgain]++
+	maps.Copy(now.contradicts, m.contradicts)
+	now.count[idAgain]++
 	backs := map[*charge]int{}
-	for _, c := range n.older {
+	for _, c := range now.older {
 		backs[c] = c.back
 	}
-	if before.Equal(m.endedBy) && slices.ContainsFunc(n.older, func(c *charge) bool { return c.back > 0 }) {
-		n.count[undoneIDAgain]++
+	if before.Equal(m.endedBy) && slices.ContainsFunc(now.older, func(c *charge) bool { return c.back > 0 }) {
+		now.count[undoneIDAgain]++
 	}
-	n.live()
-	for i, c := range n.older {
+	now.live()
+	for i, c := range now.older {
 		if c.back != backs[c] {
-			n.lie("the undo of an order gave back what an older one with its id did", "older charge %d of %s", i, c.path)
+			now.lie("the undo of an order gave back what an older one with its id did", "older charge %d of %s", i, c.path)
 		}
 	}
-	if n.oldKey != "" {
-		n.lie("an order sent the key of an older one with its id", "%s", n.oldKey)
+	if now.oldKey != "" {
+		now.lie("an order sent the key of an older one with its id", "%s", now.oldKey)
 	}
-	if n.fault == "" {
-		n.undoOldChildren(old[1:])
+	if now.fault == "" {
+		now.undoOldChildren(old[1:])
 	}
-	return n
+	return now
 }
 
 // undoOldChildren undoes each child of the deleted order alone. Nobody knows any more whether the order

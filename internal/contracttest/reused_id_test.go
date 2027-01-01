@@ -30,9 +30,9 @@ type lame struct{ *till }
 
 func (lame) Undo(context.Context, string, string) error { return errors.New("the till is down") }
 
-// endAndDelete cancels the order, does what is done between, and deletes what had ended by then: all that
-// ended later stays, as with a prune of what is older than a month.
-func endAndDelete(t *testing.T, db *memory.Backend, between func()) {
+// endAndDelete cancels the order, does what is done between, and deletes n of the runs that had ended by
+// then: all that ended later stays, as with a prune of what is older than a month.
+func endAndDelete(t *testing.T, db *memory.Backend, n int, between func()) {
 	t.Helper()
 	ctx := t.Context()
 	if _, err := db.Cancel(ctx, "o"); err != nil {
@@ -40,7 +40,7 @@ func endAndDelete(t *testing.T, db *memory.Backend, between func()) {
 	}
 	ended := time.Now()
 	between()
-	if _, err := db.Prune(ctx, backend.PruneRequest{Before: ended, N: 1000}); err != nil {
+	if _, err := db.Prune(ctx, backend.PruneRequest{Before: ended, N: n}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Inline().View(ctx, "o"); !errors.Is(err, journal.ErrNotFound) {
@@ -92,7 +92,7 @@ func holdOldID(t *testing.T, keyed, deep bool, first string) {
 		return err
 	}
 	play()
-	endAndDelete(t, db, func() {
+	endAndDelete(t, db, 1000, func() {
 		var err error
 		switch first {
 		case "done":
@@ -166,7 +166,7 @@ func TestAChildOfADeletedOrderIsNotUndoneBesideANewOne(t *testing.T) {
 				if err != nil || len(v.Children) != 1 || b.has[0].back != 1 {
 					t.Fatalf("setting: %v, children %v, back %d times", err, v.Children, b.has[0].back)
 				}
-				endAndDelete(t, db, func() {})
+				endAndDelete(t, db, 1, func() {}) // the prune is cut off before it comes to the child
 				kid := v.Children[0].Run
 				if _, err := st.View(ctx, kid); err != nil {
 					t.Fatalf("setting: the child went with its order: %v", err)

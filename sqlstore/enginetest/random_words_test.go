@@ -38,8 +38,8 @@ func TestEveryWordOfRandomOrdersIsTrue(t *testing.T) {
 					Move: func(run workflow.RunID, version int) error {
 						return s.Backend().Move(context.Background(), run, version)
 					},
-					Prune: func(before time.Time) error {
-						_, err := s.Backend().Prune(context.Background(), backend.PruneRequest{Before: before, N: 1000})
+					Prune: func(before time.Time, n int) error {
+						_, err := s.Backend().Prune(context.Background(), backend.PruneRequest{Before: before, N: n})
 						return err
 					},
 				}
