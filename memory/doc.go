@@ -32,6 +32,9 @@
 // at its own time, go from one to the next: the earliest time ahead of the clock among
 // RunRow.DueAt of the queued and waiting runs (Engine.Query) and ScheduleRow.Next of the
 // schedules that are not paused (Engine.Schedules). Call Idle, set the clock to it, and so on.
+// Two things show in neither: what ends the wait of a run for a full limit (its whole-run
+// Timeout, and the next look at a limit with MaxOf or HeldOutside), and the prune of
+// engine.Retention.
 //
 // To get past the delay before another try, advance by the longest it can be:
 // the policy's Max, which bounds the Jitter too. Without a Max it is the doubled
