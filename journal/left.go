@@ -175,8 +175,9 @@ const (
 
 // ListsWhatIsLeft reports whether the text names things that may still stand. It is as old as the
 // end of the run that wrote it: a run above it, or an undo, may have given some of them back since.
+// The last word counts: a run that quotes such a list and says that nothing of it is left names nothing.
 func (e *SavedError) ListsWhatIsLeft() bool {
-	return e != nil && strings.Contains(e.Msg, mayStand)
+	return e != nil && strings.LastIndex(e.Msg, mayStand) > strings.LastIndex(e.Msg, nothingLeft)
 }
 
 // sayWhatIsLeft takes the mark "permanent" from the error of a failed run that left

@@ -260,3 +260,22 @@ func TestAGroupLeftNothingWhenEachChildSaysSo(t *testing.T) {
 		}
 	}
 }
+
+// A list of what may still stand is shown with a doubt beside it, unless the run that quotes it says
+// that nothing of it is left.
+func TestTheLastWordSaysWhetherAnErrorListsSomething(t *testing.T) {
+	const below = "parcel#0: no" + "; " + mayStand + "charge#0" + whatHolds
+	for msg, want := range map[string]bool{
+		"no":                false,
+		below:               true,
+		below + nothingLeft: false,
+		below + nothingLeft + "; " + mayStand + "mail#0" + whatHolds: true,
+	} {
+		if got := (&SavedError{Msg: msg}).ListsWhatIsLeft(); got != want {
+			t.Errorf("%q lists something: %v, want %v", msg, got, want)
+		}
+	}
+	if (*SavedError)(nil).ListsWhatIsLeft() {
+		t.Error("no error lists something")
+	}
+}
