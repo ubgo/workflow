@@ -175,7 +175,7 @@ A clean result does not prove that a flow is right.
 - **Generated files**, which it skips.
 - **Whether the logic is right.**
 
-So use two more things. [`workflowtest.Check`](testing.md) runs a flow, stops it at every point and lets it go on, which finds what only a run can show. And before a deploy, replay the saved histories of the last release on the new code, see [The check before a deploy](testing.md#the-check-before-a-deploy).
+So use two more things. [`workflowtest.Check`](testing.md) runs a flow to its end and then its function ten more times over the saved calls, which finds what only a run can show. And before a deploy, replay the saved histories of the last release on the new code, see [The check before a deploy](testing.md#the-check-before-a-deploy).
 
 ## Next
 
