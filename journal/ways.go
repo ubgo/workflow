@@ -105,6 +105,8 @@ func (v View) effects(top RunID, read ReadRun) ([]Effect, error) {
 			e.State = EffectGivenBack
 		case s.Word == UndoneUnknown:
 			e.State = EffectMayBeGivenBack
+		case s.UndoBegan:
+			e.State = EffectUndoBegan
 		case s.Done:
 			e.State = EffectStands
 		default:

@@ -82,8 +82,17 @@
 //     name the call in [Skip]. A resume does not ask: a
 //     failure is saved like a result. If the calls after it must not be made, do not
 //     reset: ask the provider, and name the call in [Skip]. Then cancel the run, unless
-//     it is done by now. Undo does not change it, and a run that somebody continues
-//     after the undo takes what was given back as still done.
+//     it is done by now.
+//
+// # After an undo
+//
+// Before Run gives anything back it marks the run, and every run above it
+// (journal.UndoMark). A resume is then refused, and so is a reset that would keep a call
+// that was given back, or ask for it under its old key: a provider answers that with the
+// payment it refunded since. A reset that names each such call in NextKey makes it anew.
+// The mark is there from the start, also when Run then fails: so call Run again until it
+// ends well, before you start a new run or reset. A store of your own that does not know
+// journal.BeginRequest.Undone gets ErrMisuse, and nothing is undone.
 //
 // Since the run is not changed, its error and its page in package admin go on to say
 // that the charge stands, and so does journal.Standings. Ask [Plan] before you give

@@ -39,6 +39,9 @@ type Stand struct {
 	// Pruned: its generation was pruned, so nobody can say what of it stands,
 	// only that something does or may.
 	Pruned bool
+	// UndoBegan: an undo that was to give it back began, and may have done so since. The
+	// run does not know what came of it: undo.Plan says it, of a run that has stopped.
+	UndoBegan bool
 
 	in         *Stretch // the part of the history that holds it: with its keys and its instance
 	sent       string   // the key it was asked for under, "" when nothing matches it
@@ -105,6 +108,7 @@ func (v View) Stands() []Stand {
 			}
 			x := at
 			x.Record, x.Done, x.GivenBack = r, r.Status == StatusDone, v.isGivenBack(r, s)
+			x.UndoBegan = v.undoBegan(r.Request, s.Attempt)
 			if r.hasMatchedKey() {
 				x.sent, x.effect = s.SentKey(r), s.effectKey(r)
 				read, again := later[x.effect]

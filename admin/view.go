@@ -154,6 +154,7 @@ type RunDetail struct {
 	CallsFrom  int       `json:"callsFrom,omitempty"` // 0 on the first page
 	CallsNext  int       `json:"callsNext,omitempty"` // 0 on the last page
 	Untaken    []string  `json:"untaken,omitempty"`   // kept signals no wait took yet
+	UndoBegan  bool      `json:"undoBegan,omitempty"` // an undo of it began: calls that show as done may have been given back since, which undo.Plan tells
 	Attempts   []Attempt `json:"attempts,omitempty"`  // the attempts that resets ended
 	Children   []Child   `json:"children,omitempty"`  // the first MaxLimit, and on the API only those the caller may see
 	Past       []Past    `json:"past,omitempty"`      // the newest MaxPast
@@ -176,6 +177,7 @@ type RunDetail struct {
 	// after everything in undos, and all of those are done, so a reset from it
 	// goes only forward.
 	failed      string
+	undone      bool // an undo of its current attempt began
 	failedLater bool
 }
 

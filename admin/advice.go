@@ -53,6 +53,10 @@ func adviceFor(d RunDetail, vs []backend.VersionCount, f Features) *Advice {
 	slices.Sort(ad.served)
 	a, again := &Advice{}, "resumed"
 	switch {
+	case d.undone:
+		again = "reset"
+		a.Summary = "An undo of this run began, and may have given back what its calls did. So it is not resumed, and a reset makes each such call anew."
+		a.Steps = append(a.Steps, ad.step("", "Finish the undo", "See that undo.Run ended well, or call it again. Then start a new run in the place of this one, if the work is to be done after all."), ad.cancel())
 	case d.Job:
 		again = "reset"
 		ad.job(a)

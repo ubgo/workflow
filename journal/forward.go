@@ -18,14 +18,15 @@ import (
 type EffectState string
 
 const (
-	EffectStands         EffectState = "stands"                                     // it is done, and nothing gave it back
-	EffectMayStand       EffectState = "may stand"                                  // nobody knows whether it was done, and nothing gave it back
-	EffectGivenBack      EffectState = "given back"                                 // a compensation of it is done
-	EffectMayBeGivenBack EffectState = "may have been given back"                   // a compensation of it was made, and nobody knows whether it worked
-	EffectRuns           EffectState = "still runs"                                 // a run that may still act
-	EffectGivesBack      EffectState = "still runs, to give something back"         // a run of a compensation that has not ended
-	EffectHalfGivenBack  EffectState = "stopped before it had given something back" // one that stopped as changed: it goes on only on code that fits
-	EffectGone           EffectState = "gone"                                       // a run nobody can read any more
+	EffectStands         EffectState = "stands"                                                // it is done, and nothing gave it back
+	EffectMayStand       EffectState = "may stand"                                             // nobody knows whether it was done, and nothing gave it back
+	EffectGivenBack      EffectState = "given back"                                            // a compensation of it is done
+	EffectMayBeGivenBack EffectState = "may have been given back"                              // a compensation of it was made, and nobody knows whether it worked
+	EffectUndoBegan      EffectState = "may have been given back by an undo (undo.Plan tells)" // an undo began, and the run does not know what came of it
+	EffectRuns           EffectState = "still runs"                                            // a run that may still act
+	EffectGivesBack      EffectState = "still runs, to give something back"                    // a run of a compensation that has not ended
+	EffectHalfGivenBack  EffectState = "stopped before it had given something back"            // one that stopped as changed: it goes on only on code that fits
+	EffectGone           EffectState = "gone"                                                  // a run nobody can read any more
 )
 
 // Effect is one thing a run, or a run below it, did or may have done, or, with

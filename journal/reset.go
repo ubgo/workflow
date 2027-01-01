@@ -74,7 +74,7 @@ func (s *Store) Reset(ctx context.Context, run RunID, lease Lease, req ResetRequ
 		st.Children = kept
 		st.moveFrom(archiveOptions{From: steps.fromSeq, DropSignals: req.DropSignals, Children: again}, now)
 		raise(st, plan.Raises) // the history says under which counts it ran
-		st.Attempts = append(st.Attempts, AttemptEnd{N: st.Attempt, From: plan.From, Status: was, Ended: now})
+		st.Attempts = append(st.Attempts, AttemptEnd{N: st.Attempt, From: plan.From, Status: was, Ended: now, Undone: st.Undone})
 		st.Token++
 		st.Operator, st.CancelAsked = false, false
 		st.StateAttempt = StateAttempt{Attempt: st.Attempt + 1, KeepDone: req.KeepDone, DropSignals: req.DropSignals, TimeoutFrom: now}

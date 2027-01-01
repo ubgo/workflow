@@ -93,6 +93,7 @@ const (
 	mayBeBack  = "it may have been given back"
 	isPlanned  = "undo gives it back"
 	wasUndone  = "undo gave it back already"
+	undoBegan  = "an undo of it began"
 	asksPerson = "undo asks a person"
 	passesOver = "undo passes over it"
 )
@@ -456,10 +457,10 @@ func (q Readers) Contradict(ctx context.Context) (Report, error) {
 // foldStandings is what Standings says of a thing over all its tries: a doubt wins.
 func foldStandings(t *thing, all []journal.Standing) string {
 	var words []journal.Undone
-	done := false
+	done, began := false, false
 	for _, x := range all {
 		if !x.Live && !x.Gone && t.has(func(y try) bool { return y.id == TryID{x.Run, x.Generation, x.Attempt, x.Record.Key} }) {
-			words, done = append(words, x.Word), done || x.Done
+			words, done, began = append(words, x.Word), done || x.Done, began || x.UndoBegan
 		}
 	}
 	switch {
@@ -469,6 +470,8 @@ func foldStandings(t *thing, all []journal.Standing) string {
 		return mayBeBack
 	case slices.Contains(words, journal.UndoneDone):
 		return givenBack
+	case began:
+		return undoBegan
 	case done:
 		return stands
 	}
@@ -566,6 +569,7 @@ func KnownByName(why string) []string {
 // resetStates are the words of the list of a reset.
 var resetStates = map[journal.EffectState]string{
 	journal.EffectStands: stands, journal.EffectMayStand: mayStand, journal.EffectGivenBack: givenBack, journal.EffectMayBeGivenBack: mayBeBack,
+	journal.EffectUndoBegan: undoBegan,
 }
 
 // askReset asks for the plan of a reset from the start. It may be refused with a list.

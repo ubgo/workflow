@@ -19,6 +19,19 @@ type UndoMark struct {
 	Calls []string `json:"calls,omitempty"`
 }
 
+// UndoBegan reports whether an undo of the run began, in whichever attempt. What came of it
+// undo.Plan says.
+func (v View) UndoBegan() bool {
+	return v.Undone != nil || slices.ContainsFunc(v.Attempts, func(a AttemptEnd) bool { return a.Undone != nil })
+}
+
+// undoBegan reports whether an undo that was to give back the call with this identity, made
+// in this attempt, began: in the attempt itself or in a later one.
+func (v View) undoBegan(identity string, attempt int) bool {
+	names := func(m *UndoMark) bool { return m != nil && slices.Contains(m.Calls, identity) }
+	return identity != "" && (names(v.Undone) || slices.ContainsFunc(v.Attempts, func(a AttemptEnd) bool { return a.N >= attempt && names(a.Undone) }))
+}
+
 // clone is a copy that shares nothing with m.
 func (m *UndoMark) clone() *UndoMark {
 	if m == nil {
@@ -186,13 +199,18 @@ func (v View) undoneNames(identities []string) (names []string, known bool) {
 			name = FromBody
 		}
 		for key, r := range calls {
-			if r.Kind != KindSpawn {
-				if r.Request == id && r.Request != "" {
-					name = key
-				}
+			if r.Request == id && r.Request != "" {
+				name = key
+			}
+			if r.Kind != KindCall && r.Kind != KindSpawn {
 				continue
 			}
-			if links := v.childrenOf(r); slices.ContainsFunc(links, func(l ChildLink) bool { return l.Identity == id }) {
+			links := v.childrenOf(r)
+			switch {
+			case !slices.ContainsFunc(links, func(l ChildLink) bool { return l.Identity == id }):
+			case r.Kind == KindCall:
+				name = key
+			default:
 				name = key + "/" + shortItem(links, id)
 			}
 		}

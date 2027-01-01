@@ -141,6 +141,8 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Fixed
 
+- What `undo.Run` gave back was shown as standing, so a person could pay it back again. `journal.Standing` and `Stand` have `UndoBegan` now, the list and the notes of a reset say it in words (`journal.EffectUndoBegan`), and the page of a run and `workflow inspect` tell of the undo. The run does not know what came of it: ask `undo.Plan`.
+- A run that `undo.Run` had given something back of could be started again, and nothing said so: a reset or a resume kept the refunded charge as paid, or asked for it with its old key, and the goods went out for nothing. `undo.Run` now marks the run and every run above it first (`journal.UndoMark`, `View.Undone`). A resume is refused, and so is a reset that does not make each such call anew with `NextKey`. A store of your own has to know `journal.BeginRequest.Undone`; with one that does not, `undo.Run` returns `ErrMisuse` and gives nothing back.
 - `workflow.RunInline` over `memory`, with a `workflow.Clock` other than that of the backend: the end of a pass had the host's time and a refund the store's. With a clock that was behind, a charge that a child made after its refund could count as given back, and `undo` left it. `journal.Store` times both by `StoreOptions.Now`, and so does a store of your own that sets it.
 - `recorder`: when the id of a run is used again after the engine pruned that run, a copy of the later run replaces the key, the source, the labels and the input of the first. They stood beside the status of the later one.
 - `admin`: the page of a run no longer links to a later run that has the id of its gone parent.

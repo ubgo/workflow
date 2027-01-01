@@ -134,6 +134,9 @@ func printDetail(inv *invocation, d detailJSON) error {
 	if d.BodyUnknown {
 		kv.row("its work", "may have happened")
 	}
+	if d.UndoBegan {
+		kv.row("undo", "one began: calls that show as done may have been given back since (undo.Plan tells)")
+	}
 	kv.row("pin", strconv.Itoa(d.Pin))
 	kv.row("attempt", strconv.Itoa(d.Attempt))
 	kv.row("queue", orDash(d.Queue))

@@ -15,6 +15,7 @@ func undoneCases() []journalCase {
 		{"an undo marks a run that stopped, takes no lease, and the mark is kept", undoMarksAStoppedRun},
 		{"a run that did not stop is not marked", runAtWorkIsNotMarked},
 		{"after an undo a reset makes each call anew that was given back, or is refused", resetAfterUndoNeedsNewKeys},
+		{"Standings tells of an undo, and not of it for what was made anew after it", standingsTellOfAnUndo},
 		{"after an undo a call of an ended generation leaves only a new run", undoneGenerationNeedsANewRun},
 		{"a child starts again alone under an undone run only when that one does too", childOfAnUndoneRunStays},
 		{"a child reset alone leaves the marks of other undos above it", otherMarksAboveStay},
@@ -128,6 +129,36 @@ func resetAfterUndoNeedsNewKeys(s storeCase) {
 	s.equal("the charge has a new key", b.Declines["i/charge#0"], 1)
 }
 
+func standingsTellOfAnUndo(s storeCase) {
+	all := func() string {
+		var out []string
+		err := journal.Standings(s.read, "r", func(x journal.Standing) error {
+			if !x.Live {
+				out = append(out, fmt.Sprint(x.Attempt, x.Record.Key, x.UndoBegan))
+			}
+			return nil
+		})
+		if err != nil {
+			s.Fatal(err)
+		}
+		return strings.Join(out, ", ")
+	}
+	b := s.start("r", nil)
+	s.put("r", b, doRecord("charge#0", journal.StatusDone), doRecord("mail#0", journal.StatusDone))
+	s.settle("r", b, failedRun)
+	s.equal("before", all(), "1 mail#0 false, 1 charge#0 false")
+	s.mark("r", journal.UndoMark{Whole: true, Calls: []string{"i/charge#0"}}) // the mail was skipped
+	s.equal("after the undo", all(), "1 mail#0 false, 1 charge#0 true")
+	s.mustReset("r", journal.ResetRequest{From: "charge#0", NextKey: []string{"charge#0"}})
+	b = s.start("r", nil)
+	anew := doRecord("charge#0", journal.StatusDone)
+	s.put("r", b, anew)
+	s.settle("r", b, failedRun)
+	s.reopen()
+	s.equal("charged anew", all(), "2 charge#0 false, 1 mail#0 false, 1 charge#0 true")
+	s.equal("the run was undone once", s.view("r").UndoBegan(), true)
+}
+
 func undoneGenerationNeedsANewRun(s storeCase) {
 	s.paidAndFailed("r")
 	s.mark("r", journal.UndoMark{Whole: true, Calls: []string{"old/charge#0"}})
@@ -186,15 +217,12 @@ func otherMarksAboveStay(s storeCase) {
 
 func changedChildDoesNotFreeAnUndoneRun(s storeCase) {
 	o := s.start("o", nil)
-	a := s.start("a", s.call("o", o, "a#0"))
-	s.put("a", a, doRecord("charge#0", journal.StatusDone))
-	s.settle("a", a, journal.Settlement{Status: journal.RunDone})
+	s.put("o", o, doRecord("a#0", journal.StatusDone))
 	b := s.start("b", s.call("o", o, "b#0"))
 	s.put("b", b, doRecord("x#0", journal.StatusDone))
 	s.waitsOn("o", o, "b#0")
 	s.settle("b", b, journal.Settlement{Status: journal.RunChanged, Err: &journal.SavedError{Msg: "x#0 differs", Code: "changed"}})
 	s.equal("setting: o stopped too", s.view("o").Status, journal.RunChanged)
-	s.mark("a", journal.UndoMark{Whole: true, Calls: []string{"i/charge#0"}})
 	s.mark("o", journal.UndoMark{Calls: []string{"i/a#0"}})
 	s.wantUndone("a reset of b", s.reset("b", journal.ResetRequest{From: "x#0"}), "run o", "a#0")
 	s.wantUndone("a resume of b", s.goOn("b"), "run o", "a#0")

@@ -129,7 +129,8 @@ func RunIDOf(id RunID) InlineOption {
 //
 // Once something of the run was given back, or may have been (a charge and its
 // refund), a reset that would go back over it changes nothing and returns ErrMisuse, a
-// *journal.ForwardError whose Ways say how to go on.
+// *journal.ForwardError whose Ways say how to go on. So does one that would keep what
+// undo.Run gave back.
 func ResetFrom(key string) InlineOption {
 	return notInCheck{func(r *inlineRun) { r.reset = key }, "ResetFrom: " + checksRun}
 }

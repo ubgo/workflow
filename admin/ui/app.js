@@ -205,6 +205,7 @@
       kv('Waiting for', r.waitingFor), kv('Due at', time(r.dueAt)), kv('Node', r.node), kv('Parent', r.parent ? runLink(r.parent) : ''),
       kv('Labels', r.labels ? Object.entries(r.labels).map(([k, v]) => k + '=' + v).join(', ') : ''),
       r.bodyUnknown ? kv('Its work', el('span', { class: 'err-text' }, 'may have happened')) : [],
+      r.undoBegan ? kv('Undo', el('span', { class: 'err-text' }, 'one began: calls that show as done may have been given back since (undo.Plan tells)')) : [],
       kv('Created', time(r.created)), kv('Ended', time(r.ended)))));
     out.push(el('div', { class: 'row' },
       r.job ? null : button('Resume', async () => { await api('POST', '/runs/' + enc(r.id) + '/resume'); toast('Resumed'); route(); }, { op: 'resume' }),

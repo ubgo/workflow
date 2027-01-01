@@ -77,6 +77,7 @@ type detailJSON struct {
 	} `json:"waits"`
 	History     bool       `json:"history"`
 	BodyUnknown bool       `json:"bodyUnknown"`
+	UndoBegan   bool       `json:"undoBegan"`
 	Calls       []callJSON `json:"calls"`
 	CallsTotal  int        `json:"callsTotal"`
 	CallsFrom   int        `json:"callsFrom"`

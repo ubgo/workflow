@@ -98,7 +98,7 @@ func (c *childStart) startAgain() error {
 	raise(st, raises) // the history says under which counts it ran
 	st.Children = nil
 	st.offerPast(drop)
-	st.Attempts = append(st.Attempts, AttemptEnd{N: st.Attempt, From: FromStart, Status: was, Ended: now})
+	st.Attempts = append(st.Attempts, AttemptEnd{N: st.Attempt, From: FromStart, Status: was, Ended: now, Undone: st.Undone})
 	st.Token++
 	st.Operator, st.CancelAsked = false, false
 	st.StateGeneration = StateGeneration{

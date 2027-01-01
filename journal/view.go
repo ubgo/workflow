@@ -98,10 +98,11 @@ func (v View) isNeverUndone(work workTries) bool {
 
 // AttemptEnd is an attempt a reset ended.
 type AttemptEnd struct {
-	N      int       `json:"n"`              // which attempt, from 1
-	From   string    `json:"from"`           // where the reset started: a call's key, FromStart or FromBody
-	Status RunStatus `json:"status"`         // the run's status when it was reset
-	Ended  time.Time `json:"ended,omitzero"` // when the reset ended it
+	N      int       `json:"n"`                // which attempt, from 1
+	From   string    `json:"from"`             // where the reset started: a call's key, FromStart or FromBody
+	Status RunStatus `json:"status"`           // the run's status when it was reset
+	Ended  time.Time `json:"ended,omitzero"`   // when the reset ended it
+	Undone *UndoMark `json:"undone,omitempty"` // an undo of it began
 }
 
 // Stretch is what one attempt left behind in one generation: records a reset

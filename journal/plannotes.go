@@ -493,6 +493,8 @@ func (v View) notesOnOlder(told map[string]bool, skip func(Stand) bool) (notes [
 func (v View) stateOf(s Stand) string {
 	back := v.mayBeGivenBack(s)
 	switch {
+	case s.UndoBegan:
+		return string(EffectUndoBegan)
 	case s.happened() && back:
 		return "is done, and may have been given back"
 	case s.happened():
@@ -847,6 +849,8 @@ func whatStands(read ReadRun, l ChildLink, above compensationClaim) (string, err
 		switch {
 		case s.Word == UndoneUnknown:
 			how = " may have been given back"
+		case s.UndoBegan:
+			how = " " + string(EffectUndoBegan)
 		case !s.happened():
 			how = " may stand"
 		}
