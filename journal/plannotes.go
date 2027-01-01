@@ -490,15 +490,12 @@ func (v View) notesOnOlder(told map[string]bool, skip func(Stand) bool) (notes [
 }
 
 // stateOf says in words how much is known of something that is not known to be given back.
-func (v View) stateOf(s Stand) string { return stateWords(s.happened(), v.mayBeGivenBack(s)) }
-
-// stateWords are the words for it: whether it is known to have happened, and whether it may
-// have been given back.
-func stateWords(happened, back bool) string {
+func (v View) stateOf(s Stand) string {
+	back := v.mayBeGivenBack(s)
 	switch {
-	case happened && back:
+	case s.happened() && back:
 		return "is done, and may have been given back"
-	case happened:
+	case s.happened():
 		return "is done and stands"
 	case back:
 		return "may have happened, and may have been given back"
@@ -630,7 +627,7 @@ func (v View) lookIntoReplaced(read ReadRun, identity, at string) (replacedChild
 }
 
 // madeAgain says what a new child in the place of this one makes again, "" for
-// nothing. told are the keys and requests a newer attempt said it of, true when that one
+// nothing. Nothing of it may have been given back: such a reset is refused (childBlockers). told are the keys and requests a newer attempt said it of, true when that one
 // is done; it adds this one. Without a key each try is an effect of its own, so one that is
 // done is said also after a newer one of which nobody knows.
 func (s Standing) madeAgain(told map[string]bool) string {
@@ -652,9 +649,6 @@ func (s Standing) madeAgain(told map[string]bool) string {
 		return ""
 	}
 	told[id] = s.happened()
-	if s.Word == UndoneUnknown {
-		return what + " of it " + stateWords(s.happened(), true) + ", and is made again under a new key"
-	}
 	if s.happened() {
 		return what + " of it is done, and is made again under a new key"
 	}

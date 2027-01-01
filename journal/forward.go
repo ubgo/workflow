@@ -450,13 +450,23 @@ func (b goingBack) undoneAgain() (why []Blocker) {
 	return why
 }
 
+// asksFor reports whether a call that is made again asked for the child with this identity,
+// at whichever place of the flow: an earlier attempt may have had it at the place of a call
+// that stays.
+func (b goingBack) asksFor(identity string) bool {
+	return b.next[identity] || slices.ContainsFunc(b.calls, func(r Record) bool {
+		return r.Seq >= b.from.Seq && r.Kind == KindCall && (r.Request == identity || r.isUnasked() && r.Meant == identity)
+	})
+}
+
 // childBlockers names what the runs below gave back whose call is made again:
 // those of every attempt of the generation, but for a child that ended done and
 // is kept so.
 func (b goingBack) childBlockers() (why []Blocker, err error) {
 	for _, s := range b.v.stretches() {
 		for _, l := range s.Children {
-			if s.Instance != b.v.Instance || b.isKept(l.Record) {
+			moved := b.isKept(l.Record)
+			if s.Instance != b.v.Instance || moved && !b.asksFor(l.Identity) {
 				continue
 			}
 			if b.read == nil {
@@ -476,7 +486,11 @@ func (b goingBack) childBlockers() (why []Blocker, err error) {
 				return nil, err
 			}
 			if what.Text != "" {
-				why = append(why, what.with(", and this reset would make "+l.Record+" again"))
+				made := l.Record
+				if moved {
+					made += " of an earlier attempt"
+				}
+				why = append(why, what.with(", and this reset would make "+made+" again"))
 			}
 		}
 	}
