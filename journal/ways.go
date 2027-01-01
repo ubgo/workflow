@@ -195,7 +195,10 @@ func (b goingBack) waysForward(f family) ([]Way, error) {
 // end.
 func (b goingBack) wayToRepeat(u compensation, taken bool) (Way, bool, error) {
 	v := b.v
-	if i := slices.IndexFunc(b.calls, func(r Record) bool { return r.Kind == u.Kind && r.requestName() == u.requestName() }); i >= 0 { // at whichever place
+	asks := func(r Record) bool { // at whichever place, and also when it sent nothing this time
+		return r.Kind == u.Kind && v.standIn(v.Instance, r).requestName() == u.requestName()
+	}
+	if i := slices.IndexFunc(b.calls, asks); i >= 0 {
 		if taken {
 			return Way{}, false, nil
 		}

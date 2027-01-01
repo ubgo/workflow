@@ -1,6 +1,11 @@
 package journal
 
-import "testing"
+import (
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+)
 
 // A refund may be linked to a call that sent nothing, so the generation that holds such a call
 // stays as long as the older attempt that made the request it meant.
@@ -50,4 +55,71 @@ func TestWhatACallThatSentNothingStandsFor(t *testing.T) {
 			}
 		}
 	}
+}
+
+// unsent is a call of attempt 2 that sent nothing, and meant the request.
+func unsent(seq int64, key string, k Kind, meant string, more ...func(*Record)) Record {
+	return rec(seq, key, StatusFailed, append([]func(*Record){kind(k), definite, attempt(2), func(r *Record) { r.Meant = meant }}, more...)...)
+}
+
+// Attempt 1 called the child of A at part#0. Attempt 2 came to C first, and sent nothing for A.
+// Its call part#1 is the one that goes on with the child of A, and a plan says so there.
+func TestAPlanKnowsTheChildOfACallThatMovedAndSentNothing(t *testing.T) {
+	const a, c = "i/part~hA#0", "i/part~hC#0"
+	v := view(rec(1, "part#0", StatusDone, kind(KindCall), request(c), attempt(2)), unsent(2, "part#1", KindCall, a))
+	v.Attempt, v.Children = 2, []ChildLink{{Run: "r_c", Record: "part#0", Identity: c}}
+	was := older(1, rec(1, "part#0", StatusFailed, kind(KindCall), request(a)))
+	was.Children = []ChildLink{{Run: "r_a", Record: "part#0", Identity: a}}
+	v.Past = []Stretch{was}
+	kids := map[RunID]View{
+		"r_a": {Run: "r_a", Key: a, Status: RunFailed, Generation: 1, Attempt: 1, Records: []Record{does("charge#0", "o/charge", keyed)}},
+		"r_c": {Run: "r_c", Key: c, Status: RunDone, Generation: 1, Attempt: 1},
+	}
+	p, err := PlanReset(v, ResetRequest{From: "part#1"}, reader(kids))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Again) != 1 || p.Again[0].NewKey != a {
+		t.Errorf("runs again: %+v, want part#1 with the key %s", p.Again, a)
+	}
+	const left = "part#1: if it is made with another input this time, child r_a stays as it is: charge#0 stands"
+	if !slices.ContainsFunc(p.Notes, func(note string) bool { return strings.Contains(note, left) }) {
+		t.Errorf("notes %q, want %q", p.Notes, left)
+	}
+}
+
+// NextKey names a Do that sent nothing: the note says where the older attempt made it.
+func TestNextKeyOfACallThatMovedAndSentNothingSaysWhereItWasMade(t *testing.T) {
+	const a = "i/charge~hA#0"
+	v := view(rec(1, "charge#0", StatusDone, keyed, request("i/charge~hC#0"), attempt(2)), unsent(2, "charge#1", KindDo, a, keyed))
+	v.Attempt, v.Past = 2, []Stretch{older(1, rec(1, "charge#0", StatusDone, keyed, request(a)))}
+	p, err := PlanReset(v, ResetRequest{From: "charge#1", NextKey: []string{"charge#1"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const says = "NextKey gives charge#1, there charge#0, of attempt 1 a new key"
+	if !slices.Equal(p.Raises, []string{a}) || !slices.ContainsFunc(p.Notes, func(note string) bool {
+		return strings.Contains(note, says) && strings.Contains(note, "makes a second one")
+	}) {
+		t.Errorf("raises %v, notes %q; want %s and %q", p.Raises, p.Notes, a, says)
+	}
+}
+
+// Nobody knows whether the refund of attempt 1 was made. In attempt 2 it stood at another place
+// and sent nothing. The way on is a reset from there, which sends it under its own key.
+func TestTheWayToRepeatARefundThatMovedAndSentNothing(t *testing.T) {
+	const back = "i/refund~hB#0"
+	charge := rec(1, "b#0", StatusDone, keyed)
+	v := view(charge, rec(2, "c#0", StatusFailed, keyed, attempt(2)), rec(3, "refund#0", StatusFailed, keyed, definite, attempt(2), request("i/refund~hC#0")),
+		unsent(4, "refund#1", KindDo, back, keyed, undoes("b#0")))
+	v.Attempt, v.Past = 2, []Stretch{older(1, charge, rec(3, "refund#0", StatusFailed, keyed, request(back), undoes("b#0")))}
+	_, err := PlanReset(v, ResetRequest{From: "c#0"}, nil)
+	var no *ForwardError
+	if !errors.As(err, &no) {
+		t.Fatalf("setting: a reset from c#0 would forget the refund: %v", err)
+	}
+	if no.Ways[0].Text != "reset from refund#1, which sends it again under its own key" {
+		t.Errorf("ways %q", no.Ways)
+	}
+	followed(t, "moved", v, no, nil)
 }
