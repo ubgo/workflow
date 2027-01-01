@@ -103,6 +103,9 @@ func Changed(t testing.TB, st WordStore, run workflow.RunID, seed int64) Life {
 			pays: r.Intn(3) > 0, reacts: pick(r, reactsNot, reactsOther, reactsOwnBack, reactsKidsBack), label: "label", version: 1,
 		})
 	}
+	if len(m.chain) == 3 && r.Intn(3) == 0 { // an undo of the first run then marks no other
+		m.chain[0].pays, m.chain[1].pays, m.chain[2].pays = true, false, false
+	}
 	for i, l := range m.chain {
 		m.say("seed %d: run %d pays %v, and %s", seed, i, l.pays, l.reacts)
 	}
