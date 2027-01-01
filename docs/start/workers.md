@@ -298,7 +298,7 @@ func serve(ctx context.Context, worker *engine.Worker) error {
 }
 ```
 
-Runs that already wait occupy no worker, so they do not delay it. A call still running after 20 seconds is cut: its ctx ends, and the run is free for the next worker at once. `serve` then returns `context.DeadlineExceeded`. Log it. It is no reason to call the deploy failed.
+Runs that already wait occupy no worker, so they do not delay it. A call still running after 20 seconds is cut: its ctx ends, and the run is free for the next worker as soon as the call returns. So let your actions obey their ctx: one that ignores it holds up the stop. `serve` then returns `context.DeadlineExceeded`. Log it. It is no reason to call the deploy failed.
 
 **A stop you can take back.** In a deploy you may want the old process to take nothing new, but stay ready in case the new version is broken. Call `Drain(context.Background())`: it has no time limit, and what runs keeps its lease until it ends. Other processes are not affected. To go on, make another worker from the same engine with `eng.Worker()`, register the same flows and call its `Start`. A drained worker itself does not start again. A process that should begin stopped does the same: it calls `Start` only when it may take work. It can start and signal runs all the while.
 

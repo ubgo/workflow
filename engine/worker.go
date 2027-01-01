@@ -203,7 +203,8 @@ var errDrained = errors.New("engine: the worker drained")
 // Call it at a deploy, with a ctx that ends a little before the platform
 // kills the process. When ctx ends first, the passes still running are stopped,
 // their runs are given back for another worker with no try counted, and Drain
-// returns the error of ctx.
+// returns the error of ctx. To stop is to end the ctx of each call and wait until the call
+// returns: an action that ignores its ctx holds Drain up for as long as it works.
 //
 // It may be called again, and on a worker that does not run: before Start, after a
 // Start that was refused, or after the end. It then waits for nothing. A Start that

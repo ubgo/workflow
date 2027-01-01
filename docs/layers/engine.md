@@ -105,7 +105,7 @@ The engine works without any option. These are the ones to know, with what you g
 |---|---|---|
 | [`Lease`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Lease) | 30 s | a takeover after a crash must be faster |
 | [`Poll`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Poll) | 1 s | a second of delay for work started elsewhere is too long, or too often to ask |
-| [`Grace`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Grace) | 5 s | calls need more time to finish at a stop |
+| [`Grace`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Grace) | 5 s | the body of a plain job needs longer to clean up at a stop, or a branch computes for longer outside a call. Calls are waited for anyway: their time at a deploy is the deadline of [`Drain`](../start/workers.md#what-happens-at-a-stop-and-at-a-kill) |
 | [`Retention`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Retention) | runs stay for ever | always, in production |
 | [`KeptKeys`](https://pkg.go.dev/github.com/ubgo/workflow/engine#KeptKeys) | 90 days | a kept key must block a second start for longer |
 | [`MaxReclaims`](https://pkg.go.dev/github.com/ubgo/workflow/engine#MaxReclaims) | 5 | a call that kills its process should fail sooner |

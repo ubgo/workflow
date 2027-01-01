@@ -16,8 +16,8 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// defaultGrace is how long a stopped pass waits for its goroutines before
-// it abandons them, and how long a new call waits while nothing moves.
+// defaultGrace is how long a stopped pass waits for code that is in no call before
+// it abandons it, and how long a new call waits while nothing moves.
 const defaultGrace = 5 * time.Second
 
 // pass is one execution of a flow's body from the top, where finished calls

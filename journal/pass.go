@@ -22,7 +22,7 @@ type PassRequest struct {
 	Begun   Begun                                    // what the lease step said about the run
 	Now     time.Time                                // the host's clock at the start of the pass
 	Clock   func(context.Context) (time.Time, error) // the host's clock, read when a timer is set; nil: Now
-	Grace   time.Duration                            // how long a stopped pass waits for its goroutines; 0: five seconds
+	Grace   time.Duration                            // how long a stopped pass waits for code that is in no call; 0: five seconds
 	Codes   Codes                                    // the host's error codes; nil: the built-in ones
 	Codec   Codec                                    // the host's codec; nil: JSON
 	Starter Starter                                  // starts children; nil: Call and Spawn are refused

@@ -93,14 +93,14 @@ A switch to a replica that was behind is such a restore too, and so is a power c
 
 ## Leases and timeouts
 
-A worker holds each run it executes by a lease, and renews it while it lives. The defaults suit most apps. What matters is that a few numbers fit together:
+A worker holds each run it executes by a lease, and renews it while it lives. The defaults suit most apps. A few numbers must fit together:
 
 | Number | Default | Set it so that |
 |---|---|---|
 | `Timeout` of a call | none | every call to the outside has one. Without it, a provider that never answers keeps a slot for ever |
 | [`Lease`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Lease) | 30 s | it is the longest pause you accept after a crash. It may be shorter than a call: it is renewed meanwhile |
 | the time limit of `Drain` | yours, 20 s in the example | most calls end within it |
-| [`Grace`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Grace) | 5 s | a call that was cut can clean up |
+| [`Grace`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Grace) | 5 s | a plain job can clean up. Calls get nothing from it |
 | the stop time of your platform | often 10 or 30 s | it is longer than the two before together. Otherwise a stop is a kill |
 | [`Poll`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Poll) | 1 s | it is the delay you accept for work of another process |
 
