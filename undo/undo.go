@@ -108,6 +108,10 @@ func (s skipOption) undoOpt(c *settings) {
 // plain job ("a1/~body") settles that attempt alone: a body may have done other work the
 // next time, so Run asks for the newer one too.
 //
+// A skipped effect is not marked as given back, since you may have kept it. So when you gave
+// it back by hand, start a new run, or reset with its call in NextKey: under the old key the
+// provider answers with what you gave back.
+//
 // A name that settles nothing is refused with workflow.ErrMisuse, before anything is
 // undone: the effect that was meant would be given back a second time. It is one that the
 // run does not have, or that of a call or a body that did nothing: it was refused, or only

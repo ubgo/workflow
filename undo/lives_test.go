@@ -128,7 +128,9 @@ func TestUndoGivesBackEachChargeOnce(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if v.Undone != nil && req.NextKey == nil { // the old key would bring back the charge that was given back
+			// The old key would bring back the charge that was given back. An undo that left the
+			// charge of this attempt to a person (Skip) and gave back older ones holds no call.
+			if held, _ := v.UndoHolds(); len(held) > 0 && req.NextKey == nil {
 				if _, err := journal.PlanReset(v, req, nil); !errors.As(err, new(*journal.ForwardError)) {
 					t.Fatalf("seed %d: a reset under the old key after an undo: %v\n%s", seed, err, strings.Join(p.log, "\n"))
 				}

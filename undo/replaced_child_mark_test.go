@@ -115,7 +115,10 @@ func TestAnUndoOfAReplacedChildDoesNotHoldTheOrder(t *testing.T) {
 			}
 		}
 	}
-	if err := o.run(); err != nil || o.sent != 1 {
+	if err := o.run(); errors.As(err, &no) { // the van said no for good, so a resume only says that again
+		t.Errorf("a resume is refused, though the payment of the order stands: %v", err)
+	}
+	if err := o.run(workflow.ResetFrom("van#0")); err != nil || o.sent != 1 {
 		t.Errorf("the order is held, %d parcels, though its payment stands: %v", o.sent, err)
 	}
 }
@@ -251,9 +254,9 @@ func TestAnUndoOfAnOlderTryAloneLeavesTheNewerOne(t *testing.T) {
 	if calls, holds := v.UndoHolds(); len(calls) != 0 || !holds {
 		t.Errorf("the undo holds %v, %t: want no call, and the run", calls, holds)
 	}
-	last := v.Records[len(v.Records)-1].Key
-	if _, err := journal.PlanReset(v, journal.ResetRequest{From: last}, nil); err != nil {
-		t.Errorf("a reset from %s, which keeps the newer charge: %v", last, err)
+	read := func(run journal.RunID) (journal.View, error) { return store.View(context.Background(), run) }
+	if _, err := journal.PlanReset(v, journal.ResetRequest{From: "parcel#0"}, read); err != nil {
+		t.Errorf("a reset from the parcel, which keeps the newer charge: %v", err)
 	}
 	wantRefused(t, "a resume", s.run(store))
 }
