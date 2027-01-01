@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -166,7 +167,12 @@ func TestWorkerSendsHeartbeats(t *testing.T) {
 // usual.
 func TestAFailedHeartbeatStopsNoWorker(t *testing.T) {
 	r := newRig(t)
+	beaten := make(chan struct{})
+	beat := sync.OnceFunc(func() { close(beaten) })
 	eng := r.engineOn(&hooked{Backend: r.be, before: func(_ context.Context, method string) error {
+		if method == "Heartbeat" {
+			beat()
+		}
 		if method == "Heartbeat" || method == "Leave" {
 			return errors.New("no node list today")
 		}
@@ -177,6 +183,13 @@ func TestAFailedHeartbeatStopsNoWorker(t *testing.T) {
 		t.Fatal(err)
 	}
 	done := begin(r.ctx, w)
+	// the loop claims, then sends the heartbeat: a run that is there before the first one
+	// may end, and the drain stop the worker, while it is sent, which is not logged
+	select {
+	case <-beaten:
+	case <-r.ctx.Done():
+		t.Fatal("no heartbeat was sent")
+	}
 	h, err := beatFlow.Start(r.ctx, eng, in{ID: "a"})
 	if err != nil {
 		t.Fatal(err)
