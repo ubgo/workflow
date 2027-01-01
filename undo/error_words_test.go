@@ -208,7 +208,11 @@ func TestSkipAnswersTheNameOfAnOlderAttemptWithItsOwn(t *testing.T) {
 	if takes := strings.Split(known, ", "); len(takes) != 2 || takes[0] != names[0] || takes[1] != "a1/pay#0" {
 		t.Fatalf("the refusal offers %q, want %q and a1/pay#0", takes, names[0])
 	}
-	if p, err := undo.Plan(ctx, store, "o", actions(t, pay), undo.Skip("a1/pay#0")); err != nil || len(p.Effects) != 1 || p.Effects[0].Key != names[0] {
-		t.Errorf("the plan undoes %+v (%v), want %s alone", p.Effects, err, names[0])
+	// Without " of attempt 1" the name is that of the newer payment: the older one stays open.
+	for skipped, open := range map[string]string{"a1/pay#0": "pay#0", "pay#0": "a1/pay#0"} {
+		p, err := undo.Plan(ctx, store, "o", actions(t, pay), undo.Skip(skipped))
+		if err != nil || len(p.Effects) != 1 || p.Effects[0].Key != open || p.Effects[0].Undone {
+			t.Errorf("with %s skipped the plan undoes %+v (%v), want %s alone", skipped, p.Effects, err, open)
+		}
 	}
 }
