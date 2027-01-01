@@ -130,6 +130,15 @@ func (v *moved) pay(ctx workflow.Ctx, at place, one, item string, isUnsent bool)
 	m := v.m
 	c := charge{path: at.at(one), run: at.run, what: stepMoved, desk: v.deskOf(item), gen: at.gen, try: at.attempt}
 	isChild := v.way == lateChild || v.way == refusedChild
+	if isChild {
+		c.path += "/pay"
+	}
+	for _, o := range m.charges {
+		// The doubt is about the payment, wherever it is made.
+		if !isUnsent && o.desk == c.desk && o.gen == at.gen && !o.replaced && m.doubts[o.path].why == refundOfOther {
+			m.doubt(c.path, refundOfOther)
+		}
+	}
 	act := bankAct{name: stepMoved, provider: provider{true, func(ctx context.Context, _ string) (string, error) {
 		c.key = callKey(ctx)
 		m.next[c.try] = answers
@@ -156,13 +165,9 @@ func (v *moved) pay(ctx workflow.Ctx, at place, one, item string, isUnsent bool)
 	if isLate {
 		opts = append(opts, workflow.Timeout(-1))
 	}
-	c.path += "/pay"
 	if !isUnsent { // a child that is done is not asked again, and is known by its newest call all the same
 		for _, o := range m.charges {
 			if o.desk == c.desk && o.gen == at.gen && !o.replaced {
-				if m.doubts[o.path].why == refundOfOther { // the doubt is about the payment, wherever it is made
-					m.doubt(c.path, refundOfOther)
-				}
 				o.path = c.path
 			}
 		}
