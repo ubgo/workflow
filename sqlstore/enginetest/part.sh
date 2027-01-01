@@ -6,7 +6,7 @@
 set -eu
 i=${1%/*} n=${1#*/}
 shift
-long='EngineKill Differential ForwardDifferential Flows FlowsThroughAWorker BackendConformance ClockSkew FiftyWorkers LostLink ClockGoesBack ForwardRace KillPostgres KillSQLite PrunesOfReusedKeys ChildStartsTakeOneLockOrder ResetTakesOneLockOrder PrunesAtOnce TheSecondTryTakesOneLockOrder Journal'
+long='EngineKill Differential ForwardDifferential Flows FlowsThroughAWorker BackendConformance ClockSkew FiftyWorkers LostLink ClockGoesBack ForwardRace KillPostgres KillSQLite PrunesOfReusedKeys ChildStartsTakeOneLockOrder ResetTakesOneLockOrder PrunesAtOnce TheSecondTryTakesOneLockOrder Journal EveryWordOfRandomOrdersIsTrue EveryWordOfAChangedRunIsTrue AnUndoOfAReplacedChildSpeaksOfNoOther'
 all=$(go test -list '^(Test|Example)' . | grep -E '^(Test|Example)' | grep -v '^TestOrdersNeverChargeTwice')
 for t in $long; do
 	echo "$all" | grep -q "^Test$t\$" || { echo "part.sh: no test Test$t: a renamed test needs its new name in the list of long ones" >&2; exit 1; }
