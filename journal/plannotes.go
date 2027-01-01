@@ -158,16 +158,22 @@ func (p *planner) freeSignals() []Record {
 // takes at once, the first that any of its cases names, and what is left for the
 // calls after it. The key is "" when the call has to wait.
 func (r Record) takeFrom(free []Record) (key string, left []Record) {
-	var names []string
-	for _, one := range strings.Split(r.Action, " | ") {
-		name, _, _ := strings.Cut(one, " ")
-		names = append(names, name)
-	}
+	names := r.signalNames()
 	i := slices.IndexFunc(free, func(s Record) bool { return slices.Contains(names, s.ID) })
 	if i < 0 {
 		return "", free
 	}
 	return free[i].Key, slices.Delete(slices.Clone(free), i, i+1)
+}
+
+// signalNames are the signals that a Wait or a Select may take.
+func (r Record) signalNames() []string {
+	var names []string
+	for _, one := range strings.Split(r.Action, " | ") {
+		name, _, _ := strings.Cut(one, " ")
+		names = append(names, name)
+	}
+	return names
 }
 
 // equalTo are the other calls that run again and ask for the same as r.

@@ -59,7 +59,8 @@ func (sinceReached) waitOpt(s *waitSettings) { s.sinceReached = true }
 // SinceReached makes a Wait take only a signal that the store kept after this wait, which it
 // saves as soon as the run reaches it. So an approval that came after last month's deadline
 // never decides this month's. When a reset makes the wait again, it takes the signal that
-// it took the last time, and passes over one that was too old for it then.
+// it took the last time, or would have taken had a worker been sooner, and passes over one
+// that was too old for it then. With journal.ResetRequest.DropSignals it waits for a new one.
 //
 // With a [Timeout] below 0, as of a date that passed before a late run came here, a new wait
 // takes nothing and ends with ErrTimeout at once: what is there already came before it.

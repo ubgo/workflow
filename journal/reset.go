@@ -1,6 +1,7 @@
 package journal
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -342,6 +343,37 @@ type archiveOptions struct {
 // passed over it, and that one must pass over it again.
 func (r Record) isOfferedTo(wait Record) bool { return r.Offered || r.Seq > wait.Seq }
 
+// offerUntaken marks the signals that the moved waits would have taken, had a pass come to them
+// before the reset: each open wait has the first one of its names that came after it was reached
+// and before its deadline. So an answer counts alike, however soon a worker read it. Signals has
+// the kept signals in the store's order.
+func (st *RunState) offerUntaken(moved []*Stored) {
+	var open []Record
+	for _, c := range moved {
+		if r := c.Record; r.Status == StatusWaiting && (r.Kind == KindWait || r.Kind == KindSelect) {
+			open = append(open, r)
+		}
+	}
+	slices.SortFunc(open, func(a, b Record) int { return cmp.Compare(a.Seq, b.Seq) })
+	has := map[string]bool{} // the signals that a wait has already
+	for _, wait := range open {
+		names := wait.signalNames()
+		for i, s := range st.Signals {
+			r := s.Record
+			inTime := r.Seq > wait.Seq && (wait.WakeAt.IsZero() || r.At.Before(wait.WakeAt))
+			if has[r.Key] || !slices.Contains(names, r.ID) || !r.Offered && !inTime {
+				continue
+			}
+			has[r.Key] = true
+			if !r.Offered {
+				r.Offered = true
+				st.Signals[i] = st.stored(r, nil)
+			}
+			break
+		}
+	}
+}
+
 // moveFrom moves records to the history of the current stretch, with the signals
 // the library sent them. The end of a child that a moved wait took is kept again.
 // The body that ran goes along (bodyOutcome).
@@ -380,6 +412,9 @@ func (st *RunState) moveFrom(o archiveOptions, now time.Time) {
 	st.Signals = signals
 	if offered {
 		st.sortSignals()
+	}
+	if !o.DropSignals {
+		st.offerUntaken(moved)
 	}
 	key, end := st.bodyOutcome()
 	if len(moved)+len(o.Children) == 0 && end == "" { // nothing to keep

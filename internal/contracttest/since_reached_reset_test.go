@@ -1,0 +1,123 @@
+package contracttest
+
+import (
+	"context"
+	"errors"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/clock"
+	"github.com/ubgo/workflow/journal"
+)
+
+// A run waits for a yes that has to come after the question. The yes comes, and before any
+// pass reads it an operator starts the run again from a call before the wait. Had a pass taken
+// the yes, the reset would offer it again. It must not be lost because nobody was that fast.
+func TestAYesThatNoPassTookYetOutlivesAReset(t *testing.T) {
+	ok := workflow.NewSignal[string]("ok")
+	look := plainAct("look", func(_ context.Context, in string) (string, error) { return in, nil })
+	for name, opts := range map[string][]workflow.WaitOption{"a plain wait": nil, "SinceReached": {workflow.SinceReached()}} {
+		for _, isTaken := range []bool{true, false} {
+			t.Run(name+map[bool]string{true: ", taken before", false: ", not taken yet"}[isTaken], func(t *testing.T) {
+				fl := workflow.Define("ask", func(ctx workflow.Ctx, in string) (string, error) {
+					if _, err := workflow.Do(ctx, "look", look, in); err != nil {
+						return "", err
+					}
+					return workflow.Wait(ctx, "answer", ok, opts...)
+				}, workflow.Accepts(ok))
+				st := journal.NewMemoryJournal()
+				run := func(more ...workflow.InlineOption) (string, error) {
+					return workflow.RunInline(bg, fl, "x", append(more, workflow.Store(st), workflow.RunIDOf("r"))...)
+				}
+				if _, err := run(); !errors.Is(err, workflow.ErrWaiting) {
+					t.Fatalf("setting: the run waits for its answer, and ended with %v", err)
+				}
+				if _, err := st.Deliver(bg, "r", journal.Record{ID: "ok", Output: []byte(`"yes"`), Codec: journal.JSONCodec, DeliveryID: "d1"}); err != nil {
+					t.Fatal(err)
+				}
+				if isTaken {
+					if out, err := run(); out != "yes" || err != nil {
+						t.Fatalf("setting: the wait takes the yes: %q, %v", out, err)
+					}
+				}
+				if out, err := run(workflow.ResetFrom("look#0")); out != "yes" || err != nil {
+					t.Errorf("after the reset the run has %q, %v: the yes that came after the question is passed over", out, err)
+				}
+			})
+		}
+	}
+}
+
+// A reset offers again what the open wait would have taken, and nothing else: of two answers the
+// first, none to another question, none after the deadline, and none when the reset drops them.
+func TestAResetOffersOnlyWhatTheOpenWaitWouldHaveTaken(t *testing.T) {
+	ok, no := workflow.NewSignal[string]("ok"), workflow.NewSignal[string]("no")
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	look := plainAct("look", func(_ context.Context, in string) (string, error) { return in, nil })
+	// What is kept already passes the second wait only when it was offered.
+	fl := workflow.Define("ask", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Do(ctx, "look", look, in); err != nil {
+			return "", err
+		}
+		first, err := workflow.Wait(ctx, "first", ok, workflow.SinceReached(), workflow.Timeout(time.Hour))
+		if err != nil && !errors.Is(err, workflow.ErrTimeout) {
+			return "", err
+		}
+		out := "first " + first
+		for _, s := range []workflow.Signal[string]{ok, no} {
+			v, err := workflow.Wait(ctx, "then-"+s.Name(), s, workflow.SinceReached(), workflow.Timeout(-1))
+			if err != nil && !errors.Is(err, workflow.ErrTimeout) {
+				return "", err
+			}
+			out += ", " + s.Name() + " " + v
+		}
+		return out, nil
+	}, workflow.Accepts(ok, no))
+	type letter struct {
+		name, says string
+		after      time.Duration
+	}
+	for name, c := range map[string]struct {
+		sent  []letter
+		drops bool
+		want  string // "" when the run waits anew
+	}{
+		"two answers":          {sent: []letter{{"ok", "yes", time.Minute}, {"ok", "yes again", 2 * time.Minute}}, want: "first yes, ok , no "},
+		"beside another one":   {sent: []letter{{"no", "never", time.Minute}, {"ok", "yes", 2 * time.Minute}}, want: "first yes, ok , no "},
+		"after the deadline":   {sent: []letter{{"ok", "late", 2 * time.Hour}}},
+		"dropped by the reset": {sent: []letter{{"ok", "yes", time.Minute}}, drops: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			clk := clock.NewFake(start)
+			st := journal.NewMemoryJournal()
+			run := func() (string, error) {
+				return workflow.RunInline(bg, fl, "x", workflow.Store(st), workflow.RunIDOf("r"), workflow.Clock(clk))
+			}
+			if _, err := run(); !errors.Is(err, workflow.ErrWaiting) {
+				t.Fatalf("setting: the run waits for its answer, and ended with %v", err)
+			}
+			for _, l := range c.sent {
+				sig := journal.Record{ID: l.name, Output: []byte(strconv.Quote(l.says)), Codec: journal.JSONCodec, DeliveryID: l.says, At: start.Add(l.after)}
+				if _, err := st.Deliver(bg, "r", sig); err != nil {
+					t.Fatal(err)
+				}
+			}
+			b, err := st.Begin(bg, journal.BeginRequest{Run: "r", Operator: true, Now: start})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := st.Reset(bg, "r", b.Lease, journal.ResetRequest{From: "look#0", DropSignals: c.drops, Now: start, Inline: true}); err != nil {
+				t.Fatal(err)
+			}
+			out, err := run()
+			if c.want == "" && !errors.Is(err, workflow.ErrWaiting) {
+				t.Errorf("after the reset the run has %q, %v, and has to wait for a new answer", out, err)
+			}
+			if c.want != "" && (out != c.want || err != nil) {
+				t.Errorf("after the reset the run has %q, %v, want %q", out, err, c.want)
+			}
+		})
+	}
+}
