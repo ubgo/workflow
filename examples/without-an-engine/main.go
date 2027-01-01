@@ -5,7 +5,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -16,7 +15,9 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
+	"github.com/ubgo/workflow/codec"
 	"github.com/ubgo/workflow/filestore"
+	"github.com/ubgo/workflow/journal"
 )
 
 // snippet:flow
@@ -62,10 +63,11 @@ func (m Mail) post(_, text string) (string, error) {
 	return "sent", nil
 }
 
-// tool is the program: a folder of runs and one flow.
+// tool is the program: a folder of runs, how they are written in it, and one flow.
 type tool struct {
 	out   io.Writer
 	store *filestore.Store
+	codec workflow.Codec
 	flow  workflow.Flow[Trial, string]
 	clk   clock.Clock
 }
@@ -78,7 +80,7 @@ func (t tool) start(ctx context.Context, c Trial) error {
 }
 
 func (t tool) run(ctx context.Context, id workflow.RunID, c Trial) (string, error) {
-	out, err := workflow.RunInline(ctx, t.flow, c, workflow.Store(t.store), workflow.RunIDOf(id), workflow.Clock(t.clk))
+	out, err := workflow.RunInline(ctx, t.flow, c, workflow.Store(journal.WithCodec(t.store, t.codec)), workflow.RunIDOf(id), workflow.Clock(t.clk))
 	if errors.Is(err, workflow.ErrWaiting) {
 		return "", nil // it is saved, and goes on another day
 	}
@@ -104,11 +106,12 @@ func (t tool) wake(ctx context.Context) error {
 			errs = append(errs, err)
 			continue
 		}
-		if v.Parent != nil || v.Status.Stopped() || v.DueAt.After(t.clk.Now()) {
-			continue // a child goes on with its parent; the others are over, or not due
+		if v.Flow != t.flow.Name() || v.Parent != nil || v.Status.Stopped() || v.DueAt.After(t.clk.Now()) {
+			continue // a child goes on with its parent; the others are not ours, over, or not due
 		}
 		var c Trial
-		if err := json.Unmarshal(v.StartInput, &c); err != nil {
+		whose := journal.CodecInfo{Run: v.Run, RunKey: v.Key, Flow: v.Flow, Labels: v.Labels, Payload: journal.PayloadInput}
+		if err := t.codec.Unmarshal(ctx, whose, v.StartInput, &c); err != nil {
 			errs = append(errs, err)
 			continue
 		}
@@ -155,7 +158,7 @@ func run(ctx context.Context, w io.Writer) error {
 	}
 	defer os.RemoveAll(dir)
 	day := clock.NewFake(time.Date(2027, 3, 1, 9, 0, 0, 0, time.UTC))
-	t := tool{out: w, store: filestore.Dir(filepath.Join(dir, "runs")), flow: Remind(Mail{w}), clk: calendar{day}}
+	t := tool{out: w, store: filestore.Dir(filepath.Join(dir, "runs")), codec: codec.JSON(), flow: Remind(Mail{w}), clk: calendar{day}}
 	say := func(what string) { fmt.Fprintf(w, "%s: %s\n", day.Now().Format(time.DateOnly), what) }
 
 	say("start alice")

@@ -40,7 +40,7 @@ func (t tool) start(ctx context.Context, c Trial) error {
 }
 
 func (t tool) run(ctx context.Context, id workflow.RunID, c Trial) (string, error) {
-	out, err := workflow.RunInline(ctx, t.flow, c, workflow.Store(t.store), workflow.RunIDOf(id), workflow.Clock(t.clk))
+	out, err := workflow.RunInline(ctx, t.flow, c, workflow.Store(journal.WithCodec(t.store, t.codec)), workflow.RunIDOf(id), workflow.Clock(t.clk))
 	if errors.Is(err, workflow.ErrWaiting) {
 		return "", nil // it is saved, and goes on another day
 	}
@@ -78,11 +78,12 @@ func (t tool) wake(ctx context.Context) error {
 			errs = append(errs, err)
 			continue
 		}
-		if v.Parent != nil || v.Status.Stopped() || v.DueAt.After(t.clk.Now()) {
-			continue // a child goes on with its parent; the others are over, or not due
+		if v.Flow != t.flow.Name() || v.Parent != nil || v.Status.Stopped() || v.DueAt.After(t.clk.Now()) {
+			continue // a child goes on with its parent; the others are not ours, over, or not due
 		}
 		var c Trial
-		if err := json.Unmarshal(v.StartInput, &c); err != nil {
+		whose := journal.CodecInfo{Run: v.Run, RunKey: v.Key, Flow: v.Flow, Labels: v.Labels, Payload: journal.PayloadInput}
+		if err := t.codec.Unmarshal(ctx, whose, v.StartInput, &c); err != nil {
 			errs = append(errs, err)
 			continue
 		}
@@ -93,11 +94,12 @@ func (t tool) wake(ctx context.Context) error {
 }
 ```
 
-It asks the store for all runs, looks at each, and goes on with those whose time has come. Three lines need a word:
+It asks the store for all runs, looks at each, and goes on with those whose time has come. Four lines need a word:
 
+- **`v.Flow`** leaves out runs of other flows. The folder also has those of [`undo`](../libraries/undo.md), if you use it.
 - **`v.Parent != nil`** leaves child runs out. A child goes on when its parent does.
 - **`v.Status.Stopped()`** leaves out what is over, and also what has failed. A failed run waits for a person.
-- **`v.StartInput`** is the input the run was started with. `RunInline` wants it again, and refuses another one.
+- **`v.StartInput`** is the input the run was started with. `RunInline` wants it again, and refuses another one. The bytes are as the codec wrote them, here as plain JSON, so the same codec opens them. An encrypting one also asks whose they are.
 
 A folder can be damaged, by a full disk or by a person with an editor. `Runs` then still returns the good ones, together with a [`DamagedError`](https://pkg.go.dev/github.com/ubgo/workflow/filestore#DamagedError) that names the others. The tool says so and goes on.
 
@@ -153,7 +155,7 @@ Nobody was asked twice. If the machine loses power between Alice's mail and Bob'
 
 Each run has a folder of its own, with one file for each thing it saved. They are JSON, so any tool can read them. Inputs and results are in base64 inside them. Keep these things in mind:
 
-- **The inputs and results are not encrypted.** Base64 hides nothing. The store makes them readable for your user only. To encrypt them, wrap the store in [`WithCodec`](https://pkg.go.dev/github.com/ubgo/workflow/journal#WithCodec), see [Secrets](../concepts/secrets.md#encrypt-the-payloads).
+- **The inputs and results are not encrypted.** Base64 hides nothing. The store makes them readable for your user only. To encrypt them, give the tool [`codec.Encrypted`](https://pkg.go.dev/github.com/ubgo/workflow/codec#Encrypted) in place of `codec.JSON()`: `run` hands it to the store with [`WithCodec`](https://pkg.go.dev/github.com/ubgo/workflow/journal#WithCodec), and `wake` opens the inputs with it. See [Secrets](../concepts/secrets.md#encrypt-the-payloads). Runs from before the change were written as JSON, and `v.StartCodec` says so: open those with `codec.JSON()`.
 - **They stay.** There is no retention here. Delete the folder of a run that is done when you no longer need it. When you do, its name is free again, and a start with that name does all the work again, under new keys that no provider has seen.
 - **Never edit one.** To run something again, reset the run, see below.
 

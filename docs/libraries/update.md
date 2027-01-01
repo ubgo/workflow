@@ -48,7 +48,7 @@ var Cart = workflow.Define("cart", func(ctx workflow.Ctx, customer string) (int,
 
 Two things are different from a plain signal.
 
-- **The signal carries an [`Request`](https://pkg.go.dev/github.com/ubgo/workflow/update#Request)** around your type. It has the id that ties the answer to the question.
+- **The signal carries a [`Request`](https://pkg.go.dev/github.com/ubgo/workflow/update#Request)** around your type. It has the id that ties the answer to the question.
 - **The flow answers with [`Reply`](https://pkg.go.dev/github.com/ubgo/workflow/update#Reply).** It runs your function once and saves what it returns. That saved result is the answer.
 
 After it, `Reply` returns the same answer to the flow, on every pass. Here the flow takes the new total from there. Do not change `total` inside the function: it does not run again on the next pass, and the change would be lost.
