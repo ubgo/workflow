@@ -74,14 +74,15 @@ type View struct {
 	Past          []Stretch         `json:"past,omitempty"`          // ended attempts and generations, oldest first
 	Page          []Record          `json:"page,omitempty"`          // events the library wrote on the run's page
 
-	undone map[string]bool            // the calls that a compensation of the run names, as withUndone found them; nil: nobody looked
-	ends   map[Address]map[RunID]bool // what endsTaken found, of each Spawn that was asked about; nil: not kept
+	undone map[string]bool               // the calls that a compensation of the run names, as withUndone found them; nil: nobody looked
+	ends   map[Address]map[RunID]bool    // what endsTaken found, of each Spawn that was asked about; nil: not kept
+	asked  map[childAsked][]startingCall // what callsOf found, once somebody asked; nil: not kept
 }
 
 // withUndone looks once which calls a compensation names. Who asks of each call whether it
 // was given back asks this first: a run may have thousands.
 func (v View) withUndone() View {
-	v.undone, v.ends = map[string]bool{}, map[Address]map[RunID]bool{}
+	v.undone, v.ends, v.asked = map[string]bool{}, map[Address]map[RunID]bool{}, map[childAsked][]startingCall{}
 	for _, s := range v.stretches() {
 		for _, r := range s.Records {
 			if r.Compensates != "" {

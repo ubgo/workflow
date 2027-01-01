@@ -35,7 +35,8 @@ type Stand struct {
 	GivenBack bool
 	// Reached: a later attempt sent the same request again under the same key with the
 	// same action, and did it or may have, so it speaks for this one, or it ran the same body
-	// to where it had its effect. A try without a key is never settled by a later one.
+	// to where it had its effect. A try without a key is never settled by a later one. Of a
+	// Spawn: each run that it started was asked for the same again since.
 	Reached bool
 	// Pruned: its generation was pruned, so nobody can say what of it stands,
 	// only that something does or may.
@@ -91,6 +92,7 @@ func (v View) Stands() []Stand {
 	// that was done. True: asked for under the key.
 	later := map[string]bool{}
 	bodies := reachedBodies{}
+	again := map[childAsked]bool{} // what the calls of newer stretches asked of their children
 	all := v.stretches()
 	for i, s := range all {
 		at := Stand{Generation: s.Generation, Attempt: s.Attempt, in: &all[i]}
@@ -115,11 +117,17 @@ func (v View) Stands() []Stand {
 			x.UndoBegan = v.undoBegan(r.Request, s.SentKey(r), s.Attempt)
 			if r.hasMatchedKey() {
 				x.sent, x.effect = s.SentKey(r), s.effectKey(r)
-				read, again := later[x.effect]
-				x.Reached = again && (read || !r.IsKeyOpen()) // a try that never read the key asked nobody about one that did
+				read, sentAgain := later[x.effect]
+				x.Reached = sentAgain && (read || !r.IsKeyOpen()) // a try that never read the key asked nobody about one that did
 				sent[x.effect] = sent[x.effect] || r.SpeaksForKey()
 			}
+			if r.Kind == KindSpawn {
+				x.Reached = s.areAllIn(r, again)
+			}
 			out = append(out, x)
+		}
+		for _, l := range s.Children {
+			again[childAsked{l.Run, l.Identity}] = true
 		}
 		if no.leavesBody(s) {
 			x := at
@@ -402,19 +410,53 @@ func (v View) claimOnRun(l ChildLink) compensationClaim {
 	if len(v.undone) == 0 {
 		return compensationClaim{}
 	}
-	var calls []startingCall
-	for _, s := range v.stretches() {
-		for _, c := range slices.Backward(s.Children) {
-			if c.Run == l.Run && c.Identity == l.Identity {
-				calls = append(calls, startingCall{c.Record, s})
-			}
-		}
-	}
+	return v.claimOnCalls(l, v.callsOf(l), compensationClaim{})
+}
+
+// claimOnCalls is claimOnChild for child l, which these calls asked for the same, the newest
+// first.
+func (v View) claimOnCalls(l ChildLink, calls []startingCall, above compensationClaim) compensationClaim {
 	if len(calls) == 0 {
 		return compensationClaim{}
 	}
 	newest := calls[0]
-	return v.claimOnChild(startedRun{ChildLink: l, starter: newest.in.record(newest.key), in: newest.in, older: calls[1:]}, "", compensationClaim{})
+	return v.claimOnChild(startedRun{ChildLink: l, starter: newest.in.record(newest.key), in: newest.in, older: calls[1:]}, "", above)
+}
+
+// claimUnder is the claim on what thing s of the run did, for who reads the run alone. That on
+// a Spawn is joined from those on its children, by the same rule as Standings has for each: it
+// is sure when each of them is. A child that a later call asked for the same is that one's;
+// isPartly reports whether there is one beside others.
+func (v View) claimUnder(s Stand, above compensationClaim) (claim compensationClaim, isPartly bool) {
+	if s.Record.Kind != KindSpawn || s.Reached {
+		return v.claimBelow(s.Record, *s.in, nil, "", above), false
+	}
+	some := false
+	for _, l := range s.in.Children {
+		if l.Record != s.Record.Key {
+			continue
+		}
+		calls := v.callsOf(l)
+		if c := calls[0]; c.key != l.Record || c.in.Instance != s.in.Instance || c.in.Attempt != s.in.Attempt {
+			isPartly = true
+			continue
+		}
+		of := v.claimOnCalls(l, calls, above)
+		switch {
+		case !some:
+			claim = of
+		case of.made != claim.made || of.uncertain:
+			if of.made {
+				claim = of
+			}
+			claim.uncertain = true
+		}
+		some = true
+	}
+	if !some {
+		return v.claimBelow(s.Record, *s.in, nil, "", above), false
+	}
+	return claim, isPartly
 }
 
 // startedRun is a child of a run, with the newest call that started it: the one that the
@@ -427,6 +469,37 @@ type startedRun struct {
 	older   []startingCall // those of older attempts that asked it for the same, the newest first
 
 	compensates bool // that call names an effect that the child undoes, or an older one did that asked for the same and may have undone it
+}
+
+// areAllIn reports whether each child that call r of the stretch started is in asked.
+func (s Stretch) areAllIn(r Record, asked map[childAsked]bool) bool {
+	some := false
+	for _, l := range s.Children {
+		if l.Record == r.Key {
+			if some = true; !asked[childAsked{l.Run, l.Identity}] {
+				return false
+			}
+		}
+	}
+	return some
+}
+
+// callsOf are the calls that asked child l for the same, in whichever attempt and at whichever
+// place, the newest first.
+func (v View) callsOf(l ChildLink) []startingCall {
+	all := v.asked
+	if all == nil {
+		all = map[childAsked][]startingCall{}
+	}
+	if len(all) == 0 {
+		for _, s := range v.stretches() {
+			for _, c := range slices.Backward(s.Children) {
+				key := childAsked{c.Run, c.Identity}
+				all[key] = append(all[key], startingCall{c.Record, s})
+			}
+		}
+	}
+	return all[childAsked{l.Run, l.Identity}]
 }
 
 // startingCall is a call that started a child, and the stretch it is in.
@@ -677,6 +750,9 @@ func (v View) isOfLastAttempt(r Record, s Stretch, child *ChildLink) (last, sure
 		return s.Attempt == v.Attempt || s.Continued, false // what it could not give back for sure
 	}
 	work := v.sameWork(r, s)
+	if r.Kind == KindSpawn && child != nil { // no key matches two Spawns: the run that both asked does
+		work = append(work, v.askedSince(*child, s)...)
+	}
 	// The effect itself speaks before a call that only told of it.
 	told := slices.DeleteFunc(slices.Clone(work), func(t tryOf) bool { return t.same })
 	itself := slices.DeleteFunc(work, func(t tryOf) bool { return !t.same })
@@ -690,6 +766,17 @@ func (v View) isOfLastAttempt(r Record, s Stretch, child *ChildLink) (last, sure
 		}
 	}
 	return false, false
+}
+
+// askedSince are the calls of later attempts than that of stretch s that asked child l for the
+// same: it did its work for them too.
+func (v View) askedSince(l ChildLink, s Stretch) (out workTries) {
+	for _, c := range v.callsOf(l) {
+		if c.in.Instance == s.Instance && c.in.Attempt > s.Attempt {
+			out = append(out, tryOf{call: c.in.record(c.key), in: c.in, sure: true, same: true})
+		}
+	}
+	return out
 }
 
 // pathTo is the path to child l of stretch s, of a run at the path at.
