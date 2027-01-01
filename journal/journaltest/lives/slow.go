@@ -68,7 +68,7 @@ type slowLife struct {
 	takes    time.Duration
 	branches [][]slowStep
 	early    bool // the signal comes while the branch is at work, else when the run waits for nothing else
-	isTimed  bool // the body waits an hour for it
+	isTimed  bool // the body waits a day for it: the tries of a branch come to 90 minutes at most
 	over     chan struct{}
 
 	mu     sync.Mutex // guards all below: branches meet there, and one that a pass left behind
@@ -204,7 +204,7 @@ func (m *slowLife) flow() workflow.Flow[string, string] {
 		}
 		var opts []workflow.WaitOption
 		if m.isTimed {
-			opts = append(opts, workflow.Timeout(time.Hour))
+			opts = append(opts, workflow.Timeout(24*time.Hour))
 		}
 		if _, err := workflow.Wait(ctx, "word", isYes, opts...); err != nil {
 			return "", err
