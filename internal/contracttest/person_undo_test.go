@@ -180,7 +180,7 @@ func holdPerson(t *testing.T, b *till, goesOn, deep, namesMore bool) {
 		t.Fatal("setting: the charge has no undo")
 	}
 	var names []string
-	isAsked := false
+	isAsked, isThrough := false, false
 	for range 5 {
 		res, err := undo.Run(ctx, st, "o", []undo.Action{act}, undo.Skip(names...))
 		b.note(fmt.Sprintf("undo with Skip(%q): %v, passed %v, %v", names, res.Undone, res.Passed, err))
@@ -189,6 +189,7 @@ func holdPerson(t *testing.T, b *till, goesOn, deep, namesMore bool) {
 			if err != nil {
 				t.Errorf("undo does not go through: %v", err)
 			}
+			isThrough = true
 			break
 		}
 		reasons := agree.Reasons(left)
@@ -215,6 +216,9 @@ func holdPerson(t *testing.T, b *till, goesOn, deep, namesMore bool) {
 				names = append(names, name)
 			}
 		}
+	}
+	if !isThrough {
+		t.Errorf("undo still refuses after a person did what it says five times")
 	}
 	if !isPruned || !isAsked || b.has[0].attempts[0] != 1 {
 		t.Errorf("setting: pruned %v, asked %v", isPruned, isAsked)

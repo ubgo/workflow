@@ -116,7 +116,7 @@ var WordGroups = []WordGroup{
 	{Name: "an undo that is cut off or taken over", kinds: []string{stepKeyed, stepKeyed, stepUnkeyed, stepChild}, undos: true},
 	{Name: "a child that is given back after it ran again", kinds: []string{stepKeyed}, above: true, Stories: []string{startedBelow}},
 	{Name: "another action after an undo", kinds: []string{stepDrawn}, undone: true, Stories: []string{undoneFirst}},
-	{Name: "a prune between a refund and the undo", kinds: []string{stepKeyed, stepChild, stepChild}, prunes: true, Stories: []string{byPerson, deletedByPerson, chargedAgain}},
+	{Name: "a prune between a refund and the undo", kinds: []string{stepKeyed, stepChild, stepChild}, prunes: true, Stories: []string{byPerson, deletedByPerson, chargedAgain, leftToUndo, namedByPerson}},
 }
 
 // WordStories are what some life of a thousand of each group must have come to.
