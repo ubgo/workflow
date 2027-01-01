@@ -59,6 +59,7 @@ type moved struct {
 	refuses  bool // the codec takes no input now
 	unsentAt string
 	unsure   map[*charge]bool // the payments of which a careful word is allowed
+	beside   map[*charge]bool // those of them that were at the place of the call that was given back
 }
 
 var (
@@ -76,7 +77,7 @@ func (m *wordLife) moveUnsent(seed int64) {
 	b.steps, b.job, b.end = b.steps[:1], false, "no"
 	b.steps[0] = wordStep{id: b.steps[0].id, what: stepMoved, goesOn: true}
 	m.moved = &moved{
-		Codec: codec.JSON(), m: m, id: b.steps[0].id, unsure: map[*charge]bool{},
+		Codec: codec.JSON(), m: m, id: b.steps[0].id, unsure: map[*charge]bool{}, beside: map[*charge]bool{},
 		of:  map[int][]string{1: itemsBefore[draw(len(itemsBefore))], 2: itemsAfter[draw(len(itemsAfter))]},
 		way: unsentWays[draw(len(unsentWays))], says: says[draw(len(says))], backs: draw(2) == 1, newKey: draw(2) == 1,
 	}
@@ -135,7 +136,7 @@ func (v *moved) pay(ctx workflow.Ctx, at place, one, item string, isUnsent bool)
 	}
 	for _, o := range m.charges {
 		// The doubt is about the payment, wherever it is made.
-		if !isUnsent && o.desk == c.desk && o.gen == at.gen && !o.replaced && m.doubts[o.path].why == refundOfOther {
+		if !isUnsent && o.desk == c.desk && o.gen == at.gen && !o.replaced && v.beside[o] {
 			m.doubt(c.path, refundOfOther)
 		}
 	}
@@ -217,7 +218,7 @@ func (v *moved) hears(ctx workflow.Ctx, at place, one string, err error) error {
 	if was := v.of[1]; here < len(was) && !slices.Contains(v.of[2][:here], was[here]) {
 		for _, c := range m.charges {
 			if c.desk == v.deskOf(was[here]) {
-				v.unsure[c] = true
+				v.unsure[c], v.beside[c] = true, true
 				m.doubt(c.path, refundOfOther)
 			}
 		}
