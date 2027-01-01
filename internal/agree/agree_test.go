@@ -406,41 +406,48 @@ func TestALieAboutACallThatMovedIsHeard(t *testing.T) {
 	}
 }
 
-// The order charges, and fails. Its second attempt charges another card and gives that back, so the
-// first charge is all that is left. The error names it with its attempt, and a lie about another
+// declines is a bank that says a clear no.
+type declines struct{}
+
+func (declines) Name() string { return "charge" }
+func (declines) Keyed() bool  { return true }
+func (declines) Run(ctx context.Context, _ string) (string, error) {
+	_, _ = workflow.CallKey(ctx)
+	return "", workflow.Permanent(errors.New("declined"))
+}
+
+// The first attempt of an order charges and sends a parcel, and the next two are refused the charge
+// of another card. The error names what the first one left with its attempt, and a lie about another
 // attempt of the same name is heard.
 func TestALieAboutAnAttemptIsHeard(t *testing.T) {
 	ctx, store := context.Background(), journal.NewMemoryJournal()
 	card := "a"
 	order := workflow.Define("order", func(ctx workflow.Ctx, _ string) (string, error) {
-		if _, err := workflow.Do(ctx, "charge", act("charge"), card); err != nil {
-			return "", err
+		if card != "a" {
+			return workflow.Do(ctx, "charge", declines{}, card)
 		}
-		if card == "b" || card == "c" {
-			paid, _ := workflow.LastCall(ctx)
-			if _, err := workflow.Do(workflow.Compensating(ctx, paid), "refund", act("refund"), card); err != nil {
-				return "", err
-			}
-		}
-		return "", workflow.Permanent(errors.New("no parcel"))
+		_, err := workflow.Do(ctx, "charge", act("charge"), card)
+		_, err2 := workflow.Do(ctx, "parcel", act("parcel"), card)
+		return "", errors.Join(err, err2, errors.New("no courier"))
 	})
 	opts := []workflow.InlineOption{workflow.Store(store), workflow.RunIDOf("o")}
 	_, err := workflow.RunInline(ctx, order, "o1", opts...)
 	for _, card = range []string{"b", "c"} {
 		_, err = workflow.RunInline(ctx, order, "o1", append(opts, workflow.ResetFrom("charge#0"))...)
 	}
-	if err == nil || !strings.HasSuffix(err.Error(), "; not given back: charge#0 of attempt 1") {
-		t.Fatalf("setting: %v; want only the charge of attempt 1 left", err)
+	const charge, parcel = "charge#0 of attempt 1", "parcel#0 of attempt 1"
+	if err == nil || !strings.Contains(err.Error(), "; not given back: ") || !strings.Contains(err.Error(), charge) || !strings.Contains(err.Error(), parcel) {
+		t.Fatalf("setting: %v; want the charge and the parcel of attempt 1 left", err)
 	}
 	if got := kinds(ctx, t, store); len(got) > 0 {
 		t.Errorf("the error is as the library wrote it, and the check says %q", got)
 	}
 	want := "the error of the run names an attempt of a call of which Standings says that nothing is left"
-	if got := kinds(ctx, t, liar{store, journal.CodePartial, "charge#0 of attempt 2"}); !slices.Contains(got, want) {
-		t.Errorf("attempt 2 gave its charge back, and the check says %q", got)
+	if got := kinds(ctx, t, liar{store, journal.CodePartial, parcel + ", charge#0 of attempt 2"}); !slices.Contains(got, want) {
+		t.Errorf("attempt 2 was refused, and the check says %q", got)
 	}
 	leavesOut := "the error of the run leaves out what Standings says is left"
-	if got := kinds(ctx, t, liar{store, journal.CodePartial, "refund#0 of attempt 2"}); !slices.Contains(got, leavesOut) {
+	if got := kinds(ctx, t, liar{store, journal.CodePartial, parcel}); !slices.Contains(got, leavesOut) {
 		t.Errorf("the charge is left out of a list that names an attempt, and the check says %q", got)
 	}
 }
