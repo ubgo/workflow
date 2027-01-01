@@ -3,8 +3,6 @@ package undo
 import (
 	"errors"
 	"fmt"
-	"maps"
-	"slices"
 	"strings"
 
 	"github.com/ubgo/workflow"
@@ -25,7 +23,8 @@ var ErrNotCovered = errors.New("undo: effects not covered")
 // does not stop by itself. The error names the run. It matches workflow.ErrMisuse too.
 var ErrNotStopped = fmt.Errorf("%w: undo: a run has not stopped", workflow.ErrMisuse)
 
-// NotCoveredError is why undo refused. It matches ErrNotCovered.
+// NotCoveredError is why undo refused. It matches ErrNotCovered. What undo knows of the rest
+// of the run is in the Preview that Plan returns beside it.
 type NotCoveredError struct {
 	// Keys are the names Skip takes, one for each effect not covered, sorted;
 	// none when no Skip passes over the reason.
@@ -40,12 +39,13 @@ func (e *NotCoveredError) Error() string { return ErrNotCovered.Error() + ": " +
 // Unwrap makes the error match ErrNotCovered.
 func (e *NotCoveredError) Unwrap() error { return ErrNotCovered }
 
-// notCovered is the error for problems, the reason of each by its name.
-func notCovered(problems map[string]string) error {
-	e := &NotCoveredError{Keys: slices.Sorted(maps.Keys(problems))}
+// notCoveredError is the error for what is not covered.
+func notCoveredError(all []NotCovered) error {
+	e := &NotCoveredError{}
 	var each []string
-	for _, k := range e.Keys {
-		each = append(each, k+" ("+problems[k]+")")
+	for _, n := range all {
+		e.Keys = append(e.Keys, n.Key)
+		each = append(each, n.Key+" ("+n.Why+")")
 	}
 	e.msg = strings.Join(each, "; ")
 	return e

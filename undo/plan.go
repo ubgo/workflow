@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -31,16 +32,18 @@ type effect struct {
 }
 
 // plan is what one undo of a target does: its effects newest first, the Runs it
-// passes over, what the flow gave back itself, and a digest of every run it read.
+// passes over, what the flow gave back itself, what undo cannot cover, and a digest of
+// every run it read.
 type plan struct {
-	effects   []effect
-	passed    []string
-	givenBack []GivenBack
-	digests   runDigests
+	effects    []effect
+	passed     []string
+	givenBack  []GivenBack
+	notCovered []NotCovered
+	digests    runDigests
 }
 
 // planFor lists target's effects newest first, or refuses with ErrNotCovered
-// naming every effect it cannot cover.
+// naming every effect it cannot cover. The plan beside that error holds the rest.
 func planFor(ctx context.Context, store journal.InlineStore, target workflow.RunID, byName map[string]Action, skip map[string]bool) (plan, error) {
 	read := readOnce(ctx, store)
 	v, err := read(target)
@@ -99,13 +102,15 @@ func planFor(ctx context.Context, store journal.InlineStore, target workflow.Run
 			p.refuse(e.Path, e.Action+": its payloads cannot be opened ("+err.Error()+"): "+out)
 		}
 	}
+	out := plan{effects: effects, passed: p.passed, givenBack: p.givenBack, digests: digests}
 	if len(p.problems) > 0 {
-		return plan{}, notCovered(p.problems)
+		out.effects = slices.DeleteFunc(effects, func(e effect) bool { return p.problems[e.Path] != "" })
+		for _, name := range slices.Sorted(maps.Keys(p.problems)) {
+			out.notCovered = append(out.notCovered, NotCovered{Key: name, Why: p.problems[name]})
+		}
+		return out, notCoveredError(out.notCovered)
 	}
-	if err := p.checkSkips(effects); err != nil {
-		return plan{}, err
-	}
-	return plan{effects: effects, passed: p.passed, givenBack: p.givenBack, digests: digests}, nil
+	return out, p.checkSkips(effects)
 }
 
 // readOnce reads each run of a plan once, so the walk that judges its effects

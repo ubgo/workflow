@@ -290,7 +290,8 @@ type Standing struct {
 //
 // What undo.Run was to give back is yielded too, without a Word and with UndoBegan: the run
 // does not know what came of it. Who shows that to a person as money still held has it given
-// back twice. So for a run that has stopped ask undo.Plan, whose PlannedEffect.Undone says it.
+// back twice. So for a run that has stopped ask undo.Plan, whose PlannedEffect.Undone says it,
+// also when some call is not covered: Plan tells of the others beside its error.
 //
 // A compensation of a call covers what the last
 // attempt of its child did, in every generation, and what the last attempt of

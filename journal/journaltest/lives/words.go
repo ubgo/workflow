@@ -601,7 +601,9 @@ func (m *wordLife) namesOn(st journal.InlineStore, asked func(*undo.NotCoveredEr
 			asked(left)
 		}
 		names = left.Keys
+		beside := p
 		p, err = undo.Plan(bg, st, m.id, m.actions(), undo.Skip(left.Keys...))
+		m.holdBeside(beside, left, p, err)
 	}
 	for _, e := range p.Effects {
 		if !e.Undone {
@@ -609,6 +611,31 @@ func (m *wordLife) namesOn(st journal.InlineStore, asked func(*undo.NotCoveredEr
 		}
 	}
 	return append(names, p.Passed...), err
+}
+
+// holdBeside holds a plan that undo refused, and what it said of the rest: each thing in it is
+// in the plan that passes over what is not covered, in the same words.
+func (m *wordLife) holdBeside(beside undo.Preview, left *undo.NotCoveredError, skipped undo.Preview, err error) {
+	var keys []string
+	for _, n := range beside.NotCovered {
+		keys = append(keys, n.Key)
+	}
+	if !slices.Equal(keys, left.Keys) {
+		m.lie("a refused plan names other things than its error", "%v, and the error %v", keys, left.Keys)
+	}
+	if err != nil {
+		return
+	}
+	for _, e := range beside.Effects {
+		if !slices.Contains(skipped.Effects, e) {
+			m.lie("a refused plan shows an effect that the plan does not have", "%+v, want one of %+v", e, skipped.Effects)
+		}
+	}
+	for _, g := range beside.GivenBack {
+		if !slices.Contains(skipped.GivenBack, g) {
+			m.lie("a refused plan says that something was given back, and the plan does not", "%+v, want one of %+v", g, skipped.GivenBack)
+		}
+	}
 }
 
 // holdHistory holds what Standings and the plan of an undo say to the bank.

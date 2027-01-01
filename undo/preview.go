@@ -2,6 +2,7 @@ package undo
 
 import (
 	"context"
+	"errors"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/journal"
@@ -12,7 +13,16 @@ type Preview struct {
 	Effects   []PlannedEffect `json:"effects"`             // in the order they would be undone
 	Passed    []string        `json:"passed,omitempty"`    // as Result.Passed
 	GivenBack []GivenBack     `json:"givenBack,omitempty"` // as Result.GivenBack
-	Mark      string          `json:"mark"`                // stands for the plan: give it to Run as Seen, and Run undoes nothing else
+	// NotCovered is what undo cannot cover, each with the reason. Nobody knows here what of it
+	// stands. Empty unless Plan returned ErrNotCovered.
+	NotCovered []NotCovered `json:"notCovered,omitempty"`
+	Mark       string       `json:"mark"` // stands for the plan: give it to Run as Seen, and Run undoes nothing else
+}
+
+// NotCovered is one thing that the run did, or may have done, and that undo cannot cover.
+type NotCovered struct {
+	Key string `json:"key"` // its name, as Skip takes it and NotCoveredError.Keys has it
+	Why string `json:"why"` // the reason, and what to do about it
 }
 
 // PlannedEffect is one effect Run would undo, or find undone already.
@@ -31,15 +41,22 @@ type PlannedEffect struct {
 // refusal Run would return, so ErrNotStopped for a run that waits: what such a run
 // and those below it did so far is in journal.Standings.
 //
+// With ErrNotCovered the Preview holds all that is known beside what is not covered, and
+// NotCovered names that. So a page shows both, and needs no Skip for it, also after an undo
+// that was run with Skip: never fall back to journal.Standings there, which has what Run gave
+// back as standing. Run undoes none of it before each of NotCovered has its action or is named
+// in Skip. With any other error the Preview is empty.
+//
 // For a run that has stopped, Plan is the one answer to "what of it still stands": Undone says
 // what an earlier Run gave back. journal.Standings, the plan of a reset and the pages of
 // package admin say at most that an undo began, and the run's own error not even that.
 func Plan(ctx context.Context, store journal.InlineStore, target workflow.RunID, actions []Action, opts ...Option) (Preview, error) {
 	p, _, err := prepare(ctx, store, target, actions, opts)
-	if err != nil {
+	if err != nil && !errors.Is(err, ErrNotCovered) {
 		return Preview{}, err
 	}
-	out := Preview{Effects: make([]PlannedEffect, 0, len(p.effects)), Passed: p.passed, GivenBack: p.givenBack, Mark: p.mark()}
+	notCovered := err
+	out := Preview{Effects: make([]PlannedEffect, 0, len(p.effects)), Passed: p.passed, GivenBack: p.givenBack, NotCovered: p.notCovered, Mark: p.mark()}
 	read := func(run journal.RunID) (journal.View, error) { return store.View(ctx, run) }
 	for _, e := range p.effects {
 		run, err := readUndoRun(read, undoRunID(e))
@@ -48,5 +65,5 @@ func Plan(ctx context.Context, store journal.InlineStore, target workflow.RunID,
 		}
 		out.Effects = append(out.Effects, PlannedEffect{Key: e.Path, Action: e.Action, Undo: e.undoRun(), Undone: run.undone, Stuck: run.stuck()})
 	}
-	return out, nil
+	return out, notCovered
 }

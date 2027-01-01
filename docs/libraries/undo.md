@@ -107,6 +107,8 @@ would undo charge#0 of card.charge
 
 The order is turned round. The seat was booked last, so it goes first.
 
+Without `Skip`, `Plan` returns the same refusal as `Run`, and beside it a plan with all it can tell: what would be undone, what was undone already, and in `NotCovered` what it cannot cover, with the reason. Show that on your page, also after the undo. Do not take `journal.Standings` instead: it does not know what an undo gave back.
+
 When a person looks at the plan and decides later, a colleague may reset the run in between, and the trip is booked after all. Pass `undo.Seen(plan.Mark)` to `Run`: it returns `journal.ErrPlanChanged` and undoes nothing when a run has changed since.
 
 ## Do it
