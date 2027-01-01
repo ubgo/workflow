@@ -579,7 +579,9 @@ func (q Readers) askReset(h *history, s *said, read journal.ReadRun) {
 	var refused *journal.ForwardError
 	switch {
 	case errors.As(err, &refused):
-		effects = refused.Effects
+		if effects = refused.Effects; len(effects) == 0 && h.views[q.Run].Undone != nil {
+			return // refused for the undo alone, which comes before any list
+		}
 	case err != nil:
 		return
 	default:

@@ -108,7 +108,7 @@ func TestARefusalNamesWhatUndoGaveBackAlready(t *testing.T) {
 			}
 			run()
 			if undoneBefore {
-				if _, err := undo.Run(ctx, store, "o", actions(t, charge)); err != nil {
+				if _, err := undo.Run(ctx, noMark{store}, "o", actions(t, charge)); err != nil {
 					t.Fatalf("setting: %v", err)
 				}
 			}
@@ -180,7 +180,7 @@ func TestEveryRefusalNamesWhatUndoGaveBackAlready(t *testing.T) {
 				}
 			}
 			run()
-			if _, err := undo.Run(ctx, store, "o", actions(t, stripe, adyen)); err != nil || len(b.list()) != 1 {
+			if _, err := undo.Run(ctx, noMark{store}, "o", actions(t, stripe, adyen)); err != nil || len(b.list()) != 1 {
 				t.Fatalf("setting: %v, given back %q", err, b.list())
 			}
 			if attempt = 2; c.from != "" {

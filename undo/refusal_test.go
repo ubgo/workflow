@@ -123,7 +123,7 @@ func TestUndoPassesOverANoEffectCallThatNobodyKnowsTheEndOf(t *testing.T) {
 				if i := len(v.Records) - 1; err != nil || i < 0 || v.Records[i].Key != "page#0" || !v.Records[i].Unknown() || v.Status.Stopped() == cut {
 					t.Fatalf("setting: the run is %s with %+v, %v", v.Status, v.Records, err)
 				}
-				res, err := undo.Run(bg, cancelled{store}, "o", actions(t, charge))
+				res, err := undo.Run(bg, cancelled{noMark{store}}, "o", actions(t, charge))
 				if err != nil || len(res.Undone) != 1 || len(b.list()) != 1 {
 					t.Errorf("undone %v, %v, book %v; want the charge alone", res.Undone, err, b.list())
 				}

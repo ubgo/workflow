@@ -194,6 +194,17 @@ func operatorReset(t *testing.T, store testStore, run journal.RunID, req journal
 	}
 }
 
+// noMark is a store that loses the mark of an undo. What undo itself says of a run that
+// went on behind it is tested over this one: the mark refuses most of that before.
+type noMark struct{ journal.InlineStore }
+
+func (s noMark) Begin(ctx context.Context, req journal.BeginRequest) (journal.Begun, error) {
+	if req.Undone != nil {
+		return journal.Begun{}, nil
+	}
+	return s.InlineStore.Begin(ctx, req)
+}
+
 // numAct reads the payloads its target saved as strings into ints.
 type numAct struct{ book *book }
 

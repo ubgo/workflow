@@ -19,7 +19,7 @@ func TestUndoStopsWhenTheTargetMoves(t *testing.T) {
 	b := &book{}
 	store := newStore()
 	mail := act{name: "mail", book: b, undoFail: func() error {
-		operatorReset(t, store, "order-1", journal.ResetRequest{From: "mail#0"})
+		operatorReset(t, store, "order-1", journal.ResetRequest{From: "charge#0", NextKey: []string{"charge#0", "mail#0"}})
 		return nil
 	}}
 	charge := act{name: "charge", book: b}
@@ -87,17 +87,17 @@ func resumedOrder(t *testing.T, at string) (testStore, []undo.Action, *book) {
 func TestUndoStopsWhenAResumeAddsAnEffect(t *testing.T) {
 	ctx := context.Background()
 	store, as, _ := resumedOrder(t, "mail")
-	res, err := undo.Run(ctx, store, "order-1", as)
+	res, err := undo.Run(ctx, noMark{store}, "order-1", as)
 	if !errors.Is(err, workflow.ErrMisuse) || !slices.Equal(res.Undone, []string{"mail#0"}) {
 		t.Fatalf("a resume between two effects: %v %v", res, err)
 	}
 	// After the last effect too.
 	store, as, b := resumedOrder(t, "charge")
-	res, err = undo.Run(ctx, store, "order-1", as)
+	res, err = undo.Run(ctx, noMark{store}, "order-1", as)
 	if !errors.Is(err, workflow.ErrMisuse) || !slices.Equal(res.Undone, []string{"mail#0", "charge#0"}) {
 		t.Fatalf("a resume during the last effect: %v %v", res, err)
 	}
-	if res, err := undo.Run(ctx, store, "order-1", as); err != nil || len(res.Undone) != 3 || !slices.Equal(b.list(), []string{"mail:o1=mail(o1)", "charge:o1=charge(o1)", "ship:o1=ship(o1)"}) {
+	if res, err := undo.Run(ctx, noMark{store}, "order-1", as); err != nil || len(res.Undone) != 3 || !slices.Equal(b.list(), []string{"mail:o1=mail(o1)", "charge:o1=charge(o1)", "ship:o1=ship(o1)"}) {
 		t.Fatalf("called again: %v %v, book %v: want each undone once", res, err, b.list())
 	}
 }

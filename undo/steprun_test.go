@@ -38,7 +38,8 @@ func TestUndoRunsAgainForOtherOptionsOrNewEffects(t *testing.T) {
 		t.Fatalf("after a skip, with the action: %v %v, book %v", res, err, b.list())
 	}
 	// A reset runs charge again: a new effect, so a new undo run undoes it.
-	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1"), workflow.ResetFrom(journal.FromStart)); err == nil {
+	operatorReset(t, store, "order-1", journal.ResetRequest{From: journal.FromStart, NextKey: []string{"charge#0"}})
+	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err == nil {
 		t.Fatal("ship did not fail again")
 	}
 	if res, err := undo.Run(ctx, store, "order-1", actions(t, charge)); err != nil || len(res.Undone) != 2 || len(b.list()) != 2 { // the first charge is not undone again

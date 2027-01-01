@@ -273,7 +273,7 @@ func TestUndoUndoesAKeyedEffectOnceAcrossResets(t *testing.T) {
 	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err == nil {
 		t.Fatal("ship did not fail")
 	}
-	if _, err := undo.Run(ctx, store, "order-1", actions(t, charge)); err != nil || len(b.list()) != 1 {
+	if _, err := undo.Run(ctx, noMark{store}, "order-1", actions(t, charge)); err != nil || len(b.list()) != 1 {
 		t.Fatalf("first undo: %v, book %v", err, b.list())
 	}
 	operatorReset(t, store, "order-1", journal.ResetRequest{From: "charge#0"})

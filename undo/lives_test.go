@@ -70,11 +70,15 @@ func (p *provider) Undo(ctx context.Context, _, charge string) error {
 // new key or without: undo gives back every charge that a call knows of, once, and
 // none twice. Each one that may have been made it names, and no other.
 func TestUndoGivesBackEachChargeOnce(t *testing.T) {
-	refunded, unknown, renewed := 0, 0, 0
+	refunded, unknown, renewed, refused := 0, 0, 0, 0
 	for seed := range uint64(400) {
 		p := &provider{r: rand.New(rand.NewPCG(seed, 1)), charged: map[string]bool{}, known: map[string]bool{}, unsure: map[string]bool{},
 			refunds: map[string]string{}, returned: map[string]int{}}
 		ctx, store := t.Context(), newStore()
+		var undoes journal.InlineStore = store
+		if seed%2 == 1 {
+			undoes = noMark{store}
+		}
 		fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
 			if _, err := workflow.Do(ctx, "charge", p, in); err != nil {
 				return "", err
@@ -85,7 +89,7 @@ func TestUndoGivesBackEachChargeOnce(t *testing.T) {
 		give := func() {
 			var skip []string
 			for try := 0; ; try++ {
-				_, err := undo.Run(ctx, store, "o", []undo.Action{charge}, undo.Skip(skip...))
+				_, err := undo.Run(ctx, undoes, "o", []undo.Action{charge}, undo.Skip(skip...))
 				var not *undo.NotCoveredError
 				switch {
 				case err == nil:
@@ -120,6 +124,17 @@ func TestUndoGivesBackEachChargeOnce(t *testing.T) {
 				req.NextKey = []string{"charge#0"}
 				renewed++
 			}
+			v, err := store.View(ctx, "o")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if v.Undone != nil && req.NextKey == nil { // the old key would bring back the charge that was given back
+				if _, err := journal.PlanReset(v, req, nil); !errors.As(err, new(*journal.ForwardError)) {
+					t.Fatalf("seed %d: a reset under the old key after an undo: %v\n%s", seed, err, strings.Join(p.log, "\n"))
+				}
+				req.NextKey = []string{"charge#0"}
+				refused++
+			}
 			p.log = append(p.log, fmt.Sprintf("reset, new key %v", req.NextKey))
 			operatorReset(t, store, "o", req)
 		}
@@ -133,7 +148,8 @@ func TestUndoGivesBackEachChargeOnce(t *testing.T) {
 			}
 		}
 	}
-	if slices.Min([]int{refunded, unknown, renewed}) < 100 {
-		t.Fatalf("too few of a kind: %d charges given back, %d orders with an unknown one, %d resets with a new key", refunded, unknown, renewed)
+	if slices.Min([]int{refunded, unknown, renewed}) < 100 || refused < 20 {
+		t.Fatalf("too few of a kind: %d charges given back, %d orders with an unknown one, %d resets with a new key, %d refused without one",
+			refunded, unknown, renewed, refused)
 	}
 }

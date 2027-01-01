@@ -540,7 +540,7 @@ func (st *story) play() string {
 		}
 		st.unclear = true
 		if st.row != nil && st.row.undoes {
-			if w := st.undoFirst(ctx, store); w != "" {
+			if w := st.undoFirst(ctx, noMark{store}); w != "" {
 				return w
 			}
 		}
