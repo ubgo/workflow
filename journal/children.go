@@ -46,7 +46,10 @@ func (st *RunState) linkToParent(tx Tx, parent *RunState, at Address) error {
 
 // linkChild names a run as a child of the call at.
 func (st *RunState) linkChild(run RunID, at Address, p *Parent) {
-	if l := (ChildLink{Run: run, Record: at.Key, Identity: p.Identity, Detached: p.Detached}); !slices.Contains(st.Children, l) {
+	l := ChildLink{Run: run, Record: at.Key, Identity: p.Identity, Detached: p.Detached}
+	isSame := func(o ChildLink) bool { l.WentOn = o.WentOn; return o == l } // a link keeps its mark
+	if !slices.ContainsFunc(st.Children, isSame) {
+		l.WentOn = false
 		st.Children = append(st.Children, l)
 	}
 }
