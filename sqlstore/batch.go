@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/sqlstore/internal/dbx"
 	"github.com/ubgo/workflow/sqlstore/internal/decl"
 )
 
@@ -20,6 +21,7 @@ type aheadRow struct {
 	core *core // blob decoded, for the first Run; nil when it does not decode
 	meta *rowMeta
 	recs map[int64][]byte
+	bad  *unreadableError // why Run fails; of a row or a record with a number column that holds none
 }
 
 // decoded hands out the decoded state once: what loads the run changes it.
@@ -32,15 +34,18 @@ func (a *aheadRow) decoded() *core {
 	return c
 }
 
-// readAhead reads the rows lockDue locked, id and lockCols, and the records of those
+// readAhead reads the rows lockDue locked, lockCols, and the records of those
 // runs, for the Run calls to come. It closes rows and answers their ids in order.
 func (x *sqlTx) readAhead(rows *sql.Rows) (ids []journal.RunID, err error) {
 	defer rows.Close()
 	var saved []journal.RunID // the runs that have records
 	x.ahead = map[journal.RunID]*aheadRow{}
 	for rows.Next() {
-		var id journal.RunID
-		blob, m, err := scanLocked(rows.Scan, &id)
+		id, blob, m, err := scanLocked(rows)
+		if bad := (*unreadableError)(nil); errors.As(err, &bad) {
+			ids, x.ahead[id] = append(ids, id), &aheadRow{bad: bad}
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -90,12 +95,16 @@ func (x *sqlTx) recordsAhead(ids []journal.RunID) error {
 		var id journal.RunID
 		var rev int64
 		var data []byte
-		if err := recs.Scan(&id, &rev, &data); err != nil {
+		var nums dbx.Numbers
+		if err := recs.Scan(&id, nums.Into("rev", &rev), &data); err != nil {
 			return err
 		}
-		if a := x.ahead[id]; a != nil {
-			a.recs[rev] = data
+		a := x.ahead[id]
+		if err := nums.Take(); err != nil {
+			a.bad = &unreadableError{run: id, err: fmt.Errorf("a record: %w", err)}
+			continue
 		}
+		a.recs[rev] = data
 	}
 	return recs.Err()
 }

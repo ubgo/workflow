@@ -102,7 +102,17 @@ func (b *Backend) putOffRun(ctx context.Context, id string, until time.Time) err
 	})
 }
 
-// takeUp makes the runs that putOffRun left alone until before the time ready again.
+// putOffUnread is putOffRun, in the step that read it, for a run with a number column that
+// holds none. The step cannot tell whether its key is kept or its parent is there, and each
+// later prune would begin with it.
+func (x *sqlTx) putOffUnread(v victim, before time.Time) error {
+	x.s.log.LogAttrs(x.ctx, slog.LevelWarn, "sqlstore: a run cannot be pruned until its row is mended",
+		slog.String("run", v.id), slog.String("error", v.bad.Error()))
+	_, err := x.exec("UPDATE {runs} SET prune_wait = ? WHERE id = ?", nanos(before.Add(putOffFor)), v.id)
+	return err
+}
+
+// takeUp makes the runs that putOffRun and putOffUnread left alone until before the time ready again.
 func (b *Backend) takeUp(ctx context.Context, before time.Time) error {
 	return b.s.inTx(ctx, func(x *sqlTx) error {
 		for _, status := range []journal.RunStatus{journal.RunDone, journal.RunCancelled} {

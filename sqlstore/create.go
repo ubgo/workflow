@@ -13,6 +13,7 @@ import (
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/sqlstore/internal/dbx"
 )
 
 // How a run is created:
@@ -224,11 +225,12 @@ func (b *Backend) byKey(x *sqlTx, nr backend.NewRun) (backend.Created, bool, err
 		id, status string
 		pruned     int64
 		blob       []byte // of a pruned run only
+		nums       dbx.Numbers
 	)
 	q := `SELECT id, status, pruned, CASE WHEN pruned = 1 THEN state END
 		FROM {runs}
 		WHERE key_hash = ?` + x.forUpdate()
-	err := x.queryRow(q, hashKey(nr.Flow, nr.Key)).Scan(&id, &status, &pruned, &blob)
+	err := x.queryRow(q, hashKey(nr.Flow, nr.Key)).Scan(&id, &status, nums.Into("pruned", &pruned), &blob)
 	if errors.Is(err, sql.ErrNoRows) {
 		return backend.Created{}, false, nil
 	}
@@ -236,6 +238,9 @@ func (b *Backend) byKey(x *sqlTx, nr backend.NewRun) (backend.Created, bool, err
 		return backend.Created{}, false, err
 	}
 	rid := workflow.RunID(id)
+	if err := nums.Take(); err != nil {
+		return backend.Created{}, false, &unreadableError{run: rid, err: err}
+	}
 	if pruned == 1 {
 		var p prunedState
 		if err := json.Unmarshal(blob, &p); err != nil {

@@ -13,7 +13,10 @@ import (
 type Numbers struct{ errs []error }
 
 // Into is the target of Scan for the column named col.
-func (n *Numbers) Into(col string, to *int64) sql.Scanner { return number{n, col, to} }
+func (n *Numbers) Into(col string, to *int64) sql.Scanner { return number{n, col, to, false} }
+
+// IntoOrNull is Into for a column that may be NULL, which is 0.
+func (n *Numbers) IntoOrNull(col string, to *int64) sql.Scanner { return number{n, col, to, true} }
 
 // Take is what was wrong with the row that was scanned last; nil when nothing was.
 func (n *Numbers) Take() error {
@@ -23,16 +26,17 @@ func (n *Numbers) Take() error {
 }
 
 type number struct {
-	of  *Numbers
-	col string
-	to  *int64
+	of   *Numbers
+	col  string
+	to   *int64
+	null bool // it may be NULL
 }
 
 // Scan implements sql.Scanner. It returns no error: Take does.
 func (c number) Scan(src any) error {
 	var v sql.NullInt64
 	err := v.Scan(src)
-	if err == nil && !v.Valid {
+	if err == nil && !v.Valid && !c.null {
 		err = errors.New("it is NULL")
 	}
 	if err != nil {

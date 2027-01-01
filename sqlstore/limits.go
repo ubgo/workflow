@@ -82,9 +82,17 @@ func (x *sqlTx) lockLimitKeepingCap(key string, c limitCap) (limitRow, error) {
 	n, capped := c.max.N()
 	q := "SELECT max_runs, no_limit, by_code, held FROM {limits} WHERE key_hash = ?" + x.forUpdate()
 	for {
-		var maxRuns, none, code int64
-		err := x.queryRow(q, r.hash).Scan(&maxRuns, &none, &code, &r.held)
+		var (
+			maxRuns, none, code, held int64
+			nums                      dbx.Numbers
+		)
+		err := x.queryRow(q, r.hash).Scan(
+			nums.Into("max_runs", &maxRuns), nums.Into("no_limit", &none), nums.Into("by_code", &code), nums.Into("held", &held))
 		if err == nil {
+			if err := nums.Take(); err != nil {
+				return r, unreadLimit(key, err)
+			}
+			r.held = int(held)
 			r.limitCap = limitCap{max: backend.MaxRuns(int(maxRuns)), byCode: code == 1}
 			if none == 1 {
 				r.max = backend.NoLimit
@@ -108,6 +116,12 @@ func (x *sqlTx) lockLimitKeepingCap(key string, c limitCap) (limitRow, error) {
 			return r, nil
 		}
 	}
+}
+
+// unreadLimit is the error of a call that needs the row of a limit key, a number column of
+// which holds none.
+func unreadLimit(key string, err error) error {
+	return fmt.Errorf("sqlstore: the row of limit %q cannot be read: %w", key, err)
 }
 
 // nameLimits records the limit keys a new run names, holding none yet.
@@ -146,10 +160,19 @@ func (x *sqlTx) runLimits(run journal.RunID) (map[string]*runLimit, error) {
 	const q = "SELECT key_hash, lkey, max_runs, release_waiting, held FROM {run_limits} WHERE run = ?"
 	all, err := queryAll(x, func(sc scanner) (*runLimit, error) {
 		l := &runLimit{}
-		var rel, held int64
-		err := sc.Scan(&l.hash, &l.key.Key, &l.key.Max, &rel, &held)
-		l.key.ReleaseWhileWaiting, l.held = rel == 1, held == 1
-		return l, err
+		var (
+			most, rel, held int64
+			nums            dbx.Numbers
+		)
+		err := sc.Scan(&l.hash, &l.key.Key, nums.Into("max_runs", &most), nums.Into("release_waiting", &rel), nums.Into("held", &held))
+		if err != nil {
+			return nil, err
+		}
+		if err := nums.Take(); err != nil {
+			return nil, &unreadableError{run: run, err: fmt.Errorf("a limit key: %w", err)}
+		}
+		l.key.Max, l.key.ReleaseWhileWaiting, l.held = int(most), rel == 1, held == 1
+		return l, nil
 	}, q, string(run))
 	if err != nil {
 		return nil, err
@@ -240,10 +263,17 @@ func (b *Backend) Holding(ctx context.Context, key string) (int, backend.Limit, 
 	}); err != nil {
 		return 0, backend.Limit{}, err
 	}
-	var maxRuns, none int64
+	var (
+		maxRuns, none int64
+		nums          dbx.Numbers
+	)
 	err := s.single(ctx, laneWork, func(ctx context.Context, q dbx.Conn) error {
-		return q.QueryRowContext(ctx, s.sql("SELECT max_runs, no_limit FROM {limits} WHERE key_hash = ?"), h).Scan(&maxRuns, &none)
+		row := q.QueryRowContext(ctx, s.sql("SELECT max_runs, no_limit FROM {limits} WHERE key_hash = ?"), h)
+		return row.Scan(nums.Into("max_runs", &maxRuns), nums.Into("no_limit", &none))
 	})
+	if bad := nums.Take(); err == nil && bad != nil {
+		err = unreadLimit(key, bad)
+	}
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return n, backend.Limit{}, nil // no cap stored yet: the engine judges by the LimitBy maximum
@@ -318,7 +348,8 @@ func (x *sqlTx) firstWaiter(hash string) (first []backend.RunRow, err error) {
 		}
 		for _, part := range parts {
 			firsts, err := queryAll(x, func(sc scanner) (c candidate, err error) {
-				err = sc.Scan(&c.rank, &c.at, &c.id)
+				var nums dbx.Numbers // what holds none only puts it at a wrong place among the first ones
+				err = sc.Scan(nums.Into("rank", &c.rank), nums.Into("wake_at", &c.at), &c.id)
 				return c, err
 			}, q, hash, paused, part)
 			if err != nil {

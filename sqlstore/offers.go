@@ -4,6 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log/slog"
+
+	"github.com/ubgo/workflow/sqlstore/internal/dbx"
 )
 
 // How a free slot of a limit key reaches the runs that wait for it. Which run gets it
@@ -212,7 +215,7 @@ const wakeWithoutCap = 256
 // and answers how many are free: wakeWithoutCap for a key without a cap. It leaves
 // out the holders outside this engine: claimSQL counts those of each waiter.
 func (x *sqlTx) takeCount(hash string) (free int64, capped bool, err error) {
-	const cols = "max_runs, no_limit, held"
+	const cols = "lkey, max_runs, no_limit, held"
 	q, args := "SELECT "+cols+" FROM {limits} WHERE key_hash = ?"+x.forUpdate(), []any{hash}
 	if n := x.limits.takeGiven(hash); n > 0 {
 		q = `UPDATE {limits}
@@ -221,13 +224,22 @@ func (x *sqlTx) takeCount(hash string) (free int64, capped bool, err error) {
 	RETURNING ` + cols
 		args = []any{n, n, hash}
 	}
-	var maxRuns, noLimit, held int64
-	err = x.queryRow(q, args...).Scan(&maxRuns, &noLimit, &held)
+	var (
+		key                    string
+		maxRuns, noLimit, held int64
+		nums                   dbx.Numbers
+	)
+	err = x.queryRow(q, args...).Scan(&key, nums.Into("max_runs", &maxRuns), nums.Into("no_limit", &noLimit), nums.Into("held", &held))
+	bad := nums.Take()
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return wakeWithoutCap, false, nil
 	case err != nil:
 		return 0, false, err
+	case bad != nil: // it has no slot to offer, and the write, a claim of other runs maybe, goes on
+		x.s.warnUnread(x.ctx, "sqlstore: the row of a limit could not be read, and the runs that wait for it are not woken; mend it, then call SetLimit", bad,
+			slog.String("limit", key), slog.String("row", "limit"))
+		return 0, true, nil
 	case noLimit == 1:
 		return wakeWithoutCap, false, nil
 	}

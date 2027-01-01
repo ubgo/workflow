@@ -1,6 +1,7 @@
 package sqlstore
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/sqlstore/internal/dbx"
 )
 
 // Heartbeat implements backend.NodeKeeper: it writes the rows a claim of the node
@@ -31,9 +33,13 @@ func (b *Backend) Heartbeat(ctx context.Context, n backend.NodeInfo) error {
 		}
 		err = b.s.inTxKeyedLane(ctx, laneClaim, func(x *sqlTx) error {
 			var flowWithin int64
-			err := x.queryRow("SELECT COALESCE(MAX(live_within), 0) FROM {flows} WHERE name = ?", name).Scan(&flowWithin)
-			if err != nil {
+			var nums dbx.Numbers
+			q := "SELECT COALESCE(MAX(live_within), 0) FROM {flows} WHERE name = ?"
+			if err := x.queryRow(q, name).Scan(nums.Into("live_within", &flowWithin)); err != nil {
 				return err
+			}
+			if err := nums.Take(); err != nil {
+				return &unreadableFlowError{flow: name, err: err}
 			}
 			now, err := x.now()
 			if err != nil {
@@ -41,7 +47,7 @@ func (b *Backend) Heartbeat(ctx context.Context, n backend.NodeInfo) error {
 			}
 			return x.upsertNode(name, n.Node, now, string(blob), time.Duration(flowWithin))
 		})
-		if err != nil {
+		if err != nil && !b.flowUnread(ctx, name, err) {
 			return err
 		}
 	}
@@ -90,11 +96,12 @@ func (b *Backend) Nodes(ctx context.Context, within time.Duration) (out []backen
 		var (
 			flow, node, served string
 			at                 int64
+			nums               dbx.Numbers
 		)
-		if err := rows.Scan(&flow, &node, &at, &served); err != nil {
+		if err := rows.Scan(&flow, &node, nums.Into("seen", &at), &served); err != nil {
 			return err
 		}
-		f, ok := s.readServed(ctx, flow, node, served)
+		f, ok := s.readServed(ctx, flow, node, served, nums.Take())
 		if !ok {
 			return nil // the others are listed
 		}
@@ -149,15 +156,21 @@ func (x *sqlTx) nodes(flow string) ([]nodeRow, error) {
 	type row struct {
 		node, served string
 		seen         int64
+		bad          error
 	}
-	scan := func(sc scanner) (r row, err error) { return r, sc.Scan(&r.node, &r.seen, &r.served) }
+	scan := func(sc scanner) (r row, err error) {
+		var nums dbx.Numbers
+		err = sc.Scan(&r.node, nums.Into("seen", &r.seen), &r.served)
+		r.bad = nums.Take()
+		return r, err
+	}
 	rows, err := queryAll(x, scan, "SELECT node, seen, served FROM {flow_nodes} WHERE flow = ? ORDER BY node", flow)
 	if err != nil {
 		return nil, err
 	}
 	var out []nodeRow
 	for _, r := range rows {
-		if f, ok := x.s.readServed(x.ctx, flow, r.node, r.served); ok {
+		if f, ok := x.s.readServed(x.ctx, flow, r.node, r.served, r.bad); ok {
 			out = append(out, nodeRow{node: r.node, seen: fromNanos(r.seen), flow: f})
 		}
 	}
@@ -166,9 +179,9 @@ func (x *sqlTx) nodes(flow string) ([]nodeRow, error) {
 
 // readServed decodes what a node's row says it serves of a flow. A row it cannot
 // read, such as one of a newer release, is logged and counts as no worker, so that
-// it does not stop the flow for the others.
-func (s *Store) readServed(ctx context.Context, flow, node, served string) (f backend.ServedFlow, ok bool) {
-	if err := json.Unmarshal([]byte(served), &f); err != nil {
+// it does not stop the flow for the others. bad is what was wrong with its number columns.
+func (s *Store) readServed(ctx context.Context, flow, node, served string, bad error) (f backend.ServedFlow, ok bool) {
+	if err := cmp.Or(bad, json.Unmarshal([]byte(served), &f)); err != nil {
 		s.warnUnread(ctx, "sqlstore: a worker's row could not be read", err, slog.String("node", node), slog.String("flow", flow))
 		return f, false
 	}
@@ -194,9 +207,7 @@ func (b *Backend) serveAll(ctx context.Context, req backend.ClaimRequest) (map[s
 		err = b.s.inTxKeyedLane(ctx, laneClaim, func(x *sqlTx) error {
 			return x.serve(name, f, string(served), req)
 		})
-		if bad := (*unreadableFlowError)(nil); errors.As(err, &bad) {
-			b.s.warnUnread(ctx, "sqlstore: a flow's row could not be read; no run of the flow is claimed", bad.err,
-				slog.String("flow", name), slog.String("row", "flow"))
+		if b.flowUnread(ctx, name, err) {
 			if len(flows) == len(req.Flows) { // the engine's own map stays as it is
 				flows = maps.Clone(flows)
 			}
@@ -209,6 +220,17 @@ func (b *Backend) serveAll(ctx context.Context, req backend.ClaimRequest) (map[s
 		b.noteWrite(k, string(served), req.LiveWithin)
 	}
 	return flows, nil
+}
+
+// flowUnread reports whether err says that the row of the flow cannot be read, and logs it.
+func (b *Backend) flowUnread(ctx context.Context, name string, err error) bool {
+	var bad *unreadableFlowError
+	if !errors.As(err, &bad) {
+		return false
+	}
+	b.s.warnUnread(ctx, "sqlstore: a flow's row could not be read; no run of the flow is claimed", bad.err,
+		slog.String("flow", name), slog.String("row", "flow"))
+	return true
 }
 
 // nodeWriteDue reports whether a claim has to write its node's row: it serves
@@ -332,14 +354,19 @@ func (b *Backend) servedNodes(ctx context.Context, now time.Time) (map[string][]
 		var (
 			seen, within       int64
 			node, served, flow string
+			row, set           dbx.Numbers // of the worker's row, and of the flow's
 		)
-		if err := rows.Scan(&node, &seen, &served, &flow, &within); err != nil {
+		if err := rows.Scan(&node, row.Into("seen", &seen), &served, &flow, set.Into("live_within", &within)); err != nil {
 			return err
 		}
-		if !backend.LiveNode(fromNanos(seen), now, time.Duration(within)) {
+		if err := set.Take(); err != nil && b.flowUnread(ctx, flow, &unreadableFlowError{flow: flow, err: err}) {
 			return nil
 		}
-		if f, ok := b.s.readServed(ctx, flow, node, served); ok {
+		bad := row.Take()
+		if bad == nil && !backend.LiveNode(fromNanos(seen), now, time.Duration(within)) {
+			return nil
+		}
+		if f, ok := b.s.readServed(ctx, flow, node, served, bad); ok {
 			out[flow] = append(out[flow], f)
 		}
 		return nil

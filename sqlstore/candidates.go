@@ -2,6 +2,7 @@ package sqlstore
 
 import (
 	"cmp"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/sqlstore/internal/dbx"
 )
 
 // candidates reads up to n due runs a claim may take, by priority, then due time,
@@ -94,7 +96,7 @@ func (x *sqlTx) eachPart(req backend.ClaimRequest, fn func(claimPart) (stop bool
 func (x *sqlTx) eachRank(p claimPart, fn func(claimPart) (stop bool, err error)) error {
 	cond, args := claimable+" AND queue = ? AND needs = ? AND flow = ?", []any{p.queue, p.needs, p.flow.name}
 	for {
-		ranks, err := distinctOf[int64](x, "rank", cond, args, ranksRead)
+		ranks, full, err := x.distinctInt(p.flow.name, "rank", cond, args, ranksRead)
 		if err != nil {
 			return err
 		}
@@ -103,7 +105,7 @@ func (x *sqlTx) eachRank(p claimPart, fn func(claimPart) (stop bool, err error))
 				return err
 			}
 		}
-		if len(ranks) < ranksRead {
+		if !full || len(ranks) == 0 {
 			return nil
 		}
 		if len(args) == 3 {
@@ -129,9 +131,8 @@ func (x *sqlTx) dueIn(p claimPart, pin int64, now time.Time, n int) ([]candidate
 	ORDER BY claim_at, id
 	LIMIT ?`
 	return queryAll(x, func(sc scanner) (candidate, error) {
-		c := candidate{rank: p.rank}
-		err := sc.Scan(&c.id, &c.at)
-		return c, err
+		c, nums := candidate{rank: p.rank}, dbx.Numbers{}
+		return c, sc.Scan(&c.id, nums.Into("claim_at", &c.at)) // one that holds none: leaseRun says so
 	}, q, p.queue, p.needs, p.flow.name, p.rank, pin, nanos(now), n)
 }
 
@@ -161,18 +162,38 @@ func better(got []candidate, r int64) int {
 // distinct lists the distinct values of the text column col among the run
 // rows that match cond, in order.
 func (x *sqlTx) distinct(col, cond string, args []any) ([]string, error) {
-	return distinctOf[string](x, col, cond, args, 0)
+	return distinctOf(x, scanOne[string], col, cond, args, 0)
 }
 
-// distinctInt is distinct for an integer column.
-func (x *sqlTx) distinctInt(col, cond string, args []any) ([]int64, error) {
-	return distinctOf[int64](x, col, cond, args, 0)
+// distinctInt is distinct for an integer column of the runs of a flow, and no more than
+// the first most values; 0 is all. full says that there may be more. A value that is no number,
+// which SQLite allows, is left out and logged: its runs are passed over.
+func (x *sqlTx) distinctInt(flow, col, cond string, args []any, most int) (vals []int64, full bool, err error) {
+	type value struct {
+		n   int64
+		bad error
+	}
+	got, err := distinctOf(x, func(sc scanner) (v value, err error) {
+		var nums dbx.Numbers
+		err = sc.Scan(nums.Into(col, &v.n))
+		v.bad = nums.Take()
+		return v, err
+	}, col, cond, args, most)
+	for _, v := range got {
+		if v.bad != nil {
+			x.s.warnUnread(x.ctx, "sqlstore: a number column of a run holds none; no claim takes such a run until it is mended", v.bad,
+				slog.String("flow", flow), slog.String("column", col))
+			continue
+		}
+		vals = append(vals, v.n)
+	}
+	return vals, most > 0 && len(got) >= most, err
 }
 
 // distinctOf walks an index from one value of col to the next: one statement that
 // probes it once for each value, however many rows the value has. It stops at the
 // first most values; 0 is all.
-func distinctOf[T any](x *sqlTx, col, cond string, args []any, most int) ([]T, error) {
+func distinctOf[T any](x *sqlTx, scan func(scanner) (T, error), col, cond string, args []any, most int) ([]T, error) {
 	first, next := "", "WHERE "
 	if cond != "" {
 		first, next = "WHERE "+cond, "WHERE "+cond+" AND "
@@ -191,7 +212,7 @@ func distinctOf[T any](x *sqlTx, col, cond string, args []any, most int) ([]T, e
 		WHERE d.v IS NOT NULL` + stop + `
 	)
 	SELECT v FROM d WHERE v IS NOT NULL ORDER BY v`
-	return queryAll(x, scanOne[T], q, args...)
+	return queryAll(x, scan, q, args...)
 }
 
 // servedFlow is one flow a claim serves, and the pins a body of this worker runs: the
@@ -209,7 +230,7 @@ func (x *sqlTx) servedPins(p claimPart) ([]int64, error) {
 	const cond = claimable + " AND queue = ? AND needs = ? AND flow = ? AND rank = ? AND pin >= ? AND pin < ?"
 	pins := slices.Clone(p.flow.exact)
 	for _, r := range p.flow.ranges {
-		in, err := x.distinctInt("pin", cond, []any{p.queue, p.needs, p.flow.name, p.rank, r[0], r[1]})
+		in, _, err := x.distinctInt(p.flow.name, "pin", cond, []any{p.queue, p.needs, p.flow.name, p.rank, r[0], r[1]}, 0)
 		if err != nil {
 			return nil, err
 		}

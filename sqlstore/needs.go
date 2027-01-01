@@ -135,7 +135,7 @@ func (w *lackedWalk) eachFlow(x *sqlTx, queue, needs string, lacks []string) (er
 		if err := w.goOn(); err != nil {
 			return err
 		}
-		ranks, err := distinctOf[int64](x, "rank", claimable+" AND queue = ? AND needs = ? AND flow = ?", []any{queue, needs, f}, lackedRanks+1)
+		ranks, _, err := x.distinctInt(f, "rank", claimable+" AND queue = ? AND needs = ? AND flow = ?", []any{queue, needs, f}, lackedRanks+1)
 		if err != nil {
 			return err
 		}
@@ -163,7 +163,8 @@ func (w *lackedWalk) eachFlow(x *sqlTx, queue, needs string, lacks []string) (er
 // firstDue is the run of a part, of any pin, that is due longest, when that is
 // since before or longer.
 func (x *sqlTx) firstDue(p claimPart, before time.Time) (first candidate, ok bool, err error) {
-	pins, err := x.distinctInt("pin", claimable+" AND queue = ? AND needs = ? AND flow = ? AND rank = ?", []any{p.queue, p.needs, p.flow.name, p.rank})
+	const cond = claimable + " AND queue = ? AND needs = ? AND flow = ? AND rank = ?"
+	pins, _, err := x.distinctInt(p.flow.name, "pin", cond, []any{p.queue, p.needs, p.flow.name, p.rank}, 0)
 	if err != nil {
 		return candidate{}, false, err
 	}

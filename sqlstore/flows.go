@@ -1,11 +1,13 @@
 package sqlstore
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -199,13 +201,22 @@ func (b *Backend) Versions(ctx context.Context) ([]backend.VersionCount, error) 
 	args := []any{string(journal.RunFailed), string(journal.RunChanged), nanos(now)}
 	err = s.query(ctx, versionsSQL, args, func(rows *sql.Rows) error {
 		var (
-			c      backend.VersionCount
-			oldest sql.NullInt64
+			c           backend.VersionCount
+			pin, oldest int64
+			pins, times dbx.Numbers
 		)
-		if err := rows.Scan(&c.Flow, &c.Pin, &c.Runs, &c.Failed, &c.Changed, &oldest); err != nil {
+		if err := rows.Scan(&c.Flow, pins.Into("pin", &pin), &c.Runs, &c.Failed, &c.Changed, times.IntoOrNull("due_at", &oldest)); err != nil {
 			return err
 		}
-		c.OldestDue = fromNanos(oldest.Int64)
+		noPin := pins.Take()
+		if err := cmp.Or(noPin, times.Take()); err != nil {
+			s.warnUnread(ctx, "sqlstore: the count of a flow's versions leaves out what it cannot read of a run", err,
+				slog.String("flow", c.Flow), slog.String("row", "versions"))
+		}
+		if noPin != nil {
+			return nil
+		}
+		c.Pin, c.OldestDue = int(pin), fromNanos(oldest)
 		out = append(out, c)
 		return nil
 	})

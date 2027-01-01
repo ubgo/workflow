@@ -4,12 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"time"
 
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/sqlstore/internal/dbx"
 )
 
 // errHeld says that another write holds a row a prune needs. The prune leaves that
@@ -75,8 +77,14 @@ func (s *Store) withOldGenerations(ctx context.Context, before time.Time, at int
 		LIMIT ?`
 	err = s.query(ctx, q, []any{at, nanos(before), at, after, pruneRead}, func(rows *sql.Rows) error {
 		var r oldGeneration
-		if err := rows.Scan(&r.id, &r.end); err != nil {
+		var nums dbx.Numbers
+		if err := rows.Scan(&r.id, nums.Into("old_gen", &r.end)); err != nil {
 			return err
+		}
+		if err := nums.Take(); err != nil {
+			s.warnUnread(ctx, "sqlstore: a run's old generations stay until its row is mended", err,
+				slog.String("run", r.id), slog.String("column", "old_gen"))
+			return nil
 		}
 		out = append(out, r)
 		return nil
@@ -327,10 +335,14 @@ func (x *sqlTx) readBelow(q string, args []any, blobs map[journal.RunID][]byte, 
 		var id string
 		var rev int64
 		var data []byte
-		if err := rows.Scan(&id, &rev, &data); err != nil {
+		var nums dbx.Numbers
+		if err := rows.Scan(&id, nums.Into("rev", &rev), &data); err != nil {
 			return err
 		}
 		run := journal.RunID(id)
+		if err := nums.Take(); err != nil {
+			return &unreadableError{run: run, err: fmt.Errorf("a record: %w", err)}
+		}
 		if rev < 0 {
 			blobs[run] = data
 			continue

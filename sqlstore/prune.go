@@ -14,6 +14,7 @@ import (
 
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/sqlstore/internal/dbx"
 )
 
 // How a prune goes:
@@ -85,9 +86,10 @@ type victim struct {
 	parent sql.NullString // the run it stays with: its parent, or the one it undid an effect of
 	madeBy sql.NullString
 	kept   bool           // its key names it for good
-	letGo  sql.NullInt64  // 1: its parent has forgotten it, so it need not wait for it
+	letGo  int64          // 1: its parent has forgotten it, so it need not wait for it
 	ref    sql.NullString // the hash of a key it is found by, held or not
 	ended  int64
+	bad    error // a number column holds none, which SQLite allows
 }
 
 // pruneRuns reads the oldest final runs that wait for no parent, prunes as many of them as
@@ -108,6 +110,13 @@ func (x *sqlTx) pruneRuns(s *pruneStep) error {
 		if s.at = v.id; s.first == "" {
 			s.first = v.id
 		}
+		if v.bad != nil {
+			if err := x.putOffUnread(v, s.before); err != nil {
+				return err
+			}
+			s.marked = true // the next step reads on behind it
+			continue
+		}
 		took, err := p.tryPrune(v)
 		if err != nil {
 			return err
@@ -119,7 +128,7 @@ func (x *sqlTx) pruneRuns(s *pruneStep) error {
 	if err := p.markWaiting(); err != nil {
 		return err
 	}
-	s.marked = len(p.waitFor) > 0
+	s.marked = s.marked || len(p.waitFor) > 0
 	return x.forgetLimits(slices.Sorted(maps.Keys(p.limits)))
 }
 
@@ -156,7 +165,7 @@ type pruning struct {
 // groups, the runs of its key, its children. took is false when a parent keeps v
 // or another write holds one of them.
 func (p *pruning) tryPrune(v victim) (took bool, err error) {
-	letGo := v.letGo.Int64 == 1 || p.below[v.parent.String]
+	letGo := v.letGo == 1 || p.below[v.parent.String]
 	if !letGo {
 		if free, err := p.parentGone(v); err != nil || !free {
 			return false, err
@@ -290,9 +299,13 @@ func (x *sqlTx) victims(status journal.RunStatus, before time.Time, alone string
 
 // scanVictim reads a row of victims.
 func scanVictim(sc scanner) (v victim, err error) {
-	var keep, lib int64
-	err = sc.Scan(&v.id, &v.parent, &v.madeBy, &keep, &lib, &v.letGo, &v.ref, &v.ended)
-	v.kept = keep == 1 || lib == 1
+	var (
+		keep, lib int64
+		nums      dbx.Numbers
+	)
+	err = sc.Scan(&v.id, &v.parent, &v.madeBy, nums.Into("keep_key", &keep), nums.Into("library", &lib),
+		nums.IntoOrNull("let_go", &v.letGo), &v.ref, nums.Into("ended_at", &v.ended))
+	v.kept, v.bad = keep == 1 || lib == 1, nums.Take()
 	return v, err
 }
 

@@ -139,7 +139,7 @@ func (x *sqlTx) lockDue(ids []workflow.RunID, now time.Time, n int) ([]workflow.
 		return nil, nil
 	}
 	args := padded(ids)
-	q := "SELECT id, " + lockCols + ` FROM {runs}
+	q := "SELECT " + lockCols + ` FROM {runs}
 	WHERE id IN (` + marks(len(args)) + `) AND claim_at <= ?
 	ORDER BY rank, claim_at, id
 	LIMIT ?` + x.s.skipLocked()

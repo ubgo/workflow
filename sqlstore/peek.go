@@ -3,13 +3,13 @@ package sqlstore
 import (
 	"bytes"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"math"
 	"slices"
 
 	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/sqlstore/internal/dbx"
 )
 
 // How a write reads the runs below the one it changes. Locks go up the tree
@@ -51,12 +51,16 @@ func (x *sqlTx) peek(id journal.RunID) ([]byte, *rowMeta, map[int64]*journal.Sto
 	for rows.Next() {
 		var rev int64
 		var data []byte
-		var letGo sql.NullInt64
-		if err := rows.Scan(&rev, &data, &letGo); err != nil {
+		var letGo int64
+		var nums dbx.Numbers
+		if err := rows.Scan(nums.Into("rev", &rev), &data, nums.IntoOrNull("let_go", &letGo)); err != nil {
 			return nil, nil, nil, err
 		}
+		if err := nums.Take(); err != nil {
+			return nil, nil, nil, &unreadableError{run: id, err: err}
+		}
 		if rev < 0 {
-			blob, m.letGo = data, letGo.Int64 == 1
+			blob, m.letGo = data, letGo == 1
 			continue
 		}
 		if recs[rev], err = record(id, rev, data); err != nil {

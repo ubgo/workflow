@@ -1,6 +1,7 @@
 package sqlstore
 
 import (
+	"cmp"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/sqlstore/internal/dbx"
 )
 
 // How a large Spawn hears that its children ended (journal.GroupTx). The ends are
@@ -66,13 +68,26 @@ func (x *sqlTx) lockGroup(g *groupRow) error { return g.gone(x.readGroup(g, x.fo
 
 // readGroup fills g from its row, read with lock; sql.ErrNoRows when it is gone.
 func (x *sqlTx) readGroup(g *groupRow, lock string) error {
-	var closed int64
+	var (
+		size, parts, filled, closed int64
+		nums                        dbx.Numbers
+	)
 	q := `SELECT size, parts, filled, closed
 		FROM {groups}
 		WHERE parent = ? AND grp_hash = ?` + lock
-	err := x.queryRow(q, string(g.parent), g.hash).Scan(&g.size, &g.parts, &g.filled, &closed)
-	g.closed = closed == 1
-	return err
+	err := x.queryRow(q, string(g.parent), g.hash).Scan(
+		nums.Into("size", &size), nums.Into("parts", &parts), nums.Into("filled", &filled), nums.Into("closed", &closed))
+	g.size, g.parts, g.filled, g.closed = int(size), int(parts), int(filled), closed == 1
+	return cmp.Or(err, g.unread(nums.Take()))
+}
+
+// unread is an unreadableError of the group's parent for what is wrong with the numbers of
+// one of the group's rows, or nil.
+func (g groupRow) unread(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &unreadableError{run: g.parent, err: fmt.Errorf("a group: %w", err)}
 }
 
 // lockPart locks the part that counts index.
@@ -81,7 +96,20 @@ func (x *sqlTx) lockPart(g groupRow, index int) error {
 	q := `SELECT part
 		FROM {group_parts}
 		WHERE parent = ? AND grp_hash = ? AND part = ?` + x.forUpdate()
-	return g.gone(x.queryRow(q, string(g.parent), g.hash, index%g.parts).Scan(&part))
+	return x.noPart(g, x.queryRow(q, string(g.parent), g.hash, index%g.parts).Scan(&part))
+}
+
+// noPart is the error of a statement on a part of g: no row is ErrNotFound when a prune
+// took the group since it was read, and else a damaged group, such as one whose part's
+// number is a text.
+func (x *sqlTx) noPart(g groupRow, err error) error {
+	if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if err := x.readGroup(&g, ""); err != nil {
+		return g.gone(err)
+	}
+	return g.unread(errors.New("the row of one of its parts is not there"))
 }
 
 // OpenGroup implements journal.GroupTx. The parent's row is locked by the
@@ -147,7 +175,7 @@ func (x *sqlTx) EndChild(parent journal.RunID, group string, e journal.GroupChil
 		}
 	}
 	if err != nil || ended < size {
-		return false, g.gone(err)
+		return false, x.noPart(g, err)
 	}
 	var closed int64
 	q = `UPDATE {groups}
@@ -165,8 +193,12 @@ func (x *sqlTx) countPart(g groupRow, index int, step string) (size, ended int, 
 		SET ended = ended ` + step + `
 		WHERE parent = ? AND grp_hash = ? AND part = ?
 		RETURNING size, ended`
-	err = x.queryRow(q, string(g.parent), g.hash, index%g.parts).Scan(&size, &ended)
-	return size, ended, err
+	var (
+		of, n int64
+		nums  dbx.Numbers
+	)
+	err = x.queryRow(q, string(g.parent), g.hash, index%g.parts).Scan(nums.Into("size", &of), nums.Into("ended", &n))
+	return int(of), int(n), cmp.Or(err, g.unread(nums.Take()))
 }
 
 // deleteEndSQL deletes a child's end. Its arguments are the parent, the group's
@@ -207,7 +239,7 @@ func (x *sqlTx) TakeBackEnd(parent journal.RunID, group string, index int) error
 	}
 	size, ended, err := x.countPart(g, index, "- 1")
 	if err != nil || ended < size-1 {
-		return err // the part was not full
+		return x.noPart(g, err) // nil: the part was not full
 	}
 	_, err = x.exec("UPDATE {groups} SET filled = filled - 1 WHERE parent = ? AND grp_hash = ?", string(parent), g.hash)
 	return err

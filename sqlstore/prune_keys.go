@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/sqlstore/internal/dbx"
 )
 
 // leaveGone leaves a row in the gone table for a run about to be pruned, when
@@ -57,12 +59,23 @@ func (b *Backend) tellAll(ctx context.Context) (told bool, err error) {
 func (x *sqlTx) tell(after string) (gone string, n int, err error) {
 	s := x.s
 	var ended int64
-	err = x.queryRow("SELECT run, ended_at FROM {gone} WHERE run > ? ORDER BY run LIMIT 1"+s.skipLocked(), after).Scan(&gone, &ended)
+	var nums dbx.Numbers
+	q := "SELECT run, ended_at FROM {gone} WHERE run > ? ORDER BY run LIMIT 1" + s.skipLocked()
+	err = x.queryRow(q, after).Scan(&gone, nums.Into("ended_at", &ended))
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", 0, nil
 	}
 	if err != nil {
 		return "", 0, err
+	}
+	if err := nums.Take(); err != nil { // the keys it kept may live longer then, never less
+		now, err2 := x.now()
+		if err2 != nil {
+			return "", 0, err2
+		}
+		s.warnUnread(x.ctx, "sqlstore: when a pruned run ended cannot be read; now is taken in its place", err,
+			slog.String("run", gone), slog.String("column", "ended_at"))
+		ended = nanos(now)
 	}
 	left := false
 	for _, p := range waiting {
@@ -79,7 +92,7 @@ func (x *sqlTx) tell(after string) (gone string, n int, err error) {
 			left = left || err == nil // held by another write
 			continue
 		}
-		q := "UPDATE {runs} SET " + p.set + " WHERE id IN (" + marks(len(ids)) + ")"
+		q = "UPDATE {runs} SET " + p.set + " WHERE id IN (" + marks(len(ids)) + ")"
 		if _, err := x.exec(q, append(p.args(ended), stringArgs(ids)...)...); err != nil {
 			return "", 0, err
 		}

@@ -91,7 +91,7 @@ func TestEachColumnOfARunReachesItsField(t *testing.T) {
 	for _, flag := range []string{"", "keep_key", "library", "paused", "named", "let_go"} {
 		row, m := writtenRow(t, flag)
 
-		_, got, err := scanLocked(row.scan(lockCols).Scan)
+		_, _, got, err := scanLocked(row.scan(lockCols))
 		if err != nil {
 			t.Fatalf("lockCols: %v", err)
 		}
@@ -117,7 +117,7 @@ func TestEachColumnOfARunReachesItsField(t *testing.T) {
 	// A run held down for a dead one above it reads back as that.
 	row, _ := writtenRow(t, "")
 	row["dead_at"] = int64(math.MaxInt64)
-	if _, got, err := scanLocked(row.scan(lockCols).Scan); err != nil || got.deadAt != heldDown {
+	if _, _, got, err := scanLocked(row.scan(lockCols)); err != nil || got.deadAt != heldDown {
 		t.Errorf("held down: %v, %v", got, err)
 	}
 }

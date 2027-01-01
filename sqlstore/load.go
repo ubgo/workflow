@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/sqlstore/internal/dbx"
 )
 
 // Run implements journal.Tx: the run, its row locked until the
@@ -129,9 +130,12 @@ func record(id journal.RunID, rev int64, data []byte) (*journal.Stored, error) {
 // pruned.
 func (x *sqlTx) lockRow(id journal.RunID) ([]byte, *rowMeta, error) {
 	if a := x.ahead[id]; a != nil {
+		if a.bad != nil {
+			return nil, nil, a.bad
+		}
 		return a.blob, a.meta, nil
 	}
-	blob, m, err := scanLocked(x.queryRow("SELECT "+lockCols+" FROM {runs} WHERE id = ?"+x.forUpdate(), string(id)).Scan)
+	_, blob, m, err := scanLocked(x.queryRow("SELECT "+lockCols+" FROM {runs} WHERE id = ?"+x.forUpdate(), string(id)))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil, nil
 	}
@@ -139,35 +143,41 @@ func (x *sqlTx) lockRow(id journal.RunID) ([]byte, *rowMeta, error) {
 }
 
 // lockCols are the columns scanLocked reads, in its order.
-const lockCols = `state, keep_key, library, queue, rank, paused, blocked, woken, made_by, recheck_at,
+const lockCols = `id, state, keep_key, library, queue, rank, paused, blocked, woken, made_by, recheck_at,
 	outside, lease_until, holder, holds, named, source, tick, pruned, status, dead_at, let_go, claim_at`
 
-// scanLocked reads a run's row, the columns named before lockCols into first;
-// nil when the run was pruned.
-func scanLocked(scan func(...any) error, first ...any) ([]byte, *rowMeta, error) {
+// scanLocked reads a run's row; a nil meta when the run was pruned, an unreadableError when
+// a number column of it holds none.
+func scanLocked(sc scanner) (id journal.RunID, blob []byte, meta *rowMeta, err error) {
 	var (
-		blob                         []byte
 		m                            rowMeta
+		nums                         dbx.Numbers
 		keep, lib, paused, named, pr int64
 		blocked, woken, madeBy       sql.NullString
 		holder, source               sql.NullString
-		recheck, dead, letGo, claim  sql.NullInt64
+		dead, letGo                  int64
 		status                       string
 	)
-	err := scan(append(first, &blob, &keep, &lib, &m.queue, &m.priority, &paused, &blocked, &woken, &madeBy, &recheck,
-		&m.outside, &m.leaseUntil, &holder, &m.holds, &named, &source, &m.tick, &pr, &status, &dead, &letGo, &claim)...)
+	err = sc.Scan((*string)(&id), &blob, nums.Into("keep_key", &keep), nums.Into("library", &lib), &m.queue, nums.Into("rank", &m.priority),
+		nums.Into("paused", &paused), &blocked, &woken, &madeBy, nums.IntoOrNull("recheck_at", &m.recheck),
+		nums.Into("outside", &m.outside), nums.Into("lease_until", &m.leaseUntil), &holder, nums.Into("holds", &m.holds),
+		nums.Into("named", &named), &source, nums.Into("tick", &m.tick), nums.Into("pruned", &pr), &status,
+		nums.IntoOrNull("dead_at", &dead), nums.IntoOrNull("let_go", &letGo), nums.IntoOrNull("claim_at", &m.claimAt))
 	if err != nil || pr == 1 {
-		return nil, nil, err
+		return id, nil, nil, err
+	}
+	if err := nums.Take(); err != nil {
+		return id, nil, nil, &unreadableError{run: id, err: err}
 	}
 	m.priority = -m.priority
 	m.ended = journal.RunStatus(status).Stopped()
 	m.keepKey, m.library, m.paused, m.named = keep == 1, lib == 1, paused == 1, named != 0
 	m.stale = named == namedStale
-	m.blocked, m.holder, m.source, m.recheck = blocked.String, holder.String, source.String, recheck.Int64
-	m.deadAt, m.letGo = dead.Int64, letGo.Int64 == 1
-	m.wasBlocked, m.woken, m.madeBy, m.claimAt = m.blocked, woken.String, madeBy.String, claim.Int64
+	m.blocked, m.holder, m.source = blocked.String, holder.String, source.String
+	m.deadAt, m.letGo = dead, letGo == 1
+	m.wasBlocked, m.woken, m.madeBy = m.blocked, woken.String, madeBy.String
 	m.read = &rowRead{blob: blob, cols: m.runCols}
-	return blob, &m, nil
+	return id, blob, &m, nil
 }
 
 // loadRecords reads every record row of a run, none of one that saved none.
@@ -198,7 +208,7 @@ func (x *sqlTx) loadRecords(id journal.RunID, m *rowMeta, saved bool) (map[int64
 	for rows.Next() {
 		var rev int64
 		var data []byte
-		if err := rows.Scan(&rev, &data); err != nil {
+		if err := scanRev(rows, id, &rev, &data); err != nil {
 			return nil, err
 		}
 		if err := add(rev, data); err != nil {
@@ -206,6 +216,19 @@ func (x *sqlTx) loadRecords(id journal.RunID, m *rowMeta, saved bool) (map[int64
 		}
 	}
 	return out, rows.Err()
+}
+
+// scanRev reads the rev of a record of run, and the columns after it into rest; an
+// unreadableError when rev holds no number.
+func scanRev(sc scanner, run journal.RunID, rev *int64, rest ...any) error {
+	var nums dbx.Numbers
+	if err := sc.Scan(append([]any{nums.Into("rev", rev)}, rest...)...); err != nil {
+		return err
+	}
+	if err := nums.Take(); err != nil {
+		return &unreadableError{run: run, err: fmt.Errorf("a record: %w", err)}
+	}
+	return nil
 }
 
 func (x *sqlTx) track(id journal.RunID, st *journal.RunState, m *rowMeta) {

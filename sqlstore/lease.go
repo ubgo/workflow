@@ -11,6 +11,7 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/sqlstore/internal/dbx"
 )
 
 // renewSQL sets the end of a lease: that time four times, the run and its token.
@@ -43,12 +44,16 @@ func (b *Backend) Renew(ctx context.Context, run workflow.RunID, lease journal.L
 			return err
 		}
 		end := nanos(now.Add(d))
-		err = x.queryRow(renewSQL, end, end, end, end, string(run), token).Scan(&cancel, &flow, &holder)
+		var nums dbx.Numbers
+		err = x.queryRow(renewSQL, end, end, end, end, string(run), token).Scan(nums.Into("cancel_asked", &cancel), &flow, &holder)
 		if errors.Is(err, sql.ErrNoRows) {
 			return b.lost(x, run)
 		}
 		if err != nil {
 			return err
+		}
+		if err := nums.Take(); err != nil {
+			return &unreadableError{run: run, err: err}
 		}
 		listed, err = b.renewed(x, now, flow, holder.String) // the node's time, in the same write
 		return err
