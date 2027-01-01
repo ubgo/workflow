@@ -269,7 +269,4 @@ func cancelFreesNoUndoneRun(s storeCase) {
 			s.Errorf("%s: the page of the run above does not say why it stays: %v", name, page)
 		}
 	}
-	// The way that the page names: the run above makes the undone child anew, and goes on.
-	s.mustReset("alone-top", journal.ResetRequest{From: "mid#0", NextKey: []string{"mid#0"}})
-	s.equal("the highest after a reset with a new key", s.view("alone-top").Status, journal.RunQueued)
 }

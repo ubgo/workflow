@@ -28,8 +28,8 @@ func TestACancelOfAChangedChildStartsNoUndoneRun(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx, store, b := context.Background(), newStore(), &book{}
-			pickups, refunds, step := 0, 0, "label"
-			charge := act{name: "charge", keyed: true, book: b}
+			charges, pickups, refunds, step := 0, 0, 0, "label"
+			charge := act{name: "charge", keyed: true, book: b, runs: &charges}
 			pickup := act{name: "pickup", keyed: true, runs: &pickups}
 			refund := act{name: "refund", keyed: true, runs: &refunds}
 			sent := workflow.NewSignal[string]("sent")
@@ -73,8 +73,8 @@ func TestACancelOfAChangedChildStartsNoUndoneRun(t *testing.T) {
 				}
 				return workflow.Call(ctx, "order", order, in)
 			})
-			run := func() error {
-				_, err := workflow.RunInline(ctx, sale, "10", workflow.Store(store), workflow.RunIDOf("s"))
+			run := func(more ...workflow.InlineOption) error {
+				_, err := workflow.RunInline(ctx, sale, "10", append(more, workflow.Store(store), workflow.RunIDOf("s"))...)
 				return err
 			}
 			view := func(id journal.RunID) journal.View {
@@ -113,6 +113,13 @@ func TestACancelOfAChangedChildStartsNoUndoneRun(t *testing.T) {
 			wantRefused(t, "the sale again", run())
 			if pickups != 0 || refunds != 0 {
 				t.Errorf("the order went on: %d pickups, and %d refunds beside that of undo", pickups, refunds)
+			}
+			again := "order#0" // the way that the page names: make anew what was given back
+			if c.pays == "sale" {
+				again = "card#0"
+			}
+			if err := run(workflow.ResetFrom(again), workflow.NextKey(again)); !errors.Is(err, workflow.ErrWaiting) || charges != 2 {
+				t.Errorf("a reset with a new key ended with %v after %d charges, want a second charge, and a new parcel that waits", err, charges)
 			}
 		})
 	}
