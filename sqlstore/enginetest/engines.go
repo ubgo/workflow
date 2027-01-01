@@ -1,6 +1,3 @@
-// Package enginetest opens sqlstore on real databases for tests: SQLite in
-// a file of the test's own, and Postgres (WFTEST_PG_DSN) under a table
-// prefix of the test's own, whose tables are dropped after.
 package enginetest
 
 import (
