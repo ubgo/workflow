@@ -34,6 +34,11 @@ func (e *Engine) Deliver(ctx context.Context, to workflow.RunRef, d workflow.Del
 	if err != nil {
 		return err
 	}
+	return e.deliver(ctx, row, d)
+}
+
+// deliver seals d for the run of row and gives it to that run.
+func (e *Engine) deliver(ctx context.Context, row backend.RunRow, d workflow.Delivery) error {
 	def, _ := e.bodies.serving(row.Flow, row.Pin) // never the newest: a kept run takes the names its own body knows
 	rec, err := e.signalRecord(ctx, def, journal.CodecInfo{Run: row.ID, RunKey: row.Key, Flow: row.Flow, Labels: row.Labels}, d)
 	if err != nil {

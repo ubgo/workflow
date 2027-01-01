@@ -268,3 +268,53 @@ func TestAStopDuringTheStartNamesItsCause(t *testing.T) {
 		t.Errorf("Start: %v, want the stop's cause and the store's error", err)
 	}
 }
+
+// A call starts a run with a signal, and is made again when that run has ended. It finds the
+// run, which got the signal when it was made, and goes on; also when the history of the run
+// is pruned. Another signal is refused, since an ended run takes none.
+func TestAStartWithASignalMadeAgainAfterTheRunEnded(t *testing.T) {
+	for name, c := range map[string]struct {
+		second string
+		prune  bool
+		want   error
+	}{
+		"ended":                    {second: "yes"},
+		"ended and pruned":         {second: "yes", prune: true},
+		"ended, with another send": {second: "no", want: workflow.ErrRunEnded},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newFakeRig(t)
+			var refs []workflow.RunRef
+			caller := workflow.Define("caller", func(ctx workflow.Ctx, _ in) (out, error) {
+				return workflow.Run(ctx, "start", func(ctx context.Context) (out, error) {
+					value := "yes"
+					if len(refs) > 0 {
+						value = c.second
+					}
+					h, err := shFlow.Start(ctx, r.eng, in{ID: "x"}, workflow.WithSignal(shPaid, value))
+					refs = append(refs, h.Ref())
+					if err != nil || len(refs) > 1 {
+						return out{}, err
+					}
+					if err := r.eng.Cancel(r.ctx, h.Ref()); err != nil {
+						return out{}, err
+					}
+					if c.prune {
+						r.fk.Advance(time.Minute)
+						if n, err := r.be.Prune(r.ctx, backend.PruneRequest{Before: r.fk.Now(), N: 10}); n != 1 || err != nil {
+							t.Errorf("setting: pruned %d runs, %v", n, err)
+						}
+					}
+					return out{}, errors.New("the connection broke after the start")
+				}, workflow.Retry(workflow.RetryPolicy{Attempts: 2}))
+			})
+			_, err := workflow.RunInline(r.ctx, caller, in{})
+			if len(refs) != 2 || refs[0] != refs[1] {
+				t.Fatalf("the two tries found the runs %v, want one", refs)
+			}
+			if !errors.Is(err, c.want) {
+				t.Errorf("the call made again: %v, want %v", err, c.want)
+			}
+		})
+	}
+}

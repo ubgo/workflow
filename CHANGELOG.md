@@ -146,6 +146,8 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Fixed
 
+- `engine`: a `Start` with `Key` and `WithSignal` whose key names a run already seals the signal for that run. It sealed it for a run that was never made, so a codec of your own that binds to `CodecInfo.Run` or to the labels could not open it, and the run stopped after the caller had heard that all was well. `codec.Encrypted` was not hit.
+- `engine`: a call that starts a run with `WithSignal`, and is made again after the history of that run was pruned, finds the run and goes on. It failed with `ErrRunEnded`, though its start and its signal had been kept.
 - A refund in flight whose action lost `Keyed` in a new release was sent again without its key, and the provider could pay it twice. The run stops as `changed` now before anything is sent, as the doc of `Compensating` says and as it did after a reset. It holds for each call of a run that gives something back too, and a call of which nothing was sent yet goes on. `journal.View.GivesBack` says whether a whole run does, and `journal.Begun.GivesBack` tells it to the pass. `workflowtest.Replay` finds it before the release.
 - A branch that woke in the very moment in which its parked pass gave it up could begin an action, while another worker already had the run. It begins nothing and saves nothing now.
 - A cancel of a child that had stopped as changed started the runs above it again, also after `undo.Run` had given back what they did: the order handed out the goods for money that was back, or its saga gave the money back a second time. They stay stopped now, and their page says what to do. The cancel itself is allowed as before.

@@ -124,20 +124,33 @@ func (e *Engine) startOnce(
 	if !c.Existing {
 		return ref, false, nil
 	}
-	if c.Pruned && nr.Signal != nil {
-		return ref, false, fmt.Errorf("%w: run %s", workflow.ErrRunEnded, c.ID)
-	}
-	if nr.Signal != nil { // the signal goes to the run the key names
-		cs, err := e.be.Deliver(ctx, c.ID, *nr.Signal)
-		if errors.Is(err, workflow.ErrNotFound) { // it ended, and was pruned already
-			err = fmt.Errorf("%w: run %s", workflow.ErrRunEnded, c.ID)
+	if req.Signal != nil {
+		if err := e.signalHolder(ctx, c, nr.LibraryKey, *req.Signal); err != nil {
+			return ref, !c.Pruned && errors.Is(err, workflow.ErrRunEnded), err
 		}
-		if err != nil {
-			return ref, errors.Is(err, workflow.ErrRunEnded), err
-		}
-		e.wrote(cs)
 	}
 	return ref, false, existsError(c.ID, req.Key)
+}
+
+// signalHolder gives the signal of a start to the run c that has its key already. The
+// signal is sealed again, for that run and with its labels, since a codec may bind what it
+// seals to them. A run that is pruned takes none, which is ErrRunEnded; but when a call
+// made the key (byCall), its earlier try wrote the signal with the run.
+func (e *Engine) signalHolder(ctx context.Context, c backend.Created, byCall bool, d workflow.Delivery) error {
+	err := workflow.ErrNotFound
+	if !c.Pruned {
+		var row backend.RunRow
+		if row, err = e.be.Get(ctx, workflow.RunRef{ID: c.ID}); err == nil {
+			err = e.deliver(ctx, row, d)
+		}
+	}
+	switch {
+	case !errors.Is(err, workflow.ErrNotFound):
+		return err
+	case byCall:
+		return nil
+	}
+	return fmt.Errorf("%w: run %s", workflow.ErrRunEnded, c.ID)
 }
 
 func existsError(id workflow.RunID, key string) error {
