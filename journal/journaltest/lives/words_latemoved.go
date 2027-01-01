@@ -32,6 +32,10 @@ const (
 	refusedDo    = "a Do whose input the codec refuses"
 )
 
+// refundOfOther is why nobody knows of a payment whether it was given back: a call that was never
+// sent was, and that one is at the place where this payment was.
+const refundOfOther = "a refund for a call that was never sent, at the place of this one"
+
 var unsentWays = []string{lateChild, lateDo, refusedChild, refusedDo}
 
 var movedStories = append([]string{
@@ -156,6 +160,9 @@ func (v *moved) pay(ctx workflow.Ctx, at place, one, item string, isUnsent bool)
 	if !isUnsent { // a child that is done is not asked again, and is known by its newest call all the same
 		for _, o := range m.charges {
 			if o.desk == c.desk && o.gen == at.gen && !o.replaced {
+				if m.doubts[o.path].why == refundOfOther { // the doubt is about the payment, wherever it is made
+					m.doubt(c.path, refundOfOther)
+				}
 				o.path = c.path
 			}
 		}
@@ -206,7 +213,7 @@ func (v *moved) hears(ctx workflow.Ctx, at place, one string, err error) error {
 		for _, c := range m.charges {
 			if c.desk == v.deskOf(was[here]) {
 				v.unsure[c] = true
-				m.doubt(c.path, "a refund for a call that was never sent, at the place of this one")
+				m.doubt(c.path, refundOfOther)
 			}
 		}
 	}
