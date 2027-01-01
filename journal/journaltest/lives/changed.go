@@ -441,21 +441,23 @@ func (m *changedLife) cancels(runs []journal.View, i int, isCause bool) error {
 	isUndone := slices.ContainsFunc(runs[:i+1], func(v journal.View) bool { return v.Undone != nil })
 	isFirst := !slices.ContainsFunc(runs, func(v journal.View) bool { return v.Attempt > 1 }) // a later one may have stopped for more
 	above := m.view(runs[i-1].Run)
-	switch {
-	case !isUndone && isCause && isFirst && above.Status.Stopped():
-		m.lie("the run above a changed child that was cancelled does not go on, and nothing was undone", "it is %s", above.Status)
-	case !isUndone:
+	if !isUndone {
+		if isCause && isFirst && above.Status.Stopped() {
+			m.lie("the run above a changed child that was cancelled does not go on, and nothing was undone", "it is %s", above.Status)
+		}
 		m.count[cancelFrees]++
 		return nil
-	case !above.Status.Stopped():
-		m.lie("a cancel of a changed child lets a run go on that was undone, or that is below one", "run %d is %s", i-1, above.Status)
 	}
-	m.count[cancelBelow]++
-	if m.aloneOf == v.Run {
-		m.count[cancelAlone]++
+	form := cancelBelow
+	switch {
+	case m.aloneOf == v.Run:
+		form = cancelAlone
+	case i > 1 && runs[i-1].Undone == nil:
+		form = cancelBelowThree
 	}
-	if i > 1 && runs[i-1].Undone == nil {
-		m.count[cancelBelowThree]++
+	m.count[form]++
+	if !above.Status.Stopped() {
+		m.lie(form+", and the run above goes on", "run %d is %s", i-1, above.Status)
 	}
 	return nil
 }
