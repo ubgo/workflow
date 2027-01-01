@@ -306,6 +306,7 @@ func TestALateChildExcusesNoDeletedHistory(t *testing.T) {
 // its own behind it, a list or that nothing of that is left, and is held to that one.
 func TestAQuotedListIsNotThatOfTheRun(t *testing.T) {
 	const none = "; nothing of that is left"
+	const joined = none + "\nno courier" // a run below said it, and the order joined an error of its own
 	parcel := workflow.Define("parcel", func(ctx workflow.Ctx, in string) (string, error) {
 		if _, err := workflow.Do(ctx, "charge", act("charge"), in); err != nil {
 			return "", err
@@ -319,10 +320,10 @@ func TestAQuotedListIsNotThatOfTheRun(t *testing.T) {
 		want   map[string][]string
 	}{
 		"nobody gave it back": {nil, false, map[string][]string{
-			own("parcel#0"): nil, own("parcel#0/charge#0"): nil, "": {quotesOnly}, none: {leavesOut},
+			own("parcel#0"): nil, own("parcel#0/charge#0"): nil, "": {quotesOnly}, none: {leavesOut}, joined: {leavesOut},
 			own("box#0"): {namesNone, leavesOut}, own("charge#0"): {namesNone, leavesOut},
 		}},
-		"the refund is done": {nil, true, map[string][]string{none: nil, own("parcel#0"): nil, "": {quotesOnly}}},
+		"the refund is done": {nil, true, map[string][]string{none: nil, joined: nil, own("parcel#0"): nil, "": {quotesOnly}}},
 		"the refund was refused": {workflow.Permanent(errors.New("the bank is closed")), true, map[string][]string{
 			own("parcel#0"): nil, none: {leavesOut},
 		}},

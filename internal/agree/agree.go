@@ -400,6 +400,8 @@ type said struct {
 	all       []journal.Standing
 	undo      map[*thing]string
 	plans     map[string]bool   // the names of the tries that undo would give back now
+	asks      []string          // the names of all that undo would give back or asks a person about
+	store     *remembering      // the history as undo read it for that
 	reasons   map[string]string // why undo asks a person, by the name of the try
 	reset     map[*thing]string // nil: no reset lists what was done
 	plan      *journal.ResetPlan
@@ -474,7 +476,7 @@ func (q Readers) Contradict(ctx context.Context) (Report, error) {
 	}
 	held := h.holdError(h.views[q.Run], knew, sayOfError)
 	if isAsked {
-		q.holdSkips(ctx, h, held.leads, sayOfError)
+		q.holdSkips(ctx, h, &s, held.leads, sayOfError)
 	}
 	var asked []string
 	for who, is := range map[string]bool{AskedUndo: isAsked, AskedReset: listed.isPlanned, AskedError: held.isHeld, AskedPruned: isAsked && len(h.pruned) > 0,
@@ -567,7 +569,9 @@ func foldStandings(t *thing, all []journal.Standing) string {
 // askUndo asks for the plan of an undo, and for the undo itself where the plan says that all of
 // it is done already. It reports whether undo speaks of the run at all.
 func (q Readers) askUndo(ctx context.Context, h *history, s *said, say func(kind, how string)) (bool, error) {
-	plan, err := undo.Plan(ctx, q.Store, q.Run, q.Actions)
+	st := &remembering{InlineStore: q.Store, seen: map[journal.RunID]seenView{}}
+	s.store = st
+	plan, err := undo.Plan(ctx, st, q.Run, q.Actions)
 	var left *undo.NotCoveredError
 	var opts []undo.Option
 	states := map[string]string{}
@@ -576,8 +580,9 @@ func (q Readers) askUndo(ctx context.Context, h *history, s *said, say func(kind
 		for name := range s.reasons {
 			states[name] = asksPerson
 		}
+		s.asks = slices.Clone(left.Keys)
 		opts = append(opts, undo.Skip(left.Keys...))
-		plan, err = undo.Plan(ctx, q.Store, q.Run, q.Actions, opts...)
+		plan, err = undo.Plan(ctx, st, q.Run, q.Actions, opts...)
 	}
 	if err != nil {
 		return false, nil // another check holds that undo can plan
@@ -591,6 +596,7 @@ func (q Readers) askUndo(ctx context.Context, h *history, s *said, say func(kind
 		} else {
 			open++
 			s.plans[e.Key] = true
+			s.asks = append(s.asks, e.Key)
 		}
 	}
 	for _, name := range plan.Passed {
@@ -615,6 +621,29 @@ func (q Readers) askUndo(ctx context.Context, h *history, s *said, say func(kind
 		say("the plan of an undo and the undo contradict one another", fmt.Sprintf("the plan says that %q are undone, and Run says %q, %v", done, res.Undone, err))
 	}
 	return true, nil
+}
+
+// remembering is a store that reads each run once: while the check asks undo about one history again and
+// again, nobody writes to it.
+type remembering struct {
+	journal.InlineStore
+	seen map[journal.RunID]seenView
+}
+
+type seenView struct {
+	view journal.View
+	err  error
+}
+
+func (s *remembering) Codec() journal.Codec { return journal.CodecOf(s.InlineStore) }
+
+func (s *remembering) View(ctx context.Context, run journal.RunID) (journal.View, error) {
+	x, isSeen := s.seen[run]
+	if !isSeen {
+		x.view, x.err = s.InlineStore.View(ctx, run)
+		s.seen[run] = x
+	}
+	return x.view, x.err
 }
 
 // unmarking is a store that keeps no mark of an undo: who only asks leaves the history as it is. An

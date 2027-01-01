@@ -52,10 +52,11 @@ type ownWord struct {
 }
 
 // ownWordOf reads the end of the error. One that ends with the list of a run below only quotes that. That
-// nothing is left may be the word of the run below: then it is true of this one too, or it says more.
+// nothing is left may be the word of the run below, with more text behind it: when that is the last word of
+// the error, it is true of this one too, or it says more.
 func (h *history) ownWordOf(v journal.View) (w ownWord, quotes bool) {
 	msg := strings.TrimSuffix(v.Err.Msg, wentOnSince)
-	if strings.HasSuffix(msg, nothingLeft) {
+	if last := strings.LastIndex(msg, nothingLeft); last > strings.LastIndex(msg, listMark) {
 		return ownWord{said: true}, false
 	}
 	for run, below := range h.views {
@@ -352,11 +353,7 @@ func sortedKeys(of map[string]bool) (out []string) {
 
 // holdSkips gives each name of the list to undo.Skip, as a person does who gave that back by hand. Undo takes
 // it for just what the name leads to, or refuses it and offers the names that settle that.
-func (q Readers) holdSkips(ctx context.Context, h *history, leads map[string]*led, say func(kind, name string)) {
-	all, _, err := q.asksFor(ctx)
-	if err != nil {
-		return // another check holds that undo can plan
-	}
+func (q Readers) holdSkips(ctx context.Context, h *history, s *said, leads map[string]*led, say func(kind, name string)) {
 	thingOf := map[string]*thing{}
 	for _, t := range h.things {
 		for _, x := range t.tries {
@@ -367,8 +364,8 @@ func (q Readers) holdSkips(ctx context.Context, h *history, leads map[string]*le
 		if strings.Contains(name, deletedMark) {
 			continue // undo has a name of its own for a deleted history
 		}
-		of := map[string]bool{} // what undo asks about or would give back, of what the name leads to
-		for _, x := range all { // undo settles a thing by the name of any of its tries
+		of := map[string]bool{}    // what undo asks about or would give back, of what the name leads to
+		for _, x := range s.asks { // undo settles a thing by the name of any of its tries
 			if t := thingOf[x]; t != nil && t.has(func(x try) bool { return h.covers(to, standingOf(x.id)) }) {
 				of[x] = true
 			}
@@ -376,14 +373,14 @@ func (q Readers) holdSkips(ctx context.Context, h *history, leads map[string]*le
 		if len(of) == 0 {
 			continue
 		}
-		left, isBack, err := q.asksFor(ctx, name)
+		left, isBack, err := q.asksFor(ctx, s.store, name)
 		if err != nil {
 			if offers, isSaid := offeredBy(err); isSaid && slices.ContainsFunc(sortedKeys(of), func(x string) bool { return !slices.Contains(offers, x) }) {
 				say(skipHidesName, name)
 			}
 			continue
 		}
-		leaves, takes := skipped(of, all, left, isBack, thingOf)
+		leaves, takes := skipped(of, s.asks, left, isBack, thingOf)
 		for _, x := range leaves {
 			say(skipLeavesThing, name+" leaves "+x)
 		}
@@ -421,13 +418,13 @@ func offeredBy(err error) ([]string, bool) {
 
 // asksFor are the names of all that undo would give back or asks a person about, when that person skips these,
 // and of what it shows as given back already.
-func (q Readers) asksFor(ctx context.Context, skip ...string) (out, isBack []string, err error) {
-	plan, err := undo.Plan(ctx, q.Store, q.Run, q.Actions, undo.Skip(skip...))
+func (q Readers) asksFor(ctx context.Context, st journal.InlineStore, skip ...string) (out, isBack []string, err error) {
+	plan, err := undo.Plan(ctx, st, q.Run, q.Actions, undo.Skip(skip...))
 	var left *undo.NotCoveredError
 	switch {
 	case errors.As(err, &left):
 		out = slices.Clone(left.Keys)
-		plan, err = undo.Plan(ctx, q.Store, q.Run, q.Actions, undo.Skip(append(slices.Clone(left.Keys), skip...)...))
+		plan, err = undo.Plan(ctx, st, q.Run, q.Actions, undo.Skip(append(slices.Clone(left.Keys), skip...)...))
 		if err != nil {
 			return nil, nil, err
 		}
