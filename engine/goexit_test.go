@@ -5,6 +5,7 @@ import (
 	"io"
 	"log/slog"
 	"runtime"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -15,18 +16,6 @@ import (
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 )
-
-// soon waits for something that a worker on the real clock does.
-func (r *rig) soon(what string, cond func() bool) {
-	r.t.Helper()
-	for range 2000 {
-		if cond() {
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	r.t.Fatalf("not seen within 10 seconds: %s\n%s", what, r.log.String())
-}
 
 // TestAnObserverThatEndsItsGoroutineEndsNoWorker: an observer ends its goroutine
 // (runtime.Goexit, as FailNow of a test does) at the notice of a run that a claim
@@ -57,12 +46,12 @@ func TestAnObserverThatEndsItsGoroutineEndsNoWorker(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.run(w)
-	r.soon("the observer hears of the cancelled run", left.Load)
+	r.eventually("the observer hears of the cancelled run", left.Load)
 	next, err := fl.Start(r.ctx, eng, in{ID: "next"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.soon("the worker runs the next run", func() bool { return r.status(next.Ref()) == journal.RunDone })
+	r.eventually("the worker runs the next run", func() bool { return r.status(next.Ref()) == journal.RunDone })
 }
 
 // exits ends the goroutine of its first call.
@@ -100,6 +89,8 @@ func (h exitHandler) Handle(ctx context.Context, rec slog.Record) error {
 type exitBackend struct {
 	*Backend
 	claim, renew, settle exits
+	once                 sync.Once
+	renewed              chan struct{} // closed by the second renewal
 }
 
 func (b *exitBackend) Claim(ctx context.Context, q backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
@@ -109,6 +100,9 @@ func (b *exitBackend) Claim(ctx context.Context, q backend.ClaimRequest) ([]back
 
 func (b *exitBackend) Renew(ctx context.Context, run workflow.RunID, l journal.Lease, d time.Duration) (bool, error) {
 	b.renew.call()
+	if b.renew.n.Load() > 1 {
+		b.once.Do(func() { close(b.renewed) })
+	}
 	return b.Backend.Renew(ctx, run, l, d)
 }
 
@@ -121,12 +115,16 @@ func (b *exitBackend) Settle(ctx context.Context, l journal.Lease, s journal.Set
 // goroutine, one after the other, are each tried again.
 func TestABackendThatEndsItsGoroutine(t *testing.T) {
 	r := newRig(t)
-	be := &exitBackend{Backend: r.be}
+	be := &exitBackend{Backend: r.be, renewed: make(chan struct{})}
 	eng := r.engineOn(be, engine.Lease(600*time.Millisecond), engine.GiveBackDelay(20*time.Millisecond))
 	fl := workflow.Define("slow", func(ctx workflow.Ctx, _ in) (out, error) {
-		return workflow.Run(ctx, "work", func(context.Context) (out, error) {
-			time.Sleep(400 * time.Millisecond) // longer than the third of a lease, when the renewal comes
-			return out{N: 1}, nil
+		return workflow.Run(ctx, "work", func(ctx context.Context) (out, error) {
+			select {
+			case <-be.renewed:
+				return out{N: 1}, nil
+			case <-ctx.Done():
+				return out{}, context.Cause(ctx)
+			}
 		})
 	})
 	r.worker(eng, defs(fl))
@@ -134,9 +132,9 @@ func TestABackendThatEndsItsGoroutine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.soon("the run is done", func() bool { return r.status(h.Ref()) == journal.RunDone })
-	if c, n, s := be.claim.n.Load(), be.renew.n.Load(), be.settle.n.Load(); c < 2 || n < 1 || s < 2 {
-		t.Fatalf("%d claims, %d renewals and %d settles, want two claims, one renewal and two settles at least", c, n, s)
+	r.eventually("the run is done", func() bool { return r.status(h.Ref()) == journal.RunDone })
+	if c, n, s := be.claim.n.Load(), be.renew.n.Load(), be.settle.n.Load(); c < 2 || n < 2 || s < 2 {
+		t.Fatalf("%d claims, %d renewals and %d settles, want two of each at least", c, n, s)
 	}
 }
 
@@ -250,7 +248,7 @@ func TestHostCodeThatEndsItsGoroutine(t *testing.T) {
 			}).LimitBy(1, func(in) string { return "acct:7" })
 			r.worker(r.eng, defs(fl, kid, other), wopts...)
 			h := startAll(r, fl, "a")[0]
-			r.soon("the run is done", func() bool { return r.status(h.Ref()) == journal.RunDone })
+			r.eventually("the run is done", func() bool { return r.status(h.Ref()) == journal.RunDone })
 			if e.n.Load() == 0 {
 				t.Fatal("the code was never called")
 			}
