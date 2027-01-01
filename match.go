@@ -230,17 +230,18 @@ func (p *pass) sameCall(m match, c call) error {
 func (p *pass) sameLink(r journal.Record, c call, undoes string) error {
 	links := r.Kind == journal.KindDo || r.Kind == journal.KindRun || r.Kind == journal.KindCall
 	gives := (r.Compensates != "" || p.run.GivesBack) && !r.OnlyLooks()
+	unsent := c.canon != nil && r.Canon == nil || isUnsentSoFar(r)
 	of := cmp.Or(r.Compensates, "something for a run above")
 	switch {
 	case !links || r.Finished() || r.OnlyLooks() && c.looks:
 		return nil
-	case gives && c.looks:
+	case gives && c.looks && !unsent:
 		return &journal.ChangedCallError{Key: r.Key, Err: fmt.Errorf("%w: %s runs, and was saved as one that gives back %s, the code now says that it changes nothing (%s)",
 			ErrChanged, r.Key, of, howToBump)}
 	case r.Compensates != undoes:
 		return &journal.ChangedCallError{Key: r.Key, Err: fmt.Errorf("%w: %s runs, and was saved as one that gives back %s, the code now says %s (%s)",
 			ErrChanged, r.Key, cmp.Or(r.Compensates, "nothing"), cmp.Or(undoes, "nothing"), howToBump)}
-	case gives && r.Keyed && !c.keyed && r.Canon != nil && !isUnsentSoFar(r):
+	case gives && r.Keyed && !c.keyed && !c.looks && !unsent:
 		return &journal.ChangedCallError{Key: r.Key, Err: fmt.Errorf("%w: %s runs, gives back %s, and may have done it: %s now sends the same request without its key, since its action is not Keyed any more, and the provider could do it twice (%s)",
 			ErrChanged, r.Key, of, r.Key, howToBump)}
 	}

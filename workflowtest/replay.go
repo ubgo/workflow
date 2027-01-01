@@ -199,6 +199,7 @@ func replayOne(ctx context.Context, defs []workflow.Definition, h History, set r
 		DryRun:          h.Dry,
 		Limits:          limits,
 		Begun: journal.Begun{
+			GivesBack:     h.GivesBack(),
 			Key:           h.Key,
 			Codec:         h.InputCodec,
 			Count:         len(h.Records),

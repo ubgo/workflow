@@ -39,9 +39,10 @@ func TestEveryReaderOfAnEndWasLookedAt(t *testing.T) {
 // UndoOf: whoever asks for one of the two lets the other give money back twice.
 var undoingReaders = map[string]string{
 	"journal/lease.go givesBack":          "asks for both",
+	"journal/lease.go GivesBack":          "asks for both",
 	"journal/lease.go isUndoing":          "one of the two",
 	"journal/childstart.go startChild":    "writes it",
-	"journal/forward.go checkForwardOnly": "the mark of a child, which the start of it has just set by givesBack",
+	"journal/forward.go checkForwardOnly": "the mark of a child, which the start of it has just set by GivesBack",
 	"journal/forward.go undoneAgain":      "only an undo run: ownBlockers has the others",
 	"journal/store.go newRun":             "writes it",
 	"journal/store.go view":               "copies it",
@@ -51,7 +52,7 @@ var undoingReaders = map[string]string{
 }
 
 // TestWhatGivesSomethingBackIsAskedOnce: a new reader of one of the marks needs a line in
-// the table, or asks givesBack.
+// the table, or asks GivesBack.
 func TestWhatGivesSomethingBackIsAskedOnce(t *testing.T) {
-	checkReaders(t, undoingReaders, []string{"Undoing", "isUndoing()", "UndoOf"}, "one mark of a run that gives something back", "why that one is enough: ask givesBack")
+	checkReaders(t, undoingReaders, []string{"Undoing", "isUndoing()", "UndoOf"}, "one mark of a run that gives something back", "why that one is enough: ask GivesBack")
 }

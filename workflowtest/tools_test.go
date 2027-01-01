@@ -640,3 +640,22 @@ func TestWithRefusesWhatIsChecksOwn(t *testing.T) {
 		t.Error("the other options:", err)
 	}
 }
+
+// A refund is in flight when a release takes Keyed off its action. Production stops an undo run
+// then, so the replay of one says so.
+func TestReplayOfARunThatGivesBackHoldsItsKeys(t *testing.T) {
+	fl := flow(func(ctx workflow.Ctx, in string) (string, error) { return send(ctx, "refund", in) })
+	h := history(t, fl)
+	if len(h.Records) != 1 {
+		t.Fatalf("setting: %d records", len(h.Records))
+	}
+	h.Status = journal.RunWaiting
+	h.Records[0].Status, h.Records[0].Keyed = journal.StatusRunning, true
+	for undoOf, want := range map[workflow.RunID]int{"": 0, "order": 1} {
+		h.UndoOf = undoOf
+		got := workflowtest.Replay(t.Context(), []workflow.Definition{fl}, []workflowtest.History{h})
+		if len(got) != want || want == 1 && !strings.Contains(fmt.Sprint(got), "without its key") {
+			t.Errorf("a run that undoes %q: %v, want %d that names the key", undoOf, got, want)
+		}
+	}
+}

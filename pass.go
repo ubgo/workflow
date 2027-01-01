@@ -246,7 +246,9 @@ func (p *pass) do(body func(Ctx) ([]byte, error)) journal.PassResult {
 	} else {
 		p.crew.waitOrGrace(settled)
 	}
-	p.closed.Store(true)
+	p.mu.Lock()
+	p.closeLocked()
+	p.mu.Unlock()
 	out := p.ending.finish(end)
 	out.LeftAfter = p.crew.leftAfter
 	return out
@@ -360,6 +362,13 @@ func (p *pass) setFaultLocked(err error) {
 	if !p.closed.Load() && p.fault.CompareAndSwap(nil, &err) {
 		close(p.faulted)
 	}
+	p.crew.cond.Broadcast()
+}
+
+// closeLocked ends the pass for every goroutine of it that is left: none saves anything or
+// begins a call from then on, and one that waits for the saved records goes.
+func (p *pass) closeLocked() {
+	p.closed.Store(true)
 	p.crew.cond.Broadcast()
 }
 

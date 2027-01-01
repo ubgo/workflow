@@ -255,7 +255,7 @@ func (c *crew) leave(resumed int) {
 
 // awaitRecords holds a new call (p.mu held) until the pass's other goroutines
 // reached every saved record. False: the caller unwinds instead, since the run
-// stops as changed, is stopping, or was cancelled.
+// stops as changed, is stopping or was cancelled, or the pass gave the caller up.
 func (c *crew) awaitRecords(key string) bool {
 	p := c.p
 	c.active--
@@ -267,12 +267,13 @@ func (c *crew) awaitRecords(key string) bool {
 	if c.waiters == 1 {
 		go c.watchStall()
 	}
-	for !p.history.isAllReached() && p.fault.Load() == nil && p.base.Err() == nil {
+	stops := func() bool { return p.fault.Load() != nil || p.base.Err() != nil || p.closed.Load() }
+	for !p.history.isAllReached() && !stops() {
 		c.cond.Wait()
 	}
 	c.waiters--
 	c.active++
-	return p.history.isAllReached() && p.fault.Load() == nil && p.base.Err() == nil
+	return p.history.isAllReached() && !stops()
 }
 
 // checkIdle (p.mu held) stops the run as changed when a new call waits and no
@@ -369,7 +370,7 @@ func (c *crew) waitParked(settled <-chan struct{}) {
 		}
 		if time.Since(idle) >= p.grace {
 			c.abandoned = true
-			p.closed.Store(true)
+			p.closeLocked()
 			p.mu.Unlock()
 			return
 		}

@@ -361,7 +361,7 @@ func (b goingBack) blockers() (blocked, error) {
 		return blocked{}, err
 	}
 	why := append(append(own, below...), b.undoneAgain()...)
-	if b.v.givesBack() { // it undoes an effect above, and is not to do that twice
+	if b.v.GivesBack() { // it undoes an effect above, and is not to do that twice
 		bare, err := b.couldUndoTwice()
 		if err != nil {
 			return blocked{}, err
@@ -567,7 +567,7 @@ func (b goingBack) couldUndoTwice() (bare Blocker, err error) {
 func (c forwardCheck) blockersAbove() (blocked, error) {
 	var out blocked
 	v, read := c.v, c.read
-	part, below := v.givesBack(), v.Run
+	part, below := v.GivesBack(), v.Run
 	for v.Parent != nil {
 		if v.LetGo { // what came of it is one line above, which nothing below may change any more
 			return blocked{}, fmt.Errorf("%w: run %s is part of a generation of run %s that was pruned, and no longer starts again on its own: start a new run",

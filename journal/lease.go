@@ -108,14 +108,14 @@ type Parent struct {
 }
 
 // isUndoing reports whether the run is part of a compensation; one that no call
-// started is not. Of a run ask givesBack: an undo run has no call above it.
+// started is not. Of a run ask GivesBack: an undo run has no call above it.
 func (p *Parent) isUndoing() bool { return p != nil && p.Undoing }
 
-// givesBack reports whether all that the run does gives something back: a call that
-// compensates an effect led to it, or it is an undo run.
-func (v View) givesBack() bool { return v.UndoOf != "" || v.Parent.isUndoing() }
+// GivesBack reports whether all that the run does gives something back: a call that
+// compensates an effect led to it, or it is an undo run. A pass of it gets Begun.GivesBack.
+func (v View) GivesBack() bool { return v.UndoOf != "" || v.Parent.isUndoing() }
 
-// givesBack is View.givesBack.
+// givesBack is View.GivesBack.
 func (st *RunState) givesBack() bool { return st.UndoOf != "" || st.Parent.isUndoing() }
 
 // Answers reports whether the child was started by the call at this address: a

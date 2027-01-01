@@ -632,7 +632,17 @@ func TestABranchThatWasGivenUpBeginsNothing(t *testing.T) {
 	if err := p.put(journal.Record{Key: "before#0"}); err != nil || j.puts != 1 {
 		t.Fatalf("the setting: a pass that goes on saves a record: %v, %d puts", err, j.puts)
 	}
-	p.crew.waitParked(make(chan struct{})) // the branch never ends
+	p.history.load([]journal.Record{{Key: "left#0", Kind: journal.KindDo, Status: journal.StatusDone}})
+	p.crew.active, p.crew.waiters = 2, 1 // the blocked branch and the next one; another waiter, which looks for a stall
+	asks, went := make(chan struct{}), make(chan bool, 1)
+	go func() { // a branch with a new call, which waits until the saved one is reached
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		close(asks)
+		went <- p.crew.awaitRecords("new#0")
+	}()
+	<-asks
+	p.crew.waitParked(make(chan struct{})) // the blocked branch never ends
 	if !p.crew.abandoned {
 		t.Fatal("the setting: the branch was not given up")
 	}
@@ -641,6 +651,14 @@ func TestABranchThatWasGivenUpBeginsNothing(t *testing.T) {
 	}
 	if err := p.put(journal.Record{Key: "after#0"}); !errors.Is(err, journal.ErrLeaseLost) || j.puts != 1 {
 		t.Errorf("a record of the branch: %v, and %d puts; want ErrLeaseLost and the 1 before", err, j.puts)
+	}
+	select {
+	case mayCall := <-went:
+		if mayCall {
+			t.Error("the call that waited may run")
+		}
+	case <-time.After(10 * time.Second):
+		t.Error("the branch that waited for the saved call waits for ever")
 	}
 	if f := p.fault.Load(); f != nil {
 		t.Errorf("the pass ends with the fault %v of a branch that it gave up", *f)
@@ -663,22 +681,24 @@ func TestARefundInFlightKeepsItsKey(t *testing.T) {
 		now     call
 		changed bool
 	}{
-		"it sends its key still":   {r: sent, now: call{keyed: true}},
-		"it sends no key now":      {r: sent, changed: true},
-		"it waits for its try":     {r: with(func(r *journal.Record) { r.Status = journal.StatusRetry }), changed: true},
-		"it snoozed":               {r: with(func(r *journal.Record) { r.Status = journal.StatusSnooze }), changed: true},
-		"nothing was sent yet":     {r: with(func(r *journal.Record) { r.Status, r.Definite = journal.StatusRetry, true })},
-		"its input was not saved":  {r: with(func(r *journal.Record) { r.Status, r.Canon = journal.StatusRetry, nil })},
-		"it is over":               {r: with(func(r *journal.Record) { r.Status = journal.StatusDone })},
-		"it never sent a key":      {r: with(func(r *journal.Record) { r.Keyed = false })},
-		"it only looked":           {r: with(func(r *journal.Record) { r.ReadOnly = true })},
-		"it gives nothing back":    {r: plain},
-		"in a run that gives back": {r: plain, below: true, changed: true},
-		"with its key, there":      {r: plain, below: true, now: call{keyed: true}},
-		"it only looks now, there": {r: plain, below: true, now: call{looks: true}, changed: true},
+		"it sends its key still":         {r: sent, now: call{keyed: true}},
+		"it sends no key now":            {r: sent, changed: true},
+		"it waits for its try":           {r: with(func(r *journal.Record) { r.Status = journal.StatusRetry }), changed: true},
+		"it snoozed":                     {r: with(func(r *journal.Record) { r.Status = journal.StatusSnooze }), changed: true},
+		"nothing was sent yet":           {r: with(func(r *journal.Record) { r.Status, r.Definite = journal.StatusRetry, true })},
+		"its input was not saved":        {r: with(func(r *journal.Record) { r.Status, r.Canon = journal.StatusRetry, nil })},
+		"nothing was sent, it looks now": {r: with(func(r *journal.Record) { r.Status, r.Definite = journal.StatusRetry, true }), now: call{looks: true}},
+		"it is over":                     {r: with(func(r *journal.Record) { r.Status = journal.StatusDone })},
+		"it never sent a key":            {r: with(func(r *journal.Record) { r.Keyed = false })},
+		"it only looked":                 {r: with(func(r *journal.Record) { r.ReadOnly = true })},
+		"it gives nothing back":          {r: plain},
+		"in a run that gives back":       {r: plain, below: true, changed: true},
+		"with its key, there":            {r: plain, below: true, now: call{keyed: true}},
+		"it only looks now, there":       {r: plain, below: true, now: call{looks: true}, changed: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := &pass{run: journal.Begun{GivesBack: c.below}}
+			c.now.canon = []byte(`1`)
 			if err := p.sameLink(c.r, c.now, c.r.Compensates); errors.Is(err, ErrChanged) != c.changed {
 				t.Errorf("%v, want ErrChanged: %v", err, c.changed)
 			}
