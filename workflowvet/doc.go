@@ -1,7 +1,7 @@
 // Package workflowvet is a static check for code that defines flows with
 // github.com/ubgo/workflow. Run it on its own:
 //
-//	go run github.com/ubgo/workflow/workflowvet/cmd/workflowvet ./...
+//	go run github.com/ubgo/workflow/workflowvet/cmd/workflowvet@v0.3 ./...
 //
 // It finds what the compiler cannot see and a test may miss: a decision made on
 // the clock, a random number, a map's order or an environment variable; a saved

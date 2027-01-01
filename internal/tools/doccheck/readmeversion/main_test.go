@@ -52,3 +52,45 @@ func TestRun(t *testing.T) {
 		t.Error("no files: want an error")
 	}
 }
+
+func TestRunCommands(t *testing.T) {
+	dir := t.TempDir()
+	log, page := filepath.Join(dir, "CHANGELOG.md"), filepath.Join(dir, "page.md")
+	write := func(name, body string) {
+		if err := os.WriteFile(name, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(log, "## [0.3.1, store 0.3.1] - x\n")
+	const ours = "github.com/ubgo/workflow"
+	for name, c := range map[string]struct {
+		in   string
+		want string // what the output has, "" for none
+	}{
+		"right":              {"```sh\ngo get " + ours + "@v0.3   # the core\n```", ""},
+		"the newest":         {"go install " + ours + "/store/cmd/shop@latest", ""},
+		"none, in a comment": {"//\tgo run " + ours + "/store/cmd/shop ./...", ":1: " + ours + "/store/cmd/shop: a command that a reader types needs a version"},
+		"none, in a span":    {"x\nRun `go run " + ours + "/store/cmd/shop`, and then", ":2: "},
+		"none, at the end":   {"go get " + ours, "needs a version"},
+		"the second of two":  {"go get " + ours + "@v0.3 " + ours + "/store", ours + "/store: a command"},
+		"with a flag":        {"go run -race " + ours + "/store/cmd/shop ./...", "needs a version"},
+		"old":                {"go get " + ours + "/store@v0.2", "the newest in the changelog is v0.3.1"},
+		"after the span":     {"`go get " + ours + "@v0.3`: see " + ours + "/store", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			write(page, c.in)
+			var out strings.Builder
+			n, err := runCommands(&out, log, []string{page})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (n > 0) != (c.want != "") || !strings.Contains(out.String(), c.want) {
+				t.Errorf("n=%d output=%q, want %q", n, out.String(), c.want)
+			}
+		})
+	}
+	write(page, "Take "+ours+", and `go run ./examples`.")
+	if _, err := runCommands(&strings.Builder{}, log, []string{page}); err == nil {
+		t.Error("no command with a package of ours: want an error")
+	}
+}

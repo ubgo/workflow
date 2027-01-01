@@ -127,7 +127,7 @@ type Receipt struct {
 At the release somebody wrote down the form of all saved types:
 
 ```sh
-workflowvet -types-update ./...
+go run github.com/ubgo/workflow/workflowvet/cmd/workflowvet@v0.3 -types-update ./...
 git add '*workflow.types.json'
 ```
 

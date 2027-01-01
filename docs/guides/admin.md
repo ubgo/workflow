@@ -155,6 +155,8 @@ The page shows what is wrong when somebody looks. It sends no mail and draws no 
 
 ## Try it
 
+In a clone of the repository:
+
 ```sh
 go run ./examples/admin -serve 127.0.0.1:8080
 ```

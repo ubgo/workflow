@@ -298,7 +298,7 @@ Two checks find a forgotten version before your customers do.
 workflowtest.ReplayDir(t, dir, flows())
 ```
 
-**Compare the types.** The tool `workflowvet` keeps the shapes of your saved types in a file, `workflow.types.json`, beside the code. Commit it with each release. The tool fails when a field was removed, renamed or got another type. For the card above it says that the field is "now called max, so each side reads the other's as empty". Run it with `go run github.com/ubgo/workflow/workflowvet/cmd/workflowvet ./...`, and add `-types-update` to write the file.
+**Compare the types.** The tool `workflowvet` keeps the shapes of your saved types in a file, `workflow.types.json`, beside the code. Commit it with each release. The tool fails when a field was removed, renamed or got another type. For the card above it says that the field is "now called max, so each side reads the other's as empty". Run it with `go run github.com/ubgo/workflow/workflowvet/cmd/workflowvet@v0.3 ./...`, and add `-types-update` to write the file.
 
 [Testing](../start/testing.md) shows how to save the runs and how to put both checks into your build.
 

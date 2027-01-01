@@ -270,5 +270,7 @@ tasks:
       - git ls-files --cached --others --exclude-standard -z -- '*.go' '*.md' ':!*/testdata/*' ':!.lore' ':!CHANGELOG.md' ':!docs/guides/moving-from-v0.2.md' ':!docs/guides/handing-over-from-v0.2.md' ':!docs/guides/leaving-hatchet.md' | xargs -0 go run ./internal/tools/doccheck/retired
 
   docs:version:
-    desc: Fail when the README or the page on operations names another version of a module than the newest in the changelog
-    cmds: ['go run ./internal/tools/doccheck/readmeversion README.md docs/guides/operations.md']
+    desc: Fail when the README or the page on operations names another version of a module than the newest in the changelog, or a go command in a page or a Go comment names a package of ours without one
+    cmds:
+      - go run ./internal/tools/doccheck/readmeversion README.md docs/guides/operations.md
+      - git ls-files --cached --others --exclude-standard -z -- '*.md' '*.go' ':!CHANGELOG.md' ':!.lore' ':!*_test.go' ':!*/testdata/*' | xargs -0 go run ./internal/tools/doccheck/readmeversion -commands

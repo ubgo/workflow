@@ -13,7 +13,13 @@
 // Versions of anything else are written another way, with the name of the
 // project in the same code span.
 //
-// Usage: go run ./internal/tools/doccheck/readmeversion [-changelog FILE] FILE...
+// With -commands it reads only the go commands that a reader types, such as
+// go run or go get, in pages and in Go comments. Each package of ours in one
+// needs a version: without it go run fails in every module but this repository's.
+// The version has to be the newest here too, or latest. Files with no such
+// command are fine, as long as one has some.
+//
+// Usage: go run ./internal/tools/doccheck/readmeversion [-changelog FILE] [-commands] FILE...
 package main
 
 import (
@@ -31,14 +37,19 @@ import (
 
 func main() {
 	log := flag.String("changelog", "CHANGELOG.md", "the changelog")
+	commands := flag.Bool("commands", false, "read only go commands, and want a version in each")
 	flag.Parse()
-	n, err := run(os.Stdout, *log, flag.Args())
+	check := run
+	if *commands {
+		check = runCommands
+	}
+	n, err := check(os.Stdout, *log, flag.Args())
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "readmeversion:", err)
 		os.Exit(1)
 	}
 	if n > 0 {
-		fmt.Fprintf(os.Stderr, "readmeversion: %d old version(s)\n", n)
+		fmt.Fprintf(os.Stderr, "readmeversion: %d old or missing version(s)\n", n)
 		os.Exit(1)
 	}
 }
@@ -82,6 +93,54 @@ func run(w io.Writer, log string, files []string) (int, error) {
 		if !found {
 			return bad, fmt.Errorf("%s names no version", f)
 		}
+	}
+	return bad, nil
+}
+
+// typed finds a go command that takes packages, up to the end of its code span,
+// and ours a package of this project in it with what follows an @.
+var (
+	typed = regexp.MustCompile("\\bgo (?:run|get|install|tool)\\s[^`]*")
+	ours  = regexp.MustCompile(`github\.com/ubgo/workflow(/[\w./-]+)?(?:@([\w.-]+))?(?:[\s"']|$)`)
+)
+
+// runCommands compares the versions in the go commands of the files with the
+// changelog's, and returns how many are missing or differ.
+func runCommands(w io.Writer, log string, files []string) (int, error) {
+	l, err := changelog.Read(log)
+	if err != nil {
+		return 0, err
+	}
+	bad, found := 0, false
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			return bad, err
+		}
+		for i, line := range strings.Split(string(b), "\n") {
+			for _, m := range ours.FindAllStringSubmatch(strings.Join(typed.FindAllString(line, -1), " "), -1) {
+				found = true
+				module, _, _ := strings.Cut(strings.TrimPrefix(m[1], "/"), "/cmd/")
+				why := ""
+				switch m[2] {
+				case "":
+					why = "a command that a reader types needs a version, such as @v0.3"
+				case "latest":
+				default:
+					why = differs(l, module, m[2])
+				}
+				if why == "" {
+					continue
+				}
+				bad++
+				if _, err := fmt.Fprintf(w, "%s:%d: %s: %s\n", f, i+1, strings.TrimSpace(m[0]), why); err != nil {
+					return bad, err
+				}
+			}
+		}
+	}
+	if !found {
+		return bad, errors.New("no file has a go command with a package of ours")
 	}
 	return bad, nil
 }
