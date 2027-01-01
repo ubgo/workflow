@@ -286,6 +286,7 @@ func operatorOlder(t *testing.T, h Harness) {
 		nr.KeepKey = keep
 		id := f.create(nr)[0]
 		f.done(f.claimOne("oo", id))
+		f.wait(time.Second) // the next one is newer: of two that one instant made, nobody can say it
 		return id
 	}
 	old, later := run(false), run(false)
