@@ -98,9 +98,10 @@ func run(w io.Writer, log string, files []string) (int, error) {
 }
 
 // typed finds a go command that takes packages, up to the end of its code span,
-// and ours a package of this project in it with what follows an @.
+// and ours a package of this project in it with what follows an @. go tool is not one of
+// them: it takes no version, the go.mod has it.
 var (
-	typed = regexp.MustCompile("\\bgo (?:run|get|install|tool)\\s[^`]*")
+	typed = regexp.MustCompile("\\bgo (?:run|get|install)\\s[^`]*")
 	ours  = regexp.MustCompile(`github\.com/ubgo/workflow(/[\w./-]+)?(?:@([\w.-]+))?(?:[\s"']|$)`)
 )
 

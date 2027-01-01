@@ -67,15 +67,16 @@ func TestRunCommands(t *testing.T) {
 		in   string
 		want string // what the output has, "" for none
 	}{
-		"right":              {"```sh\ngo get " + ours + "@v0.3   # the core\n```", ""},
-		"the newest":         {"go install " + ours + "/store/cmd/shop@latest", ""},
-		"none, in a comment": {"//\tgo run " + ours + "/store/cmd/shop ./...", ":1: " + ours + "/store/cmd/shop: a command that a reader types needs a version"},
-		"none, in a span":    {"x\nRun `go run " + ours + "/store/cmd/shop`, and then", ":2: "},
-		"none, at the end":   {"go get " + ours, "needs a version"},
-		"the second of two":  {"go get " + ours + "@v0.3 " + ours + "/store", ours + "/store: a command"},
-		"with a flag":        {"go run -race " + ours + "/store/cmd/shop ./...", "needs a version"},
-		"old":                {"go get " + ours + "/store@v0.2", "the newest in the changelog is v0.3.1"},
-		"after the span":     {"`go get " + ours + "@v0.3`: see " + ours + "/store", ""},
+		"right":               {"```sh\ngo get " + ours + "@v0.3   # the core\n```", ""},
+		"the newest":          {"go install " + ours + "/store/cmd/shop@latest", ""},
+		"none, in a comment":  {"//\tgo run " + ours + "/store/cmd/shop ./...", ":1: " + ours + "/store/cmd/shop: a command that a reader types needs a version"},
+		"none, in a span":     {"x\nRun `go run " + ours + "/store/cmd/shop`, and then", ":2: "},
+		"none, at the end":    {"go get " + ours, "needs a version"},
+		"the second of two":   {"go get " + ours + "@v0.3 " + ours + "/store", ours + "/store: a command"},
+		"with a flag":         {"go run -race " + ours + "/store/cmd/shop ./...", "needs a version"},
+		"old":                 {"go get " + ours + "/store@v0.2", "the newest in the changelog is v0.3.1"},
+		"go tool, no version": {"go get " + ours + "@v0.3\ngo tool " + ours + "/store/cmd/shop ./...", ""},
+		"after the span":      {"`go get " + ours + "@v0.3`: see " + ours + "/store", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			write(page, c.in)
