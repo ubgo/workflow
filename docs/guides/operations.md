@@ -112,8 +112,9 @@ r_93b885adfe0da089cdf634904fd59f71  order  done    1    2        -    -
 
 `--seen` is copied from the preview: a mark that stands for all it showed. A reset without it is refused, since a reset can do something a second time and somebody has to look first. When a colleague was faster, or a child of the run has charged since, the preview is no longer true. Then the reset is refused too, and nothing is changed: look at the preview again.
 
-What a reset keeps, which keys go out, and when it is refused, is on the page [Recovery](../concepts/recovery.md). Three things more belong to operations:
+What a reset keeps, which keys go out, and when it is refused, is on the page [Recovery](../concepts/recovery.md). Four things more belong to operations:
 
+- **When the error ends with `may still stand: charge#0`.** The run was refused, and work that it did before was not given back, or nobody knows. Do not pay or give back by that text alone: ask `undo.Plan` first, and act after that. The steps are in [An error says "may still stand"](../libraries/undo.md#an-error-says-may-still-stand).
 - **When to resume.** After you fixed an error in the flow's own code *after* its last call, and for a changed run. A resume never repeats a finished call.
 - **A plain job**, which has no saved calls, has nothing to resume. Reset it with `--from ~body`, and it runs again from its first line.
 - **Many at once.** When the bank was down for an hour, forty runs failed at the same call. `resume --all` is for runs that a resume can help. For a reset, list them with `workflow failures --flow order --json` and reset them one by one in a script. Ask for the preview of **each**, and leave out every run whose preview has a note or an unknown outcome: one of the forty may have paid before it failed. [The engine](../layers/engine.md#repair-a-failed-run) has such a loop in Go.

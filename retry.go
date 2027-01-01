@@ -176,7 +176,8 @@ func Permanent(err error) error {
 // Call whose child failed with a permanent one, and that of a whole run (Result,
 // RunInline), but only when nothing the run did stands, or all of it was given back.
 // A child that charged and was then refused a parcel gives false, and its text says
-// "may still stand: charge#0". A call counts as work unless its action is ReadOnly or
+// "may still stand: charge#0". Ask undo.Plan before you pay or give back by that text, as
+// the doc of package undo says. A call counts as work unless its action is ReadOnly or
 // NoEffect. Of Result, Final and RunInline an error that is no
 // *RunError is never permanent, nor is that of a run that stopped as changed.
 //

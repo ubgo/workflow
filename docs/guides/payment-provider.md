@@ -410,9 +410,11 @@ reset from the refund
 paid 1 time(s), given back 1 time(s)
 ```
 
-This is a different case. The provider said no, so **nothing went back, and you owe Alice 40.00**. Asking again changes nothing until a person has removed the cause, for example an empty balance in your account with the provider. Then reset from the refund: after a clear no it goes out under a new key, as a new request.
+The provider said no, so **nothing went back, and you owe Alice 40.00**. Asking again changes nothing until a person has removed the cause, such as an empty balance with the provider. Then reset from the refund: after a clear no it goes out under a new key, as a new request.
 
-If the cause cannot be removed, pay Alice another way, and leave this run as it is. The run does not know about your bank transfer, and a reset could send her a lamp that nobody paid for. If she still wants it, start a new run with a new id.
+If the cause cannot be removed, pay Alice another way, and leave this run as it is. The run does not know about your bank transfer, and a reset could send her a lamp that nobody paid for. Nor does `undo.Plan`, so write it down.
+
+For any other run whose error says `may still stand`, [ask `undo.Plan` first](../libraries/undo.md#an-error-says-may-still-stand) before you pay.
 
 ## Payments that settle later
 

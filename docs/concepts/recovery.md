@@ -236,14 +236,14 @@ The rule has two halves. A run in which something was given back, or may have be
 
 If Alice still wants the lamp, **start a new run**, with an id of its own. It charges her again, and that is right, because her first payment went back. The keys on this page are printed without the part that belongs to the run. In full, the two charges have different keys, so the bank saw a new request and answered `charge-2`.
 
-Look at the whole old run before you start a new one. **A new run does everything again, also what still stands.** The end of the message lists it. Here it names the courier, because a call that failed without a clear no may have booked something. Say an order pays three sellers, and only the third payment was given back. A new run pays the first two a second time. Two things protect you:
+Look at the whole old run first. **A new run does everything again, also what still stands.** The end of the message lists it. Here it names the courier, because a call that failed without a clear no may have booked something. When a run's error says `may still stand`, [ask `undo.Plan` first](../libraries/undo.md#an-error-says-may-still-stand). Say an order pays three sellers, and only the third payment was given back. A new run pays the first two a second time. Two things protect you:
 
 - Give back everything when you give back something, as the loop above does.
 - For a payment that must never be made twice, send the provider an id from your own data as well, such as the order and the seller. Before you pay, look for a payment with that id that was not given back. The key cannot do this, because a new run has new keys.
 
 On a [worker](../start/workers.md), a failed run also keeps the `Key` it was started with. Cancel it first, and then start the new one under that key.
 
-The rule is about every effect that was given back, not only about money. A run that only released a seat goes forward too. You can still **resume** such a run, reset it from a call that came after the last undo, and reset a run whose undo never started.
+The rule is about every effect, not only money: a run that only released a seat goes forward too. You can still **resume** such a run, reset it from a call that came after the last undo, and reset a run whose undo never started.
 
 ### Nobody knows whether the money went back
 

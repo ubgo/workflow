@@ -91,6 +91,30 @@
 // A page that shows the plan first calls [Plan] before the cancel, and gives its mark to Run
 // with [Seen]: the cancel of a run that failed or changed is no change of the plan.
 //
+// # An error says "may still stand"
+//
+// A run that was refused after it did other work ends its error with "may still stand:
+// charge#0 (undo.Plan says what does)". All that stood, or may have, when the run stopped
+// is on that list: three things by name, the others as a number. What an action that is
+// ReadOnly or NoEffect did is never on it, and an error that is not permanent and has no
+// list says nothing of what stands. The error does not learn of a later refund, so a thing
+// on the list may be back. So first ask, then pay or give back: let the topmost run stop,
+// since one above may still give things back itself and [Plan] returns ErrNotStopped until
+// then. Call Plan for that run, read its answer also beside [ErrNotCovered] and
+// [ErrNotOpened], and find the thing in it:
+//
+//   - In Effects, not Undone: Plan knows of no end of a give-back, and one may have begun.
+//     Call [Run], and never give it back by hand: only Run asks again under the same key.
+//     To keep it and finish the work, reset the run. That is refused when an undo of it began.
+//   - In Effects, with Stuck: Run stops there, and Stuck says what to do.
+//   - In Effects and Undone, or in GivenBack: it is back. Do nothing.
+//   - In NotCovered: nobody knows, or no action of the list can undo it. Its Why says what
+//     to do: mostly ask the provider, settle it by hand, and name it in [Skip].
+//   - In Passed: the work of a workflow.Run. Look yourself.
+//
+// With any other error the answer is empty, which never means that nothing is left. What
+// you settle by hand neither the error nor Plan learns of: write it down.
+//
 // # After an undo
 //
 // Before Run gives anything back it marks the run, and every run above it

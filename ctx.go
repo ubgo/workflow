@@ -479,8 +479,8 @@ func LastCall(ctx Ctx) (CallRef, bool) {
 //
 // The children of a Spawn each undo their own work when they fail. To give back the work
 // of one that is done, make an ordinary Call or Do for it, with a reference of your own in
-// its input. The run does not know what that call is for: its error still says "not given
-// back", and a reset may go back over it. For undo.Run, name in undo.Skip both that call
+// its input. The run does not know what that call is for: its error still says "may still
+// stand", and a reset may go back over it. For undo.Run, name in undo.Skip both that call
 // and the work it gave back: with the call alone, the work is given back a second time.
 //
 // A child of a Spawn that fails in the middle of giving back can be reset alone only until
