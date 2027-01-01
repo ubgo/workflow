@@ -175,3 +175,40 @@ func TestSkipTakesTheNamesThatAPersonReads(t *testing.T) {
 		}
 	}
 }
+
+// The order paid twice, the second time after a reset with a new key, and its error names
+// "pay#0 of attempt 1", which is no name that Skip takes. A person who copies it undoes
+// nothing, and the refusal has the right name.
+func TestSkipAnswersTheNameOfAnOlderAttemptWithItsOwn(t *testing.T) {
+	ctx, store, pay := context.Background(), newStore(), act{name: "pay", keyed: true, book: &book{}}
+	order := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Do(ctx, "pay", sendsKey{pay}, in); err != nil {
+			return "", err
+		}
+		return "", workflow.Permanent(errors.New("no courier"))
+	})
+	opts := []workflow.InlineOption{workflow.Store(store), workflow.RunIDOf("o")}
+	if _, err := workflow.RunInline(ctx, order, "o1", opts...); err == nil {
+		t.Fatal("setting: the order did not fail")
+	}
+	_, failed := workflow.RunInline(ctx, order, "o1", append(opts, workflow.ResetFrom("pay#0"), workflow.NextKey("pay#0"))...)
+	if failed == nil {
+		t.Fatal("setting: the order did not fail after the reset")
+	}
+	_, list, _ := strings.Cut(failed.Error(), "; not given back: ")
+	names := strings.Split(list, ", ")
+	if len(names) != 2 || !strings.HasSuffix(names[1], " of attempt 1") {
+		t.Fatalf("setting: the error names %q, want an older attempt as the second", names)
+	}
+	_, err := undo.Run(ctx, store, "o", actions(t, pay), undo.Skip(names[1]))
+	if !errors.Is(err, workflow.ErrMisuse) || len(pay.book.list()) != 2 {
+		t.Fatalf("Run with the name %q: %v, and the book has %v", names[1], err, pay.book.list())
+	}
+	_, known, _ := strings.Cut(err.Error(), "The names that settle something: ")
+	if takes := strings.Split(known, ", "); len(takes) != 2 || takes[0] != names[0] || takes[1] != "a1/pay#0" {
+		t.Fatalf("the refusal offers %q, want %q and a1/pay#0", takes, names[0])
+	}
+	if p, err := undo.Plan(ctx, store, "o", actions(t, pay), undo.Skip("a1/pay#0")); err != nil || len(p.Effects) != 1 || p.Effects[0].Key != names[0] {
+		t.Errorf("the plan undoes %+v (%v), want %s alone", p.Effects, err, names[0])
+	}
+}
