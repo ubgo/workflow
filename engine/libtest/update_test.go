@@ -273,6 +273,18 @@ func (c *awayKeys) Unmarshal(ctx context.Context, info workflow.CodecInfo, b []b
 	return c.Codec.Unmarshal(ctx, info, b, v)
 }
 
+// heardBy is an engine of another process, over a store that tells the workers of eng what was
+// sent. Memory tells nobody, and with a clock that stands still no poll finds it.
+type heardBy struct {
+	history.Host
+	eng *engine.Engine
+}
+
+func (h heardBy) Deliver(ctx context.Context, to workflow.RunRef, d workflow.Delivery) error {
+	defer h.eng.Wake()
+	return h.Host.Deliver(ctx, to, d)
+}
+
 // While the key service does not answer Ask looks again, since the reply is there.
 func TestAskWaitsForTheKeyService(t *testing.T) {
 	sealed := sealing(t, "k1", 1)
@@ -283,7 +295,10 @@ func TestAskWaitsForTheKeyService(t *testing.T) {
 	}
 	keys := &awayKeys{Codec: sealed}
 	keys.away.Store(3)
-	page := history.Of(engine.New(eng.Backend(), engine.Codec(keys)))
+	page := heardBy{history.Of(engine.New(eng.Backend(), engine.Codec(keys))), eng}
+	if err := eng.Idle(ctx); err != nil { // the worker rests when the request comes
+		t.Fatal(err)
+	}
 	got, err := update.Ask[int, int](ctx, page, h.Ref(), add, 4, update.Poll(time.Millisecond))
 	if err != nil || got != 4 {
 		t.Fatalf("ask: %d %v, want 4", got, err)
