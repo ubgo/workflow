@@ -179,3 +179,81 @@ func TestAnErrorNamesEachThingOnce(t *testing.T) {
 		}
 	}
 }
+
+// A run gave back the call of a child, which had told of one thing more that it left. The run is
+// given back too, by a caller that heard of it. What the run tells of that thing, and what the
+// caller then says, has the doubt that Standings has.
+func TestANameFromTwoLevelsDownKeepsTheDoubt(t *testing.T) {
+	const identity, thing = "p/card", "card#0/pay#0 of attempt 1"
+	untold := func(r *Record) { r.Kind, r.Request, r.Untold = KindCall, identity, []string{"pay#0 of attempt 1"} }
+	kid := View{Run: "kid", Key: identity, Status: RunDone, Instance: "k", Generation: 1, Attempt: 2, Parent: &Parent{Run: "r", Identity: identity},
+		Past: []Stretch{{Instance: "k", Generation: 1, Attempt: 1, Called: true, Records: []Record{does("pay#0", "k/pay", keyed)}}}}
+	for name, c := range map[string]struct {
+		status   RunStatus
+		isBack   bool // the run gave the call back itself
+		isCaller bool // somebody gave the run back
+		want     Undone
+	}{
+		"it failed, and gave the call back":    {RunFailed, true, true, UndoneUnknown},
+		"it failed, and did not":               {RunFailed, false, true, UndoneUnknown},
+		"it is done, and gave the call back":   {RunDone, true, true, UndoneUnknown},
+		"it is done, and did not":              {RunDone, false, true, ""},
+		"nobody gave it back":                  {RunFailed, false, false, ""},
+		"it gave the call back, and nobody it": {RunDone, true, false, ""},
+	} {
+		mid := view(rec(1, "card#0", StatusDone, untold))
+		if c.isBack {
+			mid.Records = append(mid.Records, rec(2, "back#0", StatusDone, keyed, undoes("card#0")))
+		}
+		mid.Status, mid.Parent, mid.Children = c.status, &Parent{Run: "top", Identity: "t/mid"}, []ChildLink{{Run: "kid", Record: "card#0", Identity: identity}}
+		mid.Key = "t/mid"
+		top := view(rec(1, "mid#0", StatusDone, func(r *Record) { r.Kind, r.Request = KindCall, "t/mid" }))
+		if c.status == RunFailed {
+			top.Records[0].Status, top.Records[0].Err = StatusFailed, &SavedError{Msg: "no"}
+		}
+		if c.isCaller {
+			top.Records = append(top.Records, rec(2, "refund#0", StatusDone, keyed, undoes("mid#0")))
+		}
+		top.Run, top.Children = "top", []ChildLink{{Run: "r", Record: "mid#0", Identity: "t/mid"}}
+		word, found := Undone(""), false
+		if err := Standings(reader(map[RunID]View{"top": top, "r": mid, "kid": kid}), "top", func(s Standing) error {
+			if s.Record.Key == "pay#0" {
+				word, found = s.Word, true
+			}
+			return nil
+		}); err != nil || !found || word != c.want {
+			t.Errorf("setting: %s: Standings says %q of it, found %v, %v, want %q", name, word, found, err, c.want)
+			continue
+		}
+		if !c.isCaller {
+			continue
+		}
+		names, _ := mid.namesOf(mid.untold(mid.Stands()))
+		want := []string{thing}
+		if c.want != "" {
+			want = []string{thing + " (it may have been given back)"}
+		}
+		if !slices.Equal(names, want) {
+			t.Errorf("%s: the run tells its caller of %q, want %q", name, names, want)
+		}
+	}
+}
+
+// The run gives back a refund that is a child of its own, and gets no answer. The list of what is
+// left names no refund, so nothing would show the doubt: the run does not say that it is back.
+func TestARefundInDoubtIsNotSaidToBeBack(t *testing.T) {
+	for name, c := range map[string]struct {
+		answer Status
+		isSaid bool
+	}{"done": {StatusDone, true}, "no answer": {StatusFailed, false}} {
+		refund := rec(2, "back#0", StatusFailed, kind(KindCall), undoes("charge#0"))
+		refund.Request, refund.Err = "r/back", &SavedError{Msg: "no; not given back: pay#0", End: &ChildEnd{Status: RunFailed}}
+		v := view(rec(1, "charge#0", StatusDone, keyed), refund, rec(3, "again#0", c.answer, keyed, undoes("back#0")))
+		v.Children = []ChildLink{{Run: "kid", Record: "back#0", Identity: "r/back"}}
+		stands := v.withUndone().Stands()
+		said, _ := v.givenBackSince(stands, v.left(stands))
+		if got := strings.Contains(said, "given back since: back#0"); got != c.isSaid {
+			t.Errorf("%s: the run says %q, want it named: %v", name, said, c.isSaid)
+		}
+	}
+}

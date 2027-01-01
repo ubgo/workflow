@@ -18,6 +18,8 @@ type remains struct {
 	// child had not told of all that it left, and more is how many it does not name.
 	below []string
 	more  int
+	// belowDoubt is the doubt about all of these, beside what each says of itself.
+	belowDoubt Doubt
 }
 
 // left is what of the run and of the runs below it stands or may and was not given
@@ -50,7 +52,11 @@ func (v View) leftUnder(stands []Stand, above compensationClaim) []remains {
 			named[s.effect] = true
 		case s.Reached: // the later call of the same child is in the list, or its child told that nothing is left: each end tells of every attempt
 		case !told.all || len(told.but) > 0 || s.Pruned && !s.GivenBack && s.in.Pruned.Children > 0: // a line does not say what the children told
-			out = append(out, remains{Stand: s, below: told.but, more: told.more})
+			x := remains{Stand: s, below: told.but, more: told.more}
+			if v.claimBelow(s.Record, *s.in, "", above).mayCoverRest() {
+				x.belowDoubt = DoubtRefund
+			}
+			out = append(out, x)
 		}
 	}
 	return out
@@ -224,13 +230,16 @@ func (v View) givenBackSince(stands []Stand, left []remains) (said string, outda
 	for _, x := range left {
 		isLeft[x.at()], isPartly[x.at()] = true, len(x.below) > 0
 	}
+	compensating := v.CompensatingCalls()
 	var names []string
 	for _, s := range stands {
 		r := s.Record
 		if s.Reached || s.doubt() == NoDoubt || !v.hasToldList(r, *s.in) {
 			continue
 		}
-		outdated = true
+		if outdated = true; compensating[s.place(v.Run)] && s.word.state != UndoneDone {
+			continue // what is left never names a compensation, so it cannot say that nobody knows
+		}
 		name := ofAttempt(CallName(v.highestGeneration(), s.Generation, r.Key), v.attemptBefore(s))
 		if isPartly[s.at()] {
 			name += notAllOfIt
@@ -285,6 +294,7 @@ func (v View) namesIn(x remains) (out []leftName) {
 	}
 	for _, told := range x.below {
 		name, aside := cutAside(told)
+		aside = cmp.Or(aside, x.belowDoubt.aside())
 		add(func(older int) string {
 			return ofAttempt(CallName(generations, x.Generation, x.Record.Key), older) + "/" + name
 		}, aside)

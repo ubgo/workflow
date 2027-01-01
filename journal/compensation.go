@@ -388,6 +388,13 @@ type compensationClaim struct {
 	behind *compensationClaim
 }
 
+// mayCoverRest reports whether what the run below the call left, and the compensation does not
+// speak for, may have been given back all the same: whoever made it, or one further above, may
+// have been told of that (claimBelow, which gives each such thing the word UndoneUnknown).
+func (c compensationClaim) mayCoverRest() bool {
+	return c.made && !c.inherited && (c.ofFailed || c.behind != nil)
+}
+
 // CallPlace is where a call was made: its key alone may be that of several.
 type CallPlace struct {
 	Run        RunID  // the run that made it
