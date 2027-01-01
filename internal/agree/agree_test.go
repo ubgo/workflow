@@ -424,7 +424,10 @@ func TestALieAboutAnAttemptIsHeard(t *testing.T) {
 	card := "a"
 	order := workflow.Define("order", func(ctx workflow.Ctx, _ string) (string, error) {
 		if card != "a" {
-			return workflow.Do(ctx, "charge", declines{}, card)
+			if _, err := workflow.Do(ctx, "charge", declines{}, card); err == nil {
+				return "", errors.New("setting: the bank took the card")
+			}
+			return "", workflow.Permanent(errors.New("no card works")) // a no of the order itself: only such an error has the list
 		}
 		_, err := workflow.Do(ctx, "charge", act("charge"), card)
 		_, err2 := workflow.Do(ctx, "parcel", act("parcel"), card)
