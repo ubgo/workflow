@@ -228,7 +228,7 @@ the first try ended later, with a report nobody reads
 
 The try fails on time, but Go cannot stop a goroutine. The action's context is cancelled, and an action that ignores it goes on, as the last line shows. A retry may then run beside it. Pass the context to every request you make, and send the `CallKey`, which both tries share.
 
-On `Define`, `Timeout` limits the whole run, all its waits included.
+On `Define`, `Timeout` limits the whole run, all its waits included. The run ends `cancelled`: it gives nothing back and takes no reset. So [a flow that moves money](giving-back.md#what-goes-together) has none.
 
 ## Hooks and observers
 

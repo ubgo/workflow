@@ -31,7 +31,6 @@ import (
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/sqlstore"
-	"github.com/ubgo/workflow/undo"
 	_ "modernc.org/sqlite" // registers the driver "sqlite"
 )
 
@@ -162,16 +161,16 @@ func serve(ctx context.Context, worker *engine.Worker) error {
 // snippet:end
 
 // snippet:giveup
-// giveUp cancels the failed runs that were started before t and that nobody
-// has repaired. t says nothing of when a run failed: leave out a flow that lives for
-// months, whose run may have failed only tonight. Retention deletes them later. A run that cannot be
-// read stops no other: the error names it. It leaves a failed undo
-// alone: call undo again for it, for a cancelled one is never made again.
+// giveUp cancels the failed runs of these flows that were started before t and that nobody has
+// repaired. Name only flows whose failed runs owe nobody anything: a cancel gives no money
+// back, takes the run from the list of failures, and Retention deletes it later. So never name
+// one that charges, nor undo.FlowName: an undo that was cancelled is never made again.
 //
-// Run it when nobody repairs runs: one that is reset between the last look and the
-// cancel is cancelled all the same. A cancel gives no money back: call undo for such a run
-// afterwards, before Retention deletes it, and only then start its work anew.
-func giveUp(ctx context.Context, eng *engine.Engine, t time.Time) (n int, err error) {
+// t says nothing of when a run failed: leave out a flow that lives for months, whose run may
+// have failed only tonight. A run that cannot be read stops no other: the error names it. Run
+// this when nobody repairs runs: one that is reset between the last look and the cancel is
+// cancelled all the same.
+func giveUp(ctx context.Context, eng *engine.Engine, t time.Time, flows ...string) (n int, err error) {
 	var unread error
 	q := backend.RunQuery{Statuses: []workflow.RunStatus{workflow.StatusFailed}, Limit: 200}
 	for {
@@ -182,7 +181,7 @@ func giveUp(ctx context.Context, eng *engine.Engine, t time.Time) (n int, err er
 			return n, err
 		}
 		for _, r := range page.Runs {
-			if !r.Created.Before(t) || r.Flow == undo.FlowName {
+			if !r.Created.Before(t) || !slices.Contains(flows, r.Flow) {
 				continue
 			}
 			ref := workflow.RunRef{ID: r.ID}

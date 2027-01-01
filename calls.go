@@ -156,7 +156,9 @@ type TimeoutOption struct{ d time.Duration }
 // still, and so does that of a Wait or Select for the children of a Spawn (Done, Ended). That
 // of a wait for signals from outside alone goes on, since it is often a date.
 //
-// On Define it bounds the whole run, every generation of it, and ends it cancelled; there a
+// On Define it bounds the whole run, every generation of it, and ends it cancelled: no line of
+// it runs any more, so it gives nothing back, and it takes no reset. For a flow that moves
+// money put a Timeout on each Wait and an Until into each Retry instead. There a
 // time below 0 is refused with ErrMisuse. That time starts with the run, or at its At, so
 // the wait in a queue counts, and a pause does too (Engine.Pause). It starts again at a
 // resume, at a reset, and when a parent starts the child again.

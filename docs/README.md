@@ -18,11 +18,12 @@ Read these in order. Each builds on the one before it.
 | 8 | [Branches and child runs](concepts/children.md) | Do several things at once, for two items or for a thousand |
 | 9 | [Testing flows](start/testing.md) | Test a flow without waiting for real, and catch mistakes before a deploy |
 | 10 | [Changing a flow](concepts/versions.md) | Deploy new code while old runs still wait |
-| 11 | [Recovering a failed run](concepts/recovery.md) | Run a failed run again from a call, and undo what was done |
+| 11 | [Recovering a failed run](concepts/recovery.md) | Run a failed run again from a call, and know which key it sends |
 | 12 | [Production](start/production.md) | Go from one process to several, take a deploy back, and know what to alert on |
 
 ## Other pages
 
+- [Giving money back and asking again](concepts/giving-back.md): refunds inside a flow, and which settings of a payment go together.
 - [Run flows in one process](concepts/inline.md): `RunInline` with the file store, for a script, a command or a small tool.
 - [Schedules and limits](concepts/schedules-and-limits.md): which ticks start a run, and which runs may go on at once.
 - [workflowvet](start/workflowvet.md): what the tool finds in your source, what it cannot see, and how to run it in CI.

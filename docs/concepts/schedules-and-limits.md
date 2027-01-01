@@ -68,7 +68,7 @@ Skip: report for 2027-01-12
 
 The second value is a window. With 48 hours, only ticks of the last two days are made up. For `FireAll` always think about it: a schedule that fires each minute missed about 3,700 ticks from Friday to Monday.
 
-The one run of `FireOnce` has the newest of the ticks as its `Tick`. The runs of `FireAll` are all due at once and go on side by side, in no order: Sunday's report may be done before Saturday's. If two of them must not run at a time, give the flow a [`LimitBy`](https://pkg.go.dev/github.com/ubgo/workflow#Flow.LimitBy) of one. Work that needs the day before to be finished belongs in one flow, not in ticks.
+The one run of `FireOnce` has the newest of the ticks as its `Tick`. The runs of `FireAll` are all due at once and go on side by side, in no order: Sunday's report may be done before Saturday's. If two of them must not run at a time, give the flow a [`LimitBy`](https://pkg.go.dev/github.com/ubgo/workflow#Flow.LimitBy) of one, and not `SkipIfRunning`: that would leave out all missed days but one. Work that needs the day before to be finished belongs in one flow, not in ticks.
 
 Such a flow takes `FireOnce`, and its one run does every day up to its `Tick` that is not done yet. After a long gap these are many calls, and [a long history is slow](../reference/limits.md#calls-and-time). So go on with [`ContinueAsNew`](waiting.md#runs-that-live-for-months) after each hundred days: the next generation has the same `Tick`. If the order does not matter, [`Spawn`](children.md#many-children-spawn) a child for each day, with the day in its input.
 
@@ -134,7 +134,7 @@ count, please, 19:00
 count, please, 22:00
 ```
 
-At eight and at nine nobody was asked again. A run that waits still goes on. A run that failed does not, so one broken night does not stop the schedule for ever.
+At eight and at nine nobody was asked again. A run that waits still goes on, also one that waits for its next try: give its calls an `Until` shorter than the time between two ticks. A run that failed does not, so one broken night does not stop the schedule for ever.
 
 If a hundred schedules fire at midnight, spread them. [`Jitter`](https://pkg.go.dev/github.com/ubgo/workflow#Jitter)`(10*time.Minute)` starts each run up to ten minutes after its tick, always the same distance for the same tick. The tick that the flow reads stays midnight.
 
@@ -301,7 +301,7 @@ It is asked when a run is about to take its place, so a new plan counts from the
 
 ## At most three calls to the bank
 
-A limit counts runs, and a run that waits for its place does nothing at all. To limit only the calls to one service, put the [`Do`](https://pkg.go.dev/github.com/ubgo/workflow#Do) in a small flow of its own, give that flow the limit, and [`Call`](https://pkg.go.dev/github.com/ubgo/workflow#Call) it. The rest of the big flow is then not held back.
+A limit counts runs, and a run that waits for its place does nothing at all. To limit only the calls to one service, put the [`Do`](https://pkg.go.dev/github.com/ubgo/workflow#Do) in a small flow of its own, give that flow the limit, and [`Call`](https://pkg.go.dev/github.com/ubgo/workflow#Call) it. The rest of the big flow is then not held back. When its calls are tried again for long, add [`ReleaseWhileWaiting`](https://pkg.go.dev/github.com/ubgo/workflow#ReleaseWhileWaiting), or a few that fail [stop all others](giving-back.md#what-goes-together).
 
 The action must stop when its context ends. One that goes on after its `Timeout` still talks to the bank, and the limit no longer counts it.
 

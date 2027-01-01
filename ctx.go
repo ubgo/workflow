@@ -472,13 +472,18 @@ func LastCall(ctx Ctx) (CallRef, bool) {
 //     call gave back. While nobody knows what became of the failed one, it refuses: ask the
 //     provider, and name the effect in undo.Skip when it is back.
 //
-// A loop goes on only when a call has failed for good. While a call is tried again the loop
-// waits at it, so one provider that is down keeps the rest for as long as the [Retry] lasts,
-// 30 days with such an Until. To let none wait for another, give each its own branch of [Go],
-// make Compensating from the Ctx of that branch (a [CallRef] from outside it is right there),
-// then Get them all and join the errors: see the example. They go out in any order, so which
-// of them a reset takes for later is chance: when one has failed, take undo.Run. A branch
-// makes no [Call], so for children the loop is all there is.
+// A loop waits at a call that is tried again, so one provider that is down keeps the rest. To
+// let none wait for another, give each its own branch of [Go] and each Do a [Timeout], since a
+// branch tries again only when every call under way has answered. Make Compensating from the
+// Ctx of that branch (a [CallRef] from outside it is right there), then Get them all and join
+// the errors: see the example. They go out in any order, so which of them a reset takes for
+// later is chance: when one has failed, take undo.Run. A branch makes no [Call], so for
+// children the loop is all there is.
+//
+// How long a refund may be tried, under which key, and what a Timeout of the run does to it is
+// in the table "What goes together" of docs/concepts/giving-back.md. In short: a long Until
+// needs an action that looks first what is back already, since a provider forgets a key, and a
+// run that is cancelled, also by its own Timeout or by a parent that ends, gives nothing back.
 //
 // To charge again after a refund, make an ordinary call: a CallRef of a call that was
 // itself made on such a Ctx fails the run with ErrMisuse, since an effect and what undid
@@ -495,7 +500,7 @@ func LastCall(ctx Ctx) (CallRef, bool) {
 // the parent took the end of the group ([Group.Done]). After that, when it gave something
 // back already or may have, no reset finishes its work, neither of the child nor of the
 // parent from the Spawn. So do not let it fail soon: give these calls a [Retry] with a long
-// Until. If it failed all the same, call undo.Run when all of them have stopped: on that
+// Until, and let the parent wait for it. If it failed all the same, call undo.Run when all of them have stopped: on that
 // child for its work alone, or on the parent, which also gives back what the parent did. It
 // passes over what was given back. While nobody knows whether the failed one worked, it
 // undoes nothing and names it: ask the provider, give it back by hand if it still stands, and

@@ -53,7 +53,8 @@ func CallOff(charge, refund workflow.Action[string, string], back func(workflow.
 			}
 			charged, _ := workflow.LastCall(ctx)
 			undo = append(undo, func(ctx workflow.Ctx) error { // the Ctx of the branch it runs in
-				_, err := workflow.Do(workflow.Compensating(ctx, charged), "refund-"+part, refund, receipt, patient) // the receipt says which charge
+				_, err := workflow.Do(workflow.Compensating(ctx, charged), "refund-"+part, refund, receipt, patient, // the receipt says which charge
+					workflow.Timeout(time.Minute)) // a bank that hangs holds up the next try of the others
 				return err
 			})
 		}

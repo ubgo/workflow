@@ -17,7 +17,8 @@ import (
 //
 // The policy that [Retry] gives to a call may be computed in the body, from the input and
 // from what calls returned, such as an Until that is the rest of a customer's half hour.
-// Then every pass computes the same one. Do not make it from the clock or from a variable
+// A rest that is 0 or less is none: then go on without the call, for a field below 0 stops the
+// run, and with Attempts an Until of 0 is no end. Every pass computes the same one. Do not make it from the clock or from a variable
 // of the process: each pass asks the policy that it has itself, and nobody is told that
 // two of them differ.
 //
@@ -37,7 +38,7 @@ type RetryPolicy struct {
 	Max      time.Duration // the longest delay of the backoff; 0: no bound. It does not cut one from RetryAfter or DelayFor
 	Jitter   float64       // from 0 to 1: 0.2 moves each delay by up to 20% either way, never past Max
 	// No try starts this long after the first one, also when the run was stopped or
-	// waited in a queue meanwhile. A reset that makes the call again gives it the whole
+	// was paused or waited in a queue meanwhile. A reset that makes the call again gives it the whole
 	// time again. When the next try would be due then or later, the call, or the job, fails at
 	// once with the last error and does not wait for the time to pass. So a failure does not say
 	// that the time is over. Set it well above the worker's poll; 0: no end.

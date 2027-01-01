@@ -41,7 +41,7 @@ func TestGiveUp(t *testing.T) {
 		runs = append(runs, h)
 		clk.Advance(80 * 24 * time.Hour)
 	}
-	if n, err := giveUp(ctx, eng, clk.Now().Add(-90*24*time.Hour)); err != nil || n != 1 {
+	if n, err := giveUp(ctx, eng, clk.Now().Add(-90*24*time.Hour), "bad"); err != nil || n != 1 {
 		t.Fatalf("gave up %d, %v, want 1", n, err)
 	}
 	for i, want := range []workflow.RunStatus{workflow.StatusCancelled, workflow.StatusFailed} {
@@ -51,7 +51,7 @@ func TestGiveUp(t *testing.T) {
 	}
 }
 
-// giveUp leaves a failed undo to a person: once cancelled it is never made again, and
+// giveUp leaves a flow that is not named, such as a failed undo, to a person: once cancelled it is never made again, and
 // what it had to give back would stay as it is.
 func TestGiveUpLeavesAFailedUndo(t *testing.T) {
 	ctx, clk := t.Context(), clock.NewFake(monday)
@@ -69,7 +69,7 @@ func TestGiveUpLeavesAFailedUndo(t *testing.T) {
 	if err := errors.Join(err, err2, worker.Idle(ctx), worker.Drain(ctx), <-ended); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := giveUp(ctx, eng, monday.Add(time.Hour)); n != 1 || err != nil {
+	if n, err := giveUp(ctx, eng, monday.Add(time.Hour), "order"); n != 1 || err != nil {
 		t.Fatalf("it gave up %d runs, %v; want the order alone", n, err)
 	}
 	if in, err := left.Info(ctx); err != nil || in.Status != workflow.StatusFailed {
@@ -116,12 +116,12 @@ func TestGiveUpGoesOnAfterARunSomebodyTouched(t *testing.T) {
 	}
 	later := monday.Add(time.Hour)
 	be.first[ids[1]], be.first[ids[2]] = workflow.ErrRunEnded, workflow.ErrNotFound
-	if n, err := giveUp(ctx, eng, later); n != 2 || err != nil {
+	if n, err := giveUp(ctx, eng, later, "bad"); n != 2 || err != nil {
 		t.Fatalf("it gave up %d runs, %v; want 2", n, err)
 	}
 	gone := errors.New("the database is gone")
 	be.first[ids[1]], be.first[ids[2]] = gone, gone
-	if n, err := giveUp(ctx, eng, later); n != 0 || !errors.Is(err, gone) {
+	if n, err := giveUp(ctx, eng, later, "bad"); n != 0 || !errors.Is(err, gone) {
 		t.Fatalf("it gave up %d runs, %v; want the error of the database", n, err)
 	}
 }
@@ -170,7 +170,7 @@ func TestARunThatCannotBeReadStopsNeither(t *testing.T) {
 	}
 	eng = engine.New(unread{mem, first}, engine.Clock(clk), engine.Logger(nil))
 	alerts(t, eng, "2 run(s) failed", "1 run(s) cannot be read: ["+string(first)+"]", "no worker is alive")
-	n, err := giveUp(ctx, eng, monday.Add(time.Hour))
+	n, err := giveUp(ctx, eng, monday.Add(time.Hour), "bad")
 	if damaged := (*backend.DamagedError)(nil); n != 2 || !errors.As(err, &damaged) || !slices.Equal(damaged.Names, []string{string(first)}) {
 		t.Fatalf("it gave up %d runs, %v; want the two others and the name of the one", n, err)
 	}

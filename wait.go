@@ -446,6 +446,7 @@ func delivery[T any](s Signal[T], v T, opts []SendOption) (Delivery, error) {
 // a page shows a person one question, and the run may ask another under the same name
 // before the answer comes, put what was asked into the value, such as the number of the
 // bill, and have the flow wait again when it is another, as ExampleSend_lateAnswer does.
+// Each wait counts its Timeout anew: for one end for all of them see ExampleTimeout_untilADate.
 //
 // A run that ended refuses the signal with ErrRunEnded, unless it has one with the
 // same DeliveryID already. To address a run by key, start

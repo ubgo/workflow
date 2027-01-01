@@ -1,5 +1,5 @@
 // Command recovery takes an order that failed half way and brings it to its
-// end. It is the code of docs/concepts/recovery.md.
+// end. It is the code of docs/concepts/recovery.md and docs/concepts/giving-back.md.
 package main
 
 import (

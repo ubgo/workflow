@@ -63,7 +63,8 @@
 //     long: rows in a table too, as in that example, where your query picks the next one. The
 //     [Priority] of a run never changes.
 //   - Give back what was done: calls of the body made with [Compensating], one after another,
-//     or each in a branch of [Go] when a provider that is down may not hold up the others. A
+//     or each in a branch of [Go] when a provider that is down may not hold up the others. The
+//     table in docs/concepts/giving-back.md says which settings go together there. A
 //     run that has stopped gives nothing back by itself: package undo does it from outside.
 //   - Go on for years: [Flow.ContinueAsNew]. Change the code of waiting runs: [Version].
 //   - Repair a failed run: Engine.PlanReset, then Engine.Reset. When only the flow's own

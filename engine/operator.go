@@ -326,7 +326,8 @@ const cancelChunk = 500
 
 // CancelMatching cancels the runs that match q, up to q.Limit of them, or all
 // when it is 0, and returns how many it cancelled or asked to stop. Each one
-// ends as with Cancel. It works in parts of 500, so when it returns an error,
+// ends as with Cancel, so it gives nothing back. Name the flow: a query for all failed runs
+// takes the undos that failed too (undo.FlowName), and those are never made again. It works in parts of 500, so when it returns an error,
 // the runs counted so far are cancelled and calling it again continues. Runs that
 // cannot be read stop no other: it cancels the rest, and returns the count and a
 // *backend.DamagedError that names them. It
@@ -373,7 +374,9 @@ func (e *Engine) CancelMatching(ctx context.Context, q backend.RunQuery) (int, e
 // pause that one. To hold the work of one customer or campaign and not of all, give the flow
 // a LimitBy with a key for each, and call SetLimit with that key and backend.MaxRuns(0): a
 // run that has its place already goes on. It stays so until the next SetLimit for the key,
-// such as one with the number it had. Time limits go on meanwhile, those of waits and the Timeout of the whole
+// such as one with the number it had. Schedules go on too, and their runs all start at the
+// Unpause: see PauseSchedule. Time limits go on meanwhile: those of waits, the Until of a Retry,
+// so that a call whose time passed fails with no other try, and the Timeout of the whole
 // run: a run whose Timeout passed is cancelled after the Unpause, before it does anything
 // more, and a cancelled run cannot be reset. It holds for every process and stays after a
 // restart. Pausing twice is no error. It returns ErrMisuse for a target that names both a

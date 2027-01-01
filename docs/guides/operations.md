@@ -57,7 +57,7 @@ If your login uses a cookie instead of a token, set `WORKFLOW_ADMIN_HEADER`. Wit
 | `failed` | its code returned an error | find the cause, then [reset it](#a-failed-run) |
 | `changed` | the deployed code no longer makes the calls that the run saved | [bring the old code back](#a-changed-run) |
 | `done` | it returned a result | nothing. You can reset it, or [undo it](#undo-a-run-that-is-done) |
-| `cancelled` | somebody ended it, or its time was up | nothing. It cannot go on. Start a new run |
+| `cancelled` | somebody ended it, or its time was up | it cannot go on, and it gave nothing back. If it took money, [undo it](#undo-a-run-that-is-done). Then start a new run |
 
 **`failed` and `changed` are not ends.** Such a run waits for a person as long as it takes. It keeps everything it saved, the signals that arrive, and its key, so the same order cannot start a second time meanwhile. It holds no place under a limit.
 
@@ -117,7 +117,7 @@ What a reset keeps, which keys go out, and when it is refused, is on the page [R
 - **When the error ends with `may still stand: charge#0`.** The run was refused, and work that it did before was not given back, or nobody knows. Do not pay or give back by that text alone: ask `undo.Plan` first, and act after that. The steps are in [An error says "may still stand"](../libraries/undo.md#an-error-says-may-still-stand).
 - **When to resume.** After you fixed an error in the flow's own code *after* its last call, and for a changed run. A resume never repeats a finished call.
 - **A plain job**, which has no saved calls, has nothing to resume. Reset it with `--from ~body`, and it runs again from its first line.
-- **Many at once.** When the bank was down for an hour, forty runs failed at the same call. `resume --all` is for runs that a resume can help. For a reset, list them with `workflow failures --flow order --json` and reset them one by one in a script. Ask for the preview of **each**, and leave out every run whose preview has a note or an unknown outcome: one of the forty may have paid before it failed. [The engine](../layers/engine.md#repair-a-failed-run) has such a loop in Go.
+- **Many at once.** When the bank was down for an hour, forty runs failed at the same call. `resume --all` is for runs that a resume can help. For a reset, list them with `workflow failures --flow order --json` and reset them one by one in a script. Ask for the preview of **each**: one of the forty may have paid before it failed. A call that sends its key may go out again while the provider knows that key, so do it the same day. Leave out each run whose call sends no key, or is older. [The engine](../layers/engine.md#repair-a-failed-run) has such a loop in Go.
 
 ## A changed run
 
@@ -176,9 +176,9 @@ QUEUE  QUEUED  DELAYED  RUNNING  WAITING  FAILED  CHANGED  OLDEST DUE           
        1       0        0        0        0       0        2027-01-04T11:00:00Z  false
 ```
 
-Pause a queue with `--queue mail`, and the default queue, the one without a name, with `--default`. The column `PAUSED` is about the queue, so it says `false` here: it is the flow that is paused. `workflow pauses` lists all of them. `QUEUED` counts runs that are due and wait for a worker. A run that is to start later is under `DELAYED`. A pause stays until somebody lifts it, also over restarts and deploys. Time limits go on meanwhile, those of waits and the [`Timeout`](https://pkg.go.dev/github.com/ubgo/workflow#Timeout) of a whole run. A run whose `Timeout` passed is cancelled when the pause is lifted, and a cancelled run cannot be reset.
+Pause a queue with `--queue mail`, and the default queue, the one without a name, with `--default`. The column `PAUSED` is about the queue, so it says `false` here: it is the flow that is paused. `workflow pauses` lists all of them. `QUEUED` counts runs that are due and wait for a worker. A run that is to start later is under `DELAYED`. A pause stays until somebody lifts it, also over restarts and deploys. Time limits go on meanwhile: those of waits, the `Until` of a retry, and the [`Timeout`](https://pkg.go.dev/github.com/ubgo/workflow#Timeout) of a whole run. A call whose `Until` passed fails with no other try. A run whose `Timeout` passed is cancelled when the pause is lifted, and a cancelled run cannot be reset.
 
-One schedule is paused with `workflow schedule report nightly pause`, and `workflow trigger report nightly` starts its run now. See [Schedules and limits](../concepts/schedules-and-limits.md#change-a-schedule-while-it-runs).
+The schedules of a paused flow go on, and all their runs start when the pause is lifted. One schedule is paused with `workflow schedule report nightly pause`, and `workflow trigger report nightly` starts its run now. See [Schedules and limits](../concepts/schedules-and-limits.md#change-a-schedule-while-it-runs).
 
 ## Move a run to another version
 

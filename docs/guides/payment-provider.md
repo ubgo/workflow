@@ -252,7 +252,7 @@ monday, reset from the charge
 paid 2 time(s), given back 0 time(s)
 ```
 
-The key was the same, but the provider no longer knew it. The library does not know how long your provider remembers, so it cannot warn you.
+The key was the same, but the provider no longer knew it. The library does not know how long your provider remembers.
 
 **It also happens without a reset.** Suppose the program stops on Friday, during the charge or between two tries. On Monday it is started again, and the run goes on where it was: it asks again by itself, before anybody can look. `Until` in the retry policy prevents this: the late try does not start, the call fails, and a person decides. A policy without `Until`, or no policy at all, does not.
 
@@ -363,7 +363,7 @@ func Sell(p *provider, courier *Courier) workflow.Flow[Order, string] {
 
 **Give the money back only after a clear no.** The three answers of the table hold for the courier too. If its reply was lost, the parcel may be on its way, and a refund would make it a present. So the flow returns the error, and a reset from `courier#0` asks again under the same key. This works only if the courier's action marks its clear no with `Permanent`, as every action should.
 
-[LastCall](https://pkg.go.dev/github.com/ubgo/workflow#LastCall) stands directly after the charge and names it. [Compensating](https://pkg.go.dev/github.com/ubgo/workflow#Compensating) saves with the refund which charge it gives back. A later reset reads this link and is refused, so no lamp goes out whose money went back. If Alice still wants it, start a new run with a new id. Link money that goes back at a good end in the same way, such as a deposit. [Recovery](../concepts/recovery.md#after-a-refund-a-run-only-goes-forward) shows that.
+[LastCall](https://pkg.go.dev/github.com/ubgo/workflow#LastCall) stands directly after the charge and names it. [Compensating](https://pkg.go.dev/github.com/ubgo/workflow#Compensating) saves with the refund which charge it gives back. A later reset reads this link and is refused, so no lamp goes out whose money went back. If Alice still wants it, start a new run with a new id. Link money that goes back at a good end in the same way, such as a deposit. [Giving money back](../concepts/giving-back.md#after-a-refund-a-run-only-goes-forward) shows that.
 
 The refund has its own key, so a lost reply is as harmless as before:
 

@@ -4,7 +4,7 @@ Alice booked a trip for 120 euros. The run is done: the card was charged, seat 1
 
 For one trip, Bob could give back the money and free the seat by hand. For the 400 trips of a wrong import he needs the package [`undo`](https://pkg.go.dev/github.com/ubgo/workflow/undo): it reads what a run did, and takes it back, newest first.
 
-This is for a run that has **stopped**. A flow that notices a problem while it runs should give things back itself, see [Undo what was done](../concepts/recovery.md#undo-what-was-done).
+This is for a run that has **stopped**. A flow that notices a problem while it runs should give things back itself, see [Undo what was done](../concepts/giving-back.md#undo-what-was-done).
 
 ## An action that can be taken back
 
@@ -55,7 +55,7 @@ First let the run learn what happened, then cancel it if it could go on, then un
 | failed or changed | clear up each call of which nobody knows what became, see below. Then cancel the run, unless it is done by now | the undo may still need the answer to such a call. And a run that is not cancelled keeps its key, so no new run of the same order can start |
 | done or cancelled | nothing | it is over |
 
-**A failed call of which nobody knows what became.** If it is a `Do` that sends its `CallKey`, [reset the run](../concepts/recovery.md#what-a-reset-does) from that call: it asks again under its old key, and you learn the answer. A resume does not ask, it returns the saved failure. A call that sends no key could do its work twice: do not reset, ask the provider. But a reset also makes the calls after it. If those must not happen, because they would send the goods, do not reset. Ask the provider, take care of it by hand, and name the call in `Skip`.
+**A failed call of which nobody knows what became.** If it is a `Do` that sends its `CallKey`, [reset the run](../concepts/recovery.md#what-a-reset-does) from that call: it asks again under its old key, and you learn the answer. Once the provider has [forgotten the key](../concepts/giving-back.md#what-goes-together), it charges again. A resume does not ask. A call that sends no key could do its work twice: do not reset, ask the provider. But a reset also makes the calls after it. If those must not happen, because they would send the goods, do not reset. Ask the provider, take care of it by hand, and name the call in `Skip`.
 
 ## Look first
 
@@ -126,7 +126,7 @@ A run that was refused after it did other work ends its error with that work: `;
 | `NotCovered` | nobody knows, or your list has no undo for it | what its `Why` says: mostly ask the provider, settle it by hand, and `Skip` it |
 | `Passed` | a `workflow.Run` did it | look yourself |
 
-To keep the charge and finish the work, [reset](../concepts/recovery.md#what-a-reset-does) this run: a new one would pay again. The reset is refused when an undo of it began. What you settle by hand, `Plan` does not learn of: write it down.
+To keep the charge and finish the work, [reset](../concepts/recovery.md#what-a-reset-does) this run: a new one would pay again. The reset is refused when an undo began. `Plan` never learns what you settle by hand: write it down.
 
 An error that is not `IsPermanent` and has no such list says nothing of what stands. What a `ReadOnly` or `NoEffect` action did is never on it.
 
@@ -256,7 +256,7 @@ A refund of the **whole** sum in several parts, 60 euros to the card and 40 by b
 | It says | Because | Do this |
 |---|---|---|
 | not covered | a call has no undo in your list | pass the action, or `Skip` the call after you took care of it |
-| not covered, `nobody knows whether it happened` | the call failed without a clear no, or its worker crashed | reset the run from there if the call sends a key, so that it asks again (a cancelled run takes no reset). Or ask the other side, then `Skip` it |
+| not covered, `nobody knows whether it happened` | the call failed without a clear no, or its worker crashed | reset the run from there if the call sends a key that the provider still knows, so that it asks again (a cancelled run takes no reset). Or ask the other side, then `Skip` it |
 | not covered, `refund#0 may have given it back` | nobody knows whether that refund worked, or whether what it gave back for the child's `Call` had this charge in it. The text also names a refund of the child itself that was refused | look at the provider for this charge. Give it back by hand if it still stands, then `Skip` it |
 | misuse, `Skip names …` | the run has no such name, or what it names did nothing: a card that was declined, a look | take the name from the list in the error, or from `Plan` |
 | not covered, `~body` | the flow worked outside any saved call, as a plain job does | take care of it by hand, then `Skip("~body")`. After a reset, `Skip` each attempt that this error names. |
@@ -268,11 +268,11 @@ The run's own error may name fewer attempts than `undo` does: it leaves out one 
 
 A call in a child has a longer name, such as `pay#0/charge#0`: the parent's call first. A child of a `Spawn` has its item in between, and a run that used `ContinueAsNew` has the generation in front: `g3/month#0/<hash>#0/charge#0`. Take names from the refusal: a reset can change them.
 
-**A child of a `Spawn` that fails while it gives back** may have no reset left. Once the parent knows that all children ended, neither the child nor the parent can start it again if it gave something back already, or may have. So give these calls a `Retry` with a long `Until`. If the child failed all the same, call `undo.Run` when all of them have stopped: on that child for its work alone, or on the parent, which also gives back what the parent did. It passes over what was given back. While nobody knows whether the failed one worked, `Run` undoes nothing and names it: ask the provider, give it back by hand if it still stands, and then `Skip` it.
+**A child of a `Spawn` that fails while it gives back** may have no reset left. Once the parent knows that all children ended, neither the child nor the parent can start it again if it gave something back already, or may have. So give these calls a `Retry` [with a long `Until`](../concepts/giving-back.md#what-goes-together), and let the parent wait for them. If the child failed all the same, call `undo.Run` when all of them have stopped: on that child for its work alone, or on the parent, which also gives back what the parent did. It passes over what was given back. While nobody knows whether the failed one worked, `Run` undoes nothing and names it: ask the provider, give it back by hand if it still stands, and then `Skip` it.
 
 ## Many runs
 
-For the 400 trips of the wrong import, list them with [`Query`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Query), and call `Plan` for each. Read them, then call `Run` for each, and note which ones returned an error. A second round undoes nothing twice, so you can repeat the list until it is clean. Take the names for `Skip` from each plan: one that settles nothing there is an error.
+For the 400 trips of the wrong import, list them with [`Query`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Query), and call `Plan` for each. Read them, then call `Run` for each, and repeat until none returns an error: nothing is undone twice. Take the names for `Skip` from each plan: one that settles nothing there is an error.
 
 A second round needs the undo runs of the first: they are all that says what was given back. [`Retention`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Retention) keeps each as long as the run it belongs to. Of a run that lives on with `ContinueAsNew`, the retention deletes an old generation with its children and their undos: `undo` then refuses it by its name, such as `g1`, and cannot tell whether something was given back, so look at the provider before you pay. An undo run that somebody cancelled counts as undone when it had given the money back before that. If it had not, `Run` stops there each time, and `Plan` says so in `Stuck`: look at the provider, give back what still stands, and `Skip` it. Never delete an undo run by hand while its run is there: `undo` would give the money back again, and the provider would see a new key. `Plan` says of each effect whether it is `Undone`.
 
@@ -284,7 +284,7 @@ A second round needs the undo runs of the first: they are all that says what was
 - **Undo, then reset or resume.** A refunded charge still counts as done in the history. A reset from a later call would ship the goods for money that is no longer there. So `undo.Run` marks the run before it gives anything back, and every run above it. From then on a resume is refused, and so is a reset that keeps such a call or asks with its old key. The error is a [`*journal.ForwardError`](https://pkg.go.dev/github.com/ubgo/workflow/journal#ForwardError) and says how to go on: start a new run, or reset from the charge with `NextKey`, which charges anew. A cancel is always allowed, and starts nothing that was undone: when you cancel a child that stopped as changed, the runs above it go on only if no undo touched them. Else they stay as they are, and their page says what to do. Use `NextKey` only after the undo has ended well. A cancel frees the run's key, unless it was started with [`KeepKey`](https://pkg.go.dev/github.com/ubgo/workflow#KeepKey). Then a repeated webhook charges again, so stop that first.
 - **Another codec.** On a store with encrypted payloads, `undo` must be able to read them, or it refuses. Pass [`journal.WithCodec`](https://pkg.go.dev/github.com/ubgo/workflow/journal#WithCodec)`(store, c)`, with the `c` of your [`engine.Codec`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Codec).
 - **A key that is not there now.** The key service is down, or this host does not have the key. Then `Run` and `Plan` return [`ErrNotOpened`](https://pkg.go.dev/github.com/ubgo/workflow/undo#ErrNotOpened), and nothing was undone. Try again later, or on a host that has the key. Do not give the money back by hand, or the next `Run` pays it a second time. Only if the key is lost for good, do it by hand and `Skip` those calls.
-- **An undo that floods the provider.** Its calls take no place of a [limit](../concepts/schedules-and-limits.md). To count them, call `undo.Run` in an action of a flow that has the limit. The [package page](https://pkg.go.dev/github.com/ubgo/workflow/undo#hdr-Encrypted_payloads_and_limits) has such an action.
+- **An undo that floods the provider.** Its calls take no place of a [limit](../concepts/schedules-and-limits.md). To count them, call `undo.Run` in an action of a flow that has the limit. The [package page](https://pkg.go.dev/github.com/ubgo/workflow/undo#hdr-Encrypted_payloads_and_limits) has one.
 
 ## Next
 

@@ -108,25 +108,25 @@ A run that waits or sleeps holds no lease, no slot and no connection. A million 
 
 ## Retention
 
-A finished run stays for ever, unless you set [`Retention`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Retention). With 30 days, as above, the workers delete what ended more than a month ago, a part every few minutes. While more is left they go on after ten seconds, so a worker deletes 1,000 runs a second at most, less on a slow database. A worker behind for five minutes writes `the prune is behind` to the log: start more workers. Of a run that lives on with `ContinueAsNew` they delete the [old generations](../concepts/waiting.md#runs-that-live-for-months), of 500 such runs every five minutes for each worker. For many thousands, call [`Engine.Prune`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Prune) once a night with a larger number.
+A finished run stays for ever, unless you set [`Retention`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Retention). With 30 days, as above, the workers delete what ended before that, a part every few minutes. While more is left they go on after ten seconds, so a worker deletes 1,000 runs a second at most, less on a slow database. A worker behind for five minutes writes `the prune is behind` to the log: start more workers. Of a run that lives on with `ContinueAsNew` they delete the [old generations](../concepts/waiting.md#runs-that-live-for-months), of 500 such runs every five minutes for each worker. For many thousands, call [`Engine.Prune`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Prune) once a night with a larger number.
 
-- Only `done` and `cancelled` runs are deleted. A `failed` or `changed` one waits for a person. If nobody will come for the old ones, cancel them once a night, with the function below. A cancel gives no money back. So go in [this order](../libraries/undo.md#before-you-undo): clear up the unknown calls, cancel, undo. The cancel also frees a key without `KeepKey`, so a webhook that repeats charges again: stop it first.
-- A child stays as long as its parent. Of a parent that lives on with `ContinueAsNew`, the children of an old generation go with it. And an [undo](../libraries/undo.md) stays as long as the run it gave something back for.
+- Only `done` and `cancelled` runs are deleted. A `failed` or `changed` one waits for a person. If nobody will come for the old ones of a flow that owes nobody anything, cancel them once a night, with the function below. A cancel gives no money back. So runs that charge go one by one, in [this order](../libraries/undo.md#before-you-undo): clear up the unknown calls, cancel, undo. The cancel also frees a key without `KeepKey`, so a webhook that repeats charges again: stop it first.
+- A child stays as long as its parent, or the generation of it that made the child. An [undo](../libraries/undo.md) stays as long as the run it gave something back for.
 - A key kept with [`KeepKey`](https://pkg.go.dev/github.com/ubgo/workflow#KeepKey) is remembered for 90 days after the run ended, also when the run is gone. [`KeptKeys`](https://pkg.go.dev/github.com/ubgo/workflow/engine#KeptKeys) changes that. If a payment must never be started twice, not even after a year, keep that fact in your own table. With an encrypting codec, keep an old hash key for as long as well.
 - What people still need later belongs in your own tables.
 
 <!-- snippet: examples/production/main.go#giveup -->
 ```go
-// giveUp cancels the failed runs that were started before t and that nobody
-// has repaired. t says nothing of when a run failed: leave out a flow that lives for
-// months, whose run may have failed only tonight. Retention deletes them later. A run that cannot be
-// read stops no other: the error names it. It leaves a failed undo
-// alone: call undo again for it, for a cancelled one is never made again.
+// giveUp cancels the failed runs of these flows that were started before t and that nobody has
+// repaired. Name only flows whose failed runs owe nobody anything: a cancel gives no money
+// back, takes the run from the list of failures, and Retention deletes it later. So never name
+// one that charges, nor undo.FlowName: an undo that was cancelled is never made again.
 //
-// Run it when nobody repairs runs: one that is reset between the last look and the
-// cancel is cancelled all the same. A cancel gives no money back: call undo for such a run
-// afterwards, before Retention deletes it, and only then start its work anew.
-func giveUp(ctx context.Context, eng *engine.Engine, t time.Time) (n int, err error) {
+// t says nothing of when a run failed: leave out a flow that lives for months, whose run may
+// have failed only tonight. A run that cannot be read stops no other: the error names it. Run
+// this when nobody repairs runs: one that is reset between the last look and the cancel is
+// cancelled all the same.
+func giveUp(ctx context.Context, eng *engine.Engine, t time.Time, flows ...string) (n int, err error) {
 	var unread error
 	q := backend.RunQuery{Statuses: []workflow.RunStatus{workflow.StatusFailed}, Limit: 200}
 	for {
@@ -137,7 +137,7 @@ func giveUp(ctx context.Context, eng *engine.Engine, t time.Time) (n int, err er
 			return n, err
 		}
 		for _, r := range page.Runs {
-			if !r.Created.Before(t) || r.Flow == undo.FlowName {
+			if !r.Created.Before(t) || !slices.Contains(flows, r.Flow) {
 				continue
 			}
 			ref := workflow.RunRef{ID: r.ID}

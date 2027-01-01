@@ -66,7 +66,8 @@ func (detachOption) spawnOpt(s *childSettings) { s.detach = true }
 // child can be reset alone only once the parent was cancelled, went on with ContinueAsNew or
 // is pruned. For work that a person must be able to repair without the parent, start a flow
 // in an action ([Flow.Start] in a [Do]): that run has no parent. Nothing cancels it with
-// this one, and no Done tells how it ended.
+// this one, and no Done tells how it ended. Take that also for work that lives long after this
+// run: package undo gives back nothing of a run while a child of it works, detached or not.
 func Detach() DetachOption { return detachOption{} }
 
 // identity is what a Call or Spawn of a flow is saved as: the flow's name and
@@ -495,7 +496,7 @@ func childResult[Out any](p *pass, e journal.ChildEnd) (ChildResult[Out], error)
 // Children still at work when the parent ends, or goes on with ContinueAsNew, are
 // cancelled, unless Detach is given:
 // a flow that starts a job and does not wait for it needs Detach. A child that
-// failed is cancelled then too: see [Group.Done]. What a child gets from its parent is
+// failed is cancelled then too: see [Group.Done]. One that is cancelled gives nothing back. What a child gets from its parent is
 // said at [Call].
 func Spawn[In, Out any](ctx Ctx, id string, child Flow[In, Out], ins []In, opts ...SpawnOption) (Group[Out], error) {
 	var set childSettings

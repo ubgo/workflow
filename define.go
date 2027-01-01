@@ -455,13 +455,15 @@ func (f limitFunc) limitOpt(s *limitSettings) { f(s) }
 
 // ReleaseWhileWaiting gives the slot back while the run waits: a sleep, a
 // signal, a child, a retry backoff, a snooze. By default the slot is held to
-// the end of the run.
+// the end of the run, so a few runs that are tried again for days stop all others. With it
+// each try needs a slot again: give the Retry an Until much longer than the queue.
 func ReleaseWhileWaiting() LimitOption {
 	return limitFunc(func(s *limitSettings) { s.release = true })
 }
 
 // SkipWhenFull creates no run when the limit is full: Start returns
-// ErrSkipped. By default the run is queued.
+// ErrSkipped. By default the run is queued. Queued runs count as well, also one that is
+// due next month (At) and those of a paused flow.
 //
 // Only a Start is skipped. The run of a schedule's tick and a child of Call or Spawn
 // wait in the queue all the same: for a schedule use [SkipIfRunning].
@@ -523,7 +525,8 @@ func SkipWhenFull() LimitOption { return limitFunc(func(s *limitSettings) { s.sk
 // of a flow with the limit: see "Encrypted payloads and limits" in that package.
 //
 // It counts runs, not calls. To limit the calls to one service, put the Do in a
-// small flow of its own, give that flow the limit, and Call it. The action must
+// small flow of its own, give that flow the limit, with ReleaseWhileWaiting when its
+// Retry is long, and Call it. The action must
 // then obey its context: one that goes on after its Timeout is counted no more.
 //
 // For many such calls side by side, [Spawn] that small flow: a branch of [Go] cannot
@@ -680,9 +683,9 @@ func Misfire(p MisfirePolicy, window time.Duration) ScheduleOption {
 	return scheduleFunc(func(d *ScheduleDef) { d.Misfire, d.Window = p, window })
 }
 
-// SkipIfRunning skips a tick while the run of an earlier one still works or waits. A
-// run that failed or stopped as changed does not count. FireAll, which makes a run for each
-// tick, is refused beside it.
+// SkipIfRunning skips a tick while the run of an earlier one is queued, works or waits, also
+// between two tries: a Retry of weeks skips the ticks of weeks. A run that failed or stopped
+// as changed does not count. FireAll, which makes a run for each tick, is refused beside it.
 func SkipIfRunning() ScheduleOption {
 	return scheduleFunc(func(d *ScheduleDef) { d.SkipIfRunning = true })
 }

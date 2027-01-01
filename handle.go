@@ -125,7 +125,8 @@ func Key(k string) StartOption {
 // (90 days by default): a webhook redelivered next week does not start a
 // second run: the second Start returns ErrExists with the handle of the first run,
 // also when that one ended long ago, and ErrKeyConflict when the input differs. So
-// a job that shall run again next month needs another key, with the month in it.
+// a job that shall run again next month needs another key, with the month in it, and so does
+// a new run for an order whose first one was cancelled: that one keeps the key too.
 // A send by key needs KeepKey.
 func KeepKey() StartOption { return setStart(func(r *StartRequest) { r.KeepKey = true }) }
 

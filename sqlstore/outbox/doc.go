@@ -46,7 +46,7 @@
 // for Flow.Start:
 //
 //   - [Key] names the run until it ends. After that the key is free, and a later entry
-//     with it starts a new run.
+//     with it starts a new run. So an action gives KeepKey too: see [Write].
 //   - [KeepKey] keeps the key taken after the end too, for as long as the host keeps such
 //     keys (90 days by default).
 //   - Without a key the entry's own ID is the key, and is kept.

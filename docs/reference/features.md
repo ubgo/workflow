@@ -40,7 +40,7 @@ What it does not do is in [Known limits](limits.md). Which backend has what is i
 | Your own error types after a restart | [Errors and retries](../concepts/errors-and-retries.md#decide-on-a-failure) | [errors-and-retries](../../examples/errors-and-retries/main.go) |
 | Run a failed run again from a call | [Recovery](../concepts/recovery.md#what-a-reset-does) | [recovery](../../examples/recovery/main.go) |
 | See what a reset would do | [The engine](../layers/engine.md#repair-a-failed-run) | [engine](../../examples/engine/main.go) |
-| Give things back inside the flow | [Recovery](../concepts/recovery.md#undo-what-was-done) | [recovery](../../examples/recovery/main.go) |
+| Give things back inside the flow | [Giving back](../concepts/giving-back.md#undo-what-was-done) | [recovery](../../examples/recovery/main.go) |
 | Undo a run that is over | [Undo](../libraries/undo.md) | [undo](../../examples/undo/main.go) |
 | Takeover when a worker dies | [Workers](../start/workers.md#what-happens-at-a-stop-and-at-a-kill) | [workers](../../examples/workers/main.go) |
 

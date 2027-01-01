@@ -88,7 +88,8 @@
 //     you have asked the provider and named it in [Skip].
 //   - It failed or changed: when nobody knows what became of a call whose action is
 //     workflow.Keyed, reset the run from that call, so that it asks again under its old
-//     key. An action that sends no key may do its work twice: ask the provider, and
+//     key. Do it only while the provider knows that key, often a day: later it does the work
+//     again, and Run gives back one of the two. An action that sends no key may do its work twice: ask the provider, and
 //     name the call in [Skip]. A resume does not ask: a
 //     failure is saved like a result. If the calls after it must not be made, do not
 //     reset: ask the provider, and name the call in [Skip]. Then cancel the run, unless
@@ -143,7 +144,8 @@
 // The undos run in the call of Run and take no place of a limit (Flow.LimitBy). To count
 // them, call Run in an action of a flow that has the limit. The action is
 // workflow.Keyed, since a second Run undoes nothing twice, and it returns the error as it
-// is, never as Permanent:
+// is, never as Permanent. Give that action a Retry of an hour, not of weeks: when Run needs a
+// person, it says so at each try, and nobody hears of it before the last:
 //
 //	func (giveBack) Keyed() bool { return true }
 //	func (g giveBack) Run(ctx context.Context, run workflow.RunID) (undo.Result, error) {

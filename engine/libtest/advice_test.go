@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/ubgo/workflow/cron"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 	"github.com/ubgo/workflow/undo"
 )
@@ -29,12 +31,23 @@ type office struct {
 	eng *engine.Engine
 }
 
-func newOffice(t *testing.T, flows []workflow.Definition, schedules ...workflow.ScheduleDef) *office {
+// newOffice takes schedules and options of the engine.
+func newOffice(t *testing.T, flows []workflow.Definition, with ...any) *office {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	o := &office{t: t, ctx: ctx, clk: clock.NewFake(time.Date(2027, 3, 1, 9, 0, 30, 0, time.UTC))}
 	o.be = memory.New(memory.WithClock(o.clk))
-	o.eng = engine.New(o.be, engine.Clock(o.clk), engine.Logger(slog.New(slog.DiscardHandler)))
+	opts := []engine.Option{engine.Clock(o.clk), engine.Logger(slog.New(slog.DiscardHandler))}
+	var schedules []workflow.ScheduleDef
+	for _, x := range with {
+		switch x := x.(type) {
+		case engine.Option:
+			opts = append(opts, x)
+		case workflow.ScheduleDef:
+			schedules = append(schedules, x)
+		}
+	}
+	o.eng = engine.New(o.be, opts...)
 	w := o.eng.Worker()
 	o.must(w.Register(flows...))
 	o.must(w.Schedule(schedules...))
@@ -82,6 +95,7 @@ type line struct {
 	mu    sync.Mutex
 	down  map[string]bool
 	tries map[string]int
+	no    string // who gets a clear no
 }
 
 func (*line) Name() string { return "line" }
@@ -93,6 +107,9 @@ func (l *line) Run(_ context.Context, who string) (string, error) {
 		l.tries = map[string]int{}
 	}
 	l.tries[who]++
+	if who == l.no {
+		return "", workflow.Permanent(errors.New("no"))
+	}
 	if l.down[who] {
 		return "", errors.New("no answer")
 	}
@@ -204,22 +221,18 @@ func TestACancelledRunIsDeletedWithItsCharge(t *testing.T) {
 	}
 }
 
-// undo.Run in an action with a long Retry: a refusal that asks a person is tried on for as long as the
-// Retry lasts, and the run that asks stands as waiting, in no list of failures. Permanent in front of
-// it, for this one error, lets the run fail at once.
-func TestAnUndoThatNeedsAPersonIsNotTriedOn(t *testing.T) {
-	for _, stops := range []bool{false, true} {
+// undo.Run in an action with a Retry of weeks: when it needs a person it says so at each try, and
+// the run stands as waiting, in no list of failures. With a Retry of an hour it fails, and is there.
+func TestAnUndoThatNeedsAPersonIsNotTriedForWeeks(t *testing.T) {
+	for until, want := range map[time.Duration]workflow.RunStatus{month: workflow.StatusWaiting, 90 * time.Minute: workflow.StatusFailed} {
 		var l ledger
 		sell, _ := failedSale("sale-to-ask", &l)
 		var be *memory.Backend
 		back := workflow.Define("give-back", func(ctx workflow.Ctx, id workflow.RunID) (string, error) {
 			return workflow.Run(ctx, "undo", func(ctx context.Context) (string, error) {
 				_, err := undo.Run(ctx, be.Inline(), id, nil) // no action is given for the charge
-				if stops && errors.Is(err, undo.ErrNotCovered) {
-					err = workflow.Permanent(err)
-				}
 				return "", err
-			}, patient(month))
+			}, patient(until))
 		})
 		o := newOffice(t, []workflow.Definition{sell, back})
 		be = o.be
@@ -229,13 +242,45 @@ func TestAnUndoThatNeedsAPersonIsNotTriedOn(t *testing.T) {
 		h, err := back.Start(o.ctx, o.eng, sold.Ref().ID)
 		o.must(err)
 		o.pass(48*time.Hour, 6*time.Hour)
-		want := workflow.StatusWaiting
-		if stops {
-			want = workflow.StatusFailed
-		}
 		if got := o.status(h.Ref()); got != want {
-			t.Errorf("stops at a question %v: after two days the run is %s, want %s", stops, got, want)
+			t.Errorf("tried for %v: after two days the run is %s, want %s", until, got, want)
 		}
+	}
+}
+
+// A hook hears of a call that is tried again and again, and of a clear no, while the run still waits
+// for the slowest branch and is in no list of failures.
+func TestAHookTellsOfARefundThatDoesNotGetThrough(t *testing.T) {
+	var mu sync.Mutex
+	var told []string
+	hook := workflow.Hooks{After: func(_ context.Context, c journal.CallInfo, r journal.CallResult) {
+		if r.Err != nil && (c.Try == 9 || workflow.IsPermanent(r.Err)) {
+			mu.Lock()
+			defer mu.Unlock()
+			told = append(told, c.Key)
+		}
+	}}
+	l := &line{down: map[string]bool{"slow": true}, no: "refused"}
+	fl := workflow.Define("two-refunds", func(ctx workflow.Ctx, _ string) (string, error) {
+		var all []*workflow.Future[string]
+		for _, who := range []string{"slow", "refused"} {
+			all = append(all, workflow.Go(ctx, func(ctx workflow.Ctx) (string, error) { return workflow.Do(ctx, who, l, who, patient(month)) }))
+		}
+		var err error
+		for _, f := range all {
+			_, failed := f.Get(ctx)
+			err = errors.Join(err, failed)
+		}
+		return "", err
+	})
+	o := newOffice(t, []workflow.Definition{fl}, engine.Hook(hook))
+	h, err := fl.Start(o.ctx, o.eng, "x")
+	o.must(err)
+	o.pass(4*24*time.Hour, 6*time.Hour)
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(told, []string{"refused#0", "slow#0"}) || o.status(h.Ref()) != workflow.StatusWaiting {
+		t.Errorf("told of %v, and the run is %s", told, o.status(h.Ref()))
 	}
 }
 
