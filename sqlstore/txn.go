@@ -33,6 +33,8 @@ type sqlTx struct {
 	readOnly bool
 	// oneTry: the app's own transaction (onTx), which cannot be run again.
 	oneTry bool
+	// hasty: it waits for no lock longer than deadWait (waitLess).
+	hasty bool
 	// skip are runs this transaction read as ended, or asked to cancel: a cancel
 	// that goes over all children of a run neither loads nor locks them.
 	skip map[journal.RunID]bool
@@ -133,12 +135,18 @@ func (s *Store) inTxKeyedLane(ctx context.Context, l lane, fn func(x *sqlTx) err
 func (s *Store) again(ctx context.Context, l lane, may func(error) bool, fn func(x *sqlTx) error) error {
 	var trees, alone []journal.RunID
 	var pauses []string
+	hasty := false
 	begun := time.Now()
 	return retry(ctx, may, func() error {
 		var try *sqlTx
 		err := s.once(ctx, l, func(x *sqlTx) error {
 			try = x
-			if err := x.lockPausesShared(pauses...); err != nil {
+			if hasty {
+				if err := x.waitLess(); err != nil {
+					return err
+				}
+			}
+			if err := x.lockPausesShared(slices.Clone(pauses)...); err != nil {
 				return err
 			}
 			if err := x.lockFirst(trees, alone); err != nil {
@@ -149,6 +157,7 @@ func (s *Store) again(ctx context.Context, l lane, may func(error) bool, fn func
 		err = s.judgeSlow(ctx, time.Since(begun), err)
 		var re *relockError
 		if errors.As(err, &re) {
+			hasty = try.hasty
 			pauses = slices.AppendSeq(slices.Clone(re.pauses), maps.Keys(try.pausesHeld))
 			trees = append(slices.Clone(try.locks.trees), re.ids...)
 			alone = append(append(alone, re.moved...), try.locks.held...)

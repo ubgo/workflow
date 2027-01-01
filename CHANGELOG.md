@@ -447,7 +447,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `sqlstore/outbox`: a relay whose batch is too large to be read in 30 seconds halves its next claims until they fit, down to one entry, and names `WithBatchSize` in the log. It claimed the same batch again for ever, and no entry started.
 - `history.WriteLive` and `workflowtest.WriteHistory` write a history beside its name and then rename it. A write that failed, on a full disk for one, left half a file that stopped the replay gate, or lost the whole one that was there. A file that is written again has the mode 0600 now; it kept the mode it had.
 - `sqlstore`, `sqlstore/outbox`: when a migration is refused, `Migrate` names the table prefix. Two stores in one database whose prefixes are nearly alike, such as `app1_` and `app_1_`, or `app_` and `app_run_`, want an index or a table of one name; the error named only that one. `WithTablePrefix` says which prefixes do not go together.
-- engine: a worker's `Start` also waits until the notifier of its backend has returned, for at most five seconds with the rest of a clean stop, so an app that closes its database after that closes no connection in use.
+- engine: a worker's `Start` also waits until the notifier of its backend has returned, for about five seconds with the rest of a clean stop, so an app that closes its database after that closes no connection in use.
 - sqlstore: on Postgres, a resume, a reset or a cancel of a changed child no longer holds the row of its parent while it waits for a pause. With an open transaction of the app that also started runs, the three could wait for each other until Postgres ended one of them.
 
 ## [0.3.0, every module] - not released yet

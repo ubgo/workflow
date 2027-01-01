@@ -2,6 +2,7 @@ package enginetest_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
@@ -31,13 +32,13 @@ func (r *deadRig) stoppedByKid() (parent backend.NewRun, kid workflow.RunID) {
 	return parent, nr.ID
 }
 
-// TestAParentThatGoesOnWaitsForNoPause (Postgres): a transaction of the app has started a
+// TestAWriteHoldsNoRowWhileAPauseKeepsItWaiting (Postgres): a transaction of the app has started a
 // run of the parent's flow, and a pause of that flow waits for the app. A write to the
 // changed child makes the parent live again, so it needs the pause lock of the parent's
 // flow. It waits for that with no row locked: the app next starts a run under the
 // parent's key, and would wait for the write, which waits for the pause, which waits for
 // the app.
-func TestAParentThatGoesOnWaitsForNoPause(t *testing.T) {
+func TestAWriteHoldsNoRowWhileAPauseKeepsItWaiting(t *testing.T) {
 	e := enginetest.PostgresOnly(t)
 	for what, write := range map[string]func(r *deadRig, kid workflow.RunID) error{
 		"Resume": func(r *deadRig, kid workflow.RunID) error {
@@ -78,6 +79,7 @@ func TestAParentThatGoesOnWaitsForNoPause(t *testing.T) {
 			app.waiter("the write to wait for the pause", pause)
 
 			app.free("the parent's row, while the write waits for the pause", parent.ID)
+			app.free("the child's row, while the write waits for the pause", kid)
 			again := planRun()
 			again.Flow, again.Key = "top", parent.Key
 			if cs, err := r.be.StartTx(r.ctx, app.tx, again); err != nil {
@@ -104,5 +106,68 @@ func TestAParentThatGoesOnWaitsForNoPause(t *testing.T) {
 				t.Errorf("%d runs of the paused flow are marked, want both", n)
 			}
 		})
+	}
+}
+
+// TestAPauseKeepsNoClaimFromTheEndOfTheDead (Postgres): a dead cancelled run has a child
+// that stands changed because of one of its own 201 children. A claim cancels those in
+// parts, which makes the child between live again, and a pause of that one's flow waits
+// for an open transaction of the app. The claim gives the wait up after a moment, and does
+// not wait for the app.
+func TestAPauseKeepsNoClaimFromTheEndOfTheDead(t *testing.T) {
+	r := newDeadRig(t, enginetest.PostgresOnly(t))
+	top := r.running(nil)
+	putChildCall(t, r.ctx, r.be, top, "c#0", journal.KindCall)
+	nr := childRun(top, "c#0", "mid", 0, 0)
+	nr.Flow = "mid"
+	r.add(nr)
+	mid := r.take(nr.ID)[0]
+	r.spawn(mid, "m#0", 201, nil)
+	at := journal.Address{Instance: mid.Begun.Instance, Attempt: mid.Begun.Attempt, Key: "m#0"}
+	r.settle(mid, journal.Settlement{Status: journal.RunWaiting,
+		Waits: []journal.Waiting{{Kind: journal.KindSpawn, Key: "m#0", Signal: at.GroupSignal()}}})
+	r.settle(r.claim(1, "kids")[0], journal.Settlement{Status: journal.RunChanged, Err: &journal.SavedError{Msg: "other", Code: "changed"}})
+	if s := r.status(nr.ID); s != journal.RunChanged {
+		t.Fatalf("setting: the run between is %s, want changed", s)
+	}
+	r.die(top.Row.ID)
+
+	app := holdRun(t, &r.rig, "")
+	open := planRun()
+	open.Flow = "mid"
+	if _, err := r.be.StartTx(r.ctx, app.tx, open); err != nil {
+		t.Fatal(err)
+	}
+	paused, claimed := make(chan error, 1), make(chan error, 1)
+	go func() { paused <- r.be.SetPaused(r.ctx, backend.PauseTarget{Flow: "mid"}, true) }()
+	app.waiter("the pause to wait for the open start", app.pid)
+	go func() {
+		_, _, err := r.be.Claim(r.ctx, claimBy("n2", time.Minute, 0, "else"))
+		claimed <- err
+	}()
+	select {
+	case err := <-claimed:
+		if err != nil {
+			t.Error(err)
+		}
+	case <-time.After(15 * time.Second): // it would wait for half of the minute
+		t.Error("the claim waits for the app's transaction")
+		defer func() { <-claimed }()
+	}
+	if s := r.status(nr.ID); s != journal.RunChanged {
+		t.Errorf("setting: the run between is %s, so no write met the pause", s)
+	}
+	if err := app.tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-paused; err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 20 && r.status(top.Row.ID) != journal.RunCancelled; i++ { // what it put off is found again after a while
+		r.clk.Advance(2 * time.Minute)
+		r.other(0)
+	}
+	if s := r.status(top.Row.ID); s != journal.RunCancelled {
+		t.Errorf("the dead run is %s, want cancelled", s)
 	}
 }

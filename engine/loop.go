@@ -18,7 +18,8 @@ import (
 // ctx, or until Drain has finished, and then returns nil. First it writes the
 // schedules and checks the versions of the runs that wait. When ctx ends,
 // running passes are stopped, and each run is given back for another worker as soon as its
-// calls returned; use Drain to let them finish. An error of the backend while it works
+// calls returned; use Drain to let them finish. It returns after the backend's Notifier
+// has, or about five seconds later when that one hangs. An error of the backend while it works
 // is logged and tried again.
 //
 // It refuses to begin with ErrMisuse on a StartOnly engine or when it was

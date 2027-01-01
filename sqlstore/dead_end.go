@@ -178,12 +178,14 @@ func (x *sqlTx) lookAgain(ids []string, at time.Time) error {
 	return err
 }
 
-// waitLess makes the transaction fail when it has waited deadWait for a row.
+// waitLess makes the transaction fail when it has waited deadWait for a row or a pause
+// lock. Its next try waits no longer either (Store.again).
 // SQLite has no such rows: one writer at a time.
 func (x *sqlTx) waitLess() error {
 	if !x.s.pg() {
 		return nil
 	}
+	x.hasty = true
 	_, err := x.exec("SET LOCAL lock_timeout = '" + deadWait + "'")
 	return err
 }

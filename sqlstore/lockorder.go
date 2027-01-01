@@ -16,8 +16,8 @@ import (
 // a pause holds such a lock while it writes its own row. A write that finds out late that
 // it makes another run live, a parent that had stopped for its child, asks for the locks
 // without a wait, and runs again with them first when it does not get them (pausedFor).
-// A pause marks the runs it covers
-// after that, and needs no order: it waits for a run only while it holds no other.
+// A pause marks the runs it covers after that, and needs no order: it waits for a run
+// only while it holds no other.
 // Then a write that touches several runs of one tree locks them from the bottom up:
 //
 //  1. a run's live descendants, the deepest first and by id within a depth;

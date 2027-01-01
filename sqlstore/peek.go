@@ -81,6 +81,11 @@ func (x *sqlTx) peek(id journal.RunID) ([]byte, *rowMeta, map[int64]*journal.Sto
 // still as they were read, in one statement at the end. That holds for a refusal
 // too: it may rest on a mix no moment had.
 func (x *sqlTx) asOne(err error) error {
+	var late *relockError
+	if errors.As(err, &late) { // a pause lock it did not get: that one is taken first as well
+		late.ids = append(late.ids, x.locks.relock...)
+		return late
+	}
 	if len(x.locks.relock) > 0 {
 		return &relockError{ids: x.locks.relock}
 	}
