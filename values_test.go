@@ -646,6 +646,9 @@ func TestABranchThatWasGivenUpBeginsNothing(t *testing.T) {
 	if !p.crew.abandoned {
 		t.Fatal("the setting: the branch was not given up")
 	}
+	if p.crew.leftAfter != time.Millisecond {
+		t.Errorf("the host hears that code was left at work after %v, want the grace", p.crew.leftAfter)
+	}
 	if _, err := p.enterCall(); !errors.Is(err, journal.ErrLeaseLost) {
 		t.Errorf("a call of the branch: %v, want ErrLeaseLost", err)
 	}
@@ -703,5 +706,53 @@ func TestARefundInFlightKeepsItsKey(t *testing.T) {
 				t.Errorf("%v, want ErrChanged: %v", err, c.changed)
 			}
 		})
+	}
+}
+
+// A pass stands still only when no call runs and no host code works, and then for the whole
+// grace: a codec that asks a slow key service is at work.
+func TestAPassStandsStill(t *testing.T) {
+	p := newPass(t.Context(), journal.PassRequest{Grace: time.Nanosecond}, flowSettings{name: "f"})
+	c := &p.crew
+	long := c.begun.Add(-time.Hour)
+	c.begun = long // it last moved an hour ago
+	if !c.isIdle(long) {
+		t.Fatal("the setting: a pass where nothing happened for an hour goes on")
+	}
+	if err := p.host("the codec", func() error {
+		if c.isIdle(long) {
+			t.Error("a pass whose codec is at work stands still")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p.grace = time.Hour
+	if c.isIdle(long) {
+		t.Error("a pass whose codec has just answered stands still")
+	}
+	if err := p.host("the codec", func() error { panic("a bug") }); err == nil || c.hostWork.Load() != 0 {
+		t.Errorf("%v, and %d pieces of host code count as at work after the panic, want 0", err, c.hostWork.Load())
+	}
+}
+
+// A pass that parks knows when each of its calls between two tries is due. One that nobody
+// parked on would be forgotten: the run is given back, with an error that says whose fault it is.
+func TestAParkForgetsNoCallBetweenTries(t *testing.T) {
+	for _, status := range []journal.Status{journal.StatusRetry, journal.StatusSnooze} {
+		for _, parkedOn := range []bool{true, false} {
+			p := newPass(t.Context(), journal.PassRequest{}, flowSettings{name: "f"})
+			p.history.load([]journal.Record{{Key: "pay#0", Kind: journal.KindDo, Status: status}})
+			p.history.reach("pay#0")
+			waits := []journal.Waiting{{Kind: journal.KindWait, Key: "ok#0", Signal: "ok"}}
+			want := journal.PassLost
+			if parkedOn {
+				waits, want = append(waits, journal.Waiting{Kind: journal.KindDo, Key: "pay#0"}), journal.PassWaiting
+			}
+			p.ending.park(waits)
+			if out := p.ending.decide(bodyEnd{}); out.End != want {
+				t.Errorf("a call in %s, parked on %v: the pass ends %s, %v; want %s", status, parkedOn, out.End, out.Err, want)
+			}
+		}
 	}
 }

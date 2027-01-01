@@ -136,7 +136,7 @@ type PassResult struct {
 	BodyUnsure             bool // the body began, saved no call and never read its key (Settlement)
 	Began                  bool // the body was called
 	// LeftAfter is the Grace after which code of the flow was left at work, when the pass ended
-	// on a fault or a stop; 0: none was. It is code in no call, or, when the lease was lost,
+	// on a fault or a stop, or its body parked; 0: none was. It is code in no call, or, when the lease was lost,
 	// maybe a call. The host logs it.
 	LeftAfter time.Duration
 }
@@ -192,7 +192,7 @@ type Waiting struct {
 	Child  string    `json:"child,omitempty"`  // a Call: the child's run key
 	Until  time.Time `json:"until,omitzero"`   // its timer or deadline; zero: none
 	Try    int       `json:"try,omitempty"`    // a backoff: the try that comes next, from 1
-	Tries  int       `json:"tries,omitempty"`  // a backoff: the most its policy allows; 0: it sets no number
+	Tries  int       `json:"tries,omitempty"`  // a backoff: the most its policy allows; 0: it sets no number, or the pass left the branch of the call behind
 }
 
 // Starter starts the children of a Call or Spawn. A request made again (a

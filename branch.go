@@ -81,7 +81,7 @@ func (u *Future[T]) run(ctx Ctx, sc *scope, fn func(Ctx) (T, error)) {
 	defer func() {
 		p.mu.Lock()
 		u.unwound, u.ended = !returned, true
-		p.crew.moved = time.Now()
+		p.crew.move()
 		p.crew.leave(u.getters) // whoever waits in Get goes on; this goroutine ends
 		u.getters = 0
 		p.mu.Unlock()
@@ -198,12 +198,15 @@ func (sc *scope) checkBusy() error {
 // them. It asks the pass (p) whether it is stopping and what its history still
 // lacks, and stops it as changed when a new call can never go on.
 //
-// The pass's lock (pass.mu) guards every field but the two that count by
-// themselves, inflight and branches. A method that says so is called with it
+// The pass's lock (pass.mu) guards every field but those that count by
+// themselves: inflight, hostWork, moved and branches. A method that says so is called with it
 // held; every other one takes it, but for waitOrGrace, which reads no such field.
 type crew struct {
 	p        *pass
 	inflight atomic.Int32   // calls running now
+	hostWork atomic.Int32   // pieces of host code running now: the codec, the journal, the clock and the others of hook.go
+	moved    atomic.Int64   // when a goroutine last made or finished a call, or host code answered: nanoseconds after begun
+	begun    time.Time      // when the crew was made; never changes
 	branches sync.WaitGroup // branches started and not over
 
 	cond      *sync.Cond     // on the pass's lock; told when the last record is reached, a goroutine parks, the host cancels or the pass stops
@@ -211,9 +214,8 @@ type crew struct {
 	active    int            // of those, the ones that can still reach a record
 	waiters   int            // new calls waiting for records
 	waitKey   string         // the key of the first new call that waited
-	moved     time.Time      // when a goroutine last made or finished a call
 	abandoned bool           // branches were left blocked on plain Go after the body parked
-	// leftAfter is the grace, when the body or a branch outlasted it after a fault or a stop.
+	// leftAfter is the grace, when the body or a branch outlasted it after a fault, a stop or the park of the body.
 	// Only the goroutine that runs the pass reads and writes it.
 	leftAfter time.Duration
 	queue     []func()      // branches held back, when they run one at a time
@@ -243,7 +245,33 @@ func (c *crew) unread() []*journal.SavedError {
 // newCrew is the crew of a pass whose body is about to start: its goroutine
 // counts from here on.
 func newCrew(p *pass) crew {
-	return crew{p: p, cond: sync.NewCond(&p.mu), owners: map[int64]bool{}, active: 1, moved: time.Now()}
+	return crew{p: p, cond: sync.NewCond(&p.mu), owners: map[int64]bool{}, active: 1, begun: time.Now()}
+}
+
+// move says that the pass just got on: the grace of a stall counts from now.
+func (c *crew) move() { c.moved.Store(int64(time.Since(c.begun))) }
+
+// enterHost counts a piece of host code as at work, until the function it returns is called. It
+// takes no lock, for host code also runs under the pass's own.
+func (c *crew) enterHost() (leave func()) {
+	c.hostWork.Add(1)
+	return func() {
+		c.move() // before the count goes down, so nobody sees neither
+		c.hostWork.Add(-1)
+	}
+}
+
+// isIdle reports whether the pass stood still for the grace, counted from since at the earliest: no
+// call and no host code runs, and nothing moved meanwhile. A codec that takes long is at work, not stuck.
+func (c *crew) isIdle(since time.Time) bool {
+	if c.inflight.Load() > 0 || c.hostWork.Load() > 0 { // read before moved, which is set first
+		return false
+	}
+	last := c.begun.Add(time.Duration(c.moved.Load()))
+	if last.Before(since) {
+		last = since
+	}
+	return time.Since(last) >= c.p.grace
 }
 
 // leave (p.mu held) says that one goroutine can reach no record from now on,
@@ -286,7 +314,7 @@ func (c *crew) checkIdle() {
 }
 
 // watchStall stops the run as changed when a new call waits, no call is in
-// flight and no goroutine made or finished one for the grace: a branch blocked
+// flight, no host code is at work and nothing moved for the grace: a branch blocked
 // on plain Go can then never reach its records, and the run would hold its
 // lease for ever.
 func (c *crew) watchStall() {
@@ -296,7 +324,7 @@ func (c *crew) watchStall() {
 	for range tick.C {
 		p.mu.Lock()
 		over := c.waiters == 0 || p.fault.Load() != nil || p.closed.Load()
-		if !over && c.inflight.Load() == 0 && time.Since(c.moved) >= p.grace {
+		if !over && c.isIdle(c.begun) {
 			// A branch that only computes looks the same as one that is stuck, and
 			// then the code did not change: name that cause too.
 			p.setFaultLocked(fmt.Errorf("%w; when the code did not change, a Go branch computed for longer than the grace: raise the grace and run it again, and for later runs put the long computation inside a Run, in a new version",
@@ -335,23 +363,22 @@ func (p *pass) enterCall() (release func(), err error) {
 // endCall says that a call counted in inflight is over, for whoever waits for
 // the last one and for the bound on a stall.
 func (c *crew) endCall() {
+	c.move() // before the count goes down, so nobody sees neither
 	c.inflight.Add(-1)
-	c.p.mu.Lock()
-	c.moved = time.Now()
-	c.p.mu.Unlock()
 }
 
 // waitParked waits for the branches of a body that parked. A branch may be
 // blocked on the body through plain Go, and then never ends in this pass; so
-// once no call has run for the grace, the branches left are abandoned. Their
-// finished calls are saved, and the next pass runs them again over those. The pass
+// once no call and no host code has run for the grace, the branches left are abandoned. Their
+// finished calls are saved, and the next pass runs them again over those; ending.comesBack
+// says when that is. The pass
 // closes in the same hold of p.mu in which it sees that no call runs, so a branch
 // that wakes in that instant begins none beside the next pass.
 func (c *crew) waitParked(settled <-chan struct{}) {
 	p := c.p
 	tick := time.NewTicker(max(p.grace/50, time.Millisecond))
 	defer tick.Stop()
-	idle := time.Now()
+	parked := time.Now()
 	for {
 		select {
 		case <-settled:
@@ -365,11 +392,8 @@ func (c *crew) waitParked(settled <-chan struct{}) {
 		case <-tick.C:
 		}
 		p.mu.Lock()
-		if c.inflight.Load() > 0 || c.moved.After(idle) {
-			idle = time.Now()
-		}
-		if time.Since(idle) >= p.grace {
-			c.abandoned = true
+		if c.isIdle(parked) {
+			c.abandoned, c.leftAfter = true, p.grace
 			p.closeLocked()
 			p.mu.Unlock()
 			return

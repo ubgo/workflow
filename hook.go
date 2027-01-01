@@ -46,8 +46,10 @@ func (h hookPanic) Error() string {
 // host runs one piece of host code for the pass. Its panic is kept as the
 // pass's hook panic, the first one winning, and returned as an error. The
 // error it returns is read once here, in every way the core reads one, so an
-// error whose own method panics is a panic of the host code too.
+// error whose own method panics is a panic of the host code too. While it runs the
+// pass counts as at work, never as stuck.
 func (p *pass) host(what string, fn func() error) (err error) {
+	defer p.crew.enterHost()()
 	defer func() {
 		if v := recover(); v != nil {
 			hp := hookPanic{what, v}

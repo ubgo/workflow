@@ -151,6 +151,8 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Fixed
 
+- A slow codec no longer stops a run as changed. A branch that read a saved result through a key service for longer than the grace counted as stuck, and a new call of the body then ended the run as `changed` though the code was the same. The codec, the clock, the store, the starter and the observer count as work now.
+- A run that leaves a slow branch behind comes back by itself. It forgot the next try of a call in that branch and waited for a signal that perhaps never came. It is due again for that try, and at the latest after a pause of a minute that grows to an hour; `journal.PassResult.LeftAfter` is set, and the worker logs a warning.
 - The text of an error is the one that the store gives back from the first pass on: each byte that is not UTF-8 is U+FFFD. The pass that ran a call read the text as the provider sent it, and a later pass read it changed. A flow that handed the text of a declined payment to its next call was halted with `ErrMisuse`, or stopped as changed. `ErrorCodes.Register` and `RegisterErrorType` refuse a code that is not UTF-8.
 - `journal`: `MemoryJournal` keeps what JSON makes of each record, as the stores on disk do, so a test with it sees such a difference.
 - `RunInline` with `DryRun` and without a store slept at a wait that nobody answered until its `Timeout`, or that of the run, was over, also for days. It ends with `ErrWaiting` at once, as it does with a store.

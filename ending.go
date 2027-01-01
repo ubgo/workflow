@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -110,8 +111,7 @@ func (e *ending) decide(end bodyEnd) journal.PassResult {
 	case e.parked > 0 && !p.history.isAllReached() && !p.crew.abandoned:
 		return e.endedAs(out, journal.PassChanged, p.history.unreachedError("the flow parked while"))
 	case e.parked > 0 && !end.panicked: // one in a defer, after the park or a ContinueAsNew, fails the run
-		out.End, out.WakeAt, out.Waiting = journal.PassWaiting, e.wakeAt, e.waits
-		return out
+		return e.waiting(out)
 	case !end.returned && e.next == nil:
 		if p.flowCall == "" {
 			out.BodyTries++
@@ -131,6 +131,64 @@ func (e *ending) decide(end bodyEnd) journal.PassResult {
 		return e.flowFailed(out, end.err)
 	}
 	return e.returned(out, end.out)
+}
+
+// waiting is the end of a pass that parked (p.mu held).
+func (e *ending) waiting(out journal.PassResult) journal.PassResult {
+	p := e.p
+	out.End, out.WakeAt, out.Waiting = journal.PassWaiting, e.wakeAt, e.waits
+	if p.req.Replay {
+		return out
+	}
+	between := e.betweenTries()
+	if !p.crew.abandoned {
+		if len(between) > 0 { // nobody would make its next try: give the run back, and say so
+			return e.endedAs(out, journal.PassLost, fmt.Errorf("workflow: a fault of the library: the run would wait and forget the next try of its call %s", between[0].Key))
+		}
+		return out
+	}
+	now, err := e.now()
+	if err != nil {
+		return e.endedAs(out, journal.PassLost, storeError{fmt.Errorf("reading the clock: %w", err)})
+	}
+	back := p.history.comesBack(now)
+	out.WakeAt = earlier(out.WakeAt, back)
+	for _, r := range between {
+		w := backoff(r, RetryPolicy{}) // the pass did not come to the call, so its policy is not known
+		if !w.Until.After(now) {
+			w.Until = back
+		}
+		out.WakeAt = earlier(out.WakeAt, w.Until)
+		out.Waiting = append(out.Waiting, w)
+	}
+	return out
+}
+
+// betweenTries is the saved calls that wait for their next try and that no goroutine of the pass
+// parked on, in the order they were made (p.mu held).
+func (e *ending) betweenTries() []journal.Record {
+	parkedOn := map[string]bool{}
+	for _, w := range e.waits {
+		parkedOn[w.Key] = true
+	}
+	var out []journal.Record
+	for _, r := range e.p.history.recs {
+		if (r.Status == journal.StatusRetry || r.Status == journal.StatusSnooze) && !parkedOn[r.Key] {
+			out = append(out, r)
+		}
+	}
+	slices.SortFunc(out, func(a, b journal.Record) int {
+		return cmp.Or(cmp.Compare(a.Seq, b.Seq), strings.Compare(a.Key, b.Key))
+	})
+	return out
+}
+
+// now is the host's time at the end of a pass. It may run with p.mu held and stops nothing.
+func (e *ending) now() (time.Time, error) {
+	if req := e.p.req; req.Clock != nil && !req.Replay {
+		return req.Clock(e.p.store)
+	}
+	return e.p.req.Now, nil
 }
 
 // endedAs is the end of a pass with an error.
@@ -208,10 +266,7 @@ func (e *ending) returned(out journal.PassResult, plain []byte) journal.PassResu
 // The body's error is read only under readSafely, after the store's clock.
 func (e *ending) jobFailed(out journal.PassResult, err error) journal.PassResult {
 	p := e.p
-	now, cerr := p.req.Now, error(nil)
-	if p.req.Clock != nil && !p.req.Replay {
-		now, cerr = p.req.Clock(p.store)
-	}
+	now, cerr := e.now()
 	if cerr != nil {
 		out.Saved, _ = p.saveAny(err, "in the job's error")
 		out.End, out.Err = journal.PassLost, storeError{cerr}

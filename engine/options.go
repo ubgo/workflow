@@ -139,8 +139,8 @@ func InterceptStart(fns ...workflow.StartInterceptor) Option {
 
 // Grace is how long a pass that stops waits for code of the flow that is in no call, before
 // it leaves that code behind: the body of a plain job, or a branch of [workflow.Go] that
-// computes or is blocked. As long is also how long a pass in which no call runs may stand
-// still before it counts as stuck. 0 or less is the default, five seconds.
+// computes or is blocked. As long is also how long a pass in which no call and no codec or store
+// works may stand still before it counts as stuck. 0 or less is the default, five seconds.
 //
 // A call is waited for until it returns, however long that is. To give your calls time at a
 // deploy, call [Worker.Drain] with a later deadline: when that is over, the ctx of each call

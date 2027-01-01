@@ -104,8 +104,8 @@ func WithErrors(t *ErrorCodes) InlineOption {
 
 // Grace is how long a stopped pass waits for code that is in no call: the body of a plain
 // job, or a branch of [Go] that computes or is blocked. A call is waited for until it
-// returns. As long is also how long a pass in which no call runs may stand still before it
-// counts as stuck. 0 or less is the default, five seconds.
+// returns. As long is also how long a pass in which no call and no codec or store
+// works may stand still before it counts as stuck. 0 or less is the default, five seconds.
 func Grace(d time.Duration) InlineOption { return inlineFunc(func(r *inlineRun) { r.grace = d }) }
 
 // RunIDOf names the run. With the id of a saved run it continues that run as
@@ -464,7 +464,8 @@ func (r *inlineRun) wait(ctx context.Context, d Definition, v journal.View, by d
 			due = end
 		}
 	}
-	if due.IsZero() {
+	untimed := v.Status == StatusWaiting && !slices.ContainsFunc(v.Waits, hasTime) && d.definition().timeout <= 0
+	if due.IsZero() || untimed { // untimed and due: only for a branch left behind, which a later pass finds blocked again
 		return false, nil
 	}
 	if _, moves := r.clock.(clock.Setter); (r.durable || r.dry) && !moves && !backoff { // a rehearsal waits for nobody
@@ -480,6 +481,9 @@ func (r *inlineRun) wait(ctx context.Context, d Definition, v journal.View, by d
 // here, and not a sleep, a signal or a child, which may last for days. Beside a backoff
 // those are waited for too, when they are over first: the pass goes on with both.
 func isBackoff(w journal.Waiting) bool { return w.Kind == journal.KindDo || w.Kind == journal.KindRun }
+
+// hasTime reports whether a wait ends by itself at some time.
+func hasTime(w journal.Waiting) bool { return !w.Until.IsZero() }
 
 // answer asks Answers for each signal the run waits for, and keeps the first
 // answer, for the wait it was given to and no other.

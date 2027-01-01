@@ -136,6 +136,32 @@ func (h *history) reach(key string) (last bool) {
 // call with no record one the run has not made yet.
 func (h *history) isAllReached() bool { return len(h.pending) == 0 }
 
+// The pause after which a run that left a branch behind comes back, when nothing else makes
+// it due sooner.
+const (
+	minLeftPause = time.Minute
+	maxLeftPause = time.Hour
+)
+
+// comesBack is when a run that left a branch behind is due at the latest: after a pause as long as
+// the time since something last happened in it, within the two bounds. So the pauses of a
+// branch that stays blocked double by themselves, and nothing needs to be saved for it.
+func (h *history) comesBack(now time.Time) time.Time {
+	var last time.Time
+	for _, r := range h.recs {
+		for _, t := range []time.Time{r.Started, r.Ended, r.WakeAt} {
+			if t.After(last) && !t.After(now) {
+				last = t
+			}
+		}
+	}
+	pause := minLeftPause
+	if !last.IsZero() {
+		pause = min(max(now.Sub(last), minLeftPause), maxLeftPause)
+	}
+	return now.Add(pause)
+}
+
 // unreachedError names the earliest saved record the pass did not reach.
 func (h *history) unreachedError(what string) error {
 	var first journal.Record
@@ -243,7 +269,6 @@ func (p *pass) put(r journal.Record) error {
 	if err == nil {
 		r.Input = nil
 		p.history.add(r)
-		p.crew.moved = time.Now()
 	}
 	p.mu.Unlock()
 	if err != nil {

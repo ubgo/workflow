@@ -13,7 +13,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 	"unicode/utf16"
 	"unicode/utf8"
 
@@ -141,7 +140,7 @@ func (p *pass) place(ctx Ctx, sc *scope, c call) (match, error) {
 		p.mu.Unlock()
 		return m, p.halt(fmt.Errorf("%w: id %s is used twice, and a Run id or an id inside a Go branch is unique in a generation: add the unit's own name to it, never an index into a list", ErrMisuse, c.id))
 	}
-	p.crew.moved = time.Now()
+	p.crew.move()
 	m.rec, m.found = p.history.recs[m.key]
 	if m.found {
 		if p.history.reach(m.key) {
