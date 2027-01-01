@@ -41,21 +41,7 @@ func holdWords(t *testing.T, n int64, deaths bool) {
 		t.Run(g.Name, func(t *testing.T) {
 			t.Parallel()
 			liveMany(t, n, 1000, g.Needs(deaths), func(t testing.TB, _ journal.InlineStore, run workflow.RunID, seed int64) lives.Life {
-				clk := &lives.Clock{}
-				db := memory.New(memory.WithClock(clk))
-				st := lives.WordStore{InlineStore: db.Inline(), Clock: clk, Prune: func(before time.Time, n int) error {
-					_, err := db.Prune(bg, backend.PruneRequest{Before: before, N: n})
-					return err
-				}}
-				st.Cancel = func(run workflow.RunID) error {
-					_, err := db.Cancel(bg, run)
-					return err
-				}
-				st.Move = func(run workflow.RunID, version int) error { return db.Move(bg, run, version) }
-				if deaths {
-					st.Forget = st.InlineStore.(interface{ Forget() }).Forget
-				}
-				return g.Words(t, st, run, seed)
+				return g.Words(t, wordStore(deaths), run, seed)
 			})
 		})
 	}
@@ -63,6 +49,25 @@ func holdWords(t *testing.T, n int64, deaths bool) {
 		t.Fatal("the share has no group")
 	}
 	t.Logf("%d of the %d groups are of this share", mine, len(lives.WordGroups))
+}
+
+// wordStore is an empty store on package memory for one life. With deaths the process that runs the order may die.
+func wordStore(deaths bool) lives.WordStore {
+	clk := &lives.Clock{}
+	db := memory.New(memory.WithClock(clk))
+	st := lives.WordStore{InlineStore: db.Inline(), Clock: clk, Prune: func(before time.Time, n int) error {
+		_, err := db.Prune(bg, backend.PruneRequest{Before: before, N: n})
+		return err
+	}}
+	st.Cancel = func(run workflow.RunID) error {
+		_, err := db.Cancel(bg, run)
+		return err
+	}
+	st.Move = func(run workflow.RunID, version int) error { return db.Move(bg, run, version) }
+	if deaths {
+		st.Forget = st.InlineStore.(interface{ Forget() }).Forget
+	}
+	return st
 }
 
 // A chain of runs that stands as changed meets whatever an operator may do to any of its runs: what
