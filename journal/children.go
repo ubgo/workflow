@@ -423,34 +423,22 @@ func takeBack(tx Tx, st *RunState) (*caller, error) {
 		return nil, err
 	}
 	p, g := st.Parent, up.group
-	refuse := func() error {
-		return tookEnd(up.run.Run, st.Run, up.at.Key)
+	above := startedBy{run: View{Run: up.run.Run, Records: up.run.records()}, call: *up.call, at: up.at}
+	if above.tookEndOf(st.view(), g != nil && g.Sealed) {
+		return nil, tookEnd(up.run.Run, st.Run, up.at.Key)
 	}
-	if handled, closed, err := takeBackApart(tx, g, p); handled {
-		if err != nil {
-			return nil, err
-		}
-		if closed {
-			return nil, refuse()
-		}
+	if handled, err := takeBackApart(tx, g, p); err != nil {
+		return nil, err
+	} else if handled {
 		return up, nil
 	}
 	signal, from := up.at.EndSignal(), st.endDelivery(up.at, "end")
 	if p.Size > 0 {
 		signal, from = up.at.EndedSignal(), st.endDelivery(up.at, "ended")
-		if g != nil && g.Sealed {
-			return nil, refuse()
-		}
-	} else if up.call.Finished() {
-		return nil, refuse()
 	}
-	at := slices.IndexFunc(up.run.Signals, func(s *Stored) bool { return s.Record.ID == signal && s.Record.DeliveryID == from })
-	if at >= 0 {
-		if up.run.takerOf(up.run.Signals[at].Record.Key) != nil {
-			return nil, refuse()
-		}
-		up.run.Signals = slices.Delete(up.run.Signals, at, at+1) // its delivery id stays recorded
-	}
+	up.run.Signals = slices.DeleteFunc(up.run.Signals, func(s *Stored) bool { // its delivery id stays recorded
+		return s.Record.ID == signal && s.Record.DeliveryID == from
+	})
 	if g != nil {
 		delete(g.Ends, p.Index)
 		delete(g.From, p.Index)

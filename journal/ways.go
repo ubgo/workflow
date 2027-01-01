@@ -305,33 +305,39 @@ func (v View) endTaken(read ReadRun) (taken bool, unless RunID, err error) {
 }
 
 // handedOver refuses a reset of a child alone when the run above it took its end,
-// as takeBack does in the write. A group whose every item ended was taken as a
-// whole, since the signal that says so was sent.
+// as takeBack does in the write.
 func (v View) handedOver(read ReadRun) error {
 	above, err := v.callAbove(read)
-	if err != nil || above == nil {
+	if err != nil || above == nil || !above.tookEndOf(v, false) {
 		return err
 	}
-	up, call, a := above.run, above.call, above.at
-	signal, kind := a.EndSignal(), "end"
-	if v.Parent.Size > 0 {
-		signal, kind = a.EndedSignal(), "ended"
+	return tookEnd(above.run.Run, v.Run, above.at.Key)
+}
+
+// tookEndOf reports whether the run above took the end that child, which its call started,
+// sent last. The plan of a reset asks it, and the write that withdraws the end. A group whose
+// every item ended was taken as a whole, since the signal that says so was sent: isSealed is
+// what the write knows of that besides.
+func (s startedBy) tookEndOf(child View, isSealed bool) bool {
+	isItem := child.Parent.Size > 0
+	signal, kind := s.at.EndSignal(), "end"
+	if isItem {
+		signal, kind = s.at.EndedSignal(), "ended"
 	}
-	from := a.deliveryFrom(kind, v.Run, v.Instance, v.Attempt)
-	taken := v.Parent.Size == 0 && call.Finished()
-	for _, s := range up.Records {
+	if isItem && isSealed || !isItem && s.call.Finished() {
+		return true
+	}
+	from := s.at.deliveryFrom(kind, child.Run, child.Instance, child.Attempt)
+	return slices.ContainsFunc(s.run.Records, func(r Record) bool {
 		switch {
-		case s.Kind != KindSignal:
-		case v.Parent.Size > 0 && s.ID == a.GroupSignal():
-			taken = true
-		case s.ID == signal && s.DeliveryID == from:
-			taken = taken || slices.ContainsFunc(up.Records, func(r Record) bool { return r.Took == s.Key })
+		case r.Kind != KindSignal:
+			return false
+		case isItem && r.ID == s.at.GroupSignal():
+			return true
 		}
-	}
-	if taken {
-		return tookEnd(up.Run, v.Run, a.Key)
-	}
-	return nil
+		return r.ID == signal && r.DeliveryID == from &&
+			slices.ContainsFunc(s.run.Records, func(by Record) bool { return by.Took == r.Key })
+	})
 }
 
 // tookEnd refuses a change of a child alone whose end its parent has.

@@ -114,18 +114,15 @@ func refuseLostEnds(g *GroupState, p *Parent) error {
 	return nil
 }
 
-// takeBackApart withdraws a child's end from a group kept apart; closed
-// means the parent took Done already, and nothing was withdrawn.
-func takeBackApart(tx Tx, g *GroupState, p *Parent) (handled, closed bool, err error) {
+// takeBackApart withdraws a child's end from a group kept apart that is not closed yet.
+// handled is false for a group that keeps its ends in the parent.
+func takeBackApart(tx Tx, g *GroupState, p *Parent) (handled bool, err error) {
 	if g == nil || g.Apart == "" || g.Apart != p.Address {
-		return false, false, nil
-	}
-	if g.Sealed {
-		return true, true, nil
+		return false, nil
 	}
 	gt, ok := apart(tx, p)
 	if !ok {
-		return true, false, refuseLostEnds(g, p)
+		return true, refuseLostEnds(g, p)
 	}
-	return true, false, gt.TakeBackEnd(p.Run, p.Address, p.Index)
+	return true, gt.TakeBackEnd(p.Run, p.Address, p.Index)
 }
