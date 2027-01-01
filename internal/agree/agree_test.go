@@ -395,8 +395,52 @@ func TestALieAboutACallThatMovedIsHeard(t *testing.T) {
 	if got := kinds(ctx, t, liar{store, journal.CodePartial, "charge#0, charge#1"}); len(got) > 0 {
 		t.Errorf("both are named, one by its older place, and the check says %q", got)
 	}
+	if got := kinds(ctx, t, liar{store, journal.CodePartial, "charge#0, charge#1 of attempt 1"}); len(got) > 0 {
+		t.Errorf("both are named, one with its attempt, and the check says %q", got)
+	}
 	want := "the error of the run and Standings contradict one another"
-	if got := kinds(ctx, t, liar{store, journal.CodePartial, "charge#0, charge#1 (nobody knows whether it was done)"}); !slices.Contains(got, want) {
-		t.Errorf("charge#1 was done, the error says that nobody knows, and the check says %q", got)
+	for _, name := range []string{"charge#1", "charge#1 of attempt 1"} {
+		if got := kinds(ctx, t, liar{store, journal.CodePartial, "charge#0, " + name + " (nobody knows whether it was done)"}); !slices.Contains(got, want) {
+			t.Errorf("charge#1 was done, the error says that nobody knows what became of %s, and the check says %q", name, got)
+		}
+	}
+}
+
+// The order charges, and fails. Its second attempt charges another card and gives that back, so the
+// first charge is all that is left. The error names it with its attempt, and a lie about another
+// attempt of the same name is heard.
+func TestALieAboutAnAttemptIsHeard(t *testing.T) {
+	ctx, store := context.Background(), journal.NewMemoryJournal()
+	card := "a"
+	order := workflow.Define("order", func(ctx workflow.Ctx, _ string) (string, error) {
+		if _, err := workflow.Do(ctx, "charge", act("charge"), card); err != nil {
+			return "", err
+		}
+		if card == "b" || card == "c" {
+			paid, _ := workflow.LastCall(ctx)
+			if _, err := workflow.Do(workflow.Compensating(ctx, paid), "refund", act("refund"), card); err != nil {
+				return "", err
+			}
+		}
+		return "", workflow.Permanent(errors.New("no parcel"))
+	})
+	opts := []workflow.InlineOption{workflow.Store(store), workflow.RunIDOf("o")}
+	_, err := workflow.RunInline(ctx, order, "o1", opts...)
+	for _, card = range []string{"b", "c"} {
+		_, err = workflow.RunInline(ctx, order, "o1", append(opts, workflow.ResetFrom("charge#0"))...)
+	}
+	if err == nil || !strings.HasSuffix(err.Error(), "; not given back: charge#0 of attempt 1") {
+		t.Fatalf("setting: %v; want only the charge of attempt 1 left", err)
+	}
+	if got := kinds(ctx, t, store); len(got) > 0 {
+		t.Errorf("the error is as the library wrote it, and the check says %q", got)
+	}
+	want := "the error of the run names an attempt of a call of which Standings says that nothing is left"
+	if got := kinds(ctx, t, liar{store, journal.CodePartial, "charge#0 of attempt 2"}); !slices.Contains(got, want) {
+		t.Errorf("attempt 2 gave its charge back, and the check says %q", got)
+	}
+	leavesOut := "the error of the run leaves out what Standings says is left"
+	if got := kinds(ctx, t, liar{store, journal.CodePartial, "refund#0 of attempt 2"}); !slices.Contains(got, leavesOut) {
+		t.Errorf("the charge is left out of a list that names an attempt, and the check says %q", got)
 	}
 }

@@ -818,6 +818,9 @@ var deletedWords = regexp.MustCompile(`what generation (\d+) did, whose history 
 // deletedMark stands for those words while the list is cut at its commas.
 const deletedMark = "deleted:"
 
+// ofAttempt is behind the name of what an older attempt left, in the error of a run.
+var ofAttempt = regexp.MustCompile(` of attempt (\d+)`)
+
 const nobodyKnows = " (nobody knows whether it was done)"
 
 // holdError holds what the error of the failed run says of what is left: a permanent one says that
@@ -857,6 +860,10 @@ func (h *history) holdError(v journal.View, s *said, say func(t *thing, kind, ho
 	deleted := map[generation]bool{}
 	for name := range strings.SplitSeq(deletedWords.ReplaceAllString(list, deletedMark+"$1"), ", ") {
 		bare := strings.TrimSuffix(name, nobodyKnows)
+		if !s.hasLeft(v, bare) {
+			say(&thing{path: PathOf(bare), action: bare}, "the error of the run names an attempt of a call of which Standings says that nothing is left", v.Err.Msg[at:])
+		}
+		name, bare = ofAttempt.ReplaceAllString(name, ""), ofAttempt.ReplaceAllString(bare, "")
 		if of, n, isDeleted := strings.Cut(bare, deletedMark); isDeleted {
 			number, _ := strconv.Atoi(n)
 			g := generation{PathOf(of), number}
@@ -895,6 +902,30 @@ func (h *history) holdError(v journal.View, s *said, say func(t *thing, kind, ho
 		}
 	}
 	return true
+}
+
+// hasLeft reports whether Standings says that something is left of what the name speaks of, or may
+// be, when that is a call or the body of the run v itself in an attempt that the name tells. Of any
+// other name it is true: holdNamed asks that, and what a child left is said of the child's calls.
+func (s *said) hasLeft(v journal.View, name string) bool {
+	name = strings.TrimPrefix(name, fmt.Sprintf("g%d/", v.Generation))
+	at := ofAttempt.FindStringSubmatchIndex(name)
+	if at == nil || at[1] != len(name) || strings.Contains(name, "/") {
+		return true
+	}
+	key, number := name[:at[0]], name[at[2]:at[3]]
+	isBody := key == "the work of the body"
+	isOwn := func(r journal.Record) bool {
+		return r.Key == key && (r.Kind == journal.KindDo || r.Kind == journal.KindRun)
+	}
+	isThere := slices.ContainsFunc(v.Past, func(x journal.Stretch) bool { // else the words of a run below
+		return x.Generation == v.Generation && strconv.Itoa(x.Attempt) == number &&
+			(isBody && x.Trace() != "" || slices.ContainsFunc(x.Records, isOwn))
+	})
+	return !isThere || slices.ContainsFunc(s.all, func(x journal.Standing) bool {
+		return x.Path == "" && x.Generation == v.Generation && strconv.Itoa(x.Attempt) == number && isOpen(x) &&
+			(isBody && x.Body() || x.Record.Key == key)
+	})
 }
 
 // listMark begins the list of what is left, at the end of an error.

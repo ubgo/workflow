@@ -143,6 +143,17 @@ func TestAnErrorNamesTheAttemptThatLeftSomething(t *testing.T) {
 	if msg := refused(st).Msg; !strings.HasSuffix(msg, "; not given back: charge#0 of attempt 1") {
 		t.Errorf("%q, want it to name the charge of attempt 1 alone", msg)
 	}
+	delete(st.Calls, "refund#0")
+	if msg := refused(st).Msg; !strings.HasSuffix(msg, "; not given back: charge#0, charge#0 of attempt 1") {
+		t.Errorf("%q, want it to name both charges", msg)
+	}
+	child := does("charge#0", "kid", kind(KindCall), func(r *Record) { r.Seq = 1 })
+	st.Past[0].Records[0] = &Stored{Record: child}
+	st.Calls = map[string]*Stored{}
+	below := remains{Stand: Stand{Record: child, Generation: 1, Attempt: 1}, below: []string{"card#0"}}
+	if names, _ := st.view().namesOf([]remains{below}); !slices.Equal(names, []string{"charge#0 of attempt 1/card#0"}) {
+		t.Errorf("what its child left is named %q", names)
+	}
 }
 
 // A Spawn was made again in the next attempt, and its children are left in both. The error

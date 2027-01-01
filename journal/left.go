@@ -180,26 +180,32 @@ func (st *RunState) sayWhatIsLeft() {
 }
 
 // namesOf name the first few things, and count the others, those too that a child left and
-// did not name. Two attempts may have left the same by name, as a Spawn that was made again
-// does: that is said once, and what the second one did not name is not counted. So there are
-// at least so many more.
+// did not name. Two attempts may have left the same runs under one name, as a Spawn that was
+// made again does: that is said once, and what the second one did not name is not counted. So
+// there are at least so many more. Two calls with an effect of their own are two things.
 func (v View) namesOf(left []remains) (names []string, more int) {
 	generations := v.highestGeneration()
 	said, things := map[string]bool{}, 0
 	for _, x := range left {
+		older := v.attemptBefore(x.Stand)
 		var of []string
+		note := func(name func(older int) string) {
+			once := name(older)
+			if x.Record.Kind == KindCall || x.Record.Kind == KindSpawn {
+				once = name(0)
+			}
+			if !said[once] {
+				said[once] = true
+				of = append(of, name(older))
+			}
+		}
 		if len(x.below) == 0 {
-			of = append(of, x.words(generations, 0))
+			note(func(older int) string { return x.words(generations, older) })
 		}
 		for _, name := range x.below {
-			of = append(of, CallName(generations, x.Generation, x.Record.Key)+"/"+name)
-		}
-		of = slices.DeleteFunc(of, func(name string) bool { return said[name] })
-		for _, name := range of {
-			said[name] = true
-		}
-		if len(x.below) == 0 && len(of) > 0 {
-			of[0] = x.words(generations, v.attemptBefore(x.Stand))
+			note(func(older int) string {
+				return ofAttempt(CallName(generations, x.Generation, x.Record.Key), older) + "/" + name
+			})
 		}
 		switch {
 		case len(of) == 0:
@@ -223,6 +229,14 @@ func (v View) attemptBefore(s Stand) int {
 	return s.Attempt
 }
 
+// ofAttempt adds the attempt to the name of a call, when it is an older one and not 0.
+func ofAttempt(name string, older int) string {
+	if older == 0 {
+		return name
+	}
+	return fmt.Sprintf("%s of attempt %d", name, older)
+}
+
 // words name the thing for a person who reads that it was not given back. An older attempt,
 // 0 for none, is named: the call of that name in the newest one may have been given back.
 func (s Stand) words(generations, older int) string {
@@ -233,9 +247,7 @@ func (s Stand) words(generations, older int) string {
 	case s.Body():
 		what = CallName(generations, s.Generation, "the work of the body")
 	}
-	if older > 0 {
-		what += fmt.Sprintf(" of attempt %d", older)
-	}
+	what = ofAttempt(what, older)
 	if !s.happened() {
 		what += " (nobody knows whether it was done)"
 	}
