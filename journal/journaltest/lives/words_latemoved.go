@@ -197,7 +197,9 @@ func (v *moved) takeDoubt(c *charge, to string) {
 		m.ever[to] = why
 	}
 	if d, ok := m.doubts[c.path]; ok && d.key != "" && d.key == c.key { // the answer to the same request settles it there
-		m.doubts[to] = d
+		if was, ok := m.doubts[to]; !ok || was.key != "" { // one that nothing settles outlasts it
+			m.doubts[to] = d
+		}
 		delete(m.doubts, c.path)
 	}
 }
