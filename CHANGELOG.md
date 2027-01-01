@@ -120,7 +120,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `lib/ratelimit`: the function `Take` that a flow calls is `Hold`, and the method `Limit.Wait`, which never waited, is `Limit.TryTake`. A run under way goes on: the ids of its saved calls are the same. `Option` is a `func(*Limit)`.
 - `cron`: the readers that a schedule never used moved to `x/cronext`, a new module of experiments: `ParseExtended`, `ParseSeconds`, `ParseYear`, `Hash`, `Fields`, `FieldsOf`, `DescribeSeconds` and `Parser`. `Extended` is `cronext.ParseExtended`. `cron.Describe` reads what `cron.Parse` reads; `cronext.Describe` also reads L, W and #.
 - `undo`: `UndoPlan` is `Preview`.
-- `filestore` and `workflowtest.WriteHistory` make files that only their user can read (0600, folders 0700), since they hold real inputs and results. A folder that is there keeps its mode, and so does a file of `filestore`.
+- `filestore` and `workflowtest.WriteHistory` make files that only their user can read (0600, folders 0700), since they hold real inputs and results. A folder that is there keeps its mode.
 - `journal/journaltest`: `Hosted.Skip` is a map of a case's name to the reason, and `FlowSuite` fails for a name that is no case. It was a function.
 - Renamed: `journal.SpawnRequest.DropTaken` -> `DropSignals`, `journal.Of` -> `journal.ChangeOf`.
 - `journal.ForwardError`: `Why` is a list of `journal.Blocker` and `Ways` a list of `journal.Way`, no longer of strings. `Text` has the same words. `Way.Reset` is the reset that a way offers, and `Runs` are the runs that the words name.
