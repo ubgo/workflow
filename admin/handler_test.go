@@ -435,6 +435,15 @@ func TestUIHeaders(t *testing.T) {
 	}
 }
 
+// On a phone a table is wider than the screen: it scrolls in its own box, and the page stays still.
+func TestUIKeepsWideTablesInABox(t *testing.T) {
+	h := newHandler(t, admin.New(newWorld(t).serve(twoBills)), (&allowAll{}).auth())
+	js, css := do(t, h, "GET", "/ui/app.js", "").Body.String(), do(t, h, "GET", "/ui/app.css", "").Body.String()
+	if strings.Count(js, "el('table'") != 1 || !strings.Contains(js, "el('div', { class: 'wide' }, el('table'") || !strings.Contains(css, ".wide { overflow-x: auto; }") {
+		t.Error("a table of the page has no box that scrolls")
+	}
+}
+
 // bare offers only the base Backend: every optional ability is missing.
 type bare struct{ backend.Backend }
 

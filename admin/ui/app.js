@@ -121,10 +121,11 @@
     put(main, errorBox('Could not load this view', { message: e.message }));
   }
 
+  // table is one table in a box of its own: what is wider than the screen scrolls in there.
   function table(head, rows, rowClass) {
-    return el('table', {}, el('thead', {}, el('tr', {}, head.map((h) => el('th', {}, h)))),
+    return el('div', { class: 'wide' }, el('table', {}, el('thead', {}, el('tr', {}, head.map((h) => el('th', {}, h)))),
       el('tbody', {}, rows.length ? rows.map((r, i) => el('tr', { class: rowClass ? rowClass(i) : null }, r.map((c) => el('td', {}, c))))
-        : el('tr', {}, el('td', { colspan: head.length, class: 'muted' }, 'Nothing here.'))));
+        : el('tr', {}, el('td', { colspan: head.length, class: 'muted' }, 'Nothing here.')))));
   }
 
   // --- views ---
