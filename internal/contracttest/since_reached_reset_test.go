@@ -91,10 +91,10 @@ func TestAResetOffersOnlyWhatTheOpenWaitWouldHaveTaken(t *testing.T) {
 		"dropped by the reset": {sent: []letter{{"ok", "yes", time.Minute}}, drops: true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			clk := clock.NewFake(start)
+			still := struct{ clock.Clock }{clock.NewFake(start)} // RunInline would move a Fake to the deadline
 			st := journal.NewMemoryJournal()
 			run := func() (string, error) {
-				return workflow.RunInline(bg, fl, "x", workflow.Store(st), workflow.RunIDOf("r"), workflow.Clock(clk))
+				return workflow.RunInline(bg, fl, "x", workflow.Store(st), workflow.RunIDOf("r"), workflow.Clock(still))
 			}
 			if _, err := run(); !errors.Is(err, workflow.ErrWaiting) {
 				t.Fatalf("setting: the run waits for its answer, and ended with %v", err)
