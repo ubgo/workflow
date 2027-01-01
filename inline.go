@@ -81,8 +81,9 @@ func Clock(c clock.Clock) InlineOption {
 	})
 }
 
-// Observe shows every record and every change of status, as it is saved. A nil
-// function is skipped.
+// Observe shows every record and every change of status, as it is saved. In a flow with
+// branches it may be called by several goroutines at once (see Observer). A nil function
+// is skipped.
 func Observe(o Observer) InlineOption {
 	return inlineFunc(func(r *inlineRun) {
 		if o != nil {

@@ -270,6 +270,7 @@ Give the backend and the engine the same fake clock, as in the example, and move
 ## Pitfalls
 
 - **An observer that blocks holds up the work.** It is called in the middle of a pass. Put slow things into a channel, and drop them when it is full.
+- **An observer without a lock.** Several goroutines call it at once: runs work side by side, and so do the branches of one run. Protect what it writes to.
 - **An observer is not a queue.** It hears of a change at most once. When the process dies after the save, nobody hears of it. Work that must happen belongs in the flow.
 - **`Clock` is for tests.** On SQLite and Postgres the database's clock decides what is due and when a lease ends. Do not set another clock in production.
 - **`Resume` is not `Reset`.** `Resume` keeps the saved failure of a call, so the flow gets the same error again. To make a failed call again, reset from it.

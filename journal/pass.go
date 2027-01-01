@@ -291,7 +291,8 @@ type CallInfo struct {
 // hook first, when the try ends and before the core saves its end or parks: it watches
 // how the try ended. Either may be nil. A hook's panic is recovered and changes nothing
 // (a Before that panicked leaves the ctx as it got it); the host reports it (RunInline
-// raises the first one once the run is settled).
+// raises the first one once the run is settled). Calls in branches are tried side by side, so
+// both may be called by several goroutines at once.
 type Hooks struct {
 	// Before runs before each try. Its ctx gives the try values, nothing else.
 	Before func(ctx context.Context, c CallInfo) context.Context
@@ -306,7 +307,8 @@ type CallResult struct {
 	// flow hears: workflow.IsPermanent is false when an earlier try may have acted.
 	Err error
 	// Snoozed: the try returned workflow.Snooze. It runs again later, is not
-	// counted and is no failure; Err then carries the built-in code "snooze".
+	// counted and is no failure; Err then carries the built-in code "snooze". It is false
+	// when the call fails all the same: Permanent around the Snooze, or one snooze too many.
 	Snoozed bool
 }
 
@@ -343,9 +345,13 @@ func (o Observed) FromCall() bool { return o.Call != "" }
 // Observer sees every record a pass saves and every change of a run's
 // status, at most once each: a crash between the save and the notice loses
 // that notice, so a copy that must be complete reads the journal too. The
-// notices of one pass come in order. Across passes there is no order: who
-// woke a run may tell "queued" after the next pass told "done", so the last
-// notice is not the run's status. It must not block.
+// notices of one pass come in order, but for those of calls in branches
+// (workflow.Go): each branch tells its own in order, and two may tell at the
+// same moment. Across passes there is no order: who woke a run may tell "queued"
+// after the next pass told "done", so the last notice is not the run's status.
+//
+// It may be called by several goroutines at once, so what it writes to needs a
+// lock. It must not block.
 type Observer func(o Observed)
 
 // ReplayEnd ends a replay: the code made a call the history has no record of,

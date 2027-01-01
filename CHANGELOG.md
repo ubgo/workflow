@@ -488,6 +488,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `sqlstore`: `Store.View`, `Snapshot` and `Input` waited for an open write on the run, and failed beside a long one. They read what is committed. `Engine.Query` with a `Limit` near the largest int never ended on SQLite. A refund that was put back once before its action ran has the time of its own write.
 - `memory`: a free key names the newest run that had it, also after a reset of an older one; a reset is timed by the clock of the store; a child that `RunInline` started is found by its key, so a second start makes no second run; a run that `RunInline` is at shows no worker. All as on SQL.
 - A flow that returned while the host stopped its worker, beside a `Go` branch that computed for longer than the grace, ended as done without the calls that the branch had yet to make, or stopped as changed when one of them was saved. The run is given back now, and the next pass makes them.
+- An `After` hook heard `Snoozed` of a call that failed for good with `Permanent(Snooze(d))`, and `otel` counted that failure as a snooze. It hears it only when the call runs again.
 
 ## [0.3.0, every module] - not released yet
 

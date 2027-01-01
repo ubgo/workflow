@@ -92,7 +92,9 @@ func CheckGoroutines() Option { return optionFunc(func(o *options) { o.checkGoro
 
 // Observe adds a function that is called after each saved record and each change
 // of a run's status. Use it for metrics, logs and live pages. Several observers
-// all get every notice, in the order they were added. The worker, or the call
+// all get every notice, in the order they were added. Runs are worked on side by side, and so
+// are the branches of one run, so it may be called by several goroutines at once
+// (see workflow.Observer). The worker, or the call
 // of yours that made the change, waits for it, so it must be quick: nothing can end
 // it, and one that blocks stops the worker. A panic in it is logged and changes
 // no run, but one at the notice that a run starts gives that run back, to be

@@ -88,11 +88,12 @@ func (p *pass) newAttempt(ctx Ctx, sc *scope, r journal.Record, policy RetryPoli
 	return t
 }
 
-// runAfters runs the Afters with the try's error as it is saved, unless they ran.
-func (t *attempt) runAfters(saved *journal.SavedError) {
+// runAfters runs the Afters with the try's error as it is saved, unless they ran. isSnoozed is
+// the verdict: the call runs again after a snooze.
+func (t *attempt) runAfters(saved *journal.SavedError, isSnoozed bool) {
 	if !t.watched {
 		t.watched = true
-		t.p.after(t.ctx, t.info, saved)
+		t.p.after(t.ctx, t.info, saved, isSnoozed)
 	}
 }
 
@@ -106,14 +107,15 @@ func (t *attempt) runLastAfters(saved *journal.SavedError, definite bool) {
 		e.Code = journal.AsPartial(e.Code)
 		saved = &e
 	}
-	t.runAfters(saved)
+	t.runAfters(saved, false)
 }
 
 // runAftersFor is runAfters for an error that is not saved with the call.
 func (t *attempt) runAftersFor(err error) {
 	if !t.watched {
 		saved, _ := t.p.saveAny(err, "in the try's error")
-		t.runAfters(saved)
+		isSnoozed, _ := readSafely(err, "in the try's error", func(err error, _ bool) bool { _, ok := snoozeDelay(err); return ok })
+		t.runAfters(saved, isSnoozed)
 	}
 }
 
@@ -241,7 +243,7 @@ func (t *attempt) failed(terr error) error {
 	if v.final {
 		t.runLastAfters(v.saved, v.definite)
 	} else {
-		t.runAfters(v.saved)
+		t.runAfters(v.saved, v.snoozed)
 	}
 	if ie := p.interrupted(); ie != nil { // stopped while the After ran: the record stays running, and the call runs again under its key
 		return p.halt(ie)
