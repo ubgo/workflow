@@ -14,7 +14,8 @@ import (
 )
 
 // ChildOption is an option of Call. A child is a run, so it takes a run's
-// options, not a call's.
+// options, not a call's. What counts is the option at the time the child is started: see
+// [Queue] for one that is started again.
 type ChildOption interface{ childOpt(*childSettings) }
 
 // SpawnOption is an option of Spawn.

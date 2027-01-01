@@ -47,11 +47,16 @@
 //   - Wait for a person or a webhook: [Wait]; for the first of several: [Select].
 //   - Ask a running flow and get its reply: package update. While slow work goes on:
 //     [Spawn] the work, and [Select] over the requests and [Group.Done].
-//   - Side by side in one run: [Go]. As runs of their own: [Call], [Spawn].
-//   - At most n at once: [Flow.LimitBy]. At most n a minute: package lib/ratelimit.
+//   - Side by side in one run: [Go]. As runs of their own: [Call], [Spawn]. When one of
+//     them fails, it is repaired through the parent, and that stops those that still work.
+//   - Long work that a person must be able to repair alone: [Flow.Start] in a [Run], and
+//     not Spawn. It reports back with [Send]. See [Detach].
+//   - At most n at once, or n a day: [Flow.LimitBy]. At most n a minute: package
+//     lib/ratelimit.
 //   - Give back what was done: [Compensating]; from outside the flow, package undo.
 //   - Go on for years: [Flow.ContinueAsNew]. Change the code of waiting runs: [Version].
-//   - Repair a failed run: Engine.PlanReset, then Engine.Reset.
+//   - Repair a failed run: Engine.PlanReset, then Engine.Reset. When only the flow's own
+//     code was wrong: Engine.Resume.
 //   - Test it: package workflowtest.
 //
 // # What a type can say of itself

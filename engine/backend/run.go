@@ -151,8 +151,8 @@ type RunRow struct {
 	Records       int                 // how many calls and signals this attempt has saved
 	Created       time.Time           // when Create made it, by the backend's clock
 	Ended         time.Time           // zero: it has not ended
-	Queue         string              // as in NewRun, or the default of its version
-	Priority      int                 // as in NewRun
+	Queue         string              // as in NewRun, or the default of the version it was started on; it never changes
+	Priority      int                 // as in NewRun; it never changes
 	Source        string              // as in NewRun
 	// ChangedBy is the child that made this run changed; "" when its own code did.
 	ChangedBy workflow.RunID

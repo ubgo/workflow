@@ -70,6 +70,22 @@ A child is the exception. When its parent ends, a failed or changed child is can
 
 So look at the failed runs from time to time, and cancel those nobody wants. In Go, [`Ended`](https://pkg.go.dev/github.com/ubgo/workflow/journal#RunStatus.Ended) is true for the first two, and [`Stopped`](https://pkg.go.dev/github.com/ubgo/workflow/journal#RunStatus.Stopped) for all four.
 
+## What of a run can change
+
+| Set with | Kept with the run | After [`Move`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Move), `ContinueAsNew` or a reset |
+|---|---|---|
+| `Key`, `KeepKey`, `Labels`, `Priority` | yes | the same |
+| [`Queue`](https://pkg.go.dev/github.com/ubgo/workflow#Queue), at the start or in `Define` | yes, from the start | the same, also when the new version names another queue. Some worker with that version must serve the old queue |
+| `At` | until the first pass | the run is due at once |
+| `WithSignal` | as any signal | kept until a wait takes it. A reset hands out again what the waits after its place had taken, unless you say `DropSignals` |
+| `Version` | yes, as the pin | `Move` changes it. A new generation takes a newer one only with [`ContinueFrom`](../concepts/versions.md). A reset keeps it |
+| `Retry`, `JobRetry`, `Timeout`, `Accepts` in `Define` | no | those of the code that runs it. The time of a `Timeout` starts again at a reset, and not at a new generation |
+| [`LimitBy`](https://pkg.go.dev/github.com/ubgo/workflow#Flow.LimitBy) | no | the key from the input of this generation, by the code that runs it |
+
+What is not kept with the run comes from the code at each pass. So a deploy that changes a retry policy under the same version changes it for the waiting runs too.
+
+A child that starts again, since its parent was reset, is the same run: it stays in its queue, whatever the parent's code says now. A child with another input is a new run.
+
 ## One more word: continued
 
 A flow that goes on with a fresh history ends one **generation** and starts the next. An observer sees the old one end as `continued`. The run itself never has this state: it is `queued` for its next generation. See [Runs that live for months](../concepts/waiting.md#runs-that-live-for-months).

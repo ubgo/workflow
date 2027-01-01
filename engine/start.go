@@ -299,6 +299,10 @@ func (e *Engine) StartTx(ctx context.Context, tx *sql.Tx, req workflow.StartRequ
 //
 // After ErrExists or ErrKeyConflict nothing was written, and tx can go on.
 //
+// It may be used in an action or a Run function too, with a tx that begins and commits
+// inside that call. When the answer of the commit is lost, the call runs again and the start
+// returns ErrExists with the run of the first time, and your own rows are there as well.
+//
 // Every other method works outside tx. Do not keep it after tx ends.
 func (e *Engine) Tx(tx *sql.Tx) workflow.Host { return txHost{Engine: e, tx: tx} }
 

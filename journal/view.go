@@ -39,7 +39,8 @@ type View struct {
 	// its last pass.
 	Err *SavedError `json:"err,omitempty"`
 	// Anchor is, for a failed run, the key of the call a reset starts from by default,
-	// "" for none. The failed child of a Spawn is not in it: start from the Spawn.
+	// "" for none. The failed child of a Spawn is not in it: start from the Spawn. "" and no
+	// failed child: the flow's own code failed, so correct it and resume the run.
 	// ResetRequest.From says where to begin when a run has both.
 	Anchor string `json:"anchor,omitempty"`
 	// DueAt is, of a queued run, when its next pass may begin; of a waiting one,

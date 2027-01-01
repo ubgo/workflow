@@ -83,7 +83,10 @@ type Outcome struct {
 	Codes  *ErrorCodes // the host's, to rebuild the error with; nil: the built-in ones alone
 }
 
-// StartOption is an option of Start.
+// StartOption is an option of Start. What it says is kept with the run, and no later call
+// changes it: Engine.Move, ContinueAsNew and a reset keep the key, the queue, the priority
+// and the labels, whatever a newer version of the flow says. [DefineOption] says which
+// settings follow the code.
 type StartOption interface{ startOpt(*StartRequest) error }
 
 type startFunc func(*StartRequest) error
@@ -104,7 +107,8 @@ func setStart(set func(*StartRequest)) StartOption {
 //	case errors.Is(err, workflow.ErrExists): // this very request came before
 //	}
 //
-// A failed run keeps its key. 1 to 255 bytes of letters, digits, "/" and
+// A failed run keeps its key, and so does every generation of a run that goes on with
+// ContinueAsNew. 1 to 255 bytes of letters, digits, "/" and
 // ". _ - : @ + =".
 //
 // Put only what the caller sent into the input. A price or a time that your handler
@@ -128,6 +132,9 @@ func KeepKey() StartOption { return setStart(func(r *StartRequest) { r.KeepKey =
 // At delays the start until t, which may be as late as the end of the year 9999 (UTC):
 // Start returns ErrMisuse for a later time, and for one before the year 0, on every
 // backend alike. A run that is to start "never" is one that should not be started.
+//
+// It delays the first pass alone: a run that is reset, or goes on with ContinueAsNew, is
+// due at once.
 func At(t time.Time) StartOption {
 	return startFunc(func(r *StartRequest) error {
 		r.At = t
@@ -144,7 +151,8 @@ func At(t time.Time) StartOption {
 // sees is plain JSON, also with a codec. The lowest is math.MinInt+1: Start returns
 // ErrMisuse for math.MinInt, on every backend alike.
 //
-// It is fixed when the run is started. To move work up that waits already, start a second
+// It is fixed when the run is started: ContinueAsNew, a move to another version and a
+// reset keep it. To move work up that waits already, start a second
 // run for it with a higher one, and let the first of the two that begins take the work, such
 // as by a row in a table of your own. The other finds the row and ends.
 func Priority(p int) StartOption {
@@ -158,6 +166,9 @@ func Priority(p int) StartOption {
 // 128 bytes and a value 1,000, both UTF-8 without a zero byte: Start returns ErrMisuse
 // for others, on every backend alike. A longer text goes in the input. Given twice to one
 // Start only the second counts, so a helper that adds labels puts them into the one map.
+//
+// They are fixed when the run is started. What changes while it works, such as its state,
+// goes in a row of your own or in [Progress].
 func Labels(m map[string]string) StartOption {
 	return startFunc(func(r *StartRequest) error {
 		r.Labels = make(map[string]string, len(m))
@@ -189,6 +200,14 @@ type QueueOption struct{ name string }
 // Queue names which workers may run it: the default on Define, one run on
 // Start and Call, the children on Spawn. The name has at most 128 bytes, UTF-8 without
 // a zero byte; any other is ErrMisuse.
+//
+// It is fixed when the run is started. ContinueAsNew and a reset keep it, and so does a
+// move to a version whose Define names another queue: some worker with the code of that
+// version must serve the old queue too, or the run waits for ever. A child that a reset of
+// its parent starts again stays in its queue as well. To move work that waits, let a
+// worker of the new group serve the old queue beside its own (engine.Queues). Or let the
+// flow take a signal, start its successor in the other queue with [Flow.Start] in a [Run],
+// and end.
 func Queue(name string) QueueOption { return QueueOption{name: name} }
 
 func (o QueueOption) defineOpt(s *flowSettings) { s.queue = o.name }

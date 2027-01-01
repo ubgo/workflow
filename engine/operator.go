@@ -87,8 +87,10 @@ func (e *Engine) Resume(ctx context.Context, ref workflow.RunRef) error {
 // that began first, so the reset makes the others again too. The Call of a
 // [workflow.RunError] is the first that the error names, which may be a later one:
 // a reset from there keeps the earlier failure. When it wraps none, Anchor is the
-// last call that failed, and "" when none did; then use FromStart, or FromBody for
-// a plain job.
+// last call that failed, and "" when none did. With no failed child either, the flow's
+// own code failed: correct it and use [Engine.Resume], which keeps all that was saved.
+// FromStart does everything again. A plain job begins at FromBody: none of its Records has
+// RunsOrWaits true.
 //
 // The failure of a Spawn's child is no failed call of its parent. Anchor is then "", or
 // an earlier call that failed, and neither is the place to begin. Reset the parent from
@@ -443,6 +445,11 @@ func (e *Engine) Nodes(ctx context.Context, within time.Duration) ([]backend.Nod
 // A run that lives on with ContinueAsNew may have a state that version 2 converted
 // (workflow.ContinueFrom). The body of 1 then reads the fields it knows as zero, with no
 // error: move such a run back only when 1 can read that state.
+//
+// The run stays in its queue, with its priority and its labels, also when that version
+// names another queue in Define (workflow.Queue): some worker that has the version must
+// serve the queue of the run. Its limits, its timeout and its retry policies are those of
+// that version from the next pass on.
 //
 // It returns ErrMisuse for a version that no body here and no running worker
 // serves, ErrRunEnded for a run that has ended, ErrNotFound when there is none,

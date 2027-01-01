@@ -47,7 +47,13 @@ type SignalInfo struct {
 	Type reflect.Type // of the signal's value
 }
 
-// DefineOption is an option of Define and Ref.
+// DefineOption is an option of Define and Ref. Nothing of it is saved with a run but the
+// version and, when the start names none, the [Queue]. All else ([Retry], [JobRetry],
+// [Timeout], [Accepts], [Flow.LimitBy]) is read from the body that runs the run, at each pass.
+// So a changed value counts for the runs that are under way too, from their next pass: once
+// a deploy has it under their version, and after Engine.Move or a generation that
+// [ContinueFrom] brought to a newer version, as that version has it. A time that a call
+// waits for already, such as its next try, is saved and does not move.
 type DefineOption interface{ defineOpt(*flowSettings) }
 
 type defineFunc func(*flowSettings)
@@ -462,6 +468,14 @@ func SkipWhenFull() LimitOption { return limitFunc(func(s *limitSettings) { s.sk
 // fails and says so. For work that has no key of its own, such as the order of a guest,
 // let key return an id of that work. RunInline has no limits, and refuses such a key too,
 // so that a test finds it.
+//
+// Key and max follow the code and the input. A run that goes on with ContinueAsNew or is
+// moved to another version has the keys that its new input and its new code give, and gives
+// back the others. With Engine.SetLimit the maximum is the one that was set there.
+//
+// For at most n a day, as of a depot that fetches four parcels: LimitBy(n), without
+// ReleaseWhileWaiting, and the run does its work and then sleeps until the day is over. A
+// run that sleeps keeps its slot. One that fails gives it back at once.
 //
 // A run that ended, failed or stopped as changed gives its slot back: the next
 // one goes on, also when the failed run is resumed later, which then waits its
