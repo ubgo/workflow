@@ -362,8 +362,8 @@ func takeover(ctx context.Context, w io.Writer, path string) error {
 	clk := clock.NewFake(monday)
 	return process(ctx, path, clk, func(ctx context.Context, eng *engine.Engine) error {
 		for _, wait := range []time.Duration{29 * time.Second, 2 * time.Second} {
-			clk.Advance(wait)
-			fmt.Fprintf(w, "-- %s, another worker looks\n", clk.Now().Format(time.TimeOnly))
+			fmt.Fprintf(w, "-- %s, another worker looks\n", clk.Now().Add(wait).Format(time.TimeOnly))
+			clk.Advance(wait) // last: the worker writes to w from here on
 			if err := eng.Idle(ctx); err != nil {
 				return err
 			}
@@ -433,8 +433,9 @@ func schedules(ctx context.Context, w io.Writer) error {
 			if err := eng.Idle(ctx); err != nil {
 				return err
 			}
-			clk.Advance(time.Duration(days) * 24 * time.Hour)
-			fmt.Fprintf(w, "-- %s, %d day(s) after the last look\n", clk.Now().Weekday(), days)
+			next := time.Duration(days) * 24 * time.Hour
+			fmt.Fprintf(w, "-- %s, %d day(s) after the last look\n", clk.Now().Add(next).Weekday(), days)
+			clk.Advance(next) // last: the worker writes to w from here on
 		}
 		return eng.Idle(ctx)
 	})
