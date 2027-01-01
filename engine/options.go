@@ -245,6 +245,10 @@ func KeptKeys(d time.Duration) Option { return optionFunc(func(o *options) { o.k
 // with no warning when more are left (Engine.Prune with a larger n takes more). Else a
 // child stays as long as its parent.
 //
+// Each generation that is kept costs every write of its run: over SQL the write reads the
+// history of all of them. In one measured app with about a generation a month, a step took
+// twice as long with three years of history as with one month.
+//
 // There is no time for one flow alone. What you need of some runs for longer, keep in a table
 // of your own or with package recorder, or give those flows a store of their own
 // (sqlstore.WithTablePrefix).
