@@ -117,16 +117,18 @@ func TestAnErrorNamesTheRunThatANewKeyReplaced(t *testing.T) {
 	}
 }
 
-// A parcel pays two suppliers, each an item of a Spawn. The second fails, the parcel ends
-// done, and the order gives the parcel back. The payment that may still stand has the name
+// A parcel pays two suppliers, each an item of a Spawn. The second gives its payment back and
+// gets no answer, all end done, and the order gives the parcel back. The payment that may still stand has the name
 // of its item, in the error, in Standings and in the plan of undo, and undo.Skip takes each.
 func TestSkipTakesTheNamesThatAPersonReads(t *testing.T) {
 	ctx, store := context.Background(), newStore()
 	pay, refund := act{name: "pay", keyed: true, book: &book{}}, act{name: "refund", keyed: true}
+	back := act{name: "back", keyed: true, fail: func(string) error { return errors.New("no reply") }}
 	supplier := workflow.Define("supplier", func(ctx workflow.Ctx, in string) (string, error) {
 		out, err := workflow.Do(ctx, "pay", sendsKey{pay}, in)
 		if err == nil && in == "roof" {
-			return "", errors.New("too late")
+			sent, _ := workflow.LastCall(ctx)
+			_, _ = workflow.Do(workflow.Compensating(ctx, sent), "back", sendsKey{back}, in)
 		}
 		return out, err
 	})
@@ -201,8 +203,8 @@ func TestSkipAnswersTheNameOfAnOlderAttemptWithItsOwn(t *testing.T) {
 		t.Fatalf("setting: the error names %q, want an older attempt as the second", names)
 	}
 	_, err := undo.Run(ctx, store, "o", actions(t, pay), undo.Skip(names[1]))
-	if !errors.Is(err, workflow.ErrMisuse) || len(pay.book.list()) != 2 {
-		t.Fatalf("Run with the name %q: %v, and the book has %v", names[1], err, pay.book.list())
+	if !errors.Is(err, workflow.ErrMisuse) || len(pay.book.list()) != 0 {
+		t.Fatalf("Run with the name %q: %v, and it gave back %v", names[1], err, pay.book.list())
 	}
 	_, known, _ := strings.Cut(err.Error(), "The names that settle something: ")
 	if takes := strings.Split(known, ", "); len(takes) != 2 || takes[0] != names[0] || takes[1] != "a1/pay#0" {
