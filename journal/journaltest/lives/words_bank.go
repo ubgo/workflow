@@ -42,6 +42,12 @@ type doubt struct {
 	at  int    // when it came, as a line of the log
 }
 
+// What the bank told of last.
+const (
+	saidCharge = "a charge"
+	saidRefund = "a refund"
+)
+
 // aRefusedRefund says nothing of a charge that the bank answered again after it.
 const aRefusedRefund = "a refused refund"
 
@@ -78,6 +84,7 @@ type wordBank struct {
 	answered *charge              // the last one that the bank told of
 	refunded string               // the path of the last refund that it told of
 	paid     []*charge            // and what that one gave back
+	unsealed string               // what it told of last, until the next payload is sealed
 	pruned   bool                 // the store was asked to forget what it may
 	open     map[string]bool      // the keys whose last request got no answer, and no other one a yes
 	saidYes  map[string]bool      // the keys that got a yes
@@ -238,7 +245,7 @@ func (b *wordBank) answerTo(c charge) (string, error) {
 		return "", b.lose(c.path, c.askedAs())
 	}
 	b.charges[n].told, b.charges[n].mute = true, false
-	b.answered = b.charges[n]
+	b.answered, b.unsealed = b.charges[n], saidCharge
 	b.answers(charge{path: c.path, key: c.askedAs()})
 	b.say("  %s %s at %s: charge %d made", c.what, c.path, c.desk, n)
 	return fmt.Sprint(len(b.older) + n), nil
@@ -297,7 +304,7 @@ func (b *wordBank) giveBack(key, path string, of func() []*charge) (string, erro
 		b.say("  refund of %s: made, and no answer", path)
 		return "", b.lose(path, "")
 	}
-	b.refunded, b.paid = path, b.owed[path]
+	b.refunded, b.paid, b.unsealed = path, b.owed[path], saidRefund
 	delete(b.owed, path)
 	return "back", nil
 }

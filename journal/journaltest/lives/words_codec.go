@@ -83,6 +83,7 @@ type codecs struct {
 	undoing   int             // the payload that an undo seals next and cannot, counted down; 0 for none
 	inUndo    error           // what that one fails with
 	isHit     bool            // an undo met it
+	stray     *stray          // of a mixed order, nil in other groups
 	plays     bool            // an attempt runs; a question about the order meets no trouble of it
 }
 
@@ -148,7 +149,11 @@ func (c *codecs) load() {
 
 // begins is told of each pass of the order.
 func (c *codecs) begins(at place) {
-	if c == nil || c.isQuiet || at.path != "" || at.attempt == c.attempt {
+	if c == nil || at.path != "" {
+		return
+	}
+	c.stray.begins(at.attempt)
+	if c.isQuiet || at.attempt == c.attempt {
 		return
 	}
 	c.attempt = at.attempt
@@ -249,6 +254,9 @@ func (c *codecs) fails(info journal.CodecInfo, seals bool) error {
 		c.m.say("  the codec fails in an undo, at the %s of %q: %v", info.Payload, info.Key, c.inUndo)
 		return c.inUndo
 	}
+	if c.plays && c.stray != nil {
+		return c.stray.fails(c.m, info, seals)
+	}
 	t := c.of[c.attempt]
 	if at := c.placeOf(info, seals); !c.plays || at == "" || at != t.at || c.left == 0 {
 		return nil
@@ -313,7 +321,7 @@ func (c *codecs) playing() (over func()) {
 	if c == nil {
 		return func() {}
 	}
-	c.plays = true
+	c.plays, c.m.unsealed = true, ""
 	return func() { c.plays = false }
 }
 
@@ -373,7 +381,7 @@ func (c *codecs) failsInUndo() {
 		return
 	}
 	c.isHit, c.undoing = false, 0
-	if !c.isQuiet && c.m.r.Intn(2) == 0 {
+	if (!c.isQuiet || c.stray != nil) && c.m.r.Intn(2) == 0 {
 		c.undoing, c.inUndo = 1+c.m.r.Intn(6), pick[error](c.m.r, away{}, errRefused, workflow.Permanent(errRefused))
 	}
 }

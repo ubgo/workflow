@@ -15,7 +15,8 @@ const (
 	mixedRelease = "a mixed order: a release serves it with the next version"
 )
 
-var mixedStories = []string{mixedKeep, mixedKeys, mixedMove, mixedRelease, "a call with another input", "a child that paid was cancelled"}
+var mixedStories = []string{mixedKeep, mixedKeys, mixedMove, mixedRelease, "a call with another input", "a child that paid was cancelled",
+	strayInput, strayResult, strayRead, strayMoney}
 
 // everyCall are the kinds of calls that need no order of their own.
 var everyCall = []string{
@@ -37,6 +38,9 @@ func (m *wordLife) mix(seed int64) {
 	m.prices = &prices{of: map[int]string{}, sent: map[string]string{}, open: map[string]map[string]bool{}}
 	if x.r.Intn(2) == 0 {
 		m.codecs = &codecs{m: m, ring: 1, keys: pick(x.r, keysChange, keysMissing), isQuiet: true}
+		if x.r.Intn(2) == 0 {
+			m.codecs.stray = &stray{r: x.r}
+		}
 		m.codecs.load()
 	}
 	if x.r.Intn(2) == 0 {
