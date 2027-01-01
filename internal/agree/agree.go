@@ -394,6 +394,7 @@ func (t *thing) has(is func(try) bool) bool { return slices.ContainsFunc(t.tries
 // said is what the readers say of the things, each by itself.
 type said struct {
 	standings map[*thing]string
+	began     map[*thing]bool // Standings says that an undo of it began
 	all       []journal.Standing
 	undo      map[*thing]string
 	plans     map[string]bool   // the names of the tries that undo would give back now
@@ -413,7 +414,7 @@ func (q Readers) Contradict(ctx context.Context) (Report, error) {
 	if err != nil || h.gone || h.live {
 		return Report{}, err
 	}
-	s := said{standings: map[*thing]string{}, undo: map[*thing]string{}, plans: map[string]bool{}, reasons: map[string]string{}}
+	s := said{standings: map[*thing]string{}, began: map[*thing]bool{}, undo: map[*thing]string{}, plans: map[string]bool{}, reasons: map[string]string{}}
 	read := func(id journal.RunID) (journal.View, error) { return q.Store.View(ctx, id) }
 	if err := q.askStandings(h, &s, read); err != nil {
 		return Report{}, err
@@ -432,7 +433,7 @@ func (q Readers) Contradict(ctx context.Context) (Report, error) {
 	q.askReset(h, &s, read)
 	listed := &s
 	if s.isUndone { // the refusal for an undo has no list: hold the one that it came before
-		listed = &said{standings: map[*thing]string{}, undo: s.undo}
+		listed = &said{standings: map[*thing]string{}, began: map[*thing]bool{}, undo: s.undo}
 		if err := q.askStandings(h, listed, unmarked(read)); err != nil {
 			return Report{}, err
 		}
@@ -452,7 +453,7 @@ func (q Readers) Contradict(ctx context.Context) (Report, error) {
 		if listed.reset == nil && listed.isPlanned && listed.standings[t] == givenBack && h.isCurrent(q.Run, t) {
 			sayListed(t, "the run gave something back, and the plan of a reset has no list", "")
 		}
-		if state, ok := listed.reset[t]; listed.reset != nil && (ok || listed.standings[t] != nothing) && cmp.Or(state, nothing) != listed.standings[t] {
+		if state, ok := listed.reset[t]; listed.reset != nil && (ok || listed.standings[t] != nothing) && cmp.Or(state, nothing) != listed.listWord(t) {
 			sayListed(t, "the list of a reset and Standings contradict one another", "")
 		}
 	}
@@ -468,11 +469,22 @@ func (q Readers) Contradict(ctx context.Context) (Report, error) {
 	return Report{found, asked}, nil
 }
 
+// listWord is what the list of a reset has to say of a thing, by Standings.
+func (s *said) listWord(t *thing) string {
+	if word := s.standings[t]; !s.began[t] || word != stands && word != mayStand {
+		return word
+	}
+	return undoBegan
+}
+
 // askStandings asks for all that stands, and folds it for each thing.
 func (q Readers) askStandings(h *history, s *said, read journal.ReadRun) error {
 	err := journal.Standings(read, q.Run, func(x journal.Standing) error { s.all = append(s.all, x); return nil })
 	for _, t := range h.things {
 		s.standings[t] = foldStandings(t, s.all)
+		s.began[t] = slices.ContainsFunc(s.all, func(x journal.Standing) bool {
+			return x.UndoBegan && t.has(func(y try) bool { return y.id == TryID{x.Run, x.Generation, x.Attempt, x.Record.Key} })
+		})
 	}
 	return err
 }
@@ -489,13 +501,14 @@ func unmarked(read journal.ReadRun) journal.ReadRun {
 	}
 }
 
-// foldStandings is what Standings says of a thing over all its tries: a doubt wins.
+// foldStandings is what Standings says of a thing over all its tries: a doubt wins. That an
+// undo of it began is beside this (said.began): the run does not know what came of it.
 func foldStandings(t *thing, all []journal.Standing) string {
 	var words []journal.Undone
-	done, began := false, false
+	done := false
 	for _, x := range all {
 		if !x.Live && !x.Gone && t.has(func(y try) bool { return y.id == TryID{x.Run, x.Generation, x.Attempt, x.Record.Key} }) {
-			words, done, began = append(words, x.Word), done || x.Done, began || x.UndoBegan
+			words, done = append(words, x.Word), done || x.Done
 		}
 	}
 	switch {
@@ -505,8 +518,6 @@ func foldStandings(t *thing, all []journal.Standing) string {
 		return mayBeBack
 	case slices.Contains(words, journal.UndoneDone):
 		return givenBack
-	case began:
-		return undoBegan
 	case done:
 		return stands
 	}
@@ -783,7 +794,7 @@ func (h *history) holdNotes(s *said, say func(t *thing, kind, how string)) {
 			}
 			isWrong := func(t *thing) bool {
 				word := s.standings[t]
-				return word == givenBack || word == nothing || m[2] == "stands" && word != stands
+				return word == givenBack || word == nothing || m[2] == "stands" && (word != stands || s.began[t])
 			}
 			if len(of) > 0 && !slices.ContainsFunc(of, func(t *thing) bool { return !isWrong(t) }) {
 				say(of[0], "a note of a reset and Standings contradict one another", note)
