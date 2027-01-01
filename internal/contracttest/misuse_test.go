@@ -134,6 +134,12 @@ func TestMisuseFailsTheRunEveryTime(t *testing.T) {
 			_, err := workflow.Run(workflow.Compensating(ctx, workflow.CallRef{}), "a", one)
 			return err
 		}},
+		{"Compensating a Spawn", "names c#0, a Spawn", func(ctx workflow.Ctx) error {
+			_, _ = workflow.Spawn(ctx, "c", child, []int{1})
+			kids, _ := workflow.LastCall(ctx)
+			_, err := workflow.Run(workflow.Compensating(ctx, kids), "back", one)
+			return err
+		}},
 		{"Compensating a compensation", "which itself undoes a#0", func(ctx workflow.Ctx) error {
 			_, _ = workflow.Run(ctx, "a", one)
 			a, _ := workflow.LastCall(ctx)
