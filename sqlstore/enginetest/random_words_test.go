@@ -127,3 +127,19 @@ func TestACallThatTellsSeveralRunsTellsEachOnce(t *testing.T) {
 		all.Report(t, lives.TellStories())
 	})
 }
+
+// What an undo did to one child is said of no other that had its place, on each engine too
+// (lives.Replaced).
+func TestAnUndoOfAReplacedChildSpeaksOfNoOther(t *testing.T) {
+	const each = 300
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
+		t.Parallel()
+		clk := &lives.Clock{}
+		st := wordStore(e.Open(t, e.Loc(t), sqlstore.WithClock(clk)), clk)
+		var all lives.Tally
+		for seed := range int64(each) {
+			all.Add(lives.Replaced(t, st, workflow.RunID("r"+strconv.FormatInt(seed, 10)), seed))
+		}
+		all.Report(t, lives.ReplacedStories())
+	})
+}

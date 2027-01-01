@@ -167,3 +167,13 @@ func TestACallThatTellsSeveralRunsTellsEachOnce(t *testing.T) {
 		return lives.Tells(t, st, history.Of(engine.New(db, engine.Clock(clk))), run, seed)
 	})
 }
+
+// A payment is made again by another child, and one of the two is undone alone: the order goes on over
+// the charge that stands, and never over the one that is back (lives.Replaced).
+func TestAnUndoOfAReplacedChildSpeaksOfNoOther(t *testing.T) {
+	t.Parallel()
+	liveMany(t, 3000, 1000, lives.ReplacedStories(), func(t testing.TB, _ journal.InlineStore, run workflow.RunID, seed int64) lives.Life {
+		clk := &lives.Clock{}
+		return lives.Replaced(t, lives.WordStore{InlineStore: memory.New(memory.WithClock(clk)).Inline(), Clock: clk}, run, seed)
+	})
+}
