@@ -148,7 +148,7 @@ func (p *planner) openAll(ctx context.Context, effects []effect) error {
 		if journal.Temporary(err) {
 			away = err
 		}
-		p.refuse(e.Path, e.Action, why+": "+out)
+		p.refuse(e.Path, e.Action, compensation{}, why, out) // one with a compensation is not planned
 	}
 	return nil
 }
@@ -189,13 +189,22 @@ type planner struct {
 	givenBack     []GivenBack           // what the flow gave back itself
 }
 
-// refuse notes why the effect at path is not covered, unless Skip names it. The
-// first reason stays. action made it, "" for what no action did.
-func (p *planner) refuse(path, action, why string) {
+// refuse notes why the effect at path is not covered, and the way out, unless Skip names it. The
+// first reason stays. action made it, "" for what no action did. covered is the compensation of it,
+// the zero one when there is none: who looks at the provider has to look for that one too, or gives
+// the money back twice.
+func (p *planner) refuse(path, action string, covered compensation, why, out string) {
 	p.names[path] = true
 	if !p.skip[path] {
 		if _, ok := p.problems[path]; !ok {
-			p.problems[path] = NotCovered{Key: path, Action: action, Why: why}
+			sep := ", and "
+			if why == action { // the compensation is the reason
+				sep = ": "
+			}
+			if covered.by != "" {
+				why += sep + covered.by + " may have given it back, or not"
+			}
+			p.problems[path] = NotCovered{Key: path, Action: action, Why: why + ": " + out}
 		}
 	}
 }
@@ -237,12 +246,12 @@ func (p *planner) walk(v journal.View, prefix string) ([]effect, error) {
 	p.refuseMissingGenerations(v, prefix)
 	w := &runPlanner{planner: p, view: v, prefix: prefix, calls: p.records(v)}
 	w.noteNames()
-	for _, name := range p.bodiesOutsideCalls(v) {
-		p.refuse(prefix+name, "", "the body of run "+string(v.Run)+" did its work, or may have, outside any saved call: "+p.byHand())
+	for _, b := range p.bodiesOutsideCalls(v) {
+		p.refuse(prefix+b.name, "", b.covered, "the body of run "+string(v.Run)+" did its work, or may have, outside any saved call", p.byHand())
 	}
-	for _, name := range p.passedRuns(v) {
-		if !p.skip[prefix+name] {
-			p.passed = append(p.passed, prefix+name)
+	for _, r := range p.passedRuns(v) {
+		if !p.skip[prefix+r.name] {
+			p.passed = append(p.passed, prefix+r.name)
 		}
 	}
 	p.noteGivenBackByName(v, prefix)
@@ -291,12 +300,14 @@ func (p *planner) refuseMissingGenerations(v journal.View, prefix string) {
 		case left.Children == 0 && c.state == journal.UndoneDone:
 			p.noteGivenBack(path, "", c)
 		default:
-			p.refuse(path, "", "generation "+strconv.Itoa(s.Generation)+" of run "+string(v.Run)+" was pruned, so its effects cannot be told: "+hadUndo(v, s)+p.byHandOf(v, s))
+			why := "generation " + strconv.Itoa(s.Generation) + " of run " + string(v.Run) + " was pruned, so its effects cannot be told"
+			p.refuse(path, "", c, why, hadUndo(v, s)+p.byHandOf(v, s))
 		}
 	}
 	for g := 1; g <= names.generations; g++ {
 		if g != v.Generation && !kept[g] {
-			p.refuse(prefix+"g"+strconv.Itoa(g), "", "generation "+strconv.Itoa(g)+" of run "+string(v.Run)+" is not kept, so its effects cannot be told: "+p.byHand())
+			why := "generation " + strconv.Itoa(g) + " of run " + string(v.Run) + " is not kept, so its effects cannot be told"
+			p.refuse(prefix+"g"+strconv.Itoa(g), "", compensation{}, why, p.byHand())
 		}
 	}
 }

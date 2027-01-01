@@ -133,7 +133,9 @@ type Stretch struct {
 	// Called: the body saved a call that runs or waits. One that saved none did
 	// its work, if any, in no record (Trace).
 	Called bool `json:"called,omitempty"`
-	// Declines are the counts, above 0, its requests ran under.
+	// Declines are the counts, above 0, that its requests and those of the older attempts of
+	// its generation had in it. Older code kept those of its own requests alone, so a count
+	// that is missing for another request may be one that nobody knows.
 	Declines map[string]int `json:"declines,omitempty"`
 	// Pruned is all that is left of a generation whose Records and Children
 	// were pruned: a reader that must see its effects refuses, and never takes

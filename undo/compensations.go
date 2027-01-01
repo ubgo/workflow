@@ -14,7 +14,8 @@ import (
 // knows.
 
 // effectPlace is where one effect was made: a call of an attempt or, with no key,
-// the body of the attempt or a generation that was pruned.
+// the body of the attempt or a generation that was pruned. Of a run that the store no longer
+// has it is the id alone.
 type effectPlace struct {
 	run                 journal.RunID
 	generation, attempt int
@@ -43,7 +44,7 @@ func (c compensations) of(run journal.RunID, generation, attempt int, key string
 func readCompensations(read journal.ReadRun, run journal.RunID) (compensations, error) {
 	c := compensations{}
 	err := journal.Standings(read, run, func(s journal.Standing) error {
-		if !s.Live && !s.Gone {
+		if !s.Live {
 			c[effectPlace{s.Run, s.Generation, s.Attempt, s.Record.Key}] = compensation{s.Word, s.By, s.ByCall}
 		}
 		return nil
@@ -72,32 +73,39 @@ func (c compensations) checkAncestors(read journal.ReadRun, target, top journal.
 }
 
 // namesOfStanding names, as the run page does, what v did or may have done in any
-// kept attempt and generation, that is wanted and was not given back. key is the
-// call or the body it was done in.
+// kept attempt and generation, that is wanted and was not given back, each with the
+// compensation that may have given it back. key is the call or the body it was done in.
 //
 // It does not look at Stand.Reached, as the error of a run does. That a later attempt
 // ran the same body again says that the work was done then, and not that it was done
 // once: what a body does outside a saved call has no key that would make two of them
 // one. No undo can take it back either. So a person is asked about each attempt.
-func (p *planner) namesOfStanding(v journal.View, wanted func(journal.Stand) bool, key func(journal.Stand) string) (names []string) {
+func (p *planner) namesOfStanding(v journal.View, wanted func(journal.Stand) bool, key func(journal.Stand) string) (out []namedStand) {
 	callNames := namerFor(v)
 	for _, s := range v.Stands() {
-		if wanted(s) && p.compensations.of(v.Run, s.Generation, s.Attempt, s.Record.Key).state != journal.UndoneDone {
-			names = append(names, callNames.name(s.Generation, max(s.Attempt, 1), key(s)))
+		if c := p.compensations.of(v.Run, s.Generation, s.Attempt, s.Record.Key); wanted(s) && c.state != journal.UndoneDone {
+			out = append(out, namedStand{callNames.name(s.Generation, max(s.Attempt, 1), key(s)), c})
 		}
 	}
-	return names
+	return out
+}
+
+// namedStand is the name of what a run did or may have done, and the compensation that may
+// have given it back, zero for none.
+type namedStand struct {
+	name    string
+	covered compensation
 }
 
 // bodiesOutsideCalls names every body that worked in no saved call: a plain job,
 // or a flow that worked in its body.
-func (p *planner) bodiesOutsideCalls(v journal.View) []string {
+func (p *planner) bodiesOutsideCalls(v journal.View) []namedStand {
 	return p.namesOfStanding(v, journal.Stand.Body, func(journal.Stand) string { return journal.FromBody })
 }
 
 // passedRuns names the Runs: a Run has no undo by its definition, so undo
 // passes over it and says so. One that is a compensation is not named.
-func (p *planner) passedRuns(v journal.View) []string {
+func (p *planner) passedRuns(v journal.View) []namedStand {
 	return p.namesOfStanding(v, func(s journal.Stand) bool {
 		return s.Record.Kind == journal.KindRun && s.Record.Compensates == ""
 	}, func(s journal.Stand) string { return s.Record.Key })

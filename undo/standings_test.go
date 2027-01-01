@@ -408,6 +408,9 @@ func TestUndoFollowsWhatAWordSpeaksFor(t *testing.T) {
 				if !errors.As(err, &nc) || !slices.Equal(nc.Keys, c.keys) {
 					t.Fatalf("got %v, want a refusal that names %v", err, c.keys)
 				}
+				if c.refund == "done" && !strings.Contains(err.Error(), "may have given it back") {
+					t.Errorf("who looks at the provider does not hear of the refund: %v", err)
+				}
 			default:
 				var got []string
 				for _, e := range plan.Effects {
@@ -425,6 +428,9 @@ func TestUndoFollowsWhatAWordSpeaksFor(t *testing.T) {
 			delete(gone, "card")
 			if _, err := undo.Plan(context.Background(), views{runs: gone}, "order", nil); c.misuse == "" && (!errors.Is(err, undo.ErrNotCovered) || !strings.Contains(err.Error(), "child run card is no longer kept")) {
 				t.Fatalf("a gone grandchild: %v", err)
+			} else if c.refund == "done" && c.misuse == "" && c.called.IsZero() &&
+				!strings.Contains(err.Error(), "no longer kept, and refund-pay#0 may have given it back") {
+				t.Errorf("a gone grandchild, and the refund is not named: %v", err)
 			}
 		})
 	}

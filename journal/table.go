@@ -60,8 +60,9 @@ type PastState struct {
 	BodyTwice bool      `json:"bodyTwice,omitempty"`
 	Called    bool      `json:"called,omitempty"` // it saved a call that runs or waits
 	Ended     time.Time `json:"ended,omitzero"`   // when the stretch became history
-	// Declines are the counts, above 0, its requests ran under: with them a
-	// request is the key its provider saw.
+	// Declines are the counts, above 0, that its requests and those of the older attempts
+	// of its generation had in it: with them a request is the key its provider saw, or would
+	// have seen. Older code kept those of its own requests alone.
 	Declines map[string]int `json:"declines,omitempty"`
 	// Delivered are the ids of the deliveries that went with the stretch: a second
 	// one with such an id is dropped until the generation is pruned.
@@ -203,9 +204,15 @@ func (st *RunState) noteLine(now time.Time, line EventLine) {
 	})
 }
 
-// declinesOf are the decline counts, above 0, of the requests among recs.
+// declinesOf are the decline counts, above 0, of the requests among recs and among those of the
+// older attempts of this generation: whether one of these has a new key by now.
 func (st *RunState) declinesOf(recs []*Stored) map[string]int {
 	var out map[string]int
+	for _, p := range st.Past {
+		if p.Instance == st.Instance {
+			recs = append(slices.Clip(recs), p.Records...)
+		}
+	}
 	for _, r := range recs {
 		if n := st.Declines[r.Record.Request]; r.Record.Request != "" && n > 0 {
 			if out == nil {

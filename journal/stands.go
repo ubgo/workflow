@@ -293,7 +293,8 @@ type Standing struct {
 	// above: UndoneDone (it was given back), UndoneUnknown (nobody knows), or ""
 	// when none covers it, also when undo.Run gave it back. Tries under one key with one
 	// action are one effect, so each of them has the same Word: UndoneUnknown when nobody
-	// knows it of one of them.
+	// knows it of one of them. Of a run that is Gone it is UndoneUnknown when a compensation of
+	// the call that started it is done, or may be.
 	Word   Undone
 	By     string    // the call that is that compensation, by its path; "" without a Word, and for a pruned generation of which nothing was left
 	ByCall CallPlace // where the call By is, zero when By is ""
@@ -346,7 +347,11 @@ type standingWalk struct {
 func (w standingWalk) run(id RunID, at string, above compensationClaim, stopping bool) error {
 	v, err := w.read(id)
 	if errors.Is(err, ErrNotFound) {
-		return w.yield(Standing{Run: id, Path: at, Gone: true})
+		gone := Standing{Run: id, Path: at, Gone: true}
+		if c := above.word(); c.state != "" { // nobody can say what of it the compensation had seen
+			gone.Word, gone.By, gone.ByCall = UndoneUnknown, c.by.path, c.by.at
+		}
+		return w.yield(gone)
 	}
 	if err != nil {
 		return err

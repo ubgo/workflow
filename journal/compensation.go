@@ -216,8 +216,8 @@ type workTries []tryOf
 // tries of later attempts that stand for the same work: what is said of one of those is
 // said of e too. This is the one test of how far a compensation reaches back over a
 // reset. A later try is one when both had the same key, so they are one effect; or when
-// no key matches them and the later one ended on a definite no, since the flow was then
-// told of the older one; or when the later one ended before it sent anything and would have
+// no key matches them, the older one got no new key since, and the later one ended on a definite
+// no, since the flow was then told of the older one; or when the later one ended before it sent anything and would have
 // asked for the very same (Meant), at whichever place, or was at the same place where nobody
 // can say what it would have asked for; or when the later one asked at that place
 // for something else and was refused, since the flow was told of the older one then too
@@ -271,7 +271,7 @@ func (v View) sameWork(e Record, s Stretch) (out workTries) {
 					one := x.effectKey(r) == s.effectKey(e) // else it may be another effect, at another provider
 					out = append(out, tryOf{call: r, in: x, sure: one, same: one && r.SpeaksForKey()})
 				}
-			case r.Status == StatusFailed && r.Definite && (e.Status == StatusDone || !r.SpeaksForKey()):
+			case r.Status == StatusFailed && r.Definite && !x.hasNewKeyFor(e, s):
 				out = append(out, tryOf{call: r, in: x, sure: !r.Unsure && r.Action == e.Action && v.triesBefore(r, x) == 1})
 			}
 		}
@@ -296,13 +296,20 @@ func (x Stretch) isUnsentFor(r, e Record, s Stretch) bool {
 // the key of e, by the same action. A flow that heard of e may have given it back, and link
 // that to r, so nobody can say which of the two its refund was for.
 func (x Stretch) isToldBy(r, e Record, s Stretch) bool {
-	if r.Key != e.Key || !r.isRefused() || e.hasMatchedKey() && x.SentKey(e) != s.SentKey(e) {
+	if r.Key != e.Key || !r.isRefused() || x.hasNewKeyFor(e, s) {
 		return false
 	}
 	return !slices.ContainsFunc(x.Records, func(o Record) bool {
 		return e.Request != "" && o.Request == e.Request && o.Seq < r.Seq && o.SpeaksForKey() &&
 			(o.Kind != KindDo || o.Action == e.Action && e.hasMatchedKey())
 	})
+}
+
+// hasNewKeyFor reports whether the request of call e of the older stretch s had a new key by the
+// time of x, after NextKey or a definite no: x is then told nothing of e. A count only goes up.
+// Older code kept none for a request that x did not make itself, and then nobody can say it.
+func (x Stretch) hasNewKeyFor(e Record, s Stretch) bool {
+	return e.hasMatchedKey() && x.Declines[e.Request] > s.Declines[e.Request]
 }
 
 // isRefused reports whether the call ended on a no whose error names what older attempts
