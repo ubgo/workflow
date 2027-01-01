@@ -239,7 +239,7 @@ func childMisbehaves(t *testing.T, method string, how misbehaviour) {
 	var effects atomic.Int32
 	name := "gc-" + method + "-" + how.String()
 	child := plain(name+"-child", &effects)
-	goOn := workflow.NewSignal[string]("go on")
+	goOn := workflow.NewSignal[string]("go-on")
 	slow := workflow.Define(name+"-slow", func(ctx workflow.Ctx, v in) (out, error) {
 		return out{}, workflow.Sleep(ctx, "long", time.Hour)
 	})
