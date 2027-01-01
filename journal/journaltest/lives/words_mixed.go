@@ -16,6 +16,12 @@ const (
 
 var mixedStories = []string{mixedKeep, mixedKeys, mixedMove, mixedRelease, "a call with another input", "a child that paid was cancelled"}
 
+// everyCall are the kinds of calls that need no order of their own.
+var everyCall = []string{
+	stepKeyed, stepPriced, stepUnkeyed, stepRun, stepChild, stepCancelled, stepPasses, stepLate, stepOvertime, stepChanged, stepReplaced, stepRenamed,
+	stepDrawn, stepReleased, stepParked, stepSpawn,
+}
+
 // mixed are the events that come to any order, and not only to one that is made for them. They are
 // drawn apart from all else.
 type mixed struct {
