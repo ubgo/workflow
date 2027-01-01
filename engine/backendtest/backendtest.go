@@ -9,6 +9,7 @@ import (
 
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/journal"
 )
 
 // Harness tells the suite how to make the backend under test. Only New is
@@ -20,6 +21,11 @@ type Harness struct {
 	// that does not read c fails every case at once, and the message says so.
 	// Close what the backend holds with t.Cleanup.
 	New func(t *testing.T, c clock.Clock) backend.Backend
+	// Inline returns the store that workflow.RunInline takes over the runs of a backend
+	// that New made, such as the Inline method of package memory. Without it the cases
+	// named inline/ are skipped: set it when your backend has such a store, or a worker may
+	// take a run that RunInline is at.
+	Inline func(be backend.Backend) journal.InlineStore
 	// Parallel runs the cases side by side, as many at a time as go test's
 	// -parallel allows. Set it only when each backend New returns shares no rows
 	// with another.
@@ -104,6 +110,7 @@ var cases = slices.Concat(
 	aliasCases,
 	workerCases,
 	countCases,
+	inlineCases,
 )
 
 // newBackend makes a backend on a fake clock and returns both.

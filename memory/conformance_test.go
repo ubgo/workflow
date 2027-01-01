@@ -15,8 +15,11 @@ import (
 func TestBackendConformance(t *testing.T) {
 	backendtest.Suite(t, backendtest.Harness{New: func(t *testing.T, c clock.Clock) backend.Backend {
 		return memory.New(memory.WithClock(c))
-	}})
+	}, Inline: inlineOf})
 }
+
+// inlineOf is the store for RunInline over a memory backend.
+func inlineOf(be backend.Backend) journal.InlineStore { return be.(*memory.Backend).Inline() }
 
 // A drained worker's step outlasts its lease on the wall clock.
 func TestADrainedStepKeepsItsLease(t *testing.T) {
@@ -27,7 +30,7 @@ func TestADrainedStepKeepsItsLease(t *testing.T) {
 func TestBackendConformanceWithGroupEnds(t *testing.T) {
 	backendtest.Suite(t, backendtest.Harness{New: func(t *testing.T, c clock.Clock) backend.Backend {
 		return memory.New(memory.WithClock(c), memory.WithGroupEnds())
-	}})
+	}, Inline: inlineOf})
 }
 
 // A caller that changes the list of features changes its own.

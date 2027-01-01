@@ -8,6 +8,7 @@ import (
 	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/engine/backendtest"
+	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
@@ -20,11 +21,17 @@ func TestBackendConformance(t *testing.T) {
 		// The cases run side by side, each on tables of its own; at most 10 at
 		// once, so they stay under Postgres' default of 100 connections.
 		slots := caseSlots{room: make(chan struct{}, 10), stores: map[string]int{}}
+		var inline sync.Map // the store of each backend
 		backendtest.Suite(t, backendtest.Harness{Parallel: true, New: func(t *testing.T, c clock.Clock) backend.Backend {
 			slots.take(t)
 			s := e.Open(t, e.Loc(t), sqlstore.WithClock(c))
 			s.DB().SetMaxOpenConns(4)
-			return s.Backend()
+			be := s.Backend()
+			inline.Store(be, s)
+			return be
+		}, Inline: func(be backend.Backend) journal.InlineStore {
+			s, _ := inline.Load(be)
+			return s.(*sqlstore.Store)
 		}})
 	})
 }

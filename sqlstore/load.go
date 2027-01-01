@@ -54,7 +54,7 @@ func (x *sqlTx) Run(id journal.RunID) (*journal.RunState, error) {
 		delete(x.ahead, id) // read, and maybe large
 	}
 	st.LetGo = m.letGo
-	m.pin, m.generation = st.Pin, st.Generation
+	m.pin, m.generation, m.token = st.Pin, st.Generation, st.Token
 	x.track(id, st, m)
 	return st, nil
 }

@@ -53,6 +53,9 @@ type on struct {
 	// forgives names those that turn an error into success.
 	nothing, forgives string
 
+	// begun comes after a Begin of the inline store that gave the run out.
+	begun func(ctx context.Context, req journal.BeginRequest, l journal.Lease)
+
 	claims backend.Capability // an ability the backend says it has
 
 	// instead of the call
@@ -88,6 +91,20 @@ type faulty struct {
 	*memory.Backend
 	on on
 	mu sync.Mutex // one claim, settle or admit of on at a time: they keep notes, and engines call them from many passes
+}
+
+// faultyInline is the store for RunInline of a faulty.
+type faultyInline struct {
+	journal.InlineStore
+	on on
+}
+
+func (s faultyInline) Begin(ctx context.Context, req journal.BeginRequest) (journal.Begun, error) {
+	b, err := s.InlineStore.Begin(ctx, req)
+	if err == nil && b.Lease != (journal.Lease{}) && s.on.begun != nil {
+		s.on.begun(ctx, req, b.Lease)
+	}
+	return b, err
 }
 
 // Has is the memory backend's, and yes to what the fault claims.

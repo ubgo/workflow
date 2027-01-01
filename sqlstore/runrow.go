@@ -60,6 +60,7 @@ type rowMeta struct {
 	wasBlocked string // blocked: a run that leaves a key's line lets the next one be woken (writeRow)
 	pin        int    // with generation, tells whether the named keys are stale
 	generation int
+	token      int64 // as read
 
 	created bool  // made by this transaction, not inserted yet
 	peeked  bool  // read without a lock (lockSet)

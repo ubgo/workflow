@@ -475,6 +475,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - sqlstore: on Postgres, a bulk cancel could deadlock with another write when the call of another run waited for one of the cancelled runs. It locks that run in the same order as all others.
 - sqlstore: on SQLite, `MoveMatching` read every run of a status, of whatever flow, and after an `ANALYZE` made before any run had a parent or a key, the store read all runs to find the children of one.
 - `sqlstore`: a claim whose look for the runs of dead workers took more than a quarter of the lease took no due run and returned no error, so `Engine.Idle` said that all work was done while a run was due. It returns an error, and `Idle` looks again.
+- `sqlstore`: a run that `RunInline` went on with after its worker had died kept the lease of that worker. A worker that came up later took the run beside the inline pass, and a call without a key was made twice. An inline pass has no lease that ends now, as on `memory`.
 
 ## [0.3.0, every module] - not released yet
 

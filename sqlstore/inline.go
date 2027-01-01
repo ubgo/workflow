@@ -87,9 +87,32 @@ func (s *Store) Settle(ctx context.Context, lease journal.Lease, set journal.Set
 	return committed(cs, err)
 }
 
-// Begin is journal.Store's Begin.
+// inlineKey carries the run of a Begin of the Store to the write that takes it.
+type inlineKey struct{}
+
+// Begin is journal.Store's Begin. The run has no lease of an earlier worker or operator any
+// more: a pass in this process has none that ends, and an operator has one of his own.
 func (s *Store) Begin(ctx context.Context, req journal.BeginRequest) (journal.Begun, error) {
-	return s.rules.Begin(ctx, req)
+	return s.rules.Begin(context.WithValue(ctx, inlineKey{}, req.Run), req)
+}
+
+// leaseInline gives the run the lease of a Begin of the Store, when this write gave it out.
+func (x *sqlTx) leaseInline(run journal.RunID) error {
+	st, m := x.runs[run], x.rows[run]
+	if st == nil || st.Token == m.token {
+		return nil
+	}
+	switch {
+	case st.Operator:
+		now, err := x.now()
+		if err != nil {
+			return err
+		}
+		m.leaseUntil = nanos(now.Add(journal.OperatorLease))
+	case st.Status == journal.RunRunning:
+		m.leaseUntil, m.holder = 0, ""
+	}
+	return nil
 }
 
 // Reset is journal.Store's Reset.
