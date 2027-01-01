@@ -1,10 +1,13 @@
 package enginetest_test
 
 import (
+	"bytes"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
@@ -126,7 +129,9 @@ func TestAWriteHoldsNoRowWhileAPauseKeepsItWaiting(t *testing.T) {
 // for an open transaction of the app. The claim gives the wait up after a moment, and does
 // not wait for the app.
 func TestAPauseKeepsNoClaimFromTheEndOfTheDead(t *testing.T) {
-	r := newDeadRig(t, enginetest.PostgresOnly(t))
+	var said bytes.Buffer // read only when no claim runs
+	clk := clock.NewFake(time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC))
+	r := &deadRig{newRig(t, limited(t, time.Minute), enginetest.PostgresOnly(t), clk, logged(&said))}
 	top := r.running(nil)
 	putChildCall(t, r.ctx, r.be, top, "c#0", journal.KindCall)
 	nr := childRun(top, "c#0", "mid", 0, 0)
@@ -161,12 +166,12 @@ func TestAPauseKeepsNoClaimFromTheEndOfTheDead(t *testing.T) {
 		if err != nil {
 			t.Error(err)
 		}
+		if !strings.Contains(said.String(), "lock timeout") {
+			t.Errorf("setting: no write of the claim met the pause; the store said %q", said.String())
+		}
 	case <-time.After(15 * time.Second): // it would wait for half of the minute
 		t.Error("the claim waits for the app's transaction")
 		defer func() { <-claimed }()
-	}
-	if s := r.status(nr.ID); s != journal.RunChanged {
-		t.Errorf("setting: the run between is %s, so no write met the pause", s)
 	}
 	if err := app.tx.Commit(); err != nil {
 		t.Fatal(err)

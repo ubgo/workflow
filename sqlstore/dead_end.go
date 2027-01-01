@@ -20,7 +20,7 @@ const (
 	// begin where this one did. The walk of a large family, and the writes that hold its
 	// runs down, one for each depth, are not stopped by it: only the ctx ends those.
 	deadBudget = time.Second
-	// deadWait is how long one of those writes waits for a row another write
+	// deadWait is how long one of those writes waits for a row or a pause lock another write
 	// holds, on Postgres.
 	deadWait = "250ms"
 	// heldDown is the dead_at of a run below a dead one, while the runs below it are
