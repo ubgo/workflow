@@ -3,6 +3,7 @@ package engine_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -60,8 +61,8 @@ func TestAChildWithAnEmptyLimitKeyIsRefused(t *testing.T) {
 	kid := tickFlow("guest-kid").LimitBy(5, byID)
 	fl := workflow.Define("guest-family", func(ctx workflow.Ctx, _ in) (out, error) {
 		_, err := workflow.Call(ctx, "one", kid, in{})
-		if !workflow.IsPermanent(err) {
-			return out{}, errors.New("the Call is no definite no")
+		if !errors.Is(err, workflow.ErrMisuse) {
+			return out{}, fmt.Errorf("the Call does not say misuse: %w", err)
 		}
 		if !strings.Contains(err.Error(), emptyKeyText) {
 			return out{}, err

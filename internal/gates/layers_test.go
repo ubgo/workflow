@@ -252,7 +252,7 @@ func TestEngineImports(t *testing.T) {
 		"engine/versions":       {"", "journal", "internal/hostkit", backend, lookup},
 		lookup:                  {"", backend},
 		"engine/internal/ticks": {"", "cron", backend},
-		"memory":                {"", "clock", "journal", backend},
+		"memory":                {"", "clock", "journal", "internal/hostkit", backend},
 	}
 	for _, p := range listPackages(t, true, root+"/engine/...", root+"/memory") {
 		from := strings.TrimPrefix(p.ImportPath, root+"/")

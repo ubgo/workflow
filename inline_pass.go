@@ -343,9 +343,6 @@ func (r *inlineRun) unfitFirst(d Definition, req journal.SpawnRequest) (order []
 	var fit []int
 	for i, it := range req.Items {
 		err := d.CheckInput(it.Input)
-		if _, kerr := d.LimitKeys(it.Input); err == nil && hostkit.IsLimitKeyError(kerr) {
-			err = kerr
-		}
 		if err != nil {
 			unfit[i] = saveError(r.codes, err)
 		}
@@ -367,6 +364,10 @@ func (r *inlineRun) driveItems(ctx context.Context, d Definition, req journal.Sp
 	}
 	for _, i := range order {
 		it, size := req.Items[i], len(req.Items)
+		var refused *journal.SavedError
+		if _, err := d.LimitKeys(it.Input); hostkit.IsLimitKeyError(err) { // the child's own flow says no, as on the engine
+			refused = saveError(r.codes, err)
+		}
 		if req.Call {
 			size = 0
 		}
@@ -382,6 +383,7 @@ func (r *inlineRun) driveItems(ctx context.Context, d Definition, req journal.Sp
 			KeepDone:    req.KeepDone,
 			DropSignals: req.DropSignals,
 			Unfit:       unfit[i],
+			Refused:     refused,
 			Parent: &journal.Parent{
 				Run:      req.Parent,
 				Address:  req.Address.String(),
