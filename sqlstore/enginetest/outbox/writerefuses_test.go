@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/sqlstore/enginetest"
@@ -35,7 +36,8 @@ func TestWriteRefusesWhatCannotStart(t *testing.T) {
 		long := strings.Repeat("k", 255)
 		for what, opt := range map[string]outbox.WriteOption{
 			"a long queue": outbox.Queue(long), "a queue with a zero byte": outbox.Queue("a\x00b"),
-			"a long label": outbox.Labels(map[string]string{"url": strings.Repeat("u", 1001)}),
+			"a long label":               outbox.Labels(map[string]string{"url": strings.Repeat("u", 1001)}),
+			"a time after the year 9999": outbox.At(time.Unix(1<<40, 0)),
 		} {
 			if _, err := outbox.Write(r.ctx, r.ob, tx, ship, in, opt); !errors.Is(err, workflow.ErrMisuse) {
 				t.Errorf("%s: %v, want ErrMisuse", what, err)

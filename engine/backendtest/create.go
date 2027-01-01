@@ -323,10 +323,10 @@ func createDelayed(t *testing.T, h Harness) {
 	f.claimOne("dl", id)
 }
 
-// farAway is later than the last time that 64 bits of nanoseconds hold, in 2262.
+// farAway is in the last second that a run may be given to start at, and later than the last time that 64 bits of nanoseconds hold, in 2262.
 var farAway = time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)
 
-// createFar: a time that somebody gives may be as late as they like. A run that is to
+// createFar: a time that somebody gives may be as late as the end of the year 9999. A run that is to
 // start then, and one whose wait ends then, are not due now, and a filter up to then
 // finds what has ended.
 func createFar(t *testing.T, h Harness) {

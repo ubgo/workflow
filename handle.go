@@ -56,7 +56,7 @@ type StartRequest struct {
 	Writer   string            // the flow version and Go type that built Input
 	Key      string            // "": the run is keyed by its own id
 	KeepKey  bool              // the key stays taken after the run ended
-	At       time.Time         // zero: now
+	At       time.Time         // zero: now; to the end of the year 9999 (UTC)
 	Queue    string            // "": the flow's own queue
 	Priority int               // a higher one is claimed first
 	Labels   map[string]string // kept on the run, for search
@@ -125,8 +125,15 @@ func Key(k string) StartOption {
 // A send by key needs KeepKey.
 func KeepKey() StartOption { return setStart(func(r *StartRequest) { r.KeepKey = true }) }
 
-// At delays the start until t.
-func At(t time.Time) StartOption { return setStart(func(r *StartRequest) { r.At = t }) }
+// At delays the start until t, which may be as late as the end of the year 9999 (UTC):
+// Start returns ErrMisuse for a later time, and for one before the year 0, on every
+// backend alike. A run that is to start "never" is one that should not be started.
+func At(t time.Time) StartOption {
+	return startFunc(func(r *StartRequest) error {
+		r.At = t
+		return hostkit.CheckStartTime(t)
+	})
+}
 
 // Priority orders due runs within a queue, higher first. A few values are meant, such as
 // low, normal and urgent. With a value of its own for each run, such as an amount or a

@@ -52,7 +52,11 @@ func WithBatchSize(n int) RelayOption {
 
 // WithLease sets for how long a claim keeps its entries from other relays (default one
 // minute): when a relay dies, another takes them after this time. It must be longer
-// than twice the start timeout.
+// than twice the start timeout by what the claim itself needs, which a slow database can
+// make seconds. Beyond that it should cover the starts of a batch: an entry is started only
+// while a start, and the question for its run, still fit in, and the others go back. The
+// first entry of a claim is started all the same, so that a relay always gets on, and a
+// warning in the log says that the lease is too short.
 func WithLease(d time.Duration) RelayOption {
 	return func(r *Relay) error {
 		r.lease = d
@@ -287,14 +291,20 @@ func (r *Relay) loop(ctx context.Context) {
 // is due any more, or when no entry got done in as many claims in a row as the relay has
 // flows, so that each flow had the first place once. An error is one of the database.
 func (r *Relay) Flush(ctx context.Context) (int, error) {
-	total, idle := 0, 0
+	total, idle, said := 0, 0, false
 	for {
 		mark := r.o.clk.Now() // taken before the claim, so the lease ends no earlier than mark.Add(r.lease)
 		c, err := r.claim(ctx)
 		if err != nil {
 			return total, err
 		}
-		n, all, err := r.deliver(ctx, c.entries, c.token, mark.Add(r.lease))
+		leaseEnd := mark.Add(r.lease)
+		if !said && len(c.entries) > 0 && !r.fits(leaseEnd) {
+			said = true // once for all claims of this Flush
+			r.o.log.Warn("outbox: a claim left no time for a start: the relay starts one entry for each claim; give it a longer lease (WithLease)",
+				"lease", r.lease, "start_timeout", r.timeout, "claim_took", r.o.clk.Now().Sub(mark))
+		}
+		n, all, err := r.deliver(ctx, c.entries, c.token, leaseEnd)
 		total += n
 		if idle++; n > 0 {
 			idle = 0
@@ -308,6 +318,11 @@ func (r *Relay) Flush(ctx context.Context) (int, error) {
 			return total, nil
 		}
 	}
+}
+
+// fits reports whether one more start and the question for its run can end before leaseEnd.
+func (r *Relay) fits(leaseEnd time.Time) bool {
+	return !r.o.clk.Now().Add(2 * r.timeout).After(leaseEnd)
 }
 
 // backoff is how long an entry waits after its n-th failed start.

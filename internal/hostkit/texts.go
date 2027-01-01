@@ -6,6 +6,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/ubgo/workflow/journal"
@@ -43,6 +44,16 @@ func CheckQueue(name string) error { return checkText("a queue's name", name, ma
 func CheckPriority(p int) error {
 	if p == math.MinInt {
 		return fmt.Errorf("%w: a priority of math.MinInt: the lowest is math.MinInt+1", journal.ErrMisuse)
+	}
+	return nil
+}
+
+// CheckStartTime refuses a time of start that no store could keep: a saved run is JSON,
+// and that has years of four digits. Such a time is mostly meant as "never", and a run
+// that starts on another day instead would be worse than an error.
+func CheckStartTime(t time.Time) error {
+	if y := t.UTC().Year(); y < 0 || y > 9999 {
+		return fmt.Errorf("%w: a start in the year %d: it may be from the year 0 to the end of 9999 (UTC)", journal.ErrMisuse, y)
 	}
 	return nil
 }

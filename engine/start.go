@@ -174,7 +174,8 @@ func (e *Engine) reserved(req workflow.StartRequest) error {
 	case len(req.Labels) > 0 && !e.Has(backend.CapLabels):
 		return backend.Unsupported(backend.CapLabels)
 	}
-	return cmp.Or(hostkit.CheckQueue(req.Queue), hostkit.CheckPriority(req.Priority), hostkit.CheckLabels(req.Labels), hostkit.CheckText("the source", req.Source))
+	return cmp.Or(hostkit.CheckQueue(req.Queue), hostkit.CheckPriority(req.Priority), hostkit.CheckStartTime(req.At),
+		hostkit.CheckLabels(req.Labels), hostkit.CheckText("the source", req.Source))
 }
 
 // checkKey refuses a run key as the option Key does, since an interceptor and a
@@ -305,7 +306,7 @@ func (e *Engine) newRun(ctx context.Context, req workflow.StartRequest, origin s
 		Dry:          origin.Dry(),
 		Labels:       req.Labels,
 		Source:       req.Source,
-		DueAt:        req.At,
+		DueAt:        req.At.UTC(), // a zone of its own could make the year one that no store keeps
 		Queue:        req.Queue,
 		Priority:     req.Priority,
 		Codec:        codec.Name(),

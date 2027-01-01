@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine"
@@ -18,6 +19,7 @@ func TestAnInterceptorsBadTextsAreRefused(t *testing.T) {
 	for what, change := range map[string]func(*workflow.StartRequest){
 		"a label":  func(q *workflow.StartRequest) { q.Labels = map[string]string{"url": long} },
 		"a queue":  func(q *workflow.StartRequest) { q.Queue = long },
+		"a time":   func(q *workflow.StartRequest) { q.At = time.Unix(1<<40, 0) },
 		"a source": func(q *workflow.StartRequest) { q.Source = "a\x00b" },
 	} {
 		t.Run(what, func(t *testing.T) {

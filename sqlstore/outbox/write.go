@@ -38,7 +38,8 @@ func Key(k string) WriteOption {
 // entry with the same key and input starts nothing.
 func KeepKey() WriteOption { return func(s *start) { s.keepKey = true } }
 
-// At is when the run is due, as workflow.At. The zero time: when it is relayed.
+// At is when the run is due, as workflow.At. The zero time: when it is relayed. Write
+// refuses the times that workflow.At refuses.
 func At(t time.Time) WriteOption { return func(s *start) { s.at = t } }
 
 // Queue is the run's queue, as workflow.Queue. Empty: the flow's own. Write refuses the
@@ -66,7 +67,7 @@ func insertSQL(now string) string {
 // the entry's ID. tx must be open on the database of the outbox; when it does not
 // commit, there is no entry and no run. What could never start is refused here, with the
 // error of Start: an input that holds a marked secret (workflow.ErrSecret), one with text
-// that is not UTF-8, a key, a queue or a label no start may have (workflow.ErrMisuse), and
+// that is not UTF-8, a key, a time, a queue or a label no start may have (workflow.ErrMisuse), and
 // an input the flow could not read. What only the host knows, such as whether it has
 // queues, shows when the entry is relayed.
 //
@@ -102,7 +103,7 @@ func Write[In, Out any](ctx context.Context, o *Outbox, tx *sql.Tx, fl workflow.
 		return "", err
 	}
 	e := entry{id: id, flow: fl.Name(), key: s.key, priority: int64(s.priority), queue: s.queue, labels: string(labels)}
-	if e.input, err = startInput(fl, in, &e); err != nil {
+	if e.input, err = startInput(fl, in, &e, s.at); err != nil {
 		return "", fmt.Errorf("outbox: write a start of %s: %w", fl.Name(), err)
 	}
 	now, nowArgs := o.nowSQL() // due now and written now, by the database's clock (or WithClock's)
@@ -118,14 +119,15 @@ func Write[In, Out any](ctx context.Context, o *Outbox, tx *sql.Tx, fl workflow.
 	return id, nil
 }
 
-// startInput is the input as Start gives it to a host, with e's options: the value
+// startInput is the input as Start gives it to a host, with e's options and at: the value
 // itself goes through every check of Start. Its JSON would not do, since a secret in an
 // interface and a bad byte of text no longer show in it. It starts nothing.
-func startInput[In, Out any](fl workflow.Flow[In, Out], in In, e *entry) ([]byte, error) {
+func startInput[In, Out any](fl workflow.Flow[In, Out], in In, e *entry, at time.Time) ([]byte, error) {
 	opts, err := e.startOptions()
 	if err != nil {
 		return nil, err
 	}
+	opts = append(opts, workflow.At(at))
 	var h keepHost
 	if _, err := fl.Start(context.Background(), &h, in, opts...); err != nil {
 		return nil, err

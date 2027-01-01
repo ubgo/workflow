@@ -24,7 +24,8 @@ import (
 //  2. deliver starts the run of each: the entries of one flow after those of
 //     another, in the order in which the claim took the flows, first due first within
 //     a flow. When a start uses up its time, the rest of its flow goes last. It stops
-//     early when the lease could end before the next start does.
+//     early when the lease could end before the next start does, but never before the
+//     first: a claim that took too long would otherwise start nothing, each time.
 //  3. An entry that is done is deleted; one whose start failed waits for its
 //     backoff, or is dead (fail). Each of these writes asks for the token, so a
 //     relay that lost its lease changes nothing.
@@ -214,12 +215,13 @@ func guard(what string, call func() error) (err error) {
 
 // deliver starts the run of each entry and returns how many are done, and whether it
 // came to each of them. When ctx ends, or the lease could end before one more start and
-// the question for its run, it gives the rest back. leaseEnd is on this process's clock,
+// the question for its run, it gives the rest back. The first entry is started whatever is
+// left of the lease: if another relay takes it meanwhile, both find the same run (entry.run),
+// and only the one that has the token writes. leaseEnd is on this process's clock,
 // and no later than the end the database has.
 func (r *Relay) deliver(ctx context.Context, batch []*entry, token string, leaseEnd time.Time) (sent int, all bool, err error) {
-	o := r.o
 	for i, e := range batch {
-		if ctx.Err() != nil || o.clk.Now().Add(2*r.timeout).After(leaseEnd) {
+		if ctx.Err() != nil || i > 0 && !r.fits(leaseEnd) {
 			return sent, false, r.release(ctx, batch[i:], token)
 		}
 		if err := e.checkKey(); err != nil {

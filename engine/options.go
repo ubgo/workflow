@@ -47,6 +47,11 @@ func (f optionFunc) engineOpt(o *options) { f(o) }
 // follow the backend's clock, so a test gives the same fake clock to the backend
 // too. nil keeps the real clock.
 //
+// A pass stops when its lease has run out by the running clock or by the wall clock, since
+// the first may stand still while the machine is suspended. So a wall clock that is set
+// forward by more than what is left of a lease costs the passes of that moment one repeat:
+// their runs are taken up again when the leases end.
+//
 // While nobody moves a fake clock, no poll comes. A second process with one of its own
 // then hears of no end that another process made, unless the backend notifies, and its
 // Wait runs into the end of its ctx. Ask with Get there.

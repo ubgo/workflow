@@ -76,7 +76,16 @@ func (k *keeper) setFence(ok time.Time, lease time.Duration) time.Time {
 
 // past reports whether the fence has come, by the clock and not by whether the
 // loop had its turn yet.
-func (k *keeper) past() bool { return !k.clock.Now().Before(*k.fence.Load()) }
+func (k *keeper) past() bool {
+	now, fence := k.clock.Now(), *k.fence.Load()
+	return over(fence.Sub(now), fence.Round(0).Sub(now.Round(0)))
+}
+
+// over reports whether a fence has come, from the time left until it by the running clock
+// and by the wall clock. On some systems the first stands still while the machine is
+// suspended, and the lease in the store goes on. The second can be set back. So
+// either of them is enough.
+func over(running, wall time.Duration) bool { return running <= 0 || wall <= 0 }
 
 // late is past for the pass itself: it fences the pass there and then, and
 // reports whether the pass has lost its lease, for this reason or another.

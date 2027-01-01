@@ -59,8 +59,13 @@ func (b *Backend) Claim(ctx context.Context, req backend.ClaimRequest) ([]backen
 		return nil, nil, err
 	}
 	// The engine counts the leases of this claim from its start.
-	late := time.Since(begun) > max(2*deadBudget, req.Lease/4)
-	if req.Max <= 0 || len(req.Flows) == 0 || late {
+	took := time.Since(begun)
+	if req.Max <= 0 || len(req.Flows) == 0 {
+		return nil, ended, nil
+	}
+	if took > max(2*deadBudget, req.Lease/4) {
+		b.s.log.LogAttrs(ctx, slog.LevelWarn, "sqlstore: a claim took no run, since too much of the lease was over when it came to them; the next claim tries again",
+			slog.Duration("took", took), slog.Duration("lease", req.Lease))
 		return nil, ended, nil
 	}
 	req.Max = min(req.Max, claimMax)
