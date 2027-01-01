@@ -321,7 +321,7 @@ func (w *runPlanner) effectOf(r callRecord) effect {
 	h := sha256.Sum256([]byte(string(w.view.Run) + "\x00" + id))
 	return effect{
 		ID: "undo-" + hex.EncodeToString(h[:8]), Path: w.path(r.name), Action: r.Action,
-		Run: w.view.Run, RunKey: w.view.Key, Flow: w.view.Flow, Labels: w.view.Labels, Key: r.Key,
+		Run: w.view.Run, RunKey: w.view.Key, Flow: w.view.Flow, Labels: w.view.Labels, Key: r.Key, Request: r.Request,
 		Codec: r.Codec, OutCodec: r.OutputCodec(), Input: r.Input, Output: r.Output,
 	}
 }

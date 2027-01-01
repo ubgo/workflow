@@ -42,6 +42,7 @@ var journalCases = slices.Concat(
 		{"a child reset alone takes its end back from the group", childResetAloneTakesItsEndBack},
 	},
 	changedChildCases(),
+	undoneCases(),
 	[]journalCase{
 		{"a failed child resumed before its end is taken sends its new end", resumedChildSendsItsNewEnd},
 		{"a child that starts again keeps what it was, not what its own children made it", childStartedAgainKeepsItsOldStatus},

@@ -53,6 +53,9 @@ type BeginRequest struct {
 	// Operator takes a lease for a change, not for a pass: a Reset, or a
 	// Settle that cancels the run. A run that does not exist is ErrNotFound.
 	Operator bool
+	// Undone, with Operator, adds this mark to the run's and takes no lease: an undo of the
+	// run begins. A run that has not stopped is refused with ErrLeaseLost.
+	Undone *UndoMark
 	// Inline marks a pass of RunInline. While one such pass of this process
 	// holds a run, another is refused with ErrLeaseLost: the second would run
 	// the calls of the first beside it.

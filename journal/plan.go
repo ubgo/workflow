@@ -258,6 +258,9 @@ func (p *planner) runsAgain(r Record) bool { return r.Seq >= p.from.Seq }
 // run works the plan out into out, or refuses the reset.
 func (p *planner) run(out *ResetPlan) (resetSteps, error) {
 	steps := resetSteps{fromSeq: p.from.Seq}
+	if err := p.checkUndone(); err != nil { // first: no other refusal knows that what stands was given back
+		return steps, err
+	}
 	if err := p.checkForwardOnly(out); err != nil {
 		return steps, err
 	}

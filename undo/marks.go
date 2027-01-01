@@ -1,0 +1,70 @@
+package undo
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/journal"
+)
+
+// markRuns tells each run that an undo touches that it began, so a reset or a resume of it
+// does not build on what is given back: the target with all below it, and at their calls
+// each run with an effect and every run above one.
+func markRuns(ctx context.Context, store journal.InlineStore, target journal.RunID, effects []effect) error {
+	if len(effects) == 0 {
+		return nil
+	}
+	marks, err := marksFor(readOnce(ctx, store), target, effects)
+	if err != nil {
+		return err
+	}
+	for _, run := range slices.Sorted(maps.Keys(marks)) {
+		b, err := store.Begin(ctx, journal.BeginRequest{Run: run, Operator: true, Undone: marks[run]})
+		switch {
+		case errors.Is(err, journal.ErrLeaseLost):
+			return fmt.Errorf("%w: run %s went on before its undo began: %w", ErrNotStopped, run, err)
+		case err != nil:
+			return err
+		case b.Lease != journal.Lease{}:
+			_, err := store.Settle(ctx, b.Lease, journal.Settlement{Run: run, Abandon: true})
+			return errors.Join(fmt.Errorf("%w: this store does not know journal.BeginRequest.Undone: without the mark a reset could build on what is given back", workflow.ErrMisuse), err)
+		}
+	}
+	return nil
+}
+
+// marksFor are the marks of an undo of target that gives these effects back.
+func marksFor(read journal.ReadRun, target journal.RunID, effects []effect) (map[journal.RunID]*journal.UndoMark, error) {
+	marks := map[journal.RunID]*journal.UndoMark{target: {Whole: true}}
+	// add marks the call, and says whether it was not marked yet.
+	add := func(run journal.RunID, call string) bool {
+		m := marks[run]
+		if m == nil {
+			m = &journal.UndoMark{}
+			marks[run] = m
+		}
+		if slices.Contains(m.Calls, call) {
+			return false
+		}
+		m.Calls = append(m.Calls, call)
+		return true
+	}
+	for _, e := range effects {
+		add(e.Run, cmp.Or(e.Request, e.Key))
+		v, err := read(e.Run)
+		if err != nil {
+			return nil, err
+		}
+		for v.Parent != nil && add(v.Parent.Run, v.Parent.Identity) {
+			if v, err = v.Above(read); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return marks, nil
+}

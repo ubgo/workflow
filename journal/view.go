@@ -54,6 +54,7 @@ type View struct {
 	UndoOf        RunID             `json:"undoOf,omitempty"`        // the run it undid an effect of, "" for any other run
 	Ended         time.Time         `json:"ended,omitzero"`          // when it was done or cancelled
 	LastPass      time.Time         `json:"lastPass,omitzero"`       // when its last pass ended: it began nothing since
+	Undone        *UndoMark         `json:"undone,omitempty"`        // an undo of the current attempt began, and what it gives back
 	CancelAsked   bool              `json:"cancelAsked,omitempty"`   // running, and asked to stop
 	Accepted      map[RunID]string  `json:"accepted,omitempty"`      // what an operator said to make again: see RunState
 	TimeoutFrom   time.Time         `json:"timeoutFrom,omitzero"`    // what a whole-run timeout counts from

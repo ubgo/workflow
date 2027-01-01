@@ -150,7 +150,7 @@ func textsOf[T fmt.Stringer](list []T) []string {
 }
 
 // ForwardError refuses a reset, or stops a run, that would go back over a
-// compensation. It matches ErrMisuse from a plan or a reset, and ErrUnsettled
+// compensation, or build on what an undo may have given back (UndoMark). It matches ErrMisuse from a plan or a reset, and ErrUnsettled
 // from the write that starts a child, whose run stops as changed.
 type ForwardError struct {
 	Run RunID     // the run that was asked about
@@ -159,8 +159,8 @@ type ForwardError struct {
 	// read: Run itself, unless a call started it.
 	Top RunID
 	// Effects are all that was done, was given back, still stands or still runs,
-	// over Top and every run below it. What package undo gave back counts as standing:
-	// see Standings.
+	// over Top and every run below it. There are none when an undo is in the way: undo.Plan
+	// tells what became of them.
 	Effects []Effect
 	Ways    []Way // how to go on
 
@@ -709,9 +709,12 @@ func (c *childStart) checkForwardOnly() error {
 }
 
 // checkResume refuses to let a run go on after a run above it gave back, or may
-// have given back, what it did.
+// have given back, what it did, or after an undo of it began.
 func (st *RunState) checkResume(read ReadRun) error {
 	c := forwardCheck{v: st.view(), read: read}
+	if err := c.v.checkResumeUndone(read); err != nil {
+		return err
+	}
 	above, err := c.blockersAbove()
 	if err != nil || len(above.why) == 0 {
 		return err

@@ -63,6 +63,7 @@ type StateAttempt struct {
 	KeepDone    bool      `json:"keepDone,omitempty"`    // the choice of the reset that began it, for the children it starts
 	DropSignals bool      `json:"dropSignals,omitempty"` // as KeepDone
 	TimeoutFrom time.Time `json:"timeoutFrom,omitzero"`  // what a whole-run timeout counts from; a resume moves it too
+	Undone      *UndoMark `json:"undone,omitempty"`      // an undo of the attempt began
 }
 
 // StateStanding is where the run stands and who holds it. Only the methods

@@ -79,6 +79,9 @@ func (s *Store) Reset(ctx context.Context, run RunID, lease Lease, req ResetRequ
 		st.Operator, st.CancelAsked = false, false
 		st.StateAttempt = StateAttempt{Attempt: st.Attempt + 1, KeepDone: req.KeepDone, DropSignals: req.DropSignals, TimeoutFrom: now}
 		st.startFresh(now)
+		if err := st.forgetUndoneAbove(tx); err != nil {
+			return err
+		}
 		if was == RunChanged {
 			return unmark(tx, st, now)
 		}

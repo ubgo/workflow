@@ -23,6 +23,7 @@ type effect struct {
 	Flow     string
 	Labels   map[string]string
 	Key      string
+	Request  string // the identity of the call, which a reset keeps
 	Codec    string // of Input
 	OutCodec string // of Output
 	Input    []byte

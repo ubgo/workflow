@@ -297,6 +297,7 @@ func (st *RunState) view() View {
 		ProgressCodec: st.ProgressCodec,
 		Created:       st.Created,
 		UndoOf:        st.UndoOf,
+		Undone:        st.Undone.clone(),
 		Ended:         st.Ended,
 		LastPass:      st.LastPass,
 		CancelAsked:   st.CancelAsked,
@@ -388,7 +389,7 @@ func (s *Store) Begin(ctx context.Context, req BeginRequest) (b Begun, err error
 }
 
 // takeForOperator gives a run to an operator, for a change and not for a pass:
-// it is never made, resumed or judged due here. st is nil when there is none.
+// it is never made, resumed or judged due here. With a mark of an undo it takes none. st is nil when there is none.
 func (s *Store) takeForOperator(tx Tx, st *RunState, req BeginRequest) (Begun, error) {
 	if st == nil {
 		return Begun{}, fmt.Errorf("%w: run %s", ErrNotFound, req.Run)
@@ -400,6 +401,12 @@ func (s *Store) takeForOperator(tx Tx, st *RunState, req BeginRequest) (Begun, e
 		if !Takes(st.Pin, req.Version, req.UpgradeFrom) { // before the reset it asks for, which a refusal after it would leave behind
 			return Begun{}, pinnedError(st, req)
 		}
+	}
+	if req.Undone != nil {
+		if err := st.markUndone(req.Undone); err != nil {
+			return Begun{}, err
+		}
+		return st.begun(), nil
 	}
 	if st.Status == RunRunning && !s.opt.Exclusive {
 		return Begun{}, fmt.Errorf("%w: run %s is running: cancel it, or wait for it to park", ErrLeaseLost, st.Run)
