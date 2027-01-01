@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -252,6 +253,20 @@ func (c *callState) derive(ctx context.Context, what, name string, canon []byte)
 	n := c.counts[slot]
 	c.counts[slot]++
 	return derivedKey(c.key, what, name, h, n), nil
+}
+
+// deliveryID is the id of the next send of d to the run that to names. The run is in
+// what is counted and hashed, so a call made again finds each send again, in whatever
+// order it comes to its runs and when one of them is no longer among them.
+func (c *callState) deliveryID(ctx context.Context, to RunRef, d Delivery) (string, error) {
+	if to.ID != "" { // the id names the run, whatever the rest says
+		to.Flow, to.Key = "", ""
+	}
+	target, err := marshal([]string{string(to.ID), to.Flow, to.Key}) // a list, so its parts cannot run together
+	if err != nil {
+		return "", err
+	}
+	return c.derive(ctx, "send", d.Signal, slices.Concat(target, d.Payload))
 }
 
 // hashInCall is hostkit.HashInCall. It is no use of the key, so a body that read its key

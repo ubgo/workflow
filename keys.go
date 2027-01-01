@@ -28,7 +28,7 @@ import (
 //	a Call child           <instance>/<id>~h<h>#<k>[~d<j>]~call/<flow>
 //	a Spawn child          <instance>/<id>/spawn/<h_i>#<k>[~d<j>]
 //	a start inside a call  <CallKey>/start/<flow>/<h>#<k>
-//	a send inside a call   <CallKey>/send/<signal>/<h>#<k>
+//	a send inside a call   <CallKey>/send/<signal>/<h>#<k>   h: of the run it goes to and the payload
 //	a schedule's tick      ~schedule/<name>/<tick, UTC, RFC 3339>
 //	a schedule's slot      ~schedule/<flow>/<name>
 //	a later generation     i_<sha256(<first instance>/g<N>/<h>), 32 hex digits>

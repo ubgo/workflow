@@ -184,6 +184,11 @@ func Labels(m map[string]string) StartOption {
 // key's run has ended, nothing is kept and Start returns ErrRunEnded, unless
 // that run already has the DeliveryID.
 //
+// A Start inside a call, with no Key, that runs again finds the run it created with the
+// signal. It succeeds also when that run has ended, or its history was pruned since. It
+// returns ErrRunEnded only when the run has ended without this signal, which is so when
+// the call now sends another value than in its earlier try.
+//
 // With another input Start returns ErrKeyConflict, and nobody got the signal. That error
 // matches ErrExists too, so ask for it first: see [Key].
 func WithSignal[T any](s Signal[T], v T, opts ...SendOption) StartOption {
@@ -233,7 +238,9 @@ func (o QueueOption) spawnOpt(s *childSettings) { s.queue = o.name }
 //
 // Inside an action or a Run function, a start with no Key gets one made from
 // the call and the input, and kept as with KeepKey: the call run again after a
-// crash finds the run it started. A flow's own Ctx is refused, since a start is not
+// crash finds the run it started. Of two starts in one call with the same flow and input,
+// it finds them in the order they are made, so give each a [Key] when they differ in
+// anything else, such as their signal. A flow's own Ctx is refused, since a start is not
 // a saved call (use Spawn or Call); the one exception is a plain job's body.
 func (fl Flow[In, Out]) Start(ctx context.Context, h Host, in In, opts ...StartOption) (Handle[Out], error) {
 	cs, err := hostCall(ctx, "Start", true)
@@ -263,11 +270,6 @@ func (fl Flow[In, Out]) Start(ctx context.Context, h Host, in In, opts ...StartO
 			return Handle[Out]{}, err
 		}
 	}
-	if cs != nil && req.Signal != nil && req.Signal.ID == "" { // the call run again never sends it twice
-		if req.Signal.ID, err = cs.derive(ctx, "send", req.Signal.Signal, req.Signal.Payload); err != nil {
-			return Handle[Out]{}, err
-		}
-	}
 	made := cs != nil && req.Key == ""
 	if made {
 		if req.Key, err = cs.derive(ctx, "start", req.Flow, canon); err != nil {
@@ -275,6 +277,11 @@ func (fl Flow[In, Out]) Start(ctx context.Context, h Host, in In, opts ...StartO
 		}
 		req.KeepKey = true
 		ctx = seal.WithStart(ctx, seal.Library(false).By(string(cs.run)), req.Flow, req.Key, req.Input) // the host takes this mark once, at entry
+	}
+	if cs != nil && req.Signal != nil && req.Signal.ID == "" { // the call run again never sends it twice
+		if req.Signal.ID, err = cs.deliveryID(ctx, RunRef{Flow: req.Flow, Key: req.Key}, *req.Signal); err != nil {
+			return Handle[Out]{}, err
+		}
 	}
 	ref, err := h.Start(ctx, req)
 	if made && errors.Is(err, ErrExists) && !errors.Is(err, ErrKeyConflict) {
