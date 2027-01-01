@@ -3,6 +3,7 @@ package contracttest
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -81,5 +82,55 @@ func TestAnUnsentCallThatBecameKeyedDoesNotSpeakForItsKey(t *testing.T) {
 	}
 	if !rec.Definite || rec.SpeaksForKey() {
 		t.Errorf("nothing was sent: definite %v, and it speaks for its key: %v", rec.Definite, rec.SpeaksForKey())
+	}
+}
+
+// sealsWhile is a codec that can take a call's input only while open is set.
+type sealsWhile struct {
+	unsealable
+	open *bool
+}
+
+func (c sealsWhile) Marshal(ctx context.Context, i workflow.CodecInfo, v any) ([]byte, error) {
+	if i.Payload == journal.PayloadInput && !*c.open {
+		return c.unsealable.Marshal(ctx, i, v)
+	}
+	return json.Marshal(v)
+}
+
+// An attempt did the call. After a reset its input cannot be sealed until the policy's Until
+// is over. The error says once what the earlier attempt did, and a record that waits for its
+// next try says nothing of it yet.
+func TestAnUnsentCallSaysOnceWhatAnEarlierAttemptDid(t *testing.T) {
+	const says = "but an earlier attempt"
+	ck, open, ran, waited := clock.NewFake(startOf2026), true, 0, 0
+	act := tryAct(false, func(context.Context) (string, error) { ran++; return "", nil })
+	fl := bodyFlow(func(c workflow.Ctx) (string, error) {
+		_, err := workflow.Do(c, "d", act, "x", workflow.Retry(workflow.RetryPolicy{Until: time.Minute, Initial: time.Second}))
+		if err != nil {
+			return "", err
+		}
+		return workflow.Run(c, "ship", func(context.Context) (string, error) { return "", errLost })
+	})
+	st := journal.WithCodec(journal.NewMemoryJournal(), sealsWhile{open: &open})
+	run := func(opts ...workflow.InlineOption) flowEnd {
+		return runOn(st, fl, append(opts, workflow.RunIDOf("r"), workflow.Clock(ck), workflow.Observe(func(e workflow.Observed) {
+			if e.Record.Status == journal.StatusRetry {
+				waited++
+				if strings.Contains(e.Record.Err.Msg, says) {
+					t.Errorf("between two tries the record says: %s", e.Record.Err.Msg)
+				}
+				ck.Advance(time.Hour)
+			}
+		}))...)
+	}
+	run()
+	open = false
+	r := run(workflow.ResetFrom("d#0"))
+	if ran != 1 || waited != 1 || r.err == nil {
+		t.Fatalf("setting: ran %d times, waited %d times, %v", ran, waited, r.err)
+	}
+	if n := strings.Count(r.err.Error(), says); n != 1 || workflow.IsPermanent(r.err) {
+		t.Errorf("the words about the earlier attempt are there %d times, want once, and permanent is %v: %v", n, workflow.IsPermanent(r.err), r.err)
 	}
 }

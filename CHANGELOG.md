@@ -146,6 +146,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Fixed
 
+- The error of a call says once what an earlier attempt did. It said it twice when nothing could be sent until the `Until` of its policy was over.
 - A call that sends one signal to several runs, and is made again, sends it once to each of them, in whatever order it comes to them and when one of them is no longer on its list. The same holds for the first signal of several starts (`WithSignal`). The id of a send without a `DeliveryID` did not name its run, so a run could keep the same signal twice. The ids of such sends change with this: a call that is between two tries while you deploy can send once more.
 - `engine`: a `Start` with `Key` and `WithSignal` whose key names a run already seals the signal for that run. It sealed it for a run that was never made, so a codec of your own that binds to `CodecInfo.Run` or to the labels could not open it, and the run stopped after the caller had heard that all was well. `codec.Encrypted` was not hit.
 - `engine`: a call that starts a run with `WithSignal`, and is made again after the history of that run was pruned, finds the run and goes on. It failed with `ErrRunEnded`, though its start and its signal had been kept.

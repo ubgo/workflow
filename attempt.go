@@ -555,7 +555,7 @@ func (p *pass) judge(r journal.Record, policy RetryPolicy, now time.Time, terr e
 		}
 		return p.verdictOf(r, policy, now, err)
 	})
-	if v.definite {
+	if v.final && v.definite { // while a try follows, its end says it
 		v.saved = p.besideOlderWork(r, v.saved)
 	}
 	return v
