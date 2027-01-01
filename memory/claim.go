@@ -27,12 +27,12 @@ func (b *Backend) Claim(ctx context.Context, req backend.ClaimRequest) ([]backen
 		return nil, clone(changes), err
 	}
 	var out []backend.Claimed
-	users := b.usersByKey()
-	for _, st := range b.due(req, users, now) {
+	offers := b.offersAt(now)
+	for _, st := range b.due(req, offers, now) {
 		if len(out) == req.Max {
 			break
 		}
-		c, ok, err := b.take(ctx, st, req, users, now)
+		c, ok, err := b.take(ctx, st, req, offers, now)
 		if err != nil {
 			return out, clone(changes), err
 		}
@@ -79,10 +79,10 @@ func (b *Backend) endDead(ctx context.Context, now time.Time) ([]journal.Change,
 // due are the runs a claim may take, by priority, then by how long each has been
 // due, or, while its key is still full, since when it may ask again. Runs due at
 // the same instant, which a fake clock makes, go in the order they were made.
-func (b *Backend) due(req backend.ClaimRequest, users keyUsers, now time.Time) []*journal.RunState {
+func (b *Backend) due(req backend.ClaimRequest, offers keyOffers, now time.Time) []*journal.RunState {
 	var out []*journal.RunState
 	since := map[workflow.RunID]time.Time{}
-	waits := b.waiters(users, now)
+	waits := b.waiters(offers, now)
 	for id, st := range b.runs {
 		f, ok := req.Flows[st.Flow]
 		if !ok || !b.claimable(st, now) || !backend.Opens(req.Holds, needsOf(st)) {
@@ -155,7 +155,7 @@ func (b *Backend) runnable(st *journal.RunState, now time.Time) bool {
 func needsOf(st *journal.RunState) []string { return backend.Needs(st.KeyHash, st.NeedsKey) }
 
 // take leases one run to the claiming worker.
-func (b *Backend) take(ctx context.Context, st *journal.RunState, req backend.ClaimRequest, users keyUsers, now time.Time) (backend.Claimed, bool, error) {
+func (b *Backend) take(ctx context.Context, st *journal.RunState, req backend.ClaimRequest, offers keyOffers, now time.Time) (backend.Claimed, bool, error) {
 	f := req.Flows[st.Flow]
 	body, _ := f.Body(st.Pin)
 	up := 0
@@ -168,7 +168,7 @@ func (b *Backend) take(ctx context.Context, st *journal.RunState, req backend.Cl
 	// What a dead worker's claim took is the next waiter's: a run that kills each
 	// worker keeps no slot from the others.
 	offered := ""
-	if st.Status != journal.RunRunning && m.blocked != "" && b.offers(m.blocked, users()[m.blocked], now)[st.Run] {
+	if st.Status != journal.RunRunning && m.blocked != "" && offers(m.blocked)[st.Run] {
 		offered = m.blocked
 	}
 	bg, err := b.store.Begin(ctx, journal.BeginRequest{

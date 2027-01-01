@@ -55,7 +55,8 @@ type RunPage struct {
 // about one run that needs such a row fails with it too (errors.As). A newer release
 // wrote the row, which that release reads, or it is damaged. Such a schedule starts
 // nothing until somebody declares it again with a higher Revision, puts it as an
-// operator or deletes it.
+// operator or deletes it. Put again it goes on, also when it was paused and the damage is
+// in that mark.
 type DamagedError struct {
 	Names []string // the rows, each once
 	Err   error    // why, for each of them
@@ -87,7 +88,8 @@ type Querier interface {
 	// nothing is left to cancel. With a Limit below 0 it cancels none and returns 0.
 	// A run it cannot read, or that has such a parent or child, stays as it is and
 	// stops no other: the count and the changes then come with a *DamagedError. Any other
-	// error comes with those of the runs it cancelled before it.
+	// error comes with those of the runs it cancelled before it. It then names no run that it
+	// could not read: the next call does.
 	CancelMatching(ctx context.Context, q RunQuery) (int, []journal.Change, error)
 }
 

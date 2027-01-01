@@ -20,43 +20,50 @@ import (
 // waiters returns a function that says what the full key a run waits for does
 // to it. waits: the claim passes over the run, since the key offers it no free
 // slot and its time to ask again has not come. asks: since when it may ask
-// again, once that time has come. The function works out the offers of a key
-// once, however many runs wait for it, so it is good for one call under one
-// lock. users are those of every key (usersByKey).
-func (b *Backend) waiters(users keyUsers, now time.Time) func(workflow.RunID) (waits bool, asks time.Time) {
-	offers := map[string]map[workflow.RunID]bool{}
+// again, once that time has come.
+func (b *Backend) waiters(offers keyOffers, now time.Time) func(workflow.RunID) (waits bool, asks time.Time) {
 	return func(id workflow.RunID) (bool, time.Time) {
 		m := b.meta[id]
-		if m.blocked == "" {
-			return false, time.Time{}
-		}
-		if _, ok := offers[m.blocked]; !ok {
-			offers[m.blocked] = b.offers(m.blocked, users()[m.blocked], now)
-		}
-		if offers[m.blocked][id] {
+		if m.blocked == "" || offers(m.blocked)[id] {
 			return false, time.Time{}
 		}
 		return !m.mayAskAgain(now), m.recheck
 	}
 }
 
-// keyUsers are the runs that hold, wait for or were offered each limit key.
-type keyUsers func() map[string][]workflow.RunID
+// keyOffers are the offers of a limit key.
+type keyOffers func(key string) map[workflow.RunID]bool
 
-// usersByKey finds the users of all keys in one walk over the runs, at the first question:
-// a claim asks about each full key, and a walk for each would hold the lock for a time that
-// goes with the number of keys times that of all runs. Under one lock a claim makes no run
-// a new user of a key, so the lists stay good, and who reads one looks at each run again.
-func (b *Backend) usersByKey() keyUsers {
-	return sync.OnceValue(func() map[string][]workflow.RunID {
-		users := map[string][]workflow.RunID{}
-		for id, m := range b.meta {
-			for _, key := range m.keysInUse() {
-				users[key] = append(users[key], id)
-			}
+// offersAt works out the offers of a key once, at the first question, however many runs wait
+// for it or are taken for it, and finds the users of all keys in one walk over the runs. So it
+// is good for one call under one lock: another walk for each key or each run would hold the
+// lock for a time that goes with their number times that of all runs.
+//
+// The offers stay good while a claim takes runs: one that is taken has its slot promised and
+// leaves the line, so the others keep theirs. A run that ends meanwhile may make room for one
+// more, which the next claim sees.
+func (b *Backend) offersAt(now time.Time) keyOffers {
+	users := sync.OnceValue(b.usersByKey)
+	known := map[string]map[workflow.RunID]bool{}
+	return func(key string) map[workflow.RunID]bool {
+		o, ok := known[key]
+		if !ok {
+			o = b.offers(key, users()[key], now)
+			known[key] = o
 		}
-		return users
-	})
+		return o
+	}
+}
+
+// usersByKey are the runs that hold, wait for or were offered each limit key.
+func (b *Backend) usersByKey() map[string][]workflow.RunID {
+	users := map[string][]workflow.RunID{}
+	for id, m := range b.meta {
+		for _, key := range m.keysInUse() {
+			users[key] = append(users[key], id)
+		}
+	}
+	return users
 }
 
 // usersOf are the users of one key, for a call that asks about no other.

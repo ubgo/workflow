@@ -102,7 +102,7 @@ func scanSched(sc scanner) (r backend.ScheduleRow, def []byte, err error) {
 	r.LastTick = fromNanos(tick)
 	r.LastRun = workflow.RunID(last.String)
 	if err := nums.Take(); err != nil {
-		return r, nil, unreadSched{flow: r.Def.Flow, name: r.Def.Name, err: err}
+		return r, def, unreadSched{flow: r.Def.Flow, name: r.Def.Name, err: err}
 	}
 	return r, def, nil
 }
@@ -113,17 +113,25 @@ func schedNotFound(flow, name string) error {
 
 // lockSched reads and locks one schedule row; nil when there is none. Its Def has
 // the flow, the name and the revision alone, so a row whose def cannot be read can
-// still be replaced. So can one with a number column that holds none, which counts as 0.
-func (x *sqlTx) lockSched(flow, name string) (*backend.ScheduleRow, error) {
+// still be replaced. So can one with a number column that holds none: that counts as 0, but
+// the revision, without which a worker with the old code would replace what an operator
+// puts, is then taken from the def. unread says what was wrong with such a row.
+func (x *sqlTx) lockSched(flow, name string) (row *backend.ScheduleRow, unread error, err error) {
 	q := "SELECT " + schedCols + " FROM {schedules} WHERE flow = ? AND name = ?" + x.forUpdate()
-	r, _, err := scanSched(x.queryRow(q, flow, name))
+	r, def, err := scanSched(x.queryRow(q, flow, name))
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
+		return nil, nil, nil
 	}
-	if unread := (unreadSched{}); err != nil && !errors.As(err, &unread) {
-		return nil, err
+	if bad := (unreadSched{}); errors.As(err, &bad) {
+		if d, err := decodeDef(def); err == nil {
+			r.Def.Revision = d.Revision
+		}
+		return &r, bad.err, nil
 	}
-	return &r, nil
+	if err != nil {
+		return nil, nil, err
+	}
+	return &r, nil, nil
 }
 
 // insertSched writes the row of a new schedule.
@@ -177,7 +185,7 @@ func schedArgs(r backend.ScheduleRow) ([]any, error) {
 // revision, the pause and the last tick; a name nobody declared gets revision 0.
 func (b *Backend) PutSchedule(ctx context.Context, row backend.ScheduleRow, byOperator bool) error {
 	return b.s.inTxKeyed(ctx, func(x *sqlTx) error {
-		old, err := x.lockSched(row.Def.Flow, row.Def.Name)
+		old, unread, err := x.lockSched(row.Def.Flow, row.Def.Name)
 		if err != nil {
 			return err
 		}
@@ -208,6 +216,9 @@ func (b *Backend) PutSchedule(ctx context.Context, row backend.ScheduleRow, byOp
 		case row.Def.Revision == old.Def.Revision && row.Hash != old.Hash:
 			return fmt.Errorf("%w: schedule %s of flow %s is declared otherwise under revision %d: raise its Revision",
 				journal.ErrMisuse, row.Def.Name, row.Def.Flow, row.Def.Revision)
+		case unread != nil: // the same declaration again mends nothing, so somebody must hear of it
+			b.s.warnUnread(ctx, "sqlstore: a schedule could not be read and starts nothing until it is declared with a higher Revision",
+				unread, slog.String("flow", row.Def.Flow), slog.String("schedule", row.Def.Name))
 		}
 		return nil
 	})
