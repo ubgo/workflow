@@ -111,6 +111,7 @@ func serve(ctx context.Context, worker *engine.Worker) error {
 ```sh
 go get github.com/ubgo/workflow@v0.3
 go get github.com/ubgo/workflow/sqlstore@v0.3   # only for SQLite or Postgres
+go get github.com/ubgo/workflow/lib@v0.3        # only for the rate limits and the start guard
 ```
 
 The first module needs Go 1.24 and imports the standard library only. `sqlstore` needs Go 1.25. It brings `github.com/ubgo/sqlb` with the two dialects, so do not `go get` that one yourself. It brings no driver: you give it your own `*sql.DB`. With `modernc.org/sqlite` take v1.46.1 or later. The file store needs Linux, macOS or another Unix.

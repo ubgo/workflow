@@ -200,6 +200,8 @@ The second run of `hold` starts when the first one has its answer. A run that ga
 | failed or changed | no. It takes one again when it goes on |
 | done or cancelled | no |
 
+So a limit is wrong for a shelf or a seat, which stays taken when the run fails. That is a row in your own table: see [this example](https://pkg.go.dev/github.com/ubgo/workflow/engine#example-package-PlacesInATable).
+
 ## Two limits at once
 
 One payout per seller, and three in all, because the bank says so:

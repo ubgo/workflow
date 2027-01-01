@@ -487,7 +487,13 @@ func SkipWhenFull() LimitOption { return limitFunc(func(s *limitSettings) { s.sk
 //
 // A run that ended, failed or stopped as changed gives its slot back: the next
 // one goes on, also when the failed run is resumed later, which then waits its
-// turn. A start through a Ref obeys the limit too: the worker that takes the run
+// turn. So do not count places with it that stay taken when the run fails, such as the
+// shelves of a store or the seats of a room: one bad deploy stops all their runs as
+// changed, and as many others are let in. Such a place is a row in a table of your own,
+// which a saved call takes and another one frees. Example_placesInATable of package engine
+// shows it, with a signal to the run that waits for a place.
+//
+// A start through a Ref obeys the limit too: the worker that takes the run
 // reads it from the flow's code.
 //
 // The runs of one flow and version that wait for a key get a free slot by [Priority], and
@@ -499,7 +505,7 @@ func SkipWhenFull() LimitOption { return limitFunc(func(s *limitSettings) { s.sk
 //
 //   - It gives the place back (ReleaseWhileWaiting), or never waits, not for a child or for
 //     the next try of a call either: no more Slots than max.
-//   - It keeps the place, as a house does while the fitters are on its roof: one Slot, and no
+//   - It keeps the place, as the one open payout of a seller does while a person looks at it: one Slot, and no
 //     ReleaseWhileWaiting. A waiting run keeps the key and not the worker's Slot, so the next
 //     run asks, and with one Slot the runs ask one after the other. Long work of one then
 //     holds up all the others: put it in a child with a queue of its own.
@@ -644,7 +650,9 @@ const (
 	Skip                   // no run for a tick that was missed
 	// FireAll makes one run for each tick. The runs of several missed ticks are all
 	// due now and go on beside each other, in no order: a body must not count on
-	// the run of an older tick having ended.
+	// the run of an older tick having ended. For one piece of work for each missed time, in
+	// order, use FireOnce and let its one run go over all that is due by its Tick and not
+	// done yet.
 	FireAll
 )
 

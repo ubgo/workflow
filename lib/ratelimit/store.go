@@ -16,6 +16,11 @@ import (
 // level plus c is at most Capacity. Shopify's REST limit is Capacity 40,
 // LeakPerSecond 2 with cost 1 per call; its GraphQL limit is cost based
 // (Capacity 1000, LeakPerSecond 50, a cost per query).
+//
+// A provider that counts n calls in any minute has no such bucket. For it, Capacity plus 60
+// times LeakPerSecond must be at most n: with n = 30, take Capacity 5 and LeakPerSecond
+// 25.0/60. Capacity 30 with 0.5 lets 60 calls through in the first minute, 30 at once and
+// 30 that leak out meanwhile. ExampleBucketSpec counts both.
 type BucketSpec struct {
 	Capacity      float64 // the most units it holds; more than 0
 	LeakPerSecond float64 // the units that drain each second; more than 0

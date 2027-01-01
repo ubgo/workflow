@@ -66,3 +66,46 @@ func ExampleLimit_TryTake() {
 	// 1s <nil>
 	// 0s <nil>
 }
+
+// The provider allows 30 calls in any minute. A program that always has more to send asks for
+// five minutes, with two buckets, and counts the calls of its busiest minute.
+func ExampleBucketSpec() {
+	for _, spec := range []ratelimit.BucketSpec{
+		{Capacity: 5, LeakPerSecond: 25.0 / 60},
+		{Capacity: 30, LeakPerSecond: 0.5},
+	} {
+		clk := clock.NewFake(time.Date(2030, 1, 1, 9, 0, 0, 0, time.UTC))
+		limit, err := ratelimit.New(nil, spec, ratelimit.WithClock(clk))
+		if err != nil {
+			log.Fatal(err)
+		}
+		var calls []time.Time
+		for range 5 * 60 {
+			for {
+				wait, err := limit.TryTake(context.Background(), "provider", 1)
+				if err != nil {
+					log.Fatal(err)
+				}
+				if wait > 0 {
+					break
+				}
+				calls = append(calls, clk.Now())
+			}
+			clk.Advance(time.Second)
+		}
+		busiest := 0
+		for i, first := range calls {
+			n := 0
+			for _, c := range calls[i:] {
+				if c.Sub(first) < time.Minute {
+					n++
+				}
+			}
+			busiest = max(busiest, n)
+		}
+		fmt.Printf("Capacity %v: at most 30 in a minute: %v\n", spec.Capacity, busiest <= 30)
+	}
+	// Output:
+	// Capacity 5: at most 30 in a minute: true
+	// Capacity 30: at most 30 in a minute: false
+}

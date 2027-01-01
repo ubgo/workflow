@@ -17,7 +17,7 @@ if err != nil {
 ```
 
 - `Capacity` is how much may come at once.
-- `LeakPerSecond` is how fast room comes back. For 100 requests a minute, take `100.0 / 60`.
+- `LeakPerSecond` is how fast room comes back. A service that allows 100 requests in any minute counts both numbers: `Capacity` plus 60 times `LeakPerSecond` must be at most 100. Take 10 and `90.0 / 60`. With 100 and `100.0 / 60`, 200 requests go out in the first minute.
 - The first argument is where the levels are kept. [`MemoryBuckets`](https://pkg.go.dev/github.com/ubgo/workflow/lib/ratelimit#MemoryBuckets) is for one process.
 - The clock is there for the example. Without the option it is the real one.
 

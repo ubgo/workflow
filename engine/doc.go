@@ -17,6 +17,10 @@
 //   - engine/versions: which version of a flow new runs get.
 //   - engine/backendtest: the suite every backend passes.
 //
+// The examples of a method are listed by
+// "go doc -ex github.com/ubgo/workflow/engine.Engine", and one is printed by
+// "go doc github.com/ubgo/workflow/engine.ExampleEngine_Reset_failedChild".
+//
 // The engine is standard library only and imports nothing above the
 // contract.
 package engine

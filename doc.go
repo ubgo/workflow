@@ -40,7 +40,9 @@
 //
 // # Which one do I need
 //
-//   - Start once per order: [Key]. Later or on a timetable: [At], [Schedule].
+//   - Start once per order: [Key] with [KeepKey]. With Key alone the order can start again
+//     when its run is done; while the run stands failed it cannot, with either of them.
+//   - Start later or on a timetable: [At], [Schedule]. A failed run stops no later tick.
 //   - Start in the transaction that saves the order: Engine.Tx of package engine.
 //   - Call another service: [Do] with an [Action]. A small step of your own: [Run].
 //   - Try again, or never again: [Retry], [Permanent]. Never by a loop around a [Do].
@@ -51,9 +53,13 @@
 //     them fails, it is repaired through the parent, and that stops those that still work.
 //   - Long work that a person must be able to repair alone: [Flow.Start] in a [Run], and
 //     not Spawn. It reports back with [Send]. See [Detach].
-//   - At most n at once, or n a day: [Flow.LimitBy]. At most n a minute: package
-//     lib/ratelimit.
-//   - Give back what was done: [Compensating]; from outside the flow, package undo.
+//   - At most n runs at work at once, or n a day: [Flow.LimitBy]. At most n calls a minute:
+//     package lib/ratelimit.
+//   - At most n places that stay taken when the run fails (a shelf, a seat, a room): rows in
+//     a table of your own. LimitBy counts runs that work or wait, and gives the place of a
+//     failed or changed run to the next. See Example_placesInATable of package engine.
+//   - Give back what was done: calls of the body made with [Compensating]. A run that has
+//     stopped gives nothing back by itself: package undo does it from outside.
 //   - Go on for years: [Flow.ContinueAsNew]. Change the code of waiting runs: [Version].
 //   - Repair a failed run: Engine.PlanReset, then Engine.Reset. When only the flow's own
 //     code was wrong: Engine.Resume.

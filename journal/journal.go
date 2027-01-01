@@ -126,6 +126,9 @@ type ResetRequest struct {
 	// a group of which some failed: 97 of 100 payouts went out, and the reset is
 	// to start the other three. Without it the 97 run again too, each from its
 	// start. A child with another input is another child, and runs.
+	//
+	// It holds at every depth: a child that starts again keeps its own done children too.
+	// But that child itself starts from its start, and sleeps its whole sleep again.
 	KeepDone bool
 	// DropSignals leaves the signals that waits at or after From took taken
 	// in the old attempt. Without it they are kept again, in the order the

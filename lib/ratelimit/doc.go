@@ -42,7 +42,23 @@
 // The levels live in a BucketStore: MemoryBuckets in this process, or a shared
 // store so that several workers draw from one bucket. sqlstore.Buckets is one,
 // on the app's database, behind a small adapter the app writes: its methods
-// take plain numbers, since sqlstore does not import this package. It
+// take plain numbers, since sqlstore does not import this package. Copy it:
+//
+//	type shared struct{ b *sqlstore.Buckets } // ratelimit.New(shared{store.Buckets()}, spec)
+//
+//	func (s shared) Take(ctx context.Context, key string, spec ratelimit.BucketSpec, cost float64, _ time.Time) (time.Duration, error) {
+//		return s.b.Take(ctx, key, spec.Capacity, spec.LeakPerSecond, cost)
+//	}
+//
+//	func (s shared) Reserve(ctx context.Context, key string, spec ratelimit.BucketSpec, cost float64, _ time.Time) (time.Duration, error) {
+//		return s.b.Reserve(ctx, key, spec.Capacity, spec.LeakPerSecond, cost)
+//	}
+//
+//	func (s shared) Observe(ctx context.Context, key string, spec ratelimit.BucketSpec, level float64, _ time.Time) error {
+//		return s.b.Observe(ctx, key, spec.Capacity, spec.LeakPerSecond, level)
+//	}
+//
+// The table has a clock of its own, so the time is not handed on. A Buckets
 // saves the key of a bucket as readable text. The key stays until a prune after the
 // bucket has drained, up to an hour later, and for ever with no Retention: use an id,
 // never an email address.
