@@ -213,8 +213,11 @@ type crew struct {
 	waitKey   string         // the key of the first new call that waited
 	moved     time.Time      // when a goroutine last made or finished a call
 	abandoned bool           // branches were left blocked on plain Go after the body parked
-	queue     []func()       // branches held back, when they run one at a time
-	failed    []branchError  // the branches that returned an error
+	// leftAfter is the grace, when the body or a branch outlasted it after a fault or a stop.
+	// Only the goroutine that runs the pass reads and writes it.
+	leftAfter time.Duration
+	queue     []func()      // branches held back, when they run one at a time
+	failed    []branchError // the branches that returned an error
 }
 
 // branchError is the error a branch returned, and whether Get was asked for it.
@@ -392,6 +395,7 @@ func (c *crew) waitOrGrace(done <-chan struct{}) {
 	select {
 	case <-done:
 	case <-time.After(p.grace):
+		c.leftAfter = p.grace
 	}
 }
 

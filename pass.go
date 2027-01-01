@@ -245,7 +245,9 @@ func (p *pass) do(body func(Ctx) ([]byte, error)) journal.PassResult {
 		p.crew.waitOrGrace(settled)
 	}
 	p.closed.Store(true)
-	return p.ending.finish(end)
+	out := p.ending.finish(end)
+	out.LeftAfter = p.crew.leftAfter
+	return out
 }
 
 // stoppedClean reports whether the body's goroutine is over with no fault and

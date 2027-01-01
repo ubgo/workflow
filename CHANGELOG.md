@@ -34,6 +34,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `journal`: `ErrTooSlow` is in the error of a write that was too big for the time it had while the database answered others. `sqlstore` returns it on Postgres when it saves a result of 1 MiB or more, or starts a child with such an input, never in an outage or after a wait for a lock.
 - `journal`: `LiveTx` is an optional ability of a `Tx`: it tells which of many runs have not ended. A run that ends then reads only the children it has to cancel. Without it each child is read, as before.
 
+- `engine`: a worker warns when a pass that was stopped or failed leaves code of the flow at work after the grace, with the run, the flow and the grace: the body of a plain job that ignores its ctx, or a branch blocked on a channel. `journal.PassResult.LeftAfter` tells a host of your own.
 - `ErrUnsaved`: the work was done and its result could not be saved. Its code is `unsaved`.
 - `engine/backend`: `DamagedError` names the rows that a call could not read: the runs of `Query` and `CancelMatching`, and the schedules of `ListSchedules`.
 - `journal`: `OperatorLease` is how long an operator holds a run, for a backend of your own.

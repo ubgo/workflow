@@ -106,6 +106,10 @@ func (p *pass) run(ctx context.Context) {
 		p.e.logf(slog.LevelWarn, "a Go branch failed and the flow never asked for its error: call Get on its Future",
 			"run", p.id, "flow", p.c.Row.Flow, "call", s.Call, "err", s.Msg)
 	}
+	if res.LeftAfter > 0 {
+		p.e.logf(slog.LevelWarn, "the pass is over, but the flow has code in no call that is still at work after the grace: it is left so, and another pass of the run may work beside it. Let that code obey its ctx, put long work in a call, or use a longer Grace",
+			"run", p.id, "flow", p.c.Row.Flow, "grace", res.LeftAfter)
+	}
 	end = p.settle(ctx, k, res)
 }
 
