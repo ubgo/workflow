@@ -74,15 +74,25 @@ func (m *wordLife) giveBackByHand(left *undo.NotCoveredError) (more []string) {
 	return slices.DeleteFunc(more, func(name string) bool { return slices.Contains(left.Keys, name) })
 }
 
-// namesFrom are the names that undo has for the calls, and for all below them.
-func (m *wordLife) namesFrom(calls []string) []string {
+// namesFrom are the names that a person passes to Skip for the calls: those that undo has for each
+// and for all below it. Where undo shows another attempt of the call, it is the name that undo said.
+func (m *wordLife) namesFrom(calls []string) (out []string) {
 	all, err := m.names()
 	if err != nil {
 		m.Fatal(err, m.log)
 	}
-	return slices.DeleteFunc(all, func(name string) bool {
-		return !slices.ContainsFunc(calls, func(call string) bool { return name == call || strings.HasPrefix(name, call+"/") })
-	})
+	for _, call := range calls {
+		before := len(out)
+		for _, name := range all {
+			if name == call || strings.HasPrefix(name, call+"/") {
+				out = append(out, name)
+			}
+		}
+		if len(out) == before {
+			out = append(out, call)
+		}
+	}
+	return out
 }
 
 // behindName are the charges that the bank has of a name of undo: those that the call asked for, or
