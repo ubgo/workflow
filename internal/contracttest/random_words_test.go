@@ -63,7 +63,8 @@ func holdWords(t *testing.T, n int64, deaths bool) {
 	t.Logf("%d of the %d groups are of this share", mine, len(lives.WordGroups))
 }
 
-// wordsWithRace is how many lives of a group the run with the race detector plays.
+// wordsWithRace is how many lives of a group the run with the race detector plays. They are not
+// all: the full run plays the full number in the jobs of task test:words.
 const wordsWithRace = 200
 
 func shareOf(t *testing.T) shares.Share {

@@ -139,6 +139,7 @@ jobs:
         run: task sqlite:drivers
 
   # The store's own suite on SQLite and Postgres, and what one job takes of it.
+  # test:words is the full number of the random lives in memory; the jobs of task test play a few.
   store:
     if: ${{ !inputs.rehearsal && !inputs.hours && !inputs.check && inputs.packages == '' }}
     name: store ${{ matrix.run }}
