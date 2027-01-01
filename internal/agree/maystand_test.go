@@ -141,6 +141,8 @@ func TestOnlyWhatCameAfterTheErrorIsExcused(t *testing.T) {
 		says          bool  // the words of a restart were added to the error
 		seen          int64 // what the order had saved when somebody saw its end, 0 when nobody did
 		resumed       bool  // the order went on since, and failed again in the same attempt
+		spawned       bool  // the child is the item of a Spawn
+		lateEnd       bool  // the end of that came after all that the order did
 		isLater       bool
 	}{
 		"after the error":                                              {after: 1, says: true, isLater: true},
@@ -153,6 +155,8 @@ func TestOnlyWhatCameAfterTheErrorIsExcused(t *testing.T) {
 		"before the error, and after it":                               {before: 1, after: 1, says: true},
 		"before the error, and after it, as somebody saw":              {before: 1, after: 1, says: true, seen: 500},
 		"before a second error of the attempt, and the first was seen": {after: 1, seen: 500, resumed: true},
+		"after the error, an item of a Spawn":                          {spawned: true, after: 1, says: true, isLater: true},
+		"after the error, an item whose end the order did not hear":    {spawned: true, lateEnd: true, after: 1, says: true},
 		"the order has no line of it":                                  {says: true},
 		"it had paid, and the order heard it":                          {leaves: true, after: 1, says: true},
 	} {
@@ -165,7 +169,15 @@ func TestOnlyWhatCameAfterTheErrorIsExcused(t *testing.T) {
 				return workflow.Do(ctx, "charge", act("charge"), in)
 			})
 			order := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
-				if _, err := workflow.Call(ctx, "parcel", parcel, in); err != nil {
+				if c.spawned {
+					parcels, err := workflow.Spawn(ctx, "parcel", parcel, []string{in})
+					if err != nil {
+						return "", err
+					}
+					if _, err := workflow.Wait(ctx, "parcels", parcels.Done()); err != nil {
+						return "", err
+					}
+				} else if _, err := workflow.Call(ctx, "parcel", parcel, in); err != nil {
 					return "", err
 				}
 				if _, err := workflow.Do(ctx, "look", act("look"), in, workflow.ReadOnly()); err != nil {
@@ -186,7 +198,7 @@ func TestOnlyWhatCameAfterTheErrorIsExcused(t *testing.T) {
 			if c.leaves { // its list has the old charge, so it hides the new one alone
 				lie.code, lie.left, want = "partial", "parcel#0/charge#0", leavesOut
 			}
-			readers := agree.Readers{Store: wentOn{lie, c.before, c.after, c.says}, Run: "o"}
+			readers := agree.Readers{Store: wentOn{lie, c.before, c.after, c.says, c.lateEnd}, Run: "o"}
 			if c.seen > 0 {
 				readers.Ended = agree.Ends{}
 				readers.Ended.See(seenAt(ctx, t, lie, c.seen, c.resumed))
@@ -209,7 +221,7 @@ func TestOnlyWhatCameAfterTheErrorIsExcused(t *testing.T) {
 type wentOn struct {
 	journal.InlineStore
 	before, after int
-	says          bool
+	says, lateEnd bool
 }
 
 func (w wentOn) View(ctx context.Context, run journal.RunID) (journal.View, error) {
@@ -220,6 +232,12 @@ func (w wentOn) View(ctx context.Context, run journal.RunID) (journal.View, erro
 	v.Records = slices.Clone(v.Records)
 	for i := range v.Records { // room between what the run saved
 		v.Records[i].Seq *= 10
+		if v.Records[i].Kind == journal.KindSignal { // the clock of the store is ahead of that of the host
+			v.Records[i].At = v.Records[i].At.Add(time.Hour)
+			if w.lateEnd {
+				v.Records[i].Seq = 900
+			}
+		}
 	}
 	if run != "o" {
 		v.Records = append(v.Records, journal.Record{

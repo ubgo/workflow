@@ -217,7 +217,7 @@ func (h *history) walk(ctx context.Context, st journal.InlineStore, run journal.
 	h.notePruned(v, prefix, last, isRefund)
 	h.noteBodies(run, parts, name)
 	byID := map[string]*thing{}
-	callers, order := map[journal.RunID][]caller{}, []journal.RunID{}
+	callers, order, heardTo := map[journal.RunID][]caller{}, []journal.RunID{}, h.heardTo(v)
 	for i, s := range parts {
 		for _, r := range s.Records {
 			if r.Kind == journal.KindDo || r.Kind == journal.KindRun {
@@ -236,7 +236,7 @@ func (h *history) walk(ctx context.Context, st journal.InlineStore, run journal.
 			if callers[l.Run] == nil {
 				order = append(order, l.Run)
 			}
-			callers[l.Run] = append(callers[l.Run], caller{s.Records[at], l.Identity, who, toldBy(v, s, s.Records[at])})
+			callers[l.Run] = append(callers[l.Run], caller{s.Records[at], l.Identity, who, toldBy(v, s, s.Records[at], heardTo)})
 		}
 	}
 	h.markMixed(byID)
@@ -287,8 +287,8 @@ type toldEnd struct {
 }
 
 // toldBy reads what the call heard. A Spawn is done once its children are started, and hears in a signal
-// that all ended. One that comes after the last pass of its run is heard by nobody.
-func toldBy(v journal.View, s journal.Stretch, r journal.Record) toldEnd {
+// that all ended. One with a number above heardTo came after the last pass of its run, and is heard by nobody.
+func toldBy(v journal.View, s journal.Stretch, r journal.Record, heardTo int64) toldEnd {
 	isSpawn := r.Kind == journal.KindSpawn
 	if !isSpawn && r.Status != journal.StatusDone && (r.Err == nil || r.Err.End == nil) {
 		return toldEnd{}
@@ -301,7 +301,7 @@ func toldBy(v journal.View, s journal.Stretch, r journal.Record) toldEnd {
 			case x.Kind != journal.KindSignal:
 			case !isSpawn && x.Key == r.Took:
 				return toldEnd{x.Seq, r.NothingLeft || r.NoEffect || r.Status != journal.StatusDone && r.Definite}
-			case isSpawn && x.ID == name && !x.At.After(v.LastPass) && json.Unmarshal(x.Output, &g) == nil:
+			case isSpawn && x.ID == name && x.Seq <= heardTo && json.Unmarshal(x.Output, &g) == nil:
 				return toldEnd{x.Seq, g.NothingLeft}
 			}
 		}

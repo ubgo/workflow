@@ -803,8 +803,13 @@ func (m *wordLife) holdMaybes(all []journal.Standing) {
 // holdQuestions does the same for what undo asks a person. A person has to look at what the
 // body of a plain job did, however clear it is, and at a pruned generation or child.
 func (m *wordLife) holdQuestions(left *undo.NotCoveredError) {
+	reasons := agree.Reasons(left)
 	for _, name := range left.Keys {
-		last := name[strings.LastIndex(name, "/")+1:]
+		last, why := name[strings.LastIndex(name, "/")+1:], reasons[name]
+		if strings.Contains(why, "may have given it back, or not") && !strings.Contains(why, "nobody knows") && m.isBackUnheard(pathOf(name)) {
+			m.count["undo asks a person, after "+backOverSpawn]++ // as Standings does
+			continue
+		}
 		if gone := strings.Contains(left.Error(), name+" (child run "); !gone && last != journal.FromBody && !agree.IsAttempt(last) {
 			m.holdMaybe("undo asks a person", pathOf(name), left.Error(), m.whyMaybe)
 		}

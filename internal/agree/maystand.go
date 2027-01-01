@@ -289,6 +289,16 @@ func (h *history) childAbove(run, below journal.RunID) journal.RunID {
 	return ""
 }
 
+// heardTo is the highest number of what the run may have heard before it ended: of what it had when somebody
+// saw its error, else of what is surely older than the last thing that it did. The times do not say it, since
+// a signal has that of the store and a pass that of its host.
+func (h *history) heardTo(v journal.View) int64 {
+	if seen, isSeen := h.ended[v.Run]; isSeen && seen.isOf(v) {
+		return seen.last
+	}
+	return h.lastSeq(v) - 1
+}
+
 // lastSeq is the number of the last thing that the current attempt did before it ended.
 func (h *history) lastSeq(v journal.View) (last int64) {
 	took := map[string]bool{}

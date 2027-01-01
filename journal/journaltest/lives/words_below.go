@@ -129,6 +129,7 @@ func (b *runsBelow) start(ctx workflow.Ctx, m *wordLife, at place, s wordStep) (
 		items = append(items, "y")
 	}
 	var heard []string
+	isHeard := map[string]bool{} // by item: one that gave its own charge back has no id to tell
 	var err error
 	if b.way == byCall || b.way == byLooseCall {
 		for _, item := range items {
@@ -141,7 +142,7 @@ func (b *runsBelow) start(ctx workflow.Ctx, m *wordLife, at place, s wordStep) (
 				return "", err
 			}
 			if err == nil {
-				heard = append(heard, id)
+				heard, isHeard[item] = append(heard, id), true
 			}
 		}
 	} else if heard, err = b.spawn(ctx, m, path, s, items); err != nil {
@@ -149,7 +150,7 @@ func (b *runsBelow) start(ctx workflow.Ctx, m *wordLife, at place, s wordStep) (
 	}
 	b.isOver[at.run] = true
 	for _, r := range b.runs {
-		if r.parent == at.run && !slices.Contains(heard, r.id) {
+		if r.parent == at.run && !isHeard[r.item] && (r.id == "" || !slices.Contains(heard, r.id)) {
 			m.doubt(r.path, unheardBelow)
 			b.tells(m, r)
 		}
