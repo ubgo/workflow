@@ -99,6 +99,7 @@ var historyReaders = map[string]string{
 	"journal/plan.go newKeys":               "no attempt comes after a line that gave something back",
 	"journal/forward.go whyNotRepeatable":   "no attempt comes after a line that gave something back",
 	"journal/forward.go childBlockers":      "no attempt comes after a line that gave something back, itself or below it",
+	"journal/forward.go movedItems":         "as childBlockers: no attempt comes after a line that gave something back",
 	"journal/forward.go couldUndoTwice":     "no attempt of a run that gives something back comes after a line that did anything",
 	"journal/forward.go blockersAbove":      "a child of a line is let go, and never starts again",
 	"journal/plannotes.go laterAction":      "a later attempt is never pruned before an older one that shares its work (isNeededByOlder)",
