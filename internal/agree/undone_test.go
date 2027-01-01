@@ -18,6 +18,8 @@ type deadLine struct {
 	isDown *bool
 }
 
+func (deadLine) CanUndo() bool { return true }
+
 func (d deadLine) Undo(ctx context.Context, _, _ string) error {
 	_, _ = workflow.CallKey(ctx)
 	if *d.isDown {
