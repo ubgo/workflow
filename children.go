@@ -197,7 +197,7 @@ func awaitChild[Out any](sc *scope, r journal.Record, flow string, set childSett
 	var zero Out
 	p := sc.p
 	slot := source{name: p.addressOf(r).EndSignal(), internal: true}
-	sig, ok := p.takeSignal([]source{slot}, r.WakeAt, time.Time{})
+	sig, ok := p.takeSignal([]source{slot}, r.WakeAt, 0)
 	now, err := p.clock()
 	if err != nil {
 		return zero, err
@@ -207,7 +207,7 @@ func awaitChild[Out any](sc *scope, r journal.Record, flow string, set childSett
 		if err := p.refreshSignals(); err != nil {
 			return zero, p.halt(err)
 		}
-		sig, ok = p.takeSignal([]source{slot}, r.WakeAt, time.Time{})
+		sig, ok = p.takeSignal([]source{slot}, r.WakeAt, 0)
 	}
 	switch {
 	case ok:

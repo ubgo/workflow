@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"slices"
 	"strings"
@@ -55,8 +56,8 @@ type sinceReached struct{}
 
 func (sinceReached) waitOpt(s *waitSettings) { s.sinceReached = true }
 
-// SinceReached makes a Wait take only a signal kept at or after the moment the
-// wait was first reached, so an approval that came after last month's deadline
+// SinceReached makes a Wait take only a signal that the store kept after this wait, which it
+// saves as soon as the run reaches it. So an approval that came after last month's deadline
 // never decides this month's. When a reset makes the wait again, it takes the signal that
 // it took the last time, and passes over one that was too old for it then.
 //
@@ -224,6 +225,18 @@ type takenSignal struct {
 	value any
 }
 
+// after is the number, in the store's order, after which a signal must have been kept to count:
+// with SinceReached that of the wait. A wait that is not saved yet has every signal before it.
+func (set waitSettings) after(found bool, r journal.Record) int64 {
+	switch {
+	case !set.sinceReached:
+		return 0
+	case !found:
+		return math.MaxInt64
+	}
+	return r.Seq
+}
+
 // errTimedOut tells a Select's own timeout from any other.
 var errTimedOut = fmt.Errorf("%w: no signal came in time", ErrTimeout)
 
@@ -279,18 +292,14 @@ func awaitSignal(ctx Ctx, c call, sources []source, set waitSettings) (takenSign
 			r.WakeAt = now.Add(max(set.timeout, 0))
 		}
 	}
-	since := time.Time{}
-	if set.sinceReached {
-		since = r.Reached
-	}
 	due := !r.WakeAt.IsZero() && !now.Before(r.WakeAt)
-	deadline := set.deadline(m.found, r.WakeAt)
-	sig, ok := p.takeSignal(sources, deadline, since)
+	deadline, after := set.deadline(m.found, r.WakeAt), set.after(m.found, r)
+	sig, ok := p.takeSignal(sources, deadline, after)
 	if !ok && due { // a signal kept in time, but after this pass read them, still wins
 		if err := p.refreshSignals(); err != nil {
 			return takenSignal{}, p.halt(err)
 		}
-		sig, ok = p.takeSignal(sources, deadline, since)
+		sig, ok = p.takeSignal(sources, deadline, after)
 	}
 	switch {
 	case ok:
@@ -340,10 +349,10 @@ func (p *pass) readSignal(key string, sources []source, name, codec string, payl
 }
 
 // takeSignal is history.takeSignal under the pass's lock.
-func (p *pass) takeSignal(sources []source, deadline, since time.Time) (journal.Record, bool) {
+func (p *pass) takeSignal(sources []source, deadline time.Time, after int64) (journal.Record, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.history.takeSignal(sources, deadline, since)
+	return p.history.takeSignal(sources, deadline, after)
 }
 
 // refreshSignals adds the signals the store kept since the pass read them, and forgets

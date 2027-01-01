@@ -316,10 +316,10 @@ type archiveOptions struct {
 }
 
 // isOfferedTo reports whether signal r, which wait took, passes every SinceReached once a
-// reset keeps it again: it came after that wait was reached, or passed already. An older one
+// reset keeps it again: the store kept it after that wait, or it passed already. An older one
 // was taken by a wait that asks for no such thing, perhaps after one with SinceReached had
 // passed over it, and that one must pass over it again.
-func (r Record) isOfferedTo(wait Record) bool { return r.Offered || !r.At.Before(wait.Reached) }
+func (r Record) isOfferedTo(wait Record) bool { return r.Offered || r.Seq > wait.Seq }
 
 // moveFrom moves records to the history of the current stretch, with the signals
 // the library sent them. The end of a child that a moved wait took is kept again.

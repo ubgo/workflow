@@ -188,14 +188,16 @@ func (h *history) addSignal(r journal.Record, taken bool) {
 }
 
 // takeSignal marks and returns the first kept signal of any of the sources, kept
-// before the deadline and, when since is set, not before the wait was reached.
-func (h *history) takeSignal(sources []source, deadline, since time.Time) (journal.Record, bool) {
+// before the deadline and, in the store's order, after the record with the number after (0:
+// whenever). That order and not the times tells which of two came first: the wait has the
+// time of its host, whose clock may be ahead of the store's or behind it.
+func (h *history) takeSignal(sources []source, deadline time.Time, after int64) (journal.Record, bool) {
 	for i := range h.signals {
 		s := &h.signals[i]
 		if s.taken || !slices.ContainsFunc(sources, func(x source) bool { return x.name == s.rec.ID }) {
 			continue
 		}
-		if !s.rec.Offered && (!deadline.IsZero() && !s.rec.At.Before(deadline) || s.rec.At.Before(since)) {
+		if !s.rec.Offered && (!deadline.IsZero() && !s.rec.At.Before(deadline) || s.rec.Seq <= after) {
 			continue
 		}
 		s.taken = true

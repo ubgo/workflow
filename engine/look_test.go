@@ -32,7 +32,12 @@ func TestALookTakesASignalOfTheSameMoment(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got, err := h.Result(r.ctx); err != nil || got.N != 7 {
+			got, err := h.Result(r.ctx)
+			if name == "wait since reached" { // the signal was there before the wait
+				if !errors.Is(err, workflow.ErrTimeout) {
+					t.Errorf("with an older signal there: %+v, %v; want ErrTimeout", got, err)
+				}
+			} else if err != nil || got.N != 7 {
 				t.Errorf("with the signal there: %+v, %v; want 7", got, err)
 			}
 			h, err = fl.Start(r.ctx, r.eng, in{})
