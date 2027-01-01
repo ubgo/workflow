@@ -97,7 +97,8 @@ const (
 	// PassGaveBack: the run was handed back unsettled (a codec without its
 	// key, a store error that may last, a panic in host code, an Observer
 	// that panicked on the running notice), or its lease ran out before the
-	// body began; it is due again later, or now in that last case.
+	// body began, or it took the end of a child that was reset since; it is due
+	// again later, or now in those last two cases.
 	PassGaveBack PassLeft = "gave back"
 	// PassStopped: the host stopped the pass (its ctx ended); the run was
 	// handed back, due now.

@@ -133,7 +133,7 @@ func (s *Store) Put(ctx context.Context, run RunID, lease Lease, recs ...Record)
 		}
 		for _, r := range recs { // before the first change
 			if r.Took != "" && !st.hasSignal(r.Took) {
-				return fmt.Errorf("%w: run %s: the signal %s that %s takes was withdrawn since the pass read it", ErrLeaseLost, run, r.Took, r.Key)
+				return fmt.Errorf("%w (%w): run %s: %s takes the signal %s", ErrWithdrawn, ErrLeaseLost, run, r.Key, r.Took)
 			}
 		}
 		was := st.size()

@@ -14,6 +14,11 @@ var (
 	// ErrLeaseLost: another worker holds the run; nothing was saved.
 	ErrLeaseLost = errors.New("workflow: lease lost: another worker holds the run")
 
+	// ErrWithdrawn is in the error of a Put, beside ErrLeaseLost, whose record takes a
+	// signal that the run no longer has: the end of a child that was reset since the pass
+	// read it. Nothing was saved. The pass that comes next reads the signals anew.
+	ErrWithdrawn = errors.New("workflow: a signal was withdrawn since the pass read it")
+
 	// ErrTooSlow is in the error of a Put, a Settle or the start of a child that carried
 	// so much that it did not get through in the time it had, while the store answered
 	// others. To send it again helps only on a faster line or with a longer lease. A

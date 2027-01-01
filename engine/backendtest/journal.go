@@ -50,7 +50,9 @@ func journalPutAll(t *testing.T, h Harness) {
 	c := f.claimOne("pa", id)
 	took := rec("ok#0", journal.StatusDone)
 	took.Kind, took.Took = journal.KindWait, journal.SignalKey("ok", 0)
-	f.wantLeaseLost("Put", f.be.Put(f.ctx, id, c.Lease, rec("a#0", journal.StatusDone), took))
+	err := f.be.Put(f.ctx, id, c.Lease, rec("a#0", journal.StatusDone), took)
+	f.wantLeaseLost("Put", err)
+	f.wantErr("Put", err, journal.ErrWithdrawn)
 	if recs := f.records(id); len(recs) != 0 {
 		t.Fatalf("a refused Put saved %+v", recs)
 	}

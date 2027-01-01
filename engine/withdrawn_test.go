@@ -22,7 +22,7 @@ type oldLook struct {
 func (b *oldLook) Snapshot(ctx context.Context, run workflow.RunID) (journal.Snapshot, error) {
 	s, err := b.Backend.Snapshot(ctx, run)
 	for _, r := range s.Records {
-		if r.Kind == journal.KindSignal && strings.HasPrefix(r.ID, "~ended/") && b.began.CompareAndSwap(false, true) {
+		if r.Kind == journal.KindSignal && strings.HasPrefix(r.ID, "~end") && b.began.CompareAndSwap(false, true) {
 			b.then()
 		}
 	}
@@ -78,5 +78,43 @@ func TestAWithdrawnEndIsForgottenByThePassThatReadIt(t *testing.T) {
 	}
 	if strings.Contains(r.log.String(), "gave the run back") {
 		t.Errorf("a pass gave the run back:\n%s", r.log.String())
+	}
+}
+
+// A pass takes the end of a child that was reset alone since the pass read it, with no
+// look at the signals in between. The store refuses that, and the run is due again at
+// once, by a clock that stands still: nothing is wrong that time would mend.
+func TestARefusedTakeOfAWithdrawnEndIsTriedAgainAtOnce(t *testing.T) {
+	r := newFakeRig(t)
+	var tried atomic.Bool
+	kid := workflow.Define("once-failed", func(workflow.Ctx, in) (out, error) {
+		if tried.CompareAndSwap(false, true) {
+			return out{}, errors.New("the first attempt fails")
+		}
+		return out{N: 7}, nil
+	})
+	fl := workflow.Define("calls-once", func(ctx workflow.Ctx, _ in) (out, error) {
+		return workflow.Call(ctx, "kid", kid, in{ID: "c"})
+	})
+	be := &oldLook{Backend: r.be}
+	eng := r.engineOn(be)
+	be.then = func() {
+		kid := r.failedOf("once-failed")
+		if err := eng.Reset(r.ctx, kid, journal.ResetRequest{From: journal.FromBody}); err != nil {
+			t.Errorf("the reset of the child alone: %v", err)
+		}
+		r.eventually("the child to be done", func() bool { return r.status(kid) == journal.RunDone })
+	}
+	r.worker(eng, defs(fl, kid))
+	h, err := fl.Start(r.ctx, eng, in{ID: "p"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.eventually("the parent to be done", func() bool { return r.status(h.Ref()) == journal.RunDone })
+	if got, err := h.Result(r.ctx); err != nil || got.N != 7 {
+		t.Errorf("the parent has %+v, %v; want the result of the second attempt", got, err)
+	}
+	if !strings.Contains(r.log.String(), journal.ErrWithdrawn.Error()) {
+		t.Errorf("setting: no take was refused as withdrawn:\n%s", r.log.String())
 	}
 }

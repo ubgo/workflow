@@ -40,7 +40,9 @@ func (p *pass) settle(ctx context.Context, k *keeper, res journal.PassResult) pa
 	if set.Abandon && !stopped {
 		p.countSlow(&set, res.Err)
 	}
-	set.DueAt = p.retryAt(set, stopped)
+	if set.DueAt = p.retryAt(set, stopped); errors.Is(res.Err, journal.ErrWithdrawn) {
+		set.DueAt = set.Now // the next pass reads the signals anew, so it cannot meet the same one
+	}
 	if set.Abandon && !stopped && res.Err != nil {
 		p.e.logf(slog.LevelWarn, "the pass gave the run back", "run", p.id, "flow", p.c.Row.Flow, "due", set.DueAt, "err", p.e.saved(res.Err).Msg)
 	}

@@ -16,8 +16,8 @@ type Journal interface {
 
 	// Put creates or replaces records by Key, all or none, while lease is the
 	// run's current lease; otherwise it saves nothing and returns
-	// ErrLeaseLost, as it does when a record takes a signal the run no longer
-	// has. A record keeps the Seq of its first save.
+	// ErrLeaseLost, as it does, with ErrWithdrawn, when a record takes a signal the
+	// run no longer has. A record keeps the Seq of its first save.
 	Put(ctx context.Context, run RunID, lease Lease, recs ...Record) error
 
 	// Reset starts the next attempt of the run from one call, in one write
