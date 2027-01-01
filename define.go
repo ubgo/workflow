@@ -74,8 +74,14 @@ func UpgradeFrom(n int) DefineOption {
 
 // ContinueFrom lets the next ContinueAsNew generation of a run pinned to
 // version n or later, below this body's, start on this body. Without it a
-// generation keeps its run's pin. The body converts older state with a branch
-// on Info(ctx).PrevPin.
+// generation keeps its run's pin. The body converts older state when Info(ctx).Version is
+// its own version and the state itself says that it is old, such as by a field that the
+// new form leaves empty.
+//
+// Info(ctx).PrevPin is no ground to convert. With UpgradeFrom this body also finishes a
+// generation that the old version began, and both that one and the next have the old pin
+// before them: the state would be converted twice. After Engine.Move the next one has the
+// new pin before it, and its state is still old.
 func ContinueFrom(n int) DefineOption {
 	return defineFunc(func(s *flowSettings) { s.carry = n })
 }

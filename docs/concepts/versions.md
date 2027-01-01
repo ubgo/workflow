@@ -143,6 +143,8 @@ An operator can move a run to another version with [`Move`](https://pkg.go.dev/g
 
 So keep the body of version 1 until the runs you moved back are gone. A body of version 2 with `UpgradeFrom(1)` would take such a run too, and its branch on `Info(ctx).Version` would go the new way, which is not the way the run went. The run then stops as changed before any new call is made. Put the body of version 1 back and call [`Resume`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Resume): it goes on where it was.
 
+Look at the state of a run that lives on with `ContinueAsNew` before you move it back: when version 2 has converted it, version 1 cannot read it, and may take a price for 0.
+
 There is one limit. If the new way makes all the calls the run has saved, and then more of its own, nothing differs from the history, and the run goes on the new way.
 
 ## Which changes need a new version
@@ -172,7 +174,7 @@ A `Timeout` for the whole run that a deploy adds or changes counts for the runs 
 
 ## Runs that go on for years
 
-A run that uses [`ContinueAsNew`](waiting.md#runs-that-live-for-months) keeps its version from one generation to the next. Otherwise a new body could read an old state wrongly, and nobody would notice. A new body says that it can read the state of older generations with [`ContinueFrom`](https://pkg.go.dev/github.com/ubgo/workflow#ContinueFrom). `Info(ctx).PrevPin` tells it which version the generation before was on.
+A run that uses [`ContinueAsNew`](waiting.md#runs-that-live-for-months) keeps its version from one generation to the next. Otherwise a new body could read an old state wrongly, and nobody would notice. A new body says that it can read the state of older generations with [`ContinueFrom`](https://pkg.go.dev/github.com/ubgo/workflow#ContinueFrom). The body converts an old state when `Info(ctx).Version` is the new one **and** the state itself says that it is old.
 
 <!-- snippet: examples/versions/main.go#plan -->
 ```go
@@ -184,12 +186,13 @@ type Plan struct {
 	Cents    int    `json:"cents,omitempty"` // since version 2
 }
 
-// billingV2 keeps the price in cents. A run of version 1 finishes its month in
-// euros, and comes back with its next generation, which has cents.
+// billingV2 keeps the price in cents. A month that began on version 1 is charged in euros,
+// as it began. The next one begins on version 2, and has cents. Each question is needed: the
+// version says how this month began, and the euros say that the state is still the old one.
 func billingV2(charge workflow.Action[Plan, string]) workflow.Flow[Plan, string] {
 	self := workflow.Ref[Plan, string]("billing")
 	return workflow.Define("billing", func(ctx workflow.Ctx, p Plan) (string, error) {
-		if workflow.Info(ctx).PrevPin == 1 {
+		if workflow.Info(ctx).Version >= 2 && p.Euros > 0 {
 			p.Cents, p.Euros = p.Euros*100, 0
 		}
 		return month(ctx, self, charge, p)
@@ -197,16 +200,18 @@ func billingV2(charge workflow.Action[Plan, string]) workflow.Flow[Plan, string]
 }
 ```
 
-`month` holds what both versions do: it sleeps a month, charges, and continues as new. Acme pays 20 euros a month, and its first month was started by version 1:
+`month` holds what both versions do: it sleeps a month, charges, and continues as new. Three customers pay 20 euros a month. Version 2 comes while Acme is in the first month, and Bolt and Cora in the second. An operator also moves Cora's run to version 2:
 
 <!-- snippet: examples/versions/output.txt#billing -->
 ```text
-charge acme: 20 euros, 0 cents
-charge acme: 0 euros, 2000 cents
-charge acme: 0 euros, 2000 cents
+acme: 20 euros, 2000 cents, 2000 cents
+bolt: 20 euros, 20 euros, 2000 cents, 2000 cents
+cora: 20 euros, 20 euros, 2000 cents, 2000 cents
 ```
 
-With only `UpgradeFrom`, this run would stay on version 1 for ever. With only `ContinueFrom`, the old body must stay to finish the current generation.
+Every month costs 20 euros. Do not convert on `Info(ctx).PrevPin`, the version that the generation before was pinned to. Bolt's second and third month both have 1 there, so the price would be converted twice, and every later month would cost 0. Cora's third month has 2 there, and its state is still old.
+
+With only `UpgradeFrom`, a run would stay on version 1 for ever. With only `ContinueFrom`, the old body must stay to finish the current generation.
 
 ## Saved values and new types
 

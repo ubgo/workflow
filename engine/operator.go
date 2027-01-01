@@ -440,6 +440,10 @@ func (e *Engine) Nodes(ctx context.Context, within time.Duration) ([]backend.Nod
 // Resume. Only a way that makes all the saved calls first, and then others of its
 // own, goes on.
 //
+// A run that lives on with ContinueAsNew may have a state that version 2 converted
+// (workflow.ContinueFrom). The body of 1 then reads the fields it knows as zero, with no
+// error: move such a run back only when 1 can read that state.
+//
 // It returns ErrMisuse for a version that no body here and no running worker
 // serves, ErrRunEnded for a run that has ended, ErrNotFound when there is none,
 // and ErrUnsupported when the backend cannot move runs (backend.CapMove).

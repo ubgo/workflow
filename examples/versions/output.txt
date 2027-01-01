@@ -16,9 +16,9 @@ wednesday, a new order
   => ship-maria-2
 # snippet:end
 # snippet:billing
-  charge acme: 20 euros, 0 cents
-  charge acme: 0 euros, 2000 cents
-  charge acme: 0 euros, 2000 cents
+acme: 20 euros, 2000 cents, 2000 cents
+bolt: 20 euros, 20 euros, 2000 cents, 2000 cents
+cora: 20 euros, 20 euros, 2000 cents, 2000 cents
 # snippet:end
 # snippet:decode
 {Token:tok_7 Max:0 Country:}

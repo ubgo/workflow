@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -236,6 +237,48 @@ func TestRequiredInAnAbsentObject(t *testing.T) {
 		_, err := workflow.RunInline(t.Context(), c.read, "", append(opts, workflow.Clock(clock.NewFake(time.Now().Add(24*time.Hour))))...)
 		if stopped := errors.Is(err, workflow.ErrChanged); stopped != c.stops {
 			t.Errorf("%v: %v", c.saved, err)
+		}
+	}
+}
+
+// stands is a clock that RunInline cannot move: a run with a Store then parks at a
+// sleep that is not over, as it does between two real months.
+type stands struct{ clock.Clock }
+
+// Version 2 of the billing comes after version 1 charged none, one or two months of a
+// run. Every month costs 20 euros, and version 2 finishes in euros the month that it finds.
+func TestEachMonthCostsTheSameAfterTheDeploy(t *testing.T) {
+	const all, month30 = 5, 30 * 24 * time.Hour
+	for charged := range 3 {
+		bank := &bill{paid: map[string][]string{}}
+		self := workflow.Ref[Plan, string]("billing")
+		v1 := workflow.Define("billing", func(ctx workflow.Ctx, p Plan) (string, error) { return month(ctx, self, bank, p) })
+		opts := []workflow.InlineOption{workflow.Store(filestore.Dir(t.TempDir())), workflow.RunIDOf("acme")}
+		start := Plan{Customer: "acme", Months: all, Euros: 20}
+		now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+		for i := range charged + 1 {
+			at := stands{clock.NewFake(now.Add(time.Duration(i) * month30))}
+			if _, err := workflow.RunInline(t.Context(), v1, start, append(opts, workflow.Clock(at))...); !errors.Is(err, workflow.ErrWaiting) {
+				t.Fatalf("setting: version 1 does not sleep: %v", err)
+			}
+		}
+		if n := len(bank.paid["acme"]); n != charged {
+			t.Fatalf("setting: version 1 charged %d months, want %d", n, charged)
+		}
+		later := clock.NewFake(now.Add(all * month30))
+		if _, err := workflow.RunInline(t.Context(), billingV2(bank), start, append(opts, workflow.Clock(later))...); err != nil {
+			t.Fatal(err)
+		}
+		var want []string
+		for i := range all {
+			if i <= charged {
+				want = append(want, "20 euros")
+			} else {
+				want = append(want, "2000 cents")
+			}
+		}
+		if got := bank.paid["acme"]; !slices.Equal(got, want) {
+			t.Errorf("version 1 charged %d months: paid %v, want %v", charged, got, want)
 		}
 	}
 }

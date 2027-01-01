@@ -10,11 +10,15 @@ import (
 	"io"
 	"log"
 	"os"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
+	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/filestore"
+	"github.com/ubgo/workflow/memory"
 )
 
 // Order is what a customer bought.
@@ -142,12 +146,13 @@ type Plan struct {
 	Cents    int    `json:"cents,omitempty"` // since version 2
 }
 
-// billingV2 keeps the price in cents. A run of version 1 finishes its month in
-// euros, and comes back with its next generation, which has cents.
+// billingV2 keeps the price in cents. A month that began on version 1 is charged in euros,
+// as it began. The next one begins on version 2, and has cents. Each question is needed: the
+// version says how this month began, and the euros say that the state is still the old one.
 func billingV2(charge workflow.Action[Plan, string]) workflow.Flow[Plan, string] {
 	self := workflow.Ref[Plan, string]("billing")
 	return workflow.Define("billing", func(ctx workflow.Ctx, p Plan) (string, error) {
-		if workflow.Info(ctx).PrevPin == 1 {
+		if workflow.Info(ctx).Version >= 2 && p.Euros > 0 {
 			p.Cents, p.Euros = p.Euros*100, 0
 		}
 		return month(ctx, self, charge, p)
@@ -171,11 +176,15 @@ func month(ctx workflow.Ctx, self workflow.Flow[Plan, string], charge workflow.A
 	return "", self.ContinueAsNew(ctx, p)
 }
 
-type bill struct{ w io.Writer }
+// bill charges a card, and notes what each customer paid.
+type bill struct {
+	mu   sync.Mutex
+	paid map[string][]string
+}
 
-func (bill) Name() string { return "card.charge" }
-func (bill) Keyed() bool  { return true }
-func (b bill) Run(ctx context.Context, p Plan) (string, error) {
+func (*bill) Name() string { return "card.charge" }
+func (*bill) Keyed() bool  { return true }
+func (b *bill) Run(ctx context.Context, p Plan) (string, error) {
 	key, ok := workflow.CallKey(ctx)
 	if !ok {
 		return "", errors.New("card.charge: called outside a flow, so there is no key")
@@ -184,8 +193,14 @@ func (b bill) Run(ctx context.Context, p Plan) (string, error) {
 }
 
 // request stands for the request to the bank, which takes the money of a key once.
-func (b bill) request(_ string, p Plan) (string, error) {
-	fmt.Fprintf(b.w, "  charge %s: %d euros, %d cents\n", p.Customer, p.Euros, p.Cents)
+func (b *bill) request(_ string, p Plan) (string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	sum := fmt.Sprint(p.Cents, " cents")
+	if p.Euros > 0 {
+		sum = fmt.Sprint(p.Euros, " euros")
+	}
+	b.paid[p.Customer] = append(b.paid[p.Customer], sum)
 	return "paid", nil
 }
 
@@ -268,7 +283,7 @@ func run(ctx context.Context, w io.Writer) error {
 	if err := runCheckout(ctx, w, dir+"/checkout"); err != nil {
 		return err
 	}
-	if err := runBilling(ctx, w, dir+"/billing"); err != nil {
+	if err := runBilling(ctx, w); err != nil {
 		return err
 	}
 	if err := runDecode(ctx, w, dir+"/cards"); err != nil {
@@ -279,17 +294,78 @@ func run(ctx context.Context, w io.Writer) error {
 	return nil
 }
 
-func runBilling(ctx context.Context, w io.Writer, dir string) error {
+// runBilling deploys version 2 while three customers are in the middle of a month. Acme is in
+// the first month, and Bolt in the second, which version 1 began as well. Cora is in the
+// second month too, and an operator moves that run to version 2.
+func runBilling(ctx context.Context, w io.Writer) error {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	bank := &bill{paid: map[string][]string{}}
 	self := workflow.Ref[Plan, string]("billing")
-	v1 := workflow.Define("billing", func(ctx workflow.Ctx, p Plan) (string, error) { return month(ctx, self, bill{w}, p) })
-	opts := []workflow.InlineOption{workflow.Store(filestore.Dir(dir)), workflow.RunIDOf("acme")}
-	start := Plan{Customer: "acme", Months: 3, Euros: 20}
-	if _, err := workflow.RunInline(ctx, v1, start, opts...); !errors.Is(err, workflow.ErrWaiting) {
+	v1 := workflow.Define("billing", func(ctx workflow.Ctx, p Plan) (string, error) { return month(ctx, self, bank, p) })
+	clk := clock.NewFake(time.Date(2027, 1, 1, 9, 0, 0, 0, time.UTC))
+	be := memory.New(memory.WithClock(clk))
+
+	// serve is a process with one version of the flow, until stop.
+	serve := func(fl workflow.Flow[Plan, string]) (eng *engine.Engine, stop func() error, err error) {
+		eng = engine.New(be, engine.Clock(clk))
+		worker := eng.Worker()
+		if err := worker.Register(fl); err != nil {
+			return nil, nil, err
+		}
+		ended := make(chan error, 1)
+		go func() { ended <- worker.Start(ctx) }()
+		return eng, func() error { return errors.Join(worker.Drain(ctx), <-ended) }, eng.Idle(ctx)
+	}
+	pass := func(eng *engine.Engine) error { // a month goes by
+		clk.Advance(30 * 24 * time.Hour)
+		return eng.Idle(ctx)
+	}
+
+	old, stop, err := serve(v1)
+	if err != nil {
 		return err
 	}
-	opts = append(opts, workflow.Clock(clock.NewFake(time.Now().Add(31*24*time.Hour))))
-	_, err := workflow.RunInline(ctx, billingV2(bill{w}), start, opts...)
-	return err
+	start := func(customer string, months int) (workflow.RunRef, error) {
+		run, err := v1.Start(ctx, old, Plan{Customer: customer, Months: months, Euros: 20})
+		if err != nil {
+			return workflow.RunRef{}, err
+		}
+		return run.Ref(), old.Idle(ctx)
+	}
+	if _, err := start("bolt", 4); err != nil {
+		return err
+	}
+	cora, err := start("cora", 4)
+	if err != nil {
+		return err
+	}
+	if err := pass(old); err != nil {
+		return err
+	}
+	if _, err := start("acme", 3); err != nil {
+		return err
+	}
+	if err := stop(); err != nil {
+		return err
+	}
+
+	eng, stop, err := serve(billingV2(bank))
+	if err != nil {
+		return err
+	}
+	if err := eng.Move(ctx, cora, 2); err != nil {
+		return err
+	}
+	for range 3 {
+		if err := pass(eng); err != nil {
+			return err
+		}
+	}
+	for _, c := range []string{"acme", "bolt", "cora"} {
+		fmt.Fprintf(w, "%s: %s\n", c, strings.Join(bank.paid[c], ", "))
+	}
+	return stop()
 }
 
 func main() {
