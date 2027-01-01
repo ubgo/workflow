@@ -60,6 +60,7 @@ type WordGroup struct {
 	kidLinks  bool // the refund of links is a child
 	links     bool // the seed names a refund that is sent without its link, and later with it
 	joins     bool // the seed names how the errors of two calls are joined
+	reuses    bool // the order is undone and deleted, and another one begins under its id
 	moves     bool // the seed names a payment that the second attempt never sends, at another place than before
 }
 
@@ -119,6 +120,8 @@ var WordGroups = []WordGroup{
 	{Name: "another action after an undo", kinds: []string{stepDrawn}, undone: true, Stories: []string{undoneFirst}},
 	{Name: "a prune between a refund and the undo", kinds: []string{stepKeyed, stepChild, stepChild}, prunes: true,
 		Stories: []string{byPerson, deletedByPerson, chargedAgain, leftToUndo, namedByPerson}},
+	{Name: "an id that another order had", kinds: []string{stepKeyed, stepUnkeyed, stepRun, stepChild}, reuses: true,
+		Stories: []string{idAgain, undoneIDAgain, oldChildAlone, oldParentGave}},
 }
 
 // WordStories are what some life of a thousand of each group must have come to.
@@ -224,6 +227,8 @@ type wordLife struct {
 	linkLater   *linkLater                                       // the refund whose link comes later, nil in other groups
 	joined      *joined                                          // how errors are joined, nil in other groups
 	tidies      *rand.Rand                                       // of who cancels undo runs; another one, so that the rest of a life stays as it was
+	reuses      bool                                             // the order ends for good, and is deleted alone
+	endedBy     time.Time                                        // with reuses: a time when the order had ended and its undo had not begun, or both had
 	isAsked     map[journal.RunID]bool                           // the undo runs that somebody cancelled after their work, and that have not ended
 	lostNo      bool                                             // a worker without its lease may have heard a no of the bank to an undo
 	undone      map[agree.TryID]bool                             // the calls that an undo gave back
@@ -246,6 +251,15 @@ func spread(seed, orders int64) int64 {
 // Words is the life of the group that seed names of the order run. The store must not know
 // run yet.
 func (g WordGroup) Words(t testing.TB, st WordStore, run workflow.RunID, seed int64) Life {
+	m := g.life(t, st, run, seed)
+	if m.live(); g.reuses && m.fault == "" {
+		m = m.useIDAgain(g, seed)
+	}
+	return Life{Log: m.log, Count: m.count, Faults: m.faults()}
+}
+
+// life is that life before anything happened.
+func (g WordGroup) life(t testing.TB, st WordStore, run workflow.RunID, seed int64) *wordLife {
 	r := rand.New(rand.NewSource(seed))
 	w := &wordWriter{r: r, kinds: g.kinds, jobs: g.jobs, strict: g.strict, late: g.late || g.prunes, backs: g.prunes || g.drops}
 	m := &wordLife{
@@ -268,6 +282,7 @@ func (g WordGroup) Words(t testing.TB, st WordStore, run workflow.RunID, seed in
 		over:       overtime.NewOn(st, cmp.Or(st.Clock, &Clock{})),
 		slow:       map[string]time.Duration{},
 		prunes:     g.prunes,
+		reuses:     g.reuses,
 		backIn:     map[string]int{},
 		draws:      map[string]drawn{},
 		parks:      g.parks,
@@ -332,8 +347,7 @@ func (g WordGroup) Words(t testing.TB, st WordStore, run workflow.RunID, seed in
 	}
 	m.top.name = "order"
 	m.say("seed %d: %v", seed, m.top)
-	m.live()
-	return Life{Log: m.log, Count: m.count, Faults: m.faults()}
+	return m
 }
 
 // lie keeps the first untrue word.
@@ -888,6 +902,10 @@ func (m *wordLife) settle() {
 		return
 	}
 	m.calm = true
+	isEndedFirst := m.reuses && m.tidies.Intn(3) > 0
+	if isEndedFirst {
+		m.endForGood()
+	}
 	var opts []undo.Option
 	var names []string
 	if name := m.byHand(nil); name != "" {
@@ -912,6 +930,12 @@ func (m *wordLife) settle() {
 	}
 	m.count["undone at the end"]++
 	m.holdUndone(append(names, res.Passed...))
+	if m.reuses {
+		if !isEndedFirst {
+			m.endForGood()
+		}
+		return
+	}
 	if m.prune(); s.Ended() { // the order itself is gone
 		return
 	}

@@ -50,6 +50,8 @@ const aRefusedRefund = "a refused refund"
 type wordBank struct {
 	r          *rand.Rand
 	charges    []*charge
+	older      []*charge       // those of the order that had the id before
+	oldKey     string          // a request of this order that had the key of one of them
 	refunds    map[string]bool // by key: a refund asked for again is not made again
 	log        []string
 	calm       bool        // it answers every request
@@ -195,6 +197,9 @@ func (b *wordBank) ask(c charge) (string, error) {
 
 func (b *wordBank) answerTo(c charge) (string, error) {
 	n := slices.IndexFunc(b.charges, func(o *charge) bool { return c.key != "" && o.key == c.key && o.desk == c.desk })
+	if slices.ContainsFunc(b.older, func(o *charge) bool { return c.key != "" && o.key == c.key && o.desk == c.desk }) {
+		b.oldKey = c.path
+	}
 	x := b.r.Intn(100)
 	if told, ok := b.next[c.try]; ok && c.gen == 1 {
 		x = told
@@ -236,7 +241,7 @@ func (b *wordBank) answerTo(c charge) (string, error) {
 	b.answered = b.charges[n]
 	b.answers(charge{path: c.path, key: c.askedAs()})
 	b.say("  %s %s at %s: charge %d made", c.what, c.path, c.desk, n)
-	return fmt.Sprint(n), nil
+	return fmt.Sprint(len(b.older) + n), nil
 }
 
 // giveBack is a request to give back what of names when it is asked. key is its key at the
@@ -312,7 +317,10 @@ func (b *wordBank) charge(id string) *charge {
 	if _, err := fmt.Sscan(id, &n); err != nil {
 		panic(err)
 	}
-	return b.charges[n]
+	if n < len(b.older) {
+		return b.older[n]
+	}
+	return b.charges[n-len(b.older)]
 }
 
 // bankUndo is a charge that undo can give back.
