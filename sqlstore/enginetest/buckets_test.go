@@ -475,9 +475,9 @@ func TestBucketsRefuseAKeyThatIsNoText(t *testing.T) {
 	})
 }
 
-// TestAPruneRoundLeavesNoDrainedBuckets calls Prune as a round of a worker does, 500 runs at
+// TestAPruneLeavesNoDrainedBuckets calls Prune as a round of a worker does, 500 runs at
 // a time and not again once fewer were deleted: no drained bucket waits for the next round.
-func TestAPruneRoundLeavesNoDrainedBuckets(t *testing.T) {
+func TestAPruneLeavesNoDrainedBuckets(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		fk := clock.NewFake(time.Date(2027, 1, 4, 9, 0, 0, 0, time.UTC))
 		r := newRig(t, limited(t, 2*time.Minute), e, fk)
