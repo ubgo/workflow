@@ -513,6 +513,9 @@ func SkipWhenFull() LimitOption { return limitFunc(func(s *limitSettings) { s.sk
 // With such a worker in two processes, as for a moment in a deploy, there are still never
 // more than max, but a lower priority may come first again.
 //
+// What package undo gives back takes no slot. To count that too, call undo.Run in an action
+// of a flow with the limit: see "Encrypted payloads and limits" in that package.
+//
 // It counts runs, not calls. To limit the calls to one service, put the Do in a
 // small flow of its own, give that flow the limit, and Call it. The action must
 // then obey its context: one that goes on after its Timeout is counted no more.

@@ -213,6 +213,8 @@ These stay readable, because the store has to find and show runs by them:
 - the input of a schedule, in the row of the schedule; the runs it starts have it encrypted
 - the input of an entry in an [outbox](https://pkg.go.dev/github.com/ubgo/workflow/sqlstore/outbox), until its run is started, and for as long as the entry is dead
 
+**One person cannot be forgotten alone.** All runs share the keys. So keep a person in a row of your own, put the row's id into the input, and let no call return the name or the address. Delete the row when the person asks.
+
 So never build a run key, the key of a limit or a delivery id from an email address. Use your own id.
 
 And encryption does not lift the check at the top of this page: a marked value is refused in an encrypted store too.

@@ -389,8 +389,9 @@ type CallRef struct {
 func (c CallRef) Key() string { return c.key }
 
 // LastCall returns the saved call made most recently on ctx's goroutine in
-// this pass (Do, Run, Call or Spawn), and false when there is none. It is the
-// same on every pass.
+// this pass (Do, Run, Call or Spawn), also when it failed, and false when there is
+// none. So after a charge that failed with nobody knowing, it names that charge for
+// [Compensating]. It is the same on every pass.
 func LastCall(ctx Ctx) (CallRef, bool) {
 	sc, err := scopeOf(ctx)
 	if err != nil {

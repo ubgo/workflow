@@ -97,6 +97,10 @@ func (s replaySettings) open(ctx context.Context, h History, codec string, what 
 //     needs a new version, even one added at the end;
 //   - a saved input, result or signal does not decode into today's type.
 //
+// The runs of package undo are in the store too, under the flow undo.FlowName. That flow is
+// not yours to give in defs, so leave them out: else each is returned as one that no body
+// serves, which says nothing of your deploy.
+//
 // A failed run is compared up to the call it failed on, in whatever order its branches run.
 // What it did after that call is not compared, since code may do something else about a
 // failure. What a body returns after its last saved call is never compared.

@@ -30,6 +30,11 @@
 // the key of a limit or a delivery id from an email address, and keep personal data out
 // of errors.
 //
+// Encryption does not let you forget one person: all runs share the keys, so throwing a key
+// away loses the payloads of everybody. Keep a person in a row of your own and put its id
+// into the input. Let no call return the name or the address either, and delete the row when
+// the person asks.
+//
 // The codec is for the payloads of runs. Seal the columns of your own tables yourself,
 // with another key.
 //
