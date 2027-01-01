@@ -101,8 +101,8 @@ func (e *ending) decide(end bodyEnd) journal.PassResult {
 		var hostErr error = *hp
 		fault = &hostErr
 	}
-	if ie := p.interrupted(); ie != nil && fault == nil && (!end.returned || end.err != nil) {
-		fault = &ie // the body stopped because its ctx did
+	if ie := p.interrupted(); ie != nil && fault == nil && (!end.returned || end.err != nil || p.crew.leftAfter > 0) {
+		fault = &ie // the body stopped because its ctx did, or a branch was left at work whose calls are not made yet
 	}
 	if fault != nil {
 		return e.stoppedAt(out, *fault)
@@ -136,7 +136,7 @@ func (e *ending) decide(end bodyEnd) journal.PassResult {
 // waiting is the end of a pass that parked (p.mu held).
 func (e *ending) waiting(out journal.PassResult) journal.PassResult {
 	p := e.p
-	out.End, out.WakeAt, out.Waiting = journal.PassWaiting, e.wakeAt, e.waits
+	out.End, out.WakeAt, out.Waiting = journal.PassWaiting, e.wakeAt, slices.Clone(e.waits) // a branch left behind may still add to its own
 	if p.req.Replay {
 		return out
 	}
