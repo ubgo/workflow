@@ -88,12 +88,11 @@ func (f *faults) next(what string) string {
 
 // openFaulty opens the store at loc over a driver that breaks as f says. The
 // tables are there already.
-func openFaulty(t *testing.T, e enginetest.Engine, healthy *sqlstore.Store, dsn, prefix string, f *faults) *sqlstore.Store {
+func openFaulty(t *testing.T, e enginetest.Engine, healthy *sqlstore.Store, dsn, prefix string, f *faults, opts ...sqlstore.Option) *sqlstore.Store {
 	t.Helper()
 	db := sql.OpenDB(faultConnector{healthy.DB().Driver(), dsn, f})
 	t.Cleanup(func() { _ = db.Close() })
 	var d sqlb.Dialect = sqlite.Dialect{}
-	var opts []sqlstore.Option
 	if e.Name == "postgres" {
 		d, opts = pg.Dialect{}, append(opts, sqlstore.WithTablePrefix(prefix))
 	}

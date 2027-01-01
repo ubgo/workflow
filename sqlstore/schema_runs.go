@@ -214,8 +214,11 @@ func runIndexes() []decl.Index {
 		decl.Ix("made_by", "key_until", "id"),
 		// Prune: ended runs, first ended first, for each status. Left out of
 		// what it reads are the kept keys whose run is pruned already, and the
-		// runs that wait for another one to go.
-		decl.Ix("pruned", "status", "prune_wait", "ended_at", "id"),
+		// runs that wait for another one to go. It does not begin with pruned,
+		// which is 0 for nearly every run: SQLite, which has no statistics, takes an
+		// index that does for any read with "pruned = 0" beside the condition that
+		// finds its few runs, and walks all of them.
+		decl.Ix("status", "pruned", "prune_wait", "ended_at", "id"),
 		// Prune: the live runs with old generations, oldest first.
 		decl.Ix("old_gen", "id"),
 	}

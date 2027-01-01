@@ -56,7 +56,7 @@ CREATE INDEX "flowrun_undo_of_prune_wait_id" ON "flow_runs" ("undo_of", "prune_w
 
 CREATE INDEX "flowrun_made_by_key_until_id" ON "flow_runs" ("made_by", "key_until", "id");
 
-CREATE INDEX "flowrun_pruned_status_prune_wait_ended_at_id" ON "flow_runs" ("pruned", "status", "prune_wait", "ended_at", "id");
+CREATE INDEX "flowrun_status_pruned_prune_wait_ended_at_id" ON "flow_runs" ("status", "pruned", "prune_wait", "ended_at", "id");
 
 CREATE INDEX "flowrun_old_gen_id" ON "flow_runs" ("old_gen", "id");
 
