@@ -70,7 +70,9 @@ The second value is a window. With 48 hours, only ticks of the last two days are
 
 The one run of `FireOnce` has the newest of the ticks as its `Tick`. The runs of `FireAll` are all due at once and go on side by side, in no order: Sunday's report may be done before Saturday's. If two of them must not run at a time, give the flow a [`LimitBy`](https://pkg.go.dev/github.com/ubgo/workflow#Flow.LimitBy) of one. Work that needs the day before to be finished belongs in one flow, not in ticks.
 
-Such a flow takes `FireOnce`, and its one run does every day up to its `Tick` that is not done yet. After a long gap these are many calls, and [a long history is slow](../reference/limits.md#calls-and-time). So go on with [`ContinueAsNew`](waiting.md#runs-that-live-for-months) after each hundred days: the next generation has the same `Tick`. If the order does not matter, [`Spawn`](children.md#many-children-spawn) a child for each day.
+Such a flow takes `FireOnce`, and its one run does every day up to its `Tick` that is not done yet. After a long gap these are many calls, and [a long history is slow](../reference/limits.md#calls-and-time). So go on with [`ContinueAsNew`](waiting.md#runs-that-live-for-months) after each hundred days: the next generation has the same `Tick`. If the order does not matter, [`Spawn`](children.md#many-children-spawn) a child for each day, with the day in its input.
+
+A long catch-up is still at work when the next tick comes, and the run of that tick would do the same days once more. Give the flow a `LimitBy` of one: the later run waits, and then finds the days done. Or give the schedule [`SkipIfRunning`](https://pkg.go.dev/github.com/ubgo/workflow#SkipIfRunning): that tick starts nothing, and the tick after it does its day.
 
 A tick up to a minute late still counts as on time, whatever the rule says. So a daily job loses nothing in a deploy that takes half a minute, not even with `Skip`. `FireOnce` still makes one run of all ticks it finds. For a schedule that fires every few seconds, where each tick counts, take `FireAll`.
 

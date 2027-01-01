@@ -86,7 +86,8 @@ func UpgradeFrom(n int) DefineOption {
 // new form leaves empty.
 //
 // The next generation gets its version at the moment of ContinueAsNew, also when it first
-// waits for weeks. One that began a day before the deploy keeps the old version to its end.
+// waits for weeks. One that began a day before the deploy keeps the old version to its end,
+// and a body that asks for Info(ctx).Version follows the old rules until then.
 // So let a price that holds from a date on follow from that date and not from the version.
 //
 // Info(ctx).PrevPin is no ground to convert. With UpgradeFrom this body also finishes a
@@ -661,7 +662,9 @@ const (
 	// order, use FireOnce and let its one run go over all that is due by its Tick and not
 	// done yet. After a long gap that is a long history, in which each call is slower than
 	// the one before: go on with ContinueAsNew after each hundred, which keeps the Tick, or,
-	// when the order does not matter, Spawn a child for each.
+	// when the order does not matter, Spawn a child for each, with its time in the input.
+	// The run of the next tick would do again what this one has not done yet: give the flow
+	// a LimitBy of one, so that it waits, or the schedule SkipIfRunning.
 	FireAll
 )
 
