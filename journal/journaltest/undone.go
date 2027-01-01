@@ -20,6 +20,7 @@ func undoneCases() []journalCase {
 		{"a child starts again alone under an undone run only when that one does too", childOfAnUndoneRunStays},
 		{"a child reset alone leaves the marks of other undos above it", otherMarksAboveStay},
 		{"a changed child does not free a run with another call that was given back", changedChildDoesNotFreeAnUndoneRun},
+		{"a cancel of a changed child frees no run above that an undo touched", cancelFreesNoUndoneRun},
 	}
 }
 
@@ -227,4 +228,48 @@ func changedChildDoesNotFreeAnUndoneRun(s storeCase) {
 	s.wantUndone("a reset of b", s.reset("b", journal.ResetRequest{From: "x#0"}), "run o", "a#0")
 	s.wantUndone("a resume of b", s.goOn("b"), "run o", "a#0")
 	s.equal("o stays as it is", s.view("o").Status, journal.RunChanged)
+}
+
+// The top run calls the middle one, which calls the lowest. The lowest stopped as changed, and
+// so did the two above it.
+func cancelFreesNoUndoneRun(s storeCase) {
+	for name, c := range map[string]struct {
+		marks map[string]journal.UndoMark // by run, without the name of the case
+		names string                      // the run that the line on the page names; "": both go on
+	}{
+		"no":    {},
+		"mid":   {map[string]journal.UndoMark{"mid": {Whole: true}, "top": {Calls: []string{"i/mid#0"}}}, "top"},
+		"alone": {map[string]journal.UndoMark{"low": {Whole: true, Calls: []string{"i/x#0"}}, "mid": {Calls: []string{"i/low#0"}}, "top": {Calls: []string{"i/mid#0"}}}, "top"},
+		"whole": {map[string]journal.UndoMark{"top": {Whole: true, Calls: []string{"i/pay#0"}}}, "top"},
+		"other": {map[string]journal.UndoMark{"top": {Calls: []string{"i/pay#0"}}}, "top"},
+	} {
+		top, mid, low := name+"-top", name+"-mid", name+"-low"
+		t := s.start(top, nil)
+		s.put(top, t, doRecord("pay#0", journal.StatusDone))
+		m := s.start(mid, s.call(top, t, "mid#0"))
+		l := s.start(low, s.call(mid, m, "low#0"))
+		s.put(low, l, doRecord("x#0", journal.StatusDone))
+		s.waitsOn(top, t, "mid#0")
+		s.waitsOn(mid, m, "low#0")
+		s.settle(low, l, journal.Settlement{Status: journal.RunChanged, Err: &journal.SavedError{Msg: "x#0 differs", Code: "changed"}})
+		both := func() string { return fmt.Sprint(s.view(top).Status, " ", s.view(mid).Status) }
+		s.equal(name+": setting", both(), "changed changed")
+		for run, mark := range c.marks {
+			s.mark(name+"-"+run, mark)
+		}
+		s.cancel(low)
+		s.reopen()
+		if c.names == "" {
+			s.equal(name+": no undo, so both go on", both(), "queued queued")
+			continue
+		}
+		s.equal(name+": the two above", both(), "changed changed")
+		page := s.view(mid).Page
+		if len(page) == 0 || !strings.Contains(string(page[len(page)-1].Output), "an undo of run "+name+"-"+c.names) {
+			s.Errorf("%s: the page of the run above does not say why it stays: %v", name, page)
+		}
+	}
+	// The lowest starts anew, and with it the two that stood for its sake alone.
+	s.mustReset("alone-low", journal.ResetRequest{From: "x#0", NextKey: []string{"x#0"}})
+	s.equal("after a reset with a new key", fmt.Sprint(s.view("alone-top").Status, " ", s.view("alone-mid").Status), "queued queued")
 }

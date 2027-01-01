@@ -73,6 +73,32 @@ func (st *RunState) forgetUndoneAbove(tx Tx) error {
 	}
 }
 
+// freedBy are the calls above st whose runs go on when st stops them no longer, the nearest
+// first, and the one after them, which st did not stop. undone is a run above, the highest,
+// that an undo touched so that none of them may go on: one of them has a mark, or a run above
+// has it with all below it. The call that leads to st counts too, unlike in
+// refuseUndoneAbove: a cancel makes nothing anew, and a reset took it out of the marks before
+// it asks (forgetUndoneAbove).
+func (st *RunState) freedBy(tx Tx) (ups []*caller, undone RunID, err error) {
+	goesOn := true
+	for child := st; ; {
+		up, err := callerOf(tx, child)
+		if err != nil || up == nil {
+			return ups, undone, err
+		}
+		if goesOn {
+			ups, goesOn = append(ups, up), up.isStoppedBy(child.Run)
+			if !goesOn && len(ups) == 1 { // no run goes on by this
+				return ups, "", nil
+			}
+		}
+		if m := up.run.Undone; m != nil && (m.Whole || goesOn) {
+			undone = up.run.Run
+		}
+		child = up.run
+	}
+}
+
 // refuseUndoneAbove refuses to start v again alone when it would build on what an undo gave
 // back above it: a run above was undone with all below it, or would go on by this over
 // another call that was given back (unmark).
