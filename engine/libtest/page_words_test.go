@@ -16,6 +16,7 @@ import (
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/engine/history"
 	"github.com/ubgo/workflow/internal/agree"
+	"github.com/ubgo/workflow/internal/shares"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/journal/journaltest/lives"
 	"github.com/ubgo/workflow/memory"
@@ -55,13 +56,21 @@ var (
 )
 
 // What the page of a random order advises is so by the history of the order (lives.WordGroup).
+// A share (WF_PART) plays the groups of its own.
 func TestWhatThePageAdvisesIsSo(t *testing.T) {
 	const each = 150 // lives of a group
 	ctx := context.Background()
+	share, err := shares.Env()
+	if err != nil {
+		t.Fatal(err)
+	}
 	var asked []string
 	t.Run("groups", func(t *testing.T) {
 		heard := make(chan string, len(lives.WordGroups)*9)
-		for _, g := range lives.WordGroups {
+		for i, g := range lives.WordGroups {
+			if !share.Has(i) {
+				continue
+			}
 			t.Run(g.Name, func(t *testing.T) {
 				t.Parallel()
 				var all lives.Tally
@@ -90,6 +99,9 @@ func TestWhatThePageAdvisesIsSo(t *testing.T) {
 			}
 		})
 	})
+	if share.Of > 1 { // what one share has not, another has: the whole, on the memory store, is held to all
+		return
+	}
 	for _, who := range []string{pageUndone, pageGave, pageDoubts, pagePoint, pageForward, pageBelow} {
 		if !slices.Contains(asked, who) {
 			t.Errorf("no life had %q, so nothing was proven about it", who)
