@@ -119,12 +119,12 @@ func TestARefusalSpeaksForTheWholeRun(t *testing.T) {
 		left string // what the text says is left; "": the error is permanent
 	}{
 		"nothing but the refusal": {refusedAlone, ""},
-		"a charge":                {paidThenRefused, "not given back: charge#0"},
+		"a charge":                {paidThenRefused, "may still stand: charge#0"},
 		"a charge given back":     {paidBackThenRefused, ""},
 		"a charge nobody knows of": {after("unknown", func(ctx workflow.Ctx) error {
 			_, _ = act(ctx, "charge", errors.New("no reply"))
 			return nil
-		}), "not given back: charge#0 (nobody knows whether it was done)"},
+		}), "may still stand: charge#0"},
 		"a look": {after("look", func(ctx workflow.Ctx) error {
 			_, err := act(ctx, "look", nil, workflow.ReadOnly())
 			return err
@@ -137,11 +137,11 @@ func TestARefusalSpeaksForTheWholeRun(t *testing.T) {
 			}
 			return nil
 		}), " and 2 more"},
-		"a charge in the generation before": {pages, "not given back: g1/charge#0"},
+		"a charge in the generation before": {pages, "may still stand: g1/charge#0"},
 		"detached children that charged": {after("spawns-paid", func(ctx workflow.Ctx) error {
 			_, err := workflow.Spawn(ctx, "mail", paidThenRefused, []int{1}, workflow.Detach())
 			return err
-		}), "not given back: mail#0"},
+		}), "may still stand: mail#0"},
 		"detached children that ended and left nothing": {after("spawns-refused", func(ctx workflow.Ctx) error {
 			_, err := workflow.Spawn(ctx, "mail", refusedAlone, []int{1}, workflow.Detach())
 			return err
@@ -154,13 +154,13 @@ func TestARefusalSpeaksForTheWholeRun(t *testing.T) {
 			_, err = workflow.Wait(ctx, "all", g.Done())
 			return err
 		}), ""},
-		"a child that charged":          {over("over-paid", paidThenRefused), "not given back: charge#0"},
+		"a child that charged":          {over("over-paid", paidThenRefused), "may still stand: charge#0"},
 		"a child that gave all back":    {over("over-paid-back", paidBackThenRefused), ""},
 		"a child that only was refused": {over("over-refused", refusedAlone), ""},
 		"a child that charged, and a refusal of its own": {after("goes-on", func(ctx workflow.Ctx) error {
 			_, _ = workflow.Call(ctx, "below", paidThenRefused, 0)
 			return nil
-		}), "not given back: below#0"},
+		}), "may still stand: below#0"},
 		"a child that charged, which this run gave back": {after("gives-back", func(ctx workflow.Ctx) error {
 			_, _ = workflow.Call(ctx, "below", paidThenRefused, 0)
 			below, _ := workflow.LastCall(ctx)
@@ -168,13 +168,13 @@ func TestARefusalSpeaksForTheWholeRun(t *testing.T) {
 			return err
 		}), ""},
 		"a done child, given back":                            {refunds("back-done", paidBack), ""},
-		"a done child that left more than it told":            {refunds("back-told", changedCard), "not given back: below#0/card-a#0 (it may have been given back)"},
-		"a child of a done child that left more than it told": {refunds("back-deep", over("over-changed", changedCard)), "not given back: below#0/below#0/card-a#0 (it may have been given back)"},
+		"a done child that left more than it told":            {refunds("back-told", changedCard), "may still stand: below#0/card-a#0"},
+		"a child of a done child that left more than it told": {refunds("back-deep", over("over-changed", changedCard)), "may still stand: below#0/below#0/card-a#0"},
 		"children of a done child, given back":                {refunds("back-each", spawning("each-paid-back", paidBack)), ""},
 		"children of a done child that left more than they told": {refunds("back-each-told", spawning("each-changed", changedCard)),
-			"not given back: below#0/each#0/6b86b273ff34fce1#0/card-a#0 (it may have been given back), below#0/each#0/d4735e3a265e16ee#0/card-a#0 (it may have been given back)"},
+			"may still stand: below#0/each#0/6b86b273ff34fce1#0/card-a#0, below#0/each#0/d4735e3a265e16ee#0/card-a#0"},
 		"a done child that left more than it names": {refunds("back-many", cards("five-cards", 5)),
-			"not given back: below#0/card-0#0 (it may have been given back), below#0/card-1#0 (it may have been given back), below#0/card-2#0 (it may have been given back) and 2 more"},
+			"may still stand: below#0/card-0#0, below#0/card-1#0, below#0/card-2#0 and 2 more"},
 		"a child of a done child that left more than it names":   {refunds("back-many-deep", over("over-many", cards("deep-cards", 5))), " and 2 more"},
 		"children of a done child that left more than they name": {refunds("back-each-many", spawning("each-many", cards("each-cards", 4))), " and 5 more"},
 		"a done child that gave its own work back": {after("nothing-to-do", func(ctx workflow.Ctx) error {
@@ -259,7 +259,7 @@ func TestARefusalOfACancelledRun(t *testing.T) {
 		return 0, err
 	})
 	_, err := workflow.RunInline(bg, fl, 0, workflow.Store(st), workflow.RunIDOf("r"))
-	if !errors.Is(err, workflow.ErrCancelled) || workflow.IsPermanent(err) || !strings.Contains(err.Error(), "not given back: charge#0") {
+	if !errors.Is(err, workflow.ErrCancelled) || workflow.IsPermanent(err) || !strings.Contains(err.Error(), "may still stand: charge#0") {
 		t.Errorf("%v: cancelled %v, permanent %v", err, errors.Is(err, workflow.ErrCancelled), workflow.IsPermanent(err))
 	}
 }
@@ -310,7 +310,7 @@ func TestWhatAChildLeftIsCountedOnce(t *testing.T) {
 	if began != 2 {
 		t.Fatalf("setting: the child began %d times, want 2: %v", began, err)
 	}
-	if want := "not given back: below#0/card#0 (it may have been given back), below#0/card#1 (it may have been given back), below#0/card#2 (it may have been given back) and 2 more"; err == nil || !strings.HasSuffix(err.Error(), want) {
+	if want := "may still stand: below#0/card#0, below#0/card#1, below#0/card#2 and 2 more (undo.Plan says what does)"; err == nil || !strings.HasSuffix(err.Error(), want) {
 		t.Errorf("the run ended with %v, want %q at the end", err, want)
 	}
 }

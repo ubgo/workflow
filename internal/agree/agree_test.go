@@ -33,9 +33,9 @@ func (l liar) View(ctx context.Context, run journal.RunID) (journal.View, error)
 	}
 	said := *v.Err
 	said.Code = l.code
-	said.Msg, _, _ = strings.Cut(said.Msg, "; not given back: ")
+	said.Msg, _, _ = strings.Cut(said.Msg, "; may still stand: ")
 	if l.left != "" {
-		said.Msg += "; not given back: " + l.left
+		said.Msg += "; may still stand: " + l.left + " (undo.Plan says what does)"
 	}
 	v.Err = &said
 	return v, nil
@@ -290,7 +290,7 @@ func TestALateChildExcusesNoDeletedHistory(t *testing.T) {
 // An error that quotes that of a run below speaks of the calls of that run, and the order has a
 // deleted generation of the same number. Its own list, behind the same words, is held.
 func TestAQuotedListIsNotThatOfTheRun(t *testing.T) {
-	const list = "; not given back: what generation 1 did, whose history was deleted"
+	const list = "; may still stand: what generation 1 did, whose history was deleted"
 	ctx, store := context.Background(), journal.NewMemoryJournal()
 	parcel := workflow.Define("parcel", func(workflow.Ctx, string) (string, error) {
 		return "", errors.New("no courier" + list)
@@ -398,12 +398,6 @@ func TestALieAboutACallThatMovedIsHeard(t *testing.T) {
 	if got := kinds(ctx, t, liar{store, journal.CodePartial, "charge#0, charge#1 of attempt 1"}); len(got) > 0 {
 		t.Errorf("both are named, one with its attempt, and the check says %q", got)
 	}
-	want := "the error of the run and Standings contradict one another"
-	for _, name := range []string{"charge#1", "charge#1 of attempt 1"} {
-		if got := kinds(ctx, t, liar{store, journal.CodePartial, "charge#0, " + name + " (nobody knows whether it was done)"}); !slices.Contains(got, want) {
-			t.Errorf("charge#1 was done, the error says that nobody knows what became of %s, and the check says %q", name, got)
-		}
-	}
 }
 
 // declines is a bank that says a clear no.
@@ -439,7 +433,7 @@ func TestALieAboutAnAttemptIsHeard(t *testing.T) {
 		_, err = workflow.RunInline(ctx, order, "o1", append(opts, workflow.ResetFrom("charge#0"))...)
 	}
 	const charge, parcel = "charge#0 of attempt 1", "parcel#0 of attempt 1"
-	if err == nil || !strings.Contains(err.Error(), "; not given back: ") || !strings.Contains(err.Error(), charge) || !strings.Contains(err.Error(), parcel) {
+	if err == nil || !strings.Contains(err.Error(), "; may still stand: ") || !strings.Contains(err.Error(), charge) || !strings.Contains(err.Error(), parcel) {
 		t.Fatalf("setting: %v; want the charge and the parcel of attempt 1 left", err)
 	}
 	if got := kinds(ctx, t, store); len(got) > 0 {

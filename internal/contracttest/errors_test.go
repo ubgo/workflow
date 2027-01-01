@@ -47,7 +47,7 @@ func TestAPermanentFailureIsContinuedOnceFixed(t *testing.T) {
 	})
 	opts := []workflow.InlineOption{workflow.Store(st), workflow.RunIDOf("r")}
 	_, err := workflow.RunInline(bg, fl, 0, opts...)
-	if err == nil || workflow.IsPermanent(err) || !strings.Contains(err.Error(), "not given back: create-env#0") { // the environment stands
+	if err == nil || workflow.IsPermanent(err) || !strings.Contains(err.Error(), "may still stand: create-env#0") { // the environment stands
 		t.Fatal(err)
 	}
 	fixed = true
@@ -94,7 +94,7 @@ func TestCallErrorIsTheSameOnEveryPass(t *testing.T) {
 		seen[0] != "a#0: charge: card declined|true true|b#0: call: quota: 3 left true false|c#0: unregistered false|true" {
 		t.Fatalf("%q", seen)
 	}
-	if !errors.Is(err, errDeclined) || workflow.IsPermanent(err) || !strings.Contains(err.Error(), "not given back: b#0 (nobody knows whether it was done)") {
+	if !errors.Is(err, errDeclined) || workflow.IsPermanent(err) || !strings.Contains(err.Error(), "may still stand: b#0") {
 		t.Fatalf("the run's error lost its codes, or speaks for b and c too: %v", err)
 	}
 	// Another host's table reads the code as plain text, never as its own.

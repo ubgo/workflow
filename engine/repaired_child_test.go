@@ -115,7 +115,7 @@ func TestTheErrorOfAParentKnowsTheChildRepairedAlone(t *testing.T) {
 			if n := bank.standing(); n != 1 {
 				t.Fatalf("setting: %d charges stand, want 1", n)
 			}
-			if workflow.IsPermanent(err) || !strings.Contains(err.Error(), "not given back") || !strings.Contains(err.Error(), "undo.Plan") {
+			if workflow.IsPermanent(err) || !strings.Contains(err.Error(), "may still stand: ") || !strings.Contains(err.Error(), "undo.Plan") {
 				t.Fatalf("a charge below the parent stands, and its error says that it is a clear no: permanent %v, %v", workflow.IsPermanent(err), err)
 			}
 		})

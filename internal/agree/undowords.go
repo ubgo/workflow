@@ -19,26 +19,19 @@ var (
 	besideNote = regexp.MustCompile(` failed, and made (.+): if a call that failed works this time `)
 )
 
-// undoWords are what the error of a run says behind the name of a charge that an undo may have
-// given back.
-var undoWords = regexp.MustCompile(` \(an undo [^()]*\)`)
-
 // speaksOfUndo reports whether a text says that an undo began.
 func speaksOfUndo(text string) bool { return strings.Contains(text, "undo") }
 
-// holdUndoWords holds every text that names a charge of the run as standing, or as not given back,
+// holdUndoWords holds every text that names a charge of the run as standing,
 // to what Standings knows: where an undo of it began, the text has to say so, or a person who reads
-// it gives the charge back by hand once more. The same holds of a refund that nobody knows the end of
-// (doubtwords.go).
+// it gives the charge back by hand once more.
 func (q Readers) holdUndoWords(h *history, s *said, read journal.ReadRun) (found []Contradiction) {
 	v := h.views[q.Run]
 	say := func(kind, name, text string) {
 		found = append(found, Contradiction{kind, name + ": " + text})
 	}
 	const inNote = "a note of a reset's plan names a charge without the undo of it that began"
-	holdQuestions(v, s, read, say)
 	for _, plan := range plansOf(v, read) {
-		holdNoteDoubt(v, s, plan, say)
 		for _, note := range plan.Notes {
 			if m := olderNote.FindStringSubmatch(note); m != nil {
 				for part := range strings.SplitSeq(m[2], " and ") {
@@ -56,41 +49,6 @@ func (q Readers) holdUndoWords(h *history, s *said, read journal.ReadRun) (found
 					}
 				}
 			}
-		}
-	}
-	if v.Status != journal.RunFailed || v.Err == nil {
-		return found
-	}
-	before := v // as the run knew itself when it failed: an undo of its last attempt began later
-	before.Undone = nil
-	var all []journal.Standing
-	err := journal.Standings(func(id journal.RunID) (journal.View, error) {
-		if id == v.Run {
-			return before, nil
-		}
-		return read(id)
-	}, v.Run, func(x journal.Standing) error {
-		all = append(all, x)
-		return nil
-	})
-	if err != nil {
-		return found
-	}
-	text, knew := h.textOf(v), &said{all: all}
-	h.holdSince(text, knew, say, v.Err.Msg)
-	h.holdQuoted(v, text, knew, say)
-	if !text.isList {
-		return found
-	}
-	h.holdErrorDoubt(v, text.list, knew, say)
-	for name := range strings.SplitSeq(text.list, ", ") {
-		key, _, _ := strings.Cut(name, " ")
-		attempt := v.Attempt
-		if of := ofAttempt.FindStringSubmatch(name); of != nil {
-			attempt, _ = strconv.Atoi(of[1])
-		}
-		if hasBegun(v, all, key, attempt) && !speaksOfUndo(name) {
-			say("the error of the run names a charge as not given back without the undo of it that began", name, v.Err.Msg)
 		}
 	}
 	return found

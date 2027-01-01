@@ -52,7 +52,7 @@ type Error struct {
 	Code    string    `json:"code,omitempty"` // the codes, joined with "+"
 	Try     int       `json:"try,omitempty"`  // which try of the call it came from; 0 for a final error
 	At      time.Time `json:"at,omitzero"`    // when that try failed
-	// Since stands beside a text that names what was not given back, which was so when the run
+	// Since stands beside a text that names what may still stand, as the run knew it when it
 	// ended: what came after is not in it. Whoever shows the text shows this too, or a person
 	// gives the same money back twice.
 	Since string `json:"since,omitempty"`

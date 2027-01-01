@@ -19,7 +19,7 @@ no card: load#0: photo p3 has no file
 # snippet:end
 # snippet:order
 on its way to Bergen [charge]
-collect it at the counter: parcel#0: ship#0: Undredal: no courier goes there; not given back: charge#0 [charge charge refund]
+collect it at the counter: parcel#0: ship#0: Undredal: no courier goes there; may still stand: charge#0 (undo.Plan says what does) [charge charge refund]
 # snippet:end
 # snippet:some
 two photos are ready

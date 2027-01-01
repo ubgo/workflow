@@ -234,9 +234,10 @@ func (run *bankRun) payAnotherWay(ctx workflow.Ctx, x step, item string) (failed
 	return run.chargeAs(ctx, "counter", x, item+" counter", byDo), nil
 }
 
-// payFromShelf calls a child that charges, and when the child failed gives back what its
-// error says is not given back, and nothing else: an attempt before a reset paid with that
-// card, or this one, and the child may have given back the other card itself. The slip
+// payFromShelf calls a child that charges, and when the child failed gives back what of the
+// things that its error names stands, and nothing else: an attempt before a reset paid with that
+// card, or this one, and the child may have given back the other card itself. The error says only
+// that they may stand, so the flow asks the bank first. The slip
 // after it may be lost with nothing given back, so that a reset goes back to the child.
 func (run *bankRun) payFromShelf(ctx workflow.Ctx, x step, item string) (failed, err error) {
 	b := run.b
@@ -244,12 +245,13 @@ func (run *bankRun) payFromShelf(ctx workflow.Ctx, x step, item string) (failed,
 	if failed == nil {
 		return nil, b.look(ctx, "shelf-slip", errors.New("the slip is lost"))
 	}
-	text := failed.Error()
-	cards := cardsLeft(text, item)
-	if len(cards) == 0 || strings.Contains(text, "nobody knows") {
-		return failed, nil
-	}
 	call, _ := workflow.LastCall(ctx)
+	cards, err := workflow.Run(ctx, "shelf-ask", func(context.Context) ([]string, error) {
+		return b.charged(cardsLeft(failed.Error(), item)), nil
+	}, workflow.ReadOnly())
+	if err != nil || len(cards) == 0 {
+		return failed, err
+	}
 	orders := orderPrefix + "charge " + strings.Join(cards, ordersAnd+"charge ")
 	if _, err := workflow.Do(workflow.Compensating(ctx, call), "shelf-back", b.refund(), orders, b.refunds()); err != nil {
 		return nil, err
@@ -263,9 +265,9 @@ func (run *bankRun) payFromShelf(ctx workflow.Ctx, x step, item string) (failed,
 	return failed, nil
 }
 
-// cardsLeft are the charges of a shelfFlow for the item that its error names as not given back.
+// cardsLeft are the charges of a shelfFlow for the item that its error names.
 func cardsLeft(text, item string) (out []string) {
-	_, left, _ := strings.Cut(text, "not given back: ")
+	_, left, _ := strings.Cut(text, "may still stand: ")
 	for name := range strings.SplitSeq(left, ", ") {
 		switch {
 		case strings.HasPrefix(name, "card#0"):

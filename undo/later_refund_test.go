@@ -111,7 +111,7 @@ func TestUndoAsksAPersonWhenAFailedChildLeftOlderWork(t *testing.T) {
 		t.Fatalf("setting, attempt 1: %v, the order heard %v", err, heard)
 	}
 	sold = true
-	if err := run(workflow.ResetFrom("parcel#0")); err == nil || heard == nil || !strings.Contains(heard.Error(), "not given back: charge#0") {
+	if err := run(workflow.ResetFrom("parcel#0")); err == nil || heard == nil || !strings.Contains(heard.Error(), "may still stand: charge#0") {
 		t.Fatalf("setting, attempt 2: %v, the order heard %v", err, heard)
 	}
 	_, err := undo.Run(ctx, store, "order-1", actions(t, charge))
@@ -129,7 +129,7 @@ func TestUndoAsksAPersonWhenAFailedChildLeftOlderWork(t *testing.T) {
 }
 
 // The parcel charges, its courier says no, and so does the refund it then tries. The order
-// hears that the charge is not given back, and refunds it another way. Undo refuses, and
+// hears that the charge may still stand, and refunds it another way. Undo refuses, and
 // does not give the money back once more.
 func TestUndoAsksAPersonWhenAFailedChildCouldNotGiveBack(t *testing.T) {
 	ctx, b := context.Background(), &book{}
@@ -152,7 +152,7 @@ func TestUndoAsksAPersonWhenAFailedChildCouldNotGiveBack(t *testing.T) {
 	})
 	store := newStore()
 	_, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1"))
-	if err == nil || heard == nil || !strings.Contains(heard.Error(), "not given back: charge#0") {
+	if err == nil || heard == nil || !strings.Contains(heard.Error(), "may still stand: charge#0") {
 		t.Fatalf("setting: %v, the order heard %v", err, heard)
 	}
 	_, err = undo.Run(ctx, store, "order-1", actions(t, charge))

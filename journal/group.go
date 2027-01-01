@@ -40,67 +40,11 @@ type ChildEnd struct {
 	Untold []string `json:"Untold,omitempty"`
 	// UntoldMore is how many such things there are, at least, beside those that Untold names.
 	UntoldMore int `json:"UntoldMore,omitempty"`
-	// Left says of what is left, when something is, whether it may have been given back.
-	// Empty beside that: an older version sent the end, and nobody knows.
-	Left LeftState `json:"Left,omitempty"`
 	// What Out is opened with: the child's own key, labels and codec.
 	RunKey string            `json:"RunKey,omitempty"`
 	Labels map[string]string `json:"Labels,omitempty"` // left out, like Out, with CountsOnly
 	Codec  string            `json:"Codec,omitempty"`  // the name of the codec that wrote Out
 	Writer string            `json:"Writer,omitempty"` // the child's version and Go type that wrote Out
-}
-
-// LeftState is what a run tells at its end of the things that it left, beside which ones
-// those are (ChildEnd.Left).
-type LeftState string
-
-const (
-	LeftStands  LeftState = "stands"  // all of it stands, as far as the run knows
-	LeftSome    LeftState = "some"    // something stands, and nobody knows of something else whether it was done
-	LeftUnknown LeftState = "unknown" // nobody knows of any of it whether it was done, and nothing was made to give it back
-	LeftPart    LeftState = "part"    // something stands, and something else was given back or may have been
-	LeftDoubt   LeftState = "doubt"   // it may all have been given back
-)
-
-// leftFold joins what is known of several things that were left into one LeftState.
-type leftFold struct {
-	stands  bool // one stands
-	unknown bool // nobody knows of one whether it was done
-	doubt   bool // one may have been given back
-	back    bool // one was, so it is not left
-}
-
-// add takes the state of one thing that is left. What is not known is a doubt.
-func (f *leftFold) add(s LeftState) {
-	switch s {
-	case LeftStands:
-		f.stands = true
-	case LeftSome:
-		f.stands, f.unknown = true, true
-	case LeftUnknown:
-		f.unknown = true
-	case LeftPart:
-		f.stands, f.doubt = true, true
-	default:
-		f.doubt = true
-	}
-}
-
-// state is "" when nothing is left.
-func (f leftFold) state() LeftState {
-	switch {
-	case f.stands && (f.doubt || f.back):
-		return LeftPart
-	case f.doubt:
-		return LeftDoubt
-	case f.stands && f.unknown:
-		return LeftSome
-	case f.stands:
-		return LeftStands
-	case f.unknown:
-		return LeftUnknown
-	}
-	return ""
 }
 
 // GroupEnd is the payload of a group's Done: the counts and every child's
@@ -116,8 +60,6 @@ type GroupEnd struct {
 	Untold []string `json:"Untold,omitempty"`
 	// UntoldMore is how many such things there are, at least, beside those that Untold names.
 	UntoldMore int `json:"UntoldMore,omitempty"`
-	// Left is the same of all of them together.
-	Left LeftState `json:"Left,omitempty"`
 }
 
 // GroupOf counts ends into a group's Done payload; counts leaves the
@@ -126,16 +68,8 @@ func GroupOf(ends []ChildEnd, counts bool) GroupEnd {
 	g := GroupEnd{Children: append([]ChildEnd{}, ends...)}
 	slices.SortFunc(g.Children, func(a, b ChildEnd) int { return cmp.Compare(a.Index, b.Index) })
 	g.NothingLeft = true
-	var left leftFold
 	for i, e := range g.Children {
-		switch {
-		case e.NoEffect || e.Definite:
-		case e.NothingLeft:
-			left.back = true
-		default:
-			g.NothingLeft = false
-			left.add(e.Left)
-		}
+		g.NothingLeft = g.NothingLeft && (e.NoEffect || e.Definite || e.NothingLeft)
 		some := min(len(e.Untold), mostLeft-len(g.Untold))
 		g.Untold = append(g.Untold, e.Untold[:some]...)
 		g.UntoldMore += len(e.Untold) - some + e.UntoldMore
@@ -151,7 +85,6 @@ func GroupOf(ends []ChildEnd, counts bool) GroupEnd {
 			g.Children[i].Out, g.Children[i].Labels = nil, nil
 		}
 	}
-	g.Left = left.state()
 	return g
 }
 

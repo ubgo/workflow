@@ -7,6 +7,9 @@ import (
 	"strings"
 )
 
+// nobodyKnows stands behind the name of a thing of which nobody knows whether it was done.
+const nobodyKnows = " (nobody knows whether it was done)"
+
 // besideFailed names what stands, or may, after a call that failed and is made again.
 // The body went on past the failure, as to another card. When the call works now, the
 // body may go another way and never come to what it did instead, which then stands

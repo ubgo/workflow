@@ -16,8 +16,8 @@ import (
 // whether that worked.
 const mayBeBackText = "may have been given back"
 
-// mayBeBackWords are what the error of a run says of that behind a name.
-var mayBeBackWords = regexp.MustCompile(` \(it ` + mayBeBackText + `[^()]*\)`)
+// mayBeBackWords are what the error of a run says of that behind a name, of all of it or of a part.
+var mayBeBackWords = regexp.MustCompile(` \((?:a part of )?it ` + mayBeBackText + `[^()]*\)`)
 
 // The kinds of a text that hides such a doubt, or has one of its own.
 const (

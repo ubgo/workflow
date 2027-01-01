@@ -228,7 +228,7 @@ func takeChildEnd[Out any](p *pass, r journal.Record, flow string, sig journal.R
 	r.Took = sig.Key
 	r.Ended = now
 	r.Tries = 1
-	r.NoEffect, r.NothingLeft, r.Untold, r.UntoldMore, r.Left = e.NoEffect, e.NothingLeft, e.Untold, e.UntoldMore, e.Left
+	r.NoEffect, r.NothingLeft, r.Untold, r.UntoldMore = e.NoEffect, e.NothingLeft, e.Untold, e.UntoldMore
 	if e.Status != StatusDone {
 		return zero, p.childFailed(r, e)
 	}

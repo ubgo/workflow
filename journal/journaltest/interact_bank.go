@@ -83,6 +83,21 @@ func (b *bank) stands(id string) bool {
 	return made && !b.undone[id] && !b.writeOff[id]
 }
 
+// charged are those of the items of which a charge stands.
+func (b *bank) charged(items []string) (out []string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, item := range items {
+		for id, req := range b.effects {
+			if req == "charge "+item && b.stands(id) {
+				out = append(out, item)
+				break
+			}
+		}
+	}
+	return out
+}
+
 // standing are the effects made under a key that stand (the bank is locked).
 func (b *bank) standing(key string) (ids []string) {
 	for _, id := range b.made[key] {

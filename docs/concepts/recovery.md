@@ -293,7 +293,7 @@ Say an order holds a seat and charges a card, and both must go back. The bank is
 
 When nobody knows whether the refund worked, `undo.Run` refuses and names the charge. Ask the bank. If the money is back, name the charge in [`undo.Skip`](https://pkg.go.dev/github.com/ubgo/workflow/undo#Skip) and call it again. If it is not, send the refund by hand first, and then do the same.
 
-**The work of a `Spawn`** cannot be linked. To give back what a finished child did, make an ordinary `Call` or `Do` with a reference of your own in its input. The run does not know what this call is for. So three things are up to you. The error of the run still says "not given back". A reset may go back over the refund, so make its key [from the id of the charge](../libraries/update.md#while-slow-work-goes-on). And before `undo.Run`, name both the refund and the charge in `undo.Skip`: with the refund alone, the money is paid back a second time.
+**The work of a `Spawn`** cannot be linked. To give back what a finished child did, make an ordinary `Call` or `Do` with a reference of your own in its input. The run does not know what this call is for. So three things are up to you. The error of the run still says that the work may still stand. A reset may go back over the refund, so make its key [from the id of the charge](../libraries/update.md#while-slow-work-goes-on). And before `undo.Run`, name both the refund and the charge in `undo.Skip`: with the refund alone, the money is paid back a second time.
 
 To see what a reset would do before you do it, and to undo a run that is already done, see [Operations](../guides/operations.md).
 

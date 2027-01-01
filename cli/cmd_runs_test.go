@@ -163,17 +163,17 @@ func TestBulkGoesOnUntilNothingIsLeft(t *testing.T) {
 	}
 }
 
-// The server says beside an old list of what was not given back that some of it may be back. Each
+// The server says beside an old list of what may still stand that some of it may be back. Each
 // place that prints the error prints that too.
 func TestWhatAnErrorDoesNotKnowIsPrinted(t *testing.T) {
-	const e = `"error":{"message":"not given back: card#0","since":"some of it may be back"}`
+	const e = `"error":{"message":"may still stand: card#0","since":"some of it may be back"}`
 	_, srv := newFake(t, map[string]answer{
 		"GET /runs/r_1": {body: `{"id":"r_1","status":"failed","history":true,` + e + `,"calls":[{"key":"parcel#0","kind":"call","status":"failed","tries":1,` + e + `}]}`},
 		"GET /runs":     {body: `{"runs":[{"id":"r_1","flow":"order","status":"failed",` + e + `}]}`},
 	})
 	for args, want := range map[string]int{"inspect r_1": 2, "runs": 1} {
 		code, out, errw := runCLI(t, srv, nil, strings.Fields(args)...)
-		if got := strings.Count(out, "not given back: card#0 (some of it may be back)"); code != ExitOK || got != want {
+		if got := strings.Count(out, "may still stand: card#0 (some of it may be back)"); code != ExitOK || got != want {
 			t.Errorf("%s: exit %d, said %d times, want %d: %s%s", args, code, got, want, out, errw)
 		}
 	}

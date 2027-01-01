@@ -66,7 +66,7 @@ func TestARefusedResetSaysOfAChargeWhatUndoSays(t *testing.T) {
 	if err != nil || len(kid.Past) != 1 || len(kid.Records) != 1 || !kid.Records[0].Unknown() || kid.Past[0].Records[0].Status != journal.StatusDone {
 		t.Fatalf("setting: the child is %+v (%v)", kid, err)
 	}
-	if !strings.Contains(failed.Error(), "not given back: pay#0/charge#0") {
+	if !strings.Contains(failed.Error(), "may still stand: pay#0/charge#0") {
 		t.Errorf("the order says %v, want it to name the charge", failed)
 	}
 	_, err = undo.Plan(ctx, store, "o", actions(t, act{name: "charge", keyed: true, book: &book{}}))
@@ -133,7 +133,7 @@ func TestADoubtAboutAnOlderCallOfAChildIsADoubtAboutTheChild(t *testing.T) {
 	operatorReset(t, store, "o", journal.ResetRequest{From: "pay#0"})
 	attempt = 2
 	failed := run()
-	if failed == nil || !strings.Contains(failed.Error(), "not given back: pay#0/bank#0") {
+	if failed == nil || !strings.Contains(failed.Error(), "may still stand: pay#0/bank#0") {
 		t.Fatalf("setting: the order says %v, want it to name what bank did", failed)
 	}
 	words := map[journal.Undone]int{}

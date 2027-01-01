@@ -103,7 +103,7 @@ func TestAnItemAskedAgainIsGivenBackOnce(t *testing.T) {
 				if left > 0 != c.left {
 					t.Errorf("Standings says that %d payments are not back, want some: %v", left, c.left)
 				}
-				if says := strings.Contains(failed.Error(), "not given back"); says != c.left || workflow.IsPermanent(failed) == c.left {
+				if says := strings.Contains(failed.Error(), "may still stand: "); says != c.left || workflow.IsPermanent(failed) == c.left {
 					t.Errorf("the error is %q, permanent %v; want something left: %v", failed, workflow.IsPermanent(failed), c.left)
 				}
 				p, err := undo.Plan(ctx, store, "o", actions(t, pay))

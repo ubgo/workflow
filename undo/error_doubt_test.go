@@ -76,12 +76,12 @@ func TestTheErrorSaysOfAChargeThatItMayBeBack(t *testing.T) {
 			if err != nil || v.Err == nil {
 				t.Fatalf("setting: %+v, %v", v.Err, err)
 			}
-			_, left, found := strings.Cut(v.Err.Msg, "; not given back: ")
+			_, left, found := strings.Cut(v.Err.Msg, "; may still stand: ")
 			if !found || !strings.HasPrefix(left, c.path) {
 				t.Fatalf("setting: the error does not list the charge: %q", v.Err.Msg)
 			}
-			if !strings.Contains(left, "may have been given back") {
-				t.Errorf("the error says flatly that %q was not given back, and undo says that it may be back:\n%s", left, v.Err.Msg)
+			if !strings.HasSuffix(left, whatHolds) {
+				t.Errorf("the error names %q without the place where the answer is:\n%s", left, v.Err.Msg)
 			}
 		})
 	}

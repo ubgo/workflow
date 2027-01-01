@@ -85,7 +85,7 @@ func refusedChildSaysWhatIsLeft(s *suite) {
 		}
 		return fmt.Sprintf("permanent %v: %v", workflow.IsPermanent(err), err), nil
 	})
-	s.equal("output", done(s, fl, "o", "42"), "permanent false: pay#0: label#0: boom; not given back: charge#0")
+	s.equal("output", done(s, fl, "o", "42"), "permanent false: pay#0: label#0: boom; may still stand: charge#0 (undo.Plan says what does)")
 }
 
 func callTimeoutCancelsTheChild(s *suite) {

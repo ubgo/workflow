@@ -16,7 +16,8 @@ import (
 // order gives that back, or tries to, and returns the error of the child. The last word about the
 // money has to be that of the order: who reads the list of the child alone pays back once more.
 func TestTheLastWordAboutTheMoneyIsTheRunsOwn(t *testing.T) {
-	const list = "not given back: "
+	const list = "may still stand: "
+	open := onList("parcel#0") + onList("order#0") + onList("shop#0") // each level says what it left
 	parcel := workflow.Define("parcel", func(ctx workflow.Ctx, in string) (string, error) {
 		if _, err := workflow.Do(ctx, "charge", act{name: "charge", keyed: true}, in); err != nil {
 			return "", err
@@ -29,10 +30,10 @@ func TestTheLastWordAboutTheMoneyIsTheRunsOwn(t *testing.T) {
 		err    error
 		says   string // behind the error of the child
 	}{
-		"nobody gave it back":      {false, nil, ""},
-		"the refund was refused":   {true, workflow.Permanent(errors.New("the bank is closed")), ""},
-		"the refund is done":       {true, nil, "; given back since: parcel#0"},
-		"the refund got no answer": {true, errors.New("no reply"), "; not given back: parcel#0 (nobody knows whether it was done) (it may have been given back)"},
+		"nobody gave it back":      {false, nil, open},
+		"the refund was refused":   {true, workflow.Permanent(errors.New("the bank is closed")), open},
+		"the refund is done":       {true, nil, nothingLeft},
+		"the refund got no answer": {true, errors.New("no reply"), open},
 	}
 	wraps := map[string]func(err error) error{
 		"as it is":         func(err error) error { return err },
@@ -63,15 +64,15 @@ func TestTheLastWordAboutTheMoneyIsTheRunsOwn(t *testing.T) {
 				}
 				msg := failed.Error()
 				if wrap == "without the list" {
-					if strings.Contains(msg, list) || strings.Contains(msg, "since") {
+					if strings.Contains(msg, list) || strings.Contains(msg, nothingLeft) {
 						t.Errorf("the error tells of a list that it does not quote: %s", msg)
 					}
 					return
 				}
-				if !strings.Contains(msg, list+"charge#0") {
+				if !strings.Contains(msg, list+"charge#0"+whatHolds) {
 					t.Fatalf("setting: the error does not quote the list of the child: %s", msg)
 				}
-				_, last, _ := strings.Cut(msg, list+"charge#0")
+				_, last, _ := strings.Cut(msg, list+"charge#0"+whatHolds)
 				if last = advice.ReplaceAllString(strings.TrimPrefix(last, ")"), ""); last != c.says {
 					t.Errorf("behind the list of the child the error says %q, want %q: %s", last, c.says, msg)
 				}
@@ -105,7 +106,7 @@ func TestEachLevelSaysWhatItGaveBack(t *testing.T) {
 		return "", err
 	})
 	_, failed := workflow.RunInline(ctx, mall, "10", workflow.Store(store), workflow.RunIDOf("m"))
-	const want = "sold out; not given back: charge#0; given back since: shop#0; not given back: mail#0"
+	want := "sold out" + onList("charge#0") + onList("order#0") + onList("mail#0")
 	if failed == nil || !strings.HasSuffix(failed.Error(), want) {
 		t.Errorf("the mall ended with %v, want %q at the end", failed, want)
 	}
@@ -116,7 +117,7 @@ func TestEachLevelSaysWhatItGaveBack(t *testing.T) {
 }
 
 // A refund gives back what a child left, but for one thing: the child's own refund of that got no
-// answer. The child's list names both, so the order has to say that the other one is back.
+// answer. The child's list names both, and that of the order names the one alone.
 func TestARefundOfAllButOneThingIsSaid(t *testing.T) {
 	ctx, store := context.Background(), newStore()
 	parcel := workflow.Define("parcel", func(ctx workflow.Ctx, in string) (string, error) {
@@ -143,7 +144,7 @@ func TestARefundOfAllButOneThingIsSaid(t *testing.T) {
 	if failed == nil || !strings.Contains(failed.Error(), "charge#0") {
 		t.Fatalf("setting: the error quotes no list with the charge: %v", failed)
 	}
-	const want = "; given back since: parcel#0 (but not all of it); not given back: parcel#0/hold#0 (it may have been given back)"
+	want := onList("parcel#0/hold#0")
 	if !strings.HasSuffix(failed.Error(), want) {
 		t.Errorf("the order ended with %v, want %q at the end", failed, want)
 	}

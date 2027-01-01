@@ -198,7 +198,7 @@ func TestAChildThatLeftSomethingDoesNotHideTheOneBeforeIt(t *testing.T) {
 			for range 3 {
 				run(again...)
 				again = again[:1]
-				if heard == nil || workflow.IsPermanent(heard) || strings.Count(heard.Error(), "not given back: fee#0") != 1 {
+				if heard == nil || workflow.IsPermanent(heard) || strings.Count(heard.Error(), "may still stand: fee#0") != 1 {
 					t.Fatalf("the fee stands, and the flow hears: %v", heard)
 				}
 				told := strings.Count(heard.Error(), "an earlier attempt")

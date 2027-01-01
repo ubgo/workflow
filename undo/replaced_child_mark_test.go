@@ -124,13 +124,12 @@ func TestAnUndoOfAReplacedChildDoesNotHoldTheOrder(t *testing.T) {
 }
 
 // A charge was given back by undo. The reset that the library offers then pays anew, and the
-// van refuses again. The new error lists what was not given back. The old charge is in it: it
-// has to say there that an undo of it began, as the other lists do, or a person pays it back
-// by hand once more.
-func TestTheErrorAfterAnUndoSaysThatOneBegan(t *testing.T) {
+// van refuses again. The new error lists what may still stand. The old charge is in it: it
+// has to send the reader to undo.Plan, or a person pays it back by hand once more.
+func TestTheErrorAfterAnUndoSendsToThePlan(t *testing.T) {
 	store := newStore()
 	s := newShop(&book{})
-	if err := s.run(store); err == nil || !strings.Contains(err.Error(), "not given back: card#0") {
+	if err := s.run(store); err == nil || !strings.Contains(err.Error(), "may still stand: card#0") {
 		t.Fatalf("setting: %v", err)
 	}
 	if _, err := undo.Run(context.Background(), store, "o", actions(t, s.charge)); err != nil || len(s.charge.book.list()) != 1 {
@@ -140,7 +139,7 @@ func TestTheErrorAfterAnUndoSaysThatOneBegan(t *testing.T) {
 	if err == nil || s.charges != 2 {
 		t.Fatalf("setting: %d charges, %v", s.charges, err)
 	}
-	if _, left, found := strings.Cut(err.Error(), "not given back: "); !found || strings.Contains(left, "card#0 of attempt 1") && !strings.Contains(left, "undo") {
+	if _, left, found := strings.Cut(err.Error(), "may still stand: "); !found || strings.Contains(left, "card#0 of attempt 1") && !strings.Contains(left, "undo") {
 		t.Errorf("the charge of attempt 1 is back, and the error of attempt 2 says %v", err)
 	}
 }

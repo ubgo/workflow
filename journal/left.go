@@ -1,7 +1,6 @@
 package journal
 
 import (
-	"cmp"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -18,10 +17,6 @@ type remains struct {
 	// child had not told of all that it left, and more is how many it does not name.
 	below []string
 	more  int
-	// told is all that the runs below it told, and rest the doubt about what its refund does
-	// not speak for (restDoubt): each of below has it, beside what it says of itself.
-	told toldBelow
-	rest Doubt
 }
 
 // left is what of the run and of the runs below it stands or may and was not given
@@ -43,17 +38,14 @@ func (v View) leftUnder(stands []Stand, above compensationClaim) []remains {
 	named := map[string]bool{} // the effects (Stand.effect) that are in out
 	compensating := v.CompensatingCalls()
 	var out []remains
-	claimOn := func(s Stand) compensationClaim {
-		claim, _ := v.claimUnder(s, above)
-		return claim
-	}
+	claimOn := func(s Stand) compensationClaim { return v.claimUnder(s, above) }
 	for _, s := range v.notEmptied(withWords(stands, claimOn)) {
 		isSpoken := s.Body() || s.Record.Kind == KindSpawn || named[s.effect] || s.word.state == ""
 		if compensating[s.place(v.Run)] || s.Reached && isSpoken { // Reached: the attempt that did it again speaks for it
 			continue
 		}
 		told := v.toldBelow(s.Record, *s.in)
-		x := remains{Stand: s, told: told, rest: v.restDoubt(s, above)}
+		x := remains{Stand: s}
 		switch {
 		case s.word.state != UndoneDone:
 			out = append(out, x)
@@ -65,17 +57,6 @@ func (v View) leftUnder(stands []Stand, above compensationClaim) []remains {
 		}
 	}
 	return out
-}
-
-// restDoubt is the doubt about what the runs below call s left and its refund does not speak
-// for. What a child told here is old when a later call asked it again.
-func (v View) restDoubt(s Stand, above compensationClaim) Doubt {
-	claim, isPartly := v.claimUnder(s, above)
-	rest := Stand{word: claim.wordOfRest()}
-	if isPartly {
-		rest.word = word{UndoneUnknown, claim.by}
-	}
-	return rest.doubt()
 }
 
 // notEmptied are those of the stands of which something is left, or may be: not a call
@@ -129,11 +110,10 @@ func (v View) emptiedCalls() map[callAt]bool {
 
 // toldBelow is what the runs that a call started told of what they left.
 type toldBelow struct {
-	all     bool      // each of them told
-	nothing bool      // nothing is left in any
-	but     []string  // what a compensation of the call does not speak for, a few by name
-	more    int       // how many more of these there are
-	left    LeftState // of what is left, "" when nobody told
+	all     bool     // each of them told
+	nothing bool     // nothing is left in any
+	but     []string // what a compensation of the call does not speak for, a few by name
+	more    int      // how many more of these there are
 }
 
 // toldBelow reads what the children of call r, a record of stretch s, told. Any other
@@ -143,10 +123,10 @@ func (v View) toldBelow(r Record, s Stretch) toldBelow {
 	case r.wentOn:
 		return toldBelow{}
 	case r.Kind == KindCall:
-		return toldBelow{all: r.heardEnd(), nothing: r.NothingLeft, but: r.Untold, more: r.UntoldMore, left: r.Left}
+		return toldBelow{all: r.heardEnd(), nothing: r.NothingLeft, but: r.Untold, more: r.UntoldMore}
 	case r.Kind == KindSpawn:
 		g, ok := v.leftByGroup(Address{Instance: s.Instance, Attempt: r.Attempt, Key: r.Key})
-		return toldBelow{all: ok, nothing: g.NothingLeft, but: g.Untold, more: g.UntoldMore, left: g.Left}
+		return toldBelow{all: ok, nothing: g.NothingLeft, but: g.Untold, more: g.UntoldMore}
 	}
 	return toldBelow{all: true}
 }
@@ -157,7 +137,6 @@ type leftBelow struct {
 	NothingLeft                  bool
 	Untold                       []string
 	UntoldMore                   int
-	Left                         LeftState
 	Succeeded, Failed, Cancelled int
 }
 
@@ -185,48 +164,43 @@ func (v View) leftByGroup(at Address) (left leftBelow, ok bool) {
 	return left, false
 }
 
-// notGivenBack begins the list of what a run left, in its error. An error that has it may quote
-// the list of a run below.
-const notGivenBack = "not given back: "
+// What the error of a run says of what it left: mayStand begins the list, and whatHolds stands
+// behind it. The word is a careful one, since the run asks no other run: so it stays true of a
+// quoted list too, whatever became of the things since.
+const (
+	mayStand    = "may still stand: "
+	whatHolds   = " (undo.Plan says what does)"
+	nothingLeft = "; nothing of that is left"
+)
 
-// notAllOfIt stands behind the name of a call that was given back but for a part: the list of what
-// is left names that, or counts it.
-const notAllOfIt = " (but not all of it)"
-
-// ListsWhatIsLeft reports whether the text names things that were not given back. That was so when
-// the run ended which wrote it: a run above it, or an undo, may have given some of them back since.
+// ListsWhatIsLeft reports whether the text names things that may still stand. It is as old as the
+// end of the run that wrote it: a run above it, or an undo, may have given some of them back since.
 func (e *SavedError) ListsWhatIsLeft() bool {
-	return e != nil && strings.Contains(e.Msg, notGivenBack)
+	return e != nil && strings.Contains(e.Msg, mayStand)
 }
 
 // sayWhatIsLeft takes the mark "permanent" from the error of a failed run that left
 // something: who reads it would take the whole run for refused, and pay another way
 // for what was paid. Its text names a few of the things that are left. The last word about
-// that is the run's own: where the error quotes what a run below left, and something spoke of
-// that since, the run says so behind it, whatever the code.
+// that is the run's own: where the error quotes the list of a run below, the run says its own
+// behind it, also when that is empty.
 func (st *RunState) sayWhatIsLeft() {
 	if st.Err == nil {
 		return
 	}
-	permanent, quotes := hasCode(st.Err.Code, codePermanent), strings.Contains(st.Err.Msg, notGivenBack)
-	if !permanent && !quotes {
+	if msg := st.Err.Msg; !hasCode(st.Err.Code, codePermanent) && !strings.Contains(msg, mayStand) {
 		return
 	}
 	v := st.view()
-	stands := v.Stands()
-	left := v.left(stands)
-	said, outdated := "", false
-	if quotes {
-		said, outdated = v.givenBackSince(stands, left)
-	}
-	if len(left) > 0 && (permanent || outdated) {
+	said, left := nothingLeft, v.left(v.Stands())
+	switch {
+	case len(left) > 0:
 		names, more := v.namesOf(left)
-		said += "; " + notGivenBack + someOf(names, more)
-	}
-	if said == "" {
+		said = "; " + mayStand + someOf(names, more) + whatHolds
+	case strings.LastIndex(st.Err.Msg, mayStand) <= strings.LastIndex(st.Err.Msg, nothingLeft): // it quotes none, or a run below said so
 		return
 	}
-	err := *st.Err // the caller's own stays as it is
+	err := *st.Err // another reader may hold the old one
 	if len(left) > 0 {
 		err.Code = AsPartial(err.Code)
 	}
@@ -243,51 +217,17 @@ func someOf(names []string, more int) string {
 	return said
 }
 
-// givenBackSince names the calls that are given back, of those whose own error told what they
-// left: an error of the run that quotes one of these would send a person to give it back once
-// more. One whose child told of things that the refund does not speak for is named too, with
-// notAllOfIt: the rest is back. outdated reports whether anything spoke of one since, also when
-// nobody knows whether it is back. Which one is quoted it does not ask, since the flow may have
-// written the text anew.
-func (v View) givenBackSince(stands []Stand, left []remains) (said string, outdated bool) {
-	isLeft, isPartly := map[callAt]bool{}, map[callAt]bool{}
-	for _, x := range left {
-		isLeft[x.at()], isPartly[x.at()] = true, len(x.below) > 0
-	}
-	var names []string
-	for _, s := range stands {
-		r := s.Record
-		if r.Err == nil || !strings.Contains(r.Err.Msg, notGivenBack) || s.Reached || s.doubt() == NoDoubt {
-			continue
-		}
-		outdated = true
-		name := ofAttempt(CallName(v.highestGeneration(), s.Generation, r.Key), v.attemptBefore(s))
-		if isPartly[s.at()] {
-			name += notAllOfIt
-		}
-		if (!isLeft[s.at()] || isPartly[s.at()]) && !slices.Contains(names, name) {
-			names = append(names, name)
-		}
-	}
-	if len(names) == 0 {
-		return "", outdated
-	}
-	some := min(len(names), mostLeft)
-	return "; given back since: " + someOf(names[:some], len(names)-some), true
-}
-
 // leftName is the name of something that is left.
 type leftName struct {
-	text  string // as a person reads it, without the doubt
-	same  string // what makes it one with another: calls of a child have one name in each attempt
-	aside string // what is not known of it: unknownBelow, and the words of its doubt (Doubt.aside)
+	text string // as a person reads it
+	same string // what makes it one with another: calls of a child have one name in each attempt
 }
 
 // namesIn are the names of what x left: its own, or those that its child told of.
 func (v View) namesIn(x remains) (out []leftName) {
 	generations, older := v.highestGeneration(), v.attemptBefore(x.Stand)
-	add := func(name func(older int) string, aside string) {
-		n := leftName{text: name(older), same: name(older), aside: aside}
+	add := func(name func(older int) string) {
+		n := leftName{text: name(older), same: name(older)}
 		switch { // the tries of one effect are one thing, and two runs under one name are two
 		case x.Record.Kind == KindCall && x.effect != "":
 			n.same = x.effect + "/" + name(0)
@@ -298,38 +238,29 @@ func (v View) namesIn(x remains) (out []leftName) {
 		out = append(out, n)
 	}
 	if len(x.below) == 0 {
-		add(func(older int) string { return x.name(generations, older) }, x.unknownBelow()+x.whole().aside())
+		add(func(older int) string { return x.name(generations, older) })
 	}
 	for _, told := range x.below {
-		name, aside := cutAside(told)
-		aside = cmp.Or(aside, x.rest.aside())
 		add(func(older int) string {
-			return ofAttempt(CallName(generations, x.Generation, x.Record.Key), older) + "/" + name
-		}, aside)
+			return ofAttempt(CallName(generations, x.Generation, x.Record.Key), older) + "/" + told
+		})
 	}
 	return out
 }
 
 // namesOf name the first few things, and count the others, those too that a child left and
 // did not name. Two attempts may have left the same runs under one name, as a Spawn that was
-// made again does: that is said once, with the doubt about either, and what the second one did
+// made again does: that is said once, and what the second one did
 // not name is not counted. So there are at least so many more. Two calls with an effect of
 // their own are two things.
 func (v View) namesOf(left []remains) (names []string, more int) {
-	said, things, asides := map[string]bool{}, 0, map[string]string{}
-	all := make([][]leftName, len(left))
-	for i, x := range left {
-		all[i] = v.namesIn(x)
-		for _, n := range all[i] {
-			asides[n.same] = cmp.Or(asides[n.same], n.aside)
-		}
-	}
-	for i, x := range left {
+	said, things := map[string]bool{}, 0
+	for _, x := range left {
 		var of []string
-		for _, n := range all[i] {
+		for _, n := range v.namesIn(x) {
 			if !said[n.same] {
 				said[n.same] = true
-				of = append(of, n.text+asides[n.same])
+				of = append(of, n.text)
 			}
 		}
 		switch {
@@ -371,26 +302,8 @@ func ofAttempt(name string, older int) string {
 	return fmt.Sprintf("%s of attempt %d", name, older)
 }
 
-// What stands behind the name of a thing of which nobody knows whether it was done, or of a call
-// when that is so of something below it.
-const (
-	nobodyKnows = " (nobody knows whether it was done)"
-	notAllKnown = " (nobody knows whether all of it was done)"
-)
-
-// unknownBelow is what stands behind the name of a call when its children told of something of
-// which nobody knows whether it was done: a person who gives all of it back may give back what
-// was never taken.
-func (x remains) unknownBelow() string {
-	if x.isParent() && !x.Record.wentOn && x.happened() && (x.told.left == LeftSome || x.told.left == LeftUnknown) {
-		return notAllKnown
-	}
-	return ""
-}
-
-// name is the thing for a person who reads that it was not given back, without its doubt. An
-// older attempt, 0 for none, is named: the call of that name in the newest one may have been
-// given back.
+// name is the thing for a person who reads that it may still stand. An older attempt, 0 for
+// none, is named: the call of that name in the newest one is another.
 func (s Stand) name(generations, older int) string {
 	what := CallName(generations, s.Generation, s.Record.Key)
 	switch {
@@ -399,12 +312,5 @@ func (s Stand) name(generations, older int) string {
 	case s.Body():
 		what = CallName(generations, s.Generation, "the work of the body")
 	}
-	what = ofAttempt(what, older)
-	switch {
-	case s.Record.wentOn:
-		what += " (a run below it was started again alone since: undo.Plan says what stands)"
-	case !s.happened():
-		what += nobodyKnows
-	}
-	return what
+	return ofAttempt(what, older)
 }

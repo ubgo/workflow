@@ -12,28 +12,33 @@ import (
 	"github.com/ubgo/workflow/undo"
 )
 
+// What the error of a run says of what it left.
 const (
-	maybeBack  = " (it may have been given back)"
-	partlyBack = " (a part of it may have been given back)"
+	whatHolds   = " (undo.Plan says what does)"
+	nothingLeft = "; nothing of that is left"
 )
 
+// onList is how such an error names these.
+func onList(names ...string) string {
+	return "; may still stand: " + strings.Join(names, ", ") + whatHolds
+}
+
 // An order has a parcel, which pays two things, may give them back itself, and ends done.
-// Then the order fails and gives nothing back. Its error says of the parcel what Standings
-// says of the payments below it: a person who reads that one stands gives it back by hand.
+// Then the order fails and gives nothing back. Its error names the parcel whenever Standings has
+// one of the payments below it that is not surely back.
 // Spawn: the parcel is an item of a group.
-func TestAnErrorSaysWhatAChildKnowsOfItsOwnRefunds(t *testing.T) {
+func TestAnErrorNamesAChildThatMayHaveLeftSomething(t *testing.T) {
 	lost := errors.New("no reply")
 	for name, c := range map[string]struct {
 		backs map[string]error // the parcel gives this back, and the provider says so
-		want  string           // behind the name of the parcel
-		words []journal.Undone // of a and b
+		words []journal.Undone // of a and b, by Standings
 	}{
-		"it gave nothing back":              {nil, "", []journal.Undone{"", ""}},
-		"both refunds got no answer":        {map[string]error{"a": lost, "b": lost}, maybeBack, []journal.Undone{"unknown", "unknown"}},
-		"one refund got no answer":          {map[string]error{"a": lost}, partlyBack, []journal.Undone{"unknown", ""}},
-		"one is back":                       {map[string]error{"a": nil}, partlyBack, []journal.Undone{"done", ""}},
-		"one is back, the other may be":     {map[string]error{"a": nil, "b": lost}, maybeBack, []journal.Undone{"done", "unknown"}},
-		"both are back, so nothing is left": {map[string]error{"a": nil, "b": nil}, "-", []journal.Undone{"done", "done"}},
+		"it gave nothing back":              {nil, []journal.Undone{"", ""}},
+		"both refunds got no answer":        {map[string]error{"a": lost, "b": lost}, []journal.Undone{"unknown", "unknown"}},
+		"one refund got no answer":          {map[string]error{"a": lost}, []journal.Undone{"unknown", ""}},
+		"one is back":                       {map[string]error{"a": nil}, []journal.Undone{"done", ""}},
+		"one is back, the other may be":     {map[string]error{"a": nil, "b": lost}, []journal.Undone{"done", "unknown"}},
+		"both are back, so nothing is left": {map[string]error{"a": nil, "b": nil}, []journal.Undone{"done", "done"}},
 	} {
 		for _, by := range []string{"Call", "Spawn"} {
 			t.Run(by+", "+name, func(t *testing.T) {
@@ -76,12 +81,12 @@ func TestAnErrorSaysWhatAChildKnowsOfItsOwnRefunds(t *testing.T) {
 				}); err != nil || words["pay-a"] != c.words[0] || words["pay-b"] != c.words[1] {
 					t.Fatalf("setting: Standings says %q, want %q: %v", words, c.words, err)
 				}
-				want := "no courier; not given back: parcel#0" + c.want
-				if c.want == "-" {
+				want, isBack := "no courier"+onList("parcel#0"), c.words[0] == journal.UndoneDone && c.words[1] == journal.UndoneDone
+				if isBack {
 					want = "no courier"
 				}
-				if failed == nil || failed.Error() != want {
-					t.Errorf("the error is %q, want %q", failed, want)
+				if failed == nil || failed.Error() != want || workflow.IsPermanent(failed) != isBack {
+					t.Errorf("the error is %q, permanent %v, want %q", failed, workflow.IsPermanent(failed), want)
 				}
 			})
 		}
@@ -113,7 +118,7 @@ func TestAnErrorNamesTheRunThatANewKeyReplaced(t *testing.T) {
 	}
 	again = true
 	_, err := workflow.RunInline(ctx, order, "o1", append(opts, workflow.ResetFrom("parcel#0"), workflow.NextKey("parcel#0"))...)
-	if want := "; not given back: parcel#0" + maybeBack + ", parcel#0 of attempt 1"; err == nil || !strings.HasSuffix(err.Error(), want) {
+	if want := onList("parcel#0", "parcel#0 of attempt 1"); err == nil || !strings.HasSuffix(err.Error(), want) {
 		t.Errorf("the error is %v, want it to end with %q", err, want)
 	}
 }
@@ -155,8 +160,8 @@ func TestSkipTakesTheNamesThatAPersonReads(t *testing.T) {
 	if failed == nil {
 		t.Fatal("setting: the order did not fail")
 	}
-	_, list, _ := strings.Cut(failed.Error(), "; not given back: ")
-	names := map[string]string{"the error": strings.TrimSuffix(list, maybeBack)}
+	_, list, _ := strings.Cut(failed.Error(), "; may still stand: ")
+	names := map[string]string{"the error": strings.TrimSuffix(list, whatHolds)}
 	if err := journal.Standings(func(id journal.RunID) (journal.View, error) { return store.View(ctx, id) }, "o", func(s journal.Standing) error {
 		if s.Word == journal.UndoneUnknown {
 			names["Standings"] = s.Path + "/" + s.Record.Key
@@ -213,8 +218,8 @@ func TestSkipAnswersTheNameOfAnOlderAttemptWithItsOwn(t *testing.T) {
 			if failed == nil {
 				t.Fatal("setting: the order did not fail after the reset")
 			}
-			_, list, _ := strings.Cut(failed.Error(), "; not given back: ")
-			names := strings.Split(list, ", ")
+			_, list, _ := strings.Cut(failed.Error(), "; may still stand: ")
+			names := strings.Split(strings.TrimSuffix(list, whatHolds), ", ")
 			if want := []string{c.newer, c.newer + " of attempt 1"}; !slices.Equal(names, want) {
 				t.Fatalf("the error names %q, want %q", names, want)
 			}
@@ -238,9 +243,8 @@ func TestSkipAnswersTheNameOfAnOlderAttemptWithItsOwn(t *testing.T) {
 }
 
 // Nobody knows whether a parcel's payment was made: no answer came, and nobody made a refund.
-// The parcel ends done, and the order fails. Its error may not say flatly that the parcel was
-// not given back: a person would give back what was perhaps never taken.
-func TestAnErrorSaysThatNobodyKnowsOfAChargeBelow(t *testing.T) {
+// The parcel ends done, and the order fails. Its error names the parcel: the payment may stand.
+func TestAnErrorNamesAChildWithAChargeNobodyKnowsOf(t *testing.T) {
 	for name, c := range map[string]struct {
 		paysToo bool // another payment of the parcel is made
 		isDeep  bool // one run more lies between
@@ -273,7 +277,7 @@ func TestAnErrorSaysThatNobodyKnowsOfAChargeBelow(t *testing.T) {
 				return "", workflow.Permanent(errors.New("no courier"))
 			})
 			_, failed := workflow.RunInline(ctx, order, "o1", workflow.Store(store), workflow.RunIDOf("o"))
-			if want := "no courier; not given back: " + c.want + " (nobody knows whether all of it was done)"; failed == nil || failed.Error() != want {
+			if want := "no courier" + onList(c.want); failed == nil || failed.Error() != want {
 				t.Errorf("the error is %q, want %q", failed, want)
 			}
 		})
@@ -283,8 +287,8 @@ func TestAnErrorSaysThatNobodyKnowsOfAChargeBelow(t *testing.T) {
 // The card of a parcel was refused, and ended done with nothing made. The parcel gave it back
 // all the same, and that was refused. After a reset the card paid, and the order gave the
 // parcel back. Standings does not take that for sure, since the parcel had tried to give the
-// card back itself: so the order may not say flatly that the parcel was given back.
-func TestGivenBackSinceAsksOverEveryAttempt(t *testing.T) {
+// card back itself: so the error of the order has to name the card.
+func TestWhatIsBackIsAskedOverEveryAttempt(t *testing.T) {
 	ctx, store, attempt := context.Background(), newStore(), 1
 	refused := func(string) error { return workflow.Permanent(errors.New("no")) }
 	refund := func(ctx workflow.Ctx, id string, fail func(string) error, in string) {
@@ -331,7 +335,7 @@ func TestGivenBackSinceAsksOverEveryAttempt(t *testing.T) {
 	}); err != nil || word != journal.UndoneUnknown {
 		t.Fatalf("setting: Standings says %q of the payment, want unknown: %v", word, err)
 	}
-	const want = "; given back since: parcel#0 (but not all of it); not given back: parcel#0/card#0" + maybeBack
+	want := onList("parcel#0/card#0")
 	if failed == nil || !strings.HasSuffix(failed.Error(), want) {
 		t.Errorf("the error is %v, want it to end with %q", failed, want)
 	}

@@ -25,7 +25,7 @@ func TestOnlyPlanKnowsOfAnUndo(t *testing.T) {
 	})
 	store := newStore()
 	_, runErr := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("r"))
-	if runErr == nil || !strings.Contains(runErr.Error(), "not given back: charge#0") {
+	if runErr == nil || !strings.Contains(runErr.Error(), "may still stand: charge#0") {
 		t.Fatalf("the run ended with %v", runErr)
 	}
 	if res, err := undo.Run(ctx, store, "r", actions(t, charge)); err != nil || len(res.Undone) != 1 || len(b.list()) != 1 {
@@ -42,7 +42,7 @@ func TestOnlyPlanKnowsOfAnUndo(t *testing.T) {
 		t.Errorf("what stands: %+v %v", standing, err)
 	}
 	v, err := store.View(ctx, "r")
-	if err != nil || v.Err == nil || !strings.Contains(v.Err.Msg, "not given back: charge#0") {
+	if err != nil || v.Err == nil || !strings.Contains(v.Err.Msg, "may still stand: charge#0") {
 		t.Errorf("the run's error: %+v %v", v.Err, err)
 	}
 	plan, err := undo.Plan(ctx, store, "r", actions(t, charge))

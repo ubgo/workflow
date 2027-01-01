@@ -13,7 +13,7 @@ import (
 
 // A charge of attempt 1 is refused under its key in attempt 2, and the flow gives it
 // back there. Nothing of the run stands, so its own "refused" is a plain no: not
-// "not given back: charge#0".
+// "may still stand: charge#0".
 func TestARefundInTheAttemptThatWasRefusedCounts(t *testing.T) {
 	st, charges, refunds := journal.NewMemoryJournal(), 0, 0
 	var keys []string
@@ -60,7 +60,7 @@ func TestARefundInTheAttemptThatWasRefusedCounts(t *testing.T) {
 		if s.Record.Key == "charge#0" {
 			seen = true
 			if !s.GivenBack {
-				t.Errorf("charge#0 of attempt %d is listed as not given back", s.Attempt)
+				t.Errorf("charge#0 of attempt %d is listed as one that may stand", s.Attempt)
 			}
 		}
 	}

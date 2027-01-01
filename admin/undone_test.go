@@ -94,7 +94,7 @@ func TestAnOldListOfWhatIsLeftIsShownWithADoubt(t *testing.T) {
 			t.Fatalf("setting: %s: %+v, %v", r.Flow, d.Error, err)
 		}
 		isOld := r.ID != h.Ref().ID
-		if isOld != strings.Contains(d.Error.Message, "not given back: card#0") {
+		if isOld != strings.Contains(d.Error.Message, "may still stand: card#0") {
 			t.Fatalf("setting: the error of %s is %s", r.Flow, d.Error.Message)
 		}
 		for where, e := range map[string]*admin.Error{"its page": d.Error, "the list": r.Error} {

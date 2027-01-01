@@ -55,7 +55,7 @@ func TestARefundOfACallNobodyHeardOfMayBeTooEarly(t *testing.T) {
 		st := &RunState{}
 		st.Run, st.Status, st.Attempt, st.Instance, st.Generation = "r", RunFailed, 1, "i", 1
 		st.Calls = map[string]*Stored{"pay#0": {Record: call}, "refund#0": {Record: does("refund#0", "i/refund", undoes("pay#0"))}}
-		if got := refused(st); (got.Code == codePermanent) != heard || !heard && !strings.Contains(got.Msg, "not given back: pay#0") {
+		if got := refused(st); (got.Code == codePermanent) != heard || !heard && !strings.Contains(got.Msg, "may still stand: pay#0") {
 			t.Errorf("%s: %+v", name, got)
 		}
 	}
@@ -76,7 +76,7 @@ func TestAChildThatCannotStartAgainTellsWhatItLeft(t *testing.T) {
 			}{
 				"it only read": {[]Record{does("look#0", "i/look", func(r *Record) { r.NoEffect = true })}, nil},
 				"it could not give it back": {[]Record{does("ten#0", "i/ten", keyed),
-					does("back#0", "i/back", keyed, undoes("ten#0"), func(r *Record) { r.Status = StatusFailed })}, []string{item + "g2/ten#0 (it may have been given back)"}},
+					does("back#0", "i/back", keyed, undoes("ten#0"), func(r *Record) { r.Status = StatusFailed })}, []string{item + "g2/ten#0"}},
 			} {
 				w := newWorld(t, sh)
 				w.create(w.req)
@@ -99,7 +99,7 @@ func TestAChildThatCannotStartAgainTellsWhatItLeft(t *testing.T) {
 			w := newWorld(t, sh)
 			wasPruned(w)
 			w.create(w.req)
-			if ends := w.ends(); len(ends) != 1 || ends[0].NothingLeft || !slices.Equal(ends[0].Untold, []string{item + "the work of run gone (it may have been given back)"}) {
+			if ends := w.ends(); len(ends) != 1 || ends[0].NothingLeft || !slices.Equal(ends[0].Untold, []string{item + "the work of run gone"}) {
 				t.Errorf("a run that is gone: %+v", ends)
 			}
 		})
@@ -128,7 +128,7 @@ func TestChildrenThatGoOnCountAsLeft(t *testing.T) {
 	st := &RunState{}
 	st.Run, st.Status, st.Attempt, st.Instance, st.Generation = "r", RunFailed, 1, "i", 1
 	st.Calls = map[string]*Stored{"mail#0": {Record: does("mail#0", "", kind(KindSpawn))}}
-	if got := refused(st); got.Code == codePermanent || !strings.Contains(got.Msg, "not given back: mail#0") {
+	if got := refused(st); got.Code == codePermanent || !strings.Contains(got.Msg, "may still stand: mail#0") {
 		t.Errorf("%+v", got)
 	}
 }
@@ -144,11 +144,11 @@ func TestAnErrorNamesTheAttemptThatLeftSomething(t *testing.T) {
 	st.Past = []*PastState{{Instance: "i", Generation: 1, Attempt: 1, Records: []*Stored{charge(1, 1, "i/old")}}}
 	st.Calls = map[string]*Stored{"refund#0": {Record: does("refund#0", "i/refund", keyed, undoes("charge#0"), func(r *Record) { r.Attempt, r.Seq = 2, 9 })}}
 	st.Calls["charge#0"] = charge(2, 8, "i/new")
-	if msg := refused(st).Msg; !strings.HasSuffix(msg, "; not given back: charge#0 of attempt 1") {
+	if msg := refused(st).Msg; !strings.HasSuffix(msg, "; may still stand: charge#0 of attempt 1 (undo.Plan says what does)") {
 		t.Errorf("%q, want it to name the charge of attempt 1 alone", msg)
 	}
 	delete(st.Calls, "refund#0")
-	if msg := refused(st).Msg; !strings.HasSuffix(msg, "; not given back: charge#0, charge#0 of attempt 1") {
+	if msg := refused(st).Msg; !strings.HasSuffix(msg, "; may still stand: charge#0, charge#0 of attempt 1 (undo.Plan says what does)") {
 		t.Errorf("%q, want it to name both charges", msg)
 	}
 	child := does("charge#0", "kid", kind(KindCall), func(r *Record) { r.Seq = 1 })
@@ -175,26 +175,21 @@ func TestAnErrorNamesEachThingOnce(t *testing.T) {
 			st.Calls[id+"#0"] = &Stored{Record: does(id+"#0", "i/"+id, keyed, func(r *Record) { r.Attempt, r.Seq = 2, int64(10+i) })}
 		}
 		msg := refused(st).Msg
-		names := strings.Split(strings.TrimSuffix(msg[strings.LastIndex(msg, ": ")+2:], " and 1 more"), ", ")
-		for i, name := range names { // nobody heard of the children of ship#0, so it may be back
-			bare, aside := cutAside(name)
-			if (aside != "") != (bare == "ship#0") {
-				t.Errorf("%q, want a doubt about ship#0 alone", msg)
-			}
-			names[i] = bare
-		}
+		_, list, _ := strings.Cut(msg, mayStand)
+		list, isMore := strings.CutSuffix(strings.TrimSuffix(list, whatHolds), " and 1 more")
+		names := strings.Split(list, ", ")
 		slices.Sort(names)
 		if len(slices.Compact(slices.Clone(names))) != len(names) || len(names) != min(1+len(others), mostLeft) || !slices.Contains(names, "ship#0") && len(others) == 1 ||
-			strings.HasSuffix(msg, " and 1 more") != (len(others) == 3) {
+			isMore != (len(others) == 3) {
 			t.Errorf("%q, want each of ship#0 and %v once", msg, others)
 		}
 	}
 }
 
 // A run gave back the call of a child, which had told of one thing more that it left. The run is
-// given back too, by a caller that heard of it. What the run tells of that thing, and what the
-// caller then says, has the doubt that Standings has.
-func TestANameFromTwoLevelsDownKeepsTheDoubt(t *testing.T) {
+// given back too, by a caller that heard of it. The run tells its caller of that thing, whether
+// Standings is in doubt about it or has it as standing.
+func TestANameFromTwoLevelsDownIsTold(t *testing.T) {
 	const identity, thing = "p/card", "card#0/pay#0 of attempt 1"
 	untold := func(r *Record) { r.Kind, r.Request, r.Untold = KindCall, identity, []string{"pay#0 of attempt 1"} }
 	kid := View{Run: "kid", Key: identity, Status: RunDone, Instance: "k", Generation: 1, Attempt: 2, Parent: &Parent{Run: "r", Identity: identity},
@@ -241,44 +236,27 @@ func TestANameFromTwoLevelsDownKeepsTheDoubt(t *testing.T) {
 		}
 		names, _ := mid.namesOf(mid.untold(mid.Stands()))
 		want := []string{thing}
-		if c.want != "" {
-			want = []string{thing + " (it may have been given back)"}
-		}
 		if !slices.Equal(names, want) {
 			t.Errorf("%s: the run tells its caller of %q, want %q", name, names, want)
 		}
 	}
 }
 
-// An end that an older version sent does not say whether what is left may have been given
-// back. Nobody knows, so the error does not say flatly that it stands.
-func TestAnEndThatDoesNotSayLeavesADoubt(t *testing.T) {
+// A Spawn left nothing when each of its children says so. An end without a word, as of an older
+// version, counts as left.
+func TestAGroupLeftNothingWhenEachChildSaysSo(t *testing.T) {
+	left, nothing := ChildEnd{Status: RunDone}, ChildEnd{Status: RunFailed, NothingLeft: true}
+	none, no := ChildEnd{Status: RunDone, NoEffect: true}, ChildEnd{Status: RunFailed, Definite: true}
 	for _, c := range []struct {
 		ends []ChildEnd
-		want LeftState
+		want bool
 	}{
-		{[]ChildEnd{{Status: RunDone}}, LeftDoubt},
-		{[]ChildEnd{{Status: RunDone, Left: LeftStands}}, LeftStands},
-		{[]ChildEnd{{Status: RunDone}, {Status: RunDone, Left: LeftStands}}, LeftPart},
-		{[]ChildEnd{{Status: RunFailed, NothingLeft: true}, {Status: RunDone, Left: LeftStands}}, LeftPart},
-		{[]ChildEnd{{Status: RunFailed, NoEffect: true, NothingLeft: true}, {Status: RunDone, Left: LeftStands}}, LeftStands},
-		{[]ChildEnd{{Status: RunFailed, NothingLeft: true}}, ""},
-		{[]ChildEnd{{Status: RunDone, Left: LeftUnknown}}, LeftUnknown},
-		{[]ChildEnd{{Status: RunDone, Left: LeftUnknown}, {Status: RunDone, Left: LeftStands}}, LeftSome},
-		{[]ChildEnd{{Status: RunDone, Left: LeftUnknown}, {Status: RunDone, Left: LeftDoubt}}, LeftDoubt},
-		{[]ChildEnd{{Status: RunDone, Left: LeftSome}, {Status: RunDone, Left: LeftDoubt}}, LeftPart},
+		{[]ChildEnd{nothing, none, no}, true},
+		{[]ChildEnd{nothing, left}, false},
+		{[]ChildEnd{left, nothing}, false},
 	} {
-		if g := GroupOf(c.ends, false); g.Left != c.want || g.NothingLeft != (c.want == "") {
-			t.Errorf("%+v: left %q, nothing left %v, want %q", c.ends, g.Left, g.NothingLeft, c.want)
-		}
-	}
-	st := &RunState{}
-	st.Run, st.Status, st.Attempt, st.Instance, st.Generation = "r", RunFailed, 1, "i", 1
-	for left, want := range map[LeftState]string{"": " (it may have been given back)", LeftStands: "", LeftPart: " (a part of it may have been given back)",
-		LeftSome: " (nobody knows whether all of it was done)", LeftUnknown: " (nobody knows whether all of it was done)"} {
-		st.Calls = map[string]*Stored{"pay#0": {Record: does("pay#0", "kid", kind(KindCall), func(r *Record) { r.Left = left })}}
-		if msg := refused(st).Msg; !strings.HasSuffix(msg, "; not given back: pay#0"+want) {
-			t.Errorf("the child told %q, and the error is %q, want it to end with %q", left, msg, want)
+		if g := GroupOf(c.ends, false); g.NothingLeft != c.want {
+			t.Errorf("%+v: nothing left %v, want %v", c.ends, g.NothingLeft, c.want)
 		}
 	}
 }

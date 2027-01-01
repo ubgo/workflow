@@ -426,11 +426,11 @@ func (v View) claimOnCalls(l ChildLink, calls []startingCall, above compensation
 
 // claimUnder is the claim on what thing s of the run did, for who reads the run alone. That on
 // a Call or a Spawn is joined from those on its children, by the same rule as Standings has for
-// each, over every call that asked for it: it is sure when each of them is. A child that a later call asked for the same is that one's;
-// isPartly reports whether there is one beside others.
-func (v View) claimUnder(s Stand, above compensationClaim) (claim compensationClaim, isPartly bool) {
+// each, over every call that asked for it: it is sure when each of them is. A child that a later
+// call asked for the same is that one's.
+func (v View) claimUnder(s Stand, above compensationClaim) (claim compensationClaim) {
 	if s.Record.Kind != KindCall && s.Record.Kind != KindSpawn || s.Reached {
-		return v.claimBelow(s.Record, *s.in, nil, "", above), false
+		return v.claimBelow(s.Record, *s.in, nil, "", above)
 	}
 	some := false
 	for _, l := range s.in.Children {
@@ -439,7 +439,6 @@ func (v View) claimUnder(s Stand, above compensationClaim) (claim compensationCl
 		}
 		calls := v.callsOf(l)
 		if c := calls[0]; c.key != l.Record || c.in.Instance != s.in.Instance || c.in.Attempt != s.in.Attempt {
-			isPartly = true
 			continue
 		}
 		of := v.claimOnCalls(l, calls, above)
@@ -455,9 +454,9 @@ func (v View) claimUnder(s Stand, above compensationClaim) (claim compensationCl
 		some = true
 	}
 	if !some {
-		return v.claimBelow(s.Record, *s.in, nil, "", above), false
+		return v.claimBelow(s.Record, *s.in, nil, "", above)
 	}
-	return claim, isPartly
+	return claim
 }
 
 // startedRun is a child of a run, with the newest call that started it: the one that the

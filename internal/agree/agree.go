@@ -808,8 +808,7 @@ func (h *history) holdNotes(s *said, say func(t *thing, kind, how string)) {
 			}
 			isWrong := func(t *thing) bool {
 				word := s.standings[t]
-				return word == givenBack || word == nothing || m[2] == "stands" && (word != stands || s.began[t]) ||
-					m[2] == "may stand" && (word == mayBeBack || s.began[t])
+				return word == givenBack || word == nothing || m[2] == "stands" && (word != stands || s.began[t])
 			}
 			if len(of) > 0 && !slices.ContainsFunc(of, func(t *thing) bool { return !isWrong(t) }) {
 				say(of[0], "a note of a reset and Standings contradict one another", note)
@@ -893,8 +892,6 @@ const deletedMark = "deleted:"
 // ofAttempt is behind the name of what an older attempt left, in the error of a run.
 var ofAttempt = regexp.MustCompile(` of attempt (\d+)`)
 
-const nobodyKnows = " (nobody knows whether it was done)"
-
 // holdError holds what the error of the failed run says of what is left: a permanent one says that
 // nothing is, and another may end with a list. It reports whether the error says anything.
 //
@@ -917,34 +914,37 @@ func (h *history) holdError(v journal.View, s *said, say func(t *thing, kind, ho
 		}
 		return true
 	}
-	text := h.textOf(v)
-	if !text.isList {
+	at := strings.LastIndex(v.Err.Msg, listMark)
+	if at < 0 {
 		return false
 	}
-	list := undoWords.ReplaceAllString(text.list, "") // holdUndoWords asks for these words, and for the next
-	list = mayBeBackWords.ReplaceAllString(list, "")
+	if strings.Contains(v.Err.Msg[at:], nothingLeft) {
+		for _, t := range left {
+			say(t, "the error of the run says that nothing is left, and Standings says otherwise", v.Err.Msg)
+		}
+		return true
+	}
+	list, _, _ := strings.Cut(v.Err.Msg[at+len(listMark):], whatHolds)
 	more := moreLeft.FindStringIndex(list)
 	if more != nil {
 		list = list[:more[0]]
 	}
-	isWhole := more == nil          // the list names all that is left
-	listed := map[string][]string{} // by path, what it says there: the name alone, or that nobody knows. Two calls may have one name
-	bodies := map[string]bool{}     // the paths of the jobs whose body it names
+	isWhole := more == nil      // the list names all that is left
+	listed := map[string]bool{} // the paths of the calls that it names
+	bodies := map[string]bool{} // the paths of the jobs whose body it names
 	deleted := map[generation]bool{}
-	for name := range strings.SplitSeq(deletedWords.ReplaceAllString(list, deletedMark+"$1"), ", ") {
-		bare := strings.TrimSuffix(name, nobodyKnows)
+	for bare := range strings.SplitSeq(deletedWords.ReplaceAllString(list, deletedMark+"$1"), ", ") {
 		if !s.hasLeft(v, bare) {
-			const isGone = "the error of the run names an attempt of a call of which Standings says that nothing is left"
-			say(&thing{path: PathOf(bare), action: bare}, isGone, listMark+text.list)
+			say(&thing{path: PathOf(bare), action: bare}, "the error of the run names an attempt of a call of which Standings says that nothing is left", v.Err.Msg[at:])
 		}
-		name, bare = ofAttempt.ReplaceAllString(name, ""), ofAttempt.ReplaceAllString(bare, "")
+		bare = ofAttempt.ReplaceAllString(bare, "")
 		if of, n, isDeleted := strings.Cut(bare, deletedMark); isDeleted {
 			number, _ := strconv.Atoi(n)
 			g := generation{PathOf(of), number}
 			words := s.deletedAt(g)
 			deleted[g], isWhole = true, isWhole && len(words) > 0 // else the words of a run below, of its own
 			if len(words) > 0 && !slices.ContainsFunc(words, isOpen) && !h.isCareful(g, words) && !isFrom(g.path, slices.Concat(h.late, h.gaveUp)...) {
-				say(deletedAt(g.path, g.n), "the error of the run names a deleted history that Standings says is given back", listMark+text.list)
+				say(deletedAt(g.path, g.n), "the error of the run names a deleted history that Standings says is given back", v.Err.Msg[at:])
 			}
 			continue
 		}
@@ -952,7 +952,7 @@ func (h *history) holdError(v journal.View, s *said, say func(t *thing, kind, ho
 			if words := s.bodyAt(PathOf(of)); len(words) > 0 {
 				bodies[PathOf(of)] = true
 				if !slices.ContainsFunc(words, isOpen) && !isAround(PathOf(of), slices.Concat(h.late, h.gaveUp)...) {
-					say(bodyOf(PathOf(of)), "the error of the run names a body that Standings says is given back", listMark+text.list)
+					say(bodyOf(PathOf(of)), "the error of the run names a body that Standings says is given back", v.Err.Msg[at:])
 				}
 				continue
 			}
@@ -962,17 +962,17 @@ func (h *history) holdError(v journal.View, s *said, say func(t *thing, kind, ho
 			isWhole = false // of a generation that is gone, or the words of a run below, of its own calls
 			continue
 		}
-		listed[path] = append(listed[path], strings.TrimPrefix(name, bare))
+		listed[path] = true
 	}
 	for _, path := range slices.Sorted(maps.Keys(listed)) {
-		h.holdNamed(path, listed[path], s, func(t *thing, kind string) {
-			say(t, kind, fmt.Sprintf("%s; all that Standings says: %q", listMark+text.list, s.words()))
+		h.holdNamed(path, s, func(t *thing, kind string) {
+			say(t, kind, fmt.Sprintf("%s; all that Standings says: %q", v.Err.Msg[at:], s.words()))
 		})
 	}
 	for _, t := range left {
 		isNamed := slices.ContainsFunc(slices.Collect(maps.Keys(listed)), t.isIn)
 		if isWhole && !isNamed && !(t.isBody && bodies[t.path]) && !deleted[generation{t.path, t.deleted}] {
-			say(t, "the error of the run leaves out what Standings says is left", listMark+text.list)
+			say(t, "the error of the run leaves out what Standings says is left", v.Err.Msg[at:])
 		}
 	}
 	return true
@@ -1002,8 +1002,13 @@ func (s *said) hasLeft(v journal.View, name string) bool {
 	})
 }
 
-// listMark begins the list of what is left, at the end of an error.
-const listMark = "; not given back: "
+// listMark begins the list of what may still stand, at the end of an error, and whatHolds is behind
+// it. nothingLeft is there when a run below had such a list and the run itself has none.
+const (
+	listMark    = "; may still stand: "
+	whatHolds   = " (undo.Plan says what does)"
+	nothingLeft = "; nothing of that is left"
+)
 
 // isCareful reports whether a compensation of a call above gave the deleted generation back, and its
 // line does not say what the children that it had started told.
@@ -1065,15 +1070,13 @@ func (h *history) isPlace(path string, s *said) bool {
 }
 
 // holdNamed holds one name of the list in the error to what Standings says of all at the path.
-// words are what stands behind the name, each time that the list has it.
-func (h *history) holdNamed(path string, words []string, s *said, say func(t *thing, kind string)) {
+func (h *history) holdNamed(path string, s *said, say func(t *thing, kind string)) {
 	var of []*thing
 	for _, t := range h.things {
 		if t.isIn(path) {
 			of = append(of, t)
 		}
 	}
-	unsure, sure := slices.Contains(words, nobodyKnows), slices.Contains(words, "")
 	is := func(states ...string) bool {
 		return !slices.ContainsFunc(of, func(t *thing) bool { return !slices.Contains(states, s.standings[t]) })
 	}
@@ -1084,8 +1087,6 @@ func (h *history) holdNamed(path string, words []string, s *said, say func(t *th
 	case s.hasBody(path): // the body of a plain job below it did something by itself
 	case is(nothing, givenBack):
 		say(of[0], "the error of the run names what Standings says is given back or did nothing")
-	case of[0].isAt(path) && unsure && is(stands), of[0].isAt(path) && sure && is(mayStand):
-		say(of[0], "the error of the run and Standings contradict one another")
 	}
 }
 

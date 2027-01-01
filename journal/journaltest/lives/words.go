@@ -21,7 +21,7 @@ import (
 )
 
 // WordGroup is one group of the lives that hold every word that the library says to a bank
-// that knows the truth: that an error is permanent, "not given back", what Standings
+// that knows the truth: that an error is permanent, what may still stand, what Standings
 // yields, what undo names and what the plan of a reset notes. The bodies are random too:
 // plain jobs that do several things, actions with and without a key, actions that pass on
 // the no of another run, and children that leave something. An operator resets the run,
@@ -586,6 +586,17 @@ func (m *wordLife) takeOrder() (journal.Begun, error) {
 	return begun, err
 }
 
+// ownList is what a run says itself of what it left, in its error: the last list there is, for one
+// before it is that of a run below. It is "" when there is none, or when the run says that nothing
+// is left.
+func ownList(text string) string {
+	i := strings.LastIndex(text, "may still stand: ")
+	if i < 0 || strings.Contains(text[i:], "; nothing of that is left") {
+		return ""
+	}
+	return text[i:]
+}
+
 // holdError holds what the order says of itself when it fails.
 func (m *wordLife) holdError(err error) {
 	if err == nil {
@@ -597,19 +608,19 @@ func (m *wordLife) holdError(err error) {
 	}
 	stand, own := m.standing(""), err.Error()
 	own = own[strings.LastIndex(own, "\n")+1:] // above it may stand what a child had left, and the order gave back
-	left := strings.Contains(own, "not given back")
+	left := ownList(own) != ""
 	switch {
 	case workflow.IsPermanent(err) && len(stand) > 0:
 		m.lie("the order says that nothing is left, and a "+stand[0].what+" stands", "%v", err)
 	case m.saidNo[""] && len(stand) > 0 && !left:
-		m.lie("the order does not say what is not given back", "%v", err)
+		m.lie("the order does not say what may still stand", "%v", err)
 	case m.noOf[""] && !workflow.IsPermanent(err) && m.isAllClear(""):
 		m.lie("the order fails for good where all is clear, and its error is not permanent", "%v", err)
 	case m.unclear || len(stand) > 0 || !m.saidNo[""]: // the error may be that of a child, whose words are of the child
 	case left && strings.Contains(own, "history was deleted"):
 		m.lie("the order says that a pruned generation left something, and it gave all back", "%v", err)
 	case left:
-		m.lie("the order says that something is not given back, and all is", "%v", err)
+		m.lie("the order says that something may still stand, and all is back", "%v", err)
 	case !workflow.IsPermanent(err):
 		m.lie("the order says no with nothing left, and its error is not permanent", "%v", err)
 	}

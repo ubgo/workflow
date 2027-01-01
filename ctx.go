@@ -457,7 +457,7 @@ func LastCall(ctx Ctx) (CallRef, bool) {
 // count, so a flow may look first and refund after it. A flow that finds by such a look
 // that the work is undone already must still say so: with a Call of a child that looks and
 // ends done, or a Do that is not ReadOnly. With the look alone a run that ends on a
-// permanent error says "not given back", and undo.Run undoes the work once more.
+// permanent error says that it may still stand, and undo.Run undoes the work once more.
 //
 // A flow that gives several things back decides what a failure among them does:
 //

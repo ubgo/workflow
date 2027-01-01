@@ -69,7 +69,7 @@ func TestAGiveBackThatFoundItDoneCounts(t *testing.T) {
 				t.Fatalf("setting: no done Call that gives charge#0 back in %+v", v.Records)
 			}
 
-			if strings.Contains(failed.Error(), "not given back") || !workflow.IsPermanent(failed) {
+			if strings.Contains(failed.Error(), "may still stand: ") || !workflow.IsPermanent(failed) {
 				t.Errorf("the order's error is %q, permanent %v: the charge is given back, so nothing of it stands", failed, workflow.IsPermanent(failed))
 			}
 			plan, err := undo.Plan(ctx, store, "order-1", actions(t, charge))
@@ -119,7 +119,7 @@ func TestALookBeforeARefusedRefundGivesNothingBack(t *testing.T) {
 			})
 			store := newStore()
 			_, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1"))
-			if err == nil || !strings.Contains(err.Error(), "not given back") || workflow.IsPermanent(err) {
+			if err == nil || !strings.Contains(err.Error(), "may still stand: ") || workflow.IsPermanent(err) {
 				t.Errorf("the order's error is %v, and the charge stands", err)
 			}
 			if _, err := undo.Run(ctx, store, "order-1", actions(t, charge)); err != nil || len(b.list()) != 1 {

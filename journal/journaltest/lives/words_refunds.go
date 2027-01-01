@@ -267,7 +267,7 @@ func (m *wordLife) refundBySpawn(ctx workflow.Ctx, at place, call string, of fun
 	fl := workflow.Define("give-back-by-id", func(ctx workflow.Ctx, id string) (string, error) {
 		m.refunders.runs[workflow.Info(ctx).Ref.ID] = true
 		return workflow.Do(ctx, "refund", bankAct{name: refundByID, provider: provider{true, func(_ context.Context, id string) (string, error) {
-			m.unclear, m.isBlurred = true, true // the order may say that the charge is not given back, and that the refund is not
+			m.unclear, m.isBlurred = true, true // the order may say that the charge may still stand, and the refund too
 			return m.giveBack(keyOfID(id), at.at(call), func() []*charge { return m.told(id) })
 		}}}, id)
 	})
@@ -318,7 +318,7 @@ func (b *wordBank) giveHalf(key, path string, c *charge) (string, error) {
 // refundOfNothing finds that a person gave the charge back before it. Compensating says: "A flow
 // that finds by such a look that the work is undone already must still say so: with a Call of
 // a child that looks and ends done". After a look alone "a run that ends on a permanent error
-// says 'not given back', and undo.Run undoes the work once more".
+// says that the charge may still stand, and undo.Run undoes the work once more".
 func (m *wordLife) refundOfNothing(ctx workflow.Ctx, at place, s wordStep, way string) error {
 	for _, c := range m.standing(at.at(s.id)) {
 		c.back++

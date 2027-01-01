@@ -671,8 +671,8 @@ func (st *story) sameWord(plan undo.Preview, err error) string {
 	switch {
 	case left && workflow.IsPermanent(st.failed):
 		return "the order says that nothing is left, and the plan of its undo says otherwise"
-	case !left && strings.Contains(own, "not given back"):
-		return "the order says that something is not given back, and the plan of its undo has nothing left"
+	case !left && strings.LastIndex(own, "may still stand: ") > strings.LastIndex(own, "nothing of that is left"):
+		return "the order says that something may still stand, and the plan of its undo has nothing left"
 	}
 	return ""
 }

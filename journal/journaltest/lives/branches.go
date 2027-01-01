@@ -205,7 +205,7 @@ func (m *branchLife) flow(n *moments) workflow.Flow[string, string] {
 		gotA, _ := a.Get(ctx)
 		gotB, _ := b.Get(ctx)
 		if who == backByBody {
-			_ = m.refund(ctx, "a", gotA, who) // the run says itself what is not given back
+			_ = m.refund(ctx, "a", gotA, who) // the run says itself what may still stand
 			_ = m.refund(ctx, "b", gotB, who)
 		}
 		return "", workflow.Permanent(errors.New("no courier"))
@@ -460,9 +460,9 @@ func (m *branchLife) isUnclear(id string) bool {
 	return false
 }
 
-// holdError holds what the run says of itself: which of the two is not given back.
+// holdError holds what the run says of itself: which of the two may still stand.
 func (m *branchLife) holdError(err error) {
-	_, left, _ := strings.Cut(err.Error(), "not given back")
+	left := ownList(err.Error())
 	isLeft := false
 	for _, id := range branchIDs {
 		isNamed := strings.Contains(left, id+"#0")

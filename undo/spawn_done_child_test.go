@@ -108,7 +108,7 @@ func TestARefundOfADoneChildSaysNothingOfAFailedRunBelowIt(t *testing.T) {
 				if got := slices.Contains(words, journal.UndoneUnknown); got != roof.open || !roof.open && slices.Contains(words, "") {
 					t.Errorf("Standings says %q of the payments, want one in doubt: %v; runs %v", words, roof.open, runs)
 				}
-				if says := strings.Contains(failed.Error(), "not given back"); says != roof.open || workflow.IsPermanent(failed) == roof.open {
+				if says := strings.Contains(failed.Error(), "may still stand: "); says != roof.open || workflow.IsPermanent(failed) == roof.open {
 					t.Errorf("the error of the order is %q, permanent %v; want a payment in doubt: %v; runs %v", failed, workflow.IsPermanent(failed), roof.open, runs)
 				}
 				_, err := undo.Run(ctx, store, "o", actions(t, pay))

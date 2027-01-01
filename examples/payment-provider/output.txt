@@ -61,7 +61,7 @@ paid 1 time(s), given back 1 time(s)
 the provider refuses the refund
   provider: charge, key charge~h8e6e#0: ch_1
   provider: refund, key refund~h1a83#0: 400 refund_refused
-  => courier#0: no driver today, and refund#0: 400 refund_refused; not given back: charge#0
+  => courier#0: no driver today, and refund#0: 400 refund_refused; may still stand: charge#0 (undo.Plan says what does)
 reset from the refund
   provider: refund, key refund~h1a83#0~d1: re_1
   => courier#0: no driver today
