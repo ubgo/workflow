@@ -40,6 +40,8 @@ func WithPollInterval(d time.Duration) RelayOption {
 }
 
 // WithBatchSize sets how many entries one claim takes at most (default 100, at least 1).
+// A claim reads the inputs of its entries in one statement, which has 30 seconds: when they
+// are too large for that, the relay logs it and halves its claims until they fit, down to one.
 func WithBatchSize(n int) RelayOption {
 	return func(r *Relay) error {
 		if n < 1 {
@@ -172,6 +174,8 @@ type Relay struct {
 	onDead      DeadFunc
 	onDropped   DropFunc
 	turn        atomic.Uint64 // counts claims: each begins with another flow
+	cut         atomic.Int64  // how many entries a claim takes after a batch too large to read; 0: batch
+	quick       atomic.Int64  // how many claims in a row, since cut was set, were full and read fast
 
 	mu      sync.Mutex
 	started bool
@@ -323,7 +327,7 @@ func (r *Relay) Flush(ctx context.Context) (int, error) {
 			return total, err
 		case ctx.Err() != nil: // it came to an end before it was through
 			return total, context.Cause(ctx)
-		case c.taken < r.batch && all: // there was no more
+		case !c.full && all: // there was no more
 			return total, nil
 		case len(c.entries) > 0 && idle >= len(r.flows):
 			return total, nil

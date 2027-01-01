@@ -50,7 +50,7 @@ func (o *Outbox) claimSQL() string {
 type claimed struct {
 	entries []*entry // those to deliver, in this order
 	token   string   // of their lease
-	taken   int      // how many it leased, with those that could not be read
+	full    bool     // it leased as many as it asked for, so there may be more
 }
 
 // claim takes up to a batch of due entries for this relay. Each claim begins with
@@ -73,7 +73,8 @@ func (r *Relay) claim(ctx context.Context) (c claimed, err error) {
 	}()
 	until := storable.Later(now, r.lease)
 	first := int(r.turn.Add(1) % uint64(len(r.flows)))
-	left := int64(r.batch)
+	size := r.size()
+	left := int64(size)
 	place := map[string]int{} // of each flow in this claim
 	for i := 0; i < len(r.flows) && left > 0; i++ {
 		flow := r.flows[(first+i)%len(r.flows)]
@@ -90,11 +91,12 @@ func (r *Relay) claim(ctx context.Context) (c claimed, err error) {
 		}
 		left -= n
 	}
-	if left == int64(r.batch) {
+	if left == int64(size) {
 		return claimed{}, nil
 	}
 	c.token = taken
 	var e entry
+	began := o.clk.Now()
 	q := o.base.SQL("SELECT " + entryCols + " FROM {outboxes} WHERE lease_token = ? ORDER BY due, seq")
 	err = r.ask(ctx, func(ctx context.Context) error {
 		return o.single(ctx, func(ctx context.Context, db dbx.Conn) error {
@@ -105,14 +107,57 @@ func (r *Relay) claim(ctx context.Context) (c claimed, err error) {
 		})
 	})
 	if err != nil {
-		return claimed{}, fmt.Errorf("outbox: read claimed entries: %w", err)
+		return claimed{}, fmt.Errorf("outbox: read claimed entries: %w", r.smaller(size, err))
 	}
-	c.taken = len(c.entries)
+	c.full = left == 0
+	r.larger(size, c.full, o.clk.Now().Sub(began))
 	if c.entries, err = r.readable(ctx, c.entries, taken); err != nil {
 		return claimed{}, err
 	}
 	slices.SortStableFunc(c.entries, func(a, b *entry) int { return cmp.Compare(place[a.flow], place[b.flow]) })
 	return c, nil
+}
+
+// size is how many entries the next claim takes at most: WithBatchSize, or fewer after a
+// batch that could not be read in time.
+func (r *Relay) size() int {
+	if n := int(r.cut.Load()); n > 0 {
+		return n
+	}
+	return r.batch
+}
+
+// smaller halves the claims after one of size entries whose read came to its limit, and
+// says so in the error. The inputs of a batch may be more than the connection brings in
+// that time, and the same batch claimed again would never be read.
+func (r *Relay) smaller(size int, err error) error {
+	if !errors.Is(err, errNoAnswer) {
+		return err
+	}
+	r.quick.Store(0)
+	if size == 1 {
+		return fmt.Errorf("%w; the claim took one entry alone, whose input may be too large for the connection", err)
+	}
+	r.cut.Store(int64(size / 2))
+	return fmt.Errorf("%w; the next claim takes %d entries and not %d: if their inputs are large, set a smaller WithBatchSize", err, size/2, size)
+}
+
+// larger doubles the claims again, up to WithBatchSize, once as many full ones in a row as
+// the relay has flows were each read in a small part of its time. Batches twice as large
+// then fit in too, those of each flow: one claim alone may be of a flow with small inputs,
+// and the flow with the large ones comes next.
+func (r *Relay) larger(size int, full bool, took time.Duration) {
+	if size == r.batch {
+		return
+	}
+	if !full || took >= claimTimeout/4 {
+		r.quick.Store(0)
+		return
+	}
+	if r.quick.Add(1) >= int64(len(r.flows)) {
+		r.quick.Store(0)
+		r.cut.Store(int64(min(2*size, r.batch)))
+	}
 }
 
 // readable takes out the entries that cannot be read, and names each in the log. They
@@ -290,8 +335,8 @@ func (r *Relay) drop(ctx context.Context, e *entry, cause error) {
 	r.o.log.Warn("outbox: entry started no run", "entry", e.id, "flow", e.flow, "error", cause)
 }
 
-// tell calls a function of the app about an entry whose end is saved. A panic in it is
-// logged and changes nothing.
+// tell calls a function of the app about an entry whose end is saved. One that does not
+// return, since it panics, is logged and changes nothing.
 func (r *Relay) tell(ctx context.Context, name string, fn func(context.Context, DeadEntry, error), e DeadEntry, cause error) {
 	err := guard(name, func() error { fn(context.WithoutCancel(ctx), e, cause); return nil })
 	if err != nil {

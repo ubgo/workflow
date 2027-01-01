@@ -434,6 +434,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `versions`: the refusal of a version that nobody serves says that no running worker serves it, not "in the last minute": the `LiveWithin` of the workers decides. It is made without a second read.
 - `filestore` builds on Solaris and AIX. Those systems have no `flock`, so each call returns an error there, as on Windows; the whole program did not build.
 - `sqlstore/outbox`: a start interceptor, a codec or a `DeadFunc` that ends its goroutine with `runtime.Goexit` no longer ends the relay without a word. The start counts as failed and the relay goes on, as after a panic.
+- `sqlstore/outbox`: a relay whose batch is too large to be read in 30 seconds halves its next claims until they fit, down to one entry, and names `WithBatchSize` in the log. It claimed the same batch again for ever, and no entry started.
 
 ## [0.3.0, every module] - not released yet
 
