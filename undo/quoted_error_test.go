@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -22,6 +23,7 @@ func TestTheLastWordAboutTheMoneyIsTheRunsOwn(t *testing.T) {
 		}
 		return "", workflow.Permanent(errors.New("no courier goes there"))
 	})
+	advice := regexp.MustCompile(` \(this error wraps no failed call, [^)]*\)`) // where a reset starts, which the library adds
 	refunds := map[string]struct {
 		isMade bool
 		err    error
@@ -30,7 +32,7 @@ func TestTheLastWordAboutTheMoneyIsTheRunsOwn(t *testing.T) {
 		"nobody gave it back":      {false, nil, ""},
 		"the refund was refused":   {true, workflow.Permanent(errors.New("the bank is closed")), ""},
 		"the refund is done":       {true, nil, "; given back since: parcel#0"},
-		"the refund got no answer": {true, errors.New("no reply"), "; not given back: parcel#0 (it may have been given back)"},
+		"the refund got no answer": {true, errors.New("no reply"), "; not given back: parcel#0 (nobody knows whether it was done) (it may have been given back)"},
 	}
 	wraps := map[string]func(err error) error{
 		"as it is":         func(err error) error { return err },
@@ -66,20 +68,14 @@ func TestTheLastWordAboutTheMoneyIsTheRunsOwn(t *testing.T) {
 					}
 					return
 				}
-				if wrap == "marked as a no" && c.says == "" {
-					if !strings.Contains(msg, "; "+list+"parcel#0") {
-						t.Errorf("the order does not say what it left: %s", msg)
-					}
-					return
-				}
 				if !strings.Contains(msg, list+"charge#0") {
 					t.Fatalf("setting: the error does not quote the list of the child: %s", msg)
 				}
 				_, last, _ := strings.Cut(msg, list+"charge#0")
-				if last = strings.TrimPrefix(last, ")"); last != c.says {
+				if last = advice.ReplaceAllString(strings.TrimPrefix(last, ")"), ""); last != c.says {
 					t.Errorf("behind the list of the child the error says %q, want %q: %s", last, c.says, msg)
 				}
-				if isWhole := wrap == "marked as a no" && refund == "the refund is done"; workflow.IsPermanent(failed) && !isWhole { // all is back then, and the flow says no
+				if workflow.IsPermanent(failed) {
 					t.Errorf("the error is a plain no: %s", msg)
 				}
 			})
