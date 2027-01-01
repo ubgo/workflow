@@ -894,7 +894,7 @@ func (m *wordLife) settle() {
 	var left *undo.NotCoveredError
 	if errors.As(err, &left) {
 		names = left.Keys
-		m.giveBackByHand(left)
+		names = append(slices.Clone(names), m.giveBackByHand(left)...)
 		if name := m.byHand(names); name != "" {
 			names = append(slices.Clone(names), name)
 		}

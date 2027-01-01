@@ -103,6 +103,7 @@ type history struct {
 	views  map[journal.RunID]journal.View
 	gone   bool                     // a run of it is not there any more
 	pruned []prunedLine             // the stretches whose history was deleted
+	bodies []try                    // the body of each attempt that is kept
 	live   bool                     // some run may still act
 	late   []string                 // the paths of the runs that went on after the call that started them
 	gaveUp []string                 // the paths of the runs whose newest call was over before they told how they ended
@@ -219,6 +220,7 @@ func (h *history) walk(ctx context.Context, st journal.InlineStore, run journal.
 		return prefix + key
 	}
 	h.notePruned(v, prefix, last, isRefund)
+	h.noteBodies(run, parts, name)
 	byID := map[string]*thing{}
 	callers, order := map[journal.RunID][]caller{}, []journal.RunID{}
 	for i, s := range parts {
@@ -260,6 +262,15 @@ func (h *history) walk(ctx context.Context, st journal.InlineStore, run journal.
 		}
 	}
 	return nil
+}
+
+// noteBodies keeps the name of the body of each attempt.
+func (h *history) noteBodies(run journal.RunID, parts []journal.Stretch, name func(journal.Stretch, string) string) {
+	for i, s := range parts {
+		if s.Pruned == nil {
+			h.bodies = append(h.bodies, try{id: TryID{run, s.Generation, s.Attempt, journal.FromBody}, name: name(s, journal.FromBody), inPast: i > 0})
+		}
+	}
 }
 
 // notePruned keeps the line of each stretch of the run whose history was deleted. last is the newest
@@ -532,6 +543,17 @@ func Reasons(left *undo.NotCoveredError) map[string]string {
 
 // SaysByHand reports whether the reason tells a person to give back by hand what still stands.
 func SaysByHand(why string) bool { return strings.Contains(why, "back by hand") }
+
+// KnownByName are the calls that the reason of a deleted history says may have paid the same: undo
+// knows them by these names, and the person is to leave them alone, or to name them too.
+func KnownByName(why string) []string {
+	_, rest, isSaid := strings.Cut(why, "may be ")
+	names, _, isWhole := strings.Cut(rest, ", or of a run below it")
+	if !isSaid || !isWhole {
+		return nil
+	}
+	return strings.Split(names, ", ")
+}
 
 // resetStates are the words of the list of a reset.
 var resetStates = map[journal.EffectState]string{
@@ -987,6 +1009,30 @@ func (q Readers) Tries(ctx context.Context, names []string) ([]TryID, error) {
 		}
 	}
 	return out, err
+}
+
+// TriesFrom are the calls that have the name or a name below it, and the bodies of the plain jobs
+// there, each with the key journal.FromBody.
+func (q Readers) TriesFrom(ctx context.Context, name string) ([]TryID, error) {
+	h, err := q.read(ctx)
+	if err != nil {
+		return nil, err
+	}
+	isOf := func(x string) bool { return x == name || strings.HasPrefix(x, name+"/") }
+	var out []TryID
+	for _, t := range h.things {
+		for _, x := range t.tries {
+			if isOf(x.name) {
+				out = append(out, x.id)
+			}
+		}
+	}
+	for _, b := range h.bodies {
+		if isOf(b.name) {
+			out = append(out, b.id)
+		}
+	}
+	return out, nil
 }
 
 // Runs are the run and those below it, each with the path that leads to it.

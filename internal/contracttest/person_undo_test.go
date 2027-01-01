@@ -99,21 +99,26 @@ func (b *till) behind(name string, last map[int]int) (of []*tillPayment) {
 // A child charges and goes on as a second generation, a prune deletes the first one, and the child
 // fails. A reset of the order starts it again from its first generation, with the same keys. Undo
 // asks a person about what was deleted. Who does word for word what it says, and calls it again,
-// has each payment back once.
+// has each payment back once. Undo may say that a payment can be that of a later call, which it knows
+// by name: the person leaves that one to undo, or gives it back too and names the call as well.
 func TestWhoDoesWhatUndoSaysHasEachPaymentBackOnce(t *testing.T) {
 	for _, keyed := range []bool{true, false} {
 		for _, goesOn := range []bool{true, false} { // the child again, or it fails in its first generation
 			for _, again := range []string{"made", "no answer", "no"} {
 				for _, deep := range []bool{false, true} {
-					name := fmt.Sprintf("keyed %v, goes on %v, the bank says %s, below another child %v", keyed, goesOn, again, deep)
-					t.Run(name, func(t *testing.T) { holdPerson(t, &till{isKeyed: keyed, says: []string{"made", again}}, goesOn, deep) })
+					for _, namesMore := range []bool{false, true} {
+						name := fmt.Sprintf("keyed %v, goes on %v, the bank says %s, below another child %v, names more %v", keyed, goesOn, again, deep, namesMore)
+						t.Run(name, func(t *testing.T) {
+							holdPerson(t, &till{isKeyed: keyed, says: []string{"made", again}}, goesOn, deep, namesMore)
+						})
+					}
 				}
 			}
 		}
 	}
 }
 
-func holdPerson(t *testing.T, b *till, goesOn, deep bool) {
+func holdPerson(t *testing.T, b *till, goesOn, deep, namesMore bool) {
 	ctx := t.Context()
 	db := memory.New()
 	st := db.Inline()
@@ -189,14 +194,27 @@ func holdPerson(t *testing.T, b *till, goesOn, deep bool) {
 		reasons := agree.Reasons(left)
 		for _, name := range left.Keys {
 			isAsked = isAsked || strings.Contains(reasons[name], "pruned")
-			for _, p := range b.behind(name, last) {
+			of := b.behind(name, last)
+			for _, call := range agree.KnownByName(reasons[name]) {
+				known := b.behind(call, last)
+				if namesMore {
+					of, names = append(of, known...), append(names, call)
+				} else {
+					of = slices.DeleteFunc(of, func(p *tillPayment) bool { return slices.Contains(known, p) })
+				}
+			}
+			for _, p := range of {
 				if agree.SaysByHand(reasons[name]) && p.back == 0 {
 					p.back++
 					b.note(fmt.Sprintf("a person gives payment %d back for %s", slices.Index(b.has, p), name))
 				}
 			}
 		}
-		names = append(names, left.Keys...)
+		for _, name := range left.Keys {
+			if !slices.Contains(names, name) {
+				names = append(names, name)
+			}
+		}
 	}
 	if !isPruned || !isAsked || b.has[0].attempts[0] != 1 {
 		t.Errorf("setting: pruned %v, asked %v", isPruned, isAsked)
