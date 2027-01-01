@@ -45,7 +45,8 @@ type Codec interface {
 	// host opens a payload only with its own codec of that name, or as JSON.
 	// So a codec keeps its name for as long as its payloads are kept. It is UTF-8, not
 	// empty and with no zero byte: with any other name a run, a worker and a send are
-	// refused with ErrMisuse before anything happens. The same holds for KeyHashID.
+	// refused with ErrMisuse before anything happens. The same holds for KeyHashID, which
+	// may be empty.
 	Name() string
 	// Marshal encodes v, which the library passes as JSON that is ready
 	// (json.RawMessage).

@@ -66,13 +66,14 @@ func CheckName(what, s string) error {
 }
 
 // CheckCodec refuses a codec whose names would come back from a store as another text:
-// nobody could read what it wrote.
+// nobody could read what it wrote. The id of a hash key may be empty: a run saves it behind
+// a word of its own.
 func CheckCodec(c journal.Codec) error {
 	if err := CheckName("the name of the codec", c.Name()); err != nil {
 		return err
 	}
 	if k, ok := c.(journal.KeyHasher); ok {
-		return CheckName("the id of the codec's hash key", k.KeyHashID())
+		return CheckText("the id of the codec's hash key", k.KeyHashID())
 	}
 	return nil
 }
