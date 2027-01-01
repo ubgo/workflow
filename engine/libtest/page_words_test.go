@@ -30,7 +30,7 @@ const (
 	pageResets      = "the page offers a reset from a call that is refused for a refund of the run itself"
 	pageNoPoint     = "the page offers a reset from a call that is none to reset from"
 	pageNoList      = "the page sends a person to the refusal of a reset, and the reset is not refused"
-	pageHidesRefund = "the page says that a run gave something back, and hides that nobody knows of another call"
+	pageHidesRefund = "the page sends nobody to what a refused reset lists"
 )
 
 // What a page said in some life.
@@ -224,14 +224,8 @@ func (p *page) holdResets(a *admin.Advice) {
 			p.say(pageNoList, fmt.Sprint(refused))
 		}
 	}
-	if isRefused && strings.Contains(p.text, "This run gave something back (") {
-		for _, e := range no.Effects {
-			_, key, hasOne := strings.Cut(e.Key, "/")
-			isOwn := e.Path == "" && e.Attempt == p.v.Attempt && (!hasOne || e.Key == fmt.Sprintf("g%d/%s", p.v.Generation, key))
-			if isOwn && e.State == journal.EffectMayBeGivenBack {
-				p.say(pageHidesRefund, e.Name()+": "+no.Error())
-			}
-		}
+	if isRefused && !p.pointsOn(a) {
+		p.say(pageHidesRefund, no.Error())
 	}
 	for _, s := range a.Steps {
 		m := resetFrom.FindStringSubmatch(s.Title)
@@ -250,6 +244,14 @@ func (p *page) holdResets(a *admin.Advice) {
 			p.say(pageResets, m[1]+": "+err.Error())
 		}
 	}
+}
+
+// pointsOn reports whether the page sends a person to a preview, to the undo or to the error, each of
+// which names what is in doubt.
+func (p *page) pointsOn(a *admin.Advice) bool {
+	_, holds := p.v.UndoHolds()
+	return holds || strings.Contains(p.text, sentToList) || strings.Contains(p.text, "Preview the reset first") ||
+		slices.ContainsFunc(a.Steps, func(s admin.Step) bool { return strings.HasPrefix(s.Title, "Read the error") })
 }
 
 // isOwn reports whether the reason begins with a refund that the run itself made.
