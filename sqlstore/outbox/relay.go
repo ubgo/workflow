@@ -117,10 +117,11 @@ func WithMaxAttempts(n int) RelayOption {
 // DeadFunc hears of an entry that has just become dead, and why its last start failed.
 // It hears once of each: a relay whose lease ended before it was through says nothing, and
 // the relay that has the entry then does.
-// It runs on the relay's goroutine: hand slow work to another, and never call Relay.Stop in
-// it, which waits for that goroutine. Stop does not cancel ctx. A relay that dies just
+// The relay waits for it: hand slow work to another goroutine, and never call Relay.Stop in
+// it, which waits for the relay. Stop does not cancel ctx. A relay that dies just
 // before the call tells nobody, nor does one that got no answer in time when it saved that
-// the entry is dead; ListDead has the entry. A panic in it is logged.
+// the entry is dead; ListDead has the entry. A panic in it is logged, and so is
+// a runtime.Goexit.
 type DeadFunc func(ctx context.Context, e DeadEntry, cause error)
 
 // DropFunc hears of an entry that is done and started no run: cause is
@@ -245,7 +246,7 @@ func (r *Relay) Start(ctx context.Context) error {
 // Stop ends the relay and waits until it has, also for a start in flight: see
 // WithStartTimeout for one that ignores its context. Entries it had claimed and not started
 // are free for other relays at once. It may be called again, and before Start,
-// where it does nothing. A DeadFunc and a DropFunc run on the relay's goroutine: one that
+// where it does nothing. The relay waits for a DeadFunc and a DropFunc: one that
 // calls Stop waits for itself for ever, so call it in another goroutine there.
 func (r *Relay) Stop() {
 	r.mu.Lock()
@@ -293,8 +294,8 @@ func (r *Relay) loop(ctx context.Context) {
 }
 
 // Flush relays what is due now and returns how many entries are done: their run is
-// started, or was there already, or is not wanted (DropFunc). A start that fails, or
-// panics, is not an error here: the entry is tried again later. Flush ends when nothing
+// started, or was there already, or is not wanted (DropFunc). A start that fails,
+// panics or ends its goroutine is not an error here: the entry is tried again later. Flush ends when nothing
 // is due any more, or when no entry got done in as many claims in a row as the relay has
 // flows, so that each flow had the first place once. An error is one of the database, or
 // why ctx ended: entries that are due may be left then.

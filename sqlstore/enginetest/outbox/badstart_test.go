@@ -3,6 +3,7 @@ package outboxtest
 import (
 	"context"
 	"errors"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -121,25 +122,36 @@ func TestARefusedErrorTextStillCounts(t *testing.T) {
 	})
 }
 
-// A start runs code of the app on the goroutine of the relay. A panic there is a failed
-// start of that entry; it does not end the process. The same goes for a panic in OnDead.
-func TestAPanicInAStartStopsNoOtherEntry(t *testing.T) {
-	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
-		r := newRig(t, e)
-		host := engine.New(r.st.Backend(), engine.InterceptStart(
-			func(ctx context.Context, req workflow.StartRequest, next func(context.Context, workflow.StartRequest) (workflow.RunRef, error)) (workflow.RunRef, error) {
-				if strings.Contains(string(req.Input), "bad-one") {
-					panic("the interceptor has a bug")
+// A start runs code of the app. A panic there is a failed start of that entry; it does
+// not end the process. Code that ends its goroutine, as FailNow of a test does, does not
+// end the relay either. The same goes for both in OnDead.
+func TestAStartThatDoesNotReturnStopsNoOtherEntry(t *testing.T) {
+	for name, c := range map[string]struct {
+		end  func()
+		want string
+	}{
+		"a panic":     {func() { panic("the interceptor has a bug") }, "panicked: the interceptor has a bug"},
+		"its own end": {runtime.Goexit, "ended its goroutine"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
+				r := newRig(t, e)
+				host := engine.New(r.st.Backend(), engine.InterceptStart(
+					func(ctx context.Context, req workflow.StartRequest, next func(context.Context, workflow.StartRequest) (workflow.RunRef, error)) (workflow.RunRef, error) {
+						if strings.Contains(string(req.Input), "bad-one") {
+							c.end()
+						}
+						return next(ctx, req)
+					}))
+				told := 0
+				onDead := outbox.WithOnDead(func(context.Context, outbox.DeadEntry, error) { told++; c.end() })
+				besideABadOne(t, r, host, c.want, onDead)
+				if told != 1 {
+					t.Errorf("OnDead was called %d times, want once", told)
 				}
-				return next(ctx, req)
-			}))
-		told := 0
-		onDead := outbox.WithOnDead(func(context.Context, outbox.DeadEntry, error) { told++; panic("and so has this") })
-		besideABadOne(t, r, host, "panicked: the interceptor has a bug", onDead)
-		if told != 1 {
-			t.Errorf("OnDead was called %d times, want once", told)
-		}
-	})
+			})
+		})
+	}
 }
 
 // An entry whose input gives a limit key that no run may have, written by a trigger or an

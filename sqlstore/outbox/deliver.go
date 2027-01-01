@@ -200,14 +200,22 @@ func (r *Relay) start(ctx context.Context, e *entry) (dropped, err error) {
 // guard calls code of the app, or code that calls it: the decode of an input, a start
 // interceptor, a codec, a DeadFunc. A panic there is an error that names what panicked.
 // On the goroutine of a relay it would end the process with all its workers, and again
-// after each restart, since nothing about the entry would be saved.
-func guard(what string, call func() error) (err error) {
-	defer func() {
-		if v := recover(); v != nil {
-			err = fmt.Errorf("outbox: %s panicked: %v", what, v)
-		}
+// after each restart, since nothing about the entry would be saved. The call has a
+// goroutine of its own and guard waits for it: code that ends its goroutine
+// (runtime.Goexit) would end the relay without a word, and that is an error too.
+func guard(what string, call func() error) error {
+	ended := make(chan error, 1)
+	go func() {
+		err := fmt.Errorf("outbox: %s ended its goroutine (runtime.Goexit)", what)
+		defer func() {
+			if v := recover(); v != nil {
+				err = fmt.Errorf("outbox: %s panicked: %v", what, v)
+			}
+			ended <- err
+		}()
+		err = call()
 	}()
-	return call()
+	return <-ended
 }
 
 // deliver starts the run of each entry and returns how many are done, and whether it
@@ -287,7 +295,7 @@ func (r *Relay) drop(ctx context.Context, e *entry, cause error) {
 func (r *Relay) tell(ctx context.Context, name string, fn func(context.Context, DeadEntry, error), e DeadEntry, cause error) {
 	err := guard(name, func() error { fn(context.WithoutCancel(ctx), e, cause); return nil })
 	if err != nil {
-		r.o.log.Error("outbox: a function of the app panicked", "entry", e.ID, "flow", e.Flow, "error", err)
+		r.o.log.Error("outbox: a function of the app did not return", "entry", e.ID, "flow", e.Flow, "error", err)
 	}
 }
 

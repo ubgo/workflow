@@ -432,6 +432,8 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `history.WriteLive` on a backend that shows no history says so when there is no run too. It returned 0 and no error.
 - `memory`: a pass of `RunInline` on a run that an operator had held could be ended by a `Cancel` while it still ran, five minutes after the operator came. The lease of the operator ends with it now.
 - `versions`: the refusal of a version that nobody serves says that no running worker serves it, not "in the last minute": the `LiveWithin` of the workers decides. It is made without a second read.
+- `filestore` builds on Solaris and AIX. Those systems have no `flock`, so each call returns an error there, as on Windows; the whole program did not build.
+- `sqlstore/outbox`: a start interceptor, a codec or a `DeadFunc` that ends its goroutine with `runtime.Goexit` no longer ends the relay without a word. The start counts as failed and the relay goes on, as after a panic.
 
 ## [0.3.0, every module] - not released yet
 
