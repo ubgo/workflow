@@ -50,7 +50,7 @@ type wordStep struct {
 	charges    bool      // of an action that passes on a no: it charges first
 	retry      bool      // a try that fails is made once more
 	back       bool      // what it did is given back at once
-	backBy     string    // who does it: a "child", or ""
+	backBy     string    // who does it: a "child", one without a key, or ""
 	looksFirst bool      // a child that gives it back later asks the bank what stands before it waits
 	backOnce   bool      // it is given back in the first attempt alone
 	backDone   bool      // it is given back only when it was done
@@ -526,6 +526,9 @@ func (m *wordLife) refund(ctx workflow.Ctx, at place, s wordStep, of func() []*c
 	ctx = workflow.Compensating(ctx, call)
 	if s.what == stepParked && s.backBy != "" {
 		return m.refundParked(ctx, at, s)
+	}
+	if s.isPlainBack() {
+		return m.refundPlain(ctx, at, s, of)
 	}
 	name, desk := m.actionNow(at, s, s.id+"-back", "refund")
 	keyed := m.again == nil || m.again.keyed

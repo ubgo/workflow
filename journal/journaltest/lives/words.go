@@ -61,6 +61,7 @@ type WordGroup struct {
 	links     bool // the seed names a refund that is sent without its link, and later with it
 	joins     bool // the seed names how the errors of two calls are joined
 	reuses    bool // the order is undone and deleted, and another one begins under its id
+	plain     bool // half of the refunds have no key
 	moves     bool // the seed names a payment that the second attempt never sends, at another place than before
 }
 
@@ -118,6 +119,9 @@ var WordGroups = []WordGroup{
 	{Name: "an undo that is cut off or taken over", kinds: []string{stepKeyed, stepKeyed, stepUnkeyed, stepChild}, undos: true},
 	{Name: "a child that is given back after it ran again", kinds: []string{stepKeyed}, above: true, Stories: []string{startedBelow}},
 	{Name: "another action after an undo", kinds: []string{stepDrawn}, undone: true, Stories: []string{undoneFirst}},
+	{Name: "refunds without a key", kinds: []string{stepKeyed, stepUnkeyed, stepChild}, plain: true, drops: true, Stories: []string{
+		"a refund by a " + backByPlain, "a refund by a " + backByFunc,
+	}},
 	{Name: "a prune between a refund and the undo", kinds: []string{stepKeyed, stepChild, stepChild}, prunes: true,
 		Stories: []string{byPerson, deletedByPerson, chargedAgain, leftToUndo, namedByPerson}},
 	{Name: "an id that another order had", kinds: []string{stepKeyed, stepUnkeyed, stepRun, stepChild}, reuses: true,
@@ -141,7 +145,7 @@ const allClear = "all is clear and nothing stands"
 func (g WordGroup) Needs(deaths bool) []string {
 	all := slices.Concat(WordStories, g.Stories)
 	if deaths && g.undos {
-		all = append(all, undoCancelled)
+		all = append(all, undoCancelled, resetBeside)
 	}
 	if deaths && g.flies || g.links || g.above || g.undone {
 		all = slices.DeleteFunc(all, func(story string) bool { return story == allClear })
@@ -194,6 +198,7 @@ type wordLife struct {
 	late        *lateFacts                                       // when the children of the first attempt go on, when the seed names it
 	began       string                                           // the path of the body that began last
 	atWork      *flight                                          // the refund that was asked for last
+	isBetween   bool                                             // the undo of now is not the last thing that happens
 	undoReset   bool                                             // an operator started an undo run again
 	parks       bool                                             // each parked child goes on when chance has it
 	leftBehind  map[workflow.RunID]bool                          // the children that a new key replaced
@@ -344,6 +349,8 @@ func (g WordGroup) life(t testing.TB, st WordStore, run workflow.RunID, seed int
 		m.undoAndAsk(seed)
 	case g.joins:
 		m.joinErrors(seed)
+	case g.plain:
+		m.takeKeys(m.top, rand.New(rand.NewSource(seed+4)))
 	case g.moves:
 		m.moveUnsent(seed)
 	case g.prunes && seed%2 == 1:
@@ -868,7 +875,9 @@ func (m *wordLife) prune() {
 
 // undoInBetween undoes the order, which may be reset afterwards.
 func (m *wordLife) undoInBetween() {
+	m.isBetween = true
 	res, err := m.runUndo()
+	m.isBetween = false
 	m.say("undo: %v, passed %v, %v", res.Undone, res.Passed, err)
 	if err != nil {
 		m.cancelUndone()
