@@ -83,7 +83,10 @@ func InteractSuite(t *testing.T, h Harness) {
 	for end := time.Now().Add(d); time.Now().Before(end) && !t.Failed(); rounds++ {
 		seed := rand.Uint64()
 		if v := os.Getenv(InteractSeedEnv); v != "" {
-			seed, _ = strconv.ParseUint(v, 10, 64)
+			var err error
+			if seed, err = strconv.ParseUint(v, 10, 64); err != nil {
+				t.Fatalf("%s names no seed: %v", InteractSeedEnv, err)
+			}
 		}
 		if !t.Run(fmt.Sprintf("seed %d", seed), func(t *testing.T) {
 			s := newStory(t, h, seed)
