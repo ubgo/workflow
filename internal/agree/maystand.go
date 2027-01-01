@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/undo"
@@ -200,6 +201,41 @@ func (h *history) isOwnCall(run journal.RunID, to *led) bool {
 	return false
 }
 
+// Ends is the last end of each run that somebody saw, made with Ends{}.
+type Ends map[journal.RunID]seenEnd
+
+// seenEnd is an error of a run, and the number of the last thing that the run had saved when it was seen.
+type seenEnd struct {
+	generation, attempt int
+	pass                time.Time
+	words               string // of the error, without those of a restart
+	last                int64
+}
+
+// See keeps what v had saved, when v failed and nobody saw that error yet. A run that is resumed fails
+// again in the same attempt, with a new error; the old one stays as it was seen first.
+func (e Ends) See(v journal.View) {
+	if v.Status != journal.RunFailed || v.Err == nil {
+		return
+	}
+	if seen, isSeen := e[v.Run]; isSeen && seen.isOf(v) {
+		return
+	}
+	now := seenEnd{generation: v.Generation, attempt: v.Attempt, pass: v.LastPass, words: withoutRestart(v.Err.Msg)}
+	for _, r := range slices.Concat(v.Records, v.Page) {
+		now.last = max(now.last, r.Seq)
+	}
+	e[v.Run] = now
+}
+
+// isOf reports whether the error of v is the one that was seen.
+func (s seenEnd) isOf(v journal.View) bool {
+	return v.Err != nil && s.generation == v.Generation && s.attempt == v.Attempt && s.pass.Equal(v.LastPass) && s.words == withoutRestart(v.Err.Msg)
+}
+
+// withoutRestart is the error without the words that a restart adds to it.
+func withoutRestart(msg string) string { return strings.Replace(msg, wentOnSince, "", 1) }
+
 // isLater reports whether no error could know of it: the run had heard of its child that nothing of it is
 // left, and the FIRST restart of the child alone, or of a run below it, that came after that is one from
 // after the error was written. What the run had not heard, what it heard to be left, and a restart before
@@ -221,8 +257,8 @@ func (h *history) isLater(v journal.View, x journal.Standing) bool {
 			first = line.Seq
 		}
 	}
-	if ended, isSeen := h.ended[TryID{Run: v.Run, Generation: v.Generation, Attempt: v.Attempt}]; isSeen {
-		return first > ended
+	if seen, isSeen := h.ended[v.Run]; isSeen && seen.isOf(v) {
+		return first > seen.last
 	}
 	// The error takes no number, and a run that sleeps saves nothing until it wakes: a restart after the
 	// last call may still be one from before the error. The words that are added to an error that is there

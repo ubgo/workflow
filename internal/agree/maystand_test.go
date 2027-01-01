@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -139,19 +140,21 @@ func TestOnlyWhatCameAfterTheErrorIsExcused(t *testing.T) {
 		before, after int   // how many restarts there were before the order failed, and after that
 		says          bool  // the words of a restart were added to the error
 		seen          int64 // what the order had saved when somebody saw its end, 0 when nobody did
+		resumed       bool  // the order went on since, and failed again in the same attempt
 		isLater       bool
 	}{
-		"after the error":                                     {after: 1, says: true, isLater: true},
-		"after the error, as somebody saw":                    {after: 1, seen: 500, isLater: true},
-		"twice after the error, as somebody saw":              {after: 2, seen: 500, isLater: true},
-		"twice, and the error says it only of the last":       {after: 2, says: true},
-		"while the order slept":                               {after: 1},
-		"while the order slept, and after the error, as seen": {after: 2, seen: 1000, says: true},
-		"before the error":                                    {before: 1},
-		"before the error, and after it":                      {before: 1, after: 1, says: true},
-		"before the error, and after it, as somebody saw":     {before: 1, after: 1, says: true, seen: 500},
-		"the order has no line of it":                         {says: true},
-		"it had paid, and the order heard it":                 {leaves: true, after: 1, says: true},
+		"after the error":                                              {after: 1, says: true, isLater: true},
+		"after the error, as somebody saw":                             {after: 1, seen: 500, isLater: true},
+		"twice after the error, as somebody saw":                       {after: 2, seen: 500, isLater: true},
+		"twice, and the error says it only of the last":                {after: 2, says: true},
+		"while the order slept":                                        {after: 1},
+		"while the order slept, and after the error, as seen":          {after: 2, seen: 1000, says: true},
+		"before the error":                                             {before: 1},
+		"before the error, and after it":                               {before: 1, after: 1, says: true},
+		"before the error, and after it, as somebody saw":              {before: 1, after: 1, says: true, seen: 500},
+		"before a second error of the attempt, and the first was seen": {after: 1, seen: 500, resumed: true},
+		"the order has no line of it":                                  {says: true},
+		"it had paid, and the order heard it":                          {leaves: true, after: 1, says: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			store := journal.NewMemoryJournal()
@@ -179,7 +182,8 @@ func TestOnlyWhatCameAfterTheErrorIsExcused(t *testing.T) {
 			}
 			readers := agree.Readers{Store: wentOn{lie, c.before, c.after, c.says}, Run: "o"}
 			if c.seen > 0 {
-				readers.Ended = map[agree.TryID]int64{{Run: "o", Generation: 1, Attempt: 1}: c.seen}
+				readers.Ended = agree.Ends{}
+				readers.Ended.See(seenAt(ctx, t, lie, c.seen, c.resumed))
 			}
 			if c.isLater {
 				if got := kindsFrom(ctx, t, readers, agree.ErrorLater); len(got) > 0 {
@@ -232,4 +236,59 @@ func (w wentOn) View(ctx context.Context, run journal.RunID) (journal.View, erro
 		v.Err = &said
 	}
 	return v, nil
+}
+
+// seenAt is the order as somebody saw it who came when its last number was seq. isOlder: what was seen is
+// an error before that of now.
+func seenAt(ctx context.Context, t *testing.T, store journal.InlineStore, seq int64, isOlder bool) journal.View {
+	t.Helper()
+	v, err := store.View(ctx, "o")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.Page = append(slices.Clone(v.Page), journal.Record{Kind: journal.KindEvent, Seq: seq})
+	if isOlder {
+		v.LastPass = v.LastPass.Add(-time.Second)
+	}
+	return v
+}
+
+// Whoever sees one error twice keeps the first number, also when the words of a restart came to it since. A
+// run that is resumed has a new error in the same attempt, with a number of its own.
+func TestASecondErrorOfAnAttemptIsSeenAnew(t *testing.T) {
+	began := time.Unix(1000, 0)
+	at := func(pass time.Time, msg string, last int64) journal.View {
+		return journal.View{Run: "o", Generation: 1, Attempt: 1, Status: journal.RunFailed, LastPass: pass,
+			Err: &journal.SavedError{Msg: msg}, Records: []journal.Record{{Key: "look#0", Seq: last}}}
+	}
+	const words = "; a run below it was started again alone since: ask undo.Plan what stands before you pay or give back by hand"
+	first := agree.Ends{}
+	first.See(at(began, "no courier", 20))
+	for name, c := range map[string]struct {
+		again journal.View
+		isNew bool
+	}{
+		"the same":                             {again: at(began, "no courier", 20)},
+		"a restart came since":                 {again: at(began, "no courier"+words, 21)},
+		"resumed, and the same words":          {again: at(began.Add(1), "no courier", 21), isNew: true},
+		"resumed on a clock that stands still": {again: at(began, "no van", 21), isNew: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			seen, want := maps.Clone(first), maps.Clone(first)
+			seen.See(c.again)
+			if c.isNew {
+				want = agree.Ends{}
+				want.See(c.again)
+			}
+			if !maps.Equal(seen, want) {
+				t.Errorf("seen is %v, want %v", seen, want)
+			}
+		})
+	}
+	waits := at(began.Add(2), "", 30)
+	waits.Status, waits.Err = journal.RunWaiting, nil
+	seen := maps.Clone(first)
+	if seen.See(waits); !maps.Equal(seen, first) {
+		t.Errorf("a run that waits has no error, and seen is %v, want %v", seen, first)
+	}
 }

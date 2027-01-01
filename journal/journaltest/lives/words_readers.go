@@ -18,21 +18,8 @@ const (
 )
 
 func (m *wordLife) readers() agree.Readers {
-	return agree.Readers{Store: m.coded(m.st), Run: m.id, Actions: m.actions(), Undone: m.undone, Ended: m.endedAt, Open: func(key string) bool { return m.open[key] }}
-}
-
-// seeEnd keeps what the order had saved when it failed: what has a higher number came after its error.
-func (m *wordLife) seeEnd() {
-	v, err := m.st.View(bg, m.id)
-	at := agree.TryID{Run: m.id, Generation: v.Generation, Attempt: v.Attempt}
-	if _, isSeen := m.endedAt[at]; isSeen || err != nil || v.Status != journal.RunFailed {
-		return
-	}
-	last := int64(0)
-	for _, r := range slices.Concat(v.Records, v.Page) {
-		last = max(last, r.Seq)
-	}
-	m.endedAt[at] = last
+	isOpen := func(key string) bool { return m.open[key] }
+	return agree.Readers{Store: m.coded(m.st), Run: m.id, Actions: m.actions(), Undone: m.undone, Ended: m.ends, Open: isOpen}
 }
 
 // holdReaders asks all who read the history about each charge and each refund: no two may

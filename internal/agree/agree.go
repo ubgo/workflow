@@ -37,10 +37,9 @@ type Readers struct {
 	Open func(key string) bool
 	// Undone are the tries that an undo gave back before, by TryOf.
 	Undone map[TryID]bool
-	// Ended has the number of the last thing a run had saved when somebody saw that its attempt had
-	// failed, by Run, Generation and Attempt: what has a higher one came after the error. Without it
-	// the check takes for later only what the error itself says.
-	Ended map[TryID]int64
+	// Ended is what somebody saw of the ends of the runs: what a run saved later came after its error.
+	// Without it the check takes for later only what the error itself says.
+	Ended Ends
 }
 
 // TryID is one call in the history of a run.
@@ -118,7 +117,7 @@ type history struct {
 	told   map[journal.RunID]toldEnd       // the last end of each run that the run above it heard
 	isBack map[journal.RunID]bool          // the runs that give something back
 	up     map[journal.RunID]journal.RunID // the run that called each run first, also one that is gone
-	ended  map[TryID]int64                 // Readers.Ended
+	ended  Ends                            // Readers.Ended
 	sent   map[string][]*thing             // the things whose calls carry the request, as the history keeps it
 }
 

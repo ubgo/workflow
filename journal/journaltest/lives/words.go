@@ -267,7 +267,7 @@ type wordLife struct {
 	isAsked      map[journal.RunID]bool                           // the undo runs that somebody cancelled after their work, and that have not ended
 	lostNo       bool                                             // a worker without its lease may have heard a no of the bank to an undo
 	undone       map[agree.TryID]bool                             // the calls that an undo gave back
-	endedAt      map[agree.TryID]int64                            // what each failed attempt had saved by then
+	ends         agree.Ends                                       // what the order had saved when it failed
 	below        *runsBelow                                       // the runs of a child that ends done, nil in other groups
 	above        *backAbove                                       // the child that the order gives back later, nil in other groups
 	contradicts  map[string]string                                // where two readers contradict one another, by the kind
@@ -338,7 +338,7 @@ func (g WordGroup) life(t testing.TB, st WordStore, run workflow.RunID, seed int
 		whole:      newWholeStore(st),
 		count:      map[string]int{},
 		undone:     map[agree.TryID]bool{},
-		endedAt:    map[agree.TryID]int64{},
+		ends:       agree.Ends{},
 		isAsked:    map[journal.RunID]bool{}, contradicts: map[string]string{},
 	}
 	switch {
@@ -440,7 +440,7 @@ func (m *wordLife) play(more ...workflow.InlineOption) error {
 		over := m.codecs.playing()
 		_, err = workflow.RunInline(bg, m.flow(m.top, ""), "", append(more, opts...)...)
 		over()
-		m.seeEnd()
+		m.ends.See(m.peek())
 		if errors.Is(err, workflow.ErrWaiting) && (m.goesOnAlone() || m.below.passes(m) || m.passTime()) {
 			more = nil
 			continue
@@ -497,10 +497,15 @@ func (m *wordLife) play(more ...workflow.InlineOption) error {
 	return err
 }
 
+// peek is the order as the store has it, the zero View before it began.
+func (m *wordLife) peek() journal.View {
+	v, _ := m.st.View(bg, m.id)
+	return v
+}
+
 // attempts are those of the order so far, 0 before it began.
 func (m *wordLife) attempts() int {
-	v, _ := m.st.View(bg, m.id)
-	return v.Attempt
+	return m.peek().Attempt
 }
 
 // ready answers the wait of a later generation, when the ones before may have been pruned.
