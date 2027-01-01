@@ -12,29 +12,33 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// The first attempt paid for cart A at pay#0, and left that payment running. The second has
-// cart B there, and comes to cart A again at pay#1, after the first payment charged and asked
-// for a refund that nobody knows about. The start of that child is refused, and so is every
-// reset that would only come to the same refusal.
+// The first attempt paid for cart A at pay#0, and left that payment at work. A reset gives
+// that place to cart B and asks the payment of A to stop, which first ends the step it is in:
+// it asks for a refund, and nobody knows what came of it. Then the order comes to cart A again
+// at pay#1. The start of that child is refused, and so is every reset that would only come to
+// the same refusal.
 func TestTheChildOfACallThatMovedMayHaveGivenBack(t *testing.T) {
 	r := newRig(t)
 	b := newBank()
 	var second atomic.Bool
-	charge, next := workflow.NewSignal[string]("charge"), workflow.NewSignal[string]("next")
+	labels, printed := make(chan struct{}), make(chan struct{})
+	next := workflow.NewSignal[string]("next")
 	pay := workflow.Define("mc-pay", func(ctx workflow.Ctx, v in) (out, error) {
 		if v.ID == "B" {
 			return out{}, nil
-		}
-		if _, err := workflow.Wait(ctx, "open", charge); err != nil {
-			return out{}, err
 		}
 		if _, err := workflow.Do(ctx, "card", bankAct("card", b.charge), v); err != nil {
 			return out{}, err
 		}
 		paid, _ := workflow.LastCall(ctx)
+		err := ro(ctx, "label", func() error {
+			close(labels)
+			<-printed
+			return errC
+		})
 		_, _ = workflow.Do(workflow.Compensating(ctx, paid), "refund", keyedFn{"refund", func(context.Context, in) (out, error) { return out{}, errLostReply }}, v)
-		return out{}, errC
-	}, workflow.Accepts(charge))
+		return out{}, err
+	})
 	order := workflow.Define("mc-order", func(ctx workflow.Ctx, v in) (out, error) {
 		if !second.Load() {
 			return workflow.Call(ctx, "pay", pay, in{ID: "A"}, workflow.Detach(), workflow.Timeout(100*time.Millisecond))
@@ -55,16 +59,15 @@ func TestTheChildOfACallThatMovedMayHaveGivenBack(t *testing.T) {
 	if _, err := h.Result(r.ctx); err == nil {
 		t.Fatal("setting: the first attempt did not fail")
 	}
+	recv(t, labels, "the label of the first payment")
 	first := r.only("mc-pay")
 	second.Store(true)
 	if err := r.eng.Reset(r.ctx, h.Ref(), journal.ResetRequest{From: "pay#0"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := workflow.Send(r.ctx, r.eng, first, charge, "now"); err != nil {
-		t.Fatal(err)
-	}
-	r.eventually("the first payment to fail", func() bool { return r.status(first) == journal.RunFailed })
-	if err := workflow.Send(r.ctx, r.eng, h.Ref(), next, "go on"); err != nil {
+	close(printed)
+	r.eventually("the first payment to end", func() bool { return r.status(first).Ended() })
+	if err := workflow.Send(r.ctx, r.eng, h.Ref(), next, "now"); err != nil {
 		t.Fatal(err)
 	}
 	r.eventually("the order to stop at pay#1", func() bool { return r.status(h.Ref()) == journal.RunChanged })
