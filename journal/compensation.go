@@ -83,7 +83,7 @@ func (r Record) requestName() string {
 // compensations are the calls that undo an effect and are done, or may be,
 // among the records that count holds for, the newest first. A done one is not taken
 // back by asking again, whatever became of that. The child that it is may have done so since,
-// when it went on alone or an undo of it began, and then nobody knows here. It settles an
+// when it went on alone, and then nobody knows here. It settles an
 // older one that nobody knows about when it is the same request of the same action under the
 // same key (requestName, SpeaksForKey): else both may have given the effect back, and both
 // are listed.
@@ -98,8 +98,8 @@ func (v View) compensations(count func(Record, Stretch) bool) []compensation {
 			}
 			u := compensation{Record: r, state: UndoneUnknown, first: r.Started, last: v.lastAtWork(r), firstSeq: r.Seq, where: s.Generation,
 				try: max(s.Attempt, 1), open: !r.isKnownToBeOver()}
-			// A child that went on alone, or was undone, may have taken its refund back.
-			if r.Status == StatusDone && !r.wentOn && !v.undoBegan(r.Request, s.Attempt) {
+			// A child that went on alone may have taken its refund back.
+			if r.Status == StatusDone && !r.wentOn {
 				u.state = UndoneDone
 			}
 			i := slices.IndexFunc(out, func(o compensation) bool {

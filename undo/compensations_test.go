@@ -123,48 +123,6 @@ func TestUndoKeepsAChildsCompensationAcrossAttempts(t *testing.T) {
 	}
 }
 
-// An undo of the refund's child alone takes the refund back, so the charge stands again. An
-// undo of the order then says so, and not that the charge was given back.
-func TestARefundThatWasUndoneIsNoRefund(t *testing.T) {
-	ctx := context.Background()
-	b := &book{}
-	charge, refund := act{name: "charge", keyed: true, book: b}, act{name: "refund", keyed: true, book: b}
-	back := workflow.Define("back", func(ctx workflow.Ctx, in string) (string, error) {
-		return workflow.Do(ctx, "refund", refund, in)
-	})
-	fl := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
-		if _, err := workflow.Do(ctx, "charge", charge, in); err != nil {
-			return "", err
-		}
-		ref, ok := workflow.LastCall(ctx)
-		if !ok {
-			return "", errors.New("no last call")
-		}
-		_, err := workflow.Call(workflow.Compensating(ctx, ref), "back", back, in)
-		return "", errors.Join(err, errors.New("carrier gone"))
-	})
-	store := newStore()
-	if _, err := workflow.RunInline(ctx, fl, "o1", workflow.Store(store), workflow.RunIDOf("order-1")); err == nil {
-		t.Fatal("setting: the order did not fail")
-	}
-	v, err := store.View(ctx, "order-1")
-	if err != nil || len(v.Children) != 1 {
-		t.Fatalf("setting: the order has the children %v (%v), want one", v.Children, err)
-	}
-	if _, err := undo.Run(ctx, store, v.Children[0].Run, actions(t, refund)); err != nil || len(b.list()) != 1 {
-		t.Fatalf("setting: the undo of the refund: %v, book %v", err, b.list())
-	}
-	for range 2 { // asking again changes nothing
-		res, err := undo.Run(ctx, store, "order-1", actions(t, charge, refund))
-		if !errors.Is(err, undo.ErrNotCovered) || !strings.Contains(err.Error(), "back#0 may have given it back, or not") || len(res.Undone) != 0 {
-			t.Fatalf("undone %v (%v): want a refusal that names the refund", res, err)
-		}
-	}
-	if _, err := undo.Run(ctx, store, "order-1", actions(t, charge), undo.Skip("charge#0")); err != nil || len(b.list()) != 1 {
-		t.Fatalf("with the charge dealt with by hand: %v, book %v", err, b.list())
-	}
-}
-
 // A child a compensating Call started is the compensation itself: undo never
 // reverses it (that would charge the customer again).
 func TestUndoLeavesACompensatingChildAlone(t *testing.T) {
@@ -192,6 +150,13 @@ func TestUndoLeavesACompensatingChildAlone(t *testing.T) {
 	res, err := undo.Run(ctx, store, "order-1", actions(t, charge, refund))
 	if err != nil || len(res.Undone) != 0 || len(b.list()) != 0 {
 		t.Fatalf("undone %v (%v), book %v: want nothing", res, err, b.list())
+	}
+	v, err := store.View(ctx, "order-1")
+	if err != nil || len(v.Children) != 1 {
+		t.Fatalf("setting: the order has the children %v (%v), want one", v.Children, err)
+	}
+	if _, err := undo.Run(ctx, store, v.Children[0].Run, actions(t, refund)); !errors.Is(err, workflow.ErrMisuse) || len(b.list()) != 0 {
+		t.Fatalf("the refund's child undone alone: %v, book %v; want a refusal", err, b.list())
 	}
 }
 
