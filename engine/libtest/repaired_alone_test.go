@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -44,8 +45,8 @@ func TestARefundThatWasRepairedAloneIsNotMadeAgain(t *testing.T) {
 				return workflow.Do(ctx, "refund", desk, made)
 			})
 			sell := workflow.Define("repaired-sell", func(ctx workflow.Ctx, order string) (string, error) {
-				if order == "next" {
-					return "", nil
+				if order == "next" { // with a saved call, so undo does not ask about the body
+					return workflow.Run(ctx, "look", func(context.Context) (string, error) { return "all sold", nil }, workflow.ReadOnly())
 				}
 				made, err := workflow.Do(ctx, "charge", card, order)
 				if err != nil {
@@ -104,10 +105,17 @@ func TestARefundThatWasRepairedAloneIsNotMadeAgain(t *testing.T) {
 			if got := l.list(); len(got) != 1 {
 				t.Errorf("the charge was given back %d times: %v; undo says %+v, %v", len(got), got, res, err)
 			}
-			if err != nil && !errors.Is(err, undo.ErrNotCovered) {
-				t.Errorf("the undo: %v", err)
-			}
+			wantChargeAsked(t, err)
 		})
+	}
+}
+
+// wantChargeAsked holds that the undo refused, and asks a person about the charge alone.
+func wantChargeAsked(t *testing.T, err error) {
+	t.Helper()
+	var open *undo.NotCoveredError
+	if !errors.As(err, &open) || len(open.Keys) != 1 || !strings.HasSuffix(open.Keys[0], "charge#0") {
+		t.Errorf("the undo says %v; want a refusal that names the charge alone", err)
 	}
 }
 
@@ -147,8 +155,8 @@ func TestARefundThatItsOwnChildTookBackIsNoRefund(t *testing.T) {
 				return "", err
 			})
 			sell := workflow.Define("noted-sell", func(ctx workflow.Ctx, order string) (string, error) {
-				if order == "next" {
-					return "", nil
+				if order == "next" { // with a saved call, so undo does not ask about the body
+					return workflow.Run(ctx, "look", func(context.Context) (string, error) { return "all sold", nil }, workflow.ReadOnly())
 				}
 				made, err := workflow.Do(ctx, "charge", card, order)
 				if err != nil {
@@ -212,9 +220,10 @@ func TestARefundThatItsOwnChildTookBackIsNoRefund(t *testing.T) {
 			}
 
 			res, err := undo.Run(ctx, store, sold.Ref().ID, actions)
-			if !errors.Is(err, undo.ErrNotCovered) {
-				t.Errorf("the charge stands again, and the undo says %+v, %v; want a refusal that asks a person", res, err)
+			if len(res.Undone) != 0 {
+				t.Errorf("undone %v, want nothing", res.Undone)
 			}
+			wantChargeAsked(t, err)
 		})
 	}
 }
