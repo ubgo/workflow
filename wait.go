@@ -342,7 +342,8 @@ func (p *pass) takeSignal(sources []source, deadline, since time.Time) (journal.
 	return p.history.takeSignal(sources, deadline, since)
 }
 
-// refreshSignals adds the signals the store kept since the pass read them.
+// refreshSignals adds the signals the store kept since the pass read them, and forgets
+// those withdrawn since, such as the end of a child that was reset alone.
 func (p *pass) refreshSignals() error {
 	if p.req.Replay {
 		return nil
@@ -351,8 +352,13 @@ func (p *pass) refreshSignals() error {
 	if err != nil {
 		return asStoreError(err)
 	}
+	kept := map[string]bool{}
+	for _, r := range snap.Records {
+		kept[r.Key] = true
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.history.signals = slices.DeleteFunc(p.history.signals, func(s keptSignal) bool { return !s.taken && !kept[s.rec.Key] })
 	for _, r := range snap.Records {
 		if r.Kind == journal.KindSignal && !slices.ContainsFunc(p.history.signals, func(s keptSignal) bool { return s.rec.Key == r.Key }) {
 			p.history.addSignal(r, false)
