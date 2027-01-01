@@ -175,3 +175,74 @@ func TestASecondAnswerThatNobodyReadOutlivesAReset(t *testing.T) {
 		})
 	}
 }
+
+// A reset with DropSignals asks anew. An answer that was offered already and that nobody read
+// yet doesn't count either: one to this very question, and one that an earlier reset offered.
+func TestAResetThatDropsSignalsTakesBackAnUnreadOffer(t *testing.T) {
+	ok := workflow.NewSignal[string]("ok")
+	look := plainAct("look", func(_ context.Context, in string) (string, error) { return in, nil })
+	fl := workflow.Define("ask", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Do(ctx, "look", look, in); err != nil {
+			return "", err
+		}
+		return workflow.Wait(ctx, "answer", ok, workflow.SinceReached())
+	}, workflow.Accepts(ok))
+	for name, c := range map[string]struct {
+		toThisWait bool   // the answer names the wait
+		resets     []bool // whether each drops the signals
+		isHeard    bool
+	}{
+		"an answer to this wait":                {toThisWait: true, resets: []bool{true}},
+		"an answer to this wait, not dropped":   {toThisWait: true, resets: []bool{false}, isHeard: true},
+		"offered by a reset before":             {resets: []bool{false, true}},
+		"offered by a reset before, and by now": {resets: []bool{false, false}, isHeard: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			st := journal.NewMemoryJournal()
+			run := func() (string, error) {
+				return workflow.RunInline(bg, fl, "x", workflow.Store(st), workflow.RunIDOf("r"))
+			}
+			if _, err := run(); !errors.Is(err, workflow.ErrWaiting) {
+				t.Fatalf("setting: the run waits for its answer, and ended with %v", err)
+			}
+			v, err := st.View(bg, "r")
+			if err != nil {
+				t.Fatal(err)
+			}
+			send := func(says, id string) {
+				t.Helper()
+				if _, err := st.Deliver(bg, "r", journal.Record{ID: "ok", Output: []byte(strconv.Quote(says)), Codec: journal.JSONCodec, DeliveryID: id}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			id := "d1"
+			if c.toThisWait {
+				id = journal.AnswerID(v.Instance, v.Attempt, "answer#0")
+			}
+			send("old", id)
+			for _, drops := range c.resets {
+				b, err := st.Begin(bg, journal.BeginRequest{Run: "r", Operator: true, Now: time.Now()})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := st.Reset(bg, "r", b.Lease, journal.ResetRequest{From: "look#0", DropSignals: drops, Now: time.Now(), Inline: true}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			out, err := run()
+			if c.isHeard {
+				if out != "old" || err != nil {
+					t.Errorf("after the resets the run has %q, %v, want the answer that came after the question", out, err)
+				}
+				return
+			}
+			if !errors.Is(err, workflow.ErrWaiting) {
+				t.Fatalf("after a reset that drops the signals the run has %q, %v, and has to wait for a new answer", out, err)
+			}
+			send("new", "d2")
+			if out, err = run(); out != "new" || err != nil {
+				t.Errorf("the run has %q, %v, want the new answer", out, err)
+			}
+		})
+	}
+}

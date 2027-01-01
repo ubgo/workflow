@@ -381,6 +381,26 @@ func (st *RunState) offerUntaken(moved []*Stored, took map[string]Record) {
 	}
 }
 
+// dropOffers takes back what was offered and never read, as an answer to one wait or a signal that
+// an earlier reset offered: after a reset with DropSignals a new wait with SinceReached waits for
+// a new one. A signal that a wait which stays open may take keeps its offer.
+func (st *RunState) dropOffers() {
+	var stays []string
+	for _, c := range st.Calls {
+		if r := c.Record; r.Status == StatusWaiting && (r.Kind == KindWait || r.Kind == KindSelect) {
+			stays = append(stays, r.signalNames()...)
+		}
+	}
+	for i, s := range st.Signals {
+		r := s.Record
+		if _, internal := AddressOf(r.ID); internal || !r.Offered || slices.Contains(stays, r.ID) {
+			continue
+		}
+		r.Offered = false
+		st.Signals[i] = st.stored(r, nil)
+	}
+}
+
 // moveFrom moves records to the history of the current stretch, with the signals
 // the library sent them. The end of a child that a moved wait took is kept again.
 // The body that ran goes along (bodyOutcome).
@@ -420,8 +440,11 @@ func (st *RunState) moveFrom(o archiveOptions, now time.Time) {
 	if offered {
 		st.sortSignals()
 	}
-	if !o.DropSignals {
+	switch {
+	case !o.DropSignals:
 		st.offerUntaken(moved, took)
+	case !o.Continues:
+		st.dropOffers()
 	}
 	key, end := st.bodyOutcome()
 	if len(moved)+len(o.Children) == 0 && end == "" { // nothing to keep

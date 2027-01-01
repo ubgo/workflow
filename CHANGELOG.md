@@ -155,6 +155,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Fixed
 
+- A reset with `DropSignals` takes back an offer that nobody read yet. An answer to one wait, or a signal that an earlier reset had offered, still passed `SinceReached` after it, so the old yes decided the new question.
 - A run that stops as changed since its body panicked or returned an error before a saved call says what the body said, with the stack of the panic. The error only asked for a new version, and the cause was nowhere.
 - The error of `RunInline` for a child that waits under another version of its flow no longer says that the store failed.
 - An answer that came in time is offered again after a reset also when no worker had read it yet. A `Wait` with `SinceReached` passed over it in the new attempt, so an approval was lost by how soon a worker ran. Of several answers the first counts, as it would have.

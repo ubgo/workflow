@@ -133,6 +133,8 @@ type ResetRequest struct {
 	// DropSignals leaves the signals that waits at or after From took taken
 	// in the old attempt. Without it they are kept again, in the order the
 	// store first kept them.
+	// A signal that no wait took yet stays kept either way: with DropSignals a new wait
+	// with SinceReached passes over it, and a plain Wait takes it.
 	DropSignals bool
 	// Now is the host's clock, as in a Begin; zero: the store's own.
 	Now time.Time
