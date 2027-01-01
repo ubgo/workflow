@@ -107,28 +107,26 @@ func Observe(f workflow.Observer) Option {
 	})
 }
 
-// Hook adds functions that run before and after every try of a call that really
-// runs (Do and Run), not of one whose result is already saved. Use it for traces
-// and timings: a Before may add values to the ctx of the try. The first Before
-// runs first, and its After last. Each runs on a goroutine of its own, so what belongs
-// to a goroutine, as the labels of a profile do, does not reach the call. A hook cannot
-// refuse or change a call. A panic
-// in it is logged and nothing else happens. Nothing ends a hook that blocks: it holds
-// its run and the slot, so give what it asks for a time of its own.
+// Hook adds functions that run before and after every try of a call that really runs (Do
+// and Run), not of one whose result is already saved. Use it for traces and timings: a
+// Before may add values to the ctx of the try. The first Before runs first, and its After
+// last. Each runs on a goroutine of its own, so what belongs to a goroutine, as the labels
+// of a profile do, does not reach the call. A hook cannot refuse or change a call. A panic
+// in it is logged and nothing else happens. Nothing ends a hook that blocks: it holds its
+// run and the slot, so give what it asks for a time of its own.
 func Hook(h ...workflow.Hooks) Option {
 	return optionFunc(func(o *options) { o.hooks = append(o.hooks, h...) })
 }
 
-// InterceptStart adds functions that see every start before it is made: Start of
-// a flow, Call and Spawn, and the ticks of schedules. Use them for rules that
-// hold for all starts: refuse some, or add labels or a source. The first one is
-// the outermost. An error it returns refuses the start: a child that is refused
-// fails the call that asked for it, and a tick starts nothing. A panic refuses
-// nothing: a pass that starts a child is given back, and a tick is tried again. The
-// same happens when the function has no answer within one Lease: its ctx ends then, but
-// for a Start, where it is the caller's. It must call next to go ahead, and next
-// creates the run once however often it is called. For a child or a tick it can change only labels, source, queue and
-// priority. A nil function is skipped.
+// InterceptStart adds functions that see every start before it is made: Start of a flow,
+// Call and Spawn, and the ticks of schedules. Use them for rules that hold for all starts:
+// refuse some, or add labels or a source. The first one is the outermost. An error it
+// returns refuses the start: a child that is refused fails the call that asked for it, and
+// a tick starts nothing. A panic refuses nothing: a pass that starts a child is given back,
+// and a tick is tried again. The same happens when the function has no answer within one
+// Lease: its ctx ends then, but for a Start, where it is the caller's. It must call next to
+// go ahead, and next creates the run once however often it is called. For a child or a tick
+// it can change only labels, source, queue and priority. A nil function is skipped.
 func InterceptStart(fns ...workflow.StartInterceptor) Option {
 	return optionFunc(func(o *options) {
 		for _, f := range fns {
@@ -172,12 +170,12 @@ func GiveBackDelay(d time.Duration) Option { return optionFunc(func(o *options) 
 // that cannot tell the two apart counts none.
 func MaxReclaims(n int) Option { return optionFunc(func(o *options) { o.maxReclaims = n }) }
 
-// History sets how large the history of a run may grow: how many records it
-// saves, and how many bytes of results. A run that goes beyond one of them
-// fails. A flow that runs for long should use ContinueAsNew instead of a higher
-// bound, since each pass reads the whole history. The records counted are the calls and
-// the waits, not the signals, which the warning on the run's page does count. 0 or less keeps the default of
-// each: 20,000 records and 32 MB. More than 99,999 records counts as 99,999.
+// History sets how large the history of a run may grow: how many records it saves, and how
+// many bytes of results. A run that goes beyond one of them fails. A flow that runs for
+// long should use ContinueAsNew instead of a higher bound, since each pass reads the whole
+// history. The records counted are the calls and the waits, not the signals, which the
+// warning on the run's page does count. 0 or less keeps the default of each: 20,000 records
+// and 32 MB. More than 99,999 records counts as 99,999.
 func History(records int, bytes int64) Option {
 	return optionFunc(func(o *options) { o.history = journal.Limits{Records: records, Bytes: bytes} })
 }
@@ -233,19 +231,18 @@ func NoScheduler() Option { return optionFunc(func(o *options) { o.noScheduler =
 // and only when it is longer than Retention.
 func KeptKeys(d time.Duration) Option { return optionFunc(func(o *options) { o.keptKeys = d }) }
 
-// Retention deletes runs that are done or cancelled when they ended longer ago
-// than d, of every flow and every program on the database: the shortest Retention
-// among them counts. Set it in production: by default, and with 0 or less, runs are kept
-// for ever and the tables grow. The workers delete in small parts, every few
-// minutes, and again after ten seconds or more while some are left: 10,000 runs at a
-// time, so never more than 1,000 a second for each worker, and less on a slow database.
-// One that stays behind logs a warning. Failed runs stay, since a person may still
-// continue them, and the undo of a run (package undo) stays as long as that run. Of a live run that goes on
-// with ContinueAsNew, the history of the generations that ended longer ago goes
-// too, and with it the ids of the signals they took (workflow.DeliveryID), the children
-// they started and what undid those: 500 such live runs every few minutes for each worker,
-// with no warning when more are left (Engine.Prune with a larger n takes more). Else a
-// child stays as long as its parent.
+// Retention deletes runs that are done or cancelled when they ended longer ago than d, of
+// every flow and every program on the database: the shortest Retention among them counts.
+// Set it in production: by default, and with 0 or less, runs are kept for ever and the
+// tables grow. The workers delete in small parts, every few minutes, and again after ten
+// seconds or more while some are left: 10,000 runs at a time, so never more than 1,000 a
+// second for each worker, and less on a slow database. One that stays behind logs a
+// warning. Failed runs stay, since a person may still continue them, and the undo of a run
+// (package undo) stays as long as that run. Of a live run that goes on with ContinueAsNew,
+// the history of the generations that ended longer ago goes too, and with it the ids of the
+// signals they took (workflow.DeliveryID), the children they started and what undid those:
+// 500 such live runs every few minutes for each worker, with no warning when more are left
+// (Engine.Prune with a larger n takes more). Else a child stays as long as its parent.
 //
 // Each generation that is kept costs every write of its run: over SQL the write reads the
 // history of all of them. In one measured app with about a generation a month, a step took
@@ -338,13 +335,12 @@ func MaxOf(prefix string, fn func(ctx context.Context, key string) (backend.Limi
 	})
 }
 
-// HeldOutside counts what else uses a limit besides the runs of this engine,
-// such as a script that calls the same API. fn returns how many slots of a limit
-// key are in use outside, and they count as taken each time a run is about to be
-// let in, so it must be quick. When it fails, or has no answer within one Lease, no run
-// with that key is let in. A
-// worker has one such function: of several HeldOutside the last one counts, so
-// count everything in it. A nil fn is skipped.
+// HeldOutside counts what else uses a limit besides the runs of this engine, such as a
+// script that calls the same API. fn returns how many slots of a limit key are in use
+// outside, and they count as taken each time a run is about to be let in, so it must be
+// quick. When it fails, or has no answer within one Lease, no run with that key is let in.
+// A worker has one such function: of several HeldOutside the last one counts, so count
+// everything in it. A nil fn is skipped.
 //
 // It does not keep the place of a failed run: once that run is resumed it waits like any
 // other, and another may take its place first, or it waits for the place that it is itself
