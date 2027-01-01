@@ -423,9 +423,10 @@ func TestPruneDeletesEmptyBuckets(t *testing.T) {
 		fk.Advance(4 * time.Hour)
 		prune(10, 0)
 
-		// The read takes its few from the index, however many buckets are in use.
+		// The read takes its few from the index, however many buckets are in use: by the real
+		// clock, which the watched store reads.
 		q := "INSERT INTO " + table + " (key_hash, bkey, level, at, empty_by) WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5000) " +
-			"SELECT 'k' || i, 'k', 1, 1, " + fmt.Sprint(fk.Now().Add(time.Hour).UnixNano()) + " + i FROM n"
+			"SELECT 'k' || i, 'k', 1, 1, " + fmt.Sprint(time.Now().Add(time.Hour).UnixNano()) + " + i FROM n"
 		for _, q := range []string{q, "ANALYZE " + table} {
 			if _, err := r.s.DB().ExecContext(r.ctx, q); err != nil {
 				t.Fatal(err)
@@ -443,6 +444,9 @@ func TestPruneDeletesEmptyBuckets(t *testing.T) {
 		}})
 		if _, err := be.Prune(r.ctx, backend.PruneRequest{Before: fk.Now(), N: 10}); err != nil || len(sent) != 1 {
 			t.Fatalf("setting: %d reads of empty buckets, %v; want 1", len(sent), err)
+		}
+		if n := r.count("SELECT COUNT(*) FROM " + table); n != 5000 {
+			t.Errorf("%d buckets are left, want the 5000 in use", n)
 		}
 		if bad, all := badPlan(t, e, r.s.DB(), table, "", sent[0]); bad != "" {
 			t.Errorf("%q in the plan of\n%s\n%s", bad, sent[0].q, all)
