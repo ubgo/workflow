@@ -85,9 +85,9 @@ func (s *Store) forUpdate() string {
 // the rest. It is empty on SQLite.
 func (s *Store) skipLocked() string { return s.base.SkipLocked() }
 
-// single runs one statement through the gate, in lane l, with the ctx it hands to fn. On
-// SQLite only writes wait at the gate, and none is a single statement: ctx ends the wait
-// for a connection there, not the statement (whole).
+// single runs one statement, a read, through the gate, in lane l, with the ctx it hands to
+// fn, which may be called again (dbx.Fresh). On SQLite only writes wait at the gate: ctx ends
+// the wait for a connection there, not the statement (whole).
 func (s *Store) single(ctx context.Context, l lane, fn func(ctx context.Context, q dbx.Conn) error) error {
 	if !s.pg() {
 		return s.base.Single(ctx, s.db, fn)
@@ -96,23 +96,32 @@ func (s *Store) single(ctx context.Context, l lane, fn func(ctx context.Context,
 		return err
 	}
 	defer s.gate.leave()
-	return fn(ctx, s.db)
+	return dbx.Fresh(ctx, func() error { return fn(ctx, s.db) })
 }
 
-// query runs a read of many rows through the gate; scan reads one row.
+// query runs a read of many rows through the gate; scan reads one row, and each row once.
 func (s *Store) query(ctx context.Context, q string, args []any, scan func(*sql.Rows) error) error {
+	var cut error // of a read that had given rows: it is not sent again
 	return s.single(ctx, laneWork, func(ctx context.Context, p dbx.Conn) error {
+		if cut != nil {
+			return cut
+		}
 		rows, err := p.QueryContext(ctx, s.sql(q), args...)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
+		given := false
 		for rows.Next() {
+			given = true
 			if err := scan(rows); err != nil {
 				return err
 			}
 		}
-		return rows.Err()
+		if err = rows.Err(); given {
+			cut = err
+		}
+		return err
 	})
 }
 

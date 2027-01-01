@@ -460,6 +460,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - A run that waits for a full limit key is ended when its own `Timeout` is over. A younger run of the same flow that was refused beside it put that end off by up to a whole timeout, again with each new run. `backend.Admission` has a new field `Timeout` for it, which each run counts from its own start; a backend asks `Admission.AskAgainAt`.
 - An observer, a hook, a start interceptor, `MaxOf`, `HeldOutside`, a codec or a log handler that ends its goroutine (`runtime.Goexit`, as `FailNow` of a test does) no longer stops the worker without a word. It is treated as one that panics. A log handler that panics loses its line and no longer ends the process.
 - sqlstore: on SQLite, an end, a cancel or a reset of a run with children read every run that is not pruned to find them, when several parents were asked for at once. An index of the runs table begins with another column now, and a test reads the plan of every statement.
+- sqlstore: on Postgres, a BEGIN or a read without a deadline could fail with "i/o timeout" because an earlier call, cancelled just as it ended, had left its deadline on the pooled connection. It is sent again on another connection.
 
 ## [0.3.0, every module] - not released yet
 

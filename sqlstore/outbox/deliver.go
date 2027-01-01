@@ -99,7 +99,8 @@ func (r *Relay) claim(ctx context.Context) (c claimed, err error) {
 	began := o.clk.Now()
 	q := o.base.SQL("SELECT " + entryCols + " FROM {outboxes} WHERE lease_token = ? ORDER BY due, seq")
 	err = r.ask(ctx, func(ctx context.Context) error {
-		return o.single(ctx, func(ctx context.Context, db dbx.Conn) error {
+		return o.read(ctx, func(ctx context.Context, db dbx.Conn) error {
+			c.entries = nil
 			return sqlb.Each(ctx, db, sqlb.NewQuery(q, []any{taken}, e.targets()), func() error {
 				c.entries = append(c.entries, e.row())
 				return nil

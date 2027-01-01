@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/sqlstore/internal/dbx"
 )
 
 // silentFor is how long a write transaction on Postgres may stand open with no
@@ -156,7 +157,7 @@ func (s *Store) judgeSlow(ctx context.Context, worked time.Duration, err error) 
 	ask, cancel := context.WithTimeout(context.WithoutCancel(ctx), answersWithin)
 	defer cancel()
 	var one int
-	if s.db.QueryRowContext(s.whole(ask), "SELECT 1").Scan(&one) != nil {
+	if dbx.Fresh(ask, func() error { return s.db.QueryRowContext(s.whole(ask), "SELECT 1").Scan(&one) }) != nil {
 		return err
 	}
 	s.log.LogAttrs(ctx, slog.LevelWarn, "sqlstore: a big write did not reach the database in its time: "+

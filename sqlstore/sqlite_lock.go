@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/ubgo/workflow/sqlstore/internal/dbx"
 	"github.com/ubgo/workflow/sqlstore/internal/sqliteconn"
 )
 
@@ -19,7 +20,10 @@ func (s *Store) begin(ctx context.Context) (tx *sql.Tx, release func(failed bool
 	if s.pg() {
 		// Whatever the server's default is: a statement that waited for a lock
 		// must see what the one before it wrote (needsReadCommitted).
-		tx, err = s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+		err = dbx.Fresh(ctx, func() (err error) {
+			tx, err = s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+			return err
+		})
 		return tx, func(bool) {}, err
 	}
 	conn, err := s.db.Conn(ctx)

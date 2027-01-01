@@ -73,7 +73,7 @@ func (o *Outbox) ListDead(ctx context.Context, q DeadQuery) ([]DeadEntry, error)
 	if q.After != "" {
 		var seq int64
 		find := o.base.SQL("SELECT seq FROM {outboxes} WHERE id = ? AND status = ?")
-		err := o.single(ctx, func(ctx context.Context, db dbx.Conn) error {
+		err := o.read(ctx, func(ctx context.Context, db dbx.Conn) error {
 			return sqlb.One(ctx, db, sqlb.NewQuery(find, []any{q.After, statusDead}, []any{&seq}))
 		})
 		if errors.Is(err, sqlb.ErrNoRows) {
@@ -101,7 +101,8 @@ func (o *Outbox) ListDead(ctx context.Context, q DeadQuery) ([]DeadEntry, error)
 		out = append(out, row.dead(row.attempts, lastErr.String))
 		return nil
 	}
-	err := o.single(ctx, func(ctx context.Context, db dbx.Conn) error {
+	err := o.read(ctx, func(ctx context.Context, db dbx.Conn) error {
+		out, damaged = nil, backend.DamagedError{}
 		return sqlb.Each(ctx, db, sqlb.NewQuery(page, args, append(e.targets(), &lastErr)), read)
 	})
 	if err != nil {

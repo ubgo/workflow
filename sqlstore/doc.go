@@ -60,7 +60,10 @@
 //     github.com/jackc/pgx/v5/stdlib is the tested one, on Postgres 18. Allow as
 //     many idle connections as open ones (SetMaxIdleConns), or most statements
 //     log in first. An app's transaction that starts a run must be read
-//     committed, which is what Postgres does unless told otherwise.
+//     committed, which is what Postgres does unless told otherwise. A call that is
+//     cancelled just as it ends may make pgx fail the next one on that connection
+//     with an "i/o timeout". The store sends its own BEGIN and its reads again, no
+//     write; the app's own statement or transaction is the app's to begin again.
 //   - SQLite: a file on a local disk, opened with a busy timeout and in WAL mode,
 //     and all processes on one machine. One process writes at a time.
 //

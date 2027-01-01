@@ -34,6 +34,11 @@ func (o *Outbox) single(ctx context.Context, fn func(ctx context.Context, db dbx
 	return o.base.Single(ctx, o.db, fn)
 }
 
+// read is single for a statement that changes nothing: fn may be called again (dbx.Fresh).
+func (o *Outbox) read(ctx context.Context, fn func(ctx context.Context, db dbx.Conn) error) error {
+	return dbx.Fresh(ctx, func() error { return o.single(ctx, fn) })
+}
+
 // exec runs one statement that changes rows, and returns how many.
 func (o *Outbox) exec(ctx context.Context, q string, args ...any) (n int64, err error) {
 	err = o.single(ctx, func(ctx context.Context, db dbx.Conn) error {
@@ -55,7 +60,7 @@ func (o *Outbox) now(ctx context.Context) (int64, error) {
 	}
 	q, _ := o.nowSQL()
 	var n int64
-	err := o.single(ctx, func(ctx context.Context, db dbx.Conn) error { return db.QueryRowContext(ctx, "SELECT "+q).Scan(&n) })
+	err := o.read(ctx, func(ctx context.Context, db dbx.Conn) error { return db.QueryRowContext(ctx, "SELECT "+q).Scan(&n) })
 	if err != nil {
 		return 0, fmt.Errorf("outbox: read the database clock: %w", err)
 	}

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/sqlstore/internal/dbx"
 )
 
 // sqlTx is one transaction of the store and the runs it read for change.
@@ -241,16 +242,22 @@ func (s *Store) read(ctx context.Context, l lane, fn func(x *sqlTx) error) (err 
 		defer s.gate.leave()
 		opts = &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true}
 	}
-	conn, err := s.db.Conn(ctx)
+	var conn *sql.Conn
+	var tx *sql.Tx
+	err = dbx.Fresh(ctx, func() (err error) {
+		if conn, err = s.db.Conn(ctx); err != nil {
+			return err
+		}
+		if tx, err = conn.BeginTx(s.whole(ctx), opts); err != nil { // as once: a SQLite transaction is never cut short
+			_ = conn.Close()
+		}
+		return err
+	})
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
-	ctx = s.whole(ctx) // as once: a SQLite transaction is never cut short
-	tx, err := conn.BeginTx(ctx, opts)
-	if err != nil {
-		return err
-	}
+	ctx = s.whole(ctx)
 	x := newTx(ctx, s, tx)
 	x.readOnly = true
 	defer func() { // also when fn panics
