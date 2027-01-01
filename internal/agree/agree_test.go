@@ -20,6 +20,19 @@ func (a act) Name() string                                     { return string(a
 func (act) Keyed() bool                                        { return true }
 func (a act) Run(_ context.Context, in string) (string, error) { return string(a) + " of " + in, nil }
 
+// The list at the end of the error of a run stands between these.
+const listMark, listEnd = "; may still stand: ", " (undo.Plan says what does)"
+
+// What the check says of a list.
+const (
+	leavesOut  = "the error of the run leaves out what stands or may"
+	forGood    = "the error of the run is permanent, and something stands or may"
+	listsGood  = "the error of the run is permanent, and lists what may still stand"
+	quotesOnly = "the error of the run quotes the list of a run below, and says nothing of its own"
+	namesBack  = "the error of the run names a call of its own of which nothing is left"
+	namesNone  = "the error of the run names what no history has"
+)
+
 // liar is a store in which the error of the order says something else.
 type liar struct {
 	journal.InlineStore
@@ -33,9 +46,9 @@ func (l liar) View(ctx context.Context, run journal.RunID) (journal.View, error)
 	}
 	said := *v.Err
 	said.Code = l.code
-	said.Msg, _, _ = strings.Cut(said.Msg, "; may still stand: ")
+	said.Msg, _, _ = strings.Cut(said.Msg, listMark)
 	if l.left != "" {
-		said.Msg += "; may still stand: " + l.left + " (undo.Plan says what does)"
+		said.Msg += listMark + l.left + listEnd
 	}
 	v.Err = &said
 	return v, nil
@@ -44,11 +57,6 @@ func (l liar) View(ctx context.Context, run journal.RunID) (journal.View, error)
 // The check hears each lie in the error of an order that fails for good, and nothing in the error that
 // the library wrote.
 func TestALieInTheErrorOfARunIsHeard(t *testing.T) {
-	const (
-		leavesOut = "the error of the run leaves out what Standings says is left"
-		isBack    = "the error of the run names what Standings says is given back or did nothing"
-		forGood   = "the error of the run is permanent, and Standings says that something is left"
-	)
 	pays := func(ctx workflow.Ctx, in string) (string, error) {
 		return workflow.Do(ctx, "charge", act("charge"), in)
 	}
@@ -66,6 +74,8 @@ func TestALieInTheErrorOfARunIsHeard(t *testing.T) {
 		code string // of the lie: partial where it is not said
 		lie  string
 		want string
+		// isSpare: nothing is left of what the lie names. That is one name too many, which is counted and no fault.
+		isSpare bool
 	}{
 		{
 			name: "one of two charges is left out", lie: "charge#1", want: leavesOut,
@@ -88,7 +98,7 @@ func TestALieInTheErrorOfARunIsHeard(t *testing.T) {
 			does: func(ctx workflow.Ctx, in string) error { _, err := pays(ctx, in); return err },
 		},
 		{
-			name: "nothing is left, by a permanent error that quotes the list of a child", code: "permanent", lie: "rent#0", want: forGood,
+			name: "nothing is left, by a permanent error that quotes the list of a child", code: "permanent", lie: "rent#0", want: listsGood,
 			does: func(ctx workflow.Ctx, in string) error { _, err := pays(ctx, in); return err },
 		},
 		{
@@ -104,14 +114,14 @@ func TestALieInTheErrorOfARunIsHeard(t *testing.T) {
 			},
 		},
 		{
-			name: "a child that gave its charge back is named", lie: "month#0", want: isBack,
+			name: "a child that gave its charge back is named", lie: "month#0", isSpare: true,
 			does: func(ctx workflow.Ctx, in string) error {
 				_, err := workflow.Call(ctx, "month", givesBack, in)
 				return err
 			},
 		},
 		{
-			name: "children of a Spawn that gave their charges back are named", lie: "month#0", want: isBack,
+			name: "children of a Spawn that gave their charges back are named", lie: "month#0", isSpare: true,
 			does: func(ctx workflow.Ctx, in string) error {
 				g, err := workflow.Spawn(ctx, "month", givesBack, []string{"may", "june"})
 				if err != nil {
@@ -139,7 +149,12 @@ func TestALieInTheErrorOfARunIsHeard(t *testing.T) {
 			if got := kinds(ctx, t, store); len(got) > 0 {
 				t.Errorf("of a true error the check says %q", got)
 			}
-			if got := kinds(ctx, t, liar{store, cmp.Or(c.code, journal.CodePartial), c.lie}); !slices.Contains(got, c.want) {
+			lies := liar{store, cmp.Or(c.code, journal.CodePartial), c.lie}
+			if c.isSpare {
+				if got := kindsOf(ctx, t, lies, agree.ErrorSpare); len(got) > 0 {
+					t.Errorf("a name too many is no fault, and the check says %q", got)
+				}
+			} else if got := kinds(ctx, t, lies); !slices.Contains(got, c.want) {
 				t.Errorf("the check hears %q, want %q", got, c.want)
 			}
 		})
@@ -194,7 +209,7 @@ func TestADeletedGenerationIsHeldToTheErrorOfARun(t *testing.T) {
 	if got := kinds(ctx, t, older{store, journal.PrunedStretch{Stood: true, NothingLeft: true, Instance: "before"}}); len(got) > 0 {
 		t.Errorf("nothing of it is left, and the check says %q", got)
 	}
-	want := "the error of the run is permanent, and Standings says that something is left"
+	want := forGood
 	if got := kinds(ctx, t, older{store, journal.PrunedStretch{Stood: true, Instance: "before"}}); !slices.Contains(got, want) {
 		t.Errorf("something of it stands, and the check says %q, want %q", got, want)
 	}
@@ -254,9 +269,9 @@ func TestTheErrorNamesADeletedHistoryThatLeftSomething(t *testing.T) {
 	}{
 		{"both are left and named", false, "g2/charge#0, " + words, ""},
 		{"only the charge is left and named", true, "g2/charge#0", ""},
-		{"the charge is missing", false, words, "the error of the run leaves out what Standings says is left"},
-		{"the deleted history is missing", false, "g2/charge#0", "the error of the run leaves out what Standings says is left"},
-		{"nothing of the deleted history is left", true, "g2/charge#0, " + words, "the error of the run names a deleted history that Standings says is given back"},
+		{"the charge is missing", false, words, leavesOut},
+		{"the deleted history is missing", false, "g2/charge#0", leavesOut},
+		{"nothing of the deleted history is left", true, "g2/charge#0, " + words, ""},
 	} {
 		line := journal.PrunedStretch{Stood: true, NothingLeft: c.nothingLeft, Instance: "before"}
 		got := kinds(ctx, t, liar{older{store, line}, journal.CodePartial, c.left})
@@ -280,37 +295,83 @@ func TestALateChildExcusesNoDeletedHistory(t *testing.T) {
 	if _, err := workflow.RunInline(ctx, order, "o1", workflow.Store(store), workflow.RunIDOf("o")); err == nil {
 		t.Fatal("setting: the order did not fail")
 	}
-	want := "the error of the run is permanent, and Standings says that something is left"
+	want := forGood
 	late := endedLater{older{store, journal.PrunedStretch{Stood: true, Instance: "before"}}}
 	if got := kinds(ctx, t, liar{late, "permanent", ""}); !slices.Equal(got, []string{want}) {
 		t.Errorf("the check says %q, want %q", got, want)
 	}
 }
 
-// An error that quotes that of a run below speaks of the calls of that run, and the order has a
-// deleted generation of the same number. Its own list, behind the same words, is held.
+// An error that quotes that of a run below speaks of the calls of that run. The order ends with a word of
+// its own behind it, a list or that nothing of that is left, and is held to that one.
 func TestAQuotedListIsNotThatOfTheRun(t *testing.T) {
-	const list = "; may still stand: what generation 1 did, whose history was deleted"
-	ctx, store := context.Background(), journal.NewMemoryJournal()
-	parcel := workflow.Define("parcel", func(workflow.Ctx, string) (string, error) {
-		return "", errors.New("no courier" + list)
+	const none = "; nothing of that is left"
+	parcel := workflow.Define("parcel", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Do(ctx, "charge", act("charge"), in); err != nil {
+			return "", err
+		}
+		return "", workflow.Permanent(errors.New("no courier goes there"))
 	})
-	order := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) { return workflow.Call(ctx, "parcel", parcel, in) })
-	if _, err := workflow.RunInline(ctx, order, "o1", workflow.Store(store), workflow.RunIDOf("o")); err == nil {
-		t.Fatal("setting: the order did not fail")
-	}
-	given := older{store, journal.PrunedStretch{Stood: true, NothingLeft: true, Instance: "before"}}
-	if got := kindsOf(ctx, t, given, agree.AskedPruned); len(got) > 0 {
-		t.Errorf("the order quotes its parcel, and the check says %q", got)
-	}
-	want := "the error of the run names a deleted history that Standings says is given back"
-	if got := kinds(ctx, t, liar{given, journal.CodePartial, "parcel#0, what generation 1 did, whose history was deleted"}); !slices.Contains(got, want) {
-		t.Errorf("the order says it itself: the check says %q, want %q among them", got, want)
+	own := func(names string) string { return listMark + names + listEnd }
+	for name, c := range map[string]struct {
+		refund error
+		isMade bool // the order makes a refund
+		want   map[string][]string
+	}{
+		"nobody gave it back": {nil, false, map[string][]string{
+			own("parcel#0"): nil, own("parcel#0/charge#0"): nil, "": {quotesOnly}, none: {leavesOut},
+			own("box#0"): {namesNone, leavesOut}, own("charge#0"): {namesNone, leavesOut},
+		}},
+		"the refund is done": {nil, true, map[string][]string{none: nil, own("parcel#0"): nil, "": {quotesOnly}}},
+		"the refund was refused": {workflow.Permanent(errors.New("the bank is closed")), true, map[string][]string{
+			own("parcel#0"): nil, none: {leavesOut},
+		}},
+		"the refund got no answer": {errors.New("no reply"), true, map[string][]string{own("parcel#0"): nil, none: {leavesOut}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, store := context.Background(), journal.NewMemoryJournal()
+			order := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+				_, err := workflow.Call(ctx, "parcel", parcel, in)
+				if sent, _ := workflow.LastCall(ctx); c.isMade {
+					_, _ = workflow.Do(workflow.Compensating(ctx, sent), "refund", refund{c.refund}, in)
+				}
+				return "", err
+			})
+			_, failed := workflow.RunInline(ctx, order, "o1", workflow.Store(store), workflow.RunIDOf("o"))
+			if failed == nil || !strings.Contains(failed.Error(), "parcel#0: no courier goes there"+own("charge#0")) {
+				t.Fatalf("setting: the order ended with %v", failed)
+			}
+			if got := kindsOf(ctx, t, store, agree.AskedUndo); len(got) > 0 {
+				t.Errorf("the error is as the library wrote it, and the check says %q:\n%v", got, failed)
+			}
+			for behind, want := range c.want {
+				if got := kindsOf(ctx, t, endsAsChild{store, behind}, agree.AskedUndo); !slices.Equal(got, want) {
+					t.Errorf("of the error of the parcel and %q the check says %q, want %q", behind, got, want)
+				}
+			}
+		})
 	}
 }
 
+// endsAsChild is a store in which the error of the order is that of its child and the words
+// behind it, whatever the library adds.
+type endsAsChild struct {
+	journal.InlineStore
+	behind string
+}
+
+func (e endsAsChild) View(ctx context.Context, run journal.RunID) (journal.View, error) {
+	v, err := e.InlineStore.View(ctx, run)
+	if err != nil || run != "o" || v.Err == nil {
+		return v, err
+	}
+	said := *v.Err
+	said.Code, said.Msg, v.Err = journal.CodePartial, "parcel#0: no courier goes there"+listMark+"charge#0"+listEnd+e.behind, &said
+	return v, nil
+}
+
 // A deleted generation of a child was given back with the child. The child may still name it when it
-// had started children, for its line does not say what they told, and not when it had none.
+// had started children, for its line does not say what they told. When it had none that is a name too many.
 func TestADeletedHistoryWithChildrenIsNamedWithCare(t *testing.T) {
 	ctx, store := context.Background(), journal.NewMemoryJournal()
 	parcel := workflow.Define("parcel", func(ctx workflow.Ctx, in string) (string, error) {
@@ -329,12 +390,11 @@ func TestADeletedHistoryWithChildrenIsNamedWithCare(t *testing.T) {
 	if _, err := workflow.RunInline(ctx, order, "o1", workflow.Store(store), workflow.RunIDOf("o")); err == nil {
 		t.Fatal("setting: the order did not fail")
 	}
-	const kind = "the error of the run names a deleted history that Standings says is given back"
-	for children, want := range [][]string{{kind}, nil} {
+	for children := range 2 {
 		line := journal.PrunedStretch{Stood: true, SureIfDone: true, Children: children, Instance: "before"}
 		below := olderBelow{store, line}
-		if got := kinds(ctx, t, liar{below, journal.CodePartial, "parcel#0/what generation 1 did, whose history was deleted"}); !slices.Equal(got, want) {
-			t.Errorf("%d children: the check says %q, want %q", children, got, want)
+		if got := kinds(ctx, t, liar{below, journal.CodePartial, "parcel#0/what generation 1 did, whose history was deleted"}); len(got) > 0 {
+			t.Errorf("%d children: the check says %q", children, got)
 		}
 	}
 }
@@ -370,7 +430,7 @@ func (e endedLater) View(ctx context.Context, run journal.RunID) (journal.View, 
 }
 
 // The second attempt makes one of two calls again, at the place where the other one was. The error
-// may name it by its older place, and is held to what it says there.
+// may name it by its older place, with the attempt that had it there.
 func TestALieAboutACallThatMovedIsHeard(t *testing.T) {
 	ctx, store := context.Background(), journal.NewMemoryJournal()
 	items := []string{"b", "a"}
@@ -392,11 +452,17 @@ func TestALieAboutACallThatMovedIsHeard(t *testing.T) {
 	if got := kinds(ctx, t, store); len(got) > 0 {
 		t.Errorf("the error is as the library wrote it, and the check says %q: %v", got, second)
 	}
-	if got := kinds(ctx, t, liar{store, journal.CodePartial, "charge#0, charge#1"}); len(got) > 0 {
+	if got := kinds(ctx, t, liar{store, journal.CodePartial, "charge#0, charge#0 of attempt 1"}); len(got) > 0 {
+		t.Errorf("both are named, one with its attempt, and the check says %q", got)
+	}
+	if got := kinds(ctx, t, liar{store, journal.CodePartial, "charge#1 of attempt 1, charge#0 of attempt 1"}); len(got) > 0 {
 		t.Errorf("both are named, one by its older place, and the check says %q", got)
 	}
-	if got := kinds(ctx, t, liar{store, journal.CodePartial, "charge#0, charge#1 of attempt 1"}); len(got) > 0 {
-		t.Errorf("both are named, one with its attempt, and the check says %q", got)
+	if got := kinds(ctx, t, liar{store, journal.CodePartial, "charge#0"}); !slices.Equal(got, []string{leavesOut}) {
+		t.Errorf("the older one is missing, and the check says %q", got)
+	}
+	if got := kinds(ctx, t, liar{store, journal.CodePartial, "charge#0, charge#1"}); !slices.Equal(got, []string{namesNone, leavesOut}) {
+		t.Errorf("the newest attempt has no charge#1, and the check says %q", got)
 	}
 }
 
@@ -433,17 +499,16 @@ func TestALieAboutAnAttemptIsHeard(t *testing.T) {
 		_, err = workflow.RunInline(ctx, order, "o1", append(opts, workflow.ResetFrom("charge#0"))...)
 	}
 	const charge, parcel = "charge#0 of attempt 1", "parcel#0 of attempt 1"
-	if err == nil || !strings.Contains(err.Error(), "; may still stand: ") || !strings.Contains(err.Error(), charge) || !strings.Contains(err.Error(), parcel) {
+	if err == nil || !strings.Contains(err.Error(), listMark) || !strings.Contains(err.Error(), charge) || !strings.Contains(err.Error(), parcel) {
 		t.Fatalf("setting: %v; want the charge and the parcel of attempt 1 left", err)
 	}
 	if got := kinds(ctx, t, store); len(got) > 0 {
 		t.Errorf("the error is as the library wrote it, and the check says %q", got)
 	}
-	want := "the error of the run names an attempt of a call of which Standings says that nothing is left"
+	want := namesBack
 	if got := kinds(ctx, t, liar{store, journal.CodePartial, parcel + ", charge#0 of attempt 2"}); !slices.Contains(got, want) {
 		t.Errorf("attempt 2 was refused, and the check says %q", got)
 	}
-	leavesOut := "the error of the run leaves out what Standings says is left"
 	if got := kinds(ctx, t, liar{store, journal.CodePartial, parcel}); !slices.Contains(got, leavesOut) {
 		t.Errorf("the charge is left out of a list that names an attempt, and the check says %q", got)
 	}

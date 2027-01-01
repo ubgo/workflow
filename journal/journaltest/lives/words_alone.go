@@ -68,6 +68,34 @@ func (m *wordLife) callLoose(ctx workflow.Ctx, path string, s wordStep) (string,
 	return m.paidByLoose(ctx, s), err
 }
 
+const backOverSpawn = "a refund of a child that ended done over a run of its Spawn that it did not hear as done"
+
+// isBackUnheard reports whether the path, or any for "", is that of a detached run of a Spawn which failed or
+// still waits, below a call that was given back, and the run that started it ended done: who gave that call
+// back was told of a result, and not of this run, so the library does not say for sure that the refund holds
+// for it. The bank knows that it does.
+func (m *wordLife) isBackUnheard(path string) bool {
+	for id, l := range m.loose {
+		if path != "" && l.path != path && !isBelow(path, l.path) {
+			continue
+		}
+		v, err := m.read(id)
+		if err != nil || v.Parent == nil || !strings.Contains(l.path, "/") {
+			continue
+		}
+		up, err := m.read(v.Parent.Run)
+		if err != nil || up.Status != journal.RunDone || v.Parent.Size == 0 { // no item of a Spawn
+			continue
+		}
+		for back := range m.callsBack {
+			if isBelow(l.path, back) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // chargeAndRefundLoose charges, and gives that back with a detached child that the bank refuses first.
 func (m *wordLife) chargeAndRefundLoose(ctx workflow.Ctx, at place, s wordStep) (string, error) {
 	path := at.at(s.id)

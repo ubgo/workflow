@@ -53,15 +53,19 @@ type Contradiction struct{ Kind, How string }
 // every run.
 type Report struct {
 	Found []Contradiction
-	Asked []string // AskedUndo, AskedReset, AskedError, AskedPruned
+	Asked []string // AskedUndo, AskedReset, AskedError, AskedPruned, AskedOpen
 }
 
 // Who a Report says was asked.
 const (
-	AskedUndo   = "undo was asked about the history"
-	AskedReset  = "a reset was asked about the history"
-	AskedError  = "the error of the run was held to the history"
+	AskedUndo  = "undo was asked about the history"
+	AskedReset = "a reset was asked about the history"
+	AskedError = "the error of the run was held to the history"
+	// The next two are no faults: a name too many costs a look, and nobody knows what comes later.
+	ErrorSpare  = "the error of the run names something of which nothing is left"
+	ErrorLater  = "a run was started again alone after the error of the run above it was written"
 	AskedPruned = "undo was asked about a history of which a part was deleted"
+	AskedOpen   = "the error of the run was held to the history while a run below works, or is gone"
 )
 
 // thing is one effect outside: a charge or a refund, with all its tries.
@@ -72,7 +76,6 @@ type thing struct {
 	action   string
 	tries    []try // the newest first
 	isRefund bool  // it gave something back
-	isBody   bool  // it is no call: the body of a plain job did it
 	isMixed  bool  // its request was sent by several actions, or with a key and without
 	deleted  int   // it is no call: all that this generation did, whose history was deleted
 }
@@ -106,10 +109,15 @@ type history struct {
 	pruned []prunedLine             // the stretches whose history was deleted
 	bodies []try                    // the body of each attempt that is kept
 	live   bool                     // some run may still act
-	late   []string                 // the paths of the runs that went on after the call that started them
-	gaveUp []string                 // the paths of the runs whose newest call was over before they told how they ended
 	paths  map[journal.RunID]string // the calls that lead to each run
-	sent   map[string][]*thing      // the things whose calls carry the request, as the history keeps it
+	// unheard are the runs of which the run above cannot tell how they ended: its newest call of them
+	// was over before they told, or they went on after they had.
+	unheard map[journal.RunID]bool
+	// untold are those of the unheard of which the run above knew, before it ended, that it cannot tell.
+	untold map[journal.RunID]bool
+	isBack map[journal.RunID]bool          // the runs that give something back
+	up     map[journal.RunID]journal.RunID // the run that called each run first, also one that is gone
+	sent   map[string][]*thing             // the things whose calls carry the request, as the history keeps it
 }
 
 // generation is one of the run that the calls lead to.
@@ -127,21 +135,6 @@ type prunedLine struct {
 	isRefund bool   // the run gives something back
 	left     bool   // something of it stood when it was deleted, or may have
 	children int    // how many children it had started
-}
-
-// isPruned reports whether the name leads through a generation whose history was deleted. A run
-// that started again may have two generations of one number: a name of the one that is still there
-// is then taken for one of the other, and is not held to anything.
-func (h *history) isPruned(name string) bool {
-	parts := strings.Split(name, "/")
-	return slices.ContainsFunc(h.pruned, func(l prunedLine) bool {
-		for i, p := range parts {
-			if p == fmt.Sprintf("g%d", l.n) && PathOf(strings.Join(parts[:i], "/")) == l.path {
-				return true
-			}
-		}
-		return false
-	})
 }
 
 // did is what the saved calls alone say of a thing.
@@ -185,7 +178,8 @@ type caller struct {
 
 // read walks the run and those below it.
 func (q Readers) read(ctx context.Context) (*history, error) {
-	h := &history{views: map[journal.RunID]journal.View{}, paths: map[journal.RunID]string{}, sent: map[string][]*thing{}}
+	h := &history{views: map[journal.RunID]journal.View{}, paths: map[journal.RunID]string{}, unheard: map[journal.RunID]bool{}, untold: map[journal.RunID]bool{},
+		isBack: map[journal.RunID]bool{}, up: map[journal.RunID]journal.RunID{}, sent: map[string][]*thing{}}
 	return h, h.walk(ctx, q.Store, q.Run, "", false)
 }
 
@@ -201,7 +195,7 @@ func (h *history) walk(ctx context.Context, st journal.InlineStore, run journal.
 	if err != nil {
 		return err
 	}
-	h.views[run], h.paths[run] = v, PathOf(prefix)
+	h.views[run], h.paths[run], h.isBack[run] = v, PathOf(prefix), isRefund
 	h.live = h.live || !v.Status.Stopped()
 	parts := []journal.Stretch{{Generation: v.Generation, Attempt: v.Attempt, Records: v.Records, Children: v.Children, Declines: v.Declines}}
 	for _, s := range slices.Backward(v.Past) {
@@ -250,19 +244,35 @@ func (h *history) walk(ctx context.Context, st journal.InlineStore, run journal.
 	for _, child := range order {
 		by := callers[child]
 		slices.SortStableFunc(by, func(a, b caller) int { return cmp.Compare(b.record.Seq, a.record.Seq) })
+		if _, isCalled := h.up[child]; !isCalled {
+			h.up[child] = run
+		}
 		gives := isRefund || givesBack(by)
 		if err := h.walk(ctx, st, child, by[0].name+"/", gives); err != nil {
 			return err
 		}
-		// The last end of a child speaks for its older calls too, so the newest call alone counts.
-		switch below := h.views[child]; {
-		case by[0].gaveUp:
-			h.gaveUp = append(h.gaveUp, h.paths[child])
-		case below.LastPass.After(by[0].over) || below.Ended.After(by[0].over):
-			h.late = append(h.late, h.paths[child])
-		}
+		h.noteEnd(v, child, by[0])
 	}
 	return nil
+}
+
+// noteEnd keeps whether the run v can tell how its child ended. The last end of a child speaks for its
+// older calls too, so newest, the newest call of it, alone counts. A run that failed has its error
+// from its last pass: Ended is of one that is done or cancelled.
+func (h *history) noteEnd(v journal.View, child journal.RunID, newest caller) {
+	wrote := v.Ended
+	if wrote.IsZero() {
+		wrote = v.LastPass
+	}
+	switch below := h.views[child]; {
+	case newest.gaveUp:
+		h.unheard[child], h.untold[child] = true, true
+	case below.LastPass.After(newest.over) || below.Ended.After(newest.over):
+		h.unheard[child] = true
+		h.untold[child] = slices.ContainsFunc(below.Attempts, func(a journal.AttemptEnd) bool {
+			return a.Ended.After(newest.over) && a.Ended.Before(wrote)
+		})
+	}
 }
 
 // noteBodies keeps the name of the body of each attempt.
@@ -378,16 +388,6 @@ func (h *history) markMixed(byID map[string]*thing) {
 	}
 }
 
-// isAt reports whether one of the tries was made at the path, and isIn there or below it: an older
-// attempt may have made the call at another place than the newest one.
-func (t *thing) isAt(path string) bool {
-	return t.path == path || t.has(func(x try) bool { return PathOf(x.name) == path })
-}
-
-func (t *thing) isIn(path string) bool {
-	return t.isAt(path) || IsBelow(t.path, path) || t.has(func(x try) bool { return IsBelow(PathOf(x.name), path) })
-}
-
 // has reports whether one of the tries is there.
 func (t *thing) has(is func(try) bool) bool { return slices.ContainsFunc(t.tries, is) }
 
@@ -405,14 +405,17 @@ type said struct {
 	isUndone  bool // it was refused because an undo began
 }
 
-// Contradict asks all of them. A run that may still act, or one that is gone, is not asked about:
-// there the readers may each be as careful as they like. Of a generation whose history was deleted
+// Contradict asks all of them. Where a run may still act, or one is gone, the readers may each be as
+// careful as they like, and only the error of the run is held, to the calls that are over. Of a generation whose history was deleted
 // they know one line, and of the others as much as before.
 func (q Readers) Contradict(ctx context.Context) (Report, error) {
 	var found []Contradiction
 	h, err := q.read(ctx)
-	if err != nil || h.gone || h.live {
+	if err != nil {
 		return Report{}, err
+	}
+	if h.gone || h.live {
+		return q.contradictOpen(ctx, h)
 	}
 	s := said{standings: map[*thing]string{}, began: map[*thing]bool{}, undo: map[*thing]string{}, plans: map[string]bool{}, reasons: map[string]string{}}
 	read := func(id journal.RunID) (journal.View, error) { return q.Store.View(ctx, id) }
@@ -460,14 +463,48 @@ func (q Readers) Contradict(ctx context.Context) (Report, error) {
 	h.holdPruned(&s, isAsked, say)
 	h.holdNotes(listed, sayListed)
 	found = append(found, q.holdUndoWords(h, &s, read)...)
-	isHeld := h.holdError(h.views[q.Run], &s, say)
+	knew, err := knewAtEnd(h.views[q.Run], read)
+	if err != nil {
+		return Report{}, err
+	}
+	sayOfError := func(kind, name string) {
+		found = append(found, Contradiction{kind, fmt.Sprintf("%s: %s; all that Standings says: %q", name, h.views[q.Run].Err.Msg, knew.words())})
+	}
+	held := h.holdError(h.views[q.Run], knew, sayOfError)
+	if isAsked {
+		q.holdSkips(ctx, h, held.leads, sayOfError)
+	}
 	var asked []string
-	for who, is := range map[string]bool{AskedUndo: isAsked, AskedReset: listed.isPlanned, AskedError: isHeld, AskedPruned: isAsked && len(h.pruned) > 0} {
+	for who, is := range map[string]bool{AskedUndo: isAsked, AskedReset: listed.isPlanned, AskedError: held.isHeld, AskedPruned: isAsked && len(h.pruned) > 0,
+		ErrorSpare: held.spare, ErrorLater: held.later} {
 		if is {
 			asked = append(asked, who)
 		}
 	}
 	return Report{found, asked}, nil
+}
+
+// contradictOpen holds the error of a failed run of which another run may still act, or is gone.
+func (q Readers) contradictOpen(ctx context.Context, h *history) (Report, error) {
+	v, isThere := h.views[q.Run]
+	if !isThere || v.Status != journal.RunFailed || v.Err == nil {
+		return Report{}, nil
+	}
+	knew, err := knewAtEnd(v, func(id journal.RunID) (journal.View, error) { return q.Store.View(ctx, id) })
+	if err != nil {
+		return Report{}, err
+	}
+	out := Report{Asked: []string{AskedOpen}}
+	held := h.holdError(v, knew, func(kind, name string) {
+		out.Found = append(out.Found, Contradiction{kind, name + ": " + v.Err.Msg})
+	})
+	if held.spare {
+		out.Asked = append(out.Asked, ErrorSpare)
+	}
+	if held.later {
+		out.Asked = append(out.Asked, ErrorLater)
+	}
+	return out, nil
 }
 
 // listWord is what the list of a reset has to say of a thing, by Standings.
@@ -769,8 +806,15 @@ func (q Readers) holdUndo(h *history, t *thing, s *said, say func(t *thing, kind
 		if word == givenBack || word == nothing || word == stands && !q.mayAsk(t) {
 			say(t, "undo asks a person, and Standings says it is clear", s.reasonFor(t))
 		}
+		// Of a request that several actions sent, the doubt may be about the effect of another one.
+		if word == mayBeBack && !t.isMixed && !t.has(func(x try) bool { return q.Undone[x.id] }) && !refundInDoubt.MatchString(s.reasonFor(t)) {
+			say(t, "undo asks a person about it, and hides that it may have been given back", s.reasonFor(t))
+		}
 	}
 }
+
+// refundInDoubt is how undo says that a refund of what it asks about may have worked.
+var refundInDoubt = regexp.MustCompile(`may have given it back|gave back one of the two, or nobody knows`)
 
 // mayAsk is the list of what undo asks a person about though nobody doubts that it stands:
 // it has no action to undo it, one try without a key may have done it twice, or its request went
@@ -808,7 +852,8 @@ func (h *history) holdNotes(s *said, say func(t *thing, kind, how string)) {
 			}
 			isWrong := func(t *thing) bool {
 				word := s.standings[t]
-				return word == givenBack || word == nothing || m[2] == "stands" && (word != stands || s.began[t])
+				return word == givenBack || word == nothing || m[2] == "stands" && (word != stands || s.began[t]) ||
+					m[2] == "may stand" && (word == mayBeBack || s.began[t])
 			}
 			if len(of) > 0 && !slices.ContainsFunc(of, func(t *thing) bool { return !isWrong(t) }) {
 				say(of[0], "a note of a reset and Standings contradict one another", note)
@@ -835,41 +880,12 @@ func (t *thing) newest() *try {
 	return &t.tries[0]
 }
 
-// hasBody reports whether Standings speaks of the body of a plain job at the path or below it.
-func (s *said) hasBody(path string) bool {
-	return slices.ContainsFunc(s.all, func(x journal.Standing) bool {
-		at := PathOf(x.Path)
-		return x.Record.Key == "" && x.Word != journal.UndoneDone && (at == path || IsBelow(at, path))
-	})
-}
-
 // isCurrent reports whether the thing was done in the current generation of the run, or below it: a
 // reset makes nothing of an older generation again, and its plan owes no list for that.
 func (h *history) isCurrent(run journal.RunID, t *thing) bool {
 	v := h.views[run]
 	isFirst := !slices.ContainsFunc(v.Past, func(s journal.Stretch) bool { return s.Generation != v.Generation })
 	return isFirst || t.has(func(x try) bool { return strings.HasPrefix(x.name, fmt.Sprintf("g%d/", v.Generation)) })
-}
-
-// bodyAt is what Standings says of the body of a plain job at the path.
-func (s *said) bodyAt(path string) (words []journal.Standing) {
-	for _, x := range s.all {
-		if x.Body() && PathOf(x.Path) == path {
-			words = append(words, x)
-		}
-	}
-	return words
-}
-
-// isAround reports whether one of the runs is at the path, below it or above it.
-func isAround(path string, runs ...string) bool {
-	return slices.ContainsFunc(runs, func(at string) bool { return at == path || IsBelow(at, path) || IsBelow(path, at) })
-}
-
-// isFrom reports whether one of the runs is at the path or above it. A deleted history is excused
-// by those alone: what went on below it belongs to a generation that is still there.
-func isFrom(path string, runs ...string) bool {
-	return slices.ContainsFunc(runs, func(at string) bool { return at == path || IsBelow(path, at) })
 }
 
 // words are all that Standings says, for a report.
@@ -880,215 +896,13 @@ func (s *said) words() (out []string) {
 	return out
 }
 
-// moreLeft ends the list of the error when there are too many to name.
-var moreLeft = regexp.MustCompile(` and \d+ more\b`)
-
-// deletedWords are what the error says of a generation whose history was deleted.
-var deletedWords = regexp.MustCompile(`what generation (\d+) did, whose history was deleted`)
-
-// deletedMark stands for those words while the list is cut at its commas.
-const deletedMark = "deleted:"
-
-// ofAttempt is behind the name of what an older attempt left, in the error of a run.
-var ofAttempt = regexp.MustCompile(` of attempt (\d+)`)
-
-// holdError holds what the error of the failed run says of what is left: a permanent one says that
-// nothing is, and another may end with a list. It reports whether the error says anything.
-//
-// The error is made of the saved calls of the run and asks no other run. So two differences are
-// meant. A call that gave up before its child ended is never given back for sure, since the child
-// may have acted after the refund: the error may name it, whatever became of the child. And of a
-// child that went on after its call was over, as when an operator started it again, the error
-// knows nothing.
-//
-// A third one is of a deleted history that had started children: its line does not keep what they
-// told, so the error may name it though the call above it was given back.
-func (h *history) holdError(v journal.View, s *said, say func(t *thing, kind, how string)) bool {
-	if v.Status != journal.RunFailed || v.Err == nil {
-		return false
-	}
-	left := h.allLeft(s)
-	if slices.Contains(strings.Split(v.Err.Code, "+"), "permanent") { // a list in it is that of a run below, which it quotes
-		for _, t := range left {
-			say(t, "the error of the run is permanent, and Standings says that something is left", v.Err.Msg)
-		}
-		return true
-	}
-	at := strings.LastIndex(v.Err.Msg, listMark)
-	if at < 0 {
-		return false
-	}
-	if strings.Contains(v.Err.Msg[at:], nothingLeft) {
-		for _, t := range left {
-			say(t, "the error of the run says that nothing is left, and Standings says otherwise", v.Err.Msg)
-		}
-		return true
-	}
-	list, _, _ := strings.Cut(v.Err.Msg[at+len(listMark):], whatHolds)
-	more := moreLeft.FindStringIndex(list)
-	if more != nil {
-		list = list[:more[0]]
-	}
-	isWhole := more == nil      // the list names all that is left
-	listed := map[string]bool{} // the paths of the calls that it names
-	bodies := map[string]bool{} // the paths of the jobs whose body it names
-	deleted := map[generation]bool{}
-	for bare := range strings.SplitSeq(deletedWords.ReplaceAllString(list, deletedMark+"$1"), ", ") {
-		if !s.hasLeft(v, bare) {
-			say(&thing{path: PathOf(bare), action: bare}, "the error of the run names an attempt of a call of which Standings says that nothing is left", v.Err.Msg[at:])
-		}
-		bare = ofAttempt.ReplaceAllString(bare, "")
-		if of, n, isDeleted := strings.Cut(bare, deletedMark); isDeleted {
-			number, _ := strconv.Atoi(n)
-			g := generation{PathOf(of), number}
-			words := s.deletedAt(g)
-			deleted[g], isWhole = true, isWhole && len(words) > 0 // else the words of a run below, of its own
-			if len(words) > 0 && !slices.ContainsFunc(words, isOpen) && !h.isCareful(g, words) && !isFrom(g.path, slices.Concat(h.late, h.gaveUp)...) {
-				say(deletedAt(g.path, g.n), "the error of the run names a deleted history that Standings says is given back", v.Err.Msg[at:])
-			}
-			continue
-		}
-		if of, isBody := strings.CutSuffix(bare, "the work of the body"); isBody {
-			if words := s.bodyAt(PathOf(of)); len(words) > 0 {
-				bodies[PathOf(of)] = true
-				if !slices.ContainsFunc(words, isOpen) && !isAround(PathOf(of), slices.Concat(h.late, h.gaveUp)...) {
-					say(bodyOf(PathOf(of)), "the error of the run names a body that Standings says is given back", v.Err.Msg[at:])
-				}
-				continue
-			}
-		}
-		path := PathOf(bare)
-		if strings.Contains(bare, " ") || !h.isPlace(path, s) || h.isPruned(bare) {
-			isWhole = false // of a generation that is gone, or the words of a run below, of its own calls
-			continue
-		}
-		listed[path] = true
-	}
-	for _, path := range slices.Sorted(maps.Keys(listed)) {
-		h.holdNamed(path, s, func(t *thing, kind string) {
-			say(t, kind, fmt.Sprintf("%s; all that Standings says: %q", v.Err.Msg[at:], s.words()))
-		})
-	}
-	for _, t := range left {
-		isNamed := slices.ContainsFunc(slices.Collect(maps.Keys(listed)), t.isIn)
-		if isWhole && !isNamed && !(t.isBody && bodies[t.path]) && !deleted[generation{t.path, t.deleted}] {
-			say(t, "the error of the run leaves out what Standings says is left", v.Err.Msg[at:])
-		}
-	}
-	return true
-}
-
-// hasLeft reports whether Standings says that something is left of what the name speaks of, or may
-// be, when that is a call or the body of the run v itself in an attempt that the name tells. Of any
-// other name it is true: holdNamed asks that, and what a child left is said of the child's calls.
-func (s *said) hasLeft(v journal.View, name string) bool {
-	name = strings.TrimPrefix(name, fmt.Sprintf("g%d/", v.Generation))
-	at := ofAttempt.FindStringSubmatchIndex(name)
-	if at == nil || at[1] != len(name) || strings.Contains(name, "/") {
-		return true
-	}
-	key, number := name[:at[0]], name[at[2]:at[3]]
-	isBody := key == "the work of the body"
-	isOwn := func(r journal.Record) bool {
-		return r.Key == key && (r.Kind == journal.KindDo || r.Kind == journal.KindRun)
-	}
-	isThere := slices.ContainsFunc(v.Past, func(x journal.Stretch) bool { // else the words of a run below
-		return x.Generation == v.Generation && strconv.Itoa(x.Attempt) == number &&
-			(isBody && x.Trace() != "" || slices.ContainsFunc(x.Records, isOwn))
-	})
-	return !isThere || slices.ContainsFunc(s.all, func(x journal.Standing) bool {
-		return x.Path == "" && x.Generation == v.Generation && strconv.Itoa(x.Attempt) == number && isOpen(x) &&
-			(isBody && x.Body() || x.Record.Key == key)
-	})
-}
-
-// listMark begins the list of what may still stand, at the end of an error, and whatHolds is behind
-// it. nothingLeft is there when a run below had such a list and the run itself has none.
-const (
-	listMark    = "; may still stand: "
-	whatHolds   = " (undo.Plan says what does)"
-	nothingLeft = "; nothing of that is left"
-)
-
-// isCareful reports whether a compensation of a call above gave the deleted generation back, and its
-// line does not say what the children that it had started told.
-func (h *history) isCareful(g generation, words []journal.Standing) bool {
-	hadChildren := slices.ContainsFunc(h.pruned, func(l prunedLine) bool { return l.generation == g && l.children > 0 })
-	return hadChildren && slices.ContainsFunc(words, func(x journal.Standing) bool { return x.By != "" })
-}
-
-// allLeft are the things, the bodies of plain jobs and the deleted generations of which Standings
-// says that they stand, or may, where the run can know it.
-func (h *history) allLeft(s *said) (left []*thing) {
-	for _, t := range h.things {
-		if word := s.standings[t]; word != nothing && word != givenBack && !isAround(t.path, h.late...) {
-			left = append(left, t)
-		}
-	}
-	for _, x := range s.all {
-		switch at := PathOf(x.Path); {
-		case x.Record.Key != "" || !isOpen(x):
-		case x.Pruned:
-			if !isFrom(at, h.late...) {
-				left = append(left, deletedAt(at, x.Generation))
-			}
-		case !isAround(at, h.late...):
-			left = append(left, bodyOf(at))
-		}
-	}
-	return left
-}
-
-// deletedAt is what Standings says of the generation whose history was deleted.
-func (s *said) deletedAt(g generation) (words []journal.Standing) {
-	for _, x := range s.all {
-		if x.Pruned && x.Generation == g.n && PathOf(x.Path) == g.path {
-			words = append(words, x)
-		}
-	}
-	return words
-}
-
 // deletedAt is all that a generation did whose history was deleted, for a report.
 func deletedAt(path string, n int) *thing {
 	return &thing{path: path, action: fmt.Sprintf("what generation %d did, whose history was deleted", n), deleted: n}
 }
 
-// bodyOf is the body of the plain job at the path, for a report.
-func bodyOf(path string) *thing {
-	return &thing{path: path, action: "the body of a plain job", isBody: true}
-}
-
 // isOpen reports whether Standings says that it stands, or may.
 func isOpen(x journal.Standing) bool { return x.Word != journal.UndoneDone && !x.Live && !x.Gone }
-
-// isPlace reports whether anything is known at the path or below it: a call, or the body of a job.
-func (h *history) isPlace(path string, s *said) bool {
-	isIn := func(at string) bool { return at == path || IsBelow(at, path) }
-	return slices.ContainsFunc(h.things, func(t *thing) bool { return t.isIn(path) }) ||
-		slices.ContainsFunc(s.all, func(x journal.Standing) bool { return x.Record.Key == "" && isIn(PathOf(x.Path)) })
-}
-
-// holdNamed holds one name of the list in the error to what Standings says of all at the path.
-func (h *history) holdNamed(path string, s *said, say func(t *thing, kind string)) {
-	var of []*thing
-	for _, t := range h.things {
-		if t.isIn(path) {
-			of = append(of, t)
-		}
-	}
-	is := func(states ...string) bool {
-		return !slices.ContainsFunc(of, func(t *thing) bool { return !slices.Contains(states, s.standings[t]) })
-	}
-	switch {
-	case isAround(path, h.late...) || isAround(path, h.gaveUp...):
-	case len(of) == 0 && !s.hasBody(path):
-		say(bodyOf(path), "the error of the run names a body that Standings says is given back")
-	case s.hasBody(path): // the body of a plain job below it did something by itself
-	case is(nothing, givenBack):
-		say(of[0], "the error of the run names what Standings says is given back or did nothing")
-	}
-}
 
 // Tries are the calls that undo gave the names, as the history has them now.
 func (q Readers) Tries(ctx context.Context, names []string) ([]TryID, error) {

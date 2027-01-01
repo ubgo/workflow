@@ -1,6 +1,7 @@
 package lives
 
 import (
+	"errors"
 	"regexp"
 	"slices"
 	"strconv"
@@ -49,8 +50,8 @@ func (m *wordLife) giveBackByHand(left *undo.NotCoveredError) (more []string) {
 		of, isDeleted := m.behindName(name)
 		var known []*charge
 		for _, call := range agree.KnownByName(why) {
-			if tries, err := m.readers().TriesFrom(bg, call); err != nil || len(tries) == 0 {
-				m.Fatalf("undo names the call %q, and the history has none: %v, %s\n%s", call, err, why, m.log)
+			if tries, err := m.readers().TriesFrom(bg, call); err != nil || len(tries) == 0 && !m.isKnownToUndo(call) {
+				m.Fatalf("undo names the call %q, and neither the history nor undo has one: %v, %s\n%s", call, err, why, m.log)
 			}
 			known = append(known, m.behindCall(call)...)
 		}
@@ -123,11 +124,31 @@ func (m *wordLife) behindName(name string) (of []*charge, isDeleted bool) {
 	return of, true
 }
 
-// behindCall are the charges that the call asked for, or the body, or what is below it.
+// isKnownToUndo reports whether undo itself has a name at the place of the call or below it. So it is
+// with a run that the store no longer keeps, of which the history has no call. Undo lists a run once,
+// by the newest attempt that called it, and may tell of each attempt.
+func (m *wordLife) isKnownToUndo(call string) bool {
+	names, err := m.names()
+	if err != nil {
+		m.Fatal(err, m.log)
+	}
+	at := pathOf(call)
+	return slices.ContainsFunc(names, func(name string) bool { return pathOf(name) == at || agree.IsBelow(pathOf(name), at) })
+}
+
+// behindCall are the charges that the call asked for, or the body, or what is below it. Of a run that
+// the store no longer keeps they are those that the bank has of its place.
 func (m *wordLife) behindCall(name string) (of []*charge) {
 	tries, err := m.readers().TriesFrom(bg, name)
 	if err != nil {
 		m.Fatal(err, m.log)
+	}
+	if at := pathOf(name); len(tries) == 0 {
+		for _, c := range m.charges {
+			if _, err := m.read(c.run); errors.Is(err, journal.ErrNotFound) && agree.IsBelow(c.path, at) {
+				of = append(of, c)
+			}
+		}
 	}
 	for _, id := range tries {
 		for _, c := range m.charges {

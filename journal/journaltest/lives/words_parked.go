@@ -139,7 +139,7 @@ func (m *wordLife) goOn(v journal.View) {
 		m.Fatal(err, m.log)
 	}
 	for {
-		_, err = workflow.RunInline(bg, m.waiting[v.Run], "", workflow.Store(m.coded(m.st)), workflow.Clock(m.host()), workflow.RunIDOf(v.Run))
+		_, err = workflow.RunInline(bg, m.waiting[v.Run], m.below.inputOfRun(v.Run), workflow.Store(m.coded(m.st)), workflow.Clock(m.host()), workflow.RunIDOf(v.Run))
 		if !m.codecs.comesBack(err) { // else the next host has all keys
 			break
 		}

@@ -65,6 +65,7 @@ type WordGroup struct {
 	reuses    bool // the order is undone and deleted, and another one begins under its id
 	mixed     bool // any order meets the events that other groups make orders for
 	plain     bool // half of the refunds have no key
+	dones     bool // the seed names what the runs below a child come to that ends done and is given back
 	moves     bool // the seed names a payment that the second attempt never sends, at another place than before
 }
 
@@ -134,6 +135,7 @@ var WordGroups = []WordGroup{
 		Stories: []string{byPerson, deletedByPerson, chargedAgain, leftToUndo, namedByPerson}},
 	{Name: "a detached child that is started again alone", kinds: []string{stepLoose, stepLoose, stepLooseBack, stepLooseBack, stepChild, stepKeyed}, alone: true,
 		Stories: aloneStories},
+	{Name: "a child that ended done is given back over what its runs left", kinds: []string{stepKeyed}, dones: true, Stories: belowStories},
 	{Name: "an id that another order had", kinds: []string{stepKeyed, stepUnkeyed, stepRun, stepChild}, reuses: true,
 		Stories: []string{idAgain, undoneIDAgain, oldChildAlone, oldParentGave}, OnSQL: []string{idAgain, oldChildAlone}},
 }
@@ -260,10 +262,12 @@ type wordLife struct {
 	tidies       *rand.Rand                                       // of who cancels undo runs; another one, so that the rest of a life stays as it was
 	reuses       bool                                             // the order ends for good, and is deleted alone
 	endedBy      time.Time                                        // with reuses: a time when the order had ended and its undo had not begun, or both had
+	onlyHeard    *rand.Rand                                       // which bodies tell only of what they heard
 	hosts        *rand.Rand                                       // the clock of each host
 	isAsked      map[journal.RunID]bool                           // the undo runs that somebody cancelled after their work, and that have not ended
 	lostNo       bool                                             // a worker without its lease may have heard a no of the bank to an undo
 	undone       map[agree.TryID]bool                             // the calls that an undo gave back
+	below        *runsBelow                                       // the runs of a child that ends done, nil in other groups
 	above        *backAbove                                       // the child that the order gives back later, nil in other groups
 	contradicts  map[string]string                                // where two readers contradict one another, by the kind
 	fault        string                                           // the first untrue word
@@ -310,6 +314,7 @@ func (g WordGroup) life(t testing.TB, st WordStore, run workflow.RunID, seed int
 		deaths:     rand.New(rand.NewSource(seed)),
 		tidies:     rand.New(rand.NewSource(seed + 1)),
 		hosts:      rand.New(rand.NewSource(seed + 2)),
+		onlyHeard:  rand.New(rand.NewSource(seed + 6)),
 		top:        w.body(0, 1+r.Intn(2)),
 		saidNo:     map[string]bool{},
 		noOf:       map[string]bool{},
@@ -375,6 +380,8 @@ func (g WordGroup) life(t testing.TB, st WordStore, run workflow.RunID, seed int
 		m.linkRefundLater(seed, g.kidLinks)
 	case g.above:
 		m.giveBackAbove(seed)
+	case g.dones:
+		m.giveDoneBack(seed)
 	case g.undone:
 		m.undoAndAsk(seed)
 	case g.joins:
@@ -431,7 +438,7 @@ func (m *wordLife) play(more ...workflow.InlineOption) error {
 		over := m.codecs.playing()
 		_, err = workflow.RunInline(bg, m.flow(m.top, ""), "", append(more, opts...)...)
 		over()
-		if errors.Is(err, workflow.ErrWaiting) && (m.goesOnAlone() || m.passTime()) {
+		if errors.Is(err, workflow.ErrWaiting) && (m.goesOnAlone() || m.below.passes(m) || m.passTime()) {
 			more = nil
 			continue
 		}
@@ -501,6 +508,9 @@ func (m *wordLife) ready(_ context.Context, w workflow.Waiting) ([]byte, error) 
 	if w.Signal == isPrice.Name() {
 		return m.options.says(), nil
 	}
+	if m.below.pauses(w) {
+		return nil, workflow.ErrWaiting
+	}
 	if m.alone && !m.hasWaited { // the order stops as one that waits
 		m.hasWaited, m.isLeftToWait = true, true
 		return nil, workflow.ErrWaiting
@@ -508,7 +518,7 @@ func (m *wordLife) ready(_ context.Context, w workflow.Waiting) ([]byte, error) 
 	m.hasWaited = false
 	if m.r.Intn(2) == 0 {
 		m.prune()
-		if m.prunes { // a pruned generation may be spoken of with more care than its history would need
+		if m.prunes || m.below != nil { // a pruned generation may be spoken of with more care than its history would need
 			m.doubt("", "a pruned generation")
 		}
 	}
@@ -617,10 +627,8 @@ func (m *wordLife) holdError(err error) {
 	case m.noOf[""] && !workflow.IsPermanent(err) && m.isAllClear(""):
 		m.lie("the order fails for good where all is clear, and its error is not permanent", "%v", err)
 	case m.unclear || len(stand) > 0 || !m.saidNo[""]: // the error may be that of a child, whose words are of the child
-	case left && strings.Contains(own, "history was deleted"):
-		m.lie("the order says that a pruned generation left something, and it gave all back", "%v", err)
-	case left:
-		m.lie("the order says that something may still stand, and all is back", "%v", err)
+	case left: // a name too many costs a look: agree holds which ones the order has to know better
+		m.count["the order lists what may still stand, and nothing does"]++
 	case !workflow.IsPermanent(err):
 		m.lie("the order says no with nothing left, and its error is not permanent", "%v", err)
 	}
@@ -631,7 +639,7 @@ func (m *wordLife) actions() (out []undo.Action) {
 	names := []string{
 		stepKeyed, stepUnkeyed, stepLate, stepChanged, stepReleased, stepParked, stepSpawn, stepKeyUse, stepTries, stepCancelled,
 		stepReplaced, stepReplaced + newAction, stepRenamed, stepRenamed + newAction, stepDrawn, stepDrawn + newAction, stepDrawn + movedAction,
-		stepPriced, stepScripted, stepLaid, stepInFlight, stepOption, stepJoined, stepMoved, stepLoose, stepLooseBack,
+		stepPriced, stepScripted, stepLaid, stepInFlight, stepOption, stepJoined, stepMoved, stepLoose, stepLooseBack, stepBelow,
 	}
 	for _, name := range names {
 		a, ok := undo.Undoable[string, string](bankUndo{name, m.wordBank})
@@ -773,6 +781,10 @@ func (m *wordLife) holdMaybes(all []journal.Standing) {
 		why := m.whyMaybe
 		if s.Attempt < last[s.Path+"/"+s.Record.Key] {
 			why = m.whyEver
+		}
+		if s.Word == journal.UndoneUnknown && m.isBackUnheard(pathOf(s.Path+"/"+s.Record.Key)) {
+			m.count["Standings says maybe, after "+backOverSpawn]++
+			continue
 		}
 		if s.Word == journal.UndoneUnknown || !s.Done && s.Word == "" {
 			m.holdMaybe("Standings says maybe", pathOf(s.Path+"/"+s.Record.Key), wordsOn(all), why)

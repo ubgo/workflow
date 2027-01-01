@@ -93,13 +93,37 @@ func (m *wordLife) spawnItems(ctx workflow.Ctx, path string, s wordStep) (string
 	}
 	if res.Failed+res.Cancelled > 0 {
 		m.count["a Spawn of which an item failed"]++
-		return m.paidByItems(ctx, s), fmt.Errorf("%d of %d items failed", res.Failed+res.Cancelled, group.Size())
+		return m.toldOfItems(ctx, path, s, res), fmt.Errorf("%d of %d items failed", res.Failed+res.Cancelled, group.Size())
 	}
 	var ids []string
 	for _, c := range res.Children {
 		ids = append(ids, c.Out)
 	}
 	return strings.Join(ids, " "), nil
+}
+
+// toldOfItems is what the body tells its caller of a Spawn of which an item failed. Half of the time
+// it asks the bank. Else it tells of the items alone that ended done, as most flows do, and nobody
+// above it knows of the rest.
+func (m *wordLife) toldOfItems(ctx workflow.Ctx, path string, s wordStep, res workflow.GroupResult[string]) string {
+	at := m.whereIsChild(ctx, path)
+	if m.onlyHeard.Intn(2) == 0 || at.attempt > 1 {
+		return m.paidByItems(ctx, s)
+	}
+	var heard []string
+	for _, c := range res.Children {
+		if c.Out != "" {
+			heard = append(heard, c.Out)
+		}
+	}
+	told := m.told(strings.Join(heard, " "))
+	for _, c := range m.current(path) {
+		if !slices.Contains(told, c) {
+			m.doubt(c.path, unheardBelow)
+			m.count[unheardBelow]++
+		}
+	}
+	return strings.Join(heard, " ")
 }
 
 // paidByItems names what the items of the Spawn just made did in their last attempt, one that failed

@@ -238,7 +238,7 @@ func (m *wordLife) flow(first *wordBody, path string) workflow.Flow[string, stri
 		if b.sold && at.attempt > 1 {
 			return "", m.saysNo(path, workflow.Permanent(errors.New("sold out")))
 		}
-		if (path == "" || m.prunes) && at.gen > 1 { // the history of a run that waits may be pruned
+		if (path == "" || m.prunes || m.below != nil) && at.gen > 1 { // the history of a run that waits may be pruned
 			if _, err := workflow.Wait(ctx, "ready", isReady); err != nil {
 				return "", err
 			}
@@ -403,6 +403,8 @@ func (m *wordLife) step(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 		return "", m.leaveStraggler(ctx, path, s)
 	case stepSpawn:
 		return m.spawnItems(ctx, path, s)
+	case stepBelow:
+		return m.below.start(ctx, m, at, s)
 	case stepLaid:
 		return m.laidCalls(ctx, at, s)
 	case stepLoose:
@@ -429,6 +431,9 @@ func (m *wordLife) step(ctx workflow.Ctx, at place, s wordStep) (string, error) 
 		ids, err = m.scriptedCall(ctx, at, s)
 	case stepChild, stepOvertime:
 		ids, err = workflow.Call(ctx, s.id, m.flow(s.kid, path), "", m.callOvertime(at, s)...)
+		if werr := m.below.pause(ctx, at); werr != nil {
+			return "", werr
+		}
 	case stepChildPriced:
 		price, kid := m.childPrice.call(m, at, s)
 		ids, err = workflow.Call(ctx, s.id, m.flow(kid, path), price)

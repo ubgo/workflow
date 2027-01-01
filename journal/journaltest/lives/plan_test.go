@@ -840,6 +840,9 @@ func TestAPlanNamesEachChargeThatIsMadeAgain(t *testing.T) {
 						want = []int{}
 					}
 				}
+				if some != nil {
+					t.Log("the stories are a random share, not the whole table")
+				}
 				t.Logf("share %d of %d looked at %d of %d stories: %v", share.First+1, share.Of, looked, played, count)
 				if all && count["child reset alone"] == 0 && deep && place != inItemsKid {
 					t.Error("no child was reset by itself: the table has no replaced call inside a child")

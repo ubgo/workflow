@@ -19,6 +19,7 @@ func liveMany(t *testing.T, n, enough int64, stories []string, live func(testing
 	}
 	if n < enough {
 		stories = nil
+		t.Logf("%d lives, a short form: %d or more have to come to each story", n, enough)
 	}
 	from, _ := strconv.ParseInt(os.Getenv("WF_LIVES_FROM"), 10, 64)
 	var all lives.Tally

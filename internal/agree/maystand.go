@@ -1,0 +1,409 @@
+package agree
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/undo"
+)
+
+// The list at the end of the error of a run: "; may still stand: NAME, NAME and 2 more (undo.Plan says what does)".
+const (
+	listMark    = "; may still stand: "
+	listEnd     = " (undo.Plan says what does)"
+	nothingLeft = "; nothing of that is left" // behind such a list of a run below, by any run above it
+	wentOnSince = "; a run below it was started again alone since: ask undo.Plan what stands before you pay or give back by hand"
+	bodyName    = "the work of the body"
+	deletedMark = "deleted:" // stands for the words of a deleted history while the list is cut at its commas
+)
+
+// The kinds of an error that hides something, or sends a person to the wrong thing.
+const (
+	errorMisses     = "the error of the run leaves out what stands or may"
+	errorForGood    = "the error of the run is permanent, and something stands or may"
+	errorListsGood  = "the error of the run is permanent, and lists what may still stand"
+	errorQuotes     = "the error of the run quotes the list of a run below, and says nothing of its own"
+	errorNamesBack  = "the error of the run names a call of its own of which nothing is left"
+	errorNamesNone  = "the error of the run names what no history has"
+	skipTakesOther  = "undo.Skip of a name in the error of the run settles something else too"
+	skipLeavesThing = "undo.Skip takes a name in the error of the run, and leaves something of it"
+	skipHidesName   = "undo.Skip refuses a name in the error of the run, and does not offer the one that settles it"
+)
+
+var (
+	moreLeft     = regexp.MustCompile(` and (\d+) more$`)
+	deletedWords = regexp.MustCompile(`what generation (\d+) did, whose history was deleted`)
+	ofAttempt    = regexp.MustCompile(` of attempt (\d+)$`)
+	inGeneration = regexp.MustCompile(`^g(\d+)$`)
+	itemPart     = regexp.MustCompile(`^[0-9a-f]{5,}#\d+$`)
+)
+
+// ownWord is what the error of a run says itself of what may still stand.
+type ownWord struct {
+	names []string
+	more  int // how many it only counts
+	said  bool
+}
+
+// ownWordOf reads the end of the error. One that ends with the list of a run below only quotes that. That
+// nothing is left may be the word of the run below: then it is true of this one too, or it says more.
+func (h *history) ownWordOf(v journal.View) (w ownWord, quotes bool) {
+	msg := strings.TrimSuffix(v.Err.Msg, wentOnSince)
+	if strings.HasSuffix(msg, nothingLeft) {
+		return ownWord{said: true}, false
+	}
+	for run, below := range h.views {
+		if run != v.Run && below.Err != nil && strings.Contains(below.Err.Msg, listMark) &&
+			strings.HasSuffix(msg, strings.TrimSuffix(below.Err.Msg, wentOnSince)) {
+			return w, true
+		}
+	}
+	at := strings.LastIndex(msg, listMark)
+	switch {
+	case at < 0:
+		return w, false
+	case !strings.HasSuffix(msg, listEnd):
+		return w, true
+	}
+	list := strings.TrimSuffix(msg[at+len(listMark):], listEnd)
+	if m := moreLeft.FindStringSubmatch(list); m != nil {
+		w.more, _ = strconv.Atoi(m[1])
+		list = strings.TrimSuffix(list, m[0])
+	}
+	w.said, w.names = true, strings.Split(deletedWords.ReplaceAllString(list, deletedMark+"$1"), ", ")
+	return w, false
+}
+
+// at is where a run did something: a call, the body with the key "", or a whole deleted generation.
+type at struct {
+	run                 journal.RunID
+	generation, attempt int
+	key                 string
+	isDeleted           bool
+}
+
+func atOf(x journal.Standing) at {
+	if x.Pruned {
+		return at{run: x.Run, generation: x.Generation, isDeleted: true}
+	}
+	return at{x.Run, x.Generation, x.Attempt, x.Record.Key, false}
+}
+
+// led is what a name of the list leads to: things that runs did, and runs with all below them.
+type led struct {
+	things  map[at]bool
+	runs    map[journal.RunID]bool
+	isThere bool // the history has what it names, or had it until that was deleted
+}
+
+// stretchesOf are the parts of the history of the run, the newest last.
+func stretchesOf(v journal.View) []journal.Stretch {
+	return append(slices.Clone(v.Past), journal.Stretch{Generation: v.Generation, Attempt: v.Attempt, Records: v.Records, Children: v.Children})
+}
+
+// lead follows the name from the run, as a person who reads it does: a generation or the newest one, an
+// attempt or the newest one of that, a call, and from there the runs that it started.
+func (h *history) lead(run journal.RunID, name string, to *led) {
+	v, isThere := h.views[run]
+	if !isThere { // it was deleted since
+		to.isThere, to.runs[run] = true, true
+		return
+	}
+	first, rest, _ := strings.Cut(name, "/")
+	generation, attempt := v.Generation, 0
+	if m := inGeneration.FindStringSubmatch(first); m != nil {
+		generation, _ = strconv.Atoi(m[1])
+		first, rest, _ = strings.Cut(rest, "/")
+	}
+	if m := ofAttempt.FindStringSubmatch(first); m != nil {
+		attempt, _ = strconv.Atoi(m[1])
+		first = strings.TrimSuffix(first, m[0])
+	}
+	if number, isDeleted := strings.CutPrefix(first, deletedMark); isDeleted {
+		generation, _ = strconv.Atoi(number)
+	}
+	parts := slices.DeleteFunc(stretchesOf(v), func(s journal.Stretch) bool { return s.Generation != generation })
+	newest := 0
+	for _, s := range parts {
+		newest = max(newest, s.Attempt)
+	}
+	for _, s := range parts {
+		switch {
+		case s.Pruned != nil:
+			to.isThere, to.things[at{run: run, generation: generation, isDeleted: true}] = true, true
+		case s.Attempt != cmp.Or(attempt, newest):
+		case first == bodyName:
+			to.isThere, to.things[at{run, generation, s.Attempt, "", false}] = true, true
+		default:
+			h.leadOn(run, s, first, rest, to)
+		}
+	}
+}
+
+// leadOn follows the name through the call with the key.
+func (h *history) leadOn(run journal.RunID, s journal.Stretch, key, rest string, to *led) {
+	if !slices.ContainsFunc(s.Records, func(r journal.Record) bool { return r.Key == key }) {
+		return
+	}
+	if rest == "" {
+		to.isThere, to.things[at{run, s.Generation, s.Attempt, key, false}] = true, true
+	}
+	item, below, _ := strings.Cut(rest, "/")
+	isItem := itemPart.MatchString(item)
+	if isItem {
+		rest = below
+	}
+	for _, l := range s.Children {
+		switch {
+		case l.Record != key, isItem && !strings.HasPrefix(l.Identity[strings.LastIndex(l.Identity, "/")+1:], strings.TrimSuffix(item, "#0")):
+		case rest == "":
+			to.isThere, to.runs[l.Run] = true, true
+		default:
+			h.lead(l.Run, rest, to)
+		}
+	}
+}
+
+// covers reports whether what Standings speaks of is something that the name leads to, or below it.
+func (h *history) covers(to *led, x journal.Standing) bool {
+	if to.things[atOf(x)] {
+		return true
+	}
+	for run, isCalled := x.Run, true; isCalled; run, isCalled = h.up[run] {
+		if to.runs[run] {
+			return true
+		}
+	}
+	return false
+}
+
+// standingOf is the line that Standings would have for the call.
+func standingOf(x TryID) journal.Standing {
+	return journal.Standing{Run: x.Run, Stand: journal.Stand{Generation: x.Generation, Attempt: x.Attempt, Record: journal.Record{Key: x.Key}}}
+}
+
+// isOwnCall reports whether the name leads to a call of the run itself that is no child: what became of it
+// the run reads in its own history.
+func (h *history) isOwnCall(run journal.RunID, to *led) bool {
+	for _, t := range h.things {
+		if t.has(func(x try) bool { return x.id.Run == run && to.things[atOf(standingOf(x.id))] }) {
+			return true
+		}
+	}
+	return false
+}
+
+// isLater reports whether the thing belongs to a run that an operator started again alone after the error
+// was written, when the run with the error had heard how it ended: no error can know that.
+func (h *history) isLater(x journal.Standing) bool {
+	for run, isCalled := x.Run, true; isCalled; run, isCalled = h.up[run] {
+		if h.unheard[run] && !h.untold[run] {
+			return true
+		}
+	}
+	return false
+}
+
+// thingsAt are the things whose tries Standings speaks of one by one: several tries under one key are one.
+func (h *history) thingsAt() map[at]*thing {
+	out := map[at]*thing{}
+	for _, t := range h.things {
+		for _, x := range t.tries {
+			out[at{x.id.Run, x.id.Generation, x.id.Attempt, x.id.Key, false}] = t
+		}
+	}
+	return out
+}
+
+// mayStand are the lines of Standings that the error of the run must not hide: what stands or may, and a
+// run that still works, for it may pay in a minute. A run that gives something back is not one: what it
+// gives back is in doubt itself.
+func (h *history) mayStand(s *said) (out []journal.Standing) {
+	for _, x := range s.all {
+		if isOpen(x) || x.Live && !h.isBack[x.Run] {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+// knewAtEnd is what Standings says to the failed run as it knew itself when it failed: an undo of its last
+// attempt began later.
+func knewAtEnd(v journal.View, read journal.ReadRun) (*said, error) {
+	before, knew := v, &said{}
+	before.Undone = nil
+	return knew, journal.Standings(func(id journal.RunID) (journal.View, error) {
+		if id == v.Run {
+			return before, nil
+		}
+		return read(id)
+	}, v.Run, func(x journal.Standing) error {
+		knew.all = append(knew.all, x)
+		return nil
+	})
+}
+
+// heldError is what the check of an error came to.
+type heldError struct {
+	isHeld bool
+	spare  bool // it names something of which nothing is left: too much, which costs a look
+	later  bool // it cannot know of something that came after it
+	leads  map[string]*led
+}
+
+// holdError holds the error of the failed run to Standings:
+//   - what stands or may, and a run that still works, is below a name of its list, or is one of those that
+//     it only counts;
+//   - a permanent one has no list, and then nothing of that is there;
+//   - one that quotes the list of a run below ends with a word of its own;
+//   - each name leads to something, and not to a call of the run itself that left nothing.
+//
+// An error that is not permanent and has no list says nothing of what is left.
+func (h *history) holdError(v journal.View, s *said, say func(kind, name string)) (out heldError) {
+	if v.Status != journal.RunFailed || v.Err == nil {
+		return out
+	}
+	word, quotes := h.ownWordOf(v)
+	isForGood := slices.Contains(strings.Split(v.Err.Code, "+"), "permanent")
+	if quotes {
+		say(errorQuotes, "the run")
+	}
+	if isForGood && len(word.names) > 0 {
+		say(errorListsGood, strings.Join(word.names, ", "))
+	}
+	if quotes || !word.said && !isForGood {
+		return out
+	}
+	out.isHeld, out.leads = true, map[string]*led{}
+	open, thingAt := h.mayStand(s), h.thingsAt()
+	isCovered := map[*thing]bool{}
+	hidden := slices.Clone(open)
+	for _, name := range word.names {
+		to := &led{things: map[at]bool{}, runs: map[journal.RunID]bool{}}
+		h.lead(v.Run, name, to)
+		out.leads[name] = to
+		isOf, leaves := func(x journal.Standing) bool { return h.covers(to, x) }, false
+		for _, x := range open {
+			if t := thingAt[atOf(x)]; t != nil && t.has(func(y try) bool { return h.covers(to, standingOf(y.id)) }) {
+				isCovered[t], leaves = true, true
+			}
+			leaves = leaves || isOf(x)
+		}
+		switch {
+		case !to.isThere:
+			say(errorNamesNone, name)
+		case !leaves && h.isOwnCall(v.Run, to):
+			say(errorNamesBack, name)
+		case !leaves:
+			out.spare = true
+		}
+		hidden = slices.DeleteFunc(hidden, isOf)
+	}
+	missing := map[string]bool{}
+	for _, x := range hidden {
+		switch t := thingAt[atOf(x)]; {
+		case t != nil && isCovered[t]:
+		case h.isLater(x):
+			out.later = true
+		default:
+			missing[cmp.Or(PathOf(x.Path+"/"+x.Record.Key), "the run itself")] = true
+		}
+	}
+	if len(missing) > word.more {
+		kind := errorMisses
+		if isForGood {
+			kind = errorForGood
+		}
+		say(kind, strings.Join(sortedKeys(missing), ", "))
+	}
+	return out
+}
+
+func sortedKeys(of map[string]bool) (out []string) {
+	for k := range of {
+		out = append(out, k)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// holdSkips gives each name of the list to undo.Skip, as a person does who gave that back by hand. Undo takes
+// it for just what the name leads to, or refuses it and offers the names that settle that.
+func (q Readers) holdSkips(ctx context.Context, h *history, leads map[string]*led, say func(kind, name string)) {
+	all, err := q.asksFor(ctx)
+	if err != nil {
+		return // another check holds that undo can plan
+	}
+	isOpenIn := map[string]bool{} // what undo asks about or would give back, by its name
+	for _, name := range all {
+		isOpenIn[name] = true
+	}
+	for name, to := range leads {
+		if strings.Contains(name, deletedMark) {
+			continue // undo has a name of its own for a deleted history
+		}
+		of := map[string]bool{}
+		for _, t := range h.things { // undo settles a thing by the name of any of its tries
+			if !t.has(func(x try) bool { return h.covers(to, standingOf(x.id)) }) {
+				continue
+			}
+			for _, x := range t.tries {
+				if isOpenIn[x.name] {
+					of[x.name] = true
+				}
+			}
+		}
+		if len(of) == 0 {
+			continue
+		}
+		left, err := q.asksFor(ctx, name)
+		if err != nil {
+			if offers, isSaid := offeredBy(err); isSaid && slices.ContainsFunc(sortedKeys(of), func(x string) bool { return !slices.Contains(offers, x) }) {
+				say(skipHidesName, name)
+			}
+			continue
+		}
+		for _, x := range all {
+			switch isLeft := slices.Contains(left, x); {
+			case of[x] && isLeft:
+				say(skipLeavesThing, name+" leaves "+x)
+			case !of[x] && !isLeft:
+				say(skipTakesOther, name+" takes "+x)
+			}
+		}
+	}
+}
+
+// offeredBy are the names that the refusal of undo.Skip offers, when it names them all.
+func offeredBy(err error) ([]string, bool) {
+	_, list, isSaid := strings.Cut(err.Error(), "The names that settle something: ")
+	return strings.Split(list, ", "), isSaid && !moreLeft.MatchString(" "+list) && !strings.Contains(list, ", and ")
+}
+
+// asksFor are the names of all that undo would give back or asks a person about, when that person skips these.
+func (q Readers) asksFor(ctx context.Context, skip ...string) (out []string, err error) {
+	plan, err := undo.Plan(ctx, q.Store, q.Run, q.Actions, undo.Skip(skip...))
+	var left *undo.NotCoveredError
+	switch {
+	case errors.As(err, &left):
+		out = slices.Clone(left.Keys)
+		plan, err = undo.Plan(ctx, q.Store, q.Run, q.Actions, undo.Skip(append(slices.Clone(left.Keys), skip...)...))
+		if err != nil {
+			return nil, err
+		}
+	case err != nil:
+		return nil, err
+	}
+	for _, e := range plan.Effects {
+		if !e.Undone {
+			out = append(out, e.Key)
+		}
+	}
+	return out, nil
+}
