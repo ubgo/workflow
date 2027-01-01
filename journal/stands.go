@@ -3,6 +3,7 @@ package journal
 import (
 	"cmp"
 	"errors"
+	"fmt"
 	"iter"
 	"slices"
 	"time"
@@ -312,7 +313,12 @@ type Standing struct {
 //
 // A compensating call, and what is below it, is judged with the effect it undid:
 // it is never yielded.
+//
+// An empty run id is refused with ErrMisuse: it is no run that is gone.
 func Standings(read ReadRun, run RunID, yield func(Standing) error) error {
+	if run == "" {
+		return fmt.Errorf("%w: the standings of a run with an empty id: a ref by flow and key has none, and Engine.Info gives it", ErrMisuse)
+	}
 	return standingWalk{read, yield}.run(run, "", compensationClaim{}, false)
 }
 

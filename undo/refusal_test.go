@@ -131,3 +131,18 @@ func TestUndoPassesOverANoEffectCallThatNobodyKnowsTheEndOf(t *testing.T) {
 		}
 	}
 }
+
+// A ref by flow and key has no id. Whoever passes that empty id on hears it, and is not told
+// that the run is gone.
+func TestAnEmptyRunIDIsRefused(t *testing.T) {
+	ctx, store := context.Background(), newStore()
+	read := func(id journal.RunID) (journal.View, error) { return store.View(ctx, id) }
+	_, planned := undo.Plan(ctx, store, "", nil)
+	_, ran := undo.Run(ctx, store, "", nil)
+	stands := journal.Standings(read, "", func(journal.Standing) error { return nil })
+	for who, err := range map[string]error{"undo.Plan": planned, "undo.Run": ran, "journal.Standings": stands} {
+		if !errors.Is(err, workflow.ErrMisuse) || errors.Is(err, journal.ErrNotFound) || !strings.Contains(err.Error(), "empty id") {
+			t.Errorf("%s: %v; want a refusal that names the empty id", who, err)
+		}
+	}
+}

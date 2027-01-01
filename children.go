@@ -392,7 +392,7 @@ type GroupResult[Out any] struct {
 // what becomes of a child that failed.
 type ChildResult[Out any] struct {
 	Index  int       // of its input in the Spawn's list
-	Ref    RunRef    // the child's run
+	Ref    RunRef    // the child's run, with its ID; that is empty when no run was made
 	Status RunStatus // done, failed or cancelled
 	Out    Out       // when done
 	// Err is the text of the child's failure, when failed. It is no error value, so a
@@ -406,7 +406,10 @@ type ChildResult[Out any] struct {
 func (g Group[Out]) Size() int { return len(g.refs) }
 
 // Child is the ref of the i-th child, to send it a signal or hand it on
-// through a saved call. Never rebuild it from the key format.
+// through a saved call. It names the child by Flow and Key, and its ID is empty: keep
+// the whole ref, which is JSON, and not its ID. Send, update.Ask and the methods of an
+// engine take it as it is. What takes a run id alone, such as undo.Plan, gets it from
+// the Ref of Engine.Info. Never rebuild the key from its format.
 func (g Group[Out]) Child(i int) RunRef { return g.refs[i] }
 
 // Done is the signal sent once, when every child is done, failed or cancelled. A

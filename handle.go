@@ -508,7 +508,9 @@ const (
 	StatusCancelled = journal.RunCancelled
 )
 
-// RunRef addresses a run by id, or by flow name and key.
+// RunRef addresses a run by id, or by flow name and key. Those of [Flow.Key] and
+// [Group.Child] have a Flow and a Key and no ID, so an empty ID does not say that there is
+// no run. A ref with neither is refused with ErrMisuse.
 type RunRef struct {
 	Flow string `json:"flow,omitempty"` // needed with a Key
 	ID   RunID  `json:"id,omitempty"`   // names the run whatever Flow and Key say

@@ -207,6 +207,9 @@ func Run(ctx context.Context, store journal.InlineStore, target workflow.RunID, 
 
 // prepare plans target's undo for Run and Plan, with the actions by name.
 func prepare(ctx context.Context, store journal.InlineStore, target workflow.RunID, actions []Action, opts []Option) (plan, map[string]Action, error) {
+	if target == "" {
+		return plan{}, nil, fmt.Errorf("%w: an undo of a run with an empty id: a ref by flow and key has none, and Engine.Info gives it", workflow.ErrMisuse)
+	}
 	set := settings{skip: map[string]bool{}}
 	for _, o := range opts {
 		if o != nil {
