@@ -63,6 +63,29 @@ func holdWords(t *testing.T, n int64, deaths bool) {
 	t.Logf("%d of the %d groups are of this share", mine, len(lives.WordGroups))
 }
 
+// A chain of runs that stands as changed meets whatever an operator may do to any of its runs: what
+// undo gave back is built on by nobody, and given back by nobody again (lives.Changed).
+func TestEveryWordOfAChangedRunIsTrue(t *testing.T) {
+	t.Parallel()
+	if share := shareOf(t); !share.Has(0) {
+		t.Skip("another share plays them")
+	}
+	liveMany(t, 6000, 1000, lives.ChangedStories(), func(t testing.TB, _ journal.InlineStore, run workflow.RunID, seed int64) lives.Life {
+		clk := &lives.Clock{}
+		db := memory.New(memory.WithClock(clk))
+		st := lives.WordStore{InlineStore: db.Inline(), Clock: clk, Prune: func(before time.Time, n int) error {
+			_, err := db.Prune(bg, backend.PruneRequest{Before: before, N: n})
+			return err
+		}}
+		st.Cancel = func(run workflow.RunID) error {
+			_, err := db.Cancel(bg, run)
+			return err
+		}
+		st.Move = func(run workflow.RunID, version int) error { return db.Move(bg, run, version) }
+		return lives.Changed(t, st, run, seed)
+	})
+}
+
 // wordsWithRace is how many lives of a group the run with the race detector plays. They are not
 // all: the full run plays the full number in the jobs of task test:words.
 const wordsWithRace = 200

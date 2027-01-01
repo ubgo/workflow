@@ -27,22 +27,7 @@ func TestEveryWordOfRandomOrdersIsTrue(t *testing.T) {
 				t.Parallel()
 				clk := &lives.Clock{}
 				s := e.Open(t, e.Loc(t), sqlstore.WithClock(clk)) // of its own: a prune is of the whole store
-				st := lives.WordStore{
-					InlineStore: throughBackend{s, s.Backend(), &sync.Map{}},
-					Forget:      s.Forget,
-					Clock:       clk,
-					Cancel: func(run workflow.RunID) error {
-						_, err := s.Backend().Cancel(context.Background(), run)
-						return err
-					},
-					Move: func(run workflow.RunID, version int) error {
-						return s.Backend().Move(context.Background(), run, version)
-					},
-					Prune: func(before time.Time, n int) error {
-						_, err := s.Backend().Prune(context.Background(), backend.PruneRequest{Before: before, N: n})
-						return err
-					},
-				}
+				st := wordStore(s, clk)
 				var all lives.Tally
 				for seed := range int64(each) {
 					if seed >= first {
@@ -53,6 +38,42 @@ func TestEveryWordOfRandomOrdersIsTrue(t *testing.T) {
 				all.Report(t, append([]string{"reset", "a process died", "a new generation"}, g.OnSQL...))
 			})
 		}
+	})
+}
+
+// wordStore is the SQL store as the lives need it.
+func wordStore(s *sqlstore.Store, clk *lives.Clock) lives.WordStore {
+	return lives.WordStore{
+		InlineStore: throughBackend{s, s.Backend(), &sync.Map{}},
+		Forget:      s.Forget,
+		Clock:       clk,
+		Cancel: func(run workflow.RunID) error {
+			_, err := s.Backend().Cancel(context.Background(), run)
+			return err
+		},
+		Move: func(run workflow.RunID, version int) error {
+			return s.Backend().Move(context.Background(), run, version)
+		},
+		Prune: func(before time.Time, n int) error {
+			_, err := s.Backend().Prune(context.Background(), backend.PruneRequest{Before: before, N: n})
+			return err
+		},
+	}
+}
+
+// Whatever an operator does to a chain of runs that stands as changed, what undo gave back is built
+// on by nobody, and given back by nobody again (lives.Changed).
+func TestEveryWordOfAChangedRunIsTrue(t *testing.T) {
+	const each = 1000
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
+		t.Parallel()
+		clk := &lives.Clock{}
+		st := wordStore(e.Open(t, e.Loc(t), sqlstore.WithClock(clk)), clk)
+		var all lives.Tally
+		for seed := range int64(each) {
+			all.Add(lives.Changed(t, st, workflow.RunID("c"+strconv.FormatInt(seed, 10)), seed))
+		}
+		all.Report(t, lives.ChangedStories())
 	})
 }
 
