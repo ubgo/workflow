@@ -89,3 +89,35 @@ func TestAPruneAsksTheChildrenAndNotTheirWord(t *testing.T) {
 		})
 	}
 }
+
+// A child may hang on two calls, one of each kind, when the code changed between two attempts.
+func TestAChildThatIsARefundForOneCallKeepsItsMark(t *testing.T) {
+	plain, back := does("pay#0", "kid", kind(KindCall)), does("pay#0", "kid", kind(KindCall), undoes("sold#0"))
+	for name, c := range map[string]struct {
+		older, newest Record
+		identity      string // under which the older call asked for the child
+		isKept        bool
+	}{
+		"neither is a refund":               {plain, plain, "kid", false},
+		"the older one is":                  {back, plain, "kid", true},
+		"the older one is, by another name": {back, plain, "other", true},
+		"the newest one is":                 {plain, back, "kid", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			v := view(c.newest)
+			v.Attempt = 2
+			v.Children = []ChildLink{{Run: "k", Record: "pay#0", Identity: "kid", WentOn: true}}
+			v.Past = []Stretch{{Instance: v.Instance, Generation: v.Generation, Attempt: 1, Records: []Record{c.older},
+				Children: []ChildLink{{Run: "k", Record: "pay#0", Identity: c.identity, WentOn: true}}}}
+			told := v.asTold(func(Stretch) {})
+			for _, l := range []ChildLink{told.Children[0], told.Past[0].Children[0]} {
+				if l.WentOn != c.isKept {
+					t.Errorf("the mark is kept: %v, want %v", l.WentOn, c.isKept)
+				}
+			}
+			if !v.Children[0].WentOn || !v.Past[0].Children[0].WentOn {
+				t.Error("the view that was read has lost its mark")
+			}
+		})
+	}
+}

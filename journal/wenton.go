@@ -102,13 +102,21 @@ func (r Record) sinceWentOn() Record {
 
 // asTold is the run with the words of its children as they told them, whether or not one went
 // on since: for who asks the children too. hasMarked is called for each stretch with a child
-// that did. The mark of a child that is a compensation stays: it may have taken its refund back,
-// and who asks the children does not ask that.
+// that did. The mark of a child that is a compensation stays, also when only one of the calls it
+// hangs on gives something back: it may have taken its refund back, and who asks the children
+// does not ask that.
 func (v View) asTold(hasMarked func(Stretch)) View {
 	marked := map[RunID]bool{}
 	for c := range v.startedRuns() {
 		if c.WentOn && !c.compensates {
 			marked[c.Run] = true
+		}
+	}
+	for _, s := range v.stretches() {
+		for _, l := range s.Children {
+			if marked[l.Run] && s.record(l.Record).Compensates != "" {
+				delete(marked, l.Run)
+			}
 		}
 	}
 	if len(marked) == 0 {
