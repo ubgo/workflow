@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math/rand"
 	"slices"
 	"strconv"
@@ -448,6 +449,7 @@ func (m *changedLife) noteGone() {
 	if m.view(m.id).Run != "" {
 		return
 	}
+	maps.DeleteFunc(m.undone, func(id agree.TryID, _ bool) bool { return id.Run == m.id }) // the calls of the new run have the same names
 	for i, c := range m.paid {
 		if !c.isGone && m.view(c.run).Run == "" {
 			c.isGone = true
