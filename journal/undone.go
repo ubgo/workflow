@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 )
 
 // UndoMark says that an undo of the run began, so that what was given back is not built on
@@ -18,6 +19,10 @@ type UndoMark struct {
 	// Calls are the calls that it gives back, or that lead to a run where it gives
 	// something back.
 	Calls []UndoneCall `json:"calls,omitempty"`
+	// At is when the newest undo marked the run, by the store's clock: a prune lets the run be
+	// for as long after it as after its end (RunState.AgesFrom). The store sets it; zero in a
+	// mark that was saved before it had one.
+	At time.Time `json:"at,omitzero"`
 }
 
 // UndoneCall is one call in an UndoMark. NextKey puts a new call, or a new child, in the place
@@ -90,13 +95,13 @@ func (m *UndoMark) clone() *UndoMark {
 	if m == nil {
 		return nil
 	}
-	return &UndoMark{Whole: m.Whole, Calls: slices.Clone(m.Calls)}
+	return &UndoMark{Whole: m.Whole, Calls: slices.Clone(m.Calls), At: m.At}
 }
 
 // markUndone adds the mark of one more undo to the run, which no pass may hold: what is
 // under way could still build on what is given back. A mark is never taken out here, since
-// two undos may be at work at once.
-func (st *RunState) markUndone(more *UndoMark) error {
+// two undos may be at work at once. now is the time of the write.
+func (st *RunState) markUndone(more *UndoMark, now time.Time) error {
 	if !st.Status.Stopped() {
 		return fmt.Errorf("%w: run %s is %s: only a run that stopped is marked as undone", ErrLeaseLost, st.Run, st.Status)
 	}
@@ -105,7 +110,20 @@ func (st *RunState) markUndone(more *UndoMark) error {
 	}
 	st.Undone.Whole = st.Undone.Whole || more.Whole
 	st.Undone.Calls = union(st.Undone.Calls, more.Calls)
+	if now.After(st.Undone.At) {
+		st.Undone.At = now
+	}
 	return nil
+}
+
+// AgesFrom is the time from which a prune counts the age of a run that ended: its end, or when
+// an undo last began on it, whichever is later. An undo that failed halfway needs the run to
+// give back the rest. Zero: the run has not ended.
+func (st *RunState) AgesFrom() time.Time {
+	if st.Undone != nil && !st.Ended.IsZero() && st.Undone.At.After(st.Ended) {
+		return st.Undone.At
+	}
+	return st.Ended
 }
 
 // forgetUndoneAbove takes the call that leads to st, which was started anew alone, out of

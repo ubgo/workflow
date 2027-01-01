@@ -68,7 +68,8 @@ func runPruneCols() []decl.Column {
 		// an effect of, is still there, and on the row of a kept key while the run that made it is still there.
 		// Prune passed over it, and reads it again only when that other run is
 		// pruned (goneTable). A greater number is the time until which a run that is too
-		// large to prune is put off (putOffRun). Any write of the run clears it. Else NULL.
+		// large to prune is put off (putOffRun), or when an undo last began on a run that had
+		// ended before (RunState.AgesFrom). Any write of the run sets it anew. Else NULL.
 		decl.Null("prune_wait", decl.Int),
 		// old_gen is when the oldest generation that is not pruned yet ended,
 		// of a run that is still live; NULL when it has none. A prune reads

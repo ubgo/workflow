@@ -181,9 +181,12 @@ const FlowName = "workflow.undo"
 // PlannedEffect.Stuck.
 //
 // Never delete an undo run by hand: the undo runs are all that says what was undone. A
-// prune keeps each as long as the run whose effect it undid. When one is gone all the
-// same, because somebody deleted it, Run undoes that effect again, under another
-// workflow.CallKey: Plan says which effects it knows to be undone.
+// prune keeps each as long as the run whose effect it undid, and it counts the age of that
+// run from its end or the last Run that found something to undo, whichever is later. So
+// after an error call Run again within the engine.Retention: later the target is gone, with
+// what is still to give back. When one is gone all the same, because somebody deleted it,
+// Run undoes that effect again, under another workflow.CallKey: Plan says which effects it
+// knows to be undone.
 func Run(ctx context.Context, store journal.InlineStore, target workflow.RunID, actions []Action, opts ...Option) (Result, error) {
 	if err := hostkit.HostCall(ctx, "undo.Run"); err != nil {
 		return Result{}, err

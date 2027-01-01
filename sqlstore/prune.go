@@ -265,7 +265,7 @@ func (x *sqlTx) letGoBelow(id string) error {
 	if err := x.lockOrHeld(tblRuns, "id", "parent = ? AND pruned = 0", id); err != nil {
 		return err
 	}
-	_, err := x.exec("UPDATE {runs} SET let_go = 1, prune_wait = NULL WHERE parent = ? AND pruned = 0", id)
+	_, err := x.exec("UPDATE {runs} SET let_go = 1, prune_wait = "+noParent+" WHERE parent = ? AND pruned = 0", id)
 	return err
 }
 

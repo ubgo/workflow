@@ -134,12 +134,15 @@ func runRow(st *journal.RunState, m *rowMeta, at rowTimes, blob []byte) rowVals 
 	r := rowVals{vals: make([]any, 0, runRowCols)}
 	keyHash, keyRef := keyCols(st, m)
 	needs := needsOf(st)
-	var parent, oldGen, letGo any
+	var parent, oldGen, letGo, pruneWait any
 	if st.Parent != nil {
 		parent = string(st.Parent.Run)
 	}
 	if old := st.OldestGeneration(); !old.IsZero() && !st.Status.Stopped() {
 		oldGen = nanos(old)
+	}
+	if from := st.AgesFrom(); st.Status.Ended() && from.After(st.Ended) { // an undo of it began later
+		pruneWait = nanos(from)
 	}
 	if st.LetGo {
 		letGo = 1
@@ -181,7 +184,7 @@ func runRow(st *journal.RunState, m *rowMeta, at rowTimes, blob []byte) rowVals 
 	r.add("created_at", nanos(st.Created))
 	r.add("ended_at", nanos(st.Ended))
 	r.add("pruned", 0)
-	r.add("prune_wait", nil)
+	r.add("prune_wait", pruneWait)
 	r.add("old_gen", oldGen)
 	r.add("let_go", letGo)
 	r.add("state", blob)

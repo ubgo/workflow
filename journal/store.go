@@ -403,7 +403,11 @@ func (s *Store) takeForOperator(tx Tx, st *RunState, req BeginRequest) (Begun, e
 		}
 	}
 	if req.Undone != nil {
-		if err := st.markUndone(req.Undone); err != nil {
+		now, err := passEnd(tx, req.Now)
+		if err != nil {
+			return Begun{}, err
+		}
+		if err := st.markUndone(req.Undone, now); err != nil {
 			return Begun{}, err
 		}
 		return st.begun(), nil

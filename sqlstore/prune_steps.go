@@ -112,37 +112,55 @@ func (x *sqlTx) putOffUnread(v victim, before time.Time) error {
 	return err
 }
 
-// takeUp makes the runs that putOffRun and putOffUnread left alone until before the time ready again.
-func (b *Backend) takeUp(ctx context.Context, before time.Time) error {
-	return b.s.inTx(ctx, func(x *sqlTx) error {
-		for _, status := range []journal.RunStatus{journal.RunDone, journal.RunCancelled} {
-			ids, err := x.strings(`SELECT id
-				FROM {runs}
-				WHERE pruned = 0 AND status = ? AND prune_wait > ? AND prune_wait < ?
-				ORDER BY prune_wait, ended_at, id
-				LIMIT ?`+b.s.skipLocked(), string(status), waitsForRun, nanos(before), stepRead)
-			if err != nil {
-				return err
-			}
-			err = inChunks(ids, func(in string, args []any) error {
-				_, err := x.exec("UPDATE {runs} SET prune_wait = NULL WHERE id IN ("+in+")", args...)
+// takeUp makes the runs that were put off until before the time ready again, the longest due
+// first: up to n of each final status, as a prune of n runs takes no more.
+func (b *Backend) takeUp(ctx context.Context, before time.Time, n int) error {
+	for _, status := range []journal.RunStatus{journal.RunDone, journal.RunCancelled} {
+		for left := n; left > 0; {
+			part, took := min(left, stepRead), 0
+			err := b.s.inTx(ctx, func(x *sqlTx) (err error) {
+				took, err = x.takeUp(status, before, part)
 				return err
 			})
 			if err != nil {
 				return err
 			}
+			if left -= took; took < part {
+				break
+			}
 		}
-		return nil
+	}
+	return nil
+}
+
+// takeUp is one write of Backend.takeUp: it answers how many runs it made ready.
+func (x *sqlTx) takeUp(status journal.RunStatus, before time.Time, n int) (int, error) {
+	ids, err := x.strings(`SELECT id
+		FROM {runs}
+		WHERE pruned = 0 AND status = ? AND prune_wait > ? AND prune_wait < ?
+		ORDER BY prune_wait, ended_at, id
+		LIMIT ?`+x.s.skipLocked(), string(status), waitsForRun, nanos(before), n)
+	if err != nil {
+		return 0, err
+	}
+	return len(ids), inChunks(ids, func(in string, args []any) error {
+		_, err := x.exec("UPDATE {runs} SET prune_wait = NULL WHERE id IN ("+in+")", args...)
+		return err
 	})
 }
 
 // waitsForRun is the prune_wait of a run that waits for another to be pruned. A greater
-// one is the time until which a run that is too slow to prune is put off.
+// one is the time until which a run is put off: it is too slow to prune, or an undo of it
+// began then (journal.RunState.AgesFrom).
 const waitsForRun = 1
+
+// noParent is the prune_wait of a run that waits for no other any more. The time until which it
+// is put off stays.
+const noParent = "CASE WHEN prune_wait = 1 THEN NULL ELSE prune_wait END"
 
 // pruneWhole takes up to N final runs, in steps.
 func (b *Backend) pruneWhole(ctx context.Context, req backend.PruneRequest) (pruned int, err error) {
-	if err := b.takeUp(ctx, req.Before); err != nil {
+	if err := b.takeUp(ctx, req.Before, req.N); err != nil {
 		return 0, err
 	}
 	within := timeOf(ctx)

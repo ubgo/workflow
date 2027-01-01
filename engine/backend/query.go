@@ -102,7 +102,9 @@ type Pruner interface {
 	// the generation or attempt that started the child was deleted from the parent's
 	// history, nothing asks for it any more, and it goes by its own age. The undo of a
 	// run (NewRun.UndoOf) stays while that run exists, for it is the only note that
-	// something was given back. So a call may delete a run and return less than N while
+	// something was given back. A run on which an undo began after its end
+	// (journal.BeginRequest.Undone) is as old as the last one (journal.RunState.AgesFrom), so
+	// that a second undo finds what the first left. So a call may delete a run and return less than N while
 	// those that stayed with it are left for the next call. A run that an operator holds
 	// (AcquireForOperator) stays until the lease is over: the reset that follows must
 	// find it.

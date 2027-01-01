@@ -113,11 +113,11 @@ func (b *Backend) ties() *ties {
 	return t
 }
 
-// mayGo reports whether a run ended before the time, no parent is left that may
+// mayGo reports whether a run ended before the time, and no undo of it began since, no parent is left that may
 // ask for it again, the run it is the undo of is gone, and no operator holds it, who may
 // be about to reset it.
 func (b *Backend) mayGo(st *journal.RunState, tied *ties, before time.Time) bool {
-	return st.Status.Ended() && !st.Ended.IsZero() && st.Ended.Before(before) &&
+	return st.Status.Ended() && !st.Ended.IsZero() && st.AgesFrom().Before(before) &&
 		(st.Parent == nil || !b.names(tied, st.Parent.Run, st.Run)) && b.runs[st.UndoOf] == nil && !b.operatorHolds(st)
 }
 

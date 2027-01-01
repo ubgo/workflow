@@ -174,7 +174,7 @@ func (x *sqlTx) pruneGenerations(id journal.RunID, before time.Time) (bool, erro
 		return false, err
 	}
 	err = inChunks(free, func(in string, args []any) error {
-		_, err := x.exec("UPDATE {runs} SET let_go = 1, prune_wait = NULL WHERE id IN ("+in+") AND pruned = 0", args...)
+		_, err := x.exec("UPDATE {runs} SET let_go = 1, prune_wait = "+noParent+" WHERE id IN ("+in+") AND pruned = 0", args...)
 		return err
 	})
 	return err == nil, err

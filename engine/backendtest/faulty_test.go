@@ -55,6 +55,8 @@ type on struct {
 
 	// begun comes after a Begin of the inline store that gave the run out.
 	begun func(ctx context.Context, req journal.BeginRequest, l journal.Lease)
+	// deafToUndo: the inline store answers a BeginRequest.Undone and marks nothing.
+	deafToUndo bool
 
 	// store is the whole store, with its one mistake, for a fault that one method cannot make.
 	store backend.Backend
@@ -103,6 +105,9 @@ type faultyInline struct {
 }
 
 func (s faultyInline) Begin(ctx context.Context, req journal.BeginRequest) (journal.Begun, error) {
+	if s.on.deafToUndo && req.Undone != nil {
+		return journal.Begun{}, nil
+	}
 	b, err := s.InlineStore.Begin(ctx, req)
 	if err == nil && b.Lease != (journal.Lease{}) && s.on.begun != nil {
 		s.on.begun(ctx, req, b.Lease)

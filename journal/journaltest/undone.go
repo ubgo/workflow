@@ -96,8 +96,11 @@ func undoMarksAStoppedRun(s storeCase) {
 	s.paidAndFailed("r")
 	before := s.view("r")
 	s.mark("r", journal.UndoMark{Whole: true, Calls: undoneCalls("i/charge#0")})
+	first := s.view("r").Undone.At
+	s.clock.Advance(time.Hour)
 	s.mark("r", journal.UndoMark{Calls: undoneCalls("i/charge#0", "i/ship#0")})
 	s.reopen()
+	s.equal("each undo notes its time", fmt.Sprint(first.IsZero(), s.view("r").Undone.At.After(first)), "false true")
 	s.equal("both undos", s.marked("r"), "true i/charge#0 i/ship#0")
 	after := s.view("r")
 	s.equal("the run stands as it did", fmt.Sprint(after.Status, after.Attempt, len(after.Records)), fmt.Sprint(before.Status, before.Attempt, len(before.Records)))

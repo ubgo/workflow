@@ -240,8 +240,10 @@ func KeptKeys(d time.Duration) Option { return optionFunc(func(o *options) { o.k
 // seconds or more while some are left: 10,000 runs at a time, so never more than 1,000 a
 // second for each worker, and less on a slow database. One that stays behind logs a
 // warning. Failed runs stay, since a person may still continue them, and the undo of a run
-// (package undo) stays as long as that run. Of a live run that goes on with ContinueAsNew,
-// the history of the generations that ended longer ago goes too, and with it the ids of the
+// (package undo) stays as long as that run. A run that undo.Run marked counts as ended at
+// the last such call: when an undo fails, call Run again within d, or the run goes with
+// what it still has to give back. Of a live run that goes on with ContinueAsNew, the
+// history of the generations that ended longer ago goes too, and with it the ids of the
 // signals they took (workflow.DeliveryID), the children they started and what undid those:
 // 500 such live runs every few minutes for each worker, with no warning when more are left
 // (Engine.Prune with a larger n takes more). Else a child stays as long as its parent.

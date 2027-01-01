@@ -18,6 +18,7 @@ var pruneCases = []testCase{
 	{"prune/a-tree-goes-from-its-root", pruneTree},
 	{"prune/an-undo-stays-with-the-run-it-undid", pruneUndo},
 	{"prune/a-made-runs-key-outlives-its-maker", pruneMadeKey},
+	{"prune/a-run-ages-from-its-last-undo", pruneAfterUndo},
 	{"prune/up-to-n-ended-before-the-cut-off", pruneCutOff},
 	{"prune/a-run-an-operator-holds-stays", pruneHeld},
 	{"prune/a-limit-key-goes-with-its-last-run", pruneLimitKeys},
@@ -208,6 +209,58 @@ func pruneUndo(t *testing.T, h Harness) {
 	there("in the end", goes, false)
 	there("in the end", failed, true)
 	there("in the end", stays, true)
+}
+
+// pruneAfterUndo: an undo that failed halfway needs its run to give back the rest, so the age
+// of a run counts from the last undo that began on it. So it does for a child that no run
+// above keeps any more.
+func pruneAfterUndo(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	p, st := f.pruner(), f.inline(h)
+	undoBegins := func(id workflow.RunID) {
+		t.Helper()
+		b, err := st.Begin(f.ctx, journal.BeginRequest{Run: id, Operator: true, Undone: &journal.UndoMark{Whole: true}})
+		if err != nil || b.Lease != (journal.Lease{}) {
+			t.Fatalf("an undo of run %s began: %+v, %v; want no lease", id, b, err)
+		}
+	}
+	prune := func(when string, before time.Time, want int) {
+		t.Helper()
+		for i := range 2 { // the second one finds what the first put off
+			if n, err := p.Prune(f.ctx, backend.PruneRequest{Before: before, N: 10}); err != nil || n != want*(1-i) {
+				t.Fatalf("%s: prune %d took %d runs, %v; want %d", when, i+1, n, err, want*(1-i))
+			}
+		}
+	}
+	later := func() time.Time { // a time with nothing just before it and nothing at it
+		f.wait(time.Hour)
+		now := f.now()
+		f.wait(time.Hour)
+		return now
+	}
+	order, other, parent := f.createRun("order"), f.createRun("other"), f.createRun("parent")
+	f.done(f.claimOne("order", order))
+	f.done(f.claimOne("other", other))
+	c := f.claimOne("parent", parent)
+	kid := f.callTo(c, "pay#0", "child", "old", nil).ID
+	f.done(f.claimOne("child", kid))
+	f.continueAsNew(c)
+	ended := later()
+	undoBegins(order)
+	undoBegins(kid)
+	prune("the undos began after that time", ended, 1)
+	for _, id := range []workflow.RunID{order, kid} {
+		if r := f.get(id); r.Instance == "" {
+			t.Fatalf("run %s was pruned, and an undo of it has just begun", id)
+		}
+	}
+	first := later()
+	undoBegins(order)
+	prune("a second undo of the order", first, 1)
+	if r := f.get(order); r.Instance == "" {
+		t.Fatal("the order was pruned, and a second undo of it has just begun")
+	}
+	prune("after the last undo", later(), 1)
 }
 
 // pruneMadeKey: the kept key of a run that another run made (a child, or a
