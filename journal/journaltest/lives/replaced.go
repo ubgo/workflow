@@ -29,11 +29,12 @@ const (
 	goesOnOverOther  = "the order goes on after an undo of a replaced child alone"
 	heldOverRefunded = "the order is held after an undo of the child that it builds on"
 	shipsInTheEnd    = "the goods go out"
+	againAfterUndo   = "a replaced child starts again after an undo of the one in its place"
 )
 
 // ReplacedStories are what some life of a thousand must have come to.
 func ReplacedStories() []string {
-	out := []string{replacedByKey, goesOnOverOther, heldOverRefunded, shipsInTheEnd}
+	out := []string{replacedByKey, goesOnOverOther, heldOverRefunded, shipsInTheEnd, againAfterUndo}
 	for _, deed := range []string{onUndo, onReset, onResume} {
 		for _, of := range []string{isOrder, isBuiltOn, isReplaced} {
 			if deed != onResume || of == isOrder { // a child that is done goes on no more
@@ -278,6 +279,9 @@ func (m *replacedLife) reset(run workflow.RunID, from string, isNew bool) {
 		opts, deed = append(opts, workflow.NextKey(from)), deed+" with a new key"
 	}
 	m.count[onReset+" of "+m.role(run)]++
+	if i := m.buildsOn(m.id); m.role(run) == isReplaced && i >= 0 && m.paid[i].byUndo {
+		m.count[againAfterUndo]++
+	}
 	runs := len(m.all)
 	m.goesOn(deed, run, opts...)
 	if len(m.all) > runs {

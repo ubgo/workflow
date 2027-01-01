@@ -571,11 +571,22 @@ func (q Readers) askUndo(ctx context.Context, h *history, s *said, say func(kind
 	if len(done) == 0 || open > 0 {
 		return true, nil
 	}
-	res, err := undo.Run(ctx, q.Store, q.Run, q.Actions, opts...) // it has nothing to do
+	res, err := undo.Run(ctx, unmarking{q.Store}, q.Run, q.Actions, opts...) // it has nothing to do
 	if err != nil || !slices.Equal(slices.Sorted(slices.Values(res.Undone)), slices.Sorted(slices.Values(done))) {
 		say("the plan of an undo and the undo contradict one another", fmt.Sprintf("the plan says that %q are undone, and Run says %q, %v", done, res.Undone, err))
 	}
 	return true, nil
+}
+
+// unmarking is a store that keeps no mark of an undo: who only asks leaves the history as it is. An
+// undo that has nothing to do writes its marks again, and so mends one that was lost.
+type unmarking struct{ journal.InlineStore }
+
+func (s unmarking) Begin(ctx context.Context, req journal.BeginRequest) (journal.Begun, error) {
+	if req.Undone != nil {
+		return journal.Begun{}, nil
+	}
+	return s.InlineStore.Begin(ctx, req)
 }
 
 // Reasons are what undo says to a person who reads its refusal, by the name of what it asks about.

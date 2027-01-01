@@ -70,3 +70,51 @@ func TestACutOffUndoContradictsNobody(t *testing.T) {
 	}
 	hold("after the undo")
 }
+
+// Who only asks writes nothing: an order that does not build on what was undone has no mark after
+// it was asked about either.
+func TestAskingLeavesNoMark(t *testing.T) {
+	ctx, store, isDown, pays := context.Background(), journal.NewMemoryJournal(), false, true
+	charge := deadLine{"charge", &isDown}
+	refunds, ok := undo.Undoable[string, string](charge)
+	if !ok {
+		t.Fatal("setting: the charge has no undo")
+	}
+	order := workflow.Define("order", func(ctx workflow.Ctx, _ string) (string, error) {
+		if pays {
+			if _, err := workflow.Do(ctx, "charge", charge, "a"); err != nil {
+				return "", err
+			}
+		}
+		return "", errors.New("no courier")
+	})
+	play := func(more ...workflow.InlineOption) {
+		t.Helper()
+		if _, err := workflow.RunInline(ctx, order, "o1", append(more, workflow.Store(store), workflow.RunIDOf("o"))...); err == nil {
+			t.Fatal("setting: the order did not fail")
+		}
+	}
+	play()
+	if _, err := undo.Run(ctx, store, "o", []undo.Action{refunds}); err != nil {
+		t.Fatalf("setting: %v", err)
+	}
+	pays = false
+	play(workflow.ResetFrom("charge#0"), workflow.NextKey("charge#0"))
+	marked := func() bool {
+		v, err := store.View(ctx, "o")
+		if err != nil || v.Attempt != 2 {
+			t.Fatalf("setting: attempt %d, %v", v.Attempt, err)
+		}
+		return v.Undone != nil
+	}
+	if marked() {
+		t.Fatal("setting: the second attempt has a mark already")
+	}
+	report, err := agree.Readers{Store: store, Run: "o", Actions: []undo.Action{refunds}}.Contradict(ctx)
+	if err != nil || len(report.Found) > 0 || !slices.Contains(report.Asked, agree.AskedUndo) {
+		t.Errorf("%v, asked %v, %v", report.Found, report.Asked, err)
+	}
+	if marked() {
+		t.Error("the order has a mark of an undo after it was only asked about")
+	}
+}
