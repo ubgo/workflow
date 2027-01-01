@@ -231,6 +231,11 @@ func KeptKeys(d time.Duration) Option { return optionFunc(func(o *options) { o.k
 // they started and what undid those: 500 such live runs every few minutes for each worker,
 // with no warning when more are left (Engine.Prune with a larger n takes more). Else a
 // child stays as long as its parent.
+//
+// There is no time for one flow alone. What you need of some runs for longer, keep in a table
+// of your own or with package recorder, or give those flows a store of their own
+// (sqlstore.WithTablePrefix).
+//
 // Worker.Start returns ErrUnsupported when the backend cannot prune (backend.CapPrune).
 func Retention(d time.Duration) Option { return optionFunc(func(o *options) { o.retention = d }) }
 

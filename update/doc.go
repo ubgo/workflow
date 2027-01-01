@@ -56,7 +56,7 @@
 //		total, answered[req.Body.ID] = sum, sum
 //	}
 //
-// The second example of [Reply] runs it. A flow that goes on
+// ExampleReply_sentTwice runs it. A flow that goes on
 // with ContinueAsNew takes the map along in its input: the newest ones are enough.
 //
 // # While slow work goes on

@@ -137,8 +137,8 @@ type TimeoutOption struct{ d time.Duration }
 // time.Until, give -1 when it is exactly 0. Below 0 the time is already over, as
 // for a deadline that passed before a late run reached the call: that fails at
 // once with ErrTimeout, with no retry, and nothing is called or started. A Wait then
-// takes a signal that is there already, and fails only without one. The example waits
-// until a date.
+// takes a signal that is there already, and fails only without one.
+// ExampleTimeout_untilADate waits until a date.
 //
 // On Do and Run it bounds each try: at d the try fails with ErrTimeout even when the
 // action ignores its context, and then a retry may run beside it. A result that

@@ -61,7 +61,8 @@ type payloadOpener interface {
 // done, was not reset, and never went on with ContinueAsNew: the answer is then a sure no.
 // It is one after ContinueAsNew too when the run keeps its generations (engine.Retention)
 // and the host reads them, as history.Of does. Only a later reset of the run could still
-// take the request.
+// take the request. Whether the run is done, Info of the Handle or of the engine says: its
+// Status is then workflow.StatusDone.
 var ErrNoReply = errors.New("update: the run ended without a reply")
 
 // ErrReplyFailed means that the flow answered the request with an error. The

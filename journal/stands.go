@@ -237,9 +237,13 @@ func (s RunStatus) isLive() bool {
 // Standing is one Stand of a run or of a run below it, or a run there that may
 // still act (Live) or cannot be read (Gone).
 type Standing struct {
-	Stand        // zero with Live or Gone
-	Run   RunID  // the run it is of
-	Path  string // the calls that lead to the run, as people name them
+	Stand       // zero with Live or Gone
+	Run   RunID // the run it is of
+	// Path is the calls that lead to the run, as people name them: "" for the run asked
+	// about, "pay#0" for the child of a Call, "supply#0/5048#0" for one of a Spawn. It has no
+	// "/" at its end, and the hash of a Spawn's item is cut short, so it is for reading:
+	// undo.Skip takes the names that undo.Plan and a refusal of undo.Run give.
+	Path string
 	// Generations is how many the run had: with more than one, a name of its
 	// calls says which.
 	Generations int

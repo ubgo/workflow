@@ -100,7 +100,8 @@ type ResetRequest struct {
 	// the call to begin with; when a child of a Spawn failed it is the key of the
 	// Spawn, with KeepDone. When there is both, it is the earlier of the two by
 	// Record.Seq, or the later one when the flow handled the earlier failure and that
-	// answer may stay (engine.Engine.Reset has an example). A run that gave something back only goes forward:
+	// answer may stay (ExampleEngine_Reset_failedChild of package engine). A run that gave
+	// something back only goes forward:
 	// workflow.Compensating says what to do when one of several was not given back.
 	From string
 	// NextKey names calls at or after From (or FromBody) whose requests get a new

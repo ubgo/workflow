@@ -136,6 +136,10 @@ func At(t time.Time) StartOption { return setStart(func(r *StartRequest) { r.At 
 // child's input and set StartRequest.Priority in an engine.InterceptStart: the Input it
 // sees is plain JSON, also with a codec. The lowest is math.MinInt+1: Start returns
 // ErrMisuse for math.MinInt, on every backend alike.
+//
+// It is fixed when the run is started. To move work up that waits already, start a second
+// run for it with a higher one, and let the first of the two that begins take the work, such
+// as by a row in a table of your own. The other finds the row and ends.
 func Priority(p int) StartOption {
 	return startFunc(func(r *StartRequest) error {
 		r.Priority = p
