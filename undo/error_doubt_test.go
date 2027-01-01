@@ -11,10 +11,10 @@ import (
 	"github.com/ubgo/workflow/undo"
 )
 
-// The error of a failed run lists what was "not given back". A refund went out for the charge,
-// and nobody knows whether it worked, or what it was for. undo.Plan and journal.Standings say so.
-// The list has to say it too, or who reads it gives the money back by hand once more.
-func TestTheErrorSaysOfAChargeThatItMayBeBack(t *testing.T) {
+// The error of a failed run lists what may still stand. A refund went out for the charge, and
+// nobody knows whether it worked, or what it was for. undo.Plan and journal.Standings say so. The
+// list has to send the reader there, or that person gives the money back by hand once more.
+func TestTheErrorSendsToThePlanForAChargeThatMayBeBack(t *testing.T) {
 	no := workflow.Permanent(errors.New("the bank is closed"))
 	charge := act{name: "charge", keyed: true, book: &book{}}
 	// pay charges and makes a refund of it, which ends with err.

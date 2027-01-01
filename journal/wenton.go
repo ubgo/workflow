@@ -51,16 +51,18 @@ func (st *RunState) noteWentOn(child RunID, instance string, now time.Time) {
 		}
 	}
 	st.note(now, fmt.Sprintf("run %s, below this one, was started again alone: what this run heard of it may not hold any more", child))
-	if st.Status != RunFailed || st.Err == nil || strings.Contains(st.Err.Msg, wentOnBelow) {
+	if st.Err == nil || st.Status != RunFailed && st.Status != RunCancelled { // a cancelled one has the error of its last try
 		return
 	}
 	err := *st.Err // another reader may hold the old one
 	err.Code = AsPartial(err.Code)
-	err.Msg += wentOnBelow
+	if !strings.Contains(err.Msg, wentOnBelow) {
+		err.Msg += wentOnBelow
+	}
 	st.Err = &err
 }
 
-// wentOnBelow is added to the error of a failed run when a run below it goes on alone.
+// wentOnBelow is added to the error of a run when a run below it goes on alone.
 const wentOnBelow = "; a run below it was started again alone since: ask undo.Plan what stands before you pay or give back by hand"
 
 // sinceWentOn is the stretch without the words of children that went on since: a call whose
