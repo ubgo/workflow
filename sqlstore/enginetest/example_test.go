@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/ubgo/sqlb/sqlite"
 	"github.com/ubgo/workflow"
@@ -168,23 +169,57 @@ func Example_withoutAnEngine() {
 	// mailed 7 rows <nil>
 }
 
-// Two table prefixes in one database are two stores that know nothing of each
-// other. A name that cannot be a part of a table's is refused.
+// Two table prefixes in one database are two stores that know nothing of each other, here
+// one that keeps its runs for ten years and one for a month. One transaction starts a run in
+// each, both or neither. A name that cannot be a part of a table's is refused.
 func Example_tablePrefix() {
 	ctx := context.Background()
-	db := openInMemory(ctx).DB()
-	defer db.Close()
+	ship := workflow.Define("ship", func(workflow.Ctx, int) (string, error) { return "shipped", nil })
+	report := workflow.Define("report", func(workflow.Ctx, int) (string, error) { return "reported", nil })
 
+	store := openInMemory(ctx)
+	db := store.DB()
+	defer db.Close()
 	reports, err := sqlstore.Open(db, sqlite.Dialect{}, sqlstore.WithTablePrefix("reports_"))
 	must(err)
 	must(reports.Migrate(ctx))
-	var tables int
-	must(db.QueryRowContext(ctx, "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('flow_runs', 'reports_runs')").Scan(&tables))
-	fmt.Println("tables of runs:", tables)
+	const day = 24 * time.Hour
+	long := engine.New(store.Backend(), engine.Retention(3650*day))
+	short := engine.New(reports.Backend(), engine.Retention(30*day))
+
+	start := func(order int, commit bool) (workflow.Handle[string], workflow.Handle[string]) {
+		tx, err := db.BeginTx(ctx, nil)
+		must(err)
+		defer tx.Rollback() // does nothing after the commit
+		a, err := ship.Start(ctx, long.Tx(tx), order)
+		must(err)
+		b, err := report.Start(ctx, short.Tx(tx), order)
+		must(err)
+		if commit {
+			must(tx.Commit())
+			long.Wake()
+			short.Wake()
+		}
+		return ship.Attach(long, a.Ref()), report.Attach(short, b.Ref())
+	}
+	noShip, noReport := start(1, false)
+	shipped, reported := start(2, true)
+
+	defer workOn(ctx, long, ship)()
+	defer workOn(ctx, short, report)()
+	_, err1 := noShip.Info(ctx)
+	_, err2 := noReport.Info(ctx)
+	fmt.Println("none of order 1:", errors.Is(err1, workflow.ErrNotFound), errors.Is(err2, workflow.ErrNotFound))
+	a, err := shipped.Result(ctx)
+	must(err)
+	b, err := reported.Result(ctx)
+	must(err)
+	fmt.Println("order 2:", a, "and", b)
 
 	_, err = sqlstore.Open(db, sqlite.Dialect{}, sqlstore.WithTablePrefix("Reports-"))
 	fmt.Println(errors.Is(err, sqlstore.ErrInvalid))
 	// Output:
-	// tables of runs: 2
+	// none of order 1: true true
+	// order 2: shipped and reported
 	// true
 }

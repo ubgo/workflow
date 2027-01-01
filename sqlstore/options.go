@@ -109,7 +109,9 @@ func WithNodeRows(d time.Duration) Option {
 }
 
 // WithTablePrefix sets how the name of every table and index begins (default
-// DefaultTablePrefix). Two prefixes in one database are two stores. They must differ in
+// DefaultTablePrefix). Two prefixes in one database are two stores, each with an engine and
+// workers of its own, such as one for the runs that you keep for longer (engine.Retention).
+// Both may be on one *sql.DB, and one transaction may start a run in each. They must differ in
 // more than a _, as app1_ and app_1_ do not, and neither may be the other one and the
 // beginning of a table's name, as app_run_ is beside app_: Migrate refuses the second of
 // such stores and changes nothing of the first. Lower-case letters, digits and _, at most 31.

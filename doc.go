@@ -59,6 +59,9 @@
 //   - At most n places that stay taken when the run fails (a shelf, a seat, a room): rows in
 //     a table of your own. LimitBy counts runs that work or wait, and gives the place of a
 //     failed or changed run to the next. See Example_placesInATable of package engine.
+//   - Waiting work in an order of your own, such as one that moves up what has waited for
+//     long: rows in a table too, as in that example, where your query picks the next one. The
+//     [Priority] of a run never changes.
 //   - Give back what was done: calls of the body made with [Compensating]. A run that has
 //     stopped gives nothing back by itself: package undo does it from outside.
 //   - Go on for years: [Flow.ContinueAsNew]. Change the code of waiting runs: [Version].

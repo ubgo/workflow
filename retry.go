@@ -37,7 +37,9 @@ type RetryPolicy struct {
 	Jitter   float64       // from 0 to 1: 0.2 moves each delay by up to 20% either way, never past Max
 	// No try starts this long after the first one, also when the run was stopped or
 	// waited in a queue meanwhile. A reset that makes the call again gives it the whole
-	// time again. Set it well above the worker's poll; 0: no end.
+	// time again. When the next try would be due then or later, the call, or the job, fails at
+	// once with the last error and does not wait for the time to pass. So a failure does not say
+	// that the time is over. Set it well above the worker's poll; 0: no end.
 	// Alone, with Initial 0, the tries follow each other with no pause until then:
 	// give it a delay.
 	Until time.Duration

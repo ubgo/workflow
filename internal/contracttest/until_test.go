@@ -122,6 +122,32 @@ func TestNoTryStartsPastUntil(t *testing.T) {
 	}
 }
 
+// When the next try would start too late, the call fails with the last one, and not when the
+// time is over: here 40 minutes after the first try, with an hour given.
+func TestATryThatWouldStartTooLateFailsTheCallAtOnce(t *testing.T) {
+	broke := errors.New("the connection broke")
+	policy := workflow.RetryPolicy{Initial: 40 * time.Minute, Until: time.Hour}
+	var tries []time.Time
+	clk := clock.NewFake(time.Date(2026, 3, 6, 9, 0, 0, 0, time.UTC))
+	work := func(context.Context) (string, error) { tries = append(tries, clk.Now()); return "", broke }
+	for what, fl := range map[string]workflow.Flow[int, string]{
+		"call": workflow.Define("late", func(ctx workflow.Ctx, _ int) (string, error) {
+			return workflow.Run(ctx, "pay", work, workflow.Retry(policy))
+		}),
+		"job": workflow.Define("late", func(ctx workflow.Ctx, _ int) (string, error) { return work(ctx) }, workflow.JobRetry(policy)),
+	} {
+		tries = nil
+		start := clk.Now()
+		_, err := workflow.RunInline(bg, fl, 1, workflow.Clock(clk))
+		if !errors.Is(err, broke) || len(tries) != 2 || tries[1].Sub(start) != 40*time.Minute {
+			t.Errorf("%s: %v after the tries at %v, want the last error of two", what, err, tries)
+		}
+		if took := clk.Now().Sub(start); took != 40*time.Minute {
+			t.Errorf("%s: failed after %v, want 40m, with the last try", what, took)
+		}
+	}
+}
+
 // A second try that was cut off is an unknown outcome too. How the first ended
 // is quoted, and not matched: it says nothing about the second.
 func TestALateCutOffQuotesTheLastError(t *testing.T) {
