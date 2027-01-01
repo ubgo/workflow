@@ -136,7 +136,7 @@ func (w watchers) unserved(eng *engine.Engine) error {
 }
 ```
 
-`workflow.runs.unserved` then has one line for each flow and version that has waited more than five minutes for a worker. Set an alarm on "more than 0". The line ends when a worker with this version is there, and also while the store does not answer: then only the log tells you. The other metrics go on. The answer is about all processes, so one of them is enough. If several ask, take the largest number and do not add them up.
+`workflow.runs.unserved` then has one line for each flow and version that has waited more than five minutes for a worker. Set an alarm on "more than 0". The line ends when a worker with this version is there, and also while the store does not answer: then only the log tells you. The other metrics go on. The answer is about all processes, so one of them is enough: take an engine that has no flow registered, since its own count as served. If several ask, take the largest number and do not add them up.
 
 No run id, no key and no label becomes part of a number. With them, each order would make a new line in your metrics store, and the bill would show it.
 

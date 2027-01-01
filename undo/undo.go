@@ -180,6 +180,9 @@ const FlowName = "workflow.undo"
 // stands and name it in Skip, and Run goes on with the others. Plan says it before, in
 // PlannedEffect.Stuck.
 //
+// Run sets no time limit for an Undo: one whose provider never answers holds Run. Give ctx a
+// deadline, or the client one: a Run that was cut off goes on where it was when called again.
+//
 // Never delete an undo run by hand: the undo runs are all that says what was undone. A
 // prune keeps each as long as the run whose effect it undid, and it counts the age of that
 // run from its end or the last Run that found something to undo, whichever is later. So

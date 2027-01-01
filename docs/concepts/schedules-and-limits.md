@@ -307,7 +307,7 @@ The action must stop when its context ends. One that goes on after its `Timeout`
 
 ## A limit is not a rate
 
-"At most 5 at once" is not "at most 5 a second". Five calls that take 10 milliseconds each are 500 a second. When a provider counts requests per second, use [`lib/ratelimit`](https://pkg.go.dev/github.com/ubgo/workflow/lib/ratelimit) inside the flow or the action. It holds the run until there is room, without a slot. Its counters live in memory or, for several workers, in the SQL store.
+"At most 5 at once" is not "at most 5 a second". Five calls that take 10 milliseconds each are 500 a second. When a provider counts requests per second, use [`lib/ratelimit`](https://pkg.go.dev/github.com/ubgo/workflow/lib/ratelimit) inside the flow or the action. It holds the run until there is room, without a slot of the worker, but with its place under a `LimitBy`. In the flow it counts one request and not the tries of a `Retry`: with one, put it into the action. Its counters live in memory or, for several workers, in the SQL store.
 
 And [`Slots`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Slots) is something else again: how much *one worker* does at once, whatever the keys are.
 

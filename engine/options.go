@@ -206,8 +206,9 @@ func Poll(d time.Duration) Option { return optionFunc(func(o *options) { o.poll 
 // Lease is how long a claim holds a run before another worker may take it. It is
 // renewed about three times in that time, so a call may run much longer. A
 // shorter lease means a faster takeover after a crash and more writes. A worker
-// that cannot reach the backend stops its passes before the lease ends. 0 or less
-// is the default, thirty seconds.
+// that cannot reach the backend stops its passes before the lease ends. It is also the time
+// that one call of the codec or of the backend has, so it stays well above the slowest answer
+// of a key service. 0 or less is the default, thirty seconds.
 func Lease(d time.Duration) Option { return optionFunc(func(o *options) { o.lease = d }) }
 
 // Node names this process in the list of workers (Engine.Nodes) and on the runs

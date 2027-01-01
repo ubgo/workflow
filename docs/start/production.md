@@ -101,7 +101,7 @@ A worker holds each run it executes by a lease, and renews it while it lives. Th
 | [`Lease`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Lease) | 30 s | it is the longest pause you accept after a crash. It may be shorter than a call: it is renewed meanwhile |
 | the time limit of `Drain` | yours, 20 s in the example | most calls end within it |
 | [`Grace`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Grace) | 5 s | a plain job can clean up. Calls get nothing from it |
-| the stop time of your platform | often 10 or 30 s | it is longer than the two before together. Otherwise a stop is a kill |
+| the stop time of your platform | often 10 or 30 s | it is longer than the two before together, and what you [send after them](../guides/observability.md). Otherwise a stop is a kill |
 | [`Poll`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Poll) | 1 s | it is the delay you accept for work of another process |
 
 A run that waits or sleeps holds no lease, no slot and no connection. A million of them cost disk space.
@@ -293,7 +293,7 @@ func check(ctx context.Context, eng *engine.Engine) (alerts []string, err error)
 }
 ```
 
-Run it once a minute from any one process, also one with `StartOnly`, and send what it returns to where your team reads. In the story it said on Tuesday that order 2 had no worker.
+Run it once a minute from any one process, on an engine that has no flow registered, since its own count as served, and send what it returns to your team.
 
 | It says | What it means | What to do |
 |---|---|---|

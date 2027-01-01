@@ -52,7 +52,8 @@
 //   - Side by side in one run: [Go]. As runs of their own: [Call], [Spawn]. When one of
 //     them fails, it is repaired through the parent, and that stops those that still work.
 //   - Long work that a person must be able to repair alone: [Flow.Start] in a [Do], and
-//     not Spawn. It reports back with [Send]. See [Detach].
+//     not Spawn. It reports back with [Send], and takes ErrRunEnded for an answer, since the
+//     first run may be over by then. See [Detach].
 //   - At most n runs at work at once, or n a day: [Flow.LimitBy]. At most n calls a minute:
 //     package lib/ratelimit, in the module github.com/ubgo/workflow/lib (go get it first, and
 //     go doc shows it too).

@@ -214,6 +214,8 @@ type QueueOption struct{ name string }
 // parent starts again stays in its queue as well. To move work that waits, let a worker of
 // the new group serve the old queue beside its own (engine.Queues). Or let the flow take a
 // signal, start its successor in the other queue with [Flow.Start] in a [Do], and end.
+// Give it no [Key], or another: this run holds its own until it ends, so the start would find
+// this very run.
 func Queue(name string) QueueOption { return QueueOption{name: name} }
 
 func (o QueueOption) defineOpt(s *flowSettings) { s.queue = o.name }
