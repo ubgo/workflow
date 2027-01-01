@@ -244,7 +244,7 @@ func Refund(s *Shop) workflow.Flow[RefundRequest, string] {
 }
 ```
 
-The step `request` is not needed any more, since `r` is still there after the wait. What `OnFailure` did stands where the error is known, and as a call, so it is done once. It also has every variable of the flow, while `OnFailure` got the input of whichever step had failed.
+The step `request` is not needed any more, since `r` is still there after the wait. What `OnFailure` did stands where the error is known, as a call, so it is done once. It has every variable of the flow, while `OnFailure` got the input of whichever step had failed.
 
 One thing changed for the people who look at the runs: the v0.2 run ended as failed after three days. This flow handles the silence and ends as done, with the result `nobody answered`. Return an error there if you want a failed run.
 
@@ -253,19 +253,20 @@ One thing changed for the people who look at the runs: the v0.2 run ended as fai
 <!-- snippet: examples/moving-from-v0.2/main.go#handler -->
 ```go
 // OrTell gives a flow's body what OnFailure was in v0.2: one place for the
-// failure of any call in it. The run still ends as failed.
+// failure of any call in it. The run still ends as failed. The letter is a Run and
+// not a Do: when the run is reset and fails once more with the same words, a Do
+// would send its old key, and the desk would hear of it only the first time.
 func OrTell[In any](s *Shop, body func(workflow.Ctx, In) (string, error)) func(workflow.Ctx, In) (string, error) {
-	tell := Step[string, string]{name: "shop.tell-desk", keyed: true, run: func(ctx context.Context, text string) (string, error) {
-		key, ok := workflow.CallKey(ctx)
-		if !ok {
-			return "", errNoKey
-		}
-		return s.Mail(ctx, key, "desk@example.com", text)
-	}}
 	return func(ctx workflow.Ctx, in In) (string, error) {
 		out, err := body(ctx, in)
 		if err != nil {
-			_, untold := workflow.Do(ctx, "tell", tell, "this went wrong: "+err.Error())
+			_, untold := workflow.Run(ctx, "tell", func(ctx context.Context) (string, error) {
+				key, ok := workflow.CallKey(ctx)
+				if !ok {
+					return "", errNoKey
+				}
+				return s.Mail(ctx, key, "desk@example.com", "this went wrong: "+err.Error())
+			})
 			return "", errors.Join(err, untold)
 		}
 		return out, nil

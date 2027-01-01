@@ -6,11 +6,13 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
+	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/workflowtest"
 )
 
@@ -113,6 +115,23 @@ func TestOrTell(t *testing.T) {
 	_, err := workflowtest.Check(t, fl, "o-1")
 	if want := "  courier is busy\n  courier is busy\n  courier is busy\n  mail to desk@example.com: this went wrong: ship#0: courier is busy\n"; err == nil || out.String() != want {
 		t.Fatalf("%v\n%s", err, &out)
+	}
+
+	// Somebody resets the run, and it fails again with the same words: the desk hears of that too.
+	out.Reset()
+	s.busy["courier"] = 9
+	kept := []workflow.InlineOption{workflow.Clock(clock.NewFake(time.Now())), workflow.Store(journal.NewMemoryJournal()), workflow.RunIDOf("o-2")}
+	for i := range 2 {
+		opts := kept
+		if i > 0 {
+			opts = append(opts, workflow.ResetFrom("ship#0"))
+		}
+		if _, err := workflow.RunInline(t.Context(), fl, "o-2", opts...); err == nil {
+			t.Fatal("the courier is busy, and the run did not fail")
+		}
+	}
+	if told := strings.Count(out.String(), "mail to desk@example.com"); told != 2 {
+		t.Fatalf("it failed twice, and the desk was told %d time(s):\n%s", told, &out)
 	}
 
 	out.Reset()

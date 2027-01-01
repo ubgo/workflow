@@ -102,50 +102,64 @@ func ExampleReply() {
 // A customer clicks twice, and the page sends one request two times. Each Ask is a new
 // request to the flow, so the page puts an id of its own into the body. The flow
 // remembers what it answered under that id, and gives the first answer again.
+//
+// This cart goes on as a new generation after every two requests. What it answered
+// goes along in its input, or the second click would add a second lamp there.
 func ExampleReply_sentTwice() {
 	type item struct {
 		ID    string // made by the page, once for each click it means
 		Cents int
 	}
+	type state struct {
+		Total    int
+		Answered map[string]int // in an app, keep only the newest ones
+	}
 	add := workflow.NewSignal[update.Request[item]]("add-item")
-	cart := workflow.Define("cart", func(ctx workflow.Ctx, customer string) (int, error) {
-		total, answered := 0, map[string]int{}
-		for range 3 {
+	self := workflow.Ref[state, int]("cart")
+	cart := workflow.Define("cart", func(ctx workflow.Ctx, s state) (int, error) {
+		if s.Answered == nil {
+			s.Answered = map[string]int{}
+		}
+		for range 2 {
 			req, err := workflow.Wait(ctx, "next", add)
 			if err != nil {
 				return 0, err
 			}
-			first, again := answered[req.Body.ID]
+			if req.Body.ID == "pay" {
+				return s.Total, nil
+			}
+			first, again := s.Answered[req.Body.ID]
 			sum, err := update.Reply(ctx, req, func(_ context.Context, it item) (int, error) {
 				if again {
 					fmt.Println(it.ID, "came again, the answer is", first)
 					return first, nil
 				}
 				fmt.Println(it.ID, "adds", it.Cents)
-				return total + it.Cents, nil
+				return s.Total + it.Cents, nil
 			})
 			if err != nil {
 				return 0, err
 			}
 			if !again {
-				total, answered[req.Body.ID] = sum, sum
+				s.Total, s.Answered[req.Body.ID] = sum, sum
 			}
 		}
-		return total, nil
+		return 0, self.ContinueAsNew(ctx, s)
 	}, workflow.Accepts(add))
 
-	// The lamp comes twice, the second time after the chair.
+	// The lamp comes twice, the second time after the chair, to the next generation.
 	requests := []string{
 		`{"id": "1", "body": {"ID": "lamp-click", "Cents": 4000}}`,
 		`{"id": "2", "body": {"ID": "chair-click", "Cents": 2550}}`,
 		`{"id": "3", "body": {"ID": "lamp-click", "Cents": 4000}}`,
+		`{"id": "4", "body": {"ID": "pay"}}`,
 	}
 	next := func(context.Context, workflow.Waiting) ([]byte, error) {
 		r := requests[0]
 		requests = requests[1:]
 		return []byte(r), nil
 	}
-	total, err := workflow.RunInline(context.Background(), cart, "alice", workflow.Answers(next))
+	total, err := workflow.RunInline(context.Background(), cart, state{}, workflow.Answers(next))
 	fmt.Println("total", total, err)
 	// Output:
 	// lamp-click adds 4000
