@@ -27,6 +27,7 @@ import (
 //	Call: done                           .     .      .       .      x      .       x        x       x       x       x
 //	  done, and its child left nothing   .     .      .       .      .      .       .        x       x       x       x
 //	  refused, and nothing is left       .     x      .       .      .      .       .        x       x       x       .
+//	  failed, and it took all back       x     .      .       .      x      .       x        x       x       x       .
 //	  failed, and something is left      x     .      x       .      x      .       x        x       x       x       x
 //	Spawn: done                          .     .      .       .      x      .       x        .       .       .       x
 //

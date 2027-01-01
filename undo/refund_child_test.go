@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/undo"
 )
 
@@ -215,7 +216,8 @@ func TestARefundThatItsChildTookBack(t *testing.T) {
 				t.Fatal("setting: the order did not fail")
 			}
 			v, err := store.View(ctx, "o")
-			if err != nil || len(v.Records) != 2 || !v.Records[1].NothingLeft {
+			i := slices.IndexFunc(v.Records, func(r journal.Record) bool { return r.Key == "giver#0" })
+			if err != nil || i < 0 || !v.Records[i].NothingLeft {
 				t.Fatalf("setting: the child told that nothing is left: %+v, %v", v.Records, err)
 			}
 			res, err := undo.Run(ctx, store, "o", actions(t, charge))

@@ -66,6 +66,7 @@ func TestTheTableOfRecordsIsTrue(t *testing.T) {
 		record(KindCall, StatusDone, nil),
 		record(KindCall, StatusDone, left(ChildEnd{NoEffect: true, NothingLeft: true})),
 		record(KindCall, StatusFailed, left(ChildEnd{Definite: true, NoEffect: true, NothingLeft: true})),
+		record(KindCall, StatusFailed, left(ChildEnd{NothingLeft: true})),
 		record(KindCall, StatusFailed, left(ChildEnd{})),
 		record(KindSpawn, StatusDone, nil),
 	}
