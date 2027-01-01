@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"reflect"
 	"strings"
 	"time"
@@ -138,7 +139,8 @@ type TimeoutOption struct{ d time.Duration }
 // time.Until, give -1 when it is exactly 0. Below 0 the time is already over, as
 // for a deadline that passed before a late run reached the call: that fails at
 // once with ErrTimeout, with no retry, and nothing is called or started. A Wait then
-// takes a signal that is there already, and fails only without one.
+// takes a signal that is there already, and fails only without one; with SinceReached it
+// passes over that one too, so a new wait always fails.
 // ExampleTimeout_untilADate waits until a date.
 //
 // On Do and Run it bounds each try: at d the try fails with ErrTimeout even when the
@@ -478,8 +480,10 @@ type eventFunc func(*eventSettings)
 func (f eventFunc) eventOpt(s *eventSettings) { f(s) }
 
 // Attrs adds attributes to an Event. An error and a duration are saved as their
-// text, any other value as JSON. In the text of an error, a byte that is not UTF-8
-// becomes U+FFFD.
+// text, and so is a float that is NaN or infinite; any other value is saved as JSON. In the
+// text of an error, a byte that is not UTF-8 becomes U+FFFD. The attributes of a group
+// without a key stand beside the others, as in log/slog. Of two with one key, also in two
+// Attrs, the last counts.
 func Attrs(attrs ...slog.Attr) EventOption {
 	return eventFunc(func(s *eventSettings) { s.attrs = append(s.attrs, attrs...) })
 }
@@ -529,29 +533,44 @@ func Event(ctx Ctx, id, msg string, opts ...EventOption) error {
 	})
 }
 
+// attrMap is a list of attributes by key; of two with one key the last counts.
 func attrMap(attrs []slog.Attr) map[string]any {
 	if len(attrs) == 0 {
 		return nil
 	}
 	m := make(map[string]any, len(attrs))
-	for _, a := range attrs {
-		if v := a.Value.Resolve(); v.Kind() == slog.KindGroup {
-			m[a.Key] = attrMap(v.Group())
-		} else {
-			m[a.Key] = attrValue(v)
-		}
-	}
+	addAttrs(m, attrs)
 	return m
 }
 
+// addAttrs puts attributes in m. As in log/slog, those of a group without a key stand
+// beside the others.
+func addAttrs(m map[string]any, attrs []slog.Attr) {
+	for _, a := range attrs {
+		switch v := a.Value.Resolve(); {
+		case v.Kind() != slog.KindGroup:
+			m[a.Key] = attrValue(v)
+		case a.Key == "":
+			addAttrs(m, v.Group())
+		default:
+			m[a.Key] = attrMap(v.Group())
+		}
+	}
+}
+
 // attrValue is an attribute as its event keeps it. JSON writes most errors as {}
-// and a duration as a bare number, so these two are kept as their text. An error
+// and a duration as a bare number, so these two are kept as their text, and so is a
+// float that JSON cannot hold: a rate of 0/0 in a line must not stop a run. An error
 // of a secret type stays as it is: encoding the event then refuses it.
 func attrValue(v slog.Value) any {
 	x := v.Any()
 	switch t := x.(type) {
 	case time.Duration:
 		return t.String()
+	case float64:
+		if math.IsNaN(t) || math.IsInf(t, 0) {
+			return fmt.Sprint(t)
+		}
 	case error:
 		if refuseSecret(t) == nil {
 			return strings.ToValidUTF8(fmt.Sprint(t), "\uFFFD") // Sprint survives an error whose own method panics

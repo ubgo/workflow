@@ -61,6 +61,9 @@ func (sinceReached) waitOpt(s *waitSettings) { s.sinceReached = true }
 // never decides this month's. When a reset makes the wait again, it takes the signal that
 // it took the last time, and passes over one that was too old for it then.
 //
+// With a [Timeout] below 0, as of a date that passed before a late run came here, a new wait
+// takes nothing and ends with ErrTimeout at once: what is there already came before it.
+//
 // A flow that waits again after a reminder has a second wait: with SinceReached that one
 // passes over an answer that came while the reminder was sent. Put what is answered, such
 // as the number of the offer, in the signal instead, and wait again when it is another.

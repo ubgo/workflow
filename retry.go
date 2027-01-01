@@ -22,13 +22,13 @@ import (
 // With Attempts it ends after that many tries, with
 // Until at that time, and with both at whichever comes first. One that has a delay
 // and neither of the two never retries, and nobody means that: it is refused with
-// ErrMisuse, by Define and by the call, and so is a field below 0. The backoff
+// ErrMisuse, by Define and by the call, and so is a field below 0 or a Jitter above 1. The backoff
 // doubles; a curve of its own is DelayFor.
 type RetryPolicy struct {
 	Attempts int           // tries in all, the first included, without those a crash cut off; 1: no retry
 	Initial  time.Duration // the first delay, doubled up to Max; 0: the next try is due at once
 	Max      time.Duration // the longest delay of the backoff; 0: no bound. It does not cut one from RetryAfter or DelayFor
-	Jitter   float64       // 0.2 moves each delay by up to 20% either way, never past Max
+	Jitter   float64       // from 0 to 1: 0.2 moves each delay by up to 20% either way, never past Max
 	// No try starts this long after the first one, also when the run was stopped or
 	// waited in a queue meanwhile. A reset that makes the call again gives it the whole
 	// time again. Set it well above the worker's poll; 0: no end.
@@ -45,6 +45,8 @@ func (p RetryPolicy) check() error {
 	switch {
 	case p.Attempts < 0 || p.Until < 0 || p.Initial < 0 || p.Max < 0 || p.Jitter < 0:
 		return fmt.Errorf("%w: a RetryPolicy with a field below 0: Attempts %d, Initial %v, Max %v, Jitter %v, Until %v", ErrMisuse, p.Attempts, p.Initial, p.Max, p.Jitter, p.Until)
+	case p.Jitter > 1 || math.IsNaN(p.Jitter):
+		return fmt.Errorf("%w: a RetryPolicy with a Jitter of %v: it is a share of the delay from 0 to 1, such as 0.2 for 20%%", ErrMisuse, p.Jitter)
 	case p.Attempts == 0 && p.Until == 0 && (p.Initial > 0 || p.Max > 0 || p.Jitter > 0 || p.DelayFor != nil):
 		return fmt.Errorf("%w: a RetryPolicy with a delay and neither Attempts nor Until never retries: Attempts is the number of tries, the first included", ErrMisuse)
 	}

@@ -169,8 +169,9 @@ func serve(ctx context.Context, worker *engine.Worker) error {
 // alone: call undo again for it, for a cancelled one is never made again.
 //
 // Run it when nobody repairs runs: one that is reset between the last look and the
-// cancel is cancelled all the same. A cancel gives no money back, and it frees a key
-// without KeepKey: undo such a run first, and only then start its work anew.
+// cancel is cancelled all the same. A cancel gives no money back: call undo for such a run
+// afterwards, before Retention deletes it. It also frees a key without KeepKey, so stop a
+// webhook that repeats before the cancel, and start the work anew only after the undo.
 func giveUp(ctx context.Context, eng *engine.Engine, t time.Time) (n int, err error) {
 	var unread error
 	q := backend.RunQuery{Statuses: []workflow.RunStatus{workflow.StatusFailed}, Limit: 200}

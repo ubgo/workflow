@@ -32,7 +32,7 @@ A failed try is repeated inside the call, with the same input and the same [Call
 | `Attempts` | tries in all, the first one included. 0 with no `Until`: one try, no retry |
 | `Initial` | the first delay; it doubles each time. 0: try again at once |
 | `Max` | the longest delay. 0: no limit |
-| `Jitter` | 0.2 moves each delay by up to 20% either way, so that many runs do not return together |
+| `Jitter` | 0.2 moves each delay by up to 20% either way, so that many runs do not return together. It is a share from 0 to 1, and 20 is refused |
 | `Until` | no try starts this long after the first one, also when the run was stopped meanwhile: see [Late tries](#late-tries) |
 | `DelayFor` | a function that chooses the delay for an error: `true` uses its delay, `false` the normal one |
 
@@ -40,7 +40,7 @@ A policy with a delay and neither `Attempts` nor `Until` would never retry, so i
 
 ### Late tries
 
-A program can stop on Friday between two tries and be started again on Monday. With `Until`, the next try does not start then: the call fails, and a person decides. If the last try ended, you get its error. If it was cut off, the error has the code `abandoned` and says that nobody knows whether the try acted. The failure is never a definite no, so a [reset](recovery.md) sends the same key again, and the time counts from the beginning.
+A program can stop on Friday between two tries and be started again on Monday. With `Until`, the next try does not start then: the call fails, and a person decides. If the last try ended, you get its error. If it was cut off, the error has the code `abandoned` and says that nobody knows whether the try acted. The failure is no definite no, unless no try ever sent anything. So a [reset](recovery.md) sends the same key again, and the time counts from the beginning.
 
 This matters where a late try does harm, as with a [payment](../guides/payment-provider.md#after-the-provider-forgot). It has a price: a run that was down, or stood in a queue between two tries, for longer than `Until` needs a person, also when a late try would have been fine. For such work leave `Until` out and use `Attempts`. And keep `Until` well above the delays: a retry that is due a moment before the bound may start a moment too late.
 

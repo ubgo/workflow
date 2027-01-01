@@ -45,6 +45,8 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Changed
 
+- `RetryPolicy` refuses a `Jitter` above 1 or NaN with `ErrMisuse`. A 20 meant for 20% made about half of the delays 0.
+- `Event` keeps the attributes of a group without a key beside the others, as `log/slog` does. They went under the key "", where a second such group replaced the first. A float that is NaN or infinite is saved as its text, where it stopped the run.
 - The refusal of a reset that would go back over something given back names `undo.Run` too, where something still stands or may. It is the one way to finish a child of a `Spawn` that failed in the middle of giving back and whose siblings have ended.
 - `admin`: `POST /runs/{id}/reset` needs `seen`, the `mark` of its preview, and answers 400 without one. The page sends it. `cli`: `reset` needs `--seen`, which `reset --preview` prints. The flags `--attempt` and `--generation` are gone, since they looked at the run alone: a script takes `mark` from `reset --preview --json` and passes it as `--seen`.
 - `engine`: a child of `Call` or `Spawn` has the priority of its parent. It had 0, so the children of an urgent run waited behind all others.

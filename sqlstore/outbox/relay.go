@@ -65,7 +65,11 @@ func WithLease(d time.Duration) RelayOption {
 }
 
 // WithStartTimeout sets how long one start on the host may take (default 10 seconds).
-// A longer one is a failure, and the entry is tried again. It must be above zero.
+// The start gets a context that ends then. One that returns without a run is a failure,
+// and the entry is tried again. Code of the app that ignores its context, such as a start
+// interceptor or a codec, is not cut off: until it returns this relay starts nothing else,
+// its Stop waits, and another relay can take the entry and hang in the same code. It must be
+// above zero.
 func WithStartTimeout(d time.Duration) RelayOption {
 	return func(r *Relay) error {
 		r.timeout = d
@@ -238,7 +242,8 @@ func (r *Relay) Start(ctx context.Context) error {
 	return nil
 }
 
-// Stop ends the relay and waits until it has. Entries it had claimed and not started
+// Stop ends the relay and waits until it has, also for a start in flight: see
+// WithStartTimeout for one that ignores its context. Entries it had claimed and not started
 // are free for other relays at once. It may be called again, and before Start,
 // where it does nothing. A DeadFunc and a DropFunc run on the relay's goroutine: one that
 // calls Stop waits for itself for ever, so call it in another goroutine there.

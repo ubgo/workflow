@@ -458,6 +458,9 @@ func TestAPolicyThatNeverRetriesIsRefused(t *testing.T) {
 		"Until below 0":     {Attempts: 3, Until: -time.Second},
 		"a delay below 0":   {Attempts: 3, Initial: -time.Second},
 		"a longest below 0": {Attempts: 3, Max: -time.Second},
+		"a jitter below 0":  {Attempts: 3, Initial: time.Second, Jitter: -0.2},
+		"a jitter of 20":    {Attempts: 3, Initial: time.Second, Jitter: 20}, // for 20%
+		"a jitter of NaN":   {Attempts: 3, Initial: time.Second, Jitter: math.NaN()},
 	} {
 		body := func(workflow.Ctx, string) (string, error) { return "", nil }
 		for where, opt := range map[string]workflow.DefineOption{"Retry": workflow.Retry(p), "JobRetry": workflow.JobRetry(p)} {
@@ -481,7 +484,7 @@ func TestAPolicyThatNeverRetriesIsRefused(t *testing.T) {
 			}
 		}
 	}
-	for name, p := range map[string]workflow.RetryPolicy{"none": {}, "one try": {Attempts: 1, Initial: time.Second}, "a time": {Until: time.Minute}} {
+	for name, p := range map[string]workflow.RetryPolicy{"none": {}, "one try": {Attempts: 1, Initial: time.Second}, "a time": {Until: time.Minute}, "a whole jitter": {Attempts: 2, Initial: time.Second, Jitter: 1}} {
 		if err := workflow.Define("f", func(workflow.Ctx, string) (string, error) { return "", nil }, workflow.Retry(p)).Err(); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}

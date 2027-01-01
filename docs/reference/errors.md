@@ -65,7 +65,7 @@ A failed call returns a `*workflow.CallError`. Your own errors can be compared a
 | `undo.ErrNotStopped` | the run, or one below or above it, is still at work, or went on while it was undone; it matches `ErrMisuse` too, so ask for this one first | wait until they have stopped, then call `undo.Run` again: it undoes nothing twice |
 | `update.ErrNoReply` | the run stopped or moved on and did not answer | look at the run before you ask again: it may still act on the first request |
 | `update.ErrReplyFailed` | the flow answered with an error | read its text |
-| `ratelimit.ErrThrottled` | there is no room for the call now | nothing: the call is tried again later |
+| `ratelimit.ErrThrottled` | there is no room for the call now | the call is tried again later if its `Retry` allows one more try, else it fails. To wait without spending a try, use `TakeOrSnooze` |
 | `guard.ErrSource` | the start does not say where it comes from, or may not come from there | see [Guard](../libraries/guard.md) |
 | `cron.ErrBuilder` | a schedule built from Go calls is not valid | correct the call the text names |
 | `cron.ErrCalendar` | a schedule given as a calendar is not valid | correct the field the text names |
