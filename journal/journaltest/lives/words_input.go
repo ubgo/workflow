@@ -130,7 +130,7 @@ func (m *wordLife) askAt(c charge, price string) (string, error) {
 // isPriced reports whether the step is a call with a price, and whether this attempt gives
 // back what it did. A refund that a reset kept is still made.
 func (m *wordLife) isPriced(at place, s wordStep) (priced, back bool) {
-	if !strings.HasPrefix(s.what, stepPriced) {
+	if !strings.HasPrefix(s.what, stepPriced) || m.mixed != nil { // a mixed order gives it back as any other step
 		return false, false
 	}
 	return true, m.madeIn(at, s.id+"-back") == m.prices.backAt

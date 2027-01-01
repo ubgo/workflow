@@ -71,6 +71,7 @@ type codecs struct {
 	m         *wordLife
 	of        map[int]trouble // by attempt
 	keys      string          // what becomes of them
+	isQuiet   bool            // it never fails; only its keys change
 	isUnkeyed bool            // the charge sends no key
 	isSecond  bool            // the first reset begins at the call after the charge
 	attempt   int             // the one that runs now
@@ -147,7 +148,7 @@ func (c *codecs) load() {
 
 // begins is told of each pass of the order.
 func (c *codecs) begins(at place) {
-	if c == nil || at.path != "" || at.attempt == c.attempt {
+	if c == nil || c.isQuiet || at.path != "" || at.attempt == c.attempt {
 		return
 	}
 	c.attempt = at.attempt
@@ -169,6 +170,9 @@ func (c *codecs) changeKeys() {
 	c.ring, c.lacks = 2, c.keys == keysMissing
 	c.load()
 	c.m.count[c.keys]++
+	if c.m.mixed != nil {
+		c.m.count[mixedKeys]++
+	}
 	c.m.say("%s", c.keys)
 }
 
@@ -369,7 +373,7 @@ func (c *codecs) failsInUndo() {
 		return
 	}
 	c.isHit, c.undoing = false, 0
-	if c.m.r.Intn(2) == 0 {
+	if !c.isQuiet && c.m.r.Intn(2) == 0 {
 		c.undoing, c.inUndo = 1+c.m.r.Intn(6), pick[error](c.m.r, away{}, errRefused, workflow.Permanent(errRefused))
 	}
 }

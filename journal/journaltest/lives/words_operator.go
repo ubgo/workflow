@@ -109,7 +109,9 @@ func (m *wordLife) moveOn() {
 		m.Fatal(err, m.log)
 	}
 	m.count["an order goes on with another version"]++
-	m.next[m.view().Attempt] = m.operated.more
+	if m.operated != nil {
+		m.next[m.view().Attempt] = m.operated.more
+	}
 	m.top.version = 2
 	last := m.top
 	for last.next != nil {

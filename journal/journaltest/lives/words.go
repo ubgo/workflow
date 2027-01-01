@@ -61,6 +61,7 @@ type WordGroup struct {
 	links     bool // the seed names a refund that is sent without its link, and later with it
 	joins     bool // the seed names how the errors of two calls are joined
 	reuses    bool // the order is undone and deleted, and another one begins under its id
+	mixed     bool // any order meets the events that other groups make orders for
 	plain     bool // half of the refunds have no key
 	moves     bool // the seed names a payment that the second attempt never sends, at another place than before
 }
@@ -122,6 +123,7 @@ var WordGroups = []WordGroup{
 	{Name: "refunds without a key", kinds: []string{stepKeyed, stepUnkeyed, stepChild}, plain: true, drops: true, Stories: []string{
 		"a refund by a " + backByPlain, "a refund by a " + backByFunc,
 	}},
+	{Name: "orders that meet every event", kinds: []string{stepKeyed, stepPriced, stepUnkeyed, stepRun, stepChild, stepCancelled}, mixed: true, Stories: mixedStories},
 	{Name: "a prune between a refund and the undo", kinds: []string{stepKeyed, stepChild, stepChild}, prunes: true,
 		Stories: []string{byPerson, deletedByPerson, chargedAgain, leftToUndo, namedByPerson}},
 	{Name: "an id that another order had", kinds: []string{stepKeyed, stepUnkeyed, stepRun, stepChild}, reuses: true,
@@ -222,6 +224,7 @@ type wordLife struct {
 	layout      *layouts                                         // which calls a step makes, nil in other groups
 	charging    *chargeInFlight                                  // the charge that a release changes, nil in other groups
 	refunders   *refunders                                       // how each attempt gives back, nil in other groups
+	mixed       *mixed                                           // what comes to any order, nil in other groups
 	options     *resetOptions                                    // the reset with all its options, nil in other groups
 	again       *refundAgain                                     // the refund that is started again, nil in other groups
 	childPrice  *childPrice                                      // of a group whose child has a price, nil in other groups
@@ -348,6 +351,8 @@ func (g WordGroup) life(t testing.TB, st WordStore, run workflow.RunID, seed int
 		m.undoAndAsk(seed)
 	case g.joins:
 		m.joinErrors(seed)
+	case g.mixed:
+		m.mix(seed)
 	case g.plain:
 		m.takeKeys(m.top, rand.New(rand.NewSource(seed+4)))
 	case g.moves:
@@ -496,7 +501,7 @@ func (m *wordLife) live() {
 			x = 0
 		}
 		switch {
-		case m.operates():
+		case m.operates(), m.mixed.changesBody(m):
 		case x < 6 && (!m.undos || x < 3):
 			m.reset()
 		case x < 8:
@@ -782,6 +787,7 @@ func (m *wordLife) reset() {
 	if x, ok := m.namedReset(v); ok {
 		req = x
 	}
+	m.mixed.keeps(m, &req)
 	plan, err := journal.PlanReset(v, req, m.read)
 	m.say("reset from %s, keep done %v, new key %v: notes %q, unknown %q, raises %q, %v",
 		req.From, req.KeepDone, req.NextKey, plan.Notes, plan.Unknown, plan.Raises, err)
