@@ -441,7 +441,7 @@ func (m *changedLife) cancels(runs []journal.View, i int, isCause bool) error {
 	if i == 0 || v.Status != journal.RunChanged || runs[i-1].Status != journal.RunChanged {
 		return nil
 	}
-	isUndone := slices.ContainsFunc(runs[:i+1], func(v journal.View) bool { return v.Undone != nil })
+	isUndone := slices.ContainsFunc(runs[:i+1], func(v journal.View) bool { return holds(v) })
 	isFirst := !slices.ContainsFunc(runs, func(v journal.View) bool { return v.Attempt > 1 }) // a later one may have stopped for more
 	above := m.view(runs[i-1].Run)
 	if !isUndone {
@@ -455,7 +455,7 @@ func (m *changedLife) cancels(runs []journal.View, i int, isCause bool) error {
 	switch {
 	case m.aloneOf == v.Run:
 		form = cancelAlone
-	case i > 1 && runs[i-1].Undone == nil:
+	case i > 1 && !holds(runs[i-1]):
 		form = cancelBelowThree
 	}
 	m.count[form]++
@@ -465,10 +465,16 @@ func (m *changedLife) cancels(runs []journal.View, i int, isCause bool) error {
 	return nil
 }
 
+// holds reports whether an undo holds the run.
+func holds(v journal.View) bool {
+	_, is := v.UndoHolds()
+	return is
+}
+
 // holdMarks holds that no run goes on that an undo marked.
 func (m *changedLife) holdMarks() {
 	for i, v := range m.runs() {
-		if v.Undone != nil && !v.Status.Stopped() {
+		if holds(v) && !v.Status.Stopped() {
 			m.lie("a run that undo gave back from goes on", "run %d is %s", i, v.Status)
 		}
 	}
