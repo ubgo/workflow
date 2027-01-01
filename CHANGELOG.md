@@ -33,6 +33,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `workflowvet` advises on a `Go` branch whose `Future` is thrown away: its error is lost, and the run ends done.
 - `engine/backend`: `UpTo` is the rule for a count of 0 or below: a method that reads or changes up to n things then does nothing. `memory` and `sqlstore` call it, and `engine/backendtest` has cases for it.
 - `journal`: `ErrTooSlow` is in the error of a write that was too big for the time it had while the database answered others. `sqlstore` returns it on Postgres when it saves a result of 1 MiB or more, or starts a child with such an input, never in an outage or after a wait for a lock.
+- `journal.View.ResetPoints` and `Engine.ResetPoints` say at which calls a reset of a failed run may begin, the best one first, each with its reason: the failed call that the error wraps, and each `Spawn` with a failed child. Every app that let an operator reset a run had to work that out from the docs. One thing is not as the docs had it: when the error wraps no call, the last failed call comes after a `Spawn` with a failed child, marked as a guess, also when it is the earlier one.
 - `journal`: `ClockTx` is an optional ability of a `Tx`: it tells the store's own time. The store times the end of a pass with it, as it does refunds. `sqlstore` has it.
 - `journal`: `LiveTx` is an optional ability of a `Tx`: it tells which of many runs have not ended. A run that ends then reads only the children it has to cancel. Without it each child is read, as before.
 

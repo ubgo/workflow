@@ -81,29 +81,10 @@ func (e *Engine) Resume(ctx context.Context, ref workflow.RunRef) error {
 // time, and only their keys keep the other side from doing it twice. A run that is
 // done can be reset too: from FromStart it does all the work of its generation again.
 //
-// For a failed run, the From to begin with is Anchor in the [journal.View] that
-// Read of package engine/history returns: the failed call that the run's error
-// wraps. When it wraps several, as after two failed branches, Anchor is the one
-// that began first, so the reset makes the others again too. The Call of a
-// [workflow.RunError] is the first that the error names, which may be a later one:
-// a reset from there keeps the earlier failure. When it wraps none, Anchor is the
-// last call that failed, and "" when none did. With no failed child either, the flow's
-// own code failed: correct it and use [Engine.Resume], which keeps all that was saved.
-// FromStart does everything again. A plain job begins at FromBody: none of its Records has
-// RunsOrWaits true.
-//
-// The failure of a Spawn's child is no failed call of its parent. Anchor is then "", or
-// an earlier call that failed, and neither is the place to begin. Reset the parent from
-// the key of the Spawn ("month#0"), with KeepDone: the children that are done stay, and
-// the others start again. To find that key, ask Get for each run in the Children of the
-// View: it is the Record of the one that failed.
-//
-// When a run has both, a failed call and a Spawn with a failed child, begin at the earlier
-// of the two by Record.Seq, with KeepDone: all after it is made again, while a reset from the
-// later one keeps the earlier failure. Begin at the later one when the flow handled
-// the earlier failure and that answer may stay, such as a card that was refused before
-// another one paid: from the earlier one, both would be asked again. Of several Spawns take the
-// earliest that has a failed child. ExampleEngine_Reset_failedChild shows it.
+// For a failed run, [Engine.ResetPoints] says at which calls to begin, the best one first:
+// a failed call, or a Spawn with a failed child. When it says none, the flow's own
+// code failed: correct it and use [Engine.Resume], which keeps all that was saved.
+// FromStart does everything again. ExampleEngine_Reset_failedChild shows it.
 //
 // A failed child that gave something back, or may have, cannot start again: the reset is
 // refused with a [journal.ForwardError]. To give back the rest, call undo.Run, as
@@ -200,6 +181,27 @@ func (e *Engine) giveBackOperator(ctx context.Context, run workflow.RunID, lease
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	_, _ = e.be.Settle(ctx, lease, journal.Settlement{Run: run, Abandon: true})
+}
+
+// ResetPoints says at which calls a Reset of a failed run may begin, the one to take by
+// default first, each with its reason; [journal.View.ResetPoints] has the rules. It
+// changes nothing. Show the PlanReset of a point to the person who decides. There is none
+// for a run that is not failed, and for one in which no call failed: use [Engine.Resume] for
+// that. It needs a backend that can show histories (ErrUnsupported, backend.CapView).
+func (e *Engine) ResetPoints(ctx context.Context, ref workflow.RunRef) ([]journal.ResetPoint, error) {
+	vw, err := backend.As[backend.Viewer](e.be, backend.CapView)
+	if err != nil {
+		return nil, err
+	}
+	row, err := e.target(ctx, ref, "find where to reset")
+	if err != nil {
+		return nil, err
+	}
+	v, err := vw.View(ctx, row.ID)
+	if err != nil {
+		return nil, err
+	}
+	return v.ResetPoints(func(id workflow.RunID) (journal.View, error) { return vw.View(ctx, id) })
 }
 
 // PlanReset says what a Reset with the same request would do, and changes
