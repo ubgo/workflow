@@ -1,6 +1,7 @@
 package journal
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -47,7 +48,7 @@ func TestNothingThatMayStandIsMissingFromTheList(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			st := &RunState{}
 			st.Run, st.Status, st.Attempt, st.Instance, st.Generation = "parcel", RunRunning, 1, "i", 1
-			st.Parent, st.Children = &Parent{Run: "order", Identity: "parcel"}, c.kids
+			st.Parent, st.Children = &Parent{Run: "order", Identity: "parcel"}, slices.Clone(c.kids) // noteWentOn writes into them
 			st.Calls = map[string]*Stored{}
 			for i, r := range c.calls {
 				r.Seq = int64(i + 1)
