@@ -128,7 +128,7 @@ func TestAWithdrawnEndInTheErrorOfAJobKeepsItsBackoff(t *testing.T) {
 	policy := workflow.RetryPolicy{Attempts: 2, Initial: time.Hour}
 	job := workflow.Define("meets-one", func(workflow.Ctx, in) (out, error) {
 		return out{}, fmt.Errorf("the inner run: %w", journal.ErrWithdrawn)
-	}, workflow.Retry(policy))
+	}, workflow.JobRetry(policy))
 	r.worker(r.eng, defs(job))
 	h, err := job.Start(r.ctx, r.eng, in{ID: "j"})
 	if err != nil {
