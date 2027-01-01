@@ -348,6 +348,12 @@ func (p *pass) refreshSignals() error {
 	if p.req.Replay {
 		return nil
 	}
+	p.mu.Lock()
+	known := map[string]bool{} // a signal that another branch adds during the read is not in this read, and stays
+	for _, s := range p.history.signals {
+		known[s.rec.Key] = true
+	}
+	p.mu.Unlock()
 	snap, err := p.req.Journal.Snapshot(p.store, p.req.Run)
 	if err != nil {
 		return asStoreError(err)
@@ -358,7 +364,7 @@ func (p *pass) refreshSignals() error {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.history.signals = slices.DeleteFunc(p.history.signals, func(s keptSignal) bool { return !s.taken && !kept[s.rec.Key] })
+	p.history.signals = slices.DeleteFunc(p.history.signals, func(s keptSignal) bool { return !s.taken && known[s.rec.Key] && !kept[s.rec.Key] })
 	for _, r := range snap.Records {
 		if r.Kind == journal.KindSignal && !slices.ContainsFunc(p.history.signals, func(s keptSignal) bool { return s.rec.Key == r.Key }) {
 			p.history.addSignal(r, false)

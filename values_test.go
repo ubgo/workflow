@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math/rand/v2"
@@ -507,5 +508,52 @@ func TestANoDoesNotSpeakForTheErrorsBesideIt(t *testing.T) {
 		if _, retry := (RetryPolicy{Attempts: 3}).nextTry(1, startOfTest, startOfTest, c.err); retry != c.retried {
 			t.Errorf("%s: a retry follows: %v, want %v", name, retry, c.retried)
 		}
+	}
+}
+
+// lateAnswer is a journal that lets meanwhile happen between a snapshot and its answer.
+type lateAnswer struct {
+	journal.Journal
+	kept      []journal.Record
+	meanwhile func()
+}
+
+func (j *lateAnswer) Snapshot(context.Context, journal.RunID) (journal.Snapshot, error) {
+	s := journal.Snapshot{Records: slices.Clone(j.kept)}
+	if f := j.meanwhile; f != nil {
+		j.meanwhile = nil
+		f()
+	}
+	return s, nil
+}
+
+// Two Go branches read the signals again at once. The one whose answer comes last read
+// before the signal came: it does not take away what the other one added, or a wait that
+// is due there would end as timed out. A signal withdrawn since is forgotten.
+func TestAnOldReadForgetsNoSignalThatCameSince(t *testing.T) {
+	sig := func(key string, seq int64) journal.Record {
+		return journal.Record{Kind: journal.KindSignal, Key: key, Seq: seq}
+	}
+	withdrawn, stays, came := sig("withdrawn", 1), sig("stays", 2), sig("came", 3)
+	j := &lateAnswer{kept: []journal.Record{withdrawn, stays}}
+	p := &pass{req: journal.PassRequest{Journal: j}, store: context.Background()}
+	refresh := func() {
+		if err := p.refreshSignals(); err != nil {
+			t.Error(err)
+		}
+	}
+	refresh()
+	j.kept = []journal.Record{stays}
+	j.meanwhile = func() {
+		j.kept = append(j.kept, came)
+		refresh()
+	}
+	refresh()
+	var got []string
+	for _, s := range p.history.signals {
+		got = append(got, s.rec.Key)
+	}
+	if want := []string{"stays", "came"}; !slices.Equal(got, want) {
+		t.Errorf("the pass knows the signals %v, want %v", got, want)
 	}
 }
