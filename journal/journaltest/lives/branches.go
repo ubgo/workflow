@@ -79,6 +79,7 @@ type branchLife struct {
 	charges []*branchCharge
 	refunds map[string]bool   // by key
 	lost    map[string]string // by key of a request whose answer never came: the branch it is of
+	heardOf map[string]bool   // the keys of the charges that the run was told of, in whichever attempt
 	unclear map[string]bool   // by branch and attempt: isUnclear, as it was at the end of the attempt
 	asked   map[string]string // by call that was made in this attempt: its key
 	keys    map[string]string // by call: the key it had last
@@ -100,7 +101,7 @@ func Branches(t testing.TB, st WordStore, run workflow.RunID, seed int64) Life {
 		r: rand.New(rand.NewSource(seed)), deaths: rand.New(rand.NewSource(seed)),
 		says:    map[string]int{"a": draw(allSays), "b": draw(allSays)},
 		order:   branchOrders[draw(len(branchOrders))],
-		refunds: map[string]bool{}, lost: map[string]string{}, unclear: map[string]bool{},
+		refunds: map[string]bool{}, lost: map[string]string{}, heardOf: map[string]bool{}, unclear: map[string]bool{},
 		keys: map[string]string{}, count: map[string]int{},
 	}
 	who := draw(2*len(branchBacks) - 1)
@@ -139,6 +140,7 @@ func BranchStories() (out []string) {
 		"two charges at work at one time", "a branch failed while the charge of the other was at work",
 		"a signal came while a branch was at work", "a reset kept the charge of the other branch", "a new key for one of two branches",
 		"a reset was refused, since something was given back", "a reset from a refund that nobody heard of",
+		"a plan warned of a second charge under a new key",
 		"undone at the end", allClear, "something stands",
 	)
 }
@@ -259,6 +261,9 @@ func (m *branchLife) hears(id string, ref workflow.CallRef, number string, err e
 	}
 	if errors.Is(err, errDied) {
 		return
+	}
+	if err == nil { // and so it is saved: a process that dies before that was told nothing
+		m.heardOf[m.keys[id]] = true
 	}
 	got := "charge " + number
 	mine := slices.IndexFunc(m.charges, func(c *branchCharge) bool { return c.id == id && c.key == m.keys[id] })
@@ -550,6 +555,9 @@ func (m *branchLife) reset(from string, newKey bool) bool {
 		m.count["a reset from a refund that nobody heard of"]++
 	}
 	m.say("reset from %s, new key %v: keeps %v, notes %q, unknown %q", from, newKey, plan.Kept, plan.Notes, plan.Unknown)
+	if m.holdNewKeyNote(from, newKey, plan); m.fault != "" {
+		return false
+	}
 	if err := m.startAgain(req); err != nil {
 		m.lie("the plan takes a reset that the store refuses", "%v", err)
 		return false
@@ -577,6 +585,30 @@ func (m *branchLife) reset(from string, newKey bool) bool {
 		m.holdPlan(plan, before, stood, req.NextKey)
 	}
 	return m.fault == ""
+}
+
+// holdNewKeyNote holds the warning that a new key makes a second charge beside one that the call
+// made, or may have, in whichever attempt and under whichever key: it comes with each of these, says
+// that the charge is done when somebody heard so, and comes with no other.
+func (m *branchLife) holdNewKeyNote(from string, newKey bool, plan journal.ResetPlan) {
+	const isDone, isMaybe = "the call is done already", "nobody knows whether the call is done"
+	warns := func(words string) bool {
+		return slices.ContainsFunc(plan.Notes, func(n string) bool {
+			return strings.HasPrefix(n, "NextKey gives "+from+"#0") && strings.Contains(n, words)
+		})
+	}
+	isHeard := func(c *branchCharge) bool { return c.id == from && c.back == 0 && m.heardOf[c.key] }
+	isWarned := warns(isDone) || warns(isMaybe)
+	switch {
+	case newKey && slices.ContainsFunc(m.charges, isHeard) && !warns(isDone):
+		m.lie("the plan does not warn that a new key makes a second charge", "%s: %q", from, plan.Notes)
+	case newKey && m.stands(from) && !isWarned:
+		m.lie("the plan does not warn that a new key may make a second charge", "%s: %q", from, plan.Notes)
+	case isWarned && !(newKey && (m.stands(from) || m.isUnclear(from))):
+		m.lie("the plan warns of a second charge, and there is no first", "%s: %q", from, plan.Notes)
+	case isWarned:
+		m.count["a plan warned of a second charge under a new key"]++
+	}
 }
 
 // holdRefusal holds a refused reset to what this life gave back: each compensation that the
@@ -673,7 +705,7 @@ func (m *branchLife) actions() (actions []undo.Action) {
 // holdReaders asks all who read the history of the run: no two may contradict one another.
 func (m *branchLife) holdReaders(actions []undo.Action) {
 	isOpen := func(key string) bool {
-		return m.lost[key] != "" && slices.ContainsFunc(m.charges, func(c *branchCharge) bool { return c.key == key })
+		return m.lost[key] != "" && !m.heardOf[key] && slices.ContainsFunc(m.charges, func(c *branchCharge) bool { return c.key == key })
 	}
 	report, err := agree.Readers{Store: m.st, Run: m.id, Actions: actions, Open: isOpen}.Contradict(bg)
 	if err != nil {

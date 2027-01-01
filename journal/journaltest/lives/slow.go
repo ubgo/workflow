@@ -36,11 +36,11 @@ const (
 // SlowPoints are those that a pass comes to without its lock. They may be slow in a synctest
 // bubble, where no time passes while a goroutine waits for a lock.
 func SlowPoints() []SlowPoint {
-	return []SlowPoint{SlowNowhere, SlowOpen, SlowSeal, SlowRead, SlowObserver, SlowAction, SlowBranch}
+	return []SlowPoint{SlowNowhere, SlowOpen, SlowRead, SlowObserver, SlowAction, SlowBranch}
 }
 
-// SlowLockedPoints are those that hold the lock of the pass meanwhile: they need real time.
-func SlowLockedPoints() []SlowPoint { return []SlowPoint{SlowSave, SlowClock} }
+// SlowLockedPoints are those that hold the lock of the pass meanwhile, now and then: they need real time.
+func SlowLockedPoints() []SlowPoint { return []SlowPoint{SlowSave, SlowClock, SlowSeal} }
 
 // How a step of a branch goes before it works.
 const (

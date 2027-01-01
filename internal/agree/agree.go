@@ -427,18 +427,11 @@ func (q Readers) Contradict(ctx context.Context) (Report, error) {
 	if err != nil {
 		return Report{}, err
 	}
-	q.askReset(h, &s, read)
-	listed := &s
-	if s.isUndone { // the refusal for an undo has no list: hold the one that it came before
-		listed = &said{standings: map[*thing]string{}, began: map[*thing]bool{}, undo: s.undo}
-		if err := q.askStandings(h, listed, unmarked(read)); err != nil {
-			return Report{}, err
-		}
-		if q.askReset(h, listed, unmarked(read)); listed.isUndone {
-			return Report{}, errors.New("the history without its marks is refused for an undo")
-		}
+	listed, above, err := q.askList(h, &s, read)
+	if err != nil {
+		return Report{}, err
 	}
-	sayListed := sayBy(listed)
+	sayListed, sayAbove := sayBy(listed), sayBy(above)
 	if calls, _ := h.views[q.Run].UndoHolds(); len(calls) > 0 && !s.isUndone && s.isPlanned {
 		found = append(found, Contradiction{"a reset would build on what an undo gave back", fmt.Sprint(calls)})
 	}
@@ -450,8 +443,8 @@ func (q Readers) Contradict(ctx context.Context) (Report, error) {
 		if listed.reset == nil && listed.isPlanned && listed.standings[t] == givenBack && h.isCurrent(q.Run, t) {
 			sayListed(t, "the run gave something back, and the plan of a reset has no list", "")
 		}
-		if state, ok := listed.reset[t]; listed.reset != nil && (ok || listed.standings[t] != nothing) && cmp.Or(state, nothing) != listed.listWord(t) {
-			sayListed(t, "the list of a reset and Standings contradict one another", "")
+		if state, ok := above.reset[t]; above.reset != nil && (ok || above.standings[t] != nothing) && cmp.Or(state, nothing) != above.listWord(t) {
+			sayAbove(t, "the list of a reset and Standings contradict one another", "")
 		}
 	}
 	h.holdPruned(&s, isAsked, say)
@@ -527,7 +520,12 @@ func (s *said) listWord(t *thing) string {
 
 // askStandings asks for all that stands, and folds it for each thing.
 func (q Readers) askStandings(h *history, s *said, read journal.ReadRun) error {
-	err := journal.Standings(read, q.Run, func(x journal.Standing) error { s.all = append(s.all, x); return nil })
+	return h.askStandings(q.Run, s, read)
+}
+
+// askStandings is Readers.askStandings by what is asked of run, which is the one that h is of, or is above it.
+func (h *history) askStandings(run journal.RunID, s *said, read journal.ReadRun) error {
+	err := journal.Standings(read, run, func(x journal.Standing) error { s.all = append(s.all, x); return nil })
 	for _, t := range h.things {
 		s.standings[t] = foldStandings(t, s.all)
 		s.began[t] = slices.ContainsFunc(s.all, func(x journal.Standing) bool {
@@ -709,6 +707,49 @@ var resetStates = map[journal.EffectState]string{
 	journal.EffectUndoBegan: undoBegan,
 }
 
+// askList asks a reset for its list. listed is what it says, beside what Standings says of the run alone. above is
+// the same beside what Standings says of the run at the top: that is what the list is of, so for a child it knows
+// what the runs above gave back, which Standings of the child alone does not promise to know.
+func (q Readers) askList(h *history, s *said, read journal.ReadRun) (listed, above *said, err error) {
+	q.askReset(h, s, read)
+	if listed = s; s.isUndone { // the refusal for an undo has no list: hold the one that it came before
+		read = unmarked(read)
+		listed = &said{standings: map[*thing]string{}, began: map[*thing]bool{}, undo: s.undo}
+		if err := q.askStandings(h, listed, read); err != nil {
+			return nil, nil, err
+		}
+		if q.askReset(h, listed, read); listed.isUndone {
+			return nil, nil, errors.New("the history without its marks is refused for an undo")
+		}
+	}
+	top, _ := topOf(h.views[q.Run], read)
+	if top == q.Run {
+		return listed, listed, nil
+	}
+	above = &said{standings: map[*thing]string{}, began: map[*thing]bool{}, undo: s.undo, reset: listed.reset}
+	return listed, above, h.askStandings(top, above, read)
+}
+
+// topOf is the highest run above v that can still be read, or v itself, and whether an undo marked one of them.
+func topOf(v journal.View, read journal.ReadRun) (top journal.RunID, isUndone bool) {
+	for {
+		isUndone = isUndone || v.Undone != nil
+		if v.Parent == nil {
+			return v.Run, isUndone
+		}
+		up, err := v.Above(read)
+		if err != nil { // it is gone: the list begins below it
+			return v.Run, isUndone
+		}
+		v = up
+	}
+}
+
+func isUndoneHereOrAbove(v journal.View, read journal.ReadRun) bool {
+	_, is := topOf(v, read)
+	return is
+}
+
 // askReset asks for the plan of a reset from the start. It may be refused with a list.
 func (q Readers) askReset(h *history, s *said, read journal.ReadRun) {
 	view, err := read(q.Run)
@@ -720,7 +761,7 @@ func (q Readers) askReset(h *history, s *said, read journal.ReadRun) {
 	var refused *journal.ForwardError
 	switch {
 	case errors.As(err, &refused):
-		if effects = refused.Effects; len(effects) == 0 && view.Undone != nil {
+		if effects = refused.Effects; len(effects) == 0 && isUndoneHereOrAbove(view, read) {
 			s.isUndone = true // refused for the undo alone, which comes before any list
 			return
 		}

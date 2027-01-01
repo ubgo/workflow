@@ -10,9 +10,9 @@ import (
 	"github.com/ubgo/workflow/journal/journaltest/lives"
 )
 
-// A run with branches comes to its end on its own, however slow a codec, a store, an Observer, an
-// action or a branch is: no next try is forgotten, and no run stops as changed for a slow
-// host (lives.SlowBranches). The graces pass in a bubble, so they take no time.
+// A run with branches comes to its end on its own, however slow a codec that opens, a store
+// that reads, an Observer, an action or a branch is: no next try is forgotten, and no run stops as
+// changed for a slow host (lives.SlowBranches). The graces pass in a bubble, so they take no time.
 func TestARunWithSlowBranchesForgetsNothing(t *testing.T) {
 	t.Parallel()
 	if share := shareOf(t); !share.Has(0) {
@@ -30,7 +30,7 @@ func TestARunWithSlowBranchesForgetsNothing(t *testing.T) {
 	all.Report(t, lives.SlowStories(lives.SlowPoints()))
 }
 
-// So it is when the store that saves is slow, or the clock. Those hold the lock of the pass, which no
+// So it is when the store that saves is slow, or the clock, or the codec that seals. Those hold the lock of the pass, which no
 // bubble can wait for, so here the graces are real and short, and the lives few.
 func TestARunWithASlowStoreForgetsNothing(t *testing.T) {
 	t.Parallel()

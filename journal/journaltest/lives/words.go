@@ -641,6 +641,8 @@ func (m *wordLife) holdError(err error) {
 		m.lie("the order says that nothing is left, and a "+stand[0].what+" stands", "%v", err)
 	case m.saidNo[""] && len(stand) > 0 && !left:
 		m.lie("the order does not say what may still stand", "%v", err)
+	case m.noOf[""] && !workflow.IsPermanent(err) && m.isAllClear("") && m.wentOnWithoutCalls():
+		m.count["the order is careful about a generation that went on without a saved call"]++ // it may have acted by itself
 	case m.noOf[""] && !workflow.IsPermanent(err) && m.isAllClear(""):
 		m.lie("the order fails for good where all is clear, and its error is not permanent", "%v", err)
 	case m.unclear || len(stand) > 0 || !m.saidNo[""]: // the error may be that of a child, whose words are of the child
@@ -649,6 +651,18 @@ func (m *wordLife) holdError(err error) {
 	case !workflow.IsPermanent(err):
 		m.lie("the order says no with nothing left, and its error is not permanent", "%v", err)
 	}
+}
+
+// wentOnWithoutCalls reports whether an older generation of the order ended done and saved no call: nobody but its
+// body knows that it did nothing outside one, so the error names the work of that body.
+func (m *wordLife) wentOnWithoutCalls() bool {
+	v, err := m.st.View(bg, m.id)
+	if err != nil {
+		m.Fatal(err, m.log)
+	}
+	return slices.ContainsFunc(v.Past, func(s journal.Stretch) bool {
+		return s.Generation != v.Generation && !s.Called && s.BodyEnd == journal.BodyDone
+	})
 }
 
 // actions are what undo may give back by itself.

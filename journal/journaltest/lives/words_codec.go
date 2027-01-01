@@ -348,17 +348,22 @@ func (m *wordLife) olderBack(at place, path string) (out []*charge) {
 	return out
 }
 
+const heldBack = "Standings was asked about a charge that the flow gave back, with a link to its call"
+
 // holdGivenBack holds Standings to what the life knows by itself: the flow was told of these charges,
 // gave them back and linked that to its call. Nobody may say that one of them simply stands, for then
 // undo gives it back once more.
 func (m *wordLife) holdGivenBack(all []journal.Standing) {
 	for _, s := range all {
-		if s.Pruned || s.Live || s.Gone || s.Word != "" {
+		if s.Pruned || s.Live || s.Gone {
 			continue
 		}
 		at := attemptPath(s.Attempt, pathOf(s.Path+"/"+s.Record.Key))
 		for _, c := range m.linked {
-			if c.run == s.Run && c.gen == s.Generation && (c.run != m.id || slices.Contains(c.at, at)) {
+			if c.run != s.Run || c.gen != s.Generation || !slices.Contains(c.at, at) {
+				continue
+			}
+			if m.count[heldBack]++; s.Word == "" {
 				m.lie("Standings says that a charge stands that the flow gave back, with a link to its call", "%s; it says %s", c.path, wordsOn(all))
 				return
 			}
