@@ -40,8 +40,8 @@ type keyOffers func(key string) map[workflow.RunID]bool
 // lock for a time that goes with their number times that of all runs.
 //
 // The offers stay good while a claim takes runs: one that is taken has its slot promised and
-// leaves the line, so the others keep theirs. A run that ends meanwhile may make room for one
-// more, which the next claim sees.
+// leaves the line, so the others keep theirs. A run that ends, or is taken without an offer,
+// may make room for one more, which the next claim sees.
 func (b *Backend) offersAt(now time.Time) keyOffers {
 	users := sync.OnceValue(b.usersByKey)
 	known := map[string]map[workflow.RunID]bool{}
