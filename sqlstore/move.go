@@ -41,18 +41,26 @@ func (x *sqlTx) move(id workflow.RunID, version int) error {
 // ofPin are the first n runs of a pin in the statuses after an id, by id. cond is one
 // more condition. Each status is a range of an index of its own: asked for
 // together, or with status = ?, Postgres may walk the primary key past the runs
-// of every flow. It is one statement, so no run that changes its status is missed.
+// of every flow. SQLite reads all runs of the status for a range, of whatever flow, and
+// gets the plain question. It is one statement, so no run that changes its status is missed.
 func (x *sqlTx) ofPin(statuses []string, flow string, pin int, cond, after string, n int) ([]journal.RunID, error) {
 	var parts []string
 	var args []any
+	is := "status = ?"
+	if x.s.pg() {
+		is = "status >= ? AND status <= ?"
+	}
 	for i, st := range statuses {
 		parts = append(parts, `SELECT id FROM (
 			SELECT id
 			FROM {runs}
-			WHERE status >= ? AND status <= ? AND flow = ? AND pin = ? AND pruned = 0`+cond+` AND id > ?
+			WHERE `+is+` AND flow = ? AND pin = ? AND pruned = 0`+cond+` AND id > ?
 			ORDER BY status, flow, pin, id
 			LIMIT ?) s`+strconv.Itoa(i))
-		args = append(args, st, st, flow, pin, after, n)
+		if x.s.pg() {
+			args = append(args, st)
+		}
+		args = append(args, st, flow, pin, after, n)
 	}
 	q := strings.Join(parts, `
 		UNION ALL

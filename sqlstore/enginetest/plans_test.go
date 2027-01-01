@@ -34,7 +34,11 @@ func TestNoStatementWalksAllRuns(t *testing.T) {
 		name string
 		add  int  // columns
 		rows bool // and statistics of them
-	}{{"as it is", 0, false}, {"one column more", 1, false}, {"20 columns more", 20, false}, {"many runs", 0, true}} {
+		ties bool // and most have a key, half a parent
+	}{
+		{"as it is", 0, false, false}, {"one column more", 1, false, false}, {"20 columns more", 20, false, false},
+		{"many runs", 0, true, true}, {"many runs without a key or a parent", 0, true, false},
+	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newPruneRig(t, e)
 			runs, db := e.Table(r.loc, "runs"), r.s.DB()
@@ -46,13 +50,14 @@ func TestNoStatementWalksAllRuns(t *testing.T) {
 			}
 			if c.rows {
 				cloneRun(t, r.s, runs, string(r.done("", false)), 20_000)
-				for _, q := range []string{ // most runs have a key, and half of them are children
-					"UPDATE " + runs + " SET key_ref = 'k' || rowid, parent = CASE WHEN rowid % 2 = 0 THEN 'p' || (rowid / 10) END WHERE id LIKE 'c%'",
-					"ANALYZE",
-				} {
+				if c.ties {
+					q := "UPDATE " + runs + " SET key_ref = 'k' || rowid, parent = CASE WHEN rowid % 2 = 0 THEN 'p' || (rowid / 10) END WHERE id LIKE 'c%'"
 					if _, err := db.Exec(q); err != nil {
 						t.Fatal(err)
 					}
+				}
+				if _, err := db.Exec("ANALYZE"); err != nil {
+					t.Fatal(err)
 				}
 				db.SetMaxIdleConns(0) // a connection to SQLite reads the statistics when it opens
 				db.SetMaxIdleConns(1)
@@ -112,7 +117,8 @@ func withLists(q string, n int) string {
 
 // walksAll is the line in the plan of q that reads all of one of the tables: one that goes
 // through it or an index of it from end to end, or that looks into an index for what nearly
-// every run has (pruned and paused are 0) and for nothing else. "" when there is none.
+// every run has (pruned and paused are 0), or for a status by its bounds, and for nothing
+// else. "" when there is none.
 func walksAll(t *testing.T, db *sql.DB, tables []string, q string) string {
 	t.Helper()
 	names := map[string]bool{}
@@ -157,4 +163,4 @@ func walksAll(t *testing.T, db *sql.DB, tables []string, q string) string {
 // the read of the first entry a scan.
 var firstEntry = regexp.MustCompile(`\(SELECT ([\w, ]+) FROM \S+( WHERE \w+ IS NOT NULL)?\s+ORDER BY [\w, ]+ LIMIT 1\)`)
 
-var findsNothing = regexp.MustCompile(`\((pruned|paused)=\?( AND (pruned|paused)=\?)*\)$`)
+var findsNothing = regexp.MustCompile(`\(((pruned|paused)=\?( AND (pruned|paused)=\?)*|status>\? AND status<\?)\)$`)

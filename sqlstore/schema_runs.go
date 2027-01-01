@@ -181,11 +181,14 @@ func runOriginCols() []decl.Column {
 	}
 }
 
-// runIndexes: each names the read it is for.
+// runIndexes: each names the read it is for. One that begins with a column that may be NULL
+// has only the rows with a value. Else an app that runs ANALYZE on its SQLite file before any
+// run has a parent, say, gets statistics in which all runs have the same one, and SQLite then
+// reads all runs to find the children of one.
 func runIndexes() []decl.Index {
 	return []decl.Index{
 		// The latest run of a key, also after the key is free again.
-		decl.Ix("key_ref", "created_at", "id"),
+		decl.Ix("key_ref", "created_at", "id").Where("key_ref"),
 		// The claim: for a queue, a needs value and a flow, the runs it may
 		// take, by priority, pin and due time. It looks up the values it
 		// serves one by one and reads one range for each, so rows that are not
@@ -200,18 +203,18 @@ func runIndexes() []decl.Index {
 		decl.Ix("queue", "status"),
 		// The first waiters of a limit key in each part, in the order of the
 		// claim, without the paused ones (wakeBlocked).
-		decl.Ix("blocked", "paused", "part", "rank", "wake_at", "id"),
+		decl.Ix("blocked", "paused", "part", "rank", "wake_at", "id").Where("blocked"),
 		// The runs claimed for a slot of a key and not admitted yet
 		// (wakeBlocked counts them). They are few, so the index has no others.
 		decl.Ix("woken", "part").Where("woken"),
 		// The runs any claim ends (endDead).
-		decl.Ix("dead_at", "id"),
+		decl.Ix("dead_at", "id").Where("dead_at"),
 		// The children of a run, and those that wait for it to be pruned.
-		decl.Ix("parent", "prune_wait", "id"),
+		decl.Ix("parent", "prune_wait", "id").Where("parent"),
 		// The undo runs of a run that wait for it to be pruned.
 		decl.Ix("undo_of", "prune_wait", "id").Where("undo_of"),
 		// The runs a pruned run made that have no key_until yet.
-		decl.Ix("made_by", "key_until", "id"),
+		decl.Ix("made_by", "key_until", "id").Where("made_by"),
 		// Prune: ended runs, first ended first, for each status. Left out of
 		// what it reads are the kept keys whose run is pruned already, and the
 		// runs that wait for another one to go. It does not begin with pruned,
@@ -220,7 +223,7 @@ func runIndexes() []decl.Index {
 		// finds its few runs, and walks all of them.
 		decl.Ix("status", "pruned", "prune_wait", "ended_at", "id"),
 		// Prune: the live runs with old generations, oldest first.
-		decl.Ix("old_gen", "id"),
+		decl.Ix("old_gen", "id").Where("old_gen"),
 	}
 }
 

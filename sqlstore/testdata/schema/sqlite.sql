@@ -38,7 +38,7 @@ CREATE TABLE "flow_runs" ("id" TEXT NOT NULL, "flow" TEXT NOT NULL, "run_key" TE
 
 CREATE UNIQUE INDEX "flow_runs_key_hash_key" ON "flow_runs" ("key_hash");
 
-CREATE INDEX "flowrun_key_ref_created_at_id" ON "flow_runs" ("key_ref", "created_at", "id");
+CREATE INDEX "flowrun_key_ref_created_at_id" ON "flow_runs" ("key_ref", "created_at", "id") WHERE "key_ref" IS NOT NULL;
 
 CREATE INDEX "flowrun_queue_needs_flow_rank_pin_claim_at_id" ON "flow_runs" ("queue", "needs", "flow", "rank", "pin", "claim_at", "id") WHERE "claim_at" IS NOT NULL;
 
@@ -46,21 +46,21 @@ CREATE INDEX "flowrun_status_flow_pin_id_wake_at_due_at" ON "flow_runs" ("status
 
 CREATE INDEX "flowrun_queue_status" ON "flow_runs" ("queue", "status");
 
-CREATE INDEX "flowrun_blocked_paused_part_rank_wake_at_id" ON "flow_runs" ("blocked", "paused", "part", "rank", "wake_at", "id");
+CREATE INDEX "flowrun_blocked_paused_part_rank_wake_at_id" ON "flow_runs" ("blocked", "paused", "part", "rank", "wake_at", "id") WHERE "blocked" IS NOT NULL;
 
 CREATE INDEX "flowrun_woken_part" ON "flow_runs" ("woken", "part") WHERE "woken" IS NOT NULL;
 
-CREATE INDEX "flowrun_dead_at_id" ON "flow_runs" ("dead_at", "id");
+CREATE INDEX "flowrun_dead_at_id" ON "flow_runs" ("dead_at", "id") WHERE "dead_at" IS NOT NULL;
 
-CREATE INDEX "flowrun_parent_prune_wait_id" ON "flow_runs" ("parent", "prune_wait", "id");
+CREATE INDEX "flowrun_parent_prune_wait_id" ON "flow_runs" ("parent", "prune_wait", "id") WHERE "parent" IS NOT NULL;
 
 CREATE INDEX "flowrun_undo_of_prune_wait_id" ON "flow_runs" ("undo_of", "prune_wait", "id") WHERE "undo_of" IS NOT NULL;
 
-CREATE INDEX "flowrun_made_by_key_until_id" ON "flow_runs" ("made_by", "key_until", "id");
+CREATE INDEX "flowrun_made_by_key_until_id" ON "flow_runs" ("made_by", "key_until", "id") WHERE "made_by" IS NOT NULL;
 
 CREATE INDEX "flowrun_status_pruned_prune_wait_ended_at_id" ON "flow_runs" ("status", "pruned", "prune_wait", "ended_at", "id");
 
-CREATE INDEX "flowrun_old_gen_id" ON "flow_runs" ("old_gen", "id");
+CREATE INDEX "flowrun_old_gen_id" ON "flow_runs" ("old_gen", "id") WHERE "old_gen" IS NOT NULL;
 
 CREATE TABLE "flow_schedules" ("flow" TEXT NOT NULL, "name" TEXT NOT NULL, "def" TEXT NOT NULL, "hash" TEXT NOT NULL, "revision" INTEGER NOT NULL, "next_at" INTEGER NOT NULL, "paused" INTEGER NOT NULL, "last_tick" INTEGER NOT NULL, "last_run" TEXT, "writes" INTEGER NOT NULL, PRIMARY KEY ("flow", "name"));
 

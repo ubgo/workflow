@@ -467,6 +467,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - sqlstore: on SQLite, a schedule with a text in a number column could not be mended by declaring it again with a higher `Revision`, nor by an operator. Both work.
 - sqlstore: when `CancelMatching` stopped at an error after it had cancelled some runs, it told their number alone, which reads as all of them. The error comes with the number.
 - sqlstore: on Postgres, a bulk cancel could deadlock with another write when the call of another run waited for one of the cancelled runs. It locks that run in the same order as all others.
+- sqlstore: on SQLite, `MoveMatching` read every run of a status, of whatever flow, and after an `ANALYZE` made before any run had a parent or a key, the store read all runs to find the children of one.
 
 ## [0.3.0, every module] - not released yet
 
