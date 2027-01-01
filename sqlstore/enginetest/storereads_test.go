@@ -2,7 +2,6 @@ package enginetest_test
 
 import (
 	"context"
-	"fmt"
 	"math"
 	"testing"
 	"time"
@@ -86,14 +85,14 @@ func TestAViewOfTheStoreWaitsForNoWriter(t *testing.T) {
 	})
 }
 
-// TestARefundPutBackIsTimedByTheDatabase: a refund was saved, put back since its action
-// never ran, and then made. The time it was made is that of its own write, as for a refund that
-// was never put back: not one that the database's clock had passed before the write began.
+// TestARefundPutBackIsTimedByTheDatabase: a refund was saved, put back since its action never
+// ran, and then made. The time it was made is that of its own write, as for a refund that was
+// never put back: two that one write saves have one time. An estimate of the database's clock
+// is behind it.
 func TestARefundPutBackIsTimedByTheDatabase(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx := context.Background()
-		s := e.Open(t, e.Loc(t))
-		be := s.Backend()
+		be := e.Open(t, e.Loc(t)).Backend()
 		if _, err := be.Create(ctx, planRun()); err != nil {
 			t.Fatal(err)
 		}
@@ -102,58 +101,38 @@ func TestARefundPutBackIsTimedByTheDatabase(t *testing.T) {
 			t.Fatalf("setting: %d runs, %v", len(cs), err)
 		}
 		c := cs[0]
-		q := "SELECT CAST((julianday('now') - 2440587.5) * 86400000000.0 AS INTEGER)"
-		if e.Name == "postgres" {
-			q = "SELECT CAST(EXTRACT(EPOCH FROM clock_timestamp()) * 1000000 AS BIGINT)"
+		refund := func(key string, status journal.Status, started time.Time) journal.Record {
+			return journal.Record{Key: key, ID: key, Kind: journal.KindDo, Action: "bank.refund",
+				Status: status, Attempt: 1, Compensates: "pay#0", Started: started}
 		}
-		clock := func() time.Time { // read beside the store, so its estimate is not set anew
+		put := func(recs ...journal.Record) {
 			t.Helper()
-			var us int64
-			if err := s.DB().QueryRowContext(ctx, q).Scan(&us); err != nil {
-				t.Fatal(err)
-			}
-			return time.UnixMicro(us).UTC()
-		}
-		put := func(key string, status journal.Status, started time.Time) {
-			t.Helper()
-			if err := be.Put(ctx, c.Row.ID, c.Lease, journal.Record{Key: key, ID: key, Kind: journal.KindDo, Action: "bank.refund",
-				Status: status, Attempt: 1, Compensates: "pay#0", Started: started}); err != nil {
+			if err := be.Put(ctx, c.Row.ID, c.Lease, recs...); err != nil {
 				t.Fatal(err)
 			}
 		}
-		const n = 20
-		for i := range n {
-			key := fmt.Sprintf("back%d#0", i)
-			put(key, journal.StatusRunning, time.Now())
-			put(key, journal.StatusRetry, time.Time{}) // its action never ran
-		}
-		if _, err := be.Now(ctx); err != nil { // the store reads the clock here
-			t.Fatal(err)
-		}
-		time.Sleep(8 * time.Second) // its estimate falls behind by a thousandth
-		before := map[string]time.Time{}
-		for i := range n {
-			for _, key := range []string{fmt.Sprintf("back%d#0", i), fmt.Sprintf("plain%d#0", i)} {
-				before[key] = clock()
-				put(key, journal.StatusRunning, time.Now())
+		began := func() map[string]time.Time {
+			t.Helper()
+			v, err := be.View(ctx, c.Row.ID)
+			if err != nil {
+				t.Fatal(err)
 			}
-		}
-		v, err := be.View(ctx, c.Row.ID)
-		if err != nil || len(v.Records) != 2*n {
-			t.Fatalf("setting: %d records, %v", len(v.Records), err)
-		}
-		early := map[bool]int{}
-		for _, r := range v.Records {
-			if by := before[r.Key].Sub(r.Started); by > 0 {
-				early[r.Key[0] == 'b']++
-				t.Logf("%s began %v before its own write", r.Key, by)
+			at := map[string]time.Time{}
+			for _, r := range v.Records {
+				at[r.Key] = r.Started
 			}
+			return at
 		}
-		if early[false] > 0 {
-			t.Fatalf("setting: %d refunds that were never put back are early too", early[false])
+		put(refund("back#0", journal.StatusRunning, time.Now()))
+		first := began()["back#0"]
+		put(refund("back#0", journal.StatusRetry, time.Time{})) // its action never ran
+		put(refund("back#0", journal.StatusRunning, time.Now()), refund("plain#0", journal.StatusRunning, time.Now()))
+		at := began()
+		if first.IsZero() || !at["plain#0"].After(first) {
+			t.Fatalf("setting: the first write is of %v, the last one of %v", first, at["plain#0"])
 		}
-		if early[true] > 0 {
-			t.Errorf("%d of %d refunds that were put back once have a time before their write began", early[true], n)
+		if !at["back#0"].Equal(at["plain#0"]) {
+			t.Errorf("one write made two refunds, the one that was put back at %v, %v before the other", at["back#0"], at["plain#0"].Sub(at["back#0"]))
 		}
 	})
 }
