@@ -85,6 +85,10 @@ func UpgradeFrom(n int) DefineOption {
 // its own version and the state itself says that it is old, such as by a field that the
 // new form leaves empty.
 //
+// The next generation gets its version at the moment of ContinueAsNew, also when it first
+// waits for weeks. One that began a day before the deploy keeps the old version to its end.
+// So let a price that holds from a date on follow from that date and not from the version.
+//
 // Info(ctx).PrevPin is no ground to convert. With UpgradeFrom this body also finishes a
 // generation that the old version began, and both that one and the next have the old pin
 // before them: the state would be converted twice. After Engine.Move the next one has the
@@ -655,7 +659,9 @@ const (
 	// due now and go on beside each other, in no order: a body must not count on
 	// the run of an older tick having ended. For one piece of work for each missed time, in
 	// order, use FireOnce and let its one run go over all that is due by its Tick and not
-	// done yet.
+	// done yet. After a long gap that is a long history, in which each call is slower than
+	// the one before: go on with ContinueAsNew after each hundred, which keeps the Tick, or,
+	// when the order does not matter, Spawn a child for each.
 	FireAll
 )
 

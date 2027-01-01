@@ -401,7 +401,7 @@ stopped after 26 months: moving abroad (generation 3)
 | the run's id, and its key if it has one | the saved calls and their results |
 | the signals that no wait has taken | the variables of the function, but for the input |
 | the version of the code it started on ([Versions](versions.md)) | the count of calls: the first `charge` is `charge#0` again |
-| the labels, and the deadline of a `Timeout` given to `Define` | |
+| the labels, its `Tick`, and the deadline of a `Timeout` given to `Define` | |
 
 With [`Retention`](../start/production.md#retention) the history of a generation goes too, once it ended longer ago than that, though the run lives on. With it go the ids of the signals that its waits took: a webhook that comes again after that counts as a new one. A signal that no wait has taken keeps its id. So let the retention be longer than your sender repeats itself. A month is plenty.
 

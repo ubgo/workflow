@@ -211,6 +211,8 @@ cora: 20 euros, 20 euros, 2000 cents, 2000 cents
 
 Every month costs 20 euros. Do not convert on `Info(ctx).PrevPin`, the version that the generation before was pinned to. Bolt's second and third month both have 1 there, so the price would be converted twice, and every later month would cost 0. Cora's third month has 2 there, and its state is still old.
 
+A generation gets its version when the one before calls `ContinueAsNew`, and not when it first does something. Say a run goes on as new each year, after the rent of December is paid on December 1. A deploy on December 15 is too late for it: the year that waits for January is there already, and goes on by the old rules until the next December. So if a price changes on a date, let the code ask for the date of the month it charges, not for the version.
+
 With only `UpgradeFrom`, a run would stay on version 1 for ever. With only `ContinueFrom`, the old body must stay to finish the current generation.
 
 ## Saved values and new types
