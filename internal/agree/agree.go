@@ -539,11 +539,12 @@ func reasonsIn(text string, names []string) map[string]string {
 	out := map[string]string{}
 	for i, name := range names {
 		why := strings.TrimPrefix(text, name+" (")
-		if i+1 < len(names) {
-			why, text, _ = strings.Cut(why, "); "+names[i+1]+" (")
-			text = names[i+1] + " (" + text
+		if i+1 == len(names) {
+			out[name] = strings.TrimSuffix(why, ")")
+			break
 		}
-		out[name] = strings.TrimSuffix(why, ")")
+		out[name], text, _ = strings.Cut(why, "); "+names[i+1]+" (")
+		text = names[i+1] + " (" + text
 	}
 	return out
 }
