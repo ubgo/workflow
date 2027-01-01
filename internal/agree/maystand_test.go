@@ -135,16 +135,23 @@ func (s otherRun) View(ctx context.Context, run journal.RunID) (journal.View, er
 func TestOnlyWhatCameAfterTheErrorIsExcused(t *testing.T) {
 	ctx := context.Background()
 	for name, c := range map[string]struct {
-		leaves        bool // the child had paid, and the order heard that
-		before, after int  // how many restarts there were before the order failed, and after that
+		leaves        bool  // the child had paid, and the order heard that
+		before, after int   // how many restarts there were before the order failed, and after that
+		says          bool  // the words of a restart were added to the error
+		seen          int64 // what the order had saved when somebody saw its end, 0 when nobody did
 		isLater       bool
 	}{
-		"after the error":                     {after: 1, isLater: true},
-		"twice after the error":               {after: 2, isLater: true},
-		"before the error":                    {before: 1},
-		"before the error, and after it":      {before: 1, after: 1},
-		"the order has no line of it":         {},
-		"it had paid, and the order heard it": {leaves: true, after: 1},
+		"after the error":                                     {after: 1, says: true, isLater: true},
+		"after the error, as somebody saw":                    {after: 1, seen: 500, isLater: true},
+		"twice after the error, as somebody saw":              {after: 2, seen: 500, isLater: true},
+		"twice, and the error says it only of the last":       {after: 2, says: true},
+		"while the order slept":                               {after: 1},
+		"while the order slept, and after the error, as seen": {after: 2, seen: 1000, says: true},
+		"before the error":                                    {before: 1},
+		"before the error, and after it":                      {before: 1, after: 1, says: true},
+		"before the error, and after it, as somebody saw":     {before: 1, after: 1, says: true, seen: 500},
+		"the order has no line of it":                         {says: true},
+		"it had paid, and the order heard it":                 {leaves: true, after: 1, says: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			store := journal.NewMemoryJournal()
@@ -166,17 +173,21 @@ func TestOnlyWhatCameAfterTheErrorIsExcused(t *testing.T) {
 			if _, failed := workflow.RunInline(ctx, order, "o1", workflow.Store(store), workflow.RunIDOf("o")); failed == nil {
 				t.Fatal("setting: the order ended done")
 			}
-			went, want := liar{wentOn{store, c.before, c.after}, "permanent", ""}, forGood
+			lie, want := liar{store, "permanent", ""}, forGood
 			if c.leaves { // its list has the old charge, so it hides the new one alone
-				went.code, went.left, want = "partial", "parcel#0/charge#0", leavesOut
+				lie.code, lie.left, want = "partial", "parcel#0/charge#0", leavesOut
+			}
+			readers := agree.Readers{Store: wentOn{lie, c.before, c.after, c.says}, Run: "o"}
+			if c.seen > 0 {
+				readers.Ended = map[agree.TryID]int64{{Run: "o", Generation: 1, Attempt: 1}: c.seen}
 			}
 			if c.isLater {
-				if got := kindsOf(ctx, t, went, agree.ErrorLater); len(got) > 0 {
+				if got := kindsFrom(ctx, t, readers, agree.ErrorLater); len(got) > 0 {
 					t.Errorf("no error can know of it, and the check says %q", got)
 				}
 				return
 			}
-			if got := kinds(ctx, t, went); !slices.Equal(got, []string{want}) {
+			if got := kindsFrom(ctx, t, readers, agree.AskedError); !slices.Equal(got, []string{want}) {
 				t.Errorf("the check says %q, want %q", got, want)
 			}
 		})
@@ -188,6 +199,7 @@ func TestOnlyWhatCameAfterTheErrorIsExcused(t *testing.T) {
 type wentOn struct {
 	journal.InlineStore
 	before, after int
+	says          bool
 }
 
 func (w wentOn) View(ctx context.Context, run journal.RunID) (journal.View, error) {
@@ -213,6 +225,11 @@ func (w wentOn) View(ctx context.Context, run journal.RunID) (journal.View, erro
 	}
 	for i := range w.after {
 		v.Page = append(v.Page, journal.Record{Kind: journal.KindEvent, Seq: 1000 + int64(i), Ended: early, Output: []byte(line)})
+	}
+	if w.says {
+		said := *v.Err
+		said.Msg += "; a run below it was started again alone since: ask undo.Plan what stands before you pay or give back by hand"
+		v.Err = &said
 	}
 	return v, nil
 }

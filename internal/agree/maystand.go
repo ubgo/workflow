@@ -204,21 +204,37 @@ func (h *history) isOwnCall(run journal.RunID, to *led) bool {
 // left, and the FIRST restart of the child alone, or of a run below it, that came after that is one from
 // after the error was written. What the run had not heard, what it heard to be left, and a restart before
 // the error are no excuse. The numbers that the run gives to all it saves say what came first, since the
-// clocks of a host and of the store may be apart: an error comes after the last call that its attempt
-// made and after all that its waits took, and nothing else of the run does.
+// clocks of a host and of the store may be apart.
 func (h *history) isLater(v journal.View, x journal.Standing) bool {
 	child := h.childAbove(v.Run, x.Run)
 	told := h.told[child]
 	if !told.nothing {
 		return false
 	}
-	first := int64(0)
+	first, last := int64(0), int64(0)
 	for _, line := range v.Page {
-		if line.Seq > told.seq && (first == 0 || line.Seq < first) && strings.Contains(string(line.Output), startedAgain(child)) {
+		if !strings.Contains(string(line.Output), startedAlone) {
+			continue
+		}
+		last = max(last, line.Seq)
+		if line.Seq > told.seq && (first == 0 || line.Seq < first) && strings.Contains(string(line.Output), "run "+string(child)+startedAlone) {
 			first = line.Seq
 		}
 	}
-	return first > h.lastSeq(v)
+	if ended, isSeen := h.ended[TryID{Run: v.Run, Generation: v.Generation, Attempt: v.Attempt}]; isSeen {
+		return first > ended
+	}
+	// The error takes no number, and a run that sleeps saves nothing until it wakes: a restart after the
+	// last call may still be one from before the error. The words that are added to an error that is there
+	// already prove that the last restart came after it, and no other.
+	return first > h.lastSeq(v) && first == last && saysItWentOn(v)
+}
+
+// saysItWentOn reports whether the words of a restart were added to the error of the run itself. Those that
+// it quotes from a run below do not count.
+func saysItWentOn(v journal.View) bool {
+	has := func(err *journal.SavedError) bool { return err != nil && strings.Contains(err.Msg, wentOnSince) }
+	return has(v.Err) && !slices.ContainsFunc(v.Records, func(r journal.Record) bool { return has(r.Err) || strings.Contains(string(r.Output), wentOnSince) })
 }
 
 // childAbove is the run that the run itself called and that the other one is, or is below: "" for the run
@@ -251,10 +267,9 @@ func (h *history) lastSeq(v journal.View) (last int64) {
 	return last
 }
 
-// startedAgain is what the page of a run says when a run below its child, or that itself, is started again alone.
-func startedAgain(child journal.RunID) string {
-	return "run " + string(child) + ", below this one, was started again alone"
-}
+// startedAlone is what the page of a run says behind the name of a child that is started again alone, or
+// that has such a run below it.
+const startedAlone = ", below this one, was started again alone"
 
 // thingsAt are the things whose tries Standings speaks of one by one: several tries under one key are one.
 func (h *history) thingsAt() map[at]*thing {

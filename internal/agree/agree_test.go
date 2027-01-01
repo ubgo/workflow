@@ -170,7 +170,13 @@ func kinds(ctx context.Context, t *testing.T, store journal.InlineStore) (kinds 
 // kindsOf are the kinds of contradictions that the check finds, when who was asked.
 func kindsOf(ctx context.Context, t *testing.T, store journal.InlineStore, who string) (kinds []string) {
 	t.Helper()
-	report, err := agree.Readers{Store: store, Run: "o"}.Contradict(ctx)
+	return kindsFrom(ctx, t, agree.Readers{Store: store, Run: "o"}, who)
+}
+
+// kindsFrom is kindsOf for readers who know more than the store.
+func kindsFrom(ctx context.Context, t *testing.T, readers agree.Readers, who string) (kinds []string) {
+	t.Helper()
+	report, err := readers.Contradict(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

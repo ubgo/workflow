@@ -37,6 +37,10 @@ type Readers struct {
 	Open func(key string) bool
 	// Undone are the tries that an undo gave back before, by TryOf.
 	Undone map[TryID]bool
+	// Ended has the number of the last thing a run had saved when somebody saw that its attempt had
+	// failed, by Run, Generation and Attempt: what has a higher one came after the error. Without it
+	// the check takes for later only what the error itself says.
+	Ended map[TryID]int64
 }
 
 // TryID is one call in the history of a run.
@@ -114,6 +118,7 @@ type history struct {
 	told   map[journal.RunID]toldEnd       // the last end of each run that the run above it heard
 	isBack map[journal.RunID]bool          // the runs that give something back
 	up     map[journal.RunID]journal.RunID // the run that called each run first, also one that is gone
+	ended  map[TryID]int64                 // Readers.Ended
 	sent   map[string][]*thing             // the things whose calls carry the request, as the history keeps it
 }
 
@@ -175,7 +180,7 @@ type caller struct {
 // read walks the run and those below it.
 func (q Readers) read(ctx context.Context) (*history, error) {
 	h := &history{views: map[journal.RunID]journal.View{}, paths: map[journal.RunID]string{}, told: map[journal.RunID]toldEnd{},
-		isBack: map[journal.RunID]bool{}, up: map[journal.RunID]journal.RunID{}, sent: map[string][]*thing{}}
+		isBack: map[journal.RunID]bool{}, up: map[journal.RunID]journal.RunID{}, sent: map[string][]*thing{}, ended: q.Ended}
 	return h, h.walk(ctx, q.Store, q.Run, "", false)
 }
 
