@@ -73,11 +73,6 @@ func TestNoStatementWalksAllRuns(t *testing.T) {
 	}
 }
 
-// stillWalks are parts of the statements that do read all runs, each with the reason.
-var stillWalks = map[string]string{
-	"SELECT b.id, c.rev, c.data": "openBelow, for a prune of old generations: SQLite turns its joins round",
-}
-
 // sentStatements are the statements on the runs table that the conformance suite makes the
 // store send, each once, with lists of one.
 func sentStatements(t *testing.T, e enginetest.Engine) []string {
@@ -120,11 +115,6 @@ func withLists(q string, n int) string {
 // every run has (pruned and paused are 0) and for nothing else. "" when there is none.
 func walksAll(t *testing.T, db *sql.DB, tables []string, q string) string {
 	t.Helper()
-	for part := range stillWalks {
-		if strings.Contains(q, part) {
-			return ""
-		}
-	}
 	names := map[string]bool{}
 	for _, table := range tables {
 		names[table] = true

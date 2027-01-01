@@ -228,7 +228,9 @@ func (x *sqlTx) groupsOf(run journal.RunID, instances []string) ([]string, error
 
 // belowAll starts a query that can read "below": every run at and below n given
 // ones that is not pruned. Its arguments are their ids. The plus keeps SQLite from
-// reading every run by the index of pruned, in place of the children by parent.
+// finding the children by a condition that nearly every run fits. CROSS JOIN is SQLite's way to
+// say which table it reads first: with JOIN it may read every run, or every record, and look
+// for each of them in below.
 func (x *sqlTx) belowAll(n int) string {
 	return `WITH RECURSIVE below (id, status) AS (
 			SELECT id, status
@@ -237,8 +239,8 @@ func (x *sqlTx) belowAll(n int) string {
 			UNION
 			SELECT c.id, c.status
 			FROM below b
-			JOIN {runs} c ON c.parent = b.id
-			WHERE +c.pruned = 0)`
+			CROSS JOIN {runs} c
+			WHERE c.parent = b.id AND +c.pruned = 0)`
 }
 
 // allFinal reports whether the runs, and all runs below them, are final or gone. It
@@ -307,11 +309,13 @@ func (x *sqlTx) openBelow(ids []journal.RunID) (func(journal.RunID) (*journal.Ru
 		q := x.belowAll(len(part)) + `
 		SELECT b.id, -1, r.state
 		FROM below b
-		JOIN {runs} r ON r.id = b.id
+		CROSS JOIN {runs} r
+		WHERE r.id = b.id
 		UNION ALL
 		SELECT b.id, c.rev, c.data
 		FROM below b
-		JOIN {records} c ON c.run = b.id`
+		CROSS JOIN {records} c
+		WHERE c.run = b.id`
 		if err := x.readBelow(q, stringArgs(part), blobs, recs); err != nil {
 			return nil, err
 		}
