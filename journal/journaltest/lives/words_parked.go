@@ -134,11 +134,11 @@ func (m *wordLife) isParked(run workflow.RunID) bool {
 func (m *wordLife) goOn(v journal.View) {
 	m.count["a parked child went on"]++
 	m.say("child %s goes on", v.Flow)
-	_, err := m.st.Deliver(bg, v.Run, journal.Record{ID: isOver.Name(), Output: []byte(`"now"`), DeliveryID: "over", At: m.over.Now()})
+	_, err := m.st.Deliver(bg, v.Run, journal.Record{ID: isOver.Name(), Output: []byte(`"now"`), DeliveryID: "over", At: m.host().Now()})
 	if err != nil {
 		m.Fatal(err, m.log)
 	}
-	_, err = workflow.RunInline(bg, m.waiting[v.Run], "", workflow.Store(m.st), workflow.Clock(m.over), workflow.RunIDOf(v.Run))
+	_, err = workflow.RunInline(bg, m.waiting[v.Run], "", workflow.Store(m.st), workflow.Clock(m.host()), workflow.RunIDOf(v.Run))
 	m.say("child %s ends: %v", v.Flow, err)
 }
 
@@ -160,11 +160,11 @@ func (m *wordLife) resetUndo() {
 	if len(v.Records) == 0 || !v.Status.Stopped() {
 		return
 	}
-	req := journal.ResetRequest{From: v.Records[0].Key, Now: m.over.Now()}
+	req := journal.ResetRequest{From: v.Records[0].Key, Now: m.host().Now()}
 	if m.deaths.Intn(2) == 0 {
 		req.NextKey = []string{req.From}
 	}
-	begun, err := m.st.Begin(bg, journal.BeginRequest{Run: id, Operator: true, Now: m.over.Now()})
+	begun, err := m.st.Begin(bg, journal.BeginRequest{Run: id, Operator: true, Now: m.host().Now()})
 	if err != nil {
 		m.Fatal(err, m.log)
 	}
@@ -172,7 +172,7 @@ func (m *wordLife) resetUndo() {
 	m.say("reset of the undo run of %s, new key %v: %v", v.UndoOf, req.NextKey, err)
 	if err != nil {
 		m.count["a reset of an undo run was refused"]++
-		set := journal.Settlement{Run: id, Abandon: true, Now: m.over.Now()}
+		set := journal.Settlement{Run: id, Abandon: true, Now: m.host().Now()}
 		if _, err := m.st.Settle(bg, begun.Lease, set); err != nil {
 			m.Fatal(err, m.log)
 		}

@@ -128,6 +128,7 @@ var WordGroups = []WordGroup{
 var WordStories = []string{
 	"reset", "a pruned generation", "undone in between", "a new generation", allClear, "something stands", "undone at the end",
 	agree.AskedUndo, agree.AskedReset, agree.AskedError, agree.AskedPruned,
+	otherClock,
 }
 
 const allClear = "all is clear and nothing stands"
@@ -230,6 +231,7 @@ type wordLife struct {
 	tidies      *rand.Rand                                       // of who cancels undo runs; another one, so that the rest of a life stays as it was
 	reuses      bool                                             // the order ends for good, and is deleted alone
 	endedBy     time.Time                                        // with reuses: a time when the order had ended and its undo had not begun, or both had
+	hosts       *rand.Rand                                       // the clock of each host
 	isAsked     map[journal.RunID]bool                           // the undo runs that somebody cancelled after their work, and that have not ended
 	lostNo      bool                                             // a worker without its lease may have heard a no of the bank to an undo
 	undone      map[agree.TryID]bool                             // the calls that an undo gave back
@@ -274,6 +276,7 @@ func (g WordGroup) life(t testing.TB, st WordStore, run workflow.RunID, seed int
 		id:         run,
 		deaths:     rand.New(rand.NewSource(seed)),
 		tidies:     rand.New(rand.NewSource(seed + 1)),
+		hosts:      rand.New(rand.NewSource(seed + 2)),
 		top:        w.body(0, 1+r.Intn(2)),
 		saidNo:     map[string]bool{},
 		noOf:       map[string]bool{},
@@ -384,7 +387,7 @@ func (m *wordLife) play(more ...workflow.InlineOption) error {
 		m.process, _ = st.(*dyingStore)
 		m.last, m.began = "", ""
 		opts := []workflow.InlineOption{
-			workflow.Store(m.coded(st)), workflow.Clock(m.over), workflow.RunIDOf(m.id), workflow.Answers(m.ready), workflow.WithErrors(m.joined.codes()),
+			workflow.Store(m.coded(st)), workflow.Clock(m.host()), workflow.RunIDOf(m.id), workflow.Answers(m.ready), workflow.WithErrors(m.joined.codes()),
 		}
 		over := m.codecs.playing()
 		_, err = workflow.RunInline(bg, m.flow(m.top, ""), "", append(more, opts...)...)
@@ -525,10 +528,10 @@ func (m *wordLife) waitForHold(err error) bool {
 
 // takeOrder takes the order for an operator.
 func (m *wordLife) takeOrder() (journal.Begun, error) {
-	req := journal.BeginRequest{Run: m.id, Operator: true, Now: m.over.Now()}
+	req := journal.BeginRequest{Run: m.id, Operator: true, Now: m.host().Now()}
 	begun, err := m.st.Begin(bg, req)
 	if m.waitForHold(err) {
-		req.Now = m.over.Now()
+		req.Now = m.host().Now()
 		return m.st.Begin(bg, req)
 	}
 	return begun, err

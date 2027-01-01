@@ -186,7 +186,7 @@ func (m *wordLife) startAgain(req journal.ResetRequest) error {
 	if err != nil {
 		return err
 	}
-	req.Now, req.Inline = m.over.Now(), true
+	req.Now, req.Inline = m.host().Now(), true
 	if _, err = m.st.Reset(bg, m.id, begun.Lease, req); err == nil {
 		return nil
 	}

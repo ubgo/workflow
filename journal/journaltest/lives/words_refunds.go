@@ -406,11 +406,11 @@ func (m *wordLife) resetRefund(v journal.View) {
 	if failed < 0 || !v.Status.Stopped() {
 		return
 	}
-	req := journal.ResetRequest{From: v.Records[failed].Key, Now: m.over.Now()}
+	req := journal.ResetRequest{From: v.Records[failed].Key, Now: m.host().Now()}
 	if m.deaths.Intn(2) == 0 {
 		req.NextKey = []string{req.From}
 	}
-	begun, err := m.st.Begin(bg, journal.BeginRequest{Run: v.Run, Operator: true, Now: m.over.Now()})
+	begun, err := m.st.Begin(bg, journal.BeginRequest{Run: v.Run, Operator: true, Now: m.host().Now()})
 	if err != nil {
 		m.Fatal(err, m.log)
 	}
@@ -420,7 +420,7 @@ func (m *wordLife) resetRefund(v journal.View) {
 		m.lie("a refund whose call is over was reset by itself", "%s: %v", v.Run, err)
 	}
 	m.count["a reset of a refund by itself was refused"]++
-	if _, err := m.st.Settle(bg, begun.Lease, journal.Settlement{Run: v.Run, Abandon: true, Now: m.over.Now()}); err != nil {
+	if _, err := m.st.Settle(bg, begun.Lease, journal.Settlement{Run: v.Run, Abandon: true, Now: m.host().Now()}); err != nil {
 		m.Fatal(err, m.log)
 	}
 }

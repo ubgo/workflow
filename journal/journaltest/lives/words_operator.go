@@ -126,13 +126,13 @@ func (m *wordLife) hasCall(id string) bool {
 // that but an undo.
 func (m *wordLife) cancel() {
 	take := func() (journal.Begun, error) {
-		return m.st.Begin(bg, journal.BeginRequest{Run: m.id, Operator: true, Now: m.over.Now()})
+		return m.st.Begin(bg, journal.BeginRequest{Run: m.id, Operator: true, Now: m.host().Now()})
 	}
 	begun, err := take()
 	if err != nil {
 		m.Fatal(err, m.log)
 	}
-	if _, err := m.st.Settle(bg, begun.Lease, journal.Settlement{Run: m.id, Status: journal.RunCancelled, Now: m.over.Now()}); err != nil {
+	if _, err := m.st.Settle(bg, begun.Lease, journal.Settlement{Run: m.id, Status: journal.RunCancelled, Now: m.host().Now()}); err != nil {
 		m.Fatal(err, m.log)
 	}
 	m.changed = "a cancel"
