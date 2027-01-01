@@ -35,6 +35,13 @@ var versionFaults = []fault{
 			}
 		}}
 	}},
+	{"a dead worker's run is due since its pass was", []string{"versions/a-dead-workers-run-is-due-since-its-lease-ended"}, func(b *memory.Backend) on {
+		return on{count: func(c *backend.VersionCount) {
+			if p, _ := b.Query(context.Background(), backend.RunQuery{Flow: c.Flow}); len(p.Runs) > 0 && !c.OldestDue.IsZero() {
+				c.OldestDue = p.Runs[0].DueAt
+			}
+		}}
+	}},
 	{"a version count does not say what is due", []string{"versions/counts-live-runs"}, always(on{count: func(c *backend.VersionCount) { c.OldestDue = time.Time{} }})},
 	{"Live lists nothing", []string{"versions/live-lists-the-counted-runs"}, always(on{
 		live: func(context.Context, string, int, int) ([]workflow.RunID, error) { return nil, nil }})},

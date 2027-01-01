@@ -11,13 +11,15 @@ import (
 // VersionCount is how many runs of a flow that have not ended are pinned to one
 // version.
 type VersionCount struct {
-	Flow      string    // the name of the flow
-	Pin       int       // the version
-	Runs      int       // all of them, failed and changed ones included
-	Failed    int       // of Runs: failed, waiting for a person
-	Changed   int       // of Runs: changed, so their code does not fit and a person must act
-	Served    bool      // a worker that counts as live serves the version
-	OldestDue time.Time // since when its oldest due run is due; zero: none is due
+	Flow    string // the name of the flow
+	Pin     int    // the version
+	Runs    int    // all of them, failed and changed ones included
+	Failed  int    // of Runs: failed, waiting for a person
+	Changed int    // of Runs: changed, so their code does not fit and a person must act
+	Served  bool   // a worker that counts as live serves the version
+	// OldestDue is since when its oldest due run is due; zero: none is due. A run whose
+	// worker died is due since the end of its lease.
+	OldestDue time.Time
 }
 
 // ForWorkers is how many of the runs need a worker: all but the failed and

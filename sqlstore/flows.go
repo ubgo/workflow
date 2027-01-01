@@ -163,6 +163,9 @@ func (f *flowRow) serving(nodes []nodeRow, now time.Time) []backend.ServedFlow {
 // every few minutes, so it reads the index of the status alone: a column that is not in
 // that index would cost a read of each run that sleeps. A pruned run has ended.
 //
+// A running run is due when its worker is dead, and since the end of the lease, which is
+// its wake_at: its due_at is when that pass became due, long ago.
+//
 // Each status is a read of its own. A connection to Postgres keeps the plan of a
 // statement it has sent a few times, until the table has new statistics. On a small table
 // that had none yet, IN over the statuses gave the plan that reads the whole table, and so
@@ -170,7 +173,7 @@ func (f *flowRow) serving(nodes []nodeRow, now time.Time) []backend.ServedFlow {
 var versionsSQL = `SELECT flow, pin, COUNT(*),
 		SUM(CASE WHEN status = ? THEN 1 ELSE 0 END),
 		SUM(CASE WHEN status = ? THEN 1 ELSE 0 END),
-		MIN(CASE WHEN wake_at <= ? THEN due_at END)
+		MIN(CASE WHEN wake_at <= ? THEN CASE status WHEN '` + string(journal.RunRunning) + `' THEN wake_at ELSE due_at END END)
 	FROM (` + unendedReads("status, flow, pin, wake_at, due_at") + `) r
 	GROUP BY flow, pin
 	ORDER BY flow, pin`

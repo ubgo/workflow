@@ -216,8 +216,8 @@ func (b *Backend) Versions(context.Context) ([]backend.VersionCount, error) {
 		case journal.RunChanged:
 			c.Changed++
 		}
-		if b.runnable(st, now) && (c.OldestDue.IsZero() || st.DueAt.Before(c.OldestDue)) {
-			c.OldestDue = st.DueAt
+		if b.runnable(st, now) && (c.OldestDue.IsZero() || b.dueSince(st).Before(c.OldestDue)) {
+			c.OldestDue = b.dueSince(st)
 		}
 	}
 	out := make([]backend.VersionCount, 0, len(counts))

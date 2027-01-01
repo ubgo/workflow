@@ -12,6 +12,7 @@ import (
 )
 
 var versionCases = []testCase{
+	{"versions/a-dead-workers-run-is-due-since-its-lease-ended", versionsDead},
 	{"versions/counts-live-runs", versionsCount},
 	{"versions/live-lists-the-counted-runs", versionsLive},
 	{"versions/done-lists-the-last-ended-first", versionsDone},
@@ -75,6 +76,27 @@ func versionsCount(t *testing.T, h Harness) {
 	c := f.versionCount("vc", 2)
 	if due := f.get(first).DueAt; c.Runs != 2 || due.IsZero() || !c.OldestDue.Equal(due) || c.Served {
 		t.Fatalf("version 2: %+v, want 2 due runs, the oldest since %v, not served", c, due)
+	}
+}
+
+// versionsDead: a run is not due while its worker lives, and once that is dead it is due
+// since the end of the lease, however long it had worked before.
+func versionsDead(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	id := f.createRun("vd")
+	f.wait(time.Second)
+	c := f.claimOne("vd", id)
+	f.wait(f.lease / 2)
+	if _, err := f.be.Renew(f.ctx, id, c.Lease, f.lease); err != nil {
+		t.Fatal(err)
+	}
+	if v := f.versionCount("vd", 1); v.Runs != 1 || !v.OldestDue.IsZero() {
+		t.Fatalf("while its worker lives: %+v, want 1 run and none due", v)
+	}
+	end := f.get(id).LeaseEnd
+	f.wait(f.lease + time.Second)
+	if v := f.versionCount("vd", 1); v.Runs != 1 || !v.OldestDue.Equal(end) {
+		t.Fatalf("once its worker is dead: %+v, want 1 run that is due since %v", v, end)
 	}
 }
 

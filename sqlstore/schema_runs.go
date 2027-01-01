@@ -132,8 +132,7 @@ func runLeaseCols() []decl.Column {
 		decl.Null("wake_at", decl.Int),
 		decl.Null("claim_at", decl.Int),
 		// due_at is the run's own due time (journal.RunState.DueAt), NULL when
-		// it has none: what Versions reports. Unlike wake_at it says the same
-		// for a run whose lease ended as for one never claimed.
+		// it has none: what Versions reports of a run that is not running.
 		decl.Null("due_at", decl.Int),
 		// lease_until is the end of the current lease on the database's clock, 0
 		// when there is none.
