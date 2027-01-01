@@ -1,4 +1,4 @@
-package engine_test
+package libtest_test
 
 import (
 	"context"
@@ -9,8 +9,10 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/memory"
 	"github.com/ubgo/workflow/undo"
 )
 
@@ -26,7 +28,7 @@ func (b *staleBank) Name() string  { return "stale-charge" }
 func (b *staleBank) Keyed() bool   { return true }
 func (b *staleBank) CanUndo() bool { return true }
 
-func (b *staleBank) Run(ctx context.Context, v in) (string, error) {
+func (b *staleBank) Run(ctx context.Context, v string) (string, error) {
 	if !b.open.Load() {
 		return "", workflow.Permanent(errors.New("the card is declined"))
 	}
@@ -37,7 +39,7 @@ func (b *staleBank) Run(ctx context.Context, v in) (string, error) {
 	return key, nil
 }
 
-func (b *staleBank) Undo(_ context.Context, _ in, charge string) error {
+func (b *staleBank) Undo(_ context.Context, _, charge string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.took[charge] {
@@ -53,60 +55,88 @@ func (b *staleBank) counts() (standing, gave int) {
 	return len(b.took), b.gave
 }
 
+// staleRun is a run above a child that was repaired alone, and what a test does with it.
+type staleRun struct {
+	ctx   context.Context
+	eng   *engine.Engine
+	be    *memory.Backend
+	bank  *staleBank
+	h     workflow.Handle[int]
+	leave workflow.Signal[string]
+}
+
 // staleRig has a parent in its second generation, and a detached child of the first one
 // that was declined, told its parent that nothing is left, and was then reset alone: now it
 // is done and its charge stands. The parent ends when it gets the signal.
-func staleRig(t *testing.T, way string) (r *rig, bank *staleBank, h workflow.Handle[out], leave workflow.Signal[string]) {
+func staleRig(t *testing.T, way string) (r staleRun) {
 	t.Helper()
-	r = newRig(t)
-	bank = &staleBank{took: map[string]bool{}}
-	pay := workflow.Define("stale-pay", func(ctx workflow.Ctx, v in) (string, error) {
+	be, _ := undoBackend(t)
+	bank := &staleBank{took: map[string]bool{}}
+	pay := workflow.Define("stale-pay", func(ctx workflow.Ctx, v string) (string, error) {
 		return workflow.Do(ctx, "charge", bank, v)
 	})
-	leave = workflow.NewSignal[string]("leave")
-	member := workflow.Define("stale-member", func(ctx workflow.Ctx, v in) (out, error) {
-		if v.ID == "a" {
+	leave := workflow.NewSignal[string]("leave")
+	member := workflow.Define("stale-member", func(ctx workflow.Ctx, v string) (int, error) {
+		if v == "a" {
 			if way == "a call" {
 				_, _ = workflow.Call(ctx, "pay", pay, v, workflow.Detach()) // it fails, and the member goes on
 			} else {
-				g, err := workflow.Spawn(ctx, "pay", pay, []in{v}, workflow.Detach())
+				g, err := workflow.Spawn(ctx, "pay", pay, []string{v}, workflow.Detach())
 				if err != nil {
-					return out{}, err
+					return 0, err
 				}
 				if _, err := workflow.Wait(ctx, "ended", g.Done()); err != nil {
-					return out{}, err
+					return 0, err
 				}
 			}
-			return out{}, workflow.Ref[in, out]("stale-member").ContinueAsNew(ctx, in{ID: "b"})
+			return 0, workflow.Ref[string, int]("stale-member").ContinueAsNew(ctx, "b")
 		}
 		_, err := workflow.Wait(ctx, "leave", leave)
-		return out{N: 1}, err
+		return 1, err
 	}, workflow.Accepts(leave))
-	r.worker(r.eng, defs(member, pay))
-	h, err := member.Start(r.ctx, r.eng, in{ID: "a"})
+	ctx, eng := undoEngine(t, be, member, pay)
+	idle := func() {
+		t.Helper()
+		if err := eng.Idle(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h, err := member.Start(ctx, eng, "a")
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.idle(r.eng)
-	kid := r.failedOf("stale-pay")
+	idle()
+	failed, err := eng.Query(ctx, backend.RunQuery{Flow: "stale-pay", Statuses: []journal.RunStatus{journal.RunFailed}})
+	if err != nil || len(failed.Runs) != 1 {
+		t.Fatalf("setting: the failed children are %+v, %v, want one", failed.Runs, err)
+	}
+	kid := workflow.RunRef{Flow: "stale-pay", ID: failed.Runs[0].ID}
 	if n, _ := bank.counts(); n != 0 {
 		t.Fatalf("setting: %d charges stand before the repair, want 0", n)
 	}
 	bank.open.Store(true)
-	if err := r.eng.Reset(r.ctx, kid, journal.ResetRequest{From: "charge#0"}); err != nil {
+	if err := eng.Reset(ctx, kid, journal.ResetRequest{From: "charge#0"}); err != nil {
 		t.Fatalf("setting: the reset of the child alone: %v", err)
 	}
-	r.idle(r.eng)
-	if got := r.status(kid); got != workflow.StatusDone {
+	idle()
+	status := func(ref workflow.RunRef) workflow.RunStatus {
+		t.Helper()
+		row, err := eng.Get(ctx, ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row.Status
+	}
+	if got := status(kid); got != workflow.StatusDone {
 		t.Fatalf("setting: the child is %s, want done", got)
 	}
 	if n, _ := bank.counts(); n != 1 {
 		t.Fatalf("setting: %d charges stand after the repair, want 1", n)
 	}
-	if got := r.status(h.Ref()); got != workflow.StatusWaiting {
+	if got := status(h.Ref()); got != workflow.StatusWaiting {
 		t.Fatalf("setting: the parent is %s, want waiting", got)
 	}
-	return r, bank, h, leave
+	return staleRun{ctx, eng, be, bank, h, leave}
 }
 
 // undo.Run of the parent gives the charge back, or says that it does not. A prune of the
@@ -120,7 +150,8 @@ func TestAPruneLosesNoChargeOfAChildThatWasRepairedAlone(t *testing.T) {
 			}
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
-				r, bank, h, leave := staleRig(t, way)
+				r := staleRig(t, way)
+				bank, h := r.bank, r.h
 				store := r.be.Inline()
 				if pruned {
 					if _, err := r.be.Prune(r.ctx, backend.PruneRequest{Before: time.Now().Add(time.Hour), N: 100}); err != nil {
@@ -134,14 +165,14 @@ func TestAPruneLosesNoChargeOfAChildThatWasRepairedAlone(t *testing.T) {
 						t.Fatalf("setting: the first generation is not pruned: %+v", v.Past)
 					}
 				}
-				if err := workflow.Send(r.ctx, r.eng, h.Ref(), leave, "end"); err != nil {
+				if err := workflow.Send(r.ctx, r.eng, h.Ref(), r.leave, "end"); err != nil {
 					t.Fatal(err)
 				}
 				if _, err := h.Result(r.ctx); err != nil {
 					t.Fatal(err)
 				}
 
-				action, ok := undo.Undoable[in, string](bank)
+				action, ok := undo.Undoable[string, string](bank)
 				if !ok {
 					t.Fatal("setting: the charge has no undo")
 				}
