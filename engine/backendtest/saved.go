@@ -28,6 +28,7 @@ var savedCases = []testCase{
 	{"saved/what-an-older-attempt-did-is-told", savedStood},
 	{"saved/a-claim-answers-every-dead-run", savedDead},
 	{"saved/a-refund-made-while-the-child-still-acted", savedTimes},
+	{"saved/a-refund-is-over-by-the-clock-of-the-store", savedRefundEnd},
 }
 
 // bodyNo is a try of a plain job that got a definite no, and bodyAgain one that
@@ -427,5 +428,56 @@ func savedTimes(t *testing.T, h Harness) {
 		if i := slices.IndexFunc(no.Effects, func(e journal.Effect) bool { return e.Run == fam.child && e.Key == "charge#0" }); i < 0 || no.Effects[i].State != order.want {
 			t.Fatalf("the charge began before the refund: %v, the child ended after it: %v; the list says %v, want the charge %s", order.charged, after, no.Effects, order.want)
 		}
+	}
+}
+
+// savedRefundEnd: a refund was at work while the child of its call charged, and the host
+// that saved its end has a clock that is behind. Nobody knows whether the refund gave that
+// charge back. The end is the time of the backend, and stays when it is saved again.
+func savedRefundEnd(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	fam := family{parent: f.createRun("parent")}
+	fam.pass = f.claimOne("parent", fam.parent)
+	fam.child = f.callTo(fam.pass, "pay#0", "child", "kid", nil).ID
+	kid := f.claimOne("child", fam.child)
+	r := fam.pass.Row
+	behind := r.Created.Add(-time.Hour)
+	call := journal.Record{Key: "pay#0", ID: "pay", Kind: journal.KindCall, Action: "child", Request: "kid", Child: "kid", Status: journal.StatusFailed, Attempt: r.Attempt}
+	refund := journal.Record{Key: "refund#0", ID: "refund", Kind: journal.KindDo, Action: "refund", Keyed: true, Status: journal.StatusRunning, Attempt: r.Attempt,
+		Request: r.Instance + "/refund~h1#0", Compensates: "pay#0", Started: behind}
+	put := func(recs ...journal.Record) {
+		t.Helper()
+		f.noErr("put", f.be.Put(f.ctx, fam.parent, fam.pass.Lease, recs...))
+		f.wait(5 * time.Millisecond)
+	}
+	saved := func() journal.Record {
+		t.Helper()
+		v := f.view(fam.parent)
+		i := slices.IndexFunc(v.Records, func(r journal.Record) bool { return r.Key == refund.Key })
+		if i < 0 {
+			t.Fatalf("the refund is not in the view: %+v", v.Records)
+		}
+		return v.Records[i]
+	}
+	put(call, refund)
+	f.noErr("put", f.be.Put(f.ctx, fam.child, kid.Lease, chargeRecord(kid)))
+	f.wait(5 * time.Millisecond)
+	refund.Status, refund.Definite, refund.Tries, refund.Ended = journal.StatusDone, true, 1, behind.Add(time.Second)
+	put(refund)
+	first := saved()
+	put(refund) // whoever saved it did not hear that it was saved
+	if again := saved(); first.Ended.Before(first.Started) || !again.Ended.Equal(first.Ended) {
+		t.Fatalf("a refund made at %v is over at %v, and at %v once it was saved again; want one time, not before it was made", first.Started, first.Ended, again.Ended)
+	}
+	f.settle(kid, journal.Settlement{Status: journal.RunFailed, Anchor: "charge#0", Err: &journal.SavedError{Msg: "no label"}})
+	f.settle(fam.pass, journal.Settlement{Status: journal.RunFailed, Anchor: "pay#0", Err: &journal.SavedError{Msg: "too late"}})
+	err := errOf(f.be.Reset(f.ctx, fam.parent, f.operatorLease(fam.parent), journal.ResetRequest{From: "pay#0"}))
+	var no *journal.ForwardError
+	if !errors.As(err, &no) {
+		t.Fatalf("a reset over a refund answers %v, want a *journal.ForwardError", err)
+	}
+	i := slices.IndexFunc(no.Effects, func(e journal.Effect) bool { return e.Run == fam.child && e.Key == "charge#0" })
+	if i < 0 || no.Effects[i].State != journal.EffectMayBeGivenBack {
+		t.Fatalf("the child charged while the refund was at work; the list says %v, want the charge %s", no.Effects, journal.EffectMayBeGivenBack)
 	}
 }

@@ -163,8 +163,9 @@ func (s *Store) Put(ctx context.Context, run RunID, lease Lease, recs ...Record)
 }
 
 // stamp gives a call with an effect the time of the store's clock at which it was first
-// saved. These times are compared with each other and with when runs ended, so all are
-// read from one clock, not from the host's.
+// saved, and a compensation that is over the time at which that was first saved. These
+// times are compared with each other and with when runs ended, so all are read from one
+// clock, not from the host's.
 func (s *Store) stamp(r *Record, old *Stored) {
 	if !s.opt.stamps || !r.isEffect() && r.Kind != KindSpawn {
 		return
@@ -184,6 +185,18 @@ func (s *Store) stamp(r *Record, old *Stored) {
 			r.Started = r.Kept
 		}
 	}
+	if r.Compensates == "" || r.Ended.IsZero() {
+		return
+	}
+	r.Ended = s.opt.Now()
+	if old != nil && old.Record.hasSameEnd(*r) {
+		r.Ended = old.Record.Ended // saved a second time
+	}
+}
+
+// hasSameEnd reports whether r and o are one call after one and the same try.
+func (r Record) hasSameEnd(o Record) bool {
+	return !r.Ended.IsZero() && r.Status == o.Status && r.Attempt == o.Attempt && r.Tries == o.Tries
 }
 
 // A history of this size gets a line on the run's page: one more call costs

@@ -139,6 +139,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Fixed
 
+- A charge that a child made while its refund was at work could read as not given back, and `undo` then gave it back a second time. It took a host whose clock was behind the store's. The store gives the end of a refund its own time now, as it did the start, so nobody is sure of such a charge and a person is asked.
 - A run that fails on a panic or a misuse, or stops as changed, waits for the calls that other branches have at work before it ends. It waited for the grace only. A resume, a reset or the refund of a parent could then come while a call was still at work: a charge was made twice, or not given back. A call without a `Timeout` that never returns now holds such a run until the run's own `Timeout` or a cancel ends it.
 - `undo`: the refusal over a pruned generation says when a later attempt asked for the same again under the same keys, and names those calls. It told a person to give back by hand what `Run` then gave back itself.
 - With an encrypting codec, a new run took the hash key of the last run of its key, also when that one had ended and given the key up. A run key that is used again and again so kept a retired hash key alive, and once the old key was dropped each start of that run key failed. A new run is hashed with the key in use now.

@@ -93,6 +93,40 @@ var savedFaults = []fault{
 	{"a refund forgets when it was made", []string{"saved/a-refund-made-while-the-child-still-acted"}, always(on{view: func(v *journal.View) {
 		eachRecord(v, func(r *journal.Record) { r.Started = time.Time{} })
 	}})},
+	{"a refund ends when the host says it did", []string{"saved/a-refund-is-over-by-the-clock-of-the-store"}, func(b *memory.Backend) on {
+		said := map[string]time.Time{}
+		return on{
+			put: func(ctx context.Context, id workflow.RunID, l journal.Lease, recs []journal.Record) error {
+				for _, r := range recs {
+					said[r.Key] = r.Ended
+				}
+				return b.Put(ctx, id, l, recs...)
+			},
+			view: func(v *journal.View) {
+				eachRecord(v, func(r *journal.Record) {
+					if r.Compensates != "" {
+						r.Ended = said[r.Key]
+					}
+				})
+			},
+		}
+	}},
+	{"a refund saved again ends again", []string{"saved/a-refund-is-over-by-the-clock-of-the-store"}, func(b *memory.Backend) on {
+		var writes time.Duration
+		return on{
+			put: func(ctx context.Context, id workflow.RunID, l journal.Lease, recs []journal.Record) error {
+				writes++
+				return b.Put(ctx, id, l, recs...)
+			},
+			view: func(v *journal.View) {
+				eachRecord(v, func(r *journal.Record) {
+					if r.Compensates != "" && !r.Ended.IsZero() {
+						r.Ended = r.Ended.Add(writes * time.Millisecond)
+					}
+				})
+			},
+		}
+	}},
 }
 
 // stood changes each call of an older attempt that a pass is told of.

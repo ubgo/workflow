@@ -135,7 +135,7 @@ type Record struct {
 	At          time.Time    `json:"at,omitzero"`           // a kept signal: when it was kept, by the store's clock or its sender's; one ahead wakes now too
 	Seq         int64        `json:"seq"`                   // the store's order of creation: what a reset splits by; never for matching
 	Started     time.Time    `json:"started,omitzero"`      // when its first try began; for a call that has none, when it was reached
-	Ended       time.Time    `json:"ended,omitzero"`        // when it was done, or failed for good
+	Ended       time.Time    `json:"ended,omitzero"`        // when it was done, or failed for good; of a compensation by the store's clock, when it has one
 	// Kept is when the store first saved a call with an effect, before it began, by the
 	// store's own clock and never later than that. What is compared with when a refund was
 	// made is this, since Started comes from the clock of the host. Zero from a store

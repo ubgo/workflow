@@ -34,29 +34,39 @@ func (s *Store) View(ctx context.Context, run workflow.RunID) (journal.View, err
 // Forget is journal.Store's Forget: this process holds no run any more.
 func (s *Store) Forget() { s.rules.Forget() }
 
-// Put is journal.Store's Put. When a refund was first made is compared with when
-// other runs ended, so it is the time of this transaction, as those are.
+// Put is journal.Store's Put. When a refund was first made, and when it was over, is
+// compared with when other runs acted and ended, so it is the time of this transaction,
+// as those are.
 func (s *Store) Put(ctx context.Context, run workflow.RunID, lease journal.Lease, recs ...journal.Record) error {
 	return s.inTx(ctx, func(x *sqlTx) error {
 		st, err := x.Run(run)
 		if err != nil {
 			return err
 		}
-		var made []string
+		before := map[string]journal.Record{} // the refunds as they were; empty: new
 		for _, r := range recs {
-			if st != nil && r.Compensates != "" && st.Calls[r.Key] == nil {
-				made = append(made, r.Key)
+			if st != nil && r.Compensates != "" {
+				before[r.Key] = journal.Record{}
+				if old := st.Calls[r.Key]; old != nil {
+					before[r.Key] = old.Record
+				}
 			}
 		}
-		if err := s.rules.Put(x.ctx, run, lease, recs...); err != nil || len(made) == 0 {
+		if err := s.rules.Put(x.ctx, run, lease, recs...); err != nil || len(before) == 0 {
 			return err
 		}
 		now, err := x.now()
 		if err != nil {
 			return err
 		}
-		for _, key := range made {
-			st.Calls[key].Record.Started = now
+		for key, was := range before {
+			is := &st.Calls[key].Record
+			if was.Key == "" {
+				is.Started = now
+			}
+			if !is.Ended.IsZero() && !is.Ended.Equal(was.Ended) {
+				is.Ended = now
+			}
 		}
 		return nil
 	})
