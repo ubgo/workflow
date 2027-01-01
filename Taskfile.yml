@@ -189,6 +189,7 @@ tasks:
       - task: docs:length
       - task: docs:retired
       - task: docs:version
+      - task: docs:names
 
   # Both compare with the last tag from v0.3.0 on; before that there is nothing
   # to compare. A change that breaks passes once CHANGELOG.md has an "### Upgrade"
@@ -272,6 +273,11 @@ tasks:
     desc: Fail when a page or a Go comment uses a name of v0.2 that is gone, or states a rule the library dropped
     cmds:
       - git ls-files --cached --others --exclude-standard -z -- '*.go' '*.md' ':!*/testdata/*' ':!.lore' ':!CHANGELOG.md' ':!docs/guides/moving-from-v0.2.md' ':!docs/guides/handing-over-from-v0.2.md' ':!docs/guides/leaving-hatchet.md' | xargs -0 go run ./internal/tools/doccheck/retired
+
+  docs:names:
+    desc: Fail when a page names something of the library that does not exist, in a link to pkg.go.dev or in a sentence
+    cmds:
+      - go run ./internal/tools/doccheck/names -others internal/tools/doccheck/names/others.txt -links docs/guides/moving-from-v0.2.md,docs/guides/handing-over-from-v0.2.md,docs/guides/leaving-hatchet.md docs examples README.md CONTRIBUTING.md SECURITY.md
 
   docs:version:
     desc: Fail when the README or the page on operations names another version of a module than the newest in the changelog, or a go command in a page or a Go comment names a package of ours without one

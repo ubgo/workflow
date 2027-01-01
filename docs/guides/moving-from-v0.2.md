@@ -384,7 +384,7 @@ An app that needs one of these can stay on v0.2.
 | `ClosureJob`, `EnqueueClosure` | `Define` a flow, since a closure is gone after a restart; or `RunInline` for work inside one process |
 | `DataStore`, `GetData`, `SetData` | a table of your own, read and written in a `Do` |
 | `SignalWaiting` | `Send`. The signal is kept until a `Wait` takes it |
-| `DefineObject`, `CallObject` | a flow with a `Key` that loops on `Wait`, with [`ContinueAsNew`](https://pkg.go.dev/github.com/ubgo/workflow#ContinueAsNew) when it lives long |
+| `DefineObject`, `CallObject` | a flow with a `Key` that loops on `Wait`, with [`ContinueAsNew`](https://pkg.go.dev/github.com/ubgo/workflow#Flow.ContinueAsNew) when it lives long |
 | `dsl`: workflows and machines as JSON | Go code |
 | `EnqueuePartitions` | one `Start` with a key per partition, or a `Spawn` |
 | `Datasets`, `LineageStore` | start the flow where your app changes the data |

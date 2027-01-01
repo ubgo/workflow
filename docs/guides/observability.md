@@ -229,11 +229,11 @@ The recorder hears of a run in two ways. The observer writes each change at once
 
 Keep in mind what it holds:
 
-- **No inputs and no results**, only their size. [`Inputs`](https://pkg.go.dev/github.com/ubgo/workflow/recorder#Inputs) and [`Outputs`](https://pkg.go.dev/github.com/ubgo/workflow/recorder#Outputs) keep them, up to a size you give. [`JSONPaths`](https://pkg.go.dev/github.com/ubgo/workflow/recorder#JSONPaths) blots out single fields first.
+- **No inputs and no results**, only their size. [`WithInputs`](https://pkg.go.dev/github.com/ubgo/workflow/recorder#WithInputs) and [`WithOutputs`](https://pkg.go.dev/github.com/ubgo/workflow/recorder#WithOutputs) keep them, up to a size you give. [`JSONPaths`](https://pkg.go.dev/github.com/ubgo/workflow/recorder#JSONPaths) blots out single fields first.
 - **The texts of errors, keys and labels**, for as long as you keep the history. Think of the customer who asks to be forgotten.
 - **It is a copy to read.** You cannot resume or reset a run from it.
 
-`Retain`, as above, drops the calls after six months and the runs after two years. Without it, the history grows for ever.
+[`WithRetention`](https://pkg.go.dev/github.com/ubgo/workflow/recorder#WithRetention), as above, drops the calls after six months and the runs after two years. Without it, the history grows for ever.
 
 ## An observer of your own
 
